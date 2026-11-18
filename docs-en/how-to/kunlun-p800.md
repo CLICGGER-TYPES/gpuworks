@@ -98,7 +98,7 @@ See the [vendor support matrix](../reference/support-matrix.md) for related boun
 
 The hardware catalog displays `Kunlunxin P800 PCIe` and stores vendor `kunlunxin`; `NormalizeGPUName` removes the brand before spec matching, so the reviewed `^P800 PCIe$` predicate still matches. Hardware identity feeds capability selection as runtime and model combinations are validated. Partition availability comes from the dynamic partition capability check; there is no static Partition feature axis. The engine Profile still defines engine PD modes. Vendor restrictions are defined only in the accelerator capability table; `ProfileForTarget` derives the modes available on that target from it.
 
-The 27B profile defaults to an 8192-token input/output budget and one concurrent sequence. Longer contexts require memory evaluation and validation. Both Hugging Face and ModelScope sources pin original, unquantized weights to a revision. The shared model retains its multimodal metadata; Playground reads serving launch arguments and offers only text input for a `--language-model-only` deployment, without changing other deployments of those weights.
+The 27B profile defaults to an 8192-token input/output budget and one concurrent sequence. Longer contexts require memory evaluation and validation. Both Hugging Face and ModelScope sources pin original, unquantized weights to a revision. The built-in Qwen3.8-27B model declares `input_modalities: [text, image]`. The Playground image upload button therefore stays enabled even when you select a P800 deployment launched with `--language-model-only`. This deployment accepts only text, so send your message without attaching images.
 
 <!-- translation-source-sha256: 7086d2fdebb1ac9fdf605e47cfe21bfc1899c159a23d00276789151f152be7ba # Kunlun P800 Deployment -->
 
@@ -110,4 +110,4 @@ The 27B profile defaults to an 8192-token input/output budget and one concurrent
 
 <!-- translation-source-sha256: ef1df9f88bf7eeb78e881146831659eb1cec0ef279ac448f16f7db01da788b26 ## Two-Node Communication Prerequisites -->
 
-<!-- translation-source-sha256: 5fc3c914a9a246e868dfb5c6edbea58bb0a3baf0bdc787d14fc0f56703bb734e ## Validation and Boundaries -->
+<!-- translation-source-sha256: b000f4fa3987250dee88ca82522d16e7bbe73e1888d2c687c8f67e252c150ac3 ## Validation and Boundaries -->
