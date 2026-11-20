@@ -461,6 +461,7 @@ placement:
   该节点的卡：两个节点各出一张卡时，每个 rank 的 `gpu.count` 都是 1。`gpu.nnodes` 是整个实例
   跨的节点数（单机为 1）。约束针对整个实例的档位要一并判断它，例如只能单卡运行的档位写
   `if gpu.count != 1 or gpu.nnodes != 1: return reject(...)`，只写 `gpu.count != 1` 拦不住跨节点的多卡。
+- `placement.max_nodes` 是单次引擎启动允许使用的最大节点数。省略或设为 0 时由部署决定。
 - 预声明内建只有两个：`accept(gpu_memory_mib_per_device, variables?, prefer?)` 与
   `reject(reason)`。`gpu_memory_mib_per_device` 是**准入要求**（1..16777216 MiB，
   上限只为防 int64 溢出），不是分配请求。
