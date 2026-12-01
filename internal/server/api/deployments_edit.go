@@ -204,7 +204,6 @@ func lockedChange(draft dto.DeploymentDraft, req *dto.DeployRequest) string {
 		"scenario":             req.Scenario != "" && req.Scenario != was.Scenario,
 		"engine":               req.Engine != "" && engineName(req.Engine) != engineName(was.Engine),
 		"target_vendor":        req.TargetVendor != "" && accelerator.NormalizeVendor(req.TargetVendor) != was.TargetVendor,
-		"name":                 strings.TrimSpace(req.Name) != "" && strings.TrimSpace(req.Name) != was.Name,
 		"served_name":          strings.TrimSpace(req.ServedName) != "" && strings.TrimSpace(req.ServedName) != was.ServedName,
 		"model_source":         modelSourceChanged(req.ModelSource, was.ModelSource),
 		"nnodes":               req.NNodes != 0 && req.NNodes != was.NNodes,
@@ -267,6 +266,15 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 		return bad(err)
 	}
 	next := *dep
+	if req.Name != "" && req.Name != dep.Name {
+		if err := deployment.TextFieldError("name", req.Name, deployment.MaxNameRunes); err != nil {
+			return bad(err)
+		}
+		if strings.TrimSpace(req.Name) == "" {
+			return bad(productError(ErrorFieldInvalid, "name is required", map[string]any{"field": "name", "detail": "required"}))
+		}
+		next.Name = req.Name
+	}
 	// The deployment's shape and vendor are not the edit's: an unstated
 	// field reads as the deployment's own.
 	req.NNodes, req.TargetVendor = max(dep.NNodes, 1), planning.RequirementVendor(reqs)

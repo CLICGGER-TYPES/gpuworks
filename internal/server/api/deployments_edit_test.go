@@ -124,6 +124,7 @@ func TestDeploymentDraftRoundTripsUnchanged(t *testing.T) {
 	if plan := decodePlan(t, body); len(plan.Changes) != 0 || plan.Restart {
 		t.Fatalf("an unchanged draft planned changes: %s", body)
 	}
+	draft.Deployment.Name = "" // Older edit clients may leave the name unstated.
 	status, body = putEdit(t, h, dep.ID, dto.DeploymentEditRequest{Deployment: draft.Deployment, BaseRevision: draft.Revision}, false)
 	if status != http.StatusOK {
 		t.Fatalf("edit = %d %s", status, body)
@@ -134,6 +135,43 @@ func TestDeploymentDraftRoundTripsUnchanged(t *testing.T) {
 	after, _ := getDraft(t, h, dep.ID)
 	if after.Revision != draft.Revision {
 		t.Fatal("an edit that changed nothing moved the revision")
+	}
+}
+
+func TestEditDeploymentRename(t *testing.T) {
+	h, st := automaticPlacementFixture(t)
+	dep := editableDeployment(t, h, automaticPlacementModel(t, st))
+	instance, err := st.CreateInstance(&store.Instance{UUID: "rename-0", DeploymentID: dep.ID, NodeID: nodeIDOf(t, st, "auto-big"), State: proto.InstRunning})
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft, _ := getDraft(t, h, dep.ID)
+	if slices.Contains(draft.Locked, "name") || !slices.Contains(draft.Locked, "served_name") {
+		t.Fatalf("unexpected locked fields: %v", draft.Locked)
+	}
+	edit := dto.DeploymentEditRequest{Deployment: draft.Deployment, BaseRevision: draft.Revision}
+	edit.Deployment.Name = "客服推理"
+	status, body := putEdit(t, h, dep.ID, edit, true)
+	if status != http.StatusOK {
+		t.Fatalf("preview = %d %s", status, body)
+	}
+	want := dto.DeploymentChange{Field: "name", Layer: dto.DeploymentChangeLive, From: dep.Name, To: edit.Deployment.Name}
+	if plan := decodePlan(t, body); plan.Restart || !slices.Equal(plan.Changes, []dto.DeploymentChange{want}) {
+		t.Fatalf("rename plan = %s", body)
+	}
+	status, body = putEdit(t, h, dep.ID, edit, false)
+	if status != http.StatusOK {
+		t.Fatalf("save = %d %s", status, body)
+	}
+	routes, err := st.InTenant(store.DefaultTenantID).DeploymentsByServedName(dep.ServedName)
+	if err != nil || len(routes) != 1 || routes[0].ID != dep.ID || routes[0].Name != edit.Deployment.Name {
+		t.Fatalf("deployment under served name %q after rename = %v, %v", dep.ServedName, routes, err)
+	}
+	if current, err := st.InstanceByUUID(instance.UUID); err != nil || current.State != proto.InstRunning || routes[0].RestartRequestedAt != nil {
+		t.Fatalf("rename scheduled a restart or lost the running instance: %v, %v", current, err)
+	}
+	if status, body := putEdit(t, h, dep.ID, edit, false); status != http.StatusConflict || !strings.Contains(body, ErrorDeploymentChanged) {
+		t.Fatalf("save from pre-rename draft = %d %s", status, body)
 	}
 }
 
@@ -324,6 +362,10 @@ func TestEditDeploymentRefusals(t *testing.T) {
 	engine.Engine = "sglang"
 	served := draft.Deployment
 	served.ServedName = "renamed"
+	invalidName := draft.Deployment
+	invalidName.Name = "bad\nname"
+	blankName := draft.Deployment
+	blankName.Name = "   "
 	big := draft.Deployment
 	eight := 8
 	big.Placement = &placement.Document{TP: &eight}
@@ -334,6 +376,8 @@ func TestEditDeploymentRefusals(t *testing.T) {
 	}{
 		"model":                     {dto.DeploymentEditRequest{Deployment: locked, BaseRevision: draft.Revision}, http.StatusBadRequest, `"field":"model_id"`},
 		"engine":                    {dto.DeploymentEditRequest{Deployment: engine, BaseRevision: draft.Revision}, http.StatusBadRequest, `"field":"engine"`},
+		"blank name":                {dto.DeploymentEditRequest{Deployment: blankName, BaseRevision: draft.Revision}, http.StatusBadRequest, `"field":"name"`},
+		"invalid name":              {dto.DeploymentEditRequest{Deployment: invalidName, BaseRevision: draft.Revision}, http.StatusBadRequest, `"field":"name"`},
 		"served name":               {dto.DeploymentEditRequest{Deployment: served, BaseRevision: draft.Revision}, http.StatusBadRequest, `"field":"served_name"`},
 		"stale revision":            {dto.DeploymentEditRequest{Deployment: draft.Deployment, BaseRevision: "0000"}, http.StatusConflict, ErrorDeploymentChanged},
 		"no revision":               {dto.DeploymentEditRequest{Deployment: draft.Deployment}, http.StatusBadRequest, `"field":"base_revision"`},
