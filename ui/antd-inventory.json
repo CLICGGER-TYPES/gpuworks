@@ -7,7 +7,7 @@
     "Button": 397,
     "Card": 71,
     "Checkbox": 26,
-    "Col": 101,
+    "Col": 99,
     "Collapse": 18,
     "ConfigProvider": 2,
     "DatePicker": 6,
@@ -140,7 +140,7 @@
     "ui/src/pages/deploy/ContainerOverridesEditor.tsx": {"components":{"Button":4,"Checkbox":1,"Col":8,"Form":19,"Input":4,"InputNumber":2,"Row":2,"Select":3,"Space":3},"icons":2,"imports":["Button","Checkbox","Col","Form","Input","InputNumber","Row","Select","Space"],"sites":46,"types":[]},
     "ui/src/pages/deploy/DeployAdvancedSection.tsx": {"components":{"Collapse":1,"Form":1,"Input":1,"Tag":1,"Typography":2},"icons":0,"imports":["Collapse","Form","Input","Tag","Typography"],"sites":6,"types":[]},
     "ui/src/pages/deploy/DeployAutoGroupPreview.tsx": {"components":{"Alert":1,"Tag":2,"Typography":1},"icons":0,"imports":["Alert","Tag","Typography"],"sites":4,"types":[]},
-    "ui/src/pages/deploy/DeployBasicStep.tsx": {"components":{"Col":5,"Form":11,"Input":1,"Row":1,"Select":1,"Space":1,"Tag":1,"Typography":1},"icons":0,"imports":["Col","Form","Input","Row","Select","Space","Tag","Typography"],"sites":22,"types":[]},
+    "ui/src/pages/deploy/DeployBasicStep.tsx": {"components":{"Col":3,"Form":11,"Input":1,"Row":1,"Select":1,"Space":1,"Tag":1,"Typography":1},"icons":0,"imports":["Col","Form","Input","Row","Select","Space","Tag","Typography"],"sites":20,"types":[]},
     "ui/src/pages/deploy/DeployChoiceCards.tsx": {"components":{"Form":3,"Typography":1},"icons":0,"imports":["Form","Typography"],"sites":4,"types":[]},
     "ui/src/pages/deploy/DeployDiagnostics.tsx": {"components":{"Space":2,"Typography":7},"icons":0,"imports":["Space","Typography"],"sites":9,"types":[]},
     "ui/src/pages/deploy/DeployEditConfirmModal.tsx": {"components":{"Alert":2,"Button":3,"Checkbox":1,"Modal":1,"Radio":2,"Space":2,"Table":0,"Tag":1,"Typography":4},"icons":0,"imports":["Alert","Button","Checkbox","Modal","Radio","Space","Table","Tag","Typography"],"sites":16,"types":[]},
@@ -348,5 +348,5 @@
     "ui/src/ui-kit/Spinner.tsx": {"components":{},"icons":1,"imports":[],"sites":0,"types":[]},
     "ui/src/ui-kit/feedback/index.tsx": {"components":{},"icons":1,"imports":[],"sites":0,"types":[]}
   },
-  "summary": {"antRules":176,"antdFiles":267,"cssFilesWithAntRules":12,"iconFiles":86,"iconImports":204,"sites":3764}
+  "summary": {"antRules":176,"antdFiles":267,"cssFilesWithAntRules":12,"iconFiles":86,"iconImports":204,"sites":3762}
 }
