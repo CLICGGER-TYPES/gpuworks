@@ -14,8 +14,7 @@ export function servedNameSuffix(random: () => number = Math.random): string {
 }
 
 // useDeploymentIdentity proposes the name and served name of a new
-// deployment from its model. A form opened from a draft already has its names,
-// so `enabled` is false there.
+// deployment from its model. Editing an existing deployment disables these suggestions.
 export default function useDeploymentIdentity(
   form: FormInstance,
   model?: Model,

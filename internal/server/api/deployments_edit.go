@@ -265,16 +265,12 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err := deployment.ValidateEditYieldPolicy(req.YieldPolicy, "deployment.yield_policy"); err != nil {
 		return bad(err)
 	}
-	next := *dep
-	if req.Name != "" && req.Name != dep.Name {
-		if err := deployment.TextFieldError("name", req.Name, deployment.MaxNameRunes); err != nil {
-			return bad(err)
-		}
-		if strings.TrimSpace(req.Name) == "" {
-			return bad(productError(ErrorFieldInvalid, "name is required", map[string]any{"field": "name", "detail": "required"}))
-		}
-		next.Name = req.Name
+	name, err := deployment.EditedName(dep.Name, req.Name)
+	if err != nil {
+		return bad(err)
 	}
+	next := *dep
+	next.Name = name
 	// The deployment's shape and vendor are not the edit's: an unstated
 	// field reads as the deployment's own.
 	req.NNodes, req.TargetVendor = max(dep.NNodes, 1), planning.RequirementVendor(reqs)
