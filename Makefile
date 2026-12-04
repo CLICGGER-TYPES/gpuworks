@@ -48,7 +48,16 @@ PLATFORMS := linux/arm64 linux/amd64 darwin/arm64
 # Build the lint tool with the same Go version that loads this module. A
 # globally installed binary can be too old to analyze the repo's Go syntax.
 GOLANGCI_LINT_VERSION := v1.64.8
-LINT_GO_VERSION := $(shell $(GO) env GOVERSION)
+LINT_GO_VERSION_RAW := $(shell $(GO) env GOVERSION)
+# GNU make treats a colon in a target name as syntax; custom toolchains may
+# include one in GOVERSION. Keep it out of the lint binary's cache key and use
+# the already installed custom toolchain instead of passing its suffix through.
+LINT_GO_VERSION := $(subst :,_,$(LINT_GO_VERSION_RAW))
+ifeq ($(LINT_GO_VERSION_RAW),$(LINT_GO_VERSION))
+LINT_GO_TOOLCHAIN := $(LINT_GO_VERSION)
+else
+LINT_GO_TOOLCHAIN := local
+endif
 LINT_BIN := $(CURDIR)/$(BIN)/tools/golangci-lint-$(GOLANGCI_LINT_VERSION)-$(LINT_GO_VERSION)/golangci-lint
 
 .PHONY: all
@@ -1011,7 +1020,7 @@ lint: $(LINT_BIN)
 
 $(LINT_BIN):
 	mkdir -p $(dir $(LINT_BIN))
-	GOMAXPROCS=4 GOTOOLCHAIN=$(LINT_GO_VERSION) GOBIN=$(dir $(LINT_BIN)) $(GO) install -p=4 github.com/golangci/golangci-lint/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+	GOMAXPROCS=4 GOTOOLCHAIN=$(LINT_GO_TOOLCHAIN) GOBIN=$(dir $(LINT_BIN)) $(GO) install -p=4 github.com/golangci/golangci-lint/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 
 .PHONY: tidy
 ## tidy: sync go.mod/go.sum
