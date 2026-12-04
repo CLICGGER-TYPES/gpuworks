@@ -320,7 +320,10 @@ When an image build change lands on the protected default branch, the job publis
 - L2/L3 take the shape of GitLab's `.docker-core`: one DinD daemon per job, exposed on a dedicated
   `gpuworks-e2e` socket, with the suite in a golang container. The runner VM's own Docker does not work: the
   VM has systemd, which the console upgrade cases take for a service manager, and the real terminal case
-  accepts only a dedicated daemon. The fixture base images are pulled into DinD before the suite.
+  accepts only a dedicated daemon. Before the suite, `scripts/ci_seed_dind_images.sh` puts the fixture base
+  images into DinD: an image the runner's Docker already has is imported, the rest are pulled in DinD with up
+  to 4 attempts and a 10 s, 20 s, 40 s backoff. An image that still cannot be pulled fails the job, naming the
+  image and the last error; no image is skipped.
 - On a 2-core runner the UI suite runs one test file at a time and takes over an hour unsplit; it runs as 4
   parallel shards; CI runs `npm test` (the same suite as `test:coverage`, without c8) and passes an
   optional `TEST_SHARD` (such as `2/4`) to `--test-shard`. Unset, the command is the original one.
@@ -507,7 +510,7 @@ This guide documents testing methods. Put one-off run logs, screenshots, image d
 <!-- translation-source-sha256: 79d788f9b325de50911bbacf523a0afcf302fb0dc53149802e23a6235b44e64b ## Public Access (expose) -->
 <!-- translation-source-sha256: 2358061f84042c82e51270aff833ade51dfe474ae32bf12e8f9724f462206c1f ## Architecture Gates -->
 <!-- translation-source-sha256: 7f453deca452b26014227f08ffdbd3c26237f7024b30a904a4c19e151c4c7278 ## GitLab MR Pipeline Splitting -->
-<!-- translation-source-sha256: 7b6dbf45109d2f82ce268da829578499eb00310dc3abf06e9215cce165d5ef4b ## GitHub Actions Mirror Gates -->
+<!-- translation-source-sha256: c89370c750fe3b52e5de358ab0f7b805685a573ea39ee7060f7096b48de0c1c5 ## GitHub Actions Mirror Gates -->
 <!-- translation-source-sha256: 28e38a75599bd1817d3814cfe51fe861536e28931c10233529dd45a328e07e95 ## Cost and Caching -->
 <!-- translation-source-sha256: 7c1af2ddf010d809320c9632f09535598f2492152eee78f5d37742a4f8619b59 ### Alibaba Cloud ECS -->
 <!-- translation-source-sha256: c25b0c9497a51fad3f04b547935b0ff2f420a925369f0e3d35e0623f1e8a3568 ## Evidence -->

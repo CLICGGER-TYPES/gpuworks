@@ -189,7 +189,7 @@ jobs:
           path: bin/seed-catalog/manifest.yaml
       - run: ./scripts/check_time_policy.sh
       - run: ./scripts/check_architecture.sh
-      - run: ./scripts/check_ci_yaml.sh
+      - run: make check-ci-yaml
       - run: CGO_ENABLED=0 go run ./scripts/artifactsindex
       - run: make test-e2e-coverage-check
       - run: CGO_ENABLED=0 go vet ./...
@@ -272,12 +272,11 @@ jobs:
           exit 1
       # The fixtures expect their base images already present (the GitLab
       # lanes seed them from a host cache): `docker run -d` output is read as
-      # the container ID, so an in-test pull's progress lines corrupt it.
+      # the container ID, so an in-test pull's progress lines corrupt it. The
+      # script imports an image the runner's Docker already has and pulls the
+      # rest with a bounded retry; an image it cannot get fails the job.
       - name: Seed the fixture base images
-        run: |
-          for image in busybox:1.36 python:3.12 alpine:3.20 quay.io/libpod/registry:2.8.2; do
-            docker exec "$DIND" docker pull -q "$image"
-          done
+        run: ./scripts/ci_seed_dind_images.sh "$DIND" busybox:1.36 python:3.12 alpine:3.20 quay.io/libpod/registry:2.8.2
       # The full-disk L2 case fills a tmpfs mounted for it: the suite's
       # container may not create the user namespace it would mount one in.
       - name: make test-${{ matrix.suite }}
