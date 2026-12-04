@@ -21,7 +21,7 @@ const (
 // once: LastFiredAt is the scheduled time of the newest occurrence that was
 // handled, so a manual order in between is not overridden again.
 //
-// Ownership: tenant.
+// Ownership: tenant, from Deployment.
 type LifecycleSchedule struct {
 	ID           uint   `gorm:"primaryKey"`
 	DeploymentID uint   `gorm:"index;not null"`

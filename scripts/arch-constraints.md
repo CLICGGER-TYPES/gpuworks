@@ -502,42 +502,45 @@ go run ./scripts/structcount -dir internal/server/store \
 
 ### store_entities_without_ownership（初值 0，2026-12-01）
 
-意图：每个核心实体类型都写明归属（ADR 0094 决策 9.1），并且与决策 9 的三份封闭清单一致。
-数的是 `internal/server/store`、`internal/server/store/zstack/cloud` 与 `internal/server/store/pstate` 里带 GORM 标签的导出结构体：文档注释里没有 `// Ownership: tenant.` 或 `// Ownership: platform.` 一行、或这行与清单不符、或类型不在任何一份清单里、或同时在两份里的，各算一个；清单上写了却找不到这个类型的，也算一个。
+意图：每个核心实体类型都写明归属（ADR 0094 决策 9.1），并且与决策 9 的封闭清单一致（第 2 步的分类按 ADR 0099 决策 1）。
+数的是 `internal/server/store`、`internal/server/store/zstack/cloud` 与 `internal/server/store/pstate` 里带 GORM 标签的导出结构体：文档注释里没有 `// Ownership:` 一行、这行不是认识的写法、或与清单不符、或类型不在任何一份清单里、或同时在两份里的，各算一个；清单上写了却找不到这个类型的，也算一个。
+认识的写法：`// Ownership: tenant.`（存 `tenant_id` 的租户数据）、`// Ownership: platform.`，以及租户子表的 `// Ownership: tenant, from <父类型>.`。子表有两个父行时写 `from P and Q`（两个外键，各到一个父表，如 `APIKeyDeployment` 的 `from APIKey and Deployment`）或 `from P or Q`（一个外键，父行在两张表之一，如 `InstanceEvent` 的 `from Deployment or DeletedDeployment`）。子表点名的父类型必须是本包的实体、并在存租户的清单上，否则也算一个：子表的租户取父行上存着的那一个（ADR 0099 决策 2）。
 
 ```sh
 CGO_ENABLED=0 go run ./scripts/structcount -dir internal/server/store -measure ownership \
-  -tenant "$ownership_tenant" -platform "$ownership_platform"
+  -tenant "$ownership_tenant" -child "$ownership_tenant_child" -platform "$ownership_platform"
 CGO_ENABLED=0 go run ./scripts/structcount -dir internal/server/store/zstack/cloud -measure ownership \
   -platform "$ownership_cloud"
 CGO_ENABLED=0 go run ./scripts/structcount -dir internal/server/store/pstate -measure ownership \
   -platform "$ownership_pstate"
 ```
 
-清单按包写在 `check_architecture.sh` 的 `ownership_tenant`、`ownership_platform`、`ownership_cloud`、`ownership_pstate` 里，与 ADR 0094 决策 9 的三份清单一一对应：租户数据（步骤已定的与第 2 步分类、在那之前按租户数据对待的）、`store` 的平台数据、`store/zstack/cloud` 的 `CloudHost` 与 `CloudResourceLease`（平台数据），以及 `pstate.Models()` 的推送状态表（都是平台数据）。每个包只传它自己的清单，清单上的名字在这个包里找不到也算一个。
+清单按包写在 `check_architecture.sh` 的 `ownership_tenant`、`ownership_tenant_child`、`ownership_platform`、`ownership_cloud`、`ownership_pstate` 里：`store` 的三份是存租户的租户数据（14 个）、租户子表（8 个）与平台数据（66 个），与 ADR 0094 决策 9 的清单经 ADR 0099 决策 1 分类后一一对应；`store/zstack/cloud` 的 `CloudHost` 与 `CloudResourceLease`，以及 `pstate.Models()` 的推送状态表，都是平台数据。每个包只传它自己的清单，清单上的名字在这个包里找不到也算一个。
 加 `-v` 逐个打印不符的类型。新增核心实体类型时，把它加进清单、写进 ADR，并给它写这行注释，三者在同一个改动里。
 不算实体的：没有 GORM 标签的结构体（DTO、扫描目标），以及未导出的类型（如迁移里冻结的旧表形状 `usersBaseline`、`userIdentitiesV252`）。
 
 ### store_tenant_tables_outside_handles（初值 0，2026-12-01）
 
-意图：生产代码只经租户句柄（`Store.InTenant`，`tenant_store.go`）或跨租户句柄（`cross_tenant.go`）读写租户数据表（ADR 0094 决策 5 的静态一层）。
-租户数据表今天是 `users` 与 `user_identities`。数两部分之和：
+意图：生产代码只经租户句柄（`Store.InTenant`，`tenant_store.go`）或跨租户句柄（`cross_tenant.go`）读写租户数据表与租户子表（ADR 0094 决策 5 的静态一层，子表见 ADR 0099 决策 2）。
+表与实体类型写在 `check_architecture.sh` 的两组变量里：存 `tenant_id` 的 `tenant_handle_tables`、`tenant_handle_types` 与它们的租户辅助函数 `tenant_handle_helpers`；租户子表的 `tenant_handle_child_tables`、`tenant_handle_child_types` 与子表辅助函数 `tenant_handle_child_helpers`（绑定句柄读出的父行的句柄方法，按 `类型:函数` 成对写，如 `InstanceEvent:events`：一个子表的辅助函数不算作另一个子表的）。今天前一组是 `users` 与 `user_identities`，子表一组是空的：真实的子表在 ADR 0099 第 3 步逐组加入，与动态检查的清单（`entities_tenant.go` 的 `tenantOwnedTables`、`tenantChildTables`）在同一个提交里。数两部分之和：
 
-- 文本里点名租户数据表的地方：`Table("users"…)`，以及读写这两张表的 SQL 文本（关键字不分大小写，含 `FROM`、`JOIN` 列表里逗号之后的表）；
-- 经 GORM 模型或目标读、改、删 `User`、`UserIdentity` 的语句（`First`、`Find`、`Count`、`Update`、`Delete`、`Save` 等）：目标或链上 `Model(…)` 的类型是这两个实体（本身、指针、切片，或字段），而链上没有调用任一租户辅助函数（句柄的 `users`、`identities`，`tenantUsers`、`tenantIdentities`、`credentialOwners`、`credentialOwnerLinks`）。链从局部变量开始时，追到赋给它的每一个值，有一个不经辅助函数就算；参数一律算作不经辅助函数。按 go/types 读，默认构建与 `dqlite` 构建各读一遍，同一处只算一次。
+- 文本里点名这些表的地方：`Table("users"…)`，以及读写它们的 SQL 文本（关键字不分大小写，含 `FROM`、`JOIN` 列表里逗号之后的表）；
+- 经 GORM 模型或目标读、改、删这些实体的语句（`First`、`Find`、`Count`、`Update`、`Delete`、`Save` 等）：目标或链上 `Model(…)` 的类型是这些实体（本身、指针、切片，或字段），而链上没有调用对应的辅助函数：存租户的实体要租户辅助函数（句柄的 `users`、`identities`，`tenantUsers`、`tenantIdentities`、`credentialOwners`、`credentialOwnerLinks`），子表的实体只认它自己的子表辅助函数（只加 `tenant_id = ?` 的租户辅助函数管不到没有这一列的表）。链从局部变量开始时，追到赋给它的每一个值，有一个不经辅助函数就算；参数一律算作不经辅助函数。按 go/types 读，默认构建与 `dqlite` 构建各读一遍，同一处只算一次。
 
 ```sh
 skip='^(tenant_store|cross_tenant|tenant_guard[a-z_]*|migrations|migration[a-z0-9_]*|import_sqlite[a-z0-9_]*)\.go$'
+tables='users|user_identities'   # tenant_handle_tables 与 tenant_handle_child_tables，以 | 连接
 find internal/server/store -type f -name '*.go' ! -name '*_test.go' | grep -vE "/${skip#^}" \
-  | xargs grep -nHiE 'Table\("[`"]?(users|user_identities)([^a-z0-9_]|$)|(FROM|INTO|UPDATE|JOIN)[[:space:]]+[`"]?(users|user_identities)([^a-z0-9_]|$)|(FROM|JOIN)[^"`]*,[[:space:]]*[`"]?(users|user_identities)([^a-z0-9_]|$)' \
+  | xargs grep -nHiE "Table\(\"[\`\"]?($tables)([^a-z0-9_]|\$)|(FROM|INTO|UPDATE|JOIN)[[:space:]]+[\`\"]?($tables)([^a-z0-9_]|\$)|(FROM|JOIN)[^\"\`]*,[[:space:]]*[\`\"]?($tables)([^a-z0-9_]|\$)" \
   | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | grep -c .
 CGO_ENABLED=0 go run ./scripts/structcount -dir internal/server/store -measure tenantqueries \
-  -type User,UserIdentity -tags dqlite -skip "$skip" \
-  -helpers users,identities,tenantUsers,tenantIdentities,credentialOwners,credentialOwnerLinks -v
+  -type User,UserIdentity -helpers users,identities,tenantUsers,tenantIdentities,credentialOwners,credentialOwnerLinks \
+  -child "" -childhelpers "" -tags dqlite -skip "$skip" -v
 ```
 
+子表上的原生 SQL（只有带 `markParentIDs` 绑定的句柄方法能发出，ADR 0099 决策 2）在文本里点名子表，所以它写在两层静态度量跳过的句柄文件里（`skip` 匹配的文件，今天是 `tenant_store.go`）；写在别处就算进这里。
 排除：两个句柄的文件本身；`tenant_guard*.go`（动态检查，只编进测试）；迁移（`migration*.go`、`migrations.go`，在两层检查之前运行）；导入（`import_sqlite*.go`，整表复制，写入时必须带 `tenant_id`，见 `writesTenant`）。
-插入不在其中：句柄在行上写好租户，忘了写的由动态检查与列上的 `CHECK` 拒绝（决策 6）。
+插入不在其中：句柄在行上写好租户，忘了写的由动态检查与列上的 `CHECK` 拒绝（决策 6）；子表的插入由动态检查读出新行的父行、核对它们的租户（ADR 0099 决策 2）。
 宁可多算的：链从多返回值赋给的变量开始时，算作不经辅助函数。
 测不到的写法：运行时拼出的 SQL 文本（`fmt.Sprintf`、字符串拼接），以及只在默认与 `dqlite` 之外的构建标签下编译的文件；这些由动态检查兜底（构建标签 `tenantguard`，`make test` 与 CI 都带它）。
 
@@ -1348,7 +1351,10 @@ grep -rnE '\b[A-Za-z_.]*[Rr]ole *(==|!=) *("admin"|[A-Za-z_.]*([Aa]dminRole|Role
 - `internal/server/kvbackend` 是叶子包，本仓库内只许 import `internal/accelerator`、`internal/engines`
   与 `internal/server/pdmode`（它只是一张后端描述表，渲染与门禁在 `internal/server/deploy`）；
 - `internal/server/distribution`（发布通道客户端，CLI 升级与 api 共用）不得 import 本仓库任何包，
-  免得 `selfinstall` 经由它依赖到 server 其余部分（ADR 0040）。
+  免得 `selfinstall` 经由它依赖到 server 其余部分（ADR 0040）；
+- `internal/server/proxyproto`（PROXY protocol 的解析器、来源列表与监听器）不得 import 本仓库任何包：
+  `serverconfig` 是叶子，要 import 它校验 `proxy_protocol_from`，它再依赖本仓库就会把 server 带进
+  `selfinstall`（ADR 0117）。
 
 **公开线格式模块**：`pkg/extapi`（插件与 server 之间的线格式）是自带 `go.mod` 的嵌套模块，根目录的
 `go list ./...` 进不去，所以脚本的「public wire module」一节单独硬性检查（违反即失败，不是预算）：

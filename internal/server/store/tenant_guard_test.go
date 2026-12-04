@@ -5,6 +5,8 @@ package store
 import (
 	"errors"
 	"testing"
+
+	"gorm.io/gorm"
 )
 
 // Run with the tag that compiles the check in, as make test does:
@@ -17,6 +19,14 @@ type guardNote struct {
 	ID     uint
 	UserID uint
 	User   User
+}
+
+// guardHolder holds a note, to join the note's account through two
+// associations.
+type guardHolder struct {
+	ID     uint
+	NoteID uint
+	Note   guardNote
 }
 
 // probe is a handle whose refusals come back as errors instead of ending the
@@ -92,6 +102,12 @@ func TestTenantGuardRefusesStatementsThatLeaveTheirTenant(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused(t, "a join of an association on users", h.Joins("User").Find(&[]guardNote{}).Error)
+	if err := st.DB().Exec("CREATE TABLE guard_holders (id integer PRIMARY KEY, note_id integer)").Error; err != nil {
+		t.Fatal(err)
+	}
+	refused(t, "a join of a nested association on users", h.Joins("Note.User").Find(&[]guardHolder{}).Error)
+	refused(t, "an inner join of a nested association on users", h.InnerJoins("Note.User").Find(&[]guardHolder{}).Error)
+	passed(t, "a join of an association on a platform table", h.Joins("Note").Find(&[]guardHolder{}).Error)
 	refused(t, "a join onto a subquery on users", h.Model(&ManagementSession{}).Joins("JOIN (?) AS u ON u.id = management_sessions.user_id", h.Model(&User{}).Select("id")).Find(&[]ManagementSession{}).Error)
 
 	// A table expression: GORM takes the alias for the table, or leaves the
@@ -202,4 +218,32 @@ func TestTenantGuardLeavesATestFilesOwnStatementsAlone(t *testing.T) {
 	if err := st.DB().Raw("SELECT count(*) FROM users").Scan(&n).Error; err != nil || n != 2 {
 		t.Fatalf("a test file's raw count on Store.DB() = %d (%v), want 2", n, err)
 	}
+}
+
+// A mark takes a db that has not started a statement, so the tagged mark (a
+// Session) and the untagged one (db itself) behave the same: the store's
+// db, a transaction and another mark are accepted, a db carrying conditions
+// is refused.
+func TestTenantMarksTakeOnlyAFreshDB(t *testing.T) {
+	st := openUserIdentitiesStore(t)
+	mustPanic := func(what string, mark func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Errorf("%s did not panic", what)
+			}
+		}()
+		mark()
+	}
+	_ = markTenant(st.db, DefaultTenantID)
+	_ = markParentIDs(markTenant(st.reader(), DefaultTenantID), "users", "id = ?", 1)
+	if err := st.db.Transaction(func(tx *gorm.DB) error {
+		_ = markAcrossTenants(tx)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mustPanic("markTenant on a chain", func() { markTenant(st.db.Where("id = ?", 1), DefaultTenantID) })
+	mustPanic("markAcrossTenants on a model", func() { markAcrossTenants(st.db.Model(&User{})) })
+	mustPanic("markParentIDs on a table", func() { markParentIDs(st.db.Table("users"), "users", "id = ?", 1) })
 }

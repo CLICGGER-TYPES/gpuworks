@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
@@ -348,6 +349,40 @@ func TestEvaluateCollectsIndependentFieldErrors(t *testing.T) {
 		if !fields[want] {
 			t.Fatalf("errors = %+v, want a %q entry", errors, want)
 		}
+	}
+}
+
+func TestEvaluateReportsAllContainerEnvConflictsWithOtherErrors(t *testing.T) {
+	h, st := automaticPlacementFixture(t)
+	modelID := automaticPlacementModel(t, st)
+	body := fmt.Sprintf(`{"model_id":%d,"node_uuid":"auto-big","engine":"vllm","container_overrides":{
+		"env":{"KEEP":"","DROP":"yes"},
+		"env_unset":[" DROP ","KEEP","DROP"],
+		"extra_mounts":[{"host_path":"relative","container_path":"/mnt"}],
+		"docker_args":["--network=host"]
+	}}`, modelID)
+	status, raw := evaluateForFieldErrors(t, h, body)
+	errors := fieldErrorsOf(t, raw)
+	if status != http.StatusOK || string(raw["ok"]) != "false" || len(errors) != 4 {
+		t.Fatalf("preview status=%d ok=%s errors=%+v, want 4 field errors", status, raw["ok"], errors)
+	}
+	var conflicts []string
+	var mountError, dockerError bool
+	for _, item := range errors {
+		switch item.Field {
+		case deployment.FieldContainerEnv:
+			if item.Code != messages.ErrorContainerEnvSetAndUnset {
+				t.Fatalf("unexpected environment error: %+v", item)
+			}
+			conflicts = append(conflicts, fmt.Sprint(item.Params["key"]))
+		case deployment.FieldContainerMounts:
+			mountError = item.Code == ErrorMountHostPath
+		case deployment.FieldContainerDocker:
+			dockerError = item.Code == ErrorDockerArgPlatformManaged
+		}
+	}
+	if fmt.Sprint(conflicts) != "[DROP KEEP]" || !mountError || !dockerError {
+		t.Fatalf("preview errors = %+v, want each conflicting key plus the mount and Docker errors", errors)
 	}
 }
 

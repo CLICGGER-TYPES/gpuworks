@@ -17,6 +17,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/expose"
 	"gpuworks.ai/gpuworks/internal/server/proxy"
+	"gpuworks.ai/gpuworks/internal/server/proxyproto"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 )
 
@@ -39,15 +40,17 @@ func newTrackingListener(inner net.Listener, functions []string) *trackingListen
 
 // listenAll opens every binding, or none: a server that could bind only some
 // of its addresses would serve a subset of its functions without saying so.
-func listenAll(bindings []serverconfig.Binding) ([]*trackingListener, error) {
+// Each socket reads PROXY protocol headers by entries (listener_proxy.go).
+func listenAll(bindings []serverconfig.Binding, entries proxyproto.Sources, log *slog.Logger) ([]*trackingListener, error) {
 	var lns []*trackingListener
+	refusals := newProxyRefusalLog(log)
 	for _, b := range bindings {
 		raw, err := net.Listen("tcp", b.Addr)
 		if err != nil {
 			closeAll(lns)
 			return nil, fmt.Errorf("listen on %s: %w", b.Addr, err)
 		}
-		lns = append(lns, newTrackingListener(raw, b.Functions))
+		lns = append(lns, newTrackingListener(proxyListener(raw, entries, refusals), b.Functions))
 	}
 	return lns, nil
 }
@@ -79,7 +82,9 @@ func exposeOrigin(lns []*trackingListener) string {
 type listenerFunctionsKey struct{}
 
 // connFunctions tags each connection with the functions of the socket that
-// accepted it; servedHere reads the tag.
+// accepted it; servedHere reads the tag. It runs on the accepting goroutine,
+// so it reads nothing from the connection: what the socket's own local
+// address says, never what a PROXY protocol header may say.
 func connFunctions(ctx context.Context, c net.Conn) context.Context {
 	if secure, ok := c.(*tls.Conn); ok {
 		c = secure.NetConn()
@@ -90,7 +95,7 @@ func connFunctions(ctx context.Context, c net.Conn) context.Context {
 			// A wildcard socket also accepts loopback, which serves everything.
 			fns = serverconfig.Functions
 		}
-		return context.WithValue(ctx, listenerFunctionsKey{}, fns)
+		return context.WithValue(withProxyConn(ctx, tc.Conn), listenerFunctionsKey{}, fns)
 	}
 	return ctx
 }
@@ -113,6 +118,7 @@ func servedHere(r *http.Request) (fn string, served bool) {
 // the address it arrived on.
 func listenerEntry(refuse, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = withArrival(r)
 		if _, served := servedHere(r); !served {
 			refuse.ServeHTTP(w, r)
 			return

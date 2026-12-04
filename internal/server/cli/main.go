@@ -83,7 +83,7 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 	case "serve":
 		if err := serve(log, rest, opt); err != nil && !errors.Is(err, flag.ErrHelp) {
 			if !errors.Is(err, errServeLogged) {
-				log.Error("server exited", failureAttrs(err)...)
+				log.Error("server exited", failureAttrs(opt.coded(err))...)
 			}
 			return 1
 		}
@@ -98,12 +98,12 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 		fmt.Println(selfinstall.ConsoleUpgradeProtocol)
 	case "install":
 		if err := installCommand(cmdContext(), rest, opt); err != nil && !errors.Is(err, flag.ErrHelp) {
-			log.Error("install failed", "err", err)
+			opt.logFailure(log, "install failed", err)
 			return 1
 		}
 	case "upgrade":
 		if err := upgradeCommand(cmdContext(), rest, opt); err != nil && !errors.Is(err, flag.ErrHelp) {
-			log.Error("upgrade failed", "err", err)
+			opt.logFailure(log, "upgrade failed", err)
 			return 1
 		}
 	case "uninstall":
@@ -123,17 +123,17 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 		}
 	case "support-bundle":
 		if err := opt.supportBundle(cmdContext(), log, rest); err != nil && !errors.Is(err, flag.ErrHelp) {
-			log.Error("support bundle failed", "err", err)
+			opt.logFailure(log, "support bundle failed", err)
 			return 1
 		}
 	case "reset-password":
 		if err := opt.resetPassword(log, rest); err != nil && !errors.Is(err, flag.ErrHelp) {
-			log.Error("reset password failed", "err", err)
+			opt.logFailure(log, "reset password failed", err)
 			return 1
 		}
 	case "migrate":
 		if err := opt.migrate(log, rest); err != nil && !errors.Is(err, flag.ErrHelp) {
-			log.Error("migration failed", "err", err)
+			opt.logFailure(log, "migration failed", err)
 			return 1
 		}
 	case "plugin":
@@ -143,7 +143,7 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 				fmt.Fprintln(stderr, err)
 				return 2
 			}
-			log.Error("plugin failed", "err", err, "code", codeText(err))
+			log.Error("plugin failed", "err", err, "code", codeText(opt.coded(err)))
 			return 1
 		}
 	case "expose":
@@ -163,8 +163,13 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 	case "help", "-h", "--help":
 		usageTo(stderr, opt.Commands)
 	default:
+		if sub == selfinstall.ServiceStoppedStepsCommand && len(opt.ServiceStoppedSteps) > 0 {
+			// Only a build with stopped-service steps answers it; for the
+			// others it is an unknown subcommand, as it always was.
+			return opt.stoppedStepsCommand(cmdContext(), rest, os.Stdout, stderr)
+		}
 		if c := opt.command(sub); c != nil {
-			return runExtra(*c, log, rest, stderr, opt.Extensions)
+			return runExtra(*c, log, rest, stderr, opt)
 		}
 		fmt.Fprintf(stderr, "unknown subcommand %q\n", sub)
 		usageTo(stderr, opt.Commands)
@@ -188,6 +193,7 @@ func serve(log *slog.Logger, args []string, opt Options) (err error) {
 	fs.StringVar(&cfg.DataDir, "data", cfg.DataDir, "data directory")
 	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "sqlite database path")
 	fs.StringVar(&cfg.TrustedProxies, "trusted-proxies", cfg.TrustedProxies, "comma-separated proxy IPs/CIDRs allowed to supply X-Forwarded-* headers")
+	fs.StringVar(&cfg.ProxyProtocolFrom, "proxy-protocol-from", cfg.ProxyProtocolFrom, "comma-separated IPs/CIDRs of TCP entries whose connections must begin with a PROXY protocol header")
 	fs.Int64Var(&cfg.ProxyMaxBodyBytes, "proxy-max-body-bytes", cfg.ProxyMaxBodyBytes, "max /v1 request body spooled to disk before routing (413 beyond)")
 	fs.BoolVar(&cfg.RecoveryEnabled, "recovery-enabled", cfg.RecoveryEnabled, "enable SSH out-of-band agent recovery")
 	fs.DurationVar(&cfg.RecoveryGracePeriod, "recovery-grace-period", cfg.RecoveryGracePeriod, "wait after disconnect before SSH recovery")
@@ -271,7 +277,7 @@ func serve(log *slog.Logger, args []string, opt Options) (err error) {
 	defer func() {
 		if err != nil {
 			err = explainFullDisk(err, cfg.DataDir)
-			log.Error("server exited", failureAttrs(err)...)
+			log.Error("server exited", failureAttrs(opt.coded(err))...)
 			err = fmt.Errorf("%w: %w", errServeLogged, err)
 		}
 	}()
@@ -315,7 +321,7 @@ func serve(log *slog.Logger, args []string, opt Options) (err error) {
 	}
 	defer releaseLock()
 
-	pending, installLayout, err := guardConsoleUpgrade(cfg, log)
+	pending, installLayout, err := guardConsoleUpgrade(cfg, log, opt.startPolicy(cfg))
 	if err != nil {
 		return err
 	}
@@ -336,6 +342,12 @@ func serve(log *slog.Logger, args []string, opt Options) (err error) {
 	}
 	return a.Run(ctx)
 }
+
+// CommandContext is the context install, upgrade and the other long
+// commands run under: cancelled on SIGINT and SIGTERM, after which those
+// signals have their default action again. A build's tests run its
+// install and upgrade under it to see what a Ctrl-C does.
+func CommandContext() context.Context { return cmdContext() }
 
 // cmdContext is cancelled on the signals that should interrupt a long command
 // (an install that is waiting for the service to come up, an upgrade that is
@@ -502,7 +514,8 @@ func usageTo(w io.Writer, extra []Command) {
 
 usage:
   gpuworks serve [--config server.yaml] [--addr :8800] [--data ./data]
-                 [--trusted-proxies CIDRS] [--log-file PATH] [--log-max-size 10MB] [--log-keep 20]
+                 [--trusted-proxies CIDRS] [--proxy-protocol-from CIDRS]
+                 [--log-file PATH] [--log-max-size 10MB] [--log-keep 20]
                  [--log-level info] [--stall-report-after 3s] [--supervise]
   gpuworks reset-password [--user admin] [--password NEW_PASSWORD] [--data DIR] [--db PATH]
   gpuworks migrate [--data ./data] [--db PATH]

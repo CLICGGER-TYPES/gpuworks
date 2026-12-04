@@ -36,7 +36,7 @@ func checkJoinedMaterialReadiness(ctx context.Context, session *ClusterRaftSessi
 	if err != nil || bundle == nil || bundle.info.ClusterID != session.info.ClusterID || bundle.info.CAFingerprint != session.info.CAFingerprint || bundle.info.Protocol != session.info.Protocol || bundle.info.PublicURL != session.info.EnrollmentOrigin {
 		return materialReadinessFailure(ctx, err)
 	}
-	localKey, err := bundle.trust.VerifyMember(bundle.tls.Certificates[0].Leaf, time.Now().UTC())
+	localKey, err := bundle.trust.VerifyMember(bundle.leaf(), time.Now().UTC())
 	if err != nil || localKey != session.info.KeyFingerprint {
 		return materialReadinessFailure(ctx, err)
 	}
@@ -51,10 +51,10 @@ func checkJoinedStoreMaterialReadiness(ctx context.Context, st *store.Store, bun
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if st == nil || bundle == nil || bundle.trust == nil || bundle.tls == nil || len(bundle.tls.Certificates) != 1 || bundle.tls.Certificates[0].Leaf == nil || memberID == 0 {
+	if st == nil || bundle == nil || bundle.trust == nil || bundle.tls == nil || !bundle.hasCertificate() || memberID == 0 {
 		return false, nil
 	}
-	localKey, err := bundle.trust.VerifyMember(bundle.tls.Certificates[0].Leaf, time.Now().UTC())
+	localKey, err := bundle.trust.VerifyMember(bundle.leaf(), time.Now().UTC())
 	if err != nil {
 		return materialReadinessFailure(ctx, err)
 	}

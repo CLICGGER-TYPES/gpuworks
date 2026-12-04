@@ -117,7 +117,7 @@ func InitializeEnrollmentWithTier(ctx context.Context, cfg Config, listen, publi
 		if err != nil {
 			return result, err
 		}
-		certificate, err := issuer.IssueMember(csr, fingerprint, publicAddress, now, identity.MaxMemberLifetime)
+		certificate, err := issuer.IssueMember(csr, fingerprint, publicAddress, now, identity.MemberLifetime)
 		if err != nil {
 			return result, err
 		}

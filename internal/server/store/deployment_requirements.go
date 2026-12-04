@@ -36,7 +36,7 @@ func PlacementStrategies() []PlacementStrategy {
 // deleting a network or draining a node has to ask - rather than a scan of
 // every deployment's placement document.
 //
-// Ownership: tenant.
+// Ownership: tenant, from Deployment.
 type DeploymentNodeRequirement struct {
 	DeploymentID uint   `gorm:"primaryKey;autoIncrement:false"`
 	Key          string `gorm:"primaryKey;size:128;index:idx_deployment_node_requirements_key_value,priority:1"`

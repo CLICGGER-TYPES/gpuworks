@@ -725,6 +725,7 @@
     "REQUEST_FIELD_MISPLACED": "This request does not take {{field}} there; state it as {{use}} and send again.",
     "ENGINE_INVALID": "Unknown engine “{{engine}}”.",
     "EXTRA_ARGS_INVALID": "The extra arguments cannot be parsed: {{detail}}",
+    "CONTAINER_ENV_SET_AND_UNSET": "The environment variable {{key}} is both set and removed. Remove it from either list.",
     "EXTRA_ARGS_JSON_INVALID": "The value of {{flag}} must be valid JSON, but got {{value}}. The text box is split like a shell command line, so wrap JSON in single quotes, e.g. {{flag}} '{\"key\":\"value\"}'.",
     "ASCEND_SLEEP_ADDITIONAL_CONFIG_INVALID": "Sleep mode on Ascend needs the template's {{flag}} to be a JSON object so the platform can set weight_nz_mode to 0, but it is {{value}}. Fix the template, or turn sleep off.",
     "ASCEND_SLEEP_WEIGHT_NZ_CONFLICT": "Sleep mode on Ascend requires weight_nz_mode=0, but {{flag}} in the extra arguments sets it to {{value}}. Remove weight_nz_mode (the platform sets it to 0), or turn sleep off.",
@@ -992,6 +993,7 @@
     "CLUSTER_INVITATION_REQUIRED": "Cluster enrollment requires an invitation.",
     "CLUSTER_IDENTITY_MISMATCH": "The cluster identity does not match the invitation.",
     "CLUSTER_ADMISSION_REJECTED": "The cluster rejected this enrollment.",
+    "CLUSTER_CERTIFICATE_RENEWAL_REFUSED": "This cluster member may not renew its certificate: it is no longer admitted, or its admission no longer matches its certificate. Join it again with a new invitation.",
     "GATEWAY_TIMEOUT": "Upstream timed out",
     "INSUFFICIENT_STORAGE": "Insufficient storage",
     "INVALID_API_KEY": "The API key is missing or invalid.",
@@ -1179,7 +1181,9 @@
     "IDENTITY_SOURCE_CONFLICT": "The identity source {{source}} belongs to another extension, or this extension did not declare it.",
     "IDENTITY_SOURCE_UNAVAILABLE": "Signing in through this identity source is not available now. Sign in another way, or ask an administrator.",
     "IDENTITY_SIGN_IN_FAILED": "{{label}} did not confirm this sign-in. Try again, or sign in another way.",
-    "IMAGE_DRIVER_TOO_OLD": "Node {{node}} has NVIDIA driver {{driver}}, older than {{minimum_driver}}, which the platform's {{framework}} {{framework_version}} image {{image}} needs; it cannot start there. Upgrade the node's driver or choose another node."
+    "IMAGE_DRIVER_TOO_OLD": "Node {{node}} has NVIDIA driver {{driver}}, older than {{minimum_driver}}, which the platform's {{framework}} {{framework_version}} image {{image}} needs; it cannot start there. Upgrade the node's driver or choose another node.",
+    "CONTAINER_LIMIT_INVALID": "{{resource}} {{value}} is not a limit. Use 0 to inherit, -1 for no limit, or a positive amount.",
+    "CONTAINER_MEMORY_LIMIT_BELOW_LAUNCH_NEED": "The memory limit of {{limit_gib}} GiB is below the {{need_gib}} GiB the engine writes in full (CPU memory tier {{tier_gib}} GiB, CPU offload {{offload_gib}} GiB), so the container would be killed while loading. Raise the limit to at least {{need_gib}} GiB."
   },
   "apiErrorDetail": "{{category}}: {{detail}}",
   "checkStatus": {

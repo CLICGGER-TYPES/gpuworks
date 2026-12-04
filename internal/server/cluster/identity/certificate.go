@@ -23,6 +23,13 @@ import (
 
 const MaxMemberLifetime = 365 * 24 * time.Hour
 
+// MemberIssueBackdate is how far before the issuer's clock a member
+// certificate starts. Member TLS checks validity at each side's own clock
+// with no further tolerance, so this is the largest amount another member's
+// clock may run behind the issuer's and still accept a new certificate at
+// once (docs/adr/0119). Issuance never starts before the authority does.
+const MemberIssueBackdate = time.Hour
+
 // Authority is an explicitly loaded cluster signing authority. Keep its private
 // material out of public enrollment responses, logs and resource previews.
 type Authority struct {
@@ -163,7 +170,7 @@ func (a *Authority) IssueMemberWithAdditionalHost(csrPEM []byte, admittedKey, ad
 	if err != nil {
 		return nil, err
 	}
-	start, end := now.UTC().Add(-5*time.Minute), now.UTC().Add(lifetime)
+	start, end := now.UTC().Add(-MemberIssueBackdate), now.UTC().Add(lifetime)
 	if start.Before(a.certificate.NotBefore) {
 		start = a.certificate.NotBefore
 	}

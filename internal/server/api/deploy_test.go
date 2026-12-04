@@ -199,7 +199,7 @@ func TestCloneDeploymentPreservesConfigurationWithNewIdentity(t *testing.T) {
 		QuickParams:              `{"max_model_len":8192,"speculative_algorithm":"draft_model","speculative_draft_model":"/models/draft","speculative_tokens":5}`,
 		ExtraArgs:                `--foo "two words"`,
 		Env:                      `{"HF_HOME":"/cache/hf","TOKENIZER_MODE":"fast"}`,
-		ContainerOverrides:       `{"model_mount_path":"/weights","extra_mounts":[{"host_path":"/srv/data","container_path":"/data","read_only":true}]}`,
+		ContainerOverrides:       `{"model_mount_path":"/weights","env":{"LEGACY":"set"},"env_unset":["LEGACY"],"extra_mounts":[{"host_path":"/srv/data","container_path":"/data","read_only":true}]}`,
 		Replicas:                 3,
 		VRAMLimitBytes:           24 << 30,
 		PartitionBackend:         "nvidia-hami",

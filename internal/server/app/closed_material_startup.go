@@ -4,7 +4,6 @@ package app
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"net/http"
 	"time"
@@ -63,11 +62,7 @@ func registerClosedMaterialUnavailable(router chi.Router, bundle *enrollmentBund
 			http.Error(w, "member authentication rejected", http.StatusForbidden)
 			return
 		}
-		provider, err := x509.ParseCertificate(bundle.tls.Certificates[0].Certificate[0])
-		if err != nil {
-			refuseUnstartedMaterialReceiver(w)
-			return
-		}
+		provider := bundle.leaf()
 		providerKey, err := bundle.trust.VerifyMember(provider, time.Now().UTC())
 		if err != nil {
 			refuseUnstartedMaterialReceiver(w)

@@ -60,10 +60,11 @@ func (r *evaluateState) resolveTemplate() bool {
 	} else if err := r.s.ValidateMountModels(r.req); err != nil {
 		r.errs.add(FieldContainerMounts, err)
 	}
-	// Every refused docker arg, at once, beside the docker args field.
-	// Materialization would refuse only the first, and its errors start on
-	// the extra args field.
-	ownOverrides, _ := RequestContainerOverrides(r.req.ContainerOverrides)
+	// Report every environment conflict and refused Docker arg in one preview.
+	ownOverrides, _ := decodeRequestContainerOverrides(r.req.ContainerOverrides)
+	for _, err := range containerEnvErrors(ownOverrides) {
+		r.errs.add(FieldContainerEnv, err)
+	}
 	for _, err := range deploy.DockerArgErrors(ownOverrides.DockerArgs, ownOverrides.ShmBytes) {
 		r.errs.add(FieldContainerDocker, err)
 	}

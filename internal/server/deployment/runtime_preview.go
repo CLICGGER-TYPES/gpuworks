@@ -103,6 +103,17 @@ func resolveRequestLaunch(input deploy.ResolveLaunchInput, raw map[string]any, c
 // container_overrides object. The image is an artifact reference and
 // contributes nothing (ADR 0031); what the request states is the whole layer.
 func RequestContainerOverrides(raw map[string]any) (deploy.ContainerOverrides, error) {
+	overrides, err := decodeRequestContainerOverrides(raw)
+	if err != nil {
+		return overrides, err
+	}
+	if conflicts := containerEnvErrors(overrides); len(conflicts) > 0 {
+		return overrides, conflicts[0]
+	}
+	return overrides, nil
+}
+
+func decodeRequestContainerOverrides(raw map[string]any) (deploy.ContainerOverrides, error) {
 	if raw == nil {
 		return deploy.ContainerOverrides{}, nil
 	}
@@ -111,4 +122,17 @@ func RequestContainerOverrides(raw map[string]any) (deploy.ContainerOverrides, e
 		return deploy.ContainerOverrides{}, fmt.Errorf("invalid container overrides: %w", err)
 	}
 	return deploy.DecodeContainerOverrides(encoded)
+}
+
+func containerEnvErrors(overrides deploy.ContainerOverrides) []error {
+	var conflicts []error
+	for _, key := range overrides.EnvUnset {
+		key = strings.TrimSpace(key)
+		if _, exists := overrides.Env[key]; exists && key != "" {
+			conflicts = append(conflicts, productError(messages.ErrorContainerEnvSetAndUnset,
+				fmt.Sprintf("environment variable %q is both set and removed. Remove it from either env or env_unset", key),
+				map[string]any{"key": key}))
+		}
+	}
+	return conflicts
 }

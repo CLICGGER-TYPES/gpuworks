@@ -35,7 +35,7 @@ func TestRuntimeDqliteAddressActivationRecoversPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedKey, err := bundle.trust.VerifyMember(bundle.tls.Certificates[0].Leaf, time.Now())
+	seedKey, err := bundle.trust.VerifyMember(bundle.leaf(), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

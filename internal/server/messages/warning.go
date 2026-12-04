@@ -85,6 +85,16 @@ const (
 	// can then read and signal. Allowed and warned the same way. Params: arg,
 	// option.
 	WarningDockerArgSharedPID = "DOCKER_ARG_SHARED_PID"
+	// Container CPU and memory limit warnings (ADR 0121; their error
+	// siblings are in container_resources.go).
+	// WarningContainerMemoryLimitTight: the memory limit {limit_gib} GiB
+	// leaves less than {want_gib} GiB, the floor plus the /dev/shm headroom
+	// and the engine's process overhead.
+	WarningContainerMemoryLimitTight = "CONTAINER_MEMORY_LIMIT_TIGHT"
+	// WarningContainerCPULimitBelowEngineNeed: the CPU limit {limit_cores}
+	// cores is below the {required_cores} the API servers, DP ranks and GPU
+	// workers need; the engine starts, only slower.
+	WarningContainerCPULimitBelowEngineNeed = "CONTAINER_CPU_LIMIT_BELOW_ENGINE_NEED"
 )
 
 // WarningKubeEnginePortsOutside: an edit of a Kubernetes entry's engine_ports

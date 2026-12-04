@@ -93,17 +93,33 @@ store_prod_files() {
 # (import_sqlite*.go, which copies whole tables and must write tenant_id).
 tenant_table_skip='^(tenant_store|cross_tenant|tenant_guard[a-z_]*|migrations|migration[a-z0-9_]*|import_sqlite[a-z0-9_]*)\.go$'
 
+# The tables and entity types both static measures of the tenant handles
+# check (ADR 0094 decision 5): tenant_handle_tables store tenant_id and are
+# scoped by the tenant helpers; tenant_handle_child_tables are tenant child
+# tables (ADR 0099 decision 2), which store no tenant and are scoped only by
+# their own child-table helpers, the handle methods that bind the parent rows
+# they read, given as Type:helper pairs (InstanceEvent:events). Each list
+# grows with the tables a commit moves onto the handles, in that commit; the dynamic check's lists (tenantOwnedTables and
+# tenantChildTables in internal/server/store/entities_tenant.go) grow with it.
+tenant_handle_tables="users,user_identities"
+tenant_handle_types="User,UserIdentity"
+tenant_handle_helpers="users,identities,tenantUsers,tenantIdentities,credentialOwners,credentialOwnerLinks"
+tenant_handle_child_tables=""
+tenant_handle_child_types=""
+tenant_handle_child_helpers=""
+
 # tenant_table_hits prints "file:line:text" for every production store line
-# that names a tenant-owned table (users, user_identities) in text outside
-# the tenant and cross-tenant handles: Table("users"...), or SQL text that
-# reads or writes either table, in any case and after a comma of a FROM or
+# that names a table of tenant_handle_tables or tenant_handle_child_tables in
+# text outside the tenant and cross-tenant handles: Table("users"...), or SQL
+# text that reads or writes one, in any case and after a comma of a FROM or
 # JOIN list. Statements that reach the tables through a GORM model or
 # destination are counted by type instead (structcount -measure
 # tenantqueries).
 tenant_table_hits() {
+  tenant_tables_re=$(printf '%s,%s' "$tenant_handle_tables" "$tenant_handle_child_tables" | tr ',' '\n' | grep . | paste -sd'|' -)
   store_prod_files \
     | grep -vE "/${tenant_table_skip#^}" \
-    | xargs grep -nHiE 'Table\("[`"]?(users|user_identities)([^a-z0-9_]|$)|(FROM|INTO|UPDATE|JOIN)[[:space:]]+[`"]?(users|user_identities)([^a-z0-9_]|$)|(FROM|JOIN)[^"`]*,[[:space:]]*[`"]?(users|user_identities)([^a-z0-9_]|$)' 2>/dev/null \
+    | xargs grep -nHiE "Table\(\"[\`\"]?($tenant_tables_re)([^a-z0-9_]|\$)|(FROM|INTO|UPDATE|JOIN)[[:space:]]+[\`\"]?($tenant_tables_re)([^a-z0-9_]|\$)|(FROM|JOIN)[^\"\`]*,[[:space:]]*[\`\"]?($tenant_tables_re)([^a-z0-9_]|\$)" 2>/dev/null \
     | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true
 }
 
@@ -234,14 +250,17 @@ controller_struct_count() {
 
 # --- measurements ----------------------------------------------------------
 
-# The closed lists of ADR 0094 decision 9: which core entity types are tenant
-# data (decided, and those classified in step 2, treated as tenant data until
-# then) and which are platform data, per package (store, store/zstack/cloud,
-# store/pstate). store_entities_without_ownership compares
-# each entity's `// Ownership:` line with them. A new entity type goes into a
-# list here, into the ADR, and gets its comment, in the same change.
-ownership_tenant="User,UserIdentity,APIKey,APIKeyDeployment,ManagementSession,PlatformToken,SignInTicket,Deployment,DeploymentNodeRequirement,DeletedDeployment,Instance,InstanceEvent,InstanceModelFile,LifecycleSchedule,Model,ModelFile,InferenceModel,InferenceSpecRow,Image,ImageNode,ImageSeries,PullSourceRule,PullSourceRuleEndpoint,PullSourceRuleRequirement,PullProxy,PullProxyRequirement,SyncGroup,SyncGroupRequirement,SourceCredential,Batch,BatchFile,BatchMetadata,BenchmarkRun,BenchmarkPoint,UsageHourly,UsageDaily,UsageRolledDay,UsageRollupState,NoticeRead,ClientRequestClaim,TerminalSession"
-ownership_platform="Node,GPU,CardHealthEpisode,DeletedNode,AgentUpgradeRun,AgentUpgradeItem,NodeSSHCredential,PlatformSSHKey,KubeCluster,KubeClusterPool,SlurmCluster,SlurmGPUNode,Provider,ProviderInstance,ProviderBootstrapToken,Storage,StorageNode,StorageNodeState,StorageCacheOperation,Network,NetworkAttachment,NetworkTestRun,ClusterIdentity,ClusterInvitation,ClusterAdmission,ActionDrainBarrier,ActionGrantReservation,ActionGrantRosterRecord,ActionGrantRosterMemberRecord,ActionRosterDrainBarrier,MaterialManifestRecord,MaterialRemoteReceipt,MaterialReplica,OfflineBlobGCClaim,CommittedNotification,PriorityClass,Setting,AIConfig,PluginFloor,PluginMarker,PluginRevocation,PluginTrustRoot,PluginTrustSerial,SchemaMigration,DataStep,NamespaceMigration,Profile,Tenant"
+# The closed lists of ADR 0094 decision 9, classified by ADR 0099 decision 1,
+# per package (store, store/zstack/cloud, store/pstate): the tenant data
+# that stores tenant_id, the tenant child tables (which take the tenant from
+# a parent row and name it in `// Ownership: tenant, from <parent>.`), and
+# the platform data. store_entities_without_ownership compares each entity's
+# `// Ownership:` line with them, and a child's parents with the tenant list.
+# A new entity type goes into a list here, into the ADRs, and gets its
+# comment, in the same change.
+ownership_tenant="User,UserIdentity,APIKey,ManagementSession,PlatformToken,SignInTicket,Deployment,DeletedDeployment,Instance,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily"
+ownership_tenant_child="DeploymentNodeRequirement,LifecycleSchedule,InstanceEvent,InstanceModelFile,BenchmarkPoint,BatchMetadata,APIKeyDeployment,NoticeRead"
+ownership_platform="Node,GPU,CardHealthEpisode,DeletedNode,AgentUpgradeRun,AgentUpgradeItem,NodeSSHCredential,PlatformSSHKey,KubeCluster,KubeClusterPool,SlurmCluster,SlurmGPUNode,Provider,ProviderInstance,ProviderBootstrapToken,Storage,StorageNode,StorageNodeState,StorageCacheOperation,Network,NetworkAttachment,NetworkTestRun,ClusterIdentity,ClusterInvitation,ClusterAdmission,ActionDrainBarrier,ActionGrantReservation,ActionGrantRosterRecord,ActionGrantRosterMemberRecord,ActionRosterDrainBarrier,MaterialManifestRecord,MaterialRemoteReceipt,MaterialReplica,OfflineBlobGCClaim,CommittedNotification,PriorityClass,Setting,AIConfig,PluginFloor,PluginMarker,PluginRevocation,PluginTrustRoot,PluginTrustSerial,SchemaMigration,DataStep,NamespaceMigration,Profile,Tenant,Model,ModelFile,InferenceModel,InferenceSpecRow,ImageSeries,Image,ImageNode,PullSourceRule,PullSourceRuleEndpoint,PullSourceRuleRequirement,PullProxy,PullProxyRequirement,SyncGroup,SyncGroupRequirement,SourceCredential,UsageRolledDay,UsageRollupState,TerminalSession"
 ownership_cloud="CloudHost,CloudResourceLease"
 ownership_pstate="Owner,AvailabilityTable,AvailabilityRow,AvailabilityStep,AvailabilityLimit,FleetCapacity,CapacityStep,CapacityKeep,NodeHold,Banner,BannerStep,Attestation,NoticeParam,Down,Override,Clock,Marker"
 
@@ -348,15 +367,17 @@ measure() {
     ;;
   store_tenant_tables_outside_handles)
     # ADR 0094 decision 5, static layer: statements on a tenant-owned table
-    # outside the handles, named in text (tenant_table_hits) or reached
-    # through a GORM model or destination of User or UserIdentity, found
-    # with go/types in the default and the dqlite build. Intent and the
-    # -v command that lists them: scripts/arch-constraints.md.
+    # or a tenant child table outside the handles, named in text
+    # (tenant_table_hits) or reached through a GORM model or destination of
+    # their entity types (tenant_handle_types, tenant_handle_child_types),
+    # found with go/types in the default and the dqlite build. Intent and
+    # the -v command that lists them: scripts/arch-constraints.md.
     text=$(tenant_table_hits | grep -c . || true)
     tq_err=$(mktemp)
     if typed=$(CGO_ENABLED=0 go run ./scripts/structcount -dir internal/server/store -measure tenantqueries \
-      -type User,UserIdentity -tags dqlite -skip "$tenant_table_skip" \
-      -helpers users,identities,tenantUsers,tenantIdentities,credentialOwners,credentialOwnerLinks 2>"$tq_err"); then
+      -type "$tenant_handle_types" -helpers "$tenant_handle_helpers" \
+      -child "$tenant_handle_child_types" -childhelpers "$tenant_handle_child_helpers" \
+      -tags dqlite -skip "$tenant_table_skip" 2>"$tq_err"); then
       echo $((text + typed))
     else
       sed 's/^/    /' "$tq_err" >&2
@@ -382,11 +403,11 @@ measure() {
     ;;
   store_entities_without_ownership)
     # Exported GORM entity types of store, store/zstack/cloud and store/pstate
-    # whose doc comment lacks its `// Ownership:` line or disagrees with ADR
-    # 0094 decision 9's closed lists (above). Intent:
-    # scripts/arch-constraints.md.
+    # whose doc comment lacks its `// Ownership:` line or disagrees with the
+    # closed lists (above), and children whose parents are not on the tenant
+    # list. Intent: scripts/arch-constraints.md.
     a=$(CGO_ENABLED=0 go run ./scripts/structcount -dir internal/server/store -measure ownership \
-      -tenant "$ownership_tenant" -platform "$ownership_platform" 2>/dev/null) || a=NOTFOUND
+      -tenant "$ownership_tenant" -child "$ownership_tenant_child" -platform "$ownership_platform" 2>/dev/null) || a=NOTFOUND
     b=$(CGO_ENABLED=0 go run ./scripts/structcount -dir internal/server/store/zstack/cloud -measure ownership \
       -platform "$ownership_cloud" 2>/dev/null) || b=NOTFOUND
     c=$(CGO_ENABLED=0 go run ./scripts/structcount -dir internal/server/store/pstate -measure ownership \
@@ -1182,6 +1203,7 @@ tree_forbids ./internal/server/mcp 'gpuworks/' 'mcp speaks the protocol only: it
 tree_forbids ./internal/agent/gpu/cardsmoke 'gpuworks/' 'cardsmoke schedules attempts and knows no vendor'
 tree_forbids ./internal/agent/gpu/pcicards 'gpuworks/internal/agent' 'pcicards reads sysfs and knows nothing of the agent'
 tree_forbids ./internal/server/slurmboot 'gpuworks/' 'slurmboot imports nothing from this repository (a leaf: parameters in, script text out)'
+tree_forbids ./internal/server/proxyproto 'gpuworks/' 'proxyproto imports nothing from this repository (a leaf: the PROXY protocol parser and listener, ADR 0117; serverconfig imports it)'
 
 # --- public wire module ------------------------------------------------------
 # pkg/extapi is a module of its own: the wire formats plugins import without

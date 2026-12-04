@@ -183,6 +183,9 @@ func ImportRuntimeSQLite(ctx context.Context, dataDir, dbPath string) (result st
 	if err := writeRecord(operationDir, record); err != nil {
 		return operationDir, err
 	}
+	if err := writeActivatedRecovery(operationDir); err != nil {
+		return operationDir, err
+	}
 	if err := os.Remove(marker); err != nil {
 		return operationDir, err
 	}
@@ -190,6 +193,27 @@ func ImportRuntimeSQLite(ctx context.Context, dataDir, dbPath string) (result st
 		return operationDir, err
 	}
 	return operationDir, nil
+}
+
+// activatedRecovery is recovery.txt once the replicated database is in
+// place (docs/adr/0093 amendment R5): what this directory still is, and
+// when it may go.
+const activatedRecovery = "This conversion finished: the replicated database replaced the SQLite one, which is archived here as original.db (with original.db-wal and original.db-shm when it had them); backup.db is a consistent copy of it.\n" +
+	"Once the new release is confirmed running, this directory may be deleted. It holds about two copies of the database. Do not delete it before then.\n" +
+	"Going back to the SQLite release loses every write made since the conversion, whether from this directory or from the snapshot an install or upgrade took before it in backups/ (the snapshot also holds the previous binary, master.key and server.yaml). To go back: stop the service, restore that snapshot, move gpuworks.db.dqlite and this directory aside, then start the service.\n"
+
+// writeActivatedRecovery replaces recovery.txt with activatedRecovery.
+func writeActivatedRecovery(operationDir string) error {
+	path := filepath.Join(operationDir, "recovery.txt")
+	next := path + ".next"
+	_ = os.Remove(next)
+	if err := writeNewSynced(next, []byte(activatedRecovery)); err != nil {
+		return err
+	}
+	if err := os.Rename(next, path); err != nil {
+		return err
+	}
+	return syncDir(operationDir)
 }
 
 func writeRecord(dir string, record importRecord) error {

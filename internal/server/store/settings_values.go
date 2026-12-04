@@ -47,6 +47,8 @@ func CheckSettingValue(key SettingKey, raw string) error {
 		err = decodeJSONBoolean(raw)
 	case SettingStoragePolicy:
 		_, err = decodeStoragePolicy(raw)
+	case SettingContainerResources:
+		_, err = decodeContainerResourcePolicy(raw)
 	case SettingControlPlane:
 		_, err = decodeControlPlaneIdentity(raw)
 	case SettingTerminalPolicy:

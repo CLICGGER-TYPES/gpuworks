@@ -63,21 +63,22 @@ func TestFlagsOverrideTheFile(t *testing.T) {
 	file := serverconfig.File{
 		Listen:  serverconfig.Listen{Console: []string{"10.0.0.1:8800"}},
 		DataDir: "/file/data", TrustedProxies: []string{"10.0.0.0/8", "::1/128"},
-		MetricsRetention: "168h", UdockerBundleSource: "/bundle",
+		ProxyProtocolFrom: []string{"192.0.2.21", "192.0.2.22/32"},
+		MetricsRetention:  "168h", UdockerBundleSource: "/bundle",
 		SessionIdleTimeout: "2h", SessionMaxLifetime: "72h",
 	}
 	cfg := app.DefaultConfig()
 	applyServerConfig(&cfg, file, map[string]bool{})
 	if len(cfg.Listen.Console) != 1 || cfg.ListenOverridden || cfg.DataDir != "/file/data" ||
-		cfg.TrustedProxies != "10.0.0.0/8,::1/128" || cfg.MetricsRetention != 168*time.Hour ||
+		cfg.TrustedProxies != "10.0.0.0/8,::1/128" || cfg.ProxyProtocolFrom != "192.0.2.21,192.0.2.22/32" || cfg.MetricsRetention != 168*time.Hour ||
 		cfg.UdockerBundleSource != "/bundle" || cfg.SessionIdleTimeout != 2*time.Hour || cfg.SessionMaxLifetime != 72*time.Hour {
 		t.Fatalf("file values = %+v", cfg)
 	}
 
 	cfg = app.DefaultConfig()
-	cfg.Addr, cfg.DataDir = "127.0.0.1:9000", "/flag/data"
-	applyServerConfig(&cfg, file, map[string]bool{"addr": true, "data": true})
-	if !cfg.Listen.Empty() || !cfg.ListenOverridden || cfg.Addr != "127.0.0.1:9000" || cfg.DataDir != "/flag/data" {
+	cfg.Addr, cfg.DataDir, cfg.ProxyProtocolFrom = "127.0.0.1:9000", "/flag/data", "198.51.100.21"
+	applyServerConfig(&cfg, file, map[string]bool{"addr": true, "data": true, "proxy-protocol-from": true})
+	if !cfg.Listen.Empty() || !cfg.ListenOverridden || cfg.Addr != "127.0.0.1:9000" || cfg.DataDir != "/flag/data" || cfg.ProxyProtocolFrom != "198.51.100.21" {
 		t.Fatalf("flag values = %+v", cfg)
 	}
 }

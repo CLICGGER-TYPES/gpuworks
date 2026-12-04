@@ -63,7 +63,7 @@ make demo       # 起 server + agent，验证接入/心跳/重连
   - `app` 只做装配：新功能的业务实现放自己的包，app 只留构造与适配；不往 `Run` 里直接加协程。
 - **新增持久化事实必须谨慎，存储形式不是豁免**：只有确实必要、且无法从现有数据推断/推导/计算得到时才新增。新增 JSON/text 列、往已有 JSON 里加 key，与加列加表同等对待。
 - **持久化默认用带类型的列/表**。JSON 列只用于整体读写的不透明快照（数据库不按其内部字段查询、排序、关联或局部更新），且必须：对应唯一一个具名 Go 类型并在列注释写明；不重复其他列已有的事实；形状变更同样要迁移或读时兼容，并带旧数据测试。禁止 `map[string]any` / `Extra` / `Meta` 式通用口袋，禁止一列多形态。
-- **为租户留门**（[ADR 0094](docs/adr/0094-tenant-as-ownership-scope.md) 决策 9 的四条约束，全文以 ADR 为准）：（1）核心实体在文档注释里写 `// Ownership: tenant.` 或 `// Ownership: platform.`，新的核心实体类型同时加进决策 9 的三份清单之一（预算 `store_entities_without_ownership`）；（2）账号实体不新增全局唯一键（预算 `store_global_unique_account_keys`）；（3）租户数据上新的列表方法在表带上租户之后挂在租户句柄上，跨租户视图名字以 `AcrossTenants` 结尾，store 之外不拿 `*gorm.DB`；（4）扩展契约读写租户数据时范围以调用方为界，不给租户数据表的整表全量，新的总线主题若携带租户数据，事件带上租户 id。平台数据不受此限，现有表里属于平台数据的清单见 ADR 0094 决策 9。
+- **为租户留门**（[ADR 0094](docs/adr/0094-tenant-as-ownership-scope.md) 决策 9 的四条约束，全文以 ADR 为准）：（1）核心实体在文档注释里写 `// Ownership: tenant.` 或 `// Ownership: platform.`，不存 `tenant_id`、从父行得出租户的子表写 `// Ownership: tenant, from <父类型>.`（两个父表时，两个外键各到一个父表写 `from P and Q`，一个外键、父行在两张表之一写 `from P or Q`；[ADR 0099](docs/adr/0099-resource-ownership-classified.md) 决策 2），新的核心实体类型同时加进决策 9 的清单之一（预算 `store_entities_without_ownership`）；（2）账号实体不新增全局唯一键（预算 `store_global_unique_account_keys`）；（3）租户数据上新的列表方法在表带上租户之后挂在租户句柄上，跨租户视图名字以 `AcrossTenants` 结尾，store 之外不拿 `*gorm.DB`；（4）扩展契约读写租户数据时范围以调用方为界，不给租户数据表的整表全量，新的总线主题若携带租户数据，事件带上租户 id。平台数据不受此限，现有表里属于平台数据的清单见 ADR 0094 决策 9。
 - server + agent 各为单静态二进制，`CGO_ENABLED=0`。
 - **entity 与 DTO 严格分离**：store 层是 GORM entity，api 层是 dto，二者不混用。
 - **事件发布不用 ORM 钩子**：写操作收敛进 `store` 显式方法，事务提交后 publish。

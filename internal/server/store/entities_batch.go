@@ -96,7 +96,7 @@ type Batch struct {
 
 // BatchMetadata is one key of a batch's caller-supplied metadata.
 //
-// Ownership: tenant.
+// Ownership: tenant, from Batch.
 type BatchMetadata struct {
 	BatchID string `gorm:"primaryKey;size:48"`
 	Key     string `gorm:"primaryKey;size:64"`

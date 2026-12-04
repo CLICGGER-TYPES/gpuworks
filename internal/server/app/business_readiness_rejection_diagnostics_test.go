@@ -127,7 +127,8 @@ func TestReadinessRejectionDiagnosticsPreserveAdmission(t *testing.T) {
 			if refusal == "" {
 				t.Fatalf("no refusal code expected for the reason %q", tc.reason)
 			}
-			wantHeaders := map[string]string{"Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff", businessRefusalHeader: refusal}
+			wantHeaders := map[string]string{"Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff",
+				"Retry-After": closedRetryAfter, businessRefusalHeader: refusal}
 			if len(rec.Header()) != len(wantHeaders) {
 				t.Fatalf("diagnostic changed rejection headers: %v", rec.Header())
 			}

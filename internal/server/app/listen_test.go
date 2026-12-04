@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/proxyproto"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 	"gpuworks.ai/gpuworks/internal/testenv/testport"
 )
@@ -240,7 +241,7 @@ func TestListenAllOpensEveryAddressOrNone(t *testing.T) {
 	}
 	defer busy.Close()
 	free := freePortFor(t, "127.0.0.3")
-	_, err = listenAll([]serverconfig.Binding{{Addr: "127.0.0.3:" + free, Functions: serverconfig.Functions}, {Addr: busy.Addr().String()}})
+	_, err = listenAll([]serverconfig.Binding{{Addr: "127.0.0.3:" + free, Functions: serverconfig.Functions}, {Addr: busy.Addr().String()}}, proxyproto.Sources{}, nil)
 	if err == nil || !strings.Contains(err.Error(), busy.Addr().String()) {
 		t.Fatalf("err = %v", err)
 	}

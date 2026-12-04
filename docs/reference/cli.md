@@ -70,6 +70,7 @@ gpuworks restarted (systemd)
 | `--data DIR` | `./data` | 数据目录 |
 | `--db PATH` | `<data>/gpuworks.db` | SQLite 路径 |
 | `--trusted-proxies CIDRS` | 空 | 允许提供 `X-Forwarded-For` 的代理 IP/CIDR，逗号分隔 |
+| `--proxy-protocol-from CIDRS` | 空 | 四层入口的源地址 IP/CIDR，逗号分隔；来自这些地址的连接必须以 PROXY protocol 头开始（[配置参考](configuration.md#server-配置文件-serveryaml)） |
 | `--metrics-retention DURATION` | `72h` | 原始指标和日志行的保留窗口 |
 | `--log-file PATH` | `<data>/logs/gpuworks-server.log` | 日志文件；空串等同未给，仍写默认路径 |
 | `--log-max-size SIZE` | `10MB` | 日志轮转阈值（KB/MB/GB，1024 进制） |

@@ -24,6 +24,11 @@ type processFacts struct {
 	// sleepPIDs is, by card identity, the process the sleeping engine keeps
 	// on each of its cards, learned when its residue was measured.
 	sleepPIDs map[string]int
+	// containerID is the immutable ID of the process's container, as its
+	// runtime observation reported it to the server. A terminal report of
+	// the process names it, so the server can tell it from a later attempt
+	// the same instance started meanwhile (ADR 0110 decision 9).
+	containerID string
 }
 
 // processLocked is uuid's process record, made on first write. e.mu is held.
@@ -57,4 +62,13 @@ func (e *Engine) forgetProcess(uuid string) {
 	e.mu.Lock()
 	delete(e.processes, uuid)
 	e.mu.Unlock()
+}
+
+// endedContainerID is the container a terminal report of uuid's process
+// names: the one its observation reported, empty when none was reported. It
+// is read before reclaimInstance forgets the process.
+func (e *Engine) endedContainerID(uuid string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.processOfLocked(uuid).containerID
 }

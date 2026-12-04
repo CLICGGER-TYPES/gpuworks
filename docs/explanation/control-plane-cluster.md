@@ -88,6 +88,19 @@
 - **首次启动慢**。新数据库上的迁移逐个提交并同步到多数成员。
 - **只支持 Linux amd64 成员**；辅助程序是唯一使用 cgo 的制品。
 
+## 成员证书
+
+成员之间的每一条连接都是双向 TLS：数据库辅助程序之间的复制、server 对数据库的连接、成员通道、注册监听器上的成员路由。每次建立连接都按当前时间校验对方的成员证书，过期的证书连不进来。依据见 [ADR 0119](../adr/0119-member-certificate-renewal.md)。
+
+- **有效期**：每个成员证书都是 365 天，首节点初始化、加入、续期都一样。
+- **续期**：剩余不足 122 天（三分之一个有效期）时，成员用当前证书向数据库 leader 申请续期，换来的新证书用同一个密钥，覆盖同样的地址，有效期重新算满 365 天。新证书写进 `<数据目录>/cluster-enrollment/server.pem` 以及数据库自己的两份副本。server 自己的连接不重启就换上新证书，之后建立的连接出示它，已经建立的连接不受影响。
+- **续期之后要重启一次成员**：这一版的数据库辅助程序只在启动时读取证书，续期之后它在复制连接上仍出示旧证书，直到这个成员重启。所以每个成员续期之后，要在旧证书到期之前重启它一次，一次只重启一个，等集群恢复三个投票成员、该成员就绪后再重启下一个；不重启的话，旧证书到期时这个成员的复制连接就断开。日志 `database process presents an earlier member certificate` 和 `certificate_expires_at` 都会提示这件事。辅助程序支持重新读取证书之后，这一步就不再需要。
+- **续期之后重做一次备份**：备份里存的是备份那一刻的证书。续期之前取的备份带着旧证书，旧证书到期之后不能再用它恢复。
+- **日志**：续期成功记 `member certificate renewed`。失败记 `member certificate renewal failed`，被拒绝记 `member certificate renewal refused`（`code=CLUSTER_CERTIFICATE_RENEWAL_REFUSED`：成员已被吊销，或接纳记录与证书不符），都带 `expires_in_days`，按 1 分钟起、最长 1 小时的间隔重试。数据库辅助程序还在出示旧证书时，记 `database process presents an earlier member certificate`，要在 `database_not_after` 之前重启这个成员。
+- **看到期时间**：带令牌的 `GET /api/v1/healthz` 里的 `certificate_expires_at` 是这个成员出示的证书中最早的到期时间。离现在不足 122 天说明续期一直没有成功。
+- **过期之后**：证书已经过期的成员（例如停机超过了到期时间）不能再续期，日志记 `member certificate expired`。其余两个成员照常服务。把它从集群里移除，清掉这台主机的集群状态，再用新邀请让它重新加入；它会得到新的密钥和证书。两个成员同时过期时集群已经失去多数，只能从备份恢复。
+- **集群根证书**有效期 10 年，这一版不能轮换。
+
 ## 存储档位
 
 集群的每次提交都要等多数成员完成一次同步写。数据库在一段时间联系不上 leader 后重新选举，这段时间由存储档位决定，三个成员必须相同。档位在安装时确定，由首节点记录在 `<数据目录>/cluster-enrollment/config.json` 的 `storage_tier` 里（`standard` 不写该键），其余成员加入时从集群取得。

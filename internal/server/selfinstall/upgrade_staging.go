@@ -37,6 +37,11 @@ type upgradeStaging struct {
 	// archive held for it.
 	staged string
 	sum    string
+	// helper is the database helper unpacked beside staged when the build
+	// runs the staged release's steps (stageUpgradeHelper), helperSum the
+	// sha256 of what the archive held for it; empty when it did not hold one.
+	helper    string
+	helperSum string
 }
 
 func (l Layout) upgradeStagingDir() string { return filepath.Join(l.Dir, upgradeStagingName) }
@@ -102,7 +107,61 @@ func (i *Installer) stageUpgradeBinary(archive string) (string, error) {
 		return "", err
 	}
 	i.staging.staged, i.staging.sum = staged, sum
+	if err := i.stageUpgradeHelper(archive, dir); err != nil {
+		return "", err
+	}
 	return staged, nil
+}
+
+// stageUpgradeHelper unpacks the database helper the archive holds beside
+// the staged binary, where the staged release's steps look for it. Only a
+// build that runs the staged release's steps does (docs/adr/0093 amendment
+// R2); the community build takes the binary alone, as it always did. The
+// helper is checked like the binary: built for this machine, and still what
+// the archive held when it moves into place (installStagedHelper).
+func (i *Installer) stageUpgradeHelper(archive, dir string) error {
+	if len(i.stoppedSteps) == 0 {
+		return nil
+	}
+	helper := filepath.Join(dir, helperName)
+	sum, found, err := extractMemberSum(archive, helperName, helper)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return nil
+	}
+	goos, goarch := currentPlatform()
+	if err := checkBinaryMachine(helper, goarch); err != nil {
+		_ = os.Remove(helper)
+		return fmt.Errorf("the %s helper in %s is not for this %s/%s host: %w", helperName, filepath.Base(archive), goos, goarch, err)
+	}
+	i.staging.helper, i.staging.helperSum = helper, sum
+	return nil
+}
+
+// installStagedHelper moves the staged helper beside the installed binary,
+// once it is checked to be what the archive held; in the shared application
+// root it becomes root's and 0755 first, as the binary does. Nothing is done
+// when the archive held none.
+func (i *Installer) installStagedHelper(ctx context.Context) error {
+	if i.staging == nil || i.staging.helper == "" {
+		return nil
+	}
+	if err := verifyStagedFile(i.staging.helper, i.staging.helperSum); err != nil {
+		return fmt.Errorf("refusing to install the staged %s: %w", helperName, err)
+	}
+	if i.staging.private != nil {
+		for _, cmd := range []Command{
+			{Path: "chown", Args: []string{"-h", "0:0", i.staging.helper}, Sudo: true},
+			{Path: "chmod", Args: []string{fmt.Sprintf("%04o", binaryMode), i.staging.helper}, Sudo: true},
+		} {
+			if err := i.deps.Run.Run(ctx, cmd); err != nil {
+				return err
+			}
+		}
+	}
+	return os.Rename(i.staging.helper, filepath.Join(filepath.Dir(i.layout.Binary()), helperName))
 }
 
 // removeUpgradeStaging deletes what the upgrade staged; on success the binary
@@ -114,6 +173,9 @@ func (i *Installer) removeUpgradeStaging() {
 	}
 	if i.staging.private == nil {
 		_ = os.Remove(filepath.Join(i.staging.dir, binaryName+".new"))
+		if i.staging.helper != "" {
+			_ = os.Remove(i.staging.helper)
+		}
 	} else if current, err := lstatOwned(i.staging.dir); err == nil && sameInode(i.staging.private, current) {
 		_ = os.RemoveAll(i.staging.dir)
 	}
@@ -160,6 +222,12 @@ func (s *upgradeStaging) verify(staged string) error {
 	if filepath.Clean(staged) != s.staged || s.sum == "" {
 		return fmt.Errorf("%s is not the binary this upgrade unpacked", staged)
 	}
+	return verifyStagedFile(staged, s.sum)
+}
+
+// verifyStagedFile checks that staged is a regular file with a single link
+// whose content has the sha256 sum.
+func verifyStagedFile(staged, sum string) error {
 	f, err := os.OpenFile(staged, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
@@ -176,8 +244,8 @@ func (s *upgradeStaging) verify(staged string) error {
 	if _, err := io.Copy(hasher, f); err != nil {
 		return err
 	}
-	if got := hex.EncodeToString(hasher.Sum(nil)); got != s.sum {
-		return fmt.Errorf("%s changed after it was unpacked (sha256 %s, the archive held %s)", staged, got, s.sum)
+	if got := hex.EncodeToString(hasher.Sum(nil)); got != sum {
+		return fmt.Errorf("%s changed after it was unpacked (sha256 %s, the archive held %s)", staged, got, sum)
 	}
 	return nil
 }

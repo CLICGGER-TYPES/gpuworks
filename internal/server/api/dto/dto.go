@@ -284,13 +284,20 @@ type Health struct {
 
 // MemberAnswers is what a control-plane cluster member says of itself: live,
 // business-ready, the scheduling leader, a candidate for the cluster entry,
-// and, once it refused business, the refusals per code since it started.
+// once it refused business the refusals per code since it started, and when
+// the member certificate it presents runs out.
 type MemberAnswers struct {
 	Live             bool              `json:"live"`
 	BusinessReady    bool              `json:"business_ready"`
 	Schedulable      bool              `json:"schedulable"`
 	EntryCandidate   bool              `json:"entry_candidate"`
 	BusinessRefusals map[string]uint64 `json:"business_refusals,omitempty"`
+	// CertificateExpiresAt is the end of the first member certificate this
+	// member presents: its own, or its database process's when that one still
+	// presents an earlier certificate (docs/adr/0119). A member renews a third
+	// of a lifetime before it, so a value less than that away means renewal
+	// is failing. Absent on a member without a certificate.
+	CertificateExpiresAt *time.Time `json:"certificate_expires_at,omitempty"`
 }
 
 // MemberHealth is the authenticated /api/v1/healthz payload of a

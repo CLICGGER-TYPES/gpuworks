@@ -7,6 +7,7 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -114,6 +115,9 @@ type Store struct {
 	// diagnosticLogger is configured before the Store is shared with workers.
 	diagnosticLogger     *slog.Logger
 	currentClusterLeader func(context.Context) (uint64, error)
+	// presentedDatabaseCertificate observes the member certificate the
+	// replicated database's own process presents (docs/adr/0119).
+	presentedDatabaseCertificate func(context.Context) (*x509.Certificate, error)
 
 	businessWriteBarrier *businessWriteBarrier
 	inferenceMembership  func(context.Context) error

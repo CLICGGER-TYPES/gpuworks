@@ -98,6 +98,7 @@ type Config struct {
 	SSHProxy                     string // SOCKS5 proxy (socks5://host:port) for SSH to nodes
 	ModelEndpoint                string // optional HF/ModelScope endpoint override for in-process harnesses
 	TrustedProxies               string // comma-separated proxy IPs/CIDRs allowed to supply X-Forwarded-* headers
+	ProxyProtocolFrom            string // comma-separated IPs/CIDRs of TCP entries that must send a PROXY protocol header (ADR 0117)
 	TLSCertFile                  string
 	TLSKeyFile                   string
 	OutboundAllowPrivateHosts    []string

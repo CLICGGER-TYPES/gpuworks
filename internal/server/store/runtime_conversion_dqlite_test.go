@@ -97,6 +97,13 @@ func TestConvertRuntimeSQLiteImportsAnInstallationOnce(t *testing.T) {
 	if _, err := os.Stat(dbPath + ".maintenance"); !os.IsNotExist(err) {
 		t.Fatalf("maintenance marker left behind: %v", err)
 	}
+	// Activated, the operation directory says it may go once the new
+	// release runs, and where the way back is (docs/adr/0093 amendment R5).
+	recovery, err := os.ReadFile(filepath.Join(result.OperationDir, "recovery.txt"))
+	if err != nil || string(recovery) != activatedRecovery ||
+		!strings.Contains(string(recovery), "may be deleted") || !strings.Contains(string(recovery), "backups/") {
+		t.Fatalf("recovery.txt after activation = %q, %v", recovery, err)
+	}
 	info, err := os.Stat(dbPath + ".dqlite")
 	if err != nil || info.Mode().Perm() != 0o700 {
 		t.Fatalf("native directory = %v %v, want owner-only", info, err)
@@ -155,8 +162,10 @@ func TestConvertRuntimeSQLiteLeavesTheSourceWhenItFailsMidway(t *testing.T) {
 	if _, err := os.Stat(dbPath + ".dqlite"); !os.IsNotExist(err) {
 		t.Fatalf("a native directory was published: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(failed.OperationDir, "recovery.txt")); err != nil {
-		t.Fatalf("no recovery instructions: %v", err)
+	// Not activated: the instructions still say to keep everything.
+	if recovery, err := os.ReadFile(filepath.Join(failed.OperationDir, "recovery.txt")); err != nil ||
+		!strings.Contains(string(recovery), "Never delete the backup directory") || string(recovery) == activatedRecovery {
+		t.Fatalf("recovery instructions before activation = %q, %v", recovery, err)
 	}
 
 	var interrupted *RuntimeConversionInterruptedError

@@ -61,6 +61,9 @@ func applyServerConfig(cfg *app.Config, file serverconfig.File, given map[string
 	if !given["trusted-proxies"] && len(file.TrustedProxies) > 0 {
 		cfg.TrustedProxies = strings.Join(file.TrustedProxies, ",")
 	}
+	if !given["proxy-protocol-from"] && len(file.ProxyProtocolFrom) > 0 {
+		cfg.ProxyProtocolFrom = strings.Join(file.ProxyProtocolFrom, ",")
+	}
 	if !given["metrics-retention"] && file.MetricsRetention != "" {
 		if d, err := time.ParseDuration(file.MetricsRetention); err == nil && d > 0 {
 			cfg.MetricsRetention = d

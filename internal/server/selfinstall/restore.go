@@ -360,23 +360,7 @@ func (i *Installer) restoreFiles(path string, policy securefile.Policy, inv back
 		if err != nil {
 			return err
 		}
-		mode := header.FileInfo().Mode().Perm()
-		if mode == 0 {
-			// The snapshot's own files always carry a mode; a missing one is a
-			// hand-built archive, which gets the conservative defaults.
-			mode = 0o600
-			if filepath.Base(target) == binaryName {
-				mode = binaryMode
-			}
-		}
-		if strings.HasPrefix(header.Name, backupDataPrefix) {
-			mode = policy.Mode()
-		} else {
-			mode &^= 0002
-			if _, group := policy.GroupID(); !group {
-				mode &^= 0020
-			}
-		}
+		mode := restoredMode(header, target, policy)
 		if filepath.Clean(header.Name) == binaryPath() {
 			// The binary goes back last, whatever the archive's order.
 			if binaryTemp != "" {
@@ -407,6 +391,29 @@ func (i *Installer) restoreFiles(path string, policy securefile.Policy, inv back
 		binaryTemp = ""
 	}
 	return crashPoint(stepBinary)
+}
+
+// restoredMode is the mode a restored member gets: the data directory's
+// policy for data, the archived mode without write access for others (nor
+// group access unless the policy shares it) for the rest.
+func restoredMode(header *tar.Header, target string, policy securefile.Policy) os.FileMode {
+	mode := header.FileInfo().Mode().Perm()
+	if mode == 0 {
+		// The snapshot's own files always carry a mode; a missing one is a
+		// hand-built archive, which gets the conservative defaults.
+		mode = 0o600
+		if filepath.Base(target) == binaryName {
+			mode = binaryMode
+		}
+	}
+	if strings.HasPrefix(header.Name, backupDataPrefix) {
+		return policy.Mode()
+	}
+	mode &^= 0002
+	if _, group := policy.GroupID(); !group {
+		mode &^= 0020
+	}
+	return mode
 }
 
 // restoreTarget maps an archive member to where it belongs. A member that

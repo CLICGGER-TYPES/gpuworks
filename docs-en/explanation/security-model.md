@@ -20,6 +20,11 @@ The server uses HTTP natively, with TLS typically terminated by a reverse proxy.
 (or `--trusted-proxies`) may supply X-Forwarded-For as the source
 address for node connections, shown in logs and as Source address in node details. Otherwise, the socket peer address is used, preventing arbitrary clients from spoofing their source.
 
+A layer-4 entry (TCP passed through) does not touch HTTP; a PROXY protocol header says who the client is instead. Only sources listed in `proxy_protocol_from`
+may send that header, and they must; a header from any other source closes the connection, and loopback cannot be listed. A connection an entry relayed is never from this host,
+and its forwarded headers are never believed, even when the address in its header is in `trusted_proxies`. In a control-plane cluster the client is resolved once on the member that accepted the connection and carried to the leader over the member route, and the leader
+does not judge it again under its own list ([ADR 0117](../adr/0117-proxy-protocol-from-tcp-entries.md)).
+
 The server no longer stores or infers its own external
 address (see [ADR 0025](../adr/0025-server-holds-no-external-address.md)), so `trusted_proxies`
 does not affect any address generation. In production, put /install.sh, /dl/, and management APIs behind appropriate access controls.
@@ -48,7 +53,7 @@ record digests and summaries of commands and environments so that results can be
 
 <!-- translation-source-sha256: d7535388826549d74f0bd75d834c5983a9cde8236e37fa3f581b3bcb3c61eb9a # Security Model and Trust Boundaries -->
 <!-- translation-source-sha256: 6ae8ab57bfefbd36d068f2ff28504484f5c9670a6f4e6473a56c727d1f6e6d73 ## Control Plane and Data Plane -->
-<!-- translation-source-sha256: 144b02bd8c8254751d900162703b7cebbf56cb41be5a9533595948097034f367 ## Reverse Proxy TLS and Forwarded Headers -->
+<!-- translation-source-sha256: 50f7e87ad7521a5a87c1cebd4aa0f6f14d73a903df07758081cd4bc8d64b925e ## Reverse Proxy TLS and Forwarded Headers -->
 <!-- translation-source-sha256: dd90038a724192ba43396884d832e438107f66489bad5afeea31efebc59b54b5 ## Credential Visibility -->
 <!-- translation-source-sha256: 50192a02699d5056afb0b33166854160c4041ed457d96dadd9bf58d999079a75 ## Playground HTML Preview -->
 <!-- translation-source-sha256: 3ae11131e03dbefe7d089f09a5fd85940b4fad5ea2c862dc1a6f8b28f59e63e9 ## Terminals and Instances -->

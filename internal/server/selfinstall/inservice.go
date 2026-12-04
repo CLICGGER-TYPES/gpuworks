@@ -300,7 +300,13 @@ type StartGuard struct {
 // the snapshot holds it, the master key, server.yaml and the previous
 // binary), records the failed upgrade and removes the marker.
 func GuardStart(layout Layout, running, mode string, now time.Time) (StartGuard, error) {
-	return guardStart(layout, running, mode, now, osuser.LookupGroup)
+	return GuardStartFor(layout, running, mode, now, StartPolicy{})
+}
+
+// GuardStartFor is GuardStart for a build with the policy it starts under.
+// The zero policy is GuardStart's, the community build's.
+func GuardStartFor(layout Layout, running, mode string, now time.Time, policy StartPolicy) (StartGuard, error) {
+	return guardStartPolicy(layout, running, mode, now, Deps{LookupGroup: osuser.LookupGroup}, policy)
 }
 
 func guardStart(layout Layout, running, mode string, now time.Time, lookupGroup func(string) (*osuser.Group, error)) (StartGuard, error) {
@@ -308,7 +314,11 @@ func guardStart(layout Layout, running, mode string, now time.Time, lookupGroup 
 }
 
 func guardStartWith(layout Layout, running, mode string, now time.Time, deps Deps) (StartGuard, error) {
-	installer := &Installer{layout: layout, deps: deps}
+	return guardStartPolicy(layout, running, mode, now, deps, StartPolicy{})
+}
+
+func guardStartPolicy(layout Layout, running, mode string, now time.Time, deps Deps, policy StartPolicy) (StartGuard, error) {
+	installer := &Installer{layout: layout, deps: deps, errorCodes: policy.ErrorCodes}
 	journal, err := readRestoreJournal(layout.DataDir)
 	var foreign *ForeignRestoreError
 	if errors.As(err, &foreign) {
@@ -339,6 +349,12 @@ func guardStartWith(layout Layout, running, mode string, now time.Time, deps Dep
 	pending.Starts++
 	if err := writePending(layout, *pending); err != nil {
 		return StartGuard{Hold: hold}, err
+	}
+	if refusal, err := installer.refusesDatabase(policy); err != nil || refusal != nil {
+		if err != nil {
+			return StartGuard{Pending: pending, Hold: true}, err
+		}
+		return installer.rollBackRefusedStart(pending, mode, now, refusal)
 	}
 	cause := ""
 	switch {

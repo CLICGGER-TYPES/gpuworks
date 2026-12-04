@@ -88,6 +88,19 @@ These are limits of this release.
 - **The first start is slow.** Migrations on a new database commit one by one and are synchronized to the majority.
 - **Only Linux amd64 members are supported**; the helper is the only artifact that uses cgo.
 
+## Member Certificates
+
+Every connection between members is mutual TLS: replication between the database helpers, the server's connections to its database, the member channel, and the member routes on the enrollment listener. Each new connection checks the other side's member certificate against the current time, and an expired certificate does not get in. The decision is [ADR 0119](../adr/0119-member-certificate-renewal.md).
+
+- **Lifetime**: every member certificate lasts 365 days, whether the first node issued it at initialization, a member got it on joining, or it was renewed.
+- **Renewal**: once less than 122 days (a third of a lifetime) are left, a member asks the database leader to renew its certificate, authenticating with the current one. The new certificate is for the same key and the same addresses and runs for a full 365 days again. The new certificate is written to `<data directory>/cluster-enrollment/server.pem` and to the database's own two copies. The server's own connections take it without a restart: connections opened afterwards present it, and connections already open are not affected.
+- **Restart each member once after it renews**: in this release the database helper reads its certificate only at start, so after a renewal it keeps presenting the old certificate on replication connections until the member restarts. After each member renews, restart it once before its old certificate expires, one member at a time, waiting until the cluster has three voters again and the member is ready before restarting the next. Without the restart, that member's replication connections break when the old certificate expires. The log line `database process presents an earlier member certificate` and `certificate_expires_at` both point this out. Once the helper rereads its certificate, this step is no longer needed.
+- **Take a new backup after the renewals**: a backup holds the certificate of the moment it was taken. A backup taken before a renewal holds the old certificate and can no longer be restored once that certificate has expired.
+- **Logs**: a renewal logs `member certificate renewed`. A failure logs `member certificate renewal failed`, a refusal `member certificate renewal refused` (`code=CLUSTER_CERTIFICATE_RENEWAL_REFUSED`: the member is revoked, or its admission does not match its certificate); both carry `expires_in_days` and are retried at intervals from one minute up to one hour. While the database helper still presents the old certificate, the member logs `database process presents an earlier member certificate`; restart that member before `database_not_after`.
+- **Seeing the expiry**: `certificate_expires_at` in `GET /api/v1/healthz` with a token is the earliest expiry of the certificates the member presents. Less than 122 days from now means renewal has kept failing.
+- **After expiry**: a member whose certificate has expired (for example, one that was stopped past the expiry) can no longer renew, and logs `member certificate expired`. The other two members keep serving. Remove it from the cluster, clear the cluster state on its host, and join it again with a new invitation; it gets a new key and certificate. When two members have expired at once, the cluster has already lost its majority and can only be restored from a backup.
+- The **cluster authority** certificate lasts 10 years and cannot be rotated in this release.
+
 ## Storage Tiers
 
 Every commit in the cluster waits for a majority of members to finish one synchronous write. The database holds a new election after it has not reached the leader for some time; the storage tier sets that time, and the three members must agree on it. The tier is settled at installation and recorded by the first node as `storage_tier` in `<data directory>/cluster-enrollment/config.json` (`standard` writes no key); the other members get it from the cluster when they join.
@@ -204,6 +217,7 @@ Current limits:
 <!-- translation-source-sha256: 759f9f888c6cdaa0e610709be4e93ac8423ae04edf6c39dc34a64a1eae8fa022 ## Composition -->
 <!-- translation-source-sha256: aa223c83f7a8acea07181731fe8275fe07c9f60aea14204b99870f83b218f012 ## Behaviour on Failure -->
 <!-- translation-source-sha256: 1e503c1d206b84f3515f204a4690b59ae771e3f1674e6235f69072256b8d4452 ## Limits -->
+<!-- translation-source-sha256: c2f8d5fbd3cbf3171d0337be0a9edf922ff6f4157b01f52fabcad183768ac7f9 ## Member Certificates -->
 <!-- translation-source-sha256: 9e89485ec3a2abdb08f0d3078725abc743c57e8b2ccd468f545b1e19926fb1d6 ## Storage Tiers -->
 <!-- translation-source-sha256: b9b032b3a71ff6d2ade115a9213ff1df2d503ec00dafea196d71e881a40529c3 ## Why the Database Leader Changed: Role Records -->
 <!-- translation-source-sha256: 9b96146bc7e489115d22400989c2b903be8bc9a419f87816c8507334f89c60d6 ## Protocol Version of the Database Helper -->

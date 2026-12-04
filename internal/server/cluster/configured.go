@@ -3,9 +3,7 @@ package cluster
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -48,18 +46,14 @@ func PrepareDatabaseTransport(dir, address, clusterID, pin string, ca, certifica
 	}
 	files := map[string][]byte{"config.json": config, "ca.pem": ca, "member.pem": certificate, "member.key": key}
 	// The marker binds the immutable identity, while policy revisions remain
-	// independently replaceable using their own compare-and-swap protocol.
-	hash := sha256.New()
-	for _, name := range []string{"config.json", "ca.pem", "member.pem", "member.key"} {
-		fmt.Fprintf(hash, "%d:", len(files[name]))
-		_, _ = hash.Write(files[name])
-	}
-	marker := []byte(hex.EncodeToString(hash.Sum(nil)) + "\n")
+	// independently replaceable using their own compare-and-swap protocol, and
+	// the certificate is replaced by its renewals (docs/adr/0119).
+	marker := transportMarker(files, transportIdentityFiles)
 	markerPath := filepath.Join(dir, ".transport-required")
 	bundle := filepath.Join(dir, ".transport")
 	existing, err := transportRead(markerPath)
 	if err == nil {
-		if !bytes.Equal(existing, marker) {
+		if !bytes.Equal(existing, marker) && !bytes.Equal(existing, transportMarker(files, legacyTransportMarkerFiles)) {
 			return errors.New("transport initialization identity differs from durable intent")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -178,23 +172,9 @@ func openConfiguredDatabase(ctx context.Context, dir, name string, multiMember, 
 	if err != nil {
 		return nil, err
 	}
-	decoded, err := hex.DecodeString(string(bytes.TrimSuffix(marker, []byte("\n"))))
-	if err != nil || len(decoded) != sha256.Size {
-		return nil, errors.New("invalid required transport marker")
-	}
-	files := make(map[string][]byte)
-	hash := sha256.New()
-	for _, filename := range []string{"config.json", "ca.pem", "member.pem", "member.key"} {
-		data, err := transportRead(filepath.Join(bundle, filename))
-		if err != nil {
-			return nil, err
-		}
-		files[filename] = data
-		fmt.Fprintf(hash, "%d:", len(data))
-		_, _ = hash.Write(data)
-	}
-	if !bytes.Equal(hash.Sum(nil), decoded) {
-		return nil, errors.New("transport bundle does not match durable identity")
+	files, err := readTransportBundle(bundle, marker)
+	if err != nil {
+		return nil, err
 	}
 	var descriptor transportDescriptor
 	decoder := json.NewDecoder(bytes.NewReader(files["config.json"]))
@@ -260,7 +240,7 @@ func openConfiguredDatabase(ctx context.Context, dir, name string, multiMember, 
 	if _, err := os.Lstat(filepath.Join(dir, "join")); !errors.Is(err, os.ErrNotExist) {
 		return nil, errors.New("configured database has incomplete join state")
 	}
-	db, err := StartAuthorizedDatabase(ctx, DatabaseConfig{Dir: dir, Address: descriptor.Address, Name: name}, policyPath, trust, files["member.pem"], files["member.key"])
+	db, err := StartAuthorizedDatabase(ctx, DatabaseConfig{Dir: dir, Address: descriptor.Address, Name: name, TLSCertPath: filepath.Join(bundle, "member.pem")}, policyPath, trust, files["member.pem"], files["member.key"])
 	if err != nil {
 		return nil, err
 	}

@@ -75,7 +75,10 @@ type ResolvedLaunch struct {
 	// ShmBytes is the size of the container's /dev/shm tmpfs, not a memory
 	// reservation or limit: pages count against the host only once written.
 	// It is ineffective under --ipc=host, which shares the host's /dev/shm.
-	ShmBytes           int64                  `json:"shm_bytes,omitempty"`
+	ShmBytes int64 `json:"shm_bytes,omitempty"`
+	// Resources are the container's CPU and memory limits (ADR 0121); nil
+	// when the launch states none, so such a launch's wire form is unchanged.
+	Resources          *ContainerResources    `json:"resources,omitempty"`
 	Mounts             []MountSpec            `json:"mounts,omitempty"`
 	ModelMount         string                 `json:"model_mount"`
 	HealthPath         string                 `json:"health_path,omitempty"`

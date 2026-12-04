@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"time"
@@ -39,10 +40,14 @@ func enrollmentMaterialHandler(bundle *enrollmentBundle, st *store.Store, public
 }
 
 func enrollmentMaterialHandlerWithReceiver(bundle *enrollmentBundle, st *store.Store, public http.Handler, catalog *packages.Store, receiver *materialReceiver) http.Handler {
-	return enrollmentMaterialHandlerWithTrackedReceiver(bundle, st, public, catalog, receiver, nil)
+	return enrollmentMaterialHandlerWithTrackedReceiver(bundle, st, public, catalog, receiver, nil, nil)
 }
 
-func enrollmentMaterialHandlerWithTrackedReceiver(bundle *enrollmentBundle, st *store.Store, public http.Handler, catalog *packages.Store, receiver *materialReceiver, requests *materialRequestTracker) http.Handler {
+// log receives the routes' own lines; nil logs through slog.Default.
+func enrollmentMaterialHandlerWithTrackedReceiver(bundle *enrollmentBundle, st *store.Store, public http.Handler, catalog *packages.Store, receiver *materialReceiver, requests *materialRequestTracker, log *slog.Logger) http.Handler {
+	if log == nil {
+		log = slog.Default()
+	}
 	router := chi.NewRouter()
 	router.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -71,6 +76,7 @@ func enrollmentMaterialHandlerWithTrackedReceiver(bundle *enrollmentBundle, st *
 	registerEnrollmentTransportAuthorization(router, bundle, st)
 	registerEnrollmentMembership(router, bundle, st)
 	registerEnrollmentOrigin(router, bundle, st)
+	registerCertificateRenewal(router, bundle, st, log)
 	router.Mount("/", public)
 	return router
 }

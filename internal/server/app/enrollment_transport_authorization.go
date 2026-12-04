@@ -3,7 +3,6 @@
 package app
 
 import (
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -22,16 +21,11 @@ func registerEnrollmentTransportAuthorization(router chi.Router, bundle *enrollm
 			http.Error(w, "member authentication rejected", http.StatusForbidden)
 			return
 		}
-		if bundle.tls == nil || len(bundle.tls.Certificates) != 1 || len(bundle.tls.Certificates[0].Certificate) == 0 {
+		if !bundle.hasCertificate() {
 			http.Error(w, "transport authorization confirmation unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		localCertificate, err := x509.ParseCertificate(bundle.tls.Certificates[0].Certificate[0])
-		if err != nil {
-			http.Error(w, "transport authorization confirmation unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		localKey, err := bundle.trust.VerifyMember(localCertificate, time.Now().UTC())
+		localKey, err := bundle.trust.VerifyMember(bundle.leaf(), time.Now().UTC())
 		if err != nil {
 			http.Error(w, "transport authorization confirmation unavailable", http.StatusServiceUnavailable)
 			return

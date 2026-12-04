@@ -4,6 +4,7 @@ package cluster
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -35,6 +36,10 @@ type DatabaseConfig struct {
 	TLSCertPEM   []byte
 	TLSKeyPEM    []byte
 	TLSCACertPEM []byte
+	// TLSCertPath is the file this member's certificate is renewed into
+	// (docs/adr/0119). Connections this process dials reread it when it
+	// changes; empty keeps the certificate the database started with.
+	TLSCertPath string
 	// TransportPolicyPath names the durable authorization the database
 	// process checks on every accepted handshake. It is required with TLS:
 	// the in-memory ListenTLS callbacks do not cross the process boundary.
@@ -83,6 +88,7 @@ type Database struct {
 	remove                  func(context.Context, uint64) error
 	assign                  func(context.Context, uint64, string) error
 	ready                   func(context.Context) error
+	presented               func(context.Context) (*x509.Certificate, error)
 	closed                  atomic.Bool
 	stop                    func() error
 	closeOnce               sync.Once
@@ -90,6 +96,18 @@ type Database struct {
 	transportClusterID      string
 	transportCAFingerprint  string
 	transportKeyFingerprint string
+}
+
+// PresentedCertificate is the member certificate this member's database
+// process presents to a connection now. A renewal is installed into a file
+// the process rereads only if it was built to (docs/adr/0119), so this is
+// how the server learns which certificate its peers are shown. The
+// certificate is returned even when it no longer verifies.
+func (d *Database) PresentedCertificate(ctx context.Context) (*x509.Certificate, error) {
+	if d == nil || d.presented == nil {
+		return nil, ErrUnavailable
+	}
+	return d.presented(ctx)
 }
 
 // TransportMemberKey is the public-key identity actually loaded by the authorized transport.

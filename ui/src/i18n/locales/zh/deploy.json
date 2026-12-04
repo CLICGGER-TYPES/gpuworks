@@ -150,7 +150,9 @@
     "PD_UCX_NETLINK_HANG_RDMA": "节点 {{names}} 的内核会让 UCX 卡住。网络 {{network}} 走 RDMA，UCX 可能不触发该问题，部署允许创建；若引擎启动卡住，请在该节点关闭整机 IPv6：{{fix}}",
     "DOCKER_ARG_PRIVILEGED": "{{arg}} 让容器可以使用本机全部设备并改动内核设置，等于拿到本机的控制权。仅在镜像确实需要时保留。",
     "DOCKER_ARG_SHARED_PID": "{{arg}} 让容器能看到并结束本机其他实例的进程。仅在镜像确实需要时保留。",
-    "IMAGE_DRIVER_TOO_OLD": "节点的 NVIDIA 驱动 {{driver}} 低于平台 {{framework}} {{framework_version}} 镜像 {{image}} 要求的 {{minimum_driver}}，镜像在该节点上无法启动。请把节点驱动升级到 {{minimum_driver}} 或更高版本，或更换节点。"
+    "IMAGE_DRIVER_TOO_OLD": "节点的 NVIDIA 驱动 {{driver}} 低于平台 {{framework}} {{framework_version}} 镜像 {{image}} 要求的 {{minimum_driver}}，镜像在该节点上无法启动。请把节点驱动升级到 {{minimum_driver}} 或更高版本，或更换节点。",
+    "CONTAINER_MEMORY_LIMIT_TIGHT": "内存上限 {{limit_gib}} GiB 在引擎整块写入的内存之外余量很少。{{want_gib}} GiB 才能同时容下 NCCL 用的共享内存与引擎进程。",
+    "CONTAINER_CPU_LIMIT_BELOW_ENGINE_NEED": "CPU 上限 {{limit_cores}} 核低于 API server、DP 和 GPU 工作线程需要的 {{required_cores}} 核。引擎能启动，但会变慢。"
   },
   "warningFeature": {
     "dgpu": "动态 GPU（dGPU）",
@@ -1058,8 +1060,8 @@
   "containerOverrides": {
     "environment": "环境变量",
     "envUnset": "删除的环境变量",
-    "envUnsetHelp": "例如删除 HF_HUB_OFFLINE 让自定义镜像可以联网下载。上面设置的同名变量仍会生效。",
-    "envUnsetLine": "去掉引擎或模板设置、这个容器不该有的变量",
+    "envUnsetHelp": "例如删除 HF_HUB_OFFLINE 让自定义镜像可以联网下载。同一环境变量不能同时设置和删除。",
+    "envUnsetLine": "从部署的启动环境中删除的变量",
     "environmentHelp": "每行一个 KEY/VALUE；空行会被忽略",
     "invalidKey": "KEY 格式不正确",
     "deleteEnvironmentAria": "删除环境变量",

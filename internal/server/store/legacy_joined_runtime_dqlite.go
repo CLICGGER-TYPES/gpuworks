@@ -59,7 +59,9 @@ func newJoinedRaftSession(db *cluster.Database, id uint64, address, raftDir stri
 // It requires a complete existing join identity, maintenance guard, native
 // Raft files, and transport policy before starting the local database. The
 // cache is not a membership or quorum proof; OpenStore checks live membership.
-func StartLegacyJoinedRaft(ctx context.Context, path, address, clusterID, pin string, ca, certificate, key []byte) (_ *LegacyJoinedRaftSession, resultErr error) {
+// certificatePath is the file certificate was read from; the database's
+// connections present a renewal installed there (docs/adr/0119).
+func StartLegacyJoinedRaft(ctx context.Context, path, address, clusterID, pin string, ca, certificate []byte, certificatePath string, key []byte) (_ *LegacyJoinedRaftSession, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -108,7 +110,7 @@ func StartLegacyJoinedRaft(ctx context.Context, path, address, clusterID, pin st
 		return nil, err
 	}
 	db, err := cluster.StartAuthorizedDatabase(ctx, cluster.DatabaseConfig{
-		Dir: raftDir, Address: address, Seeds: seeds, Name: filepath.Base(path),
+		Dir: raftDir, Address: address, Seeds: seeds, Name: filepath.Base(path), TLSCertPath: certificatePath,
 	}, filepath.Join(joinDir, "transport-policy.json"), trust, certificate, key)
 	if err != nil {
 		return nil, err

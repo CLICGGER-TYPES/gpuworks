@@ -26,6 +26,15 @@ func (t *Trust) CACertificatePEM() []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: t.certificate.Raw})
 }
 
+// AuthorityNotAfter is when the pinned authority expires: no member
+// certificate it issues lasts longer.
+func (t *Trust) AuthorityNotAfter() time.Time {
+	if t == nil || t.certificate == nil {
+		return time.Time{}
+	}
+	return t.certificate.NotAfter
+}
+
 // MatchesIdentity binds a verified member certificate to the replicated
 // cluster identity before its public key is recorded for another purpose.
 func (t *Trust) MatchesIdentity(clusterID, caFingerprint string) bool {

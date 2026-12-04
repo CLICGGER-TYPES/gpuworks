@@ -212,7 +212,7 @@ evaluation warns with `MANUAL_COMMAND_PORT_UNSTATED` or `MANUAL_COMMAND_PORT_TAK
 
 | Field | Effect | Restrictions |
 |---|---|---|
-| `env` / `env_unset` | Adds or overrides environment variables; removes variables set by the engine or template | Device and dGPU env are injected on the node by the agent and are unaffected |
+| `env` / `env_unset` | Sets or removes variables in the deployment launch environment | Setting and removing the same variable returns `CONTAINER_ENV_SET_AND_UNSET`. Device and dGPU env are injected on the node by the agent and are unaffected |
 | `extra_mounts` | Host directory, named volume or registered model (`model_id`) → container path; can be read-only. A model row is always read-only, and the deployment depends on that model as on a template component: a node without it acquires it from the model's storage, and the launch mounts the node's actual directory, e.g. a speculative-decoding draft at `/draft` | One source per row; paths must be absolute and non-root; they must not overlap or nest with platform mounts; `model_id` must be a registered model (`MOUNT_MODEL_NOT_FOUND`); a volume name starts with a letter or digit and contains only letters, digits and `_.-` (`MOUNT_VOLUME_INVALID`); a named volume is created and kept by the container runtime, so only docker and nerdctl nodes mount one, and udocker, Kubernetes and host-process nodes refuse the launch (`MOUNT_VOLUME_UNSUPPORTED`) |
 | `model_mount_path` | Model mount path (default `/model`); also rewrites the model path in the command | The primary component path cannot be changed when model components are present |
 | `shm_bytes` | Upper size limit of the container's `/dev/shm` tmpfs, not a memory reservation. When unspecified, it is the engine baseline of 16 GiB plus the CPU memory tier size (16 GiB if the memory tier is disabled). If the template spec declares a larger `shm_bytes`, that value is used. When docker arguments contain `--ipc=host`, the launch configuration carries no size (and no `--shm-size` is sent); the container shares the host's `/dev/shm` | Rejected when set together with `--ipc=host` (`SHM_SIZE_WITH_HOST_IPC`); rejected when smaller than the CPU memory tier (`SHM_BELOW_KV_CPU_TIER`) |
@@ -309,8 +309,9 @@ The template and the deployment use the same field name, unit and range; the tem
 2. `template`: spec env.
 3. `user`: container override env.
 
-`env_unset` takes effect before `user`: it removes keys set by `system` and `template` from the merged result (for example, removing the engine-injected
-`HF_HUB_OFFLINE=1` allows a custom image to download over the network). `env_layers` retains each layer's original values for source tracing; if the same key is written into `env` again, the deployment's value takes precedence.
+`env_unset` can remove engine or template defaults. For example, removing `HF_HUB_OFFLINE=1` allows a custom image to download over the network. `env_layers` records the source of each layer.
+When previewing, creating or editing a deployment, the server reports a container environment error if the same variable appears in both `env` and `env_unset`. The preview lists all conflicting variables.
+Existing deployments launch from their saved configuration and use the `env` value for a conflicting variable. Cloning copies the saved container overrides as they are. Correct any conflicting entries before resubmitting a saved configuration.
 
 Two types of additions follow: SGLang logging configuration and the agent's multi-node network interface selection fill in missing values; the agent's device and dGPU env override all layers above.
 
@@ -403,13 +404,13 @@ For example `docker ps -a --filter label=gpuworks.server=https://gpuworks.exampl
 <!-- translation-source-sha256: 0fedf9b59e4bb3f5a97769e0acbb6cb1bdbf3c687a8935194dce04dd76b173e1 ## User Input and Container Overrides -->
 <!-- translation-source-sha256: a7595de5ab55ab4dc0ed406f98c2889ac44ca9472ae285c6f9b3049e14c949b4 ### Parameters -->
 <!-- translation-source-sha256: 536d15fca7a4b3981b4ac3936010f9e38fa801004d9afd0a2fdae6d800db4cbe ### Command Modes -->
-<!-- translation-source-sha256: 7ad5feb68f5fb7e97bea822ef9bc92dbbf3196ec6dcadbf32869b668a0561f7b ### Container Override Fields -->
+<!-- translation-source-sha256: 6ff242f687da796ded8d92c25a7446dd30ec4e438aae0c044e83c49272420f7b ### Container Override Fields -->
 <!-- translation-source-sha256: 7cc2b6f33347b0d9b66ba63c9c4a0fb6af8b5a417fdc665815d0d36051f8a48f ### `/dev/shm` Size -->
 <!-- translation-source-sha256: 48a7b71d1828df37d9707175d380a78ceddfc7234253976351bd0422b9d84871 ### Locked Memory (memlock) -->
 <!-- translation-source-sha256: eff371b0fb65c4ff21140a51c92e187284d66a31bf159ce7c23c8b83f580eed6 ### The three-layer order of docker run arguments -->
 <!-- translation-source-sha256: bb76c53128ef748f329a936fc30e01364f210b6131b22706f35e54547cf938a5 ### Disallowed Docker Arguments -->
 <!-- translation-source-sha256: 99b335171c079ef2ccccf80c3e3dd11b85713797d865528d365392695d2b9565 ## Startup Wait Limit -->
-<!-- translation-source-sha256: d3a20fa47676a3d0fcf5336ad13fd98385bf4db45f58abbc09495f8793deed29 ## Environment Variable Layers -->
+<!-- translation-source-sha256: 26d8436b6d37095616a101da2443a1ef6de6e162268e69fb1fe09d8f3e77b157 ## Environment Variable Layers -->
 <!-- translation-source-sha256: 5db8a885d66eb6f5288f23c22744d0c85031fbd017e3af540a33d47061712e2d ## Variable Expansion -->
 <!-- translation-source-sha256: d53ef11b886a3bc5b3251a8a1c4ad708fddcad85198e71565d60cc3318f04198 ## Agent Injection -->
 <!-- translation-source-sha256: 8726e92ccab82993e82b6a6784882697af08ee5e4c185866e0f9d09e50c13d99 ## Runtime Assembly -->

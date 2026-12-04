@@ -38,7 +38,7 @@ func TestClusterBackupAndRestoreOfARunningMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	memberKey, err := bundle.trust.VerifyMember(bundle.tls.Certificates[0].Leaf, time.Now())
+	memberKey, err := bundle.trust.VerifyMember(bundle.leaf(), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

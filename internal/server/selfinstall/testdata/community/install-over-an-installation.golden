@@ -1,0 +1,33 @@
+report: {Layout:{Dir:<dir> DataDir:<dir>/data LogsDir:<dir>/logs BackupsDir:<dir>/backups UnitDir:<units> LaunchdDir:<launchd>} Mode:systemd ServiceUser:gpuworks AdminUser:admin Password: PasswordSource:unchanged URL:http://<addr> HealthURL:http://<addr>/healthz Credentials:<dir>/data/initial-credentials Adopted:true GroupHint:operator was added to the gpuworks group; new terminals get the access, this one needs `newgrp gpuworks` (or a re-login) first. ReleaseID:dev Listen:{Console:[<addr>] Agent:[] Gateway:[]}}
+error: <nil>
+commands:
+  <dir>/gpuworks version
+  sudo useradd --system --gid gpuworks --home-dir <dir> --no-create-home --shell /usr/sbin/nologin gpuworks
+  id -nG operator
+  sudo usermod -aG gpuworks operator
+  sudo tee <units>/gpuworks.service
+  sudo chmod 0644 <units>/gpuworks.service
+  sudo systemctl daemon-reload
+  sudo systemctl enable gpuworks
+  sudo chown -R gpuworks:gpuworks <dir>
+  sudo chmod -R g+rwX <dir>
+  sudo find <dir> -type d -exec chmod g+s {} +
+  sudo systemctl restart gpuworks
+  sudo chown -R gpuworks:gpuworks <dir>
+  sudo chmod -R g+rwX <dir>
+  sudo find <dir> -type d -exec chmod g+s {} +
+stdout:
+  created system user gpuworks
+stderr:
+history:
+  {"action":"install","result":"ok","release_id":"dev","mode":"systemd","by":"<user>","at":"2026-03-04T05:06:07Z"}
+files:
+  backups/
+  data/
+  data/gpuworks.db
+  data/install-history.jsonl
+  data/master.key
+  gpuworks
+  logs/
+  server.yaml
+  tmp/

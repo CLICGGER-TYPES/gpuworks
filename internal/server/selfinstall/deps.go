@@ -68,6 +68,10 @@ type Deps struct {
 	// Host is the machine's addresses, for picking the address a fresh
 	// install binds.
 	Host serverconfig.Host
+	// HoldSignals keeps a closed terminal from ending the process while a
+	// stopped-service step changes the data, until the function it returns
+	// is called; nil ignores SIGHUP meanwhile.
+	HoldSignals func() (release func())
 }
 
 // NewDeps returns the production dependency set.

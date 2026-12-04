@@ -15,6 +15,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -236,6 +237,50 @@ func TestEditDeploymentLiveChangeRestartsNothing(t *testing.T) {
 	}
 	if inst, _ := st.InstanceByUUID("live-0"); inst.State != proto.InstRunning {
 		t.Fatalf("a live edit touched an instance: %s", inst.State)
+	}
+}
+
+func TestEditDeploymentRejectsLegacyEnvConflictWithoutChanges(t *testing.T) {
+	h, st := automaticPlacementFixture(t)
+	dep := editableDeployment(t, h, automaticPlacementModel(t, st))
+	row, err := st.GetDeployment(dep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqs, err := st.DeploymentRequirements(dep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := *row
+	legacy.ContainerOverrides = `{"env":{"DROP_ME":"legacy"},"env_unset":["DROP_ME"]}`
+	if err := st.EditDeployment(row, reqs, store.DeploymentEdit{Next: &legacy}); err != nil {
+		t.Fatal(err)
+	}
+	instance, err := st.CreateInstance(&store.Instance{UUID: "legacy-env-0", DeploymentID: dep.ID, NodeID: nodeIDOf(t, st, "auto-big"), State: proto.InstRunning})
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft, _ := getDraft(t, h, dep.ID)
+	draft.Deployment.RoutingPolicy = "least_request"
+	edit := dto.DeploymentEditRequest{Deployment: draft.Deployment, BaseRevision: draft.Revision}
+	for _, dryRun := range []bool{true, false} {
+		status, body := putEdit(t, h, dep.ID, edit, dryRun)
+		var refusal dto.FieldError
+		if err := json.Unmarshal([]byte(body), &refusal); status != http.StatusBadRequest || err != nil || refusal.Code != messages.ErrorContainerEnvSetAndUnset || refusal.Params["key"] != "DROP_ME" {
+			t.Fatalf("conflicting edit dry_run=%v: status=%d body=%s decode=%v", dryRun, status, body, err)
+		}
+	}
+	after, err := st.GetDeployment(dep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ContainerOverrides != legacy.ContainerOverrides || after.RoutingPolicy != legacy.RoutingPolicy ||
+		after.TemplateDeviated != legacy.TemplateDeviated || after.RestartRequestedAt != nil {
+		t.Fatalf("refused edit changed deployment: env=%s routing=%s deviated=%v restart=%v", after.ContainerOverrides, after.RoutingPolicy, after.TemplateDeviated, after.RestartRequestedAt)
+	}
+	current, err := st.InstancesForDeployment(dep.ID)
+	if err != nil || len(current) != 1 || current[0].ID != instance.ID || current[0].State != proto.InstRunning {
+		t.Fatalf("refused edit changed the running instance: %+v, err=%v", current, err)
 	}
 }
 

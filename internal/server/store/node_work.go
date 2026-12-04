@@ -34,8 +34,10 @@ type NodeWork struct {
 	// multi-node replica, on each node its recovery puts a follower rank
 	// back on, whose follower was withdrawn with the failed generation
 	// (planning.RecoveryNodes, counted by planning.RecoverableByNode); and
-	// once per deployment a unit's rank node replacement moved back to this
-	// node and the controller starts here again (RecoveryRule.Returned). A
+	// once per deployment a unit's rank node replacement moved off this
+	// node, which goes back here if the node returns before the unit ran
+	// on its new one, or went back and the controller starts here again
+	// (RecoveryRule.Returned). A
 	// hold does not stop that recovery, so a held node with only such
 	// instances gets work back without new scheduling. It is not counted in
 	// ActiveInstances: a failed instance holds no claim on the cards. It

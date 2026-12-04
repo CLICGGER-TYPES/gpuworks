@@ -67,8 +67,8 @@ type extensionSet struct {
 	state   atomic.Pointer[pushstate.State]
 	// recovery counts the failed instances the controller may still recover
 	// in place (planning.RecoverableByNode, with the controller's own retry
-	// budget) and the ranks it moved back to a returning node
-	// (Retries.ReturnedRanks), for Host.NodeFleetWork and the work watch
+	// budget) and the ranks node replacement moved off a node and may put
+	// back (Retries.ReturnedRanks), for Host.NodeFleetWork and the work watch
 	// alike, so both count a deployment again only when its rows moved.
 	recovery *store.RecoveryCounts
 }

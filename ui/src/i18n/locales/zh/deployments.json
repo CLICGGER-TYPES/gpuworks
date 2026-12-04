@@ -454,6 +454,7 @@
       "INSTANCE_STATE_CHANGED": "状态已变更为{{state}}",
       "INSTANCE_STATUS_UPDATED": "状态上报为{{state}}",
       "INSTANCE_SLEEP_RESULT": "休眠转换{{result}}（L{{level}}）",
+      "INSTANCE_EARLIER_ATTEMPT_ENDED": "更早的容器（{{container}}）已结束，状态为{{state}}；本实例运行的是更新的容器",
       "PD_HANDOFF_VERIFIED": "KV 交接已验证：经 {{transport}} 传输 {{bytes}}",
       "PD_HANDOFF_NOT_RDMA": "KV 交接没有走 RDMA：传输了 {{bytes}}，RDMA 端口只统计到 {{rdmaBytes}}",
       "PD_HANDOFF_FAILED": "KV 交接失败（{{reason}}）",

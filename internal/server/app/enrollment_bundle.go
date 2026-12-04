@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/url"
@@ -36,6 +37,59 @@ type enrollmentBundle struct {
 	trust   *identity.Trust
 	ca      []byte
 	caKey   []byte
+	// member is the certificate this member presents, read from server.pem
+	// and reread when a renewal replaces that file (docs/adr/0119). tls
+	// presents it through callbacks. A bundle assembled without it presents
+	// tls.Certificates.
+	member *identity.MemberCertificate
+}
+
+// presented is the certificate this member presents now, chained with the
+// cluster authority, and whether it has one.
+func (b *enrollmentBundle) presented() (tls.Certificate, bool) {
+	if b == nil {
+		return tls.Certificate{}, false
+	}
+	if b.member != nil {
+		return b.member.Certificate(), true
+	}
+	if b.tls == nil || len(b.tls.Certificates) != 1 || len(b.tls.Certificates[0].Certificate) == 0 {
+		return tls.Certificate{}, false
+	}
+	pair := b.tls.Certificates[0]
+	if pair.Leaf == nil {
+		leaf, err := x509.ParseCertificate(pair.Certificate[0])
+		if err != nil {
+			return tls.Certificate{}, false
+		}
+		pair.Leaf = leaf
+	}
+	return pair, true
+}
+
+// hasCertificate reports whether the bundle presents a member certificate.
+func (b *enrollmentBundle) hasCertificate() bool {
+	_, ok := b.presented()
+	return ok
+}
+
+// leaf is the member certificate presented now; nil when there is none.
+func (b *enrollmentBundle) leaf() *x509.Certificate {
+	pair, ok := b.presented()
+	if !ok {
+		return nil
+	}
+	return pair.Leaf
+}
+
+// getClientCertificate presents the current member certificate on a client
+// connection, so a renewal reaches every later dial.
+func (b *enrollmentBundle) getClientCertificate(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+	pair, ok := b.presented()
+	if !ok {
+		return nil, errors.New("member has no certificate to present")
+	}
+	return &pair, nil
 }
 
 func validateEnrollmentAddresses(listen, origin string) (string, error) {
@@ -157,26 +211,24 @@ func readEnrollmentBundle(dataDir string, allowPending bool) (*enrollmentBundle,
 	}
 	// The chain includes the public root so the joining client can validate
 	// the preconfigured CA pin before sending its invitation over this TLS link.
-	pair, err := tls.X509KeyPair(append(append([]byte{}, certificate...), ca...), key)
+	member, err := identity.NewMemberCertificate(trust, certificate, key, now, identity.MemberCertificateOptions{Path: filepath.Join(dir, "server.pem"), Chain: true})
 	if err != nil {
-		return nil, errors.New("enrollment server certificate and private key mismatch")
-	}
-	pair.Leaf, err = x509.ParseCertificate(pair.Certificate[0])
-	if err != nil {
-		return nil, err
-	}
-	if _, err := trust.VerifyMember(pair.Leaf, now); err != nil {
+		// A member started after its certificate ran out says what to do,
+		// as the running member's renewer does (docs/adr/0119).
+		if leaf, parseErr := identity.ParseMemberCertificate(certificate); parseErr == nil && !now.Before(leaf.NotAfter) {
+			return nil, fmt.Errorf("%w (expired %s): %w", errMemberCertificateExpired, leaf.NotAfter.UTC().Format(time.RFC3339), err)
+		}
 		return nil, err
 	}
 	publicHost, _, _ := net.SplitHostPort(publicAddress)
-	if err := pair.Leaf.VerifyHostname(publicHost); err != nil {
+	if err := member.Leaf().VerifyHostname(publicHost); err != nil {
 		return nil, errors.New("enrollment certificate does not cover its public URL")
 	}
-	tlsConfig, err := enrollmentClientTLS(&tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}}, ca)
+	tlsConfig, err := enrollmentClientTLS(&tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: member.GetCertificate, GetClientCertificate: member.GetClientCertificate}, ca)
 	if err != nil {
 		return nil, err
 	}
-	return &enrollmentBundle{info: settings, dataDir: dataDir, issuer: issuer, master: string(master), tls: tlsConfig, trust: trust, ca: ca, caKey: caKey}, nil
+	return &enrollmentBundle{info: settings, dataDir: dataDir, issuer: issuer, master: string(master), tls: tlsConfig, trust: trust, ca: ca, caKey: caKey, member: member}, nil
 }
 
 // enrollmentAppSecret is the credential-encryption secret of a starting

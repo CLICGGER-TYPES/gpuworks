@@ -221,6 +221,7 @@ func (e *Engine) finishEnsure(spec proto.InstanceDesiredState) {
 		// The old attempt has exited. A removal followed by a same-UUID add
 		// still has to reclaim its container and partition before replacement.
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ended := e.endedContainerID(uuid)
 		cleanupErr := e.reclaimInstance(cleanupCtx, uuid)
 		cancel()
 		if cleanupErr != nil {
@@ -246,7 +247,7 @@ func (e *Engine) finishEnsure(spec proto.InstanceDesiredState) {
 		current, desired := e.desired[uuid]
 		if !desired || current.DesiredState == "stopped" {
 			e.mu.Unlock()
-			e.report(proto.InstanceStatus{UUID: uuid, State: proto.InstStopped})
+			e.report(proto.InstanceStatus{UUID: uuid, State: proto.InstStopped, ContainerID: ended})
 			e.log.Info("instance torn down", "uuid", uuid)
 			e.mu.Lock()
 		}

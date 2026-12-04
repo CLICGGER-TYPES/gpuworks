@@ -67,7 +67,7 @@ func TestExecRunnerRunsAnotherAccountThroughSudo(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Fields(readFile(t, record))
-	want := []string{"-u", "#4242", "--", "env", "-i", "PATH=" + accountPath, "HOME=/", "LANG=C",
+	want := []string{"-n", "-u", "#4242", "--", "env", "-i", "PATH=" + accountPath, "HOME=/", "LANG=C",
 		"/opt/gpuworks/server/gpuworks", "convert-sqlite", "--data-dir", "/opt/gpuworks/server/data"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("sudo args = %q, want %q", got, want)
@@ -96,30 +96,43 @@ func TestServiceAccountIsTheUnitsUserAndGroup(t *testing.T) {
 
 // The command for each identity: root sets the credentials with no
 // supplementary groups; the account itself runs as is; anyone else goes
-// through sudo with env -i and no -g (sudo gives the account its primary
+// through sudo -n with env -i and no -g (sudo gives the account its primary
 // group; install hands the files to the service group afterwards).
 func TestAccountCommandForEachIdentity(t *testing.T) {
 	as := ServiceAccount{Name: "gpuworks", UID: 990, GID: 991}
 	cmd := Command{Path: "/opt/gpuworks/server/gpuworks", Args: []string{"convert-sqlite"}, Dir: "/data", As: &as}
 
-	root := accountCmd(context.Background(), 0, cmd)
+	root := accountCmd(context.Background(), 0, cmd, true)
 	cred := root.SysProcAttr.Credential
 	if root.Path != cmd.Path || cred == nil || cred.Uid != 990 || cred.Gid != 991 || cred.Groups == nil || len(cred.Groups) != 0 {
 		t.Fatalf("root: %v %+v", root.Args, cred)
 	}
-	self := accountCmd(context.Background(), 990, cmd)
-	if self.Path != cmd.Path || self.SysProcAttr != nil {
+	self := accountCmd(context.Background(), 990, cmd, true)
+	if self.Path != cmd.Path || self.SysProcAttr.Credential != nil {
 		t.Fatalf("self: %v %+v", self.Args, self.SysProcAttr)
 	}
-	other := accountCmd(context.Background(), 1000, cmd)
-	want := []string{"sudo", "-u", "#990", "--", "env", "-i", "PATH=" + accountPath, "HOME=/", "LANG=C", cmd.Path, "convert-sqlite"}
-	if !slices.Equal(other.Args, want) || other.SysProcAttr != nil {
+	other := accountCmd(context.Background(), 1000, cmd, true)
+	want := []string{"sudo", "-n", "-u", "#990", "--", "env", "-i", "PATH=" + accountPath, "HOME=/", "LANG=C", cmd.Path, "convert-sqlite"}
+	if !slices.Equal(other.Args, want) || other.SysProcAttr.Credential != nil {
 		t.Fatalf("other: %q, want %q", other.Args, want)
 	}
+	// Every branch runs in a process group of its own, out of the
+	// terminal's reach, and is cancelled with SIGTERM, not SIGKILL
+	// (docs/adr/0093 amendment R2).
 	for _, c := range []*exec.Cmd{root, self, other} {
 		if c.Dir != "/data" || !slices.Equal(c.Env, accountEnv()) {
 			t.Fatalf("dir %q env %q", c.Dir, c.Env)
 		}
+		if !c.SysProcAttr.Setpgid || c.Cancel == nil {
+			t.Fatalf("%v: process group %v, cancel %v", c.Args, c.SysProcAttr.Setpgid, c.Cancel != nil)
+		}
+	}
+	// Inside `service-stopped-steps apply` the steps' commands stay in
+	// apply's group, the one an operator signals; still cancelled with
+	// SIGTERM.
+	kept := accountCmd(context.Background(), 990, cmd, false)
+	if (kept.SysProcAttr != nil && kept.SysProcAttr.Setpgid) || kept.Cancel == nil {
+		t.Fatalf("kept: %+v, cancel %v", kept.SysProcAttr, kept.Cancel != nil)
 	}
 }
 

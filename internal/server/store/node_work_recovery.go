@@ -48,18 +48,22 @@ type RecoveryRule struct {
 	// Attempts is the retry budget the controller recovers with now
 	// (controller.Retries.MaxAttempts).
 	Attempts func() int
-	// Returned is the ranks the controller starts again on the node node
-	// replacement moved them back to, whatever scheduling hold the node
-	// carries, as of its last pass of each deployment
+	// Returned is the ranks node replacement moved off a node and may put
+	// back there, or put back and starts there again, past a scheduling
+	// hold, until the unit runs on one node or the other, as of the
+	// controller's last pass of each deployment
 	// (controller.Retries.ReturnedRanks); nil counts none. Rows do not say
-	// that a unit was moved back: it is the controller's memory.
+	// that a rank was moved: it is the controller's memory, answered only
+	// while it runs, so only by the member that leads scheduling.
 	Returned func() []ReturnedRank
 }
 
 // ReturnedRank is a rank of a deployment's unit that node replacement moved
-// back to its returning node (NodeUUID), which the controller starts there
-// again, past a scheduling hold, until the unit runs there. Between the move
-// back and that start the node may hold no instance of the unit.
+// off its node (NodeUUID) and goes back there, or may: the move is undone
+// when the node is back before the unit ran on its new node, and the
+// controller then starts the rank there again, past a scheduling hold. From
+// the move until the unit runs on one node or the other, the node may hold
+// no instance of the unit.
 type ReturnedRank struct {
 	DeploymentID uint
 	NodeUUID     string
@@ -226,8 +230,9 @@ func recoveryReturnedNodesQuery(uuids []string) (string, []any) {
 
 // readReturned reads, inside tx, the nodes (ids) the rule's returned ranks
 // name, by deployment: only of deployments that are active and nodes that
-// exist. The ranks are few (a unit moved back starts within a pass or so),
-// so they are read every time, not kept.
+// exist. The ranks are few (one per rank of a lost node the controller
+// moved, until its unit runs on one node or the other), so they are read
+// every time, not kept.
 func (c *RecoveryCounts) readReturned(tx *gorm.DB) (map[uint][]uint, error) {
 	if c.rule.Returned == nil {
 		return nil, nil

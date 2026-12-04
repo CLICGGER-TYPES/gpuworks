@@ -305,13 +305,6 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err := deploy.ValidateExtraArgsJSON(extra); err != nil {
 		return bad(err)
 	}
-	edited, removed, err := deploy.EditedParams(engine.Name(), base, req.QuickParams, req.QuickParamsUnset)
-	if err != nil {
-		return bad(err)
-	}
-	if err := deployment.ValidateRequestedLaunchConfig(engine.Name(), &dto.DeployRequest{QuickParams: edited, QuickParamsUnset: removed}, extra); err != nil {
-		return bad(err)
-	}
 	snapshot, err := planning.DeploymentTemplate(dep)
 	if err != nil {
 		return internal(err)
@@ -332,6 +325,9 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 		TemplateArgs: snapshot.ExtraArgs, ExtraArgs: extra, Cards: deployment.DeployTargetCards(node, req.Placement), Base: &base,
 	})
 	if err != nil {
+		return bad(err)
+	}
+	if err := deployment.ValidateEditedLaunchConfig(engine.Name(), req, extra, base, launch.Quick); err != nil {
 		return bad(err)
 	}
 	if shape == deploymentShapeMulti {

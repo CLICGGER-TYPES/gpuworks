@@ -36,12 +36,23 @@ var gormFinishers = map[string]bool{
 // once without build tags and once with tags when it is not empty, and
 // counts a statement once if both builds hold it. report gets each one.
 //
+// Tenant child tables (ADR 0099 decision 2) are in children: they store no
+// tenant, so a helper that adds `tenant_id = ?` does not scope them. A
+// statement on a child counts unless its chain calls one of that child's
+// helpers in childHelpers (by type), the handle methods that bind the parent
+// rows the handle read: a helper of one child does not scope another.
+//
 // This is the static layer of ADR 0094 decision 5 for the GORM forms that
 // do not name the table in text: `tx.First(&u, id)`, `Find(&users)`,
 // `Model(&user).Update(...)`. Table names written in SQL text or in Table()
 // are counted by text (scripts/check_architecture.sh, tenant_table_hits).
-func tenantQueries(dir string, entities, helpers map[string]bool, skip *regexp.Regexp, tags string, report func(string)) (int, error) {
+func tenantQueries(dir string, entities, helpers, children map[string]bool, childHelpers map[string]map[string]bool, skip *regexp.Regexp, tags string, report func(string)) (int, error) {
 	found := map[string]bool{}
+	for typ := range childHelpers {
+		if !children[typ] {
+			return 0, fmt.Errorf("child-table helpers for %s, which is not a child type", typ)
+		}
+	}
 	builds := []string{""}
 	if tags != "" {
 		builds = append(builds, tags)
@@ -68,15 +79,14 @@ func tenantQueries(dir string, entities, helpers map[string]bool, skip *regexp.R
 		if len(pkg.Errors) > 0 {
 			return 0, fmt.Errorf("%s does not type-check: %v", dir, pkg.Errors[0])
 		}
-		seen := map[string]bool{}
-		for _, name := range sortedKeys(entities) {
-			if obj, ok := pkg.Types.Scope().Lookup(name).(*types.TypeName); ok && obj != nil {
-				seen[name] = true
-			}
-		}
-		for name := range entities {
-			if !seen[name] {
-				return 0, fmt.Errorf("entity type %s not found in %s", name, dir)
+		for _, list := range []map[string]bool{entities, children} {
+			for _, name := range sortedKeys(list) {
+				if entities[name] && children[name] {
+					return 0, fmt.Errorf("entity type %s is both tenant-owned and a child table", name)
+				}
+				if obj, ok := pkg.Types.Scope().Lookup(name).(*types.TypeName); !ok || obj == nil {
+					return 0, fmt.Errorf("entity type %s not found in %s", name, dir)
+				}
 			}
 		}
 		for _, file := range pkg.Syntax {
@@ -84,7 +94,7 @@ func tenantQueries(dir string, entities, helpers map[string]bool, skip *regexp.R
 			if skip != nil && skip.MatchString(filepath.Base(path)) {
 				continue
 			}
-			q := &queryScan{pkg: pkg, entities: entities, helpers: helpers, assigned: assignments(file, pkg.TypesInfo)}
+			q := &queryScan{pkg: pkg, entities: entities, helpers: helpers, children: children, childHelpers: childHelpers, assigned: assignments(file, pkg.TypesInfo)}
 			ast.Inspect(file, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
@@ -109,6 +119,10 @@ type queryScan struct {
 	pkg      *packages.Package
 	entities map[string]bool
 	helpers  map[string]bool
+	// children are the tenant child tables, each scoped only by its own
+	// helpers in childHelpers.
+	children     map[string]bool
+	childHelpers map[string]map[string]bool
 	// assigned is every value assigned to each local variable of the file.
 	assigned map[types.Object][]ast.Expr
 }
@@ -129,10 +143,17 @@ func (q *queryScan) unscoped(call *ast.CallExpr) string {
 	if e := q.modelInChain(sel.X, map[types.Object]bool{}); e != "" {
 		entity = e
 	}
-	if entity == "" || q.scoped(sel.X, map[types.Object]bool{}) {
+	if entity == "" {
 		return ""
 	}
-	return fmt.Sprintf("%s on %s outside the tenant helpers", sel.Sel.Name, entity)
+	helpers, which := q.helpers, "tenant"
+	if q.children[entity] {
+		helpers, which = q.childHelpers[entity], entity+" child-table"
+	}
+	if q.scoped(sel.X, map[types.Object]bool{}, helpers) {
+		return ""
+	}
+	return fmt.Sprintf("%s on %s outside the %s helpers", sel.Sel.Name, entity, which)
 }
 
 func (q *queryScan) isGormMethod(sel *ast.SelectorExpr) bool {
@@ -172,7 +193,7 @@ func (q *queryScan) entityOf(e ast.Expr) string {
 			t = u.Elem()
 			continue
 		case *types.Named:
-			if u.Obj().Pkg() == q.pkg.Types && q.entities[u.Obj().Name()] {
+			if u.Obj().Pkg() == q.pkg.Types && (q.entities[u.Obj().Name()] || q.children[u.Obj().Name()]) {
 				return u.Obj().Name()
 			}
 		}
@@ -194,21 +215,21 @@ func (q *queryScan) modelInChain(e ast.Expr, visiting map[types.Object]bool) str
 	return found
 }
 
-// scoped reports whether the chain that builds e calls a helper. A chain
-// that starts from a local variable is scoped only when every value
+// scoped reports whether the chain that builds e calls one of helpers. A
+// chain that starts from a local variable is scoped only when every value
 // assigned to it is.
-func (q *queryScan) scoped(e ast.Expr, visiting map[types.Object]bool) bool {
+func (q *queryScan) scoped(e ast.Expr, visiting map[types.Object]bool, helpers map[string]bool) bool {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.CallExpr:
-		if q.isHelper(x.Fun) {
+		if q.isHelper(x.Fun, helpers) {
 			return true
 		}
 		if sel, ok := x.Fun.(*ast.SelectorExpr); ok {
-			return q.scoped(sel.X, visiting)
+			return q.scoped(sel.X, visiting, helpers)
 		}
 		return false
 	case *ast.SelectorExpr:
-		return q.scoped(x.X, visiting)
+		return q.scoped(x.X, visiting, helpers)
 	case *ast.Ident:
 		obj := q.pkg.TypesInfo.Uses[x]
 		values := q.assigned[obj]
@@ -223,7 +244,7 @@ func (q *queryScan) scoped(e ast.Expr, visiting map[types.Object]bool) bool {
 		visiting[obj] = true
 		defer delete(visiting, obj)
 		for _, v := range values {
-			if v == nil || !q.scoped(v, visiting) {
+			if v == nil || !q.scoped(v, visiting, helpers) {
 				return false
 			}
 		}
@@ -263,7 +284,7 @@ func (q *queryScan) walkChain(e ast.Expr, visiting map[types.Object]bool, fn fun
 
 // isHelper reports whether fun names a function or method of the package
 // listed in helpers.
-func (q *queryScan) isHelper(fun ast.Expr) bool {
+func (q *queryScan) isHelper(fun ast.Expr, helpers map[string]bool) bool {
 	var id *ast.Ident
 	switch f := fun.(type) {
 	case *ast.Ident:
@@ -274,7 +295,7 @@ func (q *queryScan) isHelper(fun ast.Expr) bool {
 		return false
 	}
 	obj, ok := q.pkg.TypesInfo.Uses[id].(*types.Func)
-	return ok && obj.Pkg() == q.pkg.Types && q.helpers[obj.Name()]
+	return ok && obj.Pkg() == q.pkg.Types && helpers[obj.Name()]
 }
 
 // assignments maps each local variable of file to every value assigned to

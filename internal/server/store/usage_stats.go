@@ -71,7 +71,7 @@ func (c UsageCounts) Rollup() rollup.Usage {
 
 // UsageRolledDay records a day whose usage rows are rolled up.
 //
-// Ownership: tenant.
+// Ownership: platform.
 type UsageRolledDay struct {
 	Day int32 `gorm:"primaryKey;autoIncrement:false"`
 }
@@ -82,7 +82,7 @@ func (UsageRolledDay) TableName() string { return "usage_rolled_days" }
 // (LiveSinceMS: requests that ended before it are only known from the
 // one-off fill out of the request log) and how far that fill got.
 //
-// Ownership: tenant.
+// Ownership: platform.
 type UsageRollupState struct {
 	ID                uint `gorm:"primaryKey"`
 	LiveSinceMS       int64

@@ -150,7 +150,9 @@
     "PD_UCX_NETLINK_HANG_RDMA": "The kernel of {{names}} makes UCX hang (its IPv6 route dump ends in a way UCX cannot read). On the RDMA network {{network}} UCX is held to RDMA transports and may not run that check, so this PD deployment is allowed; if its engine hangs while starting, turn IPv6 off on the node (this disables IPv6 for the whole host): {{fix}}",
     "DOCKER_ARG_PRIVILEGED": "{{arg}} lets the container use every device on the node and change kernel settings, which gives it control of the node. Keep it only if the image needs it.",
     "DOCKER_ARG_SHARED_PID": "{{arg}} lets the container see and end other instances' processes on the node. Keep it only if the image needs it.",
-    "IMAGE_DRIVER_TOO_OLD": "The node's NVIDIA driver {{driver}} is older than {{minimum_driver}}, which the platform's {{framework}} {{framework_version}} image {{image}} needs, so it cannot start there. Upgrade the node's driver to {{minimum_driver}} or newer, or choose another node."
+    "IMAGE_DRIVER_TOO_OLD": "The node's NVIDIA driver {{driver}} is older than {{minimum_driver}}, which the platform's {{framework}} {{framework_version}} image {{image}} needs, so it cannot start there. Upgrade the node's driver to {{minimum_driver}} or newer, or choose another node.",
+    "CONTAINER_MEMORY_LIMIT_TIGHT": "The memory limit of {{limit_gib}} GiB leaves little room beyond what the engine writes in full. {{want_gib}} GiB also covers shared memory for NCCL and the engine process.",
+    "CONTAINER_CPU_LIMIT_BELOW_ENGINE_NEED": "The CPU limit of {{limit_cores}} cores is below the {{required_cores}} the API server, DP, and GPU workers need. The engine will start but run slower."
   },
   "warningFeature": {
     "dgpu": "dynamic GPU (dGPU)",
@@ -1058,8 +1060,8 @@
   "containerOverrides": {
     "environment": "Environment Variables",
     "envUnset": "Remove variables",
-    "envUnsetHelp": "For example, remove HF_HUB_OFFLINE so a custom image can download. A value set above still applies.",
-    "envUnsetLine": "Variables the engine or template sets that this container must not have",
+    "envUnsetHelp": "For example, remove HF_HUB_OFFLINE so a custom image can download. A variable cannot be set and removed in the same configuration.",
+    "envUnsetLine": "Variables to remove from the deployment's launch environment",
     "environmentHelp": "One KEY/VALUE pair per row; blank rows are ignored",
     "invalidKey": "Invalid KEY format",
     "deleteEnvironmentAria": "Delete environment variable",

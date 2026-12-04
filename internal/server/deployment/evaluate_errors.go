@@ -16,6 +16,8 @@ import (
 
 const fieldExtraArgs = deploy.ParamFieldExtraArgs
 
+const FieldContainerEnv = "container_env_rows"
+
 const FieldContainerMounts = "container_mount_rows"
 
 const FieldContainerDocker = "container_docker_args"
@@ -89,6 +91,8 @@ func launchErrorField(fallback string, productErr *messages.ProductError) string
 	case deploy.ErrorDockerArgPlatformManaged, deploy.ErrorDockerArgUseShmField, deploy.ErrorDockerArgUseEnvField,
 		deploy.ErrorDockerArgUseMountField, deploy.ErrorDockerArgUseEntrypointField:
 		return FieldContainerDocker
+	case messages.ErrorContainerEnvSetAndUnset:
+		return FieldContainerEnv
 	case deploy.ErrorShmSizeWithHostIPC, messages.ErrorShmBelowKVCPUTier:
 		return FieldContainerShm
 	case deploy.ErrorAscendSleepWeightNZConflict:

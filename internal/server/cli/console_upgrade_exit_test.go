@@ -74,7 +74,7 @@ func TestConsoleUpgradeGuardErrorsThatHoldTheDatabaseStopServe(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := guardConsoleUpgrade(cfg, log); err != nil {
+	if _, _, err := guardConsoleUpgrade(cfg, log, Options{}.startPolicy(cfg)); err != nil {
 		t.Fatalf("an unreadable marker stopped serve: %v", err)
 	}
 	_ = os.Remove(marker)
@@ -84,7 +84,7 @@ func TestConsoleUpgradeGuardErrorsThatHoldTheDatabaseStopServe(t *testing.T) {
 	if err := os.WriteFile(journal, []byte(`{"kind":"upgrade-snapshot","archive":"`+filepath.Join(dir, "backups", "gone.tar.gz")+`"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := guardConsoleUpgrade(cfg, log); err == nil || !strings.Contains(err.Error(), "interrupted restore") {
+	if _, _, err := guardConsoleUpgrade(cfg, log, Options{}.startPolicy(cfg)); err == nil || !strings.Contains(err.Error(), "interrupted restore") {
 		t.Fatalf("err = %v; serve must not open a database mid-restore", err)
 	}
 }

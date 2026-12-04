@@ -13,7 +13,7 @@ import "time"
 // BytesIn/BytesOut are the compromise that keeps this useful: they surface an
 // anomaly like "someone moved 40 GB off a node" without touching content.
 //
-// Ownership: tenant.
+// Ownership: platform.
 type TerminalSession struct {
 	ID       uint   `gorm:"primaryKey"`
 	UserID   uint   `gorm:"index"`

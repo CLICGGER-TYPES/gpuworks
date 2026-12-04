@@ -44,20 +44,12 @@ func newClosedFactsEnrollmentServer(bundle *enrollmentBundle, session joinedRaft
 // Material listeners can register the same fixed route with their existing
 // request owner. Every authentication/read/write remains inside that owner.
 func closedQuorumFactsHandler(bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker, log *slog.Logger) (http.HandlerFunc, error) {
-	if requests == nil || bundle == nil || bundle.trust == nil || bundle.tls == nil || len(bundle.tls.Certificates) != 1 {
+	if requests == nil || bundle == nil || bundle.trust == nil || !bundle.hasCertificate() {
 		return nil, errors.New("quorum facts require an authenticated enrollment identity")
 	}
 	reader, ok := session.(quorumFactsReader)
 	if !ok {
 		return nil, errors.New("native session does not support cluster quorum facts")
-	}
-	pair := bundle.tls.Certificates[0]
-	if len(pair.Certificate) == 0 {
-		return nil, errors.New("quorum facts require the actual listener certificate")
-	}
-	providerCert, err := x509.ParseCertificate(pair.Certificate[0])
-	if err != nil {
-		return nil, err
 	}
 	expected := store.ClusterIdentity{ClusterID: bundle.info.ClusterID, CAFingerprint: bundle.info.CAFingerprint, Protocol: bundle.info.Protocol}
 	return requests.wrap(func(w http.ResponseWriter, r *http.Request) {
@@ -71,6 +63,8 @@ func closedQuorumFactsHandler(bundle *enrollmentBundle, session joinedRaftSessio
 			http.Error(w, "member authentication rejected", http.StatusForbidden)
 			return
 		}
+		// The listener's certificate as it is now: a renewal replaces it.
+		providerCert := bundle.leaf()
 		provider, err := bundle.trust.VerifyMember(providerCert, now)
 		if err != nil {
 			http.Error(w, "quorum facts provider unavailable", http.StatusServiceUnavailable)

@@ -14,7 +14,7 @@ import (
 // this model file in use" is answered from these rows, never from a
 // deployment's storage: a deployment reads whichever copy each node has.
 //
-// Ownership: tenant.
+// Ownership: tenant, from Instance.
 type InstanceModelFile struct {
 	ID          uint   `gorm:"primaryKey"`
 	InstanceID  uint   `gorm:"index"`

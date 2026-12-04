@@ -111,6 +111,38 @@ reverse proxy, load balancer, or client SDK. Each token in a streaming request r
 **non-streaming** requests send no bytes until generation ends. For generations of tens of thousands of tokens, set the timeout longer than the longest generation time.
 Using `stream: true` for all long generations is preferable.
 
+### Layer-4 Entry (HAProxy TCP Mode)
+
+When the entry passes TCP through (HAProxy `mode tcp`, a cloud network load balancer, an F5 layer-4 virtual server), TLS terminates on the server, and the entry does not touch HTTP and cannot add `X-Forwarded-For`. Have the entry send a PROXY protocol header ahead of each connection instead; the server records the client as the header's source: the login throttle counts each client separately, `client_addr` in the access log is the client and `peer_addr` the entry, and a node's source address is the node's own.
+
+1. List in `server.yaml` the source addresses the entry connects to the server from (not the VIP, not the clients' networks), then restart the server:
+
+   ```yaml
+   proxy_protocol_from: [192.0.2.21, 192.0.2.22]
+   ```
+
+2. Add `send-proxy-v2` to HAProxy's server lines, with the header on health checks too (`check-send-proxy`), then reload:
+
+   ```text
+   backend gpuworks
+       mode tcp
+       option httpchk GET /healthz
+       server s1 192.0.2.10:8800 check send-proxy-v2 check-send-proxy
+   ```
+
+   When the server has `tls_cert_file` set, the check must speak TLS as well: also add `check-ssl verify none` to the server line (or verify the certificate with `ca-file`):
+
+   ```text
+       server s1 192.0.2.10:8800 check check-ssl verify none send-proxy-v2 check-send-proxy
+   ```
+
+Switch both ends on together. When the server lists the entry but the entry sends no header, the server closes the connection; when the entry sends a header the server does not list, the server closes the connection as well and logs a warning that says which end to change. As long as the health check sends bytes (`option httpchk` with `check-send-proxy`), it fails in either case and the backend is taken out, instead of being served under the wrong client address. HAProxy's default layer-4 check only connects and disconnects without sending a byte, so the server cannot tell whether it carries a header: the backend shows UP while all real traffic is closed. Always use a check that sends a request, as above. With several servers, switch one at a time: change one server's configuration and restart it while changing HAProxy's matching server line and reloading; the others keep serving, and the nodes on the switched server reconnect once.
+
+- `proxy_protocol_from` cannot list loopback, the unspecified address or the all-addresses range. This host's own commands (the health probes of install/upgrade, the confirmation of a console upgrade, the `gpuworks expose` connector) reach the server over loopback, and neither need nor may send a header.
+- When the entry runs on the same host as the server, it connects from this host's address, which must then be listed; after that, calls from this host to the server through that address are closed (for example a node whose server address is this host's NIC address, or `expose up --origin` pointing at the host's NIC address). Have them use loopback or go through the entry.
+- `proxy_protocol_from` and `trusted_proxies` are independent, and no `X-Forwarded-*` header is believed on a connection a layer-4 entry relayed, even when the address in its header is in `trusted_proxies`. With Nginx in front of HAProxy, the server sees Nginx as the client; to see the browser, the layer in front must send a PROXY header too (received with `accept-proxy` on HAProxy's `bind`), or forward to the server directly. When TLS terminates at an Nginx in front of the layer-4 entry, the server does not believe Nginx's `X-Forwarded-Proto` and computes the origin as `http://…`, which does not match the browser's `Origin: https://…`, so console write requests (sign-in, changes) fail the origin check (`MANAGEMENT_ORIGIN_REJECTED`); in that topology have Nginx forward to the server directly, or leave TLS to terminate on the server.
+- In a control-plane cluster the client is resolved on the member that accepted the connection and carried along when the request is handed to the leader; it does not matter which member the request lands on ([ADR 0117](../adr/0117-proxy-protocol-from-tcp-entries.md)).
+
 ## Gateway Capacity and Host Tuning
 
 All `/v1` data-plane traffic passes through the server process: authentication, replica selection, and forwarding request bodies and streaming responses through agent tunnels.
@@ -228,6 +260,7 @@ If verification fails, first check the server and reverse proxy logs. Check trus
 <!-- translation-source-sha256: 49d448e1b11f585bd14259753dfa3117298c110a5b483fe2d51f6cb9b1141645 ### Native HTTPS -->
 <!-- translation-source-sha256: 52c3d90bcf19135dd81c9ab7bd2f85a8c2476ea4abd47d7abdf8b6ad495f22bc ### Reverse Proxy Configuration Essentials (Console) -->
 <!-- translation-source-sha256: 014cc43e38831fc511bbc43b79ca1f735a916664bd9f0332a4c1f5bcadd9d849 ### Reverse Proxy Configuration Essentials (/v1 Gateway) -->
+<!-- translation-source-sha256: 9158a1925942c1f405d56136a523969834a06a0546213ae7011af2aea959eff3 ### Layer-4 Entry (HAProxy TCP Mode) -->
 <!-- translation-source-sha256: 0a60dc338ef02b0fafac6d0e24ec2489ee2c6c8f95d465c76469798668e9284a ## Gateway Capacity and Host Tuning -->
 <!-- translation-source-sha256: 4d69d1d973719f6d91cb02314f3d91590793c01de843ca82b35fdd1feb0497b8 ### Read the Current Configuration -->
 <!-- translation-source-sha256: 434ca176ac1bd3ffdbf0ef18ec39e36857610ce725594c333537996a529711b2 ### Select Changes Based on Load -->

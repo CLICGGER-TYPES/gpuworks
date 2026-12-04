@@ -158,7 +158,7 @@ func (e *Engine) reportUncertainSleep(spec proto.InstanceDesiredState, orderErr,
 	e.mu.Unlock()
 	detail := fmt.Sprintf("%v: %v", orderErr, recoveryErr)
 	e.reportFailed(spec.UUID, proto.RuntimeFailure{Code: proto.ErrorSleepStateUncertain, Phase: proto.PhaseSleep, Detail: detail},
-		"sleep level uncertain after "+detail, failedStatus{ContainerID: containerName(spec.UUID), Phase: proto.PhaseSleep})
+		"sleep level uncertain after "+detail, failedStatus{ContainerID: e.endedContainerID(spec.UUID), Phase: proto.PhaseSleep})
 }
 
 // applySleepLevel issues the orders that take the engine from level cur to

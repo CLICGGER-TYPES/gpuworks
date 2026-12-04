@@ -151,6 +151,16 @@ func (i *Installer) Install(ctx context.Context, req InstallRequest) (_ InstallR
 	for _, warning := range pf.Warnings {
 		i.io.Warn("warning: %s", warning)
 	}
+	if len(i.stoppedSteps) > 0 && fileExists(i.layout.Dir) {
+		// Steps may convert the data; an upgrade or console staging
+		// interleaved with them would snapshot or replace it mid-way
+		// (docs/adr/0093 amendment R3). Held until the install returns.
+		unlock, err := i.lockUpgrade(ctx)
+		if err != nil {
+			return InstallReport{}, err
+		}
+		defer unlock()
+	}
 	stoppedWork, err := i.checkStoppedSteps(ctx)
 	if err != nil {
 		return InstallReport{}, err
@@ -165,6 +175,17 @@ func (i *Installer) Install(ctx context.Context, req InstallRequest) (_ InstallR
 				i.forgetSnapshot()
 			}
 		}()
+	}
+	if stoppedWork {
+		// The steps' commands reach the service account through sudo when
+		// this is neither root nor that account; a sudo that would ask for
+		// a password is refused now, before the service stops. An account
+		// that does not exist yet is created later, and checked at Apply.
+		if account, err := i.serviceAccount(i.unitConfig(pf.ServiceUser, pf.Mode)); err == nil {
+			if err := i.refuseSudoPrompt(ctx, account, "install"); err != nil {
+				return InstallReport{}, fmt.Errorf("%w; %s", err, i.unchanged())
+			}
+		}
 	}
 	if stoppedWork && !hasPrevious && req.SkipCheck {
 		// Preflight's address check is what stands in for stopping a
@@ -196,6 +217,7 @@ func (i *Installer) Install(ctx context.Context, req InstallRequest) (_ InstallR
 		if err != nil {
 			return InstallReport{}, err
 		}
+		i.supersedeConsoleUpgrade(ctx, previous.ReleaseID, ActionInstall)
 		// From here until the service starts, a failure leaves it stopped;
 		// every one says so and names the way back.
 		defer func() {
@@ -294,6 +316,11 @@ func (i *Installer) Install(ctx context.Context, req InstallRequest) (_ InstallR
 		return InstallReport{}, err
 	}
 	if stoppedWork {
+		// From here on the install goes to its end and reports, whatever
+		// signal the command gets (docs/adr/0093 amendment R2): the steps
+		// change the data, the service start and probe follow them, and
+		// the deferred record refresh keeps the snapshot the way back.
+		ctx = context.WithoutCancel(ctx)
 		if err := i.applyStoppedSteps(ctx, cfg); err != nil {
 			return InstallReport{}, err
 		}

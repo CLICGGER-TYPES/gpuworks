@@ -32,7 +32,7 @@ func checkClusterMaterialBootstrap(ctx context.Context, bundle *enrollmentBundle
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if bundle == nil || bundle.trust == nil || bundle.tls == nil || len(bundle.tls.Certificates) != 1 || bundle.tls.Certificates[0].Leaf == nil || read == nil || ownID == 0 || len(hosts) != 3 || databasePort < 1 || databasePort > 65535 || enrollmentPort < 1 || enrollmentPort > 65535 {
+	if bundle == nil || bundle.trust == nil || bundle.tls == nil || !bundle.hasCertificate() || read == nil || ownID == 0 || len(hosts) != 3 || databasePort < 1 || databasePort > 65535 || enrollmentPort < 1 || enrollmentPort > 65535 {
 		return errors.New("bootstrap material verification requires the installation's exact member identity")
 	}
 	allowed := make(map[string]string, len(hosts))
@@ -46,7 +46,7 @@ func checkClusterMaterialBootstrap(ctx context.Context, bundle *enrollmentBundle
 	if allowed[ownAddress] == "" || bundle.info.PublicURL != allowed[ownAddress] {
 		return errors.New("bootstrap material source origin differs from the installation")
 	}
-	key, err := bundle.trust.VerifyMember(bundle.tls.Certificates[0].Leaf, time.Now().UTC())
+	key, err := bundle.trust.VerifyMember(bundle.leaf(), time.Now().UTC())
 	if err != nil {
 		return err
 	}

@@ -3,10 +3,13 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/server/app"
 	"gpuworks.ai/gpuworks/internal/server/distribution"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/selfinstall"
 )
 
@@ -77,5 +80,51 @@ func TestInstallerCarriesTheBuildsServiceStoppedSteps(t *testing.T) {
 	got := Options{ServiceStoppedSteps: []selfinstall.ServiceStoppedStep{first, second}}.installer(testLayout(t), &bytes.Buffer{}, selfinstall.NewIO()).ServiceStoppedSteps()
 	if len(got) != 2 || got[0] != selfinstall.ServiceStoppedStep(first) || got[1] != selfinstall.ServiceStoppedStep(second) {
 		t.Fatalf("steps = %v", got)
+	}
+}
+
+// The build's error-code mapping reaches the installer install and upgrade
+// run; the zero Options have none, so the install history is what it was.
+func TestInstallerCarriesTheBuildsErrorCodes(t *testing.T) {
+	if (Options{}).installer(testLayout(t), &bytes.Buffer{}, selfinstall.NewIO()).ErrorCodes() != nil {
+		t.Fatal("the community installer has an error-code mapping")
+	}
+	codes := func(err error) error { return messages.WrapProductError("ACME_X", err.Error(), nil, err) }
+	got := Options{ErrorCodes: codes}.installer(testLayout(t), &bytes.Buffer{}, selfinstall.NewIO()).ErrorCodes()
+	var product *messages.ProductError
+	if got == nil || !errors.As(got(errors.New("x")), &product) || product.Code() != "ACME_X" {
+		t.Fatal("the build's mapping did not reach the installer")
+	}
+}
+
+// Only a build with stopped-service steps answers service-stopped-steps;
+// for the community build it is an unknown subcommand, exit status 2.
+func TestServiceStoppedStepsIsUnknownWithoutSteps(t *testing.T) {
+	var stderr bytes.Buffer
+	if code := Run(discardLog(), []string{selfinstall.ServiceStoppedStepsCommand, "version"}, &stderr, Options{}); code != 2 ||
+		!strings.Contains(stderr.String(), `unknown subcommand "service-stopped-steps"`) {
+		t.Fatalf("exit %d, stderr %s", code, stderr.String())
+	}
+}
+
+// An extra command may not take the subcommand of a build's steps.
+func TestRunPanicsOnACommandShadowingTheStepsSubcommand(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil || !strings.Contains(r.(string), "shadows the subcommand of the build's stopped-service steps") {
+			t.Fatalf("recover = %v", r)
+		}
+	}()
+	Run(discardLog(), nil, &bytes.Buffer{}, Options{
+		ServiceStoppedSteps: []selfinstall.ServiceStoppedStep{nopStoppedStep{}},
+		Commands:            []Command{{Name: selfinstall.ServiceStoppedStepsCommand, Run: func(context.Context, Env, []string) error { return nil }}},
+	})
+}
+
+// The community start policy refuses no database and maps no error: the
+// start guard is the one it always was.
+func TestCommunityStartPolicyIsTheZeroPolicy(t *testing.T) {
+	policy := Options{}.startPolicy(app.Config{DBPath: "/x/gpuworks.db", ConfigPath: "/x/server.yaml"})
+	if policy.RefuseSQLite != nil || policy.ErrorCodes != nil || policy.DBPath != "/x/gpuworks.db" {
+		t.Fatalf("policy = %+v", policy)
 	}
 }

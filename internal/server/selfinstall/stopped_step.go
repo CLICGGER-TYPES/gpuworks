@@ -36,8 +36,15 @@ import (
 //     service stopped, and the error names the snapshot to go back to.
 //
 // Both methods must be idempotent: running install again repeats them.
-// upgrade never runs them: the steps it has are those of the binary running
-// it, which belongs to the release being replaced.
+//
+// upgrade by a build that has steps runs those of the release it stages,
+// not its own, through the staged binary's `service-stopped-steps`
+// subcommand (ServiceStoppedStepsCommand; docs/adr/0093 amendment R2):
+// `check` before anything changes, `apply` with the service stopped, after
+// a snapshot and with the binary in place. Check and Apply may then assume
+// only that the binary and the database helper (gpuworks-dqlite) the
+// archive held lie beside each other. A build without steps upgrades as
+// before.
 type ServiceStoppedStep interface {
 	Check(ctx context.Context, run Runner, layout Layout) (pending bool, err error)
 	Apply(ctx context.Context, run Runner, layout Layout, account ServiceAccount) error
@@ -165,6 +172,11 @@ func (i *Installer) stopForStoppedSteps(ctx context.Context, previous installati
 	if err != nil {
 		restart()
 		return stoppedSnapshot{}, fmt.Errorf("create the pre-install snapshot: %w; %s", err, unchanged)
+	}
+	if err := i.verifySnapshot(path); err != nil {
+		_ = os.Remove(path)
+		restart()
+		return stoppedSnapshot{}, fmt.Errorf("%w; %s", err, unchanged)
 	}
 	for n, step := range i.stoppedSteps {
 		if _, err := step.Check(ctx, i.deps.Run, i.layout); err != nil {
@@ -391,6 +403,14 @@ func (i *Installer) applyStoppedSteps(ctx context.Context, cfg UnitConfig) error
 	if err != nil {
 		return err
 	}
+	// As in upgrade (applyStagedSteps): this process ignores SIGINT, SIGTERM
+	// and SIGHUP until the steps return, the steps run on a context those
+	// signals do not cancel, and every command they run as the account is
+	// in a process group of its own (Command.As), which is the group an
+	// operator sends SIGTERM to in order to stop it.
+	resume := i.holdSignals()
+	defer resume()
+	ctx = context.WithoutCancel(ctx)
 	for n, step := range i.stoppedSteps {
 		if err := step.Apply(ctx, i.deps.Run, i.layout, account); err != nil {
 			return fmt.Errorf("install step %d with the service stopped (%T): %w", n+1, step, err)
