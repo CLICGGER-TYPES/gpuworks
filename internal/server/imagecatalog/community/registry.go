@@ -215,7 +215,7 @@ func (b *Browser) listOCITags(ctx context.Context, row Repo) ([]upstreamTag, err
 		for _, name := range payload.Tags {
 			out = append(out, upstreamTag{Name: name})
 		}
-		next, err = nextLink(next, header.Get("Link"))
+		next, err = nextLink(next, header.Values("Link"))
 		if err != nil {
 			return nil, err
 		}
@@ -223,24 +223,85 @@ func (b *Browser) listOCITags(ctx context.Context, row Repo) ([]upstreamTag, err
 	return out, nil
 }
 
-var linkNextPattern = regexp.MustCompile(`<([^>]+)>\s*;\s*rel="?next"?`)
+var linkParamPattern = regexp.MustCompile(`(^|;)\s*([^=;\s]+)\s*=\s*("(\\.|[^"])*"|[^;\s]*)`)
 
 // nextLink resolves the RFC 8288 rel="next" target of a distribution API
-// response against the page it came from.
-func nextLink(current, header string) (string, error) {
-	match := linkNextPattern.FindStringSubmatch(header)
-	if match == nil {
-		return "", nil
+// response against the page it came from. Link parameters may appear in any
+// order, and a field may contain multiple link-values or multiple field-lines.
+func nextLink(current string, headers []string) (string, error) {
+	for _, header := range headers {
+		for _, link := range splitLinkValues(header) {
+			link = strings.TrimSpace(link)
+			if !strings.HasPrefix(link, "<") {
+				continue
+			}
+			end := strings.IndexByte(link, '>')
+			if end <= 1 || !hasNextRelation(link[end+1:]) {
+				continue
+			}
+			base, err := url.Parse(current)
+			if err != nil {
+				return "", err
+			}
+			reference, err := url.Parse(link[1:end])
+			if err != nil {
+				return "", err
+			}
+			return base.ResolveReference(reference).String(), nil
+		}
 	}
-	base, err := url.Parse(current)
-	if err != nil {
-		return "", err
+	return "", nil
+}
+
+// splitLinkValues respects quoted strings and angle-bracketed targets while
+// separating the outer comma-delimited Link list.
+func splitLinkValues(value string) []string {
+	var parts []string
+	start, target := 0, false
+	quoted, escaped := false, false
+	for i := 0; i < len(value); i++ {
+		char := value[i]
+		if quoted {
+			if escaped {
+				escaped = false
+			} else if char == '\\' {
+				escaped = true
+			} else if char == '"' {
+				quoted = false
+			}
+			continue
+		}
+		if char == '"' {
+			quoted = true
+		} else if char == '<' {
+			target = true
+		} else if char == '>' {
+			target = false
+		} else if char == ',' && !target {
+			parts = append(parts, value[start:i])
+			start = i + 1
+		}
 	}
-	target, err := url.Parse(match[1])
-	if err != nil {
-		return "", err
+	return append(parts, value[start:])
+}
+
+func hasNextRelation(params string) bool {
+	for _, match := range linkParamPattern.FindAllStringSubmatch(params, -1) {
+		if !strings.EqualFold(match[2], "rel") {
+			continue
+		}
+		value := match[3]
+		if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+			value = value[1 : len(value)-1]
+		}
+		for _, relation := range strings.Fields(value) {
+			if strings.EqualFold(relation, "next") {
+				return true
+			}
+		}
+		return false // RFC 8288 requires later duplicate rel parameters to be ignored.
 	}
-	return base.ResolveReference(target).String(), nil
+	return false
 }
 
 // getCommunityJSON fetches one page and decodes it into out. When bearer is

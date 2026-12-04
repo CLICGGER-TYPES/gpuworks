@@ -264,6 +264,40 @@ func TestBrowseOCIRefusedTokenIsReadableError(t *testing.T) {
 	}
 }
 
+func TestBrowseOCIFollowsNextRelationAfterOtherLinkParameters(t *testing.T) {
+	fake := &fakeRegistries{handler: func(w http.ResponseWriter, r *http.Request, host string) {
+		if host != "registry.example.com" || r.URL.Path != "/v2/team/runner/tags/list" {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.URL.Query().Get("last") {
+		case "v2":
+			_, _ = io.WriteString(w, `{"name":"team/runner","tags":["v3"]}`)
+			return
+		case "v1":
+			w.Header().Add("Link", `</v2/team/runner/tags/list?last=v2>; type="application/json"; rel="next"`)
+			_, _ = io.WriteString(w, `{"name":"team/runner","tags":["v2"]}`)
+			return
+		}
+		w.Header().Add("Link", `</v2/team/runner/tags/list?last=bad>; rel*=next, </v2/team/runner/tags/list?rel=next>; title="decoy, ; <rel=next>"; rel="previous"; rel="next"`)
+		w.Header().Add("Link", `</v2/team/runner/tags/list?last=v1>; type="application/json"; rel="next"`)
+		_, _ = io.WriteString(w, `{"name":"team/runner","tags":["v1"]}`)
+	}}
+	browser := fake.install(t)
+	row, err := browser.Browse(context.Background(), "registry.example.com/team/runner", []Repo{{
+		Repo: "registry.example.com/team/runner", Engine: "vllm", Framework: "cuda",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(tagNames(row), ","); got != "v1,v2,v3" {
+		t.Fatalf("tags = %s, want all OCI pages", got)
+	}
+	if fake.count() != 3 {
+		t.Fatalf("requests = %d, want 3", fake.count())
+	}
+}
+
 // An unreachable registry is an error, not a list of placeholder tags. A tag
 // that was listed before and is gone from the next successful list stays
 // visible, marked, once the cache expires.
