@@ -1,6 +1,6 @@
 # ADR 0067: 运行期失败与检查结果用码加参数表达，英文原文只作 fallback
 
-日期：2026-11-14 · 状态：已接受（推广 API 层的 `messages.ProductError` 到运行期与检查结果；遵守 [ADR 0032](0032-typed-columns-json-as-opaque-snapshot.md)）
+日期：2026-11-14 · 状态：已接受（推广 API 层的 `messages.ProductError` 到运行期与检查结果；遵守 [ADR 0032](0032-typed-columns-json-as-opaque-snapshot.md)）；2026-12-04 修订：老 agent 的读入兼容只覆盖支持窗口内的 agent，见 [ADR 0122](0122-compat-code-support-window.md)
 
 ## 背景
 
@@ -32,7 +32,7 @@ API 拒绝的请求早已是 `ProductError`（稳定码 + 插值参数 + 英文 
 
 - **共享词表 vs 共享类型**：各功能的检查结果附带的事实不同（磁盘路径、卡、HTTP 状态），强行合成一个类型只会长出可选字段的口袋。统一的是字段名、状态值与码的规则。
 - **通用码 vs 每处一个码**：按状态码给的通用码信息量低，但它让每个错误响应都可计数、可本地化；需要更具体说明的调用点照旧用 `ProductError`。
-- **老 agent 兼容**：老 agent 不带 `RuntimeFailure`、上报小写码，server 读入时兼容；这是混合版本集群的长期边界，不是迁移的中间态。
+- **老 agent 兼容**：老 agent 不带 `RuntimeFailure`、上报小写码，server 读入时兼容；这是混合版本集群的长期边界，不是迁移的中间态。（2026-12-04 修订：混合版本集群长期存在，但读入兼容只覆盖 [ADR 0122](0122-compat-code-support-window.md) 支持窗口内的 agent，每处带 `compat: until` 标记，过期即删。）
 
 ## 后果
 

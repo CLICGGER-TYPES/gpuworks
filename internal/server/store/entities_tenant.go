@@ -27,6 +27,31 @@ const DefaultTenantSlug = "default"
 // inserts below look a table up here.
 var tenantOwnedTables = []string{"users", "user_identities"}
 
+// tenantChildTable is a tenant child table (ADR 0099 decision 2): its rows
+// store no tenant_id and belong to the tenant of the parent rows their
+// foreign keys name. Each key is a column and the tenant-owned tables its id
+// may name a row of, by that row's id: one table, or several when the parent
+// row is in either (an event's deployment_id names a deployment, or after
+// the deletion its deleted_deployments row). A child with two keys, such as
+// a grant of one key on one deployment, names both, and each row's parents
+// are in the same tenant.
+type tenantChildTable struct {
+	table string
+	keys  []tenantParentKey
+}
+
+type tenantParentKey struct {
+	column  string
+	parents []string
+}
+
+// tenantChildTables are the tenant child tables the dynamic check of ADR
+// 0094 decision 5 knows (tenant_guard_child.go). The list only grows, a
+// group of tables at a time, together with their handle methods and the
+// static lists in scripts/check_architecture.sh (ADR 0099, implementation
+// step 3); a parent is on tenantOwnedTables.
+var tenantChildTables = []tenantChildTable{}
+
 // writesTenant refuses a raw insert into a tenant-owned table that does not
 // name tenant_id. The column has no default (ADR 0094 decision 6), so the
 // database would refuse such a row anyway; this says why, at the statement,

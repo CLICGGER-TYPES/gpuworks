@@ -1,6 +1,6 @@
 # ADR 0099: 第 2 步：资源表的归属分类，子表从父行得出租户
 
-日期：2026-12-02 · 状态：提议中（细化 [ADR 0094](0094-tenant-as-ownership-scope.md) 决策 7.2 与决策 9 的「第 2 步分类」清单；修订其决策 1，让子表从父行得出租户，并修订决策 6 里第 2 步要改写的历史迁移清单；[ADR 0100](0100-account-and-tenant-states.md) 与 [ADR 0103](0103-metering-facts.md) 依赖本 ADR 的 key 与部署归属，[ADR 0101](0101-action-authorization.md) 定谁能写平台数据，[ADR 0102](0102-count-limits-and-resource-scope.md) 定租户能用目录里的哪些条目）
+日期：2026-12-02 · 状态：已接受，第 1、2、7 步已实施，其余尚未实施（细化 [ADR 0094](0094-tenant-as-ownership-scope.md) 决策 7.2 与决策 9 的「第 2 步分类」清单；修订其决策 1，让子表从父行得出租户，并修订决策 6 里第 2 步要改写的历史迁移清单；[ADR 0100](0100-account-and-tenant-states.md) 与 [ADR 0103](0103-metering-facts.md) 依赖本 ADR 的 key 与部署归属，[ADR 0101](0101-action-authorization.md) 定谁能写平台数据，[ADR 0102](0102-count-limits-and-resource-scope.md) 定租户能用目录里的哪些条目）
 
 ## 背景
 
@@ -112,7 +112,14 @@ ADR 0094 决策 1 要求每一行租户数据都存 `tenant_id`。照字面做�
 
 ## 实施状态
 
-未实施。顺序：
+第 1、2 步与第 7 步已实施，第 3 至 6 步尚未实施。
+
+- 第 1 步：改归平台的 18 个类型写 `// Ownership: platform.`；8 个子表写 `// Ownership: tenant, from <父类型>.`，两个父行时 `APIKeyDeployment` 写 `from APIKey and Deployment`（两个外键，各到一个父表），`InstanceEvent` 写 `from Deployment or DeletedDeployment`（一个外键，父行在两张表之一）。`scripts/check_architecture.sh` 里 `store` 的清单分为 `ownership_tenant`（存租户的，14 个）、`ownership_tenant_child`（子表，8 个）与 `ownership_platform`（66 个）；`structcount -measure ownership` 认识子表的写法，并核对点名的父类型是本包里在 `ownership_tenant` 上的实体。`ClientRequestClaim` 与 `ErrClientRequestOperationMismatch` 已删除。
+- 第 2 步：子表到父表的映射是 `store/entities_tenant.go` 的 `tenantChildTables`（子表、外键列与它可指向的父表；一个外键可以有几张父表，一个子表可以有两个外键），启动时核对父表都在 `tenantOwnedTables` 上；今天它是空的。动态检查（`tenant_guard_child.go`，`tenantguard` 标签）对子表上的语句要求 `WHERE` 顶层、不在 OR 之下有外键列的 `= ?` 或 `IN ?`（也认结构体与 map 条件），或者带父表租户谓词、只选出父表 id 的子查询，或者 `JOIN <父表> ON <父表>.id = <子表>.<外键>` 加上 `<父表>.tenant_id = ?`；按 id 点名的父行由检查自己的语句读出，缺失或属于别的租户都拒绝。插入核对每一行每个外键的父行，改到外键的更新核对新的父行；子表上的原生 SQL 只在句柄方法用 `markParentIDs` 绑定了过滤子表的那一个条件（外键列的 `= ?` 或 `IN ?`，照语句里的写法）与这个条件可取的父行 id 时放行：语句里每一处读子表（`FROM`、`JOIN`、`UPDATE` 之后）的同一层 `WHERE` 顶层都以 AND 带着这个条件、旁边没有 OR，条件占位符上的参数都在绑定的 id 里，绑定的父行由检查读出核对；同一层 `WHERE` 只管它自己那一臂（到 `UNION`、`EXCEPT`、`INTERSECT` 为止），两处读子表不能共用一个 `WHERE`，绑定的条件不带别名，`WHERE` 顶层不能有 `BETWEEN` 或 `CASE`（它们的 AND 不连接两个条件）；关键字只在引号之外认，引号里的名字不算；`deployment_id = ? OR …`、取反的外键、`INSERT`、设置外键的 `UPDATE`、多条语句（`;`）与编号或具名的参数（`?2`、`$1`、`:x`、`@x`）都被拒绝（`tenant_guard_raw.go`）。`WHERE` 里与租户或父行谓词并列的条件，连同 GORM 原样写进去的参数（表达式、原生子查询、名字、切片的每个元素、具名表达式的 map 与结构体的值），都不能在顶层写出 OR、提前闭合括号、留下没闭合的引号或注释掉后面的条件；写进去的名字只能是普通的名字，检查读不懂的参数与子句一律拒绝（`tenant_guard_where.go`）。插入与更新写进去的值同样不能注释掉、结束或带走后面的 `WHERE`，写的列只能是普通的名字；冲突时更新的插入（`ON CONFLICT … DO UPDATE`）只在冲突目标含 `tenant_id`（子表：含每个外键列）时放行，冲突时只能把这些列设为插入行的值，`DO NOTHING` 照旧；租户数据表与子表上不许 `OR REPLACE`，`INSERT`、`UPDATE` 子句不许写到语句之外的表；租户句柄的更新不改行的租户，map 的键不分大小写地核对（`tenant_guard_writes.go`）。子表与租户数据表在语句的任何一处（选出的列、`FROM`、`GROUP BY`、`HAVING`、`ORDER BY`、`RETURNING`、插入与更新写进去的值）与任意深的子查询里出现都被找出。标记只收还没开始写语句的 db（store 的 db、事务或另一个标记），带标签的构建遇到别的 db 直接 panic，两种构建的行为因此相同。`markTenant`、`markAcrossTenants`、`markParentIDs` 在没有标签的构建里原样返回、不分配（`tenant_guard_off_test.go`，只在不带标签时运行）。静态的一层：`scripts/check_architecture.sh` 的 `tenant_handle_child_tables`、`tenant_handle_child_types` 与 `tenant_handle_child_helpers`，`structcount -measure tenantqueries -child` 只认子表辅助函数；今天三者都是空的。检查与度量都只用测试里的夹具表验证（`tenant_guard_child_test.go` 的 `fixture_events`、`fixture_grants`，`scripts/structcount/testdata/tenantqueries/children.go`）。
+- 第 3 步接入子表时，跨租户句柄在子表上的原生 SQL 不经 `markParentIDs`：它属于（c）类，按 `scripts/arch-constraints.md` 的清单放行，和今天跨租户句柄在租户数据表上的语句一样，不要求父行谓词。例如 `store/event_retention.go` 的 `DeleteEventsBefore`（经 `deleteEventsOlderThan` 按 `created_at` 成批删 `instance_events`）在那一组的提交里改为经跨租户句柄执行，并作为（c）类写进清单；它的原生 `DELETE` 留在被两层静态检查跳过的句柄文件之外时，算进 `store_tenant_tables_outside_handles`，所以要么移进跨租户句柄的方法，要么由跨租户句柄发出、并由文本度量按清单排除，具体在那一组定。
+- 第 7 步：`CONTEXT.md` 的「租户数据」「平台数据」与「租户子表」已随第 1 步更新。
+
+顺序：
 
 1. 分类落到代码：改归平台的 18 个类型（含 `UsageRolledDay`、`UsageRollupState`）的注释改为 `// Ownership: platform.`，子表写 `// Ownership: tenant, from <父类型>.`；`scripts/check_architecture.sh` 分成三份清单，`store_entities_without_ownership` 保持 0；删除 `ClientRequestClaim`。同一改动给 `CLAUDE.md`「为租户留门」第（1）条与 ADR 0094 决策 9.1 补上子表的写法。不改 schema。
 2. 子表与检查的框架，只用测试里的夹具表验证：子表到父表的映射（可以有两个父表）；动态检查认识父行 id 与到父表的子查询、join，并读出父行核对；`markTenant`、`markAcrossTenants` 在没有 `tenantguard` 标签时不做任何事。这一步不把真实的表加进 `store_tenant_tables_outside_handles` 或动态检查的清单：那时它们还没有列，也没有句柄方法，加进去检查就会失败。检查自己的测试：子表语句没有父行谓词被拒绝，点名别的租户的父行被拒绝，带父表租户谓词的子查询放行，原生 SQL 按绑定的 id 核对，两个父表的子表按各自的外键核对。

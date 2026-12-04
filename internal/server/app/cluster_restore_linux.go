@@ -140,12 +140,12 @@ func RestoreClusterMember(ctx context.Context, cfg Config, archive string, optio
 		return result, fmt.Errorf("%w: the enrollment directory is not the manifest's cluster", ErrClusterBackupInvalid)
 	}
 	now := time.Now().UTC()
-	memberKey, err := bundle.trust.VerifyMember(bundle.tls.Certificates[0].Leaf, now)
+	memberKey, err := bundle.trust.VerifyMember(bundle.leaf(), now)
 	if err != nil {
 		return result, err
 	}
 	host, _, err := net.SplitHostPort(manifest.MemberAddress)
-	if err != nil || memberKey != manifest.MemberKey || bundle.tls.Certificates[0].Leaf.VerifyHostname(host) != nil {
+	if err != nil || memberKey != manifest.MemberKey || bundle.leaf().VerifyHostname(host) != nil {
 		return result, fmt.Errorf("%w: the member key is not the one the manifest names for %s", ErrClusterBackupInvalid, manifest.MemberAddress)
 	}
 	tier, err := storagetier.Parse(bundle.info.StorageTier)

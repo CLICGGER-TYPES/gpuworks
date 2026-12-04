@@ -70,13 +70,17 @@ func (e *ReplicatedDatabaseError) Error() string {
 }
 
 // SQLiteConversionRequiredError is the replicated runtime refusing a SQLite
-// main database. It is converted by the install of a build with the cluster
-// runtime, before the service starts (docs/adr/0093); the source is left as
-// it was. InstallDir is where this executable is installed.
+// main database where nothing converts it: a start after an upgrade the
+// installed binary or the console drove, a binary replaced by hand, a
+// maintenance command (docs/adr/0093 amendment R4). The install of the
+// release's own archive converts it before the service starts, and so does
+// an upgrade run with that archive's binary; the source is left as it was.
+// InstallDir is where this executable is installed. A build maps it to its
+// own code (cli.Options.ErrorCodes); the core gives it none.
 type SQLiteConversionRequiredError struct{ Database, InstallDir string }
 
 func (e *SQLiteConversionRequiredError) Error() string {
-	return fmt.Sprintf("existing SQLite database %q must be converted before this server can start: unpack this release and run its `gpuworks install --dir %s`, which converts it before the service starts; source left unchanged", e.Database, e.InstallDir)
+	return fmt.Sprintf("existing SQLite database %q must be converted before this server can start: unpack this release's archive and run the `gpuworks install --dir %s` of the binary in it, which converts the database before the service starts (`gpuworks upgrade --archive <archive> --dir %s`, run with that binary, does the same); the database was left unchanged", e.Database, e.InstallDir, e.InstallDir)
 }
 
 func sqliteConversionRequired(path string) error {

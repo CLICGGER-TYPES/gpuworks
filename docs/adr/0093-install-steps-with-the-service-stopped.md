@@ -326,9 +326,11 @@
   - **历史。** 安装历史记一条失败、未回滚的升级。
 - **`apply` 期间的中断。** 转换可能持续很久，目标是终端断开不会中断它：
   - **进程组与信号。**
-    - `apply` 子进程在自己的进程组里运行，终端的 SIGINT、SIGHUP 到不了它。
-    - `upgrade` 在 `apply` 返回之前忽略 SIGINT、SIGTERM 与 SIGHUP，之后照常报告结果。
-    - `install` 的 `Apply` 同样这样做。
+    - `apply` 子进程在自己的进程组里运行，进程组号就是它的 pid，终端的 SIGINT、SIGHUP 到不了它。它的步骤经 `Command.As` 启动的命令（转换子进程，以及转换子进程启动的 `gpuworks-dqlite`）留在这个进程组里，不再另开一组。
+    - `upgrade` 在 `apply` 返回之前忽略 SIGINT、SIGTERM 与 SIGHUP，收到几次都一样；`apply` 返回之后交还原来的处理，照常报告结果。忽略的做法是接住后丢弃，不设成 SIG_IGN：SIG_IGN 会经 exec 传给 `apply` 及其子进程，它们就收不到下面中止用的 SIGTERM。
+    - 写记录之后的步骤（换上二进制、`apply`、启动、探活、写历史、刷新记录）用一个不随这些信号取消的 context：`apply` 期间按过的 Ctrl-C 不会让之后的启动失败。
+    - `install` 的 `Apply` 同样这样做：在 `Apply` 返回之前忽略这三个信号，之后的启动、探活与刷新记录用不取消的 context。`install` 的步骤在 install 进程内执行，没有中间那层；步骤经 `Command.As` 启动的每条命令各在自己的进程组里（进程组号是该命令的 pid）。
+    - 经 sudo 分支时用 `sudo -n`：命令不在终端的前台进程组里，sudo 问不了密码，要问时直接失败，而不是停在后台。`install` 与 `upgrade` 在停服之前先执行一次 `sudo -n true`，要密码时就拒绝，什么都不改。
   - **日志与输出。**
     - 步骤命令的标准错误接到一个单独的日志文件 `logs/service-stopped-steps-<时间>.log`，与服务日志分开。
     - 核心以 root 打开它时，在创建时就设成服务账户所有（同 [ADR 0108](0108-upgrade-snapshots-hold-the-replica.md) 决策 7 对恢复文件的做法），所以 `logs/` 里不会留下属 root 的文件。中间那层自己不写文件。
@@ -340,8 +342,9 @@
     - 经 `systemd-run` 或另一个单元执行 `upgrade`。
 
     这些都会对整个 scope 或单元先发 SIGTERM、再发 SIGKILL。手册建议在 tmux 或 nohup 里执行。
-  - **中止转换**：向 `apply` 的进程组发 SIGTERM（`kill -TERM -<pgid>`）。
-    - 进程组里的进程都会直接收到它：以进程凭据直接启动的转换子进程继承这个进程组，它启动的 `gpuworks-dqlite` 也是；辅助程序另有 `Pdeathsig`，父进程一死就结束。
+  - **中止转换**：发 SIGTERM 给对应的进程组。
+    - `upgrade`：`apply` 进程（`gpuworks service-stopped-steps apply`）的进程组，`kill -TERM -<apply 的 pid>`。进程组里的进程都会直接收到它：转换子进程留在这个进程组里，它启动的 `gpuworks-dqlite` 也是；辅助程序另有 `Pdeathsig`，父进程一死就结束。`apply` 自己的 context 随之取消，它拒绝并退出 1，`upgrade` 报 `UpgradeHeldError`、刷新记录。
+    - `install`：正在执行的那条步骤命令（例如 `gpuworks convert-sqlite`）的进程组，`kill -TERM -<该命令的 pid>`。`Apply` 返回错误，`install` 让服务停着、刷新记录，给出快照与恢复步骤。
     - 只有经 sudo 分支、且 sudo 启用了 `use_pty` 时，命令才在另一个会话里，这时要靠 `service-stopped-steps apply` 转发：它的取消用 `cmd.Cancel` 发 SIGTERM，不用 `exec.CommandContext` 默认的 SIGKILL。
     - 不设 `WaitDelay`：转发之后一直等子进程退出。关闭数据库、同步目录的时间随库的大小变化，给不出一个对所有库都对的时限；不想等的操作者自己发 SIGKILL。
     - 两种结果相同：转换在取消检查点或被杀处停下，保留 `.maintenance`，之后按 `recovery.txt` 处理。企业版手册写明这条路。
@@ -602,4 +605,11 @@
 
 ### 实施状态
 
-未实施。核心部分是 R0、R2、R3、R4 的类型与文案、R5、R6、R7；企业版部分（步骤回答子命令、错误码映射、码与文案、手册）见企业版 ADR 0039 的修订。
+核心部分已实施（GWKS-693）：
+- R0：`cli.Options.ErrorCodes`，经它输出 `serve`、`install`、`upgrade`、维护命令与追加子命令的失败日志、安装历史的 `Error`（`selfinstall.Installer.WithErrorCodes`、`selfinstall.StartPolicy.ErrorCodes`）与 `service-stopped-steps` 的拒绝。
+- R2：`service-stopped-steps version|check|apply` 的分派与一行 JSON（`selfinstall.StepsAnswer`，只在注册了停服步骤的构建里），`upgrade` 的探测、辅助程序的暂存与校验、快照后再检查、记录、`apply` 的进程组与信号、`UpgradeHeldError`、`StagedStepsError`；`install` 的 `Apply` 同样忽略终端信号。另加三处本节没写的防护：快照写完后回读核对（能完整解开，含二进制与 `master.key`，`gpuworks.db` 与盘上同样大小）；暂存二进制的回答限时、只留输出末尾 1 MiB；经 sudo 的步骤命令用 `sudo -n`，停服前先核对。
+- R3：`selfinstall.GuardStartFor` 的立即退回（`StartPolicy.RefuseSQLite`，只由服务后端是副本库的构建给出），`install` 与 `upgrade` 写记录时删掉控制台升级标记并记「被取代」，`install` 的升级锁。
+- R4 的文案，R5 的 `recovery.txt`，R6 的 `ReplicaTargetError`。
+- R7：开源构建的 `upgrade` 与控制台暂存由 `testdata/community/*.golden`（接缝之前的代码录下的命令、输出、历史与快照成员）守住。
+
+企业版部分（注册转换步骤与错误码映射、码与 en/zh 文案、手册）见企业版 ADR 0039 的修订。真机与 L4 的验证（「测试」最后一组）未做。

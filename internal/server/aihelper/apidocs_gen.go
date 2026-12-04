@@ -113,7 +113,7 @@ var routeDocs = map[string]string{
 
 	"/api/v1/gpus": "集群 GPU 清单及最新指标，至多 20 秒的快照；实例、部署或节点（卡健康、停用卡、上下线）变化后，过 2 秒刷新下限即重建。支持 `page`/`page_size`、`q`、`node`、`vendor`、`model`；`allocation_state` 为 `available/partial/allocated/unusable/unknown`，与健康等级不同。`q` 匹配节点名/UUID、卡型号、GPU UUID、PCIe 地址子串，其余筛选可用逗号分隔。`unusable` 原因见 `schedulable/health_status/ownership/foreign_processes`。`sort` 为 `node/model/vendor/allocation_state/occupants/utilization/memory/temperature/power/fan/bdf/numa`；分页含全量 `overview`、`facets`。见[GPU 筛选与分配状态](#gpu-筛选与分配状态)",
 
-	"/api/v1/healthz": "健康检查（管理面）：正文同 `/healthz`。控制面集群的成员另带本成员的回答 `live`、`business_ready`、`schedulable`、`entry_candidate`（布尔值），出现过拒绝后还有 `business_refusals`（按拒绝代码给出进程启动以来的次数），并带 `Cache-Control: no-store`；客户端是否接受 gzip 不影响这些字段",
+	"/api/v1/healthz": "健康检查（管理面）：正文同 `/healthz`。控制面集群的成员另带本成员的回答 `live`、`business_ready`、`schedulable`、`entry_candidate`（布尔值），出现过拒绝后还有 `business_refusals`（按拒绝代码给出进程启动以来的次数），有成员证书时还有 `certificate_expires_at`（本成员出示的证书中最早的到期时间，RFC 3339，见 [ADR 0119](../adr/0119-member-certificate-renewal.md)），并带 `Cache-Control: no-store`；客户端是否接受 gzip 不影响这些字段",
 
 	"/api/v1/images": "镜像系列列表",
 

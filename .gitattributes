@@ -8,3 +8,5 @@ internal/server/proxy/testdata/*.sse whitespace=-blank-at-eof
 internal/server/inferencecatalog/seed/testdata/ascend-sleep-pool/vllm_ascend/** -text whitespace=-trailing-space,-blank-at-eol,-blank-at-eof,-space-before-tab
 # Zeron's installed Card hash covers the upstream trailing blanks.
 ui/src/components/ui/card.tsx -text whitespace=-blank-at-eol
+# Captured PROXY protocol headers: every byte, CRLF included, is the fixture.
+internal/server/proxyproto/testdata/*.bin binary

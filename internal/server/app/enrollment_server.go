@@ -52,8 +52,9 @@ func newEnrollmentServer(addr string, handler http.Handler, config *tls.Config, 
 	if strings.TrimSpace(addr) == "" || handler == nil {
 		return nil, errors.New("enrollment HTTPS requires an address and handler")
 	}
-	if config == nil || len(config.Certificates) == 0 {
-		return nil, errors.New("enrollment HTTPS requires a server certificate")
+	certificates, err := enrollmentCertificates(config)
+	if err != nil {
+		return nil, err
 	}
 	config = config.Clone()
 	if config.MinVersion == 0 {
@@ -62,7 +63,7 @@ func newEnrollmentServer(addr string, handler http.Handler, config *tls.Config, 
 	if config.MinVersion < tls.VersionTLS12 || config.MinVersion > tls.VersionTLS13 || (config.MaxVersion != 0 && config.MaxVersion < config.MinVersion) {
 		return nil, errors.New("enrollment HTTPS requires valid TLS 1.2 or later versions")
 	}
-	for _, certificate := range config.Certificates {
+	for _, certificate := range certificates {
 		if len(certificate.Certificate) == 0 {
 			return nil, errors.New("enrollment HTTPS certificate is empty")
 		}
@@ -131,24 +132,50 @@ func (s *enrollmentServer) withdrawPreparedHandlerAndWait(ctx context.Context) (
 	return s.handler.withdrawAndWait(ctx)
 }
 
+// enrollmentCertificates are the certificates a listener with config presents
+// now: its fixed list, or what its GetCertificate selects.
+func enrollmentCertificates(config *tls.Config) ([]tls.Certificate, error) {
+	if config == nil {
+		return nil, errors.New("enrollment HTTPS requires a server certificate")
+	}
+	if len(config.Certificates) != 0 {
+		return config.Certificates, nil
+	}
+	if config.GetCertificate == nil {
+		return nil, errors.New("enrollment HTTPS requires a server certificate")
+	}
+	certificate, err := config.GetCertificate(&tls.ClientHelloInfo{})
+	if err != nil || certificate == nil {
+		return nil, errors.New("enrollment HTTPS requires a server certificate")
+	}
+	return []tls.Certificate{*certificate}, nil
+}
+
 func sameEnrollmentTLS(a, b *tls.Config) bool {
-	if a == nil || b == nil || a.MinVersion != b.MinVersion || a.MaxVersion != b.MaxVersion || a.ClientAuth != b.ClientAuth || a.SessionTicketsDisabled != b.SessionTicketsDisabled || len(a.Certificates) != len(b.Certificates) {
+	if a == nil || b == nil || a.MinVersion != b.MinVersion || a.MaxVersion != b.MaxVersion || a.ClientAuth != b.ClientAuth || a.SessionTicketsDisabled != b.SessionTicketsDisabled || len(a.Certificates) != len(b.Certificates) || (a.GetCertificate == nil) != (b.GetCertificate == nil) {
 		return false
 	}
 	// Custom TLS hooks may close over different trust state even when their
 	// function pointers match. A live transfer cannot prove them equivalent.
-	if a.GetCertificate != nil || b.GetCertificate != nil || a.GetConfigForClient != nil || b.GetConfigForClient != nil || a.VerifyPeerCertificate != nil || b.VerifyPeerCertificate != nil || a.VerifyConnection != nil || b.VerifyConnection != nil {
+	// GetCertificate is the exception: it only selects the member certificate
+	// (docs/adr/0119), and what both present now is compared below.
+	if a.GetConfigForClient != nil || b.GetConfigForClient != nil || a.VerifyPeerCertificate != nil || b.VerifyPeerCertificate != nil || a.VerifyConnection != nil || b.VerifyConnection != nil {
 		return false
 	}
 	if !slices.Equal(a.CipherSuites, b.CipherSuites) || !slices.Equal(a.CurvePreferences, b.CurvePreferences) || !slices.Equal(a.NextProtos, b.NextProtos) {
 		return false
 	}
-	for i := range a.Certificates {
-		if len(a.Certificates[i].Certificate) != len(b.Certificates[i].Certificate) {
+	presentedA, errA := enrollmentCertificates(a)
+	presentedB, errB := enrollmentCertificates(b)
+	if errA != nil || errB != nil || len(presentedA) != len(presentedB) {
+		return false
+	}
+	for i := range presentedA {
+		if len(presentedA[i].Certificate) != len(presentedB[i].Certificate) {
 			return false
 		}
-		for j := range a.Certificates[i].Certificate {
-			if !bytes.Equal(a.Certificates[i].Certificate[j], b.Certificates[i].Certificate[j]) {
+		for j := range presentedA[i].Certificate {
+			if !bytes.Equal(presentedA[i].Certificate[j], presentedB[i].Certificate[j]) {
 				return false
 			}
 		}

@@ -106,10 +106,10 @@ func activateDatabaseAddress(ctx context.Context, cfg Config, address string, ch
 			}
 		}
 	}
-	if err := bundle.tls.Certificates[0].Leaf.VerifyHostname(host); err != nil {
+	if err := bundle.leaf().VerifyHostname(host); err != nil {
 		return member, fmt.Errorf("database address must match the initialized member certificate: %w", err)
 	}
-	keyFingerprint, err := bundle.trust.VerifyMember(bundle.tls.Certificates[0].Leaf, time.Now())
+	keyFingerprint, err := bundle.trust.VerifyMember(bundle.leaf(), time.Now())
 	if err != nil {
 		return member, err
 	}

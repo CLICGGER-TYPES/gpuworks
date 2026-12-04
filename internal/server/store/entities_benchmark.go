@@ -37,7 +37,7 @@ type BenchmarkRun struct {
 	UpdatedAt      time.Time
 }
 
-// Ownership: tenant.
+// Ownership: tenant, from BenchmarkRun.
 type BenchmarkPoint struct {
 	ID          uint `gorm:"primaryKey"`
 	RunID       uint `gorm:"index:idx_benchmark_point,unique,priority:1"`

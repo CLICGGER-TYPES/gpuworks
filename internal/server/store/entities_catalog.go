@@ -6,7 +6,7 @@ import "time"
 // configurations are stored in InferenceSpecRow; no compatibility/evidence
 // entities are involved in this schema.
 //
-// Ownership: tenant.
+// Ownership: platform.
 type InferenceModel struct {
 	ID              uint   `gorm:"primaryKey"`
 	ModelID         string `gorm:"size:255;not null;uniqueIndex"`
@@ -42,7 +42,7 @@ func (InferenceModel) TableName() string { return "inference_models" }
 // intentionally remain opaque to SQL; model/spec identity and model metadata
 // are the relational portions of this two-table catalog.
 //
-// Ownership: tenant.
+// Ownership: platform.
 type InferenceSpecRow struct {
 	ID                 uint   `gorm:"primaryKey"`
 	ModelID            uint   `gorm:"not null;index;uniqueIndex:idx_inference_spec_identity,priority:1"`
@@ -79,6 +79,11 @@ type InferenceSpecRow struct {
 	ManualCommand string `gorm:"column:manual_command;type:text"`
 	// ShmBytes is the /dev/shm size the spec's engine needs; zero states none.
 	ShmBytes int64 `gorm:"column:shm_bytes"`
+	// CPULimitMillis and MemoryLimitBytes are the container limits the spec
+	// states (ADR 0121): 0 inherits the site default, -1 is an explicit no
+	// limit, a positive value is the limit in millicores or bytes.
+	CPULimitMillis   int64 `gorm:"column:cpu_limit_millis;not null;default:0"`
+	MemoryLimitBytes int64 `gorm:"column:memory_limit_bytes;not null;default:0"`
 	// MemlockUnlimited starts the spec's container with unlimited locked memory.
 	MemlockUnlimited bool `gorm:"column:memlock_unlimited"`
 	// StartTimeoutSec is the instance start timeout the spec states, in

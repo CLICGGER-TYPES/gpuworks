@@ -216,14 +216,14 @@ func materialInstallationDue(now, lastInstall time.Time, interval time.Duration,
 
 func materialSenderMembers(ctx context.Context, st *store.Store, bundle *enrollmentBundle) (uint64, string, store.ClusterIdentity, []store.ClusterTransportMember, error) {
 	var expected store.ClusterIdentity
-	if st == nil || bundle == nil || bundle.tls == nil || len(bundle.tls.Certificates) != 1 || bundle.trust == nil {
+	if st == nil || bundle == nil || !bundle.hasCertificate() || bundle.trust == nil {
 		return 0, "", expected, nil, errors.New("material replication requires a local member identity")
 	}
 	route, ok := st.ClusterSessionRoute()
 	if !ok {
 		return 0, "", expected, nil, errors.New("material replication requires the local live member")
 	}
-	leaf := bundle.tls.Certificates[0].Leaf
+	leaf := bundle.leaf()
 	if leaf == nil {
 		return 0, "", expected, nil, errors.New("material replication requires a parsed local certificate")
 	}

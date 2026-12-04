@@ -2,9 +2,12 @@ package selfinstall
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // Installer runs install and upgrade for one installation directory. Build it
@@ -34,6 +37,11 @@ type Installer struct {
 	// staging is where a command-line upgrade stages its release (see
 	// upgradeStaging); nil until the upgrade first needs it.
 	staging *upgradeStaging
+	// errorCodes is the build's error-code mapping (WithErrorCodes).
+	errorCodes func(error) error
+	// stepLogFile is where this run's step commands write their stderr
+	// (stepLog); nil until the first one runs.
+	stepLogFile *os.File
 }
 
 // New builds an installer for a layout.
@@ -42,6 +50,51 @@ func New(layout Layout, deps Deps, io *IO) *Installer {
 		io = &IO{}
 	}
 	return &Installer{layout: layout, deps: deps, io: io}
+}
+
+// WithErrorCodes sets the build's error-code mapping: the errors install,
+// upgrade and the start guard write into the install history go through it,
+// so the history carries the build's product code. It only adds a code (see
+// cli.Options.ErrorCodes); nil, the community build's, writes them as they
+// are.
+func (i *Installer) WithErrorCodes(codes func(error) error) *Installer {
+	i.errorCodes = codes
+	return i
+}
+
+// ErrorCodes is the build's error-code mapping (WithErrorCodes).
+func (i *Installer) ErrorCodes() func(error) error { return i.errorCodes }
+
+// coded is err with the build's product code, as the history records it.
+func (i *Installer) coded(err error) error {
+	return codedWith(i.errorCodes, err)
+}
+
+// codedWith applies codes to err; an error it does not know, or no mapping,
+// leaves err as it is.
+func codedWith(codes func(error) error, err error) error {
+	if err == nil || codes == nil {
+		return err
+	}
+	if mapped := codes(err); mapped != nil {
+		return mapped
+	}
+	return err
+}
+
+// historyText is the text the install history records for err: with the
+// build's product code in front when codes gives one, err's own text when
+// there is no mapping.
+func historyText(codes func(error) error, err error) string {
+	if codes == nil {
+		return err.Error()
+	}
+	mapped := codedWith(codes, err)
+	var product *messages.ProductError
+	if errors.As(mapped, &product) && product.Code() != "" {
+		return product.Code() + ": " + mapped.Error()
+	}
+	return mapped.Error()
 }
 
 // WithSelf overrides the executable install copies. Tests point it at a fixture

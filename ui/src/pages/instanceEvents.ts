@@ -15,6 +15,7 @@ export const instanceEventCodes = [
   "INSTANCE_STATUS_UPDATED",
   "INSTANCE_SLEEP_RESULT",
   "INSTANCE_REMOVED",
+  "INSTANCE_EARLIER_ATTEMPT_ENDED",
 ] as const;
 
 const knownInstanceEventCodes = new Set<string>(instanceEventCodes);
@@ -209,7 +210,9 @@ function eventBodyText(
   const key = `instance.event.${code}`;
   const level = numberParam(event, "level") ?? numberParam(event, "actual") ?? numberParam(event, "target");
   const result = paramText(event, "result");
-  let text = t(key, { state, result, level: level ?? "", defaultValue: "" });
+  // A container is named by the short form of its ID, as docker ps shows it.
+  const container = paramText(event, "container_id").slice(0, 12);
+  let text = t(key, { state, result, level: level ?? "", container, defaultValue: "" });
   if (!text || text === key) text = event.message?.trim() || code;
 
   if (code === "INSTANCE_STATUS_UPDATED") {

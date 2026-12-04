@@ -11,10 +11,10 @@ import (
 )
 
 func startWaitingSeedRaft(ctx context.Context, cfg Config, bundle *enrollmentBundle) (joinedRaftSession, error) {
-	if bundle == nil || bundle.trust == nil || bundle.tls == nil || len(bundle.tls.Certificates) != 1 || bundle.tls.Certificates[0].Leaf == nil {
+	if bundle == nil || bundle.trust == nil || bundle.tls == nil || !bundle.hasCertificate() {
 		return nil, errors.New("expanded seed requires a verified local member certificate")
 	}
-	key, err := bundle.trust.VerifyMember(bundle.tls.Certificates[0].Leaf, time.Now().UTC())
+	key, err := bundle.trust.VerifyMember(bundle.leaf(), time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}

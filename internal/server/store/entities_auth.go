@@ -134,7 +134,7 @@ type APIKey struct {
 // the deployment when it is deleted, so a later deployment that happens to
 // reuse its ID is never granted by accident.
 //
-// Ownership: tenant.
+// Ownership: tenant, from APIKey and Deployment.
 type APIKeyDeployment struct {
 	APIKeyID     uint `gorm:"primaryKey;autoIncrement:false"`
 	DeploymentID uint `gorm:"primaryKey;autoIncrement:false;index"`

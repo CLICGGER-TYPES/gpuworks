@@ -11,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/logging"
 	"gpuworks.ai/gpuworks/internal/server/app"
 	"gpuworks.ai/gpuworks/internal/server/selfinstall"
+	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/version"
 )
 
@@ -22,12 +23,20 @@ var consoleUpgradeConfirmTimeout = 15 * time.Minute
 // upgrade is waiting for this start it counts the start; when the new binary
 // has used up its starts the previous version and its database come back and
 // the process exits for the service manager to start them (ADR 0040).
-func guardConsoleUpgrade(cfg app.Config, log *slog.Logger) (*selfinstall.PendingUpgrade, selfinstall.Layout, error) {
+func guardConsoleUpgrade(cfg app.Config, log *slog.Logger, policy selfinstall.StartPolicy) (*selfinstall.PendingUpgrade, selfinstall.Layout, error) {
 	if cfg.ConfigPath == "" {
 		return nil, selfinstall.Layout{}, nil
 	}
 	layout := selfinstall.NewLayout(selfinstall.DirOfConfig(cfg.ConfigPath), cfg.DataDir, "")
-	guard, err := selfinstall.GuardStart(layout, version.Version, serviceMode(), time.Now())
+	guard, err := selfinstall.GuardStartFor(layout, version.Version, serviceMode(), time.Now(), policy)
+	if err != nil && guard.RolledBack && guard.Pending != nil {
+		// This release refuses the database the console upgrade left it:
+		// the previous version is back without waiting for its starts, and
+		// the database was never opened (docs/adr/0093 amendment R3).
+		log.Error("console upgrade refused by this release before it opened the database; the previous version is restored and the database was left as it was",
+			append(failureAttrs(err), "from", guard.Pending.From, "to", guard.Pending.To, "backup", guard.Pending.Backup)...)
+		return nil, layout, fmt.Errorf("upgrade to %s rolled back to %s: %w", guard.Pending.To, guard.Pending.From, err)
+	}
 	if err != nil {
 		// The snapshot lacks the replicated database, or a restore of it is
 		// half done: opening the database now could migrate the only copy
@@ -74,6 +83,21 @@ func confirmConsoleUpgrade(ctx context.Context, log *slog.Logger, layout selfins
 		logging.Flush()
 		exitProcess(1)
 	}
+}
+
+// startPolicy is what the start guard knows of this build: where the main
+// database is, whether the build refuses a SQLite one (it serves the
+// replicated database), and its error-code mapping. The community build
+// opens SQLite and maps nothing, so its guard is the one it always was.
+func (o Options) startPolicy(cfg app.Config) selfinstall.StartPolicy {
+	policy := selfinstall.StartPolicy{DBPath: cfg.DBPath, ErrorCodes: o.ErrorCodes}
+	if o.servingBackend().Replicated() {
+		installDir := selfinstall.DirOfConfig(cfg.ConfigPath)
+		policy.RefuseSQLite = func(path string) error {
+			return &store.SQLiteConversionRequiredError{Database: path, InstallDir: installDir}
+		}
+	}
+	return policy
 }
 
 // serviceMode is how this server is kept running, as the install history

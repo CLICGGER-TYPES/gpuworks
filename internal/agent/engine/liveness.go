@@ -216,6 +216,7 @@ func (e *Engine) servingExitFailure(ctx context.Context, spec proto.InstanceDesi
 // go with the container, so the controller's rebuild never waits on them. A
 // removal that took the instance over meanwhile owns the outcome instead.
 func (e *Engine) retireStopped(ctx context.Context, spec proto.InstanceDesiredState, epoch uint64, failure proto.RuntimeFailure, message string) {
+	ended := e.endedContainerID(spec.UUID)
 	err := e.reclaimInstance(ctx, spec.UUID)
 	e.mu.Lock()
 	current, desired := e.desired[spec.UUID]
@@ -232,5 +233,5 @@ func (e *Engine) retireStopped(ctx context.Context, spec proto.InstanceDesiredSt
 		e.reportCleanupPending(spec.UUID, failure, message+"; cleanup pending: "+err.Error(), nil)
 		return
 	}
-	e.reportFailed(spec.UUID, failure, message, failedStatus{})
+	e.reportFailed(spec.UUID, failure, message, failedStatus{ContainerID: ended})
 }

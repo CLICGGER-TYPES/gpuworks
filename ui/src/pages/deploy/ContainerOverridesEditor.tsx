@@ -83,7 +83,7 @@ export default function ContainerOverridesEditor({
         style={{ marginBottom: 0 }}
       >
         <Form.List name={envName}>
-          {(fields, { add, remove }) => (
+          {(fields, { add, remove }, { errors }) => (
             <Space direction="vertical" style={{ width: "100%" }} size={4}>
               {fields.map(({ key, ...field }) => (
                 <Row
@@ -132,6 +132,11 @@ export default function ContainerOverridesEditor({
               >
                 {t("containerOverrides.addEnvironment")}
               </Button>
+              {errors.length > 0 && (
+                <div role="alert" className="text-fg-danger text-label">
+                  {errors.join(" · ")}
+                </div>
+              )}
             </Space>
           )}
         </Form.List>

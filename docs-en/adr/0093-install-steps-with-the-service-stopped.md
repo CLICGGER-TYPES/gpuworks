@@ -326,9 +326,11 @@ Only when the staged release answers `pending` does the order change:
   - **History.** The install history records a failed upgrade that was not rolled back.
 - **Interruptions during `apply`.** A conversion can take a long time; the aim is that a terminal disconnect does not interrupt it:
   - **Process group and signals.**
-    - The `apply` child runs in its own process group, so the terminal's SIGINT and SIGHUP do not reach it.
-    - `upgrade` ignores SIGINT, SIGTERM and SIGHUP until `apply` returns, then reports the result as usual.
-    - `install`'s `Apply` does the same.
+    - The `apply` child runs in its own process group, whose id is its pid, so the terminal's SIGINT and SIGHUP do not reach it. The commands its steps start through `Command.As` (the conversion child, and the `gpuworks-dqlite` that child starts) stay in that group rather than opening another.
+    - `upgrade` ignores SIGINT, SIGTERM and SIGHUP until `apply` returns, however many arrive; once `apply` returns it gives them back to whatever handled them before and reports the result as usual. The signals are caught and dropped, not set to SIG_IGN: SIG_IGN would pass through exec to `apply` and its children, which would then not get the SIGTERM used to abort below.
+    - The steps after the record (putting the binary in place, `apply`, the start, the probe, the history, the record refresh) run on a context these signals do not cancel: a Ctrl-C pressed during `apply` does not make the start that follows fail.
+    - `install`'s `Apply` does the same: it ignores the three signals until `Apply` returns, and the start, probe and record refresh after it run on a context that is not cancelled. `install` runs its steps inside the install process, with no middle layer; each command a step starts through `Command.As` runs in a process group of its own (its id is that command's pid).
+    - On the sudo branch the command runs `sudo -n`: it is not in the terminal's foreground process group, so sudo cannot ask for a password and fails instead of stopping in the background. Before stopping the service, `install` and `upgrade` run `sudo -n true` once and refuse, changing nothing, when sudo would ask.
   - **Log and output.**
     - The step command's standard error goes to a separate log file `logs/service-stopped-steps-<time>.log`, apart from the service log.
     - When the core opens it as root, it makes the file the service account's at creation (as [ADR 0108](0108-upgrade-snapshots-hold-the-replica.md) decision 7 does for restore files), so no root-owned file is left in `logs/`. The middle layer writes no file of its own.
@@ -340,8 +342,9 @@ Only when the staged release answers `pending` does the order change:
     - running `upgrade` through `systemd-run` or another unit.
 
     Each of these sends SIGTERM and then SIGKILL to the whole scope or unit. The guide suggests running the upgrade in tmux or nohup.
-  - **Aborting a conversion**: send SIGTERM to `apply`'s process group (`kill -TERM -<pgid>`).
-    - Every process in the group gets it directly: the conversion child, started directly with process credentials, inherits the group, and so does the `gpuworks-dqlite` it starts. The helper also has `Pdeathsig` and ends when its parent dies.
+  - **Aborting a conversion**: send SIGTERM to the right process group.
+    - `upgrade`: the process group of the `apply` process (`gpuworks service-stopped-steps apply`), `kill -TERM -<pid of apply>`. Every process in the group gets it directly: the conversion child stays in the group, and so does the `gpuworks-dqlite` it starts. The helper also has `Pdeathsig` and ends when its parent dies. `apply`'s own context is cancelled, it refuses and exits 1, and `upgrade` reports `UpgradeHeldError` and refreshes the record.
+    - `install`: the process group of the step command that is running (for example `gpuworks convert-sqlite`), `kill -TERM -<pid of that command>`. `Apply` returns an error, and `install` leaves the service stopped, refreshes the record and names the snapshot and the recovery steps.
     - Only on the sudo branch with sudo's `use_pty` does the command run in another session. There it depends on `service-stopped-steps apply` to forward the signal: its cancellation sends SIGTERM through `cmd.Cancel`, not the SIGKILL that `exec.CommandContext` sends by default.
     - No `WaitDelay` is set: after forwarding, the middle layer waits until the child exits. Closing the database and syncing directories take time that grows with the database, so no single limit fits every database; an operator who does not want to wait sends SIGKILL.
     - Both end the same way: the conversion stops at a cancellation point or where it was killed, keeps `.maintenance`, and is handled with `recovery.txt`. The enterprise guide describes this.
@@ -602,7 +605,14 @@ These change with the implementation. `docs/` describes only what exists, so thi
 
 ### Implementation status
 
-Not implemented. The core part is R0, R2, R3, R4's type and text, R5, R6 and R7. The enterprise part (answering the subcommand, the error-code mapper, the codes and their text, the guides) is in the amendment to enterprise ADR 0039.
+The core part is implemented (GWKS-693):
+- R0: `cli.Options.ErrorCodes`, through which go the failure log lines of `serve`, `install`, `upgrade`, the maintenance commands and extra commands, the install history's `Error` (`selfinstall.Installer.WithErrorCodes`, `selfinstall.StartPolicy.ErrorCodes`) and the refusals of `service-stopped-steps`.
+- R2: the dispatch of `service-stopped-steps version|check|apply` and its line of JSON (`selfinstall.StepsAnswer`, only in a build that registers stopped-service steps); in `upgrade`, the probe, staging and checking the helper, the check after the snapshot, the record, `apply`'s process group and signals, `UpgradeHeldError` and `StagedStepsError`; `install`'s `Apply` ignores the terminal's signals too. Three safeguards this section does not name were added: the snapshot is read back once written (it unpacks to its end, holds the binary and `master.key`, and holds `gpuworks.db` at its size on disk); the staged binary's answers have time limits and only the last 1 MiB of output is kept; step commands that go through sudo run `sudo -n`, checked before the service stops.
+- R3: the immediate rollback of `selfinstall.GuardStartFor` (`StartPolicy.RefuseSQLite`, given only by a build that serves the replicated database); `install` and `upgrade` remove the console upgrade marker and record "superseded" when they write the record; `install`'s upgrade lock.
+- R4's text, R5's `recovery.txt`, R6's `ReplicaTargetError`.
+- R7: the open-source build's `upgrade` and console staging are held by `testdata/community/*.golden` (the commands, output, history and snapshot members recorded from the code before the seam).
+
+The enterprise part (registering the conversion step and the error-code mapping, the codes and their en/zh text, the guides) is in the amendment to enterprise ADR 0039. The hardware and L4 checks (the last group under "Tests") have not been run.
 
 <!-- translation-source-sha256: 94f49d03f7e962338335c2d59d79b9b368424ab55a27518a4f916f31b29d222f # ADR 0093: A Separately Built Server Can Add Install Steps That Run With the Service Stopped; a Build With the Cluster Runtime Uses One to Convert a SQLite Main Database to a Single-Member Replicated Database -->
 <!-- translation-source-sha256: 2aa6fa56bd0e9b0c7b9a88fff813838be32334521e96f05ff064697b8c6e5761 ## Background -->
@@ -614,7 +624,7 @@ Not implemented. The core part is R0, R2, R3, R4's type and text, R5, R6 and R7.
 <!-- translation-source-sha256: 92b29eb379a26045763259573e18b60cec9d90cbf5f51b02a3af22c94fac238f ## Amendment (2026-12-03): An Enterprise Binary Converts a SQLite Single Node When It Upgrades It; the Community Edition's `upgrade` and Console Upload Do Not Change -->
 <!-- translation-source-sha256: 2ea486f9aad418ff1b7847b5894447064a7f44347ae67de979edb79b4ba07607 ### The product owner's decisions -->
 <!-- translation-source-sha256: d3082453980e8e4ef94a06508cfd1f333235c973870797cb1d211c647b7da3e5 ### Background -->
-<!-- translation-source-sha256: fb980b30c84d25040cd402cc6cd5ebefbc2db58f901deedda69d49f5c65f653f ### Decision -->
+<!-- translation-source-sha256: a8151e46a8fdf99792d6da22d2bb10e1b91ebf3c001d63b042e768093ab92c79 ### Decision -->
 <!-- translation-source-sha256: 74948d49283b6c57d8de424a8cc0c2eee26b1423031d1a3d640eb7220016b15b ### Outcome of each path -->
 <!-- translation-source-sha256: 24dde0c57297f727a8d3cafd03efb51b6283f062dfcd58c1cb3e7ecfe633f71d ### Error types and product codes -->
 <!-- translation-source-sha256: 1c674e39f8fc07198982bcdcbdaee1101e078a840099133479c6046e521ef5f6 ### The contract between builds and steps -->
@@ -622,5 +632,5 @@ Not implemented. The core part is R0, R2, R3, R4's type and text, R5, R6 and R7.
 <!-- translation-source-sha256: 502b7950c346f81cd8e284a8249808fd194aa7d9626c65dde7bd251f6220301e ### Tests -->
 <!-- translation-source-sha256: 5e35f81fafc95fb55eb703fb48881ff0e52ab86ccca7163a38518431abb562e3 ### Trade-offs -->
 <!-- translation-source-sha256: a1504b3c91bae4ea139d63ba925f1d0a5cb477ffa1d49e451c33fdc63224f87d ### Consequences -->
-<!-- translation-source-sha256: 28d5bd9055027150f8e4592fbdce2801dc9afe4716b4e52eb87b3638abf38693 ### Implementation status -->
+<!-- translation-source-sha256: 733c75df8ab64872a1adb3c5f0db2de3185e462c0577d10a6c50efbab7d54a7f ### Implementation status -->
 <!-- translation-localized-code-block: ea7aad9da95c6dd3712757f30a8e3aa14c562b98ea6147f87f6486f6e726e84b 77f8b7d1aa7b6a2ced2a58afe2217b85c42909587c787343223dc19450dd7f80 -->

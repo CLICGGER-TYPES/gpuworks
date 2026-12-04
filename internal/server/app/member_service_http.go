@@ -121,6 +121,10 @@ func (a *App) memberHealthAnswers() func(context.Context) dto.MemberAnswers {
 		if refused := runtime.refusals.snapshot(); len(refused) != 0 {
 			answers.BusinessRefusals = refused
 		}
+		if expires := runtime.certificateExpiresAt(); !expires.IsZero() {
+			expires = expires.UTC()
+			answers.CertificateExpiresAt = &expires
+		}
 		return answers
 	}
 }

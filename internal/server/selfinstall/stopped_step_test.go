@@ -243,8 +243,9 @@ func TestInstallRefusesAStoppedStepWhileTheAddressIsStillHeld(t *testing.T) {
 	}
 }
 
-// Upgrade runs the steps of the binary running it, which belong to the old
-// release; it never runs a stopped-service step.
+// Upgrade never runs the steps of the binary running it, which belong to
+// the old release: a staged release that does not answer the steps
+// protocol has none (upgrade_steps_test.go has the ones that do).
 func TestUpgradeRunsNoStoppedStep(t *testing.T) {
 	h := newHarness(t, t.TempDir())
 	h.writeExistingInstall("v1.0.0")

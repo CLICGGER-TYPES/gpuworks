@@ -5,7 +5,7 @@ import "time"
 // Model is an original model (source + repo id + revision). Weight/arch
 // metadata is filled by the estimate/modelhub packages.
 //
-// Ownership: tenant.
+// Ownership: platform.
 type Model struct {
 	ID       uint   `gorm:"primaryKey"`
 	Source   string `gorm:"size:32;index:idx_model_lookup,priority:1"`  // huggingface | modelscope | local | url
@@ -55,7 +55,7 @@ func (m Model) DisplayName() string {
 //   - nfs_cache node cache: one row per node under the same StorageID, Path is
 //     the node's cache directory.
 //
-// Ownership: tenant.
+// Ownership: platform.
 type ModelFile struct {
 	ID        uint `gorm:"primaryKey"`
 	ModelID   uint `gorm:"index:idx_mf,unique,priority:1"`

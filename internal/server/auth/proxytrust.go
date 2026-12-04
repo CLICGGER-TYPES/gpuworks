@@ -3,6 +3,7 @@ package auth
 import (
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -48,9 +49,16 @@ func NewProxyTrust(list string, sameHost func() bool) (*ProxyTrust, []string) {
 }
 
 // Peer reports whether the peer that sent r may supply forwarded headers. A
-// nil ProxyTrust trusts nobody.
+// nil ProxyTrust trusts nobody. Nobody is trusted for a request that did not
+// come from a direct peer: one a TCP entry relayed (the address its header
+// names is no socket, so trusted_proxies cannot apply to it, a loopback one
+// least of all), or one another member forwarded (that member already
+// decided).
 func (p *ProxyTrust) Peer(r *http.Request) bool {
 	if p == nil {
+		return false
+	}
+	if _, ok := arrivalOf(r); ok {
 		return false
 	}
 	ip := hostIP(r.RemoteAddr)
@@ -80,8 +88,14 @@ func (p *ProxyTrust) Listed(addr string) bool {
 // listed proxies: taking the first X-Forwarded-For value would trust a
 // prefix an attacker wrote and the trusted edge merely appended to. A hop
 // that is not an address ends the walk. "unknown" when even the peer is not
-// an address. A nil ProxyTrust answers the socket peer.
+// an address. A nil ProxyTrust answers the socket peer. For a request another
+// member forwarded it is the client that member resolved.
 func (p *ProxyTrust) ClientAddr(r *http.Request) string {
+	if a, ok := arrivalOf(r); ok && a.forwarded {
+		if ip := hostIP(a.client); ip != nil {
+			return ip.String()
+		}
+	}
 	peer := r.RemoteAddr
 	if host, _, err := net.SplitHostPort(peer); err == nil {
 		peer = host
@@ -106,8 +120,15 @@ func (p *ProxyTrust) ClientAddr(r *http.Request) string {
 }
 
 // PeerAddr is the socket peer of r without its port, as ClientAddr writes
-// addresses; "unknown" when it is not an address.
+// addresses; "unknown" when it is not an address. Behind a TCP entry that
+// sent a PROXY protocol header it is the entry, not the client the header
+// named; for a request another member forwarded, the peer that member saw.
 func PeerAddr(r *http.Request) string {
+	if a, ok := arrivalOf(r); ok && a.peer != "" {
+		if ip := hostIP(a.peer); ip != nil {
+			return ip.String()
+		}
+	}
 	if ip := hostIP(r.RemoteAddr); ip != nil {
 		return ip.String()
 	}
@@ -126,13 +147,57 @@ func (p *ProxyTrust) contains(ip net.IP) bool {
 // fromThisHost reports a connection made from this host: a loopback peer, or
 // one whose address is the very address it reached. A connection to a local
 // address leaves from that address, and the kernel drops a packet from outside
-// that claims a local source, so a remote peer cannot pass for this host.
+// that claims a local source, so a remote peer cannot pass for this host. Peer
+// asks only for a direct peer's request: a relayed connection or a forwarded
+// request never gets here.
 func fromThisHost(r *http.Request, peer net.IP) bool {
 	if peer.IsLoopback() {
 		return true
 	}
 	local, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
 	return ok && local.IP.Equal(peer)
+}
+
+// Origin is the scheme://host the client addressed, as the console's origin
+// check and the session cookie's Secure flag see it: the forwarded proto,
+// host and port count only from a peer that may supply forwarded headers. A
+// request another member forwarded keeps the origin that member resolved.
+func (p *ProxyTrust) Origin(r *http.Request) string {
+	if a, ok := arrivalOf(r); ok && a.forwarded && a.origin != "" {
+		return a.origin
+	}
+	scheme, host := "http", r.Host
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if p.Peer(r) {
+		if strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); forwarded != "" {
+			host = forwarded
+		}
+		host = withForwardedPort(host, scheme, r.Header.Get("X-Forwarded-Port"))
+	}
+	return scheme + "://" + host
+}
+
+// withForwardedPort restores the port a proxy dropped from the host: nginx's
+// $host carries no port, so behind "listen 8808" the browser's Origin has
+// :8808 while the forwarded host does not. A host that names a port keeps it,
+// and the scheme's default port is left implicit, as browsers write Origin.
+func withForwardedPort(host, scheme, forwardedPort string) string {
+	port, err := strconv.Atoi(strings.TrimSpace(forwardedPort))
+	if err != nil || port < 1 || port > 65535 || host == "" {
+		return host
+	}
+	if _, _, err := net.SplitHostPort(host); err == nil {
+		return host
+	}
+	if (scheme == "https" && port == 443) || (scheme == "http" && port == 80) {
+		return host
+	}
+	return net.JoinHostPort(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]"), strconv.Itoa(port))
 }
 
 func hostIP(addr string) net.IP {

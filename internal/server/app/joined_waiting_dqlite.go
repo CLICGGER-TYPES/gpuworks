@@ -36,7 +36,7 @@ func startWaitingJoinedRaft(ctx context.Context, cfg Config, bundle *enrollmentB
 	if path == "" {
 		path = filepath.Join(cfg.DataDir, "gpuworks.db")
 	}
-	session, startErr := store.StartLegacyJoinedRaft(ctx, path, info.Address, bundle.info.ClusterID, bundle.info.CAFingerprint, bundle.ca, certificate, key)
+	session, startErr := store.StartLegacyJoinedRaft(ctx, path, info.Address, bundle.info.ClusterID, bundle.info.CAFingerprint, bundle.ca, certificate, filepath.Join(materialDir, "server.pem"), key)
 	if startErr == nil {
 		return session, nil
 	}

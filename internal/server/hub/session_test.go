@@ -77,6 +77,27 @@ func TestAgentRemoteFollowsTrustedForwardedFor(t *testing.T) {
 	}
 }
 
+// Behind a TCP entry the agent is the client its PROXY protocol header
+// named (r.RemoteAddr); a request another member forwarded keeps the client
+// that member resolved, whatever the request itself carries.
+func TestAgentRemoteBehindATCPEntryAndAMemberForward(t *testing.T) {
+	listed, _ := auth.NewProxyTrust("10.0.0.0/8", nil)
+	h := &Hub{log: slog.Default()}
+	h.SetProxyTrust(listed)
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/agent/connect", nil)
+	r.RemoteAddr = "198.51.100.7:40001"
+	r.Header.Set("X-Forwarded-For", "203.0.113.9")
+	relayed := r.WithContext(auth.WithRelayedPeer(r.Context(), "192.0.2.21:50000"))
+	if got := h.agentRemote(relayed); got != "198.51.100.7:40001" {
+		t.Fatalf("relayed agentRemote = %q", got)
+	}
+	r.RemoteAddr = "10.1.2.3:443"
+	forwarded := r.WithContext(auth.WithForwardedClient(r.Context(), "198.51.100.8", "10.1.2.3", ""))
+	if got := h.agentRemote(forwarded); got != "198.51.100.8" {
+		t.Fatalf("forwarded agentRemote = %q, want the member's resolved client", got)
+	}
+}
+
 func TestReadLine(t *testing.T) {
 	r := bytes.NewReader([]byte("hello world\nsecond"))
 	line, err := readLine(r)

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -158,8 +160,9 @@ func TestUniqueKeysCountEveryGlobalTextKey(t *testing.T) {
 }
 
 // The ownership measure counts every entity type whose `// Ownership:` line
-// is missing or disagrees with the lists, every entity in neither list, and
-// every listed name that is no entity; types without a GORM tag and
+// is missing, malformed or disagrees with the lists, every child whose
+// parents are not entities on the tenant list, every entity in no list or in
+// two, and every listed name that is no entity; types without a GORM tag and
 // unexported types are not entities.
 func TestOwnershipCountsMissingWrongAndUnlistedEntities(t *testing.T) {
 	set := func(names ...string) map[string]bool {
@@ -169,26 +172,51 @@ func TestOwnershipCountsMissingWrongAndUnlistedEntities(t *testing.T) {
 		}
 		return out
 	}
+	tenant := set("Account", "Session", "Token", "Gone", "Ledger")
+	child := set("Entry", "Grant", "Link", "Event", "Nested", "Step", "Twin", "Odd", "Bare")
+	platform := set("Node", "Grouped")
 	var found []string
-	n, err := ownership("testdata/ownership",
-		set("Account", "Session", "Token", "Gone"),
-		set("Node", "Grouped"),
+	n, err := ownership("testdata/ownership", tenant, child, platform,
 		func(line string) { found = append(found, line) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
+		"Bare: no `// Ownership: tenant, from <parent>.` line",
+		"Event: parent Missing is no entity type in testdata/ownership",
 		"Gone: listed, but no such entity type in testdata/ownership",
-		"Orphan: in neither list of ADR 0094 decision 9",
+		"Ledger: says tenant, from Account, the list says tenant",
+		"Link: parent Node is not on the tenant list (a child takes its tenant from a row that stores one)",
+		"Nested: parent Entry is not on the tenant list (a child takes its tenant from a row that stores one)",
+		"Odd: `// Ownership: tenant, from account.` is none of the ownership forms",
+		"Orphan: in no ownership list (ADR 0094 decision 9, ADR 0099 decision 1)",
 		"Session: says platform, the list says tenant",
+		"Step: says tenant, the list says tenant, from its parent",
 		"Token: no `// Ownership: tenant.` line",
+		"Twin: names the parent Account twice",
 	}
 	if n != len(want) || strings.Join(found, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("ownership = %d\n%s\nwant %d\n%s", n, strings.Join(found, "\n"), len(want), strings.Join(want, "\n"))
 	}
-	// Listed in both is an error of the lists themselves.
-	if n, err := ownership("testdata/ownership", set("Account", "Session", "Token", "Orphan", "Node"), set("Node", "Grouped"), func(string) {}); err != nil || n != 3 {
-		t.Fatalf("with Node in both lists = %d (%v), want 3 (Node in both, Session wrong, Token missing)", n, err)
+	// Entry (one parent) and Grant (two, by "and") pass; so does a child
+	// whose parent is right, whatever its connective.
+	for _, ok := range []string{"Entry", "Grant"} {
+		for _, line := range found {
+			if strings.HasPrefix(line, ok+":") {
+				t.Errorf("%s was counted: %s", ok, line)
+			}
+		}
+	}
+	// Listed twice is an error of the lists themselves.
+	found = nil
+	if _, err := ownership("testdata/ownership", set("Account", "Session", "Token", "Orphan", "Node", "Ledger"), set("Entry", "Account"), platform,
+		func(line string) { found = append(found, line) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"Node: in the tenant and the platform list", "Account: in the tenant and the child list"} {
+		if !slices.Contains(found, line) {
+			t.Errorf("listed twice: %q missing from\n%s", line, strings.Join(found, "\n"))
+		}
 	}
 }
 
@@ -196,46 +224,76 @@ func TestOwnershipCountsMissingWrongAndUnlistedEntities(t *testing.T) {
 // marked "counted": every read, update and delete of a tenant-owned entity
 // whose chain calls no helper (a destination or a Model of the entity, a
 // field of it, a variable one of whose values is unscoped, a parameter),
-// and none of the scoped forms, inserts or other entities.
+// every one of a child table whose chain calls no child-table helper (a
+// tenant helper does not scope a table without tenant_id), and none of the
+// scoped forms, inserts or other entities.
 //
 //	CGO_ENABLED=0 go test -run TestTenantQueriesCountStatementsOutsideTheHelpers ./scripts/structcount/
 func TestTenantQueriesCountStatementsOutsideTheHelpers(t *testing.T) {
-	src, err := os.ReadFile("testdata/tenantqueries/queries.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var want []int
-	for i, line := range strings.Split(string(src), "\n") {
-		if strings.HasSuffix(line, "// counted") {
-			want = append(want, i+1)
+	var want []string
+	for _, file := range []string{"queries.go", "children.go"} {
+		src, err := os.ReadFile("testdata/tenantqueries/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(src), "\n") {
+			if strings.HasSuffix(line, "// counted") {
+				want = append(want, fmt.Sprintf("%s:%d", file, i+1))
+			}
 		}
 	}
-	var got []int
-	n, err := tenantQueries("testdata/tenantqueries", map[string]bool{"User": true, "UserIdentity": true},
-		map[string]bool{"users": true, "credentialOwners": true}, nil, "", func(line string) {
-			var at int
-			if _, err := fmt.Sscanf(strings.TrimPrefix(line, "queries.go:"), "%d:", &at); err != nil {
-				t.Fatalf("finding %q: %v", line, err)
-			}
-			got = append(got, at)
-		})
+	sort.Strings(want)
+	entities := map[string]bool{"User": true, "UserIdentity": true}
+	helpers := map[string]bool{"users": true, "credentialOwners": true}
+	children := map[string]bool{"Event": true, "Point": true}
+	childHelpers := map[string]map[string]bool{"Event": {"events": true}, "Point": {"points": true}}
+	var got []string
+	n, err := tenantQueries("testdata/tenantqueries", entities, helpers, children, childHelpers, nil, "", func(line string) {
+		file, rest, _ := strings.Cut(line, ":")
+		at, _, _ := strings.Cut(rest, ":")
+		got = append(got, file+":"+at)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	sort.Strings(got)
 	if n != len(want) || fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Fatalf("tenantqueries = %d at lines %v, want %d at %v", n, got, len(want), want)
+		t.Fatalf("tenantqueries = %d at %v, want %d at %v", n, got, len(want), want)
 	}
-	// Without the helper every statement on the entities counts.
-	if n, err := tenantQueries("testdata/tenantqueries", map[string]bool{"User": true, "UserIdentity": true},
-		map[string]bool{}, nil, "", func(string) {}); err != nil || n <= len(want) {
+	// Without the helpers every statement on the entities counts; without
+	// the child-table helper, every statement on the child does.
+	if n, err := tenantQueries("testdata/tenantqueries", entities, map[string]bool{}, children, childHelpers, nil, "", func(string) {}); err != nil || n <= len(want) {
 		t.Fatalf("with no helpers = %d (%v), want more than %d", n, err, len(want))
 	}
-	// A skipped file is not read; an entity the package lacks is an error.
-	if n, err := tenantQueries("testdata/tenantqueries", map[string]bool{"User": true}, map[string]bool{"users": true},
-		regexp.MustCompile(`^queries\.go$`), "", func(string) {}); err != nil || n != 0 {
-		t.Fatalf("with the file skipped = %d (%v), want 0", n, err)
+	if n, err := tenantQueries("testdata/tenantqueries", entities, helpers, children, nil, nil, "", func(string) {}); err != nil || n != len(want)+3 {
+		t.Fatalf("with no child-table helpers = %d (%v), want %d", n, err, len(want)+3)
 	}
-	if _, err := tenantQueries("testdata/tenantqueries", map[string]bool{"Account": true}, nil, nil, "", func(string) {}); err == nil {
+	// A helper given to every child would scope the statement on Point that
+	// goes through Event's helper.
+	if n, err := tenantQueries("testdata/tenantqueries", entities, helpers, children,
+		map[string]map[string]bool{"Event": {"events": true, "points": true}, "Point": {"points": true, "events": true}}, nil, "", func(string) {}); err != nil || n != len(want)-1 {
+		t.Fatalf("with each child's helpers given to both = %d (%v), want %d", n, err, len(want)-1)
+	}
+	if _, err := tenantQueries("testdata/tenantqueries", entities, helpers, children,
+		map[string]map[string]bool{"User": {"users": true}}, nil, "", func(string) {}); err == nil {
+		t.Fatal("child-table helpers for a type that is not a child were not an error")
+	}
+	if _, err := splitPairs("Event:events,points"); err == nil {
+		t.Fatal("a -childhelpers item without its type was accepted")
+	}
+	if got, err := splitPairs("Event:events, Point:points,Event:more"); err != nil || len(got["Event"]) != 2 || !got["Point"]["points"] {
+		t.Fatalf("splitPairs = %v (%v)", got, err)
+	}
+	// A skipped file is not read; an entity the package lacks is an error,
+	// and so is a type on both lists.
+	if n, err := tenantQueries("testdata/tenantqueries", map[string]bool{"User": true}, map[string]bool{"users": true}, children, childHelpers,
+		regexp.MustCompile(`^(queries|children)\.go$`), "", func(string) {}); err != nil || n != 0 {
+		t.Fatalf("with the files skipped = %d (%v), want 0", n, err)
+	}
+	if _, err := tenantQueries("testdata/tenantqueries", map[string]bool{"Account": true}, nil, nil, nil, nil, "", func(string) {}); err == nil {
 		t.Fatal("an entity type the package lacks was not an error")
+	}
+	if _, err := tenantQueries("testdata/tenantqueries", map[string]bool{"Event": true}, nil, children, nil, nil, "", func(string) {}); err == nil {
+		t.Fatal("a type both tenant-owned and a child was not an error")
 	}
 }

@@ -62,6 +62,7 @@ auth:
 | `log.level` | info | 日志级别：`debug` / `info` / `warn` / `error`，其他值按 info | `--log-level` |
 | `log.stall_report_after` | 3s | 一次日志写入或存储操作等待超过这个时长时，把全部 goroutine 的堆栈记为卡顿报告（`<data>/diagnostics/stalls/`）；`0` 关闭，见[排障](../how-to/troubleshooting.md#server-卡住或偶发变慢时卡顿报告与现场堆栈) | `--stall-report-after` |
 | `trusted_proxies` | 空（install 写入 `127.0.0.1/32, ::1/128`） | 允许提供 `X-Forwarded-For` / `-Host` / `-Proto` / `-Port` 的代理；公网入口（`gpuworks expose`）启用期间另外信任来自本机的连接，不必列出（[ADR 0049](../adr/0049-expose-trusts-same-host-connector.md)） | `--trusted-proxies` |
+| `proxy_protocol_from` | 空 | 四层入口（HAProxy `mode tcp` 加 `send-proxy-v2`、云厂商的网络型负载均衡）连接 server 时用的源地址，IP 或 CIDR 列表。来自这些地址的连接必须以 PROXY protocol v1/v2 头开始，server 按头里的源地址记客户端（登录限流、访问日志、节点来源地址），没有头的连接直接关闭；其他地址发来头同样关闭并记告警。不能列入回环、未指定地址或全网段，本机命令经回环连 server，不需要头。与 `trusted_proxies` 互相独立；不合格时 server 拒绝启动，修改后重启生效，见[生产环境部署](../how-to/deploy-production.md#四层入口haproxy-tcp-模式)与 [ADR 0117](../adr/0117-proxy-protocol-from-tcp-entries.md) | `--proxy-protocol-from` |
 | `tls_cert_file` / `tls_key_file` | 空 | 原生 HTTPS 的 PEM 证书链和私钥路径，必须同时设置。非维护监听使用 TLS 1.2 以上；要求显式监听 IP，不支持通配地址。本机 `127.0.0.1` / `::1` 维护入口保留 HTTP，见[生产部署](../how-to/deploy-production.md#原生-https) | — |
 | `outbound_restrict_private_hosts` | `false` | 管理节点 HTTP 出站的私网严格模式；默认关闭，普通私网及本机回环无需白名单。设为 `true` 后，仅允许 `outbound_allow_private_hosts` 授权的私网目标。保存后下一次请求生效；特殊元数据、链路本地和保留地址始终拒绝 | — |
 | `outbound_allow_private_hosts` | 空 | 严格模式下的私网例外：精确主机名、IP 或 CIDR；关闭严格模式时普通私网及本机回环不需要此列表。保存后下一次请求生效，无需重启。禁止通配域名；特殊地址始终拒绝。平台管理员可在设置页或管理 API 修改这两个字段，也可由主机管理员直接编辑文件 | — |
@@ -89,7 +90,7 @@ auth:
 - 修改上述两个配置后重启生效；新的最长期限从新登录起计算。
 - 修改或重置密码撤销该用户全部登录会话；退出只撤销所提交的登录凭证。平台 API Token 与推理 API key 按各自的生命周期管理。
 
-HTTPS 由反代终止时，必须在 `trusted_proxies` 中配置实际反代地址，并由反代正确转发 Host 与 Proto；反代监听非默认端口时，还要转发带端口的 Host（Nginx 用 `$http_host`）或 `X-Forwarded-Port`，见[生产环境部署](../how-to/deploy-production.md#反代配置要点控制台)。浏览器管理写请求检查 Origin；受信任的 HTTPS 转发头同时用于设置 Secure Cookie，未受信任的转发头会被忽略。
+HTTPS 由反代终止时，必须在 `trusted_proxies` 中配置实际反代地址，并由反代正确转发 Host 与 Proto；反代监听非默认端口时，还要转发带端口的 Host（Nginx 用 `$http_host`）或 `X-Forwarded-Port`，见[生产环境部署](../how-to/deploy-production.md#反代配置要点控制台)。浏览器管理写请求检查 Origin；受信任的 HTTPS 转发头同时用于设置 Secure Cookie，未受信任的转发头会被忽略。入口以 TCP 模式透传、不改 HTTP 时没有转发头可用，改用 `proxy_protocol_from` 列出入口的源地址并让入口发 PROXY protocol 头。
 
 登录按客户端地址与账户分别限速：记录 5 次失败后返回 429 `LOGIN_THROTTLED`，`Retry-After` 表示下一次允许尝试的秒数；后续失败按 1 秒到 15 分钟指数退避，空闲 30 分钟后忘记失败记录。成功登录只清除该账户的记录，不清除共享客户端地址对其他账户的失败记录。未知账户同样处理，伪造的非可信转发头不能切换来源地址。记录数和并发密码校验均有上限。状态保存在当前 server 进程，多副本入口还应在反代配置共享限流。
 

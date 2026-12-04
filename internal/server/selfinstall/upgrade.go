@@ -231,6 +231,19 @@ func (i *Installer) runUpgrade(ctx context.Context, req UpgradeRequest, inst ins
 	if err := i.checkEdition(ctx, staged, report.To, req.AllowEditionChange, false); err != nil {
 		return fmt.Errorf("%w; %s", err, i.changedSoFar())
 	}
+	// A build with stopped-service steps asks the staged release for its
+	// own (docs/adr/0093 amendment R2); a build without them never asks.
+	var account ServiceAccount
+	if len(i.stoppedSteps) > 0 {
+		if account, err = i.serviceAccount(cfg); err != nil {
+			return fmt.Errorf("%w; %s", err, i.changedSoFar())
+		}
+		defer i.closeStepLog()
+	}
+	steps, err := i.stagedStepsPlan(ctx, staged, report.To, account)
+	if err != nil {
+		return fmt.Errorf("%w; %s", err, i.changedSoFar())
+	}
 
 	// The service writes its log file and its database under the install tree;
 	// it must be able to start even if one of those was removed by hand. An
@@ -298,6 +311,9 @@ func (i *Installer) runUpgrade(ctx context.Context, req UpgradeRequest, inst ins
 		return fmt.Errorf("create the pre-upgrade backup: %w", err)
 	}
 	report.Backup = backup
+	if steps {
+		return i.upgradeWithSteps(ctx, req, inst, svc, staged, wasActive, account, report)
+	}
 
 	cause := i.applyAndCheck(ctx, svc, staged, req.Addr, report.To)
 	if cause != nil {
@@ -341,7 +357,7 @@ func (i *Installer) rollback(ctx context.Context, svc Service, serviceUser, back
 		_ = i.appendInstalled(ctx, i.layout.HistoryPath(), HistoryEntry{
 			Action: ActionUpgrade, Result: "failed", ReleaseID: report.To,
 			PreviousReleaseID: report.From, Backup: backup, Mode: report.Mode,
-			By: currentUserName(), At: stampNow(i.deps.now()), Error: cause.Error(),
+			By: currentUserName(), At: stampNow(i.deps.now()), Error: i.historyError(cause),
 		}, 0o600)
 		return
 	}
@@ -370,7 +386,7 @@ func (i *Installer) rollback(ctx context.Context, svc Service, serviceUser, back
 	_ = i.appendInstalled(ctx, i.layout.HistoryPath(), HistoryEntry{
 		Action: ActionUpgrade, Result: "failed", ReleaseID: report.To,
 		PreviousReleaseID: report.From, Backup: backup, Mode: report.Mode,
-		By: currentUserName(), At: stampNow(i.deps.now()), Error: cause.Error(),
+		By: currentUserName(), At: stampNow(i.deps.now()), Error: i.historyError(cause),
 	}, 0o600)
 }
 

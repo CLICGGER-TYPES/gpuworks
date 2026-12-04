@@ -55,6 +55,8 @@ type nodeFailover struct {
 	drains    map[uint][]drainSurge   // units moving off draining nodes (node_failover_drain.go)
 	repicked  map[uint]time.Time      // last automatic re-pick that found no nodes, by deployment (unit_auto.go)
 	restored  map[uint]bool           // deployments whose moves were read back from the events (node_failover_restore.go)
+	// leading is set while the controller runs (lead, node_failover_term.go).
+	leading bool
 }
 
 // forgetStopped drops what node replacement keeps about a deployment's
@@ -118,20 +120,28 @@ func (f *nodeFailover) returnedTo(dep *store.Deployment, role string, unit int) 
 	return out
 }
 
-// returnedRanks are the ranks of every deployment's undone moves, each a
-// rank that goes back to the node it was moved off (Retries.ReturnedRanks).
-// An undone move is kept only while its unit has not run on that node and
-// would start as the undoing left it, as of the deployment's last pass
-// (revertFailovers); returnedTo checks the row again at the launch.
+// returnedRanks are the ranks of every deployment's kept moves, each on the
+// node it was moved off (Retries.ReturnedRanks): an undone move's rank goes
+// back there, and one not undone yet may, while the unit has not run on its
+// new node (revertFailovers undoes it when the node is back first). So the
+// node keeps its work from the move until the unit runs on one node or the
+// other, also while its own rows are confirmed stopped and dropped on its
+// return, before the move is undone. A move is kept only while its unit has
+// not run where it was moved, and, undone, would start as the undoing left
+// it, as of the deployment's last pass (revertFailovers); returnedTo checks
+// the row again at the launch. Nothing is answered while the controller does
+// not run: on a cluster member that does not lead scheduling the moves are
+// another member's (node_failover_term.go).
 func (f *nodeFailover) returnedRanks() []store.ReturnedRank {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if !f.leading {
+		return nil
+	}
 	var out []store.ReturnedRank
 	for dep, moves := range f.moves {
 		for _, move := range moves {
-			if move.returned {
-				out = append(out, store.ReturnedRank{DeploymentID: dep, NodeUUID: move.From})
-			}
+			out = append(out, store.ReturnedRank{DeploymentID: dep, NodeUUID: move.From})
 		}
 	}
 	return out

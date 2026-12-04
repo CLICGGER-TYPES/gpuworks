@@ -3,7 +3,6 @@
 package app
 
 import (
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,16 +17,8 @@ import (
 // Discovery returns dial hints from the original runtime. It does not establish
 // fresh quorum, process closure, or authorization to start another member.
 func closedQuorumDiscoveryHandler(bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker) (http.HandlerFunc, error) {
-	if requests == nil || bundle == nil || bundle.trust == nil || bundle.tls == nil || len(bundle.tls.Certificates) != 1 {
+	if requests == nil || bundle == nil || bundle.trust == nil || !bundle.hasCertificate() {
 		return nil, errors.New("quorum discovery requires an authenticated enrollment identity")
-	}
-	pair := bundle.tls.Certificates[0]
-	if len(pair.Certificate) == 0 {
-		return nil, errors.New("quorum discovery requires the actual listener certificate")
-	}
-	providerCert, err := x509.ParseCertificate(pair.Certificate[0])
-	if err != nil {
-		return nil, err
 	}
 	reader, supported := session.(quorumDiscoveryReader)
 	expected := store.ClusterIdentity{ClusterID: bundle.info.ClusterID, CAFingerprint: bundle.info.CAFingerprint, Protocol: bundle.info.Protocol}
@@ -42,6 +33,8 @@ func closedQuorumDiscoveryHandler(bundle *enrollmentBundle, session joinedRaftSe
 			http.Error(w, "member authentication rejected", http.StatusForbidden)
 			return
 		}
+		// The listener's certificate as it is now: a renewal replaces it.
+		providerCert := bundle.leaf()
 		provider, err := bundle.trust.VerifyMember(providerCert, now)
 		if err != nil {
 			http.Error(w, "quorum discovery provider unavailable", http.StatusServiceUnavailable)

@@ -111,6 +111,38 @@ server 自身对 HTTP 连接不设读写超时（agent WebSocket 与 SSE 都是�
 **非流式**请求在生成结束前没有任何字节，数万 token 的生成需要把超时设到大于最长生成时间，
 更推荐长生成一律用 `stream: true`。
 
+### 四层入口（HAProxy TCP 模式）
+
+入口以 TCP 模式透传（HAProxy `mode tcp`、云厂商的网络型负载均衡、F5 的四层虚拟服务）时，TLS 在 server 上终止，入口不改 HTTP，也加不了 `X-Forwarded-For`。这时让入口在每个连接前发 PROXY protocol 头，server 按头里的源地址记客户端：登录限流按客户端分别计数，访问日志的 `client_addr` 是客户端、`peer_addr` 是入口，节点的来源地址是节点自己的地址。
+
+1. 在 `server.yaml` 列出入口连接 server 时用的源地址（不是 VIP，也不是客户端网段），然后重启 server：
+
+   ```yaml
+   proxy_protocol_from: [192.0.2.21, 192.0.2.22]
+   ```
+
+2. 在 HAProxy 的 server 行加 `send-proxy-v2`，健康检查也带头（`check-send-proxy`），然后 reload：
+
+   ```text
+   backend gpuworks
+       mode tcp
+       option httpchk GET /healthz
+       server s1 192.0.2.10:8800 check send-proxy-v2 check-send-proxy
+   ```
+
+   server 配了 `tls_cert_file` 时，检查也要走 TLS：在 server 行再加 `check-ssl verify none`（或用 `ca-file` 校验证书）：
+
+   ```text
+       server s1 192.0.2.10:8800 check check-ssl verify none send-proxy-v2 check-send-proxy
+   ```
+
+两端要一起开。server 列出了入口而入口不发头，server 直接关闭连接；入口发头而 server 没列出，server 同样关闭连接并记一条告警，日志写明该改哪边。只要健康检查会发字节（`option httpchk` 加 `check-send-proxy`），两种情况下检查都会失败，后端被摘掉，而不是以错误的客户端地址服务。HAProxy 默认的四层检查只连上就断开，不发任何字节，server 无从判断它带没带头，后端会显示为 UP 而真实流量全被关闭，所以一定要用上面这种发请求的检查。多台 server 时逐台切换：改一台的配置并重启，同时改 HAProxy 对应的 server 行并 reload，其余照常服务；被切的那台上的节点会重连一次。
+
+- `proxy_protocol_from` 不能列入回环、未指定地址或全网段。本机的命令（install/upgrade 的探活、控制台升级的确认、`gpuworks expose` 的连接器）都经回环连 server，不需要也不能发头。
+- 入口与 server 在同一台主机时，入口用这台主机的地址连 server，这个地址就要列入；此后从这台主机经该地址直连 server 的调用会被关闭（例如节点的 server 地址写的是本机网卡地址、`expose up --origin` 指向本机网卡地址）。让它们改走回环或经入口。
+- `proxy_protocol_from` 与 `trusted_proxies` 互相独立，经四层入口转来的连接不采信任何 `X-Forwarded-*`，头里的地址即使在 `trusted_proxies` 里也一样。Nginx 在 HAProxy 之前时，server 看到的客户端是 Nginx；要看到浏览器，前面那一层也要发 PROXY 头（HAProxy 的 `bind` 加 `accept-proxy` 接收），或者让它直接转给 server。TLS 在这个四层入口前面的 Nginx 上终止时，server 不采信 Nginx 的 `X-Forwarded-Proto`，算出的来源是 `http://…`，与浏览器的 `Origin: https://…` 对不上，控制台的写请求（登录、修改）会被来源检查拒绝（`MANAGEMENT_ORIGIN_REJECTED`）；这种拓扑下让 Nginx 直接转给 server，或者把 TLS 留到 server 上终止。
+- 控制面集群中，客户端在接受连接的成员上解析，转给 leader 时一并带上；落到哪个成员都一样（[ADR 0117](../adr/0117-proxy-protocol-from-tcp-entries.md)）。
+
 ## 网关容量与主机调优
 
 `/v1` 数据面全部经过 server 进程：鉴权、选副本、经 agent 隧道转发请求体与流式响应。

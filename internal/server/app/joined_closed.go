@@ -122,10 +122,10 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 	if err := verifyEnrollmentState(ctx, st, bundle); err != nil {
 		return err
 	}
-	if len(bundle.tls.Certificates) != 1 || bundle.tls.Certificates[0].Leaf == nil {
+	if !bundle.hasCertificate() {
 		return errors.New("closed cluster runtime requires a local member certificate")
 	}
-	memberKey, err := bundle.trust.VerifyMember(bundle.tls.Certificates[0].Leaf, time.Now().UTC())
+	memberKey, err := bundle.trust.VerifyMember(bundle.leaf(), time.Now().UTC())
 	if err != nil {
 		return err
 	}
@@ -187,6 +187,9 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 	}
 	registerEnrollmentMaterialReceiver(router, bundle, st, receiver, requests)
 	registerEnrollmentOriginWithChange(router, bundle, st, func() { a.invalidateCandidateMaterialEligibility(closeOriginRegistered) })
+	// A closed member still renews the others' certificates: a leader whose
+	// business is closed must not let theirs run out.
+	registerCertificateRenewal(router, bundle, st, log)
 	enrollment, err := newEnrollmentServer(bundle.info.ListenAddress, router, bundle.tls, log)
 	if err != nil {
 		return err

@@ -57,6 +57,10 @@ type ExecRunner struct {
 	// Stderr receives command output when a Command carries no explicit writer,
 	// so the operator sees what the install is doing.
 	Stderr io.Writer
+	// KeepProcessGroup keeps a command run as an account (Command.As) in
+	// this process's group instead of one of its own: `service-stopped-steps
+	// apply`, itself in a group of its own, runs its steps' commands so.
+	KeepProcessGroup bool
 }
 
 // Run executes cmd and discards its stdout.

@@ -53,9 +53,23 @@ type Options struct {
 	// identity drop-in); see selfinstall.InstallHook.
 	InstallHooks []selfinstall.InstallHook
 	// ServiceStoppedSteps are steps install runs on the installation's data
-	// with the service stopped, in this order; upgrade runs none. See
-	// selfinstall.ServiceStoppedStep.
+	// with the service stopped, in this order. A build that has them also
+	// answers the hidden `service-stopped-steps` subcommand, and its upgrade
+	// runs the steps of the release it stages, through that release's
+	// answer (docs/adr/0093 amendment R2). See selfinstall.ServiceStoppedStep.
 	ServiceStoppedSteps []selfinstall.ServiceStoppedStep
+	// ErrorCodes is the build's error-code mapping: it gives an error the
+	// build's product code, wrapping it with messages.WrapProductError so
+	// errors.As still finds the original and the code is read from the
+	// wrapper; an error it does not know it returns unchanged (or nil). It
+	// decides by type alone (errors.As), never by the error's text (ADR
+	// 0067 decision 7), and only adds a code: whether a command fails and
+	// its exit status stay as they are. The core passes its errors through
+	// it where they reach the operator: the log line a failed serve,
+	// install, upgrade or maintenance command ends with, the install
+	// history, and the refusals `service-stopped-steps` prints. nil (the
+	// community build) leaves every error as it is.
+	ErrorCodes func(error) error
 	// Commands are extra subcommands, dispatched after the built-in ones and
 	// listed in the usage after them, in this order. A name that a built-in
 	// subcommand or another extra command already uses makes Run panic: two
@@ -132,6 +146,9 @@ func (o Options) validate() {
 			panic(fmt.Sprintf("cli: service-stopped step %d is nil", n+1))
 		}
 	}
+	if len(o.ServiceStoppedSteps) > 0 && o.command(selfinstall.ServiceStoppedStepsCommand) != nil {
+		panic(fmt.Sprintf("cli: extra command %q shadows the subcommand of the build's stopped-service steps", selfinstall.ServiceStoppedStepsCommand))
+	}
 	seen := map[string]bool{}
 	for _, c := range o.Commands {
 		switch {
@@ -168,7 +185,21 @@ func (o Options) installDeps(stderr io.Writer) selfinstall.Deps {
 // install hooks after the core's own (installHooks) and stopped-service
 // steps, over the production dependencies.
 func (o Options) installer(layout selfinstall.Layout, stderr io.Writer, streams *selfinstall.IO) *selfinstall.Installer {
-	return selfinstall.New(layout, o.installDeps(stderr), streams).WithHooks(o.installHooks(layout)...).WithServiceStoppedSteps(o.ServiceStoppedSteps...)
+	return o.installerWith(layout, o.installDeps(stderr), streams)
+}
+
+// Installer is the installer this build's install and upgrade run, over
+// deps instead of the production dependencies: the core's install hooks and
+// the build's, its stopped-service steps and its error-code mapping. A
+// build's tests drive its install and upgrade through it on a modelled host.
+func (o Options) Installer(layout selfinstall.Layout, deps selfinstall.Deps, streams *selfinstall.IO) *selfinstall.Installer {
+	return o.installerWith(layout, deps, streams)
+}
+
+// installerWith is installer over deps.
+func (o Options) installerWith(layout selfinstall.Layout, deps selfinstall.Deps, streams *selfinstall.IO) *selfinstall.Installer {
+	return selfinstall.New(layout, deps, streams).WithHooks(o.installHooks(layout)...).
+		WithServiceStoppedSteps(o.ServiceStoppedSteps...).WithErrorCodes(o.ErrorCodes)
 }
 
 // command is the extra command named name, or nil.
@@ -182,10 +213,10 @@ func (o Options) command(name string) *Command {
 }
 
 // runExtra runs an extra command the way Run runs a built-in one.
-func runExtra(c Command, log *slog.Logger, args []string, stderr io.Writer, ext app.Extensions) int {
-	env := Env{Log: log, Stdout: os.Stdout, Stderr: stderr, Extensions: ext}
+func runExtra(c Command, log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
+	env := Env{Log: log, Stdout: os.Stdout, Stderr: stderr, Extensions: opt.Extensions}
 	if err := c.Run(cmdContext(), env, args); err != nil && !errors.Is(err, flag.ErrHelp) {
-		log.Error(c.Name+" failed", "err", err)
+		opt.logFailure(log, c.Name+" failed", err)
 		return 1
 	}
 	return 0

@@ -201,6 +201,9 @@ func (c *Controller) Run(ctx context.Context) {
 	if c.cacheQ.isClosed() {
 		c.cacheQ = newWorkq(300 * time.Millisecond)
 	}
+	// Node replacement's moves are this run's: answered while it runs and
+	// dropped after its last pass (node_failover_term.go).
+	defer c.failover.lead()()
 	if err := c.store.RecoverCacheOperations(); err != nil {
 		c.log.Warn("recover cache operations", "err", err)
 	}

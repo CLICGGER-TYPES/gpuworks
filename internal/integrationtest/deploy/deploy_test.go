@@ -14,6 +14,8 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv"
 )
@@ -147,8 +149,8 @@ func TestDeploymentRunsThroughRealAppAndFakeDriver(t *testing.T) {
 func TestContainerOverridesPreviewCreateAndRuntimeAgree(t *testing.T) {
 	env := testenv.New(t)
 	node := env.AddNode("runspec-node", testenv.WithGPUs(1, testenv.GPUSpec{Model: "A100", VRAMMB: 24576}), testenv.WithDriverName("docker"))
-	var ran runtime.WorkloadSpec
-	node.Driver.AfterRun(func(ws runtime.WorkloadSpec) { ran = ws })
+	var lastRun atomic.Pointer[runtime.WorkloadSpec]
+	node.Driver.AfterRun(func(ws runtime.WorkloadSpec) { lastRun.Store(&ws) })
 	env.WaitNodeOnline(t, "runspec-node")
 	nodes, err := env.Store().ListNodes()
 	if err != nil || len(nodes) != 1 {
@@ -170,7 +172,8 @@ func TestContainerOverridesPreviewCreateAndRuntimeAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := env.API(t)
-	body, _ := json.Marshal(map[string]any{
+	setEnv := map[string]string{"OVERRIDE_ENV": "yes", "DROP_ME": ""}
+	request := map[string]any{
 		"model_id":     model.ID,
 		"node_uuid":    nodes[0].UUID,
 		"served_name":  "runspec",
@@ -179,15 +182,44 @@ func TestContainerOverridesPreviewCreateAndRuntimeAgree(t *testing.T) {
 		"quick_params": map[string]any{"max_model_len": 512},
 		"container_overrides": map[string]any{
 			"model_mount_path":   "/override-model",
-			"env":                map[string]string{"OVERRIDE_ENV": "yes"},
+			"env":                setEnv,
 			"docker_args":        []string{"--cap-add=SYS_NICE"},
 			"extra_mounts":       []map[string]any{{"host_path": "/kv-cache", "container_path": "/kv", "purpose": "kv-cache"}},
 			"entrypoint_display": `["custom-engine"]`,
 			"cmd_display":        `["serve", "/model"]`,
 			"shm_bytes":          32 << 30,
-			"env_unset":          []string{"HF_HUB_OFFLINE"},
+			"env_unset":          []string{"HF_HUB_OFFLINE", " DROP_ME "},
 		},
-	})
+	}
+	conflicting, _ := json.Marshal(request)
+	rejectedPreview, err := api.PostJSON("/api/v1/evaluate", conflicting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rejected dto.EvaluateResponse
+	decodeErr := json.NewDecoder(rejectedPreview.Body).Decode(&rejected)
+	rejectedPreview.Body.Close()
+	if rejectedPreview.StatusCode != http.StatusOK || decodeErr != nil || rejected.OK || len(rejected.Errors) != 1 {
+		t.Fatalf("conflicting preview: status=%d ok=%v errors=%+v decode=%v", rejectedPreview.StatusCode, rejected.OK, rejected.Errors, decodeErr)
+	}
+	if field := rejected.Errors[0]; field.Field != "container_env_rows" || field.Code != messages.ErrorContainerEnvSetAndUnset || field.Params["key"] != "DROP_ME" {
+		t.Fatalf("conflicting preview error = %+v", field)
+	}
+	rejectedCreate, err := api.PostJSON("/api/v1/deployments", conflicting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refusal dto.FieldError
+	decodeErr = json.NewDecoder(rejectedCreate.Body).Decode(&refusal)
+	rejectedCreate.Body.Close()
+	if rejectedCreate.StatusCode != http.StatusBadRequest || decodeErr != nil || refusal.Code != messages.ErrorContainerEnvSetAndUnset || refusal.Params["key"] != "DROP_ME" {
+		t.Fatalf("conflicting create: status=%d error=%+v decode=%v", rejectedCreate.StatusCode, refusal, decodeErr)
+	}
+	if deployments, err := env.Store().ListDeployments(); err != nil || len(deployments) != 0 {
+		t.Fatalf("conflicting create persisted deployments: %+v, err=%v", deployments, err)
+	}
+	delete(setEnv, "DROP_ME")
+	body, _ := json.Marshal(request)
 	previewResp, err := api.PostJSON("/api/v1/evaluate", body)
 	if err != nil {
 		t.Fatal(err)
@@ -240,6 +272,10 @@ func TestContainerOverridesPreviewCreateAndRuntimeAgree(t *testing.T) {
 	if len(instances) != 1 || instances[0].State != proto.InstRunning {
 		t.Fatalf("instance did not reach running: %+v", instances)
 	}
+	ran := lastRun.Load()
+	if ran == nil {
+		t.Fatal("instance reached running without launching a workload")
+	}
 	if _, unset := ran.Env["HF_HUB_OFFLINE"]; ran.Image != "example/runspec:v1" || unset || ran.Env["OVERRIDE_ENV"] != "yes" {
 		t.Fatalf("runtime image/env = %q / %+v", ran.Image, ran.Env)
 	}
@@ -261,6 +297,11 @@ func TestContainerOverridesPreviewCreateAndRuntimeAgree(t *testing.T) {
 	if _, previewed := preview.Env["HF_HUB_OFFLINE"]; previewed || ran.Env["OVERRIDE_ENV"] != preview.Env["OVERRIDE_ENV"] {
 		t.Fatalf("preview/runtime env mismatch: preview=%v runtime=%v", preview.Env, ran.Env)
 	}
+	for label, launchEnv := range map[string]map[string]string{"preview": preview.Env, "create": ran.Env} {
+		if value, exists := launchEnv["DROP_ME"]; exists {
+			t.Errorf("%s kept the explicitly removed user variable DROP_ME=%q", label, value)
+		}
+	}
 	if len(preview.Mounts) != 1 {
 		t.Fatalf("preview mounts = %+v", preview.Mounts)
 	}
@@ -274,7 +315,51 @@ func TestContainerOverridesPreviewCreateAndRuntimeAgree(t *testing.T) {
 	if _, ok := scheduleExplain["image"]; !ok {
 		t.Fatalf("schedule explain omitted image resolution: %s", instances[0].ScheduleExpl)
 	}
-	_ = created
+	path := fmt.Sprintf("/api/v1/deployments/%d", created.ID)
+	draftResponse, err := api.Get(path + "/draft")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var draft dto.DeploymentDraft
+	decodeErr = json.NewDecoder(draftResponse.Body).Decode(&draft)
+	draftResponse.Body.Close()
+	if draftResponse.StatusCode != http.StatusOK || decodeErr != nil || draft.Revision == "" {
+		t.Fatalf("read edit draft: status=%d err=%v", draftResponse.StatusCode, decodeErr)
+	}
+	draft.Deployment.ContainerOverrides["env"] = map[string]string{"OVERRIDE_ENV": "edited"}
+	draft.Deployment.ContainerOverrides["env_unset"] = []string{"HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "DROP_ME"}
+	edit, err := json.Marshal(dto.DeploymentEditRequest{Deployment: draft.Deployment, BaseRevision: draft.Revision, Apply: "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	editRequest, err := http.NewRequestWithContext(t.Context(), http.MethodPut, path, bytes.NewReader(edit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	editRequest.Header.Set("Content-Type", "application/json")
+	editResponse, err := api.Do(editRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editBody, err := io.ReadAll(editResponse.Body)
+	editResponse.Body.Close()
+	if editResponse.StatusCode != http.StatusOK || err != nil {
+		t.Fatalf("edit deployment: status=%d body=%s err=%v", editResponse.StatusCode, editBody, err)
+	}
+	previousID := instances[0].ID
+	env.Eventually(t, 20*time.Second, func() bool {
+		current, _ := env.Store().InstancesForDeployment(created.ID)
+		return len(current) == 1 && current[0].ID != previousID && current[0].State == proto.InstRunning
+	})
+	edited := lastRun.Load()
+	if edited == nil || edited.Env["OVERRIDE_ENV"] != "edited" {
+		t.Fatalf("restart did not use the edited overrides: %+v", edited)
+	}
+	for _, key := range []string{"DROP_ME", "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"} {
+		if value, exists := edited.Env[key]; exists {
+			t.Errorf("edit kept the explicitly removed variable %s=%q", key, value)
+		}
+	}
 }
 
 func containsString(values []string, wanted string) bool {

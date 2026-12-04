@@ -92,7 +92,7 @@ func prepareEnrollmentServerWithOwner(bundle *enrollmentBundle, st *store.Store,
 	if (receiver != nil || observation != nil) && requests == nil {
 		requests = newMaterialRequestTracker()
 	}
-	handler = enrollmentMaterialHandlerWithTrackedReceiver(bundle, st, handler, catalog, receiver, requests)
+	handler = enrollmentMaterialHandlerWithTrackedReceiver(bundle, st, handler, catalog, receiver, requests, log)
 	if observation != nil {
 		handler = observation(handler, requests)
 	}

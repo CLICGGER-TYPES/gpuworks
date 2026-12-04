@@ -50,6 +50,8 @@ type launchColumns struct {
 	Env                      string
 	ContainerOverrides       string
 	Replicas                 int
+	CPULimitMillis           int64
+	MemoryLimitBytes         int64
 	VRAMLimitBytes           int64
 	PartitionBackend         string
 	SMLimitPct               int
@@ -100,6 +102,7 @@ func launchColumnsOf(dep *store.Deployment) launchColumns {
 		CatalogSelectionSnapshot: dep.CatalogSelectionSnapshot, ServedName: dep.ServedName, SaveToStorageID: dep.SaveToStorageID,
 		Engine: dep.Engine, Image: dep.Image, QuickParams: dep.QuickParams, ExtraArgs: dep.ExtraArgs, Env: dep.Env,
 		ContainerOverrides: dep.ContainerOverrides, Replicas: dep.Replicas,
+		CPULimitMillis: dep.CPULimitMillis, MemoryLimitBytes: dep.MemoryLimitBytes,
 		VRAMLimitBytes: dep.VRAMLimitBytes, PartitionBackend: dep.PartitionBackend, SMLimitPct: dep.SMLimitPct, Sleepable: dep.Sleepable,
 		DistGroup: dep.DistGroup, DistRole: dep.DistRole, NNodes: dep.NNodes, NodeRank: dep.NodeRank, MasterPort: dep.MasterPort,
 		UnitsAuto: dep.UnitsAuto, StartTimeoutSec: dep.StartTimeoutSec, PriorityScheduling: dep.PriorityScheduling,

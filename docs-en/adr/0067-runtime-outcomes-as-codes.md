@@ -1,6 +1,6 @@
 # ADR 0067: Runtime failures and check results are codes with parameters; English text is only a fallback
 
-Date: 2026-11-14 · Status: Accepted (extends the API layer's `messages.ProductError` to runtime outcomes and check results; follows [ADR 0032](0032-typed-columns-json-as-opaque-snapshot.md))
+Date: 2026-11-14 · Status: Accepted (extends the API layer's `messages.ProductError` to runtime outcomes and check results; follows [ADR 0032](0032-typed-columns-json-as-opaque-snapshot.md)); revised 2026-12-04: read compatibility for older agents covers only agents inside the support window, see [ADR 0122](0122-compat-code-support-window.md)
 
 ## Context
 
@@ -32,7 +32,7 @@ That prose cannot be localized, counted or matched reliably; the assistant depen
 
 - **Shared vocabulary vs shared type**: the facts each feature attaches to a check differ (a disk path, a card, an HTTP status); forcing one type would grow a pocket of optional fields. What is shared is the field names, the status values and the rules for codes.
 - **Generic codes vs one code per call site**: a code assigned by status says little, but it makes every error response countable and localizable; call sites that need a more specific explanation keep using `ProductError`.
-- **Older agents**: older agents send no `RuntimeFailure` and report lower-case codes; the server accepts both on read. This is the lasting boundary of a mixed-version fleet, not an intermediate state of the migration.
+- **Older agents**: older agents send no `RuntimeFailure` and report lower-case codes; the server accepts both on read. This is the lasting boundary of a mixed-version fleet, not an intermediate state of the migration. (Revised 2026-12-04: mixed-version fleets are lasting, but the read compatibility covers only agents inside the support window of [ADR 0122](0122-compat-code-support-window.md); each site carries a `compat: until` marker and is removed when it expires.)
 
 ## Consequences
 
@@ -40,8 +40,8 @@ That prose cannot be localized, counted or matched reliably; the assistant depen
 - The assistant and rule cards diagnose by code and no longer drift with the upstream engines' log wording.
 - Docs: the domain glossary's "failure codes and check results" (`CONTEXT.md`), [API conventions](../reference/api-conventions.md).
 
-<!-- translation-source-sha256: 2a15a8a6e1736dfb1647c5bf9dc32dda507aedbee0318c07535b311b1c463ebc # ADR 0067: Runtime failures and check results are codes with parameters; English text is only a fallback -->
+<!-- translation-source-sha256: a21e64b358e74e024b4f1d51e1efe87fa01c0e3e726a1de8054969333d08c930 # ADR 0067: Runtime failures and check results are codes with parameters; English text is only a fallback -->
 <!-- translation-source-sha256: 2be8eb2ce7eb56db7bfbdc0b2f158d01a346465f659f1d1a3db968a8c1a348f8 ## Context -->
 <!-- translation-source-sha256: 3eb9abb0e5d016e7233a5d388d19409160a28c21f8a699b53f9050c06f9a48e2 ## Decision -->
-<!-- translation-source-sha256: fedeb09fdddecaf4c8efa48e4aa087ecd2e4ccabc264d41aaf6e4d53814f841d ## Trade-offs -->
+<!-- translation-source-sha256: f73272697a0065d117be923b71a809f710c6bebbd7ff864baf5c2257f006920e ## Trade-offs -->
 <!-- translation-source-sha256: 9bdb7566800b24017758583db24697a065d293264e13090693e6c96943980f4f ## Consequences -->

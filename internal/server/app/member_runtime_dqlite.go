@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
@@ -45,6 +46,34 @@ type memberRuntime struct {
 	// forward hands business requests to the member that leads, and serves
 	// what the other members hand over (member_forward.go).
 	forward *memberForward
+	// certificates holds the member's certificate renewer once it runs. A
+	// generation shares its closed member's.
+	certificates *atomic.Pointer[memberCertificateRenewer]
+}
+
+// startCertificateRenewal runs the member's certificate renewer on st until
+// ctx ends (docs/adr/0119). wait runs it.
+func (r *memberRuntime) startCertificateRenewal(ctx context.Context, a *App, wait *sync.WaitGroup) {
+	renewer := newMemberCertificateRenewer(r.bundle, a.store, a.cfg, a.log)
+	if renewer == nil || r.certificates == nil {
+		return
+	}
+	r.certificates.Store(renewer)
+	wait.Go(func() { renewer.run(ctx) })
+}
+
+// certificateExpiresAt is when the first certificate this member presents
+// runs out; zero on a member without one.
+func (r *memberRuntime) certificateExpiresAt() time.Time {
+	if r.certificates != nil {
+		if renewer := r.certificates.Load(); renewer != nil {
+			return renewer.expiresAt()
+		}
+	}
+	if leaf := r.bundle.leaf(); leaf != nil {
+		return leaf.NotAfter
+	}
+	return time.Time{}
 }
 
 // newJoiningMemberRuntime is the runtime of a member with a join marker.
@@ -63,7 +92,7 @@ func newClosedMemberRuntime(member closedMember) (*memberRuntime, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &memberRuntime{member: member, bundle: bundle, refusals: newBusinessRefusals()}, nil
+	return &memberRuntime{member: member, bundle: bundle, refusals: newBusinessRefusals(), certificates: new(atomic.Pointer[memberCertificateRenewer])}, nil
 }
 
 // newSingleMemberRuntime is the runtime of a single member whose business is
@@ -73,7 +102,7 @@ func newSingleMemberRuntime(cfg Config, bundle *enrollmentBundle) (*memberRuntim
 	if err != nil {
 		return nil, err
 	}
-	return &memberRuntime{bundle: bundle, holdScheduling: hold, refusals: newBusinessRefusals()}, nil
+	return &memberRuntime{bundle: bundle, holdScheduling: hold, refusals: newBusinessRefusals(), certificates: new(atomic.Pointer[memberCertificateRenewer])}, nil
 }
 
 func (r *memberRuntime) generation() bool { return r.borrowed }
@@ -122,6 +151,7 @@ func (r *memberRuntime) handler(next http.Handler) http.Handler {
 	}
 	if a := r.business; a != nil && a.store != nil && a.hub != nil {
 		r.forward = newMemberForward(a.log, r.refusals, a.store.ObservedActionLeader, a.hub.SessionCount, a.hub.DropSessions)
+		r.forward.trust = a.proxyTrust
 		// Admission comes first on either end: a member whose business is
 		// not ready neither serves nor forwards.
 		r.forward.local = memberServiceHandler(next, a, r.refusals)
@@ -158,6 +188,9 @@ func (r *memberRuntime) start(ctx context.Context, a *App, failed chan<- error) 
 		control.Go(func() {
 			runTransportAuthorization(ctx, a.store.RefreshTransportAuthorization, a.log, time.Second, 5*time.Second)
 		})
+	}
+	if a.enrollment != nil {
+		r.startCertificateRenewal(ctx, a, &control)
 	}
 	if a.enrollment != nil {
 		// The enrollment owner tracks every material iteration and bounds its
@@ -250,7 +283,7 @@ func (a *App) assembleBusinessGeneration(bundle *enrollmentBundle, holdSchedulin
 	if err != nil {
 		return nil, err
 	}
-	generation := &memberRuntime{bundle: bundle, owner: a.enrollment, borrowed: true, holdScheduling: holdScheduling, refusals: closed.refusals}
+	generation := &memberRuntime{bundle: bundle, owner: a.enrollment, borrowed: true, holdScheduling: holdScheduling, refusals: closed.refusals, certificates: closed.certificates}
 	staged, err := assembleBusiness(member.cfg, a.log, a.bus, a.store, master, generation)
 	if err != nil {
 		// A failed assembly has closed what it opened; the member's store

@@ -73,15 +73,12 @@ func materializeDeployRequestWithBase(engine string, req *dto.DeployRequest, sel
 	if err != nil {
 		return deploy.Materialized{}, err
 	}
-	validationRequest := req
-	if base != nil {
-		edited, removed, err := deploy.EditedParams(engine, *quickBase, req.QuickParams, req.QuickParamsUnset)
-		if err != nil {
-			return deploy.Materialized{}, err
-		}
-		validationRequest = &dto.DeployRequest{QuickParams: edited, QuickParamsUnset: removed}
+	if quickBase == nil {
+		err = validateRequestedLaunchConfig(engine, req, extra)
+	} else {
+		err = ValidateEditedLaunchConfig(engine, req, extra, *quickBase, out.Quick)
 	}
-	if err := ValidateRequestedLaunchConfig(engine, validationRequest, extra); err != nil {
+	if err != nil {
 		return deploy.Materialized{}, err
 	}
 	return out, nil
@@ -116,7 +113,7 @@ func effectiveRequestCommand(req *dto.DeployRequest, selection templateSelection
 	return deploy.ResolveEffectiveCommand(overrides, selection.Entrypoint)
 }
 
-// ValidateRequestedLaunchConfig checks what this request stated - its form
+// validateRequestedLaunchConfig checks what this request stated - its form
 // fields and its extra_args, including the values lifted out of them - against
 // the parameter dictionary and the cross-field rules.
 //
@@ -127,12 +124,29 @@ func effectiveRequestCommand(req *dto.DeployRequest, selection templateSelection
 // gives catalog packages their own import-time check, which is where a spec the
 // dictionary cannot decode is rejected; making a curated recipe fail at deploy
 // time would only move that report to the worst possible moment.
-func ValidateRequestedLaunchConfig(engine string, req *dto.DeployRequest, extra []string) error {
+func validateRequestedLaunchConfig(engine string, req *dto.DeployRequest, extra []string) error {
 	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: req.QuickParams, Unset: req.QuickParamsUnset, ExtraArgs: extra})
 	if err != nil {
 		return err
 	}
 	if err := deploy.ValidateLaunchConfigForEngine(engine, stated.Quick); err != nil {
+		return fmt.Errorf("invalid quick_params: %w", err)
+	}
+	return nil
+}
+
+// ValidateEditedLaunchConfig is shared by edit evaluation and save. New
+// values are checked separately from the dependencies of the effective edit.
+func ValidateEditedLaunchConfig(engine string, req *dto.DeployRequest, extra []string, before, effective deploy.LaunchConfig) error {
+	edited, removed, err := deploy.EditedParams(engine, before, req.QuickParams, req.QuickParamsUnset)
+	if err != nil {
+		return err
+	}
+	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: edited, Unset: removed, ExtraArgs: extra})
+	if err != nil {
+		return err
+	}
+	if err := deploy.ValidateEditedLaunchConfig(engine, stated.Quick, before, effective); err != nil {
 		return fmt.Errorf("invalid quick_params: %w", err)
 	}
 	return nil

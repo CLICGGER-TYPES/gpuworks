@@ -20,6 +20,11 @@ server 原生 HTTP，TLS 通常由反代终止。只有配置在 `server.yaml` �
 （或 `--trusted-proxies`）中的来源才可提供 X-Forwarded-For，用作节点接入连接的来源
 地址（日志与节点详情里的“来源地址”）；否则按 socket 的对端地址判断，避免任意客户端伪造来源。
 
+四层入口（TCP 模式透传）不改 HTTP，改由 PROXY protocol 头说明客户端是谁。只有 `proxy_protocol_from`
+列出的来源可以发这个头，而且必须发；其他来源发来的头一律关闭连接，回环不能列入。经入口转来的连接永远不算来自本机，
+也不采信它带的转发头，即使头里的地址在 `trusted_proxies` 里。控制面集群里，客户端在接受连接的成员上解析一次，经成员通道带给 leader，leader
+不再按自己的名单判断（[ADR 0117](../adr/0117-proxy-protocol-from-tcp-entries.md)）。
+
 server 不再存储或推断自己的对外
 地址（见 [ADR 0025](../adr/0025-server-holds-no-external-address.md)），`trusted_proxies`
 因此也不影响任何地址生成。生产应把 /install.sh、/dl/ 和管理 API 放在适当的访问控制后。

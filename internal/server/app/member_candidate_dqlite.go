@@ -135,7 +135,7 @@ func (a *App) candidateEnrollmentWithCause(ctx context.Context) (*enrollmentBund
 		return nil, 0, "", nil
 	}
 	bundle, err := readEnrollmentBundle(a.cfg.DataDir, false)
-	if err != nil || bundle == nil || bundle.trust == nil || bundle.tls == nil || len(bundle.tls.Certificates) != 1 || bundle.tls.Certificates[0].Leaf == nil {
+	if err != nil || bundle == nil || bundle.trust == nil || bundle.tls == nil || !bundle.hasCertificate() {
 		return nil, 0, "", nil
 	}
 	if err := verifyEnrollmentState(ctx, a.store, bundle); err != nil {
@@ -145,7 +145,7 @@ func (a *App) candidateEnrollmentWithCause(ctx context.Context) (*enrollmentBund
 		// key and leaves the proof as "not ready".
 		return nil, 0, "", err
 	}
-	key, err := bundle.trust.VerifyMember(bundle.tls.Certificates[0].Leaf, time.Now().UTC())
+	key, err := bundle.trust.VerifyMember(bundle.leaf(), time.Now().UTC())
 	if err != nil {
 		return nil, 0, "", nil
 	}

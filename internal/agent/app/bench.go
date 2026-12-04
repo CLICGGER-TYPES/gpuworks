@@ -20,6 +20,10 @@ type benchEngine struct {
 	mu         sync.Mutex
 	desired    map[uint]proto.BenchmarkSpec
 	executions map[uint]*benchExecution
+	// ended and endedOrder are the runs this agent ran to their end, oldest
+	// first (bench_ended.go).
+	ended      map[uint]endedBenchmark
+	endedOrder []uint
 	report     func(proto.BenchmarkStatus)
 	log        *slog.Logger
 }
@@ -30,7 +34,7 @@ type benchExecution struct {
 }
 
 func newBenchEngine(report func(proto.BenchmarkStatus), log *slog.Logger) *benchEngine {
-	return &benchEngine{desired: map[uint]proto.BenchmarkSpec{}, executions: map[uint]*benchExecution{}, report: report, log: log}
+	return &benchEngine{desired: map[uint]proto.BenchmarkSpec{}, executions: map[uint]*benchExecution{}, ended: map[uint]endedBenchmark{}, report: report, log: log}
 }
 func (e *benchEngine) SetDesiredFull(ctx context.Context, specs []proto.BenchmarkSpec) {
 	e.mu.Lock()
@@ -41,6 +45,11 @@ func (e *benchEngine) SetDesiredFull(ctx context.Context, specs []proto.Benchmar
 	for id, execution := range e.executions {
 		if _, ok := wanted[id]; !ok {
 			execution.cancel()
+		}
+	}
+	for _, id := range append([]uint(nil), e.endedOrder...) {
+		if _, ok := wanted[id]; !ok {
+			e.forgetEndedLocked(id)
 		}
 	}
 	e.desired = wanted
@@ -56,6 +65,7 @@ func (e *benchEngine) ApplyUpdate(ctx context.Context, specs []proto.BenchmarkSp
 			execution.cancel()
 		}
 		delete(e.desired, id)
+		e.forgetEndedLocked(id)
 	}
 	e.mu.Unlock()
 	for _, s := range specs {
@@ -69,6 +79,16 @@ func (e *benchEngine) ensure(parent context.Context, s proto.BenchmarkSpec) {
 	e.mu.Lock()
 	if _, wanted := e.desired[s.ID]; !wanted {
 		e.mu.Unlock()
+		return
+	}
+	// Checked before a live execution: the run records its end before its
+	// execution leaves the table, so a run listed again after its end is
+	// never started a second time.
+	if terminal, ended := e.endedRunLocked(s); ended {
+		e.mu.Unlock()
+		// Off the caller: a desired-state sync is applied on the
+		// connection's inbound path, which must not wait on a send.
+		go e.report(terminal)
 		return
 	}
 	if _, ok := e.executions[s.ID]; ok {
@@ -99,6 +119,11 @@ func (e *benchEngine) run(ctx context.Context, s proto.BenchmarkSpec) {
 	var warnings []string
 	report := func(status proto.BenchmarkStatus) {
 		status.Warnings = warnings
+		if status.State == "done" || status.State == "failed" {
+			e.mu.Lock()
+			e.rememberEndedLocked(s, status)
+			e.mu.Unlock()
+		}
 		e.report(status)
 	}
 	// Only a run that keeps its detail needs a point's results back; without
@@ -129,6 +154,7 @@ func (e *benchEngine) run(ctx context.Context, s proto.BenchmarkSpec) {
 func (e *benchEngine) Cancel(ctx context.Context, id uint) (bool, error) {
 	e.mu.Lock()
 	delete(e.desired, id)
+	e.forgetEndedLocked(id)
 	execution := e.executions[id]
 	if execution != nil {
 		execution.cancel()

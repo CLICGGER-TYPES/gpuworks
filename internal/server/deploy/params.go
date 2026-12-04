@@ -136,6 +136,16 @@ func ValidateLaunchConfig(q LaunchConfig) error {
 // single dictionary row can express: rules that relate two parameters to each
 // other, and the parameters one engine does not support at all.
 func ValidateLaunchConfigForEngine(engine string, q LaunchConfig) error {
+	return validateLaunchConfigForEngine(engine, q, q, nil)
+}
+
+// ValidateEditedLaunchConfig checks the newly stated values and the parameter
+// dependencies the edit changes in the resulting launch configuration.
+func ValidateEditedLaunchConfig(engine string, stated, before, effective LaunchConfig) error {
+	return validateLaunchConfigForEngine(engine, stated, effective, &before)
+}
+
+func validateLaunchConfigForEngine(engine string, q, effective LaunchConfig, before *LaunchConfig) error {
 	params := engineParams(engine)
 	if err := validateKVBackend(engine, q); err != nil {
 		return err
@@ -143,7 +153,7 @@ func ValidateLaunchConfigForEngine(engine string, q LaunchConfig) error {
 	if err := validateAgainstDictionary(engine, params, q); err != nil {
 		return err
 	}
-	if err := validateParameterDependencyValues(params, q); err != nil {
+	if err := validateParameterDependencyValues(params, effective, before); err != nil {
 		return err
 	}
 	_, chunkedPrefillSupported := params["enable_chunked_prefill"]
@@ -159,15 +169,9 @@ func ValidateLaunchConfigForEngine(engine string, q LaunchConfig) error {
 	if q.LoRA && q.SpeculativeTokens > 0 && q.MaxNumBatchedTokens > 0 && q.MaxNumSeqs > 0 && q.MaxNumBatchedTokens < q.MaxNumSeqs*(q.SpeculativeTokens+1) {
 		return paramErrorf("max_num_batched_tokens", "max_num_batched_tokens is too small for LoRA speculative decoding")
 	}
-	if q.KVDiskOffload && q.KVOffloadingSize <= 0 {
-		return paramErrorf("kv_disk_offload", "disk KV offload requires the memory offload tier")
-	}
-	if q.KVDiskOffload {
-		clean := filepath.Clean(q.SharedKVDir)
-		if !filepath.IsAbs(clean) || clean == "/" {
-			return messages.NewProductError(ErrorQuickParamPath,
-				"disk KV offload requires an absolute non-root shared_kv_dir",
-				map[string]any{"key": "shared_kv_dir"})
+	if effective.KVDiskOffload && (before == nil || diskKVChanged(*before, effective)) {
+		if err := validateKVDiskConfig(effective); err != nil {
+			return err
 		}
 	}
 	if q.KVOffloadBlockSize > 0 && q.GPUBlockSize > 0 && q.KVOffloadBlockSize%q.GPUBlockSize != 0 {
@@ -196,24 +200,59 @@ func ValidateLaunchConfigForEngine(engine string, q LaunchConfig) error {
 	return nil
 }
 
-func validateParameterDependencyValues(params map[string]engineParam, q LaunchConfig) error {
-	encoded, err := json.Marshal(q)
+func diskKVChanged(before, after LaunchConfig) bool {
+	return before.KVDiskOffload != after.KVDiskOffload || before.KVOffloadingSize != after.KVOffloadingSize ||
+		before.SharedKVDir != after.SharedKVDir || before.KVDiskLimitGiB != after.KVDiskLimitGiB ||
+		before.KVOffloadReadThreads != after.KVOffloadReadThreads || before.KVOffloadWriteThreads != after.KVOffloadWriteThreads
+}
+
+func validateKVDiskConfig(q LaunchConfig) error {
+	if q.KVOffloadingSize <= 0 {
+		return paramErrorf("kv_disk_offload", "disk KV offload requires the memory offload tier")
+	}
+	if clean := filepath.Clean(q.SharedKVDir); !filepath.IsAbs(clean) || clean == "/" {
+		return messages.NewProductError(ErrorQuickParamPath,
+			"disk KV offload requires an absolute non-root shared_kv_dir",
+			map[string]any{"key": "shared_kv_dir"})
+	}
+	return nil
+}
+
+func validateParameterDependencyValues(params map[string]engineParam, q LaunchConfig, before *LaunchConfig) error {
+	values, err := parameterValues(q)
 	if err != nil {
 		return err
 	}
-	values := map[string]any{}
-	if err := json.Unmarshal(encoded, &values); err != nil {
-		return err
+	var previous map[string]any
+	if before != nil {
+		previous, err = parameterValues(*before)
+		if err != nil {
+			return err
+		}
 	}
 	for key, spec := range params {
-		if spec.DependsOn == "" || !dependencyValueEnabled(values[key]) {
+		parent := spec.DependsOn
+		if parent == "" || !dependencyValueEnabled(values[key]) || dependencyValueEnabled(values[parent]) {
 			continue
 		}
-		if !dependencyValueEnabled(values[spec.DependsOn]) {
-			return paramErrorf(key, "%s requires %s to be enabled", key, spec.DependsOn)
+		if before != nil && sameValue(previous[key], values[key]) && sameValue(previous[parent], values[parent]) {
+			continue
 		}
+		return paramErrorf(key, "%s requires %s to be enabled", key, parent)
 	}
 	return nil
+}
+
+func parameterValues(q LaunchConfig) (map[string]any, error) {
+	encoded, err := json.Marshal(q)
+	if err != nil {
+		return nil, err
+	}
+	values := map[string]any{}
+	if err := json.Unmarshal(encoded, &values); err != nil {
+		return nil, err
+	}
+	return values, nil
 }
 
 func dependencyValueEnabled(value any) bool {
@@ -253,12 +292,8 @@ func neutralParameterValue(definition paramDefinition, engine string, value any)
 // only a value that is actually present is measured - except that a negative
 // value is rejected except for the native vLLM context-auto sentinel.
 func validateAgainstDictionary(engine string, params map[string]engineParam, q LaunchConfig) error {
-	values := map[string]any{}
-	encoded, err := json.Marshal(q)
+	values, err := parameterValues(q)
 	if err != nil {
-		return fmt.Errorf("invalid quick_params: %w", err)
-	}
-	if err := json.Unmarshal(encoded, &values); err != nil {
 		return fmt.Errorf("invalid quick_params: %w", err)
 	}
 	for _, definition := range parameterDefinitions {
@@ -340,10 +375,7 @@ func PerformanceWarnings(q LaunchConfig, extraArgs, modelArch string, gpuCount i
 	if strings.Contains(strings.ToLower(modelArch), "encoder-decoder") {
 		out = append(out, messages.NewWarning("W9", map[string]any{"model_arch": modelArch}))
 	}
-	need := q.APIServerCount + q.DP + gpuCount
-	if q.DP > 1 {
-		need++
-	}
+	need := EngineCoreNeed(q, gpuCount)
 	if q.CPUCores > 0 && need > 0 && q.CPUCores < need {
 		out = append(out, messages.NewWarning("W10", map[string]any{"cpu_cores": q.CPUCores, "required_cores": need}))
 	}

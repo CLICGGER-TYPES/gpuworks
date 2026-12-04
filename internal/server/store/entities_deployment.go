@@ -40,6 +40,13 @@ type Deployment struct {
 	Replicas           int
 	RoutingPolicy      string `gorm:"column:routing_policy;size:32"`
 
+	// CPULimitMillis and MemoryLimitBytes are the container limits the
+	// deployment states (ADR 0121): 0 inherits the template and the site
+	// default, -1 is an explicit no limit, a positive value is the limit in
+	// millicores or bytes.
+	CPULimitMillis   int64 `gorm:"column:cpu_limit_millis;not null;default:0"`
+	MemoryLimitBytes int64 `gorm:"column:memory_limit_bytes;not null;default:0"`
+
 	VRAMLimitBytes   int64  // 0 = whole-GPU
 	PartitionBackend string `gorm:"size:48"`
 	SMLimitPct       int
@@ -245,7 +252,7 @@ type Instance struct {
 // and DeploymentID is what groups an instance's history plus any scheduling
 // entries that were recorded before an instance existed at all.
 //
-// Ownership: tenant.
+// Ownership: tenant, from Deployment or DeletedDeployment.
 type InstanceEvent struct {
 	ID           uint      `gorm:"primaryKey"`
 	InstanceID   uint      `gorm:"index"` // 0 when the event predates any instance (e.g. scheduling)

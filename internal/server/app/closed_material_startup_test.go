@@ -225,7 +225,7 @@ func TestClosedMaterialStartupTransitionsToRealReceiver(t *testing.T) {
 	bundle := *f.bundle
 	bundle.info.ListenAddress = before
 	requests := newMaterialRequestTracker()
-	prepared, err := newEnrollmentServer(before, enrollmentMaterialHandlerWithTrackedReceiver(&bundle, st, http.NotFoundHandler(), nil, receiver, requests), bundle.tls, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	prepared, err := newEnrollmentServer(before, enrollmentMaterialHandlerWithTrackedReceiver(&bundle, st, http.NotFoundHandler(), nil, receiver, requests, nil), bundle.tls, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

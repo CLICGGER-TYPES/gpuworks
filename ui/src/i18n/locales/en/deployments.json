@@ -454,6 +454,7 @@
       "INSTANCE_STATE_CHANGED": "State changed to {{state}}",
       "INSTANCE_STATUS_UPDATED": "State reported as {{state}}",
       "INSTANCE_SLEEP_RESULT": "Sleep transition {{result}} (L{{level}})",
+      "INSTANCE_EARLIER_ATTEMPT_ENDED": "An earlier container ({{container}}) ended as {{state}}; this instance runs a newer one",
       "PD_HANDOFF_VERIFIED": "KV handoff verified: {{bytes}} over {{transport}}",
       "PD_HANDOFF_NOT_RDMA": "KV handoff did not use RDMA: {{bytes}} moved, only {{rdmaBytes}} counted on the RDMA ports",
       "PD_HANDOFF_FAILED": "KV handoff failed ({{reason}})",

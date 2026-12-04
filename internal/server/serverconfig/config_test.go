@@ -25,6 +25,7 @@ log:
   level: debug
   stall_report_after: 5s
 trusted_proxies: [127.0.0.1/32]
+proxy_protocol_from: [192.0.2.21/32, "2001:db8::21"]
 metrics_retention: 168h
 session_idle_timeout: 2h
 session_max_lifetime: 72h
@@ -40,7 +41,7 @@ session_max_lifetime: 72h
 		Listen:         Listen{Console: []string{"192.0.2.156:8800"}, Gateway: []string{"10.20.0.5:443"}},
 		DataDir:        "/opt/gpuworks/data",
 		Log:            Log{File: "/opt/gpuworks/logs/gpuworks-server.log", MaxSize: "10MB", Keep: 20, Level: "debug", StallReportAfter: "5s"},
-		TrustedProxies: []string{"127.0.0.1/32"}, MetricsRetention: "168h",
+		TrustedProxies: []string{"127.0.0.1/32"}, ProxyProtocolFrom: []string{"192.0.2.21/32", "2001:db8::21"}, MetricsRetention: "168h",
 		SessionIdleTimeout: "2h", SessionMaxLifetime: "72h",
 	}
 	if !reflect.DeepEqual(f, want) {
@@ -78,6 +79,31 @@ session_max_lifetime: 72h
 	}
 	if _, err := Load(filepath.Join(dir, "missing.yaml")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing file err = %v", err)
+	}
+}
+
+// The TCP entries' list is refused whole when an entry would let this
+// host's own loopback calls, or anyone at all, name a client (ADR 0117), and
+// install keeps it through a rewrite of the file.
+func TestProxyProtocolFromIsCheckedAndKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	for _, entry := range []string{"127.0.0.1", "::1/128", "0.0.0.0/0", "haproxy.example"} {
+		if err := os.WriteFile(path, []byte("proxy_protocol_from: [192.0.2.21, \""+entry+"\"]\n"), 0o664); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "proxy_protocol_from") || !strings.Contains(err.Error(), entry) {
+			t.Fatalf("entry %q accepted: %v", entry, err)
+		}
+	}
+	if err := Write(path, File{ProxyProtocolFrom: []string{"192.0.2.21", "198.51.100.0/24"}}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	if !strings.Contains(string(raw), "proxy_protocol_from:\n  - 192.0.2.21\n  - 198.51.100.0/24\n") {
+		t.Fatalf("rendered:\n%s", raw)
+	}
+	if f, err := Load(path); err != nil || !reflect.DeepEqual(f.ProxyProtocolFrom, []string{"192.0.2.21", "198.51.100.0/24"}) {
+		t.Fatalf("round trip = %+v, %v", f.ProxyProtocolFrom, err)
 	}
 }
 

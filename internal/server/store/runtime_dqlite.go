@@ -249,7 +249,7 @@ func bindNativeRuntimeCallbacks(st *Store, db *cluster.Database) {
 		leader, err := db.Leader(ctx)
 		return err == nil && db.ID != 0 && leader.ID == db.ID, err
 	}
-
+	st.presentedDatabaseCertificate = db.PresentedCertificate
 }
 
 func bindNativeClusterIdentity(st *Store, db *cluster.Database, expected ClusterIdentity, ctx context.Context) {

@@ -32,7 +32,7 @@ const formFieldName: Record<string, string> = {
 // having a control - the target for their error is the section itself (see
 // ContainerOverridesEditor's Form.ErrorList and DeployPdSection's own error box),
 // never the page-level line.
-const listControlFields = new Set(["container_mount_rows", "pd"]);
+const listControlFields = new Set(["container_env_rows", "container_mount_rows", "pd"]);
 
 // hasRenderedControl reports whether an attributed error can land beside a
 // control the deployer can actually see right now. Which controls are

@@ -72,38 +72,9 @@ func extractBinary(archive, dest string) error {
 // it read from the archive, so what lands at dest can be checked later against
 // what the archive held rather than against the file itself.
 func extractBinarySum(archive, dest string) (string, error) {
-	f, err := os.Open(archive)
+	sum, found, err := extractMemberSum(archive, binaryName, dest)
 	if err != nil {
 		return "", err
-	}
-	defer f.Close()
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", filepath.Base(archive), err)
-	}
-	defer gz.Close()
-
-	reader := tar.NewReader(gz)
-	found := false
-	var sum string
-	for {
-		header, err := reader.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return "", fmt.Errorf("%s: %w", filepath.Base(archive), err)
-		}
-		if header.Typeflag != tar.TypeReg || filepath.Base(header.Name) != binaryName {
-			continue
-		}
-		if found {
-			return "", fmt.Errorf("%s contains more than one %s", filepath.Base(archive), binaryName)
-		}
-		found = true
-		if sum, err = writeExtracted(reader, dest, header.Size); err != nil {
-			return "", err
-		}
 	}
 	if !found {
 		return "", fmt.Errorf("%s does not contain a %s binary", filepath.Base(archive), binaryName)
@@ -111,9 +82,47 @@ func extractBinarySum(archive, dest string) (string, error) {
 	return sum, nil
 }
 
-func writeExtracted(reader io.Reader, dest string, size int64) (string, error) {
+// extractMemberSum writes the archive's one regular member whose base name is
+// name to dest, executable, and returns the sha256 of the bytes it read;
+// found is false when the archive has no such member.
+func extractMemberSum(archive, name, dest string) (sum string, found bool, err error) {
+	f, err := os.Open(archive)
+	if err != nil {
+		return "", false, err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return "", false, fmt.Errorf("%s: %w", filepath.Base(archive), err)
+	}
+	defer gz.Close()
+
+	reader := tar.NewReader(gz)
+	for {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", false, fmt.Errorf("%s: %w", filepath.Base(archive), err)
+		}
+		if header.Typeflag != tar.TypeReg || filepath.Base(header.Name) != name {
+			continue
+		}
+		if found {
+			return "", false, fmt.Errorf("%s contains more than one %s", filepath.Base(archive), name)
+		}
+		found = true
+		if sum, err = writeExtracted(reader, dest, header.Size, name); err != nil {
+			return "", false, err
+		}
+	}
+	return sum, found, nil
+}
+
+func writeExtracted(reader io.Reader, dest string, size int64, name string) (string, error) {
 	if size > maxExtractedBinaryBytes {
-		return "", fmt.Errorf("the %s binary in the archive is %d bytes, beyond the %d byte limit", binaryName, size, int64(maxExtractedBinaryBytes))
+		return "", fmt.Errorf("the %s binary in the archive is %d bytes, beyond the %d byte limit", name, size, int64(maxExtractedBinaryBytes))
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(dest), filepath.Base(dest)+".new*")
 	if err != nil {
@@ -129,7 +138,7 @@ func writeExtracted(reader io.Reader, dest string, size int64) (string, error) {
 	}
 	if size > 0 && written != size {
 		tmp.Close()
-		return "", fmt.Errorf("the %s binary is truncated: %d of %d bytes", binaryName, written, size)
+		return "", fmt.Errorf("the %s binary is truncated: %d of %d bytes", name, written, size)
 	}
 	if err := tmp.Chmod(binaryMode); err != nil {
 		tmp.Close()

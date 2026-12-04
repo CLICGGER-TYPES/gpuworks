@@ -70,6 +70,7 @@ Run the control plane. Without `--config`, all functionality is served on `--add
 | `--data DIR` | `./data` | Data directory |
 | `--db PATH` | `<data>/gpuworks.db` | SQLite path |
 | `--trusted-proxies CIDRS` | Empty | Comma-separated proxy IPs/CIDRs allowed to supply `X-Forwarded-For` |
+| `--proxy-protocol-from CIDRS` | Empty | Comma-separated source IPs/CIDRs of layer-4 entries; a connection from these addresses must begin with a PROXY protocol header ([Configuration Reference](configuration.md#server-配置文件-serveryaml)) |
 | `--metrics-retention DURATION` | `72h` | Retention window for raw metrics and log lines |
 | `--log-file PATH` | `<data>/logs/gpuworks-server.log` | Log file; an empty string is treated as unspecified and still writes to the default path |
 | `--log-max-size SIZE` | `10MB` | Log rotation threshold (KB/MB/GB, base 1024) |
@@ -685,7 +686,7 @@ Maintain each model's `model_config` in the inference catalog package (the subse
 <!-- translation-source-sha256: 201e0a433d652e54297fff0d12494ee8e9e067fc4a58c576efa1babb109cc7a2 # CLI Reference -->
 <!-- translation-source-sha256: e48f15361d91f7b2f52f08c0c47cc942c26fcef3931465b0068745f4003f3da5 ## Example: Restart the Control Plane -->
 <!-- translation-source-sha256: 52f4088701931c0fafdc50062ea00e131b36e8c37a88e70512e2b001437bc2f4 ## Command Overview -->
-<!-- translation-source-sha256: 6efa0dc39ed623596311374b02d588ba30012b6035e4c6a84eaf19beed2bf6e5 ## gpuworks serve -->
+<!-- translation-source-sha256: 5ae0dfec1e1a6493031a0dc7fd01d470aaafd20f86319603523a9a54eb406593 ## gpuworks serve -->
 <!-- translation-source-sha256: 9354558496572bea467e9a0059214f586dfbea9ed5f2044628f2c64796e28c63 ### Process Behavior of `--supervise` -->
 <!-- translation-source-sha256: 9acc4b0b80dab92dd448889f72d6ed540ed36ee615a635ca31df508492127fcd ## gpuworks install -->
 <!-- translation-source-sha256: 19c9a81b73ccb8a792a1c9263dca3858a32de3236a7b7d13013d05cc1c0c05c4 ## gpuworks upgrade -->

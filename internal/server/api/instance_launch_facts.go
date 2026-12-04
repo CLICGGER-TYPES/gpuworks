@@ -144,14 +144,14 @@ func runtimeObservationRelation(state, lifecycleID string, observation proto.Ins
 	if lifecycleID == observedID || matchingHexContainerIDs(lifecycleID, observedID) {
 		return dto.RuntimeObservationRelation{Status: "current"}
 	}
-	if isHexContainerID(lifecycleID) && isHexContainerID(observedID) {
+	if proto.IsContainerID(lifecycleID) && proto.IsContainerID(observedID) {
 		return dto.RuntimeObservationRelation{Status: "historical", Reason: "container_replaced"}
 	}
 	return dto.RuntimeObservationRelation{Status: "unverified", Reason: "lifecycle_identity_unavailable"}
 }
 
 func matchingHexContainerIDs(left, right string) bool {
-	if !isHexContainerID(left) || !isHexContainerID(right) {
+	if !proto.IsContainerID(left) || !proto.IsContainerID(right) {
 		return false
 	}
 	shorter, longer := left, right
@@ -159,18 +159,6 @@ func matchingHexContainerIDs(left, right string) bool {
 		shorter, longer = longer, shorter
 	}
 	return len(shorter) >= 12 && strings.HasPrefix(strings.ToLower(longer), strings.ToLower(shorter))
-}
-
-func isHexContainerID(value string) bool {
-	if len(value) < 12 || len(value) > 64 {
-		return false
-	}
-	for _, character := range value {
-		if !((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f') || (character >= 'A' && character <= 'F')) {
-			return false
-		}
-	}
-	return true
 }
 
 func unknownRuntimeObservation() proto.InstanceRuntimeObservation {

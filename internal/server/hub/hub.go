@@ -228,20 +228,16 @@ func (h *Hub) RecentRejects() []RejectEvent {
 // Without one XFF is ignored, so a direct client cannot spoof LastRemoteAddr.
 func (h *Hub) SetProxyTrust(p *auth.ProxyTrust) { h.proxies = p }
 
-// agentRemote is where an agent connected from: the peer, or behind a trusted
-// proxy the last X-Forwarded-For hop that is not itself a listed proxy.
+// agentRemote is where an agent connected from: the client as every other
+// part of the server names it (auth.ProxyTrust.ClientAddr), with the peer's
+// port while that client is the peer itself.
 func (h *Hub) agentRemote(r *http.Request) string {
-	if !h.proxies.Peer(r) {
+	client := h.proxies.ClientAddr(r)
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if ip := net.ParseIP(host); client == "unknown" || (err == nil && ip != nil && ip.String() == client) {
 		return r.RemoteAddr
 	}
-	parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
-	for i := len(parts) - 1; i >= 0; i-- {
-		forwarded := strings.TrimSpace(parts[i])
-		if net.ParseIP(forwarded) != nil && !h.proxies.Listed(forwarded) {
-			return forwarded
-		}
-	}
-	return r.RemoteAddr
+	return client
 }
 
 // SessionCount returns the number of live agent sessions (for /healthz, tests).

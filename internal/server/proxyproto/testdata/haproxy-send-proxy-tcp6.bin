@@ -1,0 +1,4 @@
+PROXY TCP6 ::1 ::1 45136 18434
+GET /capture HTTP/1.1
+Host: capture.test
+

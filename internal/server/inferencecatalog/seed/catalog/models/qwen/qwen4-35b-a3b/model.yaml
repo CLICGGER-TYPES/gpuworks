@@ -1,0 +1,198 @@
+model_id: qwen/qwen4-35b-a3b
+source: upstream
+display_title: Qwen4-35B-A3B
+parameter_count: 35B (3B active) + 20B n-gram embedding
+architecture: moe
+input_modalities:
+- text
+- image
+- video
+context_length: 1048576
+release_date: '2026-12-03'
+readme_zh_cn: README.zh-CN.md
+readme_en: README.en.md
+model_config: {model_type: qwen4_moe, num_hidden_layers: 40, hidden_size: 2048, num_attention_heads: 16, num_key_value_heads: 2, head_dim: 256, max_position_embeddings: 1048576, layer_types: [linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention], vision_config: {patch_size: 16, max_position_embeddings: 2304}}
+specs:
+# The upstream vLLM recipe for one NVIDIA card (H200, B200/B300, RTX PRO
+# 6000): the FP8 checkpoint, NVFP4 KV cache, FP8 sparse-attention indexer
+# cache and three MTP draft tokens. vLLM keeps the 20B-parameter n-gram
+# embedding table in host RAM by default (about 19 GiB), so only 37.5 GiB of
+# the 56 GiB checkpoint lands on the card (measured on an RTX PRO 6000 96 GB).
+# No --max-model-len: the model's native 1M context leaves room for about
+# 5.7M KV tokens on a 96 GB card.
+- name: fp8-vllm-nvidia-tp1
+  display_name_zh_cn: Ada 及以上 · 单卡 ≥80 GB · FP8 · MTP
+  display_name_en: Ada+ · 1 GPU ≥80 GB · FP8 · MTP
+  scenario: balanced
+  engine: vllm
+  image: vllm/vllm-openai:qwen4
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
+  weight_bytes: 60183664954
+  gpus:
+    vendor: nvidia
+    # FP8 weights and the NVFP4 KV cache need Ada (sm89) or newer.
+    cc: '>=8.9'
+  args:
+  - --trust-remote-code
+  - --enable-prefix-caching
+  - --kv-cache-dtype
+  - nvfp4
+  - --attention-config.indexer_kv_dtype
+  - fp8
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen4
+  - --reasoning-parser
+  - qwen4
+  - --speculative-config
+  - '{"method":"mtp","num_speculative_tokens":3,"index_share_for_mtp_iteration":true}'
+  env:
+    VLLM_USE_RUST_FRONTEND: '1'
+    VLLM_ENGINE_READY_TIMEOUT_S: '1800'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 1 GPU")
+          if gpu.min_memory_gib < 79:
+              return reject("needs a GPU with at least 80 GB")
+          return accept(gpu_memory_mib_per_device=56320, variables={"TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Two 24 GB cards (RTX 4090), tensor parallel 2, same FP8 checkpoint and
+# NVFP4 KV cache, no MTP. Measured on 2x RTX 4090: 18.15 GiB of weights per
+# card with the n-gram table in host RAM. At the deployment default of 0.9
+# the engine exits with only 0.13 GiB of KV cache left, so the recipe raises
+# --gpu-memory-utilization to 0.95, drops the vision encoder
+# (--limit-mm-per-prompt with no images or videos) and caps the context at
+# 32K: 207,842 KV tokens, 6.3 concurrent 32K requests. The 62 GiB test
+# node used about 39 GiB of host RAM while serving (32 GiB of it shared
+# memory, which holds the n-gram table).
+- name: fp8-vllm-nvidia-24g-tp2
+  display_name_zh_cn: Ada 及以上 · 2 × 24 GB · FP8 · 32K 纯文本
+  display_name_en: Ada+ · 2 × 24 GB · FP8 · 32K text only
+  scenario: balanced
+  engine: vllm
+  image: vllm/vllm-openai:qwen4
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
+  weight_bytes: 60183664954
+  gpus:
+    vendor: nvidia
+    # FP8 weights and the NVFP4 KV cache need Ada (sm89) or newer.
+    cc: '>=8.9'
+  args:
+  - --trust-remote-code
+  - --enable-prefix-caching
+  - --kv-cache-dtype
+  - nvfp4
+  - --attention-config.indexer_kv_dtype
+  - fp8
+  - --max-model-len
+  - '32768'
+  - --max-num-seqs
+  - '16'
+  - --gpu-memory-utilization
+  - '0.95'
+  - --limit-mm-per-prompt
+  - '{"image":0,"video":0}'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen4
+  - --reasoning-parser
+  - qwen4
+  env:
+    VLLM_USE_RUST_FRONTEND: '1'
+    VLLM_ENGINE_READY_TIMEOUT_S: '1800'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 2 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 2 GPUs of one node")
+          if gpu.min_memory_gib < 23:
+              return reject("needs two GPUs with at least 24 GB each")
+          return accept(gpu_memory_mib_per_device=20480, variables={"TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# One 32 GB consumer Blackwell card (RTX 5090), the SGLang cookbook's RTX 5090
+# setting: RadixArk's NVFP4 checkpoint (NVFP4 routed experts, FP8 n-gram
+# table) with the n-gram table offloaded to host RAM (--ple-offload-embedding)
+# and a 32K token pool. Measured on an RTX 5090: 23.4 GB of weights on the
+# card, 30.4 GB in use while serving; the Mamba state cache caps it at 6
+# running requests. The first start compiles FlashInfer and TileLang kernels
+# and took about 19 minutes on a udocker node.
+- name: nvfp4-sglang-nvidia-rtx5090
+  display_name_zh_cn: RTX 5090 · NVFP4 · 32K · N-gram 表放内存
+  display_name_en: RTX 5090 · NVFP4 · 32K · n-gram table in host RAM
+  scenario: latency
+  engine: sglang
+  image: lmsysorg/sglang:qwen4
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+    - modelscope:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: bccb3d957c23761ea00833b7c3912af3de71a805
+  weight_bytes: 46909757337
+  gpus:
+    vendor: nvidia
+    # NVFP4 experts on consumer and workstation Blackwell (sm120).
+    cc: '>=12.0'
+  args:
+  - --trust-remote-code
+  - --ple-offload-embedding
+  - --mem-fraction-static
+  - '0.90'
+  - --max-total-tokens
+  - '32768'
+  - --context-length
+  - '32768'
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - qwen4
+  - --enable-metrics
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 1 GPU")
+          if gpu.min_memory_gib < 31:
+              return reject("needs a GPU with at least 32 GB")
+          return accept(gpu_memory_mib_per_device=27648, variables={"TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream

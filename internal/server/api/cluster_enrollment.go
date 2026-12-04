@@ -36,7 +36,9 @@ type ClusterEnrollmentDeps struct {
 type ClusterCertificateIssuer interface {
 	VerifyIdentity(clusterID, fingerprint string, now time.Time) ([]byte, error)
 	CSRKeyFingerprint(csrPEM []byte) (string, error)
-	IssueMemberWithAdditionalHost(csrPEM []byte, admittedKey, address, additionalHost string, now time.Time, lifetime time.Duration) ([]byte, error)
+	// IssueMemberCertificate signs for the one member certificate lifetime
+	// (docs/adr/0119).
+	IssueMemberCertificate(csrPEM []byte, admittedKey, address, additionalHost string, now time.Time) ([]byte, error)
 }
 
 type clusterEnrollment struct {
@@ -163,7 +165,7 @@ func (a *clusterEnrollment) enroll(w http.ResponseWriter, r *http.Request) {
 		clusterOperationError(w, err)
 		return
 	}
-	certificate, err := a.authority.IssueMemberWithAdditionalHost([]byte(req.CSRPEM), key, admission.Address, enrollmentOriginHost(approved), time.Now().UTC(), 30*24*time.Hour)
+	certificate, err := a.authority.IssueMemberCertificate([]byte(req.CSRPEM), key, admission.Address, enrollmentOriginHost(approved), time.Now().UTC())
 	if err != nil {
 		invalidClusterCertificate(w)
 		return
@@ -188,7 +190,7 @@ func (a *clusterEnrollment) recoverCertificate(w http.ResponseWriter, r *http.Re
 		clusterOperationError(w, err)
 		return
 	}
-	certificate, err := a.authority.IssueMemberWithAdditionalHost([]byte(req.CSRPEM), key, admission.Address, enrollmentOriginHost(approved), time.Now().UTC(), 30*24*time.Hour)
+	certificate, err := a.authority.IssueMemberCertificate([]byte(req.CSRPEM), key, admission.Address, enrollmentOriginHost(approved), time.Now().UTC())
 	if err != nil {
 		invalidClusterCertificate(w)
 		return

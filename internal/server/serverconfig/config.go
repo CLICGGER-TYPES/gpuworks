@@ -20,6 +20,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"gpuworks.ai/gpuworks/internal/server/distribution"
+	"gpuworks.ai/gpuworks/internal/server/proxyproto"
 	"gpuworks.ai/gpuworks/internal/storagerules"
 )
 
@@ -41,6 +42,10 @@ type File struct {
 	Log     Log    `yaml:"log,omitempty"`
 	// TrustedProxies may supply X-Forwarded-* headers.
 	TrustedProxies []string `yaml:"trusted_proxies,omitempty"`
+	// ProxyProtocolFrom are the addresses TCP-mode entries connect from:
+	// each of their connections must begin with a PROXY protocol header,
+	// and no other connection may (ADR 0117).
+	ProxyProtocolFrom []string `yaml:"proxy_protocol_from,omitempty"`
 	// TLS protects explicit non-loopback bindings. Local maintenance sockets
 	// remain HTTP and are reachable only from this host.
 	TLSCertFile string `yaml:"tls_cert_file,omitempty"`
@@ -197,6 +202,9 @@ func decodeFile(path string, raw []byte) (File, error) {
 	}
 	if err := f.Auth.Validate(); err != nil {
 		return File{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if _, err := proxyproto.ParseSources(f.ProxyProtocolFrom); err != nil {
+		return File{}, fmt.Errorf("%s: proxy_protocol_from: %w", path, err)
 	}
 	if (f.TLSCertFile == "") != (f.TLSKeyFile == "") {
 		return File{}, fmt.Errorf("%s: tls_cert_file and tls_key_file must both be set", path)

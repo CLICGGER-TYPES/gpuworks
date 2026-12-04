@@ -59,7 +59,7 @@ func (s *ClusterRaftSession) installJoinedEnrollmentIdentity(ctx context.Context
 		if bundle.info != info || !bytes.Equal(bundle.ca, []byte(s.snapshot.Secrets.CACertificatePEM)) || !bytes.Equal(bundle.caKey, []byte(s.snapshot.Secrets.CAKeyPEM)) || bundle.master != string(master) {
 			return errors.New("existing enrollment identity differs from joined member")
 		}
-		key, err := bundle.trust.VerifyMember(bundle.tls.Certificates[0].Leaf, time.Now().UTC())
+		key, err := bundle.trust.VerifyMember(bundle.leaf(), time.Now().UTC())
 		if err != nil || key != s.info.KeyFingerprint {
 			return errors.New("enrollment certificate does not belong to joined member")
 		}

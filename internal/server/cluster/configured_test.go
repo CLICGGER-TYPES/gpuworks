@@ -15,6 +15,7 @@ import (
 type configuredFixture struct {
 	dir, address, id, pin string
 	ca, cert, key         []byte
+	caKey                 []byte
 	policy                identity.TransportPolicy
 }
 
@@ -35,6 +36,7 @@ func newConfiguredFixture(t *testing.T) configuredFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.caKey = caKey
 	authority, err := identity.LoadAuthority(f.ca, caKey, f.id, f.pin, now)
 	if err != nil {
 		t.Fatal(err)

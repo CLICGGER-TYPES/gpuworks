@@ -1,0 +1,20 @@
+report: {From:v1.0.0 To:v2.0.0 Commit:cafe1234 BuiltAt:2026-10-08T00:00:00Z Source: Mode:systemd Backup: UpToDate:false AheadOfChannel:false Checked:false RolledBack:false FinishedRestore:}
+error: release v2.0.0 is the enterprise edition, but this installation runs the community edition; pass --allow-edition-change to switch editions; nothing was changed
+commands:
+  <dir>/gpuworks version
+  <dir>/tmp/gpuworks.new version
+  <dir>/gpuworks edition
+  <dir>/tmp/gpuworks.new edition
+stdout:
+  unpacking <archive>
+  upgrading the installation at <dir> (v1.0.0, systemd)
+stderr:
+history:
+files:
+  .upgrade.lock
+  data/
+  data/gpuworks.db
+  data/master.key
+  gpuworks
+  server.yaml
+  tmp/

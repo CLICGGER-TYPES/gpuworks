@@ -130,6 +130,13 @@ jobs:
           packages=$(CGO_ENABLED=0 ./scripts/go_package_shard.sh ${{ matrix.shard }}/3 ./...)
           # tenantguard compiles in the store's tenant check (ADR 0094 decision 5).
           CGO_ENABLED=0 go test -tags tenantguard -timeout 30m -coverprofile=coverage-core-${{ matrix.shard }}.out $packages
+      # Every other lane compiles the tenant check in (tenantguard); this test
+      # runs only without it and proves the tenant marks cost nothing there
+      # (ADR 0099 decision 2). The grep fails the step if it did not run.
+      - name: Tenant marks without the tenantguard tag
+        if: matrix.shard == 1
+        run: |
+          CGO_ENABLED=0 go test -count=1 -v -run '^TestTenantMarksAreFreeWithoutTheTag$' ./internal/server/store/ | tee /dev/stderr | grep '^--- PASS: TestTenantMarksAreFreeWithoutTheTag' >/dev/null
       # As in GitLab's core-test, which runs as root: the host identity
       # drop-in's root steps run here as systemd runs them, and an
       # unprivileged account checks its rights on the copies. The runner

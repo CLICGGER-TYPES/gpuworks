@@ -36,7 +36,7 @@ func (a *App) runClosedJoinedWithMaterialInterval(ctx context.Context, materialI
 	if err != nil {
 		return err
 	}
-	lns, err := listenAll(a.cfg.bindings())
+	lns, err := a.listenPublic()
 	if err != nil {
 		return err
 	}
@@ -165,6 +165,9 @@ func (a *App) runJoinedMaterialLifecycle(ctx context.Context, materialInterval t
 		control.Go(func() {
 			runTransportAuthorization(ctx, a.closedTransportAuthorizationRefresh(a.store.RefreshTransportAuthorization), a.log, time.Second, 5*time.Second)
 		})
+	}
+	if runtime, ok := a.ha.(*memberRuntime); ok && !a.legacyClosed {
+		runtime.startCertificateRenewal(ctx, a, &control)
 	}
 	if !a.legacyClosed {
 		// Each complete material iteration belongs to enrollment's tracker.

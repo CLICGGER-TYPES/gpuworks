@@ -101,10 +101,10 @@ func (a *App) routeClusterMemberSessions(ctx context.Context, sessions memberSes
 
 func (a *App) configureSecureSessionRoute(route store.ClusterSessionRoute, sessions memberSessionHub) error {
 	bundle, err := readEnrollmentBundle(a.cfg.DataDir, false)
-	if err != nil || bundle == nil || bundle.tls == nil || bundle.trust == nil || len(bundle.tls.Certificates) != 1 {
+	if err != nil || bundle == nil || bundle.tls == nil || bundle.trust == nil || !bundle.hasCertificate() {
 		return errors.New("native session route requires local enrollment identity")
 	}
-	localKey, err := bundle.trust.VerifyMember(bundle.tls.Certificates[0].Leaf, time.Now().UTC())
+	localKey, err := bundle.trust.VerifyMember(bundle.leaf(), time.Now().UTC())
 	if err != nil {
 		return err
 	}
@@ -169,7 +169,7 @@ func (a *App) configureSecureSessionRoute(route store.ClusterSessionRoute, sessi
 		if peerKey == "" {
 			return nil, errors.New("member session target is not live and admitted")
 		}
-		client := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{bundle.tls.Certificates[0]}, SessionTicketsDisabled: true,
+		client := &tls.Config{MinVersion: tls.VersionTLS13, GetClientCertificate: bundle.getClientCertificate, SessionTicketsDisabled: true,
 			// The confirmed membership pins the target address and public key. The
 			// enrollment hostname can differ from the Raft address, so validate
 			// the pinned member certificate instead of a DNS name.

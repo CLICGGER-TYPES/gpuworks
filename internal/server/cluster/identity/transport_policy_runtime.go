@@ -82,6 +82,29 @@ func (r *RuntimeTransportPolicy) TLSConfigs(trust *Trust, certificate, key []byt
 	return trust.TLSConfigs(certificate, key, now, r.Authorize)
 }
 
+// MemberTLSConfigs is TLSConfigs for a member certificate that is renewed
+// while the transport runs: the configurations present its current
+// certificate on every handshake.
+func (r *RuntimeTransportPolicy) MemberTLSConfigs(trust *Trust, member *MemberCertificate, now time.Time) (*tls.Config, *tls.Config, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || trust == nil || member == nil {
+		return nil, nil, errors.New("runtime policy requires open owner, pinned trust and a member certificate")
+	}
+	authorize, err := r.current.Authorizer(trust.clusterID, digest(trust.certificate.Raw))
+	if err != nil {
+		return nil, nil, err
+	}
+	fingerprint, err := trust.VerifyMember(member.Leaf(), now)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := authorize(fingerprint); err != nil {
+		return nil, nil, errors.New("local member is not authorized by runtime transport policy")
+	}
+	return trust.MemberTLSConfigs(member, r.Authorize)
+}
+
 func (r *RuntimeTransportPolicy) Apply(snapshot TransportPolicy) (TransportPolicy, error) {
 	return r.apply(snapshot, applyTransportPolicySnapshotLocked)
 }

@@ -3,10 +3,8 @@ package api
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -401,38 +399,8 @@ func (a *apiHandlers) withClaims(next http.Handler) http.Handler {
 }
 
 // managementRequestOrigin trusts forwarded origin headers only from a
-// trusted proxy peer, keeping cookie security and Origin checks aligned.
+// trusted proxy peer, keeping cookie security and Origin checks aligned
+// (auth.ProxyTrust.Origin).
 func (a *apiHandlers) managementRequestOrigin(r *http.Request) string {
-	scheme, host := "http", r.Host
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	if a.sessionPolicy.Proxies.Peer(r) {
-		if strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-			scheme = "https"
-		}
-		if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); forwarded != "" {
-			host = forwarded
-		}
-		host = withForwardedPort(host, scheme, r.Header.Get("X-Forwarded-Port"))
-	}
-	return scheme + "://" + host
-}
-
-// withForwardedPort restores the port a proxy dropped from the host: nginx's
-// $host carries no port, so behind "listen 8808" the browser's Origin has
-// :8808 while the forwarded host does not. A host that names a port keeps it,
-// and the scheme's default port is left implicit, as browsers write Origin.
-func withForwardedPort(host, scheme, forwardedPort string) string {
-	port, err := strconv.Atoi(strings.TrimSpace(forwardedPort))
-	if err != nil || port < 1 || port > 65535 || host == "" {
-		return host
-	}
-	if _, _, err := net.SplitHostPort(host); err == nil {
-		return host
-	}
-	if (scheme == "https" && port == 443) || (scheme == "http" && port == 80) {
-		return host
-	}
-	return net.JoinHostPort(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]"), strconv.Itoa(port))
+	return a.sessionPolicy.Proxies.Origin(r)
 }

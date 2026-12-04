@@ -20,7 +20,7 @@ const materialPeerIdleTimeout = 15 * time.Second
 // membership grant. CA and hostname checks alone would also trust another
 // member of this cluster at the same endpoint.
 func memberMaterialClient(bundle *enrollmentBundle, origin, expectedKey string) (*http.Client, error) {
-	if bundle == nil || bundle.tls == nil || len(bundle.tls.Certificates) != 1 || bundle.trust == nil || expectedKey == "" {
+	if bundle == nil || !bundle.hasCertificate() || bundle.trust == nil || expectedKey == "" {
 		return nil, errors.New("material peer requires local member identity and target key")
 	}
 	u, err := url.Parse(origin)
@@ -31,7 +31,8 @@ func memberMaterialClient(bundle *enrollmentBundle, origin, expectedKey string) 
 	if err != nil {
 		return nil, err
 	}
-	config.Certificates = []tls.Certificate{bundle.tls.Certificates[0]}
+	// The member certificate presented now: a renewal reaches the next dial.
+	config.GetClientCertificate = bundle.getClientCertificate
 	verifyOrigin := config.VerifyConnection
 	config.VerifyConnection = func(state tls.ConnectionState) error {
 		if err := verifyOrigin(state); err != nil {

@@ -477,6 +477,11 @@ core-test:
     # rights on the copies; strict mode turns a skip (no root) into a
     # failure instead of a silent pass.
     - GPUWORKS_TEST_STRICT=1 CGO_ENABLED=0 go test -count=1 -run '^TestHostIdentityDropInAsRoot$' -v ./internal/server/cli
+    # Every other lane compiles the tenant check in (tenantguard); this test
+    # runs only without it and proves the tenant marks cost nothing there
+    # (ADR 0099 decision 2). The grep fails the job if it did not run.
+    - |
+      CGO_ENABLED=0 go test -count=1 -v -run '^TestTenantMarksAreFreeWithoutTheTag$' ./internal/server/store/ | tee /dev/stderr | grep '^--- PASS: TestTenantMarksAreFreeWithoutTheTag' >/dev/null
     # Build-tag suites are reported separately; compile them here so a
     # refactor cannot silently break an opt-in lane while core remains green.
     - make check-tagged-build

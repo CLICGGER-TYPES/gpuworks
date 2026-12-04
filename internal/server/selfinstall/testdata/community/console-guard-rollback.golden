@@ -1,0 +1,29 @@
+start 1: rolled back false, starts true, error: <nil>
+start 2: rolled back false, starts true, error: <nil>
+start 3: rolled back false, starts true, error: <nil>
+start 4: rolled back true, starts true, error: <nil>
+commands:
+  <dir>/tmp/gpuworks.new version
+  <dir>/tmp/gpuworks.new console-upgrade-protocol
+  <dir>/gpuworks edition
+  <dir>/tmp/gpuworks.new edition
+stdout:
+stderr:
+history:
+  {"rolled_back":true,"action":"upgrade","result":"failed","release_id":"v2.0.0","previous_release_id":"v1.0.0","backup":"<dir>/backups/v1.0.0-20260304T050607Z.tar.gz","mode":"systemd","by":"admin","at":"2026-03-04T05:06:07Z","error":"v2.0.0 did not come up after 3 starts"}
+snapshot v1.0.0-20260304T050607Z.tar.gz:
+  bin/gpuworks = "old binary"
+  data/gpuworks.db = "live copy"
+  data/master.key = "old key"
+  server.yaml = "# gpuworks control-plane configuration. Restart the server after editing.\n# docs/reference/configuration.md describes every key.\nlisten:\n  console:\n    - <addr>\ndata_dir: <dir>/data\nlog:\n  file: <dir>/logs/gpuworks-server.log\n  max_size: 10MB\n  keep: 20\n"
+files:
+  .upgrade.lock
+  backups/
+  backups/v1.0.0-20260304T050607Z.tar.gz
+  data/
+  data/gpuworks.db
+  data/install-history.jsonl
+  data/master.key
+  gpuworks
+  server.yaml
+  tmp/

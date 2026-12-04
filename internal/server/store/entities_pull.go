@@ -8,7 +8,7 @@ import "time"
 // nodes its requirements select (none = every node). Position orders the
 // rules; a lower position is tried first.
 //
-// Ownership: tenant.
+// Ownership: platform.
 type PullSourceRule struct {
 	ID            uint   `gorm:"primaryKey"`
 	Position      int    `gorm:"index"`
@@ -27,7 +27,7 @@ type PullSourceRule struct {
 // PullSourceRuleEndpoint is one of a rule's endpoints; Position orders them
 // within the rule.
 //
-// Ownership: tenant.
+// Ownership: platform.
 type PullSourceRuleEndpoint struct {
 	RuleID   uint   `gorm:"primaryKey;autoIncrement:false"`
 	Position int    `gorm:"primaryKey;autoIncrement:false"`
@@ -38,7 +38,7 @@ type PullSourceRuleEndpoint struct {
 // requirements selecting the nodes a rule applies to (nodelabel.Requirements,
 // as DeploymentNodeRequirement is for a deployment).
 //
-// Ownership: tenant.
+// Ownership: platform.
 type PullSourceRuleRequirement struct {
 	RuleID uint   `gorm:"primaryKey;autoIncrement:false"`
 	Key    string `gorm:"primaryKey;size:128"`
@@ -53,7 +53,7 @@ type PullSourceRuleRequirement struct {
 // first such entry). The URLs never carry credentials: the user name is its
 // own column and the password is encrypted with the store's secretbox.
 //
-// Ownership: tenant.
+// Ownership: platform.
 type PullProxy struct {
 	ID           uint   `gorm:"primaryKey"`
 	Position     int    `gorm:"index"`
@@ -71,7 +71,7 @@ type PullProxy struct {
 // PullProxyRequirement is one allowed value of one key of a proxy entry's
 // node requirements.
 //
-// Ownership: tenant.
+// Ownership: platform.
 type PullProxyRequirement struct {
 	ProxyID uint   `gorm:"primaryKey;autoIncrement:false"`
 	Key     string `gorm:"primaryKey;size:128"`
@@ -85,7 +85,7 @@ type PullProxyRequirement struct {
 // group and may be edited or deleted. RateLimitKiB caps a copy between two of
 // its nodes (0 = no cap).
 //
-// Ownership: tenant.
+// Ownership: platform.
 type SyncGroup struct {
 	ID           uint   `gorm:"primaryKey"`
 	Name         string `gorm:"size:64"`
@@ -97,7 +97,7 @@ type SyncGroup struct {
 // SyncGroupRequirement is one allowed value of one key of a sync group's node
 // requirements.
 //
-// Ownership: tenant.
+// Ownership: platform.
 type SyncGroupRequirement struct {
 	GroupID uint   `gorm:"primaryKey;autoIncrement:false"`
 	Key     string `gorm:"primaryKey;size:128"`
@@ -108,7 +108,7 @@ type SyncGroupRequirement struct {
 // (Username and password) or a model site (a token, Username empty). The
 // secret is stored encrypted with the store's secretbox.
 //
-// Ownership: tenant.
+// Ownership: platform.
 type SourceCredential struct {
 	ID           uint   `gorm:"primaryKey"`
 	Host         string `gorm:"size:255;uniqueIndex"`

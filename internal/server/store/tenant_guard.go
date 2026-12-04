@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
-	"slices"
 	"strings"
 
 	"gorm.io/gorm"
@@ -25,14 +24,29 @@ import (
 //
 //   - a read, update or delete on a tenant-owned table comes from a tenant
 //     handle (Store.InTenant) and carries, at the top level of its WHERE and
-//     not under an OR, `tenant_id = ?` with that handle's tenant, or it comes
-//     from the cross-tenant handle (cross_tenant.go);
+//     not under an OR, `tenant_id = ?` with that handle's tenant, and no
+//     condition beside it whose text or inline arguments could write an OR
+//     at that level or close a parenthesis early (tenant_guard_where.go), or
+//     it comes from the cross-tenant handle (cross_tenant.go);
 //   - an insert into a tenant-owned table comes from a tenant handle, and
 //     every row's tenant is that handle's; an identity link's tenant is its
-//     user's;
+//     user's; an upsert that updates on conflict names tenant_id in its
+//     conflict target (every key column on a child), or it could update
+//     another tenant's row (upsertReason); no insert or update on a guarded
+//     table replaces a conflicting row (OR REPLACE), and no INSERT, UPDATE
+//     or DELETE clause writes a table other than the statement's
+//     (writeClauseReach);
 //   - no raw SQL, join (by table or by association), subquery or table
 //     expression other than the bare table name (an alias, a list)
-//     reaches a tenant-owned table.
+//     reaches a tenant-owned table, in any part of the statement (its
+//     WHERE, selected columns, FROM clause, GROUP BY, HAVING, ORDER BY or
+//     RETURNING, and the values an insert or update writes) and in a
+//     subquery however deeply nested; a column qualified by the statement's
+//     own table is not a read of it (reacher, writtenValues); a clause or an
+//     argument the check cannot read is refused;
+//   - a statement on a tenant child table, which stores no tenant, names
+//     its parent rows and every one is the handle's tenant's
+//     (tenant_guard_child.go, ADR 0099 decision 2).
 //
 // Outside the check: the migrations, the in-memory schema replay and the
 // statements the check issues itself, each marked where it starts
@@ -50,8 +64,6 @@ const (
 	tenantGuardSkip  = "tenant_guard:skip"
 	tenantGuardProbe = "tenant_guard:probe"
 )
-
-var tenantTableName = regexp.MustCompile("(?i)(^|[^a-z0-9_])[`\"\\[]?(" + strings.Join(tenantOwnedTables, "|") + ")[`\"\\]]?([^a-z0-9_]|$)")
 
 var errTenantRefused = errors.New("statement refused by the tenant check (ADR 0094 decision 5)")
 
@@ -75,7 +87,7 @@ func installTenantGuard(db *gorm.DB) {
 		cb.Create().Before("gorm:create").Register("tenant_guard:create", checkTenantCreate),
 		cb.Create().After("gorm:create").Register("tenant_guard:link", checkLinkTenant),
 		cb.Query().Before("gorm:query").Register("tenant_guard:query", checkTenantStatement),
-		cb.Update().Before("gorm:update").Register("tenant_guard:update", checkTenantStatement),
+		cb.Update().Before("gorm:update").Register("tenant_guard:update", checkTenantUpdate),
 		cb.Delete().Before("gorm:delete").Register("tenant_guard:delete", checkTenantStatement),
 		cb.Row().Before("gorm:row").Register("tenant_guard:row", checkTenantStatement),
 		cb.Raw().Before("gorm:raw").Register("tenant_guard:raw", checkTenantStatement),
@@ -100,20 +112,40 @@ func handleTenant(tx *gorm.DB) (TenantID, bool) {
 	return t, ok
 }
 
-func isTenantTable(name string) bool { return slices.Contains(tenantOwnedTables, name) }
+func isTenantTable(name string) bool { return guarded().owned[name] }
 
-func checkTenantStatement(tx *gorm.DB) {
+func checkTenantStatement(tx *gorm.DB) { checkStatement(tx, false) }
+
+func checkTenantUpdate(tx *gorm.DB) { checkStatement(tx, true) }
+
+func checkStatement(tx *gorm.DB, update bool) {
 	if tx.Error != nil || flagged(tx, tenantGuardSkip) {
 		return
 	}
+	g := guarded()
 	st := tx.Statement
 	if st.SQL.Len() > 0 {
-		if sql := st.SQL.String(); tenantTableName.MatchString(sql) && !issuedByATest(tx) {
-			refuseStatement(tx, "raw SQL on a tenant-owned table: "+sql)
+		sql := st.SQL.String()
+		if g.ownedName.MatchString(sql) {
+			if !issuedByATest(tx) {
+				refuseStatement(tx, "raw SQL on a tenant-owned table: "+sql)
+			}
+		} else if children := g.childrenNamedIn(sql); len(children) > 0 && !issuedByATest(tx) {
+			checkChildRaw(tx, sql, children)
 		}
 		return
 	}
 	table, reason := statementTable(st)
+	if reason == "" {
+		reason = writeClauseReach(st, table)
+	}
+	if reason == "" && update {
+		reason = writtenValuesReach(st, table, true)
+	}
+	if child, ok := g.children[table]; ok && reason == "" {
+		checkChildStatement(tx, g, child, update)
+		return
+	}
 	if reason == "" {
 		reason = reachesTenantTable(st)
 	}
@@ -135,6 +167,17 @@ func checkTenantStatement(tx *gorm.DB) {
 	}
 	if !whereHasTenant(st, table, want) {
 		refuseStatement(tx, fmt.Sprintf("a statement on %s without `tenant_id = %d` at the top of its WHERE", table, want))
+		return
+	}
+	// A row's tenant does not change: its children take their tenant from
+	// it (ADR 0099 decision 2).
+	if update {
+		for _, v := range updatedValues(st, "tenant_id") {
+			if !sameTenant(v, want) {
+				refuseStatement(tx, fmt.Sprintf("an update that moves rows of %s to tenant %v from the handle of tenant %d", table, v, want))
+				return
+			}
+		}
 	}
 }
 
@@ -155,10 +198,11 @@ func statementTable(st *gorm.Statement) (table, reason string) {
 	if e == nil {
 		return table, ""
 	}
-	if name := strings.Trim(strings.TrimSpace(e.SQL), "`\"[]"); isTenantTable(name) && len(e.Vars) == 0 {
+	g := guarded()
+	if name := strings.Trim(strings.TrimSpace(e.SQL), "`\"[]"); g.guards(name) && len(e.Vars) == 0 {
 		return name, ""
 	}
-	if tenantTableName.MatchString(e.SQL) {
+	if g.anyName.MatchString(e.SQL) {
 		return table, "a table expression reaching a tenant-owned table: " + e.SQL
 	}
 	if r := varsReachTenantTable(e.Vars); r != "" {
@@ -167,91 +211,10 @@ func statementTable(st *gorm.Statement) (table, reason string) {
 	return table, ""
 }
 
-// reachesTenantTable names a join, a subquery or a WHERE expression that
-// reaches a tenant-owned table: none of them can be scoped by the outer
-// statement's predicate.
-func reachesTenantTable(st *gorm.Statement) string {
-	for _, j := range st.Joins {
-		if isTenantTable(st.Table) || tenantTableName.MatchString(j.Name) {
-			return "a join on " + st.Table + " reaching a tenant-owned table"
-		}
-		// Joins("User") names an association, not a table.
-		if st.Schema != nil {
-			if rel, ok := st.Schema.Relationships.Relations[j.Name]; ok && rel.FieldSchema != nil && isTenantTable(rel.FieldSchema.Table) {
-				return "a join of the association " + j.Name + " on " + rel.FieldSchema.Table
-			}
-		}
-		if r := varsReachTenantTable(j.Conds); r != "" {
-			return "a join with " + r
-		}
-	}
-	c, ok := st.Clauses["WHERE"]
-	if !ok {
-		return ""
-	}
-	w, ok := c.Expression.(clause.Where)
-	if !ok {
-		return ""
-	}
-	return exprsReachTenantTable(w.Exprs)
-}
-
-func exprsReachTenantTable(exprs []clause.Expression) string {
-	for _, e := range exprs {
-		switch e := e.(type) {
-		case clause.Expr:
-			if tenantTableName.MatchString(e.SQL) {
-				return "a WHERE expression naming a tenant-owned table: " + e.SQL
-			}
-			if r := varsReachTenantTable(e.Vars); r != "" {
-				return r
-			}
-		case clause.NamedExpr:
-			if tenantTableName.MatchString(e.SQL) {
-				return "a WHERE expression naming a tenant-owned table: " + e.SQL
-			}
-			if r := varsReachTenantTable(e.Vars); r != "" {
-				return r
-			}
-		case clause.AndConditions:
-			if r := exprsReachTenantTable(e.Exprs); r != "" {
-				return r
-			}
-		case clause.OrConditions:
-			if r := exprsReachTenantTable(e.Exprs); r != "" {
-				return r
-			}
-		case clause.NotConditions:
-			if r := exprsReachTenantTable(e.Exprs); r != "" {
-				return r
-			}
-		}
-	}
-	return ""
-}
-
-func varsReachTenantTable(vars []any) string {
-	for _, v := range vars {
-		sub, ok := v.(*gorm.DB)
-		if !ok || sub == nil || sub.Statement == nil {
-			continue
-		}
-		table := sub.Statement.Table
-		if table == "" && sub.Statement.Model != nil {
-			if err := sub.Statement.Parse(sub.Statement.Model); err == nil {
-				table = sub.Statement.Table
-			}
-		}
-		if isTenantTable(table) {
-			return "a subquery on " + table
-		}
-	}
-	return ""
-}
-
 // whereHasTenant reports whether the WHERE has, at its top level, the
 // expression `tenant_id = ?` with want; a top-level OR would let rows of
-// other tenants through, so it fails the check.
+// other tenants through, so it fails the check, as does a condition that
+// could put one there once written (escapes, tenant_guard_where.go).
 func whereHasTenant(st *gorm.Statement, table string, want TenantID) bool {
 	c, ok := st.Clauses["WHERE"]
 	if !ok {
@@ -263,19 +226,11 @@ func whereHasTenant(st *gorm.Statement, table string, want TenantID) bool {
 	}
 	found := false
 	for _, e := range w.Exprs {
-		switch e := e.(type) {
-		case clause.OrConditions:
+		if escapes(e, len(w.Exprs)) {
 			return false
-		case clause.Expr:
-			if isTenantPredicate(table, e.SQL) && len(e.Vars) == 1 && sameTenant(e.Vars[0], want) {
-				found = true
-			} else if orOutsideParentheses(e.SQL, len(w.Exprs)) {
-				return false
-			}
-		case clause.NamedExpr:
-			if orOutsideParentheses(e.SQL, len(w.Exprs)) {
-				return false
-			}
+		}
+		if x, ok := e.(clause.Expr); ok && isTenantPredicate(table, x.SQL) && len(x.Vars) == 1 && sameTenant(x.Vars[0], want) {
+			found = true
 		}
 	}
 	return found
@@ -324,14 +279,22 @@ func checkTenantCreate(tx *gorm.DB) {
 	if tx.Error != nil || flagged(tx, tenantGuardSkip) {
 		return
 	}
-	table, reason := createdTable(st)
+	table, reason := statementTable(st)
+	if reason == "" {
+		reason = writeClauseReach(st, table)
+	}
+	if reason == "" {
+		reason = writtenValuesReach(st, table, false)
+	}
 	if reason != "" {
 		if _, marked := handleTenant(tx); marked || flagged(tx, tenantGuardAcross) || !issuedByATest(tx) {
 			refuseStatement(tx, reason)
 		}
 		return
 	}
-	if !isTenantTable(table) {
+	g := guarded()
+	child, isChild := g.children[table]
+	if !isTenantTable(table) && !isChild {
 		return
 	}
 	want, ok := handleTenant(tx)
@@ -339,6 +302,14 @@ func checkTenantCreate(tx *gorm.DB) {
 		if !issuedByATest(tx) {
 			refuseStatement(tx, "an insert into "+table+" outside a tenant handle")
 		}
+		return
+	}
+	if r := upsertReason(st, table, child, isChild); r != "" {
+		refuseStatement(tx, r)
+		return
+	}
+	if isChild {
+		checkChildCreate(tx, child, want)
 		return
 	}
 	for _, row := range createdRows(st) {
@@ -362,7 +333,7 @@ func checkLinkTenant(tx *gorm.DB) {
 	if tx.Error != nil || flagged(tx, tenantGuardSkip) {
 		return
 	}
-	if table, _ := createdTable(st); table != "user_identities" {
+	if table, _ := statementTable(st); table != "user_identities" {
 		return
 	}
 	for _, row := range createdRows(st) {
@@ -377,31 +348,28 @@ func checkLinkTenant(tx *gorm.DB) {
 	}
 }
 
-// createdTable is the table an insert writes: the one named with Table, or
-// the model's when there is none (statementTable).
-func createdTable(st *gorm.Statement) (string, string) {
-	return statementTable(st)
-}
-
 // rowValue reads one column of a row to be inserted: a struct row by its
-// field, a map row by the field or the column name. ok is false when the row
-// does not carry it.
+// field, a map row by the field or the column name in any case (SQLite reads
+// column names so). ok is false when the row does not carry it.
 func rowValue(st *gorm.Statement, row reflect.Value, field, column string) (any, bool) {
 	if row.Kind() == reflect.Map {
 		if row.Type().Key().Kind() != reflect.String {
 			return nil, false
 		}
-		for _, key := range []string{column, field} {
-			v := row.MapIndex(reflect.ValueOf(key).Convert(row.Type().Key()))
-			if !v.IsValid() {
-				continue
+		var found []reflect.Value
+		for it := row.MapRange(); it.Next(); {
+			if k := it.Key().String(); strings.EqualFold(k, column) || strings.EqualFold(k, field) {
+				found = append(found, it.Value())
 			}
-			if v = reflect.Indirect(reflect.ValueOf(v.Interface())); !v.IsValid() {
-				return nil, true // a nil value names no tenant
-			}
-			return v.Interface(), true
 		}
-		return nil, false
+		if len(found) == 0 {
+			return nil, false
+		}
+		v := reflect.Indirect(reflect.ValueOf(found[0].Interface()))
+		if len(found) > 1 || !v.IsValid() {
+			return nil, true // two keys for one column, or a nil value, name no tenant
+		}
+		return v.Interface(), true
 	}
 	if st.Schema == nil || row.Kind() != reflect.Struct {
 		return nil, false

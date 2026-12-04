@@ -321,6 +321,36 @@ test("a duplicate mount target is attributed to the mounts list, and the replica
   );
 });
 
+test("all conflicting environment variables show beside the environment list", async () => {
+  stub("evaluate", async () => ({
+    ...baseAnswer,
+    ok: false,
+    errors: [
+      {
+        field: "container_env_rows",
+        code: "CONTAINER_ENV_SET_AND_UNSET",
+        params: { key: "DROP_ME" },
+      },
+      {
+        field: "container_env_rows",
+        code: "CONTAINER_ENV_SET_AND_UNSET",
+        params: { key: "KEEP_ME" },
+      },
+    ],
+  }));
+
+  await openDeployPage();
+
+  const first = errorText("CONTAINER_ENV_SET_AND_UNSET", { key: "DROP_ME" });
+  const second = errorText("CONTAINER_ENV_SET_AND_UNSET", { key: "KEEP_ME" });
+  await screen.findByText(first, { exact: false });
+  const envSection = screen
+    .getByText(deployLocale.containerOverrides.environment)
+    .closest(".ant-form-item");
+  assert.ok(envSection?.textContent?.includes(first));
+  assert.ok(envSection?.textContent?.includes(second));
+});
+
 test("every refused docker arg shows beside the docker args field, not only the last one", async () => {
   // A docker run command pasted into the docker args field: the server
   // answers one field error per refused arg, all on container_docker_args.

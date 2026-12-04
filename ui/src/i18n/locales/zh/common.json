@@ -725,6 +725,7 @@
     "REQUEST_FIELD_MISPLACED": "请求里的 {{field}} 不在这里填写，请改用 {{use}} 后重新提交。",
     "ENGINE_INVALID": "未知引擎“{{engine}}”。",
     "EXTRA_ARGS_INVALID": "额外参数无法解析：{{detail}}",
+    "CONTAINER_ENV_SET_AND_UNSET": "环境变量 {{key}} 同时设置和删除，请从设置或删除列表中移除其中一处。",
     "EXTRA_ARGS_JSON_INVALID": "{{flag}} 的值必须是合法 JSON，但收到的是 {{value}}。此文本框按 shell 命令行拆分，JSON 请用单引号包起来，例如 {{flag}} '{\"key\":\"value\"}'。",
     "ASCEND_SLEEP_ADDITIONAL_CONFIG_INVALID": "昇腾上开启休眠需要模板的 {{flag}} 是 JSON 对象，平台才能把 weight_nz_mode 设为 0，但它的值是 {{value}}。请修正模板，或关闭“可休眠”。",
     "ASCEND_SLEEP_WEIGHT_NZ_CONFLICT": "昇腾上开启休眠要求 weight_nz_mode=0，但附加参数里的 {{flag}} 把它设成了 {{value}}。请删掉 weight_nz_mode（平台会自动设为 0），或关闭“可休眠”。",
@@ -992,6 +993,7 @@
     "CLUSTER_INVITATION_REQUIRED": "集群注册需要邀请。",
     "CLUSTER_IDENTITY_MISMATCH": "集群身份与邀请不一致。",
     "CLUSTER_ADMISSION_REJECTED": "集群拒绝了这次注册。",
+    "CLUSTER_CERTIFICATE_RENEWAL_REFUSED": "这个集群成员不能续期证书：它已不再被接纳，或接纳记录与它的证书不再相符。请用新邀请让它重新加入。",
     "GATEWAY_TIMEOUT": "上游超时",
     "INSUFFICIENT_STORAGE": "存储空间不足",
     "INVALID_API_KEY": "缺少 API key，或 API key 无效。",
@@ -1179,7 +1181,9 @@
     "IDENTITY_SOURCE_CONFLICT": "身份源 {{source}} 属于另一个扩展，或者不是本扩展声明的。",
     "IDENTITY_SOURCE_UNAVAILABLE": "现在不能通过这个身份源登录。请换一种方式登录，或联系管理员。",
     "IDENTITY_SIGN_IN_FAILED": "{{label}} 未确认这次登录。请重试，或换一种方式登录。",
-    "IMAGE_DRIVER_TOO_OLD": "节点 {{node}} 的 NVIDIA 驱动 {{driver}} 低于平台 {{framework}} {{framework_version}} 镜像 {{image}} 要求的 {{minimum_driver}}，镜像无法在该节点启动。请升级节点驱动或更换节点。"
+    "IMAGE_DRIVER_TOO_OLD": "节点 {{node}} 的 NVIDIA 驱动 {{driver}} 低于平台 {{framework}} {{framework_version}} 镜像 {{image}} 要求的 {{minimum_driver}}，镜像无法在该节点启动。请升级节点驱动或更换节点。",
+    "CONTAINER_LIMIT_INVALID": "{{resource}} 的值 {{value}} 不是有效的上限。0 表示沿用，-1 表示不限，其余填正数。",
+    "CONTAINER_MEMORY_LIMIT_BELOW_LAUNCH_NEED": "内存上限 {{limit_gib}} GiB 小于引擎整块写入的 {{need_gib}} GiB（CPU 内存层 {{tier_gib}} GiB 加卸载 {{offload_gib}} GiB），加载时会被杀掉。请调到至少 {{need_gib}} GiB。"
   },
   "apiErrorDetail": "{{category}}：{{detail}}",
   "checkStatus": {
