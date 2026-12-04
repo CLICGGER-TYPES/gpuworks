@@ -183,9 +183,8 @@ type Checker struct {
 	// records holds each listed deployment's check state; a deployment
 	// that leaves the list takes its record with it.
 	records map[uint]*record
-	// inflight are the deployments whose check is still waiting for its
-	// reply. It lives as long as the check, which can outlast the record:
-	// a deployment turned off and on again is not sent a second one.
+	// inflight entries keep per-deployment deduplication until the probe ends;
+	// their value says whether its result still belongs to the current state.
 	inflight map[uint]bool
 	wg       sync.WaitGroup
 }
@@ -249,6 +248,9 @@ func (c *Checker) Start(ctx context.Context) {
 	// A deployment that turned the check off forgets its results.
 	for id := range c.records {
 		if !listed[id] {
+			if _, checking := c.inflight[id]; checking {
+				c.inflight[id] = false
+			}
 			delete(c.records, id)
 		}
 	}
@@ -266,9 +268,12 @@ func (c *Checker) Start(ctx context.Context) {
 			// asked. A stopped deployment is not in the route snapshot,
 			// so Recover finds it ready only once it has started.
 			rec.health.Status, rec.health.AwaitingReplica = StatusNoReplica, true
+			if _, checking := c.inflight[t.DeploymentID]; checking {
+				c.inflight[t.DeploymentID] = false
+			}
 			continue
 		}
-		if c.inflight[t.DeploymentID] {
+		if _, checking := c.inflight[t.DeploymentID]; checking {
 			continue
 		}
 		c.inflight[t.DeploymentID] = true
@@ -290,7 +295,7 @@ func (c *Checker) Recover(ctx context.Context) {
 	c.mu.Lock()
 	var waiting []uint
 	for id, rec := range c.records {
-		if rec.health.AwaitingReplica && !c.inflight[id] {
+		if _, checking := c.inflight[id]; rec.health.AwaitingReplica && !checking {
 			waiting = append(waiting, id)
 		}
 	}
@@ -309,7 +314,10 @@ func (c *Checker) Recover(ctx context.Context) {
 	for _, id := range back {
 		// Turned off, checked or already being checked meanwhile.
 		rec := c.records[id]
-		if rec == nil || !rec.health.AwaitingReplica || c.inflight[id] {
+		if rec == nil || !rec.health.AwaitingReplica {
+			continue
+		}
+		if _, checking := c.inflight[id]; checking {
 			continue
 		}
 		c.inflight[id] = true
@@ -398,14 +406,15 @@ func (c *Checker) awaitingReplica(id uint) bool {
 }
 
 // finish records a check's result (nil for none), and whether it was taken
-// with no replica ready, and lets the deployment be checked again. A result
-// for a deployment no longer listed is dropped.
+// with no replica ready, and lets the deployment be checked again. Results
+// invalidated by a newer round state or a deployment leaving the list drop.
 func (c *Checker) finish(id uint, p *Probe, awaiting bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	valid := c.inflight[id]
 	delete(c.inflight, id)
 	rec := c.records[id]
-	if rec == nil || p == nil {
+	if !valid || rec == nil || p == nil {
 		return
 	}
 	h := &rec.health
