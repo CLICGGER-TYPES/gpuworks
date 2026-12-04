@@ -4,144 +4,216 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
-type lifecycleSender struct {
-	mu       sync.Mutex
-	calls    int
-	entered  chan uint
-	release2 chan struct{}
-	release  sync.Once
-}
-
-func (s *lifecycleSender) Probe(ctx context.Context, id uint, _ string, _ map[string]any) Reply {
-	s.mu.Lock()
-	s.calls++
-	call := s.calls
-	s.mu.Unlock()
-	s.entered <- id
-	if call == 2 {
-		select {
-		case <-s.release2:
-		case <-ctx.Done():
-			return Reply{Message: ctx.Err().Error()}
-		}
-	}
-	return Reply{HTTPStatus: 200, InstanceUUID: "i-1"}
-}
-
-func (s *lifecycleSender) callCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.calls
-}
-
-func (s *lifecycleSender) releaseSecondProbe() { s.release.Do(func() { close(s.release2) }) }
-
-func waitLifecycleProbe(t *testing.T, entered <-chan uint) {
-	t.Helper()
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for health probe")
-	}
-}
-
-func newLifecycleChecker(ready Readiness) (*Checker, *fakeSource, *lifecycleSender) {
+func lifecycleChecker(ready Readiness, targets []Target, replies map[uint]Reply) (*Checker, *fakeSource, *fakeSender) {
 	clock := &fakeClock{t: time.UnixMilli(1_000_000)}
-	sender := &lifecycleSender{entered: make(chan uint, 8), release2: make(chan struct{})}
-	source := &fakeSource{targets: []Target{{DeploymentID: 1, Kind: KindChat, Path: "/v1/chat/completions", Threshold: 10 * time.Minute, Active: true}}}
-	checker := New(source, sender, ready)
+	source := &fakeSource{targets: targets}
+	send := &fakeSender{clock: clock, replies: replies, gates: map[uint]chan struct{}{}}
+	checker := New(source, send, ready)
 	checker.now = clock.now
-	return checker, source, sender
+	return checker, source, send
 }
 
-func TestOldProbeCannotOverwriteReenabledDeployment(t *testing.T) {
-	c, src, send := newLifecycleChecker(nil)
-	t.Cleanup(func() { send.releaseSecondProbe(); c.Wait() })
-	ctx := context.Background()
+func hasLifecycleProbe(c *Checker, id uint) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.inflight[id]
+	return ok
+}
 
-	c.Start(ctx)
-	waitLifecycleProbe(t, send.entered)
-	c.Wait()
-	if h := c.Health(1); h.Status != StatusOK || len(h.Recent) != 1 {
-		t.Fatalf("initial health = %+v, want one successful probe", h)
-	}
-
-	c.Start(ctx)
-	waitLifecycleProbe(t, send.entered) // second probe remains blocked
-	src.mu.Lock()
-	src.targets = nil
-	src.mu.Unlock()
-	c.Start(ctx) // disabling removes the old record
-	src.mu.Lock()
-	src.targets = []Target{{DeploymentID: 1, Kind: KindChat, Path: "/v1/chat/completions", Threshold: 10 * time.Minute, Active: true}}
-	src.mu.Unlock()
-	c.Start(ctx) // re-enabling starts with pending health while old probe is in flight
-	whileBlocked := c.Health(1)
-	callsWhileBlocked := send.callCount()
-
-	send.releaseSecondProbe()
-	c.Wait()
-	afterOldProbe := c.Health(1)
-
-	if whileBlocked.Status != StatusPending {
-		t.Errorf("re-enabled health while old probe was blocked = %v, want pending", whileBlocked.Status)
-	}
-	if callsWhileBlocked != 2 {
-		t.Errorf("probes while old probe was in flight = %d, want 2 total", callsWhileBlocked)
-	}
-	if afterOldProbe.Status != StatusPending || len(afterOldProbe.Recent) != 0 {
-		t.Errorf("old probe overwrote re-enabled record: %+v, want pending with no history", afterOldProbe)
-	}
-
-	c.Start(ctx)
-	waitLifecycleProbe(t, send.entered)
-	c.Wait()
-	if h := c.Health(1); h.Status != StatusOK || len(h.Recent) != 1 {
-		t.Errorf("health after next probe = %+v, want one successful probe", h)
+func setLifecycleGate(send *fakeSender, id uint, gate chan struct{}) {
+	send.mu.Lock()
+	defer send.mu.Unlock()
+	if gate == nil {
+		delete(send.gates, id)
+	} else {
+		send.gates[id] = gate
 	}
 }
 
-func TestOldProbeCannotOverwriteStoppedHealthAndRecoveryStillWorks(t *testing.T) {
-	ready := &fakeReadiness{ready: map[uint]bool{}}
-	c, src, send := newLifecycleChecker(ready)
-	t.Cleanup(func() { send.releaseSecondProbe(); c.Wait() })
-	ctx := context.Background()
+func sentLifecycleIDs(send *fakeSender) []uint {
+	send.mu.Lock()
+	defer send.mu.Unlock()
+	ids := make([]uint, len(send.sent))
+	for i := range send.sent {
+		ids[i] = send.sent[i].id
+	}
+	return ids
+}
 
-	c.Start(ctx)
-	waitLifecycleProbe(t, send.entered)
-	c.Wait()
-	if h := c.Health(1); h.Status != StatusOK || len(h.Recent) != 1 {
-		t.Fatalf("initial health = %+v, want one successful probe", h)
-	}
+func TestInvalidatedProbeIsCanceledBeforeReenable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		target := Target{DeploymentID: 1, Kind: KindChat, Path: "/v1/chat/completions", Threshold: 10 * time.Minute, Active: true}
+		c, src, send := lifecycleChecker(nil, []Target{target}, map[uint]Reply{1: {HTTPStatus: 200, InstanceUUID: "i-1"}})
+		gate := make(chan struct{})
+		var release sync.Once
+		releaseGate := func() { release.Do(func() { close(gate) }) }
+		defer func() {
+			releaseGate()
+			c.Wait()
+		}()
 
-	c.Start(ctx)
-	waitLifecycleProbe(t, send.entered) // second probe remains blocked
-	src.mu.Lock()
-	src.targets = []Target{{DeploymentID: 1, Kind: KindChat, Path: "/v1/chat/completions", Threshold: 10 * time.Minute}}
-	src.mu.Unlock()
-	c.Start(ctx)
-	stopped := c.Health(1)
+		c.Start(ctx)
+		c.Wait()
+		if h := c.Health(1); h.Status != StatusOK || len(h.Recent) != 1 {
+			t.Fatalf("initial health = %+v, want one successful probe", h)
+		}
 
-	send.releaseSecondProbe()
-	c.Wait()
-	afterOldProbe := c.Health(1)
-	if stopped.Status != StatusNoReplica || len(stopped.Recent) != 1 {
-		t.Errorf("health on stop = %+v, want no-replica with prior history", stopped)
-	}
-	if afterOldProbe.Status != StatusNoReplica || len(afterOldProbe.Recent) != 1 {
-		t.Errorf("old probe overwrote stopped health/history: %+v", afterOldProbe)
-	}
+		setLifecycleGate(send, 1, gate)
+		c.Start(ctx)
+		synctest.Wait()
+		if send.count() != 2 {
+			t.Fatalf("held probe count = %d, want 2", send.count())
+		}
 
-	ready.set(1, true)
-	c.Recover(ctx)
-	c.Wait()
-	if send.callCount() != 3 {
-		t.Errorf("recovery probe count = %d, want 3", send.callCount())
-	}
-	if h := c.Health(1); h.Status != StatusOK || len(h.Recent) != 2 {
-		t.Errorf("health after replica recovery = %+v, want recovered OK with preserved history", h)
-	}
+		src.mu.Lock()
+		src.targets = nil
+		src.mu.Unlock()
+		c.Start(ctx)
+		synctest.Wait()
+		if hasLifecycleProbe(c, 1) {
+			t.Error("probe remained in flight after its disabled target canceled it")
+		}
+		if h := c.Health(1); h.Status != StatusOff {
+			t.Errorf("disabled health = %+v, want off", h)
+		}
+
+		src.mu.Lock()
+		src.targets = []Target{target}
+		src.mu.Unlock()
+		c.Start(ctx)
+		synctest.Wait()
+		if send.count() != 3 {
+			t.Errorf("probe count after re-enable = %d, want a fresh probe after cancellation", send.count())
+		}
+		if h := c.Health(1); h.Status != StatusPending || len(h.Recent) != 0 {
+			t.Errorf("re-enabled health while fresh probe is held = %+v, want pending with empty history", h)
+		}
+
+		releaseGate()
+		c.Wait()
+		if h := c.Health(1); h.Status != StatusOK || len(h.Recent) != 1 {
+			t.Errorf("health after fresh probe = %+v, want one successful probe", h)
+		}
+	})
+}
+
+func TestStoppedDeploymentCancelsInFlightRecoveryProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		target := Target{DeploymentID: 1, Kind: KindChat, Path: "/v1/chat/completions", Threshold: 10 * time.Minute, Active: true}
+		ready := &fakeReadiness{ready: map[uint]bool{}}
+		c, src, send := lifecycleChecker(ready, []Target{target}, map[uint]Reply{1: {HTTPStatus: 503, Message: "node offline"}})
+		gate := make(chan struct{})
+		var release sync.Once
+		releaseGate := func() { release.Do(func() { close(gate) }) }
+		defer func() {
+			releaseGate()
+			c.Wait()
+		}()
+
+		c.Start(ctx)
+		c.Wait()
+		if h := c.Health(1); h.Status != StatusFailed || !h.AwaitingReplica || len(h.Recent) != 1 {
+			t.Fatalf("initial health = %+v, want failed with one recorded check awaiting a replica", h)
+		}
+
+		setLifecycleGate(send, 1, gate)
+		send.reply(1, Reply{HTTPStatus: 200, InstanceUUID: "i-1"})
+		ready.set(1, true)
+		c.Recover(ctx)
+		synctest.Wait()
+		if send.count() != 2 {
+			t.Fatalf("in-flight recovery probe count = %d, want 2", send.count())
+		}
+
+		src.mu.Lock()
+		src.targets = []Target{{DeploymentID: 1, Kind: KindChat, Path: "/v1/chat/completions", Threshold: 10 * time.Minute}}
+		src.mu.Unlock()
+		c.Start(ctx)
+		synctest.Wait()
+		stopped := c.Health(1)
+		if stopped.Status != StatusNoReplica || len(stopped.Recent) != 1 || !stopped.AwaitingReplica {
+			t.Errorf("health when stopped = %+v, want no-replica awaiting recovery with prior history", stopped)
+		}
+		if hasLifecycleProbe(c, 1) {
+			t.Error("recovery probe remained in flight after stop canceled it")
+		}
+
+		releaseGate()
+		c.Wait()
+		setLifecycleGate(send, 1, nil)
+		c.Recover(ctx)
+		synctest.Wait()
+		c.Wait()
+		if send.count() != 3 {
+			t.Errorf("probe count after recovery = %d, want a new recovery probe", send.count())
+		}
+		if h := c.Health(1); h.Status != StatusOK || len(h.Recent) != 2 {
+			t.Errorf("health after recovery = %+v, want recovered OK with preserved history", h)
+		}
+	})
+}
+
+func TestInvalidatingQueuedProbeCancelsItBeforeSender(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		targets := []Target{
+			{DeploymentID: 1, Kind: KindChat, Path: "/v1/chat/completions", Threshold: 10 * time.Minute, Active: true},
+			{DeploymentID: 2, Kind: KindChat, Path: "/v1/chat/completions", Threshold: 10 * time.Minute, Active: true},
+		}
+		c, src, send := lifecycleChecker(nil, targets, map[uint]Reply{1: {HTTPStatus: 200}, 2: {HTTPStatus: 200}})
+		c.concurrency = 1
+		gates := map[uint]chan struct{}{1: make(chan struct{}), 2: make(chan struct{})}
+		var release1, release2 sync.Once
+		releaseGate := func(id uint) {
+			if id == 1 {
+				release1.Do(func() { close(gates[1]) })
+			} else {
+				release2.Do(func() { close(gates[2]) })
+			}
+		}
+		defer func() {
+			releaseGate(1)
+			releaseGate(2)
+			c.Wait()
+		}()
+		setLifecycleGate(send, 1, gates[1])
+		setLifecycleGate(send, 2, gates[2])
+
+		c.Start(ctx)
+		synctest.Wait()
+		ids := sentLifecycleIDs(send)
+		if len(ids) != 1 {
+			t.Fatalf("probes entered sender = %v, want exactly one with one slot", ids)
+		}
+		inSender := ids[0]
+		queued := uint(1)
+		if inSender == queued {
+			queued = 2
+		}
+		if !hasLifecycleProbe(c, queued) {
+			t.Fatalf("queued deployment %d lacks in-flight deduplication marker", queued)
+		}
+
+		src.mu.Lock()
+		src.targets = []Target{targets[inSender-1]}
+		src.mu.Unlock()
+		c.Start(ctx)
+		synctest.Wait()
+		if len(sentLifecycleIDs(send)) != 1 {
+			t.Errorf("queued invalidated probe entered sender: %v", sentLifecycleIDs(send))
+		}
+		if hasLifecycleProbe(c, queued) {
+			t.Errorf("queued invalidated probe %d did not release its marker", queued)
+		}
+
+		releaseGate(inSender)
+		releaseGate(queued)
+		c.Wait()
+	})
 }

@@ -183,9 +183,9 @@ type Checker struct {
 	// records holds each listed deployment's check state; a deployment
 	// that leaves the list takes its record with it.
 	records map[uint]*record
-	// inflight entries keep per-deployment deduplication until the probe ends;
-	// their value says whether its result still belongs to the current state.
-	inflight map[uint]bool
+	// inflight keeps each deployment deduplicated until its probe exits. An
+	// invalidated probe is canceled but remains here until it finishes.
+	inflight map[uint]*inFlightProbe
 	wg       sync.WaitGroup
 }
 
@@ -198,6 +198,17 @@ type record struct {
 	target Target
 }
 
+type inFlightProbe struct {
+	valid  bool
+	cancel context.CancelFunc
+}
+
+type checkRequest struct {
+	target Target
+	ctx    context.Context
+	probe  *inFlightProbe
+}
+
 // Interval is how often each deployment is checked.
 const Interval = time.Minute
 
@@ -208,7 +219,7 @@ const RecoveryInterval = 10 * time.Second
 // New builds a Checker that checks every Interval and, with ready, checks
 // a deployment again as soon as a replica it was waiting for is ready.
 func New(src Source, send Sender, ready Readiness) *Checker {
-	return &Checker{src: src, send: send, ready: ready, interval: Interval, recoverEvery: RecoveryInterval, concurrency: 32, now: time.Now, records: map[uint]*record{}, inflight: map[uint]bool{}}
+	return &Checker{src: src, send: send, ready: ready, interval: Interval, recoverEvery: RecoveryInterval, concurrency: 32, now: time.Now, records: map[uint]*record{}, inflight: map[uint]*inFlightProbe{}}
 }
 
 // Run checks every interval, and makes a recovery pass every recoverEvery,
@@ -248,13 +259,11 @@ func (c *Checker) Start(ctx context.Context) {
 	// A deployment that turned the check off forgets its results.
 	for id := range c.records {
 		if !listed[id] {
-			if _, checking := c.inflight[id]; checking {
-				c.inflight[id] = false
-			}
+			c.invalidateProbe(id)
 			delete(c.records, id)
 		}
 	}
-	var send []Target
+	var send []checkRequest
 	for _, t := range targets {
 		rec := c.records[t.DeploymentID]
 		if rec == nil {
@@ -268,19 +277,34 @@ func (c *Checker) Start(ctx context.Context) {
 			// asked. A stopped deployment is not in the route snapshot,
 			// so Recover finds it ready only once it has started.
 			rec.health.Status, rec.health.AwaitingReplica = StatusNoReplica, true
-			if _, checking := c.inflight[t.DeploymentID]; checking {
-				c.inflight[t.DeploymentID] = false
-			}
+			c.invalidateProbe(t.DeploymentID)
 			continue
 		}
-		if _, checking := c.inflight[t.DeploymentID]; checking {
+		if c.inflight[t.DeploymentID] != nil {
 			continue
 		}
-		c.inflight[t.DeploymentID] = true
-		send = append(send, t)
+		request := c.newCheckRequest(ctx, t)
+		send = append(send, request)
 	}
 	c.mu.Unlock()
-	c.dispatch(ctx, send)
+	c.dispatch(send)
+}
+
+// newCheckRequest initializes a probe's cancellable context while c.mu is held.
+func (c *Checker) newCheckRequest(ctx context.Context, t Target) checkRequest {
+	probeCtx, cancel := context.WithCancel(ctx)
+	probe := &inFlightProbe{valid: true, cancel: cancel}
+	c.inflight[t.DeploymentID] = probe
+	return checkRequest{target: t, ctx: probeCtx, probe: probe}
+}
+
+// invalidateProbe cancels a probe whose result no longer reflects current
+// state. The caller holds c.mu; the entry remains until finish releases it.
+func (c *Checker) invalidateProbe(id uint) {
+	if probe := c.inflight[id]; probe != nil {
+		probe.valid = false
+		probe.cancel()
+	}
 }
 
 // Recover is the recovery pass: each deployment whose latest result was
@@ -295,7 +319,7 @@ func (c *Checker) Recover(ctx context.Context) {
 	c.mu.Lock()
 	var waiting []uint
 	for id, rec := range c.records {
-		if _, checking := c.inflight[id]; rec.health.AwaitingReplica && !checking {
+		if rec.health.AwaitingReplica && c.inflight[id] == nil {
 			waiting = append(waiting, id)
 		}
 	}
@@ -310,45 +334,48 @@ func (c *Checker) Recover(ctx context.Context) {
 		return
 	}
 	c.mu.Lock()
-	var send []Target
+	var send []checkRequest
 	for _, id := range back {
 		// Turned off, checked or already being checked meanwhile.
 		rec := c.records[id]
 		if rec == nil || !rec.health.AwaitingReplica {
 			continue
 		}
-		if _, checking := c.inflight[id]; checking {
+		if c.inflight[id] != nil {
 			continue
 		}
-		c.inflight[id] = true
 		t := rec.target
 		// A stopped deployment's listing is from before it started; a
 		// ready replica says it serves now.
 		t.Active = true
-		send = append(send, t)
+		send = append(send, c.newCheckRequest(ctx, t))
 	}
 	c.mu.Unlock()
-	c.dispatch(ctx, send)
+	c.dispatch(send)
 }
 
-// dispatch sends the checks in the background, at most concurrency at once.
-func (c *Checker) dispatch(ctx context.Context, send []Target) {
+// dispatch sends checks in the background, at most concurrency at once.
+func (c *Checker) dispatch(send []checkRequest) {
 	if len(send) == 0 {
 		return
 	}
 	sem := make(chan struct{}, max(c.concurrency, 1))
-	for _, t := range send {
+	for _, request := range send {
 		c.wg.Add(1)
 		go func() {
 			defer c.wg.Done()
 			select {
 			case sem <- struct{}{}:
-			case <-ctx.Done():
-				c.finish(t.DeploymentID, nil, false)
+			case <-request.ctx.Done():
+				c.finish(request.target.DeploymentID, request.probe, nil, false)
 				return
 			}
 			defer func() { <-sem }()
-			c.check(ctx, t)
+			if request.ctx.Err() != nil {
+				c.finish(request.target.DeploymentID, request.probe, nil, false)
+				return
+			}
+			c.check(request.ctx, request.target, request.probe)
 		}()
 	}
 }
@@ -356,8 +383,8 @@ func (c *Checker) dispatch(ctx context.Context, send []Target) {
 // Wait waits for the checks started so far.
 func (c *Checker) Wait() { c.wg.Wait() }
 
-func (c *Checker) check(ctx context.Context, t Target) {
-	// A check never waits past the next round.
+func (c *Checker) check(ctx context.Context, t Target, probe *inFlightProbe) {
+	// A check times out at its configured threshold, or the round interval if unset.
 	threshold := t.Threshold
 	if threshold <= 0 {
 		threshold = c.interval
@@ -368,14 +395,14 @@ func (c *Checker) check(ctx context.Context, t Target) {
 	reply := c.send.Probe(cctx, t.DeploymentID, t.Path, Payload(t.Kind))
 	elapsed := c.now().Sub(started)
 	if ctx.Err() != nil {
-		// The server is stopping: the check was cut short, not the service.
-		c.finish(t.DeploymentID, nil, false)
+		// The round ended or this target was invalidated, so the result is stale.
+		c.finish(t.DeploymentID, probe, nil, false)
 		return
 	}
 	p := Probe{AtMS: started.UnixMilli(), LatencyMS: elapsed.Milliseconds(), HTTPStatus: reply.HTTPStatus, InstanceUUID: reply.InstanceUUID, Message: reply.Message}
 	switch {
 	case reply.NoReplica:
-		c.finish(t.DeploymentID, &Probe{Status: StatusNoReplica}, c.awaitingReplica(t.DeploymentID))
+		c.finish(t.DeploymentID, probe, &Probe{Status: StatusNoReplica}, c.awaitingReplica(t.DeploymentID))
 		return
 	case cctx.Err() != nil || elapsed >= threshold:
 		p.Status, p.LatencyMS = StatusTimeout, threshold.Milliseconds()
@@ -388,7 +415,7 @@ func (c *Checker) check(ctx context.Context, t Target) {
 	if p.Status != StatusOK {
 		awaiting = c.awaitingReplica(t.DeploymentID)
 	}
-	c.finish(t.DeploymentID, &p, awaiting)
+	c.finish(t.DeploymentID, probe, &p, awaiting)
 }
 
 // awaitingReplica says whether a non-ok result just taken came with no
@@ -408,13 +435,16 @@ func (c *Checker) awaitingReplica(id uint) bool {
 // finish records a check's result (nil for none), and whether it was taken
 // with no replica ready, and lets the deployment be checked again. Results
 // invalidated by a newer round state or a deployment leaving the list drop.
-func (c *Checker) finish(id uint, p *Probe, awaiting bool) {
+func (c *Checker) finish(id uint, probe *inFlightProbe, p *Probe, awaiting bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	valid := c.inflight[id]
+	if c.inflight[id] != probe {
+		return
+	}
 	delete(c.inflight, id)
+	probe.cancel()
 	rec := c.records[id]
-	if !valid || rec == nil || p == nil {
+	if !probe.valid || rec == nil || p == nil {
 		return
 	}
 	h := &rec.health
