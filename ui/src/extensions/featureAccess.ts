@@ -76,12 +76,12 @@ export function loadConsoleManifest(): Promise<boolean> {
   // failure, until it answers, so nothing it shows flickers while it reads.
   if (snapshot.status === "idle") {
     publish({ ...snapshot, status: "loading" });
-    // A first read that does not answer in time counts as failed, so the
-    // console is never left waiting on it; a late answer is still taken.
+    // The first deadline bounds the wait even if a newer read takes over.
+    // A late answer from the latest read is still taken.
     clearFirstReadDeadline();
     firstReadDeadline = setTimeout(() => {
       firstReadDeadline = undefined;
-      if (mine === generation && snapshot.status === "loading") publish({ status: "failed", features: new Map(), banners: NO_BANNERS, actions: NO_ACTIONS });
+      if (snapshot.status === "loading") publish({ status: "failed", features: new Map(), banners: NO_BANNERS, actions: NO_ACTIONS });
     }, firstReadDeadlineMs);
   }
   return consoleManifestApi.manifest().then(

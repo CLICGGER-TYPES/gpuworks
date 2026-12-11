@@ -6,6 +6,7 @@ import AppSidebar from "./app/AppSidebar";
 import ConsoleBanners from "./app/ConsoleBanners";
 import ChangeStreamNotice from "./app/ChangeStreamNotice";
 import ConsoleManifestWait from "./app/ConsoleManifestWait";
+import CoreRouteGuard from "./app/CoreRouteGuard";
 import FirstPage, { LandingCorrection } from "./app/FirstPage";
 import { lazyPage } from "./app/lazyPage";
 import { ConsoleIcon } from "./ui-kit/consoleIcons";
@@ -96,7 +97,9 @@ export default function App() {
             <Route path="/login" element={<Navigate to="/" replace />} />
             <Route path="/t/:slug/login" element={<Navigate to="/" replace />} />
             {/* The terminal uses the full viewport and shares the session gate. */}
-            <Route path="/nodes/:uuid/terminal" element={<Suspense fallback={<PageLoading />}><TerminalPage /></Suspense>} />
+            <Route element={<CoreRouteGuard />}>
+              <Route path="/nodes/:uuid/terminal" element={<Suspense fallback={<PageLoading />}><TerminalPage /></Suspense>} />
+            </Route>
             <Route path="*" element={<AuthenticatedShell onLogout={logout} />} />
           </Routes>
         </AppErrorBoundary>}
@@ -149,40 +152,42 @@ function AuthenticatedShell({ onLogout }: { onLogout: () => Promise<void> }) {
             <Route path="/" element={<FirstPage />} />
             <Route path="/login" element={<FirstPage />} />
             <Route path="/t/:slug/login" element={<FirstPage />} />
-            <Route path="/dashboard" element={<DashboardPage />} />
-            <Route path="/monitor" element={<MonitorPage />} />
-            <Route path="/monitor/d/:id" element={<ServiceMonitorPage />} />
-            <Route path="/analytics/:tab?" element={<AnalyticsPage />} />
-            <Route path="/nodes" element={<NodesPage />} />
-            <Route path="/gpus" element={<GPUPage />} />
-            <Route path="/providers" element={<CloudProvidersPage />} />
             {/* The private cloud page became the external platforms list, opened on private clouds. */}
             <Route path="/zstack" element={<Navigate to="/providers?category=private_cloud" replace />} />
             {/* The Kubernetes page became part of the external platforms list, opened on what connects Kubernetes. */}
             <Route path="/kubernetes" element={<Navigate to="/providers?resource=kubernetes" replace />} />
-            <Route path="/models" element={<ModelsPage />} />
-			<Route path="/inference-templates" element={<InferenceTemplatesPage />} />
-			<Route path="/inference-templates/*" element={<InferenceTemplateDetailPage />} />
-            <Route path="/images" element={<ImagesPage />} />
-            <Route path="/storage" element={<StoragePage />} />
-            <Route path="/storage/:id" element={<StorageDetailRedirect />} />
-            <Route path="/networks" element={<NetworksPage />} />
-            <Route path="/networks/guide" element={<NetworkTopologyGuide />} />
-            <Route path="/networks/:id" element={<NetworkDetailRedirect />} />
             {/* The old models address: same page, so the menu and its breadcrumb follow /models. */}
             <Route path="/ai-store/ai-model" element={<ModelsAlias />} />
-            <Route path="/deploy" element={<DeployPage />} />
-            <Route path="/deployments" element={<DeploymentsPage />} />
-            <Route path="/scheduling" element={<SchedulingPage />} />
-            <Route path="/batches" element={<BatchesPage />} />
-            <Route path="/playground/*" element={<PlaygroundPage />} />
-            <Route path="/evaluations" element={<EvaluationsPage />} />
-			<Route path="/evaluations/compare" element={<EvaluationComparePage />} />
-			<Route path="/evaluations/:id" element={<EvaluationDetailPage />} />
-            <Route path="/apikeys" element={<APIKeysPage />} />
-            <Route path="/logs" element={<LogsPage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-            <Route path="/tenants" element={<TenantsPage />} />
+            <Route element={<CoreRouteGuard />}>
+              <Route path="/dashboard" element={<DashboardPage />} />
+              <Route path="/monitor" element={<MonitorPage />} />
+              <Route path="/monitor/d/:id" element={<ServiceMonitorPage />} />
+              <Route path="/analytics/:tab?" element={<AnalyticsPage />} />
+              <Route path="/nodes" element={<NodesPage />} />
+              <Route path="/gpus" element={<GPUPage />} />
+              <Route path="/providers" element={<CloudProvidersPage />} />
+              <Route path="/models" element={<ModelsPage />} />
+              <Route path="/inference-templates" element={<InferenceTemplatesPage />} />
+              <Route path="/inference-templates/*" element={<InferenceTemplateDetailPage />} />
+              <Route path="/images" element={<ImagesPage />} />
+              <Route path="/storage" element={<StoragePage />} />
+              <Route path="/storage/:id" element={<StorageDetailRedirect />} />
+              <Route path="/networks" element={<NetworksPage />} />
+              <Route path="/networks/guide" element={<NetworkTopologyGuide />} />
+              <Route path="/networks/:id" element={<NetworkDetailRedirect />} />
+              <Route path="/deploy" element={<DeployPage />} />
+              <Route path="/deployments" element={<DeploymentsPage />} />
+              <Route path="/scheduling" element={<SchedulingPage />} />
+              <Route path="/batches" element={<BatchesPage />} />
+              <Route path="/playground/*" element={<PlaygroundPage />} />
+              <Route path="/evaluations" element={<EvaluationsPage />} />
+              <Route path="/evaluations/compare" element={<EvaluationComparePage />} />
+              <Route path="/evaluations/:id" element={<EvaluationDetailPage />} />
+              <Route path="/apikeys" element={<APIKeysPage />} />
+              <Route path="/logs" element={<LogsPage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/tenants" element={<TenantsPage />} />
+            </Route>
             {/* Console extensions' pages (ui/src/extensions); none in the community build. */}
             {extensionRoutes().map((route) => (
               <Route key={route.path} path={route.path} element={<ExtensionRoutePage route={route} notFound={<NotFoundPage />} />} />

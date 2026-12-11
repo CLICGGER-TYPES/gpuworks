@@ -27,14 +27,14 @@ export default function FirstPage() {
   // anywhere from here (LandingCorrection alone moves a provisional one).
   const chosen = useRef<{ to: string; provisional: boolean }>(undefined);
   if (!settled) return <Spinner label={t("consoleExtension.loading")} />;
-  chosen.current ??= { to: firstPageOf(groups), provisional: manifest.state !== "answered" };
+  chosen.current ??= { to: firstPageOf(groups) ?? "/dashboard", provisional: manifest.state !== "answered" };
   return <Navigate to={chosen.current.to} replace state={chosen.current.provisional ? PROVISIONAL : undefined} />;
 }
 
 const PROVISIONAL = { provisionalLanding: true } as const;
 
-function firstPageOf(groups: ReturnType<typeof useConsoleNavGroups>): string {
-  return groups.flatMap((group) => group.items).find((item) => item.reads && !item.locked)?.key ?? "/dashboard";
+export function firstPageOf(groups: ReturnType<typeof useConsoleNavGroups>): string | undefined {
+  return groups.flatMap((group) => group.items).find((item) => item.reads && !item.locked)?.key;
 }
 
 /**
@@ -50,7 +50,7 @@ export function LandingCorrection() {
   const groups = useConsoleNavGroups();
   const provisional = (location.state as { provisionalLanding?: boolean } | null)?.provisionalLanding === true;
   useEffect(() => {
-    if (provisional && manifest.state === "answered") navigate(firstPageOf(groups), { replace: true });
+    if (provisional && manifest.state === "answered") navigate(firstPageOf(groups) ?? "/dashboard", { replace: true });
   }, [provisional, manifest, groups, navigate]);
   return null;
 }
