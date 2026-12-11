@@ -1,6 +1,7 @@
 package inferencecatalog
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -52,5 +53,12 @@ func TestPlacementMaxNodesEditorSchema(t *testing.T) {
 		if key == "max_nodes" {
 			t.Fatal("max_nodes must be optional")
 		}
+	}
+}
+
+func TestPlacementMaxNodesRejectsFractionalJSON(t *testing.T) {
+	var placement Placement
+	if err := json.Unmarshal([]byte(`{"max_nodes":1.5}`), &placement); err == nil {
+		t.Fatal("fractional max_nodes accepted")
 	}
 }

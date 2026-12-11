@@ -1,5 +1,7 @@
 package accelerator
 
+import "strings"
+
 // amdLogicalBackend is the AMD logical dGPU backend: a per-card VRAM quota
 // enforced in user space by libvrocm.so (the rocm-slicing
 // shim), interposed at the HIP runtime layer. ROCm enforces compute (CU)
@@ -71,6 +73,7 @@ var amdVendor = vendorSpec{
 	frameworks:         []string{"rocm"},
 	named:              contains("amd", "rocm", "gfx"),
 	precedence:         30,
+	arch:               amdArch,
 	namePrefixes:       []string{"amd"},
 	modelNameHint:      matchesPattern(`(?i)(?:^|[^a-z0-9])(?:instinct|radeon|mi[0-9]{3}x?|gfx[0-9a-z]+)(?:[^a-z0-9]|$)`),
 	templateMatchField: "arch_id",
@@ -95,4 +98,9 @@ var amdVendor = vendorSpec{
 	},
 
 	cardChecks: true,
+}
+
+// Keep distinct ROCm ISAs in separate replica groups.
+func amdArch(archID, _ string) Arch {
+	return Arch{ID: archID, Family: strings.ToLower(archID)}
 }

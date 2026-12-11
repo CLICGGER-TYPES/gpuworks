@@ -32,10 +32,10 @@ const (
 	// budget turned into spurious "exceeded wall time limit" boot failures
 	// across unrelated tests. Any script that legitimately trips 30s of wall
 	// time would have blown the step limit long before in CPU terms.
-	MaxWallTime          = 30 * time.Second
-	MaxGPUs              = 4096
+	MaxWallTime = 30 * time.Second
+	MaxGPUs     = 4096
 	// MaxNodes bounds the node count accepted by the resolver input.
-	MaxNodes = 4096
+	MaxNodes             = 4096
 	MaxGPUNameBytes      = 512
 	MaxResultVariables   = 64
 	MaxResultStringBytes = 4096

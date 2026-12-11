@@ -34,7 +34,7 @@ const (
 	// vendors, so its ranks cannot form one collective group (ADR 0057,
 	// 2026-12-02 revision). Params: rank, node, vendor, expected_vendor.
 	ErrorDistributedVendorMismatch              = "DISTRIBUTED_VENDOR_MISMATCH"
-	ErrorTemplatePlacementNodeLimit = "TEMPLATE_PLACEMENT_NODE_LIMIT"
+	ErrorTemplatePlacementNodeLimit             = "TEMPLATE_PLACEMENT_NODE_LIMIT"
 	ErrorDistributedGPUCount                    = "DISTRIBUTED_GPU_COUNT"
 	ErrorDistributedParallelIndivisible         = "DISTRIBUTED_PARALLEL_INDIVISIBLE"
 	ErrorDistributedPartitionBackendUnavailable = "DISTRIBUTED_PARTITION_BACKEND_UNAVAILABLE"
