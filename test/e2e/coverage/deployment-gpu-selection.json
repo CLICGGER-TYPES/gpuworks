@@ -1,0 +1,74 @@
+{
+  "contract_id": "gpuworks/deployment/gpu-selection",
+  "name": "单机推理服务的选卡展示、编辑和保存",
+  "page_id": "deployments",
+  "control_id": "gpu-selection",
+  "priority": "P0",
+  "test_file": "test/e2e/deployment_gpu_selection.py",
+  "test_function": "test_gpu_selection",
+  "driver_file": "test/e2e/deployment_gpu_selection.py",
+  "command": "python3 -B test/e2e/deployment_gpu_selection.py --locale en --target-ref upstream/master",
+  "lane": "local-real-server-recording-agent",
+  "identity": "admin browser and an independent API reader in an isolated SQLite-backed server",
+  "product_contracts": [
+    "ui/src/pages/DeploymentGPUSelection.tsx",
+    "ui/src/pages/deploy/deployDraftValues.ts",
+    "ui/src/pages/deploy/deployEditPayload.ts",
+    "internal/server/api/deployments_draft.go"
+  ],
+  "required_evidence": [
+    "ui",
+    "request",
+    "persistence",
+    "cleanup"
+  ],
+  "components": [
+    {
+      "id": "deployments.gpu-selection",
+      "type": "DeploymentGPUSelection",
+      "dimensions": [
+        "auto single-node without edit link",
+        "confirmed plan pinned to GPU 0",
+        "manual mode with automatic card choice",
+        "reopen after each save",
+        "manual → auto after another session releases the fixed node, while the detail stays open"
+      ],
+      "request": "GET /deployments/{id}/draft issued by the drawer",
+      "persistence": "independent draft GET after each save"
+    },
+    {
+      "id": "deploy.resource.gpu-selection",
+      "type": "Select",
+      "dimensions": [
+        "existing resource tab",
+        "timeout-only edit",
+        "replace with GPU 2",
+        "remove last selected GPU"
+      ],
+      "request": "dry-run and save-only PUT carry the same placement and base revision",
+      "persistence": "gpu_indexes:[0] → gpus:[2] → neither key, retaining the tensor parallelism and timeout"
+    }
+  ],
+  "crud": {
+    "read": "manual and automatic single-node scheduling details",
+    "update": "three save-only edits through the existing resource editor",
+    "create": "fixture via API",
+    "delete": "scoped fixture cleanup via API"
+  },
+  "runtime_evidence": {
+    "status": "N/A",
+    "reason": "Save only writes the configuration. GPU inventory is synthetic and the agent records launches. This case asserts no model inference or live GPU reallocation."
+  },
+  "missing": [
+    "Distributed and PD ranks are outside this single-node contract.",
+    "Full-page keyboard traversal, failed draft reads, failed saves and concurrent edits are outside this browser case."
+  ],
+  "artifact": "secrets/e2e/<runId>/report.json",
+  "result": "Status comes from a matching run report.",
+  "checklist_items": {
+    "5.4": "Clear the last GPU in the combobox. Both the browser PUT and independent GET omit the two GPU keys, keep tp=1, and the reopened drawer shows automatic cards.",
+    "1.2": "Partial: the editor preselects the GPU from a confirmed plan. Other edit fields and validation are outside this case.",
+    "1.12": "Partial: change only the startup timeout and independently verify that the original GPU key and index survive.",
+    "22.1": "Partial: the GPU link targets the existing editor, activates the resource tab and exposes the card picker."
+  }
+}

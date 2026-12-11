@@ -16,6 +16,15 @@ type Obj = Record<string, unknown>;
 const isObject = (value: unknown): value is Obj =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+// A confirmed plan can pin the same cards as an operator, but only gpus
+// records an explicit choice. Drafts omit empty card lists.
+export function draftGPUSelection(placement: unknown) {
+  if (!isObject(placement)) return;
+  const field = placement.gpus == null ? "gpu_indexes" : "gpus";
+  const indexes = placement[field];
+  if (Array.isArray(indexes)) return { field, indexes: indexes as number[] };
+}
+
 // requirementsToControls is the inverse of the payload's node requirements:
 // system labels to the hardware conditions ("key=value" picks), a node label
 // with one value to the label control, the node key to the pool of an
@@ -182,8 +191,8 @@ export function draftToFormValues(
     if (placement.tp != null) values.tp = placement.tp;
     if (placement.pp != null) values.pp = placement.pp;
     // An automatic draft names no GPUs: the scheduler picks them again.
-    if (Array.isArray(placement.gpus) && placement.gpus.length && (multi || manual))
-      values.gpu_indexes = placement.gpus;
+    const selection = draftGPUSelection(placement);
+    if (selection?.indexes.length && (multi || manual)) values.gpu_indexes = selection.indexes;
   }
   Object.assign(
     values,

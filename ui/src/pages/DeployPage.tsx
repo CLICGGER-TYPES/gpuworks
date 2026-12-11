@@ -38,7 +38,7 @@ import {
 } from "./deploy/deployParamApplicability";
 import DeployEditConfirmModal from "./deploy/DeployEditConfirmModal";
 import { DeployEditContext } from "./deploy/DeployEditContext";
-import { cloneIdentity, templateSpecKey } from "./deploy/deployDraftValues";
+import { cloneIdentity, draftGPUSelection, templateSpecKey } from "./deploy/deployDraftValues";
 import { DeployEditBack, DeployEditTitle } from "./deploy/DeployEditTitle";
 import useDeployDraftSetup from "./deploy/useDeployDraftSetup";
 import useDeployEditMode, { type OpenedDeployment } from "./deploy/useDeployEditMode";
@@ -131,11 +131,12 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
   const { t, i18n } = useTranslation("deploy");
   const [form] = Form.useForm();
   const watchOptions = { form, preserve: true } as const;
-  const [deployMode, setDeployMode] = useState<"quick" | "expert">("quick");
   const navigate = useNavigate();
   const location = useLocation();
   const { queryTemplateID, querySpecName, querySpecSource, queryModelID, queryFocus } =
     useMemo(() => deploymentQuery(location.search), [location.search]);
+  const editGPUs = opened?.mode === "edit" && queryFocus.includes("gpu_indexes");
+  const [deployMode, setDeployMode] = useState<"quick" | "expert">(editGPUs ? "expert" : "quick");
   // The form of a deployment's draft starts from the draft (a clone starts
   // from a copy with its own names); the dictionary keys the deployment leaves
   // unstated are filled in once the engine profile is known.
@@ -160,7 +161,11 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
     // deployment itself says when the platform places it.
     if (opened.deployment?.placement_mode === "auto" && values.units_placement)
       values.units_placement = "auto";
-    return opened.mode === "from" ? cloneIdentity(values) : values;
+    if (opened.mode === "edit") return values;
+    // A new deployment inherits explicit choices only. A confirmed plan
+    // belongs to the original deployment.
+    if (draftGPUSelection(opened.draft.deployment.placement)?.field === "gpu_indexes") delete values.gpu_indexes;
+    return cloneIdentity(values);
   });
   const touchedRef = useRef(false);
   // The form never lists the fleet: what the online nodes carry comes from
@@ -502,6 +507,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
                 </>
               ) : (
                 <DeployExpertTabs
+                  initialTab={editGPUs ? "resource" : undefined}
                   engineProfile={engineProfile}
                   startTimeoutDefaultSec={startTimeoutDefaultSec}
                   templateShmBytes={selectedTemplateSpec?.spec.shm_bytes}

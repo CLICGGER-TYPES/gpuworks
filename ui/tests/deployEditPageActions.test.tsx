@@ -208,6 +208,43 @@ async function loaded(url = "/deploy?edit=5") {
 const prefixPosition = (label = "Prefix caching") =>
   (screen.getAllByLabelText(label)[0].closest(".ant-select") as HTMLElement).querySelector(".ant-select-selection-item")?.textContent;
 
+test("the GPU selection link opens the existing editor on its resource tab", async () => {
+  await loaded("/deploy?edit=5&focus=gpu_indexes");
+  const tab = await screen.findByRole("tab", { name: deployLocale.page.step.resource });
+  assert.equal(tab.getAttribute("aria-selected"), "true");
+  const picker = screen.getByRole("combobox", { name: deployLocale.resource.gpuSelection });
+  assert.equal(picker.id, "gpu_indexes");
+  assert.equal(calls.saves.length, 0);
+});
+
+test("the resource editor shows a plan pin and the edit preview and save keep its original field", async () => {
+  const original = draft();
+  const placement = { tp: 1, gpu_indexes: [0] };
+  draftAnswer = async () => ({ ...original, deployment: { ...original.deployment, placement } });
+  const user = await loaded("/deploy?edit=5&focus=gpu_indexes");
+  const resources = await screen.findByRole("tabpanel", { name: deployLocale.page.step.resource });
+  await within(resources).findByRole("combobox", { name: deployLocale.resource.gpuSelection });
+  await within(resources).findByText(/^GPU 0 · /);
+  await waitFor(() => assert.deepEqual(calls.evaluate.at(-1)?.placement, placement));
+  await user.clear(replicasInput());
+  await user.type(replicasInput(), "3");
+  await waitFor(() => assert.equal(reviewButton().disabled, false));
+  await user.click(reviewButton());
+  const dialog = await screen.findByRole("dialog");
+  assert.deepEqual(calls.dryRuns.at(-1)?.body.deployment.placement, placement);
+  await user.click(within(dialog).getByRole("button", { name: deployLocale.edit.ok.save }));
+  await waitFor(() => assert.equal(calls.saves.length, 1));
+  assert.deepEqual(calls.saves[0].body.deployment.placement, placement);
+});
+
+test("clone and modify does not turn a source deployment's plan pin into manual consent", async () => {
+  const source = draft();
+  draftAnswer = async () => ({ ...source, deployment: { ...source.deployment, placement: { tp: 1, gpu_indexes: [0] } } });
+  await loaded("/deploy?from=5");
+  await waitFor(() => assert.ok(calls.evaluate.length > 0));
+  assert.deepEqual(calls.evaluate.at(-1)?.placement, { tp: 1 });
+});
+
 test("a refused save stays in the dialog beside the choice that met it", async () => {
   const user = await loaded();
   saveAnswer = async () => { throw new APIError("DEPLOYMENT_EDIT_APPLY_INVALID", { apply: "all", options: "none" }, "bad apply", 400); };

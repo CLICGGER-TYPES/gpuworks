@@ -1,5 +1,6 @@
 import type { EngineProfile, Node } from "../../api";
 import { deployDraftPayload } from "./deployHelpers";
+import { draftGPUSelection } from "./deployDraftValues";
 
 type Obj = Record<string, unknown>;
 
@@ -71,6 +72,17 @@ export function editPayload(
   // The form owns tp, pp and the GPU list of a placement; the rest of the
   // stored placement (a multi-node deployment's units) is the deployment's.
   const storedPlacement = isObject(base.request.placement) ? base.request.placement : {};
+  const original = draftGPUSelection(storedPlacement);
+  const placement = body.placement;
+  const sameNode = base.locked.includes("node_uuid") || body.node_uuid === base.request.node_uuid;
+  // Keep the confirmed plan's provenance when editing other parameters.
+  // The same ordinal selected on another node names a different card.
+  if (original?.field === "gpu_indexes" && base.request.placement_mode !== "auto" &&
+      sameNode && isObject(placement) &&
+      Array.isArray(placement.gpus) && stableStringify(placement.gpus) === stableStringify(original.indexes)) {
+    placement.gpu_indexes = original.indexes;
+    delete placement.gpus;
+  }
   if (Array.isArray(storedPlacement.units))
     body.placement = { ...((body.placement as Obj | undefined) ?? {}), units: storedPlacement.units };
 
