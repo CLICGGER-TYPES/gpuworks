@@ -103,7 +103,7 @@ func TestBundleRelativePathRejectsTraversal(t *testing.T) {
 
 func TestExtractLibvgpuConcurrent(t *testing.T) {
 	if !LibvgpuAvailable() {
-		t.Skip("libvgpu.so is an x86-64 asset and is not embedded in this binary")
+		t.Skip("this binary does not embed libvgpu")
 	}
 	dest := filepath.Join(t.TempDir(), "dgpu", "libvgpu.so")
 	const workers = 8
@@ -199,7 +199,10 @@ func TestEmbedKeepsOnlyThisArchitecture(t *testing.T) {
 	if _, err := files.ReadFile(probe); err == nil {
 		t.Fatalf("embedded partition probe %s", probe)
 	}
-	if runtime.GOARCH == "arm64" && LibvgpuAvailable() {
-		t.Fatal("arm64 agent embedded libvgpu.so")
+	if _, err := files.ReadFile(libvgpuAssets[other]); err == nil {
+		t.Fatalf("embedded libvgpu for %s", other)
+	}
+	if libvgpuAssets[runtime.GOARCH] != "" && !LibvgpuAvailable() {
+		t.Fatalf("%s agent did not embed a real libvgpu", runtime.GOARCH)
 	}
 }

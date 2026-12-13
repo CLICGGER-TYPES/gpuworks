@@ -2,7 +2,7 @@
 
 | 厂商/框架 | 探测 | 整卡部署 | dGPU | 拓扑/备注 |
 |---|---|---|---|---|
-| NVIDIA / CUDA | nvidia-smi、sysfs | Docker、runveil、nerdctl、Kubernetes、Slurm | HAMi libvgpu.so（x86_64，glibc ≥ 2.17） | 支持 CUDA/NCCL 拓扑；驱动库由宿主机提供；SGLang Mooncake RDMA PD（`sglang-nvidia-mooncake-rdma`，未验证）限定 Docker/nerdctl |
+| NVIDIA / CUDA | nvidia-smi、sysfs | Docker、runveil、nerdctl、Kubernetes、Slurm | HAMi libvgpu.so（amd64 + arm64，glibc ≥ 2.17；arm64 已在 GB10 实测限额生效，Thor 未验证） | 支持 CUDA/NCCL 拓扑；驱动库由宿主机提供；SGLang Mooncake RDMA PD（`sglang-nvidia-mooncake-rdma`，未验证）限定 Docker/nerdctl |
 | 昇腾 / CANN | npu-smi、驱动和 CANN 事实 | Docker + Ascend runtime；部分环境 runveil | vcann-rt；能力取决于宿主机 device-share 权限 | 外层/内层 CANN 版本不能混为一个结论 |
 | AMD / ROCm | amdgpu sysfs、KFD | Linux amd64、Docker/nerdctl/runveil/Kubernetes 上的整卡部署；上游 vLLM ROCm 镜像已在 MI325X（gfx942）与 AMD395（gfx1151）单卡 BF16 文本推理实测，其余组合逐档待验 | amd-dgpu 显存配额（rocm-slicing-shim，用户态；已在 MI300X/gfx942 的 Docker 与 runveil、MI325X 的 Kubernetes 下实测；Docker/nerdctl/runveil/Kubernetes） | 多机与 PP 经 vLLM mp 后端运行（RCCL 读取 NCCL_* 网络变量，已在两台 MI325X 上实测 PP=2 与跨机 TP=2）；vLLM sleep/wake（L1/L2）与 PD（`vllm-nixl-ucx`，以太网 UCX TCP）已在 MI300X 上实测；这不是对所有 AMD 卡或 ROCm 组合的兼容性承诺 |
 | PPU / HGGC | ppu-smi | provider/runtime 依赖 | ppu-slicing-shim 显存配额与加权 QoS（Docker、Kubernetes） | 20/80 长负载已证明繁忙时吞吐权重，不是硬 SM 分区 |
@@ -22,7 +22,9 @@
 dGPU 不可用时，节点仍可使用整卡部署；平台不会把不满足 dGPU 条件的实例静默改成不限制显存的实例来启动。
 昇腾实测组合、CANN 和 runtime 细节见[昇腾矩阵](ascend-support-matrix.md)；PPU 未完成项见[开发台账](../dev/ledgers/ppu-support-gaps.md)。
 
-NVIDIA 统一内存卡（卡名为 `GB10`、`RTX Spark …`、`Thor` 的型号）与宿主机共用一个内存池，`nvidia-smi` 对其 `memory.total`、`memory.used` 可能回答 `[N/A]`。此时 agent 用宿主机 `/proc/meminfo` 补齐：容量取 `MemTotal`，已用量取 `MemTotal − MemAvailable`，即宿主机内存池的占用（含所有进程），不是 GPU 客户端单独的占用；驱动自己回答的数值不被覆盖。这类卡是片上 GPU，PCIe 链路宽度低于能力值不作为健康告警，链路降速仍会告警。Jetson Thor 目前只做到识别与上述容量、已用量、健康的处理，未在真机上验证；其上的引擎镜像、部署与 dGPU（HAMi 仅 x86_64）不在已验证范围内。
+NVIDIA 统一内存卡（卡名为 `GB10`、`RTX Spark …`、`Thor` 的型号）与宿主机共用一个内存池，`nvidia-smi` 对其 `memory.total`、`memory.used` 可能回答 `[N/A]`。此时 agent 用宿主机 `/proc/meminfo` 补齐：容量取 `MemTotal`，已用量取 `MemTotal − MemAvailable`，即宿主机内存池的占用（含所有进程），不是 GPU 客户端单独的占用；驱动自己回答的数值不被覆盖。这类卡是片上 GPU，PCIe 链路宽度低于能力值不作为健康告警，链路降速仍会告警。Jetson Thor 目前只做到识别与上述容量、已用量、健康的处理，未在真机上验证；其上的引擎镜像、部署与 dGPU 不在已验证范围内（arm64 资产已随 agent 提供，但未在 Thor 真机验证）。
+
+GB10 / RTX Spark 上 dGPU 限额已实测生效（限额、容器注入与运维同其它 NVIDIA 卡）。但这个 runner 镜像里的 sglang 在统一内存设备上按宿主机可用内存规划 KV 池（`get_available_gpu_memory` 在 integrated GPU 上取 `psutil.virtual_memory().available`），不读取 CUDA 限额；带 `vram_limit_gib` 的 sglang 部署必须把 `gpu_memory_utilization` 调到 `(限额 − 1.8GiB) / 宿主可用内存` 以下并留余量，否则启动时会撞上限额（GB10、20GiB 限额实测：0.1 可启动；0.2 仅在宿主同时被其它负载占用时通过）。vLLM 未验证。该行为属于引擎侧，平台只透传参数。
 
 Kubernetes 节点（见[接入 Kubernetes 集群](../how-to/connect-kubernetes.md)）支持 NVIDIA、昇腾、海光、PPU、AMD 与昆仑芯的整卡部署；dGPU 支持 NVIDIA HAMi-core、昇腾 vcann-rt、PPU ppu-slicing-shim 与 AMD rocm-slicing-shim，海光原生 vdev 在 Kubernetes 上不可用（仍只做整卡部署）。
 

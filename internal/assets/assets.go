@@ -1,7 +1,8 @@
 // Package assets embeds binary assets shipped inside the agent: the validated
-// static-nofd proot for the udocker runtime and the HAMi libvgpu built on
-// Rocky 8.4 with a GLIBC_2.17 symbol baseline, with a sha256 manifest for
-// integrity verification. Each agent binary embeds the files for its own
+// static-nofd proot for the udocker runtime and the HAMi libvgpu builds for
+// amd64 and arm64, each keeping a GLIBC_2.17 symbol baseline (the amd64 build
+// is compiled on Rocky 8.4), with a sha256 manifest for integrity
+// verification. Each agent binary embeds the files for its own
 // OS and architecture. The on-disk tree under bin/ remains the full set.
 package assets
 
@@ -44,11 +45,30 @@ func udockerBundleAssetForArch(goarch string) string {
 // Rocky/RHEL 8.4 and newer Ubuntu containers.
 const libvgpuPlaceholder = "PLACEHOLDER"
 
+// libvgpuAssets maps each host architecture to its embedded HAMi libvgpu.
+// Both builds keep the GLIBC_2.17 symbol baseline; the arm64 asset is the
+// upstream HAMi-core build for that architecture.
+var libvgpuAssets = map[string]string{
+	"amd64": "bin/libvgpu.so",
+	"arm64": "bin/libvgpu-arm64.so",
+}
+
+// libvgpuAssetName returns the embedded libvgpu path for this agent's
+// architecture, or "" when the architecture has no asset.
+func libvgpuAssetName() string {
+	return libvgpuAssets[goruntime.GOARCH]
+}
+
 // ExtractLibvgpu writes the embedded HAMi libvgpu.so to destPath and returns it.
-// Returns ErrLibvgpuUnavailable when only the placeholder is embedded (the real
-// .so is built from Project-HAMi/HAMi-core and swapped in at build time).
+// Returns ErrLibvgpuUnavailable when the architecture has no asset or only the
+// placeholder is embedded (the real .so is built from Project-HAMi/HAMi-core
+// and swapped in at build time).
 func ExtractLibvgpu(destPath string) (string, error) {
-	data, err := files.ReadFile("bin/libvgpu.so")
+	name := libvgpuAssetName()
+	if name == "" {
+		return "", ErrLibvgpuUnavailable
+	}
+	data, err := files.ReadFile(name)
 	if err != nil {
 		return "", err
 	}
@@ -80,7 +100,11 @@ func ExtractLibvgpu(destPath string) (string, error) {
 
 // LibvgpuAvailable reports whether a real libvgpu.so is embedded.
 func LibvgpuAvailable() bool {
-	data, err := files.ReadFile("bin/libvgpu.so")
+	name := libvgpuAssetName()
+	if name == "" {
+		return false
+	}
+	data, err := files.ReadFile(name)
 	if err != nil || len(data) < 4096 {
 		return false
 	}

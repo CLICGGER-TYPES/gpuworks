@@ -1097,9 +1097,10 @@ test-l4-cleanup-leaked:
 	CGO_ENABLED=0 $(GO) run ./test/l4/cmd/cleanup-leaked --run-id "$(GPUWORKS_CLOUD_TEST_RUN_ID)"
 
 .PHONY: check-libvgpu
-## check-libvgpu: enforce the glibc baseline of the embedded HAMi asset
+## check-libvgpu: enforce the glibc baseline of the embedded HAMi assets
 check-libvgpu:
 	./scripts/check_libvgpu_compat.sh
+	./scripts/check_libvgpu_compat.sh internal/assets/bin/libvgpu-arm64.so
 
 .PHONY: check-perftest
 ## check-perftest: enforce the library and symbol baseline of the embedded ib_write_bw

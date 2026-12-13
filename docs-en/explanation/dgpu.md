@@ -17,7 +17,7 @@ flowchart TB
   shim --> c2["Instance Container B<br/>Sees only its memory quota"]
 ```
 
-Implementations and upstreams per backend: NVIDIA uses [HAMi-core](https://github.com/Project-HAMi/HAMi-core) (`libvgpu.so`); Ascend uses vcann-rt from openEuler [ubs-virt](https://atomgit.com/openeuler/ubs-virt) (`libvruntime.so`), a software-level logical quota rather than the driver-level vNPU partitioning of Ascend `npu-smi`; PPU and AMD use ppu-slicing-shim (hooking the PPU HGGC runtime and HGML) and rocm-slicing-shim (`libvrocm.so`); Hygon uses native driver vdevs. Pinned upstream revisions and this repository's patches are listed in `build/runtime-assets/manifest.json`.
+Implementations and upstreams per backend: NVIDIA uses [HAMi-core](https://github.com/Project-HAMi/HAMi-core) (`libvgpu.so`); Ascend uses vcann-rt from openEuler [ubs-virt](https://atomgit.com/openeuler/ubs-virt) (`libvruntime.so`), a software-level logical quota rather than the driver-level vNPU partitioning of Ascend `npu-smi`; PPU and AMD use ppu-slicing-shim (hooking the PPU HGGC runtime and HGML) and rocm-slicing-shim (`libvrocm.so`); Hygon uses native driver vdevs. Pinned upstream revisions and this repository's patches are listed in `build/runtime-assets/manifest.json`; for the HAMi libvgpu binaries, see `build/runtime-assets/libvgpu/README.md`.
 
 - NVIDIA uses HAMi-core: libvgpu.so and CUDA environment variables. The quota is a hard GPU memory limit. HAMi enforces its compute cap by throttling kernel launches,
   which caps ordinary kernels, but does not constrain the CUDA graphs and cuBLAS used by vLLM by default. With multiple inference instances sharing one GPU, it cannot allocate compute proportionally,
@@ -71,7 +71,7 @@ If one is specified, only that backend can be used. Automatic placement does not
 With automatic placement, the deployment form determines whether dGPU can be enabled from the backends available on candidate nodes, not from the node chosen by the scheduler:
 when every GPU already has an instance, full GPU deployment cannot find a node, which is exactly when partitioning is needed most.
 
-<!-- translation-source-sha256: 7f57fd914c849458bb5e0f81c24a02c104f63de5acfc31e3867ce4a6d2bfa252 # What dGPU Is and Is Not -->
+<!-- translation-source-sha256: 2788d4797768dde81254867674e6d298ec198709d8c2992ce158dd9a9e0051b9 # What dGPU Is and Is Not -->
 
 <!-- translation-source-sha256: 543be05d41f0c90eb1a9a4a2f57ddeac69a700a145fdaccd7a69bb56a34eac9d ## Quota Changes: Immediate on the Platform, Engine-Dependent in Use -->
 
