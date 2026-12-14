@@ -109,15 +109,21 @@ for (const [path, heading, endpoint] of [
   });
 }
 
-test("tenants.manage alone does not mount the tenants page before the server offers it", async () => {
-  const reads = serve(() => manifest(adminActions), "admin");
-  mount("/tenants");
-  await screen.findByRole("heading", denied);
-  assert.deepEqual(reads, []);
-});
+for (const [reason, actions, tenantsAvailable] of [
+  ["has no offer", adminActions, false],
+  ["has no manage action", [], true],
+] as const) {
+  test(`a tenants page the server ${reason} is not found without reading tenants`, async () => {
+    const reads = serve(() => manifest([...actions], tenantsAvailable), "admin");
+    mount("/tenants");
+    await screen.findByText(locale.common.notFound.title);
+    assert.equal(screen.queryByRole("heading", denied), null);
+    assert.deepEqual(reads, []);
+  });
+}
 
 for (const path of [
-  "/nodes", "/dashboard", "/settings", "/tenants", "/Nodes", "/%6eodes",
+  "/nodes", "/dashboard", "/settings", "/Nodes", "/%6eodes",
   "/monitor/d/123", "/networks/guide", "/deploy", "/evaluations/123", "/nodes/123/terminal",
   "/zstack", "/kubernetes", "/ai-store/ai-model?detail=7",
 ]) {

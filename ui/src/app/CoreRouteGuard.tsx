@@ -4,6 +4,7 @@ import { Button } from "../components/ui/button";
 import { useConsoleActions } from "../extensions/featureAccess";
 import { useConsoleNavGroups } from "../extensions/shell";
 import { isNavItemAllowed, navGroups, navItemForPath } from "../navigation";
+import NotFoundPage from "../pages/NotFoundPage";
 import { Result } from "../ui-kit/Result";
 import { Spinner } from "../ui-kit/Spinner";
 import { firstPageOf } from "./FirstPage";
@@ -21,8 +22,12 @@ export default function CoreRouteGuard() {
   // that read would let a page issue requests before we know it is allowed.
   // The manifest deadline releases the wait even if the read hangs.
   if (manifest.state === "pending") return <Spinner label={t("consoleExtension.loading")} />;
-  // With an unread manifest, read pages report their own errors and the
-  // tenants page keeps its existing 404 until tenants.manage is granted.
+  // An offered page that the server does not offer is not found, even when
+  // its first path segment names a core section. The page also checks this
+  // before reading so unread manifests retain the same 404 behavior.
+  if (manifest.state === "answered" && match.item.offer && !isNavItemAllowed(match.item, manifest)) return <NotFoundPage />;
+  // Read and action pages the server does not offer through their ordinary
+  // action rules keep the localized access-denied response.
   if (manifest.state === "answered" && !isNavItemAllowed(match.item, manifest)) return <AccessDenied />;
   return <Outlet />;
 }
