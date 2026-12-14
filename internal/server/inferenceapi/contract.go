@@ -37,11 +37,8 @@ type Operation struct {
 	Type            string         `yaml:"type" json:"type"`
 	Endpoint        string         `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
 	Mode            string         `yaml:"mode,omitempty" json:"mode,omitempty"`
-	// ExampleInput is a working value for a text primary input (prompt,
-	// input, query) of a model that needs a particular format, such as
-	// PLaMo 2 Translate's tagged prompt. It only shapes the generated usage
-	// example and what the Playground starts with; requests are never
-	// changed by it.
+	// ExampleInput supplies usage examples for text primary inputs and
+	// declared inputs. Examples never rewrite actual requests.
 	ExampleInput map[string]string `yaml:"example_input,omitempty" json:"example_input,omitempty"`
 	// MaxReferenceImages is how many reference images an image edit accepts,
 	// each sent as one more "image" part of the multipart request. Only

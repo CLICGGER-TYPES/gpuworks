@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/sudowrappertest"
 )
 
@@ -50,6 +51,13 @@ func TestPrivilegedWriteThroughASudoWrapperIsRefused(t *testing.T) {
 	err := privilegedWrite(t, ExecRunner{Euid: func() int { return 1000 }, SudoPath: "sudo"}, target, "listen: 8800\n")
 	if !errors.Is(err, ErrPrivilegedStepUnconfirmed) {
 		t.Fatalf("write through the wrapper = %v, want ErrPrivilegedStepUnconfirmed", err)
+	}
+	var product *messages.ProductError
+	if !errors.As(err, &product) || product.Code() != messages.ErrorPrivilegedStepUnconfirmed {
+		t.Fatalf("write through the wrapper = %v, want code %s", err, messages.ErrorPrivilegedStepUnconfirmed)
+	}
+	if step := product.Params()["step"]; step != "gpuworks-atomic-write" {
+		t.Fatalf("params = %v, want the step the write runs", product.Params())
 	}
 	if _, statErr := os.Lstat(target); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("the empty run wrote %s: %v", target, statErr)

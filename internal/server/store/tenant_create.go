@@ -30,6 +30,13 @@ var (
 	// ErrTenantCapacityReached is wrapped, together with the capacity's
 	// own refusal, by a creation past the tenant capacity in force.
 	ErrTenantCapacityReached = errors.New("the tenant capacity is reached")
+	// ErrTenantCapacityNotRead is wrapped, together with the limit's
+	// refusal, by a creation while the capacity in force is not known yet
+	// (TenantLimit.NotRead).
+	ErrTenantCapacityNotRead = errors.New("the tenant capacity is not read yet")
+	// ErrTenantLimitMissing refuses a creation given no limit function, so
+	// a caller that forgets the capacity creates nothing.
+	ErrTenantLimitMissing = errors.New("a tenant is created only against a tenant capacity")
 )
 
 // validTenantSlug reports whether slug follows the rule: MinTenantSlug to
@@ -59,10 +66,14 @@ func cleanTenantName(name string) (string, error) {
 
 // TenantLimit is the tenant capacity a creation is judged against: at most
 // Max tenants, the default tenant counted, and the error a creation past it
-// is refused with (the capacity's owner's notice, pre-built).
+// is refused with (the capacity's owner's notice, or the core's own when no
+// owner sets one, pre-built). NotRead: the capacity in force is not known
+// yet, so every creation is refused with Refuse, whatever the tenants are,
+// to be tried again.
 type TenantLimit struct {
-	Max    int64
-	Refuse *messages.ProductError
+	Max     int64
+	Refuse  *messages.ProductError
+	NotRead bool
 }
 
 // NewTenant is what CreateTenant creates: the tenant and, optionally, its
@@ -94,11 +105,14 @@ type CreatedTenant struct {
 // them (ErrUsernameInvalid, ErrDisplayNameInvalid, auth.ErrPasswordPolicy),
 // its password hashed outside the transaction. Inside it, in order:
 //
-//   - the tenant capacity limit returns (nil, or a nil limit, for none) is
-//     judged against the tenants counted in the transaction; a creation
+//   - the tenant capacity limit returns (nil for none) is judged against
+//     the tenants counted in the transaction; a creation
 //     past it is refused with an error wrapping ErrTenantCapacityReached
 //     and the limit's Refuse (decision 11.4). It never touches existing
-//     tenants;
+//     tenants. A limit that is not read yet, before the transaction or
+//     in it, refuses with an error wrapping ErrTenantCapacityNotRead and
+//     its Refuse. A nil limit function is ErrTenantLimitMissing: a caller
+//     that means no capacity says so with a function returning nil;
 //   - a slug another tenant has is ErrTenantSlugTaken, the unique index
 //     behind the check;
 //   - the tenant is inserted, then the administrator as a member and its
@@ -129,10 +143,21 @@ func (s *Store) CreateTenant(ctx context.Context, n NewTenant, limit func() *Ten
 		}
 		admin = &nu
 	}
+	if limit == nil {
+		return CreatedTenant{}, ErrTenantLimitMissing
+	}
+	if l := limit(); l != nil && l.NotRead {
+		return CreatedTenant{}, fmt.Errorf("%w: %w", ErrTenantCapacityNotRead, l.Refuse)
+	}
 	var out CreatedTenant
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		out = CreatedTenant{}
-		if l := tenantLimit(limit); l != nil {
+		// Asked again here, so the judgement is of the capacity in force
+		// at the count; it may have stopped being known since.
+		if l := limit(); l != nil {
+			if l.NotRead {
+				return fmt.Errorf("%w: %w", ErrTenantCapacityNotRead, l.Refuse)
+			}
 			var count int64
 			if err := tx.Model(&Tenant{}).Count(&count).Error; err != nil {
 				return err
@@ -152,7 +177,7 @@ func (s *Store) CreateTenant(ctx context.Context, n NewTenant, limit func() *Ten
 		if err := tx.Create(&row).Error; err != nil {
 			return err
 		}
-		out.Tenant = TenantSummary(row)
+		out.Tenant = TenantSummary{ID: row.ID, Slug: row.Slug, Name: row.Name, CreatedAt: row.CreatedAt}
 		if admin != nil {
 			t, ttx := s.InTenant(row.ID), markTenant(tx, row.ID)
 			u, err := t.insertLocalUserTx(ttx, *admin)
@@ -170,12 +195,4 @@ func (s *Store) CreateTenant(ctx context.Context, n NewTenant, limit func() *Ten
 		return CreatedTenant{}, err
 	}
 	return out, nil
-}
-
-// tenantLimit is the limit limit returns, nil for a nil limit.
-func tenantLimit(limit func() *TenantLimit) *TenantLimit {
-	if limit == nil {
-		return nil
-	}
-	return limit()
 }

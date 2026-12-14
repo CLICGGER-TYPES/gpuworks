@@ -7,8 +7,10 @@ import (
 	"bufio"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -49,6 +51,42 @@ const fullDiskTmpfsEnv = "GPUWORKS_TEST_FULL_DISK_TMPFS"
 // must not fill a real filesystem.
 const maxFullDiskBytes = 512 << 20
 
+// fullDiskRoomBytes is what the test needs on the tmpfs besides the agent
+// cache: the databases and logs of a fresh server, with room to spare.
+const fullDiskRoomBytes = 64 << 20
+
+// fullDiskBytes is the tmpfs a fresh server of this build starts on with
+// room to spare. A build that embeds released agents extracts every one of
+// them into the data directory's agent-cache before it opens a database
+// (agentbin.PrepareForServer), so its fresh install is larger by the sum of
+// their manifest sizes; a source-only build has no manifest and no cache.
+// The cache is counted twice so that freeing the fillers still leaves half
+// the disk, as free() requires.
+func fullDiskBytes(t *testing.T) int64 {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(repoRoot(), "internal/server/agentbin/dl/agent-manifest.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return fullDiskRoomBytes
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Binaries map[string]struct {
+			Size int64 `json:"size"`
+		} `json:"binaries"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatalf("agent manifest: %v", err)
+	}
+	var cache int64
+	for _, b := range manifest.Binaries {
+		cache += b.Size
+	}
+	const mib = 1 << 20
+	return (fullDiskRoomBytes + 2*cache + mib - 1) / mib * mib
+}
+
 func requireUserNamespaces(t *testing.T) {
 	t.Helper()
 	if os.Getenv(fullDiskTmpfsEnv) != "" {
@@ -78,10 +116,14 @@ func newDiskFullRig(t *testing.T) *diskFullRig {
 	r := &diskFullRig{t: t, scratch: scratch, mount: filepath.Join(scratch, "fs"), stderr: filepath.Join(scratch, "server.stderr"), binary: buildBinary(t, "./cmd/gpuworks")}
 	r.addr = "127.0.0.1:" + freePort(t)
 	r.base = "http://" + r.addr
+	need := fullDiskBytes(t)
 	if mount := os.Getenv(fullDiskTmpfsEnv); mount != "" {
 		r.mount = mount
 		r.data = filepath.Join(mount, fmt.Sprintf("data-%d", time.Now().UnixNano()))
 		r.measure()
+		if r.total < need {
+			t.Fatalf("%s=%s is %d bytes; a fresh server of this build needs at least %d (its embedded agents are extracted into the data directory)", fullDiskTmpfsEnv, mount, r.total, need)
+		}
 		if err := os.Mkdir(r.data, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -97,7 +139,7 @@ func newDiskFullRig(t *testing.T) *diskFullRig {
 		t.Fatal(err)
 	}
 	r.holder = exec.Command("unshare", "-rm", "--propagation", "private", "sh", "-c",
-		`mount -t tmpfs -o size=64m tmpfs "$0" && mkdir "$0/data" && echo ready && exec sleep 3600`, r.mount)
+		`mount -t tmpfs -o size="$1" tmpfs "$0" && mkdir "$0/data" && echo ready && exec sleep 3600`, r.mount, fmt.Sprint(need))
 	out, err := r.holder.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

@@ -286,6 +286,21 @@ func firstAvailableWithBus(probers []Prober, onBus func(string) bool) Prober {
 				}
 			}
 		}
+		// A discovery-only vendor answers with a CLI that other vendors' hosts
+		// are left with. Yield to the workload vendor whose cards are physically
+		// on the bus, so the node keeps reporting the cards it runs workloads
+		// on and a driver that failed stays attributable. Without PCI evidence
+		// the registered order still applies.
+		if declared, known := accelerator.WorkloadRuntimeDeclared(p.Vendor()); known && !declared {
+			for _, other := range probers {
+				if other == nil || other.Vendor() == p.Vendor() {
+					continue
+				}
+				if workload, otherKnown := accelerator.WorkloadRuntimeDeclared(other.Vendor()); otherKnown && workload && onBus(other.Vendor()) {
+					return other
+				}
+			}
+		}
 		return p
 	}
 	return nil
@@ -374,7 +389,7 @@ func defaultProbers() []Prober {
 	// Keep the existing automatic-probe order stable. AMD is an explicit
 	// choice on mixed-vendor nodes; inserting it before NVIDIA would silently
 	// change which vendor the single-prober agent reports in auto mode.
-	return []Prober{&HygonProber{}, &AscendProber{}, &PPUProber{}, &KunlunProber{}, &SMIProber{}, &AppleProber{}, &AMDProber{}}
+	return []Prober{&HygonProber{}, &AscendProber{}, &PPUProber{}, &KunlunProber{}, &MetaXProber{}, &MooreThreadsProber{}, &SMIProber{}, &AppleProber{}, &AMDProber{}, &IluvatarProber{}}
 }
 
 func firstAvailable(probers []Prober) Prober {

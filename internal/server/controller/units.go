@@ -206,6 +206,12 @@ func (c *Controller) reconcileUnits(ctx context.Context, dep *store.Deployment, 
 			}
 			cleaned[slot.Key] = true
 		}
+		// A disabled tenant's replica waits before anything is picked for
+		// it (tenant_wait.go).
+		if c.tenantHolds(dep) {
+			placementResolved = false
+			break
+		}
 		// A replica whose instance failed is recovered, which a hold on its
 		// node does not stop (unit_recovery.go).
 		rec := c.recoveryOf(deployment, slot, attempts)

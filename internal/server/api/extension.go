@@ -64,11 +64,14 @@ type ExtensionDeps struct {
 	// 0102): the deployment writes that ask for more are judged against
 	// them and GET /api/v1/limits shows them; nil limits nothing.
 	CountLimits CountLimits
-	// TenantCapacity is the tenant capacity the compiled modules push
-	// (tenant_capacity@1, ADR 0136 decision 11.4), read with one atomic
-	// load: creating a tenant is judged against it in the creating
-	// transaction, and the tenant list's create refusal shows it. Nil, or
-	// a nil answer, limits nothing.
+	// TenantCapacity is the tenant capacity in force (tenant_capacity@1,
+	// ADR 0136 decision 11.4), as pushed state answers it: creating a
+	// tenant is judged against it in the creating transaction, and the
+	// tenant list's create refusal and the console manifest's tenants entry
+	// show it. A nil answer limits nothing
+	// (a table in force sets no capacity). Nil (no pushed state) holds the
+	// installation to its default tenant, as pushed state does while no
+	// extension's table is in force.
 	TenantCapacity func() *store.TenantLimit
 }
 

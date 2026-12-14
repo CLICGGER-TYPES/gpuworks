@@ -236,6 +236,12 @@ const (
 	RejectBadToken      = "bad_token"      // node token missing or unrecognised
 	RejectProtoMismatch = "proto_mismatch" // no overlapping protocol version
 	RejectStaleSession  = "stale_session"  // data lane SessionID does not match the node's current ctrl session; or a relayed ctrl session another connection replaced
+	// RejectGrowthRefused refuses the first connection of a node that has
+	// never joined while the server refuses growth (ADR 0131): a node that
+	// joins is growth. Reject.Code is the limit's refusal code. Nodes that
+	// joined before keep connecting; the agent connects again after its
+	// wait and joins once the limit lifts.
+	RejectGrowthRefused = "growth_refused"
 )
 
 // Envelope is one control-plane message on the ctrl stream.
@@ -301,7 +307,11 @@ type Hello struct {
 // Reject explains why a connection is being closed. It is sent before the
 // socket is closed so agents can log an actionable reason instead of only EOF.
 type Reject struct {
-	Reason string `json:"reason"` // bad_token | proto_mismatch | stale_session
+	Reason string `json:"reason"` // bad_token | proto_mismatch | stale_session | growth_refused
+	// Code is the product error code behind the reason, when there is
+	// one: for RejectGrowthRefused the code of the limit that refuses
+	// growth. An agent logs it; it never acts on its value.
+	Code   string `json:"code,omitempty"`
 	Detail string `json:"detail,omitempty"`
 }
 

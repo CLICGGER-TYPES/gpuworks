@@ -23,11 +23,11 @@ func (s *Store) TenantPage(ctx context.Context, offset, limit int) ([]TenantSumm
 	if err != nil {
 		return nil, 0, err
 	}
-	rows := []TenantSummary{}
+	var rows []tenantRow
 	if err := s.reader().WithContext(ctx).Raw(tenantPageSQL, limit, offset).Scan(&rows).Error; err != nil {
 		return nil, 0, err
 	}
-	return rows, total, nil
+	return tenantSummaries(rows), total, nil
 }
 
 // CountTenants is the number of tenants, the default tenant counted: what
@@ -52,14 +52,11 @@ func (s *Store) RenameTenant(ctx context.Context, id TenantID, name string) (Ten
 	}
 	var out TenantSummary
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var rows []TenantSummary
-		if err := tx.Raw(tenantByIDSQL, id).Scan(&rows).Error; err != nil {
+		row, err := tenantRowTx(tx, id)
+		if err != nil {
 			return err
 		}
-		if len(rows) == 0 {
-			return ErrTenantNotFound
-		}
-		out = rows[0]
+		out = row.summary()
 		if out.Name == clean {
 			return nil
 		}
@@ -80,4 +77,4 @@ func (s *Store) RenameTenant(ctx context.Context, id TenantID, name string) (Ten
 }
 
 // tenantPageSQL reads one page of tenants in primary-key order.
-const tenantPageSQL = `SELECT id, slug, name, created_at FROM tenants ORDER BY id LIMIT ? OFFSET ?`
+const tenantPageSQL = `SELECT ` + tenantColumns + ` FROM tenants ORDER BY id LIMIT ? OFFSET ?`

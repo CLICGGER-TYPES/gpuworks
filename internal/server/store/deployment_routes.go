@@ -17,6 +17,14 @@ func (s *Store) DeploymentIDs() ([]uint, error) {
 	return ids, err
 }
 
+// DeploymentIDsInTenant lists the ids of tenant's deployments, without
+// loading the rows: one range of idx_deployments_tenant.
+func (s *Store) DeploymentIDsInTenant(tenant TenantID) ([]uint, error) {
+	var ids []uint
+	err := acrossTenants(s.reader()).db.Model(&Deployment{}).Where("tenant_id = ?", tenant).Order("id").Pluck("id", &ids).Error
+	return ids, err
+}
+
 // DeploymentIDsOnNodes lists the deployments with an instance, in any state,
 // on one of the nodes named by UUID. unknown reports that some UUID matched no
 // node: a deleted node's instances can no longer be found through it, so the

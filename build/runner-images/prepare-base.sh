@@ -52,8 +52,15 @@ labels = {k: v for k, v in (c.get("Labels") or {}).items()
                        "org.opencontainers.image.url", "org.opencontainers.image.source")}
 if labels:
     print("LABEL " + " ".join('%s="%s"' % (k, str(v).replace('"', '\\"')) for k, v in labels.items()))
+# Upstream DTK bases sometimes bake single-arch ROCBLAS_TENSILE_LIBPATH (e.g.
+# library_gpu5 for gfx936) and GPU_ARCHS=gfx936 even though AMDGPU_TARGETS and
+# /opt/dtk/lib/rocblas/library_gpu* ship all DCU archs, which crashes K100_AI
+# (gfx928) on the first GEMM. Drop them so rocBLAS selects the host arch at run time.
+drop_env = {"ROCBLAS_TENSILE_LIBPATH", "GPU_ARCHS"}
 for env in (c.get("Env") or []):
     k, _, v = env.partition("=")
+    if k in drop_env:
+        continue
     print('ENV %s="%s"' % (k, v.replace('"', '\\"')))
 if c.get("User"):       print("USER " + c["User"])
 if c.get("WorkingDir"): print("WORKDIR " + c["WorkingDir"])

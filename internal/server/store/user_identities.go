@@ -82,7 +82,8 @@ func (t *TenantStore) UserPage(offset, limit int) ([]User, int64, error) {
 
 // FindUserByIdentity answers the account linked to (source, subject) when it
 // may sign in: ErrNotFound when no account is linked, and, with no account,
-// ErrUserDisabled when the linked one is disabled or an AccountLockedError
+// ErrTenantDisabled when its tenant is disabled, ErrUserDisabled when the
+// linked one is disabled or an AccountLockedError
 // when it is locked, so a sign-in through an identity source cannot skip the
 // state check (ADR 0085 decisions 5 and 7, ADR 0100 decision 1). The pair is the
 // only key, never a username or an email. An administrator who needs the
@@ -103,6 +104,9 @@ func (t *TenantStore) FindUserByIdentity(source, subject string) (*User, error) 
 	}
 	u, err := t.UserByID(identity.UserID)
 	if err != nil {
+		return nil, err
+	}
+	if err := tenantRefusalTx(t.s.reader(), u.TenantID); err != nil {
 		return nil, err
 	}
 	if err := AccountRefusalWithLock(u, AccountUseSignIn, time.Now().UTC()); err != nil {

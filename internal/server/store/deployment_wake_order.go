@@ -21,7 +21,8 @@ type WakeRecord struct {
 // instance back for as long as that entry says it may still land
 // (planning.WakesHeldBack), so the order is never written without it. A
 // failure to write either rolls both back and is returned. An empty Code
-// writes the order alone.
+// writes the order alone. A deployment of a disabled tenant is not woken
+// (ErrTenantDisabled).
 func (s *Store) OrderWake(dep *Deployment, uuids []string, whole bool, rec WakeRecord) error {
 	var ev InstanceEvent
 	var cards []EventCard
@@ -35,6 +36,12 @@ func (s *Store) OrderWake(dep *Deployment, uuids []string, whole bool, rec WakeR
 		params, cards = s.schedulingPlacement(rec.Code, "", params)
 	}
 	err := s.db.Transaction(func(tx *gorm.DB) error {
+		// Waking takes cards again: new work, refused while the tenant is
+		// disabled (ADR 0100 decision 5), an operator's and a schedule's
+		// wake alike.
+		if err := deploymentTenantRefusalTx(tx, dep.ID); err != nil {
+			return err
+		}
 		var err error
 		if whole {
 			err = orderDeploymentSleep(tx, dep.ID, 0, "")

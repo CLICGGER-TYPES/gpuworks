@@ -75,6 +75,20 @@ func TestEveryCheckHasAProbe(t *testing.T) {
 	}
 }
 
+func TestMetaXHasNoUnverifiedCardCheckProbe(t *testing.T) {
+	for _, check := range CardChecks(VendorMetaX) {
+		if check.ID == CheckRuntime {
+			t.Fatal("MetaX exposes a runtime check that cannot run")
+		}
+	}
+	for _, check := range []string{CheckVendorHealth, CheckRuntime} {
+		card := HealthCard{Vendor: VendorMetaX, BDF: "0000:0f:00.0", Index: 0}
+		if got := CardCheckProbe(check, card); got != "" {
+			t.Errorf("MetaX %s probe = %q, want no unverified command", check, got)
+		}
+	}
+}
+
 func TestPeerMemoryModuleAndFix(t *testing.T) {
 	for vendor, want := range map[string]string{VendorPPU: "alixpu_peermem", VendorNVIDIA: "nvidia_peermem", VendorAscend: "", VendorHygon: ""} {
 		if got := PeerMemoryModule(vendor); got != want {

@@ -135,3 +135,17 @@ and captures graphs, which makes it markedly slower than later starts; set the d
 7200 seconds. This is a
 functional check only: no long-context, full-concurrency or performance runs. x86 910B was not run (the overlay is
 checked against the ARM64 image's sources and refuses to start on different ones).
+
+## Hygon BW1000 profiles (4-card W4A8 + EAGLE / 8-card W8A8 + DFlash2)
+
+Both profiles use the pre-patched `gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r3` image (publicly pullable from Docker Hub, quay.io, and Huawei SWR), bundling HCU fused mHC pre/post kernels, HCU `FusedRMSNormGated`, BW1000 `E=36, N=2048` W8A8 MoE tuning tables, BF16-MFMA fused Hadamard-128 + standard TP+EP W4A8 DeepGEMM dispatch, and HCU NextN quantization prefix fixes:
+
+| Profile | Hardware & Weights | Single-stream decode (chat / code / math) | 32-conc aggregate throughput | Accuracy & Long-context |
+| --- | --- | --- | --- | --- |
+| `w8a8-sglang-hygon-bw-tp8-dflash2` | 8 × BW1000 64 GiB, INT8 + DFlash2 block 8 | **59.5 / 90.5 / 73.0 tok/s** | **717.1 tok/s** | GSM8K first 100 **97%**, NIAH 4K–30K **5/5**, 30K hot reuse **92.3%** |
+| `w4a8-sglang-hygon-bw-tp4-eagle` | 4 × BW1000 64 GiB, W4A8 + built-in EAGLE/MTP | **46.0 / 52.6 / 55.7 tok/s** | **426.2 tok/s** | GSM8K first 100 **99%**, NIAH 4K–30K **5/5**, 30K hot reuse **92.3%** |
+
+- **8-card W8A8 + DFlash2**: uses ModelScope `Apsara-Stack/GLM-5.3-Flash-INT8` and `incoai/GLM-5.3-Flash-DFlash2` with `--custom-all-reduce-backend native` and 128K context, achieving **7.18x** single-stream code speedup and **2.33x** 32-concurrency speedup over the unoptimized baseline.
+- **4-card W4A8 + EAGLE**: uses ModelScope `baidu-aicapx/GLM-5.3-Flash-MoE-W4A8-INT8-Dynamic` with `SGLANG_W4A8_MOE_DOWN_HADAMARD_SIZE=128` for the checkpoint's block-128 Sylvester Hadamard down-projection transform, standard TP4+EP4 DeepGEMM, and the built-in layer-45 MTP head (mean accept length **3.26**). Per-card weights take 43.91 GiB target + 1.88 GiB draft with 9.26 GiB free headroom at 64K context.
+- **Zero-cache cold Prefill (4K–64K)**: 8-card sustains **4,855–5,552 tok/s** single-stream (64K TTFT 12.58 s) and **5,771 tok/s** aggregate at 8K×16 concurrency; 4-card sustains **4,172–4,649 tok/s** single-stream (64K TTFT 15.52 s) and **4,931 tok/s** aggregate at 4K×8 concurrency (~1.7x per-card Prefill efficiency).
+- Measured on 2026-12-11 (driver `6.3.31-V1.5.3.beta`, reasoning parser and single/parallel tool calling verified).

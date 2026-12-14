@@ -20,7 +20,7 @@ func TestReenrollAfterRejectGivesAFreshTokenOnlyForAnUnknownOne(t *testing.T) {
 	}
 	// Any other rejection is not about the token: no enrollment is asked.
 	before := calls
-	for _, reason := range []string{"proto_mismatch", "stale_session", ""} {
+	for _, reason := range []string{"proto_mismatch", "stale_session", "growth_refused", ""} {
 		if _, ok := a.reenrollAfterReject(context.Background(), &conn.RejectError{Reason: reason}, "old"); ok {
 			t.Fatalf("a %q rejection re-enrolled", reason)
 		}

@@ -15,7 +15,12 @@ const META: Record<string, { color: string; mark: string }> = {
   ppu: { color: "#1677ff", mark: "P" },
   hygon: { color: "#6b4fbb", mark: "H" },
   kunlunxin: { color: "var(--brand)", mark: "K" },
+  iluvatar: { color: "#0b6fd6", mark: "I" },
+  metax: { color: "var(--brand)", mark: "M" },
   apple: { color: "#555555", mark: "M" },
+  // The vendor's own mark ships under public/vendor-logos, so the letter is
+  // only the fallback: Apple already holds "M", hence T for 摩尔线程's Threads.
+  mthreads: { color: "#d6002a", mark: "T" },
   unknown: { color: "#8c8c8c", mark: "?" },
 };
 export { vendorForFramework };

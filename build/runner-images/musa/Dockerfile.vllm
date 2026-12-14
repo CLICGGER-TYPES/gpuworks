@@ -1,0 +1,41 @@
+# vLLM on MUSA (Moore Threads), from the vendor's own public vllm-openai
+# image. The MUSA stack is not redistributed as pip wheels or apt packages the
+# way ROCm is: torch_musa, the MUSA toolkit, muDNN, MCCL and the vendor's
+# flash-attention are all installed inside that image, so the base is the
+# vendor's and this layer only adds the platform's self-description.
+#
+# The base is pinned by digest in matrix.yaml. Do not move it to a mutable tag:
+# a MUSA user space paired with a host driver it was not built for does not
+# fail loudly, it degrades model output (see musa/README.md).
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+USER root
+ARG ENGINE_VERSION
+ARG FRAMEWORK_VERSION
+ARG IMAGE_ID
+ARG IMAGE_REVISION
+ARG REQUIRES="engine"
+COPY musa/write_manifest.py /opt/gpuworks/musa/write_manifest.py
+COPY shared/assert_requires.sh /opt/gpuworks/shared/assert_requires.sh
+ENV GPUWORKS_EXPECT_ENGINE=vllm GPUWORKS_EXPECT_ENGINE_VERSION=${ENGINE_VERSION}
+# The MUSA toolkit's own shared libraries live under /usr/local/musa/lib and
+# the vendor's images do not put that directory on the loader's path, so
+# importing torch_musa fails with "libmufft.so.1: cannot open shared object
+# file" unless the caller exports LD_LIBRARY_PATH (measured 2026-12-02 on the
+# vendor's S4000 vLLM image). The loader path belongs to the image, not to a
+# template's environment or to the agent's device grant, so it is registered
+# here once.
+RUN printf '%s\n' /usr/local/musa/lib > /etc/ld.so.conf.d/gpuworks-musa.conf \
+    && ldconfig \
+    && ldconfig -p | grep -q libmufft \
+    && ENGINE=vllm python3 /opt/gpuworks/musa/write_manifest.py \
+    && ENGINE=vllm bash /opt/gpuworks/shared/assert_requires.sh
+LABEL org.opencontainers.image.title="gpuworks-runner" \
+      org.opencontainers.image.vendor="gpuworks" \
+      org.opencontainers.image.revision="${IMAGE_REVISION}" \
+      io.gpuworks.image.id="${IMAGE_ID}" \
+      io.gpuworks.engine="vllm" \
+      io.gpuworks.engine.version="${ENGINE_VERSION}" \
+      io.gpuworks.framework="musa" \
+      io.gpuworks.framework.version="${FRAMEWORK_VERSION}" \
+      io.gpuworks.requires="${REQUIRES}"

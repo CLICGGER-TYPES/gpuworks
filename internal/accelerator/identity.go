@@ -85,6 +85,16 @@ func kunlunArch(archID, _ string) Arch {
 	return Arch{ID: archID}
 }
 
+// mthreadsArch keeps the MUSA architecture identity the prober read off the
+// card. The reported id is already the vendor's own spelling (mp_22 for the
+// S4000's quyuan2), so there is nothing to derive from it.
+func mthreadsArch(archID, _ string) Arch {
+	if archID == "" {
+		return Arch{}
+	}
+	return Arch{ID: archID, Family: archID}
+}
+
 // StoredArchID is the ArchID kept for a reported GPU. NVIDIA's sm_XY is a
 // function of the compute capability, so it is not kept when the capability
 // is; every other vendor's ArchID is the raw identity its probe found.

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -19,8 +20,9 @@ import (
 // state live here too. The budget account_state_reads_outside_refusal
 // counts reads anywhere else and stays at zero.
 //
-// Step 1 of ADR 0100 has no tenant states yet: the tenant's state joins the
-// refusal when tenants can be disabled (step 2).
+// A tenant is enabled or disabled (step 2): its columns (tenants.disabled_at,
+// disable_reason) are read here too, by TenantRefusal and the tenant
+// reads' columns, and written here by DisableTenant and EnableTenant.
 
 // AccountUse is what an account is used for at a check (decision 7).
 type AccountUse uint8
@@ -72,7 +74,8 @@ func (e *AccountLockedError) Error() string        { return ErrAccountLocked.Err
 func (e *AccountLockedError) Is(target error) bool { return target == ErrAccountLocked }
 
 // AccountRefusalError is the product error an account refusal (ADR 0100
-// decision 1) is told to the account's holder with: USER_DISABLED for
+// decision 1) is told to the account's holder with: TENANT_DISABLED for
+// ErrTenantDisabled (decision 5), USER_DISABLED for
 // ErrUserDisabled, ACCOUNT_LOCKED with the lock's reason and end for an
 // AccountLockedError. ok is false for any other error, a lock refusal
 // without its lock included (a session read has nothing to tell). It is the
@@ -80,6 +83,8 @@ func (e *AccountLockedError) Is(target error) bool { return target == ErrAccount
 func AccountRefusalError(err error) (*messages.ProductError, bool) {
 	var locked *AccountLockedError
 	switch {
+	case errors.Is(err, ErrTenantDisabled):
+		return messages.TenantDisabled(), true
 	case errors.Is(err, ErrUserDisabled):
 		return messages.UserDisabled(), true
 	case errors.As(err, &locked):
@@ -380,90 +385,142 @@ func (s *Store) accountChanged(tenant TenantID, id uint, c accountChange) {
 	s.publishAccountState(tenant, id, c.state)
 }
 
-// AccountActions are the state changes an administrator can make to an
-// account now (ADR 0100 decision 1), decided here so the console shows
-// them as they are: Lock unless the floor forbids it (a locked account can
-// be locked again with another reason or end), Unlock while a lock is in
-// force, Disable while enabled and the floor allows, Enable while disabled,
-// RevokeAPIKeys while the account has an unrevoked key. GrantAdmin and
-// RevokeAdmin (ADR 0136 decision 1) are never open in the default tenant,
-// whose role is fixed; elsewhere GrantAdmin while the account is a member
-// and RevokeAdmin while it is an administrator.
-type AccountActions struct {
-	Lock, Unlock, Disable, Enable, RevokeAPIKeys bool
-	GrantAdmin, RevokeAdmin                      bool
+// Tenant states (ADR 0100 decision 5). A disabled tenant's accounts cannot
+// sign in or manage, its platform tokens and API keys are refused, and its
+// new work is refused; what runs keeps running. The default tenant is never
+// disabled (a CHECK of migration 318 holds it too).
+
+// tenantColumns are the columns every tenant read selects, the state
+// included, into tenantRow.
+const tenantColumns = "id, slug, name, created_at, disabled_at, disable_reason"
+
+// tenantRow is one tenant as tenantColumns reads it.
+type tenantRow struct {
+	ID            TenantID
+	Slug, Name    string
+	CreatedAt     time.Time
+	DisabledAt    *time.Time
+	DisableReason *string
 }
 
-// AccountView is an account's state as the administration shows it: the
-// state, its active API keys (unrevoked) and the actions open now.
-type AccountView struct {
-	AccountStateView
-	APIKeysActive int
-	Actions       AccountActions
-}
-
-// AccountViews is the view of each of users, accounts of the tenant, in
-// order, at one time: two queries whatever the number of accounts, one
-// grouped count of their unrevoked API keys by owner (activeAPIKeys) and,
-// when one of them is on it, one count of the local administrators' floor.
-func (t *TenantStore) AccountViews(users []User) ([]AccountView, error) {
-	now := time.Now().UTC()
-	keys, err := t.activeAPIKeys(users)
-	if err != nil {
-		return nil, err
+func (r tenantRow) summary() TenantSummary {
+	out := TenantSummary{ID: r.ID, Slug: r.Slug, Name: r.Name, CreatedAt: r.CreatedAt}
+	if r.DisabledAt != nil && r.DisableReason != nil {
+		out.Disabled = &TenantDisable{Reason: *r.DisableReason, Since: *r.DisabledAt}
 	}
-	onFloor := func(u *User) bool { return u.IsLocalAdmin() && AccountRefusal(u, AccountUseSignIn, now) == nil }
-	var floor int64 = -1
-	out := make([]AccountView, len(users))
-	for i := range users {
-		u := &users[i]
-		// Disabling or locking u keeps the floor when u is not on it, or
-		// another one is.
-		keeps := true
-		if onFloor(u) {
-			if floor < 0 {
-				if floor, err = t.s.signInAdminCount(t.s.reader(), now, 0); err != nil {
-					return nil, err
-				}
-			}
-			keeps = floor > 1
+	return out
+}
+
+// LoadTenantStates builds the snapshot of the disabled tenants from the
+// table.
+func (s *Store) LoadTenantStates(ctx context.Context) error {
+	s.tenantStates.load.Lock()
+	defer s.tenantStates.load.Unlock()
+	var ids []TenantID
+	if err := s.reader().WithContext(ctx).Raw(`SELECT id FROM tenants WHERE disabled_at IS NOT NULL`).Scan(&ids).Error; err != nil {
+		return fmt.Errorf("read tenant states: %w", err)
+	}
+	m := make(map[TenantID]struct{}, len(ids))
+	for _, id := range ids {
+		m[id] = struct{}{}
+	}
+	s.tenantStates.disabled.Store(&m)
+	return nil
+}
+
+// tenantRefusalTx is TenantRefusal read from the row in db (a write
+// transaction), for the checks that must see a disable committed by any
+// process at once: a sign-in and a new management session.
+func tenantRefusalTx(db *gorm.DB, id TenantID) error {
+	if id == DefaultTenantID {
+		return nil
+	}
+	var off int64
+	if err := db.Raw(`SELECT count(*) FROM tenants WHERE id = ? AND disabled_at IS NOT NULL`, id).Scan(&off).Error; err != nil {
+		return fmt.Errorf("read tenant state: %w", err)
+	}
+	if off > 0 {
+		return ErrTenantDisabled
+	}
+	return nil
+}
+
+// DisableTenant disables tenant id for reason (admin, policy or security)
+// and deletes its management sessions in the same transaction (ADR 0100
+// decisions 5 and 6); its account rows are not touched. The default tenant
+// is ErrTenantDefaultProtected, a missing one ErrTenantNotFound, another
+// reason ErrStateReasonInvalid. A disabled tenant is answered as it is,
+// with nothing written.
+func (s *Store) DisableTenant(ctx context.Context, id TenantID, reason string) (TenantSummary, error) {
+	if id == DefaultTenantID {
+		return TenantSummary{}, ErrTenantDefaultProtected
+	}
+	if !validLockReason(reason) {
+		return TenantSummary{}, ErrStateReasonInvalid
+	}
+	var row tenantRow
+	var sessions []ManagementSession
+	changed := false
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		if row, err = tenantRowTx(tx, id); err != nil || row.DisabledAt != nil {
+			return err
 		}
-		state := AccountStateOf(u, now)
-		out[i] = AccountView{AccountStateView: state, APIKeysActive: keys[u.ID], Actions: AccountActions{
-			Lock:          keeps,
-			Unlock:        state.Lock != nil,
-			Disable:       state.DisabledSince == nil && keeps,
-			Enable:        state.DisabledSince != nil,
-			RevokeAPIKeys: keys[u.ID] > 0,
-			GrantAdmin:    t.id != DefaultTenantID && !u.IsAdmin(),
-			RevokeAdmin:   t.id != DefaultTenantID && u.IsAdmin(),
-		}}
+		now := time.Now().UTC()
+		if err := tx.Model(&Tenant{}).Where("id = ?", id).Updates(map[string]any{"disabled_at": now, "disable_reason": reason}).Error; err != nil {
+			return err
+		}
+		row.DisabledAt, row.DisableReason, changed = &now, &reason, true
+		t := s.InTenant(id)
+		ttx := t.mark(tx)
+		if err := t.sessions(ttx).Find(&sessions).Error; err != nil {
+			return err
+		}
+		return t.sessions(ttx).Delete(&ManagementSession{}).Error
+	})
+	if err != nil {
+		return TenantSummary{}, err
 	}
-	return out, nil
+	if changed {
+		s.tenantChanged(id, TenantStateDisabled, sessions)
+	}
+	return row.summary(), nil
 }
 
-// activeAPIKeys counts the unrevoked API keys of each of users, accounts of
-// the tenant, in one grouped query on the tenant's keys by
-// idx_api_keys_tenant_user, limited to their ids.
-func (t *TenantStore) activeAPIKeys(users []User) (map[uint]int, error) {
-	if len(users) == 0 {
-		return map[uint]int{}, nil
+// EnableTenant enables tenant id; each account is back exactly as it was.
+// A missing tenant is ErrTenantNotFound; an enabled one is answered as it
+// is, with nothing written.
+func (s *Store) EnableTenant(ctx context.Context, id TenantID) (TenantSummary, error) {
+	var row tenantRow
+	changed := false
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		if row, err = tenantRowTx(tx, id); err != nil || row.DisabledAt == nil {
+			return err
+		}
+		if err := tx.Model(&Tenant{}).Where("id = ?", id).Updates(map[string]any{"disabled_at": nil, "disable_reason": nil}).Error; err != nil {
+			return err
+		}
+		row.DisabledAt, row.DisableReason, changed = nil, nil, true
+		return nil
+	})
+	if err != nil {
+		return TenantSummary{}, err
 	}
-	ids := make([]uint, len(users))
-	for i := range users {
-		ids[i] = users[i].ID
+	if changed {
+		s.tenantChanged(id, TenantStateEnabled, nil)
 	}
-	var rows []struct {
-		UserID uint
-		N      int
+	return row.summary(), nil
+}
+
+// tenantRowTx reads tenant id in tx, ErrTenantNotFound when there is none.
+func tenantRowTx(tx *gorm.DB, id TenantID) (tenantRow, error) {
+	var rows []tenantRow
+	if err := tx.Raw(`SELECT `+tenantColumns+` FROM tenants WHERE id = ?`, id).Scan(&rows).Error; err != nil {
+		return tenantRow{}, err
 	}
-	if err := t.keys(t.reader()).Select("user_id, COUNT(*) AS n").Where("user_id IN ? AND revoked_at IS NULL", ids).
-		Group("user_id").Scan(&rows).Error; err != nil {
-		return nil, err
+	if len(rows) == 0 {
+		return tenantRow{}, ErrTenantNotFound
 	}
-	out := make(map[uint]int, len(rows))
-	for _, r := range rows {
-		out[r.UserID] = r.N
-	}
-	return out, nil
+	return rows[0], nil
 }

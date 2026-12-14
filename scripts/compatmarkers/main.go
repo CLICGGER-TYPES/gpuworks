@@ -87,7 +87,7 @@ func run(o options, stdout, stderr io.Writer) int {
 	for _, m := range markers {
 		switch {
 		case !m.ok:
-			problems = append(problems, problem{m.file, m.line, m.text, "not a well-formed marker: write `compat: until vYY.M` (two-digit year, month 1 to 12 without a leading zero), optionally followed by a note; there is no permanent form"})
+			problems = append(problems, problem{m.file, m.line, m.text, "not a well-formed marker: write `compat: until vYY.M` (two-digit year, then the line's sequence number in that year, 1 or more without a leading zero), optionally followed by a note; there is no permanent form"})
 		case !regExists:
 		case !reg.registered(m.until):
 			problems = append(problems, problem{m.file, m.line, m.text, m.until.String() + " is not a release line registered in " + linesFile})

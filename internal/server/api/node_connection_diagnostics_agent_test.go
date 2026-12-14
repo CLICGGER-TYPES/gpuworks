@@ -249,3 +249,19 @@ func TestNodeConnectionDiagnosticsRuntimeWireBudgetsAndSafeProjection(t *testing
 		}
 	}
 }
+
+// The reason an agent reports for its last failed connection is kept when it
+// is one the agent sends, a handshake rejection by name included, and
+// dropped otherwise.
+//
+//	go test ./internal/server/api -run '^TestAgentReportedConnectionReasonsAreKeptByName$' -count=1 -v
+func TestAgentReportedConnectionReasonsAreKeptByName(t *testing.T) {
+	for _, reason := range []string{proto.RejectBadToken, proto.RejectProtoMismatch, proto.RejectStaleSession, proto.RejectGrowthRefused, "transport", "none"} {
+		if got, ok := nodeConnectionFactValue("connection.reason", reason, ""); !ok || got != reason {
+			t.Errorf("connection.reason %s = %q, %v", reason, got, ok)
+		}
+	}
+	if got, ok := nodeConnectionFactValue("connection.reason", "made_up", ""); !ok || got != "" {
+		t.Errorf("an unknown reason = %q, %v; want it dropped", got, ok)
+	}
+}

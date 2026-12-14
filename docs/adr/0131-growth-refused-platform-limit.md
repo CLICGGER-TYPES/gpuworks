@@ -1,6 +1,6 @@
 # ADR 0131：整台服务端可以只禁止增长：`PlatformLimit.Growth` 与增长写入的封闭清单
 
-日期：2026-12-07 · 状态：已接受，已实施（GWKS-732）；补充[扩展点](../dev/extensions.md#整台-server-的可用性)里整台服务端可用性的路由分类，与 [ADR 0091](0091-reducing-writes-under-a-platform-limit.md) 一起读
+日期：2026-12-07 · 状态：已接受，已实施（GWKS-732）；2026-12-11 修订：从未接入过的节点，首次连接是增长，在握手里被拒；补充[扩展点](../dev/extensions.md#整台-server-的可用性)里整台服务端可用性的路由分类，与 [ADR 0091](0091-reducing-writes-under-a-platform-limit.md) 一起读
 
 ## 背景
 
@@ -82,7 +82,7 @@
 5. **扩展的路由与数据面照常。**
    - `/api/v1/x/` 下扩展自己的路由在增长受限时放行，扩展自己的写入由扩展决定；插件包与扩展的写入放行已确认（产品负责人 2026-12-07）。
    - 数据面（`/v1/*`、`/api/v1/playground/v1/*`）照常。
-   - 恢复面本来就在任何限制下放行，包括已接入集群的 `kube/enroll`、`slurm/enroll`。新节点是一次节点插入，由设限模块的插入守卫拒绝（与只读时相同）。
+   - 恢复面本来就在任何限制下放行，包括已接入集群的 `kube/enroll`、`slurm/enroll`。新节点是一次节点插入，由设限模块的插入守卫拒绝（与只读时相同）。限制之前已经插入、从未接入过的节点，首次连接由 hub 拒绝（2026-12-11 修订）。
 6. **每条写入路由都有一个增长判定，新路由不判定就不能合入。**
    - 增长受限时是「默认放行」：不在清单上的写入照常。所以只靠清单，新加的增长路由会直接漏过。
    - 为此，`platform_limit_growth_routes_test.go` 钉住全部写入路由的增长判定。范围是 `/api/v1` 内外所有非 GET、HEAD、OPTIONS 的路由，以及决策 2 点名的那几条 GET。每条标 `growth`、`judged` 或 `served`。
@@ -139,3 +139,53 @@
 ## 实施状态
 
 已实施：`PlatformLimit.Growth` 与 `Refusal`，`platformGrowthWrites` 及其判断方式，守卫的增长分支，编辑与 PD 在处理函数里与存储的比较（`planning.EditGrows`、`planning.PDUpdateGrows`），`automation` 的跳过与 `SCHEDULE_ACTION_SKIPPED` 事件，控制台清单的 `growth_refused` 与提示，全量钉住清单 `platform_limit_growth_routes_test.go`，核心测试与契约测试 `TestGrowthWritesAreRefusedWhileGrowthIsRefused`，以及[扩展点](../dev/extensions.md#整台-server-的可用性)、[API 参考](../reference/api.md)与 `CONTEXT.md` 的说明。第一个使用方是企业版的授权模块：超额时禁止增长。
+
+## 修订（2026-12-11）：从未接入过的节点，首次连接是增长
+
+### 背景
+
+决策 5 把 agent 的连接路由 `GET /api/v1/agent/connect` 留在恢复面里，新节点交给设限模块的插入守卫在插入时拒绝。这漏了一种节点：限制收紧之前已经登记、拿到令牌，但 agent 从未连上。它的行早已插入，插入守卫拦不到；握手对首次连接和重连走同一条按令牌认证、登记会话的路径。结果是增长受限时，`POST /api/v1/nodes` 和 `GET /install.sh` 都被拒，这样的节点却照样首次上线，带卡节点和纯 CPU 节点都是；server_dial 节点由服务端拨过去也一样。
+
+问题出在定义上：限制只按路由判断增长，而「接入一个节点」不止发生在插入行的那一刻，节点第一次连上才真正进入集群。
+
+### 决策
+
+1. **节点首次接入是增长。**
+   - 一个节点**接入过**，指服务端曾接受过它的 agent 的会话：节点行有最近在线时间（`last_seen_at`），状态已离开 `connecting`（`store.Node.HasJoined`）。只登记、拿了令牌、从未连上的节点两者都没有。
+   - 这是从已有事实推导的，不新增持久化事实。恢复（`recovery`）判断「从未连接」用的是同一条。
+2. **在握手里拒绝，不在路由上拒绝。**
+   - 路由守卫看不出是哪个节点在连（令牌在握手的 hello 里），server_dial 的连接也根本不经过路由，所以接入路由仍在恢复面清单上。
+   - hub 认证令牌之后、登记会话之前，只对从未接入过的节点问一次限制（`hub.SetJoinRefusal`；模块设限时，app 把 `PlatformLimit.Refusal()` 接给它）。有拒绝就回 `reject`：`reason` 为 `growth_refused`，新增的可选字段 `code` 为限制的码，与同一限制下 `POST /api/v1/nodes` 返回的码相同；然后断开。smoke 握手同样被拒。
+   - 节点记下这次拒绝：`last_reject_reason` 为 `growth_refused`，节点详情和连接诊断里能看到，下一次被接受的会话把它清掉。节点状态仍是 `connecting`。
+   - 接入过的节点照常重连，不问限制。
+3. **只读和锁定同样拒绝首次接入。** 这不是新规则，而是从这两档已有的行为推出的：只读和锁定本来就拒绝新节点，添加节点（`POST /api/v1/nodes`）和接入材料（`GET /install.sh` 等）都按改动拒绝。从未接入过的节点首次连接是同一个缺口，所以同样拒绝。`Refusal()` 在完整可用时是 `Growth`，只读和锁定时是各自的拒绝，码用那一档的（`PLATFORM_READ_ONLY`、`PLATFORM_LOCKED`，或来源给的说明）。接入过的节点在两档下都照常重连。
+4. **agent 等待，不紧密重试。**
+   - agent 把 `growth_refused` 当作握手拒绝：和其他拒绝一样等 5 分钟再连，不重新登记。
+   - 日志写出原因、码，以及主机上不需要改动、限制解除后会自动接入。
+   - 旧版 agent 不认识这个原因，同样等 5 分钟，所以不需要兼容代码。
+   - server_dial 节点按服务端的重拨退避重试：10 秒、30 秒、90 秒、270 秒，之后每 5 分钟一次；每个 leader 任期开始时从头算起。
+5. **开销。**
+   - 判断用的是认证时已经读出的节点行，加一次限制快照的原子读；接入过的节点不问限制。
+   - 被拒的节点每次尝试写一次 `last_reject_reason`。agent 拨号的节点按 agent 的等待，约每 5 分钟一次；server_dial 节点按上面的重拨退避，最初约 7 分钟里 4–5 次，之后每 5 分钟一次，每个 leader 任期开始时重新计。
+
+### 竞态
+
+- 首次连接与限制收紧同时发生时，以握手问限制的那一刻为准：那时没有拒绝，节点就接入了，之后它是接入过的节点。这与请求在限制生效前到达就照常处理一致；新上报的卡算不算占用，仍由设限的一方计数（决策 2 末条）。
+- 首次连接问过限制之后、会话被接受之前失败，节点仍然没有接入，下次连接时再问。
+- 限制收紧之前已经开始的 SSH 安装或云主机接入任务要等节点上线，限制期间等不到，按各自的超时失败；限制解除后 agent 会自己接入，但那条安装或接入记录可能仍停在失败。
+
+### 后果
+
+- 增长受限时，限制之前登记、从未连上的节点（含纯 CPU 节点和 server_dial 节点）停在「连接中」，详情里显示被拒的原因。
+- 限制解除后不用到主机上操作：agent 在下一次重试时接入（至多约 5 分钟），server_dial 节点在下一次重拨时接入。
+- 协议的 `reject` 多一个原因 `growth_refused` 和一个可选字段 `code`。
+
+### 测试
+
+- 契约测试 `internal/testenv/extmodule/contract_first_join_test.go` 的 `TestAFirstConnectionIsRefusedWhileGrowthIsRefused` 经真实 server 和真实 agent 运行：
+  - 带卡节点、纯 CPU 节点和 server_dial 节点的首次连接被拒，三者仍是从未接入，接口读到的 `last_reject_reason` 是 `growth_refused`；
+  - 接入过的节点重启 agent 后照常重连；
+  - 限制解除后三者都接入，拒绝原因被清除。
+- 契约测试 `TestAFirstConnectionIsRefusedWhileReadOnlyOrLocked`（同一文件）：只读和锁定下，从未接入过的节点首次连接被拒，`code` 分别是 `PLATFORM_READ_ONLY` 和 `PLATFORM_LOCKED`；接入过的节点在两档下都照常重连。
+- hub 的 `TestAFirstJoinIsRefusedWhileTheServerRefusesGrowth`：线上的 `reject` 带限制的码，smoke 同样被拒，没有登记会话；服务端日志 `agent session failed` 带节点 uuid 和令牌前缀。
+- agent 的 `TestAgentWaitsAfterAGrowthRefusalAndJoinsOnceItLifts` 和 `TestAGrowthRefusalLogsItsCodeAndThatTheAgentWaits`：被拒后等 5 分钟，日志带原因和码；`TestReenrollAfterRejectGivesAFreshTokenOnlyForAnUnknownOne`：这个原因不触发重新登记；`TestEveryRejectReasonIsReportedByName`：连接报告按名字记下这个原因。

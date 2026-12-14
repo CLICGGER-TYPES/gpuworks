@@ -54,6 +54,7 @@ export default function useTemplateWeightSource({
   engineProfile,
   adoptedKey,
   search,
+  mayRegister = true,
 }: {
   form: FormInstance;
   template?: InferenceTemplate;
@@ -65,6 +66,13 @@ export default function useTemplateWeightSource({
   // so choosing it again is not asked for.
   adoptedKey?: string;
   search?: string;
+  /**
+   * Whether the viewer may register a model (models.create, from the
+   * console manifest). Without it a spec no registered model serves is
+   * not registered: the page says so, and the dialog offers only the
+   * registered models.
+   */
+  mayRegister?: boolean;
 }) {
   const { t } = useTranslation("deploy");
   const [modalOpen, setModalOpen] = useState(false);
@@ -73,6 +81,9 @@ export default function useTemplateWeightSource({
   // The server's answer on the chosen source; a new choice starts a new test,
   // and the previous answer never stands for it.
   const [sourceTest, setSourceTest] = useState<SourceTest>();
+  // The spec (as `key` spells it) found unregistered for a viewer who may
+  // not register its model.
+  const [unregisteredKey, setUnregisteredKey] = useState<string>();
   const [sourceRetest, setSourceRetest] = useState(0);
   // The registered models serving the selected spec's sources, once the
   // lookup for that spec (key) has answered; a pending or failed lookup
@@ -160,6 +171,7 @@ export default function useTemplateWeightSource({
   }, [key, lookupRetry]);
 
   const register = async (source: WeightSource, registrationKey: string) => {
+    if (!mayRegister) return;
     const requestSelection = activeSelection.current;
     if (requestSelection.key !== registrationKey || !source.repo_id ||
       !["huggingface", "modelscope"].includes(source.provider.toLowerCase()) || stateRef.current.registering === registrationKey)
@@ -230,6 +242,10 @@ export default function useTemplateWeightSource({
       const found = lookup.models;
       // Several sources with nothing registered: the user chooses, with no
       // default. One source with nothing registered: nothing to ask.
+      if (!found.length && !mayRegister) {
+        setUnregisteredKey(key);
+        return;
+      }
       if (found.length || sources.length > 1 || sources[0]?.provider.toLowerCase() === "local") {
         if (stateRef.current.prompted === key) return;
         stateRef.current.prompted = key;
@@ -266,9 +282,13 @@ export default function useTemplateWeightSource({
     }
     if (stateRef.current.registering === key) return;
     if ((linkedSource || sources.length === 1) && !picked) {
+      if (!mayRegister) {
+        setUnregisteredKey(key);
+        return;
+      }
       void register(linkedSource || sources[0], key);
     }
-  }, [engineProfile, lookup, selection, template, search]);
+  }, [engineProfile, lookup, selection, template, search, mayRegister]);
 
   const confirm = async () => {
     if (!selection || lookup?.key !== key || lookup.request !== lookupRequest.current) return;
@@ -330,5 +350,9 @@ export default function useTemplateWeightSource({
     appliedModel,
     sourceTest,
     retestSource: () => setSourceRetest((n) => n + 1),
+    mayRegister,
+    // No registered model serves the chosen spec and the viewer may not
+    // register one.
+    unregistered: Boolean(key) && unregisteredKey === key,
   };
 }

@@ -9,21 +9,44 @@ type Tenant struct {
 	// Slug names the tenant in its sign-in path; it never changes.
 	Slug string `json:"slug"`
 	Name string `json:"name"`
-	// State is TenantEnabled: a tenant cannot be disabled yet (ADR 0100).
-	State     string    `json:"state"`
-	CreatedAt time.Time `json:"created_at"`
+	// State is TenantEnabled or TenantDisabled (ADR 0100 decision 5).
+	State string `json:"state"`
+	// Disable is the tenant's disable, null while it is enabled.
+	Disable   *TenantDisable `json:"disable"`
+	CreatedAt time.Time      `json:"created_at"`
 	// SignInPath is where the tenant's users sign in: /login for the
 	// default tenant, /t/<slug>/login for another.
 	SignInPath string        `json:"sign_in_path"`
 	Actions    TenantActions `json:"actions"`
 }
 
-// TenantEnabled is the state of a tenant whose users can sign in.
-const TenantEnabled = "enabled"
+// The states of a tenant (ADR 0100 decision 5): an enabled tenant's users
+// sign in and its work runs; a disabled tenant's users, platform tokens and
+// API keys are refused and its new work is refused, while what runs keeps
+// running.
+const (
+	TenantEnabled  = "enabled"
+	TenantDisabled = "disabled"
+)
+
+// TenantDisable is a tenant's disable: why (admin, policy or security) and
+// since when.
+type TenantDisable struct {
+	Reason     string    `json:"reason"`
+	DisabledAt time.Time `json:"disabled_at"`
+}
+
+// DisableTenantRequest is POST /api/v1/tenants/{id}/disable: why, admin,
+// policy or security.
+type DisableTenantRequest struct {
+	Reason string `json:"reason"`
+}
 
 // TenantActions are what a platform administrator may do to the tenant
-// now. CanRename is false while the server's limit refuses changes;
-// CanDisable and CanEnable are false until tenants can be disabled.
+// now. CanRename and CanEnable are false while the server's limit refuses
+// changes; CanDisable, a write that only takes access away, is true for
+// every enabled tenant but the default one, under any limit. CanEnable is
+// true only for a disabled tenant.
 type TenantActions struct {
 	CanRename  bool `json:"can_rename"`
 	CanDisable bool `json:"can_disable"`

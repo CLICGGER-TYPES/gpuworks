@@ -30,6 +30,7 @@
 | `fp8-pico-nvidia-gb10-tp4-max-speed` | DGX Spark（GB10）× 4，每节点 1 卡，**RoCE 交换机** | 同一引擎与权重，用配方的极速档（`--profile max-speed`）：FP4 解码权重、专家裁剪、放宽的草稿门控。各并发吞吐约为无损档的 1.6–1.9 倍；输出不再精确（HumanEval 94.5%，无损档 97.6%） |
 | `fp8-pico-nvidia-gb10-tp4-ring` | DGX Spark（GB10）× 4，每节点 1 卡，**环形组网（无交换机）** | 同一引擎与权重，走 pico 的有线环形组网（`--topology ring`）：无交换机，4 根点对点线缆；不带引擎的两个仅交换机适用的开关（`DSGB10_RING_DIRECT`、`DSGB10_RING_RSBAL`）。已用 pico 自己的环形 fleet 文件做单元测试，**尚未在真机上验证** |
 | `fp4-flare-nvidia-rtx-pro-6000-tp4` | RTX PRO 6000 Blackwell（96 GB）× 4，单机 | Hyperflare 官方 `gb202` 核心：TP4，64 个并发槽，DSpark 7 个草稿 token，1M 上下文，文本与图片；Engram 表放主机内存（需要约 260 GiB 主机内存）；单用户代码约 680 token/s，见下文实测 |
+| `w4a8-sglang-hygon-bw-dp8-dspark` | 海光 BW1000（64 GiB）× 8，单机 | SGLang 0.5.23 `dtk26.04-sglang0.5.23-r3`：W4A8 量化、189 GiB Engram 主机内存卸载、DP8+EP8 DeepEP/DeepGEMM + DSPARK 块 5 与完整 Draft CUDA Graph，支持 Radix 前缀缓存，见下文实测 |
 
 H200 × 4 的两个 SGLang 配方是本平台补充的组合，所用开关均来自上游文档。
 
@@ -165,3 +166,22 @@ DSpark 也可以在 1M 上下文下启动，但要把 `--max-running-requests` �
 - vLLM 首次启动会做算子调优，可能超过 10 分钟；配方已把 `VLLM_ENGINE_READY_TIMEOUT_S` 设为 3600。
 
 未声明的 AMD、海光、PPU、Apple 组合不在本模板覆盖范围内；昇腾仅覆盖上述 910C Docker 档。
+
+## 海光 BW1000（8 卡 W4A8 + Engram 卸载 + DSPARK）
+
+`w4a8-sglang-hygon-bw-dp8-dspark` 面向单机 8 × 64 GiB 海光 BW1000（`gfx936`，全互联 HSW，主机内存建议 ≥ 384 GiB）。权重 `hygon/DeepSeek-V4.1-Flash-1017-Channel-INT4-w4a8` 总计 458.77 GiB，其中 189.13 GiB Engram 表卸载至主机内存，269.61 GiB 主干与注意力权重在 DP8+EP8 下每卡占 48.34 GiB 目标权重与 1.68 GiB DSPARK 草稿权重（合计 50.02 GiB/卡，故 4 卡 64 GiB 物理容量无法容纳）。镜像 `gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r3` 内置了为 `gfx936` 编译的 `_dsv41_int8_ops.so` hipBLASLt INT8 投影算子、DSPARK `mhc_stream_mean` 补丁与 LightOp 稀疏预填充兼容保护。
+
+通过设置 `--max-total-tokens 524288`（8 卡合计 420 万 KV tokens）与 `--cuda-graph-max-bs-decode 8`（DP8 下每 rank 捕获至 bs=8、整机覆盖 64 并发 CUDA Graph，避免 `--max-running-requests 128` 触发单 rank bs=16 捕获 OOM），在完整开启 DSPARK Target/Draft CUDA Graph 后每卡仍稳定保留约 **1.65 GiB** 空闲显存；同时将 `--chunked-prefill-size` 设为 `8192`（DP8 均分后每 rank `1024` token，落在 `gfx936` 稀疏预填充高效区间），并开启 Radix 前缀缓存。
+
+实测于 2026-12-11 / 2026-12-12（8 × 海光 BW1000 64 GiB，驱动 `6.3.31-V1.5.3.beta`，503 GiB 主机内存）：
+
+| 配置 | 单流对话 | 单流代码 | 单流长数学 | 16 并发聚合 | 32 并发聚合 | 64 并发聚合 | GSM8K 前 100 题 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 无 DSPARK 基线（DP8+EP8，256 输出） | 32.6 tok/s | 32.6 tok/s | 32.6 tok/s | 416.3 tok/s | 726.4 tok/s | 1,262.9 tok/s | — |
+| DSPARK 块 5 + Draft Graph（`chunk=4096`，256 输出） | 67.2 tok/s | 91.5 tok/s | 105.7 tok/s | 680.7 tok/s | 1,239.9 tok/s | 1,713.8 tok/s | 99.00%（99/100） |
+| **本模板 `r3`（`chunk=8192`，`graph-bs=8`，单流 512 / 并发 256 输出）** | **66.7 tok/s** | **100.6 tok/s** | **110.3 tok/s** | **611.8 tok/s** | **1,106.8 tok/s** | **1,563.1 tok/s** | — |
+
+- 同口径对比 `r3`（`graph-bs=8`）下将 `--chunked-prefill-size` 从 `4096` 升至 `8192`：32 并发聚合从 941.0 提至 **1,106.8 tok/s**（**+17.6%**，TTFT p50 降 15.4%），64 并发聚合从 1,283.1 提至 **1,563.1 tok/s**（**+21.8%**，单用户中位 23.4 → **29.0 tok/s**，TTFT p50 降 18.2%，零错误）；
+- **零缓存冷启 Prefill（4K–64K，`chunk=8192`）**：单路 4K / 8K / 16K / 32K / 64K 达 **2,295 / 2,631 / 2,779 / 2,845 / 2,782 tok/s**（相对 `chunk=4096` 提速 **+31%–+37%**，68K 首字耗时从 32.82 s 降至 **24.60 s**）；DP8 并发预填充 8K×8 达 **15,432 tok/s**（+19.9%）、16K×8 达 **17,264 tok/s**（+23.6%，零错误）；
+- DSPARK 平均接受长度 **4.25–5.05 tokens/step**；NIAH 4K–30K 冷启动 **5/5 一字不差**（`r3` + `chunk=8192` 复测数学 3/3 + 16K NIAH 全过），30K 同 rank 多轮热复用命中 **99.6%**（端到端耗时从 15,038 ms 降至 **643 ms**，提速 **23.4 倍**）；可执行 Python 代码测试 **3/3**、思考模式（`chat_template_kwargs.thinking=true`）与单/并行工具调用全部通过；
+- **容器运行时建议**：该权重体量（458.8 GiB + 189.1 GiB Engram 主机卸载）在 8 rank 并发加载分片时会放大无特权 `runveil`（PRoot ptrace）的系统调用开销，生产环境推荐使用标准 Docker 或 containerd 运行时（冷启动就绪约 8.5 分钟）。

@@ -1,0 +1,951 @@
+--- a/configuration_qwen4_exp.py
++++ b/configuration_qwen4_exp.py
+@@ -20,6 +20,9 @@
+ from huggingface_hub.dataclasses import strict
+ 
+ from ...configuration_utils import PreTrainedConfig
++import transformers.configuration_utils as _tf_cfg_utils
++if hasattr(_tf_cfg_utils, "ALLOWED_LAYER_TYPES") and "indexed_attention" not in _tf_cfg_utils.ALLOWED_LAYER_TYPES:
++    _tf_cfg_utils.ALLOWED_LAYER_TYPES = tuple(_tf_cfg_utils.ALLOWED_LAYER_TYPES) + ("indexed_attention",)
+ from ...modeling_rope_utils import RopeParameters
+ from ...utils import auto_docstring
+ 
+@@ -303,10 +306,11 @@
+     """
+ 
+     model_type = "qwen4_exp"
+-    sub_configs_defaults = {
++    sub_configs = {
+         "vision_config": Qwen4ExpVisionConfig,
+         "text_config": Qwen4ExpTextConfig,
+     }
++    sub_configs_defaults = sub_configs
+ 
+     text_config: dict | PreTrainedConfig | None = None
+     vision_config: dict | PreTrainedConfig | None = None
+@@ -319,9 +323,17 @@
+     base_model_fsdp_plan = None
+ 
+     def __post_init__(self, **kwargs):
+-        if isinstance(self.vision_config, dict) and self.vision_config.get("model_type") == "qwen4_exp":
+-            # old ckpt with incorrect model type -> override manually
+-            self.vision_config["model_type"] = "qwen4_exp_vision"
++        if isinstance(self.vision_config, dict):
++            if self.vision_config.get("model_type") in ("qwen4_exp", "qwen4_moe"):
++                # old ckpt with incorrect model type -> override manually
++                self.vision_config["model_type"] = "qwen4_exp_vision"
++            self.vision_config = Qwen4ExpVisionConfig(**self.vision_config)
++        elif self.vision_config is None:
++            self.vision_config = Qwen4ExpVisionConfig()
++        if isinstance(self.text_config, dict):
++            self.text_config = Qwen4ExpTextConfig(**self.text_config)
++        elif self.text_config is None:
++            self.text_config = Qwen4ExpTextConfig()
+         super().__post_init__(**kwargs)
+ 
+ 
+--- a/qwen4_exp/common/ngram_embedding.py
++++ b/qwen4_exp/common/ngram_embedding.py
+@@ -73,16 +73,35 @@
+         reduce_results: bool = True,
+     ) -> None:
+         del num_ngram_heads, max_total_tokens
+-        super().__init__(
+-            num_embeddings,
+-            embedding_dim,
+-            params_dtype=params_dtype,
+-            padding_size=padding_size,
+-            prefix=prefix,
+-            quant_method=embedding_method,
+-            parallel_group=get_etp_group(),
+-            reduce_results=reduce_results,
+-        )
++        import inspect as _inspect
++
++        _vpe_params = _inspect.signature(super().__init__).parameters
++        if "quant_method" in _vpe_params:
++            super().__init__(
++                num_embeddings,
++                embedding_dim,
++                params_dtype=params_dtype,
++                padding_size=padding_size,
++                prefix=prefix,
++                quant_method=embedding_method,
++                parallel_group=get_etp_group(),
++                reduce_results=reduce_results,
++            )
++        else:
++            class _FixedQuantMethodConfig:
++                def get_quant_method(self, _layer, prefix=""):
++                    return embedding_method
++
++            super().__init__(
++                num_embeddings,
++                embedding_dim,
++                params_dtype=params_dtype,
++                padding_size=padding_size,
++                quant_config=_FixedQuantMethodConfig(),
++                prefix=prefix,
++            )
++            self.parallel_group = get_etp_group()
++            self.reduce_results = reduce_results
+         self.embedding_method = embedding_method
+         self.data_parallel_rank = data_parallel_rank
+         tp_size = get_tp_group().world_size
+@@ -236,7 +255,10 @@
+         raise NotImplementedError("PLE weights only support embedding lookup")
+ 
+     def embedding(self, layer: nn.Module, input_: torch.Tensor) -> torch.Tensor:
+-        return F.embedding(input_, layer.weight)
++        w = layer.weight
++        if w.dtype in (torch.float8_e4m3fn, torch.float8_e5m2):
++            return F.embedding(input_, w.view(torch.int8)).view(w.dtype)
++        return F.embedding(input_, w)
+ 
+     @abstractmethod
+     def dequantize(
+@@ -328,6 +350,31 @@
+         if torch.any(layer.weight_scale == sentinel):
+             raise ValueError("FP8 PLE checkpoint is missing its global scale")
+ 
++    def _get_fp8_lut(
++        self,
++        device: torch.device,
++        output_dtype: torch.dtype,
++    ) -> torch.Tensor:
++        cache = getattr(self, "_fp8_lut_cache", None)
++        if cache is None:
++            cache = {}
++            self._fp8_lut_cache = cache
++        key = (device, output_dtype)
++        lut = cache.get(key)
++        if lut is None:
++            # Build exact 256-entry IEEE FP8 E4M3FN -> output_dtype LUT on CPU
++            # so MUSA mp_22 never invokes unsupported muDNN FP8 datacast.
++            lut = (
++                torch.arange(256, dtype=torch.uint8)
++                .view(torch.float8_e4m3fn)
++                .to(torch.float32)
++                .to(output_dtype)
++                .to(device)
++                .unsqueeze(1)
++            )
++            cache[key] = lut
++        return lut
++
+     def dequantize(
+         self,
+         layer: nn.Module,
+@@ -339,6 +386,12 @@
+             raise RuntimeError("FP8 PLE embedding is missing its global scale")
+         if weight_scale.device != embeddings.device:
+             raise RuntimeError("FP8 PLE embedding scale must be on the output device")
++        if embeddings.device.type == "musa" and embeddings.dtype == torch.float8_e4m3fn:
++            lut = self._get_fp8_lut(embeddings.device, output_dtype)
++            deq = F.embedding(
++                embeddings.view(torch.uint8).to(torch.int32), lut
++            ).squeeze(-1)
++            return deq * weight_scale.to(output_dtype)
+         return embeddings.to(output_dtype) * weight_scale.to(output_dtype)
+ 
+ 
+@@ -364,9 +417,41 @@
+ 
+     def forward(self, ngram_ids: torch.Tensor) -> torch.Tensor:
+         """Gather ETP IDs, optionally reduce lookup results, and select local rows."""
++        from vllm.model_executor.layers.vocab_parallel_embedding import (
++            get_masked_input_and_mask,
++        )
++
+         slot_size, slot_offset = self._get_dp_gather_slot(ngram_ids.shape[0])
+         gathered_ids = self._gather_dp_ids(ngram_ids, slot_size)
+-        embeddings = super().forward(gathered_ids)
++        if self.tp_size > 1:
++            masked_input, input_mask = get_masked_input_and_mask(
++                gathered_ids,
++                self.shard_indices.org_vocab_start_index,
++                self.shard_indices.org_vocab_end_index,
++                self.shard_indices.num_org_vocab_padding,
++                self.shard_indices.added_vocab_start_index,
++                self.shard_indices.added_vocab_end_index,
++            )
++        else:
++            masked_input = gathered_ids
++            input_mask = None
++        embeddings = self.quant_method.embedding(self, masked_input.long())
++        if self.tp_size > 1:
++            if embeddings.dtype in (torch.float8_e4m3fn, torch.float8_e5m2):
++                emb_i8 = embeddings.view(torch.int8)
++                emb_i8.masked_fill_(input_mask.unsqueeze(-1), 0)
++                if getattr(self, "reduce_results", True):
++                    # Custom all-reduce only supports fp32/fp16/bf16; fp16 holds
++                    # every int8 value [-128, 127] bit-exactly, and each row has
++                    # a single non-zero owner so the sum is exact.
++                    emb_i8 = self.parallel_group.all_reduce(
++                        emb_i8.to(torch.float16)
++                    ).to(torch.int8)
++                embeddings = emb_i8.view(embeddings.dtype)
++            else:
++                embeddings.masked_fill_(input_mask.unsqueeze(-1), 0)
++                if getattr(self, "reduce_results", True):
++                    embeddings = self.parallel_group.all_reduce(embeddings)
+         return self._select_embeddings(
+             embeddings,
+             ngram_ids.shape[0],
+--- a/qwen4_exp/common/ops/ple.py
++++ b/qwen4_exp/common/ops/ple.py
+@@ -46,7 +46,7 @@
+     token_mask = token_offsets < num_tokens
+ 
+     if launch_pdl:
+-        tl.extra.cuda.gdc_wait()
++        pass
+ 
+     # A flattened token offset does not identify its request when query chunks
+     # have different lengths. Binary-search the request boundaries instead.
+@@ -105,7 +105,7 @@
+     remainders = tl.where(remainders < 0, remainders + sizes, remainders)
+     ids = remainders + head_offsets
+     if launch_pdl:
+-        tl.extra.cuda.gdc_launch_dependents()
++        pass
+     tl.store(
+         out_ptr + token_offsets[:, None] * NGRAM_HEADS + g[None, :],
+         ids,
+@@ -208,7 +208,7 @@
+     dtype: tl.constexpr = key_ptr.dtype.element_ty
+ 
+     if launch_pdl:
+-        tl.extra.cuda.gdc_wait()
++        pass
+ 
+     k = tl.load(key_ptr + t * key_rs + offs, mask=mask, other=0.0).to(tl.float32)
+     q = tl.load(hidden_ptr + t * HC * H + offs, mask=mask, other=0.0).to(tl.float32)
+@@ -235,7 +235,7 @@
+     normed = gf * tl.rsqrt(tl.sum(gf * gf) / H + eps) * (1.0 + ncw)
+ 
+     if launch_pdl:
+-        tl.extra.cuda.gdc_launch_dependents()
++        pass
+     tl.store(gated_ptr + t * HC * H + offs, gated, mask=mask)
+     tl.store(normed_ptr + t * HC * H + offs, normed, mask=mask)
+ 
+@@ -353,7 +353,7 @@
+     c_mask = c_offs < C
+ 
+     if launch_pdl:
+-        tl.extra.cuda.gdc_wait()
++        pass
+ 
+     # Mode-specific launches use logical row indices. Mixed batches map them
+     # back to the original token order without gathering inputs or residuals.
+@@ -457,7 +457,7 @@
+         )
+         ple_output = outer_residual.to(tl.float32) + ple_output.to(tl.float32)
+     if launch_pdl:
+-        tl.extra.cuda.gdc_launch_dependents()
++        pass
+     tl.store(
+         residual_ptr + output_t * C + c_offs,
+         ple_output,
+--- a/qwen4_exp/common/ple.py
++++ b/qwen4_exp/common/ple.py
+@@ -73,7 +73,11 @@
+     source = loaded_weight.narrow(0, overlap.source_start, overlap.row_count)
+     target = destination.narrow(0, overlap.destination_start, overlap.row_count)
+     with torch.no_grad():
+-        target.copy_(source.to(device=target.device, dtype=target.dtype))
++        if target.dtype in (torch.float8_e4m3fn, torch.float8_e5m2):
++            src_typed = source if source.dtype == target.dtype else source.to(dtype=target.dtype)
++            target.view(torch.uint8).copy_(src_typed.view(torch.uint8).to(device=target.device))
++        else:
++            target.copy_(source.to(device=target.device, dtype=target.dtype))
+     return overlap.row_count
+ 
+ 
+--- a/qwen4_exp/common/qsa_cache.py
++++ b/qwen4_exp/common/qsa_cache.py
+@@ -232,7 +232,7 @@
+     WORK_BLOCK_SIZE: tl.constexpr,
+ ):
+     if launch_pdl:
+-        tl.extra.cuda.gdc_wait()
++        pass
+ 
+     pid = tl.program_id(0)
+     token_idx = pid * TOKEN_BLOCK_SIZE + tl.arange(0, TOKEN_BLOCK_SIZE)
+@@ -364,7 +364,7 @@
+         if launch_pdl:
+             # Let the dependent grid start launch setup while these CTAs finish
+             # stores; its gdc_wait still orders access to the completed metadata.
+-            tl.extra.cuda.gdc_launch_dependents()
++            pass
+ 
+         owner_work_start = tl.gather(work_ends, tl.maximum(request - 1, 0), 0)
+         owner_work_start = tl.where(request == 0, 0, owner_work_start)
+@@ -383,7 +383,7 @@
+     else:
+         if launch_pdl:
+             # A dependent grid launches only after every CTA has signaled.
+-            tl.extra.cuda.gdc_launch_dependents()
++            pass
+ 
+ 
+ def build_qsa_metadata_triton(
+@@ -568,7 +568,9 @@
+ 
+ # Resolve the fallback outside the per-step metadata hot path.
+ build_qsa_metadata = (
+-    build_qsa_metadata_triton if HAS_TRITON else _build_qsa_metadata_torch
++    build_qsa_metadata_triton
++    if (HAS_TRITON and hasattr(tl, "gather"))
++    else _build_qsa_metadata_torch
+ )
+ 
+ 
+@@ -613,14 +615,20 @@
+         assert self.reorder_batch_threshold is not None
+         self.is_circular_buffer = isinstance(kv_cache_spec, CircularBufferSpec)
+         if isinstance(kv_cache_spec, MLAAttentionSpec):
+-            compress_ratio = kv_cache_spec.tokens_per_state
++            compress_ratio = getattr(
++                kv_cache_spec,
++                "tokens_per_state",
++                getattr(kv_cache_spec, "compress_ratio", 1),
++            )
+             assert isinstance(compress_ratio, int), (
+-                "QSA compression requires an integer tokens_per_state"
++                "QSA compression requires an integer tokens_per_state/compress_ratio"
+             )
+             self.compress_ratio = compress_ratio
+         else:
+             self.compress_ratio = 1
+-        self.storage_block_size = kv_cache_spec.num_states
++        self.storage_block_size = getattr(
++            kv_cache_spec, "num_states", kv_cache_spec.storage_block_size
++        )
+         max_tokens = vllm_config.scheduler_config.max_num_batched_tokens
+         self.token_to_req_buffer = torch.empty(
+             max_tokens, dtype=torch.int32, device=device
+@@ -750,6 +758,21 @@
+     def get_builder_cls() -> type[QSAMetadataBuilder]:
+         return QSAMetadataBuilder
+ 
++    @staticmethod
++    def get_kv_cache_shape(
++        num_blocks: int,
++        block_size: int,
++        num_kv_heads: int,
++        head_size: int,
++        cache_dtype_str: str = "auto",
++    ) -> tuple[int, ...]:
++        del cache_dtype_str
++        return (num_blocks, num_kv_heads, block_size, head_size)
++
++    @classmethod
++    def indexes_kv_by_block_stride(cls) -> bool:
++        return True
++
+     @classmethod
+     def supported_kv_cache_layouts(cls) -> tuple[KVCacheLayout, ...]:
+         # QSA pages are packed beside the main KV pages within each block.
+@@ -859,6 +882,7 @@
+             head_size=self.head_size,
+             head_size_v=0,
+             dtype=self.dtype,
++            indexes_kv_by_block_stride=True,
+         )
+ 
+ 
+@@ -867,13 +891,18 @@
+ 
+     def get_kv_cache_spec(self, vllm_config: VllmConfig) -> KVCacheSpec:
+         del vllm_config
+-        return MLAAttentionSpec(
++        _mla_kw = dict(
+             block_size=self.cache_config.block_size,
+             num_kv_heads=1,
+             head_size=self.head_size,
+             dtype=self.dtype,
+-            tokens_per_state=self.compress_ratio,
++            indexes_kv_by_block_stride=True,
+         )
++        if "tokens_per_state" in getattr(MLAAttentionSpec, "__dataclass_fields__", {}):
++            _mla_kw["tokens_per_state"] = self.compress_ratio
++        else:
++            _mla_kw["compress_ratio"] = self.compress_ratio
++        return MLAAttentionSpec(**_mla_kw)
+ 
+ 
+ __all__ = [
+--- a/qwen4_exp/nvidia/hyperconnection.py
++++ b/qwen4_exp/nvidia/hyperconnection.py
+@@ -112,6 +112,7 @@
+             self._use_hc_down_silu = (
+                 weight.shape[1] % 8 == 0
+                 and weight.dtype == torch.bfloat16
++                and current_platform.is_cuda()
+                 and current_platform.has_device_capability(90)
+             )
+         else:
+--- a/qwen4_exp/nvidia/indexer_qsa.py
++++ b/qwen4_exp/nvidia/indexer_qsa.py
+@@ -225,7 +225,7 @@
+         )
+         if raw_split != compressed_split:
+             raise RuntimeError("QSA side-cache metadata batch splits disagree")
+-        if not raw.logical_positions.is_cuda and (
++        if raw.logical_positions.device.type not in ("cuda", "musa") and (
+             not torch.equal(raw.logical_positions, compressed.logical_positions)
+         ):
+             raise RuntimeError("QSA side-cache metadata positions disagree")
+@@ -342,14 +342,20 @@
+             )
+         else:
+             # Unfused reference path
+-            from flashinfer.norm import gemma_rmsnorm
++            try:
++                from flashinfer.norm import gemma_rmsnorm as _gemma_rmsnorm
++            except ImportError:
++                _gemma_rmsnorm = None
+ 
+             q = projected_q.reshape(-1, self.index_n_heads, self.index_head_dim)
+-            q = gemma_rmsnorm(
+-                q.reshape(-1, self.index_head_dim),
+-                self.q_layernorm.weight,
+-                self.q_layernorm.variance_epsilon,
+-            ).reshape_as(q)
++            if _gemma_rmsnorm is not None:
++                q = _gemma_rmsnorm(
++                    q.reshape(-1, self.index_head_dim),
++                    self.q_layernorm.weight,
++                    self.q_layernorm.variance_epsilon,
++                ).reshape_as(q)
++            else:
++                q = self.q_layernorm(q.reshape(-1, self.index_head_dim)).reshape_as(q)
+             q = apply_qsa_rope(self.rotary_emb, positions, q)
+             q = q.to(self.indexer_dtype)
+ 
+@@ -375,11 +381,16 @@
+                 self.compress_ratio,
+                 rope_position_cache,
+             )
+-            compressed_keys = gemma_rmsnorm(
+-                pooled.reshape(-1, self.index_head_dim),
+-                self.k_layernorm.weight,
+-                self.k_layernorm.variance_epsilon,
+-            ).reshape(-1, 1, self.index_head_dim)
++            if _gemma_rmsnorm is not None:
++                compressed_keys = _gemma_rmsnorm(
++                    pooled.reshape(-1, self.index_head_dim),
++                    self.k_layernorm.weight,
++                    self.k_layernorm.variance_epsilon,
++                ).reshape(-1, 1, self.index_head_dim)
++            else:
++                compressed_keys = self.k_layernorm(
++                    pooled.reshape(-1, self.index_head_dim)
++                ).reshape(-1, 1, self.index_head_dim)
+             if getattr(self.rotary_emb, "mrope_section", None):
+                 first_positions = first_positions.transpose(0, 1)
+             else:
+--- a/qwen4_exp/nvidia/model.py
++++ b/qwen4_exp/nvidia/model.py
+@@ -7,7 +7,10 @@
+ 
+ import torch
+ from torch import nn
+-from transformers import Qwen4ExpConfig, Qwen4ExpTextConfig
++from vllm.transformers_utils.configs.qwen4_exp import (
++    Qwen4ExpConfig,
++    Qwen4ExpTextConfig,
++)
+ 
+ from vllm import envs
+ from vllm.config import VllmConfig
+@@ -97,7 +100,8 @@
+     """Enable GR/PLE SP explicitly or automatically with sequence-parallel MoE."""
+     parallel_config = vllm_config.parallel_config
+     return parallel_config.tensor_parallel_size > 1 and (
+-        parallel_config.enable_hc_sp or parallel_config.use_sequence_parallel_moe
++        getattr(parallel_config, "enable_hc_sp", False)
++        or getattr(parallel_config, "use_sequence_parallel_moe", False)
+     )
+ 
+ 
+@@ -184,10 +188,13 @@
+         prefix: str = "",
+         reduce_results: bool = True,
+     ) -> None:
+-        super().__init__(
+-            vllm_config=vllm_config, prefix=prefix, reduce_results=reduce_results
+-        )
+-        if self.replicate_shared_expert and not self.is_sequence_parallel:
++        import inspect as _inspect
++
++        _kw = {"vllm_config": vllm_config, "prefix": prefix}
++        if "reduce_results" in _inspect.signature(super().__init__).parameters:
++            _kw["reduce_results"] = reduce_results
++        super().__init__(**_kw)
++        if getattr(self, "replicate_shared_expert", False) and not self.is_sequence_parallel:
+             # Reduce routed outputs before adding replicated shared outputs.
+             # SP then slices the result to avoid summing shared outputs again via RS.
+             self.experts.moe_config.skip_final_all_reduce = False
+@@ -1001,13 +1008,19 @@
+             self._tokenizer = cached_tokenizer_from_config(vllm_config.model_config)
+ 
+             with self._mark_tower_model(vllm_config, {"image", "video"}):
+-                self.visual = Qwen3_VisionTransformer(
+-                    config.vision_config,
++                import inspect as _inspect
++
++                _vt_kwargs = dict(
+                     norm_eps=config.text_config.rms_norm_eps,
+                     quant_config=quant_config,
+-                    input_norm=build_mm_input_norm(self.model_config),
+                     prefix=maybe_prefix(prefix, "visual"),
+                 )
++                if "input_norm" in _inspect.signature(Qwen3_VisionTransformer.__init__).parameters:
++                    _vt_kwargs["input_norm"] = build_mm_input_norm(self.model_config)
++                self.visual = Qwen3_VisionTransformer(
++                    config.vision_config,
++                    **_vt_kwargs,
++                )
+ 
+         self.use_deepstack = (
+             not self.language_model_only
+--- a/qwen4_exp/nvidia/ngram_embedding.py
++++ b/qwen4_exp/nvidia/ngram_embedding.py
+@@ -210,7 +210,7 @@
+         )
+         if params_dtype is None:
+             params_dtype = torch.get_default_dtype()
+-        engram_config = get_current_vllm_config().engram_config
++        engram_config = getattr(get_current_vllm_config(), "engram_config", None)
+         embedding_cls = (
+             Qwen4ExpPLEPinnedHostEmbedding
+             if engram_config is not None and engram_config.cpu_offload
+@@ -297,7 +297,7 @@
+         num_reqs = query_start_loc.numel() - 1
+         num_tokens = input_ids.shape[0]
+ 
+-        if input_ids.is_cuda:
++        if input_ids.device.type in ("cuda", "musa"):
+             return ple_ngram_ids(
+                 input_ids=input_ids,
+                 query_start_loc=query_start_loc,
+--- a/qwen4_exp/nvidia/ops/cute_dsl/hc_down_silu.py
++++ b/qwen4_exp/nvidia/ops/cute_dsl/hc_down_silu.py
+@@ -209,7 +209,7 @@
+         k: Input feature size.
+ 
+     """
+-    if not current_platform.has_device_capability(90) or k % 8 != 0:
++    if not current_platform.is_cuda() or not current_platform.has_device_capability(90) or k % 8 != 0:
+         return
+     m_set = {int(m) for m in m_values if 1 <= m <= MAX_FUSED_M}
+     # M=1 dispatches to the weight-prefetching PDL variant.
+--- a/qwen4_exp/nvidia/ops/hc.py
++++ b/qwen4_exp/nvidia/ops/hc.py
+@@ -37,7 +37,7 @@
+     w_offs = offs_g if W_SHARED else offsets
+ 
+     if launch_pdl:
+-        tl.extra.cuda.gdc_wait()
++        pass
+ 
+     x = tl.load(x_ptr + row * stride_x + offsets, mask, other=0.0).to(tl.float32)
+     w = tl.load(w_ptr + w_offs, mask, other=0.0)
+@@ -48,7 +48,7 @@
+     y += y * w.to(tl.float32)
+ 
+     if launch_pdl:
+-        tl.extra.cuda.gdc_launch_dependents()
++        pass
+     tl.store(y_ptr + row * stride_y + offsets, y, mask)
+ 
+ 
+@@ -95,13 +95,13 @@
+     mask = offs < DIM
+ 
+     if launch_pdl:
+-        tl.extra.cuda.gdc_wait()
++        pass
+ 
+     x = tl.load(x_ptr + row * stride_x + offs, mask).to(tl.float32) / HC
+     y = x * tl.sigmoid(x)
+ 
+     if launch_pdl:
+-        tl.extra.cuda.gdc_launch_dependents()
++        pass
+     tl.store(y_ptr + row * stride_y + offs, y, mask)
+ 
+ 
+@@ -143,7 +143,7 @@
+     mask = offs_inner < HC_DIM
+ 
+     if launch_pdl:
+-        tl.extra.cuda.gdc_wait()
++        pass
+ 
+     # The constexpr loop is unrolled and keeps one stream live at a time.
+     # Materializing [HC, BLOCK_SIZE] more than doubles latency at large M.
+@@ -156,7 +156,7 @@
+     acc /= HC
+ 
+     if launch_pdl:
+-        tl.extra.cuda.gdc_launch_dependents()
++        pass
+     tl.store(y_ptr + row * stride_y + offs_inner, acc, mask)
+ 
+ 
+@@ -213,7 +213,7 @@
+     mask = mask_hc[:, None] & mask_inner[None, :]
+ 
+     if launch_pdl:
+-        tl.extra.cuda.gdc_wait()
++        pass
+ 
+     if inj_ptr is not None:
+         inj = tl.load(inj_ptr + row * stride_inj + offs_hc, mask_hc, other=0.0)
+@@ -228,7 +228,7 @@
+     out = res.to(tl.float32) + block.to(tl.float32)
+ 
+     if launch_pdl:
+-        tl.extra.cuda.gdc_launch_dependents()
++        pass
+     tl.store(out_ptr + row * stride_out + offs, out, mask=mask)
+ 
+ 
+@@ -307,7 +307,7 @@
+     w_offs = offs_inner if W_SHARED else offs
+ 
+     if launch_pdl:
+-        tl.extra.cuda.gdc_wait()
++        pass
+ 
+     # Start the uncached residual load first, then issue the other combine
+     # loads before consuming any of them.
+@@ -334,7 +334,7 @@
+     rrms = tl.rsqrt(sum_sq / HC_DIM + EPS)
+ 
+     if launch_pdl:
+-        tl.extra.cuda.gdc_launch_dependents()
++        pass
+ 
+     if inj_ptr is not None:
+         # Loading the weight earlier helps decode but keeps the tile live across
+--- a/qwen4_exp/nvidia/ops/qsa.py
++++ b/qwen4_exp/nvidia/ops/qsa.py
+@@ -19,13 +19,13 @@
+ @lru_cache(maxsize=1)
+ def _is_sm120() -> bool:
+     """True on sm_120 (RTX PRO 6000 Blackwell): selects the sm_120 tuning table."""
+-    return current_platform.get_device_capability() == (12, 0)
++    return current_platform.is_cuda() and current_platform.get_device_capability() == (12, 0)
+ 
+ 
+ @lru_cache(maxsize=1)
+ def _is_sm90() -> bool:
+     """True on sm_90 (H100/H200/H20): selects the sm_90 tuning table."""
+-    return current_platform.get_device_capability() == (9, 0)
++    return current_platform.is_cuda() and current_platform.get_device_capability() == (9, 0)
+ 
+ 
+ @triton.jit(do_not_specialize=["num_rows", "num_requests"])
+@@ -559,7 +559,20 @@
+     and sm_90 (Hopper) to _select_sm90_config.
+     """
+     base_programs = num_rows * num_kv_heads
+-    if _is_sm120():
++    if current_platform.is_musa():
++        # MTT S4000 (mp_22) has 72 KiB shared memory per SM: keep BLOCK_N=32.
++        BLOCK_N = 32
++        if base_programs > 2048:
++            target_splits, num_warps = 1, 2
++        elif base_programs <= 32:
++            target_splits, num_warps = 16, 4
++        elif base_programs <= 128:
++            target_splits, num_warps = 8, 4
++        elif base_programs <= 512:
++            target_splits, num_warps = 4, 2
++        else:
++            target_splits, num_warps = 1, 2
++    elif _is_sm120():
+         BLOCK_N, target_splits, num_warps = _select_sm120_config(
+             base_programs, use_prefill_config, is_fp8
+         )
+@@ -733,7 +746,7 @@
+         BLOCK_N=block_n,
+         IS_FP8=is_fp8,
+         num_warps=partial_warps,
+-        num_stages=2,
++        num_stages=1 if current_platform.is_musa() else 2,
+     )
+     if num_splits == 1:
+         return out
+@@ -876,7 +889,7 @@
+             BLOCK_N=block_n,
+             IS_FP8=is_fp8,
+             num_warps=warps,
+-            num_stages=2,
++            num_stages=1 if current_platform.is_musa() else 2,
+             grid=(num_rows, num_kv_heads, num_splits),
+         )
+         if num_splits > 1:
+@@ -908,8 +921,8 @@
+     rows: torch.Tensor,
+ ) -> None:
+     """Store fixed-width rows in a QSA cache without boolean indexing."""
+-    if not cache.is_cuda or not HAS_TRITON:
+-        raise RuntimeError("QSA CUDA cache stores require Triton")
++    if cache.device.type not in ("cuda", "musa") or not HAS_TRITON:
++        raise RuntimeError("QSA CUDA/MUSA cache stores require Triton")
+     if cache.ndim != 4 or cache.shape[2] != 1:
+         raise ValueError("QSA cache must be [pages, page_size, 1, width]")
+     if not all(cache.shape):
+@@ -953,8 +966,8 @@
+     rope_cache: torch.Tensor | None = None,
+ ) -> tuple[torch.Tensor, torch.Tensor]:
+     """Pool completed groups from the compressor-state ring and raw token rows."""
+-    if not raw_keys.is_cuda or not HAS_TRITON:
+-        raise RuntimeError("QSA CUDA compression requires Triton")
++    if raw_keys.device.type not in ("cuda", "musa") or not HAS_TRITON:
++        raise RuntimeError("QSA CUDA/MUSA compression requires Triton")
+     rows = token_to_req.numel()
+     if compress_ratio <= 0:
+         raise ValueError("QSA compression ratio must be positive")
+--- a/qwen4_exp/nvidia/ops/qsa_indexer.py
++++ b/qwen4_exp/nvidia/ops/qsa_indexer.py
+@@ -41,7 +41,7 @@
+     DECODE_QUERY_LEN_PADDED: tl.constexpr = triton.next_power_of_2(DECODE_QUERY_LEN)
+     NUM_HEADS_PADDED: tl.constexpr = triton.next_power_of_2(NUM_HEADS)
+     # tl.dot requires a reduction dimension of at least 16.
+-    BLOCK_D: tl.constexpr = max(16, triton.next_power_of_2(HEAD_DIM))
++    BLOCK_D: tl.constexpr = 16 if HEAD_DIM < 16 else triton.next_power_of_2(HEAD_DIM)
+     request = tl.program_id(0)
+     tile_start = tl.program_id(1) * TILES_PER_PROG
+     query_offsets = tl.arange(0, DECODE_QUERY_LEN_PADDED)
+@@ -135,7 +135,7 @@
+     num_columns = page_table_width * PAGE_SIZE
+     NUM_HEADS_PADDED: tl.constexpr = triton.next_power_of_2(NUM_HEADS)
+     # tl.dot requires a reduction dimension of at least 16.
+-    BLOCK_D: tl.constexpr = max(16, triton.next_power_of_2(HEAD_DIM))
++    BLOCK_D: tl.constexpr = 16 if HEAD_DIM < 16 else triton.next_power_of_2(HEAD_DIM)
+     request = tl.program_id(0)
+     query_base = tl.load(query_start_loc_ptr)
+     query_end = query_offset + num_rows
+@@ -276,8 +276,10 @@
+         )
+ 
+ 
+-def _decode_tiles_per_program(num_requests: int, columns: int) -> int:
+-    programs = num_requests * triton.cdiv(columns, _DECODE_BLOCK_N)
++def _decode_tiles_per_program(
++    num_requests: int, columns: int, block_n: int = _DECODE_BLOCK_N
++) -> int:
++    programs = num_requests * triton.cdiv(columns, block_n)
+     if programs < 16384:
+         return 1
+     if programs < 32768:
+@@ -292,13 +294,16 @@
+     max_num_reqs: int,
+     max_num_batched_tokens: int,
+     columns: int,
++    block_n: int = _DECODE_BLOCK_N,
+ ) -> tuple[tuple[int, int], ...]:
+     profiles: list[tuple[int, int]] = []
+     for dql in range(1, max_dql + 1):
+         max_reqs = min(max_num_reqs, max_num_batched_tokens // dql)
+         requests_by_grouping: dict[int, int] = {}
+         for num_requests in range(1, max_reqs + 1):
+-            tiles_per_program = _decode_tiles_per_program(num_requests, columns)
++            tiles_per_program = _decode_tiles_per_program(
++                num_requests, columns, block_n
++            )
+             requests_by_grouping.setdefault(tiles_per_program, num_requests)
+         profiles.extend(
+             (dql, num_requests) for num_requests in requests_by_grouping.values()
+@@ -317,6 +322,12 @@
+     max_num_batched_tokens: int,
+ ) -> tuple[tuple[int, int], ...]:
+     """Compile every reachable decode specialization without launching it."""
++    is_musa = current_platform.is_musa()
++    decode_block_n = 32 if is_musa else _DECODE_BLOCK_N
++    decode_stages = 1 if is_musa else 2
++    decode_warps = (
++        4 if is_musa else (1 if k_cache.dtype == torch.float8_e4m3fn else 2)
++    )
+     page_size = k_cache.shape[1]
+     page_table_width = page_table.shape[1]
+     columns = page_table_width * page_size
+@@ -325,6 +336,7 @@
+         max_num_reqs,
+         max_num_batched_tokens,
+         columns,
++        decode_block_n,
+     )
+     if not profiles:
+         return ()
+@@ -346,7 +358,9 @@
+             torch.float32,
+             shape=(num_rows, columns),
+         )
+-        tiles_per_program = _decode_tiles_per_program(num_requests, columns)
++        tiles_per_program = _decode_tiles_per_program(
++            num_requests, columns, decode_block_n
++        )
+         _qsa_mqa_paged_uniform_kernel.warmup(
+             q_ptr,
+             k_cache_ptr,
+@@ -364,14 +378,13 @@
+             NUM_HEADS=num_heads,
+             HEAD_DIM=head_dim,
+             DECODE_QUERY_LEN=decode_query_len,
+-            BLOCK_N=_DECODE_BLOCK_N,
++            BLOCK_N=decode_block_n,
+             TILES_PER_PROG=tiles_per_program,
+-            STAGES=2,
+-            # tuned on GB300
+-            num_warps=1 if k_cache.dtype == torch.float8_e4m3fn else 2,
++            STAGES=decode_stages,
++            num_warps=decode_warps,
+             grid=(
+                 num_requests,
+-                triton.cdiv(columns, _DECODE_BLOCK_N * tiles_per_program),
++                triton.cdiv(columns, decode_block_n * tiles_per_program),
+             ),
+         )
+     return profiles
+@@ -401,12 +414,13 @@
+         num_queries, logits_width
+     )
+ 
+-    # tuned on GB300
+-    if k_cache.dtype == torch.float8_e4m3fn:
+-        TILE_R, STAGES, num_warps = 32, 2, 8
++    if current_platform.is_musa():
++        # MTT S4000 (mp_22) has 72 KiB shared memory per SM.
++        TILE_R, BLOCK_N, STAGES, num_warps = 16, 32, 1, 4
++    elif k_cache.dtype == torch.float8_e4m3fn:
++        TILE_R, BLOCK_N, STAGES, num_warps = 32, 64, 2, 8
+     else:
+-        TILE_R, STAGES, num_warps = 64, 2, 4
+-    BLOCK_N = 64
++        TILE_R, BLOCK_N, STAGES, num_warps = 64, 64, 2, 4
+     K_TILES = 16
+     grid = (
+         page_table.shape[0],
+@@ -483,6 +497,33 @@
+ ) -> None:
+     # similar dispatch logic as DeepSeek indexer
+     block_topk = token_topk // compress_ratio
++    if current_platform.is_musa():
++        if block_topk in (512, 2048):
++            from vllm.model_executor.kernels.linear.musa_mp22_kernels import (
++                qsa_fast_topk,
++            )
++            row_starts = torch.zeros(
++                (logits.shape[0],), dtype=torch.int32, device=logits.device
++            )
++            qsa_fast_topk(
++                logits, visible_blocks, block_indices, block_topk, row_starts
++            )
++            return
++        # Generic MUSA fallback for non-512/2048 block_topk
++        num_rows, num_cols = logits.shape
++        col_ids = torch.arange(num_cols, device=logits.device, dtype=torch.int32)
++        mask = col_ids.unsqueeze(0) < visible_blocks.unsqueeze(1)
++        masked = torch.where(mask, logits, torch.full_like(logits, float("-inf")))
++        k = min(block_topk, num_cols)
++        idx = torch.topk(masked, k=k, dim=-1).indices.to(torch.int32)
++        valid = idx < visible_blocks.unsqueeze(1)
++        idx = torch.where(valid, idx, torch.full_like(idx, -1))
++        if k < block_topk:
++            block_indices.fill_(-1)
++            block_indices[:, :k].copy_(idx)
++        else:
++            block_indices.copy_(idx)
++        return
+     use_cooperative_topk = (
+         logits.shape[0] <= 64
+         and logits.stride(0) % 4 == 0
+@@ -537,12 +578,20 @@
+     assert page_table.shape[0] == num_requests
+     assert visible_blocks.shape == (q.shape[0],)
+ 
++    is_musa = current_platform.is_musa()
++    decode_block_n = 32 if is_musa else _DECODE_BLOCK_N
++    decode_stages = 1 if is_musa else 2
++    decode_warps = (
++        4 if is_musa else (1 if k_cache.dtype == torch.float8_e4m3fn else 2)
++    )
+     columns = page_table.shape[1] * k_cache.shape[1]
+     logits = torch.empty((q.shape[0], columns), dtype=torch.float32, device=q.device)
+-    tiles_per_program = _decode_tiles_per_program(num_requests, columns)
++    tiles_per_program = _decode_tiles_per_program(
++        num_requests, columns, decode_block_n
++    )
+     grid = (
+         num_requests,
+-        triton.cdiv(columns, _DECODE_BLOCK_N * tiles_per_program),
++        triton.cdiv(columns, decode_block_n * tiles_per_program),
+     )
+     _qsa_mqa_paged_uniform_kernel[grid](
+         q,
+@@ -559,11 +608,10 @@
+         NUM_HEADS=q.shape[1],
+         HEAD_DIM=q.shape[2],
+         DECODE_QUERY_LEN=decode_query_len,
+-        BLOCK_N=_DECODE_BLOCK_N,
++        BLOCK_N=decode_block_n,
+         TILES_PER_PROG=tiles_per_program,
+-        STAGES=2,
+-        # tuned on GB300
+-        num_warps=1 if k_cache.dtype == torch.float8_e4m3fn else 2,
++        STAGES=decode_stages,
++        num_warps=decode_warps,
+     )
+     _topk(
+         logits,
+--- a/qwen4_exp/nvidia/ple_layer.py
++++ b/qwen4_exp/nvidia/ple_layer.py
+@@ -179,12 +179,16 @@
+         )
+ 
+     def get_state_shape(self) -> Sequence[tuple[int, ...]]:
+-        return MambaStateShapeCalculator.short_conv_state_shape(
++        import inspect as _inspect
++
++        _kw = dict(
+             tp_world_size=1,
+             intermediate_size=self.hc_hidden_size,
+             conv_kernel=self.conv_state_len + 1,
+-            num_spec=self.num_spec_tokens,
+         )
++        if "num_spec" in _inspect.signature(MambaStateShapeCalculator.short_conv_state_shape).parameters:
++            _kw["num_spec"] = self.num_spec_tokens
++        return MambaStateShapeCalculator.short_conv_state_shape(**_kw)
+ 
+     def _short_conv_dilated_dispatch(
+         self,
+--- a/qwen4_exp/nvidia/qsa.py
++++ b/qwen4_exp/nvidia/qsa.py
+@@ -424,12 +424,16 @@
+             quant_config=quant_config,
+             prefix=f"{prefix}.o_proj",
+         )
+-        self.rotary_emb = get_rope(
++        import inspect as _inspect
++
++        _rope_kw = dict(
+             head_size=self.head_dim,
+             max_position=config.max_position_embeddings,
+             rope_parameters=config.rope_parameters,
+-            mrope_positions_factor=mrope_positions_factor(vllm_config),
+         )
++        if "mrope_positions_factor" in _inspect.signature(get_rope).parameters:
++            _rope_kw["mrope_positions_factor"] = mrope_positions_factor(vllm_config)
++        self.rotary_emb = get_rope(**_rope_kw)
+         self.q_norm = GemmaRMSNorm(self.head_dim, eps=config.rms_norm_eps)
+         self.k_norm = GemmaRMSNorm(self.head_dim, eps=config.rms_norm_eps)
+ 

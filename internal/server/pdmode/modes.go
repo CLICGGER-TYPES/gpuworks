@@ -164,10 +164,15 @@ var modes = map[string]Mode{
 	// hygon/Qwen3.8-27B-Channel-INT8-w8a8). The TP pairing is the engine's
 	// (TPAny): unequal TP is untried, hybrid models' whole-page move above
 	// is r4's at equal TP only.
+	// Also verified on Moore Threads MTT S4000 (2 cards in one host at TP 1,
+	// Qwen3.5-0.8B hybrid GDN + full attention, custom S4000 vLLM 0.28.1 image
+	// with mooncake-transfer-engine-musa 0.3.14 and NHD KV layout): 1P+1D
+	// SynthesizedHandoff over Mooncake TCP achieved 3,671 MB/s with zero failed
+	// transfers and bit-identical output to non-PD decode.
 	"vllm-mooncake": {
 		Name:                 "vllm-mooncake",
 		Engine:               engines.VLLM,
-		Vendors:              []string{accelerator.VendorHygon},
+		Vendors:              []string{accelerator.VendorHygon, accelerator.VendorMooreThreads},
 		SameVendor:           true,
 		Roles:                []string{RoleDecode, RolePrefill},
 		Connector:            "MooncakeConnector",
@@ -176,7 +181,7 @@ var modes = map[string]Mode{
 		TP:                   TPAny,
 		TwoStagePaths:        []string{"/v1/chat/completions", "/v1/completions"},
 		TransferMetricsRole:  RoleDecode,
-		VerifiedVersions:     "0.21.0",
+		VerifiedVersions:     "0.21.0, 0.28.1",
 		ScalableToZero:       []string{RolePrefill},
 		DecodeServesAlone:    true,
 		KVLoadFailures:       []string{KVLoadFail, KVLoadRecompute},

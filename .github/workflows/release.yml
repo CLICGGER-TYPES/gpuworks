@@ -229,16 +229,18 @@ jobs:
           name: dist-docs
           path: dist/docs/
       # The per-job SHA256SUMS each cover one archive; the release carries one
-      # over all of them, as gpuworks-dist assembles for the sources. The notes
-      # are the English page without its translation review markers.
+      # over all of them, as gpuworks-dist assembles for the sources. The body
+      # is the download page (scripts/github_release_body.sh): the archives on
+      # GitHub and the two mainland sources, verify and install, the handbooks
+      # and the release commit, summarized by the English notes' intro.
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.meta.outputs.release_id }}
         run: |
-          python3 docs-site/translation_markers.py "docs-en/releases/$TAG.md" > "$RUNNER_TEMP/release-notes.md"
+          sh scripts/github_release_body.sh "$TAG" "$GITHUB_SHA" > "$RUNNER_TEMP/release-notes.md"
           cd dist
           sha256sum gpuworks-"$TAG"-*.tar.gz > SHA256SUMS
-          gh release create "$TAG" --verify-tag --title "$TAG" \
+          gh release create "$TAG" --verify-tag --title "GPUWorks $TAG" \
             --notes-file "$RUNNER_TEMP/release-notes.md" \
             gpuworks-"$TAG"-*.tar.gz SHA256SUMS docs/*.pdf

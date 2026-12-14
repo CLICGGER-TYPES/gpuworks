@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"database/sql/driver"
 	"errors"
 	"fmt"
@@ -87,6 +88,25 @@ func TestBatchAuthTellsAnUncheckedKeyFromAnInvalidOne(t *testing.T) {
 	}
 	if _, _, err := authenticate(request(disabledKey)); !errors.Is(err, batch.ErrUserDisabled) || errors.Is(err, batch.ErrInvalidAPIKey) {
 		t.Errorf("disabled account's key = %v, want batch.ErrUserDisabled", err)
+	}
+	// The key of a disabled tenant's account is batch's ErrTenantDisabled,
+	// not an invalid key and not a store failure (ADR 0100 decision 5).
+	if err := st.DB().Create(&store.Tenant{ID: 2, Slug: "second", Name: "Second"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	tess, err := st.InTenant(2).CreateLocalUser("tess", "", "tenant-two-password-2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenantKey, err := st.InTenant(2).CreateAPIKey("tess", tess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DisableTenant(context.Background(), 2, store.LockReasonAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := authenticate(request(tenantKey)); !errors.Is(err, batch.ErrTenantDisabled) || errors.Is(err, batch.ErrInvalidAPIKey) {
+		t.Errorf("disabled tenant's key = %v, want batch.ErrTenantDisabled", err)
 	}
 	armed.Store(true)
 	// A key not checked before, so no cached check can answer for it.

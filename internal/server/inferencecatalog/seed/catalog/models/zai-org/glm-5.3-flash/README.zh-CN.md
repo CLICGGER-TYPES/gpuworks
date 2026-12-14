@@ -53,7 +53,7 @@ Vast 容器节点、runveil 运行时、`gpuworks-runner:cuda13.0-sglang0.5.21-r
 
 runveil 下从启动到就绪约 13 分钟；首次遇到新的批形状时还要编译内核，并发 16 的前两轮 TTFT 达 5–10 秒，之后回落。H200 × 4 尚未实测。
 
-已有 GB10 双节点、RTX PRO 6000 四卡 EXL3 方案仍在 `mia-ailab/glm-5.3-flash` 模板中。昇腾覆盖上述 910C Docker 场景和下文的 910B 单机八卡档；910C 的 runveil 尚未通过；海光/PPU/Apple 未纳入本模板。
+已有 GB10 双节点、RTX PRO 6000 四卡 EXL3 方案仍在 `mia-ailab/glm-5.3-flash` 模板中。昇腾覆盖上述 910C Docker 场景和下文的 910B 单机八卡档；海光 BW 覆盖下文 4 卡与 8 卡档；910C 的 runveil 尚未通过；PPU/Apple 未纳入本模板。
 
 ## 昇腾 910C 高性能配方（Graph / DFlash）
 
@@ -134,3 +134,17 @@ ACLGraph（捕获 1/2/4/8/16/32），保留异步调度和共享专家多流重�
 正确，并确认 Decode ACLGraph 实际回放；2026-11-19 同一节点复测，普通对话（中文问答 + 算术）与流式均正确。
 首次启动要编译 CANN 扩展并捕获图，比后续启动明显慢，启动超时请设到 7200 秒。只做了功能验收，
 未做长上下文、满并发压力或性能对标；x86 的 910B 未运行（补丁按 ARM64 镜像的源码校验，源码不同会在启动时拒绝）。
+
+## 海光 BW1000（4 卡 W4A8 + EAGLE / 8 卡 W8A8 + DFlash2）
+
+基于预打补丁的 `gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r3` 镜像（支持 Docker Hub、quay.io 与华为 SWR 公网匿名拉取，内置 HCU 融合 mHC、HCU `FusedRMSNormGated`、BW1000 `E=36, N=2048` W8A8 MoE 调优表、BF16-MFMA 融合 Hadamard-128 与标准 TP+EP W4A8 DeepGEMM、以及 HCU NextN 量化前缀修复），提供 4 卡与 8 卡两档实测配方：
+
+| 档位 | 硬件与权重 | 单流解码（对话 / 代码 / 数学） | 高并发聚合吞吐 | 精度与长上下文 |
+| --- | --- | --- | --- | --- |
+| `w8a8-sglang-hygon-bw-tp8-dflash2` | 8 × BW1000 64 GiB，INT8 + DFlash2 块 8 | **59.5 / 90.5 / 73.0 tok/s** | 32 并发 **717.1 tok/s** | GSM8K 前 100 题 **97%**，NIAH 4K–30K **5/5**，30K 热复用命中 **92.3%** |
+| `w4a8-sglang-hygon-bw-tp4-eagle` | 4 × BW1000 64 GiB，W4A8 + 内置 EAGLE/MTP | **46.0 / 52.6 / 55.7 tok/s** | 32 并发 **426.2 tok/s** | GSM8K 前 100 题 **99%**，NIAH 4K–30K **5/5**，30K 热复用命中 **92.3%** |
+
+- **8 卡 W8A8 + DFlash2**：使用 ModelScope `Apsara-Stack/GLM-5.3-Flash-INT8` 与草稿模型 `incoai/GLM-5.3-Flash-DFlash2`，开启 `--custom-all-reduce-backend native` 与 128K 上下文。相比未优化基线单流代码提速 **7.18 倍**、32 并发提速 **2.33 倍**。
+- **4 卡 W4A8 + EAGLE**：使用 ModelScope `baidu-aicapx/GLM-5.3-Flash-MoE-W4A8-INT8-Dynamic`，显式开启 `SGLANG_W4A8_MOE_DOWN_HADAMARD_SIZE=128` 与标准 TP4+EP4 DeepGEMM，并启用权重内置的第 45 层 MTP 头（平均接受长度 **3.26**），单卡权重仅占 43.91 GiB + 草稿 1.88 GiB，64K 上下文下剩余 9.26 GiB 显存余量。
+- **零缓存冷启 Prefill（4K–64K）**：8 卡单路稳定 **4,855–5,552 tok/s**（64K TTFT 12.58 s），8K×16 并发聚合 **5,771 tok/s**；4 卡单路稳定 **4,172–4,649 tok/s**（64K TTFT 15.52 s），4K×8 并发聚合 **4,931 tok/s**，单卡 Prefill 性价比达 8 卡方案的 **1.7 倍**。
+- 两档均需宿主机 `/opt/hyhal` 驱动环境，启动前脚本已自动执行 `. /opt/hyhal/env.sh`。实测于 2026-12-11（驱动 `6.3.31-V1.5.3.beta`，思考解析与单/并行工具调用全部通过）。

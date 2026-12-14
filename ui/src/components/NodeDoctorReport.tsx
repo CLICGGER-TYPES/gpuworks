@@ -52,7 +52,7 @@ function FindingTarget({ finding, target, status }: { finding: DoctorFinding; ta
         status={status}
         code={finding.code}
         evidence={target.evidence}
-        guide={target.probe ? { probe: target.probe, recheck: target.recheck, actions: target.actions } : undefined}
+        guide={target.probe || target.recheck || target.actions?.length ? { probe: target.probe ?? "", recheck: target.recheck, actions: target.actions } : undefined}
         commandsOnly
         extraAction={resettable && (
           <div className="flex flex-col gap-0.5">

@@ -514,13 +514,15 @@ func (p *Proxy) serveSelectedTarget(w http.ResponseWriter, r *http.Request, publ
 // and its owner, received now. A request without a key is refused unless an
 // administrator turned open access on (open_access.go), in which case the
 // caller is anonymous. A missing or invalid key is answered 401, the key of
-// a disabled account 403 USER_DISABLED, and a key the store could not check
-// 503 with Retry-After.
+// a disabled tenant 403 TENANT_DISABLED, of a disabled account 403
+// USER_DISABLED, and a key the store could not check 503 with Retry-After.
 func (p *Proxy) authenticate(w http.ResponseWriter, r *http.Request) (uxrecord.Caller, store.APIKeyIdentity, bool) {
 	caller, identity, err := p.identifyKey(r)
 	switch {
 	case err == nil:
 		return caller, identity, true
+	case errors.Is(err, store.ErrTenantDisabled):
+		writeAPIError(w, r, ErrorTenantDisabled, nil)
 	case errors.Is(err, store.ErrUserDisabled):
 		writeAPIError(w, r, ErrorUserDisabled, nil)
 	case errors.Is(err, store.ErrInvalidAPIKey):

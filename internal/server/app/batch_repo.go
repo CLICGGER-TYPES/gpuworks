@@ -50,6 +50,8 @@ func batchErr(err error) error {
 		return batch.ErrTerminal
 	case errors.Is(err, store.ErrPriorityClassGone):
 		return batch.ErrPriorityClassGone
+	case errors.Is(err, store.ErrTenantDisabled):
+		return batch.ErrTenantDisabled
 	}
 	return err
 }

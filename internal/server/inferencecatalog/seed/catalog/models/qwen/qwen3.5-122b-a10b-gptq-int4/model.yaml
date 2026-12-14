@@ -66,4 +66,59 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: int4-vllm-mthreads-s4000-tp4
+  display_name_zh_cn: MTT S4000 · INT4 GPTQ · 4 卡
+  display_name_en: MTT S4000 · INT4 GPTQ · 4 GPUs
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm0.28.1.dev29-r2
+  weights:
+    quantization: int4
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.5-122B-A10B-GPTQ-Int4
+        revision: 30cd92cba9707a9aba09d1e490ed4b66b78e9606
+    - modelscope:
+        repo_id: Qwen/Qwen3.5-122B-A10B-GPTQ-Int4
+        revision: ab2d478962e7317a45f6cad4f8eaa4a7dc5f52fe
+  weight_bytes: 78864326320
+  gpus:
+    vendor: mthreads
+    name: (^|[^A-Za-z0-9])MTT[ _-]?S4000([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --block-size
+  - '32'
+  - --gpu-memory-utilization
+  - '0.85'
+  - --max-model-len
+  - '16384'
+  - --enforce-eager
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --mm-encoder-tp-mode
+  - data
+  performance_tradeoffs:
+  - param: --enforce-eager
+    reason: hardware_plugin_requires
+    detail_en: Multi-card tensor-parallel MUSA Graph replay hangs on MCCL all-reduce on MTT S4000; TP=4 eager achieves 2.9x higher throughput than PP=4 with MUSA Graph (29.06 vs 9.96 tok/s at c=8).
+    detail_zh: MTT S4000 上多卡张量并行重放 MUSA Graph 会在 MCCL all-reduce 处挂死；实测 TP=4 eager 吞吐达 PP=4 + MUSA Graph 的 2.9 倍（c=8 为 29.06 vs 9.96 tok/s）。
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count < 4:
+              return reject("needs at least 4 MTT S4000 GPUs (17.35 GiB weights/card at TP=4)")
+          if gpu.min_memory_gib < 44:
+              return reject("each MTT S4000 GPU requires 48 GiB memory")
+          return accept(gpu_memory_mib_per_device=41000, variables={"GPU_COUNT": gpu.count, "TP_SIZE": gpu.count, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 input_modalities: [text, image]

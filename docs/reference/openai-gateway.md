@@ -15,7 +15,7 @@ server 的 `/v1/*` 默认要求 API key 鉴权，规则见下文[认证](#认证
 
 这条规则覆盖全部 `/v1` 路由，包括 `/v1/models`、`/v1/key`、`/v1/files`、`/v1/batches`、`/v1/tokenize` 与 `/v1/detokenize`。401 的码按入口不同：网关路由返回 `INVALID_API_KEY`（`type` 为 `authentication_error`，见[错误](#错误)），Files 与 Batches 返回 OpenAI 格式的 `invalid_api_key`。
 
-key 本身有效、但它所属的账号已被停用时，返回 403 而不是 401：网关路由的码是 `USER_DISABLED`（`type` 为 `permission_error`），Files 与 Batches 是 `user_disabled`。key 不用换，由管理员重新启用账号后照常可用（见 [API 参考的账号](api.md#accounts账号与外部身份)）。只有带了完整、正确 key 的请求才会得到这个码；key 不对时仍是 401。Files 与 Batches 还按 key 所属账号检查路由的动作：扩展推的动作收紧不放行时回 403 `ACTION_NOT_ALLOWED`（`params.action` 为 `batches.read` 或 `batches.submit`，见 [API 参考的路由的动作](api.md#路由的动作)）。
+key 本身有效、但它所属的账号已被停用时，返回 403 而不是 401：网关路由的码是 `USER_DISABLED`（`type` 为 `permission_error`），Files 与 Batches 是 `user_disabled`。key 不用换，由管理员重新启用账号后照常可用（见 [API 参考的账号](api.md#accounts账号与外部身份)）。key 所属的账号的租户已停用时同样是 403：网关路由的码是 `TENANT_DISABLED`，Files 与 Batches 是 `tenant_disabled`，平台管理员重新启用租户后照常可用（见 [API 参考的停用与启用租户](api.md#停用与启用租户)）；集群里经别的成员写的停用在一分钟之内到达。只有带了完整、正确 key 的请求才会得到这些码；key 不对时仍是 401。Files 与 Batches 还按 key 所属账号检查路由的动作：扩展推的动作收紧不放行时回 403 `ACTION_NOT_ALLOWED`（`params.action` 为 `batches.read` 或 `batches.submit`，见 [API 参考的路由的动作](api.md#路由的动作)）。
 
 带了 key、但 server 此刻读不到 key 的记录（例如控制面数据库正在换 leader）时，不能判断 key 是否有效，不返回 401，而是返回 503，带 `Retry-After: 2`：网关路由的码是 `SERVICE_UNAVAILABLE`，Files 与 Batches 是 `service_unavailable`。key 不用换，稍后重发即可；原因记在 server 日志里（`proxy could not check the API key`，同一段故障约 10 秒记一行）。
 
@@ -290,6 +290,7 @@ PD 分离将输入提示词计算和后续生成交给不同实例。vLLM 顺序
 |---|---|---|---|---|
 | `INVALID_API_KEY` | 401 | `authentication_error` | — | 缺少 API key 或 key 无效 |
 | `USER_DISABLED` | 403 | `permission_error` | — | key 有效，但它所属的账号已停用；管理员重新启用后照常可用 |
+| `TENANT_DISABLED` | 403 | `permission_error` | — | key 有效，但它所属的账号的租户已停用；平台管理员重新启用租户后照常可用 |
 | `MODEL_ACCESS_DENIED` | 403 | `permission_error` | `model` | 这个 API key 无权调用该模型（`params.model`）：key 所在租户的部署提供它，但都在 key 的范围之外 |
 | `MODEL_REQUIRED` | 400 | `invalid_request_error` | `model` | 请求没有指定 `model` |
 | `PRIORITY_CLASS_UNKNOWN` | 400 | `invalid_request_error` | — | 请求头 `params.header`（`X-GPUWorks-Priority-Class`）里的名称不是任何优先级类；令牌的每种策略都拒绝，不转发、不唤醒休眠的部署 |
@@ -342,6 +343,7 @@ PD 分离将输入提示词计算和后续生成交给不同实例。vLLM 顺序
 |---|---|
 | 401 `INVALID_API_KEY` | 先检查 `Authorization: Bearer <key>`。完全不带 key 时，确认是否真的需要匿名访问（见[认证](#认证)）；`/v1` 默认拒绝一切不带 key 的请求 |
 | 403 `USER_DISABLED` | key 所属的账号已停用；请管理员在账号管理里重新启用，key 不用换 |
+| 403 `TENANT_DISABLED` | key 所属的账号的租户已停用；请平台管理员在租户页重新启用，key 不用换 |
 | 404 `MODEL_NOT_FOUND` / `MODEL_ROUTE_NOT_EXPOSED` | 检查 `model` 名称；试验场还要看 contract |
 | 503 | 按 `code` 看[错误](#错误)：睡眠、启动中、节点离线或数据通道重连 |
 | 502 `UPSTREAM_UNAVAILABLE` | 查看 tunnel 和引擎日志 |

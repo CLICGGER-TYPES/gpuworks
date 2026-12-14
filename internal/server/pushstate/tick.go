@@ -68,6 +68,8 @@ func (s *State) enqueue(ctx context.Context, o *op) error {
 // so none pushes onto the state an earlier term on another member left
 // behind. Run may run again, for the member's next term.
 func (s *State) Run(ctx context.Context, resumed func()) error {
+	s.readBack.Store(false)
+	defer s.readBack.Store(false)
 	if !s.resume(ctx) {
 		s.refuseQueued(context.Canceled)
 		return nil
@@ -130,6 +132,7 @@ func (s *State) resume(ctx context.Context) bool {
 			s.mu.Lock()
 			holds, features := s.installLocked(l)
 			s.mu.Unlock()
+			s.readBack.Store(true)
 			s.effects(holds, false, features)
 			s.poke()
 			return true

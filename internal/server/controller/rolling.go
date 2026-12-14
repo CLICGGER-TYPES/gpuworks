@@ -51,6 +51,12 @@ func (c *Controller) rollRestart(dep *store.Deployment, insts []store.Instance, 
 		c.q.addAfter(depKey(dep.ID), c.retryBackoff)
 		return nil
 	}
+	// A disabled tenant's replacement would wait (tenantHolds), so the roll
+	// drains nothing until the tenant is enabled again: what runs keeps
+	// running (ADR 0100 decision 5). A state that cannot be read holds it too.
+	if c.tenantHolds(dep) {
+		return nil
+	}
 	if refusal := c.rollReplacementRefused(dep, oldestUnit, oldest); refusal != nil {
 		// Its replacement could not be placed: keep the replica rather than
 		// drop it, and say what would let the roll go on.
@@ -61,7 +67,13 @@ func (c *Controller) rollRestart(dep *store.Deployment, insts []store.Instance, 
 	c.log.Info("rolling restart replaces a replica", "dep", dep.ID, "instance", oldest.UUID)
 	// Only while it still fills its replica: an immediate restart of the same
 	// replica that landed meanwhile has already removed it.
-	err := c.store.TransitionInstances(dep.ID, []string{oldest.UUID}, store.ReplicaFillingStates(), proto.InstDraining, "rolling restart")
+	err := c.store.RollReplica(dep.ID, oldest.UUID)
+	if errors.Is(err, store.ErrTenantDisabled) {
+		// Disabled after the snapshot was read: the replica stays.
+		c.recordRefusal(dep, scheduler.Reason{Code: scheduler.ReasonTenantDisabled}, nil, nil)
+		c.q.addAfter(depKey(dep.ID), tenantHoldRecheck)
+		return nil
+	}
 	if err != nil && !errors.Is(err, store.ErrStateChanged) {
 		return err
 	}

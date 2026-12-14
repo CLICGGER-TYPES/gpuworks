@@ -28,6 +28,21 @@ interface Snapshot {
    * granting none.
    */
   actionsListed?: boolean;
+  /** True when the server offers the experience environment (manifest.experience_available). */
+  experienceAvailable?: boolean;
+  /** The pages the server offers the viewer (manifest.tenants_available is "tenants"). */
+  offers?: ReadonlySet<ConsoleOffer>;
+}
+
+/**
+ * ConsoleOffer names a page the console manifest offers the viewer by a
+ * flag of its own: "tenants" is tenants_available.
+ */
+export type ConsoleOffer = "tenants";
+
+/** offersOf are the pages manifest offers. */
+function offersOf(manifest: { tenants_available?: boolean }): ReadonlySet<ConsoleOffer> {
+  return manifest.tenants_available === true ? TENANTS_OFFERED : NO_OFFERS;
 }
 
 const knownAccess: ReadonlySet<string> = new Set<FeatureAccess>(["full", "read_only", "locked", "hidden"]);
@@ -37,6 +52,8 @@ const HIDDEN: Availability = { access: "hidden" };
 
 const NO_BANNERS: readonly ConsoleBanner[] = [];
 const NO_ACTIONS: ReadonlySet<string> = new Set();
+const NO_OFFERS: ReadonlySet<ConsoleOffer> = new Set();
+const TENANTS_OFFERED: ReadonlySet<ConsoleOffer> = new Set<ConsoleOffer>(["tenants"]);
 let snapshot: Snapshot = { status: "idle", features: new Map(), banners: NO_BANNERS, actions: NO_ACTIONS };
 let generation = 0;
 const listeners = new Set<() => void>();
@@ -95,6 +112,8 @@ export function loadConsoleManifest(): Promise<boolean> {
         platform: knownPlatform(manifest.platform),
         actions: new Set(manifest.actions ?? []),
         actionsListed: Array.isArray(manifest.actions),
+        experienceAvailable: Boolean(manifest.experience_available),
+        offers: offersOf(manifest),
       });
       return true;
     },
@@ -276,11 +295,12 @@ export interface ConsoleActions {
 
 /**
  * ManifestActions is what the console manifest says the viewer may do:
- * "answered" with the actions it lists, "pending" until it answers, and
- * "unread" when it could not be read.
+ * "answered" with the actions it lists and the pages it offers (none when
+ * absent), "pending" until it answers, and "unread" when it could not be
+ * read.
  */
 export type ManifestActions =
-  | { state: "answered"; actions: ReadonlySet<string> }
+  | { state: "answered"; actions: ReadonlySet<string>; offers?: ReadonlySet<ConsoleOffer> }
   | { state: "pending" }
   | { state: "unread" };
 
@@ -294,10 +314,21 @@ function manifestActionsOf(current: Snapshot): ManifestActions {
   if (!current.actionsListed) return UNREAD_ACTIONS;
   let answered = answeredActions.get(current.actions);
   if (!answered) {
-    answered = { state: "answered", actions: current.actions };
+    answered = { state: "answered", actions: current.actions, offers: current.offers ?? NO_OFFERS };
     answeredActions.set(current.actions, answered);
   }
   return answered;
+}
+
+/**
+ * manifestGrants is whether a part of a page that needs action shows: when
+ * the manifest lists it, and when the manifest could not be read (the page
+ * then says what the server refused). Nothing shows while it is pending, so
+ * nothing appears and then vanishes. The server decides the actions; this
+ * only reads its answer.
+ */
+export function manifestGrants(manifest: ManifestActions, action: string): boolean {
+  return manifest.state === "unread" || (manifest.state === "answered" && manifest.actions.has(action));
 }
 
 /** useConsoleActions returns the viewer's core actions, reading the manifest if nothing has asked yet. */
@@ -307,6 +338,21 @@ export function useConsoleActions(): ConsoleActions {
     if (snapshot.status === "idle") void loadConsoleManifest();
   }, []);
   return { actions: current.actions, settled: current.status === "ready" || current.status === "failed", manifest: manifestActionsOf(current) };
+}
+
+
+/**
+ * useExperienceAvailable reports whether the server offers the experience
+ * environment, reading the console manifest if nothing has asked yet. False
+ * while the manifest loads or when it cannot be read, so cluster members and
+ * builds without an experience launcher never probe /api/v1/experience.
+ */
+export function useExperienceAvailable(): boolean {
+  const current = useSyncExternalStore(subscribe, () => snapshot, () => snapshot);
+  useEffect(() => {
+    if (snapshot.status === "idle") void loadConsoleManifest();
+  }, []);
+  return current.status === "ready" && Boolean(current.experienceAvailable);
 }
 
 /**

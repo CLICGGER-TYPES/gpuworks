@@ -7,6 +7,7 @@
 | AMD / ROCm | amdgpu sysfs、KFD | Linux amd64、Docker/nerdctl/runveil/Kubernetes 上的整卡部署；上游 vLLM ROCm 镜像已在 MI325X（gfx942）与 AMD395（gfx1151）单卡 BF16 文本推理实测，其余组合逐档待验 | amd-dgpu 显存配额（rocm-slicing-shim，用户态；已在 MI300X/gfx942 的 Docker 与 runveil、MI325X 的 Kubernetes 下实测；Docker/nerdctl/runveil/Kubernetes） | 多机与 PP 经 vLLM mp 后端运行（RCCL 读取 NCCL_* 网络变量，已在两台 MI325X 上实测 PP=2 与跨机 TP=2）；vLLM sleep/wake（L1/L2）与 PD（`vllm-nixl`，以太网 UCX TCP）已在 MI300X 上实测；这不是对所有 AMD 卡或 ROCm 组合的兼容性承诺 |
 | PPU / HGGC | ppu-smi | provider/runtime 依赖 | ppu-slicing-shim 显存配额与加权 QoS（Docker、Kubernetes） | 20/80 长负载已证明繁忙时吞吐权重，不是硬 SM 分区 |
 | 海光 / DTK | hy-smi | 由目录 spec 和 runtime 决定 | Z100 / K100_AI / BW 原生 vdev（实验性，x86_64，Docker 或 runveil/udocker） | 需可选原生 helper、宿主库和逐卡行为探针；其他型号仍只支持整卡 |
+| 沐曦 / MACA | mx-smi、PCI/sysfs | 暂不支持 | 不支持 | 只发现和监控；不自动进行宿主运行时检查，未验证容器隔离或推理 |
 | Apple / Metal | sysctl、ioreg（macOS 15+，Apple silicon） | host（引擎为宿主机进程，镜像是 darwin 环境包） | 无；一台 Mac 按统一内存同时跑多个实例 | 1 张统一内存卡，显存为 Metal 工作集；不支持引擎休眠、多机、KV 磁盘层等平台功能（完整列表见下文「定义里声明的支持范围」）；见 [ADR 0044](../adr/0044-mac-engines-as-host-processes.md) |
 | 昆仑芯 / XRE | xpu-smi XML、PCI/sysfs 设备身份 | Linux amd64、Docker/nerdctl/Kubernetes、P800 PCIe / KL3、整卡 TP / PP / DP | 不支持 | TP、PP、引擎 DP；跨节点须满足通信前提；不开放 PD、sleep、runveil；镜像和模型使用显式目录 spec |
 
@@ -37,8 +38,11 @@ Slurm 节点（线下 Slurm 集群，或阿里云 E-HPC 集群，见[接入 Slur
 | Ascend | `cann` | `npu-smi info` | 不限 | `docker`、`nerdctl`、`udocker`、`kube` | `cpu_weight_offload` | `ascend-dgpu`（`docker`、`nerdctl`、`udocker`、`kube`） |
 | T-Head | `hggc` | `ppu-smi` | 不限 | `docker`、`nerdctl`、`udocker`、`kube` | 无 | `ppu-dgpu`（`docker`、`kube`） |
 | Hygon | `dtk` | `hy-smi` | 不限 | `docker`、`nerdctl`、`udocker`、`kube` | 无 | `hygon-dgpu`（`docker`、`udocker`） |
+| MetaX | `maca`、`cu-bridge` | `mx-smi` | 不限 | 无 | `engine_sleep`、`multi_node`、`prefill_decode_disaggregation`、`kv_disk_tier`、`pipeline_parallelism`、`data_parallelism`、`external_kv_cache`、`cpu_weight_offload` | 无 |
 | Apple | `metal` | 无 | 不限 | `host` | `engine_sleep`、`multi_node`、`prefill_decode_disaggregation`、`kv_disk_tier`、`pipeline_parallelism`、`data_parallelism`、`external_kv_cache`、`cpu_weight_offload` | 无 |
 | Kunlunxin | `xre` | `xpu-smi -q -x` | `linux/amd64` | `docker`、`nerdctl`、`kube` | `engine_sleep`、`prefill_decode_disaggregation`、`cpu_weight_offload` | 无 |
+| Iluvatar | `corex` | `ixsmi` | `linux/amd64` | `docker` | `engine_sleep`、`multi_node`、`prefill_decode_disaggregation`、`kv_disk_tier`、`pipeline_parallelism`、`data_parallelism`、`external_kv_cache`、`cpu_weight_offload` | 无 |
+| Moore Threads | `musa` | `mthreads-gmi -q --json` | `linux/amd64` | `docker`、`nerdctl`、`udocker` | `multi_node`、`kv_disk_tier`、`data_parallelism`、`external_kv_cache`、`cpu_weight_offload` | 无 |
 <!-- declared-support:end -->
 
 修改定义后用 `GPUWORKS_UPDATE_SUPPORT_MATRIX=1 go test -run TestSupportMatrixTableIsWrittenFromTheDefinitions ./internal/accelerator/` 重新生成，再用 `python3 docs-site/check_translations.py --write docs/reference/support-matrix.md` 记下本页新的来源哈希，否则翻译检查会报这一节已变。
@@ -115,6 +119,7 @@ agent 随节点状态（每 60 秒）上报厂商工具的拓扑输出，server 
 | PPU | `ppu-smi topo -m` | 链路矩阵（ICN# 为高速互联） |
 | 昆仑芯 | `xpu-smi topo -m` | 链路矩阵（XL 即 XPULink 为高速互联）与 CPU 亲和性 |
 | 海光 | `hy-smi --showtopo` 的 Link Type 表与各卡 NUMA 行 | 链路矩阵：XGMI 与 HSW（经 HSL 交换芯片，如 8 卡 BW）为高速互联；`PCIE` 不说明路径，按两卡 NUMA 归为同一 NUMA（NODE）或跨 CPU（SYS）。不支持 `--showtopo` 的 hy-smi 只有 NUMA 分组 |
+| 摩尔线程 | `mthreads-gmi topo -m` | 链路矩阵（MT# 与同卡双芯 INT 为高速互联，另有 SPB/MPB/HPB/NODE/SYS）与 CPU 亲和性；不支持 `topo -m` 时回退为各卡的 NUMA 分组 |
 | AMD | 无链路矩阵 | 只有各卡的 NUMA 分组 |
 | Apple | 不采集 | 一张统一内存卡，无卡间拓扑 |
 

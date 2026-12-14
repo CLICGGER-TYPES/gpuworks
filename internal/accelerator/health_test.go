@@ -209,3 +209,14 @@ func TestKunlunHealthGuideUsesVerifiedQuery(t *testing.T) {
 		t.Fatal("incorrect diagnostic command")
 	}
 }
+
+func TestMetaXHealthGuidesUseGlobalInventoryRecheck(t *testing.T) {
+	for _, code := range []string{HealthVendorFault, HealthCLIUnanswered} {
+		card := HealthCard{Vendor: VendorMetaX, Code: code, BDF: "0000:0f:00.0", Index: 0}
+		guide, ok := HealthGuideFor(card, nil)
+		want := HealthGuide{Recheck: "mx-smi -L"}
+		if !ok || !reflect.DeepEqual(guide, want) {
+			t.Errorf("MetaX %s guide = %+v, %v; want %+v", code, guide, ok, want)
+		}
+	}
+}

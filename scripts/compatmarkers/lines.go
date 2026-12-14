@@ -8,21 +8,26 @@ import (
 	"strings"
 )
 
-// releaseLine is one release line, vYY.M (docs/dev/release.md#版本号).
-type releaseLine struct{ year, month int }
+// releaseLine is one release line, vYY.M (docs/dev/release.md#版本号): M is
+// the line's sequence number in year YY, which starts at the month of the
+// year's first cut and may exceed 12 (ADR 0122, revision of 2026-12-11).
+type releaseLine struct{ year, seq int }
 
-func (l releaseLine) String() string { return fmt.Sprintf("v%d.%d", l.year, l.month) }
+func (l releaseLine) String() string { return fmt.Sprintf("v%d.%d", l.year, l.seq) }
 
 func (l releaseLine) less(o releaseLine) bool {
 	if l.year != o.year {
 		return l.year < o.year
 	}
-	return l.month < o.month
+	return l.seq < o.seq
 }
 
 // lineText is a release line as the registry and the markers write it: two
-// digits of year, a month from 1 to 12 without a leading zero.
-var lineText = regexp.MustCompile(`^v(\d{2})\.([1-9]|1[0-2])$`)
+// digits of year, then a sequence number of at least 1 without a leading
+// zero. lineSeq is the same sequence number, for the marker grammar.
+const lineSeq = `[1-9][0-9]*`
+
+var lineText = regexp.MustCompile(`^v([0-9]{2})\.(` + lineSeq + `)$`)
 
 func parseLine(s string) (releaseLine, bool) {
 	m := lineText.FindStringSubmatch(s)
@@ -30,8 +35,11 @@ func parseLine(s string) (releaseLine, bool) {
 		return releaseLine{}, false
 	}
 	year, _ := strconv.Atoi(m[1])
-	month, _ := strconv.Atoi(m[2])
-	return releaseLine{year, month}, true
+	seq, err := strconv.Atoi(m[2])
+	if err != nil {
+		return releaseLine{}, false // more digits than an int holds
+	}
+	return releaseLine{year, seq}, true
 }
 
 // buildingNext is the building value on master: the next line, not yet cut.
@@ -90,7 +98,7 @@ func parseRegistry(name string, data []byte) (registry, []problem) {
 		default:
 			l, ok := parseLine(text)
 			if !ok {
-				problems = append(problems, problem{name, n, text, "not a release line: write vYY.M (two-digit year, month 1 to 12 without a leading zero) or `building: <line>`"})
+				problems = append(problems, problem{name, n, text, "not a release line: write vYY.M (two-digit year, then the line's sequence number in that year, 1 or more without a leading zero) or `building: <line>`"})
 				continue
 			}
 			if first, dup := seen[l]; dup {

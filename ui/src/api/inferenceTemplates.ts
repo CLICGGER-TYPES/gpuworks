@@ -148,19 +148,53 @@ export interface InferenceTemplateSummary {
   deployable: number;
   models: number;
 }
+export interface TemplateChipArchitecturePreset {
+  id: string;
+  architecture: string;
+  value: string;
+  examples?: string[];
+}
+export interface TemplateChipVendorProfile {
+  vendor: string;
+  extra_field?: "cc" | "arch_id" | "";
+  extra_required?: boolean;
+  allow_manual_extra?: boolean;
+  presets?: TemplateChipArchitecturePreset[];
+}
 export interface InferenceTemplateChip {
+  key?: string;
   vendor: string;
   name: string;
+  display_name?: string;
   cc?: number;
   category: string;
   architecture: string;
   arch_id?: string;
+  aliases?: string[];
 }
 export interface DetectedTemplateChip {
+  key?: string;
   vendor: string;
   name: string;
+  display_name?: string;
   cc?: string;
   arch_id?: string;
+  architecture?: string;
+  source?: "catalog" | "custom";
+}
+export interface TemplateChipMatchPreview {
+  models: number;
+  deployable: number;
+}
+export interface TemplateChipResolution {
+  status: "profiles" | "vendor_required" | "detected_duplicate" | "vendor_conflict" | "catalog_match" | "custom_valid" | "invalid";
+  chip?: DetectedTemplateChip;
+  suggested_chip?: InferenceTemplateChip;
+  suggested_vendor?: string;
+  suggested_detected?: boolean;
+  match_preview?: TemplateChipMatchPreview;
+  field_errors?: Record<string, string>;
+  vendor_profiles?: TemplateChipVendorProfile[];
 }
 
 /** The result of applying an official inference template catalog. */

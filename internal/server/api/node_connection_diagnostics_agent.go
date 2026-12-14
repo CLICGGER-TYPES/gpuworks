@@ -122,7 +122,7 @@ func nodeConnectionFactValue(code, value, token string) (string, bool) {
 	case "connection.outcome":
 		values = "ok failed invalid_configuration not_applicable probing unknown"
 	case "connection.reason":
-		values = "bad_token proto_mismatch stale_session dns connect tls ws_upgrade timeout cancelled transport invalid_configuration none"
+		values = "bad_token proto_mismatch stale_session growth_refused dns connect tls ws_upgrade timeout cancelled transport invalid_configuration none"
 	case "connection.proxy":
 		values = "direct environment_proxy unknown"
 	case "connection.server_url", "connection.proxy_url":

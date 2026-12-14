@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { AcquisitionNodeFact, AcquisitionResult } from "../../api";
 import { APIError, apiErrorText } from "../../apiError";
+import { manifestGrants, useConsoleActions } from "../../extensions/featureAccess";
 import { diagnosticMessageText } from "./deployDiagnosticText";
 
 // refSource names where a pull candidate lives: the registry host of an image
@@ -240,6 +241,9 @@ export default function DeployNodeAcquisition({
   declaredProviders?: string[];
 }) {
   const { t } = useTranslation("deploy");
+  // The settings are offered only to a viewer the manifest lets read them.
+  const { manifest } = useConsoleActions();
+  const readsSettings = manifestGrants(manifest, "settings.read");
   const { t: tCommon } = useTranslation("common");
   const nodes = acquisition?.nodes ?? [];
   const caption = t("workbench.nodeAcquisition.forecastNote");
@@ -270,8 +274,13 @@ export default function DeployNodeAcquisition({
       <div className="deploy-workbench-body">
         {nodes.length === 0 ? (
           <Typography.Text type="secondary">
-            {t("workbench.nodeAcquisition.automatic")}{" "}
-            <Link to="/settings">{t("workbench.nodeAcquisition.viewSettings")}</Link>
+            {t("workbench.nodeAcquisition.automatic")}
+            {readsSettings && (
+              <>
+                {" "}
+                <Link to="/settings">{t("workbench.nodeAcquisition.viewSettings")}</Link>
+              </>
+            )}
           </Typography.Text>
         ) : (
           <Table<AcquisitionNodeFact>

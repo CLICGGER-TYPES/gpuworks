@@ -132,6 +132,12 @@ var streamProbes = func() []streamProbe {
 	add(bus.Event{Topic: store.AccountStateTopic, Key: "2:9", Reason: locked}, gone, streamFrame{key: "2:9", reason: locked})
 	add(bus.Event{Topic: store.AccountStateTopic, Key: "3:4", Reason: locked}, gone, gone)
 	add(bus.Event{Topic: store.AccountStateTopic, Key: "x", Reason: locked}, gone, gone)
+	// A tenant's state is the platform's: the default tenant's callers get
+	// it whole, the tenant itself and every other tenant nothing.
+	for _, state := range []store.TenantState{store.TenantStateDisabled, store.TenantStateEnabled} {
+		ev := bus.Event{Topic: store.TenantStateTopic, Key: "2", Reason: string(state)}
+		add(ev, whole(ev), gone)
+	}
 	return probes
 }()
 

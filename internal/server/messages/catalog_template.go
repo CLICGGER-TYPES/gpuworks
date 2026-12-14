@@ -36,3 +36,16 @@ const (
 	// endpoint a request could be sent to.
 	CheckTemplateOperationNoEndpoint = "TEMPLATE_OPERATION_NO_ENDPOINT"
 )
+
+// Field validation codes returned by GET /api/v1/inference-templates/chips/resolve
+// (ADR 0067). Each code is rendered by the console under
+// inferenceTemplates:chips.errors.<CODE>.
+const (
+	ChipFieldErrorNameRequired   = "NAME_REQUIRED"
+	ChipFieldErrorNameTooLong    = "NAME_TOO_LONG"
+	ChipFieldErrorVendorInvalid  = "VENDOR_INVALID"
+	ChipFieldErrorCCRequired     = "CC_REQUIRED"
+	ChipFieldErrorCCInvalid      = "CC_INVALID"
+	ChipFieldErrorArchIDRequired = "ARCH_ID_REQUIRED"
+	ChipFieldErrorArchIDInvalid  = "ARCH_ID_INVALID"
+)

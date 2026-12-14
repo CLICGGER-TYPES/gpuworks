@@ -19,13 +19,33 @@ import { trackMessageChannels } from "./helpers/trackedMessageChannels.ts";
 // App.tsx imports page stylesheets; under node they load as empty modules.
 register(pathToFileURL(new URL("./deploySleepableCssHook.mjs", import.meta.url).pathname));
 const closeChannels = trackMessageChannels();
-// Node's own, before the loop below replaces them: the Request bridge further down needs both.
+// Node's own, before the loop below replaces them: the Request bridge below needs both.
 const NodeAbortController = globalThis.AbortController;
 const NodeAbortSignal = globalThis.AbortSignal;
 // Zeron hooks pass an AbortSignal to window.addEventListener; jsdom accepts only its own.
 for (const name of ["KeyboardEvent", "PointerEvent", "MouseEvent", "FocusEvent", "Document", "HTMLAnchorElement", "HTMLDivElement", "HTMLSpanElement", "HTMLImageElement", "DocumentFragment", "Text", "Event", "CustomEvent", "AbortController", "AbortSignal"] as const) {
   if (dom.window[name]) Object.defineProperty(globalThis, name, { value: dom.window[name], configurable: true });
 }
+// Every data router (createMemoryRouter below) builds a Request for each
+// navigation, with a signal from the global AbortController, which in this file
+// is jsdom's. Node 22's Request accepts any signal-shaped object; Node 24's
+// checks that it is Node's own AbortSignal and throws ("Expected signal to be
+// an instance of AbortSignal"). A browser has one AbortSignal. Here the Request
+// that router code sees takes the jsdom signal and forwards its abort to a Node
+// one, for the whole file. (A Request made without a signal is fine: undici
+// creates its own and never validates it. Only a signal passed in is checked.)
+const NodeRequest = globalThis.Request;
+class RequestWithJsdomSignal extends NodeRequest {
+  constructor(input: RequestInfo | URL, init?: RequestInit) {
+    const foreign = init?.signal;
+    if (!foreign || foreign instanceof NodeAbortSignal) { super(input, init); return; }
+    const bridge = new NodeAbortController();
+    if (foreign.aborted) bridge.abort(foreign.reason);
+    else foreign.addEventListener("abort", () => bridge.abort(foreign.reason), { once: true });
+    super(input, { ...init, signal: bridge.signal });
+  }
+}
+Object.defineProperty(globalThis, "Request", { value: RequestWithJsdomSignal, configurable: true, writable: true });
 // jsdom has no Web Animations API; Base UI's ScrollArea asks which animations are running.
 if (!("getAnimations" in dom.window.Element.prototype)) {
   Object.defineProperty(dom.window.Element.prototype, "getAnimations", { configurable: true, value: () => [] });
@@ -111,14 +131,23 @@ const tenantAdminActions = [...allowlistBlock.matchAll(/^\t(Action\w+):\s+true,/
 // on its line: the count is the block's own, not a floor that a line the
 // parse misses could slip under.
 const allowlistEntries = allowlistBlock.split("\n").filter((line) => /:\s+true,/.test(line)).length;
-const manifestOf = (actions: string[]) => () => Response.json({ edition: "community", features: [], nav: [], banners: [], actions });
+// The manifest as the server writes it: tenants_available only when true
+// (omitempty), and only to a viewer whose actions include tenants.manage.
+const manifestOf = (actions: string[], tenantsAvailable = false) => {
+  // Checked where the fixture is built: inside the fetch stub a failed
+  // assertion would only read as a manifest that could not be read.
+  assert.ok(!tenantsAvailable || actions.includes("tenants.manage"), "the server offers the tenants page only with tenants.manage");
+  return () => Response.json({ edition: "community", features: [], nav: [], banners: [], actions, ...(tenantsAvailable ? { tenants_available: true } : {}) });
+};
 // The frame's own reads, answered the way the server does for a signed-in administrator.
 const frameRoutes: Record<string, Route> = {
   "/api/v1/auth/me": () => Response.json({ id: 1, username: "admin", role: "admin" }),
   "/api/v1/branding": () => Response.json({ product_name: "", console_title: "", login_description: "", logo: "" }),
   "/api/v1/notices": () => Response.json({ notices: [], unread: 0 }),
-  // A platform administrator may take every action, tenants.manage included.
-  "/api/v1/console/manifest": manifestOf(adminActions),
+  // A platform administrator may take every action, tenants.manage included,
+  // on an installation where a tenant can be created, so the server offers
+  // the tenants page.
+  "/api/v1/console/manifest": manifestOf(adminActions, true),
   // No update check result: the server could not reach the channel.
   "/api/v1/updates": () => Response.json({ code: "UPDATE_CHECK_FAILED", message: "channel unreachable" }, { status: 502 }),
 };
@@ -367,43 +396,15 @@ test("the old private cloud address opens the external platforms page on the pri
   assert.equal(within(menu()).getByRole("link", { name: common.navigation.platforms }).getAttribute("aria-current"), "page");
 });
 
-// A data router builds a Request for every navigation, with a signal from the
-// global AbortController, which in this file is jsdom's (see the top of the file);
-// Node's Request rejects it ("Expected signal to be an instance of AbortSignal").
-// A browser has one AbortSignal. Here the Request that router code sees takes the
-// jsdom signal and forwards its abort to a Node one, for the duration of a test.
-// (A Request made without a signal is fine: undici creates its own with the global
-// AbortController and never validates it. Only a signal passed in is checked.)
-function acceptJsdomAbortSignals(): () => void {
-  const NodeRequest = globalThis.Request;
-  class RequestWithJsdomSignal extends NodeRequest {
-    constructor(input: RequestInfo | URL, init?: RequestInit) {
-      const foreign = init?.signal;
-      if (!foreign || foreign instanceof NodeAbortSignal) { super(input, init); return; }
-      const bridge = new NodeAbortController();
-      if (foreign.aborted) bridge.abort(foreign.reason);
-      else foreign.addEventListener("abort", () => bridge.abort(foreign.reason), { once: true });
-      super(input, { ...init, signal: bridge.signal });
-    }
-  }
-  globalThis.Request = RequestWithJsdomSignal as typeof Request;
-  return () => { globalThis.Request = NodeRequest; };
-}
-
 test("going back from the old private cloud address returns to the page before it, not to the old address", async () => {
-  const restoreRequest = acceptJsdomAbortSignals();
-  try {
-    serve(platforms);
-    const router = createMemoryRouter([{ path: "*", element: <App /> }], { initialEntries: ["/apikeys", "/zstack"], initialIndex: 1 });
-    render(<I18nextProvider i18n={i18n}><ConfigProvider theme={{ token: { motion: false } }}><RouterProvider router={router} /></ConfigProvider></I18nextProvider>);
-    await screen.findByRole("heading", { level: 2, name: locale.providers.platforms.title });
-    assert.equal(router.state.location.pathname + router.state.location.search, "/providers?category=private_cloud");
-    await act(() => router.navigate(-1));
-    assert.equal(router.state.location.pathname, "/apikeys");
-    assert.ok(await screen.findByRole("heading", { level: 2, name: locale.apikeys.title }));
-  } finally {
-    restoreRequest();
-  }
+  serve(platforms);
+  const router = createMemoryRouter([{ path: "*", element: <App /> }], { initialEntries: ["/apikeys", "/zstack"], initialIndex: 1 });
+  render(<I18nextProvider i18n={i18n}><ConfigProvider theme={{ token: { motion: false } }}><RouterProvider router={router} /></ConfigProvider></I18nextProvider>);
+  await screen.findByRole("heading", { level: 2, name: locale.providers.platforms.title });
+  assert.equal(router.state.location.pathname + router.state.location.search, "/providers?category=private_cloud");
+  await act(() => router.navigate(-1));
+  assert.equal(router.state.location.pathname, "/apikeys");
+  assert.ok(await screen.findByRole("heading", { level: 2, name: locale.apikeys.title }));
 });
 
 test("the old Kubernetes address opens the external platforms page on what connects Kubernetes", async () => {
@@ -419,8 +420,7 @@ test("the old Kubernetes address opens the external platforms page on what conne
   assert.equal(within(menu()).getByRole("link", { name: common.navigation.platforms }).getAttribute("aria-current"), "page");
 });
 
-test("going back from the old Kubernetes address returns to the page before it, not to the old address", async (t) => {
-  t.after(acceptJsdomAbortSignals());
+test("going back from the old Kubernetes address returns to the page before it, not to the old address", async () => {
   serve(platforms);
   const router = createMemoryRouter([{ path: "*", element: <App /> }], { initialEntries: ["/apikeys", "/kubernetes"], initialIndex: 1 });
   render(<I18nextProvider i18n={i18n}><ConfigProvider theme={{ token: { motion: false } }}><RouterProvider router={router} /></ConfigProvider></I18nextProvider>);
@@ -514,16 +514,20 @@ test("the menu shows what the manifest lets each viewer use, and the console ope
   const label = (key: string) => i18n.t(navGroups.flatMap((group) => group.items).find((item) => item.key === key)!.labelKey);
   const everyEntry = navGroups.flatMap((group) => group.items).map((item) => item.key);
   for (const viewer of [
-    { name: "an administrator", role: "admin", tenant: 1, actions: adminActions, entries: everyEntry, opens: "/dashboard" },
+    { name: "an administrator", role: "admin", tenant: 1, actions: adminActions, tenantsAvailable: true, entries: everyEntry, opens: "/dashboard" },
+    // tenants.manage alone does not show the entry: the server offers the
+    // page only while a tenant can be created or one besides the default
+    // exists, and says so with tenants_available.
+    { name: "an administrator not offered the tenants page", role: "admin", tenant: 1, actions: adminActions, entries: everyEntry.filter((key) => key !== "/tenants"), opens: "/dashboard" },
     { name: "a member", role: "user", tenant: 1, actions: memberActions, entries: everyEntry.filter((key) => key !== "/tenants"), opens: "/dashboard" },
     { name: "an administrator of another tenant", role: "admin", tenant: 2, actions: tenantAdminActions,
-      entries: ["/deployments", "/batches", "/evaluations", "/apikeys"], opens: "/deployments" },
+      entries: ["/models", "/inference-templates", "/images", "/deployments", "/batches", "/evaluations", "/apikeys"], opens: "/models" },
   ]) {
     resetConsoleManifestForTest();
     serve({
       "/api/v1/auth/me": () => Response.json({ id: 7, username: "chief", role: viewer.role,
         tenant: viewer.tenant === 1 ? { id: 1, slug: "default", name: "Default", sign_in_path: "/login" } : { id: 2, slug: "acme", name: "Acme Labs", sign_in_path: "/t/acme/login" } }),
-      "/api/v1/console/manifest": manifestOf(viewer.actions),
+      "/api/v1/console/manifest": manifestOf(viewer.actions, viewer.tenantsAvailable),
     });
     const router = await mountAt("/");
     await waitFor(() => assert.equal(router.state.location.pathname, viewer.opens, `${viewer.name} opens on ${viewer.opens}`));
@@ -541,7 +545,7 @@ test("signing in on a tenant's page opens the first page the manifest grants, no
     "/api/v1/console/manifest": manifestOf(tenantAdminActions),
   });
   const router = await mountAt("/t/acme/login");
-  await waitFor(() => assert.equal(router.state.location.pathname, "/deployments"));
+  await waitFor(() => assert.equal(router.state.location.pathname, "/models"));
   assert.ok(within(menu()).queryByRole("link", { name: common.navigation.dashboard }) === null, "no dashboard entry");
   resetConsoleManifestForTest();
 });
@@ -574,9 +578,9 @@ test("a manifest that answers after its deadline: the console opens without it, 
       answer();
       // The answer comes: the menu keeps only what it grants ...
       await waitFor(() => assert.ok(within(menu()).queryByRole("link", { name: common.navigation.nodes }) === null, "the nodes entry goes"));
-      assert.deepEqual(within(menu()).getAllByRole("link").map((link) => link.getAttribute("href")), ["/deployments", "/batches", "/evaluations", "/apikeys"]);
+      assert.deepEqual(within(menu()).getAllByRole("link").map((link) => link.getAttribute("href")), ["/models", "/inference-templates", "/images", "/deployments", "/batches", "/evaluations", "/apikeys"]);
       // ... and a start page chosen without it moves, unless the viewer has gone on.
-      await waitFor(() => assert.equal(router.state.location.pathname, followsALink ? "/batches" : "/deployments"));
+      await waitFor(() => assert.equal(router.state.location.pathname, followsALink ? "/batches" : "/models"));
       cleanup();
     }
   } finally {

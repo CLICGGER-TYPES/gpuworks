@@ -240,6 +240,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"Orders.ConsumePlacementHint":              memberNone,
 	"Orders.ForgetPlacementHint":               memberNone,
 	"Orders.ForgetPlacementHints":              memberNone,
+	"Orders.ForgetWakeSightings":               memberNone,
 	"Orders.HintPlacement":                     memberNone,
 	"Orders.Lock":                              memberNone,
 	"Orders.NextPlacementHint":                 memberNone,

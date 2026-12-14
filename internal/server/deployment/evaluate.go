@@ -43,7 +43,13 @@ func (s *Service) Evaluate(ctx context.Context, tenant store.TenantID, evaluateR
 	out := &evaluation{tenant: tenant}
 	s.evaluate(ctx, out, evaluateReq)
 	if out.err != nil {
+		if tenant != store.DefaultTenantID {
+			return dto.EvaluateResponse{}, tenantRefusal(out.err)
+		}
 		return dto.EvaluateResponse{}, out.err
+	}
+	if tenant != store.DefaultTenantID {
+		tenantEvaluateView(&out.resp)
 	}
 	return out.resp, nil
 }

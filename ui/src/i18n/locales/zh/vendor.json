@@ -4,8 +4,11 @@
   "ascend": "昇腾",
   "ppu": "平头哥",
   "hygon": "海光",
+  "metax": "沐曦",
   "apple": "Apple",
   "kunlunxin": "昆仑芯",
+  "iluvatar": "天数智芯",
+  "mthreads": "摩尔线程",
   "unknown": "未知厂商",
   "unknownFramework": "未知框架"
 }

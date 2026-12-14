@@ -167,7 +167,9 @@ func TestOnlyADeclaringModulePushesActionRestrictions(t *testing.T) {
 
 // The rows outlive the core: a restarted core enforces them from its
 // first answer, before the module pushes again, as it does a down
-// plugin's restrictions.
+// plugin's restrictions. A build without the module counts none of them,
+// even with a plugin package of the module's id installed (ADR 0136
+// decision 11.9).
 func TestActionRestrictionsSurviveACoreRestart(t *testing.T) {
 	dsn := durableDSN(t)
 	h := newHarness(t, openStore(t, dsn), newFakeClock("2026-12-01T00:00:00Z"), withModules(gatekeeper)).load().run()
@@ -181,6 +183,13 @@ func TestActionRestrictionsSurviveACoreRestart(t *testing.T) {
 	}
 	if held := again.s.Held("gatekeeper"); len(held) != 1 || held[0].Generation != 1 {
 		t.Fatalf("held after the restart = %+v", held)
+	}
+
+	plugin := newHarness(t, openStore(t, dsn), newFakeClock("2026-12-01T02:00:00Z"), func(c *Config) {
+		c.Packages = append(slices.Clone(allPackages), Package{ID: gatekeeper.Name, Publisher: extapi.ProjectPublisher, Verified: true})
+	}).load()
+	if r := plugin.s.ActionRestrictions(); r != nil && !r.Allows(1, 7, auth.ActionNodesUpdate) {
+		t.Fatal("a plugin of the module's id kept the module's restrictions")
 	}
 }
 

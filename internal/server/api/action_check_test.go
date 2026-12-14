@@ -52,7 +52,7 @@ func TestRouteCheckAnswersEveryCallerByTheCeiling(t *testing.T) {
 		{"default member, platform member's action", auth.Claims{Role: "user", TenantID: auth.DefaultTenantID}, auth.ActionNodesUpdate, http.StatusNoContent, ""},
 		{"default member, administrator's action", auth.Claims{Role: "user", TenantID: auth.DefaultTenantID}, auth.ActionNodesTerminal, http.StatusForbidden, ErrorAdministratorRequired},
 		{"tenant administrator, tenant action", auth.Claims{Role: "admin", TenantID: 2}, auth.ActionUsersManage, http.StatusNoContent, ""},
-		{"tenant administrator, catalog read not on the allowlist", auth.Claims{Role: "admin", TenantID: 2}, auth.ActionModelsRead, http.StatusForbidden, ErrorActionNotAllowed},
+		{"tenant administrator, catalog read on the allowlist", auth.Claims{Role: "admin", TenantID: 2}, auth.ActionModelsRead, http.StatusNoContent, ""},
 		{"tenant administrator, platform action", auth.Claims{Role: "admin", TenantID: 2}, auth.ActionNodesRead, http.StatusForbidden, ErrorActionNotAllowed},
 		{"tenant member, tenant member's action", auth.Claims{Role: "user", TenantID: 2}, auth.ActionDeploymentsCreate, http.StatusNoContent, ""},
 		{"tenant member, tenant administrator's action", auth.Claims{Role: "user", TenantID: 2}, auth.ActionUsersRead, http.StatusForbidden, ErrorAdministratorRequired},

@@ -9,6 +9,7 @@ export interface ServerListen {
   config_path: string;
   editable: boolean;
   overridden: boolean;
+  per_member?: boolean;
   restart_mode: "self" | "command";
   restart_command?: string;
 }

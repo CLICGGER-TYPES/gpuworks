@@ -181,3 +181,19 @@ test("restart now asks the server to restart and reloads once it answers again",
     s.restore();
   }
 });
+
+test("on a cluster member, shows per-member read-only notice and disables editing", async () => {
+  const s = stub(listenFixture({ editable: false, per_member: true, restart_mode: "command" }));
+  try {
+    renderCard();
+    await waitFor(() => assert.ok(screen.getByText(l.perMember)));
+    assert.equal(screen.queryByText(l.noConfig), null);
+    assert.equal(screen.queryByText(l.overridden), null);
+    const save = screen.getByRole("button", { name: settingsLocale.common.save });
+    assert.equal((save as HTMLButtonElement).disabled, true);
+    const input = screen.getByLabelText(l.console);
+    assert.equal((input as HTMLInputElement).disabled, true);
+  } finally {
+    s.restore();
+  }
+});

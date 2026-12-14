@@ -73,8 +73,8 @@ type PlaygroundOperation struct {
 	Response         string                        `json:"response"`
 	Async            *inferenceapi.AsyncLifecycle  `json:"async,omitempty"`
 	Example          *inferenceapi.Example         `json:"example,omitempty"`
-	// ExampleInput is the declared working value of a text primary input
-	// (inferenceapi.Operation.ExampleInput), which the page starts with.
+	// ExampleInput carries catalog examples. The playground may prefill a text
+	// primary input. Declared speech fields are for usage snippets only.
 	ExampleInput map[string]string `json:"example_input,omitempty"`
 	// MaxReferenceImages is how many reference images the page may send, as
 	// the server resolves it (inferenceapi.Operation.ReferenceImageLimit):

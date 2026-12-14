@@ -249,7 +249,8 @@
     "accelerator_device_selection_required": "{{vendor}} requires an explicit GPU assignment before launch.",
     "launch_features_unknown": "The launch command could not be inspected for {{vendor}}. Use a recognized engine entrypoint or structured launch parameters.",
     "image_driver_too_old": "The node's NVIDIA driver {{driver}} is older than {{minimum_driver}}, which the {{framework}} {{framework_version}} image {{image}} needs. Upgrade the driver to {{minimum_driver}} or newer, or choose another node.",
-    "count_limit_reached": "Waiting: the tenant's limit of {{limit}} {{dimension}} is reached ({{used}} held, {{asked}} more needed). Replicas start once the usage drops or the limit is raised; nothing running is stopped."
+    "count_limit_reached": "Waiting: the tenant's limit of {{limit}} {{dimension}} is reached ({{used}} held, {{asked}} more needed). Replicas start once the usage drops or the limit is raised; nothing running is stopped.",
+    "tenant_disabled": "Waiting: the tenant is disabled. Replicas start once a platform administrator enables it, and nothing running is stopped."
   },
   "placementReason": {
     "node_cordoned": "The node is cordoned. Resume scheduling on it or choose another node.",
@@ -371,6 +372,7 @@
     "inferenceTemplateGpuUnverified": "The current node GPU has not been verified in this Inference Template; a profile from the same scenario will be used",
     "modelRegistered": "Model registered",
     "modelLookupFailed": "Failed to look up the registered models: {{detail}}",
+    "templateModelNotRegistered": "No registered model serves this template spec. Pick a registered model, or ask a platform administrator to register one.",
     "modelRegisterFailed": "Failed to register the model: {{detail}}",
     "selectWeightSource": "Choose a model source",
     "selectWeightSourceDescription": "Choose where the model weights should be registered from.",

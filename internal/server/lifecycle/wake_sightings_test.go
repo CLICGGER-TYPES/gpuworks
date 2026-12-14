@@ -7,42 +7,79 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 )
 
-// A sighting is the server's memory of one wake: one seen with no wake in
-// flight is forgotten, and one not renewed within the keep starts again,
-// since the wake may have landed unseen and another begun in the gap.
-func TestASightingStartsAgainAfterALandingOrAGap(t *testing.T) {
-	seen := NewWakeSightings(WakeSightingsKeep)
+// An entry is the server's memory of one wake: the first sighting until the
+// guard reads the wake's order, the order from then on, and nothing once the
+// instance is seen with no wake in flight.
+func TestASightingCountsFromTheFirstSightingThenTheOrder(t *testing.T) {
+	var seen WakeSightings
 	t0 := time.Now()
-	if got := seen.Sighted("a", t0); !got.Equal(t0) {
+	if got, _ := seen.Sighted(1, "a", t0); !got.Equal(t0) {
 		t.Fatalf("first sighting %v", got)
 	}
-	if got := seen.Sighted("a", t0.Add(5*time.Minute)); !got.Equal(t0) {
+	if got, _ := seen.Sighted(1, "a", t0.Add(5*time.Minute)); !got.Equal(t0) {
 		t.Fatalf("renewed sighting %v, want the first %v", got, t0)
 	}
-	seen.Landed("a")
-	if got := seen.Sighted("a", t0.Add(6*time.Minute)); !got.Equal(t0.Add(6 * time.Minute)) {
-		t.Fatalf("after landing %v, want a new first sighting", got)
+	order := t0.Add(-20 * time.Minute)
+	seen.Ordered(1, "a", order)
+	if got, ordered := seen.Sighted(1, "a", t0.Add(6*time.Minute)); !got.Equal(order) || !ordered {
+		t.Fatalf("after the order was read %v (ordered %v), want the order %v", got, ordered, order)
 	}
-	gap := t0.Add(6*time.Minute + WakeSightingsKeep + time.Second)
-	if got := seen.Sighted("a", gap); !got.Equal(gap) {
-		t.Fatalf("after a gap %v, want a new first sighting", got)
+	// A new wake's order moves the start on.
+	again := t0.Add(7 * time.Minute)
+	seen.Ordered(1, "a", again)
+	if got, _ := seen.Sighted(1, "a", t0.Add(8*time.Minute)); !got.Equal(again) {
+		t.Fatalf("after a new order %v, want %v", got, again)
+	}
+	seen.Landed(1, "a")
+	if got, _ := seen.Sighted(1, "a", t0.Add(9*time.Minute)); !got.Equal(t0.Add(9 * time.Minute)) {
+		t.Fatalf("after landing %v, want a new first sighting", got)
 	}
 }
 
-// A sleep may ask about a waking instance seldom - an operator, a schedule
-// minutes apart - and every gap shorter than the keep leaves the first
-// sighting standing, even gaps longer than a wake has to land: otherwise a
-// wake that never lands would be counted afresh at every ask and held back
-// for good (rev-g5 B1).
-func TestASightingOutlastsGapsLongerThanTheLandingLimit(t *testing.T) {
+// A sleep may ask about a waking instance seldom - an operator now and then,
+// nothing else looking - and no gap, however long, starts the count again:
+// otherwise a wake that never lands would be held back afresh at every ask.
+func TestASightingOutlastsAnyGapBetweenAsks(t *testing.T) {
 	var o Orders
 	t0 := time.Now()
-	o.Sightings().Sighted("a", t0)
-	for at := t0; at.Sub(t0) < WakeSightingsKeep-proto.SleepOrderTimeout; {
-		at = at.Add(proto.SleepOrderTimeout + time.Minute)
-		if got := o.Sightings().Sighted("a", at); !got.Equal(t0) {
-			t.Fatalf("ask at +%v: first sighting %v, want %v", at.Sub(t0), got, t0)
+	o.Sightings().Sighted(1, "a", t0)
+	at := t0
+	for _, gap := range []time.Duration{proto.SleepOrderTimeout + time.Minute, time.Hour + time.Minute, 5 * time.Hour, 49 * time.Hour} {
+		at = at.Add(gap)
+		if got, _ := o.Sightings().Sighted(1, "a", at); !got.Equal(t0) {
+			t.Fatalf("ask at +%v: start %v, want the first sighting %v", at.Sub(t0), got, t0)
 		}
+	}
+}
+
+// The memory holds entries only for live instances of running deployments:
+// one gone from its deployment goes at the next look (Retain), and a
+// stopped or deleted deployment's go with it (ForgetWakeSightings), leaving
+// the other deployments' alone.
+func TestSightingsGoWithTheirInstanceAndDeployment(t *testing.T) {
+	var o Orders
+	t0 := time.Now()
+	for _, dep := range []uint{1, 2} {
+		o.Sightings().Sighted(dep, "a", t0)
+		o.Sightings().Sighted(dep, "b", t0)
+	}
+	o.Sightings().Retain(1, func(uuid string) bool { return uuid == "a" })
+	if got, _ := o.Sightings().Sighted(1, "b", t0.Add(time.Minute)); !got.Equal(t0.Add(time.Minute)) {
+		t.Fatalf("an instance gone from its deployment was kept: start %v", got)
+	}
+	if got, _ := o.Sightings().Sighted(1, "a", t0.Add(time.Minute)); !got.Equal(t0) {
+		t.Fatalf("a live instance was forgotten: start %v", got)
+	}
+	o.ForgetWakeSightings(1)
+	if o.Sightings().Holds(1) {
+		t.Fatal("a forgotten deployment's sightings are still held")
+	}
+	if !o.Sightings().Holds(2) {
+		t.Fatal("forgetting deployment 1 dropped deployment 2's sightings")
+	}
+	o.Sightings().Retain(2, func(string) bool { return false })
+	if o.Sightings().Holds(2) {
+		t.Fatal("a deployment whose instances are all gone still holds sightings")
 	}
 }
 
@@ -50,8 +87,8 @@ func TestASightingOutlastsGapsLongerThanTheLandingLimit(t *testing.T) {
 func TestOrdersShareOneWakeSightings(t *testing.T) {
 	var o Orders
 	t0 := time.Now()
-	o.Sightings().Sighted("a", t0)
-	if got := o.Sightings().Sighted("a", t0.Add(time.Minute)); !got.Equal(t0) {
+	o.Sightings().Sighted(1, "a", t0)
+	if got, _ := o.Sightings().Sighted(1, "a", t0.Add(time.Minute)); !got.Equal(t0) {
 		t.Fatalf("second look through Orders %v, want the first sighting %v", got, t0)
 	}
 }

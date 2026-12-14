@@ -57,6 +57,7 @@ func TestForgetDeploymentLeavesNoMemory(t *testing.T) {
 		c.recordNoCandidate(dep, map[string]bool{"lost-node": true}, &unitDeployment{}, planning.UnitSuggestFacts{})
 		c.autoRepickFailed(id)
 		c.orders.HintPlacement(id, []string{"node-a"})
+		c.orders.Sightings().Sighted(id, "inst", now)
 	}
 	dep, other := deps[0].ID, deps[1].ID
 	keptWhileStopped := map[string]bool{"node replacement moves": true, "restored moves marker": true, "placement hint": true}
@@ -121,6 +122,7 @@ func memoryOf(c *Controller, dep uint) map[string]bool {
 	_, restored := c.failover.restored[dep]
 	c.failover.mu.Unlock()
 	_, hint := c.orders.NextPlacementHint(dep)
+	sightings := c.orders.Sightings().Holds(dep)
 	c.placements.mu.Lock()
 	_, placement := c.placements.nodes[dep]
 	c.placements.mu.Unlock()
@@ -139,6 +141,7 @@ func memoryOf(c *Controller, dep uint) map[string]bool {
 		"automatic re-pick time":   repicked,
 		"restored moves marker":    restored,
 		"placement hint":           hint,
+		"wake sightings":           sightings,
 	}
 }
 

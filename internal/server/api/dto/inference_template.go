@@ -266,20 +266,57 @@ type InferenceTemplateSummary struct {
 	Models     int64 `json:"models"`
 }
 
+type TemplateChipArchitecturePreset struct {
+	ID           string   `json:"id"`
+	Architecture string   `json:"architecture"`
+	Value        string   `json:"value"`
+	Examples     []string `json:"examples,omitempty"`
+}
+
+type TemplateChipVendorProfile struct {
+	Vendor           string                           `json:"vendor"`
+	ExtraField       string                           `json:"extra_field,omitempty"`
+	ExtraRequired    bool                             `json:"extra_required,omitempty"`
+	AllowManualExtra bool                             `json:"allow_manual_extra,omitempty"`
+	Presets          []TemplateChipArchitecturePreset `json:"presets,omitempty"`
+}
+
 type TemplateChip struct {
-	Vendor       string  `json:"vendor"`
-	Name         string  `json:"name"`
-	CC           float64 `json:"cc,omitempty"`
-	Category     string  `json:"category"`
-	Architecture string  `json:"architecture"`
-	ArchID       string  `json:"arch_id,omitempty"`
+	Key          string   `json:"key"`
+	Vendor       string   `json:"vendor"`
+	Name         string   `json:"name"`
+	DisplayName  string   `json:"display_name"`
+	CC           float64  `json:"cc,omitempty"`
+	Category     string   `json:"category"`
+	Architecture string   `json:"architecture"`
+	ArchID       string   `json:"arch_id,omitempty"`
+	Aliases      []string `json:"aliases,omitempty"`
 }
 
 type DetectedTemplateChip struct {
-	Vendor string `json:"vendor"`
-	Name   string `json:"name"`
-	CC     string `json:"cc,omitempty"`
-	ArchID string `json:"arch_id,omitempty"`
+	Key          string `json:"key"`
+	Vendor       string `json:"vendor"`
+	Name         string `json:"name"`
+	DisplayName  string `json:"display_name,omitempty"`
+	CC           string `json:"cc,omitempty"`
+	ArchID       string `json:"arch_id,omitempty"`
+	Architecture string `json:"architecture,omitempty"`
+}
+
+type TemplateChipMatchPreview struct {
+	Models     int64 `json:"models"`
+	Deployable int64 `json:"deployable"`
+}
+
+type TemplateChipResolution struct {
+	Status            string                      `json:"status"`
+	Chip              *DetectedTemplateChip       `json:"chip,omitempty"`
+	SuggestedChip     *TemplateChip               `json:"suggested_chip,omitempty"`
+	SuggestedVendor   string                      `json:"suggested_vendor,omitempty"`
+	SuggestedDetected bool                        `json:"suggested_detected,omitempty"`
+	MatchPreview      *TemplateChipMatchPreview   `json:"match_preview,omitempty"`
+	FieldErrors       map[string]string           `json:"field_errors,omitempty"`
+	VendorProfiles    []TemplateChipVendorProfile `json:"vendor_profiles,omitempty"`
 }
 
 // InferenceTemplateEvaluation is the answer of POST /inference-templates/evaluate:

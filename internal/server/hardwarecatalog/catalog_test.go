@@ -1,6 +1,7 @@
 package hardwarecatalog
 
 import (
+	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
@@ -112,4 +113,129 @@ func TestKunlunCatalogArchitecture(t *testing.T) {
 		}
 	}
 	t.Fatal("Kunlunxin P800 PCIe missing")
+}
+
+func TestCatalogEntriesHaveValidKeysAndMatchFieldInvariants(t *testing.T) {
+	seenKeys := map[string]string{}
+	for _, gpu := range List() {
+		if gpu.Key == "" || strings.ContainsAny(gpu.Key, "\x00:") || !strings.HasPrefix(gpu.Key, "v1~") {
+			t.Fatalf("invalid catalog key for %s: %q", gpu.Name, gpu.Key)
+		}
+		if prev, dup := seenKeys[gpu.Key]; dup {
+			t.Fatalf("duplicate catalog key %q shared by %q and %q", gpu.Key, prev, gpu.Name)
+		}
+		seenKeys[gpu.Key] = gpu.Name
+		if gpu.DisplayName == "" {
+			t.Fatalf("catalog entry %s has empty DisplayName", gpu.Name)
+		}
+		switch accelerator.TemplateMatchField(gpu.Vendor) {
+		case "cc":
+			if gpu.CC <= 0 || gpu.ArchID != "" {
+				t.Fatalf("%s (cc-matched) has cc=%v arch_id=%q", gpu.Name, gpu.CC, gpu.ArchID)
+			}
+		case "arch_id":
+			if gpu.ArchID == "" || gpu.CC != 0 {
+				t.Fatalf("%s (arch_id-matched) has cc=%v arch_id=%q", gpu.Name, gpu.CC, gpu.ArchID)
+			}
+		default:
+			if gpu.CC != 0 {
+				t.Fatalf("%s (name-matched) should not carry cc=%v", gpu.Name, gpu.CC)
+			}
+			// Name-matched catalog entries may carry informational ArchID
+			// metadata (e.g. MTT S4000 mp_22), but their ChipKey must omit
+			// both cc and arch_id slots so detected/catalog/custom keys align.
+			if !strings.HasSuffix(gpu.Key, "~~") {
+				t.Fatalf("%s (name-matched) key %q must leave cc and arch_id slots empty", gpu.Name, gpu.Key)
+			}
+		}
+	}
+}
+
+func TestChipKeyLiteralFormatAndDomesticArchIDAlignment(t *testing.T) {
+	// Pin literal v1~ keys so wire/localStorage/URL format drift is caught immediately.
+	if got, want := ChipKey("nvidia", "NVIDIA H800D", "9.0", ""), "v1~nvidia~aDgwMGQ~9~"; got != want {
+		t.Fatalf("NVIDIA literal key = %q, want %q", got, want)
+	}
+	if got, want := ChipKey("amd", "AMD Instinct MI300X", "", "GFX942"), "v1~amd~aW5zdGluY3QgbWkzMDB4~~gfx942"; got != want {
+		t.Fatalf("AMD literal key = %q, want %q", got, want)
+	}
+	// Domestic probes report ArchID (e.g. Ascend 910C -> ArchID "910C", Hygon K100_AI -> ArchID "K100_AI"),
+	// while catalog and custom entries carry none; both MUST map to the exact same key and display label.
+	if got, want := ChipKey("ascend", "Ascend 910C", "", "910C"), "v1~ascend~OTEwYw~~"; got != want {
+		t.Fatalf("Ascend detected key = %q, want %q", got, want)
+	}
+	if a, b := ChipKey("ascend", "Ascend 910C", "", "910C"), ChipKey("ascend", "Ascend 910C", "", ""); a != b {
+		t.Fatalf("Ascend detected key %q != catalog key %q", a, b)
+	}
+	if a, b := ChipKey("hygon", "Hygon K100_AI", "", "K100_AI"), ChipKey("hygon", "K100_AI", "", ""); a != b {
+		t.Fatalf("Hygon detected key %q != catalog key %q", a, b)
+	}
+	if got := DisplayName("ascend", "Ascend 910C", "", "910C"); got != "910C" {
+		t.Fatalf("Ascend DisplayName = %q, want 910C (no duplicated arch suffix)", got)
+	}
+	if got := DisplayName("ascend", "GPU", "9.0", ""); got != "GPU" {
+		t.Fatalf("Ascend generic DisplayName with CC = %q, want GPU (CC only applies to cc-matched vendors)", got)
+	}
+	if got := DisplayName("amd", "AMD Instinct MI300X", "", "gfx942"); got != "Instinct MI300X · gfx942" {
+		t.Fatalf("AMD DisplayName = %q, want Instinct MI300X · gfx942", got)
+	}
+	if a, b := ChipKey("nvidia", "NVIDIA H100", "9", ""), ChipKey("NVIDIA", "H100", "9.0", ""); a != b {
+		t.Fatalf("ChipKey drifted between equivalent inputs: %q != %q", a, b)
+	}
+}
+
+func TestLookupByNameOrAliasAndVendorHintBehavior(t *testing.T) {
+	cases := map[string]struct {
+		vendor string
+		name   string
+	}{
+		"H20":             {accelerator.VendorNVIDIA, "NVIDIA H20"},
+		"6000D":           {accelerator.VendorNVIDIA, "NVIDIA RTX 6000D"},
+		"M890":            {accelerator.VendorPPU, "PPU M890"},
+		"M890P":           {accelerator.VendorPPU, "PPU M890P"},
+		"P800":            {accelerator.VendorKunlunxin, "Kunlunxin P800 PCIe"},
+		"Ascend910B":      {accelerator.VendorAscend, "Ascend 910B"},
+		"K100AI":          {accelerator.VendorHygon, "Hygon K100_AI"},
+		"MI325X":          {accelerator.VendorAMD, "AMD Instinct MI325X"},
+		"NVIDIA RTX 4090": {accelerator.VendorNVIDIA, "GeForce RTX 4090"},
+		"Radeon 8060S":    {accelerator.VendorAMD, "AMD Radeon 8060S (AMD395)"},
+	}
+	for query, want := range cases {
+		got, ok := LookupByNameOrAlias(query)
+		if !ok || got.Vendor != want.vendor || got.Name != want.name {
+			t.Fatalf("LookupByNameOrAlias(%q) = (%+v, %v), want %+v", query, got, ok, want)
+		}
+	}
+	if got := SuggestVendorHint("FutureX-999"); got != "" {
+		t.Fatalf("SuggestVendorHint must not guess a vendor for unknown models, got %q", got)
+	}
+	if got := SuggestVendorHint("Quadro P800"); got != "" {
+		t.Fatalf("SuggestVendorHint must return empty on ambiguous cross-vendor names, got %q", got)
+	}
+	if got := SuggestVendorHint("NVIDIA P800"); got != "" {
+		t.Fatalf("SuggestVendorHint must return empty on contradictory vendor prefix + alias, got %q", got)
+	}
+	if got := SuggestVendorHint("H800D"); got != accelerator.VendorNVIDIA {
+		t.Fatalf("SuggestVendorHint(H800D) = %q, want nvidia", got)
+	}
+}
+
+func TestVendorProfilesMatchAcceleratorMatchFields(t *testing.T) {
+	profiles := VendorProfiles()
+	if len(profiles) != len(accelerator.KnownVendors()) {
+		t.Fatalf("len(VendorProfiles()) = %d, want %d", len(profiles), len(accelerator.KnownVendors()))
+	}
+	for _, p := range profiles {
+		wantField := accelerator.TemplateMatchField(p.Vendor)
+		if p.ExtraField != wantField {
+			t.Errorf("%s ExtraField = %q, want %q", p.Vendor, p.ExtraField, wantField)
+		}
+		if wantField != "" {
+			if !p.ExtraRequired || !p.AllowManualExtra || len(p.Presets) == 0 {
+				t.Errorf("%s declares ExtraField=%q but profile is incomplete: %+v", p.Vendor, wantField, p)
+			}
+		} else if p.ExtraRequired || p.AllowManualExtra || len(p.Presets) != 0 {
+			t.Errorf("%s has no ExtraField but profile sets extra options: %+v", p.Vendor, p)
+		}
+	}
 }

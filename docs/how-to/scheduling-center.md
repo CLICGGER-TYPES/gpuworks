@@ -435,7 +435,7 @@ curl --fail-with-body -sS "$API_URL/api/v1/scheduling/yield-policies" \
 | `SCHEDULE_ACTION_FAILED` | 自动动作没成功，不自动重试 | `trigger`、`action`、`reason`、`reason_code`、`schedule_id`、`level`、`replicas`、`role`（PD）；让卡的休眠失败时另有 `for_deployment`（让给别的租户的部署时同 `AUTO_SLEEP`，换成 `for_other_tenant`） |
 | `YIELDED_FOR_WAKE` | 记在被让位休眠的部署上：为谁让位、休眠到几级；调度记录据 `for_deployment` 链接到被让位的部署；让位给别的租户的部署时，本租户的时间线不点名它（没有 `deployment`、`for_deployment`，带 `for_other_tenant`） | `deployment`、`for_deployment`、`for_other_tenant`、`instances`、`level` |
 | `RESIDENCY_OVERLAP` | 驻留仲裁发现两个可休眠的共卡部署同时醒在一张放不下两者的卡上（没有人在等这张卡）；记在较早开始这一轮服务、按出让策略让卡的一方上，重叠持续期间只记一次，消失后再出现或换了任期再记。随后的让卡休眠记 `AUTO_SLEEP`（`trigger: preempt`，带 `overlap: true`），以 `mode=wait` 休眠，不中断进行中的请求（[ADR 0059](../adr/0059-service-levels-and-the-residency-arbiter.md) 2026-12-09 修订） | `for_deployment`（同在卡上的另一方；别的租户的部署不点名，带 `for_other_tenant`）、`node_id`、`gpu`、`instances` |
-| `WAKE_NOT_LANDED` | 一次唤醒超过 10 分钟（agent 执行一条唤醒命令的上限，从唤醒下达算起；时间线说不出下达时间时从 server 第一次见到它在唤醒算起）还没落地，按失败处理：之后下达的休眠照常执行，不再等它（[ADR 0059](../adr/0059-service-levels-and-the-residency-arbiter.md) 2026-12-09 修订决策 8）。归入调度记录的「失败」类；查实例的引擎为什么没醒 | `instances`、`limit_sec`、`waited_sec`（时间线说得出唤醒何时下达时） |
+| `WAKE_NOT_LANDED` | 一次唤醒超过 10 分钟（agent 执行一条唤醒命令的上限，从唤醒下达算起；时间线说不出、server 也没读到过下达时间时从 server 第一次见到它在唤醒算起）还没落地，按失败处理：之后下达的休眠照常执行，不再等它（[ADR 0059](../adr/0059-service-levels-and-the-residency-arbiter.md) 2026-12-09 修订决策 8）。归入调度记录的「失败」类；查实例的引擎为什么没醒 | `instances`、`limit_sec`、`waited_sec`（时间线或 server 记下的下达时间说得出唤醒何时下达时） |
 
 运维通过接口下的指令也写进部署时间线（事件类型 `schedule`），并带 `actor`（用户名）：
 

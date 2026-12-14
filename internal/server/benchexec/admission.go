@@ -42,6 +42,18 @@ func (e *Executor) admit(t *term) bool {
 			// this same round.
 			continue
 		}
+		// A disabled tenant starts no run (ADR 0100 decision 5): one queued
+		// before the disable ends here, whatever it measures and whatever
+		// credential it carries. A state that cannot be read leaves it
+		// queued for the next round.
+		switch err := e.d.Store.TenantRefusal(run.TenantID); {
+		case errors.Is(err, store.ErrTenantDisabled):
+			round.CredentialExpired = append(round.CredentialExpired, store.BenchmarkCredentialExpired{RunID: id, Reason: CredentialTenantDisabled})
+			continue
+		case err != nil:
+			e.d.Log.Warn("benchmark admission: read the tenant state", "run", id, "err", err)
+			continue
+		}
 		admission, gone, err := e.recheck(run)
 		if err != nil {
 			e.d.Log.Warn("benchmark admission: recheck target", "run", id, "err", err)

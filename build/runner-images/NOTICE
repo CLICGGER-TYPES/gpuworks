@@ -36,6 +36,27 @@ downloads and installs the released 1Cat-vLLM wheel at build time, unmodified:
 The image carries the license at `/opt/gpuworks/licenses/1Cat-vLLM.Apache-2.0.txt`
 (a copy of licenses/Apache-2.0.txt).
 
+The image built from `musa/Dockerfile.vllm-s4000` (`musa5.1.0-s4000-vllm0.28.1.dev29`)
+installs `mooncake-transfer-engine-musa` from PyPI, fetches pinned Qwen4Exp model
+files from upstream `vLLM` and `transformers` at build time, and includes MUSA
+adaptations (`musa/s4000/cumem_allocator.cpp`, `musa/s4000/qsa_prepare_musa.py`,
+and compatibility patches):
+
+    vLLM
+    https://github.com/vllm-project/vllm
+    Licensed under the Apache License, Version 2.0
+
+    Hugging Face Transformers (Qwen4Exp configuration)
+    https://github.com/huggingface/transformers
+    Copyright 2026 The Qwen Team and The HuggingFace Inc. team
+    Licensed under the Apache License, Version 2.0
+
+    Mooncake
+    https://github.com/kvcache-ai/Mooncake
+    Licensed under the Apache License, Version 2.0
+
+The image carries the license at `/opt/gpuworks/licenses/Apache-2.0.txt`.
+
 Image labels and user-visible strings
 -------------------------------------
 

@@ -91,13 +91,13 @@ func ClassOf(token string) (LinkClass, int) {
 		return LinkSelf, 0
 	case "SYS":
 		return LinkSYS, 0
-	case "PHB":
+	case "PHB", "HPB":
 		return LinkPHB, 0
 	case "NODE":
 		return LinkNODE, 0
-	case "PXB":
+	case "PXB", "MPB":
 		return LinkPXB, 0
-	case "PIX":
+	case "PIX", "SPB":
 		return LinkPIX, 0
 	}
 	if strings.HasPrefix(t, "NV") {
@@ -128,6 +128,15 @@ func ClassOf(token string) (LinkClass, int) {
 	// (`npu-smi info -t topo` Legend: "UB = Connection traversing UB.").
 	if t == "UB" {
 		return LinkNVLink, 0
+	}
+	// Moore Threads (`mthreads-gmi topo -m`): MTx is a bonded set of x MTLinks,
+	// and INT is an internal link between two devices on a single card (e.g. S2000).
+	if t == "INT" {
+		return LinkNVLink, 0
+	}
+	if t == "MT" || (strings.HasPrefix(t, "MT") && isDigits(t[2:])) {
+		bonds, _ := strconv.Atoi(t[2:])
+		return LinkNVLink, bonds
 	}
 	if strings.HasPrefix(t, "ICN") {
 		bonds := 0
@@ -177,7 +186,7 @@ func isGPULabel(label string) (int, bool) {
 
 // ParseAuto parses supported accelerator topology outputs: the `topo -m`
 // matrix of nvidia-smi and of the tools that copy it (npu-smi, ppu-smi,
-// xpu-smi), and the tables of `hy-smi --showtopo`.
+// xpu-smi, mthreads-gmi), and the tables of `hy-smi --showtopo`.
 func ParseAuto(output string) (*Topology, error) {
 	if isHygonShowTopo(output) {
 		return parseHygonShowTopo(output)

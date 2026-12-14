@@ -80,7 +80,7 @@
 | `errors.api_errors` | 分布 | 当天管理 API 返回的产品错误，按错误码计数 |
 | `errors.panics` | 分布 | 当天被恢复的 panic，按发生处最内层的平台函数名计数（不含文件、行号与参数） |
 | `errors.images_failed` / `errors.model_files_failed` | 整数 | 报告生成时处于失败状态的镜像副本 / 模型文件数量 |
-| `errors.protocol` | 分布 | 当天 agent 连接问题，按原因计数（`proto_mismatch`、`bad_token`、`stale_session`、`data_lane_unavailable`） |
+| `errors.protocol` | 分布 | 当天 agent 连接问题，按原因计数（`proto_mismatch`、`bad_token`、`stale_session`、`growth_refused`、`data_lane_unavailable`） |
 
 ## 发布方通知
 

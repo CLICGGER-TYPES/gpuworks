@@ -134,6 +134,7 @@ func cut(s string) (string, string, bool) {
 var signInRefusalFallback = map[string]string{
 	messages.ErrorIdentityTicketInvalid:     "this sign-in could not be completed; it may have expired or been started in another browser",
 	messages.ErrorIdentitySourceUnavailable: "signing in through this identity source is not available now",
+	messages.ErrorTenantDisabled:            "this tenant is disabled",
 	messages.ErrorUserDisabled:              "this account is disabled",
 	messages.ErrorAccountLocked:             "this account is locked",
 	messages.ErrorIdentityNotProvisioned:    "no account is linked to this identity, and none is created for it now",

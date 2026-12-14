@@ -159,6 +159,11 @@ func OrderSleep(st *store.Store, dep *store.Deployment, order SleepOrder, host H
 		return SleepOrdered{}, nil, err
 	}
 	recordWakesNotLanded(st, dep, failed)
+	// A sleep written over a failed wake supersedes it: its start goes, so a
+	// later wake of the instance is not counted from it.
+	for _, w := range failed {
+		order.Sightings.Landed(dep.ID, w.Instance.UUID)
+	}
 	return out, nil, nil
 }
 

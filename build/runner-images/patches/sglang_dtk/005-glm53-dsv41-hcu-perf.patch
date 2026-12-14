@@ -1,0 +1,769 @@
+# GLM-5.3-Flash (4x W4A8 + EAGLE, 8x INT8 + DFlash2) & DeepSeek-V4.1-Flash-1017
+# (8x W4A8 + Engram CPU offload + DSPARK) compatibility and performance patches
+# for Hygon BW1000 (gfx936, DTK 26.04.1, SGLang 0.5.23).
+#
+# Summary of changes:
+# 1. HCU fused mHC pre/post (`mhc_hcu_fast.py` + `mhc.py`): replaces 3,600+
+#    eager PyTorch Sinkhorn-Knopp micro-kernels with fused HCU Triton kernels
+#    (5.6x speedup, max_diff=1.19e-7).
+# 2. GLM-5.3-Flash compatibility & HCU fast paths: default to upstream
+#    `glm5_next.py` with `Glm5NextForCausalLM` alias and HCU `FusedRMSNormGated`,
+#    preserve HCU page_size=64, HybridLinearKVPool `slots_per_page`, KDA HCU
+#    null-dispatcher guard, kpool planner forward_batch fallback, and HCU NextN
+#    compressed-tensors layer prefix matching.
+# 3. GLM-5.3-Flash 4x W4A8 Hadamard-128 & Standard TP+EP DeepGEMM: normalize
+#    `packed-quantized` format, fused BF16-MFMA `fuse_silu_mul_hadamard_quant_*`
+#    (`hcu_w4a8_hadamard.py`, gated by `SGLANG_W4A8_MOE_DOWN_HADAMARD_SIZE`),
+#    HIP-graph-safe Standard TP+EP W4A8 DeepGEMM dispatch (`_apply_standard_deep_gemm`),
+#    and missing DeepEP/MoE imports.
+# 4. DeepSeek-V4.1-Flash-1017 compatibility: auto-load compiled `_dsv41_int8_ops.so`
+#    in `dsv41_int8.py`, import `mhc_stream_mean` in `deepseek_v4.py`, and guard
+#    optional LightOp `dsv4_pack_sparse_topk_workspace` in `deepseek_v4_backend.py`.
+--- a/sglang/kernels/ops/gemm/dsv41_int8.py
++++ b/sglang/kernels/ops/gemm/dsv41_int8.py
+@@ -77,6 +77,12 @@
+     ops = torch.ops.sgl_kernel
+     missing = [name for name in _OPERATORS if not hasattr(ops, name)]
+     if missing:
++        _local_so = Path(__file__).resolve().parent / "_dsv41_int8_ops.so"
++        if _local_so.is_file():
++            torch.ops.load_library(str(_local_so))
++            ops = torch.ops.sgl_kernel
++            missing = [name for name in _OPERATORS if not hasattr(ops, name)]
++    if missing:
+         raise RuntimeError("Rebuild the matching HCU sglang-kernel wheel; missing INT8 operators: " + ", ".join(missing))
+     return _NativeOps(ops)
+ 
+--- a/sglang/kernels/ops/layernorm/mhc.py
++++ b/sglang/kernels/ops/layernorm/mhc.py
+@@ -2150,6 +2150,28 @@
+             post_mix, comb_mix, layer_input = result
+             return post_mix, comb_mix, layer_input, norm_weight is not None
+ 
++    if is_hcu() and not _use_tilelang_mhc_pre():
++        s, n, h = residual.shape
++        if (
++            fn.dtype == torch.float32
++            and hc_post_mult_value == 2.0
++            and abs(hc_pre_eps - hc_sinkhorn_eps) <= 1e-12
++            and residual.is_contiguous()
++        ):
++            res_flat = residual.view(s, n * h)
++            pre_f, post_f, comb_f = hc_mix_stats_sinkhorn(
++                res_flat,
++                fn.contiguous(),
++                hc_scale.float().contiguous(),
++                hc_base.float().contiguous(),
++                n,
++                sinkhorn_repeat,
++                rms_eps,
++                hc_sinkhorn_eps,
++            )
++            layer_input = mhc_combine(res_flat, pre_f, n, residual.dtype)
++            return post_f.unsqueeze(-1), comb_f, layer_input, False
++
+     if not _use_tilelang_mhc_pre():
+         post_mix, comb_mix, layer_input = _mhc_pre_torch(
+             residual=residual,
+@@ -2216,6 +2238,10 @@
+         if result is not None:
+             return result
+ 
++    if is_hcu() and not _use_tilelang_mhc_post():
++        from sglang.kernels.ops.layernorm.mhc_hcu_fast import mhc_post_hcu_fused
++
++        return mhc_post_hcu_fused(x, residual, post_layer_mix, comb_res_mix)
+     if not _use_tilelang_mhc_post():
+         return _mhc_post_torch(x, residual, post_layer_mix, comb_res_mix)
+     if _is_hcu and _use_aiter_tilelang_mhc:
+--- /dev/null
++++ b/sglang/kernels/ops/layernorm/mhc_hcu_fast.py
+@@ -0,0 +1,87 @@
++from __future__ import annotations
++
++import torch
++import triton
++import triton.language as tl
++
++
++@triton.jit
++def _mhc_post_fused_kernel(
++    x_ptr,          # [S, H]
++    res_ptr,        # [S, HC, H]
++    post_ptr,       # [S, HC]
++    comb_ptr,       # [S, HC, HC]
++    out_ptr,        # [S, HC, H]
++    H,
++    stride_x_s,
++    stride_r_s,
++    stride_r_n,
++    stride_p_s,
++    stride_c_s,
++    stride_c_i,
++    stride_o_s,
++    stride_o_n,
++    HC: tl.constexpr,
++    BLOCK_H: tl.constexpr,
++):
++    s_id = tl.program_id(0)
++    h_blk = tl.program_id(1)
++    h_offs = h_blk * BLOCK_H + tl.arange(0, BLOCK_H)
++    h_mask = h_offs < H
++
++    x_val = tl.load(x_ptr + s_id * stride_x_s + h_offs, mask=h_mask, other=0.0).to(tl.float32)
++
++    # Load all HC residual streams into registers (HC=4 -> tiny!)
++    # out[s, j, h] = post[s, j] * x[s, h] + sum_i comb[s, i, j] * res[s, i, h]
++    # Note: matches _mhc_post_torch:
++    #   post_layer_mix [s, HC, 1] * x [s, 1, H] + (comb_res_mix [s, HC, HC, 1] * residual [s, HC, 1, H]).sum(dim=1)
++    r0 = tl.load(res_ptr + s_id * stride_r_s + 0 * stride_r_n + h_offs, mask=h_mask, other=0.0).to(tl.float32)
++    r1 = tl.load(res_ptr + s_id * stride_r_s + 1 * stride_r_n + h_offs, mask=h_mask, other=0.0).to(tl.float32)
++    r2 = tl.load(res_ptr + s_id * stride_r_s + 2 * stride_r_n + h_offs, mask=h_mask, other=0.0).to(tl.float32)
++    r3 = tl.load(res_ptr + s_id * stride_r_s + 3 * stride_r_n + h_offs, mask=h_mask, other=0.0).to(tl.float32)
++
++    p_base = post_ptr + s_id * stride_p_s
++    c_base = comb_ptr + s_id * stride_c_s
++    o_base = out_ptr + s_id * stride_o_s
++
++    for j in tl.static_range(4):
++        pj = tl.load(p_base + j).to(tl.float32)
++        c0 = tl.load(c_base + 0 * stride_c_i + j).to(tl.float32)
++        c1 = tl.load(c_base + 1 * stride_c_i + j).to(tl.float32)
++        c2 = tl.load(c_base + 2 * stride_c_i + j).to(tl.float32)
++        c3 = tl.load(c_base + 3 * stride_c_i + j).to(tl.float32)
++        oj = pj * x_val + c0 * r0 + c1 * r1 + c2 * r2 + c3 * r3
++        tl.store(o_base + j * stride_o_n + h_offs, oj.to(out_ptr.dtype.element_ty), mask=h_mask)
++
++
++def mhc_post_hcu_fused(
++    x: torch.Tensor,
++    residual: torch.Tensor,
++    post_layer_mix: torch.Tensor,
++    comb_res_mix: torch.Tensor,
++) -> torch.Tensor:
++    s, n, h = residual.shape
++    if n != 4 or s == 0:
++        out = post_layer_mix * x.unsqueeze(1) + (
++            comb_res_mix.unsqueeze(-1) * residual.unsqueeze(2)
++        ).sum(dim=1)
++        return out.type_as(x)
++    x_c = x.contiguous()
++    r_c = residual.contiguous()
++    p_c = post_layer_mix.view(s, n).contiguous()
++    c_c = comb_res_mix.contiguous()
++    out = torch.empty((s, n, h), dtype=x.dtype, device=x.device)
++    BLOCK_H = 512
++    grid = (s, triton.cdiv(h, BLOCK_H))
++    _mhc_post_fused_kernel[grid](
++        x_c, r_c, p_c, c_c, out, h,
++        x_c.stride(0),
++        r_c.stride(0), r_c.stride(1),
++        p_c.stride(0),
++        c_c.stride(0), c_c.stride(1),
++        out.stride(0), out.stride(1),
++        HC=4,
++        BLOCK_H=BLOCK_H,
++        num_warps=4,
++    )
++    return out
+--- a/sglang/srt/arg_groups/model_overrides/deepseek_v2.py
++++ b/sglang/srt/arg_groups/model_overrides/deepseek_v2.py
+@@ -176,7 +176,8 @@
+                     )
+                 # A logical page must own a whole pooled index group so that a
+                 # prefix hit never ends inside one.
+-                page_size = 64 * index_kpool
++                from sglang.srt.layers.attention.glm5_next import is_glm5_next_hcu
++                page_size = 64 if is_glm5_next_hcu(hf_config) else 64 * index_kpool
+                 overrides["page_size"] = page_size
+                 logger.warning(f"Setting page size to {page_size} for DeepSeek DSA.")
+         elif get_platform().is_xpu:
+--- a/sglang/srt/layers/attention/deepseek_v4_backend.py
++++ b/sglang/srt/layers/attention/deepseek_v4_backend.py
+@@ -413,6 +413,14 @@
+     )
+ 
+ 
++def _has_lightop_topk_workspace() -> bool:
++    try:
++        import lightop.kvcache as _lkv
++        return hasattr(_lkv, "dsv4_pack_sparse_topk_workspace") and hasattr(_lkv, "dsv4_dequantize_sparse_topk_out")
++    except Exception:
++        return False
++
++
+ def _should_use_sparse_prefill(
+     q: torch.Tensor, forward_batch: ForwardBatch, *, allow_cp: bool = False
+ ) -> bool:
+@@ -7724,6 +7732,7 @@
+                 and compress_ratio in (1, 2)
+                 and q_flat.shape[0] > 0
+                 and envs.SGLANG_DSV41_PREFILL_TOPK_KV_WORKSPACE.get()
++                and _has_lightop_topk_workspace()
+             ):
+                 compressed_topk = core_attn_metadata.sparse_raw_indices(
+                     compress_ratio
+--- a/sglang/srt/layers/attention/glm5_next/kpool/planner.py
++++ b/sglang/srt/layers/attention/glm5_next/kpool/planner.py
+@@ -1307,7 +1307,7 @@
+         return metadata
+ 
+     if is_verify or is_v2:
+-        pool = get_token_to_kv_pool()
++        pool = getattr(forward_batch, "token_to_kv_pool", None) or get_token_to_kv_pool()
+         assert pool.tail_extra_slots == num_draft_tokens, (
+             f"tail_extra_slots mismatch: pool={pool.tail_extra_slots}, "
+             f"forward={num_draft_tokens}"
+--- a/sglang/srt/layers/attention/linear/kda_backend.py
++++ b/sglang/srt/layers/attention/linear/kda_backend.py
+@@ -728,6 +728,7 @@
+     def supports_prefill_graph_extend(self) -> bool:
+         return (
+             not envs.SGLANG_DISABLE_KDA_PREFILL_GRAPH_EXTEND.get()
++            and self.kernel_dispatcher is not None
+             and (
+                 isinstance(self.kernel_dispatcher.extend_kernel, TritonKDAKernel)
+                 or getattr(
+@@ -759,7 +760,7 @@
+             device=self.device,
+             flashinfer_wrapper_cls=getattr(
+                 self.kernel_dispatcher.extend_kernel, "prefill_graph_wrapper_cls", None
+-            ),
++            ) if self.kernel_dispatcher is not None else None,
+         )
+         self._fill_prefill_graph_metadata(
+             meta=meta, forward_batch=forward_batch, cache_indices=cache_indices
+@@ -852,7 +853,8 @@
+                 ]
+             )
+             if (
+-                self.kernel_dispatcher.extend_kernel.uses_state_checkpoints
++                self.kernel_dispatcher is not None
++                and self.kernel_dispatcher.extend_kernel.uses_state_checkpoints
+                 and forward_batch.forward_mode.is_extend_without_speculative()
+                 and self.forward_metadata.track_ssm_h_src is not None
+                 and self.forward_metadata.track_ssm_h_src.numel() > 0
+--- a/sglang/srt/layers/moe/ep_moe/layer.py
++++ b/sglang/srt/layers/moe/ep_moe/layer.py
+@@ -13,6 +13,7 @@
+ # limitations under the License.
+ 
+ from __future__ import annotations
++from sglang.srt.layers.moe.utils import get_moe_runner_backend
+ 
+ from sglang.srt.runtime_context import get_parallel
+ import logging
+@@ -137,6 +138,11 @@
+ from lightop import fuse_situ_mul_quant_contiguous as fuse_situ_mul_quant
+ from lightop import fuse_situ_mul_quant_ep
+ from lightop import moe as lightop_op
++from sglang.srt.layers.quantization.compressed_tensors.schemes.hcu_w4a8_hadamard import (
++    fuse_silu_mul_hadamard_quant_2d,
++    fuse_silu_mul_hadamard_quant_ep,
++    get_w4a8_moe_down_hadamard_size,
++)
+ from lightop.activation import (
+     fuse_silu_and_mul,
+     fuse_silu_mul_fp8_quant,
+@@ -1694,7 +1700,12 @@
+                 # Apply the model-declared SwiGLU clamp when present. Models
+                 # without swiglu_limit retain the original unclamped path.
+                 swiglu_limit = getattr(self.moe_runner_config, "swiglu_limit", None)
+-                if swiglu_limit is None:
++                _h_sz = get_w4a8_moe_down_hadamard_size()
++                if _h_sz > 0:
++                    q_a2_all, q_a2_scale = fuse_silu_mul_hadamard_quant_2d(
++                        gateup_output, hadamard_size=_h_sz, clamp_limit=swiglu_limit
++                    )
++                elif swiglu_limit is None:
+                     q_a2_all, q_a2_scale = fuse_silu_mul_quant(gateup_output)
+                 else:
+                     q_a2_all, q_a2_scale = fuse_silu_mul_clamp_quant(
+@@ -2474,7 +2485,12 @@
+             )
+             swiglu_limit = self.moe_runner_config.swiglu_limit
+             with record_function("dsv4_routed_expert_silu_mul_int8_fused_masked"):
+-                if swiglu_limit is None:
++                _h_sz = get_w4a8_moe_down_hadamard_size()
++                if _h_sz > 0:
++                    a2, a2_scale = fuse_silu_mul_hadamard_quant_ep(
++                        gate_up, masked_m, hadamard_size=_h_sz, clamp_limit=swiglu_limit
++                    )
++                elif swiglu_limit is None:
+                     a2, a2_scale = fuse_silu_mul_quant_ep(
+                         gate_up, tokens_per_expert=masked_m, expect_m=expected_m
+                     )
+@@ -2560,7 +2576,12 @@
+         else:
+             # Only models that declare a SwiGLU clamp limit use the clamp kernel.
+             swiglu_limit = getattr(self.moe_runner_config, "swiglu_limit", None)
+-            if swiglu_limit is None:
++            _h_sz = get_w4a8_moe_down_hadamard_size()
++            if _h_sz > 0:
++                q_a2_all, q_a2_scale = fuse_silu_mul_hadamard_quant_ep(
++                    gateup_output, masked_m, hadamard_size=_h_sz, clamp_limit=swiglu_limit
++                )
++            elif swiglu_limit is None:
+                 q_a2_all, q_a2_scale = torch.ops.sglang.fuse_silu_mul_quant_ep(
+                     gateup_output, masked_m
+                 )
+--- a/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe.py
++++ b/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe.py
+@@ -1306,6 +1306,19 @@
+ 
+     del intermediate_cache1
+ 
++    if use_int4_w4a16:
++        from sglang.srt.layers.quantization.compressed_tensors.schemes.hcu_w4a8_hadamard import (
++            get_hadamard_matrix,
++            get_w4a8_moe_down_hadamard_size,
++        )
++        _h_size = get_w4a8_moe_down_hadamard_size()
++        if _h_size > 0 and intermediate_cache2.shape[-1] % _h_size == 0:
++            _h_mat = get_hadamard_matrix(_h_size, intermediate_cache2.device).to(intermediate_cache2.dtype)
++            _orig_shape = intermediate_cache2.shape
++            intermediate_cache2 = torch.matmul(
++                intermediate_cache2.view(-1, _h_size), _h_mat
++            ).view(_orig_shape)
++
+     intermediate_cache3 = torch.empty(
+         (num_tokens, topk, w2.shape[1]),
+         device=hidden_states.device,
+--- a/sglang/srt/layers/moe/topk.py
++++ b/sglang/srt/layers/moe/topk.py
+@@ -16,6 +16,7 @@
+ # ==============================================================================
+ 
+ from __future__ import annotations
++from sglang.srt.layers.moe.utils import get_moe_runner_backend
+ 
+ import inspect
+ import logging
+--- a/sglang/srt/layers/quantization/compressed_tensors/compressed_tensors.py
++++ b/sglang/srt/layers/quantization/compressed_tensors/compressed_tensors.py
+@@ -139,6 +139,8 @@
+     ):
+         super().__init__()
+         self.ignore = ignore
++        if quant_format == "packed-quantized":
++            quant_format = CompressionFormat.pack_quantized.value
+         self.quant_format = quant_format
+         # Map from [target -> scheme]
+         self.target_scheme_map = target_scheme_map
+--- a/sglang/srt/layers/quantization/compressed_tensors/schemes/compressed_tensors_w4a8_int8_moe.py
++++ b/sglang/srt/layers/quantization/compressed_tensors/schemes/compressed_tensors_w4a8_int8_moe.py
+@@ -533,7 +533,18 @@
+         del q_a1, q_a1_scale
+ 
+         swiglu_limit = self.moe_runner_config.swiglu_limit
+-        if swiglu_limit is None:
++        import os
++        _h_size = int(os.environ.get("SGLANG_W4A8_MOE_DOWN_HADAMARD_SIZE", "0"))
++        if _h_size > 0:
++            from .hcu_w4a8_hadamard import fuse_silu_mul_hadamard_quant_ep
++
++            q_a2, q_a2_scale = fuse_silu_mul_hadamard_quant_ep(
++                gate_up,
++                masked_m,
++                hadamard_size=_h_size,
++                clamp_limit=swiglu_limit,
++            )
++        elif swiglu_limit is None:
+             q_a2, q_a2_scale = fuse_silu_mul_quant_ep(
+                 gate_up,
+                 tokens_per_expert=masked_m,
+@@ -745,6 +756,92 @@
+             topk_weights=dispatch_output.topk_weights,
+         )
+ 
++    def _apply_standard_deep_gemm(self, layer: torch.nn.Module, dispatch_output):
++        from sglang.kernels.ops.moe.ep_moe_kernels import (
++            ep_gather,
++            ep_scatter_no_scale,
++        )
++        from sglang.srt.layers.moe.token_dispatcher.standard import (
++            StandardCombineInput,
++        )
++
++        x = dispatch_output.hidden_states
++        topk_output = dispatch_output.topk_output
++        topk_ids = topk_output.topk_ids
++        topk_weights = topk_output.topk_weights
++        num_tokens = x.shape[0]
++        if num_tokens == 0:
++            return StandardCombineInput(hidden_states=torch.zeros_like(x))
++
++        num_local_experts = layer.w13_weight_scale.shape[0]
++        # Graph-safe per-expert token count (no host sync via bincount).
++        topk_i64 = topk_ids.to(torch.int64)
++        shifted = torch.where(
++            (topk_i64 >= 0) & (topk_i64 < num_local_experts),
++            topk_i64,
++            torch.full_like(topk_i64, num_local_experts),
++        ).reshape(-1)
++        counts_buf = torch.zeros(
++            (num_local_experts + 1,), dtype=torch.int32, device=x.device
++        )
++        counts_buf.scatter_add_(
++            0, shifted, torch.ones_like(shifted, dtype=torch.int32)
++        )
++        masked_m = counts_buf[:num_local_experts]
++
++        # Since topk is without replacement, any single expert receives <= num_tokens.
++        # Keep decode/small-batch padded_m purely static for HIP graph capture.
++        if num_tokens <= 256 or torch.cuda.is_current_stream_capturing():
++            padded_m = ((num_tokens + 15) // 16) * 16
++            expected_m = max(1, num_tokens)
++        else:
++            expected_m = int(masked_m.max().item())
++            if expected_m == 0:
++                return StandardCombineInput(hidden_states=torch.zeros_like(x))
++            padded_m = ((expected_m + 63) // 64) * 64
++
++        masked_x = torch.zeros(
++            (num_local_experts, padded_m, x.shape[1]),
++            dtype=x.dtype,
++            device=x.device,
++        )
++        expert_start_loc = torch.arange(
++            0,
++            num_local_experts * padded_m,
++            padded_m,
++            dtype=torch.int32,
++            device=x.device,
++        )
++        output_index = torch.full(
++            topk_ids.shape, -1, dtype=torch.int32, device=x.device
++        )
++        topk_ids_i32 = topk_ids.to(torch.int32)
++        ep_scatter_no_scale(
++            x,
++            topk_ids_i32,
++            masked_m,
++            expert_start_loc,
++            masked_x.view(-1, x.shape[1]),
++            masked_m,
++            output_index,
++            hcu_use_preinitialized_expert_offsets=True,
++        )
++        masked_output = self._run_deep_gemm_masked(
++            layer, masked_x, masked_m, expected_m, guard_activation_scales=True
++        )
++        output = torch.zeros_like(x)
++        ep_gather(
++            masked_output.view(-1, masked_output.shape[-1]),
++            topk_ids_i32,
++            topk_weights.to(torch.float32),
++            output_index,
++            output,
++        )
++        rsf = self.moe_runner_config.routed_scaling_factor
++        if rsf is not None and rsf != 1.0:
++            output.mul_(rsf)
++        return StandardCombineInput(hidden_states=output)
++
+     def apply_weights(self, layer: torch.nn.Module, dispatch_output):
+         from sglang.srt.layers.moe.token_dispatcher import DispatchOutputChecker
+ 
+@@ -755,11 +852,12 @@
+                 )
+             return self.runner.run(dispatch_output, self._get_triton_quant_info(layer))
+ 
++        if DispatchOutputChecker.format_is_standard(dispatch_output):
++            return self._apply_standard_deep_gemm(layer, dispatch_output)
+         if DispatchOutputChecker.format_is_deepep_normal(dispatch_output):
+             return self._apply_deepep_normal_deep_gemm(layer, dispatch_output)
+         if DispatchOutputChecker.format_is_deepep_ll(dispatch_output):
+             return self._apply_deepep_ll_deep_gemm(layer, dispatch_output)
+         raise ValueError(
+-            "HCU compressed-tensors W4A8 DeepGEMM requires DeepEP normal or "
+-            "low-latency dispatch"
++            "HCU compressed-tensors W4A8 DeepGEMM requires standard or DeepEP dispatch"
+         )
+--- /dev/null
++++ b/sglang/srt/layers/quantization/compressed_tensors/schemes/hcu_w4a8_hadamard.py
+@@ -0,0 +1,175 @@
++from __future__ import annotations
++
++import math
++import os
++from typing import Dict, Tuple
++
++import torch
++import triton
++import triton.language as tl
++
++_HADAMARD_CACHE: Dict[Tuple[int, torch.device], torch.Tensor] = {}
++
++
++def get_w4a8_moe_down_hadamard_size() -> int:
++    return int(os.environ.get("SGLANG_W4A8_MOE_DOWN_HADAMARD_SIZE", "0"))
++
++
++def get_hadamard_matrix(block_size: int, device: torch.device) -> torch.Tensor:
++    key = (block_size, device)
++    h = _HADAMARD_CACHE.get(key)
++    if h is None:
++        if block_size <= 0 or (block_size & (block_size - 1)) != 0:
++            raise ValueError(f"Hadamard block_size must be power of 2, got {block_size}")
++        mat = torch.tensor([[1.0]], dtype=torch.float32)
++        for _ in range(int(math.log2(block_size))):
++            mat = torch.cat([torch.cat([mat, mat], dim=1), torch.cat([mat, -mat], dim=1)], dim=0)
++        mat = (mat / math.sqrt(float(block_size))).to(device=device, dtype=torch.bfloat16).contiguous()
++        _HADAMARD_CACHE[key] = mat
++        h = mat
++    return h
++
++
++@triton.jit
++def _fused_silu_mul_hadamard_quant_2d_kernel(
++    gate_up_ptr,
++    h_ptr,
++    out_q_ptr,
++    out_s_ptr,
++    stride_gu_m,
++    stride_q_m,
++    stride_s_m,
++    INTERMEDIATE: tl.constexpr,
++    H_BLOCK: tl.constexpr,
++    NUM_BLOCKS: tl.constexpr,
++    CLAMP_LIMIT: tl.constexpr,
++    USE_CLAMP: tl.constexpr,
++):
++    m_id = tl.program_id(0)
++    base_gu = gate_up_ptr + m_id * stride_gu_m
++    blk_idx = tl.arange(0, NUM_BLOCKS)[:, None]
++    col_idx = tl.arange(0, H_BLOCK)[None, :]
++    offs = blk_idx * H_BLOCK + col_idx
++
++    gate = tl.load(base_gu + offs).to(tl.float32)
++    up = tl.load(base_gu + INTERMEDIATE + offs).to(tl.float32)
++    act = gate * tl.sigmoid(gate) * up
++    if USE_CLAMP:
++        act = tl.maximum(tl.minimum(act, CLAMP_LIMIT), -CLAMP_LIMIT)
++
++    h_rows = tl.arange(0, H_BLOCK)[:, None]
++    h_cols = tl.arange(0, H_BLOCK)[None, :]
++    h_mat = tl.load(h_ptr + h_rows * H_BLOCK + h_cols)
++    # BF16 MFMA with FP32 accumulation on gfx936
++    y = tl.dot(act.to(tl.bfloat16), h_mat, out_dtype=tl.float32)
++
++    row_max = tl.max(tl.abs(y))
++    scale = tl.maximum(row_max / 127.0, 1e-12)
++    scaled = y / scale
++    q = tl.where(scaled >= 0.0, tl.floor(scaled + 0.5), tl.ceil(scaled - 0.5))
++    q = tl.maximum(tl.minimum(q, 127.0), -127.0).to(tl.int8)
++
++    base_q = out_q_ptr + m_id * stride_q_m
++    tl.store(base_q + offs, q)
++    tl.store(out_s_ptr + m_id * stride_s_m, scale)
++
++
++@triton.jit
++def _fused_silu_mul_hadamard_quant_ep_kernel(
++    gate_up_ptr,
++    masked_m_ptr,
++    h_ptr,
++    out_q_ptr,
++    out_s_ptr,
++    stride_gu_e,
++    stride_gu_m,
++    stride_q_e,
++    stride_q_m,
++    stride_s_e,
++    stride_s_m,
++    INTERMEDIATE: tl.constexpr,
++    H_BLOCK: tl.constexpr,
++    NUM_BLOCKS: tl.constexpr,
++    CLAMP_LIMIT: tl.constexpr,
++    USE_CLAMP: tl.constexpr,
++):
++    e_id = tl.program_id(0)
++    m_id = tl.program_id(1)
++    valid_m = tl.load(masked_m_ptr + e_id)
++    if m_id >= valid_m:
++        return
++
++    base_gu = gate_up_ptr + e_id * stride_gu_e + m_id * stride_gu_m
++    blk_idx = tl.arange(0, NUM_BLOCKS)[:, None]
++    col_idx = tl.arange(0, H_BLOCK)[None, :]
++    offs = blk_idx * H_BLOCK + col_idx
++
++    gate = tl.load(base_gu + offs).to(tl.float32)
++    up = tl.load(base_gu + INTERMEDIATE + offs).to(tl.float32)
++    act = gate * tl.sigmoid(gate) * up
++    if USE_CLAMP:
++        act = tl.maximum(tl.minimum(act, CLAMP_LIMIT), -CLAMP_LIMIT)
++
++    h_rows = tl.arange(0, H_BLOCK)[:, None]
++    h_cols = tl.arange(0, H_BLOCK)[None, :]
++    h_mat = tl.load(h_ptr + h_rows * H_BLOCK + h_cols)
++    y = tl.dot(act.to(tl.bfloat16), h_mat, out_dtype=tl.float32)
++
++    row_max = tl.max(tl.abs(y))
++    scale = tl.maximum(row_max / 127.0, 1e-12)
++    scaled = y / scale
++    q = tl.where(scaled >= 0.0, tl.floor(scaled + 0.5), tl.ceil(scaled - 0.5))
++    q = tl.maximum(tl.minimum(q, 127.0), -127.0).to(tl.int8)
++
++    base_q = out_q_ptr + e_id * stride_q_e + m_id * stride_q_m
++    tl.store(base_q + offs, q)
++    tl.store(out_s_ptr + e_id * stride_s_e + m_id * stride_s_m, scale)
++
++
++def fuse_silu_mul_hadamard_quant_2d(
++    gate_up: torch.Tensor,
++    hadamard_size: int = 128,
++    clamp_limit: float | None = None,
++) -> Tuple[torch.Tensor, torch.Tensor]:
++    N, two_I = gate_up.shape
++    I = two_I // 2
++    num_blocks = I // hadamard_size
++    out_q = torch.empty((N, I), dtype=torch.int8, device=gate_up.device)
++    out_s = torch.zeros((N, 1), dtype=torch.float32, device=gate_up.device)
++    if N == 0:
++        return out_q, out_s
++    h_mat = get_hadamard_matrix(hadamard_size, gate_up.device)
++    _fused_silu_mul_hadamard_quant_2d_kernel[(N,)](
++        gate_up, h_mat, out_q, out_s,
++        gate_up.stride(0), out_q.stride(0), out_s.stride(0),
++        INTERMEDIATE=I, H_BLOCK=hadamard_size, NUM_BLOCKS=num_blocks,
++        CLAMP_LIMIT=float(clamp_limit) if clamp_limit is not None else 0.0,
++        USE_CLAMP=clamp_limit is not None,
++        num_warps=4,
++    )
++    return out_q, out_s
++
++
++def fuse_silu_mul_hadamard_quant_ep(
++    gate_up: torch.Tensor,
++    masked_m: torch.Tensor,
++    hadamard_size: int = 128,
++    clamp_limit: float | None = None,
++) -> Tuple[torch.Tensor, torch.Tensor]:
++    E, M, two_I = gate_up.shape
++    I = two_I // 2
++    num_blocks = I // hadamard_size
++    out_q = torch.empty((E, M, I), dtype=torch.int8, device=gate_up.device)
++    out_s = torch.zeros((E, M, 1), dtype=torch.float32, device=gate_up.device)
++    h_mat = get_hadamard_matrix(hadamard_size, gate_up.device)
++    _fused_silu_mul_hadamard_quant_ep_kernel[(E, M)](
++        gate_up, masked_m, h_mat, out_q, out_s,
++        gate_up.stride(0), gate_up.stride(1),
++        out_q.stride(0), out_q.stride(1),
++        out_s.stride(0), out_s.stride(1),
++        INTERMEDIATE=I, H_BLOCK=hadamard_size, NUM_BLOCKS=num_blocks,
++        CLAMP_LIMIT=float(clamp_limit) if clamp_limit is not None else 0.0,
++        USE_CLAMP=clamp_limit is not None,
++        num_warps=4,
++    )
++    return out_q, out_s
+--- a/sglang/srt/mem_cache/memory_pool.py
++++ b/sglang/srt/mem_cache/memory_pool.py
+@@ -5228,6 +5228,10 @@
+     def _owned_local_layer_range(self) -> tuple[int, int]:
+         return self.full_kv_pool._owned_local_layer_range()
+ 
++    @property
++    def slots_per_page(self) -> int:
++        return getattr(self.full_kv_pool, "slots_per_page", 1)
++
+     def get_tail_buffers(self, layer_id: int):
+         return self.full_kv_pool.get_tail_buffers(self._get_dsa_layer_id(layer_id))
+ 
+--- a/sglang/srt/models/deepseek_nextn.py
++++ b/sglang/srt/models/deepseek_nextn.py
+@@ -69,7 +69,7 @@
+ from sglang.srt.models.deepseek_v2 import DeepseekV2DecoderLayer, DeepseekV3ForCausalLM
+ from sglang.srt.models.utils import WeightsMapper
+ from sglang.srt.runtime_context import get_model, get_parallel, get_spec
+-from sglang.srt.utils import BumpAllocator, add_prefix, is_cuda, is_npu
++from sglang.srt.utils import BumpAllocator, add_prefix, is_cuda, is_hcu, is_npu
+ 
+ def _gather_dsa_topk_indices_for_cp(
+     topk_indices: torch.Tensor,
+@@ -167,8 +167,8 @@
+         )
+ 
+         layer_name = "decoder"
+-        if _is_npu and (
+-            get_spec().speculative_draft_model_path == get_model().model_path
++        if (_is_npu or is_hcu()) and (
++            get_spec().speculative_draft_model_path in (None, "", get_model().model_path)
+         ):
+             layer_name = "layers." + str(config.num_hidden_layers)
+ 
+--- a/sglang/srt/models/deepseek_v2.py
++++ b/sglang/srt/models/deepseek_v2.py
+@@ -21,6 +21,7 @@
+ from __future__ import annotations
+ 
+ import logging
++from sglang.srt.eplb.expert_location_dispatch import ExpertLocationDispatchInfo
+ from contextlib import contextmanager, nullcontext
+ from functools import cached_property
+ from typing import (
+--- a/sglang/srt/models/deepseek_v4.py
++++ b/sglang/srt/models/deepseek_v4.py
+@@ -117,6 +117,7 @@
+ )
+ from sglang.srt.layers.quantization import dsv41_channelwise_fp8 as channelwise_fp8
+ from sglang.srt.layers.quantization import w8a8_int8 as channelwise_int8
++from sglang.kernels.ops.layernorm.mhc import mhc_stream_mean
+ from sglang.srt.layers.quantization.fp8 import Fp8Config, Fp8LinearMethod
+ from sglang.srt.layers.quantization.fp8_utils import (
+     Mxfp8DenseGemmBackend,
+--- a/sglang/srt/models/glm5_next.py
++++ b/sglang/srt/models/glm5_next.py
+@@ -20,7 +20,11 @@
+ from torch import nn
+ from torch.nn import functional as F
+ 
+-from sglang.kernels.ops.attention.fla.fused_norm_gate import FusedRMSNormGated
++from sglang.srt.utils import is_hcu as _glm5_is_hcu
++if _glm5_is_hcu():
++    from sglang.kernels.ops.attention.fla.hcu.fused_norm_gate import FusedRMSNormGated
++else:
++    from sglang.kernels.ops.attention.fla.fused_norm_gate import FusedRMSNormGated
+ from sglang.kernels.ops.layernorm.mhc import hc_contract
+ from sglang.kernels.ops.layernorm.mhc import hc_post as _hc_post_fn
+ from sglang.kernels.ops.layernorm.mhc import hc_pre as _hc_pre_fn
+@@ -1989,14 +1993,18 @@
+         )
+ 
+ 
+-EntryClass = [Glm5NextForConditionalGeneration]
++class Glm5NextForCausalLM(Glm5NextForConditionalGeneration):
++    pass
++
++EntryClass = [Glm5NextForCausalLM, Glm5NextForConditionalGeneration]
+ 
+ from sglang.srt.utils import is_hcu
+ 
+ _is_hcu = is_hcu()
+ 
+ # HCU retains its validated CP/MHC and LayerSplit integration.
+-if _is_hcu:
++import os as _os
++if _is_hcu and _os.environ.get("SGLANG_USE_HCU_LEGACY_GLM5_NEXT", "0") == "1":
+     from sglang.srt.models.hcu.glm5_next import (
+         Glm5NextForCausalLM,
+         Glm5NextForConditionalGeneration,
+--- a/sglang/srt/runtime_context.py
++++ b/sglang/srt/runtime_context.py
+@@ -701,6 +701,7 @@
+         # flashinfer_trtllm_bypass: deepseek dual-stream graph topk bypass.
+         # defer_moe_finalize: next layer's fused collective absorbs the finalize.
+         "mlp_reduce_scatter": False,
++        "fuse_mlp_allreduce": False,
+         "flashinfer_trtllm_bypass": False,
+         "defer_moe_finalize": False,
+         # Attention runs on a DP-local token batch. The MLP runs after the DP
+@@ -724,6 +725,7 @@
+             "attn_inputs",
+             "is_extend_in_batch",
+             "mlp_reduce_scatter",
++            "fuse_mlp_allreduce",
+             "flashinfer_trtllm_bypass",
+             "defer_moe_finalize",
+             "lora_batch_layout",

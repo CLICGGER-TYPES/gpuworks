@@ -27,4 +27,44 @@ specs:
   api:
     health_endpoint: /health
     operations: [{type: openai.chat, endpoint: /v1/chat/completions, mode: stream}]
+- name: int4-vllm-mthreads-s4000
+  display_name_zh_cn: MTT S4000 · INT4 GPTQ
+  display_name_en: MTT S4000 · INT4 GPTQ
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm0.28.1.dev29-r2
+  weights:
+    quantization: int4
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.5-27B-GPTQ-Int4
+        revision: 8f0c09f227ae570e79617c6d9172b59df9c16081
+    - modelscope:
+        repo_id: Qwen/Qwen3.5-27B-GPTQ-Int4
+        revision: 28e001e2f0ce7ddb5e01c217a228d4a0ff7cf05f
+  weight_bytes: 30235264416
+  gpus:
+    vendor: mthreads
+    name: (^|[^A-Za-z0-9])MTT[ _-]?S4000([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --block-size
+  - '32'
+  - --gpu-memory-utilization
+  - '0.85'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --mm-encoder-tp-mode
+  - data
+  - --compilation-config
+  - '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[1,2,4,8]}'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 input_modalities: [text]

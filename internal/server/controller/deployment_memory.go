@@ -36,6 +36,9 @@ func (c *Controller) deploymentMemories() []deploymentMemory {
 		forgetFunc(c.dgpuPushes.forget),
 		forgetFunc(c.imageWaits.forget),
 		forgetFunc(c.failover.forgetStopped),
+		// Where a sleep's guard counts each wake in flight from: a stopped
+		// deployment has no instance waking.
+		forgetFunc(c.orders.ForgetWakeSightings),
 		forgetGoneFunc(c.failover.forgetMoves),
 		// An operator may name the nodes of a stopped deployment's next
 		// replicas (the replicas API takes place_on while it is stopped); the

@@ -3,15 +3,19 @@ package store
 import "gorm.io/gorm"
 
 // AccountStatesMarker is the core version marker of account states (ADR 0100
-// decision 9). Migration 261 writes it at AccountStatesMarkerVersion in the
+// decision 9). Migration 261 writes it at AccountStatesLockVersion in the
 // transaction that adds the lock columns, so every database that can hold a
 // locked account has it, and a release from v26.12.0 on that does not know
 // it refuses to start (PLUGIN_STATE_TOO_NEW) instead of letting a locked
-// account sign in. It is never deleted or lowered, even once no account is
-// locked. compat.CoreMarkers lists it, and a test keeps the two equal.
+// account sign in; migration 318 raises it to AccountStatesTenantVersion
+// with the tenant state. It is never deleted or lowered, even once no
+// account is locked and no tenant disabled. compat.CoreMarkers lists
+// AccountStatesMarkerVersion, the version this build writes last, and a test
+// keeps the two equal.
 const (
 	AccountStatesMarker        = "account_states"
-	AccountStatesMarkerVersion = 1
+	AccountStatesLockVersion   = 1
+	AccountStatesMarkerVersion = AccountStatesTenantVersion
 )
 
 // accountLockColumns are the columns migration 261 adds to users, in order,
@@ -34,7 +38,7 @@ var accountLockColumns = []struct{ name, definition string }{
 func addAccountLock(db *gorm.DB) error {
 	m := db.Migrator()
 	if !m.HasTable("users") {
-		return writeCoreMarker(db, AccountStatesMarker, AccountStatesMarkerVersion)
+		return writeCoreMarker(db, AccountStatesMarker, AccountStatesLockVersion)
 	}
 	for _, c := range accountLockColumns {
 		if m.HasColumn("users", c.name) {
@@ -44,5 +48,5 @@ func addAccountLock(db *gorm.DB) error {
 			return err
 		}
 	}
-	return writeCoreMarker(db, AccountStatesMarker, AccountStatesMarkerVersion)
+	return writeCoreMarker(db, AccountStatesMarker, AccountStatesLockVersion)
 }

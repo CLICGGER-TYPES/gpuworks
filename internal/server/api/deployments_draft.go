@@ -189,13 +189,19 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 	if err != nil {
 		return dto.DeploymentDraft{}, err
 	}
-	templateKeys, err := deploy.TemplateParamKeys(dep.Engine, snapshot.ExtraArgs)
+	templateKeys, err := deploy.SharedFlagParamKeys(dep.Engine, snapshot.ExtraArgs)
 	if err != nil {
 		return dto.DeploymentDraft{}, err
 	}
-	return dto.DeploymentDraft{
+	draft := dto.DeploymentDraft{
 		Deployment: req, Revision: revision, Locked: lockedFields(shape), TemplateParamKeys: templateKeys,
-	}, nil
+	}
+	// These keys are a form hint. Historical argument text must still open
+	// for correction if it cannot be parsed or its engine has no dictionary.
+	if args, err := deploy.ParseArgsText(req.ExtraArgs); err == nil {
+		draft.ExtraArgParamKeys, _ = deploy.SharedFlagParamKeys(dep.Engine, args)
+	}
+	return draft, nil
 }
 
 // storedObject decodes a JSON object column; empty and null are no object.

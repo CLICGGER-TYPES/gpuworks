@@ -1,0 +1,2500 @@
+{
+  "operation_definitions": [
+    {
+      "primary_inputs": [
+        "messages"
+      ],
+      "discovery": [
+        {
+          "name": "models",
+          "endpoint": "/v1/models"
+        },
+        {
+          "name": "openapi",
+          "endpoint": "/openapi.json"
+        }
+      ],
+      "type": "openai.chat",
+      "default_endpoint": "/v1/chat/completions",
+      "allowed_endpoints": [
+        "/v1/chat/completions"
+      ],
+      "request_encodings": [
+        "json"
+      ],
+      "modes": [
+        "stream",
+        "sync"
+      ],
+      "renderer": "chat",
+      "response": "sse"
+    },
+    {
+      "primary_inputs": [
+        "prompt"
+      ],
+      "discovery": [
+        {
+          "name": "models",
+          "endpoint": "/v1/models"
+        },
+        {
+          "name": "openapi",
+          "endpoint": "/openapi.json"
+        }
+      ],
+      "type": "openai.completions",
+      "default_endpoint": "/v1/completions",
+      "allowed_endpoints": [
+        "/v1/completions"
+      ],
+      "request_encodings": [
+        "json"
+      ],
+      "modes": [
+        "stream",
+        "sync"
+      ],
+      "renderer": "completion",
+      "response": "sse"
+    },
+    {
+      "primary_inputs": [
+        "input"
+      ],
+      "discovery": [
+        {
+          "name": "models",
+          "endpoint": "/v1/models"
+        },
+        {
+          "name": "openapi",
+          "endpoint": "/openapi.json"
+        }
+      ],
+      "type": "openai.embeddings",
+      "default_endpoint": "/v1/embeddings",
+      "allowed_endpoints": [
+        "/v1/embeddings"
+      ],
+      "request_encodings": [
+        "json"
+      ],
+      "modes": [
+        "sync"
+      ],
+      "renderer": "vector",
+      "response": "json"
+    },
+    {
+      "primary_inputs": [
+        "query",
+        "documents"
+      ],
+      "discovery": [
+        {
+          "name": "models",
+          "endpoint": "/v1/models"
+        },
+        {
+          "name": "openapi",
+          "endpoint": "/openapi.json"
+        }
+      ],
+      "type": "openai.rerank",
+      "default_endpoint": "/v1/rerank",
+      "allowed_endpoints": [
+        "/v1/rerank",
+        "/rerank"
+      ],
+      "request_encodings": [
+        "json"
+      ],
+      "modes": [
+        "sync"
+      ],
+      "renderer": "rerank",
+      "response": "json"
+    },
+    {
+      "primary_inputs": [
+        "file"
+      ],
+      "discovery": [
+        {
+          "name": "models",
+          "endpoint": "/v1/models"
+        },
+        {
+          "name": "openapi",
+          "endpoint": "/openapi.json"
+        }
+      ],
+      "type": "openai.audio.transcribe",
+      "default_endpoint": "/v1/audio/transcriptions",
+      "allowed_endpoints": [
+        "/v1/audio/transcriptions"
+      ],
+      "request_encodings": [
+        "multipart"
+      ],
+      "modes": [
+        "sync"
+      ],
+      "renderer": "audio",
+      "response": "json"
+    },
+    {
+      "primary_inputs": [
+        "input"
+      ],
+      "discovery": [
+        {
+          "name": "models",
+          "endpoint": "/v1/models"
+        },
+        {
+          "name": "openapi",
+          "endpoint": "/openapi.json"
+        },
+        {
+          "name": "voices",
+          "endpoint": "/v1/audio/voices"
+        }
+      ],
+      "type": "openai.audio.speech",
+      "default_endpoint": "/v1/audio/speech",
+      "allowed_endpoints": [
+        "/v1/audio/speech",
+        "/v1/audio/generate"
+      ],
+      "request_encodings": [
+        "json"
+      ],
+      "modes": [
+        "sync",
+        "stream"
+      ],
+      "renderer": "audio",
+      "response": "audio"
+    },
+    {
+      "primary_inputs": [
+        "prompt"
+      ],
+      "discovery": [
+        {
+          "name": "models",
+          "endpoint": "/v1/models"
+        },
+        {
+          "name": "openapi",
+          "endpoint": "/openapi.json"
+        }
+      ],
+      "type": "openai.image.generate",
+      "default_endpoint": "/v1/images/generations",
+      "allowed_endpoints": [
+        "/v1/images/generations"
+      ],
+      "request_encodings": [
+        "json",
+        "multipart"
+      ],
+      "modes": [
+        "sync"
+      ],
+      "renderer": "image",
+      "response": "image"
+    },
+    {
+      "primary_inputs": [
+        "prompt",
+        "image"
+      ],
+      "discovery": [
+        {
+          "name": "models",
+          "endpoint": "/v1/models"
+        },
+        {
+          "name": "openapi",
+          "endpoint": "/openapi.json"
+        }
+      ],
+      "type": "openai.image.edit",
+      "default_endpoint": "/v1/images/edits",
+      "allowed_endpoints": [
+        "/v1/images/edits"
+      ],
+      "request_encodings": [
+        "multipart"
+      ],
+      "modes": [
+        "sync"
+      ],
+      "renderer": "image",
+      "response": "image"
+    },
+    {
+      "primary_inputs": [
+        "prompt"
+      ],
+      "discovery": [
+        {
+          "name": "models",
+          "endpoint": "/v1/models"
+        },
+        {
+          "name": "openapi",
+          "endpoint": "/openapi.json"
+        }
+      ],
+      "type": "openai.video.generate",
+      "default_endpoint": "/v1/videos",
+      "allowed_endpoints": [
+        "/v1/videos",
+        "/v1/videos/sync"
+      ],
+      "request_encodings": [
+        "json",
+        "multipart"
+      ],
+      "modes": [
+        "async",
+        "sync"
+      ],
+      "renderer": "video",
+      "response": "video",
+      "async": {
+        "id_field": "id",
+        "status_field": "status",
+        "success_statuses": [
+          "completed"
+        ],
+        "failure_statuses": [
+          "failed",
+          "cancelled",
+          "deleted"
+        ],
+        "poll_method": "GET",
+        "poll_endpoint": "{endpoint}/{id}",
+        "content_method": "GET",
+        "content_endpoint": "{endpoint}/{id}/content",
+        "cancel_method": "DELETE",
+        "cancel_endpoint": "{endpoint}/{id}"
+      }
+    },
+    {
+      "primary_inputs": [],
+      "discovery": [
+        {
+          "name": "models",
+          "endpoint": "/v1/models"
+        },
+        {
+          "name": "openapi",
+          "endpoint": "/openapi.json"
+        }
+      ],
+      "type": "openai.realtime",
+      "default_endpoint": "/v1/realtime",
+      "allowed_endpoints": [
+        "/v1/realtime"
+      ],
+      "request_encodings": [
+        "websocket"
+      ],
+      "modes": [
+        "realtime"
+      ],
+      "renderer": "realtime",
+      "response": "websocket"
+    },
+    {
+      "primary_inputs": [
+        "state",
+        "questions"
+      ],
+      "discovery": [
+        {
+          "name": "models",
+          "endpoint": "/v1/models"
+        },
+        {
+          "name": "openapi",
+          "endpoint": "/openapi.json"
+        }
+      ],
+      "type": "systemone.decide",
+      "default_endpoint": "/v1/systemone",
+      "allowed_endpoints": [
+        "/v1/systemone"
+      ],
+      "request_encodings": [
+        "json"
+      ],
+      "modes": [
+        "sync"
+      ],
+      "renderer": "decision",
+      "response": "json"
+    }
+  ],
+  "name": "vllm",
+  "default_image": "",
+  "health_path": "/health",
+  "shm_bytes": 17179869184,
+  "metric_path": "/metrics",
+  "sleep": {
+    "supported": true,
+    "levels": [
+      "L1",
+      "L2"
+    ]
+  },
+  "metric_prefix": "vllm",
+  "metric_map": {
+    "vllm:e2e_request_latency_seconds": "gpuworks_infer_e2e_seconds",
+    "vllm:generation_tokens_total": "gpuworks_infer_generation_tokens_total",
+    "vllm:gpu_cache_usage_perc": "gpuworks_infer_gpu_cache_usage_percent",
+    "vllm:inter_token_latency_seconds": "gpuworks_infer_tpot_seconds",
+    "vllm:kv_cache_usage_perc": "gpuworks_infer_gpu_cache_usage_percent",
+    "vllm:kv_offload_tiering_cascade_job_failures_total{tier=\"1:fs\"}": "gpuworks_infer_kv_disk_write_failures_total",
+    "vllm:kv_offload_tiering_chunk_hits_total{tier=\"0:primary\"}": "gpuworks_infer_kv_memory_hits_total",
+    "vllm:kv_offload_tiering_chunk_hits_total{tier=\"1:fs\"}": "gpuworks_infer_kv_disk_hits_total",
+    "vllm:kv_offload_tiering_chunk_queries_total{tier=\"0:primary\"}": "gpuworks_infer_kv_memory_queries_total",
+    "vllm:kv_offload_tiering_chunk_queries_total{tier=\"1:fs\"}": "gpuworks_infer_kv_disk_queries_total",
+    "vllm:kv_offload_tiering_write_bytes_total{tier=\"1:fs\"}": "gpuworks_infer_kv_disk_write_bytes_total",
+    "vllm:nixl_bytes_transferred": "gpuworks_infer_nixl_transfer_bytes",
+    "vllm:nixl_num_failed_transfers_total": "gpuworks_infer_nixl_failed_transfers_total",
+    "vllm:nixl_num_kv_expired_reqs_total": "gpuworks_infer_nixl_kv_expired_total",
+    "vllm:nixl_xfer_time_seconds": "gpuworks_infer_nixl_transfer_seconds",
+    "vllm:num_preemptions_total": "gpuworks_infer_preemptions_total",
+    "vllm:num_requests_running": "gpuworks_infer_requests_running",
+    "vllm:num_requests_waiting": "gpuworks_infer_requests_waiting",
+    "vllm:prefix_cache_hits_total": "gpuworks_infer_kv_hits_total",
+    "vllm:prefix_cache_queries_total": "gpuworks_infer_kv_queries_total",
+    "vllm:prompt_tokens_by_source_total{source=\"external_kv_transfer\"}": "gpuworks_infer_prompt_tokens_external_total",
+    "vllm:prompt_tokens_by_source_total{source=\"local_cache_hit\"}": "gpuworks_infer_prompt_tokens_cache_hit_total",
+    "vllm:prompt_tokens_by_source_total{source=\"local_compute\"}": "gpuworks_infer_prompt_tokens_local_compute_total",
+    "vllm:prompt_tokens_total": "gpuworks_infer_prompt_tokens_total",
+    "vllm:request_decode_time_seconds": "gpuworks_infer_decode_time_seconds",
+    "vllm:request_prefill_time_seconds": "gpuworks_infer_prefill_time_seconds",
+    "vllm:request_queue_time_seconds": "gpuworks_infer_queue_time_seconds",
+    "vllm:request_success_total": "gpuworks_infer_requests_success_total",
+    "vllm:spec_decode_num_accepted_tokens_total": "gpuworks_infer_spec_accepted_tokens_total",
+    "vllm:spec_decode_num_draft_tokens_total": "gpuworks_infer_spec_draft_tokens_total",
+    "vllm:time_per_output_token_seconds": "gpuworks_infer_tpot_seconds",
+    "vllm:time_to_first_token_seconds": "gpuworks_infer_ttft_seconds"
+  },
+  "param_dict": {
+    "allowed_local_media_path": "--allowed-local-media-path",
+    "api_server_count": "--api-server-count",
+    "async_scheduling": "--async-scheduling",
+    "cpu_offload_gb": "--cpu-offload-gb",
+    "data_parallel_size": "--data-parallel-size",
+    "dtype": "--dtype",
+    "enable_auto_tool_choice": "--enable-auto-tool-choice",
+    "enable_cache_report": "--enable-prompt-tokens-details",
+    "enable_chunked_prefill": "--enable-chunked-prefill",
+    "enable_prefix_caching": "--enable-prefix-caching",
+    "enable_request_metrics": "--enable-per-request-metrics",
+    "enforce_eager": "--enforce-eager",
+    "gpu_memory_utilization": "--gpu-memory-utilization",
+    "kv_cache_dtype": "--kv-cache-dtype",
+    "kv_cache_memory_bytes": "--kv-cache-memory-bytes",
+    "kv_disk_offload": "--kv-transfer-config",
+    "kv_offload_read_threads": "--kv-transfer-config",
+    "kv_offload_write_threads": "--kv-transfer-config",
+    "kv_offloading_size": "--kv-offloading-size",
+    "limit_mm_per_prompt": "--limit-mm-per-prompt",
+    "long_prefill_token_threshold": "--long-prefill-token-threshold",
+    "lora": "--enable-lora",
+    "max_cudagraph_capture_size": "--max-cudagraph-capture-size",
+    "max_model_len": "--max-model-len",
+    "max_num_batched_tokens": "--max-num-batched-tokens",
+    "max_num_seqs": "--max-num-seqs",
+    "media_io_kwargs": "--media-io-kwargs",
+    "mm_encoder_tp_mode": "--mm-encoder-tp-mode",
+    "mm_processor_kwargs": "--mm-processor-kwargs",
+    "optimization_level": "-O",
+    "performance_mode": "--performance-mode",
+    "prefix_caching_hash_algo": "--prefix-caching-hash-algo",
+    "quantization": "--quantization",
+    "reasoning_parser": "--reasoning-parser",
+    "rope_scaling": "--rope-scaling",
+    "shared_kv_dir": "--kv-transfer-config",
+    "speculative_algorithm": "--speculative-config",
+    "speculative_draft_model": "--speculative-config",
+    "speculative_tokens": "--speculative-config",
+    "stream_interval": "--stream-interval",
+    "tool_call_parser": "--tool-call-parser",
+    "trust_remote_code": "--trust-remote-code",
+    "watermark": "--watermark"
+  },
+  "param_specs": [
+    {
+      "key": "max_model_len",
+      "flag": "--max-model-len",
+      "label": {
+        "en": "Maximum Context Length",
+        "zh": "最大上下文长度"
+      },
+      "type": "integer",
+      "control": "number",
+      "group": "model",
+      "default": -1,
+      "placeholder": {
+        "en": "Automatic",
+        "zh": "自动"
+      },
+      "help": {
+        "en": "Specify a fixed length, or choose automatic memory fitting on supported vLLM versions. The model limit is not the observed runtime limit.",
+        "zh": "可指定固定长度；支持的 vLLM 版本可选择自动按可用内存适配。模型上限不等于实际可用长度。"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "automatic": true,
+      "layout": "quick",
+      "order": 10
+    },
+    {
+      "key": "dtype",
+      "flag": "--dtype",
+      "aliases": {
+        "float": "float32",
+        "half": "float16"
+      },
+      "label": {
+        "en": "Weight Precision",
+        "zh": "权重精度"
+      },
+      "type": "enum",
+      "control": "select",
+      "group": "model",
+      "enum": [
+        "auto",
+        "float16",
+        "bfloat16",
+        "float32"
+      ],
+      "options": [
+        {
+          "value": "auto",
+          "label": {
+            "en": "Automatic",
+            "zh": "自动"
+          }
+        },
+        {
+          "value": "float16",
+          "label": {
+            "en": "Float16",
+            "zh": "Float16"
+          }
+        },
+        {
+          "value": "bfloat16",
+          "label": {
+            "en": "BFloat16",
+            "zh": "BFloat16"
+          }
+        },
+        {
+          "value": "float32",
+          "label": {
+            "en": "Float32",
+            "zh": "Float32"
+          }
+        }
+      ],
+      "default": "auto",
+      "engines": [
+        "vllm"
+      ]
+    },
+    {
+      "key": "quantization",
+      "flag": "--quantization",
+      "label": {
+        "en": "Quantization Method",
+        "zh": "量化方式"
+      },
+      "type": "string",
+      "control": "text",
+      "group": "model",
+      "placeholder": {
+        "en": "For example, awq",
+        "zh": "例如 awq"
+      },
+      "help": {
+        "en": "The quantization format is determined jointly by the model and image",
+        "zh": "量化格式由模型和镜像共同决定"
+      },
+      "engines": [
+        "vllm"
+      ]
+    },
+    {
+      "key": "rope_scaling",
+      "flag": "--rope-scaling",
+      "label": {
+        "en": "RoPE Scaling",
+        "zh": "RoPE scaling"
+      },
+      "type": "json",
+      "control": "json",
+      "group": "model",
+      "placeholder": {
+        "en": "{\"rope_type\":\"yarn\",\"factor\":2}",
+        "zh": "{\"rope_type\":\"yarn\",\"factor\":2}"
+      },
+      "engines": [
+        "vllm"
+      ]
+    },
+    {
+      "key": "trust_remote_code",
+      "flag": "--trust-remote-code",
+      "label": {
+        "en": "Trust Remote Code",
+        "zh": "信任远程代码"
+      },
+      "type": "boolean",
+      "control": "switch",
+      "group": "model",
+      "default": false,
+      "help": {
+        "en": "Allow custom code from the model repository to be loaded",
+        "zh": "允许加载模型仓库中的自定义代码"
+      },
+      "engines": [
+        "vllm"
+      ]
+    },
+    {
+      "key": "reasoning_parser",
+      "flag": "--reasoning-parser",
+      "label": {
+        "en": "Reasoning Content Parser",
+        "zh": "推理内容解析器"
+      },
+      "type": "string",
+      "control": "combobox",
+      "group": "model",
+      "enum": [
+        "cohere_command3",
+        "cohere_command4",
+        "deepseek_r1",
+        "deepseek_v3",
+        "deepseek_v4",
+        "deepseek_v41",
+        "ernie45",
+        "gemma4",
+        "glm45",
+        "glm47",
+        "granite",
+        "granite_thinking_parser",
+        "holo2",
+        "hunyuan_a13b",
+        "hy_v3",
+        "hy_v4",
+        "inkling",
+        "k2_horizon",
+        "kimi_k2",
+        "kimi_k3",
+        "ling3",
+        "mimo",
+        "minimax_m2",
+        "minimax_m2_append_think",
+        "minimax_m3",
+        "mistral",
+        "muse_glimmer",
+        "nemotron_v3",
+        "olmo3",
+        "openai_gptoss",
+        "poolside_v1",
+        "qwen3",
+        "qwen4",
+        "seed_oss",
+        "step3",
+        "step3p5"
+      ],
+      "options": [
+        {
+          "value": "cohere_command3",
+          "label": {
+            "en": "cohere_command3",
+            "zh": "cohere_command3"
+          }
+        },
+        {
+          "value": "cohere_command4",
+          "label": {
+            "en": "cohere_command4",
+            "zh": "cohere_command4"
+          }
+        },
+        {
+          "value": "deepseek_r1",
+          "label": {
+            "en": "DeepSeek R1",
+            "zh": "DeepSeek R1"
+          }
+        },
+        {
+          "value": "deepseek_v3",
+          "label": {
+            "en": "deepseek_v3",
+            "zh": "deepseek_v3"
+          }
+        },
+        {
+          "value": "deepseek_v4",
+          "label": {
+            "en": "deepseek_v4",
+            "zh": "deepseek_v4"
+          }
+        },
+        {
+          "value": "deepseek_v41",
+          "label": {
+            "en": "deepseek_v41",
+            "zh": "deepseek_v41"
+          }
+        },
+        {
+          "value": "ernie45",
+          "label": {
+            "en": "ernie45",
+            "zh": "ernie45"
+          }
+        },
+        {
+          "value": "gemma4",
+          "label": {
+            "en": "gemma4",
+            "zh": "gemma4"
+          }
+        },
+        {
+          "value": "glm45",
+          "label": {
+            "en": "glm45",
+            "zh": "glm45"
+          }
+        },
+        {
+          "value": "glm47",
+          "label": {
+            "en": "glm47",
+            "zh": "glm47"
+          }
+        },
+        {
+          "value": "granite",
+          "label": {
+            "en": "Granite",
+            "zh": "Granite"
+          }
+        },
+        {
+          "value": "granite_thinking_parser",
+          "label": {
+            "en": "granite_thinking_parser",
+            "zh": "granite_thinking_parser"
+          }
+        },
+        {
+          "value": "holo2",
+          "label": {
+            "en": "holo2",
+            "zh": "holo2"
+          }
+        },
+        {
+          "value": "hunyuan_a13b",
+          "label": {
+            "en": "hunyuan_a13b",
+            "zh": "hunyuan_a13b"
+          }
+        },
+        {
+          "value": "hy_v3",
+          "label": {
+            "en": "hy_v3",
+            "zh": "hy_v3"
+          }
+        },
+        {
+          "value": "hy_v4",
+          "label": {
+            "en": "hy_v4",
+            "zh": "hy_v4"
+          }
+        },
+        {
+          "value": "inkling",
+          "label": {
+            "en": "inkling",
+            "zh": "inkling"
+          }
+        },
+        {
+          "value": "k2_horizon",
+          "label": {
+            "en": "k2_horizon",
+            "zh": "k2_horizon"
+          }
+        },
+        {
+          "value": "kimi_k2",
+          "label": {
+            "en": "kimi_k2",
+            "zh": "kimi_k2"
+          }
+        },
+        {
+          "value": "kimi_k3",
+          "label": {
+            "en": "kimi_k3",
+            "zh": "kimi_k3"
+          }
+        },
+        {
+          "value": "ling3",
+          "label": {
+            "en": "ling3",
+            "zh": "ling3"
+          }
+        },
+        {
+          "value": "mimo",
+          "label": {
+            "en": "mimo",
+            "zh": "mimo"
+          }
+        },
+        {
+          "value": "minimax_m2",
+          "label": {
+            "en": "minimax_m2",
+            "zh": "minimax_m2"
+          }
+        },
+        {
+          "value": "minimax_m2_append_think",
+          "label": {
+            "en": "minimax_m2_append_think",
+            "zh": "minimax_m2_append_think"
+          }
+        },
+        {
+          "value": "minimax_m3",
+          "label": {
+            "en": "minimax_m3",
+            "zh": "minimax_m3"
+          }
+        },
+        {
+          "value": "mistral",
+          "label": {
+            "en": "Mistral",
+            "zh": "Mistral"
+          }
+        },
+        {
+          "value": "muse_glimmer",
+          "label": {
+            "en": "muse_glimmer",
+            "zh": "muse_glimmer"
+          }
+        },
+        {
+          "value": "nemotron_v3",
+          "label": {
+            "en": "nemotron_v3",
+            "zh": "nemotron_v3"
+          }
+        },
+        {
+          "value": "olmo3",
+          "label": {
+            "en": "olmo3",
+            "zh": "olmo3"
+          }
+        },
+        {
+          "value": "openai_gptoss",
+          "label": {
+            "en": "openai_gptoss",
+            "zh": "openai_gptoss"
+          }
+        },
+        {
+          "value": "poolside_v1",
+          "label": {
+            "en": "poolside_v1",
+            "zh": "poolside_v1"
+          }
+        },
+        {
+          "value": "qwen3",
+          "label": {
+            "en": "Qwen3",
+            "zh": "Qwen3"
+          }
+        },
+        {
+          "value": "qwen4",
+          "label": {
+            "en": "Qwen4",
+            "zh": "Qwen4"
+          }
+        },
+        {
+          "value": "seed_oss",
+          "label": {
+            "en": "seed_oss",
+            "zh": "seed_oss"
+          }
+        },
+        {
+          "value": "step3",
+          "label": {
+            "en": "Step3",
+            "zh": "Step3"
+          }
+        },
+        {
+          "value": "step3p5",
+          "label": {
+            "en": "step3p5",
+            "zh": "step3p5"
+          }
+        }
+      ],
+      "engines": [
+        "vllm"
+      ],
+      "layout": "quick",
+      "order": 31
+    },
+    {
+      "key": "tool_call_parser",
+      "flag": "--tool-call-parser",
+      "label": {
+        "en": "Tool Call Parser",
+        "zh": "工具调用解析器"
+      },
+      "type": "string",
+      "control": "combobox",
+      "group": "model",
+      "enum": [
+        "apertus",
+        "cohere_command3",
+        "cohere_command4",
+        "deepseek_v3",
+        "deepseek_v31",
+        "deepseek_v32",
+        "deepseek_v4",
+        "deepseek_v41",
+        "dots",
+        "ernie45",
+        "functiongemma",
+        "gemma4",
+        "gigachat3",
+        "glm45",
+        "glm47",
+        "granite",
+        "granite-20b-fc",
+        "granite4",
+        "hermes",
+        "hunyuan_a13b",
+        "hy_v3",
+        "hy_v4",
+        "inkling",
+        "internlm",
+        "jamba",
+        "k2_horizon",
+        "kimi_k2",
+        "kimi_k3",
+        "lfm2",
+        "ling3",
+        "llama3_json",
+        "llama4_json",
+        "llama4_pythonic",
+        "longcat",
+        "mimo",
+        "minicpm5",
+        "minimax_m2",
+        "minimax_m3",
+        "mistral",
+        "muse_glimmer",
+        "olmo3",
+        "openai",
+        "phi4_mini_json",
+        "poolside_v1",
+        "pythonic",
+        "qwen3_coder",
+        "qwen3_xml",
+        "qwen4",
+        "seed_oss",
+        "step3",
+        "step3p5",
+        "xlam"
+      ],
+      "options": [
+        {
+          "value": "apertus",
+          "label": {
+            "en": "apertus",
+            "zh": "apertus"
+          }
+        },
+        {
+          "value": "cohere_command3",
+          "label": {
+            "en": "cohere_command3",
+            "zh": "cohere_command3"
+          }
+        },
+        {
+          "value": "cohere_command4",
+          "label": {
+            "en": "cohere_command4",
+            "zh": "cohere_command4"
+          }
+        },
+        {
+          "value": "deepseek_v3",
+          "label": {
+            "en": "DeepSeek V3",
+            "zh": "DeepSeek V3"
+          }
+        },
+        {
+          "value": "deepseek_v31",
+          "label": {
+            "en": "deepseek_v31",
+            "zh": "deepseek_v31"
+          }
+        },
+        {
+          "value": "deepseek_v32",
+          "label": {
+            "en": "deepseek_v32",
+            "zh": "deepseek_v32"
+          }
+        },
+        {
+          "value": "deepseek_v4",
+          "label": {
+            "en": "deepseek_v4",
+            "zh": "deepseek_v4"
+          }
+        },
+        {
+          "value": "deepseek_v41",
+          "label": {
+            "en": "deepseek_v41",
+            "zh": "deepseek_v41"
+          }
+        },
+        {
+          "value": "dots",
+          "label": {
+            "en": "dots",
+            "zh": "dots"
+          }
+        },
+        {
+          "value": "ernie45",
+          "label": {
+            "en": "ernie45",
+            "zh": "ernie45"
+          }
+        },
+        {
+          "value": "functiongemma",
+          "label": {
+            "en": "functiongemma",
+            "zh": "functiongemma"
+          }
+        },
+        {
+          "value": "gemma4",
+          "label": {
+            "en": "gemma4",
+            "zh": "gemma4"
+          }
+        },
+        {
+          "value": "gigachat3",
+          "label": {
+            "en": "gigachat3",
+            "zh": "gigachat3"
+          }
+        },
+        {
+          "value": "glm45",
+          "label": {
+            "en": "glm45",
+            "zh": "glm45"
+          }
+        },
+        {
+          "value": "glm47",
+          "label": {
+            "en": "glm47",
+            "zh": "glm47"
+          }
+        },
+        {
+          "value": "granite",
+          "label": {
+            "en": "Granite",
+            "zh": "Granite"
+          }
+        },
+        {
+          "value": "granite-20b-fc",
+          "label": {
+            "en": "granite-20b-fc",
+            "zh": "granite-20b-fc"
+          }
+        },
+        {
+          "value": "granite4",
+          "label": {
+            "en": "granite4",
+            "zh": "granite4"
+          }
+        },
+        {
+          "value": "hermes",
+          "label": {
+            "en": "Hermes",
+            "zh": "Hermes"
+          }
+        },
+        {
+          "value": "hunyuan_a13b",
+          "label": {
+            "en": "hunyuan_a13b",
+            "zh": "hunyuan_a13b"
+          }
+        },
+        {
+          "value": "hy_v3",
+          "label": {
+            "en": "hy_v3",
+            "zh": "hy_v3"
+          }
+        },
+        {
+          "value": "hy_v4",
+          "label": {
+            "en": "hy_v4",
+            "zh": "hy_v4"
+          }
+        },
+        {
+          "value": "inkling",
+          "label": {
+            "en": "inkling",
+            "zh": "inkling"
+          }
+        },
+        {
+          "value": "internlm",
+          "label": {
+            "en": "internlm",
+            "zh": "internlm"
+          }
+        },
+        {
+          "value": "jamba",
+          "label": {
+            "en": "jamba",
+            "zh": "jamba"
+          }
+        },
+        {
+          "value": "k2_horizon",
+          "label": {
+            "en": "k2_horizon",
+            "zh": "k2_horizon"
+          }
+        },
+        {
+          "value": "kimi_k2",
+          "label": {
+            "en": "kimi_k2",
+            "zh": "kimi_k2"
+          }
+        },
+        {
+          "value": "kimi_k3",
+          "label": {
+            "en": "kimi_k3",
+            "zh": "kimi_k3"
+          }
+        },
+        {
+          "value": "lfm2",
+          "label": {
+            "en": "lfm2",
+            "zh": "lfm2"
+          }
+        },
+        {
+          "value": "ling3",
+          "label": {
+            "en": "ling3",
+            "zh": "ling3"
+          }
+        },
+        {
+          "value": "llama3_json",
+          "label": {
+            "en": "Llama 3 JSON",
+            "zh": "Llama 3 JSON"
+          }
+        },
+        {
+          "value": "llama4_json",
+          "label": {
+            "en": "llama4_json",
+            "zh": "llama4_json"
+          }
+        },
+        {
+          "value": "llama4_pythonic",
+          "label": {
+            "en": "llama4_pythonic",
+            "zh": "llama4_pythonic"
+          }
+        },
+        {
+          "value": "longcat",
+          "label": {
+            "en": "longcat",
+            "zh": "longcat"
+          }
+        },
+        {
+          "value": "mimo",
+          "label": {
+            "en": "mimo",
+            "zh": "mimo"
+          }
+        },
+        {
+          "value": "minicpm5",
+          "label": {
+            "en": "minicpm5",
+            "zh": "minicpm5"
+          }
+        },
+        {
+          "value": "minimax_m2",
+          "label": {
+            "en": "minimax_m2",
+            "zh": "minimax_m2"
+          }
+        },
+        {
+          "value": "minimax_m3",
+          "label": {
+            "en": "minimax_m3",
+            "zh": "minimax_m3"
+          }
+        },
+        {
+          "value": "mistral",
+          "label": {
+            "en": "Mistral",
+            "zh": "Mistral"
+          }
+        },
+        {
+          "value": "muse_glimmer",
+          "label": {
+            "en": "muse_glimmer",
+            "zh": "muse_glimmer"
+          }
+        },
+        {
+          "value": "olmo3",
+          "label": {
+            "en": "olmo3",
+            "zh": "olmo3"
+          }
+        },
+        {
+          "value": "openai",
+          "label": {
+            "en": "openai",
+            "zh": "openai"
+          }
+        },
+        {
+          "value": "phi4_mini_json",
+          "label": {
+            "en": "phi4_mini_json",
+            "zh": "phi4_mini_json"
+          }
+        },
+        {
+          "value": "poolside_v1",
+          "label": {
+            "en": "poolside_v1",
+            "zh": "poolside_v1"
+          }
+        },
+        {
+          "value": "pythonic",
+          "label": {
+            "en": "pythonic",
+            "zh": "pythonic"
+          }
+        },
+        {
+          "value": "qwen3_coder",
+          "label": {
+            "en": "Qwen3 Coder",
+            "zh": "Qwen3 Coder"
+          }
+        },
+        {
+          "value": "qwen3_xml",
+          "label": {
+            "en": "qwen3_xml",
+            "zh": "qwen3_xml"
+          }
+        },
+        {
+          "value": "qwen4",
+          "label": {
+            "en": "Qwen4",
+            "zh": "Qwen4"
+          }
+        },
+        {
+          "value": "seed_oss",
+          "label": {
+            "en": "seed_oss",
+            "zh": "seed_oss"
+          }
+        },
+        {
+          "value": "step3",
+          "label": {
+            "en": "step3",
+            "zh": "step3"
+          }
+        },
+        {
+          "value": "step3p5",
+          "label": {
+            "en": "step3p5",
+            "zh": "step3p5"
+          }
+        },
+        {
+          "value": "xlam",
+          "label": {
+            "en": "xlam",
+            "zh": "xlam"
+          }
+        }
+      ],
+      "engines": [
+        "vllm"
+      ],
+      "layout": "quick",
+      "order": 30
+    },
+    {
+      "key": "enable_auto_tool_choice",
+      "flag": "--enable-auto-tool-choice",
+      "label": {
+        "en": "Automatic Tool Selection",
+        "zh": "自动选择工具"
+      },
+      "type": "boolean",
+      "control": "switch",
+      "group": "model",
+      "default": false,
+      "help": {
+        "en": "Allow the model to select tools automatically for each request",
+        "zh": "允许模型根据请求自动选择工具"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "layout": "quick",
+      "order": 32
+    },
+    {
+      "key": "limit_mm_per_prompt",
+      "flag": "--limit-mm-per-prompt",
+      "label": {
+        "en": "Media Limit per Request",
+        "zh": "每请求媒体上限"
+      },
+      "type": "json",
+      "control": "json",
+      "group": "multimodal",
+      "placeholder": {
+        "en": "{\"image\":2,\"audio\":1}",
+        "zh": "{\"image\":2,\"audio\":1}"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "multimodal_only": true
+    },
+    {
+      "key": "mm_processor_kwargs",
+      "flag": "--mm-processor-kwargs",
+      "label": {
+        "en": "Multimodal Processor Parameters",
+        "zh": "多模态处理器参数"
+      },
+      "type": "json",
+      "control": "json",
+      "group": "multimodal",
+      "placeholder": {
+        "en": "{\"max_dynamic_patch\":12}",
+        "zh": "{\"max_dynamic_patch\":12}"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "multimodal_only": true
+    },
+    {
+      "key": "media_io_kwargs",
+      "flag": "--media-io-kwargs",
+      "label": {
+        "en": "Media I/O Parameters",
+        "zh": "媒体 I/O 参数"
+      },
+      "type": "json",
+      "control": "json",
+      "group": "multimodal",
+      "placeholder": {
+        "en": "{\"video\":{\"num_frames\":16}}",
+        "zh": "{\"video\":{\"num_frames\":16}}"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "multimodal_only": true
+    },
+    {
+      "key": "allowed_local_media_path",
+      "flag": "--allowed-local-media-path",
+      "label": {
+        "en": "Allowed Local Media Path",
+        "zh": "允许本地媒体路径"
+      },
+      "type": "string",
+      "control": "path",
+      "group": "multimodal",
+      "placeholder": {
+        "en": "/model/media",
+        "zh": "/model/media"
+      },
+      "help": {
+        "en": "An absolute, non-root path inside the container",
+        "zh": "容器内绝对非根路径"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "multimodal_only": true
+    },
+    {
+      "key": "performance_mode",
+      "flag": "--performance-mode",
+      "label": {
+        "en": "Performance Profile",
+        "zh": "性能档位"
+      },
+      "type": "enum",
+      "control": "segmented",
+      "group": "performance",
+      "enum": [
+        "interactivity",
+        "balanced",
+        "throughput"
+      ],
+      "options": [
+        {
+          "value": "interactivity",
+          "label": {
+            "en": "Low Latency",
+            "zh": "低延迟"
+          }
+        },
+        {
+          "value": "balanced",
+          "label": {
+            "en": "Balanced",
+            "zh": "均衡"
+          }
+        },
+        {
+          "value": "throughput",
+          "label": {
+            "en": "High Throughput",
+            "zh": "高吞吐"
+          }
+        }
+      ],
+      "default": "balanced",
+      "engines": [
+        "vllm"
+      ]
+    },
+    {
+      "key": "gpu_memory_utilization",
+      "flag": "--gpu-memory-utilization",
+      "label": {
+        "en": "GPU Memory Utilization",
+        "zh": "显存使用率"
+      },
+      "type": "number",
+      "control": "slider",
+      "group": "performance",
+      "default": 0.9,
+      "min": 0.01,
+      "max": 0.98,
+      "step": 0.01,
+      "help": {
+        "en": "Per-GPU memory limit for this instance; divide capacity manually when multiple instances share a GPU",
+        "zh": "本实例的每卡显存上限；同卡多实例时需自行分摊"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "layout": "quick",
+      "order": 11
+    },
+    {
+      "key": "enable_chunked_prefill",
+      "flag": "--enable-chunked-prefill",
+      "flag_off": "--no-enable-chunked-prefill",
+      "label": {
+        "en": "Chunked Prefill",
+        "zh": "分块预填充"
+      },
+      "type": "boolean",
+      "control": "switch",
+      "group": "performance",
+      "help": {
+        "en": "When disabled, the maximum batched token count cannot be smaller than the context length",
+        "zh": "关闭时单批最大 Token 数不得小于上下文长度"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "layout": "quick",
+      "order": 38
+    },
+    {
+      "key": "max_num_batched_tokens",
+      "flag": "--max-num-batched-tokens",
+      "label": {
+        "en": "Maximum Batched Tokens",
+        "zh": "单批最大 Token 数"
+      },
+      "type": "integer",
+      "control": "number",
+      "group": "performance",
+      "placeholder": {
+        "en": "Automatic",
+        "zh": "自动"
+      },
+      "help": {
+        "en": "Leave empty to derive the value from the GPU model and performance profile",
+        "zh": "留空时按卡型和性能档位推导"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "automatic": true
+    },
+    {
+      "key": "max_num_seqs",
+      "flag": "--max-num-seqs",
+      "label": {
+        "en": "Maximum Concurrent Sequences",
+        "zh": "最大并发序列数"
+      },
+      "type": "integer",
+      "control": "number",
+      "group": "performance",
+      "placeholder": {
+        "en": "Automatic",
+        "zh": "自动"
+      },
+      "help": {
+        "en": "Leave empty to derive the value from available GPU memory",
+        "zh": "留空时按显存容量推导"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "automatic": true
+    },
+    {
+      "key": "enable_prefix_caching",
+      "flag": "--enable-prefix-caching",
+      "flag_off": "--no-enable-prefix-caching",
+      "label": {
+        "en": "Prefix Caching",
+        "zh": "前缀缓存"
+      },
+      "type": "boolean",
+      "control": "switch",
+      "group": "performance",
+      "help": {
+        "en": "Required for KV Offload",
+        "zh": "KV Offload 的前置条件"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "layout": "quick",
+      "order": 33
+    },
+    {
+      "key": "enable_cache_report",
+      "flag": "--enable-prompt-tokens-details",
+      "label": {
+        "en": "Cache Hit Stats",
+        "zh": "返回缓存命中统计"
+      },
+      "type": "boolean",
+      "control": "switch",
+      "group": "performance",
+      "default": true,
+      "help": {
+        "en": "Include prefix-cache hit token counts in each response's usage",
+        "zh": "开启后推理响应的 usage 携带前缀缓存命中 token 数"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "layout": "quick",
+      "order": 34
+    },
+    {
+      "key": "enable_request_metrics",
+      "flag": "--enable-per-request-metrics",
+      "label": {
+        "en": "Per-request Timings",
+        "zh": "返回逐请求耗时"
+      },
+      "type": "boolean",
+      "control": "switch",
+      "group": "performance",
+      "default": true,
+      "help": {
+        "en": "The last event of each response also carries the request's queue, prefill and decode times, which the monitor's request view shows. Takes effect on images known to run vLLM 0.25.0 or later; other images start without it.",
+        "zh": "开启后每个推理响应的最后一个事件同时携带该请求的排队、Prefill 与 Decode 耗时，监控中心的请求视图据此拆分各阶段。仅对已知为 vLLM 0.25.0 及以上的镜像生效，其余镜像不带此参数启动。"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "layout": "quick",
+      "order": 39
+    },
+    {
+      "key": "kv_cache_dtype",
+      "flag": "--kv-cache-dtype",
+      "label": {
+        "en": "KV Cache Precision",
+        "zh": "KV Cache 精度"
+      },
+      "type": "enum",
+      "control": "select",
+      "group": "performance",
+      "enum": [
+        "auto",
+        "float16",
+        "bfloat16",
+        "fp8",
+        "fp8_e4m3",
+        "fp8_e5m2",
+        "fp8_inc",
+        "fp8_per_token_head",
+        "fp8_ds_mla",
+        "nvfp4",
+        "nvfp4_4over6",
+        "nvfp4_ds_mla",
+        "int8",
+        "int8_per_token_head",
+        "int4_per_token_head",
+        "mxfp8",
+        "turboquant_k8v4",
+        "turboquant_4bit_nc",
+        "turboquant_k3v4_nc",
+        "turboquant_3bit_nc",
+        "ultraquant_4bit"
+      ],
+      "options": [
+        {
+          "value": "auto",
+          "label": {
+            "en": "Automatic",
+            "zh": "自动"
+          }
+        },
+        {
+          "value": "float16",
+          "label": {
+            "en": "FP16",
+            "zh": "FP16"
+          }
+        },
+        {
+          "value": "bfloat16",
+          "label": {
+            "en": "BF16",
+            "zh": "BF16"
+          }
+        },
+        {
+          "value": "fp8",
+          "label": {
+            "en": "FP8",
+            "zh": "FP8"
+          }
+        },
+        {
+          "value": "fp8_e4m3",
+          "label": {
+            "en": "FP8 E4M3",
+            "zh": "FP8 E4M3"
+          }
+        },
+        {
+          "value": "fp8_e5m2",
+          "label": {
+            "en": "FP8 E5M2",
+            "zh": "FP8 E5M2"
+          }
+        },
+        {
+          "value": "fp8_inc",
+          "label": {
+            "en": "FP8 (INC)",
+            "zh": "FP8 (INC)"
+          }
+        },
+        {
+          "value": "fp8_per_token_head",
+          "label": {
+            "en": "FP8 per-token-head",
+            "zh": "FP8 per-token-head"
+          }
+        },
+        {
+          "value": "fp8_ds_mla",
+          "label": {
+            "en": "FP8 DeepSeek MLA",
+            "zh": "FP8 DeepSeek MLA"
+          }
+        },
+        {
+          "value": "nvfp4",
+          "label": {
+            "en": "NVFP4",
+            "zh": "NVFP4"
+          }
+        },
+        {
+          "value": "nvfp4_4over6",
+          "label": {
+            "en": "NVFP4 4/6",
+            "zh": "NVFP4 4/6"
+          }
+        },
+        {
+          "value": "nvfp4_ds_mla",
+          "label": {
+            "en": "NVFP4 DeepSeek MLA",
+            "zh": "NVFP4 DeepSeek MLA"
+          }
+        },
+        {
+          "value": "int8",
+          "label": {
+            "en": "INT8",
+            "zh": "INT8"
+          }
+        },
+        {
+          "value": "int8_per_token_head",
+          "label": {
+            "en": "INT8 per-token-head",
+            "zh": "INT8 per-token-head"
+          }
+        },
+        {
+          "value": "int4_per_token_head",
+          "label": {
+            "en": "INT4 per-token-head",
+            "zh": "INT4 per-token-head"
+          }
+        },
+        {
+          "value": "mxfp8",
+          "label": {
+            "en": "MXFP8",
+            "zh": "MXFP8"
+          }
+        },
+        {
+          "value": "turboquant_k8v4",
+          "label": {
+            "en": "TurboQuant K8V4",
+            "zh": "TurboQuant K8V4"
+          }
+        },
+        {
+          "value": "turboquant_4bit_nc",
+          "label": {
+            "en": "TurboQuant 4-bit",
+            "zh": "TurboQuant 4-bit"
+          }
+        },
+        {
+          "value": "turboquant_k3v4_nc",
+          "label": {
+            "en": "TurboQuant K3V4",
+            "zh": "TurboQuant K3V4"
+          }
+        },
+        {
+          "value": "turboquant_3bit_nc",
+          "label": {
+            "en": "TurboQuant 3-bit",
+            "zh": "TurboQuant 3-bit"
+          }
+        },
+        {
+          "value": "ultraquant_4bit",
+          "label": {
+            "en": "UltraQuant 4-bit",
+            "zh": "UltraQuant 4-bit"
+          }
+        }
+      ],
+      "default": "auto",
+      "placeholder": {
+        "en": "auto",
+        "zh": "auto"
+      },
+      "help": {
+        "en": "FP8 can significantly increase KV capacity, but requires support from the model and engine version",
+        "zh": "FP8 可显著增加 KV 容量，但需模型与引擎版本支持"
+      },
+      "engines": [
+        "vllm"
+      ]
+    },
+    {
+      "key": "kv_offloading_size",
+      "flag": "--kv-offloading-size",
+      "label": {
+        "en": "KV Offload to Memory",
+        "zh": "KV Offload 到内存"
+      },
+      "type": "number",
+      "control": "tier",
+      "group": "performance",
+      "min": 1,
+      "step": 1,
+      "help": {
+        "en": "Total memory-tier capacity across all GPUs in GiB, not capacity per GPU",
+        "zh": "所有 GPU 的内存层总量（GiB），不是每卡容量"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "layout": "quick",
+      "order": 20
+    },
+    {
+      "key": "kv_disk_offload",
+      "flag": "--kv-transfer-config",
+      "label": {
+        "en": "KV Offload to Disk",
+        "zh": "KV Offload 到磁盘"
+      },
+      "type": "boolean",
+      "control": "tier",
+      "group": "performance",
+      "default": false,
+      "help": {
+        "en": "The disk tier is relayed through the memory tier, so configure the memory tier first",
+        "zh": "磁盘层经内存层中转，必须先配置内存层"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "depends_on": "kv_offloading_size",
+      "layout": "quick",
+      "order": 21
+    },
+    {
+      "key": "shared_kv_dir",
+      "flag": "--kv-transfer-config",
+      "label": {
+        "en": "Shared KV Directory",
+        "zh": "共享 KV 目录"
+      },
+      "type": "string",
+      "control": "path",
+      "group": "performance",
+      "placeholder": {
+        "en": "/data/gpuworks/kv-cache",
+        "zh": "/data/gpuworks/kv-cache"
+      },
+      "help": {
+        "en": "The platform creates and mounts a managed host directory at this container path, and keeps it inside the disk tier capacity.",
+        "zh": "平台会在该容器路径挂载一个受管宿主机目录，并把它控制在磁盘层容量上限之内。"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "depends_on": "kv_disk_offload",
+      "layout": "quick",
+      "order": 22
+    },
+    {
+      "key": "kv_offload_read_threads",
+      "flag": "--kv-transfer-config",
+      "label": {
+        "en": "Disk Read Threads",
+        "zh": "磁盘读取线程"
+      },
+      "type": "integer",
+      "control": "number",
+      "group": "performance",
+      "default": 16,
+      "min": 1,
+      "step": 1,
+      "engines": [
+        "vllm"
+      ],
+      "depends_on": "kv_disk_offload",
+      "layout": "quick",
+      "order": 23
+    },
+    {
+      "key": "kv_offload_write_threads",
+      "flag": "--kv-transfer-config",
+      "label": {
+        "en": "Disk Write Threads",
+        "zh": "磁盘写入线程"
+      },
+      "type": "integer",
+      "control": "number",
+      "group": "performance",
+      "default": 16,
+      "min": 1,
+      "step": 1,
+      "engines": [
+        "vllm"
+      ],
+      "depends_on": "kv_disk_offload",
+      "layout": "quick",
+      "order": 24
+    },
+    {
+      "key": "kv_disk_limit_gib",
+      "flag": "",
+      "label": {
+        "en": "Disk Tier Capacity (GiB)",
+        "zh": "磁盘层容量上限（GiB）"
+      },
+      "type": "number",
+      "control": "number",
+      "group": "performance",
+      "min": 1,
+      "step": 1,
+      "placeholder": {
+        "en": "Twice the model weights",
+        "zh": "模型权重的两倍"
+      },
+      "help": {
+        "en": "Ceiling the platform enforces on the disk tier directory; the engine has no such limit. Leave empty to let the platform derive it from the model weights.",
+        "zh": "平台对磁盘层目录施加的容量上限，引擎自身没有上限。留空则由平台按模型权重推导。"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "automatic": true,
+      "depends_on": "kv_disk_offload",
+      "layout": "quick",
+      "order": 25
+    },
+    {
+      "key": "kv_offload_backend",
+      "flag": "",
+      "label": {
+        "en": "KV Offload Backend",
+        "zh": "KV 卸载后端"
+      },
+      "type": "enum",
+      "control": "select",
+      "group": "performance",
+      "enum": [
+        "lmcache"
+      ],
+      "options": [
+        {
+          "value": "lmcache",
+          "label": {
+            "en": "LMCache",
+            "zh": "LMCache"
+          }
+        }
+      ],
+      "help": {
+        "en": "Which component keeps the KV cache beyond the GPU. Leave empty to use the engine's own memory and disk tiers; a backend replaces them.",
+        "zh": "由哪个组件在 GPU 之外保存 KV 缓存。留空则使用引擎自带的内存层与磁盘层；选择后端会取代它们。"
+      },
+      "engines": [
+        "vllm"
+      ]
+    },
+    {
+      "key": "enforce_eager",
+      "flag": "--enforce-eager",
+      "label": {
+        "en": "Enforce Eager Mode",
+        "zh": "强制 Eager"
+      },
+      "type": "boolean",
+      "control": "switch",
+      "group": "performance",
+      "default": false,
+      "help": {
+        "en": "Starts faster and uses less GPU memory, but reduces steady-state decoding performance",
+        "zh": "启动更快且更省显存，但会降低稳态解码性能"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "layout": "quick",
+      "order": 35
+    },
+    {
+      "key": "speculative_algorithm",
+      "flag": "--speculative-config",
+      "label": {
+        "en": "Speculative Decoding Algorithm",
+        "zh": "投机解码算法"
+      },
+      "type": "string",
+      "control": "combobox",
+      "group": "speculative",
+      "enum": [
+        "eagle",
+        "eagle3",
+        "mtp",
+        "ngram",
+        "draft_model",
+        "dflash",
+        "dspark"
+      ],
+      "options": [
+        {
+          "value": "eagle",
+          "label": {
+            "en": "EAGLE",
+            "zh": "EAGLE"
+          }
+        },
+        {
+          "value": "eagle3",
+          "label": {
+            "en": "EAGLE 3",
+            "zh": "EAGLE 3"
+          }
+        },
+        {
+          "value": "mtp",
+          "label": {
+            "en": "MTP",
+            "zh": "MTP"
+          }
+        },
+        {
+          "value": "ngram",
+          "label": {
+            "en": "N-gram",
+            "zh": "N-gram"
+          }
+        },
+        {
+          "value": "draft_model",
+          "label": {
+            "en": "Draft Model",
+            "zh": "Draft 模型"
+          }
+        },
+        {
+          "value": "dflash",
+          "label": {
+            "en": "DFlash",
+            "zh": "DFlash"
+          }
+        },
+        {
+          "value": "dspark",
+          "label": {
+            "en": "DSpark",
+            "zh": "DSpark"
+          }
+        }
+      ],
+      "placeholder": {
+        "en": "Choose an algorithm",
+        "zh": "选择算法"
+      },
+      "help": {
+        "en": "The list is only suggestions: type any algorithm name the engine supports and it is passed as written; whether the chosen image supports it is yours to check. For SGLang a known name in another case takes SGLang's spelling, and vLLM's mtp and draft_model become NEXTN and STANDALONE. For an algorithm that needs a draft, such as DFlash, mount a registered model under Extra Mounts and enter its container path as the draft model.",
+        "zh": "列表只是建议，可直接输入引擎支持的任意算法名，原样传给引擎，所选镜像是否支持由部署者自行确认；SGLang 下大小写不同的已知名字会换成 SGLang 的写法，vLLM 的 mtp、draft_model 会换成 NEXTN、STANDALONE。DFlash 等需要 draft 的算法，可在“额外挂载”中挂载一个已注册模型，再把它的容器路径填到 Draft 模型。"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "layout": "quick",
+      "order": 32
+    },
+    {
+      "key": "speculative_draft_model",
+      "flag": "--speculative-config",
+      "label": {
+        "en": "Draft Model",
+        "zh": "Draft 模型"
+      },
+      "type": "string",
+      "control": "text",
+      "group": "speculative",
+      "placeholder": {
+        "en": "Container path, such as /draft for a model mounted under Extra Mounts; or a model ID",
+        "zh": "容器内路径，例如在额外挂载中挂载的模型 /draft；或模型 ID"
+      },
+      "engines": [
+        "vllm"
+      ]
+    },
+    {
+      "key": "speculative_tokens",
+      "flag": "--speculative-config",
+      "label": {
+        "en": "Speculative Tokens per Step",
+        "zh": "每步投机 Token 数"
+      },
+      "type": "integer",
+      "control": "number",
+      "group": "speculative",
+      "min": 1,
+      "step": 1,
+      "engines": [
+        "vllm"
+      ]
+    },
+    {
+      "key": "optimization_level",
+      "flag": "-O",
+      "label": {
+        "en": "Compilation Optimization Level",
+        "zh": "编译优化级别"
+      },
+      "type": "enum",
+      "control": "select",
+      "group": "performance_advanced",
+      "enum": [
+        "O0",
+        "O1",
+        "O2",
+        "O3"
+      ],
+      "options": [
+        {
+          "value": "O0",
+          "label": {
+            "en": "O0",
+            "zh": "O0"
+          }
+        },
+        {
+          "value": "O1",
+          "label": {
+            "en": "O1",
+            "zh": "O1"
+          }
+        },
+        {
+          "value": "O2",
+          "label": {
+            "en": "O2",
+            "zh": "O2"
+          }
+        },
+        {
+          "value": "O3",
+          "label": {
+            "en": "O3",
+            "zh": "O3"
+          }
+        }
+      ],
+      "engines": [
+        "vllm"
+      ],
+      "advanced": true
+    },
+    {
+      "key": "async_scheduling",
+      "flag": "--async-scheduling",
+      "label": {
+        "en": "Asynchronous Scheduling",
+        "zh": "异步调度"
+      },
+      "type": "boolean",
+      "control": "switch",
+      "group": "performance_advanced",
+      "default": false,
+      "engines": [
+        "vllm"
+      ],
+      "advanced": true
+    },
+    {
+      "key": "long_prefill_token_threshold",
+      "flag": "--long-prefill-token-threshold",
+      "label": {
+        "en": "Long Prefill Token Threshold",
+        "zh": "长预填充阈值"
+      },
+      "type": "integer",
+      "control": "number",
+      "group": "performance_advanced",
+      "placeholder": {
+        "en": "Automatic",
+        "zh": "自动"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "advanced": true,
+      "automatic": true
+    },
+    {
+      "key": "kv_cache_memory_bytes",
+      "flag": "--kv-cache-memory-bytes",
+      "label": {
+        "en": "KV Cache GPU Memory in Bytes",
+        "zh": "KV Cache 显存字节数"
+      },
+      "type": "integer",
+      "control": "number",
+      "group": "performance_advanced",
+      "placeholder": {
+        "en": "Automatic",
+        "zh": "自动"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "advanced": true,
+      "automatic": true
+    },
+    {
+      "key": "prefix_caching_hash_algo",
+      "flag": "--prefix-caching-hash-algo",
+      "label": {
+        "en": "Prefix Cache Hash Algorithm",
+        "zh": "前缀缓存哈希算法"
+      },
+      "type": "enum",
+      "control": "select",
+      "group": "performance_advanced",
+      "enum": [
+        "builtin",
+        "sha256",
+        "sha256_cbor",
+        "xxhash"
+      ],
+      "options": [
+        {
+          "value": "builtin",
+          "label": {
+            "en": "Builtin",
+            "zh": "Builtin"
+          }
+        },
+        {
+          "value": "sha256",
+          "label": {
+            "en": "SHA-256",
+            "zh": "SHA-256"
+          }
+        },
+        {
+          "value": "sha256_cbor",
+          "label": {
+            "en": "SHA-256 CBOR",
+            "zh": "SHA-256 CBOR"
+          }
+        },
+        {
+          "value": "xxhash",
+          "label": {
+            "en": "xxHash",
+            "zh": "xxHash"
+          }
+        }
+      ],
+      "engines": [
+        "vllm"
+      ],
+      "advanced": true
+    },
+    {
+      "key": "cpu_offload_gb",
+      "flag": "--cpu-offload-gb",
+      "label": {
+        "en": "CPU Weight Offload (GiB)",
+        "zh": "CPU 权重 Offload（GiB）"
+      },
+      "type": "number",
+      "control": "number",
+      "group": "performance_advanced",
+      "min": 0,
+      "step": 1,
+      "help": {
+        "en": "This offloads model weights and is unrelated to KV Offload",
+        "zh": "这是模型权重 offload，与 KV Offload 无关"
+      },
+      "engines": [
+        "vllm"
+      ],
+      "advanced": true
+    },
+    {
+      "key": "stream_interval",
+      "flag": "--stream-interval",
+      "label": {
+        "en": "Streaming Output Interval",
+        "zh": "流式输出间隔"
+      },
+      "type": "integer",
+      "control": "number",
+      "group": "performance_advanced",
+      "min": 1,
+      "step": 1,
+      "engines": [
+        "vllm"
+      ],
+      "advanced": true
+    },
+    {
+      "key": "watermark",
+      "flag": "--watermark",
+      "label": {
+        "en": "Cache Watermark",
+        "zh": "缓存 Watermark"
+      },
+      "type": "number",
+      "control": "number",
+      "group": "performance_advanced",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "engines": [
+        "vllm"
+      ],
+      "advanced": true
+    },
+    {
+      "key": "max_cudagraph_capture_size",
+      "flag": "--max-cudagraph-capture-size",
+      "label": {
+        "en": "Maximum CUDA Graph Capture Size",
+        "zh": "最大 CUDA Graph 捕获尺寸"
+      },
+      "type": "integer",
+      "control": "number",
+      "group": "performance_advanced",
+      "min": 1,
+      "step": 1,
+      "engines": [
+        "vllm"
+      ],
+      "advanced": true
+    },
+    {
+      "key": "mm_encoder_tp_mode",
+      "flag": "--mm-encoder-tp-mode",
+      "label": {
+        "en": "Multimodal Encoder TP Mode",
+        "zh": "多模态编码器 TP 模式"
+      },
+      "type": "enum",
+      "control": "select",
+      "group": "performance_advanced",
+      "enum": [
+        "weights",
+        "data"
+      ],
+      "options": [
+        {
+          "value": "weights",
+          "label": {
+            "en": "Weights",
+            "zh": "权重"
+          }
+        },
+        {
+          "value": "data",
+          "label": {
+            "en": "Data",
+            "zh": "数据"
+          }
+        }
+      ],
+      "engines": [
+        "vllm"
+      ],
+      "advanced": true
+    },
+    {
+      "key": "api_server_count",
+      "flag": "--api-server-count",
+      "label": {
+        "en": "API Server Count",
+        "zh": "API Server 数量"
+      },
+      "type": "integer",
+      "control": "number",
+      "group": "performance_advanced",
+      "min": 1,
+      "step": 1,
+      "engines": [
+        "vllm"
+      ],
+      "advanced": true
+    },
+    {
+      "key": "data_parallel_size",
+      "flag": "--data-parallel-size",
+      "label": {
+        "en": "Data Parallel Size",
+        "zh": "数据并行数"
+      },
+      "type": "integer",
+      "control": "number",
+      "group": "parallel",
+      "min": 1,
+      "step": 1,
+      "engines": [
+        "vllm"
+      ]
+    },
+    {
+      "key": "lora",
+      "flag": "--enable-lora",
+      "label": {
+        "en": "Enable LoRA",
+        "zh": "启用 LoRA"
+      },
+      "type": "boolean",
+      "control": "switch",
+      "group": "model",
+      "default": false,
+      "engines": [
+        "vllm"
+      ]
+    }
+  ],
+  "quick_form_keys": [
+    "max_model_len",
+    "dtype",
+    "quantization",
+    "gpu_memory_utilization",
+    "max_num_seqs",
+    "max_num_batched_tokens",
+    "enable_prefix_caching",
+    "data_parallel_size",
+    "enable_cache_report",
+    "kv_cache_dtype",
+    "kv_offloading_size",
+    "kv_disk_offload",
+    "shared_kv_dir",
+    "kv_offload_read_threads",
+    "kv_offload_write_threads",
+    "kv_disk_limit_gib",
+    "reasoning_parser",
+    "tool_call_parser",
+    "enable_auto_tool_choice",
+    "trust_remote_code",
+    "enforce_eager"
+  ],
+  "kv_disk_min_kernel": "5.14",
+  "pd_modes": [
+    {
+      "name": "vllm-mooncake",
+      "vendors": [
+        "hygon",
+        "mthreads"
+      ],
+      "roles": [
+        "decode",
+        "prefill"
+      ],
+      "scalable_to_zero": [
+        "prefill"
+      ],
+      "tp_rule": "any",
+      "max_units_per_role": 32,
+      "fallbacks": [
+        "decode",
+        "fail"
+      ],
+      "kv_load_failures": [
+        "fail",
+        "recompute"
+      ]
+    }
+  ],
+  "placement_degrees": [
+    {
+      "key": "tp",
+      "type": "integer",
+      "min": 1,
+      "step": 1
+    },
+    {
+      "key": "pp",
+      "type": "integer",
+      "min": 1,
+      "step": 1
+    }
+  ],
+  "multi_node_supported": false
+}

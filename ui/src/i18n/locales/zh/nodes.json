@@ -1406,6 +1406,7 @@
           "bad_token": "节点凭据未被接受",
           "proto_mismatch": "协议版本不兼容",
           "stale_session": "数据连接对应的控制会话已过期",
+          "growth_refused": "服务端当前不接受新节点；管理员解除限制后，此节点会自动接入",
           "dns": "域名解析失败",
           "connect": "无法建立连接",
           "tls": "TLS 协商或验证失败",

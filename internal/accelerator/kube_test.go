@@ -53,7 +53,7 @@ func TestKubeVendors(t *testing.T) {
 	if got := strings.Join(KubeVendors(), ","); got != "amd,ascend,hygon,kunlunxin,nvidia,ppu" {
 		t.Fatalf("KubeVendors = %s", got)
 	}
-	for v, want := range map[string]bool{"NVIDIA": true, "ascend": true, "amd": true, "kunlunxin": true, "apple": false, "": false} {
+	for v, want := range map[string]bool{"NVIDIA": true, "ascend": true, "amd": true, "kunlunxin": true, "iluvatar": false, "apple": false, "": false} {
 		if RunsOnKube(v) != want {
 			t.Fatalf("RunsOnKube(%q) = %v", v, !want)
 		}

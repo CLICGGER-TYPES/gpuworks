@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
+	"gpuworks.ai/gpuworks/internal/server/placement"
 )
 
 // DeploymentEditApply is how an edit of a deployment's configuration reaches
@@ -42,6 +44,12 @@ type DeploymentEdit struct {
 	// Wake withdraws a deployment-wide sleep order in the same write, so the
 	// instances an EditApplyAll starts come up awake.
 	Wake bool
+	// WakeRecord is the timeline entry the wake is written with, in the same
+	// transaction, when Wake withdraws a sleep order (the deployment's, or an
+	// instance's): naming the instances ordered to sleep before, as
+	// OrderWake's entry does. A sleep's guard reads when the wake was ordered
+	// from it (planning.WakesHeldBack). An empty Code writes the wake alone.
+	WakeRecord WakeRecord
 	// LaunchConfigChanged says the edit changes what a launch reads (a
 	// restart-layer change): launch_config_changed_at is set to the time of
 	// the write, so the instances created before it read as running an
@@ -70,11 +78,15 @@ func (s *Store) EditDeployment(read *Deployment, readReqs nodelabel.Requirements
 		}
 	}
 	id := read.ID
+	wake, err := s.editWakeEntry(id, edit)
+	if err != nil {
+		return 0, err
+	}
 	// One time for the write: the configuration change and the rolling
 	// restart it asks for are the same moment.
 	now := time.Now().UTC()
 	var retired []Instance
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		var current Deployment
 		if err := acrossTenants(tx).db.First(&current, id).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -91,6 +103,19 @@ func (s *Store) EditDeployment(read *Deployment, readReqs nodelabel.Requirements
 		}
 		if !sameRequirements(currentReqs, readReqs) {
 			return ErrStateChanged
+		}
+		// An edit that starts, wakes, adds replicas or names a unit of a
+		// multi-node or PD placement the deployment does not have (more units,
+		// or units moved: the running one drains and the new one would wait)
+		// is new work, which a disabled tenant does not start (ADR 0100
+		// decision 5); a restart it applies is refused by the restart's own
+		// write below. An edit of the configuration alone, or with fewer of the
+		// same units, is served.
+		if edit.Start && current.State == DeployStopped || edit.Wake || max(edit.Next.Replicas, 1) > max(current.Replicas, 1) ||
+			unitsAdded(current.Placement, edit.Next.Placement) {
+			if err := tenantRefusalTx(tx, current.TenantID); err != nil {
+				return err
+			}
 		}
 		updates := editColumnValues(edit.Next)
 		if edit.Start && current.State == DeployStopped {
@@ -120,8 +145,15 @@ func (s *Store) EditDeployment(read *Deployment, readReqs nodelabel.Requirements
 			if err := acrossTenants(tx).db.Where("deployment_id = ?", id).Find(&insts).Error; err != nil {
 				return err
 			}
+			ordered := current.DesiredSleep > 0 || slices.ContainsFunc(insts, func(in Instance) bool { return in.SleepIntent() > 0 })
 			if err := writeSleepIntent(tx, insts, 0, "", false); err != nil {
 				return err
+			}
+			if ordered && wake.code != "" {
+				wake.ev = InstanceEvent{DeploymentID: id}
+				if err := addEventTo(tx, current.TenantID, &wake.ev, wake.kind, wake.code, wake.params); err != nil {
+					return err
+				}
 			}
 		}
 		switch edit.Apply {
@@ -139,11 +171,64 @@ func (s *Store) EditDeployment(read *Deployment, readReqs nodelabel.Requirements
 		return 0, err
 	}
 	s.announceTransition(retired, proto.InstRemoving, deploymentRestartMessage)
+	if wake.ev.ID != 0 {
+		if wake.ev.Kind == EventKindSchedule {
+			s.scheduleEvents.Add(1)
+		}
+		s.observe(wake.ev, wake.cards)
+	}
 	s.Bus.PublishChange("deployment", uintKey(id), "edit")
 	if edit.Requirements != nil {
 		s.Bus.PublishChange("deployment", uintKey(id), DeploymentChangeRequirements)
 	}
 	return len(retired), nil
+}
+
+// editWake is the timeline entry of an edit's wake, prepared before its
+// transaction as OrderWake prepares its own: the instances under a sleep
+// order then, and the cards they hold. ev is the row once written.
+type editWake struct {
+	code, kind string
+	params     map[string]any
+	cards      []EventCard
+	ev         InstanceEvent
+}
+
+// editWakeEntry prepares the entry of edit's wake (DeploymentEdit.WakeRecord);
+// none when the edit does not wake or names no entry. It reads which
+// instances are under a sleep order before the edit's transaction, without
+// the order lock: a sleep committed in between is woken by the edit but not
+// named in the entry. That errs the safe way - the guard finds no order for
+// that instance and counts its wake from its first sighting, holding a sleep
+// back longer, never shorter.
+func (s *Store) editWakeEntry(id uint, edit DeploymentEdit) (editWake, error) {
+	rec := edit.WakeRecord
+	if !edit.Wake || rec.Code == "" {
+		return editWake{}, nil
+	}
+	insts, err := s.InstancesForDeployment(id)
+	if err != nil {
+		return editWake{}, err
+	}
+	uuids := []string{}
+	for i := range insts {
+		if insts[i].SleepIntent() > 0 {
+			uuids = append(uuids, insts[i].UUID)
+		}
+	}
+	params := maps.Clone(rec.Params)
+	if params == nil {
+		params = map[string]any{}
+	}
+	params["instances"] = uuids
+	w := editWake{code: rec.Code}
+	w.params, w.cards = s.schedulingPlacement(rec.Code, "", params)
+	kind, ok := SchedulingEventKind(rec.Code)
+	if !ok {
+		kind = EventKindAutomation
+	}
+	w.kind = kind
+	return w, nil
 }
 
 // editColumnValues are next's values of the columns an edit writes, keyed as
@@ -208,4 +293,59 @@ func sameRequirements(a, b nodelabel.Requirements) bool {
 		}
 	}
 	return true
+}
+
+// unitsAdded reports whether next names a unit of a multi-node or PD
+// placement that current does not: a unit counts with its role and its
+// shape (placement.Unit.ShapeKey: nodes and cards, the cards in any order),
+// so a moved unit is an added one and a reordered one is not. A next
+// placement that cannot be read, and differs from current, counts as adding
+// (the tenant's state is then read, never assumed).
+func unitsAdded(current, next string) bool {
+	if next == current {
+		return false
+	}
+	nextKeys, ok := unitKeys(next)
+	if !ok {
+		return true
+	}
+	have, _ := unitKeys(current)
+	held := map[string]int{}
+	for _, key := range have {
+		held[key]++
+	}
+	for _, key := range nextKeys {
+		if held[key] == 0 {
+			return true
+		}
+		held[key]--
+	}
+	return false
+}
+
+// unitKeys are the units a stored placement names, each as its role and its
+// encoded shape; false when it cannot be read.
+func unitKeys(raw string) ([]string, bool) {
+	if raw == "" || raw == "null" {
+		return nil, true
+	}
+	var doc placement.Document
+	if json.Unmarshal([]byte(raw), &doc) != nil {
+		return nil, false
+	}
+	var keys []string
+	add := func(role string, unit placement.Unit) {
+		keys = append(keys, role+"|"+unit.ShapeKey())
+	}
+	for _, unit := range doc.Units {
+		add("", unit)
+	}
+	if doc.PD != nil {
+		for role, r := range doc.PD.Roles {
+			for _, unit := range r.Units {
+				add(role, unit)
+			}
+		}
+	}
+	return keys, true
 }

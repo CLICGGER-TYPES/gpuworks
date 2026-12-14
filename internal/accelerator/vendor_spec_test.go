@@ -33,6 +33,9 @@ func TestVendorDefinitionsAreConsistent(t *testing.T) {
 		if spec.named == nil || NormalizeVendor(strings.ToUpper(spec.id)) != spec.id {
 			t.Errorf("%s is not named by its own id", spec.id)
 		}
+		if spec.templateMatchField != "" && spec.templateMatchField != "cc" && spec.templateMatchField != "arch_id" {
+			t.Errorf("%s declares unknown templateMatchField %q", spec.id, spec.templateMatchField)
+		}
 
 		if firstNotIn(spec.runtimes, Runtimes()) != "" || duplicate(spec.runtimes) != "" {
 			t.Errorf("%s lists a runtime that is not one of the platform's (%q) or lists one twice (%q)", spec.id, firstNotIn(spec.runtimes, Runtimes()), duplicate(spec.runtimes))
@@ -205,5 +208,39 @@ func TestADefinitionWithoutANameIsNeverTheAnswer(t *testing.T) {
 	}
 	if got := NormalizeVendor("NVIDIA"); got != VendorNVIDIA {
 		t.Fatalf("NormalizeVendor(NVIDIA) = %q behind a nameless definition", got)
+	}
+}
+
+func TestSuggestVendorByModelNameAndDisplaySubBrand(t *testing.T) {
+	if got := StripDisplaySubBrand(VendorNVIDIA, "NVIDIA GeForce RTX 4090"); got != "RTX 4090" {
+		t.Fatalf("StripDisplaySubBrand(GeForce RTX 4090) = %q, want RTX 4090", got)
+	}
+	if got := StripDisplaySubBrand(VendorNVIDIA, "Quadro RTX 8000"); got != "RTX 8000" {
+		t.Fatalf("StripDisplaySubBrand(Quadro RTX 8000) = %q, want RTX 8000", got)
+	}
+	if got := StripDisplaySubBrand(VendorNVIDIA, "Tesla"); got != "Tesla" {
+		t.Fatalf("StripDisplaySubBrand(Tesla) = %q, want Tesla", got)
+	}
+	if got := StripDisplaySubBrand(VendorAscend, "Ascend 910C"); got != "910C" {
+		t.Fatalf("StripDisplaySubBrand(Ascend 910C) = %q, want 910C", got)
+	}
+
+	cases := map[string]string{
+		"H800D":       VendorNVIDIA,
+		"RTX 5090":    VendorNVIDIA,
+		"MI355X":      VendorAMD,
+		"910C3":       VendorAscend,
+		"BW105":       VendorHygon,
+		"M890P":       VendorPPU,
+		"P800":        VendorKunlunxin,
+		"Apple M4":    VendorApple,
+		"Quadro P800": "",
+		"FutureX-999": "",
+		"":            "",
+	}
+	for input, want := range cases {
+		if got := SuggestVendorByModelName(input); got != want {
+			t.Errorf("SuggestVendorByModelName(%q) = %q, want %q", input, got, want)
+		}
 	}
 }

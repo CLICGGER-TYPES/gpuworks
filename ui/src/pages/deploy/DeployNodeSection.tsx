@@ -114,13 +114,17 @@ export default function NodeSection({
   const autoSelected = result?.selected_node
     ? knownNodes.get(result.selected_node.uuid)
     : undefined;
+  // A viewer who may not read the nodes (another tenant's) gets the
+  // server's selection without its facts: it is still a selection, shown
+  // by the name evaluate gives, never "no compatible node".
+  const selectedUnread = result?.selected_node && !autoSelected ? result.selected_node : undefined;
   const ready = modelReady && Boolean(targetVendor);
   useEffect(() => {
     if (profile && profile.multi_node_supported === false && mode === "multi") onNodeMode("auto");
   }, [profile, mode, onNodeMode]);
   // Nodes the scheduler judged and turned down: with them, "nothing
   // matches" would hide the reasons the deployer can act on.
-  const refusals = autoSelected ? [] : nodeRefusals(t, result);
+  const refusals = autoSelected || selectedUnread ? [] : nodeRefusals(t, result);
   const conditions = !loading ? nodeConditionSummary(result) : null;
   // The node funnel and the planning funnel share one line of facts.
   const funnel = [
@@ -238,7 +242,7 @@ export default function NodeSection({
           <div className="deploy-node-card is-selected">
             <div className="deploy-node-card-head">
               <strong>
-                {autoSelected
+                {autoSelected || selectedUnread
                   ? t("workbench.node.schedulerSelected")
                   : t("workbench.node.schedulerWaiting")}
               </strong>
@@ -257,6 +261,10 @@ export default function NodeSection({
                   node={autoSelected}
                   automatic={result?.plan?.plan?.gpus}
                 />
+              </div>
+            ) : selectedUnread ? (
+              <div className="deploy-node-item">
+                <strong>{selectedUnread.name || selectedUnread.uuid}</strong>
               </div>
             ) : (
               ready && !loading && refusals.length > 0 ? (

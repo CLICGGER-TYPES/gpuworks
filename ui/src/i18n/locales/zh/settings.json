@@ -433,6 +433,7 @@
     "restarting": "正在重启服务…",
     "overridden": "服务启动时带了 --addr，覆盖了 server.yaml；去掉该参数后才能在这里管理地址。",
     "noConfig": "服务启动时没有使用 server.yaml，无法在这里修改地址。",
+    "perMember": "集群按成员配置监听地址，请在各成员宿主机修改 server.yaml。",
     "running": "当前绑定",
     "function": {
       "console": "控制台",

@@ -158,6 +158,19 @@ for (const bundle of [en, zh]) {
     }
   });
 
+  test(`a node refused while the server refuses growth shows that refusal last in ${bundle.i18n.language}`, async () => {
+    admin(); const value = report();
+    value.last_reject_reason = "growth_refused";
+    value.last_reject_at = "2026-12-10T03:00:00Z";
+    nodeConnectionApi.diagnose = async () => value;
+    const text = bundle.locale.nodes.connectionDiagnostics;
+    show(bundle); await userEvent.setup().click(await screen.findByRole("button", { name: text.run }));
+    const history = await screen.findByRole("region", { name: text.historyTitle });
+    await waitFor(() => assert.ok(history.textContent?.includes(text.lastReject)));
+    assert.ok(history.textContent?.includes(text.runtime.value.reason.growth_refused));
+    assert.equal(history.textContent?.includes("growth_refused"), false);
+  });
+
   for (const outcome of ["offline", "unsupported", "timeout", "invalid_response"] as const) {
     test(`${outcome} preserves partial history and the CLI guide in ${bundle.i18n.language}`, async () => {
       admin(); const value = report();

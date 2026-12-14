@@ -44,6 +44,13 @@ Each number is the end-to-end time of one request producing H.264 with an audio 
 - The Turbo and FastH3 profiles use `vllm/vllm-omni:minimax-h3-image` (vLLM 0.33.0 with vLLM-Omni), which upstream released with MiniMax-H3-Image. Neither the GPUWorks 0.30 runner nor upstream v0.32.0 accepts the FastH3 Omni checkpoint.
 - The offload profiles keep most weights in pinned host memory, and the template lifts the `memlock` limit for them. Container nodes without Docker (udocker/runveil) do not apply that setting and use the host process's existing limit; they also pass large results between processes slowly, so long videos can time out.
 
+## Moore Threads MTT S4000 profile
+
+- Verified on 4 × MTT S4000 48 GiB (MUSA 5.1.0, host driver `5.2.0-server`, vLLM-Omni 0.30.0, image `gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm-omni0.30.0-r2`). Downloads only the `FL2VA` directory (144.05 GB).
+- Runs `TP=4` with module-level `--enable-cpu-offload` (blocking D2H without pinned host memory), tiled single-rank `VideoVAE` (`--vae-use-tiling`), CPU `AudioVAE` (avoiding `aten::_conv_depthwise2d`, which `torch_musa` does not implement), and `TORCH_SDPA`.
+- Measured (2026-12-09): cold start 252 s; generating a `640×360`, `16:9`, 4 s, 24 fps H.264 video with 32 kHz stereo AAC audio (107 frames, 1.9 MB) completed in **344 s** end-to-end (50 DiT steps at 3.32 s/step, 10 s VideoVAE decode, 0.66 s CPU AudioVAE decode) with **25,105 MiB / 49,152 MiB** peak VRAM per GPU across all four cards.
+- Output frame rate is fixed at `24 fps`, duration must be `4–15 s`, and text-only requests require `aspect_ratio` (the Playground sends `16:9` by default).
+
 ## Known boundaries
 
 - This profile accepts exactly four 910B4 GPUs with at least 32 GiB each. Other GPU counts and models are not inferred from a single machine result.

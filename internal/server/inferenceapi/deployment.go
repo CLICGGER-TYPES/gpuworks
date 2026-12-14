@@ -2,6 +2,7 @@ package inferenceapi
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -21,6 +22,42 @@ func ResolveDeploymentContract(st *store.Store, deployment *store.Deployment) Co
 		return emptyModelContract()
 	}
 	return ModelContract(model)
+}
+
+// WithTemplateSpeechExamples fills missing usage-only voices from the selected
+// catalog spec. Model operations can predate an update to the spec's examples.
+func WithTemplateSpeechExamples(st *store.Store, dep *store.Deployment, contract Contract) Contract {
+	if dep.TemplateID == 0 || dep.TemplateSpecName == "" || dep.TemplateSpecSource == "" {
+		return contract
+	}
+	for i, op := range contract.Operations {
+		if op.Type != OperationAudioSpeech || op.ExampleInput["voice"] != "" || op.RequestDefaults["voice"] != nil {
+			continue
+		}
+		for _, field := range op.Inputs {
+			if field.Name != "voice" || field.Kind != "select" || field.Multiple || field.Default != nil {
+				continue
+			}
+			raw, err := st.TemplateSpecAPIContract(dep.TemplateID, dep.TemplateSpecSource, dep.TemplateSpecName)
+			if err != nil {
+				return contract
+			}
+			template, ok := contractFromJSON(json.RawMessage(raw))
+			if !ok {
+				return contract
+			}
+			for _, templateOp := range template.Operations {
+				voice := templateOp.ExampleInput["voice"]
+				if templateOp.Type == op.Type && templateOp.Endpoint == op.Endpoint && voice != "" && validateInputValue(field, voice) == nil {
+					op.ExampleInput = map[string]string{"voice": voice}
+					maps.Copy(op.ExampleInput, contract.Operations[i].ExampleInput)
+					contract.Operations[i] = op
+					return contract
+				}
+			}
+		}
+	}
+	return contract
 }
 
 // ModelContract parses and normalizes a model's current editable operations.

@@ -38,6 +38,16 @@ type tenantsRig struct {
 
 func newTenantsRig(t *testing.T) *tenantsRig {
 	t.Helper()
+	return newTenantsRigWith(t, tenantsRigSetup{second: true, pushedState: true})
+}
+
+// tenantsRigSetup says what a tenants rig has: the second tenant, and
+// pushed state answering the rig's capacity (without it the API holds the
+// server to its default tenant, as it does with no pushed state).
+type tenantsRigSetup struct{ second, pushedState bool }
+
+func newTenantsRigWith(t *testing.T, setup tenantsRigSetup) *tenantsRig {
+	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "tenants.db"), bus.New())
 	if err != nil {
 		t.Fatal(err)
@@ -50,21 +60,26 @@ func newTenantsRig(t *testing.T) *tenantsRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := st.CreateTenant(context.Background(), store.NewTenant{Slug: "second", Name: "Second",
-		Admin: &store.NewTenantAdmin{Username: "boss", Password: "second-boss-password-2026"}}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	rig := &tenantsRig{st: st, limiter: newSwitchLimiter(featuregate.Full)}
-	rig.router = Router(Deps{Store: st, Bus: st.Bus, AuthSigner: signer, Server: &raisingServer{rig: rig},
-		Extensions: ExtensionDeps{Platform: rig.limiter, TenantCapacity: func() *store.TenantLimit { return rig.capacity }}})
+	ext := ExtensionDeps{Platform: rig.limiter}
+	if setup.pushedState {
+		ext.TenantCapacity = func() *store.TenantLimit { return rig.capacity }
+	}
+	rig.router = Router(Deps{Store: st, Bus: st.Bus, AuthSigner: signer, Server: &raisingServer{rig: rig}, Extensions: ext})
 	admin, err := st.UserByID(1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rig.admin = sessionCookie(t, st, admin)
 	rig.member = sessionCookie(t, st, createAccount(t, st, store.DefaultTenantID, "member", "user"))
-	rig.other = sessionCookie(t, st, second.Admin)
+	if setup.second {
+		second, err := st.CreateTenant(context.Background(), store.NewTenant{Slug: "second", Name: "Second",
+			Admin: &store.NewTenantAdmin{Username: "boss", Password: "second-boss-password-2026"}}, func() *store.TenantLimit { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		rig.other = sessionCookie(t, st, second.Admin)
+	}
 	return rig
 }
 
@@ -102,9 +117,9 @@ func (rig *tenantsRig) tenants(t *testing.T) int64 {
 }
 
 const (
-	defaultTenantJSON = `{"id":1,"slug":"default","name":"Default","state":"enabled","created_at":"T","sign_in_path":"/login","actions":{"can_rename":true,"can_disable":false,"can_enable":false}}`
-	secondTenantJSON  = `{"id":2,"slug":"second","name":"Second","state":"enabled","created_at":"T","sign_in_path":"/t/second/login","actions":{"can_rename":true,"can_disable":false,"can_enable":false}}`
-	acmeTenantJSON    = `{"id":3,"slug":"acme","name":"Acme","state":"enabled","created_at":"T","sign_in_path":"/t/acme/login","actions":{"can_rename":true,"can_disable":false,"can_enable":false}}`
+	defaultTenantJSON = `{"id":1,"slug":"default","name":"Default","state":"enabled","disable":null,"created_at":"T","sign_in_path":"/login","actions":{"can_rename":true,"can_disable":false,"can_enable":false}}`
+	secondTenantJSON  = `{"id":2,"slug":"second","name":"Second","state":"enabled","disable":null,"created_at":"T","sign_in_path":"/t/second/login","actions":{"can_rename":true,"can_disable":true,"can_enable":false}}`
+	acmeTenantJSON    = `{"id":3,"slug":"acme","name":"Acme","state":"enabled","disable":null,"created_at":"T","sign_in_path":"/t/acme/login","actions":{"can_rename":true,"can_disable":true,"can_enable":false}}`
 )
 
 // A platform administrator lists the tenants, the default tenant first, all
@@ -153,10 +168,10 @@ func TestTenantRoutesWireJSON(t *testing.T) {
 	}
 
 	want(http.MethodGet, "/api/v1/tenants?page=2&page_size=2", "", http.StatusOK,
-		`{"items":[`+acmeTenantJSON+`,{"id":4,"slug":"beta","name":"Beta","state":"enabled","created_at":"T","sign_in_path":"/t/beta/login","actions":{"can_rename":true,"can_disable":false,"can_enable":false}}],"page":2,"page_size":2,"total":4,"actions":{"can_create":true},"create_refusal":null}`)
+		`{"items":[`+acmeTenantJSON+`,{"id":4,"slug":"beta","name":"Beta","state":"enabled","disable":null,"created_at":"T","sign_in_path":"/t/beta/login","actions":{"can_rename":true,"can_disable":true,"can_enable":false}}],"page":2,"page_size":2,"total":4,"actions":{"can_create":true},"create_refusal":null}`)
 	want(http.MethodGet, "/api/v1/tenants/3", "", http.StatusOK, acmeTenantJSON)
 	want(http.MethodPatch, "/api/v1/tenants/3", `{"name":"Acme Labs"}`, http.StatusOK,
-		`{"id":3,"slug":"acme","name":"Acme Labs","state":"enabled","created_at":"T","sign_in_path":"/t/acme/login","actions":{"can_rename":true,"can_disable":false,"can_enable":false}}`)
+		`{"id":3,"slug":"acme","name":"Acme Labs","state":"enabled","disable":null,"created_at":"T","sign_in_path":"/t/acme/login","actions":{"can_rename":true,"can_disable":true,"can_enable":false}}`)
 
 	for name, c := range map[string]struct {
 		method, path, body string
@@ -363,5 +378,110 @@ func TestTenantCreationReportsAFailedDataFileRaise(t *testing.T) {
 	}
 	if n := rig.tenants(t); n != 3 {
 		t.Fatalf("%d tenants, want the created one kept", n)
+	}
+}
+
+// Without pushed state, or while no extension's table is in force, the
+// server holds itself to its default tenant (ADR 0136 decision 11.4,
+// amended 2026-12-13): a creation is refused 409 with the core's own code
+// and creates nothing, and the list says so before anyone submits. The
+// tenants that exist stay readable and renamable.
+//
+//	CGO_ENABLED=0 go test -tags tenantguard -run TestWithoutATenantCapacityOnlyTheDefaultTenantIsAllowed ./internal/server/api/
+func TestWithoutATenantCapacityOnlyTheDefaultTenantIsAllowed(t *testing.T) {
+	rig := newTenantsRigWith(t, tenantsRigSetup{second: true})
+	const refused = `{"code":"TENANT_CAPACITY_NOT_SET","error":"a new tenant cannot be created: no extension sets a tenant capacity"}`
+	code, got := rig.do(http.MethodPost, "/api/v1/tenants", rig.admin, `{"slug":"acme","name":"Acme"}`)
+	if code != http.StatusConflict || got != refused+"\n" || rig.tenants(t) != 2 {
+		t.Fatalf("a creation without a capacity = %d %s, %d tenants; want 409 %s and 2", code, got, rig.tenants(t), refused)
+	}
+	code, got = rig.do(http.MethodGet, "/api/v1/tenants?page=1&page_size=1", rig.admin, "")
+	const listState = `"actions":{"can_create":false},"create_refusal":{"code":"TENANT_CAPACITY_NOT_SET","message":"a new tenant cannot be created: no extension sets a tenant capacity"}}`
+	if code != http.StatusOK || got != `{"items":[`+defaultTenantJSON+`],"page":1,"page_size":1,"total":2,`+listState+"\n" {
+		t.Fatalf("the list without a capacity = %d %s", code, got)
+	}
+	if code, got := rig.do(http.MethodPatch, "/api/v1/tenants/2", rig.admin, `{"name":"Second Labs"}`); code != http.StatusOK {
+		t.Fatalf("renaming a tenant without a capacity = %d %s", code, got)
+	}
+}
+
+// While the capacity in force is not read yet, a creation is refused 503
+// with the refusal and Retry-After: 1, whatever the tenants are, and
+// creates nothing; the list gives the same refusal. Validation still comes
+// first.
+//
+//	CGO_ENABLED=0 go test -tags tenantguard -run TestTenantCreationWaitsForTheCapacityToBeRead ./internal/server/api/
+func TestTenantCreationWaitsForTheCapacityToBeRead(t *testing.T) {
+	rig := newTenantsRig(t)
+	rig.capacity = &store.TenantLimit{Max: 50, NotRead: true,
+		Refuse: messages.NewProductError(messages.ErrorTenantCapacityNotRead, messages.TenantCapacityNotReadFallback, nil)}
+	const notRead = `{"code":"TENANT_CAPACITY_NOT_READ","error":"the tenant capacity in force is still being read; try again in a moment"}`
+	rec := tenantRequest(rig.router, http.MethodPost, "/api/v1/tenants", rig.admin, `{"slug":"acme","name":"Acme"}`)
+	if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != notRead+"\n" || rec.Header().Get("Retry-After") != "1" || rig.tenants(t) != 2 {
+		t.Fatalf("a creation before the capacity is read = %d %s (Retry-After %q), %d tenants", rec.Code, rec.Body, rec.Header().Get("Retry-After"), rig.tenants(t))
+	}
+	if code, got := rig.do(http.MethodPost, "/api/v1/tenants", rig.admin, `{"slug":"A","name":"Acme"}`); code != http.StatusBadRequest || !strings.Contains(got, `"code":"TENANT_SLUG_INVALID"`) {
+		t.Fatalf("an invalid slug before the capacity is read = %d %s, want 400", code, got)
+	}
+	code, got := rig.do(http.MethodGet, "/api/v1/tenants?page=1&page_size=1", rig.admin, "")
+	const listState = `"actions":{"can_create":false},"create_refusal":{"code":"TENANT_CAPACITY_NOT_READ","message":"the tenant capacity in force is still being read; try again in a moment"}}`
+	if code != http.StatusOK || got != `{"items":[`+defaultTenantJSON+`],"page":1,"page_size":1,"total":2,`+listState+"\n" {
+		t.Fatalf("the list before the capacity is read = %d %s", code, got)
+	}
+}
+
+// The console manifest offers the tenants page (tenants_available) to a
+// caller that may manage tenants when a tenant can be created now or one
+// besides the default tenant exists; a member is never offered it, and an
+// installation that can create none and has none is not either.
+//
+//	CGO_ENABLED=0 go test -tags tenantguard -run TestTheManifestOffersTheTenantsPage ./internal/server/api/
+func TestTheManifestOffersTheTenantsPage(t *testing.T) {
+	full := messages.NewProductError("ACME_TENANTS_FULL", "full", nil)
+	notRead := messages.NewProductError(messages.ErrorTenantCapacityNotRead, messages.TenantCapacityNotReadFallback, nil)
+	for _, c := range []struct {
+		name     string
+		setup    tenantsRigSetup
+		capacity *store.TenantLimit
+		limit    featuregate.Access
+		want     bool
+	}{
+		{"no pushed state, only the default tenant", tenantsRigSetup{}, nil, featuregate.Full, false},
+		{"no pushed state, a second tenant", tenantsRigSetup{second: true}, nil, featuregate.Full, true},
+		{"no capacity, only the default tenant", tenantsRigSetup{pushedState: true}, nil, featuregate.Full, true},
+		{"room for one more", tenantsRigSetup{pushedState: true}, &store.TenantLimit{Max: 2, Refuse: full}, featuregate.Full, true},
+		{"full, only the default tenant", tenantsRigSetup{pushedState: true}, &store.TenantLimit{Max: 1, Refuse: full}, featuregate.Full, false},
+		{"full, a second tenant", tenantsRigSetup{second: true, pushedState: true}, &store.TenantLimit{Max: 2, Refuse: full}, featuregate.Full, true},
+		{"not read yet, only the default tenant", tenantsRigSetup{pushedState: true}, &store.TenantLimit{NotRead: true, Refuse: notRead}, featuregate.Full, false},
+		{"a read-only platform, only the default tenant", tenantsRigSetup{pushedState: true}, nil, featuregate.ReadOnly, false},
+		{"a read-only platform, a second tenant", tenantsRigSetup{second: true, pushedState: true}, nil, featuregate.ReadOnly, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rig := newTenantsRigWith(t, c.setup)
+			rig.capacity = c.capacity
+			rig.limiter.set(PlatformLimit{Access: c.limit})
+			code, got := rig.do(http.MethodGet, "/api/v1/console/manifest", rig.admin, "")
+			if offered := strings.Contains(got, `"tenants_available":true`); code != http.StatusOK || offered != c.want {
+				t.Fatalf("the administrator's manifest = %d %s, want tenants_available %v", code, got, c.want)
+			}
+			if code, got := rig.do(http.MethodGet, "/api/v1/console/manifest", rig.member, ""); code != http.StatusOK || strings.Contains(got, "tenants_available") {
+				t.Fatalf("a member's manifest = %d %s, want no tenants_available", code, got)
+			}
+			// A cookie that is no session: the request is anonymous.
+			if code, _ := rig.do(http.MethodGet, "/api/v1/console/manifest", &http.Cookie{Name: "unrelated", Value: "x"}, ""); code != http.StatusUnauthorized {
+				t.Fatalf("an anonymous manifest = %d, want 401", code)
+			}
+		})
+	}
+
+	// A failed read of whether another tenant exists offers nothing and
+	// leaves the rest of the manifest answering.
+	rig := newTenantsRigWith(t, tenantsRigSetup{second: true})
+	if err := rig.st.DB().Exec("ALTER TABLE tenants RENAME TO tenants_away").Error; err != nil {
+		t.Fatal(err)
+	}
+	code, got := rig.do(http.MethodGet, "/api/v1/console/manifest", rig.admin, "")
+	if code != http.StatusOK || strings.Contains(got, "tenants_available") || !strings.Contains(got, `"tenants.manage"`) {
+		t.Fatalf("the manifest when the tenants cannot be read = %d %s", code, got)
 	}
 }

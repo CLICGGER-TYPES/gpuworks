@@ -1,8 +1,11 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
+
+	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
@@ -20,18 +23,29 @@ import (
 //   - POST /api/v1/tenants {slug, name, admin?} creates one, with its first
 //     administrator when admin is given, all or nothing (201);
 //   - GET /api/v1/tenants/{id} reads one;
-//   - PATCH /api/v1/tenants/{id} {name} renames one: the slug never changes.
+//   - PATCH /api/v1/tenants/{id} {name} renames one: the slug never changes;
+//   - POST /api/v1/tenants/{id}/disable {reason} and
+//     POST /api/v1/tenants/{id}/enable change its state (ADR 0100 decision
+//     5, tenants_state.go).
 //
 // A tenant is created against the tenant capacity compiled modules push
 // (tenant_capacity@1, decision 11.4). Under a server limit creating and
 // renaming are changes; a limit that refuses only growth serves them, since
-// a tenant holds nothing (decision 11.5).
+// a tenant holds nothing (decision 11.5). Enabling is a change too, and
+// disabling only takes access away, so it is served under any limit (ADR
+// 0100 decision 6).
 
 // tenantDTO is t as a platform administrator sees it; changes says whether
 // the server's limit lets a tenant be changed now (platformChangeRefusal).
 func tenantDTO(t store.TenantSummary, changes bool) dto.Tenant {
-	return dto.Tenant{ID: uint64(t.ID), Slug: t.Slug, Name: t.Name, State: dto.TenantEnabled, CreatedAt: t.CreatedAt, SignInPath: tenantSignInPath(t),
-		Actions: dto.TenantActions{CanRename: changes}}
+	out := dto.Tenant{ID: uint64(t.ID), Slug: t.Slug, Name: t.Name, State: dto.TenantEnabled, CreatedAt: t.CreatedAt, SignInPath: tenantSignInPath(t),
+		Actions: dto.TenantActions{CanRename: changes, CanDisable: t.ID != store.DefaultTenantID}}
+	if t.Disabled != nil {
+		out.State = dto.TenantDisabled
+		out.Disable = &dto.TenantDisable{Reason: t.Disabled.Reason, DisabledAt: t.Disabled.Since}
+		out.Actions.CanDisable, out.Actions.CanEnable = false, changes
+	}
+	return out
 }
 
 // tenantSignInPath is the console page t's users sign in on: /login for the
@@ -51,10 +65,15 @@ func tenantDTOs(rows []store.TenantSummary, changes bool) []dto.Tenant {
 	return out
 }
 
+// tenantCapacityNotSet is the capacity without pushed state: only the
+// default tenant (ADR 0136 decision 11.4, amended 2026-12-13).
+var tenantCapacityNotSet = &store.TenantLimit{Max: 1,
+	Refuse: messages.NewProductError(messages.ErrorTenantCapacityNotSet, messages.TenantCapacityNotSetFallback, nil)}
+
 // tenantCapacity is the tenant capacity in force, nil for none.
 func (a *apiHandlers) tenantCapacity() *store.TenantLimit {
 	if a.d.Extensions.TenantCapacity == nil {
-		return nil
+		return tenantCapacityNotSet
 	}
 	return a.d.Extensions.TenantCapacity()
 }
@@ -67,10 +86,36 @@ func (a *apiHandlers) tenantCreateRefusal(tenants int64) *messages.ProductError 
 	if refusal := a.platformChangeRefusal(); refusal != nil {
 		return refusal
 	}
-	if c := a.tenantCapacity(); c != nil && tenants >= c.Max {
+	if c := a.tenantCapacity(); c != nil && (c.NotRead || tenants >= c.Max) {
 		return c.Refuse
 	}
 	return nil
+}
+
+// tenantsOffered reports whether the console offers the tenants page to
+// claims (ADR 0136 decision 11.7, amended 2026-12-13): the caller may take
+// tenants.manage, and a tenant can be created now or one besides the
+// default tenant exists. An installation that cannot create tenants and
+// never did shows no tenants page; one that has tenants keeps it to see and
+// rename them. The existence is one read along the primary key, made only
+// for a caller that may manage tenants and only when no tenant can be
+// created. A failed read offers nothing and is logged: the rest of the
+// manifest still answers, and the next read asks again.
+func (a *apiHandlers) tenantsOffered(ctx context.Context, claims auth.Claims) bool {
+	if a.d.Store == nil || !claims.May(auth.ActionTenantsManage) {
+		return false
+	}
+	if a.tenantCreateRefusal(1) == nil {
+		return true
+	}
+	page, err := a.d.Store.TenantDirectory(ctx, store.DefaultTenantID, 1)
+	if err != nil {
+		if a.d.Log != nil {
+			a.d.Log.Warn("console manifest: reading whether a tenant besides the default exists failed", "error", err)
+		}
+		return false
+	}
+	return len(page.Tenants) > 0
 }
 
 // platformChangeRefusal is the refusal the server's limit gives every
@@ -185,6 +230,10 @@ func (a *apiHandlers) createTenant(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrTenantCapacityReached) && errors.As(err, &refusal):
 		writeErr(w, http.StatusConflict, refusal)
 		return
+	case errors.Is(err, store.ErrTenantCapacityNotRead) && errors.As(err, &refusal):
+		w.Header().Set("Retry-After", "1")
+		writeErr(w, http.StatusServiceUnavailable, refusal)
+		return
 	case errors.Is(err, store.ErrTenantSlugTaken):
 		writeProductError(w, http.StatusConflict, ErrorTenantSlugTaken, "another tenant has this slug", map[string]any{"slug": req.Slug})
 		return
@@ -293,4 +342,17 @@ func writeTenantNotFound(w http.ResponseWriter, id uint) {
 func writeTenantNameInvalid(w http.ResponseWriter) {
 	writeProductError(w, http.StatusBadRequest, ErrorTenantNameInvalid,
 		"name is required: 1 to 128 characters without control characters", map[string]any{"max": store.MaxTenantName})
+}
+
+// tenantRoutes mounts /api/v1/tenants (ADR 0136 decision 11, ADR 0100
+// decision 5): tenants.manage, a platform administrator's, from a login
+// session like the accounts.
+func (a *apiHandlers) tenantRoutes(r chi.Router) {
+	r.Use(a.managementAuth, sessionOnly)
+	r.Get("/tenants", a.listTenants)
+	r.Post("/tenants", a.createTenant)
+	r.Get("/tenants/{id}", a.getTenant)
+	r.Patch("/tenants/{id}", a.renameTenant)
+	r.Post("/tenants/{id}/disable", a.disableTenant)
+	r.Post("/tenants/{id}/enable", a.enableTenant)
 }

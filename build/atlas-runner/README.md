@@ -21,6 +21,11 @@ bit-for-bit: the base image is digest-pinned, but rustup and the ROCm packages
 from `repo.radeon.com` are fetched at build time, so two builds of the same
 `ATLAS_GIT_REF` can differ. Use the published digest for deployments.
 
+`Dockerfile.strix-hip` and `verify_atlas_qwen4.py` come from the Atlas project
+and are maintained by Atlas. GPUWorks does not maintain or test
+`Dockerfile.strix-hip` or `verify_atlas_qwen4.py`, and no GPUWorks CI job runs
+them; changes to either come from Atlas.
+
 All four GPUWorks built-in profiles live under
 `internal/server/inferencecatalog/seed/catalog/models/qwen/qwen4-35b-a3b/model.yaml`:
 

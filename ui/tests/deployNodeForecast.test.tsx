@@ -166,6 +166,33 @@ test("automatic placement says the platform fetches after scheduling and links t
   assert.equal(link.getAttribute("href"), "/settings");
 });
 
+test("the pull settings link shows only to a viewer the manifest lets read settings", async () => {
+  const manifestModule = await import("../src/consoleManifest.ts");
+  const { resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
+  const originalManifest = manifestModule.consoleManifestApi.manifest;
+  try {
+    for (const c of [
+      { actions: ["deployments.create"], link: false },
+      { actions: ["deployments.create", "settings.read"], link: true },
+    ]) {
+      resetConsoleManifestForTest();
+      manifestModule.consoleManifestApi.manifest = async () => ({ edition: "community", features: [], nav: [], banners: [], actions: c.actions });
+      view({ image: { image: IMG } }, { automatic: true });
+      assert.ok(screen.getByText(na.automatic, { exact: false }), "the note shows either way");
+      if (c.link) {
+        assert.equal((await screen.findByRole("link", { name: na.viewSettings })).getAttribute("href"), "/settings");
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.equal(screen.queryByRole("link", { name: na.viewSettings }), null, "no link to a page the viewer may not read");
+      }
+      cleanup();
+    }
+  } finally {
+    manifestModule.consoleManifestApi.manifest = originalManifest;
+    resetConsoleManifestForTest();
+  }
+});
+
 test("nothing is said before an answer, after a failed one, or for a manual draft that names no node", () => {
   const empty = view(undefined, { automatic: true });
   assert.equal(empty.container.textContent, "", "no evaluation yet");

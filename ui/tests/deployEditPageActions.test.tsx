@@ -305,21 +305,54 @@ test("clone and modify fills the same form, locks nothing and creates a new depl
   assert.equal(calls.dryRuns.length, 0);
 });
 
-test("a clone removes what the deployment does not state, except the keys its template supplies", async () => {
-  // The speculative keys as the server's dictionary publishes them; a dspark
-  // template's --speculative-config carries all three, and the draft lists them.
-  const vllm = engineProfiles.find((profile) => profile.name === "vllm") as EngineProfile;
-  const speculative = (vllm.param_specs ?? []).filter((spec) => spec.flag === "--speculative-config");
-  assert.deepEqual(speculative.map((spec) => spec.key), ["speculative_algorithm", "speculative_draft_model", "speculative_tokens"]);
-  const profile = engineProfile as unknown as EngineProfile;
+const customMtpArgs = `--block-size 1024 --speculative-config '{"method":"mtp","num_speculative_tokens":3}'`;
+
+function serveSpeculativeDraft(keyList: "template_param_keys" | "extra_arg_param_keys") {
+  const vllm = engineProfiles.find((profile) => profile.name === "vllm")!;
+  const speculative = vllm.param_specs!.filter((spec) => spec.flag === "--speculative-config");
+  const keys = speculative.map((spec) => spec.key);
+  assert.deepEqual(keys, ["speculative_algorithm", "speculative_draft_model", "speculative_tokens"]);
+  const profile: EngineProfile = engineProfile;
   stub("engines", async () => list([{ ...profile, param_specs: [...(profile.param_specs ?? []), ...speculative] }]));
-  draftAnswer = async () => ({ ...draft(), template_param_keys: speculative.map((spec) => spec.key) });
-  const user = await loaded("/deploy?from=5");
-  await waitFor(() => assert.ok(calls.evaluate.length > 0));
-  await waitFor(() => assert.equal((screen.getByRole("button", { name: deployLocale.page.deploy }) as HTMLButtonElement).disabled, false));
-  await user.click(screen.getByRole("button", { name: deployLocale.page.deploy }));
-  await waitFor(() => assert.equal(calls.creates.length, 1));
-  const removed = ["enable_prefix_caching", "max_num_seqs"];
-  assert.deepEqual(calls.creates[0].quick_params_unset, removed);
-  assert.deepEqual(calls.evaluate.at(-1)?.quick_params_unset, removed, "the preview asks for what the create does");
+  const source = draft();
+  if (keyList === "extra_arg_param_keys") source.deployment.extra_args = customMtpArgs;
+  draftAnswer = async () => ({ ...source, [keyList]: keys });
+  return source;
+}
+
+for (const keyList of ["template_param_keys", "extra_arg_param_keys"] as const) {
+  test(`a clone keeps the shared flag declared by ${keyList} and clears unrelated missing keys`, async () => {
+    const source = serveSpeculativeDraft(keyList);
+    const user = await loaded("/deploy?from=5");
+    await waitFor(() => assert.ok(calls.evaluate.length > 0));
+    const createButton = screen.getByRole("button", { name: deployLocale.page.deploy }) as HTMLButtonElement;
+    await waitFor(() => assert.equal(createButton.disabled, false));
+    await user.click(createButton);
+    await waitFor(() => assert.equal(calls.creates.length, 1));
+    for (const request of [calls.evaluate.at(-1)!, calls.creates[0]]) {
+      assert.deepEqual(request.quick_params_unset, ["enable_prefix_caching", "max_num_seqs"]);
+      assert.equal(request.extra_args ?? "", source.deployment.extra_args);
+    }
+  });
+}
+
+test("editing a deployment with MTP in extra_args keeps its command through evaluation, review and save", async () => {
+  const source = serveSpeculativeDraft("extra_arg_param_keys");
+  const user = await loaded();
+  await waitFor(() => assert.ok(calls.evaluate.length > 0, "an edit preview was sent"));
+  assert.equal(reviewButton().disabled, true, "opening the draft changes nothing");
+  const expectedUnset = ["enable_prefix_caching", "max_num_seqs"];
+  assert.deepEqual(calls.evaluate[0].quick_params_unset, expectedUnset);
+  await user.clear(replicasInput());
+  await user.type(replicasInput(), "3");
+  await waitFor(() => assert.equal(reviewButton().disabled, false));
+  await user.click(reviewButton());
+  const dialog = await screen.findByRole("dialog");
+  await user.click(within(dialog).getByRole("button", { name: deployLocale.edit.ok.save }));
+  await waitFor(() => assert.equal(calls.saves.length, 1));
+  for (const request of [calls.evaluate.at(-1)!, calls.dryRuns[0].body.deployment, calls.saves[0].body.deployment]) {
+    assert.equal(request.extra_args, source.deployment.extra_args);
+    assert.deepEqual(request.quick_params_unset, expectedUnset);
+    assert.deepEqual(request.quick_params, source.deployment.quick_params);
+  }
 });

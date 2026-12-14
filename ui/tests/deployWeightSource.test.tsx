@@ -136,7 +136,7 @@ const twoSources = spec([
 ]);
 const oneSource = spec([{ provider: "modelscope", repo_id: "Org/Model" }]);
 
-function Host({ selection, engine = "vllm", initialSource, initialEnv }: { selection: unknown; engine?: string; initialSource?: Record<string, unknown>; initialEnv?: { key: string; value: string }[] }) {
+function Host({ selection, engine = "vllm", initialSource, initialEnv, mayRegister }: { selection: unknown; engine?: string; initialSource?: Record<string, unknown>; initialEnv?: { key: string; value: string }[]; mayRegister?: boolean }) {
   const [form] = Form.useForm();
   if (selection) declared = (selection as { spec: typeof declared }).spec;
   const state = useTemplateWeightSource({
@@ -144,6 +144,7 @@ function Host({ selection, engine = "vllm", initialSource, initialEnv }: { selec
     template: { id: 3 } as never,
     selection: selection as never,
     engineProfile: { name: engine } as never,
+    mayRegister,
   });
   const values = Form.useWatch([], { form, preserve: true }) as Record<string, unknown> | undefined;
   return (
@@ -155,6 +156,7 @@ function Host({ selection, engine = "vllm", initialSource, initialEnv }: { selec
       <span data-testid="source-choice">{JSON.stringify(values?.model_source ?? {})}</span>
       <span data-testid="model-id">{String(values?.model_id ?? "")}</span>
       <span data-testid="template-id">{String(values?.template_id ?? "")}</span>
+      {state.unregistered && <p>{deployLocale.action.templateModelNotRegistered}</p>}
       <span data-testid="applied-source">{state.appliedModel ? `${state.appliedModel.source}:${state.appliedModel.source_id}` : ""}</span>
       <DeployWeightSourceModal
         open={state.modalOpen}
@@ -169,15 +171,16 @@ function Host({ selection, engine = "vllm", initialSource, initialEnv }: { selec
         onRetest={state.retestSource}
         onCancel={() => state.setModalOpen(false)}
         onConfirm={state.confirm}
+        mayRegister={state.mayRegister}
       />
     </Form>
   );
 }
 
-const mount = (selection: unknown, engine?: string) =>
+const mount = (selection: unknown, engine?: string, mayRegister?: boolean) =>
   render(
     <I18nextProvider i18n={i18n}>
-      <Host selection={selection} engine={engine} />
+      <Host selection={selection} engine={engine} mayRegister={mayRegister} />
     </I18nextProvider>,
   );
 const text = (id: string) => screen.getByTestId(id).textContent;
@@ -589,4 +592,40 @@ test("the action stays disabled while a source is being tested and when the test
   await act(async () => settleProbe?.(false));
   await screen.findByText(deployLocale.sourceTest.present);
   assert.equal(okButton(deployLocale.action.registerAndDeploy).disabled, false);
+});
+
+// A viewer the manifest does not let register a model (models.create, which
+// another tenant's users never have) is never sent to the registration: the
+// page says that no registered model serves the spec, and the dialog offers
+// only the registered models.
+test("without models.create a single unregistered source is not registered: the page says so, without a dialog", async () => {
+  const { registered } = serve([{ id: 4, source: "modelscope", source_id: "org/other" }]);
+  mount(oneSource, undefined, false);
+  await waitFor(() => assert.ok(screen.getByText(deployLocale.action.templateModelNotRegistered)));
+  await settle();
+  assert.equal(registered.length, 0);
+  assert.equal(text("modal-state"), "closed");
+  assert.equal(text("model-id"), "");
+});
+
+test("without models.create several unregistered sources are not offered for registration", async () => {
+  const { registered } = serve([]);
+  mount(twoSources, undefined, false);
+  await waitFor(() => assert.ok(screen.getByText(deployLocale.action.templateModelNotRegistered)));
+  await settle();
+  assert.equal(text("modal-state"), "closed");
+  assert.equal(screen.queryByRole("combobox", { name: "Choose a model source" }), null);
+  assert.equal(registered.length, 0);
+});
+
+test("without models.create a registered match is offered without registering from the template", async () => {
+  const { registered } = serve([{ id: 7, source: "huggingface", source_id: "org/model", name: "HF copy" }]);
+  mount(twoSources, undefined, false);
+  await waitFor(() => assert.equal(text("modal-state"), "open"));
+  assert.ok(screen.getByRole("radio", { name: /HF copy/ }));
+  assert.equal(screen.queryByRole("radio", { name: fromTemplateLabel }), null);
+  assert.equal(screen.queryByText(deployLocale.action.templateModelNotRegistered), null);
+  fireEvent.click(okButton(useModelLabel));
+  await waitFor(() => assert.equal(text("model-id"), "7"));
+  assert.equal(registered.length, 0);
 });

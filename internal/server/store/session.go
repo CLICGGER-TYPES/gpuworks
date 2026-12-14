@@ -34,8 +34,12 @@ func (s *Store) CreateManagementSession(user *User, idleTTL, maxTTL time.Duratio
 			return sessionLookupError(err)
 		}
 		now := time.Now().UTC()
-		// The account as it is now: disabled or locked since the sign-in
-		// checked it, it gets no session (ADR 0100 decision 7).
+		// The tenant and the account as they are now: disabled or locked
+		// since the sign-in checked them, they get no session (ADR 0100
+		// decision 7).
+		if err := tenantRefusalTx(tx, current.TenantID); err != nil {
+			return err
+		}
 		if err := AccountRefusalWithLock(&current, AccountUseManagementSession, now); err != nil {
 			return err
 		}
@@ -70,6 +74,11 @@ func (s *Store) ManagementSessionByHash(hash string) (*User, *ManagementSession,
 		return err
 	})
 	if err != nil {
+		return nil, nil, err
+	}
+	// Disabling a tenant deletes its sessions in the same transaction; this
+	// covers a session made in another process before that write reached it.
+	if err := s.TenantRefusal(user.TenantID); err != nil {
 		return nil, nil, err
 	}
 	return user, session, nil

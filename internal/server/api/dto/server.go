@@ -16,6 +16,10 @@ type ServerListen struct {
 	// when --addr overrides it (Overridden).
 	Editable   bool `json:"editable"`
 	Overridden bool `json:"overridden"`
+	// PerMember is true on a control-plane cluster member, whose listen
+	// addresses are configured per member in server.yaml rather than through
+	// the console (ADR 0120 decision 6.4).
+	PerMember bool `json:"per_member,omitempty"`
 	// RestartMode is "self" when the service manager brings the server back
 	// after it exits, and "command" when the operator must run RestartCommand.
 	RestartMode    string `json:"restart_mode"`

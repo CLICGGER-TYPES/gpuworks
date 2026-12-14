@@ -131,6 +131,11 @@ var findingSummary = map[string]string{
 	accelerator.HealthRebootRequired:      "the driver reported an event that requires a host reboot",
 	accelerator.HealthPowerCycleRequired:  "the driver reported an event that requires powering the host off and on",
 	accelerator.HealthVendorWarning:       "the vendor tool reports a warning",
+	// HealthVendorFault is the vendor tool's own verdict, and the wording names
+	// the levels Ascend and Hygon report. MetaX lists an unavailable card under
+	// this code too, but no unavailable output has been captured on hardware
+	// yet, so how its tool words the verdict is unknown; the MetaX runtime PR
+	// settles this string once it has a real sample.
 	accelerator.HealthVendorFault:         "the vendor tool reports an alarm or critical fault",
 	accelerator.HealthRuntimeUnusable:     "the card is listed, but the accelerator runtime could not create a context on it; the platform does not schedule it",
 	proto.DoctorDiskLow:                   "less than 10% of the filesystem is free",

@@ -72,6 +72,7 @@ func (a *apiHandlers) playgroundModels(w http.ResponseWriter, r *http.Request) {
 		// needs no wake.
 		sleeping := candidate.score == 1
 		contract := inferenceapi.ResolveDeploymentContract(a.d.Store, dep)
+		contract = inferenceapi.WithTemplateSpeechExamples(a.d.Store, dep, contract)
 		contract.Operations = omitUnservedTranscription(contract.Operations, candidate.instances)
 		if len(contract.Operations) == 0 {
 			// An explicitly empty or invalid model operation configuration has no

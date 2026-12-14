@@ -37,10 +37,10 @@ func batchWaking(t *testing.T, st *store.Store, batch *store.Deployment, ago tim
 // flight for the last ago, looking again every few minutes as the arbiter
 // does: how long the guard holds it counts from that first sighting when the
 // timeline does not place its order.
-func seenWakingFor(orders *lifecycle.Orders, uuid string, ago time.Duration) {
+func seenWakingFor(orders *lifecycle.Orders, depID uint, uuid string, ago time.Duration) {
 	now := time.Now()
 	for at := now.Add(-ago); !at.After(now); at = at.Add(4 * time.Minute) {
-		orders.Sightings().Sighted(uuid, at)
+		orders.Sightings().Sighted(depID, uuid, at)
 	}
 }
 
@@ -97,7 +97,7 @@ func TestAYieldOfAWakeNotLandedGoesAheadPastTheLimit(t *testing.T) {
 	if err := st.DB().Model(ev).Update("created_at", time.Now().UTC().Add(-planning.WakeLandingLimit-time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
-	seenWakingFor(res.orders, "batch-1", planning.WakeLandingLimit+time.Minute)
+	seenWakingFor(res.orders, batch.ID, "batch-1", planning.WakeLandingLimit+time.Minute)
 	level, err := res.Yield(batch.ID, []string{"batch-1"}, false)
 	if err != nil || intentOf(t, st, "batch-1") != level {
 		t.Fatalf("yield past the limit: level %d err %v intent %d", level, err, intentOf(t, st, "batch-1"))
@@ -134,7 +134,7 @@ func TestAWakeWhoseEntryWasLostIsHeldBackByTheNextTermThenGoesAheadPastTheLimit(
 	if events, _ := st.DeploymentEventsByCode(batch.ID, []string{planning.EventWakeNotLanded}, 10); len(events) != 0 {
 		t.Fatalf("WAKE_NOT_LANDED %v before the limit passed", events)
 	}
-	seenWakingFor(res.orders, "batch-1", planning.WakeLandingLimit+time.Minute)
+	seenWakingFor(res.orders, batch.ID, "batch-1", planning.WakeLandingLimit+time.Minute)
 	level, err := res.Yield(batch.ID, []string{"batch-1"}, false)
 	if err != nil || level == 0 || intentOf(t, st, "batch-1") != level {
 		t.Fatalf("yield seen waking past the limit: level %d err %v intent %d", level, err, intentOf(t, st, "batch-1"))

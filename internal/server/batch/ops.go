@@ -7,11 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // Upload saves and validates an input file (purpose "batch", the only one).
@@ -235,12 +239,21 @@ func (s *Service) CreateBatch(owner Owner, req CreateRequest) (Batch, error) {
 		if errors.Is(err, ErrPriorityClassGone) {
 			return Batch{}, invalid(CodePriorityClass, "priority_class", "no request priority class is named "+class)
 		}
+		if errors.Is(err, ErrTenantDisabled) {
+			return Batch{}, tenantDisabled
+		}
 		return Batch{}, err
 	}
 	s.launch(b)
 	b.Warnings = warnings
 	return b, nil
 }
+
+// priorityClassRefused refuses a priority class to an upload whose owner
+// may not choose one (Owner.ChoosesPriorityClass), whatever the name: the
+// answer does not tell which classes exist.
+var priorityClassRefused = &Error{Status: http.StatusForbidden, Type: "permission_error", Code: messages.ErrorActionNotAllowed,
+	Message: "this account may not choose a request priority class", Params: map[string]any{"action": auth.ActionPriorityClassesAssign.Name()}}
 
 // checkPriorityClass refuses a priority class that does not exist and
 // returns the name as stored; none is always fine.

@@ -25,6 +25,12 @@ func (c *Controller) onEvent(ev bus.Event) {
 	switch ev.Topic {
 	case store.InferenceTemplateTopic:
 		c.observation.request(ev.Key)
+	case store.TenantStateTopic:
+		// An enabled tenant's waiting replicas are placed now (ADR 0100
+		// decision 8): each of its deployments is queued once per event.
+		if change, ok := store.TenantStateChangeOf(ev); ok && change.State == store.TenantStateEnabled {
+			c.queueTenant(change.Tenant)
+		}
 	case "deployment":
 		if id, err := strconv.ParseUint(ev.Key, 10, 64); err == nil {
 			if ev.Reason == store.DeploymentChangeRequirements || ev.Reason == store.DeploymentChangeDGPUQuota {

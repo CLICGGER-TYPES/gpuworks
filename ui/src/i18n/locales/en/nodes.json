@@ -1406,6 +1406,7 @@
           "bad_token": "Node credential was not accepted",
           "proto_mismatch": "No compatible protocol version",
           "stale_session": "Data connection belongs to a stale control session",
+          "growth_refused": "The server currently refuses new nodes; this node joins once an administrator lifts the limit",
           "dns": "Name resolution failed",
           "connect": "Connection could not be established",
           "tls": "TLS negotiation or verification failed",

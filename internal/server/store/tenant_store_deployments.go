@@ -245,6 +245,11 @@ func (t *TenantStore) createDeployment(d *Deployment, reqs nodelabel.Requirement
 	}
 	modelChanged := false
 	err = t.s.db.Transaction(func(tx *gorm.DB) error {
+		// A disabled tenant makes no new deployment (ADR 0100 decision 5),
+		// read in the write's transaction.
+		if err := tenantRefusalTx(tx, t.id); err != nil {
+			return err
+		}
 		if err := t.servedNameFree(t.mark(tx), d.ServedName); err != nil {
 			return err
 		}

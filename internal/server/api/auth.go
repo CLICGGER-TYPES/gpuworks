@@ -286,6 +286,11 @@ func streamMay(claims auth.Claims, act auth.Action) bool {
 // kept and is refused with the reason (ADR 0085 decision 7).
 var errPlatformTokenOwnerDisabled = errors.New("the platform token's account is disabled")
 
+// errPlatformTokenTenantDisabled is authenticateIdentity's answer for a
+// platform token of a disabled tenant: refused with TENANT_DISABLED (ADR
+// 0100 decision 5), as a disabled owner's is with USER_DISABLED.
+var errPlatformTokenTenantDisabled = errors.New("the platform token's tenant is disabled")
+
 // platformTokenOwnerLocked is authenticateIdentity's answer for a whole
 // platform token whose account is locked: refused with ACCOUNT_LOCKED and the
 // lock, like a disabled owner's (ADR 0100 decision 1). err is the store's
@@ -298,7 +303,7 @@ func (e *platformTokenOwnerLocked) Error() string { return "the platform token's
 // gone (answered 401): the session or token is unknown, invalid or expired,
 // or its account was disabled or locked.
 func signInGone(err error) bool {
-	return errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrUserDisabled) || errors.Is(err, store.ErrAccountLocked) ||
+	return errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrTenantDisabled) || errors.Is(err, store.ErrUserDisabled) || errors.Is(err, store.ErrAccountLocked) ||
 		errors.Is(err, auth.ErrInvalidToken) || errors.Is(err, auth.ErrExpiredToken)
 }
 
@@ -306,10 +311,14 @@ func signInGone(err error) bool {
 // account's state (answered 403).
 func platformTokenRefused(err error) bool {
 	var locked *platformTokenOwnerLocked
-	return errors.Is(err, errPlatformTokenOwnerDisabled) || errors.As(err, &locked)
+	return errors.Is(err, errPlatformTokenTenantDisabled) || errors.Is(err, errPlatformTokenOwnerDisabled) || errors.As(err, &locked)
 }
 
 func (a *apiHandlers) writeManagementAuthError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errPlatformTokenTenantDisabled) {
+		writeProductError(w, http.StatusForbidden, ErrorTenantDisabled, "this tenant is disabled; ask a platform administrator to enable it", nil)
+		return
+	}
 	if errors.Is(err, errPlatformTokenOwnerDisabled) {
 		writeProductError(w, http.StatusForbidden, ErrorUserDisabled, "this account is disabled; ask an administrator to enable it", nil)
 		return
@@ -420,6 +429,9 @@ func (a *apiHandlers) authenticateIdentity(r *http.Request) (identity, error) {
 			return identity{}, auth.ErrInvalidToken
 		}
 		token, user, err := a.d.Store.VerifyPlatformToken(bearer)
+		if errors.Is(err, store.ErrTenantDisabled) {
+			return identity{}, errPlatformTokenTenantDisabled
+		}
 		if errors.Is(err, store.ErrUserDisabled) {
 			return identity{}, errPlatformTokenOwnerDisabled
 		}

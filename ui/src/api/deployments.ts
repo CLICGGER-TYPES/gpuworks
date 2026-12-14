@@ -266,15 +266,14 @@ export type UnitsPlacementMode = "auto" | "manual";
 // the create request that would make it (the deploy form fills itself from
 // it), the revision an edit sends back, and the request fields an edit cannot
 // change for this deployment's shape (the server's list, never a literal here).
-// template_param_keys are the dictionary keys of the flags the template
-// snapshot keeps whole (one several keys share, such as vLLM's
-// --speculative-config): quick_params states none of them, yet the deployment
-// runs with the flag, so the form does not read them as cleared.
+// Each argument source lists the dictionary keys of flags it keeps whole,
+// such as vLLM's --speculative-config, so the form can preserve them.
 export interface DeploymentDraft {
   deployment: Record<string, unknown>;
   revision: string;
   locked: string[];
   template_param_keys?: string[];
+  extra_arg_param_keys?: string[];
 }
 
 // live applies to the deployment at once; restart is read by a launch, so a

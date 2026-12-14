@@ -1,6 +1,6 @@
 # ADR 0122: Compatibility Code Is Kept for an N-2 Support Window, Each Site Carries a `compat: until` Marker, and a Check Enforces It
 
-Date: 2026-12-04 · Status: Accepted (2026-12-04, GWKS-458; on 2026-12-04 the product owner decided an N-2 support window with markers enforced by a check; revises the "lasting boundary" item on older-agent compatibility in the Trade-offs of [ADR 0067](0067-runtime-outcomes-as-codes.md))
+Date: 2026-12-04 · Status: Accepted (2026-12-04, GWKS-458; on 2026-12-04 the product owner decided an N-2 support window with markers enforced by a check; revises the "lasting boundary" item on older-agent compatibility in the Trade-offs of [ADR 0067](0067-runtime-outcomes-as-codes.md)). Revised 2026-12-11: the `M` of a release line is its sequence number in the year and may exceed 12 (see the revision at the end)
 
 ## Background
 
@@ -8,12 +8,12 @@ The code keeps a set of compatibility paths for older agents, older servers and 
 
 [Upgrade and compatibility](../how-to/upgrade-and-compatibility.md#版本不一致时会怎样) states that there is no enforced minimum release between server and agent. Without a support window, no compatibility path can ever be removed, and they only accumulate.
 
-Since `v26.11.0`, releases use calendar versions ([Release and embedded assets](../dev/release.md#版本号)). The tag is `vYY.M.PATCH` and `YY.M` is the release line. Each line gets a branch `release/YY.M`, cut from a chosen master commit. Patch releases only fix defects; fixes land on master first and are then backported to the release branch. Release notes are likewise merged into master first and then backported to the release branch. Tags are made on the release branch, and builds of both the release branch and the tags run the gates. Nothing in the repository records "this line has been cut" at cut time. The version list in `docs/releases/README.md` only gets the line's row when the release notes are merged, which can be days after the cut (`release/26.12` was cut on 11-24, and its notes reached master on 11-26). CI checkouts do not necessarily include branches and tags.
+Since `v26.11.0`, releases are numbered by year and by the line's sequence in that year ([Release and embedded assets](../dev/release.md#版本号)). The tag is `vYY.M.PATCH` and `YY.M` is the release line. Each line gets a branch `release/YY.M`, cut from a chosen master commit. Patch releases only fix defects; fixes land on master first and are then backported to the release branch. Release notes are likewise merged into master first and then backported to the release branch. Tags are made on the release branch, and builds of both the release branch and the tags run the gates. Nothing in the repository records "this line has been cut" at cut time. The version list in `docs/releases/README.md` only gets the line's row when the release notes are merged, which can be days after the cut (`release/26.12` was cut on 11-24, and its notes reached master on 11-26). CI checkouts do not necessarily include branches and tags.
 
 ## Decision
 
 1. **Release lines are registered in `scripts/release-lines.txt` at cut time, and the file also states which line this code builds.** The file has two kinds of line:
-   - one line `vYY.M` per release line that has been cut (`YY` has two digits, `M` is 1 to 12 without a leading zero, as in the tags). These are append-only;
+   - one line `vYY.M` per release line that has been cut (`YY` has two digits, `M` is 1 to 12 without a leading zero, as in the tags; revised 2026-12-11, see the end). These are append-only;
    - one line `building: <line>`, saying which line this code ships in. On master it is `building: next`: the next line, not yet cut, whose name is not yet known. On `release/YY.M` it is `building: vYY.M`.
 
    Cutting a branch is one step. A PR on master adds `vYY.M` to the file. `release/YY.M` is cut from a commit that contains that line, and the branch's first commit changes `building:` to `vYY.M`. If the chosen commit is older, the registered line and the `building:` change go in together as the branch's first commit. The registering commit is not cherry-picked onto existing release branches. When a new release is built, `scripts/package_release.sh` checks before building that the tag's release line is registered and equals `building:`, the same way it checks the release notes. "Newest" and "older" are always decided by version, not by line order in the file.
@@ -63,7 +63,7 @@ Since `v26.11.0`, releases use calendar versions ([Release and embedded assets](
 
 - **By release line or by date**: users install and upgrade by release line, and peers report their versions by line. With a date ("keep for six months"), a form backported in patch releases appears on several dates and the deadline is unclear. By line, the window moves only when a new line is cut.
 - **Registering at cut time, rather than reading the version list of the release notes or git branches and tags**: the version list only gets a new line when its notes are merged. For those few days, a PR on master that changes a form cannot write its marker. Once the notes are backported, the window computed on the release branch is one line short of what it must support. Git branches and tags are not always present in CI's shallow checkouts. The registry travels with the code, and `building:` tells the check which line it builds, so master and release branches each compute their correct window. It is a new recorded fact, but it records "which lines have been cut and which line this code is", which the repository otherwise has no reliable source for.
-- **The marker names "the newest line that still relies on it", not "the line that may remove it"**: the latter is a line not yet cut, whose name depends on the month it will be cut in, unknown when the code is written. The former is always a registered line, and the check can confirm that it exists.
+- **The marker names "the newest line that still relies on it", not "the line that may remove it"**: the latter is a line not yet cut, whose name depends on the year it will be cut in and its sequence in that year, unknown when the code is written. The former is always a registered line, and the check can confirm that it exists.
 - **A list plus markers, not a keyword scan**: scanning production code for words like `legacy`, `older agent` or `predates` finds about 300 lines today, many of them migrations or wording unrelated to versions; as a gate it would only push people to reword. Explicit markers make the deadline of every site readable and searchable. The list and its comparison with the base prevent a marker or a list line from being deleted quietly while the code stays. The cost is one extra line in the list for new compatibility code; a missing one is caught by review and the codehealth report.
 - **Expiry fails the registering PR**: the product owner chose "block": the step that opens a new release line cannot land until expired compatibility code is removed. The window moves at the cut (not when the notes land), so the PR that is blocked is the registering PR. `-preview` shows what must go before the cut.
 - **N-2 also covers the permanent items of ADR 0067**: recognizing older agents' failures by message prefix (`legacyPortRefusalPrefix`, `storageFilesLegacyPrefix`) is the most fragile kind of compatibility, and bringing it into the window is better than keeping it forever. The cost: when an agent outside the window reports those failures, the server can no longer recognize them as structured codes, and only the English text remains.
@@ -100,16 +100,33 @@ The check is merged only after it passes on master with every known site marked 
   That rule and the registry check in `package_release.sh` are both new rules.
 - The older-agent item in the Trade-offs of ADR 0067 is revised as in decision 7; this PR adds the revision note to ADR 0067 as well.
 
-<!-- translation-source-sha256: 8535a9e89fdc189906532b8fd0ee4a09d9cd22d9d352a381266a25939799ee5c # ADR 0122: Compatibility Code Is Kept for an N-2 Support Window, Each Site Carries a `compat: until` Marker, and a Check Enforces It -->
+## Revision (2026-12-11): A Release Line's Sequence Number May Exceed 12
 
-<!-- translation-source-sha256: fcf8a9e2260dcb59e819dfea052bf2606d5e9dc5db2e994d092d983b8257c4cf ## Background -->
+**Background.** Decision 1 writes a release line as `vYY.M`, with `M` from 1 to 12 matching the month the branch is cut. `release/26.12` was cut on 2026-11-24, and another release line is to be cut in December 2026, whose month is already taken. On 2026-12-11 the product owner decided to keep the name `v26.13` for this line and change the naming rule rather than the name.
 
-<!-- translation-source-sha256: 8f9673bdebcb6012dd5a60dfb3736f873193d1f56f9a0eafe2d04974ecf7c360 ## Decision -->
+**Rule.** A release line `vYY.M`:
+
+- `YY` is the two-digit year of the cut.
+- `M` is the line's sequence number in that year. The year's first line takes the month of the cut; each later line in the same year takes the previous line's `M` plus one, so `M` may exceed 12 and no longer has to equal the month. A new year starts again at the month of its cut. 2026's `v26.11` (cut in November), `v26.12` (cut in November) and `v26.13` all follow this rule.
+- Release lines compare by `(YY, M)`: `v26.13` comes after `v26.12` and before `v27.1`. "Older" in decision 2 and "before W" in decision 4 follow this order.
+- `M` is at least 1 with no zero padding, and `YY` has two digits: `v26.013`, `v26.0` and `v2026.13` are not release lines. Tags, branches and markers are written as before (`vYY.M.PATCH`, `release/YY.M`, `compat: until vYY.M`).
+
+**What changes.** "`M` from 1 to 12" in decision 1 becomes "`M` is an integer of at least 1 without zero padding"; `scripts/compatmarkers` drops the upper bound of 12 from its grammar for `scripts/release-lines.txt` and for `compat: until` markers (a loosening of the check, made in its own commit); the version-number rules in [Release and embedded assets](../dev/release.md#版本号) and in the release notes index are rewritten to match.
+
+**What stays valid.** The registered `v26.11` and `v26.12`, the `v26.11.x` and `v26.12.x` tags already published, and the markers already in the code all stay valid with the same names and meaning. The registry is still append-only, `building:` still moves only from `next` to a registered line, and the window and expiry are computed as before. The tag grammar (`^v[0-9]+\.[0-9]+\.[0-9]+$`), the registry check in `scripts/package_release.sh`, the `sort -V` in `scripts/publish_dist.sh` and the server's comparison of `vYY.M.PATCH` versions (the console only shows the server's result) already compare each part as a number, so `v26.13.0` sorts after `v26.12.x` and before `v27.1.0`; none of them needs to change.
+
+<!-- translation-source-sha256: 23f07c0bf90a084d1ddb818d3b1a999797fbb8a73523e805735d24f06b0079a0 # ADR 0122: Compatibility Code Is Kept for an N-2 Support Window, Each Site Carries a `compat: until` Marker, and a Check Enforces It -->
+
+<!-- translation-source-sha256: 1fc65e98ba6e5229fd47afbd25543bdcdcc5795f4ac887eb69fff2c5b8af66e1 ## Background -->
+
+<!-- translation-source-sha256: d5e2b58dab42049ae89182a9902d0f28d24d3958b450d2244c09b000f90eb843 ## Decision -->
 
 <!-- translation-source-sha256: 210484511d36f2ea03a07a1b425851e05fffde272dc6a8e9dfd1d5d4d6387187 ## What This ADR Does Not Do -->
 
-<!-- translation-source-sha256: 7fe980544f0633f587c80a9c9c7760366f8da6cb5c32094fb78fe6d93566dc86 ## Trade-offs -->
+<!-- translation-source-sha256: c5b7a39e4bb2c2222c930dbbd8e74f7ed2cbb9879e402a9e83a75e8f4da9f199 ## Trade-offs -->
 
 <!-- translation-source-sha256: 84da071082621cc413946d4432ef697be62fccc16eb9d3d26f21923937bca2eb ## Verification -->
 
-<!-- translation-source-sha256: e9142b48a2ac6cfbb05111a606eb1dd22a50a82fbb6fb2662e38ea9a5a9a3bbf ## Consequences -->
+<!-- translation-source-sha256: c8f1b33c9ea447177c8752fdfd8d45e9cefe2bfe97a92241c51ed875ea8a269b ## Consequences -->
+
+<!-- translation-source-sha256: ff0064dd867311ac7dfb9e50979b61c52fd0c1d881447b6d4bb3f85087a07225 ## Revision (2026-12-11): A Release Line's Sequence Number May Exceed 12 -->

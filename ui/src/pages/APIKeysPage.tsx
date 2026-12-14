@@ -28,7 +28,7 @@ import { ALL_DEPLOYMENTS, KeyScopeCell, KeyScopeInput, KeyScopeModal, scopeReque
 import SecretModal from "./apikeys/SecretModal";
 import { KeyPriorityCell, usePriorityClasses } from "./apikeys/KeyPriority";
 import { HelpTip } from "../ui-kit/HelpTip";
-import { useConsoleActions } from "../extensions/featureAccess";
+import { manifestGrants, useConsoleActions } from "../extensions/featureAccess";
 
 const { Paragraph, Text } = Typography;
 
@@ -42,7 +42,7 @@ const { Paragraph, Text } = Typography;
 export default function APIKeysPage() {
   const { t } = useTranslation("apikeys");
   const { manifest } = useConsoleActions();
-  const keysShown = manifest.state === "unread" || (manifest.state === "answered" && manifest.actions.has("apikeys.read"));
+  const keysShown = manifestGrants(manifest, "apikeys.read");
   return (
     <>
       <PageHeader

@@ -44,9 +44,60 @@ type Scaling struct {
 // the term's scheduling generation when the scaling is a scheduling one.
 func (s Scaling) writeReplicaUnits(id uint, patch store.ReplicaUnitsPatch) error {
 	if s.Scheduling {
-		return s.Store.ScheduleDeploymentReplicaUnits(context.Background(), id, patch)
+		return tenantScaleErr(s.Store.ScheduleDeploymentReplicaUnits(context.Background(), id, patch))
 	}
-	return s.Store.SetDeploymentReplicaUnits(id, patch)
+	return tenantScaleErr(s.Store.SetDeploymentReplicaUnits(id, patch))
+}
+
+// tenantScaleErr is err, with the store's refusal of more replicas for a
+// disabled tenant (ADR 0100 decision 5) as the conflict it is to the caller.
+func tenantScaleErr(err error) error {
+	if errors.Is(err, store.ErrTenantDisabled) {
+		return scaleErr(ScaleConflict, messages.TenantDisabled())
+	}
+	return err
+}
+
+// refusePDGrowth refuses a PD update that names a unit dep's placement does
+// not have while its tenant is disabled (ADR 0100 decision 5): a new unit is
+// new work, and a moved one drains its running replica while the new one
+// would wait. Fewer of the same units never are. The tenant's state comes
+// from the store's snapshot; the controller holds any unit placed for a
+// disabled tenant whatever this answered.
+func (s Scaling) refusePDGrowth(dep *store.Deployment, current, next *PDPlacement) error {
+	if !pdUnitsAdded(current, next) {
+		return nil
+	}
+	return tenantScaleErr(s.Store.TenantRefusal(dep.TenantID))
+}
+
+// pdUnitsAdded reports whether next names a unit, with its role and its
+// whole shape, that current does not.
+func pdUnitsAdded(current, next *PDPlacement) bool {
+	held := map[string]int{}
+	key := func(role string, unit PDUnit) string {
+		return role + "|" + unit.ShapeKey()
+	}
+	if current != nil {
+		for role, r := range current.Roles {
+			for _, unit := range r.Units {
+				held[key(role, unit)]++
+			}
+		}
+	}
+	if next == nil {
+		return false
+	}
+	for role, r := range next.Roles {
+		for _, unit := range r.Units {
+			k := key(role, unit)
+			if held[k] == 0 {
+				return true
+			}
+			held[k]--
+		}
+	}
+	return false
 }
 
 // writePlacement writes a PD deployment's placement, fenced as
@@ -165,9 +216,9 @@ func (s Scaling) ScaleScheduled(deploymentID uint, role string, replicas int) er
 		return s.ApplyReplicaUnits(dep, units)
 	}
 	if s.Scheduling {
-		return s.Store.ScheduleDeploymentReplicas(context.Background(), dep.ID, dep.Replicas, replicas)
+		return tenantScaleErr(s.Store.ScheduleDeploymentReplicas(context.Background(), dep.ID, dep.Replicas, replicas))
 	}
-	return s.Store.ScaleDeploymentReplicas(dep.ID, dep.Replicas, replicas, nil)
+	return tenantScaleErr(s.Store.ScaleDeploymentReplicas(dep.ID, dep.Replicas, replicas, nil))
 }
 
 // scalePDRole gives one role of a PD deployment placed by the platform a
@@ -210,6 +261,9 @@ func (s Scaling) ApplyPDUpdate(dep *store.Deployment, current *PDPlacement, upda
 		return nil, scaleErr(ScaleInvalid, err)
 	}
 	next := applied.Placement
+	if err := s.refusePDGrowth(dep, current, next); err != nil {
+		return nil, err
+	}
 	nodes := map[string]*store.Node{}
 	var nodeIDs []uint
 	for _, uuid := range next.NodeUUIDs(applied.Mode) {

@@ -73,7 +73,10 @@ func (a *apiHandlers) restartInstance(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	err = a.d.Store.TransitionInstances(dep.ID, uuids, store.ReplicaFillingStates(), to, "restart requested")
+	err = a.d.Store.RestartReplica(dep.ID, uuids, to)
+	if writeTenantDisabled(w, err) {
+		return
+	}
 	if errors.Is(err, store.ErrStateChanged) {
 		// The state that refused the write, not the one read before it.
 		state := inst.State

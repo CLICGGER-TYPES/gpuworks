@@ -158,3 +158,66 @@ func TestParseAutoHygonBWSwitchedFabric(t *testing.T) {
 		t.Fatalf("switched cards counted as crossing CPUs: %v", pairs)
 	}
 }
+
+// mthreads-gmi-topo-s4000-8.txt is `mthreads-gmi topo -m` captured on an
+// eight-card MTT S4000 host (2026-12-09, driver 5.2.0-server): two four-card
+// PCIe switch groups (MPB) linked within NUMA node 0 (NODE), plus three NICs.
+func TestParseAutoMooreThreadsS4000Topology(t *testing.T) {
+	topo, err := ParseAuto(readFixture(t, "mthreads-gmi-topo-s4000-8.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(topo.GPUs) != 8 {
+		t.Fatalf("GPUs = %+v", topo.GPUs)
+	}
+	for i, g := range topo.GPUs {
+		if g.Index != i || g.CPUAffinity != "0-31,64-95" || g.NUMANode != 0 {
+			t.Fatalf("GPU %d = %+v", i, g)
+		}
+	}
+	if got := topo.Matrix[0][1]; got.Raw != "MPB" || got.Class != LinkPXB || TierOf(got.Class) != TierSwitch {
+		t.Fatalf("link 0-1 = %+v", got)
+	}
+	if got := topo.Matrix[0][4]; got.Raw != "NODE" || got.Class != LinkNODE || TierOf(got.Class) != TierHost {
+		t.Fatalf("link 0-4 = %+v", got)
+	}
+	if got := topo.Matrix[7][7]; got.Raw != "X" || got.Class != LinkSelf {
+		t.Fatalf("diagonal = %+v", got)
+	}
+	if !reflect.DeepEqual(topo.NUMAGroups, map[int][]int{0: {0, 1, 2, 3, 4, 5, 6, 7}}) {
+		t.Fatalf("NUMAGroups = %v", topo.NUMAGroups)
+	}
+	if len(topo.FastCliques) != 0 {
+		t.Fatalf("PCIe-only S4000 host formed a fast clique: %v", topo.FastCliques)
+	}
+	if pairs := topo.SpreadOf(nil).CrossCPUPairs; len(pairs) != 0 {
+		t.Fatalf("single-NUMA host counted as crossing CPUs: %v", pairs)
+	}
+}
+
+func TestParseAutoMooreThreadsMTLinkAndINTAreFast(t *testing.T) {
+	raw := "         GPU0     GPU1     GPU2     GPU3     CPU Affinity   NUMA Affinity\n" +
+		"GPU0     X        MT4      SPB      SYS      0-31           0\n" +
+		"GPU1     MT4      X        HPB      SYS      0-31           0\n" +
+		"GPU2     SPB      HPB      X        INT      32-63          1\n" +
+		"GPU3     SYS      SYS      INT      X        32-63          1\n"
+	topo, err := ParseAuto(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := topo.Matrix[0][1]; got.Raw != "MT4" || got.Class != LinkNVLink || got.NVLinkBonds != 4 || TierOf(got.Class) != TierFast {
+		t.Fatalf("MT4 link = %+v", got)
+	}
+	if got := topo.Matrix[2][3]; got.Raw != "INT" || got.Class != LinkNVLink || TierOf(got.Class) != TierFast {
+		t.Fatalf("INT link = %+v", got)
+	}
+	if TierOf(topo.Matrix[0][2].Class) != TierSwitch || TierOf(topo.Matrix[1][2].Class) != TierHost || TierOf(topo.Matrix[0][3].Class) != TierCrossCPU {
+		t.Fatalf("matrix = %+v", topo.Matrix)
+	}
+	if !reflect.DeepEqual(topo.FastCliques, [][]int{{0, 1}, {2, 3}}) {
+		t.Fatalf("FastCliques = %v", topo.FastCliques)
+	}
+	if !reflect.DeepEqual(topo.SpreadOf(nil).CrossCPUPairs, [][2]int{{0, 3}, {1, 3}}) {
+		t.Fatalf("CrossCPUPairs = %v", topo.SpreadOf(nil).CrossCPUPairs)
+	}
+}

@@ -263,4 +263,44 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: bf16-vllm-mthreads-s4000
+  display_name_zh_cn: MTT S4000 · BF16
+  display_name_en: MTT S4000 · BF16
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm0.28.1.dev29-r2
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.5-0.8B
+        revision: 2fc06364715b967f1860aea9cf38778875588b17
+    - modelscope:
+        repo_id: Qwen/Qwen3.5-0.8B
+        revision: 4d58a7b524cd33ed843d5125be8cd8f0a452d9bf
+  weight_bytes: 1769980952
+  gpus:
+    vendor: mthreads
+    name: (^|[^A-Za-z0-9])MTT[ _-]?S4000([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --block-size
+  - '32'
+  - --gpu-memory-utilization
+  - '0.80'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --mm-encoder-tp-mode
+  - data
+  - --compilation-config
+  - '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[1,2,4,8]}'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 input_modalities: [text, image]

@@ -170,3 +170,22 @@ Every request succeeded. On this mixed prefill/decode load the cross-node prefil
 - vLLM tunes kernels on its first start, which can take more than 10 minutes; the recipes set `VLLM_ENGINE_READY_TIMEOUT_S` to 3600.
 
 Undeclared AMD, Hygon, PPU and Apple combinations are outside this template's coverage; Ascend is limited to the 910C Docker profile above.
+
+## Hygon BW1000 (8-card W4A8 + Engram offload + DSPARK)
+
+`w4a8-sglang-hygon-bw-dp8-dspark` targets a single node with 8 × 64 GiB Hygon BW1000 (`gfx936`, full-mesh HSW, >= 384 GiB host RAM recommended). The `hygon/DeepSeek-V4.1-Flash-1017-Channel-INT4-w4a8` checkpoint totals 458.77 GiB, offloading 189.13 GiB of Engram tables to host RAM while placing 48.34 GiB target + 1.68 GiB DSPARK draft weights per card under DP8+EP8 (50.02 GiB/card, so 4 × 64 GiB cards cannot fit the 269.61 GiB backbone). The `gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r3` image ships the compiled `gfx936` `_dsv41_int8_ops.so` hipBLASLt INT8 projection operators, DSPARK `mhc_stream_mean` fix, and LightOp sparse-prefill compatibility guard.
+
+Capping `--max-total-tokens 524288` per rank (4.2M total KV tokens across 8 cards) and `--cuda-graph-max-bs-decode 8` (8 per DP rank, covering 64 concurrent requests in full CUDA graphs under DP8 while preventing bs=16 capture OOM with `--max-running-requests 128`) leaves ~**1.65 GiB** free headroom per card after both target and DSPARK draft CUDA graphs are captured. Raising `--chunked-prefill-size` to `8192` (1024 tokens/rank under DP8, inside the `gfx936` LightOp sparse-prefill sweet spot) pairs with Radix prefix caching for higher prefill and concurrent throughput.
+
+Measured on 2026-12-11 / 2026-12-12 (8 × Hygon BW1000 64 GiB, driver `6.3.31-V1.5.3.beta`, 503 GiB host RAM):
+
+| Configuration | Single chat | Single code | Single math_long | 16-conc agg | 32-conc agg | 64-conc agg | GSM8K first 100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Non-DSPARK baseline (DP8+EP8, 256 out) | 32.6 tok/s | 32.6 tok/s | 32.6 tok/s | 416.3 tok/s | 726.4 tok/s | 1,262.9 tok/s | — |
+| DSPARK block 5 + Draft Graph (`chunk=4096`, 256 out) | 67.2 tok/s | 91.5 tok/s | 105.7 tok/s | 680.7 tok/s | 1,239.9 tok/s | 1,713.8 tok/s | 99.00% (99/100) |
+| **This recipe `r3` (`chunk=8192`, `graph-bs=8`, single 512 / conc 256 out)** | **66.7 tok/s** | **100.6 tok/s** | **110.3 tok/s** | **611.8 tok/s** | **1,106.8 tok/s** | **1,563.1 tok/s** | — |
+
+- Direct A/B on `r3` (`graph-bs=8`), increasing `--chunked-prefill-size` from `4096` to `8192`: 32-concurrency aggregate rises from 941.0 to **1,106.8 tok/s** (**+17.6%**, TTFT p50 -15.4%) and 64-concurrency aggregate rises from 1,283.1 to **1,563.1 tok/s** (**+21.8%**, per-user median 23.4 → **29.0 tok/s**, TTFT p50 -18.2%, 0 errors).
+- **Zero-cache cold Prefill (4K–64K, `chunk=8192`)**: single-stream reaches **2,295 / 2,631 / 2,779 / 2,845 / 2,782 tok/s** across 4K / 8K / 16K / 32K / 64K (**+31%–+37%** vs `chunk=4096`, cutting 68K TTFT from 32.82 s to **24.60 s**); concurrent DP8 prefill reaches **15,432 tok/s** (8K×8, +19.9%) and **17,264 tok/s** (16K×8, +23.6%, 0 errors).
+- DSPARK mean accept length **4.25–5.05 tokens/step**; NIAH 4K–30K cold **5/5 exact match** (math 3/3 + 16K NIAH re-verified on `r3` + `chunk=8192`) and 30K same-rank hot reuse **99.6% cached** (15,038 ms -> **643 ms**, **23.4x** speedup); executable Python code **3/3**, thinking mode (`chat_template_kwargs.thinking=true`), and single/parallel tool calling all verified.
+- **Container runtime note**: loading 458.8 GiB of safetensors shards plus 189.1 GiB of host Engram tables across 8 ranks saturates single-threaded PRoot ptrace under `runveil`; standard Docker or containerd is recommended for production (~8.5 min cold start).

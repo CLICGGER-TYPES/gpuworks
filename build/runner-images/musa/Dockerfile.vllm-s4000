@@ -1,0 +1,124 @@
+# vLLM on MUSA (Moore Threads MTT S4000, arch mp_22 / Chunxiao), built from
+# the vendor's public S4000 vLLM 0.28.1 image pinned by digest in matrix.yaml.
+#
+# Additions over the vendor base:
+#   1. /etc/ld.so.conf.d/gpuworks-musa.conf so libmufft / MUSA toolkit libs
+#      resolve without caller-injected LD_LIBRARY_PATH.
+#   2. mooncake-transfer-engine-musa (PyPI) for vllm-mooncake PD disaggregation.
+#   3. Native MUSA mp_22 cumem_allocator extension + sleep/wake reused MemPool
+#      and Gloo CPU PP broadcast fixes (enabling engine_sleep, PP, multi-node).
+#   4. Native MUSA mp_22 fast quantization kernels (_musa_fast_quant.so) for
+#      W4A16 GPTQ and FP8 E4M3 block-wise linear/MoE layers, plus Qwen4Exp
+#      architecture backport with S4000 72 KiB shared-memory QSA caps.
+#   5. MUSA Graph FULL_DECODE_ONLY support in flash_attn/vllm_interface.py.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+USER root
+
+ARG ENGINE_VERSION
+ARG FRAMEWORK_VERSION
+ARG IMAGE_ID
+ARG IMAGE_REVISION
+ARG MOONCAKE_VERSION="0.3.14"
+ARG REQUIRES="engine mooncake"
+ARG PYPI_INDEX_URL="https://pypi.org/simple"
+ARG GITHUB_RAW_BASE="https://raw.githubusercontent.com"
+
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    GPUWORKS_EXPECT_ENGINE=vllm \
+    GPUWORKS_EXPECT_ENGINE_VERSION=${ENGINE_VERSION}
+
+# Register MUSA toolkit shared libraries once in the image loader config.
+RUN printf '%s\n' '/usr/local/musa/lib' '/usr/lib/x86_64-linux-gnu' > /etc/ld.so.conf.d/gpuworks-musa.conf \
+    && ldconfig \
+    && ldconfig -p | grep -q libmufft
+
+# Layer 1: Mooncake Transfer Engine (MUSA) + native compiled mp_22 extensions.
+COPY musa/s4000/cumem_allocator.cpp \
+     musa/s4000/cumem_allocator_compat.h \
+     musa/s4000/musa_fast_quant.mu \
+     /tmp/musa_native/
+
+RUN unset PIP_INDEX_URL \
+    && python3 -m pip install --no-deps --no-cache-dir \
+        --index-url "${PYPI_INDEX_URL}" \
+        "mooncake-transfer-engine-musa==${MOONCAKE_VERSION}" \
+    && g++ -O3 -shared -fPIC \
+       -I/usr/include/python3.10 -I/usr/local/musa/include \
+       -include /tmp/musa_native/cumem_allocator_compat.h \
+       /tmp/musa_native/cumem_allocator.cpp \
+       -L/usr/local/musa/lib/stubs -lmusa \
+       -o /usr/local/lib/python3.10/dist-packages/vllm/cumem_allocator.cpython-310-x86_64-linux-gnu.so \
+    && readelf -d /usr/local/lib/python3.10/dist-packages/vllm/cumem_allocator.cpython-310-x86_64-linux-gnu.so | grep -q 'libmusa.so.1' \
+    && mcc --offload-arch=mp_22 -O3 -shared -fPIC \
+       /tmp/musa_native/musa_fast_quant.mu \
+       -L/usr/local/musa/lib -lmusart \
+       -o /usr/local/lib/python3.10/dist-packages/vllm/_musa_fast_quant.so \
+    && rm -rf /tmp/musa_native
+
+# Layer 2: Python patches, mp_22 kernel bindings, and pinned upstream Qwen4Exp backport.
+COPY musa/s4000/musa_mp22_kernels.py \
+     musa/s4000/qsa_prepare_musa.py \
+     musa/s4000/qwen4_upstream_manifest.json \
+     musa/s4000/qwen4_musa_mp22.patch \
+     musa/s4000/fetch_qwen4_upstream.py \
+     musa/s4000/patch_flash_attn.py \
+     musa/s4000/patch_sleep_and_pp.py \
+     musa/s4000/patch_quant_and_qwen4.py \
+     musa/s4000/patch_qwen4_028_compat.py \
+     /tmp/musa_patches/
+
+RUN GITHUB_RAW_BASE="${GITHUB_RAW_BASE}" \
+    python3 /tmp/musa_patches/fetch_qwen4_upstream.py /tmp/musa_patches/qwen4_backport \
+    && python3 /tmp/musa_patches/patch_flash_attn.py \
+    && python3 /tmp/musa_patches/patch_sleep_and_pp.py \
+    && python3 /tmp/musa_patches/patch_quant_and_qwen4.py \
+    && python3 /tmp/musa_patches/patch_qwen4_028_compat.py \
+    && python3 -m py_compile \
+       /usr/local/lib/python3.10/dist-packages/flash_attn/vllm_interface.py \
+       /usr/local/lib/python3.10/dist-packages/vllm/distributed/device_communicators/cuda_wrapper.py \
+       /usr/local/lib/python3.10/dist-packages/vllm/device_allocator/cumem.py \
+       /usr/local/lib/python3.10/dist-packages/vllm/platforms/musa.py \
+       /usr/local/lib/python3.10/dist-packages/vllm/platforms/interface.py \
+       /usr/local/lib/python3.10/dist-packages/vllm/v1/worker/gpu_model_runner.py \
+       /usr/local/lib/python3.10/dist-packages/vllm/v1/worker/gpu/pp_utils.py \
+       /usr/local/lib/python3.10/dist-packages/vllm/model_executor/kernels/linear/musa_mp22_kernels.py \
+       /usr/local/lib/python3.10/dist-packages/vllm/model_executor/kernels/linear/mixed_precision/triton_w4a16.py \
+       /usr/local/lib/python3.10/dist-packages/vllm/model_executor/kernels/linear/__init__.py \
+       /usr/local/lib/python3.10/dist-packages/vllm/model_executor/layers/fused_moe/oracle/fp8.py \
+       /usr/local/lib/python3.10/dist-packages/vllm/transformers_utils/configs/qwen4_exp.py \
+       /usr/local/lib/python3.10/dist-packages/vllm/transformers_utils/configs/__init__.py \
+       /usr/local/lib/python3.10/dist-packages/vllm/transformers_utils/config.py \
+       /usr/local/lib/python3.10/dist-packages/vllm/model_executor/models/registry.py \
+       /usr/local/lib/python3.10/dist-packages/vllm/model_executor/layers/fusion/mm_input_norm.py \
+    && python3 -m compileall -q /usr/local/lib/python3.10/dist-packages/vllm/models/qwen4_exp \
+    && find /usr/local/lib/python3.10/dist-packages/vllm /usr/local/lib/python3.10/dist-packages/flash_attn -name '*.orig' -delete \
+    && rm -rf /tmp/musa_patches
+
+# Self-description and offline requires gate.
+COPY musa/write_manifest.py /opt/gpuworks/musa/write_manifest.py
+COPY shared/assert_requires.sh /opt/gpuworks/shared/assert_requires.sh
+COPY licenses/Apache-2.0.txt /opt/gpuworks/licenses/Apache-2.0.txt
+
+RUN IMAGE_ID="${IMAGE_ID}" \
+    IMAGE_REVISION="${IMAGE_REVISION}" \
+    ENGINE=vllm \
+    ENGINE_VERSION="${ENGINE_VERSION}" \
+    FRAMEWORK_VERSION="${FRAMEWORK_VERSION}" \
+    REQUIRES="${REQUIRES}" \
+    python3 /opt/gpuworks/musa/write_manifest.py \
+    && REQUIRES="${REQUIRES}" ENGINE=vllm ENGINE_VERSION="${ENGINE_VERSION}" \
+       bash /opt/gpuworks/shared/assert_requires.sh
+
+# Clear vendor base's mirror override from runtime environment.
+ENV PIP_INDEX_URL=""
+
+LABEL org.opencontainers.image.title="gpuworks-runner" \
+      org.opencontainers.image.vendor="gpuworks" \
+      org.opencontainers.image.revision="${IMAGE_REVISION}" \
+      io.gpuworks.image.id="${IMAGE_ID}" \
+      io.gpuworks.engine="vllm" \
+      io.gpuworks.engine.version="${ENGINE_VERSION}" \
+      io.gpuworks.framework="musa" \
+      io.gpuworks.framework.version="${FRAMEWORK_VERSION}" \
+      io.gpuworks.requires="${REQUIRES}"

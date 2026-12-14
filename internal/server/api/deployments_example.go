@@ -33,7 +33,7 @@ func (a *apiHandlers) getDeploymentExample(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	example, err := deployment.RequestExample(dep, model, r.URL.Query().Get("base_url"))
+	example, err := deployment.RequestExample(a.d.Store, dep, model, r.URL.Query().Get("base_url"))
 	if err != nil {
 		writeUseCaseErr(w, err)
 		return

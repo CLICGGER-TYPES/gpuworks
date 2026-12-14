@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -62,6 +61,14 @@ func (a *apiHandlers) listInferenceTemplates(w http.ResponseWriter, r *http.Requ
 }
 
 func (a *apiHandlers) listInferenceTemplateIndex(w http.ResponseWriter, r *http.Request) {
+	// Scoping the compatibility to one node reads that node, so node_uuid
+	// takes nodes.read as well (ADR 0101 decision 4). A caller outside the
+	// default tenant never has it (the nodes are the platform's), so the
+	// answer cannot tell it whether a node uuid exists or is online,
+	// and it is asked before anything else in the request is judged.
+	if strings.TrimSpace(r.URL.Query().Get("node_uuid")) != "" && !a.requireAction(w, r, auth.ActionNodesRead) {
+		return
+	}
 	models, err := a.d.Store.ListInferenceModels()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -129,11 +136,7 @@ func (a *apiHandlers) listInferenceTemplateIndex(w http.ResponseWriter, r *http.
 	if projectCompatibility {
 		answer.Hardware = []dto.DetectedTemplateChip{}
 		for _, gpu := range hardware {
-			cc := ""
-			if gpu.CC > 0 {
-				cc = strconv.FormatFloat(gpu.CC, 'f', -1, 64)
-			}
-			answer.Hardware = append(answer.Hardware, dto.DetectedTemplateChip{Vendor: gpu.Vendor, Name: gpu.Name, CC: cc, ArchID: gpu.ArchID})
+			answer.Hardware = append(answer.Hardware, detectedTemplateChipDTO(gpu.Vendor, gpu.Name, hardwarecatalog.FormatCC(gpu.CC), gpu.ArchID))
 		}
 	}
 	writeJSON(w, http.StatusOK, answer)
@@ -288,7 +291,7 @@ func (a *apiHandlers) listTemplateChips(w http.ResponseWriter, _ *http.Request) 
 	rows := hardwarecatalog.List()
 	items := make([]dto.TemplateChip, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, dto.TemplateChip{Vendor: row.Vendor, Name: row.Name, CC: row.CC, Category: row.Category, Architecture: row.Architecture, ArchID: row.ArchID})
+		items = append(items, templateChipDTO(row))
 	}
 	writeJSON(w, http.StatusOK, dto.NewList(items))
 }
@@ -301,7 +304,7 @@ func (a *apiHandlers) listDetectedTemplateChips(w http.ResponseWriter, _ *http.R
 	}
 	items := make([]dto.DetectedTemplateChip, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, dto.DetectedTemplateChip{Vendor: row.Vendor, Name: row.Name, CC: row.CC, ArchID: row.ArchID})
+		items = append(items, detectedTemplateChipDTO(row.Vendor, row.Name, row.CC, row.ArchID))
 	}
 	writeJSON(w, http.StatusOK, dto.NewList(items))
 }
@@ -464,56 +467,6 @@ func (a *apiHandlers) backfillInferenceCatalogWeightBytes(r *http.Request, catal
 			}
 		}
 	}
-}
-
-func filterInferenceModels(models []store.InferenceModel, r *http.Request) ([]store.InferenceModel, error) {
-	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-	engine := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("engine")))
-	source := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("source")))
-	gpuName := strings.TrimSpace(r.URL.Query().Get("gpu"))
-	vendor := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("vendor")))
-	ccRaw := strings.TrimSpace(r.URL.Query().Get("cc"))
-	archID := strings.TrimSpace(r.URL.Query().Get("arch_id"))
-	cc := 0.0
-	if archID != "" && gpuName == "" {
-		return nil, fmt.Errorf("arch_id requires gpu")
-	}
-	if ccRaw != "" {
-		var err error
-		cc, err = strconv.ParseFloat(ccRaw, 64)
-		if err != nil || math.IsNaN(cc) || math.IsInf(cc, 0) || cc <= 0 || gpuName == "" {
-			return nil, fmt.Errorf("cc must be positive and requires gpu")
-		}
-	}
-	var result []store.InferenceModel
-	for _, model := range models {
-		if query != "" && !strings.Contains(strings.ToLower(model.ModelID+" "+model.DisplayTitle), query) {
-			continue
-		}
-		copy := model
-		copy.Specs = nil
-		for _, spec := range model.Specs {
-			if source != "" && spec.Source != source {
-				continue
-			}
-			if engine != "" && spec.Engine != engine {
-				continue
-			}
-
-			copy.Specs = append(copy.Specs, spec)
-		}
-		if gpuName != "" {
-			var err error
-			copy.Specs, err = matchingTemplateSpecs(copy, chipmatch.GPU{Name: gpuName, Vendor: vendor, CC: cc, ArchID: archID})
-			if err != nil {
-				return nil, err
-			}
-		}
-		if len(copy.Specs) > 0 {
-			result = append(result, copy)
-		}
-	}
-	return result, nil
 }
 
 func inferenceTemplateView(model store.InferenceModel) dto.InferenceTemplate {

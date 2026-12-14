@@ -13,7 +13,8 @@
     "actions": "Actions"
   },
   "state": {
-    "enabled": "Enabled"
+    "enabled": "Enabled",
+    "disabled": "Disabled"
   },
   "rename": "Rename",
   "renameTenant": "Rename {{name}}",
@@ -36,5 +37,28 @@
     "name": "Name",
     "submit": "Save"
   },
-  "renamed": "Tenant renamed."
+  "renamed": "Tenant renamed.",
+  "disable": "Disable",
+  "disableTenant": "Disable {{name}}",
+  "enable": "Enable",
+  "enableTenant": "Enable {{name}}",
+  "reason": {
+    "admin": "Administrator",
+    "policy": "Policy",
+    "security": "Security"
+  },
+  "disabledSince": "{{reason}}, since {{time}}",
+  "disableDialog": {
+    "title": "Disable {{name}}",
+    "effect": "Its users are signed out at once, their credentials are refused, and it starts no new work; what runs keeps running.",
+    "replicas": "A replica lost to a node failure is not replaced until the tenant is enabled again.",
+    "reason": "Reason",
+    "submit": "Disable"
+  },
+  "disabled": "{{name}} disabled.",
+  "enableConfirm": {
+    "title": "Enable {{name}}?",
+    "effect": "Its users can sign in again, their credentials work again, and its waiting replicas are placed."
+  },
+  "enabled": "{{name}} enabled."
 }

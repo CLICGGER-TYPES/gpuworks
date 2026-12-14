@@ -74,6 +74,9 @@ func (a *apiHandlers) wakeInstance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, refused, err := planning.OrderWake(a.d.Store, dep, match, members, false, false, a.wakeOrdered(r))
+	if writeTenantDisabled(w, err) {
+		return
+	}
 	if err != nil {
 		writeReplicaOrderErr(w, err)
 		return

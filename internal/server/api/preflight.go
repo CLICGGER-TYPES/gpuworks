@@ -74,6 +74,15 @@ type preflightListener struct {
 }
 
 func (a *apiHandlers) distributedPreflight(w http.ResponseWriter, r *http.Request) {
+	// The preflight reads the platform's nodes and has them probe each
+	// other, and the nodes are no tenant's (ADR 0136): a caller outside the
+	// default tenant is refused before anything in the request is read, so
+	// the answer is the same for a node that exists, one that does not and
+	// one that is offline, and no node is called.
+	if requestTenant(r) != store.DefaultTenantID {
+		writeProductError(w, http.StatusForbidden, ErrorPreflightNodesNotVisible, "the network preflight reads the platform's nodes, which this account may not", nil)
+		return
+	}
 	if a.d.CallNode == nil {
 		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return

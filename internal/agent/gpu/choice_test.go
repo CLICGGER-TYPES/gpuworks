@@ -21,6 +21,7 @@ func TestTheChosenVendorPicksItsBackend(t *testing.T) {
 		"hygon":     &HygonProber{},
 		"ppu":       &PPUProber{},
 		"amd":       &AMDProber{},
+		"metax":     &MetaXProber{},
 		"kunlunxin": &KunlunProber{},
 	} {
 		got := chosenProber(probers, vendor)

@@ -919,4 +919,98 @@ specs:
         - 480x832
         - 768x1344
         default: 832x480
+- name: bf16-vllm-mthreads-s4000-4x
+  display_name_zh_cn: MTT S4000 · BF16 · 4 卡
+  display_name_en: MTT S4000 · BF16 · 4 GPUs
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm-omni0.30.0-r2
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: MiniMaxAI/MiniMax-H3
+        revision: 42ed227ee7df40d41602854ae760620d6eb651fe
+        subfolder: FL2VA
+    - modelscope:
+        repo_id: MiniMax/MiniMax-H3
+        revision: 57559a6720ddaa2eaee52b09ec2ef011127997b2
+        subfolder: FL2VA
+  weight_bytes: 144051182625
+  gpus:
+    vendor: mthreads
+    name: (^|[^A-Za-z0-9])MTT[ _-]?S4000([^A-Za-z0-9]|$)
+  args:
+  - --omni
+  - --task-type
+  - fl2va
+  - --trust-remote-code
+  - --num-gpus
+  - ${GPU_COUNT}
+  - --tensor-parallel-size
+  - ${TP_SIZE}
+  - --usp
+  - '1'
+  - --ring
+  - '1'
+  - --text-encoder-tp-size
+  - ${TP_SIZE}
+  - --vae-use-tiling
+  - --enable-cpu-offload
+  - --enforce-eager
+  - --diffusion-attention-backend
+  - TORCH_SDPA
+  - --init-timeout
+  - '1200'
+  - --stage-init-timeout
+  - '1200'
+  performance_tradeoffs:
+  - param: --enforce-eager
+    reason: hardware_plugin_requires
+    detail_en: Multi-GPU MUSA Graph capture hangs across MCCL collectives on MTT S4000 (driver 5.2.0-server), and MiniMax-H3 diffusion uses module-level CPU offload where eager mode runs 50 DiT steps at 94-99% GPU utilization (3.32 s/step).
+    detail_zh: MTT S4000（驱动 5.2.0-server）多卡 MCCL 集合通信下 MUSA Graph 捕获会挂死，且 MiniMax-H3 扩散模型开启模块级 CPU offload，eager 模式实测 50 步 DiT GPU 利用率仍达 94–99%（3.32 s/步）。
+  env:
+    VLLM_WORKER_MULTIPROC_METHOD: spawn
+    VLLM_OMNI_VIDEO_SYNC_TIMEOUT: '3600'
+    VLLM_OMNI_DLO_DP_WAVE_TIMEOUT: '3600'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 4 or gpu.nnodes != 1:
+              return reject("该档位需要单机正好 4 张 MTT S4000 GPU")
+          if gpu.min_memory_gib < 44:
+              return reject("单卡显存至少需要 48 GiB")
+          return accept(gpu_memory_mib_per_device = 28672, variables = {"GPU_COUNT": gpu.count, "TP_SIZE": 4})
+  # Verified on 4 x MTT S4000 48 GiB (MUSA 5.1.0, host driver 5.2.0-server, 2026-12-09):
+  # 640x360, 4 s, 24 fps H.264 (107 frames) + 32 kHz stereo AAC completed in 344 s
+  # (50 DiT steps at 3.32 s/step, 10 s tiled VideoVAE decode, 0.66 s CPU AudioVAE decode);
+  # peak VRAM 25,105 MiB/GPU across all 4 cards.
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.video.generate
+      endpoint: /v1/videos/sync
+      mode: sync
+      request_encoding: multipart
+      inputs:
+      - name: seconds
+        kind: number
+      - name: size
+        kind: select
+        options:
+        - 640x360
+        - 1280x720
+        default: 640x360
+      - name: aspect_ratio
+        kind: select
+        options:
+        - '16:9'
+        - '9:16'
+        default: '16:9'
+      - name: fps
+        kind: number
+      - name: input_reference
+        kind: image
+        encoding: data_url
 input_modalities: [text, image]

@@ -19,10 +19,12 @@ const (
 	CredentialAccountDisabled = "account_disabled"
 	// CredentialAccountLocked: the credential's account is locked.
 	CredentialAccountLocked = "account_locked"
+	// CredentialTenantDisabled: the credential's tenant is disabled.
+	CredentialTenantDisabled = "tenant_disabled"
 )
 
 // CredentialReasons is every reason, for the copy that must cover each.
-var CredentialReasons = []string{CredentialTokenExpired, CredentialTokenInvalid, CredentialSessionEnded, CredentialPlatformTokenInvalid, CredentialAccountDisabled, CredentialAccountLocked}
+var CredentialReasons = []string{CredentialTokenExpired, CredentialTokenInvalid, CredentialSessionEnded, CredentialPlatformTokenInvalid, CredentialAccountDisabled, CredentialAccountLocked, CredentialTenantDisabled}
 
 // CredentialRefused is Deps.GatewayCredential's answer that the gateway
 // would refuse the credential. Any other error is a check not made now.

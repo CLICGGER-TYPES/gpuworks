@@ -107,6 +107,9 @@ func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
 			a.benchmarks.RunTerm),
 		leaderterm.Every("node_queues", "persists the reports of the agent sessions this member holds; a member without sessions has none queued",
 			func(ctx context.Context) { a.hub.RunNodeQueues(ctx) }),
+		// The disabled tenants this member refuses (ADR 0100 decision 7).
+		leaderterm.Every("tenant_states", "reads the tenant states into this member's own snapshot every minute, so a tenant disabled or enabled through another member reaches this one within it; a write through this member rebuilds it at once",
+			func(ctx context.Context) { a.followTenantStates(ctx) }),
 		// Whoever deleted a node, forget it here (ADR 0138 decision 6).
 		leaderterm.Every("node_forgetting", "drops what this member keeps in memory of deleted nodes: the agent sessions it holds and its card checks",
 			func(ctx context.Context) {

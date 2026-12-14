@@ -153,11 +153,11 @@ func TestAnOverlapTellsAWakeNotLanded(t *testing.T) {
 	if overlaps, err := res.Overlaps(nil); err != nil || len(overlaps) != 1 || !overlaps[0].Holders[1].Waking {
 		t.Fatalf("overlaps with no wake order recorded = %+v err=%v, want batch waking", overlaps, err)
 	}
-	seenWakingFor(res.orders, "batch-1", planning.WakeLandingLimit+time.Minute)
+	seenWakingFor(res.orders, batch.ID, "batch-1", planning.WakeLandingLimit+time.Minute)
 	if overlaps, err := res.Overlaps(nil); err != nil || len(overlaps) != 1 || overlaps[0].Holders[1].Waking {
 		t.Fatalf("overlaps with no wake order, seen waking past the limit = %+v err=%v, want batch not waking", overlaps, err)
 	}
-	res.orders.Sightings().Landed("batch-1")
+	res.orders.Sightings().Landed(batch.ID, "batch-1")
 	st.AddDeploymentEventCode(batch.TenantID, batch.ID, store.EventKindLifecycle, store.EventWakeOrdered, map[string]any{"instances": []string{"batch-1"}})
 	overlaps, err := res.Overlaps(nil)
 	if err != nil || len(overlaps) != 1 || len(overlaps[0].Holders) != 2 || !overlaps[0].Holders[1].Waking || overlaps[0].Holders[0].Waking {

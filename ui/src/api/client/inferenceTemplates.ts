@@ -1,6 +1,6 @@
 import { getJSON, listQueryString, sendJSON, type List, type ListQuery } from "../http";
 import type { TemplateWeightModels, WeightSourceProbe } from "../models";
-import type { DetectedTemplateChip, InferenceTemplate, InferenceTemplateChip, InferenceTemplateDetail, InferenceTemplateImportResult, InferenceTemplateIndex, InferenceTemplateOrganizations, InferenceTemplatePage, InferenceTemplateSummary, OfficialInferenceCatalogResult, WeightSource } from "../inferenceTemplates";
+import type { DetectedTemplateChip, InferenceTemplate, InferenceTemplateChip, InferenceTemplateDetail, InferenceTemplateImportResult, InferenceTemplateIndex, InferenceTemplateOrganizations, InferenceTemplatePage, InferenceTemplateSummary, OfficialInferenceCatalogResult, TemplateChipResolution, WeightSource } from "../inferenceTemplates";
 import { getText, sendFile } from "./transport";
 
 export const inferenceTemplatesApi = {
@@ -37,6 +37,18 @@ export const inferenceTemplatesApi = {
     ),
   inferenceTemplateChips: () =>
     getJSON<List<InferenceTemplateChip>>("/api/v1/inference-templates/chips"),
+  resolveInferenceTemplateChip: (
+    params?: { vendor?: string; name?: string; cc?: string; arch_id?: string },
+    signal?: AbortSignal,
+  ) => {
+    const query = new URLSearchParams();
+    if (params?.vendor) query.set("vendor", params.vendor);
+    if (params?.name) query.set("name", params.name);
+    if (params?.cc) query.set("cc", params.cc);
+    if (params?.arch_id) query.set("arch_id", params.arch_id);
+    const qs = query.toString();
+    return getJSON<TemplateChipResolution>(`/api/v1/inference-templates/chips/resolve${qs ? `?${qs}` : ""}`, signal);
+  },
   inferenceTemplateSchema: () =>
     getJSON<unknown>("/api/v1/inference-templates/schema"),
   detectedInferenceTemplateChips: () =>

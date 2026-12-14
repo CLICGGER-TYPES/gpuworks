@@ -40,7 +40,7 @@ func TestBusinessWorkerPlacements(t *testing.T) {
 	leader := []string{"controller", "stale_nodes", "event_retention", "cluster_nodes", "server_dial_redial", "ssh_recovery",
 		"pd_verifier", "automation", "health_checks", "card_health", "usage_report", "notices", "debug_session", "batches", "benchmarks", "usage_rollup", "usage_backfill",
 		"extension_plugins", "extension_scheduling_holds"}
-	every := []string{"node_queues", "node_forgetting", "ops_statistics", "ops_scheduling_replay", "self_logs", "replicated_settings_follow", "extension_node_work", "count_limits"}
+	every := []string{"node_queues", "tenant_states", "node_forgetting", "ops_statistics", "ops_scheduling_replay", "self_logs", "replicated_settings_follow", "extension_node_work", "count_limits"}
 	if got := workerNames(plan.LeaderOnly()); !slices.Equal(got, leader) {
 		t.Errorf("leader-only workers = %v\nwant %v", got, leader)
 	}

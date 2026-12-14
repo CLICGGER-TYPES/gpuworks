@@ -289,7 +289,7 @@ func (c *Conn) handshake() error {
 		if err := json.Unmarshal(env.D, &rej); err != nil {
 			return err
 		}
-		return &RejectError{Reason: rej.Reason, Detail: rej.Detail}
+		return &RejectError{Reason: rej.Reason, Code: rej.Code, Detail: rej.Detail}
 	}
 	if env.T == proto.TRegistered {
 		var reg proto.Registered

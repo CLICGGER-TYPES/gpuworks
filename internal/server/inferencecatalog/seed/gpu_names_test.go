@@ -39,6 +39,7 @@ var reportedGPUNames = []struct {
 	{"hygon", "Hygon DCU", ""},
 	{"ppu", "PPU-ZW810E", ""},
 	{"ppu", "PPU-M890", ""},
+	{"mthreads", "MTT S4000", ""},
 }
 
 type namePredicate struct {

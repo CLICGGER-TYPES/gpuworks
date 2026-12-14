@@ -220,7 +220,7 @@ class TemplateCatalogLayout(unittest.TestCase):
 
     def test_plain_dialog_prose_inherits_global_body_size_in_both_themes(self):
         for locale, width, dark in product(("en", "zh"), (820, 1280, 1920), (False, True)):
-            title = "Edit chips" if locale == "en" else "编辑芯片"
+            title = "Manage watched chips" if locale == "en" else "设置关注芯片"
             page = self.render_page(width, dark=dark, locale=locale)
             expect(page.locator('[data-slot="table"]')).to_be_visible()
             page.get_by_role('button', name=title, exact=True).click()

@@ -1,5 +1,5 @@
 import { AudioOutlined, EditOutlined, FileImageOutlined, MessageOutlined, ReloadOutlined, ThunderboltOutlined, VideoCameraOutlined } from "@ant-design/icons";
-import { Alert, Button, Segmented, Skeleton, Space, Tag, Typography } from "antd";
+import { Alert, Button, Segmented, Skeleton, Space, Tag } from "antd";
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import PageHeader from "../../components/PageHeader";
@@ -14,6 +14,7 @@ import RealtimePage from "./RealtimePage";
 import DecisionPage from "./DecisionPage";
 import type { PlaygroundCatalog } from "./types";
 import { ConsoleIcon } from "../../ui-kit/consoleIcons";
+import { HelpTip } from "../../ui-kit/HelpTip";
 import { useTranslation } from "react-i18next";
 
 export default function PlaygroundPage() {
@@ -73,7 +74,7 @@ export default function PlaygroundPage() {
               ]}
               onChange={(value) => navigate(`/playground/${value}`)}
             />
-            <Typography.Text type="secondary">{t("page.parameterNotice")}</Typography.Text>
+            <HelpTip content={t("page.capabilityHelp")} label={t("page.capabilityHelpLabel")} />
           </>
         }
       />

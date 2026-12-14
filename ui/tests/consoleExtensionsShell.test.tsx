@@ -436,6 +436,45 @@ test("navGroupsFor keeps an entry that needs an action only once the manifest li
     [["a", ["/free", "/gated", "/keys"]], ["b", ["/only-gated"]], ["c", ["/nodes"]]]);
 });
 
+test("navGroupsFor keeps an entry the server offers only once the answered manifest offers it", async () => {
+  const { navGroupsFor } = await import("../src/navigation.tsx");
+  const groups = [{ id: "a", items: [
+    { key: "/free", icon: null, labelKey: "x" },
+    { key: "/tenants", icon: null, labelKey: "t", action: "tenants.manage", offer: "tenants" as const },
+  ] }];
+  const keys = (manifest: Parameters<typeof navGroupsFor>[1]) => navGroupsFor(groups, manifest).flatMap((g) => g.items.map((i) => i.key));
+  const manage = new Set(["tenants.manage"]);
+  assert.deepEqual(keys({ state: "pending" }), ["/free"]);
+  assert.deepEqual(keys({ state: "unread" }), ["/free"], "an unread manifest offers nothing");
+  assert.deepEqual(keys({ state: "answered", actions: manage }), ["/free"], "an answer without offers offers nothing");
+  assert.deepEqual(keys({ state: "answered", actions: manage, offers: new Set() }), ["/free"]);
+  assert.deepEqual(keys({ state: "answered", actions: new Set(), offers: new Set(["tenants"] as const) }), ["/free"], "the offer does not stand in for the action");
+  assert.deepEqual(keys({ state: "answered", actions: manage, offers: new Set(["tenants"] as const) }), ["/free", "/tenants"]);
+});
+
+// The manifest as the server writes it for a platform administrator, who
+// holds tenants.manage, with tenants_available as the server decided it.
+const tenantsManifest = (available: boolean) => () => new Response(
+  `{"edition":"test","features":[],"nav":[],"banners":[],"actions":["tenants.manage","apikeys.read","logs.read","settings.read"]${available ? `,"tenants_available":true` : ""}}`,
+  { headers: { "Content-Type": "application/json" } },
+);
+
+test("the menu shows Tenants only when the server offers the tenants page", async () => {
+  const tenantsLabel = JSON.parse(fs.readFileSync(new URL("../src/i18n/locales/en/tenants.json", import.meta.url), "utf8")).menu as string;
+  serve(tenantsManifest(false));
+  await mountApp("/dashboard");
+  await waitFor(() => assert.equal(manifestReads, 1));
+  await waitFor(() => assert.deepEqual(adminLinks().map((link) => link.textContent), [common.navigation.apiKeys, common.navigation.logs, common.navigation.settings]));
+  assert.equal(within(menu()).queryByRole("link", { name: tenantsLabel }), null, "no tenants_available, no entry");
+  cleanup();
+
+  resetConsoleManifestForTest();
+  serve(tenantsManifest(true));
+  await mountApp("/dashboard");
+  assert.ok(await within(menu()).findByRole("link", { name: tenantsLabel }));
+  assert.deepEqual(adminLinks().map((link) => link.textContent), [common.navigation.apiKeys, common.navigation.logs, common.navigation.settings, tenantsLabel]);
+});
+
 test("a manifest of a server that sends no actions reads as unread, not as granting none", async () => {
   const manifestModule = await import("../src/consoleManifest.ts");
   const { useConsoleActions } = await import("../src/extensions/featureAccess.ts");

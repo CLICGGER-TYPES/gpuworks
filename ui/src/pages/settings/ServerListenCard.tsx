@@ -115,7 +115,7 @@ export default function ServerListenCard() {
         <Text type="secondary">{t("listen.description")} <HelpTip content={t("listen.descriptionHelp")} /></Text>
         {loadError && <Alert type="error" showIcon message={loadError} />}
         {listen && !listen.editable && (
-          <Alert type="info" showIcon message={listen.overridden ? t("listen.overridden") : t("listen.noConfig")} />
+          <Alert type="info" showIcon message={listen.per_member ? t("listen.perMember") : listen.overridden ? t("listen.overridden") : t("listen.noConfig")} />
         )}
         {listen?.restart_pending && (
           <Alert

@@ -108,6 +108,11 @@ type Owner struct {
 	// PriorityClass is the class the owner's batch runs at, set on the
 	// owner a batch sends its requests as (Batch.Owner).
 	PriorityClass string
+	// ChoosesPriorityClass: the owner may name the request priority class
+	// of a batch it uploads (priority_classes.assign). The classes are the
+	// platform's, shared by every tenant, so an owner without it is
+	// refused one and its batch runs at the dictionary's class.
+	ChoosesPriorityClass bool
 }
 
 // Sees reports whether the owner may see a row. A historical key with no
@@ -441,6 +446,7 @@ const (
 	CodeTooManyRequests      = "too_many_requests"
 	CodeInvalidFileExtension = "invalid_file_extension"
 	CodePriorityClass        = "priority_class_not_found"
+	CodeTenantDisabled       = "tenant_disabled"
 )
 
 // Request fields a refusal or warning about models is about: the model every

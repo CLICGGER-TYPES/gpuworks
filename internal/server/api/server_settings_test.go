@@ -244,3 +244,18 @@ func TestServerFileSettingsHaveTheirOwnRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestServerListenClusterPerMemberWireFormat(t *testing.T) {
+	fake := &fakeServerSettings{listen: dto.ServerListen{
+		Console: []string{"10.0.0.1:8800"}, Agent: []string{}, Gateway: []string{},
+		Running:    []dto.ServerBinding{{Addr: "10.0.0.1:8800", Functions: []string{"console", "agent", "gateway"}}},
+		ConfigPath: "/opt/gpuworks/server/server.yaml", Editable: false, PerMember: true, RestartMode: "command",
+		RestartCommand: "gpuworks restart --dir /opt/gpuworks/server",
+	}}
+	r, admin, _ := serverSettingsRouter(t, fake)
+	rec := serverSettingsCall(r, http.MethodGet, "/api/v1/server/listen", admin, "")
+	want := `{"console":["10.0.0.1:8800"],"agent":[],"gateway":[],"running":[{"addr":"10.0.0.1:8800","functions":["console","agent","gateway"]}],"restart_pending":false,"config_path":"/opt/gpuworks/server/server.yaml","editable":false,"overridden":false,"per_member":true,"restart_mode":"command","restart_command":"gpuworks restart --dir /opt/gpuworks/server"}`
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+		t.Fatalf("GET = %d\n%s\nwant\n%s", rec.Code, rec.Body.String(), want)
+	}
+}

@@ -21,6 +21,8 @@ type DeploymentDraft struct {
 	// the flag, so the deploy form does not read them as cleared. Omitted when
 	// the snapshot keeps no such flag.
 	TemplateParamKeys []string `json:"template_param_keys,omitempty"`
+	// ExtraArgParamKeys lists the corresponding keys for deployment.extra_args.
+	ExtraArgParamKeys []string `json:"extra_arg_param_keys,omitempty"`
 }
 
 // DeploymentEditRequest is PUT /deployments/{id}: the draft with the edit

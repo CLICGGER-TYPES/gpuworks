@@ -29,6 +29,8 @@ const userEvent = (await import("@testing-library/user-event")).default;
 const { MemoryRouter } = await import("react-router-dom");
 const { ConfigProvider } = await import("antd");
 const { default: App } = await import("../src/App.tsx");
+const { navGroups, navGroupsFor } = await import("../src/navigation.tsx");
+const { firstPageOf } = await import("../src/app/FirstPage.tsx");
 const { resetBrandingForTest } = await import("../src/branding.tsx");
 const { resetConsoleManifestForTest, setManifestDeadlineForTest, refreshConsoleManifest } = await import("../src/extensions/featureAccess.ts");
 const { resetAnimationFrameScheduler } = await import("@base-ui/utils/useAnimationFrame");
@@ -39,7 +41,7 @@ const adminActions = [...new Set(routes.map(({ action }) => action))];
 // A default-tenant member whose ceiling grants only the deployment list read.
 const memberActions = routes.filter(({ level, method, path }) =>
   level === "member" && method === "GET" && path === "/api/v1/deployments").map(({ action }) => action);
-const manifest = (actions?: string[]) => Response.json({ edition: "community", features: [], nav: [], banners: [], actions });
+const manifest = (actions?: string[], tenantsAvailable = false) => Response.json({ edition: "community", features: [], nav: [], banners: [], actions, tenants_available: tenantsAvailable });
 type ManifestReply = () => Response | Promise<Response>;
 
 // Record every request apart from the shell's own endpoints. An unstubbed
@@ -86,19 +88,33 @@ function mount(path: string) {
 const denied = { name: locale.routeGuard.title };
 const home = { name: locale.routeGuard.goHome };
 
+test("the initial landing page is chosen from the same offered menu entries", () => {
+  const actions = { state: "answered" as const, actions: new Set(["tenants.manage"]) };
+  const visible = navGroupsFor(navGroups, actions);
+  assert.equal(visible.flatMap((group) => group.items).some((item) => item.key === "/tenants"), false);
+  assert.equal(firstPageOf(visible), undefined);
+});
+
 for (const [path, heading, endpoint] of [
   ["/dashboard", locale.dashboard.title, "/api/v1/dashboard/summary"],
   ["/nodes", locale.nodes.page.title, "/api/v1/nodes"],
   ["/tenants", locale.tenants.title, "/api/v1/tenants"],
 ]) {
   test(`an administrator can open ${path} directly`, async () => {
-    const reads = serve(() => manifest(adminActions), "admin");
+    const reads = serve(() => manifest(adminActions, path === "/tenants"), "admin");
     mount(path);
     await screen.findByRole("heading", { name: heading });
     await waitFor(() => assert.ok(reads.includes(endpoint), reads.join(", ")));
     assert.equal(screen.queryByRole("heading", denied), null);
   });
 }
+
+test("tenants.manage alone does not mount the tenants page before the server offers it", async () => {
+  const reads = serve(() => manifest(adminActions), "admin");
+  mount("/tenants");
+  await screen.findByRole("heading", denied);
+  assert.deepEqual(reads, []);
+});
 
 for (const path of [
   "/nodes", "/dashboard", "/settings", "/tenants", "/Nodes", "/%6eodes",

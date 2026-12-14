@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,6 +55,7 @@ func TestRegainedLeadershipStartsTheControllerWithFreshMemory(t *testing.T) {
 	c.recordNoCandidate(dep, map[string]bool{"lost-node": true}, &unitDeployment{}, planning.UnitSuggestFacts{})
 	c.autoRepickFailed(id)
 	c.orders.HintPlacement(id, []string{"node-a"})
+	c.orders.Sightings().Sighted(id, "inst", now)
 	ref := store.FileRef{ModelID: 1, NodeID: node.ID}
 	c.evictions.Set(ref, "evicting", now)
 	c.routes.mu.Lock()
@@ -106,6 +108,69 @@ func TestRegainedLeadershipStartsTheControllerWithFreshMemory(t *testing.T) {
 	}
 }
 
+// A term begins without the wake sightings an earlier term kept. They are
+// checked at the term's first look at the clock, after it began and before
+// it ends, so the reset as the term ends cannot stand in for this one.
+func TestATermBeginsWithoutTheWakeSightingsAnEarlierTermKept(t *testing.T) {
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	c := New(st, nil, nil)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	c.orders.Sightings().Ordered(7, "inst", now.Add(-2*time.Hour))
+	if !c.orders.Sightings().Holds(7) {
+		t.Fatal("fixture: the earlier term's sighting was not kept")
+	}
+	var looked, heldAtStart atomic.Bool
+	c.now = func() time.Time {
+		if looked.CompareAndSwap(false, true) {
+			heldAtStart.Store(c.orders.Sightings().Holds(7))
+		}
+		return now
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c.Run(ctx)
+	if !looked.Load() {
+		t.Fatal("the term never looked at the clock, so nothing was checked while it ran")
+	}
+	if heldAtStart.Load() {
+		t.Error("the term began holding the wake sightings an earlier term kept")
+	}
+}
+
+// A term drops the wake sightings it kept when it ends, not only when the
+// next term begins: a member that leads again may serve a sleep from its API
+// before its next term has begun (GWKS-1097), and must not count a wake from
+// what it saw before it stepped down. Every look at the clock, after the term
+// began, stands for its own work: it sights a wake.
+func TestATermEndsWithoutTheWakeSightingsItKept(t *testing.T) {
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	c := New(st, nil, nil)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	var sighted atomic.Bool
+	c.now = func() time.Time {
+		sighted.Store(true)
+		c.orders.Sightings().Ordered(7, "inst", now.Add(-2*time.Hour))
+		return now
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c.Run(ctx)
+	if !sighted.Load() {
+		t.Fatal("the term never looked at the clock, so it sighted nothing to drop")
+	}
+	if c.orders.Sightings().Holds(7) {
+		t.Error("the ended term left its wake sightings for whatever reads them before the next term begins")
+	}
+}
+
 // Every Controller field is either memory of a leadership term, dropped by
 // beginTerm (termMemories), or said here to outlive a term.
 func TestEveryControllerFieldIsTermClassified(t *testing.T) {
@@ -113,7 +178,7 @@ func TestEveryControllerFieldIsTermClassified(t *testing.T) {
 		"pool": true, "placements": true, "sleepPushes": true, "drainClocks": true, "dgpuPushes": true,
 		"imageWaits": true, "failover": true, "downloadUsers": true, "syncs": true, "routes": true,
 		"observation": true, "peerCool": true, "evictions": true, "waits": true,
-		"orders":          true, // its placement hints
+		"orders":          true, // its placement hints and wake sightings
 		"nodeStatusDirty": true,
 		"imageRefsNotify": true,
 	}

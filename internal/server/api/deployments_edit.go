@@ -140,12 +140,18 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	edit.Next = next
+	if edit.Wake {
+		// The wake is an operator's order like POST /wake: a sleep's guard
+		// counts how long it has to land from this entry.
+		edit.WakeRecord = a.wakeOrdered(r)
+	}
 	if !sameRequirementSets(reqs, nextReqs) {
 		edit.Requirements = nextReqs
 	}
 	retired, err := a.d.Store.EditDeployment(dep, reqs, edit)
 	if err != nil {
 		switch {
+		case writeTenantDisabled(w, err):
 		case errors.Is(err, store.ErrStateChanged):
 			writeProductError(w, http.StatusConflict, ErrorDeploymentChanged, "the deployment changed while the edit was written; read the draft again", nil)
 		case errors.Is(err, store.ErrNotFound):

@@ -46,6 +46,9 @@ func hotState(t testing.TB) *harness {
 	h.push2(quota.Pusher(), extapi.KindCountLimits, 1, manyCountLimits(3000))
 	h.push2(roster.Pusher(), extapi.KindTenantCapacity, 1, `{"max_tenants":50,"refuse":{"code":"ROSTER_FULL","params":{"plan":"basic"}}}`)
 	h.selectNow()
+	// The test drives the commits itself; the answers it measures are a
+	// term's once it has read pushed state back.
+	h.s.readBack.Store(true)
 	return h
 }
 
@@ -89,6 +92,8 @@ func hookCases(s *State) map[string]func() {
 		"CountLimits, unlimited tenant": func() { limits = s.CountLimits(); _, allowed = limits.DeploymentsCap(900000) },
 		// The tenant creation's and the tenant list's read.
 		"TenantCapacity, capped": func() { tenants = s.TenantCapacity() },
+		// Before the term's read-back: the pre-built refusal.
+		"TenantCapacity, not read yet": func() { s.readBack.Store(false); tenants = s.TenantCapacity(); s.readBack.Store(true) },
 		// Keeps the sinks used without measuring anything.
 		"": func() { _, _, _, _, _, _, _ = av, hold, banners, refusal, allowed, limits, tenants },
 	}

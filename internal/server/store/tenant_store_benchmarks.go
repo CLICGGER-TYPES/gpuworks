@@ -75,6 +75,12 @@ func (t *TenantStore) CreateBenchmarkRun(run *BenchmarkRun, policy BenchmarkConf
 				return err
 			}
 			if !recorded {
+				// A disabled tenant starts no new run (ADR 0100 decision
+				// 5); the ones queued before end at their admission
+				// (benchexec), and the ones running keep running.
+				if err := tenantRefusalTx(tx, t.id); err != nil {
+					return err
+				}
 				if err := admitNewBenchmarkRun(tx, run, policy); err != nil {
 					return err
 				}

@@ -187,6 +187,9 @@ test("Playground catalog renders loading, error, retry, and operation-specific e
   await userEvent.setup().keyboard("{Enter}");
   assert.equal((await screen.findByText("No deployed model declares image generation or editing")).textContent, "No deployed model declares image generation or editing");
   assert.equal(calls, 2);
+  const hint = screen.getByRole("button", { name: "About declared capabilities" });
+  await userEvent.setup().hover(hint);
+  assert.ok(await screen.findByText(/declare its Capabilities and Input modalities on the model detail page/));
 });
 
 test("Chat sends an SSE request selected from the declared operation", async () => {

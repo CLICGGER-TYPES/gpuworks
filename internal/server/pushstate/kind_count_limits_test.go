@@ -3,6 +3,7 @@ package pushstate
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -162,6 +163,8 @@ func TestOnlyADeclaringModulePushesCountLimits(t *testing.T) {
 
 // The rows outlive the core and the module: a restarted core enforces them
 // from its first answer, before the module pushes again, notices included.
+// A build without the module counts none of them, even with a plugin
+// package of the module's id installed (ADR 0136 decision 11.9).
 func TestCountLimitsSurviveACoreRestart(t *testing.T) {
 	dsn := durableDSN(t)
 	h := newHarness(t, openStore(t, dsn), newFakeClock("2026-12-01T00:00:00Z"), withModules(quota)).load().run()
@@ -183,6 +186,15 @@ func TestCountLimitsSurviveACoreRestart(t *testing.T) {
 				got[i].Notice != nil && (got[i].Notice.Code != was[i].Notice.Code || got[i].Notice.Params["seats"] != int64(3)) {
 				t.Fatalf("tenant %d row %d after the restart = %+v, want %+v", tenant, i, got[i], was[i])
 			}
+		}
+	}
+
+	plugin := newHarness(t, openStore(t, dsn), newFakeClock("2026-12-01T02:00:00Z"), func(c *Config) {
+		c.Packages = append(slices.Clone(allPackages), Package{ID: quota.Name, Publisher: extapi.ProjectPublisher, Verified: true})
+	}).load()
+	for _, tenant := range []uint{2, 3} {
+		if got := rowsOfLimits(plugin.s, tenant); len(got) != 0 {
+			t.Fatalf("tenant %d with a plugin of the module's id = %+v, want none", tenant, got)
 		}
 	}
 }

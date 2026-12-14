@@ -1,0 +1,52 @@
+#pragma once
+#include <musa.h>
+#include <cstdlib>
+#include <cstdint>
+
+extern "C" {
+#ifndef CUDA_SUCCESS
+  #define CUDA_SUCCESS MUSA_SUCCESS
+#endif
+#ifndef CUDA_ERROR_NOT_PERMITTED
+  #define CUDA_ERROR_NOT_PERMITTED MUSA_ERROR_NOT_PERMITTED
+#endif
+#ifndef CUDA_ERROR_NOT_SUPPORTED
+  #define CUDA_ERROR_NOT_SUPPORTED MUSA_ERROR_NOT_SUPPORTED
+#endif
+
+typedef MUdevice CUdevice;
+typedef MUdeviceptr CUdeviceptr;
+typedef MUresult CUresult;
+typedef MUcontext CUcontext;
+typedef MUstream CUstream;
+typedef MUmemGenericAllocationHandle CUmemGenericAllocationHandle;
+typedef MUmemAllocationGranularity_flags CUmemAllocationGranularity_flags;
+typedef MUmemAllocationProp CUmemAllocationProp;
+typedef MUmemAccessDesc CUmemAccessDesc;
+
+#define CU_MEM_ALLOCATION_TYPE_PINNED MU_MEM_ALLOCATION_TYPE_PINNED
+#define CU_MEM_LOCATION_TYPE_DEVICE MU_MEM_LOCATION_TYPE_DEVICE
+#define CU_MEM_ACCESS_FLAGS_PROT_READWRITE MU_MEM_ACCESS_FLAGS_PROT_READWRITE
+#define CU_MEM_ALLOC_GRANULARITY_MINIMUM MU_MEM_ALLOC_GRANULARITY_MINIMUM
+#define CU_MEM_ALLOCATION_COMP_NONE MU_MEM_ALLOCATION_COMP_NONE
+#define CU_MEM_HANDLE_TYPE_FABRIC MU_MEM_HANDLE_TYPE_FABRIC
+#define CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR MU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR
+#define CU_DEVICE_ATTRIBUTE_GPU_DIRECT_RDMA_WITH_CUDA_VMM_SUPPORTED MU_DEVICE_ATTRIBUTE_GPU_DIRECT_RDMA_WITH_MUSA_VMM_SUPPORTED
+#define CU_DEVICE_ATTRIBUTE_HANDLE_TYPE_FABRIC_SUPPORTED MU_DEVICE_ATTRIBUTE_HANDLE_TYPE_FABRIC_SUPPORTED
+
+#define cuGetErrorString muGetErrorString
+#define cuCtxGetCurrent muCtxGetCurrent
+#define cuCtxSetCurrent muCtxSetCurrent
+#define cuDevicePrimaryCtxRetain muDevicePrimaryCtxRetain
+#define cuDeviceGetAttribute muDeviceGetAttribute
+#define cuMemGetAllocationGranularity muMemGetAllocationGranularity
+#define cuMemCreate muMemCreate
+#define cuMemAddressReserve muMemAddressReserve
+#define cuMemMap muMemMap
+#define cuMemSetAccess muMemSetAccess
+#define cuMemUnmap muMemUnmap
+#define cuMemRelease muMemRelease
+#define cuMemAddressFree muMemAddressFree
+#define cuMemExportToShareableHandle muMemExportToShareableHandle
+#define cuMemImportFromShareableHandle muMemImportFromShareableHandle
+}

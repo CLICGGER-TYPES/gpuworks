@@ -736,5 +736,205 @@ specs:
       endpoint: /metrics
       inherit: vllm
   shm_bytes: 536870912000
+# Eight Hygon BW (gfx936, 64 GiB/card) with W8A8 INT8 weights plus incoai's
+# DFlash2 block-diffusion draft (block size 8) on the pre-patched
+# gpuworks-runner:dtk26.04-sglang0.5.23-r3 image (fused HCU mHC pre/post,
+# HCU FusedRMSNormGated, BW1000 E=36 N=2048 W8A8 MoE tuning configs, KDA/kpool
+# fixes). Native HSW CustomAllreduce (--custom-all-reduce-backend native)
+# replaces AiterCustomAllreduce. Measured on 8x BW1000: 59.5 tok/s chat /
+# 90.5 tok/s code / 73.0 tok/s math (7.18x over baseline), 717.1 tok/s at
+# 32 concurrent requests, GSM8K 97% (first 100, thinking on), NIAH 4K-30K 5/5.
+- name: w8a8-sglang-hygon-bw-tp8-dflash2
+  display_name_zh_cn: 海光 BW · W8A8 · 8 卡 · 128K · DFlash2 极速
+  display_name_en: Hygon BW · W8A8 · 8 cards · 128K · DFlash2
+  scenario: latency
+  engine: sglang
+  image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r3
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r3
+  - quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r3
+  weights:
+    quantization: w8a8
+    sources:
+    - modelscope:
+        repo_id: Apsara-Stack/GLM-5.3-Flash-INT8
+        revision: 0414ee75a9f87d7f7c0a072fe9311772ec5efed9
+  weight_bytes: 328823316031
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])BW(?:[_ -]?[0-9]+)?([^A-Za-z0-9_-]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '${TP_SIZE}'
+  - --page-size
+  - '64'
+  - --dsa-prefill-backend
+  - flashmla_sparse
+  - --dsa-decode-backend
+  - flashmla_sparse
+  - --custom-all-reduce-backend
+  - native
+  - --context-length
+  - '131072'
+  - --mem-fraction-static
+  - '0.80'
+  - --chunked-prefill-size
+  - '4096'
+  - --max-running-requests
+  - '64'
+  - --cuda-graph-max-bs-decode
+  - '32'
+  - --reasoning-parser
+  - glm45
+  - --tool-call-parser
+  - glm47
+  - --enable-metrics
+  - --enable-cache-report
+  - --speculative-algorithm
+  - DFLASH
+  - --speculative-draft-model-path
+  - /models/draft
+  - --speculative-dflash-block-size
+  - '8'
+  - --speculative-draft-kv-cache-dtype
+  - bf16
+  - --speculative-use-block-verification
+  env:
+    SGLANG_USE_LIGHTOP: '1'
+    SGLANG_USE_FUSED_SILU_MUL_QUANT: '1'
+    NCCL_IB_DISABLE: '1'
+  pre_start_script: |
+    . /opt/hyhal/env.sh
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: w8a8
+      sources:
+      - modelscope:
+          repo_id: Apsara-Stack/GLM-5.3-Flash-INT8
+          revision: 0414ee75a9f87d7f7c0a072fe9311772ec5efed9
+    weight_bytes: 328823316031
+    mount_path: /model
+  - name: draft
+    role: speculative_draft
+    model_id: incoai/glm-5.3-flash-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - modelscope:
+          repo_id: incoai/GLM-5.3-Flash-DFlash2
+          revision: 27c136473763a099809624a19c494c95a46e7c27
+    weight_bytes: 2342462506
+    mount_path: /models/draft
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 8 cards of one node")
+          if gpu.min_memory_gib < 63:
+              return reject("needs eight cards with at least 64 GB each")
+          return accept(gpu_memory_mib_per_device=53248, variables={"TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Four Hygon BW (gfx936, 64 GiB/card) with W4A8 INT4/INT8 dynamic weights and
+# built-in EAGLE/MTP speculative decoding (layer 45) on
+# gpuworks-runner:dtk26.04-sglang0.5.23-r3. The checkpoint applies a block-128
+# Sylvester Hadamard transform to routed expert down_proj inputs (declared under
+# kunlun_online_transforms); SGLANG_W4A8_MOE_DOWN_HADAMARD_SIZE=128 activates
+# the fused BF16-MFMA SiLU*up+H128+INT8 quant kernel in standard TP4+EP4
+# DeepGEMM dispatch. Measured on 4x BW1000: 46.0-55.7 tok/s single stream
+# (mean accept length 3.26), 426.2 tok/s at 32 concurrent requests, GSM8K 99%
+# (first 100, thinking on), NIAH 4K-30K 5/5 cold + 92.3% hot prefix reuse.
+- name: w4a8-sglang-hygon-bw-tp4-eagle
+  display_name_zh_cn: 海光 BW · W4A8 · 4 卡 · 64K · EAGLE 投机解码
+  display_name_en: Hygon BW · W4A8 · 4 cards · 64K · EAGLE speculative
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r3
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r3
+  - quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r3
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: baidu-aicapx/GLM-5.3-Flash-MoE-W4A8-INT8-Dynamic
+        revision: 4cc40f212714b51694ab1713ca6f086c214ed6c6
+  weight_bytes: 173887381035
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])BW(?:[_ -]?[0-9]+)?([^A-Za-z0-9_-]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '${TP_SIZE}'
+  - --page-size
+  - '64'
+  - --moe-runner-backend
+  - deep_gemm
+  - --custom-all-reduce-backend
+  - native
+  - --context-length
+  - '65536'
+  - --mem-fraction-static
+  - '0.85'
+  - --mamba-ssm-dtype
+  - bfloat16
+  - --mamba-full-memory-ratio
+  - '1.5'
+  - --chunked-prefill-size
+  - '4096'
+  - --max-running-requests
+  - '64'
+  - --cuda-graph-max-bs-decode
+  - '32'
+  - --speculative-algorithm
+  - EAGLE
+  - --speculative-num-steps
+  - '3'
+  - --speculative-eagle-topk
+  - '1'
+  - --speculative-num-draft-tokens
+  - '4'
+  - --reasoning-parser
+  - glm45
+  - --tool-call-parser
+  - glm47
+  - --enable-metrics
+  - --enable-cache-report
+  env:
+    SGLANG_W4A8_MOE_DOWN_HADAMARD_SIZE: '128'
+    SGLANG_USE_FUSED_SILU_MUL_QUANT: '1'
+    NCCL_IB_DISABLE: '1'
+  pre_start_script: |
+    . /opt/hyhal/env.sh
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 4 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 4 cards of one node")
+          if gpu.min_memory_gib < 63:
+              return reject("needs four cards with at least 64 GB each")
+          return accept(gpu_memory_mib_per_device=55296, variables={"TP_SIZE": 4, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 readme_zh_cn: README.zh-CN.md
 readme_en: README.en.md

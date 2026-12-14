@@ -15,8 +15,8 @@ const outcomes = new Set(["runtime_snapshot", "offline", "unsupported", "credent
 const exposureStates = new Set(["ready", "starting", "awaiting_route", "degraded", "disabled", "failed"]);
 const guidance = new Set(["snapshot_scope", "http_scope", "test_from_node", "manual_address_update", "addresses_differ", "configuration_differs", "server_dial_scope"]);
 const checkStages = new Set(["agent_control", "ssh", "configuration", "node_http"]);
-const reasons = new Set(["bad_token", "proto_mismatch", "stale_session", "dns", "connect", "tls", "ws_upgrade", "timeout", "cancelled", "transport", "invalid_configuration", "none"]);
-const rejectReasons = new Set(["bad_token", "proto_mismatch", "stale_session"]);
+const reasons = new Set(["bad_token", "proto_mismatch", "stale_session", "growth_refused", "dns", "connect", "tls", "ws_upgrade", "timeout", "cancelled", "transport", "invalid_configuration", "none"]);
+const rejectReasons = new Set(["bad_token", "proto_mismatch", "stale_session", "growth_refused"]);
 const runtimeFields = ["source", "checked_at", "server_url", "connect_mode", "server_source", "token_present", "control", "data_lane", "outcome", "reason", "retry_at", "proxy", "proxy_url"] as const;
 const runtimeEnums: Record<string, ReadonlySet<string>> = {
   source: new Set(["agent_runtime"]),

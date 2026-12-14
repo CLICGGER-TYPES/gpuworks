@@ -3,6 +3,7 @@ package seed
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -196,30 +197,8 @@ func TestAtlasQwen4CallableLaunchExpandsPlatformVariables(t *testing.T) {
 // /metrics capture from `spark serve` and maps into GPUWorks's inference metric
 // vocabulary.
 func TestAtlasQwen4MetricsMapRealExpositionFamilies(t *testing.T) {
-	raw, err := os.ReadFile("../../../inferencemetrics/testdata/atlas-qwen4.metrics")
-	if err != nil {
-		t.Fatal(err)
-	}
-	exposed := map[string]bool{}
-	types := map[string]string{}
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if fields := strings.Fields(line); len(fields) == 4 && fields[0] == "#" && fields[1] == "TYPE" {
-			types[fields[2]] = fields[3]
-			continue
-		}
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		name, _, _ := strings.Cut(line, " ")
-		name, _, _ = strings.Cut(name, "{")
-		exposed[name] = true
-		for _, suffix := range []string{"_bucket", "_sum", "_count"} {
-			if trimmed, ok := strings.CutSuffix(name, suffix); ok {
-				exposed[trimmed] = true
-			}
-		}
-	}
+	capture := readAtlasQwen4Capture(t)
+	exposed, types := capture.exposed, capture.types
 
 	for _, specName := range atlasQwen4AllSpecs {
 		_, spec := catalogSpec(t, atlasQwen4Model, specName)
@@ -240,6 +219,112 @@ func TestAtlasQwen4MetricsMapRealExpositionFamilies(t *testing.T) {
 			// gauge, never on a counter that the monitor would take a rate of.
 			if got := types[family]; got != string(definition.Kind) {
 				t.Errorf("%s maps %s family %q to %s metric %q", specName, got, source, definition.Kind, target.To)
+			}
+		}
+	}
+}
+
+// atlasQwen4Capture is the real /metrics response from `spark serve` in
+// internal/inferencemetrics/testdata/atlas-qwen4.metrics.
+type atlasQwen4Capture struct {
+	exposed map[string]bool   // family names, histogram suffixes folded in
+	types   map[string]string // family -> # TYPE
+	series  []string          // sample lines, name and labels without the value
+}
+
+func readAtlasQwen4Capture(t *testing.T) atlasQwen4Capture {
+	t.Helper()
+	raw, err := os.ReadFile("../../../inferencemetrics/testdata/atlas-qwen4.metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture := atlasQwen4Capture{exposed: map[string]bool{}, types: map[string]string{}}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if fields := strings.Fields(line); len(fields) == 4 && fields[0] == "#" && fields[1] == "TYPE" {
+			capture.types[fields[2]] = fields[3]
+			continue
+		}
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		series, _, _ := strings.Cut(line, " ")
+		capture.series = append(capture.series, series)
+		name, _, _ := strings.Cut(series, "{")
+		capture.exposed[name] = true
+		for _, suffix := range []string{"_bucket", "_sum", "_count"} {
+			if trimmed, ok := strings.CutSuffix(name, suffix); ok {
+				capture.exposed[trimmed] = true
+			}
+		}
+	}
+	return capture
+}
+
+// Some Atlas families only carry data under a particular launch. Mapping one
+// on a spec that launches differently is not harmless: monitoring then shows a
+// flat 0% hit rate where it should show no data, or a speculative-decoding
+// panel that can never fill.
+var atlasQwen4LaunchGatedFamilies = []struct {
+	prefix string // family name prefix
+	flag   string // the `spark serve` argument the spec must pass
+	value  string // the argument's value; empty for a bare flag
+}{
+	// The prefix cache counts hits only when it is on; without
+	// --enable-prefix-caching=true the families are still exposed, pinned at 0
+	// (the capture shows hits and misses both 0).
+	{prefix: "atlas_prefix_cache_", flag: "--enable-prefix-caching", value: "true"},
+	// The vllm:spec_decode_* token counters come from the DFlash2 path. The
+	// native MTP path (--speculative --num-drafts N) reports only
+	// atlas_spec_decode_verify_total{k,outcome}; the capture has them because
+	// it was taken from a DFlash2 launch, which the test checks below.
+	{prefix: "vllm:spec_decode_", flag: "--dflash"},
+}
+
+// Every family an Atlas spec maps is one its own launch arguments make the
+// engine fill: prefix-cache families only with prefix caching on, the vLLM
+// speculative-decoding token counters only on the DFlash2 path.
+func TestAtlasQwen4MetricsMapOnlyFamiliesTheLaunchFills(t *testing.T) {
+	capture := readAtlasQwen4Capture(t)
+
+	// The capture is evidence for the vllm:spec_decode_* families only as far
+	// as it came from a DFlash2 launch: every speculative verify it counted
+	// must be a DFlash2 one.
+	verifies := 0
+	for _, series := range capture.series {
+		if !strings.HasPrefix(series, "atlas_spec_decode_verify_total{") {
+			continue
+		}
+		verifies++
+		if !strings.Contains(series, `k="dflash"`) {
+			t.Errorf("capture series %s is not a DFlash2 verify; the capture no longer shows which launch fills vllm:spec_decode_*", series)
+		}
+	}
+	if verifies == 0 {
+		t.Error("capture has no atlas_spec_decode_verify_total series to tell which speculative path it came from")
+	}
+
+	for _, specName := range atlasQwen4AllSpecs {
+		_, spec := catalogSpec(t, atlasQwen4Model, specName)
+		if spec.API == nil || spec.API.Metrics == nil {
+			t.Fatalf("%s has no api.metrics mapping", specName)
+		}
+		for source := range spec.API.Metrics.Map {
+			for _, gate := range atlasQwen4LaunchGatedFamilies {
+				if !strings.HasPrefix(source, gate.prefix) {
+					continue
+				}
+				launched := slices.Contains(spec.Args, gate.flag)
+				if gate.value != "" {
+					launched = containsPair(spec.Args, gate.flag, gate.value)
+				}
+				if !launched {
+					want := gate.flag
+					if gate.value != "" {
+						want += "=" + gate.value
+					}
+					t.Errorf("%s maps %q, which only carries data with %s, and the spec does not pass it", specName, source, want)
+				}
 			}
 		}
 	}

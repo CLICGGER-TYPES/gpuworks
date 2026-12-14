@@ -27,6 +27,9 @@ type TenantSummary struct {
 	// Name is the tenant's display name.
 	Name      string
 	CreatedAt time.Time
+	// Disabled is the tenant's disable, nil while it is enabled (ADR 0100
+	// decision 5).
+	Disabled *TenantDisable
 }
 
 // TenantDirectoryPage is one page of TenantDirectory.
@@ -47,16 +50,13 @@ func (s *Store) TenantDirectory(ctx context.Context, cursor TenantID, limit int)
 	if limit < 1 || limit > MaxTenantReadBatch {
 		return TenantDirectoryPage{}, ErrTenantReadBatch
 	}
-	var rows []TenantSummary
+	var rows []tenantRow
 	if err := s.reader().WithContext(ctx).Raw(tenantDirectorySQL, cursor, limit+1).Scan(&rows).Error; err != nil {
 		return TenantDirectoryPage{}, err
 	}
-	page := TenantDirectoryPage{Tenants: rows}
-	if page.Tenants == nil {
-		page.Tenants = []TenantSummary{}
-	}
+	page := TenantDirectoryPage{Tenants: tenantSummaries(rows)}
 	if len(rows) > limit {
-		page.Tenants = rows[:limit]
+		page.Tenants = page.Tenants[:limit]
 		page.Next = rows[limit-1].ID
 	}
 	return page, nil
@@ -65,35 +65,35 @@ func (s *Store) TenantDirectory(ctx context.Context, cursor TenantID, limit int)
 // TenantBySlug is the tenant whose slug is slug, read by its unique index
 // on the read pool; ErrTenantNotFound when there is none.
 func (s *Store) TenantBySlug(ctx context.Context, slug string) (TenantSummary, error) {
-	var rows []TenantSummary
+	var rows []tenantRow
 	if err := s.reader().WithContext(ctx).Raw(tenantBySlugSQL, slug).Scan(&rows).Error; err != nil {
 		return TenantSummary{}, err
 	}
 	if len(rows) == 0 {
 		return TenantSummary{}, ErrTenantNotFound
 	}
-	return rows[0], nil
+	return rows[0].summary(), nil
 }
 
 // TenantByID is the tenant whose id is id, read by its primary key on the
 // read pool; ErrTenantNotFound when there is none.
 func (s *Store) TenantByID(ctx context.Context, id TenantID) (TenantSummary, error) {
-	var rows []TenantSummary
+	var rows []tenantRow
 	if err := s.reader().WithContext(ctx).Raw(tenantByIDSQL, id).Scan(&rows).Error; err != nil {
 		return TenantSummary{}, err
 	}
 	if len(rows) == 0 {
 		return TenantSummary{}, ErrTenantNotFound
 	}
-	return rows[0], nil
+	return rows[0].summary(), nil
 }
 
 // tenantDirectorySQL reads one page of tenants by primary-key range; it asks
 // for one row more than the page to know whether another follows.
-const tenantDirectorySQL = `SELECT id, slug, name, created_at FROM tenants WHERE id > ? ORDER BY id LIMIT ?`
+const tenantDirectorySQL = `SELECT ` + tenantColumns + ` FROM tenants WHERE id > ? ORDER BY id LIMIT ?`
 
 // tenantBySlugSQL reads one tenant through the unique index on slug.
-const tenantBySlugSQL = `SELECT id, slug, name, created_at FROM tenants WHERE slug = ?`
+const tenantBySlugSQL = `SELECT ` + tenantColumns + ` FROM tenants WHERE slug = ?`
 
 // tenantByIDSQL reads one tenant by its primary key.
-const tenantByIDSQL = `SELECT id, slug, name, created_at FROM tenants WHERE id = ?`
+const tenantByIDSQL = `SELECT ` + tenantColumns + ` FROM tenants WHERE id = ?`

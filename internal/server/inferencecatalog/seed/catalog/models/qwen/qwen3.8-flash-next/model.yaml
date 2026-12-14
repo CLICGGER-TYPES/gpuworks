@@ -702,5 +702,64 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: fp8-vllm-mthreads-s4000-tp8
+  display_name_zh_cn: MTT S4000 · FP8 · 8 卡 (TP8 + EP8)
+  display_name_en: MTT S4000 · FP8 · 8 GPUs (TP8 + EP8)
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm0.28.1.dev29-r2
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.8-Flash-Next-FP8
+        revision: 236dfdf285828023ca3bcd3f37366c58a3469b13
+    - modelscope:
+        repo_id: Qwen/Qwen3.8-Flash-Next-FP8
+        revision: af6a4751618abac9ffb2874d1ae97dbf40c4675b
+  weight_bytes: 185523317458
+  gpus:
+    vendor: mthreads
+    name: (^|[^A-Za-z0-9])MTT[ _-]?S4000([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --enable-expert-parallel
+  - --no-enable-prefix-caching
+  - --enforce-eager
+  - --gpu-memory-utilization
+  - '0.85'
+  - --max-model-len
+  - '16384'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  performance_tradeoffs:
+  - param: --no-enable-prefix-caching
+    reason: model_architecture_requires
+    detail_en: Qwen4Exp hybrid QSA/GDN circular-buffer KV cache on MUSA vLLM 0.28.1 requires disabling automatic prefix caching.
+    detail_zh: MUSA vLLM 0.28.1 上 Qwen4Exp 的 QSA/GDN 混合循环缓冲 KV Cache 需要关闭自动前缀缓存。
+  - param: --enforce-eager
+    reason: hardware_plugin_requires
+    detail_en: Multi-GPU MUSA Graph replay on MUSA 5.1.0 (driver 5.2.0-server) hangs after initial decode steps on 48-layer TP8/EP8 models; eager execution with native mp_22 FP8 kernels preserves stability and KV cache headroom.
+    detail_zh: MUSA 5.1.0（驱动 5.2.0-server）在 48 层 TP8/EP8 大模型的多卡 MUSA Graph 重放下会挂起；使用 eager 模式配合原生 mp_22 FP8 内核可保持稳定并保留充足 KV Cache 空间。
+  env:
+    VLLM_ENGINE_READY_TIMEOUT_S: '1800'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("MTT S4000 FP8 recipe requires exactly 8 GPUs (TP=8 + EP=8 for 128-block FP8 alignment)")
+          if gpu.min_memory_gib < 44:
+              return reject("each MTT S4000 GPU requires 48 GiB memory")
+          return accept(gpu_memory_mib_per_device=42500, variables={"GPU_COUNT": 8, "TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 readme_zh_cn: README.zh-CN.md
 readme_en: README.en.md

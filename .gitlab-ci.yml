@@ -1338,6 +1338,40 @@ l4-ppu-sglang-gateway-stability:
       when: manual
     - when: never
 
+# Enable the pool only after a dedicated, protected MetaX shell runner is
+# registered with this tag. The hardware lane uses the host's mx-smi, so it
+# runs directly on the runner and does not inherit cloud provisioning hooks.
+l4-metax-pool-inventory-processes:
+  stage: l4-acceptance
+  tags:
+    - gpuworks-metax-pool
+  resource_group: gpuworks-metax-pool
+  timeout: 15m
+  needs:
+    - job: core-ui
+      artifacts: true
+    - job: core-test
+      artifacts: false
+    - job: core-vet
+      artifacts: false
+    - job: core-lint
+      artifacts: false
+  environment:
+    name: hardware-test/metax-pool/inventory-processes
+    action: prepare
+  rules:
+    - if: '$GPUWORKS_METAX_POOL == "1" && $CI_COMMIT_REF_PROTECTED == "true" && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")'
+      when: on_success
+      allow_failure: false
+    - when: never
+  script:
+    - |
+      if [ "${GPUWORKS_REAL_METAX:-}" != "1" ]; then
+        echo "GPUWORKS_REAL_METAX=1 is required on the authorized MetaX runner" >&2
+        exit 1
+      fi
+    - make test-l4-metax-pool-inventory-processes GO_TEST_FLAGS=
+
 # Full Gitee deployment/chat is intentionally opt-in. The capability job above
 # remains the nightly signal; this long, network-heavy acceptance is only
 # started explicitly from a web/API pipeline or an MR manual action.

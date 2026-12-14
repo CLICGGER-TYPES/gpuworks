@@ -1,0 +1,92 @@
+# vLLM-Omni 0.30.0 on MUSA (Moore Threads MTT S4000, arch mp_22 / Chunxiao),
+# layered directly on gpuworks-runner:musa5.1.0-s4000-vllm0.28.1.dev29-r2 so
+# all 11.7 GB of base layers deduplicate in the registry.
+#
+# Additions over the S4000 vLLM base:
+#   1. vllm-omni 0.30.0 + diffusers 0.40.0 + accelerate 1.12.0 + pure-Python
+#      diffusion/audio dependencies + CPU-only torchaudio 2.9.1+cpu (matching
+#      torch 2.9.1 without libtorch_cuda.so).
+#   2. patch_omni_musa_028.py: MUSAOmniPlatform detection via torch_musa,
+#      vllm 0.30 -> 0.28.1 entrypoint/layout shims, Python 3.10 duplex slots
+#      compatibility, MiniMax-H3 AudioVAE CPU fallback (torch_musa lacks
+#      aten::_conv_depthwise2d), and SequentialOffloadHook MUSA blocking D2H.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+USER root
+
+ARG ENGINE_VERSION="0.30.0"
+ARG VLLM_ENGINE_VERSION="0.28.1.dev29"
+ARG VLLM_OMNI_VERSION="0.30.0"
+ARG FRAMEWORK_VERSION="5.1.0"
+ARG IMAGE_ID
+ARG IMAGE_REVISION
+ARG REQUIRES="engine omni mooncake"
+
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    GPUWORKS_EXPECT_ENGINE=vllm \
+    GPUWORKS_EXPECT_ENGINE_VERSION=${VLLM_ENGINE_VERSION}
+
+COPY musa/s4000/patch_omni_musa_028.py /tmp/musa_omni/patch_omni_musa_028.py
+
+ARG PYPI_INDEX_URL="https://pypi.org/simple"
+
+RUN unset PIP_INDEX_URL \
+    && python3 -m pip install --no-cache-dir --no-deps \
+        --index-url "${PYPI_INDEX_URL}" \
+        "vllm-omni==${VLLM_OMNI_VERSION}" \
+        diffusers==0.40.0 \
+        accelerate==1.12.0 \
+        janus==2.0.0 \
+        gguf==0.19.0 \
+        torchsde==0.2.6 \
+        x-transformers==2.34.4 \
+        trampoline==0.1.2 \
+        einx==0.4.3 \
+    && python3 -m pip install --no-cache-dir \
+        --index-url "${PYPI_INDEX_URL}" \
+        msgpack==1.2.4 \
+        imageio==2.38.0 \
+        imageio-ffmpeg==0.8.2 \
+        soundfile==0.14.0 \
+        einops==0.8.2 \
+        ftfy==6.3.1 \
+    && python3 -m pip install --no-cache-dir --no-deps \
+        --index-url https://download.pytorch.org/whl/cpu \
+        torchaudio==2.9.1 \
+    && python3 /tmp/musa_omni/patch_omni_musa_028.py \
+    && python3 -m py_compile \
+        /usr/local/lib/python3.10/dist-packages/vllm_omni/platforms/__init__.py \
+        /usr/local/lib/python3.10/dist-packages/vllm_omni/platforms/musa/platform.py \
+        /usr/local/lib/python3.10/dist-packages/vllm_omni/diffusion/distributed/group_coordinator.py \
+        /usr/local/lib/python3.10/dist-packages/vllm_omni/patch.py \
+        /usr/local/lib/python3.10/dist-packages/vllm_omni/engine/duplex/commands.py \
+        /usr/local/lib/python3.10/dist-packages/vllm_omni/diffusion/models/minimax_h3/vae.py \
+        /usr/local/lib/python3.10/dist-packages/vllm_omni/diffusion/offloader/sequential_backend.py \
+    && rm -rf /tmp/musa_omni
+
+COPY musa/write_manifest.py /opt/gpuworks/musa/write_manifest.py
+COPY shared/assert_requires.sh /opt/gpuworks/shared/assert_requires.sh
+COPY licenses/Apache-2.0.txt /opt/gpuworks/licenses/Apache-2.0.txt
+
+RUN IMAGE_ID="${IMAGE_ID}" \
+    IMAGE_REVISION="${IMAGE_REVISION}" \
+    ENGINE=vllm \
+    ENGINE_VERSION="${VLLM_ENGINE_VERSION}" \
+    FRAMEWORK_VERSION="${FRAMEWORK_VERSION}" \
+    REQUIRES="${REQUIRES}" \
+    python3 /opt/gpuworks/musa/write_manifest.py \
+    && REQUIRES="${REQUIRES}" ENGINE=vllm ENGINE_VERSION="${VLLM_ENGINE_VERSION}" \
+       OMNI_VERSION="${VLLM_OMNI_VERSION}" \
+       bash /opt/gpuworks/shared/assert_requires.sh
+
+ENV PIP_INDEX_URL=""
+
+LABEL org.opencontainers.image.title="gpuworks-runner" \
+      org.opencontainers.image.vendor="gpuworks" \
+      org.opencontainers.image.revision="${IMAGE_REVISION}" \
+      io.gpuworks.image.id="${IMAGE_ID}" \
+      io.gpuworks.engine="vllm-omni" \
+      io.gpuworks.engine.version="${ENGINE_VERSION}" \
+      io.gpuworks.framework="musa" \
+      io.gpuworks.framework.version="${FRAMEWORK_VERSION}" \
+      io.gpuworks.requires="${REQUIRES}"

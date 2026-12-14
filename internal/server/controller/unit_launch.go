@@ -20,6 +20,11 @@ import (
 // and image is re-checked.
 const groupPollInterval = 10 * time.Second
 
+// tenantHoldRecheck is how soon a deployment its disabled tenant holds is
+// looked at again (tenant_wait.go): enabling the tenant queues it at once,
+// so this is only the backstop for an event the bus coalesced away.
+const tenantHoldRecheck = time.Minute
+
 // imagePrePuller pulls an image onto a node ahead of any launch; the hub
 // implements it (hub.PullImage) and records the result on the image's node
 // row.
@@ -86,6 +91,11 @@ type rankLaunch struct {
 // - and records why, so the replica waits for room. It reports whether the
 // generation was written.
 func (c *Controller) launchGeneration(ctx context.Context, deployment *unitDeployment, model *store.Model, slot planning.UnitSlot, nodes []*store.Node, attempt int, rec *replicaRecovery) (bool, error) {
+	// Read again just before the write: a tenant disabled while the pass
+	// picked nodes gets nothing written (tenant_wait.go).
+	if c.tenantHolds(deployment.dep) {
+		return false, nil
+	}
 	if refused := c.refuseSharedNode(deployment.dep, nodes); refused {
 		return false, nil
 	}

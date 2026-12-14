@@ -92,7 +92,7 @@ func TestAccountLockMigrationAddsTheLockAndItsMarker(t *testing.T) {
 		t.Fatalf("%d rows carry a lock after the migration (%v)", locked, err)
 	}
 	assertAccountLockColumns(t, accountSchema(t, db)["users"])
-	if got := accountStatesMarkers(t, db); len(got) != 1 || got[0].Version != AccountStatesMarkerVersion || got[0].WrittenBy != version.Version || got[0].UpdatedAt.IsZero() {
+	if got := accountStatesMarkers(t, db); len(got) != 1 || got[0].Version != AccountStatesLockVersion || got[0].WrittenBy != version.Version || got[0].UpdatedAt.IsZero() {
 		t.Fatalf("account_states marker = %+v, want version 1 written by %s", got, version.Version)
 	}
 	assertLockConstraints(t, db)

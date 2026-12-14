@@ -20,7 +20,7 @@ import (
 // A base URL that is not an http or https origin is a wrong request; a model
 // that declares no operation has no request to show, which is the
 // deployment's present state.
-func RequestExample(dep *store.Deployment, model *store.Model, baseURL string) (inferenceapi.Example, error) {
+func RequestExample(st *store.Store, dep *store.Deployment, model *store.Model, baseURL string) (inferenceapi.Example, error) {
 	var at *inferenceapi.ExampleBaseURL
 	if baseURL != "" {
 		parsed, err := inferenceapi.ParseExampleBaseURL(baseURL)
@@ -30,7 +30,7 @@ func RequestExample(dep *store.Deployment, model *store.Model, baseURL string) (
 		}
 		at = &parsed
 	}
-	contract := inferenceapi.ModelContract(model)
+	contract := inferenceapi.WithTemplateSpeechExamples(st, dep, inferenceapi.ModelContract(model))
 	if len(contract.Operations) == 0 {
 		// A callable engine with interfaces of its own: its first declared
 		// route, on the deployment's own address.

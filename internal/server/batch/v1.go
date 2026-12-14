@@ -23,7 +23,8 @@ import (
 // account (its role, tenant and the action restrictions in force), which
 // every route's action is checked against (V1RouteActions, ADR 0101
 // decision 2). The error is ErrInvalidAPIKey when the key is missing or
-// invalid, ErrUserDisabled when its account is disabled, and any other
+// invalid, ErrTenantDisabled when its tenant is disabled, ErrUserDisabled
+// when its account is disabled, and any other
 // error when the key could not be checked; the response has not been
 // written.
 type Authenticate func(r *http.Request) (Owner, auth.Claims, error)
@@ -34,6 +35,15 @@ var ErrInvalidAPIKey = errors.New("invalid or missing API key")
 // ErrUserDisabled is Authenticate's answer for a valid key whose account is
 // disabled (ADR 0085 decision 7).
 var ErrUserDisabled = errors.New("the API key's account is disabled")
+
+// ErrTenantDisabled is Authenticate's answer for a valid key whose tenant is
+// disabled, and the repository's for a batch created in a disabled tenant
+// (ADR 0100 decision 5).
+var ErrTenantDisabled = errors.New("the tenant is disabled")
+
+// tenantDisabled is CreateBatch's refusal in a disabled tenant: no new batch
+// is admitted, and the ones admitted before run on.
+var tenantDisabled = &Error{Status: 409, Type: "invalid_request_error", Code: CodeTenantDisabled, Message: "this tenant is disabled; ask a platform administrator to enable it"}
 
 // keyCheckRetryAfter is the Retry-After, in seconds, of a request whose key
 // could not be checked, as the gateway answers it.
@@ -132,6 +142,10 @@ func (h *v1) authenticate(next http.Handler) http.Handler {
 		owner, claims, err := h.auth(r)
 		if errors.Is(err, ErrInvalidAPIKey) {
 			writeV1Error(w, &Error{Status: 401, Type: "invalid_request_error", Code: "invalid_api_key", Message: "invalid or missing API key"})
+			return
+		}
+		if errors.Is(err, ErrTenantDisabled) {
+			writeV1Error(w, &Error{Status: 403, Type: "permission_error", Code: CodeTenantDisabled, Message: "this tenant is disabled; ask a platform administrator to enable it"})
 			return
 		}
 		if errors.Is(err, ErrUserDisabled) {

@@ -68,6 +68,9 @@ type Credentials struct {
 // rejection as an unexplained EOF.
 type RejectError struct {
 	Reason string
+	// Code is the server's product error code behind Reason
+	// (proto.Reject.Code), empty when it gave none.
+	Code   string
 	Detail string
 }
 

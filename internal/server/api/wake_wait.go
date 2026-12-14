@@ -60,6 +60,9 @@ func wakeWaitParams(w http.ResponseWriter, r *http.Request) (wakeWaitHow, bool) 
 // nothing (409). The caller holds the lifecycle lock.
 func (a *apiHandlers) wakeAndWait(w http.ResponseWriter, r *http.Request, dep *store.Deployment, match planning.UnitMatch, named []store.Instance, whole bool, how wakeWaitHow) {
 	woken, refused, err := planning.OrderWake(a.d.Store, dep, match, named, true, whole, a.wakeOrdered(r))
+	if writeTenantDisabled(w, err) {
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

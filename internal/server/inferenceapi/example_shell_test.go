@@ -83,10 +83,23 @@ func TestCurlExampleKeepsTheServedNameData(t *testing.T) {
 func checkCurlKeepsServedName(t *testing.T, shell, label, served, snippet string) {
 	t.Helper()
 	dir := t.TempDir()
-	script := "curl() { for a in \"$@\"; do printf 'ARG %s\\n' \"$a\"; done; }\n" +
-		"websocat() { curl \"$@\"; }\n" +
-		"GPUWORKS_URL=https://env.example.com GPUWORKS_WS_URL=wss://env.example.com GPUWORKS_API_KEY=key\n" +
-		snippet + "\n"
+	script := `exec 3>&1
+curl() {
+  response=
+  previous=
+  for a in "$@"; do
+    printf 'ARG %s\n' "$a" >&3
+    if [ "$previous" = --output ]; then response=$a; fi
+    previous=$a
+  done
+  if [ -n "$response" ]; then
+    printf fixture > "$response" && printf 200
+  fi
+}
+websocat() { curl "$@"; }
+GPUWORKS_URL=https://env.example.com GPUWORKS_WS_URL=wss://env.example.com GPUWORKS_API_KEY=test
+export GPUWORKS_URL GPUWORKS_WS_URL GPUWORKS_API_KEY
+` + snippet + "\n"
 	cmd := exec.Command(shell, "-c", script)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
@@ -94,8 +107,17 @@ func checkCurlKeepsServedName(t *testing.T, shell, label, served, snippet string
 		t.Errorf("%s: snippet failed: %v\n%s\n--- snippet\n%s", label, err, out, snippet)
 		return
 	}
-	if entries, _ := os.ReadDir(dir); len(entries) > 0 {
-		t.Errorf("%s: the served name ran a command (%s left behind)\n--- snippet\n%s", label, entries[0].Name(), snippet)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Name() == "speech.wav" {
+			if data, err := os.ReadFile(dir + "/speech.wav"); err == nil && string(data) == "fixture" {
+				continue
+			}
+		}
+		t.Errorf("%s: unexpected output file %s\n--- snippet\n%s", label, entry.Name(), snippet)
 		return
 	}
 	carried, previous := 0, ""

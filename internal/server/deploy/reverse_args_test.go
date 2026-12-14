@@ -75,7 +75,7 @@ func TestReverseArgsRejectsUnknownEngine(t *testing.T) {
 	}
 }
 
-func TestTemplateParamKeysNamesTheKeysOfTheFlagsTheTemplateKeepsWhole(t *testing.T) {
+func TestSharedFlagParamKeys(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		args []string
@@ -108,7 +108,7 @@ func TestTemplateParamKeysNamesTheKeysOfTheFlagsTheTemplateKeepsWhole(t *testing
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			keys, err := TemplateParamKeys(EngineVLLM, test.args)
+			keys, err := SharedFlagParamKeys(EngineVLLM, test.args)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -117,7 +117,7 @@ func TestTemplateParamKeysNamesTheKeysOfTheFlagsTheTemplateKeepsWhole(t *testing
 			}
 		})
 	}
-	if _, err := TemplateParamKeys("not-an-engine", []string{"--dtype", "auto"}); err == nil {
+	if _, err := SharedFlagParamKeys("not-an-engine", []string{"--dtype", "auto"}); err == nil {
 		t.Fatal("an unknown engine has no dictionary and must be an error")
 	}
 }

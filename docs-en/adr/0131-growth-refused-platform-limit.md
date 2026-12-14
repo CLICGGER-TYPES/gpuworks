@@ -1,6 +1,6 @@
 # ADR 0131: The Whole Server Can Refuse Only Growth: `PlatformLimit.Growth` and a Closed List of Growth Writes
 
-Date: 2026-12-07 · Status: Accepted, implemented (GWKS-732); adds to the route classification of the whole server's availability in [Extension Points](../dev/extensions.md#整台-server-的可用性); read with [ADR 0091](0091-reducing-writes-under-a-platform-limit.md)
+Date: 2026-12-07 · Status: Accepted, implemented (GWKS-732); amended 2026-12-11: a node that has never joined is growth at its first connection, refused in the handshake; adds to the route classification of the whole server's availability in [Extension Points](../dev/extensions.md#整台-server-的可用性); read with [ADR 0091](0091-reducing-writes-under-a-platform-limit.md)
 
 ## Background
 
@@ -82,7 +82,7 @@ The limiting party stops the latter with a scheduling holder. While limited, the
 5. **Extension routes and the data plane are served.**
    - An extension's own routes under `/api/v1/x/` are served while growth is refused; the extension decides about its own writes. Serving plugin package and extension writes was confirmed by the product owner on 2026-12-07.
    - The data plane (`/v1/*`, `/api/v1/playground/v1/*`) is served.
-   - The recovery surface is served under any limit, as before, including `kube/enroll` and `slurm/enroll` for clusters that already joined. A new node is a node insert, and the limiting module's insert guard refuses it (as while read-only).
+   - The recovery surface is served under any limit, as before, including `kube/enroll` and `slurm/enroll` for clusters that already joined. A new node is a node insert, and the limiting module's insert guard refuses it (as while read-only). The hub refuses the first connection of a node inserted before the limit that has never joined (amendment of 2026-12-11).
 6. **Every write route has a growth verdict, and a new route without one cannot be merged.**
    - While growth is refused, writes are served by default: a write not on the list goes through. With only the list, a newly added growth route would slip past.
    - So `platform_limit_growth_routes_test.go` pins the growth verdict of every write route. That covers every route inside and outside `/api/v1` whose method is not GET, HEAD or OPTIONS, plus the GETs named in decision 2. Each is marked `growth`, `judged` or `served`.
@@ -140,11 +140,61 @@ The limiting party stops the latter with a scheduling holder. While limited, the
 
 Implemented: `PlatformLimit.Growth` and `Refusal`, `platformGrowthWrites` and its judgements, the guard's growth branch, the edit and PD comparisons with the store in their handlers (`planning.EditGrows`, `planning.PDUpdateGrows`), the `automation` skip and the `SCHEDULE_ACTION_SKIPPED` event, the console manifest's `growth_refused` and its notice, the pinned list `platform_limit_growth_routes_test.go`, the core tests and the contract test `TestGrowthWritesAreRefusedWhileGrowthIsRefused`, and the descriptions in [Extension Points](../dev/extensions.md#整台-server-的可用性), the [API reference](../reference/api.md) and `CONTEXT.md`. The first user is the enterprise license module, which refuses growth when the platform is over quota.
 
-<!-- translation-source-sha256: 75de308fb9fbecbaccac0b4c6674f2746a6b69d899d1081a7a02cbed0f6b40aa # ADR 0131: The Whole Server Can Refuse Only Growth: `PlatformLimit.Growth` and a Closed List of Growth Writes -->
+## Amendment (2026-12-11): A Node That Has Never Joined Is Growth at Its First Connection
+
+### Background
+
+Decision 5 kept the agent's connection route `GET /api/v1/agent/connect` on the recovery surface and left new nodes to the limiting module's insert guard, which refuses them when they are inserted. That misses one kind of node: registered and given its token before the limit tightened, but whose agent never connected. Its row was inserted long ago, so the insert guard never sees it, and the handshake takes a first connection and a reconnect down the same path, authenticating the token and registering the session. So while growth was refused, `POST /api/v1/nodes` and `GET /install.sh` were refused, yet such a node still came online at its first connection, GPU nodes and CPU-only nodes alike; a server_dial node the server dialed did the same.
+
+The gap is one of definition: the limit judged growth by route only, while a node joins not when its row is inserted but when it first connects.
+
+### Decision
+
+1. **A node's first join is growth.**
+   - A node **has joined** when the server has accepted a session of its agent: its row has a last-seen time (`last_seen_at`) and its state has left `connecting` (`store.Node.HasJoined`). A node registered and given its token but never connected has neither.
+   - This is derived from facts already stored; no new persisted fact. Recovery (`recovery`) tells "never connected" by the same rule.
+2. **Refused in the handshake, not on the route.**
+   - The route guard cannot tell which node is connecting (the token is in the handshake's hello), and a server_dial connection never passes a route at all, so the connection route stays on the recovery list.
+   - After authenticating the token and before registering the session, the hub asks the limit once, only for a node that has never joined (`hub.SetJoinRefusal`; when a module limits the server, the app hands it `PlatformLimit.Refusal()`). If it refuses, the hub answers `reject` with `reason` `growth_refused` and the limit's code in the new optional field `code`, the same code `POST /api/v1/nodes` gets under the same limit, and closes. A smoke handshake is refused the same way.
+   - The node keeps the refusal: `last_reject_reason` is `growth_refused`, shown in the node's details and its connection diagnostics, and the next accepted session clears it. The node stays `connecting`.
+   - Nodes that joined before reconnect as always; the limit is not asked.
+3. **Read-only and locked refuse a first join as well.** This is not a new rule; it follows from what those two limits already do: they refuse new nodes, refusing adding a node (`POST /api/v1/nodes`) and enrollment material (`GET /install.sh` and the like) as changes. The first connection of a node that has never joined is the same gap, so it is refused too. `Refusal()` is `Growth` while access is full and each limit's own refusal while read-only or locked, so the code is that limit's (`PLATFORM_READ_ONLY`, `PLATFORM_LOCKED`, or the source's own notice). Nodes that joined before keep reconnecting under both.
+4. **The agent waits; it does not retry in a tight loop.**
+   - The agent treats `growth_refused` as a handshake rejection: like any other it waits 5 minutes before connecting again, and does not enroll again.
+   - Its log names the reason and the code, and says nothing needs to change on the host and that it joins on its own once the limit lifts.
+   - An older agent does not know the reason and waits the same 5 minutes, so no compatibility code is needed.
+   - A server_dial node is retried by the server's redial backoff: 10 s, 30 s, 90 s, 270 s, then every 5 minutes; it starts over at the beginning of each leader term.
+5. **Cost.**
+   - The check uses the node row authentication already read, plus one atomic load of the limit's snapshot; nodes that joined do not ask the limit.
+   - A refused node writes `last_reject_reason` once per attempt. A node whose agent dials writes about once every 5 minutes, given the agent's wait; a server_dial node follows the redial backoff above, 4–5 writes in roughly the first 7 minutes and then one every 5 minutes, starting over each leader term.
+
+### Races
+
+- When a first connection and the limit tightening meet, the moment the handshake asks the limit decides: if nothing refused then, the node joined and is a joined node from then on. This matches a request that arrives before a limit takes effect being served; whether the newly reported cards count is still the limiting side's to count (decision 2, last row).
+- A first connection that fails after asking the limit but before its session is accepted has still not joined, and asks again on its next connection.
+- An SSH install or cloud onboarding job started before the limit tightened waits for the node to come online, which it cannot while the limit is in force, so it fails at its own timeout; once the limit lifts the agent joins on its own, but that job's record may stay failed.
+
+### Consequences
+
+- While growth is refused, nodes registered before the limit that never connected (CPU-only and server_dial nodes included) stay "connecting", and their details show why.
+- Once the limit lifts, nothing has to be done on the hosts: the agent joins at its next retry (within about 5 minutes), and a server_dial node at the server's next redial.
+- The protocol's `reject` gains a reason, `growth_refused`, and an optional field, `code`.
+
+### Tests
+
+- The contract test `TestAFirstConnectionIsRefusedWhileGrowthIsRefused` in `internal/testenv/extmodule/contract_first_join_test.go` runs a real server and real agents:
+  - the first connections of a GPU node, a CPU-only node and a server_dial node are refused, all three have still never joined, and the API reads `last_reject_reason` `growth_refused`;
+  - a joined node reconnects after its agent restarts;
+  - once the limit lifts all three join and the refusal is cleared.
+- The contract test `TestAFirstConnectionIsRefusedWhileReadOnlyOrLocked` (same file): while read-only and while locked, the first connection of a node that has never joined is refused, with `code` `PLATFORM_READ_ONLY` and `PLATFORM_LOCKED` respectively; a joined node keeps reconnecting under both.
+- The hub's `TestAFirstJoinIsRefusedWhileTheServerRefusesGrowth`: the `reject` on the wire carries the limit's code, a smoke handshake is refused as well, no session is registered, and the server's `agent session failed` log line carries the node's uuid and the token's prefix.
+- The agent's `TestAgentWaitsAfterAGrowthRefusalAndJoinsOnceItLifts` and `TestAGrowthRefusalLogsItsCodeAndThatTheAgentWaits`: it waits 5 minutes after a refusal, and its log carries the reason and the code; `TestReenrollAfterRejectGivesAFreshTokenOnlyForAnUnknownOne`: the reason does not make it enroll again; `TestEveryRejectReasonIsReportedByName`: its connection report names the reason.
+
+<!-- translation-source-sha256: 1ab0785d73e8ae82bae3a0425c844bfa399ef80643c60833dc6d8bef5d1fd5ff # ADR 0131: The Whole Server Can Refuse Only Growth: `PlatformLimit.Growth` and a Closed List of Growth Writes -->
 
 <!-- translation-source-sha256: 4ae6792d247f0dadd0be5cfb3a535a7d65de560733f128d0a70deea83e499678 ## Background -->
 
-<!-- translation-source-sha256: 203d52cf782f336bd49f09beae6de3fd4ddffbbdb7e7e0a96e7bd68e73c1431c ## Decision -->
+<!-- translation-source-sha256: de4c7bd68d5364a001d526f4f3dd2f37e55fdf2ac0569bc9171c329e2ad8a0d3 ## Decision -->
 
 <!-- translation-source-sha256: 83a5f4f1781c36d274fcc4e3693079a1267f81bf966f578983c87a6e3fa27d8d ## Extension level -->
 
@@ -152,4 +202,16 @@ Implemented: `PlatformLimit.Growth` and `Refusal`, `platformGrowthWrites` and it
 
 <!-- translation-source-sha256: f0bdc34170b7a95adfb794c47292b79ca2e23a20c7cfbaf4bc33e5dd1f43d22d ## Consequences -->
 
-<!-- translation-source-sha256: 3475093b0df81f23028136eab105e0d3a6e04c46a0ab79d08acc8fca3c30250e ## Implementation status -->
+<!-- translation-source-sha256: f6322060f78b86cdfaeedaa527889c083287e2ec24476177b4f24152fcd2abd5 ## Implementation status -->
+
+<!-- translation-source-sha256: 36029f8607a0d368acdb1ddbdb59a89b378d10eff3e6b842304e4a676335c239 ## Amendment (2026-12-11): A Node That Has Never Joined Is Growth at Its First Connection -->
+
+<!-- translation-source-sha256: bfb0a59cb7082d189f32227fa124061e75b34330e5c0b46a8516745c3852db8e ### Background -->
+
+<!-- translation-source-sha256: aedca75ee0ce7b604058f666184c32565dab0d44bfa7e5935ff22819295eeaac ### Decision -->
+
+<!-- translation-source-sha256: 6ca275a4603d354f1bf58e9d7f14e7faf625d68a3356590bcb487218bdd6b167 ### Races -->
+
+<!-- translation-source-sha256: 0ee7128f5fbf6824ece18fc150e5d464522081313429caeca54b83f1a89adfe5 ### Consequences -->
+
+<!-- translation-source-sha256: 1f5347a2890844bac7f5c5dcd78d36235bc0e00325bc99f5dd00d047d66b8335 ### Tests -->

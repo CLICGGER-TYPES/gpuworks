@@ -40,6 +40,7 @@ func TestEveryHubFieldIsClassified(t *testing.T) {
 		"clusterMember":             "configuration",
 		"runtimeAssetLoader":        "a dependency",
 		"enginePorts":               "a dependency",
+		"joinRefusal":               "a dependency",
 		"onMetrics":                 "a sink",
 		"onLogs":                    "a sink",
 		"onLogsWait":                "a sink",

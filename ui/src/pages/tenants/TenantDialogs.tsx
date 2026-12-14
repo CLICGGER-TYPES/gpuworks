@@ -8,7 +8,8 @@ import { FormField } from "../../ui-kit/form/FormField";
 import { formSubmit } from "../../ui-kit/form/submit";
 import { Notice } from "../../ui-kit/Notice";
 import { PasswordInput } from "../../ui-kit/PasswordInput";
-import { api, type CreatedTenant, type CreateTenantRequest, type Tenant } from "../../api";
+import { RadioGroup, RadioItem } from "../../components/ui/radio-group";
+import { api, TENANT_DISABLE_REASONS, type CreatedTenant, type CreateTenantRequest, type Tenant, type TenantDisableReason } from "../../api";
 import { APIError, apiErrorText } from "../../apiError";
 
 type CreateValues = { slug: string; name: string; username: string; password: string; displayName: string };
@@ -167,6 +168,68 @@ export function RenameTenantDialog({ tenant, onClose, onRenamed }: {
           <DialogFooter>
             <Button variant="ghost" onClick={close} disabled={saving}>{tCommon("actions.cancel")}</Button>
             <Button type="submit" variant="primary" loading={saving}>{t("renameDialog.submit")}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * DisableTenantDialog disables a tenant for the reason chosen, after saying
+ * what that does. The server judges the request; its refusal is shown above
+ * the choice.
+ */
+export function DisableTenantDialog({ tenant, onClose, onDisabled }: {
+  tenant: Tenant | null;
+  onClose: () => void;
+  onDisabled: (tenant: Tenant) => void;
+}) {
+  const { t } = useTranslation("tenants");
+  const { t: tCommon } = useTranslation("common");
+  const [reason, setReason] = useState<TenantDisableReason>("admin");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (tenant) { setReason("admin"); setError(""); }
+  }, [tenant]);
+
+  const close = () => { if (!saving) onClose(); };
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!tenant) return;
+    setSaving(true);
+    setError("");
+    try {
+      onDisabled(await api.disableTenant(tenant.id, reason));
+    } catch (err) {
+      setError(apiErrorText(tCommon, err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open={!!tenant} onOpenChange={(next) => { if (!next) close(); }} disablePointerDismissal>
+      <DialogContent closeButtonLabel={tCommon("actions.close")} closeButtonDisabled={saving} style={dialogStyle}>
+        <DialogHeader>
+          <DialogTitle>{t("disableDialog.title", { name: tenant?.name ?? "" })}</DialogTitle>
+          <DialogDescription>{t("disableDialog.effect")}</DialogDescription>
+        </DialogHeader>
+        <form noValidate onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
+          {error && <Notice tone="danger" title={error} />}
+          <Notice tone="warning" title={t("disableDialog.replicas")} />
+          <div className="flex flex-col gap-2">
+            <span id="tenant-disable-reason" className="text-label text-fg-default">{t("disableDialog.reason")}</span>
+            <RadioGroup aria-labelledby="tenant-disable-reason" value={reason} disabled={saving} onValueChange={(value) => setReason(value as TenantDisableReason)}>
+              {TENANT_DISABLE_REASONS.map((value, index) => <RadioItem key={value} index={index} value={value} label={t(`reason.${value}`)} />)}
+            </RadioGroup>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={close} disabled={saving}>{tCommon("actions.cancel")}</Button>
+            <Button type="submit" variant="destructive" loading={saving}>{t("disableDialog.submit")}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

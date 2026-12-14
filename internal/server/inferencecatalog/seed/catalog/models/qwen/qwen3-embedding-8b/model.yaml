@@ -218,4 +218,35 @@ specs:
     - type: openai.embeddings
       endpoint: /v1/embeddings
       mode: sync
+- name: bf16-vllm-mthreads-s4000
+  display_name_zh_cn: MTT S4000 · BF16
+  display_name_en: MTT S4000 · BF16
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm0.28.1.dev29-r2
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-Embedding-8B
+        revision: 1d8ad4ca9b3dd8059ad90a75d4983776a23d44af
+    - modelscope:
+        repo_id: Qwen/Qwen3-Embedding-8B
+        revision: fcd9221ff0c460fdd81bfd04f4bc5b014e58da5b
+  weight_bytes: 15150576408
+  gpus:
+    vendor: mthreads
+    name: (^|[^A-Za-z0-9])MTT[ _-]?S4000([^A-Za-z0-9]|$)
+  args:
+  - --runner
+  - pooling
+  - --enforce-eager
+  - --gpu-memory-utilization
+  - '0.85'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.embeddings
+      endpoint: /v1/embeddings
+      mode: sync
 input_modalities: [text]

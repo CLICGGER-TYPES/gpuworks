@@ -1,6 +1,6 @@
 # ADR 0102: 按租户与账号的计数上限与资源范围：扩展推表，核心在准入与网关执行，从不驱逐
 
-日期：2026-12-02 · 状态：提议中（依赖 [ADR 0084](0084-extension-levels-and-table-kind-registry.md) 实施步骤 1、2 与 [ADR 0099](0099-resource-ownership-classified.md)；补充 [ADR 0071](0071-installable-extensions.md) 决策 8、13 与 [ADR 0084](0084-extension-levels-and-table-kind-registry.md) 决策 7；与 [ADR 0094](0094-tenant-as-ownership-scope.md)、[ADR 0101](0101-action-authorization.md)、[ADR 0103](0103-metering-facts.md)、[ADR 0105](0105-held-actions.md) 一起读）
+日期：2026-12-02 · 状态：提议中（依赖 [ADR 0084](0084-extension-levels-and-table-kind-registry.md) 实施步骤 1、2 与 [ADR 0099](0099-resource-ownership-classified.md)；补充 [ADR 0071](0071-installable-extensions.md) 决策 8、13 与 [ADR 0084](0084-extension-levels-and-table-kind-registry.md) 决策 7；与 [ADR 0094](0094-tenant-as-ownership-scope.md)、[ADR 0101](0101-action-authorization.md)、[ADR 0103](0103-metering-facts.md)、[ADR 0105](0105-held-actions.md) 一起读）；2026-12-11 修订：决策 4 的 `nodes` 可按账号收窄；2026-12-12 修订：选节点路由也按租户与账号范围之交过滤或标记节点，尚未实施
 
 ## 背景
 
@@ -61,18 +61,19 @@
    2. 启动。`persistGeneration` 在预留外部资源与 `CreateInstances` 之前，用这一代的卡数、显存与副本对两层上限查一次；超出时记下 `scheduler.Reason`，码 `count_limit_reached`，参数 `{dimension, gpu_model, level, limit, used, asked}`，按 `recordReservationRefused` 的方式每个窗口记一次，副本等待，什么都不写。补一个失败实例也是新的启动。调低上限使它低于当前用量时，运行中的实例照常运行，只是不再启动新的（ADR 0071 决策 13）；不为腾出额度去让卡、迁移或停任何实例。唤醒休眠的实例不是启动，不查（休眠实例本来就按醒着计数）。
    3. 网关。`Handler` 在 `authenticate` 之后立刻查，`AuthenticatedHandler`（控制台 playground，计入会话的账号）与进程内请求（批处理代用户发的请求，`proxy/inprocess.go`）同样查：一次原子读快照，按账号、按租户各一次 map 查找，再对查到的条目里的原子计数器做一次比较并加一；放行路径零分配。超出时回 429 与 `REQUEST_LIMIT_EXCEEDED`，参数 `{dimension, level, limit}`，`type` 为 `invalid_request_error`（ADR 0083 决策 6：只有 5xx 用 `server_error`），带 `Retry-After`：在途数为 1 秒，每分钟为拿到下一个令牌所需的秒数（向上取整，至少 1）。拒绝值在快照编译时按行预先建好。被拒的请求不是任何部署的请求：不留请求记录，不更新部署的最近请求时间（同 ADR 0083 决策 6）。在途数在响应结束时减去，包括客户端断开。`requests_per_minute` 是容量为 `max`、每 60 秒补满 `max` 的令牌桶。
 
-4. **资源范围是限制类表 `resource_scope`，按租户、每一类各自取交集。**
-   - 一行属于一个租户，四类各自可选：`nodes`（`ids` 与 `selectors`）、`models`（`{source, source_id, revision}`，`revision` 可省）、`images`（镜像仓库，不带 tag 与 digest）、`priority_classes`（优先级类 id）。某一类没写，这一类全部可用（今天的行为）；写了空列表，这一类一个都不能用。多个推送方的行，每一类各自取交集。只按租户，不按账号：放置与目录是租户的边界，账号级的收窄不在本 ADR。
+4. **资源范围是限制类表 `resource_scope`，按租户、每一类各自取交集；`nodes` 支持按账号进一步收窄（2026-12-11 补充）。**
+   - 一行是（`tenant_id`、可选的 `user_id` 与四类各自可选的范围）：`nodes`（`ids` 与 `selectors`）、`models`（`{source, source_id, revision}`，`revision` 可省）、`images`（镜像仓库，不带 tag 与 digest）、`priority_classes`（优先级类 id）。`user_id` 省略或为 0 表示租户级；`user_id > 0` 表示账号级，**只允许填写 `nodes`**（账号级行携带 `models`、`images` 或 `priority_classes` 时整表校验拒绝；目录与优先级类仍是租户的边界）。账号行点名的账号不在该租户里、或已不存在时，这一行不匹配任何东西，与决策 1 的 `count_limits` 相同。某一类没写，这一类全部可用（今天的行为）；写了空列表，这一类一个都不能用。同一层（同租户或同账号）多个推送方的行，每一类各自取交集；`nodes` 在执行时取租户级集合与部署属主账号（`owner_account_id`）级集合的交集，所以账号级范围只能进一步收窄租户范围，从不放宽。
    - 节点用 `ids`（核心节点 id）或 `selectors`，任一命中即在范围内。选择器用部署节点要求的语言（`nodelabel.Requirements`：每个键都要满足，节点带该键的任一值即满足；系统键按 `planning.SystemLabels`，与 `MatchRequirements` 相同）。schema 1 只接受写入的标签与从节点行和卡推出的系统键；网络与存储的键在校验时拒绝：它们依赖的事实不在节点变更主题上，编译出的节点集合跟不上它们。
    - 模型按身份选目录条目，而不按目录 id：来源与来源 id（`models.source`、`models.source_id`），可再带 `revision`，省略时该模型的每个 revision 都在范围内。模型是平台的共享目录行（[ADR 0099](0099-resource-ownership-classified.md)），按 id 也能引用，但身份更合适：范围要能写下平台还没登记的模型，而一个模型删掉后再登记会得到新 id，按 id 的范围会悄悄不再匹配它；推送方本来就按仓库 id 认识模型。这是 ADR 0071 决策 8「行引用核心 id」的一个例外，理由同样适用于镜像：镜像按仓库（不带 tag 与 digest），因为部署的 `image` 是一个引用字符串，不一定对应镜像表里的一行。优先级类是平台数据（ADR 0094 决策 9），按 id；全局默认类总在范围内，因为不带类的请求跑在它上面。
-   - 编译：快照重建时把每个租户的节点范围算成节点 id 集合，在 `store.NodeFleetTopic` 事件与节点标签写入（`Store.SetNodeLabels`）之后合并重算，一次读舰队。放置时每个候选只做一次 map 查找，不分配；不在每个候选上为范围再跑一遍 `MatchRequirements`（它会分配）。
+   - 编译：快照重建时把每个租户的节点范围与每个带 `nodes` 行的账号的节点范围分别算成节点 id 集合（账号集合在编译期即与所属租户集合求交），在 `store.NodeFleetTopic` 事件与节点标签写入（`Store.SetNodeLabels`）之后合并重算，一次读舰队。放置时按部署的 `(tenant_id, owner_account_id)` 取对应节点集合（无账号行时回退到租户集合），每个候选仍只做一次 map 查找，不分配；不在每个候选上为范围再跑一遍 `MatchRequirements`（它会分配）。
    - 执行点：
-     - 放置的候选过滤：`poolNodes` 读出的候选、创建时的自动选点与部署表单的自动放置预览，范围外的节点不是候选。
-     - 写入前的校验，回 403 与 `SCOPE_NOT_ALLOWED`，参数 `{kind, name}`（`kind` 为 `node`、`model`、`image` 或 `priority_class`）：创建、编辑（`PUT /deployments/{id}`）、克隆与扩容的 `place_on` 点名的节点、模型与镜像；API key 的优先级绑定（`setAPIKeyPriority`）；批处理与基准测试所带的优先级类。
+     - 放置的候选过滤：`poolNodes` 读出的候选、创建时的自动选点与部署表单的自动放置预览，范围外的节点不是候选；按部署的 `owner_account_id`（创建时为当前调用方）叠加账号级 `nodes` 范围。
+     - 写入前的校验，回 403 与 `SCOPE_NOT_ALLOWED`，参数 `{kind, name}`（`kind` 为 `node`、`model`、`image` 或 `priority_class`）：创建、编辑（`PUT /deployments/{id}`）、克隆与扩容的 `place_on` 点名的节点、模型与镜像；API key 的优先级绑定（`setAPIKeyPriority`）；批处理与基准测试所带的优先级类。节点校验对创建与克隆按当前调用方、对编辑与扩容已有部署按该部署的 `owner_account_id`（与决策 1 的计数上限归属一致，避免同租户其他账号编辑时绕过原属主节点范围）叠加账号级 `nodes` 范围。本条不放宽 ADR 0101 决策 9 对非默认租户节点列表读面的限制。
+     - 部署表单的选节点（2026-12-12 补充）：选节点路由（动作暂定为 `nodes.pick`，由引入选节点路由的改动定义；[ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md) 实施状态只提到它；路由与动作都还没有落地）按与写入前校验相同的有效范围过滤或标记节点：创建（含克隆）时是租户范围 ∩ 调用方的账号范围；编辑或扩容已有部署时，请求点名部署，服务端在调用方的租户里读出它的 `owner_account_id`，范围是租户范围 ∩ 这个属主的账号范围，调用方要能做选节点所服务的那次写入的动作（编辑为 `deployments.update`，扩容为 `deployments.operate`），检查与答复同那条路由。范围外的节点或者不列出，或者列出并标为不可选，带服务端算出的原因码 `outside_resource_scope`；取哪一种由实现选节点路由的改动定下并写进 API 参考，选节点路由给出的计数与单个节点的答复都按同一个有效范围。这对每个调用方都适用，默认租户在内：表单仍经 `GET /api/v1/nodes` 选节点的地方，评估接口给每个节点的资格同样以 `outside_resource_scope` 标记范围外的节点。控制台只按答复显示与禁用，不自己判断哪个节点在范围内。没有这一条，受限的账号能在表单里选中范围外的节点，到提交时才被 `SCOPE_NOT_ALLOWED` 拒绝。每个节点用编译好的同一个节点集合做一次 map 查找。
      - 网关：`decidePriority` 之后，请求所用的类不在范围内时回同一个码，一次查找，拒绝值预先建好。
    - 范围的变化从不移动运行中的实例。收窄后，范围外节点上的实例继续运行，但不在那里补；钉在范围外节点上的部署补不了，等待，原因 `outside_resource_scope`；模型或镜像出了范围的部署，运行中的实例继续，新的启动以同一原因等待。
    - 范围只缩小可用的东西，从不增加：它不能让租户用到核心没有的镜像或模型，不授予设备，不改节点要求。
-   - 行同样持久化为带类型的行，平台数据；每个租户每一类的条目数上限与 `MaxNodeHolds`（10000）相同。
+   - 行同样持久化为带类型的行，平台数据，带 `user_id` 列（默认 0）；单个归属方（租户或账号）每一类的条目数上限与 `MaxNodeHolds`（10000）相同，表总行数上限同 `MaxCountLimits`（20000）。
 
 5. **与现有的保持并存，全部放行才放行。** `node_holds`、`fleet_capacity` 与卡级保持仍然按整台安装，线上格式、持久化与黄金文件不变。新的两种按归属方。一个节点要不被保持、在租户的范围内、满足部署的节点要求，才是候选；一次启动要放得进容量，也不超过两层计数上限，才写下。各自的拒绝用各自的码，不合并成一个。
 
@@ -131,7 +132,7 @@
 
 - 按账号的行（`user_id`）与 `level` 为 `account` 的判断；读路由里按账号分页的部分。
 - 维度 `replicas`、`api_keys`、`active_batches`、`concurrent_requests`、`requests_per_minute`，网关这一处执行点与 `REQUEST_LIMIT_EXCEEDED`。
-- 第 5 步资源范围 `resource_scope` 的全部。
+- 第 5 步资源范围 `resource_scope` 的全部，包括决策 4 的 2026-12-11 与 2026-12-12 补充：按账号的 `nodes` 行，以及选节点路由按有效范围过滤或标记节点（选节点路由本身也还没有落地）。
 - 部署表单评估接口带上判断结果；插件状态页显示不匹配任何东西的行数。
 - 插件包推送这两种表、线上 schema 的冻结与权限 `read:limits_across_tenants`。
 - 第 2、4 步的 `GPUWORKS_FLEET_NODES=200` churn 对比与网关负载对比（第 2 步随机增删、丢掉一部分事件之后快照与从头计算相同，由 `countlimit` 的 `TestAReadIsTheTruthWhateverEventsWereLost` 覆盖）。
@@ -142,5 +143,5 @@
 2. 用量快照：按归属方的汇总、合并重算、待定用量与发布。测试：随机增删实例与部署、丢掉一部分事件之后，快照与从头计算相同；没有行时不重算；改动后按 `GPUWORKS_FLEET_NODES=200` 跑 churn 用例，对比 server CPU-seconds。
 3. 计数上限的表种类：注册表里的描述（核心内部的规范形式与校验，不进 `pkg/extapi`），`pstate` 的带类型行与迁移测试（结果 schema、重开幂等、中途失败回滚）；`internal/testenv/extmodule` 的契约测试：两个推送方取最小、账号行与租户行同时生效、推送方掉线照常执行、覆盖只能调高一条，都经编译模块的进程内推送；登记预算 `count_limit_dimensions_outside_definition`（0）；更新 `docs/dev/extensions.md`。插件包的线上 schema（`pkg/extapi`、黄金文件、`docs/reference/plugin-protocol.md`）等有插件包需要时另做。
 4. 计数上限的三处执行点。测试：`pushstate/hotpath_test.go` 的方式用 `testing.AllocsPerRun` 证明网关放行零分配（新钩子若是 `Evaluator` 的方法，进 `hookCases`，`TestEveryEvaluatorIsMeasured` 保证每个都被测到）；API 测试用字面量线上 JSON，覆盖管理员、成员与匿名，成功、超出、404、405；调低上限后运行中的实例不变、补实例等待；缩减写入从不被上限拒绝；两个并发创建不会一起越过对象维度。规模：改动网关路径之后，按 `CLAUDE.md` 的规模规则跑 `TestFleetGatewayLoadAcrossProcesses`（`test/l2/fleet_gateway_load_process_test.go`），对比没有与有 `count_limits` 行（每个请求的账号与租户都有网关维度的行）时 server 的 CPU 时间与请求的 p99 延迟；控制器放置路径的改动按 `GPUWORKS_FLEET_NODES=200` 跑 churn 用例。`LIMIT_EXCEEDED`、`REQUEST_LIMIT_EXCEEDED` 与原因 `count_limit_reached` 的中英文案；`docs/reference/openai-gateway.md` 的错误表与 `docs/reference/api.md`。
-5. 资源范围的表种类：描述与校验（同第 3 步，不进 `pkg/extapi`）、节点集合的编译（`NodeFleetTopic` 增加节点标签变化的种类，只增不改）、候选过滤、写入前的校验与网关的优先级类检查。测试：每个候选的范围查找零分配；收窄后运行中的实例不变、范围外节点上不补；网络与存储键被拒绝。`SCOPE_NOT_ALLOWED` 与原因 `outside_resource_scope` 的文案。
+5. 资源范围的表种类：描述与校验（同第 3 步，不进 `pkg/extapi`）、节点集合的编译（`NodeFleetTopic` 增加节点标签变化的种类，只增不改）、候选过滤、写入前的校验、选节点路由的过滤或标记与网关的优先级类检查。测试：每个候选的范围查找零分配；收窄后运行中的实例不变、范围外节点上不补；网络与存储键被拒绝；受限的账号在选节点的答复里选不到范围外的节点，编辑别人的部署时按属主的范围。`SCOPE_NOT_ALLOWED` 与原因 `outside_resource_scope` 的文案。
 6. DTO、读路由与 Host 读操作：`internal/server/api/router_inventory_test.go` 的路由清单黄金文件、`docs/reference/api.md`、部署表单评估接口带上判断结果，控制台只展示 DTO。

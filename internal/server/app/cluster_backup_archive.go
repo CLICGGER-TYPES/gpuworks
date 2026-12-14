@@ -207,7 +207,11 @@ func clusterBackupMaterial(dataDir string) ([]clusterBackupEntry, error) {
 // under dest only when every byte is on disk; a failure leaves no archive and
 // no partial file. dest must not exist. manifest.Files is filled here from
 // what was actually archived; an entry that vanished meanwhile is left out.
-func writeClusterBackupArchive(dest string, manifest ClusterBackupManifest, entries []clusterBackupEntry) (_ ClusterBackupManifest, resultErr error) {
+func writeClusterBackupArchive(dest string, manifest ClusterBackupManifest, entries []clusterBackupEntry) (ClusterBackupManifest, error) {
+	return writeClusterBackupArchiveOwned(dest, manifest, entries, clusterBackupOwner{})
+}
+
+func writeClusterBackupArchiveOwned(dest string, manifest ClusterBackupManifest, entries []clusterBackupEntry, owner clusterBackupOwner) (_ ClusterBackupManifest, resultErr error) {
 	if _, err := os.Lstat(dest); err == nil {
 		return manifest, fmt.Errorf("cluster backup %s already exists", dest)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -254,6 +258,9 @@ func writeClusterBackupArchive(dest string, manifest ClusterBackupManifest, entr
 		}
 	}()
 	if err := stage.Chmod(0600); err != nil {
+		return manifest, err
+	}
+	if err := owner.applyToFile(stage); err != nil {
 		return manifest, err
 	}
 	writer := tar.NewWriter(stage)

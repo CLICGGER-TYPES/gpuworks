@@ -1,10 +1,14 @@
 package planning
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -55,12 +59,23 @@ func TestRankTopologyPlacesEveryRankOfAGeneration(t *testing.T) {
 // shares refuses to start: a member the collective cannot dial would hang
 // every other rank with it. A single rank has nobody to be dialled by.
 func TestRankTopologyRefusesAGroupRankWithoutAnAddress(t *testing.T) {
-	node := &store.Node{ID: 11, UUID: "node-a"}
-	if _, err := RankTopology(node, nil, GroupRank{Ranks: 2}); err == nil {
-		t.Fatal("a multi-node rank started without a network")
+	node := &store.Node{ID: 11, UUID: "node-a", Name: "gpu-a"}
+	refusal := func(err error) string {
+		t.Helper()
+		var product *messages.ProductError
+		if !errors.As(err, &product) {
+			return fmt.Sprintf("no code: %v", err)
+		}
+		params, _ := json.Marshal(product.Params())
+		return product.Code() + " " + string(params)
 	}
-	if _, err := RankTopology(node, &netplan.Resolved{Network: netplan.Management()}, GroupRank{Ranks: 2, Rank: 1}); err == nil {
-		t.Fatal("a multi-node rank started without an address on its network")
+	_, err := RankTopology(node, nil, GroupRank{Ranks: 2})
+	if got, want := refusal(err), `COMPUTE_NETWORK_NO_ADDRESS {"node":"gpu-a"}`; got != want {
+		t.Fatalf("a multi-node rank without a network: %s, want %s", got, want)
+	}
+	_, err = RankTopology(node, &netplan.Resolved{Network: netplan.Management()}, GroupRank{Ranks: 2, Rank: 1})
+	if got, want := refusal(err), `COMPUTE_NETWORK_NO_ADDRESS {"network":"management","node":"gpu-a"}`; got != want {
+		t.Fatalf("a multi-node rank without an address on its network: %s, want %s", got, want)
 	}
 	if _, err := RankTopology(nil, nil, GroupRank{}); err == nil {
 		t.Fatal("a missing node was accepted")

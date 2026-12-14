@@ -1,4 +1,4 @@
-import type { DetectedTemplateChip, GPUPredicate, InferenceSpec, InferenceTemplate } from "../api";
+import type { DetectedTemplateChip, GPUPredicate, InferenceSpec, InferenceTemplate, InferenceTemplateChip, TemplateChipResolution } from "../api";
 import type { OperationType } from "../inferenceApi";
 import { operationTypesOf } from "../modelInference";
 
@@ -46,24 +46,142 @@ export function compactModelMetadata(model: InferenceTemplate) {
 }
 
 export function chipKey(chip: DetectedTemplateChip): string {
+  if (chip.key) return chip.key;
   return [chip.vendor.trim().toLowerCase(), chip.name.trim(), chip.cc || "", chip.arch_id?.trim().toLowerCase() || ""].join("\u0000");
 }
 
-export function chipDisplayLabel(chip: Pick<DetectedTemplateChip, "vendor" | "name" | "cc" | "arch_id">): string {
+// Renders server-supplied display_name (hardwarecatalog.DisplayName). The
+// fallback is purely vendor-agnostic so no brand/sub-brand regexes or arch
+// rules are duplicated in TypeScript.
+export function chipDisplayLabel(chip: Pick<DetectedTemplateChip, "vendor" | "name" | "display_name">): string {
+  const display = chip.display_name?.trim();
+  if (display) return display;
   const rawName = chip.name.trim();
-  const shortName = rawName
-    .replace(/^NVIDIA\s+/i, "")
-    .replace(/^(?:GeForce|Quadro|Tesla)\s+/i, "")
-    .replace(/^Ascend\s+/i, "")
-    .replace(/^Hygon\s+/i, "")
-    .replace(/^Apple\s+/i, "")
-    .replace(/^vGPU[-_ ]*/i, "vGPU ")
-    .replace(/\s+/g, " ")
-    .trim();
-  const fallbackName = shortName || chip.vendor.trim().toUpperCase() || "GPU";
-  const hasConcreteModel = !/^(?:v?gpu(?:\s*[-_]?[0-9]+\s*(?:g|gb|b)?)?|graphics device|3d controller|unknown|generic)$/i.test(fallbackName);
-  const label = hasConcreteModel || !chip.cc ? fallbackName : `${fallbackName} · CC ${chip.cc}`;
-  return chip.arch_id?.trim() ? `${label} · ${chip.arch_id.trim()}` : label;
+  if (rawName) return rawName;
+  return chip.vendor.trim().toUpperCase() || "GPU";
+}
+
+export function normalizeCatalogChip(chip: InferenceTemplateChip): DetectedTemplateChip {
+  return {
+    ...(chip.key ? { key: chip.key } : {}),
+    vendor: chip.vendor,
+    name: chip.name,
+    ...(chip.display_name ? { display_name: chip.display_name } : {}),
+    cc: chip.cc == null ? undefined : String(chip.cc),
+    arch_id: chip.arch_id,
+    ...(chip.architecture ? { architecture: chip.architecture } : {}),
+  };
+}
+
+export type ChipResolverFn = (params?: {
+  vendor?: string;
+  name?: string;
+  cc?: string;
+  arch_id?: string;
+}) => Promise<TemplateChipResolution>;
+
+/**
+ * Reconciles locally stored watched chips against the server catalog by key.
+ * Pre-v1 entries (shipped in v26.11/v26.12 without a v1~ key) are upgraded
+ * through the server resolver so neither brand tables nor key derivation are
+ * duplicated in TypeScript. Detected overlaps are preserved in storage so
+ * watched chips survive a node going offline.
+ */
+export async function reconcileWatchedChips(
+  stored: DetectedTemplateChip[],
+  catalog: InferenceTemplateChip[],
+  resolveChip?: ChipResolverFn,
+): Promise<{ watched: DetectedTemplateChip[]; keyMigrations: Record<string, string>; changed: boolean }> {
+  const catalogByKey = new Map(catalog.map(normalizeCatalogChip).map((item) => [chipKey(item), item]));
+  const watched: DetectedTemplateChip[] = [];
+  const seenKeys = new Set<string>();
+  const keyMigrations: Record<string, string> = {};
+  let changed = false;
+
+  for (const raw of stored) {
+    if (!raw?.vendor || !raw?.name) {
+      changed = true;
+      continue;
+    }
+    const oldKey = chipKey(raw);
+    let resolved: DetectedTemplateChip;
+
+    if (raw.key?.startsWith("v1~")) {
+      const catHit = catalogByKey.get(raw.key);
+      resolved = catHit ? { ...catHit } : { ...raw, source: raw.source ?? "custom" };
+      if (catHit && (catHit.display_name !== raw.display_name || catHit.architecture !== raw.architecture)) {
+        changed = true;
+      }
+    } else {
+      // Legacy v26.11/v26.12 entry without a v1~ key: ask the server to canonicalize it.
+      resolved = raw;
+      if (resolveChip) {
+        try {
+          const res = await resolveChip({
+            vendor: raw.vendor,
+            name: raw.name,
+            cc: raw.cc,
+            arch_id: raw.arch_id,
+          });
+          if ((res.status === "catalog_match" || res.status === "detected_duplicate") && res.suggested_chip) {
+            resolved = normalizeCatalogChip(res.suggested_chip);
+            changed = true;
+          } else if ((res.status === "custom_valid" || res.status === "detected_duplicate") && res.chip) {
+            resolved = { ...res.chip, source: "custom" };
+            changed = true;
+          }
+        } catch {
+          // Keep the original entry when the server is unreachable so user preferences are not lost.
+        }
+      }
+    }
+
+    const nextKey = chipKey(resolved);
+    if (nextKey !== oldKey) {
+      keyMigrations[oldKey] = nextKey;
+      changed = true;
+    }
+    if (seenKeys.has(nextKey)) {
+      changed = true;
+      continue;
+    }
+    seenKeys.add(nextKey);
+    watched.push(resolved);
+  }
+  return { watched, keyMigrations, changed };
+}
+
+/**
+ * Maps a URL ?chip= parameter (canonical v1~ key, or legacy v26.11/v26.12
+ * NUL-delimited tuple resolved through the server) onto an entry in chips.
+ */
+export async function resolveChipURLParam(
+  param: string,
+  chips: DetectedTemplateChip[],
+  resolveChip?: ChipResolverFn,
+): Promise<DetectedTemplateChip | undefined> {
+  if (!param) return undefined;
+  const direct = chips.find((chip) => chipKey(chip) === param);
+  if (direct) return direct;
+  if (param.includes("\u0000") && resolveChip) {
+    const [vendor = "", name = "", cc = "", arch_id = ""] = param.split("\u0000");
+    if (!name) return undefined;
+    try {
+      const res = await resolveChip({
+        vendor: vendor || undefined,
+        name,
+        cc: cc || undefined,
+        arch_id: arch_id || undefined,
+      });
+      const canonicalKey = res.suggested_chip?.key || res.chip?.key;
+      if (canonicalKey) {
+        return chips.find((chip) => chipKey(chip) === canonicalKey);
+      }
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 export interface EditError { message: string; line?: number }

@@ -22,6 +22,7 @@ export default function DeployWeightSourceModal({
   onRetest,
   onCancel,
   onConfirm,
+  mayRegister = true,
 }: {
   open: boolean;
   loading: boolean;
@@ -37,6 +38,8 @@ export default function DeployWeightSourceModal({
   onRetest: () => void;
   onCancel: () => void;
   onConfirm: () => void;
+  /** Whether the viewer may register a model from a declared source (models.create). */
+  mayRegister?: boolean;
 }) {
   const { t, i18n } = useTranslation("deploy");
   const sources = selection?.spec.weight_sources || [];
@@ -99,7 +102,7 @@ export default function DeployWeightSourceModal({
                   </Space>
                 </Radio>
               ))}
-              {remoteSources.length > 0 && <Radio value="template">{t("weightSourceModal.registerFromTemplate")}</Radio>}
+              {mayRegister && remoteSources.length > 0 && <Radio value="template">{t("weightSourceModal.registerFromTemplate")}</Radio>}
             </Space>
           </Radio.Group>
           {useModel === "template" && <div style={{ marginTop: 12 }}>{sourceSelect}</div>}

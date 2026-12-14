@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/provision"
@@ -137,6 +138,14 @@ func TestNodeConnectionDiagnosticsUnavailableAndNoTargetInput(t *testing.T) {
 	}
 	if rec := rig.do(rig.session, http.MethodPost, "/api/v1/nodes/missing/connection-diagnostics", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("404=%d", rec.Code)
+	}
+	// A node that never joined, refused while the server refuses growth,
+	// shows that refusal as its last one.
+	if err := rig.st.SetNodeReject(node.UUID, proto.RejectGrowthRefused); err != nil {
+		t.Fatal(err)
+	}
+	if rec := rig.do(rig.session, http.MethodPost, path, ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"last_reject_reason":"growth_refused"`) {
+		t.Fatalf("growth refusal report: %d %s", rec.Code, rec.Body)
 	}
 	if rec := rig.do("", http.MethodPost, path, ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("auth=%d", rec.Code)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/securefile"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/pkg/pathtrust"
 )
 
@@ -154,6 +155,15 @@ const privilegedScriptDone = "gpuworks-privileged-done"
 // its closing line: it did not run as given, and wrote nothing.
 var ErrPrivilegedStepUnconfirmed = errors.New("a privileged step exited without confirming its work: its script did not run as given")
 
+// UnconfirmedPrivilegedStep is the failure of the privileged step named step
+// that exited 0 without its closing line: the coded form a command ends
+// with, wrapping ErrPrivilegedStepUnconfirmed for errors.Is.
+func UnconfirmedPrivilegedStep(step string) error {
+	return messages.WrapProductError(messages.ErrorPrivilegedStepUnconfirmed,
+		fmt.Sprintf("%s: %s", step, ErrPrivilegedStepUnconfirmed),
+		map[string]any{"step": step}, ErrPrivilegedStepUnconfirmed)
+}
+
 // runConfirmed runs a privileged `sh -c SCRIPT NAME ...` whose script ends by
 // printing privilegedScriptDone, and fails when it exits 0 without it.
 func (i *Installer) runConfirmed(ctx context.Context, cmd Command) error {
@@ -163,7 +173,7 @@ func (i *Installer) runConfirmed(ctx context.Context, cmd Command) error {
 		return err
 	}
 	if strings.TrimSpace(out.String()) != privilegedScriptDone {
-		return fmt.Errorf("%s: %w", cmd.Args[2], ErrPrivilegedStepUnconfirmed)
+		return UnconfirmedPrivilegedStep(cmd.Args[2])
 	}
 	return nil
 }

@@ -56,7 +56,8 @@ func streamWord(reason string) bool {
 
 // tenantStreamEvent is ev as the event stream forwards it to a caller of
 // tenant, and false when it does not forward it. An account event names its
-// account's tenant and goes only to that tenant's callers. Other events do
+// account's tenant and goes only to that tenant's callers; a tenant's state
+// event goes only to the default tenant's. Other events do
 // not say their tenant. The default tenant's accounts get them whole: their
 // platform-scope views name every tenant's deployments and instances (ADR
 // 0101 decisions 1 and 3), and what else that gives them is listed as
@@ -71,6 +72,11 @@ func tenantStreamEvent(tenant store.TenantID, ev bus.Event) (bus.Event, bool) {
 	if ev.Topic == store.AccountStateTopic {
 		change, ok := store.AccountStateChangeOf(ev)
 		return ev, ok && change.Tenant == tenant
+	}
+	// A tenant's state is the platform administrators' to see: only the
+	// default tenant's callers get it (ADR 0100 decision 8).
+	if ev.Topic == store.TenantStateTopic {
+		return ev, tenant == store.DefaultTenantID
 	}
 	if tenant == store.DefaultTenantID || streamCatalogTopics[ev.Topic] {
 		return ev, true

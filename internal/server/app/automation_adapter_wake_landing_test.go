@@ -103,7 +103,7 @@ func TestTheAdaptersHoldBackAWakeInFlight(t *testing.T) {
 func TestAWakeNotLandedWithinTheLimitHoldsNothingBack(t *testing.T) {
 	adapter, st, dep := automationFixture(t)
 	wakingSince(t, st, dep, planning.WakeLandingLimit+time.Minute)
-	seenWakingFor(adapter.orders, "auto-1", planning.WakeLandingLimit+time.Minute)
+	seenWakingFor(adapter.orders, dep.ID, "auto-1", planning.WakeLandingLimit+time.Minute)
 	result, err := adapter.Sleep(dep.ID, 2, true, nil)
 	if err != nil || len(result.HeldBack) != 0 || intentOf(t, st, "auto-1") != 2 {
 		t.Fatalf("sleep past the limit: %+v %v intent %d, want it asleep", result, err, intentOf(t, st, "auto-1"))

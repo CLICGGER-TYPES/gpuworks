@@ -167,8 +167,58 @@ func TestNewestIsByVersionNotFileOrder(t *testing.T) {
 	}
 }
 
+// A second line cut in a year takes the previous sequence number plus one,
+// past 12 (ADR 0122, revision of 2026-12-11): v26.13 is a release line, it
+// sorts after v26.12 and before v27.1 whatever the file order, and the
+// window and expiry follow that order.
+func TestASequenceNumberPastTwelveIsALine(t *testing.T) {
+	v2612, _ := parseLine("v26.12")
+	v2613, ok := parseLine("v26.13")
+	v271, _ := parseLine("v27.1")
+	if !ok || v2613.String() != "v26.13" || !v2612.less(v2613) || !v2613.less(v271) || v2613.less(v2612) || v271.less(v2613) {
+		t.Fatalf("v26.13 = %v (ok %v): want a line after v26.12 and before v27.1", v2613, ok)
+	}
+
+	marked := map[string]string{
+		"a/old.go": goMarked("readOld", "compat: until v26.12"),
+		"a/new.go": goMarked("readNew", "compat: until v26.13"),
+	}
+	repo := func(lines string) string {
+		files := map[string]string{linesFile: lines, sitesFile: noSites}
+		for k, v := range marked {
+			files[k] = v
+		}
+		return newRepo(t, files)
+	}
+	// On master with v26.13 registered the window is v26.13 and v26.12.
+	r := check(t, options{root: repo("v26.11\nv26.12\nv26.13\nbuilding: next\n")})
+	wantPass(t, r)
+	if !strings.Contains(r.stdout, "window: building next, v26.13, v26.12,") {
+		t.Fatalf("window: %s", r)
+	}
+	// v27.1 moves it past v26.12, in any file order.
+	for _, lines := range []string{"v26.11\nv26.12\nv26.13\nv27.1\nbuilding: next\n", "v27.1\nv26.13\nv26.11\nbuilding: next\nv26.12\n"} {
+		r := check(t, options{root: repo(lines)})
+		wantFail(t, r, "a/old.go:5: \"compat: until v26.12\": expired: the support window is building next, v27.1, v26.13 (oldest v26.13)")
+		if strings.Contains(r.stderr, "a/new.go") {
+			t.Fatalf("lines %q: until v26.13 is inside the window: %s", lines, r)
+		}
+	}
+	// release/26.13 keeps the two lines before it, whatever master registers.
+	r = check(t, options{root: repo("v26.11\nv26.12\nv26.13\nv27.1\nbuilding: v26.13\n")})
+	wantPass(t, r)
+	if !strings.Contains(r.stdout, "window: building v26.13, v26.12, v26.11,") {
+		t.Fatalf("release branch window: %s", r)
+	}
+	// -preview takes the line too.
+	r = check(t, options{root: repo(masterLines), preview: "v26.13"})
+	if r.code != 1 || !strings.Contains(r.stdout, "preview v26.13: the window becomes building next, v26.13, v26.12; 0 markers would expire") {
+		t.Fatalf("preview v26.13: %s", r)
+	}
+}
+
 func TestMalformedMarkersFail(t *testing.T) {
-	for _, text := range []string{"compat: until 26.12", "compat: until v26.012", "compat: permanent", "compat: until v26.01", "compat: until v26.12x", "compat:until v26.12"} {
+	for _, text := range []string{"compat: until 26.12", "compat: until v26.012", "compat: until v26.013", "compat: until v26.0", "compat: until v2026.13", "compat: until v26.99999999999999999999", "compat: permanent", "compat: until v26.01", "compat: until v26.12x", "compat:until v26.12"} {
 		r := check(t, options{root: newRepo(t, map[string]string{
 			linesFile: masterLines, sitesFile: noSites, "a/old.go": goMarked("readOld", text),
 		})})
@@ -181,6 +231,10 @@ func TestMalformedRegistriesFail(t *testing.T) {
 		{"v26.11\nv26.11\nbuilding: next\n", "scripts/release-lines.txt:2: \"v26.11\": v26.11 is already registered on line 1"},
 		{"v26.11\n26.12\nbuilding: next\n", "scripts/release-lines.txt:2: \"26.12\": not a release line"},
 		{"v26.11\nv26.012\nbuilding: next\n", "scripts/release-lines.txt:2: \"v26.012\": not a release line"},
+		{"v26.11\nv26.013\nbuilding: next\n", "scripts/release-lines.txt:2: \"v26.013\": not a release line"},
+		{"v26.11\nv26.0\nbuilding: next\n", "scripts/release-lines.txt:2: \"v26.0\": not a release line"},
+		{"v26.11\nv2026.13\nbuilding: next\n", "scripts/release-lines.txt:2: \"v2026.13\": not a release line"},
+		{"v26.11\nv26.99999999999999999999\nbuilding: next\n", "scripts/release-lines.txt:2: \"v26.99999999999999999999\": not a release line"},
 		{"v26.11\nv26.12\n", "no building line: add `building: next` on master"},
 		{"v26.11\nbuilding: next\nbuilding: v26.11\n", "scripts/release-lines.txt:3: \"building: v26.11\": a second building line (the first is on line 2)"},
 		{"v26.11\nbuilding: v26.12\n", "scripts/release-lines.txt:2: \"building: v26.12\": building must be `next` or a registered release line"},

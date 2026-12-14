@@ -93,6 +93,9 @@ ui/src/components/vendorAssets.ts):
   kunlunxin.png  Logo from Kunlunxin's site
                (https://www.kunlunxin.com/wp-content/uploads/2023/01/logo-quan.png).
   apple.svg    Glyph from Simple Icons (https://simpleicons.org, CC0-1.0).
+  mthreads.png Wikimedia Commons "File:Moore Threads logo.png", public domain
+               (credited to Moore Threads, https://www.mthreads.com); its
+               white background was converted to transparency.
 
 Platform marks live in ui/public/provider-logos/; among them:
 

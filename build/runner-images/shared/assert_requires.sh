@@ -234,9 +234,9 @@ check_omni() {
 }
 
 check_mooncake() {
-    # 允许三种形态：plain / cuda13 改名包 / npu 变体。
+    # 允许四种形态：plain / cuda13 改名包 / npu 变体 / musa 变体。
     local v="" name=""
-    for n in mooncake-transfer-engine mooncake-transfer-engine-cuda13 mooncake-transfer-engine-npu; do
+    for n in mooncake-transfer-engine mooncake-transfer-engine-cuda13 mooncake-transfer-engine-npu mooncake-transfer-engine-musa; do
         v="$(dist_version "${n}" || true)"
         [ -n "${v}" ] && { name="${n}"; break; }
     done

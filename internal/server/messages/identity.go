@@ -8,6 +8,10 @@ const (
 	// ErrorUserDisabled: the account is disabled; sign-in, sign-in tickets,
 	// platform tokens and inference API keys of the user are refused.
 	ErrorUserDisabled = "USER_DISABLED"
+	// ErrorTenantDisabled: the account's tenant is disabled; sign-in,
+	// management sessions, platform tokens and inference API keys of its
+	// accounts are refused, and so is its new work (ADR 0100 decision 5).
+	ErrorTenantDisabled = "TENANT_DISABLED"
 	// ErrorAccountLocked: the account is locked ({reason}: admin, policy or
 	// security; {until}, when set, is when the lock ends by itself); sign-in,
 	// management sessions and platform tokens of the user are refused, its
@@ -82,6 +86,7 @@ const (
 var SignInRefusals = []string{
 	ErrorIdentityTicketInvalid,
 	ErrorIdentitySourceUnavailable,
+	ErrorTenantDisabled,
 	ErrorUserDisabled,
 	ErrorAccountLocked,
 	ErrorIdentityNotProvisioned,
@@ -98,6 +103,11 @@ func IsSignInRefusal(code string) bool {
 		}
 	}
 	return false
+}
+
+// TenantDisabled is the ErrorTenantDisabled refusal.
+func TenantDisabled() *ProductError {
+	return NewProductError(ErrorTenantDisabled, "this tenant is disabled; ask a platform administrator to enable it", nil)
 }
 
 // UserDisabled is the ErrorUserDisabled refusal.

@@ -113,12 +113,17 @@ type ownerKind struct{ owner, kind string }
 
 // State is the pushed state of one server.
 type State struct {
-	cfg   Config
-	log   *slog.Logger
-	cur   atomic.Pointer[Combined]
-	clock *extclock
-	wake  chan struct{}
-	sel   *holdpass.Runner
+	cfg Config
+	log *slog.Logger
+	cur atomic.Pointer[Combined]
+	// readBack: this member's current leadership term has read pushed
+	// state back from the store (resume), so cur holds what every earlier
+	// term committed. Until then the tenant capacity is not known
+	// (TenantCapacity); it is false again once the term ends.
+	readBack atomic.Bool
+	clock    *extclock
+	wake     chan struct{}
+	sel      *holdpass.Runner
 
 	mu        sync.Mutex
 	reg       *registry

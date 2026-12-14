@@ -38,17 +38,21 @@ func TestTheWorkingTreeIsCompared(t *testing.T) {
 func TestRegisteredLinesAreAppendOnly(t *testing.T) {
 	for _, tc := range []struct{ lines, want string }{
 		{"v26.12\nbuilding: next\n", "\"v26.11\": registered at the baseline and missing here"},
-		{"v26.11\nv26.13\nbuilding: next\n", "not a release line"},
+		{"v26.11\nv26.13\nbuilding: next\n", "\"v26.12\": registered at the baseline and missing here"},
+		{"v26.11\nv26.12\nv26.013\nbuilding: next\n", "\"v26.013\": not a release line"},
 		{"v26.10\nv26.12\nbuilding: next\n", "\"v26.11\": registered at the baseline and missing here"},
 	} {
 		dir, base := baseRepo(t)
 		commit(t, dir, map[string]string{linesFile: tc.lines})
 		wantFail(t, check(t, options{root: dir, baseline: base}), tc.want)
 	}
-	// Appending passes; the marker that the new line expires goes with it.
-	dir, base := baseRepo(t)
-	commit(t, dir, map[string]string{linesFile: masterLines + "v27.1\n", sitesFile: noSites, "a/old.go": "package a\n"})
-	wantPass(t, check(t, options{root: dir, baseline: base}))
+	// Appending passes, a second line of the year (v26.13) as a new year's
+	// first; the marker that the new line expires goes with it.
+	for _, next := range []string{"v26.13\n", "v27.1\n"} {
+		dir, base := baseRepo(t)
+		commit(t, dir, map[string]string{linesFile: masterLines + next, sitesFile: noSites, "a/old.go": "package a\n"})
+		wantPass(t, check(t, options{root: dir, baseline: base}))
+	}
 }
 
 func TestBuildingMovesOnlyFromNextToARegisteredLine(t *testing.T) {
@@ -108,8 +112,10 @@ func TestPreviewListsWhatANewLineExpires(t *testing.T) {
 	if r := check(t, options{root: dir, preview: "v27.1"}); r.code != 1 {
 		t.Fatalf("-preview must not change the result: %s", r)
 	}
-	if r := check(t, options{root: dir, preview: "27.1"}); r.code != 2 {
-		t.Fatalf("a malformed -preview line is a usage error: %s", r)
+	for _, line := range []string{"27.1", "v26.013", "v26.99999999999999999999"} {
+		if r := check(t, options{root: dir, preview: line}); r.code != 2 || !strings.Contains(r.stderr, "-preview \""+line+"\" is not a release line") {
+			t.Fatalf("a malformed -preview line %q is a usage error: %s", line, r)
+		}
 	}
 }
 

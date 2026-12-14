@@ -223,6 +223,9 @@ func (a *apiHandlers) wakeDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	woken, refused, err := planning.OrderWake(a.d.Store, dep, match, named, partial, role == "", a.wakeOrdered(r))
+	if writeTenantDisabled(w, err) {
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

@@ -3,6 +3,7 @@ package planning
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -37,11 +38,11 @@ func newSightings() WakeSightings { return new(lifecycle.Orders).Sightings() }
 // seenWakingFor is a server that has seen uuid's wake in flight for the
 // last ago, looking again every few minutes, as a sleep retried by the
 // arbiter or a schedule does.
-func seenWakingFor(uuid string, ago time.Duration) WakeSightings {
+func seenWakingFor(depID uint, uuid string, ago time.Duration) WakeSightings {
 	seen := newSightings()
 	now := time.Now()
 	for at := now.Add(-ago); at.Before(now); at = at.Add(4 * time.Minute) {
-		seen.Sighted(uuid, at)
+		seen.Sighted(depID, uuid, at)
 	}
 	return seen
 }
@@ -144,7 +145,7 @@ func TestOrderSleepGoesAheadOverAWakeNotLandedWithinTheLimit(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			st, _, dep := residueFixture(t, 40<<30, "bfloat16")
 			stillWaking(t, st, dep, "residue-1", ago)
-			seen := seenWakingFor("residue-1", WakeLandingLimit+time.Minute)
+			seen := seenWakingFor(dep.ID, "residue-1", WakeLandingLimit+time.Minute)
 			ordered, refusal, err := OrderSleep(st, dep, SleepOrder{Pref: yieldpolicy.LevelAuto, Mode: proto.SleepModeAbort, Instances: []string{"residue-1"}, Whole: true, Sightings: seen}, nil)
 			if err != nil || refusal != nil || len(ordered.HeldBack) != 0 || ordered.Level == 0 || sleepIntentOf(t, st, "residue-1") != ordered.Level {
 				t.Fatalf("ordered %+v refusal %+v err %v intent %d", ordered, refusal, err, sleepIntentOf(t, st, "residue-1"))
@@ -193,7 +194,7 @@ func TestOrderSleepCountsAWakeWithNoOrderOnTheTimelineFromItsFirstSighting(t *te
 	if got := wakesNotLanded(t, st, dep); len(got) != 0 {
 		t.Fatalf("WAKE_NOT_LANDED %v on the first sighting", got)
 	}
-	order.Sightings = seenWakingFor("residue-1", WakeLandingLimit+time.Minute)
+	order.Sightings = seenWakingFor(dep.ID, "residue-1", WakeLandingLimit+time.Minute)
 	ordered, refusal, err := OrderSleep(st, dep, order, nil)
 	if err != nil || refusal != nil || ordered.Level != proto.SleepLevelL2 || sleepIntentOf(t, st, "residue-1") != proto.SleepLevelL2 {
 		t.Fatalf("seen past the limit: %+v refusal %+v err %v", ordered, refusal, err)
@@ -232,22 +233,27 @@ func TestOrderSleepCountsAWakeOnTheTimelineFromItsOrder(t *testing.T) {
 	}
 }
 
-// wakeOrderAt is a timeline that places one wake order, or none.
-type wakeOrderAt struct {
-	at time.Time
-	ok bool
-}
+// wakeOrderSince is a timeline as the store reads it: it places the one
+// wake order, at at, only when that is no older than the guard looks back
+// (since), and none when at is zero.
+type wakeOrderSince struct{ at time.Time }
 
-func (w wakeOrderAt) LatestWakeOrderAt(uint, []string, time.Time) (time.Time, bool, error) {
-	return w.at, w.ok, nil
+func (w wakeOrderSince) LatestWakeOrderAt(_ uint, _ []string, since time.Time) (time.Time, bool, error) {
+	if w.at.IsZero() || w.at.Before(since) {
+		return time.Time{}, false, nil
+	}
+	return w.at, true, nil
 }
 
 // A sleep may ask about a waking replica seldom - an operator now and again,
-// nothing else looking - with gaps longer than the limit. That neither
-// restarts the count of a wake the timeline places (counted from its order)
-// nor that of one it does not (counted from the first sighting, which a gap
-// shorter than the lookback does not reset): a wake that never lands is held
-// back for the limit, not for good (rev-g5 B1).
+// nothing else looking - with gaps longer than the limit, and longer than the
+// hour the guard looks back on the timeline. None of that restarts the
+// count: a wake that never lands holds a sleep back for one limit at most,
+// not for good (ADR 0059 decision 8). Asked first while
+// the timeline places the order, the guard counts from the order, and keeps
+// counting from it once it is older than the lookback; asked about a wake
+// the timeline never placed, it counts from its first sighting however long
+// the gaps.
 func TestAWakePastTheLimitHoldsNothingBackHoweverSeldomASleepAsks(t *testing.T) {
 	in := store.Instance{UUID: "w-1", DeploymentID: 1, State: proto.InstRunning, SleepLevel: 2, DesiredStateJSON: `{"uuid":"w-1","desired_sleep":0}`}
 	insts := []store.Instance{in}
@@ -255,40 +261,207 @@ func TestAWakePastTheLimitHoldsNothingBackHoweverSeldomASleepAsks(t *testing.T) 
 		t.Fatal("fixture: wake not in flight")
 	}
 	t0 := time.Now()
-	asks := []time.Time{t0, t0.Add(11 * time.Minute), t0.Add(22 * time.Minute), t0.Add(33 * time.Minute)}
-
-	t.Run("an order on the timeline", func(t *testing.T) {
-		seen, order := newSightings(), wakeOrderAt{at: t0.Add(-15 * time.Minute), ok: true}
-		for _, now := range asks {
-			held, failed, err := WakesHeldBack(order, seen, 1, insts, insts, now)
-			if err != nil {
-				t.Fatal(err)
+	for name, c := range map[string]struct {
+		order time.Time
+		asks  []time.Duration // after t0
+		held  int             // how many of the first asks are held back
+	}{
+		"an order placed, asked every 11 minutes": {order: t0.Add(-15 * time.Minute), asks: []time.Duration{0, 11 * time.Minute, 22 * time.Minute, 33 * time.Minute}},
+		// The second ask on is past the lookback.
+		"an order placed, then asked a little over hourly": {order: t0.Add(-15 * time.Minute), asks: []time.Duration{0, 61 * time.Minute, 122 * time.Minute, 183 * time.Minute}},
+		// First seen 55 minutes after the order, asked again once the order
+		// is past the lookback but only 7 minutes after that first sighting.
+		"an order placed late, then past the lookback": {order: t0.Add(-55 * time.Minute), asks: []time.Duration{0, 7 * time.Minute, 2 * time.Hour}},
+		"no order placed, asked every 11 minutes":      {asks: []time.Duration{0, 11 * time.Minute, 22 * time.Minute, 33 * time.Minute}, held: 1},
+		"no order placed, asked a little over hourly":  {asks: []time.Duration{0, 5 * time.Minute, 66 * time.Minute, 127 * time.Minute, 49 * time.Hour}, held: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			seen, timeline := newSightings(), wakeOrderSince{at: c.order}
+			for i, after := range c.asks {
+				now := t0.Add(after)
+				held, failed, err := WakesHeldBack(timeline, seen, 1, insts, insts, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if wantHeld := i < c.held; len(held)+len(failed) != 1 || (len(held) == 1) != wantHeld {
+					t.Fatalf("ask %d at t0+%v: held %d failed %d, want held %v", i, after, len(held), len(failed), wantHeld)
+				}
+				// How long the wake has waited is known whenever its order
+				// is, from the timeline or from the server's memory of it
+				// once it is past the lookback.
+				w := append(held, failed...)[0]
+				if placed := !c.order.IsZero(); w.Known != placed || (placed && w.Waited != now.Sub(c.order)) {
+					t.Fatalf("ask %d at t0+%v: known %v waited %v, want known %v waited %v", i, after, w.Known, w.Waited, placed, now.Sub(c.order))
+				}
 			}
-			if len(held) != 0 || len(failed) != 1 || failed[0].Waited != now.Sub(order.at) {
-				t.Fatalf("ask at order+%v: held %+v failed %+v, want the wake failed", now.Sub(order.at), held, failed)
-			}
-		}
-	})
-	t.Run("no order on the timeline", func(t *testing.T) {
-		seen := newSightings()
-		for i, now := range asks {
-			held, failed, err := WakesHeldBack(wakeOrderAt{}, seen, 1, insts, insts, now)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if wantHeld := i == 0; (len(held) == 1) != wantHeld || (len(failed) == 1) == wantHeld {
-				t.Fatalf("ask at first sighting+%v: held %+v failed %+v, want held only on the first ask", now.Sub(t0), held, failed)
-			}
-		}
-	})
+		})
+	}
 }
 
-// A sighting is kept for as long as the guard looks back for an order, so a
-// wake whose order has dropped out of that reach still has a first sighting
-// to count from.
-func TestSightingsAreKeptForAsLongAsTheGuardLooksBackForAnOrder(t *testing.T) {
-	if wakeOrderLookback != lifecycle.WakeSightingsKeep {
-		t.Fatalf("wake order lookback %v, sightings kept %v", wakeOrderLookback, lifecycle.WakeSightingsKeep)
+// An edit that wakes the deployment writes its wake order on the timeline
+// with it, so the guard counts that wake from the edit as from any
+// other order: a sleep asked 11 minutes later goes ahead at once with one
+// WAKE_NOT_LANDED and the order's waited_sec, even from a server that has
+// only now seen the wake in flight.
+func TestASleepCountsAWakeOrderedByAnEditFromTheEdit(t *testing.T) {
+	st, _, dep := residueFixture(t, 40<<30, "bfloat16")
+	if err := st.SetDeploymentSleep(dep.ID, proto.SleepLevelL2); err != nil {
+		t.Fatal(err)
+	}
+	read, err := st.GetDeployment(dep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := *read
+	next.QuickParams = `{"max_model_len":4096}`
+	wake := store.WakeRecord{Code: store.EventWakeOrdered}
+	if _, err := st.EditDeployment(read, nil, store.DeploymentEdit{Next: &next, Apply: store.EditApplyNone, Wake: true, WakeRecord: wake}); err != nil {
+		t.Fatal(err)
+	}
+	// The engine still reports the sleep the edit woke it from, 11 minutes on.
+	stillWaking(t, st, dep, "residue-1", 0)
+	if res := st.DB().Model(&store.InstanceEvent{}).Where("deployment_id = ? AND code = ?", dep.ID, store.EventWakeOrdered).
+		Update("created_at", time.Now().UTC().Add(-WakeLandingLimit-time.Minute)); res.Error != nil || res.RowsAffected != 1 {
+		t.Fatalf("backdate the edit's wake order: %v (%d rows)", res.Error, res.RowsAffected)
+	}
+	dep, _ = st.GetDeployment(dep.ID)
+	ordered, refusal, err := OrderSleep(st, dep, SleepOrder{Pref: yieldpolicy.LevelL2, Mode: proto.SleepModeWait, Held: true, Sightings: newSightings()}, nil)
+	if err != nil || refusal != nil || ordered.Level != proto.SleepLevelL2 {
+		t.Fatalf("sleep 11 minutes after the edit's wake: %+v refusal %+v err %v, want it to go ahead", ordered, refusal, err)
+	}
+	got := wakesNotLanded(t, st, dep)
+	if len(got) != 1 {
+		t.Fatalf("WAKE_NOT_LANDED = %v, want one", got)
+	}
+	if waited, ok := got[0]["waited_sec"].(float64); !ok || waited < float64((WakeLandingLimit+time.Minute)/time.Second) {
+		t.Fatalf("waited_sec %v, want the time since the edit", got[0]["waited_sec"])
+	}
+}
+
+// wakeAgainUnplaced wakes uuid again a minute ago, writing its entry, and
+// then 50 newer wake entries of other instances of the deployment, so the
+// timeline's page no longer places the new wake's order (a case ADR 0059
+// decision 8 names). The engine still reports the sleep.
+func wakeAgainUnplaced(t *testing.T, st *store.Store, dep *store.Deployment, uuid string) {
+	t.Helper()
+	if err := st.OrderInstancesSleep(dep.ID, []string{uuid}, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Create(&store.InstanceEvent{DeploymentID: dep.ID, Kind: store.EventKindLifecycle, Code: store.EventWakeOrdered,
+		Data: `{"instances":["` + uuid + `"]}`, CreatedAt: time.Now().UTC().Add(-time.Minute)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 50; i++ {
+		if err := st.DB().Create(&store.InstanceEvent{DeploymentID: dep.ID, Kind: store.EventKindAutomation, Code: "AUTO_WAKE",
+			Data: fmt.Sprintf(`{"instances":["other-%d"]}`, i), CreatedAt: time.Now().UTC().Add(-30 * time.Second)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok, err := st.LatestWakeOrderAt(dep.ID, []string{uuid}, time.Now().Add(-time.Hour)); err != nil || ok {
+		t.Fatalf("fixture: the timeline still places the new wake (err %v)", err)
+	}
+	insts, err := st.InstancesForDeployment(dep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := st.InstanceByUUID(uuid)
+	if err != nil || !WakeInFlight(insts, in) {
+		t.Fatalf("fixture: the new wake is not in flight (err %v)", err)
+	}
+}
+
+// A wake that failed and was slept over is done with: a new wake of the
+// instance is counted on its own, never from the earlier one's order, even
+// when the timeline does not place the new order. Read from the earlier
+// order, the new wake would be past its limit and a sleep would go ahead
+// over a wake ordered a minute ago - GWKS-979 again. Three ways
+// the earlier start could stand:
+//   - this server wrote the sleep over the failed wake: the sleep drops the
+//     start (OrderSleep), whether or not the earlier order is still within
+//     the lookback;
+//   - another server wrote it, so this one's memory still holds the earlier
+//     order: within the lookback the timeline would still place that order,
+//     and since it does not, the wake may have landed unseen and another
+//     begun - the count starts again;
+//   - another server wrote it and the earlier order is past the lookback: the
+//     timeline would not place that order either, so the restart rule cannot
+//     tell, and only the reset of this server's sightings when its term ends
+//     or its next begins drops the earlier start. Another server
+//     writes business only while this one does not lead.
+func TestANewWakeIsNotCountedFromAnEarlierFailedWake(t *testing.T) {
+	for name, c := range map[string]struct {
+		earlier     time.Duration // how long ago the failed wake was ordered
+		sleptByThis bool          // this server wrote the sleep over it
+		ledAgain    bool          // this server's sightings were reset as it led again
+	}{
+		"slept over here, the earlier order within the lookback":                       {earlier: WakeLandingLimit + time.Minute, sleptByThis: true},
+		"slept over here, the earlier order past the lookback":                         {earlier: wakeOrderLookback + 10*time.Minute, sleptByThis: true},
+		"slept over by another server":                                                 {earlier: WakeLandingLimit + time.Minute},
+		"slept over by another server, the earlier order past the lookback, led again": {earlier: wakeOrderLookback + 10*time.Minute, ledAgain: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, _, dep := residueFixture(t, 40<<30, "bfloat16")
+			stillWaking(t, st, dep, "residue-1", c.earlier)
+			sightings := new(lifecycle.Orders).Sightings()
+			seen := WakeSightings(sightings)
+			// This server read the earlier order when the timeline placed it.
+			seen.Ordered(dep.ID, "residue-1", time.Now().Add(-c.earlier))
+			sleeper := seen
+			if !c.sleptByThis {
+				// The other server read the same order while the timeline
+				// still placed it.
+				sleeper = newSightings()
+				sleeper.Ordered(dep.ID, "residue-1", time.Now().Add(-c.earlier))
+			}
+			ordered, refusal, err := OrderSleep(st, dep, SleepOrder{Pref: yieldpolicy.LevelL2, Mode: proto.SleepModeAbort, Instances: []string{"residue-1"}, Whole: true, Sightings: sleeper}, nil)
+			if err != nil || refusal != nil || ordered.Level == 0 {
+				t.Fatalf("sleep over the failed wake: %+v refusal %+v err %v, want it to go ahead", ordered, refusal, err)
+			}
+			wakeAgainUnplaced(t, st, dep, "residue-1")
+			if c.ledAgain {
+				// The other server led while it slept the wake over; this
+				// one starts its new term from no sightings.
+				sightings.Reset()
+			}
+			ordered, refusal, err = OrderSleep(st, dep, SleepOrder{Pref: yieldpolicy.LevelL2, Mode: proto.SleepModeAbort, Instances: []string{"residue-1"}, Whole: true, Sightings: seen}, nil)
+			if err != nil || refusal == nil || refusal.Code != messages.ErrorSleepWakeInFlight {
+				t.Fatalf("sleep a minute after the new wake: %+v refusal %+v err %v, want SLEEP_WAKE_IN_FLIGHT", ordered, refusal, err)
+			}
+			if got := wakesNotLanded(t, st, dep); len(got) != 1 {
+				t.Fatalf("WAKE_NOT_LANDED = %v, want only the earlier wake's", got)
+			}
+		})
+	}
+}
+
+// The guard drops what it holds for an instance gone from the deployment,
+// so the memory holds at most one entry per live instance: a replacement
+// that reuses nothing of it starts afresh, and nothing is left behind.
+func TestTheGuardForgetsAnInstanceGoneFromItsDeployment(t *testing.T) {
+	waking := func(uuid string) store.Instance {
+		return store.Instance{UUID: uuid, DeploymentID: 1, State: proto.InstRunning, SleepLevel: 2, DesiredStateJSON: `{"uuid":"` + uuid + `","desired_sleep":0}`}
+	}
+	both := []store.Instance{waking("w-1"), waking("w-2")}
+	var orders lifecycle.Orders
+	t0 := time.Now()
+	if _, _, err := WakesHeldBack(wakeOrderSince{}, orders.Sightings(), 1, both, both, t0); err != nil {
+		t.Fatal(err)
+	}
+	left := both[:1]
+	if _, _, err := WakesHeldBack(wakeOrderSince{}, orders.Sightings(), 1, left, left, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if start, _ := orders.Sightings().Sighted(1, "w-1", t0.Add(90*time.Second)); !start.Equal(t0) {
+		t.Fatalf("w-1, still in the deployment, starts at %v, want its first sighting %v", start, t0)
+	}
+	if at := t0.Add(90 * time.Second); func() bool { start, _ := orders.Sightings().Sighted(1, "w-2", at); return !start.Equal(at) }() {
+		t.Fatal("w-2 left the deployment, yet its entry was kept")
+	}
+	if _, _, err := WakesHeldBack(wakeOrderSince{}, orders.Sightings(), 1, nil, nil, t0.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if orders.Sightings().Holds(1) {
+		t.Fatal("a deployment with no instances left still has entries")
 	}
 }
 

@@ -61,3 +61,24 @@ func (e *Env) WaitNodeStateUUID(t testing.TB, uuid, state string, timeout time.D
 		return false
 	})
 }
+
+// StopAgent stops one in-process agent without waiting for its node to go
+// offline, which a node whose connection the server refused never does
+// (StopNode would wait on it); StartNode starts it again. It returns once
+// the server holds no session for the node.
+func (e *Env) StopAgent(t testing.TB, name string) {
+	t.Helper()
+	e.nodesMu.Lock()
+	n := e.nodes[name]
+	e.nodesMu.Unlock()
+	if n == nil {
+		t.Fatalf("unknown test node %q", name)
+		return
+	}
+	if n.cancel != nil {
+		n.cancel()
+	}
+	e.waitFor(t, "no session for "+name, func() (bool, string) {
+		return !e.app.Hub().Online(n.UUID), "the server still holds its session"
+	})
+}

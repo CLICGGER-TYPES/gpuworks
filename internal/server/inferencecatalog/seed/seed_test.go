@@ -165,9 +165,8 @@ func TestEmbeddedCatalogMatchesReportedHygonNames(t *testing.T) {
 		case "deepseek-ai/deepseek-v4-flash":
 			// Its Hygon recipe is K100-only.
 			unsupported = append(unsupported, bwNames...)
-		case "qwen/qwen4-35b-a3b":
-			// Measured on BW only: the recipe wants two 64 GB cards and
-			// carries a gfx936-gated QSA fallback. K100_AI is untested.
+		case "qwen/qwen4-35b-a3b", "zai-org/glm-5.3-flash", "deepseek-ai/deepseek-v4.1-flash-1017":
+			// Measured on BW (gfx936, 64 GiB) only; K100_AI is untested.
 			unsupported = append(unsupported, supported...)
 			supported = bwNames
 		default:

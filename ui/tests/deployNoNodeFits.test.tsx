@@ -106,6 +106,27 @@ test("a selected node still renders as before, with no refusal list", async () =
   assert.ok(screen.queryByText(workbench.noCompatibleOnline) === null);
 });
 
+// A viewer who may not read the nodes has none in knownNodes: the server's
+// selection still reads as a selection, named as evaluate names it, and the
+// candidates it turned down on the way are not offered as reasons.
+test("a selected node the viewer cannot read is shown by the name evaluate gives", async () => {
+  await renderCard(
+    evaluated({ selected_node: { uuid: a40.uuid, name: a40.name }, candidates: [diskRefused, { node_uuid: "n-ok", node_name: "other", ok: true }], plan: { ok: true, message: { code: "ok" }, plan: { gpus: [0], tp: 1 } as never } }),
+  );
+  assert.ok(screen.getByText(workbench.schedulerSelected));
+  assert.ok(screen.queryByText(workbench.schedulerWaiting) === null);
+  assert.ok(screen.getByText("a40-150g"));
+  assert.equal(document.querySelectorAll(".deploy-node-refusals li").length, 0);
+  assert.ok(screen.queryByText(workbench.noNodeFits) === null);
+  assert.ok(screen.queryByText(workbench.noCompatibleOnline) === null);
+});
+
+test("without a name the unread selection is shown by its uuid", async () => {
+  await renderCard(evaluated({ selected_node: { uuid: "n-hidden", name: "" }, plan: { ok: true, message: { code: "ok" }, plan: { gpus: [0], tp: 1 } as never } }));
+  assert.ok(screen.getByText(workbench.schedulerSelected));
+  assert.ok(screen.getByText("n-hidden"));
+});
+
 function mountSubmit(evalResult: EvaluateResponse, evaluating = false) {
   const created: unknown[] = [];
   api.createDeployment = (async (body: unknown) => { created.push(body); return { id: 1 }; }) as never;

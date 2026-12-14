@@ -53,6 +53,13 @@ func (s *Store) ScheduleDeploymentReplicas(ctx context.Context, id uint, from, r
 }
 
 func scaleDeploymentReplicas(tx *gorm.DB, id uint, from, replicas int, drain []string) ([]Instance, error) {
+	// More replicas are new work, refused while the tenant is disabled
+	// (ADR 0100 decision 5); fewer never are.
+	if replicas > max(from, 1) {
+		if err := deploymentTenantRefusalTx(tx, id); err != nil {
+			return nil, err
+		}
+	}
 	result := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ? AND replicas = ?", id, from).Update("replicas", replicas)
 	if result.Error != nil {
 		return nil, result.Error
@@ -98,11 +105,20 @@ func (s *Store) SetDeploymentReplicaUnits(id uint, patch ReplicaUnitsPatch) erro
 
 func setDeploymentReplicaUnits(tx *gorm.DB, id uint, patch ReplicaUnitsPatch) error {
 	var dep Deployment
-	if err := acrossTenants(tx).db.Select("id", "node_id").First(&dep, id).Error; err != nil {
+	if err := acrossTenants(tx).db.Select("id", "node_id", "replicas", "placement").First(&dep, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrNotFound
 		}
 		return err
+	}
+	// More replicas, or a unit the list did not have (a moved one drains its
+	// running replica, and the new one would wait), are new work, refused
+	// while the tenant is disabled (ADR 0100 decision 5); fewer of the same
+	// units never are.
+	if patch.Replicas > max(dep.Replicas, 1) || unitsAdded(dep.Placement, patch.Placement) {
+		if err := deploymentTenantRefusalTx(tx, id); err != nil {
+			return err
+		}
 	}
 	updates := map[string]any{"placement": patch.Placement, "node_ids": patch.NodeIDs, "node_id": patch.NodeID, "replicas": patch.Replicas}
 	if dep.NodeID != patch.NodeID {

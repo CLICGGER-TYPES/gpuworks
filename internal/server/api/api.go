@@ -119,15 +119,7 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 			r.Post("/users/{id}/identities", a.linkUserIdentity)
 			r.Delete("/users/{id}/identities/{identityID}", a.unlinkUserIdentity)
 		})
-		// Tenants (ADR 0136 decision 11): tenants.manage, a platform
-		// administrator's, from a login session like the accounts.
-		r.Group(func(r chi.Router) {
-			r.Use(a.managementAuth, sessionOnly)
-			r.Get("/tenants", a.listTenants)
-			r.Post("/tenants", a.createTenant)
-			r.Get("/tenants/{id}", a.getTenant)
-			r.Patch("/tenants/{id}", a.renameTenant)
-		})
+		r.Group(func(r chi.Router) { a.tenantRoutes(r) })
 		// Platform tokens are managed from a login session only, so no token
 		// can mint itself a wider one.
 		r.Group(func(r chi.Router) {
@@ -303,6 +295,7 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 			r.Get("/inference-templates/index", a.listInferenceTemplateIndex)
 			r.Get("/inference-templates/organizations", a.listInferenceTemplateOrganizations)
 			r.Get("/inference-templates/chips", a.listTemplateChips)
+			r.Get("/inference-templates/chips/resolve", a.resolveTemplateChip)
 			r.Get("/inference-templates/my-chips", a.listDetectedTemplateChips)
 			r.Get("/inference-templates/schema", a.inferenceTemplateSchema)
 			r.Get("/inference-templates/summary", a.summarizeInferenceTemplates)

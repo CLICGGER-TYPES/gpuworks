@@ -77,16 +77,17 @@ GiB、每卡可用 72.0 GiB"这种自相矛盾的提示。显存类结论只在�
 显存利用率是错误而不是回退——`scheduler.Request.Validate` 拒绝它，调度结果报
 `invalid_request`，说明有调用方绕过了写入边界。
 
-显存估算的核心逻辑在 pkg/estimate：按模型家族选一个 KV adapter（standard/MLA/滑窗/无 KV/兜底）
-算出 KV cache 字节，叠加引擎 profile 的固定开销（engine overhead、context reserve、graph reserve），
-再由 internal/server/estimate 按 tensor parallel 数把权重、多模态 encoder 字节均分到每张候选卡；
-权重字节本身由 modelmeta 从模型仓库文件清单/safetensors index 得出、作为参数传入，pkg/estimate
-不解析权重。估算只按 tensor parallel 均分，不建模 pipeline parallel；多机部署里 PP 的取值和限制见[多机推理](../how-to/multi-node-inference.md)。
+每卡显存需求由 internal/server/estimate 计算：按 tensor parallel 数把权重（含多模态 encoder 权重）和
+多模态 encoder 的运行时缓存（pkg/estimate 按模型配置估算）均分到每张候选卡，再加上引擎的固定预留（见下文）；
+权重字节本身由 modelmeta 从模型仓库文件清单/safetensors index 得出、作为参数传入，估算不解析权重。估算只按 tensor parallel 均分，不建模 pipeline parallel；多机部署里 PP 的取值和限制见[多机推理](../how-to/multi-node-inference.md)。
 数据并行的每个副本各放一份权重，唯一的例外是 vLLM 开了 `--enable-expert-parallel`（或 `-ep`）
 且 DP > 1：专家并行组是 TP × DP，路由专家分散到所有副本上，一个副本的卡只放非专家部分和自己那份
 专家。这时一个副本按「权重 × (10% + 90% ÷ DP)」估算再按 TP 均分，其中 10% 是假定的非专家占比
 （实测的大 MoE 都在它之下，如 DeepSeek-V3 约 3%、Amazon Ergo 约 8%，所以略偏保守）；磁盘准入仍按
 完整权重计。非专家部分更大的模型会被略微低估，模板可以用放置解析器声明实测的每卡显存。
+
+每 token 的 KV cache 字节不由配置推算：它取决于引擎怎样布局缓存，config.json 写不出来，各引擎的计法也可能不同。推理目录按引擎分别记录引擎自己算出的 `kv_bytes_per_token`
+（按 2 字节元素宽度记录，由 scripts/estimate-calib/kv_layout.py 生成），部署的 KV dtype 宽度不同时按比例换算；KV dtype 为 `auto` 或空时按计算 dtype 换算。
 
 估算的输入形状来自 pkg/modelconfig。同一个架构事实在各仓库写法不同，读取时就统一：层数/头数
 （num_layers、decoder_layers）、注意力的嵌套位置（text_config、llm_config、talker_config、
@@ -95,18 +96,19 @@ linear_attn_config）、MLA 的秩、Mistral 原生 params.json 的字段名，�
 Python 写出的 Infinity/NaN。多堆栈文档（Qwen2.5-Omni 的 thinker/talker）先选定一个堆栈再补齐，
 避免把 talker 的 head_dim 混进 thinker。
 
-混合模型（Kimi-Linear/K3、Nemotron-H、Qwen3.5 等）
-只把真正带 K/V 的注意力层计入每 token 字节，线性注意力/SSM 层只保留递归状态。声明
-`kv_cache: false` 的模型（扩散、纯编码器）得到"没有 KV cache"这一确定结论，与"配置读不到"
+声明 `kv_cache: false` 的模型（扩散、纯编码器）得到"没有 KV cache"这一确定结论，与"还没有记录 KV 字节"
 区分开。
 
 预制模型的形状随目录下发（见 `docs/reference/inference-catalog-package.md`），因为模板部署
 不注册模型、受限仓库服务端也取不到；用户自行注册的模型仍以抓取到的 config.json 为准。
 
-server 侧 internal/server/estimate 在共享结果上叠加三样东西：per-engine 的 CUDA graph 预留
-（vLLM/SGLang 各 1GiB，来自 deploy.Profile.GraphReserveBytes）、按加速卡 arch family 判断
-bf16/fp8/fp4 支持的硬件 dtype/量化矩阵，以及 wake 估算（L1/L2 offload 秒数，按 RAM/磁盘带宽
-换算）。模型盘可用空间取 agent 上报的 models path usage，不使用根盘总量。未知或非法数据按
+引擎的固定预留只在一处计算（internal/server/estimate 的 `ReserveBytes`），调度器、GPU 账本和部署表单都读这个值。
+预留由基数加一项驱动保留组成。基数：引擎在 profile 里声明了自己的预留（`deploy.Profile.ReserveBase`，如 SGLang）时用声明值；
+没有声明的按实测的 vLLM 取值——开启 CUDA graph 时，Turing/Ampere/Ada 及更早的架构 1330 MiB，其他架构
+（Hopper、Blackwell，以及未测量的架构和非 NVIDIA 厂商）4300 MiB；关闭 CUDA graph 时分别为 410 MiB 和 1540 MiB。
+驱动保留是进程申请不到的一段显存，按 768 MiB × 显存利用率计入，声明了 `ReserveBase` 的引擎同样要加。
+Apple Silicon 不加驱动保留：有声明用声明值，没有声明按 2560 MiB。测量数据与脚本在 scripts/estimate-calib/。
+server 侧还按加速卡 arch family 判断 bf16/fp8/fp4 支持（硬件 dtype/量化矩阵）。模型盘可用空间取 agent 上报的 models path usage，不使用根盘总量。未知或非法数据按
 unknown/0 处理，避免过度承诺。
 
 运行时磁盘只在镜像确实需要拉取时预留：agent 实时 inspect 确认目标节点已缓存该镜像时不再扣

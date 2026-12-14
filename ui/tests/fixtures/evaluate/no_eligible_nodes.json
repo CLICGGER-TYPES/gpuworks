@@ -357,6 +357,13 @@
           "engine_version": "0.31.0"
         },
         {
+          "image": "gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm0.28.1.dev29-r2",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "vllm",
+          "engine_version": "0.28.1.dev29"
+        },
+        {
           "image": "gpuworks/gpuworks-runner:rocm7.2.3-vllm0.30.0-r1",
           "reason": "catalog_match",
           "compatible": true,

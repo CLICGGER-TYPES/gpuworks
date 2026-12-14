@@ -26,6 +26,10 @@ export const VENDOR_ASSETS: Record<string, string> = {
   // Official company site: https://www.kunlunxin.com/wp-content/uploads/2023/01/logo-quan.png
   kunlunxin: "/vendor-logos/kunlunxin.png",
   apple: "/vendor-logos/apple.svg",
+  // Wikimedia Commons "File:Moore Threads logo.png" (public domain), the
+  // vendor's own artwork; its white plate was replaced with transparency so
+  // the mark carries no border of its own.
+  mthreads: "/vendor-logos/mthreads.png",
 };
 
 // Original ink tone. Light artwork gets a light-theme filter. Dark artwork
@@ -40,6 +44,7 @@ export const VENDOR_LOGO_INK: Record<string, "dark" | "light"> = {
   hygon: "dark",
   kunlunxin: "light",
   apple: "dark",
+  mthreads: "dark",
 };
 
 // The height each mark is shown at when marks sit side by side. One box does
@@ -54,4 +59,5 @@ export const VENDOR_LOGO_HEIGHT: Record<string, number> = {
   apple: 16,
   thead: 16,
   kunlunxin: 18,
+  mthreads: 14,
 };

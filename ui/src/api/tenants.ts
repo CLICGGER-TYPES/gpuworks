@@ -6,13 +6,24 @@ export interface Tenant {
   id: number;
   slug: string;
   name: string;
-  /** "enabled" until tenants can be disabled. */
-  state: string;
+  state: "enabled" | "disabled";
+  /** Why and since when the tenant is disabled; null while it is enabled (ADR 0100 decision 5). */
+  disable: TenantDisable | null;
   created_at: string;
   /** The page the tenant's users sign in on: /login, or /t/<slug>/login. */
   sign_in_path: string;
   /** What the caller may do to this tenant now, decided by the server. */
   actions: { can_rename: boolean; can_disable: boolean; can_enable: boolean };
+}
+
+/** The reasons a tenant can be disabled for, the closed set the server takes. */
+export const TENANT_DISABLE_REASONS = ["admin", "policy", "security"] as const;
+export type TenantDisableReason = (typeof TENANT_DISABLE_REASONS)[number];
+
+/** A disabled tenant's reason and the time it was disabled. */
+export interface TenantDisable {
+  reason: TenantDisableReason;
+  disabled_at: string;
 }
 
 /** One page of GET /api/v1/tenants, with whether a tenant can be created now. */

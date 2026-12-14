@@ -243,7 +243,7 @@ func wakesOnRequest(dep *store.Deployment, sleepers []store.Instance) ([]store.I
 // WakeWaiting wakes the named waiting instances whose GPUs can take them back
 // now. An instance no longer waiting asleep (removed, rebuilt, woken or slept
 // again by an operator) drops out. The order is written with its AUTO_WAKE
-// entry (autoWake).
+// entry (autoWake). A disabled tenant's instances keep waiting.
 func (a *automationAdapter) WakeWaiting(deploymentID uint, uuids []string, record map[string]any) ([]string, error) {
 	defer a.orders.Lock()()
 	dep, err := a.store.GetDeployment(deploymentID)
@@ -290,6 +290,12 @@ func (a *automationAdapter) WakeWaiting(deploymentID uint, uuids []string, recor
 		return nil, nil
 	}
 	woken, _, err := planning.OrderWake(a.store, dep, match, waiting, true, false, autoWake(record))
+	if errors.Is(err, store.ErrTenantDisabled) {
+		// A disabled tenant wakes nothing (ADR 0100 decision 5): the wait
+		// goes on, woken by nothing, until the tenant is enabled again or
+		// the wait times out (WAKE_WAIT_TIMEOUT); no failure to log each pass.
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

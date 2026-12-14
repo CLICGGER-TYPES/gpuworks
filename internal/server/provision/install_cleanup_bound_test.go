@@ -1,14 +1,65 @@
 package provision
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+// lockedLog is a log sink the install's goroutines may write to while the
+// test reads it.
+type lockedLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *lockedLog) lines() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Split(l.buf.String(), "\n")
+}
+
+// captureLogs sends the process log to the returned sink for one test.
+func captureLogs(t *testing.T) *lockedLog {
+	t.Helper()
+	sink := &lockedLog{}
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(sink, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	return sink
+}
+
+// requireGivenUpCleanupLogged fails unless exactly one warning names the
+// clean-up command that was given up (and so the path left on the host)
+// together with the reason it was given up. The line is the command log's
+// (commandlog.Execution.Finish), which every remote command ends with.
+func requireGivenUpCleanupLogged(t *testing.T, logs *lockedLog, command string) {
+	t.Helper()
+	var found []string
+	for _, line := range logs.lines() {
+		if strings.Contains(line, "level=WARN") && strings.Contains(line, command) {
+			found = append(found, line)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("want one warning naming the given-up clean-up %q, got %d: %q", command, len(found), found)
+	}
+	if !strings.Contains(found[0], "context deadline exceeded") {
+		t.Fatalf("the warning does not say why the clean-up was given up: %s", found[0])
+	}
+}
 
 // hangingRemove answers like handler, except that the install's clean-up
 // command (rm of what it uploaded, recognised by match) does not come back
@@ -78,6 +129,7 @@ func awaitInstall(t *testing.T, reached <-chan struct{}, bound time.Duration, in
 func TestAnInstallReturnsWhenItsCleanUpHangsOnLinux(t *testing.T) {
 	const wait = 300 * time.Millisecond
 	shortCleanupWait(t, wait)
+	logs := captureLogs(t)
 	handler, reached := hangingRemove(t, func(cmd string) bool {
 		return strings.HasPrefix(cmd, "rm -f ") && strings.Contains(cmd, ".gpuworks-install.")
 	}, func(cmd string, stdin io.Reader) (string, string, uint32) {
@@ -110,6 +162,7 @@ func TestAnInstallReturnsWhenItsCleanUpHangsOnLinux(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the install failed on its clean-up: %v", err)
 	}
+	requireGivenUpCleanupLogged(t, logs, "rm -f ")
 }
 
 // The same on a Mac, whose install removes its staging directory.
@@ -118,6 +171,7 @@ func TestAnInstallReturnsWhenItsCleanUpHangsOnLinux(t *testing.T) {
 func TestAnInstallReturnsWhenItsCleanUpHangsOnAMac(t *testing.T) {
 	const wait = 300 * time.Millisecond
 	shortCleanupWait(t, wait)
+	logs := captureLogs(t)
 	mac := &fakeMac{arch: "arm64", sudoPassword: "pw", uploads: map[string][]byte{}}
 	handler, reached := hangingRemove(t, func(cmd string) bool {
 		return strings.HasPrefix(cmd, "rm -rf ") && strings.Contains(cmd, ".gpuworks-install")
@@ -137,4 +191,5 @@ func TestAnInstallReturnsWhenItsCleanUpHangsOnAMac(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the install failed on its clean-up: %v", err)
 	}
+	requireGivenUpCleanupLogged(t, logs, "rm -rf ")
 }

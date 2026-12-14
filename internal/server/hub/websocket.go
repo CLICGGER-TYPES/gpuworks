@@ -71,6 +71,9 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 		var rejected *handshakeRejectError
 		if errors.As(err, &rejected) {
 			attrs = append(attrs, "reason", rejected.reason, "token_prefix", rejected.token)
+			if rejected.node != "" {
+				attrs = append(attrs, "node", rejected.node)
+			}
 		}
 		h.log.Warn("agent session failed", attrs...)
 		_ = netConn.Close()

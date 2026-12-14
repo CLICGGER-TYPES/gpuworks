@@ -217,7 +217,14 @@ func BackupCluster(ctx context.Context, cfg Config, options ClusterBackupOptions
 	if dir == "" {
 		dir = ClusterBackupDirectory(cfg)
 	}
+	owner, err := clusterBackupTargetOwner(cfg.DataDir, dir)
+	if err != nil {
+		return backup, err
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
+		return backup, err
+	}
+	if err := owner.applyToDir(dir); err != nil {
 		return backup, err
 	}
 	scratch, err := os.MkdirTemp(dir, ".cluster-backup-image-")
@@ -267,7 +274,7 @@ func BackupCluster(ctx context.Context, cfg Config, options ClusterBackupOptions
 	}
 	entries = append(entries, material...)
 	dest := filepath.Join(dir, clusterBackupArchiveName(manifest.CreatedAt))
-	written, err := writeClusterBackupArchive(dest, manifest, entries)
+	written, err := writeClusterBackupArchiveOwned(dest, manifest, entries, owner)
 	if err != nil {
 		return backup, err
 	}

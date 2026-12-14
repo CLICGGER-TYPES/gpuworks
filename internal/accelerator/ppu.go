@@ -40,12 +40,13 @@ func (ppuLogicalBackend) Profiles() []PartitionProfile {
 // ppuVendor is T-Head PPU. PCI identity measured 2026-10-15: ZW810E
 // 1ded:6001 class 0x0302 bound to alipci (192.0.2.210).
 var ppuVendor = vendorSpec{
-	id:         VendorPPU,
-	brand:      "T-Head",
-	frameworks: []string{"hggc"},
-	named:      either(contains("ppu", "thead"), exactly("t-head", "alibaba", "beethoven")),
-	precedence: 60,
-	domestic:   true,
+	id:            VendorPPU,
+	brand:         "T-Head",
+	frameworks:    []string{"hggc"},
+	named:         either(contains("ppu", "thead"), exactly("t-head", "alibaba", "beethoven")),
+	precedence:    60,
+	domestic:      true,
+	modelNameHint: matchesPattern(`(?i)(?:^|[^a-z0-9])(?:zw810e?|m890p?|beethoven)(?:[^a-z0-9]|$)`),
 
 	tool:           "ppu-smi",
 	detectCommand:  "ppu-smi",

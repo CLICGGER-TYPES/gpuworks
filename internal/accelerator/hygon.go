@@ -45,12 +45,13 @@ func (hygonLogicalBackend) Profiles() []PartitionProfile {
 // hygonVendor is Hygon DCU. PCI identity measured 2026-10-15: K100
 // "KONGMING" 1d94:6211 class 0x0b40 (192.0.2.133).
 var hygonVendor = vendorSpec{
-	id:           VendorHygon,
-	brand:        "Hygon",
-	frameworks:   []string{"dtk"},
-	named:        contains("hygon", "dcu", "haiguang"),
-	precedence:   40,
-	namePrefixes: []string{"hygon"},
+	id:            VendorHygon,
+	brand:         "Hygon",
+	frameworks:    []string{"dtk"},
+	named:         contains("hygon", "dcu", "haiguang"),
+	precedence:    40,
+	namePrefixes:  []string{"hygon"},
+	modelNameHint: matchesPattern(`(?i)(?:^|[^a-z0-9])(?:k100(?:[_ -]?ai)?|k500|bw[0-9]+|z100)(?:[^a-z0-9]|$)`),
 
 	tool:          "hy-smi",
 	detectCommand: "hy-smi",

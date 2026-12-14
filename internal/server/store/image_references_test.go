@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"gorm.io/gorm"
+
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
@@ -52,23 +54,7 @@ func TestImageReferenceCountsBatchesAndUsesIndexes(t *testing.T) {
 	}
 
 	// Each step of the three counts is an index search, never a scan.
-	for _, query := range []string{
-		"EXPLAIN QUERY PLAN SELECT image, COUNT(*) FROM deployments WHERE image IN ('a','b') GROUP BY image",
-		"EXPLAIN QUERY PLAN SELECT image, COUNT(*) FROM instances WHERE image IN ('a','b') AND state NOT IN ('stopped','failed','pending_removal') GROUP BY image",
-		"EXPLAIN QUERY PLAN SELECT image_versions.image_ref, COUNT(*) FROM models JOIN image_versions ON image_versions.id = models.image_id WHERE image_versions.image_ref IN ('a','b') GROUP BY image_versions.image_ref",
-	} {
-		var plan []struct {
-			Detail string `gorm:"column:detail"`
-		}
-		if err := st.db.Raw(query).Scan(&plan).Error; err != nil {
-			t.Fatal(err)
-		}
-		for _, step := range plan {
-			if !strings.HasPrefix(step.Detail, "SEARCH ") {
-				t.Fatalf("%s\nplan step %q scans a table", query, step.Detail)
-			}
-		}
-	}
+	imageReferencePlansSearch(t, st, platformImageReferenceScope(st.db), false)
 }
 
 func TestImageCatalogSimplifyMigrationIsIdempotent(t *testing.T) {
@@ -176,5 +162,92 @@ func TestReconcileWithdrawnImagesWithAliasesAndMalformedSources(t *testing.T) {
 	}
 	if _, err := st.ImageByRef(repo + "unused"); err != ErrNotFound {
 		t.Fatalf("unused: %v", err)
+	}
+}
+
+// A tenant's count of an image's references is its own deployments and
+// unfinished instances, plus the models bound to the image, which are the
+// platform's catalog: another tenant's deployments and instances are not in
+// it (ADR 0099 decision 6). The platform's count holds every tenant's. Each
+// of the three counts is an index search on the image; the tenant is a
+// filter on the deployments and instances found.
+func TestTenantImageReferenceCountsHoldOnlyTheTenantsOwn(t *testing.T) {
+	st, err := Open(memdb.DSN(t, "tenant_image_reference_counts"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.db.Create(&Tenant{ID: 2, Slug: "second", Name: "Second"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	const shared, theirs = "example/shared:1", "example/theirs:1"
+	image, err := st.UpsertImage(&Image{ImageRef: shared, Enabled: true, Source: "custom"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.db.Create(&Model{Source: "huggingface", SourceID: "acme/bound", Name: "bound", ImageID: image.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i, row := range []struct {
+		tenant TenantID
+		ref    string
+	}{{DefaultTenantID, shared}, {DefaultTenantID, shared}, {2, shared}, {DefaultTenantID, theirs}} {
+		if err := st.db.Create(&Deployment{TenantID: row.tenant, OwnerAccountID: 1, Name: fmt.Sprintf("d%d", i), State: "running", Image: row.ref}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := st.db.Create(&Instance{TenantID: row.tenant, UUID: fmt.Sprintf("inst-%d", i), State: proto.InstRunning, Image: row.ref}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A finished instance no longer uses its image, in any tenant.
+	for i, state := range proto.InstanceFinishedStates() {
+		if err := st.db.Create(&Instance{TenantID: 2, UUID: fmt.Sprintf("done-%d", i), State: state, Image: shared}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	refs := []string{shared, theirs}
+	for name, c := range map[string]struct {
+		count func([]string) (map[string]int, error)
+		want  string
+	}{
+		"platform": {st.ImageReferenceCounts, "map[example/shared:1:7 example/theirs:1:2]"},
+		"tenant 1": {st.InTenant(DefaultTenantID).ImageReferenceCounts, "map[example/shared:1:5 example/theirs:1:2]"},
+		"tenant 2": {st.InTenant(2).ImageReferenceCounts, "map[example/shared:1:3]"},
+	} {
+		got, err := c.count(refs)
+		if err != nil || fmt.Sprint(got) != c.want {
+			t.Errorf("%s: counts = %v (%v), want %s", name, got, err, c.want)
+		}
+	}
+	imageReferencePlansSearch(t, st, st.InTenant(2).imageReferenceScope(), true)
+}
+
+// imageReferencePlansSearch explains the three counts scope runs, as they
+// run them, and fails on any step that is not an index search: no scan and
+// no temporary B-tree for the grouping. A tenant's deployment and instance
+// counts filter by the tenant.
+func imageReferencePlansSearch(t *testing.T, st *Store, scope imageReferenceScope, tenant bool) {
+	t.Helper()
+	for kind, built := range imageReferenceQueries(scope, []string{"example/a:1", "example/b:1"}) {
+		var rows []struct{}
+		stmt := built.Session(&gorm.Session{DryRun: true}).Scan(&rows).Statement
+		query := "EXPLAIN QUERY PLAN " + st.db.Dialector.Explain(stmt.SQL.String(), stmt.Vars...)
+		if filtered := strings.Contains(query, "tenant_id"); tenant && kind < 2 && !filtered {
+			t.Fatalf("%s does not filter by tenant", query)
+		}
+		var plan []struct {
+			Detail string `gorm:"column:detail"`
+		}
+		if err := st.db.Raw(query).Scan(&plan).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(plan) == 0 {
+			t.Fatalf("%s has no plan", query)
+		}
+		for _, step := range plan {
+			if !strings.HasPrefix(step.Detail, "SEARCH ") {
+				t.Fatalf("%s\nplan step %q is not an index search", query, step.Detail)
+			}
+		}
 	}
 }

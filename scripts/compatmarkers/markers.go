@@ -15,7 +15,7 @@ const markerPrefix = "compat:"
 
 // markerText is a well-formed marker: the latest release line that still
 // depends on the code, then optionally a note on which peers rely on it.
-var markerText = regexp.MustCompile(`^compat: until (v\d{2}\.(?:[1-9]|1[0-2]))(?:\s.*)?$`)
+var markerText = regexp.MustCompile(`^compat: until (v[0-9]{2}\.` + lineSeq + `)(?:\s.*)?$`)
 
 // marker is one comment that starts with markerPrefix.
 type marker struct {

@@ -40,6 +40,9 @@ func (a *apiHandlers) startDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state, err := a.d.Store.StartDeployment(id)
+	if writeTenantDisabled(w, err) {
+		return
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -136,6 +139,7 @@ func (a *apiHandlers) restartRefused(tenant *store.TenantStore, w http.ResponseW
 	switch {
 	case err == nil:
 		return false
+	case writeTenantDisabled(w, err):
 	case errors.Is(err, store.ErrStateChanged):
 		current := dep.State
 		if fresh, getErr := tenant.Deployment(dep.ID); getErr == nil {

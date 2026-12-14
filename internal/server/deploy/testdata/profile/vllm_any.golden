@@ -2483,7 +2483,8 @@
     {
       "name": "vllm-mooncake",
       "vendors": [
-        "hygon"
+        "hygon",
+        "mthreads"
       ],
       "roles": [
         "decode",

@@ -35,7 +35,7 @@ RUN <<EOF
     fi
 EOF
 
-## diffusion 依赖（仅当 REQUIRES 包含 diffusion 时安装，避免 0.5.23 档改动厂商基础依赖）
+## diffusion 依赖（仅当 REQUIRES 包含 diffusion 时按缺补装，避免覆盖厂商基础包）
 RUN <<EOF
     set -eux
     case " ${REQUIRES} " in
@@ -83,12 +83,33 @@ PY
         MOE_CFG_DIR="${SITE}/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_6_0"
         mkdir -p "${MOE_CFG_DIR}"
         cp -v /tmp/sglang-moe-configs/*.json "${MOE_CFG_DIR}/"
+        # Build DSV4.1 channelwise INT8 hipBLASLt operators for gfx936 (BW1000) when missing from sgl_kernel
+        INT8_SRC="${SITE}/sglang/kernels/aot/csrc/gemm/int8_gemm_kernel.cu"
+        INT8_OUT="${SITE}/sglang/kernels/ops/gemm/_dsv41_int8_ops.so"
+        if [ -f "${INT8_SRC}" ] && [ -x /opt/dtk/bin/hipcc ]; then
+            TORCH_DIR=$(python3 -c "import importlib.util,os;print(os.path.dirname(importlib.util.find_spec('torch').origin))")
+            cp "${INT8_SRC}" /tmp/dsv41_int8_kernel.hip
+            /opt/dtk/bin/hipcc -O3 -std=c++17 -fPIC -shared \
+                --offload-arch=gfx936 \
+                -DUSE_ROCM=1 -D__HIP_PLATFORM_AMD__=1 -D_GLIBCXX_USE_CXX11_ABI=1 \
+                -I"${TORCH_DIR}/include" -I"${TORCH_DIR}/include/torch/csrc/api/include" \
+                -I/opt/dtk/include \
+                -L"${TORCH_DIR}/lib" -L/opt/dtk/lib -L/opt/dtk/lib64 \
+                /tmp/dsv41_int8_kernel.hip \
+                -ltorch -ltorch_cpu -ltorch_hip -lc10 -lc10_hip -lhipblaslt \
+                -o "${INT8_OUT}"
+            rm -f /tmp/dsv41_int8_kernel.hip
+        fi
         # 确认核心补丁已落盘且语法编译无误
         grep -q "GPUWORKS_QWEN4_MOE_ALIAS" "${SITE}/sglang/srt/utils/hf_transformers/common.py"
         grep -q "GPUWORKS_HCU_ALLINONE_MOE_ALIGN" "${SITE}/sglang/srt/layers/moe/moe_runner/triton_utils/moe_align_block_size.py"
         grep -q "GPUWORKS_HCU_FAST_ROPE_2D" "${SITE}/sglang/kernels/ops/rotary/hcu_fast_rope.py"
         grep -q "GPUWORKS_HCU_GDN_F32_AB" "${SITE}/sglang/kernels/ops/attention/triton_gdn_fused_proj.py"
         grep -q "def _answer_started" "${SITE}/sglang/srt/entrypoints/openai/serving_base.py"
+        grep -q "mhc_post_hcu_fused" "${SITE}/sglang/kernels/ops/layernorm/mhc_hcu_fast.py"
+        grep -q "fuse_silu_mul_hadamard_quant_ep" "${SITE}/sglang/srt/layers/quantization/compressed_tensors/schemes/hcu_w4a8_hadamard.py"
+        grep -q "_apply_standard_deep_gemm" "${SITE}/sglang/srt/layers/quantization/compressed_tensors/schemes/compressed_tensors_w4a8_int8_moe.py"
+        grep -q "_dsv41_int8_ops.so" "${SITE}/sglang/kernels/ops/gemm/dsv41_int8.py"
         python3 -m compileall -q "${SITE}/sglang/kernels/ops" "${SITE}/sglang/srt/layers" "${SITE}/sglang/srt/models" "${SITE}/sglang/srt/entrypoints/openai" "${SITE}/sglang/srt/speculative"
         find "${SITE}/sglang" -name '*.rej' -o -name '*.orig' | head -50 | xargs -r rm -f
     fi

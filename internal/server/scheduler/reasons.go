@@ -105,12 +105,16 @@ const (
 	// until the tenant holds less or the limit rises. What runs is never
 	// stopped to make room.
 	ReasonCountLimitReached = "count_limit_reached"
-	ReasonTopologyNVLink    = "topology_nvlink"
-	ReasonTopologyNUMA      = "topology_numa"
-	ReasonTopologyCross     = "topology_cross"
-	ReasonTopologySingle    = "topology_single"
-	ReasonPacking           = "packing"
-	ReasonTightFit          = "tight_fit"
+	// ReasonTenantDisabled: the deployment's tenant is disabled (ADR 0100
+	// decision 5); nothing was started or reserved, and the replica waits
+	// until the tenant is enabled. What runs is never stopped.
+	ReasonTenantDisabled = "tenant_disabled"
+	ReasonTopologyNVLink = "topology_nvlink"
+	ReasonTopologyNUMA   = "topology_numa"
+	ReasonTopologyCross  = "topology_cross"
+	ReasonTopologySingle = "topology_single"
+	ReasonPacking        = "packing"
+	ReasonTightFit       = "tight_fit"
 	// ReasonPlacementPreference: the catalog's placement contract ranked this
 	// candidate above the others it accepted ({preference}, {count}). Emitted
 	// only when the contract stated a non-zero preference.

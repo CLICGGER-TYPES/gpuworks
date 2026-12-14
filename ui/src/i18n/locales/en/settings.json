@@ -433,6 +433,7 @@
     "restarting": "Restarting the server…",
     "overridden": "The server was started with --addr, which overrides server.yaml; remove it to manage addresses here.",
     "noConfig": "The server was started without server.yaml, so its addresses cannot be changed here.",
+    "perMember": "Cluster members configure listen addresses individually in each host's server.yaml.",
     "running": "Bound now",
     "function": {
       "console": "console",

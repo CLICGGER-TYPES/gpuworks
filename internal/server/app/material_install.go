@@ -402,6 +402,9 @@ func verifyRootMaterial(ctx context.Context, root *os.Root, name, digest string,
 	verifiedBytes := int64(0)
 	defer func() { candidateProofObserve(ctx, proofLocalHash, started, verifiedBytes) }()
 	before, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	if err != nil || !before.Mode().IsRegular() || before.Size() != size {
 		return errors.New("installed material conflicts with the manifest")
 	}

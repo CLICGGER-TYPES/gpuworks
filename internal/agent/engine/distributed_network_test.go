@@ -181,6 +181,24 @@ func TestApplyDistributedNetworkInterfaceLeavesOtherVendorsCollectivesAlone(t *t
 	}
 }
 
+func TestApplyDistributedNetworkInterfaceFillsTheMooreThreadsCollectiveInterface(t *testing.T) {
+	ws := runtime.WorkloadSpec{Env: map[string]string{vllmHostIPEnv: "10.60.119.97"}}
+	spec := proto.InstanceDesiredState{Engine: "vllm", NNodes: 2, HostNetwork: true}
+	if err := applyDistributedNetworkInterface(&ws, spec, accelerator.VendorMooreThreads, func(string) (string, error) {
+		return "eth0", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"GLOO_SOCKET_IFNAME", "MCCL_SOCKET_IFNAME"} {
+		if got := ws.Env[key]; got != "eth0" {
+			t.Fatalf("%s = %q, want eth0", key, got)
+		}
+	}
+	if _, present := ws.Env["NCCL_SOCKET_IFNAME"]; present {
+		t.Fatalf("NCCL was injected into a Moore Threads launch: %+v", ws.Env)
+	}
+}
+
 func TestSocketInterfaceEnvForUnknownVendorKeepsTheVLLMPair(t *testing.T) {
 	got := socketInterfaceEnvFor("moonshot-npu")
 	want := []string{"GLOO_SOCKET_IFNAME", "NCCL_SOCKET_IFNAME"}

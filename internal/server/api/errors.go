@@ -266,6 +266,7 @@ const (
 	ErrorPreflightDurationInvalid          = messages.ErrorPreflightDurationInvalid
 	ErrorPreflightNodeInvalid              = messages.ErrorPreflightNodeInvalid
 	ErrorPreflightNodeOffline              = messages.ErrorPreflightNodeOffline
+	ErrorPreflightNodesNotVisible          = messages.ErrorPreflightNodesNotVisible
 	ErrorServerUpgradeUnavailable          = "SERVER_UPGRADE_UNAVAILABLE"
 	ErrorServerUpgradeArchiveInvalid       = "SERVER_UPGRADE_ARCHIVE_INVALID"
 	ErrorServerAlreadyAtRelease            = "SERVER_ALREADY_AT_RELEASE"

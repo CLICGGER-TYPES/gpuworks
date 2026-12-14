@@ -1,6 +1,6 @@
 # ADR 0137: 成员关系与集群代际：更换成员先加后删、只经一个成员变更操作，加入在有成员宕机、四个成员时也能完成；恢复写入新的集群代际，旧数据目录不再对外服务
 
-日期：2026-12-09 · 状态：已接受（GWKS-453 的方案与决策 1–5 由产品负责人 2026-11-21 接受；GWKS-933 的集群代际选 A，由产品负责人 2026-12-09 选定）。决策 6 的 `MembershipChange` 与决策 7–10 随本 ADR 实施；决策 6 的传输一半（GWKS-1009）与决策 18 的管理入口随本 ADR 实施；被移除成员的退役选 (c)（决策 17，GWKS-997，产品负责人 2026-12-09 决定）；决策 4 的角色规则补丁、企业版命令和真机验证是后续步骤，见「后果」。集群代际（GWKS-933，决策 11–17，迁移 311）随本 ADR 实施，单子期望 2 的收窄由产品负责人同日接受；决策 15 为 [ADR 0109](0109-member-serving-state.md) 的开放业务条件补充一条；入口按集群 ID 与代际选择成员是企业版的后续单。
+日期：2026-12-09 · 状态：已接受（GWKS-453 的方案与决策 1–5 由产品负责人 2026-11-21 接受；GWKS-933 的集群代际选 A，由产品负责人 2026-12-09 选定）。决策 6 的 `MembershipChange` 与决策 7–10 随本 ADR 实施；决策 6 的传输一半（GWKS-1009）与决策 18 的管理入口随本 ADR 实施；被移除成员的退役选 (c)（决策 17，GWKS-997，产品负责人 2026-12-09 决定）；决策 4 的角色规则补丁、企业版命令和真机验证是后续步骤，见「后果」。集群代际（GWKS-933，决策 11–17，迁移 311）随本 ADR 实施，单子期望 2 的收窄由产品负责人同日接受；决策 15 为 [ADR 0109](0109-member-serving-state.md) 的开放业务条件补充一条；入口按集群 ID 与代际选择成员是企业版的后续单。2026-12-10 补充（决策 19–24，先导入基准线再进入成员集合、投票成员多数、带回滚的更换）提议中。
 
 ## 背景
 
@@ -177,3 +177,290 @@
 - 恢复之后，用旧数据目录启动的成员只要能问到恢复出来的集群里任何一个成员，就在第一次开放业务之前带码拒绝业务（已经开放的在下一次资格确认时）；入口按 readyz 摘掉它。
 - 恢复之后，成员身份文件多一个 `generation` 字段。更早版本的程序读身份时拒绝未知字段，所以恢复之后不能把成员降级到不认识这个字段的版本。
 - 后续步骤：企业版 `cluster restore` 命令打印 `ClusterRestoreResult.Generation`；入口按集群 ID 与代际选择成员（企业版），覆盖「问不到任何代际更高的成员」的情形。被移除成员与拷贝的后续（GWKS-1010、GWKS-1011）见前面「后续步骤，各自单独交付」。
+
+## 补充（2026-12-10）：先导入基准线再进入成员集合；多数按投票成员计；更换是带回滚的一次操作
+
+状态：提议中。解决 GWKS-1087、GWKS-1011，并核对 GWKS-848；依赖 ADR 0141（提议中）的决策 1、2、4、6、7、8：ADR 0141 接受、它的实施步骤 2–4（已发布清单只剩信任根、应有集合、按摘要取回）合入之前，决策 19 与 22 不发布。管理面不随业务代际拆装（GWKS-1091、GWKS-1090）写在 [ADR 0109](0109-member-serving-state.md) 的同日补充里。
+
+**背景。**
+
+- **加入先进成员集合、后收材料。** `JoinCluster`（`internal/server/app/cluster_join_command_linux.go:27-74`）先启动数据库成员（`StartClusterRaft`），再装目录、开材料监听，最后等每个来源的材料（ADR 0095 的 2026-12-10 补充）。有成员永久坏掉时，加入等不到它的材料；加入失败后按决策 10 以 spare 留在成员集合里，被算进其余成员的复制与证明分母，三成员时其余两个成员凑不够副本，整个集群关闭（GWKS-1087）。
+- **多数按全部成员计。** 材料的发布、发布时机、证明、联系检查与批处理持有的分母都是全部成员（`internal/server/store/material_manifest.go:72`、`internal/server/app/material_replication.go:194`、`internal/server/app/cluster_join_material_ready_dqlite.go:202`、`internal/server/app/material_peer_contact.go:108`、`internal/server/app/material_majority.go:41`），spare 与没完成的加入者也算。
+- **更换要两步，而且有时间窗。** 管理员先让新成员加入，再在加入期限内调 `members/replace`（决策 18）。错过期限，新成员已放弃投票角色：被顶替的成员仍是投票成员时更换照常（`internal/server/clustermembers/members.go:347`）；被顶替的成员也已不是投票成员时，以 `not_a_voter` 拒绝（`members.go:345`）。期限之内，没完成的加入者又以 spare 留在成员集合里，被算进分母（上一条）。
+- **新 leader 可在提交本任期条目之前改成员关系**（GWKS-1011）。这是 raft 单成员变更的已知问题：新 leader 必须先提交一条本任期的条目，再做配置变更。
+- ADR 0141 之后，数据档文件不再关闭成员，由缺字节的成员自己去取；已发布清单只剩信任根，缺少某来源的清单时按摘要从持有者取回（ADR 0141 决策 2、4、8）。加入因此不必等「每个来源的材料」。
+
+产品负责人 2026-12-10：成员永久坏掉，必须能加入一个新的合法成员顶替它，不重新安装集群，数据从仍在线的成员同步过来（GWKS-1087）；「设置一个基准线，导入完了才能控制面 join」。
+
+19. **加入的顺序是：信任根、基准线、数据库成员。**
+    - **信任根**：不变。凭邀请令牌领取准入，收主密钥与成员身份（`ReceiveClusterMaterials`，`internal/server/app/cluster_join_materials_linux.go:46`）。这两样是机密，只随领取准入下发，不进基准线；任何路由对任何调用方都不按摘要给出它们（ADR 0141 决策 1）。
+    - **基准线**：新增。加入者向任一此刻应答的成员（先问签发邀请的那个）要一份基准线，由这个成员在复制库一个已提交的读取点上推出，包含两部分：
+      - 数据档的应有集合（ADR 0141 决策 4、7 的 `materialWantedAt`）；
+      - 信任根档里不是机密的条目：每个有效准入来源当前已发布的清单文件，以及这些清单列出的 `ssh-host-keys` 与 `agent-override` 文件（指针由 `trustMaterialsAt` 在事务里给出，条目由事务之后的一步列出，下一段）。
+      导出在一个只读事务里调 `trustMaterialsAt(ctx, tx)` 与 `materialWantedAt`，然后结束这个事务。本补充对 ADR 0141（它的实施步骤 3）的要求是：`trustMaterialsAt` 只返回每个未吊销来源当前清单的指针（来源、摘要、长度，取自 `AdmittedMaterialManifests`），不做磁盘或网络 I/O；事务结束之后另一步（例如 `trustEntriesOf(ctx, pointers)`）逐个从本机规范副本读清单，没有时经 `fetchVerifiedMaterial` 取回、核对，再解析并以 `wantedMaterial` 的形式列出不是机密的条目。资格确认一侧的取回（GWKS-941）用同一个第二步。导出不在持有者取回（每次至多 8 秒）期间占着 dqlite 的读事务；读取点由指针的摘要固定，清单按内容寻址，事务结束之后再读或再取的字节仍是那个读取点上的清单。
+      每项是 ADR 0141 决策 7 的固定形式 `{class, key, consumer_path, size}`，另带读取点的标识、总字节数与读取窗口的剩余秒数（按回答成员的时钟）。目录包与运行时资产按 ADR 0141 决策 4 是按包摘要整体取回的一棵目录树，这两类的 `key` 是包摘要，`size` 是整棵树的总字节数；评测明细以发布文件名里的完整摘要为 `key`。加入者逐项经 `fetchVerifiedMaterial` 取回，核对摘要，原子写到消费路径，并写本机的副本索引。
+      - 来源：所有有有效准入、此刻应答的成员；从持有者取的只是它的规范副本（`material-replicas/`）。目录包与运行时资产经 `FetchPackage` 按包摘要整棵取回：它依次问各成员的包归档端点，先问回答基准线的那个成员（ADR 0141 决策 4、7）。不要求任何特定成员在线，被顶替的成员也不必在线。
+      - 授权：请求用领取准入后得到的、经集群 CA 核验的成员证书认证；条件是一条已领取、未吊销、在读取窗口内的准入（下文），不要求请求者已是数据库成员。这样的调用方能读数据档与信任根档里不是机密的条目；主密钥与成员身份按内容拒绝，对谁都一样（ADR 0141 决策 1）。判断是一次读（`ClusterAdmissionForVerifiedKey`），不是 `GrantClusterMaterials` 那样的写，所以每取一个文件不产生一次写事务。
+      - 应有集合里此刻没有任何可达成员持有的数据档文件（取回结果是 NotHeld，下一条），是整个集群已有的降级（ADR 0141 决策 7），不挡加入，加入后不进本成员的就绪判定，只计入本成员自报与集群观察里单列的 `materials` 字段（按类别的个数与最早的时长，ADR 0141 决策 6），`cluster-status` 显示它。信任根档的条目不在此列：缺了就不能完成加入（下文）。取回结果没有结论的文件也不在此列：持有者在、只是暂时关闭，加入者等它（下一条）。
+      - **拉取是这条规则的结果。** 加入者进入数据库成员之前不在任何来源的发送对象里（发送方只推给数据库成员），收不到推送，所以基准线只能由它自己拉取。字节一律经 ADR 0141 的 `fetchVerifiedMaterial` 取得：先查本机的规范副本，再按摘要从持有者的规范副本（`material-replicas/`）取回并核对，目录包与运行时资产经 `FetchPackage` 按包摘要取回并重算包摘要，取一项的结果是下面四种之一，按这个优先顺序判断：送达、没有结论、ReadForbidden、NotHeld（本补充对 ADR 0141 `fetchVerifiedMaterial` 的要求，ADR 0141 决策 4、8 按同一条规则写）。不带码的 403 按不可达算。正文完整到达（没有传输错误）、摘要却不符或超过长度上限时，这个持有者在本次取回里按不可达算：取回方边收边算摘要、原子地装好，所以什么都不写；它记一条日志，带持有者与摘要，下一轮再问这个持有者，同一次取回里不再问。于是唯一的副本损坏时，这个文件实际上丢了，按数据降级成可见的缺口（ADR 0141 决策 6），不会永远 `STALLED`。界线是：正文途中的传输错误属于上面的「没有结论」，只有完整到达而摘要不对的正文属于这一条。在 ADR 0141 决策 8 的信任根档资格确认取回里，同样的回答表示证明还没就绪，不是否定结论；每个持有者都不符时，证明一直没就绪，直到有持有者给出正确的字节。
+        - **送达**：有持有者给出了字节，摘要相符。
+        - **没有结论**：没有持有者给出字节，并且有持有者回了 503（任何「无结论」拒绝标签）或 429，或者带码的 403 与 404 同时出现（包括 403 与 503 同时出现），或者有持有者回了 200、正文却在传输中失败（超时、连接被重置、意外的 EOF，或正文短于已知的长度）。回了 200 的持有者表明它有这些字节，一个慢的唯一持有者不能把持有的文件变成 NotHeld。404 说明那个持有者接受了调用方，持有者之间意见不一，重试能定下来；过了期限的加入仍由加入者自己的期限以 `CLUSTER_JOIN_ADMISSION_EXPIRED` 结束。它是单独的带类型结果 `*memberdata.NoVerdictError`，不是带标记的 `NotHeldError`（ADR 0067）。
+        - **`*memberdata.ReadForbiddenError`**：至少一个持有者回了带码的 403 `MATERIAL_READ_FORBIDDEN`，其余每个被问的持有者都回了带码的 403 或不可达。
+        - **`*memberdata.NotHeldError`**：真的没有。每个被问的持有者都不可达（连接被拒、超时、TLS 握手没完成）或回 404。
+        - **各方怎么处理。** 加入者对四种结果做法不同：没有结论的条目退避重试，与别的没取完的文件一样计入 `CLUSTER_JOIN_BASELINE_STALLED`；只有 NotHeld 的条目按缺口跳过（ADR 0141 决策 7）；ReadForbidden 映射为 `CLUSTER_JOIN_ADMISSION_EXPIRED` 或 `MATERIAL_READ_FORBIDDEN`（下文）。已在集群里的成员读请求（ADR 0141 决策 5）与补齐（ADR 0141 决策 4）把没有结论与 NotHeld 一样处理：回 503 `MATERIAL_NOT_ON_THIS_MEMBER`，或作为缺口下一轮再试；区别只对加入有意义。持有者在、只是暂时关闭（启动时第一次推导与清理之前回 503、滚动启动时的时钟偏差、复制库读失败）的文件拿得到，加入者应当等它，而不是带着缺口加入；永久丢失的成员不可达，它的提示行是 NotHeld，不挡加入（GWKS-1087）。
+        - **前提。** 被问的持有者只取自在读取点上准入未吊销的成员的副本索引行，别的成员的回答不予理会。否则一个已被移除、仍在运行的成员对所有请求永远回 503「没有准入或已吊销」（ADR 0109 决策 19），它持有过的每个文件都永远没有结论，之后每次加入都以 `STALLED` 结束。有了这个前提，能挡住加入的只有被取代或时钟偏差超限的已准入成员，它们本来就要运维修复；`STALLED` 列出卡住的条目与这些持有者的关闭码（取自拒绝码的响应头，ADR 0109 决策 19），让运维知道修哪个成员。本补充不另起一种传字节的办法。发布一侧不变：不是 leader 的来源发布时，回执里仍要有 leader（ADR 0095 决策 15），本补充不改它。
+    - **读取窗口。** 一条还不是数据库成员的准入，只能在它领取的那张邀请的有效期内（邀请的 `ExpiresAt − CreatedAt`，至多 `MaxClusterInvitationTTL`，今天是 1 小时），从 `AdmittedAt` 算起，读基准线与持有方的字节。过了窗口，基准线路由与持有方路由都回 403 `MATERIAL_READ_FORBIDDEN`（ADR 0141 决策 1，同一个判断函数）。窗口由邀请行与准入行推出，不新增事实。数据库成员不受窗口限制。
+      - **一条准入「在用」**指：未吊销，并且已是数据库成员、或还在读取窗口内。占住地址（领取时的地址冲突）与占住更换绑定（决策 22 的 `target_bound`）都按「在用」判断，由准入行、邀请行与数据库成员关系推出，不新增事实。过了窗口、从没进入数据库成员的准入不再占地址、不再占绑定，管理员不必先 `members/remove`。
+        **准入记下它的 Raft 成员 ID。** 新增 `ClusterAdmission.MemberID`：Raft 成员 ID，按 `ActionGrantRosterMemberRecord.MemberID` 的做法以 int64 存 uint64；`not null;default:0`，0 表示还没写；非 0 值上建唯一的部分索引；平台所有；由一个迁移加上（下文称「加 `ClusterAdmission.MemberID` 的迁移」，编号在合入时取 master 的下一个），与决策 22 的 `ReplacesKeyFingerprint` 同一个迁移。
+        - **谁写、什么时候写。** 加入者在 `StartClusterRaft` 之前，用自己的密钥认证，调成员间路由 `POST /_cluster/admission/member-id`（`{member_id: "Y"}`，Y 取自 `info.yaml`）。只写一次：值为 0 时写入；与已有值相同时什么也不做；不同时回 409 `CLUSTER_ADMISSION_MEMBER_ID_CONFLICT`；准入已吊销回 403 `CLUSTER_ADMISSION_REJECTED`。值为 0、而这个 ID 此刻在 Raft 配置里，或已记在另一条准入上时，回 409 `CLUSTER_ADMISSION_MEMBER_ID_IN_USE`（参数 `member_id`、`reason`：`configured`、`recorded`），不写。同值先判断，所以重跑仍幂等。加入者在启动数据库成员之前写，它自己的 ID 这时还不在配置里，所以只有拿别的成员的 ID 来写才会遇到 `configured`；`recorded` 是唯一索引的冲突，而 Y 是加入者本地随机生成的，别的密钥持有者事先拿不到。加入者收到这个码时不启动数据库成员，以同一个码结束。HA 尚未发布，迁移不回填；已有的行由下面三处补上。
+          - **本成员自己补写。** 补写者在 server 启动时跑一轮，之后在本成员的整个生命期里每 30 秒一轮；每一轮都读一次绑定、记下文的日志，只有写入限于列为 0 的时候，同时满足三条才写（同一个写入）。做这件事的是 `clustermembers` 里的一个具名类型（补写者），不是下文的释放工作者：释放工作者只在 leader 上、随业务代际与任期运行，而需要补写的成员正是绑不上、被授予跳过而关闭的成员，它的业务代际不在。所以补写者在本成员的整个生命期里运行，与传输许可的刷新、成员证书的续期同属成员的控制循环，在成员证书续期启动的两处都启动：开着的成员运行时（`internal/server/app/member_runtime_dqlite.go:293`）与关闭着的已加入成员（`internal/server/app/joined_material_lifecycle.go:240-241`），后一处正是补写者存在的理由。等协调的架构迁移的成员（`legacyClosed`）上不启动：它还没有打开 store，加 `ClusterAdmission.MemberID` 的迁移之前也没有这一列；迁移之后它经上面两处之一启动。app 只做构造与装配，不在 `Run` 里直接加协程，也不进 `leaderterm` 的业务工作者表。它在每个成员上各自运行，第一轮就是启动时的那次补写。常驻的代价：每个成员每 30 秒读一次成员关系与准入行（一次绑定），每一轮有下面的期限；列不为 0 时不写。同一行日志由每个成员各记一次，参数里的 `member_id` 说明说的是哪个成员。三条是：本成员准入的这一列为 0；准入未吊销；Raft 配置里有本机的 Raft ID，地址是本机 `info.yaml` 里的地址（本成员自己在 Raft 一侧的身份，不看准入行上的地址怎么写）。准入行上的地址与它一个是主机名、一个是 IP 字面量时，补写之后按 ID 绑上，并记 `CLUSTER_MEMBER_ADDRESS_DIFFERS`（下一条）。写入碰到唯一索引（这个 ID 已记在另一条行上）时不写，记一行带码 `CLUSTER_ADMISSION_MEMBER_ID_IN_USE`（`reason` 为 `recorded`）的日志，下一轮再试；所以按密钥移除清掉另一条行上的这个 ID 之后（下文 `id_at_other_address`），运行中的成员不必重启，下一轮就写上、按 ID 绑上。存的值不为 0 又与本机身份不同时不写，记一行带码 `CLUSTER_MEMBER_ID_STORED_MISMATCH`（参数 `stored`、`local`、`address`）的日志。它与 `CLUSTER_MEMBER_BINDING_UNRESOLVED` 分开，因为后者的 `no_admission_records_id` 让管理员按 ID 移除成员，而这里的成员是活着的。补写者的第一轮是同步的：关闭着的路径上在 `startClosedMaterialEligibility`（`internal/server/app/joined_material_lifecycle.go:222`）之前跑完，开着的路径上在控制循环与材料复制启动（`internal/server/app/member_runtime_dqlite.go:286-297`）之前跑完，所以第一次资格确认与 `GrantClusterMembership` 看到的是第一轮之后的列。store 没有通用的写入期限，dqlite 上连读这一列都要有 leader，所以每一轮（不只第一轮）都在 `store.ClusterMembershipGrantTimeout`（5 秒）之内：读、绑定与写入共用这一个期限。到期或失败时记日志，不让启动失败，启动照常往下走（关闭着的路径上接着启动资格确认、传输许可刷新与证书续期，开着的路径上接着启动业务），下一轮再试。没有 leader 时（两个成员停着，或选举中）第一轮因此到期而不是挡住启动；这种情况下第一次资格确认可能因为绑不上而失败，下一轮补写提交之后恢复（约 30 秒）。地址上只有它一条准入行的成员，补写晚了也不要紧，下一条的按地址退路让它在补写之前就能绑上；本补充之前共用过地址的成员在补写提交之前绑不上，被授予跳过并关闭，补写提交之后恢复（下文「绑不上的成员对 `GrantClusterMembership` 的影响」；HA 尚未发布，只出现在测试集群上）。
+          - **leader 补写（可选）。** 释放工作者（下文，只在 leader 上）每一轮可以对下一条里按地址就能确定的未写入行，按配置里那个地址上的成员 ID 补写，条件同上；这样按地址的退路逐渐用不上。
+          - **从备份恢复。** 恢复把镜像装进一个新的单成员数据库；空目录启动时，go-dqlite 用常量 `BootstrapID` 作为它的 Raft ID（`internal/server/cluster/raft_native.go:5-7`；`internal/server/cluster/database_transport_dqlite_test.go:39` 断言新库的 ID 就是它；之后换成集群地址时 ID 不变）。所以恢复后的成员的 Raft ID 总是 `BootstrapID`，不论恢复到原来的种子上还是别的成员上。加入者从不取这个值（`internal/server/cluster/join_identity_linux.go:65`），所以任何时刻只有种子或恢复出来的那一个成员用它。`takeRestoredImage` 在吊销其余准入的同一个成员关系事务里，先把每条已吊销行的 `MemberID` 清为 0（它们的 Raft 成员在恢复出来的配置里不存在），再把保留的那条准入的 `MemberID` 设为 `db.ID`（`internal/server/app/cluster_restore_linux.go:328`）。先清后设，所以恢复到非种子成员上时，原种子已吊销行上的 `BootstrapID` 不会与唯一索引冲突，恢复出来的成员也不会被当成那条已吊销准入的成员。
+          - **写入不依赖绑定。** 加入者的写入与补写用与 `SetClusterEnrollmentOriginForVerifiedKeyChanged` 相同的复制写事务，只核对本成员自己的准入行（按密钥、未吊销），不读成员与准入的绑定，所以不会等自己。实施时核实这一点：这个写事务或写入守卫若读绑定，就改用 `membershipWriteTransaction`（不经写入守卫）。
+        - **为什么新增这个事实**（CLAUDE.md「新增持久化事实必须谨慎」）。
+          - 它推不出来：Raft 配置只有 ID 与地址，准入行原来不记 Raft ID，库里也没有按密钥记的成员关系历史（下文「从没进入过数据库成员」一段）。
+          - 没有它并不安全。旧加入者 K1 的 Raft 成员 X 与新加入者 K2 的未吊销准入同在一个地址时（下文「剩下的竞态」），按地址绑定把 X 算成 K2 的成员，成员列表把 K2 显示为已加入的 spare。管理员按决策 22 对它执行 `members/replace`：`locate(K2)` 得到 X，`memberReplacementRefusal` 不带 force 也通过，于是已死的 X 被提为投票成员，活着的 L 被移除、吊销，集群失去容错。加入者重跑时若按 server 的视图判断自己已是成员，经 `/_cluster/replacement` 第 2 步会得到同样的结果。X 被算到 K2 名下期间，K2 也不再受读取窗口约束，释放步骤永远不吊销它。
+        - **绑定改为按 ID、再按地址。** `bindLiveClusterAdmissions` 与 `locate` 按下面的顺序把一个 Raft 成员归给准入：
+          - 先按 ID：有一条准入的 `MemberID` 等于成员的 ID，并且两边的地址相同或比较不了时，成员归给这条准入。准入未吊销时这是它的有效准入；已吊销时它是准入已吊销的成员。两个地址都是 IP 字面量、或都是主机名时可以比较，按规范化后的值（IPv6 的方括号、省略的默认端口都已统一）判断是否相同；一个是主机名、一个是 IP 字面量时比较不了。比较不了时照样绑上，另记一行警告，带码 `CLUSTER_MEMBER_ADDRESS_DIFFERS`（参数 `member_id`、`admission_address`、`member_address`），由补写者每一轮在每个成员上记一次；文案只说明这个差异，不建议移除，成员也不因地址写法关闭。可以比较而不同时不绑（`id_at_other_address`，下文第 1 步），这个成员也不再走下一条按地址的退路。只容忍比较不了的差异，是因为一条行上的 ID 只说明写入者持有这条准入的密钥，不说明它就是配置里的那个成员：成员 ID 路由拒绝配置里已有的 ID（上文），能比较的地址再核对一次。
+          - 再按地址：没有准入记着它的 ID 时，与它地址相同的准入 `MemberID` 为 0（还没写）、未吊销，并且这个地址上没有别的准入行（不论吊销与否），就按地址绑定。上文「没有它并不安全」里已死成员被提为投票成员的情形需要同一地址上有两条准入行，所以这条退路不会重新引入它。它覆盖种子、恢复出来的成员与所有没有共用过地址的成员，所以滚动启动期间、以及升级时停着的成员都照常绑上。同一地址上有别的行时，未写入的行绑不上（判断不了）；本补充之后的加入者都在 `StartClusterRaft` 之前写好 ID，所以这只出现在本补充之前就共用过地址的行上。
+          - 两条都不成立时，它是绑不上的成员（`CLUSTER_MEMBER_BINDING_UNRESOLVED`，`reason` 见下文第 1 步）。
+          所以地址相同、ID 不符的成员不归给这个地址上的准入：ID 等于某条已吊销准入的 `MemberID` 时，它是那条准入的成员（准入已吊销的成员），否则它绑不上。「在用」、`target_bound`、成员列表、`clear-address`、`members/remove`、`members/replace`、`/_cluster/replacement` 与离开路由都经这个绑定。成员列表从不把一个只按地址对上的成员显示成某条准入的 spare（按地址退路绑上的除外，那个地址上只有这一条准入）；绑不上的成员单列，带成员 ID。
+          成员 ID 在请求与答复里都是十进制字符串，与 `dto.ClusterMember.ID` 一致（`internal/server/api/dto/cluster_members.go:21`；随机的 uint64 超出 JavaScript 的 2^53）：`members/remove`、`clear-address` 与 `admission/member-id` 的 `member_id`，离开与更换路由的 `own_id`，都按字面 wire JSON 测试。
+        - **绑不上的成员对 `GrantClusterMembership` 的影响。** 今天绑定只要有一个成员对不上就整体报错（`internal/server/store/cluster_membership.go:183-185`），`GrantClusterMembership`（`internal/server/store/zz_ha_dqlite_only.go:53,227`）随之失败。经它的注册成员关系（`internal/server/app/enrollment_membership.go:25`）、材料复制（`internal/server/app/material_replication.go:154,379,476`）、吊销送达（`internal/server/app/cluster_revocation_delivery_linux.go:44`），以及关闭集群的发现（`closed_cluster_discovery.go:31`）与已核对回执（`material_verified_receipt_dqlite.go:134`）都停下。本补充改为：
+          - 单个成员绑不上时（`member_id_unwritten`、`no_admission_records_id` 或 `id_at_other_address`，下文第 1 步），授予跳过这个成员，其余成员照常，`CLUSTER_MEMBER_BINDING_UNRESOLVED` 由补写者记（下文第 1 步）。被跳过的成员不在授予的名单里：它自己的授予被拒绝，按 ADR 0109 决策 19「不在准入中」的关闭原因关闭；别的成员与它之间按名单拒绝；吊销送达把它列进 `revocation_undelivered`。对授权，跳过只会少给、不会多给；对材料多数，跳过不得缩小分母，见下面「谁被授予与谁被计数分开」。`member_id_unwritten` 的成员若是活着的，它在自己的 server 以本版本启动、补写 ID 之前被跳过并关闭，补写之后下一次授予就包括它。传输许可按未吊销准入的密钥给出（`internal/server/store/zz_ha_dqlite_only.go:410-413`），不经绑定，所以被跳过的成员仍能做这次补写。只有本补充之前共用过地址的行会这样。
+          - 准入行本身不合法（下文第 1 步的 `CLUSTER_ADMISSION_ROW_INVALID`）是整体的数据错误，授予照今天一样失败。
+          - **谁被授予与谁被计数分开。** 授予的名单今天也是每个材料多数的分母：`PublishMaterialManifest` 的门槛（`internal/server/store/material_manifest.go:46,72`）、复制的调度（`internal/server/app/material_replication.go:194`）、`holdMaterialOnMajority`（`internal/server/app/material_majority.go:41`）、证明的名单（`internal/server/app/material_proof_metrics.go:158`）与决策 21 的 `MaterialMajority`。跳过一个成员就会缩小分母：三个投票成员加一个 spare、跳过一个投票成员时，名单里 V=2，按决策 21 的「全部成员」规则本成员加 spare 就够，正是决策 21 要防的「只有 spare 回执过的指针」；五个投票成员跳过两个时，名单里 V=3，5 个里的 2 个就通过。所以 `GrantClusterMembership` 与 `GrantClusterMembershipKeys` 改为返回一个 `store.ClusterMembershipGrant`，带两个方法：
+            - `Authorized()`：绑上的成员（`[]ClusterTransportMember`，带密钥），绑不上的不在内。授权一侧只用它：注册成员关系、吊销送达、关闭集群的发现与已核对回执（后两处直接调 `bindLiveClusterAdmissions`，得到的是同一个绑上的名单）；多数一侧问谁、谁的回执与应答算数，也只看它，只有 `Authorized()` 里的成员能算作持有或应答。
+            - `Counted()`：授予时读到的整个 Raft 配置，每个成员带 ID 与角色，绑不上的成员与准入已吊销的成员都在内。它只作 `MaterialMajority` 的输入，分母按角色从它算；不在 `Authorized()` 里的成员算作不持有、不应答，所以它们只会让多数更难达到，不会更容易。
+            `MaterialMajority` 的参数从成员切片改为 `ClusterMembershipGrant`，内部只读 `Counted()`，多数一侧的调用方手里没有可以误传的绑上名单。发布的门槛、复制的调度、`holdMaterialOnMajority` 与证明都经它。今天准入已吊销、仍在 Raft 配置里的成员不进分母（`bindLiveClusterAdmissions` 跳过它们）；本补充让它们也进分母：它们在 Raft 里仍投票，数据库的多数包括它们。这只让多数更难，在 `clear-address` 或工作者移除它们之前，材料多数可能要多一份。
+        - **GWKS-1087 的情形：升级时停着、一直没补写的 L。** L 的地址上只有它自己的准入行时，按地址退路绑上，`locate(L)` 找到它的成员，`members/replace` 与 `/_cluster/replacement` 照常更换它。L 的地址在本补充之前共用过（上面有已吊销的行）时绑不上（`member_id_unwritten`；L 不会再启动，也就不会补写），更换以 `target_not_member` 拒绝：管理员先按成员 ID 移除 L 的成员，再按密钥移除 L（只剩吊销），然后不写明顶替对象地加入。HA 尚未发布，这只会出现在测试集群上。
+        **怎么判断一个密钥是不是数据库成员。** 用上一段的绑定（`locate`，`internal/server/clustermembers/members.go:205-221` 随之改）：Raft 配置里有一个成员归给这条准入（按 ID，或按地址退路）时，这个密钥是数据库成员。记下了 ID 的成员按 ID 绑上，地址比较不了时也绑上，所以地址写法不同（主机名与 IP、IPv6 的方括号、省略的默认端口）不会让这一步把一个活着的投票成员或种子当成非成员。还没写 ID 的行按地址退路绑定；地址对不上（Raft 一侧的地址规范化不了，或两边一个是主机名、一个是 IP 字面量）时它不绑，这时这条行是一条没绑上的未写入行，配置里地址与它相同或比较不了、不归给任何准入的成员都以 `member_id_unwritten` 绑不上（下文第 1 步），所以这一步什么也不做，只记一行日志，也不会吊销一个还没写 ID 的活成员。
+        新增 `clustermembers.Service.ReleaseExpiredAdmission(key)`，领取的处理函数与工作者都经它。它放在 `clustermembers`，因为送达确认在那里：`Service.finish` 与 `Service.undelivered` 经 `s.deliver` 等成员确认（`internal/server/clustermembers/members.go:373-441`），第 3 步走的就是这条路径，`app` 里的 `MembershipChange` 没有送达确认；吊销仍经 `MembershipChange`。四步：
+        1. 读数据库成员关系，用 store 严格的 `bindLiveClusterAdmissions`（`internal/server/store/cluster_membership.go:150-190`）把 Raft 成员对上准入。这个密钥是数据库成员、按上一段判断不了、或绑定本身报错（有成员绑不上，或准入行本身不合法）时，什么也不做，它「在用」，记一行日志。绑定是对整个成员集合一次做的，所以只要有一个成员绑不上，这一步对每个密钥都什么也不做，直到这个成员被处理（补写了 ID 绑上，或被移除）为止。这是有意的保守：判断不了谁在成员里时不吊销任何人。日志行带码 `CLUSTER_MEMBER_BINDING_UNRESOLVED`（参数 `member_id`、`address`、`reason`），由补写者每一轮在每个成员上记一次（它另读一次绑定，与它的写入分开，写入仍不读绑定）；授予、释放步骤与别的读绑定的调用方不逐次记这几行日志，只返回带类型的结果。放在补写者上，是因为它在每个成员上、关闭着也运行，而这些情形正会让成员关闭（准入行不合法时连 leader 的业务也关闭，释放工作者不在）。码的 en/zh 文案与代码同一改动。有了 `MemberID` 列（上文「准入记下它的 Raft 成员 ID」）并按 ID 优先绑定之后，绑不上的情形只剩三种，`reason` 一一对应，按下面的顺序判断：
+          - `member_id_unwritten`：没有准入记着这个成员的 ID，而还有未吊销、`MemberID` 为 0、没绑上任何成员、地址与它相同或比较不了的准入行，这个成员可能是其中一条的。只数这样的行：读取窗口里还没加入的加入者，它们的行也是 0、也没绑上，但在别的地址上，不会把一个游离的成员藏成这一种。一个还没写 ID 的活成员总留下这样一条行：加入者的写入与补写是成员行拿到 ID 的仅有两条路，都只写自己的行；这条行地址上只有它时按地址退路绑上，所以剩下的只有本补充之前共用过地址、或地址与它比较不了的行。活成员的行地址与它在 Raft 一侧的地址可以比较而不同的情形，在本补充之前就绑不上（今天只按地址绑定），所以不会是一个正常服务的成员。文案：它若是活着的成员，它的 server 以本版本启动时自己补写 ID，之后绑上，不要移除它；只有它的主机永久丢失、或它是同一地址上更早的、已吊销的准入留下的成员时，才按列出的成员 ID 用 `members/remove` 的 `member_id` 形式移除。
+          - `no_admission_records_id`：没有准入记着这个成员的 ID，也没有上一条那样的未写入行（未吊销、没绑上、地址与它相同或比较不了）。按上一条，没写 ID 的活成员都落在上一种，所以这只在一个持有密钥的进程跳过写入自己进来，或一条准入在写入 ID 之前就被吊销时出现。文案：按列出的成员 ID 用 `members/remove` 的 `member_id` 形式移除这个成员（下文「管理员的路径」，不吊销任何准入）。
+          - `id_at_other_address`：一条准入记着这个成员的 ID，但两边的地址可以比较而不同。路由拒绝配置里已有的 ID 与已记在别的行上的 ID，加入者的 ID 又是本地随机生成的，所以这只在直接写库造出这样的行，或那条行的地址与成员自己在 Raft 一侧的地址确实不一致时出现。文案列出成员 ID、两个地址与那条准入的密钥指纹，不建议移除：请管理员先核实哪台主机在跑这个成员。
+            - 那条准入不该存在时，按密钥移除它。只吊销不够：已吊销的行仍按唯一索引占着 X 的 ID，X 自己的行写不进去。所以吊销在写 `RevokedAt` 的同一个事务里（`MembershipChange.Remove` 的吊销步骤，`internal/server/app/cluster_membership_change_linux.go:75-105`）把这条行的 `MemberID` 清为 0，做法同 `takeRestoredImage`；之后 X 下一轮的补写（不必重启，上文）或 leader 补写把 ID 写到 X 自己的行上，X 按 ID 绑上。只在吊销时配置里有这个 ID 的成员、且绑定不把它给这条行时才清。配置里没有这个 ID 时保留：「剩下的竞态」里吊销之后才落地的 `Add`，靠这条行上的 ID 被认作准入已吊销的成员，由工作者移除。
+            - 那条行就是 X 自己的准入（地址真的不一致），或按密钥移除之后 X 仍绑不上时，退路是按 ID 移除 X，再让那台主机重新加入。
+          ID 对上、地址比较不了的成员不在此列，它按 ID 绑上，只记 `CLUSTER_MEMBER_ADDRESS_DIFFERS`（上文）；上一稿的 `address_mismatch` 取消，地址可以比较而不同的情形归入 `id_at_other_address`。
+          准入行本身不合法时（地址不是规范写法、指纹格式不对、注册来源不规范，`internal/server/store/cluster_membership.go:159-169`），绑定整体报错，不对任何成员给 `reason`，补写者另记一行带码 `CLUSTER_ADMISSION_ROW_INVALID`（参数 `key_fingerprint`、`field`）的日志，同样每一轮一次。键与未吊销地址的重复由库的约束排除（键是主键，未吊销的地址与非 0 的 `MemberID` 各有唯一索引，`internal/server/store/entities_cluster.go:46,51`），所以上一稿的 `duplicate_admission` 取消。这样的行只会来自 store 的缺陷或手改数据库（store 写准入行的方法都先规范化、校验），修法是修那个缺陷或那一行，本补充不加修复路由。它存在期间：释放步骤什么也不做，授予失败（上文），管理员按 ID 移除被拒绝（下文「管理员的路径」）。
+        2. 准入未吊销且过了窗口时吊销它，经 `MembershipChange.Remove(0, key, false)`：对不在成员关系里的 ID 跳过 Raft 移除，退役是空操作，然后吊销（`internal/server/app/cluster_membership_change_linux.go:75-105`）。所以改动仍在 `MembershipChange` 里，决策 6 与预算 `cluster_membership_mutations_outside_change` 不变。
+        3. 等吊销送达：当前 leader 与每个应答的投票成员的传输都已应用这次吊销。这与 `members/remove` 的 `revocation_undelivered` 是同一个确认，期限 `DeliveryBound`（10 秒）。此后这些成员拒绝这个密钥新的握手，吊销永不撤回。期限到了仍有应答的投票成员没确认时：
+           - 领取的路径回可重试的 503 `CLUSTER_UNAVAILABLE`（`reason` 为 `revocation_undelivered`，带 `Retry-After`），邀请不被用掉，加入者退避后再领取；
+           - 工作者把没确认的成员记一行日志，并记在自己的内存里，下一轮再确认；换任期时忘掉，成员按自己的刷新补上已提交的吊销。
+           所以在同一地址领取最多慢约 10 秒再加一次移除；加入者领取请求的超时是 60 秒，盖得住。
+        4. 再读一次数据库成员关系。它在第 1 步与送达之间进了数据库成员、且同一地址上没有别的未吊销准入时，按 `memberRemovalRefusal`（不带 force）把它移出；移出被拒绝时，它以准入已吊销的成员留在成员列表里、照旧关闭。同一地址上已有别的未吊销准入时（工作者吊销之后，新的加入者已在这个地址领取），第 4 步不动这个地址上的成员，因为它可能就是新的加入者；这种情形留给下面对准入已吊销的数据库成员的处理。
+        **剩下的竞态，如实写明。** 吊销只拒绝新的握手，已经建立的连接不切断（`docs/explanation/control-plane-cluster.md` 的「成员密钥在移除或更换成员、以及从备份恢复时被吊销」一条；`internal/server/cluster/authorized.go:16`）。TLS 在数据库辅助程序里终结，server 切不断这样的连接。所以送达之前已经连上 leader 的旧加入者，它的 `Add` 仍可能在第 4 步复读之后才落地：这个地址上出现一个准入已吊销的数据库成员，新加入者在同一地址的 `Add` 随之失败。不应答的投票成员在刷新之前当上 leader、又恰好接受这个密钥时，结果相同。本补充不改辅助程序（切断连接列在下面的「后续」里），这种情形按下面的办法自愈：
+        - **新加入者在启动数据库成员之前清掉这个地址。** 加入者写好自己的 `MemberID` 之后、`StartClusterRaft` 之前读一次成员关系。这个地址上配置着 ID 不是 Y 的成员 X 时，先调成员间路由 `POST /_cluster/members/clear-address`（`{member_id: "X"}`，用自己的密钥认证，只在 leader 上回答），之后才启动自己的辅助程序。否则 K2 的辅助程序会在一个配置给 X 的地址上监听：leader 发给 X 的 Raft 流量经握手到达 K2 的空节点（握手只认密钥，不把密钥绑到节点 ID），那就是 `RetiredByVoteRule` 列为禁止前提的「成员的持久状态回退」（`internal/server/app/cluster_member_removal.go:40-56`）。`Add` 因地址被占被拒绝仍作兜底：这个拒绝是数据库辅助程序的输出，只在调用 `Add` 的适配器里识别，当场转成带类型的错误，调用方用 `errors.Is` 判断；加入者随后同样调 `clear-address`。加入者判断「我是不是成员」只看配置里有没有自己的节点 ID Y，不看 server 按密钥给出的视图。
+          leader 只在下面都成立时移除 X：
+          - 调用方的密钥是这个地址上未吊销的准入；
+          - Raft 配置里这个地址上的成员 ID 是 X；
+          - X 不是调用方准入记着的 `MemberID`，也不归给任何未吊销的准入（按上面的绑定，它是准入已吊销的成员或绑不上的成员）；
+          - `memberRemovalRefusal`（不带 force）允许。
+          调用方自己的 ID 取自它准入行上的 `MemberID`，不取自请求。所以调用方移除不了自己，也移除不了绑定在有效准入上的成员；一个投票成员不能借它绕过离开路由的 `CLUSTER_MEMBER_LEAVE_STILL_VOTING`。移除经 `MembershipChange.Remove(X, "", false)`，不吊销任何准入，决策 6 与预算 `cluster_membership_mutations_outside_change` 不变。
+          - 拒绝回 `CLUSTER_ADDRESS_CLEAR_REFUSED`，参数 `reason`：`not_address_holder`、`no_member_at_address`、`member_id_mismatch`、`member_is_bound`。不是 leader 回 `CLUSTER_NOT_LEADER`，加入者转去问 leader；复制库读失败回 503 `CLUSTER_UNAVAILABLE`；移除本身被拒绝时回原有的 `CLUSTER_MEMBER_REMOVAL_BREAKS_QUORUM` 或 `CLUSTER_MEMBER_REMOVAL_TOO_FEW_MEMBERS`。
+          - 这些拒绝之后，加入者以 `CLUSTER_JOIN_ADDRESS_HELD_BY_REVOKED_MEMBER`（参数 `address`、`member_id`、`reason`）结束，不启动辅助程序。文案：这个地址上还有一个不属于任何有效准入的数据库成员，自动移除没有成功；请管理员按列出的成员 ID 用 `members/remove` 的 `member_id` 形式移除它（下一条），之后用同一身份重跑。
+        - **管理员的路径。** `POST /api/v1/cluster/members/remove` 增加按成员 ID 的形式：请求带 `member_id`、不带 `key_fingerprint`，两者都带或都不带回 400。它只移除这个 Raft 成员、不吊销任何准入，`memberRemovalRefusal` 与 `force` 与按密钥的形式相同。只在绑定判断出这个成员不归给任何未吊销的准入时接受：准入已吊销的成员，或绑不上的成员（`CLUSTER_MEMBER_BINDING_UNRESOLVED` 的三种 `reason`）。归给有效准入的成员（包括按 ID 绑上、地址比较不了的成员）回 `CLUSTER_MEMBER_REMOVE_BY_ID_REFUSED`（`reason` 为 `use_key`），按密钥移除。准入行不合法、绑定整体报错时回同一个码，`reason` 为 `admission_rows_invalid`：这时判断不了这个成员是不是某条有效准入的，先修好那一行（上文第 1 步）。没有选「每个成员各自绑定，坏行只影响它自己地址上的成员」：坏行不经产品的写入路径产生，为它设计局部绑定换不来可用性，反倒要定义一条坏行还能认领哪些成员。按 ID 绑定之后，按密钥的形式在这种情形下也不会出错：新加入者的密钥找到的是它自己的成员，还没加入时什么也找不到，不会移除 X、也不会因此吊销新加入者。按 ID 移除之后，同一地址上若留下一条没加入的未吊销准入，过了窗口由释放步骤吊销。DTO 的新字段按字面 wire JSON 测试。
+        - **leader 的工作者作兜底**：释放工作者（下文）每一轮对每个归给已吊销准入的 Raft 成员（ID 等于某条已吊销准入的 `MemberID`），经决策 6 的移除路径（`MembershipChange.Remove`，不带 force，吊销已做）移除它。它按 ID 认出成员，不再拨号读出示的密钥：上一稿那样认出的是此刻在那个地址上监听的进程，不是那个地址上的 Raft 成员。不带 force 的移除被拒绝（例如移除后少于三个成员）时只记一行日志，由管理员处理。绑不上的成员不由工作者移除，只按上文记 `CLUSTER_MEMBER_BINDING_UNRESOLVED`。
+        调用这一步的有两处：
+        - 领取：同一地址上有未吊销、过了窗口的准入时，领取的处理函数先对它调这一步，再进入领取的事务。领取事务本身不变，只靠未吊销准入上的地址唯一索引（`internal/server/store/entities_cluster.go:51`）。第 1 步发现它是数据库成员、或第 4 步把它留下时，领取以原有的地址冲突被拒绝；第 3 步到期时回上面的可重试 503。两种情况下邀请都不被用掉。
+        - 一个只在 leader 上运行的工作者（释放工作者），类型放在 `clustermembers`，app 只做构造，并在 `businessWorkerPlan`（`internal/server/app/business_workers.go:43`）里登记为 `LeaderOnly`、按 ADR 0109 决策 2 末段登记为 `Forgets`，下一个任期从头再扫。它随业务代际与任期启停，业务关闭时不运行；需要在关闭时运行的补写与日志归补写者（上文）。它每 30 秒对每条未吊销、过了窗口、不是数据库成员的准入调这一步，并做上面对准入已吊销的数据库成员的处理。所以没有人在同一地址领取时，过了窗口的准入也在 30 秒加送达之内被吊销。
+        **「从没进入过数据库成员」从现有的行里推不出来，本补充也不为它新增事实。**
+        - `EnrollmentOrigin` 可以一直为空：加入时没有要发布的源就不登记（`internal/server/app/cluster_join_origin_linux.go`）。
+        - `MaterialGrantSequence` 在进入数据库成员之前领取材料时就已递增（`internal/server/app/enrollment_materials.go` 的 `authorizeEnrollmentMember`）。
+        - 库里没有按密钥记的成员关系历史：读成员时按地址把 Raft 成员对上准入（`internal/server/store/cluster_membership.go:150-190`）。
+
+        所以第 2、3 步不另写一份吊销：它们调用 `members/remove` 剩下的那一步本身，也就是 `MembershipChange.Remove` 对已不在成员关系里的成员只做吊销的那段，同一个函数；送达确认与 `revocation_undelivered` 也是 `members/remove` 用的那一套（`clustermembers.Service`）。
+        - 决策 18 里已经移除、吊销还没做完的成员（`CLUSTER_MEMBER_REVOCATION_PENDING`）过了任何窗口，也不在数据库成员里，所以也会走到这一步。它走的正是决策 6 的吊销路径：先移除、后吊销、确认送达，顺序与确认都不变，只是不必等管理员再发一次 `members/remove`。
+        - 从没进入过数据库成员的准入走同一个函数。它没有 Raft ID，不需要退役，只剩吊销。种子准入（`InvitationHash` 为空）没有邀请，也就没有读取窗口，按「窗口已过」对待：它只作为数据库成员「在用」，移除后吊销没做完时同样由这一步吊销。
+      - 加入者在窗口内没导完基准线，以 `CLUSTER_JOIN_ADMISSION_EXPIRED`（参数 `window_seconds`、`fetched`、`remaining`、`remaining_bytes`）结束。持有方的 403 永远不当作「没有持有」（不变成 `NotHeldError`，那会跳过条目）：单个持有者的 403、429 或 503 换下一个持有者；至少一个持有者对本准入回了带码的 403 `MATERIAL_READ_FORBIDDEN`、其余每个被问的持有者都回了带码的 403 或不可达时（上文的优先顺序），取回得到 `*memberdata.ReadForbiddenError`（本补充要求 ADR 0141 实施步骤 3 提供），加入立即结束，不等 5 分钟后的 `STALLED`；持有者按它们自己的时钟判断窗口，所以按加入者的时钟窗口已过时以 `CLUSTER_JOIN_ADMISSION_EXPIRED` 结束，还没过时以 `MATERIAL_READ_FORBIDDEN` 结束。
+      - 重新邀请：管理员签发新的邀请，在同一个数据目录上用它重跑 `cluster-join`。这是一个新密钥、一条新准入（被吊销的密钥不能再领取，决策 6）；已取到的文件按摘要核对后保留，只取缺的。
+      - **身份轮换只走一条受限的路。** 今天的加入不允许这样做：`PrepareClusterJoin`（`internal/server/app/cluster_join_linux.go:27-131`，本补充要改的是 100-125 行的这两条）只用原来的密钥与目标续上一个已发布的 `gpuworks.db.join`，第一次加入要求数据目录没用过；`ReceiveClusterMaterials`（`cluster_join_materials_linux.go:45`）只用同一个已保存的密钥恢复。本补充给它们加一条显式的例外，条件全部满足才轮换：
+        - 命令给了邀请令牌，并且用已发布的密钥恢复（`RecoverForOrigin`）被拒绝，拒绝的原因是这把密钥的准入已吊销或不再「在用」。拒绝是 403 `CLUSTER_ADMISSION_REJECTED`（`internal/server/api/cluster_enrollment.go:200-203`），加入者从答复正文里读出码 `CLUSTER_ADMISSION_REJECTED` 才算这个原因，不只看状态：今天的客户端只保留状态（`internal/server/enrollment/client.go:133-136`），实施时改为同时保留正文里的码；别的 403 不算换身份的信号；连不上与 503 不算，照常重试。今天的恢复只看 `revoked_at`、不看窗口（`internal/server/store/cluster_admission.go:219`），所以本补充让恢复也按「在用」判断：过了读取窗口、不是数据库成员的准入，恢复回同一个 403。这个判断放在恢复的处理函数里，经 `clustermembers`（同一个 `locate` 规则，判断不了按「在用」），不放进 `ClusterCertificateAuthorization`（`internal/server/store/cluster_admission.go:209`）：注册交换（`internal/server/api/cluster_enrollment.go:175`）与成员证书续期（`internal/server/app/enrollment_certificate_renewal.go:112`，ADR 0119）也用它，而它的 SQL 事务里读不到数据库成员关系。判断不了的时候（读成员关系失败，或绑定报错）按「在用」处理，恢复成功，不回 403；准入行本身读不到时回 503 `CLUSTER_UNAVAILABLE`。所以暂时的错误永远不会看起来像吊销：403 是加入者判断要换身份的信号。恢复路由的契约测试加上这两条。窗口按回答恢复的成员自己的墙钟判断（与 leader 至多差 30 秒），与持有方路由的规则相同。否则窗口过后、工作者吊销之前的约 30 秒里，已发布的密钥仍能恢复，重跑会被 `previous_admission_in_use` 拒绝，而文案提示的「不带令牌重跑」过了窗口也续不上。
+          - 「不在用」的两半分开推出：「从没进入数据库成员」在本机推出，这把密钥只存在于这个数据目录，目录里没有 Raft 记录就是它（下一条）；「窗口已过」由回答恢复的成员按与领取相同的判断给出，就是上面的 403。回答恢复的成员与回答领取的 leader 的墙钟可以差到 30 秒，所以恢复已说窗口过了，领取时 leader 可能还认为旧准入在窗口内，以地址冲突拒绝。加入者对这个拒绝带退避重试领取，约 60 秒（30 秒的偏差加上工作者至多 30 秒的间隔）之后才放弃，以 `previous_admission_in_use` 结束；暂存目录按第 4 步处理，邀请不被用掉。加入者本机不知道窗口何时结束：`.join` 里没有邀请的有效期，为它保存一份是新的事实，所以不在本机判断窗口。两半合起来，过了窗口、目录没有 Raft 记录的准入在工作者吊销之前也能轮换，不会落进「不带令牌重跑」的拒绝。
+          - 两条都满足，才表示运维要换身份。不保存领取过的令牌或它的哈希，那是新的事实。
+          - 已发布的密钥还能恢复时，以 `previous_admission_in_use` 拒绝，邀请不被用掉。文案不只给一条路：已发布的身份此刻仍算「在用」；还在它的读取窗口内时，不带令牌重跑即续上原来的身份；窗口已过时，约一分钟后带同一张令牌重跑，集群届时会吊销旧准入。
+        - 这个数据目录从没进入过数据库成员：副本库目录（`gpuworks.db.dqlite`）里没有任何 Raft 记录（没有 `info.yaml`、段文件与快照），从文件推出，不新增标记；
+        - 新身份的地址与已发布身份的地址相同（同一台主机）；
+        - 用新密钥领取新邀请成功。领取之前，同一地址上不再「在用」的旧准入已由上面的释放步骤吊销并确认送达，所以轮换发生时旧准入已经吊销；旧准入还「在用」时领取被拒绝，邀请不被用掉。
+        顺序如下。崩溃后重跑的规则与今天第一次加入时「用同一把已保存的密钥恢复」相同（`cluster_join_materials_linux.go:45`，`RecoverForOrigin` 在 `ExchangeWithOrigin` 之前）。
+        1. 新密钥生成在一个临时名字的目录里，fsync 之后改名为暂存目录，再对数据目录 fsync，然后才发出领取；所以重跑永远见不到写了一半的暂存密钥，临时名字的目录在重跑时删掉。`PrepareClusterJoin` 在它的「数据目录没用过」检查（`cluster_join_linux.go:115-125`）之前，先认出第 2 步的三种崩溃状态；否则「没有 `.join`、有 `.old` 与暂存目录」会被当成用过的目录拒绝。
+        2. 领取成功之后才换身份，用三次各自原子的改名，每次之后对数据目录 fsync：先把 `gpuworks.db.join` 改名为 `gpuworks.db.join.old`，再把暂存目录改名为 `gpuworks.db.join`，最后删掉 `gpuworks.db.join.old`（旧密钥、旧的主密钥副本与旧的注册配置都在里面）。不用 `renameat2(RENAME_EXCHANGE)`：交换之后两个目录里都是一把有效的密钥，重跑分不出哪个是新的。崩溃后重跑按目录认出所处的状态：
+           - 有 `gpuworks.db.join` 与暂存目录：领取可能已提交，按第 3 步；
+           - 没有 `gpuworks.db.join`，有 `gpuworks.db.join.old` 与暂存目录：领取已成功，把暂存目录改名为 `gpuworks.db.join`，删掉 `.old`；
+           - 有 `gpuworks.db.join` 与 `gpuworks.db.join.old`、没有暂存目录：只剩删掉 `.old`。
+        3. 重跑时暂存目录还在的，先用暂存的密钥 `RecoverForOrigin`。成功就完成第 2 步：领取已提交、进程在换上新身份之前退出，就是这种情形。不成功再用同一把暂存密钥领取。任何时候都不生成第三把密钥。重跑没有给令牌、暂存密钥又恢复不了时，暂存目录留着，以 `CLUSTER_JOIN_IDENTITY_ROTATION_REFUSED`（`reason` 为 `token_required`）结束，文案提示带上原来的令牌重跑。
+        4. 只有恢复与领取都被明确拒绝时才删掉暂存目录，旧身份原样不动；连不上与 503 不算拒绝，暂存目录留着。
+        消费路径与 `material-replicas/` 里已取到的基准线文件保留，按摘要重新核对后才算数。
+        不满足时以 `CLUSTER_JOIN_IDENTITY_ROTATION_REFUSED` 结束，参数 `reason`：`database_started`（这个目录已进入过数据库成员，按决策 3、17 不能再用于任何身份）、`address_changed`、`previous_admission_in_use`、`token_required`（上面第 3 步）。这个码的 en/zh 文案与代码同一改动。
+      - 这个目录从没进入过数据库成员，不是决策 3、17 说的被移除成员的目录。
+      - 窗口内，连续 5 分钟没有进展的规则照旧（下文的 `STALLED`）。
+      - 基准线比一张邀请的有效期还长时（例如很大的离线镜像），要再发一张邀请接着导；每次只取缺的。不另设加入窗口，也不改邀请的有效期上限。
+    - **导出基准线的路由与它的安全论证。** 新增成员间路由 `POST /_cluster/baseline`，在注册监听上，属于 ADR 0109 2026-12-10 补充的 `cluster_management` 类，业务关闭时照常回答。
+      - **谁能调用。** 与持有方路由同一个判断函数（ADR 0141 决策 1），在路由的鉴权层、读任何数据之前调用，不另写一份：证书由集群 CA 签发，公钥对应一条已领取、未吊销的准入，调用方是数据库成员或还在读取窗口内。别的集群的证书、被吊销的密钥、未领取的邀请、过了窗口的非成员一律回 403 `MATERIAL_READ_FORBIDDEN`；复制库读失败回 503 `CLUSTER_UNAVAILABLE`，带「不作判定」的头，调用方换一个成员或稍后再问。本成员被取代、时钟偏差超限、不在准入中或有信任根档否定结论时，按 ADR 0109 2026-12-10 补充的关闭原因拒绝。持有方路由对每个准入同时至多 4 个请求（一个批量请求算一个，超出回 429 与 `Retry-After`），与这里的导出分开计数（ADR 0141 决策 1）。
+      - **能读到什么。** 只有上面基准线的两部分：每项的 `{class, key, consumer_path, size}`，外加读取点标识、总字节数与读取窗口的剩余秒数。不含文件内容、不含主密钥与成员身份、不含其他任何库行。
+      - **为什么可以在成为成员之前给。** 调用方凭邀请领取了准入；在读取窗口内，它随时可以启动数据库成员、读整个复制库，并出现在 `admissions_outside_membership` 里，运维看得见。所以在窗口内，这个路由不给它成为成员后拿不到的东西，只是让它提前拿到。前提只在窗口内成立：从来不加入的准入（放弃的加入、泄露后被领取的令牌）过了窗口就什么也读不到；它的准入由上面的释放步骤在 30 秒加送达之内吊销，此后进不了数据库成员，在过窗与送达之间进来的由同一步移出；它不再占地址与绑定，吊销之后也不再出现在 `admissions_outside_membership` 里。
+      - **答复多大，占多少内存。** 分页，每页至多 10000 项，按消费路径的游标续读；一项的大小由路径长度（至多 512 字节）封顶，每页最坏约 7 MiB。第一页时在一个读事务里推出整个集合（与 ADR 0141 决策 4 同一个推导函数，不按数据版本跳过），写进本成员数据目录下按准入命名的临时文件，推完即释放内存；之后的页都从这个文件读，所以一次导出的所有页属于同一个读取点，常驻内存只有一页。一个导出文件以 512 MiB 为上限，超出时回 422 `CLUSTER_JOIN_BASELINE_TOO_LARGE`（参数 `items`、`bytes`、`cap_bytes`）。这是不可重试的拒绝：不带 `Retry-After`；加入者不换成员再问，以同一个码结束。
+        文案告诉运维两件事：集群要导入的文件超出了一次加入能列出的条数；可以删掉不用的离线镜像、目录包与评测明细，让应有集合变小，再重跑加入（读取窗口已过时用新邀请）。这个码在规模目标下不应出现，出现了也要报告缺陷。规模用例断言它在规模目标下不出现；512 MiB 约为九十万项，远大于规模目标下的集合，规模用例核对这一点。
+      - **会话与限速。** 一次导出是一个按准入记的会话：它的文件、读取点与游标。同一个准入再要第一页时，接着用它自己还在的会话（同一个读取点），重启的加入者由此接着导，不会被自己挡住；会话已丢弃时才重新推导。限速按在途请求计：每个准入同时至多一个在途的基准线请求，每个成员同时至多两个，超出回 429 与 `Retry-After`，加入者稍后再问或换一个成员。会话在最后一次读之后 10 分钟丢弃并删除文件；一个成员上全部会话文件合计以 1 GiB（两个会话各 512 MiB）为上限，超出时先丢最久没读的会话。会话文件在 `memberdata` 的登记表里登记为本成员的、不复制的数据（ADR 0141 决策 3 按最具体的路径分类，不会遇到未登记的文件），server 启动时整个删除，并计入已有的磁盘空间检查。被丢的会话再续读回 409 `CLUSTER_JOIN_BASELINE_EXPIRED`，加入者重新要一个读取点，已经取到的文件不重取。
+      - **路由清单。** 这个路由与决策 20、22 的 `POST /_cluster/members/leave`、`POST /_cluster/replacement`、决策 19 的 `POST /_cluster/members/clear-address` 与 `POST /_cluster/admission/member-id` 都写进全量路由清单，各有契约测试：鉴权、成功、分页、403、409、422、429、503、404/405、wire JSON。
+    - **数据库成员**：基准线全部核对通过之后，才启动数据库成员。启动之前加入者核对剩余的读取窗口：基准线的答复带剩余秒数，加入者收到时换算到自己的单调时钟，不受两边墙钟偏差影响；剩余不足 60 秒时不启动，以 `CLUSTER_JOIN_ADMISSION_EXPIRED` 结束，之后走重新邀请。启动后传输因吊销拒绝握手时，同样以这个码结束，不报原始的拒绝。所以读取窗口同时约束基准线与进入数据库成员。60 秒的余量与时钟：工作者按 leader 的墙钟判断窗口，成员与 leader 的时钟偏差上限是 30 秒（ADR 0109 决策 12），所以在 leader 看来余量至少还有 30 秒，再加上工作者至多 30 秒的间隔。剩余秒数只来自正在回答基准线的成员；时钟判定已关闭的成员不回答基准线路由（ADR 0109 决策 19），所以时钟偏得超限的成员给不出剩余秒数。读取点之后写入的数据档文件由后台补齐带来（ADR 0141 决策 4），缺口只计入 `materials` 字段，不关闭成员。
+    - **信任根档到齐才算完成**（ADR 0095 决策 17 对信任根档不变）。进入数据库成员之后，加入者在自己的期限内核对：每个有效准入来源当前已发布的清单，以及它列出的 `ssh-host-keys`、`agent-override` 文件，本机都已装好。通常基准线已经带来；读取点之后才发布的，经推送收到，或按摘要经 `fetchVerifiedMaterial` 取回（来源不应答时也一样），照基准线导入的办法核对并装到消费路径（ADR 0141 决策 1、7）；这不依赖 ADR 0141 资格确认一侧的取回（决策 8、GWKS-941）。期限到了仍缺，以原有的 `CLUSTER_JOIN_MATERIALS_PENDING` / `CLUSTER_JOIN_MATERIALS_NOT_READY` 结束，两个码的含义收窄到信任根档。核对通过之后，加入才按决策 9 等角色，更换才请求第 2 步（决策 22）。不这样的话，新成员第一次资格确认就会在某个已发布路径上发现缺字节；那是信任根档的否定结论（ADR 0141 决策 3），新成员关闭，它的管理面也随之关闭。
+    - **空间与期限。** 开始之前比较总字节数与数据目录所在文件系统的可用空间，不够时以 `CLUSTER_JOIN_BASELINE_NO_SPACE`（参数 `need_bytes`、`free_bytes`）结束；取的过程中写入遇到磁盘满（ENOSPC，例如预检之后别的东西占了空间），立即以同一个码结束，参数取当时的值，不等 5 分钟后的 `STALLED`。总量不设上限：大的离线镜像只是慢，受读取窗口约束。期限按进展算：每取完一个文件就算进展，连续 5 分钟没有进展时以 `CLUSTER_JOIN_BASELINE_STALLED`（参数 `fetched`、`remaining`、`remaining_bytes`、`classes`，以及 `no_verdict`：没有结论的条目与回答它的持有者和关闭码，上文）结束。`classes`（按材料类分的剩余条目）与 `no_verdict` 各是一个具名 Go 类型：`no_verdict` 的每一项是条目的类与键，以及每个持有者的成员 ID、关闭码和该关闭码的参数（`CLUSTER_UNAVAILABLE` 带 `reason`）。参数里不放散文（ADR 0067）：这个码的 en/zh 文案只插入数量，列表由 CLI 或控制台展示，每个材料类与关闭码用它自己的 en/zh 文案本地化。这些参数不落库，这个码结束的是加入者的进程。
+    - **新码。** `CLUSTER_JOIN_BASELINE_NO_SPACE`、`..._STALLED`、`..._EXPIRED`、`..._TOO_LARGE`、`CLUSTER_JOIN_ADMISSION_EXPIRED`、`CLUSTER_JOIN_ADDRESS_HELD_BY_REVOKED_MEMBER`、`CLUSTER_ADDRESS_CLEAR_REFUSED` 与它的 `reason`、`CLUSTER_ADMISSION_MEMBER_ID_CONFLICT`、`CLUSTER_ADMISSION_MEMBER_ID_IN_USE` 与它的 `reason`、`MATERIAL_PEERS_UNBOUND`、`CLUSTER_MEMBER_OWN_ID_MISMATCH`、日志码 `CLUSTER_MEMBER_ID_STORED_MISMATCH`、日志码 `CLUSTER_MEMBER_BINDING_UNRESOLVED`、日志码 `CLUSTER_MEMBER_ADDRESS_DIFFERS`、日志码 `CLUSTER_ADMISSION_ROW_INVALID`、`CLUSTER_MEMBER_REMOVE_BY_ID_REFUSED` 与它的 `reason`（`use_key`、`admission_rows_invalid`）、`CLUSTER_UNAVAILABLE` 的 `reason` 值 `revocation_undelivered`，以及决策 20、22 的新码与新的 `reason`、ADR 0109 补充里 `CLUSTER_UNAVAILABLE` 的 `reason` 参数与本地管理会话命令的码，en/zh 文案都与代码同一改动。基准线路由的 403 是 `MATERIAL_READ_FORBIDDEN`（ADR 0141 决策 1），503 是 `CLUSTER_UNAVAILABLE`。
+    - **运维看到的。** `cluster-join` 每 10 秒输出一行进度：已取的文件数与字节、剩余、当前读的成员、读取窗口还剩多久；结束时的码与参数也只在它的输出里。`GET /api/v1/cluster/members` 新增 `admissions_outside_membership`：已领取、未吊销、却不在数据库成员中的准入，每项 `{key_fingerprint, address, replaces_key_fingerprint, read_window_ends_at}`。它既包括正在导入基准线的加入者，也包括已经移除、吊销还没做完的成员（决策 18 的 `CLUSTER_MEMBER_REVOCATION_PENDING`），还包括放弃了的加入。从行上分不出前两种，也不需要分：对它们能做的都是 `members/remove`（只剩吊销）。`read_window_ends_at` 已过去、又不在数据库成员中的行不再占地址与绑定（上文「在用」），leader 的工作者在 30 秒内吊销它，它随之离开列表；新邀请可以直接在同一地址领取，不必等它。这一项由准入行、邀请行与数据库成员关系推出，不另存。
+    - **中断与重跑。** 已取到的文件留在加入者的数据目录里。读取窗口内，用同一身份重跑 `cluster-join`，在新的读取点上重新推集合，只取缺的；窗口过后按上面「读取窗口」的办法换新邀请重跑。
+
+20. **没完成的加入不留在成员集合里**（推翻决策 10 的「改为 spare、留在成员表里」，以及「不采用的方案」里的「加入失败时把自己从成员表中移除」）。
+    - **基准线阶段失败**：加入者从没进入数据库成员，不影响任何多数。准入保留，读取窗口内用同一身份重跑即续上；窗口过后按决策 19 换新邀请重跑。读取窗口内没有谁会因为它慢而吊销它：基准线阶段没有带超时的协调者（决策 22），窗口内只有管理员的 `members/remove` 能取消它（不在成员中的成员只剩吊销，决策 6）。窗口过后，由决策 19 的释放步骤吊销它，通常是 leader 的工作者。
+    - **进入数据库之后、加入完成之前失败**（信任根档等不到、决策 9 的角色条件到期、完成更换被拒绝、被取消）：加入者先按决策 10 交出 leadership、放弃投票角色，再请求移除自己。
+      - **路由** `POST /_cluster/members/leave`，在注册监听上，属于 ADR 0109 2026-12-10 补充的 `cluster_management` 类。请求体是 `{own_id}`（调用方的 Raft 节点 ID）；用调用方自己的成员证书认证（集群 CA 签发、准入未吊销），只能移除调用方自己。`own_id` 须等于调用方准入上的 `MemberID`，且配置里有这个 ID，否则回 409 `CLUSTER_MEMBER_OWN_ID_MISMATCH`（参数 `own_id`、`bound_member_id`）。
+      - 只由数据库 leader 回答；其他成员回 409 `CLUSTER_NOT_LEADER`（参数 `leader_address`），调用方转去问 leader。
+      - 调用方此刻还是投票成员时拒绝，回 409 `CLUSTER_MEMBER_LEAVE_STILL_VOTING`（参数 `member_id`）。它必须先放弃投票角色，所以这个路由永远不移除投票成员。
+      - 经 `MembershipChange.Remove`，不带 `force`，过 `memberRemovalRefusal`：会少于三个成员、或投票成员凑不成应答的多数时，回已有的 `CLUSTER_MEMBER_REMOVAL_TOO_FEW_MEMBERS`、`CLUSTER_MEMBER_REMOVAL_BREAKS_QUORUM`。之后按决策 17 的 `RetiredByVoteRule` 退役、吊销。
+      - 范围不限于加入中的成员：任何不是投票成员的成员都可以请求离开，规则与管理员的移除相同，只是对象只能是自己。
+      - 两个新码的 en/zh 文案与代码同一改动。
+      - 移除之后，这个数据目录是被移除成员的目录（决策 3、17），不再用于任何身份。重试要新的邀请和新的数据目录，已取到的基准线文件不复用。
+    - 原来不采用这条的理由是「移除比改角色重，重试要重新拿准入」。现在耗时的部分（基准线）在进入数据库之前就做完了，进入数据库之后的失败少见；而留在集合里的 spare 让运维看到一个说不清的成员。
+    - 请求不到 leader（加入者与多数断开）时，它保持 spare 退出，错误里写明；由管理员的 `members/remove` 收尾。
+
+21. **材料复制与证明的多数按投票成员计**（改变 ADR 0095 决策 1「发布需要多数成员的回执」与决策 15 里「多数」的分母）。新增一个函数 `store.MaterialMajority(grant, self)`，回答要问哪些成员、要几份。分母取自 `grant.Counted()`，即授予时的整个 Raft 配置，按角色；只有 `grant.Authorized()` 里的成员能算作持有或应答（决策 19「谁被授予与谁被计数分开」）。V 是 `Counted()` 里的投票成员数：
+    - V ≥ 3 时只算投票成员。本成员是投票成员时要另外 ⌊V/2⌋ 个投票成员；本成员不是投票成员时要 ⌊V/2⌋+1 个，本成员的副本不算。
+    - V < 3 时沿用今天的规则（全部成员）。所需份数永远不为 0（`runCandidatePeerQuorum` 拒绝 0）。
+    - 背景里的五处统一调用它，作为一个改动发布：资格确认与发布必须用同一个分母，否则会出现只有 spare 回执过的指针。
+    - 「还有没有别的成员」的计数门也读 `Counted()`，不读绑上的名单：复制周期的入口、已发布清单的探测、复制周期里的完整复制、重启核对与 `PublishMaterialManifest` 的「需要另一个成员」（`internal/server/app/material_replication.go:47,354,485`、`internal/server/app/material_replication_restart.go:100`、`internal/server/store/material_manifest.go:50`）今天都看名单长度是否小于 2。读绑上的名单时，另两个成员都绑不上的三成员集群看起来像单成员集群，复制周期以零份副本报告成功。改为：`Counted()` 只有本成员时，每个门保留今天单成员时的结果：复制周期的入口与清单探测返回 nil，完整复制跳过，重启核对与发布仍返回错误，不变成 nil；`Counted()` 有别的成员、`Authorized()` 里却只有本成员时，这一轮以带码的错误结束，不返回 nil。码是 `MATERIAL_PEERS_UNBOUND`（参数 `configured`、`bound`，en/zh 文案与代码同一改动），可重试，工作者记日志、下一轮再试，这一轮不算复制成功。它在 ADR 0095 决策 16 的封闭结果集合里是一个待复制结果 `pending_peers_unbound`，排在 `pending_member` 旁边，不关闭本成员；没有它，`materialPassOutcomeOf` 会把这个码归为 `unclassified`，一个健康的、绑上的成员第一轮就关闭。这种状态持续下去时，本成员照常经资格确认关闭：别的成员都绑不上、不能应答，按 `Counted()` 凑不够多数，证明到期续不上（`proof_expired`）。依赖 ADR 0141（提议中）：它不改这个集合，只把它的新码归入已有的 `pending_unreachable` 与 `pending_undecided`；它之后已发布清单只剩信任根档，所以这个结果只出现在信任根档的复制与发布里。两份补充里后合入的一份核对 ADR 0095 决策 16 里待复制结果的个数。
+    - ADR 0141 之后，已发布清单只剩信任根档，这条作用于信任根清单与批处理文件、插件包的持有（`holdMaterialOnMajority`）。
+    - ADR 0141 决策 2 的「发布仍要多数成员的新鲜回执（决策 15 不变）」按本决策的分母读；两份补充里先合入的一份照写，后合入的一份在 ADR 0141 里补上这句。
+    - **只改角色是中断，不是否定**，证明收尾与发布都这样。证明收尾比较成员记录时（`internal/server/app/material_replication_failure.go`），ID、密钥、地址、注册来源都相同、只有角色不同（含本成员自己），按中断处理。发布时 `PublishMaterialManifest` 拿每个核对过的成员与新鲜授权逐字段比较（`internal/server/store/material_manifest.go:66`，`ClusterTransportMember` 含 `Role`）：只有角色不同时同样按中断处理，并用新鲜授权里的角色重算投票成员多数，不返回没有类型的错误。新增与减少的成员仍按今天的「只增」「只减」规则。更换期间 dqlite 每秒都在调整角色，所以两处都要这样。
+    - 代价：四、五个成员都在线时，持有者从 3 份降到 2 份。
+
+22. **更换由加入者自己发起、同步完成；没完成时加入者移除自己。** 运维要做的只有两件事：在任一成员上创建写明被顶替成员的邀请，在新主机上用它执行 `cluster-join`。`cluster-join` 正常结束，更换就完成了。
+    - **绑定只存一处**：`ClusterInvitation.ReplacesKeyFingerprint`，已有平台类型上的新列（`size:64;not null;default:''`，加 `ClusterAdmission.MemberID` 的那个迁移，在非空值上建部分索引；同一个迁移还加决策 19 的 `ClusterAdmission.MemberID`）。准入经 `InvitationHash` 找到它，不再抄一份。`POST /api/v1/cluster/invitations` 新增 `replaces_key_fingerprint`，要求 `server.configure`。
+    - **绑定规则**：签发时在同一事务里检查，领取时再查一次。拒绝用已有的 `CLUSTER_MEMBER_REPLACEMENT_REFUSED`，参数 `reason` 与 `replaces_key_fingerprint`。新增的 `reason`：
+      - `target_bound`：这个成员已有一个生效的绑定。生效指邀请未过期、未领取，或已领取且领取者的准入「在用」（决策 19：未吊销，并且是数据库成员或还在读取窗口内）。
+      - `target_not_member`：目标不是数据库成员，或准入已吊销。
+      - `target_is_joiner`：目标自己是另一个生效绑定的加入者（不成链）。
+      - 已有的 `same_member`：顶替自己。
+      - `same_address`：领取时，加入者的地址就是目标的地址。未吊销的准入地址唯一（`internal/server/store/entities_cluster.go:51`），数据库节点地址也唯一，所以原地址重装不能走绑定，按决策 6 表里的「成员宕机，原地址重装」先移除再加入；文案写明这条路。领取的检查与把邀请标为已领取在同一事务里，任何拒绝（包括 `same_address`）都回滚，邀请不被用掉，可以改走别的路后再用。
+      新 `reason` 的 en/zh 文案与代码同一改动。
+    - **步骤。** 都由加入者经新路由 `POST /_cluster/replacement` 发起：在注册监听上，`cluster_management` 类，请求体是 `{own_id}`，用加入者的成员证书认证；`own_id` 须等于调用方准入上的 `MemberID`（第 2 步还要求配置里有这个 ID），否则回 409 `CLUSTER_MEMBER_OWN_ID_MISMATCH`；调用方的准入经邀请绑定到被顶替的成员 L。只由数据库 leader 回答，其他成员回 409 `CLUSTER_NOT_LEADER`（参数 `leader_address`）。每次请求先读成员关系与绑定，只做还没做的（决策 6），所以同一请求可以反复发。
+      1. **基准线之后、启动数据库成员之前。** 加入者此时还不是数据库成员，所以这一步用与基准线相同的判断：准入须「在用」（还在读取窗口内），否则回 403 `MATERIAL_READ_FORBIDDEN`，加入者以 `CLUSTER_JOIN_ADMISSION_EXPIRED` 结束。L 是不应答的投票成员时，leader 经 `MembershipChange` 先把 L 降为 spare；剩下的投票成员仍须构成应答的多数，与移除用同一条拒绝规则。这样加入者 J 的健康与否从此不是多数的条件；J 以 spare 进入后，dqlite 的角色调整把它提为投票成员。L 应答时（计划内更换），这一步什么也不做。答复告诉加入者可以启动数据库成员。
+      2. **信任根档到齐之后（决策 19）。** leader 调 `MembershipChange.Replace(L, J)`：带决策 18 的权重提升（`markLeaving`）；J 还不是投票成员时先提升 J，再移除 L，用 `RetiredByVoteRule` 退役，吊销 L。`Replace` 本身也改为：L 不应答、仍是投票成员时，先降 L 再提升 J，所以四个投票成员里有一个不应答的状态不会出现。L 是 leader 时，按决策 24 先把 leadership 交给另一个应答的投票成员（不是 J），回 `CLUSTER_NOT_LEADER` 带新 leader 的地址，加入者转去问它。
+      3. 成功后加入完成；答复与 `cluster-join` 的输出写明 L 已移除、吊销。
+    - **回滚。** 移除 L 之前任何一步失败，加入者按决策 20 放弃投票角色并移除自己，L 原样不动；在第 1 步被降为 spare 的 L 之后回来应答，dqlite 的角色调整照常把它提回投票成员。移除 L 之后只往前做：加入者重试第 2 步，不把 L 加回来。加入者进程中途消失时，用同一身份重跑 `cluster-join`，按配置里有没有自己的节点 ID 判断自己是不是成员，从那里接着做；不重跑的话，管理员用 `members/remove` 移除 J（回滚）或移除 L（向前）。
+    - **一次只推进一个更换。** 多个生效绑定同时存在时，leader 按加入者准入的 `admitted_at` 从早到晚放行第 2 步：更早领取、已在数据库成员中、L 还没吊销的更换没完成之前，后面的第 2 步回 409 `CLUSTER_REPLACEMENT_IN_PROGRESS`（参数 `replaces_key_fingerprint` 是正在进行的那个），加入者退避重试，期限按决策 9；这个码的 en/zh 文案与代码同一改动。leader 在进程里一次只处理一个这样的请求；换主之后，新 leader 按同一个从行推出的顺序接着放行。第 1 步每次只降一个不应答的投票成员，每次都过多数检查。
+    - **没有后台协调者，也没有新的进度事实。** 码与参数只在 `cluster-join` 的输出里。成员列表从绑定、准入与数据库成员关系推出 `replaces_key_fingerprint`（决策 19 的 `admissions_outside_membership` 与数据库成员各项），只列生效的绑定，所以列表不随历史增长。
+    - **不再需要接管。** ADR 0141 之后，L 的已发布清单只有信任根；L 停机期间，其余成员缺它的清单就按指针的摘要从持有者取回（ADR 0141 决策 8），证明不会因为 L 不在而凑不够副本；吊销之后 L 的指针不再被要求（`AdmittedMaterialManifests` 按 `revoked_at IS NULL` 过滤）。所以本补充不新增接管摘要，也不新增「已移除」「满副本」时刻：前者由 L 的 `revoked_at` 加数据库成员关系推出，后者计入 ADR 0141 决策 6 的 `materials` 字段。
+    - **已经加入的 spare** 仍可经管理员的 `members/replace` 指定为替换者（决策 18，规则不变，包括两者都不是投票成员时的 `not_a_voter`）。它与第 2 步调用同一个 `MembershipChange.Replace`，同样在 L 不应答时先降 L。
+    - **集群代际不变**：移除、更换、回滚都不写代际（决策 11 不变）。
+
+23. **成员关系变更之前，leader 先提交一条本任期的条目（GWKS-1011）。** `MembershipChange` 的每个方法在第一次改数据库成员关系或角色之前，先在当前 leader 上提交一个写入并确认提交。这个写入与随后的配置变更绑定在同一个 leader 的同一个任期：记下写入提交时的 leader ID 与任期，配置变更之前再读一次，不同就重做这个写入。数据库引擎在当选时是否已经追加并提交本任期的条目、并在那之前拒绝配置变更，实施时用真实辅助程序核实；已经保证时，这一步只保留为断言。任期从哪里读（辅助程序今天是否报告它）也在核实时确定；要改辅助程序协议时，按它的版本规则另行处理。
+
+24. **移除 leader 之前先交出 leadership；GWKS-848 按可达性结论处理。** 被移除的是 leader 时（计划内更换，或 `force` 救灾），`MembershipChange` 先把 leadership 交给另一个应答的投票成员，再移除，不对 leader 直接调数据库的 `Remove`。交接对象的条件是「应答，且是数据库投票成员」，不看业务是否开放（ADR 0109 2026-12-10 补充）。GWKS-848 的复现顺序（先吊销 leader，再由剩下的成员直接调数据库的 `Remove`）经管理入口走不到（2026-12-10 在单子里的记录）。实施时先核对 `TestNativeRevokedLeaderClosesAndTheOthersKeepServing` 要证明的行为：只能经非产品顺序到达的，用例改为经 `MembershipChange`，单子按不可达关闭，并附证据。
+
+**不采用的方案。**
+
+- **leader 上的后台更换协调者**（本补充的上一稿）。它要推出的进度、回滚触发与码和参数都不在邀请、准入、成员关系这些行里：加入者在基准线阶段没有监听，它的码只在它自己的进程里。所以协调者要么新增一个持久的进度事实，要么只能猜。它还得跑在业务代际之外、自带交接；而按「没有进展」吊销慢的加入者，又与决策 20 的「用同一身份重跑即续上」冲突。加入者发起的同步更换只需要绑定这一列，码与参数留在加入命令的输出里。没有「加入者进程不在也要把更换做完」的需求；进程不在时，管理员的 `members/remove` 收尾。
+- **传输策略按墙钟排除过了窗口的密钥。** 传输策略是按已提交修订推出的快照，同一修订在每个成员上必须是同一组密钥（`internal/server/cluster/identity/transport_policy.go:278`：每个成员上，同一修订不接受不同的密钥；成员之间一致，靠的是策略都从同一个已提交修订推出）；按各成员自己的墙钟排除，同一修订的密钥会在没有新修订的情况下改变。所以过期改为一次提交的吊销（决策 19 的释放步骤）。
+- **leader 在执行 `Add` 之前检查窗口。** `Add` 由 leader 上的数据库辅助程序执行，server 没有插入检查的地方。辅助程序本可以在 `Add` 之前检查，但它不在本仓库；本补充选了 server 能控制的入口，也就是传输握手上的吊销，剩下的竞态交给自愈（决策 19，切断已建立的连接见「后续」）。
+- **不加 `MemberID` 列，只在各条路径上加守卫。** 按地址的绑定把旧成员算到新加入者名下，效果并不都保守（决策 19「为什么新增这个事实」）：要守住就得在每条按密钥找成员的路径（成员列表、「在用」、`target_bound`、按密钥移除、两条更换路径）各加一条判断，而且按成员 ID 移除的守卫只能用「地址上有已吊销准入」，这对每个在复用地址上合法加入的成员也成立。一列记下 ID，这些路径不用特例就都对。离开与更换路由上的 `own_id` 核对作为便宜的第二道守卫保留。
+
+**改变的已有决定。**
+
+- 本 ADR 决策 9：完成条件前面加上「基准线核对通过」；信任根档到齐本来就是条件（ADR 0095 决策 17），不变，范围写明为清单与它列出的文件。
+- 本 ADR 决策 10：没完成的加入不再以 spare 留在成员集合里（决策 20）。
+- 本 ADR「不采用的方案」：「加入失败时把自己从成员表中移除」改为采用（决策 20）；「在新成员收齐材料之前不让它出现在成员表里」的理由（要改加入的整个流程）不再成立，基准线就是这样改的。
+- 本 ADR 决策 6 的表：「成员宕机，新主机新地址」改为写明被顶替成员的邀请；「中断后重跑」改为重跑同一个 `cluster-join`；「成员宕机，原地址重装」仍是先移除再加入，绑定在这种情况下以 `same_address` 拒绝。决策 6 新增一步 `clustermembers.Service.ReleaseExpiredAdmission`（吊销经 `MembershipChange.Remove`）：在领取之前与 leader 的工作者每 30 秒，吊销过了读取窗口、不是数据库成员的准入；地址被一个准入已吊销的 Raft 成员占着时，新加入者经 `POST /_cluster/members/clear-address` 移除它（不吊销），管理员可按成员 ID 移除，工作者按 `MemberID` 兜底；准入记下 Raft 成员 ID，绑定先按 ID、再按地址（决策 19）。
+- 实施时一起改的文档与文案：
+  - `docs/explanation/control-plane-cluster.md` 的「成员密钥在移除或更换成员、以及从备份恢复时被吊销」一条：吊销的触发加上读取窗口过去；
+  - 同一页「成员被撤销或失联之后」一节：准入已吊销的数据库成员由 leader 的工作者移除；
+  - `CLUSTER_MEMBER_REVOCATION_PENDING` 的文案「再发一次同样的请求」（`internal/server/clustermembers/members.go:384`）改为：约 30 秒内会自己完成，再发一次也无害。
+- 本 ADR 决策 18：更换不再要求在加入期限内调用 `members/replace`；`members/replace` 留给已经加入的 spare，规则不变。`MembershipChange.Replace` 在被顶替的成员不应答时先降它，再提升替换者。
+- ADR 0095 决策 1 与决策 15 里「多数」的分母改为投票成员（决策 21）。决策 15 的「不是 leader 的来源发布要有 leader 的回执」不变；ADR 0141 决策 2 的「决策 15 不变」按决策 21 的分母读。
+- ADR 0095 决策 16 的封闭结果集合加一个待复制结果 `pending_peers_unbound`（配置里有别的成员，却一个也没绑上），六种变七种（决策 21）。
+- ADR 0095 决策 17（2026-12-10 补充：加入在期限内等每个来源的材料到齐）：对数据档改为基准线，在读取窗口内按进展等，码为 `CLUSTER_JOIN_BASELINE_STALLED`、`..._NO_SPACE`、`..._EXPIRED`、`..._TOO_LARGE` 与 `CLUSTER_JOIN_ADMISSION_EXPIRED`；对信任根档不变，`CLUSTER_JOIN_MATERIALS_PENDING`、`CLUSTER_JOIN_MATERIALS_NOT_READY` 仍由加入产生，含义收窄到各来源当前的清单与它列出的 `ssh-host-keys`、`agent-override` 文件（决策 19）。
+
+**业务代码与运维不再需要知道的。**
+
+- 加入完成要等哪些数据档文件，有成员停机时加入会不会卡住；
+- 更换的时机：不再需要在加入期限内调用第二个接口；
+- 一个没完成的加入者算不算进多数：它不在成员集合里，或者不是投票成员。
+
+**改变的测试期望**（每条都是规则变化，按所依据的决策列出）。
+
+- `TestAJoinThatDoesNotFinishGivesUpItsVotingRole`（`internal/server/app/cluster_join_roles_dqlite_test.go:393`）：从「以 spare 留在成员表里」改为「放弃投票角色后经离开路由被移除并吊销」（决策 20，推翻决策 10）。
+- `TestAJoinWaitsForMaterialStillOnItsWay`（`internal/server/app/cluster_join_material_wait_dqlite_test.go:22`）：数据档改为在基准线上按进展等，读取点之后的写入不挡加入；信任根档（清单与它列出的文件）仍在期限内等（决策 19，ADR 0095 决策 17 对数据档改写、对信任根档不变）。
+- `TestAMemberJoinsWhileAVoterIsDown`（`internal/server/app/cluster_join_replace_dqlite_test.go:228`）：完成要求基准线核对通过，并断言其余成员全程不关闭（决策 19、21）。
+- `TestAFourthMemberIsAcceptedAsASpareBesideThreeVoters`、`TestAFourthMemberJoinsAsASpareWhileTheOthersKeepServing`：完成条件前加上基准线（决策 19，改写决策 9）；spare 不计入别人的分母（决策 21）。
+- `TestAnOnlineMemberIsReplacedThroughTheRoute`、`TestTwoReplacedMembersOldDataDoesNotServe`（`internal/server/app/cluster_member_old_dirs_dqlite_test.go:190`、`:347`）与辅助函数 `replaceThroughRoute`：改为写明被顶替成员的邀请，`cluster-join` 正常结束即更换完成（决策 22）。
+- `TestReplacementRefusals`、`TestAReplacementOfAMemberTheLeaderAlreadyDemotedOnlyRemovesIt`（`internal/server/clustermembers/members_test.go:331`、`:365`）：`members/replace` 的已有拒绝不变；新增绑定规则的 `reason`（决策 22）。
+- `TestClusterMembershipRoutesAreRegisteredWithTheMembershipOnly`、`TestClusterMembershipWireFormat`（`internal/server/api/cluster_members_test.go:120`、`:174`）：新增 `admissions_outside_membership`、`replaces_key_fingerprint`、邀请的 `replaces_key_fingerprint` 与三个成员间路由（决策 19、20、22）；路由常驻（ADR 0109 2026-12-10 补充）。
+- `TestNativeABatchFileIsHeldByAMajorityBeforeItIsCommitted`（`internal/server/app/batch_file_replicas_dqlite_test.go:107`）：分母按投票成员（决策 21）。
+- `TestNativeRevokedLeaderClosesAndTheOthersKeepServing`（`internal/server/app/proof_refusal_leader_dqlite_test.go:23`）：按决策 24 的核对结果，改为经 `MembershipChange`，或保持原样并写明理由。
+
+**后续（不在本补充里）。** 数据库辅助程序在应用一份吊销某个密钥的策略时，同时切断这个密钥已建立的连接，送达确认由此意味着「已应用且已切断」。辅助程序若对发给另一个节点 ID 的 Raft 流量也作答（决策 19 的测试钉住这一点），也在这里一起改。这是辅助程序与协议的改动，要升 `cluster.HelperProtocolVersion`，并由钉住它的测试守护，另立单子。做了之后，决策 19 的剩余竞态与 `CLUSTER_JOIN_ADDRESS_HELD_BY_REVOKED_MEMBER` 不再出现，工作者对准入已吊销的数据库成员的处理保留作兜底。
+
+**测试计划。**
+
+- 单元：
+  - `MaterialMajority` 的表：N=2 的两种、3V、3V+1S 中本成员是投票成员与 spare、4V 过渡态、3V+2S，V=1 不得到 0。
+  - 计数门：三成员集群另两个成员都绑不上时，复制周期、清单探测、完整复制、重启核对与发布都以 `MATERIAL_PEERS_UNBOUND` 结束，不返回 nil，也不记成零份副本的成功；单成员集群每个门保留今天的结果（入口与探测返回 nil，完整复制跳过，重启核对与发布返回错误）。
+  - `material_pass_outcome_test`：`MATERIAL_PEERS_UNBOUND` 归为 `pending_peers_unbound`，不是 `unclassified`。另一个用例：另两个成员绑不上时，绑上的成员第一轮不关闭，开着直到证明到期，然后以 `proof_expired` 关闭。
+  - 分母不随跳过缩小：三个投票成员加一个 spare，一个投票成员绑不上、另一个投票成员不应答时，本成员加 spare 不能发布，证明不通过；五个投票成员两个绑不上、另一个不应答时，本成员加一个投票成员（5 个里的 2 个）不能发布，`holdMaterialOnMajority` 不返回成功，证明不通过；准入已吊销、仍在配置里的投票成员同样计入分母。
+  - 只改角色：证明收尾与发布都按中断处理（注册来源改变、增减成员不算），发布用新鲜授权的角色重算多数。
+  - 绑定规则：每个 `reason`；过期的邀请不占绑定；过了读取窗口的非成员准入不占绑定；领取时 `same_address`，且被拒绝后邀请仍可用。
+  - 释放步骤，用能注入延迟与失败的 `MembershipChange` 假实现：第 1 步是数据库成员时不动；吊销之后等送达；送达之前进了数据库成员的在第 4 步被移出；移出被拒绝时领取以地址冲突拒绝、邀请仍可用；决策 18 里吊销没做完的已移除成员与已移除的种子准入同样被吊销；leader 工作者只在 leader 上运行、每 30 秒一轮、换任期后从头扫。
+  - 成员的认定：主机名与 IP、IPv6 带不带方括号、省略的默认端口这些写法下，记下了 ID 的种子与投票成员按 ID 被认作数据库成员，主机名对 IP 时并记 `CLUSTER_MEMBER_ADDRESS_DIFFERS`；还没写 ID、写法判断不了的成员以 `member_id_unwritten` 绑不上，按「在用」处理，释放步骤不吊销。
+  - 第 4 步：同一地址上已有别的未吊销准入时，不移除这个地址上的成员。
+  - 第 3 步到期：领取回可重试的 503（`revocation_undelivered`），邀请仍可用；工作者记下没确认的成员，下一轮再确认，换任期后忘掉。
+  - 恢复与轮换：正文的码是 `CLUSTER_ADMISSION_REJECTED` 才算换身份的信号，别的 403 与 503 不算；恢复路由读成员关系失败或绑定报错时恢复成功；恢复说窗口已过而领取遇到地址冲突时，加入者退避重试约 60 秒才以 `previous_admission_in_use` 结束，期间 leader 那边窗口一过就领取成功。一个成员绑不上时，释放步骤对每个密钥都不动，`CLUSTER_MEMBER_BINDING_UNRESOLVED` 由补写者每一轮记一次，授予与释放步骤不逐次记。
+  - 未写入的行：地址上只有它一条时按地址绑上，有别的行（含已吊销的）时绑不上。用例让成员以关闭着的状态启动（`legacyClosed` 之外的已加入路径），断言补写者的第一轮在 `startClosedMaterialEligibility` 之前完成；第一轮失败时第一次资格确认失败、下一轮补写之后恢复；`legacyClosed` 上不启动。补写者在关闭着的成员上照样运行：被授予跳过而关闭的成员下一轮写上 ID、绑上并恢复；没有 leader 的用例：第一轮在 `store.ClusterMembershipGrantTimeout` 到期，启动继续，有了 leader 之后的某一轮写上 ID；补写在启动时与之后列为 0 的每一轮都试，碰到唯一索引时不写、记 `CLUSTER_ADMISSION_MEMBER_ID_IN_USE`（`recorded`）、下一轮再试；补写只在配置里有本机 ID、地址是本机 `info.yaml` 里的地址，且准入未吊销、列为 0 时写；准入行上是主机名、配置里是 IP（以及反过来）时，补写之后按 ID 绑上并记 `CLUSTER_MEMBER_ADDRESS_DIFFERS`；存的值不同时不写，记 `CLUSTER_MEMBER_ID_STORED_MISMATCH`。单个成员绑不上时授予跳过它、其余照常；准入行不合法时授予失败，记 `CLUSTER_ADMISSION_ROW_INVALID`。绑不上的分类：有地址相同或比较不了的、没绑上的未写入未吊销行时是 `member_id_unwritten`（别的地址上读取窗口里的加入者的行不算），没有时是 `no_admission_records_id`；ID 对上、地址比较不了时绑上；ID 对上、地址可以比较而不同时是 `id_at_other_address`，也不走按地址的退路。成员 ID 的十进制字符串经字面 wire JSON 往返。
+  - `clear-address`：调用方不是这个地址上未吊销的准入、地址上没有成员、ID 不符、X 归给有效准入（包括调用方自己的 `MemberID`），各回各的 `reason`；不是 leader 回 `CLUSTER_NOT_LEADER`；移除不吊销任何准入；`memberRemovalRefusal` 拒绝时回原有的码。`/_cluster/admission/member-id`：只写一次，同值幂等，不同值 409，已吊销 403；值为 0 时，配置里已有的 ID 与另一条准入已记着的 ID 回 `CLUSTER_ADMISSION_MEMBER_ID_IN_USE`（`configured`、`recorded`），同值重跑仍幂等；冒用用例：另一个密钥持有者用活成员 X 的 ID 调路由得到 `configured`，直接写库造出这样的行（地址可以比较而不同）时 X 是 `id_at_other_address`，不归给那条准入；按密钥移除那条行时，吊销的同一事务把它的 `MemberID` 清为 0，X 不重启，下一轮工作者的补写随后写进 X 自己的行，X 按 ID 绑上；吊销时配置里没有这个 ID 的行保留它，竞态用例里迟到的 `Add` 仍被认作准入已吊销的成员；server 启动时补写自己为 0 的列。绑定先按 ID、再按地址：ID 对上、地址相同或比较不了时绑上，地址相同、ID 不符的成员不归给这个地址上的准入。管理员按成员 ID 移除：只对不归给有效准入的成员接受，包括 `CLUSTER_MEMBER_BINDING_UNRESOLVED` 的三种绑不上的成员；归给有效准入的成员（包括按 ID 绑上、地址比较不了的）回 `use_key`；准入行不合法时回 `admission_rows_invalid`；`member_id` 与 `key_fingerprint` 同带或都不带回 400；不吊销。离开与更换路由：`own_id` 与调用方准入的 `MemberID` 不符回 `CLUSTER_MEMBER_OWN_ID_MISMATCH`。工作者兜底：移除归给已吊销准入的成员，不带 force 的移除被拒绝时只记日志。恢复：成员关系读失败或绑定报错时恢复成功，不回 403。
+  - 加入者剩余窗口不足 60 秒时不启动数据库成员，以 `CLUSTER_JOIN_ADMISSION_EXPIRED` 结束；启动后因吊销被拒绝握手时以同一个码结束。
+  - 身份轮换的崩溃点：领取已提交、换上新身份之前杀掉进程。重跑先用暂存的密钥恢复并完成换上，不生成第三把密钥，邀请只用一次。恢复与领取都被明确拒绝时才删掉暂存目录；连不上时暂存目录留着。
+  - 身份轮换：给了令牌且已发布的密钥恢复因准入已吊销或不再「在用」被拒绝、目录没有 Raft 记录、地址相同、领取成功时才换身份，旧密钥与注册配置丢弃、已取到的文件重新核对后保留；目录有 Raft 记录、地址不同、旧准入还「在用」各以 `CLUSTER_JOIN_IDENTITY_ROTATION_REFUSED` 的对应 `reason` 拒绝，旧身份不动、邀请不被用掉。
+  - 地址：过了读取窗口、不是数据库成员的准入不挡同一地址上新邀请的领取，领取时它被吊销；还在窗口内或已是数据库成员的准入照旧挡；过了窗口的非成员准入不能进入数据库成员。
+  - 更换步骤，用能注入失败的 `MembershipChange` 假实现：每两步之间崩溃后重发；L 不应答时先降 L、再提升 J；L 是 leader 时先交出并回 `CLUSTER_NOT_LEADER`；两个绑定按 `admitted_at` 排队，后者回 `CLUSTER_REPLACEMENT_IN_PROGRESS`。
+  - 离开路由：还是投票成员、会少于三个成员、投票成员凑不成多数、不是 leader，各回各的码。
+  - 基准线：含各来源当前的清单与它列出的 `ssh-host-keys`、`agent-override` 条目，不含主密钥与成员身份；读取点之后的写入不在其中；没有持有者的数据档文件不挡加入；空间不够、取的过程中 ENOSPC、没有进展、过了读取窗口、超过导出上限各以码结束；每个持有者都回 403 时，过了窗口以 `CLUSTER_JOIN_ADMISSION_EXPIRED`、窗口内以 `MATERIAL_READ_FORBIDDEN` 结束，不当作没有持有；取回的四种结果（没有结论即 `*memberdata.NoVerdictError`）：带码的 403 加 404 是没有结论；带码的 403 加 503 是没有结论；带码的 403 加不可达是 ReadForbidden；404 加不可达是 NotHeld；不带码的 403 加 404 是 NotHeld；唯一的持有者在正文途中停住是没有结论，之后以 `STALLED` 结束、不跳过；唯一的持有者给出错的字节是 NotHeld（缺口），什么都不写，有一条日志写明持有者；一个持有者给出错的字节、另一个给出对的字节是送达；每个持有者都回 503 时以 `STALLED` 结束、不跳过，`STALLED` 带持有者的关闭码；一个回 503、一个不可达时同样；一个回 503、一个给出字节时送达；都不可达或回 404 时按缺口跳过；已吊销、仍在运行、回 503 的成员不被问，没有别的持有者时按缺口跳过；已在集群里的成员读到没有结论时回 `MATERIAL_NOT_ON_THIS_MEMBER`，与 NotHeld 相同；窗口内重跑只取缺的，窗口外换新邀请、新身份重跑也只取缺的。
+  - 导出会话：同一准入再要第一页接着用自己的会话（同一读取点）；每个准入第二个在途请求、每个成员第三个在途请求回 429；10 分钟无读后丢弃并删除文件，续读回 `EXPIRED`；合计超过 1 GiB 时先丢最久没读的；过了读取窗口的非成员回 403 `MATERIAL_READ_FORBIDDEN`，库读失败回 503 `CLUSTER_UNAVAILABLE`。
+- store 与 api：迁移的表结构与两个部分索引（`ReplacesKeyFingerprint`、`MemberID`）、版本标记、重复执行幂等、注入中途失败后表结构与标记一起回滚，回滚之后的下一次启动把迁移做完；迁移之前已有种子、已加入与已吊销准入的库，迁移后每行都是 0，绑定按未写入行的规则，随后本成员补写，恢复后按恢复的改写；两条非 0 值相同的行（包括一条已吊销的）被唯一索引拒绝；最高位为 1 的 ID 经 int64 往返不变；`/_cluster/admission/member-id` 与 `/_cluster/members/clear-address` 的鉴权、成功、参数错误、403/409/503、404/405、wire JSON；签发与领取时的绑定检查；`/_cluster/baseline`、`/_cluster/replacement`、`/_cluster/members/leave` 的鉴权、成功、参数错误、403/409/429/503、404/405、wire JSON；被取代、时钟偏差超限的成员上基准线路由拒绝；成员列表的新字段（含 `read_window_ends_at`）。
+- 带标签的用例（真实数据库辅助程序，严格模式）：
+  - 三个成员，L 永久停机、删除数据目录；写明顶替 L 的邀请，新成员加入。断言：其余两个成员全程业务开放；L 在新成员启动数据库成员之前已降为 spare，过程中没有出现一个投票成员不应答的四投票成员状态；新成员导入基准线后才出现在数据库成员中；L 被移除、吊销；`cluster-join` 正常结束。
+  - 同上，新成员被提升为投票成员之后立刻杀掉它：其余两个成员仍有多数、不关闭；管理员 `members/remove` 移除它，或用同一身份重跑完成更换。
+  - 基准线导入中杀掉加入者：它不在数据库成员中，其余成员不受影响，没有谁吊销它；同一身份重跑续上。
+  - 进入数据库之后让角色条件到期：加入者放弃投票角色，经离开路由被移除、吊销，不以 spare 留下。
+  - 移除 L 之前让更换失败：加入者移除自己，L 原样。
+  - 计划内更换 leader：先交出 leadership，没有成员关闭。
+  - 五个成员、两个永久停机，两个更换同时进行：一次只推进一个，两个都完成，全程不失去多数。
+  - 更换中，新成员进入数据库成员的那一刻，基准线里的信任根档条目（各来源的清单与它列出的 `agent-override`、`ssh-host-keys` 文件，包括已停机的 L 的）都已装在它的消费路径上。更换完成后，新成员第一次资格确认通过：A、B 发布的 `agent-override` 与 `ssh-host-keys` 文件都已装在它的消费路径上；再停掉一个原来的成员，剩下的成员不关闭（决策 19 的信任根档）。
+  - 不写明顶替对象的加入，碰上停机的投票成员：基准线照常从在线成员取，加入完成，其余成员不关闭。
+  - 新 leader 当选后立刻发起成员变更：变更在本任期条目提交之后才执行；在这个写入与配置变更之间换主时，新 leader 上重做写入（GWKS-1011）。
+  - 没有加入者时来源坏掉：三个成员，L 发布新的清单时 C 不在、没收到；随后 L 永久停机，C 回来。断言 B、C 全程不关闭：C 的资格确认按指针的摘要从 B 取回 L 的清单，以及清单列出、C 没有的 `agent-override` 与 `ssh-host-keys` 文件（ADR 0141 决策 8，需扩展到清单列出的文件），B 的远端核对在投票成员分母下凑够副本（决策 21）。今天的代码上这两个成员都关闭。
+  - 读取窗口过去：加入以 `CLUSTER_JOIN_ADMISSION_EXPIRED` 结束；管理员不先吊销，直接签发新邀请，在同一数据目录上重跑：旧准入由决策 19 的释放步骤吊销（通常是 leader 的工作者，否则是领取之前），身份换新，只取缺的文件，加入完成。
+  - 过窗与领取的竞态：旧加入者 K1 在吊销送达之前已与 leader 建好连接，用注入的延迟把它的 `Add` 推迟到第 4 步复读之后。K1 随后因握手被拒以 `CLUSTER_JOIN_ADMISSION_EXPIRED` 结束，它的辅助程序在 K2 启动之前停掉（一个 `host:port` 同时只有一个进程）。同一地址上 K2 领取新邀请、导完基准线、写好 `MemberID`。断言：K2 在启动辅助程序之前读到这个地址上的 X，调 `clear-address` 移除 X，不吊销 K2；之后才启动辅助程序，同一次运行里加入完成；结束时数据库成员里没有准入已吊销的成员。另两份：跳过启动前的检查，K2 的 `Add` 因地址被占被拒绝，适配器转成带类型的错误，K2 照样调 `clear-address` 后完成；让移除被 `memberRemovalRefusal` 拒绝，K2 以 `CLUSTER_JOIN_ADDRESS_HELD_BY_REVOKED_MEMBER` 结束，管理员按成员 ID 移除后，K2 重跑完成。
+  - 错误的更换不可能发生：X 还在、K2 已领取时，成员列表不把 K2 显示为 spare；管理员对 K2 执行 `members/replace` 以 `ReasonReplacementNotJoined` 拒绝，L 原样；K2 调 `/_cluster/replacement` 第 2 步同样被拒绝。
+  - 升级时一个成员停着：它的行保持 0，按地址退路绑上，授予与材料复制照常；决策 22 更换它成功。另一份：滚动重启，从第一个成员补写到最后一个成员补写之间，没有一条经绑定的路径失败。
+  - 恢复：分别恢复到原种子上与恢复到非种子成员上。断言恢复后的成员的 Raft ID 是 `BootstrapID`，保留的行记着它，已吊销的行都为 0，唯一索引不冲突，恢复出来的成员绑上、不被当成已吊销准入的成员；之后的加入照常。
+  - 地址重复的 `Add` 被拒绝：对真实的数据库辅助程序，一个地址上已有成员时，另一个节点 ID 在同一地址的 `Add` 被拒绝，适配器把它识别为地址被占。同一处再钉住一件事：辅助程序收到发给另一个节点 ID 的 Raft 流量时怎么做（拒绝，还是替那个 ID 作答）。若它替那个 ID 作答，就作为已知的辅助程序限制写进文档，与切断已建立的连接一起列在「后续」里；启动前清掉地址正是为了不落进这种情形。
+- 变异：
+  - 去掉投票成员分母：第一条中其余成员关闭。
+  - 把数据库成员放到基准线之前：第三条中加入者留在成员集合里。
+  - 去掉失败后的自我移除：第五条中加入者留下。
+  - 不先降不应答的 L、直接提升 J：第二条中失去多数。
+  - 基准线不带信任根档条目：第八条中「进入数据库成员时已装好」的断言失败。
+  - 再去掉进入数据库之后的核对：第八条中新成员第一次资格确认就关闭。
+  - 允许在进入过数据库成员的目录上轮换身份：「目录有 Raft 记录时拒绝轮换」的用例失败。
+  - 地址判断不看读取窗口：「过了窗口的准入不挡重新邀请」的用例里，同一地址上的领取被拒绝。
+  - 重跑时丢掉暂存目录、重新生成密钥：崩溃点用例里第一次领取的准入成了孤儿，邀请已被用掉，加入失败。
+  - 加入者不调 `clear-address`：竞态用例里 K2 每次重跑都以 `CLUSTER_JOIN_ADDRESS_HELD_BY_REVOKED_MEMBER` 结束。
+  - `clear-address` 不核对调用方是这个地址上的准入：单元用例里另一个地址上的成员能移除这个地址上的成员。
+  - 绑定只看地址、不看 `MemberID`：「错误的更换不可能发生」的用例里，X 被提为投票成员，L 被移除、吊销。
+  - `MaterialMajority` 与计数门改读 `Authorized()`（把绑上的名单当分母）：「分母不随跳过缩小」的两个用例里，发布与证明在少数上通过；「计数门」用例里复制周期返回 nil。
+  - `materialPassOutcomeOf` 不认 `MATERIAL_PEERS_UNBOUND`：绑上的成员第一轮以 `unclassified` 关闭。
+  - 成员 ID 路由不拒绝配置里已有的 ID：冒用用例里另一个密钥持有者把活成员 X 的 ID 写进自己的行，X 归给它的准入。
+  - 按 ID 绑定不核对可以比较的地址：同一用例在路由已拒绝之后，用直接写库造出冒用的行，X 仍归给那条准入。
+  每个变异在单独的临时 worktree 里跑，用后删除。
+- 规模：更换路由每次只读成员关系、本绑定与生效绑定（部分索引）；基准线的集合每个读取点只推导一次，写进临时文件。规模用例在 1000 节点、3000 实例的数据量上做两个并发导出，带 server RSS 预算：推导时的峰值与导出期间的常驻内存都记下，常驻只有一页；同时核对集合大小远低于导出上限。`GPUWORKS_FLEET_NODES=200` 的 churn 用例对比改动前的 server CPU-seconds。
+
+**实施步骤。** ADR 0141 接受、其实施步骤 1–3 合入之前，决策 19 与 22 不发布。本补充要求它的第 3 步包括：`materialWantedAt`、`trustMaterialsAt`（只返回指针，事务内读指针、事务之后取字节）、事务之后列出清单条目的那一步（`trustEntriesOf`）、`fetchVerifiedMaterial`、`Materials.FetchPackage`、取回方的 `*memberdata.ReadForbiddenError`，以及取回方的 `*memberdata.NoVerdictError`（决策 19 四种结果里的「没有结论」）。决策 19 与 22 不依赖它的第 4 步（读路径），也不依赖第 6 步里资格确认一侧的取回（GWKS-941）：基准线由加入者自己取回并装好，加入的信任根档核对把读取点之后才发布的内容经 `fetchVerifiedMaterial` 取回，并照同样的办法装好。1. `ClusterMembershipGrant`（`Authorized()` 与 `Counted()`）、`MaterialMajority` 与五处调用、五个计数门（读 `Counted()`，单成员时结果不变，`MATERIAL_PEERS_UNBOUND` 与结果 `pending_peers_unbound`）、只改角色是中断（证明与发布）；授予跳过绑不上的成员（第 4 步）不早于这一步发布；2. 成员关系变更前的本任期条目（先核实）；3. 加入顺序与基准线（含信任根档条目、读取窗口与「在用」的判断、释放过窗准入与 leader 上的释放工作者、身份轮换、导出会话文件）、信任根档的核对、新码、离开路由；4. 绑定列、`MemberID` 列与加它的迁移、邀请、更换路由与步骤；5. 移除 leader 先交出与 GWKS-848 的核对；6. 文档：控制面集群说明里的加入与更换、API 参考。

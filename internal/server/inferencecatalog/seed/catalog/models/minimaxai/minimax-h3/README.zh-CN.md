@@ -44,6 +44,13 @@ NVIDIA 档位按 vLLM-Omni 官方 MiniMax H3 recipe 配置，每档固定卡数�
 - Turbo 与 FastH3 档位使用上游随 MiniMax-H3-Image 发布的 `vllm/vllm-omni:minimax-h3-image`（vLLM 0.33.0 + vLLM-Omni）；GPUWorks 的 0.30 runner 与上游 v0.32.0 都还不认 FastH3 Omni 的 checkpoint。
 - offload 档位把大部分权重放在锁页主机内存，模板为它们打开了 `memlock` 不限；无 Docker 的容器节点（udocker/runveil）不支持该设置，只能用宿主进程现有的上限，而且大块结果在进程间传递很慢，长视频可能超时。
 
+## 摩尔线程 MTT S4000 档位
+
+- 经过 4 × MTT S4000 48 GiB（MUSA 5.1.0，驱动 `5.2.0-server`，vLLM-Omni 0.30.0，镜像 `gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm-omni0.30.0-r2`）真机验证，只下载 `FL2VA` 子目录（144.05 GB）。
+- 采用 `TP=4` + 模块级 `--enable-cpu-offload`（同步 D2H，不锁页）+ 单卡分块 `VideoVAE`（`--vae-use-tiling`）+ CPU `AudioVAE`（绕过 `torch_musa` 缺失 `aten::_conv_depthwise2d`）+ `TORCH_SDPA`。
+- 实测（2026-12-09）：服务冷启动 252 s；生成 `640×360`、`16:9`、4 s、24 fps 带 32 kHz 双声道 AAC 音轨的 H.264 视频（107 帧、1.9 MB）端到端耗时 **344 s**（50 步 DiT 仅 3.32 s/步、VideoVAE 解码 10 s、CPU AudioVAE 解码 0.66 s），4 卡峰值显存 **25,105 MiB / 49,152 MiB**。
+- 与其他 vLLM-Omni 档位一致，输出帧率固定 `24 fps`，时长需在 `4–15 s` 之间，纯文生视频请求需携带 `aspect_ratio`（试验场默认发送 `16:9`）。
+
 ## 已知边界
 
 - 当前档位仅接受 4 张单卡至少 32 GiB 的 910B4；其他卡数和型号不从一次真机结果外推。

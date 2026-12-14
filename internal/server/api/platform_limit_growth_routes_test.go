@@ -239,6 +239,8 @@ served POST /api/v1/storages/{id}/remount
 served POST /api/v1/storages/{id}/scan
 served POST /api/v1/telemetry/export/test
 served POST /api/v1/tenants
+served POST /api/v1/tenants/{id}/disable
+served POST /api/v1/tenants/{id}/enable
 served POST /api/v1/updates/prefetch
 served POST /api/v1/updates/server
 served POST /api/v1/updates/server/upload

@@ -175,6 +175,30 @@ test("target chip options put NVIDIA, Ascend, PPU and AMD first among available 
   assert.equal(form().getFieldValue("target_vendor"), "hygon");
 });
 
+test("target chip picker names a detected MetaX card in English and Chinese", async () => {
+  try {
+    for (const [language, name] of [["en", "MetaX"], ["zh", "沐曦"]] as const) {
+      if (language === "zh") {
+        const chinese = JSON.parse(fs.readFileSync(new URL("../src/i18n/locales/zh/deploy.json", import.meta.url), "utf8"));
+        i18n.addResourceBundle("zh", "deploy", chinese);
+        const vendors = JSON.parse(fs.readFileSync(new URL("../src/i18n/locales/zh/vendor.json", import.meta.url), "utf8"));
+        i18n.addResourceBundle("zh", "vendor", vendors);
+      }
+      await i18n.changeLanguage(language);
+      const form = mount({}, [{ vendor: "metax", name: "MXC550" }]);
+      fireEvent.mouseDown(screen.getByRole("combobox", { name: i18n.t("basic.targetVendor") }));
+      const listbox = await screen.findByRole("listbox");
+      const dropdown = listbox.closest(".ant-select-dropdown") as HTMLElement;
+      fireEvent.click(within(dropdown).getByText(name, { selector: ".ant-select-item-option-content" }));
+      assert.equal(form().getFieldValue("target_vendor"), "metax");
+      cleanup();
+    }
+  } finally {
+    cleanup();
+    await i18n.changeLanguage("en");
+  }
+});
+
 test("an uppercase target chip stays selected and appears only once", async () => {
   const form = mount({ target_vendor: "NVIDIA" }, [{ vendor: "AMD", name: "MI300X" }]);
   assert.deepEqual(await openTargetChipOptions(), ["NVIDIA", "AMD"]);

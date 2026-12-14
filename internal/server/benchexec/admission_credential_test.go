@@ -68,3 +68,40 @@ func TestAdmissionChecksAGatewayRunsStoredCredential(t *testing.T) {
 		})
 	}
 }
+
+// A run queued before its tenant was disabled is never admitted, whatever
+// it measures (ADR 0100 decision 5): this one runs from a node straight at
+// an instance and carries no gateway credential, and still ends failed with
+// BENCHMARK_CREDENTIAL_EXPIRED and the reason tenant_disabled, without
+// asking the gateway. Run with the tag the server's tests take:
+//
+//	CGO_ENABLED=0 go test -tags tenantguard -run 'TestAdmission' ./internal/server/benchexec/
+func TestAdmissionEndsADisabledTenantsQueuedRun(t *testing.T) {
+	f := newRecheckFixture(t)
+	asked := 0
+	f.exec.d.GatewayCredential = func(string) error { asked++; return nil }
+	run := f.queued(t, f.node.UUID, EntryInstance, "leader")
+	if err := f.st.DB().Create(&store.Tenant{ID: 2, Slug: "second", Name: "Second"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.DB().Model(&store.BenchmarkRun{}).Where("id = ?", run.ID).Update("tenant_id", 2).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.DisableTenant(t.Context(), 2, store.LockReasonAdmin); err != nil {
+		t.Fatal(err)
+	}
+	tm := &term{ctx: t.Context(), writes: f.st.BenchmarkExecutionWrites(t.Context()), executions: map[uint]*execution{}}
+	f.exec.admit(tm)
+	got, err := f.st.GetBenchmarkRun(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var progress proto.BenchmarkStatus
+	_ = json.Unmarshal([]byte(got.Progress), &progress)
+	if got.State != "failed" || progress.Code != store.BenchmarkErrorCredentialExpired || !reflect.DeepEqual(progress.Params, map[string]any{"reason": CredentialTenantDisabled}) || got.AdmittedAt != nil {
+		t.Fatalf("run %q code %q params %v admitted %v, want failed %s with reason %s", got.State, progress.Code, progress.Params, got.AdmittedAt, store.BenchmarkErrorCredentialExpired, CredentialTenantDisabled)
+	}
+	if asked != 0 {
+		t.Fatalf("the gateway was asked %d times", asked)
+	}
+}

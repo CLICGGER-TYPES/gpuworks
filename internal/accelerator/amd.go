@@ -66,12 +66,14 @@ func (amdLogicalBackend) Profiles() []PartitionProfile {
 // over UCX. What is its own is the host it needs and that its cards are
 // selected explicitly.
 var amdVendor = vendorSpec{
-	id:           VendorAMD,
-	brand:        "AMD",
-	frameworks:   []string{"rocm"},
-	named:        contains("amd", "rocm", "gfx"),
-	precedence:   30,
-	namePrefixes: []string{"amd"},
+	id:                 VendorAMD,
+	brand:              "AMD",
+	frameworks:         []string{"rocm"},
+	named:              contains("amd", "rocm", "gfx"),
+	precedence:         30,
+	namePrefixes:       []string{"amd"},
+	modelNameHint:      matchesPattern(`(?i)(?:^|[^a-z0-9])(?:instinct|radeon|mi[0-9]{3}x?|gfx[0-9a-z]+)(?:[^a-z0-9]|$)`),
+	templateMatchField: "arch_id",
 
 	tool:  "rocminfo",
 	pciID: AMDPCIVendorID,

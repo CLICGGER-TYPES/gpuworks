@@ -6,6 +6,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/nodeaddr"
@@ -94,7 +95,12 @@ func RankTopology(node *store.Node, compute *netplan.Resolved, rank GroupRank) (
 		topology.NetworkID, topology.NetworkName, topology.Network = rankNetwork(*compute)
 	}
 	if topology.NNodes > 1 && (compute == nil || compute.IP == "") {
-		return DistTopology{}, fmt.Errorf("node %s has no address on the network the group shares", node.DisplayName())
+		params := map[string]any{"node": node.DisplayName()}
+		if compute != nil && compute.Network.Name != "" {
+			params["network"] = compute.Network.Name
+		}
+		return DistTopology{}, messages.NewProductError(messages.ErrorComputeNetworkNoAddress,
+			fmt.Sprintf("node %s has no address on the network the group shares", node.DisplayName()), params)
 	}
 	return topology, nil
 }

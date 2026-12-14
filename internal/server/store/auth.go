@@ -76,9 +76,13 @@ func (t *TenantStore) AuthenticateUser(username, password string) (*User, error)
 	if !auth.VerifyPassword(password, u.PasswordHash) {
 		return nil, ErrNotFound
 	}
-	// Checked after the password, so a disabled or locked account is told
-	// apart only for someone who already proved they hold its password
-	// (ADR 0100 decision 1).
+	// Checked after the password, so a disabled tenant, a disabled or a
+	// locked account is told apart only for someone who already proved they
+	// hold its password (ADR 0100 decisions 1 and 5). The tenant's state is
+	// read from its row, so a disable in any process refuses at once.
+	if err := tenantRefusalTx(t.s.reader(), u.TenantID); err != nil {
+		return nil, err
+	}
 	if err := AccountRefusalWithLock(&u, AccountUseSignIn, time.Now().UTC()); err != nil {
 		return nil, err
 	}
@@ -217,6 +221,11 @@ var ErrInvalidAPIKey = errors.New("invalid API key")
 // secret's holder learns it: it is given after the hash verified.
 var errAPIKeyOwnerDisabled = fmt.Errorf("%w: %w", ErrInvalidAPIKey, ErrUserDisabled)
 
+// errAPIKeyTenantDisabled is ResolveAPIKey's answer for a key of a disabled
+// tenant: a refused key that says why (ErrTenantDisabled, answered as
+// TENANT_DISABLED, ADR 0100 decision 5).
+var errAPIKeyTenantDisabled = fmt.Errorf("%w: %w", ErrInvalidAPIKey, ErrTenantDisabled)
+
 // VerifyAPIKey validates a presented key (prefix lookup + argon2id verify) and
 // touches LastUsed. False when the key is invalid or could not be checked.
 func (s *Store) VerifyAPIKey(presented string) bool {
@@ -228,23 +237,36 @@ func (s *Store) VerifyAPIKey(presented string) bool {
 // secret belongs to; the gateway attributes each request to them. A refused
 // credential is ErrInvalidAPIKey; a failed read is returned wrapped, so the
 // caller can tell "send another key" from "send the request again". The key
-// of a disabled owner is also ErrUserDisabled. None of them is cached.
+// of a disabled owner is also ErrUserDisabled, and the key of a disabled
+// tenant ErrTenantDisabled. None of them is cached.
 func (s *Store) ResolveAPIKey(presented string) (APIKeyIdentity, error) {
+	identity, err := s.resolveAPIKey(presented)
+	if err != nil {
+		return APIKeyIdentity{}, err
+	}
+	// The key's tenant, from the snapshot whether the key was cached or not:
+	// a cached key needs no forgetting when its tenant is disabled (ADR 0100
+	// decision 7).
+	if err := s.TenantRefusal(TenantID(identity.TenantID)); err != nil {
+		if errors.Is(err, ErrTenantDisabled) {
+			return APIKeyIdentity{}, errAPIKeyTenantDisabled
+		}
+		return APIKeyIdentity{}, err
+	}
+	s.touchAPIKey(identity)
+	return identity, nil
+}
+
+// resolveAPIKey is ResolveAPIKey before the tenant's state: the key from the
+// cache, or checked once for every caller presenting the same secret.
+func (s *Store) resolveAPIKey(presented string) (APIKeyIdentity, error) {
 	digest := sha256.Sum256([]byte(presented))
 	if cached, use := s.apiKeys.lookup(digest); use != cachedKeyMissing {
-		identity, err := s.cachedAPIKey(digest, cached, use)
-		if err != nil {
-			return APIKeyIdentity{}, err
-		}
-		s.touchAPIKey(identity)
-		return identity, nil
+		return s.cachedAPIKey(digest, cached, use)
 	}
 	call, leader := s.apiKeys.join(digest)
 	if !leader {
 		<-call.done
-		if call.err == nil {
-			s.touchAPIKey(call.identity)
-		}
 		return call.identity, call.err
 	}
 	defer s.apiKeys.finish(digest, call)
@@ -279,7 +301,6 @@ func (s *Store) checkAPIKey(presented string, digest [sha256.Size]byte) (APIKeyI
 		return APIKeyIdentity{}, err
 	}
 	s.apiKeys.remember(generation, digest, identity, k.Prefix)
-	s.touchAPIKey(identity)
 	return identity, nil
 }
 

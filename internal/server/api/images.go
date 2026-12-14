@@ -33,7 +33,7 @@ func (a *apiHandlers) listImages(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]dto.ImageSeries, 0, len(series))
 	for i := range series {
-		out = append(out, a.imageSeriesDTO(&series[i], false))
+		out = append(out, a.imageSeriesDTOFor(requestTenant(r), &series[i], false))
 	}
 	writeJSON(w, http.StatusOK, dto.NewList(out))
 }
@@ -45,7 +45,7 @@ func (a *apiHandlers) getImage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.imageSeriesDTO(series, true))
+	writeJSON(w, http.StatusOK, a.imageSeriesDTOFor(requestTenant(r), series, true))
 }
 
 func (a *apiHandlers) listImageVersions(w http.ResponseWriter, r *http.Request) {
@@ -63,7 +63,7 @@ func (a *apiHandlers) listImageVersions(w http.ResponseWriter, r *http.Request) 
 		}
 		images = filtered
 	}
-	writeJSON(w, http.StatusOK, dto.NewList(a.imageDTOs(images, false)))
+	writeJSON(w, http.StatusOK, dto.NewList(a.imageDTOsFor(requestTenant(r), images, false)))
 }
 
 func (a *apiHandlers) patchImageSeries(w http.ResponseWriter, r *http.Request) {
@@ -227,6 +227,19 @@ func (a *apiHandlers) imageDTO(image *store.Image, withNodes bool) dto.Image {
 // node list are each read once for the whole set. withNodes adds the per-node
 // rows; without it a version carries only its presence counts.
 func (a *apiHandlers) imageDTOs(images []store.Image, withNodes bool) []dto.Image {
+	return a.imageDTOsFor(store.DefaultTenantID, images, withNodes)
+}
+
+// imageDTOsFor is imageDTOs for a caller of tenant. The images are the
+// platform's catalog, the same for every tenant, but a caller outside the
+// default tenant reads them without what belongs to the others or to the
+// fleet (ADR 0099 decision 6): reference_count counts only its tenant's
+// deployments and instances (store.TenantStore.ImageReferenceCounts), and
+// no per-node rows are listed, since the nodes are the platform's.
+func (a *apiHandlers) imageDTOsFor(tenant store.TenantID, images []store.Image, withNodes bool) []dto.Image {
+	if tenant != store.DefaultTenantID {
+		withNodes = false
+	}
 	out := make([]dto.Image, 0, len(images))
 	if len(images) == 0 {
 		return out
@@ -237,7 +250,12 @@ func (a *apiHandlers) imageDTOs(images []store.Image, withNodes bool) []dto.Imag
 		refs = append(refs, images[i].ImageRef)
 		ids = append(ids, images[i].ID)
 	}
-	counts, _ := a.d.Store.ImageReferenceCounts(refs)
+	var counts map[string]int
+	if tenant == store.DefaultTenantID {
+		counts, _ = a.d.Store.ImageReferenceCounts(refs)
+	} else {
+		counts, _ = a.d.Store.InTenant(tenant).ImageReferenceCounts(refs)
+	}
 	nodeRows, _ := a.d.Store.ImageNodesForImages(ids)
 	rowsByImage := make(map[uint][]store.ImageNode, len(images))
 	for _, row := range nodeRows {
@@ -326,6 +344,12 @@ func (a *apiHandlers) imageNodeDTOs(rows []store.ImageNode, nodes []store.Node) 
 }
 
 func (a *apiHandlers) imageSeriesDTO(series *store.ImageSeries, withVersions bool) dto.ImageSeries {
+	return a.imageSeriesDTOFor(store.DefaultTenantID, series, withVersions)
+}
+
+// imageSeriesDTOFor is imageSeriesDTO for a caller of tenant: its versions
+// are imageDTOsFor the tenant.
+func (a *apiHandlers) imageSeriesDTOFor(tenant store.TenantID, series *store.ImageSeries, withVersions bool) dto.ImageSeries {
 	out := dto.ImageSeries{ID: series.ID, Name: series.Name, Engine: series.Engine, Purpose: series.Purpose, Framework: series.Framework, Source: series.Source, Notes: series.Notes, Enabled: series.Enabled}
 	_ = json.Unmarshal([]byte(series.CommonArgs), &out.CommonArgs)
 	_ = json.Unmarshal([]byte(series.CommonEnv), &out.CommonEnv)
@@ -345,7 +369,7 @@ func (a *apiHandlers) imageSeriesDTO(series *store.ImageSeries, withVersions boo
 		}
 	}
 	if withVersions {
-		out.Versions = a.imageDTOs(versions, true)
+		out.Versions = a.imageDTOsFor(tenant, versions, true)
 	}
 	out.TotalNodes, _ = a.d.Store.CountNodes()
 	out.VersionCount = len(versions)

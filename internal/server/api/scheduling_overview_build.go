@@ -87,6 +87,15 @@ func (a *apiHandlers) buildOverview(now time.Time) (*dto.SchedulingOverview, err
 			item.Cards = append(item.Cards, wire)
 			count(summary, state)
 		}
+		// Owned GPUs with Index < 0 are omitted from item.Cards so heatmaps
+		// never collide on index -1, but they still belong to fleet capacity
+		// and use the same FleetCard state rule in the summary.
+		for _, gpu := range node.OwnedGPUs() {
+			if gpu.Index >= 0 {
+				continue
+			}
+			count(summary, planning.UnindexedCard(gpu).State(isOnline))
+		}
 		item.Contention = pressure.waitingOn[node.ID]
 		for id := range asleepOnNode {
 			item.Contention += pressure.held[id]

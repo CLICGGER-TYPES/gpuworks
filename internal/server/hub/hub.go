@@ -22,6 +22,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/agentupgrade"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/prepobs"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -42,6 +43,9 @@ type Hub struct {
 	runtimeAssetLoader        func(packageDigest, modelID, file string) ([]byte, error)
 	// enginePorts reads the controller's engine port range; nil sends none.
 	enginePorts func() proto.PortRange
+	// joinRefusal says whether a node that has never joined may join now
+	// (first_join.go); nil lets every node join.
+	joinRefusal func() *messages.ProductError
 	// copies are the agents' latest copy progress frames; sessions own them.
 	copies *prepobs.Copies
 	// retries are the downloads waiting to ask their address again.

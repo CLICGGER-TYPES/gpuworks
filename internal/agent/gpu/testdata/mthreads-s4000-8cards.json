@@ -1,0 +1,1031 @@
+{
+    "Timestamp": "Thu Dec  3 00:44:18 2026",
+    "Driver Version": "3.3.5-server",
+    "Attached GPUs": "8",
+    "GPU": [
+        {
+            "Index": "0",
+            "Product Name": "MTT S4000",
+            "Product Brand": "MTT",
+            "GPU UUID": "6366c688-403f-0f20-0c29-2a9676143672",
+            "Serial Number": "MY1KT0023C100440",
+            "DeviceType": "Physical",
+            "MPC Capable": "YES",
+            "MTBios Version": "3.4.3",
+            "PCI": {
+                "Bus": "0x08",
+                "Device": "0x00",
+                "Domain": "0x0000",
+                "Vendor ID": "0x1ED5",
+                "Device ID": "0x0323",
+                "Bus ID": "00000000:08:00.0",
+                "Subsystem Vendor ID": "0x1ED5",
+                "Subsystem Device ID": "0x0323",
+                "Slot ID(Name)": "8(Slot 8)",
+                "GPU Link Info": {
+                    "PCIe Generation": {
+                        "Max": "5",
+                        "Current": "5"
+                    },
+                    "Link Width": {
+                        "Max": "16x",
+                        "Current": "16x"
+                    }
+                }
+            },
+            "FB Memory Spec": {
+                "Type": "GDDR6",
+                "Vendor": "Samsung",
+                "Speed": "16000Mbps",
+                "Transfer Rates": "16000MT/s",
+                "Bandwidth": "768GBps",
+                "Bus Width": "384bits"
+            },
+            "FB Memory Usage": {
+                "Total": "49152MiB",
+                "Used": "0MiB",
+                "Free": "49152MiB"
+            },
+            "Display Interface": {
+                "Interface 0 Type": "DP",
+                "Interface 0 Max Resolution": "7680x4320@60.0Hz",
+                "Interface 1 Type": "DP",
+                "Interface 1 Max Resolution": "7680x4320@60.0Hz",
+                "Interface 2 Type": "DP",
+                "Interface 2 Max Resolution": "3840x2160@60.0Hz",
+                "Interface 3 Type": "DP",
+                "Interface 3 Max Resolution": "3840x2160@60.0Hz"
+            },
+            "Utilization": {
+                "Gpu": "0%",
+                "Memory": "0%",
+                "Encoder": "0%",
+                "Decoder": "0%"
+            },
+            "Temperature": {
+                "GPU Current Temp": "55C"
+            },
+            "Power Readings": {
+                "Power Draw ": "264.48W",
+                "Current Power Limit": "N/A",
+                "Requested Power Limit": "N/A",
+                "Default Power Limit": "N/A",
+                "Min Power Limit": "N/A",
+                "Max Power Limit": "N/A"
+            },
+            "Fan": {
+                "Channel": "3",
+                "Speed": {
+                    "Fan0": "100%",
+                    "Fan1": "100%",
+                    "Fan2": "100%"
+                }
+            },
+            "Clocks": {
+                "Graphics": "1575MHz",
+                "Memory": "2001MHz",
+                "Video": "1000MHz"
+            },
+            "Max Clocks": {
+                "Graphics": "1791MHz",
+                "Memory": "2001MHz",
+                "Video": "1000MHz"
+            },
+            "Encoder Stats": {
+                "Active Sessions": "0",
+                "Average FPS": "0"
+            },
+            "Decoder Stats": {
+                "Active Sessions": "0",
+                "Average FPS": "0"
+            },
+            "ECC Mode": {
+                "EDC": "N/A",
+                "On-die": "N/A",
+                "Inline": {
+                    "Current": "N/A",
+                    "Pending": "N/A"
+                }
+            },
+            "ECC Errors": {
+                "Inline": {
+                    "Volatile": {
+                        "DRAM Correctable": "N/A",
+                        "DRAM Uncorrectable": "N/A"
+                    },
+                    "Aggregate": {
+                        "DRAM Correctable": "N/A",
+                        "DRAM Uncorrectable": "N/A"
+                    }
+                }
+            },
+            "Retired Pages": {
+                "Inline": {
+                    "Single Bit ECC": "N/A",
+                    "Double Bit ECC": "N/A",
+                    "Pending Page Blacklist": "N/A"
+                }
+            },
+            "Performance State": "N/A",
+            "Thermal Slowdown Stats": {
+                "Count": "N/A"
+            }
+        },
+        {
+            "Index": "1",
+            "Product Name": "MTT S4000",
+            "Product Brand": "MTT",
+            "GPU UUID": "7e6d788e-f252-b7d7-130b-8d47c2aae1a5",
+            "Serial Number": "MY1KT0023C100441",
+            "DeviceType": "Physical",
+            "MPC Capable": "YES",
+            "MTBios Version": "3.4.3",
+            "PCI": {
+                "Bus": "0x09",
+                "Device": "0x00",
+                "Domain": "0x0000",
+                "Vendor ID": "0x1ED5",
+                "Device ID": "0x0323",
+                "Bus ID": "00000000:09:00.0",
+                "Subsystem Vendor ID": "0x1ED5",
+                "Subsystem Device ID": "0x0323",
+                "Slot ID(Name)": "7(Slot 7)",
+                "GPU Link Info": {
+                    "PCIe Generation": {
+                        "Max": "5",
+                        "Current": "5"
+                    },
+                    "Link Width": {
+                        "Max": "16x",
+                        "Current": "16x"
+                    }
+                }
+            },
+            "FB Memory Spec": {
+                "Type": "GDDR6",
+                "Vendor": "Samsung",
+                "Speed": "16000Mbps",
+                "Transfer Rates": "16000MT/s",
+                "Bandwidth": "768GBps",
+                "Bus Width": "384bits"
+            },
+            "FB Memory Usage": {
+                "Total": "49152MiB",
+                "Used": "0MiB",
+                "Free": "49152MiB"
+            },
+            "Display Interface": {
+                "Interface 0 Type": "DP",
+                "Interface 0 Max Resolution": "7680x4320@60.0Hz",
+                "Interface 1 Type": "DP",
+                "Interface 1 Max Resolution": "7680x4320@60.0Hz",
+                "Interface 2 Type": "DP",
+                "Interface 2 Max Resolution": "3840x2160@60.0Hz",
+                "Interface 3 Type": "DP",
+                "Interface 3 Max Resolution": "3840x2160@60.0Hz"
+            },
+            "Utilization": {
+                "Gpu": "0%",
+                "Memory": "0%",
+                "Encoder": "0%",
+                "Decoder": "0%"
+            },
+            "Temperature": {
+                "GPU Current Temp": "57C"
+            },
+            "Power Readings": {
+                "Power Draw ": "273.32W",
+                "Current Power Limit": "N/A",
+                "Requested Power Limit": "N/A",
+                "Default Power Limit": "N/A",
+                "Min Power Limit": "N/A",
+                "Max Power Limit": "N/A"
+            },
+            "Fan": {
+                "Channel": "3",
+                "Speed": {
+                    "Fan0": "100%",
+                    "Fan1": "100%",
+                    "Fan2": "100%"
+                }
+            },
+            "Clocks": {
+                "Graphics": "1570MHz",
+                "Memory": "2001MHz",
+                "Video": "1000MHz"
+            },
+            "Max Clocks": {
+                "Graphics": "1791MHz",
+                "Memory": "2001MHz",
+                "Video": "1000MHz"
+            },
+            "Encoder Stats": {
+                "Active Sessions": "0",
+                "Average FPS": "0"
+            },
+            "Decoder Stats": {
+                "Active Sessions": "0",
+                "Average FPS": "0"
+            },
+            "ECC Mode": {
+                "EDC": "N/A",
+                "On-die": "N/A",
+                "Inline": {
+                    "Current": "N/A",
+                    "Pending": "N/A"
+                }
+            },
+            "ECC Errors": {
+                "Inline": {
+                    "Volatile": {
+                        "DRAM Correctable": "N/A",
+                        "DRAM Uncorrectable": "N/A"
+                    },
+                    "Aggregate": {
+                        "DRAM Correctable": "N/A",
+                        "DRAM Uncorrectable": "N/A"
+                    }
+                }
+            },
+            "Retired Pages": {
+                "Inline": {
+                    "Single Bit ECC": "N/A",
+                    "Double Bit ECC": "N/A",
+                    "Pending Page Blacklist": "N/A"
+                }
+            },
+            "Performance State": "N/A",
+            "Thermal Slowdown Stats": {
+                "Count": "N/A"
+            }
+        },
+        {
+            "Index": "2",
+            "Product Name": "MTT S4000",
+            "Product Brand": "MTT",
+            "GPU UUID": "0e1948f8-f2f5-2b81-9516-4fbe1b5e17f0",
+            "Serial Number": "MY1KT0023C100216",
+            "DeviceType": "Physical",
+            "MPC Capable": "YES",
+            "MTBios Version": "3.4.3",
+            "PCI": {
+                "Bus": "0x0E",
+                "Device": "0x00",
+                "Domain": "0x0000",
+                "Vendor ID": "0x1ED5",
+                "Device ID": "0x0323",
+                "Bus ID": "00000000:0e:00.0",
+                "Subsystem Vendor ID": "0x1ED5",
+                "Subsystem Device ID": "0x0323",
+                "Slot ID(Name)": "9(Slot 9)",
+                "GPU Link Info": {
+                    "PCIe Generation": {
+                        "Max": "5",
+                        "Current": "5"
+                    },
+                    "Link Width": {
+                        "Max": "16x",
+                        "Current": "16x"
+                    }
+                }
+            },
+            "FB Memory Spec": {
+                "Type": "GDDR6",
+                "Vendor": "Samsung",
+                "Speed": "16000Mbps",
+                "Transfer Rates": "16000MT/s",
+                "Bandwidth": "768GBps",
+                "Bus Width": "384bits"
+            },
+            "FB Memory Usage": {
+                "Total": "49152MiB",
+                "Used": "0MiB",
+                "Free": "49152MiB"
+            },
+            "Display Interface": {
+                "Interface 0 Type": "DP",
+                "Interface 0 Max Resolution": "7680x4320@60.0Hz",
+                "Interface 1 Type": "DP",
+                "Interface 1 Max Resolution": "7680x4320@60.0Hz",
+                "Interface 2 Type": "DP",
+                "Interface 2 Max Resolution": "3840x2160@60.0Hz",
+                "Interface 3 Type": "DP",
+                "Interface 3 Max Resolution": "3840x2160@60.0Hz"
+            },
+            "Utilization": {
+                "Gpu": "0%",
+                "Memory": "0%",
+                "Encoder": "0%",
+                "Decoder": "0%"
+            },
+            "Temperature": {
+                "GPU Current Temp": "53C"
+            },
+            "Power Readings": {
+                "Power Draw ": "271.46W",
+                "Current Power Limit": "N/A",
+                "Requested Power Limit": "N/A",
+                "Default Power Limit": "N/A",
+                "Min Power Limit": "N/A",
+                "Max Power Limit": "N/A"
+            },
+            "Fan": {
+                "Channel": "3",
+                "Speed": {
+                    "Fan0": "100%",
+                    "Fan1": "100%",
+                    "Fan2": "100%"
+                }
+            },
+            "Clocks": {
+                "Graphics": "1605MHz",
+                "Memory": "2001MHz",
+                "Video": "1000MHz"
+            },
+            "Max Clocks": {
+                "Graphics": "1791MHz",
+                "Memory": "2001MHz",
+                "Video": "1000MHz"
+            },
+            "Encoder Stats": {
+                "Active Sessions": "0",
+                "Average FPS": "0"
+            },
+            "Decoder Stats": {
+                "Active Sessions": "0",
+                "Average FPS": "0"
+            },
+            "ECC Mode": {
+                "EDC": "N/A",
+                "On-die": "N/A",
+                "Inline": {
+                    "Current": "N/A",
+                    "Pending": "N/A"
+                }
+            },
+            "ECC Errors": {
+                "Inline": {
+                    "Volatile": {
+                        "DRAM Correctable": "N/A",
+                        "DRAM Uncorrectable": "N/A"
+                    },
+                    "Aggregate": {
+                        "DRAM Correctable": "N/A",
+                        "DRAM Uncorrectable": "N/A"
+                    }
+                }
+            },
+            "Retired Pages": {
+                "Inline": {
+                    "Single Bit ECC": "N/A",
+                    "Double Bit ECC": "N/A",
+                    "Pending Page Blacklist": "N/A"
+                }
+            },
+            "Performance State": "N/A",
+            "Thermal Slowdown Stats": {
+                "Count": "N/A"
+            }
+        },
+        {
+            "Index": "3",
+            "Product Name": "MTT S4000",
+            "Product Brand": "MTT",
+            "GPU UUID": "d9133faf-4357-3d14-5b7f-11e32fb80a9b",
+            "Serial Number": "MY1KT0023C100193",
+            "DeviceType": "Physical",
+            "MPC Capable": "YES",
+            "MTBios Version": "3.4.3",
+            "PCI": {
+                "Bus": "0x11",
+                "Device": "0x00",
+                "Domain": "0x0000",
+                "Vendor ID": "0x1ED5",
+                "Device ID": "0x0323",
+                "Bus ID": "00000000:11:00.0",
+                "Subsystem Vendor ID": "0x1ED5",
+                "Subsystem Device ID": "0x0323",
+                "Slot ID(Name)": "10(Slot 10)",
+                "GPU Link Info": {
+                    "PCIe Generation": {
+                        "Max": "5",
+                        "Current": "5"
+                    },
+                    "Link Width": {
+                        "Max": "16x",
+                        "Current": "16x"
+                    }
+                }
+            },
+            "FB Memory Spec": {
+                "Type": "GDDR6",
+                "Vendor": "Samsung",
+                "Speed": "16000Mbps",
+                "Transfer Rates": "16000MT/s",
+                "Bandwidth": "768GBps",
+                "Bus Width": "384bits"
+            },
+            "FB Memory Usage": {
+                "Total": "49152MiB",
+                "Used": "0MiB",
+                "Free": "49152MiB"
+            },
+            "Display Interface": {
+                "Interface 0 Type": "DP",
+                "Interface 0 Max Resolution": "7680x4320@60.0Hz",
+                "Interface 1 Type": "DP",
+                "Interface 1 Max Resolution": "7680x4320@60.0Hz",
+                "Interface 2 Type": "DP",
+                "Interface 2 Max Resolution": "3840x2160@60.0Hz",
+                "Interface 3 Type": "DP",
+                "Interface 3 Max Resolution": "3840x2160@60.0Hz"
+            },
+            "Utilization": {
+                "Gpu": "0%",
+                "Memory": "0%",
+                "Encoder": "0%",
+                "Decoder": "0%"
+            },
+            "Temperature": {
+                "GPU Current Temp": "54C"
+            },
+            "Power Readings": {
+                "Power Draw ": "274.04W",
+                "Current Power Limit": "N/A",
+                "Requested Power Limit": "N/A",
+                "Default Power Limit": "N/A",
+                "Min Power Limit": "N/A",
+                "Max Power Limit": "N/A"
+            },
+            "Fan": {
+                "Channel": "3",
+                "Speed": {
+                    "Fan0": "100%",
+                    "Fan1": "100%",
+                    "Fan2": "100%"
+                }
+            },
+            "Clocks": {
+                "Graphics": "1585MHz",
+                "Memory": "2001MHz",
+                "Video": "1000MHz"
+            },
+            "Max Clocks": {
+                "Graphics": "1791MHz",
+                "Memory": "2001MHz",
+                "Video": "1000MHz"
+            },
+            "Encoder Stats": {
+                "Active Sessions": "0",
+                "Average FPS": "0"
+            },
+            "Decoder Stats": {
+                "Active Sessions": "0",
+                "Average FPS": "0"
+            },
+            "ECC Mode": {
+                "EDC": "N/A",
+                "On-die": "N/A",
+                "Inline": {
+                    "Current": "N/A",
+                    "Pending": "N/A"
+                }
+            },
+            "ECC Errors": {
+                "Inline": {
+                    "Volatile": {
+                        "DRAM Correctable": "N/A",
+                        "DRAM Uncorrectable": "N/A"
+                    },
+                    "Aggregate": {
+                        "DRAM Correctable": "N/A",
+                        "DRAM Uncorrectable": "N/A"
+                    }
+                }
+            },
+            "Retired Pages": {
+                "Inline": {
+                    "Single Bit ECC": "N/A",
+                    "Double Bit ECC": "N/A",
+                    "Pending Page Blacklist": "N/A"
+                }
+            },
+            "Performance State": "N/A",
+            "Thermal Slowdown Stats": {
+                "Count": "N/A"
+            }
+        },
+        {
+            "Index": "4",
+            "Product Name": "MTT S4000",
+            "Product Brand": "MTT",
+            "GPU UUID": "65196a1b-3609-b9d0-42ca-dfe788794eb2",
+            "Serial Number": "MY1KT0023C100404",
+            "DeviceType": "Physical",
+            "MPC Capable": "YES",
+            "MTBios Version": "3.4.3",
+            "PCI": {
+                "Bus": "0x32",
+                "Device": "0x00",
+                "Domain": "0x0000",
+                "Vendor ID": "0x1ED5",
+                "Device ID": "0x0323",
+                "Bus ID": "00000000:32:00.0",
+                "Subsystem Vendor ID": "0x1ED5",
+                "Subsystem Device ID": "0x0323",
+                "Slot ID(Name)": "11(Slot 11)",
+                "GPU Link Info": {
+                    "PCIe Generation": {
+                        "Max": "5",
+                        "Current": "5"
+                    },
+                    "Link Width": {
+                        "Max": "16x",
+                        "Current": "16x"
+                    }
+                }
+            },
+            "FB Memory Spec": {
+                "Type": "GDDR6",
+                "Vendor": "Samsung",
+                "Speed": "16000Mbps",
+                "Transfer Rates": "16000MT/s",
+                "Bandwidth": "768GBps",
+                "Bus Width": "384bits"
+            },
+            "FB Memory Usage": {
+                "Total": "49152MiB",
+                "Used": "0MiB",
+                "Free": "49152MiB"
+            },
+            "Display Interface": {
+                "Interface 0 Type": "DP",
+                "Interface 0 Max Resolution": "7680x4320@60.0Hz",
+                "Interface 1 Type": "DP",
+                "Interface 1 Max Resolution": "7680x4320@60.0Hz",
+                "Interface 2 Type": "DP",
+                "Interface 2 Max Resolution": "3840x2160@60.0Hz",
+                "Interface 3 Type": "DP",
+                "Interface 3 Max Resolution": "3840x2160@60.0Hz"
+            },
+            "Utilization": {
+                "Gpu": "0%",
+                "Memory": "0%",
+                "Encoder": "0%",
+                "Decoder": "0%"
+            },
+            "Temperature": {
+                "GPU Current Temp": "51C"
+            },
+            "Power Readings": {
+                "Power Draw ": "239.57W",
+                "Current Power Limit": "N/A",
+                "Requested Power Limit": "N/A",
+                "Default Power Limit": "N/A",
+                "Min Power Limit": "N/A",
+                "Max Power Limit": "N/A"
+            },
+            "Fan": {
+                "Channel": "3",
+                "Speed": {
+                    "Fan0": "100%",
+                    "Fan1": "100%",
+                    "Fan2": "100%"
+                }
+            },
+            "Clocks": {
+                "Graphics": "1630MHz",
+                "Memory": "2001MHz",
+                "Video": "1000MHz"
+            },
+            "Max Clocks": {
+                "Graphics": "1791MHz",
+                "Memory": "2001MHz",
+                "Video": "1000MHz"
+            },
+            "Encoder Stats": {
+                "Active Sessions": "0",
+                "Average FPS": "0"
+            },
+            "Decoder Stats": {
+                "Active Sessions": "0",
+                "Average FPS": "0"
+            },
+            "ECC Mode": {
+                "EDC": "N/A",
+                "On-die": "N/A",
+                "Inline": {
+                    "Current": "N/A",
+                    "Pending": "N/A"
+                }
+            },
+            "ECC Errors": {
+                "Inline": {
+                    "Volatile": {
+                        "DRAM Correctable": "N/A",
+                        "DRAM Uncorrectable": "N/A"
+                    },
+                    "Aggregate": {
+                        "DRAM Correctable": "N/A",
+                        "DRAM Uncorrectable": "N/A"
+                    }
+                }
+            },
+            "Retired Pages": {
+                "Inline": {
+                    "Single Bit ECC": "N/A",
+                    "Double Bit ECC": "N/A",
+                    "Pending Page Blacklist": "N/A"
+                }
+            },
+            "Performance State": "N/A",
+            "Thermal Slowdown Stats": {
+                "Count": "N/A"
+            }
+        },
+        {
+            "Index": "5",
+            "Product Name": "MTT S4000",
+            "Product Brand": "MTT",
+            "GPU UUID": "0f7d9094-77fa-f08b-dfb8-2c533e8a1cf3",
+            "Serial Number": "MY1KT0023C100159",
+            "DeviceType": "Physical",
+            "MPC Capable": "YES",
+            "MTBios Version": "3.4.3",
+            "PCI": {
+                "Bus": "0x38",
+                "Device": "0x00",
+                "Domain": "0x0000",
+                "Vendor ID": "0x1ED5",
+                "Device ID": "0x0323",
+                "Bus ID": "00000000:38:00.0",
+                "Subsystem Vendor ID": "0x1ED5",
+                "Subsystem Device ID": "0x0323",
+                "Slot ID(Name)": "12(Slot 12)",
+                "GPU Link Info": {
+                    "PCIe Generation": {
+                        "Max": "5",
+                        "Current": "5"
+                    },
+                    "Link Width": {
+                        "Max": "16x",
+                        "Current": "16x"
+                    }
+                }
+            },
+            "FB Memory Spec": {
+                "Type": "GDDR6",
+                "Vendor": "Samsung",
+                "Speed": "16000Mbps",
+                "Transfer Rates": "16000MT/s",
+                "Bandwidth": "768GBps",
+                "Bus Width": "384bits"
+            },
+            "FB Memory Usage": {
+                "Total": "49152MiB",
+                "Used": "0MiB",
+                "Free": "49152MiB"
+            },
+            "Display Interface": {
+                "Interface 0 Type": "DP",
+                "Interface 0 Max Resolution": "7680x4320@60.0Hz",
+                "Interface 1 Type": "DP",
+                "Interface 1 Max Resolution": "7680x4320@60.0Hz",
+                "Interface 2 Type": "DP",
+                "Interface 2 Max Resolution": "3840x2160@60.0Hz",
+                "Interface 3 Type": "DP",
+                "Interface 3 Max Resolution": "3840x2160@60.0Hz"
+            },
+            "Utilization": {
+                "Gpu": "0%",
+                "Memory": "0%",
+                "Encoder": "0%",
+                "Decoder": "0%"
+            },
+            "Temperature": {
+                "GPU Current Temp": "55C"
+            },
+            "Power Readings": {
+                "Power Draw ": "280.91W",
+                "Current Power Limit": "N/A",
+                "Requested Power Limit": "N/A",
+                "Default Power Limit": "N/A",
+                "Min Power Limit": "N/A",
+                "Max Power Limit": "N/A"
+            },
+            "Fan": {
+                "Channel": "3",
+                "Speed": {
+                    "Fan0": "100%",
+                    "Fan1": "100%",
+                    "Fan2": "100%"
+                }
+            },
+            "Clocks": {
+                "Graphics": "1620MHz",
+                "Memory": "2001MHz",
+                "Video": "1000MHz"
+            },
+            "Max Clocks": {
+                "Graphics": "1791MHz",
+                "Memory": "2001MHz",
+                "Video": "1000MHz"
+            },
+            "Encoder Stats": {
+                "Active Sessions": "0",
+                "Average FPS": "0"
+            },
+            "Decoder Stats": {
+                "Active Sessions": "0",
+                "Average FPS": "0"
+            },
+            "ECC Mode": {
+                "EDC": "N/A",
+                "On-die": "N/A",
+                "Inline": {
+                    "Current": "N/A",
+                    "Pending": "N/A"
+                }
+            },
+            "ECC Errors": {
+                "Inline": {
+                    "Volatile": {
+                        "DRAM Correctable": "N/A",
+                        "DRAM Uncorrectable": "N/A"
+                    },
+                    "Aggregate": {
+                        "DRAM Correctable": "N/A",
+                        "DRAM Uncorrectable": "N/A"
+                    }
+                }
+            },
+            "Retired Pages": {
+                "Inline": {
+                    "Single Bit ECC": "N/A",
+                    "Double Bit ECC": "N/A",
+                    "Pending Page Blacklist": "N/A"
+                }
+            },
+            "Performance State": "N/A",
+            "Thermal Slowdown Stats": {
+                "Count": "N/A"
+            }
+        },
+        {
+            "Index": "6",
+            "Product Name": "MTT S4000",
+            "Product Brand": "MTT",
+            "GPU UUID": "280b5e39-a4a0-635c-56a8-41b8303fd267",
+            "Serial Number": "MY1KT0023C100150",
+            "DeviceType": "Physical",
+            "MPC Capable": "YES",
+            "MTBios Version": "3.4.3",
+            "PCI": {
+                "Bus": "0x3B",
+                "Device": "0x00",
+                "Domain": "0x0000",
+                "Vendor ID": "0x1ED5",
+                "Device ID": "0x0323",
+                "Bus ID": "00000000:3b:00.0",
+                "Subsystem Vendor ID": "0x1ED5",
+                "Subsystem Device ID": "0x0323",
+                "Slot ID(Name)": "13(Slot 13)",
+                "GPU Link Info": {
+                    "PCIe Generation": {
+                        "Max": "5",
+                        "Current": "5"
+                    },
+                    "Link Width": {
+                        "Max": "16x",
+                        "Current": "16x"
+                    }
+                }
+            },
+            "FB Memory Spec": {
+                "Type": "GDDR6",
+                "Vendor": "Samsung",
+                "Speed": "16000Mbps",
+                "Transfer Rates": "16000MT/s",
+                "Bandwidth": "768GBps",
+                "Bus Width": "384bits"
+            },
+            "FB Memory Usage": {
+                "Total": "49152MiB",
+                "Used": "0MiB",
+                "Free": "49152MiB"
+            },
+            "Display Interface": {
+                "Interface 0 Type": "DP",
+                "Interface 0 Max Resolution": "7680x4320@60.0Hz",
+                "Interface 1 Type": "DP",
+                "Interface 1 Max Resolution": "7680x4320@60.0Hz",
+                "Interface 2 Type": "DP",
+                "Interface 2 Max Resolution": "3840x2160@60.0Hz",
+                "Interface 3 Type": "DP",
+                "Interface 3 Max Resolution": "3840x2160@60.0Hz"
+            },
+            "Utilization": {
+                "Gpu": "0%",
+                "Memory": "0%",
+                "Encoder": "0%",
+                "Decoder": "0%"
+            },
+            "Temperature": {
+                "GPU Current Temp": "57C"
+            },
+            "Power Readings": {
+                "Power Draw ": "271.34W",
+                "Current Power Limit": "N/A",
+                "Requested Power Limit": "N/A",
+                "Default Power Limit": "N/A",
+                "Min Power Limit": "N/A",
+                "Max Power Limit": "N/A"
+            },
+            "Fan": {
+                "Channel": "3",
+                "Speed": {
+                    "Fan0": "100%",
+                    "Fan1": "100%",
+                    "Fan2": "100%"
+                }
+            },
+            "Clocks": {
+                "Graphics": "1620MHz",
+                "Memory": "2001MHz",
+                "Video": "1000MHz"
+            },
+            "Max Clocks": {
+                "Graphics": "1791MHz",
+                "Memory": "2001MHz",
+                "Video": "1000MHz"
+            },
+            "Encoder Stats": {
+                "Active Sessions": "0",
+                "Average FPS": "0"
+            },
+            "Decoder Stats": {
+                "Active Sessions": "0",
+                "Average FPS": "0"
+            },
+            "ECC Mode": {
+                "EDC": "N/A",
+                "On-die": "N/A",
+                "Inline": {
+                    "Current": "N/A",
+                    "Pending": "N/A"
+                }
+            },
+            "ECC Errors": {
+                "Inline": {
+                    "Volatile": {
+                        "DRAM Correctable": "N/A",
+                        "DRAM Uncorrectable": "N/A"
+                    },
+                    "Aggregate": {
+                        "DRAM Correctable": "N/A",
+                        "DRAM Uncorrectable": "N/A"
+                    }
+                }
+            },
+            "Retired Pages": {
+                "Inline": {
+                    "Single Bit ECC": "N/A",
+                    "Double Bit ECC": "N/A",
+                    "Pending Page Blacklist": "N/A"
+                }
+            },
+            "Performance State": "N/A",
+            "Thermal Slowdown Stats": {
+                "Count": "N/A"
+            }
+        },
+        {
+            "Index": "7",
+            "Product Name": "MTT S4000",
+            "Product Brand": "MTT",
+            "GPU UUID": "04d7c4e7-09ad-83a9-ca2e-e5318a5d4093",
+            "Serial Number": "MY1KT0023C100147",
+            "DeviceType": "Physical",
+            "MPC Capable": "YES",
+            "MTBios Version": "3.4.3",
+            "PCI": {
+                "Bus": "0x3C",
+                "Device": "0x00",
+                "Domain": "0x0000",
+                "Vendor ID": "0x1ED5",
+                "Device ID": "0x0323",
+                "Bus ID": "00000000:3c:00.0",
+                "Subsystem Vendor ID": "0x1ED5",
+                "Subsystem Device ID": "0x0323",
+                "Slot ID(Name)": "14(Slot 14)",
+                "GPU Link Info": {
+                    "PCIe Generation": {
+                        "Max": "5",
+                        "Current": "5"
+                    },
+                    "Link Width": {
+                        "Max": "16x",
+                        "Current": "16x"
+                    }
+                }
+            },
+            "FB Memory Spec": {
+                "Type": "GDDR6",
+                "Vendor": "Samsung",
+                "Speed": "16000Mbps",
+                "Transfer Rates": "16000MT/s",
+                "Bandwidth": "768GBps",
+                "Bus Width": "384bits"
+            },
+            "FB Memory Usage": {
+                "Total": "49152MiB",
+                "Used": "0MiB",
+                "Free": "49152MiB"
+            },
+            "Display Interface": {
+                "Interface 0 Type": "DP",
+                "Interface 0 Max Resolution": "7680x4320@60.0Hz",
+                "Interface 1 Type": "DP",
+                "Interface 1 Max Resolution": "7680x4320@60.0Hz",
+                "Interface 2 Type": "DP",
+                "Interface 2 Max Resolution": "3840x2160@60.0Hz",
+                "Interface 3 Type": "DP",
+                "Interface 3 Max Resolution": "3840x2160@60.0Hz"
+            },
+            "Utilization": {
+                "Gpu": "0%",
+                "Memory": "0%",
+                "Encoder": "0%",
+                "Decoder": "0%"
+            },
+            "Temperature": {
+                "GPU Current Temp": "52C"
+            },
+            "Power Readings": {
+                "Power Draw ": "251.87W",
+                "Current Power Limit": "N/A",
+                "Requested Power Limit": "N/A",
+                "Default Power Limit": "N/A",
+                "Min Power Limit": "N/A",
+                "Max Power Limit": "N/A"
+            },
+            "Fan": {
+                "Channel": "3",
+                "Speed": {
+                    "Fan0": "100%",
+                    "Fan1": "100%",
+                    "Fan2": "100%"
+                }
+            },
+            "Clocks": {
+                "Graphics": "1570MHz",
+                "Memory": "2001MHz",
+                "Video": "1000MHz"
+            },
+            "Max Clocks": {
+                "Graphics": "1791MHz",
+                "Memory": "2001MHz",
+                "Video": "1000MHz"
+            },
+            "Encoder Stats": {
+                "Active Sessions": "0",
+                "Average FPS": "0"
+            },
+            "Decoder Stats": {
+                "Active Sessions": "0",
+                "Average FPS": "0"
+            },
+            "ECC Mode": {
+                "EDC": "N/A",
+                "On-die": "N/A",
+                "Inline": {
+                    "Current": "N/A",
+                    "Pending": "N/A"
+                }
+            },
+            "ECC Errors": {
+                "Inline": {
+                    "Volatile": {
+                        "DRAM Correctable": "N/A",
+                        "DRAM Uncorrectable": "N/A"
+                    },
+                    "Aggregate": {
+                        "DRAM Correctable": "N/A",
+                        "DRAM Uncorrectable": "N/A"
+                    }
+                }
+            },
+            "Retired Pages": {
+                "Inline": {
+                    "Single Bit ECC": "N/A",
+                    "Double Bit ECC": "N/A",
+                    "Pending Page Blacklist": "N/A"
+                }
+            },
+            "Performance State": "N/A",
+            "Thermal Slowdown Stats": {
+                "Count": "N/A"
+            }
+        }
+    ]
+}

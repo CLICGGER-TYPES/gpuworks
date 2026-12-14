@@ -1,0 +1,157 @@
+{
+  "vllm_032_commit": "5df63a7203cdb9328d824a27b682e77c7b9928be",
+  "vllm_034_commit": "62d4bc3c7e33b1b6c906e233e6af2d3506c482ca",
+  "transformers_commit": "b725e7712460de23cad5fdd8e6ef62aa5ce804fe",
+  "files": [
+    {
+      "path": "configuration_qwen4_exp.py",
+      "url": "https://raw.githubusercontent.com/huggingface/transformers/b725e7712460de23cad5fdd8e6ef62aa5ce804fe/src/transformers/models/qwen4_exp/configuration_qwen4_exp.py",
+      "sha256": "162e5680285dd07146c64cf0eea8c623e65291da26e5f18ca8943231c020d1e6"
+    },
+    {
+      "path": "mamba_checkpoint.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/62d4bc3c7e33b1b6c906e233e6af2d3506c482ca/vllm/model_executor/layers/mamba/checkpoint.py",
+      "sha256": "9798e3b5d9678c20b19ae4d5817be41ac9913589aa91327486d5f2ef5ad1d36d"
+    },
+    {
+      "path": "mm_input_norm.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/model_executor/layers/fusion/mm_input_norm.py",
+      "sha256": "64541f0553a29f87207f50406093be7f5a015ac470d2fdaef12d8a0b066cc565"
+    },
+    {
+      "path": "qwen4_exp/__init__.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/__init__.py",
+      "sha256": "8cf06cea48bb14bc300b0fadd932dc542433bb294e4de86a48bbf96e11e5805b"
+    },
+    {
+      "path": "qwen4_exp/common/__init__.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/common/__init__.py",
+      "sha256": "f92a3aad71de89fa606edac5f69a5c3f9d6db7200735fc399ceb950d7bb3611f"
+    },
+    {
+      "path": "qwen4_exp/common/hyperconnection.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/common/hyperconnection.py",
+      "sha256": "cf2028bbd7dceb33f78393be62e3c936c29aff7255dc185f211d1e57cb007393"
+    },
+    {
+      "path": "qwen4_exp/common/ngram_embedding.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/common/ngram_embedding.py",
+      "sha256": "ad4de618a5810aec3b02f6152b4f5c422a648ca930aa3c3e747524498489f53d"
+    },
+    {
+      "path": "qwen4_exp/common/ops/__init__.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/common/ops/__init__.py",
+      "sha256": "0a783342b3e863b74828edc662f9912a5a880d915af17041b07af6a0bb247d5f"
+    },
+    {
+      "path": "qwen4_exp/common/ops/ple.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/common/ops/ple.py",
+      "sha256": "fb2db673f5b55641c544b98cf4bceb6feeedc721161870c99a5c597b82ae1000"
+    },
+    {
+      "path": "qwen4_exp/common/ple.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/common/ple.py",
+      "sha256": "585fabb01a14f8071251e52891843cdc1340f75b4d7173abf4748e2ba8746b76"
+    },
+    {
+      "path": "qwen4_exp/common/qsa_cache.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/common/qsa_cache.py",
+      "sha256": "1cee91239399c13a6228734ad9bb195c2980c649da8e9e1dfe6b6cf6f8c7b41e"
+    },
+    {
+      "path": "qwen4_exp/nvidia/__init__.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/__init__.py",
+      "sha256": "e3c55cbb0d7a8bd47df6f3378835644645f5d3bc89b45793b5d5a02d013e5c58"
+    },
+    {
+      "path": "qwen4_exp/nvidia/hyperconnection.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/hyperconnection.py",
+      "sha256": "3cf42672bbf21b97a070fc8901ddb4eacfa66db4e05913187e5431f9ee905601"
+    },
+    {
+      "path": "qwen4_exp/nvidia/indexer_qsa.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/indexer_qsa.py",
+      "sha256": "5ec55e6f17cc8f8b5bae9cb1b1032fed2d214eb7428252938ada00fc1aee0832"
+    },
+    {
+      "path": "qwen4_exp/nvidia/low_latency_gemm.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/low_latency_gemm.py",
+      "sha256": "77b05e6ec814d62c6705b42e94146b2669d1db7c3e22f7aa4a51892afab2f9be"
+    },
+    {
+      "path": "qwen4_exp/nvidia/model.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/model.py",
+      "sha256": "57db5f72c89dcecd9f595b466e7f87cb4efc6063cf55b1c99a536fd6e5f807c5"
+    },
+    {
+      "path": "qwen4_exp/nvidia/model_state.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/model_state.py",
+      "sha256": "a5b062d0354f82b93ee78f0e5d9089fd011a073c817b6ee0d61e99536e54b3a4"
+    },
+    {
+      "path": "qwen4_exp/nvidia/mtp.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/mtp.py",
+      "sha256": "6c889b83eb03ac3a21fe6e057901ae64faf076e176dacb90c7b9b11f2ea7deb8"
+    },
+    {
+      "path": "qwen4_exp/nvidia/ngram_embedding.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/ngram_embedding.py",
+      "sha256": "54e264b837b017bf727c20742202ff0402aac1b30329c558b1271f3479fd5d44"
+    },
+    {
+      "path": "qwen4_exp/nvidia/ops/__init__.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/ops/__init__.py",
+      "sha256": "5411ed7a26e8f839344d18eb2476b5b7ba85439177e37a59051e1010ce9af749"
+    },
+    {
+      "path": "qwen4_exp/nvidia/ops/cute_dsl/__init__.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/ops/cute_dsl/__init__.py",
+      "sha256": "e3c55cbb0d7a8bd47df6f3378835644645f5d3bc89b45793b5d5a02d013e5c58"
+    },
+    {
+      "path": "qwen4_exp/nvidia/ops/cute_dsl/_hc_down_silu_mma.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/ops/cute_dsl/_hc_down_silu_mma.py",
+      "sha256": "cb9f17c6dc33c0481cee5e7a31bfc898ac88d9bfffd3f8eaaaeca2a4627e794f"
+    },
+    {
+      "path": "qwen4_exp/nvidia/ops/cute_dsl/hc_down_silu.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/ops/cute_dsl/hc_down_silu.py",
+      "sha256": "abda6f55c00b7edaee0ee8d4552772764f9f43968629b89f6c0a1a458e57c08a"
+    },
+    {
+      "path": "qwen4_exp/nvidia/ops/hc.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/ops/hc.py",
+      "sha256": "f4af1d4bf4564c6ce18b59f5aa3bc6e4c07a8e785a671de26ff4a92f62927813"
+    },
+    {
+      "path": "qwen4_exp/nvidia/ops/qsa.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/ops/qsa.py",
+      "sha256": "6a41ab3e8af9f6579dd64c7c5b08364f2df558061a1d2a57cef74cb5c2ea18bb"
+    },
+    {
+      "path": "qwen4_exp/nvidia/ops/qsa_indexer.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py",
+      "sha256": "4d09eb2f409e7cd71c7849c4f3bdd71d722bce6feaccb558f7ae67ac2d489a2b"
+    },
+    {
+      "path": "qwen4_exp/nvidia/ops/qsa_prepare.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py",
+      "sha256": "22049c20b85fea0d38fe03175de36acc02edc55802ae89efafef2dffdc813187"
+    },
+    {
+      "path": "qwen4_exp/nvidia/ple_layer.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/ple_layer.py",
+      "sha256": "4e7c1ec9cefaf8188eff2348c82b61722be93f133df2b2e30a62b25129f04c46"
+    },
+    {
+      "path": "qwen4_exp/nvidia/qsa.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm/models/qwen4_exp/nvidia/qsa.py",
+      "sha256": "1eee006d61000de48aa783037dc2474202413310f9368fcd41c2713e1a41d95c"
+    },
+    {
+      "path": "short_conv_attn.py",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/62d4bc3c7e33b1b6c906e233e6af2d3506c482ca/vllm/v1/attention/backends/short_conv_attn.py",
+      "sha256": "ef532ce2813957e439a042bafa24a5136704a0aa72101fd15b89c7cb5a3b3c00"
+    }
+  ]
+}

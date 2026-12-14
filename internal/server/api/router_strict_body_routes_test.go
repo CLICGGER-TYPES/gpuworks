@@ -105,6 +105,7 @@ var writeRoutesThatDoNotReadTheProbe = map[string]probeAnswer{
 	"POST /api/v1/storages/{id}/import":                         {400, "STORAGE_TYPE_INVALID", reasonRefusedFirst},
 	"POST /api/v1/storages/{id}/scan":                           {400, "STORAGE_TYPE_INVALID", reasonRefusedFirst},
 	"POST /api/v1/telemetry/export/test":                        {404, "NOT_FOUND", reasonRefusedFirst},
+	"POST /api/v1/tenants/{id}/enable":                          {200, "", reasonNoBody},
 	"POST /api/v1/updates/prefetch":                             {204, "", reasonNoBody},
 	"POST /api/v1/updates/server":                               {400, "SERVER_UPGRADE_SELECTION_INVALID", "an undeclared key is SERVER_UPGRADE_SELECTION_INVALID (readUpgradeSelection, one of the budgeted hand decoders)"},
 	"POST /api/v1/updates/server/upload":                        {409, "SERVER_UPGRADE_UNAVAILABLE", "not a JSON body: a server archive"},

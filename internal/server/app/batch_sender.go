@@ -46,6 +46,9 @@ func priorityClassExists(st *store.Store) batch.PriorityClasses {
 func batchAuth(px *proxy.Proxy, restrictions func() *auth.ActionRestrictions) batch.Authenticate {
 	return func(r *http.Request) (batch.Owner, auth.Claims, error) {
 		caller, key, err := px.IdentifyKey(r)
+		if errors.Is(err, store.ErrTenantDisabled) {
+			return batch.Owner{}, auth.Claims{}, batch.ErrTenantDisabled
+		}
 		if errors.Is(err, store.ErrUserDisabled) {
 			return batch.Owner{}, auth.Claims{}, batch.ErrUserDisabled
 		}

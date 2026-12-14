@@ -87,7 +87,7 @@ export default function useDeployEditMode({
     [opened?.mode, opened?.id, editing, draft?.locked],
   );
   const baselineValues = (source: DeploymentDraft) =>
-    draftToFormValues(source.deployment, engineProfile, modalities, source.template_param_keys);
+    draftToFormValues(source.deployment, engineProfile, modalities, source);
 
   // The body the evaluation (and an edit) sends, for the values given.
   const bodyOf = (values: Record<string, unknown>) =>

@@ -261,8 +261,22 @@ func TestSyncSeedSkipsConflicts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Skipped) != 2 || result.Created != len(seedRefs(t))-2 {
-		t.Fatalf("result = %+v", result)
+	var seed manifest.Manifest
+	if err := json.Unmarshal(seedJSON, &seed); err != nil {
+		t.Fatal(err)
+	}
+	skippedSeriesImages := 0
+	for _, series := range seed.Series {
+		if series.Name == "SGLang · DTK" {
+			skippedSeriesImages = len(series.Versions)
+			break
+		}
+	}
+	if skippedSeriesImages == 0 {
+		t.Fatal("seed is missing SGLang · DTK series")
+	}
+	if len(result.Skipped) != 2 || result.Created != len(seedRefs(t))-skippedSeriesImages-1 {
+		t.Fatalf("result = %+v (want Created=%d)", result, len(seedRefs(t))-skippedSeriesImages-1)
 	}
 	community, err := st.ImageByRef("gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2")
 	if err != nil || community.Source != "community" || community.Deprecated {

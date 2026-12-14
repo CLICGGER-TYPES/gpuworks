@@ -23,8 +23,32 @@ func (s *Store) ImageReferenceCounts(refs []string) (map[string]int, error) {
 	return imageReferenceCounts(s.db, refs)
 }
 
+// ImageReferenceCounts is Store.ImageReferenceCounts for a caller of the
+// tenant: the tenant's own deployments and unfinished instances that name
+// each ref, and the models bound to its catalog row, which are the
+// platform's catalog and the same for every tenant. Another tenant's
+// deployments and instances are not counted, so the count a tenant reads
+// tells it nothing about the others (ADR 0099 decision 6).
+func (t *TenantStore) ImageReferenceCounts(refs []string) (map[string]int, error) {
+	return referenceTotals(imageReferenceKindsIn(t.imageReferenceScope(), refs))
+}
+
+// imageReferenceScope is the tenant's deployments and instances and the
+// platform's models.
+func (t *TenantStore) imageReferenceScope() imageReferenceScope {
+	return imageReferenceScope{
+		deployments: func() *gorm.DB { return t.deployments(t.reader()) },
+		instances:   func() *gorm.DB { return t.instances(t.reader()) },
+		models:      func() *gorm.DB { return t.reader().Table("models") },
+	}
+}
+
 func imageReferenceCounts(db *gorm.DB, refs []string) (map[string]int, error) {
-	kinds, err := imageReferenceKinds(db, refs)
+	return referenceTotals(imageReferenceKinds(db, refs))
+}
+
+// referenceTotals is the sum of each ref's references by kind.
+func referenceTotals(kinds map[string]imageReferences, err error) (map[string]int, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -38,9 +62,43 @@ func imageReferenceCounts(db *gorm.DB, refs []string) (map[string]int, error) {
 // imageReferences are an image ref's references by kind.
 type imageReferences struct{ Deployments, Instances, Models int }
 
-// imageReferenceKinds is imageReferenceCounts by kind: the same three
-// grouped queries per batch of refs.
+// imageReferenceScope is where the three counts read: the deployments, the
+// instances and the models tables, each a fresh query.
+type imageReferenceScope struct {
+	deployments, instances, models func() *gorm.DB
+}
+
+// imageReferenceKinds is imageReferenceCounts by kind, over every tenant: the
+// same three grouped queries per batch of refs.
 func imageReferenceKinds(db *gorm.DB, refs []string) (map[string]imageReferences, error) {
+	return imageReferenceKindsIn(platformImageReferenceScope(db), refs)
+}
+
+// platformImageReferenceScope is every tenant's deployments and instances
+// and the models.
+func platformImageReferenceScope(db *gorm.DB) imageReferenceScope {
+	return imageReferenceScope{
+		deployments: func() *gorm.DB { return acrossTenants(db).db.Table("deployments") },
+		instances:   func() *gorm.DB { return acrossTenants(db).db.Table("instances") },
+		models:      func() *gorm.DB { return acrossTenants(db).db.Table("models") },
+	}
+}
+
+// imageReferenceQueries are the grouped counts of batch in scope, one per
+// kind: deployments, unfinished instances, models.
+func imageReferenceQueries(scope imageReferenceScope, batch []string) []*gorm.DB {
+	return []*gorm.DB{
+		scope.deployments().Select("image AS ref, COUNT(*) AS n").Where("image IN ?", batch).Group("image"),
+		scope.instances().Select("image AS ref, COUNT(*) AS n").
+			Where("image IN ? AND state NOT IN ?", batch, proto.InstanceFinishedStates()).Group("image"),
+		scope.models().Select("image_versions.image_ref AS ref, COUNT(*) AS n").
+			Joins("JOIN image_versions ON image_versions.id = models.image_id").
+			Where("image_versions.image_ref IN ?", batch).Group("image_versions.image_ref"),
+	}
+}
+
+// imageReferenceKindsIn counts refs by kind in scope.
+func imageReferenceKindsIn(scope imageReferenceScope, refs []string) (map[string]imageReferences, error) {
 	out := map[string]imageReferences{}
 	type refCount struct {
 		Ref   string `gorm:"column:ref"`
@@ -48,14 +106,7 @@ func imageReferenceKinds(db *gorm.DB, refs []string) (map[string]imageReferences
 	}
 	for start := 0; start < len(refs); start += imageReferenceBatch {
 		batch := refs[start:min(start+imageReferenceBatch, len(refs))]
-		for kind, query := range []*gorm.DB{
-			acrossTenants(db).db.Table("deployments").Select("image AS ref, COUNT(*) AS n").Where("image IN ?", batch).Group("image"),
-			acrossTenants(db).db.Table("instances").Select("image AS ref, COUNT(*) AS n").
-				Where("image IN ? AND state NOT IN ?", batch, proto.InstanceFinishedStates()).Group("image"),
-			acrossTenants(db).db.Table("models").Select("image_versions.image_ref AS ref, COUNT(*) AS n").
-				Joins("JOIN image_versions ON image_versions.id = models.image_id").
-				Where("image_versions.image_ref IN ?", batch).Group("image_versions.image_ref"),
-		} {
+		for kind, query := range imageReferenceQueries(scope, batch) {
 			var rows []refCount
 			if err := query.Scan(&rows).Error; err != nil {
 				return nil, err

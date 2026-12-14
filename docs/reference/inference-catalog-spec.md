@@ -614,7 +614,13 @@ api:
 
 `example_input` 给需要特定格式的模型（如 `pfnet/plamo-2-translate` 的标签提示词）提供一个能直接跑通的值：
 模板页「调用方法」的 curl / Python 示例和试验场各页面的初始输入用它代替通用示例，按原样保留（多行、结尾换行都不改）。
-它只影响示例和初始值，从不改写实际请求；键只能是该操作的文本主输入，值不能为空。`openai.chat` 的主输入 `messages` 是列表，它只接受 `message` 一个键：第一条用户消息的文本（如 `baidu/unlimited-svg` 的 `<image> SVG:`），试验场在空会话里预填它。`systemone.decide` 接受 `state`（状态字符串）与 `questions`（问题映射的无重复键 JSON 字符串，Choice 候选项保持声明顺序；仅声明 `questions` 未声明 `state` 时，示例的 `state` 置为空字符串，且必填多值 `audio` 输入自动附带合法最小 WAV 占位 Data URL）。示例同时带上 `request_defaults`。
+它只影响示例和初始值，从不改写实际请求；通常以该操作的文本主输入为键，值不能为空。`openai.chat` 的主输入 `messages` 是列表，它只接受 `message` 一个键：第一条用户消息的文本（如 `baidu/unlimited-svg` 的 `<image> SVG:`），试验场在空会话里预填它。`systemone.decide` 接受 `state`（状态字符串）与 `questions`（问题映射的无重复键 JSON 字符串，Choice 候选项保持声明顺序；仅声明 `questions` 未声明 `state` 时，示例的 `state` 置为空字符串，且必填多值 `audio` 输入自动附带合法最小 WAV 占位 Data URL）。示例同时带上 `request_defaults`。
+
+`openai.audio.speech` 还可为 `inputs` 中声明的 `text`、`select` 或 `audio` 字段指定示例值，例如 `voice: casual_female`。
+`data_url` 音频用 `"@reference.wav"` 这样的本地 WAV 文件名，执行示例前准备一段几秒长的清晰人声 WAV。仅在所用模型和 runner 支持参考音频时使用此字段。curl 示例用 `python3` 编码文件，Python 示例在发送前完成同一转换。
+
+本地 WAV 文件名仅适用于单值音频输入。两个示例默认将合成音频保存到 `speech.wav`。显式指定受支持的 `response_format` 时，文件扩展名与格式一致，例如 `speech.pcm`。其他格式使用 `speech.audio`。如果这个名字与参考文件冲突，示例会使用带数字后缀的文件名。若输出文件已存在，请先修改示例中的 `output` 路径。
+这些字段的示例值只写入调用示例，试验场输入与 API 请求默认值由各自的契约字段决定。部署和试验场的语音示例可以从所选模板补齐缺失的音色示例，模型已有的音色示例和默认值优先。
 
 `request_defaults` 在试验场里按页面合并（[ADR 0015](../adr/0015-playground-request-composition.md)）：表单类页面把它固定合并进请求；对话页用它初始化参数面板，面板有的项勾选并填入，其余写进「额外参数」，用户可以改。它不改写直接调用 API 的请求，服务端默认采样写在引擎参数里（vLLM 用 `--override-generation-config`）。
 

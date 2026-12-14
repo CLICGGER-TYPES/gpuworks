@@ -24,15 +24,18 @@ import (
 
 // How the fake control plane answers one ctrl connect.
 const (
-	answerCut       = "cut"       // the connection closes before any answer (the member is down)
-	answerLater     = "later"     // a closed member: 503, Retry-After 2, refusal code
-	answerLaterOld  = "later-old" // an older closed member: 503 and the refusal code only
-	answerUpgrade   = "upgrade"   // a cluster upgrade: 503, Retry-After 5, product error
-	answerAuth      = "auth"      // 401 before the upgrade
-	answerEntry503  = "entry-503" // an entry layer's own 503: no Retry-After, no refusal code
-	answerRevoked   = "revoked"   // a revoked member: 503, the refusal code, no Retry-After
-	answerBadToken  = "bad_token" // upgraded, then the handshake rejects the token
-	answerHandshake = "handshake" // upgraded and the hello read: the control plane serves
+	answerCut      = "cut"       // the connection closes before any answer (the member is down)
+	answerLater    = "later"     // a closed member: 503, Retry-After 2, refusal code
+	answerLaterOld = "later-old" // an older closed member: 503 and the refusal code only
+	answerUpgrade  = "upgrade"   // a cluster upgrade: 503, Retry-After 5, product error
+	answerAuth     = "auth"      // 401 before the upgrade
+	answerEntry503 = "entry-503" // an entry layer's own 503: no Retry-After, no refusal code
+	answerRevoked  = "revoked"   // a revoked member: 503, the refusal code, no Retry-After
+	answerBadToken = "bad_token" // upgraded, then the handshake rejects the token
+	// answerGrowthRefused: upgraded, then the handshake refuses a node that
+	// never joined while the server refuses growth, with the limit's code.
+	answerGrowthRefused = "growth_refused"
+	answerHandshake     = "handshake" // upgraded and the hello read: the control plane serves
 	// answerServedPrefix, followed by a duration ("served 35s"): the server
 	// registers the agent, serves it for that long on the agent's clock and
 	// then drops the session, as a leader change does.
@@ -169,9 +172,12 @@ func (s *controlPlaneScript) handshake(w http.ResponseWriter, r *http.Request, a
 		s.clock.Advance(hold)
 		return // the session drops
 	}
-	if answer == answerBadToken {
+	switch answer {
+	case answerBadToken:
 		write(proto.TReject, proto.Reject{Reason: proto.RejectBadToken})
-	} else {
+	case answerGrowthRefused:
+		write(proto.TReject, proto.Reject{Reason: proto.RejectGrowthRefused, Code: "FAKE_OVER_QUOTA", Detail: "over the capacity"})
+	default:
 		s.hello <- hello
 	}
 	_, _ = io.Copy(io.Discard, in) // until the agent hangs up
@@ -293,6 +299,16 @@ func TestAgentAuthRefusalsKeepTheirBackoff(t *testing.T) {
 		waits := runScripted(t, 0, answerBadToken)
 		checkWaits(t, waits, []waitWindow{exactly(5 * time.Minute)})
 	})
+}
+
+// A node that never joined, refused while the server refuses growth, waits
+// the minutes any handshake refusal waits, never a tight loop; once the
+// server lets it join it connects on the next attempt. That the refusal asks
+// for no new enrollment is TestReenrollAfterRejectGivesAFreshTokenOnlyForAnUnknownOne's
+// (reenroll_test.go): this agent has no enrollment to ask.
+func TestAgentWaitsAfterAGrowthRefusalAndJoinsOnceItLifts(t *testing.T) {
+	waits := runScripted(t, 0, answerGrowthRefused, answerGrowthRefused, answerGrowthRefused)
+	checkWaits(t, waits, []waitWindow{exactly(5 * time.Minute), exactly(5 * time.Minute), exactly(5 * time.Minute)})
 }
 
 // Cancelling the agent while it waits for a Retry-After ends Run at once.

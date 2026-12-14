@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/api"
@@ -29,6 +30,13 @@ func TestAClusterMemberRefusesTheExperienceEnvironment(t *testing.T) {
 		if code != http.StatusConflict || !containsCode(got, api.ErrorExperienceClusterMember) {
 			t.Fatalf("%s %s = %d %s", req.method, req.path, code, got)
 		}
+	}
+
+	// Console manifest must also report experience_available as false so the
+	// settings page skips GET /api/v1/experience without probing it.
+	code, manifest := status(t, http.MethodGet, base+"/api/v1/console/manifest", token, nil)
+	if code != http.StatusOK || strings.Contains(string(manifest), `"experience_available":true`) {
+		t.Fatalf("GET /api/v1/console/manifest = %d %s", code, manifest)
 	}
 }
 

@@ -1206,8 +1206,6 @@ specs:
         atlas_time_to_first_token_seconds: ttft_seconds
         atlas_prefix_cache_hit_rate: kv_hit_rate_instant
         atlas_prefix_cache_hit_tokens_total: prompt_tokens_cache_hit_total
-        'vllm:spec_decode_num_draft_tokens_total': spec_draft_tokens_total
-        'vllm:spec_decode_num_accepted_tokens_total': spec_accepted_tokens_total
 # T-Head PPU ZW810E (96 GB), the SGLang cookbook's PPU setting with its
 # SAIL image (SGLang 0.5.23+qwen4, PPU SDK 2.2.1): BF16 weights, the FA3
 # attention backend, 128K context, tensor parallel over the cards given (one
@@ -4618,10 +4616,10 @@ specs:
       endpoint: /v1/chat/completions
       mode: stream
 # AMD Ryzen AI Max (Strix Halo, gfx1151, 64 GB or 128 GB unified memory):
-# Native HIP build (build/atlas-runner/Dockerfile.strix-hip, ~497 MB compressed,
-# zero Python dependencies). Demand-pages the 20B n-gram PLE table with a 2 GiB
-# cache and uses the memory-neutral unified MoE layout (ATLAS_MOE_TRANSPOSE_SAFETY_MB=20480)
-# so the full NVFP4 backbone + DFlash2 drafter + 40K BF16 KV cache fit inside
+# Atlas's published native HIP image (~497 MB compressed, zero Python
+# dependencies); GPUWorks does not build or publish it. Demand-pages the 20B
+# n-gram PLE table with a 2 GiB cache and uses the memory-neutral unified MoE
+# layout (ATLAS_MOE_TRANSPOSE_SAFETY_MB=20480) so the full NVFP4 backbone + DFlash2 drafter + 40K BF16 KV cache fit inside
 # 64 GB and 128 GB hosts alike. Prefix caching stays off under DFlash2 so the
 # drafter keeps full acceptance across repeated prefixes.
 - name: nvfp4-atlas-amd-ryzen-ai-max-dflash2
@@ -4767,8 +4765,6 @@ specs:
         atlas_prompt_tokens_total: prompt_tokens_total
         atlas_decoded_tokens_total: generation_tokens_total
         atlas_time_to_first_token_seconds: ttft_seconds
-        atlas_prefix_cache_hit_rate: kv_hit_rate_instant
-        atlas_prefix_cache_hit_tokens_total: prompt_tokens_cache_hit_total
         'vllm:spec_decode_num_draft_tokens_total': spec_draft_tokens_total
         'vllm:spec_decode_num_accepted_tokens_total': spec_accepted_tokens_total
 # AMD Ryzen AI Max (Strix Halo, gfx1151, 64 GB or 128 GB unified memory) with
@@ -4880,5 +4876,66 @@ specs:
         atlas_time_to_first_token_seconds: ttft_seconds
         atlas_prefix_cache_hit_rate: kv_hit_rate_instant
         atlas_prefix_cache_hit_tokens_total: prompt_tokens_cache_hit_total
-        'vllm:spec_decode_num_draft_tokens_total': spec_draft_tokens_total
-        'vllm:spec_decode_num_accepted_tokens_total': spec_accepted_tokens_total
+- name: fp8-vllm-mthreads-s4000-tp2
+  display_name_zh_cn: MTT S4000 · FP8 · 2 卡
+  display_name_en: MTT S4000 · FP8 · 2 GPUs
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm0.28.1.dev29-r2
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
+  weight_bytes: 60183664954
+  gpus:
+    vendor: mthreads
+    name: (^|[^A-Za-z0-9])MTT[ _-]?S4000([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --no-enable-prefix-caching
+  - --enforce-eager
+  - --gpu-memory-utilization
+  - '0.85'
+  - --max-model-len
+  - '16384'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen4
+  - --reasoning-parser
+  - qwen4
+  - --chat-template
+  - /opt/gpuworks/qwen4-35b-a3b/chat_template.txt
+  performance_tradeoffs:
+  - param: --no-enable-prefix-caching
+    reason: model_architecture_requires
+    detail_en: Qwen4Exp hybrid QSA/GDN circular-buffer KV cache on MUSA vLLM 0.28.1 requires disabling automatic prefix caching.
+    detail_zh: MUSA vLLM 0.28.1 上 Qwen4Exp 的 QSA/GDN 混合循环缓冲 KV Cache 需要关闭自动前缀缓存。
+  - param: --enforce-eager
+    reason: memory_fit
+    detail_en: On 2x48 GiB MTT S4000 cards (28.65 GiB weights/card), eager execution preserves KV cache headroom (252K tokens at 0.85 utilization) instead of reserving MUSA Graph capture pools.
+    detail_zh: 在 2×48 GiB MTT S4000（单卡权重 28.65 GiB）上采用 eager 模式以保留充足 KV Cache 空间（0.85 利用率下 252K tokens），避免 MUSA Graph 捕获池占满显存。
+  assets:
+  - file: assets/qwen4-35b-a3b-chat-template.tar.gz
+    sha256: c6bfd00dfe01b8456401a0fe7c7615504059b1660c8bb104d3673875e8f0706d
+    size_bytes: 3099
+    unpack_to: /opt/gpuworks/qwen4-35b-a3b
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count < 2:
+              return reject("needs at least 2 MTT S4000 GPUs (28.65 GiB weights/card at TP=2)")
+          if gpu.min_memory_gib < 44:
+              return reject("each MTT S4000 GPU requires 48 GiB memory")
+          return accept(gpu_memory_mib_per_device=41000, variables={"GPU_COUNT": gpu.count, "TP_SIZE": gpu.count, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream

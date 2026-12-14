@@ -163,6 +163,45 @@ func TestCreateTenantIsHeldToTheTenantCapacity(t *testing.T) {
 	}
 }
 
+// A limit that is not read yet refuses every creation with its own
+// refusal, whatever the tenants are, and creates nothing: before the
+// transaction, and in it when the capacity stopped being known in
+// between (a leadership term that ended). A creation given no limit
+// function creates nothing either.
+//
+//	go test -tags tenantguard ./internal/server/store -run TestCreateTenantRefusesWhileTheCapacityIsNotRead
+func TestCreateTenantRefusesWhileTheCapacityIsNotRead(t *testing.T) {
+	s := newTestStore(t)
+	t.Cleanup(func() { _ = s.Close() })
+	notRead := &TenantLimit{Max: 50, Refuse: messages.NewProductError("NOT_READ", "not read", nil), NotRead: true}
+	asked := 0
+	for name, limit := range map[string]func() *TenantLimit{
+		"before the transaction": func() *TenantLimit { return notRead },
+		"in the transaction": func() *TenantLimit {
+			asked++
+			if asked == 1 {
+				return &TenantLimit{Max: 50, Refuse: errFull}
+			}
+			return notRead
+		},
+	} {
+		_, err := s.CreateTenant(context.Background(), NewTenant{Slug: "east", Name: "East"}, limit)
+		var pe *messages.ProductError
+		if !errors.Is(err, ErrTenantCapacityNotRead) || errors.Is(err, ErrTenantCapacityReached) || !errors.As(err, &pe) || pe.Code() != "NOT_READ" {
+			t.Fatalf("%s: a creation while the capacity is not read = %v", name, err)
+		}
+		if tenantCount(t, s) != 1 || tenancyVersion(t, s) != OneTenantMarkerVersion {
+			t.Fatalf("%s: a refused creation created something", name)
+		}
+	}
+	if asked != 2 {
+		t.Fatalf("the limit was asked %d times, want before and in the transaction", asked)
+	}
+	if _, err := s.CreateTenant(context.Background(), NewTenant{Slug: "east", Name: "East"}, nil); !errors.Is(err, ErrTenantLimitMissing) || tenantCount(t, s) != 1 || tenancyVersion(t, s) != OneTenantMarkerVersion {
+		t.Fatalf("a creation given no limit = %v, %d tenants, tenancy marker %d", err, tenantCount(t, s), tenancyVersion(t, s))
+	}
+}
+
 // Two creations racing for the last place: exactly one is created, the
 // count being read inside each write transaction.
 func TestCreateTenantCountsInsideTheWriteTransaction(t *testing.T) {

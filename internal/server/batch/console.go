@@ -62,6 +62,10 @@ func (s *Service) CreateFromUpload(ctx context.Context, owner Owner, mr *multipa
 	if saved == nil {
 		return Batch{}, invalid("missing_required_parameter", "file", "file is required")
 	}
+	if class != "" && !owner.ChoosesPriorityClass {
+		s.discard(owner, saved)
+		return Batch{}, priorityClassRefused
+	}
 	if endpoint == "" {
 		if stats.MixedLine > 0 {
 			s.discard(owner, saved)

@@ -13,7 +13,23 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+// errMaterialNotInstalled marks a replicated consumer path or parent directory
+// that has not been materialized on disk yet. A file or directory that exists
+// with the wrong type, size or bytes, or a ReceiveCheckOnly file that is never
+// materialized by replication, is never this.
+var errMaterialNotInstalled = errors.New("material consumer path is not installed yet")
+
+// materialNotInstalled reports whether every cause of err is a replicated
+// consumer path that has not been materialized yet.
+func materialNotInstalled(err error) bool {
+	if every, joined := store.EveryBranch(err, materialNotInstalled); joined {
+		return every
+	}
+	return errors.Is(err, errMaterialNotInstalled)
+}
 
 // checkInstalledMaterialManifest is a read-only check of the receiver's
 // business paths. The caller separately verifies current membership, the
@@ -62,6 +78,9 @@ func checkInstalledMaterialManifestWithProgress(ctx context.Context, receiver *m
 			if catalog == nil {
 				catalog, err = openPlainMaterialDirectory(target, "catalog-packages")
 				if err != nil {
+					if errors.Is(err, os.ErrNotExist) {
+						return fmt.Errorf("%w: %v", errMaterialNotInstalled, err)
+					}
 					return err
 				}
 				defer func() { result = errors.Join(result, catalog.Close()) }()
@@ -74,9 +93,15 @@ func checkInstalledMaterialManifestWithProgress(ctx context.Context, receiver *m
 				return err
 			}
 			if err := checkMaterialExistingParent(target, file.Path); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("%w: %v", errMaterialNotInstalled, err)
+				}
 				return err
 			}
 			if err := verifyRootMaterial(ctx, target, file.Path, file.SHA256, file.Bytes); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("installed %s material %s: %w (%v)", file.Class, file.Path, errMaterialNotInstalled, err)
+				}
 				return fmt.Errorf("installed %s material %s differs: %w", file.Class, file.Path, err)
 			}
 			if checkedPackages[parts[1]] {
@@ -92,11 +117,24 @@ func checkInstalledMaterialManifestWithProgress(ctx context.Context, receiver *m
 				return err
 			}
 			checkedPackages[parts[1]] = true
-		case memberdata.ReceiveCheckOnly, memberdata.ReceiveFile:
+		case memberdata.ReceiveCheckOnly:
 			if err := checkMaterialExistingParent(target, file.Path); err != nil {
 				return err
 			}
 			if err := verifyRootMaterial(ctx, target, file.Path, file.SHA256, file.Bytes); err != nil {
+				return fmt.Errorf("installed %s material %s differs: %w", file.Class, file.Path, err)
+			}
+		case memberdata.ReceiveFile:
+			if err := checkMaterialExistingParent(target, file.Path); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("%w: %v", errMaterialNotInstalled, err)
+				}
+				return err
+			}
+			if err := verifyRootMaterial(ctx, target, file.Path, file.SHA256, file.Bytes); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("installed %s material %s: %w (%v)", file.Class, file.Path, errMaterialNotInstalled, err)
+				}
 				return fmt.Errorf("installed %s material %s differs: %w", file.Class, file.Path, err)
 			}
 		default:
@@ -124,6 +162,9 @@ func checkMaterialExistingParent(root *os.Root, name string) error {
 	for _, part := range strings.Split(path.Dir(name), "/") {
 		current = path.Join(current, part)
 		info, err := root.Lstat(current)
+		if errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return errors.New("installed material parent is not a plain directory")
 		}

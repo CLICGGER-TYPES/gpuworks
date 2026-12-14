@@ -130,14 +130,14 @@ afterEach(() => {
 test("flat catalog exposes loading, success, keyboard navigation, and chip filtering", async () => {
   let resolvePage!: (value: never) => void;
   api.inferenceTemplates = (() => new Promise((resolve) => { resolvePage = resolve as never; })) as never;
-  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", cc: "9.0" }])) as never;
-  api.inferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", cc: 9, category: "Data Center", architecture: "Hopper" }])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", display_name: "H100", cc: "9.0" }])) as never;
+  api.inferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", display_name: "H100", cc: 9, category: "Data Center", architecture: "Hopper" }])) as never;
   const { container } = renderList();
   assert.ok(screen.getByRole("status"));
   const importButton = screen.getByRole("button", { name: "Import Templates" });
   assert.ok(importButton.classList.contains("text-fg-on-primary-action"));
   assert.ok(importButton.querySelector('[data-slot="button-leading-icon"]'));
-  assert.ok(screen.getByRole("button", { name: "Edit chips" }).classList.contains("text-fg-default"));
+  assert.ok(screen.getByRole("button", { name: "Manage watched chips" }).classList.contains("text-fg-default"));
   resolvePage({ items: [upstreamModel], page: 1, page_size: 200, total: 1 } as never);
   assert.equal((await screen.findByText("DeepSeek Model")).textContent, "DeepSeek Model");
   const open = screen.getByRole("link", { name: "DeepSeek Model" });
@@ -155,7 +155,7 @@ test("catalog starts unfiltered, keeps organization logos and cross-organization
   api.inferenceTemplates = (async (query) => query.extra?.gpu
     ? { items: [{ ...upstreamModel, specs: [h100Spec] }], page: 1, page_size: 200, total: 1 }
     : { items: [upstreamModel, qwen], page: 1, page_size: 200, total: 2 }) as never;
-  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", cc: "9.0" }])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", display_name: "H100", cc: "9.0" }])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   const { container } = renderList();
 
@@ -180,7 +180,7 @@ test("catalog starts unfiltered, keeps organization logos and cross-organization
 
 test("catalog filters are labelled, start expanded, and retain chip and task choices when collapsed", async () => {
   api.inferenceTemplates = (async () => list([upstreamModel])) as never;
-  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", cc: "9.0" }])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", display_name: "H100", cc: "9.0" }])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   renderList();
   await screen.findByText("DeepSeek Model");
@@ -202,7 +202,7 @@ test("catalog filters are labelled, start expanded, and retain chip and task cho
 
 test("the filter header summarizes choices when open or closed and clears only the panel without toggling it", async () => {
   api.inferenceTemplates = (async () => list([upstreamModel])) as never;
-  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", cc: "9.0" }])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", display_name: "H100", cc: "9.0" }])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   renderList();
   await screen.findByText("DeepSeek Model");
@@ -285,10 +285,10 @@ test("an organization logo that fails to load falls back to colored initials, an
 test("my chips use short GPU names and reserve compute capability for an unknown vGPU model", async () => {
   api.inferenceTemplates = (async () => ({ items: [upstreamModel], page: 1, page_size: 200, total: 1 })) as never;
   api.detectedInferenceTemplateChips = (async () => list([
-    { vendor: "nvidia", name: "NVIDIA GeForce RTX 2080 Ti", cc: "7.5" },
-    { vendor: "nvidia", name: "Quadro RTX 8000", cc: "7.5" },
-    { vendor: "nvidia", name: "NVIDIA A40", cc: "8.6" },
-    { vendor: "nvidia", name: "NVIDIA vGPU-32GB", cc: "8.9" },
+    { vendor: "nvidia", name: "NVIDIA GeForce RTX 2080 Ti", display_name: "RTX 2080 Ti", cc: "7.5" },
+    { vendor: "nvidia", name: "Quadro RTX 8000", display_name: "RTX 8000", cc: "7.5" },
+    { vendor: "nvidia", name: "NVIDIA A40", display_name: "A40", cc: "8.6" },
+    { vendor: "nvidia", name: "NVIDIA vGPU-32GB", display_name: "vGPU 32GB · CC 8.9", cc: "8.9" },
   ])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   renderList();
@@ -301,6 +301,29 @@ test("my chips use short GPU names and reserve compute capability for an unknown
   assert.equal(screen.queryByRole("button", { name: /RTX 2080 Ti.*CC/ }) === null, true);
 });
 
+test("shared ?chip= URL for an unwatched catalog card renders a transient filter pill without polluting localStorage", async () => {
+  const h20Catalog = {
+    key: "v1~nvidia~aDIw~9~",
+    vendor: "nvidia",
+    name: "NVIDIA H20",
+    display_name: "H20",
+    cc: 9,
+    category: "data-center",
+    architecture: "Hopper",
+  };
+  api.inferenceTemplates = (async () => ({ items: [upstreamModel], page: 1, page_size: 200, total: 1 })) as never;
+  api.detectedInferenceTemplateChips = (async () => list([])) as never;
+  api.inferenceTemplateChips = (async () => list([h20Catalog])) as never;
+  renderCatalogFlow("/inference-templates?chip=" + encodeURIComponent(h20Catalog.key));
+
+  await screen.findByText("DeepSeek Model");
+  assert.ok(await screen.findByRole("button", { name: "H20" }), "unwatched shared catalog chip should be visible in filter bar");
+  assert.equal(screen.queryByText("No chip models"), null);
+  assert.equal(screen.queryByText(/no longer in your environment/i), null);
+  assert.equal(localStorage.getItem("gpuworks.inferenceTemplates.hypotheticalChips"), null);
+  assert.equal(localStorage.getItem("gpuworks.inferenceTemplates.customChips"), null);
+});
+
 test("operation counts intersect with the selected chip and engine", async () => {
   const multimodal = { ...upstreamModel, specs: [{ ...h100Spec, api: { operations: [{ type: "openai.image.generate", endpoint: "/v1/images", mode: "sync", request_encodings: ["json"], renderer: "image", response: "image" }] } }] };
   const text = { ...upstreamModel, id: 8, model_id: "qwen/text", display_title: "Text Model", specs: [ascendSpec] };
@@ -309,8 +332,8 @@ test("operation counts intersect with the selected chip and engine", async () =>
     ? { items: [multimodal, vector], page: 1, page_size: 200, total: 2 }
     : { items: [multimodal, text, vector], page: 1, page_size: 200, total: 3 }) as never;
   api.detectedInferenceTemplateChips = (async () => list([
-    { vendor: "nvidia", name: "NVIDIA H100", cc: "9.0" },
-    { vendor: "ascend", name: "Ascend 910B4" },
+    { vendor: "nvidia", name: "NVIDIA H100", display_name: "H100", cc: "9.0" },
+    { vendor: "ascend", name: "Ascend 910B4", display_name: "910B4" },
   ])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   renderList();
@@ -358,7 +381,7 @@ test("returning from any model detail restores the catalog organization and filt
     assert.equal(id, paddle.model_id);
     return paddle;
   }) as never;
-  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", cc: "9.0" }])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", display_name: "H100", cc: "9.0" }])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   const { container } = renderCatalogFlow();
 
@@ -1083,12 +1106,12 @@ test("saving a template in the editor shows the warnings the import returned", a
 test("a hypothetical AMD chip retains its architecture selector", async () => {
   api.inferenceTemplates = (async () => ({ items: [], page: 1, page_size: 200, total: 0 })) as never;
   api.detectedInferenceTemplateChips = (async () => list([])) as never;
-  api.inferenceTemplateChips = (async () => list([{ vendor: "amd", name: "AMD Radeon 8060S", category: "workstation-consumer", architecture: "RDNA 3.5", arch_id: "gfx1151" }])) as never;
+  api.inferenceTemplateChips = (async () => list([{ vendor: "amd", name: "AMD Radeon 8060S", display_name: "Radeon 8060S · gfx1151", category: "workstation-consumer", architecture: "RDNA 3.5", arch_id: "gfx1151" }])) as never;
   render(<I18nextProvider i18n={i18n}><MemoryRouter><InferenceTemplatesPage /></MemoryRouter></I18nextProvider>);
-  fireEvent.click(await screen.findByRole("button", { name: /Edit chips/ }));
-  const dialog = await screen.findByRole("dialog", { name: "Edit chips" });
+  fireEvent.click(await screen.findByRole("button", { name: /Manage watched chips/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Manage watched chips" });
   await userEvent.setup().click(within(dialog).getByRole("checkbox", { name: /gfx1151/ }));
-  fireEvent.click(within(dialog).getByRole("button", { name: "Save selection", exact: true }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save", exact: true }));
   const { loadHypotheticalChips } = await import("../src/pages/InferenceTemplatesPage.tsx");
   await waitFor(() => assert.equal(loadHypotheticalChips().some((chip) => chip.vendor === "amd" && chip.arch_id === "gfx1151"), true));
 });
@@ -1101,7 +1124,7 @@ test("chip filtering sends architecture to the server and accepts Go-only predic
     requested = query.extra;
     return { items: [model], page: 1, page_size: 200, total: 1 };
   }) as never;
-  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "amd", name: "Radeon 8060S", arch_id: "gfx1151" }])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "amd", name: "Radeon 8060S", display_name: "Radeon 8060S · gfx1151", arch_id: "gfx1151" }])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   renderList();
   await screen.findByText("Go regex model");
@@ -1136,23 +1159,23 @@ test("detail displays server support warnings and preferred engine without re-ev
 });
 
 test("removing the selected hypothetical chip clears its filter, persists removal, and preserves detected chips", async () => {
-  const hypothetical = { vendor: "amd", name: "AMD Radeon 8060S", arch_id: "gfx1151" };
+  const hypothetical = { vendor: "amd", name: "AMD Radeon 8060S", display_name: "Radeon 8060S · gfx1151", arch_id: "gfx1151" };
   localStorage.setItem("gpuworks.inferenceTemplates.hypotheticalChips", JSON.stringify([hypothetical]));
   api.inferenceTemplates = (async () => list([upstreamModel])) as never;
-  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", cc: "9.0" }])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", display_name: "H100", cc: "9.0" }])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   renderList();
   await screen.findByText("DeepSeek Model");
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: /Radeon 8060S/ }));
   assert.ok(screen.getByRole("button", { name: /Filters.*8060S/ }));
-  await user.click(screen.getByRole("button", { name: "Edit chips", exact: true }));
-  const picker = within(screen.getByRole("dialog", { name: "Edit chips" }));
+  await user.click(screen.getByRole("button", { name: "Manage watched chips", exact: true }));
+  const picker = within(screen.getByRole("dialog", { name: "Manage watched chips" }));
   assert.equal(picker.getByRole("checkbox", { name: /H100/ }).getAttribute("aria-disabled"), "true");
   await user.click(picker.getByRole("button", { name: "AMD", exact: true }));
   await user.click(picker.getByRole("checkbox", { name: /gfx1151/ }));
-  await user.click(picker.getByRole("button", { name: "Save selection" }));
-  await waitFor(() => assert.ok(screen.queryByRole("dialog", { name: "Edit chips" }) === null));
+  await user.click(picker.getByRole("button", { name: "Save" }));
+  await waitFor(() => assert.ok(screen.queryByRole("dialog", { name: "Manage watched chips" }) === null));
   assert.deepEqual(JSON.parse(localStorage.getItem("gpuworks.inferenceTemplates.hypotheticalChips")!), []);
   assert.ok(screen.queryByRole("button", { name: /8060S/ }) === null);
   assert.ok(screen.getByRole("button", { name: "Filters", exact: true }));
@@ -1162,6 +1185,81 @@ test("removing the selected hypothetical chip clears its filter, persists remova
   await screen.findByText("DeepSeek Model");
   assert.ok(screen.queryByRole("button", { name: /8060S/ }) === null);
   assert.ok(screen.getByRole("button", { name: "H100", exact: true }));
+});
+
+test("unwatching a custom chip removes it from the filter bar while keeping it in the picker until explicitly deleted", async () => {
+  const customChip = {
+    key: "v1~ascend~OTEwYzM~~",
+    vendor: "ascend",
+    name: "910C3",
+    display_name: "910C3",
+    source: "custom" as const,
+  };
+  localStorage.setItem("gpuworks.inferenceTemplates.hypotheticalChips", JSON.stringify([customChip]));
+  api.inferenceTemplates = (async () => list([upstreamModel])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([])) as never;
+  api.inferenceTemplateChips = (async () => list([
+    { key: "v1~ascend~OTEwYg~~", vendor: "ascend", name: "Ascend 910B", display_name: "910B", category: "domestic", architecture: "Ascend" },
+  ])) as never;
+  renderList();
+  await screen.findByText("DeepSeek Model");
+  assert.ok(screen.getByRole("button", { name: "910C3" }));
+
+  const user = userEvent.setup();
+  // Unwatch 910C3 and save -> disappears from filter bar, stays in customChips storage.
+  await user.click(screen.getByRole("button", { name: "Manage watched chips", exact: true }));
+  const picker1 = within(screen.getByRole("dialog", { name: "Manage watched chips" }));
+  await user.click(picker1.getByRole("checkbox", { name: /910C3/ }));
+  await user.click(picker1.getByRole("button", { name: "Save", exact: true }));
+  await waitFor(() => assert.equal(screen.queryByRole("dialog", { name: "Manage watched chips" }), null));
+  assert.equal(screen.queryByRole("button", { name: "910C3" }), null);
+  assert.deepEqual(JSON.parse(localStorage.getItem("gpuworks.inferenceTemplates.hypotheticalChips")!), []);
+  assert.equal(JSON.parse(localStorage.getItem("gpuworks.inferenceTemplates.customChips")!).length, 1);
+
+  // Reopen picker -> 910C3 is still present (unchecked) and can be explicitly deleted.
+  await user.click(screen.getByRole("button", { name: "Manage watched chips", exact: true }));
+  const picker2 = within(screen.getByRole("dialog", { name: "Manage watched chips" }));
+  assert.equal(picker2.getByRole("checkbox", { name: /910C3/ }).getAttribute("aria-checked"), "false");
+  await user.click(picker2.getByRole("button", { name: "Delete 910C3" }));
+  await user.click(picker2.getByRole("button", { name: "Save", exact: true }));
+  await waitFor(() => assert.equal(screen.queryByRole("dialog", { name: "Manage watched chips" }), null));
+  assert.deepEqual(JSON.parse(localStorage.getItem("gpuworks.inferenceTemplates.customChips")!), []);
+
+  // Reopen picker again -> 910C3 is completely gone.
+  await user.click(screen.getByRole("button", { name: "Manage watched chips", exact: true }));
+  const picker3 = within(screen.getByRole("dialog", { name: "Manage watched chips" }));
+  assert.equal(picker3.queryByRole("checkbox", { name: /910C3/ }), null);
+});
+
+test("saved custom chips promoted into the official catalog are pruned on load, and shared ?chip= resolves unwatched custom chips", async () => {
+  const promotedH20 = {
+    key: "v1~nvidia~aDIw~9~",
+    vendor: "nvidia",
+    name: "NVIDIA H20",
+    display_name: "H20",
+    cc: "9",
+    source: "custom" as const,
+  };
+  const unwatchedCustom = {
+    key: "v1~ascend~OTEwYzM~~",
+    vendor: "ascend",
+    name: "910C3",
+    display_name: "910C3",
+    source: "custom" as const,
+  };
+  localStorage.setItem("gpuworks.inferenceTemplates.customChips", JSON.stringify([promotedH20, unwatchedCustom]));
+  api.inferenceTemplates = (async () => list([upstreamModel])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([])) as never;
+  api.inferenceTemplateChips = (async () => list([
+    { key: "v1~nvidia~aDIw~9~", vendor: "nvidia", name: "NVIDIA H20", display_name: "H20", cc: 9, category: "data-center", architecture: "Hopper" },
+  ])) as never;
+
+  renderCatalogFlow("/inference-templates?chip=" + encodeURIComponent(unwatchedCustom.key));
+  await screen.findByText("DeepSeek Model");
+  assert.ok(await screen.findByRole("button", { name: "910C3" }), "shared ?chip= should show unwatched saved custom chip pill");
+  assert.equal(localStorage.getItem("gpuworks.inferenceTemplates.hypotheticalChips"), null);
+  const prunedCustom = JSON.parse(localStorage.getItem("gpuworks.inferenceTemplates.customChips")!);
+  assert.deepEqual(prunedCustom.map((c: { key: string }) => c.key), [unwatchedCustom.key]);
 });
 
 test("empty detail tabs keep the same compact illustration and explain what each tab lacks", async () => {

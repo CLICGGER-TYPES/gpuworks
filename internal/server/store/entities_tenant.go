@@ -93,7 +93,15 @@ type Tenant struct {
 	ID   TenantID `gorm:"primaryKey"`
 	Slug string   `gorm:"uniqueIndex;size:64;not null"`
 	Name string   `gorm:"size:128;not null"`
-	// CreatedAt is when the tenant was made. There is no UpdatedAt: nothing
-	// edits a tenant yet.
+	// CreatedAt is when the tenant was made.
 	CreatedAt time.Time
+	// DisabledAt is when the tenant was disabled, nil while it is enabled;
+	// DisableReason is why (admin, policy or security), set exactly when
+	// DisabledAt is (ADR 0100 decision 5, migration 318). Both are read and
+	// written only in account_state.go (budget
+	// account_state_reads_outside_refusal). Migration 318 adds the columns
+	// with the table's constraints: both empty together, the reason one of
+	// the three, and the default tenant never disabled.
+	DisabledAt    *time.Time
+	DisableReason *string `gorm:"size:16"`
 }

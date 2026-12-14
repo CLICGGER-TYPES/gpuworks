@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -262,5 +263,58 @@ func TestFleetCardsOfAReplicaSpanningCardsBesideASleeper(t *testing.T) {
 	}
 	if cards := fleet.Cards[c.node.ID]; cards[0].AwakeBytes <= 0 || cards[0].AwakeBytes != cards[1].AwakeBytes {
 		t.Fatalf("the replica's claim is not the same on both its cards: %+v", cards)
+	}
+}
+
+func TestUnindexedCardState(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		name   string
+		gpu    store.GPU
+		online bool
+		want   CardState
+	}{
+		{
+			name:   "online faulty unindexed card is unhealthy",
+			gpu:    store.GPU{Index: -1, Name: "RTX 3090", HealthStatus: "Error"},
+			online: true,
+			want:   CardUnhealthy,
+		},
+		{
+			name:   "online operator-allowed unindexed card is still unhealthy",
+			gpu:    store.GPU{Index: -1, Name: "RTX 3090", HealthStatus: "Error", SchedulingAllowedAt: &now},
+			online: true,
+			want:   CardUnhealthy,
+		},
+		{
+			name:   "online healthy unindexed card is still unhealthy",
+			gpu:    store.GPU{Index: -1, Name: "RTX 3090", HealthStatus: "Healthy"},
+			online: true,
+			want:   CardUnhealthy,
+		},
+		{
+			name:   "online held-outside unindexed card is held_outside",
+			gpu:    store.GPU{Index: -1, Name: "RTX 3090", HealthStatus: "Error", ForeignProcesses: `[{"pid":123,"name":"train"}]`},
+			online: true,
+			want:   CardHeldOutside,
+		},
+		{
+			name:   "offline unindexed card is offline",
+			gpu:    store.GPU{Index: -1, Name: "RTX 3090", HealthStatus: "Error"},
+			online: false,
+			want:   CardOffline,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := UnindexedCard(tc.gpu).State(tc.online); got != tc.want {
+				t.Fatalf("UnindexedCard(%+v).State(%v) = %q, want %q", tc.gpu, tc.online, got, tc.want)
+			}
+		})
+	}
+	// Listed (indexed) cards still respect CanTakeWork() via cardOf.
+	allowedIndexed := store.GPU{Index: 0, Name: "RTX 3090", HealthStatus: "Error", SchedulingAllowedAt: &now}
+	if got := cardOf(allowedIndexed).State(true); got != CardFree {
+		t.Fatalf("cardOf(operator-allowed indexed).State(true) = %q, want %q", got, CardFree)
 	}
 }

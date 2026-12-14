@@ -80,7 +80,7 @@ A distribution (the “Distribution” type in the table below) is a `{"name": c
 | `errors.api_errors` | Distribution | Product errors returned by the management API that day, counted by error code |
 | `errors.panics` | Distribution | Panics recovered that day, counted by the innermost platform function name where they occur (excluding files, line numbers, and arguments) |
 | `errors.images_failed` / `errors.model_files_failed` | Integer | Image replicas / model files in a failed state at report generation time |
-| `errors.protocol` | Distribution | Agent connection issues that day, counted by reason (`proto_mismatch`, `bad_token`, `stale_session`, `data_lane_unavailable`) |
+| `errors.protocol` | Distribution | Agent connection issues that day, counted by reason (`proto_mismatch`, `bad_token`, `stale_session`, `growth_refused`, `data_lane_unavailable`) |
 
 ## Publisher Notices
 
@@ -101,6 +101,6 @@ For design tradeoffs, see [ADR 0054](../adr/0054-usage-report-and-notices.md).
 
 <!-- translation-source-sha256: 7789f41d7e037afc3b815abf9c6e0b0fe50b61e2b3afbf1027f63ffa9a310dbb ## Never Sent -->
 
-<!-- translation-source-sha256: 24a2e74edda1246ffa07cd3f8a15c5fb2877c39e61d545f3e0b067414dabae02 ## Fields -->
+<!-- translation-source-sha256: 7d154ec6f58b2bd12c19f6468d158a4d407ebfe1bb1247df32e4448276f3dd04 ## Fields -->
 
 <!-- translation-source-sha256: ca9d04613cceffff57fb9f7ea48f9202cf0351a673ab0116f5d15a91ff809297 ## Publisher Notices -->

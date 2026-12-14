@@ -21,7 +21,7 @@ type batchConsole struct {
 }
 
 func consoleOwner(c api.BatchCaller) batch.Owner {
-	return batch.Owner{TenantID: uint(batchTenant(uint(c.Tenant))), UserID: c.UserID, All: c.All}
+	return batch.Owner{TenantID: uint(batchTenant(uint(c.Tenant))), UserID: c.UserID, All: c.All, ChoosesPriorityClass: c.ChoosesPriorityClass}
 }
 
 func (c batchConsole) List(caller api.BatchCaller, states []string, page, pageSize int) (dto.BatchPage, error) {
@@ -197,7 +197,7 @@ func consoleBatchError(err error) error {
 	}
 	out := &api.BatchError{Status: be.Status, Fallback: be.Message}
 	switch {
-	case be.Code == messages.ErrorBatchFileNotReplicated || be.Code == messages.ErrorBatchFileLost || be.Code == messages.ErrorBatchFileMemberUnavailable:
+	case be.Code == messages.ErrorBatchFileNotReplicated || be.Code == messages.ErrorBatchFileLost || be.Code == messages.ErrorBatchFileMemberUnavailable || be.Code == messages.ErrorActionNotAllowed:
 		out.Code, out.Params = be.Code, be.Params
 	case be.Status == http.StatusNotFound:
 		out.Code = api.ErrorBatchNotFound
@@ -216,6 +216,8 @@ func consoleBatchError(err error) error {
 		out.Params = map[string]any{"model": be.Model, "endpoint": be.Endpoint}
 	case be.Code == batch.CodePriorityClass:
 		out.Code = messages.ErrorPriorityClassNotFound
+	case be.Code == batch.CodeTenantDisabled:
+		out.Code = messages.ErrorTenantDisabled
 	case be.Code == batch.CodeBatchNotCancellable:
 		out.Code = api.ErrorBatchNotCancellable
 	case be.Status == http.StatusRequestEntityTooLarge:

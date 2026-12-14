@@ -41,6 +41,8 @@ func GatewayCredentialCheck(st *store.Store, signer *auth.TokenSigner) func(bear
 func credentialRefusal(bearer string, err error) (reason string, refused bool) {
 	var locked *platformTokenOwnerLocked
 	switch {
+	case errors.Is(err, errPlatformTokenTenantDisabled), errors.Is(err, store.ErrTenantDisabled):
+		return benchexec.CredentialTenantDisabled, true
 	case errors.Is(err, errPlatformTokenOwnerDisabled), errors.Is(err, store.ErrUserDisabled):
 		return benchexec.CredentialAccountDisabled, true
 	case errors.As(err, &locked), errors.Is(err, store.ErrAccountLocked):
@@ -69,6 +71,7 @@ var credentialRefusalEnglish = map[string]string{
 	benchexec.CredentialPlatformTokenInvalid: "The platform token the evaluation was created with expired or was deleted while it was queued. Run it again with a valid token.",
 	benchexec.CredentialAccountDisabled:      "The account that created the evaluation was disabled while it was queued. Ask an administrator to enable it, then run it again.",
 	benchexec.CredentialAccountLocked:        "The account that created the evaluation was locked while it was queued. Ask an administrator to unlock it, then run it again.",
+	benchexec.CredentialTenantDisabled:       "The tenant of the account that created the evaluation was disabled while it was queued. Ask a platform administrator to enable it, then run it again.",
 }
 
 func credentialRefusalFallback(reason any) string {

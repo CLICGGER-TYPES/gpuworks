@@ -13,6 +13,10 @@ const (
 	VendorHygon     = "hygon"
 	VendorApple     = "apple"
 	VendorKunlunxin = "kunlunxin"
+	VendorMetaX     = "metax"
+	VendorIluvatar  = "iluvatar"
+	// VendorMooreThreads is Moore Threads, whose runtime is MUSA.
+	VendorMooreThreads = "mthreads"
 )
 
 // FrameworkVendor returns the canonical vendor that owns a framework's
@@ -138,4 +142,57 @@ func RequiresVendorCatalogImage(vendor string) bool {
 func VendorBrand(vendor string) string {
 	spec, _ := vendorSpecOf(vendor)
 	return spec.brand
+}
+
+// TemplateMatchField returns the extra hardware fact ("cc", "arch_id", or "")
+// that inference-template predicates inspect for this vendor beyond vendor and
+// model name.
+func TemplateMatchField(vendor string) string {
+	spec, _ := vendorSpecOf(vendor)
+	return spec.templateMatchField
+}
+
+// StripDisplaySubBrand removes a leading vendor-declared sub-brand prefix
+// (such as "GeForce", "Quadro", or "Tesla" for NVIDIA) from a normalized GPU
+// name for concise display labels. If removing the prefix would leave an empty
+// string, the normalized name is returned unchanged.
+func StripDisplaySubBrand(vendor, name string) string {
+	fields := strings.Fields(NormalizeGPUName(name))
+	if len(fields) <= 1 {
+		return strings.Join(fields, " ")
+	}
+	spec, ok := vendorSpecOf(vendor)
+	if !ok || len(spec.displaySubBrands) == 0 {
+		return strings.Join(fields, " ")
+	}
+	for _, prefix := range spec.displaySubBrands {
+		if strings.EqualFold(fields[0], prefix) {
+			return strings.Join(fields[1:], " ")
+		}
+	}
+	return strings.Join(fields, " ")
+}
+
+// SuggestVendorByModelName returns a canonical vendor when name unambiguously
+// names a vendor or one of its product lines. Unlike InferVendor, it returns ""
+// when nothing matches or when more than one vendor matches (e.g. "Quadro P800"),
+// never defaulting to NVIDIA.
+func SuggestVendorByModelName(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ""
+	}
+	if canonical := NormalizeVendor(trimmed); canonical != "" {
+		return canonical
+	}
+	matched := ""
+	for _, spec := range vendorSpecs {
+		if spec.modelNameHint != nil && spec.modelNameHint(trimmed) {
+			if matched != "" {
+				return ""
+			}
+			matched = spec.id
+		}
+	}
+	return matched
 }

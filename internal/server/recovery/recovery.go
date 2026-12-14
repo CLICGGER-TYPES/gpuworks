@@ -219,7 +219,7 @@ func (r *Recoverer) recoverNode(ctx context.Context, node *store.Node, force boo
 		out.Recovered = true
 		return out, nil
 	}
-	if node.LastSeenAt == nil || node.State == store.NodeStateConnecting {
+	if !node.HasJoined() {
 		out.skip(messages.RecoverySkippedNeverConnected, "node has never connected")
 		return out, nil
 	}

@@ -306,6 +306,9 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeBenchmarkConflict(w, req.LoadOrigin, conflict)
 		return
 	}
+	if writeTenantDisabled(w, err) {
+		return
+	}
 	if errors.Is(err, store.ErrPriorityClassGone) {
 		writeProductError(w, http.StatusBadRequest, messages.ErrorPriorityClassNotFound, "no request priority class is named "+req.PriorityClass, nil)
 		return

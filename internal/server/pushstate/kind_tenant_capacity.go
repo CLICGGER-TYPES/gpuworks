@@ -19,7 +19,9 @@ import (
 // withdrawal, a clear or an override releases it. It limits only the
 // creation of a tenant (the store's CreateTenant counts the tenants in its
 // write transaction); a capacity below the tenants that exist changes none
-// of them.
+// of them. While no owner's table is in force the core holds the
+// installation to its default tenant (amended 2026-12-13): only a table in
+// force, null max_tenants included, lets a tenant be created.
 var tenantCapacityKind = &tableKind{
 	name:        extapi.KindTenantCapacity,
 	class:       extapi.Restrict,
@@ -107,10 +109,16 @@ func tenantCapacityOf(p *part) *TenantCapacity {
 // owner after the overrides (mergeMin; on a tie the owner first by id keeps
 // its refusal): a deleted one is released, a raised one counts at its
 // raised value. An owner that is down or no longer verifies counts: a
-// capacity never lapses. Nil when no owner sets one.
+// capacity never lapses. The core's default, only the default tenant, when
+// no installed owner's table is in force; nil when the tables in force set
+// none (a null max_tenants, or every one released by an override).
 func (s *State) combineTenantCapacityLocked(overrides map[ownerKind]map[string]*Override) *TenantCapacity {
+	parts := s.sortedParts(extapi.KindTenantCapacity, false)
+	if len(parts) == 0 {
+		return tenantCapacityNotSet
+	}
 	var out *TenantCapacity
-	for _, p := range s.sortedParts(extapi.KindTenantCapacity, false) {
+	for _, p := range parts {
 		c := tenantCapacityOf(p)
 		if c == nil {
 			continue

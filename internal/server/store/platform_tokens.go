@@ -186,6 +186,11 @@ var ErrInvalidPlatformToken = errors.New("invalid platform token")
 // secret's holder learns it: the row is found by the secret's hash.
 var errPlatformTokenOwnerDisabled = fmt.Errorf("%w: %w", ErrInvalidPlatformToken, ErrUserDisabled)
 
+// errPlatformTokenTenantDisabled is VerifyPlatformToken's answer for a token
+// of a disabled tenant (ErrTenantDisabled, answered as TENANT_DISABLED, ADR
+// 0100 decision 5).
+var errPlatformTokenTenantDisabled = fmt.Errorf("%w: %w", ErrInvalidPlatformToken, ErrTenantDisabled)
+
 // VerifyPlatformToken answers the token's row and its user. A refused token
 // is ErrInvalidPlatformToken; a failed read is returned wrapped, so the
 // caller can tell "send another token" from "send the request again". The
@@ -218,7 +223,14 @@ func (s *Store) VerifyPlatformToken(presented string) (*PlatformToken, *User, er
 	if v.token.ExpiresAt != nil && !now.Before(*v.token.ExpiresAt) {
 		return nil, nil, ErrInvalidPlatformToken
 	}
-	// A disabled or locked user's tokens are refused (ADR 0100 decision 1).
+	// A disabled tenant's tokens are refused, from the snapshot (ADR 0100
+	// decision 7), and so are a disabled or locked user's (decision 1).
+	if err := s.TenantRefusal(v.token.TenantID); err != nil {
+		if errors.Is(err, ErrTenantDisabled) {
+			return nil, nil, errPlatformTokenTenantDisabled
+		}
+		return nil, nil, fmt.Errorf("read tenant state: %w", err)
+	}
 	// The cached user is as new as the cache entry (platformTokenCacheTTL);
 	// disabling or locking through this store forgets the user's entries in
 	// the same process.

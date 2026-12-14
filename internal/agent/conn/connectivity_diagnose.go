@@ -43,7 +43,7 @@ func connectionReason(err error) string {
 	var rejected *RejectError
 	if errors.As(err, &rejected) {
 		switch rejected.Reason {
-		case "bad_token", "proto_mismatch", "stale_session":
+		case "bad_token", "proto_mismatch", "stale_session", "growth_refused":
 			return rejected.Reason
 		}
 		return "transport"
@@ -172,7 +172,7 @@ func DiagnoseConnectivity(ctx context.Context, creds Credentials, log *slog.Logg
 
 func safeRejectReason(raw string) string {
 	switch strings.TrimSpace(raw) {
-	case "bad_token", "proto_mismatch", "stale_session":
+	case "bad_token", "proto_mismatch", "stale_session", "growth_refused":
 		return strings.TrimSpace(raw)
 	}
 	return "transport"

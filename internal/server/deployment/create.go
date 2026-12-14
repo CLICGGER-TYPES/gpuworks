@@ -88,7 +88,24 @@ type CreatedDeployment struct {
 // earlier), the server picks again instead of refusing with
 // AUTOMATIC_PLACEMENT_STALE: there is no client choice to report as stale. A
 // create that names its node keeps the conflict.
+//
+// A caller outside the default tenant reads a refusal (tenantRefusal) and
+// the warnings without the platform's addresses, paths and storages.
 func (s *Service) Create(ctx context.Context, caller Caller, req dto.DeployRequest) (*CreatedDeployment, error) {
+	created, err := s.create(ctx, caller, req)
+	if caller.Tenant == store.DefaultTenantID {
+		return created, err
+	}
+	if err != nil {
+		return nil, tenantRefusal(err)
+	}
+	for i := range created.Warnings {
+		created.Warnings[i].Params, _ = withoutCodeFleetParams(created.Warnings[i].Code, created.Warnings[i].Params)
+	}
+	return created, nil
+}
+
+func (s *Service) create(ctx context.Context, caller Caller, req dto.DeployRequest) (*CreatedDeployment, error) {
 	if err := caller.check(); err != nil {
 		return nil, err
 	}
@@ -120,6 +137,9 @@ func pickWentStale(err error) bool {
 
 // CreateRowError reports conflicts detected while committing a deployment row.
 func CreateRowError(err error) error {
+	if errors.Is(err, store.ErrTenantDisabled) {
+		return conflict(messages.TenantDisabled())
+	}
 	if errors.Is(err, store.ErrDeploymentTemplateSelectionGone) {
 		return conflict(wrapProductError(messages.ErrorDeploymentTemplateSelectionGone, err.Error(), nil, err))
 	}

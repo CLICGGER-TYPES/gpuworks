@@ -48,7 +48,7 @@ const (
 // migration 261 on every database. Neither table is referenced by a foreign
 // key.
 func addTenants(db *gorm.DB) error {
-	if err := db.AutoMigrate(&Tenant{}); err != nil {
+	if err := db.AutoMigrate(&tenantV257{}); err != nil {
 		return err
 	}
 	if err := db.Exec(`INSERT INTO tenants (id, slug, name, created_at) SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM tenants WHERE id = ?)`,
@@ -73,6 +73,18 @@ func writeTenancyMarker(db *gorm.DB) error {
 // this build, in the caller's transaction (ADR 0071 decision 16). A marker
 // of that name at v or above is left as it is: a version is never lowered,
 // and the build that wrote it stays named.
+// tenantV257 is the tenants table as migration 257 creates it, frozen: the
+// state columns are migration 318's, added with their constraints, so a new
+// database and an upgraded one end with the same table.
+type tenantV257 struct {
+	ID        TenantID `gorm:"primaryKey"`
+	Slug      string   `gorm:"uniqueIndex;size:64;not null"`
+	Name      string   `gorm:"size:128;not null"`
+	CreatedAt time.Time
+}
+
+func (tenantV257) TableName() string { return "tenants" }
+
 func writeCoreMarker(db *gorm.DB, name string, v int) error {
 	return db.Exec(`INSERT INTO plugin_markers (name, version, written_by, updated_at) VALUES (?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET version = excluded.version, written_by = excluded.written_by, updated_at = excluded.updated_at

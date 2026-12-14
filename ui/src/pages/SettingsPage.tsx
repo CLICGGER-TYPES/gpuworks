@@ -35,6 +35,7 @@ import PrioritySettingsCard, { PRIORITY_ANCHOR } from "./settings/PrioritySettin
 import AICard, { externalHost } from "./settings/AIConfigCard";
 import ExperienceCard, { EXPERIENCE_ANCHOR } from "./settings/ExperienceCard";
 import { consoleExtensions, isExtensionTab, mergeSettingsCards, mergeSettingsTabs, type ResolvedSettingsCard, type ResolvedSettingsTab } from "../extensions";
+import { useExperienceAvailable } from "../extensions/featureAccess";
 import { FeatureSlot, useExtensionAvailability, useViewerIsAdmin } from "../extensions/shell";
 
 const { Text } = Typography;
@@ -48,12 +49,25 @@ export { externalHost };
  * working. Console extensions' tabs (ui/src/extensions) follow these, and
  * their cards follow a built-in tab's own cards, each under its own fragment.
  */
+
+export function GeneralSettingsCards({ active }: { active: boolean }) {
+  const experienceAvailable = useExperienceAvailable();
+  return (
+    <>
+      <BrandingCard />
+      {active && <UpdatesCard />}
+      <ServerListenCard />
+      {experienceAvailable && <ExperienceCard />}
+    </>
+  );
+}
+
 type SettingsTab = { key: string; anchors: string[]; cards: (active: boolean) => ReactNode };
 const SETTINGS_TABS: SettingsTab[] = [
   {
     key: "general",
     anchors: [BRANDING_ANCHOR, "updates", EXPERIENCE_ANCHOR],
-    cards: (active) => <><BrandingCard />{active && <UpdatesCard />}<ServerListenCard /><ExperienceCard /></>,
+    cards: (active) => <GeneralSettingsCards active={active} />,
   },
   { key: "pull", anchors: ["pull-settings"], cards: () => <PullSettingsCard /> },
   {

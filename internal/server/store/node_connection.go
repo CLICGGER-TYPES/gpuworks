@@ -18,6 +18,16 @@ func (n *Node) ConnectionStateForSession(connected bool) string {
 	return n.ConnectionState()
 }
 
+// HasJoined reports whether the node has ever joined: the server accepted a
+// session of its agent, which recorded when it was seen and moved it out of
+// connecting for good. A node registered and given its token but never
+// connected has neither. Call it on a stored row, never on the projection
+// (ConnectionStateForSession), which shows a joined node connecting while
+// it waits for its agent.
+func (n *Node) HasJoined() bool {
+	return n != nil && n.LastSeenAt != nil && n.State != NodeStateConnecting
+}
+
 // AwaitsReconnection reports a node, as a client is shown it, that is in ADR
 // 0074's wait for its agent: shown connecting because its stored state is
 // online and this process holds no session for it, seen before, and not an

@@ -34,7 +34,7 @@ func (a *apiHandlers) listModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !query.paged {
-		writeJSON(w, http.StatusOK, dto.NewList(modelsMatching(a.modelDTOs(models), query, filter, order)))
+		writeJSON(w, http.StatusOK, dto.NewList(modelsForTenant(requestTenant(r), modelsMatching(a.modelDTOs(models), query, filter, order)...)))
 		return
 	}
 	writeJSON(w, http.StatusOK, modelPage(a.modelDTOs(models), query, filter, order))
@@ -269,7 +269,23 @@ func (a *apiHandlers) getModel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.modelDTO(m, true))
+	writeJSON(w, http.StatusOK, modelsForTenant(requestTenant(r), a.modelDTO(m, true))[0])
+}
+
+// modelsForTenant is models as a caller of tenant reads them. The models
+// are the platform's catalog, the same for every tenant, but where their
+// files lie is the fleet's: a caller outside the default tenant gets no
+// nodes[] and no storages[] (ADR 0099 decision 6), as the paged list and
+// the template weight models leave them out for everyone. The filters have
+// already been applied to the full rows, so a presence filter means the same
+// for every tenant.
+func modelsForTenant(tenant store.TenantID, models ...dto.Model) []dto.Model {
+	if tenant != store.DefaultTenantID {
+		for i := range models {
+			models[i].Nodes, models[i].Storages = nil, nil
+		}
+	}
+	return models
 }
 
 func (a *apiHandlers) syncModelToNode(w http.ResponseWriter, r *http.Request) {

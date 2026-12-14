@@ -104,13 +104,19 @@ func (t *TenantStore) DeleteBatchFile(id string) error {
 }
 
 // CreateBatch records a new batch of the tenant and its metadata in one
-// transaction and announces it once committed.
+// transaction and announces it once committed; ErrTenantDisabled while the
+// tenant is disabled.
 func (t *TenantStore) CreateBatch(b *Batch, metadata map[string]string) error {
 	if b.CreatedAt.IsZero() {
 		b.CreatedAt = time.Now().UTC()
 	}
 	b.TenantID = t.id
 	err := t.db().Transaction(func(tx *gorm.DB) error {
+		// A disabled tenant submits no new batch (ADR 0100 decision 5); the
+		// ones it submitted before run on.
+		if err := tenantRefusalTx(tx, t.id); err != nil {
+			return err
+		}
 		if err := requirePriorityClass(tx, b.PriorityClass); err != nil {
 			return err
 		}

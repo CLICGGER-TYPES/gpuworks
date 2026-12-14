@@ -154,3 +154,35 @@ func TestConsoleManifestCarriesFeaturesNavAndBanners(t *testing.T) {
 		t.Fatalf("manifest after the source changed: %s", rec.Body)
 	}
 }
+
+func TestConsoleManifestExperienceAvailable(t *testing.T) {
+	cases := []struct {
+		name string
+		exp  Experience
+		want bool
+	}{
+		{"unwired", nil, false},
+		{"cluster_member_refusal", ClusterMemberExperience{}, false},
+		{"single_server_offered", &fakeExperience{}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newTokenRig(t, func(d *Deps) { d.Experience = tc.exp })
+			rec := rig.do(rig.session, "GET", "/api/v1/console/manifest", "")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("manifest = %d %s", rec.Code, rec.Body)
+			}
+			hasField := strings.Contains(rec.Body.String(), `"experience_available":true`)
+			if hasField != tc.want {
+				t.Fatalf("experience_available wire present=%t, want %t: %s", hasField, tc.want, rec.Body)
+			}
+			var m dto.ConsoleManifest
+			if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+				t.Fatal(err)
+			}
+			if m.ExperienceAvailable != tc.want {
+				t.Fatalf("decoded ExperienceAvailable=%t, want %t", m.ExperienceAvailable, tc.want)
+			}
+		})
+	}
+}

@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { ConsoleIcon } from "./ui-kit/consoleIcons";
 import type { ReactNode } from "react";
-import type { ManifestActions } from "./extensions/featureAccess";
+import type { ConsoleOffer, ManifestActions } from "./extensions/featureAccess";
 
 export interface NavItem {
   key: string;
@@ -25,6 +25,12 @@ export interface NavItem {
    * read.
    */
   reads?: readonly string[];
+  /**
+   * A page the server offers by a flag of the console manifest of its own
+   * (ConsoleOffer): the menu shows the entry only once the manifest has
+   * answered with it, besides what action asks.
+   */
+  offer?: ConsoleOffer;
 }
 
 export interface NavGroup {
@@ -81,14 +87,17 @@ export const navGroups: NavGroup[] = [
     { key: "/logs", icon: icon(ConsoleIcon.logs), labelKey: "navigation.logs", reads: ["logs.read"] },
     { key: "/settings", icon: icon(ConsoleIcon.settings), labelKey: "navigation.settings", reads: ["settings.read"] },
     // Only a platform administrator manages tenants: the manifest lists
-    // tenants.manage to them alone (ADR 0136 decision 11.7).
-    { key: "/tenants", icon: icon(ConsoleIcon.tenants), labelKey: "tenants:menu", action: "tenants.manage" },
+    // tenants.manage to them alone, and offers the page only while a
+    // tenant can be created or one besides the default exists (ADR 0136
+    // decision 11.7, amended 2026-12-13).
+    { key: "/tenants", icon: icon(ConsoleIcon.tenants), labelKey: "tenants:menu", action: "tenants.manage", offer: "tenants" },
   ] },
 ];
 
 /** isNavItemAllowed checks the actions a core entry needs against the console manifest. */
 export function isNavItemAllowed(item: NavItem, manifest: ManifestActions): boolean {
   if (item.action && (manifest.state !== "answered" || !manifest.actions.has(item.action))) return false;
+  if (item.offer && (manifest.state !== "answered" || !manifest.offers?.has(item.offer))) return false;
   if (!item.reads) return true;
   if (manifest.state === "pending") return false;
   return manifest.state === "unread" || item.reads.some((action) => manifest.actions.has(action));
@@ -96,11 +105,11 @@ export function isNavItemAllowed(item: NavItem, manifest: ManifestActions): bool
 
 /**
  * navGroupsFor drops the entries the viewer may not use, as the console
- * manifest lists their actions (NavItem.action and NavItem.reads). A group
- * left with no entries stays, for extension entries filed under it;
- * nonEmptyNavGroups drops it once they are merged. Nothing is judged here:
- * the server computes the actions, and the menu only leaves out what they
- * do not list.
+ * manifest lists their actions (NavItem.action and NavItem.reads) and the
+ * pages it offers (NavItem.offer). A group left with no entries stays, for
+ * extension entries filed under it; nonEmptyNavGroups drops it once they
+ * are merged. Nothing is judged here: the server computes the actions and
+ * the offers, and the menu only leaves out what they do not list.
  */
 export function navGroupsFor(groups: readonly NavGroup[], manifest: ManifestActions): NavGroup[] {
   return groups.map((group) => ({ ...group, items: group.items.filter((item) => isNavItemAllowed(item, manifest)) }));

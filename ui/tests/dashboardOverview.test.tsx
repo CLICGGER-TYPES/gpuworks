@@ -603,10 +603,22 @@ test("three vendors are all listed without a fold; a vendor without a logo is na
   const rows = [...models.querySelectorAll(".dashboard-model-row")];
   assert.equal(rows.length, 3);
   ok(!rows.some((row) => row.classList.contains("is-more")), "no fold at three vendors");
-  assert.deepEqual(rows.map((row) => row.querySelector("img")?.getAttribute("alt") ?? row.querySelector(".dashboard-vendor-mark")?.textContent), ["AMD", "Kunlunxin", "Unknown Vendor"]);
+  assert.deepEqual(rows.map((row) => row.querySelector("img")?.getAttribute("alt") ?? row.querySelector(".dashboard-vendor-mark")?.textContent), ["AMD", "Kunlunxin", "MetaX"]);
   assert.deepEqual(rows.slice(0, 2).map((row) => row.querySelector("img")?.parentElement?.className), ["vendor-mark vendor-mark-ink-dark", "vendor-mark vendor-mark-ink-light"], "dashboard marks carry the ink class for the original artwork");
-  assert.equal(rows[2].querySelector("img"), null, "an unknown vendor has no logo, only its name");
+  assert.equal(rows[2].querySelector("img"), null, "MetaX has no artwork, so its localized name is shown");
   assert.equal(rows[2].querySelector(".dashboard-model-name")?.textContent, "Unidentified", "a card without a name is grouped as unidentified");
+});
+
+test("an unregistered vendor uses the unknown-vendor fallback while MetaX keeps its registered name", async () => {
+  stub();
+  api.gpus = async () => ({ items: [card("mx", "MXC550", "metax", 64), card("future", "F1", "acme", 8)], overview: { total: 2, allocation: {} } }) as never;
+  renderPage();
+  const models = await waitFor(() => { const element = panel("Hardware")?.querySelector(".dashboard-models"); ok(element?.querySelector(".dashboard-model-row")); return element!; });
+  const rows = [...models.querySelectorAll(".dashboard-model-row")];
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].querySelector(".dashboard-vendor-mark")?.textContent, "MetaX");
+  assert.equal(rows[1].querySelector(".dashboard-vendor-mark")?.textContent, "Unknown Vendor");
+  assert.equal(rows[1].querySelector(".dashboard-model-name")?.textContent, "F1");
 });
 
 test("four vendors fold the last two into one counted row", async () => {

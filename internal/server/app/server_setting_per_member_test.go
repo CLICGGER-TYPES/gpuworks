@@ -171,3 +171,47 @@ func containsCode(body []byte, code string) bool {
 	}
 	return json.Unmarshal(body, &got) == nil && got.Code == code
 }
+
+// On a cluster member, GET /api/v1/server/listen must advertise editable:false,
+// per_member:true and non-self restart_mode so the console disables edits
+// instead of letting the operator submit a PUT that always fails with 409
+// SERVER_SETTING_PER_MEMBER.
+func TestAClusterMemberReportsListenAsPerMemberReadOnly(t *testing.T) {
+	base, _ := perMemberApp(t, &recordingRuntime{member: true})
+	token := login(t, base)
+	code, body := status(t, http.MethodGet, base+"/api/v1/server/listen", token, nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/v1/server/listen = %d %s", code, body)
+	}
+	var got struct {
+		Editable       bool   `json:"editable"`
+		PerMember      bool   `json:"per_member"`
+		RestartPending bool   `json:"restart_pending"`
+		RestartMode    string `json:"restart_mode"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decode %s: %v", body, err)
+	}
+	if got.Editable || !got.PerMember || got.RestartPending || got.RestartMode != "command" {
+		t.Fatalf("cluster member listen = %+v (raw: %s), want editable=false per_member=true restart_pending=false restart_mode=command", got, body)
+	}
+
+	// Single server keeps editable=true, per_member=false and self restart.
+	singleBase, _ := perMemberApp(t, nil)
+	singleToken := login(t, singleBase)
+	code, body = status(t, http.MethodGet, singleBase+"/api/v1/server/listen", singleToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("single GET /api/v1/server/listen = %d %s", code, body)
+	}
+	var singleGot struct {
+		Editable    bool   `json:"editable"`
+		PerMember   bool   `json:"per_member"`
+		RestartMode string `json:"restart_mode"`
+	}
+	if err := json.Unmarshal(body, &singleGot); err != nil {
+		t.Fatalf("decode %s: %v", body, err)
+	}
+	if !singleGot.Editable || singleGot.PerMember || singleGot.RestartMode != "self" {
+		t.Fatalf("single server listen = %+v (raw: %s), want editable=true per_member=false restart_mode=self", singleGot, body)
+	}
+}

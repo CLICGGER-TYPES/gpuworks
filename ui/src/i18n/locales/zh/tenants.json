@@ -13,7 +13,8 @@
     "actions": "操作"
   },
   "state": {
-    "enabled": "已启用"
+    "enabled": "已启用",
+    "disabled": "已停用"
   },
   "rename": "重命名",
   "renameTenant": "重命名 {{name}}",
@@ -36,5 +37,28 @@
     "name": "名称",
     "submit": "保存"
   },
-  "renamed": "租户已重命名。"
+  "renamed": "租户已重命名。",
+  "disable": "停用",
+  "disableTenant": "停用 {{name}}",
+  "enable": "启用",
+  "enableTenant": "启用 {{name}}",
+  "reason": {
+    "admin": "管理员",
+    "policy": "策略",
+    "security": "安全"
+  },
+  "disabledSince": "{{reason}}，自 {{time}}",
+  "disableDialog": {
+    "title": "停用 {{name}}",
+    "effect": "用户立即登出，凭据被拒，不再开始新的工作；运行中的照常运行。",
+    "replicas": "节点故障失去的副本在租户重新启用之前不会补上。",
+    "reason": "原因",
+    "submit": "停用"
+  },
+  "disabled": "已停用 {{name}}。",
+  "enableConfirm": {
+    "title": "启用 {{name}}？",
+    "effect": "用户可以重新登录，凭据恢复可用，等待的副本会被放置。"
+  },
+  "enabled": "已启用 {{name}}。"
 }

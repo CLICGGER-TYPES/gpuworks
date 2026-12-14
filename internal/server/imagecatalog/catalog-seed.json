@@ -1,7 +1,7 @@
 {
   "schema_version": 7,
-  "catalog_version": "2026-12-10.ac73dc39",
-  "sha256": "04f21e71c483457f87d2b6389104a0666d8d96f60d93f82b88beb468c4bbd5c7",
+  "catalog_version": "2026-12-12.2147de23",
+  "sha256": "e24702be7b864023232d5a101b7f64a3d157bd3c1a7abc589eb52d65009cc1a8",
   "series": [
     {
       "name": "Basalt · CUDA",
@@ -239,6 +239,19 @@
             "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.12-r2"
           ],
           "notes": "K100 等海光 DCU 的 sglang 档，含 diffusion 依赖。DCU 的 fa3 注意力后端要求 KV 页大小为 64，推理目录的 spec 必须带 --page-size 64，否则第一次 forward 就 崩且容器进程挂住不退出。\nrequires: engine, diffusion, overlays"
+        },
+        {
+          "name": "dtk26.04-sglang0.5.23-r3",
+          "image_ref": "gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r3",
+          "engine_version": "0.5.23",
+          "framework_version": "26.04",
+          "arch": "amd64",
+          "registry_sources": [
+            "quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r3",
+            "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r3"
+          ],
+          "auto_select": "manual",
+          "notes": "海光 DCU（K100_AI gfx928 与 BW1000 gfx936）SGLang 0.5.23 档（手动选用，面向 LLM/VLM/GDN/MoE； SGLang Diffusion 负载请继续使用默认档 dtk26.04-sglang0.5.12-r2——上游 0.5.23 原件缺少 sglang[diffusion] 完整依赖且 K100_AI 实测 Wan2.1 multimodal_gen 加载 transformer 触发段错误）。 r3 起从镜像 OCI Config.Env 移除了上游原件硬编码的 BW 专用 ROCBLAS_TENSILE_LIBPATH 与 GPU_ARCHS （避免 K100_AI 首次 GEMM 报 library_gpu5/TensileLibrary.dat 崩溃），并在 K100_AI 真机验证 Dense（Qwen3-0.6B）、VLM M-RoPE（Qwen3-VL-4B）、GDN（Qwen3.5-9B）与 MoE align 算子通过。 内置 Qwen4/GLM-5.3-Flash/DeepSeek-V4.1-Flash-1017 兼容与投机解码补丁、BW1000 W8A8 MoE 调优配置 （E=256/N=256 与 E=36/N=2048）、13-in-1 single-CTA MoE align、融合 hc_mix/mHC、1D/2D M-RoPE、 宽向量 BF16 lm_head、LightOp 融合 silu_mul_quant、GDN float32 a/b 与跨层索引缓存、BF16-MFMA Hadamard-128 与标准 TP+EP W4A8 DeepGEMM、gfx936 DSV4.1 INT8 hipBLASLt 算子，以及 --reasoning-parser / --tool-call-parser 同开修复。 DCU 的 fa3/kpool 注意力后端要求 --page-size 64，容器启动前需 source /opt/hyhal/env.sh。\nrequires: engine, diffusion, overlays"
         }
       ]
     },
@@ -512,6 +525,27 @@
             "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-vllm-omni0.34.0-r1"
           ],
           "notes": "omni 档，vllm 0.34.0 + vllm-omni 0.34.0（transformers \u003c5.23、accelerate 1.13.0、 diffusers 0.42.0），取舍同 cuda13.0-vllm-omni0.30.0，只有 amd64。给 vllm-omni 独家支持的 负载用（SenseNova-U1.6 的文生图与图像编辑、Qwen3-TTS 等），普通负载请用默认档。 与 0.30 档的配方差异：opentelemetry-* 整套对齐到 1.45.2（base 的 1.40.0 低于 vllm 与 vllm-omni 的 \u003e=1.45.1），base 自带 lmcache 的 \u003c=1.40.0 钉子因此成为声明过的 pip check 冲突； opencv-python 约束到 base 的 opencv-python-headless 版本；补丁里 vllm 的 001、002，omni 的 002、003 在 0.34 上不适用或上游已修，按 PATCHES_NOT_APPLICABLE / OMNI_PATCHES_NOT_APPLICABLE 声明（原因见 README 补丁表），omni 的 001（--omni 旁路）已重新定位。与上游官方 omni 镜像 的差异：不重编 LMCache，不另装 cuDNN 9.25.1 预加载（上游为 Qwen-Image 2.1 的像素门加的）。 真机：RTX 4090 与 RTX 3090 上 SenseNova-U1.6 的 FP8 文生图与编辑通过，不带 --omni 时普通 文本模型照常起服务。\nrequires: engine, engine_import, omni, indextts2_frontend, voxcpm, mooncake, overlays, audit",
+          "vllm_omni": true
+        }
+      ]
+    },
+    {
+      "name": "vLLM Omni · MUSA",
+      "engine": "vllm-omni",
+      "purpose": "inference",
+      "framework": "musa",
+      "versions": [
+        {
+          "name": "musa5.1.0-s4000-vllm-omni0.30.0-r2",
+          "image_ref": "gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm-omni0.30.0-r2",
+          "engine_version": "0.30.0",
+          "framework_version": "5.1.0",
+          "arch": "amd64",
+          "registry_sources": [
+            "quay.io/gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm-omni0.30.0-r2",
+            "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm-omni0.30.0-r2"
+          ],
+          "notes": "vLLM-Omni 0.30.0 on MUSA 5.1.0 for MTT S4000 (arch mp_22 / Chunxiao), Linux amd64. Hardware-validated on 4x MTT S4000 (host driver 5.2.0-server) running MiniMax-H3 (FL2VA 64B joint video+audio generation via /v1/videos/sync: 640x360, 4s, 24fps H.264 + 32kHz stereo AAC in 344s, peak VRAM 25,105 MiB/GPU). Includes MUSAOmniPlatform torch_musa detection, vLLM 0.30-\u003e0.28.1 shims, Python 3.10 duplex slots fix, CPU AudioVAE fallback, and blocking MUSA SequentialOffloadHook D2H.\nrequires: engine, omni, mooncake\nmodel: s4000",
           "vllm_omni": true
         }
       ]
@@ -849,6 +883,26 @@
           "framework_version": "13.0",
           "arch": "amd64",
           "registry_digest": "sha256:7101f82edb338dbb5657d8368b3e9e6b2fc517c2bd5ec278c62531c97bb94c5f"
+        }
+      ]
+    },
+    {
+      "name": "vLLM · MUSA",
+      "engine": "vllm",
+      "purpose": "inference",
+      "framework": "musa",
+      "versions": [
+        {
+          "name": "musa5.1.0-s4000-vllm0.28.1.dev29-r2",
+          "image_ref": "gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm0.28.1.dev29-r2",
+          "engine_version": "0.28.1.dev29",
+          "framework_version": "5.1.0",
+          "arch": "amd64",
+          "registry_sources": [
+            "quay.io/gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm0.28.1.dev29-r2",
+            "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm0.28.1.dev29-r2"
+          ],
+          "notes": "vLLM 0.28.1.dev29 on MUSA 5.1.0 for MTT S4000 (arch mp_22 / Chunxiao), Linux amd64. Hardware-validated on MTT S4000 (host driver 5.2.0-server) across Qwen3.5-27B-GPTQ-Int4, Qwen3.8-27B-FP8, Qwen3.5-35B-A3B-GPTQ-Int4, Qwen4-35B-A3B-FP8, Qwen3.5-122B-A10B-GPTQ-Int4, Qwen3.8-Flash-Next-FP8, Qwen3-Embedding-8B, and Qwen3.5-0.8B, plus TP, PP, engine_sleep (with FULL_DECODE_ONLY MUSA Graph), and vllm-mooncake PD disaggregation. Carries native mp_22 cumem_allocator and _musa_fast_quant extensions, PyNccl libmccl.so.2 backend, mooncake-transfer-engine-musa 0.3.14, and Qwen4Exp support.\nrequires: engine, mooncake\nmodel: s4000"
         }
       ]
     },

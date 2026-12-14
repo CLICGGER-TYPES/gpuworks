@@ -73,12 +73,14 @@ func (s *State) overridesLocked() map[ownerKind]map[string]*Override {
 }
 
 // sortedParts are the parts of kind whose owner is installed (and, with
-// verified, verifies), by owner id.
+// verified, verifies), by owner id. A kind only modules push counts only
+// the parts of owners compiled into this server as modules.
 func (s *State) sortedParts(kind string, verified bool) []*part {
 	var out []*part
+	modulesOnly := kindNamed(kind) != nil && kindNamed(kind).modulesOnly
 	for k, p := range s.parts {
 		installed, ok := s.reg.installed(k.owner)
-		if k.kind != kind || !installed || verified && !ok {
+		if k.kind != kind || !installed || verified && !ok || modulesOnly && !s.reg.module(k.owner) {
 			continue
 		}
 		out = append(out, p)

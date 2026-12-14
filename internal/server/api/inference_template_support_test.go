@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
@@ -190,9 +191,12 @@ func TestTemplateRecommendationScopeWire(t *testing.T) {
 	add("mixed-node", "online", store.GPU{Vendor: "nvidia", Name: "H100", ComputeCapability: "9.0"}, store.GPU{Vendor: "amd", Name: "Radeon 8060S", ArchID: "gfx1151"})
 	add("offline-node", "offline", store.GPU{Vendor: "amd", Name: "Radeon 8060S", ArchID: "gfx1151"})
 	h := &apiHandlers{d: Deps{Store: st}}
+	// The node scope takes nodes.read as well, which a default-tenant
+	// member has.
+	member := auth.Claims{UserID: 2, Username: "member", Role: "user", TenantID: uint(store.DefaultTenantID)}
 	request := func(query string) (int, []byte) {
 		rec := httptest.NewRecorder()
-		h.listInferenceTemplateIndex(rec, httptest.NewRequest(http.MethodGet, "/api/v1/inference-templates/index"+query, nil))
+		h.listInferenceTemplateIndex(rec, as(httptest.NewRequest(http.MethodGet, "/api/v1/inference-templates/index"+query, nil), member))
 		return rec.Code, rec.Body.Bytes()
 	}
 	for _, tc := range []struct {

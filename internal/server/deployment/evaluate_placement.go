@@ -14,6 +14,10 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
 )
 
+// reasonPlanFailed is a candidate whose launch could not be planned; its
+// message is the planning error's own text.
+const reasonPlanFailed = "plan_failed"
+
 // evaluateAutomaticPlacement answers placement_mode=auto for a single-node,
 // single-replica draft the way the controller will place it: the eligible
 // nodes are ranked from bulk reads (planning.RankPool, the deployment's
@@ -93,7 +97,7 @@ func (s *Service) evaluateAutomaticPlacement(ctx context.Context, tenant store.T
 			continue
 		}
 		if planErr != nil {
-			entry.Reason = dto.ScheduleReason{Code: "plan_failed", Message: planErr.Error()}
+			entry.Reason = dto.ScheduleReason{Code: reasonPlanFailed, Message: planErr.Error()}
 			candidates = append(candidates, entry)
 			continue
 		}

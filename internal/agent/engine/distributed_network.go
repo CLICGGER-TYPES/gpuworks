@@ -26,8 +26,9 @@ const vllmHostIPEnv = "VLLM_HOST_IP"
 var distributedSocketInterfaceEnv = map[string][]string{
 	accelerator.VendorNVIDIA: {"GLOO_SOCKET_IFNAME", "NCCL_SOCKET_IFNAME"},
 	// RCCL reads the NCCL_* names.
-	accelerator.VendorAMD:    {"GLOO_SOCKET_IFNAME", "NCCL_SOCKET_IFNAME"},
-	accelerator.VendorAscend: {"GLOO_SOCKET_IFNAME", "HCCL_SOCKET_IFNAME", "TP_SOCKET_IFNAME"},
+	accelerator.VendorAMD:          {"GLOO_SOCKET_IFNAME", "NCCL_SOCKET_IFNAME"},
+	accelerator.VendorAscend:       {"GLOO_SOCKET_IFNAME", "HCCL_SOCKET_IFNAME", "TP_SOCKET_IFNAME"},
+	accelerator.VendorMooreThreads: {"GLOO_SOCKET_IFNAME", "MCCL_SOCKET_IFNAME"},
 }
 
 // socketInterfaceEnvFor is the variables to fill on this node. A vendor with

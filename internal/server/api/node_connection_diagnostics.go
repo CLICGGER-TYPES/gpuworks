@@ -52,7 +52,7 @@ func (a *apiHandlers) nodeConnectionDiagnostics(w http.ResponseWriter, r *http.R
 		}
 	}
 	switch node.LastRejectReason {
-	case "bad_token", "proto_mismatch", "stale_session":
+	case "bad_token", "proto_mismatch", "stale_session", "growth_refused":
 		out.LastRejectReason, out.LastRejectAt = node.LastRejectReason, utcTimePtr(node.LastRejectAt)
 	}
 	agentCheck, attempted := a.nodeConnectionAgentReport(r.Context(), node, &out)

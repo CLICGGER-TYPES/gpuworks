@@ -249,7 +249,8 @@
     "accelerator_device_selection_required": "{{vendor}} 启动前必须明确分配 GPU。",
     "launch_features_unknown": "无法检查 {{vendor}} 的启动命令功能，请提供可识别的引擎入口或结构化启动参数。",
     "image_driver_too_old": "节点的 NVIDIA 驱动 {{driver}} 低于 {{framework}} {{framework_version}} 镜像 {{image}} 要求的 {{minimum_driver}}。请把驱动升级到 {{minimum_driver}} 或更高版本，或更换节点。",
-    "count_limit_reached": "等待中：已达到租户上限，{{dimension}}最多 {{limit}}（已占用 {{used}}，还需 {{asked}}）。用量下降或上限提高后副本才会启动；运行中的不会被停止。"
+    "count_limit_reached": "等待中：已达到租户上限，{{dimension}}最多 {{limit}}（已占用 {{used}}，还需 {{asked}}）。用量下降或上限提高后副本才会启动；运行中的不会被停止。",
+    "tenant_disabled": "等待中：租户已停用。平台管理员启用租户后副本才会启动，运行中的不会被停止。"
   },
   "placementReason": {
     "node_cordoned": "该节点已停止调度。请恢复它的调度或选择其他节点。",
@@ -371,6 +372,7 @@
     "inferenceTemplateGpuUnverified": "当前节点 GPU 未在推理模板中验证，将使用同场景档位",
     "modelRegistered": "模型已登记",
     "modelLookupFailed": "查询已登记模型失败：{{detail}}",
+    "templateModelNotRegistered": "没有已登记的模型对应此模板规格，请选择已登记的模型，或请平台管理员登记。",
     "modelRegisterFailed": "模型登记失败：{{detail}}",
     "selectWeightSource": "选择模型来源",
     "selectWeightSourceDescription": "选择用于登记模型权重的来源。",

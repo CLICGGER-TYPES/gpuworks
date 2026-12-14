@@ -13,6 +13,8 @@ import {
   type Node,
 } from "../api";
 import PageHeader from "../components/PageHeader";
+import { manifestGrants, useConsoleActions } from "../extensions/featureAccess";
+import { Notice } from "../ui-kit/Notice";
 import { APIError, apiErrorText } from "../apiError";
 import RoutingPolicyHelp from "../components/RoutingPolicyHelp";
 import DeployBasicStep from "./deploy/DeployBasicStep";
@@ -171,8 +173,11 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
   const routingPolicies = usePolling(api.routingPolicies, 0);
   // The timeout an empty start timeout field follows is its placeholder: the
   // one the server resolved for the draft without a deployment value (the
-  // template's or the cluster's), else the cluster's own setting.
-  const settings = usePolling(api.settings, 0);
+  // template's or the cluster's), else the cluster's own setting, which is
+  // read only by a viewer the manifest lets read the settings.
+  const { manifest } = useConsoleActions();
+  const readsSettings = manifestGrants(manifest, "settings.read");
+  const settings = usePolling(() => (readsSettings ? api.settings() : Promise.resolve(null)), 0, [readsSettings]);
   const clusterStartTimeoutSec =
     Number(settings.data?.deployment?.start_timeout_sec) > 0
       ? Number(settings.data?.deployment?.start_timeout_sec)
@@ -235,9 +240,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
   // in (see useDeployDraftSetup); nothing is evaluated before.
   const draftReady = useDeployDraftSetup({
     form,
-    request: opened?.draft.deployment ?? {},
-    templateKeys: opened?.draft.template_param_keys,
-    revision: opened?.draft.revision ?? "",
+    draft: opened?.draft,
     profile: engineProfile,
     modalities: selectedModel?.input_modalities ?? [],
     settled: Boolean(opened) && !engines.loading && !selectedModelRead.loading,
@@ -319,6 +322,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
     selection: selectedTemplateSpec,
     engineProfile,
     adoptedKey: opened ? templateSpecKey(opened.draft.deployment) : undefined,
+    mayRegister: manifestGrants(manifest, "models.create"),
   });
   const { runtimeSeries, autoResolutionText, inferenceSeries } =
     useDeployImageState({
@@ -430,6 +434,9 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
               navigate(`/inference-templates/${selectedTemplate.model_id}`)
             }
           />
+        )}
+        {weightSource.unregistered && (
+          <Notice tone="warning" title={t("action.templateModelNotRegistered")} />
         )}
         <DeployMovedFlagsNotice
           moved={evalResult?.moved}
@@ -558,6 +565,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
         onRetest={weightSource.retestSource}
         onCancel={() => weightSource.setModalOpen(false)}
         onConfirm={weightSource.confirm}
+        mayRegister={weightSource.mayRegister}
       />
     </div>
   );

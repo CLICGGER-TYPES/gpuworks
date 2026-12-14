@@ -36,13 +36,13 @@ func (o CheckOutcome) String() string {
 
 // PasswordCheckOutcome is the outcome of an AuthenticateUser error: nil is
 // accepted; rejected credentials (ErrNotFound) and an account refusal
-// (ErrUserDisabled, ErrAccountLocked) are refused; any other error is the
-// store's, and decides nothing.
+// (ErrTenantDisabled, ErrUserDisabled, ErrAccountLocked) are refused; any
+// other error is the store's, and decides nothing.
 func PasswordCheckOutcome(err error) CheckOutcome {
 	switch {
 	case err == nil:
 		return CheckAccepted
-	case errors.Is(err, ErrNotFound), errors.Is(err, ErrUserDisabled), errors.Is(err, ErrAccountLocked):
+	case errors.Is(err, ErrNotFound), errors.Is(err, ErrTenantDisabled), errors.Is(err, ErrUserDisabled), errors.Is(err, ErrAccountLocked):
 		return CheckRefused
 	}
 	return CheckUnchecked

@@ -118,8 +118,9 @@ func (s *serverSettings) Listen() dto.ServerListen {
 	out := dto.ServerListen{
 		Console: nonNil(saved.Console), Agent: nonNil(saved.Agent), Gateway: nonNil(saved.Gateway),
 		ConfigPath: s.cfg.ConfigPath,
-		Editable:   s.cfg.ConfigPath != "" && !s.cfg.ListenOverridden,
+		Editable:   s.cfg.ConfigPath != "" && !s.cfg.ListenOverridden && !s.clusterMember,
 		Overridden: s.cfg.ListenOverridden,
+		PerMember:  s.clusterMember,
 		Running:    []dto.ServerBinding{},
 	}
 	for _, b := range s.cfg.bindings() {
@@ -129,7 +130,7 @@ func (s *serverSettings) Listen() dto.ServerListen {
 		out.RestartPending = !sameBindings(serverconfig.Bindings(saved), s.cfg.bindings())
 	}
 	out.RestartMode, out.RestartCommand = "command", s.restartCommand()
-	if s.restart != nil {
+	if s.restart != nil && !s.clusterMember {
 		out.RestartMode, out.RestartCommand = "self", ""
 	}
 	return out
