@@ -92,30 +92,36 @@ func (a *apiHandlers) tenantCreateRefusal(tenants int64) *messages.ProductError 
 	return nil
 }
 
-// tenantsOffered reports whether the console offers the tenants page to
-// claims (ADR 0136 decision 11.7, amended 2026-12-13): the caller may take
-// tenants.manage, and a tenant can be created now or one besides the
-// default tenant exists. An installation that cannot create tenants and
-// never did shows no tenants page; one that has tenants keeps it to see and
-// rename them. The existence is one read along the primary key, made only
-// for a caller that may manage tenants and only when no tenant can be
-// created. A failed read offers nothing and is logged: the rest of the
-// manifest still answers, and the next read asks again.
-func (a *apiHandlers) tenantsOffered(ctx context.Context, claims auth.Claims) bool {
-	if a.d.Store == nil || !claims.May(auth.ActionTenantsManage) {
+// tenancyInUse reports whether the console names tenants to claims at all
+// (ADR 0136 decisions 11.7 and 11.10, amended and added 2026-12-13): the
+// caller is outside the default tenant, a tenant can be created now, or one
+// besides the default tenant exists. An installation that cannot create
+// tenants and never did names none: it shows neither the tenants page nor
+// the tenant in the account menu; one that has tenants keeps both. The
+// existence is one read along the primary key, made only for a caller in the
+// default tenant, only when no tenant can be created, and only until it
+// finds one: tenants are never deleted, so a found tenant is latched. A
+// failed read names nothing and is logged unless the request went away: the
+// rest of the manifest still answers, and the next read asks again.
+func (a *apiHandlers) tenancyInUse(ctx context.Context, claims auth.Claims) bool {
+	if a.d.Store == nil {
 		return false
 	}
-	if a.tenantCreateRefusal(1) == nil {
+	if !claims.InDefaultTenant() || a.otherTenantSeen.Load() || a.tenantCreateRefusal(1) == nil {
 		return true
 	}
 	page, err := a.d.Store.TenantDirectory(ctx, store.DefaultTenantID, 1)
 	if err != nil {
-		if a.d.Log != nil {
+		if a.d.Log != nil && ctx.Err() == nil {
 			a.d.Log.Warn("console manifest: reading whether a tenant besides the default exists failed", "error", err)
 		}
 		return false
 	}
-	return len(page.Tenants) > 0
+	if len(page.Tenants) == 0 {
+		return false
+	}
+	a.otherTenantSeen.Store(true)
+	return true
 }
 
 // platformChangeRefusal is the refusal the server's limit gives every

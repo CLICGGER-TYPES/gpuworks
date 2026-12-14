@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -55,7 +56,9 @@ func unknownTenantAccount(slug, username string) string {
 // 400 FIELD_INVALID when it is given more than once and 404
 // TENANT_NOT_FOUND when no tenant has the slug, both answered here with ok
 // false. Knowing a slug shows the tenant's name; there is no list of
-// tenants (ADR 0136 decision 3).
+// tenants (ADR 0136 decision 3). An installation that names no tenants
+// (tenancyInUse, ADR 0136 decision 11.10) answers its default tenant's
+// page as /login: the form signs in to it, and the page names no tenant.
 func (a *apiHandlers) signInPageTenant(w http.ResponseWriter, r *http.Request) (page *dto.SignInTenant, ok bool) {
 	values, present := r.URL.Query()["tenant"]
 	if !present {
@@ -77,6 +80,10 @@ func (a *apiHandlers) signInPageTenant(w http.ResponseWriter, r *http.Request) (
 	if !found {
 		writeProductError(w, http.StatusNotFound, ErrorTenantNotFound, "no tenant has this slug", map[string]any{"slug": values[0]})
 		return nil, false
+	}
+	// A tenant besides the default already shows that tenants are in use.
+	if tenant.ID == store.DefaultTenantID && !a.tenancyInUse(r.Context(), auth.Claims{}) {
+		return nil, true
 	}
 	return &dto.SignInTenant{Slug: tenant.Slug, Name: tenant.Name}, true
 }

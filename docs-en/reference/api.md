@@ -166,7 +166,7 @@ Success returns HTTP 200 and sets `gpuworks_session` through `Set-Cookie`. Examp
 For a complete request example, see [Set the Address and Log In](api-conventions.md#1-设置地址并登录).
 
 `auth/me` returns current user information and the length a new password must have, in the form `{"id":1,"username":"admin","display_name":"","role":"admin","local_admin":true,"can_set_display_name":true,"password_policy":{"min_length":8,"max_length":128},"tenant":{"id":1,"slug":"default","name":"Default","sign_in_path":"/login"}}`.
-`tenant` is the tenant the account is in, which is the tenant of the session whatever sign-in page it started from; the console shows from it which tenant the caller is signed in to. `tenant.sign_in_path` is that tenant's sign-in page (`/login` for the default tenant, `/t/<slug>/login` for any other), where the console returns after signing out.
+`tenant` is the tenant the account is in, which is the tenant of the session whatever sign-in page it started from; when the console manifest gives `tenant_shown`, the console shows from it, in the account menu, which tenant the caller is signed in to (an installation that has only the default tenant and can create no other shows none). `tenant.sign_in_path` is that tenant's sign-in page (`/login` for the default tenant, `/t/<slug>/login` for any other), where the console returns after signing out.
 `display_name` is the account's [display name](#显示名), `""` when it has none. `can_set_display_name` says whether the current request can change its own display name with `PUT /api/v1/auth/display-name`: `true` for a login session of an account linked to no external identity; always `false` for a platform API token. The console offers the entry by it alone.
 `local_admin` says whether this request has the plugin host's local administrator floor (see [Installable extensions](../dev/extensions.md#本地管理员兜底)): it is `true` only for a user whose role is `admin`, who is marked a local administrator in the database, and who calls with a login session; a platform API token always reads `false`. It is for display only.
 The Cookie is set to `HttpOnly` and `SameSite=Lax` and stores an opaque session credential, not a JWT.
@@ -196,7 +196,7 @@ An identity connector is an extension module that integrates the site's identity
 | `entries[].icon` | The icon name the connector gave, returned as is; the field is reserved, and the console does not show it today |
 | `entries[].url` | The button's link: the server's sign-in start |
 | `refusal` | Why this browser's last sign-in through a connector was refused: a product message `{code, params, message}` (like the evaluation endpoints' product messages: `message` is the English fallback, empty for `SERVICE_UNAVAILABLE`, and the console shows localized text from `code` and `params`); absent when there is none. It comes from the refusal cookie (see below), and its code is always one in the table below |
-| `tenant` | With `?tenant=<slug>`, the tenant this sign-in page signs in to, `{slug, name}`; the default tenant's `/login` (no parameter) has no such field. A slug no tenant has (an empty one included) returns `404 TENANT_NOT_FOUND` (`params.slug`), and the parameter given more than once returns `400 FIELD_INVALID`. Only someone who knows a slug sees the tenant's name; there is no list of tenants. Connector entries appear on every tenant's sign-in page, and a sign-in through a connector lands in the tenant its sign-in ticket names, whatever the page (ADR 0136 decision 4) |
+| `tenant` | With `?tenant=<slug>`, the tenant this sign-in page signs in to, `{slug, name}`; the default tenant's `/login` (no parameter) has no such field, and neither has `?tenant=default` on an installation that has only the default tenant and can create no other (where the console manifest gives no `tenant_shown`). A slug no tenant has (an empty one included) returns `404 TENANT_NOT_FOUND` (`params.slug`), and the parameter given more than once returns `400 FIELD_INVALID`. Only someone who knows a slug sees the tenant's name; there is no list of tenants. Connector entries appear on every tenant's sign-in page, and a sign-in through a connector lands in the tenant its sign-in ticket names, whatever the page (ADR 0136 decision 4) |
 | `notice` | When `local_password` is `local_admin` and no connector is available now, why nobody but the local administrators can sign in, for the sign-in page to say: `{code:"IDENTITY_SOURCES_UNAVAILABLE", message}` when connectors offer entries that are not available now (their feature is locked or hidden), `{code:"IDENTITY_SOURCES_NOT_CONFIGURED", message}` when no connector offers one at all; absent otherwise |
 
 A connector whose feature is locked or hidden is not listed in `entries`. The sign-in page renders only this answer: whether the password form is shown or folded, and what refusal is shown, are the server's to decide; parameters in the address bar have no effect.
@@ -344,7 +344,7 @@ A display name is an optional, human-readable name on an account ([ADR 0135](../
 
 ## Tenants (Tenants)
 
-A platform administrator creates tenants here, reads them, renames them, and disables and enables them ([ADR 0136](../adr/0136-tenant-accounts-sign-in-and-compatibility.md) decision 11, [ADR 0100](../adr/0100-account-and-tenant-states.md) decision 5). All six routes take the action `tenants.manage` (platform scope, administrator level), so only a platform administrator calls them: a member of the default tenant gets `403 ADMINISTRATOR_REQUIRED`, and a caller of another tenant (its administrators included) gets `403 ACTION_NOT_ALLOWED{action}`, so a tenant's own administrator cannot enable its tenant. Tenants are never deleted.
+A platform administrator creates tenants here, reads them, renames them, and disables and enables them ([ADR 0136](../adr/0136-tenant-accounts-sign-in-and-compatibility.md) decision 11, [ADR 0100](../adr/0100-account-and-tenant-states.md) decision 5); while no extension sets a tenant capacity no tenant can be created, and existing tenants are unaffected (see below). All six routes take the action `tenants.manage` (platform scope, administrator level), so only a platform administrator calls them: a member of the default tenant gets `403 ADMINISTRATOR_REQUIRED`, and a caller of another tenant (its administrators included) gets `403 ACTION_NOT_ALLOWED{action}`, so a tenant's own administrator cannot enable its tenant. Tenants are never deleted.
 
 | Method | Path | Description | Authentication |
 |---|---|---|---|
@@ -3265,7 +3265,8 @@ Fields of `GET /api/v1/console/manifest`:
 | `actions[]` | The core [actions](#路由的动作) the caller may perform now, in vocabulary order: its role ceiling less the action restrictions extensions pushed; a platform administrator's are every action. They are there for the console to hide the entries it may not use without a rule of its own; the console does not read them yet |
 | `banners[]` | Notices shown at the top of every page `{id, severity, message, link?, ack_key?}`; `severity` is `info` / `warning` / `danger` (any other value is returned as `info`), and `message` is a product message `{code, params?, message}`; a notice with `ack_key` can be acknowledged by the user, the console remembers the acknowledged keys per user and no longer shows a notice with the same key, and a new key from the source shows it again (`ack_key` is letters, digits and `._:-`, at most 128 characters; one that does not match is not returned) |
 | `experience_available` | Boolean (omitted when `false`); `true` when this server offers the experience environment. Omitted (`false`) on control-plane cluster members or builds without an experience launcher, so the console hides the Settings card without probing `/api/v1/experience` |
-| `tenants_available` | Boolean (omitted when `false`); `true` when the caller has `tenants.manage` and a tenant can be created now or a tenant besides the default exists. The console shows the tenants menu by it; omitted while no extension sets a tenant capacity and only the default tenant exists |
+| `tenants_available` | Boolean (omitted when `false`); `true` when the caller has `tenants.manage` and a tenant can be created now or a tenant besides the default exists. The console offers the tenants menu and page by it; omitted while no extension sets a tenant capacity and only the default tenant exists |
+| `tenant_shown` | Boolean (omitted when `false`); `true` when the caller is outside the default tenant, or a tenant can be created now, or a tenant besides the default exists, whatever the role. The console shows by it the caller's tenant (the `tenant` of `/auth/me`) in the account menu; omitted while no extension sets a tenant capacity and only the default tenant exists |
 
 ### Whether GPU capacity is known
 
@@ -3299,9 +3300,9 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 7ae8acca216279098a34525c80901b74f6492b544cc6d558c193896ba98ec6c6 ## Auth -->
 
-<!-- translation-source-sha256: c230333f033c01685c109fb32e8e7afe4af6028079c2e50bc7d7cd633bd0df36 ### Login Request and Response -->
+<!-- translation-source-sha256: 9f79d18ddf2ad496a66e9d62f9f424de0c190905da1e157b77793b7affaa559a ### Login Request and Response -->
 
-<!-- translation-source-sha256: 9aae584aea96b4c56cfbdab8a60903d0b52e44a137e1be3fce61abf90d13c0c0 ### Signing In Through an Identity Connector -->
+<!-- translation-source-sha256: de61f66f67627b104f91d982c5f49a808696b2c4dba7168d0e1b1e8853da89f8 ### Signing In Through an Identity Connector -->
 
 <!-- translation-source-sha256: b26548164d91b2d41c179b5ef6fedb60752e9e7d8fec52834d2501a918c40e0a ### Change Password -->
 
@@ -3315,7 +3316,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: d7b8c565993febbdb2a8ad2f3dfa244ca866e8e352f32a3ddd2436db4cd1fadb ### Display names -->
 
-<!-- translation-source-sha256: 20794155fd0472a0d16cd123edc6f856957aa38e56151c6a63d591ab18734d21 ## Tenants (Tenants) -->
+<!-- translation-source-sha256: 2cc98d517ea05848adf152a696e2ea1641bb82978ddd0a8b8824fd8af8013d15 ## Tenants (Tenants) -->
 
 <!-- translation-source-sha256: 48a0c94b53207706c7017f75767e0bd759b2bcc47956e2c6b81c5e49f04bdabf ### Disabling and enabling a tenant -->
 
@@ -3497,6 +3498,6 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: d165e28fac9686bd08a6e4968e9add5a71fd8bf776c2829702a9e1fe306253c2 ## Route and Contract Maintenance -->
 
-<!-- translation-source-sha256: 06723226348acce3c477b143aefd017285d9d1270c9e43faa2b1e0c0bd22634c ### Console manifest and extension routes -->
+<!-- translation-source-sha256: d65dbd4c9b00102a056a19caac4fde96089538620edb3076bf4e51586634f40d ### Console manifest and extension routes -->
 
 <!-- translation-source-sha256: 3b39ae121cdbd7a4964c45d1deacffa4a4772f5ddd32c4530ca202ffcd247aef ### Whether GPU capacity is known -->

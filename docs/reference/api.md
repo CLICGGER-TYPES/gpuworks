@@ -166,7 +166,7 @@ JSON 字段按 [API 规范](api-conventions.md) 使用 snake_case，例如 `node
 完整请求示例见[设置地址并登录](api-conventions.md#1-设置地址并登录)。
 
 `auth/me` 返回当前用户信息和新密码的长度要求，结构为 `{"id":1,"username":"admin","display_name":"","role":"admin","local_admin":true,"can_set_display_name":true,"password_policy":{"min_length":8,"max_length":128},"tenant":{"id":1,"slug":"default","name":"Default","sign_in_path":"/login"}}`。
-`tenant` 是账号所在的租户，也就是会话所在的租户，不论从哪个登录页开始；控制台据此显示登录后实际所在的租户。`tenant.sign_in_path` 是这个租户的登录页（默认租户是 `/login`，别的租户是 `/t/<slug>/login`），控制台退出登录后回到这里。
+`tenant` 是账号所在的租户，也就是会话所在的租户，不论从哪个登录页开始；控制台清单给出 `tenant_shown` 时，控制台据此在账号菜单显示登录后实际所在的租户（只有默认租户、也不能建别的租户的安装不显示）。`tenant.sign_in_path` 是这个租户的登录页（默认租户是 `/login`，别的租户是 `/t/<slug>/login`），控制台退出登录后回到这里。
 `display_name` 是账号的[显示名](#显示名)，没有时为 `""`。`can_set_display_name` 表示当前请求能否用 `PUT /api/v1/auth/display-name` 改自己的显示名：用登录会话访问、且账号没有链接任何外部身份时为 `true`；平台 API Token 总是 `false`。控制台只按它决定是否给出入口。
 `local_admin` 表示当前请求是否享有插件宿主的本地管理员兜底（见[可安装扩展](../dev/extensions.md#本地管理员兜底)）：只有角色为 `admin`、库里标记为本地管理员、且用登录会话访问时才为 `true`；平台 API Token 总是 `false`。它只用于显示。
 Cookie 设置为 `HttpOnly`、`SameSite=Lax`，其中保存的是不透明会话凭证，不是 JWT。
@@ -197,7 +197,7 @@ Cookie 设置为 `HttpOnly`、`SameSite=Lax`，其中保存的是不透明会话
 | `entries[].icon` | 连接器给出的图标名，原样返回；这是预留字段，控制台目前不显示它 |
 | `entries[].url` | 按钮链接，即 server 的登录起点 |
 | `refusal` | 这个浏览器上一次经连接器登录被拒的原因，是一条产品消息 `{code, params, message}`（同评估接口的产品消息：`message` 是英文兜底文字，`SERVICE_UNAVAILABLE` 时为空，界面按 `code` 与 `params` 显示本地化文字）；没有时不出现。来自拒绝 Cookie（见下文），码只会是下表之一 |
-| `tenant` | 带 `?tenant=<slug>` 时，这个登录页登录到的租户 `{slug, name}`；默认租户的 `/login`（不带参数）没有这个字段。没有租户用这个 slug（含空值）时回答 `404 TENANT_NOT_FOUND`（`params.slug`），参数给了不止一次时回答 `400 FIELD_INVALID`。知道 slug 才能看到租户的名字，没有租户列表。连接器的入口出现在每个租户的登录页上，经连接器登录落在登录工单写明的租户，与登录页无关（ADR 0136 决策 4） |
+| `tenant` | 带 `?tenant=<slug>` 时，这个登录页登录到的租户 `{slug, name}`；默认租户的 `/login`（不带参数）没有这个字段，只有默认租户、也不能建别的租户的安装（控制台清单不给 `tenant_shown` 时）对 `?tenant=default` 同样不给。没有租户用这个 slug（含空值）时回答 `404 TENANT_NOT_FOUND`（`params.slug`），参数给了不止一次时回答 `400 FIELD_INVALID`。知道 slug 才能看到租户的名字，没有租户列表。连接器的入口出现在每个租户的登录页上，经连接器登录落在登录工单写明的租户，与登录页无关（ADR 0136 决策 4） |
 | `notice` | `local_password` 为 `local_admin` 而现在没有可用的连接器时，登录页说明除本地管理员外没人能登录的原因：连接器提供了入口但现在不可用（功能被锁定或隐藏）时为 `{code:"IDENTITY_SOURCES_UNAVAILABLE", message}`，根本没有连接器提供入口时为 `{code:"IDENTITY_SOURCES_NOT_CONFIGURED", message}`；其他时候不出现 |
 
 所属功能被锁定或隐藏的连接器不出现在 `entries` 里。登录页只按这份答复渲染：放不放、折不折密码表单，显示什么拒绝，都由 server 决定；地址栏里的参数不起作用。
@@ -346,7 +346,7 @@ Cookie 设置为 `HttpOnly`、`SameSite=Lax`，其中保存的是不透明会话
 
 ## Tenants（租户）
 
-平台管理员在这里建租户、读租户、改租户的名字，以及停用与启用租户（[ADR 0136](../adr/0136-tenant-accounts-sign-in-and-compatibility.md) 决策 11，[ADR 0100](../adr/0100-account-and-tenant-states.md) 决策 5）。六条路由都属于动作 `tenants.manage`（平台范围、管理员级别），只有平台管理员能调：默认租户的成员返回 `403 ADMINISTRATOR_REQUIRED`，别的租户的调用方（管理员在内）返回 `403 ACTION_NOT_ALLOWED{action}`，所以租户自己的管理员不能启用自己的租户。租户不删除。
+平台管理员在这里建租户、读租户、改租户的名字，以及停用与启用租户（[ADR 0136](../adr/0136-tenant-accounts-sign-in-and-compatibility.md) 决策 11，[ADR 0100](../adr/0100-account-and-tenant-states.md) 决策 5）；没有扩展设定租户容量时不能新建租户，已有的租户不受影响（见下）。六条路由都属于动作 `tenants.manage`（平台范围、管理员级别），只有平台管理员能调：默认租户的成员返回 `403 ADMINISTRATOR_REQUIRED`，别的租户的调用方（管理员在内）返回 `403 ACTION_NOT_ALLOWED{action}`，所以租户自己的管理员不能启用自己的租户。租户不删除。
 
 | Method | Path | 说明 | 鉴权 |
 |---|---|---|---|
@@ -3277,7 +3277,8 @@ Playground 与 `/v1` 网关的边界、外部模型命名 `external:<config-id>:
 | `actions[]` | 调用方此刻能做的核心[动作](#路由的动作)，按词汇的顺序：它的角色上限减去扩展推的动作收紧；平台管理员的是全部动作。供控制台隐藏不能做的入口而不另写规则，控制台今天还没有读它 |
 | `banners[]` | 显示在每个页面顶部的通知 `{id, severity, message, link?, ack_key?}`，`severity` 为 `info` / `warning` / `danger`（其他值按 `info` 返回），`message` 为产品消息 `{code, params?, message}`；带 `ack_key` 的通知可以由用户确认，控制台按用户记住确认过的键、不再显示带同一个键的通知，来源换了键就重新显示（`ack_key` 为字母、数字与 `._:-`，至多 128 个字符，不符合的不返回） |
 | `experience_available` | 布尔（`false` 时省略）；为 `true` 表示当前服务端提供功能体验环境；集群成员或未装配体验启动器时为 `false`，控制台据此隐藏设置页体验卡片而不发起 `/api/v1/experience` 请求 |
-| `tenants_available` | 布尔（`false` 时省略）；调用方有 `tenants.manage`，并且此刻能建租户或已有默认租户之外的租户时为 `true`。控制台据此显示租户菜单；没有扩展设定租户容量、只有默认租户时省略 |
+| `tenants_available` | 布尔（`false` 时省略）；调用方有 `tenants.manage`，并且此刻能建租户或已有默认租户之外的租户时为 `true`。控制台据此提供租户菜单与租户页；没有扩展设定租户容量、只有默认租户时省略 |
+| `tenant_shown` | 布尔（`false` 时省略）；调用方不在默认租户，或者此刻能建租户，或者已有默认租户之外的租户时为 `true`，不看角色。控制台据此在账号菜单显示调用方所在的租户（`/auth/me` 的 `tenant`）；没有扩展设定租户容量、只有默认租户时省略 |
 
 ### GPU 容量是否已知
 

@@ -349,6 +349,10 @@ type apiHandlers struct {
 	// in-process reads (ai_reader.go).
 	mux *chi.Mux
 	routesState
+	// otherTenantSeen latches that a tenant besides the default exists
+	// (tenancyInUse): tenants are never deleted, so once read it is never
+	// read again.
+	otherTenantSeen atomic.Bool
 	// extensionNav are the extensions' console menu entries, checked once
 	// by Router (extension.go).
 	extensionNav []dto.NavContribution

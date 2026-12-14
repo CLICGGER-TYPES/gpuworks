@@ -94,7 +94,7 @@ func (r usageRange) rows(db *gorm.DB) *gorm.DB {
 
 // The fleet views of usage analytics (GET /api/v1/analytics/usage and the
 // card time's tokens) read every tenant's usage through the cross-tenant
-// handle (ADR 0094 decision 5, kind a): ADR 0099 decision 6 moves only the
+// handle (ADR 0094 decision 5, kind 1): ADR 0099 decision 6 moves only the
 // API keys' usage (TenantStore.UsageByKey) to the tenant handle.
 
 func (s *Store) usageBucketsAcrossTenants(ctx context.Context, r usageRange, f UsageFilter) ([]UsageBucket, error) {

@@ -107,6 +107,10 @@ func (rig *tenantsRig) do(method, path string, cookie *http.Cookie, body string)
 // sets.
 var createdAtRE = regexp.MustCompile(`"created_at":"[^"]+"`)
 
+// platformRE drops the manifest's platform object, which a limited platform
+// adds before the actions.
+var platformRE = regexp.MustCompile(`"platform":\{"access":"[a-z_]+","message":\{[^{}]*\}\},`)
+
 func (rig *tenantsRig) tenants(t *testing.T) int64 {
 	t.Helper()
 	n, err := rig.st.CountTenants(context.Background())
@@ -433,7 +437,10 @@ func TestTenantCreationWaitsForTheCapacityToBeRead(t *testing.T) {
 // The console manifest offers the tenants page (tenants_available) to a
 // caller that may manage tenants when a tenant can be created now or one
 // besides the default tenant exists; a member is never offered it, and an
-// installation that can create none and has none is not either.
+// installation that can create none and has none is not either. Under the
+// same condition every signed-in caller is told to name its tenant
+// (tenant_shown), and a caller outside the default tenant always is, without
+// reading whether one exists; a tenant once found is not read again.
 //
 //	CGO_ENABLED=0 go test -tags tenantguard -run TestTheManifestOffersTheTenantsPage ./internal/server/api/
 func TestTheManifestOffersTheTenantsPage(t *testing.T) {
@@ -464,8 +471,26 @@ func TestTheManifestOffersTheTenantsPage(t *testing.T) {
 			if offered := strings.Contains(got, `"tenants_available":true`); code != http.StatusOK || offered != c.want {
 				t.Fatalf("the administrator's manifest = %d %s, want tenants_available %v", code, got, c.want)
 			}
-			if code, got := rig.do(http.MethodGet, "/api/v1/console/manifest", rig.member, ""); code != http.StatusOK || strings.Contains(got, "tenants_available") {
+			if shown := strings.Contains(got, `"tenant_shown":true`); shown != c.want {
+				t.Fatalf("the administrator's manifest = %s, want tenant_shown %v", got, c.want)
+			}
+			code, got = rig.do(http.MethodGet, "/api/v1/console/manifest", rig.member, "")
+			if code != http.StatusOK || strings.Contains(got, "tenants_available") {
 				t.Fatalf("a member's manifest = %d %s, want no tenants_available", code, got)
+			}
+			if shown := strings.Contains(got, `"tenant_shown":true`); shown != c.want {
+				t.Fatalf("a member's manifest = %s, want tenant_shown %v", got, c.want)
+			}
+			if rig.other != nil {
+				code, got = rig.do(http.MethodGet, "/api/v1/console/manifest", rig.other, "")
+				otherManifest := `{"edition":"community","features":[],"nav":[],"banners":[],"actions":` + tenantAdminActionsJSON(t) + `,"tenant_shown":true}`
+				if c.limit != featuregate.Full {
+					// A limited platform adds its platform object; the rest is as below.
+					got = platformRE.ReplaceAllString(got, "")
+				}
+				if code != http.StatusOK || got != otherManifest+"\n" {
+					t.Fatalf("another tenant's administrator's manifest = %d %s, want %s", code, got, otherManifest)
+				}
 			}
 			// A cookie that is no session: the request is anonymous.
 			if code, _ := rig.do(http.MethodGet, "/api/v1/console/manifest", &http.Cookie{Name: "unrelated", Value: "x"}, ""); code != http.StatusUnauthorized {
@@ -475,13 +500,68 @@ func TestTheManifestOffersTheTenantsPage(t *testing.T) {
 	}
 
 	// A failed read of whether another tenant exists offers nothing and
-	// leaves the rest of the manifest answering.
+	// leaves the rest of the manifest answering. A caller outside the
+	// default tenant is named its tenant without that read (the cases
+	// above); with the tenants unreadable its request fails earlier, on the
+	// read of its tenant's state, and the refusal names no tenant.
 	rig := newTenantsRigWith(t, tenantsRigSetup{second: true})
 	if err := rig.st.DB().Exec("ALTER TABLE tenants RENAME TO tenants_away").Error; err != nil {
 		t.Fatal(err)
 	}
 	code, got := rig.do(http.MethodGet, "/api/v1/console/manifest", rig.admin, "")
-	if code != http.StatusOK || strings.Contains(got, "tenants_available") || !strings.Contains(got, `"tenants.manage"`) {
+	if code != http.StatusOK || strings.Contains(got, "tenants_available") || strings.Contains(got, "tenant_shown") || !strings.Contains(got, `"tenants.manage"`) {
 		t.Fatalf("the manifest when the tenants cannot be read = %d %s", code, got)
 	}
+	code, got = rig.do(http.MethodGet, "/api/v1/console/manifest", rig.other, "")
+	if code != http.StatusServiceUnavailable || !strings.HasPrefix(got, `{"code":"SERVICE_UNAVAILABLE",`) ||
+		strings.Contains(got, "tenant_shown") || strings.Contains(got, `"second"`) || strings.Contains(got, "Second") {
+		t.Fatalf("another tenant's manifest when the tenants cannot be read = %d %s, want 503 SERVICE_UNAVAILABLE naming no tenant", code, got)
+	}
+
+	// Another tenant's caller is named its tenant without reading whether a
+	// tenant besides the default exists: that read has not run (and
+	// latched) when a later manifest finds the tenants unreadable.
+	rig = newTenantsRigWith(t, tenantsRigSetup{second: true})
+	if code, got := rig.do(http.MethodGet, "/api/v1/console/manifest", rig.other, ""); code != http.StatusOK || !strings.Contains(got, `"tenant_shown":true`) {
+		t.Fatalf("another tenant's manifest = %d %s", code, got)
+	}
+	if err := rig.st.DB().Exec("ALTER TABLE tenants RENAME TO tenants_away").Error; err != nil {
+		t.Fatal(err)
+	}
+	if code, got := rig.do(http.MethodGet, "/api/v1/console/manifest", rig.admin, ""); code != http.StatusOK || strings.Contains(got, "tenant_shown") {
+		t.Fatalf("the manifest after another tenant's = %d %s, want no tenant_shown", code, got)
+	}
+
+	// Tenants are never deleted: once a manifest has found one besides the
+	// default, later manifests do not read again.
+	rig = newTenantsRigWith(t, tenantsRigSetup{second: true})
+	if code, got := rig.do(http.MethodGet, "/api/v1/console/manifest", rig.member, ""); code != http.StatusOK || !strings.Contains(got, `"tenant_shown":true`) {
+		t.Fatalf("a member's manifest = %d %s", code, got)
+	}
+	if err := rig.st.DB().Exec("ALTER TABLE tenants RENAME TO tenants_away").Error; err != nil {
+		t.Fatal(err)
+	}
+	code, got = rig.do(http.MethodGet, "/api/v1/console/manifest", rig.admin, "")
+	if code != http.StatusOK || !strings.Contains(got, `"tenants_available":true`) || !strings.Contains(got, `"tenant_shown":true`) {
+		t.Fatalf("the manifest after a tenant was found = %d %s", code, got)
+	}
+}
+
+// tenantAdminActionsJSON is the manifest's "actions" array of an
+// administrator outside the default tenant: the vocabulary's actions within
+// that caller's ceiling (the tenant action allowlist), in ordinal order.
+func tenantAdminActionsJSON(t *testing.T) string {
+	t.Helper()
+	caller := auth.Claims{Role: auth.RoleAdmin, TenantID: auth.DefaultTenantID + 1}
+	var names []string
+	for _, a := range auth.AllActions() {
+		if caller.Ceiling(a) == auth.CeilingAllows {
+			names = append(names, `"`+a.Name()+`"`)
+		}
+	}
+	got := "[" + strings.Join(names, ",") + "]"
+	if !strings.Contains(got, `"users.manage"`) || strings.Contains(got, `"tenants.manage"`) {
+		t.Fatalf("a tenant administrator's actions = %s, want users.manage and not tenants.manage", got)
+	}
+	return got
 }

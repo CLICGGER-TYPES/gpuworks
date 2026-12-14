@@ -160,6 +160,38 @@ func TestSignInOptionsNameTheTenantOfThePage(t *testing.T) {
 	if code, _ := rig.do(http.MethodPost, "/api/v1/auth/sign-in-options?tenant=second", anonymous, ""); code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST sign-in-options = %d, want 405", code)
 	}
+
+	// An installation with only the default tenant that can create no other
+	// names no tenant (ADR 0136 decision 11.10): its default tenant's page
+	// answers as /login does, and a slug no tenant has is still 404.
+	single := newTenantsRigWith(t, tenantsRigSetup{})
+	for _, c := range []struct {
+		path   string
+		status int
+		want   string
+	}{
+		{"/api/v1/auth/sign-in-options?tenant=default", http.StatusOK, options + `}`},
+		{"/api/v1/auth/sign-in-options?tenant=nowhere", http.StatusNotFound, `{"code":"TENANT_NOT_FOUND","error":"no tenant has this slug","params":{"slug":"nowhere"}}`},
+	} {
+		code, got := single.do(http.MethodGet, c.path, anonymous, "")
+		if code != c.status || got != c.want+"\n" {
+			t.Errorf("only the default tenant: GET %s = %d %s, want %d %s", c.path, code, got, c.status, c.want)
+		}
+	}
+
+	// Another tenant's page is itself proof that tenants are in use, so it
+	// does not read whether one exists: that read has not run (and latched)
+	// when a later manifest finds the tenants unreadable and names none.
+	two := newTenantsRigWith(t, tenantsRigSetup{second: true})
+	if code, got := two.do(http.MethodGet, "/api/v1/auth/sign-in-options?tenant=second", anonymous, ""); code != http.StatusOK || got != options+`,"tenant":{"slug":"second","name":"Second"}}`+"\n" {
+		t.Fatalf("another tenant's sign-in options = %d %s", code, got)
+	}
+	if err := two.st.DB().Exec("ALTER TABLE tenants RENAME TO tenants_away").Error; err != nil {
+		t.Fatal(err)
+	}
+	if code, got := two.do(http.MethodGet, "/api/v1/console/manifest", two.admin, ""); code != http.StatusOK || strings.Contains(got, "tenant_shown") {
+		t.Fatalf("the manifest after another tenant's sign-in page = %d %s, want no tenant_shown", code, got)
+	}
 }
 
 // A sign-in under a slug no tenant has does the password work of one under

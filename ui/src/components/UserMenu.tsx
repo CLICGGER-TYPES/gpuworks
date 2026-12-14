@@ -11,6 +11,7 @@ import ChangePasswordModal from "./ChangePasswordModal";
 import DisplayNameModal from "./DisplayNameModal";
 import { useSessionUser, useSessionUserUpdate } from "./sessionUser";
 import { useAccountMenuItems } from "../extensions/shell";
+import { useTenantShown } from "../extensions/featureAccess";
 import type { AccountMenuEntry } from "../extensions";
 
 const AccountIcon = ConsoleIcon.account;
@@ -20,7 +21,9 @@ const ChevronIcon = ConsoleIcon.chevronDown;
  * UserMenu is the header's account entry: who is signed in, and what they can
  * do with their own account. It calls the user by the display name when there
  * is one and shows the username in the menu, since display names are not
- * unique, and the tenant the session is in, as /auth/me names it. Console
+ * unique, and the tenant the session is in, as /auth/me names it, when the
+ * console manifest says to name it (tenant_shown): an installation with only
+ * the default tenant, which can create no other, names none. Console
  * extensions' account entries follow the built-in ones, before signing out.
  */
 export default function UserMenu({ onLogout }: { onLogout: () => void }) {
@@ -31,6 +34,7 @@ export default function UserMenu({ onLogout }: { onLogout: () => void }) {
   const [changing, setChanging] = useState(false);
   const [naming, setNaming] = useState(false);
   const extensionEntries = useAccountMenuItems();
+  const tenantShown = useTenantShown();
 
   const displayName = user?.display_name ?? "";
   const name = displayName || (user?.username ?? t("header.administrator"));
@@ -47,7 +51,7 @@ export default function UserMenu({ onLogout }: { onLogout: () => void }) {
           )}
         />
         <DropdownContent align="end">
-          {user?.tenant && <DropdownLabel>{tAuth("currentTenant", { name: user.tenant.name })}</DropdownLabel>}
+          {user?.tenant && tenantShown && <DropdownLabel>{tAuth("currentTenant", { name: user.tenant.name })}</DropdownLabel>}
           {displayName && user && <DropdownLabel>{tAuth("displayName.username", { username: user.username })}</DropdownLabel>}
           {user?.can_set_display_name && <MenuItem index={0} label={tAuth("displayName.menuItem")} onSelect={() => setNaming(true)} />}
           <MenuItem index={ownEntries - 1} label={t("header.changePassword")} onSelect={() => setChanging(true)} />

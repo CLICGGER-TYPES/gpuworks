@@ -648,7 +648,7 @@ func TestConformance(t *testing.T) {
 - **持久化**：`pstate_tenant_capacity`，每个所有者一行（`max_tenants` 可为 NULL，通知码），通知参数是 `pstate_notice_param` 的行；迁移 317 给已有的库建表。
 - **热路径**：`State.TenantCapacity()` 是两次原子读（`pushstate` 的 `TestHooksDoNotAllocate`），拒绝是预先建好的 `*messages.ProductError`。这个成员的领导任期读回推送状态之前，它给出预建的 `NotRead` 容量，建租户回 503 `TENANT_CAPACITY_NOT_READ` 并带 `Retry-After: 1`（决策 11.8）。
 - **掉线与覆盖**：容量永不失效。管理员可以删除条目 `max_tenants` 或调高它（`State.Override`，调低或不变被拒），所有者再推并改了容量时覆盖被取代；`gpuworks plugin pstate clear <id> tenant_capacity` 离线清掉整张表。
-- **执行**：`POST /api/v1/tenants` 在建租户的写事务里数租户行，到了容量时回 409，码与参数就是 `refuse`（`store.CreateTenant` 的 `TenantLimit`）；`GET /api/v1/tenants` 的 `actions.can_create` 与 `create_refusal` 由同一个容量算出。它只限制新建租户，调低到已有的租户数之下不动任何已有的租户，读与改名照常。控制台清单的 `tenants_available` 在调用方有 `tenants.manage`、并且现在能建或已有非默认租户时为 `true`，控制台按它显示租户菜单（决策 11.7）。契约测试是 `internal/testenv/extmodule/contract_tenant_capacity_test.go` 的 `TestATenantCapacityRefusesNewTenantsAndKeepsTheRest` 与 `contract_tenant_capacity_default_test.go` 的 `TestWithoutATenantCapacityOnlyTheDefaultTenantIsAllowed`。
+- **执行**：`POST /api/v1/tenants` 在建租户的写事务里数租户行，到了容量时回 409，码与参数就是 `refuse`（`store.CreateTenant` 的 `TenantLimit`）；`GET /api/v1/tenants` 的 `actions.can_create` 与 `create_refusal` 由同一个容量算出。它只限制新建租户，调低到已有的租户数之下不动任何已有的租户，读与改名照常。控制台清单的 `tenants_available` 在调用方有 `tenants.manage`、并且现在能建或已有非默认租户时为 `true`，控制台按它提供租户菜单与租户页（决策 11.7）；`tenant_shown` 不看角色，在调用方不在默认租户、现在能建或已有非默认租户时为 `true`，控制台按它在账号菜单显示调用方的租户（决策 11.10）。契约测试是 `internal/testenv/extmodule/contract_tenant_capacity_test.go` 的 `TestATenantCapacityRefusesNewTenantsAndKeepsTheRest` 与 `contract_tenant_capacity_default_test.go` 的 `TestWithoutATenantCapacityOnlyTheDefaultTenantIsAllowed`。
 
 ## 开源代码不做的事
 

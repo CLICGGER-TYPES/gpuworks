@@ -1060,11 +1060,11 @@ server 的 systemd 单元改用 `KillMode=mixed`：`systemctl stop` 只给 serve
 
 ## ADR 0136
 
-非默认租户的账号由核心路由管理（建号、设角色、重置密码），平台管理员在 `/users…` 上用 `?tenant_id=` 作用于各租户；登录页按路径 slug 确定租户，落点由连接器工单的租户决定；租户只停用不删除，slug 不可改；`host.accounts` 只增不改；扩展路由在声明范围之前一律是平台范围；0094 决策 7.4 的三条检查：维护命令查标记、独立库按 `tenancy` 版本比较（`DATA_FILE_AHEAD_OF_DATABASE`）、换二进制用 `SERVER_RELEASE_TOO_OLD_FOR_DATA` 拒绝 v26.12.0 之前；修订 0094 决策 8、9 的三处；模块经 `Host` 只读租户
+非默认租户的账号由核心路由管理（建号、设角色、重置密码），平台管理员在 `/users…` 上用 `?tenant_id=` 作用于各租户；登录页按路径 slug 确定租户，落点由连接器工单的租户决定；租户只停用不删除，slug 不可改；`host.accounts` 只增不改；扩展路由在声明范围之前一律是平台范围；0094 决策 7.4 的三条检查：维护命令查标记、独立库按 `tenancy` 版本比较（`DATA_FILE_AHEAD_OF_DATABASE`）、换二进制用 `SERVER_RELEASE_TOO_OLD_FOR_DATA` 拒绝 v26.12.0 之前；修订 0094 决策 8、9 的三处；模块经 `Host` 只读租户；平台管理员经 `tenants.manage` 建租户与改名，能建几个由 `tenant_capacity@1`（只由编译模块推送）决定，没有一方设定时只允许默认租户（409 `TENANT_CAPACITY_NOT_SET`），控制台的租户菜单与账号菜单里的租户按清单的 `tenants_available` 与 `tenant_shown` 显示（2026-12-13）
 
 [决策原文](0136-tenant-accounts-sign-in-and-compatibility.md) · 2026-12-08
 
-**状态** 已接受，决策 1、2、7、8、10 已实施
+**状态** 已接受，决策 1、2、7、8、10、11 已实施；决策 11.4、11.7 于 2026-12-13 修订，11.8 到 11.10 同日新增
 
 ## ADR 0137
 

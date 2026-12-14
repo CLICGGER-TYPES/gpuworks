@@ -122,7 +122,7 @@ Access credentials, log search, and server-level settings.
 |---|---|---|---|
 | API Tokens | `/apikeys` | Two cards: “Inference tokens” (`gw-`, for downstream applications to call deployed models) and “Platform API tokens” (`gwp_`, for calling management APIs and MCP as yourself, with read-only or read/write scope, optional expiry, and revocation). Both display the plaintext token only once after creation | [OpenAI-Compatible Gateway](openai-gateway.md), [Connect Through MCP](../how-to/use-mcp.md), [Security Defaults Checklist](security.md) |
 | Logs | `/logs` | Search container and infrastructure logs by keyword, instance, level, and time (“Log search”) | [View Metrics and Search Logs](../how-to/monitor-and-logs.md) |
-| Tenants | `/tenants` | List every tenant and its sign-in page (`/login` or `/t/<slug>/login`), create a tenant (optionally with its first administrator) and rename one; shown only when the console manifest grants `tenants.manage`, that is to platform administrators. When no tenant can be created the button is disabled and the server's reason is shown | [Complete REST API Routes](api.md) |
+| Tenants | `/tenants` | List every tenant and its sign-in page (`/login` or `/t/<slug>/login`), create a tenant (optionally with its first administrator) and rename one; shown only when the console manifest gives `tenants_available`: the caller is a platform administrator (holds `tenants.manage`) and a tenant can be created now or a tenant besides the default exists. While no extension sets a tenant capacity and no tenant besides the default exists, this entry does not show, typing `/tenants` finds nothing, and the account menu names no tenant (by the manifest's `tenant_shown`). When no tenant can be created the button is disabled and the server's reason is shown | [Complete REST API Routes](api.md) |
 
 ### Settings
 
@@ -196,7 +196,7 @@ Every action on a page uses a REST endpoint under `/api/v1`. See [Complete REST 
 
 <!-- translation-source-sha256: 41b485d91db80cd09c04716b1d78156b3df5578e0f6c4be1ad39c2c30127b838 ## Inference -->
 
-<!-- translation-source-sha256: fc51281567f7c61f481578c064f1322a7089709990aa24e1b1038bc1e0610c71 ## Administration -->
+<!-- translation-source-sha256: e1d644ef4967138cd723db488ad87374ad5f0670649da36c2099526de83495a4 ## Administration -->
 
 <!-- translation-source-sha256: 1d09659cfaa03ab4944424332f76619332f2791e36633004af3f5d0b34444441 ### Settings -->
 

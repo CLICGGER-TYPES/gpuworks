@@ -105,6 +105,8 @@ afterEach(() => {
   resetAnimationFrameScheduler();
   globalThis.fetch = originalFetch;
   registry.setConsoleExtensionsForTest(undefined);
+  // The account menu reads the manifest too; stop its rereads.
+  resetConsoleManifestForTest();
 });
 after(() => closeChannels());
 

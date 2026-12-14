@@ -33,7 +33,17 @@ const userEvent = userEventModule.default ?? userEventModule;
 const apiModule = await import("../src/api.ts");
 const UserMenu = (await import("../src/components/UserMenu.tsx")).default;
 const { SessionUserContext, SessionUserUpdateContext } = await import("../src/components/sessionUser.ts");
+const { consoleManifestApi } = await import("../src/consoleManifest.ts");
+type ConsoleManifest = import("../src/consoleManifest.ts").ConsoleManifest;
+const { resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
 type Me = Awaited<ReturnType<typeof apiModule.api.me>>;
+
+// The menu reads the console manifest, whether to name the tenant; each test
+// gets a community server's answer unless it serves another.
+const communityManifest: ConsoleManifest = { edition: "community", features: [], nav: [], banners: [], actions: [] };
+const originalManifest = consoleManifestApi.manifest;
+let manifestAnswer: () => Promise<ConsoleManifest> = async () => communityManifest;
+consoleManifestApi.manifest = () => manifestAnswer();
 
 const common = locale("common");
 const auth = locale("auth").displayName;
@@ -41,8 +51,13 @@ const originalFetch = globalThis.fetch;
 afterEach(() => {
   cleanup();
   globalThis.fetch = originalFetch;
+  manifestAnswer = async () => communityManifest;
+  resetConsoleManifestForTest();
 });
-after(() => closeChannels());
+after(() => {
+  consoleManifestApi.manifest = originalManifest;
+  closeChannels();
+});
 
 /** UserMenu under a session that keeps the user the way SessionBoundary does. */
 function Shell({ initial }: { initial: Me }) {
@@ -226,17 +241,57 @@ test("the keyboard opens the entry, submits with Enter and cancels with Escape",
   assert.deepEqual(sent.map((s) => s.body), [{ display_name: "Kai" }]);
 });
 
-test("the menu names the tenant the session is in, as /auth/me gives it, and nothing when it gives none", async () => {
+test("the menu names the tenant the session is in, as /auth/me gives it, when the manifest says to name it", async () => {
   const acme: Me = { ...linked, tenant: { id: 2, slug: "acme", name: "Acme Labs", sign_in_path: "/t/acme/login" } };
+  manifestAnswer = async () => ({ ...communityManifest, tenant_shown: true });
   render(<Shell initial={acme} />);
   const user = userEvent.setup({ delay: null });
   await user.click(menuButton("Mia Member"));
   const menu = await screen.findByRole("menu");
-  assert.ok(within(menu).getByText("Tenant: Acme Labs"));
+  assert.ok(await within(menu).findByText("Tenant: Acme Labs"));
   assert.deepEqual(within(menu).getAllByRole("menuitem").map((item) => item.textContent), [common.header.changePassword, common.header.logout]);
   await user.keyboard("{Escape}");
   cleanup();
   render(<Shell initial={linked} />);
   await user.click(menuButton("Mia Member"));
   assert.ok(within(await screen.findByRole("menu")).queryAllByText(/^Tenant: /).length === 0, "no tenant without one in /auth/me");
+});
+
+test("an installation with only the default tenant names no tenant in the menu", async () => {
+  // /auth/me always names the account's tenant; the community manifest has
+  // no tenant_shown, so the menu leaves it out.
+  const defaultTenant: Me = { ...linked, tenant: { id: 1, slug: "default", name: "Default", sign_in_path: "/login" } };
+  let reads = 0;
+  manifestAnswer = async () => { reads++; return communityManifest; };
+  render(<Shell initial={defaultTenant} />);
+  const user = userEvent.setup({ delay: null });
+  await waitFor(() => assert.equal(reads, 1));
+  await user.click(menuButton("Mia Member"));
+  const menu = await screen.findByRole("menu");
+  assert.deepEqual(within(menu).getAllByRole("menuitem").map((item) => item.textContent), [common.header.changePassword, common.header.logout]);
+  assert.equal(within(menu).queryAllByText(/^Tenant: /).length, 0, "no tenant_shown, no tenant");
+  await user.keyboard("{Escape}");
+  await waitFor(() => assert.equal(screen.queryByRole("menu"), null));
+  assert.equal(document.activeElement, menuButton("Mia Member"), "Escape returns to the menu button");
+});
+
+test("the menu names no tenant while the manifest is read or when it cannot be read", async () => {
+  const acme: Me = { ...linked, tenant: { id: 2, slug: "acme", name: "Acme Labs", sign_in_path: "/t/acme/login" } };
+  let release: (manifest: ConsoleManifest) => void = () => {};
+  manifestAnswer = () => new Promise<ConsoleManifest>((resolve) => { release = resolve; });
+  render(<Shell initial={acme} />);
+  const user = userEvent.setup({ delay: null });
+  await user.click(menuButton("Mia Member"));
+  assert.equal(within(await screen.findByRole("menu")).queryAllByText(/^Tenant: /).length, 0, "not while the manifest is read");
+  release({ ...communityManifest, tenant_shown: true });
+  assert.ok(await within(screen.getByRole("menu")).findByText("Tenant: Acme Labs"), "named once the manifest says so");
+  await user.keyboard("{Escape}");
+  cleanup();
+  resetConsoleManifestForTest();
+  manifestAnswer = async () => { throw new Error("manifest unreachable"); };
+  render(<Shell initial={acme} />);
+  await user.click(menuButton("Mia Member"));
+  const menu = await screen.findByRole("menu");
+  await waitFor(() => assert.ok(within(menu).getAllByRole("menuitem").length === 2));
+  assert.equal(within(menu).queryAllByText(/^Tenant: /).length, 0, "not when the manifest cannot be read");
 });

@@ -30,7 +30,9 @@ func settledTenantList(t *testing.T, e *testenv.Env) (canCreate bool, refusal ma
 }
 
 // tenantsOffered is the console manifest's tenants_available for the
-// administrator, false when the field is absent.
+// administrator, false when the field is absent; it fails the test when
+// tenant_shown, which names the administrator's tenant in the account menu,
+// says otherwise (ADR 0136 decision 11.10).
 func tenantsOffered(t *testing.T, e *testenv.Env) bool {
 	t.Helper()
 	status, body := send(t, e.API(t), http.MethodGet, "/api/v1/console/manifest", "")
@@ -45,13 +47,17 @@ func tenantsOffered(t *testing.T, e *testenv.Env) bool {
 	if ok && string(raw) != "true" {
 		t.Fatalf("tenants_available = %s, want true or absent", raw)
 	}
+	if shown, has := out["tenant_shown"]; has != ok || (has && string(shown) != "true") {
+		t.Fatalf("tenant_shown = %s (present %v) beside tenants_available %v: %s", shown, has, ok, body)
+	}
 	return ok
 }
 
 // Without an extension that sets a tenant capacity the core keeps the
 // installation to its default tenant (ADR 0136 decision 11.4, amended
 // 2026-12-13): a server with no module refuses a second tenant 409
-// TENANT_CAPACITY_NOT_SET and does not offer the tenants page; so does a
+// TENANT_CAPACITY_NOT_SET, does not offer the tenants page and does not
+// name the tenant in the account menu; so does a
 // server whose module has pushed nothing yet. The module's pushed 1 refuses
 // with its own code and a pushed null lets a tenant in. A restart with the
 // module reads its null back; a restart without it is back to the core's

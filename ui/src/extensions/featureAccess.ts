@@ -32,6 +32,8 @@ interface Snapshot {
   experienceAvailable?: boolean;
   /** The pages the server offers the viewer (manifest.tenants_available is "tenants"). */
   offers?: ReadonlySet<ConsoleOffer>;
+  /** True when the server has the console name the viewer's tenant (manifest.tenant_shown). */
+  tenantShown?: boolean;
 }
 
 /**
@@ -114,6 +116,7 @@ export function loadConsoleManifest(): Promise<boolean> {
         actionsListed: Array.isArray(manifest.actions),
         experienceAvailable: Boolean(manifest.experience_available),
         offers: offersOf(manifest),
+        tenantShown: manifest.tenant_shown === true,
       });
       return true;
     },
@@ -353,6 +356,20 @@ export function useExperienceAvailable(): boolean {
     if (snapshot.status === "idle") void loadConsoleManifest();
   }, []);
   return current.status === "ready" && Boolean(current.experienceAvailable);
+}
+
+/**
+ * useTenantShown reports whether the server has the console name the
+ * viewer's tenant, reading the console manifest if nothing has asked yet.
+ * False while the manifest loads or when it cannot be read, so an
+ * installation with only the default tenant never shows one.
+ */
+export function useTenantShown(): boolean {
+  const current = useSyncExternalStore(subscribe, () => snapshot, () => snapshot);
+  useEffect(() => {
+    if (snapshot.status === "idle") void loadConsoleManifest();
+  }, []);
+  return current.status === "ready" && Boolean(current.tenantShown);
 }
 
 /**

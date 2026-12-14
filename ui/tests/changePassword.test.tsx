@@ -30,7 +30,13 @@ const userEvent = userEventModule.default ?? userEventModule;
 const apiModule = await import("../src/api.ts");
 const UserMenu = (await import("../src/components/UserMenu.tsx")).default;
 const { SessionUserContext } = await import("../src/components/sessionUser.ts");
+const { consoleManifestApi } = await import("../src/consoleManifest.ts");
+const { resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
 type Me = Awaited<ReturnType<typeof apiModule.api.me>>;
+// The menu reads the console manifest (whether to name the tenant); a
+// community server's answer, kept apart from the fetches each test records.
+const originalManifest = consoleManifestApi.manifest;
+consoleManifestApi.manifest = async () => ({ edition: "community", features: [], nav: [], banners: [], actions: [] });
 
 /** UserMenu as the shell renders it: under the user SessionBoundary read. */
 function menu(user: Me | undefined, onLogout: () => void) {
@@ -46,7 +52,12 @@ afterEach(() => {
   cleanup();
   globalThis.fetch = originalFetch;
 });
-after(() => { apiModule.api.me = originalMe; closeChannels(); });
+after(() => {
+  apiModule.api.me = originalMe;
+  consoleManifestApi.manifest = originalManifest;
+  resetConsoleManifestForTest();
+  closeChannels();
+});
 
 const auth = locale("auth").changePassword;
 

@@ -180,7 +180,7 @@ func (t *TenantStore) setUserPassword(username, password string, restoreFloor bo
 
 // ListAPIKeysAcrossTenants is every tenant's keys (never their secrets),
 // revoked keys included, newest first: the whole installation's, for the
-// monitor's key names and the startup hint (ADR 0094 decision 5, kind a).
+// monitor's key names and the startup hint (ADR 0094 decision 5, kind 1).
 func (s *Store) ListAPIKeysAcrossTenants() ([]APIKey, error) {
 	var ks []APIKey
 	err := acrossTenants(s.reader()).db.Model(&APIKey{}).Order("id desc").Find(&ks).Error
@@ -306,7 +306,7 @@ func (s *Store) checkAPIKey(presented string, digest [sha256.Size]byte) (APIKeyI
 
 // apiKeyByPrefix is db on the unrevoked key with prefix, found across
 // tenants: a request presents a key before its tenant is known (ADR 0094
-// decision 5, kind b).
+// decision 5, kind 2).
 func apiKeyByPrefix(db *gorm.DB, prefix string) *gorm.DB {
 	return acrossTenants(db).db.Model(&APIKey{}).Where("prefix = ? AND revoked_at IS NULL", prefix)
 }

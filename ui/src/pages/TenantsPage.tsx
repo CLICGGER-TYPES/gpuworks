@@ -19,16 +19,20 @@ const PAGE_SIZE = 20;
 
 /**
  * TenantsPage lists the tenants and creates, renames, disables and enables
- * them, for whoever the console manifest lists tenants.manage to: a platform
- * administrator (ADR 0136 decision 11.7, ADR 0100 decision 5). Whether a
- * tenant can be created, why not, its state, and what may be done to each
- * tenant all come from the server's answer.
+ * them, for whoever the console manifest offers the page to
+ * (tenants_available, which it gives only with tenants.manage): a platform
+ * administrator, while a tenant can be created or one besides the default
+ * exists (ADR 0136 decision 11.7, ADR 0100 decision 5). To anyone else the
+ * address is not found, as any page not offered. Whether a tenant can be
+ * created, why not, its state, and what may be done to each tenant all come
+ * from the server's answer.
  */
 export default function TenantsPage() {
   const { t } = useTranslation("tenants");
-  const { actions, settled } = useConsoleActions();
+  const { actions, settled, manifest } = useConsoleActions();
   if (!settled) return <Spinner label={t("title")} />;
-  if (!actions.has("tenants.manage")) return <NotFoundPage />;
+  const offered = manifest.state === "answered" && manifest.offers?.has("tenants") === true;
+  if (!actions.has("tenants.manage") || !offered) return <NotFoundPage />;
   return <TenantList />;
 }
 

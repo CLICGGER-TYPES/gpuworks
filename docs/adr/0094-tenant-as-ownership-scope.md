@@ -1,6 +1,11 @@
 # ADR 0094: 租户是核心数据的归属边界，账号按租户各自独立
 
-日期：2026-12-01 · 状态：已接受，第 1 步已实施，第 2 步见 [ADR 0099](0099-resource-ownership-classified.md) 的实施状态，第 3 步部分实施（凭证带租户与兼容检查），其余部分尚未实施；决策 9 的四条约束已生效（修订 [ADR 0085](0085-external-identity-connectors.md) 决策 2，补充其决策 4、5 与 [ADR 0071](0071-installable-extensions.md) 决策 11、16；扩展等级的说法见 [ADR 0084](0084-extension-levels-and-table-kind-registry.md)）；决策 1（子表从父行得出租户）、决策 6 的历史迁移清单与第 2 步分类由已接受的 [ADR 0099](0099-resource-ownership-classified.md) 细化与修订，决策 9.4 由提议中的 [ADR 0103](0103-metering-facts.md) 修订（扩展的读以调用请求为界）；第 3 步由 [ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md) 细化（账号管理、登录落点、租户只停用不删除、7.4 三条检查的落地），决策 8 的「按租户回答功能可用性」一行、决策 9 的「settings 拆出」一条与 9.4 的总线隔离由它修订
+日期：2026-12-01 · 状态：已接受；第 1 步已实施，第 2 步见 [ADR 0099](0099-resource-ownership-classified.md) 的实施状态，第 3 步部分实施（见 [ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md)）；决策 9 的四条约束已生效。修订 [ADR 0085](0085-external-identity-connectors.md) 决策 2，补充其决策 4、5 与 [ADR 0071](0071-installable-extensions.md) 决策 11、16；扩展等级的说法见 [ADR 0084](0084-extension-levels-and-table-kind-registry.md)。
+
+- 2026-12-02：决策 1（子表从父行得出租户）、决策 6 的历史迁移清单与第 2 步分类由 [ADR 0099](0099-resource-ownership-classified.md) 细化与修订。
+- 2026-12-02（提议中）：决策 9.4 由 [ADR 0103](0103-metering-facts.md) 修订（扩展的读以调用请求为界）。
+- 2026-12-08：第 3 步由 [ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md) 细化（账号管理、登录落点、租户只停用不删除、7.4 三条检查的落地）；决策 8 的「按租户回答功能可用性」一行、决策 9 的「settings 拆出」一条与 9.4 的总线隔离由它修订。
+- 2026-12-13：能否建第二个租户由 [ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md) 决策 11.4 决定：没有扩展设定租户容量时只允许默认租户，不能新建，已有的租户不受影响。
 
 ## 背景
 
@@ -31,46 +36,42 @@ GPUWorks 跑在 SQLite 与 dqlite 上，没有行级安全，隔离只能做在 
    - 跨租户管理员也是账号，属于默认租户，由角色表示，而不是由「没有租户」表示，所以 `users.tenant_id` 可以声明为 `NOT NULL`。本地管理员是整台安装的恢复身份（ADR 0071 决策 11），`local_admin` 只能在默认租户里为真，由 `CHECK (local_admin = 0 OR tenant_id = 1)` 保证；最后一个启用的本地管理员不能停用（`LAST_LOCAL_ADMIN`，见 `CONTEXT.md`「停用账号」），所以它在默认租户里数，也就是按整台安装计。
 
 4. **Store 的读写限定在一个租户内，按 id 读也带租户。** 账号与外部身份的读写经一个绑定租户的 store 句柄进行。句柄上的每条读、改、删都带租户谓词，插入在行上写好租户。用户 id 是全表自增，一个 id 只对应一行；但这一行可能属于别的租户，所以按 id 读必须带租户谓词，来自别的租户的 id 读出来是「不存在」。有了租户管理员之后，这就是访问检查本身，不是可以省掉的纵深防御。
-   - 凭证行自己也存一份 `tenant_id`，签发时从用户行复制：按凭证读账号时才能带上租户谓词，而不是先不带租户读出用户、再看它属于谁。API key 的 `tenant_id` 在第 2 步随资源归属加上；没有用户的 key（`EnsureDefaultAPIKey` 建的 `default`）属于默认租户。管理会话、平台令牌与登录票据在第 3 步加。在那之前，这些路径读默认租户，并把租户谓词写出来；第 1 步为「凭证读出之后按默认租户读账号」的调用点加一个只减不增的预算（名字与命令在第 1 步定），API key 的位置在第 2 步、其余在第 3 步逐个改掉。
-   - `user_identities.tenant_id` 同理存一份：SQLite 不能跨表建唯一键。每条插入路径（今天是管理员链接 `LinkIdentity` 与连接器建号 `external_accounts.go`）都从所链接的用户行复制租户，动态检查（决策 5）在测试中核对两者相等。
+   - 凭证行（API key、管理会话、平台令牌、登录票据）自己也存一份 `tenant_id`，签发时从用户行复制：按凭证读账号时才能带上租户谓词，而不是先不带租户读出用户、再看它属于谁。没有用户的 key（`EnsureDefaultAPIKey` 建的 `default`）属于默认租户。凭证带上租户之前（API key 到第 2 步、其余到第 3 步），按凭证读账号在默认租户里读并把租户谓词写出来，这样的调用点由一个只减不增的预算计数。
+   - `user_identities.tenant_id` 同理存一份：SQLite 不能跨表建唯一键。每条插入路径都从所链接的用户行复制租户，动态检查（决策 5）在测试中核对两者相等。
 
 5. **检查分两层，随第 1 步一起上线。**
-   - 静态的一层是 `scripts/check_architecture.sh` 的一个预算，名字与命令在第 1 步定：数 store 生产代码里不经租户辅助函数、直接查询租户数据表的地方，上限 0。它要用类型信息，不能只匹配文本：除了 SQL 文本里点名租户数据表的地方（`Table("users")`、`Raw`/`Exec` 里的语句，不分大小写，含 `FROM` 列表里逗号之后的表），GORM 还从模型或目标的类型得出表，`tx.First(&u, id)`、`Find(&users)`、`Model(&user).Update(…)` 的文本里根本没有表名，要按 go/types 找出以租户数据实体为模型或目标的读、改、删。
-   - 动态的一层是 store 的 GORM 回调，用构建标签对整个测试套件开启（不只 store 包的测试）；第 1 步给出标签名，`make test` 与 CI 都带它。它在语句执行之前检查：读、改、删里每一个租户数据表的引用都带着句柄自己的租户值，而不只是 `WHERE` 之后出现过 `tenant_id`。表从 GORM 的表表达式读，而不是只看 `Statement.Table`（那里放的是别名，没有模型时为空），所以带别名的表（`users AS u`、`users u`）、按关联名的 join（`Joins("User")`）与 join 条件里的子查询也在检查之内，读不清的就拒绝；插入的每一行，`tenant_id` 都等于句柄的租户。测试套件至少有一部分跑在非默认租户上，否则所有语句都带着 1，检查看不出租户写错；第 3 步之前没有代码能建租户，所以测试用只在测试里存在的夹具往 `tenants` 插一行。
+   - 静态的一层是 `scripts/check_architecture.sh` 的一个预算：数 store 生产代码里不经租户辅助函数、直接查询租户数据表的地方，上限 0。它要用类型信息，不能只匹配文本：除了 SQL 文本里点名租户数据表的地方（`Table()`、`Raw`/`Exec` 里的语句，不分大小写，含 `FROM` 列表里逗号之后的表），GORM 还从模型或目标的类型得出表（`tx.First(&u, id)` 的文本里根本没有表名），要按 go/types 找出以租户数据实体为模型或目标的读、改、删。
+   - 动态的一层是 store 的 GORM 回调，用构建标签对整个测试套件开启（不只 store 包的测试），`make test` 与 CI 都带它。它在语句执行之前检查：读、改、删里每一个租户数据表的引用都带着句柄自己的租户值，而不只是 `WHERE` 之后出现过 `tenant_id`；表从 GORM 的表表达式读，带别名的表、按关联名的 join 与 join 条件里的子查询也在检查之内，读不清的就拒绝；插入的每一行，`tenant_id` 都等于句柄的租户。测试套件至少有一部分跑在非默认租户上，否则所有语句都带着 1，检查看不出租户写错。
    - 不带租户的访问只有三种，只经一个显式的跨租户句柄进行，两层检查只放行这个句柄：
      1. 跨租户视图：名字以 `AcrossTenants` 结尾的方法（决策 9.3）；
      2. 在知道租户之前按凭证找到凭证行本身：按前缀找 API key，按哈希找管理会话、平台令牌与登录票据（含票据的兑换与丢弃）。找到之后读它的账号不在此列，按决策 4 读：凭证带上租户之前读默认租户并计入那个预算，之后读凭证上的租户；
      3. 整台安装的维护与平台流程：启动时的种子（`EnsureAdmin` 数用户、`EnsureDefaultAPIKey` 数 key）、按过期时间的清扫（会话、登录票据），以及调度、对账、网关路由、用量汇总，和平台数据删除时的引用检查（例如删除优先级类时查所有 API key、未完成的批处理与进行中的基准测试，并清掉所有 key 上的引用）。
-   - 第 1 步只有账号与外部身份是租户数据，所以第 1 步的清单只含碰这两张表的调用点；第 2 步把资源表变成租户数据时，按同样三种把它们的调用点加进清单。
+   - 一张表变成租户数据时，按同样三种把碰它的调用点加进清单。
    - 迁移与内存库的 schema 重放不经句柄，在两层检查之外。
    - 跨租户句柄的调用点在第 1 到第 3 步会增加，所以不是只减不增的预算，而是一份清单：每个调用点连同它属于哪一种写在 `scripts/arch-constraints.md`，清单按文件与所在函数记调用点，不记行号；代码里多出或少了清单上的调用点，检查都失败；新增要在评审里写明理由。
    - 两层都是兜底，不是行级安全，评审仍要看每条新查询。
-   - 按租户过滤不能变成全表扫描：租户数据表上带租户的索引以 `tenant_id` 打头，新查询先看 `EXPLAIN QUERY PLAN`。有序的列表也算：`(tenant_id, username)` 这样的唯一键服务不了 `WHERE tenant_id = ? ORDER BY id`，按租户分页或排序的列表要有以 `tenant_id` 打头、后接排序列的索引（SQLite 的二级索引自带 rowid，所以只按 id 排时单列的 `tenant_id` 索引就够）；网关按（租户、服务名）路由的索引按版本缓存。第 2 步改动这些路径后，按仓库的规模规则用 `GPUWORKS_FLEET_NODES=200` 跑 churn 用例，对比 server 的 CPU 时间。
+   - 按租户过滤不能变成全表扫描：租户数据表上带租户的索引以 `tenant_id` 打头，新查询先看 `EXPLAIN QUERY PLAN`。按租户分页或排序的列表要有以 `tenant_id` 打头、后接排序列的索引（`(tenant_id, username)` 这样的唯一键服务不了 `WHERE tenant_id = ? ORDER BY id`；SQLite 的二级索引自带 rowid，所以只按 id 排时单列的 `tenant_id` 索引就够）；网关按（租户、服务名）路由的索引按版本缓存。
 
 6. **`tenant_id` 没有默认值。** 实体写 `gorm:"not null;check:tenant_id > 0"`，不写 `default`：GORM 遇到 `default` 标签会在插入时自己填进 1，忘了写租户的插入就会静默落进默认租户。没有这个标签时，它写进 0，被 `CHECK` 拒绝；不写这一列的插入（原生 `INSERT`、`Omit("tenant_id")`、`Create(map…)`）写进 NULL，被 `NOT NULL` 拒绝。
-   - 第 1 步重建 `users` 与 `user_identities`，而不是给它们加列。SQLite 给已有表加 `NOT NULL` 列必须带默认值；加列会让升级来的库留着 `DEFAULT 1`，表定义与新库不一样，忘了写租户的插入在升级来的库里就会静默落进默认租户。这两张表都小，也没有被外键引用。重建在迁移的事务里进行：按当前实体建新表（`tenant_id` 为 `NOT NULL` 并带 `CHECK`，`CHECK (local_admin = 0 OR tenant_id = 1)` 是表约束），旧行以 `tenant_id = 1` 复制过去，删掉旧表，换名，重建索引，并把旧表在 `sqlite_sequence` 里的自增高水位带到新表：只复制行的话，新表从现存的最大 id 往后发号，删除过的账号的 id 会被重新发出，连同挂在那个 id 上的 API key、平台令牌与用量。第 1 步的测试核对重建前后的行、索引、约束与自增高水位，并核对新库与升级来的库的表定义完全相同。第 2 步重建别的自增表时同样要带上高水位。
-   - `tenant_id` 第 1 步不建到 `tenants(id)` 的外键：那时只有永不删除的默认租户，引用不会失效；租户能被删除时怎样处理引用，与租户的创建、停用一起在第 3 步定。
+   - 账号表（`users`、`user_identities`）重建，而不是加列：SQLite 给已有表加 `NOT NULL` 列必须带默认值，升级来的库会留着 `DEFAULT 1`，表定义与新库不一样，忘了写租户的插入在升级来的库里就会静默落进默认租户。重建在迁移的事务里进行，旧行以 `tenant_id = 1` 复制；新库与升级来的库的表定义必须完全相同。重建自增表时要把旧表在 `sqlite_sequence` 里的自增高水位带到新表：只复制行的话，删除过的行的 id 会被重新发出，连同挂在那个 id 上的 API key、平台令牌与用量。
+   - `tenant_id` 不建到 `tenants(id)` 的外键：默认租户永不删除，引用不会失效；租户能否删除留给第 3 步（[ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md) 决策 5：租户只停用不删除，不加外键）。
    - 第 2 步的资源表可能很大，重建还是加列（带 `DEFAULT 1`）在第 2 步逐表决定。留着默认值的表，每一种不写全部列的插入都经辅助函数写出 `tenant_id`，决策 5 的动态检查把它们也算作插入来检查。
-   - 本仓库的历史迁移按当前实体调 `AutoMigrate`。实体有了 `tenant_id` 之后，在已有表上这样做会让 GORM 加一个不带默认值的 `NOT NULL` 列（SQLite 拒绝），或因为默认值不一致而重建表，升级就停在那次迁移，到不了加租户的那一步。所以哪一步给某个实体加 `tenant_id`，那一步就把对它在已有表上调 `AutoMigrate` 的历史迁移（含基线）改为只建缺失的表、只加点名的列，并测试从这些迁移之前的版本升级之后的列定义：
-     - 第 1 步是 `User` 与 `UserIdentity`：基线对 legacy 库的调用、迁移 252 与 253；没有调用方的 `Store.AutoMigrateDev` 删掉。`users` 与 `user_identities` 本身由第 1 步重建（上一条）。
-     - 第 2 步是资源表：基线对 `APIKey`、`Model`、`Deployment`、`Instance` 的调用，迁移 193 对 `APIKeyDeployment` 的调用，以及 `migrations.go` 与 `migration_*.go` 里对 `Deployment`、`Instance`、`Model`、`Image` 等的历次调用（只 `Deployment` 就有 9 处，`migrations.go` 里 8 处、`migration_legacy_schema.go` 里 1 处）。
-     - 第 3 步是会话与凭证：迁移 137（`PlatformToken`）、140（`ManagementSession`）与 253（`SignInTicket`）。
-     - 那一步之后，不再在已有表上对这些实体调 `AutoMigrate`。
+   - 历史迁移按当前实体调 `AutoMigrate`：实体有了 `tenant_id` 之后，在已有表上这样做会加一个 SQLite 拒绝的不带默认值的 `NOT NULL` 列，或因为默认值不一致而重建表，升级就停在那次迁移。所以哪一步给某个实体加 `tenant_id`，那一步就把对它在已有表上调 `AutoMigrate` 的历史迁移（含基线）改为只建缺失的表、只加点名的列，并测试从这些迁移之前的版本升级之后的列定义；那一步之后，不再在已有表上对这些实体调 `AutoMigrate`。
 
 7. **落地顺序。**
    1. 第 1 步：账号与外部身份带租户（重建两张账号表、句柄、两层检查，写核心标记 `tenancy`，见 7.4）。
-   2. 第 2 步：资源表的归属。先把决策 9 里「第 2 步分类」的每个类型分为租户数据或平台数据，包括带全局名字的：镜像系列、拉取规则与代理、推理目录与自定义模板、模型（来源 + 来源 id + revision + 子目录唯一）；存储与网络已定为平台数据（决策 9），不在其中。归属租户的表把唯一键改成带租户的复合键，并按决策 6 改写对这些实体调 `AutoMigrate` 的历史迁移。部署的服务名不唯一，但 `/v1` 按它路由；部署归属租户后，路由按 key 的租户解析。按 key 的 token 用量（主库的 `UsageHourly`、`UsageDaily`）同样要分类。第 2 步同时为独立存储（`ux.db` 的逐请求记录、`stats.db` 的长期统计、日志与指标）定归属：按行存租户，或者从部署或 key 推出；并说明决策 5 的检查怎样覆盖它们，因为它们不经 Store 的 GORM 连接。不在三步列表里的新租户数据归入第 2 步。
-   3. 第 3 步：会话、凭证与登录带租户，第一个非默认租户可以创建。同时要做两件事，缺一不可：
-      - 只按用户名找账号的入口永远解析到默认租户，现有客户端与运维命令不受影响：密码登录 `POST /api/v1/auth/login`（只给 `username` 与 `password`）、`gpuworks reset-password`（`Store.RecoverUserPassword`、`SetUserPassword`）、启动时建第一个管理员（`EnsureAdmin`）与安装时初始凭据的清理（`forgetInitialCredentials`）。本地管理员只在默认租户里（决策 3），所以按用户名恢复账号只在默认租户里有意义；别的租户的账号由该租户的管理员重置；
+   2. 第 2 步：资源表的归属。把决策 9 里「第 2 步分类」的每个类型分为租户数据或平台数据（[ADR 0099](0099-resource-ownership-classified.md) 决策 1），按 key 的 token 用量与独立存储（`ux.db` 的逐请求记录、`stats.db` 的长期统计、日志与指标）的归属也在这一步定：按行存租户，或者从部署或 key 推出。归属租户的表把唯一键改成带租户的复合键。部署的服务名不唯一，但 `/v1` 按它路由；部署归属租户后，路由按 key 的租户解析。不在三步列表里的新租户数据归入第 2 步。
+   3. 第 3 步：会话、凭证与登录带租户，第一个非默认租户可以创建（2026-12-13 修订：没有扩展设定租户容量时只允许默认租户，ADR 0136 决策 11.4）。同时要做两件事，缺一不可：
+      - 只按用户名找账号的入口永远解析到默认租户，现有客户端与运维命令不受影响：只给 `username` 与 `password` 的密码登录、`gpuworks reset-password`、启动时建第一个管理员与安装时初始凭据的清理。本地管理员只在默认租户里（决策 3），所以按用户名恢复账号只在默认租户里有意义；别的租户的账号由该租户的管理员重置；
       - 租户的 slug 定下格式与保留名，因为它会出现在路径或域名里；`default` 是保留名，归默认租户。
    4. 旧版本不能在租户改动过的数据上运行。即使只有一个租户，第 1 步之后的账号表也不是更早的版本认识的形状：`tenant_id` 不能为空、没有默认值，更早的版本能启动、能探活，新建账号、连接器建号与链接外部身份却都被 `NOT NULL` 拒绝。有第二个租户之后更糟：比第 1 步更早的版本会把两个租户的同名账号当成一个来服务；第 1、2 步的版本只认默认租户，非默认租户的人登不上，而第 1 步的版本还不分资源的租户，默认租户的人能看到别的租户的资源。回滚时运行的是旧版本，所以拒绝只能靠旧版本里已有的检查。
       - 这个检查已经存在（ADR 0071 决策 16）：从 v26.12.0 起，serve 启动时读持久化的版本标记（`plugin_markers` 与 `pstate_marker`），遇到本构建不认识的核心标记一律算更新，以 `PLUGIN_STATE_TOO_NEW` 拒绝启动；`gpuworks plugin compat` 读同一批标记，供降级前检查。
-      - 所以第 1 步在重建账号表的迁移的同一个事务里写一个核心标记（名字 `tenancy`，版本 1），并把它加进本构建认识的核心标记；第 3 步在建第一个非默认租户的同一个事务里把它提到版本 2。标记写下后不再删除、不再降低，即使之后只剩默认租户。从 v26.12.0 起、早于第 1 步的发布遇到任何版本的 `tenancy` 都拒绝启动；第 1、2 步的发布认识版本 1，遇到版本 2 拒绝。旧版本拒绝时报的是插件用语的 `PLUGIN_STATE_TOO_NEW`（标记名 `tenancy`），第 1 步的文档要说明它的意思。
-      - 这个检查不覆盖不走 serve 启动路径、直接打开库的命令：`diagnostics`、`internal/server/cli` 的维护命令、集群恢复与地址激活。第 3 步给它们加上同样的检查；第 3 步之前的发布里它们仍不检查，所以降级只走快照恢复（下一条），不在有第二个租户的数据上运行它们。
-      - 快照不含 `ux.db` 与 `stats.db`（[升级与兼容](../how-to/upgrade-and-compatibility.md)），所以恢复主库快照之后，这两个库里可能留着别的租户的记录；而恢复也把主库的自增序列退回快照时的值，新建的部署与 key 会重新用上那些 id，旧记录就会挂到默认租户新建的行上。所以第 3 步也给这两个库写上 `tenancy` 标记，并提高它们的 schema 版本：旧版本按已有的版本检查拒绝打开它们，按回滚文档的步骤移开后从空库开始；新版本启动时，若某个独立库有 `tenancy` 标记而主库没有，同样拒绝，直到移开那个库。
-      - 早于 v26.12.0 的发布不认识任何标记。第 1 步之后换到这样的发布，账号写入被 `NOT NULL` 拒绝，失败看得见，不会写错；有第二个租户之后它会把两个租户的账号混在一起。所以第 3 步让所有换二进制的路径在标记达到版本 2 时拒绝换到早于 v26.12.0 的发布：`gpuworks upgrade --force`，以及控制台的升级（未发布的构建可以选到任何发布，见 `internal/server/api/updates.go` 与 `server_versions.go`）。
-      - 本仓库支持的降级只有恢复升级前的快照（[升级与兼容的「回滚」](../how-to/upgrade-and-compatibility.md#回滚)；迁移只向前，不能只替换旧二进制），所以三步可以在同一个发布里，也可以分在不同发布里。`gpuworks upgrade --force` 仍然可以换到更旧的发布：第 1 步之后换到 v26.12.0 及以后、不认识这个标记版本的发布，旧版本启动即拒绝，升级命令探活失败后自动回滚。第 1 步更新 `docs/how-to/upgrade-and-compatibility.md` 与 [CLI 参考](../reference/cli.md#gpuworks-upgrade)，写明标记的意思；第 3 步补上有第二个租户之后的限制。
-      - 剩下的风险：本仓库管不到的换二进制方式（改容器镜像的版本、手工或经软件包替换二进制，以及命令不在本仓库的换法）在有第二个租户后换到早于 v26.12.0 的发布，不会被拒绝（第 1 步之后、只有一个租户时，同样不被拒绝，账号写入失败）。第 3 步的文档写明：有第二个租户之后，降级只能恢复快照，不能换到早于 v26.12.0 的发布。
+      - 所以重建账号表的迁移在同一个事务里写核心标记 `tenancy`（版本 1），本构建认识它；建第一个非默认租户的同一个事务把它提到版本 2。标记写下后不再删除、不再降低，即使之后只剩默认租户。从 v26.12.0 起、早于第 1 步的发布遇到任何版本的 `tenancy` 都拒绝启动；第 1、2 步的发布认识版本 1，遇到版本 2 拒绝。旧版本拒绝时报的是插件用语的 `PLUGIN_STATE_TOO_NEW`（标记名 `tenancy`）。
+      - 不走 serve 启动路径、直接打开库的命令（`diagnostics`、维护命令、集群恢复与地址激活）从第 3 步起做同样的检查；在那之前的发布里它们不检查，降级只走快照恢复。
+      - 快照不含 `ux.db` 与 `stats.db`，恢复主库快照之后，这两个库里可能留着别的租户的记录；而主库的自增序列也退回快照时的值，新建的部署与 key 会重新用上那些 id，旧记录就会挂到默认租户新建的行上。所以这两个库也记下 `tenancy`，到版本 2 时提高它们的 schema 版本（ADR 0136 决策 8.2）：旧版本按已有的 schema 版本检查拒绝打开它们，按回滚文档的步骤移开后从空库开始；新版本启动时，若某个独立库记的 `tenancy` 主库没有，同样拒绝，直到移开那个库。
+      - 早于 v26.12.0 的发布不认识任何标记，有第二个租户之后会把两个租户的账号混在一起。所以 `tenancy` 达到版本 2 时，本仓库所有换二进制的路径（`gpuworks upgrade --force` 与控制台的升级）拒绝换到早于 v26.12.0 的发布。
+      - 本仓库支持的降级只有恢复升级前的快照（[升级与兼容的「回滚」](../how-to/upgrade-and-compatibility.md#回滚)；迁移只向前，不能只替换旧二进制），所以三步可以在同一个发布里，也可以分在不同发布里。换到 v26.12.0 及以后、不认识这个标记版本的发布，旧版本启动即拒绝，升级命令探活失败后自动回滚。
+      - 剩下的风险：本仓库管不到的换二进制方式（改容器镜像的版本、手工或经软件包替换二进制，以及命令不在本仓库的换法）在有第二个租户后换到早于 v26.12.0 的发布，不会被拒绝。有第二个租户之后，降级只能恢复快照，不能换到早于 v26.12.0 的发布。
 
 8. **现在不做的事，以及为什么可以以后再做。** 判断标准是以后能否在不改扩展契约、不迁移冲突数据的前提下补上：
 
@@ -120,17 +121,6 @@ GPUWorks 跑在 SQLite 与 dqlite 上，没有行级安全，隔离只能做在 
 ## 实施状态
 
 - 决策 9 的四条约束已生效：第 1 条由预算 `store_entities_without_ownership`（0）检查，第 2 条由预算 `store_global_unique_account_keys` 计数（初值 3，第 1 步后为 0），第 3 条中「store 之外不拿 `*gorm.DB`」由已有预算 `store_db_accessor_callers`（0）计数，其余由评审执行。
-- 第 1 步已实施：
-  - 迁移 257 建 `tenants` 并写入默认租户，并按当前实体重建 `users` 与 `user_identities`：`tenant_id` 为 `NOT NULL` 并带 `CHECK (tenant_id > 0)`，没有默认值；`users` 另有表约束 `CHECK (local_admin = 0 OR tenant_id = 1)`；唯一键为（租户、用户名）与（租户、来源、主体），按来源分页的索引以租户开头，另有按租户列出账号的索引 `(tenant_id)`，按 id 列出时不必排序；旧行以 `tenant_id = 1` 复制过去，自增序列（`sqlite_sequence`）一并带过去，删掉的账号的 id 不会再发给新账号。基线、迁移 252 与 253 按冻结的租户前形状建账号表（`migration_account_shapes.go`），从 legacy 库与迁移 40、251、252、253、255、256 升级之后的表定义与新库完全相同；`Store.AutoMigrateDev` 已删。
-  - 同一个迁移在同一个事务里写核心标记 `tenancy`（版本 1，见 7.4），本构建认识它（`compat.CoreMarkers`），已有更高版本时不降低；从 v26.12.0 起、早于第 1 步的版本遇到它以 `PLUGIN_STATE_TOO_NEW` 拒绝启动。[升级与兼容](../how-to/upgrade-and-compatibility.md)与 [CLI 参考](../reference/cli.md#gpuworks-upgrade)写明了它的意思。
-  - `Store.InTenant(id)` 返回租户句柄，账号与外部身份的读、改、删都带租户谓词，插入在行上写好租户；`Store` 上的旧方法保持签名、在默认租户里回答（预算 `store_default_tenant_uses`）。按凭证读出的账号在默认租户里读，并写出租户谓词（预算 `store_credential_owner_reads`）。
-  - 跨租户句柄（`cross_tenant.go`）的调用点逐个列在 `scripts/arch-constraints.md`，`make check-architecture` 比对代码与清单；第 1 步有三处：用量的跨租户视图、启动时数账号，以及 API key 的属主在默认租户里找不到时分辨它在别的租户（拒绝这把 key，与会话、平台令牌一致）还是根本不存在。
-  - 静态预算 `store_tenant_tables_outside_handles`（0，数 SQL 文本里点名租户数据表的地方，以及按 go/types 找出的、以 `User`、`UserIdentity` 为模型或目标而不经租户辅助函数的读、改、删）；动态检查用构建标签 `tenantguard` 编进测试，`make test`、集成测试、dqlite 引擎测试与两条 CI 都带它。
-  - `tenants` 的实体 `Tenant` 写明 `// Ownership: platform.`，加进决策 9 的平台清单（平台数据共 66 个：`store` 47 个、`store/zstack/cloud` 2 个、`store/pstate` 17 个；租户数据 41 个）。
-- 第 3 步部分实施（2026-12-08，[ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md)）：
-  - 迁移 310 重建 `management_sessions`、`platform_tokens` 与 `sign_in_tickets`：`tenant_id` 为 `NOT NULL` 并带 `CHECK (tenant_id > 0)`，没有默认值，旧行以 `tenant_id = 1` 复制，`platform_tokens` 的自增序列一并带过去；索引 `idx_management_sessions_tenant` 与 `idx_platform_tokens_tenant_user`。迁移 137、140 与 253 按冻结的形状建表（`migration_credential_shapes.go`），各条升级路径之后的表定义与新库相同。
-  - 凭证按哈希经跨租户句柄找到（`cross_tenant_credentials.go`，清单在 `scripts/arch-constraints.md`），账号在凭证自己的租户里读；建、列、删平台令牌与签发登录工单在租户句柄上。`tenantguard` 覆盖这三张表，拒绝账号在别的租户的行。预算 `store_credential_owner_reads` 从 5 降到 0（API key 已在 key 的租户里读属主），`credentialOwners` 与 `credentialOwnerLinks` 删掉了。
-  - 7.4 的三条检查按 ADR 0136 决策 8 实施：维护命令打开库之后查核心标记；`ux.db` 与 `stats.db` 记下写入时主库的 `tenancy` 版本，高于主库时以 `DATA_FILE_AHEAD_OF_DATABASE` 拒绝启动，记录到 2 时才把它们的 schema 版本标为 3 与 5，让更早的版本拒绝打开；`tenancy` 达到 2 之后，`gpuworks upgrade` 与控制台升级以 `SERVER_RELEASE_TOO_OLD_FOR_DATA` 拒绝 v26.12.0 之前的发布（`internal/server/datafloor`）。
-  - 账号的外部身份路由与修改自己的密码在调用方的租户里读写。
-  - 尚未实施：登录前确定租户、账号管理路由、`host.accounts` 的租户操作、租户的创建与管理接口，以及让每个租户范围动作的处理器只在调用方的租户里读写（日志的读取、监控与 AI 助手的整台安装视图等，清单见 ADR 0136「后果」）；在这些之前建不了非默认租户，`tenancy` 仍是版本 1。
+- 第 1 步已实施：账号表重建、核心标记 `tenancy` 版本 1、租户句柄 `Store.InTenant` 与跨租户句柄；决策 5 的静态一层是预算 `store_tenant_tables_outside_handles`（0），动态一层的构建标签是 `tenantguard`（见[测试](../dev/testing.md)）。
+- 第 3 步部分实施（凭证带租户、7.4 的三条检查，2026-12-08；租户的建与改随 ADR 0136 决策 11 实施，2026-12-10，2026-12-13 修订），其余见 [ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md)；没有扩展设定租户容量时不能新建租户，已有的租户不受影响。
 - 第 2 步的实施记在 [ADR 0099](0099-resource-ownership-classified.md) 的实施状态里。

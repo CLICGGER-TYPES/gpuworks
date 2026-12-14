@@ -50,8 +50,9 @@ const acme = tenant(2, "acme", "Acme");
 const listOf = (items: Tenant[], extra: Partial<TenantPage> = {}): TenantPage =>
   ({ items, page: 1, page_size: 20, total: items.length, actions: { can_create: true }, create_refusal: null, ...extra });
 
-function allow(actions: string[]) {
-  manifestModule.consoleManifestApi.manifest = async () => ({ edition: "community", features: [], nav: [], banners: [], actions });
+/** allow serves the manifest with actions; the server offers the page (tenants_available) with tenants.manage unless offered is false. */
+function allow(actions: string[], offered = actions.includes("tenants.manage")) {
+  manifestModule.consoleManifestApi.manifest = async () => ({ edition: "community", features: [], nav: [], banners: [], actions, ...(offered ? { tenants_available: true } : {}) });
 }
 
 /** Serves the list from answers in turn (the last one repeats) and records each page asked for. */
@@ -94,7 +95,7 @@ test("the page lists the tenants the server answers, with their sign-in pages, a
 test("until the manifest answers the page waits and reads nothing", async () => {
   let answer: () => void = () => {};
   manifestModule.consoleManifestApi.manifest = () => new Promise((resolve) => {
-    answer = () => resolve({ edition: "community", features: [], nav: [], banners: [], actions: ["tenants.manage"] });
+    answer = () => resolve({ edition: "community", features: [], nav: [], banners: [], actions: ["tenants.manage"], tenants_available: true });
   });
   const asked = serveList(listOf([defaultTenant, acme]));
   mount();
@@ -121,6 +122,26 @@ test("the list is paged by the server: another page asks for that page", async (
 test("without tenants.manage in the manifest the page is not found and nothing is read", async () => {
   allow(["deployments.read"]);
   const asked = serveList(listOf([defaultTenant]));
+  mount();
+  assert.ok(await screen.findByText(common.notFound.title));
+  assert.deepEqual(asked, []);
+});
+
+test("a platform administrator the server does not offer the page (no tenants_available) gets not found, and nothing is read", async () => {
+  // An installation with only the default tenant that can create no other:
+  // the address typed by hand shows nothing about tenants.
+  allow(["tenants.manage"], false);
+  const asked = serveList(listOf([defaultTenant], { actions: { can_create: false }, create_refusal: { code: "TENANT_CAPACITY_NOT_SET", message: "no extension sets a tenant capacity" } }));
+  mount();
+  assert.ok(await screen.findByText(common.notFound.title));
+  assert.equal(screen.queryByRole("table"), null);
+  assert.equal(screen.queryByRole("button", { name: tenantsText.create }), null);
+  assert.deepEqual(asked, []);
+});
+
+test("a manifest that cannot be read offers no tenants page", async () => {
+  manifestModule.consoleManifestApi.manifest = async () => { throw new Error("manifest unreachable"); };
+  const asked = serveList(listOf([defaultTenant, acme]));
   mount();
   assert.ok(await screen.findByText(common.notFound.title));
   assert.deepEqual(asked, []);
