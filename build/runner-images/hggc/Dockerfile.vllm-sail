@@ -1,0 +1,84 @@
+# syntax=docker/dockerfile:1.7
+
+ARG BASE_IMAGE=swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:7101f82edb338dbb5657d8368b3e9e6b2fc517c2bd5ec278c62531c97bb94c5f
+FROM ${BASE_IMAGE} AS allocator
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+
+WORKDIR /tmp/gpuworks-cumem
+# Both files come from the source revision of the empty vLLM wheel in r1.
+ADD --checksum=sha256:20e9212af6e40c30fe78f2dc086cadf2650468aff85ab54a3ff7ac01aef84014 https://raw.githubusercontent.com/vllm-project/vllm/62d4bc3c7e33b1b6c906e233e6af2d3506c482ca/csrc/cumem_allocator.cpp ./
+ADD --checksum=sha256:bae7ae8ef7117b0ea1002c7bdb5863376971d0387648622fe5ffa39d5ac5c64f https://raw.githubusercontent.com/vllm-project/vllm/62d4bc3c7e33b1b6c906e233e6af2d3506c482ca/csrc/cumem_allocator_compat.h ./
+
+RUN <<'BUILD'
+python=/opt/vllm/.venv/bin/python
+include=$("$python" -c 'import sysconfig; print(sysconfig.get_path("include"))')
+if [[ ! -r "$include/Python.h" ]]; then
+    apt-get update
+    apt-get install -y --no-install-recommends python3.12-dev
+    include=/usr/include/python3.12
+fi
+test -r "$include/Python.h"
+test -r "$CUDA_HOME/include/cuda.h"
+
+g++ -O2 -std=c++17 -shared -fPIC -DPy_LIMITED_API=0x03080000 \
+    -I"$include" -I"$CUDA_HOME/include" \
+    cumem_allocator.cpp -o cumem_allocator.abi3.so \
+    -L"$CUDA_HOME/lib64" -L"$CUDA_HOME/lib" -L"$PPU_SDK/lib" \
+    -L"$CUDA_HOME/lib64/stubs" -lcuda
+
+# The runtime supplies the PPU driver. Check link metadata and entry points
+# here without importing torch or requiring a visible GPU in the builder.
+readelf -d cumem_allocator.abi3.so | awk '
+    /\(NEEDED\).*\[libcuda\.so(\.[0-9]+)*\]/ { driver = 1 }
+    /\((RPATH|RUNPATH)\)/ { search_path = 1 }
+    END { exit !(driver && !search_path) }
+'
+nm -D --defined-only cumem_allocator.abi3.so | awk '
+    $NF == "PyInit_cumem_allocator" { init = 1 }
+    $NF == "my_malloc" { alloc = 1 }
+    $NF == "my_free" { free = 1 }
+    END { exit !(init && alloc && free) }
+'
+BUILD
+
+FROM ${BASE_IMAGE}
+ARG IMAGE_ID=hggc13.0-vllm0.34.0
+ARG IMAGE_REVISION=r2
+ARG REQUIRES="engine overlays"
+
+COPY --from=allocator --chmod=0644 /tmp/gpuworks-cumem/cumem_allocator.abi3.so /opt/vllm/.venv/lib/python3.12/site-packages/vllm/cumem_allocator.abi3.so
+RUN --mount=type=bind,source=shared/assert_requires.sh,target=/tmp/assert_requires.sh <<'METADATA'
+#!/bin/bash
+set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
+python=/opt/vllm/.venv/bin/python
+"$python" - "$IMAGE_ID" "$IMAGE_REVISION" <<'PY'
+import importlib.metadata
+import json
+import sys
+from pathlib import Path
+
+commit = "62d4bc3c7e33b1b6c906e233e6af2d3506c482ca"
+version = importlib.metadata.version("vllm")
+if not version.endswith(f"+g{commit}.d20261124.empty"):
+    raise SystemExit(f"unexpected base vLLM version: {version}")
+plugins = importlib.metadata.entry_points(group="vllm.platform_plugins", name="ppu")
+if not any(plugin.value == "vllm_sail:register" for plugin in plugins):
+    raise SystemExit("base image does not register the SAIL PPU plugin")
+
+manifest = Path("/opt/gpuworks/image.json")
+metadata = json.loads(manifest.read_text())
+image_id, revision = sys.argv[1:]
+if metadata.get("id") != image_id or metadata.get("revision") != "r1":
+    raise SystemExit("allocator layer must be built on the r1 runner")
+metadata["revision"] = revision
+metadata["cumem_allocator"] = {
+    "vllm_commit": commit,
+    "build": "C++17 against the base PPU SDK and CPython stable ABI 3.8",
+}
+manifest.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
+PY
+PATH="/opt/vllm/.venv/bin:$PATH" REQUIRES="${REQUIRES:-engine overlays}" ENGINE=vllm bash /tmp/assert_requires.sh
+METADATA
+
+LABEL io.gpuworks.image.revision="${IMAGE_REVISION}"
