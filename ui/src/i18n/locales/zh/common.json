@@ -845,6 +845,7 @@
     "PD_CARD_NETWORK_BLOCKED": "网络 {{network}} 上所选 PD 卡口不互通：{{pairs}}（已验证卡对：{{available}}，— 表示暂无）。请改选互通卡对，或重新运行卡矩阵测试。",
     "PD_NETWORK_HOST_REQUIRED": "PD 模式 {{mode}} 需要主机网络（$t(networks:typeGroup.host)）；“{{network}}”为加速卡网络（$t(networks:typeGroup.accelerator)）。",
     "PD_NETWORK_RDMA_REQUIRED": "PD 模式 {{mode}} 经 RDMA 传 KV，节点需要在同一个主机 RDMA 网络上（单机也一样），才能拿到 RDMA 设备；当前这组节点没有共用这样的网络。",
+    "PD_NETWORK_BOOTSTRAP_MISMATCH": "节点“{{node}}”未上报网卡“{{interface}}”及其 bootstrap 地址“{{ip}}”（加速器网络“{{network}}”）。PD 模式 {{mode}} 会把这个组合用于 HCCL/Mooncake；请选择节点上已有的网卡和地址，或重新上报该节点的网络清单。",
     "PD_SLEEP_RDMA_UNSUPPORTED": "可休眠的 PD 部署不能经 RDMA 网络“{{network}}”传 KV：引擎休眠后申请不回注册给网卡的 KV 显存，唤醒会报 out of memory。请关闭“可休眠”，或改用以太网参数网络。",
     "NETWORK_TEST_UNSUPPORTED": "只有存储同步网络和参数网络支持内部测试。",
     "NETWORK_TEST_NODE_COUNT": "网络测试需要该网络上的 {{minimum}} 到 {{maximum}} 个节点，当前选择了 {{count}} 个。",
