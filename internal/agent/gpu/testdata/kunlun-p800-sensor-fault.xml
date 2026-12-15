@@ -1,0 +1,81 @@
+<!-- Trimmed xpu-smi -q -x capture from the affected P800, driver 5.0.21.47, 2026-12; UUIDs replaced. -->
+<xpu_smi_log>
+  <driver_version>5.0.21.47</driver_version>
+  <attached_xpus>2</attached_xpus>
+  <xpu id="00000000:01:00.0">
+    <product_name>P800 PCIe</product_name>
+    <product_brand>KUNLUNXIN</product_brand>
+    <product_architecture>KL3</product_architecture>
+    <uuid>GPU-00000000-0000-0000-0000-000000000001</uuid>
+    <minor_number>0</minor_number>
+    <pci>
+      <pci_bus_id>00000000:01:00.0</pci_bus_id>
+      <pci_xpu_link_info>
+        <pcie_gen>
+          <current_link_gen>3</current_link_gen>
+        </pcie_gen>
+        <link_widths>
+          <current_link_width>16x</current_link_width>
+        </link_widths>
+      </pci_xpu_link_info>
+    </pci>
+    <fb_memory_usage>
+      <total>98304 MiB</total>
+      <used>0 MiB</used>
+    </fb_memory_usage>
+    <utilization>
+      <xpu_util>0 %</xpu_util>
+    </utilization>
+    <ecc_errors>
+      <volatile>
+        <dram_uncorrectable>0</dram_uncorrectable>
+      </volatile>
+    </ecc_errors>
+    <temperature>
+      <xpu_temp>46 C</xpu_temp>
+    </temperature>
+    <power_readings>
+      <enforced_power_limit>350.00 W</enforced_power_limit>
+      <power_draw>77.00 W</power_draw>
+    </power_readings>
+    <processes />
+  </xpu>
+  <xpu id="00000000:21:00.0">
+    <product_name>P800 PCIe</product_name>
+    <product_brand>KUNLUNXIN</product_brand>
+    <product_architecture>KL3</product_architecture>
+    <uuid>GPU-00000000-0000-0000-0000-000000000002</uuid>
+    <minor_number>1</minor_number>
+    <pci>
+      <pci_bus_id>00000000:21:00.0</pci_bus_id>
+      <pci_xpu_link_info>
+        <pcie_gen>
+          <current_link_gen>Unknown Error</current_link_gen>
+        </pcie_gen>
+        <link_widths>
+          <current_link_width>Unknown Error</current_link_width>
+        </link_widths>
+      </pci_xpu_link_info>
+    </pci>
+    <fb_memory_usage>
+      <total>98304 MiB</total>
+      <used>0 MiB</used>
+    </fb_memory_usage>
+    <utilization>
+      <xpu_util>100 %</xpu_util>
+    </utilization>
+    <ecc_errors>
+      <volatile>
+        <dram_uncorrectable>0</dram_uncorrectable>
+      </volatile>
+    </ecc_errors>
+    <temperature>
+      <xpu_temp>Unknown Error</xpu_temp>
+    </temperature>
+    <power_readings>
+      <enforced_power_limit>350.00 W</enforced_power_limit>
+      <power_draw>350.00 W</power_draw>
+    </power_readings>
+    <processes />
+  </xpu>
+</xpu_smi_log>

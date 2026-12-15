@@ -79,9 +79,8 @@ func (p *KunlunProber) runtimeInjectionForDriver(ctx context.Context, indexes []
 		if !strings.EqualFold(strings.TrimSpace(c.Name), "P800 PCIe") || !strings.EqualFold(strings.TrimSpace(c.Arch), "KL3") {
 			return fail("Kunlun device is not a supported P800 PCIe/KL3")
 		}
-		ecc, eccErr := strconv.ParseUint(strings.TrimSpace(c.ECC), 10, 64)
-		if eccErr == nil && ecc > 0 {
-			return fail("selected Kunlun card health is not ready")
+		if code := c.healthCode(); !accelerator.HealthSchedulable(accelerator.HealthLevel(code)) {
+			return fail(fmt.Sprintf("selected Kunlun card %d is not healthy: %s", n, code))
 		}
 		seen[n] = true
 		logical = append(logical, strconv.Itoa(len(logical)))
