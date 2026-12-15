@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -114,6 +115,17 @@ func TestGenerateMapsMatrixItems(t *testing.T) {
 		}
 	}
 	checkTemplateRunnerSelection(t, matrix, versions)
+	const h20 = "cuda13.0-h20-sglang0.5.23-r2"
+	if _, listed := versions[h20]; listed {
+		t.Fatal("H20 runner was offered as a general engine")
+	}
+	plan, err := publicationPins(matrix, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(plan.templateVersions, func(v manifest.ManifestVersion) bool { return v.Name == h20 && v.Arch == "amd64" }) {
+		t.Fatal("H20 release is missing from registry verification")
+	}
 	// Out of the catalog: sglang 0.5.23 serves MiniCPM-V 4.6 models with a
 	// crash (GWKS-505). The build and the published tags stay; the catalog
 	// does not offer the image.

@@ -641,6 +641,17 @@ items:
     note: >-
       CUDA 13 的 sglang 0.5.23 档，含 diffusion 依赖，amd64 与 arm64。
 
+  - id: cuda13.0-h20-sglang0.5.23
+    revision: r2
+    backend: cuda
+    builder: prebuilt
+    engine: sglang
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6
+    platforms: [linux/amd64]
+    catalog: false
+    args: {SGLANG_VERSION: "0.5.23", FRAMEWORK_VERSION: "13.0"}
+    note: DeepSeek-V4.1-Flash-1017 专用；单节点八卡 H20-3e，四卡预填充与四卡解码。
+
   # Dedicated SGLang snapshots for the DeepSeek-V4.1-Flash-1214 template. Neither
   # is a formal upstream release; the maintainer decided to list them in the
   # system image catalog as manual_only entries (never picked automatically)

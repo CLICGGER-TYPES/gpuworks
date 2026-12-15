@@ -37,6 +37,7 @@ func uncataloguedRunnerImages(t *testing.T) map[string]bool {
 			ID       string `yaml:"id"`
 			Revision string `yaml:"revision"`
 			Catalog  *bool  `yaml:"catalog"`
+			Artifact string `yaml:"artifact"`
 		} `yaml:"items"`
 	}
 	if err := yaml.Unmarshal(raw, &matrix); err != nil {
@@ -44,8 +45,13 @@ func uncataloguedRunnerImages(t *testing.T) map[string]bool {
 	}
 	images := map[string]bool{}
 	for _, item := range matrix.Items {
-		if item.Catalog != nil && !*item.Catalog {
-			images[systemImageRepository+item.ID+"-"+item.Revision] = true
+		if item.Catalog == nil || *item.Catalog {
+			continue
+		}
+		ref := systemImageRepository + item.ID + "-" + item.Revision
+		images[ref] = true
+		if _, pin, ok := strings.Cut(item.Artifact, "@"); ok && pin != "" {
+			images[ref+"@"+pin] = true
 		}
 	}
 	return images

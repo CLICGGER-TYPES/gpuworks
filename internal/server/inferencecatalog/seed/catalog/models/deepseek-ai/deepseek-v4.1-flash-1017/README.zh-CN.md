@@ -92,6 +92,40 @@ vLLM-Ascend v0.30.0rc2 A3 镜像。模板声明 512 GiB `/dev/shm` 和
 - **采样**：核心固定 temperature 1.0、top-p 1.0（DeepSeek 模型卡的推荐值），请求里的 `temperature` 等会被忽略，只能调 `repetition_penalty`（1.0–1.1）与 `seed`。思考默认开启（high），`chat_template_kwargs: {"enable_thinking": false}` 关闭，`reasoning_effort` 可填 1–100。
 - **监控**：模板把 Helios 的 Prometheus 指标映射到平台词表：运行中与排队请求、输入（实际计算的）与输出 token、完成请求数、KV 池容量与空闲量、投机解码的草稿与接受 token。
 
+## H20-3e 1P1D 的部署前提
+
+**H20 r2** 配方在单节点八张 H20-3e 上启动一个 P 服务和一个 D 服务，每卡至少 140 GiB。两端各用 TP4，P 端使用交错 CP4 和 32768 token 分块，D 端使用 Attention DP4。两端均启用 DSPARK block 5，上下文为 100 万 token。Router 放行最多 8 个在途请求，KV 利用率和命中率取自 P 端。模板按清单摘要拉取 GPUWorks 发布的镜像。
+
+这个 callable 模板在同一个容器里启动 Prefill、Decode 和本地 Router，沿用已验证的 H20 + SGLang Mooncake 配置。GPUWorks 原生 PD 在 NVIDIA 上使用 SGLang NIXL。启动器检查两端健康，Router 导出 P 端 KV 指标。GPUWorks 将容器视作一个实例，UI 不会分别显示 P/D 健康状态和逐请求的 P/D 阶段耗时，原生 PD 的降级策略也不适用。
+
+公网可从 [Docker Hub 标签页](https://hub.docker.com/r/gpuworks/gpuworks-runner/tags?name=cuda13.0-h20-sglang0.5.23-r2)、[Quay 仓库](https://quay.io/repository/gpuworks/gpuworks-runner?tab=tags) 或 [model.yaml 中的华为 SWR 地址](model.yaml) 获取同一镜像。在联网 Docker 主机上按摘要拉取，导出标准标签，再把归档和校验文件传到离线节点。
+
+```sh
+set -eu
+image='gpuworks/gpuworks-runner:cuda13.0-h20-sglang0.5.23-r2'
+digest='sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6'
+docker pull "$image@$digest"
+docker tag "$image@$digest" "$image"
+docker save -o h20-r2.tar "$image"
+gzip h20-r2.tar
+sha256sum h20-r2.tar.gz > h20-r2.tar.gz.sha256
+```
+
+在离线节点校验归档和加载后的镜像 ID，再设置标准标签。
+
+```sh
+set -eu
+image='gpuworks/gpuworks-runner:cuda13.0-h20-sglang0.5.23-r2'
+digest='sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6'
+config='sha256:257f5c28493fac98dc275230e43fbcbf5d629e49fc64b8b136fefc363fc2c391'
+sha256sum -c h20-r2.tar.gz.sha256
+docker load -i h20-r2.tar.gz
+test "$(docker image inspect --format '{{.Id}}' "$config")" = "$config"
+docker tag "$config" "$image"
+```
+
+模板默认按清单摘要启动。可用 `docker image inspect "$image@$digest"` 检查 Docker 能否在本地解析该引用。经典 Docker 的 save/load 有时只恢复标签和镜像 ID，这时在此模板的部署表单中将镜像指定为刚核验过的本地标准标签。此前分发的 16.24 GiB amd64 归档 SHA256 为 `7ba13d0444c5ebe505e6a5a9671594d0ba401d0484dad5df9f3147961398a9ec`。
+
 ## 实测
 
 ### Hyperflare（2026-12-04，Vast 4 × RTX PRO 6000 Blackwell Server Edition 容器节点，runveil）
@@ -158,6 +192,27 @@ DSpark 也可以在 1M 上下文下启动，但要把 `--max-running-requests` �
 | | | 2048 | 13,495 token/s | 66.7 s | 16.8 ms |
 
 全部请求成功。在这种输入与输出混合的负载下，多机配方的跨节点 prefill 每卡吞吐明显低于单机，单机配方更合适；多机配方的价值在于并发上限（每节点 1024）。
+
+### H20-3e 1P1D（2026-12-06，单节点 8 × NVIDIA H20-3e，Docker）
+
+测试使用前文所述的 4 卡 Prefill + 4 卡 Decode 配置、DeepSeek-V4.1-Flash-1017 和 SGLang 0.5.23 H20 r2。镜像清单摘要为 `sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6`，当时的启动器资产 SHA256 为 `9a04cdb8ae9a03da8c6b67e59351511931a3cb1858eda9f7bcf550812ad56cc5`。表格记录的是该启动器版本的实测性能。
+
+历史压测通过同节点 Router 的 `/v1/chat/completions` 发送流式随机文本请求，由 Prefill 的 tokenizer 校准输入长度。每组预热 1 轮、正式测量 2 轮，开启 `ignore_eos`。正式请求实际输出均为 220 token，前缀命中 token 数均为 0。并发为每轮同时提交的请求数。
+
+用 [GPUWorks 评测](../../../../../../../../docs/how-to/benchmark.md) 复测时选择随机定长数据集和与模型一致的 tokenizer。设输入 140,000 或 200,000 token、输出 220 token、并发 1／4／8、每点正式请求数为并发的两倍，启用预热和固定输出长度。用服务端 usage 核对输入、输出及缓存命中，再与这份历史压测比较。
+
+TTFT 从发送请求算到首个非空 SSE 输出，包含 reasoning 或正文，以及发送后的排队时间。每个请求的 TPOT 为 `(最后一个输出块时间 − 首个输出块时间) / (服务端 usage 的输出 token 数 − 1)`。成功的流式请求须观察到至少两个输出块且生成超过一个 token 才计入 TPOT。失败、非流式或缺少时间戳的请求也排除。各点的 TTFT 样本数与有效请求数相同。端到端输出吞吐量是有效输出 token 数除以两轮正式测量时长之和，包含 Prefill 和 Decode。
+
+| 输入 token | 输出 token | 并发 | 有效请求数 | 失败数 | TPOT 样本数 | TPOT 排除数 | 平均 TTFT（s） | 平均 TPOT（ms/token） | 端到端输出吞吐量（token/s） |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 140,000 | 220 | 1 | 2 | 0 | 2 | 0 | 4.438 | 7.985 | 35.548 |
+| 140,000 | 220 | 4 | 8 | 0 | 8 | 0 | 11.902 | 5.223 | 48.303 |
+| 140,000 | 220 | 8 | 16 | 0 | 16 | 0 | 20.202 | 4.310 | 51.614 |
+| 200,000 | 220 | 1 | 2 | 0 | 2 | 0 | 6.186 | 9.247 | 26.789 |
+| 200,000 | 220 | 4 | 8 | 0 | 8 | 0 | 16.852 | 5.005 | 34.379 |
+| 200,000 | 220 | 8 | 16 | 0 | 16 | 0 | 28.660 | 4.794 | 35.895 |
+
+输入生成种子按表中顺序为 `10483301079515111411`, `8419794837435448011`, `16476040811539452517`, `8592445610252282368`, `9087471084356544699`, `5189527874117034462`。采样种子为 `20261021`。
 
 ## 注意
 

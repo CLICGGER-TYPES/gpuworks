@@ -33,7 +33,7 @@ const DefaultRegistry = "gpuworks/gpuworks-runner"
 // vllm-omni must precede vllm in the alternation, or the omni ids would split
 // into engine=vllm with an engine version of "-omni…". llama.cpp numbers its
 // releases b<build> and is written llama.cpp-b<build>.
-var idGrammar = `(?P<backend>cuda|cann|dtk|hggc|maca|metal|musa|rocm|xre)(?P<fwver>[0-9]+(\.[0-9]+)*)(-(?P<model>910b|a3|310p|950|v100|gfx1151|s4000|s5000))?-(?:(?P<engine>` +
+var idGrammar = `(?P<backend>cuda|cann|dtk|hggc|maca|metal|musa|rocm|xre)(?P<fwver>[0-9]+(\.[0-9]+)*)(-(?P<model>910b|a3|310p|950|v100|h20|gfx1151|s4000|s5000))?-(?:(?P<engine>` +
 	regexp.QuoteMeta(engines.VLLMOmni) + `|` + regexp.QuoteMeta(engines.VLLM) + `|` + regexp.QuoteMeta(engines.SGLang) +
 	`|mlx-vlm|mlx-audio|systemone|strata|flare|basalt|qwen4fast|maya)(?P<engver>[0-9][0-9A-Za-z.]*)|(?P<llamacpp>llama\.cpp)-(?P<llamabuild>b[0-9]+))`
 
@@ -476,32 +476,37 @@ func writePath(path string, b []byte) error {
 // Bind the exact catalog that will be published to the matrix. A mirror may
 // wrap the same platform manifests in a different index, so check the pin
 // at the source registry that supplied the artifact.
-func publicationPins(matrix, body []byte) (map[string]string, error) {
+func publicationPins(matrix, body []byte) (publicationPlan, error) {
 	catalog, err := manifest.Parse(body)
 	if err != nil {
-		return nil, err
+		return publicationPlan{}, err
 	}
 	date, _, _ := strings.Cut(catalog.CatalogVersion, ".")
 	generated, err := generate(matrix, options{Date: date})
 	if err != nil {
-		return nil, err
+		return publicationPlan{}, err
 	}
 	if !bytes.Equal(generated, body) {
-		return nil, fmt.Errorf("image catalog differs from the runner matrix; run make image-manifest")
+		return publicationPlan{}, fmt.Errorf("image catalog differs from the runner matrix; run make image-manifest")
 	}
 	m, err := decodeMatrix(matrix)
 	if err != nil {
-		return nil, err
+		return publicationPlan{}, err
 	}
-	pins := map[string]string{}
+	plan := publicationPlan{pinnedSources: map[string]string{}}
 	for _, item := range m.Items {
 		if item.Builder == "prebuilt" {
 			repo, _, _ := strings.Cut(item.Artifact, "@")
 			tag := item.ID + "-" + item.Revision
-			pins[tag] = repo + ":" + tag
+			plan.pinnedSources[tag] = repo + ":" + tag
 		}
 	}
-	return pins, nil
+	images, err := builtinTemplateImages()
+	if err != nil {
+		return publicationPlan{}, err
+	}
+	plan.templateVersions, err = templatePrebuiltVersions(m, images)
+	return plan, err
 }
 
 // runVerify prints every problem the pre-publish check finds and returns the
@@ -519,7 +524,7 @@ func runVerify(path, matrixPath string, pinsOnly bool) int {
 		if err != nil {
 			fatal(err)
 		}
-		v.pinnedSources, err = publicationPins(matrix, data)
+		v.publicationPlan, err = publicationPins(matrix, data)
 		if err != nil {
 			fatal(err)
 		}

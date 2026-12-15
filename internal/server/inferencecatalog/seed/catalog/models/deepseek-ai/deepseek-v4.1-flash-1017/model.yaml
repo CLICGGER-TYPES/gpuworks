@@ -21,6 +21,82 @@ model_config:
   vision_config:
     patch_size: 14
 specs:
+- name: fp4-callable-h20-1p1d
+  display_name_zh_cn: H20-3e · FP4 · 8 卡 1P1D
+  display_name_en: H20-3e · FP4 · 8-GPU 1P1D
+  scenario: latency
+  engine: callable
+  image: gpuworks/gpuworks-runner:cuda13.0-h20-sglang0.5.23-r2@sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-h20-sglang0.5.23-r2@sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6
+  - quay.io/gpuworks/gpuworks-runner:cuda13.0-h20-sglang0.5.23-r2@sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6
+  - docker.io/gpuworks/gpuworks-runner:cuda13.0-h20-sglang0.5.23-r2@sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6
+  weights:
+    quantization: fp4
+    sources:
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1017
+        revision: 1bae0e1088993b9b82de08f59de5be5a34e42170
+  weight_bytes: 510296708312
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])H20([^A-Za-z0-9]|$)
+  memlock_unlimited: true
+  docker_args:
+  - --cap-add=SYS_NICE
+  - --cap-add=IPC_LOCK
+  - --ipc=host
+  start_timeout_sec: 3600
+  assets:
+  - file: assets/h20-1p1d-launcher.tar.gz
+    sha256: 4d7ebeb2cec58e8f4cd0b8e8ab12c5e80de982753b4d473870a5130162885113
+    unpack_to: /opt/gpuworks/h20-pd-launcher
+  dirs:
+  - name: engine-cache
+    mount_path: /root/.cache/gpuworks-deepseek-pd
+    limit_bytes: 68719476736
+  entrypoint:
+  - tini
+  - --
+  - python3
+  - -u
+  - /opt/gpuworks/h20-pd-launcher/supervisor.py
+  args:
+  - --model-path
+  - ${MODEL_PATH}
+  - --served-model-name
+  - ${SERVED_MODEL_NAME}
+  - --host
+  - ${API_HOST}
+  - --port
+  - ${API_PORT}
+  - --startup-timeout
+  - '3600'
+  - --nnodes
+  - ${NNODES}
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("the P/D bundle requires exactly 8 GPUs on one node")
+          if gpu.min_memory_gib < 140:
+              return reject("this H20 profile requires at least 140 GiB per GPU")
+          # Prefill and decode use disjoint four-card groups. Reserve 124 GiB on each card.
+          return accept(gpu_memory_mib_per_device=126976)
+  api:
+    health_endpoint: /health
+    metrics:
+      endpoint: /metrics
+      format: prometheus
+      inherit: sglang
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    - type: openai.completions
+      endpoint: /v1/completions
+      mode: stream
 - name: fp4-sglang-nvidia-h200-tp8
   display_name_zh_cn: H20 / H200 · FP4 · 8 卡
   display_name_en: H20 / H200 · FP4 · 8 GPUs
