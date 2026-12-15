@@ -1,15 +1,5 @@
 # CUDA runner releases
 
-## H20 hardware tag
-
-The optional hardware field in the runner tag accepts `h20` for the Hopper H20
-build. The generic CUDA 13.0 / SGLang 0.5.23 r2 tag already identifies a
-different image. Reusing it would change the content of an immutable release.
-The H20 field distinguishes the two digests while keeping both releases in
-the GPUWorks runner repository. Model and deployment eligibility belong to
-the inference template. Remove the hardware token only after every supported
-H20 release and all template references to those tags have been retired.
-
 ## DeepSeek-V4.1-Flash-1017 H20 r2
 
 GPUWorks packages the Linux amd64 runner for the eight-H20 1P1D template
@@ -37,4 +27,4 @@ with amd64 config `sha256:257f5c28493fac98dc275230e43fbcbf5d629e49fc64b8b136fefc
 Run `make test-inference-template-assets` for the template launcher. A changed engine or
 runtime profile needs a new immutable revision and an eight-H20 template
 run covering prefill, decode and the router. See the [model's measured
-requests](../../../internal/server/inferencecatalog/seed/catalog/models/deepseek-ai/deepseek-v4.1-flash-1017/README.en.md#h20-3e-1p1d).
+requests](../../../internal/server/inferencecatalog/seed/catalog/models/deepseek-ai/deepseek-v4.1-flash-1017/README.en.md#measured).

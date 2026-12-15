@@ -26,11 +26,11 @@ specs:
   display_name_en: H20-3e · FP4 · 8-GPU 1P1D
   scenario: latency
   engine: callable
-  image: gpuworks/gpuworks-runner:cuda13.0-h20-sglang0.5.23-r2@sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6
+  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.23.dsv41.h20-r2@sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6
   image_sources:
-  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-h20-sglang0.5.23-r2@sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6
-  - quay.io/gpuworks/gpuworks-runner:cuda13.0-h20-sglang0.5.23-r2@sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6
-  - docker.io/gpuworks/gpuworks-runner:cuda13.0-h20-sglang0.5.23-r2@sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-sglang0.5.23.dsv41.h20-r2@sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6
+  - quay.io/gpuworks/gpuworks-runner:cuda13.0-sglang0.5.23.dsv41.h20-r2@sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6
+  - docker.io/gpuworks/gpuworks-runner:cuda13.0-sglang0.5.23.dsv41.h20-r2@sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6
   weights:
     quantization: fp4
     sources:
@@ -49,7 +49,7 @@ specs:
   start_timeout_sec: 3600
   assets:
   - file: assets/h20-1p1d-launcher.tar.gz
-    sha256: 4d7ebeb2cec58e8f4cd0b8e8ab12c5e80de982753b4d473870a5130162885113
+    sha256: 3840a9efa93a61bc0a13ff026d5a2ba12f3b3503061fc89a0338f198628f0255
     unpack_to: /opt/gpuworks/h20-pd-launcher
   dirs:
   - name: engine-cache

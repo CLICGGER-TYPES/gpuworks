@@ -115,7 +115,7 @@ func TestGenerateMapsMatrixItems(t *testing.T) {
 		}
 	}
 	checkTemplateRunnerSelection(t, matrix, versions)
-	const h20 = "cuda13.0-h20-sglang0.5.23-r2"
+	const h20 = "cuda13.0-sglang0.5.23.dsv41.h20-r2"
 	if _, listed := versions[h20]; listed {
 		t.Fatal("H20 runner was offered as a general engine")
 	}

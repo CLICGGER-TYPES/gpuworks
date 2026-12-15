@@ -1,8 +1,12 @@
 import asyncio
+from importlib.util import find_spec
 import json
 import unittest
 from contextlib import AsyncExitStack
 from unittest.mock import patch
+
+if any(find_spec(name) is None for name in ('httpx', 'fastapi', 'uvicorn')):
+    raise unittest.SkipTest('Install requirements-test.txt to run the H20 router tests')
 
 import httpx
 
@@ -313,6 +317,49 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         response = await self.router.post('/v1/chat/completions', json={'stream': True})
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()['error'], 'context exceeded')
+
+    async def test_stream_disconnect_closes_decode_without_a_second_receiver(self):
+        closed = asyncio.Event()
+        queue = asyncio.Queue()
+        queue.put_nowait({'type': 'http.request', 'body': b'{"stream": true}'})
+        listening = False
+        duplicate = False
+
+        class Decode(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b'data: {"choices":[{"text":"ok"}]}\n\n'
+                await asyncio.Event().wait()
+
+            async def aclose(self):
+                closed.set()
+
+        async def reply(request):
+            if request.url.host == 'p':
+                return httpx.Response(200, json={'usage': {'prompt_tokens': 4}})
+            return httpx.Response(200, stream=Decode())
+
+        async def receive():
+            nonlocal listening, duplicate
+            if listening:
+                duplicate = True
+            listening = True
+            try:
+                return await queue.get()
+            finally:
+                listening = False
+
+        async def send(message):
+            if message['type'] == 'http.response.body' and message.get('body'):
+                await asyncio.sleep(0)
+                queue.put_nowait({'type': 'http.disconnect'})
+
+        self.reply = reply
+        scope = {'type': 'http', 'method': 'POST', 'path': '/v1/chat/completions',
+                 'scheme': 'http', 'headers': [], 'query_string': b'',
+                 'server': ('router', 80), 'http_version': '1.1'}
+        await asyncio.wait_for(self.app(scope, receive, send), 3)
+        self.assertFalse(duplicate)
+        self.assertTrue(closed.is_set())
 
     async def test_nonstream_disconnect_cancels_both_upstreams(self):
         pending = set()

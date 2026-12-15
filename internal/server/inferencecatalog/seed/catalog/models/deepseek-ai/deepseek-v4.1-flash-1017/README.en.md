@@ -12,6 +12,7 @@ The mixed FP8/FP4 checkpoint is about 510.3 GB. This template carries recipes fo
 
 | Profile | Hardware | Notes |
 | --- | --- | --- |
+| `fp4-callable-h20-1p1d` | 8 × H20-3e | Single-host 1P1D, four GPUs per role. The previous launcher was tested on December 6. The current launcher awaits a hardware rerun. |
 | `fp4-sglang-nvidia-h200-tp8` | 8× H200/H20 | Upstream H200 low-latency command, 1M context, no speculation |
 | `fp4-sglang-nvidia-h200-tp8-throughput` | 8× H200/H20 | Upstream H200 high-throughput command: up to 256 running requests |
 | `fp4-sglang-nvidia-h200-tp4-engram-host` | 4× H200/H20 (141 GB) | `SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE=1` moves the ~196 GB Engram tables to host memory, leaving ~73 GB of backbone per GPU; needs ~250 GB of host RAM; 1M context |
@@ -33,7 +34,7 @@ The mixed FP8/FP4 checkpoint is about 510.3 GB. This template carries recipes fo
 
 The two 4× H200 SGLang profiles are platform additions; every switch they use comes from the upstream documentation.
 
-H20 reuses these profiles without changing their spec names. Under the default parameters, the 96 GB variant uses either SGLang 8-GPU profile; the three 4-GPU profiles still fail memory admission, while the 141 GB variant can be evaluated with them. Matching the model name does not bypass GPU-count or reported-memory checks. The H200 measurements below do not validate H20; H20 inference has not been tested on hardware.
+H20 reuses these profiles without changing their spec names. Under the default parameters, the 96 GB variant uses either SGLang 8-GPU profile; the three 4-GPU profiles still fail memory admission, while the 141 GB variant can be evaluated with them. Matching the model name does not bypass GPU-count or reported-memory checks. The H200 measurements below do not validate H20; these shared H200 profiles have not been tested on H20 hardware.
 
 ## Ascend A3 prerequisites and measurements
 
@@ -102,7 +103,7 @@ The **H20 r2** recipe runs one prefill server and one decode server on eight H20
 
 This callable template starts prefill, decode, and a local router inside one container to retain the validated H20 configuration with SGLang and Mooncake. GPUWorks native PD uses SGLang NIXL on NVIDIA. The launcher checks both workers and the router exports prefill KV metrics. GPUWorks sees one instance, so the UI has no separate P/D health or per-request P/D phase timing, and native PD fallback policies do not apply.
 
-The [Docker Hub tag](https://hub.docker.com/r/gpuworks/gpuworks-runner/tags?name=cuda13.0-h20-sglang0.5.23-r2),
+The [Docker Hub tag](https://hub.docker.com/r/gpuworks/gpuworks-runner/tags?name=cuda13.0-sglang0.5.23.dsv41.h20-r2),
 [Quay repository](https://quay.io/repository/gpuworks/gpuworks-runner?tab=tags)
 and the SWR source in [model.yaml](model.yaml) publish the same image.
 To stage it on a connected Docker host, pull the immutable manifest and
@@ -110,7 +111,7 @@ export the standard tag. Transfer the archive and its checksum to the node.
 
 ```sh
 set -eu
-image='gpuworks/gpuworks-runner:cuda13.0-h20-sglang0.5.23-r2'
+image='gpuworks/gpuworks-runner:cuda13.0-sglang0.5.23.dsv41.h20-r2'
 digest='sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6'
 docker pull "$image@$digest"
 docker tag "$image@$digest" "$image"
@@ -123,7 +124,7 @@ On the offline node, verify the archive and the loaded image ID before assigning
 
 ```sh
 set -eu
-image='gpuworks/gpuworks-runner:cuda13.0-h20-sglang0.5.23-r2'
+image='gpuworks/gpuworks-runner:cuda13.0-sglang0.5.23.dsv41.h20-r2'
 digest='sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6'
 config='sha256:257f5c28493fac98dc275230e43fbcbf5d629e49fc64b8b136fefc363fc2c391'
 sha256sum -c h20-r2.tar.gz.sha256

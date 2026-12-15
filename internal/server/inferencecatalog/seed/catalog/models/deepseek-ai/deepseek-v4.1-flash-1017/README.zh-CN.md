@@ -12,6 +12,7 @@
 
 | 配方 | 硬件 | 说明 |
 | --- | --- | --- |
+| `fp4-callable-h20-1p1d` | 8 × H20-3e | 单机 1P1D，每个角色四张卡。12 月 6 日实测使用旧启动器，新启动器待复测。 |
 | `fp4-sglang-nvidia-h200-tp8` | H200/H20 × 8 | 上游 H200 低延迟命令，1M 上下文，不开推测解码 |
 | `fp4-sglang-nvidia-h200-tp8-throughput` | H200/H20 × 8 | 上游 H200 高吞吐命令：最多 256 个并发请求 |
 | `fp4-sglang-nvidia-h200-tp4-engram-host` | H200/H20（141 GB）× 4 | 设置 `SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE=1`，把约 196 GB 的 Engram 表放到主机内存，每卡只放约 73 GB 主干权重；需要约 250 GB 主机内存；1M 上下文 |
@@ -34,7 +35,7 @@
 
 H200 × 4 的两个 SGLang 配方是本平台补充的组合，所用开关均来自上游文档。
 
-H20 共用这些配方，保留原 spec 名称。默认参数下，96 GB 版本使用两个 SGLang 8 卡方案；三个 4 卡方案仍会被显存准入拒绝，141 GB 版本可评估这些方案。型号匹配不替代卡数和实际显存检查。下方 H200 实测不代表 H20 已验证；H20 尚未完成真机推理验证。
+H20 共用这些配方，保留原 spec 名称。默认参数下，96 GB 版本使用两个 SGLang 8 卡方案；三个 4 卡方案仍会被显存准入拒绝，141 GB 版本可评估这些方案。型号匹配不替代卡数和实际显存检查。下方 H200 实测不代表 H20 已验证；上述 H200 共用配方尚未在 H20 真机验证。
 
 ## Ascend A3 的部署前提与实测
 
@@ -98,11 +99,11 @@ vLLM-Ascend v0.30.0rc2 A3 镜像。模板声明 512 GiB `/dev/shm` 和
 
 这个 callable 模板在同一个容器里启动 Prefill、Decode 和本地 Router，沿用已验证的 H20 + SGLang Mooncake 配置。GPUWorks 原生 PD 在 NVIDIA 上使用 SGLang NIXL。启动器检查两端健康，Router 导出 P 端 KV 指标。GPUWorks 将容器视作一个实例，UI 不会分别显示 P/D 健康状态和逐请求的 P/D 阶段耗时，原生 PD 的降级策略也不适用。
 
-公网可从 [Docker Hub 标签页](https://hub.docker.com/r/gpuworks/gpuworks-runner/tags?name=cuda13.0-h20-sglang0.5.23-r2)、[Quay 仓库](https://quay.io/repository/gpuworks/gpuworks-runner?tab=tags) 或 [model.yaml 中的华为 SWR 地址](model.yaml) 获取同一镜像。在联网 Docker 主机上按摘要拉取，导出标准标签，再把归档和校验文件传到离线节点。
+公网可从 [Docker Hub 标签页](https://hub.docker.com/r/gpuworks/gpuworks-runner/tags?name=cuda13.0-sglang0.5.23.dsv41.h20-r2)、[Quay 仓库](https://quay.io/repository/gpuworks/gpuworks-runner?tab=tags) 或 [model.yaml 中的华为 SWR 地址](model.yaml) 获取同一镜像。在联网 Docker 主机上按摘要拉取，导出标准标签，再把归档和校验文件传到离线节点。
 
 ```sh
 set -eu
-image='gpuworks/gpuworks-runner:cuda13.0-h20-sglang0.5.23-r2'
+image='gpuworks/gpuworks-runner:cuda13.0-sglang0.5.23.dsv41.h20-r2'
 digest='sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6'
 docker pull "$image@$digest"
 docker tag "$image@$digest" "$image"
@@ -115,7 +116,7 @@ sha256sum h20-r2.tar.gz > h20-r2.tar.gz.sha256
 
 ```sh
 set -eu
-image='gpuworks/gpuworks-runner:cuda13.0-h20-sglang0.5.23-r2'
+image='gpuworks/gpuworks-runner:cuda13.0-sglang0.5.23.dsv41.h20-r2'
 digest='sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6'
 config='sha256:257f5c28493fac98dc275230e43fbcbf5d629e49fc64b8b136fefc363fc2c391'
 sha256sum -c h20-r2.tar.gz.sha256

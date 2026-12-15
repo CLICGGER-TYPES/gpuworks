@@ -11,6 +11,7 @@ import time
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+import anyio
 import httpx
 import uvicorn
 from admission import RequestAdmission
@@ -65,28 +66,6 @@ def merge_usage(event, prefill):
         details.pop('cached_tokens', None)
     usage['prompt_tokens_details'] = details
     return event
-
-
-async def monitored_lines(response, prefill):
-    iterator = response.aiter_lines().__aiter__()
-    pending = None
-    try:
-        while True:
-            pending = asyncio.create_task(anext(iterator))
-            if not prefill.done():
-                await asyncio.wait((pending, prefill), return_when=asyncio.FIRST_COMPLETED)
-            if prefill.done():
-                prefill.result()
-            try:
-                line = await pending
-            except StopAsyncIteration:
-                break
-            pending = None
-            yield line
-    finally:
-        if pending:
-            pending.cancel()
-            await asyncio.gather(pending, return_exceptions=True)
 
 
 async def wait_for_disconnect(request):
@@ -154,7 +133,7 @@ def create_app(prefill_url, decode_url, bootstrap_port=31003, bootstrap_host='12
         path = request.url.path
         url = httpx.URL(decode_url + path).copy_with(query=request.scope['query_string'])
         try:
-            response = await app.state.client.get(url)
+            response = await app.state.client.get(url, timeout=PROBE_TIMEOUT)
         except httpx.RequestError as error:
             print(json.dumps({
                 'event': 'worker_error',
@@ -236,7 +215,7 @@ def create_app(prefill_url, decode_url, bootstrap_port=31003, bootstrap_host='12
                 await cleanup()
                 return response
             # Start both workers together, but send HTTP headers only after P accepts.
-            await p_task
+            prefill = await p_task
         except asyncio.CancelledError:
             await cleanup()
             raise
@@ -256,7 +235,7 @@ def create_app(prefill_url, decode_url, bootstrap_port=31003, bootstrap_host='12
         if not body.get('stream', False):
             try:
                 content = await decode.aread()
-                result = merge_usage(json.loads(content), await p_task)
+                result = merge_usage(json.loads(content), prefill)
                 return JSONResponse(result, status_code=decode.status_code)
             except Exception as error:
                 log_failure('response', error)
@@ -267,40 +246,37 @@ def create_app(prefill_url, decode_url, bootstrap_port=31003, bootstrap_host='12
         async def stream():
             first_visible = False
 
-            async def disconnect():
-                await wait_for_disconnect(request)
-                await cleanup()
-
-            disconnected = asyncio.create_task(disconnect())
             try:
-                async for line in monitored_lines(decode, p_task):
+                async for line in decode.aiter_lines():
                     if line.startswith('data:'):
                         data = line[5:].strip()
-                        if data == '[DONE]':
-                            await p_task
-                        else:
+                        if data != '[DONE]':
                             event = json.loads(data)
                             choices = event.get('choices') or [{}]
                             delta = choices[0].get('delta') or {}
                             visible = any(delta.get(key) for key in ('content', 'reasoning', 'reasoning_content'))
                             visible = visible or bool(choices[0].get('text'))
                             if visible and not first_visible:
-                                log('decode_first_visible', prefill_complete=p_task.done())
+                                log('decode_first_visible')
                                 first_visible = True
                             if event.get('usage'):
-                                event = merge_usage(event, await p_task)
+                                event = merge_usage(event, prefill)
                                 line = 'data: ' + json.dumps(event, ensure_ascii=False, separators=(',', ':'))
                     yield line + '\n'
-                await p_task
             except Exception as error:
                 log_failure('stream', error)
                 yield 'data: ' + json.dumps({'error': {'message': 'PD worker request failed', 'type': 'pd_gateway_error'}}) + '\n\n'
-            finally:
-                disconnected.cancel()
-                await asyncio.gather(disconnected, return_exceptions=True)
-                await cleanup()
 
-        return StreamingResponse(stream(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache'})
+        class WorkerStream(StreamingResponse):
+            async def __call__(self, scope, receive, send):
+                try:
+                    await super().__call__(scope, receive, send)
+                finally:
+                    # Disconnect can interrupt send() while the generator is suspended.
+                    with anyio.CancelScope(shield=True):
+                        await cleanup()
+
+        return WorkerStream(stream(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache'})
 
     return app
 

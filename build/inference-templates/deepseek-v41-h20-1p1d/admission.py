@@ -17,15 +17,20 @@ class AdmissionError(Exception):
 def validate_body(body):
     if not isinstance(body, dict):
         raise AdmissionError(400, 'Expected a JSON object')
-    messages = body.get('messages', [])
+    messages = body.get('messages')
+    if messages is None:
+        messages = []
     if not isinstance(messages, list):
         raise AdmissionError(400, 'messages must be an array')
     ids = body.get('input_ids')
-    if (body.get('n', 1) != 1 or isinstance(body.get('prompt'), list)
+    n = body.get('n')
+    if ((n is not None and (type(n) is not int or n != 1)) or isinstance(body.get('prompt'), list)
             or isinstance(body.get('text'), list)
             or (isinstance(ids, list) and ids and isinstance(ids[0], list))):
         raise AdmissionError(400, 'Send one prompt and request one completion per call')
-    params = body.get('sampling_params', {})
+    params = body.get('sampling_params')
+    if params is None:
+        params = {}
     if not isinstance(params, dict):
         raise AdmissionError(400, 'sampling_params must be an object')
     for limit in (body.get('max_tokens'), body.get('max_completion_tokens'), params.get('max_new_tokens')):

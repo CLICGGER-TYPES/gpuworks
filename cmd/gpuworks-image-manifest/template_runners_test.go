@@ -7,11 +7,11 @@ import (
 )
 
 func TestTemplatePrebuiltVersionsUseDeclaredSources(t *testing.T) {
-	const tag = "cuda13.0-h20-sglang0.5.23-r2"
+	const tag = "cuda13.0-sglang0.5.23.dsv41.h20-r2"
 	digest := "sha256:" + strings.Repeat("1", 64)
 	unlisted := false
 	matrix := matrixFile{Items: []matrixItem{{
-		ID: "cuda13.0-h20-sglang0.5.23", Revision: "r2", Builder: "prebuilt",
+		ID: "cuda13.0-sglang0.5.23.dsv41.h20", Revision: "r2", Builder: "prebuilt",
 		Artifact: "quay.io/gpuworks/gpuworks-runner@" + digest, Catalog: &unlisted, Platforms: []string{"linux/amd64"},
 	}}}
 	main := DefaultRegistry + ":" + tag
