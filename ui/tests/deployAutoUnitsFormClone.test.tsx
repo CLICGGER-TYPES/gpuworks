@@ -88,7 +88,7 @@ test("a stored draft that does not say who places it reads as manual, with its n
 
 test("a stored PD draft with no placement_mode reads as manual: its units keep their nodes", async () => {
   const payloads = recordEvaluate();
-  const pd = { mode: "vllm-nixl", roles: { decode: { tp: 1, units: [{ node_uuid: "node-1" }] }, prefill: { tp: 1, units: [{ node_uuid: "node-2" }] } } };
+  const pd = { mode: "vllm-nixl-ucx", roles: { decode: { tp: 1, units: [{ node_uuid: "node-1" }] }, prefill: { tp: 1, units: [{ node_uuid: "node-2" }] } } };
   await openFrom({ ...storedMulti, nnodes: 1, node_uuid: "node-1", node_uuids: undefined, placement: { pd } }, { ...storedDeployment, nnodes: 1 });
   await waitFor(() => assert.ok(selected(node.manual)));
   await waitFor(() => {

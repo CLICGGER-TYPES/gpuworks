@@ -50,7 +50,7 @@ func TestEnginesAMDTargetCapabilities(t *testing.T) {
 		// vLLM sleeps and runs NIXL PD on ROCm; only modes declared for AMD
 		// are listed.
 		if item.Name == "vllm" {
-			if !item.Sleep.Supported || len(modes) != 1 || modes[0] != "vllm-nixl" {
+			if !item.Sleep.Supported || len(modes) != 1 || modes[0] != "vllm-nixl-ucx" {
 				t.Fatalf("AMD vLLM profile sleep=%v modes=%v", item.Sleep.Supported, modes)
 			}
 		} else if len(modes) != 0 {

@@ -187,7 +187,7 @@ test("PD runtime commands display and copy each rank of every role unit, followe
     ok: false, image: "vllm:test", argv: decodeLeader.argv, command: decodeLeader.command, env: decodeLeader.env, mounts: decodeLeader.mounts,
     warnings: [], template_deviated: false, replicas: 3, plan_scope: "per_instance",
     pd: {
-      mode: "vllm-nixl", fallback: "decode", kv_load_failure: "fail",
+      mode: "vllm-nixl-ucx", fallback: "decode", kv_load_failure: "fail",
       roles: [
         { role: "decode", tp: 1, pp: 2, units: [decodeLeader, secondDecode] },
         { role: "prefill", tp: 1, units: [prefill] },

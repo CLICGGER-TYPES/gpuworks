@@ -420,7 +420,7 @@ specs:
   display_name_en: PPU · BF16 · PD
   scenario: balanced
   engine: sglang
-  pd_mode: sglang-ppu-ipc
+  pd_mode: sglang-ppu-mooncake-ipc
   image: gpuworks/gpuworks-runner:hggc13.0-sglang0.5.13-r3
   weights:
     quantization: bf16
@@ -448,7 +448,7 @@ specs:
   display_name_en: PPU · BF16 · PD · RDMA
   scenario: balanced
   engine: sglang
-  pd_mode: sglang-ppu-mooncake
+  pd_mode: sglang-ppu-mooncake-rdma
   image: gpuworks/gpuworks-runner:hggc13.0-sglang0.5.13-r3
   weights:
     quantization: bf16
@@ -476,7 +476,7 @@ specs:
   display_name_en: PPU · BF16 · PD · RDMA
   scenario: balanced
   engine: vllm
-  pd_mode: vllm-ppu-mooncake
+  pd_mode: vllm-ppu-mooncake-rdma
   image: gpuworks/gpuworks-runner:hggc13.0-vllm0.23.0-r2
   weights:
     quantization: bf16

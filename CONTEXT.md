@@ -726,11 +726,11 @@ _Avoid_: 两个部署加关联、把 P/D 当成多机的 rank
 _Avoid_: rank、副本类型
 
 **PD 模式 — PD Mode**:
-一条完整配方：引擎、KV 连接器、线协议与配对规则，例如 `vllm-nixl`。由 `internal/server/pdmode` 声明，用户只选这一项。
+一条完整配方：引擎、KV 连接器、线协议与配对规则，例如 `vllm-nixl-ucx`。由 `internal/server/pdmode` 声明，用户只选这一项。
 _Avoid_: 连接器（只是模式的一部分）、传输后端
 
 **线协议 — Wire Protocol**:
-网关完成两阶段交接所用的请求字段与调用顺序（`vllm-nixl` 是先 P 后 D 的顺序两阶段）。与 KV 走 RDMA 还是 TCP 无关。
+网关完成两阶段交接所用的请求字段与调用顺序（`vllm-nixl-ucx` 是先 P 后 D 的顺序两阶段）。与 KV 走 RDMA 还是 TCP 无关。
 _Avoid_: 传输协议
 
 **降级 — Fallback**:

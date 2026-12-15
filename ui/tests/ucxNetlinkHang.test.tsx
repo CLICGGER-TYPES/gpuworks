@@ -70,7 +70,7 @@ const warned = (params: Record<string, unknown> | undefined, code = "PD_UCX_NETL
 // The warning is one of evaluate's warnings, in the summary's one list; under
 // it are the server's commands to copy. The deployment can still be created.
 test("the commands of a PD_UCX_NETLINK_HANG warning are listed under it and copied", async () => {
-  wrap(<WarningCommandFixes warning={warned({ names: "pd-a", mode: "vllm-nixl", fixes })} />);
+  wrap(<WarningCommandFixes warning={warned({ names: "pd-a", mode: "vllm-nixl-ucx", fixes })} />);
   const region = within(screen.getByTestId("pd-ucx-netlink-fixes"));
   assert.ok(region.getByText("解除卡死（在该节点上执行）"));
   assert.equal(region.getByLabelText("disable_ipv6_now").textContent, NOW);
@@ -122,8 +122,8 @@ const { warningText } = await import("../src/pages/deploy/deployWarnings.ts");
 // names the nodes and the mode and says creation goes ahead, the RDMA warning
 // carries the first command as well.
 test("the Ethernet and the RDMA warnings read well in both languages with the server's params", () => {
-  const params = { mode: "vllm-nixl", network: "management", names: "pd-a, pd-b", fix: NOW, nodes: [], fixes };
-  for (const [i18n, expected] of [[zh, /节点 pd-a, pd-b 的内核会让 UCX 卡住.*vllm-nixl.*部署仍允许创建.*关闭整机 IPv6/], [en, /The kernel of pd-a, pd-b makes UCX hang.*vllm-nixl.*can still be created.*IPv6 for the whole host/]] as const) {
+  const params = { mode: "vllm-nixl-ucx", network: "management", names: "pd-a, pd-b", fix: NOW, nodes: [], fixes };
+  for (const [i18n, expected] of [[zh, /节点 pd-a, pd-b 的内核会让 UCX 卡住.*vllm-nixl-ucx.*部署仍允许创建.*关闭整机 IPv6/], [en, /The kernel of pd-a, pd-b makes UCX hang.*vllm-nixl-ucx.*can still be created.*IPv6 for the whole host/]] as const) {
     const text = warningText(i18n.getFixedT(null, "deploy"), { code: "PD_UCX_NETLINK_HANG", params });
     assert.match(text, expected);
     const warning = warningText(i18n.getFixedT(null, "deploy"), { code: "PD_UCX_NETLINK_HANG_RDMA", params });

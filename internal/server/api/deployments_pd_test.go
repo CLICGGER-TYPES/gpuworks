@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
+	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
@@ -61,7 +62,7 @@ func TestEvaluatePDPreviewsEveryInstance(t *testing.T) {
 	if !resp.OK || resp.PD == nil || len(resp.Errors) != 0 {
 		t.Fatalf("preview = %s", rec.Body.String())
 	}
-	if resp.PD.Mode != "vllm-nixl" || resp.PD.Fallback != "decode" || resp.PD.KVLoadFailure != "fail" || resp.Replicas != 3 || resp.PlanScope != "per_instance" {
+	if resp.PD.Mode != "vllm-nixl-ucx" || resp.PD.Fallback != "decode" || resp.PD.KVLoadFailure != "fail" || resp.Replicas != 3 || resp.PlanScope != "per_instance" {
 		t.Fatalf("pd summary = %+v replicas=%d scope=%s", resp.PD, resp.Replicas, resp.PlanScope)
 	}
 	if len(resp.PD.Roles) != 2 || resp.PD.Roles[0].Role != "decode" || resp.PD.Roles[0].TP != 2 || len(resp.PD.Roles[1].Units) != 2 {
@@ -158,7 +159,7 @@ func TestCreatePDDeployment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(dep.Placement, `"vllm-nixl"`) || !strings.Contains(dep.Placement, `"units"`) {
+	if !strings.Contains(dep.Placement, `"vllm-nixl-ucx"`) || !strings.Contains(dep.Placement, `"units"`) {
 		t.Fatalf("stored placement = %s", dep.Placement)
 	}
 	// Wire keys of the PD section.
@@ -413,5 +414,19 @@ func TestEvaluatePDResolvesImageAndAcquisitionWithoutAnImage(t *testing.T) {
 	}
 	if len(resp.PD.Roles) != 2 || len(resp.PD.Roles[0].Units) != 1 {
 		t.Fatalf("pd = %+v", resp.PD)
+	}
+}
+
+func TestPDLockedChangeAcceptsOnlyAliasesOfTheStoredMode(t *testing.T) {
+	p := &placement.Document{PD: &placement.PD{Mode: "vllm-nixl"}}
+	draft := dto.DeploymentDraft{Locked: []string{"placement"}, Deployment: dto.DeployRequest{Placement: p}}
+	req := dto.DeployRequest{Placement: p.Clone()}
+	req.Placement.PD.Mode = "vllm-nixl-ucx"
+	if field := lockedChange(draft, &req); field != "" || p.PD.Mode != "vllm-nixl" {
+		t.Fatalf("alias changed %q or mutated draft", field)
+	}
+	req.Placement.PD.Mode = "vllm-mooncake"
+	if field := lockedChange(draft, &req); field != "placement" {
+		t.Fatalf("transport change locked %q", field)
 	}
 }

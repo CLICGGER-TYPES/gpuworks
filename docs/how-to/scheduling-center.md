@@ -243,7 +243,7 @@ curl --fail-with-body -sS -X POST \
 
 **多机部署的定时副本数**与 `PUT /api/v1/deployments/{id}/replicas` 的“按副本数增减”走同一条路径：增加时由服务端按放置策略为新副本挑节点（规则同[创建时挑节点](multi-node-inference.md#创建时怎样挑节点)），减少时去掉最后加入的副本；放不下时 `SCHEDULE_ACTION_FAILED` 的 `reason_code` 为 `UNIT_PLACEMENT_NONE`。手动放置的多机部署逐个副本列节点，增加副本得有人指定节点，所以不支持。
 
-**PD 部署的定时副本数按角色定**：计划里的 `role` 是模式里的角色（如 `prefill`、`decode`），`replicas` 是这个角色的实例数，别的角色不动。到点时与 `PUT /api/v1/deployments/{id}/pd` 走同一条路径：增加时服务端在已放置的单元旁为新单元挑节点（同自动放置 PD 的创建），减少时去掉最后加入的单元；放不下时 `SCHEDULE_ACTION_FAILED` 的 `reason_code` 为 `UNIT_PLACEMENT_NONE`，别的失败（如某角色的单元跨多个节点而新单元只有一个节点）沿用 PD 更新自己的错误码和 `reason`。角色的下限也一样：模式允许为空的角色（如 `vllm-nixl` 的 `prefill`）可以定到 0，别的角色最少 1，所以建计划时就拒绝低于下限的数字；`decode` 定到 0 在建计划时 400。部署手动放置时同样拒绝（`SCHEDULE_REPLICAS_MANUAL_PLACEMENT`）。
+**PD 部署的定时副本数按角色定**：计划里的 `role` 是模式里的角色（如 `prefill`、`decode`），`replicas` 是这个角色的实例数，别的角色不动。到点时与 `PUT /api/v1/deployments/{id}/pd` 走同一条路径：增加时服务端在已放置的单元旁为新单元挑节点（同自动放置 PD 的创建），减少时去掉最后加入的单元；放不下时 `SCHEDULE_ACTION_FAILED` 的 `reason_code` 为 `UNIT_PLACEMENT_NONE`，别的失败（如某角色的单元跨多个节点而新单元只有一个节点）沿用 PD 更新自己的错误码和 `reason`。角色的下限也一样：模式允许为空的角色（如 `vllm-nixl-ucx` 的 `prefill`）可以定到 0，别的角色最少 1，所以建计划时就拒绝低于下限的数字；`decode` 定到 0 在建计划时 400。部署手动放置时同样拒绝（`SCHEDULE_REPLICAS_MANUAL_PLACEMENT`）。
 
 计划写好之后部署被切换成手动放置，到点时这条计划失败：时间线记 `SCHEDULE_ACTION_FAILED`（`reason_code` 为 `SCHEDULE_REPLICAS_MANUAL_PLACEMENT`），计划本身保留，切回自动放置后下一个时间点照常执行。
 

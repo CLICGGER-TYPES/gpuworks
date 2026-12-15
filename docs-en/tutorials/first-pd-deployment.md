@@ -52,7 +52,7 @@ The example template uses BF16 and vLLM 0.30.0, with reasoning output disabled b
 
 ## 3. Configure P and D Roles and Resources
 
-1. In the **Nodes** section below, select **PD disaggregation** and set **PD Mode** to `vllm-nixl`.
+1. In the **Nodes** section below, select **PD disaggregation** and set **PD Mode** to `vllm-nixl-ucx`.
 2. Configure the two roles as follows. The page shows **Decode** first, then **Prefill**. Keep one instance per role and select only one node per instance.
 
 | Role | Node | GPU | TP | PP | Instances |
@@ -250,7 +250,7 @@ For more modes, scaling operations, and monitoring information, see the [PD Disa
 
 <!-- translation-source-sha256: 3384d2b35cc115c27e296da56fa47cd2701582daddad2cc92d972972c65eb9ba ## 2. Select the Model and Inference Template -->
 
-<!-- translation-source-sha256: 79a3df3ae8b0a7af560e4e568ef993ef11a2a70597db4396fcfddbc07fa51abd ## 3. Configure P and D Roles and Resources -->
+<!-- translation-source-sha256: 598a7a9b07cee20689730ee899a0c0d06b7f24edc393c282513d7fd094a58179 ## 3. Configure P and D Roles and Resources -->
 
 <!-- translation-source-sha256: ae7fd8dadf3b593aff4eb9ef0d3636330850e9b46a4d6abe934a0a902789dfa3 ## 4. Submit the Deployment and Observe Both Roles -->
 

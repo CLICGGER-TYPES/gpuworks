@@ -97,8 +97,8 @@ func TestCheckPDNetwork(t *testing.T) {
 		params map[string]any
 	}{
 		"HCCL across hosts on cards":          {hccl, two, networkGroup(netplan.TypeAcceleratorRDMA, cards), "", nil},
-		"HCCL across hosts on the management": {hccl, two, networkGroup(netplan.TypeHostEthernet, none), messages.ErrorPDNetworkAcceleratorRequired, map[string]any{"mode": "vllm-ascend-mooncake", "network": "management"}},
-		"HCCL across hosts on host RDMA":      {hccl, two, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDNetworkAcceleratorRequired, map[string]any{"mode": "vllm-ascend-mooncake", "network": "shared"}},
+		"HCCL across hosts on the management": {hccl, two, networkGroup(netplan.TypeHostEthernet, none), messages.ErrorPDNetworkAcceleratorRequired, map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "management"}},
+		"HCCL across hosts on host RDMA":      {hccl, two, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDNetworkAcceleratorRequired, map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "shared"}},
 		// On one host the KV never leaves it, whatever network it is on, or
 		// none (PDGroup's loopback group).
 		"HCCL on one host, management":            {hccl, one, networkGroup(netplan.TypeHostEthernet, none), "", nil},
@@ -107,13 +107,13 @@ func TestCheckPDNetwork(t *testing.T) {
 		"HCCL across hosts, a node without cards": {hccl, two, networkGroup(netplan.TypeAcceleratorRDMA, map[uint][]string{1: {"npu3"}, 2: nil}), messages.ErrorComputeNetworkNoCards, map[string]any{"node": "n2", "network": "shared"}},
 		"UCX on host RDMA":                        {ucx, two, networkGroup(netplan.TypeHostRDMA, none), "", nil},
 		"UCX on the management":                   {ucx, two, networkGroup(netplan.TypeHostEthernet, none), "", nil},
-		"UCX on cards":                            {ucx, two, networkGroup(netplan.TypeAcceleratorRDMA, cards), messages.ErrorPDNetworkHostRequired, map[string]any{"mode": "vllm-nixl", "network": "shared"}},
-		"UCX on cards, one host":                  {ucx, one, networkGroup(netplan.TypeAcceleratorRDMA, cards), messages.ErrorPDNetworkHostRequired, map[string]any{"mode": "vllm-nixl", "network": "shared"}},
+		"UCX on cards":                            {ucx, two, networkGroup(netplan.TypeAcceleratorRDMA, cards), messages.ErrorPDNetworkHostRequired, map[string]any{"mode": "vllm-nixl-ucx", "network": "shared"}},
+		"UCX on cards, one host":                  {ucx, one, networkGroup(netplan.TypeAcceleratorRDMA, cards), messages.ErrorPDNetworkHostRequired, map[string]any{"mode": "vllm-nixl-ucx", "network": "shared"}},
 		// A sleepable deployment cannot register its KV cache with an RDMA
 		// NIC, on one host or across hosts; over Ethernet, on one host's
 		// loopback, or with HCCL on the cards it sleeps.
-		"sleepable UCX on host RDMA":           {ucx, two, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDSleepRDMAUnsupported, map[string]any{"mode": "vllm-nixl", "network": "shared"}},
-		"sleepable UCX on host RDMA, one host": {ucx, one, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDSleepRDMAUnsupported, map[string]any{"mode": "vllm-nixl", "network": "shared"}},
+		"sleepable UCX on host RDMA":           {ucx, two, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDSleepRDMAUnsupported, map[string]any{"mode": "vllm-nixl-ucx", "network": "shared"}},
+		"sleepable UCX on host RDMA, one host": {ucx, one, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDSleepRDMAUnsupported, map[string]any{"mode": "vllm-nixl-ucx", "network": "shared"}},
 		"sleepable UCX on the management":      {ucx, two, networkGroup(netplan.TypeHostEthernet, none), "", nil},
 		"sleepable UCX on one host, loopback":  {ucx, one, netplan.Group{Ranks: map[uint]netplan.Resolved{1: {NodeID: 1, IP: "127.0.0.1"}}}, "", nil},
 		"sleepable HCCL across hosts on cards": {hccl, two, networkGroup(netplan.TypeAcceleratorRDMA, cards), "", nil},
@@ -127,12 +127,13 @@ func TestCheckPDNetwork(t *testing.T) {
 		"sleepable Mooncake on one host":  {mooncake, one, netplan.Group{Ranks: map[uint]netplan.Resolved{1: {NodeID: 1, IP: "127.0.0.1"}}}, "", nil},
 		// Mooncake over RDMA gets its devices only from a host RDMA network,
 		// so even one host needs one.
-		"Mooncake RDMA on host RDMA":           {rdma, two, networkGroup(netplan.TypeHostRDMA, none), "", nil},
-		"Mooncake RDMA on host RDMA, one host": {rdma, one, networkGroup(netplan.TypeHostRDMA, none), "", nil},
-		"Mooncake RDMA on the management":      {rdma, two, networkGroup(netplan.TypeHostEthernet, none), messages.ErrorPDNetworkRDMARequired, map[string]any{"mode": "vllm-ppu-mooncake", "network": "management"}},
-		"Mooncake RDMA on one host, loopback":  {rdma, one, netplan.Group{Ranks: map[uint]netplan.Resolved{1: {NodeID: 1, IP: "127.0.0.1"}}}, messages.ErrorPDNetworkRDMARequired, map[string]any{"mode": "vllm-ppu-mooncake", "network": ""}},
-		"Mooncake RDMA on cards":               {rdma, two, networkGroup(netplan.TypeAcceleratorRDMA, cards), messages.ErrorPDNetworkRDMARequired, map[string]any{"mode": "vllm-ppu-mooncake", "network": "shared"}},
-		"sleepable Mooncake RDMA on host RDMA": {rdma, two, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDSleepRDMAUnsupported, map[string]any{"mode": "vllm-ppu-mooncake", "network": "shared"}},
+		"Mooncake RDMA on host RDMA":           {rdma, two, networkGroup(netplan.TypeHostRDMA, map[uint][]string{1: {"mlx5_0:1"}, 2: {"mlx5_1:1"}}), "", nil},
+		"Mooncake RDMA on host RDMA, one host": {rdma, one, networkGroup(netplan.TypeHostRDMA, map[uint][]string{1: {"mlx5_0:1"}}), "", nil},
+		"Mooncake RDMA without a rail":         {rdma, one, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDRDMAEndpoint, map[string]any{"node": "n1", "network": "shared"}},
+		"Mooncake RDMA on the management":      {rdma, two, networkGroup(netplan.TypeHostEthernet, none), messages.ErrorPDNetworkRDMARequired, map[string]any{"mode": "vllm-ppu-mooncake-rdma", "network": "management"}},
+		"Mooncake RDMA on one host, loopback":  {rdma, one, netplan.Group{Ranks: map[uint]netplan.Resolved{1: {NodeID: 1, IP: "127.0.0.1"}}}, messages.ErrorPDNetworkRDMARequired, map[string]any{"mode": "vllm-ppu-mooncake-rdma", "network": ""}},
+		"Mooncake RDMA on cards":               {rdma, two, networkGroup(netplan.TypeAcceleratorRDMA, cards), messages.ErrorPDNetworkRDMARequired, map[string]any{"mode": "vllm-ppu-mooncake-rdma", "network": "shared"}},
+		"sleepable Mooncake RDMA on host RDMA": {rdma, two, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDSleepRDMAUnsupported, map[string]any{"mode": "vllm-ppu-mooncake-rdma", "network": "shared"}},
 	} {
 		sleepable := strings.HasPrefix(name, "sleepable ")
 		code, params := productCodeAndParams(t, CheckPDNetwork(tc.mode, tc.nodes, tc.group, sleepable))

@@ -244,7 +244,7 @@ func TestSleepByRole(t *testing.T) {
 		}
 	}
 	// The client's text for an unknown role names the mode too.
-	if got := req("?role=encode", h.sleepDeployment); !strings.Contains(got.Body.String(), `"params":{"mode":"vllm-nixl","role":"encode"}`) {
+	if got := req("?role=encode", h.sleepDeployment); !strings.Contains(got.Body.String(), `"params":{"mode":"vllm-nixl-ucx","role":"encode"}`) {
 		t.Fatalf("unknown role params = %s", got.Body.String())
 	}
 	if rec := instanceRequest(h.sleepInstance, "decode-0", ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"`+ErrorSleepRoleCannotEmpty+`"`) {

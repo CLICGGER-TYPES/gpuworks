@@ -145,9 +145,10 @@ func UnitSuggestFactsOn(st *store.Store, nodes []store.Node, resolve func([]stor
 		}
 		claimed[rank.NodeUUID] += rank.GPUs
 	}
+	mode, _ := pdModeOf(dep)
 	return UnitSuggestFacts{
 		Nodes: nodes, Held: held, Claimed: claimed, Leaders: leaders, Files: files, Facts: facts,
-		Online: online, Requirements: reqs, Ranks: ranks, PerRank: perRank, PeerMemory: needsPeerMemory(dep),
+		Online: online, Requirements: reqs, Ranks: ranks, PerRank: perRank, PeerMemory: mode.PeerMemory, RuntimeFeature: mode.RuntimeFeature,
 		UCXNetlinkAffects: ucxHang != nil && ucxNetlinkAffects(dep), UCXNetlinkHang: ucxHang, DriverFloor: floor,
 	}, nil
 }
@@ -192,14 +193,6 @@ func WithRankOn(unit PDUnit, rank int, node string) PDUnit {
 		out.Followers[rank-1] = PDRank{NodeUUID: node}
 	}
 	return out
-}
-
-// needsPeerMemory reports whether dep is a PD deployment in a mode that moves
-// the KV over RDMA, so its instances go only where the NICs can register the
-// cards' memory.
-func needsPeerMemory(dep *store.Deployment) bool {
-	mode, ok := pdModeOf(dep)
-	return ok && mode.PeerMemory
 }
 
 // StoredOnline is an online check from the nodes' stored state, for a server

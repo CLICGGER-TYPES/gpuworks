@@ -51,11 +51,12 @@ var nvidiaVendor = vendorSpec{
 	arch:           nvidiaArch,
 	cardSpecs:      nvidiaCardSpecs,
 
-	runtimes:    []string{RuntimeDocker, RuntimeNerdctl, RuntimeUdocker, RuntimeKube},
-	supports:    Features,
-	partition:   nvidiaLogicalBackend{},
-	gpuPlugins:  map[string]string{RuntimeDocker: PluginNVIDIAContainerToolkit, RuntimeNerdctl: PluginNVIDIAContainerToolkit},
-	gpuFallback: true,
+	runtimes:        []string{RuntimeDocker, RuntimeNerdctl, RuntimeUdocker, RuntimeKube},
+	supports:        Features,
+	partition:       nvidiaLogicalBackend{},
+	gpuPlugins:      map[string]string{RuntimeDocker: PluginNVIDIAContainerToolkit, RuntimeNerdctl: PluginNVIDIAContainerToolkit},
+	runtimeFeatures: map[RuntimeFeature][]string{RuntimeFeatureMooncake: {RuntimeDocker, RuntimeNerdctl}},
+	gpuFallback:     true,
 
 	cardChecks:       true,
 	checks:           []string{CheckXid, CheckNVLink, CheckRuntime, CheckPeerMemory},

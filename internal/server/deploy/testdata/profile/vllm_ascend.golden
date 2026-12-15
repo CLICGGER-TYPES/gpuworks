@@ -2280,7 +2280,7 @@
   "kv_disk_min_kernel": "5.14",
   "pd_modes": [
     {
-      "name": "vllm-ascend-mooncake",
+      "name": "vllm-ascend-mooncake-hccl",
       "vendors": [
         "ascend"
       ],

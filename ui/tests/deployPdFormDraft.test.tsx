@@ -35,7 +35,7 @@ test("choosing PD disaggregation builds placement.pd from the role sections, and
       | { mode: string; fallback: string; kv_load_failure: string; roles: Record<string, { units: Array<Record<string, unknown>> }> }
       | undefined;
     assert.ok(pd, "the draft has a placement.pd once nodes are picked");
-    assert.equal(pd!.mode, "vllm-nixl");
+    assert.equal(pd!.mode, "vllm-nixl-ucx");
     assert.equal(pd!.fallback, "decode");
     assert.equal(pd!.kv_load_failure, "fail");
     assert.deepEqual(pd!.roles.decode.units, [{ node_uuid: "node-1" }]);
@@ -94,8 +94,8 @@ test("add and remove PD role instance rows, including by keyboard, with a floor 
 
 test("PD section errors and specific PD field errors render beside their controls", async () => {
   const overlapParams = { node: "node-1", gpu: 0, role: "decode", other: "prefill" };
-  const modeParams = { spec: "pd-only", mode: "vllm-nixl" };
-  const fallbackParams = { mode: "vllm-nixl", value: "off", allowed: "decode, fail" };
+  const modeParams = { spec: "pd-only", mode: "vllm-nixl-ucx" };
+  const fallbackParams = { mode: "vllm-nixl-ucx", value: "off", allowed: "decode, fail" };
   let attempt = 0;
   stub("evaluate", async () => {
     attempt += 1;

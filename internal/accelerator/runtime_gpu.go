@@ -1,6 +1,9 @@
 package accelerator
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Whether a container runtime needs a vendor plugin to give a container
 // accelerators, which is vendor knowledge and so belongs here.
@@ -86,4 +89,25 @@ const RuntimeGPUReady = "gpu_ready"
 func RuntimeGPUFallback(vendor string) bool {
 	spec, _ := vendorSpecOf(vendor)
 	return spec.gpuFallback
+}
+
+// RuntimeFeature is a vendor capability implemented by particular runtime targets.
+type RuntimeFeature string
+
+// RuntimeFeatureMooncake exposes the devices needed for native Mooncake PD.
+const RuntimeFeatureMooncake RuntimeFeature = "mooncake_pd"
+
+// SupportsRuntimeFeature reports the vendor's support on the named target.
+func SupportsRuntimeFeature(vendor, target string, feature RuntimeFeature) bool {
+	v, ok := vendorSpecOf(vendor)
+	return ok && slices.Contains(v.runtimeFeatures[feature], target)
+}
+
+// FeatureRuntimes lists the runtime targets for a capability rejection.
+func FeatureRuntimes(vendor string, feature RuntimeFeature) []string {
+	v, ok := vendorSpecOf(vendor)
+	if !ok {
+		return nil
+	}
+	return slices.Clone(v.runtimeFeatures[feature])
 }

@@ -79,7 +79,7 @@ func TestPDTemplateRequestReportsTheRejectedField(t *testing.T) {
 		name, pd string
 		want     []fieldError // create reports the first error, evaluate reports all of them
 	}{
-		{"missing PD", "null", []fieldError{{messages.ErrorPDSpecModeMismatch, "placement.pd.mode", "mode", "vllm-nixl"}}},
+		{"missing PD", "null", []fieldError{{messages.ErrorPDSpecModeMismatch, "placement.pd.mode", "mode", "vllm-nixl-ucx"}}},
 		{"bad card retains the requested mode", badCard, []fieldError{cardError}},
 		{"bad card and wrong mode are both reported", strings.Replace(badCard, `"vllm-nixl"`, `"vllm-mooncake"`, 1),
 			[]fieldError{cardError, {messages.ErrorPDSpecModeMismatch, "placement.pd.mode", "requested", "vllm-mooncake"}}},
@@ -129,7 +129,7 @@ func TestPDTemplateRequestReportsTheRejectedField(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &evaluated); err != nil {
 		t.Fatal(err)
 	}
-	if rec.Code != http.StatusOK || !evaluated.OK || evaluated.PD == nil || evaluated.PD.Mode != "vllm-nixl" {
+	if rec.Code != http.StatusOK || !evaluated.OK || evaluated.PD == nil || evaluated.PD.Mode != "vllm-nixl-ucx" {
 		t.Fatalf("valid PD evaluate = %d %s", rec.Code, rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
@@ -138,7 +138,7 @@ func TestPDTemplateRequestReportsTheRejectedField(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
 	}
-	if rec.Code != http.StatusCreated || created.PD == nil || created.PD.Mode != "vllm-nixl" {
+	if rec.Code != http.StatusCreated || created.PD == nil || created.PD.Mode != "vllm-nixl-ucx" {
 		t.Fatalf("valid PD create = %d %s", rec.Code, rec.Body.String())
 	}
 }

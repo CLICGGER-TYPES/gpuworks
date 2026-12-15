@@ -235,7 +235,7 @@ flowchart LR
   D <-->|"参数网 NCCL"| F
 ```
 
-图中展示的是 `vllm-nixl` 的顺序交接；`sglang-nixl` 会并发发送 prefill 和 decode 请求，见 [ADR 0028](../adr/0028-pd-disaggregated-deployment.md)。
+图中展示的是 `vllm-nixl-ucx` 的顺序交接；`sglang-nvidia-nixl-ucx` 会并发发送 prefill 和 decode 请求，见 [ADR 0028](../adr/0028-pd-disaggregated-deployment.md)。
 
 **适用场景**：单节点放不下的模型（多机推理）；提示长、并发高的服务（PD 分离）。两者可以组合：PD 的一个角色实例
 可以自己跨多台节点（leader 对外服务，其余是 follower）。

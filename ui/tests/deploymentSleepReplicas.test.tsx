@@ -330,7 +330,7 @@ test("waking what fits counts replicas: a multi-node replica's ranks count once"
 test("a PD deployment sleeps the role its mode runs without, and only that one", async () => {
   const pd = sleepable({
     replicas: 1,
-    pd: { mode: "vllm-nixl", fallback: "decode", kv_load_failure: "fail", state: "running", short: false, roles: [
+    pd: { mode: "vllm-nixl-ucx", fallback: "decode", kv_load_failure: "fail", state: "running", short: false, roles: [
       { role: "decode", tp: 1, desired: 1, ready: 1, may_be_empty: false, units: [] },
       { role: "prefill", tp: 1, desired: 2, ready: 2, may_be_empty: true, units: [] },
     ] },
@@ -376,7 +376,7 @@ test("a partly asleep PD deployment shows the server's pair, not the stored coun
     ready_replicas: 1,
     asleep_replicas: 2,
     state: "running",
-    pd: { mode: "vllm-nixl", fallback: "decode", kv_load_failure: "fail", state: "running", short: false, roles: [
+    pd: { mode: "vllm-nixl-ucx", fallback: "decode", kv_load_failure: "fail", state: "running", short: false, roles: [
       { role: "decode", tp: 1, desired: 1, ready: 1, asleep: 0, may_be_empty: false, units: [] },
       { role: "prefill", tp: 1, desired: 2, ready: 0, asleep: 2, may_be_empty: true, units: [] },
     ] },

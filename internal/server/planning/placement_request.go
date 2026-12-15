@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/internal/server/placement"
 )
 
@@ -33,7 +34,7 @@ func placementFromRequest(doc *placement.Document) (Placement, error) {
 	}
 	if doc.PD != nil {
 		pd := PDPlacement(*doc.PD.Clone())
-		pd.Mode = strings.TrimSpace(pd.Mode)
+		pd.Mode = pdmode.CanonicalName(strings.TrimSpace(pd.Mode))
 		for role, shape := range pd.Roles {
 			for i := range shape.Units {
 				shape.Units[i].NodeUUID = strings.TrimSpace(shape.Units[i].NodeUUID)

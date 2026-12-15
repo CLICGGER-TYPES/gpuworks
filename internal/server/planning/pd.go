@@ -57,7 +57,7 @@ func parsePD(document map[string]any) (*PDPlacement, error) {
 	if err := decoder.Decode(&pd); err != nil {
 		return nil, fmt.Errorf("placement.pd: %w", err)
 	}
-	pd.Mode = strings.TrimSpace(pd.Mode)
+	pd.Mode = pdmode.CanonicalName(strings.TrimSpace(pd.Mode))
 	for role, shape := range pd.Roles {
 		for i := range shape.Units {
 			shape.Units[i].NodeUUID = strings.TrimSpace(shape.Units[i].NodeUUID)
@@ -290,9 +290,9 @@ func ValidatePDPolicies(p *PDPlacement, mode pdmode.Mode) error {
 	return nil
 }
 
-// peerMemoryVendor is the vendor whose peer-memory module a node needs: its
-// cards', else the mode's.
-func peerMemoryVendor(node *store.Node, mode pdmode.Mode) string {
+// pdNodeVendor resolves vendor-specific runtime and network requirements from
+// the node inventory, falling back to the mode when a report omits the vendor.
+func pdNodeVendor(node *store.Node, mode pdmode.Mode) string {
 	switch {
 	case node.GPUVendor != "":
 		return node.GPUVendor
@@ -326,7 +326,7 @@ func ValidatePDNodes(p *PDPlacement, mode pdmode.Mode, nodes map[string]*store.N
 					return nil, pdError(messages.ErrorPDNodeOffline, fmt.Sprintf("node %s is not online", node.DisplayName()), map[string]any{"role": role, "node": rank.NodeUUID})
 				}
 				if mode.PeerMemory && node.PeerMemory != proto.PeerMemoryLoaded {
-					vendor := peerMemoryVendor(node, mode)
+					vendor := pdNodeVendor(node, mode)
 					return nil, pdError(messages.ErrorPDPeerMemoryMissing,
 						fmt.Sprintf("node %s cannot register its cards' memory with the RDMA NIC (%s not loaded), which PD mode %s needs", node.DisplayName(), accelerator.PeerMemoryModule(vendor), mode.Name),
 						map[string]any{"mode": mode.Name, "role": role, "node": node.DisplayName(), "module": accelerator.PeerMemoryModule(vendor), "fix": accelerator.PeerMemoryFix(vendor), "state": node.PeerMemory})

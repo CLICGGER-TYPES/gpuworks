@@ -44,7 +44,7 @@ function pdDeployment(overrides: Record<string, unknown> = {}): Deployment {
   return deployment({
     nnodes: undefined, units: undefined,
     pd: {
-      mode: "vllm-nixl", fallback: "decode", kv_load_failure: "fail", state: "running", short: false,
+      mode: "vllm-nixl-ucx", fallback: "decode", kv_load_failure: "fail", state: "running", short: false,
       roles: [
         { role: "decode", tp: 2, desired: 1, ready: 1, units: [{ node_uuid: "n-a", gpus: [] }] },
         { role: "prefill", tp: 1, desired: 1, ready: 1, units: [{ node_uuid: "n-b", gpus: [] }] },

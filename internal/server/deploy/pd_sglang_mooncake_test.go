@@ -133,3 +133,30 @@ func TestSGLangPrefillFollowerNamesTheLeadersBootstrapPort(t *testing.T) {
 		t.Fatalf("preview bootstrap port = %q", got)
 	}
 }
+
+func TestSGLangNVIDIAMooncakeSingleRankRoles(t *testing.T) {
+	engine, _ := SelectEngine("sglang")
+	for _, role := range []string{"prefill", "decode"} {
+		res, err := ResolveLaunch(ResolveLaunchInput{Engine: engine, Params: Params{Vendor: "nvidia", NNodes: 1, MasterAddr: "192.0.2.5", MasterPort: 34125, TensorParallel: 1,
+			ComputeNetwork: ComputeNetwork{Type: netplan.TypeHostRDMA, HCAs: []string{"mlx5_3:1", "mlx5_3:2"}},
+			PD:             &PDLaunch{Mode: "sglang-nvidia-mooncake-rdma", Role: role, SideChannelHost: "192.0.2.5", SideChannelPort: 34121}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		argv := append(res.Entrypoint, res.Argv...)
+		if role == "decode" && argValue(t, argv, "--dist-init-addr") != "192.0.2.5:34125" {
+			t.Fatal(argv)
+		}
+		if role == "prefill" && countFlag(argv, "--dist-init-addr") != 0 {
+			t.Fatal(argv)
+		}
+		if argValue(t, argv, "--disaggregation-ib-device") != "mlx5_3" || argValue(t, argv, "--disaggregation-mode") != role ||
+			res.Env["SGLANG_HOST_IP"] != "192.0.2.5" || res.Env["MC_INTRANODE_NVLINK"] != "" ||
+			res.Env["SGLANG_ENABLE_HEALTH_ENDPOINT_GENERATION"] != "0" || !hasDockerArgValue(res.DockerArgs, "--device", "/dev/infiniband") {
+			t.Fatalf("%s: %+v", role, res)
+		}
+		if (countFlag(argv, "--disaggregation-bootstrap-port") == 1) != (role == "prefill") {
+			t.Fatal(argv)
+		}
+	}
+}

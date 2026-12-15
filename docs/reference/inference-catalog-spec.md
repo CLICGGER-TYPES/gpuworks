@@ -152,7 +152,7 @@ models:                       # FlatCatalog：顶层只有一个 models 列表
 | `gpus` | 必填 | 见下 |
 | `args` | 字符串数组 | 进入引擎命令行，支持 `${VAR}` [变量展开](#变量展开)；部署时按参数字典拆分（见下） |
 | `env` | 键非空 | 容器环境变量，值支持 `${VAR}` 展开 |
-| `pd_mode` | 可选，PD 模式名（`internal/server/pdmode` 的名字，如 `sglang-mooncake`）；模式的引擎必须与 `engine` 相同 | 声明后该 spec 只能以这个模式的 PD 分离部署，其 `args` 与 `env` 是模型在 PD 下需要的配置。模式见 [PD 分离部署](../how-to/pd-disaggregation.md) |
+| `pd_mode` | 可选，PD 模式名（`internal/server/pdmode` 的名字，如 `sglang-hygon-mooncake-rdma`）；模式的引擎必须与 `engine` 相同 | 声明后该 spec 只能以这个模式的 PD 分离部署，其 `args` 与 `env` 是模型在 PD 下需要的配置。模式见 [PD 分离部署](../how-to/pd-disaggregation.md)。导入时兼容旧模式名。 |
 | `pd_roles` | 可选，按角色写版式；必须同时写 `pd_mode`。每个角色：`tp`（必填，≥ 1）、`pp`、`nodes`（一个实例跨几台节点）、`units`（初始实例数），后三项缺省为 1 | PD 部署表单据此预填角色与实例。见 [PD 版式与手工命令](#pd-版式与手工命令) |
 | `multi_node` | 可选对象，`nodes` 和 `tp` 必填，`pp` 和 `replicas` 默认取 1 | 普通多机档位的初始布局，例如 `{nodes: 2, tp: 1, pp: 2, replicas: 1}`。部署时选择节点和主节点地址。 |
 | `pd_policy` | 可选对象，支持 `fallback` 和 `kv_load_failure` | 为 PD 部署预填当前模式支持的故障处理策略。 |
@@ -351,7 +351,7 @@ PD 配方往往不只是「两个角色各一份参数」：角色的 TP、每�
 
 - 每个角色一项：`tp`、`pp`（流水线并行度）、`nodes`（一个实例占几台节点，即 leader 加 follower 的总数）、`units`（初始实例数，≤ 32）。
 - 校验：模式的每个角色都要写，不能写模式没有的角色；`tp` ≥ 1；`tp × pp` 必须能被 `nodes` 整除；还要满足模式的 TP 与 PP 规则。
-  `sglang-mooncake` 不比较两个角色的 TP（SGLang 按注意力 TP 配对，平台看不到它，宽度不等的配对由引擎处理，配不上时 decode 实例启动失败），
+  `sglang-hygon-mooncake-rdma` 不比较两个角色的 TP（SGLang 按注意力 TP 配对，平台看不到它，宽度不等的配对由引擎处理，配不上时 decode 实例启动失败），
   只要求 decode 的 PP 等于 prefill 的 PP 或为 1（`PD_PP_DECODE_MISMATCH`）。
 - 推理模板列表接口（`GET /api/v1/inference-templates`）在 spec 上返回 `pd_roles`，缺省值已补全：每个角色给出 `tp`、`pp`、`nodes`、`gpus_per_node`、`units`。
 - 部署表单切到 PD 分离并选该 spec 的模式，按版式填各角色的 TP、PP 与实例行。自动放置不接受跨节点的实例，所以实例行是手动放置、follower 槽位留空，由你选节点。
@@ -374,7 +374,7 @@ PD 配方往往不只是「两个角色各一份参数」：角色的 TP、每�
 ```yaml
 - name: pd-mooncake
   engine: sglang
-  pd_mode: sglang-mooncake
+  pd_mode: sglang-hygon-mooncake-rdma
   pd_roles:
     prefill: {tp: 8, nodes: 2, units: 1}
     decode:  {tp: 16, nodes: 2, units: 2}

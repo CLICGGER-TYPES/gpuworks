@@ -217,8 +217,8 @@ func specSchema(operationTypes, engineNames []any) map[string]any {
 			"env":  envSchema(),
 			"pd_mode": map[string]any{
 				"type":        "string",
-				"enum":        pdmode.Names(),
-				"description": "This spec is deployed only as PD disaggregation in this mode; its args and env are what the model needs there.",
+				"enum":        pdmode.AcceptedNames(),
+				"description": "This spec is deployed only as PD disaggregation in this mode; its args and env are what the model needs there. Legacy mode IDs are accepted on import.",
 			},
 			"multi_node": map[string]any{
 				"type": "object", "additionalProperties": false, "required": []string{"nodes", "tp"},

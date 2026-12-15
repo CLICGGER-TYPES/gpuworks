@@ -119,7 +119,7 @@ function pdDeployment(overrides: {
     operations: [],
     instances: [],
     pd: {
-      mode: "vllm-nixl", fallback: "decode", kv_load_failure: "fail",
+      mode: "vllm-nixl-ucx", fallback: "decode", kv_load_failure: "fail",
       state: "running", short: false,
       roles: [
         { role: "decode", tp: 2, desired: 1, ready: overrides.decodeReady ?? 1, units: overrides.decodeUnits ?? [{ node_uuid: "node-decode", gpus: [0, 1] }] },
@@ -303,7 +303,7 @@ test("the mode's catalog entry lets prefill drop its last unit and offers the mo
   await openDetail();
   const modal = await openScaleModal();
 
-  // vllm-nixl may scale prefill to zero (scalable_to_zero): its sole row is
+  // vllm-nixl-ucx may scale prefill to zero (scalable_to_zero): its sole row is
   // removable once the catalog has loaded.
   const prefillLabel = deployLocale.pd.role.prefill;
   const removePrefill = () =>
