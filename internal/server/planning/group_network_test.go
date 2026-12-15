@@ -208,7 +208,21 @@ func TestCheckPDNetworkValidatesAcceleratorBootstrapInventory(t *testing.T) {
 			[]store.Node{matching, secondMatching}, accelerator, "", nil,
 		},
 		"matching single-node accelerator bootstrap": {
-			[]store.Node{matching}, netplan.Group{Ranks: map[uint]netplan.Resolved{1: {NodeID: 1, Interface: "br0", IP: "198.51.100.31"}}}, "", nil,
+			[]store.Node{matching}, netplan.Group{Network: accelerator.Network, Ranks: map[uint]netplan.Resolved{1: {NodeID: 1, Interface: "br0", IP: "198.51.100.31"}}}, "", nil,
+		},
+		"two hosts pinned to loopback bootstrap": {
+			[]store.Node{matching, secondMatching}, netplan.Group{Network: accelerator.Network, Ranks: map[uint]netplan.Resolved{
+				1: {NodeID: 1, Interface: "br0", IP: "127.0.0.1", HCAs: []string{"npu3"}},
+				2: {NodeID: 2, Interface: "br0", IP: "198.51.100.32", HCAs: []string{"npu3"}},
+			}}, messages.ErrorPDNetworkBootstrapMismatch,
+			map[string]any{"mode": "vllm-ascend-mooncake", "network": "npu-net", "node": "npu-a", "interface": "br0", "ip": "127.0.0.1"},
+		},
+		"two hosts pinned to the same reachable address": {
+			[]store.Node{matching, secondMatching}, netplan.Group{Network: accelerator.Network, Ranks: map[uint]netplan.Resolved{
+				1: {NodeID: 1, Interface: "br0", IP: "198.51.100.31", HCAs: []string{"npu3"}},
+				2: {NodeID: 2, Interface: "br0", IP: "198.51.100.31", HCAs: []string{"npu3"}},
+			}}, messages.ErrorPDNetworkBootstrapMismatch,
+			map[string]any{"mode": "vllm-ascend-mooncake", "network": "npu-net", "node": "npu-b", "interface": "br0", "ip": "198.51.100.31"},
 		},
 		"interface exists but bootstrap IP belongs to another interface": {
 			[]store.Node{wrongIPOnInterface}, accelerator, messages.ErrorPDNetworkBootstrapMismatch,
@@ -242,5 +256,32 @@ func TestCheckPDNetworkValidatesAcceleratorBootstrapInventory(t *testing.T) {
 		if code != tc.code || !reflect.DeepEqual(params, tc.params) {
 			t.Errorf("%s: %s %v, want %s %v", name, code, params, tc.code, tc.params)
 		}
+	}
+
+	ipc, ok := pdmode.Lookup("sglang-ppu-ipc")
+	if !ok || ipc.Transport != pdmode.TransportIPC {
+		t.Fatalf("sglang-ppu-ipc = %+v %v", ipc, ok)
+	}
+	ppu := inventoryNode(t, 1, "ppu-a", `{"interfaces":[
+		{"name":"br0","addrs":["10.9.0.1/16"]}
+	],"management":{"interface":"br0","ip":"10.9.0.1"}}`)
+	// The compute network's CIDR selects no host bootstrap pair, which is
+	// what a PPU IPC placement looks like when the host address is outside
+	// the accelerator CIDR. IPC copies card to card and must not be refused.
+	ipcGroup := netplan.Group{
+		Network: netplan.Network{ID: 7, Name: "ppu-net", Type: netplan.TypeAcceleratorRDMA},
+		Ranks: map[uint]netplan.Resolved{
+			1: {NodeID: 1, HCAs: []string{"ppu0"}},
+		},
+	}
+	if err := CheckPDNetwork(ipc, []store.Node{ppu}, ipcGroup, false); err != nil {
+		t.Fatalf("local PPU IPC on an accelerator network = %v, want accepted", err)
+	}
+	// The equivalent HCCL placement still needs a reported bootstrap pair:
+	// an accelerator network whose CIDR matched no host interface leaves it
+	// empty, which HCCL cannot use for its handshake.
+	code, params := productCodeAndParams(t, CheckPDNetwork(mode, []store.Node{ppu}, ipcGroup, false))
+	if code != messages.ErrorPDNetworkBootstrapMismatch || params["ip"] != "" || params["network"] != "ppu-net" {
+		t.Fatalf("HCCL with no resolved bootstrap pair = %s %v, want %s", code, params, messages.ErrorPDNetworkBootstrapMismatch)
 	}
 }

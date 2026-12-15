@@ -845,7 +845,7 @@
     "PD_CARD_NETWORK_BLOCKED": "The selected PD ports on {{network}} cannot reach each other: {{pairs}} (verified pairs: {{available}}; — means none). Select a reachable pair or run the card matrix test again.",
     "PD_NETWORK_HOST_REQUIRED": "PD mode {{mode}} requires $t(networks:typeGroup.host). “{{network}}” uses $t(networks:typeGroup.accelerator).",
     "PD_NETWORK_RDMA_REQUIRED": "PD mode {{mode}} moves KV over RDMA, so its nodes, even a single host, must share a host RDMA network, which gives the instances the RDMA devices; this group does not share one.",
-    "PD_NETWORK_BOOTSTRAP_MISMATCH": "Node “{{node}}” does not report interface “{{interface}}” with bootstrap address “{{ip}}” for accelerator network “{{network}}”. PD mode {{mode}} uses this pair for HCCL/Mooncake; select an existing interface and address, or re-run the node’s network inventory.",
+    "PD_NETWORK_BOOTSTRAP_MISMATCH": "Node “{{node}}” does not report interface “{{interface}}” with bootstrap address “{{ip}}” for accelerator network “{{network}}”. PD mode {{mode}} uses this pair for HCCL; select an existing interface and address, or re-run the node’s network inventory.",
     "PD_SLEEP_RDMA_UNSUPPORTED": "A sleepable PD deployment cannot move KV over RDMA network “{{network}}”: after sleeping, the engine cannot reallocate the KV memory registered with the NIC, so waking fails with out of memory. Turn sleep off, or use an Ethernet compute network.",
     "NETWORK_TEST_UNSUPPORTED": "Only storage-sync and compute networks have an internal test.",
     "NETWORK_TEST_NODE_COUNT": "A network test needs {{minimum}} to {{maximum}} nodes on the network; this selection has {{count}}.",

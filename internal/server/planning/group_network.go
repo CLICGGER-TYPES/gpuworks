@@ -53,8 +53,8 @@ func CheckGroupNetwork(nodes []store.Node, group netplan.Group) error {
 // KV transfer in this mode. A mode whose transport is HCCL needs an
 // accelerator network as soon as the group spans hosts; a mode whose
 // transport drives host devices (UCX, Mooncake) cannot use one. On an
-// accelerator network the bootstrap host interface and address must be the
-// pair the node reported, because HCCL and Mooncake use them for the socket
+// accelerator network an HCCL rank's bootstrap host interface and address
+// must be the pair the node reported, because HCCL uses them for the socket
 // handshake before moving data on the cards' ports. A sleepable deployment
 // cannot move its KV over such a transport on a host RDMA network: NIXL
 // registers the engine's KV cache with the NIC, and once the engine has slept
@@ -86,11 +86,8 @@ func CheckPDNetwork(mode pdmode.Mode, nodes []store.Node, group netplan.Group, s
 			}
 		}
 	}
-	if onCards {
+	if mode.Transport == pdmode.TransportHCCL && onCards {
 		for _, node := range nodes {
-			if group.Ranks[node.ID].IP == "127.0.0.1" {
-				continue
-			}
 			if err := checkBootstrap(node, group, mode); err != nil {
 				return err
 			}
@@ -103,8 +100,13 @@ func CheckPDNetwork(mode pdmode.Mode, nodes []store.Node, group netplan.Group, s
 // is absent from the node's last reported inventory. The node may have no
 // inventory (older agents and synthetic fixtures), in which case the resolved
 // pair is trusted. Pinned pairs can otherwise survive resolution with only a
-// warning, and on Ascend that leaves the deployment running with HCCL and
-// Mooncake pointing at an interface or address that does not exist.
+// warning, and on Ascend that leaves the deployment running with HCCL
+// pointing at an interface or address that does not exist. It runs only for
+// HCCL on an accelerator network: a host-network transport cannot use an
+// accelerator network at all, and the IPC transport copies inside one host
+// without a host bootstrap pair. One host's loopback fallback is not exempt:
+// a group's ranks are separate hosts whenever the group spans them, and a
+// pinned address the whole group resolves to loopback is the same mistake.
 func checkBootstrap(node store.Node, group netplan.Group, mode pdmode.Mode) error {
 	inv := network.Inventory(node)
 	if inv == nil {
@@ -119,7 +121,7 @@ func checkBootstrap(node store.Node, group netplan.Group, mode pdmode.Mode) erro
 	}
 	params := map[string]any{"mode": mode.Name, "network": group.Network.Name, "node": node.DisplayName(), "interface": resolved.Interface, "ip": resolved.IP}
 	return messages.NewProductError(messages.ErrorPDNetworkBootstrapMismatch,
-		fmt.Sprintf("node %s reports no interface %q with address %q for accelerator PD network %s, so HCCL/Mooncake cannot use the resolved bootstrap endpoint", node.DisplayName(), resolved.Interface, resolved.IP, group.Network.Name), params)
+		fmt.Sprintf("node %s reports no interface %q with address %q for accelerator PD network %s, so HCCL cannot use the resolved bootstrap endpoint", node.DisplayName(), resolved.Interface, resolved.IP, group.Network.Name), params)
 }
 
 // bootstrapReported reports whether the inventory lists the interface and
