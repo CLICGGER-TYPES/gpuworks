@@ -338,7 +338,10 @@ class NumericInventory(unittest.TestCase):
         for engine in ('vllm', 'sglang'):
             rows = numeric.rows_for(engine)
             pd = numeric.SURFACES[engine]['quick-pd']
-            self.assertEqual(set(pd['numbers']), base | (numeric.TIER_KEYS if engine == 'vllm' else set()))
+            pd_extra = numeric.TIER_KEYS if engine == 'vllm' else {'data_parallel_size'}
+            self.assertEqual(set(pd['numbers']), base | pd_extra)
+            dp_surfaces = {'quick-default', 'quick-partition', 'quick-multi'}
+            dp_surfaces.add('quick-tiers' if engine == 'vllm' else 'quick-pd')
             self.assertEqual(set(pd['pd_fields']), roles)
             self.assertEqual(pd['fold'], 'quick')
             self.assertEqual(set(pd['static']), numeric.CORE | {'replicas'} | numeric.RUNTIME)
@@ -347,7 +350,8 @@ class NumericInventory(unittest.TestCase):
                     numbers, sliders = set(contract['numbers']), set(contract['sliders'])
                     self.assertTrue(numbers | sliders <= set(rows))
                     self.assertFalse(numbers & sliders)
-                    self.assertNotIn('data_parallel_size', numbers | sliders)
+                    self.assertEqual('data_parallel_size' in numbers, surface in dp_surfaces)
+                    self.assertNotIn('data_parallel_size', sliders)
                     self.assertTrue(all(rows[key]['control'] != 'slider' for key in numbers))
                     self.assertTrue(all(rows[key]['control'] == 'slider' for key in sliders))
                     self.assertEqual(len(numbers), len(contract['numbers']))
