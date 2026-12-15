@@ -140,7 +140,7 @@ func (o *cardOccupancy) remember(gpus []proto.GPUInfo) (changed []proto.GPUInfo)
 			}
 			if o.freeRounds[ident]++; o.freeRounds[ident] >= occupancyReleaseRounds {
 				delete(o.freeRounds, ident)
-				slog.Info("card no longer in use outside the platform", "card", card.PCIeBDF)
+				slog.Info("card no longer in use outside the platform", "card", accelerator.CardIdent(card.UUID, card.PCIeBDF))
 				continue
 			}
 			card.ForeignProcesses = append([]proto.CardProcess(nil), held...)
@@ -184,7 +184,7 @@ func (o *cardOccupancy) knownForeign(ident string) []proto.CardProcess {
 //
 // A guess is reconsidered on the next reading. When all outside processes
 // are gone, remember releases their last reported memory after the usual rounds.
-func (o *cardOccupancy) readSharedCard(ident string, known []proto.CardProcess, slots int, procs []gpu.ComputeProcess, bdf string, verified map[int]bool) []proto.CardProcess {
+func (o *cardOccupancy) readSharedCard(ident string, known []proto.CardProcess, slots int, procs []gpu.ComputeProcess, card proto.GPUInfo, verified map[int]bool) []proto.CardProcess {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	previous, guessed := o.own[ident], o.guessed[ident]
@@ -199,7 +199,7 @@ func (o *cardOccupancy) readSharedCard(ident string, known []proto.CardProcess, 
 	own := map[int]string{}
 	var foreign, fresh []proto.CardProcess
 	for _, proc := range procs {
-		if !gpu.SameBDF(proc.PCIeBDF, bdf) {
+		if !proc.OnCard(card.PCIeBDF, card.Index) {
 			continue
 		}
 		entry := proto.CardProcess{PID: proc.PID, Name: proc.Name, MemoryBytes: proc.MemoryBytes}
@@ -269,7 +269,7 @@ func (o *cardOccupancy) readsShared(ident string) bool {
 // our engines' there: those of instances that all sleep (pids), or none when
 // nothing of ours runs there. When such an engine wakes, readSharedCard
 // starts from them rather than from whatever the card lists first.
-func (o *cardOccupancy) setOwn(ident string, pids map[int]bool, procs []gpu.ComputeProcess, bdf string) {
+func (o *cardOccupancy) setOwn(ident string, pids map[int]bool, procs []gpu.ComputeProcess, card proto.GPUInfo) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	delete(o.shared, ident)
@@ -280,7 +280,7 @@ func (o *cardOccupancy) setOwn(ident string, pids map[int]bool, procs []gpu.Comp
 	}
 	own := map[int]string{}
 	for _, proc := range procs {
-		if pids[proc.PID] && gpu.SameBDF(proc.PCIeBDF, bdf) {
+		if pids[proc.PID] && proc.OnCard(card.PCIeBDF, card.Index) {
 			own[proc.PID] = proc.Name
 		}
 	}
@@ -412,9 +412,9 @@ func (n *NodeRuntime) applyForeignProcesses(ctx context.Context, gpus []proto.GP
 				if partitionsOnly[ident] && !listed.Before(asked) {
 					verified = verifyPartitionPIDs(lookupCtx, n.engine, *card, procs, slots, len(known) > 0)
 				}
-				card.ForeignProcesses = n.occupancy.readSharedCard(ident, known, slots, procs, card.PCIeBDF, verified)
+				card.ForeignProcesses = n.occupancy.readSharedCard(ident, known, slots, procs, *card, verified)
 			} else {
-				n.occupancy.noteEngines(ident, procs, card.PCIeBDF)
+				n.occupancy.noteEngines(ident, procs, *card)
 			}
 			continue
 		}
@@ -430,11 +430,11 @@ func (n *NodeRuntime) applyForeignProcesses(ctx context.Context, gpus []proto.GP
 			// None of ours is here now. An engine of an instance that has
 			// just left may still be: it is reported while it holds the
 			// card, and the card is let go when it is gone (releaseLeft).
-			leaving = n.occupancy.leavingEngines(ident, procs, card.PCIeBDF)
+			leaving = n.occupancy.leavingEngines(ident, procs, *card)
 		}
-		n.occupancy.setOwn(ident, own, procs, card.PCIeBDF)
+		n.occupancy.setOwn(ident, own, procs, *card)
 		for _, proc := range procs {
-			if !gpu.SameBDF(proc.PCIeBDF, card.PCIeBDF) || own[proc.PID] {
+			if !proc.OnCard(card.PCIeBDF, card.Index) || own[proc.PID] {
 				continue
 			}
 			card.ForeignProcesses = append(card.ForeignProcesses, proto.CardProcess{
@@ -442,12 +442,12 @@ func (n *NodeRuntime) applyForeignProcesses(ctx context.Context, gpus []proto.GP
 			})
 		}
 		if len(card.ForeignProcesses) == 0 && len(leaving) > 0 {
-			n.occupancy.releaseLeft(ident, leaving, card.PCIeBDF)
+			n.occupancy.releaseLeft(ident, leaving, *card)
 		}
 	}
 	for _, card := range n.occupancy.remember(gpus) {
 		slog.Info("card is in use outside the platform",
-			"card", card.PCIeBDF, "processes", len(card.ForeignProcesses))
+			"card", accelerator.CardIdent(card.UUID, card.PCIeBDF), "processes", len(card.ForeignProcesses))
 	}
 }
 
@@ -459,7 +459,7 @@ func verifyPartitionPIDs(ctx context.Context, eng *engine.Engine, card proto.GPU
 	}
 	var pids []int
 	for _, proc := range procs {
-		if gpu.SameBDF(proc.PCIeBDF, card.PCIeBDF) {
+		if proc.OnCard(card.PCIeBDF, card.Index) {
 			pids = append(pids, proc.PID)
 		}
 	}
