@@ -18,9 +18,9 @@ import (
 //
 // An unresolved preview has no GPU count or degree yet: those two stay absent
 // so the preview shows them symbolically instead of a placeholder value. The
-// master address and port, and this rank's own address, exist only for a
-// distributed launch; a template that references them on a single node fails
-// rather than dialing nothing.
+// master address and port are available to distributed ranks and to a
+// single-node Decode rank when DecodeDPPorts is enabled. Other single-node
+// launches leave these variables unset.
 //
 // SERVED_MODEL_NAME is the name the gateway and the health check send as the
 // request's model. Only vLLM and SGLang have that request rewritten to the
