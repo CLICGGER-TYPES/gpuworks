@@ -13,4 +13,6 @@
 
 默认资产检查只使用 Python 标准库。要运行完整路由测试，请在已安装 `requirements-test.txt` 依赖的环境中进入本目录执行 `python3 -B -m unittest discover -p 'test_*.py'`。测试包括流式断连后关闭上游请求。
 
-专用镜像沿用原摘要，目标标签为 `cuda13.0-sglang0.5.23.dsv41.h20-r2`。发布前请确认三个镜像源的新标签均指向原摘要。
+2026-12-16 已通过 `gpuworks-image-manifest -verify` 校验 Docker Hub、Quay 和华为 SWR 的专用镜像。
+三个仓库的 `cuda13.0-sglang0.5.23.dsv41.h20-r2` 均指向原摘要
+`sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6`。
