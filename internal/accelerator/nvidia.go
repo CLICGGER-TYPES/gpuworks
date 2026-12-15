@@ -55,7 +55,7 @@ var nvidiaVendor = vendorSpec{
 	supports:        Features,
 	partition:       nvidiaLogicalBackend{},
 	gpuPlugins:      map[string]string{RuntimeDocker: PluginNVIDIAContainerToolkit, RuntimeNerdctl: PluginNVIDIAContainerToolkit},
-	runtimeFeatures: map[RuntimeFeature][]string{RuntimeFeatureMooncake: {RuntimeDocker, RuntimeNerdctl}},
+	runtimeFeatures: map[RuntimeFeature][]string{RuntimeFeatureMooncakeRDMA: {RuntimeDocker, RuntimeNerdctl}},
 	gpuFallback:     true,
 
 	cardChecks:       true,

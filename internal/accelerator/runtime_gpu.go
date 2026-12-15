@@ -94,13 +94,13 @@ func RuntimeGPUFallback(vendor string) bool {
 // RuntimeFeature is a vendor capability implemented by particular runtime targets.
 type RuntimeFeature string
 
-// RuntimeFeatureMooncake exposes the devices needed for native Mooncake PD.
-const RuntimeFeatureMooncake RuntimeFeature = "mooncake_pd"
+// RuntimeFeatureMooncakeRDMA exposes the devices needed for native Mooncake PD.
+const RuntimeFeatureMooncakeRDMA RuntimeFeature = "mooncake_rdma"
 
 // SupportsRuntimeFeature reports the vendor's support on the named target.
 func SupportsRuntimeFeature(vendor, target string, feature RuntimeFeature) bool {
 	v, ok := vendorSpecOf(vendor)
-	return ok && slices.Contains(v.runtimeFeatures[feature], target)
+	return ok && slices.Contains(v.runtimeFeatures[feature], strings.ToLower(strings.TrimSpace(target)))
 }
 
 // FeatureRuntimes lists the runtime targets for a capability rejection.

@@ -65,7 +65,7 @@ sequenceDiagram
    `sglang-ppu-mooncake-rdma` (PPU, RDMA), `sglang-hygon-mooncake-rdma` (Hygon, RDMA, unverified), `sglang-nvidia-mooncake-rdma` (NVIDIA, RDMA, unverified), and `sglang-nvidia-nixl-ucx` (NVIDIA, UCX).
 
 2. Choose the placement mode (see [Automatic and Manual Placement](#自动放置与手动放置)), set TP separately for prefill and decode, then add instances one by one. In manual mode select a node for each instance and optionally pin cards; in automatic mode an instance may leave its node out and the platform picks it. Each mode has TP rules: `vllm-nixl-ucx` requires
-   decode TP ≥ prefill TP, `vllm-ascend-mooncake-hccl` requires the reverse; for the other modes the platform does not compare TP, and the engine pairs unequal TPs itself; a pairing it cannot make fails the instance's start or its first handoff, and the instance log says why. `sglang-hygon-mooncake-rdma` also requires decode PP to equal prefill PP or be 1 (see [Hygon SGLang over Mooncake RDMA](#海光-sglang-经-mooncake-rdma)).
+   decode TP ≥ prefill TP, `vllm-ascend-mooncake-hccl` requires the reverse; for the other modes the platform does not compare TP, and the engine pairs unequal TPs itself; a pairing it cannot make fails the instance's start or its first handoff, and the instance log says why. `sglang-hygon-mooncake-rdma` and `sglang-nvidia-mooncake-rdma` also require decode PP to equal prefill PP or be 1 (see [Hygon SGLang over Mooncake RDMA](#海光-sglang-经-mooncake-rdma)).
    When creating a deployment, each of the P and D roles needs at least one instance.
 
 3. To span an instance across multiple nodes, select **Add Node** under that instance. The first node is the leader (serving external requests), and the rest are followers. You must specify TP in this case,
@@ -354,7 +354,7 @@ By default, evaluations measure end-to-end performance through the gateway. If y
 
 <!-- translation-source-sha256: b03f6bf81f3808d8b6642103e3de00052f5b11e134fe8f1626afd3e7717d98fd ## When to Use It -->
 
-<!-- translation-source-sha256: 86fa395584f61380b951fea4ccb2211a481417b7959cc2809d1b2c113477498f ## Deploy -->
+<!-- translation-source-sha256: ce804211d3cb82c22a83e41ba940635f57598bc3b230d2f3af9e4034e9d1591d ## Deploy -->
 
 <!-- translation-source-sha256: 798ccc979da3cc5e1f1b7a33c3ddce7c5ab86819a1df2b1388d9d05ae9e66f3a ### Kernels that hang UCX -->
 

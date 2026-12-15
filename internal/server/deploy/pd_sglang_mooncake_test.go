@@ -137,15 +137,26 @@ func TestSGLangPrefillFollowerNamesTheLeadersBootstrapPort(t *testing.T) {
 func TestSGLangNVIDIAMooncakeSingleRankRoles(t *testing.T) {
 	engine, _ := SelectEngine("sglang")
 	for _, role := range []string{"prefill", "decode"} {
-		res, err := ResolveLaunch(ResolveLaunchInput{Engine: engine, Params: Params{Vendor: "nvidia", NNodes: 1, MasterAddr: "192.0.2.5", MasterPort: 34125, TensorParallel: 1,
+		input := ResolveLaunchInput{Engine: engine, Params: Params{ModelPath: "/model", APIPort: 30000, Vendor: "nvidia", NNodes: 1, MasterAddr: "192.0.2.5", MasterPort: 34125, TensorParallel: 1,
 			ComputeNetwork: ComputeNetwork{Type: netplan.TypeHostRDMA, HCAs: []string{"mlx5_3:1", "mlx5_3:2"}},
-			PD:             &PDLaunch{Mode: "sglang-nvidia-mooncake-rdma", Role: role, SideChannelHost: "192.0.2.5", SideChannelPort: 34121}}})
+			PD:             &PDLaunch{Mode: "sglang-nvidia-mooncake-rdma", Role: role, SideChannelHost: "192.0.2.5", SideChannelPort: 34121}}}
+		res, err := ResolveLaunch(input)
 		if err != nil {
 			t.Fatal(err)
 		}
 		argv := append(res.Entrypoint, res.Argv...)
 		if role == "decode" && argValue(t, argv, "--dist-init-addr") != "192.0.2.5:34125" {
 			t.Fatal(argv)
+		}
+		if role == "decode" {
+			draft, ok, err := ManualCommandDraft([]ResolveLaunchInput{input})
+			if err != nil || !ok || !strings.Contains(draft, "GPUWORKS_MASTER_PORT") {
+				t.Fatalf("missing symbolic rendezvous: %q, %v", draft, err)
+			}
+			input.ContainerOverrides = ContainerOverrides{CommandMode: string(CommandManual), CmdDisplay: draft}
+			if script := manualScript(t, input); !strings.Contains(script, "192.0.2.5:34125") || strings.Contains(script, "GPUWORKS_MASTER_") {
+				t.Fatalf("unresolved single-node decode address: %s", script)
+			}
 		}
 		if role == "prefill" && countFlag(argv, "--dist-init-addr") != 0 {
 			t.Fatal(argv)

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	placementeval "gpuworks.ai/gpuworks/internal/server/placement"
 )
 
@@ -66,15 +67,17 @@ func launchVariables(engine Engine, params Params, modelMount string, placement 
 	variables[placementeval.VarNNodes] = int64(nnodes)
 	variables[placementeval.VarNodeRank] = int64(params.NodeRank)
 	variables[placementeval.VarHeadless] = headless
-	if nnodes > 1 {
-		if params.NodeAddress != "" {
-			variables[placementeval.VarNodeAddr] = params.NodeAddress
-		}
+	if nnodes > 1 || (params.PD != nil && params.PD.Role == pdmode.RoleDecode && params.PD.mode().DecodeDPPorts) {
 		if params.MasterAddr != "" {
 			variables[placementeval.VarMasterAddr] = params.MasterAddr
 		}
 		if params.MasterPort > 0 {
 			variables[placementeval.VarMasterPort] = int64(params.MasterPort)
+		}
+	}
+	if nnodes > 1 {
+		if params.NodeAddress != "" {
+			variables[placementeval.VarNodeAddr] = params.NodeAddress
 		}
 		// The path is the same on every rank, so it is a fact of any
 		// multi-node launch, not only of one whose peers are already known:

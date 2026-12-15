@@ -24,7 +24,8 @@ def api_profile(engine):
                 spec[name] = text
         specs.append(spec)
     return {'name': engine, 'param_specs': specs,
-            'pd_modes': [{'name': numeric.PD_MODES[engine], 'vendors': ['nvidia']}],
+            'pd_modes': [{'name': numeric.PD_MODES[engine], 'vendors': ['nvidia']}] + (
+                [{'name': 'sglang-nvidia-mooncake-rdma', 'vendors': ['nvidia']}] if engine == 'sglang' else []),
             'quick_form_keys': sorted(set(numeric.rows_for(engine)) & numeric.QUICK_KEYS)}
 
 
@@ -158,10 +159,10 @@ class NumericInventory(unittest.TestCase):
             else:
                 self.assertIsNone(row['value'])
         self.assertEqual(numeric.expected_pd('vllm'), {
-            'mode': 'vllm-nixl', 'fallback': 'decode', 'kv_load_failure': 'fail',
+            'mode': 'vllm-nixl-ucx', 'fallback': 'decode', 'kv_load_failure': 'fail',
             'roles': {'decode': {'tp': 1, 'units': [{}]}, 'prefill': {'tp': 1, 'units': [{}]}}})
         self.assertEqual(numeric.expected_pd('sglang'), {
-            'mode': 'sglang-nixl', 'fallback': 'fail',
+            'mode': 'sglang-nvidia-nixl-ucx', 'fallback': 'fail',
             'roles': {'decode': {'tp': 1, 'units': [{}]}, 'prefill': {'tp': 1, 'units': [{}]}}})
 
     def test_three_known_negative_drafts_have_distinct_exact_errors(self):

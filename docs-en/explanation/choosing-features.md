@@ -229,7 +229,7 @@ Mode IDs follow engine, vendor, connector, and transport order. A mode shared by
 |---|---|---|---|
 | `vllm-nixl-ucx` | vLLM / NVIDIA, AMD | UCX (over the compute network) | Validated: NVIDIA same machine, cross-machine Ethernet, and multi-node within a role; AMD MI300X Ethernet UCX TCP (AMD RDMA path not validated on real hardware) |
 | `vllm-ascend-mooncake-hccl` | vLLM / Ascend | NPU's built-in RoCE ports (HCCL) | **Verified**: across two 910B4 machines; P and D NPUs must be mutually reachable on the NPU network |
-| `vllm-mooncake` | vLLM 0.21 / Hygon | Mooncake transfer engine (over the compute network, RDMA or TCP) | **Verified**: Hygon K100, two cards in one node, TP 1, including GDN hybrid models (r4 image required); cross-node and RDMA not verified |
+| `vllm-mooncake` | vLLM 0.21 / Hygon, vLLM 0.28.1 / Moore Threads | Mooncake transfer engine (over the compute network, RDMA or TCP) | **Verified**: Hygon K100, two cards in one node, TP 1, including GDN hybrid models (r4 image required); cross-node and RDMA not verified |
 | `sglang-hygon-mooncake-rdma` | SGLang / Hygon | Mooncake RDMA (over a host RDMA compute network) | **Unverified** |
 | `sglang-nvidia-nixl-ucx` | SGLang / NVIDIA | UCX (over the compute network) | **Verified**: SGLang 0.5.21 on two L20 hosts over cross-node Ethernet, prefill TP 2 spanning both hosts (multiple nodes within a role), decode TP 1 |
 | `sglang-nvidia-mooncake-rdma` | SGLang / NVIDIA | Mooncake RDMA (over a host RDMA compute network) | **Unverified**. Cross-host verification pending. Configure manually |
@@ -246,7 +246,7 @@ a manual placement on such a node is rejected (`PD_PEER_MEMORY_MISSING`), and au
 On Hygon only the vLLM 0.21 image includes Mooncake; the 0.18.1 image cannot be used for PD.
 `sglang-hygon-mooncake-rdma` moves the KV over RDMA NICs on Hygon: the nodes must be on a host RDMA compute network (even a single host; otherwise `PD_NETWORK_RDMA_REQUIRED` is returned).
 TP rules differ by mode: `vllm-nixl-ucx` requires decode TP ≥ prefill TP, `vllm-ascend-mooncake-hccl` requires
-prefill TP ≥ decode TP; for the other modes the platform does not compare TP and the engine pairs the roles (SGLang pairs by attention TP); `sglang-hygon-mooncake-rdma` also requires decode PP to equal prefill PP or be 1.
+prefill TP ≥ decode TP; for the other modes the platform does not compare TP and the engine pairs the roles (SGLang pairs by attention TP); `sglang-hygon-mooncake-rdma` and `sglang-nvidia-mooncake-rdma` also require decode PP to equal prefill PP or be 1.
 
 **Costs and limitations**:
 
@@ -372,7 +372,7 @@ For combinations not listed here, use the errors and warnings returned by evalua
 
 <!-- translation-source-sha256: 3f861ab1188d62b3a50b2220399276029f6ec59ab2a42b87eae51b68db17a42c ## Replica Count and Gateway Routing Policies -->
 
-<!-- translation-source-sha256: 6d433c79b1afdc3701cdf51b2b0d10bdd87bb615a27b75519c48e11076d99d73 ## PD Disaggregation -->
+<!-- translation-source-sha256: 0efeb9b3a0619828e36159e6eca4c81aaaeeba3d22b7c2083fe760806bac59ff ## PD Disaggregation -->
 
 <!-- translation-source-sha256: 1775595ca0fd9fea22050fa684d2ab99514c3baa828c1f42987ac79028066cef ## Rented Cloud Machines and Your Own Nodes -->
 

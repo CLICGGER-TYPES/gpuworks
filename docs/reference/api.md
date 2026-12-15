@@ -1861,12 +1861,12 @@ PD 请求（`placement.pd`）：单元可以不写 `node_uuid`，写了的单元
 
 `PUT /deployments/{id}/placement-mode` 在自动与手动之间切换；已有部署都是手动。
 
-NVIDIA Mooncake RDMA 的节点约束
+Mooncake RDMA 的节点约束
 
 | 错误码 | 参数 | 含义 |
 |---|---|---|
-| `PD_MOONCAKE_RUNTIME` | mode, node | 节点运行时不支持该模式 |
-| `PD_RDMA_ENDPOINT` | node, network | 节点在所选网络缺少可路由地址或 HCA |
+| `PD_MOONCAKE_RUNTIME` | mode, node, runtimes | 节点运行时不支持该模式 |
+| `PD_RDMA_ENDPOINT` | node, network | 所有 Mooncake RDMA 模式都要求节点在所选网络上有可路由地址和 HCA |
 
 ### 评估请求与获取预估
 

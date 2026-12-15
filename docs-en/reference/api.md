@@ -1848,12 +1848,12 @@ When a unit starts, the controller plans its nodes against the current free card
 
 `PUT /deployments/{id}/placement-mode` switches between automatic and manual; existing deployments are manual.
 
-Node requirements for NVIDIA Mooncake RDMA
+Node requirements for Mooncake RDMA
 
 | Code | Parameters | Meaning |
 |---|---|---|
-| `PD_MOONCAKE_RUNTIME` | mode, node | The node runtime does not support the mode. |
-| `PD_RDMA_ENDPOINT` | node, network | The node has no routable address or HCA on the selected network. |
+| `PD_MOONCAKE_RUNTIME` | mode, node, runtimes | The node runtime does not support the mode. |
+| `PD_RDMA_ENDPOINT` | node, network | All Mooncake RDMA modes require a routable address and an HCA on the selected network. |
 
 ### Evaluation Requests and Acquisition Estimates
 
@@ -3501,7 +3501,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 0f0a082457b71b7b84fc5ccfbc720519dfaadc866643d2f9b66c82663bc1e829 ### Health Checks -->
 
-<!-- translation-source-sha256: e3aea6c625ac613858afe1f07c27b1161d9b7425e2230a03d6460826c88c6460 ### Automatically Placed Multi-Node and PD Deployments -->
+<!-- translation-source-sha256: 5cf9280d2949834831e5dde5fde2aa52d6a4cc5fcf9d580b674ec523011c8227 ### Automatically Placed Multi-Node and PD Deployments -->
 
 <!-- translation-source-sha256: 4746449fc90f7cb2d9e16e5561c9f3741478453fa0b9ef38fbeb11182ab55bf9 ### Evaluation Requests and Acquisition Estimates -->
 

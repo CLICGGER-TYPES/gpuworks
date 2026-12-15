@@ -3,6 +3,8 @@ package planning
 import (
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/accelerator"
+
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
@@ -18,11 +20,13 @@ func TestNVIDIAMooncakeRDMAEndpoints(t *testing.T) {
 	if err := CheckPDNetwork(mode, nodes, group, false); err != nil {
 		t.Fatal(err)
 	}
-	nodes[1].RuntimeDriver = "kubernetes"
-	if code := productCode(CheckPDNetwork(mode, nodes, group, false)); code != messages.ErrorPDMooncakeRuntime {
-		t.Fatal(code)
+	for _, driver := range []string{accelerator.RuntimeKube, accelerator.RuntimeUdocker} {
+		nodes[1].RuntimeDriver = driver
+		if code := productCode(CheckPDNetwork(mode, nodes, group, false)); code != messages.ErrorPDMooncakeRuntime {
+			t.Fatal(code)
+		}
 	}
-	nodes[1].RuntimeDriver = "nerdctl"
+	nodes[1].RuntimeDriver = accelerator.RuntimeNerdctl
 	if err := CheckPDNetwork(mode, nodes, group, false); err != nil {
 		t.Fatal(err)
 	}
