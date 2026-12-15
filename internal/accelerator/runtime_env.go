@@ -15,11 +15,13 @@ const (
 	// RuntimeEnvDeviceSwitch keys hand host devices beyond the cards to the
 	// container. A deployment may state them only where the platform
 	// administrator allows host access; without one in the launch, the
-	// agent writes Off over the image's own.
+	// agent writes Off over the image's own, and leaves the image's own
+	// value standing when the key has no safe Off.
 	RuntimeEnvDeviceSwitch
 	// RuntimeEnvPlatformOwned keys change host state or what the runtime
 	// mounts. A deployment may not state them at all; without one in the
-	// launch, the agent writes Off over the image's own.
+	// launch, the agent writes Off over the image's own, and leaves the
+	// image's own value standing when the key has no safe Off.
 	RuntimeEnvPlatformOwned
 	// RuntimeEnvRuntimeOption keys choose among what the node's administrator
 	// set up for the runtime. They are accepted and warned about.
@@ -35,6 +37,11 @@ type RuntimeEnv struct {
 	Class  RuntimeEnvClass
 	// Off is the value the agent writes for a device switch or a
 	// platform-owned key the launch does not state, over the image's own.
+	// It is empty when there is nothing safe to write: Ascend's
+	// ascend-docker-runtime fails to create the task when
+	// ASCEND_VNPU_SPECS is set at all beside ASCEND_VISIBLE_DEVICES, an
+	// empty value included (GWKS-965), so its platform-owned keys are left
+	// alone instead.
 	Off string
 }
 
@@ -58,6 +65,22 @@ func RuntimeEnvOf(name string) (RuntimeEnv, bool) {
 		}
 	}
 	return RuntimeEnv{}, false
+}
+
+// DropEmptyPlatformOwnedEnv removes each platform-owned key stated with an
+// empty value, which states nothing. Ascend's runtime fails to create a task
+// when ASCEND_VNPU_SPECS is set at all beside ASCEND_VISIBLE_DEVICES, an empty
+// value included (GWKS-965), so assembled launches and the agent's effective
+// launch copy apply this same rule from the vendor declarations.
+func DropEmptyPlatformOwnedEnv(env map[string]string) {
+	for name, value := range env {
+		if strings.TrimSpace(value) != "" {
+			continue
+		}
+		if declared, ok := RuntimeEnvOf(name); ok && declared.Class == RuntimeEnvPlatformOwned {
+			delete(env, name)
+		}
+	}
 }
 
 // VendorRuntimeEnv lists the environment keys the vendor's runtime reads.

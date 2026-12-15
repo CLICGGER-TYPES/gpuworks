@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
@@ -63,6 +64,86 @@ func TestRuntimeEnvItemsFollowADR0129Decision8(t *testing.T) {
 	}
 	if items, warnings := EnvHostAccess(map[string]string{"HF_HOME": "/x"}), LaunchLayerWarnings(nil, []string{"--ulimit", "memlock=-1"}); items != nil || warnings != nil {
 		t.Fatalf("ordinary env and args: %v %v", items, warnings)
+	}
+}
+
+// An empty value states nothing (ADR 0129 decision 8), so neither a
+// template nor a deployment hands a container an empty platform-owned key:
+// Ascend's runtime fails to create a task when ASCEND_VNPU_SPECS is set at
+// all beside ASCEND_VISIBLE_DEVICES, empty included (GWKS-965). The launch
+// is what the agent renders, so the key has to be gone here, not only in
+// the template's or the deployment's own environment.
+//
+//	go test ./internal/server/deploy/ -run TestLaunchDropsEmptyPlatformOwnedEnv
+func TestLaunchDropsEmptyPlatformOwnedEnv(t *testing.T) {
+	for name, tc := range map[string]struct {
+		templateEnv map[string]string
+		unset       []string
+		overrides   ContainerOverrides
+		want        map[string]string
+	}{
+		"deployment": {
+			overrides: ContainerOverrides{Env: map[string]string{
+				"ASCEND_VNPU_SPECS": "", "ASCEND_RUNTIME_OPTIONS": " ", "ASCEND_VISIBLE_DEVICES": "0",
+			}},
+			want: map[string]string{"ASCEND_VISIBLE_DEVICES": "0"},
+		},
+		"template": {
+			templateEnv: map[string]string{"ASCEND_VNPU_SPECS": "  ", "ASCEND_RUNTIME_OPTIONS": ""},
+		},
+		"template empty and explicitly unset": {
+			templateEnv: map[string]string{"ASCEND_VNPU_SPECS": "  ", "ASCEND_RUNTIME_OPTIONS": "NODRV"},
+			unset:       []string{"ASCEND_RUNTIME_OPTIONS"},
+		},
+		"template value unset": {
+			templateEnv: map[string]string{"ASCEND_VNPU_SPECS": "vir02", "ASCEND_RUNTIME_OPTIONS": "NODRV"},
+			unset:       []string{"ASCEND_VNPU_SPECS"},
+			want:        map[string]string{"ASCEND_RUNTIME_OPTIONS": "NODRV"},
+		},
+		"deployment whitespace overrides template": {
+			templateEnv: map[string]string{"ASCEND_VNPU_SPECS": "vir02"},
+			overrides:   ContainerOverrides{Env: map[string]string{"ASCEND_VNPU_SPECS": " \t "}},
+		},
+		"deployment empty removes template value": {
+			templateEnv: map[string]string{"ASCEND_VNPU_SPECS": "vir02"},
+			overrides:   ContainerOverrides{Env: map[string]string{"ASCEND_VNPU_SPECS": ""}},
+		},
+		"template value without an override remains": {
+			templateEnv: map[string]string{"ASCEND_VNPU_SPECS": "vir02"},
+			want:        map[string]string{"ASCEND_VNPU_SPECS": "vir02"},
+		},
+		"deployment value over empty template remains": {
+			templateEnv: map[string]string{"ASCEND_VNPU_SPECS": ""},
+			overrides:   ContainerOverrides{Env: map[string]string{"ASCEND_VNPU_SPECS": "vir02"}},
+			want:        map[string]string{"ASCEND_VNPU_SPECS": "vir02"},
+		},
+		"deployment states what the template left empty": {
+			templateEnv: map[string]string{"ASCEND_RUNTIME_OPTIONS": ""},
+			overrides:   ContainerOverrides{Env: map[string]string{"ASCEND_RUNTIME_OPTIONS": "NODRV"}},
+			want:        map[string]string{"ASCEND_RUNTIME_OPTIONS": "NODRV"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			input := ascendCompatLaunchInput(proto.RuntimePreferenceDocker)
+			input.Params.TemplateEnv = tc.templateEnv
+			input.ContainerOverrides = tc.overrides
+			input.ContainerOverrides.EnvUnset = tc.unset
+			launch, err := ResolveLaunch(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{"ASCEND_VNPU_SPECS", "ASCEND_RUNTIME_OPTIONS"} {
+				value, ok := launch.Env[key]
+				want, stated := tc.want[key]
+				if stated {
+					if !ok || value != want {
+						t.Fatalf("launch env %s=%q (present %v), want %q", key, value, ok, want)
+					}
+				} else if ok {
+					t.Fatalf("launch env carries %s=%q, want absent", key, value)
+				}
+			}
+		})
 	}
 }
 

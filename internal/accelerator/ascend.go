@@ -110,6 +110,13 @@ var ascendVendor = vendorSpec{
 	// selection; a vNPU carved on the host and the VIRTUAL/NODRV options,
 	// which the platform owns; the mount lists and links the node's
 	// administrator set up.
+	//
+	// The two platform-owned keys carry no off value: ascend-docker-runtime
+	// fails the task when ASCEND_VNPU_SPECS is present beside
+	// ASCEND_VISIBLE_DEVICES, so writing an empty value over the image's
+	// own breaks every launch on a node whose default runtime is Ascend's
+	// (GWKS-965). Only that runtime reads either key; under nerdctl and
+	// Kubernetes nothing reads them, so leaving them unset loses nothing.
 	runtimeEnv: []RuntimeEnv{
 		{Key: AscendEnvVisibleDevices, Class: RuntimeEnvCardSelection},
 		{Key: "ASCEND_VNPU_SPECS", Class: RuntimeEnvPlatformOwned},
