@@ -368,3 +368,78 @@ func TestASleepersOwnProcessIsKnownUntilItWakes(t *testing.T) {
 		t.Fatalf("after the wake = %v, want none", got)
 	}
 }
+
+// A UB-attached Ascend chip prints no PCI address. Its process row names the
+// NPU by device index instead, so the sleeper's process must be found and
+// recorded under the card's UUID identity; otherwise the occupancy report has
+// no known PID to subtract from a new foreign holder on that card.
+func TestASleepersOwnProcessIsKnownOnAnAddresslessCard(t *testing.T) {
+	h := newSleepHTTPServer(t)
+	prober := newResidueProber(map[int]float64{0: 600 << 20})
+	prober.FixedProber = gpu.FixedProber{VendorName: "ascend", GPUs: []proto.GPUInfo{
+		{Index: 0, UUID: "ascend-0", Name: "Ascend 950DT"},
+		{Index: 1, UUID: "ascend-1", Name: "Ascend 950DT"},
+	}}
+	prober.procs = []gpu.ComputeProcess{{PID: 41, Name: "VLLM::Worker", CardIndex: 0, HasCardIndex: true}}
+	e, reported := newResidueEngine(t, prober)
+	spec := residueSpec(h, t, "res-ub-pid", 0)
+	spec.GPUIdents = []string{"uuid:ascend-0"}
+	e.desired[spec.UUID] = spec
+
+	spec.DesiredSleep = 1
+	e.reconcileSleep(context.Background(), spec)
+	if st := <-reported; st.SleepLevel != 1 || st.SleepResidueBytes != 600<<20 {
+		t.Fatalf("report = %+v, want a measured L1 sleep", st)
+	}
+	got := e.SleepingCardPIDs()
+	if len(got) != 1 || !got["uuid:ascend-0"][41] {
+		t.Fatalf("sleeping card pids = %v, want pid 41 on uuid:ascend-0", got)
+	}
+}
+
+func TestAnAddresslessCardsMissingIdentityOrProcessEvidenceIsConservative(t *testing.T) {
+	cases := map[string]struct {
+		gpus   []proto.GPUInfo
+		idents []string
+		procs  []gpu.ComputeProcess
+	}{
+		"card missing identity": {
+			gpus:  []proto.GPUInfo{{Index: 0, Name: "Ascend 950DT"}},
+			procs: []gpu.ComputeProcess{{PID: 41, CardIndex: 0, HasCardIndex: true}},
+		},
+		"process without an NPU index": {
+			gpus:   []proto.GPUInfo{{Index: 0, UUID: "ascend-0"}},
+			idents: []string{"uuid:ascend-0"},
+			procs:  []gpu.ComputeProcess{{PID: 41}},
+		},
+		"two processes on the card": {
+			gpus:   []proto.GPUInfo{{Index: 0, UUID: "ascend-0"}},
+			idents: []string{"uuid:ascend-0"},
+			procs: []gpu.ComputeProcess{
+				{PID: 41, CardIndex: 0, HasCardIndex: true},
+				{PID: 42, CardIndex: 0, HasCardIndex: true},
+			},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newSleepHTTPServer(t)
+			prober := newResidueProber(map[int]float64{0: 600 << 20})
+			prober.FixedProber = gpu.FixedProber{VendorName: "ascend", GPUs: tc.gpus}
+			prober.procs = tc.procs
+			e, reported := newResidueEngine(t, prober)
+			spec := residueSpec(h, t, "res-ub-unknown", 0)
+			spec.GPUIdents = tc.idents
+			e.desired[spec.UUID] = spec
+
+			spec.DesiredSleep = 1
+			e.reconcileSleep(context.Background(), spec)
+			if st := <-reported; st.SleepLevel != 1 || st.SleepResidueBytes != 0 {
+				t.Fatalf("report = %+v, want an unmeasured sleep", st)
+			}
+			if got := e.SleepingCardPIDs(); len(got) != 0 {
+				t.Fatalf("sleeping card pids = %v, want no card offered without trustworthy evidence", got)
+			}
+		})
+	}
+}

@@ -199,22 +199,38 @@ func (e *Engine) cardsHaveSingleProcess(ctx context.Context, spec proto.Instance
 		e.log.Debug("sleep residue not measured: compute processes unavailable", "uuid", spec.UUID, "err", err)
 		return nil, false
 	}
+	for _, p := range procs {
+		// A process row the listing could not tie to an address or a device
+		// index might be on one of this instance's cards, yet no card can
+		// claim or count it. Treat the evidence as insufficient rather than
+		// reporting the card as held by this engine alone.
+		if accelerator.NormalizeBDF(p.PCIeBDF) == "" && (!p.HasCardIndex || p.CardIndex < 0) {
+			e.log.Debug("sleep residue not measured: a process row carries no card identity", "uuid", spec.UUID, "pid", p.PID)
+			return nil, false
+		}
+	}
 	own := map[string]int{}
 	for _, index := range spec.GPUIndexes {
-		bdf := ""
+		var card proto.GPUInfo
+		found := false
 		for _, g := range gpus {
-			if g.Index == index {
-				bdf = g.PCIeBDF
+			if g.Index == index && g.Index >= 0 {
+				card, found = g, true
 				break
 			}
 		}
-		if bdf == "" {
-			// Without the card's address its processes cannot be told apart.
+		ident := ""
+		if found {
+			ident = accelerator.CardIdent(card.UUID, card.PCIeBDF)
+		}
+		if ident == "" {
+			// Without an identity the card's processes cannot be told apart,
+			// and without its address and index they cannot be matched.
 			return nil, false
 		}
 		var on []gpu.ComputeProcess
 		for _, p := range procs {
-			if gpu.SameBDF(p.PCIeBDF, bdf) {
+			if p.OnCard(card.PCIeBDF, card.Index) {
 				on = append(on, p)
 			}
 		}
@@ -223,7 +239,7 @@ func (e *Engine) cardsHaveSingleProcess(ctx context.Context, spec proto.Instance
 			return nil, false
 		}
 		if len(on) == 1 {
-			own[accelerator.CardIdent("", bdf)] = on[0].PID
+			own[ident] = on[0].PID
 		}
 	}
 	return own, true
