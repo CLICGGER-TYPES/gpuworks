@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/chipmatch"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -70,5 +71,15 @@ func TestH20PDRBundleAdmissionAccountsForBothModels(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestH20BundleRejectsEightGPUsPerNodeAcrossTwoNodes(t *testing.T) {
+	_, spec := catalogSpec(t, "deepseek-ai/deepseek-v4.1-flash-1017", "fp4-callable-h20-1p1d")
+	result, err := placement.Resolve(t.Context(), spec.Placement.Resolver, placement.GPU{
+		Count: 8, NNodes: 2, Vendor: "nvidia", MinMemoryGiB: 140,
+	})
+	if err != nil || result.Reason != "the P/D bundle requires exactly 8 GPUs on one node" {
+		t.Fatalf("expected a single-node rejection, got %+v, err=%v", result, err)
 	}
 }

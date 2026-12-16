@@ -97,7 +97,7 @@ vLLM-Ascend v0.30.0rc2 A3 镜像。模板声明 512 GiB `/dev/shm` 和
 
 **H20 r2** 配方在单节点八张 H20-3e 上启动一个 P 服务和一个 D 服务，每卡至少 140 GiB。两端各用 TP4，P 端使用交错 CP4 和 32768 token 分块，D 端使用 Attention DP4。两端均启用 DSPARK block 5，上下文为 100 万 token。Router 放行最多 8 个在途请求，KV 利用率和命中率取自 P 端。模板按清单摘要拉取 GPUWorks 发布的镜像。
 
-这个 callable 模板在同一个容器里启动 Prefill、Decode 和本地 Router，沿用已验证的 H20 + SGLang Mooncake 配置。GPUWorks 原生 PD 在 NVIDIA 上使用 SGLang NIXL。启动器检查两端健康，Router 导出 P 端 KV 指标。GPUWorks 将容器视作一个实例，UI 不会分别显示 P/D 健康状态和逐请求的 P/D 阶段耗时，原生 PD 的降级策略也不适用。
+这个 callable 模板在同一个容器里启动 Prefill、Decode 和本地 Router，沿用已验证的 H20 + SGLang Mooncake 配置。此档的预填充进程需要专用的 SGLang 补丁，本地路由负责协调两端请求并合并用量统计。启动器检查两端健康，Router 导出 P 端 KV 指标。GPUWorks 将容器视作一个实例，UI 不会分别显示 P/D 健康状态和逐请求的 P/D 阶段耗时，原生 PD 的降级策略也不适用。
 
 公网可从 [Docker Hub 标签页](https://hub.docker.com/r/gpuworks/gpuworks-runner/tags?name=cuda13.0-sglang0.5.23.dsv41.h20-r2)、[Quay 仓库](https://quay.io/repository/gpuworks/gpuworks-runner?tab=tags) 或 [model.yaml 中的华为 SWR 地址](model.yaml) 获取同一镜像。在联网 Docker 主机上按摘要拉取，导出标准标签，再把归档和校验文件传到离线节点。
 

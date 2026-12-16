@@ -101,7 +101,7 @@ deployment has not been measured yet.
 
 The **H20 r2** recipe runs one prefill server and one decode server on eight H20-3e GPUs (at least 140 GiB per GPU). Each server uses TP4. Prefill uses interleaved CP4 and 32,768-token chunks, decode uses attention DP4. Both use DSPARK block 5 and a 1,000,000-token context. The router allows eight active requests and exports prefill KV metrics. The template pulls the GPUWorks image by manifest digest.
 
-This callable template starts prefill, decode, and a local router inside one container to retain the validated H20 configuration with SGLang and Mooncake. GPUWorks native PD uses SGLang NIXL on NVIDIA. The launcher checks both workers and the router exports prefill KV metrics. GPUWorks sees one instance, so the UI has no separate P/D health or per-request P/D phase timing, and native PD fallback policies do not apply.
+This callable template starts prefill, decode, and a local router inside one container to retain the validated H20 configuration with SGLang and Mooncake. The prefill worker requires a custom SGLang overlay. The local router coordinates both workers and combines their usage reports. The launcher checks both workers and the router exports prefill KV metrics. GPUWorks sees one instance, so the UI has no separate P/D health or per-request P/D phase timing, and native PD fallback policies do not apply.
 
 The [Docker Hub tag](https://hub.docker.com/r/gpuworks/gpuworks-runner/tags?name=cuda13.0-sglang0.5.23.dsv41.h20-r2),
 [Quay repository](https://quay.io/repository/gpuworks/gpuworks-runner?tab=tags)

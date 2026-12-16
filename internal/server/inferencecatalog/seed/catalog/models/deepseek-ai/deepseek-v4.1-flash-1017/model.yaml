@@ -78,7 +78,7 @@ specs:
     language: starlark
     resolver: |
       def resolve(gpu):
-          if gpu.count != 8:
+          if gpu.count != 8 or gpu.nnodes != 1:
               return reject("the P/D bundle requires exactly 8 GPUs on one node")
           if gpu.min_memory_gib < 140:
               return reject("this H20 profile requires at least 140 GiB per GPU")
