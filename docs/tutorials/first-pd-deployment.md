@@ -8,7 +8,7 @@
 flowchart LR
   C["客户端 / 试验场"] --> GW["GPUWorks 网关"]
   GW -->|"1. 提示计算"| P["Prefill 节点 (P · host2 GPU 0)"]
-  P <-->|"2. KV Handoff (vllm-nixl)"| D["Decode 节点 (D · host3 GPU 0)"]
+  P <-->|"2. KV Handoff (vllm-nixl-ucx)"| D["Decode 节点 (D · host3 GPU 0)"]
   GW -->|"3. 接续生成与流式返回"| D
 ```
 

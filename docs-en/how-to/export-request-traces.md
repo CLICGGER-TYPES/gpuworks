@@ -177,7 +177,7 @@ Queue, prefill and decode times are the original values reported by the engine i
 - The `traceparent` sent to the prefill instance uses this child span as its parent, while the one sent to the decode instance uses the gateway span. Spans exported by the two engines attach to these two respective locations.
 - The parent span's `gen_ai.latency.*` values are reported by the decode instance: queue time includes waiting for remote KV, and prefill only recomputes the last token. See [Request Timeline](../reference/request-timeline.md#6-pd-分离部署).
 
-**Concurrent handoff (`sglang-nvidia-nixl-ucx`, `sglang-hygon-mooncake-rdma`)**: The gateway does not wait for prefill and there is no child span; the prefill replica's request uses the gateway span as its parent.
+**Concurrent handoff (`sglang-nvidia-nixl-ucx`, `sglang-hygon-mooncake-rdma`, `sglang-nvidia-mooncake-rdma`)**: The gateway does not wait for prefill and there is no child span; the prefill replica's request uses the gateway span as its parent.
 
 ### Timeline Events and Resource Attributes
 
@@ -207,7 +207,7 @@ Prompts and replies are **not exported**, and the platform itself does not store
 
 <!-- translation-source-sha256: cbc9e1da0f4463621b37fbe8a568cacd320ed069b905703ed87d36e122a108d2 ## Appendix: Span Fields -->
 
-<!-- translation-source-sha256: 02240d0e4300b86a28db6ac1e9e4712374936afc68bd57ae6c48401d44401c4c ### Prefill Child Spans for PD Disaggregation Deployments -->
+<!-- translation-source-sha256: 8f0f5194dd5af1cfdd29f8db49c6b0cbf2c1120b6afc1815dde7ea976f0ab189 ### Prefill Child Spans for PD Disaggregation Deployments -->
 
 <!-- translation-source-sha256: e83baed12d2ff5895247d0bfecde9533c11412329900a26d6e7aa07213941520 ### Timeline Events and Resource Attributes -->
 

@@ -8,7 +8,7 @@ After completing this guide, you can call the model through a single service nam
 
 - You are familiar with ordinary deployment. See [Deploy Models, Select GPUs, and Interpret Scheduling Results](deploy-models.md).
 - Your hardware and engine meet the requirements of the selected PD mode: `vllm-nixl-ucx` targets NVIDIA and AMD, `vllm-ascend-mooncake-hccl` targets Ascend, `vllm-mooncake` targets Hygon DCU (it needs the Hygon vLLM 0.21 image; see [Hygon DCU](#海光-dcu)), `sglang-ppu-mooncake-ipc` targets PPU (P and D must be on the same node), `sglang-ppu-mooncake-rdma` and `vllm-ppu-mooncake-rdma` target PPU with the KV over RoCE NICs (across nodes too), `sglang-hygon-mooncake-rdma` targets SGLang on Hygon DCU with the KV over RDMA NICs (see [Hygon SGLang over Mooncake RDMA](#海光-sglang-经-mooncake-rdma); unverified), and `sglang-nvidia-nixl-ucx` targets SGLang on NVIDIA with the KV over UCX.
-- Select `sglang-nvidia-mooncake-rdma` for NVIDIA Mooncake RDMA. Every node needs NVIDIA peer memory, a routable address and an HCA on the shared `host_rdma` compute network. Configure this unverified mode manually. Check Mooncake logs and the selected HCAs’ transmit and receive counters during validation.
+- Select `sglang-nvidia-mooncake-rdma` for NVIDIA Mooncake RDMA. This mode supports only `docker` and `nerdctl`. Every node needs NVIDIA peer memory, a routable address and an HCA on the shared `host_rdma` compute network. Configure this unverified mode manually. Check Mooncake logs and the selected HCAs’ transmit and receive counters during validation.
 - PPU Mooncake modes: the nodes are on a host RDMA compute network and have `alixpu_peermem` loaded (see [PPU KV over RDMA](#ppu-经-rdma-传-kv)).
 - `sglang-hygon-mooncake-rdma`: the nodes of P and D share one host RDMA compute network (even on a single node).
 - In the NVIDIA and Hygon modes, KV travels over the compute network when P and D are on different machines; RDMA or Ethernet can be used. In Ascend mode, cross-machine deployments require a shared Accelerator RDMA or Accelerator HCCS network, and the NPUs hosting prefill and decode must be mutually reachable over that accelerator network. For configuration and validation, see [Configure Node Networks](configure-networks.md).
@@ -350,7 +350,7 @@ By default, evaluations measure end-to-end performance through the gateway. If y
   if a container exits or disappears, it is treated as failed and the controller recreates it according to the retry policy. Use **Retry** when the retry limit is reached.
   This check is not continuous HTTP health probing. If the container is still running but the engine does not respond, check logs and request errors, then restart or replace the instance through role adjustment if necessary.
 
-<!-- translation-source-sha256: 595493da47c155260eff37476dab8b9ad2144807da43e3da080c2fa33726656c # PD Disaggregation Deployment -->
+<!-- translation-source-sha256: 7896fde0795f2efd6932efd13df14491095e30143470b5215b12c63a4f30c5b9 # PD Disaggregation Deployment -->
 
 <!-- translation-source-sha256: b03f6bf81f3808d8b6642103e3de00052f5b11e134fe8f1626afd3e7717d98fd ## When to Use It -->
 
