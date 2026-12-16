@@ -7,38 +7,7 @@ import json
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse
 
-
-class AdmissionError(Exception):
-    def __init__(self, status, message):
-        super().__init__(message)
-        self.status = status
-
-
-def validate_body(body):
-    if not isinstance(body, dict):
-        raise AdmissionError(400, 'Expected a JSON object')
-    messages = body.get('messages')
-    if messages is None:
-        messages = []
-    if not isinstance(messages, list):
-        raise AdmissionError(400, 'messages must be an array')
-    ids = body.get('input_ids')
-    n = body.get('n')
-    if ((n is not None and (type(n) is not int or n != 1)) or isinstance(body.get('prompt'), list)
-            or isinstance(body.get('text'), list)
-            or (isinstance(ids, list) and ids and isinstance(ids[0], list))):
-        raise AdmissionError(400, 'Send one prompt and request one completion per call')
-    params = body.get('sampling_params')
-    if params is None:
-        params = {}
-    if not isinstance(params, dict):
-        raise AdmissionError(400, 'sampling_params must be an object')
-    for limit in (body.get('max_tokens'), body.get('max_completion_tokens'), params.get('max_new_tokens')):
-        if limit is not None and (type(limit) is not int or limit < 1):
-            raise AdmissionError(400, 'Output token limit must be a positive integer')
-    return any(isinstance(part, dict) and part.get('type') == 'image_url'
-               for message in messages if isinstance(message, dict) and isinstance(message.get('content'), list)
-               for part in message['content'])
+from pd_protocol import AdmissionError, validate_body
 
 
 class RequestAdmission:

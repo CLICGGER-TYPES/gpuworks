@@ -1,10 +1,6 @@
-from importlib.util import find_spec
 import unittest
 
-if find_spec('starlette') is None:
-    raise unittest.SkipTest('Install requirements-test.txt to run the H20 admission tests')
-
-from admission import AdmissionError, validate_body
+from pd_protocol import AdmissionError, validate_body
 
 
 class AdmissionTests(unittest.TestCase):
@@ -13,3 +9,11 @@ class AdmissionTests(unittest.TestCase):
         for malformed in ({'n': True}, {'n': 1.0}, {'messages': {}}, {'sampling_params': []}):
             with self.subTest(body=malformed), self.assertRaises(AdmissionError):
                 validate_body(malformed)
+
+    def test_accepts_one_image_request_and_rejects_batched_prompts(self):
+        message = {'content': [{'type': 'image_url'}]}
+        self.assertTrue(validate_body({'messages': [message]}))
+        for body in ({'prompt': ['a', 'b']}, {'input_ids': [[1], [2]]}, {'max_tokens': False},
+                     {'sampling_params': {'max_new_tokens': 0}}):
+            with self.subTest(body=body), self.assertRaises(AdmissionError):
+                validate_body(body)

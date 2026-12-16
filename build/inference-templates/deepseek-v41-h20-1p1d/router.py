@@ -5,7 +5,6 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 from pathlib import Path
-import re
 import secrets
 import time
 
@@ -15,57 +14,10 @@ import anyio
 import httpx
 import uvicorn
 from admission import RequestAdmission
+from pd_protocol import PromptTokenMismatch, merge_usage, prefill_usage, role_metrics
 
 
-PREFILL_CACHE_LINE = re.compile(r'^(?:# (?:HELP|TYPE|UNIT) )?sglang:(?:token_usage|cache_hit_rate)(?=[{\s]|$)')
 PROBE_TIMEOUT = 3.0
-
-
-def role_metrics(prefill, decode):
-    """Report prefill KV occupancy and prefix hits alongside the decode metrics."""
-    lines = [line for line in decode.splitlines() if not PREFILL_CACHE_LINE.match(line) and line != '# EOF']
-    lines.extend(line for line in prefill.splitlines() if PREFILL_CACHE_LINE.match(line))
-    return '\n'.join(lines) + '\n'
-
-
-def prefill_usage(response):
-    response.raise_for_status()
-    usage = None
-    if 'text/event-stream' in response.headers.get('content-type', ''):
-        for line in response.text.splitlines():
-            if not line.startswith('data:') or line[5:].strip() == '[DONE]':
-                continue
-            event = json.loads(line[5:])
-            if event.get('error'):
-                raise ValueError(f"Prefill error: {event['error']}")
-            if event.get('usage'):
-                usage = event['usage']
-    else:
-        usage = response.json().get('usage')
-    if not isinstance(usage, dict) or not isinstance(usage.get('prompt_tokens'), int):
-        raise ValueError('Prefill response did not report native prompt usage')
-    return usage
-
-
-class PromptTokenMismatch(ValueError):
-    """P and D reported different token counts for one request."""
-
-
-def merge_usage(event, prefill):
-    usage = event.get('usage')
-    if not isinstance(usage, dict):
-        return event
-    if usage.get('prompt_tokens') != prefill['prompt_tokens']:
-        raise PromptTokenMismatch('P/D native prompt-token counts differ')
-    details = dict(usage.get('prompt_tokens_details') or {})
-    # SGLang omits prompt details on a valid native usage record with zero cache hits.
-    cached = (prefill.get('prompt_tokens_details') or {}).get('cached_tokens', 0)
-    if isinstance(cached, int) and not isinstance(cached, bool) and cached >= 0:
-        details['cached_tokens'] = cached
-    else:
-        details.pop('cached_tokens', None)
-    usage['prompt_tokens_details'] = details
-    return event
 
 
 async def wait_for_disconnect(request):

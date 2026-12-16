@@ -99,14 +99,14 @@ class ConfigurationTests(unittest.TestCase):
              patch.object(configuration, 'gpu_partition', return_value=groups), \
              patch.object(configuration, 'numa_command', return_value=['numactl']):
             args = argparse.Namespace(port=30000, host='0.0.0.0', model_path='/model',
-                                      served_model_name='customer/alias', cache_dir=directory)
+                                      served_model_name='deepseek/v4.1-flash-test', cache_dir=directory)
             commands, _ = configuration.make_commands(args)
         self.assertEqual(commands['router']['argv'][-4:], ['--host', '0.0.0.0', '--port', '30000'])
         for role, mode in [('prefill', 'prefill'), ('decode', 'decode')]:
             argv = commands[role]['argv']
             self.assertEqual(argv[argv.index('--tp') + 1], '4')
             self.assertEqual(argv[argv.index('--disaggregation-mode') + 1], mode)
-            self.assertEqual(argv[argv.index('--served-model-name') + 1], 'customer/alias')
+            self.assertEqual(argv[argv.index('--served-model-name') + 1], 'deepseek/v4.1-flash-test')
             self.assertEqual(argv[argv.index('--speculative-dspark-block-size') + 1], '5')
             self.assertEqual(argv[argv.index('--context-length') + 1], '1000000')
             self.assertNotIn('--language-model-only', argv)

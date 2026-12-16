@@ -11,7 +11,7 @@ import tarfile
 HERE = Path(__file__).resolve().parent
 MODEL = HERE.parents[2] / 'internal/server/inferencecatalog/seed/catalog/models/deepseek-ai/deepseek-v4.1-flash-1017'
 ASSET = MODEL / 'assets/h20-1p1d-launcher.tar.gz'
-FILES = ('admission.py', 'configuration.py', 'h20-1p1d.json', 'router.py', 'supervisor.py')
+FILES = ('admission.py', 'configuration.py', 'h20-1p1d.json', 'pd_protocol.py', 'router.py', 'supervisor.py')
 
 
 def main():
