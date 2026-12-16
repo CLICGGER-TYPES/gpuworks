@@ -595,3 +595,13 @@ func TestTemplateCacheReportFlagMatchingQuickParamIsNotDrift(t *testing.T) {
 		t.Fatalf("overriding the template cache-report flag must be explicit drift: %v", diff)
 	}
 }
+
+func TestTemplateSnapshotCanonicalizesLegacyPDMode(t *testing.T) {
+	selection := templateSelection{
+		Model: &store.InferenceModel{ModelID: "acme/pd"},
+		Spec:  &store.InferenceSpecRow{PDMode: "vllm-nixl"},
+	}
+	if got := snapshotTemplateSelection(selection, "").PDMode; got != "vllm-nixl-ucx" {
+		t.Fatalf("template snapshot kept legacy PD mode %q", got)
+	}
+}

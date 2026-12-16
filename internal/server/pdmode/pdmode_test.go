@@ -293,3 +293,11 @@ func TestNVIDIAMooncakeDeclaration(t *testing.T) {
 		}
 	}
 }
+
+func TestPickerOrderIsExplicitForEveryMode(t *testing.T) {
+	for name, mode := range modes {
+		if mode.pickerOrder <= 0 {
+			t.Errorf("%s would sort before explicitly ranked modes", name)
+		}
+	}
+}
