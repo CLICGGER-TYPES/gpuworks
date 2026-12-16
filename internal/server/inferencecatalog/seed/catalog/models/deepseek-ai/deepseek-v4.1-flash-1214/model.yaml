@@ -1315,10 +1315,10 @@ specs:
   display_name_en: Hygon BW · W4A8 · 8 cards · Engram offload · DSPARK
   scenario: balanced
   engine: sglang
-  image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5
+  image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
   image_sources:
-  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5
-  - quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  - quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
   weights:
     quantization: w4a8
     sources:

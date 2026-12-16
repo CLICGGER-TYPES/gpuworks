@@ -4607,10 +4607,10 @@ specs:
   display_name_en: Hygon BW · W8A8 · 2 cards · 32K · DFlash2
   scenario: latency
   engine: sglang
-  image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r1
+  image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r1@sha256:dbef0649725ff9728a76cbb2efc4d74ed3055e7ee5e96f8280ac107ca78d0e05
   image_sources:
-  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r1
-  - quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r1
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r1@sha256:dbef0649725ff9728a76cbb2efc4d74ed3055e7ee5e96f8280ac107ca78d0e05
+  - quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r1@sha256:dbef0649725ff9728a76cbb2efc4d74ed3055e7ee5e96f8280ac107ca78d0e05
   weights:
     quantization: w8a8
     sources:
