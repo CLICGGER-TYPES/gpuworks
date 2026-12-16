@@ -7,6 +7,7 @@ import (
 
 // ImageCapabilities carries the system catalog's declarations for the resolved image.
 type ImageCapabilities struct {
+	EngineVersion     string
 	KVOffload         ImageKVOffload
 	DGPUSupported     *bool
 	MooncakeSupported *bool

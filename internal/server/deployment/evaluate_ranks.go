@@ -173,12 +173,13 @@ func (s *Service) evaluateRankFallback(env evaluateRankEnv) bool {
 		// is not held to the count of one nobody chose.
 		perNode, parallel.TP = 0, 0
 	}
+	image := planning.ImageCapabilitiesOf(s.d.Store, env.rankSelection.Image)
 	params := deploy.Params{
 		ModelPath: modelMount, ServedName: servedName, APIPort: planning.PreviewAPIPort, MetricsPort: planning.PreviewMetricsPort, MetricsPortSeparate: inferenceapi.SeparateMetricsPort(selection.APIContract),
 		AssignedGPUs: perNode, TensorParallel: parallel.TP, PipelineParallel: parallel.PP, Sleepable: req.Sleepable, PriorityScheduling: requestsPriorityScheduling(req), Quick: quick, TemplateArgs: templateArgs,
 		TemplateEnv: templateEnv, ExtraArgs: userExtraArgs,
 		Arch: arch, ArchID: archID, Vendor: vendor, ModelType: model.Arch,
-		ImageKV: planning.ImageKVOffloadOf(s.d.Store, env.rankSelection.Image),
+		ImageKV: image.KVOffload, ImageCapabilities: image,
 	}
 	res, launchWarnings, resolveErr := resolveRequestLaunch(deploy.ResolveLaunchInput{
 		StartTimeoutSec: req.StartTimeoutSec, DefaultStartTimeoutSec: s.d.Store.DeploymentPolicy().StartTimeoutSec, TemplateStartTimeoutSec: selection.startTimeoutSec(),

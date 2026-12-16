@@ -113,6 +113,9 @@ type EngineHooks interface {
 	// the merged result — the operator's environment, the command mode, the
 	// final argv — does it here instead of guessing inside Build.
 	FinalizeLaunch(ResolvedLaunch) ResolvedLaunch
+	// StartupTimeouts lists engine waits that can follow the resolved platform
+	// budget when the managed command leaves them unset.
+	StartupTimeouts() []StartupTimeout
 	// ImageWarnings reports advisory compatibility findings for the resolved command and selected image.
 	ImageWarnings(ResolvedLaunch, string, ImageOmniLookup) []messages.Warning
 	// DefaultApplicable reports whether a dictionary key's default may be
@@ -193,6 +196,8 @@ func PreviewImageWarnings(engine Engine, launch ResolvedLaunch, image string, lo
 type BaseEngine struct{}
 
 func (BaseEngine) FinalizeLaunch(launch ResolvedLaunch) ResolvedLaunch { return launch }
+
+func (BaseEngine) StartupTimeouts() []StartupTimeout { return nil }
 
 func (BaseEngine) ImageWarnings(ResolvedLaunch, string, ImageOmniLookup) []messages.Warning {
 	return nil

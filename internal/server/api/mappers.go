@@ -92,6 +92,7 @@ func (a *apiHandlers) deploymentDTOWithInstances(rows deployment.Rows, d *store.
 	out.PlacementMode = unitsPlacementMode(d)
 	if strings.TrimSpace(d.QuickParams) != "" {
 		_ = json.Unmarshal([]byte(d.QuickParams), &out.QuickParams)
+		delete(out.QuickParams, deploy.AutoTimeoutFlagsKey)
 	}
 	if d.CatalogSelectionSnapshot != "" {
 		// The typed reader answers "what did this deployment select"; a row it

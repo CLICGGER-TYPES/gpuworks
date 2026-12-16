@@ -323,6 +323,11 @@ func materialize(in MaterializeInput, legacy bool) (Materialized, error) {
 	if err := json.Unmarshal(encoded, &out.Quick); err != nil {
 		return Materialized{}, fmt.Errorf("invalid quick_params: %w", err)
 	}
+	if !legacy && in.Base == nil && in.Command != nil && in.Command.Mode == CommandEngine {
+		for _, timeout := range hooks(engine).StartupTimeouts() {
+			out.Quick.AutoTimeoutFlags = append(out.Quick.AutoTimeoutFlags, timeout.Flag)
+		}
+	}
 	return out, nil
 }
 

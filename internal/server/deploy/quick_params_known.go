@@ -27,6 +27,8 @@ var launchConfigKeys = sync.OnceValue(func() map[string]struct{} {
 			keys[name] = struct{}{}
 		}
 	}
+	// Only the server may opt a new launch into automatic defaults.
+	delete(keys, AutoTimeoutFlagsKey)
 	return keys
 })
 

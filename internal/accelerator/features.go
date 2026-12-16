@@ -115,3 +115,14 @@ func RequiresCollectiveInterface(vendor string, nNodes, devices int) bool {
 	spec, _ := vendorSpecOf(vendor)
 	return spec.collectiveInterface && (nNodes > 1 || devices > 1)
 }
+
+// PyTorch uses ten minutes for NCCL and a different timeout for other backends.
+// https://docs.pytorch.org/docs/stable/distributed.html#torch.distributed.init_process_group
+const torchNCCLTimeoutSeconds = 10 * 60
+
+// TorchGroupTimeoutSeconds returns the known default for device process groups,
+// or zero when the backend's default has not been established.
+func TorchGroupTimeoutSeconds(vendor string) int {
+	spec, _ := vendorSpecOf(vendor)
+	return spec.torchGroupTimeoutSeconds
+}

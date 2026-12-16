@@ -155,10 +155,10 @@ func ValidateEditedLaunchConfig(engine string, req *dto.DeployRequest, extra []s
 	return nil
 }
 
-// launchConfigMap renders a launch configuration as the object clients read and
-// the deployment row stores. Going through the configuration's own JSON keeps
-// the wire keys and the stored column identical by construction.
+// launchConfigMap renders the client-visible configuration without the
+// server's stored compatibility marker.
 func launchConfigMap(quick deploy.LaunchConfig) map[string]any {
+	quick.AutoTimeoutFlags = nil
 	encoded, err := json.Marshal(quick)
 	if err != nil {
 		return nil

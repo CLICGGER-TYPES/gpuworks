@@ -356,6 +356,10 @@ The longest time an instance waits after it starts for the engine health check t
 
 The template and the deployment use the same field name, unit and range; the template's value is saved with the spec snapshot, so later template changes do not affect existing deployments. The value is fixed when an instance is created; changes affect only instances started afterward.
 
+For new managed SGLang LLM deployments on NVIDIA or PPU with tensor or pipeline parallelism (TP or PP greater than 1), GPUWorks checks the final command. If the image has an identifiable SGLang version of 0.5.12 or later and neither the template nor the user specifies `--dist-timeout`, the distributed timeout is the greater of the platform startup limit and the NCCL default (600 seconds). A limit of 1800 seconds adds `--dist-timeout 1800`. Limits of 600 seconds or less leave the command unchanged.
+
+The original platform limit still applies to the entire startup. Each distributed wait starts with the corresponding operation, so extending it can also delay detection of communication failures during inference. To set a fixed timeout, specify `--dist-timeout` in the extra arguments. Existing deployments, manual commands, external configuration files (`--config`) and launches with an uncertain communication backend retain their previous behavior.
+
 ## Environment Variable Layers
 
 `ResolvedLaunch.env_layers` records the source of each layer; `env` is the merged result:
@@ -491,7 +495,7 @@ For example `docker ps -a --filter label=gpuworks.server=https://gpuworks.exampl
 
 <!-- translation-source-sha256: 13ed96d4f837d2c998271123794b6045552ece0b226e2d96380f21679b47211e ### Environment Variables Vendor Runtimes Read -->
 
-<!-- translation-source-sha256: 99b335171c079ef2ccccf80c3e3dd11b85713797d865528d365392695d2b9565 ## Startup Wait Limit -->
+<!-- translation-source-sha256: 374469d2fe1c0bf148db7a2eb47d1f1104577226a96900ef9c38470c0c02e021 ## Startup Wait Limit -->
 
 <!-- translation-source-sha256: 26d8436b6d37095616a101da2443a1ef6de6e162268e69fb1fe09d8f3e77b157 ## Environment Variable Layers -->
 
