@@ -30,7 +30,7 @@ specs:
         revision: 761647b6b9af7c5a7073bd7940ec603fea935a13
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --tensor-parallel-size
   - '1'

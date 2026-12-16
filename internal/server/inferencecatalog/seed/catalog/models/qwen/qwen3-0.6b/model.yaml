@@ -405,7 +405,7 @@ specs:
   weight_bytes: 1503300328
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --trust-remote-code
   env: null
@@ -434,7 +434,7 @@ specs:
   weight_bytes: 1503300328
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --enable-metrics
   api:
@@ -462,7 +462,7 @@ specs:
   weight_bytes: 1503300328
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --enable-metrics
   api:
@@ -490,7 +490,7 @@ specs:
   weight_bytes: 1503300328
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --trust-remote-code
   env: null
@@ -518,7 +518,7 @@ specs:
   weight_bytes: 1062975744
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --enable-metrics
   - --device

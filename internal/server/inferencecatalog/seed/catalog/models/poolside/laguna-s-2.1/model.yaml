@@ -22,7 +22,7 @@ specs:
     - huggingface: {repo_id: poolside/Laguna-S-2.1-INT4, revision: a6977d070dded94c8776e29a94f7166ab1488e6c}
     - modelscope: {repo_id: poolside/Laguna-S-2.1-INT4, revision: ee646c64d2e6c64e5ace1bc6486047f26ff259ef}
   weight_bytes: 99690147680
-  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
+  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)'}
   args: [--trust-remote-code, --enable-auto-tool-choice, --tool-call-parser, poolside_v1, --reasoning-parser, poolside_v1]
   placement:
     language: starlark
@@ -51,7 +51,7 @@ specs:
   weight_bytes: 99690147680
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --trust-remote-code
   - --enable-auto-tool-choice
@@ -84,7 +84,7 @@ specs:
   weight_bytes: 235128558560
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --trust-remote-code
   - --enable-auto-tool-choice

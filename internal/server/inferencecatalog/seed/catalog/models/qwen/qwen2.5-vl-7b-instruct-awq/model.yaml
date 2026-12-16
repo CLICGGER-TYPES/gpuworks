@@ -39,7 +39,7 @@ specs:
         revision: 4586728e11ebe1809acb1c25073b616f803183d6
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --limit-mm-per-prompt
   - '{"image":1,"video":0}'

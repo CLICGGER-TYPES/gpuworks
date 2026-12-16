@@ -36,7 +36,7 @@ specs:
         revision: 578cd4984aba56642b392ba171fd745f700b31ea
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --trust-remote-code
   - --skip-mm-profiling

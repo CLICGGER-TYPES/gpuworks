@@ -59,7 +59,7 @@ specs:
         revision: 48dec26731191e6da58497f125d3f60188dce04d
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --runner
   - pooling

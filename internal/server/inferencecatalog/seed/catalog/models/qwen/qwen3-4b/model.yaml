@@ -61,7 +61,7 @@ specs:
     - huggingface: {repo_id: Qwen/Qwen3-4B-FP8, revision: 96b30dc13593a244a5e59e84687309f53c375cfa}
     - modelscope: {repo_id: Qwen/Qwen3-4B-FP8, revision: dcfda5778ac2ccebe78bb2007b93e0f4ed54eeb5}
   weight_bytes: 5190052872
-  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
+  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)'}
   args:
   - --enable-metrics
   - --trust-remote-code
@@ -87,7 +87,7 @@ specs:
   weight_bytes: 8044982000
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --trust-remote-code
   - --enable-auto-tool-choice

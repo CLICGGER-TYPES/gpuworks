@@ -22,7 +22,7 @@ specs:
     - huggingface: {repo_id: Qwen/Qwen2.5-VL-72B-Instruct-AWQ, revision: c8b87d4b81f34b6a147577a310d7e75f0698f6c2}
     - modelscope: {repo_id: Qwen/Qwen2.5-VL-72B-Instruct-AWQ, revision: 69b62150c99438b7d8a4c19ca956d85c66913fcb}
   weight_bytes: 43004946024
-  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
+  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)'}
   args: [--trust-remote-code, --dtype, float16, --quantization, awq, --mm-encoder-tp-mode, data]
   api:
     health_endpoint: /health
@@ -45,7 +45,7 @@ specs:
   weight_bytes: 43004946024
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --trust-remote-code
   - --dtype
@@ -80,7 +80,7 @@ specs:
   weight_bytes: 146821709104
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --max-model-len
   - '1024'
