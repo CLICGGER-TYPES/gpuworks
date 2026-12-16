@@ -49,10 +49,10 @@ func uncataloguedRunnerImages(t *testing.T) map[string]bool {
 			continue
 		}
 		ref := systemImageRepository + item.ID + "-" + item.Revision
-		images[ref] = true
 		if _, pin, ok := strings.Cut(item.Artifact, "@"); ok && pin != "" {
-			images[ref+"@"+pin] = true
+			ref += "@" + pin
 		}
+		images[ref] = true
 	}
 	return images
 }

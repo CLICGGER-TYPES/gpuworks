@@ -18,9 +18,11 @@ func TestTemplatePrebuiltVersionsUseDeclaredSources(t *testing.T) {
 	quay := "quay.io/" + main
 	other := "mirror.example.org/runner"
 	refs := [][]string{
-		{main},
 		{main + "@" + digest, quay + "@" + digest},
 		{quay + "@" + digest, other + "@" + digest},
+	}
+	if _, err := templatePrebuiltVersions(matrix, [][]string{{main}}); err == nil {
+		t.Fatal("unpinned primary reference escaped template verification")
 	}
 	versions, err := templatePrebuiltVersions(matrix, refs)
 	if err != nil || len(versions) != 1 {

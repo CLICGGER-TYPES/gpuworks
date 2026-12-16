@@ -53,8 +53,7 @@ var templateRunnerTags = sync.OnceValues(func() (map[string]bool, error) {
 	return tags, nil
 })
 
-// The catalog omits catalog:false items. Verify a prebuilt explicitly pinned
-// by a built-in template using the actual references that template declares.
+// Verify catalog:false prebuilt images against the digest declared by the matrix.
 func templatePrebuiltVersions(matrix matrixFile, images [][]string) ([]manifest.ManifestVersion, error) {
 	items := map[string]matrixItem{}
 	for _, item := range matrix.Items {
@@ -64,10 +63,10 @@ func templatePrebuiltVersions(matrix matrixFile, images [][]string) ([]manifest.
 	}
 	versions := map[string]manifest.ManifestVersion{}
 	for _, refs := range images {
-		name, digest, _ := strings.Cut(refs[0], "@")
+		name, _, _ := strings.Cut(refs[0], "@")
 		tag := runnerTag(name)
 		item, ok := items[tag]
-		if !ok || digest == "" {
+		if !ok {
 			continue
 		}
 		version, exists := versions[tag]
