@@ -12,8 +12,13 @@ import (
 // materialization, including what a subsequent scheduler pass reads.
 func sglangTimeoutInput(t *testing.T, base *LaunchConfig) ResolveLaunchInput {
 	t.Helper()
+	return sglangTimeoutImage(t, base, "gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r5", "")
+}
+
+func sglangTimeoutImage(t *testing.T, base *LaunchConfig, image, version string) ResolveLaunchInput {
+	t.Helper()
 	in := sglangSeverityInput(t)
-	in.Image = "gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r5"
+	in.Image = image
 	in.DefaultStartTimeoutSec = 1800
 	in.Params.Vendor = "ppu"
 	in.Params.AssignedGPUs, in.Params.TensorParallel = 8, 8
@@ -22,7 +27,7 @@ func sglangTimeoutInput(t *testing.T, base *LaunchConfig) ResolveLaunchInput {
 		t.Fatal(err)
 	}
 	m, err := Materialize(MaterializeInput{
-		Engine: EngineSGLang, EngineVersion: ImageEngineVersion(EngineSGLang, in.Image, ""),
+		Engine: EngineSGLang, EngineVersion: ImageEngineVersion(EngineSGLang, in.Image, version),
 		Command: &command, Base: base,
 	})
 	if err != nil {
@@ -33,6 +38,8 @@ func sglangTimeoutInput(t *testing.T, base *LaunchConfig) ResolveLaunchInput {
 }
 
 func TestSGLangDistributedTimeout(t *testing.T) {
+	// SGLang v0.5.23 srt/arg_groups/fields/device.py sets the hard watchdog
+	// to 300 s. The two timeouts have independent lower bounds.
 	for _, tc := range []struct {
 		name                 string
 		template, deployment int
@@ -40,12 +47,14 @@ func TestSGLangDistributedTimeout(t *testing.T) {
 		source               string
 		flag                 []string
 	}{
-		{"cluster", 0, 0, 1800, "cluster", []string{"--dist-timeout", "1800"}},
-		{"template", 3600, 0, 3600, "template", []string{"--dist-timeout", "3600"}},
-		{"deployment", 3600, 7200, 7200, "deployment", []string{"--dist-timeout", "7200"}},
-		{"shorter than native", 3600, 300, 300, "deployment", nil},
-		{"same as native", 0, 600, 600, "deployment", nil},
-		{"just over native", 0, 601, 601, "deployment", []string{"--dist-timeout", "601"}},
+		{"cluster", 0, 0, 1800, "cluster", []string{"--dist-timeout", "1800", "--watchdog-timeout", "1800"}},
+		{"template", 3600, 0, 3600, "template", []string{"--dist-timeout", "3600", "--watchdog-timeout", "3600"}},
+		{"deployment", 3600, 7200, 7200, "deployment", []string{"--dist-timeout", "7200", "--watchdog-timeout", "7200"}},
+		{"shorter than both", 3600, 120, 120, "deployment", nil},
+		{"at watchdog default", 3600, 300, 300, "deployment", nil},
+		{"just over watchdog", 0, 301, 301, "deployment", []string{"--watchdog-timeout", "301"}},
+		{"at distributed default", 0, 600, 600, "deployment", []string{"--watchdog-timeout", "600"}},
+		{"just over native", 0, 601, 601, "deployment", []string{"--dist-timeout", "601", "--watchdog-timeout", "601"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := sglangTimeoutInput(t, nil)
@@ -103,7 +112,7 @@ func TestSGLangTimeoutStoredLaunchAndEdit(t *testing.T) {
 					if !in.StoredLaunch {
 						value = "3600"
 					}
-					want = append(want, "--dist-timeout", value)
+					want = append(want, "--dist-timeout", value, "--watchdog-timeout", value)
 				}
 				if got := launchArguments(launch); !slices.Equal(got, want) {
 					t.Fatalf("stored=%v got %q, want %q", in.StoredLaunch, got, want)
@@ -117,7 +126,7 @@ func TestSGLangTimeoutLeavesOtherCommandsIntact(t *testing.T) {
 	newInput := sglangTimeoutInput(t, nil)
 	// These launches must match the same commands built from a pre-upgrade row.
 	for name, change := range map[string]func(*ResolveLaunchInput){
-		"catalog overrides tag": func(in *ResolveLaunchInput) { in.Params.ImageCapabilities.EngineVersion = "0.5.2" },
+		"catalog overrides tag": func(in *ResolveLaunchInput) { *in = sglangTimeoutImage(t, nil, in.Image, "0.5.2") },
 		"unsupported device":    func(in *ResolveLaunchInput) { in.Params.ExtraArgs = []string{"--device=cpu"} },
 		"elastic backend":       func(in *ResolveLaunchInput) { in.Params.ExtraArgs = []string{"--elastic-ep-backend", "mooncake"} },
 		"other vendor":          func(in *ResolveLaunchInput) { in.Params.Vendor = "ascend" },
@@ -126,17 +135,13 @@ func TestSGLangTimeoutLeavesOtherCommandsIntact(t *testing.T) {
 			in.Params.TensorParallel = 1
 			in.Params.Quick.DP = 8
 		},
-		"entrypoint flag": func(in *ResolveLaunchInput) {
+		"explicit flags": func(in *ResolveLaunchInput) {
 			in.Entrypoint = []string{"python", "-m", "sglang.launch_server", "--dist-timeout=1234"}
-		},
-		"template": func(in *ResolveLaunchInput) { in.Params.TemplateArgs = []string{"--dist-timeout", "900"} },
-		"override": func(in *ResolveLaunchInput) {
-			in.Params.TemplateArgs = []string{"--dist-timeout", "900"}
-			in.Params.ExtraArgs = []string{"--dist-timeout=420"}
+			in.Params.ExtraArgs = []string{"--watchdog-timeout", "250.5"}
 		},
 		"config file":     func(in *ResolveLaunchInput) { in.Params.ExtraArgs = []string{"--config=/etc/serve.yaml"} },
 		"single card":     func(in *ResolveLaunchInput) { in.Params.AssignedGPUs, in.Params.TensorParallel = 1, 1 },
-		"unknown release": func(in *ResolveLaunchInput) { in.Image = "lmsysorg/sglang:latest" },
+		"unknown release": func(in *ResolveLaunchInput) { *in = sglangTimeoutImage(t, nil, "lmsysorg/sglang:latest", "") },
 		"unknown backend": func(in *ResolveLaunchInput) { in.Params.Vendor = "" },
 		"wrapper":         func(in *ResolveLaunchInput) { in.Entrypoint = []string{"custom-wrapper"} },
 		"detected":        func(in *ResolveLaunchInput) { in.Entrypoint = []string{"sglang", "serve"} },
@@ -173,7 +178,7 @@ func TestSGLangTimeoutPipelineAndTemplateEntrypoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(got.Entrypoint, in.Entrypoint) || len(got.Argv) < 2 || !slices.Equal(got.Argv[len(got.Argv)-2:], []string{"--dist-timeout", "1800"}) {
+	if !slices.Equal(got.Entrypoint, in.Entrypoint) || len(got.Argv) < 4 || !slices.Equal(got.Argv[len(got.Argv)-4:], []string{"--dist-timeout", "1800", "--watchdog-timeout", "1800"}) {
 		t.Fatalf("split command = %q %q", got.Entrypoint, got.Argv)
 	}
 }
@@ -187,13 +192,79 @@ func TestSGLangTimeoutPolicyStaysInternal(t *testing.T) {
 	if len(RequestQuickParams(raw)) != 0 {
 		t.Fatal("internal policy leaked into an editable draft")
 	}
-	for _, extra := range [][]string{nil, {"--dist-timeout=800"}} {
+	for _, extra := range [][]string{nil, {"--dist-timeout=800", "--watchdog-timeout", "1200"}} {
 		exported, err := ExportLaunchArgs(EngineSGLang, quick, nil, extra)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if slices.Contains(exported.Dropped, AutoTimeoutFlagsKey) || flagSet(exported.Args)["--dist-timeout"] != (extra != nil) {
+		if slices.Contains(exported.Dropped, AutoTimeoutFlagsKey) || flagSet(exported.Args)["--dist-timeout"] != (extra != nil) || flagSet(exported.Args)["--watchdog-timeout"] != (extra != nil) {
 			t.Fatalf("export for %q = %+v", extra, exported)
 		}
+	}
+}
+
+// The Qwen3.8 Flash Next recipe sets --watchdog-timeout 1200. A template
+// or user setting for one wait must not disable defaults for another.
+func TestSGLangTimeoutIndependentOverrides(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		template, user, added []string
+	}{
+		{"template dist", []string{"--dist-timeout", "900"}, nil, []string{"--watchdog-timeout", "1800"}},
+		{"template watchdog", []string{"--watchdog-timeout", "1200"}, nil, []string{"--dist-timeout", "1800"}},
+		{"user dist overrides template", []string{"--dist-timeout", "900"}, []string{"--dist-timeout=420"}, []string{"--watchdog-timeout", "1800"}},
+		{"user watchdog overrides template", []string{"--watchdog-timeout", "1200"}, []string{"--watchdog-timeout=90.5"}, []string{"--dist-timeout", "1800"}},
+		{"underscores", []string{"--dist_timeout=600"}, []string{"--watchdog_timeout=1200"}, nil},
+		{"both stated", []string{"--watchdog-timeout=1200"}, []string{"--dist-timeout", "7200"}, nil},
+		{"only soft watchdog", nil, []string{"--soft-watchdog-timeout", "10"}, []string{"--dist-timeout", "1800", "--watchdog-timeout", "1800"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := sglangTimeoutInput(t, nil)
+			in.Params.TemplateArgs, in.Params.ExtraArgs = tc.template, tc.user
+			got, err := ResolveLaunch(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := append(launchArguments(in.Engine.Build(in.Params)), tc.added...)
+			if args := launchArguments(got); !slices.Equal(args, want) {
+				t.Fatalf("got %q, want %q", args, want)
+			}
+		})
+	}
+}
+
+func TestSGLangTimeoutImageEditKeepsOnlySupportedDefaults(t *testing.T) {
+	current := sglangTimeoutInput(t, nil).Params.Quick
+	both := []string{"--dist-timeout", "--watchdog-timeout"}
+	cmd, err := ResolveEffectiveCommand(ContainerOverrides{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		base    LaunchConfig
+		changed bool
+		version string
+		want    []string
+	}{
+		{"same reference lost metadata", current, false, "", both},
+		{"another supported release", current, true, "0.5.12", both},
+		{"unknown replacement", current, true, "", nil},
+		{"older replacement", current, true, "0.5.9", nil},
+		{"pre-upgrade stays unchanged", LaunchConfig{}, true, "0.5.23", nil},
+		{"no new defaults on edit", LaunchConfig{AutoTimeoutFlags: []string{"--dist-timeout"}}, true, "0.5.23", []string{"--dist-timeout"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := Materialize(MaterializeInput{Engine: EngineSGLang, Command: &cmd, Base: &tc.base, ImageChanged: tc.changed, EngineVersion: tc.version})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(m.Quick.AutoTimeoutFlags, tc.want) {
+				t.Errorf("saved flags = %q, want %q", m.Quick.AutoTimeoutFlags, tc.want)
+			}
+		})
+	}
+	if !slices.Equal(current.AutoTimeoutFlags, both) {
+		t.Fatal("editing rewrote the original snapshot")
 	}
 }

@@ -422,8 +422,8 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	if err := resolveStartupBudget(input, &launch); err != nil {
 		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
 	}
-	if mode == CommandEngine && overrides.CmdDisplay == "" && len(params.Quick.AutoTimeoutFlags) > 0 {
-		applyStartupTimeouts(&launch, input)
+	if mode == CommandEngine && overrides.CmdDisplay == "" {
+		hooks(input.Engine).ApplyStartupBudget(&launch, params)
 	}
 	return launch, warnings, nil
 }

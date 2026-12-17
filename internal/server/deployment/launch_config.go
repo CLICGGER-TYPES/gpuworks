@@ -71,7 +71,7 @@ func materializeDeployRequestWithBase(engine string, req *dto.DeployRequest, sel
 	}
 	out, err := deploy.Materialize(deploy.MaterializeInput{
 		Engine: engine, Command: &command, Raw: req.QuickParams, Unset: req.QuickParamsUnset, TemplateArgs: templateArgs, ExtraArgs: extra, Cards: cards,
-		EngineVersion: engineVersion, Base: quickBase,
+		EngineVersion: engineVersion, Base: quickBase, ImageChanged: EditedImage(req, base.stored()) != "",
 	})
 	if err != nil {
 		return deploy.Materialized{}, err
@@ -258,10 +258,19 @@ func launchConfigDiff(req *dto.DeployRequest, selection templateSelection) []str
 	return diff
 }
 
-// imageEngineVersion is the engine release an image runs: what the image
+// EditedImage returns an explicitly changed image reference. An empty
+// field keeps the stored image during both preview and save.
+func EditedImage(req *dto.DeployRequest, dep *store.Deployment) string {
+	if ref := strings.TrimSpace(req.Image); dep != nil && ref != dep.Image {
+		return ref
+	}
+	return ""
+}
+
+// ImageEngineVersion is the engine release an image runs: what the image
 // catalog records for it, otherwise what its tag says
 // (deploy.ImageEngineVersion).
-func (s *Service) imageEngineVersion(engine, image string) string {
+func (s *Service) ImageEngineVersion(engine, image string) string {
 	catalogVersion := ""
 	if row, err := s.d.Store.ResolveImageRef(image); err == nil {
 		catalogVersion = row.EngineVersion
@@ -278,7 +287,7 @@ func (s *Service) requestEngineVersion(engine string, req *dto.DeployRequest, se
 	target := deploymentImageTarget(engine, targetVendor, node)
 	target.Override = req.Image
 	target.TrustedOverride = templateOwnsImage(selection, req.Image)
-	return s.imageEngineVersion(engine, imagecatalog.Resolve(s.d.Store, target).Image)
+	return s.ImageEngineVersion(engine, imagecatalog.Resolve(s.d.Store, target).Image)
 }
 
 // DeployTargetCards are the accelerators a request's card-dependent defaults

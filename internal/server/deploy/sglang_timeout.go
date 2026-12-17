@@ -2,37 +2,67 @@ package deploy
 
 import (
 	"slices"
+	"strconv"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 )
 
-func (sglangEngine) StartupTimeouts() []StartupTimeout {
-	return []StartupTimeout{{Flag: "--dist-timeout", NativeSeconds: sglangDistTimeoutSeconds}}
+const (
+	sglangDistTimeoutFlag = "--dist-timeout"
+	sglangWatchdogFlag    = "--watchdog-timeout"
+	// sglang/srt/arg_groups/fields/device.py (v0.5.23) and server_args.py
+	// (v0.5.12). The hard watchdog monitors forward progress during serving.
+	sglangWatchdogSeconds = 300
+)
+
+// The release is known at materialization. Replaying an existing allocation
+// must work without the image catalog, even for an unversioned tag.
+func (sglangEngine) StartupTimeoutFlags(version string) []string {
+	if compareVersion(version, "0.5.12") < 0 {
+		return nil
+	}
+	return []string{sglangDistTimeoutFlag, sglangWatchdogFlag}
 }
 
-// SGLang's LLM server accepts --dist-timeout in seconds across the catalog
-// releases starting at v0.5.12 (sglang/srt/server_args.py). When unset it
-// delegates to the device's PyTorch process group.
-func sglangDistTimeoutSeconds(launch LaunchShape, vendor string) int {
-	if len(launch.Entrypoint) == 0 || sglangLaunchServer(launch) != sglangServerLLM ||
-		compareVersion(launch.EngineVersion, "0.5.12") < 0 {
-		return 0
+func (sglangEngine) ApplyStartupBudget(launch *ResolvedLaunch, p Params) {
+	if len(p.Quick.AutoTimeoutFlags) == 0 || len(launch.Entrypoint) == 0 ||
+		sglangLaunchServer(LaunchShape{Entrypoint: launch.Entrypoint, Args: launch.Argv}) != sglangServerLLM {
+		return
 	}
-	args := slices.Concat(launch.Entrypoint, launch.Args)
+	distSeconds := accelerator.TorchGroupTimeoutSeconds(p.Vendor)
+	if distSeconds == 0 {
+		return
+	}
+	args := normalizedFlags(launchArguments(*launch))
 	flags := flagSet(args)
-	// A config file may already set the timeout. A different device or
-	// elastic backend may use a different process group implementation.
-	if flags["--config"] || flags["--dist_timeout"] || flags["--elastic-ep-backend"] {
-		return 0
+	// A config file can set either wait. A different device or elastic
+	// backend may use another process group implementation.
+	if flags["--"] || flags["--config"] || flags["--elastic-ep-backend"] {
+		return
 	}
 	if device, set := lastFlagValue(args, "--device"); set && device != "cuda" {
-		return 0
+		return
 	}
 	// Independent DP replicas each have their own TP × PP group.
 	tp, _, tpSymbolic, tpErr := topologyInteger(args, sglangTensorParallelFlags...)
 	pp, _, ppSymbolic, ppErr := topologyInteger(args, sglangPipelineParallelFlags...)
 	if tpErr != nil || ppErr != nil || tpSymbolic || ppSymbolic || (tp <= 1 && pp <= 1) {
-		return 0
+		return
 	}
-	return accelerator.TorchGroupTimeoutSeconds(vendor)
+	// The Python adapter normally puts all arguments in Entrypoint.
+	// A template can replace the executable and leave a separate argv.
+	target := &launch.Entrypoint
+	if len(launch.Argv) > 0 {
+		target = &launch.Argv
+	}
+	add := func(flag string, native int) {
+		if !slices.Contains(p.Quick.AutoTimeoutFlags, flag) || flags[flag] {
+			return
+		}
+		if seconds, ok := extendedTimeoutSeconds(launch.StartTimeoutSeconds, native); ok {
+			*target = append(*target, flag, strconv.Itoa(seconds))
+		}
+	}
+	add(sglangDistTimeoutFlag, distSeconds)
+	add(sglangWatchdogFlag, sglangWatchdogSeconds)
 }

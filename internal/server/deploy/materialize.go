@@ -55,6 +55,9 @@ type MaterializeInput struct {
 	// (ImageEngineVersion), empty when unknown. Default applicability reads
 	// it: a flag the release may refuse gets no default.
 	EngineVersion string
+	// ImageChanged is true only when the edit explicitly replaces the image.
+	// A change to catalog metadata alone must not rewrite a saved launch.
+	ImageChanged bool
 	// Cards are the accelerators this deployment may run on, when they are
 	// known: the dictionary rows whose default depends on the card are capped
 	// against them (capDefaultsToCards). Empty leaves every default as the
@@ -323,9 +326,11 @@ func materialize(in MaterializeInput, legacy bool) (Materialized, error) {
 	if err := json.Unmarshal(encoded, &out.Quick); err != nil {
 		return Materialized{}, fmt.Errorf("invalid quick_params: %w", err)
 	}
-	if !legacy && in.Base == nil && in.Command != nil && in.Command.Mode == CommandEngine {
-		for _, timeout := range hooks(engine).StartupTimeouts() {
-			out.Quick.AutoTimeoutFlags = append(out.Quick.AutoTimeoutFlags, timeout.Flag)
+	if !legacy && in.Command != nil {
+		if in.Base == nil && in.Command.Mode == CommandEngine {
+			out.Quick.AutoTimeoutFlags = hooks(engine).StartupTimeoutFlags(in.EngineVersion)
+		} else if in.ImageChanged {
+			out.Quick.restrictTimeouts(hooks(engine).StartupTimeoutFlags(in.EngineVersion))
 		}
 	}
 	return out, nil

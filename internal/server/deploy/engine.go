@@ -113,9 +113,12 @@ type EngineHooks interface {
 	// the merged result — the operator's environment, the command mode, the
 	// final argv — does it here instead of guessing inside Build.
 	FinalizeLaunch(ResolvedLaunch) ResolvedLaunch
-	// StartupTimeouts lists engine waits that can follow the resolved platform
-	// budget when the managed command leaves them unset.
-	StartupTimeouts() []StartupTimeout
+	// StartupTimeoutFlags lists the automatic waits supported by this release.
+	// The write boundary records them once, alongside other engine defaults.
+	StartupTimeoutFlags(version string) []string
+	// ApplyStartupBudget lets the adapter adjust its own managed command
+	// after the platform has resolved the final health deadline.
+	ApplyStartupBudget(*ResolvedLaunch, Params)
 	// ImageWarnings reports advisory compatibility findings for the resolved command and selected image.
 	ImageWarnings(ResolvedLaunch, string, ImageOmniLookup) []messages.Warning
 	// DefaultApplicable reports whether a dictionary key's default may be
@@ -197,7 +200,9 @@ type BaseEngine struct{}
 
 func (BaseEngine) FinalizeLaunch(launch ResolvedLaunch) ResolvedLaunch { return launch }
 
-func (BaseEngine) StartupTimeouts() []StartupTimeout { return nil }
+func (BaseEngine) StartupTimeoutFlags(string) []string { return nil }
+
+func (BaseEngine) ApplyStartupBudget(*ResolvedLaunch, Params) {}
 
 func (BaseEngine) ImageWarnings(ResolvedLaunch, string, ImageOmniLookup) []messages.Warning {
 	return nil
