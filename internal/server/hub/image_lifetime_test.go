@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -105,6 +106,8 @@ func TestStoppedHubCancelsArchiveConfirmationWithoutLateFailure(t *testing.T) {
 	defer func() { imageTransferConfirmWait = previous }()
 	h := newRelayHub(t, memdb.DSN(t, "image_epoch_confirmation"), "/image.tar")
 	defer h.hub.StopSessions()
+	sub := h.store.Bus.Subscribe(64, "image")
+	defer sub.Close()
 	row, err := h.hub.PullImage(context.Background(), h.image.ID, h.node.UUID, imagecatalog.FetchRequest{Source: imagecatalog.FetchSourceURL, ArchiveURL: h.url, Relay: true})
 	if err != nil {
 		t.Fatal(err)
@@ -114,14 +117,24 @@ func TestStoppedHubCancelsArchiveConfirmationWithoutLateFailure(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("archive was not delivered")
 	}
-	waitFor(t, time.Second, func() bool {
-		current, err := h.store.ImageNode(h.image.ID, h.node.ID)
-		return err == nil && current.TransferredBytes == int64(len(h.archive))
-	}, "relay final progress")
+	// EOF only means the receiver read the archive; the sender can still be on
+	// its way back. RecordImageTransferBytes publishes the progress reason only
+	// after the copy returns, so stopping here targets the confirmation timer.
+	imageKey := strconv.FormatUint(uint64(h.image.ID), 10)
+	deadline := time.After(time.Second)
+	waiting := true
+	for waiting {
+		select {
+		case event := <-sub.C():
+			waiting = event.Key != imageKey || event.Reason != bus.ReasonProgress
+		case <-deadline:
+			t.Fatal("relay did not record the completed archive")
+		}
+	}
 	h.hub.StopSessions()
 	time.Sleep(2 * imageTransferConfirmWait)
 	current, err := h.store.ImageNode(h.image.ID, h.node.ID)
-	if err != nil || current.State != store.ImageStateSyncing || current.TransferID != row.TransferID {
+	if err != nil || current.State != store.ImageStateSyncing || current.TransferID != row.TransferID || current.TransferredBytes != int64(len(h.archive)) {
 		t.Fatalf("stopped confirmation timer rewrote persisted attempt: %+v %v", current, err)
 	}
 }
