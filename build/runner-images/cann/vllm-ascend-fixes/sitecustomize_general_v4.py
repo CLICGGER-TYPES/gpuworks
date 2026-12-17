@@ -1,5 +1,5 @@
 """Unified General-Codebase Optimization Patchset (V4 - Production / Upstream Ready)
-for vllm-ascend (v0.34.0rc1). Verified zero-regression & beneficial across ALL modes
+for vllm-ascend (v0.32.0rc1). Verified zero-regression & beneficial across ALL modes
 (Colocated Mixed DP8, P-side PCP8/4, D-side DP8/4, Live 1P1D PD Separate)
 and BOTH W8A8_DYNAMIC and W4A8_DYNAMIC quantization:
 
@@ -29,8 +29,23 @@ import importlib.abc
 import os
 import sys
 
+def _parse_int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        print(
+            f"[PATCH-GEN-V4] invalid {name}={raw!r}, falling back to {default}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return default
+
+
 _ENABLE = os.environ.get("ENABLE_GENERAL_PATCHES", "1") == "1"
-_INT8_AG_MIN_TOKENS = int(os.environ.get("PATCH_INT8_AG_MIN_TOKENS", "512"))
+_INT8_AG_MIN_TOKENS = _parse_int_env("PATCH_INT8_AG_MIN_TOKENS", 512)
 _A2A_OPT = os.environ.get("PATCH_A2A_OPT", "1") == "1"
 
 
@@ -94,9 +109,33 @@ def _patch_prepare_finalize_general(mod):
         return
 
     orig_ep = cls._prepare_with_ep_group
+    orig_dp = cls._prepare_with_dp_group
+
+    def _can_pre_quant(self) -> bool:
+        return (
+            getattr(self, "lora_context", None) is None
+            and not getattr(self.moe_config, "apply_router_weight_on_input", False)
+            and getattr(self.moe_config, "experts_per_token", 2) > 1
+        )
 
     def _prepare_with_ep_group_opt(self, hidden_states, router_logits, quant_type=QuantType.NONE):
-        if quant_type == QuantType.W4A8 and hidden_states.shape[0] >= _INT8_AG_MIN_TOKENS:
+        # Use a globally rank-consistent token count to decide collective path (3-AG INT8 vs 2-AG BF16)
+        # so uneven local shards across EP/TP ranks (e.g. 512 vs 511) can never deadlock.
+        global_tokens = getattr(_EXTRA_CTX, "max_tokens_across_dp", None)
+        if global_tokens is None:
+            global_tokens = getattr(_EXTRA_CTX, "num_tokens", None)
+        if (
+            global_tokens is None
+            and getattr(self.moe_config, "ep_size", 1) == 1
+            and getattr(self.moe_config, "tp_size", 1) == 1
+        ):
+            global_tokens = hidden_states.shape[0]
+        if (
+            _can_pre_quant(self)
+            and quant_type == QuantType.W4A8
+            and global_tokens is not None
+            and global_tokens >= _INT8_AG_MIN_TOKENS
+        ):
             hidden_states, pertoken_scale = torch_npu.npu_dynamic_quant(hidden_states)
             hidden_states = torch.ops.vllm.maybe_all_gather_and_maybe_unpad(hidden_states)
             router_logits = torch.ops.vllm.maybe_all_gather_and_maybe_unpad(router_logits)
@@ -112,12 +151,16 @@ def _patch_prepare_finalize_general(mod):
         return orig_ep(self, hidden_states, router_logits, quant_type)
 
     def _prepare_with_dp_group_opt(self, hidden_states, router_logits, replace_allreduce=False, quant_type=QuantType.NONE):
+        if replace_allreduce:
+            return orig_dp(
+                self,
+                hidden_states,
+                router_logits,
+                replace_allreduce=replace_allreduce,
+                quant_type=quant_type,
+            )
         pertoken_scale = None
-        can_pre_quant = (
-            self.lora_context is None
-            and not getattr(self.moe_config, "apply_router_weight_on_input", False)
-            and getattr(self.moe_config, "experts_per_token", 2) > 1
-        )
+        can_pre_quant = _can_pre_quant(self)
 
         if self.moe_config.dp_size > 1:
             max_tokens_across_dp = _EXTRA_CTX.max_tokens_across_dp
@@ -353,9 +396,13 @@ def _patch_dspark_skip(mod):
 
 
 def _patch_quant_q(mod):
-    mod.QuantizeIndexerQueryKernel.BLOCK_ROWS = 32
-    mod._QUANTIZE_INDEXER_QUERY_KERNEL.BLOCK_ROWS = 32
-    if _is_rank0():
+    patched = False
+    for attr in ("QuantizeIndexerQueryKernel", "_QUANTIZE_INDEXER_QUERY_KERNEL"):
+        target = getattr(mod, attr, None)
+        if target is not None:
+            target.BLOCK_ROWS = 32
+            patched = True
+    if patched and _is_rank0():
         print("[PATCH-GEN-V4] quantize_indexer_query BLOCK_ROWS=32 installed", flush=True)
 
 
@@ -379,10 +426,10 @@ class _Hook(importlib.abc.MetaPathFinder):
         self._busy.add(fullname)
         try:
             for f in sys.meta_path:
-                if f is self:
+                if f is self or not hasattr(f, "find_spec"):
                     continue
                 spec = f.find_spec(fullname, path, target)
-                if spec is not None and spec.loader is not None:
+                if spec is not None and spec.loader is not None and hasattr(spec.loader, "exec_module"):
                     orig = spec.loader.exec_module
                     cb = _TARGETS[fullname]
                     def _w(m, _o=orig, _c=cb):

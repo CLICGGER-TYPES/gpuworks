@@ -1,6 +1,5 @@
-diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_common_arch22.h b/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_common_arch22.h
---- a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_common_arch22.h
-+++ b/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_common_arch22.h
+--- a/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_common_arch22.h
++++ b/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_common_arch22.h
 @@ -69,6 +69,7 @@
      bool isValid = false;
      bool isNeedLD = false;
@@ -20,9 +19,8 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
  
      // CUBE和VEC的核间同步EventID
      uint32_t syncC1V1 = 0U;
-diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_kernel_arch22.h b/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_kernel_arch22.h
---- a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_kernel_arch22.h
-+++ b/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_kernel_arch22.h
+--- a/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_kernel_arch22.h
++++ b/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_kernel_arch22.h
 @@ -152,7 +152,7 @@
      __aicore__ inline uint32_t GetTotalBaseBlockNum();
      // ================================Process functions================================
@@ -32,37 +30,53 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
                                              QLIV2Common::RunInfo runInfo[LI_QUANT_PRELOAD_TASK_CACHE_SIZE]);
      __aicore__ inline void ProcessInvalid();
      __aicore__ inline void ProcessDecode();
-@@ -492,6 +492,13 @@
+@@ -489,8 +489,28 @@
+     // (aic, 8, 2, 2, 2048)
+     // (aic, s1_cube, 头尾, idx/value, K)
+     GlobalTensor<float> vec1ResGm; // 存放TopK计算中间结果
++    uint64_t singleCoreVec1ResSize = constInfo.s1BaseSize * WS_DOUBLE * WS_DOUBLE * BASE_TOPK * sizeof(float);
      vec1ResGm.SetGlobalBuffer((__gm__ float *)(workspace + offset));
-     offset += GetBlockNum() * constInfo.s1BaseSize * WS_DOUBLE * WS_DOUBLE * BASE_TOPK * sizeof(float);
- 
-+    GlobalTensor<int32_t> mode2BitmapGm; // mode=2 two-level bitmap (2 slots x 2 AIV halves per AIC)
+-    offset += GetBlockNum() * constInfo.s1BaseSize * WS_DOUBLE * WS_DOUBLE * BASE_TOPK * sizeof(float);
++    offset += GetBlockNum() * singleCoreVec1ResSize;
++
++    // mode=2 two-level bitmap (9 KiB/AIC) placed strictly within op_host's already-allocated
++    // arch22 user workspace budget (4,326,400 B/AIC in quant_lightning_indexer_v2_tiling.cpp):
++    //   mm1Res(256*2048*4*2) + vec1Res(2*4*2*2048*4) + decodeParam(2*4*16*8) = 4,326,400 B/AIC.
++    // At G=64 (217 KiB/AIC) and G=32 (409 KiB/AIC), >3.8 MiB/AIC remains unused; gate strictly
++    // on both budget fit and s2BaseSize == 2048 so mode2BitmapGm can never write out of bounds.
++    constexpr uint64_t HOST_USER_WS_PER_CORE_ARCH22 =
++        (256ULL * 2048ULL * 4ULL * 2ULL) + (2ULL * 4ULL * 2ULL * 2048ULL * 4ULL) + (2ULL * 4ULL * 16ULL * 8ULL);
 +    uint64_t mode2SingleCoreBytes =
 +        QLIV2Common::Align(static_cast<uint64_t>(WS_DOUBLE * 2U * ConstInfo::MODE2_BITMAP_STRIDE_I32 * sizeof(int32_t)),
 +                           static_cast<uint64_t>(GM_ALIGN_BYTES));
-+    mode2BitmapGm.SetGlobalBuffer((__gm__ int32_t *)(workspace + offset + aiCoreIdx * mode2SingleCoreBytes));
-+    offset += GetBlockNum() * mode2SingleCoreBytes;
-+
++    uint64_t usedPerCoreBytes = singleCoreMm1ResSize + weightMemSize + singleCoreVec1ResSize;
++    bool mode2BitmapValid =
++        (constInfo.s2BaseSize == 2048U) && (usedPerCoreBytes + mode2SingleCoreBytes <= HOST_USER_WS_PER_CORE_ARCH22);
++    GlobalTensor<int32_t> mode2BitmapGm; // mode=2 two-level bitmap (2 slots x 2 AIV halves per AIC)
++    if (mode2BitmapValid) {
++        mode2BitmapGm.SetGlobalBuffer((__gm__ int32_t *)(workspace + offset + aiCoreIdx * mode2SingleCoreBytes));
++        offset += GetBlockNum() * mode2SingleCoreBytes;
++    }
+ 
      GlobalTensor<half> qScaleGm;
      GlobalTensor<half> kScaleGm;
-     if ASCEND_IS_AIV {
-@@ -516,6 +523,7 @@
+@@ -516,6 +536,7 @@
          vectorService.InitVecCandidateTensor(candidateTopkIndexInGm, candidateTopkIndexOutGm, outputIdxOffsetGm,
                                               outputIdxOffsetValid);
          vectorService.InitVecWorkspaceTensor(weightWorkspaceGm, mm1ResGm, vec1ResGm);
-+        vectorService.InitMode2BitmapGm(mode2BitmapGm);
++        vectorService.InitMode2BitmapGm(mode2BitmapGm, mode2BitmapValid);
      } else {
          matmulService.InitParams(constInfo);
          queryGm.SetGlobalBuffer((__gm__ Q_T *)query);
-@@ -524,6 +532,7 @@
+@@ -524,6 +545,7 @@
          }
          keyGm.SetGlobalBuffer((__gm__ K_T *)key);
          matmulService.InitMm1GlobalTensor(blockTableGm, keyGm, queryGm, mm1ResGm, weightWorkspaceGm);
-+        matmulService.InitMode2BitmapGm(mode2BitmapGm);
++        matmulService.InitMode2BitmapGm(mode2BitmapGm, mode2BitmapValid);
      }
      InitBuffers();
  }
-@@ -601,6 +610,7 @@
+@@ -601,6 +623,7 @@
      runInfo.s2Idx = s2LoopIdx;
      runInfo.bN2Idx = tempLoopInfo.bN2Idx;
      runInfo.isValid = s2LoopIdx < tempLoopInfo.s2LoopEnd;
@@ -70,7 +84,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
      runInfo.isNeedLD = tempLoopInfo.isNeedLD;
      if (runInfo.isNeedLD && s2LoopIdx + 1 == tempLoopInfo.s2LoopEnd) {
          runInfo.saveWorkSpaceIdx = ldInfo.saveWorkSpaceIdx;
-@@ -741,7 +751,13 @@
+@@ -741,7 +764,13 @@
              if ASCEND_IS_AIV {
                  if (bN2LoopIdx + 1 == constInfo.bN2End && gloop > 0) {
                      CrossCoreWaitFlag(constInfo.syncC1V1);
@@ -85,7 +99,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
                      CrossCoreSetFlag<QLIV2Common::ConstInfo::FIA_SYNC_MODE2, PIPE_MTE3>(
                          constInfo.syncV1C1); // 反向同步 1
                  }
-@@ -753,9 +769,23 @@
+@@ -753,9 +782,23 @@
              bool isEnd = (bN2LoopIdx + 1 == constInfo.bN2End) && (gS1LoopIdx + 1 == tempLoopInfo.gS1LoopEnd);
              uint32_t extraLoop = isEnd ? LI_QUANT_PRELOAD_TASK_CACHE_SIZE - 1 : 0; // 只preload一轮
  
@@ -111,7 +125,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
                  ++gloop;
              }
              constInfo.s2Start = 0;
-@@ -779,7 +809,8 @@
+@@ -779,7 +822,8 @@
  
  template <typename QLIV2T>
  __aicore__ inline void QLIV2Preload<QLIV2T>::ProcessBaseBlock(
@@ -121,7 +135,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
  {
      int32_t curTaskId = loop % LI_QUANT_PRELOAD_TASK_CACHE_SIZE;
      QLIV2Common::RunInfo &curRunInfo = runInfo[curTaskId];
-@@ -791,6 +822,12 @@
+@@ -791,6 +835,12 @@
          if ASCEND_IS_AIC {
              if (curRunInfo.isFirstS2InnerLoop) {
                  CrossCoreWaitFlag(constInfo.syncV0C1);
@@ -134,7 +148,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
              }
              CrossCoreWaitFlag(constInfo.syncV1C1); // 反向同步 1
              matmulService.ComputeMm1(curRunInfo);
-@@ -802,7 +839,7 @@
+@@ -802,7 +852,7 @@
          } else {
              if (curRunInfo.isFirstS2InnerLoop) {
                  CrossCoreWaitFlag(constInfo.syncC1V0); // 反向同步 0
@@ -143,7 +157,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
                  CrossCoreSetFlag<QLIV2Common::ConstInfo::FIA_SYNC_MODE2, PIPE_MTE3>(constInfo.syncV0C1);
              }
          }
-@@ -811,11 +848,24 @@
+@@ -811,11 +861,24 @@
      if (lastRunInfo.isValid) {
          if ASCEND_IS_AIV {
              CrossCoreWaitFlag(constInfo.syncC1V1);
@@ -168,37 +182,9 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
  }
  
  template <typename QLIV2T>
-diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_service_cube_arch22.h b/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_service_cube_arch22.h
---- a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_service_cube_arch22.h
-+++ b/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_service_cube_arch22.h
-@@ -1,16 +1,14 @@
- /**
-- * Copyright (c) 2026 Huawei Technologies Co., Ltd.
-- * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
-- * CANN Open Software License Agreement Version 2.0 (the "License").
-- * Please refer to the License for details. You may not use this file except in compliance with the License.
-- * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
-- * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
-- * See LICENSE in the root of the software repository for the full text of the License.
-- */
--
--/*!
-- * \file quant_lightning_indexer_v2_service_cube_arch22.h
-- * \brief use 5 buffer for matmul l1, better pipeline
-+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
-+ * AscendC QLI v7 Stage 7 Cube Service (arch22):
-+ * - TRUE ZERO-BUBBLE 4-PIPE STEADY-STATE PIPELINE on S1G_L0=64, S2_L0=128:
-+ *   * 4-slot L0C (128KB = 2x32KB cQK + 2x32KB cWS) — cWS holds ALL 4 Q rows x 128 K!
-+ *   * 4-slot L0B (64KB  = 2x16KB l0bK + 2x16KB l0bS) — ZERO contention between LoadKey(b+1) and LoadS(b-1)!
-+ *   * 8-slot sL1 (128KB = 2 banks x 4 Q-slots x 16KB) — Block b FixpSToL1 overlaps Block b-1 LoadSToL0b!
-+ *   * 4-slot Key L1 (64KB = 4x16KB) — 2-ahead MTE2 key prefetch!
-+ *   * Permanent L0A pinning of Q0..Q3 (32KB) and W0..W3 (8KB)!
-+ *   * Fast LoadData2D(ifTranspose=true, srcStride=4, repeat=8) for sL1 -> L0B!
-+ *   * 1-to-1 128-token sub-block skip granularity for mode=2 (2x finer than Stage 6b)!
-  */
- #ifndef QUANT_LIGHTNING_INDEXER_V2_SERVICE_CUBE_H
- #define QUANT_LIGHTNING_INDEXER_V2_SERVICE_CUBE_H
-@@ -24,11 +22,10 @@
+--- a/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_service_cube_arch22.h
++++ b/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_service_cube_arch22.h
+@@ -24,11 +24,10 @@
  
  namespace QLIV2Kernel {
  using namespace QLIV2Common;
@@ -214,11 +200,11 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
  };
  
  template <typename QLIV2T>
-@@ -46,59 +43,77 @@
+@@ -46,59 +45,80 @@
      __aicore__ inline void AllocEventID();
      __aicore__ inline void FreeEventID();
      __aicore__ inline void ComputeMm1(const QLIV2Common::RunInfo &runInfo);
-+    __aicore__ inline void InitMode2BitmapGm(const GlobalTensor<int32_t> &mode2BitmapGm);
++    __aicore__ inline void InitMode2BitmapGm(const GlobalTensor<int32_t> &mode2BitmapGm, bool enabled);
 +    __aicore__ inline void SyncMode2Bitmap(uint32_t bitmapSlot);
 +    __aicore__ inline bool ShouldSkipMode2Tile(uint32_t bitmapSlot, uint32_t s2Idx);
 +    __aicore__ inline uint16_t GetMode2SubMask(uint32_t bitmapSlot, uint32_t s2Idx);
@@ -288,6 +274,9 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
 +    static constexpr uint64_t L0B_SLOT_FP16 = 8 * 1024;                                   // 16KB per L0B slot (4 slots)
 +    static constexpr uint64_t L0C_SLOT_ELEM = 8 * 1024;                                   // 32KB per L0C slot (4 slots)
 +    static constexpr uint64_t L0C_WS_ROW_STRIDE_FP32 = BLOCK_CUBE * S2_BASIC_BLOCK_L0;    // 16*128 = 2048 fp32 = 8KB
++    static constexpr uint64_t MAX_WS_ROWS_PER_SLOT = 4;                                   // 4*8KB = 32KB cWS slot cap
++    static constexpr uint64_t MAX_S1_L0_SLOTS = 4;
++    static constexpr int64_t MAX_S2_BLKS = 16;
  
  private:
      __aicore__ inline void WeightDmaCopy(uint64_t s1gL1RealSize, const QLIV2Common::RunInfo &runInfo);
@@ -325,13 +314,13 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
 +                                     uint64_t kL0bSlot, uint64_t cSlot);
 +    __aicore__ inline void ComputeWsRow(uint64_t s2L0RealSize, uint64_t rowIdx, uint64_t weightGroupIdx,
 +                                        uint64_t sL0bSlot, uint64_t wsCSlotIdx);
-+    __aicore__ inline void FixpResToGm(uint64_t totalRows, uint64_t s2L0RealSize, uint64_t s2GmOff,
++    __aicore__ inline void FixpResToGm(uint64_t batchRows, uint64_t dstRowOff, uint64_t s2L0RealSize, uint64_t s2GmOff,
 +                                       uint64_t wsCSlotIdx, const QLIV2Common::RunInfo &runInfo);
 +
      static constexpr LI_LAYOUT Q_LAYOUT_T = QLIV2T::layout;
      static constexpr LI_LAYOUT K_LAYOUT_T = QLIV2T::keyLayout;
      GlobalTensor<int32_t> blkTableGm_;
-@@ -106,6 +121,7 @@
+@@ -106,6 +126,7 @@
      GlobalTensor<Q_T> queryGm_;
      GlobalTensor<half> weightGm_;
      GlobalTensor<float> mm1ResGm_;
@@ -339,7 +328,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
  
      TBuf<TPosition::A1> bufQL1_;
      LocalTensor<Q_T> queryL1_;
-@@ -124,11 +140,15 @@
+@@ -124,11 +145,16 @@
      TBuf<TPosition::CO1> bufL0C_;
      LocalTensor<int32_t> cL0_;
  
@@ -350,6 +339,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
 -    uint64_t l0BufIdx_ = 0;
 -    uint64_t l0cBufIdx_ = 0;
 +
++    bool mode2BitmapValid_ = false;
 +    bool mode2SkipEnable_[2] = {false, false};
 +    uint64_t gBlocks16_ = 4;
 +    uint64_t groupStepFp16_ = 1024;
@@ -358,25 +348,32 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
  
      ConstInfo constInfo_;
  };
-@@ -137,19 +157,69 @@
+@@ -137,19 +163,76 @@
  __aicore__ inline void QLIV2Matmul<QLIV2T>::InitParams(const ConstInfo &constInfo)
  {
      constInfo_ = constInfo;
 +    gBlocks16_ = (constInfo_.gSize + BLOCK_CUBE - 1) >> 4;
 +    groupStepFp16_ = gBlocks16_ * BLOCK_CUBE * BLOCK_CUBE;
 +    s1BaseCount_ = (constInfo_.gSize > 0) ? (constInfo_.mBaseSize / constInfo_.gSize) : 4;
-+    rowsPerQSlot_ = (constInfo_.gSize > 0) ? (S1G_BASIC_BLOCK_L0 / constInfo_.gSize) : 1;
++    rowsPerQSlot_ = (constInfo_.gSize > 0 && constInfo_.gSize <= S1G_BASIC_BLOCK_L0)
++                        ? (S1G_BASIC_BLOCK_L0 / constInfo_.gSize)
++                        : 1ULL;
 +}
 +
 +template <typename QLIV2T>
-+__aicore__ inline void QLIV2Matmul<QLIV2T>::InitMode2BitmapGm(const GlobalTensor<int32_t> &mode2BitmapGm)
++__aicore__ inline void QLIV2Matmul<QLIV2T>::InitMode2BitmapGm(const GlobalTensor<int32_t> &mode2BitmapGm, bool enabled)
 +{
 +    mode2BitmapGm_ = mode2BitmapGm;
++    mode2BitmapValid_ = enabled;
 +}
 +
 +template <typename QLIV2T>
 +__aicore__ inline void QLIV2Matmul<QLIV2T>::SyncMode2Bitmap(uint32_t bitmapSlot)
 +{
++    if (!mode2BitmapValid_) {
++        mode2SkipEnable_[bitmapSlot] = false;
++        return;
++    }
 +    uint32_t base0 = (bitmapSlot * 2U) * ConstInfo::MODE2_BITMAP_STRIDE_I32;
 +    uint32_t base1 = (bitmapSlot * 2U + 1U) * ConstInfo::MODE2_BITMAP_STRIDE_I32;
 +    AscendC::DataCacheCleanAndInvalid<int32_t, AscendC::CacheLine::ENTIRE_DATA_CACHE, AscendC::DcciDst::CACHELINE_OUT>(
@@ -421,7 +418,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
 +    pipe->InitBuffer(bufQL1_, DOUBLE_BUF_NUM * S1G_BASIC_BLOCK_L1 * D_BASIC_BLOCK * sizeof(Q_T));      // 64KB
      queryL1_ = bufQL1_.Get<Q_T>();
 -    pipe->InitBuffer(bufKeyL1_, DOUBLE_BUF_NUM * S2_BASIC_BLOCK_L0 * D_BASIC_BLOCK * sizeof(K_T));
-+    pipe->InitBuffer(bufKeyL1_, KEY_BUF_NUM * S2_BASIC_BLOCK_L0 * D_BASIC_BLOCK * sizeof(K_T));        // 64KB (4x16KB)
++    pipe->InitBuffer(bufKeyL1_, KEY_BUF_NUM * S2_BASIC_BLOCK_L0 * D_BASIC_BLOCK * sizeof(K_T));        // 32KB (2x16KB)
      keyL1_ = bufKeyL1_.Get<K_T>();
  
 -    pipe->InitBuffer(bufWeightL1_, DOUBLE_BUF_NUM * S1G_BASIC_BLOCK_L1 * BLOCK_CUBE * sizeof(half));
@@ -432,7 +429,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
      sL1_ = bufSL1_.Get<half>();
  
      pipe->InitBuffer(bufL0A_, 64 * 1024);
-@@ -176,150 +246,452 @@
+@@ -176,150 +259,498 @@
  }
  
  template <typename QLIV2T>
@@ -640,8 +637,9 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
 -        mmInfo.s2L0RealSize = lastMmInfo.s2L0RealSize;
 -    }
 +template <typename QLIV2T>
-+__aicore__ inline void QLIV2Matmul<QLIV2T>::FixpResToGm(uint64_t totalRows, uint64_t s2L0RealSize, uint64_t s2GmOff,
-+                                                        uint64_t wsCSlotIdx, const QLIV2Common::RunInfo &runInfo)
++__aicore__ inline void QLIV2Matmul<QLIV2T>::FixpResToGm(uint64_t batchRows, uint64_t dstRowOff, uint64_t s2L0RealSize,
++                                                        uint64_t s2GmOff, uint64_t wsCSlotIdx,
++                                                        const QLIV2Common::RunInfo &runInfo)
 +{
 +    AscendC::DataCopyCO12DstParams intriParams;
 +    intriParams.mSize = 1;
@@ -652,8 +650,8 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
 +    intriParams.nz2ndEn = true;
 +    intriParams.reluPre = 0;
 +    // Each row sits 16*128 = 2048 fp32 elements (= 8 fractals of 256) apart in cWS
-+    AscendC::SetFixpipeNz2ndFlag(totalRows, 8, 2048);
-+    AscendC::DataCopy(mm1ResGm_[(runInfo.loop & 1U) * s1BaseCount_ * constInfo_.s2BaseSize + s2GmOff],
++    AscendC::SetFixpipeNz2ndFlag(batchRows, 8, 2048);
++    AscendC::DataCopy(mm1ResGm_[((runInfo.loop & 1U) * s1BaseCount_ + dstRowOff) * constInfo_.s2BaseSize + s2GmOff],
 +                      cL0_.template ReinterpretCast<float>()[wsCSlotIdx * L0C_SLOT_ELEM], intriParams);
  }
  
@@ -661,7 +659,10 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
  __aicore__ inline void QLIV2Matmul<QLIV2T>::ComputeMm1(const QLIV2Common::RunInfo &runInfo)
  {
 +    uint64_t s1L0LoopCnt = (runInfo.actMBaseSize + S1G_BASIC_BLOCK_L0 - 1) >> 6;
-+    int64_t s1gL0RealSize[4];
++    if (s1L0LoopCnt > MAX_S1_L0_SLOTS) {
++        s1L0LoopCnt = MAX_S1_L0_SLOTS;
++    }
++    int64_t s1gL0RealSize[MAX_S1_L0_SLOTS];
 +    uint64_t rem = runInfo.actMBaseSize;
 +    for (uint64_t i = 0; i < s1L0LoopCnt; i++) {
 +        uint64_t sz = (rem > S1G_BASIC_BLOCK_L0) ? S1G_BASIC_BLOCK_L0 : rem;
@@ -689,21 +690,21 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
 -    ProcessQk(s1gL0RealSize[mmInfo[loopIdx & 1].s1gL0LoopId % s1L0LoopCnt],
 -              s1gL1Offset[mmInfo[loopIdx & 1].s1gL0LoopId % s1L0LoopCnt], s1L0LoopCnt, mmInfo[loopIdx & 1], runInfo);
 +    // 1-to-1 128-token sub-block list (2x finer skip granularity for mode=2!)
-+    S2BlockDesc blks[16];
++    S2BlockDesc blks[MAX_S2_BLKS];
 +    int64_t blkCnt = 0;
 +    uint32_t actS2 = runInfo.actualSingleProcessSInnerSize;
 +    uint16_t mask = runInfo.activeSubMask;
 +    if (mask == 0xFFFFU) {
-+        for (uint32_t off = 0; off < actS2; off += 128U) {
++        for (uint32_t off = 0; off < actS2 && blkCnt < MAX_S2_BLKS; off += 128U) {
 +            uint32_t sz = (off + 128U > actS2) ? (actS2 - off) : 128U;
 +            blks[blkCnt].gmOff = static_cast<uint16_t>(off);
 +            blks[blkCnt].realSize = static_cast<uint16_t>(sz);
 +            blkCnt++;
 +        }
 +    } else if (mask != 0U) {
-+        for (uint32_t sub = 0; sub < 16U; sub++) {
++        for (uint32_t sub = 0; sub < static_cast<uint32_t>(MAX_S2_BLKS); sub++) {
 +            uint32_t off = sub << 7;
-+            if (off >= actS2) {
++            if (off >= actS2 || blkCnt >= MAX_S2_BLKS) {
 +                break;
 +            }
 +            if ((static_cast<uint32_t>(mask) >> sub) & 1U) {
@@ -759,6 +760,9 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
 +        uint64_t kSlot = curBank;
 +        uint64_t nextKSlot = curBank ^ 1ULL;
 +        uint64_t wsSlot = prevBank; // maps to L0C slot 2 + wsSlot
++
++        uint64_t wsBatchStartRow = 0ULL;
++        uint64_t wsBatchLocalRow = 0ULL;
 +
 +        WaitFlag<HardEvent::MTE1_M>(L0BK_MTE1_M_EVENT + kSlot);
 +        if (b > 0) {
@@ -822,7 +826,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
 +                }
 +            }
 +
-+            // 5) PIPE_M: ComputeWsRow(b-1, q) into cWS[wsSlot]
++            // 5) PIPE_M: ComputeWsRow(b-1, q) into cWS[wsSlot] (batched <= MAX_WS_ROWS_PER_SLOT = 4 rows/flush)
 +            if (b > 0) {
 +                if (rowsPerQSlot_ == 1ULL) {
 +                    uint64_t sSlot = q & 1ULL;
@@ -844,8 +848,18 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
 +                        LoadSToL0b(prevReal, prevBank * 4ULL + q, mOff, 2ULL + sSlot);
 +                        SetFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
 +                        WaitFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
-+                        ComputeWsRow(prevReal, baseRow + sub, baseRow + sub, 2ULL + sSlot, 2ULL + wsSlot);
++                        ComputeWsRow(prevReal, wsBatchLocalRow, baseRow + sub, 2ULL + sSlot, 2ULL + wsSlot);
 +                        SetFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
++                        wsBatchLocalRow++;
++                        if (wsBatchLocalRow == MAX_WS_ROWS_PER_SLOT) {
++                            SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                            WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                            FixpResToGm(wsBatchLocalRow, wsBatchStartRow, prevReal, prevOff, 2ULL + wsSlot, runInfo);
++                            SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++                            WaitFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++                            wsBatchStartRow += wsBatchLocalRow;
++                            wsBatchLocalRow = 0ULL;
++                        }
 +                        sub++;
 +                    }
 +                    if (q + 1ULL == s1L0LoopCnt) {
@@ -857,10 +871,19 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
  
 -        WaitFlag<HardEvent::FIX_MTE1>(FIX_MTE1_EVENT + sL1BufIdx_ % DOUBLE_BUF_NUM);
 +        if (b > 0) {
-+            SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
-+            WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
-+            FixpResToGm(totalRows, prevReal, prevOff, 2ULL + wsSlot, runInfo);
-+            SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++            if (rowsPerQSlot_ == 1ULL) {
++                SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                FixpResToGm(totalRows, 0ULL, prevReal, prevOff, 2ULL + wsSlot, runInfo);
++                SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++            } else if (wsBatchLocalRow > 0ULL) {
++                SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                FixpResToGm(wsBatchLocalRow, wsBatchStartRow, prevReal, prevOff, 2ULL + wsSlot, runInfo);
++                SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++            } else {
++                SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++            }
 +        }
  
 -        ProcessWs(s1gL0RealSize[mmInfo[(loopIdx + 1) & 1].s1gL0LoopId % s1L0LoopCnt],
@@ -880,6 +903,8 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
 +    {
 +        uint64_t lastBank = static_cast<uint64_t>(blkCnt - 1) & 1ULL;
 +        uint64_t wsSlot = lastBank;
++        uint64_t wsBatchStartRow = 0ULL;
++        uint64_t wsBatchLocalRow = 0ULL;
 +        WaitFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
 +        if (rowsPerQSlot_ == 1ULL) {
 +            for (uint64_t q = 0; q < s1L0LoopCnt; q++) {
@@ -899,6 +924,10 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
 +                ComputeWsRow(prevReal, q, q, 2ULL + sSlot, 2ULL + wsSlot);
 +                SetFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
 +            }
++            SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++            WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++            FixpResToGm(totalRows, 0ULL, prevReal, prevOff, 2ULL + wsSlot, runInfo);
++            SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
 +        } else {
 +            uint64_t g = constInfo_.gSize;
 +            for (uint64_t q = 0; q < s1L0LoopCnt; q++) {
@@ -915,19 +944,33 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
 +                    LoadSToL0b(prevReal, lastBank * 4ULL + q, mOff, 2ULL + sSlot);
 +                    SetFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
 +                    WaitFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
-+                    ComputeWsRow(prevReal, baseRow + sub, baseRow + sub, 2ULL + sSlot, 2ULL + wsSlot);
++                    ComputeWsRow(prevReal, wsBatchLocalRow, baseRow + sub, 2ULL + sSlot, 2ULL + wsSlot);
 +                    SetFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
++                    wsBatchLocalRow++;
++                    if (wsBatchLocalRow == MAX_WS_ROWS_PER_SLOT) {
++                        SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                        WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                        FixpResToGm(wsBatchLocalRow, wsBatchStartRow, prevReal, prevOff, 2ULL + wsSlot, runInfo);
++                        SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++                        WaitFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++                        wsBatchStartRow += wsBatchLocalRow;
++                        wsBatchLocalRow = 0ULL;
++                    }
 +                    sub++;
 +                }
 +                if (q + 1ULL == s1L0LoopCnt) {
 +                    SetFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + lastBank);
 +                }
 +            }
++            if (wsBatchLocalRow > 0ULL) {
++                SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                FixpResToGm(wsBatchLocalRow, wsBatchStartRow, prevReal, prevOff, 2ULL + wsSlot, runInfo);
++                SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++            } else {
++                SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++            }
 +        }
-+        SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
-+        WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
-+        FixpResToGm(totalRows, prevReal, prevOff, 2ULL + wsSlot, runInfo);
-+        SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
 +    }
  
      if (runInfo.isLastS2InnerLoop) {
@@ -979,7 +1022,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
                                     blkStride +
                                 s2BlkOffset * constInfo_.headDim;
          uint64_t s2Mte2Size = s2L1RealSize - s2L1Offset;
-@@ -327,43 +699,39 @@
+@@ -327,43 +758,39 @@
                                                                                s2Mte2Size;
          Nd2NzParams nd2nzPara;
          nd2nzPara.ndNum = 1;
@@ -1032,7 +1075,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
  template <typename QLIV2T>
  __aicore__ inline void QLIV2Matmul<QLIV2T>::WeightDmaCopy(uint64_t s1gL1RealSize, const QLIV2Common::RunInfo &runInfo)
  {
-@@ -372,230 +740,47 @@
+@@ -372,230 +799,47 @@
      copyInParams.blockLen = s1gL1RealSize;
      copyInParams.srcStride = 0;
      copyInParams.dstStride = 0;
@@ -1280,7 +1323,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
  }
  
  template <typename QLIV2T>
-@@ -603,18 +788,22 @@
+@@ -603,18 +847,22 @@
  {
      WaitFlag<HardEvent::MTE1_MTE2>(KEY_MTE1_MTE2_EVENT + 0);
      WaitFlag<HardEvent::MTE1_MTE2>(KEY_MTE1_MTE2_EVENT + 1);
@@ -1311,31 +1354,31 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
  }
  } // namespace QLIV2Kernel
  #endif // QUANT_LIGHTNING_INDEXER_V2_SERVICE_CUBE_H
-diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_service_vector_arch22.h b/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_service_vector_arch22.h
---- a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_service_vector_arch22.h
-+++ b/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_service_vector_arch22.h
+--- a/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_service_vector_arch22.h
++++ b/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_service_vector_arch22.h
 @@ -43,7 +43,11 @@
      using MM1_OUT_T = float;
  
      __aicore__ inline QLIV2Vector(){};
 -    __aicore__ inline void ProcessVec0(const QLIV2Common::RunInfo &info);
 +    __aicore__ inline void ProcessVec0(const QLIV2Common::RunInfo &info, uint32_t bitmapSlot);
-+    __aicore__ inline void InitMode2BitmapGm(GlobalTensor<int32_t> mode2BitmapGm);
++    __aicore__ inline void InitMode2BitmapGm(GlobalTensor<int32_t> mode2BitmapGm, bool enabled);
 +    __aicore__ inline bool ShouldSkipMode2Tile(uint32_t bitmapSlot, uint32_t s2Idx);
 +    __aicore__ inline uint16_t GetMode2SubMask(uint32_t bitmapSlot, uint32_t s2Idx);
 +    __aicore__ inline void MergePartnerMode2Bitmap(uint32_t bitmapSlot);
      __aicore__ inline void ProcessVec1(const QLIV2Common::RunInfo &info);
      __aicore__ inline void InitBuffers(TPipe *pipe);
      __aicore__ inline void InitParams(const struct QLIV2Common::ConstInfo &constInfo,
-@@ -76,6 +80,7 @@
+@@ -76,6 +80,8 @@
      GlobalTensor<int32_t> candidateTopkIndexInGm;
      GlobalTensor<int32_t> candidateTopkIndexOutGm;
      GlobalTensor<int32_t> blockTableGm;
 +    GlobalTensor<int32_t> mode2BitmapGm_;
++    bool mode2BitmapValid_ = false;
      // =================================常量区=================================
  
  private:
-@@ -83,6 +88,7 @@
+@@ -83,6 +89,7 @@
                                         int64_t batchId, int64_t startS2, int64_t getLen);
      // candidate (two-level topk)
      __aicore__ inline int32_t CountGE(const LocalTensor<float> &sortedDesc, int32_t n, float x);
@@ -1343,7 +1386,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
      __aicore__ inline void BuildCandidateMask(const QLIV2Common::RunInfo &info, int32_t cuS1Idx,
                                                int32_t cuBaseS2Idx, int32_t innerS1Idx);
      __aicore__ inline void ProcessCandBlockTopk(const QLIV2Common::RunInfo &info, int32_t cuS1Idx, int32_t cuS2Len,
-@@ -124,6 +130,9 @@
+@@ -124,6 +131,9 @@
      TBuf<TPosition::VECCALC> blockSortOutBuf_; // mode=1: 块级 topk 累加器 [CeilDiv(s1BaseSize,2), 2048, 2]
      TBuf<TPosition::VECCALC> candBuf_;         // mode=2: 排序后的候选块索引 [2048, 2] (value+idx)
      TBuf<TPosition::VECCALC> candConstBuf_;    // mode=1/2: negHuge 常量 [2048]
@@ -1353,7 +1396,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
  
      LocalTensor<int32_t> globalTopkIndice_;
      LocalTensor<float> globalTopkUb_;
-@@ -239,6 +248,7 @@
+@@ -239,6 +249,7 @@
          // 会互相覆盖) — 2 行 x 2048 对 x 8B = 32KB; mode=2 UB 预算 144+32+8=184KB <= 192KB
          pipe->InitBuffer(candBuf_, CeilDiv(s1BaseSize_, 2) * BASE_TOPK * 2 * sizeof(float));
          pipe->InitBuffer(candConstBuf_, BASE_TOPK * sizeof(float)); // 8KB: negHuge
@@ -1361,19 +1404,20 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
          candNegHuge_ = candConstBuf_.Get<float>();
          Duplicate(candNegHuge_.template ReinterpretCast<int32_t>(), QLIV2ServiceVec::NEG_HUGE_F32, BASE_TOPK);
          PipeBarrier<PIPE_V>();
-@@ -311,6 +321,41 @@
+@@ -311,6 +322,42 @@
  }
  
  template <typename QLIV2T>
-+__aicore__ inline void QLIV2Vector<QLIV2T>::InitMode2BitmapGm(GlobalTensor<int32_t> mode2BitmapGm)
++__aicore__ inline void QLIV2Vector<QLIV2T>::InitMode2BitmapGm(GlobalTensor<int32_t> mode2BitmapGm, bool enabled)
 +{
 +    this->mode2BitmapGm_ = mode2BitmapGm;
++    this->mode2BitmapValid_ = enabled;
 +}
 +
 +template <typename QLIV2T>
 +__aicore__ inline bool QLIV2Vector<QLIV2T>::ShouldSkipMode2Tile(uint32_t bitmapSlot, uint32_t s2Idx)
 +{
-+    if (s2Idx >= ConstInfo::MODE2_MAX_TILES) {
++    if (!mode2BitmapValid_ || s2Idx >= ConstInfo::MODE2_MAX_TILES) {
 +        return false;
 +    }
 +    LocalTensor<int32_t> maskUb = mode2MaskBuf_.Get<int32_t>()[bitmapSlot * ConstInfo::MODE2_BITMAP_STRIDE_I32];
@@ -1403,7 +1447,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
  __aicore__ inline void QLIV2Vector<QLIV2T>::InitVecCandidateTensor(GlobalTensor<int32_t> candidateTopkIndexInGm,
                                                                     GlobalTensor<int32_t> candidateTopkIndexOutGm,
                                                                     GlobalTensor<int32_t> outputIdxOffsetGm,
-@@ -511,8 +556,245 @@
+@@ -511,8 +558,254 @@
      return lo;
  }
  
@@ -1414,10 +1458,16 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
 +__aicore__ inline void QLIV2Vector<QLIV2T>::BuildMode2Bitmap(const QLIV2Common::RunInfo &info, uint32_t bitmapSlot)
 +{
 +    LocalTensor<int32_t> maskUb = mode2MaskBuf_.Get<int32_t>()[bitmapSlot * ConstInfo::MODE2_BITMAP_STRIDE_I32];
++    if (!mode2BitmapValid_) {
++        maskUb.SetValue(0, 0);
++        maskUb.SetValue(1, 0);
++        return;
++    }
 +    int32_t candBlocks = static_cast<int32_t>(constInfo_.candidateTopkBlocks);
 +    int32_t blockSize = static_cast<int32_t>(constInfo_.candidateBlockSize);
 +    uint32_t s2TileCnt = CeilDiv(info.actS2Size, static_cast<uint32_t>(s2BaseSize_));
-+    bool skipEnable = (blockSize == 8 && candBlocks > 0 && candBlocks <= static_cast<int32_t>(BASE_TOPK) &&
++    bool skipEnable = (s2BaseSize_ == 2048 && blockSize == 8 && candBlocks > 0 &&
++                       candBlocks <= static_cast<int32_t>(BASE_TOPK) &&
 +                       s2TileCnt > 8U && s2TileCnt <= ConstInfo::MODE2_MAX_TILES);
 +
 +    uint32_t s2Words = (s2TileCnt + 1U) >> 1;
@@ -1610,6 +1660,9 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
 +template <typename QLIV2T>
 +__aicore__ inline void QLIV2Vector<QLIV2T>::MergePartnerMode2Bitmap(uint32_t bitmapSlot)
 +{
++    if (!mode2BitmapValid_) {
++        return;
++    }
 +    LocalTensor<int32_t> maskUb = mode2MaskBuf_.Get<int32_t>()[bitmapSlot * ConstInfo::MODE2_BITMAP_STRIDE_I32];
 +    int32_t mySkip = maskUb.GetValue(0);
 +    if (mySkip == 0) {
@@ -1651,7 +1704,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
  template <typename QLIV2T>
  __aicore__ inline void QLIV2Vector<QLIV2T>::BuildCandidateMask(const QLIV2Common::RunInfo &info, int32_t cuS1Idx,
                                                                 int32_t cuBaseS2Idx, int32_t innerS1Idx)
-@@ -521,12 +803,10 @@
+@@ -521,12 +814,10 @@
      int32_t blockSize = static_cast<int32_t>(constInfo_.candidateBlockSize);
      int32_t tileBlkNum = s2BaseSize_ / blockSize;
      int32_t tileBlockBase = cuBaseS2Idx / blockSize;
@@ -1666,7 +1719,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
          LocalTensor<int32_t> candInt = tmp[12288].template ReinterpretCast<int32_t>();
          AscendC::DataCopyExtParams copyInParams;
          copyInParams.blockCount = 1;
-@@ -549,42 +829,29 @@
+@@ -549,42 +840,29 @@
          LocalTensor<float> candSortTmp = tmp[4096];
          QLIV2ServiceVec::SortAll(candPairs, candSortTmp, candBlocks);
          PipeBarrier<PIPE_V>();
@@ -1687,11 +1740,11 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
 -    Cast(blkIdxF, globalTopkIndice_, RoundMode::CAST_NONE, tileBlkNum);
 -    PipeBarrier<PIPE_V>();
 -    Adds(blkIdxF, blkIdxF, static_cast<float>(tileBlockBase), tileBlkNum);
--    PipeBarrier<PIPE_V>();
--    Duplicate(acc.ReinterpretCast<int32_t>(), QLIV2ServiceVec::POS_INF_F32, tileBlkNum);
 +    LocalTensor<float> acc = tmp[4352]; // [tileBlkNum]
 +    Duplicate(acc, 1.0f, tileBlkNum);
      PipeBarrier<PIPE_V>();
+-    Duplicate(acc.ReinterpretCast<int32_t>(), QLIV2ServiceVec::POS_INF_F32, tileBlkNum);
+-    PipeBarrier<PIPE_V>();
 -    // 降序排序下: 值 >= base+tileBlkNum 占 [0, hi), 落在 tile 内的候选占 [hi, lo), < base (含 -1 pad) 占 [lo, ...)
 +    SetWaitFlag<HardEvent::V_S>(HardEvent::V_S);
      for (int32_t j = hi; j < lo; j++) {
@@ -1721,7 +1774,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
  }
  
  // mode=1 (is_candidate_source): 块内 amax (log2(blockSize) 轮 Max 树) + pin 尾块 + 块级排序/归并
-@@ -931,51 +1198,49 @@
+@@ -931,51 +1209,49 @@
  }
  
  template <typename QLIV2T>
@@ -1814,7 +1867,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
  }
  
  template <typename QLIV2T>
-@@ -1046,6 +1311,7 @@
+@@ -1046,6 +1322,7 @@
          uint64_t wsOffset = static_cast<uint64_t>(info.saveWorkSpaceIdx) * s1BaseSize_ * topkPairWidth_ +
                              static_cast<uint64_t>(cuS1Idx) * topkPairWidth_;
          if (cuRealAcSeq > 0 && cuS2Len > 0) {
@@ -1822,7 +1875,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
              int32_t cuS2LenVecAlign = AlignS2(cuS2Len);
              LocalTensor<float> mmInUb = inQueue_.AllocTensor<float>();
              LocalTensor<float> kScaleUb = mmInUb[cuS2LenVecAlign];
-@@ -1062,6 +1328,24 @@
+@@ -1062,6 +1339,24 @@
              GetKeyScale(info, kScaleTUb, info.bIdx, cuBaseS2Idx, cuS2Len);
              inQueue_.EnQue<float>(mmInUb);
              mmInUb = inQueue_.DeQue<float>();
@@ -1847,7 +1900,7 @@ diff --git a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arc
              AscendC::Cast(kScaleUb, kScaleTUb, RoundMode::CAST_NONE, cuS2Len);
              PipeBarrier<PIPE_V>();
              AscendC::Mul(mmInUb, mmInUb, kScaleUb, cuS2Len);
-@@ -1110,6 +1394,7 @@
+@@ -1110,6 +1405,7 @@
              QLIV2ServiceVec::MergeSort(globalTopkUb_[innerS1Idx * topkPairWidth_], topkWidth_, sortBuff,
                                         cuS2LenVecAlign, tmpSortBuf); // P3
              PipeBarrier<PIPE_V>();

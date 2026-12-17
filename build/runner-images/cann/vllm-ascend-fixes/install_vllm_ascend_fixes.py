@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Idempotent installer for vLLM-Ascend 0.32.0rc1 long-context & KV-offload fixes.
+"""Idempotent, strict (-F0) installer for vLLM-Ascend 0.32.0rc1 long-context & KV-offload fixes.
 
 Installs:
-  1. General Python V4 runtime hook (`sitecustomize_general_v4.py` chained from sitecustomize.py)
-  2. Optional AscendC kernel rebuild & install (`--ascendc`) for:
+  1. General Python V4 runtime hook via a .pth hook (`gpuworks_vllm_ascend_general_v4.pth`
+     importing `gpuworks_vllm_ascend_general_v4.py`, which cannot be shadowed by an earlier
+     `sitecustomize.py` on `sys.path`).
+  2. Optional AscendC kernel strict (-F0) patching, rebuild & install (`--ascendc`) for:
      - VllmAscendQuantLightningIndexerV2  (QLI v7 Stage 7b, arch22)
      - FusedQuantLightningIndexerManage   (FQLIM v1 Stage 3b, normal + _relocatable)
 """
@@ -16,19 +18,15 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import sysconfig
+import tempfile
 
 FIX_DIR = Path(__file__).resolve().parent
-HOOK_MARKER = "# gpuworks:vllm_ascend_general_v4"
-HOOK_SNIPPET = f"""\
-{HOOK_MARKER}
-try:
-    import gpuworks_vllm_ascend_general_v4 as _gw_va_v4  # noqa: F401
-except Exception as _gw_va_exc:
-    import sys as _gw_sys
-    print(f"[gpuworks] vllm-ascend general v4 hook warning: {{_gw_va_exc}}", file=_gw_sys.stderr)
-"""
+PTH_FILENAME = "gpuworks_vllm_ascend_general_v4.pth"
+PTH_LINE = "import gpuworks_vllm_ascend_general_v4\n"
+
+QLI_PATCH = FIX_DIR / "ascendc_qli_v7" / "ascendc_qli_v7.patch"
+FQLIM_PATCH = FIX_DIR / "ascendc_fqlim_v1" / "ascendc_fqlim_v1.patch"
 
 QLI_HEADERS = [
     "quant_lightning_indexer_v2_common_arch22.h",
@@ -57,45 +55,91 @@ def install_python_hook(site_packages: Path, dry_run: bool = False) -> dict:
         raise FileNotFoundError(f"Missing {src}")
 
     mod_dst = site_packages / "gpuworks_vllm_ascend_general_v4.py"
-    sc_dst = site_packages / "sitecustomize.py"
+    pth_dst = site_packages / PTH_FILENAME
 
-    existing_sc = sc_dst.read_text(encoding="utf-8") if sc_dst.is_file() else ""
-    needs_chain = HOOK_MARKER not in existing_sc
+    existing_pth = pth_dst.read_text(encoding="utf-8") if pth_dst.is_file() else ""
+    wrote_pth = existing_pth != PTH_LINE
 
     if not dry_run:
         site_packages.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, mod_dst)
-        if needs_chain:
-            prefix = existing_sc
-            if prefix and not prefix.endswith("\n"):
-                prefix += "\n"
-            sc_dst.write_text(prefix + HOOK_SNIPPET, encoding="utf-8")
+        if wrote_pth:
+            pth_dst.write_text(PTH_LINE, encoding="utf-8")
 
     return {
         "module": str(mod_dst),
         "module_sha256": sha256_file(src),
-        "sitecustomize": str(sc_dst),
-        "chained_now": needs_chain,
+        "pth": str(pth_dst),
+        "pth_updated": wrote_pth,
     }
 
 
-def _copy_headers(src_dir: Path, dst_dirs: list[Path], filenames: list[str], dry_run: bool) -> list[dict]:
+def apply_strict_patch(workspace: Path, patch_path: Path, dry_run: bool = False) -> dict:
+    """Apply a unified diff strictly with `patch -p1 -F0` (zero fuzz), idempotently."""
+    if not patch_path.is_file():
+        raise FileNotFoundError(f"Missing patch file: {patch_path}")
+    if not workspace.is_dir():
+        raise FileNotFoundError(f"Missing vllm-ascend workspace directory: {workspace}")
+
+    patch_bytes = patch_path.read_bytes()
+
+    # Check if already cleanly applied (reverse dry-run succeeds at -F0)
+    rev = subprocess.run(
+        ["patch", "-p1", "-F0", "--batch", "--reverse", "--dry-run"],
+        cwd=str(workspace),
+        input=patch_bytes,
+        capture_output=True,
+    )
+    if rev.returncode == 0:
+        return {"patch": patch_path.name, "sha256": sha256_file(patch_path), "status": "already_applied"}
+
+    # Verify strict forward dry-run with zero fuzz
+    fwd_dry = subprocess.run(
+        ["patch", "-p1", "-F0", "--batch", "--dry-run"],
+        cwd=str(workspace),
+        input=patch_bytes,
+        capture_output=True,
+    )
+    if fwd_dry.returncode != 0:
+        detail = (fwd_dry.stdout + fwd_dry.stderr).decode("utf-8", errors="replace")
+        raise RuntimeError(f"Strict -F0 dry-run failed for {patch_path.name} in {workspace}:\n{detail}")
+
+    if not dry_run:
+        fwd = subprocess.run(
+            ["patch", "-p1", "-F0", "--batch"],
+            cwd=str(workspace),
+            input=patch_bytes,
+            capture_output=True,
+        )
+        if fwd.returncode != 0:
+            detail = (fwd.stdout + fwd.stderr).decode("utf-8", errors="replace")
+            raise RuntimeError(f"Strict -F0 patch apply failed for {patch_path.name} in {workspace}:\n{detail}")
+
+    return {"patch": patch_path.name, "sha256": sha256_file(patch_path), "status": "applied"}
+
+
+def _sync_patched_headers(src_dir: Path, dst_dir: Path, filenames: list[str], dry_run: bool) -> list[dict]:
+    if not src_dir.is_dir():
+        raise FileNotFoundError(f"Expected patched AscendC source directory not found: {src_dir}")
+    if not dst_dir.is_dir():
+        raise FileNotFoundError(f"Expected CANN build source directory not found: {dst_dir}")
     records = []
     for fn in filenames:
         src = src_dir / fn
         if not src.is_file():
-            raise FileNotFoundError(f"Missing AscendC header: {src}")
-        digest = sha256_file(src)
-        for dst_dir in dst_dirs:
-            if dst_dir.is_dir():
-                dst = dst_dir / fn
-                if not dry_run:
-                    shutil.copy2(src, dst)
-                records.append({"src": fn, "dst": str(dst), "sha256": digest})
+            raise FileNotFoundError(f"Expected patched AscendC header not found: {src}")
+        dst = dst_dir / fn
+        if not dry_run:
+            shutil.copy2(src, dst)
+        records.append({"header": fn, "dst": str(dst), "sha256": sha256_file(src)})
     return records
 
 
 def _run_opc_build(gen_dir: Path, build_custom: Path, sh_glob: str, py_entry: Path, out_dir: Path, dry_run: bool) -> list[str]:
+    if not gen_dir.is_dir():
+        raise FileNotFoundError(f"CANN binary gen directory not found: {gen_dir}")
+    if not py_entry.is_file():
+        raise FileNotFoundError(f"CANN op python entry not found: {py_entry}")
     scripts = sorted(gen_dir.glob(sh_glob))
     if not scripts:
         raise FileNotFoundError(f"No build scripts matching {sh_glob} in {gen_dir}")
@@ -109,10 +153,6 @@ def _run_opc_build(gen_dir: Path, build_custom: Path, sh_glob: str, py_entry: Pa
         }
     )
     ran = []
-    if not dry_run:
-        if out_dir.exists():
-            shutil.rmtree(out_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
     for sh in scripts:
         cmd = ["bash", str(sh), str(py_entry), str(out_dir)]
         ran.append(" ".join(cmd))
@@ -139,55 +179,65 @@ def install_ascendc_kernels(workspace: Path, dry_run: bool = False) -> dict:
         / "ascend910b"
     )
 
-    qli_targets = [
-        build_root / "src" / "vllm_ascend_quant_lightning_indexer_v2" / "op_kernel" / "arch22",
+    qli_patch_rec = apply_strict_patch(workspace, QLI_PATCH, dry_run=dry_run)
+    fqlim_patch_rec = apply_strict_patch(workspace, FQLIM_PATCH, dry_run=dry_run)
+
+    qli_synced = _sync_patched_headers(
         csrc / "attention" / "quant_lightning_indexer_v2" / "op_kernel" / "arch22",
-    ]
-    fqlim_targets = [
-        build_root / "src" / "fused_quant_lightning_indexer_manage" / "op_kernel",
+        build_root / "src" / "vllm_ascend_quant_lightning_indexer_v2" / "op_kernel" / "arch22",
+        QLI_HEADERS,
+        dry_run=dry_run,
+    )
+    fqlim_synced = _sync_patched_headers(
         csrc / "attention" / "fused_quant_lightning_indexer_manage" / "op_kernel",
-    ]
-
-    qli_copied = _copy_headers(FIX_DIR / "ascendc_qli_v7", qli_targets, QLI_HEADERS, dry_run)
-    fqlim_copied = _copy_headers(FIX_DIR / "ascendc_fqlim_v1", fqlim_targets, FQLIM_HEADERS, dry_run)
-
-    qli_out = Path("/tmp/gpuworks_qli_v7_build")
-    fqlim_out = Path("/tmp/gpuworks_fqlim_v1_build")
-
-    qli_cmds = _run_opc_build(
-        gen_dir,
-        build_custom,
-        "VllmAscendQuantLightningIndexerV2-*.sh",
-        build_root / "src" / "vllm_ascend_quant_lightning_indexer_v2" / "VllmAscendQuantLightningIndexerV2.py",
-        qli_out,
-        dry_run,
-    )
-    fqlim_cmds = _run_opc_build(
-        gen_dir,
-        build_custom,
-        "FusedQuantLightningIndexerManage-*.sh",
-        build_root / "src" / "fused_quant_lightning_indexer_manage" / "FusedQuantLightningIndexerManage.py",
-        fqlim_out,
-        dry_run,
+        build_root / "src" / "fused_quant_lightning_indexer_manage" / "op_kernel",
+        FQLIM_HEADERS,
+        dry_run=dry_run,
     )
 
-    installed_bins = []
-    for out_dir, op_name in (
-        (qli_out, "vllm_ascend_quant_lightning_indexer_v2"),
-        (fqlim_out, "fused_quant_lightning_indexer_manage"),
-    ):
-        dst_dir = opp_kernel_root / op_name
+    installed_bins: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="gpuworks_ascendc_") as tmp_root:
+        qli_out = Path(tmp_root) / "qli_v7"
+        fqlim_out = Path(tmp_root) / "fqlim_v1"
+        qli_out.mkdir()
+        fqlim_out.mkdir()
+
+        qli_cmds = _run_opc_build(
+            gen_dir,
+            build_custom,
+            "VllmAscendQuantLightningIndexerV2-*.sh",
+            build_root / "src" / "vllm_ascend_quant_lightning_indexer_v2" / "VllmAscendQuantLightningIndexerV2.py",
+            qli_out,
+            dry_run,
+        )
+        fqlim_cmds = _run_opc_build(
+            gen_dir,
+            build_custom,
+            "FusedQuantLightningIndexerManage-*.sh",
+            build_root / "src" / "fused_quant_lightning_indexer_manage" / "FusedQuantLightningIndexerManage.py",
+            fqlim_out,
+            dry_run,
+        )
+
         if not dry_run:
-            dst_dir.mkdir(parents=True, exist_ok=True)
-            for art in sorted(out_dir.glob("*")):
-                if art.suffix in (".o", ".json"):
+            for out_dir, op_name in (
+                (qli_out, "vllm_ascend_quant_lightning_indexer_v2"),
+                (fqlim_out, "fused_quant_lightning_indexer_manage"),
+            ):
+                dst_dir = opp_kernel_root / op_name
+                if not dst_dir.is_dir():
+                    raise FileNotFoundError(f"Expected installed OPP kernel directory not found: {dst_dir}")
+                op_arts = [p for p in sorted(out_dir.glob("*")) if p.suffix in (".o", ".json")]
+                if not op_arts:
+                    raise RuntimeError(f"opc produced zero .o/.json artifacts for {op_name}")
+                for art in op_arts:
                     shutil.copy2(art, dst_dir / art.name)
                     installed_bins.append(str(dst_dir / art.name))
-            shutil.rmtree(out_dir, ignore_errors=True)
 
     return {
-        "qli_headers": qli_copied,
-        "fqlim_headers": fqlim_copied,
+        "patches": [qli_patch_rec, fqlim_patch_rec],
+        "qli_headers": qli_synced,
+        "fqlim_headers": fqlim_synced,
         "qli_cmds": qli_cmds,
         "fqlim_cmds": fqlim_cmds,
         "installed_binaries": installed_bins,
@@ -214,9 +264,9 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("/opt/gpuworks/vllm-ascend-longctx-fixes.json"),
         help="Output JSON manifest path",
     )
-    ap.add_argument("--python-only", action="store_true", help="Install only the Python V4 hook")
-    ap.add_argument("--ascendc", action="store_true", help="Also rebuild and install AscendC QLI v7 & FQLIM v1 kernels")
-    ap.add_argument("--dry-run", action="store_true", help="Validate sources and print actions without writing")
+    ap.add_argument("--python-only", action="store_true", help="Install only the Python V4 .pth hook")
+    ap.add_argument("--ascendc", action="store_true", help="Also apply -F0 AscendC patches and rebuild kernels")
+    ap.add_argument("--dry-run", action="store_true", help="Validate sources/patches and print actions without writing")
     args = ap.parse_args(argv)
 
     result = {"python_v4": install_python_hook(args.site_packages, dry_run=args.dry_run)}

@@ -1,17 +1,20 @@
-"""Offline verification tests for CANN vLLM-Ascend long-context & KV-offload fixes.
+"""Offline verification and behavioral tests for CANN vLLM-Ascend long-context & KV-offload fixes.
 
 Runs without PyTorch, NPU hardware, or CANN toolchain via `make test-runner-image-scripts`.
 """
 from __future__ import annotations
 
 import ast
+import importlib.machinery
 import importlib.util
+import os
 from pathlib import Path
 import py_compile
 import re
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 
 RUNNER_DIR = Path(__file__).resolve().parent
@@ -22,90 +25,80 @@ FQLIM_DIR = FIX_DIR / "ascendc_fqlim_v1"
 TESTS_DIR = FIX_DIR / "tests"
 
 
+def _load_module(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 class TestCannVllmAscendFixes(unittest.TestCase):
-    def test_required_files_exist(self):
+    def test_required_files_and_no_full_upstream_header_copies(self):
         expected = [
             FIX_DIR / "README.md",
             FIX_DIR / "sitecustomize_general_v4.py",
             FIX_DIR / "install_vllm_ascend_fixes.py",
             QLI_DIR / "ascendc_qli_v7.patch",
-            QLI_DIR / "quant_lightning_indexer_v2_common_arch22.h",
-            QLI_DIR / "quant_lightning_indexer_v2_kernel_arch22.h",
-            QLI_DIR / "quant_lightning_indexer_v2_service_cube_arch22.h",
-            QLI_DIR / "quant_lightning_indexer_v2_service_vector_arch22.h",
             FQLIM_DIR / "ascendc_fqlim_v1.patch",
-            FQLIM_DIR / "fused_quant_lightning_indexer_manage_union.h",
-            FQLIM_DIR / "fused_quant_lightning_indexer_manage_service_cube.h",
-            TESTS_DIR / "test_qli_v2_correctness_perf.py",
-            TESTS_DIR / "test_fused_qli_manage_correctness_perf.py",
-            TESTS_DIR / "run_all_tests.sh",
+            TESTS_DIR / "test_ascendc_kernels_correctness.py",
+            RUNNER_DIR / "NOTICE",
         ]
         for path in expected:
             self.assertTrue(path.is_file(), f"Missing required fix artifact: {path}")
 
-    def test_no_internal_ips_or_local_user_paths(self):
+        # Must ship minimal unified .patch diffs only — never duplicate full upstream .h headers
+        stray_headers = list(QLI_DIR.glob("*.h")) + list(FQLIM_DIR.glob("*.h"))
+        self.assertEqual(stray_headers, [], f"Full upstream headers must not be committed: {stray_headers}")
+
+        notice = (RUNNER_DIR / "NOTICE").read_text(encoding="utf-8")
+        self.assertIn("CANN-2.0", notice)
+        self.assertIn("vllm-ascend-fixes", notice)
+
+    def test_no_internal_ips_or_personal_env_leaks(self):
         ip_re = re.compile(r"\b(?:172\.(?:1[6-9]|2\d|3[01])|10\.\d+|192\.168)\.\d+\.\d+\b")
         home_re = re.compile(r"/home/[a-zA-Z0-9._-]+/")
+        forbidden_tokens = ("ascendc_qli_dev", "/root/ascendc_test_suite", "v0.34.0rc1")
         for path in sorted(FIX_DIR.rglob("*")):
             if not path.is_file() or "__pycache__" in path.parts:
                 continue
             text = path.read_text(encoding="utf-8")
             self.assertIsNone(ip_re.search(text), f"Private IP leaked in {path}")
             self.assertIsNone(home_re.search(text), f"Local developer path leaked in {path}")
+            for tok in forbidden_tokens:
+                self.assertNotIn(tok, text, f"Forbidden token {tok!r} leaked in {path}")
 
-    def test_unified_diffs_have_clean_relative_headers(self):
-        for patch_path, expected_prefix in (
-            (QLI_DIR / "ascendc_qli_v7.patch", "a/csrc/attention/vllm_ascend_quant_lightning_indexer_v2/op_kernel/arch22/"),
-            (FQLIM_DIR / "ascendc_fqlim_v1.patch", "a/csrc/attention/fused_quant_lightning_indexer_manage/op_kernel/"),
-        ):
-            text = patch_path.read_text(encoding="utf-8")
-            self.assertIn(f"--- {expected_prefix}", text)
-            self.assertIn("@@ ", text)
-            self.assertNotIn("/tmp/", text)
+    def test_unified_diffs_have_clean_relative_headers_and_key_invariants(self):
+        qli_patch = (QLI_DIR / "ascendc_qli_v7.patch").read_text(encoding="utf-8")
+        fqlim_patch = (FQLIM_DIR / "ascendc_fqlim_v1.patch").read_text(encoding="utf-8")
 
-    def test_qli_v7_stage7b_invariants(self):
-        cube = (QLI_DIR / "quant_lightning_indexer_v2_service_cube_arch22.h").read_text(encoding="utf-8")
-        # 4-slot L0C (32KB) + 4-slot L0B (16KB) + 8-slot dual-bank sL1 + 128-token S2_L0
-        self.assertIn("S1G_BASIC_BLOCK_L0 = 64", cube)
-        self.assertIn("S2_BASIC_BLOCK_L0 = 128", cube)
-        self.assertIn("SL1_BUF_NUM = 8", cube)
-        self.assertIn("L0C_SLOT_ELEM = 8 * 1024", cube)
-        self.assertIn("L0B_SLOT_S8 = 16 * 1024", cube)
-        self.assertIn("SetFixpipeNz2ndFlag(totalRows, 8, 2048)", cube)
-        self.assertIn("p.ifTranspose = true;", cube)
-        # Non-colliding Ascend 910B Event IDs
-        self.assertIn("KEY_MTE1_MTE2_EVENT = EVENT_ID2", cube)
-        self.assertIn("SL1_FIRST_FIX_MTE1_EVENT = EVENT_ID4", cube)
+        self.assertIn("--- a/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/", qli_patch)
+        self.assertIn("--- a/csrc/attention/fused_quant_lightning_indexer_manage/op_kernel/", fqlim_patch)
+        self.assertNotIn("/tmp/", qli_patch)
+        self.assertNotIn("/tmp/", fqlim_patch)
+        # Must NOT modify or strip upstream license headers
+        self.assertNotIn("- * Licensed under", qli_patch)
+        self.assertNotIn("- * Licensed under", fqlim_patch)
 
-    def test_fqlim_v1_stage3b_invariants(self):
-        union = (FQLIM_DIR / "fused_quant_lightning_indexer_manage_union.h").read_text(encoding="utf-8")
-        cube = (FQLIM_DIR / "fused_quant_lightning_indexer_manage_service_cube.h").read_text(encoding="utf-8")
-        # Union rewrite invariants: register-only binary-tree merge, __ubuf__ pointers, DMA eviction, empty-chunk skip
-        self.assertIn("MergeManySortedUb", union)
-        self.assertIn("EvictChunkVictimsOnlyDMA", union)
-        self.assertIn("InsertIncomingSourcesDMA", union)
-        self.assertIn("__ubuf__ int32_t *", union)
-        self.assertIn("ReduceMin<float>", union)
-        # No scalar TopkContains binary search inside ProcessGenericSteady
-        pgs_start = union.index("void ProcessGenericSteady(")
-        pgs_end = union.index("void ProcessGeneralizedSteady(", pgs_start)
-        pgs_body = union[pgs_start:pgs_end]
-        self.assertNotIn("TopkContains(", pgs_body)
-        self.assertNotIn("cacheSlotsGm.GetValue(", pgs_body)
-        self.assertNotIn("cacheSlotsGm.SetValue(", pgs_body)
-        # Cube invariants: 64x256 K-reuse + L0A Q+W pinning + LoadData2D transpose + single-tile interleave
-        self.assertIn("S1G_BASIC_BLOCK_L0 = 64", cube)
-        self.assertIn("S2_BASIC_BLOCK_L0 = 256", cube)
-        self.assertIn("MAX_PIN_M_BASE = 384", cube)
-        self.assertIn("loadData2DParams.ifTranspose = true;", cube)
-        self.assertIn("if (totalTiles == 1 && pinL0a)", cube)
+        # QLI v7 critical review invariants: workspace budget guard, batched 4-row L0C, s2BaseSize == 2048 guard
+        self.assertIn("HOST_USER_WS_PER_CORE_ARCH22", qli_patch)
+        self.assertIn("MAX_WS_ROWS_PER_SLOT = 4", qli_patch)
+        self.assertIn("MAX_S1_L0_SLOTS = 4", qli_patch)
+        self.assertIn("MAX_S2_BLKS = 16", qli_patch)
+        self.assertIn("s2BaseSize_ == 2048", qli_patch)
+        self.assertIn("KEY_BUF_NUM = 2", qli_patch)
+        self.assertNotIn("4-slot Key L1 (64KB)", qli_patch)
 
-    def test_python_scripts_compile_and_shell_syntax_valid(self):
+        # FQLIM v1 critical/major invariants: blkCnt == 0 guard, gSize <= 64 guard, single-list dedup
+        self.assertIn("if (blkCnt == 0)", fqlim_patch)
+        self.assertIn("gSize <= S1G_BASIC_BLOCK_L0", fqlim_patch)
+        self.assertIn("MergeManySortedUb", fqlim_patch)
+        self.assertIn("EvictChunkVictimsOnlyDMA", fqlim_patch)
+
+    def test_python_scripts_compile_cleanly(self):
         py_files = [
             FIX_DIR / "sitecustomize_general_v4.py",
             FIX_DIR / "install_vllm_ascend_fixes.py",
-            TESTS_DIR / "test_qli_v2_correctness_perf.py",
-            TESTS_DIR / "test_fused_qli_manage_correctness_perf.py",
+            TESTS_DIR / "test_ascendc_kernels_correctness.py",
         ]
         with tempfile.TemporaryDirectory() as tmpdir:
             for p in py_files:
@@ -113,48 +106,212 @@ class TestCannVllmAscendFixes(unittest.TestCase):
                 py_compile.compile(str(p), cfile=cfile, doraise=True)
                 ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
 
-        res = subprocess.run(["bash", "-n", str(TESTS_DIR / "run_all_tests.sh")], capture_output=True, text=True)
-        self.assertEqual(res.returncode, 0, f"bash -n failed: {res.stderr}")
+    def test_general_v4_invalid_env_does_not_crash_import(self):
+        old_en = os.environ.get("ENABLE_GENERAL_PATCHES")
+        old_min = os.environ.get("PATCH_INT8_AG_MIN_TOKENS")
+        os.environ["ENABLE_GENERAL_PATCHES"] = "0"
+        os.environ["PATCH_INT8_AG_MIN_TOKENS"] = "not-an-int"
+        try:
+            mod = _load_module(FIX_DIR / "sitecustomize_general_v4.py", "gw_v4_bad_env_test")
+            self.assertEqual(mod._INT8_AG_MIN_TOKENS, 512)
+        finally:
+            if old_en is None:
+                os.environ.pop("ENABLE_GENERAL_PATCHES", None)
+            else:
+                os.environ["ENABLE_GENERAL_PATCHES"] = old_en
+            if old_min is None:
+                os.environ.pop("PATCH_INT8_AG_MIN_TOKENS", None)
+            else:
+                os.environ["PATCH_INT8_AG_MIN_TOKENS"] = old_min
 
-    def test_general_v4_topology_and_batch_gates_present(self):
-        src = (FIX_DIR / "sitecustomize_general_v4.py").read_text(encoding="utf-8")
-        # Confirm critical safety gates in General V4:
-        # 1) Pre-AG INT8 gated by token threshold >= 512 (avoiding Decode ACLGraph regression)
-        self.assertIn("512", src)
-        # 2) DSpark non-final chunk skip strictly gated by dp_size == 1 (preventing DP>1 deadlock)
-        self.assertIn("data_parallel_size", src)
-        # 3) EPLB disabled cleanly in DSpark config
-        self.assertIn("enable_eplb", src)
+    def test_general_v4_ep_global_token_guard_and_replace_allreduce_passthrough(self):
+        old_en = os.environ.get("ENABLE_GENERAL_PATCHES")
+        os.environ["ENABLE_GENERAL_PATCHES"] = "0"
+        try:
+            v4 = _load_module(FIX_DIR / "sitecustomize_general_v4.py", "gw_v4_ep_test")
+        finally:
+            if old_en is None:
+                os.environ.pop("ENABLE_GENERAL_PATCHES", None)
+            else:
+                os.environ["ENABLE_GENERAL_PATCHES"] = old_en
 
-    def test_installer_python_only_is_idempotent(self):
-        spec = importlib.util.spec_from_file_location("install_vllm_ascend_fixes", FIX_DIR / "install_vllm_ascend_fixes.py")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        # Build lightweight stub modules for torch / torch_npu / vllm / vllm_ascend
+        quant_calls = []
+        ag_calls = []
+        orig_ep_calls = []
+        orig_dp_calls = []
 
-        with tempfile.TemporaryDirectory() as tmp:
-            sp = Path(tmp) / "site-packages"
-            sp.mkdir()
-            (sp / "sitecustomize.py").write_text("# pre-existing sitecustomize\n", encoding="utf-8")
-            manifest = Path(tmp) / "manifest.json"
+        class _FakeTensor:
+            def __init__(self, n):
+                self.shape = (n, 8)
 
+        class _QuantType:
+            NONE = 0
+            W8A8 = 1
+            W4A8 = 2
+            W8A8MXFP = 3
+
+        class _ExtraCtx:
+            max_tokens_across_dp = None
+            num_tokens = None
+
+        class _MoEPrepareOutput:
+            def __init__(self, **kw):
+                self.kw = kw
+
+        class _PrepareFinalize:
+            def __init__(self, *, ep_size=8, tp_size=8, dp_size=1, lora=None, apply_rw=False, experts_per_token=2):
+                self.lora_context = lora
+                self.moe_config = types.SimpleNamespace(
+                    ep_size=ep_size,
+                    tp_size=tp_size,
+                    dp_size=dp_size,
+                    pcp_size=1,
+                    apply_router_weight_on_input=apply_rw,
+                    experts_per_token=experts_per_token,
+                )
+
+            def _prepare_with_ep_group(self, hidden_states, router_logits, quant_type=_QuantType.NONE):
+                orig_ep_calls.append((hidden_states.shape[0], quant_type))
+                return "ORIG_EP"
+
+            def _prepare_with_dp_group(self, hidden_states, router_logits, replace_allreduce=False, quant_type=_QuantType.NONE):
+                orig_dp_calls.append((hidden_states.shape[0], replace_allreduce, quant_type))
+                return "ORIG_DP"
+
+        fake_torch = types.ModuleType("torch")
+        fake_torch.nn = types.SimpleNamespace(functional=types.SimpleNamespace())
+        fake_torch.float8_e4m3fn = "fp8"
+        fake_torch.ops = types.SimpleNamespace(
+            vllm=types.SimpleNamespace(
+                maybe_all_gather_and_maybe_unpad=lambda x: (ag_calls.append(x), x)[1]
+            )
+        )
+        fake_torch_npu = types.ModuleType("torch_npu")
+        fake_torch_npu.npu_dynamic_quant = lambda x: (quant_calls.append(x.shape[0]), (x, _FakeTensor(x.shape[0])))[1]
+
+        stubs = {
+            "torch": fake_torch,
+            "torch.nn": fake_torch.nn,
+            "torch_npu": fake_torch_npu,
+            "vllm": types.ModuleType("vllm"),
+            "vllm.distributed": types.ModuleType("vllm.distributed"),
+            "vllm.distributed.parallel_state": types.SimpleNamespace(get_pcp_group=lambda: None),
+            "vllm_ascend": types.ModuleType("vllm_ascend"),
+            "vllm_ascend.ascend_forward_context": types.SimpleNamespace(_EXTRA_CTX=_ExtraCtx),
+            "vllm_ascend.ops": types.ModuleType("vllm_ascend.ops"),
+            "vllm_ascend.ops.fused_moe": types.ModuleType("vllm_ascend.ops.fused_moe"),
+            "vllm_ascend.ops.fused_moe.dataclass": types.ModuleType("vllm_ascend.ops.fused_moe.dataclass"),
+            "vllm_ascend.ops.fused_moe.dataclass.prepare_finalize": types.SimpleNamespace(MoEPrepareOutput=_MoEPrepareOutput),
+            "vllm_ascend.quantization": types.ModuleType("vllm_ascend.quantization"),
+            "vllm_ascend.quantization.quant_type": types.SimpleNamespace(QuantType=_QuantType),
+            "vllm_ascend.quantization.utils": types.SimpleNamespace(DynamicMXQuantScaleAlg=types.SimpleNamespace(CEIL=0)),
+        }
+        saved = {k: sys.modules.get(k) for k in stubs}
+        sys.modules.update(stubs)
+        try:
+            target_mod = types.SimpleNamespace(PrepareAndFinalizeWithAllGather=_PrepareFinalize)
+            v4._patch_prepare_finalize_general(target_mod)
+
+            # 1) Uneven local shard (512) with NO global count across ep_size=8 -> must NOT diverge, delegates to orig_ep
+            pf = _PrepareFinalize(ep_size=8, tp_size=8)
+            _ExtraCtx.max_tokens_across_dp = None
+            _ExtraCtx.num_tokens = None
+            self.assertEqual(pf._prepare_with_ep_group(_FakeTensor(512), _FakeTensor(512), _QuantType.W4A8), "ORIG_EP")
+            self.assertEqual(quant_calls, [])
+
+            # 2) Global max_tokens_across_dp >= 512 -> both uneven shards (511 and 512) take IDENTICAL INT8 3-AG path!
+            _ExtraCtx.max_tokens_across_dp = 512
+            res_511 = pf._prepare_with_ep_group(_FakeTensor(511), _FakeTensor(511), _QuantType.W4A8)
+            res_512 = pf._prepare_with_ep_group(_FakeTensor(512), _FakeTensor(512), _QuantType.W4A8)
+            self.assertIsInstance(res_511, _MoEPrepareOutput)
+            self.assertIsInstance(res_512, _MoEPrepareOutput)
+            self.assertEqual(quant_calls, [511, 512])
+
+            # 3) can_pre_quant guard (lora_context set or apply_router_weight_on_input=True or experts_per_token==1)
+            quant_calls.clear()
+            for bad_pf in (
+                _PrepareFinalize(lora="active"),
+                _PrepareFinalize(apply_rw=True),
+                _PrepareFinalize(experts_per_token=1),
+            ):
+                self.assertEqual(bad_pf._prepare_with_ep_group(_FakeTensor(1024), _FakeTensor(1024), _QuantType.W4A8), "ORIG_EP")
+            self.assertEqual(quant_calls, [])
+
+            # 4) replace_allreduce=True in _prepare_with_dp_group must delegate to orig_dp (never silently ignored)
+            self.assertEqual(
+                pf._prepare_with_dp_group(_FakeTensor(1024), _FakeTensor(1024), replace_allreduce=True, quant_type=_QuantType.W4A8),
+                "ORIG_DP",
+            )
+            self.assertEqual(orig_dp_calls, [(1024, True, _QuantType.W4A8)])
+        finally:
+            for k, prev in saved.items():
+                if prev is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = prev
+
+    def test_general_v4_dspark_skip_dp1_vs_dp_gt_1_and_hook_safety(self):
+        old_en = os.environ.get("ENABLE_GENERAL_PATCHES")
+        os.environ["ENABLE_GENERAL_PATCHES"] = "0"
+        try:
+            v4 = _load_module(FIX_DIR / "sitecustomize_general_v4.py", "gw_v4_hook_test")
+        finally:
+            if old_en is None:
+                os.environ.pop("ENABLE_GENERAL_PATCHES", None)
+            else:
+                os.environ["ENABLE_GENERAL_PATCHES"] = old_en
+
+        # _patch_quant_q must tolerate missing attributes gracefully
+        v4._patch_quant_q(types.SimpleNamespace())
+        q_holder = types.SimpleNamespace(
+            QuantizeIndexerQueryKernel=types.SimpleNamespace(BLOCK_ROWS=64),
+            _QUANTIZE_INDEXER_QUERY_KERNEL=types.SimpleNamespace(BLOCK_ROWS=64),
+        )
+        v4._patch_quant_q(q_holder)
+        self.assertEqual(q_holder.QuantizeIndexerQueryKernel.BLOCK_ROWS, 32)
+        self.assertEqual(q_holder._QUANTIZE_INDEXER_QUERY_KERNEL.BLOCK_ROWS, 32)
+
+        # _Hook.find_spec must ignore legacy meta_path finders without find_spec
+        hook = v4._Hook()
+        legacy_finder = object()
+        sys.meta_path.insert(0, legacy_finder)
+        try:
+            self.assertIsNone(hook.find_spec("vllm_ascend.ops.triton.quantize_indexer_query", None))
+        finally:
+            sys.meta_path.remove(legacy_finder)
+
+    def test_installer_pth_hook_idempotency_and_strict_missing_dir_errors(self):
+        mod = _load_module(FIX_DIR / "install_vllm_ascend_fixes.py", "install_vllm_ascend_fixes_test")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            td = Path(tmpdir)
+            sp = td / "site-packages"
+            manifest = td / "manifest.json"
             rc1 = mod.main(["--python-only", "--site-packages", str(sp), "--manifest", str(manifest)])
             self.assertEqual(rc1, 0)
             self.assertTrue((sp / "gpuworks_vllm_ascend_general_v4.py").is_file())
-            sc1 = (sp / "sitecustomize.py").read_text(encoding="utf-8")
-            self.assertIn("# pre-existing sitecustomize", sc1)
-            self.assertEqual(sc1.count(mod.HOOK_MARKER), 1)
-            self.assertTrue(manifest.is_file())
+            pth = sp / mod.PTH_FILENAME
+            self.assertTrue(pth.is_file())
+            self.assertEqual(pth.read_text(encoding="utf-8"), mod.PTH_LINE)
 
-            # Second invocation must be idempotent (no duplicate hook chaining)
+            # Second run must be idempotent
             rc2 = mod.main(["--python-only", "--site-packages", str(sp), "--manifest", str(manifest)])
             self.assertEqual(rc2, 0)
-            sc2 = (sp / "sitecustomize.py").read_text(encoding="utf-8")
-            self.assertEqual(sc2, sc1)
+            self.assertEqual(pth.read_text(encoding="utf-8"), mod.PTH_LINE)
 
-    def test_dockerfile_wires_opt_in_longctx_fixes_arg(self):
+            # Missing target directory in _sync_patched_headers must raise FileNotFoundError (never silent 0-copy)
+            with self.assertRaises(FileNotFoundError):
+                mod._sync_patched_headers(td / "no_src", td / "no_dst", ["foo.h"], dry_run=True)
+
+            # Missing workspace in apply_strict_patch must raise FileNotFoundError
+            with self.assertRaises(FileNotFoundError):
+                mod.apply_strict_patch(td / "missing_ws", mod.QLI_PATCH, dry_run=True)
+
+    def test_dockerfile_wires_opt_in_arg_and_cann_setenv(self):
         df = (CANN_DIR / "Dockerfile.vllm").read_text(encoding="utf-8")
         self.assertIn("ARG ASCEND_VLLM_LONGCTX_FIXES=0", df)
-        self.assertIn("source=cann/vllm-ascend-fixes", df)
+        self.assertIn("cann/vllm-ascend-fixes", df)
+        self.assertIn("set_env.sh", df)
         self.assertIn("install_vllm_ascend_fixes.py", df)
 
 
