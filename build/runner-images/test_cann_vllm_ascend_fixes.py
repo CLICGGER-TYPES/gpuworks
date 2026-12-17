@@ -398,6 +398,33 @@ class TestCannVllmAscendFixes(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 mod.apply_strict_patch(td / "missing_ws", mod.QLI_PATCH, dry_run=True)
 
+            # Behavioral test of apply_strict_patch with real `patch`:
+            # first call MUST apply (not falsely report already_applied), second call MUST report already_applied,
+            # and drifted content MUST raise RuntimeError.
+            ws = td / "ws"
+            ws.mkdir()
+            target = ws / "sample.h"
+            target.write_text("line1\nold_val\nline3\n", encoding="utf-8")
+            pf = td / "sample.patch"
+            pf.write_text(
+                "--- a/sample.h\n"
+                "+++ b/sample.h\n"
+                "@@ -1,3 +1,3 @@\n"
+                " line1\n"
+                "-old_val\n"
+                "+new_val\n"
+                " line3\n",
+                encoding="utf-8",
+            )
+            r1 = mod.apply_strict_patch(ws, pf, dry_run=False)
+            self.assertEqual(r1["status"], "applied")
+            self.assertEqual(target.read_text(encoding="utf-8"), "line1\nnew_val\nline3\n")
+            r2 = mod.apply_strict_patch(ws, pf, dry_run=False)
+            self.assertEqual(r2["status"], "already_applied")
+            target.write_text("line1\ndrifted\nline3\n", encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                mod.apply_strict_patch(ws, pf, dry_run=False)
+
     def test_dockerfile_wires_opt_in_arg_and_cann_setenv(self):
         df = (CANN_DIR / "Dockerfile.vllm").read_text(encoding="utf-8")
         self.assertIn("ARG ASCEND_VLLM_LONGCTX_FIXES=0", df)

@@ -75,7 +75,12 @@ def install_python_hook(site_packages: Path, dry_run: bool = False) -> dict:
 
 
 def apply_strict_patch(workspace: Path, patch_path: Path, dry_run: bool = False) -> dict:
-    """Apply a unified diff strictly with `patch -p1 -F0` (zero fuzz), idempotently."""
+    """Apply a unified diff strictly with `patch -p1 -F0 --force` (zero fuzz), idempotently.
+
+    Uses `--force` (never `--batch`): GNU patch with `--batch --reverse` prints
+    'Unreversed patch detected! Ignoring -R.' and exits 0 on an unpatched tree,
+    whereas `--force` strictly honors the requested direction.
+    """
     if not patch_path.is_file():
         raise FileNotFoundError(f"Missing patch file: {patch_path}")
     if not workspace.is_dir():
@@ -83,9 +88,29 @@ def apply_strict_patch(workspace: Path, patch_path: Path, dry_run: bool = False)
 
     patch_bytes = patch_path.read_bytes()
 
-    # Check if already cleanly applied (reverse dry-run succeeds at -F0)
+    # 1. Verify strict forward dry-run with zero fuzz and --force
+    fwd_dry = subprocess.run(
+        ["patch", "-p1", "-F0", "--force", "--dry-run"],
+        cwd=str(workspace),
+        input=patch_bytes,
+        capture_output=True,
+    )
+    if fwd_dry.returncode == 0:
+        if not dry_run:
+            fwd = subprocess.run(
+                ["patch", "-p1", "-F0", "--force", "--no-backup-if-mismatch"],
+                cwd=str(workspace),
+                input=patch_bytes,
+                capture_output=True,
+            )
+            if fwd.returncode != 0:
+                detail = (fwd.stdout + fwd.stderr).decode("utf-8", errors="replace")
+                raise RuntimeError(f"Strict -F0 patch apply failed for {patch_path.name} in {workspace}:\n{detail}")
+        return {"patch": patch_path.name, "sha256": sha256_file(patch_path), "status": "applied"}
+
+    # 2. Forward did not apply: accept ONLY if strictly reversible with --force --reverse -F0
     rev = subprocess.run(
-        ["patch", "-p1", "-F0", "--batch", "--reverse", "--dry-run"],
+        ["patch", "-p1", "-F0", "--force", "--reverse", "--dry-run"],
         cwd=str(workspace),
         input=patch_bytes,
         capture_output=True,
@@ -93,29 +118,8 @@ def apply_strict_patch(workspace: Path, patch_path: Path, dry_run: bool = False)
     if rev.returncode == 0:
         return {"patch": patch_path.name, "sha256": sha256_file(patch_path), "status": "already_applied"}
 
-    # Verify strict forward dry-run with zero fuzz
-    fwd_dry = subprocess.run(
-        ["patch", "-p1", "-F0", "--batch", "--dry-run"],
-        cwd=str(workspace),
-        input=patch_bytes,
-        capture_output=True,
-    )
-    if fwd_dry.returncode != 0:
-        detail = (fwd_dry.stdout + fwd_dry.stderr).decode("utf-8", errors="replace")
-        raise RuntimeError(f"Strict -F0 dry-run failed for {patch_path.name} in {workspace}:\n{detail}")
-
-    if not dry_run:
-        fwd = subprocess.run(
-            ["patch", "-p1", "-F0", "--batch", "--no-backup-if-mismatch"],
-            cwd=str(workspace),
-            input=patch_bytes,
-            capture_output=True,
-        )
-        if fwd.returncode != 0:
-            detail = (fwd.stdout + fwd.stderr).decode("utf-8", errors="replace")
-            raise RuntimeError(f"Strict -F0 patch apply failed for {patch_path.name} in {workspace}:\n{detail}")
-
-    return {"patch": patch_path.name, "sha256": sha256_file(patch_path), "status": "applied"}
+    detail = (fwd_dry.stdout + fwd_dry.stderr).decode("utf-8", errors="replace")
+    raise RuntimeError(f"Strict -F0 dry-run failed for {patch_path.name} in {workspace}:\n{detail}")
 
 
 def _sync_patched_headers(src_dir: Path, dst_dir: Path, filenames: list[str], dry_run: bool) -> list[dict]:
