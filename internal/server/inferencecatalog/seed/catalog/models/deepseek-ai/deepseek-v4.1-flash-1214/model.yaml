@@ -1444,6 +1444,129 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+# K100 AI (gfx928) uses the Hygon 0.5.18 build and a TP-sharded MoE.
+# Keep the 1214 Engram tables in host memory. The BW DeepGEMM binaries
+# cannot launch mega_mhc on this generation.
+- name: w4a8-sglang-hygon-k100ai-tp8-dspark
+  display_name_zh_cn: 海光 K100 AI · W4A8 · 8 卡 · Engram 卸载 · DSPARK
+  display_name_en: Hygon K100 AI · W4A8 · 8 cards · Engram offload · DSPARK
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.18-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.18-r1
+  - quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.18-r1
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-Channel-INT4-w4a8
+        revision: 2b0b18fe1e5552b175925e17bfb13c477c9d1b4f
+  weight_bytes: 492604353747
+  runtime_weight_bytes: 429671196262
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])K100[_ -]?AI([^A-Za-z0-9_-]|$)
+  shm_bytes: 274877906944
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  args:
+  - --tp-size
+  - '${TP_SIZE}'
+  - --dp-size
+  - '1'
+  - --ep-size
+  - '1'
+  - --attention-backend
+  - dsv4
+  - --page-size
+  - '256'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --trust-remote-code
+  - --enable-metrics
+  - --disable-radix-cache
+  - --mem-fraction-static
+  - '0.87'
+  - --dist-timeout
+  - '1800'
+  - --max-running-requests
+  - '8'
+  - --cuda-graph-backend-prefill
+  - disabled
+  - --moe-runner-backend
+  - triton
+  - --moe-a2a-backend
+  - none
+  - --chunked-prefill-size
+  - '8192'
+  - --context-length
+  - '131072'
+  - --max-total-tokens
+  - '163840'
+  - --cuda-graph-max-bs-decode
+  - '1'
+  - --speculative-algorithm
+  - DSPARK
+  - --speculative-dspark-block-size
+  - '5'
+  - --speculative-moe-a2a-backend
+  - none
+  - --speculative-moe-runner-backend
+  - triton
+  performance_tradeoffs:
+  - param: --disable-radix-cache
+    reason: task_type
+    detail_zh: 面向前缀互不相同的长文请求。每次完整计算输入，避免复用预热请求的 KV。共享长前缀的多轮对话会重复预填充，首字延迟可能增加。
+    detail_en: This recipe targets independent long documents. Each request processes its full input without reusing warm-up KV entries. Repeated chat prefixes incur extra prefill work and may increase time to first token.
+  env:
+    SGLANG_OPT_SWIGLU_CLAMP_FUSION: 'false'
+    SGLANG_USE_AITER: '0'
+    SGLANG_USE_AITER_AG: '0'
+    SGLANG_ROCM_USE_AITER_MOE: '0'
+    SGLANG_USE_LIGHTOP: '1'
+    SGLANG_USE_LIGHTOP_GROUP_FP8_QUANT: '1'
+    SGLANG_USE_DPSKV4_LIGHTOP_QUANT_K_CACHE: '1'
+    SGLANG_USE_DPSKV4_LIGHTOP_RMSNORM: '1'
+    SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE: '1'
+    SGLANG_DSV41_ENGRAM_HOST_TABLE_LAYOUT: 'per_rank'
+    SGLANG_HCU_ENABLE_DSV41_W4A8_ENGRAM_LOAD_OPTIMIZATION: '1'
+    SGLANG_DSV4_SPLIT_PREFILL_DECODE_MLA: '1'
+    SGLANG_OPT_FLASHMLA_SPARSE_PREFILL: '1'
+    SGLANG_HCU_OPT_ENGRAM_GATE: '1'
+    SGLANG_USE_W4A8_MASKED_HIPC: '0'
+    SGLANG_USE_W4A8_CONTIGUOUS_HIPC: '0'
+    LIGHTOP_PREFILL_SPARSE_PREP_FUSION: '3'
+    SGLANG_DSV4_HC_BF16X3_MIN_ROWS: '4096'
+    SGLANG_DSV41_PAGED_MQA_LOGITS_FREE_MEM_FRACTION: '0.05'
+    SGLANG_KVALLOC_KERNEL: '0'
+    HSA_USERPTR_FOR_PAGED_MEM: '0'
+    SGLANG_HCU_FUSED_MHC_BOUNDARY: '1'
+    SGLANG_USE_LIGHTOP_DSV41_PAGED_INDEXER: '1'
+    SGLANG_HCU_MEGA_MHC_OPT: '0'
+    SGLANG_HCU_OPT_DSV41_CANDIDATE_LOGITS: '0'
+    GPUWORKS_K100_WO_A: '1'
+    GPUWORKS_K100_ROUTE_GEMV: '1'
+    GPUWORKS_K100_LIGHTOP_MM: '1'
+  pre_start_script: |
+    . /opt/hyhal/env.sh
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8 or gpu.nnodes != 1:
+              return reject("requires eight K100 AI cards on one node")
+          if gpu.min_memory_gib < 63:
+              return reject("requires 64 GB per K100 AI card")
+          return accept(gpu_memory_mib_per_device=56320, variables={"TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 # Eight T-Head PPU-ZW810E (96 GiB HBM3, SM 8.0) on one node with official
 # FP8+MXFP4 weights, 189 GiB Engram tables in host memory, load-time BF16 dense
 # dequantization + MSE-clipped per-channel INT4 W4A8 MoE (PPU DeepGEMM

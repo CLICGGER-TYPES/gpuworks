@@ -25,6 +25,7 @@ The weights are the original mixed FP8/FP4 checkpoint, 48 shards, 510.3 GB. The 
 | `maya-xs-nvidia-rtx3090-x2` | RTX 3090 24G × 2 | Same engine and weights, layers split over both cards |
 | `maya-xs-nvidia-rtx5090-32g` | RTX 5090 32G × 1 | Same engine and weights; VRAM holds only about 19% of the experts, so decode is much slower than on the 96G card; see below |
 | `maya-xs-nvidia-rtx5090-96g` | RTX 5090 96G (modded) × 1 | Same engine and weights; about 79% of the experts fit in VRAM, single-stream decode about 150 tok/s; see below |
+| `w4a8-sglang-hygon-k100ai-tp8-dspark` | Hygon K100 AI (gfx928, 64 GiB) × 8, single node | SGLang 0.5.18, TP8, W4A8, host Engram, DSPARK 5. Tested at 100K input. |
 | `w4a8-sglang-hygon-bw-dp8-dspark` | Hygon BW1000 (64 GiB) × 8, single node | SGLang 0.5.23 (`dtk26.04-sglang0.5.23-r4`): W4A8 weights (`gpuworks/DeepSeek-V4.1-Flash-1214-Channel-INT4-w4a8`), 189 GiB Engram host offload, DP8+EP8 DeepEP/DeepGEMM + DSPARK block 5, 4 zero-extra-VRAM fused Triton kernels + pure single-stream graph folding, Radix prefix cache; see measurements below |
 | `w4a8-sglang-ppu-810e-tp8-dspark` | T-Head PPU-ZW810E (96 GB) × 8 | SGLang 0.5.23 (`hggc13.0-sglang0.5.23-r1`): loads the official FP8/FP4 weights directly, uses the bundled SM 8.0 asset to dequantize `[32,32]` MXFP8 dense layers to BF16, convert routed experts at load time via MSE-optimal per-channel clipping to INT4 W4A8 (PPU DeepGEMM INT8×INT4), and optimize small-batch `wo_a` projections, Engram in host memory, DSpark (block 5) + graph-overlap & sparse-indexer tuning (`--chunked-prefill-size 8192`), 256K context, ~16.23M KV tokens |
 | `fp4-sglang-ppu-810e-tp8-1m` | T-Head PPU-ZW810E (96 GB) × 8 | Same image and official weights, keeps native MXFP4 W4A16 routed experts without speculative decoding, full 1M context, ~15.35M KV tokens |
@@ -129,6 +130,19 @@ Measured on 8 × PPU-ZW810E (96 GiB HBM3 each, single CPU socket ICN fabric, dri
 - This template only lists recipes measured on the 1214 weights. The 1017 template's 8-GPU H200 SGLang, DeepInfer, Hyperflare, pico, and Ascend 910C/A3 recipes depend on 1017-specific converted weights or have not been verified on 1214, so they are not copied here; the DGX Spark recipes use weights re-converted from 1214, see below.
 - On docker-less udocker nodes, eight ranks loading weights at once are slowed down by PRoot's system-call overhead (8-GPU TP did not finish loading within 30 minutes), so on those nodes H200 uses the 4-GPU recipe; on standard Docker nodes use the DP8 (throughput) or TP8 DSpark (low latency) recipe for eight GPUs.
 - vLLM 0.31 (`cuda12.9-vllm0.31.0-r2`) lacks the B300 (SM103) `cooperative_topk` kernel and fails on B300 with `no kernel image is available`; use the 0.34 image.
+
+## Hygon K100 AI (8 cards, W4A8)
+
+Use the model-specific runner `dtk26.04-sglang0.5.18-r1` with `gpuworks/DeepSeek-V4.1-Flash-1214-Channel-INT4-w4a8` (revision `2b0b18fe1e5552b175925e17bfb13c477c9d1b4f`). The TP8 recipe uses a single attention group, TP-sharded experts, native LightOp FP4 paged Indexer scoring, and a Triton W4A8 kernel for small routed batches. It keeps about 189 GiB of Engram tables on the host. The test machine had 409 GiB of RAM and 256 GiB of shared memory.
+
+Hardware test on 2026-12-18 with 8 × K100 AI (gfx928, 64 GiB each), driver `6.3.30-V1.4.1a`, DTK 26.04.1, SGLang 0.5.18. The server ran in an isolated vendor root filesystem with the image patches mounted. This was a direct engine test. Context 131,072, chunked prefill 8,192, DSPARK block size 5, tuned LightOp INT8 tiles and fused MHC boundaries, metrics enabled, radix cache disabled. One warm-up precedes one measured streaming request per run. TPOT is the time between first and last output divided by 199.
+
+| Run | Input tokens | Output tokens | Concurrency | TTFT (ms) | TPOT (ms/token) | End to end (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 100,000 | 200 | 1 | 55,088.059 | 15.432 | 58,159.528 |
+| 2 | 100,000 | 200 | 1 | 55,176.322 | 16.901 | 58,539.952 |
+
+An earlier configuration under a separate seven-step PyTorch profile produced eight traces, then the profiling request stalled. Capture traces on an isolated replica. The timed runs did not enable the profiler.
 
 ## Hygon BW1000 (8 cards · W4A8 · Engram offload · DSPARK)
 

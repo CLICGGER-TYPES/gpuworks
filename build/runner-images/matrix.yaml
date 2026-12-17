@@ -1343,6 +1343,24 @@ items:
       注意：vllm-hcu 插件默认开启自定义量化 GEMM，compressed-tensors W8A8 INT8 在 K100 上输出全是 `!`
       （K100 真机实测）；INT8 spec 须设 `VLLM_HCU_USE_CUSTOM_QUANTIZATION_GEMM=0`，BF16 不受影响。
 
+  - id: dtk26.04-sglang0.5.18
+    revision: r1
+    backend: dtk
+    engine: sglang-k100ai
+    catalog: false
+    platforms: [linux/amd64]
+    base: harbor.sourcefind.cn:5443/hcu/admin/base/custom@sha256:89b82e692b1dbda6e42d0278b42ac405ee3996e37b37804026864cd47fe62b89
+    base_note: 海光 SGLang 0.5.18，DTK 26.04.1，20261113-1751-dpskv4.1-int4
+    base_requires_clean_history: true
+    args:
+      SGLANG_VERSION: "0.5.18"
+    requires: [engine]
+    note: >-
+      仅用于 DeepSeek-V4.1-Flash-1214 W4A8。2026-12-18 在海光 K100 AI（gfx928，
+      Linux 5.15.0-190-generic）上验证，原版 LightOp 的 FP4 分页打分调度器拒绝该架构。
+      保留 LightOp FP4 分页打分并按解码矩阵形状选择 INT8 分块，使用 Triton 实现 MHC 回写、
+      INT8 输出投影和小批量 W4A8 专家计算。
+
   - id: dtk26.04-sglang0.5.12
     revision: r2
     backend: dtk
