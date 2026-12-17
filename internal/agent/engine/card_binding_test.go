@@ -10,6 +10,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/agent/gpu"
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
+	"gpuworks.ai/gpuworks/internal/agent/runtime/kube"
+	"gpuworks.ai/gpuworks/internal/agent/runtime/nerdctl"
 	"gpuworks.ai/gpuworks/internal/agent/runtime/recording"
 	"gpuworks.ai/gpuworks/internal/proto"
 )
@@ -221,6 +223,40 @@ func TestHeldCardsNamesThePartitionsCards(t *testing.T) {
 	}
 	if len(held.PartitionIndexes) != 1 || held.PartitionIndexes[0] != 2 {
 		t.Fatalf("partition indexes = %v", held.PartitionIndexes)
+	}
+}
+
+func TestPartitionLookupDoesNotEnableStartStallDetection(t *testing.T) {
+	for _, driver := range []runtime.Driver{kube.New(kube.Options{}), nerdctl.New()} {
+		e := &Engine{driver: driver, prober: &gpu.FixedProber{}}
+		if e.watchesStartStall(proto.InstanceDesiredState{GPUIndexes: []int{0}}) {
+			t.Fatalf("%s opted into failing a stalled start", driver.Name())
+		}
+	}
+}
+
+type batchRoots struct {
+	runtime.Driver
+	pids map[string]int
+	err  error
+}
+
+func (b batchRoots) PartitionRootPIDs(context.Context, []string) (map[string]int, error) {
+	return b.pids, b.err
+}
+
+func TestPartitionRootsRequireDistinctLiveRootsForEveryWorkload(t *testing.T) {
+	names := []string{"a", "b"}
+	for name, driver := range map[string]batchRoots{
+		"partial":        {pids: map[string]int{"a": 22}},
+		"wrong instance": {pids: map[string]int{"a": 22, "other": 33}},
+		"duplicate":      {pids: map[string]int{"a": 22, "b": 22}},
+		"host init":      {pids: map[string]int{"a": 22, "b": 1}},
+		"timeout":        {pids: map[string]int{"a": 22, "b": 33}, err: context.DeadlineExceeded},
+	} {
+		if got := partitionRoots(t.Context(), driver, names); got != nil {
+			t.Fatalf("%s accepted as ownership evidence: %v", name, got)
+		}
 	}
 }
 

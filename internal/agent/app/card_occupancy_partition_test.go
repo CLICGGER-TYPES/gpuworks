@@ -8,12 +8,16 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/agent/engine"
 	"gpuworks.ai/gpuworks/internal/agent/gpu"
+	agentruntime "gpuworks.ai/gpuworks/internal/agent/runtime"
+	"gpuworks.ai/gpuworks/internal/agent/runtime/kube"
+	"gpuworks.ai/gpuworks/internal/agent/runtime/kube/kubeapi/kubefake"
 	"gpuworks.ai/gpuworks/internal/agent/runtime/recording"
 	"gpuworks.ai/gpuworks/internal/proto"
 )
@@ -104,18 +108,19 @@ func (d *partitionRootDriver) RootPID(ctx context.Context, container string) (in
 	return d.lookup(ctx, container)
 }
 
+func partitionWorker(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command("sleep", "300")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	return cmd.Process.Pid
+}
+
 func TestPartitionGPUWorkersBelongToOneContainer(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("host PID ancestry uses Linux procfs")
-	}
-	worker := func() int {
-		t.Helper()
-		cmd := exec.Command("sleep", "300")
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-		return cmd.Process.Pid
 	}
 	cards := twoOwnedCards()
 	prober := &occupiedProber{FixedProber: gpu.FixedProber{VendorName: "nvidia", GPUs: cards}}
@@ -139,8 +144,8 @@ func TestPartitionGPUWorkersBelongToOneContainer(t *testing.T) {
 		n.CardHealthFindings(t.Context(), cards, true)
 		return cards[0].ForeignProcesses
 	}
-	stage0 := gpu.ComputeProcess{PID: worker(), PCIeBDF: cards[0].PCIeBDF, Name: "python", MemoryBytes: 8 << 30}
-	stage1 := gpu.ComputeProcess{PID: worker(), PCIeBDF: cards[0].PCIeBDF, Name: "python", MemoryBytes: 6 << 30}
+	stage0 := gpu.ComputeProcess{PID: partitionWorker(t), PCIeBDF: cards[0].PCIeBDF, Name: "python", MemoryBytes: 8 << 30}
+	stage1 := gpu.ComputeProcess{PID: partitionWorker(t), PCIeBDF: cards[0].PCIeBDF, Name: "python", MemoryBytes: 6 << 30}
 	external := gpu.ComputeProcess{PID: os.Getppid(), PCIeBDF: cards[0].PCIeBDF, Name: "python", MemoryBytes: 1 << 30}
 	read(stage0)
 	if got := read(stage0, stage1); len(got) != 1 || got[0].PID != stage1.PID {
@@ -159,6 +164,88 @@ func TestPartitionGPUWorkersBelongToOneContainer(t *testing.T) {
 	available = false
 	if got := read(stage0, stage1, external); len(got) != 2 {
 		t.Fatalf("lost ownership evidence: expected only one worker slot, got %+v", got)
+	}
+}
+
+type partitionImages struct {
+	kube.ImageStore
+	roots map[string]int
+}
+
+func (i partitionImages) InspectContainerPIDs(_ context.Context, ids []string) (map[string]int, error) {
+	found := make(map[string]int)
+	for _, id := range ids {
+		if pid, ok := i.roots[id]; ok {
+			found[id] = pid
+		}
+	}
+	return found, nil
+}
+
+// GWKS-1206: three vLLM engines and a single SGLang pod with both its main
+// process and scheduler in the GPU list. Use real Linux parent/child PIDs.
+func TestKubePartitionWorkersShareOnePod(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("host PID ancestry uses Linux procfs")
+	}
+	const ns, node = "gpuworks-system", "gpu-node"
+	srv := kubefake.New(t, ns, node)
+	roots := make(map[string]int)
+	driver := kube.New(kube.Options{API: srv.Client(), Namespace: ns, NodeName: node, Images: partitionImages{roots: roots}})
+	card := twoOwnedCards()[0]
+	prober := &occupiedProber{FixedProber: gpu.FixedProber{VendorName: "nvidia", GPUs: []proto.GPUInfo{card}}}
+	n := newNodeRuntime(slog.New(slog.DiscardHandler), driver, t.TempDir(), kube.DriverName, prober, nil)
+	var desired []proto.InstanceDesiredState
+	var sglangID string
+	for _, uuid := range []string{"vllm-a", "vllm-b", "vllm-c", "sglang"} {
+		name, err := driver.Run(t.Context(), agentruntime.WorkloadSpec{Name: "gpuworks-" + uuid, Image: "engine:1", HostNetwork: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		desired = append(desired, proto.InstanceDesiredState{UUID: uuid, DesiredState: "running", GPUIndexes: []int{card.Index}, VRAMLimitBytes: 8 << 30})
+		cid := strings.TrimPrefix(srv.Pod(ns, name).Status.ContainerStatuses[0].ContainerID, "containerd://")
+		if uuid == "sglang" {
+			sglangID = cid
+			roots[cid] = os.Getpid()
+			prober.procs = append(prober.procs, gpu.ComputeProcess{PID: partitionWorker(t), Name: "sglang::scheduler", PCIeBDF: card.PCIeBDF})
+		} else {
+			roots[cid] = partitionWorker(t)
+			prober.procs = append(prober.procs, gpu.ComputeProcess{PID: roots[cid], Name: "VLLM::EngineCore", PCIeBDF: card.PCIeBDF})
+		}
+	}
+	setup, cancel := context.WithCancel(t.Context())
+	cancel()
+	n.engine.SetDesiredFull(setup, desired)
+	read := func() []proto.CardProcess {
+		cards := []proto.GPUInfo{card}
+		n.CardHealthFindings(t.Context(), cards, true)
+		return cards[0].ForeignProcesses
+	}
+	if got := read(); len(got) != 0 {
+		t.Fatalf("one worker per partition: %+v", got)
+	}
+	main := gpu.ComputeProcess{PID: os.Getpid(), Name: "sglang", PCIeBDF: card.PCIeBDF, MemoryBytes: 1 << 30}
+	prober.procs = append(prober.procs, main)
+	if got := read(); len(got) != 0 {
+		t.Fatalf("SGLang main and scheduler in one pod, reported foreign: %+v", got)
+	}
+	// Incomplete evidence must bring back the conservative estimate. Once
+	// the lookup recovers, the stale warning expires on the normal schedule.
+	delete(roots, sglangID)
+	if got := read(); len(got) != 1 {
+		t.Fatalf("missing a container root, expected one unverified process: %+v", got)
+	}
+	roots[sglangID] = os.Getpid()
+	for round := 1; round <= occupancyReleaseRounds; round++ {
+		if got := read(); (len(got) == 0) != (round == occupancyReleaseRounds) {
+			t.Fatalf("unexpected foreign report on recovery round %d: %+v", round, got)
+		}
+	}
+	outside := main
+	outside.PID = os.Getppid()
+	prober.procs = append(prober.procs, outside)
+	if got := read(); len(got) != 1 || got[0].PID != outside.PID || got[0].MemoryBytes != outside.MemoryBytes {
+		t.Fatalf("only the unrelated same-name process should be foreign: %+v", got)
 	}
 }
 
