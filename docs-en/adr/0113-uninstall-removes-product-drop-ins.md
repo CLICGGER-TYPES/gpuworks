@@ -4,7 +4,7 @@ Date: 2026-12-03 · Status: Accepted, implemented. Supplements the install hooks
 
 - On 2026-12-03 the product owner decided four points: an edited product drop-in is removed on uninstall and listed in the plan (decision 5); open-source v26.12.0 is affected too, and the fix is backported to 26.12.1 (Consequences); `uninstall` refuses cluster members, and a host left with a failed join's `.join` marker gets manual steps only (decision 8); operator overrides that do not touch identity keep blocking uninstall (first item of What This ADR Does Not Do).
 - 2026-12-10: `serve` no longer reads the three old environment variables; the list in decision 2 stays.
-- 2026-12-12: decision 2 amended (GWKS-455), accepted by the product owner on 2026-12-17: the allowlist gains `TimeoutStopSec=`, for the enterprise `stop-timeout.conf` beside member units ([ADR 0112](0112-server-unit-kill-mode-mixed.md) decision 10, enterprise ADR 0053 decision 10).
+- 2026-12-12: decision 2 amended (GWKS-455), accepted by the product owner on 2026-12-17: the allowlist gains `TimeoutStopSec=`, for the enterprise `stop-timeout.conf` beside member units ([ADR 0112](0112-server-unit-kill-mode-mixed.md) decision 10, enterprise ADR 0055 decision 10).
 
 ## Background
 
@@ -87,7 +87,7 @@ The root cause is architectural: the core did not know which drop-ins the produc
 - Manual edits to a product drop-in are removed on uninstall, as they are overwritten on upgrade.
 - `uninstall` no longer goes on for cluster members and for hosts a failed join left marked; they are cleaned up by the manual steps until a member-removal command exists.
 
-<!-- translation-source-sha256: 9c6527905aecf0aefc4b5911793a6c9a06249075760308965eb63ceb6bb8c4c5 # ADR 0113: Uninstall Recognizes the Product's Own Drop-ins: It Removes Them by Declared Name, and Every Other `.conf` Still Refuses -->
+<!-- translation-source-sha256: f4377dbb7f4083dbfbf98f53725a8adfb8c8c09442505df491cff54966ccd127 # ADR 0113: Uninstall Recognizes the Product's Own Drop-ins: It Removes Them by Declared Name, and Every Other `.conf` Still Refuses -->
 
 <!-- translation-source-sha256: eda43e5a51a12ee0d7b7941b3e95a86ee4bff07afb4d0c1d8d06114f95101930 ## Background -->
 

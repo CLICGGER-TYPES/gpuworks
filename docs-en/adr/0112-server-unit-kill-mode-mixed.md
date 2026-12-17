@@ -79,8 +79,8 @@ The command-line `upgrade` always rewrites the unit and runs `daemon-reload` bef
 
     - **The tier comes from** the process: the installation's recorded tier, or for a joining member the one the cluster gave it in the join materials. A process without one (a single node, a single-member replica) counts as `standard`, and its bounds do not change.
     - **The unit.** `RenderUnit` writes the stop bound it is given, zero meaning 30 s, so the units of a single node and of `standard` and `slow-storage` members render byte for byte as before. launchd's `ExitTimeout` does not change (the helper runs on Linux only). The open-source side exports the whole server's stop bound, available in the default build too.
-    - **The enterprise half** is enterprise ADR 0053 decision 10: the `TimeoutStopSec` in a member's unit and the product drop-in `stop-timeout.conf` ([ADR 0113](0113-uninstall-removes-product-drop-ins.md) decision 2) both come from `app.MemberStopTimeout`.
-    - **Not part of this addition.** The total time a join's requests ask again on a 503 (still 90 s; it belongs to the join's timing); resuming a failed install from the step that failed (enterprise ADR 0053 decision 5); storage that stalls longer than any tier tolerates (ADR 0125's warning points it out, and scaling these bounds does not fix it).
+    - **The enterprise half** is enterprise ADR 0055 decision 10: the `TimeoutStopSec` in a member's unit and the product drop-in `stop-timeout.conf` ([ADR 0113](0113-uninstall-removes-product-drop-ins.md) decision 2) both come from `app.MemberStopTimeout`.
+    - **Not part of this addition.** The total time a join's requests ask again on a 503 (still 90 s; it belongs to the join's timing); resuming a failed install from the step that failed (enterprise ADR 0055 decision 5); storage that stalls longer than any tier tolerates (ADR 0125's warning points it out, and scaling these bounds does not fix it).
 
 ## Out of scope
 
@@ -112,7 +112,7 @@ The command-line `upgrade` always rewrites the unit and runs `daemon-reload` bef
 
 <!-- translation-source-sha256: 33e79f327152f1d9c8b3c20bc4518a14cb0a888dfe9f463b8d6d5b71957cf592 ## Background -->
 
-<!-- translation-source-sha256: a08a0a6587a77b2b0a264a7f039a4e91e0f07d17bd4071e4c067e1c26c04fb0f ## Decision -->
+<!-- translation-source-sha256: b18f5d640d5bb8073d03f2f2aa39de5e5da55c6a92d5414816323a78269937b2 ## Decision -->
 
 <!-- translation-source-sha256: 54511923bbd65c02b859fc65f313506e96ce1ecfc2a0cd067d5e0aa077a94942 ## Out of scope -->
 

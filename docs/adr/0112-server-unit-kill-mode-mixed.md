@@ -79,8 +79,8 @@ server 的单元原用默认的 `KillMode=control-group`：`systemctl stop` 把 
 
     - **档位的来源**是本进程的档位：安装记录的档位；加入中的成员用集群在加入材料里给的档位。没有档位的进程（单机、单成员副本库）按 `standard`，时限不变。
     - **单元。** `RenderUnit` 写给定的停止时限，零值即 30 s，所以单机与 `standard`、`slow-storage` 的成员渲染出的单元逐字不变。launchd 的 `ExitTimeout` 不变（辅助程序只在 Linux 上运行）。开源导出整个 server 的停止时限，默认构建里同样可用。
-    - **企业版的一半**是企业版 ADR 0053 决策 10：成员单元里的 `TimeoutStopSec` 与产品 drop-in `stop-timeout.conf`（[ADR 0113](0113-uninstall-removes-product-drop-ins.md) 决策 2）都取自 `app.MemberStopTimeout`。
-    - **不在本补充之内。** 加入的请求遇 503 的重试总长（仍是 90 s，属于加入的时序）；安装失败后从失败的步骤续跑（企业版 ADR 0053 决策 5）；停顿长过任何档位所能容忍的存储（ADR 0125 的告警指出它，放大这些时限不解决它）。
+    - **企业版的一半**是企业版 ADR 0055 决策 10：成员单元里的 `TimeoutStopSec` 与产品 drop-in `stop-timeout.conf`（[ADR 0113](0113-uninstall-removes-product-drop-ins.md) 决策 2）都取自 `app.MemberStopTimeout`。
+    - **不在本补充之内。** 加入的请求遇 503 的重试总长（仍是 90 s，属于加入的时序）；安装失败后从失败的步骤续跑（企业版 ADR 0055 决策 5）；停顿长过任何档位所能容忍的存储（ADR 0125 的告警指出它，放大这些时限不解决它）。
 
 ## 不做的事
 
