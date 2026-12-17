@@ -106,7 +106,7 @@ def apply_strict_patch(workspace: Path, patch_path: Path, dry_run: bool = False)
 
     if not dry_run:
         fwd = subprocess.run(
-            ["patch", "-p1", "-F0", "--batch"],
+            ["patch", "-p1", "-F0", "--batch", "--no-backup-if-mismatch"],
             cwd=str(workspace),
             input=patch_bytes,
             capture_output=True,

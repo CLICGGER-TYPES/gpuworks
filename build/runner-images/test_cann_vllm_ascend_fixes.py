@@ -153,23 +153,50 @@ class TestCannVllmAscendFixes(unittest.TestCase):
 
         class _ExtraCtx:
             max_tokens_across_dp = None
+            max_tokens_across_pcp = None
             num_tokens = None
+
+        class _FakeDpGroup:
+            def all_gather(self, x, dim=0):
+                ag_calls.append(("dp", x))
+                return x
 
         class _MoEPrepareOutput:
             def __init__(self, **kw):
                 self.kw = kw
 
         class _PrepareFinalize:
-            def __init__(self, *, ep_size=8, tp_size=8, dp_size=1, lora=None, apply_rw=False, experts_per_token=2):
+            def __init__(
+                self,
+                *,
+                ep_size=8,
+                tp_size=8,
+                dp_size=1,
+                pcp_size=1,
+                is_sp=True,
+                lora=None,
+                apply_rw=False,
+                experts_per_token=2,
+            ):
                 self.lora_context = lora
+                self._is_sp = is_sp
                 self.moe_config = types.SimpleNamespace(
                     ep_size=ep_size,
                     tp_size=tp_size,
                     dp_size=dp_size,
-                    pcp_size=1,
+                    pcp_size=pcp_size,
+                    dp_group=_FakeDpGroup(),
                     apply_router_weight_on_input=apply_rw,
                     experts_per_token=experts_per_token,
                 )
+
+            def _use_ep_sequence_parallel(self):
+                return self._is_sp
+
+            def prepare(self, hidden_states, router_logits, replace_allreduce=False, quant_type=_QuantType.NONE):
+                if self._use_ep_sequence_parallel():
+                    return self._prepare_with_ep_group(hidden_states, router_logits, quant_type)
+                return self._prepare_with_dp_group(hidden_states, router_logits, replace_allreduce)
 
             def _prepare_with_ep_group(self, hidden_states, router_logits, quant_type=_QuantType.NONE):
                 orig_ep_calls.append((hidden_states.shape[0], quant_type))
@@ -214,9 +241,9 @@ class TestCannVllmAscendFixes(unittest.TestCase):
             v4._patch_prepare_finalize_general(target_mod)
 
             # 1) Uneven local shard (512) with NO global count across ep_size=8 -> must NOT diverge, delegates to orig_ep
-            pf = _PrepareFinalize(ep_size=8, tp_size=8)
+            pf = _PrepareFinalize(ep_size=8, tp_size=8, dp_size=2)
             _ExtraCtx.max_tokens_across_dp = None
-            _ExtraCtx.num_tokens = None
+            _ExtraCtx.num_tokens = 1024  # local to DP rank: must NOT be trusted when dp_size > 1!
             self.assertEqual(pf._prepare_with_ep_group(_FakeTensor(512), _FakeTensor(512), _QuantType.W4A8), "ORIG_EP")
             self.assertEqual(quant_calls, [])
 
@@ -231,14 +258,22 @@ class TestCannVllmAscendFixes(unittest.TestCase):
             # 3) can_pre_quant guard (lora_context set or apply_router_weight_on_input=True or experts_per_token==1)
             quant_calls.clear()
             for bad_pf in (
-                _PrepareFinalize(lora="active"),
-                _PrepareFinalize(apply_rw=True),
-                _PrepareFinalize(experts_per_token=1),
+                _PrepareFinalize(dp_size=2, lora="active"),
+                _PrepareFinalize(dp_size=2, apply_rw=True),
+                _PrepareFinalize(dp_size=2, experts_per_token=1),
             ):
                 self.assertEqual(bad_pf._prepare_with_ep_group(_FakeTensor(1024), _FakeTensor(1024), _QuantType.W4A8), "ORIG_EP")
             self.assertEqual(quant_calls, [])
 
-            # 4) replace_allreduce=True in _prepare_with_dp_group must delegate to orig_dp (never silently ignored)
+            # 4) prepare() must forward quant_type to _prepare_with_dp_group (upstream dropped quant_type!)
+            dp_pf = _PrepareFinalize(ep_size=2, tp_size=1, dp_size=2, is_sp=False)
+            _ExtraCtx.max_tokens_across_dp = 1024
+            dp_res = dp_pf.prepare(_FakeTensor(1024), _FakeTensor(1024), replace_allreduce=False, quant_type=_QuantType.W4A8)
+            self.assertIsInstance(dp_res, _MoEPrepareOutput)
+            self.assertEqual(quant_calls, [1024])
+            self.assertIsNotNone(dp_res.kw["pertoken_scale"])
+
+            # 5) replace_allreduce=True in _prepare_with_dp_group must delegate to orig_dp (never silently ignored)
             self.assertEqual(
                 pf._prepare_with_dp_group(_FakeTensor(1024), _FakeTensor(1024), replace_allreduce=True, quant_type=_QuantType.W4A8),
                 "ORIG_DP",
@@ -261,6 +296,62 @@ class TestCannVllmAscendFixes(unittest.TestCase):
                 os.environ.pop("ENABLE_GENERAL_PATCHES", None)
             else:
                 os.environ["ENABLE_GENERAL_PATCHES"] = old_en
+
+        # _patch_dspark_skip behavioral check: dp_size=1 skips non-final prefill chunks; dp_size>1 never skips
+        propose_calls = []
+
+        class _FakeSpeculator:
+            def __init__(self, dp_size: int):
+                self.vllm_config = types.SimpleNamespace(parallel_config=types.SimpleNamespace(data_parallel_size=dp_size))
+                self.draft_tokens = ["SKIP_DRAFT_0", "SKIP_DRAFT_1"]
+
+            def propose(self, input_batch, *args, dummy_run=False, is_profile=False, num_speculative_tokens=None, **kwargs):
+                propose_calls.append((input_batch.num_reqs, num_speculative_tokens))
+                return "ORIG_PROPOSE"
+
+        fake_np = types.ModuleType("numpy")
+        fake_np.all = lambda seq: all(seq)
+        fake_np.diff = lambda seq: [seq[i + 1] - seq[i] for i in range(len(seq) - 1)]
+
+        class _Arr(list):
+            def __add__(self, other):
+                return _Arr([a + b for a, b in zip(self, other)])
+
+            def __sub__(self, other):
+                return _Arr([a - b for a, b in zip(self, other)])
+
+            def __gt__(self, scalar):
+                return [a > scalar for a in self]
+
+            def __getitem__(self, idx):
+                res = super().__getitem__(idx)
+                return _Arr(res) if isinstance(res, list) else res
+
+        saved_np = sys.modules.get("numpy")
+        sys.modules["numpy"] = fake_np
+        try:
+            spec_mod = types.SimpleNamespace(AscendDSparkSpeculator=_FakeSpeculator)
+            v4._patch_dspark_skip(spec_mod)
+
+            # Non-final chunk with rem = 2048 - 512 = 1536 > 256
+            batch_far = types.SimpleNamespace(
+                num_reqs=1,
+                is_prefilling_np=_Arr([True]),
+                prefill_len_np=_Arr([2048]),
+                num_computed_prefill_tokens_np=_Arr([0]),
+                query_start_loc_np=_Arr([0, 512]),
+            )
+            # dp=1 skips propose and returns draft_tokens[:1]
+            self.assertEqual(_FakeSpeculator(dp_size=1).propose(batch_far, num_speculative_tokens=5), ["SKIP_DRAFT_0"])
+            self.assertEqual(propose_calls, [])
+            # dp=2 must NOT skip (prevents DP collective deadlock)
+            self.assertEqual(_FakeSpeculator(dp_size=2).propose(batch_far, num_speculative_tokens=5), "ORIG_PROPOSE")
+            self.assertEqual(propose_calls, [(1, 5)])
+        finally:
+            if saved_np is None:
+                sys.modules.pop("numpy", None)
+            else:
+                sys.modules["numpy"] = saved_np
 
         # _patch_quant_q must tolerate missing attributes gracefully
         v4._patch_quant_q(types.SimpleNamespace())

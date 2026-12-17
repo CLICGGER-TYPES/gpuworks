@@ -118,18 +118,33 @@ def _patch_prepare_finalize_general(mod):
             and getattr(self.moe_config, "experts_per_token", 2) > 1
         )
 
+    def _prepare_opt(self, hidden_states, router_logits, replace_allreduce=False, quant_type=QuantType.NONE):
+        if self._use_ep_sequence_parallel():
+            return self._prepare_with_ep_group(hidden_states, router_logits, quant_type)
+        return self._prepare_with_dp_group(
+            hidden_states,
+            router_logits,
+            replace_allreduce=replace_allreduce,
+            quant_type=quant_type,
+        )
+
     def _prepare_with_ep_group_opt(self, hidden_states, router_logits, quant_type=QuantType.NONE):
-        # Use a globally rank-consistent token count to decide collective path (3-AG INT8 vs 2-AG BF16)
-        # so uneven local shards across EP/TP ranks (e.g. 512 vs 511) can never deadlock.
-        global_tokens = getattr(_EXTRA_CTX, "max_tokens_across_dp", None)
-        if global_tokens is None:
+        # Use a globally rank-consistent token count for the active parallel group
+        # so uneven local shards across EP/DP/PCP/TP ranks can never diverge collectives.
+        dp_size = getattr(self.moe_config, "dp_size", 1)
+        pcp_size = getattr(self.moe_config, "pcp_size", 1)
+        if dp_size > 1:
+            global_tokens = getattr(_EXTRA_CTX, "max_tokens_across_dp", None)
+        elif pcp_size > 1:
+            global_tokens = getattr(_EXTRA_CTX, "max_tokens_across_pcp", None)
+        else:
             global_tokens = getattr(_EXTRA_CTX, "num_tokens", None)
-        if (
-            global_tokens is None
-            and getattr(self.moe_config, "ep_size", 1) == 1
-            and getattr(self.moe_config, "tp_size", 1) == 1
-        ):
-            global_tokens = hidden_states.shape[0]
+            if (
+                global_tokens is None
+                and getattr(self.moe_config, "ep_size", 1) == 1
+                and getattr(self.moe_config, "tp_size", 1) == 1
+            ):
+                global_tokens = hidden_states.shape[0]
         if (
             _can_pre_quant(self)
             and quant_type == QuantType.W4A8
@@ -213,6 +228,7 @@ def _patch_prepare_finalize_general(mod):
             pertoken_scale=pertoken_scale,
         )
 
+    cls.prepare = _prepare_opt
     cls._prepare_with_ep_group = _prepare_with_ep_group_opt
     cls._prepare_with_dp_group = _prepare_with_dp_group_opt
     if _is_rank0():
