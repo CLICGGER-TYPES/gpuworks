@@ -245,6 +245,12 @@ func (b batchRoots) PartitionRootPIDs(context.Context, []string) (map[string]int
 	return b.pids, b.err
 }
 
+type singleRoots batchRoots
+
+func (s singleRoots) RootPID(_ context.Context, name string) (int, error) {
+	return s.pids[name], s.err
+}
+
 func TestPartitionRootsRequireDistinctLiveRootsForEveryWorkload(t *testing.T) {
 	names := []string{"a", "b"}
 	for name, driver := range map[string]batchRoots{
@@ -256,6 +262,9 @@ func TestPartitionRootsRequireDistinctLiveRootsForEveryWorkload(t *testing.T) {
 	} {
 		if got := partitionRoots(t.Context(), driver, names); got != nil {
 			t.Fatalf("%s accepted as ownership evidence: %v", name, got)
+		}
+		if got := partitionRoots(t.Context(), singleRoots(driver), names); got != nil {
+			t.Fatalf("%s accepted from individual lookups: %v", name, got)
 		}
 	}
 }

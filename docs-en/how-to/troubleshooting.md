@@ -641,7 +641,7 @@ A card passed through to a virtual machine or without a driver is not this node'
 
 ### Card Is in Use by Processes Outside the Platform
 
-A card marked “In use outside the platform” has compute processes that the platform did not start (such as a vLLM process started by a user).
+A card marked “In use outside the platform” has compute processes the agent classified as external, such as a vLLM process started by a user.
 The card takes no whole-card deployment until these processes exit; hover to see process names and GPU memory usage. After they exit, the card is released only once 3 readings in a row (about 3 minutes) find it free,
 and until then it still shows the processes last seen: a job somebody starts and stops every minute would otherwise move the card in and out of scheduling with every report. The agent does not make this determination just after restarting, before it receives
 which instances it should run—otherwise its own instances would be treated as external processes. It also skips this check if probing failed in the current round;
@@ -663,10 +663,17 @@ A deployment is admitted by the memory left: the card's total, less what the pro
 less the headroom kept beside them (5% of the card, at least 4 GiB), less what the platform's instances already claim, must cover the deployment's memory limit plus the partition overhead.
 When it does not fit, the refusal (`no_fit`) lists what the processes hold and the headroom, and in the deploy form the card can be picked only for such a deployment. A card without scheduling enabled is still not shared, even when picked,
 and is refused as “In use outside the platform”, for: a whole-card deployment; a process the vendor tool gives no memory figure for, or a card Kubernetes gave to another pod
-(what such use may grow to is not known); and a node whose agent is older—sharing needs an agent that, once a platform instance is on the card, keeps reporting the outside processes that were already there
-(each of the platform's engines keeps one process on the card, so processes beyond the number of platform instances there are foreign, including a workload restarted under a new PID or a job started beside ours; a process that exits still has its memory held back until 3 free readings in a row) until every platform instance there sleeps or has left and the card is examined in full again, and keeps that record in its state directory across restarts; an older agent drops them once the first instance starts, and the card would read as free.
-A deployment that sleeps is not placed on such a card either (`held_outside_platform_sleep`): while those processes run, a sleeping instance could not be woken there.
-A card holding only partition instances is read by the same slot rule by a newer agent, so an outside process that starts there later is reported too; a card holding a whole-card instance that was never shared with outside processes is not read this way: a process that appears there is not reported as outside the platform, since the agent cannot tell it from its own instance's. On a held card whose outside use is unknown, raising a dGPU quota in place is refused, and the GPU list shows no available memory. The rationale is in [ADR 0068](../adr/0068-partitions-share-cards-with-foreign-processes-by-memory.md).
+(what such use may grow to is not known), or a node running an older agent. An older agent drops the record of external processes when the first platform instance starts, so the card appears free.
+An agent that supports sharing keeps reporting those processes until all platform instances on the card have gone to sleep or left and the agent checks the card in full again. The agent keeps the record in its state directory across restarts.
+A deployment that sleeps is also excluded (`held_outside_platform_sleep`). Its instances could not wake up on that card while the external processes were still running.
+
+**Why can 4 dGPU instances have 5 GPU processes?** One instance can run several processes. On a card running only partition instances, agents that support ownership checks try to identify which processes belong to each instance when processes outnumber instances or the previous report showed external activity.
+For example, on Kubernetes with containerd, the agent can look up the host PID of the root process in each instance pod's `engine` container and trace the process tree.
+Once verified, the SGLang main process and scheduler in the same container both count as platform processes. The agent still reports an independent process with the same name as external and tracks external jobs that start later or restart with a new PID.
+If the lookup times out, a container PID is missing, or the process tree is incomplete, the agent estimates ownership using at most one process per instance. It may report additional processes as external.
+Once verification resumes, the agent clears the previous record after 3 consecutive readings with no external processes.
+
+On a card running a whole-card instance that has never shared the card with external processes, the agent cannot tell who owns a new process and does not report it as external. On a held card whose outside use is unknown, raising a dGPU quota in place is refused, and the GPU list shows no available memory. The rationale is in [ADR 0068](../adr/0068-partitions-share-cards-with-foreign-processes-by-memory.md).
 
 **Slow inference: check the instance's shared-card note**. When an instance's cards are shared with processes outside the platform, the instance panel's "Notes" names the cards and how much memory the outside processes hold (`INSTANCE_CARD_SHARED_OUTSIDE`, or `..._UNKNOWN` when that is not known):
 memory is isolated, but compute and bandwidth are shared with them, which can slow inference. The note appears at the next refresh after the processes are reported, and goes once they leave and the card is released.
@@ -1250,7 +1257,7 @@ While it waits for the health check of a container it has just created, the agen
 
 No stall is declared in these cases, and the start timeout remains the limit:
 
-- **A signal cannot be observed**: an instance with no card; cards whose metrics cannot be read, lack memory or utilization, or whose memory is the host's pool (unified memory); runtimes that cannot name the container's processes (nerdctl, kube); processes whose read and write counters cannot be read (an agent that is not root while the container's processes are, or a kernel without task I/O accounting). So only single-node instances on docker and udocker are declared stalled.
+- **A signal cannot be observed**: an instance with no card; cards whose metrics cannot be read, lack memory or utilization, or whose memory is the host's pool (unified memory); runtimes that do not supply process information to the startup stall detector (nerdctl, kube); processes whose read and write counters cannot be read (an agent that is not root while the container's processes are, or a kernel without task I/O accounting). So only single-node instances on docker and udocker are declared stalled.
 - **It may be waiting for someone else**: the ranks of a multi-node deployment; any time while another instance on the same node is being started or stopped.
 - **It is not a new start**: a container adopted after an agent restart, and an engine that was ready once and is recovering.
 - **Too few observations**: a verdict needs at least 10 observations in a row that found nothing moving, none more than 3 minutes after the one before; a longer gap starts the count over.
@@ -1732,7 +1739,7 @@ When filing an issue or asking for help, attach a [diagnostics archive](#无法�
 
 <!-- translation-source-sha256: f21b0e1066763e69c4b7a21b31d457963df4ad672a72d602f692c25d3260ec54 ### Enabling or Disabling Scheduling on a Card by Hand -->
 
-<!-- translation-source-sha256: ea953d23612e21c2dd6138b94e0c8e87f6b306c392842579fed602afacdcca64 ### Card Is in Use by Processes Outside the Platform -->
+<!-- translation-source-sha256: 0d9958c510d808ea6b49936ece1adb98e71ca9e92b6be80d9f79ded5a37ef74c ### Card Is in Use by Processes Outside the Platform -->
 
 <!-- translation-source-sha256: 13f5bcd92b822ca98eee304c3b8abb770dc00adaaf99922bfd175f416305b74f ### Diagnosis Finds an Unrecognized Accelerator -->
 
@@ -1784,7 +1791,7 @@ When filing an issue or asking for help, attach a [diagnostics archive](#无法�
 
 <!-- translation-source-sha256: e1d5d8802656ff8ba1315b1c00583c96ddad43bc3cc3b74b55dc91d2379525db ### Insufficient GPU Memory or an Incorrect Startup Command -->
 
-<!-- translation-source-sha256: a8500622a26910b2a9e68112161e73a389f60a6434d476b2bb423090c5cfa44c ### Distinguish the Two Startup Timeouts -->
+<!-- translation-source-sha256: 49412c0c530c265898495f1fa33852369a18f632e3bca7fe3a072c9526abebbf ### Distinguish the Two Startup Timeouts -->
 
 <!-- translation-source-sha256: 9fc0546899e8801217945461926cdfddbf92aeaebba15b22768f0392951830e5 ### Container Exits After Reaching Running -->
 

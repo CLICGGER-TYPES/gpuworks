@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +24,8 @@ func (d *Driver) InspectContainerPIDs(ctx context.Context, ids []string) (map[st
 		return nil, fmt.Errorf("no container IDs to inspect")
 	}
 	args := []string{"container", "inspect", "--format", "{{.ID}} {{.State.Running}} {{.State.Pid}}", "--"}
-	out, err := d.output(ctx, 10*time.Second, append(args, ids...)...)
+	// A successful inspect can also warn on stderr about unrelated fields.
+	out, err := d.commandOutput(ctx, 10*time.Second, append(args, ids...), (*exec.Cmd).Output)
 	if err != nil {
 		return nil, err
 	}

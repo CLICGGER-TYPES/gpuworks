@@ -521,17 +521,21 @@ func splitOutputLines(out string) []string {
 // output runs nerdctl (namespace-scoped) with a timeout and returns combined
 // output.
 func (d *Driver) output(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
+	return d.commandOutput(ctx, timeout, args, (*exec.Cmd).CombinedOutput)
+}
+
+func (d *Driver) commandOutput(ctx context.Context, timeout time.Duration, args []string, read func(*exec.Cmd) ([]byte, error)) (string, error) {
 	full := append([]string{"-n", d.ns}, args...)
 	slog.Debug("runtime command", "runtime", "nerdctl", "args", commandlog.Argv(full))
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "nerdctl", full...).CombinedOutput()
+	out, err := read(exec.CommandContext(ctx, "nerdctl", full...))
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if len(msg) > 400 {
-			msg = msg[len(msg)-400:]
+		diagnostic := out
+		if exit, ok := err.(*exec.ExitError); ok && len(exit.Stderr) > 0 {
+			diagnostic = exit.Stderr
 		}
-		slog.Warn("runtime command failed", "runtime", "nerdctl", "args", commandlog.Argv(full), "err", err, "stderr_tail", msg)
+		slog.Warn("runtime command failed", "runtime", "nerdctl", "args", commandlog.Argv(full), "err", err, "stderr_tail", tailOutput(string(diagnostic), 400))
 	}
 	return string(out), err
 }

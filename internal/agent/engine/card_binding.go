@@ -205,6 +205,13 @@ func (e *Engine) PartitionProcessPIDs(ctx context.Context, card proto.GPUInfo, s
 
 func partitionRoots(ctx context.Context, driver runtime.Driver, names []string) map[int]bool {
 	roots := make(map[int]bool, len(names))
+	addRoot := func(pid int) bool {
+		if pid <= 1 || roots[pid] {
+			return false
+		}
+		roots[pid] = true
+		return true
+	}
 	switch d := driver.(type) {
 	case partitionRooter:
 		byName, err := d.PartitionRootPIDs(ctx, names)
@@ -212,19 +219,16 @@ func partitionRoots(ctx context.Context, driver runtime.Driver, names []string) 
 			return nil
 		}
 		for _, name := range names {
-			pid := byName[name]
-			if pid <= 1 || roots[pid] {
+			if !addRoot(byName[name]) {
 				return nil
 			}
-			roots[pid] = true
 		}
 	case runtime.ProcessRooter:
 		for _, name := range names {
 			pid, err := d.RootPID(ctx, name)
-			if err != nil || pid <= 1 || roots[pid] {
+			if err != nil || !addRoot(pid) {
 				return nil
 			}
-			roots[pid] = true
 		}
 	default:
 		return nil
