@@ -141,7 +141,7 @@ def install_ascendc_kernels(workspace: Path, dry_run: bool = False) -> dict:
 
     qli_targets = [
         build_root / "src" / "vllm_ascend_quant_lightning_indexer_v2" / "op_kernel" / "arch22",
-        csrc / "attention" / "vllm_ascend_quant_lightning_indexer_v2" / "op_kernel" / "arch22",
+        csrc / "attention" / "quant_lightning_indexer_v2" / "op_kernel" / "arch22",
     ]
     fqlim_targets = [
         build_root / "src" / "fused_quant_lightning_indexer_manage" / "op_kernel",
