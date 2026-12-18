@@ -92,13 +92,29 @@ func (g GPU) unclaimed() int64 { return g.MemoryTotal - g.AllocatedBytes - g.Sle
 func (g GPU) Empty() bool { return g.AllocatedBytes <= 0 }
 
 // CapacityFor is the memory this GPU offers a request: its unclaimed memory when
-// the request shares the GPU (a dGPU memory limit), or the engine's
-// utilization-adjusted total when the request takes the GPU whole. A whole-GPU
-// request must still pass the residue check in UsableFor: vLLM needs that
-// utilization amount free before it can start.
+// the request shares the GPU (a dGPU memory limit), the full card when an
+// explicit placement contract applies to an engine that does not size itself by
+// utilization (ContractUsesFullCard), or the engine's utilization-adjusted
+// total when the request takes the GPU whole. A whole-GPU request must still
+// pass the residue check in UsableFor: vLLM needs that utilization amount free
+// before it can start.
 func (g GPU) CapacityFor(req Request) int64 {
 	if req.PerGPULimitBytes > 0 || g.SharedByMemory {
 		return g.Available()
+	}
+	if req.fullCardContract {
+		return g.MemoryTotal
+	}
+	return int64(float64(g.MemoryTotal) * req.GPUMemUtil)
+}
+
+// startupReservation is the free memory a whole-GPU candidate requires at
+// startup beside any sleeping residue: for utilization-sized engines, their
+// utilization share of the card; for an explicit full-card placement contract,
+// the contracted per-device need itself.
+func (g GPU) startupReservation(req Request, need int64) int64 {
+	if req.fullCardContract {
+		return need
 	}
 	return int64(float64(g.MemoryTotal) * req.GPUMemUtil)
 }
@@ -144,8 +160,7 @@ func (g GPU) UsableFor(req Request, need int64) bool {
 	// zero-need pass is structural eligibility; defer this check until the real
 	// candidate requirement is known so the explanation can name the residue.
 	if req.PerGPULimitBytes == 0 && !g.SharedByMemory && need > 0 && g.SleepingBytes > 0 {
-		startupReservation := int64(float64(g.MemoryTotal) * req.GPUMemUtil)
-		if startupReservation > g.MemoryTotal-g.SleepingBytes {
+		if g.startupReservation(req, need) > g.MemoryTotal-g.SleepingBytes {
 			return false
 		}
 	}
@@ -235,6 +250,13 @@ type Request struct {
 	// itself (vLLM, SGLang); on a GPU shared by memory that share, not only
 	// its startup need, is what it claims (GPU.Claim).
 	UtilizationIsShare bool
+	// ContractUsesFullCard says an explicit per-device memory requirement from
+	// EvaluateCandidate is compared against the full card rather than
+	// MemoryTotal × GPUMemUtil. Engines without a gpu_memory_utilization
+	// parameter (such as callable) set this so templates declaring >90% VRAM
+	// are not capped by the engine profile's placeholder default utilization.
+	ContractUsesFullCard bool
+	fullCardContract     bool
 	// Features are the platform features the deployment needs beyond running
 	// its engine; a node whose vendor lacks one is filtered out.
 	Features []accelerator.Feature

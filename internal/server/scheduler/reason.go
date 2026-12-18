@@ -167,8 +167,8 @@ func memoryContractHint(req Request, binding GPU, required int64) bool {
 // reasonSleepResidueBlocksStartup explains the distinct whole-GPU failure
 // where the request itself fits the utilization capacity, but the engine cannot
 // reserve that capacity while a sleeping instance still owns its residue.
-func reasonSleepResidueBlocksStartup(req Request, g GPU) Reason {
-	startup := int64(float64(g.MemoryTotal) * req.GPUMemUtil)
+func reasonSleepResidueBlocksStartup(req Request, g GPU, need int64) Reason {
+	startup := g.startupReservation(req, need)
 	available := g.MemoryTotal - g.SleepingBytes
 	return Reason{Code: ReasonSleepResidueBlocksStartup, Params: map[string]any{
 		"startup_bytes":          startup,
@@ -194,8 +194,7 @@ func sleepResidueBlock(req Request, gpus []GPU, tp int, need int64) (Reason, boo
 		if !g.QualifiesFor(req) || g.SleepingBytes <= 0 || g.CapacityFor(req) < need {
 			continue
 		}
-		startup := int64(float64(g.MemoryTotal) * req.GPUMemUtil)
-		if startup <= g.MemoryTotal-g.SleepingBytes {
+		if g.startupReservation(req, need) <= g.MemoryTotal-g.SleepingBytes {
 			continue
 		}
 		if blocked == 0 {
@@ -206,7 +205,7 @@ func sleepResidueBlock(req Request, gpus []GPU, tp int, need int64) (Reason, boo
 	if blocked < tp {
 		return Reason{}, false
 	}
-	return reasonSleepResidueBlocksStartup(req, first), true
+	return reasonSleepResidueBlocksStartup(req, first, need), true
 }
 
 // reasonPlacementRejected rejects a GPU group because the catalog's placement

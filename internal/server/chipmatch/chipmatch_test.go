@@ -164,3 +164,29 @@ func TestDecodePredicateAndUnsupportedKeepArchID(t *testing.T) {
 		t.Fatalf("different-arch unsupported rule vetoed gfx1151: %+v", selection)
 	}
 }
+
+func TestPredicateConstrainsSuppliedFacts(t *testing.T) {
+	tests := []struct {
+		name      string
+		gpu       GPU
+		predicate Predicate
+		want      bool
+	}{
+		{"vendor-only apple", GPU{Name: "NoSuchChipXYZ"}, Predicate{Vendor: "apple"}, false},
+		{"vendor-only nvidia", GPU{Name: "NoSuchChipXYZ"}, Predicate{Vendor: "nvidia"}, false},
+		{"name predicate without supplied name", GPU{}, Predicate{Vendor: "ascend", Name: "910B"}, false},
+		{"name predicate constrains name", GPU{Name: "NoSuchChipXYZ"}, Predicate{Vendor: "ascend", Name: "910B"}, true},
+		{"arch_id without supplied arch", GPU{Name: "NoSuchChipXYZ"}, Predicate{Vendor: "amd", ArchID: "gfx1151"}, false},
+		{"arch_id with supplied arch", GPU{Name: "NoSuchChipXYZ", ArchID: "gfx1151"}, Predicate{Vendor: "amd", ArchID: "gfx1151"}, true},
+		{"nvidia cc without supplied cc", GPU{Name: "NoSuchChipXYZ"}, Predicate{Vendor: "nvidia", CC: "<8.9"}, false},
+		{"nvidia cc with supplied cc", GPU{Name: "NoSuchChipXYZ", CC: 9.0}, Predicate{Vendor: "nvidia", CC: ">=8.0"}, true},
+		{"non-nvidia cc ignored", GPU{Name: "NoSuchChipXYZ", CC: 9.0}, Predicate{Vendor: "amd", CC: ">=8.0"}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.predicate.ConstrainsSuppliedFacts(tc.gpu); got != tc.want {
+				t.Fatalf("ConstrainsSuppliedFacts(%+v, %+v) = %v, want %v", tc.predicate, tc.gpu, got, tc.want)
+			}
+		})
+	}
+}

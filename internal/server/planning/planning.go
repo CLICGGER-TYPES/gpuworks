@@ -330,6 +330,7 @@ func (in Input) Evaluate(st *store.Store) Output {
 		KVDiskMinKernel:        in.KVDiskMinKernel,
 		Features:               requestedInputFeaturesForVendor(in, snap.Vendor),
 		UtilizationIsShare:     deploy.UtilizationSizesMemory(in.Engine),
+		ContractUsesFullCard:   !deploy.UtilizationSizesMemory(in.Engine),
 	}
 	req.Parallel = in.Parallel
 	if !in.Parallel.Stated() && strings.TrimSpace(in.PlacementResolver) != "" && len(in.GPUIndexes) > 0 {
@@ -390,7 +391,7 @@ func (in Input) Evaluate(st *store.Store) Output {
 		KVDtype: kvDtype, Dtype: in.Quick.Dtype, KVBytesPerToken: in.KVBytesPerToken,
 		ReserveBytes: reserve,
 		MaxModelLen:  maxLen, TP: tp,
-		GPUMemUtil: util, VRAMLimitBytes: in.VRAMLimitBytes,
+		GPUMemUtil: breakdownGPUMemUtil(util, runtimeMemoryBytesPerGPU, req.ContractUsesFullCard), VRAMLimitBytes: in.VRAMLimitBytes,
 		GPUCapacityBytes:         selectedGPUCapacity(in.Node, out.Result.Plan),
 		RuntimeMemoryBytesPerGPU: runtimeMemoryBytesPerGPU,
 	})

@@ -54,6 +54,9 @@ func matchingTemplateSpecs(model store.InferenceModel, gpu chipmatch.GPU) ([]sto
 			if !strings.EqualFold(predicate.Vendor, vendor) {
 				continue
 			}
+			if gpu.Vendor == "" && !predicate.ConstrainsSuppliedFacts(gpu) {
+				continue
+			}
 			candidates = append(candidates, chipmatch.Spec{Name: row.Name, Quantization: row.Quantization, GPUs: predicate})
 			rows = append(rows, row)
 		}

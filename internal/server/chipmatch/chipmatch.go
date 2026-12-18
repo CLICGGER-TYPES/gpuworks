@@ -36,6 +36,24 @@ type Predicate struct {
 	ArchID string `json:"arch_id,omitempty"`
 }
 
+// ConstrainsSuppliedFacts reports whether predicate constrains at least one
+// non-vendor GPU attribute that gpu actually supplies (name, arch_id, or
+// NVIDIA compute capability). Callers probing declared spec vendors for a
+// vendorless GPU query use this to ensure vendor-only or unconstrained
+// predicates never match an unknown GPU name via a synthesized vendor.
+func (predicate Predicate) ConstrainsSuppliedFacts(gpu GPU) bool {
+	if strings.TrimSpace(predicate.Name) != "" && strings.TrimSpace(gpu.Name) != "" {
+		return true
+	}
+	if strings.TrimSpace(predicate.ArchID) != "" && strings.TrimSpace(gpu.ArchID) != "" {
+		return true
+	}
+	if strings.TrimSpace(predicate.CC) != "" && normalize(predicate.Vendor) == accelerator.VendorNVIDIA && gpu.CC > 0 {
+		return true
+	}
+	return false
+}
+
 // Spec is the matching subset of a flat inference spec. Indexes returned by
 // Select refer to the caller-provided slice so callers can retain their own
 // catalog model without coupling it to this package.

@@ -340,6 +340,9 @@ func filterInferenceModels(models []store.InferenceModel, r *http.Request) ([]st
 		}
 	}
 	normalizedGPUName := accelerator.NormalizeGPUName(gpuName)
+	if vendor == "" && gpuName != "" {
+		vendor = hardwarecatalog.SuggestVendorHint(gpuName)
+	}
 	var result []store.InferenceModel
 	for _, model := range models {
 		if query != "" && !strings.Contains(strings.ToLower(model.ModelID+" "+model.DisplayTitle), query) {

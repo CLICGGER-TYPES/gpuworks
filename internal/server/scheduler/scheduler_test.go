@@ -617,3 +617,153 @@ func TestSchedulePlansAClaimOnAGPUSharedByMemory(t *testing.T) {
 		t.Fatalf("plain card plan = %+v", result.Plan)
 	}
 }
+
+func TestScheduleContractUsesFullCardForCallableNotUtilizationSizedEngines(t *testing.T) {
+	const (
+		rtx4090MiB      = 49140
+		rtx3090MiB      = 24576
+		contract4090MiB = 45056 // 44.0 GiB (> 0.9 * 49140 MiB = 44226 MiB)
+		contract3090MiB = 22528 // 22.0 GiB (> 0.9 * 24576 MiB = 22118 MiB)
+		exceeds4090MiB  = 50000 // > 49140 MiB
+		mib             = 1 << 20
+	)
+	node4090 := NodeSnapshot{
+		UUID: "rtx-4090-48g", DtypeSupported: true, DiskAvailBytes: 1 << 50,
+		GPUs: []GPU{{Index: 0, MemoryTotal: rtx4090MiB * mib, Schedulable: true}},
+	}
+	baseReq := Request{
+		WeightBytes: 60 * giB, AllowedTPs: []int{1}, GPUMemUtil: 0.9,
+		EvaluateCandidate: func([]GPU) CandidateEvaluation {
+			return CandidateEvaluation{GPUMemoryBytesPerDevice: contract4090MiB * mib}
+		},
+	}
+
+	// Utilization-sized engines (ContractUsesFullCard=false) still cap at GPUMemUtil (0.9).
+	if res := Schedule(baseReq, node4090); res.OK || res.Message.Code != ReasonNoFit {
+		t.Fatalf("utilization-sized engine unexpectedly bypassed 0.9 cap: %+v", res)
+	}
+
+	// Callable (ContractUsesFullCard=true) compares explicit contract against full card.
+	callableReq := baseReq
+	callableReq.ContractUsesFullCard = true
+	res := Schedule(callableReq, node4090)
+	if !res.OK || res.Plan == nil || res.Plan.PerGPUBytes != contract4090MiB*mib {
+		t.Fatalf("callable 44 GiB contract on 48 GiB card failed: %+v", res)
+	}
+
+	// 2x3090 (24576 MiB each) with 22.0 GiB per-card contract also fits.
+	node3090 := NodeSnapshot{
+		UUID: "2x-rtx-3090", DtypeSupported: true, DiskAvailBytes: 1 << 50,
+		GPUs: []GPU{
+			{Index: 0, MemoryTotal: rtx3090MiB * mib, Schedulable: true},
+			{Index: 1, MemoryTotal: rtx3090MiB * mib, Schedulable: true},
+		},
+	}
+	req3090 := Request{
+		WeightBytes: 60 * giB, AllowedTPs: []int{1, 2}, GPUMemUtil: 0.9, ContractUsesFullCard: true,
+		EvaluateCandidate: func(gpus []GPU) CandidateEvaluation {
+			if len(gpus) != 2 {
+				return CandidateEvaluation{RejectionReason: "requires 2 GPUs"}
+			}
+			return CandidateEvaluation{GPUMemoryBytesPerDevice: contract3090MiB * mib}
+		},
+	}
+	if res := Schedule(req3090, node3090); !res.OK || res.Plan == nil || res.Plan.TP != 2 || res.Plan.PerGPUBytes != contract3090MiB*mib {
+		t.Fatalf("callable 2x22 GiB contract on 2x24 GiB failed: %+v", res)
+	}
+
+	// Exceeding full card still fails with no_fit and reports full card capacity (not 0.9x).
+	overReq := callableReq
+	overReq.EvaluateCandidate = func([]GPU) CandidateEvaluation {
+		return CandidateEvaluation{GPUMemoryBytesPerDevice: exceeds4090MiB * mib}
+	}
+	over := Schedule(overReq, node4090)
+	if over.OK || over.Message.Code != ReasonNoFit {
+		t.Fatalf("contract exceeding full card = %+v, want no_fit", over)
+	}
+	if got := over.Message.Params["available_bytes"]; got != int64(rtx4090MiB*mib) {
+		t.Fatalf("available_bytes = %#v, want full card %d", got, int64(rtx4090MiB*mib))
+	}
+	if got := over.Message.Params["gpu_memory_utilization"]; got != float64(1) {
+		t.Fatalf("gpu_memory_utilization = %#v, want 1", got)
+	}
+
+	// Without a per-card memory contract (GPUMemoryBytesPerDevice == 0), GPUMemUtil (0.9) still applies.
+	noContractReq := Request{
+		WeightBytes: contract4090MiB * mib, ReserveBytes: 1, AllowedTPs: []int{1},
+		GPUMemUtil: 0.9, ContractUsesFullCard: true,
+		EvaluateCandidate: func([]GPU) CandidateEvaluation { return CandidateEvaluation{} },
+	}
+	if res := Schedule(noContractReq, node4090); res.OK || res.Message.Code != ReasonNoFit {
+		t.Fatalf("callable without per-device memory contract bypassed 0.9 cap: %+v", res)
+	}
+
+	// Retry across heterogeneous cards still uses full-card capacity for the contract.
+	hetero := NodeSnapshot{
+		UUID: "hetero", DtypeSupported: true, DiskAvailBytes: 1 << 50,
+		GPUs: []GPU{
+			{Index: 0, MemoryTotal: rtx3090MiB * mib, Schedulable: true},
+			{Index: 1, MemoryTotal: rtx4090MiB * mib, Schedulable: true},
+		},
+	}
+	if res := Schedule(callableReq, hetero); !res.OK || res.Plan == nil || len(res.Plan.GPUIndexes) != 1 || res.Plan.GPUIndexes[0] != 1 {
+		t.Fatalf("heterogeneous retry failed: %+v", res)
+	}
+
+	// Sleeping residue is checked against the contracted need, not 100% of the card.
+	withSmallResidue := node4090
+	withSmallResidue.GPUs = []GPU{{Index: 0, MemoryTotal: rtx4090MiB * mib, SleepingBytes: 1 * giB, Schedulable: true}}
+	if res := Schedule(callableReq, withSmallResidue); !res.OK {
+		t.Fatalf("44 GiB contract with 1 GiB sleeper residue on 48 GiB card failed: %+v", res)
+	}
+	withLargeResidue := node4090
+	withLargeResidue.GPUs = []GPU{{Index: 0, MemoryTotal: rtx4090MiB * mib, SleepingBytes: 5 * giB, Schedulable: true}}
+	blocked := Schedule(callableReq, withLargeResidue)
+	if blocked.OK || blocked.Message.Code != ReasonSleepResidueBlocksStartup {
+		t.Fatalf("44 GiB contract with 5 GiB sleeper residue = %+v, want sleep_residue_blocks_startup", blocked)
+	}
+	if got := blocked.Message.Params["startup_bytes"]; got != int64(contract4090MiB*mib) {
+		t.Fatalf("startup_bytes = %#v, want contracted %d", got, int64(contract4090MiB*mib))
+	}
+
+	// dGPU slice (PerGPULimitBytes > 0) still enforces the slice limit even when the physical card exceeds the contract.
+	dgpuCard := GPU{Index: 0, MemoryTotal: rtx4090MiB * mib, Schedulable: true, PartitionBackends: []string{accelerator.BackendNVIDIALogical}}
+	dgpuNode := NodeSnapshot{UUID: "dgpu-callable", DtypeSupported: true, DiskAvailBytes: 1 << 50, GPUs: []GPU{dgpuCard}}
+	dgpuReq := Request{
+		WeightBytes: 4 * giB, AllowedTPs: []int{1}, PerGPULimitBytes: 16 * giB,
+		PartitionBackend: accelerator.BackendNVIDIALogical, GPUMemUtil: 0.9, ContractUsesFullCard: true,
+		EvaluateCandidate: func([]GPU) CandidateEvaluation {
+			return CandidateEvaluation{GPUMemoryBytesPerDevice: 20 * giB}
+		},
+	}
+	if res := Schedule(dgpuReq, dgpuNode); res.OK {
+		t.Fatalf("dGPU slice admitted 20 GiB contract over 16 GiB limit: %+v", res)
+	}
+	dgpuReq.EvaluateCandidate = func([]GPU) CandidateEvaluation {
+		return CandidateEvaluation{GPUMemoryBytesPerDevice: 15 * giB}
+	}
+	if res := Schedule(dgpuReq, dgpuNode); !res.OK {
+		t.Fatalf("dGPU slice rejected 15 GiB contract under 16 GiB limit: %+v", res)
+	}
+
+	// SharedByMemory card with partial allocation admits against Available(), never MemoryTotal.
+	sharedNode := NodeSnapshot{
+		UUID: "shared-callable", Vendor: accelerator.VendorApple, DtypeSupported: true, DiskAvailBytes: 1 << 50,
+		GPUs: []GPU{{Index: 0, MemoryTotal: 96 * giB, AllocatedBytes: 60 * giB, Schedulable: true, SharedByMemory: true}},
+	}
+	sharedReq := Request{
+		WeightBytes: 60 * giB, AllowedTPs: []int{1}, GPUMemUtil: 0.9, ContractUsesFullCard: true,
+		EvaluateCandidate: func([]GPU) CandidateEvaluation {
+			return CandidateEvaluation{GPUMemoryBytesPerDevice: 40 * giB}
+		},
+	}
+	if res := Schedule(sharedReq, sharedNode); res.OK || res.Message.Code != ReasonNoFit {
+		t.Fatalf("SharedByMemory card admitted 40 GiB contract with 36 GiB available: %+v", res)
+	}
+	sharedReq.EvaluateCandidate = func([]GPU) CandidateEvaluation {
+		return CandidateEvaluation{GPUMemoryBytesPerDevice: 35 * giB}
+	}
+	if res := Schedule(sharedReq, sharedNode); !res.OK || res.Plan == nil || res.Plan.ClaimBytes != 35*giB {
+		t.Fatalf("SharedByMemory card rejected 35 GiB contract with 36 GiB available: %+v", res)
+	}
+}

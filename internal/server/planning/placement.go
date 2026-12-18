@@ -256,3 +256,14 @@ func placementIndex(value any) (int, bool) {
 	}
 	return 0, false
 }
+
+// breakdownGPUMemUtil returns the capacity fraction for the VRAM breakdown:
+// when an engine without a gpu_memory_utilization control has a placement
+// resolver declaring per-device memory, compare against the full card to match
+// scheduler.Request.ContractUsesFullCard.
+func breakdownGPUMemUtil(util float64, runtimeMemoryBytesPerGPU int64, contractUsesFullCard bool) float64 {
+	if runtimeMemoryBytesPerGPU > 0 && contractUsesFullCard {
+		return 1
+	}
+	return util
+}
