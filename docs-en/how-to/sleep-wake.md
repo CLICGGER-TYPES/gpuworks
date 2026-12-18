@@ -201,6 +201,8 @@ When one instance fails to sleep, only its own desired state and any still-activ
 | Actual sleep state can be confirmed | The platform preserves the confirmed actual sleep level and failure reason, and rolls back only the desired state still associated with this failed command to that level. Resolve the cause, then click the corresponding button again; failed commands are not retried automatically |
 | State cannot be confirmed, an L2 wake fails after partially allocating GPU memory, or the engine answers the sleep command with an error yet reports itself asleep (its weights may be only partly offloaded) | The instance is marked failed, continues to account for full GPU memory usage, and is blocked from gateway forwarding. The platform removes and recreates this instance generation. Wait for the recreation result; do not estimate available GPU memory using the sleep residual |
 
+Each sleep or wake order carries a monotonic generation (`sleep_gen`) that an agent advertising `instance.sleep_order_gen` echoes back in its status reports; the server counts an order as landed only when the echoed generation matches the current order (older agents without this capability fall back to level comparison). In a control-plane cluster, both per-instance order generations and pending scheduled sleep intents are stored in the replicated database so a new leader resumes tracking in-flight orders and deadlines after failover without relying on leader-local memory.
+
 ## Limitations
 
 - Only vLLM is supported. SGLang cannot sleep (declaring sleep capability is rejected at creation).
@@ -230,7 +232,7 @@ When one instance fails to sleep, only its own desired state and any still-activ
 
 <!-- translation-source-sha256: 429e30b3456894eaaa49950c7f2247b237aeff858d8b490f82b263077d603105 ## Wake -->
 
-<!-- translation-source-sha256: dd3bbc936eaa29ee801e3695cfe58ad7faa58d88355ebed4f67806765abd7564 ### Wait or Yield When It Does Not Fit -->
+<!-- translation-source-sha256: e5436b89612b2f66812f5af32f8580c85f214ce7799db300e5d168d1438f488c ### Wait or Yield When It Does Not Fit -->
 
 <!-- translation-source-sha256: 3a1a8bf02970cc5000540d3a63c8a591f8a264eb111301e9e8ff3134170521ce ## Limitations -->
 

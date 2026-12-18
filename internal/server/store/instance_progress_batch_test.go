@@ -35,6 +35,7 @@ func TestInstanceProgressOnly(t *testing.T) {
 		"measured":            func(st *proto.InstanceStatus) { st.Measured = json.RawMessage(`{}`) },
 		"sleep level":         func(st *proto.InstanceStatus) { st.SleepLevel = 1 },
 		"sleep target":        func(st *proto.InstanceStatus) { st.SleepTarget = &level },
+		"sleep gen":           func(st *proto.InstanceStatus) { st.SleepGen = 1 },
 		"sleep residue":       func(st *proto.InstanceStatus) { st.SleepResidueBytes = 1 },
 		"l1 host buffer":      func(st *proto.InstanceStatus) { st.L1HostBufferHeld = true },
 		"asset digests":       func(st *proto.InstanceStatus) { st.RuntimeAssetDigests = []string{"sha"} },
@@ -246,6 +247,8 @@ func TestInstanceProgressOnlyRejectsEveryOtherField(t *testing.T) {
 			v.SetBool(true)
 		case reflect.Int, reflect.Int64:
 			v.SetInt(1)
+		case reflect.Uint, reflect.Uint64:
+			v.SetUint(1)
 		case reflect.String:
 			v.SetString("x")
 		default:

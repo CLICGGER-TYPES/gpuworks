@@ -252,6 +252,10 @@ type Node struct {
 	// container CPU and memory limits (ADR 0121 decision 7), from its live
 	// session; set on the node detail only.
 	ContainerResourceLimits *NodeContainerResourceLimits `json:"container_resource_limits,omitempty"`
+	// SleepOrderGen says whether the node's agent echoes sleep/wake command
+	// generation numbers (proto.CapSleepOrderGen), from its live session; set
+	// on the node detail only.
+	SleepOrderGen *NodeSleepOrderGen `json:"sleep_order_gen,omitempty"`
 }
 
 // NodeContainerResourceLimits is whether a node can enforce container

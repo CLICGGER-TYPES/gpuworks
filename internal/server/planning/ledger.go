@@ -401,10 +401,20 @@ func allocateInstances(st *store.Store, node *store.Node, instances []store.Inst
 }
 
 // chargesResidue is the ledger's single test for a confirmed sleeper: ordered
-// to sleep and at a sleep level (ReportedSleepLevel, so a multi-node
-// replica's followers give their cards up with their leader). An ordered
-// sleep that has not taken effect, a wake in flight, and an uncertain failed
+// to sleep, at a sleep level (reportedSleep, so a multi-node replica's
+// followers give their cards up with their leader), and answering the current
+// sleep command generation (sleepOrderGenLanded). An ordered sleep that has
+// not taken effect, a wake in flight, a sleep ordered over an unlanded wake
+// whose stale report answers an older generation, and an uncertain failed
 // transition all retain the full GPU claim.
 func chargesResidue(st *store.Store, in *store.Instance) bool {
-	return in != nil && in.State == proto.InstRunning && InstanceSleepIntent(in) > 0 && ReportedSleepLevel(st, in) > 0
+	if in == nil || in.State != proto.InstRunning || InstanceSleepIntent(in) == 0 {
+		return false
+	}
+	var reader deploymentInstanceReader
+	if st != nil {
+		reader = st
+	}
+	level, observedGen := reportedSleep(reader, in)
+	return level > 0 && sleepOrderGenLanded(in.DesiredSleepGen, observedGen)
 }

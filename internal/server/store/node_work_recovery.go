@@ -176,7 +176,7 @@ var recoveryInstanceSkipped = []string{
 	"gpu_idents", "ports", "api_port", "container_id", "image", "image_digest_id", "spec",
 	"runtime_observation", "runtime_observation_received_at", "measured", "direct_addr",
 	"transcription_served", "phase", "progress", "bytes_done", "bytes_total", "rate_bps",
-	"sleep_level", "sleep_residue_bytes", "l1_host_buffer_held", "wake_waiting_since", "sleep_held",
+	"sleep_level", "desired_sleep_gen", "observed_sleep_gen", "sleep_residue_bytes", "l1_host_buffer_held", "wake_waiting_since", "sleep_held",
 	"dist_role", "tenant_id", "replaces_instance",
 }
 

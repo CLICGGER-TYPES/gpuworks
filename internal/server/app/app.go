@@ -260,6 +260,9 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		deploy.SetDefaultImage(deploy.EngineVLLM, cfg.VLLMImage)
 	}
 	ctrl := controller.New(a.termStore, h, log)
+	if ha != nil && ha.clusterMember() {
+		ctrl.Orders().RequireTerm()
+	}
 	// The controller and the automation's scaling resolve networks in the
 	// leader's terms: through the term store, as the rest of their reads.
 	termNetworks := network.New(a.termStore, network.StoreCatalog{Store: a.termStore})

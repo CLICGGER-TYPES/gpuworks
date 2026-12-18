@@ -1452,6 +1452,7 @@ var migrations = []migration{
 	{Version: 326, Name: "batch_result_segments", Apply: createBatchResultSegments},
 	{Version: 327, Name: "replicated_stats_rollup", Apply: addReplicatedStatsRollup},
 	{Version: 328, Name: "material_wanted_indexes", Apply: createMaterialWantedIndexes},
+	{Version: 329, Name: "instance_sleep_order_gen", Apply: addInstanceSleepOrderGen},
 }
 
 // modelFileNetworkColumns are the columns migrations 76 and 77 added to

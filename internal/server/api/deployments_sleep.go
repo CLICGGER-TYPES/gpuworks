@@ -6,6 +6,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strconv"
@@ -31,7 +32,11 @@ import (
 // order, which only a held sleep does.
 func (a *apiHandlers) sleepDeployment(w http.ResponseWriter, r *http.Request) {
 	tenant := a.inTenant(r)
-	defer a.orders().Lock()()
+	unlock, ok := a.lockForSleepTerm(w, r)
+	if !ok {
+		return
+	}
+	defer unlock()
 	level, mode, ok := sleepOrderParams(w, r)
 	if !ok {
 		return
@@ -104,6 +109,32 @@ func wakeOnRequestParam(w http.ResponseWriter, r *http.Request, dep *store.Deplo
 		return false, false
 	}
 	return wakes, true
+}
+
+// sleepTermReadyWait bounds how long an API sleep or yielding-wake request
+// waits for a newly elected leader's controller term to start and clear wake
+// sightings (GWKS-1097). Overridable in tests.
+var sleepTermReadyWait = 5 * time.Second
+
+const sleepTermRetryAfter = time.Second
+
+// lockForSleepTerm acquires the order lock only once the current leadership
+// term has reset wake sightings (lifecycle.Orders.LockForTerm). Single-node
+// servers acquire the lock immediately; on a cluster member whose new term has
+// not started within sleepTermReadyWait, nothing is written and it answers a
+// retryable 503 SLEEP_TERM_NOT_READY.
+func (a *apiHandlers) lockForSleepTerm(w http.ResponseWriter, r *http.Request) (func(), bool) {
+	waitCtx, cancel := context.WithTimeout(r.Context(), sleepTermReadyWait)
+	defer cancel()
+	unlock, err := a.orders().LockForTerm(waitCtx)
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable,
+			messages.Retryable(messages.ErrorSleepTermNotReady, sleepTermRetryAfter, nil,
+				messages.SleepRefusalFallback(messages.ErrorSleepTermNotReady)).
+				Because("controller_term_starting").Wrapping(err))
+		return nil, false
+	}
+	return unlock, true
 }
 
 // orderSleep writes an operator's sleep order (planning.OrderSleep), which
@@ -191,7 +222,6 @@ func parseSleepOrder(rawLevel, rawMode string) (level int, mode string, code str
 // sleep order.
 func (a *apiHandlers) wakeDeployment(w http.ResponseWriter, r *http.Request) {
 	tenant := a.inTenant(r)
-	defer a.orders().Lock()()
 	partial := false
 	if raw := r.URL.Query().Get("partial"); raw != "" {
 		parsed, err := strconv.ParseBool(raw)
@@ -200,6 +230,19 @@ func (a *apiHandlers) wakeDeployment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		partial = parsed
+	}
+	how, ok := wakeWaitParams(w, r)
+	if !ok {
+		return
+	}
+	if how.yield {
+		unlock, ok := a.lockForSleepTerm(w, r)
+		if !ok {
+			return
+		}
+		defer unlock()
+	} else {
+		defer a.orders().Lock()()
 	}
 	dep, ok := a.sleepEligibleDeployment(w, r)
 	if !ok {
@@ -220,10 +263,6 @@ func (a *apiHandlers) wakeDeployment(w http.ResponseWriter, r *http.Request) {
 	match, err := a.deploymentUnitMatch(dep, insts)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	how, ok := wakeWaitParams(w, r)
-	if !ok {
 		return
 	}
 	if how.wait || how.yield {

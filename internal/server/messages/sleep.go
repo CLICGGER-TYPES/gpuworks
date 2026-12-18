@@ -27,6 +27,10 @@ const (
 	// 8); try again once the wake lands. An order of several replicas holds
 	// only those back (planning.SleepOrdered.HeldBack).
 	ErrorSleepWakeInFlight = "SLEEP_WAKE_IN_FLIGHT"
+	// ErrorSleepTermNotReady: a regained cluster leader's controller has not
+	// yet started its new leadership term and cleared wake sightings, so a
+	// sleep or yielding-wake order was refused before any write (503, retryable).
+	ErrorSleepTermNotReady = "SLEEP_TERM_NOT_READY"
 )
 
 // SleepRefusalFallback is the English wire text for a refused sleep order or
@@ -47,6 +51,8 @@ func SleepRefusalFallback(code string) string {
 		return "the container's memory limit cannot hold the weights an L1 sleep moves into the engine's host memory; sleep at L2 instead, or raise the limit"
 	case ErrorSleepWakeInFlight:
 		return "the instances are still waking: their wake has not landed yet; try again once they are awake"
+	case ErrorSleepTermNotReady:
+		return "leader failover is still finishing; try again in a moment"
 	case ErrorSleepHostBackingInsufficient:
 		return "the node's host memory cannot back the GPU memory a sleepable engine takes on this accelerator; lower gpu_memory_utilization or turn sleep off"
 	case ErrorPDNotPD:

@@ -28,6 +28,14 @@ import (
 // asleep while it is awake (and the reverse). The other replicas' intents
 // stay: a sleep that failed on one does not wake the rest. An order made after
 // the agent started is left untouched.
+// legacySleepRollbackWithoutGen matches a sleep failure report from an agent
+// that predates proto.CapSleepOrderGen (SleepGen == 0) by target level alone.
+//
+// compat: until v26.12
+func legacySleepRollbackWithoutGen(st proto.InstanceStatus) bool {
+	return st.SleepGen == 0
+}
+
 func rollbackSleepIntent(tx *gorm.DB, inst *Instance, st proto.InstanceStatus) (bool, error) {
 	if st.Phase != proto.PhaseSleep || st.Message == "" || st.SleepTarget == nil || *st.SleepTarget == st.SleepLevel {
 		return false, nil
@@ -35,34 +43,44 @@ func rollbackSleepIntent(tx *gorm.DB, inst *Instance, st proto.InstanceStatus) (
 	target := *st.SleepTarget
 	rolled := false
 	var current Instance
-	if err := acrossTenants(tx).db.First(&current, inst.ID).Error; err == nil && current.SleepIntent() == target {
-		ranks := []Instance{current}
-		if current.NNodes > 1 && current.DistGroup != "" && !current.Headless {
-			var followers []Instance
-			if err := acrossTenants(tx).db.Where("deployment_id = ? AND dist_group = ? AND dist_attempt = ? AND headless = ?",
-				current.DeploymentID, current.DistGroup, current.DistAttempt, true).Find(&followers).Error; err != nil {
-				return false, err
-			}
-			ranks = append(ranks, followers...)
+	if err := acrossTenants(tx).db.First(&current, inst.ID).Error; err == nil {
+		if !legacySleepRollbackWithoutGen(st) && current.DesiredStateJSON != "" && current.DesiredSleepGen != st.SleepGen {
+			// Failure answers a superseded sleep/wake order; ignore it.
+			return false, nil
 		}
-		for i := range ranks {
-			if ranks[i].DesiredStateJSON == "" || ranks[i].SleepIntent() != target {
-				continue
-			}
-			if err := rewriteDesiredState(tx, &ranks[i], func(spec *proto.InstanceDesiredState) bool {
-				spec.DesiredSleep = st.SleepLevel
-				return true
-			}); err != nil {
-				return false, err
-			}
-			// Rolled back awake, it is no longer asleep, held or not.
-			if st.SleepLevel == 0 && ranks[i].SleepHeld {
-				if err := acrossTenants(tx).db.Model(&Instance{}).Where("id = ?", ranks[i].ID).Update("sleep_held", false).Error; err != nil {
+		if current.SleepIntent() == target {
+			ranks := []Instance{current}
+			if current.NNodes > 1 && current.DistGroup != "" && !current.Headless {
+				var followers []Instance
+				if err := acrossTenants(tx).db.Where("deployment_id = ? AND dist_group = ? AND dist_attempt = ? AND headless = ?",
+					current.DeploymentID, current.DistGroup, current.DistAttempt, true).Find(&followers).Error; err != nil {
 					return false, err
 				}
+				ranks = append(ranks, followers...)
 			}
+			for i := range ranks {
+				if ranks[i].DesiredStateJSON == "" || ranks[i].SleepIntent() != target {
+					continue
+				}
+				if !legacySleepRollbackWithoutGen(st) && ranks[i].DesiredSleepGen != st.SleepGen {
+					continue
+				}
+				if err := rewriteDesiredState(tx, &ranks[i], func(spec *proto.InstanceDesiredState) bool {
+					spec.DesiredSleep = st.SleepLevel
+					spec.SleepGen = ranks[i].DesiredSleepGen
+					return true
+				}); err != nil {
+					return false, err
+				}
+				// Rolled back awake, it is no longer asleep, held or not.
+				if st.SleepLevel == 0 && ranks[i].SleepHeld {
+					if err := acrossTenants(tx).db.Model(&Instance{}).Where("id = ?", ranks[i].ID).Update("sleep_held", false).Error; err != nil {
+						return false, err
+					}
+				}
+			}
+			rolled = true
 		}
-		rolled = true
 	}
 	var dep Deployment
 	if err := acrossTenants(tx).db.First(&dep, inst.DeploymentID).Error; err != nil {
@@ -107,21 +125,62 @@ func writeSleepIntent(tx *gorm.DB, insts []Instance, level int, mode string, hel
 			return err
 		}
 	}
+	// Multi-node ranks of one replica share the same generation when ordered
+	// together so every follower's DesiredSleepGen matches its leader's
+	// ObservedSleepGen.
+	type distKey struct {
+		group   string
+		attempt int
+	}
+	groupMaxGen := map[distKey]uint64{}
+	for i := range insts {
+		if !HoldsSleepIntent(&insts[i]) || insts[i].DistGroup == "" {
+			continue
+		}
+		k := distKey{group: insts[i].DistGroup, attempt: insts[i].DistAttempt}
+		if insts[i].DesiredSleepGen > groupMaxGen[k] {
+			groupMaxGen[k] = insts[i].DesiredSleepGen
+		}
+	}
 	for i := range insts {
 		if !HoldsSleepIntent(&insts[i]) {
 			continue
 		}
-		if err := rewriteDesiredState(tx, &insts[i], func(spec *proto.InstanceDesiredState) bool {
-			if spec.DesiredSleep == level && (mode == "" || spec.SleepMode == mode) {
-				return false
-			}
-			spec.DesiredSleep = level
-			if mode != "" {
-				spec.SleepMode = mode
-			}
-			return true
-		}); err != nil {
+		spec, err := insts[i].DesiredState()
+		if err != nil {
 			return err
+		}
+		if spec.DesiredSleep == level && (mode == "" || spec.SleepMode == mode) {
+			continue
+		}
+		levelChanged := spec.DesiredSleep != level
+		spec.DesiredSleep = level
+		if mode != "" {
+			spec.SleepMode = mode
+		}
+		nextGen := insts[i].DesiredSleepGen
+		if levelChanged {
+			base := max(insts[i].DesiredSleepGen, spec.SleepGen)
+			if insts[i].DistGroup != "" {
+				base = max(base, groupMaxGen[distKey{group: insts[i].DistGroup, attempt: insts[i].DistAttempt}])
+			}
+			nextGen = base + 1
+			spec.SleepGen = nextGen
+		}
+		raw, err := json.Marshal(spec)
+		if err != nil {
+			return err
+		}
+		updates := map[string]any{"spec": string(raw)}
+		if levelChanged {
+			updates["desired_sleep_gen"] = nextGen
+		}
+		if err := acrossTenants(tx).db.Model(&Instance{}).Where("id = ?", insts[i].ID).Updates(updates).Error; err != nil {
+			return err
+		}
+		insts[i].DesiredStateJSON = string(raw)
+		if levelChanged {
+			insts[i].DesiredSleepGen = nextGen
 		}
 	}
 	return nil
@@ -168,7 +227,7 @@ func stampDeploymentSleep(tx *gorm.DB, in *Instance) error {
 		return err
 	}
 	in.SleepHeld = dep.DesiredSleep > 0
-	if in.SleepIntent() == dep.DesiredSleep {
+	if in.SleepIntent() == dep.DesiredSleep && (dep.DesiredSleep == 0 || in.DesiredSleepGen > 0) {
 		return nil
 	}
 	spec, err := in.DesiredState()
@@ -176,6 +235,10 @@ func stampDeploymentSleep(tx *gorm.DB, in *Instance) error {
 		return err
 	}
 	spec.DesiredSleep = dep.DesiredSleep
+	if dep.DesiredSleep > 0 && in.DesiredSleepGen == 0 {
+		in.DesiredSleepGen = max(spec.SleepGen, 1)
+		spec.SleepGen = in.DesiredSleepGen
+	}
 	raw, err := json.Marshal(spec)
 	if err != nil {
 		return err

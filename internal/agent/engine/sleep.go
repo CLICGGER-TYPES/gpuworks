@@ -47,9 +47,27 @@ func (e *Engine) reconcileSleep(ctx context.Context, spec proto.InstanceDesiredS
 		return
 	}
 	e.mu.Lock()
-	cur := e.processOfLocked(spec.UUID).sleepLevel
+	proc := e.processOfLocked(spec.UUID)
+	cur, curGen := proc.sleepLevel, proc.sleepGen
 	e.mu.Unlock()
 	if cur == spec.DesiredSleep {
+		if ctx.Err() == nil && proc.sleepKnown && spec.SleepGen > curGen {
+			// Engine is already at the desired level (e.g., an intervening
+			// order never reached this agent); echo the current generation so
+			// the server's ledger confirms it.
+			e.mu.Lock()
+			if p := e.processLocked(spec.UUID); p.sleepKnown && spec.SleepGen > p.sleepGen {
+				p.sleepGen = spec.SleepGen
+			}
+			e.mu.Unlock()
+			target := spec.DesiredSleep
+			e.report(proto.InstanceStatus{
+				UUID: spec.UUID, State: proto.InstRunning, ContainerID: containerName(spec.UUID),
+				Ports: spec.Ports, DirectAddr: fmt.Sprintf("127.0.0.1:%d", spec.APIPort),
+				SleepLevel: cur, SleepTarget: &target, SleepGen: spec.SleepGen,
+				L1HostBufferHeld: e.holdsL1HostBuffer(spec.UUID),
+			})
+		}
 		return
 	}
 
@@ -115,18 +133,22 @@ func (e *Engine) reconcileSleep(ctx context.Context, spec proto.InstanceDesiredS
 			// failure.
 			e.mu.Lock()
 			e.setSleepLevelLocked(spec.UUID, target)
+			e.processLocked(spec.UUID).sleepGen = spec.SleepGen
 			e.mu.Unlock()
 			e.report(proto.InstanceStatus{
 				UUID: spec.UUID, State: proto.InstRunning, ContainerID: containerName(spec.UUID),
-				Ports: spec.Ports, DirectAddr: fmt.Sprintf("127.0.0.1:%d", spec.APIPort), SleepLevel: target, SleepTarget: &target,
+				Ports: spec.Ports, DirectAddr: fmt.Sprintf("127.0.0.1:%d", spec.APIPort), SleepLevel: target, SleepTarget: &target, SleepGen: spec.SleepGen,
 				SleepResidueBytes: e.measureSleepResidue(ctx, spec), L1HostBufferHeld: e.holdsL1HostBuffer(spec.UUID),
 			})
 			return
 		}
+		e.mu.Lock()
+		e.processLocked(spec.UUID).sleepGen = spec.SleepGen
+		e.mu.Unlock()
 		e.report(proto.InstanceStatus{
 			UUID: spec.UUID, State: proto.InstRunning, ContainerID: containerName(spec.UUID),
 			Ports: spec.Ports, DirectAddr: fmt.Sprintf("127.0.0.1:%d", spec.APIPort),
-			SleepLevel: cur, SleepTarget: &target, Phase: proto.PhaseSleep, L1HostBufferHeld: e.holdsL1HostBuffer(spec.UUID),
+			SleepLevel: cur, SleepTarget: &target, SleepGen: spec.SleepGen, Phase: proto.PhaseSleep, L1HostBufferHeld: e.holdsL1HostBuffer(spec.UUID),
 			Message: fmt.Sprintf("sleep level %d → %d failed: %v", cur, spec.DesiredSleep, err),
 		})
 		return
@@ -135,6 +157,7 @@ func (e *Engine) reconcileSleep(ctx context.Context, spec proto.InstanceDesiredS
 	e.mu.Lock()
 	e.setSleepLevelLocked(spec.UUID, spec.DesiredSleep)
 	process := e.processLocked(spec.UUID)
+	process.sleepGen = spec.SleepGen
 	if spec.DesiredSleep == 0 {
 		process.sleepPIDs = nil
 	}
@@ -152,7 +175,7 @@ func (e *Engine) reconcileSleep(ctx context.Context, spec proto.InstanceDesiredS
 	e.report(proto.InstanceStatus{
 		UUID: spec.UUID, State: proto.InstRunning, ContainerID: containerName(spec.UUID),
 		Ports: spec.Ports, DirectAddr: fmt.Sprintf("127.0.0.1:%d", spec.APIPort),
-		SleepLevel: spec.DesiredSleep, SleepTarget: &target, SleepResidueBytes: residue,
+		SleepLevel: spec.DesiredSleep, SleepTarget: &target, SleepGen: spec.SleepGen, SleepResidueBytes: residue,
 		L1HostBufferHeld: e.holdsL1HostBuffer(spec.UUID),
 	})
 	e.log.Info("instance sleep level applied", "uuid", spec.UUID, "level", spec.DesiredSleep)
@@ -337,6 +360,9 @@ func (e *Engine) adoptSleepLevel(ctx context.Context, spec proto.InstanceDesired
 	}
 	e.mu.Lock()
 	e.setSleepLevelLocked(spec.UUID, level)
+	if level == spec.DesiredSleep {
+		e.processLocked(spec.UUID).sleepGen = spec.SleepGen
+	}
 	e.mu.Unlock()
 	return nil
 }

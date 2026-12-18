@@ -225,6 +225,16 @@ type Instance struct {
 	BytesTotal int64
 	RateBPS    int64
 	SleepLevel int
+	// DesiredSleepGen is the monotonic generation of the sleep/wake order
+	// currently written into DesiredStateJSON (proto.InstanceDesiredState.SleepGen):
+	// 0 before any sleep/wake order is issued, incremented on each change to
+	// DesiredSleep. Compared against ObservedSleepGen by the ledger so a stale
+	// report from before a wake never reads as confirming a newer sleep order.
+	DesiredSleepGen uint64 `gorm:"not null;default:0"`
+	// ObservedSleepGen is the SleepGen the agent last echoed in its status
+	// report (proto.InstanceStatus.SleepGen), 0 until an agent advertising
+	// CapSleepOrderGen reports one.
+	ObservedSleepGen uint64 `gorm:"not null;default:0"`
 	// SleepResidueBytes is the per-GPU memory the agent measured the engine
 	// still holding after its last sleep, 0 when it could not measure (the
 	// card was shared, or the agent predates the measurement): the ledger

@@ -5,8 +5,16 @@
 package lifecycle
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"sync"
 )
+
+// ErrTermNotReady is returned by Orders.LockForTerm when the wait context
+// expires before the current leadership term has started and reset wake
+// sightings.
+var ErrTermNotReady = errors.New("lifecycle: controller leadership term has not begun")
 
 // Orders is a server's order lock and placement hints. Its zero value is
 // ready to use.
@@ -25,6 +33,16 @@ type Orders struct {
 	// sightings is where a sleep's guard counts each wake in flight from
 	// (Sightings).
 	sightings WakeSightings
+
+	// termMu guards the leadership-term readiness gate used on control-plane
+	// cluster members (RequireTerm). Between EndTerm and the next BeginTerm,
+	// LockForTerm waits so API sleep and yielding-wake paths never read or
+	// populate sightings from before the new term cleared them (GWKS-1097).
+	// Lock order: mu -> termMu (and mu -> sightings.mu).
+	termMu      sync.Mutex
+	requireTerm bool
+	termActive  bool
+	termReadyCh chan struct{}
 }
 
 // Sightings is the server's WakeSightings, shared by every sleep order.
@@ -38,6 +56,88 @@ func (o *Orders) ForgetWakeSightings(deploymentID uint) { o.sightings.Forget(dep
 func (o *Orders) Lock() (unlock func()) {
 	o.mu.Lock()
 	return o.mu.Unlock
+}
+
+// RequireTerm marks this Orders as belonging to a control-plane cluster
+// member: LockForTerm waits until BeginTerm has reset wake sightings for the
+// current leadership term, and waits again once EndTerm marks the term over.
+// A single-node server never calls RequireTerm, so LockForTerm acquires the
+// lock immediately.
+func (o *Orders) RequireTerm() {
+	o.termMu.Lock()
+	defer o.termMu.Unlock()
+	o.requireTerm = true
+	if !o.termActive && o.termReadyCh == nil {
+		o.termReadyCh = make(chan struct{})
+	}
+}
+
+// BeginTerm clears wake sightings for the new leadership term and opens the
+// term gate for callers waiting in LockForTerm.
+func (o *Orders) BeginTerm() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.sightings.Reset()
+	o.termMu.Lock()
+	if !o.termActive {
+		o.termActive = true
+		if o.termReadyCh != nil {
+			close(o.termReadyCh)
+		} else {
+			ch := make(chan struct{})
+			close(ch)
+			o.termReadyCh = ch
+		}
+	}
+	o.termMu.Unlock()
+}
+
+// EndTerm closes the term gate and clears wake sightings when a leadership
+// term ends, ensuring no API sleep call between terms reads or populates
+// sightings.
+func (o *Orders) EndTerm() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.termMu.Lock()
+	if o.termActive || o.termReadyCh == nil {
+		o.termActive = false
+		o.termReadyCh = make(chan struct{})
+	}
+	o.termMu.Unlock()
+	o.sightings.Reset()
+}
+
+// LockForTerm waits until a leadership term is active (when RequireTerm was
+// set) and acquires the order lock atomically inside that term. When
+// RequireTerm was not set (single-node server), it acquires the lock at once.
+// If ctx ends before a term is active, it returns ErrTermNotReady.
+func (o *Orders) LockForTerm(ctx context.Context) (func(), error) {
+	for {
+		o.termMu.Lock()
+		required := o.requireTerm
+		active := o.termActive
+		ch := o.termReadyCh
+		o.termMu.Unlock()
+		if !required {
+			o.mu.Lock()
+			return o.mu.Unlock, nil
+		}
+		if !active {
+			select {
+			case <-ch:
+			case <-ctx.Done():
+				return nil, fmt.Errorf("%w: %w", ErrTermNotReady, ctx.Err())
+			}
+		}
+		o.mu.Lock()
+		o.termMu.Lock()
+		stillActive := !o.requireTerm || o.termActive
+		o.termMu.Unlock()
+		if stillActive {
+			return o.mu.Unlock, nil
+		}
+		o.mu.Unlock()
+	}
 }
 
 // HintPlacement queues node UUIDs for the deployment's next replica starts,

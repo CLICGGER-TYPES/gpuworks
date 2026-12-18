@@ -993,6 +993,7 @@
     "SLEEP_HOST_MEMORY_INSUFFICIENT": "{{node}} has {{available_gib}} GiB of host memory free, but L1 sleep needs {{need_gib}} GiB. Use deep sleep (L2) instead.",
     "SLEEP_MEMORY_LIMIT_INSUFFICIENT": "An instance on {{node}} runs under a {{limit_gib}} GiB memory limit, but L1 sleep would hold {{need_gib}} GiB in it. Use deep sleep (L2), or raise the deployment's memory limit.",
     "SLEEP_WAKE_IN_FLIGHT": "The instances to be put to sleep are still waking from sleep. Try again in a moment, once they are awake.",
+    "SLEEP_TERM_NOT_READY": "Leader failover is still finishing. Try again in a moment.",
     "SLEEP_HOST_BACKING_INSUFFICIENT": "On {{vendor}}, an engine that can sleep keeps as much host memory as the GPU memory it takes: it needs {{need_gib}} GiB and {{node}} has {{available_gib}} GiB free. Lower the GPU memory utilization or the dGPU memory, or turn sleep off.",
     "SCHEDULE_INVALID": "The scheduled order is not valid ({{field}}): {{reason}}",
     "SCHEDULE_TIMEZONE_UNKNOWN": "The server does not know the time zone \"{{timezone}}\". Use an IANA name such as Asia/Shanghai.",

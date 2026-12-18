@@ -265,3 +265,98 @@ func TestSyncSleepPushesAnOrderThatRacedTheLaunchPush(t *testing.T) {
 		t.Fatalf("raced order pushed %+v, want level 1", pushed)
 	}
 }
+
+// After a controller restart (fresh sleepPushes), an instance whose reported
+// SleepLevel matches DesiredSleep but whose ObservedSleepGen lags behind
+// DesiredSleepGen must still be pushed so the agent confirms the current gen.
+func TestSyncSleepPushesUnconfirmedGenerationAfterRestart(t *testing.T) {
+	st, err := store.Open(memdb.DSN(t, "controller_sleep_gen_restart_"+t.Name()), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	node, err := st.RegisterNode("sleep-node-gen", store.HashToken("token"), "sleep-node-gen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, err := createTestDeployment(t, st, &store.Deployment{ModelID: 1, NodeID: node.ID, ServedName: "sleep-gen", Sleepable: true, State: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(proto.InstanceDesiredState{UUID: "sleep-gen-1", DesiredState: "running", Sleepable: true, APIPort: 8000})
+	if _, err := st.CreateInstance(&store.Instance{UUID: "sleep-gen-1", DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning, DesiredStateJSON: string(raw)}); err != nil {
+		t.Fatal(err)
+	}
+	// Gen 1 sleep landed; then gen 2 wake + gen 3 sleep happened before restart.
+	if err := st.OrderDeploymentSleep(dep.ID, 1, proto.SleepModeWait); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateInstanceStatus(proto.InstanceStatus{UUID: "sleep-gen-1", State: proto.InstRunning, SleepLevel: 1, SleepGen: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.OrderDeploymentSleep(dep.ID, 0, proto.SleepModeWait); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.OrderDeploymentSleep(dep.ID, 1, proto.SleepModeWait); err != nil {
+		t.Fatal(err)
+	}
+
+	hub := &distributedTestHub{online: map[string]bool{node.UUID: true}, updates: map[string][]proto.StateUpdate{}}
+	c := New(st, hub, nil)
+	c.syncSleep(dep, instancesOf(t, st, dep.ID))
+	pushed := hub.updates[node.UUID]
+	if len(pushed) != 1 || len(pushed[0].Instances) != 1 || pushed[0].Instances[0].SleepGen != 3 || pushed[0].Instances[0].DesiredSleep != 1 {
+		t.Fatalf("after restart with unconfirmed gen 3: pushed %+v, want DesiredSleep=1 SleepGen=3", pushed)
+	}
+}
+
+// Failover right after gen 2 wake is written (before it is pushed) while the
+// instance still has SleepLevel=0 and ObservedSleepGen=0: syncSleep must not
+// memoize gen 2 as pushed when matching solely via ObservedSleepGen==0, so when
+// the agent's delayed gen 1 sleep report arrives, the next sync immediately
+// pushes gen 2 wake instead of stranding the instance asleep.
+func TestSyncSleepDoesNotStrandUnconfirmedGenOnFailoverWithDelayedReport(t *testing.T) {
+	st, err := store.Open(memdb.DSN(t, "controller_sleep_gen_strand_"+t.Name()), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	node, err := st.RegisterNode("sleep-node-strand", store.HashToken("token"), "sleep-node-strand")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, err := createTestDeployment(t, st, &store.Deployment{ModelID: 1, NodeID: node.ID, ServedName: "sleep-strand", Sleepable: true, State: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(proto.InstanceDesiredState{UUID: "sleep-strand-1", DesiredState: "running", Sleepable: true, APIPort: 8000})
+	if _, err := st.CreateInstance(&store.Instance{UUID: "sleep-strand-1", DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning, DesiredStateJSON: string(raw)}); err != nil {
+		t.Fatal(err)
+	}
+	// Gen 1 sleep ordered (agent working on it, hasn't reported yet), then gen 2 wake ordered before failover.
+	if err := st.OrderDeploymentSleep(dep.ID, 1, proto.SleepModeWait); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.OrderDeploymentSleep(dep.ID, 0, proto.SleepModeWait); err != nil {
+		t.Fatal(err)
+	}
+
+	hub := &distributedTestHub{online: map[string]bool{node.UUID: true}, updates: map[string][]proto.StateUpdate{}}
+	c := New(st, hub, nil)
+	// First sync on new leader sees SleepLevel=0, DesiredSleep=0, ObservedSleepGen=0, DesiredSleepGen=2.
+	c.syncSleep(dep, instancesOf(t, st, dep.ID))
+	if len(hub.updates) != 0 {
+		t.Fatalf("first sync pushed unexpectedly while level matched with ObservedSleepGen=0: %+v", hub.updates)
+	}
+
+	// Delayed gen 1 sleep report lands from the agent.
+	if err := st.UpdateInstanceStatus(proto.InstanceStatus{UUID: "sleep-strand-1", State: proto.InstRunning, SleepLevel: 1, SleepGen: 1}); err != nil {
+		t.Fatal(err)
+	}
+	// Next sync must immediately push gen 2 wake.
+	c.syncSleep(dep, instancesOf(t, st, dep.ID))
+	pushed := hub.updates[node.UUID]
+	if len(pushed) != 1 || len(pushed[0].Instances) != 1 || pushed[0].Instances[0].DesiredSleep != 0 || pushed[0].Instances[0].SleepGen != 2 {
+		t.Fatalf("after delayed gen 1 report: pushed %+v, want DesiredSleep=0 SleepGen=2", pushed)
+	}
+}

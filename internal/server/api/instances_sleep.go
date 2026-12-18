@@ -23,7 +23,11 @@ import (
 // sleepInstance orders the replica an instance fills to sleep (?level=1|2,
 // ?mode=wait|abort, ?wake_on_request=true|false, as for the deployment).
 func (a *apiHandlers) sleepInstance(w http.ResponseWriter, r *http.Request) {
-	defer a.orders().Lock()()
+	unlock, ok := a.lockForSleepTerm(w, r)
+	if !ok {
+		return
+	}
+	defer unlock()
 	level, mode, ok := sleepOrderParams(w, r)
 	if !ok {
 		return
@@ -54,7 +58,19 @@ func (a *apiHandlers) sleepInstance(w http.ResponseWriter, r *http.Request) {
 // wakeInstance wakes the replica an instance fills once its GPUs can take it
 // back, the same admission as for the deployment, for this replica alone.
 func (a *apiHandlers) wakeInstance(w http.ResponseWriter, r *http.Request) {
-	defer a.orders().Lock()()
+	how, ok := wakeWaitParams(w, r)
+	if !ok {
+		return
+	}
+	if how.yield {
+		unlock, ok := a.lockForSleepTerm(w, r)
+		if !ok {
+			return
+		}
+		defer unlock()
+	} else {
+		defer a.orders().Lock()()
+	}
 	dep, members, ok := a.instanceSleepTarget(w, r, false)
 	if !ok {
 		return
@@ -67,10 +83,6 @@ func (a *apiHandlers) wakeInstance(w http.ResponseWriter, r *http.Request) {
 	match, err := a.deploymentUnitMatch(dep, insts)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	how, ok := wakeWaitParams(w, r)
-	if !ok {
 		return
 	}
 	if how.wait || how.yield {

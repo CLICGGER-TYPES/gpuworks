@@ -196,10 +196,13 @@ type InstanceDesiredState struct {
 	// cache discarded; waking reloads the weights from the model directory).
 	// Sleepable enables the dev-mode endpoints + prewarm. SleepMode is what the
 	// engine does with requests it is still serving when told to sleep: "wait"
-	// finishes them first, "abort" cuts them off; empty means wait.
+	// finishes them first, "abort" cuts them off; empty means wait. SleepGen is
+	// the monotonic generation of the sleep/wake order carried in DesiredSleep;
+	// an agent advertising CapSleepOrderGen echoes it in InstanceStatus.SleepGen.
 	Sleepable    bool   `json:"sleepable,omitempty"`
 	DesiredSleep int    `json:"desired_sleep,omitempty"`
 	SleepMode    string `json:"sleep_mode,omitempty"`
+	SleepGen     uint64 `json:"sleep_gen,omitempty"`
 
 	// dGPU: per-GPU memory limit for GPU-sharing. 0 = whole GPU.
 	VRAMLimitBytes int64 `json:"vram_limit_bytes,omitempty"`
@@ -399,6 +402,10 @@ type InstanceStatus struct {
 	// it to roll the deployment intent back only when the failed order is still
 	// the current intent.
 	SleepTarget *int `json:"sleep_target,omitempty"`
+	// SleepGen echoes InstanceDesiredState.SleepGen for the sleep/wake order
+	// this report answers (0 before any order or from an agent predating
+	// CapSleepOrderGen).
+	SleepGen uint64 `json:"sleep_gen,omitempty"`
 	// SleepResidueBytes is the largest per-GPU memory the engine still held on
 	// its cards right after a sleep it applied, read when the instance had
 	// those cards to itself; 0 when it was not measured. The server's ledger

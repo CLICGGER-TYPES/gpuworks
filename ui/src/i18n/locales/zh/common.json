@@ -993,6 +993,7 @@
     "SLEEP_HOST_MEMORY_INSUFFICIENT": "节点 {{node}} 的空闲主机内存只有 {{available_gib}} GiB，而 L1 休眠需要 {{need_gib}} GiB。请改用深度休眠（L2）。",
     "SLEEP_MEMORY_LIMIT_INSUFFICIENT": "节点 {{node}} 上的实例内存上限为 {{limit_gib}} GiB，而 L1 休眠需要 {{need_gib}} GiB。请改用深度休眠（L2），或调高部署的内存上限。",
     "SLEEP_WAKE_IN_FLIGHT": "要休眠的实例还在从休眠中唤醒。请稍后待它们醒来后再试。",
+    "SLEEP_TERM_NOT_READY": "控制面换主尚未完成，请稍后重试。",
     "SLEEP_HOST_BACKING_INSUFFICIENT": "{{vendor}}上可休眠的引擎需要与显存等量的主机内存：需要 {{need_gib}} GiB，节点 {{node}} 只空闲 {{available_gib}} GiB。请调低显存利用率或 dGPU 显存，或关闭“可休眠”。",
     "SCHEDULE_INVALID": "定时指令不合法（{{field}}）：{{reason}}",
     "SCHEDULE_TIMEZONE_UNKNOWN": "服务器不认识时区“{{timezone}}”。请使用 IANA 名称，如 Asia/Shanghai。",

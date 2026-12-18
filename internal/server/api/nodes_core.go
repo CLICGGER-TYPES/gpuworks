@@ -256,6 +256,7 @@ func (a *apiHandlers) getNode(w http.ResponseWriter, r *http.Request) {
 	a.fillNodeUCXNetlinkHang(views)
 	a.fillNodeAgentServerURL(views)
 	a.fillNodeContainerResourceLimits(views)
+	a.fillNodeSleepOrderGen(views)
 	writeJSON(w, http.StatusOK, views[0])
 }
 

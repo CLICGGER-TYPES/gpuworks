@@ -161,7 +161,7 @@ type fleetCharge struct {
 	byNode   map[uint][]store.Instance
 	residue  *residues
 	sleeper  func(*store.Instance) bool
-	reported func(*store.Instance) int
+	reported func(*store.Instance) (int, uint64)
 }
 
 // newFleetCharge prepares the charge of instances against the fleet. The
@@ -184,14 +184,15 @@ func newFleetCharge(st *store.Store, instances []store.Instance, deployments []s
 			byDeployment[in.DeploymentID] = append(byDeployment[in.DeploymentID], *in)
 		}
 	}
-	reported := func(in *store.Instance) int {
-		if !in.Headless || in.DistGroup == "" {
-			return in.SleepLevel
-		}
-		return ReportedSleepLevelAmong(byDeployment[in.DeploymentID], in)
+	reported := func(in *store.Instance) (int, uint64) {
+		return reportedSleepAmong(byDeployment[in.DeploymentID], in)
 	}
 	sleeper := func(in *store.Instance) bool {
-		return in.State == proto.InstRunning && InstanceSleepIntent(in) > 0 && reported(in) > 0
+		if in.State != proto.InstRunning || InstanceSleepIntent(in) == 0 {
+			return false
+		}
+		level, observedGen := reportedSleepAmong(byDeployment[in.DeploymentID], in)
+		return level > 0 && sleepOrderGenLanded(in.DesiredSleepGen, observedGen)
 	}
 
 	// Only sleepers are charged a residue, which is sized from their model.
@@ -225,7 +226,7 @@ func NodeCards(st *store.Store, node *store.Node) ([]FleetCard, error) {
 	if err != nil {
 		return nil, err
 	}
-	reported := func(in *store.Instance) int { return ReportedSleepLevel(st, in) }
+	reported := func(in *store.Instance) (int, uint64) { return reportedSleep(st, in) }
 	sleeper := func(in *store.Instance) bool { return chargesResidue(st, in) }
 	return nodeCards(st, node, rows, newResidues(st), sleeper, reported), nil
 }
@@ -233,7 +234,7 @@ func NodeCards(st *store.Store, node *store.Node) ([]FleetCard, error) {
 // nodeCards charges a node's instances (rows) to its cards - the arithmetic
 // of the ledger, allocateInstances and occupantsOf - with what a card shows
 // besides.
-func nodeCards(st *store.Store, node *store.Node, rows []store.Instance, residue *residues, sleeper func(*store.Instance) bool, reported func(*store.Instance) int) []FleetCard {
+func nodeCards(st *store.Store, node *store.Node, rows []store.Instance, residue *residues, sleeper func(*store.Instance) bool, reported func(*store.Instance) (int, uint64)) []FleetCard {
 	allocations := allocateInstances(st, node, rows, ledgerView{}, residue, sleeper)
 	occupants := occupantsOf(st, node, rows, residue, sleeper)
 	cards := make([]FleetCard, 0, len(node.GPUs))
@@ -249,7 +250,7 @@ func nodeCards(st *store.Store, node *store.Node, rows []store.Instance, residue
 				DeploymentID: o.Instance.DeploymentID, Asleep: o.Asleep, Instance: o.Instance.UUID,
 				SleepLevel: o.Instance.SleepLevel, ClaimBytes: o.ClaimBytes, ResidueBytes: o.ResidueBytes,
 			})
-			if inFlux(&o.Instance, reported) {
+			if inFlux(&o.Instance, reported, sleeper) {
 				card.Switching = true
 			}
 		}
@@ -259,13 +260,17 @@ func nodeCards(st *store.Store, node *store.Node, rows []store.Instance, residue
 }
 
 // inFlux reports whether an instance is between states: not running, or
-// running with a sleep order its engine has not yet carried out (or a wake
-// it has not finished).
-func inFlux(in *store.Instance, reported func(*store.Instance) int) bool {
+// running with a sleep order its engine has not yet confirmed for the current
+// command generation (or a wake it has not finished).
+func inFlux(in *store.Instance, reported func(*store.Instance) (int, uint64), sleeper func(*store.Instance) bool) bool {
 	if in.State != proto.InstRunning {
 		return true
 	}
-	return (InstanceSleepIntent(in) > 0) != (reported(in) > 0)
+	if InstanceSleepIntent(in) > 0 {
+		return !sleeper(in)
+	}
+	level, observedGen := reported(in)
+	return level > 0 || !sleepOrderGenLanded(in.DesiredSleepGen, observedGen)
 }
 
 // cardOf builds the base FleetCard view of an owned GPU.

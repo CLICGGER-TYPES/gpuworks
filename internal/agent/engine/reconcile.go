@@ -198,11 +198,19 @@ func (e *Engine) runEnsure(ctx context.Context, spec proto.InstanceDesiredState,
 		e.startOrAdoptEpoch(ctx, spec, epoch)
 		e.reconcilePartitionLimit(spec)
 		// Headless distributed workers have no HTTP sleep endpoint and must
-		// remain awake for the lifetime of their leader.
-		if !spec.Headless {
+		// remain awake for the lifetime of their leader. Only reconcile sleep
+		// when this attempt reached serving (servingEpoch == epoch) and has not
+		// been cancelled, so a failed or interrupted start never emits an ack.
+		if !spec.Headless && ctx.Err() == nil && e.isServingEpoch(spec.UUID, epoch) {
 			e.reconcileSleep(ctx, spec)
 		}
 	}()
+}
+
+func (e *Engine) isServingEpoch(uuid string, epoch uint64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.servingEpoch[uuid] == epoch
 }
 
 func (e *Engine) finishEnsure(spec proto.InstanceDesiredState) {

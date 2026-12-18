@@ -11,9 +11,11 @@ package engine
 type processFacts struct {
 	// sleepLevel is the level the engine sleeps at; sleepKnown is false until
 	// this agent has learned it (adoptSleepLevel asks an engine it does not
-	// remember).
+	// remember). sleepGen is the InstanceDesiredState.SleepGen this agent last
+	// applied or confirmed on the engine.
 	sleepLevel int
 	sleepKnown bool
+	sleepGen   uint64
 	// prewarmed: the cold sleep/wake prewarm is done, or not wanted (an
 	// adopted engine whose API server was up at adoption may have served;
 	// one still loading is prewarmed when it turns healthy).

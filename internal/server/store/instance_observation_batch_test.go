@@ -58,6 +58,8 @@ func TestInstanceObservationOnlyRejectsEveryOtherField(t *testing.T) {
 			v.SetBool(true)
 		case reflect.Int, reflect.Int64:
 			v.SetInt(1)
+		case reflect.Uint, reflect.Uint64:
+			v.SetUint(1)
 		case reflect.Float64:
 			v.SetFloat(0.5)
 		case reflect.String:

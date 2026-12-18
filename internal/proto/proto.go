@@ -146,6 +146,10 @@ const (
 	// CapHealthProbeResponds: the agent reads a launch's HealthProbe, so a
 	// launch that takes any answer below 500 as ready is not held to 200.
 	CapHealthProbeResponds = "launch.health_probe_responds"
+	// CapSleepOrderGen: the agent echoes InstanceDesiredState.SleepGen in
+	// InstanceStatus.SleepGen so the server's ledger counts a sleep report as
+	// landed only when it answers the current sleep/wake command generation.
+	CapSleepOrderGen = "instance.sleep_order_gen"
 )
 
 // HealthProbeResponds is the ResolvedLaunch.HealthProbe that takes any HTTP

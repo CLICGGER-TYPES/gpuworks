@@ -58,6 +58,11 @@ type WakeResult struct {
 type Source interface {
 	Schedules() ([]Schedule, error)
 	WaitingWakes() ([]WaitingWake, error)
+	// PendingScheduledSleeps reads back claimed sleep occurrences within
+	// catchUp that left waking replicas unslept in an earlier term, derived
+	// from the deployments' AUTO_SLEEP / schedule events and current
+	// instances (GWKS-1041).
+	PendingScheduledSleeps(schedules []Schedule, now time.Time, catchUp time.Duration) ([]PendingScheduledSleep, error)
 }
 
 // Actions is how the automation acts: the same orders an operator gives,
@@ -136,7 +141,10 @@ type Evaluator struct {
 	limits Limits
 	// sleepsAwaiting are the schedules' sleeps carried out but for the
 	// instances whose wake had not landed (sleepsLanding), by schedule.
+	// sleepsRestored says the term has already reconstructed any pending
+	// scheduled sleeps left by an earlier term from the event log.
 	sleepsAwaiting map[uint]awaitingSleep
+	sleepsRestored bool
 }
 
 // New returns an evaluator. log may be nil.
@@ -287,6 +295,7 @@ func (e *Evaluator) schedules(now time.Time) {
 		at       time.Time
 	}
 	var run []due
+	e.restorePendingScheduledSleeps(now, schedules)
 	e.sleepsLanding(now, schedules)
 	for _, s := range schedules {
 		at, ok, stale := s.due(now, e.catchUp)

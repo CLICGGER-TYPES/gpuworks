@@ -79,7 +79,7 @@ func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
 		// Undoing the drains as the term ends is the arbiter's own
 		// (automation.Evaluator.Run, ADR 0059's 2026-12-09 amendment).
 		leaderterm.Leader("automation",
-			leaderterm.Forgets("wakes and sleeps are the deployments' desired state in the store, which the next term reads, with the schedule occurrences' claims (last_fired_at) and the residency resume list and turns from the event log (residency_restart.go); the drains the arbiter set on this member's gateway are memory only and are undone as the term ends: the holder was not put to sleep yet and serves on, and the next term makes it give way again if it still must"),
+			leaderterm.Forgets("wakes and sleeps are the deployments' desired state in the store, which the next term reads, with the schedule occurrences' claims (last_fired_at), held-back scheduled sleeps reconstructed from AUTO_SLEEP events (GWKS-1041), and the residency resume list and turns from the event log (residency_restart.go); the drains the arbiter set on this member's gateway are memory only and are undone as the term ends: the holder was not put to sleep yet and serves on, and the next term makes it give way again if it still must"),
 			a.runAutomation),
 		// The data rewrites a database gets once and the embedded catalogs a
 		// build gets once, which a business generation does not make (ADR 0151).
