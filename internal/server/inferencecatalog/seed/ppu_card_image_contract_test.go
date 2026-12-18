@@ -10,6 +10,7 @@ import (
 const (
 	qwen4M890PSGLangImage = "egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/sglang:sail-qwen4-35b-a3b-ppu2.2.1@sha256:c152a364848383beb297702d9a47fb01849f5f20abaa407372ad9e3ce6d4d39b"
 	qwen4M890PVLLMImage   = "egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/vllm:sail-qwen4-35b-a3b@sha256:cd8a4432dc1b6f9eeb6457d5de61c76281c3619568c4f9c9cee0b26da999a335"
+	m890pSGLangR6Image    = "gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r6"
 )
 
 var qwen4M890PImages = map[string]string{
@@ -64,8 +65,9 @@ func TestPPUGenericPredicatesClaimOnlyZW810EAndM890(t *testing.T) {
 // A spec the platform deems compatible with a PPU card must carry an image
 // appropriate to that card. The generic ZW810E/M890 cards must not reference
 // an M890P-dedicated image; specs matching the M890P card must not fall back
-// to the generic hggc ZW810E runner. The four DeepSeek/Qwen3.8 M890P specs use
-// m890pASLLMImage, while upstream Qwen4 keeps its two dedicated SAIL images.
+// to the generic hggc ZW810E runner. DeepSeek/Qwen3.8 M890P specs use
+// m890pASLLMImage or the merged hggc13.0-sglang0.5.23-r6 runner, while
+// upstream Qwen4 keeps its two dedicated SAIL images.
 func TestPPUCardCompatibilityMatchesImage(t *testing.T) {
 	catalog, err := Catalog()
 	if err != nil {
@@ -85,12 +87,13 @@ func TestPPUCardCompatibilityMatchesImage(t *testing.T) {
 			matchesM890P := matches("PPU M890P")
 			usesDedicatedM890PImage := spec.Image == m890pASLLMImage ||
 				spec.Image == qwen4M890PSGLangImage || spec.Image == qwen4M890PVLLMImage
+			usesM890PCapableImage := usesDedicatedM890PImage || spec.Image == m890pSGLangR6Image
 
 			if matchesM890P {
 				if matchesZW810E || matchesM890 {
 					t.Errorf("%s/%s matches PPU M890P as well as generic PPU ZW810E/M890 cards", model.ModelID, spec.Name)
 				}
-				if !usesDedicatedM890PImage {
+				if !usesM890PCapableImage {
 					t.Errorf("%s/%s matches PPU M890P but uses non-M890P image %q", model.ModelID, spec.Name, spec.Image)
 				}
 				continue
