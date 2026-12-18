@@ -42,6 +42,9 @@ ARG PURGE_STUB_PKGS=
 ARG OMNI_PATCHES_NOT_APPLICABLE=
 # Enable only for a new candidate revision of the affected vLLM-Ascend runner.
 ARG ASCEND_VLLM_RELOAD_CONFIG_PATCH=
+# Opt-in long-context prefill + KV-offload fixes (Python V4 + AscendC QLI v7 / FQLIM v1)
+# for candidate cann9.2-910b-vllm0.32.0rc1 revisions (default 0 leaves existing tags untouched).
+ARG ASCEND_VLLM_LONGCTX_FIXES=0
 # 构建期镜像源：ARG 而非 ENV。写进 ENV 等于把构建期的国内镜像源烙进运行期镜像，
 # 用户在别的网络环境里 pip 装东西会莫名走阿里云。
 ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
@@ -144,6 +147,21 @@ RUN --mount=type=bind,source=patches/vllm_ascend,target=/tmp/patches-ascend-vllm
         PATCH_DIR=/tmp/patches-ascend-vllm TARGET="${ASCEND_ROOT}" \
             MANIFEST=/opt/gpuworks/patches-ascend-vllm.json EXPECT_ALL=1 \
             bash /opt/gpuworks/shared/apply_patches.sh
+    fi
+EOF
+
+## Opt-in long-context prefill & KV-cache CPU offload fixes (vllm-ascend v0.32.0rc1, 910B).
+RUN --mount=type=bind,source=cann/vllm-ascend-fixes,target=/tmp/vllm-ascend-fixes <<EOF
+    set -eux
+    if [ "${ASCEND_VLLM_LONGCTX_FIXES}" = "1" ]; then
+        if [ -f /usr/local/Ascend/ascend-toolkit/set_env.sh ]; then
+            set +u
+            source /usr/local/Ascend/ascend-toolkit/set_env.sh
+            set -u
+        fi
+        python3 /tmp/vllm-ascend-fixes/install_vllm_ascend_fixes.py \
+            --ascendc \
+            --manifest /opt/gpuworks/vllm-ascend-longctx-fixes.json
     fi
 EOF
 

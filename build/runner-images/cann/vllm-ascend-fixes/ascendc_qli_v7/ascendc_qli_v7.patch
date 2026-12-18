@@ -1,0 +1,1910 @@
+--- a/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_common_arch22.h
++++ b/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_common_arch22.h
+@@ -69,6 +69,7 @@
+     bool isValid = false;
+     bool isNeedLD = false;
+     uint32_t saveWorkSpaceIdx = 0;
++    uint16_t activeSubMask = 0xFFFF;
+ };
+ 
+ struct ConstInfo {
+@@ -87,6 +88,10 @@
+     static constexpr uint32_t BUFFER_SIZE_BYTE_32K = 32768;
+     // 无效索引
+     static constexpr int INVALID_IDX = -1;
++    // mode=2 two-level bitmap: 1024 tiles (up to 2M seqlen), 2 tiles packed per int32 (16 sub-blocks/tile)
++    static constexpr uint32_t MODE2_MAX_TILES = 1024;
++    static constexpr uint32_t MODE2_BITMAP_DATA_OFF = 8;    // [0]=skipEnable, [8..519]=packed tileSubMask
++    static constexpr uint32_t MODE2_BITMAP_STRIDE_I32 = 576; // 9*64 int32 = 2304B per slot (64-elem & 32B aligned)
+ 
+     // CUBE和VEC的核间同步EventID
+     uint32_t syncC1V1 = 0U;
+--- a/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_kernel_arch22.h
++++ b/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_kernel_arch22.h
+@@ -152,7 +152,7 @@
+     __aicore__ inline uint32_t GetTotalBaseBlockNum();
+     // ================================Process functions================================
+     __aicore__ inline void ProcessMain();
+-    __aicore__ inline void ProcessBaseBlock(uint32_t loop, uint64_t s2LoopIdx,
++    __aicore__ inline void ProcessBaseBlock(uint32_t loop, uint64_t s2LoopIdx, uint32_t bitmapSlot,
+                                             QLIV2Common::RunInfo runInfo[LI_QUANT_PRELOAD_TASK_CACHE_SIZE]);
+     __aicore__ inline void ProcessInvalid();
+     __aicore__ inline void ProcessDecode();
+@@ -489,8 +489,28 @@
+     // (aic, 8, 2, 2, 2048)
+     // (aic, s1_cube, 头尾, idx/value, K)
+     GlobalTensor<float> vec1ResGm; // 存放TopK计算中间结果
++    uint64_t singleCoreVec1ResSize = constInfo.s1BaseSize * WS_DOUBLE * WS_DOUBLE * BASE_TOPK * sizeof(float);
+     vec1ResGm.SetGlobalBuffer((__gm__ float *)(workspace + offset));
+-    offset += GetBlockNum() * constInfo.s1BaseSize * WS_DOUBLE * WS_DOUBLE * BASE_TOPK * sizeof(float);
++    offset += GetBlockNum() * singleCoreVec1ResSize;
++
++    // mode=2 two-level bitmap (9 KiB/AIC) placed strictly within op_host's already-allocated
++    // arch22 user workspace budget (4,326,400 B/AIC in quant_lightning_indexer_v2_tiling.cpp):
++    //   mm1Res(256*2048*4*2) + vec1Res(2*4*2*2048*4) + decodeParam(2*4*16*8) = 4,326,400 B/AIC.
++    // At G=64 (217 KiB/AIC) and G=32 (409 KiB/AIC), >3.8 MiB/AIC remains unused; gate strictly
++    // on both budget fit and s2BaseSize == 2048 so mode2BitmapGm can never write out of bounds.
++    constexpr uint64_t HOST_USER_WS_PER_CORE_ARCH22 =
++        (256ULL * 2048ULL * 4ULL * 2ULL) + (2ULL * 4ULL * 2ULL * 2048ULL * 4ULL) + (2ULL * 4ULL * 16ULL * 8ULL);
++    uint64_t mode2SingleCoreBytes =
++        QLIV2Common::Align(static_cast<uint64_t>(WS_DOUBLE * 2U * ConstInfo::MODE2_BITMAP_STRIDE_I32 * sizeof(int32_t)),
++                           static_cast<uint64_t>(GM_ALIGN_BYTES));
++    uint64_t usedPerCoreBytes = singleCoreMm1ResSize + weightMemSize + singleCoreVec1ResSize;
++    bool mode2BitmapValid =
++        (constInfo.s2BaseSize == 2048U) && (usedPerCoreBytes + mode2SingleCoreBytes <= HOST_USER_WS_PER_CORE_ARCH22);
++    GlobalTensor<int32_t> mode2BitmapGm; // mode=2 two-level bitmap (2 slots x 2 AIV halves per AIC)
++    if (mode2BitmapValid) {
++        mode2BitmapGm.SetGlobalBuffer((__gm__ int32_t *)(workspace + offset + aiCoreIdx * mode2SingleCoreBytes));
++        offset += GetBlockNum() * mode2SingleCoreBytes;
++    }
+ 
+     GlobalTensor<half> qScaleGm;
+     GlobalTensor<half> kScaleGm;
+@@ -516,6 +536,7 @@
+         vectorService.InitVecCandidateTensor(candidateTopkIndexInGm, candidateTopkIndexOutGm, outputIdxOffsetGm,
+                                              outputIdxOffsetValid);
+         vectorService.InitVecWorkspaceTensor(weightWorkspaceGm, mm1ResGm, vec1ResGm);
++        vectorService.InitMode2BitmapGm(mode2BitmapGm, mode2BitmapValid);
+     } else {
+         matmulService.InitParams(constInfo);
+         queryGm.SetGlobalBuffer((__gm__ Q_T *)query);
+@@ -524,6 +545,7 @@
+         }
+         keyGm.SetGlobalBuffer((__gm__ K_T *)key);
+         matmulService.InitMm1GlobalTensor(blockTableGm, keyGm, queryGm, mm1ResGm, weightWorkspaceGm);
++        matmulService.InitMode2BitmapGm(mode2BitmapGm, mode2BitmapValid);
+     }
+     InitBuffers();
+ }
+@@ -601,6 +623,7 @@
+     runInfo.s2Idx = s2LoopIdx;
+     runInfo.bN2Idx = tempLoopInfo.bN2Idx;
+     runInfo.isValid = s2LoopIdx < tempLoopInfo.s2LoopEnd;
++    runInfo.activeSubMask = 0xFFFF;
+     runInfo.isNeedLD = tempLoopInfo.isNeedLD;
+     if (runInfo.isNeedLD && s2LoopIdx + 1 == tempLoopInfo.s2LoopEnd) {
+         runInfo.saveWorkSpaceIdx = ldInfo.saveWorkSpaceIdx;
+@@ -741,7 +764,13 @@
+             if ASCEND_IS_AIV {
+                 if (bN2LoopIdx + 1 == constInfo.bN2End && gloop > 0) {
+                     CrossCoreWaitFlag(constInfo.syncC1V1);
+-                    vectorService.ProcessVec1(runInfo[1 - gloop % LI_QUANT_PRELOAD_TASK_CACHE_SIZE]);
++                    auto &drainInfo = runInfo[1 - gloop % LI_QUANT_PRELOAD_TASK_CACHE_SIZE];
++                    if (constInfo.candidateMode == CANDIDATE_MODE_CONSUMER && drainInfo.isFirstS2InnerLoop) {
++                        uint32_t lastBitmapSlot = drainInfo.loop % WS_DOUBLE;
++                        vectorService.MergePartnerMode2Bitmap(lastBitmapSlot);
++                        drainInfo.activeSubMask = vectorService.GetMode2SubMask(lastBitmapSlot, drainInfo.s2Idx);
++                    }
++                    vectorService.ProcessVec1(drainInfo);
+                     CrossCoreSetFlag<QLIV2Common::ConstInfo::FIA_SYNC_MODE2, PIPE_MTE3>(
+                         constInfo.syncV1C1); // 反向同步 1
+                 }
+@@ -753,9 +782,23 @@
+             bool isEnd = (bN2LoopIdx + 1 == constInfo.bN2End) && (gS1LoopIdx + 1 == tempLoopInfo.gS1LoopEnd);
+             uint32_t extraLoop = isEnd ? LI_QUANT_PRELOAD_TASK_CACHE_SIZE - 1 : 0; // 只preload一轮
+ 
+-            for (uint32_t s2LoopIdx = constInfo.s2Start; s2LoopIdx < (tempLoopInfo.s2LoopEnd + extraLoop);
++            uint32_t s2StartCur = constInfo.s2Start;
++            uint32_t curBitmapSlot = gloop % WS_DOUBLE;
++            for (uint32_t s2LoopIdx = s2StartCur; s2LoopIdx < (tempLoopInfo.s2LoopEnd + extraLoop);
+                  s2LoopIdx++) {
+-                ProcessBaseBlock(gloop, s2LoopIdx, runInfo);
++                if (constInfo.candidateMode == CANDIDATE_MODE_CONSUMER &&
++                    s2LoopIdx > (s2StartCur + 1U) && (s2LoopIdx + 1U) < tempLoopInfo.s2LoopEnd) {
++                    bool skipTile = false;
++                    if ASCEND_IS_AIC {
++                        skipTile = matmulService.ShouldSkipMode2Tile(curBitmapSlot, s2LoopIdx);
++                    } else {
++                        skipTile = vectorService.ShouldSkipMode2Tile(curBitmapSlot, s2LoopIdx);
++                    }
++                    if (skipTile) {
++                        continue;
++                    }
++                }
++                ProcessBaseBlock(gloop, s2LoopIdx, curBitmapSlot, runInfo);
+                 ++gloop;
+             }
+             constInfo.s2Start = 0;
+@@ -779,7 +822,8 @@
+ 
+ template <typename QLIV2T>
+ __aicore__ inline void QLIV2Preload<QLIV2T>::ProcessBaseBlock(
+-    uint32_t loop, uint64_t s2LoopIdx, QLIV2Common::RunInfo runInfo[LI_QUANT_PRELOAD_TASK_CACHE_SIZE])
++    uint32_t loop, uint64_t s2LoopIdx, uint32_t bitmapSlot,
++    QLIV2Common::RunInfo runInfo[LI_QUANT_PRELOAD_TASK_CACHE_SIZE])
+ {
+     int32_t curTaskId = loop % LI_QUANT_PRELOAD_TASK_CACHE_SIZE;
+     QLIV2Common::RunInfo &curRunInfo = runInfo[curTaskId];
+@@ -791,6 +835,12 @@
+         if ASCEND_IS_AIC {
+             if (curRunInfo.isFirstS2InnerLoop) {
+                 CrossCoreWaitFlag(constInfo.syncV0C1);
++                if (constInfo.candidateMode == CANDIDATE_MODE_CONSUMER) {
++                    matmulService.SyncMode2Bitmap(bitmapSlot);
++                }
++            }
++            if (constInfo.candidateMode == CANDIDATE_MODE_CONSUMER) {
++                curRunInfo.activeSubMask = matmulService.GetMode2SubMask(bitmapSlot, curRunInfo.s2Idx);
+             }
+             CrossCoreWaitFlag(constInfo.syncV1C1); // 反向同步 1
+             matmulService.ComputeMm1(curRunInfo);
+@@ -802,7 +852,7 @@
+         } else {
+             if (curRunInfo.isFirstS2InnerLoop) {
+                 CrossCoreWaitFlag(constInfo.syncC1V0); // 反向同步 0
+-                vectorService.ProcessVec0(curRunInfo);
++                vectorService.ProcessVec0(curRunInfo, bitmapSlot);
+                 CrossCoreSetFlag<QLIV2Common::ConstInfo::FIA_SYNC_MODE2, PIPE_MTE3>(constInfo.syncV0C1);
+             }
+         }
+@@ -811,11 +861,24 @@
+     if (lastRunInfo.isValid) {
+         if ASCEND_IS_AIV {
+             CrossCoreWaitFlag(constInfo.syncC1V1);
++            if (constInfo.candidateMode == CANDIDATE_MODE_CONSUMER && lastRunInfo.isFirstS2InnerLoop) {
++                uint32_t lastBitmapSlot = lastRunInfo.loop % WS_DOUBLE;
++                vectorService.MergePartnerMode2Bitmap(lastBitmapSlot);
++                lastRunInfo.activeSubMask = vectorService.GetMode2SubMask(lastBitmapSlot, lastRunInfo.s2Idx);
++            }
+             vectorService.ProcessVec1(lastRunInfo);
+             CrossCoreSetFlag<QLIV2Common::ConstInfo::FIA_SYNC_MODE2, PIPE_MTE3>(constInfo.syncV1C1); // 反向同步 1
+         }
+         lastRunInfo.isValid = false;
+     }
++
++    if (curRunInfo.isValid) {
++        if ASCEND_IS_AIV {
++            if (constInfo.candidateMode == CANDIDATE_MODE_CONSUMER && !curRunInfo.isFirstS2InnerLoop) {
++                curRunInfo.activeSubMask = vectorService.GetMode2SubMask(bitmapSlot, curRunInfo.s2Idx);
++            }
++        }
++    }
+ }
+ 
+ template <typename QLIV2T>
+--- a/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_service_cube_arch22.h
++++ b/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_service_cube_arch22.h
+@@ -24,11 +24,10 @@
+ 
+ namespace QLIV2Kernel {
+ using namespace QLIV2Common;
+-struct MmInfo {
+-    int64_t s2L0LoopId;
+-    int64_t s1gL0LoopId;
+-    int64_t s2L0RealSize;
+-    int64_t s2GmOffset;
++
++struct S2BlockDesc {
++    uint16_t gmOff;
++    uint16_t realSize;
+ };
+ 
+ template <typename QLIV2T>
+@@ -46,59 +45,80 @@
+     __aicore__ inline void AllocEventID();
+     __aicore__ inline void FreeEventID();
+     __aicore__ inline void ComputeMm1(const QLIV2Common::RunInfo &runInfo);
++    __aicore__ inline void InitMode2BitmapGm(const GlobalTensor<int32_t> &mode2BitmapGm, bool enabled);
++    __aicore__ inline void SyncMode2Bitmap(uint32_t bitmapSlot);
++    __aicore__ inline bool ShouldSkipMode2Tile(uint32_t bitmapSlot, uint32_t s2Idx);
++    __aicore__ inline uint16_t GetMode2SubMask(uint32_t bitmapSlot, uint32_t s2Idx);
+ 
+-    static constexpr IsResetLoad3dConfig LOAD3DV2_CONFIG = {true, true}; // isSetFMatrix isSetPadding;
++    static constexpr IsResetLoad3dConfig LOAD3DV2_CONFIG = {true, true};
+     static constexpr uint64_t DOUBLE_BUF_NUM = 2;
+-    static constexpr uint64_t L0AB_BUF_NUM = 4;
++    static constexpr uint64_t KEY_BUF_NUM = 2;
++    static constexpr uint64_t SL1_BUF_NUM = 8; // 2 banks x 4 Q-slots
+ 
+-    static constexpr uint32_t KEY_MTE1_MTE2_EVENT = EVENT_ID2;
+-    static constexpr uint32_t QW_MTE1_MTE2_EVENT = EVENT_ID5; // KEY_MTE1_MTE2_EVENT + DOUBLE_BUF_NUM;
+-    static constexpr uint32_t M_MTE1_EVENT = EVENT_ID3;
+-    static constexpr uint32_t M_FIX_EVENT = EVENT_ID0;
+-    static constexpr uint32_t FIX_M_EVENT = EVENT_ID2;
+-    static constexpr uint32_t FIX_MTE1_EVENT = EVENT_ID4;
++    // Match Stage 6b's proven non-colliding per-pipe-pair Event ID ranges on Ascend 910B
++    static constexpr uint32_t KEY_MTE1_MTE2_EVENT = EVENT_ID2;      // 2, 3
++    static constexpr uint32_t QW_MTE1_MTE2_EVENT = EVENT_ID5;       // 5, 6
++    static constexpr uint32_t KEY_MTE2_MTE1_EVENT = EVENT_ID0;      // 0, 1
++    static constexpr uint32_t QW_MTE2_MTE1_EVENT = EVENT_ID3;       // 3
++
++    static constexpr uint32_t L0A_PIN_M_MTE1_EVENT = EVENT_ID0;     // 0
++    static constexpr uint32_t L0BK_M_MTE1_EVENT = EVENT_ID3;        // 3, 4
++    static constexpr uint32_t L0BS_M_MTE1_EVENT = EVENT_ID5;        // 5, 6
++
++    static constexpr uint32_t L0BK_MTE1_M_EVENT = EVENT_ID2;        // 2, 3
++    static constexpr uint32_t L0BS_MTE1_M_EVENT = EVENT_ID4;        // 4, 5
++
++    static constexpr uint32_t L0CQK_M_FIX_EVENT = EVENT_ID0;        // 0, 1
++    static constexpr uint32_t L0CWS_M_FIX_EVENT = EVENT_ID2;        // 2, 3
++    static constexpr uint32_t L0CQK_FIX_M_EVENT = EVENT_ID2;        // 2, 3
++    static constexpr uint32_t L0CWS_FIX_M_EVENT = EVENT_ID4;        // 4, 5
++
++    static constexpr uint32_t SL1_FIRST_FIX_MTE1_EVENT = EVENT_ID4; // 4, 5 (per bank)
++    static constexpr uint32_t SL1_REST_FIX_MTE1_EVENT = EVENT_ID6;  // 6, 7 (per bank)
++    static constexpr uint32_t SL1_BANK_MTE1_FIX_EVENT = EVENT_ID1;  // 1, 2 (per bank)
+ 
+     static constexpr uint64_t S8_BLOCK_CUBE = 32;
+-
+-    static constexpr uint32_t MTE2_MTE1_EVENT = EVENT_ID2;
+-    static constexpr uint32_t MTE1_M_EVENT = EVENT_ID2;
+-
+     static constexpr uint64_t D_BASIC_BLOCK = 128;
+     static constexpr uint64_t S1G_BASIC_BLOCK_L1 = 256;
+-
+-    static constexpr uint64_t S1G_BASIC_BLOCK_L0 = 128;
++    static constexpr uint64_t S1G_BASIC_BLOCK_L0 = 64;
+     static constexpr uint64_t S2_BASIC_BLOCK_L0 = 128;
+ 
+-    static constexpr uint64_t QUERY_BUFFER_OFFSET = S1G_BASIC_BLOCK_L1 * D_BASIC_BLOCK;
+-    static constexpr uint64_t SL1_BUFFER_OFFSET = S1G_BASIC_BLOCK_L0 * S2_BASIC_BLOCK_L0;
+-    static constexpr uint64_t KEY_BUFFER_OFFSET = S2_BASIC_BLOCK_L0 * D_BASIC_BLOCK;
+-    static constexpr uint64_t WEIGHT_BUFFER_OFFSET = S1G_BASIC_BLOCK_L1 * BLOCK_CUBE;
+-    static constexpr uint64_t L0AB_BUFFER_OFFSET_S8_16K = 16 * 1024;
+-    static constexpr uint64_t L0AB_BUFFER_OFFSET_FP16_16K = 16 * 512;
+-    static constexpr uint64_t L0C_BUFFER_OFFSET = 64 * 256;
++    static constexpr uint64_t QUERY_BUFFER_OFFSET = S1G_BASIC_BLOCK_L1 * D_BASIC_BLOCK;   // 32KB
++    static constexpr uint64_t KEY_BUFFER_OFFSET = S2_BASIC_BLOCK_L0 * D_BASIC_BLOCK;      // 16KB
++    static constexpr uint64_t SL1_BUFFER_OFFSET = S1G_BASIC_BLOCK_L0 * S2_BASIC_BLOCK_L0; // 8192 fp16 = 16KB
++    static constexpr uint64_t WEIGHT_BUFFER_OFFSET = S1G_BASIC_BLOCK_L1 * BLOCK_CUBE;     // 4096 fp16 = 8KB
++
++    static constexpr uint64_t L0A_Q_SLOT_S8 = S1G_BASIC_BLOCK_L0 * D_BASIC_BLOCK;         // 8KB per Q slot
++    static constexpr uint64_t L0A_WEIGHT_BASE_FP16 = 16 * 1024;                           // byte 32768 in 64KB L0A
++    static constexpr uint64_t L0B_SLOT_S8 = 16 * 1024;                                    // 16KB per L0B slot (4 slots)
++    static constexpr uint64_t L0B_SLOT_FP16 = 8 * 1024;                                   // 16KB per L0B slot (4 slots)
++    static constexpr uint64_t L0C_SLOT_ELEM = 8 * 1024;                                   // 32KB per L0C slot (4 slots)
++    static constexpr uint64_t L0C_WS_ROW_STRIDE_FP32 = BLOCK_CUBE * S2_BASIC_BLOCK_L0;    // 16*128 = 2048 fp32 = 8KB
++    static constexpr uint64_t MAX_WS_ROWS_PER_SLOT = 4;                                   // 4*8KB = 32KB cWS slot cap
++    static constexpr uint64_t MAX_S1_L0_SLOTS = 4;
++    static constexpr int64_t MAX_S2_BLKS = 16;
+ 
+ private:
+     __aicore__ inline void WeightDmaCopy(uint64_t s1gL1RealSize, const QLIV2Common::RunInfo &runInfo);
+-    __aicore__ inline void LoadKeyToL0b(uint64_t s2L0RealSize);
+-    __aicore__ inline void LoadQueryToL0a(uint64_t s1gL1Offset, uint64_t s1gL1RealSize, uint64_t s1gL0RealSize);
+     __aicore__ inline void QueryNd2Nz(uint64_t s1gL1RealSize, const QLIV2Common::RunInfo &runInfo);
+-    __aicore__ inline void KeyNd2NzForPA(uint64_t s2L1RealSize, uint64_t s2GmOffset,
++    __aicore__ inline void KeyNd2NzForPA(uint64_t bufSlot, uint64_t s2L1RealSize, uint64_t s2GmOffset,
+                                          const QLIV2Common::RunInfo &runInfo);
+-    __aicore__ inline void KeyNd2Nz(uint64_t s2L1RealSize, const MmInfo &mmInfo, const QLIV2Common::RunInfo &runInfo);
+-    __aicore__ inline void FixpSToL1(uint64_t s1gL0RealSize, uint64_t s2L0RealSize);
+-    __aicore__ inline void LoadSToL0b(uint64_t s1gL1RealSize, uint64_t s2L0RealSize, uint64_t sL1BufIdx,
+-                                      int64_t mStartPt);
+-    __aicore__ inline void LoadWeightToL0a(uint64_t s1gL1Offset);
+-    __aicore__ inline void ComputeWs(uint64_t s1gL0RealSize, uint64_t s2L0RealSize, int64_t s1gOffset);
+-    __aicore__ inline void FixpResToGm(uint64_t s1L0RealCount, uint64_t s2L0RealSize, uint64_t s1GmOffset,
+-                                       uint64_t s2GmOffset, const QLIV2Common::RunInfo &runInfo);
+-    __aicore__ inline void ComputeQk(uint64_t s1gL0RealSize, uint64_t s2L0RealSize);
+-    __aicore__ inline void ProcessWs(uint64_t s1gL0RealSize, uint64_t s1gL1Offset, uint64_t sL1BufIdx,
+-                                     const MmInfo &mmInfo, const QLIV2Common::RunInfo &runInfo);
+-    __aicore__ inline void ProcessQk(uint64_t s1gL0RealSize, uint64_t s1gL1Offset, uint64_t s1L0LoopCnt,
+-                                     const MmInfo &mmInfo, const QLIV2Common::RunInfo &runInfo);
+-    __aicore__ inline void CalcMmInfo(MmInfo &mmInfo, uint64_t loopIdx, uint64_t s1L0LoopCnt, const MmInfo &lastMmInfo,
+-                                      const QLIV2Common::RunInfo &runInfo);
++    __aicore__ inline void KeyNd2Nz(uint64_t bufSlot, uint64_t s2L1RealSize, uint64_t s2GmOffset,
++                                    const QLIV2Common::RunInfo &runInfo);
++    __aicore__ inline void IssueKeyLoad(uint64_t loadIdx, uint64_t s2GmOff, uint64_t s2L0RealSize,
++                                        const QLIV2Common::RunInfo &runInfo);
++    __aicore__ inline void PinQueryAndWeightToL0a(uint64_t s1L0LoopCnt, const int64_t s1gL0RealSize[4],
++                                                  const QLIV2Common::RunInfo &runInfo);
++    __aicore__ inline void LoadKeyToL0b(uint64_t s2L0RealSize, uint64_t keyBufSlot, uint64_t l0bSlot);
++    __aicore__ inline void LoadSToL0b(uint64_t s2L0RealSize, uint64_t sL1Slot, uint64_t mStartPt, uint64_t l0bSlot);
++    __aicore__ inline void FixpSToL1(uint64_t s1gL0RealSize, uint64_t s2L0RealSize, uint64_t cSlot, uint64_t sL1Slot);
++    __aicore__ inline void ComputeQk(uint64_t s1gL0RealSize, uint64_t s2L0RealSize, uint64_t qL0aSlot,
++                                     uint64_t kL0bSlot, uint64_t cSlot);
++    __aicore__ inline void ComputeWsRow(uint64_t s2L0RealSize, uint64_t rowIdx, uint64_t weightGroupIdx,
++                                        uint64_t sL0bSlot, uint64_t wsCSlotIdx);
++    __aicore__ inline void FixpResToGm(uint64_t batchRows, uint64_t dstRowOff, uint64_t s2L0RealSize, uint64_t s2GmOff,
++                                       uint64_t wsCSlotIdx, const QLIV2Common::RunInfo &runInfo);
++
+     static constexpr LI_LAYOUT Q_LAYOUT_T = QLIV2T::layout;
+     static constexpr LI_LAYOUT K_LAYOUT_T = QLIV2T::keyLayout;
+     GlobalTensor<int32_t> blkTableGm_;
+@@ -106,6 +126,7 @@
+     GlobalTensor<Q_T> queryGm_;
+     GlobalTensor<half> weightGm_;
+     GlobalTensor<float> mm1ResGm_;
++    GlobalTensor<int32_t> mode2BitmapGm_;
+ 
+     TBuf<TPosition::A1> bufQL1_;
+     LocalTensor<Q_T> queryL1_;
+@@ -124,11 +145,16 @@
+     TBuf<TPosition::CO1> bufL0C_;
+     LocalTensor<int32_t> cL0_;
+ 
++    uint64_t keyL1LoadIdx_ = 0;
+     uint64_t keyL1BufIdx_ = 0;
+     uint64_t qwL1Mte2BufIdx_ = 0;
+-    uint64_t sL1BufIdx_ = 0;
+-    uint64_t l0BufIdx_ = 0;
+-    uint64_t l0cBufIdx_ = 0;
++
++    bool mode2BitmapValid_ = false;
++    bool mode2SkipEnable_[2] = {false, false};
++    uint64_t gBlocks16_ = 4;
++    uint64_t groupStepFp16_ = 1024;
++    uint64_t s1BaseCount_ = 4;
++    uint64_t rowsPerQSlot_ = 1;
+ 
+     ConstInfo constInfo_;
+ };
+@@ -137,19 +163,76 @@
+ __aicore__ inline void QLIV2Matmul<QLIV2T>::InitParams(const ConstInfo &constInfo)
+ {
+     constInfo_ = constInfo;
++    gBlocks16_ = (constInfo_.gSize + BLOCK_CUBE - 1) >> 4;
++    groupStepFp16_ = gBlocks16_ * BLOCK_CUBE * BLOCK_CUBE;
++    s1BaseCount_ = (constInfo_.gSize > 0) ? (constInfo_.mBaseSize / constInfo_.gSize) : 4;
++    rowsPerQSlot_ = (constInfo_.gSize > 0 && constInfo_.gSize <= S1G_BASIC_BLOCK_L0)
++                        ? (S1G_BASIC_BLOCK_L0 / constInfo_.gSize)
++                        : 1ULL;
++}
++
++template <typename QLIV2T>
++__aicore__ inline void QLIV2Matmul<QLIV2T>::InitMode2BitmapGm(const GlobalTensor<int32_t> &mode2BitmapGm, bool enabled)
++{
++    mode2BitmapGm_ = mode2BitmapGm;
++    mode2BitmapValid_ = enabled;
++}
++
++template <typename QLIV2T>
++__aicore__ inline void QLIV2Matmul<QLIV2T>::SyncMode2Bitmap(uint32_t bitmapSlot)
++{
++    if (!mode2BitmapValid_) {
++        mode2SkipEnable_[bitmapSlot] = false;
++        return;
++    }
++    uint32_t base0 = (bitmapSlot * 2U) * ConstInfo::MODE2_BITMAP_STRIDE_I32;
++    uint32_t base1 = (bitmapSlot * 2U + 1U) * ConstInfo::MODE2_BITMAP_STRIDE_I32;
++    AscendC::DataCacheCleanAndInvalid<int32_t, AscendC::CacheLine::ENTIRE_DATA_CACHE, AscendC::DcciDst::CACHELINE_OUT>(
++        mode2BitmapGm_[base0]);
++    mode2SkipEnable_[bitmapSlot] =
++        (mode2BitmapGm_.GetValue(base0) != 0) && (mode2BitmapGm_.GetValue(base1) != 0);
++}
++
++template <typename QLIV2T>
++__aicore__ inline bool QLIV2Matmul<QLIV2T>::ShouldSkipMode2Tile(uint32_t bitmapSlot, uint32_t s2Idx)
++{
++    if (!mode2SkipEnable_[bitmapSlot] || s2Idx >= ConstInfo::MODE2_MAX_TILES) {
++        return false;
++    }
++    uint32_t off = ConstInfo::MODE2_BITMAP_DATA_OFF + (s2Idx >> 1);
++    uint32_t base0 = (bitmapSlot * 2U) * ConstInfo::MODE2_BITMAP_STRIDE_I32;
++    uint32_t base1 = (bitmapSlot * 2U + 1U) * ConstInfo::MODE2_BITMAP_STRIDE_I32;
++    uint32_t packed = static_cast<uint32_t>(mode2BitmapGm_.GetValue(base0 + off)) |
++                      static_cast<uint32_t>(mode2BitmapGm_.GetValue(base1 + off));
++    uint16_t subMask = static_cast<uint16_t>((packed >> ((s2Idx & 1U) << 4)) & 0xFFFFU);
++    return subMask == 0U;
++}
++
++template <typename QLIV2T>
++__aicore__ inline uint16_t QLIV2Matmul<QLIV2T>::GetMode2SubMask(uint32_t bitmapSlot, uint32_t s2Idx)
++{
++    if (!mode2SkipEnable_[bitmapSlot] || s2Idx >= ConstInfo::MODE2_MAX_TILES) {
++        return 0xFFFFU;
++    }
++    uint32_t off = ConstInfo::MODE2_BITMAP_DATA_OFF + (s2Idx >> 1);
++    uint32_t base0 = (bitmapSlot * 2U) * ConstInfo::MODE2_BITMAP_STRIDE_I32;
++    uint32_t base1 = (bitmapSlot * 2U + 1U) * ConstInfo::MODE2_BITMAP_STRIDE_I32;
++    uint32_t packed = static_cast<uint32_t>(mode2BitmapGm_.GetValue(base0 + off)) |
++                      static_cast<uint32_t>(mode2BitmapGm_.GetValue(base1 + off));
++    return static_cast<uint16_t>((packed >> ((s2Idx & 1U) << 4)) & 0xFFFFU);
+ }
+ 
+ template <typename QLIV2T>
+ __aicore__ inline void QLIV2Matmul<QLIV2T>::InitBuffers(TPipe *pipe)
+ {
+-    pipe->InitBuffer(bufQL1_, DOUBLE_BUF_NUM * S1G_BASIC_BLOCK_L1 * D_BASIC_BLOCK * sizeof(Q_T));
++    pipe->InitBuffer(bufQL1_, DOUBLE_BUF_NUM * S1G_BASIC_BLOCK_L1 * D_BASIC_BLOCK * sizeof(Q_T));      // 64KB
+     queryL1_ = bufQL1_.Get<Q_T>();
+-    pipe->InitBuffer(bufKeyL1_, DOUBLE_BUF_NUM * S2_BASIC_BLOCK_L0 * D_BASIC_BLOCK * sizeof(K_T));
++    pipe->InitBuffer(bufKeyL1_, KEY_BUF_NUM * S2_BASIC_BLOCK_L0 * D_BASIC_BLOCK * sizeof(K_T));        // 32KB (2x16KB)
+     keyL1_ = bufKeyL1_.Get<K_T>();
+ 
+-    pipe->InitBuffer(bufWeightL1_, DOUBLE_BUF_NUM * S1G_BASIC_BLOCK_L1 * BLOCK_CUBE * sizeof(half));
++    pipe->InitBuffer(bufWeightL1_, DOUBLE_BUF_NUM * S1G_BASIC_BLOCK_L1 * BLOCK_CUBE * sizeof(half));   // 16KB
+     weightL1_ = bufWeightL1_.Get<half>();
+-    pipe->InitBuffer(bufSL1_, DOUBLE_BUF_NUM * S2_BASIC_BLOCK_L0 * S1G_BASIC_BLOCK_L0 * sizeof(half));
++    pipe->InitBuffer(bufSL1_, SL1_BUF_NUM * S2_BASIC_BLOCK_L0 * S1G_BASIC_BLOCK_L0 * sizeof(half));    // 128KB (8x16KB)
+     sL1_ = bufSL1_.Get<half>();
+ 
+     pipe->InitBuffer(bufL0A_, 64 * 1024);
+@@ -176,150 +259,498 @@
+ }
+ 
+ template <typename QLIV2T>
+-__aicore__ inline void QLIV2Matmul<QLIV2T>::ProcessWs(uint64_t s1gL0RealSize, uint64_t s1gL1Offset, uint64_t sL1BufIdx,
+-                                                      const MmInfo &mmInfo, const QLIV2Common::RunInfo &runInfo)
++__aicore__ inline void QLIV2Matmul<QLIV2T>::IssueKeyLoad(uint64_t loadIdx, uint64_t s2GmOff, uint64_t s2L0RealSize,
++                                                         const QLIV2Common::RunInfo &runInfo)
+ {
+-    WaitFlag<HardEvent::FIX_M>(FIX_M_EVENT + l0cBufIdx_ % DOUBLE_BUF_NUM);
+-    for (int64_t s1gOffset = 0; s1gOffset < s1gL0RealSize; s1gOffset += constInfo_.gSize) {
+-        WaitFlag<HardEvent::M_MTE1>(M_MTE1_EVENT + l0BufIdx_ % L0AB_BUF_NUM);
+-        LoadSToL0b(s1gL0RealSize, mmInfo.s2L0RealSize, sL1BufIdx, s1gOffset);
+-        LoadWeightToL0a(s1gOffset + s1gL1Offset);
++    uint64_t slot = loadIdx & 1ULL;
++    WaitFlag<HardEvent::MTE1_MTE2>(KEY_MTE1_MTE2_EVENT + slot);
++    if constexpr (K_LAYOUT_T == LI_LAYOUT::PA_BBND) {
++        KeyNd2NzForPA(slot, s2L0RealSize, runInfo.s2Idx * constInfo_.s2BaseSize + s2GmOff, runInfo);
++    } else {
++        KeyNd2Nz(slot, s2L0RealSize, s2GmOff, runInfo);
++    }
++    SetFlag<HardEvent::MTE2_MTE1>(KEY_MTE2_MTE1_EVENT + slot);
++}
+ 
+-        ComputeWs(s1gL0RealSize, mmInfo.s2L0RealSize, s1gOffset);
++template <typename QLIV2T>
++__aicore__ inline void QLIV2Matmul<QLIV2T>::PinQueryAndWeightToL0a(uint64_t s1L0LoopCnt,
++                                                                   const int64_t s1gL0RealSize[4],
++                                                                   const QLIV2Common::RunInfo &runInfo)
++{
++    uint64_t qwSlot = qwL1Mte2BufIdx_ & 1ULL;
++    WaitFlag<HardEvent::MTE1_MTE2>(QW_MTE1_MTE2_EVENT + qwSlot);
++    QueryNd2Nz(runInfo.actMBaseSize, runInfo);
++    WeightDmaCopy(runInfo.actMBaseSize, runInfo);
++    SetFlag<HardEvent::MTE2_MTE1>(QW_MTE2_MTE1_EVENT);
++    WaitFlag<HardEvent::MTE2_MTE1>(QW_MTE2_MTE1_EVENT);
++
++    WaitFlag<HardEvent::M_MTE1>(L0A_PIN_M_MTE1_EVENT);
++
++    for (uint64_t qSlot = 0; qSlot < s1L0LoopCnt; qSlot++) {
++        LoadData3DParamsV2<Q_T> loadData3DParams;
++        loadData3DParams.l1H = (runInfo.actMBaseSize + 15ULL) >> 4;
++        loadData3DParams.l1W = BLOCK_CUBE;
++        loadData3DParams.channelSize = constInfo_.headDim;
++        loadData3DParams.padList[0] = 0;
++        loadData3DParams.padList[1] = 0;
++        loadData3DParams.padList[2] = 0;
++        loadData3DParams.padList[3] = 255;
++        loadData3DParams.mExtension = (static_cast<uint64_t>(s1gL0RealSize[qSlot]) + 15ULL) & ~15ULL;
++        loadData3DParams.kExtension = constInfo_.headDim;
++        loadData3DParams.mStartPt = qSlot * S1G_BASIC_BLOCK_L0;
++        loadData3DParams.kStartPt = 0;
++        loadData3DParams.strideW = 1;
++        loadData3DParams.strideH = 1;
++        loadData3DParams.filterW = 1;
++        loadData3DParams.filterSizeW = (1 >> 8) & 255;
++        loadData3DParams.filterH = 1;
++        loadData3DParams.filterSizeH = (1 >> 8) & 255;
++        loadData3DParams.dilationFilterW = 1;
++        loadData3DParams.dilationFilterH = 1;
++        loadData3DParams.enTranspose = 0;
++        loadData3DParams.fMatrixCtrl = 0;
++        LoadData<Q_T, LOAD3DV2_CONFIG>(l0a_[qSlot * L0A_Q_SLOT_S8],
++                                       queryL1_[qwSlot * QUERY_BUFFER_OFFSET], loadData3DParams);
++    }
+ 
+-        SetFlag<HardEvent::M_MTE1>(M_MTE1_EVENT + l0BufIdx_ % L0AB_BUF_NUM);
+-        l0BufIdx_++;
++    uint64_t numGroups = CeilDiv(static_cast<uint64_t>(runInfo.actMBaseSize), constInfo_.gSize);
++    LoadData2DParams loadWParams;
++    loadWParams.startIndex = 0;
++    loadWParams.repeatTimes = static_cast<uint8_t>(gBlocks16_);
++    loadWParams.srcStride = 1;
++    loadWParams.dstGap = 0;
++    loadWParams.ifTranspose = true;
++    for (uint64_t gIdx = 0; gIdx < numGroups; gIdx++) {
++        LoadData(l0a_.template ReinterpretCast<half>()[L0A_WEIGHT_BASE_FP16 + gIdx * groupStepFp16_],
++                 weightL1_[qwSlot * WEIGHT_BUFFER_OFFSET + (gIdx * constInfo_.gSize) * BLOCK_CUBE], loadWParams);
+     }
+ 
+-    FixpResToGm(s1gL0RealSize / constInfo_.gSize, mmInfo.s2L0RealSize, s1gL1Offset / constInfo_.gSize,
+-                mmInfo.s2L0LoopId * S2_BASIC_BLOCK_L0, runInfo);
+-    SetFlag<HardEvent::FIX_M>(FIX_M_EVENT + l0cBufIdx_ % DOUBLE_BUF_NUM);
+-    l0cBufIdx_++;
++    SetFlag<HardEvent::MTE1_MTE2>(QW_MTE1_MTE2_EVENT + qwSlot);
++    qwL1Mte2BufIdx_++;
+ }
+ 
+ template <typename QLIV2T>
+-__aicore__ inline void QLIV2Matmul<QLIV2T>::ProcessQk(uint64_t s1gL0RealSize, uint64_t s1gL1Offset,
+-                                                      uint64_t s1L0LoopCnt, const MmInfo &mmInfo,
+-                                                      const QLIV2Common::RunInfo &runInfo)
++__aicore__ inline void QLIV2Matmul<QLIV2T>::LoadKeyToL0b(uint64_t s2L0RealSize, uint64_t keyBufSlot, uint64_t l0bSlot)
+ {
+-    if (mmInfo.s1gL0LoopId == 0) {
+-        WaitFlag<HardEvent::MTE1_MTE2>(KEY_MTE1_MTE2_EVENT + keyL1BufIdx_ % DOUBLE_BUF_NUM);
+-        if constexpr (K_LAYOUT_T == LI_LAYOUT::PA_BBND) {
+-            KeyNd2NzForPA(mmInfo.s2L0RealSize, runInfo.s2Idx * constInfo_.s2BaseSize + mmInfo.s2GmOffset, runInfo);
+-        } else {
+-            KeyNd2Nz(mmInfo.s2L0RealSize, mmInfo, runInfo);
+-        }
++    LoadData2DParams loadData2DParams;
++    loadData2DParams.startIndex = 0;
++    loadData2DParams.repeatTimes = static_cast<uint8_t>(((s2L0RealSize + 15ULL) >> 4) * (constInfo_.headDim >> 5));
++    loadData2DParams.srcStride = 1;
++    loadData2DParams.dstGap = 0;
++    loadData2DParams.ifTranspose = false;
++    LoadData(l0b_[l0bSlot * L0B_SLOT_S8], keyL1_[keyBufSlot * KEY_BUFFER_OFFSET], loadData2DParams);
++}
+ 
+-        SetFlag<HardEvent::MTE2_MTE1>(MTE2_MTE1_EVENT);
+-        WaitFlag<HardEvent::MTE2_MTE1>(MTE2_MTE1_EVENT);
++template <typename QLIV2T>
++__aicore__ inline void QLIV2Matmul<QLIV2T>::LoadSToL0b(uint64_t s2L0RealSize, uint64_t sL1Slot, uint64_t mStartPt,
++                                                       uint64_t l0bSlot)
++{
++    uint64_t n1Cnt = (s2L0RealSize + 15ULL) >> 4;
++    uint64_t m1Start = mStartPt >> 4;
++    LoadData2DParams p;
++    p.startIndex = 0;
++    p.repeatTimes = static_cast<uint8_t>(n1Cnt);
++    p.srcStride = static_cast<uint16_t>(S1G_BASIC_BLOCK_L0 >> 4); // 4 fractals
++    p.dstGap = 0;
++    p.ifTranspose = true;
++    LocalTensor<half> dstBase = l0b_.template ReinterpretCast<half>()[l0bSlot * L0B_SLOT_FP16];
++    LocalTensor<half> srcBase = sL1_[sL1Slot * SL1_BUFFER_OFFSET];
++    uint64_t dstStep = n1Cnt << 8;
++    for (uint64_t k1 = 0; k1 < gBlocks16_; k1++) {
++        LoadData(dstBase[k1 * dstStep], srcBase[(m1Start + k1) << 8], p);
+     }
++}
+ 
+-    WaitFlag<HardEvent::M_MTE1>(M_MTE1_EVENT + l0BufIdx_ % L0AB_BUF_NUM);
+-    LoadQueryToL0a(s1gL1Offset, runInfo.actMBaseSize, s1gL0RealSize);
+-    LoadKeyToL0b(mmInfo.s2L0RealSize);
+-
+-    if (mmInfo.s1gL0LoopId + 1 >= s1L0LoopCnt) {
+-        SetFlag<HardEvent::MTE1_MTE2>(KEY_MTE1_MTE2_EVENT + keyL1BufIdx_ % DOUBLE_BUF_NUM);
+-        keyL1BufIdx_++;
++template <typename QLIV2T>
++__aicore__ inline void QLIV2Matmul<QLIV2T>::ComputeQk(uint64_t s1gL0RealSize, uint64_t s2L0RealSize, uint64_t qL0aSlot,
++                                                      uint64_t kL0bSlot, uint64_t cSlot)
++{
++    MmadParams mmadParams;
++    mmadParams.m = (s1gL0RealSize + 15ULL) & ~15ULL;
++    mmadParams.n = s2L0RealSize;
++    mmadParams.k = constInfo_.headDim;
++    mmadParams.cmatrixInitVal = true;
++    mmadParams.cmatrixSource = false;
++    Mmad(cL0_[cSlot * L0C_SLOT_ELEM], l0a_[qL0aSlot * L0A_Q_SLOT_S8], l0b_[kL0bSlot * L0B_SLOT_S8], mmadParams);
++    if ((mmadParams.m >> 4) * ((s2L0RealSize + 15ULL) >> 4) < 10ULL) {
++        PipeBarrier<PIPE_M>();
+     }
++}
+ 
+-    WaitFlag<HardEvent::FIX_M>(FIX_M_EVENT + l0cBufIdx_ % DOUBLE_BUF_NUM);
+-    ComputeQk(s1gL0RealSize, mmInfo.s2L0RealSize);
+-    SetFlag<HardEvent::M_MTE1>(M_MTE1_EVENT + l0BufIdx_ % L0AB_BUF_NUM);
+-
+-    FixpSToL1(s1gL0RealSize, mmInfo.s2L0RealSize);
+-    SetFlag<HardEvent::FIX_M>(FIX_M_EVENT + l0cBufIdx_ % DOUBLE_BUF_NUM);
+-    l0BufIdx_++;
+-    l0cBufIdx_++;
++template <typename QLIV2T>
++__aicore__ inline void QLIV2Matmul<QLIV2T>::FixpSToL1(uint64_t s1gL0RealSize, uint64_t s2L0RealSize, uint64_t cSlot,
++                                                      uint64_t sL1Slot)
++{
++    DataCopyCO12DstParams params;
++    params.mSize = (s1gL0RealSize + 15ULL) & ~15ULL;
++    params.nSize = (s2L0RealSize + 15ULL) & ~15ULL;
++    params.dstStride = S1G_BASIC_BLOCK_L0; // 64 (4 fractals)
++    params.srcStride = params.mSize;
++    params.quantPre = QuantMode_t::DEQF16;
++    params.reluPre = 1;
++    params.channelSplit = 0;
++    params.nz2ndEn = 0;
++    DataCopy(sL1_[sL1Slot * SL1_BUFFER_OFFSET], cL0_[cSlot * L0C_SLOT_ELEM], params);
+ }
+ 
+ template <typename QLIV2T>
+-__aicore__ inline void QLIV2Matmul<QLIV2T>::CalcMmInfo(MmInfo &mmInfo, uint64_t loopIdx, uint64_t s1L0LoopCnt,
+-                                                       const MmInfo &lastMmInfo, const QLIV2Common::RunInfo &runInfo)
++__aicore__ inline void QLIV2Matmul<QLIV2T>::ComputeWsRow(uint64_t s2L0RealSize, uint64_t rowIdx,
++                                                         uint64_t weightGroupIdx, uint64_t sL0bSlot,
++                                                         uint64_t wsCSlotIdx)
+ {
+-    mmInfo.s2L0LoopId = loopIdx / s1L0LoopCnt;
+-    mmInfo.s1gL0LoopId = loopIdx % s1L0LoopCnt;
++    MmadParams mmadParams;
++    mmadParams.m = BLOCK_CUBE;
++    mmadParams.n = s2L0RealSize;
++    mmadParams.k = constInfo_.gSize;
++    mmadParams.cmatrixInitVal = true;
++    mmadParams.cmatrixSource = false;
++    Mmad(cL0_.template ReinterpretCast<float>()[wsCSlotIdx * L0C_SLOT_ELEM + rowIdx * L0C_WS_ROW_STRIDE_FP32],
++         l0a_.template ReinterpretCast<half>()[L0A_WEIGHT_BASE_FP16 + weightGroupIdx * groupStepFp16_],
++         l0b_.template ReinterpretCast<half>()[sL0bSlot * L0B_SLOT_FP16], mmadParams);
++}
+ 
+-    if (mmInfo.s1gL0LoopId == 0) {
+-        mmInfo.s2GmOffset = mmInfo.s2L0LoopId * S2_BASIC_BLOCK_L0;
+-        mmInfo.s2L0RealSize = mmInfo.s2GmOffset + S2_BASIC_BLOCK_L0 > runInfo.actualSingleProcessSInnerSize ?
+-                                  runInfo.actualSingleProcessSInnerSize - mmInfo.s2GmOffset :
+-                                  S2_BASIC_BLOCK_L0;
+-    } else {
+-        mmInfo.s2L0RealSize = lastMmInfo.s2L0RealSize;
+-    }
++template <typename QLIV2T>
++__aicore__ inline void QLIV2Matmul<QLIV2T>::FixpResToGm(uint64_t batchRows, uint64_t dstRowOff, uint64_t s2L0RealSize,
++                                                        uint64_t s2GmOff, uint64_t wsCSlotIdx,
++                                                        const QLIV2Common::RunInfo &runInfo)
++{
++    AscendC::DataCopyCO12DstParams intriParams;
++    intriParams.mSize = 1;
++    intriParams.nSize = s2L0RealSize;
++    intriParams.dstStride = constInfo_.s2BaseSize;
++    intriParams.srcStride = 16;
++    intriParams.quantPre = QuantMode_t::NoQuant;
++    intriParams.nz2ndEn = true;
++    intriParams.reluPre = 0;
++    // Each row sits 16*128 = 2048 fp32 elements (= 8 fractals of 256) apart in cWS
++    AscendC::SetFixpipeNz2ndFlag(batchRows, 8, 2048);
++    AscendC::DataCopy(mm1ResGm_[((runInfo.loop & 1U) * s1BaseCount_ + dstRowOff) * constInfo_.s2BaseSize + s2GmOff],
++                      cL0_.template ReinterpretCast<float>()[wsCSlotIdx * L0C_SLOT_ELEM], intriParams);
+ }
+ 
+ template <typename QLIV2T>
+ __aicore__ inline void QLIV2Matmul<QLIV2T>::ComputeMm1(const QLIV2Common::RunInfo &runInfo)
+ {
++    uint64_t s1L0LoopCnt = (runInfo.actMBaseSize + S1G_BASIC_BLOCK_L0 - 1) >> 6;
++    if (s1L0LoopCnt > MAX_S1_L0_SLOTS) {
++        s1L0LoopCnt = MAX_S1_L0_SLOTS;
++    }
++    int64_t s1gL0RealSize[MAX_S1_L0_SLOTS];
++    uint64_t rem = runInfo.actMBaseSize;
++    for (uint64_t i = 0; i < s1L0LoopCnt; i++) {
++        uint64_t sz = (rem > S1G_BASIC_BLOCK_L0) ? S1G_BASIC_BLOCK_L0 : rem;
++        s1gL0RealSize[i] = static_cast<int64_t>(sz);
++        rem -= sz;
++    }
++    uint64_t totalRows = CeilDiv(static_cast<uint64_t>(runInfo.actMBaseSize), constInfo_.gSize);
++
+     if (runInfo.isFirstS2InnerLoop) {
+-        WaitFlag<HardEvent::MTE1_MTE2>(QW_MTE1_MTE2_EVENT + qwL1Mte2BufIdx_ % DOUBLE_BUF_NUM);
+-        QueryNd2Nz(runInfo.actMBaseSize, runInfo); // 256 * 128 // L1BasicBlock
+-        WeightDmaCopy(runInfo.actMBaseSize, runInfo);
++        SetFixpipePreQuantFlag(0x3a800000);
++        PinQueryAndWeightToL0a(s1L0LoopCnt, s1gL0RealSize, runInfo);
+     }
+-    int64_t loopIdx = 0;
+-    int64_t s2L0LoopCnt = CeilDiv(runInfo.actualSingleProcessSInnerSize, S2_BASIC_BLOCK_L0); // 2048取128
+-    int64_t s1L0LoopCnt = CeilDiv(runInfo.actMBaseSize, S1G_BASIC_BLOCK_L0);                 // 256取128
+-    int64_t s1gL1Offset[2] = {0, static_cast<int64_t>(S1G_BASIC_BLOCK_L0)};
+-    int64_t s1gL0RealSize[2] = {s1L0LoopCnt > 1 ? static_cast<int64_t>(S1G_BASIC_BLOCK_L0) : runInfo.actMBaseSize,
+-                                runInfo.actMBaseSize - s1gL1Offset[1]};
+-    MmInfo mmInfo[2];
+-    CalcMmInfo(mmInfo[loopIdx & 1], loopIdx, s1L0LoopCnt, mmInfo[(loopIdx + 1) & 1], runInfo);
+ 
+-    ProcessQk(s1gL0RealSize[mmInfo[loopIdx & 1].s1gL0LoopId % s1L0LoopCnt],
+-              s1gL1Offset[mmInfo[loopIdx & 1].s1gL0LoopId % s1L0LoopCnt], s1L0LoopCnt, mmInfo[loopIdx & 1], runInfo);
++    // 1-to-1 128-token sub-block list (2x finer skip granularity for mode=2!)
++    S2BlockDesc blks[MAX_S2_BLKS];
++    int64_t blkCnt = 0;
++    uint32_t actS2 = runInfo.actualSingleProcessSInnerSize;
++    uint16_t mask = runInfo.activeSubMask;
++    if (mask == 0xFFFFU) {
++        for (uint32_t off = 0; off < actS2 && blkCnt < MAX_S2_BLKS; off += 128U) {
++            uint32_t sz = (off + 128U > actS2) ? (actS2 - off) : 128U;
++            blks[blkCnt].gmOff = static_cast<uint16_t>(off);
++            blks[blkCnt].realSize = static_cast<uint16_t>(sz);
++            blkCnt++;
++        }
++    } else if (mask != 0U) {
++        for (uint32_t sub = 0; sub < static_cast<uint32_t>(MAX_S2_BLKS); sub++) {
++            uint32_t off = sub << 7;
++            if (off >= actS2 || blkCnt >= MAX_S2_BLKS) {
++                break;
++            }
++            if ((static_cast<uint32_t>(mask) >> sub) & 1U) {
++                uint32_t sz = (off + 128U > actS2) ? (actS2 - off) : 128U;
++                blks[blkCnt].gmOff = static_cast<uint16_t>(off);
++                blks[blkCnt].realSize = static_cast<uint16_t>(sz);
++                blkCnt++;
++            }
++        }
++    }
+ 
+-    SetFlag<HardEvent::FIX_MTE1>(FIX_MTE1_EVENT + sL1BufIdx_ % DOUBLE_BUF_NUM);
+-    sL1BufIdx_++;
+-    loopIdx++;
++    if (blkCnt == 0) {
++        if (runInfo.isLastS2InnerLoop) {
++            SetFlag<HardEvent::M_MTE1>(L0A_PIN_M_MTE1_EVENT);
++        }
++        return;
++    }
++
++    // Prologue: load K(0) -> keyL1 -> l0bK[0], and prefetch K(1) -> keyL1!
++    IssueKeyLoad(keyL1LoadIdx_, blks[0].gmOff, blks[0].realSize, runInfo);
++    keyL1LoadIdx_++;
++    {
++        uint64_t kBuf0 = keyL1BufIdx_ & 1ULL;
++        WaitFlag<HardEvent::MTE2_MTE1>(KEY_MTE2_MTE1_EVENT + kBuf0);
++        WaitFlag<HardEvent::M_MTE1>(L0BK_M_MTE1_EVENT + 0ULL);
++        LoadKeyToL0b(blks[0].realSize, kBuf0, 0ULL);
++        SetFlag<HardEvent::MTE1_MTE2>(KEY_MTE1_MTE2_EVENT + kBuf0);
++        keyL1BufIdx_++;
++        SetFlag<HardEvent::MTE1_M>(L0BK_MTE1_M_EVENT + 0ULL);
++    }
++    if (blkCnt > 1) {
++        IssueKeyLoad(keyL1LoadIdx_, blks[1].gmOff, blks[1].realSize, runInfo);
++        keyL1LoadIdx_++;
++    }
+ 
+-    while (loopIdx < s2L0LoopCnt * s1L0LoopCnt) {
+-        CalcMmInfo(mmInfo[loopIdx & 1], loopIdx, s1L0LoopCnt, mmInfo[(loopIdx + 1) & 1], runInfo);
++    uint64_t prevOff = 0;
++    uint64_t prevReal = 0;
+ 
+-        ProcessQk(s1gL0RealSize[mmInfo[loopIdx & 1].s1gL0LoopId % s1L0LoopCnt],
+-                  s1gL1Offset[mmInfo[loopIdx & 1].s1gL0LoopId % s1L0LoopCnt], s1L0LoopCnt, mmInfo[loopIdx & 1],
+-                  runInfo);
++    // Steady-state loop: 100% 4-pipe overlap of QK(b) + FixpSToL1(b) + LoadKey(b+1) + LoadS(b-1) + WS(b-1) + FixpResToGm(b-1)
++    for (int64_t b = 0; b < blkCnt; b++) {
++        uint64_t curOff = blks[b].gmOff;
++        uint64_t curReal = blks[b].realSize;
++        uint64_t curBank = static_cast<uint64_t>(b) & 1ULL;
++        uint64_t prevBank = curBank ^ 1ULL;
++        uint64_t kSlot = curBank;
++        uint64_t nextKSlot = curBank ^ 1ULL;
++        uint64_t wsSlot = prevBank; // maps to L0C slot 2 + wsSlot
++
++        uint64_t wsBatchStartRow = 0ULL;
++        uint64_t wsBatchLocalRow = 0ULL;
++
++        WaitFlag<HardEvent::MTE1_M>(L0BK_MTE1_M_EVENT + kSlot);
++        if (b > 0) {
++            WaitFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++        }
+ 
+-        SetFlag<HardEvent::FIX_MTE1>(FIX_MTE1_EVENT + sL1BufIdx_ % DOUBLE_BUF_NUM);
+-        sL1BufIdx_++;
++        for (uint64_t q = 0; q < s1L0LoopCnt; q++) {
++            // 1) PIPE_MTE1: Load S(b-1, q) into l0bS[q & 1] (overlaps ComputeQk(b, q)!)
++            if (b > 0 && rowsPerQSlot_ == 1ULL) {
++                uint64_t sSlot = q & 1ULL;
++                WaitFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
++                if (q == 0ULL) {
++                    WaitFlag<HardEvent::FIX_MTE1>(SL1_FIRST_FIX_MTE1_EVENT + prevBank);
++                } else if (q == 1ULL) {
++                    WaitFlag<HardEvent::FIX_MTE1>(SL1_REST_FIX_MTE1_EVENT + prevBank);
++                }
++                LoadSToL0b(prevReal, prevBank * 4ULL + q, 0ULL, 2ULL + sSlot);
++                if (q + 1ULL == s1L0LoopCnt) {
++                    SetFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + prevBank);
++                }
++                SetFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
++            }
++
++            // 2) PIPE_M: ComputeQk(b, q) into cQK[q & 1]
++            uint64_t qkCSlot = q & 1ULL;
++            WaitFlag<HardEvent::FIX_M>(L0CQK_FIX_M_EVENT + qkCSlot);
++            ComputeQk(static_cast<uint64_t>(s1gL0RealSize[q]), curReal, q, kSlot, qkCSlot);
++            if (q + 1ULL == s1L0LoopCnt) {
++                SetFlag<HardEvent::M_MTE1>(L0BK_M_MTE1_EVENT + kSlot);
++            }
++            SetFlag<HardEvent::M_FIX>(L0CQK_M_FIX_EVENT + qkCSlot);
++
++            // 3) PIPE_FIX: FixpSToL1(b, q) into sL1[curBank][q]
++            WaitFlag<HardEvent::M_FIX>(L0CQK_M_FIX_EVENT + qkCSlot);
++            if (q == 0ULL) {
++                WaitFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + curBank);
++            }
++            FixpSToL1(static_cast<uint64_t>(s1gL0RealSize[q]), curReal, qkCSlot, curBank * 4ULL + q);
++            SetFlag<HardEvent::FIX_M>(L0CQK_FIX_M_EVENT + qkCSlot);
++            if (q == 0ULL) {
++                SetFlag<HardEvent::FIX_MTE1>(SL1_FIRST_FIX_MTE1_EVENT + curBank);
++            }
++            if (s1L0LoopCnt > 1ULL && q + 1ULL == s1L0LoopCnt) {
++                SetFlag<HardEvent::FIX_MTE1>(SL1_REST_FIX_MTE1_EVENT + curBank);
++            }
++
++            // 4) PIPE_MTE1: Preload K(b+1) into l0bK[nextKSlot], then immediately prefetch K(b+2) on PIPE_MTE2!
++            if (q == 0ULL && b + 1 < blkCnt) {
++                uint64_t nextKeyBuf = keyL1BufIdx_ & 1ULL;
++                WaitFlag<HardEvent::MTE2_MTE1>(KEY_MTE2_MTE1_EVENT + nextKeyBuf);
++                WaitFlag<HardEvent::M_MTE1>(L0BK_M_MTE1_EVENT + nextKSlot);
++                LoadKeyToL0b(blks[b + 1].realSize, nextKeyBuf, nextKSlot);
++                SetFlag<HardEvent::MTE1_MTE2>(KEY_MTE1_MTE2_EVENT + nextKeyBuf);
++                keyL1BufIdx_++;
++                SetFlag<HardEvent::MTE1_M>(L0BK_MTE1_M_EVENT + nextKSlot);
++                if (b + 2 < blkCnt) {
++                    IssueKeyLoad(keyL1LoadIdx_, blks[b + 2].gmOff, blks[b + 2].realSize, runInfo);
++                    keyL1LoadIdx_++;
++                }
++            }
++
++            // 5) PIPE_M: ComputeWsRow(b-1, q) into cWS[wsSlot] (batched <= MAX_WS_ROWS_PER_SLOT = 4 rows/flush)
++            if (b > 0) {
++                if (rowsPerQSlot_ == 1ULL) {
++                    uint64_t sSlot = q & 1ULL;
++                    WaitFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
++                    ComputeWsRow(prevReal, q, q, 2ULL + sSlot, 2ULL + wsSlot);
++                    SetFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
++                } else {
++                    if (q == 0ULL) {
++                        WaitFlag<HardEvent::FIX_MTE1>(SL1_FIRST_FIX_MTE1_EVENT + prevBank);
++                    } else if (q == 1ULL) {
++                        WaitFlag<HardEvent::FIX_MTE1>(SL1_REST_FIX_MTE1_EVENT + prevBank);
++                    }
++                    uint64_t g = constInfo_.gSize;
++                    uint64_t baseRow = q * rowsPerQSlot_;
++                    uint64_t sub = 0;
++                    for (uint64_t mOff = 0; mOff < static_cast<uint64_t>(s1gL0RealSize[q]); mOff += g) {
++                        uint64_t sSlot = sub & 1ULL;
++                        WaitFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
++                        LoadSToL0b(prevReal, prevBank * 4ULL + q, mOff, 2ULL + sSlot);
++                        SetFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
++                        WaitFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
++                        ComputeWsRow(prevReal, wsBatchLocalRow, baseRow + sub, 2ULL + sSlot, 2ULL + wsSlot);
++                        SetFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
++                        wsBatchLocalRow++;
++                        if (wsBatchLocalRow == MAX_WS_ROWS_PER_SLOT) {
++                            SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                            WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                            FixpResToGm(wsBatchLocalRow, wsBatchStartRow, prevReal, prevOff, 2ULL + wsSlot, runInfo);
++                            SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++                            WaitFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++                            wsBatchStartRow += wsBatchLocalRow;
++                            wsBatchLocalRow = 0ULL;
++                        }
++                        sub++;
++                    }
++                    if (q + 1ULL == s1L0LoopCnt) {
++                        SetFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + prevBank);
++                    }
++                }
++            }
++        }
+ 
+-        WaitFlag<HardEvent::FIX_MTE1>(FIX_MTE1_EVENT + sL1BufIdx_ % DOUBLE_BUF_NUM);
++        if (b > 0) {
++            if (rowsPerQSlot_ == 1ULL) {
++                SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                FixpResToGm(totalRows, 0ULL, prevReal, prevOff, 2ULL + wsSlot, runInfo);
++                SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++            } else if (wsBatchLocalRow > 0ULL) {
++                SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                FixpResToGm(wsBatchLocalRow, wsBatchStartRow, prevReal, prevOff, 2ULL + wsSlot, runInfo);
++                SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++            } else {
++                SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++            }
++        }
+ 
+-        ProcessWs(s1gL0RealSize[mmInfo[(loopIdx + 1) & 1].s1gL0LoopId % s1L0LoopCnt],
+-                  s1gL1Offset[mmInfo[(loopIdx + 1) & 1].s1gL0LoopId % s1L0LoopCnt], sL1BufIdx_,
+-                  mmInfo[(loopIdx + 1) & 1], runInfo);
+-        loopIdx++;
++        prevOff = curOff;
++        prevReal = curReal;
+     }
+ 
+-    WaitFlag<HardEvent::FIX_MTE1>(FIX_MTE1_EVENT + (sL1BufIdx_ + 1) % DOUBLE_BUF_NUM);
+-
+-    ProcessWs(s1gL0RealSize[mmInfo[(loopIdx + 1) & 1].s1gL0LoopId % s1L0LoopCnt],
+-              s1gL1Offset[mmInfo[(loopIdx + 1) & 1].s1gL0LoopId % s1L0LoopCnt], sL1BufIdx_ - 1,
+-              mmInfo[(loopIdx + 1) & 1], runInfo);
++    // Epilogue: drain WS for final block (blkCnt - 1)
++    {
++        uint64_t lastBank = static_cast<uint64_t>(blkCnt - 1) & 1ULL;
++        uint64_t wsSlot = lastBank;
++        uint64_t wsBatchStartRow = 0ULL;
++        uint64_t wsBatchLocalRow = 0ULL;
++        WaitFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++        if (rowsPerQSlot_ == 1ULL) {
++            for (uint64_t q = 0; q < s1L0LoopCnt; q++) {
++                uint64_t sSlot = q & 1ULL;
++                WaitFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
++                if (q == 0ULL) {
++                    WaitFlag<HardEvent::FIX_MTE1>(SL1_FIRST_FIX_MTE1_EVENT + lastBank);
++                } else if (q == 1ULL) {
++                    WaitFlag<HardEvent::FIX_MTE1>(SL1_REST_FIX_MTE1_EVENT + lastBank);
++                }
++                LoadSToL0b(prevReal, lastBank * 4ULL + q, 0ULL, 2ULL + sSlot);
++                if (q + 1ULL == s1L0LoopCnt) {
++                    SetFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + lastBank);
++                }
++                SetFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
++                WaitFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
++                ComputeWsRow(prevReal, q, q, 2ULL + sSlot, 2ULL + wsSlot);
++                SetFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
++            }
++            SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++            WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++            FixpResToGm(totalRows, 0ULL, prevReal, prevOff, 2ULL + wsSlot, runInfo);
++            SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++        } else {
++            uint64_t g = constInfo_.gSize;
++            for (uint64_t q = 0; q < s1L0LoopCnt; q++) {
++                if (q == 0ULL) {
++                    WaitFlag<HardEvent::FIX_MTE1>(SL1_FIRST_FIX_MTE1_EVENT + lastBank);
++                } else if (q == 1ULL) {
++                    WaitFlag<HardEvent::FIX_MTE1>(SL1_REST_FIX_MTE1_EVENT + lastBank);
++                }
++                uint64_t baseRow = q * rowsPerQSlot_;
++                uint64_t sub = 0;
++                for (uint64_t mOff = 0; mOff < static_cast<uint64_t>(s1gL0RealSize[q]); mOff += g) {
++                    uint64_t sSlot = sub & 1ULL;
++                    WaitFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
++                    LoadSToL0b(prevReal, lastBank * 4ULL + q, mOff, 2ULL + sSlot);
++                    SetFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
++                    WaitFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
++                    ComputeWsRow(prevReal, wsBatchLocalRow, baseRow + sub, 2ULL + sSlot, 2ULL + wsSlot);
++                    SetFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
++                    wsBatchLocalRow++;
++                    if (wsBatchLocalRow == MAX_WS_ROWS_PER_SLOT) {
++                        SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                        WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                        FixpResToGm(wsBatchLocalRow, wsBatchStartRow, prevReal, prevOff, 2ULL + wsSlot, runInfo);
++                        SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++                        WaitFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++                        wsBatchStartRow += wsBatchLocalRow;
++                        wsBatchLocalRow = 0ULL;
++                    }
++                    sub++;
++                }
++                if (q + 1ULL == s1L0LoopCnt) {
++                    SetFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + lastBank);
++                }
++            }
++            if (wsBatchLocalRow > 0ULL) {
++                SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                FixpResToGm(wsBatchLocalRow, wsBatchStartRow, prevReal, prevOff, 2ULL + wsSlot, runInfo);
++                SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++            } else {
++                SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++            }
++        }
++    }
+ 
+     if (runInfo.isLastS2InnerLoop) {
+-        SetFlag<HardEvent::MTE1_MTE2>(QW_MTE1_MTE2_EVENT + qwL1Mte2BufIdx_ % DOUBLE_BUF_NUM);
+-        qwL1Mte2BufIdx_++;
++        SetFlag<HardEvent::M_MTE1>(L0A_PIN_M_MTE1_EVENT);
+     }
+ }
+ 
+-// blkNum, blkSize, N2, D
+ template <typename QLIV2T>
+-__aicore__ inline void QLIV2Matmul<QLIV2T>::KeyNd2NzForPA(uint64_t s2L1RealSize, uint64_t s2GmOffset,
++__aicore__ inline void QLIV2Matmul<QLIV2T>::KeyNd2NzForPA(uint64_t bufSlot, uint64_t s2L1RealSize, uint64_t s2GmOffset,
+                                                           const QLIV2Common::RunInfo &runInfo)
+ {
+-    uint64_t s2L1Offset = 0;
+-    // A11: key 0 轴非连续寻址 — 块基址 = 表值 x keyStride0 (host 下发的真实 stride)。
+-    // keyStride0 == 0 (旧调用/非 PA 紧凑) 时兜底原紧凑公式, 现网行为 bit 级不变 (R8)
+     uint64_t blkStride = constInfo_.keyStride0 != 0 ?
+                              static_cast<uint64_t>(constInfo_.keyStride0) :
+                              static_cast<uint64_t>(constInfo_.kCacheBlockSize) * constInfo_.kHeadNum *
+                                  constInfo_.headDim;
++    uint64_t s2Align16 = (s2L1RealSize + 15ULL) & ~15ULL;
++
++    if (constInfo_.kCacheBlockSize == 128U && (s2GmOffset & 127ULL) == 0ULL) {
++        uint64_t s2BlkId0 = s2GmOffset >> 7;
++        uint64_t batchOff = static_cast<uint64_t>(runInfo.bIdx) * constInfo_.maxBlockNumPerBatch;
++        uint64_t keyOff0 = static_cast<uint64_t>(blkTableGm_.GetValue(batchOff + s2BlkId0)) * blkStride;
++        Nd2NzParams nd2nzPara;
++        nd2nzPara.ndNum = 1;
++        nd2nzPara.nValue = s2L1RealSize;
++        nd2nzPara.dValue = constInfo_.headDim;
++        nd2nzPara.srcDValue = constInfo_.headDim;
++        nd2nzPara.dstNzC0Stride = s2Align16;
++        nd2nzPara.dstNzNStride = 1;
++        nd2nzPara.srcNdMatrixStride = 0;
++        nd2nzPara.dstNzMatrixStride = 0;
++        DataCopy(keyL1_[bufSlot * KEY_BUFFER_OFFSET], keyGm_[keyOff0], nd2nzPara);
++        return;
++    }
++
++    uint64_t s2L1Offset = 0;
+     while (s2L1Offset < s2L1RealSize) {
+         uint64_t s2BlkId = (s2L1Offset + s2GmOffset) / constInfo_.kCacheBlockSize;
+         uint64_t s2BlkOffset = (s2L1Offset + s2GmOffset) % constInfo_.kCacheBlockSize;
+-        uint64_t keyGmOffset = blkTableGm_.GetValue(runInfo.bIdx * constInfo_.maxBlockNumPerBatch + s2BlkId) *
++        uint64_t keyGmOffset = static_cast<uint64_t>(
++                                   blkTableGm_.GetValue(runInfo.bIdx * constInfo_.maxBlockNumPerBatch + s2BlkId)) *
+                                    blkStride +
+                                s2BlkOffset * constInfo_.headDim;
+         uint64_t s2Mte2Size = s2L1RealSize - s2L1Offset;
+@@ -327,43 +758,39 @@
+                                                                               s2Mte2Size;
+         Nd2NzParams nd2nzPara;
+         nd2nzPara.ndNum = 1;
+-        nd2nzPara.nValue = s2Mte2Size; // 行数
++        nd2nzPara.nValue = s2Mte2Size;
+         nd2nzPara.dValue = constInfo_.headDim;
+         nd2nzPara.srcDValue = constInfo_.headDim;
+-        nd2nzPara.dstNzC0Stride = CeilAlign(s2L1RealSize, (uint64_t)BLOCK_CUBE); // 对齐到16 单位block
++        nd2nzPara.dstNzC0Stride = s2Align16;
+         nd2nzPara.dstNzNStride = 1;
+         nd2nzPara.srcNdMatrixStride = 0;
+         nd2nzPara.dstNzMatrixStride = 0;
+-        DataCopy(keyL1_[(keyL1BufIdx_ % DOUBLE_BUF_NUM) * KEY_BUFFER_OFFSET + s2L1Offset * S8_BLOCK_CUBE],
+-                 keyGm_[keyGmOffset], nd2nzPara);
+-
++        DataCopy(keyL1_[bufSlot * KEY_BUFFER_OFFSET + s2L1Offset * S8_BLOCK_CUBE], keyGm_[keyGmOffset], nd2nzPara);
+         s2L1Offset += s2Mte2Size;
+     }
+ }
+ 
+ template <typename QLIV2T>
+-__aicore__ inline void QLIV2Matmul<QLIV2T>::KeyNd2Nz(uint64_t s2L1RealSize, const MmInfo &mmInfo,
++__aicore__ inline void QLIV2Matmul<QLIV2T>::KeyNd2Nz(uint64_t bufSlot, uint64_t s2L1RealSize, uint64_t s2GmOffset,
+                                                      const QLIV2Common::RunInfo &runInfo)
+ {
+     uint64_t dStride = constInfo_.headDim;
+     if constexpr (K_LAYOUT_T == LI_LAYOUT::BSND || K_LAYOUT_T == LI_LAYOUT::TND) {
+-        dStride = constInfo_.headDim * constInfo_.kHeadNum; // constInfo_.kHeadNum
++        dStride = constInfo_.headDim * constInfo_.kHeadNum;
+     }
+     Nd2NzParams nd2nzPara;
+     nd2nzPara.ndNum = 1;
+-    nd2nzPara.nValue = s2L1RealSize; // 行数
++    nd2nzPara.nValue = s2L1RealSize;
+     nd2nzPara.dValue = constInfo_.headDim;
+     nd2nzPara.srcDValue = dStride;
+-    nd2nzPara.dstNzC0Stride = CeilAlign(s2L1RealSize, (uint64_t)BLOCK_CUBE); // 对齐到16 单位block
++    nd2nzPara.dstNzC0Stride = (s2L1RealSize + 15ULL) & ~15ULL;
+     nd2nzPara.dstNzNStride = 1;
+     nd2nzPara.srcNdMatrixStride = 0;
+     nd2nzPara.dstNzMatrixStride = 0;
+-    // 默认一块buf最多放两份
+-    DataCopy(keyL1_[(keyL1BufIdx_ % DOUBLE_BUF_NUM) * KEY_BUFFER_OFFSET],
+-             keyGm_[runInfo.tensorKeyOffset + mmInfo.s2GmOffset * constInfo_.headDim], nd2nzPara);
++    DataCopy(keyL1_[bufSlot * KEY_BUFFER_OFFSET],
++             keyGm_[runInfo.tensorKeyOffset + s2GmOffset * constInfo_.headDim], nd2nzPara);
+ }
+ 
+-// batch, s1, g, 1
+ template <typename QLIV2T>
+ __aicore__ inline void QLIV2Matmul<QLIV2T>::WeightDmaCopy(uint64_t s1gL1RealSize, const QLIV2Common::RunInfo &runInfo)
+ {
+@@ -372,230 +799,47 @@
+     copyInParams.blockLen = s1gL1RealSize;
+     copyInParams.srcStride = 0;
+     copyInParams.dstStride = 0;
+-    DataCopy(weightL1_[(qwL1Mte2BufIdx_ % DOUBLE_BUF_NUM) * WEIGHT_BUFFER_OFFSET],
+-             weightGm_[runInfo.loop % DOUBLE_BUF_NUM * BLOCK_CUBE * constInfo_.mBaseSize], copyInParams);
++    DataCopy(weightL1_[(qwL1Mte2BufIdx_ & 1ULL) * WEIGHT_BUFFER_OFFSET],
++             weightGm_[(runInfo.loop & 1U) * BLOCK_CUBE * constInfo_.mBaseSize], copyInParams);
+ }
+ 
+-// batch, s1, n2, g, d
+ template <typename QLIV2T>
+ __aicore__ inline void QLIV2Matmul<QLIV2T>::QueryNd2Nz(uint64_t s1gL1RealSize, const QLIV2Common::RunInfo &runInfo)
+ {
+     Nd2NzParams nd2nzPara;
+     nd2nzPara.ndNum = 1;
+-    nd2nzPara.nValue = s1gL1RealSize; // 行数
++    nd2nzPara.nValue = s1gL1RealSize;
+     nd2nzPara.dValue = constInfo_.headDim;
+     nd2nzPara.srcDValue = constInfo_.headDim;
+-    nd2nzPara.dstNzC0Stride = CeilAlign(s1gL1RealSize, (uint64_t)BLOCK_CUBE); // 对齐到16 单位block
++    nd2nzPara.dstNzC0Stride = (s1gL1RealSize + 15ULL) & ~15ULL;
+     nd2nzPara.dstNzNStride = 1;
+     nd2nzPara.srcNdMatrixStride = 0;
+     nd2nzPara.dstNzMatrixStride = 0;
+-    // 默认一块buf最多放两份
+-    DataCopy(queryL1_[(qwL1Mte2BufIdx_ % DOUBLE_BUF_NUM) * QUERY_BUFFER_OFFSET], queryGm_[runInfo.tensorQueryOffset],
++    DataCopy(queryL1_[(qwL1Mte2BufIdx_ & 1ULL) * QUERY_BUFFER_OFFSET], queryGm_[runInfo.tensorQueryOffset],
+              nd2nzPara);
+ }
+ 
+-// s1g, d
+-template <typename QLIV2T>
+-__aicore__ inline void QLIV2Matmul<QLIV2T>::LoadQueryToL0a(uint64_t s1gL1Offset, uint64_t s1gL1RealSize,
+-                                                           uint64_t s1gL0RealSize)
+-{
+-    LoadData3DParamsV2<Q_T> loadData3DParams;
+-    // SetFmatrixParams
+-    loadData3DParams.l1H = CeilDiv(s1gL1RealSize, BLOCK_CUBE); // Hin=M1=8
+-    loadData3DParams.l1W = BLOCK_CUBE;                         // Win=M0
+-    loadData3DParams.channelSize = constInfo_.headDim;         // Cin=K
+-
+-    loadData3DParams.padList[0] = 0;
+-    loadData3DParams.padList[1] = 0;
+-    loadData3DParams.padList[2] = 0;
+-    loadData3DParams.padList[3] = 255; // 尾部数据不影响滑窗的结果
+-
+-    // SetLoadToA0Params
+-    loadData3DParams.mExtension = CeilAlign(s1gL0RealSize, BLOCK_CUBE); // M height维度目的
+-    loadData3DParams.kExtension = constInfo_.headDim;                   // K   width维度目的
+-    loadData3DParams.mStartPt = s1gL1Offset;
+-    loadData3DParams.kStartPt = 0;
+-    loadData3DParams.strideW = 1;
+-    loadData3DParams.strideH = 1;
+-    loadData3DParams.filterW = 1;
+-    loadData3DParams.filterSizeW = (1 >> 8) & 255;
+-    loadData3DParams.filterH = 1;
+-    loadData3DParams.filterSizeH = (1 >> 8) & 255;
+-    loadData3DParams.dilationFilterW = 1;
+-    loadData3DParams.dilationFilterH = 1;
+-    loadData3DParams.enTranspose = 0;
+-    loadData3DParams.fMatrixCtrl = 0;
+-
+-    LoadData<Q_T, LOAD3DV2_CONFIG>(l0a_[(l0BufIdx_ % L0AB_BUF_NUM) * L0AB_BUFFER_OFFSET_S8_16K],
+-                                   queryL1_[(qwL1Mte2BufIdx_ % DOUBLE_BUF_NUM) * QUERY_BUFFER_OFFSET],
+-                                   loadData3DParams);
+-}
+-
+-// s1, g, s2  -->  2 * 64* 128
+-template <typename QLIV2T>
+-__aicore__ inline void QLIV2Matmul<QLIV2T>::LoadSToL0b(uint64_t s1gL1RealSize, uint64_t s2L0RealSize,
+-                                                       uint64_t sL1BufIdx, int64_t mStartPt)
+-{
+-    LoadData3DParamsV2<half> loadData3DParams;
+-    // SetFmatrixParams
+-    loadData3DParams.l1H = S1G_BASIC_BLOCK_L0 / BLOCK_CUBE;             // Hin=M1=8
+-    loadData3DParams.l1W = BLOCK_CUBE;                                  // Win=M0
+-    loadData3DParams.channelSize = CeilAlign(s2L0RealSize, BLOCK_CUBE); // Cin=K
+-
+-    loadData3DParams.padList[0] = 0;
+-    loadData3DParams.padList[1] = 0;
+-    loadData3DParams.padList[2] = 0;
+-    loadData3DParams.padList[3] = 255; // 尾部数据不影响滑窗的结果
+-
+-    // SetLoadToA0Params
+-    loadData3DParams.mExtension = constInfo_.gSize;                    // M height维度目的
+-    loadData3DParams.kExtension = CeilAlign(s2L0RealSize, BLOCK_CUBE); // K   width维度目的
+-    loadData3DParams.kStartPt = 0;
+-    loadData3DParams.strideW = 1;
+-    loadData3DParams.strideH = 1;
+-    loadData3DParams.filterW = 1;
+-    loadData3DParams.filterSizeW = (1 >> 8) & 255;
+-    loadData3DParams.filterH = 1;
+-    loadData3DParams.filterSizeH = (1 >> 8) & 255;
+-    loadData3DParams.dilationFilterW = 1;
+-    loadData3DParams.dilationFilterH = 1;
+-    loadData3DParams.enTranspose = 1;
+-    loadData3DParams.fMatrixCtrl = 0;
+-
+-    loadData3DParams.mStartPt = mStartPt;
+-    LoadData<half, LOAD3DV2_CONFIG>(
+-        l0b_.template ReinterpretCast<half>()[(l0BufIdx_ % L0AB_BUF_NUM) * L0AB_BUFFER_OFFSET_FP16_16K],
+-        sL1_[(sL1BufIdx % DOUBLE_BUF_NUM) * SL1_BUFFER_OFFSET], loadData3DParams);
+-}
+-
+-// s1,g,1(16), 2,64,16
+-template <typename QLIV2T>
+-__aicore__ inline void QLIV2Matmul<QLIV2T>::LoadWeightToL0a(uint64_t s1gL1Offset)
+-{
+-    LoadData2DParams loadData2DParams;
+-    loadData2DParams.startIndex = 0;
+-    loadData2DParams.repeatTimes = CeilDiv(constInfo_.gSize, BLOCK_CUBE);
+-    loadData2DParams.srcStride = 1;
+-    loadData2DParams.dstGap = 0;
+-    loadData2DParams.ifTranspose = true;
+-    LoadData(l0a_.template ReinterpretCast<half>()[(l0BufIdx_ % L0AB_BUF_NUM) * L0AB_BUFFER_OFFSET_FP16_16K],
+-             weightL1_[(qwL1Mte2BufIdx_ % DOUBLE_BUF_NUM) * WEIGHT_BUFFER_OFFSET + s1gL1Offset * BLOCK_CUBE],
+-             loadData2DParams);
+-}
+-
+-// s2, d -> 128,128
+-template <typename QLIV2T>
+-__aicore__ inline void QLIV2Matmul<QLIV2T>::LoadKeyToL0b(uint64_t s2L0RealSize)
+-{
+-    LoadData2DParams loadData2DParams;
+-    loadData2DParams.startIndex = 0;
+-    loadData2DParams.repeatTimes = CeilDiv(s2L0RealSize, BLOCK_CUBE) * CeilDiv(constInfo_.headDim, S8_BLOCK_CUBE);
+-    loadData2DParams.srcStride = 1;
+-    loadData2DParams.dstGap = 0;
+-    loadData2DParams.ifTranspose = false;
+-    LoadData(l0b_[(l0BufIdx_ % L0AB_BUF_NUM) * L0AB_BUFFER_OFFSET_S8_16K],
+-             keyL1_[(keyL1BufIdx_ % DOUBLE_BUF_NUM) * KEY_BUFFER_OFFSET], loadData2DParams);
+-}
+-
+-// A: s1,g,1(16) B: s1,g,s2  C: s1, 1(16), s2
+-template <typename QLIV2T>
+-__aicore__ inline void QLIV2Matmul<QLIV2T>::ComputeWs(uint64_t s1gL0RealSize, uint64_t s2L0RealSize, int64_t s1gOffset)
+-{
+-    SetFlag<HardEvent::MTE1_M>(MTE1_M_EVENT);
+-    WaitFlag<HardEvent::MTE1_M>(MTE1_M_EVENT);
+-    MmadParams mmadParams;
+-    mmadParams.m = BLOCK_CUBE;
+-    mmadParams.n = s2L0RealSize;
+-    mmadParams.k = constInfo_.gSize;
+-    mmadParams.cmatrixInitVal = true;
+-    mmadParams.cmatrixSource = false;
+-    Mmad(cL0_.template ReinterpretCast<float>()[(l0cBufIdx_ % DOUBLE_BUF_NUM) * L0C_BUFFER_OFFSET +
+-                                                s1gOffset * S2_BASIC_BLOCK_L0],
+-         l0a_.template ReinterpretCast<half>()[(l0BufIdx_ % L0AB_BUF_NUM) * L0AB_BUFFER_OFFSET_FP16_16K],
+-         l0b_.template ReinterpretCast<half>()[(l0BufIdx_ % L0AB_BUF_NUM) * L0AB_BUFFER_OFFSET_FP16_16K], mmadParams);
+-}
+-
+-template <typename QLIV2T>
+-__aicore__ inline void QLIV2Matmul<QLIV2T>::ComputeQk(uint64_t s1gL0RealSize, uint64_t s2L0RealSize)
+-{
+-    SetFlag<HardEvent::MTE1_M>(MTE1_M_EVENT);
+-    WaitFlag<HardEvent::MTE1_M>(MTE1_M_EVENT);
+-
+-    MmadParams mmadParams;
+-    mmadParams.m = CeilAlign(s1gL0RealSize, BLOCK_CUBE);
+-    mmadParams.n = s2L0RealSize;
+-    mmadParams.k = constInfo_.headDim;
+-    mmadParams.cmatrixInitVal = true;
+-    mmadParams.cmatrixSource = false;
+-    Mmad(cL0_[(l0cBufIdx_ % DOUBLE_BUF_NUM) * L0C_BUFFER_OFFSET],
+-         l0a_[(l0BufIdx_ % L0AB_BUF_NUM) * L0AB_BUFFER_OFFSET_S8_16K],
+-         l0b_[(l0BufIdx_ % L0AB_BUF_NUM) * L0AB_BUFFER_OFFSET_S8_16K], mmadParams);
+-    if ((mmadParams.m / 16) * (mmadParams.n / 16) < 10) {
+-        PipeBarrier<PIPE_M>();
+-    }
+-}
+-
+-template <typename QLIV2T>
+-__aicore__ inline void QLIV2Matmul<QLIV2T>::FixpSToL1(uint64_t s1gL0RealSize, uint64_t s2L0RealSize)
+-{
+-    SetFlag<HardEvent::M_FIX>(M_FIX_EVENT);
+-    WaitFlag<HardEvent::M_FIX>(M_FIX_EVENT);
+-    DataCopyCO12DstParams params;
+-    params.mSize = CeilAlign(s1gL0RealSize, BLOCK_CUBE);
+-    params.nSize = CeilAlign(s2L0RealSize, BLOCK_CUBE);
+-    params.dstStride = S1G_BASIC_BLOCK_L0;
+-    params.srcStride = params.mSize;
+-    params.quantPre = QuantMode_t::DEQF16;
+-    params.reluPre = 1;
+-    params.channelSplit = 0;
+-    params.nz2ndEn = 0;
+-    SetFixpipePreQuantFlag(0x3a800000);
+-    DataCopy(sL1_[(sL1BufIdx_ % DOUBLE_BUF_NUM) * SL1_BUFFER_OFFSET],
+-             cL0_[(l0cBufIdx_ % DOUBLE_BUF_NUM) * L0C_BUFFER_OFFSET], params);
+-}
+-
+-template <typename QLIV2T>
+-__aicore__ inline void QLIV2Matmul<QLIV2T>::FixpResToGm(uint64_t s1L0RealCount, uint64_t s2L0RealSize,
+-                                                        uint64_t s1GmOffset, uint64_t s2GmOffset,
+-                                                        const QLIV2Common::RunInfo &runInfo)
+-{
+-    SetFlag<HardEvent::M_FIX>(M_FIX_EVENT);
+-    WaitFlag<HardEvent::M_FIX>(M_FIX_EVENT);
+-
+-    AscendC::DataCopyCO12DstParams intriParams;
+-    intriParams.mSize = 1;
+-    intriParams.nSize = s2L0RealSize;
+-    intriParams.dstStride = constInfo_.s2BaseSize;
+-    intriParams.srcStride = 16;
+-    // set mode according to dtype
+-    intriParams.quantPre = QuantMode_t::NoQuant;
+-    intriParams.nz2ndEn = true;
+-    intriParams.reluPre = 0;
+-    AscendC::SetFixpipeNz2ndFlag(s1L0RealCount, CeilDiv(constInfo_.gSize, BLOCK_CUBE) * S2_BASIC_BLOCK_L0 / BLOCK_CUBE,
+-                                 2048);
+-    AscendC::DataCopy(mm1ResGm_[(runInfo.loop % 2) * constInfo_.mBaseSize / constInfo_.gSize * constInfo_.s2BaseSize +
+-                                s1GmOffset * intriParams.dstStride + s2GmOffset],
+-                      cL0_.template ReinterpretCast<float>()[(l0cBufIdx_ % DOUBLE_BUF_NUM) * L0C_BUFFER_OFFSET],
+-                      intriParams);
+-}
+-
+ template <typename QLIV2T>
+ __aicore__ inline void QLIV2Matmul<QLIV2T>::AllocEventID()
+ {
+     SetFlag<HardEvent::MTE1_MTE2>(KEY_MTE1_MTE2_EVENT + 0);
+     SetFlag<HardEvent::MTE1_MTE2>(KEY_MTE1_MTE2_EVENT + 1);
+-    SetFlag<HardEvent::MTE1_MTE2>(KEY_MTE1_MTE2_EVENT + 2);
+-
+     SetFlag<HardEvent::MTE1_MTE2>(QW_MTE1_MTE2_EVENT + 0);
+     SetFlag<HardEvent::MTE1_MTE2>(QW_MTE1_MTE2_EVENT + 1);
+ 
+-    SetFlag<HardEvent::M_MTE1>(M_MTE1_EVENT + 0);
+-    SetFlag<HardEvent::M_MTE1>(M_MTE1_EVENT + 1);
+-    SetFlag<HardEvent::M_MTE1>(M_MTE1_EVENT + 2);
+-    SetFlag<HardEvent::M_MTE1>(M_MTE1_EVENT + 3);
++    SetFlag<HardEvent::M_MTE1>(L0A_PIN_M_MTE1_EVENT);
++    SetFlag<HardEvent::M_MTE1>(L0BK_M_MTE1_EVENT + 0);
++    SetFlag<HardEvent::M_MTE1>(L0BK_M_MTE1_EVENT + 1);
++    SetFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + 0);
++    SetFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + 1);
++
++    SetFlag<HardEvent::FIX_M>(L0CQK_FIX_M_EVENT + 0);
++    SetFlag<HardEvent::FIX_M>(L0CQK_FIX_M_EVENT + 1);
++    SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + 0);
++    SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + 1);
+ 
+-    SetFlag<HardEvent::FIX_M>(FIX_M_EVENT + 0);
+-    SetFlag<HardEvent::FIX_M>(FIX_M_EVENT + 1);
++    SetFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + 0);
++    SetFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + 1);
+ }
+ 
+ template <typename QLIV2T>
+@@ -603,18 +847,22 @@
+ {
+     WaitFlag<HardEvent::MTE1_MTE2>(KEY_MTE1_MTE2_EVENT + 0);
+     WaitFlag<HardEvent::MTE1_MTE2>(KEY_MTE1_MTE2_EVENT + 1);
+-    WaitFlag<HardEvent::MTE1_MTE2>(KEY_MTE1_MTE2_EVENT + 2);
+-
+     WaitFlag<HardEvent::MTE1_MTE2>(QW_MTE1_MTE2_EVENT + 0);
+     WaitFlag<HardEvent::MTE1_MTE2>(QW_MTE1_MTE2_EVENT + 1);
+ 
+-    WaitFlag<HardEvent::M_MTE1>(M_MTE1_EVENT + 0);
+-    WaitFlag<HardEvent::M_MTE1>(M_MTE1_EVENT + 1);
+-    WaitFlag<HardEvent::M_MTE1>(M_MTE1_EVENT + 2);
+-    WaitFlag<HardEvent::M_MTE1>(M_MTE1_EVENT + 3);
++    WaitFlag<HardEvent::M_MTE1>(L0A_PIN_M_MTE1_EVENT);
++    WaitFlag<HardEvent::M_MTE1>(L0BK_M_MTE1_EVENT + 0);
++    WaitFlag<HardEvent::M_MTE1>(L0BK_M_MTE1_EVENT + 1);
++    WaitFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + 0);
++    WaitFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + 1);
++
++    WaitFlag<HardEvent::FIX_M>(L0CQK_FIX_M_EVENT + 0);
++    WaitFlag<HardEvent::FIX_M>(L0CQK_FIX_M_EVENT + 1);
++    WaitFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + 0);
++    WaitFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + 1);
+ 
+-    WaitFlag<HardEvent::FIX_M>(FIX_M_EVENT + 0);
+-    WaitFlag<HardEvent::FIX_M>(FIX_M_EVENT + 1);
++    WaitFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + 0);
++    WaitFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + 1);
+ }
+ } // namespace QLIV2Kernel
+ #endif // QUANT_LIGHTNING_INDEXER_V2_SERVICE_CUBE_H
+--- a/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_service_vector_arch22.h
++++ b/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/quant_lightning_indexer_v2_service_vector_arch22.h
+@@ -43,7 +43,11 @@
+     using MM1_OUT_T = float;
+ 
+     __aicore__ inline QLIV2Vector(){};
+-    __aicore__ inline void ProcessVec0(const QLIV2Common::RunInfo &info);
++    __aicore__ inline void ProcessVec0(const QLIV2Common::RunInfo &info, uint32_t bitmapSlot);
++    __aicore__ inline void InitMode2BitmapGm(GlobalTensor<int32_t> mode2BitmapGm, bool enabled);
++    __aicore__ inline bool ShouldSkipMode2Tile(uint32_t bitmapSlot, uint32_t s2Idx);
++    __aicore__ inline uint16_t GetMode2SubMask(uint32_t bitmapSlot, uint32_t s2Idx);
++    __aicore__ inline void MergePartnerMode2Bitmap(uint32_t bitmapSlot);
+     __aicore__ inline void ProcessVec1(const QLIV2Common::RunInfo &info);
+     __aicore__ inline void InitBuffers(TPipe *pipe);
+     __aicore__ inline void InitParams(const struct QLIV2Common::ConstInfo &constInfo,
+@@ -76,6 +80,8 @@
+     GlobalTensor<int32_t> candidateTopkIndexInGm;
+     GlobalTensor<int32_t> candidateTopkIndexOutGm;
+     GlobalTensor<int32_t> blockTableGm;
++    GlobalTensor<int32_t> mode2BitmapGm_;
++    bool mode2BitmapValid_ = false;
+     // =================================常量区=================================
+ 
+ private:
+@@ -83,6 +89,7 @@
+                                        int64_t batchId, int64_t startS2, int64_t getLen);
+     // candidate (two-level topk)
+     __aicore__ inline int32_t CountGE(const LocalTensor<float> &sortedDesc, int32_t n, float x);
++    __aicore__ inline void BuildMode2Bitmap(const QLIV2Common::RunInfo &info, uint32_t bitmapSlot);
+     __aicore__ inline void BuildCandidateMask(const QLIV2Common::RunInfo &info, int32_t cuS1Idx,
+                                               int32_t cuBaseS2Idx, int32_t innerS1Idx);
+     __aicore__ inline void ProcessCandBlockTopk(const QLIV2Common::RunInfo &info, int32_t cuS1Idx, int32_t cuS2Len,
+@@ -124,6 +131,9 @@
+     TBuf<TPosition::VECCALC> blockSortOutBuf_; // mode=1: 块级 topk 累加器 [CeilDiv(s1BaseSize,2), 2048, 2]
+     TBuf<TPosition::VECCALC> candBuf_;         // mode=2: 排序后的候选块索引 [2048, 2] (value+idx)
+     TBuf<TPosition::VECCALC> candConstBuf_;    // mode=1/2: negHuge 常量 [2048]
++    TBuf<TPosition::VECCALC> mode2MaskBuf_;    // mode=2: 2 slots x 576 int32 = 4608B (UB 184+4.5=188.5KB<=192KB)
++    int32_t candLoadedBN2_[2] = {-1, -1};
++    int32_t candLoadedGS1_[2] = {-1, -1};
+ 
+     LocalTensor<int32_t> globalTopkIndice_;
+     LocalTensor<float> globalTopkUb_;
+@@ -239,6 +249,7 @@
+         // 会互相覆盖) — 2 行 x 2048 对 x 8B = 32KB; mode=2 UB 预算 144+32+8=184KB <= 192KB
+         pipe->InitBuffer(candBuf_, CeilDiv(s1BaseSize_, 2) * BASE_TOPK * 2 * sizeof(float));
+         pipe->InitBuffer(candConstBuf_, BASE_TOPK * sizeof(float)); // 8KB: negHuge
++        pipe->InitBuffer(mode2MaskBuf_, 2 * ConstInfo::MODE2_BITMAP_STRIDE_I32 * sizeof(int32_t)); // 4608B
+         candNegHuge_ = candConstBuf_.Get<float>();
+         Duplicate(candNegHuge_.template ReinterpretCast<int32_t>(), QLIV2ServiceVec::NEG_HUGE_F32, BASE_TOPK);
+         PipeBarrier<PIPE_V>();
+@@ -311,6 +322,42 @@
+ }
+ 
+ template <typename QLIV2T>
++__aicore__ inline void QLIV2Vector<QLIV2T>::InitMode2BitmapGm(GlobalTensor<int32_t> mode2BitmapGm, bool enabled)
++{
++    this->mode2BitmapGm_ = mode2BitmapGm;
++    this->mode2BitmapValid_ = enabled;
++}
++
++template <typename QLIV2T>
++__aicore__ inline bool QLIV2Vector<QLIV2T>::ShouldSkipMode2Tile(uint32_t bitmapSlot, uint32_t s2Idx)
++{
++    if (!mode2BitmapValid_ || s2Idx >= ConstInfo::MODE2_MAX_TILES) {
++        return false;
++    }
++    LocalTensor<int32_t> maskUb = mode2MaskBuf_.Get<int32_t>()[bitmapSlot * ConstInfo::MODE2_BITMAP_STRIDE_I32];
++    if (maskUb.GetValue(0) == 0) {
++        return false;
++    }
++    uint32_t packed = static_cast<uint32_t>(maskUb.GetValue(ConstInfo::MODE2_BITMAP_DATA_OFF + (s2Idx >> 1)));
++    uint16_t subMask = static_cast<uint16_t>((packed >> ((s2Idx & 1U) << 4)) & 0xFFFFU);
++    return subMask == 0U;
++}
++
++template <typename QLIV2T>
++__aicore__ inline uint16_t QLIV2Vector<QLIV2T>::GetMode2SubMask(uint32_t bitmapSlot, uint32_t s2Idx)
++{
++    if (s2Idx >= ConstInfo::MODE2_MAX_TILES) {
++        return 0xFFFFU;
++    }
++    LocalTensor<int32_t> maskUb = mode2MaskBuf_.Get<int32_t>()[bitmapSlot * ConstInfo::MODE2_BITMAP_STRIDE_I32];
++    if (maskUb.GetValue(0) == 0) {
++        return 0xFFFFU;
++    }
++    uint32_t packed = static_cast<uint32_t>(maskUb.GetValue(ConstInfo::MODE2_BITMAP_DATA_OFF + (s2Idx >> 1)));
++    return static_cast<uint16_t>((packed >> ((s2Idx & 1U) << 4)) & 0xFFFFU);
++}
++
++template <typename QLIV2T>
+ __aicore__ inline void QLIV2Vector<QLIV2T>::InitVecCandidateTensor(GlobalTensor<int32_t> candidateTopkIndexInGm,
+                                                                    GlobalTensor<int32_t> candidateTopkIndexOutGm,
+                                                                    GlobalTensor<int32_t> outputIdxOffsetGm,
+@@ -511,8 +558,254 @@
+     return lo;
+ }
+ 
+-// mode=2 (use_candidate): 加载/排序候选行 (每行首个S2分片), 判定 tile 内块归属,
+-// 产出 position 级 isOut (fp32 0/1, 1=候选外) 与其 int32 形式
++// mode=2: 2-AIV parallel zero-stack UB + register-coalesced two-level bitmap (each AIV scans ONLY its own 2 rows!)
++template <typename QLIV2T>
++__aicore__ inline void QLIV2Vector<QLIV2T>::BuildMode2Bitmap(const QLIV2Common::RunInfo &info, uint32_t bitmapSlot)
++{
++    LocalTensor<int32_t> maskUb = mode2MaskBuf_.Get<int32_t>()[bitmapSlot * ConstInfo::MODE2_BITMAP_STRIDE_I32];
++    if (!mode2BitmapValid_) {
++        maskUb.SetValue(0, 0);
++        maskUb.SetValue(1, 0);
++        return;
++    }
++    int32_t candBlocks = static_cast<int32_t>(constInfo_.candidateTopkBlocks);
++    int32_t blockSize = static_cast<int32_t>(constInfo_.candidateBlockSize);
++    uint32_t s2TileCnt = CeilDiv(info.actS2Size, static_cast<uint32_t>(s2BaseSize_));
++    bool skipEnable = (s2BaseSize_ == 2048 && blockSize == 8 && candBlocks > 0 &&
++                       candBlocks <= static_cast<int32_t>(BASE_TOPK) &&
++                       s2TileCnt > 8U && s2TileCnt <= ConstInfo::MODE2_MAX_TILES);
++
++    uint32_t s2Words = (s2TileCnt + 1U) >> 1;
++    if (s2Words > (ConstInfo::MODE2_MAX_TILES >> 1)) {
++        s2Words = ConstInfo::MODE2_MAX_TILES >> 1;
++    }
++    uint32_t s2WordsAlign64 = QLIV2Common::Align(s2Words, 64U);
++
++    if (skipEnable) {
++        LocalTensor<int32_t> tmpI = tmpBuf_.Get<int32_t>();
++        LocalTensor<int32_t> rowMaskUb = tmpI[0];
++        LocalTensor<int32_t> unionMaskUb = tmpI[1024];
++        LocalTensor<int32_t> candInt = tmpI[12288];
++        LocalTensor<uint64_t> candU64 = candInt.template ReinterpretCast<uint64_t>();
++
++        Duplicate(unionMaskUb, 0, s2WordsAlign64);
++        PipeBarrier<PIPE_V>();
++
++        int32_t cuBaseS1Idx = info.gS1Idx * s1BaseSize_;
++        int32_t cuS1ProcNum =
++            cuBaseS1Idx + s1BaseSize_ > static_cast<int32_t>(info.actS1Size) ?
++                static_cast<int32_t>(info.actS1Size) % s1BaseSize_ : s1BaseSize_;
++        int32_t half0 = CeilDiv(cuS1ProcNum, 2);
++        int32_t myStart = (blockId_ & 1) == 0 ? 0 : half0;
++        int32_t myCnt = (blockId_ & 1) == 0 ? half0 : (cuS1ProcNum - half0);
++        int32_t minUniqueSubs = static_cast<int32_t>(CeilDiv(static_cast<uint32_t>(constInfo_.sparseCount), 8U));
++
++        AscendC::DataCopyExtParams copyInParams;
++        copyInParams.blockCount = 1;
++        copyInParams.blockLen = candBlocks * sizeof(int32_t);
++        copyInParams.srcStride = 0;
++        copyInParams.dstStride = 0;
++        copyInParams.rsv = 0;
++        AscendC::DataCopyPadExtParams<int32_t> padParams{true, 0, 0, 0};
++
++        int32_t pairsCnt = candBlocks >> 1;
++        for (int32_t r = myStart; r < myStart + myCnt; r++) {
++            int32_t cuS1Idx = cuBaseS1Idx + r;
++            int32_t cuRealAcSeq = static_cast<int32_t>(info.actS2Size);
++            if (constInfo_.attenMaskFlag) {
++                cuRealAcSeq = (static_cast<int32_t>(info.actS2SizeOrig) - static_cast<int32_t>(info.actS1Size) +
++                               cuS1Idx + 1) /
++                              static_cast<int32_t>(constInfo_.cmpRatio);
++            }
++            if (cuRealAcSeq <= 0) {
++                skipEnable = false;
++                break;
++            }
++            uint32_t maxReachBlk = static_cast<uint32_t>((cuRealAcSeq + 7) >> 3);
++            uint32_t maxFullBlk = static_cast<uint32_t>(cuRealAcSeq >> 3);
++
++            SetWaitFlag<HardEvent::S_V>(HardEvent::S_V);
++            Duplicate(rowMaskUb, 0, s2WordsAlign64);
++            PipeBarrier<PIPE_V>();
++
++            SetWaitFlag<HardEvent::S_MTE2>(HardEvent::S_MTE2);
++            AscendC::DataCopyPad(candInt,
++                                 candidateTopkIndexInGm[info.candidateOutOffset +
++                                                        cuS1Idx * constInfo_.candidateTopkBlocks],
++                                 copyInParams, padParams);
++            SetWaitFlag<HardEvent::V_S>(HardEvent::V_S);
++            SetWaitFlag<HardEvent::MTE2_S>(HardEvent::MTE2_S);
++
++            uint32_t curW = 0xFFFFFFFFU;
++            uint32_t curRowBits = 0U;
++            int32_t uniqueSubs = 0;
++            for (int32_t p = 0; p < pairsCnt; p++) {
++                uint64_t pair = candU64.GetValue(p);
++                uint32_t b0 = static_cast<uint32_t>(pair & 0xFFFFFFFFULL);
++                uint32_t b1 = static_cast<uint32_t>(pair >> 32);
++                if (b0 < maxReachBlk) {
++                    uint32_t s = b0 >> 4;
++                    uint32_t w = s >> 5;
++                    if (w < s2Words) {
++                        if (w != curW) {
++                            if (curW != 0xFFFFFFFFU) {
++                                rowMaskUb.SetValue(curW, static_cast<int32_t>(curRowBits));
++                            }
++                            curW = w;
++                            curRowBits = static_cast<uint32_t>(rowMaskUb.GetValue(w));
++                        }
++                        uint32_t bit = 1U << (s & 31U);
++                        if (uniqueSubs < minUniqueSubs) {
++                            if ((curRowBits & bit) == 0U) {
++                                curRowBits |= bit;
++                                if (b0 < maxFullBlk) {
++                                    uniqueSubs++;
++                                }
++                            }
++                        } else {
++                            curRowBits |= bit;
++                        }
++                    }
++                }
++                if (b1 < maxReachBlk) {
++                    uint32_t s = b1 >> 4;
++                    uint32_t w = s >> 5;
++                    if (w < s2Words) {
++                        if (w != curW) {
++                            if (curW != 0xFFFFFFFFU) {
++                                rowMaskUb.SetValue(curW, static_cast<int32_t>(curRowBits));
++                            }
++                            curW = w;
++                            curRowBits = static_cast<uint32_t>(rowMaskUb.GetValue(w));
++                        }
++                        uint32_t bit = 1U << (s & 31U);
++                        if (uniqueSubs < minUniqueSubs) {
++                            if ((curRowBits & bit) == 0U) {
++                                curRowBits |= bit;
++                                if (b1 < maxFullBlk) {
++                                    uniqueSubs++;
++                                }
++                            }
++                        } else {
++                            curRowBits |= bit;
++                        }
++                    }
++                }
++            }
++            if ((candBlocks & 1) != 0) {
++                uint32_t bLast = static_cast<uint32_t>(candInt.GetValue(candBlocks - 1));
++                if (bLast < maxReachBlk) {
++                    uint32_t s = bLast >> 4;
++                    uint32_t w = s >> 5;
++                    if (w < s2Words) {
++                        if (w != curW) {
++                            if (curW != 0xFFFFFFFFU) {
++                                rowMaskUb.SetValue(curW, static_cast<int32_t>(curRowBits));
++                            }
++                            curW = w;
++                            curRowBits = static_cast<uint32_t>(rowMaskUb.GetValue(w));
++                        }
++                        uint32_t bit = 1U << (s & 31U);
++                        if ((curRowBits & bit) == 0U) {
++                            curRowBits |= bit;
++                            if (bLast < maxFullBlk) {
++                                uniqueSubs++;
++                            }
++                        }
++                    }
++                }
++            }
++            if (curW != 0xFFFFFFFFU) {
++                rowMaskUb.SetValue(curW, static_cast<int32_t>(curRowBits));
++            }
++            if (uniqueSubs < minUniqueSubs) {
++                skipEnable = false;
++                break;
++            }
++            SetWaitFlag<HardEvent::S_V>(HardEvent::S_V);
++            Or(unionMaskUb.template ReinterpretCast<uint16_t>(),
++               unionMaskUb.template ReinterpretCast<uint16_t>(),
++               rowMaskUb.template ReinterpretCast<uint16_t>(),
++               s2WordsAlign64 * 2U);
++            PipeBarrier<PIPE_V>();
++        }
++
++        if (skipEnable) {
++            int32_t off = 0;
++            int32_t tot = static_cast<int32_t>(s2WordsAlign64);
++            while (off < tot) {
++                uint64_t m = 0;
++                uint8_t rep = 0;
++                QLIV2ServiceVec::VecRepeatPlan(tot - off, m, rep);
++                Adds(maskUb[ConstInfo::MODE2_BITMAP_DATA_OFF + off], unionMaskUb[off], 0, m, rep,
++                     QLIV2ServiceVec::B32RepeatParams());
++                off += static_cast<int32_t>(rep) * B32_VEC_ELM_NUM;
++            }
++            PipeBarrier<PIPE_V>();
++            SetWaitFlag<HardEvent::V_S>(HardEvent::V_S);
++        }
++    }
++
++    // Header: [0] = skipEnable, [1] = s2Words
++    maskUb.SetValue(0, skipEnable ? 1 : 0);
++    maskUb.SetValue(1, static_cast<int32_t>(s2Words));
++    SetWaitFlag<HardEvent::S_MTE3>(HardEvent::S_MTE3);
++    AscendC::DataCopyParams copyOutParams;
++    copyOutParams.blockCount = 1;
++    uint32_t copyWords = skipEnable ? (ConstInfo::MODE2_BITMAP_DATA_OFF + s2Words) : ConstInfo::MODE2_BITMAP_DATA_OFF;
++    copyOutParams.blockLen = QLIV2Common::Align(copyWords * static_cast<uint32_t>(sizeof(int32_t)), 32U);
++    copyOutParams.srcStride = 0;
++    copyOutParams.dstStride = 0;
++    uint32_t myHalf = static_cast<uint32_t>(blockId_ & 1);
++    AscendC::DataCopyPad(mode2BitmapGm_[(bitmapSlot * 2U + myHalf) * ConstInfo::MODE2_BITMAP_STRIDE_I32],
++                         maskUb, copyOutParams);
++}
++
++// Merge partner AIV's bitmap half into our local mode2MaskBuf_[bitmapSlot] right after Wait(syncC1V1) on tile 0!
++template <typename QLIV2T>
++__aicore__ inline void QLIV2Vector<QLIV2T>::MergePartnerMode2Bitmap(uint32_t bitmapSlot)
++{
++    if (!mode2BitmapValid_) {
++        return;
++    }
++    LocalTensor<int32_t> maskUb = mode2MaskBuf_.Get<int32_t>()[bitmapSlot * ConstInfo::MODE2_BITMAP_STRIDE_I32];
++    int32_t mySkip = maskUb.GetValue(0);
++    if (mySkip == 0) {
++        return;
++    }
++    uint32_t s2Words = static_cast<uint32_t>(maskUb.GetValue(1));
++    uint32_t partnerHalf = static_cast<uint32_t>((blockId_ & 1) ^ 1);
++    LocalTensor<int32_t> partnerUb = tmpBuf_.Get<int32_t>();
++
++    AscendC::DataCopyExtParams copyInParams;
++    copyInParams.blockCount = 1;
++    copyInParams.blockLen = (ConstInfo::MODE2_BITMAP_DATA_OFF + s2Words) * static_cast<uint32_t>(sizeof(int32_t));
++    copyInParams.srcStride = 0;
++    copyInParams.dstStride = 0;
++    copyInParams.rsv = 0;
++    AscendC::DataCopyPadExtParams<int32_t> padParams{false, 0, 0, 0};
++
++    SetWaitFlag<HardEvent::V_MTE2>(HardEvent::V_MTE2);
++    SetWaitFlag<HardEvent::S_MTE2>(HardEvent::S_MTE2);
++    AscendC::DataCopyPad(partnerUb,
++                         mode2BitmapGm_[(bitmapSlot * 2U + partnerHalf) * ConstInfo::MODE2_BITMAP_STRIDE_I32],
++                         copyInParams, padParams);
++    SetWaitFlag<HardEvent::MTE2_S>(HardEvent::MTE2_S);
++    if (partnerUb.GetValue(0) == 0) {
++        maskUb.SetValue(0, 0);
++        return;
++    }
++    uint32_t s2WordsAlign64 = QLIV2Common::Align(s2Words, 64U);
++    SetWaitFlag<HardEvent::S_V>(HardEvent::S_V);
++    Or(maskUb[ConstInfo::MODE2_BITMAP_DATA_OFF].template ReinterpretCast<uint16_t>(),
++       maskUb[ConstInfo::MODE2_BITMAP_DATA_OFF].template ReinterpretCast<uint16_t>(),
++       partnerUb[ConstInfo::MODE2_BITMAP_DATA_OFF].template ReinterpretCast<uint16_t>(),
++       s2WordsAlign64 * 2U);
++    PipeBarrier<PIPE_V>();
++    SetWaitFlag<HardEvent::V_S>(HardEvent::V_S);
++}
++
++// mode=2 (use_candidate): lazy per-row candidate load/sort + O(hit) UB scatter BuildCandidateMask
+ template <typename QLIV2T>
+ __aicore__ inline void QLIV2Vector<QLIV2T>::BuildCandidateMask(const QLIV2Common::RunInfo &info, int32_t cuS1Idx,
+                                                                int32_t cuBaseS2Idx, int32_t innerS1Idx)
+@@ -521,12 +814,10 @@
+     int32_t blockSize = static_cast<int32_t>(constInfo_.candidateBlockSize);
+     int32_t tileBlkNum = s2BaseSize_ / blockSize;
+     int32_t tileBlockBase = cuBaseS2Idx / blockSize;
+-    // R6 修复: 同核多行 (每 AIV 处理 CeilDiv(s1BaseSize,2)=2 行) 共享 candBuf 时,
+-    // 后一行的 tile0 重排序会覆盖前行候选 (s2 内层循环按 gS1 块整体推进) — candBuf 按行分区
+     LocalTensor<float> tmp = tmpBuf_.Get<float>();
+     LocalTensor<float> candPairs = candBuf_.Get<float>()[innerS1Idx * candBlocks * 2];
+-    if (info.isFirstS2InnerLoop) {
+-        // 加载候选行到 tmp 尾部, 转 fp32 后与有序索引组成 [values | idx] 对并降序排序
++    if (candLoadedBN2_[innerS1Idx] != static_cast<int32_t>(info.bN2Idx) ||
++        candLoadedGS1_[innerS1Idx] != static_cast<int32_t>(info.gS1Idx)) {
+         LocalTensor<int32_t> candInt = tmp[12288].template ReinterpretCast<int32_t>();
+         AscendC::DataCopyExtParams copyInParams;
+         copyInParams.blockCount = 1;
+@@ -549,42 +840,29 @@
+         LocalTensor<float> candSortTmp = tmp[4096];
+         QLIV2ServiceVec::SortAll(candPairs, candSortTmp, candBlocks);
+         PipeBarrier<PIPE_V>();
+-        // V->S 围栏: 排序结果对后续标量 GetValue (CountGE 二分) 可见
+-        // (PipeBarrier<PIPE_V> 不足以保证标量读到 V 写数据; 参照 CANN topk_v200 的 SetFlag/WaitFlag<V_S> 模式)
+         SetWaitFlag<HardEvent::V_S>(HardEvent::V_S);
++        candLoadedBN2_[innerS1Idx] = static_cast<int32_t>(info.bN2Idx);
++        candLoadedGS1_[innerS1Idx] = static_cast<int32_t>(info.gS1Idx);
+     }
+-    // 候选与 tile 块号 [tileBlockBase, tileBlockBase+tileBlkNum) 的最小距离, 0 即命中
+-    // (candBuf 按行分区, R6: 同核行间覆盖已修复)
+     LocalTensor<float> candPairs2 = candBuf_.Get<float>()[innerS1Idx * candBlocks * 2];
+     int32_t lo = CountGE(candPairs2, candBlocks, static_cast<float>(tileBlockBase));
+     int32_t hi = CountGE(candPairs2, candBlocks, static_cast<float>(tileBlockBase + tileBlkNum));
+-    LocalTensor<float> blkIdxF = tmp[4096];     // [tileBlkNum]
+-    LocalTensor<float> acc = tmp[4352];         // [tileBlkNum]
+-    LocalTensor<float> diff = tmp[4608];        // [tileBlkNum]
+-    Cast(blkIdxF, globalTopkIndice_, RoundMode::CAST_NONE, tileBlkNum);
+-    PipeBarrier<PIPE_V>();
+-    Adds(blkIdxF, blkIdxF, static_cast<float>(tileBlockBase), tileBlkNum);
++    LocalTensor<float> acc = tmp[4352]; // [tileBlkNum]
++    Duplicate(acc, 1.0f, tileBlkNum);
+     PipeBarrier<PIPE_V>();
+-    Duplicate(acc.ReinterpretCast<int32_t>(), QLIV2ServiceVec::POS_INF_F32, tileBlkNum);
+-    PipeBarrier<PIPE_V>();
+-    // 降序排序下: 值 >= base+tileBlkNum 占 [0, hi), 落在 tile 内的候选占 [hi, lo), < base (含 -1 pad) 占 [lo, ...)
++    SetWaitFlag<HardEvent::V_S>(HardEvent::V_S);
+     for (int32_t j = hi; j < lo; j++) {
+-        float v = candPairs2.GetValue(2 * j);
+-        Adds(diff, blkIdxF, -v, tileBlkNum);
+-        PipeBarrier<PIPE_V>();
+-        VecAbs(diff, diff, tileBlkNum);
+-        VecMinPair(acc, acc, diff, tileBlkNum);
++        int32_t blkId = static_cast<int32_t>(candPairs2.GetValue(2 * j));
++        int32_t localBlk = blkId - tileBlockBase;
++        if (localBlk >= 0 && localBlk < tileBlkNum) {
++            acc.SetValue(localBlk, 0.0f);
++        }
+     }
+-    // 距离 0 → 候选块; Brcb 展开到位置级; 距离 clamp 到 1 得 isOut (0/1)
+-    LocalTensor<float> posDist = tmp[12288]; // candInt 已释放, 可复用
++    SetWaitFlag<HardEvent::S_V>(HardEvent::S_V);
++    LocalTensor<float> posDist = tmp[12288];
+     Brcb(posDist, acc, tileBlkNum / 8, {1, 8});
+     PipeBarrier<PIPE_V>();
+-    VecMinsScalar(posDist, posDist, 1.0f, s2BaseSize_);
+-    PipeBarrier<PIPE_V>();
+     candIsOut_ = posDist;
+-    // R11 (leak 语义, §1.6): isOut 仅用于分数降级 (pen 链), 索引保留真实位置号 —
+-    // 候选外可达位置作为 topk 填充泄漏成有效索引 (对齐模型 where(idxs < compress_lens) 语义),
+-    // 不再把候选外索引改 -1 (原 isOutI32/CAST_RINT 链已删)。
+ }
+ 
+ // mode=1 (is_candidate_source): 块内 amax (log2(blockSize) 轮 Max 树) + pin 尾块 + 块级排序/归并
+@@ -931,51 +1209,49 @@
+ }
+ 
+ template <typename QLIV2T>
+-__aicore__ inline void QLIV2Vector<QLIV2T>::ProcessVec0(const QLIV2Common::RunInfo &info)
++__aicore__ inline void QLIV2Vector<QLIV2T>::ProcessVec0(const QLIV2Common::RunInfo &info, uint32_t bitmapSlot)
+ {
+-    // 只需要一个v核做
+-    if (blockId_ % 2 != 0) {
+-        return;
+-    }
+-    int32_t cuBaseS1Idx = info.gS1Idx * s1BaseSize_;
+-    // 计算输出w基地址偏移 偶数循环 -> 0 + aic_offset  奇数循环 -> 4*64 + aic_offset
+-    int64_t vec0OutGmOffset = (info.loop % 2) * ((s1BaseSize_ * gSize_ * BLOCK_CUBE));
+-    // 计算输入weight的地址偏移，qScale的地址偏移与weight相同
+-    int64_t weightGmOffset = info.tensorWeightsOffset + cuBaseS1Idx * qHeadNum_;
+-    // 当前需要计算的S1行数，处理尾块场景
+-    int32_t cuS1ProcNum = cuBaseS1Idx + s1BaseSize_ > info.actS1Size ? info.actS1Size % s1BaseSize_ : s1BaseSize_;
+-    int32_t cuProcRealNum = cuS1ProcNum * gSize_;
+-    int32_t cuProcEleNum = QLIV2Common::Align(cuProcRealNum, 32); // 32: UB对齐, 参照v1
+-
+-    LocalTensor<half> inWeightsUb = inQueue_.AllocTensor<half>();
+-    LocalTensor<half> inQScaleUb = inWeightsUb[cuProcEleNum];
+-    AscendC::DataCopyPadExtParams<half> padParams{false, 0, 0, 0};
+-    AscendC::DataCopyExtParams copyInParams;
+-    copyInParams.blockCount = 1;
+-    copyInParams.blockLen = cuProcRealNum * sizeof(half);
+-    copyInParams.srcStride = 0;
+-    copyInParams.dstStride = 0;
+-    copyInParams.rsv = 0;
+-    AscendC::DataCopyPad(inWeightsUb, weightsGm[weightGmOffset], copyInParams, padParams);
+-    AscendC::DataCopyPad(inQScaleUb, qScaleGm[weightGmOffset], copyInParams, padParams);
+-
+-    inQueue_.EnQue<half>(inWeightsUb);
+-    inWeightsUb = inQueue_.DeQue<half>();
+-    AscendC::Mul(inWeightsUb, inWeightsUb, inQScaleUb, cuProcEleNum);
+-    PipeBarrier<PIPE_V>();
+-    LocalTensor<half> resUb = outQueue_.AllocTensor<half>();
+-    AscendC::Brcb(resUb, inWeightsUb, static_cast<uint8_t>(cuProcEleNum / 8), {1, 8});
+-    inQueue_.FreeTensor(inWeightsUb);
++    if (blockId_ % 2 == 0) {
++        int32_t cuBaseS1Idx = info.gS1Idx * s1BaseSize_;
++        int64_t vec0OutGmOffset = (info.loop % 2) * ((s1BaseSize_ * gSize_ * BLOCK_CUBE));
++        int64_t weightGmOffset = info.tensorWeightsOffset + cuBaseS1Idx * qHeadNum_;
++        int32_t cuS1ProcNum = cuBaseS1Idx + s1BaseSize_ > info.actS1Size ? info.actS1Size % s1BaseSize_ : s1BaseSize_;
++        int32_t cuProcRealNum = cuS1ProcNum * gSize_;
++        int32_t cuProcEleNum = QLIV2Common::Align(cuProcRealNum, 32);
++
++        LocalTensor<half> inWeightsUb = inQueue_.AllocTensor<half>();
++        LocalTensor<half> inQScaleUb = inWeightsUb[cuProcEleNum];
++        AscendC::DataCopyPadExtParams<half> padParams{false, 0, 0, 0};
++        AscendC::DataCopyExtParams copyInParams;
++        copyInParams.blockCount = 1;
++        copyInParams.blockLen = cuProcRealNum * sizeof(half);
++        copyInParams.srcStride = 0;
++        copyInParams.dstStride = 0;
++        copyInParams.rsv = 0;
++        AscendC::DataCopyPad(inWeightsUb, weightsGm[weightGmOffset], copyInParams, padParams);
++        AscendC::DataCopyPad(inQScaleUb, qScaleGm[weightGmOffset], copyInParams, padParams);
+ 
+-    outQueue_.EnQue<half>(resUb);
+-    resUb = outQueue_.DeQue<half>();
+-    AscendC::DataCopyParams copyOutParams;
+-    copyOutParams.blockCount = 1;
+-    copyOutParams.blockLen = cuProcRealNum * BLOCK_CUBE * sizeof(half);
+-    copyOutParams.srcStride = 0;
+-    copyOutParams.dstStride = 0;
+-    AscendC::DataCopyPad(vec0OutGm[vec0OutGmOffset], resUb, copyOutParams);
+-    outQueue_.FreeTensor(resUb);
++        inQueue_.EnQue<half>(inWeightsUb);
++        inWeightsUb = inQueue_.DeQue<half>();
++        AscendC::Mul(inWeightsUb, inWeightsUb, inQScaleUb, cuProcEleNum);
++        PipeBarrier<PIPE_V>();
++        LocalTensor<half> resUb = outQueue_.AllocTensor<half>();
++        AscendC::Brcb(resUb, inWeightsUb, static_cast<uint8_t>(cuProcEleNum / 8), {1, 8});
++        inQueue_.FreeTensor(inWeightsUb);
++
++        outQueue_.EnQue<half>(resUb);
++        resUb = outQueue_.DeQue<half>();
++        AscendC::DataCopyParams copyOutParams;
++        copyOutParams.blockCount = 1;
++        copyOutParams.blockLen = cuProcRealNum * BLOCK_CUBE * sizeof(half);
++        copyOutParams.srcStride = 0;
++        copyOutParams.dstStride = 0;
++        AscendC::DataCopyPad(vec0OutGm[vec0OutGmOffset], resUb, copyOutParams);
++        outQueue_.FreeTensor(resUb);
++    }
++    if (constInfo_.candidateMode == CANDIDATE_MODE_CONSUMER) {
++        BuildMode2Bitmap(info, bitmapSlot);
++    }
+ }
+ 
+ template <typename QLIV2T>
+@@ -1046,6 +1322,7 @@
+         uint64_t wsOffset = static_cast<uint64_t>(info.saveWorkSpaceIdx) * s1BaseSize_ * topkPairWidth_ +
+                             static_cast<uint64_t>(cuS1Idx) * topkPairWidth_;
+         if (cuRealAcSeq > 0 && cuS2Len > 0) {
++          if (info.activeSubMask != 0U) {
+             int32_t cuS2LenVecAlign = AlignS2(cuS2Len);
+             LocalTensor<float> mmInUb = inQueue_.AllocTensor<float>();
+             LocalTensor<float> kScaleUb = mmInUb[cuS2LenVecAlign];
+@@ -1062,6 +1339,24 @@
+             GetKeyScale(info, kScaleTUb, info.bIdx, cuBaseS2Idx, cuS2Len);
+             inQueue_.EnQue<float>(mmInUb);
+             mmInUb = inQueue_.DeQue<float>();
++            if (info.activeSubMask != 0xFFFFU) {
++                int32_t subCnt = CeilDiv(cuS2Len, 128);
++                for (int32_t b = 0; b < subCnt; b++) {
++                    if (((info.activeSubMask >> b) & 1U) == 0U) {
++                        int32_t st = b * 128;
++                        int32_t cnt = (st + 128 > cuS2Len) ? (cuS2Len - st) : 128;
++                        int32_t off = 0;
++                        while (off < cnt) {
++                            uint64_t mask = 0;
++                            uint8_t repeatTimes = 0;
++                            QLIV2ServiceVec::VecRepeatPlan(cnt - off, mask, repeatTimes);
++                            Duplicate(mmInUb[st + off], 0.0f, mask, repeatTimes, 1, B32_VEC_REPEAT_STRIDE);
++                            off += static_cast<int32_t>(repeatTimes) * B32_VEC_ELM_NUM;
++                        }
++                    }
++                }
++                PipeBarrier<PIPE_V>();
++            }
+             AscendC::Cast(kScaleUb, kScaleTUb, RoundMode::CAST_NONE, cuS2Len);
+             PipeBarrier<PIPE_V>();
+             AscendC::Mul(mmInUb, mmInUb, kScaleUb, cuS2Len);
+@@ -1110,6 +1405,7 @@
+             QLIV2ServiceVec::MergeSort(globalTopkUb_[innerS1Idx * topkPairWidth_], topkWidth_, sortBuff,
+                                        cuS2LenVecAlign, tmpSortBuf); // P3
+             PipeBarrier<PIPE_V>();
++          } // end if (info.activeSubMask != 0U)
+             bool isS2End = cuBaseS2Idx + s2BaseSize_ >= cuRealAcSeq;
+             bool needCopyOutGm = blockS2StartIdx_ == 0 && isS2End;
+             // 中间结果保存

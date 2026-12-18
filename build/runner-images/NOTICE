@@ -57,6 +57,21 @@ and compatibility patches):
 
 The image carries the license at `/opt/gpuworks/licenses/Apache-2.0.txt`.
 
+AscendC kernel patches for vLLM-Ascend (`cann/vllm-ascend-fixes/`)
+-----------------------------------------------------------------
+
+The opt-in unified diffs in `cann/vllm-ascend-fixes/ascendc_qli_v7/` and
+`cann/vllm-ascend-fixes/ascendc_fqlim_v1/` patch upstream AscendC kernel
+headers already shipped inside the `vllm-ascend` (`v0.32.0rc1`) base image:
+
+    vLLM-Ascend
+    https://github.com/vllm-project/vllm-ascend
+    Copyright (c) Huawei Technologies Co., Ltd.
+    Upstream AscendC kernel headers under csrc/attention/ are licensed under
+    the CANN Open Software License Agreement Version 2.0 (CANN-2.0) / Apache-2.0
+    as declared in the upstream source files; patches preserve all upstream
+    license headers unmodified.
+
 Image labels and user-visible strings
 -------------------------------------
 
