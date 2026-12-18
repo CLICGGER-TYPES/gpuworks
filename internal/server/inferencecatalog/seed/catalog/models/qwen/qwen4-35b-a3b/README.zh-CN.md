@@ -41,6 +41,8 @@ N-gram 嵌入表只做查表，不参与矩阵运算。vLLM 默认把它放在�
 | `w4a8-vllm-ascend-910b-tp2-dflash2-32g` | 昇腾 910B4（A2）32 GiB × 2，单机 | 聊天编码与双 64 GiB DFlash2 档位相同。上下文上限 128K，并发上限 16，DFlash2 每步 7 个草稿 token。自动选卡可能跨互联组，多互联组节点请手动选同组两张卡。 |
 | `w4a8-vllm-ascend-910c-tp2` | 昇腾 910C（A3）1 颗（2 个 64 GB die） | 官方 A3 配方与 A3 镜像（vLLM-Ascend，`qwen4-35b-a3b-a3`）：W4A8 权重、N-gram 表卸载到主机内存、两个 die 张量并行 2 + 专家并行、MTP 3 个草稿 token、最多 8 路并发、上下文 1M；去掉了多机网卡与 IP 绑定。A3 镜像对这份权重无需额外 chat template |
 | `w4a8-vllm-ascend-910c-tp2-nospec` | 同上 | 同上，不开投机解码、最多 32 路并发，偏吞吐 |
+| `fp8-sglang-ascend-950pr` | 昇腾 950PR 128 GB × 1（单卡） | 基于公网可匿名拉取的 `quay.io/gpuworks/gpuworks-runner:cann9.2-950-sglang0.5.21-r1`（华为 SWR 同摘要加速），加载官方 FP8 权重 `Qwen/Qwen4-35B-A3B-FP8` 并在启动时在线重排为 950PR 原生 MXFP8（`SGLANG_NPU_ARCH35_REQUANT_BLOCK_FP8=1`）。20B N-gram 表与视觉编码器均常驻显存（加载占 56.82 GB，零 PCIe 卸载），原生 1M 上下文（BF16 KV 池约 174–177 万 token），MTP（NEXTN 3 步、4 个草稿 token）、最多 64 路并发、全图 NPU Graph、`qwen4` 推理与工具调用解析器；设 `SGLANG_NPU_ENABLE_FUSED_GDN_PREFILL=0` 避免第 25 层 GDN 预填 FP16 数值溢出。默认关闭 Radix 前缀缓存以换取最高单流与 64 路吞吐（多轮共享长前缀可在部署时去掉 `--disable-radix-cache`） |
+| `fp8-sglang-ascend-950pr-dflash2` | 同上 | 同上镜像与 FP8 在线 MXFP8 主模型，改用 `RadixArk/Qwen4-35B-A3B-Dflash2` 块扩散草稿（790 MB BF16，挂在 `/models/draft`，块大小 8），目标与草稿均全图 NPU Graph、原生 1M 上下文（KV 池约 167 万 token）。偏单用户极速低延迟（数学开思考解码 450.6 tok/s、代码/JSON 336–351 tok/s）；因 NPU 无 FlashInfer 回退 `torch.topk`，并发上限设为 16 |
 | `bf16-sglang-hygon-bw-tp2` | 海光 BW 64 GB × 2（单机） | 海光自家的 SGLang 0.5.23（DTK 26.04.1）镜像：BF16、张量并行 2、32K 上下文、FA3、关掉自定义 all-reduce（两卡只有 PCIe，自定义实现比 RCCL 慢 4 倍）。**N-gram 表必须留在卡上**：这张卡上放主机内存会让单流慢 10 倍，与 NVIDIA / PPU 的结论相反，代价是每卡约 20 GB。该镜像认的是 Qwen4 预发布的名字，还漏了几处 HCU 适配，所以模板的 `pre_start_script` 在引擎启动前打 5 处精确匹配、幂等的补丁；镜像修好后自动失效。该镜像没有 `qwen4` 推理与工具解析器，思考文本留在正文里 |
 | `fp8-sglang-hygon-bw-tp2-128k` | 同上 | 同一镜像换 FP8 权重，上下文到 128K、并发上限 74。这张卡**没有 FP8 张量指令**，FP8 只省显存不省算力，单流反而比 BF16 低；要速度用下面两个 int8 档 |
 | `w8a8-sglang-hygon-bw-tp2` | 同上 | int8 权重（INT8 硬件加速是 BF16 的 2.4 倍），加三个必须一起调的并发参数（状态缓存与 KV 的配比、CUDA graph 的最大批、静态显存比例）和一处把 QSA 打分交给厂商 boltops kernel 的补丁。偏吞吐：并发上限 174 |
@@ -260,6 +262,24 @@ N-gram 嵌入表只做查表，不参与矩阵运算。vLLM 默认把它放在�
 - GSM8K（0-shot、开思考、temperature 0）：前 40 题两档都是 38/40；不开投机全部 1,319 题 96.29%，并发 32 整机 472 tok/s。
 - 每 die 权重：MTP 14.16 GiB，不开投机 13.18 GiB。udocker 节点上从部署到就绪约 14 分钟（模型加载 170 s，其余为编译与图捕获）。
 - 这个 A3 镜像对 Qwen4 拒绝 DFlash（只放行自带 MTP 与 n-gram），未收录 DFlash2 档。
+
+## 实测（昇腾 950PR 单卡 128 GB，FP8 在线 MXFP8，SGLang）
+
+2026-12-18，单张昇腾 950PR（128 GiB HBM，驱动 `25.7.rc1.10`，CANN 9.2.0，PyTorch 2.13.0 + torch-npu 2.13.0 + triton-ascend 3.6.0.post3 + TileLang 0.1.4），官方 `Qwen/Qwen4-35B-A3B-FP8` 在线 MXFP8，含完整多模态与原生 1M 上下文。客户端本机直连引擎端口，贪心（`temperature=0`）：
+
+| 档位 | 负载与口径 | 单用户解码 | 聚合吞吐 | TTFT P50 | TPOT P50 | GSM8K（前 100 题） |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `fp8-sglang-ascend-950pr`（MTP `3/1/4`） | 真实语料 2048 / 512（`ignore_eos`），并发 1 | **195.1 tok/s** | 176.5 tok/s | 348 ms | **5.13 ms** | **99.00%**（关思考） |
+| | 真实语料 2048 / 512，并发 8 / 32 / 64 | 63.4 / 22.5 / 16.3 tok/s | 392.1 / 589.9 / 704.2 tok/s（稳态解码 1,413–1,510） | — | — | |
+| | 真实对话 512 输出，并发 1 / 16 / 64 | 188.5 / 59.8 / 45.9 tok/s | 142.7 / 837.7 / **2,454.2 tok/s**（稳态 **3,208**） | — | 5.31 ms（c=1） | |
+| | 单路代码 / JSON（关思考，热启） | 217.4 / 229.9 tok/s | — | 95 / 91 ms | — | |
+| `fp8-sglang-ascend-950pr-dflash2`（DFlash2 块 8） | 数学开思考 / 代码 / JSON（单路热启） | **450.6 / 335.9 / 350.8 tok/s** | 端到端 **399.3 / 310.3 / 323.1 tok/s** | 142 / 129 / 128 ms | — | **99.00%**（关）/ **98.00%**（开） |
+| | 真实对话 512 输出，并发 1 / 8 / 32 | 187.5 / 70.8 / 39.5 tok/s | 137.4 / 469.3 / 990.2 tok/s | — | 5.33 ms（c=1） | |
+| | 真实语料 2048 / 512，并发 1 / 8 / 32 | 150.9 / 54.7 / 20.4 tok/s | 144.0 / 307.7 / 496.1 tok/s | 333 ms（c=1） | 6.63 ms（c=1） | |
+
+- **显存与冷启动**：单卡加载主权重（含 20B PLE 与视觉编码器）占 56.82 GB，MTP 档额外占 3.22 GB、KV 池约 174–177 万 token；DFlash2 档草稿占 0.85 GB、KV 池约 167 万 token。冷启动到 `/health` 约 3.5–4 分钟（权重加载 140 s，目标与草稿全图 NPU Graph 捕获 70–85 s）。
+- **功能验证**：流式思考分离（`--reasoning-parser qwen4`）、并行工具调用（`--tool-call-parser qwen4`）与图像理解均实测通过。去掉 `--disable-radix-cache` 后实测 27.4K 大海捞针 100% 精确召回，二轮前缀缓存命中率 **99.87%**（27,392/27,427 token），代价是每个请求占用 3 倍 Mamba 状态槽、单流与 64 路吞吐分别降约 11–14% 与 26%。
+- **精度与算子选型**：保持 Target `lm_head` 为 BF16（默认 `SGLANG_NPU_ARCH35_MXFP8_LM_HEAD=draft`）；若强制切为 `all`，GSM8K 前 100 题从 99% 降至 97%。`SGLANG_NPU_ENABLE_FUSED_GDN_PREFILL=0` 避免第 25 层 GDN 预填在 `seq_len > 32` 时的 FP16 Euler 迭代溢出，解码与验证路径仍保持 TileLang 融合算子。
 
 ## 海光 BW：W4A8 档位未验证，需要新一代驱动
 
