@@ -13,8 +13,25 @@ import (
 	"net/url"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/server/materialsync"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+type materialFetchGuardKey struct{}
+
+// withMaterialFetchGuard attaches guard to ctx so askMaterialHolder enforces
+// the per-holder concurrency cap (ADR 0148 decision 5).
+func withMaterialFetchGuard(ctx context.Context, guard *materialsync.FetchGuard) context.Context {
+	if guard == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, materialFetchGuardKey{}, guard)
+}
+
+func materialFetchGuardFrom(ctx context.Context) *materialsync.FetchGuard {
+	guard, _ := ctx.Value(materialFetchGuardKey{}).(*materialsync.FetchGuard)
+	return guard
+}
 
 // A member that needs the bytes of a material file it has not received yet
 // (a benchmark tokenizer uploaded to another member, ADR 0120 decision 2.3)
@@ -95,6 +112,13 @@ func streamMaterialFromHolders(ctx context.Context, st *store.Store, bundle *enr
 func askMaterialHolder(ctx context.Context, bundle *enrollmentBundle, member store.ClusterTransportMember, base, digest string, limit int64, take func(body io.Reader, size int64) error) (materialHolderAnswer, error) {
 	if member.EnrollmentOrigin == "" {
 		return answerUnreachable, errors.New("the member has no material endpoint")
+	}
+	if guard := materialFetchGuardFrom(ctx); guard != nil {
+		release, err := guard.AcquireHolder(ctx, member.ID)
+		if err != nil {
+			return answerUnreachable, err
+		}
+		defer release()
 	}
 	client, err := memberMaterialClient(bundle, member.EnrollmentOrigin, member.KeyFingerprint)
 	if err != nil {

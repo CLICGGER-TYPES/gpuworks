@@ -239,19 +239,35 @@ func (e *materialNotHeldError) Error() string {
 func (e *materialNotHeldError) Unwrap() error { return errMaterialNotHeld }
 
 // copyMaterialFile copies the canonical copy at source to path, which its
-// caller owns: a copy, not a link, so nothing written at path can change the
-// canonical bytes.
+// caller owns: an atomic copy through a temp file beside path, not a link, so
+// no concurrent reader sees a partial file and nothing written at path can
+// change the canonical bytes.
 func copyMaterialFile(source, path string) error {
 	in, err := os.Open(source)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	out, err := os.CreateTemp(dir, ".material-fetch-*")
 	if err != nil {
 		return err
 	}
+	tmpName := out.Name()
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tmpName)
+		}
+	}()
 	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Chmod(0o640); err != nil {
 		_ = out.Close()
 		return err
 	}
@@ -259,5 +275,12 @@ func copyMaterialFile(source, path string) error {
 		_ = out.Close()
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	renamed = true
+	return nil
 }

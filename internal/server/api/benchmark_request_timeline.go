@@ -77,7 +77,11 @@ func (a *apiHandlers) getBenchmarkRequestTimeline(w http.ResponseWriter, r *http
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	rows, status, _ := a.readBenchmarkReportDetails(r.Context(), run, *point)
+	rows, status, _, fetchErr := a.readBenchmarkReportDetailsFetch(r.Context(), run, *point, newBenchmarkReportDetailBudget())
+	if fetchErr != nil {
+		writeErr(w, http.StatusServiceUnavailable, fetchErr)
+		return
+	}
 	records := make([]benchmarkTimelineRecordDTO, 0, len(rows))
 	for _, row := range rows {
 		m := row.Metrics

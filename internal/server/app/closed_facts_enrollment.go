@@ -30,7 +30,7 @@ import (
 func newClosedFactsEnrollmentServer(bundle *enrollmentBundle, session joinedRaftSession, local Config, log *slog.Logger, hold *clusterUpgradeHold, generation *clustergeneration.Watch) (*enrollmentServer, error) {
 	requests := newMaterialRequestTracker()
 	router := chi.NewRouter()
-	if err := registerMemberObservation(router, bundle, session, requests, nil, local, log, generation); err != nil {
+	if err := registerMemberObservation(router, bundle, session, requests, nil, local, log, generation, nil); err != nil {
 		return nil, err
 	}
 	registerClosedMaterialUnavailable(router, bundle, session, requests, hold)

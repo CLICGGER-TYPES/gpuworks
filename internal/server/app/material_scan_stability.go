@@ -6,6 +6,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
 )
 
 // errMaterialOwnRewritten is the self-check's answer when every file that
@@ -122,4 +124,27 @@ func (s *materialScanStability) unstableCount() int {
 		}
 	}
 	return n
+}
+
+// unstableByClass answers the count per material class of files that have
+// differed without settling for materialUnstablePasses checks or more
+// (ADR 0148 decisions 3 and 6).
+func (s *materialScanStability) unstableByClass() map[MaterialClass]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out map[MaterialClass]int
+	for path, passes := range s.unstable {
+		if passes < materialUnstablePasses {
+			continue
+		}
+		p, ok := memberdata.Lookup(path)
+		if !ok || p.Class == "" {
+			continue
+		}
+		if out == nil {
+			out = map[MaterialClass]int{}
+		}
+		out[p.Class]++
+	}
+	return out
 }

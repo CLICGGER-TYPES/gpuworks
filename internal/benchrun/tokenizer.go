@@ -97,6 +97,10 @@ func tokenizerSeed(runID uint) int64 { return int64(runID) + 1 }
 
 // Load failures cross the persisted status boundary; URLs are not diagnostics.
 func tokenizerLoadError(err error) error {
+	var coded codedFailure
+	if errors.As(err, &coded) {
+		return err
+	}
 	cause := err
 	var transport *url.Error
 	if errors.As(err, &transport) {

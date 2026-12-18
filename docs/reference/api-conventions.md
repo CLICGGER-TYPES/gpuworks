@@ -273,6 +273,8 @@ curl --fail-with-body -sS "$API_URL/api/v1/deployments/7" \
 
 一个写在可能已经生效之后失败时回 500 `CLUSTER_WRITE_OUTCOME_UNKNOWN`，不带 `Retry-After` 与拒绝头：入口不改发，客户端先读回结果，再决定是否重做。`COMMIT` 已经发出、答复丢失时是这样；请求在路由处理器里已经提交过写、发出过会改变东西的节点 RPC 或出站调用，之后才被拒绝时也是这样，原来的码放在参数 `refused_code` 里。只有读路由、能证明处理器的每一次发出都记了账的路由，以及登记为「开始之前就拒绝」的（路由, 码），在处理器里什么也没发出时仍回 503。客户端自己断开的请求不回任何正文，访问日志记为 `client_closed`。
 
+当控制面成员本机尚未持有请求所需的数据档文件（目录包、运行时资产、离线镜像、评测明细、模型图标）且当前没有可达持有者应答时，只让用到该文件的请求回 503 `MATERIAL_NOT_ON_THIS_MEMBER`（带 `Retry-After`、`retry: true`，参数 `class`、`digest`），成员本身照常保持就绪；由 server 发压的评测在开始前最多等待两个完整同步间隔仍取不到托管分词器时，在发出请求前持久失败为 `BENCHMARK_TOKENIZER_UNAVAILABLE`（参数 `tokenizer_ref`），见 [ADR 0148](../adr/0148-data-materials-degrade-trust-roots-close.md) 决策 5。
+
 ## 检查
 
 `make check-api-conventions` 对 `internal/server/api` 做类型检查，找出每个 `writeJSON` / `writeSSE`

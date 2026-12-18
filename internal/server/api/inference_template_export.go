@@ -138,7 +138,7 @@ func (a *apiHandlers) exportInferenceTemplatePackage(w http.ResponseWriter, r *h
 	if a.d.CatalogPackages == nil {
 		err = errors.New("catalog package storage is unavailable")
 	} else {
-		err = a.d.CatalogPackages.Pack(digest, &archive)
+		err = a.d.CatalogPackages.PackContext(r.Context(), digest, &archive)
 	}
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)

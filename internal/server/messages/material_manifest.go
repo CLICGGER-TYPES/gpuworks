@@ -1,5 +1,10 @@
 package messages
 
+import (
+	"fmt"
+	"time"
+)
+
 // Control-plane cluster material: why a member refused to confirm a source's
 // published manifest (ADR 0095 decision 6). The receiver sends the code in the
 // X-Gpuworks-Material-Manifest-Refusal header of its 503; the sender adds the
@@ -61,3 +66,44 @@ const ErrorMaterialTransferForbidden = "MATERIAL_TRANSFER_FORBIDDEN"
 // its 503, labelled as reaching no verdict; the sender treats the member as
 // unreachable for the pass.
 const ErrorMaterialTransferInterrupted = "MATERIAL_TRANSFER_INTERRUPTED"
+
+// ErrorMaterialNotOnThisMember: a data-tier material file or package of
+// {class} named by {digest} is not on this member and no reachable holder
+// answered with it (ADR 0148 decision 5). Returned as a retryable 503 with
+// Retry-After via Refusal; the member stays ready and keeps serving every
+// other request.
+const ErrorMaterialNotOnThisMember = "MATERIAL_NOT_ON_THIS_MEMBER"
+
+// MaterialNotOnThisMemberRetryAfter is the Retry-After duration carried on
+// MATERIAL_NOT_ON_THIS_MEMBER refusals, matching the 5 s negative fetch cache
+// window (ADR 0148 decision 5).
+const MaterialNotOnThisMemberRetryAfter = 5 * time.Second
+
+// MaterialNotOnThisMember builds the retryable 503 refusal when a data-tier
+// material of class named by digest is not on this member and could not be
+// fetched from any reachable holder (ADR 0148 decision 5).
+func MaterialNotOnThisMember(class, digest string) *Refusal {
+	return Retryable(
+		ErrorMaterialNotOnThisMember,
+		MaterialNotOnThisMemberRetryAfter,
+		map[string]any{"class": class, "digest": digest},
+		fmt.Sprintf("material %s (%s) is not on this control-plane member; retry after it replicates or re-upload it", class, digest),
+	)
+}
+
+// ErrorBenchmarkTokenizerUnavailable: a server-origin benchmark run could not
+// load its managed tokenizer {tokenizer_ref} after waiting up to two full sync
+// intervals (ADR 0148 decision 5). Persistent failure on the run; its recorded
+// tokenizer reference is left unchanged (ADR 0120 decision 2.4).
+const ErrorBenchmarkTokenizerUnavailable = "BENCHMARK_TOKENIZER_UNAVAILABLE"
+
+// BenchmarkTokenizerUnavailable builds the persistent coded failure for a
+// server-origin benchmark run whose managed tokenizer could not be fetched
+// from any member (ADR 0148 decision 5).
+func BenchmarkTokenizerUnavailable(tokenizerRef string) *ProductError {
+	return NewProductError(
+		ErrorBenchmarkTokenizerUnavailable,
+		fmt.Sprintf("benchmark tokenizer %s is not available on any reachable control-plane member; re-upload the tokenizer and run the evaluation again", tokenizerRef),
+		map[string]any{"tokenizer_ref": tokenizerRef},
+	)
+}

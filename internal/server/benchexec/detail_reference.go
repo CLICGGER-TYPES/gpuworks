@@ -60,3 +60,13 @@ func ResolveDetail(root, ref string, runID uint, seq int) (string, bool) {
 	}
 	return filepath.Join(root, name), true
 }
+
+// PublishedDetailDigest answers the 64-hex SHA-256 digest carried in a
+// published detail file name (IsPublishedDetailName).
+func PublishedDetailDigest(name string) (string, bool) {
+	if !IsPublishedDetailName(name) {
+		return "", false
+	}
+	body := strings.TrimSuffix(name, ".jsonl.gz")
+	return body[strings.LastIndexByte(body, '-')+1:], true
+}

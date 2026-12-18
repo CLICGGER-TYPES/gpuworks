@@ -16,6 +16,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/benchrun"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/benchexec"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -367,8 +368,15 @@ func (a *apiHandlers) checkBenchmarkTokenizerFile(ctx context.Context, reference
 		files, err := a.benchmarkTokenizerFiles()
 		if err == nil && benchrun.ManagedTokenizerRef(file, loadOrigin) && (artifact || filepath.Dir(file) == files.Dir) {
 			path, err := files.Path(ctx, file)
-			if err != nil && ctx.Err() != nil {
-				return ctx.Err()
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if benchexec.IsMaterialFetchFailed(err) {
+					name, _ := benchrun.ManagedTokenizerName(file)
+					prefix, _ := benchexec.TokenizerDigestPrefix(name)
+					return messages.MaterialNotOnThisMember("benchmark-input", prefix)
+				}
 			}
 			if err == nil {
 				// Lstat: a link out of the directory is not a file the server keeps.

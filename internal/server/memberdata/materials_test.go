@@ -3,6 +3,7 @@ package memberdata
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 )
@@ -14,6 +15,7 @@ type recordingHolder struct {
 	holdErr, fetchErr     error
 	holds, fetches, keeps []call
 	packages              []string
+	streams               []call
 }
 
 type call struct {
@@ -51,6 +53,17 @@ func (h *recordingHolder) Fetch(ctx context.Context, digest string, size int64, 
 	}
 	h.fetches = append(h.fetches, call{digest, path, size})
 	return h.fetchErr
+}
+
+func (h *recordingHolder) OpenStream(ctx context.Context, digest string, size int64, _ StreamTimeouts) (io.ReadCloser, int64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	h.streams = append(h.streams, call{digest: digest, size: size})
+	if h.fetchErr != nil {
+		return nil, 0, h.fetchErr
+	}
+	return io.NopCloser(strings.NewReader("streamed")), size, nil
 }
 
 var digestA = strings.Repeat("ab", 32)
@@ -201,14 +214,31 @@ func TestEveryDataClassIsFetchedThroughMaterials(t *testing.T) {
 		ref := Ref{Class: class, Name: digestA, SHA256: digestA, Size: 7}
 		content := Content{Path: "/data/x", SHA256: digestA, Size: 7}
 		fetchErr := m.Fetch(t.Context(), ref, "/data/y")
+		zeroSizeErr := m.Fetch(t.Context(), Ref{Class: class, Name: digestA, SHA256: digestA}, "/data/z")
+		streamBody, _, streamErr := m.OpenStream(t.Context(), ref, StreamTimeouts{})
+		if streamBody != nil {
+			_ = streamBody.Close()
+		}
 		packageErr := m.FetchPackage(t.Context(), ref)
 		_, keepErr := m.Keep(t.Context(), class, content)
 		_, putErr := m.Put(t.Context(), class, content)
 		switch {
 		case tier == TierData && receive == ReceiveFile:
 			covered++
-			if fetchErr != nil || len(h.fetches) != 1 || h.fetches[0] != (call{digestA, "/data/y", 7}) {
+			wantFetches := 2
+			if class == ClassBatchFile {
+				wantFetches = 1
+				if zeroSizeErr == nil {
+					t.Errorf("%s: batch file accepted zero size", class)
+				}
+			} else if zeroSizeErr != nil {
+				t.Errorf("%s: zero-size Fetch = %v, want nil", class, zeroSizeErr)
+			}
+			if fetchErr != nil || len(h.fetches) != wantFetches || h.fetches[0] != (call{digestA, "/data/y", 7}) {
 				t.Errorf("%s: Fetch = %v, fetches %+v", class, fetchErr, h.fetches)
+			}
+			if streamErr != nil || len(h.streams) != 1 || h.streams[0].digest != digestA {
+				t.Errorf("%s: OpenStream = %v, streams %+v", class, streamErr, h.streams)
 			}
 			if packageErr == nil || len(h.packages) != 0 {
 				t.Errorf("%s: a file class was fetched as a package", class)
@@ -222,11 +252,11 @@ func TestEveryDataClassIsFetchedThroughMaterials(t *testing.T) {
 			if packageErr != nil || len(h.packages) != 1 || h.packages[0] != digestA {
 				t.Errorf("%s: FetchPackage = %v, packages %v", class, packageErr, h.packages)
 			}
-			if fetchErr == nil || keepErr == nil || putErr == nil || len(h.fetches)+len(h.keeps)+len(h.holds) != 0 {
-				t.Errorf("%s: a package class went through Fetch, Keep or Put", class)
+			if fetchErr == nil || streamErr == nil || keepErr == nil || putErr == nil || len(h.fetches)+len(h.streams)+len(h.keeps)+len(h.holds) != 0 {
+				t.Errorf("%s: a package class went through Fetch, OpenStream, Keep or Put", class)
 			}
 		default:
-			if fetchErr == nil || packageErr == nil || keepErr == nil || putErr == nil || len(h.fetches)+len(h.packages)+len(h.keeps)+len(h.holds) != 0 {
+			if fetchErr == nil || streamErr == nil || packageErr == nil || keepErr == nil || putErr == nil || len(h.fetches)+len(h.streams)+len(h.packages)+len(h.keeps)+len(h.holds) != 0 {
 				t.Errorf("%s: a trust root went through Materials", class)
 			}
 		}

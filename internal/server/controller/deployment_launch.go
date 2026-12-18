@@ -3,12 +3,14 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -475,8 +477,24 @@ func (c *Controller) startScheduledInstance(dep *store.Deployment, node *store.N
 	}
 
 	if err := c.hub.PushToNode(node.UUID, proto.StateUpdate{Instances: []proto.InstanceDesiredState{spec}}); err != nil {
+		// A missing catalog package / runtime asset is retryable, never a
+		// terminal instance failure (ADR 0148 decision 5).
+		c.recordMaterialUnavailable(dep, err)
 		return err
 	}
 	c.recordSleepPushed(dep.ID, spec)
 	return nil
+}
+
+// recordMaterialUnavailable records MATERIAL_NOT_ON_THIS_MEMBER on dep and
+// schedules the deployment to reconcile again when err carries that refusal,
+// without failing the deployment or its instances (ADR 0148 decision 5).
+func (c *Controller) recordMaterialUnavailable(dep *store.Deployment, err error) bool {
+	var refusal *messages.Refusal
+	if !errors.As(err, &refusal) || refusal.Code() != messages.ErrorMaterialNotOnThisMember {
+		return false
+	}
+	c.recordUnschedulable(dep, scheduler.Reason{Code: refusal.Code(), Params: refusal.Params()})
+	c.q.addAfter(depKey(dep.ID), materialMissingRecheck)
+	return true
 }
