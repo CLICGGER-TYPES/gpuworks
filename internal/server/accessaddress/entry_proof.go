@@ -304,6 +304,28 @@ func (p *ProofResponder) buildProof(nonce string) (ProofResponse, bool) {
 	}, true
 }
 
+// decodeMemberProofMaterial parses the base64-encoded SPKI ed25519 public key
+// and signature from a member entry-proof response.
+func decodeMemberProofMaterial(keyB64, sigB64 string) ([]byte, ed25519.PublicKey, []byte, bool) {
+	spki, err := base64.StdEncoding.DecodeString(keyB64)
+	if err != nil || len(spki) == 0 {
+		return nil, nil, nil, false
+	}
+	parsed, err := x509.ParsePKIXPublicKey(spki)
+	if err != nil {
+		return nil, nil, nil, false
+	}
+	pub, ok := parsed.(ed25519.PublicKey)
+	if !ok || len(pub) != ed25519.PublicKeySize {
+		return nil, nil, nil, false
+	}
+	sig, err := base64.StdEncoding.DecodeString(sigB64)
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return nil, nil, nil, false
+	}
+	return spki, pub, sig, true
+}
+
 func memberSignPayload(nonce, keyB64 string, generation uint64, ready bool, refusal string) []byte {
 	return []byte(entryProofDomain + nonce + "\n" + keyB64 + "\n" + strconv.FormatUint(generation, 10) + "\n" + strconv.FormatBool(ready) + "\n" + refusal)
 }
@@ -344,20 +366,8 @@ func VerifyProof(ctx context.Context, nonce string, resp ProofResponse, cfg Proo
 		if resp.Key == "" || resp.Signature == "" || resp.Ready == nil {
 			return ProofVerification{Reason: "not_gpuworks"}, nil
 		}
-		spki, err := base64.StdEncoding.DecodeString(resp.Key)
-		if err != nil || len(spki) == 0 {
-			return ProofVerification{Reason: "proof_invalid"}, nil
-		}
-		parsed, err := x509.ParsePKIXPublicKey(spki)
-		if err != nil {
-			return ProofVerification{Reason: "proof_invalid"}, nil
-		}
-		pub, ok := parsed.(ed25519.PublicKey)
-		if !ok || len(pub) != ed25519.PublicKeySize {
-			return ProofVerification{Reason: "proof_invalid"}, nil
-		}
-		sig, err := base64.StdEncoding.DecodeString(resp.Signature)
-		if err != nil || len(sig) != ed25519.SignatureSize {
+		spki, pub, sig, ok := decodeMemberProofMaterial(resp.Key, resp.Signature)
+		if !ok {
 			return ProofVerification{Reason: "proof_invalid"}, nil
 		}
 		fp := SPKIFingerprint(spki)
