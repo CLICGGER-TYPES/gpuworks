@@ -19,7 +19,7 @@ func TestQuickParamsAndParamSpecsStayConsistent(t *testing.T) {
 	internalKeys := map[string]bool{
 		"cpu_cores": true, "estimated_gpu_kv_gib": true,
 		"gpu_block_size": true, "kv_offload_block_size": true,
-		"python_hash_seed": true, "served_model_name": true, "_auto_timeout_flags": true,
+		"python_hash_seed": true, "served_model_name": true,
 	}
 	typeOfQuick := reflect.TypeOf(LaunchConfig{})
 	for index := 0; index < typeOfQuick.NumField(); index++ {

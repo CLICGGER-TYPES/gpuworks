@@ -34,7 +34,7 @@ func (s *Service) automaticReplicaDP(req *dto.DeployRequest, node *store.Node) (
 	if err != nil {
 		return 0, err
 	}
-	launch, err := s.materializeCreateLaunch(draft.Engine, &draft, selection, nil, s.ImageEngineVersion(draft.Engine, draft.Image))
+	launch, err := s.materializeCreateLaunch(draft.Engine, &draft, selection, nil, s.imageEngineVersion(draft.Engine, draft.Image))
 	if err != nil {
 		return 0, err
 	}

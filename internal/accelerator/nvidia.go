@@ -57,8 +57,6 @@ var nvidiaVendor = vendorSpec{
 	gpuPlugins:  map[string]string{RuntimeDocker: PluginNVIDIAContainerToolkit, RuntimeNerdctl: PluginNVIDIAContainerToolkit},
 	gpuFallback: true,
 
-	torchGroupTimeoutSeconds: torchNCCLTimeoutSeconds,
-
 	cardChecks:       true,
 	checks:           []string{CheckXid, CheckNVLink, CheckRuntime, CheckPeerMemory},
 	peerMemoryModule: "nvidia_peermem",

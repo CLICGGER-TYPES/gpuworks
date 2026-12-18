@@ -1,54 +1,14 @@
 package api
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
-
-func TestSGLangTimeoutImageEditPreviewAndSave(t *testing.T) {
-	h, modelID := engineArgsFixture(t)
-	fields := map[string]any{"placement": map[string]any{"tp": 2}, "extra_args": "--watchdog-timeout=1200"}
-	created := engineArgsRequest(t, h, modelID, true, fields)
-	var dep dto.Deployment
-	if created.Code != http.StatusCreated || json.Unmarshal(created.Body.Bytes(), &dep) != nil {
-		t.Fatalf("create=%d %s", created.Code, created.Body)
-	}
-	fields["deployment_id"] = dep.ID
-	for _, image := range []string{"lmsysorg/sglang:v0.5.23", "lmsysorg/sglang:latest"} {
-		wantAuto := image == "lmsysorg/sglang:v0.5.23"
-		fields["image"] = image
-		rec := engineArgsRequest(t, h, modelID, false, fields)
-		var preview dto.EvaluateResponse
-		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &preview) != nil || !preview.OK {
-			t.Fatalf("preview=%d %s", rec.Code, rec.Body)
-		}
-		if slices.Contains(preview.Command, "--dist-timeout") != wantAuto || !slices.Contains(preview.Command, "--watchdog-timeout=1200") || slices.Contains(preview.Command, "--watchdog-timeout") {
-			t.Fatalf("preview for %s = %q", image, preview.Command)
-		}
-		draft, _ := getDraft(t, h, dep.ID)
-		draft.Deployment.Image = image
-		status, raw := putEdit(t, h, dep.ID, dto.DeploymentEditRequest{Deployment: draft.Deployment, BaseRevision: draft.Revision}, false)
-		if status != http.StatusOK {
-			t.Fatalf("edit=%d %s", status, raw)
-		}
-		saved, err := h.d.Store.GetDeployment(dep.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var quick deploy.LaunchConfig
-		if json.Unmarshal([]byte(saved.QuickParams), &quick) != nil || saved.Image != image || saved.ExtraArgs != "--watchdog-timeout=1200" || (len(quick.AutoTimeoutFlags) > 0) != wantAuto {
-			t.Fatalf("saved image=%s extra=%s quick=%s", saved.Image, saved.ExtraArgs, saved.QuickParams)
-		}
-	}
-}
 
 func historicalEngineArgsDeployment(t *testing.T) (*apiHandlers, uint) {
 	t.Helper()

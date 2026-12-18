@@ -111,9 +111,6 @@ type vendorSpec struct {
 	// collectiveInterface: its collective runtime needs a real host
 	// interface once more than one device or node takes part.
 	collectiveInterface bool
-	// torchGroupTimeoutSeconds is the default torch.distributed wait for
-	// this vendor's device groups. Zero leaves an unknown default alone.
-	torchGroupTimeoutSeconds int
 	// assetBundles: its partition backend ships runtime asset bundles
 	// (HasRuntimeAssetBundles).
 	assetBundles bool

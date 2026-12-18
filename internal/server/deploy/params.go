@@ -33,9 +33,6 @@ import (
 // DefaultGPUMemUtil, which reads the engine default the dictionary records.
 type LaunchConfig struct {
 	LogLevel string `json:"log_level,omitempty"`
-	// AutoTimeoutFlags records the image's eligible defaults at creation.
-	// Durations follow the budget of each new instance. Old rows stay empty.
-	AutoTimeoutFlags []string `json:"_auto_timeout_flags,omitempty"`
 	// ServedModelName is an internal pointer: nil keeps legacy behavior, while
 	// an empty value records that the public alias was deliberately cleared.
 	ServedModelName *string `json:"served_model_name,omitempty"`

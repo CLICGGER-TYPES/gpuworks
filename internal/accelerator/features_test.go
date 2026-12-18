@@ -64,15 +64,6 @@ func TestPartialSupportRefusesOnlyWhatIsNotListed(t *testing.T) {
 	}
 }
 
-func TestTorchGroupTimeoutSeconds(t *testing.T) {
-	known := map[string]int{VendorNVIDIA: 600, VendorPPU: 600}
-	for _, vendor := range append(KnownVendors(), "", "unknown") {
-		if got := TorchGroupTimeoutSeconds(vendor); got != known[vendor] {
-			t.Errorf("TorchGroupTimeoutSeconds(%q) = %d, want %d", vendor, got, known[vendor])
-		}
-	}
-}
-
 func TestRequiresCollectiveInterface(t *testing.T) {
 	for _, tc := range []struct {
 		vendor  string

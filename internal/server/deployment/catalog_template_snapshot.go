@@ -155,9 +155,11 @@ func (r templateReplay) verify(rank templateRank, allocation templateAllocation,
 		return templateexport.Unavailable(templateexport.ReasonLaunchChanged, nil)
 	}
 	indexes := allocation.indexes
-	// Timeout edits leave the running command intact. Replay its final
-	// budget at deployment precedence so a template cannot override it.
-	request.StartTimeoutSec = desired.StartTimeoutSeconds
+	// Timeout edits are live policy changes, not a new container generation.
+	// Replay the captured budget so they do not change the engine environment
+	// used to verify this instance's immutable executable.
+	request.StartTimeoutSec = 0
+	request.DefaultStartTimeoutSec = desired.StartTimeoutSeconds
 	request.Source.Image = r.image
 	request.ModelMount = desired.ModelMount
 	request.MetricsPort = desired.MetricsPort

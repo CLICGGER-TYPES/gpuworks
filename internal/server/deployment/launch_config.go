@@ -71,7 +71,7 @@ func materializeDeployRequestWithBase(engine string, req *dto.DeployRequest, sel
 	}
 	out, err := deploy.Materialize(deploy.MaterializeInput{
 		Engine: engine, Command: &command, Raw: req.QuickParams, Unset: req.QuickParamsUnset, TemplateArgs: templateArgs, ExtraArgs: extra, Cards: cards,
-		EngineVersion: engineVersion, Base: quickBase, ImageChanged: EditedImage(req, base.stored()) != "",
+		EngineVersion: engineVersion, Base: quickBase,
 	})
 	if err != nil {
 		return deploy.Materialized{}, err
@@ -155,10 +155,10 @@ func ValidateEditedLaunchConfig(engine string, req *dto.DeployRequest, extra []s
 	return nil
 }
 
-// launchConfigMap renders the client-visible configuration without the
-// server's stored compatibility marker.
+// launchConfigMap renders a launch configuration as the object clients read and
+// the deployment row stores. Going through the configuration's own JSON keeps
+// the wire keys and the stored column identical by construction.
 func launchConfigMap(quick deploy.LaunchConfig) map[string]any {
-	quick.AutoTimeoutFlags = nil
 	encoded, err := json.Marshal(quick)
 	if err != nil {
 		return nil
@@ -258,19 +258,10 @@ func launchConfigDiff(req *dto.DeployRequest, selection templateSelection) []str
 	return diff
 }
 
-// EditedImage returns an explicitly changed image reference. An empty
-// field keeps the stored image during both preview and save.
-func EditedImage(req *dto.DeployRequest, dep *store.Deployment) string {
-	if ref := strings.TrimSpace(req.Image); dep != nil && ref != dep.Image {
-		return ref
-	}
-	return ""
-}
-
-// ImageEngineVersion is the engine release an image runs: what the image
+// imageEngineVersion is the engine release an image runs: what the image
 // catalog records for it, otherwise what its tag says
 // (deploy.ImageEngineVersion).
-func (s *Service) ImageEngineVersion(engine, image string) string {
+func (s *Service) imageEngineVersion(engine, image string) string {
 	catalogVersion := ""
 	if row, err := s.d.Store.ResolveImageRef(image); err == nil {
 		catalogVersion = row.EngineVersion
@@ -287,7 +278,7 @@ func (s *Service) requestEngineVersion(engine string, req *dto.DeployRequest, se
 	target := deploymentImageTarget(engine, targetVendor, node)
 	target.Override = req.Image
 	target.TrustedOverride = templateOwnsImage(selection, req.Image)
-	return s.ImageEngineVersion(engine, imagecatalog.Resolve(s.d.Store, target).Image)
+	return s.imageEngineVersion(engine, imagecatalog.Resolve(s.d.Store, target).Image)
 }
 
 // DeployTargetCards are the accelerators a request's card-dependent defaults

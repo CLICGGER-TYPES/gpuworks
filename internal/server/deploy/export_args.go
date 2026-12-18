@@ -53,8 +53,6 @@ func ExportLaunchArgs(engine string, quick LaunchConfig, templateArgs, userArgs 
 	}
 	// The served name is the platform's: every deployment states its own.
 	quick.ServedModelName = nil
-	// Automatic deadlines are recalculated for the new deployment.
-	quick.AutoTimeoutFlags = nil
 	full := exportBuild(selected, quick, templateArgs, userArgs)
 	base := exportBuild(selected, LaunchConfig{}, templateArgs, userArgs)
 	_, filteredTemplate := residualLayers(templateArgs, userArgs)

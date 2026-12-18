@@ -356,12 +356,6 @@ The longest time an instance waits after it starts for the engine health check t
 
 The template and the deployment use the same field name, unit and range; the template's value is saved with the spec snapshot, so later template changes do not affect existing deployments. The value is fixed when an instance is created; changes affect only instances started afterward.
 
-For new managed SGLang LLM deployments on NVIDIA or PPU with tensor or pipeline parallelism (TP or PP greater than 1), the SGLang adapter checks two timeouts independently. The distributed communication timeout (`--dist-timeout`) defaults to 600 seconds and the inference progress watchdog (`--watchdog-timeout`) defaults to 300 seconds. The adapter preserves each explicit template or user value. For each missing argument, it adds the final platform startup limit to the command only if that limit exceeds the corresponding default.
-
-For example, with a limit of 1800 seconds and neither argument set, both the preview and the actual command include `--dist-timeout 1800 --watchdog-timeout 1800`. If the template sets `--watchdog-timeout 1200`, the adapter adds only `--dist-timeout 1800`. The platform limit for the entire startup stays the same. Both timeouts also apply during inference, so increasing them can delay detection of communication failures or stalled inference. To fix either timeout, specify it in the extra arguments.
-
-The image must have an identifiable SGLang version of 0.5.12 or later at creation. Editing the version in the image catalog alone leaves the saved deployment's command unchanged. Switching to an image with an older or unknown version removes the automatic arguments. Deployments created before the upgrade, manual commands, external configuration files (`--config`) and launches with an uncertain communication backend retain their previous behavior.
-
 ## Environment Variable Layers
 
 `ResolvedLaunch.env_layers` records the source of each layer; `env` is the merged result:
@@ -497,7 +491,7 @@ For example `docker ps -a --filter label=gpuworks.server=https://gpuworks.exampl
 
 <!-- translation-source-sha256: 13ed96d4f837d2c998271123794b6045552ece0b226e2d96380f21679b47211e ### Environment Variables Vendor Runtimes Read -->
 
-<!-- translation-source-sha256: 37cdfc9afee646d8c6b46fa274dbbaae5643540ca2a8600cdbaa37670c279e2a ## Startup Wait Limit -->
+<!-- translation-source-sha256: 99b335171c079ef2ccccf80c3e3dd11b85713797d865528d365392695d2b9565 ## Startup Wait Limit -->
 
 <!-- translation-source-sha256: 26d8436b6d37095616a101da2443a1ef6de6e162268e69fb1fe09d8f3e77b157 ## Environment Variable Layers -->
 

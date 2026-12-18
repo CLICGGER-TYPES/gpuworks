@@ -68,10 +68,6 @@ var ppuVendor = vendorSpec{
 	assetBundles:    true,
 	ownCatalogImage: true,
 
-	// HGGC 13.0, eight ranks: TCPStore timed out waiting for the NCCL ID
-	// after 600000 ms with no distributed timeout on the command line.
-	torchGroupTimeoutSeconds: torchNCCLTimeoutSeconds,
-
 	cardChecks:       true,
 	checks:           []string{CheckRuntime, CheckPeerMemory},
 	peerMemoryModule: "alixpu_peermem",

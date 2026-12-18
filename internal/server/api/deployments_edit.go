@@ -402,15 +402,10 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err := deployment.ValidateChangedExtraArgs(engine.Name(), extra, command, &deploy.StoredLaunchConfig{Engine: dep.Engine, ExtraArgsText: dep.ExtraArgs}); err != nil {
 		return bad(err)
 	}
-	image := deployment.EditedImage(req, dep)
-	var version string
-	if image != "" {
-		version = a.deployments().ImageEngineVersion(engine.Name(), image)
-	}
 	launch, err := deploy.Materialize(deploy.MaterializeInput{
 		Engine: engine.Name(), Command: &command, Raw: req.QuickParams, Unset: req.QuickParamsUnset,
 		TemplateArgs: snapshot.ExtraArgs, ExtraArgs: extra, Cards: deployment.DeployTargetCards(node, req.Placement), Base: &base,
-		FieldRoot: "deployment.", EngineVersion: version, ImageChanged: image != "",
+		FieldRoot: "deployment.",
 	})
 	if err != nil {
 		return bad(err)
@@ -457,7 +452,7 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if !sameJSON(deployment.DraftContainerOverrides(storedOverrides), deployment.DraftContainerOverrides(req.ContainerOverrides)) {
 		next.ContainerOverrides = jsonStr(req.ContainerOverrides)
 	}
-	if image != "" {
+	if image := strings.TrimSpace(req.Image); image != "" {
 		// The snapshot keeps the template's image: its pull sources apply
 		// only while the deployment runs that image (ImageSourcesFor).
 		next.Image = image
