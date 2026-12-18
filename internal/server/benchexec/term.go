@@ -235,7 +235,7 @@ func (t *term) start(e *Executor, run *store.BenchmarkRun) {
 			t.mu.Unlock()
 			close(ex.done)
 		}()
-		e.Execute(ctx, t.writes, run)
+		e.execute(ctx, t.ctx, t.writes, run)
 	}()
 }
 

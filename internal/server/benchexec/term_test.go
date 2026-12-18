@@ -268,3 +268,112 @@ func TestAQueuedRunStartsWhenItsHolderEnds(t *testing.T) {
 	})
 	eventually(t, "the queued run's requests", func() bool { return f.target.sent("queued") })
 }
+
+// partialEndpoint completes completeFirst streaming requests immediately, then
+// holds subsequent requests until the client cancels, so tests can interrupt a
+// point after real results and detail records have accumulated.
+func newPartialEndpoint(t *testing.T, completeFirst int) (*httptest.Server, *atomic.Int32, *atomic.Int32) {
+	t.Helper()
+	var completed, blocked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		if int(completed.Add(1)) <= completeFirst {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":8,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n"))
+			return
+		}
+		completed.Add(-1)
+		blocked.Add(1)
+		defer blocked.Add(-1)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &completed, &blocked
+}
+
+func TestTermEndAbandonsPartialPointAndDiscardsDetailStaging(t *testing.T) {
+	f := newTermFixture(t)
+	srv, completed, blocked := newPartialEndpoint(t, 3)
+	run, err := f.st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{
+		Name: "term-end", TargetKind: "external", BaseURL: srv.URL, Model: "m", LoadOrigin: "server",
+		Dataset: `{"kind":"random","input_tokens":8,"output_tokens":4}`, Mode: "grid", TokenizerRef: f.tok,
+		Search: `{"concurrency":[1],"isl":[8],"osl":[4],"requests_per_point_multiplier":10,"warmup_requests":0}`, KeepDetail: true,
+	}, store.BenchmarkConflictStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := f.startTerm()
+	eventually(t, "three requests completed and the fourth in flight", func() bool {
+		return completed.Load() == 3 && blocked.Load() == 1
+	})
+	// The staging file exists while the point is running.
+	staged := DetailStagingPath(f.exec.d.ArtifactDir, run.ID, 1)
+	if _, err := os.Stat(staged); err != nil {
+		t.Fatalf("expected staging file while point is running: %v", err)
+	}
+	endStart := time.Now()
+	end()
+	if elapsed := time.Since(endStart); elapsed > 2*time.Second {
+		t.Fatalf("term drain took %v, want fast exit after abandoning partial point", elapsed)
+	}
+	points, err := f.st.InTenant(store.DefaultTenantID).ListBenchmarkPoints(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The initial curve sample creates a running placeholder row before the
+	// term ends, but abandoning the partial point writes no final summary,
+	// evidence, or detail reference.
+	for _, p := range points {
+		if p.State != "running" || p.Success != 0 || p.LongTail != "" || p.DetailPath != "" || p.EndedAt != nil {
+			t.Fatalf("term-ended run should not persist a partial point summary, got %+v", p)
+		}
+	}
+	entries, err := os.ReadDir(f.exec.d.ArtifactDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("term-ended run should discard staging without publishing detail, found %d artifact(s)", len(entries))
+	}
+}
+
+func TestUserCancelPreservesPartialPointAndDetail(t *testing.T) {
+	f := newTermFixture(t)
+	srv, completed, blocked := newPartialEndpoint(t, 3)
+	run, err := f.st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{
+		Name: "user-cancel", TargetKind: "external", BaseURL: srv.URL, Model: "m", LoadOrigin: "server",
+		Dataset: `{"kind":"random","input_tokens":8,"output_tokens":4}`, Mode: "grid", TokenizerRef: f.tok,
+		Search: `{"concurrency":[1],"isl":[8],"osl":[4],"requests_per_point_multiplier":10,"warmup_requests":0}`, KeepDetail: true,
+	}, store.BenchmarkConflictStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := f.startTerm()
+	defer end()
+	eventually(t, "three requests completed and the fourth in flight", func() bool {
+		return completed.Load() == 3 && blocked.Load() == 1
+	})
+	if err := f.st.InTenant(store.DefaultTenantID).CancelBenchmarkRun(run.ID, "canceled by user"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.exec.Cancel(run.ID); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	points, err := f.st.InTenant(store.DefaultTenantID).ListBenchmarkPoints(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(points) != 1 || points[0].State != "canceled" || points[0].Success != 3 || points[0].DetailPath == "" {
+		t.Fatalf("user-canceled run must preserve partial point and detail, got %+v", points)
+	}
+	if _, err := os.Stat(filepath.Join(f.exec.d.ArtifactDir, points[0].DetailPath)); err != nil {
+		t.Fatalf("published detail missing: %v", err)
+	}
+	if _, err := os.Stat(DetailStagingPath(f.exec.d.ArtifactDir, run.ID, 1)); !os.IsNotExist(err) {
+		t.Fatalf("staging file should be removed after publish: %v", err)
+	}
+}

@@ -85,6 +85,9 @@ func (e *execution) warmupRecovery(ctx context.Context, first search.Point, wind
 				}
 			}
 		}
+		if e.abandonCanceled(ctx) {
+			return ctx.Err()
+		}
 		e.report(proto.BenchmarkStatus{ID: e.run.ID, State: "running", CurrentPoint: current, Completed: min(n, e.warmupSucceeded)})
 		if ctx.Err() != nil {
 			return ctx.Err()
