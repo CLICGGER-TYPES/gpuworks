@@ -209,9 +209,12 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 	}
 	// These keys are a form hint. Historical argument text must still open
 	// for correction if it cannot be parsed or its engine has no dictionary.
+	var parsedExtra []string
 	if args, err := deploy.ParseArgsText(req.ExtraArgs); err == nil {
+		parsedExtra = args
 		draft.ExtraArgParamKeys, _ = deploy.SharedFlagParamKeys(dep.Engine, args)
 	}
+	draft.CompositeFlagParams, _ = deploy.CompositeFlagParams(dep.Engine, snapshot.ExtraArgs, parsedExtra)
 	return draft, nil
 }
 

@@ -271,3 +271,53 @@ func TestInstanceKVOffloadBackendWire(t *testing.T) {
 		t.Fatalf("native instance wire = %s", raw)
 	}
 }
+
+// Composite-flag ownership on both evaluate and draft wire shapes is pinned
+// against literal JSON and omitted whenever no composite flag is active.
+func TestCompositeFlagParamsWireContract(t *testing.T) {
+	const itemJSON = `{"key":"speculative_algorithm","flag":"--speculative-config","value":"{\"method\":\"mtp\",\"num_speculative_tokens\":3}","source":"extra_args"}`
+	const evalWire = `{"ok":true,"argv":["--speculative-config","{\"method\":\"mtp\",\"num_speculative_tokens\":3}"],"image":"vllm/vllm-openai:latest","warnings":[],"template_deviated":false,"composite_flag_params":[` + itemJSON + `]}`
+	var evaluated EvaluateResponse
+	if err := json.Unmarshal([]byte(evalWire), &evaluated); err != nil {
+		t.Fatal(err)
+	}
+	want := []deploy.CompositeFlagParam{{
+		Key: "speculative_algorithm", Flag: "--speculative-config",
+		Value: `{"method":"mtp","num_speculative_tokens":3}`, Source: "extra_args",
+	}}
+	if !reflect.DeepEqual(evaluated.CompositeFlagParams, want) {
+		t.Fatalf("evaluate composite_flag_params = %#v, want %#v", evaluated.CompositeFlagParams, want)
+	}
+	encodedEval, err := json.Marshal(evaluated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encodedEval), `"composite_flag_params":[`+itemJSON+`]`) {
+		t.Fatalf("evaluate round trip = %s", encodedEval)
+	}
+
+	const draftWire = `{"deployment":{"engine":"vllm","extra_args":"--speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":3}'"},"revision":"abc123","locked":["engine"],"extra_arg_param_keys":["speculative_algorithm"],"composite_flag_params":[` + itemJSON + `]}`
+	var draft DeploymentDraft
+	if err := json.Unmarshal([]byte(draftWire), &draft); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(draft.CompositeFlagParams, want) {
+		t.Fatalf("draft composite_flag_params = %#v, want %#v", draft.CompositeFlagParams, want)
+	}
+	encodedDraft, err := json.Marshal(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encodedDraft), `"composite_flag_params":[`+itemJSON+`]`) {
+		t.Fatalf("draft round trip = %s", encodedDraft)
+	}
+
+	emptyEval, _ := json.Marshal(EvaluateResponse{OK: true})
+	if strings.Contains(string(emptyEval), "composite_flag_params") {
+		t.Fatalf("absent evaluate composite_flag_params emitted: %s", emptyEval)
+	}
+	emptyDraft, _ := json.Marshal(DeploymentDraft{})
+	if strings.Contains(string(emptyDraft), "composite_flag_params") {
+		t.Fatalf("absent draft composite_flag_params emitted: %s", emptyDraft)
+	}
+}

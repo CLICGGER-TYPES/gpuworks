@@ -145,6 +145,19 @@ func ValidateEditedLaunchConfig(engine string, req *dto.DeployRequest, extra []s
 	if err != nil {
 		return err
 	}
+	// removed holds only keys cleared from before; keys owned by a composite
+	// flag in extra_args were already validated against before in the primary
+	// Materialize call so a single-edit migration from quick_params to
+	// extra_args does not trip an unset conflict on Base=nil.
+	if shared, err := deploy.SharedFlagParamKeys(engine, extra); err == nil && len(shared) > 0 && len(removed) > 0 {
+		filtered := make([]string, 0, len(removed))
+		for _, key := range removed {
+			if !slices.Contains(shared, key) {
+				filtered = append(filtered, key)
+			}
+		}
+		removed = filtered
+	}
 	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: edited, Unset: removed, ExtraArgs: extra})
 	if err != nil {
 		return err

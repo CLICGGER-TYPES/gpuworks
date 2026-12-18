@@ -81,7 +81,7 @@ func (c *evaluateFieldErrors) empty() bool { return len(c.items) == 0 }
 // is the form field; codes from other domains keep the caller's field.
 func launchErrorField(fallback string, productErr *messages.ProductError) string {
 	switch productErr.Code() {
-	case deploy.ErrorLaunchConfigConflict, deploy.ErrorLaunchConfigUnsetConflict,
+	case deploy.ErrorLaunchConfigConflict, deploy.ErrorLaunchConfigUnsetConflict, deploy.ErrorLaunchConfigTemplateConflict,
 		deploy.ErrorQuickParamJSON, deploy.ErrorQuickParamPath,
 		deploy.ErrorDataParallelGPUCount, deploy.ErrorDataParallelAttentionDivisor,
 		messages.ErrorKVOffloadTierUnsupportedByImage, messages.ErrorKVOffloadNeedsHMAOff:

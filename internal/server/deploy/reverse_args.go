@@ -41,7 +41,7 @@ func SharedFlagParamKeys(engine string, args []string) ([]string, error) {
 	keys := map[string]struct{}{}
 	for _, token := range residual {
 		flag, _, _ := splitInlineFlag(token)
-		if entries := byFlag[flag]; len(entries) > 1 {
+		if entries := byFlag[normalizeLongFlag(flag)]; len(entries) > 1 {
 			for _, entry := range entries {
 				keys[entry.spec.Key] = struct{}{}
 			}

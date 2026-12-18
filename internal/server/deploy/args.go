@@ -143,7 +143,7 @@ func flagSet(args []string) map[string]bool {
 		if i := strings.IndexByte(a, '='); i >= 0 {
 			name = a[:i]
 		}
-		set[name] = true
+		set[normalizeLongFlag(name)] = true
 	}
 	return set
 }
@@ -156,7 +156,7 @@ func filterArgLayer(args []string, blocked map[string]bool) []string {
 		if at := strings.IndexByte(name, '='); at > 0 {
 			name = name[:at]
 		}
-		if !blocked[name] {
+		if !blocked[normalizeLongFlag(name)] {
 			out = append(out, token)
 			continue
 		}

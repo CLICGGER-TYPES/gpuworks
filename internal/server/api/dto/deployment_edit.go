@@ -1,5 +1,7 @@
 package dto
 
+import "gpuworks.ai/gpuworks/internal/server/deploy"
+
 // DeploymentDraft is GET /deployments/{id}/draft: the deployment read back
 // as the create request that would make it, which the deploy form fills
 // itself from to edit the deployment or to clone it.
@@ -23,6 +25,11 @@ type DeploymentDraft struct {
 	TemplateParamKeys []string `json:"template_param_keys,omitempty"`
 	// ExtraArgParamKeys lists the corresponding keys for deployment.extra_args.
 	ExtraArgParamKeys []string `json:"extra_arg_param_keys,omitempty"`
+	// CompositeFlagParams describes each dictionary key currently governed by
+	// an active composite flag kept verbatim in deployment.extra_args or the
+	// deployment's template snapshot (extra_args wins when both set the same
+	// flag). Omitted when no composite flag is active.
+	CompositeFlagParams []deploy.CompositeFlagParam `json:"composite_flag_params,omitempty"`
 }
 
 // DeploymentEditRequest is PUT /deployments/{id}: the draft with the edit

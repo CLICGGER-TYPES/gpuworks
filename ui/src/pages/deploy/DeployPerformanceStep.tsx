@@ -17,6 +17,7 @@ import {
   memoryTierKey,
   visibleParamSpecs,
 } from "./deployHelpers";
+import { useCompositeFlagParam } from "./deployParamApplicability";
 import { useTranslation } from "react-i18next";
 
 export default function DeployPerformanceStep({
@@ -71,6 +72,15 @@ export default function DeployPerformanceStep({
     memoryIntent === undefined ? memoryValue > 0 : Boolean(memoryIntent);
   const memoryEnabled = memoryDesired && memoryValue > 0;
   const diskEnabled = memoryEnabled && diskValue;
+  const diskComposite = useCompositeFlagParam(diskSpec?.key || "");
+  const diskCompositeLabel = diskComposite
+    ? t(
+        diskComposite.source === "template_args"
+          ? "workbench.setByTemplate"
+          : "workbench.setByExtraArgs",
+        { flag: diskComposite.flag },
+      )
+    : undefined;
   const tierAuxiliary = new Set([
     memoryTierKey,
     "kv_disk_offload",
@@ -152,7 +162,9 @@ export default function DeployPerformanceStep({
                   </Typography.Text>
                   <br />
                   <Typography.Text type="secondary">
-                    {t(memoryEnabled ? "performance.diskTierHelp" : "workbench.kv.memoryRequired")}
+                    {!diskEnabled && diskCompositeLabel
+                      ? diskCompositeLabel
+                      : t(memoryEnabled ? "performance.diskTierHelp" : "workbench.kv.memoryRequired")}
                   </Typography.Text>
                 </div>
                 <Switch
@@ -160,7 +172,10 @@ export default function DeployPerformanceStep({
                   checked={diskValue}
                   disabled={!memoryEnabled}
                   onChange={(checked) =>
-                    form.setFieldValue("kv_disk_offload", checked)
+                    form.setFieldValue(
+                      "kv_disk_offload",
+                      checked ? true : diskComposite ? undefined : false,
+                    )
                   }
                 />
               </Space>

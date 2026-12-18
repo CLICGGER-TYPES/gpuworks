@@ -17,16 +17,18 @@ import { localizedText } from "../../i18n/localizedText";
 import { useTranslation } from "react-i18next";
 import DeployMetricsField from "./DeployMetricsField";
 import DeployLogLevelField from "./DeployLogLevelField";
-import { useEngineDecides } from "./deployParamApplicability";
+import { useCompositeFlagParam, useEngineDecides } from "./deployParamApplicability";
 import type { Rule } from "antd/es/form";
 
 function NumberControl({
   spec,
   engineDecides,
+  placeholderOverride,
   ...inputProps
 }: ComponentProps<typeof InputNumber<number>> & {
   spec: EngineParamSpec;
   engineDecides: boolean;
+  placeholderOverride?: string;
 }) {
   const { t, i18n } = useTranslation("deploy");
   // A numeric automatic sentinel belongs to the server dictionary. Keep it
@@ -39,9 +41,9 @@ function NumberControl({
       min={spec.min}
       max={spec.max}
       step={spec.step}
-      placeholder={spec.automatic
+      placeholder={placeholderOverride || (spec.automatic
         ? t("shared.automatic")
-        : localizedText(spec.placeholder, i18n.resolvedLanguage || i18n.language) || undefined}
+        : localizedText(spec.placeholder, i18n.resolvedLanguage || i18n.language) || undefined)}
       aria-valuetext={numericAutomatic && inputProps.value === -1 ? t("shared.automatic") : undefined}
       formatter={numericAutomatic
         ? (current, info) => info.userTyping
@@ -150,7 +152,9 @@ export default function DeployParamField({
   // the engine's to decide: the control gets an unstated position it submits,
   // instead of showing a default the command would not carry.
   const engineDecides = useEngineDecides(spec);
+  const compositeOwner = useCompositeFlagParam(spec.key);
   const watched = Form.useWatch(spec.key, { form, preserve: true });
+  const hasExplicitValue = watched !== undefined && watched !== null && watched !== "";
   // A key a deployment left unstated is "cleared" ("") in a form opened from
   // its draft; a switch or slider shows that as its unstated position.
   const value = (isSwitch || spec.control === "slider") && watched === "" ? undefined : watched;
@@ -159,8 +163,35 @@ export default function DeployParamField({
   if (spec.key === "log_level")
     return <DeployLogLevelField spec={spec} disabled={manualCommand} />;
   const label = localizedText(spec.label, language);
-  const placeholder = localizedText(spec.placeholder, language) || undefined;
+  const compositeLabel = compositeOwner
+    ? t(
+        compositeOwner.source === "template_args"
+          ? "workbench.setByTemplate"
+          : "workbench.setByExtraArgs",
+        { flag: compositeOwner.flag },
+      )
+    : undefined;
+  const placeholder = (!hasExplicitValue && compositeLabel) || localizedText(spec.placeholder, language) || undefined;
   const help = localizedText(spec.help, language) || undefined;
+  const compositeNote = compositeOwner ? (
+    <div className="deploy-composite-flag-note">
+      <span className="deploy-composite-flag-label">{compositeLabel}</span>
+      {compositeOwner.value ? (
+        <code className="deploy-composite-flag-value">
+          {compositeOwner.value}
+        </code>
+      ) : null}
+    </div>
+  ) : null;
+  const extra =
+    compositeNote && help ? (
+      <>
+        {compositeNote}
+        <div>{help}</div>
+      </>
+    ) : (
+      compositeNote ?? help
+    );
   const options = spec.options?.length
     ? spec.options.map((option) => ({
         value: option.value,
@@ -242,7 +273,12 @@ export default function DeployParamField({
     spec.control === "number"
   ) {
     control = (
-      <NumberControl spec={spec} disabled={manualCommand} engineDecides={engineDecides} />
+      <NumberControl
+        spec={spec}
+        disabled={manualCommand}
+        engineDecides={engineDecides}
+        placeholderOverride={!hasExplicitValue ? compositeLabel : undefined}
+      />
     );
   } else if (spec.type === "json" || spec.control === "json") {
     control = (
@@ -260,10 +296,17 @@ export default function DeployParamField({
       // three positions itself and writes the form directly, because "auto" is
       // undefined and a registered field would fall back to a value.
       name={isSwitch || spec.control === "slider" ? undefined : spec.key}
+      // Clearing a control governed by a composite flag returns it to unstated
+      // (undefined) rather than a "" tombstone that would emit quick_params_unset.
+      normalize={
+        compositeOwner
+          ? (next: unknown) => (next === "" || next === null ? undefined : next)
+          : undefined
+      }
       // The server materializes dictionary defaults. This view displays the
       // effective position without writing it into the draft on mount.
       rules={rules.length ? rules : undefined}
-      extra={help}
+      extra={extra}
     >
       {control}
     </Form.Item>

@@ -430,6 +430,7 @@
     "PRE_START_SCRIPT_TOO_LARGE": "合并后的启动前脚本为 {{bytes}} 字节，超过 agent 的 {{max_bytes}} 字节上限。请缩短模板准备或兼容脚本。",
     "LAUNCH_CONFIG_CONFLICT": "表单中 {{key}} 为 {{field_value}}，额外参数中 {{flag}} 为 {{extra_value}}，请只保留一处。",
     "LAUNCH_CONFIG_UNSET_CONFLICT": "表单已关闭 {{key}}，但 {{source}} 仍设置了该参数。请删除该值或重新启用此层。",
+    "LAUNCH_CONFIG_TEMPLATE_CONFLICT": "表单中 {{key}} 为 {{field_value}}，模板参数中 {{flag}} 为 {{template_value}}。请在额外参数中覆盖 {{flag}} 或清空表单项。",
     "REPLICAS_NEGATIVE": "副本数不能为负数。",
     "REPLICAS_TOO_MANY": "副本数不能超过 {{maximum}}。",
     "PINNED_GPUS_TOO_FEW": "指定的 GPU {{gpus}} 只够放 {{maximum}} 个副本（每个副本 {{per_replica}} 张卡），而请求了 {{replicas}} 个。请减少副本数、多指定几张卡，或改为自动放置。",

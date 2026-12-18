@@ -279,6 +279,60 @@
   margin-top: 7px;
 }
 
+.deploy-feature-composite {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+}
+
+.deploy-feature-composite-value {
+  overflow: hidden;
+  color: #59606d;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deploy-feature-composite-tag {
+  padding: 1px 7px;
+  border: 1px solid #91caff;
+  border-radius: 4px;
+  background: #e6f4ff;
+  color: #0958d9;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.deploy-feature-composite-note {
+  display: block;
+  margin-top: 4px;
+  color: #59606d;
+}
+
+.deploy-composite-flag-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.deploy-composite-flag-label {
+  color: rgba(0, 0, 0, 0.45);
+}
+
+.deploy-composite-flag-value {
+  max-width: 100%;
+  padding: 1px 5px;
+  border: 1px solid rgba(100, 100, 100, 0.2);
+  border-radius: 3px;
+  background: rgba(150, 150, 150, 0.1);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 85%;
+  overflow-wrap: anywhere;
+}
+
 .deploy-node-item {
   display: flex;
   min-height: 42px;

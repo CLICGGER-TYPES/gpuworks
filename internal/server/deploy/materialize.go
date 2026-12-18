@@ -34,6 +34,10 @@ const (
 	// Rejecting the ambiguity keeps a disabled layer from silently swallowing a
 	// hand-written value.
 	ErrorLaunchConfigUnsetConflict = "LAUNCH_CONFIG_UNSET_CONFLICT"
+	// ErrorLaunchConfigTemplateConflict reports that a request states a
+	// dictionary key in quick_params while a composite flag owning that key is
+	// kept verbatim in template_args.
+	ErrorLaunchConfigTemplateConflict = "LAUNCH_CONFIG_TEMPLATE_CONFLICT"
 )
 
 // MaterializeInput is everything a launch configuration can be stated in.
@@ -105,6 +109,11 @@ type Materialized struct {
 	// leaves unstated (EngineDecidesParameterKeys): the form shows them as
 	// automatic until the deployer turns them on or off.
 	EngineDecidesParamKeys []string
+	// CompositeFlagParams lists dictionary keys governed by composite flags
+	// kept verbatim in extra_args or template_args (such as vLLM's
+	// --speculative-config). The form renders this server-derived ownership
+	// instead of parsing argument text itself.
+	CompositeFlagParams []CompositeFlagParam
 }
 
 // Materialize merges the request into one configuration. Precedence is
@@ -229,8 +238,10 @@ func materialize(in MaterializeInput, legacy bool) (Materialized, error) {
 	if err != nil {
 		return Materialized{}, err
 	}
-	if flag, value, found := firstFlag(in.ExtraArgs, affectedCompositeFlags); found {
-		return Materialized{}, unsetConflict(firstUnsetKeyForFlag(engine.Name(), flag, unset), flag, "extra_args", value)
+	extraUnset := extraArgsUnsetKeys(unset, base)
+	extraAffectedCompositeFlags, _ := compositeFlagsAffectedByUnset(engine.Name(), extraUnset)
+	if flag, value, found := firstFlag(in.ExtraArgs, extraAffectedCompositeFlags); found {
+		return Materialized{}, unsetConflict(firstUnsetKeyForFlag(engine.Name(), flag, extraUnset), flag, "extra_args", value)
 	}
 	extraParams, extraFlags, userResidual, _, err := reverseArgs(engine.Name(), in.ExtraArgs)
 	if err != nil {
@@ -268,6 +279,11 @@ func materialize(in MaterializeInput, legacy bool) (Materialized, error) {
 			})
 	}
 	sort.Slice(moved, func(i, j int) bool { return moved[i].Key < moved[j].Key })
+	if !legacy {
+		if err := checkCompositeFlagConflicts(engine.Name(), params, explicit, base, unset, templateResidual, userResidual); err != nil {
+			return Materialized{}, err
+		}
+	}
 
 	var engineDecides []string
 	if in.Command != nil && in.Command.InterpretEngineDialect {
@@ -319,6 +335,7 @@ func materialize(in MaterializeInput, legacy bool) (Materialized, error) {
 		Moved:                  moved,
 		TemplateParams:         wireValues(params, templateParams),
 		EngineDecidesParamKeys: engineDecides,
+		CompositeFlagParams:    compositeFlagParamsFromResiduals(engine.Name(), templateResidual, userResidual),
 	}
 	if err := json.Unmarshal(encoded, &out.Quick); err != nil {
 		return Materialized{}, fmt.Errorf("invalid quick_params: %w", err)
@@ -391,82 +408,6 @@ func unsetConflict(key, flag, source string, value any) error {
 	return messages.NewProductError(ErrorLaunchConfigUnsetConflict,
 		fmt.Sprintf("%s is disabled by quick_params_unset and also set by %s", key, source),
 		map[string]any{"key": key, "flag": flag, "source": source, "value": value})
-}
-
-func compositeFlagsAffectedByUnset(engine string, unset map[string]struct{}) (affected, fullyUnset map[string]struct{}) {
-	affected = map[string]struct{}{}
-	fullyUnset = map[string]struct{}{}
-	for flag, entries := range flagIndex(engine) {
-		if len(entries) < 2 {
-			continue
-		}
-		all, any := true, false
-		for _, entry := range entries {
-			if _, ok := unset[entry.spec.Key]; ok {
-				any = true
-			} else {
-				all = false
-			}
-		}
-		if any {
-			affected[flag] = struct{}{}
-		}
-		if all {
-			fullyUnset[flag] = struct{}{}
-		}
-	}
-	return affected, fullyUnset
-}
-
-func firstUnsetKeyForFlag(engine, flag string, unset map[string]struct{}) string {
-	for _, entry := range flagIndex(engine)[flag] {
-		if _, ok := unset[entry.spec.Key]; ok {
-			return entry.spec.Key
-		}
-	}
-	return flag
-}
-
-func firstFlag(args []string, flags map[string]struct{}) (string, string, bool) {
-	for index, token := range args {
-		flag, inline, hasInline := splitInlineFlag(token)
-		if _, ok := flags[flag]; !ok {
-			continue
-		}
-		if hasInline {
-			return flag, inline, true
-		}
-		if index+1 < len(args) {
-			return flag, args[index+1], true
-		}
-		return flag, "", true
-	}
-	return "", "", false
-}
-
-func removeUnsetTemplateFlags(engine Engine, args []string, affected, fullyUnset, unset map[string]struct{}) ([]string, error) {
-	if len(affected) == 0 {
-		return args, nil
-	}
-	out := make([]string, 0, len(args))
-	unsetter := hooks(engine)
-	for index := 0; index < len(args); index++ {
-		flag, inline, hasInline := splitInlineFlag(args[index])
-		if _, ok := affected[flag]; !ok {
-			out = append(out, args[index])
-			continue
-		}
-		value := inline
-		if !hasInline && index+1 < len(args) {
-			index++
-			value = args[index]
-		}
-		_, all := fullyUnset[flag]
-		if !all || !unsetter.CanUnsetTemplateFlag(flag, value) {
-			return nil, unsetConflict(firstUnsetKeyForFlag(engine.Name(), flag, unset), flag, "template_args", value)
-		}
-	}
-	return out, nil
 }
 
 // valueSource says who stated a value: this request (a form field or its

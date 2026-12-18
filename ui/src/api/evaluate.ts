@@ -16,6 +16,16 @@ export interface MovedLaunchFlag {
   source: "extra_args";
 }
 
+// One dictionary key currently governed by a composite flag kept verbatim in
+// extra_args or template_args (such as vLLM's --speculative-config). The form
+// renders this server-derived ownership instead of parsing argument text itself.
+export interface CompositeFlagParam {
+  key: string;
+  flag: string;
+  value?: string;
+  source: "extra_args" | "template_args" | string;
+}
+
 export interface EvaluateFieldError {
   // The form field the error belongs beside: a dictionary key, a wire field
   // name, or container_mount_rows for mount rows.
@@ -118,6 +128,9 @@ export interface EvaluateResponse {
   // Keys whose default the effective launch leaves to the engine: the form
   // starts them at "automatic" and the deployer may still turn them on or off.
   engine_decides_param_keys?: string[];
+  // Dictionary keys currently governed by composite flags kept verbatim in
+  // extra_args or template_args (extra_args wins when both set the same flag).
+  composite_flag_params?: CompositeFlagParam[];
   skipped?: boolean;
   skip_reason?: string;
   template_spec_source?: string;

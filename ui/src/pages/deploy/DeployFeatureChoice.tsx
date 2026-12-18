@@ -4,7 +4,7 @@ import type { EngineParamSpec } from "../../api";
 import { localizedText } from "../../i18n/localizedText";
 import DeployLogLevelField from "./DeployLogLevelField";
 import DeployMetricsField from "./DeployMetricsField";
-import { useEngineDecides } from "./deployParamApplicability";
+import { useCompositeFlagParam, useEngineDecides } from "./deployParamApplicability";
 import { useTranslation } from "react-i18next";
 
 export default function FeatureChoice({
@@ -26,6 +26,22 @@ export default function FeatureChoice({
   // third position: auto leaves the key off the wire and the engine keeps —
   // and re-evaluates — its own default.
   const engineDecides = useEngineDecides(spec) && boolean;
+  const compositeOwner = useCompositeFlagParam(spec.key);
+  const compositeLabel = compositeOwner
+    ? t(
+        compositeOwner.source === "template_args"
+          ? "workbench.setByTemplate"
+          : "workbench.setByExtraArgs",
+        { flag: compositeOwner.flag },
+      )
+    : undefined;
+  const compositeSourceTag = compositeOwner
+    ? t(
+        compositeOwner.source === "template_args"
+          ? "workbench.fromTemplate"
+          : "workbench.fromExtraArgs",
+      )
+    : undefined;
   const defaultEnabled = boolean && spec.default === true && !engineDecides;
   const active = boolean
     ? value === undefined
@@ -68,17 +84,21 @@ export default function FeatureChoice({
       on: spec.flag && spec.flag !== spec.flag_off ? spec.flag : "",
       off: spec.flag_off || "",
     };
-    const description = engineDecides
-      ? value === undefined
-        ? t("workbench.engineDefault")
-        : value
-          ? t("workbench.enabled")
-          : t("workbench.disabled")
-      : active
-        ? t("workbench.enabled")
-        : t("workbench.disabled");
-    // Auto is not lit: only a position the deployer chose marks the card.
-    const lit = engineDecides ? value !== undefined : active;
+    const description =
+      compositeOwner && value === undefined
+        ? compositeLabel
+        : engineDecides
+          ? value === undefined
+            ? t("workbench.engineDefault")
+            : value
+              ? t("workbench.enabled")
+              : t("workbench.disabled")
+          : active
+            ? t("workbench.enabled")
+            : t("workbench.disabled");
+    // Auto is not lit: only a position the deployer chose (or an active
+    // composite flag in extra/template args) marks the card.
+    const lit = Boolean(compositeOwner && value === undefined) || (engineDecides ? value !== undefined : active);
     return (
       <div
         className={`deploy-feature-card${lit ? " is-active" : ""}`}
@@ -148,6 +168,26 @@ export default function FeatureChoice({
     label: localizedText(option.label, i18n.resolvedLanguage || i18n.language),
   }));
   const enabled = active || editing;
+  if (compositeOwner && !enabled) {
+    return (
+      <div className="deploy-feature-card is-active">
+        <div className="deploy-feature-heading">
+          <strong>{label}</strong>
+          <span className="deploy-feature-composite-tag">{compositeSourceTag}</span>
+        </div>
+        <div className="deploy-feature-composite" title={compositeOwner.value}>
+          <small>{compositeLabel}</small>
+          {compositeOwner.value ? (
+            <small className="deploy-feature-composite-value">
+              {compositeOwner.value}
+            </small>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+  const normalizeCompositeClear = (next: unknown) =>
+    compositeOwner && (next === "" || next == null) ? undefined : next;
   const control =
     spec.control === "combobox" ? (
       <AutoComplete
@@ -157,7 +197,7 @@ export default function FeatureChoice({
         value={value}
         placeholder={t("workbench.selectValue")}
         options={options}
-        onChange={(next) => form.setFieldValue(spec.key, next)}
+        onChange={(next) => form.setFieldValue(spec.key, normalizeCompositeClear(next))}
       />
     ) : (
       <Select
@@ -167,7 +207,7 @@ export default function FeatureChoice({
         value={value}
         placeholder={t("workbench.selectValue")}
         options={options}
-        onChange={(next) => form.setFieldValue(spec.key, next)}
+        onChange={(next) => form.setFieldValue(spec.key, normalizeCompositeClear(next))}
       />
     );
   return (
@@ -183,7 +223,7 @@ export default function FeatureChoice({
             if (!checked)
               form.setFieldValue(
                 spec.key,
-                spec.control === "combobox" ? "" : undefined,
+                !compositeOwner && spec.control === "combobox" ? "" : undefined,
               );
             else if (spec.control !== "combobox")
               form.setFieldValue(spec.key, spec.default ?? options[0]?.value);
@@ -191,6 +231,9 @@ export default function FeatureChoice({
         />
       </div>
       {control}
+      {compositeOwner && (
+        <small className="deploy-feature-composite-note">{compositeLabel}</small>
+      )}
     </div>
   );
 }

@@ -430,6 +430,7 @@
     "PRE_START_SCRIPT_TOO_LARGE": "The merged pre-start script is {{bytes}} bytes, above the {{max_bytes}}-byte agent limit. Shorten the template preparation or compatibility overlay.",
     "LAUNCH_CONFIG_CONFLICT": "The form sets {{key}} to {{field_value}} while the extra arguments set {{flag}} to {{extra_value}}. Keep only one of them.",
     "LAUNCH_CONFIG_UNSET_CONFLICT": "{{key}} is disabled in the form but is also set by {{source}}. Remove that value or enable the layer.",
+    "LAUNCH_CONFIG_TEMPLATE_CONFLICT": "The form sets {{key}} to {{field_value}} while the template sets {{flag}} to {{template_value}}. Override {{flag}} in extra arguments or clear this field.",
     "REPLICAS_NEGATIVE": "The replica count cannot be negative.",
     "REPLICAS_TOO_MANY": "The replica count cannot exceed {{maximum}}.",
     "PINNED_GPUS_TOO_FEW": "The pinned GPUs {{gpus}} have room for {{maximum}} of the {{replicas}} replicas requested (GPUs per replica: {{per_replica}}). Lower the replica count, pin more GPUs, or switch to automatic placement.",

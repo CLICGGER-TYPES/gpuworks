@@ -144,6 +144,10 @@ type EvaluateResponse struct {
 	// may refuse the flag - so the form shows them as automatic until the
 	// deployer turns them on or off.
 	EngineDecidesParamKeys []string `json:"engine_decides_param_keys,omitempty"`
+	// CompositeFlagParams lists dictionary keys governed by composite flags
+	// kept verbatim in extra_args or template_args (such as vLLM's
+	// --speculative-config). Omitted when no composite flag is active.
+	CompositeFlagParams []deploy.CompositeFlagParam `json:"composite_flag_params,omitempty"`
 	// PD previews a PD disaggregated draft instance by instance; the command
 	// fields above then describe the first decode instance.
 	PD *EvaluatePD `json:"pd,omitempty"`

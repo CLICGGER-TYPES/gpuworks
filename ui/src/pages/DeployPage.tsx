@@ -32,6 +32,10 @@ import {
   draftPartitionCapability,
   type ImageSelectionMode,
 } from "./deploy/deployHelpers";
+import {
+  CompositeFlagParamsContext,
+  effectiveCompositeFlagParams,
+} from "./deploy/deployParamApplicability";
 import DeployEditConfirmModal from "./deploy/DeployEditConfirmModal";
 import { DeployEditContext } from "./deploy/DeployEditContext";
 import { cloneIdentity, templateSpecKey } from "./deploy/deployDraftValues";
@@ -315,6 +319,10 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
     evalResult,
     selectedTemplateSpec?.spec.engine_decides_param_keys,
   );
+  const compositeFlagParams = effectiveCompositeFlagParams(
+    evalResult,
+    opened?.draft.composite_flag_params,
+  );
   const weightSource = useTemplateWeightSource({
     search: opened ? undefined : location.search,
     form,
@@ -418,6 +426,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
       />
       <DeployEditContext.Provider value={editMode.context}>
       <EngineDecidesContext.Provider value={engineDecidesParamKeys}>
+      <CompositeFlagParamsContext.Provider value={compositeFlagParams}>
       <Form
         form={form}
         layout="vertical"
@@ -540,6 +549,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
         />
         {!editMode.editing && <DeploySubmissionError error={submitError} />}
       </Form>
+      </CompositeFlagParamsContext.Provider>
       </EngineDecidesContext.Provider>
       </DeployEditContext.Provider>
       {editMode.submit.review && (

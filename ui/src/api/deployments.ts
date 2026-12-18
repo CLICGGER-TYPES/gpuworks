@@ -7,6 +7,7 @@ import type { ModelNodePresence } from "./models";
 import type { ProductWarning, ScheduleMessage } from "./scheduling";
 import type { Instance } from "./instances";
 import type { ProductMessage } from "../apiError";
+import type { CompositeFlagParam } from "./evaluate";
 
 // The server's health check of a deployment: a minimal request through the
 // gateway every minute, and again soon after a replica comes back. It only
@@ -275,6 +276,7 @@ export interface DeploymentDraft {
   locked: string[];
   template_param_keys?: string[];
   extra_arg_param_keys?: string[];
+  composite_flag_params?: CompositeFlagParam[];
 }
 
 // live applies to the deployment at once; restart is read by a launch, so a
