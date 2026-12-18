@@ -2262,7 +2262,7 @@ Installation failures return 424 `{error}`, with reasons requiring action, such 
 
 | Method | Path | Description | Authentication |
 |---|---|---|---|
-| GET | `/api/v1/nodes/{uuid}/terminal` | Open a web terminal session (WS upgrade; host or container target). When the session ends the server sends `{"type":"exit","code":…}`; when the shell did not exit by itself it also carries `cause` (`{code, message}`, `message` being the English fallback): `TERMINAL_AGENT_DISCONNECTED` (the connection to the node's agent was cut), `TERMINAL_INPUT_FAILED` (the shell on the node stopped taking input; the connection itself stands), `TERMINAL_ACCESS_ENDED` (the caller's sign-in or terminal permission ended during the session), or `TERMINAL_ACCESS_UNCHECKED` (the server could not re-check the caller's access for a moment; not a refusal); an idle timeout carries `reason`. A connection that closes without an exit is a lost connection to the control plane | Administrator login session (any platform token gets 403 `PLATFORM_TOKEN_NOT_ALLOWED`, a `write` token included) |
+| GET | `/api/v1/nodes/{uuid}/terminal` | Open a web terminal session (WS upgrade; host or container target). Clients may send `{"type":"ping"}` keepalives, which the server answers with `{"type":"pong"}` without refreshing the idle timeout. When the session ends the server sends `{"type":"exit","code":…}`; when the shell did not exit by itself it also carries `cause` (`{code, message}`, `message` being the English fallback): `TERMINAL_AGENT_DISCONNECTED` (the connection to the node's agent was cut), `TERMINAL_INPUT_FAILED` (the shell on the node stopped taking input; the connection itself stands), `TERMINAL_ACCESS_ENDED` (the caller's sign-in or terminal permission ended during the session), or `TERMINAL_ACCESS_UNCHECKED` (the server could not re-check the caller's access for a moment; not a refusal); an idle timeout carries `reason`. A connection that closes without an exit is a lost connection to the control plane | Administrator login session (any platform token gets 403 `PLATFORM_TOKEN_NOT_ALLOWED`, a `write` token included) |
 | GET | `/api/v1/nodes/{uuid}/terminal/settings` | Terminal capabilities and limits for this node (kill switch, concurrency limit, etc.) | JWT(admin) |
 | GET | `/api/v1/terminal/sessions` | Terminal session audit records (metadata only; terminal content is not retained) | JWT(admin) |
 
@@ -3525,7 +3525,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 4a41e54a2a7691fc464f2c3bff6c62ff401cee25b2e8ede1d1511164ab86791e ### Cloud Instance Installation and Restart Confirmation -->
 
-<!-- translation-source-sha256: 5dd7691265077ec6294291c83b3c229d09e87bc422d41cc72f0b2d99913516b2 ## Web Terminal -->
+<!-- translation-source-sha256: 9a8b7e5e822f67106dfab9d6f9199a0c911262027157eeeca57f3ea446b82c87 ## Web Terminal -->
 
 <!-- translation-source-sha256: 7858bdfd14670c6316f95db08d7f9198accf3451a7e655c9513ff13cf428941c ## Networks -->
 

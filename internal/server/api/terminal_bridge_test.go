@@ -16,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/webterm"
 )
@@ -48,7 +49,7 @@ func (b *bridgeSessions) CloseTerminalSession(_ uint, _, _ int64, reason string)
 // closes the stream and the socket the way the handler does, and returns the
 // bridge's close reason and every message the browser received. agent plays
 // the node's side; access answers the revocation check.
-func bridge(t *testing.T, mgr *webterm.Manager, access func() streamAccess, agent func(stream net.Conn)) (string, []websocket.MessageType, [][]byte) {
+func bridge(t *testing.T, mgr *webterm.Manager, access func(context.Context) streamAccess, agent func(stream net.Conn)) (string, []websocket.MessageType, [][]byte) {
 	t.Helper()
 	sess, err := mgr.Begin(webterm.Request{UserID: 1, NodeUUID: "node-1", Target: "host"})
 	if err != nil {
@@ -91,8 +92,8 @@ func bridge(t *testing.T, mgr *webterm.Manager, access func() streamAccess, agen
 	return <-reason, types, payloads
 }
 
-func always() streamAccess  { return streamAllowed }
-func refused() streamAccess { return streamRefused }
+func always(context.Context) streamAccess  { return streamAllowed }
+func refused(context.Context) streamAccess { return streamRefused }
 
 // holdOpen plays an agent whose shell stays up: the stream ends only when the
 // server closes it.
@@ -197,7 +198,7 @@ func TestTerminalRevocationSendsTheAccessCause(t *testing.T) {
 // A re-check the store could not answer is not a refusal: the session ends as
 // before, but says so, with Reconnect as the fix once the service answers.
 func TestTerminalUncheckedAccessSaysSoNotRevoked(t *testing.T) {
-	reason, _, payloads := bridge(t, webterm.New(&bridgeSessions{}), func() streamAccess { return streamUnchecked }, holdOpen)
+	reason, _, payloads := bridge(t, webterm.New(&bridgeSessions{}), func(context.Context) streamAccess { return streamUnchecked }, holdOpen)
 	if reason != webterm.ReasonClientClosed {
 		t.Fatalf("close reason = %q, want %q", reason, webterm.ReasonClientClosed)
 	}
@@ -228,7 +229,7 @@ func TestTerminalRevocationEndsTheSessionWhileTheBrowserStalls(t *testing.T) {
 	}
 	// Allowed until the flood has stalled (the browser's socket is full and
 	// the agent pump blocked on it), then revoked.
-	access := func() streamAccess {
+	access := func(context.Context) streamAccess {
 		if written.Load() > 0 && time.Since(time.Unix(0, lastWrite.Load())) > 300*time.Millisecond {
 			return streamRefused
 		}
@@ -286,4 +287,230 @@ func TestTerminalInputFailureIsNotAnAgentDisconnect(t *testing.T) {
 	if string(payloads[0]) != want {
 		t.Fatalf("exit message = %s\nwant %s", payloads[0], want)
 	}
+}
+
+// Application-level keepalive pings receive pong replies without refreshing the
+// session's idle deadline or forwarding anything to the node's agent stream
+// (GWKS-1025).
+func TestTerminalPingRepliesPongWithoutRefreshingIdleTimeout(t *testing.T) {
+	sess, err := webterm.New(&bridgeSessions{}, webterm.WithIdleTimeout(250*time.Millisecond)).Begin(webterm.Request{UserID: 1, NodeUUID: "node-1", Target: "host"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var agentBytes atomic.Int64
+	reason := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer c.CloseNow()
+		serverSide, agentSide := net.Pipe()
+		go func() {
+			n, _ := io.Copy(io.Discard, agentSide)
+			agentBytes.Add(n)
+			_ = agentSide.Close()
+		}()
+		got := bridgeTerminal(r.Context(), c, serverSide, sess, always, nil)
+		_ = serverSide.Close()
+		_ = c.Close(websocket.StatusNormalClosure, "session ended")
+		_ = sess.Close(got)
+		reason <- got
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+
+	for i := 0; i < 3; i++ {
+		if err := c.Write(ctx, websocket.MessageText, []byte(`{"type":"ping"}`)); err != nil {
+			t.Fatalf("ping %d write: %v", i, err)
+		}
+		typ, data, err := c.Read(ctx)
+		if err != nil || typ != websocket.MessageText || string(data) != `{"type":"pong"}` {
+			t.Fatalf("ping %d reply = (%v, %q, %v), want pong", i, typ, data, err)
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+
+	// Keep reading until idle timeout fires despite the pings.
+	var exitMsg string
+	for {
+		typ, data, err := c.Read(ctx)
+		if err != nil {
+			break
+		}
+		if typ == websocket.MessageText && strings.Contains(string(data), `"type":"exit"`) {
+			exitMsg = string(data)
+		}
+	}
+	if got := <-reason; got != webterm.ReasonIdleTimeout {
+		t.Fatalf("close reason = %q, want %q", got, webterm.ReasonIdleTimeout)
+	}
+	if !strings.Contains(exitMsg, `"reason":"idle timeout"`) {
+		t.Fatalf("exit message = %q, want idle timeout", exitMsg)
+	}
+	if agentBytes.Load() != 0 {
+		t.Fatalf("agent stream received %d bytes from pings, want 0", agentBytes.Load())
+	}
+}
+
+// A stalled store-backed revocation re-check (such as during a leader failover
+// or slow storage) must not block delivering an agent disconnect to the browser
+// (GWKS-1025).
+func TestTerminalAgentCutIsNotDelayedByStalledAccessCheck(t *testing.T) {
+	sess, err := webterm.New(&bridgeSessions{}).Begin(webterm.Request{UserID: 1, NodeUUID: "node-1", Target: "host"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	accessStarted := make(chan struct{})
+	accessCanceled := make(chan struct{})
+	var startedOnce, canceledOnce sync.Once
+	stalledAccess := func(checkCtx context.Context) streamAccess {
+		startedOnce.Do(func() { close(accessStarted) })
+		<-checkCtx.Done()
+		canceledOnce.Do(func() { close(accessCanceled) })
+		return streamUnchecked
+	}
+
+	cutAgent := make(chan struct{})
+	reason := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer c.CloseNow()
+		serverSide, agentSide := net.Pipe()
+		go func() {
+			<-cutAgent
+			_ = agentSide.Close()
+		}()
+		got := bridgeTerminal(r.Context(), c, serverSide, sess, stalledAccess, nil)
+		_ = serverSide.Close()
+		_ = c.Close(websocket.StatusNormalClosure, "session ended")
+		_ = sess.Close(got)
+		reason <- got
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+
+	// Wait until the periodic access check is actively blocked.
+	select {
+	case <-accessStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("access check never started")
+	}
+
+	close(cutAgent)
+	readCtx, readCancel := context.WithTimeout(ctx, time.Second)
+	defer readCancel()
+	typ, data, err := c.Read(readCtx)
+	if err != nil || typ != websocket.MessageText || !strings.Contains(string(data), ErrorTerminalAgentDisconnected) {
+		t.Fatalf("after agent cut with stalled access check: typ=%v data=%q err=%v", typ, data, err)
+	}
+	if _, _, err := c.Read(readCtx); err == nil {
+		t.Fatal("expected WebSocket close immediately after exit frame")
+	}
+	if got := <-reason; got != webterm.ReasonNodeGone {
+		t.Fatalf("close reason = %q, want %q", got, webterm.ReasonNodeGone)
+	}
+	select {
+	case <-accessCanceled:
+	case <-time.After(time.Second):
+		t.Fatal("expected bridge return to cancel in-flight checkAccess context")
+	}
+}
+
+type blockingCloseSessions struct {
+	bridgeSessions
+	closeEntered chan struct{}
+	releaseClose chan struct{}
+}
+
+func (b *blockingCloseSessions) CloseTerminalSession(id uint, in, out int64, reason string) error {
+	close(b.closeEntered)
+	<-b.releaseClose
+	return b.bridgeSessions.CloseTerminalSession(id, in, out, reason)
+}
+
+// nodeTerminal must close the browser WebSocket before waiting on the audit
+// store write so a slow or failing store during failover does not hold the
+// browser socket open (GWKS-1025).
+func TestNodeTerminalClosesWebSocketBeforeSlowAuditWrite(t *testing.T) {
+	rig := newTokenRig(t)
+	node, err := rig.st.RegisterNode("term-node-close-order", store.HashToken("tok-close-order"), "term-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := managementSessionTestToken(t, rig.st, rig.signer, auth.Claims{Username: "term-admin", Role: auth.RoleAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bs := &blockingCloseSessions{
+		closeEntered: make(chan struct{}),
+		releaseClose: make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(bs.releaseClose) }) }
+	t.Cleanup(release)
+
+	cutAgent := make(chan struct{})
+	h := Router(Deps{
+		Store: rig.st, Bus: rig.st.Bus, AuthSigner: rig.signer,
+		Online:   func(string) bool { return true },
+		NodeCaps: func(string) []string { return []string{proto.CapWebterm} },
+		Terminal: webterm.New(bs),
+		OpenTerminal: func(string, string, string, uint16, uint16, int) (net.Conn, error) {
+			serverSide, agentSide := net.Pipe()
+			go func() {
+				<-cutAgent
+				_ = agentSide.Close()
+			}()
+			return serverSide, nil
+		},
+	})
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/nodes/"+node.UUID+"/terminal", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + token}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+
+	close(cutAgent)
+	readCtx, readCancel := context.WithTimeout(ctx, time.Second)
+	defer readCancel()
+	typ, data, err := c.Read(readCtx)
+	if err != nil || typ != websocket.MessageText || !strings.Contains(string(data), ErrorTerminalAgentDisconnected) {
+		t.Fatalf("expected agent disconnect exit frame, got typ=%v data=%q err=%v", typ, data, err)
+	}
+	if _, _, err := c.Read(readCtx); err == nil {
+		t.Fatal("expected WebSocket to close even while CloseTerminalSession is blocked")
+	}
+	select {
+	case <-bs.closeEntered:
+	case <-time.After(time.Second):
+		t.Fatal("expected CloseTerminalSession to run after closing WebSocket")
+	}
+	release()
 }
