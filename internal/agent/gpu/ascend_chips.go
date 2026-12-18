@@ -235,7 +235,11 @@ func ascendEvidence(npu, chip int, health string) []accelerator.HealthField {
 // ascendChipAddress is how npu-smi addresses the chip a device index names.
 // An index the table does not list is taken as a one-chip card's NPU id.
 func ascendChipAddress(out string, index int) (npu, chip int) {
-	for _, c := range parseAscendChips(out) {
+	return ascendChipAddressFromChips(parseAscendChips(out), index)
+}
+
+func ascendChipAddressFromChips(chips []ascendChip, index int) (npu, chip int) {
+	for _, c := range chips {
 		if c.gpu.Index == index {
 			return c.npu, c.chip
 		}
@@ -243,9 +247,62 @@ func ascendChipAddress(out string, index int) (npu, chip int) {
 	return index, 0
 }
 
+// chips parses the cached `npu-smi info` card table and, on Ascend 950 hosts
+// whose table omits Phy-ID, applies Chip Phy-ID from `npu-smi info -m` so each
+// chip's Index matches its host /dev/davinciN node even under partial
+// passthrough.
+func (p *AscendProber) chips(ctx context.Context) ([]ascendChip, error) {
+	out, err := p.info(ctx)
+	if err != nil {
+		return nil, err
+	}
+	chips := parseAscendChips(out)
+	if ascendNeedsPhyIDMapping(out, chips) {
+		if mappingOut, merr := p.mappingInfo(ctx); merr == nil {
+			if _, phy, perr := parseAscendMapping(mappingOut); perr == nil && len(phy) > 0 {
+				applyAscendPhyIDMapping(chips, phy)
+			}
+		}
+	}
+	return chips, nil
+}
+
+// ascendNeedsPhyIDMapping reports whether `npu-smi info` omitted the Phy-ID
+// column on an Ascend 950 host where `npu-smi info -m` must supply each card's
+// physical /dev/davinciN index (equal to NPU ID on bare metal, distinct on
+// partial passthrough).
+func ascendNeedsPhyIDMapping(out string, chips []ascendChip) bool {
+	if strings.Contains(out, "Phy-ID") {
+		return false
+	}
+	for _, c := range chips {
+		if strings.Contains(strings.ToUpper(c.gpu.ArchID), "950") {
+			return true
+		}
+	}
+	return false
+}
+
+// applyAscendPhyIDMapping updates chip physical device indexes and UUIDs from
+// the Chip Phy-ID column of `npu-smi info -m`.
+func applyAscendPhyIDMapping(chips []ascendChip, phy map[[2]int]int) {
+	for i := range chips {
+		phyID, ok := phy[[2]int{chips[i].npu, chips[i].chip}]
+		if !ok || phyID < 0 {
+			continue
+		}
+		chips[i].gpu.Index = phyID
+		chips[i].gpu.UUID = "ascend-" + strconv.Itoa(phyID)
+	}
+}
+
 func parseAscendMetrics(out string) []Metric {
+	return parseAscendMetricsFromChips(parseAscendChips(out))
+}
+
+func parseAscendMetricsFromChips(chips []ascendChip) []Metric {
 	var metrics []Metric
-	for _, c := range parseAscendChips(out) {
+	for _, c := range chips {
 		m := Metric{
 			Index:  c.gpu.Index,
 			UUID:   c.gpu.UUID,

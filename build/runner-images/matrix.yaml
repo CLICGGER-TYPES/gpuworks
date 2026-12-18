@@ -1145,6 +1145,31 @@ items:
     note: >-
       A3（910C）的 sglang 0.5.23 档，CANN 9.1，含 diffusion 依赖。
 
+  # Ascend 950PR Qwen4-35B-A3B optimized SGLang 0.5.21 layer appended onto
+  # quay.io/ascend/sglang:cann9.2.0-950-B069.post5-amd64 (CANN 9.2.0, PyTorch
+  # 2.13.0, torch-npu 2.13.0, triton-ascend 3.6.0.post3, sgl-kernel-npu
+  # 2026.12.0.post6). Adds Qwen4-35B-A3B 950PR sglang optimizations, 8192-dim
+  # sgl-kernel-npu kernels, tilelang 0.1.4+ascend, and BiShengIR PATH wiring.
+  # Pinned by the Qwen4-35B-A3B 950PR templates only so it stays out of the
+  # general catalog.
+  - id: cann9.2-950-sglang0.5.21
+    revision: r1
+    backend: cann
+    builder: prebuilt
+    engine: sglang
+    catalog: false
+    platforms: [linux/amd64]
+    artifact: quay.io/gpuworks/gpuworks-runner@sha256:d93456f8ae6427434e313045755b6fbf721993c6127733090f3371c17d2b2d4e
+    args:
+      SGLANG_VERSION: "0.5.21"
+    note: >-
+      昇腾 950PR（128 GiB）Qwen4-35B-A3B 专用 SGLang 0.5.21 档（CANN 9.2.0、PyTorch 2.13.0、
+      torch-npu 2.13.0、triton-ascend 3.6.0.post3、tilelang 0.1.4+ascend），在官方
+      cann9.2.0-950-B069.post5 底座上叠加 Qwen4-35B-A3B 950PR 优化与 8192 维融合算子
+      （修复原版 sgl-kernel-npu grouped_gemma_rmsnorm 10240 维硬编码），仅由 Qwen4-35B-A3B
+      950PR 模板固定引用，不进通用镜像目录。2026-12-18 在单卡 Ascend 950PR 128 GiB
+      （驱动 25.7.rc1.10）实测通过。
+
   - id: cann8.5-910b-vllm0.18.0
     revision: r2
     backend: cann

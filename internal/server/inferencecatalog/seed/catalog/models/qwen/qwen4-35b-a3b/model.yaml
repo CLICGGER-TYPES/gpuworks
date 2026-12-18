@@ -3141,6 +3141,216 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+# Ascend 950PR (128 GiB HBM, single card): official Qwen/Qwen4-35B-A3B-FP8
+# checkpoint requantized online to native 950PR MXFP8
+# (SGLANG_NPU_ARCH35_REQUANT_BLOCK_FP8=1) with the 20B n-gram (PLE) table and
+# vision encoder kept resident in HBM (56.82 GiB total on load, 1.74M-1.77M
+# BF16 KV tokens remaining for native 1M context). Runs SGLang 0.5.21 with
+# native MTP (NEXTN, 3 steps / 4 draft tokens), full NPU graph capture, and
+# TileLang fused GDN verify. SGLANG_NPU_ENABLE_FUSED_GDN_PREFILL=0 is required
+# to avoid FP16 Euler-squaring overflow in layer 25 GDN prefill for prompts
+# longer than 32 tokens. Measured on one Ascend 950PR 128 GiB (driver
+# 25.7.rc1.10, CANN 9.2.0): 195.1 tok/s single-stream decode on 2048/512 real
+# text (TPOT P50 5.13 ms), 2,454.2 tok/s aggregate at concurrency 64 (3,208
+# tok/s steady decode), GSM8K 99/100 (99.00%, thinking off), parallel tool
+# calling and image understanding verified.
+- name: fp8-sglang-ascend-950pr
+  display_name_zh_cn: 950PR · FP8 (MXFP8) · 单卡 · 1M · MTP
+  display_name_en: 950PR · FP8 (MXFP8) · 1 NPU · 1M · MTP
+  scenario: balanced
+  engine: sglang
+  image: quay.io/gpuworks/gpuworks-runner:cann9.2-950-sglang0.5.21-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.2-950-sglang0.5.21-r1
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
+  weight_bytes: 60183664954
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])950PR([^A-Za-z0-9]|$)
+  start_timeout_sec: 3600
+  args:
+  - --device
+  - npu
+  - --attention-backend
+  - ascend
+  - --trust-remote-code
+  - --mamba-ssm-dtype
+  - bfloat16
+  - --context-length
+  - '1048576'
+  - --chunked-prefill-size
+  - '8192'
+  - --mem-fraction-static
+  - '0.88'
+  - --max-running-requests
+  - '64'
+  - --disable-radix-cache
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - qwen4
+  - --enable-metrics
+  - --enable-cache-report
+  - --speculative-algorithm
+  - NEXTN
+  - --speculative-num-steps
+  - '3'
+  - --speculative-eagle-topk
+  - '1'
+  - --speculative-num-draft-tokens
+  - '4'
+  performance_tradeoffs:
+  - param: --disable-radix-cache
+    reason: memory_fit
+    detail_en: On Qwen4's hybrid GDN architecture, enabling Radix prefix caching triples per-request Mamba state slots (cutting the KV pool from 1.77M to 1.16M tokens) and lowers single-stream and 64-way throughput by 11-26% on Ascend 950PR; remove this flag for multi-turn shared-prefix workloads.
+    detail_zh: 在 Qwen4 混合 GDN 架构上，开启 Radix 前缀缓存会让每个请求的 Mamba 状态槽增至 3 倍（KV 池从 177 万降到 116 万 token），且 950PR 上单流与 64 路吞吐下降 11–26%；多轮共享长前缀场景可在部署时移除该参数。
+  env:
+    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+    SGLANG_NPU_ARCH35_REQUANT_BLOCK_FP8: '1'
+    SGLANG_NPU_ENABLE_FUSED_GDN_PREFILL: '0'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 1:
+              return reject("this recipe runs on exactly 1 Ascend 950PR NPU")
+          if gpu.min_memory_gib < 120:
+              return reject("requires an Ascend 950PR with at least 128 GiB HBM")
+          # Measured on 128 GiB 950PR: 56.82 GiB weights + 3.22 GiB MTP + ~10 GiB
+          # Mamba state/graph overhead (~70 GiB fixed), leaving ~42 GiB for BF16 KV.
+          return accept(gpu_memory_mib_per_device=73728, variables={"GPU_COUNT": 1, "TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Ascend 950PR (128 GiB HBM, single card) with RadixArk DFlash2 block-diffusion
+# speculative decoding (block size 8, 790 MB BF16 draft mounted at
+# /models/draft). Same FP8 -> online MXFP8 main model, full multimodal, native
+# 1M context (1.67M BF16 KV tokens), and full NPU graph capture for both target
+# and draft verify. Measured on one Ascend 950PR 128 GiB: single-user decode
+# reaches 450.6 tok/s on math (thinking on, 399.3 tok/s E2E, accept len
+# 5.4-5.9), 335.9 tok/s on code, 350.8 tok/s on structured JSON, and 187.5
+# tok/s on general chat; GSM8K 99/100 (thinking off) and 98/100 (thinking on).
+# Capped at 16 running requests because DFlash2's candidate selector falls back
+# to torch.topk on NPU without FlashInfer; use the MTP profile above for
+# 64-way batch throughput.
+- name: fp8-sglang-ascend-950pr-dflash2
+  display_name_zh_cn: 950PR · FP8 (MXFP8) · 单卡 · 1M · DFlash2
+  display_name_en: 950PR · FP8 (MXFP8) · 1 NPU · 1M · DFlash2
+  scenario: latency
+  engine: sglang
+  image: quay.io/gpuworks/gpuworks-runner:cann9.2-950-sglang0.5.21-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.2-950-sglang0.5.21-r1
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
+  weight_bytes: 60183664954
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])950PR([^A-Za-z0-9]|$)
+  start_timeout_sec: 3600
+  args:
+  - --device
+  - npu
+  - --attention-backend
+  - ascend
+  - --trust-remote-code
+  - --mamba-ssm-dtype
+  - bfloat16
+  - --context-length
+  - '1048576'
+  - --chunked-prefill-size
+  - '8192'
+  - --mem-fraction-static
+  - '0.88'
+  - --max-running-requests
+  - '16'
+  - --disable-radix-cache
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - qwen4
+  - --enable-metrics
+  - --enable-cache-report
+  - --speculative-algorithm
+  - DFLASH
+  - --speculative-draft-model-path
+  - /models/draft
+  - --speculative-dflash-block-size
+  - '8'
+  - --speculative-draft-kv-cache-dtype
+  - bf16
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: fp8
+      sources:
+      - huggingface:
+          repo_id: Qwen/Qwen4-35B-A3B-FP8
+          revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+      - modelscope:
+          repo_id: Qwen/Qwen4-35B-A3B-FP8
+          revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
+    weight_bytes: 60183664954
+    mount_path: /model
+  - name: draft
+    role: speculative_draft
+    model_id: radixark/qwen4-35b-a3b-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: 16015839bf4aeba5744c1e8124d600c957d67210
+    weight_bytes: 790326352
+    mount_path: /models/draft
+  performance_tradeoffs:
+  - param: --disable-radix-cache
+    reason: memory_fit
+    detail_en: Disables Radix Mamba state tracking to maximize single-stream DFlash2 decode speed and retain a 1.67M-token KV pool on one 128 GiB 950PR; remove this flag if multi-turn shared-prefix caching is needed.
+    detail_zh: 关闭 Radix Mamba 状态追踪以换取单路 DFlash2 极限解码速度，并在单卡 128 GiB 950PR 上保留约 167 万 token KV 池；需要多轮共享前缀缓存时可在部署时移除该参数。
+  env:
+    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+    SGLANG_NPU_ARCH35_REQUANT_BLOCK_FP8: '1'
+    SGLANG_NPU_ENABLE_FUSED_GDN_PREFILL: '0'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 1:
+              return reject("this recipe runs on exactly 1 Ascend 950PR NPU")
+          if gpu.min_memory_gib < 120:
+              return reject("requires an Ascend 950PR with at least 128 GiB HBM")
+          # Measured on 128 GiB 950PR: 56.82 GiB weights + 0.85 GiB DFlash2 draft
+          # + ~10 GiB Mamba state/graph overhead (~68 GiB fixed), leaving ~44 GiB for KV.
+          return accept(gpu_memory_mib_per_device=73728, variables={"GPU_COUNT": 1, "TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 # Two Hygon BW cards (64 GB each, gfx936), BF16, tensor parallel 2, on Hygon's
 # own SGLang 0.5.23 DTK 26.04.1 build. Measured on 2x BW 64 GB: 28 token/s
 # single stream, 329 token/s of output across 13 concurrent requests, GSM8K
