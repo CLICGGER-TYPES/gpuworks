@@ -23,3 +23,15 @@ func TestDialMembersUsesTheRecordedClusterAndKeepsSelf(t *testing.T) {
 		t.Fatalf("self not appended: %+v", added)
 	}
 }
+
+func TestAppendSeedMembersAddsMissingUniqueSeeds(t *testing.T) {
+	base := []client.NodeInfo{
+		{ID: 7, Address: "192.0.2.7:9001", Role: client.Spare},
+		{ID: 8, Address: "192.0.2.8:9001", Role: client.Voter},
+	}
+	got := appendSeedMembers(base, []string{"192.0.2.8:9001", "", "192.0.2.9:9001", "192.0.2.9:9001", "192.0.2.10:9001"})
+	if len(got) != 4 || got[0].Address != "192.0.2.7:9001" || got[1].Address != "192.0.2.8:9001" ||
+		got[2].Address != "192.0.2.9:9001" || got[3].Address != "192.0.2.10:9001" {
+		t.Fatalf("appendSeedMembers=%+v", got)
+	}
+}

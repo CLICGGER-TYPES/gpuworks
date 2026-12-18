@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -29,15 +30,16 @@ import (
 // session only when abandoning startup. After OpenStore succeeds, Store.Close
 // owns the session. Neither step calls the remote material/member HTTP API.
 type LegacyJoinedRaftSession struct {
-	db       *cluster.Database
-	id       uint64
-	address  string
-	raftDir  string
-	release  func() error
-	mu       sync.Mutex
-	once     sync.Once
-	closeErr error
-	owned    bool
+	db             *cluster.Database
+	id             uint64
+	address        string
+	raftDir        string
+	keyFingerprint string
+	release        func() error
+	mu             sync.Mutex
+	once           sync.Once
+	closeErr       error
+	owned          bool
 	// live is db for the cluster upgrade steps, which must not wait for a
 	// classification that holds mu behind a running migration.
 	live atomic.Pointer[cluster.Database]
@@ -50,7 +52,11 @@ type LegacyJoinedRaftSession struct {
 
 // newJoinedRaftSession is the session of a member whose database runs.
 func newJoinedRaftSession(db *cluster.Database, id uint64, address, raftDir string, release func() error) *LegacyJoinedRaftSession {
-	s := &LegacyJoinedRaftSession{db: db, id: id, address: address, raftDir: raftDir, release: release}
+	var keyFingerprint string
+	if db != nil {
+		keyFingerprint = db.TransportMemberKey()
+	}
+	s := &LegacyJoinedRaftSession{db: db, id: id, address: address, raftDir: raftDir, keyFingerprint: keyFingerprint, release: release}
 	s.live.Store(db)
 	return s
 }
@@ -139,29 +145,67 @@ func (s *LegacyJoinedRaftSession) OpenClassifiedStore(ctx context.Context, b *bu
 
 // TransportPolicySnapshot returns the running database's currently active
 // transport policy snapshot without blocking on an in-flight classification.
+// For a lease-only sparse candidate awaiting membership proof, it loads the
+// persisted policy under the session mutex.
 func (s *LegacyJoinedRaftSession) TransportPolicySnapshot() (identity.TransportPolicy, error) {
 	if s == nil {
 		return identity.TransportPolicy{}, errors.New("joined Raft session is unavailable")
 	}
-	db := s.live.Load()
-	if db == nil {
+	if db := s.live.Load(); db != nil {
+		return db.TransportPolicySnapshot()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db != nil {
+		return s.db.TransportPolicySnapshot()
+	}
+	if s.release == nil || s.id == 0 || s.owned {
 		return identity.TransportPolicy{}, errors.New("joined Raft session is closed")
 	}
-	return db.TransportPolicySnapshot()
+	path, err := s.sparseDatabasePath()
+	if err != nil {
+		return identity.TransportPolicy{}, err
+	}
+	return identity.LoadTransportPolicy(filepath.Join(path+".join", "transport-policy.json"))
 }
 
 // ApplyTransportPolicySnapshot applies an authenticated source transport policy
 // snapshot to the running database before SQL classification succeeds, breaking
 // bootstrap deadlocks when the local policy lacks a replacement leader's key.
+// For a lease-only sparse candidate awaiting membership proof, it enforces the
+// ADR 0137 decision 6 self-revocation guard and updates the persisted policy
+// atomically under the session mutex.
 func (s *LegacyJoinedRaftSession) ApplyTransportPolicySnapshot(snapshot identity.TransportPolicy) (identity.TransportPolicy, error) {
 	if s == nil {
 		return identity.TransportPolicy{}, errors.New("joined Raft session is unavailable")
 	}
-	db := s.live.Load()
-	if db == nil {
+	if db := s.live.Load(); db != nil {
+		return db.ApplyTransportPolicySnapshot(snapshot)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db != nil {
+		return s.db.ApplyTransportPolicySnapshot(snapshot)
+	}
+	if s.release == nil || s.id == 0 || s.owned {
 		return identity.TransportPolicy{}, errors.New("joined Raft session is closed")
 	}
-	return db.ApplyTransportPolicySnapshot(snapshot)
+	if s.keyFingerprint != "" && slices.Contains(snapshot.RevokedKeys, s.keyFingerprint) {
+		return identity.TransportPolicy{}, errors.New("runtime transport update cannot revoke this member's own key")
+	}
+	path, err := s.sparseDatabasePath()
+	if err != nil {
+		return identity.TransportPolicy{}, err
+	}
+	owner, err := identity.OpenRuntimeTransportPolicy(filepath.Join(path+".join", "transport-policy.json"))
+	if err != nil {
+		return identity.TransportPolicy{}, err
+	}
+	applied, err := owner.Apply(snapshot)
+	if closeErr := owner.Close(); closeErr != nil && err == nil {
+		err = closeErr
+	}
+	return applied, err
 }
 
 func (s *LegacyJoinedRaftSession) openClassifiedStore(ctx context.Context, b *bus.Bus, legacyOnly bool) (*Store, bool, error) {

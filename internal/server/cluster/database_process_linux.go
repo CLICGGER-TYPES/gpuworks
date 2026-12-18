@@ -96,7 +96,7 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 		return dial(ctx, address)
 	}
 	// Ordinary requests follow the leader on any recorded member.
-	members := directoryMembers{dir: cfg.Dir, self: self}
+	members := directoryMembers{dir: cfg.Dir, self: self, seeds: append([]string(nil), cfg.Seeds...)}
 	normalLog := newRateLimitedDriverLogFunc("normal", info.ID, info.Address, nil, dqliteDriverLogInterval, nil)
 	localLog := newRateLimitedDriverLogFunc("local", info.ID, info.Address, nil, dqliteDriverLogInterval, nil)
 	leaderLog := newRateLimitedDriverLogFunc("leader", info.ID, info.Address, nil, dqliteDriverLogInterval, nil)

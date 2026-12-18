@@ -48,8 +48,12 @@ func newWaitingJoinedApp(runtime *memberRuntime) (*App, error) {
 		return nil, err
 	}
 	if candidate, ok := session.(interface{ AwaitingMembershipProof() bool }); ok && candidate.AwaitingMembershipProof() {
-		if notice := joinedDatabaseListenNotice(cfg.DBPath + ".dqlite"); notice != "" {
-			log.Warn("joined database will not listen", "reason", notice)
+		dbPath := cfg.DBPath
+		if dbPath == "" && cfg.DataDir != "" {
+			dbPath = filepath.Join(cfg.DataDir, "gpuworks.db")
+		}
+		if notice := joinedDatabaseListenNotice(dbPath + ".dqlite"); notice != "" {
+			log.Info("joined database awaiting live spare membership proof before starting", "reason", notice)
 		}
 	}
 	a := newWaitingClosedMemberApp(runtime, session)

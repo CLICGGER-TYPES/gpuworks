@@ -27,11 +27,28 @@ func (a *App) classifyJoinedStore(ctx context.Context) error {
 	if a.store != nil || a.joinedRaft == nil {
 		return nil
 	}
+	if owner, ok := a.joinedRaft.(joinedTransportPolicyOwner); ok && a.cfg.DataDir != "" {
+		bootstrapCtx, stopBootstrap := context.WithCancel(ctx)
+		var bootstrapWG sync.WaitGroup
+		bootstrapWG.Go(func() {
+			runBootstrapTransportPolicyRefresh(bootstrapCtx, a.cfg, owner, a.log)
+		})
+		defer func() {
+			stopBootstrap()
+			bootstrapWG.Wait()
+		}()
+	}
 	if candidate, ok := a.joinedRaft.(interface{ AwaitingMembershipProof() bool }); ok && candidate.AwaitingMembershipProof() {
-		// A sparse candidate owns no Raft process. Keep health available until
-		// cancellation; the existing SQL classifier cannot supply its proof.
-		<-ctx.Done()
-		return ctx.Err()
+		starter, ok := a.joinedRaft.(sparseJoinedStarter)
+		if !ok {
+			// A sparse candidate stub without a starter owns no Raft process.
+			// Keep health available until cancellation.
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		if err := a.proveAndStartSparseJoinedRaft(ctx, starter); err != nil {
+			return err
+		}
 	}
 	classifier, ok := a.joinedRaft.(joinedStoreClassifier)
 	if !ok {
@@ -51,17 +68,6 @@ func (a *App) classifyJoinedStore(ctx context.Context) error {
 		if err := upgrader.SetClusterUpgradeExtensions(a.memberExtensionSchemas()); err != nil {
 			return err
 		}
-	}
-	if owner, ok := a.joinedRaft.(joinedTransportPolicyOwner); ok && a.cfg.DataDir != "" {
-		bootstrapCtx, stopBootstrap := context.WithCancel(ctx)
-		var bootstrapWG sync.WaitGroup
-		bootstrapWG.Go(func() {
-			runBootstrapTransportPolicyRefresh(bootstrapCtx, a.cfg, owner, a.log)
-		})
-		defer func() {
-			stopBootstrap()
-			bootstrapWG.Wait()
-		}()
 	}
 	announced := false
 	waiting := classificationWait{log: a.log, step: "classification"}

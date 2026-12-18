@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/cluster"
@@ -91,17 +92,30 @@ func discoverSparseQuorumFacts(parent context.Context, cfg Config, bundle *enrol
 	}
 	// DialContext verifies the actual destination SAN and policy. The observed
 	// key is taken from this TLS connection, not from a seed cache or hint.
+	// Identify as an SQL connection so database helpers apply SQL liveness bounds.
+	sqlDialConfig := config.Clone()
+	sqlDialConfig.NextProtos = []string{identity.SQLConnectionProtocol}
 	observeDial := func(ctx context.Context, address string) (net.Conn, string, error) {
-		conn, err := (&tls.Dialer{Config: config}).DialContext(ctx, "tcp", address)
+		conn, err := (&tls.Dialer{Config: sqlDialConfig}).DialContext(ctx, "tcp", address)
 		if err != nil || conn == nil {
 			return conn, "", err
 		}
 		state := conn.(*tls.Conn).ConnectionState()
 		fingerprint, err := bundle.trust.VerifyMember(state.PeerCertificates[0], time.Now().UTC())
-		return conn, fingerprint, err
+		if err != nil {
+			_ = conn.Close()
+			return nil, "", err
+		}
+		return conn, fingerprint, nil
 	}
+	selfOrigin := bundle.info.PublicURL
+	if selfOrigin == "" && bundle.info.ListenAddress != "" {
+		selfOrigin = "https://" + bundle.info.ListenAddress
+	}
+	contacts := sparsePersistedPeerContacts(cfg.DataDir, info.ClusterID, info.CAFingerprint, selfOrigin, policy.AllowedKeys)
 	expected := store.ClusterIdentity{ClusterID: info.ClusterID, CAFingerprint: info.CAFingerprint, Protocol: info.Protocol}
-	contacts, err := discoverSparseRaftContacts(ctx, seeds, func(ctx context.Context, seed string) (map[string]string, error) {
+	raftCtx, stopRaft := context.WithTimeout(ctx, 2500*time.Millisecond)
+	raftContacts, raftErr := discoverSparseRaftContacts(raftCtx, seeds, func(ctx context.Context, seed string) (map[string]string, error) {
 		provider, providerKey, err := cluster.ObserveRaftLeader(ctx, seed, observeDial)
 		if err != nil {
 			return nil, err
@@ -122,14 +136,55 @@ func discoverSparseQuorumFacts(parent context.Context, cfg Config, bundle *enrol
 		}
 		return sparseDiscoveryContacts(members, policy.AllowedKeys)
 	})
-	if err != nil {
-		return facts, err
+	stopRaft()
+	if raftErr == nil {
+		if contacts == nil {
+			contacts = make(map[string]string, len(raftContacts))
+		}
+		for origin, fp := range raftContacts {
+			if origin == selfOrigin {
+				continue
+			}
+			contacts[origin] = fp
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return facts, errors.Join(raftErr, err)
 	}
 	// Raft workers and original sockets have actually joined before HTTP work.
 	caller, err := enrollment.NewClient(info.EnrollmentURL, info.ClusterID, info.CAFingerprint, info.Protocol)
 	if err != nil {
-		return facts, err
+		return facts, errors.Join(raftErr, err)
 	}
 	defer caller.Close()
-	return caller.DiscoverClusterQuorumFactsFromContacts(ctx, certificate, key, policy.AllowedKeys, contacts)
+	facts, err = caller.DiscoverClusterQuorumFactsFromContacts(ctx, certificate, key, policy.AllowedKeys, contacts)
+	if err != nil {
+		return enrollment.ClusterQuorumFacts{}, errors.Join(raftErr, err)
+	}
+	return facts, nil
+}
+
+func sparsePersistedPeerContacts(dataDir, clusterID, pin, selfOrigin string, allowed []string) map[string]string {
+	if dataDir == "" || len(allowed) == 0 {
+		return nil
+	}
+	persisted, ok, err := enrollment.LoadPeerOrigins(clusterPeerOriginsPath(dataDir))
+	if err != nil || !ok || persisted.ClusterID != clusterID || persisted.CAFingerprint != pin {
+		return nil
+	}
+	contacts := make(map[string]string, len(persisted.Peers))
+	for _, peer := range persisted.Peers {
+		if peer.EnrollmentOrigin == "" || peer.EnrollmentOrigin == selfOrigin || !enrollment.CanonicalEnrollmentOrigin(peer.EnrollmentOrigin) {
+			continue
+		}
+		idx := sort.SearchStrings(allowed, peer.KeyFingerprint)
+		if idx == len(allowed) || allowed[idx] != peer.KeyFingerprint {
+			continue
+		}
+		contacts[peer.EnrollmentOrigin] = peer.KeyFingerprint
+	}
+	if len(contacts) == 0 {
+		return nil
+	}
+	return contacts
 }
