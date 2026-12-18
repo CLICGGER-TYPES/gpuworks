@@ -1661,8 +1661,8 @@ specs:
 # GSP c=2048 24,641.5 tok/s, and 4/4 1M-context pass up to 1,027,066 tokens (0 OOM).
 # L2 HiCache is omitted from defaults so hosts with < 1 TiB RAM do not OOM.
 - name: fp8-sglang-ppu-m890p-dp8-dspark-1m
-  display_name_zh_cn: ZW-M890P · FP8 · 8 卡 DP8 · 高并发 · DSPARK · 1M 上下文
-  display_name_en: ZW-M890P · FP8 · 8 cards DP8 · High-Throughput · DSPARK · 1M context
+  display_name_zh_cn: ZW-M890P · FP8 · 8 卡 DP8 · 高并发 · DSPARK · 1M
+  display_name_en: ZW-M890P · FP8 · 8 cards DP8 · High-Throughput · DSPARK · 1M
   scenario: throughput
   engine: sglang
   image: gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r6
@@ -1836,8 +1836,8 @@ specs:
 # from the live-verified DP8 stack; TP8+CP8 long-context throughput pending
 # dedicated hardware verification.
 - name: fp8-sglang-ppu-m890p-tp8-cp8-dspark-1m
-  display_name_zh_cn: ZW-M890P · FP8 · 8 卡 TP8+CP8 · 低首字 · DSPARK · 1M 上下文（待实测）
-  display_name_en: ZW-M890P · FP8 · 8 cards TP8+CP8 · Low-TTFT · DSPARK · 1M context (unverified)
+  display_name_zh_cn: ZW-M890P · FP8 · 8 卡 TP8+CP8 · 低首字 · DSPARK · 1M（待实测）
+  display_name_en: ZW-M890P · FP8 · 8 cards TP8+CP8 · Low-TTFT · DSPARK · 1M (unverified)
   scenario: balanced
   engine: sglang
   image: gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r6
