@@ -10,7 +10,9 @@ import (
 	"strings"
 	"syscall"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/securefile"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 	"gpuworks.ai/gpuworks/internal/version"
 )
@@ -153,6 +155,12 @@ func (i *Installer) migrateLegacySharedRoot(ctx context.Context, serviceUsers ..
 		return nil
 	}
 	if i.deps.Euid() != 0 && !i.deps.hasSudo() {
+		i.recordLayoutCheck(LayoutCheckResult{
+			ID: CheckIDInstallDirOwnership, Status: proto.CheckFail,
+			Code:    messages.CheckInstallLayoutNeedsPrivilege,
+			Params:  map[string]any{"dir": legacy.Dir, "binary": legacy.Binary},
+			Message: legacy.Error(),
+		})
 		return legacy
 	}
 	// From here every command runs as root, directly or through sudo; whoever
@@ -208,6 +216,18 @@ func (i *Installer) migrateLegacySharedRoot(ctx context.Context, serviceUsers ..
 		FromUID: ptr(legacy.UID), FromGID: ptr(legacy.GID), FromMode: octalMode(legacy.Mode),
 		ToUID: ptr(stat.Uid), ToGID: ptr(stat.Gid), ToMode: octalMode(after.Mode())}
 	i.layoutChanges = append(i.layoutChanges, change)
+	i.recordLayoutCheck(LayoutCheckResult{
+		ID: CheckIDInstallDirOwnership, Status: proto.CheckPass,
+		Code: messages.CheckInstallDirOwnershipMigrated,
+		Params: map[string]any{
+			"dir":       dir,
+			"from_uid":  legacy.UID,
+			"from_mode": change.FromMode,
+			"to_mode":   change.ToMode,
+		},
+		Message: fmt.Sprintf("migrated %s from uid %d gid %d mode %s to uid %d gid %d mode %s",
+			dir, legacy.UID, legacy.GID, change.FromMode, stat.Uid, stat.Gid, change.ToMode),
+	})
 	i.io.Say("migrated %s from uid %d gid %d mode %s to uid %d gid %d mode %s (older shared-root layout)",
 		dir, legacy.UID, legacy.GID, change.FromMode, stat.Uid, stat.Gid, change.ToMode)
 	// Listed only now: with the root no longer the account's, nothing new can
@@ -253,7 +273,7 @@ func (i *Installer) otherEntries() ([]string, error) {
 		return nil, err
 	}
 	known := map[string]bool{}
-	for _, path := range []string{i.layout.Binary(), serverconfig.Path(i.layout.Dir), i.layout.sharedConfigDir(),
+	for _, path := range []string{i.layout.Binary(), i.layout.helperPath(), serverconfig.Path(i.layout.Dir), i.layout.sharedConfigDir(),
 		filepath.Join(i.layout.Dir, installJSONFile), i.layout.PIDFile(), i.layout.LockPath(), i.layout.TmpDir(),
 		i.layout.BackupsDir, i.layout.DataDir, i.layout.LogsDir, i.layout.upgradeStagingDir()} {
 		known[filepath.Clean(path)] = true
@@ -273,6 +293,9 @@ func (i *Installer) changedSoFar() string {
 	if i.sharedRootMigrated {
 		return "only the shared application root " + i.layout.Dir + " was migrated to root ownership; nothing else was changed"
 	}
+	if i.rootOwnedMigrated {
+		return "only the install directory " + i.layout.Dir + " was migrated to root ownership; nothing else was changed"
+	}
 	return "nothing was changed"
 }
 
@@ -290,7 +313,7 @@ func sameInode(a, b os.FileInfo) bool {
 // operator is the real uid: under sudo that is root, and a service account
 // that runs this with sudo already has root.
 //
-// compat: until v26.11 installations whose shared root an older installer handed to the service account
+// compat: until v26.12 installations whose install root an older installer handed to the service account
 func (i *Installer) legacyRootOwner(uid uint32, serviceUsers []string) bool {
 	if uid == 0 || int(uid) == os.Getuid() {
 		return true
@@ -314,6 +337,12 @@ func (i *Installer) legacyRootOwner(uid uint32, serviceUsers []string) bool {
 func (i *Installer) noteSharedConfigMove() {
 	from, to := serverconfig.Path(i.layout.Dir), i.layout.sharedConfigFile()
 	i.layoutChanges = append(i.layoutChanges, LayoutChange{Kind: LayoutChangeSharedConfigMoved, Path: from, Target: to})
+	i.recordLayoutCheck(LayoutCheckResult{
+		ID: CheckIDInstallConfigIsolation, Status: proto.CheckPass,
+		Code:    messages.CheckInstallConfigIsolated,
+		Params:  map[string]any{"dir": i.layout.Dir, "target": to},
+		Message: fmt.Sprintf("moved %s to %s (it stays reachable at its old path)", from, to),
+	})
 	i.io.Say("moved %s to %s (it stays reachable at its old path)", from, to)
 }
 
@@ -328,7 +357,7 @@ func (i *Installer) recordLayoutChanges(ctx context.Context, mode string) {
 	}
 	if err := i.appendInstalled(ctx, i.layout.HistoryPath(), HistoryEntry{
 		Action: ActionLayout, Result: "ok", ReleaseID: version.Version, Mode: mode,
-		By: currentUserName(), At: stampNow(i.deps.now()), LayoutChanges: i.layoutChanges,
+		By: currentUserName(), At: stampNow(i.deps.now()), LayoutChanges: i.layoutChanges, LayoutChecks: i.copyLayoutChecks(),
 	}, 0o600); err != nil {
 		i.io.Warn("warning: could not record the layout changes in the install history: %v", err)
 		return

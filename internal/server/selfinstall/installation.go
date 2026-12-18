@@ -35,6 +35,10 @@ type installation struct {
 	ReleaseID string
 	// BuiltAt is the build time the installed binary reports.
 	BuiltAt string
+	// BinaryUntrusted is true when the installed binary or its directory chain
+	// failed the root-executable trust check, so readInstallation did not
+	// execute it as root.
+	BinaryUntrusted bool
 }
 
 // ErrNotInstalled reports that the directory holds no server.yaml. A
@@ -71,6 +75,13 @@ func (i *Installer) readInstallation(ctx context.Context) (installation, error) 
 			inst.Mode = ModeLaunchd
 			inst.ServiceUser = spec.User
 		}
+	}
+	trusted, check := i.checkInstalledBinaryTrust(inst.Mode, inst.ServiceUser)
+	i.recordLayoutCheck(check)
+	if !trusted {
+		inst.BinaryUntrusted = true
+		inst.ReleaseID = lastInstalledRelease(i.layout.HistoryPath())
+		return inst, nil
 	}
 	build := i.installedBuild(ctx)
 	inst.ReleaseID, inst.BuiltAt = build.ReleaseID, build.BuiltAt
@@ -157,6 +168,9 @@ type binaryBuild struct {
 // binaryBuild runs `<path> version`. A binary that runs but answers in another
 // shape yields an empty build rather than an error.
 func (i *Installer) binaryBuild(ctx context.Context, path string) (binaryBuild, error) {
+	if err := i.verifyStagedBeforeExec(path); err != nil {
+		return binaryBuild{}, err
+	}
 	out, err := i.deps.Run.Output(ctx, Command{Path: path, Args: []string{"version"}})
 	if err != nil {
 		return binaryBuild{}, err

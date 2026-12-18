@@ -14,7 +14,7 @@ func (i *Installer) preflightGroupSharing(pf Preflight) error {
 	if pf.Mode != ModeSystemd || pf.ServiceUser == "" || pf.ServiceUser == "root" {
 		return nil
 	}
-	roots, err := i.permissionRoots()
+	roots, err := i.permissionRootsFor(i.requiresRootOwnedLayout(pf.Mode, pf.ServiceUser))
 	if err != nil {
 		return err
 	}
@@ -38,6 +38,7 @@ func (i *Installer) checkGroupSharingACLs(roots []string) error {
 	for _, root := range roots {
 		directories[root] = true
 	}
+	canonicalDir, _ := resolveUninstallPath(i.layout.Dir)
 	for _, target := range []string{i.layout.DataDir, i.layout.BackupsDir} {
 		target, err = resolveUninstallPath(target)
 		if err != nil {
@@ -49,6 +50,11 @@ func (i *Installer) checkGroupSharingACLs(roots []string) error {
 				continue
 			}
 			for parent := target; parent != root; parent = filepath.Dir(parent) {
+				directories[parent] = true
+			}
+		}
+		if canonicalDir != "" && pathWithin(canonicalDir, target) {
+			for parent := target; parent != canonicalDir; parent = filepath.Dir(parent) {
 				directories[parent] = true
 			}
 		}

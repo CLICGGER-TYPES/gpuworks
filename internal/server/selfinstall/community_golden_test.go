@@ -263,6 +263,7 @@ func (h *harness) normalize(s string) string {
 	}
 	s = strings.NewReplacer(replacements...).Replace(s)
 	s = regexp.MustCompile(`/[^ \n"]*/gpuworks-v2\.0\.0-linux-amd64\.tar\.gz`).ReplaceAllString(s, "<archive>")
+	s = archiveProbeRe.ReplaceAllString(s, "<archive-probe>/")
 	s = strings.ReplaceAll(s, `"by":"`+currentUserName()+`"`, `"by":"<user>"`)
 	return loopbackAddr.ReplaceAllString(s, "<addr>")
 }

@@ -38,6 +38,7 @@ internal/server/selfinstall/shared_root_migrate.go isLegacySharedRoot
 internal/server/selfinstall/shared_root_migrate.go legacySharedRoot
 internal/server/selfinstall/shared_root_migrate.go Installer.migrateLegacySharedRoot
 internal/server/selfinstall/shared_root_migrate.go Installer.legacyRootOwner
+internal/server/selfinstall/root_owned_layout.go Installer.migrateLegacyInstallRoot
 
 # Control-plane members keep and serve the trust roots listed by a stopped
 # member's manifest of the earlier version until it publishes again (ADR 0148

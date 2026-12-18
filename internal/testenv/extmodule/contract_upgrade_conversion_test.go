@@ -121,7 +121,7 @@ func (r *upgradeRunner) run(ctx context.Context, cmd selfinstall.Command, output
 	r.mu.Lock()
 	r.cmds = append(r.cmds, cmd.String())
 	r.mu.Unlock()
-	if strings.HasPrefix(cmd.Path, r.dir+string(filepath.Separator)) {
+	if strings.HasPrefix(cmd.Path, r.dir+string(filepath.Separator)) || isArchiveProbeBinary(cmd.Path) {
 		if output {
 			return r.exec.Output(ctx, cmd)
 		}
@@ -144,6 +144,27 @@ func (r *upgradeRunner) run(ctx context.Context, cmd selfinstall.Command, output
 		return "", r.exec.Run(ctx, plain)
 	}
 	return "", fmt.Errorf("%s: not expected on this host", cmd)
+}
+
+// isArchiveProbeBinary reports whether path is the archive binary unpacked by
+// selfinstall into a private temporary directory under os.TempDir() before
+// staging into the install directory.
+func isArchiveProbeBinary(path string) bool {
+	if filepath.Base(path) != "gpuworks.new" {
+		return false
+	}
+	parent := filepath.Dir(path)
+	if !strings.HasPrefix(filepath.Base(parent), "gpuworks-archive-probe-") {
+		return false
+	}
+	tempDir := filepath.Clean(os.TempDir())
+	if filepath.Dir(parent) == tempDir {
+		return true
+	}
+	if resolved, err := filepath.EvalSymlinks(tempDir); err == nil && filepath.Dir(parent) == filepath.Clean(resolved) {
+		return true
+	}
+	return false
 }
 
 // within reports whether every absolute path in args is under the test's

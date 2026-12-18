@@ -33,26 +33,28 @@ func lockStat(t *testing.T, h *harness) os.FileMode {
 	return info.Mode().Perm()
 }
 
-// TestUpgradeLockIsOpenableByTheServiceAccount covers the reported bug from both
-// directions: a lock the CLI left behind must not shut the console out, and the
-// lock must not be readable by accounts outside the installation either.
-func TestUpgradeLockIsOpenableByTheServiceAccount(t *testing.T) {
+// sharedTreeLockFixture is a macOS launchd installation whose install tree is
+// shared with a non-root user, where shareLock keeps .upgrade.lock group-writable.
+func sharedTreeLockFixture(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t, t.TempDir())
+	h.writeExistingInstall("v1.0.0")
+	h.deps.LaunchdRunning = func() bool { return true }
+	h.installer = New(h.layout, h.deps, h.io)
+	return h
+}
+
+// TestUpgradeLockRootOwnedStaysPrivate verifies that on Linux systemd
+// installations with a non-root service account, .upgrade.lock stays 0600 and
+// is never chowned to the service account.
+func TestUpgradeLockRootOwnedStaysPrivate(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		// euid is the account taking the lock: 0 is the CLI run as root, which
-		// is how the field breakage happened.
-		euid int
-		// existing is the mode of a lock file left by an earlier run, 0 for a
-		// lock file that does not exist yet.
+		name     string
+		euid     int
 		existing os.FileMode
-		// wantSudoChown is whether taking the lock has to hand the file over.
-		wantSudoChown bool
 	}{
-		{name: "root creates the lock", euid: 0, wantSudoChown: true},
-		{name: "the service account creates the lock", euid: 999},
-		{name: "root repairs a lock an older release left 0600", euid: 0, existing: 0o600, wantSudoChown: true},
-		{name: "the service account repairs its own stripped mode", euid: 999, existing: 0o600},
-		{name: "root widens a lock left without group write", euid: 0, existing: 0o640, wantSudoChown: true},
+		{name: "root creates private lock", euid: 0},
+		{name: "root tightens legacy 0664 lock on trusted dir", euid: 0, existing: 0o664},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := lockFixture(t)
@@ -68,16 +70,114 @@ func TestUpgradeLockIsOpenableByTheServiceAccount(t *testing.T) {
 			}
 			defer unlock()
 
+			if got := lockStat(t, h); got != rootLockMode {
+				t.Fatalf("lock mode = %04o, want %04o", got, rootLockMode)
+			}
+			if h.run.ran("sudo chown") {
+				t.Fatalf("root-owned lock must not be chowned to service user: %v", h.run.executed())
+			}
+		})
+	}
+}
+
+// TestUpgradeLockRefusesSymlinkAndHardLink prevents symlink/hard-link privilege
+// escalation via .upgrade.lock.
+func TestUpgradeLockRefusesSymlinkAndHardLink(t *testing.T) {
+	t.Run("symlink", func(t *testing.T) {
+		h := lockFixture(t)
+		h.deps.Euid = func() int { return 0 }
+		h.installer = New(h.layout, h.deps, h.io)
+		victim := filepath.Join(t.TempDir(), "etc-shadow-fixture")
+		writeFile(t, victim, "secret", 0o600)
+		if err := os.Symlink(victim, h.layout.LockPath()); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err := h.installer.lockUpgrade(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "symbolic link") {
+			t.Fatalf("err = %v, want symlink refusal", err)
+		}
+		if h.run.ran("sudo chown") || h.run.ran("sudo chmod") {
+			t.Fatalf("symlinked lock triggered chown/chmod: %v", h.run.executed())
+		}
+		if info, err := os.Stat(victim); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("victim file changed: %v %v", info, err)
+		}
+	})
+
+	t.Run("hardlink", func(t *testing.T) {
+		h := lockFixture(t)
+		h.deps.Euid = func() int { return 0 }
+		h.installer = New(h.layout, h.deps, h.io)
+		victim := filepath.Join(h.layout.DataDir, "victim")
+		writeFile(t, victim, "secret", 0o600)
+		if err := os.Link(victim, h.layout.LockPath()); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err := h.installer.lockUpgrade(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "single link") {
+			t.Fatalf("err = %v, want hardlink refusal", err)
+		}
+		if h.run.ran("sudo chown") || h.run.ran("sudo chmod") {
+			t.Fatalf("hard-linked lock triggered chown/chmod: %v", h.run.executed())
+		}
+	})
+
+	t.Run("legacy-dir-does-not-chown-lock", func(t *testing.T) {
+		h := lockFixture(t)
+		if err := os.Chmod(h.layout.Dir, os.ModeSetgid|0o775); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, h.layout.LockPath(), "", 0o664)
+		h.deps.Euid = func() int { return 0 }
+		h.installer = New(h.layout, h.deps, h.io)
+
+		unlock, err := h.installer.lockUpgrade(context.Background())
+		if err != nil {
+			t.Fatalf("lockUpgrade on legacy dir: %v", err)
+		}
+		defer unlock()
+		if h.run.ran("sudo chown") {
+			t.Fatalf("legacy dir lockUpgrade chowned lock: %v", h.run.executed())
+		}
+	})
+}
+
+// TestUpgradeLockIsOpenableByTheServiceAccount covers shared-tree installs
+// (where the service account shares the install tree) and verifies shareLock
+// always passes -h to chown.
+func TestUpgradeLockIsOpenableByTheServiceAccount(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		euid          int
+		existing      os.FileMode
+		wantSudoChown bool
+	}{
+		{name: "root creates the lock", euid: 0, wantSudoChown: true},
+		{name: "the service account creates the lock", euid: 999},
+		{name: "root repairs a lock an older release left 0600", euid: 0, existing: 0o600, wantSudoChown: true},
+		{name: "the service account repairs its own stripped mode", euid: 999, existing: 0o600},
+		{name: "root widens a lock left without group write", euid: 0, existing: 0o640, wantSudoChown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := sharedTreeLockFixture(t)
+			h.deps.Euid = func() int { return tc.euid }
+			h.installer = New(h.layout, h.deps, h.io)
+			if tc.existing != 0 {
+				writeFile(t, h.layout.LockPath(), "", tc.existing)
+			}
+
+			unlock, err := h.installer.lockUpgrade(context.Background())
+			if err != nil {
+				t.Fatalf("take the lock: %v", err)
+			}
+			defer unlock()
+
 			if got := lockStat(t, h); got != lockMode {
-				t.Fatalf("lock mode = %04o, want %04o: an account outside the owner and the "+
-					"installation's group cannot open it, which is the reported failure", got, lockMode)
+				t.Fatalf("lock mode = %04o, want %04o", got, lockMode)
 			}
-			// The group half is what the service account actually relies on, so
-			// assert it is not merely "wider than 0600".
-			if lockMode&0o070 == 0 {
-				t.Fatalf("lock mode %04o grants the group nothing", lockMode)
-			}
-			chown := "sudo chown " + DefaultServiceUser + ":" + DefaultServiceUser + " " + h.layout.LockPath()
+			chown := "sudo chown -h " + DefaultServiceUser + ":" + DefaultServiceUser + " " + h.layout.LockPath()
 			if ran := h.run.ran(chown); ran != tc.wantSudoChown {
 				t.Fatalf("ran %q = %v, want %v; commands: %v", chown, ran, tc.wantSudoChown, h.run.executed())
 			}
@@ -85,12 +185,9 @@ func TestUpgradeLockIsOpenableByTheServiceAccount(t *testing.T) {
 	}
 }
 
-// TestUpgradeCheckLeavesALockTheConsoleCanTake is the reported sequence: a
-// root-run check, then the console upgrade. Both paths take the same lock, and
-// the check returns long before the upgrade path's chownTree would have fixed
-// the tree.
+// TestUpgradeCheckLeavesALockTheConsoleCanTake covers shared-tree installs.
 func TestUpgradeCheckLeavesALockTheConsoleCanTake(t *testing.T) {
-	h := lockFixture(t)
+	h := sharedTreeLockFixture(t)
 	h.useSite("v2.0.0", []byte("new binary"))
 	h.deps.Euid = func() int { return 0 }
 	h.installer = New(h.layout, h.deps, h.io)
@@ -108,8 +205,6 @@ func TestUpgradeCheckLeavesALockTheConsoleCanTake(t *testing.T) {
 		t.Fatalf("a root-run --check left the lock %04o, want %04o", got, lockMode)
 	}
 
-	// The console upgrades from inside the server, as the service account. It
-	// has to be able to open and lock the file the CLI just wrote.
 	h.deps.Euid = func() int { return 999 }
 	h.installer = New(h.layout, h.deps, h.io)
 	unlock, err := h.installer.lockUpgrade(context.Background())
@@ -119,11 +214,9 @@ func TestUpgradeCheckLeavesALockTheConsoleCanTake(t *testing.T) {
 	unlock()
 }
 
-// TestUpgradeUpToDateLeavesALockTheConsoleCanTake is the other early return: the
-// installation is already at the release the channel offers, so the upgrade path
-// never runs.
+// TestUpgradeUpToDateLeavesALockTheConsoleCanTake covers shared-tree installs.
 func TestUpgradeUpToDateLeavesALockTheConsoleCanTake(t *testing.T) {
-	h := lockFixture(t)
+	h := sharedTreeLockFixture(t)
 	h.useSite("v1.0.0", []byte("new binary"))
 	h.deps.Euid = func() int { return 0 }
 	h.installer = New(h.layout, h.deps, h.io)
@@ -143,9 +236,8 @@ func TestUpgradeUpToDateLeavesALockTheConsoleCanTake(t *testing.T) {
 	}
 }
 
-// TestStageInServiceSharesTheUpgradeLock covers the console path: the server
-// takes the same lock from inside a process that already runs as the service
-// account, so it must not hand the file to itself or widen the mode.
+// TestStageInServiceSharesTheUpgradeLock covers the console path on shared-tree
+// installs and verifies chown -h is used.
 func TestStageInServiceSharesTheUpgradeLock(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -156,7 +248,7 @@ func TestStageInServiceSharesTheUpgradeLock(t *testing.T) {
 		{name: "the server runs as root", euid: 0, wantSudoChown: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := lockFixture(t)
+			h := sharedTreeLockFixture(t)
 			h.deps.Euid = func() int { return tc.euid }
 			h.installer = New(h.layout, h.deps, h.io)
 			h.prepareInServiceDatabase()
@@ -169,7 +261,7 @@ func TestStageInServiceSharesTheUpgradeLock(t *testing.T) {
 			if got := lockStat(t, h); got != lockMode {
 				t.Fatalf("lock mode after an in-service stage = %04o, want %04o", got, lockMode)
 			}
-			chown := "sudo chown " + DefaultServiceUser + ":" + DefaultServiceUser + " " + h.layout.LockPath()
+			chown := "sudo chown -h " + DefaultServiceUser + ":" + DefaultServiceUser + " " + h.layout.LockPath()
 			if ran := h.run.ran(chown); ran != tc.wantSudoChown {
 				t.Fatalf("ran %q = %v, want %v", chown, ran, tc.wantSudoChown)
 			}
@@ -306,7 +398,7 @@ func TestUpgradeLockDefeatsTheCreatingUmask(t *testing.T) {
 	old := syscall.Umask(0o022)
 	defer syscall.Umask(old)
 
-	h := lockFixture(t)
+	h := sharedTreeLockFixture(t)
 	h.deps.Euid = func() int { return 0 }
 	h.installer = New(h.layout, h.deps, h.io)
 

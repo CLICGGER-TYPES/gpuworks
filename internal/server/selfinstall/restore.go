@@ -69,6 +69,10 @@ type backupInventory struct {
 // in, which is what requiredBackupMember and checkSnapshotMembers enforce, so
 // every snapshot this build writes is restorable.
 func (i *Installer) restoreBackup(path string) error {
+	return i.restoreBackupWithOptions(path, false)
+}
+
+func (i *Installer) restoreBackupWithOptions(path string, preserveUntrustedBinaries bool) error {
 	policy, err := i.sensitiveFilePolicy()
 	if err != nil {
 		return err
@@ -107,7 +111,7 @@ func (i *Installer) restoreBackup(path string) error {
 			return err
 		}
 	}
-	if err := i.restoreFiles(path, policy, inv); err != nil {
+	if err := i.restoreFiles(path, policy, inv, preserveUntrustedBinaries); err != nil {
 		return err
 	}
 	if !inv.replica {
@@ -322,7 +326,7 @@ func (i *Installer) extractReplica(path string, policy securefile.Policy, staged
 // changes that belong to a schema the restored one no longer has. Beside a
 // restored replica, SQLite files the archive does not hold can only be the
 // failed version's, and they go.
-func (i *Installer) restoreFiles(path string, policy securefile.Policy, inv backupInventory) error {
+func (i *Installer) restoreFiles(path string, policy securefile.Policy, inv backupInventory, preserveUntrustedBinaries bool) error {
 	switch {
 	case inv.sqlite:
 		if err := i.discardDatabaseLog(); err != nil {
@@ -363,7 +367,7 @@ func (i *Installer) restoreFiles(path string, policy securefile.Policy, inv back
 		if err != nil {
 			return err
 		}
-		mode := restoredMode(header, target, policy)
+		mode := restoredMode(header, target, policy, preserveUntrustedBinaries)
 		if name := filepath.Clean(header.Name); name == binaryPath() || name == helperArchivePath() {
 			// The binaries go back last, whatever the archive's order: the
 			// helper, then the server.
@@ -374,13 +378,13 @@ func (i *Installer) restoreFiles(path string, policy securefile.Policy, inv back
 			if *slot != "" {
 				_ = os.Remove(*slot)
 			}
-			*slot, err = writeRestoredTemp(reader, target, mode, policy)
+			*slot, err = writeRestoredTemp(reader, target, mode, policy, preserveUntrustedBinaries)
 			if err != nil {
 				return err
 			}
 			continue
 		}
-		tmp, err := writeRestoredTemp(reader, target, mode, policy)
+		tmp, err := writeRestoredTemp(reader, target, mode, policy, false)
 		if err != nil {
 			return err
 		}
@@ -413,13 +417,15 @@ func (i *Installer) restoreFiles(path string, policy securefile.Policy, inv back
 // restoredMode is the mode a restored member gets: the data directory's
 // policy for data, the archived mode without write access for others (nor
 // group access unless the policy shares it) for the rest.
-func restoredMode(header *tar.Header, target string, policy securefile.Policy) os.FileMode {
+func restoredMode(header *tar.Header, target string, policy securefile.Policy, preserveUntrustedBinaries bool) os.FileMode {
 	mode := header.FileInfo().Mode().Perm()
+	base := filepath.Base(target)
+	isBin := base == binaryName || base == helperName
 	if mode == 0 {
 		// The snapshot's own files always carry a mode; a missing one is a
 		// hand-built archive, which gets the conservative defaults.
 		mode = 0o600
-		if base := filepath.Base(target); base == binaryName || base == helperName {
+		if isBin {
 			mode = binaryMode
 		}
 	}
@@ -427,7 +433,19 @@ func restoredMode(header *tar.Header, target string, policy securefile.Policy) o
 		return policy.Mode()
 	}
 	mode &^= 0002
-	if _, group := policy.GroupID(); !group {
+	if isBin {
+		if preserveUntrustedBinaries {
+			// Preserve an untrusted marker on binaries restored from an
+			// untrusted legacy snapshot so future root-run commands do not
+			// mistake them for a verified root-owned 0755 binary.
+			mode |= 0020
+		} else {
+			// Restored trusted binaries must never be group-writable, even
+			// when the installation shares sensitive data files through the
+			// service group.
+			mode &^= 0020
+		}
+	} else if _, group := policy.GroupID(); !group {
 		mode &^= 0020
 	}
 	return mode
@@ -464,7 +482,7 @@ func restoreTarget(layout Layout, name string) (string, error) {
 
 // writeRestoredTemp writes one archive member to a temporary file beside
 // target and returns its name; the caller renames it into place.
-func writeRestoredTemp(reader io.Reader, target string, mode os.FileMode, policy securefile.Policy) (string, error) {
+func writeRestoredTemp(reader io.Reader, target string, mode os.FileMode, policy securefile.Policy, preserveUntrustedBinaries bool) (string, error) {
 	if err := mkdirAll(filepath.Dir(target), dirMode); err != nil {
 		return "", err
 	}
@@ -481,15 +499,27 @@ func writeRestoredTemp(reader io.Reader, target string, mode os.FileMode, policy
 	if _, err := io.Copy(tmp, io.LimitReader(reader, maxExtractedBinaryBytes)); err != nil {
 		return fail(err)
 	}
-	if err := ownLikeParent(tmp, false); err != nil {
-		return fail(err)
-	}
-	if err := policy.Apply(tmp); err != nil {
-		return fail(err)
-	}
-	if mode != policy.Mode() {
+	base := filepath.Base(target)
+	if base == binaryName || base == helperName {
+		// Keep trusted restored binaries owned by root:root; when restoring an
+		// untrusted legacy binary on rollback, do not bless it as root:root.
+		if err := ownLikeParent(tmp, !preserveUntrustedBinaries); err != nil {
+			return fail(err)
+		}
 		if err := tmp.Chmod(mode); err != nil {
 			return fail(err)
+		}
+	} else {
+		if err := ownLikeParent(tmp, false); err != nil {
+			return fail(err)
+		}
+		if err := policy.Apply(tmp); err != nil {
+			return fail(err)
+		}
+		if mode != policy.Mode() {
+			if err := tmp.Chmod(mode); err != nil {
+				return fail(err)
+			}
 		}
 	}
 	if err := tmp.Sync(); err != nil {

@@ -31,7 +31,7 @@
 
 ### 通过命令行升级
 
-在控制面主机的**实际安装目录**中，用有权维护该安装的账户执行。systemd 安装先按安装摘要取得组权限，停启服务仍需 sudo；容器主进程场景请先看[容器限制](install-server.md#在容器里运行)，不要在容器内执行升级命令。
+在控制面主机的**实际安装目录**中，用有权维护该安装的账户执行。Linux systemd 默认安装中安装目录与二进制归 `root:root`（`0755`），执行升级须使用 `sudo`（如 `sudo ./gpuworks upgrade`）；容器主进程场景请先看[容器限制](install-server.md#在容器里运行)，不要在容器内执行升级命令。
 
 1. 检查更新，核对目标安装和版本：
 
@@ -49,7 +49,7 @@
 
 更换更新渠道、使用内网发布站或限制目标版本时，按 [CLI 参数](../reference/cli.md#gpuworks-upgrade)设置，检查与执行使用相同参数。从发布渠道降级或替换本地构建时，需明确使用 `--force`；降级前先核对下文的[版本兼容](#版本不一致时会怎样)。
 
-控制面若由旧版安装器直接装在 `/opt/gpuworks`（目录属主为服务账户、模式 `2775`），命令行升级须以 root 执行（`sudo ./gpuworks upgrade`）：升级会先把这个目录改为 root 所有、组与其他用户不可写，再继续。没有 root 权限时命令拒绝执行并给出要运行的命令。这类安装不能在控制台升级，不论目录此刻是否可写：设置页的更新卡片显示原因并给出可复制的 `sudo /opt/gpuworks/gpuworks upgrade`。详见[安装布局](../reference/install-layout.md#控制面装在-agent-共享根目录时)。
+控制面若由旧版安装器安装（目录属主为服务账户、模式 `2775`，无论是在 `/opt/gpuworks/server` 还是共享根目录 `/opt/gpuworks`），命令行升级须以 root 执行（`sudo ./gpuworks upgrade`）：升级不会以 root 执行任何服务账户可写的旧二进制，而是先把安装目录改为 `root:root` `00755`、隔离配置目录并通过新 inode 原子替换二进制后再继续；没有 root 权限时拒绝执行并给出修复命令。迁移后安装目录归 root 所有，Linux systemd 默认安装的设置页更新卡片会显示命令行升级指引（共享根目录显示 `shared_root`，其他 root 所有目录显示 `not_writable`）。详见[安装布局](../reference/install-layout.md#权限模型)。
 
 ### 使用离线包升级
 

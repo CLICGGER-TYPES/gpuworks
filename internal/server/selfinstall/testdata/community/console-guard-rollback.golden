@@ -7,7 +7,7 @@ commands:
   <dir>/tmp/gpuworks.new console-upgrade-protocol
   <dir>/gpuworks edition
   <dir>/tmp/gpuworks.new edition
-  <dir>/tmp/gpuworks.new serve --config <dir>/server.yaml
+  <dir>/tmp/gpuworks.new serve --config <dir>/server-config/server.yaml
 stdout:
 stderr:
 history:
@@ -26,5 +26,7 @@ files:
   data/install-history.jsonl
   data/master.key
   gpuworks
+  server-config/
+  server-config/server.yaml
   server.yaml
   tmp/

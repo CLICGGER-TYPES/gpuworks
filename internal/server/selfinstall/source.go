@@ -81,11 +81,12 @@ func (i *Installer) siteSource(ctx context.Context, baseURL string) (upgradeSour
 }
 
 // archiveSource takes the release from a local archive. There is no manifest
-// to say what it holds, so the binary is unpacked up front and asked: its
-// answer is the release id the upgrade compares and records, and a binary
-// that cannot run here (another architecture, a truncated file) is refused
-// before the service is touched. Integrity rests on the archive's own gzip
-// checksums; the release's SHA256SUMS is for the operator to check on arrival.
+// to say what it holds, so the binary is unpacked up front into a private 0700
+// probe directory outside the install tree and asked: its answer is the release
+// id the upgrade compares and records, and a binary that cannot run here
+// (another architecture, a truncated file) is refused before the service or
+// install directory is touched. Staging into <dir>/.upgrade-staging happens
+// only later in stage(), after migrateLegacyInstallRoot has locked <dir>.
 func (i *Installer) archiveSource(ctx context.Context, archive string) (upgradeSource, error) {
 	path, err := filepath.Abs(strings.TrimSpace(archive))
 	if err != nil {
@@ -97,30 +98,76 @@ func (i *Installer) archiveSource(ctx context.Context, archive string) (upgradeS
 		return upgradeSource{}, fmt.Errorf("--archive %s is not a file", path)
 	}
 	i.io.Say("unpacking %s", path)
-	staged, err := i.stageUpgradeBinary(path)
+	build, probedSum, err := i.probeArchiveBinary(ctx, path)
 	if err != nil {
 		return upgradeSource{}, err
-	}
-	goos, goarch := currentPlatform()
-	if err := checkBinaryMachine(staged, goarch); err != nil {
-		return upgradeSource{}, fmt.Errorf("the gpuworks binary in %s is not for this %s/%s host: %w",
-			filepath.Base(path), goos, goarch, err)
-	}
-	build, err := i.binaryBuild(ctx, staged)
-	if err != nil {
-		return upgradeSource{}, fmt.Errorf("the gpuworks binary in %s does not run on this %s/%s host: %w",
-			filepath.Base(path), goos, goarch, err)
-	}
-	if err := checkArchiveVersion(build.ReleaseID); err != nil {
-		return upgradeSource{}, fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
 	return upgradeSource{
 		ReleaseID: build.ReleaseID, Commit: build.Commit, BuiltAt: build.BuiltAt,
 		pinMismatch: func(pin string) error {
 			return fmt.Errorf("--version %s is not what %s holds: the archive is at %s", pin, filepath.Base(path), build.ReleaseID)
 		},
-		stage: func(context.Context) (string, error) { return staged, nil },
+		stage: func(context.Context) (string, error) {
+			staged, err := i.stageUpgradeBinary(path)
+			if err != nil {
+				return "", err
+			}
+			if i.staging != nil && i.staging.sum != "" && i.staging.sum != probedSum {
+				return "", fmt.Errorf("archive %s changed after it was unpacked", filepath.Base(path))
+			}
+			if err := i.verifyStagedBeforeExec(staged); err != nil {
+				return "", fmt.Errorf("refusing to use staged binary: %w", err)
+			}
+			return staged, nil
+		},
 	}, nil
+}
+
+// probeArchiveBinary extracts and verifies an archive's binary in a private
+// 0700 temporary directory outside the install tree so root never unpacks or
+// executes a binary under a legacy service-writable install directory.
+func (i *Installer) probeArchiveBinary(ctx context.Context, path string) (binaryBuild, string, error) {
+	probeDir, err := os.MkdirTemp("", "gpuworks-archive-probe-*")
+	if err != nil {
+		return binaryBuild{}, "", fmt.Errorf("create private archive probe directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(probeDir) }()
+	if err := os.Chmod(probeDir, 0o700); err != nil {
+		return binaryBuild{}, "", fmt.Errorf("protect archive probe directory: %w", err)
+	}
+	probeInfo, err := lstatOwned(probeDir)
+	if err != nil {
+		return binaryBuild{}, "", err
+	}
+	if !probeInfo.IsDir() || probeInfo.Mode().Perm() != 0o700 || !trustedWriteOwner(probeInfo) {
+		return binaryBuild{}, "", fmt.Errorf("archive probe directory %s is not private", probeDir)
+	}
+	probed := filepath.Join(probeDir, binaryName+".new")
+	sum, err := extractBinarySum(path, probed)
+	if err != nil {
+		return binaryBuild{}, "", err
+	}
+	goos, goarch := currentPlatform()
+	if err := checkBinaryMachine(probed, goarch); err != nil {
+		return binaryBuild{}, "", fmt.Errorf("the gpuworks binary in %s is not for this %s/%s host: %w",
+			filepath.Base(path), goos, goarch, err)
+	}
+	currentDir, err := lstatOwned(probeDir)
+	if err != nil || !sameInode(probeInfo, currentDir) || currentDir.Mode().Perm() != 0o700 || !trustedWriteOwner(currentDir) {
+		return binaryBuild{}, "", fmt.Errorf("archive probe directory %s changed before execution", probeDir)
+	}
+	if err := verifyStagedFile(probed, sum); err != nil {
+		return binaryBuild{}, "", fmt.Errorf("probed archive binary failed verification: %w", err)
+	}
+	build, err := i.binaryBuild(ctx, probed)
+	if err != nil {
+		return binaryBuild{}, "", fmt.Errorf("the gpuworks binary in %s does not run on this %s/%s host: %w",
+			filepath.Base(path), goos, goarch, err)
+	}
+	if err := checkArchiveVersion(build.ReleaseID); err != nil {
+		return binaryBuild{}, "", fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	return build, sum, nil
 }
 
 // checkArchiveVersion refuses an archive whose binary has no release id, for

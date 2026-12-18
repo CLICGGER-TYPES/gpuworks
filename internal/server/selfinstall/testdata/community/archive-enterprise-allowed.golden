@@ -1,15 +1,35 @@
-report: {From:v1.0.0 To:v2.0.0 Commit:cafe1234 BuiltAt:2026-10-08T00:00:00Z Source: Mode:systemd Backup:<dir>/backups/v1.0.0-20260304T050607Z.tar.gz UpToDate:false AheadOfChannel:false Checked:false RolledBack:false FinishedRestore:}
+report: {From:v1.0.0 To:v2.0.0 Commit:cafe1234 BuiltAt:2026-10-08T00:00:00Z Source: Mode:systemd Backup:<dir>/backups/v1.0.0-20260304T050607Z.tar.gz UpToDate:false AheadOfChannel:false Checked:false RolledBack:false FinishedRestore: LayoutChecks:[{ID:install_binary_ownership Status:pass Code:INSTALL_BINARY_ROOT_OWNED Params:map[path:<dir>/gpuworks] Message:installed binary <dir>/gpuworks is root-owned (0755) with a single link} {ID:install_dir_ownership Status:pass Code:INSTALL_DIR_ROOT_OWNED Params:map[dir:<dir>] Message:install directory <dir> is owned by root (0755)}]}
 error: <nil>
 commands:
   <dir>/gpuworks version
-  <dir>/tmp/gpuworks.new version
+  <archive-probe>/gpuworks.new version
   <dir>/gpuworks edition
-  <dir>/tmp/gpuworks.new edition
-  sudo chown -R gpuworks:gpuworks <dir>
-  sudo chmod -R g+rwX <dir>
-  sudo find <dir> -type d -exec chmod g+s {} +
+  <dir>/.upgrade-staging/gpuworks.new edition
+  sudo chown -R gpuworks:gpuworks <dir>/server-config
+  sudo chmod -R g+rwX <dir>/server-config
+  sudo find <dir>/server-config -type d -exec chmod g+s {} +
+  sudo chown -R gpuworks:gpuworks <dir>/tmp
+  sudo chmod -R g+rwX <dir>/tmp
+  sudo find <dir>/tmp -type d -exec chmod g+s {} +
+  sudo chown -R gpuworks:gpuworks <dir>/backups
+  sudo chmod -R g+rwX <dir>/backups
+  sudo find <dir>/backups -type d -exec chmod g+s {} +
+  sudo chown -R gpuworks:gpuworks <dir>/data
+  sudo chmod -R g+rwX <dir>/data
+  sudo find <dir>/data -type d -exec chmod g+s {} +
+  sudo chown -R gpuworks:gpuworks <dir>/logs
+  sudo chmod -R g+rwX <dir>/logs
+  sudo find <dir>/logs -type d -exec chmod g+s {} +
+  sudo chown -h 0:0 <dir>
+  sudo chmod 00755 <dir>
+  sudo chown -h 0:0 <dir>/gpuworks
+  sudo chmod 0755 <dir>/gpuworks
   sudo systemctl is-active --quiet gpuworks
   sudo systemctl stop gpuworks
+  sudo chown -h 0:0 <dir>/.upgrade-staging/gpuworks.new
+  sudo chmod 0755 <dir>/.upgrade-staging/gpuworks.new
+  sudo chown -h 0:0 <dir>/gpuworks
+  sudo chmod 0755 <dir>/gpuworks
   sudo systemctl restart gpuworks
 stdout:
   unpacking <archive>
@@ -36,5 +56,7 @@ files:
   data/master.key
   gpuworks
   logs/
+  server-config/
+  server-config/server.yaml
   server.yaml
   tmp/

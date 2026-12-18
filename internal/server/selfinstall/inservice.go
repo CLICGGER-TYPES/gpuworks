@@ -193,7 +193,7 @@ func (i *Installer) StageSelectedInService(ctx context.Context, from string, arc
 	if err != nil {
 		return InServiceUpgrade{}, err
 	}
-	if err := i.checkEdition(ctx, staged, build.ReleaseID, false, true); err != nil {
+	if err := i.checkEdition(ctx, staged, build.ReleaseID, false, true, false); err != nil {
 		return InServiceUpgrade{}, err
 	}
 	// A release from before the preflight does not know it, and its start

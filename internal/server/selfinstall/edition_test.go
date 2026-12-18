@@ -18,7 +18,9 @@ func (h *harness) installedEdition(edition string) {
 
 // stagedEdition does the same for the binary an upgrade stages.
 func (h *harness) stagedEdition(edition string) {
-	h.answerEdition(h.installer.stagedBinary(), edition)
+	for _, bin := range h.stagedBinaryPaths() {
+		h.answerEdition(bin, edition)
+	}
 }
 
 func (h *harness) answerEdition(binary, edition string) {

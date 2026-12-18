@@ -42,6 +42,9 @@ func (e *EditionMismatchError) Error() string {
 // name, predates editions and is community. Its complaint about the unknown
 // subcommand is not the operator's business, so stderr is discarded.
 func (i *Installer) binaryEdition(ctx context.Context, path string) string {
+	if err := i.verifyStagedBeforeExec(path); err != nil {
+		return distribution.EditionCommunity
+	}
 	out, err := i.deps.Run.Output(ctx, Command{Path: path, Args: []string{EditionCommand}, Stderr: io.Discard})
 	if err != nil {
 		return distribution.EditionCommunity
@@ -58,7 +61,16 @@ func (i *Installer) binaryEdition(ctx context.Context, path string) string {
 // and refuses a change unless allow is set. It runs before the service is
 // touched, so a refusal changes nothing. An allowed change is said out loud:
 // the release's own install steps belong to its binary, which this run is not.
-func (i *Installer) checkEdition(ctx context.Context, staged, releaseID string, allow, console bool) error {
+// When installedUntrusted is true, the existing installed binary failed the
+// root-executable trust check and must not be executed as root.
+func (i *Installer) checkEdition(ctx context.Context, staged, releaseID string, allow, console, installedUntrusted bool) error {
+	if err := i.verifyStagedBeforeExec(staged); err != nil {
+		return fmt.Errorf("refusing to inspect staged binary edition: %w", err)
+	}
+	if installedUntrusted && !console {
+		i.io.Warn("warning: skipping edition check for %s because the installed binary failed the root-executable trust check and will not be executed as root", i.layout.Binary())
+		return nil
+	}
 	installed := i.binaryEdition(ctx, i.layout.Binary())
 	release := i.binaryEdition(ctx, staged)
 	if installed == release {

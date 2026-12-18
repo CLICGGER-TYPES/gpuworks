@@ -234,7 +234,7 @@ func (i *Installer) Uninstall(ctx context.Context, req UninstallRequest, beforeS
 			return report, err
 		}
 		var removeErr error
-		if path == i.layout.sharedConfigFile() && i.layout.InSharedRoot() {
+		if migrated, _ := i.layout.sharedConfig(); migrated && path == i.layout.sharedConfigFile() {
 			removeErr = i.purgeSharedConfig(ctx)
 		} else {
 			removeErr = i.removeUninstallPath(ctx, path)

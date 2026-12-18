@@ -135,7 +135,7 @@ func (i *Installer) restoreAroundDatabase(path string, beforeBinary func()) erro
 		if err != nil {
 			return err
 		}
-		tmp, err := writeRestoredTemp(reader, target, restoredMode(header, target, policy), policy)
+		tmp, err := writeRestoredTemp(reader, target, restoredMode(header, target, policy, false), policy, false)
 		if err != nil {
 			return err
 		}

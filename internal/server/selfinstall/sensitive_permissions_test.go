@@ -18,12 +18,21 @@ func TestChownTreeProtectsSensitiveFilesAndExistingBackups(t *testing.T) {
 	for _, external := range []bool{false, true} {
 		t.Run(map[bool]string{false: "default", true: "external"}[external], func(t *testing.T) {
 			root := mustEvalSymlinks(t, t.TempDir())
+			if err := os.Chmod(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
 			layout := NewLayout(filepath.Join(root, "install"), "", "")
 			if external {
 				layout = NewLayout(layout.Dir, filepath.Join(root, "external-data"), filepath.Join(root, "external-logs"))
 			}
-			for _, dir := range []string{layout.Dir, layout.DataDir, layout.LogsDir, layout.BackupsDir} {
-				if err := os.MkdirAll(dir, 0775); err != nil {
+			if err := os.MkdirAll(layout.Dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(layout.Dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, dir := range []string{layout.DataDir, layout.LogsDir, layout.BackupsDir} {
+				if err := os.MkdirAll(dir, 0o775); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -221,7 +230,7 @@ func TestInstallFinalPermissionFailureCannotReportSuccess(t *testing.T) {
 	h.run.on = func(cmd Command) {
 		if cmd.String() == "sudo systemctl restart gpuworks" {
 			writeFile(t, filepath.Join(h.layout.DataDir, "master.key"), "sensitive", 0664)
-			h.run.fail["sudo chown -R gpuworks:gpuworks "+h.layout.Dir] = errors.New("final grant rejected")
+			h.run.fail["sudo chown -R gpuworks:gpuworks "+h.layout.DataDir] = errors.New("final grant rejected")
 		}
 	}
 	_, err := h.installer.Install(context.Background(), req)

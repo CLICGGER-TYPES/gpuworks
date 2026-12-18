@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -95,7 +96,16 @@ func (r *fakeRunner) exec(_ context.Context, cmd Command) (string, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.output[cmd.String()], nil
+	if out, ok := r.output[cmd.String()]; ok {
+		return out, nil
+	}
+	return r.output[normalizeArchiveProbeCmd(cmd.String())], nil
+}
+
+var archiveProbeRe = regexp.MustCompile(`/[^ \n"]*/gpuworks-archive-probe-[^/ \n"]+/`)
+
+func normalizeArchiveProbeCmd(s string) string {
+	return archiveProbeRe.ReplaceAllString(s, "<archive-probe>/")
 }
 
 // record adds cmd to the calls and runs the test's on.
@@ -115,8 +125,10 @@ func (r *fakeRunner) failure(cmd Command) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	text := cmd.String()
+	norm := normalizeArchiveProbeCmd(text)
 	for key, err := range r.fail {
-		if text == key || strings.HasPrefix(text, key+" ") {
+		if text == key || strings.HasPrefix(text, key+" ") ||
+			norm == key || strings.HasPrefix(norm, key+" ") {
 			return err
 		}
 	}
@@ -154,7 +166,10 @@ func (r *fakeRunner) ran(prefix string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, call := range r.calls {
-		if call.String() == prefix || strings.HasPrefix(call.String(), prefix+" ") {
+		text := call.String()
+		norm := normalizeArchiveProbeCmd(text)
+		if text == prefix || strings.HasPrefix(text, prefix+" ") ||
+			norm == prefix || strings.HasPrefix(norm, prefix+" ") {
 			return true
 		}
 	}
@@ -171,7 +186,9 @@ func (r *fakeRunner) ranInOrder(prefixes ...string) bool {
 			break
 		}
 		text := call.String()
-		if text == prefixes[next] || strings.HasPrefix(text, prefixes[next]+" ") {
+		norm := normalizeArchiveProbeCmd(text)
+		if text == prefixes[next] || strings.HasPrefix(text, prefixes[next]+" ") ||
+			norm == prefixes[next] || strings.HasPrefix(norm, prefixes[next]+" ") {
 			next++
 		}
 	}

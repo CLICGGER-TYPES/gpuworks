@@ -46,8 +46,7 @@ func TestSharedRootUpgradeInstallsTheNewBinaryAsRoots(t *testing.T) {
 			} else {
 				req.Archive = filepath.Join(t.TempDir(), "gpuworks.tar.gz")
 				writeFile(t, req.Archive, string(tarGz(t, map[string]string{"gpuworks": "new binary"})), 0o644)
-				staged := filepath.Join(root, upgradeStagingName, binaryName+".new")
-				h.run.output[staged+" version"] = "gpuworks v2.0.0 (cafe1234, 2026-10-08T00:00:00Z)\n"
+				h.stagedReports("gpuworks v2.0.0 (cafe1234, 2026-10-08T00:00:00Z)\n")
 			}
 			staging := filepath.Join(root, upgradeStagingName)
 			staged := filepath.Join(staging, binaryName+".new")
@@ -199,22 +198,43 @@ func TestSharedRootUpgradeRefusesAForeignStagingDirectory(t *testing.T) {
 	}
 }
 
-// Outside the shared root the binary belongs to the service account with the
-// rest of the tree, so the upgrade stages in tmp/ and moves it as before.
-func TestDedicatedTreeUpgradeStagesInTmp(t *testing.T) {
-	h := newHarness(t, t.TempDir())
-	h.writeExistingInstall("v1.0.0")
-	h.useSite("v2.0.0", []byte("new binary"))
-	if _, err := h.installer.Upgrade(t.Context(), h.upgradeReq()); err != nil {
-		t.Fatal(err)
-	}
-	if got := readFile(t, h.layout.Binary()); got != "new binary" {
-		t.Fatalf("binary = %q", got)
-	}
-	if h.run.ran("sudo chown -h 0:0 " + h.layout.Binary()) {
-		t.Fatalf("a dedicated tree's binary was made root's: %v", h.run.executed())
-	}
-	if _, err := os.Lstat(filepath.Join(h.layout.Dir, upgradeStagingName)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a private staging directory was created: %v", err)
-	}
+// A Linux systemd dedicated installation keeps the binary root-owned and stages
+// upgrades through the private 0700 directory, whereas nohup installations run
+// as the caller and continue staging in tmp/.
+func TestDedicatedTreeUpgradeStagesPrivatelyForSystemdAndInTmpForNohup(t *testing.T) {
+	t.Run("systemd", func(t *testing.T) {
+		h := newHarness(t, t.TempDir())
+		h.writeExistingInstall("v1.0.0")
+		h.useSite("v2.0.0", []byte("new binary"))
+		if _, err := h.installer.Upgrade(t.Context(), h.upgradeReq()); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, h.layout.Binary()); got != "new binary" {
+			t.Fatalf("binary = %q", got)
+		}
+		if !h.run.ran("sudo chown -h 0:0 " + h.layout.Binary()) {
+			t.Fatalf("systemd dedicated binary was not made root's: %v", h.run.executed())
+		}
+		if _, err := os.Lstat(filepath.Join(h.layout.Dir, upgradeStagingName)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("private staging directory was left behind: %v", err)
+		}
+	})
+	t.Run("nohup", func(t *testing.T) {
+		h := newHarness(t, t.TempDir())
+		h.writeExistingInstall("v1.0.0")
+		h.supervisedByNohup()
+		h.useSite("v2.0.0", []byte("new binary"))
+		if _, err := h.installer.Upgrade(t.Context(), h.upgradeReq()); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, h.layout.Binary()); got != "new binary" {
+			t.Fatalf("binary = %q", got)
+		}
+		if h.run.ran("sudo chown -h 0:0 " + h.layout.Binary()) {
+			t.Fatalf("nohup binary was made root's: %v", h.run.executed())
+		}
+		if _, err := os.Lstat(filepath.Join(h.layout.Dir, upgradeStagingName)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a private staging directory was created for nohup: %v", err)
+		}
+	})
 }

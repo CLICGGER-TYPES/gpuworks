@@ -31,7 +31,7 @@ If the page indicates that console upgrades are unsupported, follow its guidance
 
 ### Upgrade Through the Command Line
 
-Run commands in the control plane host's **actual installation directory**, using an account authorized to maintain the installation. For a systemd installation, obtain group permissions as described in the installation summary; stopping and starting the service still requires sudo. If the server is the main process of a container, first read [Container Limitations](install-server.md#在容器里运行); do not run upgrade commands inside the container.
+Run commands in the control plane host's **actual installation directory**, using an account authorized to maintain the installation. On default Linux systemd installations, the installation directory and binary belong to `root:root` (`0755`), so run upgrades with `sudo` (for example `sudo ./gpuworks upgrade`). If the server is the main process of a container, first read [Container Limitations](install-server.md#在容器里运行); do not run upgrade commands inside the container.
 
 1. Check for updates and verify the target installation and version:
 
@@ -49,7 +49,7 @@ Run commands in the control plane host's **actual installation directory**, usin
 
 To change the update channel, use an internal release site, or constrain the target version, set the [CLI Options](../reference/cli.md#gpuworks-upgrade) and use the same options for both checking and upgrading. To downgrade from a release channel or replace a local build, explicitly use `--force`. Before downgrading, check [Version Compatibility](#版本不一致时会怎样) below.
 
-If an older installer put the control plane directly in `/opt/gpuworks` (the directory owned by the service account, mode `2775`), run the command-line upgrade as root (`sudo ./gpuworks upgrade`): it first makes that directory root-owned and not writable by its group or others, then continues. Without root privileges the command refuses and prints the command to run. Such an install cannot upgrade from the console, whether or not the directory is writable at the moment: the update card in settings shows why and offers a copyable `sudo /opt/gpuworks/gpuworks upgrade`. See [Installation Layout](../reference/install-layout.md#控制面装在-agent-共享根目录时).
+If an older installer created the installation with the directory owned by the service account (mode `2775`, whether in `/opt/gpuworks/server` or the shared root `/opt/gpuworks`), run the command-line upgrade as root (`sudo ./gpuworks upgrade`): without ever executing a service-account-writable binary as root, the upgrade first changes the install directory to `root:root` `00755`, isolates the configuration directory, and replaces the binary via a fresh root-owned inode before continuing. Without root privileges the command refuses and prints the exact repair command. Because the install directory is root-owned, the console update card on default Linux systemd installs shows the command-line upgrade command (`shared_root` for `/opt/gpuworks`, `not_writable` for other root-owned install directories). See [Installation Layout](../reference/install-layout.md#权限模型).
 
 ### Upgrade With an Offline Package
 
@@ -257,7 +257,7 @@ For options and backup layout, see the [CLI Reference](../reference/cli.md#gpuwo
 
 <!-- translation-source-sha256: 96c845eb42de685c28ce3bc5de13b6212c5866b95f21776d7805b05883cc5412 ### Upgrade Through the Console -->
 
-<!-- translation-source-sha256: de52b39146a57ad2b5fac8b3419c1ef24af4a29e5b182f6add0d7f6f8cb84fd7 ### Upgrade Through the Command Line -->
+<!-- translation-source-sha256: 339c018c525132db23cdfb29328c0c103b3cb202a0187f2e9111b00f81705053 ### Upgrade Through the Command Line -->
 
 <!-- translation-source-sha256: cf3b0d7c8b8d5435c83c056e86c28c334ef81e6ced530832cebe8414dc9020ac ### Upgrade With an Offline Package -->
 

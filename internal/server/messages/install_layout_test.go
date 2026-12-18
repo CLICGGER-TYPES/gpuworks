@@ -34,5 +34,17 @@ func TestInstallationLayoutCodesHaveClientText(t *testing.T) {
 				}
 			}
 		}
+		for code, params := range InstallLayoutTrustCodeParams() {
+			text := doc.APIError[code]
+			if strings.TrimSpace(text) == "" {
+				t.Errorf("%s common.json has no apiError.%s", locale, code)
+			}
+			for _, param := range params {
+				placeholder := "{{" + param + "}}"
+				if !strings.Contains(text, placeholder) {
+					t.Errorf("%s text of %s does not show %s: %q", locale, code, placeholder, text)
+				}
+			}
+		}
 	}
 }

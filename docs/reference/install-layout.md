@@ -23,20 +23,23 @@
 ## 目录布局
 
 ```filetree {title="/opt/gpuworks/server/ 控制面目录布局"}
-/opt/gpuworks/server/
-├── gpuworks                                   # 安装的二进制（install 拷贝自身，upgrade 原子替换）
-├── server.yaml                                # 配置文件：监听地址、数据目录、日志、受信代理等
-├── .upgrade.lock                              # 升级互斥锁
+/opt/gpuworks/server/                          # Linux systemd 非 root 服务下为 root:root 0755（服务账户不可写）
+├── gpuworks                                   # 安装的二进制（root:root 0755，由 root 经私有暂存目录原子替换）
+├── server.yaml -> server-config/server.yaml   # 受控相对兼容链接（nohup/macOS/root 服务为普通文件）
+├── server-config/                             # 归服务账户（2775，存放 server.yaml，支持网页原子保存）
+│   └── server.yaml                            # 配置文件：监听地址、数据目录、日志、受信代理等
+├── .upgrade.lock                              # 升级互斥锁（root:root 0600，仅单硬链接常规文件）
+├── .upgrade-staging/                          # 升级暂存目录（0700 仅升级执行者私有，升级后删除）
 ├── gpuworks.pid                               # 仅 nohup 模式
-├── tmp/                                       # 升级时暂存下载包与解出的新二进制
-├── backups/                                   # 升级快照归档（<release_id>-<UTC时间戳>.tar.gz）
-├── logs/                                      # 服务日志（gpuworks-server.log[.1..20]）
-└── data/
+├── tmp/                                       # 归服务账户（nohup/控制台升级暂存与临时文件）
+├── backups/                                   # 归服务账户（升级快照归档 <release_id>-<UTC时间戳>.tar.gz）
+├── logs/                                      # 归服务账户（服务日志 gpuworks-server.log[.1..20]）
+└── data/                                      # 归服务账户（2775，敏感文件 0660/0600）
     ├── gpuworks.db                            # 主库（含 -wal / -shm）
     ├── server.lock                            # serve 存活期间持有的排他锁，内容是其 pid
     ├── master.key                             # 凭证加密密钥
     ├── initial-credentials                    # 初始密码记录
-    ├── install-history.jsonl                  # 安装/升级审计
+    ├── install-history.jsonl                  # 安装/升级与布局迁移审计
     ├── plugins/                               # 插件包（<id>/pkg/<版本>/、<id>/pkg/current、<id>/control.json、<id>/data/）
     └── logs.db                                # 其余数据文件（metrics.db / ux.db / stats.db / images/ / catalog-packages/）
 ```
@@ -69,7 +72,7 @@
 
 ### 控制面装在 agent 共享根目录时
 
-默认独立目录不变。既有控制面若直接装在 `/opt/gpuworks`，修复安装或执行实际升级时，将配置迁移到 `/opt/gpuworks/server-config/server.yaml`，并保留 `/opt/gpuworks/server.yaml` 指向它的受控相对链接。服务使用实际配置路径；二进制、PID、升级锁、备份和相对路径的工作目录仍属于原安装目录。
+默认独立目录与共享根目录都保持安装目录本身和二进制归 root 所有；两者的差别在于共享根目录 `/opt/gpuworks` 还同处存放同机 agent 文件。既有控制面若直接装在 `/opt/gpuworks`，修复安装或执行实际升级时，同样将配置迁移到 `/opt/gpuworks/server-config/server.yaml` 并保留 `/opt/gpuworks/server.yaml` 受控相对链接，同时对同机 agent 外来条目原样保留并记录审计。服务使用实际配置路径；二进制、PID、升级锁、备份和相对路径的工作目录仍属于原安装目录。
 
 ```filetree {title="/opt/gpuworks/ 共享根目录迁移后的权限边界"}
 /opt/gpuworks/                                 # root:root 0755（清除 setgid，服务账户不可写）
@@ -106,22 +109,23 @@ macOS 若将控制面自定义安装到这个共享根目录，清理配置前�
 
 ## 权限模型
 
-安装树是服务账户与操作员的共享工作区：
+默认 Linux systemd（非 root 服务账户 `gpuworks`）下，**root 执行的代码与服务账户写入的数据严格隔离**：安装目录本身和可执行二进制归 `root:root`（`0755`），服务账户只能写它运行所需的子目录，确保以 root 执行 `sudo <dir>/gpuworks upgrade`、`stop`、`restart`、`uninstall`、`version` 等命令时不会运行服务账户可修改或可替换的文件：
 
 | 对象 | 权限 |
 |---|---|
-| Linux systemd 目录 | `2775`（组可写 + setgid，新文件继承平台组 `gpuworks`） |
-| 普通配置文件（如 `server.yaml`） | Linux 共享安装为 `0664`；macOS 移除组写权限 |
+| Linux systemd 安装目录 `<dir>` | `root:root` `0755`（无 setgid，服务账户不可写，禁止替换或新建顶层文件） |
+| 已安装的二进制（`<dir>/gpuworks`、`<dir>/gpuworks-dqlite`）与 `.upgrade.lock` | 二进制 `root:root` `0755`（单硬链接常规文件，仅由 root 经 `.upgrade-staging/` 原子替换）；`.upgrade.lock` 为 `root:root` `0600`（`O_NOFOLLOW`，拒绝符号链接与硬链接） |
+| 服务账户运行目录（`server-config/`、`data/`、`logs/`、`backups/`、`tmp/`） | `gpuworks:gpuworks` `2775`（目录组可写 + setgid，新文件继承平台组 `gpuworks`） |
+| 普通配置文件（`server-config/server.yaml`） | Linux 共享安装为 `0664`（`<dir>/server.yaml` 为 root 所有的相对符号链接）；macOS 移除组写权限 |
 | 数据库、`master.key`、`initial-credentials`、备份包 | 默认 `0600`；明确授权的 Linux 平台组使用 `0660` |
-| 二进制 | `0755` |
 | `data/install-history.jsonl` | `0600`（独立运行）或 `0660`（可信 Linux 服务组） |
 | systemd 单元 / launchd plist | `0644`（plist 归 `root:wheel`，launchd 要求） |
 
-- install 以**操作员身份**运行，只有少数步骤以单独的 `sudo` 命令执行：首次创建 `/opt` 目录、建服务账户、写 systemd 单元、`systemctl`，以及收尾时把树交给服务组。`sudo` 在第一次特权命令时问一次密码，之后凭据缓存期内（通常 15 分钟，取决于主机 sudoers 配置）免问。
-- 首次安装时树内的写入（二进制、配置、凭证）还无法直接落盘，会自动走 `sudo` 兜底，收尾统一 chown；之后的安装和升级都直接写入。
-- systemd 模式下操作员会被加入平台保留组 `gpuworks`，因此之后 `reset-password` 不需要 `sudo`，`upgrade` 的备份与替换二进制也不需要；`upgrade` 仍会用 `sudo` 执行 `systemctl` 以及收尾的 `chown`/`chmod`。新组在**当前终端**不生效，需要 `newgrp gpuworks` 或重新登录。
+- **既有旧版安装自动迁移**：旧版默认安装曾把整个 `<dir>` 设为 `gpuworks:gpuworks` `2775`、二进制为 `0775`。执行 `upgrade` 或修复 `install` 时，安装器在**不以 root 执行任何服务账户可写二进制**的前提下完成迁移：将 `<dir>` 改为 `root:root` `00755`，把 `server.yaml` 隔离到 `server-config/server.yaml` 并建立受控相对链接，将任何服务账户可写的旧二进制经**新建 root 所有 `0755` inode**（拒绝硬链接数大于 1 的文件，避免既有打开写句柄在原地 `chown`/`chmod` 后继续篡改）原子替换，并在安装历史中写入 `action: layout` 记录与带错误码及参数的检查结果（`INSTALL_DIR_OWNERSHIP_MIGRATED`、`INSTALL_CONFIG_ISOLATED`、`INSTALL_BINARY_OWNERSHIP_MIGRATED` 等）。升级失败回滚会保持迁移后的 root 所有目录边界；若旧二进制本身来自未受信任的旧版布局，回滚不会将其静默标记为 root 所有，并告警提示通过已校验发布包执行 `sudo <新包>/gpuworks install --dir <dir>` 替换。
+- **安装与升级提权边界**：`install` 以操作员身份运行时，通过 `sudo` 创建目录、建服务账户、写二进制与 systemd 单元、执行 `systemctl`，并把服务运行子目录交给服务组、把 `<dir>` 与二进制固定为 `root:root` `0755`。由于 `<dir>` 归 root 所有，Linux systemd 默认安装的控制台版本更新卡片显示为 `not_writable`，请按页面给出的命令行在主机上执行 `sudo <dir>/gpuworks upgrade`（`nohup`、容器 `serve --supervise`、`--service-user root` 与 macOS `launchd` 无独立非 root 服务账户边界，仍可直接在控制台升级）。
+- systemd 模式下操作员会被加入平台保留组 `gpuworks`，因此日常运维操作（如访问日志、执行 `reset-password`）在 `newgrp gpuworks` 或重新登录后可读写服务数据子目录；涉及二进制替换、目录权限与 `systemctl` 的 `upgrade` 需 `sudo`。
 - nohup 模式没有特权步骤：进程以调用者身份运行、目录归调用者，唯一例外是首次创建 `/opt` 目录。nohup 进程归安装者——root 装的只有 root 能用 `gpuworks restart --dir <安装目录>` 重启。
-- 预检要求：root 或可用的 `sudo`（否则降级为 nohup 并告警；`sudo` 也没有且 `--dir` 不可写时拒绝安装，提示改用用户级目录）、目标端口未被别的进程占用（被当前安装占用除外）、安装目录所在文件系统至少 2 GiB 空闲。
+- 预检要求：root 或可用的 `sudo`（否则降级为 nohup 并告警；`sudo` 也没有且 `--dir` 不可写时拒绝安装，提示改用用户级目录）、目标端口未被别的进程占用（被当前安装占用除外）、安装目录所在文件系统至少 2 GiB 空闲。Linux systemd 非 root 服务账户模式下，拒绝将 `--data` 或 `--logs` 设为 `<dir>` 本身或其上级目录（防止递归授权让服务账户重新获得 `<dir>` 的写权限）。
 
 敏感文件默认仅所有者可读写（`0600`）。明确绑定本安装二进制和非 root 服务账户的 Linux systemd 安装可使用可信服务组（`0660`）；该组成员等价于拥有平台凭据访问权。macOS 与独立运行默认不向普通用户组授权。启动、安装和升级会收紧存量凭据、数据库及其 sidecar、已识别备份；临时数据库快照仅所有者可读。无法保护文件时拒绝继续，按错误路径修复所有者与服务组后重试。生成口令不写入服务日志。
 
@@ -187,7 +191,7 @@ install 时的密码优先级：
 
 服务单元通过 `server.yaml` 读取 server 配置，不在单元文件中写入这些配置值或密码：
 
-- `ExecStart=<dir>/gpuworks serve --config <dir>/server.yaml`；nohup 模式跑的是同一条命令行，日志、数据和探活行为一致。
+- `ExecStart=<dir>/gpuworks serve --config <dir>/server-config/server.yaml`（Linux systemd 非 root 服务下使用隔离配置路径，`<dir>/server.yaml` 保留指向它的受控相对链接；`--service-user root`、nohup 与 macOS 直接使用 `<dir>/server.yaml`）；nohup 模式跑的是同一条命令行，日志、数据和探活行为一致。
 - `User=` 为 `--service-user` 指定的服务账户；`Restart=always`、`RestartSec=3`；`TimeoutStopSec=30`，给进行中的模型与镜像同步留出优雅退出时间；控制面集群成员在慢于 `slow-storage` 的存储档位上更长，随档位放大（[ADR 0112](../adr/0112-server-unit-kill-mode-mixed.md) 决策 10）。
 - `KillMode=mixed`：`systemctl stop` 只给 server 发 SIGTERM，server 按自己的顺序停它启动的子进程：先排空请求、停插件，集群成员再撤出成员，最后停数据库辅助程序（集群成员与单成员副本库才有）。server 退出后，或到 `TimeoutStopSec` 时，systemd 给单元 cgroup 里剩下的进程发 SIGKILL，包括交给 server 的整棵子树。子进程不比 server 活得久，只是不再在 server 停下它们之前就收到信号（[ADR 0112](../adr/0112-server-unit-kill-mode-mixed.md)）。agent 的单元是 `KillMode=process`，不杀它启动的推理容器。
 - `Delegate=yes`：把单元的 cgroup 交给 server，server 把自己迁进其中的 `server` 子 cgroup，给每个插件建带内存、CPU 与进程数限制的 cgroup（[扩展点：跳板](../dev/extensions.md#跳板gpuworks-plugin-exec)）。控制台升级不重写单元，未委派 cgroup 时由 RSS 看门狗限制插件内存。

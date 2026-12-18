@@ -142,6 +142,18 @@ func newHarness(t *testing.T, dir string) *harness {
 	if err != nil {
 		t.Fatalf("resolve fixture directory: %v", err)
 	}
+	// Go's t.TempDir() creates its per-call subdirectory with 0777&^umask,
+	// which lands at 0775 under Ubuntu's default 002 umask. Normalize bare
+	// 0775 temp directories to 0755 so fixtures model root-owned 0755 dirs
+	// consistently across host umasks without altering explicit test modes.
+	tempRoot, _ := filepath.EvalSymlinks(os.TempDir())
+	for _, p := range []string{canonical, filepath.Dir(canonical)} {
+		if tempRoot != "" && p != tempRoot && pathWithin(tempRoot, p) {
+			if info, statErr := os.Lstat(p); statErr == nil && info.Mode() == os.ModeDir|0o775 {
+				_ = os.Chmod(p, 0o755)
+			}
+		}
+	}
 	layout = NewLayout(canonical, "", "")
 	h := &harness{
 		t:         t,
@@ -319,6 +331,17 @@ type existingInstall struct {
 	Addr      string
 }
 
+// stagedBinaryPaths returns the console/nohup staging path (tmp/), the
+// root-owned CLI private staging path (.upgrade-staging/), and the private
+// archive probe placeholder (<archive-probe>/gpuworks.new).
+func (h *harness) stagedBinaryPaths() []string {
+	return []string{
+		filepath.Join(h.layout.TmpDir(), binaryName+".new"),
+		filepath.Join(h.layout.upgradeStagingDir(), binaryName+".new"),
+		"<archive-probe>/" + binaryName + ".new",
+	}
+}
+
 // writeExistingInstall lays down what an earlier install would have left: the
 // binary (which reports releaseID), server.yaml, a systemd unit running as the
 // service account, and a database with an admin account in it.
@@ -336,11 +359,28 @@ func (h *harness) writeExistingInstall(releaseID string) existingInstall {
 	// Upgrade really binds the address after stopping the service, so a fixed
 	// port would make the suite depend on what the host runs.
 	existing := existingInstall{ReleaseID: releaseID, Addr: h.freeAddr()}
-	h.writeConfig(serverconfig.File{
+	cfg := serverconfig.File{
 		Listen:  serverconfig.Listen{Console: []string{existing.Addr}},
 		DataDir: h.layout.DataDir,
 		Log:     serverconfig.Log{File: h.layout.LogFile(), MaxSize: DefaultLogMaxSize, Keep: DefaultLogKeep},
-	})
+	}
+	if !h.layout.InSharedRoot() {
+		if err := os.MkdirAll(h.layout.sharedConfigDir(), 0o755); err != nil {
+			h.t.Fatalf("mkdir server-config: %v", err)
+		}
+		if err := serverconfig.Write(h.layout.sharedConfigFile(), cfg, 0o664); err != nil {
+			h.t.Fatalf("write server-config/server.yaml: %v", err)
+		}
+		alias := serverconfig.Path(h.layout.Dir)
+		_ = os.Remove(alias)
+		if err := os.Symlink(sharedConfigAlias, alias); err != nil {
+			h.t.Fatalf("symlink server.yaml: %v", err)
+		}
+		h.deps.ServeArgs = []string{"serve", "--config", h.layout.ConfigPath()}
+		h.installer.deps.ServeArgs = h.deps.ServeArgs
+	} else {
+		h.writeConfig(cfg)
+	}
 	writeFile(h.t, h.layout.UnitPath(), RenderUnit(UnitConfig{
 		Binary: h.layout.Binary(), ConfigPath: h.layout.ConfigPath(), DataDir: h.layout.DataDir, ServiceUser: DefaultServiceUser,
 	}), 0o644)

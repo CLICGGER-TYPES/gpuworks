@@ -53,13 +53,17 @@ func pendingAnswer(t *testing.T, pending bool) string {
 func (h *harness) stagedSteps(protocol, check string) {
 	h.run.mu.Lock()
 	defer h.run.mu.Unlock()
-	if protocol != "" {
-		h.run.output[h.stagedVersionCommand()] = protocol
-	} else {
-		h.run.fail[h.stagedVersionCommand()] = exitError(2)
-	}
-	if check != "" {
-		h.run.output[h.stagedCheckCommand()] = check
+	for _, bin := range h.stagedBinaryPaths() {
+		verCmd := h.asSelf() + bin + " " + ServiceStoppedStepsCommand + " version"
+		chkCmd := h.asSelf() + bin + " " + ServiceStoppedStepsCommand + " check --dir " + h.layout.Dir
+		if protocol != "" {
+			h.run.output[verCmd] = protocol
+		} else {
+			h.run.fail[verCmd] = exitError(2)
+		}
+		if check != "" {
+			h.run.output[chkCmd] = check
+		}
 	}
 }
 
@@ -83,11 +87,11 @@ const protocolOne = `{"protocol":1}` + "\n"
 func (h *harness) asSelf() string { return "(as " + h.installer.stepsSelf().Name + ") " }
 
 func (h *harness) stagedVersionCommand() string {
-	return h.asSelf() + h.installer.stagedBinary() + " " + ServiceStoppedStepsCommand + " version"
+	return h.asSelf() + filepath.Join(h.layout.upgradeStagingDir(), binaryName+".new") + " " + ServiceStoppedStepsCommand + " version"
 }
 
 func (h *harness) stagedCheckCommand() string {
-	return h.asSelf() + h.installer.stagedBinary() + " " + ServiceStoppedStepsCommand + " check --dir " + h.layout.Dir
+	return h.asSelf() + filepath.Join(h.layout.upgradeStagingDir(), binaryName+".new") + " " + ServiceStoppedStepsCommand + " check --dir " + h.layout.Dir
 }
 
 func recordOf(t *testing.T, h *harness) (pendingInstall, bool) {
@@ -471,7 +475,7 @@ func TestUpgradeRefusesAHelperChangedAfterStaging(t *testing.T) {
 	h.stagedSteps(protocolOne, pendingAnswer(t, true))
 	h.run.on = func(cmd Command) {
 		if cmd.String() == "sudo systemctl stop gpuworks" {
-			writeFile(t, filepath.Join(h.layout.TmpDir(), helperName), "another helper", 0o755)
+			writeFile(t, filepath.Join(h.layout.upgradeStagingDir(), helperName), "another helper", 0o755)
 		}
 	}
 	_, err := h.installer.Upgrade(context.Background(), archiveReq(archive))
@@ -506,12 +510,14 @@ func TestUpgradeOverTheReplicaNeedsATargetThatSnapshotsIt(t *testing.T) {
 			h, archive, _ := stepsUpgrade(t)
 			h.replicaOnly()
 			h.stagedSteps("", "")
-			key := h.installer.stagedBinary() + " " + ConsoleUpgradeProtocolCommand
-			delete(h.run.output, key)
-			if tc.protocol != "" {
-				h.run.output[key] = tc.protocol
-			} else {
-				h.run.fail[key] = exitError(2)
+			for _, bin := range h.stagedBinaryPaths() {
+				key := bin + " " + ConsoleUpgradeProtocolCommand
+				delete(h.run.output, key)
+				if tc.protocol != "" {
+					h.run.output[key] = tc.protocol
+				} else {
+					h.run.fail[key] = exitError(2)
+				}
 			}
 			_, err := h.installer.Upgrade(context.Background(), archiveReq(archive))
 			var target *ReplicaTargetError

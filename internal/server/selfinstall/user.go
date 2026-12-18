@@ -71,6 +71,16 @@ func nologinShell() string {
 // chownTree shares Linux installations only through the explicit platform
 // operator group; a service account's unrelated primary group is not trusted.
 func (i *Installer) chownTree(ctx context.Context, name string) error {
+	return i.chownTreeWithOptions(ctx, name, true)
+}
+
+// chownTreeWithOptions shares service-writable roots and enforces the root-owned
+// install directory boundary. When blessBinaries is false (for example during
+// an upgrade whose pre-upgrade installed binary failed the root-executable
+// trust check, before the verified new binary replaces it, or on rollback of
+// such an upgrade), installed binaries are NOT copied or chowned into trusted
+// root-owned 0755 files.
+func (i *Installer) chownTreeWithOptions(ctx context.Context, name string, blessBinaries bool) error {
 	name = strings.TrimSpace(name)
 	if runtime.GOOS == "darwin" || i.deps.launchdRunning() {
 		return i.chownOwnerOnly(ctx, name)
@@ -78,7 +88,8 @@ func (i *Installer) chownTree(ctx context.Context, name string) error {
 	if name == "" || name == "root" {
 		return i.hardenHandedOverFiles(ctx, securefile.Policy{})
 	}
-	roots, err := i.permissionRoots()
+	rootOwned := i.usesRootOwnedPermissions(name)
+	roots, err := i.permissionRootsFor(rootOwned)
 	if err != nil {
 		return err
 	}
@@ -112,8 +123,15 @@ func (i *Installer) chownTree(ctx context.Context, name string) error {
 	if err := i.keepNativeDatabasePrivate(ctx); err != nil {
 		return err
 	}
-	if err := i.rootOwnSharedBinary(ctx); err != nil {
-		return err
+	if rootOwned {
+		if err := i.ensureRootOwnedInstallDir(ctx); err != nil {
+			return err
+		}
+		if blessBinaries {
+			if err := i.ensureRootOwnedBinaries(ctx); err != nil {
+				return err
+			}
+		}
 	}
 	return i.hardenHandedOverFiles(ctx, policy)
 }
@@ -166,7 +184,7 @@ func (i *Installer) credentialGroupPolicy() (securefile.Policy, error) {
 
 // chownOwnerOnly never opens a temporary staff-group access window on macOS.
 func (i *Installer) chownOwnerOnly(ctx context.Context, name string) error {
-	roots, err := i.permissionRoots()
+	roots, err := i.permissionRootsFor(i.installedInSharedRoot())
 	if err != nil {
 		return err
 	}
@@ -183,8 +201,8 @@ func (i *Installer) chownOwnerOnly(ctx context.Context, name string) error {
 			return err
 		}
 	}
-	if name != "" && name != "root" {
-		if err := i.rootOwnSharedBinary(ctx); err != nil {
+	if name != "" && name != "root" && i.installedInSharedRoot() {
+		if err := i.ensureRootOwnedBinaries(ctx); err != nil {
 			return err
 		}
 	}

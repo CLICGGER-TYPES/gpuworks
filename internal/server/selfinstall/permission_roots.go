@@ -1,7 +1,6 @@
 package selfinstall
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -49,22 +48,45 @@ func (l Layout) serverEntries() []string {
 	return entries
 }
 
-// Validate every root before changing anything. Resolve symlinks before
-// deduplicating: data inside the install tree may point to an external disk.
-// The shared application root is never a root itself; see sharedApplicationRoot.
+// permissionRoots validates and returns the service-writable roots for a
+// Linux systemd non-root service installation (or the shared root).
 func (i *Installer) permissionRoots() ([]string, error) {
+	return i.permissionRootsFor(i.usesRootOwnedPermissions(DefaultServiceUser))
+}
+
+// permissionRootsFor validates every root before changing anything. Resolve
+// symlinks before deduplicating: data inside the install tree may point to an
+// external disk. When rootOwned is true (every Linux systemd non-root service
+// installation and the shared application root), neither the install directory
+// itself nor its binaries are handed to the service account, and no
+// service-writable root may equal or contain the install directory.
+func (i *Installer) permissionRootsFor(rootOwned bool) ([]string, error) {
 	if _, err := i.layout.sharedConfig(); err != nil {
 		return nil, err
 	}
+	rootOwned = rootOwned || i.installedInSharedRoot()
+	canonicalDir, err := resolveUninstallPath(i.layout.Dir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve install directory %s: %w", i.layout.Dir, err)
+	}
+	if !i.installedInSharedRoot() {
+		if err := checkDedicatedDirectory(i.layout.Dir, sharedApplicationRoot); err != nil {
+			return nil, fmt.Errorf("refusing recursive permission changes for %s: %w", i.layout.Dir, err)
+		}
+		if err := checkDedicatedDirectory(canonicalDir, sharedApplicationRoot); err != nil {
+			return nil, fmt.Errorf("refusing recursive permission changes for %s: %w", i.layout.Dir, err)
+		}
+	}
 	dirs := []string{i.layout.Dir, i.layout.DataDir, i.layout.LogsDir}
-	sharedEntries := map[string]bool{}
-	if i.installedInSharedRoot() {
-		// The binary stays root's here (see rootOwnSharedBinary).
+	ownedEntries := map[string]bool{}
+	if rootOwned {
+		// The install directory, its binaries, and the root-owned upgrade lock
+		// stay root's.
 		var entries []string
 		for _, entry := range i.layout.serverEntries() {
-			if entry != i.layout.Binary() {
+			if entry != i.layout.Binary() && entry != i.layout.helperPath() && entry != i.layout.LockPath() {
 				entries = append(entries, entry)
-				sharedEntries[entry] = true
+				ownedEntries[entry] = true
 			}
 		}
 		dirs = append(entries, i.layout.DataDir, i.layout.LogsDir)
@@ -81,9 +103,13 @@ func (i *Installer) permissionRoots() ([]string, error) {
 		if err := checkDedicatedDirectory(root, sharedApplicationRoot); err != nil {
 			return nil, fmt.Errorf("refusing recursive permission changes for %s: %w", dir, err)
 		}
+		if rootOwned && pathWithin(root, canonicalDir) {
+			return nil, fmt.Errorf("refusing recursive permission changes for %s: handing it to the service account would make the root-owned install directory %s writable by the service account",
+				dir, i.layout.Dir)
+		}
 		// An entry of the shared root that is a symlink could point the
 		// recursive change at the agent's files next to it.
-		if sharedEntries[dir] {
+		if i.installedInSharedRoot() && ownedEntries[dir] {
 			if parent, err := resolveUninstallPath(filepath.Dir(dir)); err != nil || root != filepath.Join(parent, filepath.Base(dir)) {
 				return nil, fmt.Errorf("refusing recursive permission changes for %s: it is a symlink to %s next to the agent's files in %s; replace it with what it points to",
 					dir, root, sharedApplicationRoot)
@@ -91,7 +117,7 @@ func (i *Installer) permissionRoots() ([]string, error) {
 		}
 		roots = append(roots, root)
 	}
-	if i.installedInSharedRoot() {
+	if rootOwned {
 		if err := i.checkSharedRootEntries(); err != nil {
 			return nil, err
 		}
@@ -112,19 +138,19 @@ func (i *Installer) permissionRoots() ([]string, error) {
 	return unique, nil
 }
 
-// checkSharedRootEntries inspects the shared root's direct entries that a
-// privileged recursive chown or chmod (or the configuration move) is about to
-// act on. An older installer let the service account own the root, so it may
-// have replaced any of them: a symlink given on the command line is followed
-// by chmod -R, and a hard link makes chown change the linked file. Refused
-// are symlinks the operator did not create (a data or logs directory may be a
-// root-owned link to another disk), unexpected file types, and regular files
-// with more than one link.
+// checkSharedRootEntries inspects a root-owned install directory's direct
+// entries that a privileged recursive chown or chmod (or the configuration
+// move) is about to act on. An older installer let the service account own the
+// directory, so it may have replaced any of them: a symlink given on the
+// command line is followed by chmod -R, and a hard link makes chown change the
+// linked file. Refused are symlinks the operator did not create (a data or
+// logs directory may be a root-owned link to another disk), unexpected file
+// types, and regular files with more than one link.
 func (i *Installer) checkSharedRootEntries() error {
 	dirs := map[string]bool{i.layout.sharedConfigDir(): true, i.layout.TmpDir(): true, i.layout.BackupsDir: true,
 		i.layout.DataDir: true, i.layout.LogsDir: true}
 	linkable := map[string]bool{i.layout.DataDir: true, i.layout.LogsDir: true}
-	paths := []string{i.layout.Binary(), filepath.Join(i.layout.Dir, installJSONFile), i.layout.PIDFile(), i.layout.LockPath()}
+	paths := []string{i.layout.Binary(), i.layout.helperPath(), filepath.Join(i.layout.Dir, installJSONFile), i.layout.PIDFile(), i.layout.LockPath()}
 	if migrated, _ := i.layout.sharedConfig(); !migrated {
 		paths = append(paths, i.layout.ConfigPath())
 	}
@@ -162,30 +188,4 @@ func (i *Installer) checkSharedRootEntries() error {
 		}
 	}
 	return nil
-}
-
-// rootOwnSharedBinary keeps the binary in the shared application root owned
-// by root with mode 0755. Root runs it (sudo gpuworks upgrade, and supervisor
-// hooks that run before the service as root), so a service account that could
-// rewrite it in place would become root. Elsewhere the binary belongs to the
-// service account with the rest of the dedicated tree.
-func (i *Installer) rootOwnSharedBinary(ctx context.Context) error {
-	if !i.installedInSharedRoot() {
-		return nil
-	}
-	bin := i.layout.Binary()
-	info, err := os.Lstat(bin)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() || pathtrust.LinkCount(info) > 1 {
-		return fmt.Errorf("installed binary %s must be a regular file with a single link", bin)
-	}
-	if err := i.deps.Run.Run(ctx, Command{Path: "chown", Args: []string{"-h", "0:0", bin}, Sudo: true}); err != nil {
-		return err
-	}
-	return i.deps.Run.Run(ctx, Command{Path: "chmod", Args: []string{fmt.Sprintf("%04o", binaryMode), bin}, Sudo: true})
 }

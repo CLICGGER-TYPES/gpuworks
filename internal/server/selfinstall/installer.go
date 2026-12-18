@@ -28,9 +28,19 @@ type Installer struct {
 	// layoutChanges are the layout migrations this run made, waiting to be
 	// recorded in the install history (see recordLayoutChanges).
 	layoutChanges []LayoutChange
+	// layoutChecks are coded, parameterized check results from inspecting or
+	// migrating the root-owned install layout (ADR 0067).
+	layoutChecks []LayoutCheckResult
 	// sharedRootMigrated says this run moved the shared root to root's
 	// ownership, so a later refusal cannot claim nothing was changed.
 	sharedRootMigrated bool
+	// rootOwnedMigrated says this run moved a dedicated install directory to
+	// root's ownership, so a later refusal cannot claim nothing was changed.
+	rootOwnedMigrated bool
+	// stagePrivate forces command-line upgrades to stage the release in a
+	// private 0700 directory inside the root-owned install dir rather than
+	// the service-owned tmp/.
+	stagePrivate bool
 	// systemdSearchPaths are where uninstall looks for the unit's drop-ins
 	// (CheckUninstallServiceOverrides); empty is systemd's standard paths.
 	systemdSearchPaths []string

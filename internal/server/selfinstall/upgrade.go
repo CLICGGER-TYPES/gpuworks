@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 	"gpuworks.ai/gpuworks/internal/version"
 )
@@ -74,6 +76,9 @@ type UpgradeReport struct {
 	// FinishedRestore is the snapshot of an interrupted rollback this run
 	// finished instead of upgrading (docs/adr/0108 decision 7).
 	FinishedRestore string
+	// LayoutChecks holds coded, parameterized check results from inspecting or
+	// migrating the root-owned install layout (ADR 0067).
+	LayoutChecks []LayoutCheckResult
 }
 
 // Upgrade replaces the installed binary with the release the channel (or a
@@ -96,6 +101,7 @@ func (i *Installer) Upgrade(ctx context.Context, req UpgradeRequest) (UpgradeRep
 	if err := i.refuseClusterMember("upgrade"); err != nil {
 		return UpgradeReport{}, err
 	}
+	i.stagePrivate = i.requiresRootOwnedLayout(inst.Mode, inst.ServiceUser)
 	req.Addr = installedProbeAddr(inst.Config)
 
 	unlock, err := i.lockUpgrade(ctx)
@@ -136,7 +142,11 @@ func (i *Installer) Upgrade(ctx context.Context, req UpgradeRequest) (UpgradeRep
 
 	local := strings.TrimSpace(inst.ReleaseID)
 	if local == "" {
-		local = version.Version
+		if inst.BinaryUntrusted {
+			local = "unknown"
+		} else {
+			local = version.Version
+		}
 	}
 	report := UpgradeReport{
 		From: local, To: target, Commit: src.Commit, BuiltAt: src.BuiltAt,
@@ -147,12 +157,14 @@ func (i *Installer) Upgrade(ctx context.Context, req UpgradeRequest) (UpgradeRep
 	// as a whole; what this layer narrates is progress.
 	if local == target {
 		report.UpToDate = true
+		report.LayoutChecks = i.copyLayoutChecks()
 		return report, nil
 	}
 	// A channel switch (nightly to release) can offer a release older than the
 	// running build; that is not an upgrade, and only --force installs it.
 	if target == src.ReleaseID && src.newerThan != nil && !src.newerThan(local, inst.BuiltAt) && !req.Force {
 		report.UpToDate, report.AheadOfChannel = true, true
+		report.LayoutChecks = i.copyLayoutChecks()
 		return report, nil
 	}
 	// Data a newer release wrote refuses an older one even under --force
@@ -162,18 +174,21 @@ func (i *Installer) Upgrade(ctx context.Context, req UpgradeRequest) (UpgradeRep
 			return UpgradeReport{}, err
 		}
 	}
-	if !req.Force {
+	if !req.Force && !inst.BinaryUntrusted {
 		if err := checkLocalVersion(local); err != nil {
 			return UpgradeReport{}, err
 		}
 	}
 	if req.Check {
 		report.Checked = true
+		report.LayoutChecks = i.copyLayoutChecks()
 		return report, nil
 	}
 	if err := i.runUpgrade(ctx, req, inst, src, &report); err != nil {
+		report.LayoutChecks = i.copyLayoutChecks()
 		return report, err
 	}
+	report.LayoutChecks = i.copyLayoutChecks()
 	return report, nil
 }
 
@@ -193,18 +208,20 @@ func checkLocalVersion(local string) error {
 // runUpgrade performs the replacement, rolling back when the new binary does
 // not come up.
 func (i *Installer) runUpgrade(ctx context.Context, req UpgradeRequest, inst installation, src upgradeSource, report *UpgradeReport) error {
-	if err := i.migrateLegacySharedRoot(ctx, inst.ServiceUser); err != nil {
-		return err
-	}
-	i.recordLayoutChanges(ctx, inst.Mode)
-	if i.layout.InSharedRoot() {
-		roots, err := i.permissionRoots()
+	rootOwned := i.requiresRootOwnedLayout(inst.Mode, inst.ServiceUser)
+	if rootOwned {
+		if err := i.migrateLegacyInstallRoot(ctx, inst.Mode, inst.ServiceUser); err != nil {
+			return err
+		}
+		i.recordLayoutChanges(ctx, inst.Mode)
+		roots, err := i.permissionRootsFor(true)
 		if err != nil {
 			return err
 		}
 		if err := i.checkGroupSharingACLs(roots); err != nil {
 			return err
 		}
+		i.stagePrivate = true
 	}
 	// A host can carry more than one installation; naming the one this run
 	// acts on is what tells an operator they picked the wrong one.
@@ -230,7 +247,7 @@ func (i *Installer) runUpgrade(ctx context.Context, req UpgradeRequest, inst ins
 	if err != nil {
 		return err
 	}
-	if err := i.checkEdition(ctx, staged, report.To, req.AllowEditionChange, false); err != nil {
+	if err := i.checkEdition(ctx, staged, report.To, req.AllowEditionChange, false, inst.BinaryUntrusted); err != nil {
 		return fmt.Errorf("%w; %s", err, i.changedSoFar())
 	}
 	// A build with stopped-service steps asks the staged release for its
@@ -251,17 +268,19 @@ func (i *Installer) runUpgrade(ctx context.Context, req UpgradeRequest, inst ins
 	// it must be able to start even if one of those was removed by hand. An
 	// upgrade runs as root, so any directory it just recreated has to be handed
 	// back to the service account before the service is asked to use it.
-	if err := i.prepareDirs(ctx); err != nil {
+	if err := i.prepareDirs(ctx, rootOwned); err != nil {
 		return err
 	}
-	if moved, err := i.isolateSharedConfig(ctx, nil); err != nil {
+	moved, err := i.isolateSharedConfig(ctx, nil, rootOwned)
+	if err != nil {
 		return err
-	} else if moved {
+	}
+	if moved {
 		i.noteSharedConfigMove()
 	}
 	if migrated, err := i.layout.sharedConfig(); err != nil {
 		return err
-	} else if migrated {
+	} else if migrated && (i.layout.InSharedRoot() || moved || i.unitNeedsConfigUpdate(inst.Mode)) {
 		// The config archive member remains server.yaml, but both this
 		// supervisor and rollback must use the writable private path.
 		// Reapply even after an earlier attempt published the alias but
@@ -281,9 +300,10 @@ func (i *Installer) runUpgrade(ctx context.Context, req UpgradeRequest, inst ins
 	if err := i.rewriteUnitForHooks(ctx, svc); err != nil {
 		return fmt.Errorf("%w; the installed binary was not replaced", err)
 	}
-	if err := i.chownTree(ctx, inst.ServiceUser); err != nil {
+	if err := i.chownTreeWithOptions(ctx, inst.ServiceUser, !inst.BinaryUntrusted); err != nil {
 		return err
 	}
+	i.recordLayoutChanges(ctx, inst.Mode)
 	wasActive := svc.Active(ctx)
 	i.io.Say("stopping the service")
 	if err := svc.Stop(ctx); err != nil {
@@ -325,7 +345,7 @@ func (i *Installer) runUpgrade(ctx context.Context, req UpgradeRequest, inst ins
 	// once the snapshot holds what they replace, and a failure rolls back.
 	if err := i.reapplyInstallHooks(ctx, svc); err != nil {
 		cause := fmt.Errorf("install hooks: %w", err)
-		i.rollback(ctx, svc, inst.ServiceUser, backup, req.Addr, report, cause)
+		i.rollback(ctx, svc, inst, backup, req.Addr, report, cause)
 		return fmt.Errorf("upgrade to %s failed before the binary was replaced and was rolled back to %s (backup: %s): %w",
 			report.To, report.From, backup, cause)
 	}
@@ -335,9 +355,13 @@ func (i *Installer) runUpgrade(ctx context.Context, req UpgradeRequest, inst ins
 
 	cause := i.applyAndCheck(ctx, svc, staged, req.Addr, report.To)
 	if cause != nil {
-		i.rollback(ctx, svc, inst.ServiceUser, backup, req.Addr, report, cause)
+		i.rollback(ctx, svc, inst, backup, req.Addr, report, cause)
 		return fmt.Errorf("upgrade to %s failed and was rolled back to %s (backup: %s): %w",
 			report.To, report.From, backup, cause)
+	}
+	if inst.BinaryUntrusted && rootOwned {
+		i.recordUntrustedBinaryReplaced(i.layout.Binary())
+		i.recordLayoutChanges(ctx, inst.Mode)
 	}
 	i.finishUpgrade(ctx, req, report)
 	return nil
@@ -367,8 +391,10 @@ func (i *Installer) applyAndCheck(ctx context.Context, svc Service, staged, addr
 }
 
 // rollback restores the snapshot and restarts the previous version, recording
-// the failure in the audit log.
-func (i *Installer) rollback(ctx context.Context, svc Service, serviceUser, backup, addr string, report *UpgradeReport, cause error) {
+// the failure in the audit log. When the pre-upgrade binary failed the
+// root-executable trust check, rollback restores it without blessing it as
+// root-owned 0755 and warns the operator to replace it from a verified package.
+func (i *Installer) rollback(ctx context.Context, svc Service, inst installation, backup, addr string, report *UpgradeReport, cause error) {
 	i.io.Warn("upgrade failed: %v", cause)
 	// A new version that started but never became healthy still holds the
 	// database; a replicated one cannot be put back under it (docs/adr/0108).
@@ -384,7 +410,7 @@ func (i *Installer) rollback(ctx context.Context, svc Service, serviceUser, back
 	}
 	i.io.Warn("restoring %s", backup)
 	report.RolledBack = true
-	restoreErr := i.restoreBackup(backup)
+	restoreErr := i.restoreBackupWithOptions(backup, inst.BinaryUntrusted)
 	// As the console's rollback records it: the snapshot is back, whether or
 	// not the previous version then came up.
 	restored := restoreErr == nil
@@ -394,7 +420,19 @@ func (i *Installer) rollback(ctx context.Context, svc Service, serviceUser, back
 		// them; the tree is handed back before the service is started again,
 		// with the history the failure is about to be recorded in.
 		_ = i.createHistory(ctx, i.layout.HistoryPath(), 0o600)
-		restoreErr = i.chownTree(ctx, serviceUser)
+		restoreErr = i.chownTreeWithOptions(ctx, inst.ServiceUser, !inst.BinaryUntrusted)
+		if restoreErr == nil && inst.BinaryUntrusted {
+			i.recordLayoutCheck(LayoutCheckResult{
+				ID:     CheckIDInstallBinaryOwnership,
+				Status: proto.CheckWarn,
+				Code:   messages.CheckInstallBinaryUntrusted,
+				Params: map[string]any{"path": i.layout.Binary(), "reason": "rollback_untrusted_legacy"},
+				Message: fmt.Sprintf("rolled back to legacy untrusted binary %s without marking it root-owned; replace it with `sudo <new-pkg>/gpuworks install --dir %s`",
+					i.layout.Binary(), i.layout.Dir),
+			})
+			i.io.Warn("warning: rolled back to a binary from an untrusted legacy layout; %s was NOT marked root-owned — replace it with a verified package via `sudo <new-pkg>/gpuworks install --dir %s`",
+				i.layout.Binary(), i.layout.Dir)
+		}
 	}
 	if restoreErr == nil {
 		restoreErr = svc.Start(ctx)
@@ -475,4 +513,23 @@ func (i *Installer) finishInterruptedRestore(ctx context.Context, inst installat
 		return report, err
 	}
 	return report, nil
+}
+
+// unitNeedsConfigUpdate reports whether the installed supervisor definition
+// still points at a path other than i.layout.ConfigPath().
+func (i *Installer) unitNeedsConfigUpdate(mode string) bool {
+	if mode != ModeSystemd {
+		return true
+	}
+	unit, err := os.ReadFile(i.layout.UnitPath())
+	if err != nil {
+		return true
+	}
+	want := "ExecStart=" + systemdArgs([]string{i.layout.Binary(), "serve", "--config", i.layout.ConfigPath()})
+	for _, line := range unitLines(unit) {
+		if line == want {
+			return false
+		}
+	}
+	return true
 }
