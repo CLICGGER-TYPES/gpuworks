@@ -4,6 +4,7 @@ import { formatBytes } from "../../format";
 import { formatTime } from "../../i18n/datetime";
 import { Button } from "../ui/button";
 import { HelpTip } from "../../ui-kit/HelpTip";
+import { MemorySinceNote } from "../MemorySinceNote";
 
 // Runtime observations supplement the existing target-side progress ledger.
 // Their absence never means that the transfer failed or that its bytes are zero.
@@ -56,5 +57,6 @@ export function PeerTransferDetails({ transferId, transferErrorCode, showEmptyFi
     {!observation && !waiting && showEmptyFields && <p role="status">{t("peerTransfer.unknown")}</p>}
     <p className="flex items-center gap-1 text-label text-fg-muted">{t("peerTransfer.serverBudget")}: {formatBytes(data.policy.rate_limit_bps)}/s · {t("peerTransfer.active", { active: data.active_relay_count, max: data.policy.max_active })}<HelpTip content={t("peerTransfer.accountingHelp")} /></p>
     <p className="text-label text-fg-muted">{t("peerTransfer.history")}</p>
+    <MemorySinceNote scope={data} />
   </section>;
 }

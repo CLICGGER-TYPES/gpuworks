@@ -7,6 +7,7 @@ import { HelpTip } from "../ui-kit/HelpTip";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import CopyButton from "./CopyButton";
+import { MemorySinceNote } from "./MemorySinceNote";
 import { useSessionUser } from "./sessionUser";
 
 // An Agent refused for its credential retries every five minutes, so a source
@@ -139,6 +140,7 @@ function UserRejectedAgentsNotice({ storageKey, closedBeforeUser, onCloseBeforeU
     </>}>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
       <span data-part="facts">{line}</span>
+      <MemorySinceNote scope={data} inline className="text-fg-muted" />
       <Popover>
         <PopoverTrigger render={<Button variant="link" size="sm">{t("rejects.howTo")}</Button>} />
         <PopoverContent align="start" className="flex max-w-[560px] flex-col gap-2" aria-label={t("rejects.howTo")}>

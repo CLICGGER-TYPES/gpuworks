@@ -1,5 +1,22 @@
+import type { MemoryScope } from "../api/memoryScope";
 import { lastSessionChange, subscribeSessionChanges } from "../session";
 import { CHANGE_STREAM_IDLE_MS, CHANGE_STREAM_KEEPALIVE_EVENT } from "./keepalive";
+
+function parseConnectedOrigin(data: string): MemoryScope | null | undefined {
+  try {
+    const parsed = JSON.parse(data) as { reason?: unknown; since?: unknown; since_reason?: unknown };
+    if (parsed.reason !== "connected") return undefined;
+    if (typeof parsed.since === "string" && parsed.since) {
+      return {
+        since: parsed.since,
+        since_reason: typeof parsed.since_reason === "string" ? parsed.since_reason : undefined,
+      };
+    }
+    return null;
+  } catch {
+    return undefined;
+  }
+}
 
 type ChangeStream = {
   addEventListener(topic: string, listener: EventListener): void;
@@ -18,7 +35,11 @@ export type ChangeStreamState = "open" | "down";
  * after a growing wait, or at once on retryNow. One that went silent after
  * its keepalive (keepalive.ts) is closed and opened again at once.
  */
-function nativeStream(onError: (response?: Response) => void, onState: (state: ChangeStreamState) => void): ChangeStream {
+function nativeStream(
+  onError: (response?: Response) => void,
+  onState: (state: ChangeStreamState) => void,
+  onOrigin: (origin: MemoryScope | null) => void,
+): ChangeStream {
   const listeners = new Map<string, Set<EventListener>>();
   let source: EventSource | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -29,6 +50,13 @@ function nativeStream(onError: (response?: Response) => void, onState: (state: C
   let watched = false;
   let idle: ReturnType<typeof setTimeout> | undefined;
   const stopWatching = () => { watched = false; clearTimeout(idle); idle = undefined; };
+  const nodeOrigin: EventListener = (event) => {
+    if (event.currentTarget !== source) return;
+    const raw = (event as MessageEvent<string>).data;
+    if (typeof raw !== "string") return;
+    const next = parseConnectedOrigin(raw);
+    if (next !== undefined) onOrigin(next);
+  };
   const frame: EventListener = (event) => {
     if (event.currentTarget !== source) return;
     watched ||= event.type === CHANGE_STREAM_KEEPALIVE_EVENT;
@@ -50,6 +78,7 @@ function nativeStream(onError: (response?: Response) => void, onState: (state: C
     const current = new EventSource("/api/v1/events");
     source = current;
     current.addEventListener(CHANGE_STREAM_KEEPALIVE_EVENT, frame);
+    current.addEventListener("node", nodeOrigin);
     for (const [topic, handlers] of listeners) {
       current.addEventListener(topic, frame);
       for (const handler of handlers) current.addEventListener(topic, handler);
@@ -98,8 +127,12 @@ function nativeStream(onError: (response?: Response) => void, onState: (state: C
 }
 
 /** Fall back to one native stream per page when the browser cannot run a shared worker. */
-export function openChangeStream(onError: (response?: Response) => void, onState: (state: ChangeStreamState) => void = () => {}): ChangeStream {
-  if (typeof SharedWorker === "undefined") return nativeStream(onError, onState);
+export function openChangeStream(
+  onError: (response?: Response) => void,
+  onState: (state: ChangeStreamState) => void = () => {},
+  onOrigin: (origin: MemoryScope | null) => void = () => {},
+): ChangeStream {
+  if (typeof SharedWorker === "undefined") return nativeStream(onError, onState, onOrigin);
 
   const listeners = new Map<string, Set<EventListener>>();
   const events = new EventTarget();
@@ -124,7 +157,7 @@ export function openChangeStream(onError: (response?: Response) => void, onState
   function useNative() {
     disconnect();
     if (closed) return;
-    fallback = nativeStream(onError, onState);
+    fallback = nativeStream(onError, onState, onOrigin);
     for (const [topic, handlers] of listeners) for (const handler of handlers) fallback.addEventListener(topic, handler);
   }
   function connect() {
@@ -143,6 +176,10 @@ export function openChangeStream(onError: (response?: Response) => void, onState
         }
         if (data.stream) {
           onState(data.stream === "open" ? "open" : "down");
+          return;
+        }
+        if ("origin" in data) {
+          onOrigin((data.origin as MemoryScope | null) ?? null);
           return;
         }
         const event = new MessageEvent<string>(data.topic, { data: data.data });

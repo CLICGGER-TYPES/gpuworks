@@ -5,8 +5,9 @@ import "time"
 // PeerTransferSnapshot describes this server process's observed peer attempts.
 // It does not decide whether the destination resource is ready.
 type PeerTransferSnapshot struct {
-	ObservedAt       time.Time                 `json:"observed_at"`
-	ServerStartedAt  *time.Time                `json:"server_started_at,omitempty"`
+	ObservedAt      time.Time  `json:"observed_at"`
+	ServerStartedAt *time.Time `json:"server_started_at,omitempty"`
+	MemoryScope
 	Scope            string                    `json:"scope"`
 	Policy           PeerRelayPolicy           `json:"policy"`
 	ActiveRelayCount int                       `json:"active_relay_count"`

@@ -1,6 +1,8 @@
 {
   "acknowledge": "已知晓",
   "liveUpdatesDown": "实时更新已断开，页面内容可能不是最新的。正在自动重新连接。",
+  "liveUpdatesSinceLeaderChange": "实时更新：自 {{time}}（换主）起。",
   "reconnectNow": "立即重连",
-  "reminders": "平台提醒"
+  "reminders": "平台提醒",
+  "sinceLeaderChange": "自 {{time}}（换主）起"
 }

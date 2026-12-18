@@ -11,6 +11,7 @@ export type * from "./storageTypes";
 export type * from "./agentUpgradesTypes";
 export type { MonitorRange } from "./monitorRange";
 export * from "./api/http";
+export * from "./api/memoryScope";
 export * from "./api/connectionTest";
 export * from "./api/server";
 export * from "./api/auth";

@@ -272,8 +272,47 @@ test("the shared worker's stream reopens at once after 4 s of silence that follo
     await flush();
     assert.equal(gateway.connections.length, 1);
     assert.equal(states().at(-1), "open");
+
+    // Leader failover: a retryable end event reconnects within <= 3 s and
+    // forwards the new leader term's origin to subscribed pages.
+    const origins = () => messages.filter((m) => typeof m === "object" && m !== null && "origin" in m).map((m) => (m as { origin: unknown }).origin);
+    const beforeFailover = gateway.connections.length;
+    const fourth = gateway.latest();
+    fourth.send('{"code":"CLUSTER_LEADER_CHANGING","error":"changing","retry":true}', "end");
+    fourth.end();
+    await flush();
+    t.mock.timers.tick(3_000);
+    await flush();
+    assert.equal(gateway.connections.length, beforeFailover + 1, "reconnected to the new leader within 3 s");
+    const newLeader = gateway.latest();
+    newLeader.send('{"reason":"connected","since":"2026-12-18T10:15:00Z","since_reason":"leader_change"}', "node");
+    await flush();
+    assert.deepEqual(origins().at(-1), { since: "2026-12-18T10:15:00Z", since_reason: "leader_change" });
   } finally {
     if (original) Object.defineProperty(globalThis, "self", original);
     else Reflect.deleteProperty(globalThis, "self");
+  }
+});
+
+test("the native fallback forwards leader-change origin and reconnects within 3 s after a refusal", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(Math, "random", () => 1);
+  const origins: unknown[] = [];
+  const stream = openChangeStream(() => {}, () => {}, (origin) => origins.push(origin));
+  try {
+    stream.addEventListener("node", () => {});
+    const first = EventSourceFixture.sources.at(-1)!;
+    first.opened();
+    first.emit("node", '{"reason":"connected"}');
+    assert.deepEqual(origins, [null]);
+    first.fail(EventSourceFixture.CLOSED);
+    t.mock.timers.tick(3_000);
+    assert.equal(EventSourceFixture.sources.length, 2, "native fallback reconnects within 3 s");
+    const second = EventSourceFixture.sources.at(-1)!;
+    second.opened();
+    second.emit("node", '{"reason":"connected","since":"2026-12-18T10:15:00Z","since_reason":"leader_change"}');
+    assert.deepEqual(origins.at(-1), { since: "2026-12-18T10:15:00Z", since_reason: "leader_change" });
+  } finally {
+    stream.close();
   }
 });

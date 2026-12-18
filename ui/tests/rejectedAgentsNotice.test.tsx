@@ -24,8 +24,8 @@ await i18n.use(initReactI18next).init({
   lng: "en",
   fallbackLng: "en",
   resources: {
-    en: { nodes: locale("en", "nodes"), common: locale("en", "common") },
-    zh: { nodes: locale("zh", "nodes"), common: locale("zh", "common") },
+    en: { nodes: locale("en", "nodes"), common: locale("en", "common"), consoleBanners: locale("en", "consoleBanners") },
+    zh: { nodes: locale("zh", "nodes"), common: locale("zh", "common"), consoleBanners: locale("zh", "consoleBanners") },
   },
   defaultNS: "nodes",
   interpolation: { escapeValue: false },
@@ -35,7 +35,7 @@ const { act, cleanup, fireEvent, render, screen, waitFor, within } = await impor
 const userEvent = (await import("@testing-library/user-event")).default;
 const { api } = await import("../src/api.ts");
 const { default: RejectedAgentsNotice, rejectedAgents } = await import("../src/components/RejectedAgentsNotice.tsx");
-const { formatTime } = await import("../src/i18n/datetime.ts");
+const { formatClock, formatTime } = await import("../src/i18n/datetime.ts");
 const { SessionUserContext } = await import("../src/components/sessionUser.ts");
 
 const original = api.agentRejects;
@@ -345,4 +345,32 @@ test("a close made before the user is known is not handed to the next user of th
   view.rerender(tree(102));
   assert.ok(await screen.findByText(en.summary.replace("{{count}}", "1")), "user 102 never closed it");
   assert.equal(window.localStorage.getItem("gpuworks.rejects-notice.102"), null);
+});
+
+test("leader-change origin is shown on cluster leaders in en and zh, and omitted on single servers", async () => {
+  const since = new Date(Date.now() - 5 * 60_000).toISOString();
+  const event = reject("192.0.2.230:41374", "891e71d7", 1);
+
+  api.agentRejects = (async () => list([event])) as never;
+  const single = mount();
+  assert.ok(await screen.findByText(en.summary.replace("{{count}}", "1")));
+  assert.equal(single.container.querySelector('[data-part="memory-since"]'), null);
+  single.unmount();
+
+  api.agentRejects = (async () => ({ ...list([event]), since, since_reason: "leader_change" })) as never;
+  const clusterEn = mount();
+  assert.ok(await screen.findByText(en.summary.replace("{{count}}", "1")));
+  assert.equal(
+    clusterEn.container.querySelector('[data-part="memory-since"]')?.textContent,
+    `Since ${formatClock(since)} (leader change)`,
+  );
+  clusterEn.unmount();
+
+  await i18n.changeLanguage("zh");
+  const clusterZh = mount();
+  assert.ok(await screen.findByText((locale("zh", "nodes").rejects as Record<string, string>).summary.replace("{{count}}", "1")));
+  assert.equal(
+    clusterZh.container.querySelector('[data-part="memory-since"]')?.textContent,
+    `自 ${formatClock(since)}（换主）起`,
+  );
 });

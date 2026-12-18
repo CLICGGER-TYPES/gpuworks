@@ -5,9 +5,18 @@ import (
 	"net/http"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+// streamConnectedEvent is the initial node event payload sent when /api/v1/events
+// opens. On a single server MemoryScope is omitted so the wire payload stays
+// {"reason":"connected"}.
+type streamConnectedEvent struct {
+	Reason string `json:"reason"`
+	dto.MemoryScope
+}
 
 // nodeStatusWindow bounds how often one stream forwards routine node status
 // reports. Every agent reports once a minute, so a thousand nodes would
@@ -65,7 +74,7 @@ func (a *apiHandlers) events(w http.ResponseWriter, r *http.Request) {
 	// Prime the client so it does an initial fetch on connect, and show it at
 	// once that this stream sends keepalives (the console only watches for
 	// silence on a stream that has sent a ping).
-	writeSSE(w, "node", map[string]string{"reason": "connected"})
+	writeSSE(w, "node", streamConnectedEvent{Reason: "connected", MemoryScope: a.memoryScope()})
 	_, _ = w.Write(pingFrame)
 	fl.Flush()
 

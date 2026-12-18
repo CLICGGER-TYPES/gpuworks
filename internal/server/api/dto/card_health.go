@@ -19,6 +19,7 @@ type CardHealthChecks struct {
 	// Summary counts the cells in each check status.
 	Summary map[string]int    `json:"summary"`
 	Notice  *CardHealthNotice `json:"notice,omitempty"`
+	MemoryScope
 }
 
 // CardHealthNoticeInfo and CardHealthNoticeWarning are the notice's wire levels.

@@ -270,3 +270,40 @@ func TestCurrentWithoutGraceEndsTheCallsWithTheTerm(t *testing.T) {
 		t.Fatal("the calls' context outlived the term")
 	}
 }
+
+func TestCurrentRecordsTermStartAndClearsBetweenTerms(t *testing.T) {
+	c := &Current{}
+	if !c.StartedAt().IsZero() {
+		t.Fatalf("StartedAt before any term = %v, want zero", c.StartedAt())
+	}
+	runOne := func() time.Time {
+		before := time.Now().UTC()
+		ctx, end := context.WithCancel(context.Background())
+		seen := make(chan time.Time, 1)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			c.RunTerm(ctx, []Worker{Leader("w", kept, func(ctx context.Context) {
+				seen <- c.StartedAt()
+				<-ctx.Done()
+			})}, nil)
+		}()
+		got := <-seen
+		after := time.Now().UTC()
+		if got.IsZero() || got.Location() != time.UTC || got.Before(before) || got.After(after) {
+			t.Fatalf("StartedAt during term = %v (%v), want UTC within [%v, %v]", got, got.Location(), before, after)
+		}
+		end()
+		<-done
+		if !c.StartedAt().IsZero() {
+			t.Fatalf("StartedAt after term ended = %v, want zero", c.StartedAt())
+		}
+		return got
+	}
+	first := runOne()
+	time.Sleep(2 * time.Millisecond)
+	second := runOne()
+	if !second.After(first) {
+		t.Fatalf("second term StartedAt (%v) did not advance past first (%v)", second, first)
+	}
+}

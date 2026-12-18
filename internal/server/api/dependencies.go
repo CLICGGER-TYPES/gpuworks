@@ -299,6 +299,10 @@ type HealthHooks struct {
 	// MemberAnswers is what a control-plane cluster member says of itself on
 	// the authenticated /api/v1/healthz; nil on a server that is no member.
 	MemberAnswers func(context.Context) dto.MemberAnswers
+	// LeaderTermSince is when this control-plane cluster member's current
+	// leadership term began (zero outside a term, nil on a single server), for
+	// reads answered from process memory (ADR 0120 decision 8).
+	LeaderTermSince func() time.Time
 }
 
 // PeerSyncHooks groups explicitly sourced model/image operations

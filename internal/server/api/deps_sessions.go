@@ -161,6 +161,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"Extensions.SignIns":                       memberNone,
 	"FetchModelMeta":                           memberNone,
 	"ForgetInitialCredentials":                 memberNone,
+	"Health.LeaderTermSince":                   memberNone, // when this cluster member's leadership term began
 	"Health.MemberAnswers":                     memberNone, // the control-plane cluster member's own answers
 	"Health.SessionCount":                      memberRead,
 	"ImageExists":                              memberCall,

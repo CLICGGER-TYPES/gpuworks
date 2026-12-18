@@ -50,5 +50,6 @@ func (a *apiHandlers) peerTransferSnapshot(w http.ResponseWriter, r *http.Reques
 		}
 		snapshot.Active = selected
 	}
+	snapshot.MemoryScope = a.memoryScope()
 	writeJSON(w, http.StatusOK, snapshot)
 }

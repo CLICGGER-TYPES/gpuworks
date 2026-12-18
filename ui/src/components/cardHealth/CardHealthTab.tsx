@@ -8,6 +8,7 @@ import { Skeleton } from "../ui/skeleton";
 import CheckCell from "./CheckCell";
 import CheckDetail from "./CheckDetail";
 import HealthRecords from "./HealthRecords";
+import { MemorySinceNote } from "../MemorySinceNote";
 import { HealthBanner } from "./NodeHealthTab";
 import { checkName, codeText, periodText, statusName } from "./text";
 import { useCardHealthChecks, useCardHealthRecords } from "./useCardHealth";
@@ -34,6 +35,7 @@ export default function CardHealthTab({ nodeUUID, card, cardLabel }: { nodeUUID:
       {checks.error && <Notice tone="danger" title={checks.error} />}
       {!data && !checks.error && <div className="flex flex-col gap-3"><Skeleton className="h-4 w-2/5" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-3/5" /></div>}
       {data && <HealthBanner data={data} />}
+      {data && <MemorySinceNote scope={data} />}
       {row && (
         <InfoItemGroup role="list">
           {row.cells.map((cell) => {

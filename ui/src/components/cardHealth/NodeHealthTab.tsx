@@ -5,6 +5,7 @@ import type { CardHealthCard, CardHealthChecks } from "../../api";
 import CheckCell from "./CheckCell";
 import CheckDetail from "./CheckDetail";
 import HealthRecords from "./HealthRecords";
+import { MemorySinceNote } from "../MemorySinceNote";
 import { checkHelp, checkName, periodText } from "./text";
 import { useCardHealthChecks, useCardHealthRecords } from "./useCardHealth";
 
@@ -45,6 +46,7 @@ export default function NodeHealthTab({ nodeUUID }: { nodeUUID: string }) {
       {data && (
         <>
           <HealthBanner data={data} />
+          <MemorySinceNote scope={data} />
           {data.cards.length > 0 && (
             <>
               <Typography.Text type="secondary">

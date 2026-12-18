@@ -6,11 +6,13 @@ import { createI18n } from "./helpers/dom.ts";
 import type { PeerTransferSnapshot } from "../src/peerTransferTypes.ts";
 import type { ImageCatalogEntry, ImageNode } from "../src/api.ts";
 
-const { i18n, locale } = await createI18n(["common", "images"]);
+const { i18n, locale } = await createI18n(["common", "images", "consoleBanners"]);
+const zhBundle = await createI18n(["common", "images", "consoleBanners"], "zh");
 const copy = locale.common.peerTransfer;
 const { cleanup, fireEvent, render, screen, within } = await import("@testing-library/react");
 const { default: userEvent } = await import("@testing-library/user-event");
 const { api } = await import("../src/api.ts");
+const { formatClock } = await import("../src/i18n/datetime.ts");
 const { PeerTransferDetails } = await import("../src/components/peerTransfer/PeerTransferDetails.tsx");
 const { default: ImageNodeTable } = await import("../src/pages/images/ImageNodeTable.tsx");
 const original = api.peerTransfers;
@@ -192,4 +194,26 @@ test("persisted busy wait stays visible between attempts without inventing a tra
  assert.equal(screen.queryByText(copy.unknown), null);
  assert.equal(screen.queryByText(copy.relay), null);
  assert.equal(screen.queryByText(copy.forwarded), null);
+});
+
+test("leader-change origin is displayed on peer transfer observations in en and zh and omitted on single servers", async () => {
+  const since = new Date(Date.now() - 3 * 60_000).toISOString();
+
+  api.peerTransfers = async () => snapshot();
+  show();
+  await screen.findByText(copy.relay);
+  assert.equal(document.querySelector('[data-part="memory-since"]'), null);
+  cleanup();
+
+  api.peerTransfers = async () => ({ ...snapshot(), active: [], since, since_reason: "leader_change" });
+  show();
+  await screen.findByText(copy.unknown);
+  assert.equal(
+    document.querySelector('[data-part="memory-since"]')?.textContent,
+    `Since ${formatClock(since)} (leader change)`,
+  );
+  cleanup();
+
+  render(<I18nextProvider i18n={zhBundle.i18n}><PeerTransferDetails transferId="a/b" /></I18nextProvider>);
+  await screen.findByText(`自 ${formatClock(since)}（换主）起`);
 });

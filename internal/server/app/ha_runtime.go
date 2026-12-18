@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/controller"
@@ -121,4 +122,14 @@ func clusterDrainProbe(probe controller.DrainProbe, ha haRuntime) controller.Dra
 		return probe
 	}
 	return controller.WithTermDrainIdleWindow(probe, controller.DefaultTermDrainIdleWindow)
+}
+
+// leaderTermSince reports when this control-plane cluster member's current
+// leadership term began for memory-only reads (ADR 0120 decision 8). On a
+// single server it returns nil so responses omit the term-start fields.
+func (a *App) leaderTermSince() func() time.Time {
+	if a.ha == nil || !a.ha.clusterMember() {
+		return nil
+	}
+	return a.terms.StartedAt
 }

@@ -234,8 +234,9 @@ type Current struct {
 	// run: the term's final-write limit, so the writes a worker makes as it
 	// stops land while the database answers, and a worker whose database
 	// does not answer still returns within it. Zero ends them with the term.
-	Grace time.Duration
-	calls atomic.Pointer[context.Context]
+	Grace     time.Duration
+	calls     atomic.Pointer[context.Context]
+	startedAt atomic.Int64
 }
 
 // Context is the context of the calls of the term running now, nil between
@@ -247,6 +248,16 @@ func (c *Current) Context() context.Context {
 		return *calls
 	}
 	return nil
+}
+
+// StartedAt is the UTC wall-clock time when the current leadership term began,
+// or the zero time between terms.
+func (c *Current) StartedAt() time.Time {
+	ns := c.startedAt.Load()
+	if ns == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, ns).UTC()
 }
 
 // RunTerm is RunTerm with c naming ctx's term until every worker has
@@ -266,5 +277,11 @@ func (c *Current) RunTerm(ctx context.Context, workers []Worker, trace Trace) {
 	held := &calls
 	c.calls.Store(held)
 	defer c.calls.CompareAndSwap(held, nil)
+	started := time.Now().UTC().UnixNano()
+	if started == 0 {
+		started = 1
+	}
+	c.startedAt.Store(started)
+	defer c.startedAt.CompareAndSwap(started, 0)
 	RunTerm(ctx, workers, trace)
 }

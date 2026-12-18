@@ -1,9 +1,10 @@
 import type { AgentUpgradeCreate, AgentUpgradeItem, AgentUpgradePage, AgentUpgradePreview, AgentUpgradeRun } from "../../agentUpgradesTypes";
 import { getJSON, sendJSON, type List } from "../http";
+import type { MemoryScope } from "../memoryScope";
 import type { AgentFleetSummary, AgentRejectEvent } from "../nodes";
 
 export const agentsApi = {
-  agentRejects: () => getJSON<List<AgentRejectEvent>>("/api/v1/agent/rejects"),
+  agentRejects: () => getJSON<List<AgentRejectEvent> & MemoryScope>("/api/v1/agent/rejects"),
   agentUpgradeErrors: () =>
     getJSON<Record<string, string>>("/api/v1/agent/upgrade-errors"),
   agentUpgradePreview: (body: { scope: "all" } | { node_uuids: string[] }) =>

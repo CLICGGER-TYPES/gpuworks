@@ -9,6 +9,7 @@ const zh = await createI18n(["consoleBanners"], "zh");
 const { act, cleanup, render, screen } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
 const { useEvents } = await import("../src/api.ts");
+const { formatClock } = await import("../src/i18n/datetime.ts");
 const ChangeStreamNotice = (await import("../src/app/ChangeStreamNotice.tsx")).default;
 
 // The shared worker as a page sees it: a port that receives the worker's
@@ -27,7 +28,7 @@ class WorkerFixture {
   say(data: unknown) { this.port.onmessage?.({ data }); }
 }
 Object.defineProperty(globalThis, "SharedWorker", { configurable: true, value: WorkerFixture });
-afterEach(() => { cleanup(); WorkerFixture.all = []; });
+afterEach(() => { cleanup(); WorkerFixture.all = []; window.sessionStorage.clear(); });
 
 function Page({ i18n }: { i18n: typeof en.i18n }) {
   useEvents("node", () => {});
@@ -67,3 +68,25 @@ test("a stream that is down and opens again within a second never shows the noti
   await wait(1200);
   assert.equal(screen.queryByRole("status"), null);
 });
+
+for (const { name, i18n, locale } of [{ name: "en", ...en }, { name: "zh", ...zh }]) {
+  const copy = locale.consoleBanners as Record<string, string>;
+  test(`(${name}) the change stream notice marks the leader-change origin, can be acknowledged, and returns on the next leader change`, async () => {
+    const firstSince = new Date(Date.now() - 2 * 60_000).toISOString();
+    const secondSince = new Date(Date.now() - 60_000).toISOString();
+    render(<Page i18n={i18n} />);
+    const worker = WorkerFixture.all.at(-1)!;
+    assert.equal(screen.queryByRole("status"), null, "single-server stream without origin shows nothing");
+
+    act(() => worker.say({ origin: { since: firstSince, since_reason: "leader_change" } }));
+    const wantFirst = copy.liveUpdatesSinceLeaderChange.replace("{{time}}", formatClock(firstSince));
+    assert.ok(screen.getByRole("status").textContent?.includes(wantFirst));
+
+    await userEvent.click(screen.getByRole("button", { name: copy.acknowledge }));
+    assert.equal(screen.queryByRole("status"), null, "acknowledged origin stays hidden");
+
+    act(() => worker.say({ origin: { since: secondSince, since_reason: "leader_change" } }));
+    const wantSecond = copy.liveUpdatesSinceLeaderChange.replace("{{time}}", formatClock(secondSince));
+    assert.ok(screen.getByRole("status").textContent?.includes(wantSecond), "a subsequent leader change shows again");
+  });
+}
