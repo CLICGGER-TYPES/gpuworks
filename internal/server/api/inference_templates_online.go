@@ -30,9 +30,6 @@ func (a *apiHandlers) onlineTemplateRoutes(r chi.Router) {
 // The picker gets its choices from the publisher's registry. Selecting one
 // does not change the distribution channel used for upgrades.
 func (a *apiHandlers) templateChannels(w http.ResponseWriter, r *http.Request) {
-	if !a.requireChannel(w) {
-		return
-	}
 	selected := a.channelName()
 	if !distribution.KnownChannel(selected) {
 		selected = distribution.Channels[0]
@@ -73,8 +70,11 @@ func (a *apiHandlers) readOnlineCatalog(w http.ResponseWriter, r *http.Request, 
 		writeProductError(w, http.StatusBadRequest, ErrorUpdateChannelInvalid, "unknown template channel", map[string]any{"channel": channel})
 		return nil
 	}
-	if !a.requireChannel(w) {
-		return nil
+	client := a.d.Outside.channel()
+	if !client.HasChannel() {
+		// Only explicit spec requests use the community catalog. Keep the
+		// server's outbound policy and leave its update client untouched.
+		client = distribution.Community().Client(client.HTTP)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), updatesTimeout)
 	defer cancel()
@@ -89,7 +89,7 @@ func (a *apiHandlers) readOnlineCatalog(w http.ResponseWriter, r *http.Request, 
 		writeProductError(w, http.StatusGatewayTimeout, ErrorUpdateSourcesUnavailable, ctx.Err().Error(), map[string]any{"detail": ctx.Err().Error()})
 		return nil
 	}
-	fetched, err, _ := cache.index.Probe(ctx, a.d.Outside.channel(), channel, r.Method == http.MethodPost, nil)
+	fetched, err, _ := cache.index.Probe(ctx, client, channel, r.Method == http.MethodPost, nil)
 	if err != nil {
 		writeProductError(w, http.StatusBadGateway, ErrorUpdateSourcesUnavailable, "no distribution source served a valid index", map[string]any{"detail": err.Error()})
 		return nil
@@ -108,7 +108,7 @@ func (a *apiHandlers) readOnlineCatalog(w http.ResponseWriter, r *http.Request, 
 			map[string]any{"schema_version": publication.SchemaVersion, "supported": inferencecatalog.PackageSchemaVersion})
 		return nil
 	}
-	result := cache.load(ctx, a.d.Outside.channel(), fetched)
+	result := cache.load(ctx, client, fetched)
 	if result.downloadErr != nil {
 		writeDownloadFailed(w, publication.File, result.downloadErr)
 		return nil
