@@ -111,6 +111,33 @@ func TestDoWithConnRetryRetriesEOFAndStopsOnTLSAlert(t *testing.T) {
 	}
 }
 
+func TestDoWithConnRetryBoundsRetriesWithoutContextDeadline(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+
+	client := &http.Client{
+		Transport: &http.Transport{DisableKeepAlives: true},
+		Timeout:   250 * time.Millisecond,
+	}
+	start := time.Now()
+	resp, err := doWithConnRetry(context.Background(), client, func(reqCtx context.Context) (*http.Request, error) {
+		return http.NewRequestWithContext(reqCtx, http.MethodGet, "http://"+addr+"/", nil)
+	})
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Fatalf("expected ECONNREFUSED after bounded retry without ctx deadline, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("doWithConnRetry without ctx deadline took %v, expected bounded by client.Timeout", elapsed)
+	}
+}
+
 type dropFirstNListener struct {
 	net.Listener
 	drop int32

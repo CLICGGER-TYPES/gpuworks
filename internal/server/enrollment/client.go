@@ -128,10 +128,20 @@ func retryableJoinConnError(err error, handshakeDone, wroteRequest bool) bool {
 
 // doWithConnRetry sends a request through client, retrying only the two
 // connection-layer failures allowed by ADR 0109 decision 19 with bounded
-// backoff until ctx ends.
+// backoff until ctx ends. When ctx has no deadline, retries stop once
+// client.Timeout (default 15s) has elapsed so callers cannot hang forever on
+// an offline endpoint.
 func doWithConnRetry(ctx context.Context, client *http.Client, makeRequest func(context.Context) (*http.Request, error)) (*http.Response, error) {
 	delay := 50 * time.Millisecond
 	const maxDelay = time.Second
+	var retryDeadline time.Time
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		budget := client.Timeout
+		if budget <= 0 {
+			budget = 15 * time.Second
+		}
+		retryDeadline = time.Now().Add(budget)
+	}
 	for {
 		var handshakeDone, wroteRequest atomic.Bool
 		trace := &httptrace.ClientTrace{
@@ -150,6 +160,9 @@ func doWithConnRetry(ctx context.Context, client *http.Client, makeRequest func(
 		resp, err := client.Do(req)
 		if err == nil || ctx.Err() != nil || !retryableJoinConnError(err, handshakeDone.Load(), wroteRequest.Load()) {
 			return resp, err
+		}
+		if !retryDeadline.IsZero() && !time.Now().Add(delay).Before(retryDeadline) {
+			return nil, err
 		}
 		timer := time.NewTimer(delay)
 		select {

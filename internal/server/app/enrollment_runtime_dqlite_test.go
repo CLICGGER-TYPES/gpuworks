@@ -373,7 +373,10 @@ func TestRuntimeDqliteEnrollmentActualHTTPSAndRestart(t *testing.T) {
 			t.Fatalf("issued certificate verification: %v", err)
 		}
 		stop()
-		if err := ReceiveClusterCatalog(t.Context(), joining, target); err == nil {
+		offlineCtx, offlineCancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		err = ReceiveClusterCatalog(offlineCtx, joining, target)
+		offlineCancel()
+		if err == nil {
 			t.Fatal("offline cache reuse bypassed current source authorization")
 		}
 		for _, digest := range index.Digests {
