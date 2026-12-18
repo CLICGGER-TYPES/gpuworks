@@ -1146,6 +1146,14 @@ callable 模板可在 `api.routes` 声明自带接口（`name`/`path`/`upstream`
 
 **状态** 已接受（产品负责人 2026-12-17；产品决定已于 2026-12-09 定）
 
+## ADR 0154
+
+成员注册监听增加机制中立的关闭态扩展通道（`POST /_cluster/x/<module>` 有界问答与 `POST /_cluster/x/<module>/stream` 单并发槽独立超时流式应答），通过 `app.ClosedMemberAnswerer` 与 `app.ClosedMemberStreamer` 可选模块接口提供，以集群 CA 与本机 `transport_policy.json` 验权、不依赖数据库主节点与开放业务，并在 `internal/server/app` 导出钉扎集群 CA 与对端公钥指纹的独立进程客户端（`AskClosedMember`、`StreamClosedMember`、`ClusterUpgradeStepOnPeer`、`DiscoverClusterPeers`）
+
+[决策原文](0154-closed-member-extension-channel.md) · 2026-12-18
+
+**状态** 已接受
+
 ## 编号沿革
 
 说明：0012–0014 原分别与 0004、0004、0006 撞号，2026-09-03 整理时按创建顺序重新编号；历史提交信息与 MR 描述中的旧编号不再准确。原 0024（节点网络对象）同理，因与数据面 lane 的 0024 撞号，2026-09-30 改为 0030；此前引用「ADR 0024」指网络对象的文字已随之更新，`CLAUDE.md` 与 `todo.md` 中的「ADR 0024」指数据面 lane。2026-12-13 撤回了提议中的 0141（server 失守时节点守住自己的边界）与 0142（管理面的访问收紧），两份作为待办设计移出 ADR 目录，推进时另取新编号；0142 关于 TOTP 的决策 3 与 6 由 0143 取代。0141、0142 号不再使用。

@@ -2,12 +2,14 @@ package app_test
 
 import (
 	"context"
+	"io"
 	"testing"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/app"
 	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
+	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/server/selfinstall"
 )
 
@@ -53,6 +55,16 @@ func TestClusterCommandsReachTheInstallationSurface(t *testing.T) {
 		_                                           = app.ClusterRestoreOptions{}.ConfigFile
 		_ error                                     = app.ErrClusterBackupInvalid
 		_                                           = dto.ClusterInvitationResponse{}
+		// Closed-member extension channel (ADR 0154).
+		_ app.ClosedMemberAnswerer
+		_ app.ClosedMemberStreamer
+		_                                                                                                                     = app.ClusterPeerEndpoint{}
+		_ func(context.Context, app.Config, string, string, string, []byte) ([]byte, error)                                   = app.AskClosedMember
+		_ func(context.Context, app.Config, string, string, string, []byte, io.Writer) error                                  = app.StreamClosedMember
+		_ func(context.Context, app.Config, string, string, string, time.Duration) (enrollment.ClusterUpgradeResponse, error) = app.ClusterUpgradeStepOnPeer
+		_ func(context.Context, app.Config, time.Duration) ([]app.ClusterPeerEndpoint, error)                                 = app.DiscoverClusterPeers
+		_ string                                                                                                              = enrollment.ClusterExtensionPrefix
+		_ func(string) (string, bool, bool)                                                                                   = enrollment.ParseClusterExtensionPath
 	)
 	if selfinstall.ConsoleProtocolReplica > selfinstall.ConsoleUpgradeProtocol {
 		t.Fatalf("the cluster floor %d is above the protocol this build answers, %d", selfinstall.ConsoleProtocolReplica, selfinstall.ConsoleUpgradeProtocol)

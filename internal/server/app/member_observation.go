@@ -84,5 +84,6 @@ func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, sess
 		}
 	}
 	registerClusterDiagnostics(router, bundle, requests, local, log)
+	registerClosedMemberExtensions(router, bundle, requests, local, log)
 	return nil
 }
