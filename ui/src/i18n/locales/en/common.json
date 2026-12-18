@@ -286,6 +286,7 @@
     "MATERIAL_TRANSFER_INTERRUPTED": "A control-plane member stopped taking a file another member sent it ({{digest}}) before it answered, because it is stopping or withdrew its requests. It is treated as unreachable and sent the file again.",
     "MATERIAL_READ_FORBIDDEN": "A control-plane member refused to serve a file: the caller may not read it, or it is not a file members share. The reader asks the next member that holds it.",
     "MATERIAL_NOT_ON_THIS_MEMBER": "This control-plane member does not hold the {{class}} file ({{digest}}) yet and no reachable member answered with it. Retry shortly, or re-upload the file if its source member is permanently gone.",
+    "MATERIAL_CONSUMER_QUARANTINED": "The {{class}} file at {{original_path}} did not match digest {{digest}}; it was moved to {{quarantine_path}} and replaced with verified bytes.",
     "MATERIAL_MANIFEST_INTERRUPTED": "Cluster member {{member}} stopped checking manifest {{digest}} from member {{source}} before it reached an answer. It is treated as unreachable and asked again.",
     "MATERIAL_MANIFEST_INSTALL_FAILED": "Cluster member {{member}} could not install the files of manifest {{digest}} from member {{source}}. Check free space and permissions in its data directory.",
     "MATERIAL_MANIFEST_NOT_INSTALLED": "The installed files on cluster member {{member}} do not match manifest {{digest}} from member {{source}}. The next full replication installs them again.",

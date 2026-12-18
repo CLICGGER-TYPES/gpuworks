@@ -107,3 +107,29 @@ func BenchmarkTokenizerUnavailable(tokenizerRef string) *ProductError {
 		map[string]any{"tokenizer_ref": tokenizerRef},
 	)
 }
+
+// ErrorMaterialConsumerQuarantined: a settled data-tier consumer file at
+// {original_path} of {class} differed from digest {digest} recorded by its
+// replicated row; completion moved the differing bytes to {quarantine_path}
+// after verifying a valid copy and installed the verified bytes in its place
+// (ADR 0148 decision 8).
+const ErrorMaterialConsumerQuarantined = "MATERIAL_CONSUMER_QUARANTINED"
+
+// MaterialConsumerQuarantined are the typed parameters of
+// ErrorMaterialConsumerQuarantined.
+type MaterialConsumerQuarantined struct {
+	OriginalPath   string
+	QuarantinePath string
+	Class          string
+	Digest         string
+}
+
+// Params returns the wire/log parameters for ErrorMaterialConsumerQuarantined.
+func (p MaterialConsumerQuarantined) Params() map[string]any {
+	return map[string]any{
+		"original_path":   p.OriginalPath,
+		"quarantine_path": p.QuarantinePath,
+		"class":           p.Class,
+		"digest":          p.Digest,
+	}
+}

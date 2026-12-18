@@ -286,6 +286,7 @@
     "MATERIAL_TRANSFER_INTERRUPTED": "控制面成员在接收另一个成员发来的文件（{{digest}}）时停止，没有答复：它正在停止或撤回了请求。按不可达处理，之后再发。",
     "MATERIAL_READ_FORBIDDEN": "控制面成员拒绝提供文件：调用方无权读取，或这不是成员之间共享的文件。读取方会去问下一个持有它的成员。",
     "MATERIAL_NOT_ON_THIS_MEMBER": "当前控制面成员尚未持有 {{class}} 文件（{{digest}}），也没有可达成员应答。请稍后重试；如果写入它的成员已永久丢失，请重新上传该文件。",
+    "MATERIAL_CONSUMER_QUARANTINED": "{{class}} 文件 {{original_path}} 与摘要 {{digest}} 不符，已移至 {{quarantine_path}} 并装回核对后的字节。",
     "MATERIAL_MANIFEST_INTERRUPTED": "集群成员 {{member}} 检查成员 {{source}} 的清单 {{digest}} 时中断，没有得出结论；按不可达处理，下次再问。",
     "MATERIAL_MANIFEST_INSTALL_FAILED": "集群成员 {{member}} 装不上成员 {{source}} 清单 {{digest}} 的文件。请检查它数据目录的空间和权限。",
     "MATERIAL_MANIFEST_NOT_INSTALLED": "集群成员 {{member}} 上装好的文件与成员 {{source}} 的清单 {{digest}} 不符，下一次完整同步会重新安装。",

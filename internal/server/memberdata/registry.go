@@ -332,6 +332,8 @@ var registry = []Path{
 		Reason: "the public entry point is configured per host, by that host's connector service (ADR 0120 decision 7.5)"},
 	{Name: "initial-credentials", Kind: KindMemberLocalByDesign,
 		Reason: "the first administrator's password as the installation on this host printed it; it means nothing on another host (ADR 0120 decision 7.5)"},
+	{Name: "material-quarantine/", Kind: KindMemberLocalByDesign,
+		Reason: "mismatched data-tier consumer files moved aside before completion installs verified bytes from the canonical copy or a holder (ADR 0148 decision 8); bounded per member and never replicated"},
 
 	// Trust roots this member rebuilds from the replicated database
 	// (ADR 0148 decision 3).

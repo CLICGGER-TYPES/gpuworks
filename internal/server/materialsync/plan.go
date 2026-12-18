@@ -10,6 +10,11 @@ type Facts struct {
 	// InCopy: this member's canonical copy has a regular file named by the
 	// key, of the item's length when it is known. Packages have none.
 	InCopy bool
+	// ConsumerDiffers: a settled regular file at the consumer path is known
+	// to differ from the row's length or digest, so completion repairs it
+	// once verified bytes are available locally or from a holder (ADR 0148
+	// decision 8).
+	ConsumerDiffers bool
 }
 
 // Step is what the completion does for one item.
@@ -27,6 +32,10 @@ const (
 	// StepFetch: the bytes are fetched from a member that holds them,
 	// checked against the key, and installed; for a package, the whole tree.
 	StepFetch
+	// StepRepair: the consumer path holds settled differing bytes; once
+	// verified bytes are in hand (local canonical copy or fetched from a
+	// holder), the bad consumer file is quarantined and replaced.
+	StepRepair
 )
 
 func (s Step) String() string {
@@ -39,6 +48,8 @@ func (s Step) String() string {
 		return "install"
 	case StepFetch:
 		return "fetch"
+	case StepRepair:
+		return "repair"
 	}
 	return "unknown"
 }
@@ -56,6 +67,8 @@ func Plan(item Item, f Facts) Step {
 		return StepFetch
 	}
 	switch {
+	case f.ConsumerDiffers:
+		return StepRepair
 	case f.AtConsumer && f.InCopy:
 		return StepNone
 	case f.AtConsumer:

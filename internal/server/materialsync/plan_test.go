@@ -23,6 +23,8 @@ func TestPlanCoversEveryState(t *testing.T) {
 		{file, Facts{AtConsumer: true}, StepKeepCopy},
 		{file, Facts{InCopy: true}, StepInstall},
 		{file, Facts{}, StepFetch},
+		{file, Facts{ConsumerDiffers: true}, StepRepair},
+		{file, Facts{ConsumerDiffers: true, InCopy: true}, StepRepair},
 		{pkg, Facts{AtConsumer: true}, StepNone},
 		{pkg, Facts{}, StepFetch},
 		// A package has no canonical file; a stray one does not install it.
@@ -32,7 +34,7 @@ func TestPlanCoversEveryState(t *testing.T) {
 			t.Errorf("Plan(%s, %+v) = %s, want %s", c.item.Class, c.f, got, c.want)
 		}
 	}
-	for step, name := range map[Step]string{StepNone: "none", StepKeepCopy: "keep_copy", StepInstall: "install", StepFetch: "fetch", Step(99): "unknown"} {
+	for step, name := range map[Step]string{StepNone: "none", StepKeepCopy: "keep_copy", StepInstall: "install", StepFetch: "fetch", StepRepair: "repair", Step(99): "unknown"} {
 		if step.String() != name {
 			t.Errorf("Step(%d) = %q, want %q", step, step.String(), name)
 		}

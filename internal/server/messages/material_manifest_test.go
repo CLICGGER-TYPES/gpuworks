@@ -21,6 +21,16 @@ func TestMaterialDecision5ErrorCodesHaveLocalesAndWireShape(t *testing.T) {
 		t.Fatalf("BenchmarkTokenizerUnavailable = code %q params %#v", tokErr.Code(), tokErr.Params())
 	}
 
+	quarantined := MaterialConsumerQuarantined{
+		OriginalPath:   "images/x.tar",
+		QuarantinePath: "material-quarantine/offline-image/20261218T000000Z-x.tar",
+		Class:          "offline-image",
+		Digest:         "abcdef",
+	}
+	if params := quarantined.Params(); params["original_path"] != "images/x.tar" || params["quarantine_path"] != quarantined.QuarantinePath || params["class"] != "offline-image" || params["digest"] != "abcdef" {
+		t.Fatalf("MaterialConsumerQuarantined params = %#v", params)
+	}
+
 	for _, locale := range []string{"en", "zh"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "ui", "src", "i18n", "locales", locale, "common.json"))
 		if err != nil {
@@ -32,7 +42,7 @@ func TestMaterialDecision5ErrorCodesHaveLocalesAndWireShape(t *testing.T) {
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			t.Fatalf("parse %s common.json: %v", locale, err)
 		}
-		for _, code := range []string{ErrorMaterialNotOnThisMember, ErrorBenchmarkTokenizerUnavailable} {
+		for _, code := range []string{ErrorMaterialNotOnThisMember, ErrorBenchmarkTokenizerUnavailable, ErrorMaterialConsumerQuarantined} {
 			if doc.APIError[code] == "" {
 				t.Errorf("%s common.json has no apiError.%s", locale, code)
 			}

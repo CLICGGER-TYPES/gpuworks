@@ -120,6 +120,10 @@
 
 8. **资格确认缺少某个来源的已发布清单或它列出的非秘密文件时，按摘要当场取回（GWKS-941）。** 清单文件本身与它列出的 `ssh-host-keys`、`agent-override` 条目，都按摘要存在来源与收到它的成员的规范副本里。资格确认在 `received_manifest` 发现本机没有这份清单（没有索引行也没有字节，或索引行在、字节不在）时，按指针里的摘要与长度从持有者取回（先问来源），核对摘要，写进规范副本并补写本成员的索引行；再取回清单列出、本机没有的非秘密条目，同样按摘要核对、写副本与索引行，并像接收方安装一份已确认的清单那样装到消费路径；然后继续核对，不等来源下一次全量传送。来源已经停机时，替换它的成员就这样从其余成员取得它最后发布的 `agent-override` 文件。
    - 本机已有、但字节与摘要不符的副本不替换（接收方从不替换已有的字节），交给核对判定。安装时消费路径上已有不同的字节（例如 ADR 0143 之前按首次信任改写的 `ssh-hostkeys.json`）不是这一步的错误：资格确认继续走到 `installed_paths`，由它像对接收方那样判定。主密钥与成员身份从不取回：前者只比较本机的副本，后者只由本成员自己检查。
+   - **数据档消费路径上与行不符的普通文件（GWKS-1167）**：上述「从不替换已有字节」只约束信任根档与接收推送。数据档的每一项由复制库行给出摘要，后台补齐按以下规则处理不符的普通文件（经 `os.OpenRoot` 与 `Lstat` 逐级核对普通目录与普通文件，从不跟随符号链接）：
+     - 修改时间在最近一个完整同步间隔内的文件视为仍在写入，不隔离，也不记入不符缓存，下一轮重新检查；
+     - 已稳定（修改时间早于一个完整同步间隔）且长度或摘要与行不符的普通文件，按 `(dev, ino, size, mtime, ctime)` 与期望摘要在进程内存中缓存校验结论（随应有集合变化淘汰），文件元数据未变时后续完整同步不再重读或重算摘要；
+     - 只有在先核对到一份匹配字节之后（来自本机已核对的规范副本，或从持有者取回并按摘要核对写入规范副本），才把不符的消费文件移到本成员专属的有界隔离目录 `material-quarantine/<class>/`（按数量与总字节数上限淘汰最旧项，至少保留本次移入的一份，不复制也不进备份），再把核对后的字节原子安装到消费路径，并记一条带码 `MATERIAL_CONSUMER_QUARANTINED`（参数 `original_path`、`quarantine_path`、`class`、`digest`）的 `WARN` 日志；若此刻集群里尚无可用且核对通过的副本，绝不移动或删除消费文件，保留其不符缓存与缺口，待持有者上线后再隔离并装回。
    - 整个这一步（清单与它列出的各条目）共用一个期限（与批量读相同，8 s），不按条目各给一个。这一步只在本机缺清单或它列出的条目时运行，不计入 ADR 0109 决策 10 的 S（S 只界定例行续期），运行它的那一次续期可能跌进就绪余量，只影响这一个成员（2026-12-13 修订）。结果是无结论时，这一次资格确认没有应答，与其他没有应答的读一样适用 ADR 0109 决策 9 的宽限；结果是拒读或不持有时，这一次资格确认不就绪（不是否定结论）。结果与原因写进这一步的错误。
    - **一次取回的四种结果，按先后判定。** 取回方只问读取点上准入未被吊销的成员（成员读复制库，加入者用基准线给出的成员，归 ADR 0137 决策 19）；副本索引与回执里其余成员的行忽略，它们的回答也不算。每个持有者的回答归为：
      - 送达：200，正文完整，摘要相符；
@@ -171,4 +175,4 @@
 - 资格确认核对的文件变少，耗时下降。
 - 信任根档的行为不变；主密钥与成员身份的字节不再离开本成员。
 - 在本 ADR 之前用 `cluster backup` 做的归档里有对端的成员私钥、CA 私钥与主密钥（`material-replicas/` 作为数据目录下的内容备份）；测试与长稳集群应把这些密钥当作已泄露。从这样的归档恢复之后，第一次清理删掉它们。
-- 新增码 `MATERIAL_NOT_ON_THIS_MEMBER`、`MATERIAL_TRANSFER_INTERRUPTED`、`MATERIAL_READ_FORBIDDEN`、`MATERIAL_TRANSFER_FORBIDDEN`、`BENCHMARK_TOKENIZER_UNAVAILABLE`，自述缺口 `material_unstable`，指标 `gpuworks_cluster_material_missing`、`gpuworks_cluster_material_missing_oldest_seconds`，各有 en/zh 文案；删除码 `MATERIAL_MANIFEST_REFERENCES_NOT_PORTABLE`。
+- 新增码 `MATERIAL_NOT_ON_THIS_MEMBER`、`MATERIAL_CONSUMER_QUARANTINED`、`MATERIAL_TRANSFER_INTERRUPTED`、`MATERIAL_READ_FORBIDDEN`、`MATERIAL_TRANSFER_FORBIDDEN`、`BENCHMARK_TOKENIZER_UNAVAILABLE`，自述缺口 `material_unstable`，指标 `gpuworks_cluster_material_missing`、`gpuworks_cluster_material_missing_oldest_seconds`，各有 en/zh 文案；删除码 `MATERIAL_MANIFEST_REFERENCES_NOT_PORTABLE`。

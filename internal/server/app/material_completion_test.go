@@ -29,6 +29,7 @@ type completionFixture struct {
 	content map[string][]byte
 	fetched map[string][]byte
 	asked   []string
+	now     func() time.Time
 }
 
 const completionSelf = 7
@@ -75,7 +76,8 @@ func (f *completionFixture) writeConsumer(t *testing.T, name string, body []byte
 }
 
 // settle dates the consumer files of names back past one full sync
-// interval, as files no writer is still writing.
+// interval, as files no writer is still writing, and advances the fixture
+// clock past ConsumerRacyGranularity since utimensat updates ctime to now.
 func (f *completionFixture) settle(t *testing.T, names ...string) {
 	t.Helper()
 	old := time.Now().Add(-2 * materialFullSyncInterval(0))
@@ -84,6 +86,7 @@ func (f *completionFixture) settle(t *testing.T, names ...string) {
 			t.Fatal(err)
 		}
 	}
+	f.now = func() time.Time { return time.Now().Add(materialsync.ConsumerRacyGranularity + time.Second) }
 }
 
 func (f *completionFixture) writeCopy(t *testing.T, key string) {
@@ -103,6 +106,12 @@ func (f *completionFixture) writeCopy(t *testing.T, key string) {
 // index row to the caller.
 func (f *completionFixture) io() materialCompletionIO {
 	return materialCompletionIO{dataDir: f.root, st: f.st, self: completionSelf,
+		now: func() time.Time {
+			if f.now != nil {
+				return f.now()
+			}
+			return time.Now()
+		},
 		fetch: func(ctx context.Context, item materialsync.Item) (string, error) {
 			f.asked = append(f.asked, item.Key)
 			body, ok := f.fetched[item.Key]

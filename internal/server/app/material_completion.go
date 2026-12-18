@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/materialsync"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -61,6 +62,12 @@ type materialCompletion struct {
 	// read only changed rows between periodic full reads and sweep re-checks
 	// read only the delta (ADR 0148 decision 4).
 	wantedCache materialWantedCache
+	// consumerCache memoizes consumer file digest checks keyed by path and
+	// (dev, ino, size, mtime, ctime) so unchanged files are not re-hashed on
+	// every full sync (ADR 0148 decision 8).
+	consumerCache materialsync.ConsumerDigestCache
+	// now overrides time.Now in tests when set.
+	now func() time.Time
 }
 
 // materialFullSyncTicks is how many ticks of the replication loop make one
@@ -95,6 +102,19 @@ func (c *materialCompletion) fullInterval() time.Duration {
 	return c.interval
 }
 
+func (c *materialCompletion) clock(override func() time.Time) func() time.Time {
+	if override != nil {
+		return override
+	}
+	c.mu.Lock()
+	fn := c.now
+	c.mu.Unlock()
+	if fn != nil {
+		return fn
+	}
+	return time.Now
+}
+
 // last answers the last wanted set this process derived, false before the
 // first derivation succeeded.
 func (c *materialCompletion) last() (materialWanted, bool) {
@@ -105,15 +125,16 @@ func (c *materialCompletion) last() (materialWanted, bool) {
 
 func (c *materialCompletion) remember(wanted materialWanted) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.wanted, c.derived = wanted, true
 	if c.derivedKeys == nil {
 		c.derivedKeys = map[string]bool{}
 	}
 	want := make(map[string]bool, len(wanted.Items))
+	wantPaths := make(map[string]bool, len(wanted.Items))
 	for _, item := range wanted.Items {
 		c.derivedKeys[item.Key] = true
 		want[item.Key] = true
+		wantPaths[path.Clean(item.Path)] = true
 	}
 	// The keys known indexed stay within the wanted set: a key no
 	// derivation wants any more is forgotten, and if it is wanted again
@@ -123,6 +144,8 @@ func (c *materialCompletion) remember(wanted materialWanted) {
 			delete(c.indexed, key)
 		}
 	}
+	c.mu.Unlock()
+	c.consumerCache.Retain(wantPaths)
 }
 
 // derivedKey answers whether a derivation of this process wanted key.
@@ -207,9 +230,9 @@ func (c *materialCompletion) tried(item materialsync.Item) {
 	c.mu.Unlock()
 }
 
-// errMaterialConsumerDiffers is an item whose consumer path holds other
-// bytes than its row names: the completion never replaces them, so the item
-// stays missing until an operator removes them (ADR 0148 decision 8).
+// errMaterialConsumerDiffers is an item whose consumer path holds settled
+// bytes other than its row names and no verified copy is available yet to
+// quarantine and repair it (ADR 0148 decision 8).
 var errMaterialConsumerDiffers = errors.New("other bytes are at the consumer path")
 
 // errMaterialConsumerWriting is an item whose consumer path holds other
@@ -224,6 +247,9 @@ type materialCompletionResult struct {
 	Steps map[materialsync.Step]int
 	// Missing are the items this member still lacks, each with why.
 	Missing []materialMissing
+	// Quarantined records settled differing data-tier consumer files moved
+	// into quarantine before installing verified bytes (ADR 0148 decision 8).
+	Quarantined []materialQuarantined
 	// Indexed counts the index rows written, and Writes their transactions.
 	Indexed, Writes int
 	// IndexErr is why some copies were not indexed, if any: a gap the next
@@ -256,6 +282,13 @@ type materialCompletionIO struct {
 	fetchPackage func(ctx context.Context, item materialsync.Item) error
 	// budget bounds the time the items take in one pass; zero is no bound.
 	budget time.Duration
+	// onConsumerHash, when set (tests), is invoked whenever completion hashes
+	// a consumer file from disk.
+	onConsumerHash func(relPath string)
+	// quarantineLimits overrides default quarantine retention bounds when set.
+	quarantineLimits materialQuarantineLimits
+	// now overrides time.Now when set (defaults to time.Now).
+	now func() time.Time
 }
 
 // completeMaterials derives the wanted set and completes this member's
@@ -275,11 +308,17 @@ func (c *materialCompletion) completeMaterials(ctx context.Context, env material
 	if err != nil {
 		return result, err
 	}
+	data, err := os.OpenRoot(root)
+	if err != nil {
+		return result, err
+	}
+	defer data.Close()
 	// The pass starts items only within budget; what is left is done on
 	// the next, so the trust-root pass behind the completion is not held
 	// much longer (ADR 0148 decision 4). An item already started finishes
 	// on its own deadline of one budget, so a pass takes at most two.
-	started := time.Now()
+	nowFn := c.clock(env.now)
+	started := nowFn()
 	// A consumer file changed within one full sync interval may still be
 	// being written: it is not taken as other bytes yet.
 	settled := started.Add(-c.fullInterval())
@@ -290,7 +329,7 @@ func (c *materialCompletion) completeMaterials(ctx context.Context, env material
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		if env.budget > 0 && time.Since(started) >= env.budget {
+		if env.budget > 0 && nowFn().Sub(started) >= env.budget {
 			result.Unfinished = len(ordered) - n
 			result.Unexamined = append([]materialsync.Item(nil), ordered[n:]...)
 			break
@@ -298,19 +337,22 @@ func (c *materialCompletion) completeMaterials(ctx context.Context, env material
 		if n >= prioCount {
 			c.tried(item)
 		}
-		facts, err := materialItemFacts(root, receiver.root, item, settled)
+		state, err := inspectMaterialItem(root, data, receiver.root, item, started, settled, &c.consumerCache)
 		if err != nil {
 			result.Missing = append(result.Missing, materialMissing{Item: item, Err: err})
 			continue
 		}
-		step := materialsync.Plan(item, facts)
+		step := materialsync.Plan(item, state.facts)
 		result.Steps[step]++
 		itemCtx, cancelItem := ctx, context.CancelFunc(func() {})
 		if env.budget > 0 {
 			itemCtx, cancelItem = context.WithTimeout(ctx, env.budget)
 		}
-		canonical, err := completeMaterialItem(itemCtx, root, receiver, env, item, step, settled)
+		canonical, quarantined, err := completeMaterialItem(itemCtx, root, data, receiver, env, item, state, step, started, settled, &c.consumerCache)
 		cancelItem()
+		if quarantined != nil {
+			result.Quarantined = append(result.Quarantined, *quarantined)
+		}
 		if err != nil {
 			result.Missing = append(result.Missing, materialMissing{Item: item, Err: err})
 			continue
@@ -330,127 +372,6 @@ func (c *materialCompletion) completeMaterials(ctx context.Context, env material
 		}
 	}
 	return result, nil
-}
-
-// materialItemFacts answers what this member has of item on its disk.
-func materialItemFacts(root, replicas string, item materialsync.Item, settled time.Time) (materialsync.Facts, error) {
-	if !validMaterialDigest(item.Key) {
-		return materialsync.Facts{}, errors.New("the wanted item has no valid key")
-	}
-	consumer, err := lexicalMaterialPath(root, filepath.FromSlash(item.Path))
-	if err != nil {
-		return materialsync.Facts{}, err
-	}
-	var facts materialsync.Facts
-	info, err := os.Lstat(consumer)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
-		return facts, err
-	case item.Class == MaterialCatalogPackage:
-		if !info.IsDir() {
-			return facts, errors.New("the catalog package path is not a directory")
-		}
-		facts.AtConsumer = true
-	case !info.Mode().IsRegular():
-		return facts, errors.New("the material path is not a regular file")
-	default:
-		facts.AtConsumer = item.Bytes <= 0 || info.Size() == item.Bytes
-		if !facts.AtConsumer {
-			if info.ModTime().After(settled) {
-				return facts, errMaterialConsumerWriting
-			}
-			return facts, fmt.Errorf("the file at the material path has another length than its row records: %w", errMaterialConsumerDiffers)
-		}
-	}
-	if item.Class == MaterialCatalogPackage {
-		return facts, nil
-	}
-	info, err = os.Lstat(filepath.Join(replicas, item.Key[:2], item.Key))
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
-		return facts, err
-	default:
-		facts.InCopy = info.Mode().IsRegular() && (item.Bytes <= 0 || info.Size() == item.Bytes)
-	}
-	return facts, nil
-}
-
-// completeMaterialItem takes step for item and answers the path of this
-// member's canonical copy of it, "" for a package, which has none.
-func completeMaterialItem(ctx context.Context, root string, receiver *materialReceiver, env materialCompletionIO, item materialsync.Item, step materialsync.Step, settled time.Time) (string, error) {
-	canonical := filepath.Join(receiver.root, item.Key[:2], item.Key)
-	if item.Class == MaterialCatalogPackage {
-		if step == materialsync.StepNone {
-			return "", nil
-		}
-		if env.fetchPackage == nil {
-			return "", errors.New("this member cannot fetch catalog packages")
-		}
-		return "", env.fetchPackage(ctx, item)
-	}
-	switch step {
-	case materialsync.StepNone:
-		return canonical, nil
-	case materialsync.StepKeepCopy:
-		// Read through the data directory's root, so a link on the way does
-		// not lead outside it.
-		data, err := os.OpenRoot(root)
-		if err != nil {
-			return "", err
-		}
-		defer data.Close()
-		source, err := data.Open(path.Clean(item.Path))
-		if err != nil {
-			return "", err
-		}
-		_, err = receiver.receive(ctx, item.Key, source)
-		if closeErr := source.Close(); err == nil {
-			err = closeErr
-		}
-		if errors.Is(err, errMaterialTransferDigestMismatch) {
-			if info, statErr := data.Lstat(path.Clean(item.Path)); statErr == nil && info.ModTime().After(settled) {
-				return "", errMaterialConsumerWriting
-			}
-			return "", fmt.Errorf("this member's file differs from the row that names it: %w", errMaterialConsumerDiffers)
-		}
-		return canonical, err
-	case materialsync.StepFetch:
-		fetched, err := env.fetch(ctx, item)
-		if err != nil {
-			return "", err
-		}
-		canonical = fetched
-	}
-	return canonical, installMaterialCopy(ctx, root, receiver.root, item)
-}
-
-// installMaterialCopy installs this member's canonical copy of item at its
-// consumer path through a stage, checked against the key while it is
-// copied, so no reader sees part of the file.
-func installMaterialCopy(ctx context.Context, root, replicas string, item materialsync.Item) error {
-	info, err := os.Lstat(filepath.Join(replicas, item.Key[:2], item.Key))
-	if err != nil {
-		return err
-	}
-	source, err := os.OpenRoot(replicas)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-	target, err := os.OpenRoot(root)
-	if err != nil {
-		return err
-	}
-	defer target.Close()
-	if err := ensureMaterialParent(target, materialStageDirectory+"/stage"); err != nil {
-		return err
-	}
-	if err := ensureMaterialParent(target, item.Path); err != nil {
-		return err
-	}
-	return copyReceivedMaterial(ctx, source, target, path.Clean(item.Path), item.Key, info.Size(), true)
 }
 
 // indexMaterialCopies records this member's canonical copies in copies as
@@ -568,17 +489,34 @@ func (a *App) completeMaterialsLogged(ctx context.Context, bundle *enrollmentBun
 	if len(removed) > 0 {
 		a.log.InfoContext(ctx, "removed material files no row names any longer", "files", len(removed), "first", removed[0])
 	}
-	moved := result.Steps[materialsync.StepKeepCopy] + result.Steps[materialsync.StepInstall] + result.Steps[materialsync.StepFetch]
+	for _, q := range result.Quarantined {
+		params := messages.MaterialConsumerQuarantined{
+			OriginalPath:   q.OriginalPath,
+			QuarantinePath: q.QuarantinePath,
+			Class:          string(q.Class),
+			Digest:         q.Digest,
+		}
+		a.log.WarnContext(ctx, "quarantined differing data-tier material file and installed verified bytes",
+			"code", messages.ErrorMaterialConsumerQuarantined,
+			"original_path", params.OriginalPath,
+			"quarantine_path", params.QuarantinePath,
+			"class", params.Class,
+			"digest", params.Digest,
+		)
+	}
+	moved := result.Steps[materialsync.StepKeepCopy] + result.Steps[materialsync.StepInstall] + result.Steps[materialsync.StepFetch] + len(result.Quarantined)
 	if moved > 0 || result.Indexed > 0 {
 		a.log.InfoContext(ctx, "material completion",
 			"kept", result.Steps[materialsync.StepKeepCopy], "installed", result.Steps[materialsync.StepInstall],
-			"fetched", result.Steps[materialsync.StepFetch], "indexed", result.Indexed, "index_writes", result.Writes)
+			"fetched", result.Steps[materialsync.StepFetch], "repaired", len(result.Quarantined),
+			"indexed", result.Indexed, "index_writes", result.Writes)
 	}
 	if result.Unfinished > 0 {
 		a.log.InfoContext(ctx, "material completion used its time for this pass; the next pass completes the rest", "unfinished", result.Unfinished, "budget", a.materialCompletion.fullInterval())
 	}
-	// Other bytes at a consumer path are never replaced, so they stay until
-	// an operator removes them; the rest is fetched again on the next pass.
+	// Differing bytes at a consumer path stay missing until a verified copy
+	// is available to quarantine and replace them; the rest is fetched again
+	// on the next pass.
 	var differs, other []materialMissing
 	for _, m := range result.Missing {
 		if errors.Is(m.Err, errMaterialConsumerDiffers) {
