@@ -338,6 +338,11 @@ type MemberAnswers struct {
 	// files. Under CLUSTER_MATERIAL_DIGESTS_STALE the member's proofs have
 	// no answer.
 	MaterialDigests *MemberMaterialDigests `json:"material_digests,omitempty"`
+	// MaterialReplicas reports canonical replica integrity findings on this
+	// member: active corruption of this source member's own canonical replica
+	// and the latest atomic repair of a corrupted canonical replica since
+	// process start. Absent when neither has occurred.
+	MaterialReplicas *MemberMaterialReplicas `json:"material_replicas,omitempty"`
 	// Materials is this member's visible data-tier material gaps (count and
 	// oldest missing duration per class) and trust-root files that kept
 	// changing for three consecutive passes (ADR 0148 decisions 3 and 6).

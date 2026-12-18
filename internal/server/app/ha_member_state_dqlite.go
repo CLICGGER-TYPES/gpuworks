@@ -72,6 +72,9 @@ type memberState struct {
 	// HEAD probe (ADR 0109 decision 10, amendment of 2026-12-12); nil while
 	// there is none.
 	materialDigests atomic.Pointer[materialdigest.Cache]
+	// materialReplicas tracks canonical replica repairs and runtime own-replica
+	// corruption verdicts for /api/v1/healthz.
+	materialReplicas materialReplicaHealth
 	// lentMaterial is, on a business generation, the closed member's
 	// materialHolders and materialDigests, lent read-only (ADR 0066): the
 	// generation serves the closed member's material receiver, so it reads

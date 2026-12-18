@@ -271,6 +271,8 @@
     "CLUSTER_STALLS_TOO_LONG_FOR_ANY_TIER": "近 {{window_minutes}} 分钟有 {{over_minutes}} 分钟停顿超过 {{threshold_ms}} 毫秒，最长超过所有档位的上限 {{limit_ms}} 毫秒（写盘最长 {{log_write_max_ms}}、主循环晚到 {{loop_late_max_ms}} 毫秒）。请换更快的存储或负载更低的主机。",
     "CLUSTER_MATERIAL_DIGESTS_BEHIND": "本成员信任根文件的摘要最旧已 {{oldest_age_ms}} 毫秒，超过 {{warn_ms}} 毫秒；磁盘每秒读 {{read_bytes_per_s}} 字节，到 {{limit_ms}} 毫秒本成员关闭。请加内存或换更快的存储。",
     "CLUSTER_MATERIAL_DIGESTS_STALE": "本成员信任根文件的摘要最旧已 {{oldest_age_ms}} 毫秒，超过上限 {{limit_ms}} 毫秒，资格确认没有应答，本成员关闭。请加内存或换更快的存储。",
+    "CLUSTER_MATERIAL_REPLICA_REPAIRED": "本成员上已损坏的规范材料副本（{{digest}}，原因 {{reason}}，预期 {{expected_bytes}} 字节，实见 {{observed_bytes}} 字节）已由复制原子替换修复（启动以来累计修复 {{count}} 次）。请检查本成员的磁盘。",
+    "CLUSTER_MATERIAL_OWN_REPLICA_CORRUPT": "本来源成员自己的 {{class}} 规范材料副本（{{path}}，{{digest}}，预期 {{expected_bytes}} 字节）运行期核对不符（{{reason}}），成员就绪已关闭。请检查本成员的磁盘并恢复该副本。",
     "CLUSTER_LEADERSHIP_HANDED_OVER": "集群成员 {{member}} 停止时是数据库 leader，已先把领导权交给 {{leader}}，其他成员不用等选举超时。",
     "CLUSTER_LEADERSHIP_HANDOVER_SKIPPED": "集群成员 {{member}} 停止时无需交出数据库领导权（{{reason}}）。",
     "CLUSTER_LEADERSHIP_NOT_HANDED_OVER": "集群成员 {{member}} 停止时是数据库 leader，没能先交出领导权（{{reason}}），其他成员在选举超时后选出新 leader。",

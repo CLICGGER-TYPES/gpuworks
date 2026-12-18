@@ -4,11 +4,13 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -281,6 +283,40 @@ func (h *materialHolders) recordHold(digest, pusher string, now time.Time) {
 	}
 	h.held[digest] = hold
 	h.kept[digest] = true
+}
+
+// admitsPublishedEntry reports whether digest is a non-secret trust-root entry
+// of a manifest currently published by sender, allowing a sender to re-push
+// and repair a missing or corrupted canonical replica after its original
+// transit window has expired without re-sending the unchanged manifest
+// (ADR 0148 decision 1). Every admitted manifest's secrets are checked before
+// admitting so a cold holder never accepts another member's secret. A transient
+// store error is returned so the route answers 503 undecided rather than 403.
+func (h *materialHolders) admitsPublishedEntry(ctx context.Context, st materialReaderSource, clusterID, replicas, sender, digest string, now time.Time) (bool, error) {
+	if h == nil || st == nil || clusterID == "" || replicas == "" || sender == "" || !validMaterialDigest(digest) {
+		return false, nil
+	}
+	h.mu.Lock()
+	isSecret := h.secretLocked(digest, now)
+	h.mu.Unlock()
+	if isSecret {
+		return false, nil
+	}
+	pointers, err := st.AdmittedMaterialManifests(ctx, clusterID)
+	if err != nil {
+		return false, err
+	}
+	matched := false
+	for _, pointer := range pointers {
+		listed := h.manifestEntries(clusterID, replicas, pointer)
+		if slices.Contains(listed.secrets, digest) {
+			return false, nil
+		}
+		if pointer.SourceKey == sender && slices.Contains(listed.entries, digest) {
+			matched = true
+		}
+	}
+	return matched, nil
 }
 
 // refuseMaterialTransfer answers a push of digest this member does not

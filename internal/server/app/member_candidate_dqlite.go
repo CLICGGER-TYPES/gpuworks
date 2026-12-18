@@ -118,6 +118,7 @@ func (a *App) CandidateMemberReady(ctx context.Context) (bool, error) {
 		}
 		ctx = withMaterialDigests(ctx, cache)
 	}
+	ctx = withOwnCanonicalReplicaObserver(ctx, a.observeOwnCanonicalReplica)
 	// Membership is established by the material checker against a fresh live
 	// snapshot. The route supplies only the local member ID, never authority.
 	ready, err := checkJoinedStoreMaterialReadiness(ctx, a.store, bundle, memberID, a.cfg, a.log)

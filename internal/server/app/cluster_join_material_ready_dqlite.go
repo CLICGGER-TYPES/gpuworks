@@ -171,6 +171,17 @@ func proveJoinedStoreMaterial(ctx context.Context, st *store.Store, bundle *enro
 	if err != nil || len(pointers) == 0 {
 		return fail(proofStagePointers, err)
 	}
+	// Verify this source member's own published canonical replicas on the same
+	// cadence and digest cache before checking peer manifests so silent
+	// corruption of own copies closes eligibility immediately rather than
+	// waiting until restart.
+	ownPointer, hasOwn, ownIssue, ownErr := verifyOwnPublishedCanonicalReplicas(ctx, st, receiver, expected, memberID, localKey)
+	if ownErr != nil {
+		if ownIssue != nil {
+			observeOwnCanonicalReplica(ctx, ownIssue)
+		}
+		return fail(proofStageOwnCanonical, &materialOfSource{source: memberID, err: ownErr})
+	}
 	// The single opening grant above brackets every source byte check below.
 	// A pointer first published after its key read is outside that bracket:
 	// fail this round and let the next regular proof re-read the key set.
@@ -305,6 +316,20 @@ func proveJoinedStoreMaterial(ctx context.Context, st *store.Store, bundle *enro
 			return fail(proofStageRecheckReceivedManifest, &materialOfSource{source: source.ID, err: err})
 		}
 	}
+	ownAfter, hasOwnAfter, ownRecheckIssue, ownRecheckErr := verifyOwnPublishedCanonicalReplicas(ctx, st, receiver, expected, memberID, localKey)
+	if ownRecheckErr != nil {
+		if ownRecheckIssue != nil {
+			observeOwnCanonicalReplica(ctx, ownRecheckIssue)
+		}
+		return fail(proofStageRecheckOwnCanonical, &materialOfSource{source: memberID, err: ownRecheckErr})
+	}
+	if hasOwn && (!hasOwnAfter || ownAfter != ownPointer) {
+		return fail(proofStagePointersChangedDuringProof, nil)
+	}
+	if !hasOwn && hasOwnAfter {
+		return materialProofInterrupted(ctx, proofStagePointersChangedDuringProof)
+	}
+	observeOwnCanonicalReplica(ctx, nil)
 	// The closing grant re-increments the same key set in one transaction and
 	// re-observes live membership before the final pointer recheck.
 	_, currentGrant, err := grantMaterialProofMembershipKeys(ctx, st, expected, grantKeys)

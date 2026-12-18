@@ -63,8 +63,9 @@ func (a *App) replicateMaterialCycleWith(
 	// publication before it may copy or publish anything (ADR 0148
 	// decision 3).
 	judgeOwn := false
+	checkCtx := withOwnCanonicalReplicaObserver(withMaterialDigests(ctx, a.currentMaterialDigests()), a.observeOwnCanonicalReplica)
 	if selfChecked {
-		pointer, err := checkRestart(ctx, a.cfg.DataDir, a.store, bundle, sourceID, sourceKey, expected, grant, &a.materialStability)
+		pointer, err := checkRestart(checkCtx, a.cfg.DataDir, a.store, bundle, sourceID, sourceKey, expected, grant, &a.materialStability)
 		judgeOwn = errors.Is(err, errMaterialOwnRewritten) || errors.Is(err, errMaterialRestartAlone)
 		a.logMaterialMembersPending(err)
 		if canceled := ctx.Err(); canceled != nil {
@@ -114,7 +115,7 @@ func (a *App) replicateMaterialCycleWith(
 			// the pass publishes (ADR 0095 decision 3). New material alone
 			// is not one.
 			if (!selfChecked || judgeOwn) && veto.err == nil {
-				err := checkOwnPublishedMaterial(ctx, a.cfg.DataDir, a.store, sourceID, sourceKey, expected, inventory, &a.materialStability)
+				err := checkOwnPublishedMaterial(checkCtx, a.cfg.DataDir, a.store, sourceID, sourceKey, expected, inventory, &a.materialStability)
 				a.materialUnstableObserved(now, a.materialStability.unstableCount())
 				if errors.Is(err, errMaterialOwnRewritten) {
 					// Files still being written are neither published nor

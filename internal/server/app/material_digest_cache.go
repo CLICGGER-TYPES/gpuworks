@@ -79,6 +79,9 @@ func (a *App) installMaterialService(receiver *materialReceiver) {
 	if receiver == nil || (a.ha != nil && a.ha.generation()) {
 		return
 	}
+	receiver.mu.Lock()
+	receiver.repairs = &a.materialReplicas
+	receiver.mu.Unlock()
 	a.materialHolders.Store(receiver.holders)
 	a.adoptMaterialDigests(receiver)
 }

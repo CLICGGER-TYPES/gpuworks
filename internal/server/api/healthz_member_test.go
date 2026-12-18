@@ -419,3 +419,60 @@ func TestManagementHealthCarriesCatalogReplayWaiting(t *testing.T) {
 		t.Fatalf("without waiting replay: %q", body)
 	}
 }
+
+func TestManagementHealthCarriesMaterialReplicaFindings(t *testing.T) {
+	saved := version.Version
+	t.Cleanup(func() { version.Version = saved })
+	version.Version = "v9.9.9"
+	setEdition(t, "community")
+	since := time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)
+	repairedAt := time.Date(2026, 12, 18, 8, 5, 0, 0, time.UTC)
+	replicas := &dto.MemberMaterialReplicas{
+		OwnCorrupt: &dto.MemberMaterialOwnReplicaCorrupt{
+			Code:          "CLUSTER_MATERIAL_OWN_REPLICA_CORRUPT",
+			Digest:        strings.Repeat("a", 64),
+			Class:         "agent-override",
+			Path:          "dl/override-agent",
+			Reason:        "digest_mismatch",
+			ExpectedBytes: 4096,
+			Since:         since,
+		},
+		LastRepaired: &dto.MemberMaterialReplicaRepaired{
+			Code:          "CLUSTER_MATERIAL_REPLICA_REPAIRED",
+			Digest:        strings.Repeat("b", 64),
+			Reason:        "digest_mismatch",
+			ExpectedBytes: 8192,
+			ObservedBytes: 8192,
+			Count:         2,
+			RepairedAt:    repairedAt,
+		},
+	}
+	r := newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers {
+			return dto.MemberAnswers{Live: true, MaterialReplicas: replicas}
+		}
+	})
+	rec, body := memberHealthGet(t, r, r.session, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %q", rec.Code, body)
+	}
+	var answers dto.MemberAnswers
+	if err := json.Unmarshal([]byte(body), &answers); err != nil || answers.MaterialReplicas == nil ||
+		answers.MaterialReplicas.OwnCorrupt == nil || *answers.MaterialReplicas.OwnCorrupt != *replicas.OwnCorrupt ||
+		answers.MaterialReplicas.LastRepaired == nil || *answers.MaterialReplicas.LastRepaired != *replicas.LastRepaired {
+		t.Fatalf("round trip: %+v %v", answers.MaterialReplicas, err)
+	}
+	for _, path := range []string{"/healthz", "/api/v1/healthz", "/api/v1/readyz"} {
+		rec := httptest.NewRecorder()
+		r.h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if strings.Contains(rec.Body.String(), "material_replicas") {
+			t.Fatalf("%s without a token: %q", path, rec.Body.String())
+		}
+	}
+	r = newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers { return dto.MemberAnswers{Live: true} }
+	})
+	if _, body := memberHealthGet(t, r, r.session, ""); strings.Contains(body, "material_replicas") {
+		t.Fatalf("without findings: %q", body)
+	}
+}

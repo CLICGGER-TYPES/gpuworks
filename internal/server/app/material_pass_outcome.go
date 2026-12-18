@@ -96,8 +96,10 @@ func materialPassOutcomeOf(err error) materialPassOutcome {
 		return passPendingCheckpoint
 	case peerUnreachable(err), errors.As(err, &noOrigin):
 		return passPendingUnreachable
-	case store.ReplicationUndecided.Unanswered(err), errors.Is(err, errMaterialManifestVersion):
-		// A manifest of another version is no answer (ADR 0148 decision 2).
+	case store.ReplicationUndecided.Unanswered(err), errors.Is(err, errMaterialManifestVersion), materialDigestNoVerdict(err):
+		// A manifest of another version or a digest-cache check that reached
+		// no verdict (stale, changed, pending, closed) is no answer
+		// (ADR 0148 decision 2, ADR 0109 decision 10).
 		return passPendingUndecided
 	case errors.As(err, &changed):
 		if changed.selfAbsent {

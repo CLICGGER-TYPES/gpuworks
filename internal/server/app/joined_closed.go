@@ -189,6 +189,7 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 	}
 	receiver.log = log
 	receiver.digests = newMaterialDigestCache(receiver, log)
+	receiver.repairs = &a.materialReplicas
 	if runtime, ok := a.ha.(*memberRuntime); ok {
 		receiver.holders.setClosure(runtime.materialHolderClosure)
 	}

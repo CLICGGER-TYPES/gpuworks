@@ -225,6 +225,7 @@ type memberMaterialPointers struct {
 	digests    *atomic.Pointer[materialdigest.Cache]
 	completion *materialCompletion
 	stability  *materialScanStability
+	replicas   *materialReplicaHealth
 }
 
 // materialPointers are a's own pointers, to lend to its generations.
@@ -234,6 +235,7 @@ func (a *App) materialPointers() memberMaterialPointers {
 		digests:    &a.materialDigests,
 		completion: &a.materialCompletion,
 		stability:  &a.materialStability,
+		replicas:   &a.materialReplicas,
 	}
 }
 

@@ -51,6 +51,9 @@ type materialReceiver struct {
 	// digests is the data directory's digest cache when this is the
 	// member's long-lived receiver; nil otherwise, and every probe reads.
 	digests *materialdigest.Cache
+	// repairs records atomic replacements of corrupted canonical replicas for
+	// /api/v1/healthz when this is the member's long-lived receiver.
+	repairs *materialReplicaHealth
 }
 
 type materialContextReader struct {
@@ -182,13 +185,25 @@ func (receiver *materialReceiver) receive(ctx context.Context, digest string, so
 		return receipt, err
 	}
 	receiver.mu.Lock()
-	defer receiver.mu.Unlock()
+	locked := true
+	unlock := func() {
+		if locked {
+			locked = false
+			receiver.mu.Unlock()
+		}
+	}
+	defer unlock()
 	stage = "prefix_prepare"
-	parent := filepath.Join(receiver.root, digest[:2])
-	if err := os.Mkdir(parent, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+	root, err := os.OpenRoot(receiver.root)
+	if err != nil {
 		return receipt, err
 	}
-	if info, err := os.Lstat(parent); err != nil || !info.IsDir() {
+	defer root.Close()
+	parent := filepath.Join(receiver.root, digest[:2])
+	if err := root.Mkdir(digest[:2], 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return receipt, err
+	}
+	if info, err := root.Lstat(digest[:2]); err != nil || !info.IsDir() {
 		return receipt, errors.New("material digest directory is invalid")
 	}
 	// Persist a newly created prefix before acknowledging any child file.
@@ -201,7 +216,14 @@ func (receiver *materialReceiver) receive(ctx context.Context, digest string, so
 	if err != nil {
 		return receipt, err
 	}
-	defer os.Remove(temporary.Name())
+	tempName := temporary.Name()
+	tempRel := digest[:2] + "/" + filepath.Base(tempName)
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tempName)
+		}
+	}()
 	stage = "body"
 	hash := sha256.New()
 	count, copyErr := io.Copy(io.MultiWriter(temporary, hash), materialContextReader{ctx, io.LimitReader(source, maxMaterialReplicaBytes+1)})
@@ -237,22 +259,19 @@ func (receiver *materialReceiver) receive(ctx context.Context, digest string, so
 		return receipt, err
 	}
 	stage = "publish"
-	final := filepath.Join(parent, digest)
-	if err := os.Link(temporary.Name(), final); err != nil {
-		if !errors.Is(err, os.ErrExist) {
-			return receipt, err
-		}
-		// Another transfer may already have published the same digest. Never
-		// replace that inode, and do not acknowledge corrupt existing bytes.
-		stage = "existing_file"
-		if err := verifyMaterialFile(final, digest, count); err != nil {
-			return receipt, err
-		}
-	}
-	// The receipt follows a directory sync that includes only the final name.
-	stage = "temporary_remove"
-	if err := os.Remove(temporary.Name()); err != nil {
+	var repaired *materialReplicaRepair
+	var pubStage string
+	renamed, repaired, pubStage, err = publishCanonicalMaterial(root, tempRel, digest, count)
+	if err != nil {
+		stage = pubStage
 		return receipt, err
+	}
+	if !renamed {
+		// The receipt follows a directory sync that includes only the final name.
+		stage = "temporary_remove"
+		if err := os.Remove(tempName); err != nil {
+			return receipt, err
+		}
 	}
 	stage = "prefix_sync"
 	if err := receiver.syncDir(parent); err != nil {
@@ -261,7 +280,12 @@ func (receiver *materialReceiver) receive(ctx context.Context, digest string, so
 	if err := ctx.Err(); err != nil {
 		return receipt, err
 	}
-	return materialReceipt{Digest: digest, MemberID: receiver.memberID, Bytes: count}, nil
+	repairs, log, memberID := receiver.repairs, receiver.log, receiver.memberID
+	unlock()
+	if repaired != nil {
+		recordAndLogMaterialRepair(ctx, repairs, log, *repaired)
+	}
+	return materialReceipt{Digest: digest, MemberID: memberID, Bytes: count}, nil
 }
 
 func verifyMaterialFile(path, digest string, size int64) error {

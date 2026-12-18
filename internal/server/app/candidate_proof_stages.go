@@ -44,6 +44,7 @@ const (
 	proofStageDataSuperseded     candidateProofFailureStage = "data_superseded"
 	proofStagePointers           candidateProofFailureStage = "pointers"
 	proofStagePointerNotCovered  candidateProofFailureStage = "pointer_not_covered"
+	proofStageOwnCanonical       candidateProofFailureStage = "own_canonical_replica"
 	proofStageReceivedManifest   candidateProofFailureStage = "received_manifest"
 	proofStageInstalledPaths     candidateProofFailureStage = "installed_paths"
 	// A trust-root file's cached digest is older than 3W: the refresher
@@ -53,6 +54,7 @@ const (
 	proofStageLocalDigestStale           candidateProofFailureStage = "local_digest_stale"
 	proofStageRemoteQuorum               candidateProofFailureStage = "remote_quorum"
 	proofStageRecheckReceivedManifest    candidateProofFailureStage = "recheck_received_manifest"
+	proofStageRecheckOwnCanonical        candidateProofFailureStage = "recheck_own_canonical_replica"
 	proofStageClosingGrant               candidateProofFailureStage = "closing_grant"
 	proofStagePointersChangedDuringProof candidateProofFailureStage = "pointers_changed"
 

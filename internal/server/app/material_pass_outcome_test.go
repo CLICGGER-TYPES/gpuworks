@@ -10,9 +10,11 @@ import (
 	"slices"
 	"syscall"
 	"testing"
+	"time"
 
 	dqlitedriver "github.com/canonical/go-dqlite/v3/driver"
 
+	"gpuworks.ai/gpuworks/internal/server/materialdigest"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -145,3 +147,23 @@ type emptyJoin struct{}
 
 func (emptyJoin) Error() string   { return "empty join" }
 func (emptyJoin) Unwrap() []error { return nil }
+
+func TestMaterialPassOutcomeClassifiesDigestCacheNoVerdictAsUndecided(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"pending", fmt.Errorf("own canonical check: %w", materialdigest.ErrPending)},
+		{"changed", fmt.Errorf("own canonical check: %w", materialdigest.ErrChanged)},
+		{"stale", fmt.Errorf("own canonical check: %w", &materialdigest.StaleError{Path: "material-replicas/aa/aaa", Age: 90 * time.Second, Limit: 45 * time.Second})},
+		{"closed", fmt.Errorf("own canonical check: %w", materialdigest.ErrClosed)},
+	}
+	for _, tc := range cases {
+		if got := materialPassOutcomeOf(tc.err); got != passPendingUndecided {
+			t.Errorf("%s: materialPassOutcomeOf = %q, want %q", tc.name, got, passPendingUndecided)
+		}
+		if materialReplicationFailureInvalidates(tc.err) {
+			t.Errorf("%s: transient digest cache error invalidated eligibility", tc.name)
+		}
+	}
+}
