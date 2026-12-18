@@ -146,7 +146,8 @@ type App struct {
 	memberState
 	// slurmSweep removes the Slurm nodes that left their cluster, asking the
 	// cloud about the nodes of entries made from a cloud cluster.
-	slurmSweep *slurmsweep.Sweeper
+	slurmSweep    *slurmsweep.Sweeper
+	catalogReplay catalogReplayState
 }
 
 // New builds the server from config.
@@ -212,10 +213,8 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	// them belong to the start of a server that owns its store, and the
 	// once-per-database ones to the leader's term (databaseSteps).
 	generation := ha != nil && ha.generation()
-	if !generation {
-		if err := applyStartupState(cfg, st, catalogPackages, log); err != nil {
-			return nil, err
-		}
+	if err := applyAssemblyState(cfg, st, catalogPackages, generation, log); err != nil {
+		return nil, err
 	}
 	// One network service for every component, so they all resolve against
 	// the same catalog: every network declared in the store.

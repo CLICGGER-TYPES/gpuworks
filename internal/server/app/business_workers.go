@@ -79,11 +79,11 @@ func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
 		leaderterm.Leader("automation",
 			leaderterm.Forgets("wakes and sleeps are the deployments' desired state in the store, which the next term reads, with the schedule occurrences' claims (last_fired_at) and the residency resume list and turns from the event log (residency_restart.go); the drains the arbiter set on this member's gateway are memory only and are undone as the term ends: the holder was not put to sleep yet and serves on, and the next term makes it give way again if it still must"),
 			a.runAutomation),
-		// The data rewrites a database gets once, which a business
-		// generation does not make (ADR 0151 decision 5).
+		// The data rewrites a database gets once and the embedded catalogs a
+		// build gets once, which a business generation does not make (ADR 0151).
 		leaderterm.Leader("database_steps",
-			leaderterm.Resumes("each step's own record of being done: the priority step's completion row (DataStepPriorityScheduling) and the network settings rows still there; a step is one transaction, so one the term cut wrote nothing and the next term runs it again"),
-			func(ctx context.Context) { runDatabaseSteps(ctx, a.termStore, databaseSteps, a.log) }),
+			leaderterm.Resumes("each database rewrite has its own record of being done (DataStepPriorityScheduling and the remaining network settings rows), and embedded catalog replay is gated by official_catalogs.seeded_build and uniform member builds; a step or replay cut short before recording completion is repeated idempotently by the next term"),
+			a.runStartSteps),
 		leaderterm.Leader("health_checks",
 			leaderterm.Forgets("the results are memory (package healthcheck): the new leader's history starts with its own round, run as the term begins; a check the term cut is not recorded"),
 			a.health.Run),
