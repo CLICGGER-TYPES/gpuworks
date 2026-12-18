@@ -118,6 +118,37 @@ func TestAWakeIsRefusedOnACardHeldOutsideThePlatform(t *testing.T) {
 	}
 }
 
+// A measured sleeper's card must not admit a wake after a new process from
+// outside the platform starts on that same card: the agent reports the holder
+// beside the sleeper, and wake admission refuses while that process remains.
+func TestAWakeIsRefusedOnASameCardHolderBesideAMeasuredSleeper(t *testing.T) {
+	st, node, dep := residueFixture(t, 16<<30, "bfloat16")
+	sleepReported(t, st, dep, 600<<20)
+	if err := st.DB().Model(&store.GPU{}).Where("node_id = ? AND `index` = 0", node.ID).Update("foreign_processes", `[{"pid":7002,"name":"python3","memory_bytes":9663676416}]`).Error; err != nil {
+		t.Fatal(err)
+	}
+	var card store.GPU
+	if err := st.DB().Where("node_id = ? AND `index` = 0", node.ID).First(&card).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got, known := card.ForeignBytes(); !known || got != 9<<30 {
+		t.Fatalf("foreign bytes = %d known=%v, want the 9 GiB same-card holder", got, known)
+	}
+
+	inst, err := st.InstanceByUUID("residue-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	woken, refused, err := AdmitWake(st, [][]store.Instance{{*inst}}, false)
+	if err != nil || len(woken) != 0 || len(refused) != 1 || len(refused[0].Verdict.Shortfalls) != 1 {
+		t.Fatalf("wake beside a same-card holder = woken %d refused %+v err %v", len(woken), refused, err)
+	}
+	shortfall := refused[0].Verdict.Shortfalls[0]
+	if shortfall.GPUIndex != 0 || !shortfall.HeldOutside {
+		t.Fatalf("shortfall = %+v, want GPU 0 refused as held outside the platform", shortfall)
+	}
+}
+
 func TestModelParamsReadsTheStoredPrecision(t *testing.T) {
 	for _, tc := range []struct {
 		quant, dtype string

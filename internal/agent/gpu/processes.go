@@ -17,6 +17,12 @@ type ComputeProcess struct {
 	// MemoryBytes is what the process holds on the card, 0 when the tool
 	// does not report it.
 	MemoryBytes int64
+	// CardIndex, when HasCardIndex is set, is the device index the tool
+	// named the card by when it printed no PCI address: a UB-attached
+	// Ascend chip has Bus-Id "NA", but its npu-smi process row still says
+	// which NPU (device index) the process is on.
+	CardIndex    int
+	HasCardIndex bool
 }
 
 // ComputeProcessLister is implemented by probers whose vendor tool lists the
@@ -94,4 +100,18 @@ func parseComputeProcesses(out string) []ComputeProcess {
 // many domain digits each tool prints ("00000000:7E:00.0" and "0000:7e:00.0").
 func SameBDF(a, b string) bool {
 	return a != "" && accelerator.NormalizeBDF(a) == accelerator.NormalizeBDF(b)
+}
+
+// OnCard reports whether this process runs on the card identified by bdf and
+// index. When the card has a PCI address, matching is by that address. A card
+// the tool lists without one (a UB-attached Ascend chip) has none to match,
+// so the process is matched by the device index the listing named it by;
+// without that index the process belongs to no card. Matching only by the
+// shared empty address would attribute every addressless process to every
+// addressless card.
+func (p ComputeProcess) OnCard(bdf string, index int) bool {
+	if accelerator.NormalizeBDF(bdf) != "" {
+		return SameBDF(p.PCIeBDF, bdf)
+	}
+	return p.HasCardIndex && index >= 0 && p.CardIndex == index
 }

@@ -31,6 +31,35 @@ func TestSameBDF(t *testing.T) {
 	}
 }
 
+// OnCard keeps PCI-address matching for cards that have an address and uses
+// the explicit device index only for a card the tool cannot address by PCI
+// (a UB-attached Ascend chip). Without an index an addressless process
+// belongs to no card rather than to every addressless card.
+func TestOnCardMatchesByAddressOrExplicitIndex(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		proc ComputeProcess
+		bdf  string
+		idx  int
+		want bool
+	}{
+		{"normalized address match", ComputeProcess{PID: 1, PCIeBDF: "00000000:7E:00.0"}, "0000:7e:00.0", 0, true},
+		{"address mismatch", ComputeProcess{PID: 1, PCIeBDF: "0000:7f:00.0"}, "0000:7e:00.0", 0, false},
+		{"addressless card with explicit matching index", ComputeProcess{PID: 1, CardIndex: 1, HasCardIndex: true}, "", 1, true},
+		{"addressless card with explicit other index", ComputeProcess{PID: 1, CardIndex: 0, HasCardIndex: true}, "", 1, false},
+		{"addressless card without index", ComputeProcess{PID: 1}, "", 0, false},
+		{"index alone does not name a PCI-addressed card", ComputeProcess{PID: 1, CardIndex: 0, HasCardIndex: true}, "0000:7e:00.0", 0, false},
+		{"negative card index matches nothing", ComputeProcess{PID: 1, CardIndex: -1, HasCardIndex: true}, "", -1, false},
+		{"indexed process on an addressless card with negative index", ComputeProcess{PID: 1, CardIndex: 0, HasCardIndex: true}, "", -1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.proc.OnCard(tc.bdf, tc.idx); got != tc.want {
+				t.Fatalf("OnCard(%q, %d) = %v, want %v", tc.bdf, tc.idx, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestNVIDIAComputeProcessesQueryAndError(t *testing.T) {
 	var args []string
 	p := &SMIProber{runner: func(_ context.Context, a ...string) (string, error) {

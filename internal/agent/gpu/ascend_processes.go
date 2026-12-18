@@ -30,9 +30,13 @@ func (p *AscendProber) ComputeProcesses(ctx context.Context) ([]ComputeProcess, 
 // the one a container's engine is known by too; the last column, present on
 // newer releases, is the id inside the container and is not used.
 func parseAscendProcesses(out string) []ComputeProcess {
-	bdf := map[[2]int]string{}
+	type chipKey struct{ npu, chip int }
+	bdf := map[chipKey]string{}
+	index := map[chipKey]int{}
 	for _, c := range parseAscendChips(out) {
-		bdf[[2]int{c.npu, c.chip}] = c.gpu.PCIeBDF
+		key := chipKey{c.npu, c.chip}
+		bdf[key] = c.gpu.PCIeBDF
+		index[key] = c.gpu.Index
 	}
 	var procs []ComputeProcess
 	inTable := false
@@ -70,13 +74,23 @@ func parseAscendProcesses(out string) []ComputeProcess {
 		if errNPU != nil || errChip != nil || errPID != nil {
 			continue
 		}
-		address, ok := bdf[[2]int{npu, chip}]
+		key := chipKey{npu, chip}
+		address, ok := bdf[key]
 		if !ok {
 			// A chip the card table does not list cannot be matched to a
 			// card, and guessing one would mark the wrong card busy.
 			continue
 		}
 		proc := ComputeProcess{PID: pid, Name: strings.TrimSpace(cells[2]), PCIeBDF: address}
+		if address == "" {
+			// A UB-attached chip prints Bus-Id "NA"; its npu-smi process
+			// row still names the NPU, which is the card's device index.
+			// Carry it so the occupancy path can match the process to the
+			// card instead of leaving every holder unaccounted for.
+			if cardIndex, ok := index[key]; ok {
+				proc.CardIndex, proc.HasCardIndex = cardIndex, true
+			}
+		}
 		if len(cells) > 3 {
 			if mb, err := strconv.ParseInt(strings.TrimSpace(cells[3]), 10, 64); err == nil && mb > 0 {
 				proc.MemoryBytes = mb << 20

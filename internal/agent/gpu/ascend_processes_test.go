@@ -104,11 +104,61 @@ func TestParseAscendProcessesNPUOnlyTable(t *testing.T) {
 	table = withAscendProcessRows(t, table, "1",
 		"| 1                         | 2018734       | VLLMWorker_TP        | 4096                  | NA                      |")
 	want := []ComputeProcess{
-		{PID: 2018733, Name: "VLLMWorker_TP", PCIeBDF: "", MemoryBytes: 30212 << 20},
-		{PID: 2018734, Name: "VLLMWorker_TP", PCIeBDF: "", MemoryBytes: 4096 << 20},
+		{PID: 2018733, Name: "VLLMWorker_TP", MemoryBytes: 30212 << 20, CardIndex: 0, HasCardIndex: true},
+		{PID: 2018734, Name: "VLLMWorker_TP", MemoryBytes: 4096 << 20, CardIndex: 1, HasCardIndex: true},
 	}
 	if got := parseAscendProcesses(table); !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseAscendProcesses = %+v, want %+v", got, want)
+	}
+}
+
+// A UB-attached 950DT card prints Bus-Id "NA", so the NPU id in the process
+// row is the only card identity there is. A row with no readable memory
+// figure still names its card, and a row for an NPU the card table does not
+// list still names no card and stays out.
+func TestParseAscendProcessesNPUOnlyTablePartialAndUnknownRows(t *testing.T) {
+	table := withAscendProcessRows(t, readNPUFixture(t, "npu-smi-info-950dt.txt"), "3",
+		"| 3                         | 2019001       | python3              | NA                    | NA                      |",
+		"| 3                         | 2019002       | VLLMWorker_TP        | 30212                 | 42                      |")
+	table = withAscendProcessRows(t, table, "4",
+		"| 9                         | 2019003       | python3              | 4096                  | NA                      |",
+		"| 4                         | n/a           | VLLMWorker_TP        | 4096                  | NA                      |")
+	want := []ComputeProcess{
+		{PID: 2019001, Name: "python3", MemoryBytes: 0, CardIndex: 3, HasCardIndex: true},
+		{PID: 2019002, Name: "VLLMWorker_TP", MemoryBytes: 30212 << 20, CardIndex: 3, HasCardIndex: true},
+	}
+	if got := parseAscendProcesses(table); !reflect.DeepEqual(got, want) {
+		t.Fatalf("parseAscendProcesses = %+v, want %+v", got, want)
+	}
+}
+
+// Drive the real 950DT capture through the card parser and the matching rule
+// together: every process row must attach to the one card of its NPU, and
+// no addressless card may pick up another NPU's process.
+func TestParseAscendProcesses950DTMatchesOnlyItsOwnCard(t *testing.T) {
+	table := withAscendProcessRows(t, readNPUFixture(t, "npu-smi-info-950dt.txt"), "1",
+		"| 1                         | 2018733       | VLLMWorker_TP        | 29696                 | 42                      |")
+	table = withAscendProcessRows(t, table, "6",
+		"| 6                         | 2018734       | python3              | NA                    | NA                      |")
+	cards := parseAscendChips(table)
+	procs := parseAscendProcesses(table)
+	if len(cards) != 8 || len(procs) != 2 {
+		t.Fatalf("cards = %d, processes = %d, want 8 and 2", len(cards), len(procs))
+	}
+	for _, card := range cards {
+		if card.gpu.PCIeBDF != "" {
+			t.Fatalf("card %d bdf = %q, want none in the UB capture", card.gpu.Index, card.gpu.PCIeBDF)
+		}
+		var on []int
+		for _, proc := range procs {
+			if proc.OnCard(card.gpu.PCIeBDF, card.gpu.Index) {
+				on = append(on, proc.PID)
+			}
+		}
+		want := map[int][]int{1: {2018733}, 6: {2018734}}[card.gpu.Index]
+		if !reflect.DeepEqual(on, want) {
+			t.Fatalf("card %d matched pids %v, want %v", card.gpu.Index, on, want)
+		}
 	}
 }
 
