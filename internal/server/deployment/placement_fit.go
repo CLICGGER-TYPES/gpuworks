@@ -93,7 +93,8 @@ func SameStoredPlacement(stored string, edited *placement.Document) bool {
 	if err != nil {
 		return false
 	}
-	if SameJSON(documentJSON(doc), text) {
+	doc, edited = canonicalPDPlacement(doc), canonicalPDPlacement(edited)
+	if SameJSON(documentJSON(doc), documentJSON(edited)) {
 		return true
 	}
 	return SameJSON(documentJSON(withStatedPipeline(doc)), documentJSON(withStatedPipeline(edited)))

@@ -61,7 +61,7 @@ sequenceDiagram
 ## 部署
 
 1. 部署页的 **节点放置** 选 **PD 分离**，再选 PD 模式。可选模式来自引擎档位：vLLM 有 `vllm-nixl-ucx`（NVIDIA、AMD）、
-   `vllm-ascend-mooncake-hccl`（昇腾）、`vllm-mooncake`（海光）、`vllm-ppu-mooncake-rdma`（PPU，RDMA），SGLang 有 `sglang-ppu-mooncake-ipc`（PPU，同机）、
+   `vllm-ascend-mooncake-hccl`（昇腾）、`vllm-mooncake`（海光、摩尔线程）、`vllm-ppu-mooncake-rdma`（PPU，RDMA），SGLang 有 `sglang-ppu-mooncake-ipc`（PPU，同机）、
    `sglang-ppu-mooncake-rdma`（PPU，RDMA）、`sglang-hygon-mooncake-rdma`（海光，RDMA，未验证）、`sglang-nvidia-mooncake-rdma`（NVIDIA，RDMA，未验证）与 `sglang-nvidia-nixl-ucx`（NVIDIA，UCX）。
 
 2. 选择放置方式（见[自动放置与手动放置](#自动放置与手动放置)），为 prefill 与 decode 各设 TP，并逐个添加实例：手动时每个实例选一个节点，可选钉卡；自动时实例可以不选节点，由平台挑。模式有 TP 规则：`vllm-nixl-ucx` 要求
@@ -222,6 +222,7 @@ P 与 D 要交换 KV，所以整个 PD 部署的实例都在同一张计算网�
   查询失败或还有 TP rank 没登记时，网关跳过这个 prefill 实例；所有实例都不可用时按 `fallback` 处理，原因记为 `prefill_no_bootstrap`。
 - **自检**：连接器不导出传输字节数，交接自检只根据 decode 是否正常回答判断，传输方式记 `unmeasured`。
 - **休眠**：与 NIXL 一样，可休眠的部署不能使用主机 RDMA 参数网络。
+- **摩尔线程**也使用 `vllm-mooncake`。MTT S4000 已验证单机双卡、TP 1、vLLM 0.28.1、Mooncake TCP 和 NHD KV 布局。本节海光镜像配置仅适用于 DCU。
 - **验证状态**：已在海光 K100 上验证（同机两卡、TP 1，Docker 与 runveil）；跨机、`rdma` 协议与 TP > 1 未验证。
   GDN 混合模型在 K100 上用 Qwen3.5-0.8B 与 `hygon/Qwen3.8-27B-Channel-INT8-w8a8` 验证（同机两卡、TP 1、`tcp`）：输出与不开 PD 的部署逐字一致，
   拉取失败时 `fail` 返回 500 且 decode 继续服务，`recompute` 重算出正确结果；BW 上未验证。

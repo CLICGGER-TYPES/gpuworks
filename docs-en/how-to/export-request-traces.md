@@ -171,7 +171,7 @@ Queue, prefill and decode times are the original values reported by the engine i
 
 ### Prefill Child Spans for PD Disaggregation Deployments
 
-**Sequential handoff (`vllm-nixl-ucx`, `vllm-ascend-mooncake-hccl`, `vllm-mooncake`)**: The request has an additional CLIENT child span, `pd.prefill`, from when the gateway sends the request to the prefill instance until it receives the response.
+**Sequential handoff (`vllm-nixl-ucx`, `vllm-ascend-mooncake-hccl`, `vllm-mooncake`, `vllm-ppu-mooncake-rdma`)**: The request has an additional CLIENT child span, `pd.prefill`, from when the gateway sends the request to the prefill instance until it receives the response.
 
 - The child span's attributes include `gpuworks.pd.prefill_instance`, `gpuworks.pd.fallback`, and the prefill instance's reported `gen_ai.latency.time_in_queue` and `gen_ai.latency.time_in_model_prefill`.
 - The `traceparent` sent to the prefill instance uses this child span as its parent, while the one sent to the decode instance uses the gateway span. Spans exported by the two engines attach to these two respective locations.
@@ -207,7 +207,7 @@ Prompts and replies are **not exported**, and the platform itself does not store
 
 <!-- translation-source-sha256: cbc9e1da0f4463621b37fbe8a568cacd320ed069b905703ed87d36e122a108d2 ## Appendix: Span Fields -->
 
-<!-- translation-source-sha256: 8f0f5194dd5af1cfdd29f8db49c6b0cbf2c1120b6afc1815dde7ea976f0ab189 ### Prefill Child Spans for PD Disaggregation Deployments -->
+<!-- translation-source-sha256: bee9dee6af90c69b2ce9305506f438661d127ff642895414db6349c78c292489 ### Prefill Child Spans for PD Disaggregation Deployments -->
 
 <!-- translation-source-sha256: e83baed12d2ff5895247d0bfecde9533c11412329900a26d6e7aa07213941520 ### Timeline Events and Resource Attributes -->
 

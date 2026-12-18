@@ -61,7 +61,7 @@ sequenceDiagram
 ## Deploy
 
 1. On the deployments page, select **PD disaggregation** under **Node Placement**, then select a PD mode. Available modes come from the engine profiles: vLLM offers `vllm-nixl-ucx` (NVIDIA, AMD),
-   `vllm-ascend-mooncake-hccl` (Ascend), `vllm-mooncake` (Hygon), and `vllm-ppu-mooncake-rdma` (PPU, RDMA); SGLang offers `sglang-ppu-mooncake-ipc` (PPU, same node),
+   `vllm-ascend-mooncake-hccl` (Ascend), `vllm-mooncake` (Hygon and Moore Threads), and `vllm-ppu-mooncake-rdma` (PPU, RDMA); SGLang offers `sglang-ppu-mooncake-ipc` (PPU, same node),
    `sglang-ppu-mooncake-rdma` (PPU, RDMA), `sglang-hygon-mooncake-rdma` (Hygon, RDMA, unverified), `sglang-nvidia-mooncake-rdma` (NVIDIA, RDMA, unverified), and `sglang-nvidia-nixl-ucx` (NVIDIA, UCX).
 
 2. Choose the placement mode (see [Automatic and Manual Placement](#自动放置与手动放置)), set TP separately for prefill and decode, then add instances one by one. In manual mode select a node for each instance and optionally pin cards; in automatic mode an instance may leave its node out and the platform picks it. Each mode has TP rules: `vllm-nixl-ucx` requires
@@ -226,6 +226,7 @@ When the cards a manual placement pins are held by other deployments, the instan
   If the query fails or some TP rank has not registered yet, the gateway skips that prefill instance; when no instance is usable, it applies `fallback` and records the reason `prefill_no_bootstrap`.
 - **Self-check**: The connector does not export transferred bytes, so the handoff self-check judges only whether decode answers normally, and records the transport as `unmeasured`.
 - **Sleep**: As with NIXL, a sleepable deployment cannot use a host RDMA compute network.
+- **Moore Threads** also uses `vllm-mooncake`. The MTT S4000 was tested on one node with two cards at TP 1, vLLM 0.28.1, Mooncake over TCP, and the NHD KV layout. The Hygon image instructions apply only to DCUs.
 - **Verification status**: Verified on Hygon K100 (two cards in one node, TP 1, Docker and runveil); cross-node, the `rdma` protocol and TP > 1 are not verified.
   GDN hybrid models are verified on K100 with Qwen3.5-0.8B and `hygon/Qwen3.8-27B-Channel-INT8-w8a8` (two cards in one node, TP 1, `tcp`): the output is identical to a deployment without PD,
   and on a failed pull `fail` returns 500 while decode keeps serving and `recompute` recomputes the correct result; not verified on BW.
@@ -354,7 +355,7 @@ By default, evaluations measure end-to-end performance through the gateway. If y
 
 <!-- translation-source-sha256: b03f6bf81f3808d8b6642103e3de00052f5b11e134fe8f1626afd3e7717d98fd ## When to Use It -->
 
-<!-- translation-source-sha256: ce804211d3cb82c22a83e41ba940635f57598bc3b230d2f3af9e4034e9d1591d ## Deploy -->
+<!-- translation-source-sha256: affae1bb17b6c2f8f829a7d6991eda4e0415b16d4de8f53df6bbe2e37e1c6a04 ## Deploy -->
 
 <!-- translation-source-sha256: 798ccc979da3cc5e1f1b7a33c3ddce7c5ab86819a1df2b1388d9d05ae9e66f3a ### Kernels that hang UCX -->
 
@@ -368,7 +369,7 @@ By default, evaluations measure end-to-end performance through the gateway. If y
 
 <!-- translation-source-sha256: 422aa0f347d24edd694f1830166bb1ccab0dfc5f7bbab82f36a1c47c22637537 ### Cards Pinned by Manual Placement Are Held -->
 
-<!-- translation-source-sha256: 08d5d01e0fb53922cb7006d114ce91721e754239ef96a5071775782c5cffbd66 ## Hygon DCU -->
+<!-- translation-source-sha256: 9bb8f7af0d8f0503dd7e1a222c1c1b884212d5d4bd4870b0f3e4116289bfe4ad ## Hygon DCU -->
 
 <!-- translation-source-sha256: 3b8a3298beae39eba2a384d7969d1b86d7e0c981d12a17f019b2d1ae0b79c075 ### Hygon SGLang over Mooncake RDMA -->
 

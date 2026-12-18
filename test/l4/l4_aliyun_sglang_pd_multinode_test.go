@@ -82,7 +82,7 @@ func TestAliyunSGLangPDMultiNodePrefillTwoVMDocker(t *testing.T) {
 		"model_id": model.ID, "served_name": b.servedName("sglang-pd-mn"),
 		"engine": "sglang", "image": aliyunSGLangImage,
 		"quick_params": map[string]any{"max_model_len": 4096, "enable_metrics": true},
-		"placement": map[string]any{"pd": map[string]any{"mode": "sglang-nixl", "roles": map[string]any{
+		"placement": map[string]any{"pd": map[string]any{"mode": "sglang-nvidia-nixl-ucx", "roles": map[string]any{
 			"prefill": map[string]any{"tp": 2, "units": []any{map[string]any{
 				"node_uuid": nodeA.UUID, "gpus": []int{0},
 				"followers": []any{map[string]any{"node_uuid": nodeB.UUID, "gpus": []int{0}}},

@@ -9,6 +9,25 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
+func TestSameStoredPlacementNormalizesPDNamesWithoutChangingTheDraft(t *testing.T) {
+	edited := &placement.Document{PD: &placement.PD{
+		Mode: "vllm-nixl-ucx",
+		Roles: map[string]placement.Role{
+			"prefill": {TP: 1, Units: []placement.Unit{{NodeUUID: "p"}}},
+			"decode":  {TP: 1, Units: []placement.Unit{{NodeUUID: "d"}}},
+		},
+	}}
+	stored := documentJSON(edited)
+	edited.PD.Mode = "vllm-nixl"
+	if !SameStoredPlacement(stored, edited) || edited.PD.Mode != "vllm-nixl" {
+		t.Fatal("a legacy PD name must compare equal without rewriting the edit")
+	}
+	edited.PD.Mode = "vllm-mooncake"
+	if SameStoredPlacement(stored, edited) {
+		t.Fatal("different transports must remain distinct")
+	}
+}
+
 // The placement an edit sends back is the stored one when it says what the
 // column means: its text, or the document the draft reads it as.
 func TestSameStoredPlacement(t *testing.T) {
