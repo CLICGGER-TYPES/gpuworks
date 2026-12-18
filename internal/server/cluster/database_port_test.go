@@ -261,3 +261,62 @@ func TestABusyReservationIsSkipped(t *testing.T) {
 		t.Fatalf("the held lock was taken over: %v", err)
 	}
 }
+
+func TestIsEphemeralLoopbackAddress(t *testing.T) {
+	withEphemeralRange(t, "32768 60999\n")
+	for _, tc := range []struct {
+		address string
+		want    bool
+	}{
+		{"127.0.0.1:32768", true},
+		{"127.0.0.1:45123", true},
+		{"127.0.0.1:60999", true},
+		{"[::1]:45123", true},
+		{"127.0.0.1:32767", false},
+		{"127.0.0.1:61000", false},
+		{"127.0.0.1:19000", false},
+		{"[::1]:61000", false},
+		{"10.0.0.1:45123", false},
+		{"192.168.1.10:45123", false},
+		{"localhost:45123", false},
+		{"127.0.0.1:0", false},
+		{"127.0.0.1:70000", false},
+		{"not-an-address", false},
+	} {
+		if got := isEphemeralLoopbackAddress(tc.address); got != tc.want {
+			t.Errorf("isEphemeralLoopbackAddress(%q) = %v, want %v", tc.address, got, tc.want)
+		}
+	}
+	withEphemeralRange(t, "20000 30000\n")
+	if !isEphemeralLoopbackAddress("127.0.0.1:25000") {
+		t.Fatal("expected 127.0.0.1:25000 to be inside custom ephemeral range 20000-30000")
+	}
+	if isEphemeralLoopbackAddress("127.0.0.1:45123") {
+		t.Fatal("expected 127.0.0.1:45123 to be outside custom ephemeral range 20000-30000")
+	}
+}
+
+func TestReserveDatabaseAddressForHostPreservesIPv6Loopback(t *testing.T) {
+	probe, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback is unavailable on this host: %v", err)
+	}
+	_ = probe.Close()
+
+	withEphemeralRange(t, "32768 60999\n")
+	address, release, err := reserveDatabaseAddressForHost("::1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host != "::1" || !strings.HasPrefix(address, "[::1]:") {
+		t.Fatalf("reserved %q, want [::1]:<port>", address)
+	}
+	if port := portOf(t, address); port <= 60999 || port < databasePortFloor || port > 65535 {
+		t.Fatalf("reserved IPv6 loopback %s outside expected range above 60999", address)
+	}
+}

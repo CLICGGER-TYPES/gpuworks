@@ -120,6 +120,11 @@ func openRuntimeDatabaseMode(ctx context.Context, path string, b *bus.Bus, mode 
 		if err != nil {
 			return nil, fmt.Errorf("%w; the database process runs as the database's owner (uid %d): run the installed gpuworks, whose %s that account can execute", err, as.UID, "gpuworks-dqlite")
 		}
+	} else if mode == runtimeOpenRead {
+		// Read-only maintenance inspection has refused a transport identity
+		// already; skip ephemeral port migration so inspection reads never
+		// rewrite Raft membership or info.yaml.
+		db, err = cluster.OpenSingleDatabaseForRead(ctx, path+".dqlite", filepath.Base(path), nil)
 	} else {
 		db, err = cluster.OpenConfiguredDatabase(ctx, path+".dqlite", filepath.Base(path))
 	}

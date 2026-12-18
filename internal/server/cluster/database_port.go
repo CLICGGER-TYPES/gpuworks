@@ -71,6 +71,36 @@ func ephemeralPorts() (low, high int) {
 	return l, h
 }
 
+// isLoopbackAddress reports whether address is a host:port whose host is a
+// literal loopback IP address.
+func isLoopbackAddress(address string) bool {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// isEphemeralLoopbackAddress reports whether address is a loopback host:port
+// whose port falls inside the kernel's local ephemeral port range.
+func isEphemeralLoopbackAddress(address string) bool {
+	host, rawPort, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return false
+	}
+	port, err := strconv.Atoi(rawPort)
+	if err != nil || port < 1 || port > 65535 {
+		return false
+	}
+	low, high := ephemeralPorts()
+	return port >= low && port <= high
+}
+
 // databasePortBands are the ports at or above databasePortFloor outside the
 // ephemeral range, in the order they are tried: above it, then below it
 // without the NodePort range. A band holds no span when it has no port.
@@ -95,11 +125,17 @@ func spanPorts(spans [][2]int) int {
 	return n
 }
 
-// reserveDatabaseAddress chooses a free loopback address outside the
+// reserveDatabaseAddress chooses a free IPv4 loopback address outside the
 // ephemeral range for a new database node and holds it until release, which
 // the caller calls once the database process has reported its address (it
 // listens by then) or has failed to start.
 func reserveDatabaseAddress() (address string, release func(), err error) {
+	return reserveDatabaseAddressForHost("127.0.0.1")
+}
+
+// reserveDatabaseAddressForHost chooses a free address on host outside the
+// ephemeral range and holds its port lock until release.
+func reserveDatabaseAddressForHost(host string) (address string, release func(), err error) {
 	above, below := databasePortBands()
 	if spanPorts(above)+spanPorts(below) == 0 {
 		low, high := ephemeralPorts()
@@ -112,7 +148,7 @@ func reserveDatabaseAddress() (address string, release func(), err error) {
 			continue
 		}
 		for range databasePortTries {
-			address, release, err := tryDatabasePort(portAt(band, databasePortPick(total)))
+			address, release, err := tryDatabasePort(host, portAt(band, databasePortPick(total)))
 			if err == nil {
 				return address, release, nil
 			}
@@ -139,14 +175,14 @@ func databasePortLock(port int) string {
 	return filepath.Join(databasePortLockDir(), fmt.Sprintf("gpuworks-database-port-%d.lock", port))
 }
 
-// tryDatabasePort reserves port if no other server holds it and nothing uses
-// it.
-func tryDatabasePort(port int) (address string, release func(), err error) {
+// tryDatabasePort reserves port on host if no other server holds it and
+// nothing uses it.
+func tryDatabasePort(host string, port int) (address string, release func(), err error) {
 	unlock, err := filelock.Acquire(databasePortLock(port))
 	if err != nil {
 		return "", nil, err // another server holds it, or another account's file
 	}
-	address = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	address = net.JoinHostPort(host, strconv.Itoa(port))
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		_ = unlock()
