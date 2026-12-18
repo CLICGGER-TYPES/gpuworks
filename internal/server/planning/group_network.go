@@ -2,10 +2,13 @@ package planning
 
 import (
 	"fmt"
+	"net"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
+	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -49,13 +52,16 @@ func CheckGroupNetwork(nodes []store.Node, group netplan.Group) error {
 // CheckPDNetwork reports why the network a PD group shares cannot carry its
 // KV transfer in this mode. A mode whose transport is HCCL needs an
 // accelerator network as soon as the group spans hosts; a mode whose
-// transport drives host devices (UCX, Mooncake) cannot use one. A sleepable
-// deployment cannot move its KV over such a transport on a host RDMA
-// network: NIXL registers the engine's KV cache with the NIC, and once the
-// engine has slept it cannot allocate that memory again (wake_up: CUDA out of
-// memory, measured with dma-buf registration; collectives over the same NIC
-// sleep fine, they register buffers of their own). Mooncake registers the KV
-// cache with the NIC the same way, so it is refused alike.
+// transport drives host devices (UCX, Mooncake) cannot use one. On an
+// accelerator network an HCCL rank's bootstrap host interface and address
+// must be the pair the node reported, because HCCL uses them for the socket
+// handshake before moving data on the cards' ports. A sleepable deployment
+// cannot move its KV over such a transport on a host RDMA network: NIXL
+// registers the engine's KV cache with the NIC, and once the engine has slept
+// it cannot allocate that memory again (wake_up: CUDA out of memory, measured
+// with dma-buf registration; collectives over the same NIC sleep fine, they
+// register buffers of their own). Mooncake registers the KV cache with the NIC
+// the same way, so it is refused alike.
 func CheckPDNetwork(mode pdmode.Mode, nodes []store.Node, group netplan.Group, sleepable bool) error {
 	onCards := netplan.IsAccelerator(group.Network.Type)
 	params := map[string]any{"mode": mode.Name, "network": group.Network.Name}
@@ -80,7 +86,64 @@ func CheckPDNetwork(mode pdmode.Mode, nodes []store.Node, group netplan.Group, s
 			}
 		}
 	}
+	if mode.Transport == pdmode.TransportHCCL && onCards {
+		for _, node := range nodes {
+			if err := checkBootstrap(node, group, mode); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
+}
+
+// checkBootstrap refuses an accelerator PD rank whose resolved bootstrap pair
+// is absent from the node's last reported inventory. The node may have no
+// inventory (older agents and synthetic fixtures), in which case the resolved
+// pair is trusted. Pinned pairs can otherwise survive resolution with only a
+// warning, and on Ascend that leaves the deployment running with HCCL
+// pointing at an interface or address that does not exist. It runs only for
+// HCCL on an accelerator network: a host-network transport cannot use an
+// accelerator network at all, and the IPC transport copies inside one host
+// without a host bootstrap pair. One host's loopback fallback is not exempt:
+// a group's ranks are separate hosts whenever the group spans them, and a
+// pinned address the whole group resolves to loopback is the same mistake.
+func checkBootstrap(node store.Node, group netplan.Group, mode pdmode.Mode) error {
+	inv := network.Inventory(node)
+	if inv == nil {
+		return nil
+	}
+	resolved, ok := group.Ranks[node.ID]
+	if !ok {
+		return nil
+	}
+	if bootstrapReported(inv, resolved.Interface, resolved.IP) {
+		return nil
+	}
+	params := map[string]any{"mode": mode.Name, "network": group.Network.Name, "node": node.DisplayName(), "interface": resolved.Interface, "ip": resolved.IP}
+	return messages.NewProductError(messages.ErrorPDNetworkBootstrapMismatch,
+		fmt.Sprintf("node %s reports no interface %q with address %q for accelerator PD network %s, so HCCL cannot use the resolved bootstrap endpoint", node.DisplayName(), resolved.Interface, resolved.IP, group.Network.Name), params)
+}
+
+// bootstrapReported reports whether the inventory lists the interface and
+// one of its addresses matches ip. Both halves must belong to the same
+// interface: an interface name combined with another interface's address is
+// not a usable bootstrap endpoint.
+func bootstrapReported(inv *proto.NetInventory, iface, ip string) bool {
+	if iface == "" || ip == "" {
+		return false
+	}
+	for _, candidate := range inv.Interfaces {
+		if candidate.Name != iface {
+			continue
+		}
+		for _, addr := range candidate.Addrs {
+			parsed, _, err := net.ParseCIDR(addr)
+			if err == nil && parsed.String() == ip {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // checkCards refuses a node that is on an accelerator network without a

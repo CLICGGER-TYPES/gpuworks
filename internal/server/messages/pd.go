@@ -63,6 +63,12 @@ const (
 	// the group, even a single host, is not on a host RDMA compute network;
 	// only such a network gives the instances the RDMA devices.
 	ErrorPDNetworkRDMARequired = "PD_NETWORK_RDMA_REQUIRED"
+	// ErrorPDNetworkBootstrapMismatch: an HCCL PD node on an accelerator
+	// network reported an inventory, but its resolved bootstrap interface
+	// and address are not a pair on that node. HCCL uses that pair for the
+	// handshake, so the deployment would otherwise start and fail on its
+	// first transfer.
+	ErrorPDNetworkBootstrapMismatch = "PD_NETWORK_BOOTSTRAP_MISMATCH"
 	// ErrorPDSleepRDMAUnsupported: a sleepable PD deployment whose KV moves
 	// over UCX on a host RDMA network. NIXL registers the KV cache with the
 	// NIC, and an engine that slept cannot allocate it again on waking.
