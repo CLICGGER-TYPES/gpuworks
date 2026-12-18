@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 )
 
 func TestConfirmedClusterMembershipFollowsSuccessfulGrantsOnly(t *testing.T) {
@@ -13,18 +15,19 @@ func TestConfirmedClusterMembershipFollowsSuccessfulGrantsOnly(t *testing.T) {
 		t.Fatal("a store that never took a grant reported a confirmed membership")
 	}
 	members := []ClusterTransportMember{{ID: 1, Address: "127.0.0.1:9001", KeyFingerprint: "a"}, {ID: 2, Address: "127.0.0.2:9001", KeyFingerprint: "b"}}
+	counted := []cluster.Member{{ID: 1, Address: "127.0.0.1:9001", Role: "voter"}, {ID: 2, Address: "127.0.0.2:9001", Role: "voter"}}
 	var fail error
-	s.grantClusterMembership = func(context.Context, ClusterIdentity, string) (uint64, []ClusterTransportMember, error) {
+	s.grantClusterMembership = func(context.Context, ClusterIdentity, string) (uint64, ClusterMembershipGrant, error) {
 		if fail != nil {
-			return 0, nil, fail
+			return 0, ClusterMembershipGrant{}, fail
 		}
-		return 7, members, nil
+		return 7, NewClusterMembershipGrant(members, counted), nil
 	}
-	s.grantClusterMembershipKeys = func(context.Context, ClusterIdentity, []string) (uint64, []ClusterTransportMember, error) {
+	s.grantClusterMembershipKeys = func(context.Context, ClusterIdentity, []string) (uint64, ClusterMembershipGrant, error) {
 		if fail != nil {
-			return 0, nil, fail
+			return 0, ClusterMembershipGrant{}, fail
 		}
-		return 8, members[:1], nil
+		return 8, NewClusterMembershipGrant(members[:1], counted[:1]), nil
 	}
 	if _, _, err := s.GrantClusterMembership(t.Context(), ClusterIdentity{}, "a"); err != nil {
 		t.Fatal(err)

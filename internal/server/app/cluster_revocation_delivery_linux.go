@@ -41,10 +41,11 @@ func revocationDelivery(st *store.Store, bundle *enrollmentBundle) clustermember
 		if err != nil {
 			return nil, err
 		}
-		_, members, err := st.GrantClusterMembership(ctx, expected, localKey)
+		_, grant, err := st.GrantClusterMembership(ctx, expected, localKey)
 		if err != nil {
 			return nil, err
 		}
+		members := grant.Authorized()
 		certificate, err := os.ReadFile(filepath.Join(bundle.dataDir, enrollmentDirectory, "server.pem"))
 		if err != nil {
 			return nil, err

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -114,8 +115,8 @@ func (s *ClusterRaftSession) openMaterialHolders(st *store.Store, receiver *mate
 		opening: materialHolderOpening{store: st, completion: new(materialCompletion), dataDir: dataDir,
 			holders: receiver.holders, clusterID: s.info.ClusterID, self: s.db.ID},
 		members: func(ctx context.Context) ([]store.ClusterTransportMember, error) {
-			_, members, err := st.GrantClusterMembership(ctx, expected, key)
-			return members, err
+			_, grant, err := st.GrantClusterMembership(ctx, expected, key)
+			return grant.Authorized(), err
 		},
 		log:     slog.Default(),
 		first:   joinMaterialHoldersFirstRetry,

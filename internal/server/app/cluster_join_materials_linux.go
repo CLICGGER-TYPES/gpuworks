@@ -38,36 +38,73 @@ type joinMaterialSnapshot struct {
 	// member starts its database node with it and records it for good with
 	// its enrollment configuration.
 	StorageTier string `json:"storage_tier,omitempty"`
+	// ReplacesKeyFingerprint is non-empty when the claimed invitation binds
+	// this joiner as the one-shot replacement for an existing member
+	// (docs/adr/0137, decision 22).
+	ReplacesKeyFingerprint string `json:"replaces_key_fingerprint,omitempty"`
 }
 
 // ReceiveClusterMaterials retrieves and durably records cryptographic material.
 // It never clears join guards, starts Raft, or claims resource-asset readiness.
-// A failed exchange can recover with the same persisted key, never a new one.
+// A failed exchange recovers with the same persisted key; identity rotation
+// happens only along the restricted expired/revoked path of ADR 0137 decision 19.
 func ReceiveClusterMaterials(ctx context.Context, cfg Config, target ClusterJoinTarget, token string) (result ClusterJoinInfo, resultErr error) {
-	prepared, err := PrepareClusterJoin(ctx, cfg, target)
+	root, dbPath, target, err := prepareClusterJoinTarget(ctx, cfg, target)
 	if err != nil {
 		return result, err
 	}
-	root, err := filepath.EvalSymlinks(cfg.DataDir)
-	if err != nil {
-		return result, err
-	}
-	path, release, err := store.LockRuntimeDatabase(filepath.Join(root, "gpuworks.db"))
+	path, release, err := store.LockRuntimeDatabase(dbPath)
 	if err != nil {
 		return result, err
 	}
 	defer func() { resultErr = errors.Join(resultErr, release()) }()
+	if filepath.Dir(path) != root {
+		return result, errors.New("joining database must be inside its data directory")
+	}
 	if err := store.CheckRestoreCompleted(root); err != nil {
 		return result, err
 	}
-	current, err := finishClusterJoin(path, prepared.ClusterJoinTarget)
-	if err != nil {
+	if err := reconcileJoinRotationCrashState(path); err != nil {
 		return result, err
 	}
-	if current != prepared {
-		return result, errors.New("join identity changed before material transfer")
-	}
 	dir := path + ".join"
+	if dirOrFileExists(path + joinRotationSuffixStaging) {
+		return rotateOrResumeJoinIdentity(ctx, path, target, token)
+	}
+	var prepared ClusterJoinInfo
+	var persistedURL string
+	existedBefore := dirOrFileExists(dir)
+	if existedBefore {
+		if token != "" {
+			orig, cfgErr := readJoinConfigOnly(dir)
+			if cfgErr != nil {
+				return result, cfgErr
+			}
+			persistedURL = orig.EnrollmentURL
+			prepared, err = loadClusterJoinForRotation(dir, target)
+			if err != nil {
+				return result, err
+			}
+			// Re-verify maintenance marker matches persisted identity.
+			expectedTarget := prepared.ClusterJoinTarget
+			expectedTarget.EnrollmentURL = persistedURL
+			if _, err := finishClusterJoin(path, expectedTarget); err != nil {
+				return result, err
+			}
+		} else {
+			prepared, err = finishClusterJoin(path, target)
+			if err != nil {
+				return result, err
+			}
+			persistedURL = prepared.EnrollmentURL
+		}
+	} else {
+		prepared, err = prepareClusterJoinLocked(ctx, root, path, target)
+		if err != nil {
+			return result, err
+		}
+		persistedURL = prepared.EnrollmentURL
+	}
 	key, err := identity.LoadMemberKey(filepath.Join(dir, "member.key"))
 	if err != nil {
 		return result, err
@@ -75,9 +112,42 @@ func ReceiveClusterMaterials(ctx context.Context, cfg Config, target ClusterJoin
 	if found, err := recoverJoinMaterials(dir, prepared, key); err != nil {
 		return result, err
 	} else if found {
-		return prepared, nil
+		if token == "" {
+			return prepared, nil
+		}
+		if err := checkRotationPreconditions(path, target); err != nil {
+			return result, err
+		}
+		client, err := enrollment.NewClient(target.EnrollmentURL, prepared.ClusterID, prepared.CAFingerprint, prepared.Protocol)
+		if err != nil {
+			return result, err
+		}
+		defer client.Close()
+		_, recErr := client.RecoverForOrigin(ctx, key, prepared.Address, prepared.EnrollmentOrigin)
+		if recErr == nil {
+			return result, joinRotationRefused("previous_admission_in_use", nil)
+		}
+		if isAdmissionRejectedStatus(recErr) {
+			return rotateOrResumeJoinIdentity(ctx, path, target, token)
+		}
+		return result, recErr
 	}
-	client, err := enrollment.NewClient(prepared.EnrollmentURL, prepared.ClusterID, prepared.CAFingerprint, prepared.Protocol)
+	if persistedURL != target.EnrollmentURL {
+		// On an uncommitted .join with a different EnrollmentURL, check if the
+		// previous key was already admitted & rejected, and rotate if so.
+		if token != "" {
+			client, err := enrollment.NewClient(target.EnrollmentURL, prepared.ClusterID, prepared.CAFingerprint, prepared.Protocol)
+			if err != nil {
+				return result, err
+			}
+			defer client.Close()
+			if _, recErr := client.RecoverForOrigin(ctx, key, prepared.Address, prepared.EnrollmentOrigin); isAdmissionRejectedStatus(recErr) {
+				return rotateOrResumeJoinIdentity(ctx, path, target, token)
+			}
+		}
+		return result, errors.New("join destination differs from the persisted target")
+	}
+	client, err := enrollment.NewClient(persistedURL, prepared.ClusterID, prepared.CAFingerprint, prepared.Protocol)
 	if err != nil {
 		return result, err
 	}
@@ -86,7 +156,12 @@ func ReceiveClusterMaterials(ctx context.Context, cfg Config, target ClusterJoin
 	if err != nil && token != "" && ctx.Err() == nil {
 		certificate, err = client.ExchangeWithOrigin(ctx, token, key, prepared.Address, prepared.EnrollmentOrigin)
 		if err != nil && ctx.Err() == nil {
-			certificate, err = client.RecoverForOrigin(ctx, key, prepared.Address, prepared.EnrollmentOrigin)
+			recCert, recErr := client.RecoverForOrigin(ctx, key, prepared.Address, prepared.EnrollmentOrigin)
+			if recErr == nil {
+				certificate, err = recCert, nil
+			} else if existedBefore && isAdmissionRejectedStatus(err) && isAdmissionRejectedStatus(recErr) {
+				return rotateOrResumeJoinIdentity(ctx, path, target, token)
+			}
 		}
 	}
 	if err != nil {
@@ -102,7 +177,12 @@ func ReceiveClusterMaterials(ctx context.Context, cfg Config, target ClusterJoin
 	if err != nil {
 		return result, err
 	}
-	snapshot := joinMaterialSnapshot{CertificatePEM: certificate.CertificatePEM, Secrets: secrets, StorageTier: tier.Recorded()}
+	snapshot := joinMaterialSnapshot{
+		CertificatePEM:         certificate.CertificatePEM,
+		Secrets:                secrets,
+		StorageTier:            tier.Recorded(),
+		ReplacesKeyFingerprint: certificate.ReplacesKeyFingerprint,
+	}
 	if err := publishJoinMaterials(ctx, dir, snapshot, prepared, key); err != nil {
 		return result, err
 	}

@@ -135,10 +135,11 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 			if err := f.stores[0].SetClusterEnrollmentOriginForVerifiedKey(ctx, expected, f.keys[1], f.bundles[1].info.PublicURL); err != nil {
 				t.Fatal(err)
 			}
-			_, members, err := f.stores[0].GrantClusterMembership(ctx, expected, f.keys[0])
+			_, grant, err := f.stores[0].GrantClusterMembership(ctx, expected, f.keys[0])
 			if err != nil {
 				t.Fatal(err)
 			}
+			members := grant.Authorized()
 			var target store.ClusterTransportMember
 			for _, member := range members {
 				if member.ID == f.databases[1].ID {

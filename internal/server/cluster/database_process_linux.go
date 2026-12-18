@@ -69,7 +69,7 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 	args = append(args, storageTierArguments(tier)...)
 	process, info, err := startHelperUntilReadyAs(ctx, args, cfg.RunAs, cfg.stallWindow())
 	if err != nil {
-		return nil, fmt.Errorf("start dqlite: %w", err)
+		return nil, fmt.Errorf("start dqlite: %w", helperJoinRefusal(err))
 	}
 	defer func() {
 		if err != nil {

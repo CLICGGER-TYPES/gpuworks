@@ -95,6 +95,9 @@ func (f *fakeCluster) remove(id uint64, key string) error {
 		}
 		f.members = slices.DeleteFunc(f.members, func(m cluster.Member) bool { return m.ID == id })
 	}
+	if key == "" {
+		return nil
+	}
 	f.calls = append(f.calls, "revoke")
 	if f.revokeErr != nil {
 		return f.revokeErr

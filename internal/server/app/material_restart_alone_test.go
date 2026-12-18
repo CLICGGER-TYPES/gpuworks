@@ -31,12 +31,12 @@ func TestMaterialRestartAloneHasNothingToCompare(t *testing.T) {
 	self := store.ClusterTransportMember{ID: 11, KeyFingerprint: "key-a", EnrollmentOrigin: bundle.info.PublicURL}
 	peer := store.ClusterTransportMember{ID: 12, KeyFingerprint: "key-b", EnrollmentOrigin: "https://member-b.example"}
 	granted := 0
-	grant := func(context.Context) (uint64, []store.ClusterTransportMember, error) {
+	grant := func(context.Context) (uint64, store.ClusterMembershipGrant, error) {
 		granted++
-		return 0, nil, errors.New("the grant is not part of this test")
+		return 0, store.ClusterMembershipGrant{}, errors.New("the grant is not part of this test")
 	}
 	check := func(members ...store.ClusterTransportMember) error {
-		_, err := checkMaterialReplicationRestartWithGrant(t.Context(), root, st, bundle, self.ID, self.KeyFingerprint, store.ClusterIdentity{}, members, new(materialScanStability), grant)
+		_, err := checkMaterialReplicationRestartWithGrant(t.Context(), root, st, bundle, self.ID, self.KeyFingerprint, store.ClusterIdentity{}, testGrantFromMembers(members), new(materialScanStability), grant)
 		return err
 	}
 

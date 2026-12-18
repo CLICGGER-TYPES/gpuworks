@@ -112,6 +112,7 @@ const clusterMaterialReaderQuery = `SELECT p.phase AS phase_phase, p.revision AS
 		a.address AS admission_address, a.enrollment_origin AS admission_enrollment_origin,
 		a.admitted_at AS admission_admitted_at, a.revoked_at AS admission_revoked_at,
 		a.material_grant_sequence AS admission_material_grant_sequence,
+		a.member_id AS admission_member_id,
 		v.created_at AS invitation_created_at, v.expires_at AS invitation_expires_at,
 		m.source_member_id AS publication_source_member_id, m.source_key AS publication_source_key,
 		m.digest AS publication_digest, m.bytes AS publication_bytes

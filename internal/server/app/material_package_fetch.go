@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -95,11 +96,11 @@ func fetchMaterialPackage(ctx context.Context, dataDir string, st *store.Store, 
 	if !validMaterialDigest(digest) {
 		return errors.New("a catalog package fetch requires a package digest")
 	}
-	self, _, _, members, err := materialSenderMembers(ctx, st, bundle)
+	self, _, _, grant, err := materialSenderMembers(ctx, st, bundle)
 	if err != nil {
 		return err
 	}
-	return fetchMaterialPackageFrom(ctx, dataDir, bundle, self, members, digest)
+	return fetchMaterialPackageFrom(ctx, dataDir, bundle, self, grant.Authorized(), digest)
 }
 
 // fetchMaterialPackageFrom is fetchMaterialPackage over the members given,

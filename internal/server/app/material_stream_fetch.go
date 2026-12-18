@@ -71,10 +71,11 @@ func openMaterialStreamFromHolders(ctx context.Context, dataDir string, st *stor
 	if err != nil {
 		return nil, 0, err
 	}
-	self, _, _, members, err := materialSenderMembers(ctx, st, bundle)
+	self, _, _, grant, err := materialSenderMembers(ctx, st, bundle)
 	if err != nil {
 		return nil, 0, err
 	}
+	members := grant.Authorized()
 	live := make(map[uint64]store.ClusterTransportMember, len(members))
 	for _, member := range members {
 		live[member.ID] = member

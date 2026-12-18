@@ -46,10 +46,198 @@ type membershipDatabase interface {
 // store's admission revocation (budget
 // cluster_membership_mutations_outside_change).
 type MembershipChange struct {
-	db     membershipDatabase
-	online func(context.Context, cluster.Member) bool
-	revoke func(context.Context, string) error
-	retire MemberRetirement
+	db            membershipDatabase
+	online        func(context.Context, cluster.Member) bool
+	revoke        func(context.Context, string) error
+	revokeForLive func(context.Context, string, []cluster.Member) error
+	commitTerm    func(context.Context) error
+	retire        MemberRetirement
+}
+
+type quorumProofReader interface {
+	QuorumProof(context.Context) (cluster.QuorumProof, error)
+}
+
+type termBarrierCommitter interface {
+	CommitMembershipTermBarrier(context.Context) error
+}
+
+type liveMemberAdmissionRevoker interface {
+	RevokeClusterAdmissionForLiveMembers(ctx context.Context, clusterID, key string, live []cluster.Member) (store.ClusterAdmission, error)
+}
+
+// ensureCurrentTermCommitted ensures the current leader has committed an entry
+// in its current term before executing a configuration change (ADR 0137
+// decision 23, GWKS-1011). If the leader or term changes between committing
+// the barrier and reading the proof before op, the barrier is repeated in the
+// new term.
+func (c MembershipChange) ensureCurrentTermCommitted(ctx context.Context, op func() error) error {
+	proofReader, hasProof := c.db.(quorumProofReader)
+	const maxAttempts = 5
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var before cluster.QuorumProof
+		if hasProof {
+			var err error
+			before, err = proofReader.QuorumProof(ctx)
+			if err != nil {
+				return err
+			}
+		}
+		if c.commitTerm != nil {
+			if err := c.commitTerm(ctx); err != nil {
+				return err
+			}
+		}
+		if hasProof {
+			after, err := proofReader.QuorumProof(ctx)
+			if err != nil {
+				return err
+			}
+			if after.LeaderID != before.LeaderID || after.Term != before.Term {
+				continue
+			}
+		}
+		return op()
+	}
+	return errors.New("cluster leader or term kept changing before membership configuration change")
+}
+
+// stepDownLeaderIfRemoving transfers leadership away from id to another
+// answering voter (never exclude) before removing id (ADR 0137 decision 24).
+func (c MembershipChange) stepDownLeaderIfRemoving(ctx context.Context, members []cluster.Member, id, exclude uint64) (cluster.Member, bool, error) {
+	leader, err := c.db.Leader(ctx)
+	if err != nil {
+		return cluster.Member{}, false, err
+	}
+	if leader.ID != id {
+		return leader, false, nil
+	}
+	var successor cluster.Member
+	for _, m := range members {
+		if m.ID == id || m.ID == exclude || m.Role != "voter" {
+			continue
+		}
+		if c.online != nil && !c.online(ctx, m) {
+			continue
+		}
+		successor = m
+		break
+	}
+	if successor.ID == 0 {
+		return cluster.Member{}, false, ErrRemovalBreaksQuorum
+	}
+	if err := c.db.Transfer(ctx, successor.ID); err != nil {
+		return cluster.Member{}, false, fmt.Errorf("hand leadership over before removing leader %d: %w", id, err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for {
+		now, err := c.db.Leader(waitCtx)
+		if err == nil && now.ID != 0 && now.ID != id {
+			return now, true, nil
+		}
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-waitCtx.Done():
+			timer.Stop()
+			return cluster.Member{}, false, fmt.Errorf("timed out waiting for leader %d to step down before removal: %w", id, waitCtx.Err())
+		case <-timer.C:
+		}
+	}
+}
+
+// TransferLeadershipAway hands leadership away from id to another answering
+// voter (excluding exclude, if non-zero) and returns the new leader.
+func (c MembershipChange) TransferLeadershipAway(ctx context.Context, id, exclude uint64) (cluster.Member, bool, error) {
+	if c.db == nil {
+		return cluster.Member{}, false, cluster.ErrUnavailable
+	}
+	members, err := c.db.Members(ctx)
+	if err != nil {
+		return cluster.Member{}, false, err
+	}
+	return c.stepDownLeaderIfRemoving(ctx, members, id, exclude)
+}
+
+// DemoteUnresponsiveVoter demotes an unresponsive voter to spare before its
+// replacement enters Raft (ADR 0137 decision 22 step 1). It refuses with the
+// same quorum rules as removal if the remaining voters would not form an
+// answering majority.
+func (c MembershipChange) DemoteUnresponsiveVoter(ctx context.Context, id uint64) error {
+	if c.db == nil {
+		return cluster.ErrUnavailable
+	}
+	members, err := c.db.Members(ctx)
+	if err != nil {
+		return err
+	}
+	idx := slices.IndexFunc(members, func(m cluster.Member) bool { return m.ID == id })
+	if idx < 0 || members[idx].Role != "voter" {
+		return nil
+	}
+	if c.online == nil {
+		return errors.New("demoting a voter requires an observation of which members answer")
+	}
+	if c.online(ctx, members[idx]) {
+		return nil
+	}
+	// Verify remaining voters form an answering majority (at least 2 answering
+	// voters unless force, matching removal's quorum gate).
+	voters, answering := 0, 0
+	for _, m := range members {
+		if m.ID == id || m.Role != "voter" {
+			continue
+		}
+		voters++
+		if c.online(ctx, m) {
+			answering++
+		}
+	}
+	if voters == 0 || answering*2 <= voters || answering < 2 {
+		return ErrRemovalBreaksQuorum
+	}
+	return c.ensureCurrentTermCommitted(ctx, func() error {
+		return retryWhileMembershipChanges(ctx, func() error {
+			if current, err := c.db.Members(ctx); err == nil {
+				if i := slices.IndexFunc(current, func(m cluster.Member) bool { return m.ID == id }); i < 0 || current[i].Role != "voter" {
+					return nil
+				}
+			}
+			return c.db.Assign(ctx, id, "spare")
+		})
+	})
+}
+
+// PromoteSpareToVoter promotes a joined spare member to voter after
+// confirming a current-term commit (ADR 0137 decisions 22 & 23).
+func (c MembershipChange) PromoteSpareToVoter(ctx context.Context, id uint64) error {
+	if c.db == nil {
+		return cluster.ErrUnavailable
+	}
+	members, err := c.db.Members(ctx)
+	if err != nil {
+		return err
+	}
+	idx := slices.IndexFunc(members, func(m cluster.Member) bool { return m.ID == id })
+	if idx < 0 {
+		return errors.New("replacement member is not in live cluster")
+	}
+	if members[idx].Role == "voter" {
+		return nil
+	}
+	return c.ensureCurrentTermCommitted(ctx, func() error {
+		return retryWhileMembershipChanges(ctx, func() error {
+			if current, err := c.db.Members(ctx); err == nil {
+				if i := slices.IndexFunc(current, func(m cluster.Member) bool { return m.ID == id }); i >= 0 && current[i].Role == "voter" {
+					return nil
+				}
+			}
+			return c.db.Assign(ctx, id, "voter")
+		})
+	})
 }
 
 // NewMembershipChange binds a change to the database. online reports
@@ -73,13 +261,17 @@ func NewMembershipChange(db *cluster.Database, online func(context.Context, clus
 // is not judged again; only its retirement and revocation are left to do.
 // It refuses before reading anything when the change cannot retire.
 func (c MembershipChange) Remove(ctx context.Context, id uint64, key string, force bool) error {
+	return c.removeExcluding(ctx, id, 0, key, force)
+}
+
+func (c MembershipChange) removeExcluding(ctx context.Context, id, exclude uint64, key string, force bool) error {
 	if c.db == nil {
 		return cluster.ErrUnavailable
 	}
 	if c.retire == nil {
 		return ErrRemovalWithoutRetirement
 	}
-	if key != "" && c.revoke == nil {
+	if key != "" && c.revoke == nil && c.revokeForLive == nil {
 		return errors.New("a removal that revokes an admission requires a revocation")
 	}
 	members, err := c.db.Members(ctx)
@@ -90,7 +282,17 @@ func (c MembershipChange) Remove(ctx context.Context, id uint64, key string, for
 		if err := memberRemovalRefusal(members, removalObservation(ctx, c.online), id, force); err != nil {
 			return err
 		}
-		if err := c.db.Remove(ctx, id); err != nil {
+		if _, _, err := c.stepDownLeaderIfRemoving(ctx, members, id, exclude); err != nil {
+			return err
+		}
+		if err := c.ensureCurrentTermCommitted(ctx, func() error {
+			return retryWhileMembershipChanges(ctx, func() error {
+				if current, err := c.db.Members(ctx); err == nil && !slices.ContainsFunc(current, func(m cluster.Member) bool { return m.ID == id }) {
+					return nil
+				}
+				return c.db.Remove(ctx, id)
+			})
+		}); err != nil {
 			return err
 		}
 	}
@@ -100,8 +302,20 @@ func (c MembershipChange) Remove(ctx context.Context, id uint64, key string, for
 	if key == "" {
 		return nil
 	}
-	if err := c.revoke(ctx, key); err != nil {
-		return fmt.Errorf("member %d left the database membership, but its admission was not revoked; run the removal again: %w", id, err)
+	var revokeErr error
+	if c.revokeForLive != nil {
+		live := make([]cluster.Member, 0, len(members))
+		for _, m := range members {
+			if m.ID != id {
+				live = append(live, m)
+			}
+		}
+		revokeErr = c.revokeForLive(ctx, key, live)
+	} else {
+		revokeErr = c.revoke(ctx, key)
+	}
+	if revokeErr != nil {
+		return fmt.Errorf("member %d left the database membership, but its admission was not revoked; run the removal again: %w", id, revokeErr)
 	}
 	return nil
 }
@@ -109,7 +323,10 @@ func (c MembershipChange) Remove(ctx context.Context, id uint64, key string, for
 // Replace removes oldID only after newID is already a voter. It promotes a
 // joined spare when the current voter set can accept that promotion, and
 // refuses before promoting when the removal that follows would be refused.
-// oldID is retired and oldKey's admission revoked last, as in Remove.
+// When oldID is an unresponsive voter, it is demoted to spare before newID is
+// promoted so the cluster never passes through a 4-voter state with a dead
+// voter (ADR 0137 decision 22). oldID is retired and oldKey's admission
+// revoked last, as in Remove.
 func (c MembershipChange) Replace(ctx context.Context, oldID, newID uint64, oldKey string, force bool) error {
 	if c.db == nil {
 		return cluster.ErrUnavailable
@@ -121,19 +338,36 @@ func (c MembershipChange) Replace(ctx context.Context, oldID, newID uint64, oldK
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(members, func(m cluster.Member) bool { return m.ID == oldID }) {
+	if idx := slices.IndexFunc(members, func(m cluster.Member) bool { return m.ID == oldID }); idx >= 0 {
 		promote, err := memberReplacementRefusal(members, removalObservation(ctx, c.online), oldID, newID, force)
 		if err != nil {
 			return err
 		}
 		if promote {
-			c.markLeaving(ctx, members, oldID)
-			if err := c.db.Assign(ctx, newID, "voter"); err != nil {
+			if members[idx].Role == "voter" && c.online != nil && !c.online(ctx, members[idx]) {
+				if err := c.ensureCurrentTermCommitted(ctx, func() error {
+					return retryWhileMembershipChanges(ctx, func() error { return c.db.Assign(ctx, oldID, "spare") })
+				}); err != nil {
+					return err
+				}
+			} else {
+				c.markLeaving(ctx, members, oldID)
+			}
+			if err := c.ensureCurrentTermCommitted(ctx, func() error {
+				return retryWhileMembershipChanges(ctx, func() error {
+					if current, err := c.db.Members(ctx); err == nil {
+						if i := slices.IndexFunc(current, func(m cluster.Member) bool { return m.ID == newID }); i >= 0 && current[i].Role == "voter" {
+							return nil
+						}
+					}
+					return c.db.Assign(ctx, newID, "voter")
+				})
+			}); err != nil {
 				return err
 			}
 		}
 	}
-	return c.Remove(ctx, oldID, oldKey, force)
+	return c.removeExcluding(ctx, oldID, newID, oldKey, force)
 }
 
 // leavingMemberWeight is the weight a replaced member gets before its
@@ -206,7 +440,9 @@ func (c MembershipChange) GiveUpVotingRole(ctx context.Context, id uint64, log *
 			return fmt.Errorf("hand the leadership over before giving up the joining member's voting role: %w", err)
 		}
 	}
-	if err := retryWhileMembershipChanges(ctx, func() error { return c.db.Assign(ctx, id, "spare") }); err != nil {
+	if err := c.ensureCurrentTermCommitted(ctx, func() error {
+		return retryWhileMembershipChanges(ctx, func() error { return c.db.Assign(ctx, id, "spare") })
+	}); err != nil {
 		return fmt.Errorf("give up the joining member's voting role: %w", err)
 	}
 	if log != nil {
@@ -256,7 +492,7 @@ type admissionRevoker interface {
 // a removal revokes the admission in cluster clusterID, and the removed
 // member is retired by the vote rule (RetiredByVoteRule).
 func newMembershipChangeOn(node cluster.MembershipNode, admissions admissionRevoker, clusterID string) MembershipChange {
-	return MembershipChange{
+	change := MembershipChange{
 		db:     node,
 		retire: RetiredByVoteRule,
 		online: func(ctx context.Context, member cluster.Member) bool {
@@ -267,6 +503,16 @@ func newMembershipChangeOn(node cluster.MembershipNode, admissions admissionRevo
 			return err
 		},
 	}
+	if revoker, ok := admissions.(liveMemberAdmissionRevoker); ok {
+		change.revokeForLive = func(ctx context.Context, key string, live []cluster.Member) error {
+			_, err := revoker.RevokeClusterAdmissionForLiveMembers(ctx, clusterID, key, live)
+			return err
+		}
+	}
+	if committer, ok := admissions.(termBarrierCommitter); ok {
+		change.commitTerm = committer.CommitMembershipTermBarrier
+	}
+	return change
 }
 
 // RemoveClusterMember is MembershipChange.Remove without a revocation: the

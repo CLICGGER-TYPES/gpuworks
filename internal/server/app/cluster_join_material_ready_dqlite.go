@@ -125,19 +125,21 @@ func proveJoinedStoreMaterial(ctx context.Context, st *store.Store, bundle *enro
 	}
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
+	var grant store.ClusterMembershipGrant
 	var members []store.ClusterTransportMember
 	var grantKeys []string
 	for {
 		grantKeys, err = materialProofGrantKeys(ctx, st, expected, localKey)
 		if err == nil {
-			_, members, err = grantMaterialProofMembershipKeys(ctx, st, expected, grantKeys)
+			_, grant, err = grantMaterialProofMembershipKeys(ctx, st, expected, grantKeys)
 		}
 		if err != nil {
 			// One failed grant already committed its cost; the next regular
 			// proof re-reads keys instead of queuing more writer commits here.
 			return fail(proofStageMembershipGrant, err)
 		}
-		if len(members) >= 2 {
+		members = grant.Authorized()
+		if len(grant.Counted()) >= 2 {
 			break
 		}
 		select {
@@ -232,12 +234,7 @@ func proveJoinedStoreMaterial(ctx context.Context, st *store.Store, bundle *enro
 	if installedErr != nil {
 		return fail(proofStageInstalledPaths, installedErr)
 	}
-	peers := make([]store.ClusterTransportMember, 0, len(members)-1)
-	for _, member := range members {
-		if member.ID != memberID {
-			peers = append(peers, member)
-		}
-	}
+	peers, required := store.MaterialMajority(grant, memberID)
 	// Ring distance from this member spreads every proof's primary read around
 	// the live membership instead of concentrating it on the lowest ID.
 	// Wrapping subtraction is the ring distance; member IDs are unique.
@@ -245,9 +242,13 @@ func proveJoinedStoreMaterial(ctx context.Context, st *store.Store, bundle *enro
 		return cmp.Compare(a.ID-memberID, b.ID-memberID)
 	})
 	peers = orderMaterialProofPeers(peers, time.Now().UTC())
-	// This member plus required peers is a majority of every live member,
-	// counting the ones that cast no vote (unreachable, or no origin yet).
-	required := len(members) / 2
+	// When fewer bound peers exist than the required voter majority
+	// (len(peers) < required), the proof cannot pass, yet no peer gave a byte
+	// verdict: keep it unanswered so the bound member does not close on the
+	// first round before proof expiry (ADR 0137 decision 21).
+	if len(peers) < required {
+		return materialProofInterrupted(ctx, proofStageRemoteQuorum)
+	}
 	// Each peer's answer when it was no verdict (ADR 0137 decision 7), and
 	// whether it voted. Every peer writes only its own index, and the quorum
 	// joins every worker before it returns.
@@ -287,10 +288,12 @@ func proveJoinedStoreMaterial(ctx context.Context, st *store.Store, bundle *enro
 		return materialPeerVote(err)
 	}); err != nil {
 		renewalPeerStepEnded(ctx, required, err)
-		if peer := everyNonVoterUnanswered(unanswered, voted); peer != nil && errors.Is(err, errCandidateMaterialNoMajority) && ctx.Err() == nil {
-			noAnswer := &materialProofUnanswered{peer: peer}
-			recordCandidateProofStage(ctx, proofStageRemoteQuorum, noAnswer)
-			return false, noAnswer
+		if errors.Is(err, errCandidateMaterialNoMajority) && ctx.Err() == nil {
+			if peer := everyNonVoterUnanswered(unanswered, voted); peer != nil {
+				noAnswer := &materialProofUnanswered{peer: peer}
+				recordCandidateProofStage(ctx, proofStageRemoteQuorum, noAnswer)
+				return false, noAnswer
+			}
 		}
 		return fail(proofStageRemoteQuorum, err)
 	}
@@ -304,17 +307,18 @@ func proveJoinedStoreMaterial(ctx context.Context, st *store.Store, bundle *enro
 	}
 	// The closing grant re-increments the same key set in one transaction and
 	// re-observes live membership before the final pointer recheck.
-	_, current, err := grantMaterialProofMembershipKeys(ctx, st, expected, grantKeys)
+	_, currentGrant, err := grantMaterialProofMembershipKeys(ctx, st, expected, grantKeys)
 	if store.RefusesMember(err, localKey) {
 		// Before the interruption check, which answers with the context's
 		// error once the context has ended.
 		recordCandidateProofStage(ctx, proofStageClosingGrant, err)
 		return false, err
 	}
-	if interrupted, interruptErr := materialMembershipInterrupted(ctx, err, members, current); interrupted || err != nil || !sameMembersAsideFromRoles(members, current) {
+	current := currentGrant.Authorized()
+	if interrupted, interruptErr := materialMembershipGrantInterrupted(ctx, err, grant, currentGrant); interrupted || err != nil || !grant.Equal(currentGrant) {
 		if interrupted {
 			if ctx.Err() == nil {
-				// A lost leader or a shrinking membership, not the caller.
+				// A lost leader, role change, or membership growth/shrinkage.
 				recordCandidateProofStage(ctx, proofStageClosingGrant, interruptErr)
 			}
 			return false, interruptErr
@@ -447,22 +451,44 @@ func everyNonVoterUnanswered(unanswered []*materialPeerUnanswered, voted []bool)
 	return first
 }
 
-// materialMembershipInterrupted reports a lost leader, a grant that only
-// dropped members already observed, or one that only added members that
-// joined meanwhile: no verdict, the next proof reads the new list (ADR 0095
-// decision 16; GWKS-453). A change of roles alone is no change: the
-// database promotes and demotes members by itself, and the material majority
-// is counted over members (decision 16, GWKS-1137). A changed key or any
-// other definitive mismatch stays a negative proof.
+// materialMembershipInterrupted reports a lost leader, a role-only change
+// (ADR 0137 decision 21), a grant that only dropped members already observed,
+// or one that only added members that joined meanwhile: no verdict, the next
+// proof reads the new list. A changed key or origin stays a negative proof.
 func materialMembershipInterrupted(ctx context.Context, err error, previous, current []store.ClusterTransportMember) (bool, error) {
-	if err == nil && sameMembersAsideFromRoles(previous, current) {
+	if err == nil && slices.Equal(previous, current) {
 		return false, nil
 	}
 	if cerr := ctx.Err(); cerr != nil {
 		return true, cerr
 	}
-	if proofClusterLost(err) || (err == nil && (observedMembersOnlyShrink(previous, current) || observedMembersOnlyGrow(previous, current))) {
+	if proofClusterLost(err) || (err == nil && (sameMembersAsideFromRoles(previous, current) || observedMembersOnlyShrink(previous, current) || observedMembersOnlyGrow(previous, current))) {
 		return true, context.DeadlineExceeded
+	}
+	return false, nil
+}
+
+// materialMembershipGrantInterrupted extends materialMembershipInterrupted to
+// compare both Authorized() and Counted() (catching role or membership changes
+// on unbound members as well).
+func materialMembershipGrantInterrupted(ctx context.Context, err error, previous, current store.ClusterMembershipGrant) (bool, error) {
+	if err == nil && previous.Equal(current) {
+		return false, nil
+	}
+	if cerr := ctx.Err(); cerr != nil {
+		return true, cerr
+	}
+	if proofClusterLost(err) {
+		return true, context.DeadlineExceeded
+	}
+	if err == nil {
+		prevAuth, curAuth := previous.Authorized(), current.Authorized()
+		prevCounted, curCounted := previous.Counted(), current.Counted()
+		authOK := slices.Equal(prevAuth, curAuth) || sameMembersAsideFromRoles(prevAuth, curAuth) || observedMembersOnlyShrink(prevAuth, curAuth) || observedMembersOnlyGrow(prevAuth, curAuth)
+		countedOK := slices.Equal(prevCounted, curCounted) || sameCountedAsideFromRoles(prevCounted, curCounted) || observedCountedOnlyShrinkOrGrow(prevCounted, curCounted)
+		if authOK && countedOK {
+			return true, context.DeadlineExceeded
+		}
 	}
 	return false, nil
 }

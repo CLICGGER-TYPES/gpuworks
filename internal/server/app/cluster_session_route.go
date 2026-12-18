@@ -113,8 +113,8 @@ func (a *App) configureSecureSessionRoute(route store.ClusterSessionRoute, sessi
 	// One grant at a time serves both ends: the connections this member
 	// accepts and the ones it dials.
 	grants := newMemberRouteGrants(func(ctx context.Context) ([]store.ClusterTransportMember, error) {
-		_, members, err := a.store.GrantClusterMembership(ctx, expected, localKey)
-		return members, err
+		_, grant, err := a.store.GrantClusterMembership(ctx, expected, localKey)
+		return grant.Authorized(), err
 	})
 	authorize := func(ctx context.Context, cert *x509.Certificate) error {
 		key, err := bundle.trust.VerifyMember(cert, time.Now().UTC())

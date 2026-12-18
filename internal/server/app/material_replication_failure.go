@@ -5,15 +5,15 @@ package app
 import (
 	"slices"
 
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // sameMembersAsideFromRoles reports two observations of the same members,
 // in the same order, with the same IDs, addresses, keys and source
-// addresses, whatever database role each holds. The database chooses roles
-// itself (dqlite promotes a member that joins or a spare and demotes a voter
-// that stops answering), and the material majority is counted over members,
-// never by role (ADR 0095 decision 16).
+// addresses, whatever database role each holds. Under ADR 0137 decision 21,
+// a role-only change between a proof's opening and closing grants is an
+// interruption (not a verdict and not a pass with a stale voter set).
 func sameMembersAsideFromRoles(previous, current []store.ClusterTransportMember) bool {
 	return slices.EqualFunc(previous, current, sameMemberAsideFromRole)
 }
@@ -21,6 +21,42 @@ func sameMembersAsideFromRoles(previous, current []store.ClusterTransportMember)
 func sameMemberAsideFromRole(previous, current store.ClusterTransportMember) bool {
 	previous.Role, current.Role = "", ""
 	return previous == current
+}
+
+func sameCountedAsideFromRoles(previous, current []cluster.Member) bool {
+	return slices.EqualFunc(previous, current, func(a, b cluster.Member) bool {
+		a.Role, b.Role = "", ""
+		return a == b
+	})
+}
+
+func observedCountedOnlyShrinkOrGrow(previous, current []cluster.Member) bool {
+	if len(previous) == 0 || len(current) == 0 || len(previous) == len(current) {
+		return false
+	}
+	if len(current) < len(previous) {
+		seen := make(map[uint64]struct{}, len(previous))
+		for _, m := range previous {
+			seen[m.ID] = struct{}{}
+		}
+		for _, m := range current {
+			if _, ok := seen[m.ID]; !ok {
+				return false
+			}
+		}
+		return true
+	}
+	now := make(map[uint64]cluster.Member, len(current))
+	for _, m := range current {
+		now[m.ID] = m
+	}
+	for _, m := range previous {
+		seen, ok := now[m.ID]
+		if !ok || seen.Address != m.Address {
+			return false
+		}
+	}
+	return true
 }
 
 // observedMembersOnlyShrink reports a loss of previously observed members.

@@ -5,9 +5,11 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +17,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
 	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
 	"gpuworks.ai/gpuworks/internal/server/enrollment"
+	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // ClusterRaftSession is a database that has started joining. WaitReady failure
@@ -182,31 +186,171 @@ func startClusterRaft(ctx context.Context, cfg Config, target ClusterJoinTarget,
 	if err := hold.reconcileExactMembership(ctx, raftDir); err != nil {
 		return nil, err
 	}
-	if _, err := cluster.PrepareJoinIdentity(ctx, raftDir, hold.info.Address, seeds); err != nil {
+	// ADR 0137 decision 19: import baseline BEFORE PrepareJoinIdentity writes
+	// gpuworks.db.dqlite/info.yaml and BEFORE recording member_id on the
+	// admission row, so a failed or expired baseline leaves zero Raft records
+	// and never wedges identity rotation (database_started / member_id in use).
+	if joining {
+		var existingID uint64
+		if id, _, err := cluster.PublishedJoinSeeds(ctx, raftDir); err == nil {
+			existingID = id
+		}
+		alreadyMember, err := hold.isMemberIDLive(ctx, existingID)
+		if err != nil {
+			return nil, err
+		}
+		if !alreadyMember {
+			if err := importClusterJoinBaseline(ctx, cfg.DataDir, hold, 0, slog.Default()); err != nil {
+				return nil, err
+			}
+		}
+	}
+	localID, err := cluster.PrepareJoinIdentity(ctx, raftDir, hold.info.Address, seeds)
+	if err != nil {
 		return nil, err
+	}
+	if joining {
+		if err := hold.recordAdmissionMemberID(ctx, localID); err != nil {
+			return nil, err
+		}
+		alreadyMember, err := hold.isMemberIDLive(ctx, localID)
+		if err != nil {
+			return nil, err
+		}
+		if !alreadyMember {
+			if err := hold.clearOccupiedAddress(ctx, localID); err != nil {
+				return nil, err
+			}
+			if hold.snapshot.ReplacesKeyFingerprint != "" {
+				if _, err := advanceJoinReplacement(ctx, hold.info, []byte(hold.snapshot.CertificatePEM), hold.key, localID); err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
 	trust, err := identity.NewTrust([]byte(hold.snapshot.Secrets.CACertificatePEM), hold.info.ClusterID, hold.info.CAFingerprint, time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
-	db, err := cluster.StartAuthorizedDatabase(ctx, cluster.DatabaseConfig{
+	dbCfg := cluster.DatabaseConfig{
 		Dir: raftDir, Address: hold.info.Address, Seeds: seeds, Name: filepath.Base(hold.path),
-	}, filepath.Join(hold.dir, "transport-policy.json"), trust, []byte(hold.snapshot.CertificatePEM), hold.key)
+	}
+	policyPath := filepath.Join(hold.dir, "transport-policy.json")
+	db, err := cluster.StartAuthorizedDatabase(ctx, dbCfg, policyPath, trust, []byte(hold.snapshot.CertificatePEM), hold.key)
+	if err != nil && joining && errors.Is(err, cluster.ErrMemberAddressInUse) {
+		if clearErr := hold.clearOccupiedAddress(ctx, localID); clearErr != nil {
+			return nil, clearErr
+		}
+		db, err = cluster.StartAuthorizedDatabase(ctx, dbCfg, policyPath, trust, []byte(hold.snapshot.CertificatePEM), hold.key)
+	}
 	if err != nil {
+		if joining && errors.Is(err, cluster.ErrMemberTransportRejected) {
+			return nil, messages.WrapProductError(
+				messages.ErrorClusterJoinAdmissionExpired,
+				"join admission was revoked or expired before the member completed joining the database",
+				nil,
+				err,
+			)
+		}
 		return nil, err
 	}
 	return &ClusterRaftSession{db: db, info: hold.info, key: hold.key, snapshot: hold.snapshot, release: hold.release}, nil
 }
 
-func (h *clusterJoinHold) liveMembers(ctx context.Context) ([]cluster.Member, error) {
+func (h *clusterJoinHold) recordAdmissionMemberID(ctx context.Context, localID uint64) error {
+	if localID == 0 {
+		return nil
+	}
 	client, err := enrollment.NewClient(h.info.EnrollmentURL, h.info.ClusterID, h.info.CAFingerprint, h.info.Protocol)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer client.Close()
-	snapshot, err := retryUnavailable(ctx, func() (enrollment.ClusterMembershipSnapshot, error) {
+	_, err = retryUnavailable(ctx, func() (struct{}, error) {
+		_, callErr := client.RecordAdmissionMemberID(ctx, []byte(h.snapshot.CertificatePEM), h.key, localID)
+		return struct{}{}, callErr
+	})
+	if err != nil {
+		var statusErr *enrollment.StatusError
+		if errors.As(err, &statusErr) && statusErr.ProductCode != "" {
+			return messages.NewProductError(statusErr.ProductCode, statusErr.Error(), statusErr.Params)
+		}
+		return err
+	}
+	return nil
+}
+
+func (h *clusterJoinHold) clearOccupiedAddress(ctx context.Context, localID uint64) error {
+	snapshot, err := h.liveSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+	var occupantID uint64
+	for _, m := range snapshot.Members {
+		if m.ID == localID {
+			continue
+		}
+		if comparable, equal := store.CompareClusterAddresses(m.Address, h.info.Address); comparable && equal {
+			occupantID = m.ID
+			break
+		}
+	}
+	if occupantID == 0 {
+		return nil
+	}
+	err = callMemberRouteOnLeader(ctx, h.info.EnrollmentURL, h.info.ClusterID, h.info.CAFingerprint, h.info.Protocol, []byte(h.snapshot.CertificatePEM), h.key, snapshot.Members, func(c *enrollment.Client) error {
+		_, callErr := c.ClearClusterAddress(ctx, []byte(h.snapshot.CertificatePEM), h.key, occupantID)
+		return callErr
+	})
+	if err == nil {
+		return nil
+	}
+	reason := ""
+	var statusErr *enrollment.StatusError
+	if errors.As(err, &statusErr) {
+		if r, ok := statusErr.Params["reason"].(string); ok {
+			reason = r
+		} else if statusErr.ProductCode != "" {
+			reason = statusErr.ProductCode
+		}
+	}
+	return messages.WrapProductError(
+		messages.ErrorClusterJoinAddressHeldByRevoked,
+		"join address is still occupied by a removed or unbound database member; remove it by member_id and retry",
+		map[string]any{"address": h.info.Address, "member_id": fmt.Sprintf("%d", occupantID), "reason": reason},
+		err,
+	)
+}
+
+func (h *clusterJoinHold) isMemberIDLive(ctx context.Context, localID uint64) (bool, error) {
+	if localID == 0 {
+		return false, nil
+	}
+	snapshot, err := h.liveSnapshot(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range snapshot.Members {
+		if m.ID == localID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (h *clusterJoinHold) liveSnapshot(ctx context.Context) (enrollment.ClusterMembershipSnapshot, error) {
+	client, err := enrollment.NewClient(h.info.EnrollmentURL, h.info.ClusterID, h.info.CAFingerprint, h.info.Protocol)
+	if err != nil {
+		return enrollment.ClusterMembershipSnapshot{}, err
+	}
+	defer client.Close()
+	return retryUnavailable(ctx, func() (enrollment.ClusterMembershipSnapshot, error) {
 		return client.FetchClusterMembership(ctx, []byte(h.snapshot.CertificatePEM), h.key)
 	})
+}
+
+func (h *clusterJoinHold) liveMembers(ctx context.Context) ([]cluster.Member, error) {
+	snapshot, err := h.liveSnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -215,6 +359,82 @@ func (h *clusterJoinHold) liveMembers(ctx context.Context) ([]cluster.Member, er
 		members = append(members, cluster.Member{ID: member.ID, Address: member.Address, Role: member.Role})
 	}
 	return members, nil
+}
+
+// callMemberRouteOnLeader invokes a leader-only inter-member route starting at
+// initialURL, following CLUSTER_NOT_LEADER (leader_address) to the matching
+// member's enrollment origin.
+func callMemberRouteOnLeader(
+	ctx context.Context,
+	initialURL, clusterID, caFingerprint string,
+	protocol uint,
+	certPEM, keyPEM []byte,
+	knownMembers []enrollment.ClusterMember,
+	call func(*enrollment.Client) error,
+) error {
+	targetURL := initialURL
+	for attempt := 0; attempt < 6; attempt++ {
+		if targetURL == "" {
+			break
+		}
+		client, err := enrollment.NewClient(targetURL, clusterID, caFingerprint, protocol)
+		if err != nil {
+			return err
+		}
+		callErr := call(client)
+		client.Close()
+		if callErr == nil {
+			return nil
+		}
+		var statusErr *enrollment.StatusError
+		if !errors.As(callErr, &statusErr) || statusErr.ProductCode != messages.ErrorClusterNotLeader {
+			return callErr
+		}
+		leaderAddr, _ := statusErr.Params["leader_address"].(string)
+		nextURL := ""
+		if leaderAddr != "" {
+			for _, m := range knownMembers {
+				if m.EnrollmentOrigin == "" {
+					continue
+				}
+				if comparable, equal := store.CompareClusterAddresses(m.Address, leaderAddr); (comparable && equal) || m.Address == leaderAddr {
+					nextURL = strings.TrimSuffix(m.EnrollmentOrigin, "/") + "/api/v1/cluster/enrollment/certificate"
+					break
+				}
+			}
+		}
+		if nextURL == "" {
+			if c, err := enrollment.NewClient(initialURL, clusterID, caFingerprint, protocol); err == nil {
+				if snap, snapErr := c.FetchClusterMembership(ctx, certPEM, keyPEM); snapErr == nil {
+					knownMembers = snap.Members
+					for _, m := range knownMembers {
+						if m.EnrollmentOrigin == "" {
+							continue
+						}
+						if comparable, equal := store.CompareClusterAddresses(m.Address, leaderAddr); (comparable && equal) || m.Address == leaderAddr {
+							nextURL = strings.TrimSuffix(m.EnrollmentOrigin, "/") + "/api/v1/cluster/enrollment/certificate"
+							break
+						}
+					}
+				}
+				c.Close()
+			}
+		}
+		if nextURL == "" {
+			return callErr
+		}
+		if nextURL == targetURL {
+			timer := time.NewTimer(250 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+		targetURL = nextURL
+	}
+	return errors.New("could not reach cluster leader for membership operation")
 }
 
 func (h *clusterJoinHold) remoteSeeds(ctx context.Context) ([]string, error) {

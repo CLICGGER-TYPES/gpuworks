@@ -151,11 +151,11 @@ func (r *memberCertificateRenewer) leaderIssuer(ctx context.Context) (string, st
 		return "", "", fmt.Errorf("find the database leader: %w", err)
 	}
 	expected := store.ClusterIdentity{ClusterID: r.bundle.info.ClusterID, CAFingerprint: r.bundle.info.CAFingerprint, Protocol: r.bundle.info.Protocol}
-	_, members, err := r.store.GrantClusterMembership(ctx, expected, r.bundle.member.KeyFingerprint())
+	_, grant, err := r.store.GrantClusterMembership(ctx, expected, r.bundle.member.KeyFingerprint())
 	if err != nil {
 		return "", "", fmt.Errorf("confirm the membership: %w", err)
 	}
-	for _, member := range members {
+	for _, member := range grant.Authorized() {
 		if member.ID != leader {
 			continue
 		}

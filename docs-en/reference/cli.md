@@ -310,6 +310,22 @@ Reset a user's password by modifying the database directly, without going throug
 - On a SQLite main database, run as the operator; `sudo` is not required. If database permissions are insufficient, the operation fails with the database's own permission error. For a replicated database see [Maintenance commands on a replicated database](#副本库上的维护命令): stop the server, and run with `sudo` or as the service account.
 - Do not write passwords or keys to shell history or logs.
 
+## gpuworks admin-session
+
+Request a short-lived (15-minute, non-renewable) platform administrator session as root on a control-plane cluster member host from the running local server, so an operator without an existing session can list, remove, or replace members and issue invitations through the enrollment management routes while cluster business is closed ([ADR 0109](../adr/0109-member-serving-state.md) decision 19).
+
+| Flag | Default | Description |
+|---|---|---|
+| `--user USER` | `admin` | Existing default-tenant platform administrator username |
+| `--data DIR` | Same as `reset-password` | Data directory |
+
+- Must be run as root on the member host (the server enforces peer uid 0 via `SO_PEERCRED`); otherwise exits with `ADMIN_SESSION_ROOT_REQUIRED`.
+- Applies only to cluster-runtime builds on a cluster member data directory; otherwise exits with `ADMIN_SESSION_NOT_A_MEMBER` (use `reset-password` on a standalone server).
+- Connects to the running server over `<data>/admin-session.sock` (addressed through an open directory fd so `--data` paths longer than 108 bytes work); if the server is not running, exits with `ADMIN_SESSION_SERVER_NOT_RUNNING`.
+- The account must be an existing, enabled, unlocked platform administrator in the default tenant; otherwise exits with `ADMIN_SESSION_USER_REFUSED` (`reason`: `not_found`, `not_admin`, `disabled`, `locked`).
+- Refuses when the member's management plane is closed due to superseded data (`CLUSTER_DATA_SUPERSEDED`), clock skew (`CLUSTER_CLOCK_SKEW`), revocation/non-admission, or an own trust-root negative verdict (`CLUSTER_UNAVAILABLE` with `reason`), or if a database write majority cannot commit within 10 seconds (`CLUSTER_UNAVAILABLE`).
+- Prints the session credential to stdout only (never to logs or files); the server writes an `audit=true` `local_admin_session` audit log line without the credential.
+
 ## gpuworks plugin
 
 Verifies, installs, lists, enables, disables and uninstalls signed plugin packages, shows the state a package pushed, imports trust updates, revocation lists and package indexes offline, and checks compatibility before a downgrade. The formats and the verification order are in [Plugin Protocol and Wire Formats](plugin-protocol.md); the design is [ADR 0071](../adr/0071-installable-extensions.md). While the server runs, its plugin host starts and supervises the enabled packages (see [Extension Points](../dev/extensions.md#可安装扩展)); these subcommands handle only the packages and trust in the data directory and start no process.
@@ -722,6 +738,8 @@ Maintain each model's `model_config` in the inference catalog package (the subse
 <!-- translation-source-sha256: a7440977cfb6892fcf1580b60c634f6fb932767e4764644dd177eb34ccf4cf05 ## gpuworks migrate -->
 
 <!-- translation-source-sha256: 5c69344d93c43707d42a46ca45c3fe05cdad010c7a4dd439604c40a489990018 ## gpuworks reset-password -->
+
+<!-- translation-source-sha256: 807ea698f63ce244c7e347ac5e48c14578464e1c18a0fd24dc4bbdcdfa054eb4 ## gpuworks admin-session -->
 
 <!-- translation-source-sha256: 8ab3f76bb3608709747109c3fb952e6731feca704604241b677e3f0880f4862a ## gpuworks plugin -->
 

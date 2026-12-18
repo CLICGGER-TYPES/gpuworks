@@ -23,6 +23,7 @@ const (
 	// its proof, which still runs out on its own.
 	passPendingUnpublished       materialPassOutcome = "pending_unpublished"        // the publication is of an earlier manifest version (ADR 0148 decision 2)
 	passPendingMember            materialPassOutcome = "pending_member"             // a skipped member has not received the manifest yet (decision 7)
+	passPendingPeersUnbound      materialPassOutcome = "pending_peers_unbound"      // other configured members are not yet bound to admissions (ADR 0137 decision 21)
 	passPendingCheckpoint        materialPassOutcome = "pending_checkpoint"         // the database was checkpointing
 	passPendingUnreachable       materialPassOutcome = "pending_unreachable"        // a member did not answer, or has no HTTPS origin yet
 	passPendingUndecided         materialPassOutcome = "pending_undecided"          // no leader, too few answers, a commit of unknown outcome, or a manifest of another version
@@ -38,7 +39,7 @@ const (
 
 // materialPassOutcomes is every outcome, in the order above.
 var materialPassOutcomes = []materialPassOutcome{
-	passPendingUnpublished, passPendingMember, passPendingCheckpoint, passPendingUnreachable, passPendingUndecided, passPendingMembershipChanged,
+	passPendingUnpublished, passPendingMember, passPendingPeersUnbound, passPendingCheckpoint, passPendingUnreachable, passPendingUndecided, passPendingMembershipChanged,
 	passPendingRewritten,
 	passMemberAbsent, passCanceled, passVerdict, passUnclassified,
 }
@@ -47,7 +48,7 @@ var materialPassOutcomes = []materialPassOutcome{
 // An outcome outside the set closes.
 func (o materialPassOutcome) closes() bool {
 	switch o {
-	case passPendingUnpublished, passPendingMember, passPendingCheckpoint, passPendingUnreachable, passPendingUndecided, passPendingMembershipChanged,
+	case passPendingUnpublished, passPendingMember, passPendingPeersUnbound, passPendingCheckpoint, passPendingUnreachable, passPendingUndecided, passPendingMembershipChanged,
 		passPendingRewritten:
 		return false
 	default:
@@ -77,6 +78,7 @@ func materialPassOutcomeOf(err error) materialPassOutcome {
 		return outcomes[0]
 	}
 	var pending *materialMemberPending
+	var peersUnbound *store.MaterialPeersUnboundError
 	var changed *materialMembershipChanged
 	var noOrigin *materialMemberWithoutOrigin
 	var rewritten *materialLocalDigestMismatch
@@ -86,6 +88,8 @@ func materialPassOutcomeOf(err error) materialPassOutcome {
 		return passPendingUnpublished
 	case errors.As(err, &pending):
 		return passPendingMember
+	case errors.As(err, &peersUnbound):
+		return passPendingPeersUnbound
 	case materialCheckpointContention(err):
 		return passPendingCheckpoint
 	case peerUnreachable(err), errors.As(err, &noOrigin):

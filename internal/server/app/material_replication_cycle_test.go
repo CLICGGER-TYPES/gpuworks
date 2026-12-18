@@ -34,7 +34,7 @@ func TestMaterialPeriodicCycleCanceledBeforeWorkKeepsAuthoritySeparate(t *testin
 			}
 			// No Store or enrollment exists: cancellation must return before
 			// either the installed checker or the original repair can touch I/O.
-			err := a.replicateMaterialCycle(ctx, nil, 1, "self", store.ClusterIdentity{}, nil, digest, mode != "new-members", mode == "force", materialVeto{})
+			err := a.replicateMaterialCycle(ctx, nil, 1, "self", store.ClusterIdentity{}, store.ClusterMembershipGrant{}, digest, mode != "new-members", mode == "force", materialVeto{})
 			if !errors.Is(err, context.Canceled) || proofs.Load() != 1 || invalidated.Load() != 0 || !eligibility.Eligible() || eligibility.deadline != deadline || eligibility.epoch != epoch {
 				t.Fatalf("canceled planning changed authority or started work: err=%v proofs=%d invalidated=%d", err, proofs.Load(), invalidated.Load())
 			}

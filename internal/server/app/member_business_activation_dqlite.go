@@ -56,15 +56,17 @@ func (a *App) activateClosedBusiness(ctx context.Context) (resultErr error) {
 	if !eligibility.Eligible() || ctx.Err() != nil {
 		return errors.New("closed member eligibility changed before route transfer")
 	}
-	g.phaseMu.Lock()
-	if g.stopping {
+	if staged.enrollment != nil {
+		g.phaseMu.Lock()
+		if g.stopping {
+			g.phaseMu.Unlock()
+			return errors.New("business activation was withdrawn")
+		}
+		err = a.enrollment.adoptPreparedHandler(staged.enrollment)
 		g.phaseMu.Unlock()
-		return errors.New("business activation was withdrawn")
-	}
-	err = a.enrollment.adoptPreparedHandler(staged.enrollment)
-	g.phaseMu.Unlock()
-	if err != nil {
-		return err
+		if err != nil {
+			return err
+		}
 	}
 	if err := a.store.OpenBusinessWrites(); err != nil {
 		return err

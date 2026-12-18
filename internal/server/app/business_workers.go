@@ -112,6 +112,11 @@ func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
 		leaderterm.Leader("benchmarks",
 			leaderterm.Resumes("the runs an earlier term left running are failed as the term begins (FailInterrupted) and the queued ones admitted again from the store (ADR 0124 decision 6)"),
 			a.benchmarks.RunTerm),
+		// Release expired non-member cluster admissions and clean up Raft
+		// members bound to revoked admissions (ADR 0137 decision 19).
+		leaderterm.Leader("cluster_admission_release",
+			leaderterm.Forgets("pending delivery confirmations are memory only: the next leader scans all admissions and live membership from scratch on term start and every 30s"),
+			a.runClusterAdmissionRelease),
 		leaderterm.Every("node_queues", "persists the reports of the agent sessions this member holds; a member without sessions has none queued",
 			func(ctx context.Context) { a.hub.RunNodeQueues(ctx) }),
 		// The disabled tenants this member refuses (ADR 0100 decision 7).

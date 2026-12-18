@@ -16,8 +16,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gpuworks.ai/gpuworks/internal/server/clustermembers"
 	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -45,6 +47,10 @@ func enrollmentMaterialHandlerWithReceiver(bundle *enrollmentBundle, st *store.S
 
 // log receives the routes' own lines; nil logs through slog.Default.
 func enrollmentMaterialHandlerWithTrackedReceiver(bundle *enrollmentBundle, st *store.Store, public http.Handler, catalog *packages.Store, receiver *materialReceiver, requests *materialRequestTracker, log *slog.Logger) http.Handler {
+	return enrollmentMaterialHandlerWithMemberRoutes(bundle, st, public, catalog, receiver, requests, clusterMembershipService(st, bundle), nil, log)
+}
+
+func enrollmentMaterialHandlerWithMemberRoutes(bundle *enrollmentBundle, st *store.Store, public http.Handler, catalog *packages.Store, receiver *materialReceiver, requests *materialRequestTracker, memberSvc *clustermembers.Service, closure func() *messages.Refusal, log *slog.Logger) http.Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -75,6 +81,7 @@ func enrollmentMaterialHandlerWithTrackedReceiver(bundle *enrollmentBundle, st *
 	registerEnrollmentTransportPolicy(router, bundle, st)
 	registerEnrollmentTransportAuthorization(router, bundle, st)
 	registerEnrollmentMembership(router, bundle, st)
+	registerClusterMemberRoutes(router, bundle, st, memberSvc, receiver, closure)
 	registerEnrollmentOrigin(router, bundle, st)
 	registerCertificateRenewal(router, bundle, st, log)
 	router.Mount("/", public)

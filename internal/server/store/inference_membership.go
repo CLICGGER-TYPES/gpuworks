@@ -21,10 +21,11 @@ func (s *Store) bindInferenceMembership(expected ClusterIdentity, id uint64, add
 		if err != nil {
 			return err
 		}
-		revision, members, err := s.GrantClusterMembership(ctx, expected, key)
+		revision, grant, err := s.GrantClusterMembership(ctx, expected, key)
 		if err != nil {
 			return err
 		}
+		members := grant.Authorized()
 		found := false
 		for _, member := range members {
 			if member.ID == id && member.Address == normalized && member.KeyFingerprint == key {

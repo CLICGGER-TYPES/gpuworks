@@ -4,6 +4,8 @@ import (
 	"errors"
 	"maps"
 	"testing"
+
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 )
 
 // GWKS-453 review: a publication checked for too few members before it
@@ -39,7 +41,11 @@ func TestAPublicationBySourceGoneFromTheListIsRefusedAsItsAbsence(t *testing.T) 
 		{"too few verified peers", []ClusterTransportMember{self, peer, voter, member(4, "fourth-key", "voter")}, []ClusterTransportMember{peer}, ErrMaterialManifestNoMajority, "", nil},
 		{"a verified majority", []ClusterTransportMember{self, peer, voter}, []ClusterTransportMember{peer}, nil, "", []uint64{other}},
 	} {
-		seen, err := publicationVerifiedPeers(tc.members, source, "source-key", tc.verified)
+		counted := make([]cluster.Member, 0, len(tc.members))
+		for _, m := range tc.members {
+			counted = append(counted, cluster.Member{ID: m.ID, Address: m.Address, Role: m.Role})
+		}
+		seen, err := publicationVerifiedPeers(NewClusterMembershipGrant(tc.members, counted), source, "source-key", tc.verified)
 		switch {
 		case tc.want != nil:
 			if !errors.Is(err, tc.want) {

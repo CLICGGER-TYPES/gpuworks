@@ -26,10 +26,11 @@ func verifyReceivedMaterialManifest(ctx context.Context, st *store.Store, receiv
 	if st == nil || receiver == nil || !validMaterialDigest(digest) {
 		return materialManifest{}, errors.New("material manifest verification requires a receiver and digest")
 	}
-	_, members, err := grantMaterialProofMembership(ctx, st, expected, sourceKey)
+	_, grant, err := grantMaterialProofMembership(ctx, st, expected, sourceKey)
 	if err != nil {
 		return materialManifest{}, err
 	}
+	members := grant.Authorized()
 	var sourceID uint64
 	self := false
 	for _, member := range members {
@@ -56,10 +57,11 @@ func verifyReceivedMaterialManifest(ctx context.Context, st *store.Store, receiv
 	if err != nil {
 		return materialManifest{}, err
 	}
-	_, current, err := grantMaterialProofMembership(ctx, st, expected, sourceKey)
+	_, currentGrant, err := grantMaterialProofMembership(ctx, st, expected, sourceKey)
 	if err != nil {
 		return materialManifest{}, err
 	}
+	current := currentGrant.Authorized()
 	if !slices.ContainsFunc(current, func(member store.ClusterTransportMember) bool {
 		return member.ID == sourceID && member.KeyFingerprint == sourceKey
 	}) ||

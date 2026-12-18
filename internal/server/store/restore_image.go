@@ -270,6 +270,20 @@ func (s *Store) takeRestoredImage(ctx context.Context, clusterID, key string, ma
 		if kept == nil {
 			return fmt.Errorf("%w: the restoring member holds no admission in the image", ErrClusterAdmissionRejected)
 		}
+		// ADR 0137 decision 19: clear member_id on every revoked admission
+		// before writing the restored member's BootstrapID on the kept row, so
+		// restoring onto a non-seed member never collides with the old seed's
+		// unique partial index on member_id <> 0.
+		if tx.Migrator().HasColumn("cluster_admissions", "member_id") {
+			if err := tx.Model(&ClusterAdmission{}).Where("key_fingerprint <> ? AND member_id <> 0", kept.KeyFingerprint).UpdateColumn("member_id", int64(0)).Error; err != nil {
+				return err
+			}
+			if material != nil && material.MemberID != 0 {
+				if err := tx.Model(&ClusterAdmission{}).Where("key_fingerprint = ?", kept.KeyFingerprint).UpdateColumn("member_id", int64(material.MemberID)).Error; err != nil {
+					return err
+				}
+			}
+		}
 		seeded, err := takeClusterSeedAdmission(tx, *kept)
 		if err != nil {
 			return err

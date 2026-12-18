@@ -81,9 +81,9 @@ func TestClusterMembershipDiagnosticIdentifiesFailedPhaseWithoutSecrets(t *testi
 				want = ErrClusterAdmissionRejected
 			}
 			output := captureClusterGrantDiagnostics(t, st)
-			revision, members, err := st.GrantClusterMembership(t.Context(), id, key)
-			if !errors.Is(err, want) || revision != 0 || members != nil {
-				t.Fatalf("error/result changed: %d %v %v", revision, members, err)
+			revision, grant, err := st.GrantClusterMembership(t.Context(), id, key)
+			if !errors.Is(err, want) || revision != 0 || len(grant.Authorized()) != 0 || len(grant.Counted()) != 0 {
+				t.Fatalf("error/result changed: %d %v %v", revision, grant, err)
 			}
 			assertClusterGrantDiagnostic(t, output, "membership", phase)
 			expectedCalls := 1

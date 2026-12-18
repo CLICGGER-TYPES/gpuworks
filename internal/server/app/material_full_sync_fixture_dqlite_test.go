@@ -46,7 +46,7 @@ func (f *candidateGrantFixture) fullSync(t *testing.T, ctx context.Context, memb
 	if err != nil {
 		return err
 	}
-	f.receivers[i].holders.observeMembers(current)
+	f.receivers[i].holders.observeMembers(current.Authorized())
 	f.memberApp(members, i).completeMaterialsLogged(ctx, f.bundles[i], f.databases[i].ID)
 	return replicateRequiredMaterials(ctx, f.bundles[i].dataDir, f.stores[i], f.bundles[i], "", true, enrollmentNativeLog())
 }

@@ -69,10 +69,11 @@ func fetchMaterialFromHolders(ctx context.Context, st *store.Store, bundle *enro
 // *memberdata.NoVerdictError, a *memberdata.ReadForbiddenError, or a
 // *materialNotHeldError, which is errMaterialNotHeld.
 func streamMaterialFromHolders(ctx context.Context, st *store.Store, bundle *enrollmentBundle, holders []store.MaterialHolder, limit int64, take func(digest string, body io.Reader, size int64) error) (digest string, tried []string, err error) {
-	self, _, _, members, err := materialSenderMembers(ctx, st, bundle)
+	self, _, _, grant, err := materialSenderMembers(ctx, st, bundle)
 	if err != nil {
 		return "", nil, err
 	}
+	members := grant.Authorized()
 	live := make(map[uint64]store.ClusterTransportMember, len(members))
 	for _, member := range members {
 		live[member.ID] = member

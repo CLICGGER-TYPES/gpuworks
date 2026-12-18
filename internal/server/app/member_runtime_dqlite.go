@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -92,6 +93,10 @@ type memberRuntime struct {
 	// member's answers say about readiness (memberHealthAnswers). nil has
 	// none.
 	gate *businessHandlerGate
+	// eligibility returns the closed member's current material eligibility
+	// owner, used by managementClosure and materialHolderClosure (ADR 0109
+	// decision 19).
+	eligibility func() *materialEligibility
 	// stopping: the member's process stops (markServerStopping), so the
 	// hub of every business generation, a late one included, keeps its
 	// nodes' state as their sessions end.
@@ -174,15 +179,25 @@ func (r *memberRuntime) assemble(a *App, signer *auth.TokenSigner, catalog *pack
 			return err
 		}
 	}
-	enrollment, err := prepareEnrollmentServerWithOwner(r.bundle, a.store, signer, a.log, catalog, r.owner, a.singleMemberObservation(r))
-	if err != nil {
-		return err
-	}
-	a.enrollment = enrollment
-	// Writers hold their copies from the start, before the replication
-	// loop runs its first cleanup (ADR 0148 decision 1).
-	if enrollment != nil && enrollment.materialReceiver != nil {
-		r.takeMaterialReceiver(a, enrollment.materialReceiver)
+	if r.borrowed {
+		// Management and join routes stay permanently mounted on the closed
+		// member's enrollment listener and are never torn down with business
+		// generations (ADR 0109 decision 19). The generation only borrows the
+		// closed member's material service pointers.
+		if r.owner != nil && r.owner.materialReceiver != nil {
+			r.takeMaterialReceiver(a, r.owner.materialReceiver)
+		}
+	} else {
+		enrollment, err := prepareEnrollmentServerWithClosure(r.bundle, a.store, signer, a.log, catalog, r.owner, a.singleMemberObservation(r), r.managementClosure)
+		if err != nil {
+			return err
+		}
+		a.enrollment = enrollment
+		// Writers hold their copies from the start, before the replication
+		// loop runs its first cleanup (ADR 0148 decision 1).
+		if enrollment != nil && enrollment.materialReceiver != nil {
+			r.takeMaterialReceiver(a, enrollment.materialReceiver)
+		}
 	}
 	if r.holdScheduling {
 		state := BeginDisasterRecovery()
@@ -367,13 +382,31 @@ func (r *memberRuntime) start(ctx context.Context, a *App, failed chan<- error) 
 			a.log.Warn("member session route did not close cleanly", "err", err)
 		}
 	}
+	var adminSock *adminSessionServer
 	if a.enrollment != nil {
 		if err := a.enrollment.Start(ctx); err != nil {
 			closeSessions()
 			return nil, err
 		}
+		memberLabel := a.cfg.DataDir
+		if route, ok := a.store.ClusterSessionRoute(); ok && route.ID != 0 {
+			memberLabel = fmt.Sprintf("%d", route.ID)
+		}
+		var sockErr error
+		adminSock, sockErr = startAdminSessionServer(a.cfg.DataDir, a.store, memberLabel, r.managementClosure, a.log)
+		if sockErr != nil {
+			a.stopEnrollment()
+			closeSessions()
+			return nil, sockErr
+		}
 	}
 	var control sync.WaitGroup
+	if bf := a.buildMemberIDBackfiller(); bf != nil {
+		// Synchronous first round before control loops and material replication
+		// start so initial grants see our MemberID (ADR 0137 decision 19).
+		bf.RunFirstRound(ctx)
+		control.Go(func() { bf.Run(ctx) })
+	}
 	if a.store.TransportAuthorizationEnabled() {
 		control.Go(func() {
 			runTransportAuthorization(ctx, a.store.RefreshTransportAuthorization, a.log, time.Second, 5*time.Second)
@@ -402,6 +435,7 @@ func (r *memberRuntime) start(ctx context.Context, a *App, failed chan<- error) 
 	}
 	return func() {
 		control.Wait()
+		_ = adminSock.Close()
 		closeSessions()
 		a.stopEnrollment()
 	}, nil
@@ -493,7 +527,7 @@ func (a *App) assembleBusinessGeneration(bundle *enrollmentBundle, holdSchedulin
 // owner's accessor for the request set of the generation it serves.
 func (closed *memberRuntime) generationRuntime(bundle *enrollmentBundle, owner *enrollmentServer, holdScheduling bool, grace *proofGrace, gate *businessHandlerGate, admitted func() *requestdrain.Set) *memberRuntime {
 	return &memberRuntime{bundle: bundle, owner: owner, borrowed: true, holdScheduling: holdScheduling,
-		refusals: closed.refusals, upgradeHold: closed.upgradeHold, certificates: closed.certificates, route: closed.route, clock: closed.clock, reach: closed.reach, clusterGeneration: closed.clusterGeneration, grace: grace, gate: gate, admitted: admitted, material: closed.material, entryProof: closed.entryProof}
+		refusals: closed.refusals, upgradeHold: closed.upgradeHold, certificates: closed.certificates, route: closed.route, clock: closed.clock, reach: closed.reach, clusterGeneration: closed.clusterGeneration, grace: grace, gate: gate, eligibility: closed.eligibility, admitted: admitted, material: closed.material, entryProof: closed.entryProof}
 }
 
 // discardBusinessGeneration releases a generation that was assembled but

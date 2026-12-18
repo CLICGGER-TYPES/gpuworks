@@ -310,6 +310,22 @@ SQLite 主库的清单读的是一份私有副本，不碰安装目录里的库�
 - SQLite 主库：以操作员身份运行、不需要 `sudo`；数据库权限不足时按其自身的权限错误失败。副本库见[副本库上的维护命令](#副本库上的维护命令)：要停服，并以 `sudo` 或服务账户执行。
 - 密码和 key 不要写进 shell history 或日志。
 
+## gpuworks admin-session
+
+在控制面集群成员主机上以 root 向运行中的本机 server 请求一个短时效（15 分钟、不可续期）平台管理员会话，用于在全集群业务关闭、管理员没有已有会话时通过注册监听的管理面接口列出、移除、更换成员或签发邀请（[ADR 0109](../adr/0109-member-serving-state.md) 决策 19）。
+
+| flag | 默认值 | 说明 |
+|---|---|---|
+| `--user USER` | `admin` | 已存在的默认租户平台管理员账户名 |
+| `--data DIR` | 同 `reset-password` | 数据目录 |
+
+- 必须以 root 在成员主机上执行（服务端通过 `SO_PEERCRED` 校验对端 uid 为 0）；不是 root 返回 `ADMIN_SESSION_ROOT_REQUIRED`。
+- 仅适用于带集群运行时的构建且数据目录为集群成员；否则返回 `ADMIN_SESSION_NOT_A_MEMBER`（单机请用 `reset-password`）。
+- 通过本机套接字 `<data>/admin-session.sock`（经目录文件描述符寻址，不受 `--data` 路径长度 108 字节限制）联系运行中的 server；server 未运行返回 `ADMIN_SESSION_SERVER_NOT_RUNNING`。
+- 账户须为默认租户中已存在、未停用、未锁定的平台管理员，否则返回 `ADMIN_SESSION_USER_REFUSED`（参数 `reason`：`not_found`、`not_admin`、`disabled`、`locked`）。
+- 成员自身因数据被取代（`CLUSTER_DATA_SUPERSEDED`）、时钟偏差超限（`CLUSTER_CLOCK_SKEW`）、不在准入中或信任根档否定结论（`CLUSTER_UNAVAILABLE` 带 `reason`）关闭管理面时拒绝签发；10 秒内凑不到数据库写入多数返回 `CLUSTER_UNAVAILABLE`。
+- 会话凭据仅打印到标准输出，不写日志也不落盘；服务端记一条 `audit=true` 的 `local_admin_session` 审计日志（不含凭据）。
+
 ## gpuworks plugin
 
 校验、安装、列出、启停与卸载签名插件包，查看包推送的状态，离线导入信任更新、吊销列表与包索引，并在降级前检查兼容性。格式与校验顺序见[插件协议与线上格式](plugin-protocol.md)，设计见 [ADR 0071](../adr/0071-installable-extensions.md)。server 运行时，插件宿主拉起并监管已启用的包（见[扩展点](../dev/extensions.md#可安装扩展)）；这些子命令只处理数据目录里的包与信任，不拉起进程。

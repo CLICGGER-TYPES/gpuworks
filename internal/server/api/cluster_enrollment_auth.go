@@ -1,11 +1,16 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"net/http"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+type enrollmentClaimsContextKey struct{}
 
 // enrollmentAction guards the standalone enrollment listener with the same
 // live session check the main API uses, and the role ceiling for act. A
@@ -14,43 +19,74 @@ import (
 // administrator's of platform scope, so only a platform administrator
 // passes the ceiling, and no restriction binds one (ADR 0101 decision 5);
 // TestEnrollmentActionIsAnExemptCallersAlone holds that.
+//
+// A storage failure while reading the session returns 503 CLUSTER_UNAVAILABLE
+// with Retry-After rather than 401, so a client does not discard a valid
+// session when the database loses majority (ADR 0109 decision 19).
 func enrollmentAction(st *store.Store, signer *auth.TokenSigner, act auth.Action) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			claims, ok := claimsFromRequest(st, signer, r)
+			claims, unavailable, ok := claimsFromRequest(st, signer, r)
+			if unavailable {
+				messages.WriteRefusal(w, messages.Retryable(ErrorClusterUnavailable, clusterMembershipRetry, nil, "cluster database is unavailable"))
+				return
+			}
 			if !ok {
 				writeProductError(w, http.StatusUnauthorized, ErrorAuthenticationRequired, "authentication required", nil)
 				return
 			}
 			if writeCeilingRefusal(w, claims.Decide(act), act) {
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), enrollmentClaimsContextKey{}, claims)))
 			}
 		})
 	}
 }
 
-func claimsFromRequest(st *store.Store, signer *auth.TokenSigner, r *http.Request) (auth.Claims, bool) {
+func claimsFromRequest(st *store.Store, signer *auth.TokenSigner, r *http.Request) (claims auth.Claims, unavailable bool, ok bool) {
+	if cached, found := r.Context().Value(enrollmentClaimsContextKey{}).(auth.Claims); found {
+		return cached, false, true
+	}
 	if st == nil || signer == nil {
-		return auth.Claims{}, false
+		return auth.Claims{}, false, false
 	}
 	hash, err := enrollmentSessionHash(signer, r)
 	if err != nil {
-		return auth.Claims{}, false
+		return auth.Claims{}, false, false
 	}
-	user, _, err := st.ManagementSessionByHash(hash)
-	if err != nil || user == nil {
-		return auth.Claims{}, false
+	user, _, err := st.ManagementSessionByHashContext(r.Context(), hash)
+	if err != nil {
+		if sessionAuthRejection(err) {
+			return auth.Claims{}, false, false
+		}
+		return auth.Claims{}, true, false
+	}
+	if user == nil {
+		return auth.Claims{}, false, false
 	}
 	if bearer := auth.BearerToken(r.Header.Get("Authorization")); bearer != "" {
-		claims, err := signer.Verify(bearer)
-		if err != nil || claims.UserID != user.ID {
-			return auth.Claims{}, false
+		verified, err := signer.Verify(bearer)
+		if err != nil || verified.UserID != user.ID {
+			return auth.Claims{}, false, false
 		}
 	}
 	return auth.Claims{
 		UserID: user.ID, Username: user.Username, Role: user.Role,
 		SessionID: hash, LocalAdmin: user.IsLocalAdmin(), TenantID: uint(user.TenantID),
-	}, true
+	}, false, true
+}
+
+// sessionAuthRejection reports whether err from ManagementSessionByHashContext
+// means the presented session does not exist or its account/tenant is refused
+// (401), as opposed to the database being unavailable (503).
+func sessionAuthRejection(err error) bool {
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrUserDisabled) || errors.Is(err, store.ErrTenantDisabled) {
+		return true
+	}
+	if _, refused := store.AccountRefusalError(err); refused {
+		return true
+	}
+	var locked *store.AccountLockedError
+	return errors.As(err, &locked)
 }
 
 func enrollmentSessionHash(signer *auth.TokenSigner, r *http.Request) (string, error) {

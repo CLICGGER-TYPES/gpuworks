@@ -54,13 +54,13 @@ func TestNativeAMemberWithoutAnOriginYetIsSkippedUntilItRegistersOne(t *testing.
 	source, bundle, sourceID, sourceKey := f.stores[lead], f.bundles[lead], f.databases[lead].ID, f.keys[lead]
 	lateID := f.databases[late].ID
 	expected := store.ClusterIdentity{ClusterID: bundle.info.ClusterID, CAFingerprint: bundle.info.CAFingerprint, Protocol: bundle.info.Protocol}
-	membersNow := func() []store.ClusterTransportMember {
+	grantNow := func() store.ClusterMembershipGrant {
 		t.Helper()
-		_, members, err := source.GrantClusterMembership(ctx, expected, sourceKey)
+		_, grant, err := source.GrantClusterMembership(ctx, expected, sourceKey)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return members
+		return grant
 	}
 	originOf := func(members []store.ClusterTransportMember) string {
 		for _, member := range members {
@@ -71,7 +71,7 @@ func TestNativeAMemberWithoutAnOriginYetIsSkippedUntilItRegistersOne(t *testing.
 		t.Fatalf("member %d is not in %+v", lateID, members)
 		return ""
 	}
-	origin := originOf(membersNow())
+	origin := originOf(grantNow().Authorized())
 	if origin == "" {
 		t.Fatal("the fixture's member has no origin to begin with")
 	}
@@ -87,9 +87,9 @@ func TestNativeAMemberWithoutAnOriginYetIsSkippedUntilItRegistersOne(t *testing.
 	if err := source.DB().Where("digest = ? AND member_id = ?", published.Digest, int64(lateID)).Delete(&store.MaterialRemoteReceipt{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	members := membersNow()
-	if originOf(members) != "" {
-		t.Fatalf("member %d still has an origin in %+v", lateID, members)
+	grant := grantNow()
+	if originOf(grant.Authorized()) != "" {
+		t.Fatalf("member %d still has an origin in %+v", lateID, grant.Authorized())
 	}
 	delivered := func() bool {
 		t.Helper()
@@ -114,11 +114,11 @@ func TestNativeAMemberWithoutAnOriginYetIsSkippedUntilItRegistersOne(t *testing.
 	if delivered() {
 		t.Fatal("a receipt for a member that has no origin")
 	}
-	probeErr := probePublishedMaterialManifest(ctx, source, bundle, sourceID, sourceKey, expected, members)
+	probeErr := probePublishedMaterialManifest(ctx, source, bundle, sourceID, sourceKey, expected, grant)
 	if probeErr == nil || materialReplicationFailureInvalidates(probeErr) {
 		t.Fatalf("the probe beside a member without an origin: %v (outcome %q)", probeErr, materialPassOutcomeOf(probeErr))
 	}
-	if _, restartErr := checkMaterialReplicationRestart(ctx, bundle.dataDir, source, bundle, sourceID, sourceKey, expected, members, nil); restartErr == nil || materialReplicationFailureInvalidates(restartErr) {
+	if _, restartErr := checkMaterialReplicationRestart(ctx, bundle.dataDir, source, bundle, sourceID, sourceKey, expected, grant, nil); restartErr == nil || materialReplicationFailureInvalidates(restartErr) {
 		t.Fatalf("the restart check beside a member without an origin: %v (outcome %q)", restartErr, materialPassOutcomeOf(restartErr))
 	}
 

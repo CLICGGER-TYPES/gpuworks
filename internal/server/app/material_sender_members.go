@@ -13,39 +13,40 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-func materialSenderMembers(ctx context.Context, st *store.Store, bundle *enrollmentBundle) (uint64, string, store.ClusterIdentity, []store.ClusterTransportMember, error) {
+func materialSenderMembers(ctx context.Context, st *store.Store, bundle *enrollmentBundle) (uint64, string, store.ClusterIdentity, store.ClusterMembershipGrant, error) {
 	var expected store.ClusterIdentity
+	var empty store.ClusterMembershipGrant
 	if st == nil || bundle == nil || !bundle.hasCertificate() || bundle.trust == nil {
-		return 0, "", expected, nil, errors.New("material replication requires a local member identity")
+		return 0, "", expected, empty, errors.New("material replication requires a local member identity")
 	}
 	route, ok := st.ClusterSessionRoute()
 	if !ok {
-		return 0, "", expected, nil, errors.New("material replication requires the local live member")
+		return 0, "", expected, empty, errors.New("material replication requires the local live member")
 	}
 	leaf := bundle.leaf()
 	if leaf == nil {
-		return 0, "", expected, nil, errors.New("material replication requires a parsed local certificate")
+		return 0, "", expected, empty, errors.New("material replication requires a parsed local certificate")
 	}
 	localKey, err := bundle.trust.VerifyMember(leaf, time.Now().UTC())
 	if err != nil {
-		return 0, "", expected, nil, err
+		return 0, "", expected, empty, err
 	}
 	expected = store.ClusterIdentity{ClusterID: bundle.info.ClusterID, CAFingerprint: bundle.info.CAFingerprint, Protocol: bundle.info.Protocol}
-	_, members, err := st.GrantClusterMembership(ctx, expected, localKey)
+	_, grant, err := st.GrantClusterMembership(ctx, expected, localKey)
 	if err != nil {
-		return 0, "", expected, nil, err
+		return 0, "", expected, empty, err
 	}
 	self := false
-	for _, member := range members {
+	for _, member := range grant.Authorized() {
 		if member.ID == route.ID {
 			self = member.KeyFingerprint == localKey
 			break
 		}
 	}
 	if !self {
-		return 0, "", expected, nil, errors.New("local material sender differs from live membership")
+		return 0, "", expected, empty, errors.New("local material sender differs from live membership")
 	}
-	return route.ID, localKey, expected, members, nil
+	return route.ID, localKey, expected, grant, nil
 }
 
 // A source must publish its own HTTPS origin through the authenticated member

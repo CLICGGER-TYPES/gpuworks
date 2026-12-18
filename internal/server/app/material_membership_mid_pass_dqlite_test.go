@@ -26,10 +26,11 @@ func TestAListChangeInsideAPassIsTheNextPassesWork(t *testing.T) {
 	defer cancel()
 	source := f.stores[0]
 	sourceID, origin := f.databases[0].ID, f.bundles[0].info.PublicURL
-	_, members, err := source.GrantClusterMembership(ctx, f.expected(), f.keys[0])
+	_, grant, err := source.GrantClusterMembership(ctx, f.expected(), f.keys[0])
 	if err != nil {
 		t.Fatal(err)
 	}
+	members := grant.Authorized()
 	var peer store.ClusterTransportMember
 	for _, member := range members {
 		if member.ID == f.databases[1].ID {

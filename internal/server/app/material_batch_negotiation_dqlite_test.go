@@ -234,10 +234,11 @@ func TestNativeMaterialUploadReadbackRetainsLegacy32(t *testing.T) {
 		files = append(files, MaterialFile{Class: MaterialAgentOverride, Path: path, SHA256: digest, Bytes: int64(len(body))})
 		local[digest] = path
 	}
-	sourceID, key, expected, members, err := materialSenderMembers(ctx, f.stores[0], f.bundles[0])
+	sourceID, key, expected, grant, err := materialSenderMembers(ctx, f.stores[0], f.bundles[0])
 	if err != nil {
 		t.Fatal(err)
 	}
+	members := grant.Authorized()
 	var target store.ClusterTransportMember
 	for _, member := range members {
 		if member.ID == f.databases[1].ID {

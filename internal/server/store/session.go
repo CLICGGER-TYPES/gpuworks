@@ -16,6 +16,15 @@ import (
 // and that the account may hold a session now: ErrUserDisabled, or an
 // AccountLockedError, when it may not.
 func (s *Store) CreateManagementSession(user *User, idleTTL, maxTTL time.Duration) (string, *ManagementSession, error) {
+	return s.CreateManagementSessionContext(context.Background(), user, idleTTL, maxTTL)
+}
+
+// CreateManagementSessionContext is CreateManagementSession bounded by ctx.
+// On a replicated store it writes in a plain transaction guarded by the
+// replicated writer guard (not the business write barrier), so a member whose
+// business is closed can still issue a local admin session while its admission
+// is valid and a database majority commits it (ADR 0109 decision 19).
+func (s *Store) CreateManagementSessionContext(ctx context.Context, user *User, idleTTL, maxTTL time.Duration) (string, *ManagementSession, error) {
 	if user == nil {
 		return "", nil, ErrNotFound
 	}
@@ -30,7 +39,7 @@ func (s *Store) CreateManagementSession(user *User, idleTTL, maxTTL time.Duratio
 	// The session is made in its account's tenant and records it, so its
 	// later reads find the account there (ADR 0094 decision 4).
 	t := s.InTenant(user.TenantID)
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current User
 		if err := t.users(t.mark(tx)).Where("id = ? AND password_hash = ?", user.ID, user.PasswordHash).First(&current).Error; err != nil {
 			return sessionLookupError(err)
@@ -58,6 +67,15 @@ func (s *Store) CreateManagementSession(user *User, idleTTL, maxTTL time.Duratio
 		return "", nil, err
 	}
 	return raw, &session, nil
+}
+
+// UserByUsernameContext reads one account in t by username on ctx.
+func (t *TenantStore) UserByUsernameContext(ctx context.Context, username string) (*User, error) {
+	var u User
+	if err := t.users(t.reader().WithContext(ctx)).Where("username = ?", username).First(&u).Error; err != nil {
+		return nil, sessionLookupError(err)
+	}
+	return &u, nil
 }
 
 // ManagementSessionByHash reads the account and session in one database

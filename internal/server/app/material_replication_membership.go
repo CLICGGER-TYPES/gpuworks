@@ -50,10 +50,11 @@ func localMaterialMemberAbsent(sourceID uint64, publicURL string, members []stor
 // list still holds it as it was when the transfer started. A peer that left
 // or moved meanwhile is the next pass's work (decision 16).
 func materialPeerStillCurrent(ctx context.Context, st *store.Store, expected store.ClusterIdentity, localKey string, sourceID uint64, publicURL string, member store.ClusterTransportMember) error {
-	_, current, err := st.GrantClusterMembership(ctx, expected, localKey)
+	_, currentGrant, err := st.GrantClusterMembership(ctx, expected, localKey)
 	if err != nil {
 		return err
 	}
+	current := currentGrant.Authorized()
 	for _, candidate := range current {
 		if candidate.ID == member.ID && candidate.KeyFingerprint == member.KeyFingerprint && candidate.EnrollmentOrigin == member.EnrollmentOrigin {
 			return nil

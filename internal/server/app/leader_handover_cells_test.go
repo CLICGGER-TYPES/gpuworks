@@ -45,6 +45,7 @@ var leaderHandoverCells = map[string]handoverCells{
 	"health_checks": handoverRows("C11"),
 	// A server-origin evaluation running at the event.
 	"benchmarks":                 handoverRows("K1"),
+	"cluster_admission_release":  handoverRows("A1"),
 	"debug_session":              handoverRows("T1"),
 	"metering":                   handoverRows("M1"),
 	"stale_nodes":                handoverGap("no row lets a node go stale across an event"),

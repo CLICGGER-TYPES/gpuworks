@@ -62,10 +62,11 @@ func newGroupGrantPeer(t *testing.T, ctx context.Context) *groupGrantPeer {
 		return true
 	})
 	p.expected = store.ClusterIdentity{ClusterID: p.f.bundles[0].info.ClusterID, CAFingerprint: p.f.bundles[0].info.CAFingerprint, Protocol: store.ClusterProtocolVersion}
-	_, members, err := p.f.stores[0].GrantClusterMembership(ctx, p.expected, p.f.keys[0])
+	_, grant, err := p.f.stores[0].GrantClusterMembership(ctx, p.expected, p.f.keys[0])
 	if err != nil {
 		t.Fatal(err)
 	}
+	members := grant.Authorized()
 	for _, member := range members {
 		if member.ID == p.f.databases[1].ID {
 			p.target = member

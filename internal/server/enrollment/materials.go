@@ -36,11 +36,9 @@ func (c *Client) FetchSecrets(ctx context.Context, certificatePEM, keyPEM []byte
 	client := *c.http
 	client.Transport = transport
 	endpoint := strings.TrimSuffix(c.endpoint, certificatePath) + SecretsPath
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
-	if err != nil {
-		return BootstrapSecrets{}, err
-	}
-	response, err := client.Do(request)
+	response, err := doWithConnRetry(ctx, &client, func(reqCtx context.Context) (*http.Request, error) {
+		return http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, nil)
+	})
 	if err != nil {
 		return BootstrapSecrets{}, err
 	}

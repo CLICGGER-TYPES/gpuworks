@@ -56,9 +56,10 @@ func TestNativeRevokedMemberStillInTheDatabaseDoesNotCloseTheOthers(t *testing.T
 	}
 	f.revokeThird(t, ctx)
 
-	_, members, err := f.stores[0].GrantClusterMembership(ctx, expected, f.keys[0])
-	if err != nil || len(members) != 2 {
-		t.Fatalf("grant beside a revoked member that is still in the database: %+v %v", members, err)
+	_, grant, err := f.stores[0].GrantClusterMembership(ctx, expected, f.keys[0])
+	members := grant.Authorized()
+	if err != nil || len(members) != 2 || len(grant.Counted()) != 3 {
+		t.Fatalf("grant beside a revoked member that is still in the database: %+v %v", grant, err)
 	}
 	for _, member := range members {
 		if member.ID == f.databases[2].ID || member.KeyFingerprint == f.keys[2] {
@@ -117,7 +118,7 @@ func TestNativeRevokedMemberStillInTheDatabaseDoesNotCloseTheOthers(t *testing.T
 			t.Fatalf("member %d after the removal: %v", i, last)
 		}
 	}
-	if _, after, err := f.stores[0].GrantClusterMembership(ctx, expected, f.keys[0]); err != nil || len(after) != 2 {
+	if _, after, err := f.stores[0].GrantClusterMembership(ctx, expected, f.keys[0]); err != nil || len(after.Authorized()) != 2 {
 		t.Fatalf("the member list after the removal: %+v %v", after, err)
 	}
 }
@@ -178,15 +179,24 @@ func TestNativeUnknownMemberInTheDatabaseStillFailsEveryGrant(t *testing.T) {
 	if deleted.Error != nil || deleted.RowsAffected != 1 {
 		t.Fatalf("delete the third member's admission row: %d %v", deleted.RowsAffected, deleted.Error)
 	}
-	_, members, err := f.stores[0].GrantClusterMembership(ctx, expected, f.keys[0])
-	if err == nil || members != nil {
-		t.Fatalf("grant beside an unknown member of the database: %+v %v", members, err)
+	// Under ADR 0137 decision 19, a single unbound member is skipped from
+	// Authorized() while remaining in Counted(). Two bound voters out of three
+	// still form a voter majority; once a second member is unbound, Authorized()
+	// has only self and the bound member cannot renew and closes on proof expiry.
+	_, grant, err := f.stores[0].GrantClusterMembership(ctx, expected, f.keys[0])
+	if err != nil || len(grant.Authorized()) != 2 || len(grant.Counted()) != 3 {
+		t.Fatalf("grant beside one unknown member: %+v %v", grant, err)
 	}
-	if store.Causes(err, store.CauseMemberRefused) != 0 || store.GrantUndecided.Unanswered(err) {
-		t.Fatalf("the failure reads as a refusal of a member or as no answer: %v", err)
+	deleted2 := f.stores[0].DB().WithContext(ctx).Where("key_fingerprint = ?", f.keys[1]).Delete(&store.ClusterAdmission{})
+	if deleted2.Error != nil || deleted2.RowsAffected != 1 {
+		t.Fatalf("delete the second member's admission row: %d %v", deleted2.RowsAffected, deleted2.Error)
+	}
+	_, grant2, err := f.stores[0].GrantClusterMembership(ctx, expected, f.keys[0])
+	if err != nil || len(grant2.Authorized()) != 1 || len(grant2.Counted()) != 3 {
+		t.Fatalf("grant beside two unknown members: %+v %v", grant2, err)
 	}
 	if ready, err := member.eligibility.Reprove(ctx); ready || err != nil {
-		t.Fatalf("proof beside an unknown member: ready=%t err=%v", ready, err)
+		t.Fatalf("proof beside two unknown members: ready=%t err=%v", ready, err)
 	}
 	if !member.eligibility.Eligible() {
 		t.Fatal("the member closed before its confirmation ran out")
@@ -379,7 +389,7 @@ func TestNativeRevokedDatabaseLeaderDoesNotCloseTheOthers(t *testing.T) {
 			t.Fatalf("proof of member %d with a revoked leader: ready=%t err=%v", i, ready, err)
 		}
 		_, list, err := f.stores[i].GrantClusterMembership(ctx, f.expected(), f.keys[i])
-		if err != nil || len(list) != 2 {
+		if err != nil || len(list.Authorized()) != 2 {
 			t.Fatalf("grant of member %d through a revoked leader: %+v %v", i, list, err)
 		}
 		if journal := members[i].journal.String(); count(journal, journalClosed) != 0 {

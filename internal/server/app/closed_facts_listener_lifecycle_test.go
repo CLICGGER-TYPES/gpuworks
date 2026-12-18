@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -26,25 +27,31 @@ func (s *closedFactsClassifySession) OpenClassifiedStore(ctx context.Context, _ 
 	return s.classify(ctx)
 }
 
-func TestClosedFactsListenerReplacementRetainsTimedOutOwnerThenReusesAddress(t *testing.T) {
+func TestClosedFactsListenerSwapsInPlaceWithoutClosingOrReopeningSocket(t *testing.T) {
 	f := newClosedFactsTLSFixture(t)
 	f.bundle.info.ListenAddress = testport.Address(t)
-	entered, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	finish := func() { once.Do(func() { close(release) }) }
 	defer finish()
 	f.session.hold = func(ctx context.Context) error {
 		close(entered)
-		<-ctx.Done()
-		close(canceled)
-		<-release
-		return ctx.Err()
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	old := f.start(t)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = old.Close(ctx)
+	})
 	a := newWaitingClosedMemberApp(&memberRuntime{member: closedMember{cfg: Config{Addr: "127.0.0.1:0"}, log: nil}}, f.session)
 	a.enrollment = old
-	requests := newMaterialRequestTracker()
-	handler, err := closedQuorumFactsHandler(f.bundle, f.session, requests, nil)
+	handler, err := closedQuorumFactsHandler(f.bundle, f.session, old.materialRequests, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +61,7 @@ func TestClosedFactsListenerReplacementRetainsTimedOutOwnerThenReusesAddress(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	prepared.materialRequests = requests
+	prepared.materialRequests = old.materialRequests
 	prepared.materialReceiver, err = newMaterialReceiver(t.TempDir(), 7)
 	if err != nil {
 		t.Fatal(err)
@@ -62,79 +69,56 @@ func TestClosedFactsListenerReplacementRetainsTimedOutOwnerThenReusesAddress(t *
 	client := f.client(t, &f.requesterPair)
 	outcome := make(chan error, 1)
 	go func() {
-		response, _, err := closedFactsRouteRequest(t, client, old, http.MethodPost, enrollment.ClusterQuorumFactsPath, closedFactsRouteBody)
-		if err == nil && response.StatusCode == http.StatusOK {
-			err = errors.New("canceled facts returned HTTP200")
+		response, body, err := closedFactsRouteRequest(t, client, old, http.MethodPost, enrollment.ClusterQuorumFactsPath, closedFactsRouteBody)
+		if err != nil {
+			outcome <- err
+			return
 		}
-		outcome <- err
+		if response.StatusCode != http.StatusOK {
+			outcome <- errors.New("in-flight facts failed during in-place swap: " + string(body))
+			return
+		}
+		outcome <- nil
 	}()
 	select {
 	case <-entered:
 	case <-time.After(time.Second):
 		t.Fatal("original signed reader not entered")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
-	err = a.replaceClosedEnrollment(ctx, prepared)
-	cancel()
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("held cleanup cause lost: %v", err)
+	// ADR 0109 decision 19: replacing closed enrollment swaps router, TLS, and
+	// receiver in place on the running listener without closing or reopening
+	// the socket, so in-flight requests continue uninterrupted.
+	if err := a.replaceClosedEnrollment(t.Context(), prepared); err != nil {
+		t.Fatalf("in-place closed enrollment swap failed: %v", err)
 	}
-	select {
-	case <-canceled:
-	default:
-		t.Fatal("original tracker did not cancel held reader")
-	}
-	if a.enrollment != old || prepared.run != nil || old.materialReceiver != nil {
-		t.Fatal("timeout discarded old owner or started prepared listener")
-	}
-	old.materialRequests.mu.Lock()
-	active, closed := old.materialRequests.active, old.materialRequests.closed
-	old.materialRequests.mu.Unlock()
-	if active != 1 || !closed {
-		t.Fatalf("timed out owner tracking active=%d closed=%v", active, closed)
+	if a.enrollment != old || prepared.run != nil || old.materialReceiver != prepared.materialReceiver {
+		t.Fatal("in-place swap replaced the running listener instead of updating it")
 	}
 	finish()
 	select {
-	case <-outcome:
-	case <-time.After(time.Second):
-		t.Fatal("actual held handler did not return")
+	case err := <-outcome:
+		if err != nil {
+			t.Fatalf("in-flight request failed across in-place swap: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("in-flight handler did not complete")
 	}
 	f.session.mu.Lock()
 	f.session.hold = nil
 	f.session.mu.Unlock()
-	retry, stop := context.WithTimeout(context.Background(), time.Second)
-	defer stop()
-	if err := a.replaceClosedEnrollment(retry, prepared); err != nil {
-		t.Fatal("actual drained owner could not transfer", err)
-	}
-	if a.enrollment != prepared || prepared.run != nil {
-		t.Fatal("replacement was not published unstarted")
-	}
-	if err := prepared.Start(t.Context()); err != nil {
-		t.Fatal("same-address material listener did not start", err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		if err := prepared.Close(ctx); err != nil {
-			t.Error(err)
-		}
-	})
-	if prepared.Addr() != old.Addr() {
-		t.Fatalf("listener changed original address old=%s new=%s", old.Addr(), prepared.Addr())
-	}
-	response, body, err := closedFactsRouteRequest(t, client, prepared, http.MethodPost, enrollment.ClusterQuorumFactsPath, closedFactsRouteBody)
+	response, body, err := closedFactsRouteRequest(t, client, old, http.MethodPost, enrollment.ClusterQuorumFactsPath, closedFactsRouteBody)
 	if err != nil || response.StatusCode != http.StatusOK {
-		t.Fatalf("material listener lost fixed facts route response=%v body=%s err=%v", response, body, err)
+		t.Fatalf("swapped listener lost fixed facts route response=%v body=%s err=%v", response, body, err)
 	}
 	if _, err := enrollment.DecodeClusterQuorumFacts(body); err != nil {
 		t.Fatal(err)
 	}
-	// The material listener keeps optional bootstrap TLS while the route still
-	// requires the actual client certificate inside the SAME work tracker.
-	response, _, err = closedFactsRouteRequest(t, f.client(t, nil), prepared, http.MethodPost, enrollment.ClusterQuorumFactsPath, closedFactsRouteBody)
+	// TLS config switched live via GetConfigForClient from
+	// RequireAndVerifyClientCert to VerifyClientCertIfGiven while the route
+	// still requires a client certificate inside the handler.
+	response, _, err = closedFactsRouteRequest(t, f.client(t, nil), old, http.MethodPost, enrollment.ClusterQuorumFactsPath, closedFactsRouteBody)
 	if err != nil || response.StatusCode != http.StatusForbidden {
-		t.Fatalf("material optional TLS/client auth changed: %v %v", response, err)
+		t.Fatalf("material optional TLS/client auth did not switch live: %v %v", response, err)
 	}
 }
 

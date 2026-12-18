@@ -44,6 +44,11 @@ type materialEligibility struct {
 	// that a proof ended on, cleared by the next successful proof. While it
 	// stands the closed member answers with it, not "no proof yet".
 	refusal string
+	// managementClose records the last membership or own-trust-root negative
+	// cause that closed this member; cleared only by a successful proof
+	// (ADR 0109 decision 19).
+	managementClose admissionCloseCause
+	membershipClose admissionCloseCause
 	// superseded is the refusal behind refusalDataSuperseded, for its
 	// coded answer (docs/adr/0137); nil otherwise.
 	superseded    *clustergeneration.SupersededError
@@ -288,6 +293,7 @@ func (e *materialEligibility) Invalidate(cause admissionCloseCause) {
 	}
 	e.mu.Lock()
 	e.epoch++
+	e.noteCloseCauseLocked(cause)
 	e.closeAdmission()
 	cancel := e.cancel
 	onInvalidated := e.onInvalidated
@@ -439,7 +445,7 @@ func (e *materialEligibility) Reprove(ctx context.Context) (bool, error) {
 	}
 	switch {
 	case proved:
-		e.provedAt, e.answered, e.refusal, e.superseded = started, false, "", nil
+		e.provedAt, e.answered, e.refusal, e.superseded, e.managementClose, e.membershipClose = started, false, "", nil, "", ""
 		if started.After(e.contactAt) {
 			e.contactAt = started
 		}

@@ -56,7 +56,9 @@ func (g *closedBusinessGeneration) BeginStop() {
 		canceled, cancel := context.WithCancel(context.Background())
 		cancel()
 		g.public, _ = g.owner.businessHTTP.withdrawBusinessHandler(canceled)
-		g.enrollment, _ = g.owner.enrollment.withdrawPreparedHandlerAndWait(canceled)
+		if g.business != nil && g.business.enrollment != nil && g.owner.enrollment != nil {
+			g.enrollment, _ = g.owner.enrollment.withdrawPreparedHandlerAndWait(canceled)
+		}
 		if g.cancel != nil {
 			g.cancel()
 		}

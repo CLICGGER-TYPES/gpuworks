@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/cluster"
@@ -34,6 +35,7 @@ type enrollmentServer struct {
 	addr             string
 	handler          *enrollmentHandlerGate
 	config           *tls.Config
+	activeTLS        atomic.Pointer[tls.Config]
 	log              *slog.Logger
 	run              *enrollmentServerRun
 	materialReceiver *materialReceiver
@@ -95,7 +97,37 @@ func newEnrollmentServer(addr string, handler http.Handler, config *tls.Config, 
 	if log == nil {
 		log = slog.Default()
 	}
-	return &enrollmentServer{addr: addr, handler: newEnrollmentHandlerGate(handler), config: config, log: log}, nil
+	server := &enrollmentServer{addr: addr, handler: newEnrollmentHandlerGate(handler), config: config, log: log}
+	server.activeTLS.Store(config.Clone())
+	return server, nil
+}
+
+// replaceClosedHandler swaps the base router, TLS configuration (via
+// GetConfigForClient), and material receiver onto this running listener
+// without closing or reopening the socket (ADR 0109 decision 19).
+func (s *enrollmentServer) replaceClosedHandler(prepared *enrollmentServer) (*materialReceiver, error) {
+	if s == nil || prepared == nil || s == prepared {
+		return nil, errors.New("closed enrollment replacement requires distinct servers")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prepared.mu.Lock()
+	defer prepared.mu.Unlock()
+	if s.addr != prepared.addr {
+		return nil, errors.New("closed enrollment replacement changed listener address")
+	}
+	if prepared.run != nil {
+		return nil, errors.New("prepared closed enrollment server must not be started")
+	}
+	s.config = prepared.config.Clone()
+	s.activeTLS.Store(prepared.config.Clone())
+	s.handler.replaceBase(prepared.handler.baseHandler())
+	oldReceiver := s.materialReceiver
+	s.materialReceiver = prepared.materialReceiver
+	if s.materialRequests == nil {
+		s.materialRequests = prepared.materialRequests
+	}
+	return oldReceiver, nil
 }
 
 // adoptPreparedHandler reuses this server's running TLS listener. The prepared
@@ -118,7 +150,7 @@ func (s *enrollmentServer) adoptPreparedHandler(prepared *enrollmentServer) erro
 	if s.materialReceiver != prepared.materialReceiver {
 		return errors.New("prepared enrollment handler has a different material receiver")
 	}
-	s.handler.install(prepared.handler.base)
+	s.handler.install(prepared.handler.baseHandler())
 	return nil
 }
 
@@ -215,8 +247,12 @@ func (s *enrollmentServer) Start(ctx context.Context) error {
 		_ = listener.Close()
 		return err
 	}
+	liveTLS := s.activeTLS.Load().Clone()
+	liveTLS.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		return s.activeTLS.Load(), nil
+	}
 	run := &enrollmentServerRun{
-		listener: tls.NewListener(listener, s.config.Clone()),
+		listener: tls.NewListener(listener, liveTLS),
 		served:   make(chan struct{}), done: make(chan struct{}),
 		server: &http.Server{
 			Handler: s.handler, ErrorLog: slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -93,9 +94,12 @@ func TestNativeRevokedLeaderClosesAndTheOthersKeepServing(t *testing.T) {
 	if elected == 0 {
 		t.Fatal("the remaining members elected no leader")
 	}
+	online := func(ctx context.Context, m cluster.Member) bool {
+		return f.databases[rest[0]].Answers(ctx, m.Address) == nil
+	}
 	removed := false
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline) && !removed; time.Sleep(100 * time.Millisecond) {
-		removed = f.databases[rest[0]].Remove(ctx, f.databases[lead].ID) == nil
+		removed = RemoveClusterMember(ctx, f.databases[rest[0]], f.databases[lead].ID, online, RetiredByVoteRule, true) == nil
 	}
 	if !removed {
 		t.Fatal("the revoked leader was not removed from the database")

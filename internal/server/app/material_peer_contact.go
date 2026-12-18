@@ -81,7 +81,7 @@ func peersAnswerFor(ctx context.Context, st *store.Store, loadIdentity func() (*
 	if !ok || route.ID == 0 {
 		return unanswered("member_identity_unknown")
 	}
-	members, ok := st.ConfirmedClusterMembership(processMaterialProofTiming().unconfirmedLimit())
+	grant, ok := st.ConfirmedClusterMembershipGrant(processMaterialProofTiming().unconfirmedLimit())
 	if !ok {
 		return unanswered("membership_unconfirmed")
 	}
@@ -92,13 +92,26 @@ func peersAnswerFor(ctx context.Context, st *store.Store, loadIdentity func() (*
 	if err != nil {
 		return unanswered("enrollment_identity_unavailable", "error", err)
 	}
-	answered, failures := askPeersForContact(ctx, members, route.ID, func(peer store.ClusterTransportMember) (*http.Client, error) {
+	answered, failures := askPeersForContactGrant(ctx, grant, route.ID, func(peer store.ClusterTransportMember) (*http.Client, error) {
 		return memberMaterialClient(bundle, peer.EnrollmentOrigin, peer.KeyFingerprint)
 	})
 	if !answered {
-		return unanswered("peers_silent", "members", len(members), "failures", failures)
+		return unanswered("peers_silent", "members", len(grant.Counted()), "failures", failures)
 	}
 	return true
+}
+
+// askPeersForContactGrant asks the voter/eligible peers from store.MaterialMajority
+// once in parallel and reports whether at least the required number answered.
+func askPeersForContactGrant(ctx context.Context, grant store.ClusterMembershipGrant, self uint64, client func(store.ClusterTransportMember) (*http.Client, error)) (bool, []string) {
+	if len(grant.Counted()) < 2 {
+		return false, []string{"no peer to ask"}
+	}
+	peers, need := store.MaterialMajority(grant, self)
+	if need == 0 || len(peers) == 0 {
+		return false, []string{"no peer to ask"}
+	}
+	return askPeerListForContact(ctx, peers, need, client)
 }
 
 // askPeersForContact asks each member other than self once, in parallel, and
@@ -109,14 +122,21 @@ func askPeersForContact(ctx context.Context, members []store.ClusterTransportMem
 	if need == 0 {
 		return false, []string{"no peer to ask"}
 	}
+	peers := make([]store.ClusterTransportMember, 0, len(members))
+	for _, peer := range members {
+		if peer.ID != self {
+			peers = append(peers, peer)
+		}
+	}
+	return askPeerListForContact(ctx, peers, need, client)
+}
+
+func askPeerListForContact(ctx context.Context, peers []store.ClusterTransportMember, need int, client func(store.ClusterTransportMember) (*http.Client, error)) (bool, []string) {
 	var mu sync.Mutex
 	answered := 0
 	var failures []string
 	var asks sync.WaitGroup
-	for _, peer := range members {
-		if peer.ID == self {
-			continue
-		}
+	for _, peer := range peers {
 		asks.Go(func() {
 			err := askPeer(ctx, peer, client)
 			mu.Lock()

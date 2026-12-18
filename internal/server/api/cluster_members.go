@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -30,6 +31,7 @@ var clusterMembershipStatus = map[string]int{
 	messages.ErrorClusterMemberRemovalTooFewMembers: http.StatusConflict,
 	messages.ErrorClusterMemberReplacementRefused:   http.StatusConflict,
 	messages.ErrorClusterMemberRemovalSelf:          http.StatusConflict,
+	messages.ErrorClusterMemberRemoveByIDRefused:    http.StatusConflict,
 }
 
 // clusterMembershipRetry is when a client the membership was unavailable to
@@ -86,8 +88,18 @@ func (a *clusterMembers) remove(w http.ResponseWriter, r *http.Request) {
 	if !decodeClusterRequest(w, r, &req) {
 		return
 	}
-	if !clusterMemberKey(req.KeyFingerprint) {
+	hasKey := req.KeyFingerprint != ""
+	hasID := req.MemberID != ""
+	if hasKey == hasID {
+		writeProductError(w, http.StatusBadRequest, ErrorClusterRequestInvalid, "exactly one of key_fingerprint or member_id must be provided", nil)
+		return
+	}
+	if hasKey && !clusterMemberKey(req.KeyFingerprint) {
 		writeProductError(w, http.StatusBadRequest, ErrorClusterRequestInvalid, "key_fingerprint must be a member key fingerprint", nil)
+		return
+	}
+	if hasID && !clusterMemberDecimalID(req.MemberID) {
+		writeProductError(w, http.StatusBadRequest, ErrorClusterRequestInvalid, "member_id must be a positive decimal member identifier", nil)
 		return
 	}
 	result, err := a.membership.Remove(r.Context(), req)
@@ -96,6 +108,11 @@ func (a *clusterMembers) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func clusterMemberDecimalID(raw string) bool {
+	id, err := strconv.ParseUint(raw, 10, 64)
+	return err == nil && id != 0 && strconv.FormatUint(id, 10) == raw
 }
 
 func (a *clusterMembers) replace(w http.ResponseWriter, r *http.Request) {

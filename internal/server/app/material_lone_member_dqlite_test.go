@@ -43,10 +43,11 @@ func TestNativeALoneMemberJudgesItsOwnTrustRoots(t *testing.T) {
 		}
 	}
 	m := startVetoMember(t, ctx, f)
-	sourceID, sourceKey, expected, members, err := materialSenderMembers(ctx, f.stores[0], f.bundles[0])
+	sourceID, sourceKey, expected, grant, err := materialSenderMembers(ctx, f.stores[0], f.bundles[0])
 	if err != nil {
 		t.Fatal(err)
 	}
+	members := grant.Authorized()
 	if len(members) != 1 || members[0].ID != sourceID {
 		t.Fatalf("member 0 is not alone in its configuration: %+v", members)
 	}
@@ -60,7 +61,7 @@ func TestNativeALoneMemberJudgesItsOwnTrustRoots(t *testing.T) {
 		var err error
 		for range 3 {
 			m.a.materialStability.begin()
-			if err = m.a.replicateMaterialCycle(ctx, f.bundles[0], sourceID, sourceKey, expected, members, "", true, false, materialVeto{}); err == nil || materialReplicationFailureInvalidates(err) {
+			if err = m.a.replicateMaterialCycle(ctx, f.bundles[0], sourceID, sourceKey, expected, grant, "", true, false, materialVeto{}); err == nil || materialReplicationFailureInvalidates(err) {
 				return err
 			}
 		}
@@ -131,16 +132,17 @@ func TestNativeALoneMemberRepublishesAChangedTrustRootAndClosesInOnePass(t *test
 		}
 	}
 	m := startVetoMember(t, ctx, f)
-	sourceID, sourceKey, expected, members, err := materialSenderMembers(ctx, f.stores[0], f.bundles[0])
+	sourceID, sourceKey, expected, grant, err := materialSenderMembers(ctx, f.stores[0], f.bundles[0])
 	if err != nil {
 		t.Fatal(err)
 	}
+	members := grant.Authorized()
 	if len(members) != 1 || members[0].ID != sourceID {
 		t.Fatalf("member 0 is not alone in its configuration: %+v", members)
 	}
 	pass := func() error {
 		m.a.materialStability.begin()
-		return m.a.replicateMaterialCycle(ctx, f.bundles[0], sourceID, sourceKey, expected, members, "", true, false, materialVeto{})
+		return m.a.replicateMaterialCycle(ctx, f.bundles[0], sourceID, sourceKey, expected, grant, "", true, false, materialVeto{})
 	}
 	pointer := func() string {
 		record, err := f.stores[0].MaterialManifestBySource(ctx, int64(sourceID))

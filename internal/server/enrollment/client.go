@@ -9,12 +9,14 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strconv"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -88,6 +90,78 @@ func (c *Client) RecoverForOrigin(ctx context.Context, keyPEM []byte, address, o
 	return c.request(ctx, "", keyPEM, address, origin, true)
 }
 
+func parseEnrollmentStatusError(response *http.Response) *StatusError {
+	var body struct {
+		Code   string         `json:"code"`
+		Params map[string]any `json:"params"`
+	}
+	raw, _ := io.ReadAll(io.LimitReader(response.Body, 4<<10))
+	_ = json.Unmarshal(raw, &body)
+	return &StatusError{Code: response.StatusCode, ProductCode: body.Code, Params: body.Params}
+}
+
+// retryableJoinConnError reports the two connection-layer failures the join
+// command retries with backoff within its context deadline (ADR 0109 decision
+// 19): connection refused, and connection reset or EOF before or during the
+// handshake with no TLS alert. Any TLS alert, certificate check failure, or
+// post-handshake/post-write error fails immediately.
+func retryableJoinConnError(err error, handshakeDone, wroteRequest bool) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var alert tls.AlertError
+	if errors.As(err, &alert) {
+		return false
+	}
+	var recErr tls.RecordHeaderError
+	if errors.As(err, &recErr) {
+		return false
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return true
+	}
+	if handshakeDone || wroteRequest {
+		return false
+	}
+	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// doWithConnRetry sends a request through client, retrying only the two
+// connection-layer failures allowed by ADR 0109 decision 19 with bounded
+// backoff until ctx ends.
+func doWithConnRetry(ctx context.Context, client *http.Client, makeRequest func(context.Context) (*http.Request, error)) (*http.Response, error) {
+	delay := 50 * time.Millisecond
+	const maxDelay = time.Second
+	for {
+		var handshakeDone, wroteRequest atomic.Bool
+		trace := &httptrace.ClientTrace{
+			TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+				if err == nil {
+					handshakeDone.Store(true)
+				}
+			},
+			WroteRequest: func(httptrace.WroteRequestInfo) { wroteRequest.Store(true) },
+		}
+		reqCtx := httptrace.WithClientTrace(ctx, trace)
+		req, err := makeRequest(reqCtx)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := client.Do(req)
+		if err == nil || ctx.Err() != nil || !retryableJoinConnError(err, handshakeDone.Load(), wroteRequest.Load()) {
+			return resp, err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, err
+		case <-timer.C:
+		}
+		delay = min(delay*2, maxDelay)
+	}
+}
+
 func (c *Client) request(ctx context.Context, token string, keyPEM []byte, address, origin string, recover bool) (dto.ClusterCertificateResponse, error) {
 	var result dto.ClusterCertificateResponse
 	if origin != "" && !canonicalEnrollmentOrigin(origin) {
@@ -118,23 +192,25 @@ func (c *Client) request(ctx context.Context, token string, keyPEM []byte, addre
 	if err != nil {
 		return result, err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return result, err
-	}
-	request.Header.Set("Content-Type", "application/json")
-	if token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
-	response, err := c.http.Do(request)
+	response, err := doWithConnRetry(ctx, c.http, func(reqCtx context.Context) (*http.Request, error) {
+		request, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
+		if err != nil {
+			return nil, err
+		}
+		request.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			request.Header.Set("Authorization", "Bearer "+token)
+		}
+		return request, nil
+	})
 	if err != nil {
 		return result, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != wantStatus {
 		// Do not echo a remote body: it may reflect the invitation or include
-		// untrusted operational instructions. Keep the status for diagnosis.
-		return result, fmt.Errorf("enrollment request rejected: HTTP %d", response.StatusCode)
+		// untrusted operational instructions. Keep status and product code.
+		return result, parseEnrollmentStatusError(response)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxCertificateResponse+1))
 	if err != nil || len(data) > maxCertificateResponse {

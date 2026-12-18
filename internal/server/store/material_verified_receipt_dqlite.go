@@ -22,65 +22,65 @@ const materialReceiptGrantPurpose = "material_receipt_grant"
 // membership grant's retry rule: an attempt the database did not answer is
 // repeated as a complete observe-write-observe sequence, and a verdict is
 // returned as it is.
-func (s *Store) observeAndRecordVerifiedMaterialReceipts(ctx context.Context, bound ClusterIdentity, live func(context.Context) ([]cluster.Member, error), expected ClusterIdentity, key string, peer ClusterTransportMember, rows []MaterialRemoteReceipt) ([]ClusterTransportMember, error) {
+func (s *Store) observeAndRecordVerifiedMaterialReceipts(ctx context.Context, bound ClusterIdentity, live func(context.Context) ([]cluster.Member, error), expected ClusterIdentity, key string, peer ClusterTransportMember, rows []MaterialRemoteReceipt) (ClusterMembershipGrant, error) {
 	if live == nil {
-		return nil, errors.New("live native cluster membership is unavailable")
+		return ClusterMembershipGrant{}, errors.New("live native cluster membership is unavailable")
 	}
 	if expected.ClusterID != bound.ClusterID || expected.CAFingerprint != bound.CAFingerprint || expected.Protocol != bound.Protocol {
-		return nil, ErrClusterIdentityConflict
+		return ClusterMembershipGrant{}, ErrClusterIdentityConflict
 	}
 	phase := "validation"
-	var members []ClusterTransportMember
+	var grant ClusterMembershipGrant
 	err := repeatInterruptedClusterGrant(ctx, time.Now().UTC(), &phase, func(observeLimit func() time.Duration) error {
 		var err error
-		members, err = s.attemptVerifiedMaterialReceipts(ctx, live, expected, key, peer, rows, observeLimit, &phase)
+		grant, err = s.attemptVerifiedMaterialReceipts(ctx, live, expected, key, peer, rows, observeLimit, &phase)
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return ClusterMembershipGrant{}, err
 	}
-	return members, nil
+	return grant, nil
 }
 
-func (s *Store) attemptVerifiedMaterialReceipts(ctx context.Context, live func(context.Context) ([]cluster.Member, error), expected ClusterIdentity, key string, peer ClusterTransportMember, rows []MaterialRemoteReceipt, observeLimit func() time.Duration, phase *string) ([]ClusterTransportMember, error) {
+func (s *Store) attemptVerifiedMaterialReceipts(ctx context.Context, live func(context.Context) ([]cluster.Member, error), expected ClusterIdentity, key string, peer ClusterTransportMember, rows []MaterialRemoteReceipt, observeLimit func() time.Duration, phase *string) (ClusterMembershipGrant, error) {
 	*phase = "live_before"
 	before, err := observeLiveClusterMembers(ctx, live, observeLimit())
 	if err != nil {
-		return nil, err
+		return ClusterMembershipGrant{}, err
 	}
 	before, err = normalizeLiveClusterMembers(before)
 	if err != nil {
-		return nil, err
+		return ClusterMembershipGrant{}, err
 	}
 	*phase = "receipt_grant"
-	members, err := s.recordVerifiedMaterialReceiptGroup(ctx, expected, key, peer, rows, before)
+	grant, err := s.recordVerifiedMaterialReceiptGroup(ctx, expected, key, peer, rows, before)
 	if err != nil {
-		return nil, err
+		return ClusterMembershipGrant{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return ClusterMembershipGrant{}, err
 	}
 	*phase = "live_after"
 	after, err := observeLiveClusterMembers(ctx, live, observeLimit())
 	if err != nil {
-		return nil, err
+		return ClusterMembershipGrant{}, err
 	}
 	after, err = normalizeLiveClusterMembers(after)
 	if err != nil {
-		return nil, err
+		return ClusterMembershipGrant{}, err
 	}
 	if !slices.Equal(before, after) {
-		return nil, errClusterMembershipChanged
+		return ClusterMembershipGrant{}, errClusterMembershipChanged
 	}
-	return members, ctx.Err()
+	return grant, ctx.Err()
 }
 
 // recordVerifiedMaterialReceiptGroup is the guarded write of one group: this
 // member's grant, the exact peer bound against the observed membership, the
 // group's receipts, and the final checks that nothing the grant rests on moved.
 // The writer guard checks it like every material fact a serving member records.
-func (s *Store) recordVerifiedMaterialReceiptGroup(ctx context.Context, expected ClusterIdentity, key string, peer ClusterTransportMember, rows []MaterialRemoteReceipt, live []cluster.Member) ([]ClusterTransportMember, error) {
-	var members []ClusterTransportMember
+func (s *Store) recordVerifiedMaterialReceiptGroup(ctx context.Context, expected ClusterIdentity, key string, peer ClusterTransportMember, rows []MaterialRemoteReceipt, live []cluster.Member) (ClusterMembershipGrant, error) {
+	var grant ClusterMembershipGrant
 	err := s.servingClusterWriteTransaction(context.WithValue(ctx, clusterGrantPurposeKey{}, materialReceiptGrantPurpose), func(tx *gorm.DB) error {
 		phase, actual, current, err := readClusterMaterialGrantInput(tx, key)
 		if err != nil {
@@ -118,34 +118,34 @@ func (s *Store) recordVerifiedMaterialReceiptGroup(ctx context.Context, expected
 		if err := requireClusterMaterialGrantRecordedAndPhase(tx, ctx, granted, phase); err != nil {
 			return err
 		}
-		members = bound
+		grant = bound
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return ClusterMembershipGrant{}, err
 	}
-	return members, nil
+	return grant, nil
 }
 
 // bindVerifiedMaterialPeer binds the observed membership and returns it with
 // the peer's admission, when the binding holds the peer's exact identity,
 // public key and enrollment origin.
-func bindVerifiedMaterialPeer(live []cluster.Member, admissions []ClusterAdmission, peer ClusterTransportMember) ([]ClusterTransportMember, ClusterAdmission, error) {
+func bindVerifiedMaterialPeer(live []cluster.Member, admissions []ClusterAdmission, peer ClusterTransportMember) (ClusterMembershipGrant, ClusterAdmission, error) {
 	members, err := bindLiveClusterAdmissions(live, admissions)
 	if err != nil {
-		return nil, ClusterAdmission{}, err
+		return ClusterMembershipGrant{}, ClusterAdmission{}, err
 	}
 	if !slices.ContainsFunc(members, func(member ClusterTransportMember) bool {
 		return member.ID == peer.ID && member.KeyFingerprint == peer.KeyFingerprint && member.EnrollmentOrigin == peer.EnrollmentOrigin
 	}) {
-		return nil, ClusterAdmission{}, materialPeerChanged(peer)
+		return ClusterMembershipGrant{}, ClusterAdmission{}, materialPeerChanged(peer)
 	}
 	for _, admission := range admissions {
 		if admission.KeyFingerprint == peer.KeyFingerprint && admission.RevokedAt == nil {
-			return members, admission, nil
+			return NewClusterMembershipGrant(members, live), admission, nil
 		}
 	}
-	return nil, ClusterAdmission{}, materialPeerChanged(peer)
+	return ClusterMembershipGrant{}, ClusterAdmission{}, materialPeerChanged(peer)
 }
 
 func materialPeerChanged(peer ClusterTransportMember) error {

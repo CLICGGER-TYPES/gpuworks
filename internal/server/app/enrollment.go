@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -48,13 +49,48 @@ type enrollmentObservation func(prepared http.Handler, requests *materialRequest
 // prepareEnrollmentServerWithOwner borrows the running closed listener's
 // material owner when preparing routes for a later live handler transfer.
 func prepareEnrollmentServerWithOwner(bundle *enrollmentBundle, st *store.Store, signer *auth.TokenSigner, log *slog.Logger, catalog *packages.Store, owner *enrollmentServer, observation enrollmentObservation) (*enrollmentServer, error) {
+	return prepareEnrollmentServerWithClosure(bundle, st, signer, log, catalog, owner, observation, nil)
+}
+
+func clusterLiveMemberReader(st *store.Store) func(context.Context) ([]store.ClusterLiveMember, error) {
+	if st == nil {
+		return nil
+	}
+	node, ok := st.ClusterMembershipNode()
+	if !ok {
+		return nil
+	}
+	return func(ctx context.Context) ([]store.ClusterLiveMember, error) {
+		members, err := node.Members(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]store.ClusterLiveMember, len(members))
+		for i, m := range members {
+			out[i] = store.ClusterLiveMember{ID: m.ID, Address: m.Address, Role: m.Role}
+		}
+		return out, nil
+	}
+}
+
+func prepareEnrollmentServerWithClosure(bundle *enrollmentBundle, st *store.Store, signer *auth.TokenSigner, log *slog.Logger, catalog *packages.Store, owner *enrollmentServer, observation enrollmentObservation, closure func() *messages.Refusal) (*enrollmentServer, error) {
 	if bundle == nil {
 		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	memberSvc := clusterMembershipService(st, bundle)
+	var membership api.ClusterMembership
+	if memberSvc != nil {
+		membership = memberSvc
+	}
+	liveMembers := clusterLiveMemberReader(st)
+	var checkInUse func(context.Context, string, time.Time) (bool, error)
+	if memberSvc != nil {
+		checkInUse = memberSvc.IsAdmissionInUse
+	}
 	handler, err := api.ClusterEnrollmentRouter(ctx, api.ClusterEnrollmentDeps{Store: st, Signer: signer, Issuer: bundle.issuer, PublicURL: bundle.info.PublicURL, StorageTier: bundle.info.StorageTier,
-		Membership: clusterMembershipRoutes(st, bundle)})
+		Membership: membership, ReleaseExpiredAtAddress: clusterExpiredAddressReleaser(memberSvc), LiveMembers: liveMembers, CheckAdmissionInUse: checkInUse, Closure: closure})
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +130,7 @@ func prepareEnrollmentServerWithOwner(bundle *enrollmentBundle, st *store.Store,
 	if (receiver != nil || observation != nil) && requests == nil {
 		requests = newMaterialRequestTracker()
 	}
-	handler = enrollmentMaterialHandlerWithTrackedReceiver(bundle, st, handler, catalog, receiver, requests, log)
+	handler = enrollmentMaterialHandlerWithMemberRoutes(bundle, st, handler, catalog, receiver, requests, memberSvc, closure, log)
 	if observation != nil {
 		handler = observation(handler, requests)
 	}

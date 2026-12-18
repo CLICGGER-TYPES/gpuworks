@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -44,11 +45,23 @@ type restartMaterialFixture struct {
 // Offline observations derive admissions from real confirmed SQLite grants;
 // only the unavailable native configuration accessor is represented by the
 // fixture's literal topology. Actual native tests separately own quorum proof.
-func (f *restartMaterialFixture) grant(ctx context.Context) (uint64, []store.ClusterTransportMember, error) {
+func testGrantFromMembers(members []store.ClusterTransportMember) store.ClusterMembershipGrant {
+	counted := make([]cluster.Member, 0, len(members))
+	for _, m := range members {
+		role := m.Role
+		if role == "" {
+			role = "voter"
+		}
+		counted = append(counted, cluster.Member{ID: m.ID, Address: m.Address, Role: role})
+	}
+	return store.NewClusterMembershipGrant(members, counted)
+}
+
+func (f *restartMaterialFixture) grant(ctx context.Context) (uint64, store.ClusterMembershipGrant, error) {
 	f.grantCalls++
 	revision, admissions, err := f.st.GrantClusterTransportAdmissions(ctx, f.expected, f.members[0].KeyFingerprint)
 	if err != nil {
-		return 0, nil, err
+		return 0, store.ClusterMembershipGrant{}, err
 	}
 	var result []store.ClusterTransportMember
 	for _, member := range f.members {
@@ -59,11 +72,11 @@ func (f *restartMaterialFixture) grant(ctx context.Context) (uint64, []store.Clu
 			}
 		}
 	}
-	return revision, result, nil
+	return revision, testGrantFromMembers(result), nil
 }
 
 func (f *restartMaterialFixture) check(ctx context.Context) (store.MaterialManifestRecord, error) {
-	return checkMaterialReplicationRestartWithGrant(ctx, f.root, f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, slices.Clone(f.members), nil, f.grant)
+	return checkMaterialReplicationRestartWithGrant(ctx, f.root, f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, testGrantFromMembers(slices.Clone(f.members)), nil, f.grant)
 }
 
 func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixture {

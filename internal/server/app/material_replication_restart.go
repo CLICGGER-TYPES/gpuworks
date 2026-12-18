@@ -167,23 +167,28 @@ var errMaterialRestartUnpublishedBytes = errors.New("material restart inventory 
 // Public authorization/phase revisions and the full pointer detect intervening
 // public transitions. Like a normal replication cycle, this does not promise
 // detection of native configuration ABA or restoration by arbitrary raw SQL.
-func checkMaterialReplicationRestart(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, members []store.ClusterTransportMember, stability *materialScanStability) (store.MaterialManifestRecord, error) {
-	return checkMaterialReplicationRestartWithGrant(ctx, dataDir, st, bundle, sourceID, sourceKey, expected, members, stability, func(ctx context.Context) (uint64, []store.ClusterTransportMember, error) {
+func checkMaterialReplicationRestart(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, grant store.ClusterMembershipGrant, stability *materialScanStability) (store.MaterialManifestRecord, error) {
+	return checkMaterialReplicationRestartWithGrant(ctx, dataDir, st, bundle, sourceID, sourceKey, expected, grant, stability, func(ctx context.Context) (uint64, store.ClusterMembershipGrant, error) {
 		return st.GrantClusterMembership(ctx, expected, sourceKey)
 	})
 }
 
-func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, members []store.ClusterTransportMember, stability *materialScanStability, grant func(context.Context) (uint64, []store.ClusterTransportMember, error)) (result store.MaterialManifestRecord, err error) {
+func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, initial store.ClusterMembershipGrant, stability *materialScanStability, grantFn func(context.Context) (uint64, store.ClusterMembershipGrant, error)) (result store.MaterialManifestRecord, err error) {
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
 	isSource := func(m store.ClusterTransportMember) bool {
 		return m.ID == sourceID && m.KeyFingerprint == sourceKey && bundle != nil && m.EnrollmentOrigin == bundle.info.PublicURL
 	}
-	if st != nil && sourceID != 0 && grant != nil && len(members) == 1 && isSource(members[0]) {
+	members := initial.Authorized()
+	counted := initial.Counted()
+	if st != nil && sourceID != 0 && grantFn != nil && len(counted) == 1 && len(members) == 1 && isSource(members[0]) {
 		return result, errMaterialRestartAlone
 	}
-	if st == nil || sourceID == 0 || len(members) < 2 || grant == nil || !slices.ContainsFunc(members, isSource) {
+	if st != nil && sourceID != 0 && grantFn != nil && len(counted) >= 2 && len(members) < 2 && slices.ContainsFunc(members, isSource) {
+		return result, &store.MaterialPeersUnboundError{Configured: len(counted), Bound: len(members)}
+	}
+	if st == nil || sourceID == 0 || len(members) < 2 || grantFn == nil || !slices.ContainsFunc(members, isSource) {
 		return result, errors.New("material restart requires the current source and peers")
 	}
 	root, err := os.OpenRoot(dataDir)
@@ -202,15 +207,15 @@ func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir strin
 	if err := checkMaterialDataRoot(dataDir, root); err != nil {
 		return result, err
 	}
-	revision, current, err := grant(ctx)
+	revision, current, err := grantFn(ctx)
 	if err != nil {
 		return result, err
 	}
 	if revision == 0 {
 		return result, errors.New("material restart membership differs from observation")
 	}
-	if !slices.Equal(current, members) {
-		return result, materialMembershipChangedDuring("restart check", sourceID, bundle.info.PublicURL, current)
+	if !current.Equal(initial) {
+		return result, materialMembershipChangedDuring("restart check", sourceID, bundle.info.PublicURL, current.Authorized())
 	}
 	phase, err := st.ReadMaintenancePhase(ctx)
 	if err != nil {
@@ -260,7 +265,7 @@ func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir strin
 	if err := checkLocalRestartMaterial(ctx, dataDir, st, receiver, expected, pointer, stability); err != nil {
 		return result, err
 	}
-	finalRevision, finalMembers, err := grant(ctx)
+	finalRevision, finalGrant, err := grantFn(ctx)
 	if err != nil {
 		return result, err
 	}
@@ -272,11 +277,10 @@ func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir strin
 	if err != nil {
 		return result, err
 	}
-	// The authorization revision is the membership snapshot's revision: a
-	// member claiming its admission advances it before the list shows the
-	// member. Either is the next check's work (decision 16).
-	if finalRevision != revision || !sameMembersAsideFromRoles(finalMembers, members) {
-		return result, materialMembershipChangedDuring("restart check", sourceID, bundle.info.PublicURL, finalMembers)
+	// Any change in membership, authorization revision, or roles interrupts
+	// the check so the next pass re-evaluates against the fresh voter set.
+	if finalRevision != revision || !finalGrant.Equal(initial) {
+		return result, materialMembershipChangedDuring("restart check", sourceID, bundle.info.PublicURL, finalGrant.Authorized())
 	}
 	if finalPhase != phase || !sameBootstrapMaterialPointers([]store.MaterialManifestRecord{pointer}, []store.MaterialManifestRecord{latest}) {
 		return result, errors.New("material restart phase or pointer changed")

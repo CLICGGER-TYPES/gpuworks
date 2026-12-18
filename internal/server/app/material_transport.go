@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"gpuworks.ai/gpuworks/internal/server/materialdigest"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -68,6 +69,19 @@ func newMaterialReceiver(root string, memberID uint64) (*materialReceiver, error
 	if root == "" || memberID == 0 {
 		return nil, errors.New("material receiver requires a durable root and member identity")
 	}
+	return newMaterialReceiverWithID(root, memberID)
+}
+
+// newPreJoinMaterialReceiver builds a replica receiver for pre-Raft baseline
+// import before PrepareJoinIdentity assigns a Raft member ID (ADR 0137 decision 19).
+func newPreJoinMaterialReceiver(root string) (*materialReceiver, error) {
+	if root == "" {
+		return nil, errors.New("material receiver requires a durable root")
+	}
+	return newMaterialReceiverWithID(root, 0)
+}
+
+func newMaterialReceiverWithID(root string, memberID uint64) (*materialReceiver, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -193,6 +207,9 @@ func (receiver *materialReceiver) receive(ctx context.Context, digest string, so
 	count, copyErr := io.Copy(io.MultiWriter(temporary, hash), materialContextReader{ctx, io.LimitReader(source, maxMaterialReplicaBytes+1)})
 	if copyErr != nil || count == 0 || count > maxMaterialReplicaBytes {
 		_ = temporary.Close()
+		if errors.Is(copyErr, syscall.ENOSPC) {
+			return receipt, fmt.Errorf("material transfer write failed: %w", copyErr)
+		}
 		if err := ctx.Err(); err != nil {
 			return receipt, err
 		}

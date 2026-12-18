@@ -33,9 +33,9 @@ func TestARoleChangeBetweenAProofsGrantsIsTheSameMembers(t *testing.T) {
 		same        bool
 		interrupted bool
 	}{
-		{"a voter demoted to spare", []store.ClusterTransportMember{member(1, "voter", "k1"), member(2, "spare", "k2"), member(3, "spare", "k3")}, true, false},
-		{"a spare promoted to voter", []store.ClusterTransportMember{member(1, "voter", "k1"), member(2, "voter", "k2"), member(3, "voter", "k3")}, true, false},
-		{"a promotion and a demotion", []store.ClusterTransportMember{member(1, "voter", "k1"), member(2, "spare", "k2"), member(3, "voter", "k3")}, true, false},
+		{"a voter demoted to spare", []store.ClusterTransportMember{member(1, "voter", "k1"), member(2, "spare", "k2"), member(3, "spare", "k3")}, true, true},
+		{"a spare promoted to voter", []store.ClusterTransportMember{member(1, "voter", "k1"), member(2, "voter", "k2"), member(3, "voter", "k3")}, true, true},
+		{"a promotion and a demotion", []store.ClusterTransportMember{member(1, "voter", "k1"), member(2, "spare", "k2"), member(3, "voter", "k3")}, true, true},
 		{"a member joined beside a promotion", append([]store.ClusterTransportMember{member(1, "voter", "k1"), member(2, "voter", "k2"), member(3, "voter", "k3")}, member(4, "spare", "k4")), false, true},
 		{"a member left beside a demotion", []store.ClusterTransportMember{member(1, "voter", "k1"), member(2, "spare", "k2")}, false, true},
 		{"a known member's key changed beside a promotion", []store.ClusterTransportMember{member(1, "voter", "k1"), member(2, "voter", "k2"), member(3, "voter", "other")}, false, false},
@@ -99,8 +99,14 @@ func TestARoleChangeBetweenAProofsGrantsIsTheSameMembers(t *testing.T) {
 		if now := roleOf(target); now != step.to || now == from {
 			t.Fatalf("%s: member %d is %q after the proof, want %q (was %q); the change did not stand across the closing grant", step.name, target, now, step.to, from)
 		}
-		if !ready || err != nil || metrics.FailureStage != "" {
-			t.Fatalf("%s between the grants: ready=%v stage=%q class=%q err=%v, want a completed proof", step.name, ready, metrics.FailureStage, metrics.FailureClass, err)
+		// Under ADR 0137 decision 21, a role-only change between opening and
+		// closing grants interrupts the proof (neither a negative verdict nor
+		// passing with a stale voter set), and the next proof completes cleanly.
+		if ready || !store.ProofUnanswered.Unanswered(err) {
+			t.Fatalf("%s between the grants: ready=%v stage=%q class=%q err=%v, want interrupted proof", step.name, ready, metrics.FailureStage, metrics.FailureClass, err)
+		}
+		if ready, metrics, err := f.prove(ctx); !ready || err != nil {
+			t.Fatalf("%s follow-up proof: ready=%v metrics=%+v err=%v", step.name, ready, metrics, err)
 		}
 	}
 }

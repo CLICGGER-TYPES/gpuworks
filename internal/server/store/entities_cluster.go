@@ -32,9 +32,13 @@ type ClusterInvitation struct {
 	// An administrator may authorize a second certificate hostname for the
 	// invited member. This is not the member-published endpoint directory.
 	AuthorizedEnrollmentOrigin string `gorm:"size:512;not null;default:''"`
-	CreatedAt                  time.Time
-	ExpiresAt                  time.Time `gorm:"not null"`
-	ConsumedAt                 *time.Time
+	// ReplacesKeyFingerprint binds this invitation to replace one existing
+	// member in a single-step replacement (ADR 0137 decision 22). Empty for
+	// ordinary joins.
+	ReplacesKeyFingerprint string `gorm:"size:64;not null;default:'';index:idx_cluster_invitation_replaces,where:replaces_key_fingerprint <> ''"`
+	CreatedAt              time.Time
+	ExpiresAt              time.Time `gorm:"not null"`
+	ConsumedAt             *time.Time
 }
 
 // ClusterAdmission records permission, not the live Raft role or readiness.
@@ -57,6 +61,10 @@ type ClusterAdmission struct {
 	// MaterialGrantSequence forces each private-material authorization to
 	// commit a distinct replicated write. It is not delivery or readiness.
 	MaterialGrantSequence int64 `gorm:"not null;default:0;check:cluster_material_grant_sequence,material_grant_sequence >= 0"`
+	// MemberID is the Raft member ID of the node admitted by this row, stored
+	// as signed int64 (same 64 bits as uint64); 0 until written before
+	// StartClusterRaft or backfilled by the member (ADR 0137 decision 19).
+	MemberID int64 `gorm:"not null;default:0;uniqueIndex:idx_cluster_admission_member_id,where:member_id <> 0"`
 }
 
 // ActionGrantRosterRecord retains each replicated roster revision. A database

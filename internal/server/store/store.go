@@ -143,7 +143,7 @@ type storeState struct {
 	// writerGuard refuses the writes of a cluster member that is no longer
 	// admitted. Nil on a store that is not replicated.
 	writerGuard                *writerGuard
-	grantClusterMembershipKeys func(context.Context, ClusterIdentity, []string) (uint64, []ClusterTransportMember, error)
+	grantClusterMembershipKeys func(context.Context, ClusterIdentity, []string) (uint64, ClusterMembershipGrant, error)
 	// verifiedMaterialReceipts is bound with the membership grants.
 	verifiedMaterialReceipts verifiedMaterialReceiptRecorder
 	// diagnosticLogger is configured before the Store is shared with workers.

@@ -97,8 +97,14 @@ func validCatalogDigest(digest string) bool {
 }
 
 // StatusError is a member request the endpoint answered with another status
-// than the one the request is answered with when it is served.
-type StatusError struct{ Code int }
+// than the one the request is answered with when it is served. ProductCode
+// carries the structured error code from a JSON error body when present; raw
+// response text is never echoed.
+type StatusError struct {
+	Code        int
+	ProductCode string
+	Params      map[string]any
+}
 
 func (e *StatusError) Error() string { return fmt.Sprintf("member request rejected: HTTP %d", e.Code) }
 
@@ -152,20 +158,22 @@ func (c *Client) memberRequestForPeerWithBodyAndKey(ctx context.Context, certifi
 	defer transport.CloseIdleConnections()
 	client := *c.http
 	client.Transport = transport
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(c.endpoint, certificatePath)+path, bytes.NewReader(body))
-	if err != nil {
-		return nil, "", err
-	}
-	if body != nil {
-		request.Header.Set("Content-Type", "application/json")
-	}
-	response, err := client.Do(request)
+	response, err := doWithConnRetry(ctx, &client, func(reqCtx context.Context) (*http.Request, error) {
+		request, err := http.NewRequestWithContext(reqCtx, http.MethodPost, strings.TrimSuffix(c.endpoint, certificatePath)+path, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		if body != nil {
+			request.Header.Set("Content-Type", "application/json")
+		}
+		return request, nil
+	})
 	if err != nil {
 		return nil, "", err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != expectedStatus {
-		return nil, "", &StatusError{Code: response.StatusCode}
+		return nil, "", parseEnrollmentStatusError(response)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil || int64(len(data)) > limit {

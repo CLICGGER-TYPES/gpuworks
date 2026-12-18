@@ -165,6 +165,7 @@ var clientInventory = map[string]string{
 	"api/model_url_register.go:apiHandlers.previewURLModel":                 "marked: over the handlers' outboundTransport, through MetadataClient",
 	"api/model_url_register.go:apiHandlers.registerURLModel":                "marked: over the handlers' outboundTransport, through MetadataClient",
 	"api/pull_credentials.go:apiHandlers.testCredential":                    "marked: over the handlers' outboundTransport",
+	"app/admin_session_dqlite.go:RequestLocalAdminSession":                  "local cli: calls the local member's Unix admin-session socket from the root CLI command, outside any HTTP request handler",
 	"app/app.go:assembleBusiness":                                           "marked: the metadata client over TransportWithPrivateHosts",
 	"app/image_catalog.go:outsideSources":                                   "marked: the community browser and the distribution channel over TransportWithPrivateHosts",
 	"app/material_peer_client.go:memberMaterialClient":                      "members: replicates materials between the cluster's members; a request that stores one answers for its own outcome",

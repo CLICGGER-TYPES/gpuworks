@@ -7,6 +7,8 @@ import (
 	"errors"
 	"time"
 
+	"gorm.io/gorm"
+
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -23,7 +25,7 @@ import (
 // publication does not change, such as a peer's installed copy), returns the
 // verdict, so its pass closes and the next one forces an installation, as
 // before.
-func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, members []store.ClusterTransportMember, installedDigest string, sameMembers, forceInstall bool, carried materialVeto) error {
+func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, grant store.ClusterMembershipGrant, installedDigest string, sameMembers, forceInstall bool, carried materialVeto) error {
 	veto := carried
 	if err := ctx.Err(); err != nil {
 		return veto.result(err)
@@ -42,7 +44,7 @@ func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBund
 	// decision 3).
 	judgeOwn := false
 	if selfChecked {
-		pointer, err := checkMaterialReplicationRestart(ctx, a.cfg.DataDir, a.store, bundle, sourceID, sourceKey, expected, members, &a.materialStability)
+		pointer, err := checkMaterialReplicationRestart(ctx, a.cfg.DataDir, a.store, bundle, sourceID, sourceKey, expected, grant, &a.materialStability)
 		judgeOwn = errors.Is(err, errMaterialOwnRewritten) || errors.Is(err, errMaterialRestartAlone)
 		a.logMaterialMembersPending(err)
 		if canceled := ctx.Err(); canceled != nil {
@@ -110,6 +112,25 @@ func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBund
 			a.enforceAtPublication(&veto)
 		})
 	return veto.result(err)
+}
+
+// publishLoneMaterialManifest publishes the manifest of a member alone in
+// its configuration, with no peer to verify it, and calls onPublished when
+// the pointer is new.
+func publishLoneMaterialManifest(ctx context.Context, st *store.Store, expected store.ClusterIdentity, routeID uint64, localKey, digest string, size int64, onPublished func(store.MaterialManifestRecord)) error {
+	published, err := st.MaterialManifestBySource(ctx, int64(routeID))
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	pointer := store.MaterialManifestRecord{SourceMemberID: int64(routeID), ClusterID: expected.ClusterID, SourceKey: localKey, Digest: digest, Bytes: size}
+	same := err == nil && published.SourceMemberID == pointer.SourceMemberID && published.ClusterID == pointer.ClusterID && published.SourceKey == pointer.SourceKey && published.Digest == pointer.Digest && published.Bytes == pointer.Bytes
+	if err := materialPublicationFailure(st.PublishMaterialManifest(ctx, expected, routeID, localKey, digest, size, nil)); err != nil {
+		return err
+	}
+	if !same && onPublished != nil {
+		onPublished(pointer)
+	}
+	return nil
 }
 
 // Context cancellation may coincide with an independently observed live failure.

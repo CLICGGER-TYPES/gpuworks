@@ -187,14 +187,14 @@ func TestClusterMembershipWireFormat(t *testing.T) {
 		list: dto.ClusterMembersResponse{ClusterID: "c1", Leader: "2", Voters: 3, AnsweringVoters: 2, Members: []dto.ClusterMember{
 			{ID: "2", Address: "10.0.0.2:9001", Role: "voter", Answers: true, KeyFingerprint: memberKey("a"), Admission: "active"},
 			{ID: "7", Address: "10.0.0.7:9001", Role: "spare", Answers: false, KeyFingerprint: "", Admission: "none"},
-		}},
+		}, AdmissionsOutsideMembership: []dto.ClusterAdmissionOutsideMembership{}},
 	}
 	fake.result = dto.ClusterMembershipChangeResponse{Steps: []string{"left_membership", "admission_revoked"}, RevocationUndelivered: []string{"7"}, Members: fake.list}
 	rig := newMembershipRig(t, fake)
 
 	listJSON := `{"cluster_id":"c1","leader":"2","voters":3,"answering_voters":2,"members":[` +
 		`{"id":"2","address":"10.0.0.2:9001","role":"voter","answers":true,"key_fingerprint":"` + memberKey("a") + `","admission":"active"},` +
-		`{"id":"7","address":"10.0.0.7:9001","role":"spare","answers":false,"key_fingerprint":"","admission":"none"}]}`
+		`{"id":"7","address":"10.0.0.7:9001","role":"spare","answers":false,"key_fingerprint":"","admission":"none"}],"admissions_outside_membership":[]}`
 	rec := rig.do(t, http.MethodGet, "/api/v1/cluster/members", rig.session, "")
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != listJSON {
 		t.Fatalf("list: %d %s\nwant %s", rec.Code, rec.Body, listJSON)

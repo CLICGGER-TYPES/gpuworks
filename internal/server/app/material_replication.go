@@ -41,10 +41,11 @@ func replicateRequiredMaterialsWithYield(ctx context.Context, dataDir string, st
 // committed as its publication, before anything is installed on the peers. A pass whose
 // manifest is the one already published does not call it.
 func replicateRequiredMaterialsObserving(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, installedDigest string, forceInstall bool, log *slog.Logger, beforeWarmBatch func(context.Context) error, onScan func(MaterialInventory) error, onPublished func(store.MaterialManifestRecord)) error {
-	routeID, localKey, expected, members, err := materialSenderMembers(ctx, st, bundle)
+	routeID, localKey, expected, grant, err := materialSenderMembers(ctx, st, bundle)
 	if err != nil {
 		return err
 	}
+	members := grant.Authorized()
 	// The manifest lists the trust roots only; data-class files reach the
 	// members through the completion (ADR 0148 decisions 2 and 4).
 	inventory, err := inspectTrustRootMaterials(ctx, dataDir, st)
@@ -70,12 +71,22 @@ func replicateRequiredMaterialsObserving(ctx context.Context, dataDir string, st
 	if err != nil {
 		return err
 	}
-	// A member alone in its configuration publishes its own manifest and
-	// pushes nothing: its next passes judge its trust roots against that
-	// publication, and a change it publishes again (ADR 0148 decision 3).
-	if len(members) < 2 {
+	// Counting gate (ADR 0137 decision 21): a lone member publishes its own
+	// manifest; a multi-member configuration with no bound peers stops here
+	// with MATERIAL_PEERS_UNBOUND rather than reporting zero-peer success.
+	single, gateErr := grant.MaterialCountingGate()
+	if gateErr != nil {
+		return gateErr
+	}
+	if single {
 		return publishLoneMaterialManifest(ctx, st, expected, routeID, localKey, manifestDigest, int64(len(manifestBytes)), onPublished)
 	}
+	eligiblePeers, requiredPeers := store.MaterialMajority(grant, routeID)
+	eligibleIDs := make(map[uint64]bool, len(eligiblePeers))
+	for _, peer := range eligiblePeers {
+		eligibleIDs[peer.ID] = true
+	}
+	eligibleVerified := 0
 	// Only the bytes a member may serve are pushed: the master key and the
 	// member identity stay on this member (ADR 0148 decision 1).
 	files := make([]MaterialFile, 0, len(inventory.Files))
@@ -198,11 +209,12 @@ func replicateRequiredMaterialsObserving(ctx context.Context, dataDir string, st
 			return err
 		}
 		verifiedPeers = append(verifiedPeers, member)
-		// This count only schedules the attempt. PublishMaterialManifest obtains
-		// its own fresh membership and validates every receipt before committing.
-		// Hand the verified majority to consumers before a remaining peer can
-		// stall or refuse replication; its later failure is still returned.
-		if 1+len(verifiedPeers) > len(members)/2 {
+		if eligibleIDs[member.ID] {
+			eligibleVerified++
+		}
+		// Schedule publication once enough eligible peers are verified;
+		// PublishMaterialManifest checks a fresh grant before committing.
+		if eligibleVerified >= requiredPeers {
 			err := publishAndInstall()
 			attempted, attemptErr = len(verifiedPeers), err
 			// A majority without the database leader is not yet enough
@@ -219,25 +231,6 @@ func replicateRequiredMaterialsObserving(ctx context.Context, dataDir string, st
 			return namingSilentMaterialMembers(attemptErr, silent)
 		}
 		return namingSilentMaterialMembers(publishAndInstall(), silent)
-	}
-	return nil
-}
-
-// publishLoneMaterialManifest publishes the manifest of a member alone in
-// its configuration, with no peer to verify it, and calls onPublished when
-// the pointer is new.
-func publishLoneMaterialManifest(ctx context.Context, st *store.Store, expected store.ClusterIdentity, routeID uint64, localKey, digest string, size int64, onPublished func(store.MaterialManifestRecord)) error {
-	published, err := st.MaterialManifestBySource(ctx, int64(routeID))
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
-	}
-	pointer := store.MaterialManifestRecord{SourceMemberID: int64(routeID), ClusterID: expected.ClusterID, SourceKey: localKey, Digest: digest, Bytes: size}
-	same := err == nil && published.SourceMemberID == pointer.SourceMemberID && published.ClusterID == pointer.ClusterID && published.SourceKey == pointer.SourceKey && published.Digest == pointer.Digest && published.Bytes == pointer.Bytes
-	if err := materialPublicationFailure(st.PublishMaterialManifest(ctx, expected, routeID, localKey, digest, size, nil)); err != nil {
-		return err
-	}
-	if !same && onPublished != nil {
-		onPublished(pointer)
 	}
 	return nil
 }
@@ -385,10 +378,15 @@ func materialReplicationDue(now time.Time, interval time.Duration, lastFull, las
 // This is a repair probe, not a readiness decision. The receiver freshly
 // checks all manifest bytes against the live source identity; a failure
 // triggers a complete source scan and transfer on this same worker iteration.
-func probePublishedMaterialManifest(ctx context.Context, st *store.Store, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, members []store.ClusterTransportMember) error {
-	if len(members) < 2 {
+func probePublishedMaterialManifest(ctx context.Context, st *store.Store, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, grant store.ClusterMembershipGrant) error {
+	single, gateErr := grant.MaterialCountingGate()
+	if gateErr != nil {
+		return gateErr
+	}
+	if single {
 		return nil
 	}
+	members := grant.Authorized()
 	pointer, err := st.MaterialManifestBySource(ctx, int64(sourceID))
 	if err != nil {
 		return err
@@ -415,8 +413,8 @@ func probePublishedMaterialManifest(ctx context.Context, st *store.Store, bundle
 	if err != nil {
 		return err
 	}
-	if !slices.Equal(current, members) {
-		return materialMembershipChangedDuring("remote probe", sourceID, bundle.info.PublicURL, current)
+	if !current.Equal(grant) {
+		return materialMembershipChangedDuring("remote probe", sourceID, bundle.info.PublicURL, current.Authorized())
 	}
 	return nil
 }
@@ -441,7 +439,7 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 	defer ticker.Stop()
 	var lastFull, lastProbe, lastInstall time.Time
 	var lastInstalledDigest string
-	var lastObservedMembers []store.ClusterTransportMember
+	var lastObservedGrant store.ClusterMembershipGrant
 	for {
 		err := requests.run(ctx, func(workCtx context.Context) error {
 			bundle, err := readEnrollmentBundle(a.cfg.DataDir, false)
@@ -449,14 +447,19 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 				return err
 			}
 			var startupRejected error
-			sourceID, sourceKey, expected, members, err := materialSenderMembers(workCtx, a.store, bundle)
+			sourceID, sourceKey, expected, grant, err := materialSenderMembers(workCtx, a.store, bundle)
+			var members []store.ClusterTransportMember
 			if err == nil {
+				members = grant.Authorized()
 				for _, member := range members {
 					if member.ID == sourceID && member.EnrollmentOrigin != bundle.info.PublicURL {
 						a.invalidateCandidateMaterialEligibility(closeOwnOriginChanged)
 						err = registerOwnMaterialOrigin(workCtx, bundle, sourceKey)
 						if err == nil {
-							sourceID, sourceKey, expected, members, err = materialSenderMembers(workCtx, a.store, bundle)
+							sourceID, sourceKey, expected, grant, err = materialSenderMembers(workCtx, a.store, bundle)
+							if err == nil {
+								members = grant.Authorized()
+							}
 						}
 						break
 					}
@@ -468,20 +471,14 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 				}) {
 					return errors.New("local material origin did not stabilize after registration")
 				}
-				// The holder routes open before anything of this pass asks
-				// another member, the restart check included (ADR 0148
-				// decision 1, GWKS-1076).
 				if holders := a.currentMaterialHolders(); holders != nil {
 					holders.observeMembers(members)
 				}
 				a.openMaterialHoldersLogged(workCtx, bundle, sourceID)
-				sameMembers := slices.Equal(lastObservedMembers, members)
-				// Every self-check of this tick, the startup check and the
-				// cycle's included, is one sighting of this member's files
-				// (ADR 0148 decision 3).
+				sameMembers := lastObservedGrant.Equal(grant)
 				a.materialStability.begin()
 				if lastFull.IsZero() && lastInstalledDigest == "" {
-					pointer, restartErr := checkMaterialReplicationRestart(workCtx, a.cfg.DataDir, a.store, bundle, sourceID, sourceKey, expected, members, &a.materialStability)
+					pointer, restartErr := checkMaterialReplicationRestart(workCtx, a.cfg.DataDir, a.store, bundle, sourceID, sourceKey, expected, grant, &a.materialStability)
 					a.logMaterialMembersPending(restartErr)
 					var canceled bool
 					startupRejected, canceled = a.materialStartupFailure(workCtx, restartErr)
@@ -489,7 +486,7 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 						return startupRejected
 					}
 					if restartErr == nil {
-						if len(lastObservedMembers) > 0 && !sameMembers && !observedMembersOnlyShrink(lastObservedMembers, members) && localMaterialMemberAbsent(sourceID, bundle.info.PublicURL, members) {
+						if prev := lastObservedGrant.Authorized(); len(prev) > 0 && !sameMembers && !observedMembersOnlyShrink(prev, members) && localMaterialMemberAbsent(sourceID, bundle.info.PublicURL, members) {
 							a.invalidateCandidateMaterialEligibility(closeMemberAbsent)
 						}
 						lastInstalledDigest = pointer.Digest
@@ -503,37 +500,33 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 						a.log.Debug("cluster material restart requires full replication", "source_member", sourceID, "err", restartErr)
 					}
 				}
-				// A peer restart or a vanished voter changes the live member
-				// list without removing this member's admission. Close only when
-				// this process itself is gone from the list; that also covers a
-				// list that merely shrank around this member.
 				if !sameMembers && localMaterialMemberAbsent(sourceID, bundle.info.PublicURL, members) {
 					a.invalidateCandidateMaterialEligibility(closeMemberAbsent)
 				}
-				// Observation is independent of repair success. These members
-				// schedule work only; grants and final checks still bind each run.
-				lastObservedMembers = slices.Clone(members)
+				lastObservedGrant = grant
 				fullRun := func() error {
 					installDue := materialInstallationDue(time.Now(), lastInstall, interval, sameMembers)
-					// The cycle enforces the startup veto: at its publication, or
-					// in its result when it publishes nothing.
 					carried := materialVeto{err: startupRejected, cause: closeMaterialStartup}
 					startupRejected = nil
-					if err := a.replicateMaterialCycle(workCtx, bundle, sourceID, sourceKey, expected, members, lastInstalledDigest, sameMembers, installDue, carried); err != nil {
+					if err := a.replicateMaterialCycle(workCtx, bundle, sourceID, sourceKey, expected, grant, lastInstalledDigest, sameMembers, installDue, carried); err != nil {
 						lastFull = time.Time{}
 						lastInstall = time.Time{}
 						return err
 					}
 					_, current, err := a.store.GrantClusterMembership(workCtx, expected, sourceKey)
-					if err != nil || !slices.Equal(current, members) {
+					if err != nil || !current.Equal(grant) {
 						lastFull = time.Time{}
 						lastInstall = time.Time{}
 						if err != nil {
 							return err
 						}
-						return materialMembershipChangedDuring("full replication", sourceID, bundle.info.PublicURL, current)
+						return materialMembershipChangedDuring("full replication", sourceID, bundle.info.PublicURL, current.Authorized())
 					}
-					if len(members) >= 2 {
+					if single, gateErr := grant.MaterialCountingGate(); gateErr != nil {
+						lastFull = time.Time{}
+						lastInstall = time.Time{}
+						return gateErr
+					} else if !single {
 						pointer, err := a.store.MaterialManifestBySource(workCtx, int64(sourceID))
 						if err != nil {
 							lastFull = time.Time{}
@@ -557,7 +550,7 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 				case full:
 					err = fullRun()
 				case probe:
-					err = probePublishedMaterialManifest(workCtx, a.store, bundle, sourceID, sourceKey, expected, members)
+					err = probePublishedMaterialManifest(workCtx, a.store, bundle, sourceID, sourceKey, expected, grant)
 					a.logMaterialMembersPending(err)
 					if err != nil {
 						if materialReplicationFailureInvalidates(err) {
