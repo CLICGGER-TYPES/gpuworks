@@ -378,6 +378,7 @@ The server reads the environment variables listed below. Use `server.yaml` for i
 | `GPUWORKS_ALLOW_DEGRADED_AGENT_STARTUP` | `false` | Emergency startup. An agent preparation failure normally stops the server before database migration. Set to `true` in the server process environment to start with the available platforms. The error log gives the affected agent, cause, recovery path and expected SHA256. Place the complete executable from the same build at `<data>/dl/<agent-name>` using an atomic rename. Downloads and verified upgrades recover on the next request without restarting. If the release manifest itself is unreadable, provide the matching operator manifest for verified upgrades. Remove the switch and restart after recovery. | `gpuworks serve` |
 | `GPUWORKS_ADDR`, `GPUWORKS_DATA_DIR`, `GPUWORKS_TRUSTED_PROXIES` | None | No longer read. Units from before v26.11.0 passed the configuration in them; `serve` without `--config` refuses to start with `INSTALLATION_PREDATES_SERVER_YAML` when one is set (and its command-line flag is not given) | `gpuworks serve` |
 | `GPUWORKS_DQLITE_BIN` | `gpuworks-dqlite` beside the server executable | Read only in a Linux build with the `dqlite` tag: path of the database helper. A cluster installation puts the helper beside the server, so it does not need to be set. The cluster's storage tier is neither an environment variable nor a `server.yaml` key: it is settled at installation and recorded in the member's `cluster-enrollment/config.json`; see [Storage tiers](../explanation/control-plane-cluster.md#存储档位) | [Control-plane cluster behaviour and limits](../explanation/control-plane-cluster.md) |
+| `GPUWORKS_DQLITE_ALLOW_CORE` | Unset (disabled) | Read only in a Linux build with the `dqlite` tag: by default the server lowers both soft and hard `RLIMIT_CORE` to 0 before starting the `gpuworks-dqlite` database helper, and the service unit sets `LimitCORE=0`, so a helper crash does not write the in-memory replicated database to a file core dump. Set to `1` only temporarily when investigating a helper crash (under systemd, also raise `LimitCORE=` in an override drop-in), then remove it and restart | [Control-plane cluster behaviour and limits](../explanation/control-plane-cluster.md) |
 
 ### Agent Environment Variables
 
@@ -475,7 +476,7 @@ The following names appear in the code but are not user-configurable settings. D
 
 <!-- translation-source-sha256: dd1c8bdea1a1f23efe84c9a19f0895de256ca1f7e281acec08d9a61a2360d2f5 ## Environment Variables -->
 
-<!-- translation-source-sha256: d5e7057011f3853e48650d4cefad8be28ee368e43afe13704769c55da393c5b4 ### Variables Read by the Server -->
+<!-- translation-source-sha256: d72219224c318f9c1af2f0150a898cfcfc380af24c16c252805d4440c6b666fb ### Variables Read by the Server -->
 
 <!-- translation-source-sha256: 4f2f126bbf1cb3b480ad22f8383f9c389cb71bd49839b4d77d338b2ae1208a76 ### Agent Environment Variables -->
 

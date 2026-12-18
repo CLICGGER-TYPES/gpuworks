@@ -86,6 +86,50 @@ type helperProcess struct {
 	leadership *nodeLeadership
 }
 
+// helperCoreDumpsAllowed reports whether the operator explicitly opted out of
+// disabling core dumps before starting the database process.
+func helperCoreDumpsAllowed() bool {
+	return os.Getenv(HelperAllowCoreEnv) == "1"
+}
+
+// disableHelperCoreDumps lowers only this process's soft RLIMIT_CORE to zero
+// before spawning a database process, unless HelperAllowCoreEnv opts out. The
+// child inherits Cur=0 atomically across fork/exec (preventing file core dumps
+// from instruction 0) while the parent retains its hard limit so other tests
+// in the same process are not permanently restricted. lockHelperCoreLimitHard
+// then locks the child's hard limit to zero immediately after start.
+func disableHelperCoreDumps() error {
+	if helperCoreDumpsAllowed() {
+		return nil
+	}
+	var cur unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_CORE, &cur); err != nil {
+		return fmt.Errorf("read RLIMIT_CORE for dqlite helper: %w", err)
+	}
+	if cur.Cur == 0 {
+		return nil
+	}
+	if err := unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{Cur: 0, Max: cur.Max}); err != nil {
+		return fmt.Errorf("disable core dumps for dqlite helper: %w", err)
+	}
+	return nil
+}
+
+// lockHelperCoreLimitHard lowers the started child's hard RLIMIT_CORE to zero
+// so the database process cannot raise its own soft limit back up. Called
+// before the child can be waited on, so its PID cannot have been recycled;
+// ESRCH means a short-lived helper already exited.
+func lockHelperCoreLimitHard(pid int) error {
+	if helperCoreDumpsAllowed() {
+		return nil
+	}
+	err := unix.Prlimit(pid, unix.RLIMIT_CORE, &unix.Rlimit{Cur: 0, Max: 0}, nil)
+	if err != nil && !errors.Is(err, unix.ESRCH) {
+		return fmt.Errorf("lock hard RLIMIT_CORE for dqlite helper pid %d: %w", pid, err)
+	}
+	return nil
+}
+
 // spawnHelper starts the child from a goroutine that stays locked to its OS
 // thread until the child has exited. The kernel delivers the parent-death
 // signal when the thread that forked the child exits, not when the process
@@ -94,12 +138,22 @@ type helperProcess struct {
 // healthy server. The caller must call release once it has finished reading
 // the child's pipes.
 func spawnHelper(cmd *exec.Cmd) (*helperProcess, error) {
+	if err := disableHelperCoreDumps(); err != nil {
+		return nil, err
+	}
 	p := &helperProcess{cmd: cmd, dir: argumentAfter(cmd.Args, "--dir"), reap: make(chan struct{}), exited: make(chan struct{})}
 	started := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
 		// Never unlocked: the thread ends with this goroutine, after the child.
 		err := cmd.Start()
+		if err == nil {
+			if limitErr := lockHelperCoreLimitHard(cmd.Process.Pid); limitErr != nil {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+				err = limitErr
+			}
+		}
 		started <- err
 		if err != nil {
 			return
@@ -222,19 +276,6 @@ func helperStartRetryable(err error) bool {
 	return strings.Contains(text, "lock is held by another process") || strings.Contains(text, "address already in use")
 }
 
-// checkHelperProtocol refuses a database process that speaks another version
-// of the contract. A process that states none predates the check.
-func checkHelperProtocol(reported int) error {
-	switch {
-	case reported == HelperProtocolVersion:
-		return nil
-	case reported == 0:
-		return fmt.Errorf("dqlite helper did not report a protocol version; this server supports version %d and the helper predates it, install the helper shipped with this server", HelperProtocolVersion)
-	default:
-		return fmt.Errorf("dqlite helper speaks protocol version %d; this server supports version %d, install the helper shipped with this server", reported, HelperProtocolVersion)
-	}
-}
-
 // startHelper starts the child and waits for its identity line. The child is
 // not bound to ctx after that: only stop ends it.
 func startHelper(ctx context.Context, args []string) (*helperProcess, helperIdentity, error) {
@@ -262,6 +303,9 @@ func startHelperAs(ctx context.Context, args []string, as *HelperAccount, stalls
 	// environment.
 	if as == nil {
 		cmd.Env = append(os.Environ(), roleRecordsEnv+"=1")
+	}
+	if helperCoreDumpsAllowed() {
+		slog.Warn("dqlite helper core dumps are allowed by environment; remove after investigating crashes", "env", HelperAllowCoreEnv)
 	}
 	process, err := spawnHelper(cmd)
 	if err != nil {
@@ -420,6 +464,16 @@ func runHelper(ctx context.Context, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("dqlite helper %s: %w", args[0], process.waitErr)
 	}
 	return stdout.Bytes(), nil
+}
+
+// probeHelperVersion runs the helper's "version" subcommand and decodes its
+// protocol version and advertised capabilities.
+func probeHelperVersion(ctx context.Context) (HelperVersion, error) {
+	out, err := runHelper(ctx, "version")
+	if err != nil {
+		return HelperVersion{}, err
+	}
+	return ParseHelperVersion(out)
 }
 
 // HelperExecutable is the database process's executable as this server would

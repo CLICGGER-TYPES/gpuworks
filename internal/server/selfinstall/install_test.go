@@ -59,6 +59,7 @@ func TestInstallSystemdFresh(t *testing.T) {
 		"Restart=always",
 		"TimeoutStopSec=30",
 		"Delegate=yes",
+		"LimitCORE=0",
 	} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("unit file is missing %q:\n%s", want, unit)

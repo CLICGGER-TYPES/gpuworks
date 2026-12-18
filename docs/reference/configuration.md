@@ -376,6 +376,7 @@ Server 只读取下表列出的环境变量，常规配置通过 `server.yaml` �
 | `GPUWORKS_ALLOW_DEGRADED_AGENT_STARTUP` | `false` | 应急启动开关。默认在数据库迁移前因 Agent 准备失败退出。将 Server 进程环境变量设为 `true` 后，可用平台继续提供服务。错误日志给出失败平台、原因、恢复路径和预期 SHA256。将同一构建的完整 Agent 原子重命名为 `<data>/dl/<agent-name>`，下一次下载或升级读取即可恢复，无需重启。如果发布清单本身不可读，升级校验还需要配套的覆盖清单。修复后移除变量并重启。 | `gpuworks serve` |
 | `GPUWORKS_ADDR`、`GPUWORKS_DATA_DIR`、`GPUWORKS_TRUSTED_PROXIES` | 无 | 不再读取。v26.11.0 之前的单元用它们传配置；不带 `--config` 的 `serve` 遇到其中有值（且没有对应的命令行参数）时以 `INSTALLATION_PREDATES_SERVER_YAML` 拒绝启动 | `gpuworks serve` |
 | `GPUWORKS_DQLITE_BIN` | server 可执行文件旁边的 `gpuworks-dqlite` | 只在带 `dqlite` 标签的 Linux 构建里读取：数据库辅助程序的路径。集群安装把辅助程序放在 server 旁边，不需要设置。集群的存储档位不是环境变量或 `server.yaml` 的键：它在安装时确定并记录在成员的 `cluster-enrollment/config.json` 里，见[存储档位](../explanation/control-plane-cluster.md#存储档位) | [控制面集群的行为与边界](../explanation/control-plane-cluster.md) |
+| `GPUWORKS_DQLITE_ALLOW_CORE` | 未设置（关闭） | 只在带 `dqlite` 标签的 Linux 构建里读取：默认 server 在启动数据库辅助程序 `gpuworks-dqlite` 前把 `RLIMIT_CORE` 的软硬上限都设为 0，服务单元也设 `LimitCORE=0`，避免辅助程序崩溃时把内存中的复制库写入 core 文件。仅在排查辅助程序崩溃时临时设为 `1`（在 systemd 下还须经 drop-in 放开 `LimitCORE=`），排查完成后移除并重启 | [控制面集群的行为与边界](../explanation/control-plane-cluster.md) |
 
 ### Agent 环境变量
 

@@ -58,6 +58,17 @@ func TestDatabaseProcessLocationOverride(t *testing.T) {
 	if cluster.HelperBinaryEnv != "GPUWORKS_DQLITE_BIN" {
 		t.Fatalf("HelperBinaryEnv = %q; installed units and tests set GPUWORKS_DQLITE_BIN", cluster.HelperBinaryEnv)
 	}
+	if cluster.HelperAllowCoreEnv != "GPUWORKS_DQLITE_ALLOW_CORE" {
+		t.Fatalf("HelperAllowCoreEnv = %q; operator docs name GPUWORKS_DQLITE_ALLOW_CORE", cluster.HelperAllowCoreEnv)
+	}
+	if cluster.HelperCapabilityRaftProgress != "raft-progress" {
+		t.Fatalf("HelperCapabilityRaftProgress = %q; shipped database processes advertise raft-progress", cluster.HelperCapabilityRaftProgress)
+	}
+	var parse func([]byte) (cluster.HelperVersion, error) = cluster.ParseHelperVersion
+	version, err := parse([]byte(`{"protocol":1,"capabilities":["raft-progress"]}`))
+	if err != nil || version.Protocol != cluster.HelperProtocolVersion || !version.HasCapability(cluster.HelperCapabilityRaftProgress) {
+		t.Fatalf("ParseHelperVersion = %+v, %v", version, err)
+	}
 }
 
 // The commands and the database process read the identity files the engine

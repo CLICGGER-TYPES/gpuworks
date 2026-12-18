@@ -111,6 +111,7 @@ RestartSec=3
 TimeoutStopSec=30
 KillMode=mixed
 Delegate=yes
+LimitCORE=0
 
 [Install]
 WantedBy=multi-user.target

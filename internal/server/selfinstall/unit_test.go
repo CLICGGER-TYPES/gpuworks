@@ -53,6 +53,11 @@ func TestRenderUnitQuotesEverythingThatNeedsIt(t *testing.T) {
 	if !strings.Contains(unit, "\nDelegate=yes\n") {
 		t.Fatalf("the unit does not delegate its cgroup to the server:\n%s", unit)
 	}
+	// Core dumps are disabled so neither the server nor its database helper
+	// writes in-memory secrets or the replicated database to a core file.
+	if strings.Count(unit, "\nLimitCORE=") != 1 || !strings.Contains(unit, "\nLimitCORE=0\n") {
+		t.Fatalf("the unit must disable core dumps with LimitCORE=0:\n%s", unit)
+	}
 	// What the unit starts reads back as this installation.
 	if !unitRuns([]byte(unit), cfg.Binary) || unitUser([]byte(unit)) != "gpuworks" {
 		t.Fatalf("the unit does not read back: runs=%v user=%q", unitRuns([]byte(unit), cfg.Binary), unitUser([]byte(unit)))

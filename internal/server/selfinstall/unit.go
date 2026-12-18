@@ -94,6 +94,11 @@ const killModeLine = "KillMode=mixed\n"
 //   - Delegate=yes hands the unit's cgroup to the server, which moves itself
 //     into a leaf of it and gives each plugin a cgroup with memory, CPU and
 //     process limits.
+//   - LimitCORE=0 sets RLIMIT_CORE to zero for the service and its children
+//     (including the gpuworks-dqlite database helper), so a crash does not
+//     write in-memory credentials or the replicated database to a file core
+//     dump. Operators troubleshooting a crash can override it in a systemd
+//     drop-in together with GPUWORKS_DQLITE_ALLOW_CORE=1.
 //
 // The command-line install writes this unit, and every command-line upgrade
 // under systemd writes it again before it stops the service, with the
@@ -130,6 +135,7 @@ func RenderUnit(cfg UnitConfig) string {
 	fmt.Fprintf(&b, "TimeoutStopSec=%d\n", stopTimeoutSeconds(cfg.StopTimeout))
 	b.WriteString(killModeLine)
 	b.WriteString("Delegate=yes\n")
+	b.WriteString("LimitCORE=0\n")
 	b.WriteString("\n[Install]\n")
 	b.WriteString("WantedBy=multi-user.target\n")
 	return b.String()
