@@ -51,7 +51,7 @@ func newDetailFixture(t *testing.T, capMB int) detailFixture {
 
 func (f detailFixture) sink(t *testing.T, root string) *agentBenchmarkDetailSink {
 	t.Helper()
-	return newAgentBenchmarkDetailSink(root, f.store, slog.New(slog.DiscardHandler))
+	return newAgentBenchmarkDetailSink(root, f.store, nil, slog.New(slog.DiscardHandler))
 }
 
 // agentChunks is a point's detail the way the agent sends it: one gzip JSONL
@@ -454,7 +454,7 @@ func (f detailFixture) end(t *testing.T, sink *agentBenchmarkDetailSink) {
 func TestDetailSinkPublishesAWholeStreamWhenTheRunEndsAfterAFailedCommit(t *testing.T) {
 	f := newDetailFixture(t, 20)
 	root := t.TempDir()
-	sink := newAgentBenchmarkDetailSink(root, &failingCommits{Store: f.store, failures: 1}, slog.New(slog.DiscardHandler))
+	sink := newAgentBenchmarkDetailSink(root, &failingCommits{Store: f.store, failures: 1}, nil, slog.New(slog.DiscardHandler))
 	f.send(sink, f.agentChunks(t, 400)...)
 	if point := f.point(t); point.DetailPath != "" || len(dotFiles(t, root)) != 1 {
 		t.Fatalf("after the failed commit: path=%q staging=%v", point.DetailPath, dotFiles(t, root))
@@ -473,7 +473,7 @@ func TestDetailSinkPublishesAWholeStreamWhenTheRunEndsAfterAFailedCommit(t *test
 func TestDetailSinkPublishesAfterACrashBetweenLinkAndCommit(t *testing.T) {
 	f := newDetailFixture(t, 20)
 	root := t.TempDir()
-	crashed := newAgentBenchmarkDetailSink(root, &failingCommits{Store: f.store, failures: 1}, slog.New(slog.DiscardHandler))
+	crashed := newAgentBenchmarkDetailSink(root, &failingCommits{Store: f.store, failures: 1}, nil, slog.New(slog.DiscardHandler))
 	f.send(crashed, f.agentChunks(t, 400)...)
 	linked, _ := filepath.Glob(filepath.Join(root, "run-*.jsonl.gz"))
 	if len(linked) != 1 {

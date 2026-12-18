@@ -27,11 +27,12 @@ import (
 type TokenizerFiles struct {
 	// Dir is the server's benchmark artifact directory, absolute.
 	Dir string
-	// Keep, when set, is told about a tokenizer just stored here, so that
-	// the other members of a cluster know this member holds its bytes before
-	// the next material pass lists it. A failure is the caller's to report;
-	// the file itself is stored either way. Nil on a single server.
-	Keep func(ctx context.Context, digest string, raw []byte) error
+	// Keep, when set, puts a tokenizer just stored at path into this member's
+	// canonical material copies and replica index through memberdata.Materials,
+	// so other members can fetch it at once (ADR 0120 decision 2.3, ADR 0148
+	// decision 4). An error means no reference may be returned or committed
+	// yet. Nil on a single server.
+	Keep func(ctx context.Context, digest, path string, size int64) error
 	// Fetch, when set, reads the bytes of the tokenizer named name from a
 	// member that holds them, for a member that has not received them yet
 	// (ADR 0120 decision 2.3). It may return the bytes of any digest
@@ -100,15 +101,16 @@ func (f TokenizerFiles) Store(ctx context.Context, raw []byte, ext string) (stri
 	}
 	if f.Keep != nil {
 		sum := sha256.Sum256(raw)
-		if err := f.Keep(ctx, hex.EncodeToString(sum[:]), raw); err != nil {
+		if err := f.Keep(ctx, hex.EncodeToString(sum[:]), filepath.Join(f.Dir, name), int64(len(raw))); err != nil {
 			return name, &KeepError{Err: err}
 		}
 	}
 	return name, nil
 }
 
-// KeepError is a Store whose file is stored but whose holder was not
-// recorded for the other members; the next material pass records it.
+// KeepError is a Store whose file was written to disk but could not be kept in
+// this member's canonical copies and replica index; callers must not return or
+// commit its reference until Keep succeeds (ADR 0148 decision 4).
 type KeepError struct{ Err error }
 
 func (e *KeepError) Error() string {

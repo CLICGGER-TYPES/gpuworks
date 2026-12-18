@@ -261,23 +261,23 @@ func (a *apiHandlers) fetchBenchmarkTokenizer(ctx context.Context, nodeUUID, pat
 }
 
 // storeBenchmarkTokenizer stores an uploaded or fetched tokenizer under its
-// content name. A member that stored the file but could not record itself as
-// its holder still answers the name: the file is here, and the next material
-// pass records it.
+// content name and keeps it in this member's canonical copies and replica
+// index before any caller receives or commits the reference (ADR 0148 decision
+// 4).
 func (a *apiHandlers) storeBenchmarkTokenizer(ctx context.Context, raw []byte, ext string) (string, error) {
 	files, err := a.benchmarkTokenizerFiles()
 	if err != nil {
 		return "", err
 	}
 	name, err := files.Store(ctx, raw, ext)
-	var keep *benchexec.KeepError
-	if errors.As(err, &keep) {
-		if a.d.Log != nil {
-			a.d.Log.WarnContext(ctx, "benchmark tokenizer stored but not yet recorded for the other members", "name", name, "err", keep.Err)
+	if err != nil {
+		var keep *benchexec.KeepError
+		if errors.As(err, &keep) && a.d.Log != nil {
+			a.d.Log.WarnContext(ctx, "benchmark tokenizer could not be kept in canonical material copies", "name", name, "err", keep.Err)
 		}
-		return name, nil
+		return "", err
 	}
-	return name, err
+	return name, nil
 }
 
 // readBoundedNodeFile reads one file off a node stream, bounded by the same

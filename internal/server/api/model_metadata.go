@@ -247,21 +247,30 @@ func (a *apiHandlers) cacheUploadedModelLogo(ctx context.Context, dataURL string
 	if err != nil {
 		return ""
 	}
-	a.keepStoredModelLogo(ctx, name, int64(len(body)))
+	if err := a.keepStoredModelLogo(ctx, name, int64(len(body))); err != nil {
+		return ""
+	}
 	return name
 }
 
-func (a *apiHandlers) keepStoredModelLogo(ctx context.Context, name string, size int64) {
-	if a.d.ModelLogos.Keep == nil || size <= 0 {
-		return
+func (a *apiHandlers) keepStoredModelLogo(ctx context.Context, name string, size int64) error {
+	if a.d.ModelLogos.Keep == nil {
+		return nil
+	}
+	if size <= 0 {
+		return errors.New("model logo size must be positive")
 	}
 	digest, ok := store.ModelLogoDigest(name)
 	if !ok {
-		return
+		return fmt.Errorf("model logo name %q carries no digest", name)
 	}
-	if err := a.d.ModelLogos.Keep(ctx, digest, filepath.Join(a.d.ModelLogos.Dir, name), size); err != nil && a.d.Log != nil {
-		a.d.Log.WarnContext(ctx, "model logo could not be indexed in canonical material copies", "logo", name, "err", err)
+	if err := a.d.ModelLogos.Keep(ctx, digest, filepath.Join(a.d.ModelLogos.Dir, name), size); err != nil {
+		if a.d.Log != nil {
+			a.d.Log.WarnContext(ctx, "model logo could not be indexed in canonical material copies", "logo", name, "err", err)
+		}
+		return err
 	}
+	return nil
 }
 
 func hasFetchedMetadata(meta *modelmeta.Meta) bool {
@@ -373,7 +382,9 @@ func (a *apiHandlers) cacheModelLogo(ctx context.Context, rawURL string) string 
 	if err != nil {
 		return ""
 	}
-	a.keepStoredModelLogo(ctx, name, int64(len(body)))
+	if err := a.keepStoredModelLogo(ctx, name, int64(len(body))); err != nil {
+		return ""
+	}
 	return name
 }
 

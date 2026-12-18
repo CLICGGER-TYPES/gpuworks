@@ -1,15 +1,18 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/benchexec"
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	benchmeta "gpuworks.ai/gpuworks/pkg/bench"
 )
@@ -32,11 +35,16 @@ type benchmarkDetailStore interface {
 // is written only at that length; any other chunk is a gap, and every later
 // one then mismatches as well. Contiguity is read from the file, not from
 // memory: it holds across restarts and needs no other record.
+// agentDetailKeepTimeout bounds how long publishing an agent-origin detail
+// waits for this member to copy it into its canonical copies and index it.
+const agentDetailKeepTimeout = 30 * time.Second
+
 type agentBenchmarkDetailSink struct {
-	root  string
-	store benchmarkDetailStore
-	log   *slog.Logger
-	mu    sync.Mutex
+	root      string
+	store     benchmarkDetailStore
+	materials *memberdata.Materials
+	log       *slog.Logger
+	mu        sync.Mutex
 	// writeFailed holds the points whose contiguous chunk this member failed
 	// to write itself (a full disk, say). Their gap is not a missing part, so
 	// settling them adds no BENCHMARK_DETAIL_PARTS_MISSING. It is only a
@@ -47,11 +55,11 @@ type agentBenchmarkDetailSink struct {
 
 // newAgentBenchmarkDetailSink settles what earlier processes or generations
 // staged: a finished agent-origin run's staging can receive nothing more.
-func newAgentBenchmarkDetailSink(root string, st benchmarkDetailStore, log *slog.Logger) *agentBenchmarkDetailSink {
+func newAgentBenchmarkDetailSink(root string, st benchmarkDetailStore, materials *memberdata.Materials, log *slog.Logger) *agentBenchmarkDetailSink {
 	if log == nil {
 		log = slog.Default()
 	}
-	d := &agentBenchmarkDetailSink{root: root, store: st, log: log, writeFailed: map[string]bool{}}
+	d := &agentBenchmarkDetailSink{root: root, store: st, materials: materials, log: log, writeFailed: map[string]bool{}}
 	d.settleStaged("", 0, true)
 	return d
 }
@@ -265,10 +273,17 @@ func (d *agentBenchmarkDetailSink) settleLocked(run *store.BenchmarkRun, seq int
 	delete(d.writeFailed, key)
 }
 
-// publish publishes file as the point's detail and commits the reference,
-// reporting whether both succeeded. The caller still owns file.
+// publish publishes file as the point's detail, keeps it in this member's
+// canonical material copies and replica index (ADR 0148 decision 4), and
+// commits the reference, reporting whether every step succeeded. The caller
+// still owns file.
 func (d *agentBenchmarkDetailSink) publish(runID uint, seq int, file string) bool {
 	path, err := benchexec.PublishDetail(d.root, runID, seq, file)
+	if err == nil {
+		keepCtx, cancel := context.WithTimeout(context.Background(), agentDetailKeepTimeout)
+		err = benchexec.KeepPublishedDetail(keepCtx, d.materials, path)
+		cancel()
+	}
 	if err == nil {
 		// The name alone: every member resolves it in its own artifact
 		// directory (ADR 0118 decision 12).

@@ -324,7 +324,8 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		px.ObserveEngineMetrics(samples)
 	}, obs.IngestLogs)
 	h.SetLogIngestWait(obs.IngestLogsWait)
-	h.SetBenchmarkDetailSink(newAgentBenchmarkDetailSink(filepath.Join(cfg.DataDir, "benchmark-artifacts"), st, log))
+	materials := a.dataMaterials(ha, catalogPackages)
+	h.SetBenchmarkDetailSink(newAgentBenchmarkDetailSink(filepath.Join(cfg.DataDir, "benchmark-artifacts"), st, materials, log))
 
 	// Proxy request accounting (plan-9-18-monitor-center.md §4.3): counts
 	// completed /v1 requests per deployment+class and flushes to tsdb every
@@ -343,7 +344,6 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	// The deployment and instance lists, the dashboard, the monitor and the
 	// batches' model list share one snapshot of every deployment and instance.
 	lists := deployment.NewListsWithConnections(st, modelPreparation{h, ctrl}, nil, h.Online)
-	materials := a.dataMaterials(ha, catalogPackages)
 	batches := batch.New(batchRepo{a.termStore}, batchSender{px}, batch.Config{Dir: filepath.Join(cfg.DataDir, "batch-files"), APIRepo: batchRepo{st}, Models: batchModels{st, modelPreparation{h, ctrl}, lists}, PriorityClasses: priorityClassExists(st), Log: log,
 		// A cluster member holds a batch whose upload landed on another member.
 		FilesElsewhere: ha != nil, Materials: materials, FinalCheckpoint: termFinalWriteFor(cluster.ProcessStorageTier())})
@@ -400,7 +400,8 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	a.recovery = recoverer
 
 	artifactDir := filepath.Join(cfg.DataDir, "benchmark-artifacts")
-	a.benchmarks = newBenchmarkExecutor(a.termStore, b, h, box, a.benchmarkTokenizers(artifactDir), obs.IngestMetrics, readPrivateHosts, a.settings.LoopbackURL, api.GatewayCredentialCheck(a.termStore, jwtSigner), log)
+	tokenizers := a.benchmarkTokenizers(artifactDir, materials)
+	a.benchmarks = newBenchmarkExecutor(a.termStore, b, h, box, tokenizers, materials, obs.IngestMetrics, readPrivateHosts, a.settings.LoopbackURL, api.GatewayCredentialCheck(a.termStore, jwtSigner), log)
 	metadataClient := &http.Client{Transport: outbound.TransportWithPrivateHosts(func() (proto.NetworkConfig, error) { return planning.ControlPlaneNetwork(st) }, readPrivateHosts)}
 	apiDeps := api.Deps{
 		NodeDoctor: newNodeDoctor(st, h, nodeInstaller),
@@ -475,7 +476,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		CatalogTemplates:   catalogTemplates{store: st, probe: templateProbe(px), packages: catalogPackages, log: log},
 		AuthSigner:         jwtSigner,
 		AISecretbox:        box,
-		Benchmarks:         api.BenchmarkHooks{ArtifactDir: artifactDir, Tokenizers: a.benchmarkTokenizers(artifactDir), Executions: a.benchmarks, FetchDetail: benchmarkDetailFetcher(materials)},
+		Benchmarks:         api.BenchmarkHooks{ArtifactDir: artifactDir, Tokenizers: tokenizers, Executions: a.benchmarks, FetchDetail: benchmarkDetailFetcher(materials)},
 		Recovery:           recoveryProbe{recoverer},
 		Diagnostics:        diag,
 	}

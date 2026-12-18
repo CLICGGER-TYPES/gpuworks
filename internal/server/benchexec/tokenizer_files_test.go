@@ -26,9 +26,13 @@ func tokenizerDigest(raw []byte) string {
 func TestTokenizerStoreNamesByContentAndReplacesATornFile(t *testing.T) {
 	dir := t.TempDir()
 	var kept []string
-	files := TokenizerFiles{Dir: dir, Keep: func(_ context.Context, digest string, raw []byte) error {
-		if digest != tokenizerDigest(raw) {
-			t.Fatalf("Keep digest %s is not the bytes' digest", digest)
+	files := TokenizerFiles{Dir: dir, Keep: func(_ context.Context, digest, path string, size int64) error {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("Keep path %q unreadable: %v", path, err)
+		}
+		if digest != tokenizerDigest(raw) || size != int64(len(raw)) {
+			t.Fatalf("Keep digest=%s size=%d do not match %d bytes", digest, size, len(raw))
 		}
 		kept = append(kept, digest)
 		return nil
@@ -76,7 +80,7 @@ func TestTokenizerStoreNamesByContentAndReplacesATornFile(t *testing.T) {
 func TestTokenizerStoreReportsAFailedKeepAfterWritingTheFile(t *testing.T) {
 	dir := t.TempDir()
 	cause := errors.New("database unavailable")
-	files := TokenizerFiles{Dir: dir, Keep: func(context.Context, string, []byte) error { return cause }}
+	files := TokenizerFiles{Dir: dir, Keep: func(context.Context, string, string, int64) error { return cause }}
 	name, err := files.Store(t.Context(), tokenizerBody, ".json")
 	var keep *KeepError
 	if !errors.As(err, &keep) || !errors.Is(err, cause) || name == "" {

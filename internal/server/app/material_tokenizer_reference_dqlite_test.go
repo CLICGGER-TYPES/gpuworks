@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/benchexec"
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -115,12 +116,8 @@ func TestNativeTokenizerReferencesThatAreNotServerFilesCloseNoMember(t *testing.
 	// the run names it the portable way (artifact://).
 	body := []byte(`{"model":{"vocab":{"uploaded":0}}}`)
 	files := benchexec.TokenizerFiles{
-		Dir: filepath.Join(f.bundles[0].dataDir, "benchmark-artifacts"),
-		// As App.keepBenchmarkTokenizer: held before the copy is written.
-		Keep: func(ctx context.Context, digest string, raw []byte) error {
-			f.memberApp(&members, 0).holdOwnMaterialCopy(digest)
-			return keepClusterBenchmarkTokenizer(ctx, f.bundles[0].dataDir, f.stores[0], digest, raw)
-		},
+		Dir:  filepath.Join(f.bundles[0].dataDir, "benchmark-artifacts"),
+		Keep: benchmarkTokenizerKeeper(memberdata.NewMaterials(clusterMaterialHolder{a: f.memberApp(&members, 0), bundle: f.bundles[0]})),
 	}
 	name, err := files.Store(ctx, body, ".json")
 	if err != nil {

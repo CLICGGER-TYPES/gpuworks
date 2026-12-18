@@ -35,6 +35,16 @@ func modelLogoHooks(dir string, m *memberdata.Materials) api.ModelLogoHooks {
 	return hooks
 }
 
+func benchmarkTokenizerKeeper(m *memberdata.Materials) func(ctx context.Context, digest, path string, size int64) error {
+	if m == nil || !m.Replicated() {
+		return nil
+	}
+	return func(ctx context.Context, digest, path string, size int64) error {
+		_, err := m.Keep(ctx, memberdata.ClassBenchmarkInput, memberdata.Content{Path: path, SHA256: digest, Size: size, Name: filepath.Base(path)})
+		return err
+	}
+}
+
 func benchmarkDetailFetcher(m *memberdata.Materials) func(ctx context.Context, name, digest, path string) error {
 	if m == nil || !m.Replicated() {
 		return nil

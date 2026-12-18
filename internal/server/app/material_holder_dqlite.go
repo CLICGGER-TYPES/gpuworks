@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
@@ -107,15 +108,21 @@ func (h clusterMaterialHolder) Keep(ctx context.Context, digest, path string, si
 	if _, ok := h.enrollment(); !ok {
 		return nil
 	}
-	if h.a.enrollment == nil || h.a.enrollment.materialReceiver == nil {
-		return errors.New("this member has no canonical material copies")
-	}
-	receiver := h.a.enrollment.materialReceiver
 	route, ok := h.a.store.ClusterSessionRoute()
 	if !ok {
 		return errors.New("this member has no live cluster route")
 	}
-	file, err := os.Open(path)
+	var receiver *materialReceiver
+	if h.a.enrollment != nil && h.a.enrollment.materialReceiver != nil {
+		receiver = h.a.enrollment.materialReceiver
+	} else {
+		var err error
+		receiver, err = localMaterialReceiver(h.a.cfg.DataDir, route.ID)
+		if err != nil {
+			return err
+		}
+	}
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
 	}

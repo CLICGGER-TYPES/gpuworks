@@ -226,3 +226,154 @@ func TestRemoveStrayModelLogoTemporariesKeepsLogos(t *testing.T) {
 		t.Fatalf("a missing logo directory failed the cleanup: %v", err)
 	}
 }
+
+// GWKS-1173, ADR 0148 decision 4: model logo writers (remote metadata fetch
+// and browser data-URL upload) register the file through ModelLogos.Keep before
+// committing Model.LogoPath. A failing Keep leaves Model.LogoPath uncommitted,
+// and a succeeding Keep preserves the plain filename reference format.
+func TestModelLogoKeepRunsBeforeCommitAndFailureSkipsReference(t *testing.T) {
+	st, err := store.Open(memdb.DSN(t, "api_model_logo_keep_test"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	logoBody := []byte("\x89PNG\r\n\x1a\nkept-logo-bytes")
+	logoDigest := fmt.Sprintf("%x", sha256.Sum256(logoBody))
+	logoServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(logoBody)
+	}))
+	defer logoServer.Close()
+	proxy := newTunnelingProxy(t, logoServer.URL, nil)
+	defer proxy.Close()
+	useManagementProxy(t, st, proxy.URL)
+
+	t.Run("remote metadata refresh", func(t *testing.T) {
+		logoDir := t.TempDir()
+		model, err := st.UpsertModel(&store.Model{Source: "modelscope", SourceID: "acme/logo-remote", Revision: "main", Name: "logo-remote"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keepErr error
+		var kept []string
+		h := &apiHandlers{d: Deps{
+			Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}},
+			Store:   st,
+			ModelLogos: ModelLogoHooks{
+				Dir: logoDir,
+				Keep: func(_ context.Context, digest, path string, size int64) error {
+					// Must run before LogoPath is committed to the DB.
+					cur, err := st.GetModel(model.ID)
+					if err != nil {
+						t.Fatalf("get model during Keep: %v", err)
+					}
+					if cur.LogoPath != "" {
+						t.Fatalf("LogoPath already committed before Keep: %q", cur.LogoPath)
+					}
+					if digest != logoDigest || size != int64(len(logoBody)) || filepath.Base(path) != logoDigest+".png" {
+						t.Fatalf("Keep args = (%q, %q, %d)", digest, path, size)
+					}
+					if _, err := os.Stat(path); err != nil {
+						t.Fatalf("Keep path missing: %v", err)
+					}
+					kept = append(kept, digest)
+					return keepErr
+				},
+			},
+			FetchModelMeta: func(context.Context, string, string, string, string, []string) (*modelmeta.Meta, error) {
+				return &modelmeta.Meta{README: "# refreshed", LogoURL: viaProxy(logoServer.URL) + "/avatar.png"}, nil
+			},
+		}}
+
+		// Failing Keep must not commit LogoPath.
+		keepErr = errors.New("canonical copy write failed")
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/models/refresh", nil)
+		req = req.WithContext(chiRouteContext(req.Context(), map[string]string{"id": fmt.Sprint(model.ID)}))
+		rec := httptest.NewRecorder()
+		h.refreshModelMetadata(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		afterFail, err := st.GetModel(model.ID)
+		if err != nil || afterFail.LogoPath != "" {
+			t.Fatalf("failing Keep committed LogoPath=%q err=%v", afterFail.LogoPath, err)
+		}
+
+		// Succeeding Keep commits the plain filename reference.
+		keepErr = nil
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/models/refresh", nil)
+		req = req.WithContext(chiRouteContext(req.Context(), map[string]string{"id": fmt.Sprint(model.ID)}))
+		rec = httptest.NewRecorder()
+		h.refreshModelMetadata(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		afterOK, err := st.GetModel(model.ID)
+		if err != nil || afterOK.LogoPath != logoDigest+".png" {
+			t.Fatalf("succeeding Keep committed LogoPath=%q err=%v, want %q", afterOK.LogoPath, err, logoDigest+".png")
+		}
+		if len(kept) != 2 {
+			t.Fatalf("Keep calls = %d, want 2", len(kept))
+		}
+	})
+
+	t.Run("browser uploaded data URL", func(t *testing.T) {
+		logoDir := t.TempDir()
+		model, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "acme/logo-upload", Revision: "main", Name: "logo-upload"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keepErr error
+		var keepCalls int
+		h := &apiHandlers{d: Deps{
+			Store: st,
+			ModelLogos: ModelLogoHooks{
+				Dir: logoDir,
+				Keep: func(_ context.Context, digest, path string, size int64) error {
+					cur, err := st.GetModel(model.ID)
+					if err != nil {
+						t.Fatalf("get model during Keep: %v", err)
+					}
+					if cur.LogoPath != "" {
+						t.Fatalf("LogoPath already committed before Keep: %q", cur.LogoPath)
+					}
+					if digest != logoDigest || size != int64(len(logoBody)) || filepath.Base(path) != logoDigest+".png" {
+						t.Fatalf("Keep args = (%q, %q, %d)", digest, path, size)
+					}
+					keepCalls++
+					return keepErr
+				},
+			},
+		}}
+		dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(logoBody)
+		bodyJSON := fmt.Sprintf(`{"browser_metadata":true,"readme":"# browser","logo_data":%q}`, dataURL)
+
+		keepErr = errors.New("replica index write failed")
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/models/refresh", strings.NewReader(bodyJSON))
+		req = req.WithContext(chiRouteContext(req.Context(), map[string]string{"id": fmt.Sprint(model.ID)}))
+		rec := httptest.NewRecorder()
+		h.refreshModelMetadata(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		afterFail, err := st.GetModel(model.ID)
+		if err != nil || afterFail.LogoPath != "" {
+			t.Fatalf("failing Keep committed LogoPath=%q err=%v", afterFail.LogoPath, err)
+		}
+
+		keepErr = nil
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/models/refresh", strings.NewReader(bodyJSON))
+		req = req.WithContext(chiRouteContext(req.Context(), map[string]string{"id": fmt.Sprint(model.ID)}))
+		rec = httptest.NewRecorder()
+		h.refreshModelMetadata(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		afterOK, err := st.GetModel(model.ID)
+		if err != nil || afterOK.LogoPath != logoDigest+".png" {
+			t.Fatalf("succeeding Keep committed LogoPath=%q err=%v, want %q", afterOK.LogoPath, err, logoDigest+".png")
+		}
+		if keepCalls != 2 {
+			t.Fatalf("Keep calls = %d, want 2", keepCalls)
+		}
+	})
+}

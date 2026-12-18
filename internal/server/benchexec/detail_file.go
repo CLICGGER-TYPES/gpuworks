@@ -3,6 +3,7 @@ package benchexec
 import (
 	"bufio"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
 )
 
 // A point's per-request detail is written to a staging file first and is
@@ -197,6 +200,36 @@ func PublishDetail(root string, runID uint, seq int, staged string) (string, err
 		return "", err
 	}
 	return final, nil
+}
+
+// KeepPublishedDetail puts a published detail file into this member's
+// canonical material copies and replica index through materials before any
+// point row commits its name (ADR 0148 decision 4). The committed reference
+// remains the published file name (ADR 0118 decision 12). Nil or
+// non-replicated materials is a no-op (single server).
+func KeepPublishedDetail(ctx context.Context, materials *memberdata.Materials, publishedPath string) error {
+	if materials == nil || !materials.Replicated() {
+		return nil
+	}
+	name := filepath.Base(publishedPath)
+	digest, ok := PublishedDetailDigest(name)
+	if !ok {
+		return fmt.Errorf("published benchmark detail name %q carries no digest", name)
+	}
+	info, err := os.Lstat(publishedPath)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("published benchmark detail %q is not a regular file", name)
+	}
+	_, err = materials.Keep(ctx, memberdata.ClassBenchmarkDetail, memberdata.Content{
+		Path:   publishedPath,
+		SHA256: digest,
+		Size:   info.Size(),
+		Name:   name,
+	})
+	return err
 }
 
 func fileSHA256(path string) (string, error) {

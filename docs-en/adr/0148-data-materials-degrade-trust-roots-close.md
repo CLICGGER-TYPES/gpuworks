@@ -1,6 +1,6 @@
 # ADR 0148: Key files come in two tiers: trust roots still close a member, data classes only degrade, and missing bytes fail only the request that uses them, with a retryable code
 
-Date: 2026-12-10 · Status: Proposed; decisions 1–4 partly implemented (2026-12-14); today no product path writes offline image files; until writers register new data-class files, a new file reaches every member, all online, within at most two full syncs, and within one once they do
+Date: 2026-12-10 · Status: Proposed; decisions 1–4 partly implemented (2026-12-14); today no product path writes offline image files
 
 ## Background
 
@@ -173,7 +173,7 @@ Adding a data-tier file takes only: registering its path and class in the regist
 - Archives taken with `cluster backup` before this ADR contain peers' member private keys, the CA private key and the master key (`material-replicas/` is backed up as part of the data directory); test and soak clusters should treat those keys as exposed. After a restore from such an archive, the first cleanup deletes them.
 - New: the codes `MATERIAL_NOT_ON_THIS_MEMBER`, `MATERIAL_TRANSFER_INTERRUPTED`, `MATERIAL_READ_FORBIDDEN`, `MATERIAL_TRANSFER_FORBIDDEN` and `BENCHMARK_TOKENIZER_UNAVAILABLE`, the self-report gap `material_unstable`, the metrics `gpuworks_cluster_material_missing` and `gpuworks_cluster_material_missing_oldest_seconds`, each with en/zh copy; removed: the code `MATERIAL_MANIFEST_REFERENCES_NOT_PORTABLE`.
 
-<!-- translation-source-sha256: 67309befb618ddbf5637bd2befd1f20b0c963ade4a97582ef29e6fd304ce3e35 # ADR 0148: Key files come in two tiers: trust roots still close a member, data classes only degrade, and missing bytes fail only the request that uses them, with a retryable code -->
+<!-- translation-source-sha256: 2c0eee5f14339bf165aceb7768a115386815514a0b04d3bcceffd5bddb1c9d6e # ADR 0148: Key files come in two tiers: trust roots still close a member, data classes only degrade, and missing bytes fail only the request that uses them, with a retryable code -->
 
 <!-- translation-source-sha256: 81da763041ebf11a72ef20c332797866a57026930d9c3bad6a3bf9b9dfc112aa ## Background -->
 

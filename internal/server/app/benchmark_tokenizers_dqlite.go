@@ -4,7 +4,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -36,43 +35,11 @@ func (a *App) clusterMaterialBundle() (*enrollmentBundle, bool) {
 	return bundle, true
 }
 
-// keepBenchmarkTokenizer puts a tokenizer this member just stored into its
-// canonical material copies and indexes it, so another member that needs it
-// before this member's next material pass finds this member as its holder
-// (ADR 0120 decision 2.3). The upload does not wait for any other member
-// (product decision 7): the others bring the file once a run names it, and
-// the copy is held from before it is written (ADR 0148 decision 1).
-func (a *App) keepBenchmarkTokenizer(ctx context.Context, digest string, raw []byte) error {
-	if _, ok := a.clusterMaterialBundle(); !ok {
-		return nil
-	}
-	a.holdOwnMaterialCopy(digest)
-	err := keepClusterBenchmarkTokenizer(ctx, a.cfg.DataDir, a.store, digest, raw)
-	if err == nil {
-		a.currentMaterialCompletion().fetchGuard.Invalidate(digest)
-	}
-	return err
-}
-
 func (a *App) benchmarkTokenizerRetryInterval() time.Duration {
 	if _, ok := a.clusterMaterialBundle(); !ok {
 		return 0
 	}
 	return a.currentMaterialCompletion().fullInterval()
-}
-
-// keepClusterBenchmarkTokenizer is keepBenchmarkTokenizer on a member whose
-// data directory is dataDir.
-func keepClusterBenchmarkTokenizer(ctx context.Context, dataDir string, st *store.Store, digest string, raw []byte) error {
-	route, ok := st.ClusterSessionRoute()
-	if !ok {
-		return errors.New("this member has no live cluster route")
-	}
-	if err := os.Mkdir(filepath.Join(dataDir, "material-replicas"), 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	_, err := persistLocalMaterialBytes(ctx, dataDir, st, route.ID, digest, raw)
-	return err
 }
 
 // fetchBenchmarkTokenizer reads the bytes of the content-named tokenizer

@@ -14,6 +14,10 @@ import (
 	"gpuworks.ai/gpuworks/pkg/bench/metrics"
 )
 
+// detailKeepTimeout bounds how long publishing a server-origin detail waits
+// for this member to copy it into its canonical copies and index it.
+const detailKeepTimeout = 30 * time.Second
+
 // Execute drives a claimed server-origin run until it ends or ctx does.
 // Statuses, warnings and process samples are written through w, bound to the
 // term's context; per-request detail goes to the artifact directory. When
@@ -73,7 +77,19 @@ func (e *Executor) execute(ctx, termCtx context.Context, w store.BenchmarkExecut
 			if detailSeq != seq {
 				return ""
 			}
-			path, _ := detail.Close()
+			var keepCtx context.Context
+			var cancel context.CancelFunc
+			if termCtx != nil {
+				keepCtx, cancel = context.WithTimeout(termCtx, detailKeepTimeout)
+			} else {
+				keepCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), detailKeepTimeout)
+			}
+			defer cancel()
+			path, err := detail.CloseKept(keepCtx, e.d.Materials)
+			if err != nil {
+				e.d.Log.Warn("benchmark detail was not kept in canonical material copies", "run", run.ID, "point", seq, "err", err)
+				return ""
+			}
 			return path
 		},
 	})

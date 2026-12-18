@@ -2,12 +2,14 @@ package benchexec
 
 import (
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
 	"sync"
 
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	benchmeta "gpuworks.ai/gpuworks/pkg/bench"
 	"gpuworks.ai/gpuworks/pkg/bench/loadgen"
 )
@@ -98,6 +100,15 @@ func (d *DetailWriter) Add(r loadgen.Result) {
 }
 
 func (d *DetailWriter) Close() (string, error) {
+	return d.CloseKept(context.Background(), nil)
+}
+
+// CloseKept closes the gzip stream, publishes the staged detail file, and
+// registers it through materials before returning the published name that the
+// point references (ADR 0148 decision 4, ADR 0118 decision 12). If Keep fails,
+// it returns an empty name and the error so no point row commits an unkept
+// reference.
+func (d *DetailWriter) CloseKept(ctx context.Context, materials *memberdata.Materials) (string, error) {
 	if d == nil {
 		return "", nil
 	}
@@ -118,6 +129,9 @@ func (d *DetailWriter) Close() (string, error) {
 	published, err := PublishDetail(d.root, d.runID, d.seq, d.staged)
 	_ = os.Remove(d.staged)
 	if err != nil {
+		return "", err
+	}
+	if err := KeepPublishedDetail(ctx, materials, published); err != nil {
 		return "", err
 	}
 	// The point references the name alone: every member resolves it in its
