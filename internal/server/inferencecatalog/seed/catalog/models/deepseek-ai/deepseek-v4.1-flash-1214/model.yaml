@@ -175,6 +175,120 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: fp4-vllm-nvidia-h200-dp8-ep
+  display_name_zh_cn: H100 / H200 / H20 · FP4 · 8 卡 · DP+EP 高吞吐
+  display_name_en: H100 / H200 / H20 · FP4 · 8 GPUs · DP+EP throughput
+  scenario: throughput
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.34.0-r1
+  weights:
+    quantization: fp4
+    sources:
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+  weight_bytes: 510296712944
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])(?:H100|H800|H200|H20)([^A-Za-z0-9]|$)
+  args:
+  - --data-parallel-size
+  - '8'
+  - --enable-expert-parallel
+  - --engram-config
+  - '{"cpu_offload":true}'
+  - --max-num-seqs
+  - '128'
+  - --max-num-batched-tokens
+  - '8192'
+  - --tokenizer-mode
+  - deepseek_v41
+  - --tool-call-parser
+  - deepseek_v41
+  - --enable-auto-tool-choice
+  - --reasoning-parser
+  - deepseek_v41
+  env:
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+  shm_bytes: 240518168576
+  placement:
+    language: starlark
+    resolver: |
+      # The two Engram tables (188.8 GiB) stay in host memory, one copy in
+      # /dev/shm shared by the eight data-parallel replicas (hence the 224
+      # GiB shm); measured on 8 x H200 it costs under 1% of throughput
+      # against sharding them on the GPUs.
+      # Attention runs data-parallel (one replica per GPU, each with its own
+      # KV cache) and experts are sharded by expert parallelism, so each GPU
+      # holds about 46 GiB of weights. TP stays 1: --data-parallel-size
+      # spans the eight GPUs.
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("this recipe requires exactly 8 GPUs per node")
+          return accept(gpu_memory_mib_per_device=60000,
+                        variables={"TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp4-vllm-nvidia-h200-tp8-dspark
+  display_name_zh_cn: H200 / H20 · FP4 · 8 卡 · DSpark 低延迟
+  display_name_en: H200 / H20 · FP4 · 8 GPUs · DSpark low latency
+  scenario: latency
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.34.0-r1
+  weights:
+    quantization: fp4
+    sources:
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+  weight_bytes: 510296712944
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])(?:H200|H20)([^A-Za-z0-9]|$)
+  args:
+  - --engram-config
+  - '{"cpu_offload":false}'
+  - --speculative-config
+  - '{"method":"dspark"}'
+  - --max-num-seqs
+  - '256'
+  - --max-num-batched-tokens
+  - '8192'
+  - --tokenizer-mode
+  - deepseek_v41
+  - --tool-call-parser
+  - deepseek_v41
+  - --enable-auto-tool-choice
+  - --reasoning-parser
+  - deepseek_v41
+  env:
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+  placement:
+    language: starlark
+    resolver: |
+      # Tensor parallel over eight GPUs with the Engram tables on the GPUs:
+      # about 72 GiB of weights per GPU, plus KV and DSpark draft graphs.
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("this recipe requires exactly 8 GPUs per node")
+          return accept(gpu_memory_mib_per_device=100000,
+                        variables={"TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: fp4-sglang-nvidia-rtx-pro-6000-tp4-engram-host
   display_name_zh_cn: RTX PRO 6000 · FP4 · 4 卡 · Engram 卸载
   display_name_en: RTX PRO 6000 · FP4 · 4 GPUs · Engram offload
