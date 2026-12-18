@@ -38,12 +38,12 @@ func countItems(items []store.AgentUpgradeItem) Counts {
 	return c
 }
 func (s *Service) view(run store.AgentUpgradeRun) (RunView, error) {
-	items, err := s.st.AgentUpgradeItems(run.ID)
+	items, err := s.apiSt.AgentUpgradeItems(run.ID)
 	if err != nil {
 		return RunView{}, err
 	}
 	v := runView(run, items)
-	holders, err := s.st.AgentUpgradeSlotHolders(s.heldSince())
+	holders, err := s.apiSt.AgentUpgradeSlotHolders(s.heldSince())
 	v.Slots = Slots{Limit: s.cfg.Slots, InUse: len(holders)}
 	return v, err
 }
@@ -65,7 +65,7 @@ func (s *Service) Get(ctx context.Context, id uint) (RunView, error) {
 	if err := ctx.Err(); err != nil {
 		return RunView{}, err
 	}
-	run, err := s.st.AgentUpgradeRun(id)
+	run, err := s.apiSt.AgentUpgradeRun(id)
 	if err != nil {
 		return RunView{}, err
 	}
@@ -89,11 +89,11 @@ func pageBounds(page, size, total int) (int, int, int, int) {
 	return page, size, start, end
 }
 func (s *Service) List(ctx context.Context, page, size int) (RunPage, error) {
-	runs, err := s.st.AgentUpgradeRuns()
+	runs, err := s.apiSt.AgentUpgradeRuns()
 	if err != nil {
 		return RunPage{}, err
 	}
-	all, err := s.st.AgentUpgradeItems(0)
+	all, err := s.apiSt.AgentUpgradeItems(0)
 	if err != nil {
 		return RunPage{}, err
 	}
@@ -119,10 +119,10 @@ func (s *Service) List(ctx context.Context, page, size int) (RunPage, error) {
 	return out, nil
 }
 func (s *Service) Items(ctx context.Context, id uint, page, size int, state string) (ItemPage, error) {
-	if _, err := s.st.AgentUpgradeRun(id); err != nil {
+	if _, err := s.apiSt.AgentUpgradeRun(id); err != nil {
 		return ItemPage{}, err
 	}
-	items, err := s.st.AgentUpgradeItems(id)
+	items, err := s.apiSt.AgentUpgradeItems(id)
 	if err != nil {
 		return ItemPage{}, err
 	}
@@ -132,7 +132,7 @@ func (s *Service) Items(ctx context.Context, id uint, page, size int, state stri
 			selected = append(selected, i)
 		}
 	}
-	nodes, err := s.st.NodesForAgentUpgrade()
+	nodes, err := s.apiSt.NodesForAgentUpgrade()
 	if err != nil {
 		return ItemPage{}, err
 	}
@@ -162,11 +162,11 @@ func (s *Service) queueWaits(shown []store.AgentUpgradeItem) (map[uint]*Wait, er
 	if !queued {
 		return nil, nil
 	}
-	pending, err := s.st.AgentUpgradePendingItems()
+	pending, err := s.apiSt.AgentUpgradePendingItems()
 	if err != nil {
 		return nil, err
 	}
-	runs, err := s.st.AgentUpgradeRuns()
+	runs, err := s.apiSt.AgentUpgradeRuns()
 	if err != nil {
 		return nil, err
 	}
@@ -176,18 +176,18 @@ func (s *Service) queueWaits(shown []store.AgentUpgradeItem) (map[uint]*Wait, er
 func (s *Service) Stop(ctx context.Context, id uint, actor string) (RunView, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.st.StopAgentUpgrade(id, s.now(), actor); err != nil {
+	if err := s.apiSt.StopAgentUpgrade(id, s.now(), actor); err != nil {
 		return RunView{}, err
 	}
 	s.notify()
 	return s.Get(ctx, id)
 }
 func (s *Service) ContinuePreview(ctx context.Context, id uint) (Preview, error) {
-	run, err := s.st.AgentUpgradeRun(id)
+	run, err := s.apiSt.AgentUpgradeRun(id)
 	if err != nil {
 		return Preview{}, err
 	}
-	items, err := s.st.AgentUpgradeItems(id)
+	items, err := s.apiSt.AgentUpgradeItems(id)
 	if err != nil {
 		return Preview{}, err
 	}
@@ -219,14 +219,14 @@ func (s *Service) Release(ctx context.Context, id uint, uuid, actor, note string
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	item, err := s.st.AgentUpgradeItem(id, uuid)
+	item, err := s.apiSt.AgentUpgradeItem(id, uuid)
 	if err != nil {
 		return err
 	}
 	if item.Phase != "unconfirmed" {
 		return &Error{Code: "AGENT_UPGRADE_INVALID_REQUEST", Detail: "only an unconfirmed reservation can be released"}
 	}
-	_, err = s.st.VerifyAgentUpgrade(item.ID, s.now(), actor, "operator_verified", strings.TrimSpace(note))
+	_, err = s.apiSt.VerifyAgentUpgrade(item.ID, s.now(), actor, "operator_verified", strings.TrimSpace(note))
 	if err == nil {
 		s.notify()
 	}

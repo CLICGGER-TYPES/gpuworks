@@ -24,7 +24,11 @@ import (
 // sends one report of the previous UTC day (docs/reference/usage-report.md)
 // to the publisher, and the console can preview it and switch it off.
 type usageReporter struct {
+	// store serves operator API reads and writes without a leadership term;
+	// term is the leader worker's term view (App.termStore), falling back to
+	// store when unset in unit tests.
 	store *store.Store
+	term  *store.Store
 	// requests counts the gateway's requests on every control-plane member
 	// (obsfan); nil: no gateway traffic is counted.
 	requests *obsfan.Reader
@@ -59,13 +63,21 @@ var _ api.UsageReport = (*usageReporter)(nil)
 
 // newImprovementProgram builds the daily usage report and the notice bell.
 // Both reach out through channel's client: the report to its endpoints, the
-// notices to the distribution sources.
-func newImprovementProgram(st *store.Store, requests *obsfan.Reader, settings *serverSettings, channel *distribution.Client, log *slog.Logger, onlineNodes func() int) (*usageReporter, *noticeService) {
-	usage := &usageReporter{store: st, requests: requests, settings: settings, log: log, now: time.Now,
+// notices to the distribution sources. st serves API calls without a
+// leadership term; term is the leader workers' term view (App.termStore).
+func newImprovementProgram(st, term *store.Store, requests *obsfan.Reader, settings *serverSettings, channel *distribution.Client, log *slog.Logger, onlineNodes func() int) (*usageReporter, *noticeService) {
+	usage := &usageReporter{store: st, term: term, requests: requests, settings: settings, log: log, now: time.Now,
 		sender: &usagereport.Sender{HTTP: channel.HTTP}, kick: make(chan struct{}, 1), onlineNodes: onlineNodes}
-	notices := &noticeService{store: st, client: func() *distribution.Client { return channel }, settings: settings,
+	notices := &noticeService{store: st, term: term, client: func() *distribution.Client { return channel }, settings: settings,
 		log: log, now: time.Now, started: time.Now().UTC()}
 	return usage, notices
+}
+
+func (u *usageReporter) workerStore() *store.Store {
+	if u.term != nil {
+		return u.term
+	}
+	return u.store
 }
 
 // errUsageMembersSilent: a control-plane member did not give its request
@@ -143,7 +155,7 @@ func (u *usageReporter) Preview(ctx context.Context) ([]byte, error) {
 	}
 	now := u.now()
 	day, _ := usagereport.Next(u.settings.InstallID(), last, now)
-	report, err := u.build(ctx, day, now, u.counters.Peek())
+	report, err := u.buildOn(ctx, u.store, day, now, u.counters.Peek())
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +187,7 @@ func (u *usageReporter) tick(ctx context.Context) time.Duration {
 	if installID == "" {
 		return usageIdle
 	}
-	last, err := u.store.UsageReportLastDay()
+	last, err := u.workerStore().UsageReportLastDay()
 	if err != nil {
 		u.log.Debug("usage report: read the last day", "err", err)
 		return usageIdle
@@ -200,7 +212,8 @@ func (u *usageReporter) tick(ctx context.Context) time.Duration {
 func (u *usageReporter) send(ctx context.Context, day, now time.Time) {
 	name := day.Format(usagereport.DayLayout)
 	drained := u.counters.Drain()
-	report, err := u.build(ctx, day, now, drained)
+	st := u.workerStore()
+	report, err := u.buildOn(ctx, st, day, now, drained)
 	if err == nil {
 		deliverCtx, cancel := context.WithTimeout(ctx, usageDeliverTimeout)
 		_, _, err = u.sender.Send(deliverCtx, report)
@@ -211,7 +224,7 @@ func (u *usageReporter) send(ctx context.Context, day, now time.Time) {
 		attempt.Error = err.Error()
 		u.counters.Restore(drained)
 		u.log.Debug("usage report not delivered", "day", name, "err", err)
-	} else if err := u.store.SetUsageReportLastDay(name); err != nil {
+	} else if err := st.SetUsageReportLastDay(name); err != nil {
 		u.log.Debug("usage report: record the day", "day", name, "err", err)
 	}
 	u.mu.Lock()
@@ -240,8 +253,12 @@ func laterDay(a, b string) string {
 // build assembles the report of day from the database, the gateway's request
 // counts and the in-process counts.
 func (u *usageReporter) build(ctx context.Context, day, now time.Time, counts map[string][]usagereport.Count) (*usagereport.Report, error) {
+	return u.buildOn(ctx, u.store, day, now, counts)
+}
+
+func (u *usageReporter) buildOn(ctx context.Context, st *store.Store, day, now time.Time, counts map[string][]usagereport.Count) (*usagereport.Report, error) {
 	since, until := usagereport.Window(day)
-	facts, err := u.store.UsageFacts(since, until, now)
+	facts, err := st.UsageFacts(since, until, now)
 	if err != nil {
 		return nil, err
 	}

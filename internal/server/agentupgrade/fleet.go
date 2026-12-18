@@ -54,7 +54,7 @@ type Fleet struct {
 
 func (s *Service) Fleet(ctx context.Context, nodes []store.Node) (Fleet, error) {
 	f := Fleet{Target: s.cfg.TargetVersion, Eligibility: make(map[string]string, len(nodes))}
-	pending, err := s.st.AgentUpgradePendingItems()
+	pending, err := s.apiSt.AgentUpgradePendingItems()
 	if err != nil {
 		return f, err
 	}

@@ -306,6 +306,10 @@ func (s *Service) holders(items []store.AgentUpgradeItem) []store.AgentUpgradeIt
 // newScheduler is a scheduler over the holders, for the queue's batches.
 // share is where deployments sit, nil when not known.
 func (s *Service) newScheduler(holders, queue []store.AgentUpgradeItem, share *sharing) (*scheduler, error) {
+	return s.newSchedulerOn(s.st, holders, queue, share)
+}
+
+func (s *Service) newSchedulerOn(st *store.Store, holders, queue []store.AgentUpgradeItem, share *sharing) (*scheduler, error) {
 	var runIDs []uint
 	seen := map[uint]bool{}
 	for _, i := range queue {
@@ -314,7 +318,7 @@ func (s *Service) newScheduler(holders, queue []store.AgentUpgradeItem, share *s
 			runIDs = append(runIDs, i.RunID)
 		}
 	}
-	opened, err := s.st.AgentUpgradeRunsWithSuccess(runIDs)
+	opened, err := st.AgentUpgradeRunsWithSuccess(runIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +337,7 @@ func (s *Service) waits(items []store.AgentUpgradeItem, runs []store.AgentUpgrad
 	if len(queue) == 0 {
 		return nil, nil
 	}
-	sc, err := s.newScheduler(s.holders(items), queue, s.recentSharing())
+	sc, err := s.newSchedulerOn(s.apiSt, s.holders(items), queue, s.recentSharing())
 	if err != nil {
 		return nil, err
 	}

@@ -20,6 +20,7 @@ import (
 
 type Service struct {
 	st          *store.Store
+	apiSt       *store.Store
 	cfg         Config
 	mu          sync.Mutex
 	maintenance bool
@@ -80,7 +81,11 @@ func New(st *store.Store, cfg Config) (*Service, error) {
 	}
 	// New writes nothing: recovery is the leader's, when Run starts
 	// (beginLeadership).
-	return &Service{st: st, cfg: cfg, wake: make(chan struct{}, 1), events: make(chan Observation, 256)}, nil
+	apiSt := cfg.APIStore
+	if apiSt == nil {
+		apiSt = st
+	}
+	return &Service{st: st, apiSt: apiSt, cfg: cfg, wake: make(chan struct{}, 1), events: make(chan Observation, 256)}, nil
 }
 func (s *Service) now() time.Time { return s.cfg.Now().UTC() }
 func (s *Service) notify() {
@@ -95,7 +100,7 @@ func (s *Service) notify() {
 // do not: the new batch's nodes wait in its queue for a slot (ADR 0090
 // decision 7).
 func (s *Service) blocker() (*Blocker, error) {
-	queued, err := s.st.AgentUpgradeQueuedBlocker()
+	queued, err := s.apiSt.AgentUpgradeQueuedBlocker()
 	if err != nil || queued == nil {
 		return nil, err
 	}
@@ -112,7 +117,7 @@ func (s *Service) preview(ctx context.Context, uuids []string, seal bool) (Previ
 	if strings.TrimSpace(s.cfg.TargetVersion) == "" || s.cfg.TargetVersion == "dev" {
 		return p, m, &Error{Code: "AGENT_UPGRADE_UNAVAILABLE", Detail: "the server has no identifiable agent target version"}
 	}
-	nodes, err := s.st.ListNodes()
+	nodes, err := s.apiSt.ListNodes()
 	if err != nil {
 		return p, m, err
 	}
@@ -192,7 +197,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (RunView, error
 	uuids = slices.Compact(uuids)
 	b, _ := json.Marshal([]any{uuids, req.ExpectedTargetVersion, req.ExpectedManifestFingerprint, req.SourceRunID, req.RequestedBy})
 	requestFingerprint := digest(b)
-	runs, err := s.st.AgentUpgradeRuns()
+	runs, err := s.apiSt.AgentUpgradeRuns()
 	if err != nil {
 		return RunView{}, err
 	}
@@ -227,7 +232,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (RunView, error
 		}
 		items = append(items, item)
 	}
-	saved, err := s.st.CreateAgentUpgrade(run, items, s.now())
+	saved, err := s.apiSt.CreateAgentUpgrade(run, items, s.now())
 	if errors.Is(err, store.ErrAgentUpgradeRequestChanged) {
 		return RunView{}, &Error{Code: "AGENT_UPGRADE_REQUEST_CHANGED", Detail: err.Error()}
 	}
@@ -260,7 +265,7 @@ func (s *Service) serverUpgradeBlocker() (*Blocker, error) {
 	if err != nil || queue != nil {
 		return queue, err
 	}
-	holders, err := s.st.AgentUpgradeSlotHolders(s.heldSince())
+	holders, err := s.apiSt.AgentUpgradeSlotHolders(s.heldSince())
 	if err != nil || len(holders) == 0 {
 		return nil, err
 	}
@@ -300,11 +305,11 @@ func (s *Service) slotHeldUntil(item store.AgentUpgradeItem) time.Time {
 // liveQueue is the first batch that will still dispatch nodes (not paused,
 // interrupted or stopped) and how many it has queued, nil when none does.
 func (s *Service) liveQueue() (*Blocker, error) {
-	pending, err := s.st.AgentUpgradePendingItems()
+	pending, err := s.apiSt.AgentUpgradePendingItems()
 	if err != nil {
 		return nil, err
 	}
-	runs, err := s.st.AgentUpgradeRuns()
+	runs, err := s.apiSt.AgentUpgradeRuns()
 	if err != nil {
 		return nil, err
 	}

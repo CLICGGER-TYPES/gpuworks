@@ -15,37 +15,37 @@ import (
 // read the source and write the target (a local directory or a mounted NFS
 // on that node), and the node-to-node direct transfer otherwise. A write into
 // a shared storage is executed by one node, the writer.
-func (c *Controller) copyModelFile(ctx context.Context, modelID uint, src, dst store.FileRef, rateLimitKiB int) (*store.ModelFile, error) {
-	model, err := c.store.GetModel(modelID)
+func (c *Controller) copyModelFile(ctx context.Context, st *store.Store, nets Networks, modelID uint, src, dst store.FileRef, rateLimitKiB int) (*store.ModelFile, error) {
+	model, err := st.GetModel(modelID)
 	if err != nil {
 		return nil, err
 	}
-	srcStorage, err := c.store.StorageByID(src.StorageID)
+	srcStorage, err := st.StorageByID(src.StorageID)
 	if err != nil {
 		return nil, fmt.Errorf("source storage: %w", err)
 	}
-	dstStorage, err := c.store.StorageByID(dst.StorageID)
+	dstStorage, err := st.StorageByID(dst.StorageID)
 	if err != nil {
 		return nil, fmt.Errorf("target storage: %w", err)
 	}
-	if err := c.store.StorageAcceptsWrites(dstStorage); err != nil {
+	if err := st.StorageAcceptsWrites(dstStorage); err != nil {
 		return nil, err
 	}
-	if err := c.checkCopySource(model, srcStorage, src); err != nil {
+	if err := c.checkCopySource(st, model, srcStorage, src); err != nil {
 		return nil, err
 	}
 	if src.StorageID == dst.StorageID && (proto.StorageShared(srcStorage.Type) || src.NodeID == dst.NodeID) {
 		return nil, errors.New("source and target are the same location")
 	}
 	if proto.StorageShared(dstStorage.Type) {
-		return c.copyIntoShared(ctx, model, srcStorage, src, dstStorage, rateLimitKiB)
+		return c.copyIntoShared(ctx, st, nets, model, srcStorage, src, dstStorage, rateLimitKiB)
 	}
-	return c.copyIntoLocal(ctx, model, srcStorage, src, dstStorage, dst, rateLimitKiB)
+	return c.copyIntoLocal(ctx, st, nets, model, srcStorage, src, dstStorage, dst, rateLimitKiB)
 }
 
-func (c *Controller) checkCopySource(model *store.Model, storage *store.Storage, src store.FileRef) error {
+func (c *Controller) checkCopySource(st *store.Store, model *store.Model, storage *store.Storage, src store.FileRef) error {
 	if proto.StorageShared(storage.Type) {
-		row, err := c.store.ModelFileAt(store.FileRef{ModelID: model.ID, StorageID: storage.ID})
+		row, err := st.ModelFileAt(store.FileRef{ModelID: model.ID, StorageID: storage.ID})
 		if err != nil || row.State != proto.MFPresent {
 			return errors.New("the source storage does not hold a complete copy of the model")
 		}
@@ -54,7 +54,7 @@ func (c *Controller) checkCopySource(model *store.Model, storage *store.Storage,
 	if src.NodeID == 0 {
 		return errors.New("a local source storage needs a source node")
 	}
-	row, err := c.store.ModelFileAt(store.FileRef{ModelID: model.ID, StorageID: storage.ID, NodeID: src.NodeID})
+	row, err := st.ModelFileAt(store.FileRef{ModelID: model.ID, StorageID: storage.ID, NodeID: src.NodeID})
 	if err != nil || (row.State != proto.MFPresent && row.State != proto.MFRegistered) {
 		return errors.New("the source node does not hold a complete copy of the model")
 	}
@@ -62,161 +62,161 @@ func (c *Controller) checkCopySource(model *store.Model, storage *store.Storage,
 }
 
 // readableOn reports whether a node can read the source location directly.
-func (c *Controller) readableOn(storage *store.Storage, src store.FileRef, nodeID uint) bool {
+func (c *Controller) readableOn(st *store.Store, storage *store.Storage, src store.FileRef, nodeID uint) bool {
 	if !proto.StorageShared(storage.Type) {
 		return src.NodeID == nodeID
 	}
-	state, err := c.store.StorageNodeStateFor(storage.ID, nodeID)
+	state, err := st.StorageNodeStateFor(storage.ID, nodeID)
 	return err == nil && state.State == proto.StorageStateReady
 }
 
-func (c *Controller) copyIntoLocal(ctx context.Context, model *store.Model, srcStorage *store.Storage, src store.FileRef, dstStorage *store.Storage, dst store.FileRef, rateLimitKiB int) (*store.ModelFile, error) {
+func (c *Controller) copyIntoLocal(ctx context.Context, st *store.Store, nets Networks, model *store.Model, srcStorage *store.Storage, src store.FileRef, dstStorage *store.Storage, dst store.FileRef, rateLimitKiB int) (*store.ModelFile, error) {
 	if dst.NodeID == 0 {
 		return nil, errors.New("a local target storage needs a target node")
 	}
-	node, err := c.store.NodeByID(dst.NodeID)
+	node, err := st.NodeByID(dst.NodeID)
 	if err != nil {
 		return nil, err
 	}
-	if _, applies, err := c.store.EffectiveStorageForNode(dstStorage, node); err != nil || !applies {
+	if _, applies, err := st.EffectiveStorageForNode(dstStorage, node); err != nil || !applies {
 		return nil, errors.New("the target storage does not apply to the target node")
 	}
 	if !c.hub.Online(node.UUID) {
 		return nil, errors.New("target node is offline")
 	}
 	ref := store.FileRef{ModelID: model.ID, StorageID: dstStorage.ID, NodeID: node.ID}
-	if current, err := c.store.ModelFileAt(ref); err == nil && proto.ModelFileStateReady(current.State) {
+	if current, err := st.ModelFileAt(ref); err == nil && proto.ModelFileStateReady(current.State) {
 		return current, nil
 	}
-	if c.readableOn(srcStorage, src, node.ID) {
-		row, err := c.store.PrepareModelCopy(ref, relModelPath(model))
+	if c.readableOn(st, srcStorage, src, node.ID) {
+		row, err := st.PrepareModelCopy(ref, relModelPath(model))
 		if err != nil {
 			return nil, err
 		}
-		if err := c.store.SetModelCopySource(row.ID, srcStorage.ID, node.ID); err != nil {
+		if err := st.SetModelCopySource(row.ID, srcStorage.ID, node.ID); err != nil {
 			return nil, err
 		}
 		if rateLimitKiB >= 0 {
-			if err := c.store.SetModelCopyRate(ref, rateLimitKiB); err != nil {
+			if err := st.SetModelCopyRate(ref, rateLimitKiB); err != nil {
 				return nil, err
 			}
 		}
-		row, _ = c.store.ModelFileByID(row.ID)
-		_ = c.pushModelFile(node, row, model)
+		row, _ = st.ModelFileByID(row.ID)
+		_ = c.pushModelFileOn(st, nets, node, row, model)
 		return row, nil
 	}
 	sourceNode := src.NodeID
 	if proto.StorageShared(srcStorage.Type) {
-		ready, err := c.store.ReadyStorageNodes(srcStorage.ID, false)
+		ready, err := st.ReadyStorageNodes(srcStorage.ID, false)
 		if err != nil {
 			return nil, err
 		}
-		sourceNode = c.firstOnline(ready, 0)
+		sourceNode = c.firstOnline(st, ready, 0)
 		if sourceNode == 0 {
 			return nil, errors.New("no online node can read the source storage")
 		}
 	}
-	_, err = c.store.PrepareModelPeerSync(ref, relModelPath(model))
+	_, err = st.PrepareModelPeerSync(ref, relModelPath(model))
 	if err != nil {
 		return nil, err
 	}
-	if err := c.store.SetModelSyncSource(ref, sourceNode); err != nil {
+	if err := st.SetModelSyncSource(ref, sourceNode); err != nil {
 		return nil, err
 	}
 	if rateLimitKiB >= 0 {
-		if err := c.store.SetModelSyncRate(ref, rateLimitKiB); err != nil {
+		if err := st.SetModelSyncRate(ref, rateLimitKiB); err != nil {
 			return nil, err
 		}
 	}
-	row, _ := c.store.ModelFileAt(ref)
+	row, _ := st.ModelFileAt(ref)
 	c.trySyncModelFromPeer(context.WithoutCancel(ctx), node, model, row)
-	return c.store.ModelFileAt(ref)
+	return st.ModelFileAt(ref)
 }
 
 // copyIntoShared writes a model into a shared storage through one writer
 // node: a node that can read the source and write the target copies on its
 // own disk; otherwise a writer receives it from a node that can read the
 // source.
-func (c *Controller) copyIntoShared(ctx context.Context, model *store.Model, srcStorage *store.Storage, src store.FileRef, dstStorage *store.Storage, rateLimitKiB int) (*store.ModelFile, error) {
+func (c *Controller) copyIntoShared(ctx context.Context, st *store.Store, nets Networks, model *store.Model, srcStorage *store.Storage, src store.FileRef, dstStorage *store.Storage, rateLimitKiB int) (*store.ModelFile, error) {
 	ref := store.FileRef{ModelID: model.ID, StorageID: dstStorage.ID}
-	if current, err := c.store.ModelFileAt(ref); err == nil && current.State == proto.MFPresent {
+	if current, err := st.ModelFileAt(ref); err == nil && current.State == proto.MFPresent {
 		return current, nil
 	}
-	writers, err := c.store.ReadyStorageNodes(dstStorage.ID, true)
+	writers, err := st.ReadyStorageNodes(dstStorage.ID, true)
 	if err != nil {
 		return nil, err
 	}
 	rel := store.SharedModelRelPath(model)
 	for _, writer := range writers {
-		node, err := c.store.NodeByID(writer)
-		if err != nil || !c.hub.Online(node.UUID) || !c.readableOn(srcStorage, src, writer) {
+		node, err := st.NodeByID(writer)
+		if err != nil || !c.hub.Online(node.UUID) || !c.readableOn(st, srcStorage, src, writer) {
 			continue
 		}
-		row, err := c.store.PrepareModelCopy(ref, rel)
+		row, err := st.PrepareModelCopy(ref, rel)
 		if err != nil {
 			return nil, err
 		}
-		if err := c.store.SetModelCopySource(row.ID, srcStorage.ID, writer); err != nil {
+		if err := st.SetModelCopySource(row.ID, srcStorage.ID, writer); err != nil {
 			return nil, err
 		}
-		if err := c.store.SetModelFileWriter(row.ID, writer); err != nil {
+		if err := st.SetModelFileWriter(row.ID, writer); err != nil {
 			return nil, err
 		}
 		if rateLimitKiB >= 0 {
-			if err := c.store.SetModelCopyRate(ref, rateLimitKiB); err != nil {
+			if err := st.SetModelCopyRate(ref, rateLimitKiB); err != nil {
 				return nil, err
 			}
 		}
-		row, _ = c.store.ModelFileByID(row.ID)
-		_ = c.pushModelFile(node, row, model)
+		row, _ = st.ModelFileByID(row.ID)
+		_ = c.pushModelFileOn(st, nets, node, row, model)
 		return row, nil
 	}
-	writer := c.firstOnline(writers, 0)
+	writer := c.firstOnline(st, writers, 0)
 	if writer == 0 {
 		return nil, errors.New("no online node can write to the target storage")
 	}
-	node, err := c.store.NodeByID(writer)
+	node, err := st.NodeByID(writer)
 	if err != nil {
 		return nil, err
 	}
 	sourceNode := src.NodeID
 	if proto.StorageShared(srcStorage.Type) {
-		ready, err := c.store.ReadyStorageNodes(srcStorage.ID, false)
+		ready, err := st.ReadyStorageNodes(srcStorage.ID, false)
 		if err != nil {
 			return nil, err
 		}
-		sourceNode = c.firstOnline(ready, writer)
+		sourceNode = c.firstOnline(st, ready, writer)
 	}
 	if sourceNode == 0 {
 		return nil, errors.New("no online node can read the source")
 	}
-	row, err := c.store.PrepareModelPeerSync(ref, rel)
+	row, err := st.PrepareModelPeerSync(ref, rel)
 	if err != nil {
 		return nil, err
 	}
-	if err := c.store.SetModelFileWriter(row.ID, writer); err != nil {
+	if err := st.SetModelFileWriter(row.ID, writer); err != nil {
 		return nil, err
 	}
-	if err := c.store.SetModelSyncSource(ref, sourceNode); err != nil {
+	if err := st.SetModelSyncSource(ref, sourceNode); err != nil {
 		return nil, err
 	}
 	if rateLimitKiB >= 0 {
-		if err := c.store.SetModelSyncRate(ref, rateLimitKiB); err != nil {
+		if err := st.SetModelSyncRate(ref, rateLimitKiB); err != nil {
 			return nil, err
 		}
 	}
-	row, _ = c.store.ModelFileAt(ref)
+	row, _ = st.ModelFileAt(ref)
 	c.trySyncModelFromPeer(context.WithoutCancel(ctx), node, model, row)
-	return c.store.ModelFileAt(ref)
+	return st.ModelFileAt(ref)
 }
 
 // firstOnline is the first connected node of ids other than except.
-func (c *Controller) firstOnline(ids []uint, except uint) uint {
+func (c *Controller) firstOnline(st *store.Store, ids []uint, except uint) uint {
 	for _, id := range ids {
 		if id == except {
 			continue
 		}
-		node, err := c.store.NodeByID(id)
+		node, err := st.NodeByID(id)
 		if err == nil && c.hub.Online(node.UUID) {
 			return id
 		}

@@ -100,7 +100,7 @@ func (s *Service) OpenBatchFile(ctx context.Context, owner Owner, batchID, kind 
 // FileOf reads a file of tenant without checking who in it asks; for a
 // caller that has checked access through the batch that names it.
 func (s *Service) FileOf(tenant uint, id string) (File, error) {
-	f, err := s.repo.GetFile(tenant, id)
+	f, err := s.apiRepo.GetFile(tenant, id)
 	if errors.Is(err, ErrNotFound) {
 		return File{}, notFound(CodeFileNotFound, "No such File object: "+id)
 	}

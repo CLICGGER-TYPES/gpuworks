@@ -42,7 +42,7 @@ func (t *accountIssueTracker) ttlLimit() time.Duration {
 }
 
 func (t *accountIssueTracker) record(providerID uint, err error) {
-	if providerID == 0 {
+	if t == nil || providerID == 0 || isTermCancelError(err) {
 		return
 	}
 	t.mu.Lock()

@@ -33,6 +33,9 @@ type Config struct {
 	// version is watched before its attempt is settled (see runner.go).
 	UnconfirmedHold  time.Duration
 	OldVersionSettle time.Duration
+	// APIStore serves operator API requests and /dl binary lookups without a
+	// leadership term; nil falls back to the service's worker store.
+	APIStore *store.Store
 }
 
 type Candidate struct {

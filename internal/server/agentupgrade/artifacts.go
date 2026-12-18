@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 type artifact struct {
@@ -103,7 +105,11 @@ func (s *Service) resealFromBuild(a artifact, missing error) ([]byte, error) {
 	return live, nil
 }
 func (s *Service) loadManifest(runID uint) (manifest, error) {
-	items, err := s.st.AgentUpgradeItems(runID)
+	return loadManifestOn(s.st, runID)
+}
+
+func loadManifestOn(st *store.Store, runID uint) (manifest, error) {
+	items, err := st.AgentUpgradeItems(runID)
 	if err != nil {
 		return nil, err
 	}
@@ -127,13 +133,13 @@ func (s *Service) DownloadBinary(name string) ([]byte, bool, error) {
 	if name == "" || strings.Contains(name, "..") || strings.ContainsAny(name, "/\\") {
 		return nil, false, nil
 	}
-	runs, err := s.st.AgentUpgradeRuns()
+	runs, err := s.apiSt.AgentUpgradeRuns()
 	if err != nil {
 		return nil, true, err
 	}
 	var selected *artifact
 	for _, run := range runs {
-		items, err := s.st.AgentUpgradeItems(run.ID)
+		items, err := s.apiSt.AgentUpgradeItems(run.ID)
 		if err != nil {
 			return nil, true, err
 		}
@@ -150,7 +156,7 @@ func (s *Service) DownloadBinary(name string) ([]byte, bool, error) {
 		if !pin {
 			continue
 		}
-		m, err := s.loadManifest(run.ID)
+		m, err := loadManifestOn(s.apiSt, run.ID)
 		if err != nil {
 			return nil, true, err
 		}

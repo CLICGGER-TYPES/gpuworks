@@ -321,6 +321,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"Providers.TestConnection":                 memberNone,
 	"Providers.TestSavedConnection":            memberNone,
 	"Providers.Update":                         memberNone,
+	"Providers.WithStore":                      memberNone,
 	"ProxyV1.ServeHTTP":                        memberCall,
 	"RecentRejects":                            memberRead, // the hub's record of refused agent handshakes
 	"Recovery.Trigger":                         memberCall,

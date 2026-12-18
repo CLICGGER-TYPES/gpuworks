@@ -30,8 +30,12 @@ const (
 )
 
 // noticeService serves the console's notice bell.
+// store serves API reads and writes (List, MarkRead) without a leadership
+// term; term is the leader worker's term view (App.termStore), falling back to
+// store when unset in unit tests.
 type noticeService struct {
 	store    *store.Store
+	term     *store.Store
 	client   func() *distribution.Client
 	settings *serverSettings
 	log      *slog.Logger
@@ -52,10 +56,21 @@ type noticeService struct {
 
 var _ api.Notices = (*noticeService)(nil)
 
+func (n *noticeService) workerStore() *store.Store {
+	if n.term != nil {
+		return n.term
+	}
+	return n.store
+}
+
 // Refresh fetches the notices in the background unless they are fresh or a
 // fetch is already running. An edition that publishes no online channel has
 // no notices, and nobody is asked.
 func (n *noticeService) Refresh() {
+	n.refreshOn(context.Background(), n.store)
+}
+
+func (n *noticeService) refreshOn(parent context.Context, st *store.Store) {
 	if !n.client().HasChannel() {
 		return
 	}
@@ -71,9 +86,9 @@ func (n *noticeService) Refresh() {
 	}
 	go func() {
 		defer n.refreshing.Store(false)
-		ctx, cancel := context.WithTimeout(context.Background(), noticesTimeout)
+		ctx, cancel := context.WithTimeout(parent, noticesTimeout)
 		defer cancel()
-		n.fetch(ctx)
+		n.fetchOn(ctx, st)
 	}()
 }
 
@@ -88,13 +103,17 @@ func (n *noticeService) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if auto, _ := n.settings.AutoCheckUpdates(); auto {
-				n.Refresh()
+				n.refreshOn(ctx, n.workerStore())
 			}
 		}
 	}
 }
 
 func (n *noticeService) fetch(ctx context.Context) {
+	n.fetchOn(ctx, n.workerStore())
+}
+
+func (n *noticeService) fetchOn(ctx context.Context, st *store.Store) {
 	client := n.client()
 	now := n.now()
 	if !client.HasChannel() {
@@ -118,16 +137,16 @@ func (n *noticeService) fetch(ctx context.Context) {
 	for _, x := range fetched.Notices.Notices {
 		keep = append(keep, x.ID)
 	}
-	if err := n.store.DeleteNoticeReadsExcept(keep); err != nil {
+	if err := st.DeleteNoticeReadsExcept(keep); err != nil {
 		n.log.Debug("notices: prune read marks", "err", err)
 	}
-	n.logSecurity()
+	n.logSecurityOn(st)
 }
 
-// logSecurity writes each security notice that applies here to the server
+// logSecurityOn writes each security notice that applies here to the server
 // log once, so log alerting catches it where nobody reads the console.
-func (n *noticeService) logSecurity() {
-	facts := n.facts()
+func (n *noticeService) logSecurityOn(st *store.Store) {
+	facts := n.factsOn(st)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.logged == nil {
@@ -143,14 +162,14 @@ func (n *noticeService) logSecurity() {
 	}
 }
 
-func (n *noticeService) facts() distribution.NoticeFacts {
+func (n *noticeService) factsOn(st *store.Store) distribution.NoticeFacts {
 	channel, _ := n.settings.UpdateChannel()
-	return distribution.NoticeFacts{Channel: channel, BuiltAt: version.BuildDate, Vendors: n.fleetVendors(), Now: n.now()}
+	return distribution.NoticeFacts{Channel: channel, BuiltAt: version.BuildDate, Vendors: n.fleetVendorsOn(st), Now: n.now()}
 }
 
-// fleetVendors are the accelerator vendors of the fleet's nodes, read at
+// fleetVendorsOn are the accelerator vendors of the fleet's nodes, read at
 // most once per noticeVendorsTTL.
-func (n *noticeService) fleetVendors() []string {
+func (n *noticeService) fleetVendorsOn(st *store.Store) []string {
 	n.mu.Lock()
 	if !n.vendorsAt.IsZero() && n.now().Sub(n.vendorsAt) < noticeVendorsTTL {
 		vendors := n.vendors
@@ -158,7 +177,7 @@ func (n *noticeService) fleetVendors() []string {
 		return vendors
 	}
 	n.mu.Unlock()
-	vendors, err := n.store.FleetVendors()
+	vendors, err := st.FleetVendors()
 	if err != nil {
 		n.log.Debug("notices: read the fleet's vendors", "err", err)
 		return nil
@@ -177,7 +196,7 @@ func (n *noticeService) List(tenant store.TenantID, userID uint) (dto.NoticeList
 	if err != nil {
 		return dto.NoticeList{}, err
 	}
-	facts := n.facts()
+	facts := n.factsOn(n.store)
 	n.mu.Lock()
 	notices := append([]distribution.Notice(nil), n.notices...)
 	n.mu.Unlock()

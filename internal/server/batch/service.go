@@ -79,7 +79,10 @@ type Config struct {
 	MaxLagBytes    int64
 	// Jitter spreads a backoff; the default is ±20% at random.
 	Jitter func(time.Duration) time.Duration
-	Log    *slog.Logger
+	// APIRepo serves operator and client API requests without a leadership
+	// term; nil falls back to the service's executor repo.
+	APIRepo Repo
+	Log     *slog.Logger
 }
 
 func (c Config) withDefaults() Config {
@@ -128,9 +131,10 @@ func (c Config) withDefaults() Config {
 
 // Service runs batches and serves their files.
 type Service struct {
-	repo Repo
-	send Sender
-	cfg  Config
+	repo    Repo
+	apiRepo Repo
+	send    Sender
+	cfg     Config
 	// global bounds the requests in flight across batches, slots the batches
 	// executing.
 	global chan struct{}
@@ -160,8 +164,12 @@ func (h *handle) stop() { h.once.Do(func() { close(h.cancel) }) }
 // New builds a Service. Start begins executing.
 func New(repo Repo, send Sender, cfg Config) *Service {
 	cfg = cfg.withDefaults()
+	apiRepo := cfg.APIRepo
+	if apiRepo == nil {
+		apiRepo = repo
+	}
 	return &Service{
-		repo: repo, send: send, cfg: cfg,
+		repo: repo, apiRepo: apiRepo, send: send, cfg: cfg,
 		global: make(chan struct{}, cfg.GlobalCap),
 		slots:  make(chan struct{}, cfg.MaxRunning),
 		runs:   map[string]*handle{},

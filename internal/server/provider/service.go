@@ -21,9 +21,9 @@ type Service struct {
 	box             *auth.Secretbox
 	readAgentBinary AgentBinaryReader
 	drivers         map[string]Driver
-	clusterLists    listCache[[]Cluster]
-	hpcLists        listCache[HPCClusterList]
-	clusterIssues   accountIssueTracker
+	clusterLists    *listCache[[]Cluster]
+	hpcLists        *listCache[HPCClusterList]
+	clusterIssues   *accountIssueTracker
 	// sshPrecheck replaces the SSH precheck an install precheck runs; nil is
 	// the real one (provision.NewSSHPrechecker).
 	sshPrecheck provision.Prechecker
@@ -37,7 +37,26 @@ func NewService(st *store.Store, box *auth.Secretbox) *Service {
 	if st != nil && box != nil {
 		st.SetSecretbox(box)
 	}
-	return &Service{store: st, box: box}
+	return &Service{
+		store:         st,
+		box:           box,
+		clusterLists:  &listCache[[]Cluster]{},
+		hpcLists:      &listCache[HPCClusterList]{},
+		clusterIssues: &accountIssueTracker{},
+	}
+}
+
+// WithStore returns a Service view over st that shares s's cluster caches and
+// observed-issue tracker while keeping its own store handle and drivers, so
+// ForgetAccount on the API service invalidates the leader-worker view at once.
+func (s *Service) WithStore(st *store.Store) *Service {
+	return &Service{
+		store:         st,
+		box:           s.box,
+		clusterLists:  s.clusterLists,
+		hpcLists:      s.hpcLists,
+		clusterIssues: s.clusterIssues,
+	}
 }
 
 // SetDriver configures an app-local driver before requests are served.
