@@ -70,16 +70,26 @@ func (f *memberForward) checkMemberBuilds(ctx context.Context, members []store.C
 		return clusterBuildCheck{Reason: catalogReplayReasonRouteNotReady, Total: len(members)}
 	}
 	selfInMembership := false
+	selfLabel := ""
 	peers := make([]store.ClusterTransportMember, 0, len(members))
 	for _, member := range members {
 		if member.ID == self {
 			selfInMembership = true
+			selfLabel = fmt.Sprintf("%d %s", member.ID, member.Address)
 			continue
 		}
 		peers = append(peers, member)
 	}
 	if !selfInMembership {
 		return clusterBuildCheck{Reason: catalogReplayReasonMembershipUnconfirmed, Total: len(members)}
+	}
+	if f.businessClosed != nil && f.businessClosed() {
+		return clusterBuildCheck{
+			Reason:     catalogReplayReasonMembersNotUniform,
+			Total:      len(members),
+			Matching:   0,
+			Unanswered: []string{selfLabel},
+		}
 	}
 	own := strings.TrimSpace(f.ownBuild())
 	if own == "" {

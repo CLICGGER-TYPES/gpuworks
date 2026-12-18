@@ -29,6 +29,7 @@ const (
 	catalogReplayReasonMembershipUnconfirmed = "membership_unconfirmed"
 	catalogReplayReasonRouteNotReady         = "route_not_ready"
 	catalogReplayReasonMembersNotUniform     = "members_not_uniform"
+	catalogReplayReasonReplayRetry           = "replay_retry"
 )
 
 // clusterBuildCheck is one leader observation of whether every member in the
@@ -236,6 +237,15 @@ func runEmbeddedCatalogReplay(ctx context.Context, st *store.Store, state *catal
 			if ctx.Err() != nil {
 				return
 			}
+			state.setWaiting(dto.MemberCatalogReplay{
+				State:           catalogReplayStateWaiting,
+				Reason:          catalogReplayReasonReplayRetry,
+				Build:           build,
+				SeededBuild:     seededBuild,
+				TotalMembers:    check.Total,
+				MatchingMembers: check.Total,
+				Since:           cfg.now().UTC(),
+			})
 			log.Warn("embedded catalog replay failed; retried", "build", build, "err", err, "in", retryWait)
 			if !sleepContext(ctx, retryWait) {
 				return

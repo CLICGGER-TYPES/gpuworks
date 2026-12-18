@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -413,6 +414,97 @@ func TestEmbeddedCatalogReplayPreservesPriorityOrderAcrossHandoversAndUpgrades(t
 	}
 	if digest, err := st.UpstreamInferencePackageDigest(); err != nil || digest != embeddedDigest {
 		t.Fatalf("build 2 upstream inference digest = %q (%v), want %q", digest, err, embeddedDigest)
+	}
+}
+
+// When builds become uniform and replay fails transiently (e.g. database busy),
+// the waiting snapshot clears stale mismatched/unanswered members and switches
+// to replay_retry so /api/v1/healthz does not blame already-upgraded members.
+func TestEmbeddedCatalogReplayClearsStaleMembersDuringReplayRetryBackoff(t *testing.T) {
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	saved := version.Version
+	t.Cleanup(func() { version.Version = saved })
+	version.Version = "rel-retry"
+	const oldBuild = "rel-old (000, 2026-12-01)"
+	if err := st.RecordEmbeddedCatalogsApplied(oldBuild); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	current := clusterBuildCheck{
+		Uniform:    false,
+		Reason:     catalogReplayReasonMembersNotUniform,
+		Total:      3,
+		Matching:   2,
+		Mismatched: []string{"3 10.0.0.13:9061"},
+	}
+	var replayAttempts atomic.Int32
+	unblockRetry := make(chan struct{})
+	var state catalogReplayState
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runEmbeddedCatalogReplay(ctx, st, &state, embeddedCatalogReplayConfig{
+			checkInterval:  15 * time.Millisecond,
+			initialBackoff: 200 * time.Millisecond,
+			checkBuilds: func(context.Context) clusterBuildCheck {
+				mu.Lock()
+				defer mu.Unlock()
+				return current
+			},
+			replay: func(s *store.Store, l *slog.Logger) (bool, string, error) {
+				if replayAttempts.Add(1) == 1 {
+					return false, "", errors.New("database is locked")
+				}
+				<-unblockRetry
+				return replayEmbeddedCatalogs(s, l)
+			},
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+
+	waitCatalogReplay(t, "stale mismatched member recorded", func() bool {
+		snap := state.snapshot()
+		return snap != nil && len(snap.MismatchedMembers) == 1 && snap.MatchingMembers == 2
+	})
+	firstSince := state.snapshot().Since
+
+	// All members now match, triggering the first (failing) replay attempt.
+	mu.Lock()
+	current = clusterBuildCheck{Uniform: true, Total: 3, Matching: 3}
+	mu.Unlock()
+
+	waitCatalogReplay(t, "replay_retry clears stale members", func() bool {
+		snap := state.snapshot()
+		return replayAttempts.Load() >= 1 && snap != nil &&
+			snap.State == catalogReplayStateWaiting &&
+			snap.Reason == catalogReplayReasonReplayRetry &&
+			snap.TotalMembers == 3 &&
+			snap.MatchingMembers == 3 &&
+			len(snap.MismatchedMembers) == 0 &&
+			len(snap.UnansweredMembers) == 0
+	})
+	if gotSince := state.snapshot().Since; !gotSince.Equal(firstSince) {
+		t.Fatalf("replay_retry reset Since: got %v, want %v", gotSince, firstSince)
+	}
+
+	close(unblockRetry)
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("replay did not succeed on retry")
+	}
+	if snap := state.snapshot(); snap != nil {
+		t.Fatalf("waiting state not cleared after retry succeeded: %+v", snap)
+	}
+	if got, err := st.OfficialCatalogState(); err != nil || got.SeededBuild != version.String() {
+		t.Fatalf("official_catalogs after retry = %+v (%v)", got, err)
 	}
 }
 

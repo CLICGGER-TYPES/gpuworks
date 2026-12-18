@@ -48,10 +48,19 @@ func (f *memberForward) serveBuild(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *memberForward) ownBuild() string {
-	if f.build != "" {
-		return f.build
+	f.mu.Lock()
+	b := f.build
+	f.mu.Unlock()
+	if b != "" {
+		return b
 	}
 	return memberBuild()
+}
+
+func (f *memberForward) setBuild(b string) {
+	f.mu.Lock()
+	f.build = b
+	f.mu.Unlock()
 }
 
 // peerBuilds asks every other member with a route which build it runs, and

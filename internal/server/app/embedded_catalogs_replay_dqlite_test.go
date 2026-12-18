@@ -16,9 +16,12 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/hub"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/seed"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/internal/version"
 )
 
@@ -66,7 +69,7 @@ func TestNativeClusterEmbeddedCatalogReplayFollowsUniformBuilds(t *testing.T) {
 
 	var member2Closed atomic.Bool
 	forwards := make([]*memberForward, len(f.databases))
-	startRoute := func(i int) *memberForward {
+	startRoute := func(i int, build string) *memberForward {
 		t.Helper()
 		db := f.databases[i]
 		id := db.ID
@@ -75,6 +78,7 @@ func TestNativeClusterEmbeddedCatalogReplayFollowsUniformBuilds(t *testing.T) {
 			return l.ID, err
 		}, nil, nil)
 		forward.local = http.NotFoundHandler()
+		forward.setBuild(build)
 		if i == 0 {
 			st := f.stores[0]
 			forward.members = func() ([]store.ClusterTransportMember, bool) {
@@ -103,11 +107,13 @@ func TestNativeClusterEmbeddedCatalogReplayFollowsUniformBuilds(t *testing.T) {
 		return forward
 	}
 	for i := range f.databases {
-		forwards[i] = startRoute(i)
+		build := ""
+		if i == 2 {
+			// Start with member 2 running a different build.
+			build = "v26.12.0 oldcommit"
+		}
+		forwards[i] = startRoute(i, build)
 	}
-
-	// Start with member 2 running a different build.
-	forwards[2].build = "v26.12.0 oldcommit"
 
 	runtime0 := &memberRuntime{
 		bundle:   f.bundles[0],
@@ -148,9 +154,9 @@ func TestNativeClusterEmbeddedCatalogReplayFollowsUniformBuilds(t *testing.T) {
 		t.Fatalf("replayed while member 2 ran old build: %+v (%v)", got, err)
 	}
 
-	// 2. Member 2 switches build but its business is closed -> unanswered -> holds off.
-	forwards[2].build = ""
+	// 2. Member 2 closes business BEFORE switching build -> unanswered -> holds off.
 	member2Closed.Store(true)
+	forwards[2].setBuild("")
 	waitCatalogReplay(t, "leader waiting on business-closed member 2", func() bool {
 		snap := replayState.snapshot()
 		return snap != nil && snap.State == catalogReplayStateWaiting &&
@@ -162,10 +168,10 @@ func TestNativeClusterEmbeddedCatalogReplayFollowsUniformBuilds(t *testing.T) {
 	}
 
 	// 3. Member 2 is completely down (route closed) -> still unanswered -> holds off.
-	member2Closed.Store(false)
 	if err := forwards[2].CloseMemberSessions(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	member2Closed.Store(false)
 	time.Sleep(150 * time.Millisecond)
 	if got, err := f.stores[0].OfficialCatalogState(); err != nil || got.SeededBuild != oldBuild {
 		t.Fatalf("replayed while member 2 was down: %+v (%v)", got, err)
@@ -175,7 +181,7 @@ func TestNativeClusterEmbeddedCatalogReplayFollowsUniformBuilds(t *testing.T) {
 	}
 
 	// 4. Member 2 restarts on the leader's build -> leader replays and stamps seeded_build.
-	forwards[2] = startRoute(2)
+	forwards[2] = startRoute(2, "")
 	select {
 	case <-done:
 	case <-time.After(30 * time.Second):
@@ -246,14 +252,14 @@ func TestNativeCheckMemberBuildsRequiresSpareMemberToMatch(t *testing.T) {
 	}
 
 	// Spare on a different build -> not uniform.
-	c.members[4].forward.build = "v26.12.0 oldspare"
+	c.members[4].forward.setBuild("v26.12.0 oldspare")
 	got := c.members[1].forward.checkMemberBuilds(t.Context(), members)
 	if got.Uniform || got.Total != 4 || got.Matching != 3 || !slices.Equal(got.Mismatched, []string{"4 10.0.0.4:9061"}) {
 		t.Fatalf("spare mismatched = %+v", got)
 	}
 
 	// Spare matches -> uniform across all 4 members.
-	c.members[4].forward.build = ""
+	c.members[4].forward.setBuild("")
 	got = c.members[1].forward.checkMemberBuilds(t.Context(), members)
 	if !got.Uniform || got.Total != 4 || got.Matching != 4 {
 		t.Fatalf("all 4 matching = %+v", got)
@@ -267,4 +273,148 @@ func TestNativeCheckMemberBuildsRequiresSpareMemberToMatch(t *testing.T) {
 	if got.Uniform || got.Total != 4 || got.Matching != 3 || !slices.Equal(got.Unanswered, []string{"4 10.0.0.4:9061"}) {
 		t.Fatalf("spare down = %+v", got)
 	}
+}
+
+// Exercises memberRuntime.handler's actual businessClosed wiring (not a stub)
+// on a business generation where business.materialEligibility is nil and the
+// shared gate owns eligibility, plus proofGrace, clusterUpgrade, clock_skew,
+// and leader_unreachable. Verifies both /_member/build (serveBuild) and
+// checkMemberBuilds on self refuse to count a closed member as answering.
+func TestNativeMemberRuntimeHandlerBusinessClosedWiring(t *testing.T) {
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	log := slog.New(slog.DiscardHandler)
+	gate := newBusinessHandlerGate()
+	grace := &proofGrace{}
+	clock := new(memberClockVerdict)
+	reach := new(memberReachVerdict)
+
+	business := &App{store: st, hub: hub.New(st, log), log: log}
+	runtime := &memberRuntime{
+		business: business,
+		borrowed: true,
+		refusals: newBusinessRefusals(),
+		gate:     gate,
+		grace:    grace,
+		clock:    clock,
+		reach:    reach,
+		route:    &memberRoute{},
+	}
+	business.ha = runtime
+	_ = business.memberHandler(http.NotFoundHandler())
+	if runtime.forward == nil || runtime.forward.businessClosed == nil {
+		t.Fatal("memberRuntime.handler did not wire businessClosed")
+	}
+
+	// Serve runtime.forward on a real mTLS member route and dial it from a peer.
+	authority := newForwardCluster(t)
+	wireTLS := func(f *memberForward, id uint64, serial int64) {
+		cert := authority.certificate(fmt.Sprintf("member-%d", id), serial)
+		serverTLS := &tls.Config{Certificates: []tls.Certificate{cert}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: authority.pool, MinVersion: tls.VersionTLS13}
+		peerTLS := func(context.Context, uint64, string) (*tls.Config, error) {
+			return &tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: authority.pool, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS13}, nil
+		}
+		if err := f.SetMemberSecureTransport(id, serverTLS, peerTLS, func(context.Context, *x509.Certificate) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wireTLS(runtime.forward, 1, 201)
+	runtime.forward.withoutReach = true
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.forward.SetMemberRoute(1, ln.Addr().String())
+	go func() { _ = runtime.forward.ServeMemberSessions(ln) }()
+	t.Cleanup(func() { _ = runtime.forward.CloseMemberSessions(context.Background()) })
+
+	peer := newMemberForward(log, newBusinessRefusals(), nil, nil, nil)
+	wireTLS(peer, 2, 202)
+	peer.SetMemberRoute(1, ln.Addr().String())
+
+	selfMembers := []store.ClusterTransportMember{{ID: 1, Address: "10.0.0.1:9061", Role: "voter"}}
+	assertClosed := func(label string) {
+		t.Helper()
+		if build, ok := peer.askBuild(t.Context(), 1); ok {
+			t.Fatalf("%s: /_member/build answered %q, want 503 closed", label, build)
+		}
+		check := runtime.forward.checkMemberBuilds(t.Context(), selfMembers)
+		if check.Uniform || check.Matching != 0 || !slices.Equal(check.Unanswered, []string{"1 10.0.0.1:9061"}) {
+			t.Fatalf("%s: checkMemberBuilds(self) = %+v, want self unanswered", label, check)
+		}
+	}
+	assertOpen := func(label string) {
+		t.Helper()
+		if build, ok := peer.askBuild(t.Context(), 1); !ok || build != memberBuild() {
+			t.Fatalf("%s: /_member/build = (%q, %v), want (%q, true)", label, build, ok, memberBuild())
+		}
+		check := runtime.forward.checkMemberBuilds(t.Context(), selfMembers)
+		if !check.Uniform || check.Matching != 1 {
+			t.Fatalf("%s: checkMemberBuilds(self) = %+v, want uniform matching 1", label, check)
+		}
+	}
+
+	// 1. Gate with active == nil is closed.
+	assertClosed("gate active == nil")
+
+	// 2. Active handler + valid eligibility on shared gate (generation's own
+	// business.materialEligibility remains nil) is open.
+	gate.setBusinessHandler(http.NotFoundHandler())
+	gate.requireMaterialEligibility()
+	elig := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, time.Minute)
+	if ok, err := elig.Reprove(t.Context()); err != nil || !ok {
+		t.Fatalf("elig.Reprove = (%v, %v)", ok, err)
+	}
+	gate.setMaterialEligibility(elig)
+	if business.materialEligibility != nil {
+		t.Fatal("test setup error: generation business.materialEligibility must stay nil")
+	}
+	assertOpen("active handler with valid gate eligibility")
+
+	// 3. Invalidated eligibility on gate closes /_member/build even though
+	// business.materialEligibility is nil.
+	elig.Invalidate(closeProofFailed)
+	assertClosed("invalidated gate materialEligibility")
+
+	// Restore valid eligibility on gate.
+	if ok, err := elig.Reprove(t.Context()); err != nil || !ok {
+		t.Fatalf("elig.Reprove restore = (%v, %v)", ok, err)
+	}
+	assertOpen("restored gate eligibility")
+
+	// 4. gate.clusterUpgrade == true closes /_member/build.
+	gate.clusterUpgrade.Store(true)
+	assertClosed("gate clusterUpgrade")
+	gate.clusterUpgrade.Store(false)
+	assertOpen("cleared clusterUpgrade")
+
+	// 5. heldInProofGrace() == true closes /_member/build.
+	grace.mu.Lock()
+	grace.active = true
+	grace.mu.Unlock()
+	assertClosed("proofGrace active")
+	grace.end(0)
+	assertOpen("proofGrace ended")
+
+	// 6a. forward.businessRefusal() == clock_skew closes /_member/build.
+	runtime.forward.observed.Store(&memberLeaderObservation{leader: 2, at: time.Now(), seq: 1})
+	clock.Store(&memberClock{leader: 2, level: memberClockClosed})
+	if got := runtime.forward.businessRefusal(); got != refusalClockSkew {
+		t.Fatalf("expected clock_skew refusal, got %q", got)
+	}
+	assertClosed("clock_skew refusal")
+	clock.Store(nil)
+	assertOpen("cleared clock_skew")
+
+	// 6b. forward.businessRefusal() == leader_unreachable closes /_member/build.
+	reach.Store(&memberReach{leader: 2, down: true})
+	if got := runtime.forward.businessRefusal(); got != refusalLeaderUnreachable {
+		t.Fatalf("expected leader_unreachable refusal, got %q", got)
+	}
+	assertClosed("leader_unreachable refusal")
+	reach.Store(nil)
+	assertOpen("cleared leader_unreachable")
 }

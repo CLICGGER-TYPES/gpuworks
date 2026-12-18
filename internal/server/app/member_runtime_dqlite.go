@@ -297,7 +297,14 @@ func (r *memberRuntime) handler(next http.Handler) http.Handler {
 		r.forward.answers = a.memberAnswerer
 		r.forward.files = a.memberFileReceiver
 		r.forward.bundles = a.ownBundle
-		r.forward.businessClosed = func() bool {
+		forward := r.forward
+		forward.businessClosed = func() bool {
+			if r.gate != nil && (r.gate.clusterUpgrade.Load() || !r.gate.openUnrecorded()) {
+				return true
+			}
+			if forward.businessRefusal() != "" {
+				return true
+			}
 			return a.heldInProofGrace() || !a.memberService(context.Background(), false).BusinessReady
 		}
 		if r.route != nil {
