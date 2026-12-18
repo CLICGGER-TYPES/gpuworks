@@ -77,8 +77,10 @@ func (a *App) memberService(ctx context.Context, scheduling bool) MemberService 
 	return EvaluateMemberService(true, a.materialsSurviveFault(), leader, a.sessionsRoutable(), a.targetsCurrent())
 }
 
-// materialsSurviveFault is true until this process installs a material proof.
-// An installed proof counts only while it is still eligible.
+// materialsSurviveFault is true until this process installs a material proof
+// or single-member trust-root closure state. An installed proof counts only
+// while it is still eligible; a single-member runtime counts while not closed
+// by a trust-root verdict (GWKS-1160).
 func (a *App) materialsSurviveFault() bool {
 	if a == nil {
 		return false
@@ -86,10 +88,13 @@ func (a *App) materialsSurviveFault() bool {
 	a.materialEligibilityMu.Lock()
 	eligibility := a.materialEligibility
 	a.materialEligibilityMu.Unlock()
-	if eligibility == nil {
-		return true
+	if eligibility != nil {
+		return eligibility.Eligible()
 	}
-	return eligibility.Eligible()
+	if a.singleMemberTrust != nil {
+		return a.singleMemberTrust.open()
+	}
+	return true
 }
 
 // proofRefusedAs is the refusal code of the database's refusal this member's

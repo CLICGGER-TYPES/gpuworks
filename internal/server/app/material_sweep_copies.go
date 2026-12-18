@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/materialsync"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // The same cleanup goes through this member's canonical copies
@@ -45,11 +46,40 @@ type materialCopySweep struct {
 // they end the transits they supersede and replace the recent manifests,
 // so a superseded manifest is served until here and kept no longer (ADR
 // 0148 decision 1); the transits are read at each call, so a push taken
-// since is kept too.
+// since is kept too. Revoked sources' manifests are never served or kept,
+// but their secret entries are recorded so a shared digest with a data row
+// never keeps or serves a revoked member's secret (GWKS-1107).
 func (h *materialHolders) copiesKept(ctx context.Context, st materialReaderSource, clusterID, replicas string) (func(digest string, now time.Time) bool, error) {
 	pointers, err := st.AdmittedMaterialManifests(ctx, clusterID)
 	if err != nil {
 		return nil, err
+	}
+	if allSource, ok := st.(interface {
+		ClusterMaterialManifests(context.Context, string) ([]store.MaterialManifestRecord, error)
+	}); ok {
+		allPointers, err := allSource.ClusterMaterialManifests(ctx, clusterID)
+		if err != nil {
+			return nil, err
+		}
+		type pointerKey struct {
+			member int64
+			key    string
+			digest string
+		}
+		admitted := make(map[pointerKey]bool, len(pointers))
+		for _, p := range pointers {
+			admitted[pointerKey{member: p.SourceMemberID, key: p.SourceKey, digest: p.Digest}] = true
+		}
+		revokedSecrets := map[string]bool{}
+		for _, p := range allPointers {
+			if admitted[pointerKey{member: p.SourceMemberID, key: p.SourceKey, digest: p.Digest}] {
+				continue
+			}
+			for _, digest := range manifestSecrets(clusterID, replicas, p) {
+				revokedSecrets[digest] = true
+			}
+		}
+		h.recordKnownSecrets(revokedSecrets)
 	}
 	h.observePointers(pointers)
 	h.cleanedUp(pointers, time.Now())
@@ -96,8 +126,12 @@ func (h *materialHolders) keepKeptCopies(still map[string]bool) {
 // materialCopyCandidates lists the canonical copies under data that keep
 // does not keep, by path relative to data: a data candidate when known says
 // so, otherwise one removed at once. Stages and names that are not a digest
-// under its own prefix are not candidates.
-func materialCopyCandidates(data *os.Root, keep, known func(digest string) bool) ([]materialsync.Candidate, error) {
+// under its own prefix are not candidates. When keptByTrustRoot is provided,
+// a copy kept only via the wanted set (not as a published or in-transit
+// non-secret trust root) is still inspected for raw PEM private key blocks:
+// if it holds a PEM private key, onSecret records its digest and it is
+// emitted as a non-data candidate to be purged at once (GWKS-1107).
+func materialCopyCandidates(data *os.Root, keep, known, keptByTrustRoot func(digest string) bool, onSecret func(digest string)) ([]materialsync.Candidate, error) {
 	prefixes, err := fsReadDir(data, materialCopiesDirectory)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -120,8 +154,27 @@ func materialCopyCandidates(data *os.Root, keep, known func(digest string) bool)
 		}
 		for _, entry := range entries {
 			digest := entry.Name()
-			if !entry.Type().IsRegular() || !validMaterialDigest(digest) || digest[:2] != prefix.Name() || keep(digest) {
+			if !entry.Type().IsRegular() || !validMaterialDigest(digest) || digest[:2] != prefix.Name() {
 				continue
+			}
+			relPath := path.Join(dir, digest)
+			isSecretPEM := false
+			if keep(digest) {
+				if keptByTrustRoot != nil && keptByTrustRoot(digest) {
+					continue
+				}
+				if !isPEMPrivateKeyFile(data, relPath) {
+					continue
+				}
+				isSecretPEM = true
+				if onSecret != nil {
+					onSecret(digest)
+				}
+			} else if isPEMPrivateKeyFile(data, relPath) {
+				isSecretPEM = true
+				if onSecret != nil {
+					onSecret(digest)
+				}
 			}
 			info, err := entry.Info()
 			if errors.Is(err, os.ErrNotExist) {
@@ -130,7 +183,7 @@ func materialCopyCandidates(data *os.Root, keep, known func(digest string) bool)
 			if err != nil {
 				return nil, err
 			}
-			candidates = append(candidates, materialsync.Candidate{Path: path.Join(dir, digest), ModTime: info.ModTime(), Data: known(digest)})
+			candidates = append(candidates, materialsync.Candidate{Path: relPath, ModTime: info.ModTime(), Data: !isSecretPEM && known(digest)})
 		}
 	}
 	return candidates, nil
@@ -147,11 +200,12 @@ func materialCopyDigest(name string) (string, bool) {
 }
 
 // keep answers the canonical copies the cleanup keeps this time, from the
-// wanted set and the holder routes' state.
-func (s *materialCopySweep) keep(ctx context.Context, st materialReaderSource, dataDir string, wanted materialWanted) (func(digest string, now time.Time) bool, error) {
+// wanted set and the holder routes' state, plus trustRootKeep for copies kept
+// specifically as published or in-transit non-secret trust roots.
+func (s *materialCopySweep) keep(ctx context.Context, st materialReaderSource, dataDir string, wanted materialWanted) (keepAll, keepTrustRoot func(digest string, now time.Time) bool, err error) {
 	kept, err := s.holders.copiesKept(ctx, st, s.clusterID, filepath.Join(dataDir, materialCopiesDirectory))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	keys := make(map[string]bool, len(wanted.Items))
 	for _, item := range wanted.Items {
@@ -159,5 +213,5 @@ func (s *materialCopySweep) keep(ctx context.Context, st materialReaderSource, d
 	}
 	return func(digest string, now time.Time) bool {
 		return keys[digest] || kept(digest, now)
-	}, nil
+	}, kept, nil
 }

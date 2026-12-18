@@ -441,6 +441,7 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 	var lastInstalledDigest string
 	var lastObservedGrant store.ClusterMembershipGrant
 	for {
+		trustEpoch := a.singleMemberTrustEpoch()
 		err := requests.run(ctx, func(workCtx context.Context) error {
 			bundle, err := readEnrollmentBundle(a.cfg.DataDir, false)
 			if err != nil {
@@ -541,11 +542,21 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 						lastInstall = time.Time{}
 						lastInstalledDigest = ""
 					}
+					if a.singleMemberTrustClosed() && a.store.TransportAuthorizationEnabled() {
+						if err := a.store.RefreshTransportAuthorization(workCtx); err != nil {
+							lastFull = time.Time{}
+							lastInstall = time.Time{}
+							return err
+						}
+					}
 					lastFull = time.Now()
 					lastProbe = lastFull
 					return nil
 				}
 				full, probe := materialReplicationDue(time.Now(), interval, lastFull, lastProbe, sameMembers)
+				if !full && a.singleMemberTrustClosed() {
+					full = true
+				}
 				switch {
 				case full:
 					err = fullRun()
@@ -568,8 +579,9 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 			a.materialReplicationPassFailed(err)
 		} else if err == nil {
 			a.materialReplicationPassCompleted()
+			a.reopenSingleMemberTrust(trustEpoch)
 		}
-		if !waitForMaterialReplicationCycle(ctx, ticker.C, interval, err != nil) {
+		if !waitForMaterialReplicationCycle(ctx, ticker.C, interval, err != nil || a.singleMemberTrustClosed()) {
 			return
 		}
 	}

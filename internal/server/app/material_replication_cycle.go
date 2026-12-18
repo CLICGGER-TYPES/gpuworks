@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"gorm.io/gorm"
@@ -26,6 +27,25 @@ import (
 // verdict, so its pass closes and the next one forces an installation, as
 // before.
 func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, grant store.ClusterMembershipGrant, installedDigest string, sameMembers, forceInstall bool, carried materialVeto) error {
+	return a.replicateMaterialCycleWith(ctx, bundle, sourceID, sourceKey, expected, grant, installedDigest, sameMembers, forceInstall, carried,
+		checkMaterialReplicationRestart,
+		replicateRequiredMaterialsObserving,
+	)
+}
+
+func (a *App) replicateMaterialCycleWith(
+	ctx context.Context,
+	bundle *enrollmentBundle,
+	sourceID uint64,
+	sourceKey string,
+	expected store.ClusterIdentity,
+	grant store.ClusterMembershipGrant,
+	installedDigest string,
+	sameMembers, forceInstall bool,
+	carried materialVeto,
+	checkRestart func(context.Context, string, *store.Store, *enrollmentBundle, uint64, string, store.ClusterIdentity, store.ClusterMembershipGrant, *materialScanStability) (store.MaterialManifestRecord, error),
+	replicate func(context.Context, string, *store.Store, *enrollmentBundle, string, bool, *slog.Logger, func(context.Context) error, func(MaterialInventory) error, func(store.MaterialManifestRecord)) error,
+) error {
 	veto := carried
 	if err := ctx.Err(); err != nil {
 		return veto.result(err)
@@ -44,7 +64,7 @@ func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBund
 	// decision 3).
 	judgeOwn := false
 	if selfChecked {
-		pointer, err := checkMaterialReplicationRestart(ctx, a.cfg.DataDir, a.store, bundle, sourceID, sourceKey, expected, grant, &a.materialStability)
+		pointer, err := checkRestart(ctx, a.cfg.DataDir, a.store, bundle, sourceID, sourceKey, expected, grant, &a.materialStability)
 		judgeOwn = errors.Is(err, errMaterialOwnRewritten) || errors.Is(err, errMaterialRestartAlone)
 		a.logMaterialMembersPending(err)
 		if canceled := ctx.Err(); canceled != nil {
@@ -80,7 +100,12 @@ func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBund
 	if err := ctx.Err(); err != nil {
 		return veto.result(err)
 	}
-	err := replicateRequiredMaterialsObserving(ctx, a.cfg.DataDir, a.store, bundle, installedDigest, forceInstall, a.log, a.yieldWarmMaterialBatch,
+	if errors.Is(veto.err, errMaterialSSHHostKeysMalformed) {
+		// Never publish a corrupted ssh-hostkeys.json as the new trust root,
+		// whether found by the startup check (carried) or the periodic restart check.
+		return veto.result(nil)
+	}
+	err := replicate(ctx, a.cfg.DataDir, a.store, bundle, installedDigest, forceInstall, a.log, a.yieldWarmMaterialBatch,
 		func(inventory MaterialInventory) error {
 			now := time.Now()
 			// The periodic check judges this member's own material against
@@ -99,6 +124,10 @@ func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBund
 				if err != nil && materialReplicationFailureInvalidates(err) {
 					a.invalidateCandidateMaterialEligibility(closeMaterialCheck)
 					veto = veto.with(err, closeMaterialCheck)
+					if errors.Is(err, errMaterialSSHHostKeysMalformed) {
+						// Never publish a corrupted ssh-hostkeys.json as the new trust root.
+						return err
+					}
 				}
 			}
 			return nil

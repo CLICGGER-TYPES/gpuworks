@@ -95,6 +95,12 @@ type memberState struct {
 
 	closedBusinessMu sync.Mutex
 	closedBusiness   revocableBusiness
+	// singleMemberTrust enforces ADR 0148 decision 3 trust-root closure and
+	// automatic reopen on a single-member cluster runtime (including a seed
+	// freshly restored from backup); nil on standalone servers without
+	// enrollment and on closed multi-member runtimes (which use
+	// materialEligibility instead).
+	singleMemberTrust *singleMemberTrustClosure
 	// proofGrace keeps the installed generation through a proof that ran
 	// out with no verdict, refusing business and holding its controller
 	// stopped meanwhile (closed_business_grace.go). Each generation's

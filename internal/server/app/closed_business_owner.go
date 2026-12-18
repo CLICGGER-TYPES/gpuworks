@@ -71,7 +71,12 @@ func (a *App) closeBusinessAdmission(cause admissionCloseCause) {
 		return
 	}
 	// Any other close withdraws as before, and ends a grace window.
-	if a.store != nil {
+	if a.singleMemberTrust != nil {
+		a.singleMemberTrust.close(cause, a.store)
+		if a.store != nil {
+			a.store.ForgetConfirmedClusterMembership()
+		}
+	} else if a.store != nil {
 		a.store.SuspendBusinessWrites()
 		// A member connection must not be admitted from a list confirmed
 		// before this member's own admission closed, whatever closed it.

@@ -142,20 +142,52 @@ func (c *materialCompletion) sweepWith(ctx context.Context, st *store.Store, dat
 		}
 	}
 	var keep func(string, time.Time) bool
-	// secret are the master key and member identity digests the
-	// publications and transits list: never a data candidate, so a copy of
-	// one goes at once whatever names it (ADR 0148 decision 4).
+	// secret are the master key and member identity digests the publications,
+	// transits, revoked manifests, local secret files, peer-private index rows
+	// and PEM private key copies identify: never a data candidate, so a copy
+	// of one goes at once whatever names it (ADR 0148 decision 4).
 	var secret map[string]bool
+	var legacyPeerPrivateRows []store.MaterialReplica
 	if copies != nil {
-		kept, err := copies.keep(ctx, st, dataDir, wanted)
+		kept, keptByTrustRoot, err := copies.keep(ctx, st, dataDir, wanted)
 		if err != nil {
 			return nil, fmt.Errorf("read the published material manifests: %w", err)
 		}
+		localSecrets, err := localSecretDigests(data)
+		if err != nil {
+			return nil, fmt.Errorf("inspect local secret materials: %w", err)
+		}
+		nonCanonical, err := st.LegacyNonCanonicalMaterialReplicas(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("read legacy material replica index rows: %w", err)
+		}
+		for _, row := range nonCanonical {
+			if isPeerPrivateMaterialPath(row.Path) {
+				legacyPeerPrivateRows = append(legacyPeerPrivateRows, row)
+				if validMaterialDigest(row.Digest) {
+					localSecrets[row.Digest] = true
+				}
+			}
+		}
+		copies.holders.recordKnownSecrets(localSecrets)
 		secret = copies.holders.secretDigests(now)
 		keep = func(digest string, at time.Time) bool { return !secret[digest] && kept(digest, at) }
-		found, err := materialCopyCandidates(data, func(digest string) bool { return keep(digest, now) }, func(digest string) bool {
-			return !secret[digest] && (c.derivedKey(digest) || copies.holders.keptCopy(digest))
-		})
+		found, err := materialCopyCandidates(
+			data,
+			func(digest string) bool { return keep(digest, now) },
+			func(digest string) bool {
+				return !secret[digest] && (c.derivedKey(digest) || copies.holders.keptCopy(digest))
+			},
+			func(digest string) bool { return keptByTrustRoot(digest, now) },
+			func(digest string) {
+				secret[digest] = true
+				copies.holders.recordKnownSecrets(map[string]bool{digest: true})
+			},
+		)
+		if err != nil {
+			return nil, err
+		}
+		peerPrivateFiles, err := peerPrivateCopyCandidates(data)
 		if err != nil {
 			return nil, err
 		}
@@ -164,13 +196,14 @@ func (c *materialCompletion) sweepWith(ctx context.Context, st *store.Store, dat
 			still[item.Key] = true
 		}
 		for _, candidate := range found {
-			if digest, ok := materialCopyDigest(candidate.Path); ok {
+			if digest, ok := materialCopyDigest(candidate.Path); ok && !secret[digest] {
 				still[digest] = true
 			}
 		}
 		c.keepDerivedKeys(still)
 		copies.holders.keepKeptCopies(still)
 		candidates = append(candidates, found...)
+		candidates = append(candidates, peerPrivateFiles...)
 	}
 	var decided []string
 	if copiesOnly {
@@ -182,7 +215,29 @@ func (c *materialCompletion) sweepWith(ctx context.Context, st *store.Store, dat
 	} else {
 		decided = c.sweep.Decide(now, c.fullInterval(), candidates)
 	}
+	allSecretDigests := make([]string, 0, len(secret))
+	for digest := range secret {
+		if validMaterialDigest(digest) {
+			allSecretDigests = append(allSecretDigests, digest)
+		}
+	}
 	if len(decided) == 0 {
+		if copies != nil && (len(legacyPeerPrivateRows) > 0 || (copiesOnly && len(allSecretDigests) > 0)) {
+			hasSecretRows := len(legacyPeerPrivateRows) > 0
+			if !hasSecretRows && len(allSecretDigests) > 0 {
+				var checkErr error
+				hasSecretRows, checkErr = st.AnyMaterialReplicasForDigests(ctx, allSecretDigests)
+				if checkErr != nil {
+					return nil, fmt.Errorf("check secret material replica index rows: %w", checkErr)
+				}
+			}
+			if hasSecretRows {
+				if err := st.ForgetSecretMaterialReplicas(ctx, allSecretDigests, legacyPeerPrivateRows); err != nil {
+					return nil, fmt.Errorf("forget legacy secret material replica rows: %w", err)
+				}
+				c.unmarkIndexed(allSecretDigests)
+			}
+		}
 		return nil, nil
 	}
 	var fresh materialWanted
@@ -207,7 +262,7 @@ func (c *materialCompletion) sweepWith(ctx context.Context, st *store.Store, dat
 	stays := func(digest string) bool {
 		return !secret[digest] && (named[digest] || keep(digest, time.Now()) || copies.holders.heldSince(digest, now))
 	}
-	var files, copyPaths, copyDigests []string
+	var files, peerPrivateReplicaFiles, copyPaths, copyDigests, secretCopyDigests []string
 	// The canonical copy of a consumer file this cleanup removes stays until
 	// the next cleanup: a writer that reused that file and commits its row
 	// after the fresh read above gets it back from this copy at the next
@@ -216,6 +271,10 @@ func (c *materialCompletion) sweepWith(ctx context.Context, st *store.Store, dat
 	consumerGoes := map[string]bool{}
 	for _, name := range decided {
 		if _, isCopy := materialCopyDigest(name); !isCopy && !named[name] {
+			if strings.HasPrefix(name, materialCopiesDirectory+"/") {
+				peerPrivateReplicaFiles = append(peerPrivateReplicaFiles, name)
+				continue
+			}
 			files = append(files, name)
 			if key, ok := materialSweptConsumerKey(name); ok {
 				consumerGoes[key] = true
@@ -225,11 +284,41 @@ func (c *materialCompletion) sweepWith(ctx context.Context, st *store.Store, dat
 	for _, name := range decided {
 		if digest, isCopy := materialCopyDigest(name); isCopy && !stays(digest) && (secret[digest] || !consumerGoes[digest]) {
 			copyPaths = append(copyPaths, name)
-			copyDigests = append(copyDigests, digest)
+			if secret[digest] {
+				secretCopyDigests = append(secretCopyDigests, digest)
+			} else {
+				copyDigests = append(copyDigests, digest)
+			}
 		}
 	}
 	var errs []error
-	if len(copyDigests) > 0 {
+	if copies != nil {
+		toForgetSecrets := secretCopyDigests
+		needSecretForget := len(secretCopyDigests) > 0 || len(legacyPeerPrivateRows) > 0
+		if copiesOnly && len(allSecretDigests) > 0 {
+			toForgetSecrets = allSecretDigests
+			if !needSecretForget {
+				hasSecretRows, checkErr := st.AnyMaterialReplicasForDigests(ctx, allSecretDigests)
+				if checkErr != nil {
+					errs = append(errs, fmt.Errorf("check secret material replica index rows: %w", checkErr))
+					copyPaths = nil
+					peerPrivateReplicaFiles = nil
+				} else {
+					needSecretForget = hasSecretRows
+				}
+			}
+		}
+		if needSecretForget && len(errs) == 0 {
+			err := st.ForgetSecretMaterialReplicas(ctx, toForgetSecrets, legacyPeerPrivateRows)
+			c.unmarkIndexed(toForgetSecrets)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("forget secret material replica rows: %w", err))
+				copyPaths = nil
+				peerPrivateReplicaFiles = nil
+			}
+		}
+	}
+	if len(copyDigests) > 0 && len(errs) == 0 {
 		err := st.ForgetLocalMaterialCopies(ctx, copies.self, copyDigests)
 		// Rows forgotten or not, the completion writes a row again for a
 		// copy that stays.
@@ -242,6 +331,13 @@ func (c *materialCompletion) sweepWith(ctx context.Context, st *store.Store, dat
 	}
 	var removed []string
 	for _, name := range files {
+		if err := data.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+			continue
+		}
+		removed = append(removed, name)
+	}
+	for _, name := range peerPrivateReplicaFiles {
 		if err := data.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 			continue

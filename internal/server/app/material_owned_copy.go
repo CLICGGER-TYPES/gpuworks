@@ -30,11 +30,24 @@ func copyReceivedMaterialWithLink(ctx context.Context, source, target *os.Root, 
 	if err := ensureMaterialParent(target, name); err != nil {
 		return err
 	}
+	replaceExistingTOFU := false
 	if _, err := target.Lstat(name); err == nil {
 		if err := verifyRootMaterial(ctx, target, name, digest, size); err != nil {
-			return err
+			if name == sshHostKeysMaterialPath {
+				switch classifyReceivedSSHHostKeys(source, target, digest, size) {
+				case sshHostKeysReplaceKeepExisting:
+					return syncRootDir(target, path.Dir(name))
+				case sshHostKeysReplaceUpgrade:
+					replaceExistingTOFU = true
+				default:
+					return err
+				}
+			} else {
+				return err
+			}
+		} else {
+			return syncRootDir(target, path.Dir(name))
 		}
-		return syncRootDir(target, path.Dir(name))
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -175,10 +188,25 @@ func copyReceivedMaterialWithLink(ctx context.Context, source, target *os.Root, 
 		return err
 	}
 	linked := false
-	linkErr := link(ctx, target, stageName, name)
+	var linkErr error
+	if replaceExistingTOFU {
+		// Pure TOFU upgrade on ssh-hostkeys.json: atomically replace the older
+		// file with the verified superset staged in stageName (ADR 0148 decision 1).
+		linkErr = target.Rename(stageName, name)
+		if linkErr == nil {
+			stageRemoved = true
+		}
+	} else {
+		linkErr = link(ctx, target, stageName, name)
+	}
 	// Root.Link resolves two names. The checks on both sides detect replacement;
 	// they are not an atomic rename/ownership primitive against arbitrary writers.
-	afterLinkErr := checkStage()
+	var afterLinkErr error
+	if replaceExistingTOFU && linkErr == nil {
+		afterLinkErr = checkParents()
+	} else {
+		afterLinkErr = checkStage()
+	}
 	if linkErr != nil {
 		if afterLinkErr != nil {
 			return errors.Join(linkErr, afterLinkErr)

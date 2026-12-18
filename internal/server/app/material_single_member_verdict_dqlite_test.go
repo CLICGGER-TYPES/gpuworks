@@ -16,34 +16,39 @@ import (
 	"gpuworks.ai/gpuworks/internal/testenv"
 )
 
-// TestRestoredSeedAloneRecordsATrustRootVerdictAndKeepsServing: a restored
-// seed serves alone, as the single-member runtime serves it, until its
-// first joiner arrives. An agent override it published before the backup
-// is rewritten. Its material loop records the verdict with its cause and
-// publishes its own manifest again, and readyz and a business write answer
-// 200 before the verdict, after it and after the publication.
+// TestRestoredSeedAloneClosesOnTrustRootVerdictAndAutoReopens: a restored seed
+// serves alone in the single-member runtime until its first joiner arrives.
 //
-// It documents current behaviour, pending GWKS-1160 on what a trust-root
-// verdict should close in the single-member runtime: nothing there closes
-// today, since that runtime installs no business write barrier and no
-// closed business owner.
+//   - A pure TOFU append on ssh-hostkeys.json never closes business (GWKS-1163).
 //
-//	GPUWORKS_DQLITE_BIN=<gpuworks-dqlite> GPUWORKS_TEST_STRICT=1 CGO_ENABLED=0 \
-//	  go test -tags=dqlite,nosqlite3 ./internal/server/app -count=1 -run '^TestRestoredSeedAloneRecordsATrustRootVerdictAndKeepsServing$'
-func TestRestoredSeedAloneRecordsATrustRootVerdictAndKeepsServing(t *testing.T) {
+//   - A negative trust-root verdict (rewritten agent override or tampered
+//     trust root) closes business so readyz and business writes refuse instead
+//     of returning 200 (GWKS-1160, ADR 0148 decision 3).
+//
+//   - Once the trust root is republished/repaired and a subsequent clean
+//     verification pass succeeds, business automatically reopens (readyz and
+//     business writes resume 200) without requiring a process restart.
+//
+//     GPUWORKS_DQLITE_BIN=<gpuworks-dqlite> GPUWORKS_TEST_STRICT=1 CGO_ENABLED=0 \
+//     go test -tags=dqlite,nosqlite3 ./internal/server/app -count=1 -run '^TestRestoredSeedAloneClosesOnTrustRootVerdictAndAutoReopens$'
+func TestRestoredSeedAloneClosesOnTrustRootVerdictAndAutoReopens(t *testing.T) {
 	requireServedDatabaseHelper(t)
 	t.Setenv("GPUWORKS_MASTER_SECRET", "")
 	start, end := testenv.ReserveEnginePorts(t)
 	ports := proto.PortRange{Start: start, End: end}
 	seed, second, third := newServedMember(t, "seed", ports), newServedMember(t, "second", ports), newServedMember(t, "third", ports)
 	seed.seed(t)
-	// An agent override the operator put in place on the seed: a trust
-	// root its manifest lists.
+	// An agent override and an initial ssh-hostkeys.json on the seed: both are
+	// trust roots its manifest lists.
 	override := filepath.Join(seed.cfg.DataDir, "dl", "tiny-agent")
 	if err := os.MkdirAll(filepath.Dir(override), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(override, []byte("an agent override"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hostKeys := filepath.Join(seed.cfg.DataDir, "ssh-hostkeys.json")
+	if err := os.WriteFile(hostKeys, []byte(`{"10.0.0.1:22":"SHA256:seed-host-1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	formServedCluster(t, seed, second, third)
@@ -82,6 +87,16 @@ func TestRestoredSeedAloneRecordsATrustRootVerdictAndKeepsServing(t *testing.T) 
 			t.Errorf("a business write %s: %d %s, want it to commit", when, status, body)
 		}
 	}
+	closed := func(when string) {
+		t.Helper()
+		if got := seed.ready(); got == http.StatusOK {
+			t.Errorf("readyz %s: %d, want non-200 refusal while closed", when, got)
+		}
+		status, _, body := seed.callOnce(t, http.MethodPost, "/api/v1/apikeys", map[string]any{"name": "write " + when})
+		if status == http.StatusOK || status == http.StatusCreated {
+			t.Errorf("a business write %s: %d %s, want refusal while closed", when, status, body)
+		}
+	}
 
 	// The loop's first pass after the start: the restart check, then the
 	// full pass that publishes this member's own manifest.
@@ -93,24 +108,41 @@ func TestRestoredSeedAloneRecordsATrustRootVerdictAndKeepsServing(t *testing.T) 
 		t.Fatalf("the restored seed closed before its trust roots changed:\n%s", grepLog(t, seed.log, "caller="))
 	}
 
-	// The agent override is rewritten, long enough ago that it is not still
-	// being written.
-	if err := os.WriteFile(override, []byte("a rewritten agent override"), 0o600); err != nil {
+	// Pure TOFU append on ssh-hostkeys.json must NOT close business (GWKS-1163).
+	if err := os.WriteFile(hostKeys, []byte(`{"10.0.0.1:22":"SHA256:seed-host-1","10.0.0.2:22":"SHA256:seed-host-2"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(override, old, old); err != nil {
+	if err := os.Chtimes(hostKeys, old, old); err != nil {
 		t.Fatal(err)
 	}
-	servedEventually(t, "the verdict on the rewritten agent override", 8*time.Minute, func() bool {
-		return logged("closed business admission invalidated")
+	serving("after pure ssh-hostkeys.json TOFU append")
+	if logged(`caller=material_`) {
+		t.Fatalf("pure ssh-hostkeys.json TOFU append closed the restored seed:\n%s", grepLog(t, seed.log, "caller="))
+	}
+
+	// Tamper with a trust root (malformed ssh-hostkeys.json) -> closes business
+	// and stays closed until repaired.
+	if err := os.WriteFile(hostKeys, []byte(`{"10.0.0.1:22":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(hostKeys, old, old); err != nil {
+		t.Fatal(err)
+	}
+	servedEventually(t, "the verdict closing the restored seed", 8*time.Minute, func() bool {
+		return logged("closed business admission invalidated") && seed.ready() != http.StatusOK
 	})
-	serving("after the verdict")
-	servedEventually(t, "the seed's publication after the verdict", 8*time.Minute, func() bool {
-		return logged("cluster material republished after a verdict")
+	closed("after negative trust-root verdict")
+
+	// Repair the trust root -> member automatically reopens without restart.
+	if err := os.WriteFile(hostKeys, []byte(`{"10.0.0.1:22":"SHA256:seed-host-1","10.0.0.2:22":"SHA256:seed-host-2"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	servedEventually(t, "the restored seed automatically reopening after trust-root repair", 8*time.Minute, func() bool {
+		return logged("single-member business admission reopened") && seed.ready() == http.StatusOK
 	})
-	serving("after the publication")
-	t.Logf("the restored seed's closes and publications:\n%s", grepLog(t, seed.log, "closed business admission", "republished after a verdict", "material outcome"))
+	serving("after automatic reopen")
+	t.Logf("the restored seed's closes and reopens:\n%s", grepLog(t, seed.log, "closed business admission", "single-member business admission reopened", "republished after a verdict", "material outcome"))
 }
 
 // grepLog returns the lines of the log at path that contain any of texts.

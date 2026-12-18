@@ -50,11 +50,21 @@ func judgeOwnMaterialAgainstPublication(dataDir string, inventory MaterialInvent
 	if err != nil {
 		return err
 	}
-	if stability != nil {
-		differing, err := materialFilesDifferingFromPublication(dataDir, inventory, manifest)
-		if err != nil {
-			return err
+	differing, err := materialFilesDifferingFromPublication(dataDir, inventory, manifest)
+	if err != nil {
+		return err
+	}
+	tofuAppend, sshHostKeysMalformed, err := judgeSSHHostKeysTOFU(dataDir, replicaRoot, differing, manifest)
+	if err != nil {
+		return err
+	}
+	if tofuAppend {
+		if stability != nil {
+			stability.judge(nil)
 		}
+		return errMaterialSSHHostKeysTOFUAppend
+	}
+	if stability != nil {
 		if len(differing) > 0 {
 			stable, _ := stability.judge(differing)
 			if len(stable) == 0 {
@@ -63,6 +73,9 @@ func judgeOwnMaterialAgainstPublication(dataDir string, inventory MaterialInvent
 		} else {
 			stability.judge(nil)
 		}
+	}
+	if sshHostKeysMalformed {
+		return errMaterialSSHHostKeysMalformed
 	}
 	// Bytes the publication does not name have no canonical copy yet, as
 	// after an offline edit of this member's own files; that is the

@@ -63,3 +63,36 @@ func materialCopyPath(path, digest string) bool {
 	prefix := filepath.Dir(path)
 	return filepath.Base(path) == digest && filepath.Base(prefix) == digest[:2] && filepath.Base(filepath.Dir(prefix)) == "material-replicas"
 }
+
+// ForgetSecretMaterialReplicas removes every material_replicas index row
+// naming any secret digest in secretDigests (across all members, including
+// revoked members, since no member may retain a replica index entry for a
+// master key or member identity under ADR 0148 decisions 1 and 4) as well as
+// any legacy peer-private path rows in legacyRows. All deletions commit in one
+// serving-phase transaction.
+func (s *Store) ForgetSecretMaterialReplicas(ctx context.Context, secretDigests []string, legacyRows []MaterialReplica) error {
+	for _, digest := range secretDigests {
+		if !materialDigest(digest) {
+			return errors.New("forgetting secret material replicas requires digests")
+		}
+	}
+	if len(secretDigests) == 0 && len(legacyRows) == 0 {
+		return nil
+	}
+	secretDigests = slices.Sorted(slices.Values(secretDigests))
+	secretDigests = slices.Compact(secretDigests)
+	return s.servingClusterWriteTransaction(ctx, func(tx *gorm.DB) error {
+		for start := 0; start < len(secretDigests); start += materialForgetBatch {
+			chunk := secretDigests[start:min(start+materialForgetBatch, len(secretDigests))]
+			if err := tx.Where("digest IN ?", chunk).Delete(&MaterialReplica{}).Error; err != nil {
+				return err
+			}
+		}
+		for _, row := range legacyRows {
+			if err := tx.Where("digest = ? AND member_id = ?", row.Digest, row.MemberID).Delete(&MaterialReplica{}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

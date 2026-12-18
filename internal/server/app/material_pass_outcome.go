@@ -83,8 +83,9 @@ func materialPassOutcomeOf(err error) materialPassOutcome {
 	var noOrigin *materialMemberWithoutOrigin
 	var rewritten *materialLocalDigestMismatch
 	switch {
-	case errors.Is(err, errMaterialInventoryUnpublished), errors.Is(err, errMaterialRestartAlone):
-		// Nothing to compare: an earlier version's publication, or no peer.
+	case errors.Is(err, errMaterialInventoryUnpublished), errors.Is(err, errMaterialRestartAlone), errors.Is(err, errMaterialSSHHostKeysTOFUAppend):
+		// Nothing to compare: an earlier version's publication, no peer, or a
+		// pure TOFU append on ssh-hostkeys.json awaiting republication (ADR 0148 decision 1).
 		return passPendingUnpublished
 	case errors.As(err, &pending):
 		return passPendingMember
@@ -122,5 +123,6 @@ func materialPassVerdict(err error) bool {
 	var missing *materialsMissingError
 	var receiver *materialReceiverStatus
 	return errors.As(err, &refusal) || errors.As(err, &missing) || errors.As(err, &receiver) ||
-		errors.Is(err, errMaterialTransferDigestMismatch) || errors.Is(err, errMaterialRestartUnpublishedBytes)
+		errors.Is(err, errMaterialTransferDigestMismatch) || errors.Is(err, errMaterialRestartUnpublishedBytes) ||
+		errors.Is(err, errMaterialSSHHostKeysMalformed)
 }

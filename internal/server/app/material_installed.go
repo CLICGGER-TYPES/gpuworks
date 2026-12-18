@@ -84,7 +84,12 @@ func checkInstalledMaterialManifestWithProgress(ctx context.Context, receiver *m
 				if errors.Is(err, os.ErrNotExist) {
 					return fmt.Errorf("installed %s material %s: %w (%v)", file.Class, file.Path, errMaterialNotInstalled, err)
 				}
-				return fmt.Errorf("installed %s material %s differs: %w", file.Class, file.Path, err)
+				if file.Path == sshHostKeysMaterialPath && isInstalledSSHHostKeysTOFUAppend(ctx, target, receiver.root, file) {
+					// ADR 0148 decision 1: local ssh-hostkeys.json preserves every
+					// published binding unchanged and only appends new host keys.
+				} else {
+					return fmt.Errorf("installed %s material %s differs: %w", file.Class, file.Path, err)
+				}
 			}
 		default:
 			return fmt.Errorf("unknown installed material class %q", file.Class)

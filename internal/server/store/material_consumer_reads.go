@@ -76,6 +76,49 @@ func (s *Store) AdmittedMaterialManifests(ctx context.Context, clusterID string)
 	return rows, err
 }
 
+// ClusterMaterialManifests returns every published manifest pointer of
+// clusterID, including sources whose admission was revoked. Holders use it
+// only to discover secret digests that must never be kept or served; revoked
+// sources' manifests and entries are never served (ADR 0148 decisions 1 and 4).
+func (s *Store) ClusterMaterialManifests(ctx context.Context, clusterID string) ([]MaterialManifestRecord, error) {
+	var rows []MaterialManifestRecord
+	err := s.db.WithContext(ctx).
+		Where("cluster_id = ?", clusterID).
+		Find(&rows).Error
+	return rows, err
+}
+
+// LegacyNonCanonicalMaterialReplicas lists material_replicas rows whose path
+// does not lie under a material-replicas/ canonical copy directory. Startup
+// cleanup inspects these rows to identify and purge legacy peer-private index
+// entries even when no parseable manifest labels them (ADR 0148 decision 4).
+func (s *Store) LegacyNonCanonicalMaterialReplicas(ctx context.Context) ([]MaterialReplica, error) {
+	var rows []MaterialReplica
+	err := s.db.WithContext(ctx).
+		Where("path NOT LIKE ?", "%/material-replicas/%").
+		Find(&rows).Error
+	return rows, err
+}
+
+// AnyMaterialReplicasForDigests reports whether any member holds a
+// material_replicas row for any digest in digests.
+func (s *Store) AnyMaterialReplicasForDigests(ctx context.Context, digests []string) (bool, error) {
+	if len(digests) == 0 {
+		return false, nil
+	}
+	for start := 0; start < len(digests); start += materialForgetBatch {
+		chunk := digests[start:min(start+materialForgetBatch, len(digests))]
+		var n int64
+		if err := s.db.WithContext(ctx).Model(&MaterialReplica{}).Where("digest IN ?", chunk).Limit(1).Count(&n).Error; err != nil {
+			return false, err
+		}
+		if n > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // MaterialHolder is one member that may hold the bytes of one digest.
 type MaterialHolder struct {
 	Digest   string

@@ -13,11 +13,19 @@ import (
 // manifest and its current consumer references before calling this checker.
 // The derived Files set is only an installed-path proof, never a wire manifest.
 func checkCandidateInstalledMaterialSets(ctx context.Context, receiver *materialReceiver, manifests map[uint64]materialManifest) error {
-	if err := ctx.Err(); err != nil {
+	consumer, err := mergeCandidateInstalledMaterialSets(ctx, receiver, manifests)
+	if err != nil {
 		return err
 	}
+	return checkInstalledMaterialManifest(ctx, receiver, consumer)
+}
+
+func mergeCandidateInstalledMaterialSets(ctx context.Context, receiver *materialReceiver, manifests map[uint64]materialManifest) (materialManifest, error) {
+	if err := ctx.Err(); err != nil {
+		return materialManifest{}, err
+	}
 	if len(manifests) == 0 {
-		return errors.New("installed material sources are incomplete")
+		return materialManifest{}, errors.New("installed material sources are incomplete")
 	}
 	consumer := materialManifest{}
 	seen := make(map[materialManifestFile]bool)
@@ -25,18 +33,34 @@ func checkCandidateInstalledMaterialSets(ctx context.Context, receiver *material
 	for _, sourceID := range slices.Sorted(maps.Keys(manifests)) {
 		for _, file := range manifests[sourceID].Files {
 			if err := ctx.Err(); err != nil {
-				return err
+				return materialManifest{}, err
 			}
 			// Identity bytes belong to the source, but their metadata must still
 			// pass the original installed check before exclusion.
 			if !validMaterialConsumerPath(file.Class, file.Path) || !validMaterialDigest(file.SHA256) || file.Bytes <= 0 || file.Bytes > maxMaterialReplicaBytes {
-				return errors.New("installed material check received an invalid manifest entry")
+				return materialManifest{}, errors.New("installed material check received an invalid manifest entry")
 			}
 			if file.Class == MaterialMemberIdentity {
 				continue
 			}
 			if prior, exists := paths[file.Path]; exists && (prior.SHA256 != file.SHA256 || prior.Bytes != file.Bytes) {
-				return errors.New("source material consumer paths disagree on bytes")
+				if receiver != nil && file.Path == sshHostKeysMaterialPath {
+					if superset, ok := sshHostKeysTOFUOrdered(ctx, receiver.root, prior, file); ok {
+						if superset != prior {
+							delete(seen, prior)
+							seen[superset] = true
+							paths[file.Path] = superset
+							for i := range consumer.Files {
+								if consumer.Files[i].Path == file.Path {
+									consumer.Files[i] = superset
+									break
+								}
+							}
+						}
+						continue
+					}
+				}
+				return materialManifest{}, errors.New("source material consumer paths disagree on bytes")
 			}
 			if seen[file] {
 				continue
@@ -48,5 +72,5 @@ func checkCandidateInstalledMaterialSets(ctx context.Context, receiver *material
 			consumer.Files = append(consumer.Files, file)
 		}
 	}
-	return checkInstalledMaterialManifest(ctx, receiver, consumer)
+	return consumer, nil
 }
