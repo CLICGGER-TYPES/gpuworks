@@ -125,6 +125,7 @@ Consequences: console upgrades have one more refusal (`SERVER_UPGRADE_START_PREF
 ## Proposed amendment (2026-12-14) for importing one inference spec across channels
 
 - **Channels and permissions (decisions 4 and 5)** Members with `templates.read` can explicitly browse any known channel. Importing requires `templates.manage`. It saves the user spec, its dependencies and origin while preserving the installation channel and the official catalog.
+- **Template sources** The server uses the installation's published sources and verification keys when available. If the installation has no online update channel, only explicit requests to browse or import individual specs use the community sources and keys, with the server's existing outbound network settings. The 2026-12-02 decision still applies to server upgrades and whole-catalog updates.
 - **Checks (decision 6)** `auto_check_updates` controls automatic checks only. Explicit browsing is throttled independently per channel, sends no fleet report and leaves system update times and results unchanged. Import verifies the signature again. A changed digest requires renewed confirmation.
 - **Channel selection (decision 6)** Listing channels and the default selection uses only local information. An offline server cannot confirm that a saved link still points to the latest compatible package. The channels API therefore omits download links, and builds no longer embed them.
 
@@ -148,4 +149,4 @@ Consequences: console upgrades have one more refusal (`SERVER_UPGRADE_START_PREF
 
 <!-- translation-source-sha256: d1f8cefd78039cc572062cff960f04af0968e43a4e82a918164f467307eab2e7 ## Supplement (2026-12-09): A Console Upgrade Preflights the New Release's Start Before It Stops the Service -->
 
-<!-- translation-source-sha256: 7c84b718938fd733264b60c61a3aa7907978c1c8d072d53b62fcb9f6a56e67ae ## Proposed amendment (2026-12-14) for importing one inference spec across channels -->
+<!-- translation-source-sha256: ca7e8b91b6d28ffa4017395ea3db4fbeb3ca75b8268226a46737002875bd0c18 ## Proposed amendment (2026-12-14) for importing one inference spec across channels -->

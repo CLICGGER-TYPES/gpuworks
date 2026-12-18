@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,6 +21,41 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+func TestTemplateChannelsWithoutUpdateChannel(t *testing.T) {
+	run, asked, _ := noChannelRun(t)
+	const base = "/api/v1/inference-templates/channels"
+	rec := run.do("GET", base, "", "")
+	var choices dto.TemplateChannels
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &choices) != nil ||
+		!slices.Equal(choices.Channels, distribution.Channels) || choices.DefaultChannel != "release" {
+		t.Fatalf("template channels: %d %s", rec.Code, rec.Body)
+	}
+	if got := asked(); len(got) != 0 {
+		t.Fatalf("listing channel names contacted %v", got)
+	}
+
+	// This installation's transport refuses every request. Only explicit
+	// browsing should reach the community indexes, without a fleet report.
+	for _, channel := range choices.Channels {
+		rec := run.do("GET", base+"/"+channel, "", "")
+		if rec.Code != 502 || !strings.Contains(rec.Body.String(), ErrorUpdateSourcesUnavailable) {
+			t.Fatalf("browse %s: %d %.300s", channel, rec.Code, rec.Body.String())
+		}
+		requests := asked()
+		for _, source := range distribution.DefaultSources {
+			if !slices.Contains(requests, source+"/"+channel+"/index.json") {
+				t.Fatalf("missing plain %s index request to %s: %v", channel, source, requests)
+			}
+		}
+	}
+	if status := getUpdateStatus(t, run); status.HasChannel || status.UnavailableReason != distribution.ReasonNoChannel {
+		t.Fatal("browsing enabled an update channel")
+	}
+	if got := asked(); len(got) != len(choices.Channels)*len(distribution.DefaultSources) {
+		t.Fatalf("unexpected requests: %v", got)
+	}
+}
 
 func TestOnlineTemplatesRejectInvalidPublicationsBeforeImport(t *testing.T) {
 	run := newOfficialCatalogRun(t)
@@ -33,8 +69,6 @@ func TestOnlineTemplatesRejectInvalidPublicationsBeforeImport(t *testing.T) {
 			t.Fatalf("want %d/%s, got %d: %.300s", status, code, rec.Code, rec.Body.String())
 		}
 	}
-	run.deps.Outside.Channel = &distribution.Client{NoChannel: true}
-	check("", 409, ErrorUpdateNoChannel)
 	source := newTestChannel(t)
 	run.useChannel(source)
 	check("/nightly", 404, ErrorUpdateNotPublished)
