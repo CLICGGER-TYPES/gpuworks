@@ -56,10 +56,10 @@ func (a *App) SeedHistory(ctx context.Context, h History) error {
 	if err := a.store.AddUsage(ctx, acc.TakeUsage()); err != nil {
 		return err
 	}
-	if err := a.ops.stats.AddQuality(ctx, acc.TakeQuality()); err != nil {
+	if err := a.store.AddQuality(ctx, acc.TakeQuality()); err != nil {
 		return err
 	}
-	if err := a.ops.stats.AddGPUs(ctx, h.GPUs, h.GPUModels); err != nil {
+	if err := a.store.AddGPUs(ctx, h.GPUs, h.GPUModels); err != nil {
 		return err
 	}
 	if err := a.ops.stats.AddGPUTime(ctx, h.GPUTime, h.Capacity); err != nil {

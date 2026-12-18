@@ -130,17 +130,18 @@ func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
 	}
 	if a.obs != nil {
 		workers = append(workers,
-			leaderterm.Every("ops_statistics", "keeps this member's own stats.db (flushes, roll-ups, retention); the token usage this member served is usage_flush's, the replicated roll-up and retention usage_rollup's", a.ops.run),
+			leaderterm.Every("ops_statistics", "flushes this member's quality and GPU deltas to the replicated store, imports legacy local stats.db rows once, and maintains this member's local stats.db (analytics card time), metrics.db and logs.db (ADR 0120 decisions 4.3 and 4.4)", a.ops.run),
 			leaderterm.Every("usage_flush", "adds the token usage of the requests this member served each minute as one metering writer, each member its own increments, so an hour closes once every member has written it", a.ops.runTokenWrites),
-			leaderterm.Every("ops_scheduling_replay", "rebuilds this member's in-memory scheduling activity from the event log", a.ops.replayScheduling),
 			// The server's own error-level slog records become searchable
 			// server-source logs instead of living only in the process's
 			// rotated file.
 			leaderterm.Every("self_logs", "keeps this member's own server log, which no other member holds", func(ctx context.Context) { a.obs.RunSelfLogs(ctx, a.selfLog) }),
-			// The replicated token usage's day roll-ups, retention and the
-			// one-off fill from the request log: one member writes them.
+			// The replicated token usage, quality, GPU utilization and
+			// scheduling activity maintenance: term-start event replay,
+			// historical scheduling recomputation, scheduling hour writes,
+			// day roll-ups and retention (ADR 0120 decisions 4.3 and 4.4).
 			leaderterm.Leader("usage_rollup",
-				leaderterm.Resumes("the finished days not yet rolled up (usage_rolled_days), looked for again from the retention's start by each term"),
+				leaderterm.Resumes("the finished days not yet rolled up (usage_rolled_days, stats_rolled_days) looked for again from the retention's start, and scheduling activity replayed from the replicated event log clamped to the event retention cutoff on each term start"),
 				a.ops.runUsageMaintenance),
 			// The minute's card time sample, metered and for stats.db, and
 			// the closing of metering hours (ADR 0103 decision 2).

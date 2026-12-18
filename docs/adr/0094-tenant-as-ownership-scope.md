@@ -89,7 +89,7 @@ GPUWorks 跑在 SQLite 与 dqlite 上，没有行级安全，隔离只能做在 
    | 一个租户一个数据库 | 不做，除非有物理隔离的硬要求 | 平台数据必须跨租户，只能是「租户数据分库、平台数据共用」的混合形态，而且是装机时的决定，不是运行期开关；隔离做在 Store 边界后，它只是句柄背后的实现 |
 
 9. **约束从本 ADR 起对所有新代码生效**，与实施进度无关。现有的每个核心实体类型（`internal/server/store` 里 87 个，第 1 步再加上 `Tenant`；`store/zstack/cloud` 里 2 个，加上 `store/pstate` 的推送状态表）都在下面三份清单之一里，清单是封闭的（[ADR 0099](0099-resource-ownership-classified.md) 决策 1 已把「第 2 步分类」的类型分好：`APIKeyDeployment` 与另外 7 个类型成为从父行得出租户的子表，18 个改归平台数据，`ClientRequestClaim` 删除；按类型的现行清单在 `scripts/check_architecture.sh`，`store` 里今天是 88 个类型；下面保留本 ADR 当时的清单）：
-   - **租户数据，步骤已定**：`User`、`UserIdentity`（第 1 步）；`APIKey`、`APIKeyDeployment`（第 2 步）；`ManagementSession`、`PlatformToken`、`SignInTicket`（第 3 步）；`MFAFactor`、`TOTPFactor`、`MFAChallenge`（[ADR 0143](0143-multi-factor-sign-in.md)，建表即带租户）。
+   - **租户数据，步骤已定**：`User`、`UserIdentity`（第 1 步）；`APIKey`、`APIKeyDeployment`（第 2 步）；`ManagementSession`、`PlatformToken`、`SignInTicket`（第 3 步）；`MFAFactor`、`TOTPFactor`、`MFAChallenge`（[ADR 0143](0143-multi-factor-sign-in.md)，建表即带租户）；`CardTimeHourly`、`CardTimeDaily`（[ADR 0103](0103-metering-facts.md)，建表即带租户）；`QualityHourly`、`QualityDaily`、`SchedDeploymentHourly`、`SchedDeploymentDaily`（[ADR 0120](0120-member-local-data-in-a-cluster.md) 决策 4.3，建表即带租户）。
    - **平台数据**：
      - 节点、硬件与节点上的访问：`Node`、`GPU`、`CardHealthEpisode`、`DeletedNode`、`AgentUpgradeRun`、`AgentUpgradeItem`、`NodeSSHCredential`、`PlatformSSHKey`；
      - 节点所在的集群与云厂商接入：`KubeCluster`、`KubeClusterPool`、`SlurmCluster`、`SlurmGPUNode`、`Provider`、`ProviderInstance`、`ProviderBootstrapToken`，以及 `store/zstack/cloud` 的 `CloudHost`、`CloudResourceLease`（ZStack Cloud 云主机的发现快照与云主机上资源的预留，和节点一样由多个租户的部署共用）；
@@ -98,7 +98,8 @@ GPUWorks 跑在 SQLite 与 dqlite 上，没有行级安全，隔离只能做在 
      - 调度策略与整台安装的设置：`PriorityClass`、`Setting`、`AIConfig`；
      - 插件信任、版本标记与推送状态：`PluginFloor`、`PluginMarker`、`PluginRevocation`、`PluginTrustRoot`、`PluginTrustSerial`，以及 `pstate.Models()` 列出的全部推送状态表（扩展推的表种类，如 `node_holds`、`availability`）；
      - 租户本身：`Tenant`（`tenants` 表，第 1 步建立；一行就是一个租户，不属于任何租户）；
-     - 迁移记录与已退役的表：`SchemaMigration`、`DataStep`（一次性数据步骤的记录）、`NamespaceMigration`、`Profile`。
+     - 迁移记录与已退役的表：`SchemaMigration`、`DataStep`（一次性数据步骤的记录）、`NamespaceMigration`、`Profile`；
+     - 复制库里的平台级统计汇总与簿记：`GPUHourly`、`GPUDaily`、`GPUNodeHourly`、`GPUNodeDaily`、`GPUModelHourly`、`GPUModelDaily`、`SchedReasonHourly`、`SchedReasonDaily`、`SchedCardHourly`、`SchedCardDaily`、`StatsRolledDay`、`StatsRollupState`、`StatsLocalImport`（[ADR 0120](0120-member-local-data-in-a-cluster.md) 决策 4.3）。
    - **第 2 步分类，在那之前按租户数据对待**：`Deployment`、`DeploymentNodeRequirement`、`DeletedDeployment`、`Instance`、`InstanceEvent`、`InstanceModelFile`、`LifecycleSchedule`、`Model`、`ModelFile`、`InferenceModel`、`InferenceSpecRow`、`Image`、`ImageNode`、`ImageSeries`、`PullSourceRule`、`PullSourceRuleEndpoint`、`PullSourceRuleRequirement`、`PullProxy`、`PullProxyRequirement`、`SyncGroup`、`SyncGroupRequirement`、`SourceCredential`、`Batch`、`BatchFile`、`BatchMetadata`、`BatchResultSegment`、`BenchmarkRun`、`BenchmarkPoint`、`UsageHourly`、`UsageDaily`、`UsageRolledDay`、`UsageRollupState`、`NoticeRead`、`ClientRequestClaim`、`TerminalSession`（每行记着打开终端的用户，第 2 步决定它跟着用户归租户、还是作为平台的审计记录留在平台、再按调用方限定范围）。
    - 扩展自己的表（`Host.Tables()`、命名空间迁移建的表）不是核心表，不在这三份清单里：它们的归属由拥有它的扩展说明；存租户数据的，按租户 id 存。
    - `settings` 里将来属于租户的那部分（如登录策略）在第 3 步拆出。（[ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md) 决策 9.2 修订：第 3 步不拆；登录策略在 `server.yaml`，不在 `settings`。）

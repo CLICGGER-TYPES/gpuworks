@@ -3,22 +3,19 @@ package schedactivity
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/statsdb"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type rig struct {
-	st    *store.Store
-	stats *statsdb.Store
-	svc   *Service
-	now   time.Time
+	st  *store.Store
+	svc *Service
+	now time.Time
 }
 
 func newRig(t *testing.T) *rig {
@@ -28,14 +25,9 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	stats, err := statsdb.Open(filepath.Join(t.TempDir(), "stats.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = stats.Close() })
-	r := &rig{st: st, stats: stats, now: time.Date(2026, 10, 31, 12, 30, 0, 0, time.UTC)}
+	r := &rig{st: st, now: time.Date(2026, 10, 31, 12, 30, 0, 0, time.UTC)}
 	retention := store.DefaultDataRetention(72*time.Hour, "UTC")
-	r.svc = &Service{Tracker: NewTracker(), Store: st, Stats: stats, Retention: func() store.DataRetention { return retention }, Now: func() time.Time { return r.now }}
+	r.svc = &Service{Tracker: NewTracker(), Store: st, Retention: func() store.DataRetention { return retention }, Now: func() time.Time { return r.now }}
 	r.svc.Tracker.Ready(r.now.Add(-replayReach).UnixMilli(), 0)
 	return r
 }
@@ -88,9 +80,9 @@ func TestActivityAddsStoredHoursToTheMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := r.now.Add(-3 * 24 * time.Hour).Truncate(time.Hour)
-	if err := r.stats.ReplaceSchedulingHours(ctx, []statsdb.SchedulingHour{{
+	if err := r.st.ReplaceSchedulingHours(ctx, []store.SchedulingHour{{
 		HourMS: old.UnixMilli(), Reasons: map[string]int64{"idle_yield": 4, "queued": 2},
-		Cards: []statsdb.SchedulingCard{{NodeUUID: node.UUID, GPU: 3, Switches: 5}, {NodeUUID: "gone-node", GPU: 0, Switches: 1}},
+		Cards: []store.SchedulingCard{{NodeUUID: node.UUID, GPU: 3, Switches: 5}, {NodeUUID: "gone-node", GPU: 0, Switches: 1}},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -154,16 +146,16 @@ func TestFlushWritesFinishedHoursOnce(t *testing.T) {
 	if err := r.svc.Flush(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	hourly, _, err := r.stats.RowCount(ctx, statsdb.KindScheduling)
+	hourly, _, err := r.st.StatsRowCounts(ctx, store.StatsKindScheduling)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := r.stats.SchedulingDeployments(ctx, statsdb.Range{From: hourStart.UnixMilli(), To: hourStart.Add(time.Hour).UnixMilli()})
-	if err != nil || len(rows) != 1 || rows[0] != (statsdb.SchedulingDeployment{DeploymentID: dep.ID, AwakeSeconds: 1200, PresentSeconds: 3600, Yielded: 1}) {
+	rows, err := r.st.SchedulingDeploymentsAcrossTenants(ctx, store.StatsRange{From: hourStart.UnixMilli(), To: hourStart.Add(time.Hour).UnixMilli()})
+	if err != nil || len(rows) != 1 || rows[0] != (store.SchedulingDeployment{DeploymentID: dep.ID, AwakeSeconds: 1200, PresentSeconds: 3600, Yielded: 1}) {
 		t.Fatalf("deployment hour = %+v %v", rows, err)
 	}
 	// The hour before: awake throughout, no event.
-	before, _ := r.stats.SchedulingDeployments(ctx, statsdb.Range{From: hourStart.Add(-time.Hour).UnixMilli(), To: hourStart.UnixMilli()})
+	before, _ := r.st.SchedulingDeploymentsAcrossTenants(ctx, store.StatsRange{From: hourStart.Add(-time.Hour).UnixMilli(), To: hourStart.UnixMilli()})
 	if len(before) != 1 || before[0].AwakeSeconds != 3600 {
 		t.Fatalf("hour before = %+v", before)
 	}
@@ -172,14 +164,14 @@ func TestFlushWritesFinishedHoursOnce(t *testing.T) {
 	if err := r.svc.Flush(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	if again, _, _ := r.stats.RowCount(ctx, statsdb.KindScheduling); again != hourly {
+	if again, _, _ := r.st.StatsRowCounts(ctx, store.StatsKindScheduling); again != hourly {
 		t.Fatalf("a second flush in the hour wrote %d rows, had %d", again, hourly)
 	}
 	// The last flush writes the hour in progress.
 	if err := r.svc.Flush(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	current, _ := r.stats.SchedulingReasons(ctx, statsdb.Range{From: r.now.Truncate(time.Hour).UnixMilli(), To: r.now.UnixMilli()})
+	current, _ := r.st.SchedulingReasons(ctx, store.StatsRange{From: r.now.Truncate(time.Hour).UnixMilli(), To: r.now.UnixMilli()})
 	if len(current) != 1 || current[0].Reason != "idle_yield" || current[0].Events != 1 {
 		t.Fatalf("hour in progress = %+v", current)
 	}

@@ -26,7 +26,8 @@ const DefaultTenantSlug = "default"
 // decision 1). The list only grows: the checks of decision 5 and the raw
 // inserts below look a table up here.
 var tenantOwnedTables = []string{"users", "user_identities", "deployments", "deleted_deployments", "instances", "api_keys", "batches", "batch_files", "benchmark_runs", "usage_hourly", "usage_daily",
-	"management_sessions", "platform_tokens", "sign_in_tickets", "mfa_factors", "mfa_totp_factors", "mfa_challenges", "card_time_hourly", "card_time_daily"}
+	"management_sessions", "platform_tokens", "sign_in_tickets", "mfa_factors", "mfa_totp_factors", "mfa_challenges", "card_time_hourly", "card_time_daily",
+	"quality_hourly", "quality_daily", "sched_deployment_hourly", "sched_deployment_daily"}
 
 // tenantChildTable is a tenant child table (ADR 0099 decision 2): its rows
 // store no tenant_id and belong to the tenant of the parent rows their

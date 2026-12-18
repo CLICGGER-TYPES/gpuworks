@@ -844,6 +844,8 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `scheduling_activity.go` `LiveCardsOf`（c）：调度活动读部署活的卡。
 - `scheduling_activity.go` `instancePlacements`（c）：调度活动读实例所在的卡。
 - `scheduling_activity_replay.go` `LastEventID`（c）：调度活动回放读事件的最大 id。
+- `scheduling_activity_replay.go` `LastEventIDBefore`（c）：调度活动按天重算读该天结束时刻之前最大的事件 id（ADR 0120 决策 4.4）。
+- `scheduling_activity_replay.go` `OldestEventTime`（c）：调度活动按天重算读最早事件的时刻以跳过空的历史区间（ADR 0120 决策 4.4）。
 - `scheduling_activity_replay.go` `activityReplayQuery`（c）：调度活动回放读所有租户的调度事件。
 - `scheduling_activity_replay.go` `replayLiveRows`（c）：调度活动回放读所有活的实例。
 - `scheduling_history.go` `historyIDRange`（c）：调度历史（节点视图，fleet.read）把时间窗换成事件 id 区间。
@@ -852,6 +854,17 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `scheduling_history_nodes.go` `NodeUUIDsOfInstances`（c）：调度历史按实例找节点。
 - `sleep_held.go` `ReleaseSleepHolds`（c）：按部署解除保持的睡眠。
 - `slurm_cluster_delete.go` `SlurmClusterDeleteBlockers`（c）：删除 Slurm 集群前读它的节点上的部署。
+- `stats_import.go` `deleteQualityDailyDays`（c）：导入成员本地 `stats.db` 历史服务质量小时数据时，删除受影响日期已过期的 `quality_daily` 跨租户行以便 leader 重汇总（ADR 0120 决策 4.3）。
+- `stats_import.go` `deleteSchedDeploymentDailyDays`（c）：导入成员本地 `stats.db` 历史调度活动小时数据时，删除受影响日期已过期的 `sched_deployment_daily` 跨租户行以便 leader 重汇总（ADR 0120 决策 4.3）。
+- `stats_maintain.go` `EventRetentionCutoffHour`（c）：调度活动重放与历史重算读 `instance_events` 的最早保留时间以确定保留截止整点（ADR 0120 决策 4.4）。
+- `stats_maintain.go` `RetainStats`（c）：复制库长期统计的按年龄清扫，删除所有租户过期的服务质量与调度活动行（ADR 0120 决策 4.3、4.4）。
+- `stats_maintain.go` `deleteSchedDeploymentHours`（c）：调度活动整小时替换前删掉该小时旧的按部署行，随后按租户经句柄写回（ADR 0120 决策 4.4）。
+- `stats_maintain.go` `statsDayTenants`（c）：按天汇总前找出当天有服务质量或调度活动行的租户，随后逐个经租户句柄汇总（ADR 0120 决策 4.3）。
+- `stats_query.go` `EarliestStats`（c）：用量分析读整台安装最早保留的服务质量与调度活动时间（ADR 0120 决策 4.3）。
+- `stats_query.go` `QualityAcrossTenants`（a）：用量分析服务质量的整台安装视图（`GET /api/v1/analytics/quality`，ADR 0120 决策 4.3）。
+- `stats_query.go` `SchedulingDeploymentsAcrossTenants`（a）：调度活动按部署统计的整台安装视图（ADR 0120 决策 4.3）。
+- `stats_query.go` `StatsRowCounts`（c）：数据保留状态接口统计复制库里服务质量与调度活动的总行数（ADR 0120 决策 4.3）。
+- `stats_writes.go` `deploymentTenantsForStats`（c）：回填、本地 `stats.db` 导入与调度活动写入时按部署 id 读所属租户（含 `deleted_deployments`），随后经该租户的句柄写回（ADR 0120 决策 4.3）。
 - `storage.go` `deploymentsUsingStorage`（c）：存储在用：读保存到它的部署。
 - `storage_delete.go` `DeleteStorage`（c）：删除存储前读引用它的部署。
 - `storage_references.go` `StorageModelReferences`（c）：删除存储前读它上面的模型被哪些部署引用。

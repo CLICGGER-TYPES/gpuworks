@@ -145,24 +145,34 @@ func (a *analyticsAPI) RetentionStatus(ctx context.Context) (dto.DataRetentionSt
 		return out, err
 	}
 	out.Stores = append(out.Stores, dto.DataRetentionStore{Kind: "usage", File: "main", HourlyRows: &hourly, DailyRows: &daily})
-	statsBytes := a.ops.stats.SizeBytes()
-	for _, kind := range statsdb.Kinds() {
-		h, d, err := a.ops.stats.RowCount(ctx, kind)
+	for _, kind := range []store.StatsKind{store.StatsKindQuality, store.StatsKindGPU} {
+		h, d, err := a.store.StatsRowCounts(ctx, kind)
 		if err != nil {
 			return out, err
 		}
-		out.Stores = append(out.Stores, dto.DataRetentionStore{Kind: string(kind), File: "stats.db", FileBytes: ptrTo(statsBytes), HourlyRows: &h, DailyRows: &d})
+		out.Stores = append(out.Stores, dto.DataRetentionStore{Kind: string(kind), File: "main", HourlyRows: &h, DailyRows: &d})
 	}
+	statsBytes := a.ops.stats.SizeBytes()
+	gtH, gtD, err := a.ops.stats.RowCount(ctx, statsdb.KindGPUTime)
+	if err != nil {
+		return out, err
+	}
+	out.Stores = append(out.Stores, dto.DataRetentionStore{Kind: string(statsdb.KindGPUTime), File: "stats.db", FileBytes: ptrTo(statsBytes), HourlyRows: &gtH, DailyRows: &gtD})
+	schedH, schedD, err := a.store.StatsRowCounts(ctx, store.StatsKindScheduling)
+	if err != nil {
+		return out, err
+	}
+	out.Stores = append(out.Stores, dto.DataRetentionStore{Kind: string(store.StatsKindScheduling), File: "main", HourlyRows: &schedH, DailyRows: &schedD})
 	state, err := a.store.UsageRollupState(now)
 	if err != nil {
 		return out, err
 	}
-	quality, _, err := a.ops.stats.BackfillState(ctx, statsdb.KindQuality)
+	statsState, err := a.store.StatsRollupState(ctx)
 	if err != nil {
 		return out, err
 	}
 	out.Backfill = dto.StatisticsBackfill{UsageDone: state.BackfillDone, UsageThroughMS: state.BackfillThroughMS,
-		QualityDone: quality.Done, QualityThroughMS: quality.ThroughMS}
+		QualityDone: statsState.QualityBackfillDone, QualityThroughMS: statsState.QualityBackfillThroughMS}
 	a.ops.mu.Lock()
 	last := a.ops.last
 	a.ops.mu.Unlock()

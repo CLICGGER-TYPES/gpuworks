@@ -146,6 +146,10 @@ func (s *Store) ResidencyInputsBetween(nodeIDs []uint, since, until time.Time) (
 // deployments, wherever they run: the inputs of the stats of the deployments
 // that share GPUs, without those of every instance beside them.
 func (s *Store) ResidencyInputsOf(deploymentIDs []uint, since time.Time) ([]ResidencyInstance, map[string][]ResidencyEvent, error) {
+	return s.residencyInputsOfWindow(deploymentIDs, since, time.Time{})
+}
+
+func (s *Store) residencyInputsOfWindow(deploymentIDs []uint, since, until time.Time) ([]ResidencyInstance, map[string][]ResidencyEvent, error) {
 	if len(deploymentIDs) == 0 {
 		return nil, nil, nil
 	}
@@ -153,7 +157,7 @@ func (s *Store) ResidencyInputsOf(deploymentIDs []uint, since time.Time) ([]Resi
 	for _, id := range deploymentIDs {
 		wanted[id] = true
 	}
-	return s.residencyInputs(since, time.Time{}, "deployment_id IN ?", deploymentIDs, func(row InstanceEvent, ev ResidencyEvent) bool { return wanted[row.DeploymentID] })
+	return s.residencyInputs(since, until, "deployment_id IN ?", deploymentIDs, func(row InstanceEvent, ev ResidencyEvent) bool { return wanted[row.DeploymentID] })
 }
 
 // residencyInputs is the read behind ResidencyInputs and ResidencyInputsOf:

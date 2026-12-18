@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -17,7 +16,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/schedactivity"
-	"gpuworks.ai/gpuworks/internal/server/statsdb"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
 )
@@ -62,28 +60,28 @@ func seedActivityHistory(t *testing.T, st *store.Store, deps []uint, insts []str
 	return written
 }
 
-// seedActivityRollups writes a week of hour rows into stats.db, as a
-// server's hourly flushes leave them: every reason, every switching card and
-// every sharing deployment, every hour.
-func seedActivityRollups(t *testing.T, stats *statsdb.Store, deps []uint, cards []store.EventCard, end time.Time) int {
+// seedActivityRollups writes a week of hour rows into the replicated store,
+// as a leader's hourly flushes leave them: every reason, every switching
+// card and every sharing deployment, every hour.
+func seedActivityRollups(t *testing.T, st *store.Store, deps []uint, cards []store.EventCard, end time.Time) int {
 	t.Helper()
-	var hours []statsdb.SchedulingHour
+	var hours []store.SchedulingHour
 	rows := 0
 	for h := 7 * 24; h > 24; h-- {
-		hour := statsdb.SchedulingHour{HourMS: end.Add(-time.Duration(h) * time.Hour).Truncate(time.Hour).UnixMilli(), Reasons: map[string]int64{}}
+		hour := store.SchedulingHour{HourMS: end.Add(-time.Duration(h) * time.Hour).Truncate(time.Hour).UnixMilli(), Reasons: map[string]int64{}}
 		for i, r := range store.ActivityReasons() {
 			hour.Reasons[string(r)] = int64(100 * (i + 1))
 		}
 		for i, c := range cards {
-			hour.Cards = append(hour.Cards, statsdb.SchedulingCard{NodeUUID: c.NodeUUID, GPU: c.GPU, Switches: int64(10 + i%7)})
+			hour.Cards = append(hour.Cards, store.SchedulingCard{NodeUUID: c.NodeUUID, GPU: c.GPU, Switches: int64(10 + i%7)})
 		}
 		for _, dep := range deps {
-			hour.Deployments = append(hour.Deployments, statsdb.SchedulingDeployment{DeploymentID: dep, AwakeSeconds: 1800, PresentSeconds: 3600, Yielded: 10, YieldedTo: 10, Wakes: 10})
+			hour.Deployments = append(hour.Deployments, store.SchedulingDeployment{DeploymentID: dep, AwakeSeconds: 1800, PresentSeconds: 3600, Yielded: 10, YieldedTo: 10, Wakes: 10})
 		}
 		rows += len(hour.Reasons) + len(hour.Cards) + len(hour.Deployments)
 		hours = append(hours, hour)
 	}
-	if err := stats.ReplaceSchedulingHours(context.Background(), hours); err != nil {
+	if err := st.ReplaceSchedulingHours(context.Background(), hours); err != nil {
 		t.Fatal(err)
 	}
 	return rows
@@ -165,16 +163,11 @@ func TestSchedulingActivityAtFleetScale(t *testing.T) {
 
 	seedStarted := time.Now()
 	raw := seedActivityHistory(t, st, deps, insts, end, 25)
-	stats, err := statsdb.Open(filepath.Join(t.TempDir(), "stats.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = stats.Close() })
-	rollups := seedActivityRollups(t, stats, deps, cards, end)
+	rollups := seedActivityRollups(t, st, deps, cards, end)
 	t.Logf("seeded %d raw events (25 h) and %d hour rows (6 days) in %v", raw, rollups, time.Since(seedStarted).Round(time.Millisecond))
 
 	retention := store.DefaultDataRetention(72*time.Hour, "UTC")
-	svc := &schedactivity.Service{Tracker: schedactivity.NewTracker(), Store: st, Stats: stats,
+	svc := &schedactivity.Service{Tracker: schedactivity.NewTracker(), Store: st,
 		Retention: func() store.DataRetention { return retention }, Now: func() time.Time { return end }}
 	replayBudget, uncachedBudget, cachedBudget := 60*time.Second, 2*time.Second, 200*time.Millisecond
 	if raceEnabled {

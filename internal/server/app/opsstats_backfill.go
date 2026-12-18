@@ -5,13 +5,12 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/rollup"
-	"gpuworks.ai/gpuworks/internal/server/statsdb"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
 )
 
 // The one-off fill of the token usage and service quality from before live
 // accumulation began, out of the request log (ux.db): the days it still
-// holds, newest first, each day in one transaction per store together with
+// holds, newest first, each day in one transaction per kind together with
 // how far back the fill reaches, so a fill cut short resumes where it stopped
 // and adds nothing twice. Rows the request log sampled stand for their
 // weight; requests the gateway did not read the usage of then (/v1/messages,
@@ -28,22 +27,31 @@ func (o *opsStats) backfill(ctx context.Context) {
 	if o.obs == nil || o.obs.UX() == nil {
 		return
 	}
+	// Ensure local stats.db quality import and its backfill-done state
+	// propagate before usage_backfill decides whether to scan ux.db for
+	// quality; otherwise an upgrade could import local backfilled quality
+	// AND re-backfill the same pre-liveSinceMS requests from ux.db.
+	qualityImportDone := o.importQualityFromLocal(ctx, o.location(), o.now().UnixMilli())
 	state, err := o.term.UsageRollupState(o.now())
 	if err != nil {
 		o.log.Warn("usage fill: read state", "err", err)
 		return
 	}
-	quality, known, err := o.stats.BackfillState(ctx, statsdb.KindQuality)
+	statsState, err := o.term.StatsRollupState(ctx)
 	if err != nil {
 		o.log.Warn("usage fill: read stats state", "err", err)
 		return
 	}
-	if !known {
-		// A stats.db made after live accumulation began fills up to it.
-		quality = statsdb.Backfill{ThroughMS: o.liveSinceMS}
+	qualityThrough, qualityDone := statsState.QualityBackfillThroughMS, statsState.QualityBackfillDone
+	if !qualityImportDone {
+		// Defer quality backfill until local stats.db quality import settles.
+		qualityDone = true
+	}
+	if qualityThrough == 0 && !qualityDone {
+		qualityThrough = o.liveSinceMS
 	}
 	usageThrough, usageDone := state.BackfillThroughMS, state.BackfillDone
-	if usageDone && quality.Done {
+	if usageDone && qualityDone {
 		return
 	}
 	days, err := o.obs.UX().RequestDays()
@@ -61,12 +69,12 @@ func (o *opsStats) backfill(ctx context.Context) {
 		usageKept := day.StartMS >= o.now().Add(-time.Duration(r.UsageHourlyDays)*24*time.Hour).UnixMilli()
 		statsKept := day.StartMS >= o.now().Add(-time.Duration(r.StatsHourlyDays)*24*time.Hour).UnixMilli()
 		needUsage := !usageDone && usageKept && day.StartMS < usageThrough
-		needQuality := !quality.Done && statsKept && day.StartMS < quality.ThroughMS
+		needQuality := !qualityDone && statsKept && day.StartMS < qualityThrough
 		if !needUsage && !needQuality {
 			continue
 		}
 		acc := rollup.NewRequests()
-		before := max(usageThrough, quality.ThroughMS)
+		before := max(usageThrough, qualityThrough)
 		err := o.obs.UX().ScanDay(ctx, day.Name, before, func(r uxrecord.Request) error {
 			end := r.ReceivedMS + int64(max(r.EndMS, 0))
 			if end >= o.liveSinceMS {
@@ -90,11 +98,11 @@ func (o *opsStats) backfill(ctx context.Context) {
 			usageThrough, usageDone = day.StartMS, last
 		}
 		if needQuality {
-			quality = statsdb.Backfill{ThroughMS: day.StartMS, Done: last}
-			if err := o.stats.AddQualityBackfill(ctx, qualityDelta, quality); err != nil {
+			if err := o.term.AddQualityBackfill(ctx, qualityDelta, day.StartMS, last); err != nil {
 				o.log.Warn("usage fill: write quality", "day", day.Name, "err", err)
 				return
 			}
+			qualityThrough, qualityDone = day.StartMS, last
 		}
 		today := rollup.DayOf(o.now(), loc)
 		for d := range touched {
@@ -114,8 +122,8 @@ func (o *opsStats) backfill(ctx context.Context) {
 	if !usageDone {
 		_ = o.term.AddUsageBackfill(ctx, nil, usageThrough, true)
 	}
-	if !quality.Done {
-		_ = o.stats.SetBackfillState(ctx, statsdb.KindQuality, statsdb.Backfill{ThroughMS: quality.ThroughMS, Done: true})
+	if !qualityDone {
+		_ = o.term.AddQualityBackfill(ctx, nil, qualityThrough, true)
 	}
 	if filled > 0 {
 		o.log.Info("filled token usage and service quality from the request log", "days", filled)

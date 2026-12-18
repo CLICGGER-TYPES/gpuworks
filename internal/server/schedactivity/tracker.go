@@ -180,6 +180,23 @@ func NewTracker() *Tracker {
 	}
 }
 
+// Reset clears the memory back to its pre-replay state so a new leadership
+// term can replay from the replicated event log cleanly (ADR 0120 4.4).
+func (t *Tracker) Reset() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.ring = make([]bucket, ringMinutes)
+	t.instances = map[string]*instance{}
+	t.deps = map[uint]*deployment{}
+	t.nodes = map[string]uint32{}
+	t.nodeNames = nil
+	t.ready = false
+	t.throughID = 0
+	t.pending = nil
+	t.dropped = 0
+	t.startMS = 0
+}
+
 // Observe takes one event (store.EventObserver).
 func (t *Tracker) Observe(ev store.ObservedEvent) {
 	t.mu.Lock()

@@ -57,6 +57,10 @@ type TokenFlush struct {
 	// Pending are the writer's earlier writes whose outcome is unknown,
 	// oldest first.
 	Pending []PendingUsage
+	// PendingStats are the writer's earlier service-quality and GPU writes
+	// whose outcome is unknown, resolved in the same transaction before
+	// LastFlushMS advances (ADR 0120 decision 4.4).
+	PendingStats []PendingStats
 	// Final is the writer's last write: its row is marked done.
 	Final bool
 	// RowSeen reports that a write of this writer succeeded before, so its
@@ -167,6 +171,11 @@ func (s *Store) FlushTokenUsage(ctx context.Context, f TokenFlush) (TokenFlushRe
 		}
 		if out.DroppedRows > 0 {
 			if out.DroppedRecordedHourMS, err = countDroppedRows(tx, f.AtMS, out.DroppedRows); err != nil {
+				return err
+			}
+		}
+		if len(f.PendingStats) > 0 {
+			if err := s.applyPendingStatsTx(tx, found, row.LastFlushMS, f.RowSeen, f.AtMS, f.PendingStats); err != nil {
 				return err
 			}
 		}

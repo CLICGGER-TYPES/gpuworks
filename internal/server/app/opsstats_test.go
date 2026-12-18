@@ -13,7 +13,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/replicated"
 	"gpuworks.ai/gpuworks/internal/server/rollup"
-	"gpuworks.ai/gpuworks/internal/server/statsdb"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
@@ -111,11 +110,11 @@ func TestOpsStatsAccumulatesFlushesRollsUpAndRetains(t *testing.T) {
 	if err := ops.flushStats(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// The card's hour, and its node's and its model's.
-	if h, _, err := ops.stats.RowCount(ctx, statsdb.KindGPU); err != nil || h != 3 {
+	// The card's hour, and its node's and its model's, in the replicated store.
+	if h, _, err := st.StatsRowCounts(ctx, store.StatsKindGPU); err != nil || h != 3 {
 		t.Fatalf("gpu rows = %d %v", h, err)
 	}
-	if h, _, _ := ops.stats.RowCount(ctx, statsdb.KindQuality); h != 1 {
+	if h, _, _ := st.StatsRowCounts(ctx, store.StatsKindQuality); h != 1 {
 		t.Fatalf("quality rows = %d", h)
 	}
 	// GPU utilization switched off: its samples are not counted.
@@ -130,24 +129,35 @@ func TestOpsStatsAccumulatesFlushesRollsUpAndRetains(t *testing.T) {
 
 	// The day has not ended: nothing rolls up. Past its end and the grace,
 	// it does, once: this member's stats.db by every member's loop, the
-	// replicated token usage only by the leader's.
+	// replicated token usage and statistics only by the leader's.
 	var usageThrough rollup.Day
 	ops.rollupDays(ctx)
 	ops.rollupUsageDays(ctx, &usageThrough)
+	ops.rollupReplicatedStatsDays(ctx)
 	if rolled, _ := st.UsageDayRolled(ctx, 20261022); rolled {
 		t.Fatal("rolled up an unfinished day")
+	}
+	if rolled, _ := st.StatsDayRolled(ctx, 20261022); rolled {
+		t.Fatal("rolled up an unfinished stats day")
 	}
 	now = time.Date(2026, 10, 23, 0, 6, 0, 0, shanghai)
 	ops.rollupDays(ctx)
 	if rolled, _ := st.UsageDayRolled(ctx, 20261022); rolled {
 		t.Fatal("a member's own loop rolled up the replicated token usage")
 	}
+	if rolled, _ := st.StatsDayRolled(ctx, 20261022); rolled {
+		t.Fatal("a member's own loop rolled up the replicated statistics")
+	}
 	ops.rollupUsageDays(ctx, &usageThrough)
+	ops.rollupReplicatedStatsDays(ctx)
 	if rolled, _ := st.UsageDayRolled(ctx, 20261022); !rolled || usageThrough != 20261022 {
 		t.Fatalf("yesterday's token usage did not roll up on the leader: through %d", usageThrough)
 	}
+	if rolled, _ := st.StatsDayRolled(ctx, 20261022); !rolled {
+		t.Fatal("yesterday's replicated statistics did not roll up on the leader")
+	}
 	if rolled, _ := ops.stats.RolledDay(ctx, 20261022); !rolled {
-		t.Fatal("yesterday's statistics did not roll up")
+		t.Fatal("yesterday's local statistics did not roll up")
 	}
 	var days []store.UsageDaily
 	if err := st.DB().Find(&days).Error; err != nil || len(days) != 2 {
@@ -180,14 +190,23 @@ func TestOpsStatsAccumulatesFlushesRollsUpAndRetains(t *testing.T) {
 	}
 	now = now.AddDate(0, 0, 8)
 	// This member's own stores are retained by every member; the replicated
-	// token usage only by the leader's retainUsage.
+	// token usage and statistics only by the leader's retainUsage.
 	ops.retain(ctx)
 	if left := usageRows(t, st); len(left) != 2 {
 		t.Fatalf("a member's own retention pruned the replicated token usage: %+v", left)
 	}
+	if h, _, _ := st.StatsRowCounts(ctx, store.StatsKindQuality); h != 1 {
+		t.Fatalf("a member's own retention pruned replicated quality: %d", h)
+	}
 	ops.retainUsage(ctx)
 	if left := usageRows(t, st); len(left) != 0 {
 		t.Fatalf("hours left = %+v", left)
+	}
+	if h, d, _ := st.StatsRowCounts(ctx, store.StatsKindQuality); h != 0 || d != 1 {
+		t.Fatalf("replicated quality after retention = %d hourly, %d daily", h, d)
+	}
+	if h, d, _ := st.StatsRowCounts(ctx, store.StatsKindGPU); h != 0 || d != 3 {
+		t.Fatalf("replicated gpu after retention = %d hourly, %d daily", h, d)
 	}
 	if err := st.DB().Find(&days).Error; err != nil || len(days) != 2 {
 		t.Fatalf("days after retention = %d", len(days))
@@ -307,12 +326,15 @@ func TestOpsStatsBackfillsFromTheRequestLogOnce(t *testing.T) {
 	if err != nil || !state.BackfillDone {
 		t.Fatalf("state = %+v %v", state, err)
 	}
-	if q, ok, _ := ops.stats.BackfillState(ctx, statsdb.KindQuality); !ok || !q.Done {
-		t.Fatalf("quality fill = %+v", q)
+	if qState, err := st.StatsRollupState(ctx); err != nil || !qState.QualityBackfillDone {
+		t.Fatalf("quality fill = %+v %v", qState, err)
 	}
 	// The finished days the fill touched are rolled up.
 	if rolled, _ := st.UsageDayRolled(ctx, rollup.DayOf(now.Add(-50*time.Hour), ops.location())); !rolled {
-		t.Fatal("a filled day was not rolled up")
+		t.Fatal("a filled usage day was not rolled up")
+	}
+	if rolled, _ := st.StatsDayRolled(ctx, rollup.DayOf(now.Add(-50*time.Hour), ops.location())); !rolled {
+		t.Fatal("a filled stats day was not rolled up")
 	}
 	// Again: nothing more.
 	ops.backfill(ctx)

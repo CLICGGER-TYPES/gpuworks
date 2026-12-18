@@ -13,6 +13,7 @@ import (
 // ThroughID, as the store would have handed it over (ObservedEvent).
 type ActivityReplay struct {
 	Since     time.Time
+	Until     time.Time // optional upper bound for residency queries; zero means now
 	ThroughID uint
 	// Scheduling takes a page of scheduling events, in id order.
 	Scheduling func([]ObservedEvent)
@@ -35,6 +36,35 @@ func (s *Store) LastEventID() (uint, error) {
 	var id uint
 	err := acrossTenants(s.reader()).db.Model(&InstanceEvent{}).Select("COALESCE(MAX(id), 0)").Scan(&id).Error
 	return id, err
+}
+
+// LastEventIDBefore is the highest event id whose created_at is strictly
+// before before, 0 when none exists. It reads one row through the covering
+// idx_instance_events_created_at index.
+func (s *Store) LastEventIDBefore(before time.Time) (uint, error) {
+	var ids []uint
+	err := acrossTenants(s.reader()).db.Model(&InstanceEvent{}).
+		Where("created_at < ?", before.UTC()).
+		Order("created_at DESC, id DESC").Limit(1).
+		Pluck("id", &ids).Error
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	return ids[0], nil
+}
+
+// OldestEventTime returns the earliest created_at in instance_events, or
+// false when the table is empty.
+func (s *Store) OldestEventTime() (time.Time, bool, error) {
+	var row struct {
+		CreatedAt time.Time
+	}
+	err := acrossTenants(s.reader()).db.Model(&InstanceEvent{}).
+		Select("created_at").Order("created_at ASC").Limit(1).Scan(&row).Error
+	if err != nil || row.CreatedAt.IsZero() {
+		return time.Time{}, false, err
+	}
+	return row.CreatedAt.UTC(), true, nil
 }
 
 // ReplaySchedulingActivity reads back what the scheduling activity counts
@@ -187,7 +217,7 @@ func (s *Store) observedPage(rows []InstanceEvent, removed map[string]instancePl
 
 // replayResidency hands over the residency of a group of deployments.
 func (s *Store) replayResidency(r ActivityReplay, ids []uint, replayed map[string]bool) error {
-	insts, events, err := s.ResidencyInputsOf(ids, r.Since)
+	insts, events, err := s.residencyInputsOfWindow(ids, r.Since, r.Until)
 	if err != nil {
 		return err
 	}

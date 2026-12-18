@@ -170,12 +170,12 @@ func TestQualityGPUAndCardTime(t *testing.T) {
 		q.EndToEnd.Observe(5000)
 	}
 	q.OutputTokens, q.DecodeMS = 1000, 20000
-	if err := f.stats.AddQuality(ctx, map[rollup.QualityKey]rollup.Quality{
+	if err := f.st.AddQuality(ctx, map[rollup.QualityKey]rollup.Quality{
 		{HourMS: f.at(21, 9), DeploymentID: f.dep}: q, {HourMS: f.at(22, 9), DeploymentID: f.dep}: q,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.stats.RollupDay(ctx, 20261021, f.loc); err != nil {
+	if err := f.st.RollupStatsDay(ctx, 20261021, f.loc); err != nil {
 		t.Fatal(err)
 	}
 	quality, err := f.svc.Quality(ctx, Query{FromMS: f.at(21, 0), ToMS: f.at(23, 0), Granularity: Day}, 0)
@@ -198,7 +198,7 @@ func TestQualityGPUAndCardTime(t *testing.T) {
 	var low rollup.Quality
 	low.Requests, low.Completed = 30, 30
 	low.TTFT.Observe(9000)
-	if err := f.stats.AddQuality(ctx, map[rollup.QualityKey]rollup.Quality{{HourMS: f.at(22, 10), DeploymentID: f.dep, PriorityClass: "low"}: low}); err != nil {
+	if err := f.st.AddQuality(ctx, map[rollup.QualityKey]rollup.Quality{{HourMS: f.at(22, 10), DeploymentID: f.dep, PriorityClass: "low"}: low}); err != nil {
 		t.Fatal(err)
 	}
 	split, err := f.svc.Quality(ctx, Query{FromMS: f.at(22, 0), ToMS: f.at(23, 0)}, 0)
@@ -215,7 +215,7 @@ func TestQualityGPUAndCardTime(t *testing.T) {
 	cardA := rollup.GPUKey{NodeUUID: node.UUID, GPUIndex: 0, GPUUUID: "GPU-a"}
 	cardB := rollup.GPUKey{NodeUUID: node.UUID, GPUIndex: 1, GPUUUID: "GPU-b"}
 	hour := func(k rollup.GPUKey, ms int64) rollup.GPUKey { k.HourMS = ms; return k }
-	if err := f.stats.AddGPUs(ctx, map[rollup.GPUKey]rollup.GPU{
+	if err := f.st.AddGPUs(ctx, map[rollup.GPUKey]rollup.GPU{
 		hour(cardA, f.at(22, 9)):  {UtilSum: 80, UtilN: 2, UtilMax: 50, PowerSum: 400, PowerN: 2, TempSum: 100, TempN: 2, TempMax: 55},
 		hour(cardB, f.at(22, 9)):  {UtilSum: 0, UtilN: 2, PowerSum: 100, PowerN: 2},
 		hour(cardA, f.at(22, 10)): {UtilSum: 120, UtilN: 2, UtilMax: 70},

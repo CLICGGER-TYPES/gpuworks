@@ -56,7 +56,7 @@ func fleetFixture(t *testing.T) (*fixture, []string) {
 			}
 		}
 	}
-	if err := f.stats.AddGPUs(ctx, delta, models); err != nil {
+	if err := f.st.AddGPUs(ctx, delta, models); err != nil {
 		t.Fatal(err)
 	}
 	return f, uuids

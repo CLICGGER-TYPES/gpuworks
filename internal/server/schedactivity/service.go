@@ -4,11 +4,11 @@ import (
 	"context"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/rollup"
-	"gpuworks.ai/gpuworks/internal/server/statsdb"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -22,20 +22,36 @@ var steps = []time.Duration{
 }
 
 // Service answers the scheduling activity from the memory and, for what is
-// older, stats.db (api.SchedulingActivity).
+// older, the replicated main database (api.SchedulingActivity).
 type Service struct {
 	Tracker *Tracker
 	Store   *store.Store
-	// Stats is stats.db; nil answers from the memory alone.
-	Stats *statsdb.Store
-	// Retention is the data retention setting in effect.
+	// WriteStore is the term-scoped store used for leader-only scheduling
+	// replay and writes; nil falls back to Store.
+	WriteStore *store.Store
+	// Retention is the data retention setting in effect; nil answers from
+	// memory alone.
 	Retention func() store.DataRetention
 	Now       func() time.Time
+
+	// recomputingBefore is the exclusive upper bound (Unix ms) of hours
+	// still being recomputed from retained events after an upgrade (0 when
+	// idle).
+	recomputingBefore atomic.Int64
 
 	// flushedThrough is the end of the last hour written (Unix ms), under
 	// flushMu.
 	flushMu        sync.Mutex
 	flushedThrough int64
+}
+
+func (s *Service) hasStored() bool { return s.Store != nil && s.Retention != nil }
+
+func (s *Service) writeStore() *store.Store {
+	if s.WriteStore != nil {
+		return s.WriteStore
+	}
+	return s.Store
 }
 
 // coverage is where each source begins at now.
@@ -56,7 +72,7 @@ func (s *Service) coverage(now time.Time) coverage {
 		if loc, err := r.Location(); err == nil {
 			c.loc = loc
 		}
-		if s.Stats != nil {
+		if s.hasStored() {
 			c.hourlyFrom = min(memFrom, nowMS-int64(r.StatsHourlyDays)*24*int64(time.Hour/time.Millisecond))
 			c.dailyFrom = min(c.hourlyFrom, nowMS-int64(r.StatsDailyDays)*24*int64(time.Hour/time.Millisecond))
 		}
@@ -122,7 +138,7 @@ func (s *Service) planRange(from, to time.Time, step time.Duration, c coverage) 
 	}
 	p.memFrom = max(p.memFrom, p.align)
 	p.hoursFrom, p.daysFrom = p.memFrom, p.memFrom
-	if s.Stats != nil && p.align < p.memFrom {
+	if s.hasStored() && p.align < p.memFrom {
 		p.hoursFrom = max(p.align, ceilTo(c.hourlyFrom, hourMS))
 		if p.step%(24*hourMS) == 0 && p.align < p.hoursFrom {
 			// Days before the hour rows' retention come from the day rows;
@@ -175,13 +191,21 @@ func (s *Service) Activity(ctx context.Context, from, to time.Time, step time.Du
 		return dto.SchedulingActivity{}, err
 	}
 	out.TopCards = top
+	if recBefore := s.recomputingBefore.Load(); recBefore > 0 && p.align < recBefore {
+		out.RecomputingBeforeMS = recBefore
+	}
+	if s.hasStored() {
+		if state, err := s.Store.StatsRollupState(ctx); err == nil && state.SchedMergedBeforeMS > 0 && p.align < state.SchedMergedBeforeMS {
+			out.LocalMergedBeforeMS = state.SchedMergedBeforeMS
+		}
+	}
 	return out, nil
 }
 
 // addStored adds the hour and day rows of the part of the range before the
 // memory.
 func (s *Service) addStored(ctx context.Context, p plan, loc *time.Location, counts [][]int64, cards map[store.EventCard]int64) error {
-	if s.Stats == nil {
+	if !s.hasStored() {
 		return nil
 	}
 	add := func(at int64, reason string, n int64) {
@@ -191,21 +215,21 @@ func (s *Service) addStored(ctx context.Context, p plan, loc *time.Location, cou
 		}
 	}
 	if p.hoursFrom < p.memFrom {
-		r := statsdb.Range{From: p.hoursFrom, To: p.memFrom}
-		rows, err := s.Stats.SchedulingReasons(ctx, r)
+		r := store.StatsRange{From: p.hoursFrom, To: p.memFrom}
+		rows, err := s.Store.SchedulingReasons(ctx, r)
 		if err != nil {
 			return err
 		}
 		for _, row := range rows {
 			add(row.Bucket, row.Reason, row.Events)
 		}
-		if err := addCards(ctx, s.Stats, r, cards); err != nil {
+		if err := addCards(ctx, s.Store, r, cards); err != nil {
 			return err
 		}
 	}
 	if p.daysFrom < p.hoursFrom {
-		r := statsdb.Range{Daily: true, From: int64(rollup.DayOf(time.UnixMilli(p.daysFrom), loc)), To: int64(rollup.DayOf(time.UnixMilli(p.hoursFrom), loc))}
-		rows, err := s.Stats.SchedulingReasons(ctx, r)
+		r := store.StatsRange{Daily: true, From: int64(rollup.DayOf(time.UnixMilli(p.daysFrom), loc)), To: int64(rollup.DayOf(time.UnixMilli(p.hoursFrom), loc))}
+		rows, err := s.Store.SchedulingReasons(ctx, r)
 		if err != nil {
 			return err
 		}
@@ -213,15 +237,15 @@ func (s *Service) addStored(ctx context.Context, p plan, loc *time.Location, cou
 			start, _ := rollup.Day(row.Bucket).Bounds(loc)
 			add(start, row.Reason, row.Events)
 		}
-		if err := addCards(ctx, s.Stats, r, cards); err != nil {
+		if err := addCards(ctx, s.Store, r, cards); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func addCards(ctx context.Context, stats *statsdb.Store, r statsdb.Range, into map[store.EventCard]int64) error {
-	rows, err := stats.SchedulingCards(ctx, r)
+func addCards(ctx context.Context, st *store.Store, r store.StatsRange, into map[store.EventCard]int64) error {
+	rows, err := st.SchedulingCards(ctx, r)
 	if err != nil {
 		return err
 	}

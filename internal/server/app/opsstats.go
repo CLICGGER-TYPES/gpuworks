@@ -72,8 +72,12 @@ type opsStats struct {
 	// rolledThrough is the latest day stats.db is known to have rolled
 	// up; maintenance passes start after it. Only the loop touches it.
 	rolledThrough rollup.Day
-	mu            sync.Mutex
-	last          opsPasses
+	// importMu serializes one-time local stats.db imports between
+	// ops_statistics and usage_backfill so quality backfill never races
+	// local quality import on upgrade.
+	importMu sync.Mutex
+	mu       sync.Mutex
+	last     opsPasses
 }
 
 // opsPasses are the last maintenance results the status reports.
@@ -92,10 +96,13 @@ type opsPasses struct {
 	// moved out of a closed metering hour since it started (ADR 0103
 	// decision 2).
 	lateRows int64
-	// unresolvedWrites and unresolvedSince are this process's token writes
-	// of unknown outcome and when the oldest was made (zero when none).
+	// unresolvedWrites and unresolvedSince are this process's token and stats
+	// writes of unknown outcome and when the oldest was made (zero when none).
 	unresolvedWrites int
 	unresolvedSince  time.Time
+	// droppedStatsRows counts quality and GPU delta rows dropped when a
+	// leadership term ended and the final flush failed (ADR 0120 4.4).
+	droppedStatsRows int64
 }
 
 const (
@@ -305,39 +312,31 @@ func (o *opsStats) sampleAnalytics(at time.Time, interval time.Duration, h heldC
 	o.gpuTimes.Sample(at, interval, holdings, h.cards)
 }
 
-// flushStats writes the quality, GPU and card time deltas to stats.db; a
-// switched-off statistic's delta is dropped.
+// flushStats writes quality and GPU deltas to the replicated database
+// (sharing this process's metering_writers row) and analytics card time to
+// local stats.db.
 func (o *opsStats) flushStats(ctx context.Context) error {
-	r := o.Retention()
 	var firstErr error
 	keep := func(err error) {
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
-	if q := o.requests.TakeQuality(); r.Quality && len(q) > 0 {
-		if err := o.stats.AddQuality(ctx, q); err != nil {
-			o.requests.GiveBackQuality(q)
-			keep(err)
-		}
-	}
-	if g := o.gpus.Take(); len(g) > 0 {
-		var models map[rollup.GPUKey]string
-		if m := o.cardModels.Load(); m != nil {
-			models = *m
-		}
-		if err := o.stats.AddGPUs(ctx, g, models); err != nil {
-			o.gpus.GiveBack(g)
-			keep(err)
-		}
-	}
+	keep(o.flushReplicatedStats(ctx, false, false))
+	keep(o.flushLocalStats(ctx))
+	return firstErr
+}
+
+// flushLocalStats writes this member's analytics card time deltas to local
+// stats.db.
+func (o *opsStats) flushLocalStats(ctx context.Context) error {
 	if t, c := o.gpuTimes.Take(); len(t) > 0 || len(c) > 0 {
 		if err := o.stats.AddGPUTime(ctx, t, c); err != nil {
 			o.gpuTimes.GiveBack(t, c)
-			keep(err)
+			return err
 		}
 	}
-	return firstErr
+	return nil
 }
 
 func errText(err error) string {
@@ -347,10 +346,14 @@ func errText(err error) string {
 	return err.Error()
 }
 
-// run is the statistics' loop: stats.db flushes, card-time samples, day
-// roll-ups and retention, until ctx ends; then a last flush. The token
-// usage is written by runTokenWrites.
+// run is each member's statistics loop: imports legacy local stats.db rows
+// once, flushes this member's quality/GPU deltas to the replicated store and
+// card time to local stats.db, samples local card time when metering is not
+// running here, and maintains local stats.db / metrics.db / logs.db.
+// Leader-only scheduling activity, replicated day roll-ups and replicated
+// retention run in runUsageMaintenance (usage_rollup).
 func (o *opsStats) run(ctx context.Context) {
+	importDone := o.importLocalStats(ctx)
 	statsTick := time.NewTicker(statsFlushEvery)
 	gpuTick := time.NewTicker(gpuTimeEvery)
 	maintainTick := time.NewTicker(maintainEvery)
@@ -359,6 +362,9 @@ func (o *opsStats) run(ctx context.Context) {
 	defer maintainTick.Stop()
 	var lastRetain time.Time
 	maintain := func(force bool) {
+		if !importDone {
+			importDone = o.importLocalStats(ctx)
+		}
 		o.rollupDays(ctx)
 		if force || o.now().Sub(lastRetain) >= retainEvery {
 			lastRetain = o.now()
@@ -372,10 +378,12 @@ func (o *opsStats) run(ctx context.Context) {
 			o.finalFlush()
 			return
 		case <-statsTick.C:
+			if !importDone {
+				importDone = o.importLocalStats(ctx)
+			}
 			if err := o.flushStats(ctx); err != nil {
 				o.log.Warn("statistics flush failed; kept for the next one", "err", err)
 			}
-			o.flushScheduling(ctx, false)
 		case at := <-gpuTick.C:
 			if o.meteringSamples.Load() > 0 {
 				continue
@@ -391,18 +399,21 @@ func (o *opsStats) run(ctx context.Context) {
 	}
 }
 
-// finalFlush writes what accumulated when the server stops; its token write
-// marks this process's metering writer done.
+// finalFlush writes what accumulated when the server stops; replicated stats
+// flush before the final token write so that the final token write can also
+// resolve any unknown-outcome stats write and mark the writer done.
 func (o *opsStats) finalFlush() {
 	ctx, cancel := context.WithTimeout(context.Background(), opsStatsFlushTime)
 	defer cancel()
+	if err := o.flushReplicatedStats(ctx, true, false); err != nil {
+		o.log.Warn("final replicated statistics flush failed", "err", err)
+	}
 	if err := o.flushUsage(ctx, true); err != nil {
 		o.log.Warn("final token usage flush failed", "err", err)
 	}
-	if err := o.flushStats(ctx); err != nil {
-		o.log.Warn("final statistics flush failed", "err", err)
+	if err := o.flushLocalStats(ctx); err != nil {
+		o.log.Warn("final local card time flush failed", "err", err)
 	}
-	o.flushScheduling(ctx, true)
 }
 
 // rollupDays rolls up every finished day of this member's stats.db still
@@ -459,20 +470,22 @@ func (o *opsStats) rollupDay(ctx context.Context, day rollup.Day, loc *time.Loca
 	if err := o.rollupUsageDay(ctx, day, loc, force); err != nil {
 		return err
 	}
+	if err := o.rollupReplicatedStatsDay(ctx, day, loc, force); err != nil {
+		return err
+	}
 	return o.rollupStatsDay(ctx, day, loc, force)
 }
 
-// rollupStatsDay rolls up one day of this member's own stats.db.
+// rollupStatsDay rolls up one day of this member's own stats.db (card time).
 func (o *opsStats) rollupStatsDay(ctx context.Context, day rollup.Day, loc *time.Location, force bool) error {
 	first, _ := day.HoursOf(loc)
 	statsKept := first >= o.now().Add(-time.Duration(o.Retention().StatsHourlyDays)*24*time.Hour).UnixMilli()
 	if rolled, err := o.stats.RolledDay(ctx, day); err != nil {
 		return err
 	} else if statsKept && (force || !rolled) {
-		if err := o.flushStats(ctx); err != nil {
+		if err := o.flushLocalStats(ctx); err != nil {
 			return err
 		}
-		o.flushScheduling(ctx, false)
 		return o.stats.RollupDay(ctx, day, loc)
 	}
 	return nil
