@@ -31,6 +31,9 @@ type AscendProber struct {
 	infoOut        string
 	infoErr        error
 	infoAt         time.Time
+	mappingOut     string
+	mappingErr     error
+	mappingAt      time.Time
 	infoTTL        time.Duration
 	infoFailureTTL time.Duration
 	runner         ascendCommandRunner
@@ -171,14 +174,13 @@ func (p *AscendProber) Probe(ctx context.Context) ([]proto.GPUInfo, error) {
 
 // list is the chips npu-smi lists, each with its health detail.
 func (p *AscendProber) list(ctx context.Context) ([]proto.GPUInfo, error) {
-	out, err := p.info(ctx)
+	chips, err := p.chips(ctx)
 	if err != nil {
 		// npu-smi could not be asked (on 198.51.100.31 it answers "dcmi
 		// module initialize failed"), so nothing is known about any card.
 		// The eight 910B4 in the machine are still a fact.
 		return nil, err
 	}
-	chips := parseAscendChips(out)
 	enrichAscendHealthDetails(ctx, chips, p.command)
 	gpus := make([]proto.GPUInfo, len(chips))
 	for i, c := range chips {
@@ -190,11 +192,11 @@ func (p *AscendProber) list(ctx context.Context) ([]proto.GPUInfo, error) {
 // chipAddress is how npu-smi addresses the chip a device index names, read
 // from the card table (ascendChipAddress).
 func (p *AscendProber) chipAddress(ctx context.Context, index int) (npu, chip int) {
-	out, err := p.info(ctx)
+	chips, err := p.chips(ctx)
 	if err != nil {
 		return index, 0
 	}
-	return ascendChipAddress(out, index)
+	return ascendChipAddressFromChips(chips, index)
 }
 
 func (p *AscendProber) Topology(ctx context.Context) string {
@@ -206,11 +208,11 @@ func (p *AscendProber) Topology(ctx context.Context) string {
 }
 
 func (p *AscendProber) Metrics(ctx context.Context) ([]Metric, error) {
-	out, err := p.info(ctx)
+	chips, err := p.chips(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return parseAscendMetrics(out), nil
+	return parseAscendMetricsFromChips(chips), nil
 }
 
 func (p *AscendProber) info(ctx context.Context) (string, error) {

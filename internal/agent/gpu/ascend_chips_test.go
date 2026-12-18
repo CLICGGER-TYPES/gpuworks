@@ -385,14 +385,19 @@ func TestAscendQueriesRetryWithoutChipFlagOn950DT(t *testing.T) {
 	table := strings.Replace(readNPUFixture(t, "npu-smi-info-950dt.txt"), "| 0      | Ascend950DT      | OK", "| 0      | Ascend950DT      | Warning", 1)
 	bin := t.TempDir()
 	tablePath := filepath.Join(bin, "table.txt")
+	mappingPath := filepath.Join(bin, "mapping.txt")
 	logPath := filepath.Join(bin, "calls.log")
 	state := filepath.Join(bin, "shared")
 	if err := os.WriteFile(tablePath, []byte(table), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(mappingPath, []byte(readNPUFixture(t, "npu-smi-info-m-950dt.txt")), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	script := `#!/bin/sh
 echo "$*" >> "` + logPath + `"
 if [ "$*" = "info" ]; then cat "` + tablePath + `"; exit 0; fi
+if [ "$*" = "info -m" ]; then cat "` + mappingPath + `"; exit 0; fi
 case "$*" in
   *" -c "*)
     echo "This device does not support input parameter of -c."
@@ -421,6 +426,7 @@ esac
 	}
 	want := []string{
 		"info",
+		"info -m",
 		"info -t board -i 0 -c 0",
 		"info -t board -i 0",
 		"info -t device-share -i 0 -c 0",
