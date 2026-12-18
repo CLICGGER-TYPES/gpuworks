@@ -235,8 +235,11 @@ func (a *apiHandlers) nodeTerminal(w http.ResponseWriter, r *http.Request) {
 	_ = stream.Close()
 	// Close the browser WebSocket before finalizing the audit record: a slow or
 	// stalled store write during leader failover must not keep the browser's
-	// socket open after the session has ended.
-	_ = c.Close(websocket.StatusNormalClosure, "session ended")
+	// socket open after the session has ended. Use CloseNow rather than Close
+	// so a client that stops reading right after the exit frame cannot stall
+	// sess.Close (slot release + audit row) for coder/websocket's 5s close
+	// handshake timeout.
+	_ = c.CloseNow()
 	_ = sess.Close(reason)
 }
 
