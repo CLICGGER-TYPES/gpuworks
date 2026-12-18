@@ -594,8 +594,18 @@ gpuworks-agent doctor --connectivity --state /opt/gpuworks --json
 默认先要求处理活动负载和关键未知项，再确认并卸载；关键资源在确认后重新检查。GPU 观测未知会明确展示，不能据此承诺 GPU 已释放。二进制、模型和日志仍保留，卸载成功只表示所选组件移除完成。
 
 - Linux 上 unit 的 state 就是这个目录时先 `disable --now gpuworks-agent.service`，再停止相同二进制及显式 `--state` 目录的 `run` 进程（包括 nohup），等待进程退出；随后删除 `/etc/systemd/system/gpuworks-agent.service` 并 `daemon-reload`，最后删除 `<state>/identity.json`、PID 文件和 `<state>/gpuworks-agent.conf`（里面有 token）。unit 属于另一个 state 目录（同一主机上的另一个 agent）时不动它，只停这个目录的进程；unit 里读不出 state 时拒绝执行。
+- 在没有 `CAP_SYS_PTRACE` 等受限容器节点（如 Vast 容器）上，读取 `/proc/<pid>/exe` 可能返回权限错误；当候选进程的命令行匹配当前二进制与 `--state`、`/proc/<pid>/status` 中的进程名一致，且 `<state>/agent.lock` 正在由该 PID 独占持锁时，卸载会据此确认进程归属并正常完成停止与清理；`/proc/<pid>/fd` 权限受限时，`agent.listeners.observation` 降为 `warn` 而不阻塞卸载。
 - macOS 上移除 LaunchDaemon 与（执行者的，`sudo` 下是发起 sudo 的用户的）LaunchAgent，并删除各自 state 目录里的 `identity.json` 和 `gpuworks-agent.conf`；存在 LaunchDaemon 而没有 root 权限时报错并以 1 退出。
 - 停止、清理失败或超时以非零状态退出；保留二进制、模型、日志和 state 目录。
+
+Linux 上 `agent.safety.processes` 为 `unknown` 时带 `code`（与可选 `params.pid`），具体错误类别写在 `details` 里，并在 `action` 中给出手动停止与清理步骤；`--keep-resources` 不会绕过安装安全检查：
+
+| `code` | 含义 |
+|---|---|
+| `UNINSTALL_AGENT_PROC_DIR_UNREADABLE` | 无法列出 `/proc` 目录，无法清点运行中的 agent 进程 |
+| `UNINSTALL_AGENT_PROCESS_CMDLINE_UNREADABLE` | 无法读取进程 `params.pid` 的 `/proc/<pid>/cmdline`，且无法通过 `/proc/<pid>/status` 排除它是当前安装的 agent |
+| `UNINSTALL_AGENT_PROCESS_EXE_UNREADABLE` | 无法读取候选进程 `params.pid` 的 `/proc/<pid>/exe`，且无法通过活跃的 `<state>/agent.lock` 独占锁确认归属 |
+| `UNINSTALL_AGENT_EXECUTABLE_UNAVAILABLE` | 无法解析当前卸载二进制自身的可执行路径 |
 
 ## 节点安装脚本 install.sh
 

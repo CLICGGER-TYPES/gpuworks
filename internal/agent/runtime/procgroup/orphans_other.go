@@ -7,3 +7,5 @@ package procgroup
 func AdoptOrphans() {}
 
 func reapOrphans(int) int { return 0 }
+
+func reapEscapedOrphans(map[int]procMember) int { return 0 }

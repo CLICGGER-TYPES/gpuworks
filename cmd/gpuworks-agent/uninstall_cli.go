@@ -153,7 +153,11 @@ func runAgentUninstall(ctx context.Context, args []string, in io.Reader, out io.
 		return finish(nil)
 	}
 	if !ready {
-		return finish(errors.New("uninstall blocked by " + strings.Join(agentChecklistBlockers(r.Checklist, keep), ", ") + ": follow the action of each of these checks (stop or migrate workloads, resolve what is unknown); --keep-resources explicitly retains them"))
+		blockers := agentChecklistBlockers(r.Checklist, keep)
+		if keep {
+			return finish(errors.New("uninstall blocked by " + strings.Join(blockers, ", ") + ": installation safety checks cannot be bypassed by --keep-resources; follow the action of each check"))
+		}
+		return finish(errors.New("uninstall blocked by " + strings.Join(blockers, ", ") + ": follow the action of each of these checks (stop or migrate workloads, resolve what is unknown); --keep-resources explicitly retains them"))
 	}
 	if !yes {
 		if !terminal || jsonOutput {

@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/agentconf"
+	"gpuworks.ai/gpuworks/internal/proto"
 )
 
 const agentUnitPath = "/etc/systemd/system/gpuworks-agent.service"
@@ -22,6 +22,23 @@ type linuxUninstaller struct {
 	binary, procDir, unitPath string
 	run                       func(context.Context, ...string) error
 	signal                    func(int) error
+	readFile                  func(string) ([]byte, error)
+	readlink                  func(string) (string, error)
+	readDir                   func(string) ([]os.DirEntry, error)
+}
+
+func (u linuxUninstaller) readProcFile(path string) ([]byte, error) {
+	if u.readFile != nil {
+		return u.readFile(path)
+	}
+	return os.ReadFile(path)
+}
+
+func (u linuxUninstaller) readProcLink(path string) (string, error) {
+	if u.readlink != nil {
+		return u.readlink(path)
+	}
+	return os.Readlink(path)
 }
 
 func (u linuxUninstaller) uninstall(ctx context.Context, state string) error {
@@ -108,35 +125,65 @@ func unitStateDir(unit string) string {
 	return ""
 }
 
+type processInventoryError struct {
+	code   string
+	pid    int
+	detail string
+	err    error
+}
+
+func (e *processInventoryError) Error() string {
+	if e.pid > 0 {
+		return fmt.Sprintf("process %d inventory failed (%s): %s", e.pid, e.code, e.detail)
+	}
+	return fmt.Sprintf("process inventory failed (%s): %s", e.code, e.detail)
+}
+
+func (e *processInventoryError) Unwrap() error { return e.err }
+
 func (u linuxUninstaller) processes(state string) ([]int, error) {
 	entries, err := os.ReadDir(u.procDir)
 	if err != nil {
-		return nil, fmt.Errorf("inspect agent processes: %w", err)
+		return nil, &processInventoryError{
+			code:   proto.ErrorUninstallAgentProcDirUnreadable,
+			detail: safeOSError(err),
+			err:    err,
+		}
 	}
+	wantComm := expectedProcessComm(u.binary)
 	var pids []int
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
 		if err != nil || pid == os.Getpid() {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(u.procDir, entry.Name(), "cmdline"))
-		if os.IsNotExist(err) {
-			if _, gone := os.Stat(filepath.Join(u.procDir, entry.Name())); os.IsNotExist(gone) {
-				continue // A process may exit between listing and reading.
-			}
-		}
+		dir := filepath.Join(u.procDir, entry.Name())
+		data, err := u.readProcFile(filepath.Join(dir, "cmdline"))
 		if err != nil {
-			return nil, fmt.Errorf("process %d command-line identity could not be read", pid)
+			if u.isProcessGone(dir, err) {
+				continue // Process exited or became a zombie during scan.
+			}
+			// In restricted containers (e.g. Vast/Docker with dropped
+			// CAP_SYS_PTRACE or hardened procfs), reading another process's
+			// cmdline can fail with EACCES/EPERM even when /proc/<pid>/status
+			// is readable. Skip only if status positively rules out an agent
+			// binary and the state lock is not held by this PID.
+			if errors.Is(err, os.ErrPermission) && u.canRuleOutRestrictedProcess(dir, pid, state, wantComm) {
+				continue
+			}
+			return nil, &processInventoryError{
+				code:   proto.ErrorUninstallAgentProcessCmdlineUnreadable,
+				pid:    pid,
+				detail: "cmdline: " + safeOSError(err),
+				err:    err,
+			}
 		}
 		if agentRunArgs(data, u.binary, state) {
-			exe, err := os.Readlink(filepath.Join(u.procDir, entry.Name(), "exe"))
-			if err != nil {
-				if _, gone := os.Stat(filepath.Join(u.procDir, entry.Name())); os.IsNotExist(gone) {
-					continue
-				}
-				return nil, fmt.Errorf("process %d executable identity could not be read", pid)
+			matched, verifyErr := u.verifyProcessBinary(dir, pid, state, wantComm)
+			if verifyErr != nil {
+				return nil, verifyErr
 			}
-			if sameAgentBinary(strings.TrimSuffix(exe, " (deleted)"), u.binary) && u.matches(pid, state) {
+			if matched && u.matches(pid, state) {
 				pids = append(pids, pid)
 			}
 		}
@@ -146,22 +193,166 @@ func (u linuxUninstaller) processes(state string) ([]int, error) {
 
 func (u linuxUninstaller) matches(pid int, state string) bool {
 	dir := filepath.Join(u.procDir, strconv.Itoa(pid))
-	data, err := os.ReadFile(filepath.Join(dir, "cmdline"))
+	data, err := u.readProcFile(filepath.Join(dir, "cmdline"))
 	if err != nil {
 		return false
 	}
 	if !agentRunArgs(data, u.binary, state) {
 		return false
 	}
-	exe, err := os.Readlink(filepath.Join(dir, "exe"))
-	if err != nil || !sameAgentBinary(strings.TrimSuffix(exe, " (deleted)"), u.binary) {
+	if u.isExitedProcess(dir) {
 		return false
 	}
-	stat, _ := os.ReadFile(filepath.Join(dir, "stat"))
-	if _, rest, found := strings.Cut(string(stat), ") "); found && strings.HasPrefix(rest, "Z ") {
+	matched, err := u.verifyProcessBinary(dir, pid, state, expectedProcessComm(u.binary))
+	return err == nil && matched
+}
+
+// verifyProcessBinary confirms that pid runs u.binary. Normally /proc/<pid>/exe
+// proves it directly. In containers without CAP_SYS_PTRACE (such as Vast/Docker
+// containers), readlink(/proc/<pid>/exe) fails with EACCES/EPERM even when
+// cmdline and status are readable; in that case, an active exclusive flock on
+// <state>/agent.lock recording pid together with matching kernel comm proves
+// ownership without relaxing verification for unrelated processes.
+func (u linuxUninstaller) verifyProcessBinary(dir string, pid int, state, wantComm string) (bool, error) {
+	exe, err := u.readProcLink(filepath.Join(dir, "exe"))
+	if err == nil {
+		return sameAgentBinary(strings.TrimSuffix(exe, " (deleted)"), u.binary), nil
+	}
+	if u.isProcessGone(dir, err) {
+		return false, nil
+	}
+	if errors.Is(err, os.ErrPermission) {
+		name, stateCode, ok := u.readProcStatusIdentity(dir)
+		if !ok {
+			if _, gone := os.Stat(dir); os.IsNotExist(gone) {
+				return false, nil
+			}
+		} else {
+			if stateCode == 'Z' || stateCode == 'X' {
+				return false, nil
+			}
+			if name == wantComm && isAgentLockHeldBy(state, pid) {
+				return true, nil
+			}
+		}
+	}
+	return false, &processInventoryError{
+		code:   proto.ErrorUninstallAgentProcessExeUnreadable,
+		pid:    pid,
+		detail: "exe: " + safeOSError(err),
+		err:    err,
+	}
+}
+
+func (u linuxUninstaller) canRuleOutRestrictedProcess(dir string, pid int, state, wantComm string) bool {
+	if u.isExitedProcess(dir) {
+		return true
+	}
+	name, stateCode, ok := u.readProcStatusIdentity(dir)
+	if !ok {
 		return false
 	}
-	return true
+	if stateCode == 'Z' || stateCode == 'X' {
+		return true
+	}
+	return name != "" && name != wantComm && !isAgentLockHeldBy(state, pid)
+}
+
+func (u linuxUninstaller) isProcessGone(procEntryDir string, err error) bool {
+	if errors.Is(err, syscall.ESRCH) {
+		return true
+	}
+	if !os.IsNotExist(err) {
+		return false
+	}
+	if _, gone := os.Stat(procEntryDir); os.IsNotExist(gone) {
+		return true
+	}
+	return u.isExitedProcess(procEntryDir)
+}
+
+func (u linuxUninstaller) isExitedProcess(procEntryDir string) bool {
+	if stat, err := u.readProcFile(filepath.Join(procEntryDir, "stat")); err == nil {
+		s := string(stat)
+		if end := strings.LastIndexByte(s, ')'); end >= 0 && end+1 < len(s) {
+			fields := strings.Fields(s[end+1:])
+			if len(fields) > 0 && (fields[0] == "Z" || fields[0] == "X") {
+				return true
+			}
+		}
+	}
+	_, stateCode, ok := u.readProcStatusIdentity(procEntryDir)
+	return ok && (stateCode == 'Z' || stateCode == 'X')
+}
+
+func (u linuxUninstaller) readProcStatusIdentity(procEntryDir string) (name string, state byte, ok bool) {
+	raw, err := u.readProcFile(filepath.Join(procEntryDir, "status"))
+	if err != nil {
+		return "", 0, false
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if rest, found := strings.CutPrefix(line, "Name:"); found {
+			name = strings.TrimSpace(rest)
+		} else if rest, found := strings.CutPrefix(line, "State:"); found {
+			trimmed := strings.TrimSpace(rest)
+			if len(trimmed) > 0 {
+				state = trimmed[0]
+			}
+		}
+	}
+	return name, state, name != "" || state != 0
+}
+
+// expectedProcessComm is the Linux kernel TASK_COMM_LEN-1 (15 byte) name of
+// binary as /proc/<pid>/status reports it under Name:.
+func expectedProcessComm(binary string) string {
+	base := filepath.Base(binary)
+	if len(base) > 15 {
+		return base[:15]
+	}
+	return base
+}
+
+// isAgentLockHeldBy reports whether <state>/agent.lock currently has an active
+// exclusive flock held by another open file description and records pid. It
+// opens the file read-only so dry-run never creates or mutates state.
+func isAgentLockHeldBy(state string, pid int) bool {
+	if pid <= 0 || state == "" {
+		return false
+	}
+	path := filepath.Join(state, agentLockFile)
+	if lockHolderPID(path) != pid {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		return false
+	} else if !errors.Is(err, syscall.EWOULDBLOCK) {
+		return false
+	}
+	return lockHolderPID(path) == pid
+}
+
+// safeOSError formats an OS/syscall error class without leaking file paths or
+// process arguments into checklist output.
+func safeOSError(err error) string {
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return errno.Error()
+	}
+	switch {
+	case errors.Is(err, os.ErrPermission):
+		return "permission denied"
+	case errors.Is(err, os.ErrNotExist):
+		return "not found"
+	default:
+		return "unreadable"
+	}
 }
 
 func agentRunArgs(data []byte, binary, state string) bool {

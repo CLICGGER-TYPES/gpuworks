@@ -76,3 +76,24 @@ func reapGroupOrphans(procDir string, pgid, parent int) int {
 	}
 	return reaped
 }
+
+// reapEscapedOrphans waits for exited escaped descendants that were reparented
+// to this subreaper after leaving the workload's original process group.
+func reapEscapedOrphans(escaped map[int]procMember) int {
+	return reapTrackedOrphans("/proc", escaped, os.Getpid())
+}
+
+func reapTrackedOrphans(procDir string, escaped map[int]procMember, parent int) int {
+	reaped := 0
+	for pid, m := range escaped {
+		stat, err := readProcStat(procDir, strconv.Itoa(pid))
+		if err != nil || stat.start != m.start || stat.ppid != parent || stat.state != 'Z' {
+			continue
+		}
+		var status syscall.WaitStatus
+		if waited, err := syscall.Wait4(pid, &status, syscall.WNOHANG, nil); err == nil && waited == pid {
+			reaped++
+		}
+	}
+	return reaped
+}

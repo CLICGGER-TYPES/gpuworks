@@ -66,9 +66,19 @@ func (d *Driver) RunningContainers(ctx context.Context) ([]string, error) {
 	return d.procs().Running()
 }
 
-// Status reports whether the tracked process group is alive.
+// Status reports whether the tracked process group is alive. If the pid file
+// is absent while a lingering container process is still running against this
+// container's rootfs, Status still reports it present and running so teardown
+// cannot skip stopping it.
 func (d *Driver) Status(ctx context.Context, id string) (runtime.Status, error) {
 	exists, running, code := d.procs().Status(ctx, id)
+	if !exists {
+		if _, err := os.Lstat(d.containerDir(id)); err == nil {
+			if len(lingeringLaunchPIDs(hostProcDir, d.containerRootPaths(id), os.Getpid())) > 0 {
+				return runtime.Status{Exists: true, Running: true}, nil
+			}
+		}
+	}
 	return runtime.Status{Exists: exists, Running: running, ExitCode: code}, nil
 }
 
@@ -78,12 +88,18 @@ func (d *Driver) Logs(ctx context.Context, id string, follow bool, tail int) (io
 	return procgroup.Logs(ctx, d.LogPath(id), follow, tail)
 }
 
-// Stop kills the process group and reaps what it leaves behind.
+// Stop kills the process group, any escaped descendants, and any lingering
+// processes belonging to this container, and reaps what it leaves behind.
 func (d *Driver) Stop(ctx context.Context, id string) error {
 	if pid, ok := d.procs().PID(id); ok {
 		slog.Info("stopping udocker workload process group", "container", id, "pid", pid)
 	}
-	if err := d.procs().Stop(ctx, id, 3*time.Second); err != nil {
+	stopErr := d.procs().Stop(ctx, id, 3*time.Second)
+	if ctx.Err() != nil {
+		return teardownFailure(id, errors.Join(stopErr, ctx.Err()))
+	}
+	lingerErr := d.stopLingeringLaunches(ctx, id)
+	if err := errors.Join(stopErr, lingerErr); err != nil {
 		return teardownFailure(id, err)
 	}
 	return nil
@@ -162,11 +178,6 @@ func (d *Driver) Remove(ctx context.Context, id string) error {
 	}
 	if err := d.Stop(ctx, id); err != nil {
 		return err
-	}
-	// The rootfs is about to be deleted, so a launch the tracker has no
-	// record of must not survive this call either.
-	if err := d.stopLingeringLaunches(ctx, id); err != nil {
-		return teardownFailure(id, err)
 	}
 	// The failure of this command is expected and explained in the doc comment,
 	// so it is logged once for the operator without the generic runtime-command

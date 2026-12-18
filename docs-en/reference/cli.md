@@ -594,8 +594,18 @@ First use `--dry-run` (or `--dry-run --json`) to inspect installation/state owne
 By default, active workloads and critical unknowns must be addressed before confirmation and uninstallation. Critical resources are checked again after confirmation. Unknown GPU observations are shown explicitly and cannot establish that GPUs were released. Binaries, models, and logs remain; success means that the selected component was removed.
 
 - On Linux, if the unit's state directory matches this directory, first run `disable --now gpuworks-agent.service`, then stop `run` processes with the same binary and explicit `--state` directory (including nohup), and wait for them to exit. Then delete `/etc/systemd/system/gpuworks-agent.service` and run `daemon-reload`. Finally, delete `<state>/identity.json`, the PID file, and `<state>/gpuworks-agent.conf` (which contains the token). If the unit belongs to another state directory (another agent on the same host), leave it untouched and stop only this directory's processes. Refuse to execute if the state directory cannot be read from the unit.
+- On restricted container nodes without `CAP_SYS_PTRACE` (such as Vast containers), reading `/proc/<pid>/exe` may fail with a permission error. When a candidate process's command line matches the current binary and `--state`, its `Name` in `/proc/<pid>/status` matches, and `<state>/agent.lock` holds an active exclusive flock recording that PID, uninstall verifies ownership through the lock and completes shutdown and cleanup normally. When `/proc/<pid>/fd` is permission-denied, `agent.listeners.observation` degrades to `warn` instead of blocking uninstallation.
 - On macOS, remove the LaunchDaemon and the executor's LaunchAgent (under `sudo`, the user who invoked sudo), and delete `identity.json` and `gpuworks-agent.conf` from their respective state directories. If a LaunchDaemon exists but root permissions are unavailable, report an error and exit with 1.
 - Exit with a nonzero status if stopping or cleanup fails or times out. Retain binaries, models, logs, and the state directory.
+
+On Linux, when `agent.safety.processes` is `unknown`, it carries a `code` (and optional `params.pid`), the sanitized OS error class in `details`, and manual stop/cleanup fallback steps in `action`; `--keep-resources` does not bypass installation safety checks:
+
+| `code` | Meaning |
+|---|---|
+| `UNINSTALL_AGENT_PROC_DIR_UNREADABLE` | `/proc` itself could not be listed, so running agent processes could not be inventoried |
+| `UNINSTALL_AGENT_PROCESS_CMDLINE_UNREADABLE` | `/proc/<pid>/cmdline` of process `params.pid` could not be read and `/proc/<pid>/status` could not rule it out as this installation's agent |
+| `UNINSTALL_AGENT_PROCESS_EXE_UNREADABLE` | `/proc/<pid>/exe` of candidate process `params.pid` could not be read and ownership could not be confirmed from an active exclusive flock on `<state>/agent.lock` |
+| `UNINSTALL_AGENT_EXECUTABLE_UNAVAILABLE` | The running uninstall binary's own executable path could not be resolved |
 
 ## Node Installation Script install.sh
 
@@ -767,7 +777,7 @@ Maintain each model's `model_config` in the inference catalog package (the subse
 
 <!-- translation-source-sha256: 0c79f8b4998ff2bb1ced5f353f8a7c76d56a7bbc77a8d693c96e77bc57e33df5 ## gpuworks-agent install-service -->
 
-<!-- translation-source-sha256: aa89e7ece65dcf45b5f9ce4f83bb37d845cef29a98bd1654d77df1cb861fc91f ## gpuworks-agent uninstall -->
+<!-- translation-source-sha256: bc8710d1cea435e16659d05c0350b81cfd7e57cd7cb33546e81b4bf71b03c47a ## gpuworks-agent uninstall -->
 
 <!-- translation-source-sha256: 1e41be4970bd2d73ce3f79aab2fd5cfe961379c19d28f17b30f480c49798ee94 ## Node Installation Script install.sh -->
 

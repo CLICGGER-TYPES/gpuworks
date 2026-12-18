@@ -27,15 +27,20 @@ func Drain(ctx context.Context, pgid int, grace, killWait time.Duration) error {
 // that caller is owed.
 func DrainProcess(ctx context.Context, pid int, grace, killWait time.Duration) error {
 	return drain(ctx, drainTarget{
-		signal:  pid,
-		what:    fmt.Sprintf("process %d", pid),
+		what: fmt.Sprintf("process %d", pid),
+		send: func(sig syscall.Signal) error {
+			if err := syscall.Kill(pid, sig); err != nil && err != syscall.ESRCH {
+				return err
+			}
+			return nil
+		},
 		present: func() bool { return Alive(pid) },
 		working: func() bool { return processStillWorking(pid) },
 	}, grace, killWait)
 }
 
-// groupProbe is how a drain observes a process group. Tests substitute both
-// halves, so a stop can be exercised on a group the test describes rather
+// groupProbe is how a drain observes a process group. Tests substitute
+// fields, so a stop can be exercised on a group the test describes rather
 // than one it has to produce.
 type groupProbe struct {
 	// stillWorking reports whether a group that answers signal 0 after
@@ -44,27 +49,139 @@ type groupProbe struct {
 	// reap waits for the group's exited members this process has been
 	// handed, except its leader, and returns how many it reaped.
 	reap func(pgid int) int
+	// discover finds descendants of pgid that moved to another process group
+	// (e.g. via setpgid or setsid) so Stop signals and waits for them too.
+	discover func(pgid int) []procMember
+	// memberStatus reports whether a discovered escaped member is still
+	// present in the process table and whether it is still working (not just
+	// an exited zombie awaiting wait).
+	memberStatus func(m procMember) (present, working bool)
+	// signalMember signals one escaped member (and its own process group when
+	// safe) after verifying its kernel start time to guard against PID reuse.
+	signalMember func(m procMember, rootPGID int, sig syscall.Signal) error
+	// reapEscaped collects exited escaped descendants adopted by this process.
+	reapEscaped func(escaped map[int]procMember) int
+}
+
+// procMember identifies a process by PID, process group, and kernel start time
+// (clock ticks since boot) so PID reuse cannot cause a teardown to signal or
+// wait for an unrelated process.
+type procMember struct {
+	pid   int
+	pgid  int
+	start uint64
 }
 
 // liveGroup observes the real process table.
-var liveGroup = groupProbe{stillWorking: groupStillWorking, reap: reapOrphans}
+var liveGroup = groupProbe{
+	stillWorking: groupStillWorking,
+	reap:         reapOrphans,
+	discover:     discoverGroupEscaped,
+	memberStatus: escapedMemberStatus,
+	signalMember: signalEscapedMember,
+	reapEscaped:  reapEscapedOrphans,
+}
 
 func drainGroup(ctx context.Context, pgid int, what string, grace, killWait time.Duration, probe groupProbe) error {
+	escaped := map[int]procMember{}
+	discover := func(sig syscall.Signal) error {
+		if probe.discover == nil {
+			return nil
+		}
+		var firstErr error
+		for _, m := range probe.discover(pgid) {
+			if prev, exists := escaped[m.pid]; exists && prev.start == m.start {
+				continue
+			}
+			escaped[m.pid] = m
+			if sig != 0 && probe.signalMember != nil {
+				if err := probe.signalMember(m, pgid, sig); err != nil && firstErr == nil {
+					firstErr = err
+				}
+			}
+		}
+		return firstErr
+	}
 	return drain(ctx, drainTarget{
-		signal:  -pgid,
-		what:    what,
-		present: func() bool { return groupAlive(pgid) },
-		working: func() bool { return probe.stillWorking(pgid) },
-		reap:    func() int { return probe.reap(pgid) },
+		what: what,
+		send: func(sig syscall.Signal) error {
+			// Snapshot escaped descendants before signalling -pgid: once the
+			// leader exits they are reparented to this subreaper and can no
+			// longer be traced back to the leader by ppid or TracerPid.
+			_ = discover(0)
+			var firstErr error
+			if err := syscall.Kill(-pgid, sig); err != nil && err != syscall.ESRCH {
+				firstErr = err
+			}
+			if probe.signalMember != nil {
+				for _, m := range escaped {
+					if err := probe.signalMember(m, pgid, sig); err != nil && firstErr == nil {
+						firstErr = err
+					}
+				}
+			}
+			return firstErr
+		},
+		refresh: func(killed bool) {
+			sig := syscall.SIGTERM
+			if killed {
+				sig = syscall.SIGKILL
+			}
+			_ = discover(sig)
+		},
+		present: func() bool {
+			alive := groupAlive(pgid)
+			if probe.memberStatus == nil {
+				return alive
+			}
+			for pid, m := range escaped {
+				present, _ := probe.memberStatus(m)
+				if !present {
+					delete(escaped, pid)
+				}
+			}
+			return alive || len(escaped) > 0
+		},
+		working: func() bool {
+			if groupAlive(pgid) && probe.stillWorking(pgid) {
+				return true
+			}
+			if probe.memberStatus == nil {
+				return false
+			}
+			for pid, m := range escaped {
+				present, working := probe.memberStatus(m)
+				if !present {
+					delete(escaped, pid)
+					continue
+				}
+				if working {
+					return true
+				}
+			}
+			return false
+		},
+		reap: func() int {
+			n := 0
+			if probe.reap != nil {
+				n += probe.reap(pgid)
+			}
+			if probe.reapEscaped != nil && len(escaped) > 0 {
+				n += probe.reapEscaped(escaped)
+			}
+			return n
+		},
 	}, grace, killWait)
 }
 
 // drainTarget is what one drain signals and waits for.
 type drainTarget struct {
-	// signal is the kill(2) target: a pid, or -pgid for a whole group.
-	signal int
 	// what names the target in an error.
 	what string
+	// send delivers sig to the target (and any discovered descendants).
+	send func(sig syscall.Signal) error
+	// refresh discovers newly escaped descendants during the wait loop.
+	refresh func(killed bool)
 	// present reports whether anything of the target is still there.
 	present func() bool
 	// working reports whether, after SIGKILL, it still holds resources.
@@ -75,7 +192,7 @@ type drainTarget struct {
 }
 
 func drain(ctx context.Context, target drainTarget, grace, killWait time.Duration) error {
-	if err := syscall.Kill(target.signal, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
+	if err := target.send(syscall.SIGTERM); err != nil {
 		return fmt.Errorf("stop %s: %w", target.what, err)
 	}
 	deadline := time.NewTimer(grace)
@@ -84,6 +201,9 @@ func drain(ctx context.Context, target drainTarget, grace, killWait time.Duratio
 	defer tick.Stop()
 	killed := false
 	for {
+		if target.refresh != nil {
+			target.refresh(killed)
+		}
 		// Reaping first is what lets the target go away at all: an exited
 		// process keeps answering signal 0 until someone waits for it.
 		if target.reap != nil {
@@ -107,7 +227,7 @@ func drain(ctx context.Context, target drainTarget, grace, killWait time.Duratio
 			if killed {
 				return fmt.Errorf("%s is %w (kill wait %s)", target.what, ErrNotDrained, killWait)
 			}
-			if err := syscall.Kill(target.signal, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
+			if err := target.send(syscall.SIGKILL); err != nil {
 				return fmt.Errorf("kill %s: %w", target.what, err)
 			}
 			killed = true

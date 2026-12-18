@@ -384,7 +384,7 @@ func (d *Driver) RunWithProgress(ctx context.Context, spec runtime.WorkloadSpec,
 			cmd.Env = d.cliEnv()
 		}
 		cmd.Dir = processDir
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // own process group
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // own session and process group
 	}
 	slog.Info("runtime command", "runtime", d.launcherName(), "args", commandlog.Argv(commandlog.RedactArgv(args)))
 	cmd.Stdout = logf
