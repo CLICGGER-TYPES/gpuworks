@@ -142,6 +142,15 @@ Hardware test on 2026-12-18 with 8 × K100 AI (gfx928, 64 GiB each), driver `6.3
 | 1 | 100,000 | 200 | 1 | 55,088.059 | 15.432 | 58,159.528 |
 | 2 | 100,000 | 200 | 1 | 55,176.322 | 16.901 | 58,539.952 |
 
+We retested the GPUWorks Docker deployment directly against the engine using the same client, prompt and sampling seed. Each timed request followed one warm-up. The prefill logs recorded zero cached tokens in both runs.
+
+The Hygon build reads `SGLANG_HCU_DSV41_ENGRAM_HOST_TABLE_LAYOUT=shared` and shares two Engram tables over HSA IPC. The `per_rank` path reduces lookup results across ranks and averaged 122.12 ms/token on this host, compared with 17.52 ms/token for shared tables. If Docker denies `get_mempolicy`, the launcher checks the allocator version and prepares a temporary copy inside the container that uses the default memory policy. The image files and host security settings remain unchanged.
+
+| Run | Input tokens | Output tokens | Concurrency | TTFT (ms) | TPOT (ms/token) | End to end (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 100,000 | 200 | 1 | 55,102.139 | 16.650 | 58,415.853 |
+| 2 | 100,000 | 200 | 1 | 55,159.362 | 18.396 | 58,865.322 |
+
 An earlier configuration under a separate seven-step PyTorch profile produced eight traces, then the profiling request stalled. Capture traces on an isolated replica. The timed runs did not enable the profiler.
 
 ## Hygon BW1000 (8 cards · W4A8 · Engram offload · DSPARK)
