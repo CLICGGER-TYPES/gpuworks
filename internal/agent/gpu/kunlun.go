@@ -41,6 +41,8 @@ type kunlunCard struct {
 	UUID      string              `xml:"uuid"`
 	Minor     string              `xml:"minor_number"`
 	BDF       string              `xml:"pci>pci_bus_id"`
+	LinkGen   string              `xml:"pci>pci_xpu_link_info>pcie_gen>current_link_gen"`
+	LinkWidth string              `xml:"pci>pci_xpu_link_info>link_widths>current_link_width"`
 	Total     string              `xml:"fb_memory_usage>total"`
 	Used      string              `xml:"fb_memory_usage>used"`
 	Util      string              `xml:"utilization>xpu_util"`
@@ -215,8 +217,6 @@ func (p *KunlunProber) list(ctx context.Context) ([]proto.GPUInfo, error) {
 	}
 	out := make([]proto.GPUInfo, 0, len(inv.Cards))
 	for _, c := range inv.Cards {
-		ecc, eccErr := strconv.ParseUint(strings.TrimSpace(c.ECC), 10, 64)
-
 		n, minorErr := strconv.Atoi(c.Minor)
 		if minorErr != nil || n < 0 || n >= 255 {
 			n = -1
@@ -234,16 +234,34 @@ func (p *KunlunProber) list(ctx context.Context) ([]proto.GPUInfo, error) {
 			MemoryTotalBytes: kunlunMemoryBytes(c.Total),
 			DriverVersion:    inv.Driver, PowerLimitWatts: limit,
 		}
-		code := ""
+		code := c.healthCode()
 		var evidence []accelerator.HealthField
-		switch {
-		case c.invalid != "":
-			code = accelerator.HealthInventoryInvalid
-			evidence = []accelerator.HealthField{{Name: "card_validation", Value: c.invalid}}
-		case eccErr != nil:
-			code = accelerator.HealthTelemetryUnavailable
-		case ecc > 0:
-			code = accelerator.HealthMemoryUncorrectable
+		if c.invalid != "" {
+			evidence = append(evidence, accelerator.HealthField{Name: "card_validation", Value: c.invalid})
+		}
+		if c.temperatureReadError() {
+			evidence = append(evidence, accelerator.HealthField{Name: "temperature.xpu_temp", Value: strings.TrimSpace(c.Temp)})
+		}
+		// A lone failed PCIe query is a telemetry warning, not the full fault,
+		// so name the field here unless the full-fault evidence already does.
+		if code != accelerator.HealthVendorFault {
+			if kunlunReadError(c.LinkGen) {
+				evidence = append(evidence, accelerator.HealthField{Name: "pci.current_link_gen", Value: strings.TrimSpace(c.LinkGen)})
+			}
+			if kunlunReadError(c.LinkWidth) {
+				evidence = append(evidence, accelerator.HealthField{Name: "pci.current_link_width", Value: strings.TrimSpace(c.LinkWidth)})
+			}
+		}
+		if code == accelerator.HealthVendorFault {
+			evidence = append(evidence,
+				accelerator.HealthField{Name: "pci.current_link_gen", Value: c.LinkGen},
+				accelerator.HealthField{Name: "pci.current_link_width", Value: c.LinkWidth},
+				accelerator.HealthField{Name: "utilization.xpu_util", Value: c.Util},
+				accelerator.HealthField{Name: "power_readings.power_draw", Value: c.Power},
+				accelerator.HealthField{Name: "power_readings.enforced_power_limit", Value: c.Limit},
+				accelerator.HealthField{Name: "fb_memory_usage.used", Value: c.Used},
+				accelerator.HealthField{Name: "processes", Value: "0"},
+			)
 		}
 		if code != "" {
 			evidence = append(evidence, accelerator.HealthField{Name: "ecc_errors.volatile.dram_uncorrectable", Value: c.ECC})
@@ -257,6 +275,38 @@ func (p *KunlunProber) list(ctx context.Context) ([]proto.GPUInfo, error) {
 	}
 	return out, nil
 }
+
+// healthCode is shared by inventory and the fresh check before device grants.
+func (c kunlunCard) healthCode() string {
+	if c.invalid != "" {
+		return accelerator.HealthInventoryInvalid
+	}
+	ecc, err := strconv.ParseUint(strings.TrimSpace(c.ECC), 10, 64)
+	switch {
+	case err == nil && ecc > 0:
+		return accelerator.HealthMemoryUncorrectable
+	case c.suspectIdleLoad():
+		return accelerator.HealthVendorFault
+	case err != nil || c.temperatureReadError() || c.pcieReadError():
+		return accelerator.HealthTelemetryUnavailable
+	default:
+		return ""
+	}
+}
+
+func (c kunlunCard) temperatureReadError() bool { return kunlunReadError(c.Temp) }
+
+// pcieReadError reports an explicit "Unknown Error" on either link reading.
+// The full-fault predicate needs both readings and the temperature, so one
+// failed PCIe query on an otherwise idle card would otherwise be dropped.
+func (c kunlunCard) pcieReadError() bool {
+	return kunlunReadError(c.LinkGen) || kunlunReadError(c.LinkWidth)
+}
+
+func kunlunReadError(raw string) bool {
+	return strings.EqualFold(strings.TrimSpace(raw), "Unknown Error")
+}
+
 func (p *KunlunProber) DriverVersion(ctx context.Context) string {
 	i, e := p.inventory(ctx)
 	if e != nil {
@@ -274,6 +324,25 @@ func (p *KunlunProber) Topology(ctx context.Context) string {
 	}
 	return o
 }
+
+// xpu-smi can report peak utilization and the power limit as draw on an
+// idle P800 while temperature and PCIe queries fail. That combination is a
+// vendor fault, not a real load: nothing runs on the card and its memory is
+// empty, while a genuine full load has a process and readable samples.
+func (c kunlunCard) suspectIdleLoad() bool {
+	const unknown = "Unknown Error"
+	if len(c.Processes) != 0 || strings.TrimSpace(c.Temp) != unknown ||
+		strings.TrimSpace(c.LinkGen) != unknown || strings.TrimSpace(c.LinkWidth) != unknown {
+		return false
+	}
+	used, usedOK := kunlunValue(c.Used, "MiB")
+	busy, busyOK := kunlunValue(c.Util, "%")
+	power, powerOK := kunlunValue(c.Power, "W")
+	limit, limitOK := kunlunValue(c.Limit, "W")
+	return usedOK && used == 0 && busyOK && busy == 100 &&
+		powerOK && limitOK && limit > 0 && power == limit
+}
+
 func (p *KunlunProber) Metrics(ctx context.Context) ([]Metric, error) {
 	i, e := p.inventory(ctx)
 	if e != nil {
