@@ -404,12 +404,16 @@ test("tooltip appears on hover and on keyboard focus and describes its trigger",
   assert.deepEqual(changes, [true, false, true, false]);
 });
 
-test("an open tooltip keeps the trigger's own aria-describedby and appends itself", { todo: "Tooltip computes `${child aria-describedby} ${contentId}` but passes it to Trigger with render={children}; the child's own aria-describedby wins the prop merge, so the open tooltip is not announced" }, async () => {
+test("an open tooltip keeps the trigger's own aria-describedby and appends itself", async () => {
   render(<Tooltip content="Cluster health" delayDuration={0}><button type="button" aria-describedby="extra">Info</button></Tooltip>);
   const trigger = screen.getByRole("button", { name: "Info" });
-  await userEvent.setup().hover(trigger);
+  const user = userEvent.setup();
+  await user.hover(trigger);
   const tip = await screen.findByRole("tooltip");
   assert.equal(trigger.getAttribute("aria-describedby"), `extra ${tip.id}`);
+  await user.unhover(trigger);
+  await gone(() => screen.queryByRole("tooltip"));
+  assert.equal(trigger.getAttribute("aria-describedby"), "extra");
 });
 
 test("forceOpen pins a tooltip open or shut regardless of hover", async () => {

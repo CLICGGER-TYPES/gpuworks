@@ -654,7 +654,7 @@ export type DataTablePaginationProps<TData> = React.ComponentProps<"div"> & {
     pageSizeOptions?: number[];
     table: TanstackTable<TData>;
 };
-function DataTablePagination<TData>({ className, disabled = false, labels: providedLabels, pageSizeOptions = [10, 20, 30, 40, 50], table, ...props }: DataTablePaginationProps<TData>) {
+function DataTablePagination<TData>({ className, disabled = false, labels: providedLabels, pageSizeOptions: providedPageSizeOptions = [10, 20, 30, 40, 50], table, ...props }: DataTablePaginationProps<TData>) {
     const ChevronLeft = useIcon("chevron-left");
     const ChevronRight = useIcon("chevron-right");
     const ChevronsLeft = useIcon("chevrons-left");
@@ -663,9 +663,16 @@ function DataTablePagination<TData>({ className, disabled = false, labels: provi
     const hasSelectionCheckbox = table
         .getAllLeafColumns()
         .some((column) => column.id === "select");
+    // Base UI can restore the initial value if a temporary option disappears mid-selection.
+    const [openPageSizeOptions, setOpenPageSizeOptions] = React.useState<number[] | null>(null);
+    const pageSizeOptions = openPageSizeOptions ?? providedPageSizeOptions;
     const resolvedPageSizeOptions = pageSizeOptions.includes(pageSize)
         ? pageSizeOptions
         : [...pageSizeOptions, pageSize].sort((left, right) => left - right);
+    // A controlled parent can restore a saved size after the popup has opened.
+    if (openPageSizeOptions && !openPageSizeOptions.includes(pageSize)) {
+        setOpenPageSizeOptions(resolvedPageSizeOptions);
+    }
     const labels = {
         ...defaultDataTablePaginationLabels,
         ...providedLabels,
@@ -678,7 +685,11 @@ function DataTablePagination<TData>({ className, disabled = false, labels: provi
       <div className="flex w-full min-w-0 flex-nowrap items-center gap-1.5 sm:w-auto sm:gap-6 lg:gap-8">
         <div className="flex min-w-20 flex-1 items-center gap-2 whitespace-nowrap sm:flex-none">
           <span className="min-w-0 truncate text-label text-fg-default" title={labels.rowsPerPage}>{labels.rowsPerPage}</span>
-          <Select disabled={disabled} itemDensity="compact" onValueChange={(value) => table.setPageSize(Number(value))} size="sm" value={`${pageSize}`}>
+          <Select disabled={disabled} itemDensity="compact" onOpenChange={(open) => setOpenPageSizeOptions(open ? resolvedPageSizeOptions : null)} onValueChange={(value) => {
+                const size = Number(value);
+                if (Number.isInteger(size) && size > 0)
+                    table.setPageSize(size);
+            }} size="sm" value={`${pageSize}`}>
             <SelectTrigger aria-label={labels.rowsPerPage} className="min-w-18 w-18 shrink-0 px-2 text-label" placeholder={`${pageSize}`}/>
             <SelectContent>
             {resolvedPageSizeOptions.map((option) => (<SelectItem key={option} value={`${option}`}>

@@ -48,9 +48,17 @@ from an existing clone), verifies the commit, installs the CLI's dependencies,
 and builds the Registry from that revision's committed `public/r` with
 `registryDependencies` URLs rebased to `http://127.0.0.1:5211/r` and a
 `manifest.json` of source and rebased hashes. `add` and `check` run a temporary
-server on 5211 (or reuse one already serving the same revision) and stop it on
+server on 5211 (or reuse one already serving the same revision and patch) and stop it on
 exit; `scripts/zeron-registry.sh serve` keeps one running. Keep port 5211:
 install-state records the Registry base URL.
+
+Before installation the local Registry applies `scripts/zeron-interactions.patch`
+to the pinned `breadcrumb`, `data-table`, and `tooltip` sources (backports of
+fixes merged upstream in `Carlosfengv/zeron-ui` `6640941b`). The manifest records
+the patch SHA-256 alongside upstream and local file hashes. When updating the pin
+to `6640941b` or later, verify all three interaction tests against the new
+upstream sources, remove the patch step and `scripts/zeron-interactions.patch`,
+then reinstall through the CLI.
 
 1. Check out the approved revision separately and read its swap-to-zeronui and
    zeron-page-builder skills. Review dependency closure and public APIs.

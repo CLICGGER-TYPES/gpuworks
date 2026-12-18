@@ -71,10 +71,8 @@ after(() => {
 // framer-motion's frame loop is process-wide too: helpers/dom.ts would drop a
 // frame it is waiting on and stall every later exit animation, so each test
 // lets its animations finish first.
-function test(name: string, ...rest: [() => unknown] | [{ todo: string }, () => unknown]) {
-  const fn = rest.length === 1 ? rest[0] : rest[1];
-  const options = rest.length === 1 ? {} : rest[0];
-  return nodeTest(name, options, async () => {
+function test(name: string, fn: () => unknown) {
+  return nodeTest(name, async () => {
     try {
       await fn();
     } finally {
@@ -454,11 +452,20 @@ test("a controlled switcher shows the value it is given and an unknown value fal
   assert.equal(screen.getByText("plain").closest("[aria-current]")?.getAttribute("aria-current"), "page");
 });
 
-test("a mouse click on the switcher, which a mouse reaches by hovering it first, leaves the menu open", { todo: "Zeron bug: BreadcrumbPage opens its resource menu on mouse pointerenter, and the click that follows toggles it shut again, so clicking the switcher with a mouse closes it" }, async () => {
+test("a mouse click on the switcher, which a mouse reaches by hovering it first, leaves the menu open", async () => {
   render(<BreadcrumbPage resources={[{ value: "a", label: "cluster-a" }, { value: "b", label: "cluster-b" }]} />);
-  await userEvent.setup().click(screen.getByRole("button", { name: "cluster-a" }));
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.ok(screen.queryByRole("menu") !== null);
+  const user = userEvent.setup();
+  const trigger = screen.getByRole("button", { name: "cluster-a" });
+  await user.click(trigger);
+  await waitFor(() => assert.equal(pendingFrameCount(), 0));
+  assert.equal(screen.queryByRole("menu") !== null, true);
+  await user.click(trigger);
+  await gone(() => screen.queryByRole("menu"));
+  await user.click(trigger);
+  assert.equal((await screen.findByRole("menu")) !== null, true);
+  await user.click(screen.getByRole("menuitemradio", { name: "cluster-b" }));
+  await gone(() => screen.queryByRole("menu"));
+  assert.equal(screen.queryByRole("button", { name: "cluster-b" }) !== null, true);
 });
 
 test("the switcher opens when a mouse hovers it and closes shortly after the mouse leaves; touch hover does nothing", async () => {
