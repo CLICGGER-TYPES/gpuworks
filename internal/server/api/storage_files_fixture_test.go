@@ -21,11 +21,22 @@ import (
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
+type fakeDataLaneUnavailableErr struct{}
+
+func (fakeDataLaneUnavailableErr) Error() string             { return "data lane unavailable" }
+func (fakeDataLaneUnavailableErr) DataLaneUnavailable() bool { return true }
+
+var errFakeDataLaneUnavailable error = fakeDataLaneUnavailableErr{}
+
 // noStorageStreams answers the storage-files stream methods for fakes that
 // do not take part in them: no lane, every stream refused.
 type noStorageStreams struct{}
 
 func (noStorageStreams) DataLaneAttached(string) bool { return false }
+
+func (noStorageStreams) AwaitDataLane(context.Context, string) error {
+	return errFakeDataLaneUnavailable
+}
 
 func (noStorageStreams) UploadStorageFile(context.Context, string, proto.StreamHeader, io.Reader) (proto.StorageFilesStatus, error) {
 	return proto.StorageFilesStatus{}, errors.New("storage upload not part of this test")
@@ -41,6 +52,8 @@ func (noStorageStreams) OpenStorageDownload(context.Context, string, proto.Strea
 type fakeStorageStreams struct {
 	mu       sync.Mutex
 	attached map[string]bool
+	online   func(string) bool
+	await    func(ctx context.Context, uuid string) error
 	upload   func(ctx context.Context, uuid string, hdr proto.StreamHeader, body io.Reader) (proto.StorageFilesStatus, error)
 	download func(ctx context.Context, uuid string, hdr proto.StreamHeader) (proto.StorageDownloadHead, io.ReadCloser, error)
 	headers  []proto.StreamHeader
@@ -63,6 +76,24 @@ func (f *fakeStorageStreams) DataLaneAttached(uuid string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.attached[uuid]
+}
+
+func (f *fakeStorageStreams) AwaitDataLane(ctx context.Context, uuid string) error {
+	f.mu.Lock()
+	await := f.await
+	online := f.online
+	attached := f.attached[uuid]
+	f.mu.Unlock()
+	if await != nil {
+		return await(ctx, uuid)
+	}
+	if online != nil && !online(uuid) {
+		return errors.New("node not connected: " + uuid)
+	}
+	if !attached {
+		return errFakeDataLaneUnavailable
+	}
+	return nil
 }
 
 func (f *fakeStorageStreams) setAttached(uuid string, on bool) {
@@ -191,12 +222,13 @@ func newStorageFilesRig(t *testing.T, logs ...*slog.Logger) *storageFilesRig {
 	if len(logs) > 0 {
 		log = logs[0]
 	}
+	rig.streams.online = func(uuid string) bool {
+		rig.mu.Lock()
+		defer rig.mu.Unlock()
+		return rig.online[uuid]
+	}
 	rig.h = Router(Deps{Store: st, AuthSigner: signer, NodeStreams: rig.streams, Log: log,
-		Online: func(uuid string) bool {
-			rig.mu.Lock()
-			defer rig.mu.Unlock()
-			return rig.online[uuid]
-		},
+		Online: rig.streams.online,
 		NodeCaps: func(uuid string) []string {
 			rig.mu.Lock()
 			defer rig.mu.Unlock()

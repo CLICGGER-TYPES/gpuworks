@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/usagereport"
 )
 
@@ -146,9 +147,19 @@ func (a *reconnectingAnswers) forget(uuid string) {
 	a.mu.Unlock()
 }
 
+func (a *reconnectingAnswers) clear() {
+	a.mu.Lock()
+	a.answers = nil
+	a.swept = time.Time{}
+	a.mu.Unlock()
+}
+
 // recentlyOnline reports whether the node heartbeat recently enough for a wait
 // to be worthwhile. A node that never reported, or has been gone for longer
-// than nodeRecentlyOnlineWindow, is not waited for.
+// than nodeRecentlyOnlineWindow, is not waited for. For a node still recorded
+// online in the store, its effective last-seen time is no earlier than when
+// this member began observing sessions (ADR 0147 decision 5), so agents still
+// reconnecting after a cluster outage or migration window are waited for.
 func (h *Hub) recentlyOnline(uuid string) bool {
 	if h.store == nil {
 		return false
@@ -157,7 +168,13 @@ func (h *Hub) recentlyOnline(uuid string) bool {
 	if err != nil || node.LastSeenAt == nil {
 		return false
 	}
-	return h.now().Sub(*node.LastSeenAt) <= nodeRecentlyOnlineWindow
+	lastSeen := *node.LastSeenAt
+	if node.State == store.NodeStateOnline {
+		if since := h.sessionWork.started(); !since.IsZero() && lastSeen.Before(since) {
+			lastSeen = since
+		}
+	}
+	return h.now().Sub(lastSeen) <= nodeRecentlyOnlineWindow
 }
 
 // tunnelWaitBudget is how long an OpenTunnel call waits in all: the detached

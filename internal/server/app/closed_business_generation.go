@@ -48,6 +48,14 @@ func (g *closedBusinessGeneration) markStopping() {
 	}
 }
 
+// noteObservationStart resets the generation's session-observation clock when
+// business resumes from a proof-expiry grace window (ADR 0147 decision 5).
+func (g *closedBusinessGeneration) noteObservationStart() {
+	if g.business != nil && g.business.hub != nil {
+		g.business.hub.NoteObservationStart()
+	}
+}
+
 func (g *closedBusinessGeneration) BeginStop() {
 	g.stopOnce.Do(func() {
 		g.owner.store.SuspendBusinessWrites()

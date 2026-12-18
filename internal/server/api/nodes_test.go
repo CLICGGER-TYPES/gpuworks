@@ -532,6 +532,10 @@ func (f upgradeStreams) UpgradeAgent(uuid, goos, arch string) (bool, error) {
 
 func (upgradeStreams) DataLaneAttached(string) bool { return false }
 
+func (upgradeStreams) AwaitDataLane(context.Context, string) error {
+	return errFakeDataLaneUnavailable
+}
+
 func (upgradeStreams) UploadStorageFile(context.Context, string, proto.StreamHeader, io.Reader) (proto.StorageFilesStatus, error) {
 	return proto.StorageFilesStatus{}, errors.New("storage upload not used")
 }

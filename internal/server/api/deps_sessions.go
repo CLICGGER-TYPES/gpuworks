@@ -230,6 +230,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"NodeRuntime.RestartRuntime":               memberCall,
 	"NodeRuntime.RuntimeProxy":                 memberRead,
 	"NodeRuntime.UCXNetlinkHang":               memberRead,
+	"NodeStreams.AwaitDataLane":                memberCall,
 	"NodeStreams.DataLaneAttached":             memberRead,
 	"NodeStreams.OpenLargeFileRead":            memberCall,
 	"NodeStreams.OpenLogtail":                  memberCall,

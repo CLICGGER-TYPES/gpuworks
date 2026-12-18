@@ -97,7 +97,12 @@ func (a *App) startMember(ctx context.Context, failed chan<- error) (func(), err
 // ends is cancelled and waited for before the next one starts; each term
 // starts its workers again, on fresh state.
 func (a *App) runLeaderTerm(ctx context.Context, workers []leaderterm.Worker) {
-	run := func(ctx context.Context) { a.terms.RunTerm(ctx, workers, a.termTrace) }
+	run := func(ctx context.Context) {
+		if a.hub != nil {
+			a.hub.NoteObservationStart()
+		}
+		a.terms.RunTerm(ctx, workers, a.termTrace)
+	}
 	if a.ha == nil {
 		run(ctx)
 		return

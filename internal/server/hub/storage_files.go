@@ -13,13 +13,15 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/usagereport"
 )
 
 // Storage files streams (ADR 0053): an upload carries one request body to the
 // agent and waits for its one-line verdict; a download reads the agent's head
 // line and hands the bytes after it to the caller. Both ride the data lane and
-// need it attached now: a transfer of arbitrary size never waits for a lane to
-// come back, and never falls back to ctrl.
+// never fall back to ctrl (ADR 0024); when a dual-lane or recently online node
+// does not have an attached data lane yet, opening waits up to
+// dataLaneReattachWait (bounded by the caller's context).
 
 // storageDownloadHeadTimeout bounds the wait for a download's head line; the
 // agent writes it after resolving the path, before any byte of the file.
@@ -40,15 +42,108 @@ func (h *Hub) DataLaneAttached(nodeUUID string) bool {
 	return s != nil && s.DataLaneState() == "attached"
 }
 
+// AwaitDataLane waits up to the hub's data-lane reattach budget (bounded by
+// ctx and StopSessions) for nodeUUID to have a live session with an attached
+// data lane. It returns nil once attached, ErrDataLaneUnavailable when a
+// dual-lane or reconnecting node does not attach a data lane in time (or a
+// single-lane session has no data lane), ctx.Err() when the caller ends the
+// wait, or an offline error at once when the node is not connected and not
+// reconnecting. It never falls back to ctrl (ADR 0024).
+func (h *Hub) AwaitDataLane(ctx context.Context, nodeUUID string) error {
+	if h.DataLaneAttached(nodeUUID) {
+		return nil
+	}
+	epoch, done, ok := h.sessionWork.begin()
+	if !ok {
+		return fmt.Errorf("%w: %w", ErrDataLaneUnavailable, errSessionsStopped)
+	}
+	defer done()
+	waitCtx, cancel := context.WithTimeout(ctx, h.tunnelWaitBudget())
+	defer cancel()
+	stop := context.AfterFunc(epoch, cancel)
+	defer stop()
+	_, err := h.awaitStorageSession(ctx, waitCtx, epoch, nodeUUID, nil)
+	return err
+}
+
+// awaitStorageSession waits within waitCtx (and ctx/epoch) for nodeUUID to
+// hold a live session (other than prev) whose data lane is attached.
+func (h *Hub) awaitStorageSession(ctx, waitCtx, epoch context.Context, nodeUUID string, prev *Session) (*Session, error) {
+	for {
+		s, _, err := h.awaitSession(ctx, waitCtx, nodeUUID, prev)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if epoch != nil && epoch.Err() != nil {
+				return nil, fmt.Errorf("%w: %w", ErrDataLaneUnavailable, errSessionsStopped)
+			}
+			return nil, err
+		}
+		if s.DataLaneState() == "attached" {
+			return s, nil
+		}
+		// A single-lane session (no sessionID and never had a data lane) will
+		// never attach a data lane; refuse at once without burning the budget.
+		if s.sessionID == "" && s.DataLaneState() == "none" {
+			return nil, fmt.Errorf("%w: node %s has no data lane for a storage transfer", ErrDataLaneUnavailable, nodeUUID)
+		}
+		_, err = s.awaitDataLane(waitCtx)
+		if err == nil {
+			return s, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if epoch != nil && epoch.Err() != nil {
+			return nil, fmt.Errorf("%w: %w", ErrDataLaneUnavailable, errSessionsStopped)
+		}
+		if waitCtx.Err() == nil && (errors.Is(err, errCtrlSessionClosed) || s.isClosed()) {
+			prev = s
+			continue
+		}
+		if waitCtx.Err() != nil {
+			if !errors.Is(err, ErrDataLaneUnavailable) {
+				h.usage.Inc(usagereport.KindProtocol, "data_lane_unavailable")
+			}
+			return nil, fmt.Errorf("%w: node %s data lane did not reattach within %s", ErrDataLaneUnavailable, nodeUUID, h.tunnelWaitBudget())
+		}
+		return nil, err
+	}
+}
+
 func (h *Hub) openStorageStream(ctx context.Context, nodeUUID string, hdr proto.StreamHeader) (net.Conn, error) {
-	s := h.session(nodeUUID)
-	if s == nil {
-		return nil, errors.New("node not connected: " + nodeUUID)
+	epoch, done, ok := h.sessionWork.begin()
+	if !ok {
+		return nil, fmt.Errorf("%w: %w", ErrDataLaneUnavailable, errSessionsStopped)
 	}
-	if s.DataLaneState() != "attached" {
-		return nil, fmt.Errorf("%w: node %s has no data lane for a storage transfer", ErrDataLaneUnavailable, nodeUUID)
+	defer done()
+	waitCtx, cancel := context.WithTimeout(ctx, h.tunnelWaitBudget())
+	defer cancel()
+	stop := context.AfterFunc(epoch, cancel)
+	defer stop()
+	var prev *Session
+	for {
+		s, err := h.awaitStorageSession(ctx, waitCtx, epoch, nodeUUID, prev)
+		if err != nil {
+			return nil, err
+		}
+		conn, err := s.openStream(waitCtx, hdr)
+		if err == nil {
+			return conn, nil
+		}
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		if epoch.Err() != nil {
+			return nil, fmt.Errorf("%w: %w", ErrDataLaneUnavailable, errSessionsStopped)
+		}
+		if waitCtx.Err() == nil && (errors.Is(err, errCtrlSessionClosed) || s.isClosed()) {
+			prev = s
+			continue
+		}
+		return nil, h.tunnelBudgetSpent(waitCtx, s, true, err)
 	}
-	return s.openStream(ctx, hdr)
 }
 
 // UploadStorageFile sends body to a node's agent on a storage.upload stream

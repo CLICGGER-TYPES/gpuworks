@@ -214,6 +214,13 @@ func (a *App) resumeFromProofGrace() {
 		// Not valid yet: stay in the window, which still bounds it.
 		return
 	}
+	// Reset the retained generation's session-observation clock before ending
+	// the grace window so requests admitted immediately do not see a stale
+	// observation start before runLeaderTerm wakes asynchronously (ADR 0147
+	// decision 5).
+	if g, ok := a.currentClosedBusiness().(interface{ noteObservationStart() }); ok {
+		g.noteObservationStart()
+	}
 	if !g.end(seq) {
 		// The window ended while the store reopened; whatever ended it
 		// suspended writes again.

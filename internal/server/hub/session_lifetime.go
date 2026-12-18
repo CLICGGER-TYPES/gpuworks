@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -30,13 +31,26 @@ func refuseSessionsStopped(w http.ResponseWriter) {
 // cannot account for a pending ctrl/data handshake or outbound Dial.
 type sessionLifetime struct {
 	sync.WaitGroup
-	mu      sync.Mutex
-	ctx     context.Context
-	cancel  context.CancelFunc
-	stopped chan struct{}
+	mu        sync.Mutex
+	ctx       context.Context
+	cancel    context.CancelFunc
+	stopped   chan struct{}
+	startedAt time.Time
 	// serverStopping is Hub.MarkStopping: the server process stops, so a
 	// session whose connection ends from now on ends as stopping.
 	serverStopping atomic.Bool
+}
+
+func (l *sessionLifetime) markStarted(now time.Time) {
+	l.mu.Lock()
+	l.startedAt = now
+	l.mu.Unlock()
+}
+
+func (l *sessionLifetime) started() time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.startedAt
 }
 
 func (l *sessionLifetime) begin() (context.Context, func(), bool) {
@@ -91,7 +105,19 @@ func (l *sessionLifetime) stop() {
 // previous run left in flight. The App calls it before serving a new Run.
 func (h *Hub) StartSessions() {
 	h.sessionWork.start()
+	h.NoteObservationStart()
 	h.restoreImageTransferWatches()
+}
+
+// NoteObservationStart records when this member began observing agent sessions
+// (at server startup, business generation activation, or the beginning of a
+// leadership term). Nodes still marked online in the store with an older
+// last_seen_at — for instance after a cluster majority outage or an upgrade
+// migration window — are treated as reconnecting for nodeRecentlyOnlineWindow
+// from this moment (ADR 0147 decision 5).
+func (h *Hub) NoteObservationStart() {
+	h.sessionWork.markStarted(h.now())
+	h.recent.clear()
 }
 
 // StopSessions refuses new connections, cancels even unauthenticated
