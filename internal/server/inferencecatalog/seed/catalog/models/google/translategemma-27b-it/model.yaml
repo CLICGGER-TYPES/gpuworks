@@ -26,7 +26,7 @@ specs:
         repo_id: google/translategemma-27b-it
         revision: 749380b7771ca7417933a6dd8fa3d3b54c673180
   weight_bytes: 54864980440
-  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
+  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)'}
   args: [--trust-remote-code, --skip-mm-profiling]
   api:
     health_endpoint: /health

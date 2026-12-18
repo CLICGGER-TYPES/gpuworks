@@ -25,7 +25,7 @@ specs:
   runtime_weight_bytes: 17836115976
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --trust-remote-code
   - --tokenizer-mode

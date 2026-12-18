@@ -73,7 +73,7 @@ specs:
     - huggingface: {repo_id: deepseek-ai/DeepSeek-V4-Flash, revision: 60d8d70770c6776ff598c94bb586a859a38244f1}
     - modelscope: {repo_id: deepseek-ai/DeepSeek-V4-Flash, revision: 4e9bb2457e147f6ebfe2a46f3df047dc9869e224}
   weight_bytes: 159617149040
-  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
+  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)'}
   args:
   - --trust-remote-code
   - --tokenizer-mode

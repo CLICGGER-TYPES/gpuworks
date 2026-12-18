@@ -27,7 +27,7 @@ specs:
         repo_id: google/gemma-3-27b-it
         revision: b60ffeaf80c69734199353ec3a1a5879e57b4dd7
   weight_bytes: 54864980440
-  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
+  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)'}
   args: [--trust-remote-code, --skip-mm-profiling, --limit-mm-per-prompt, '{"image":1,"video":0}']
   api:
     health_endpoint: /health

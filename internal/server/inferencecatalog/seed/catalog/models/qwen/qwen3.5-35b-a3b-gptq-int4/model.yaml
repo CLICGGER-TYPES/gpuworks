@@ -22,7 +22,7 @@ specs:
         repo_id: Qwen/Qwen3.5-35B-A3B-GPTQ-Int4
         revision: 91c0f54f9f62ff310f3330597e5d6a4337d662b5
   weight_bytes: 24419939760
-  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
+  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)'}
   args: [--trust-remote-code, --dtype, float16, --enable-auto-tool-choice, --tool-call-parser, qwen3_coder, --reasoning-parser, qwen3, --mm-encoder-tp-mode, data]
   api:
     health_endpoint: /health

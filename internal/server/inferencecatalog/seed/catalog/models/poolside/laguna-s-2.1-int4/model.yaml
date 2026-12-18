@@ -80,7 +80,7 @@ specs:
         revision: ee646c64d2e6c64e5ace1bc6486047f26ff259ef
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --tensor-parallel-size
   - ${TP_SIZE}

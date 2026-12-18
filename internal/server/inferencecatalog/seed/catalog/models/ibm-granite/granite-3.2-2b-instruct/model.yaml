@@ -26,7 +26,7 @@ specs:
         repo_id: ibm-granite/granite-3.2-2b-instruct
         revision: 75a3165e635899a7c6407f95cec92f19164c28c2
   weight_bytes: 5067105168
-  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
+  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)'}
   args: [--trust-remote-code, --skip-mm-profiling]
   api:
     health_endpoint: /health

@@ -19,7 +19,7 @@ specs:
     - huggingface: {repo_id: Qwen/Qwen3-VL-32B-Instruct-FP8, revision: 4bf2c2f39c37c0fede78bede4056e1f18cdf8109}
     - modelscope: {repo_id: Qwen/Qwen3-VL-32B-Instruct-FP8, revision: 1417e71e89cc11576e9eec131bb4507337d195a9}
   weight_bytes: 35516966184
-  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
+  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)'}
   args:
   - --enable-metrics
   - --trust-remote-code

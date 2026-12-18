@@ -26,7 +26,7 @@ specs:
         repo_id: ZhipuAI/glm-4-9b-hf
         revision: 6f58a24ed236c60a6056f37d4993de4a668e4863
   weight_bytes: 18799953696
-  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
+  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)'}
   args: [--trust-remote-code, --enforce-eager]
   api:
     health_endpoint: /health

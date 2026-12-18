@@ -16,7 +16,7 @@ specs:
     quantization: awq
     sources: [{huggingface: {repo_id: hugging-quants/Meta-Llama-3.1-8B-Instruct-AWQ-INT4, revision: db1f81ad4b8c7e39777509fac66c652eb0a52f91}}]
   weight_bytes: 5727938576
-  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
+  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)'}
   args: [--trust-remote-code, --dtype, float16, --quantization, awq]
   api:
     health_endpoint: /health

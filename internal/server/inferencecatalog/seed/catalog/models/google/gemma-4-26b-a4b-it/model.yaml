@@ -1210,7 +1210,7 @@ specs:
   weight_bytes: 51612009916
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --enable-auto-tool-choice
   - --tool-call-parser
