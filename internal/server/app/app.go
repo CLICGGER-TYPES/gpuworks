@@ -41,7 +41,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/hub"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/leaderterm"
-	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/outbound"
@@ -147,7 +146,8 @@ type App struct {
 	memberState
 	// slurmSweep removes the Slurm nodes that left their cluster, asking the
 	// cloud about the nodes of entries made from a cloud cluster.
-	slurmSweep *slurmsweep.Sweeper
+	slurmSweep    *slurmsweep.Sweeper
+	catalogReplay catalogReplayState
 }
 
 // New builds the server from config.
@@ -213,10 +213,8 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	// them belong to the start of a server that owns its store, and the
 	// once-per-database ones to the leader's term (databaseSteps).
 	generation := ha != nil && ha.generation()
-	if !generation {
-		if err := applyStartupState(cfg, st, catalogPackages, log); err != nil {
-			return nil, err
-		}
+	if err := applyAssemblyState(cfg, st, catalogPackages, generation, log); err != nil {
+		return nil, err
 	}
 	// One network service for every component, so they all resolve against
 	// the same catalog: every network declared in the store.
@@ -344,9 +342,10 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	// The deployment and instance lists, the dashboard, the monitor and the
 	// batches' model list share one snapshot of every deployment and instance.
 	lists := deployment.NewListsWithConnections(st, modelPreparation{h, ctrl}, nil, h.Online)
+	materials := a.dataMaterials(ha, catalogPackages)
 	batches := batch.New(batchRepo{a.termStore}, batchSender{px}, batch.Config{Dir: filepath.Join(cfg.DataDir, "batch-files"), Models: batchModels{st, modelPreparation{h, ctrl}, lists}, PriorityClasses: priorityClassExists(st), Log: log,
 		// A cluster member holds a batch whose upload landed on another member.
-		FilesElsewhere: ha != nil, Materials: memberdata.NewMaterials(a.materialHolder(ha != nil)), FinalCheckpoint: termFinalWriteFor(cluster.ProcessStorageTier())})
+		FilesElsewhere: ha != nil, Materials: materials, FinalCheckpoint: termFinalWriteFor(cluster.ProcessStorageTier())})
 	monSvc := newMonitorAPIServiceOn(lists, st, nil, obs.fan, nil, newRequestSource(st, px.LiveRequests, obs.fan), health.Health, modelPreparation{h, ctrl}, h.Online)
 
 	a.hub, a.ctrl, a.proxyAcct, a.health, a.batches = h, ctrl, acct, health, batches
@@ -436,7 +435,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		InspectImage:             h.InspectImage,
 		ImageExists:              h.ImageExists,
 		CatalogPackages:          catalogPackages,
-		ModelLogoDir:             modelLogoDir,
+		ModelLogos:               modelLogoHooks(modelLogoDir, materials),
 		ForgetInitialCredentials: forgetInitialCredentials(cfg),
 		FetchModelMeta: func(ctx context.Context, source, repo, revision, subfolder string, candidates []string) (*modelmeta.Meta, error) {
 			return modelmeta.FetchFrom(ctx, source, repo, revision, subfolder, candidates, metadataClient, planning.ModelLogins(st))
@@ -473,7 +472,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		CatalogTemplates:   catalogTemplates{store: st, probe: templateProbe(px), packages: catalogPackages, log: log},
 		AuthSigner:         jwtSigner,
 		AISecretbox:        box,
-		Benchmarks:         api.BenchmarkHooks{ArtifactDir: artifactDir, Tokenizers: a.benchmarkTokenizers(artifactDir), Executions: a.benchmarks},
+		Benchmarks:         api.BenchmarkHooks{ArtifactDir: artifactDir, Tokenizers: a.benchmarkTokenizers(artifactDir), Executions: a.benchmarks, FetchDetail: benchmarkDetailFetcher(materials)},
 		Recovery:           recoveryProbe{recoverer},
 		Diagnostics:        diag,
 	}

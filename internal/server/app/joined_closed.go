@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -190,7 +191,8 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 	})
 	requests := newMaterialRequestTracker()
 	if a.joinedRaft != nil {
-		if err := registerMemberObservation(router, bundle, a.joinedRaft, requests, a.heldAgentConnections, a.cfg, log, a.generationWatch()); err != nil {
+		materials := func() *enrollment.ClusterMemberMaterials { return a.memberMaterialsObservation(time.Now()) }
+		if err := registerMemberObservation(router, bundle, a.joinedRaft, requests, a.heldAgentConnections, a.cfg, log, a.generationWatch(), materials); err != nil {
 			return err
 		}
 	} else {

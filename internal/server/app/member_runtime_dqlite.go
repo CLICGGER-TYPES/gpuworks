@@ -199,13 +199,38 @@ func (r *memberRuntime) assemble(a *App, signer *auth.TokenSigner, catalog *pack
 // the closed member runs now, which may be replaced while the generation
 // serves.
 type memberMaterialPointers struct {
-	holders *atomic.Pointer[materialHolders]
-	digests *atomic.Pointer[materialdigest.Cache]
+	holders    *atomic.Pointer[materialHolders]
+	digests    *atomic.Pointer[materialdigest.Cache]
+	completion *materialCompletion
+	stability  *materialScanStability
 }
 
 // materialPointers are a's own pointers, to lend to its generations.
 func (a *App) materialPointers() memberMaterialPointers {
-	return memberMaterialPointers{holders: &a.materialHolders, digests: &a.materialDigests}
+	return memberMaterialPointers{
+		holders:    &a.materialHolders,
+		digests:    &a.materialDigests,
+		completion: &a.materialCompletion,
+		stability:  &a.materialStability,
+	}
+}
+
+// currentMaterialCompletion is the completion state this App shares with the
+// closed member that lent its material service (memberMaterialPointers).
+func (a *App) currentMaterialCompletion() *materialCompletion {
+	if a.lentMaterial.completion != nil {
+		return a.lentMaterial.completion
+	}
+	return &a.materialCompletion
+}
+
+// currentMaterialStability is the trust-root scan stability tracker this App
+// shares with the closed member that lent its material service.
+func (a *App) currentMaterialStability() *materialScanStability {
+	if a.lentMaterial.stability != nil {
+		return a.lentMaterial.stability
+	}
+	return &a.materialStability
 }
 
 // takeMaterialReceiver gives a the holder routes and the digest cache of
@@ -280,6 +305,16 @@ func (r *memberRuntime) handler(next http.Handler) http.Handler {
 		r.forward.agentListeners = r.memberAgentListeners(a.cfg)
 		if r.gate != nil && r.gate.entryProof == nil && r.forward.entryProof != nil {
 			r.gate.entryProof = r.forward.entryProof
+		}
+		forward := r.forward
+		forward.businessClosed = func() bool {
+			if r.gate != nil && (r.gate.clusterUpgrade.Load() || !r.gate.openUnrecorded()) {
+				return true
+			}
+			if forward.businessRefusal() != "" {
+				return true
+			}
+			return a.heldInProofGrace() || !a.memberService(context.Background(), false).BusinessReady
 		}
 		if r.route != nil {
 			r.route.current.Store(r.forward)

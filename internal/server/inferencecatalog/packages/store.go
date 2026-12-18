@@ -14,12 +14,60 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
+const defaultPackageFetchTimeout = 30 * time.Second
+
 type Store struct {
-	root string
+	root      string
+	mu        sync.RWMutex
+	materials *memberdata.Materials
+}
+
+// SetMaterials wires cluster on-demand package fetching (ADR 0148 decision 5).
+// Nil or a non-replicated handle keeps local-only reads, as on a single server.
+func (store *Store) SetMaterials(m *memberdata.Materials) {
+	if store == nil {
+		return
+	}
+	store.mu.Lock()
+	store.materials = m
+	store.mu.Unlock()
+}
+
+func (store *Store) ensurePackage(ctx context.Context, class memberdata.Class, digest string) error {
+	if store == nil || !digestPattern.MatchString(digest) {
+		return nil
+	}
+	if info, err := os.Stat(filepath.Join(store.root, digest)); err == nil && info.IsDir() {
+		return nil
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	store.mu.RLock()
+	m := store.materials
+	store.mu.RUnlock()
+	if m == nil || !m.Replicated() {
+		return nil
+	}
+	fetchCtx, cancel := ctx, context.CancelFunc(func() {})
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		fetchCtx, cancel = context.WithTimeout(ctx, defaultPackageFetchTimeout)
+	}
+	defer cancel()
+	if err := m.FetchPackage(fetchCtx, memberdata.Ref{Class: class, Name: digest, SHA256: digest}); err != nil {
+		if memberdata.FetchFailed(err) {
+			return messages.MaterialNotOnThisMember(string(class), digest)
+		}
+		return err
+	}
+	return nil
 }
 
 var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -199,6 +247,10 @@ func (store *Store) Prune(referenced []string) ([]string, error) {
 }
 
 func (store *Store) ReadAsset(digest, modelID, file string) ([]byte, error) {
+	return store.ReadAssetContext(context.Background(), digest, modelID, file)
+}
+
+func (store *Store) ReadAssetContext(ctx context.Context, digest, modelID, file string) ([]byte, error) {
 	if store == nil || !digestPattern.MatchString(digest) {
 		return nil, errors.New("invalid catalog package digest")
 	}
@@ -206,6 +258,9 @@ func (store *Store) ReadAsset(digest, modelID, file string) ([]byte, error) {
 	file = path.Clean(strings.ReplaceAll(strings.TrimSpace(file), "\\", "/"))
 	if !fs.ValidPath(modelID) || !fs.ValidPath(file) || !strings.HasPrefix(file, "assets/") {
 		return nil, errors.New("invalid catalog package asset path")
+	}
+	if err := store.ensurePackage(ctx, memberdata.ClassRuntimeAsset, digest); err != nil {
+		return nil, err
 	}
 	name := filepath.Join(store.root, digest, "models", filepath.FromSlash(modelID), filepath.FromSlash(file))
 	data, err := os.ReadFile(name)
@@ -218,6 +273,10 @@ func (store *Store) ReadAsset(digest, modelID, file string) ([]byte, error) {
 // ReadDocumentation returns one localized README from a content-addressed
 // inference catalog package without allowing arbitrary package paths.
 func (store *Store) ReadDocumentation(digest, modelID, file string) ([]byte, error) {
+	return store.ReadDocumentationContext(context.Background(), digest, modelID, file)
+}
+
+func (store *Store) ReadDocumentationContext(ctx context.Context, digest, modelID, file string) ([]byte, error) {
 	if store == nil || !digestPattern.MatchString(digest) {
 		return nil, errors.New("invalid catalog package digest")
 	}
@@ -225,6 +284,9 @@ func (store *Store) ReadDocumentation(digest, modelID, file string) ([]byte, err
 	file = strings.TrimSpace(file)
 	if !fs.ValidPath(modelID) || (file != "README.zh-CN.md" && file != "README.en.md") {
 		return nil, errors.New("invalid catalog package documentation path")
+	}
+	if err := store.ensurePackage(ctx, memberdata.ClassCatalogPackage, digest); err != nil {
+		return nil, err
 	}
 	name := filepath.Join(store.root, digest, "models", filepath.FromSlash(modelID), file)
 	data, err := os.ReadFile(name)
@@ -238,8 +300,15 @@ func (store *Store) ReadDocumentation(digest, modelID, file string) ([]byte, err
 // .gpuworks-catalog.tar.gz format. Recomputing the identity prevents a damaged
 // on-disk cache directory from being served under a stale digest.
 func (store *Store) Pack(digest string, writer io.Writer) error {
+	return store.PackContext(context.Background(), digest, writer)
+}
+
+func (store *Store) PackContext(ctx context.Context, digest string, writer io.Writer) error {
 	if store == nil || !digestPattern.MatchString(digest) {
 		return errors.New("invalid catalog package digest")
+	}
+	if err := store.ensurePackage(ctx, memberdata.ClassCatalogPackage, digest); err != nil {
+		return err
 	}
 	root := filepath.Join(store.root, digest)
 	actual, err := inferencecatalog.PackageDigest(os.DirFS(root))
@@ -264,6 +333,9 @@ func (store *Store) LoadContext(ctx context.Context, digest string) (inferenceca
 		return inferencecatalog.Package{}, errors.New("invalid catalog package digest")
 	}
 	if err := ctx.Err(); err != nil {
+		return inferencecatalog.Package{}, err
+	}
+	if err := store.ensurePackage(ctx, memberdata.ClassCatalogPackage, digest); err != nil {
 		return inferencecatalog.Package{}, err
 	}
 	root := filepath.Join(store.root, digest)

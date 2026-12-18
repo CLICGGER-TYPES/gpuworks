@@ -3,6 +3,8 @@
 package aihelper
 
 var writeRouteDocs = map[string]string{
+	"DELETE /api/v1/access-address": "清除平台访问地址设置（204）；agent 与条目保留各自当前地址",
+
 	"DELETE /api/v1/ai/configs/{}": "删除 LLM 接入配置",
 
 	"DELETE /api/v1/apikeys/{}": "按列表中的 12 字符 `prefix`（完整 key 的前 12 个字符，不是完整密钥）吊销 API key：吊销完成后的新请求不能再以该 key 认证，记录保留（名字留给它的历史用量），前缀不复用；成功返回 `{\"status\":\"revoked\"}`。未知前缀返回 404 `API_KEY_NOT_FOUND`；重复吊销已吊销的前缀仍返回 200，不改动原 `revoked_at`。所有 key 都吊销后网关**不**回到匿名访问：`/v1` 仍要求 key，会拒绝所有请求，直到再创建一个 key，或管理员打开安全设置里的 `inference_open_access`（见[OpenAI 兼容网关的认证](openai-gateway.md#认证)）",
@@ -96,6 +98,10 @@ var writeRouteDocs = map[string]string{
 	"PATCH /api/v1/storages/{}/node-overrides": "原子修改固定 `node_uuids` 的缓存例外；`cache_path`/`cache_max_bytes` 缺省保持、null继承，限额0表示不限；新例外不扩大节点范围",
 
 	"PATCH /api/v1/tenants/{}": "改租户的名字：`{name}`，只有 `name` 能改，`slug` 建好之后不变。名字与原来相同时什么也不写。返回改后的租户",
+
+	"POST /api/v1/access-address/check": "只核对、不保存 `{url}`：执行 7 步核对（格式、解析、成员版本、非成员监听、三次入口证明、就绪、持有者），返回 `{ok,url,checked_at,holder,items}`",
+
+	"POST /api/v1/access-address/retry": "批量重试已退回（`reverted`）节点的访问地址收敛：接受 `{node_uuids}` 或 `{filter:\"reverted\",expected_total}`，逐节点返回结果码",
 
 	"POST /api/v1/agent-upgrades": "创建升级批次，提交预览的 UUID 快照、目标和 manifest 指纹及幂等键",
 
@@ -412,6 +418,8 @@ var writeRouteDocs = map[string]string{
 	"POST /api/v1/users/{}/revoke-api-keys": "在一个事务里吊销该账号全部未吊销的 API key：`{revoked, user}`，`revoked` 是吊销的个数，`user` 是更新后的账号",
 
 	"POST /api/v1/users/{}/unlock": "解锁账号；没有锁定的账号原样返回，停用不受影响。返回更新后的账号",
+
+	"PUT /api/v1/access-address": "重新执行 7 步核对，不通过回 409 与逐项结果且不保存；通过后在同一事务内保存 `access_address` 并改写 Kubernetes/Slurm 条目地址（`https` 条目永不降为 `http`），触发 agent 自动收敛",
 
 	"PUT /api/v1/apikeys/{}/priority": "绑定未吊销 key 的请求优先级，`{\"class\":\"gold\",\"ceiling\":\"\",\"policy\":\"fixed\"}`（形状同列表项的 `priority`）；仅管理员，其他用户 403。`ceiling_policies` 以外的策略会去掉 `ceiling`；上限低于 key 自身的优先级（未绑定时为默认优先级）400 `PRIORITY_CLASS_INVALID`。返回更新后的 key。下一次请求起生效；优先级不存在 400 `PRIORITY_CLASS_INVALID`，策略未知 400 `PRIORITY_POLICY_INVALID`，未知或已吊销的前缀 404 `API_KEY_NOT_FOUND`",
 

@@ -10,6 +10,30 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
+// applyAssemblyState runs startup state preparation during assembleBusiness.
+// On a server that owns its store it runs the full applyStartupState; on a
+// cluster member's business generation it materializes this binary's embedded
+// inference catalog package locally without modifying the database (ADR 0151
+// decision 3), leaving database catalog references to the leader once all
+// members match builds (decisions 1-2).
+func applyAssemblyState(cfg Config, st *store.Store, catalogPackages *packages.Store, generation bool, log *slog.Logger) error {
+	if generation {
+		return materializeEmbeddedCatalogPackage(catalogPackages)
+	}
+	return applyStartupState(cfg, st, catalogPackages, log)
+}
+
+// materializeEmbeddedCatalogPackage writes this binary's embedded inference
+// catalog package into catalogPackages without touching the database.
+func materializeEmbeddedCatalogPackage(catalogPackages *packages.Store) error {
+	embeddedCatalog, embeddedDigest, err := seed.Package()
+	if err != nil {
+		return err
+	}
+	_, err = catalogPackages.PutLoaded(embeddedCatalog, embeddedDigest)
+	return err
+}
+
 // applyStartupState brings the database and the catalog package files to
 // what this binary expects, before anything reads them. It runs once per
 // start of a server that owns its store.
@@ -36,11 +60,7 @@ func applyStartupState(cfg Config, st *store.Store, catalogPackages *packages.St
 	// Materialize the exact package embedded in this binary before updating the
 	// database projection. A later server version then keeps this directory as
 	// long as an older deployment or instance snapshot still references it.
-	embeddedCatalog, embeddedDigest, err := seed.Package()
-	if err != nil {
-		return err
-	}
-	if _, err := catalogPackages.PutLoaded(embeddedCatalog, embeddedDigest); err != nil {
+	if err := materializeEmbeddedCatalogPackage(catalogPackages); err != nil {
 		return err
 	}
 	if err := embedded.finish(st); err != nil {

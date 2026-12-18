@@ -8,5 +8,10 @@ import "gpuworks.ai/gpuworks/internal/server/benchexec"
 // and fetches from a member that holds it when it has not received it yet
 // (ADR 0120 decision 2). On a single server both hooks do nothing.
 func (a *App) benchmarkTokenizers(artifactDir string) benchexec.TokenizerFiles {
-	return benchexec.TokenizerFiles{Dir: artifactDir, Keep: a.keepBenchmarkTokenizer, Fetch: a.fetchBenchmarkTokenizer}
+	return benchexec.TokenizerFiles{
+		Dir:           artifactDir,
+		Keep:          a.keepBenchmarkTokenizer,
+		Fetch:         a.fetchBenchmarkTokenizer,
+		RetryInterval: a.benchmarkTokenizerRetryInterval(),
+	}
 }

@@ -51,7 +51,7 @@ func newSweepFiles(t *testing.T) sweepFiles {
 // wire gives the router the directories, as the server does.
 func (f sweepFiles) wire(d *Deps) {
 	d.Benchmarks = BenchmarkHooks{ArtifactDir: f.artifacts}
-	d.ModelLogoDir = f.logos
+	d.ModelLogos = ModelLogoHooks{Dir: f.logos}
 	d.CatalogPackages = f.packages
 }
 

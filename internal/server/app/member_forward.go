@@ -83,11 +83,14 @@ type memberForward struct {
 	// a peer that streams it (member_diagnostics_stream.go); nil keeps none.
 	bundles func(id string) (*os.File, diagnostics.Bundle, error)
 	// build is the build this member tells its peers it runs; empty is
-	// this executable's (memberBuild). sinceStall is how this member
+	// this executable's (memberBuild). businessClosed, when set, reports
+	// that this member's business is currently closed so serveBuild refuses
+	// to answer (ADR 0151 decision 2). sinceStall is how this member
 	// answers the stall question; nil is this process's window
 	// (member_stalls_route.go).
-	build      string
-	sinceStall func() (time.Duration, bool)
+	build          string
+	businessClosed func() bool
+	sinceStall     func() (time.Duration, bool)
 	// agents keeps agent connections this member accepted attached to the
 	// member that leads; nil serves them like any other request.
 	agents *memberAgentRelay

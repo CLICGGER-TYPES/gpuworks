@@ -210,6 +210,24 @@ func (h *Hub) InspectImage(ctx context.Context, imageID uint, targetNodeUUID str
 	return result, nil
 }
 
+// PrepareRuntimeAssets verifies that every catalog runtime asset referenced
+// by an instance to be launched is readable on this member, fetching its
+// package on demand on a cluster member (ADR 0148 decision 5).
+func (h *Hub) PrepareRuntimeAssets(assets []proto.RuntimeAsset) error {
+	if h == nil || h.runtimeAssetLoader == nil {
+		return nil
+	}
+	for _, asset := range assets {
+		if len(asset.Content) > 0 || asset.PackageDigest == "" || asset.ModelID == "" {
+			continue
+		}
+		if _, err := h.runtimeAssetLoader(asset.PackageDigest, asset.ModelID, asset.File); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Session) hydrateRuntimeAssetContent(instances []proto.InstanceDesiredState) error {
 	s.assetMu.RLock()
 	defer s.assetMu.RUnlock()

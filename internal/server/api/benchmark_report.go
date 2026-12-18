@@ -60,7 +60,12 @@ func (a *apiHandlers) downloadBenchmarkReport(w http.ResponseWriter, r *http.Req
 			AvgTTFT: point.AvgTTFT, AvgTPOT: point.AvgTPOT, AvgLatency: point.AvgLatency,
 			StartedAt: point.StartedAt, EndedAt: point.EndedAt,
 		}
-		row.Details, row.DetailStatus, row.DetailNote = a.readBenchmarkReportDetailsWithin(r.Context(), run, point, detailBudget)
+		var fetchErr error
+		row.Details, row.DetailStatus, row.DetailNote, fetchErr = a.readBenchmarkReportDetailsFetch(r.Context(), run, point, detailBudget)
+		if fetchErr != nil {
+			writeErr(w, http.StatusServiceUnavailable, fetchErr)
+			return
+		}
 		input.Points = append(input.Points, row)
 	}
 	document, err := benchreport.Render(r.URL.Query().Get("format"), input)

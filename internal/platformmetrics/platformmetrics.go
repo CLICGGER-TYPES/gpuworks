@@ -27,6 +27,7 @@ const (
 	SourcePeerTransfer Source = "peer_transfer" // server-coordinated peer transfers
 	SourceGateway      Source = "gateway"       // the gateway's operational counters
 	SourcePlugin       Source = "plugin"        // the plugin host's scrape-only operational metrics
+	SourceCluster      Source = "cluster"       // control-plane cluster member replication and health
 )
 
 // Kind is how a value behaves over time.
@@ -117,6 +118,9 @@ var definitions = []Definition{
 	{"gpuworks_proxy_pd_prefill_duration_ms_sum", SourceGateway, Counter, "milliseconds", []string{"deployment", "node"}, "Total time spent in the prefill step of prefill/decode requests; with _count, the mean."},
 	{"gpuworks_proxy_pd_prefill_duration_ms_count", SourceGateway, Counter, "requests", []string{"deployment", "node"}, "Prefill/decode requests whose prefill step was timed."},
 	{"gpuworks_proxy_accounting_dropped_total", SourceGateway, Counter, "events", []string{"node"}, "Usage accounting records the gateway dropped because its queue was full."},
+
+	{"gpuworks_cluster_material_missing", SourceCluster, Gauge, "files", []string{"node", "class"}, "Wanted data-tier material files currently missing on this control-plane member, by class."},
+	{"gpuworks_cluster_material_missing_oldest_seconds", SourceCluster, Gauge, "seconds", []string{"node", "class"}, "Age in seconds of the oldest currently missing data-tier material file on this control-plane member, by class."},
 }
 
 var bySeries = func() map[string]Definition {

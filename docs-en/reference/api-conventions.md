@@ -275,6 +275,8 @@ A state that ends by itself carries `Retry-After: 2`; a state an operator has to
 
 A write that fails after it may have taken effect answers 500 `CLUSTER_WRITE_OUTCOME_UNKNOWN`, without `Retry-After` or the refusal header: the entry does not send it elsewhere, and a client reads the result back before deciding whether to do it again. So does a `COMMIT` that was sent and whose answer was lost, and a refusal that comes after the route's handler already committed a write, or sent a node RPC or an outbound call that may change something; the original code is in the param `refused_code`. Only read routes, routes whose every send is proven to be recorded, and (route, code) pairs registered as refused before any work still answer 503 when the handler sent nothing. A request whose client went away is answered nothing, and the access log records it as `client_closed`.
 
+When a control-plane member does not yet hold a data-tier material file needed by a request (catalog package, runtime asset, offline image, benchmark detail, or model logo) and no reachable holder answers, only that request answers 503 `MATERIAL_NOT_ON_THIS_MEMBER` (with `Retry-After`, `retry: true`, params `class` and `digest`) while the member stays ready; a server-origin benchmark run that cannot fetch its managed tokenizer after waiting up to two full sync intervals fails persistently before sending requests with `BENCHMARK_TOKENIZER_UNAVAILABLE` (param `tokenizer_ref`), see [ADR 0148](../adr/0148-data-materials-degrade-trust-roots-close.md) decision 5.
+
 ## Checks
 
 `make check-api-conventions` performs type checks on `internal/server/api`, identifies the value written by every `writeJSON` / `writeSSE`
@@ -307,7 +309,7 @@ This check is included in `make test-unit`.
 
 <!-- translation-source-sha256: 81caebc1fd4a638b7a52ff820004191e4bc9e63fec045bab81ae9da3cb67a461 ### Common HTTP Statuses and Error Codes -->
 
-<!-- translation-source-sha256: 1781a30aced0b8b8d1308d89c9355fdad96d8ddd3a812680d9fabd8c4c5f269e ### Refusals of Something Still in Use -->
+<!-- translation-source-sha256: 80c64500b706ce1fa82a14c8f81d80c4fe36d2ed3ae872dc0759003873a5f9c2 ### Refusals of Something Still in Use -->
 
 <!-- translation-source-sha256: bdd75ee5112cec32ed080569cff9a49c8a785efea72efb8951bb812243add9a4 ## Checks -->
 

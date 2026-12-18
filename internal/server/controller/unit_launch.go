@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
@@ -15,6 +16,18 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+// materialMissingRecheck is how soon a deployment waiting on a catalog package
+// or runtime asset not yet held on this member is re-checked (ADR 0148
+// decision 5).
+const materialMissingRecheck = 5 * time.Second
+
+// runtimeAssetPreparer checks that the runtime assets of an instance to be
+// launched are readable on this member (fetching their package on demand in a
+// cluster); *hub.Hub implements it.
+type runtimeAssetPreparer interface {
+	PrepareRuntimeAssets([]proto.RuntimeAsset) error
+}
 
 // groupPollInterval is how often a generation waiting for its ranks' model
 // and image is re-checked.
@@ -241,6 +254,16 @@ const placementCompensationTimeout = 10 * time.Second
 // (recordReservationRefused). replaced are the instances a drain's
 // replacement takes over from, which the count limits credit it with.
 func (c *Controller) persistGeneration(ctx context.Context, dep *store.Deployment, launches []rankLaunch, replaced []store.Instance) (launched bool, err error) {
+	if prep, ok := c.hub.(runtimeAssetPreparer); ok {
+		for _, launch := range launches {
+			if assetErr := prep.PrepareRuntimeAssets(launch.plan.Resolved.RuntimeAssets); assetErr != nil {
+				if c.recordMaterialUnavailable(dep, assetErr) {
+					return false, nil
+				}
+				return false, fmt.Errorf("deployment %d runtime assets: %w", dep.ID, assetErr)
+			}
+		}
+	}
 	insts := make([]*store.Instance, 0, len(launches))
 	reads := make([][]store.InstanceModelFile, 0, len(launches))
 	observation := c.observationFor(dep)

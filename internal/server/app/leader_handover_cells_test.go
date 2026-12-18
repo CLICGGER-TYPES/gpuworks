@@ -61,7 +61,7 @@ var leaderHandoverCells = map[string]handoverCells{
 	"usage_backfill":             handoverGap("no row has a request log to fill from"),
 	"extension_plugins":          handoverGap("the matrix installs no plugin, so no row pushes state across an event; the read-back is TestATermReadsBackWhatAnEarlierLeaderCommitted (pushstate) and TestATermReadsPushedStateBeforeItStartsAPlugin (pluginbridge), the fence TestASupersededTermCommitsNothingAndSaysSo"),
 	"extension_scheduling_holds": handoverGap("the matrix runs no module that holds nodes"),
-	"database_steps":             handoverGap("each step is one transaction with its own record of being done, so no work is in flight across an event; TestALeaderTermRunsTheDatabaseStepsAGenerationSkips covers the term's run"),
+	"database_steps":             handoverGap("each database step has its own record of being done and embedded catalog replay is idempotent until seeded_build is recorded; TestALeaderTermRunsTheDatabaseStepsAGenerationSkips and TestEmbeddedCatalogReplayHandoverRetriesCleanlyOnNewLeader cover the term runs"),
 	"replicated_settings_seed":   handoverGap("the matrix's cluster has every settings row from its first term, so no row cuts a seed with rows still missing"),
 }
 
