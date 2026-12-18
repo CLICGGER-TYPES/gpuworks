@@ -2,9 +2,12 @@ package accessaddress
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"sync"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/proto"
 )
 
 const statusCheckCacheTTL = 5 * time.Second
@@ -268,6 +271,37 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 func (s *Service) Pins() []string {
 	pins, _ := s.pins.Snapshot(s.deps.Now())
 	return pins
+}
+
+// AttachConverger connects Service's save/clear/pin/status/retry hooks to c.
+func (s *Service) AttachConverger(c *Converger) {
+	if c == nil {
+		return
+	}
+	s.deps.OnSaved = c.OnSaved
+	s.deps.OnCleared = c.OnCleared
+	s.deps.OnPinsChanged = c.OnPinsChanged
+	s.deps.Convergence = c.Snapshot
+	s.deps.Entries = c.Entries
+	s.deps.RetryReverted = c.RetryReverted
+}
+
+// VerifyAgentProof verifies an agent's access.address.verify payload against
+// this platform's ProofVerifierConfig (member ed25519 + generation or
+// single-node HMAC).
+func (s *Service) VerifyAgentProof(ctx context.Context, req proto.AccessAddressVerifyRequest) proto.AccessAddressVerifyResult {
+	if s.deps.Checker == nil || !ValidNonce(req.Nonce) {
+		return proto.AccessAddressVerifyResult{OK: false, Reason: proto.AccessAddressReasonProofRejected}
+	}
+	var proof ProofResponse
+	if err := json.Unmarshal(req.Proof, &proof); err != nil {
+		return proto.AccessAddressVerifyResult{OK: false, Reason: proto.AccessAddressReasonProofRejected}
+	}
+	v, err := VerifyProof(ctx, req.Nonce, proof, s.deps.Checker.deps.Verifier)
+	if err != nil || !v.Valid {
+		return proto.AccessAddressVerifyResult{OK: false, Reason: proto.AccessAddressReasonProofRejected}
+	}
+	return proto.AccessAddressVerifyResult{OK: true}
 }
 
 // RetryReverted delegates batch retry for reverted nodes.

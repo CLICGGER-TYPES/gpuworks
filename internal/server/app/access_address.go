@@ -5,10 +5,13 @@ import (
 	"net/http"
 	"strings"
 
+	"gorm.io/gorm"
+
 	"gpuworks.ai/gpuworks/internal/server/accessaddress"
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/clustersettings"
+	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -18,6 +21,7 @@ func (a *App) configureServerSettings(
 	st *store.Store,
 	ha haRuntime,
 	memberSettings *clustersettings.Settings,
+	provSvc *provider.Service,
 	readPrivateHosts func() []string,
 	master string,
 ) {
@@ -40,12 +44,19 @@ func (a *App) configureServerSettings(
 			return v.URL, ok, err
 		},
 		SaveURL: func(ctx context.Context, normalizedURL string) (int, error) {
-			return 0, st.SetAccessAddress(ctx, normalizedURL, nil)
+			staying := 0
+			err := st.SetAccessAddress(ctx, normalizedURL, func(tx *gorm.DB) error {
+				var rerr error
+				staying, rerr = store.RewriteEntryServerURLsTx(tx, normalizedURL)
+				return rerr
+			})
+			return staying, err
 		},
 		ClearURL: st.ClearAccessAddress,
 	})
 	a.settings.entryProof = responder
 	a.settings.accessAddress = svc
+	a.settings.converger = a.wireAccessAddressConverger(a.termStore, provSvc, svc)
 }
 
 func countHTTPSNodes(st *store.Store, h interface{ DialedServerURL(string) string }) int {

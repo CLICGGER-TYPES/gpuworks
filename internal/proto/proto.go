@@ -302,6 +302,9 @@ type Hello struct {
 	// ErrorResourceLimitsCgroupUnavailable. Empty when it declares the capability,
 	// and from an agent older than it.
 	ResourceLimitsUnavailable string `json:"resource_limits_unavailable,omitempty"`
+	// AccessAddress carries the agent's current access-address convergence
+	// status (unreported revert, probe failure, non-persistable config, etc.).
+	AccessAddress *AccessAddressStatus `json:"access_address,omitempty"`
 }
 
 // Reject explains why a connection is being closed. It is sent before the
@@ -317,10 +320,11 @@ type Reject struct {
 
 // Registered is the server's reply granting a node identity (bootstrap only).
 type Registered struct {
-	NodeUUID  string `json:"node_uuid"`
-	NodeToken string `json:"node_token"`
-	Proto     int    `json:"proto"` // negotiated protocol version
-	SessionID string `json:"session_id,omitempty"`
+	NodeUUID      string         `json:"node_uuid"`
+	NodeToken     string         `json:"node_token"`
+	Proto         int            `json:"proto"` // negotiated protocol version
+	SessionID     string         `json:"session_id,omitempty"`
+	AccessAddress *AccessAddress `json:"access_address,omitempty"`
 }
 
 // DataHello is the first line an agent writes on a data-lane WebSocket, before

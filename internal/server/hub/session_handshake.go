@@ -12,7 +12,15 @@ import (
 // where register ran after the whole handshake, so its agent version, remote
 // address and models directory are already on record by then.
 func (s *Session) recordHandshakeFacts(n *store.Node, hello proto.Hello) {
-	if err := s.hub.store.SetNodeAgentInfo(n.UUID, hello.Version, s.remote, hello.ConnectMode); err != nil {
+	matchedServerURL := ""
+	if hello.ConnectMode != "server_dial" && s.hub.accessAddress != nil && s.hub.accessAddress.ActiveURL != nil {
+		if active := proto.NormalizeServerURL(s.hub.accessAddress.ActiveURL()); active != "" {
+			if dialed := proto.NormalizeServerURL(hello.ServerURL); dialed == active && n.ServerURL != dialed {
+				matchedServerURL = dialed
+			}
+		}
+	}
+	if err := s.hub.store.SetNodeHandshakeInfo(n.UUID, hello.Version, s.remote, hello.ConnectMode, matchedServerURL); err != nil {
 		s.hub.log.Warn("persist agent handshake info failed", "node", n.UUID, "err", err)
 	}
 	if dir := strings.TrimSpace(hello.OwnModelsDir); dir != "" {

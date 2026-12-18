@@ -78,6 +78,7 @@ type serverSettings struct {
 	// checking, saving, clearing, and convergence status (ADR 0153).
 	entryProof    *accessaddress.ProofResponder
 	accessAddress *accessaddress.Service
+	converger     *accessaddress.Converger
 }
 
 func newServerSettings(cfg Config, restart func(), snapshot func(dest string) error) *serverSettings {

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
+	"gpuworks.ai/gpuworks/internal/agent/conn"
 	"gpuworks.ai/gpuworks/internal/agent/gpu"
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
 	dockerruntime "gpuworks.ai/gpuworks/internal/agent/runtime/docker"
@@ -83,6 +84,9 @@ func buildDoctorReportWith(ctx context.Context, p gpu.Prober, disks []proto.Path
 		access, _ = driver.(runtime.StateAccessReporter)
 	}
 	doctorStateAccess(&r, access)
+	if f := conn.AccessAddressStrandedFinding(stateDir); f != nil {
+		r.Findings = append(r.Findings, *f)
+	}
 	if p == nil {
 		p = gpu.New()
 	}

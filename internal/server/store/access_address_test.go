@@ -70,3 +70,82 @@ func TestAccessAddressReadWriteClearAndRollback(t *testing.T) {
 		t.Fatalf("corrupt ReadAccessAddress err = %v, want invalid setting", err)
 	}
 }
+
+func TestAccessAddressRewriteEntryServerURLs(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "access_address_entries.db"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	kHTTP, err := st.CreateKubeCluster(KubeCluster{Name: "k-http", Namespace: "gpuworks", ServerURL: "http://old.example:8080", EnginePorts: "40000-42767", IdleReturnSeconds: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kHTTPS, err := st.CreateKubeCluster(KubeCluster{Name: "k-https", Namespace: "gpuworks-2", ServerURL: "https://secure.example:8443", EnginePorts: "40000-42767", IdleReturnSeconds: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sHTTP, err := st.CreateSlurmCluster(SlurmCluster{Name: "s-http", ServerURL: "http://old.example:8080", RunAs: "root", InstallDir: "/var/lib/gpuworks", ScriptDir: "/opt/gpuworks-slurm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sHTTPS, err := st.CreateSlurmCluster(SlurmCluster{Name: "s-https", ServerURL: "https://secure.example:8443", RunAs: "root", InstallDir: "/var/lib/gpuworks", ScriptDir: "/opt/gpuworks-slurm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Saving an http access address rewrites http entries and leaves https entries untouched.
+	staying := 0
+	if err := st.SetAccessAddress(t.Context(), "http://new.example:8080", func(tx *gorm.DB) error {
+		var rerr error
+		staying, rerr = RewriteEntryServerURLsTx(tx, "http://new.example:8080")
+		return rerr
+	}); err != nil {
+		t.Fatalf("SetAccessAddress http: %v", err)
+	}
+	if staying != 2 {
+		t.Fatalf("httpsEntriesStaying = %d, want 2", staying)
+	}
+	gotKHTTP, _ := st.KubeClusterByUUID(kHTTP.UUID)
+	gotKHTTPS, _ := st.KubeClusterByUUID(kHTTPS.UUID)
+	gotSHTTP, _ := st.SlurmClusterByUUID(sHTTP.UUID)
+	gotSHTTPS, _ := st.SlurmClusterByUUID(sHTTPS.UUID)
+	if gotKHTTP.ServerURL != "http://new.example:8080" || gotSHTTP.ServerURL != "http://new.example:8080" {
+		t.Fatalf("http entries not rewritten: kube=%q slurm=%q", gotKHTTP.ServerURL, gotSHTTP.ServerURL)
+	}
+	if gotKHTTPS.ServerURL != "https://secure.example:8443" || gotSHTTPS.ServerURL != "https://secure.example:8443" {
+		t.Fatalf("https entries were downgraded: kube=%q slurm=%q", gotKHTTPS.ServerURL, gotSHTTPS.ServerURL)
+	}
+
+	// Saving an https access address rewrites every entry.
+	staying = -1
+	if err := st.SetAccessAddress(t.Context(), "https://vip.example:8443", func(tx *gorm.DB) error {
+		var rerr error
+		staying, rerr = RewriteEntryServerURLsTx(tx, "https://vip.example:8443")
+		return rerr
+	}); err != nil {
+		t.Fatalf("SetAccessAddress https: %v", err)
+	}
+	if staying != 0 {
+		t.Fatalf("httpsEntriesStaying on https save = %d, want 0", staying)
+	}
+	gotKHTTP, _ = st.KubeClusterByUUID(kHTTP.UUID)
+	gotKHTTPS, _ = st.KubeClusterByUUID(kHTTPS.UUID)
+	gotSHTTP, _ = st.SlurmClusterByUUID(sHTTP.UUID)
+	gotSHTTPS, _ = st.SlurmClusterByUUID(sHTTPS.UUID)
+	for _, u := range []string{gotKHTTP.ServerURL, gotKHTTPS.ServerURL, gotSHTTP.ServerURL, gotSHTTPS.ServerURL} {
+		if u != "https://vip.example:8443" {
+			t.Fatalf("entry server_url = %q, want https://vip.example:8443", u)
+		}
+	}
+
+	// Clear leaves entries unchanged.
+	if err := st.ClearAccessAddress(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	gotKHTTP, _ = st.KubeClusterByUUID(kHTTP.UUID)
+	if gotKHTTP.ServerURL != "https://vip.example:8443" {
+		t.Fatalf("clear modified entry server_url: %q", gotKHTTP.ServerURL)
+	}
+}

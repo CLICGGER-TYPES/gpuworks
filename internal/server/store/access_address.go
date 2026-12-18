@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -107,19 +108,90 @@ func (s *Store) ClearAccessAddress(ctx context.Context) error {
 // NodeServerURLRow is a narrow projection of a node's stored server_url and
 // connect mode for access-address checks and convergence pagination.
 type NodeServerURLRow struct {
-	UUID        string
-	Name        string
-	ServerURL   string
-	ConnectMode string
+	ID             uint
+	UUID           string
+	Name           string
+	ServerURL      string
+	ConnectMode    string
+	State          string
+	KubeClusterID  uint
+	SlurmClusterID uint
 }
 
-// ListNodeServerURLs returns the narrow (uuid, name, server_url, connect_mode)
-// projection of all nodes without loading full node/GPU rows.
+// ListNodeServerURLs returns the narrow projection of all nodes needed by
+// access-address checks, convergence, and entry status without loading full
+// node/GPU rows.
 func (s *Store) ListNodeServerURLs() ([]NodeServerURLRow, error) {
 	var rows []NodeServerURLRow
 	err := s.db.Model(&Node{}).
-		Select("uuid, name, server_url, connect_mode").
+		Select("id, uuid, name, server_url, connect_mode, state, kube_cluster_id, slurm_cluster_id").
 		Order("id ASC").
 		Scan(&rows).Error
 	return rows, err
+}
+
+// SetNodeHandshakeInfo persists handshake facts (agent version, remote address,
+// connect mode, and optionally server_url when the agent dialed the saved
+// access address) in a single write statement without an extra transaction
+// (ADR 0153 decision 8).
+func (s *Store) SetNodeHandshakeInfo(uuid, version, remoteAddr, connectMode, serverURL string) error {
+	mode := "agent_dial"
+	if strings.TrimSpace(connectMode) == "server_dial" {
+		mode = "server_dial"
+	}
+	updates := map[string]any{
+		"agent_version":      strings.TrimSpace(version),
+		"last_remote_addr":   strings.TrimSpace(remoteAddr),
+		"last_reject_reason": "",
+		"last_reject_at":     nil,
+		"connect_mode":       mode,
+	}
+	if u := strings.TrimSpace(serverURL); u != "" {
+		updates["server_url"] = u
+	}
+	res := s.db.Model(&Node{}).Where("uuid = ?", uuid).Updates(updates)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	s.publishNode(uuid, "agent_info")
+	return nil
+}
+
+// RewriteEntryServerURLsTx updates Kubernetes and Slurm entries' server_url
+// inside the caller's access-address save transaction (ADR 0153 decision 9).
+// Saving an https address rewrites every entry. Saving an http address leaves
+// existing https entries untouched and returns how many stayed on https.
+func RewriteEntryServerURLsTx(tx *gorm.DB, targetURL string) (httpsEntriesStaying int, err error) {
+	targetURL = strings.TrimSpace(targetURL)
+	isHTTPS := strings.HasPrefix(strings.ToLower(targetURL), "https://")
+	now := time.Now().UTC()
+
+	rewriteTable := func(model any) error {
+		if isHTTPS {
+			return tx.Model(model).Where("1 = 1").Updates(map[string]any{
+				"server_url": targetURL,
+				"updated_at": now,
+			}).Error
+		}
+		var staying int64
+		if err := tx.Model(model).Where("LOWER(server_url) LIKE ?", "https://%").Count(&staying).Error; err != nil {
+			return err
+		}
+		httpsEntriesStaying += int(staying)
+		return tx.Model(model).Where("LOWER(server_url) NOT LIKE ?", "https://%").Updates(map[string]any{
+			"server_url": targetURL,
+			"updated_at": now,
+		}).Error
+	}
+
+	if err := rewriteTable(&KubeCluster{}); err != nil {
+		return 0, err
+	}
+	if err := rewriteTable(&SlurmCluster{}); err != nil {
+		return 0, err
+	}
+	return httpsEntriesStaying, nil
 }

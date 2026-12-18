@@ -1,0 +1,371 @@
+package conn
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"gpuworks.ai/gpuworks/internal/agentconf"
+	"gpuworks.ai/gpuworks/internal/proto"
+)
+
+func (m *AccessAddressMigration) commitSwitch(gen uint64, target string) func() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.workerGen != gen {
+		return nil
+	}
+	if !m.writeConfigServerLocked(target) {
+		return nil
+	}
+	reverts := 0
+	if m.rec != nil && normalizeAccessAddressURL(m.rec.Target) == target {
+		reverts = m.rec.Reverts
+	}
+	prev := m.currentURL
+	rec := accessAddressRecord{
+		Target:       target,
+		Previous:     prev,
+		SwitchedAt:   m.cfg.Now().Unix(),
+		Reverts:      reverts,
+		Reported:     false,
+		ActiveSwitch: true,
+	}
+	if err := saveAccessAddressRecord(m.cfg.StateDir, rec); err != nil {
+		m.cfg.Log.Warn("failed to persist access-address.json", "err", err)
+	}
+	m.rec = &rec
+	m.currentURL = target
+	m.lastStatus = nil
+	m.strandedLogged = false
+	m.immediateReconnect = true
+	return m.reconnectFn
+}
+
+// writeConfigServerLocked re-reads gpuworks-agent.conf, yields if configure
+// changed it since our last read/write, and otherwise writes SERVER=newURL.
+func (m *AccessAddressMigration) writeConfigServerLocked(newURL string) bool {
+	if m.cfg.ServerSource != ServerSourceFile || m.cfg.StateDir == "" {
+		return false
+	}
+	path := agentconf.Path(m.cfg.StateDir)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		m.cfg.Log.Warn("access address: cannot read config before write; yielding", "err", err)
+		return false
+	}
+	if len(m.lastKnownConf) > 0 && !bytes.Equal(raw, m.lastKnownConf) {
+		m.cfg.Log.Info("access address: gpuworks-agent.conf changed externally (configure); yielding")
+		m.rec = nil
+		_ = removeAccessAddressRecord(m.cfg.StateDir)
+		return false
+	}
+	conf, err := agentconf.Load(m.cfg.StateDir)
+	if err != nil {
+		m.cfg.Log.Warn("access address: cannot parse config before write; yielding", "err", err)
+		return false
+	}
+	conf.Server = newURL
+	if err := agentconf.Write(m.cfg.StateDir, conf); err != nil {
+		m.cfg.Log.Warn("access address: failed to write updated config", "err", err)
+		return false
+	}
+	if updated, err := os.ReadFile(path); err == nil {
+		m.lastKnownConf = updated
+	}
+	return true
+}
+
+// WatchActiveSwitch runs Step 4 (confirm/revert/stranded) while an active
+// switch is waiting for its first Registered on the new address. If the
+// previous address answers between 10 and 20 minutes, it reverts SERVER and
+// calls cancelDial to abort the in-flight dial to the new address.
+func (m *AccessAddressMigration) WatchActiveSwitch(ctx context.Context, cancelDial func()) {
+	m.mu.Lock()
+	if m.rec == nil || !m.rec.ActiveSwitch {
+		m.mu.Unlock()
+		return
+	}
+	switchedAt := time.Unix(m.rec.SwitchedAt, 0)
+	prevURL := m.rec.Previous
+	m.mu.Unlock()
+
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		m.mu.Lock()
+		active := m.rec != nil && m.rec.ActiveSwitch
+		stranded := m.rec != nil && m.rec.Stranded
+		m.mu.Unlock()
+		if !active || stranded {
+			return
+		}
+
+		elapsed := m.cfg.Now().Sub(switchedAt)
+		if elapsed < m.cfg.ConfirmWindow {
+			wait := min(m.cfg.ConfirmWindow-elapsed, time.Second)
+			if !sleepCtx(ctx, wait) {
+				return
+			}
+			continue
+		}
+		if elapsed >= m.cfg.RevertWindow {
+			m.markStranded()
+			return
+		}
+
+		// Between 10 and 20 minutes: probe previous address without token.
+		if m.cfg.ProbePrevious(ctx, prevURL) {
+			if m.commitRevert() {
+				if cancelDial != nil {
+					cancelDial()
+				}
+				return
+			}
+			return
+		}
+		wait := m.cfg.RevertProbeInterval + m.cfg.Jitter(defaultSwitchJitterMax)
+		remaining := m.cfg.RevertWindow - m.cfg.Now().Sub(switchedAt)
+		if remaining <= 0 {
+			m.markStranded()
+			return
+		}
+		if wait > remaining {
+			wait = remaining
+		}
+		if !sleepCtx(ctx, wait) {
+			return
+		}
+	}
+}
+
+func (m *AccessAddressMigration) commitRevert() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.rec == nil || !m.rec.ActiveSwitch {
+		// Confirmed while revert probe was in flight; confirmation wins.
+		return false
+	}
+	prev := m.rec.Previous
+	if !m.writeConfigServerLocked(prev) {
+		return false
+	}
+	m.rec.ActiveSwitch = false
+	m.rec.Reverts++
+	m.rec.Reported = false
+	m.rec.LastReason = m.lastDialReason
+	now := m.cfg.Now()
+	switch m.rec.Reverts {
+	case 1:
+		m.rec.NextTryAt = now.Add(m.cfg.RevertBackoffFirst).Unix()
+	case 2:
+		m.rec.NextTryAt = now.Add(m.cfg.RevertBackoffSecond).Unix()
+	default:
+		m.rec.NextTryAt = 0
+	}
+	_ = saveAccessAddressRecord(m.cfg.StateDir, *m.rec)
+	m.currentURL = normalizeAccessAddressURL(prev)
+	m.immediateReconnect = true
+	m.cfg.Log.Warn("reverted access address to previous server", "code", proto.ErrorAgentAccessAddressReverted, "target", m.rec.Target, "previous", prev, "reverts", m.rec.Reverts, "reason", m.rec.LastReason)
+	return true
+}
+
+func (m *AccessAddressMigration) markStranded() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.rec == nil || !m.rec.ActiveSwitch {
+		return
+	}
+	m.rec.Stranded = true
+	if m.lastDialReason != "" {
+		m.rec.LastReason = m.lastDialReason
+	}
+	_ = saveAccessAddressRecord(m.cfg.StateDir, *m.rec)
+	if !m.strandedLogged {
+		m.strandedLogged = true
+		m.cfg.Log.Error("agent stranded after access address switch",
+			"code", proto.ErrorAgentAccessAddressStranded,
+			"target", m.rec.Target,
+			"previous", m.rec.Previous,
+			"reason", m.rec.LastReason,
+			"fix", accessAddressFixCommand(m.cfg.StateDir, m.rec.Previous),
+		)
+	}
+}
+
+func (m *AccessAddressMigration) requestVerify(ctx context.Context, send func(t string, id uint64, d any) error, req proto.AccessAddressVerifyRequest) (proto.AccessAddressVerifyResult, error) {
+	id := m.verifySeq.Add(1)
+	ch := make(chan verifyReply, 1)
+	m.verifyMu.Lock()
+	m.verifyWaiters[id] = ch
+	m.verifyMu.Unlock()
+	defer func() {
+		m.verifyMu.Lock()
+		delete(m.verifyWaiters, id)
+		m.verifyMu.Unlock()
+	}()
+	if err := send(proto.TAccessAddressVerify, id, req); err != nil {
+		return proto.AccessAddressVerifyResult{}, errAccessAddressSessionLost
+	}
+	select {
+	case rep := <-ch:
+		return rep.res, rep.err
+	case <-ctx.Done():
+		return proto.AccessAddressVerifyResult{}, ctx.Err()
+	}
+}
+
+func (m *AccessAddressMigration) failAllVerifies(err error) {
+	m.verifyMu.Lock()
+	waiters := m.verifyWaiters
+	m.verifyWaiters = map[uint64]chan verifyReply{}
+	m.verifyMu.Unlock()
+	for _, ch := range waiters {
+		select {
+		case ch <- verifyReply{err: err}:
+		default:
+		}
+	}
+}
+
+func (m *AccessAddressMigration) reportStatusIfCurrent(gen uint64, st proto.AccessAddressStatus) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.workerGen != gen {
+		return
+	}
+	m.setAndSendStatusLocked(st)
+}
+
+func (m *AccessAddressMigration) setAndSendStatusLocked(st proto.AccessAddressStatus) {
+	if m.lastStatus != nil && *m.lastStatus == st {
+		return
+	}
+	cp := st
+	m.lastStatus = &cp
+	if m.sessionSend != nil {
+		_ = m.sessionSend(proto.TAccessAddressStatus, 0, st)
+	}
+}
+
+// AccessAddressStrandedFinding inspects <stateDir>/access-address.json and
+// returns a doctor failure finding when the agent is stranded after an
+// unconfirmed access-address switch (ADR 0153 decision 8).
+func AccessAddressStrandedFinding(stateDir string) *proto.DoctorFinding {
+	rec, err := loadAccessAddressRecord(stateDir)
+	if err != nil || rec == nil || !rec.Stranded {
+		return nil
+	}
+	reason := rec.LastReason
+	if reason == "" {
+		reason = proto.AccessAddressReasonOther
+	}
+	return &proto.DoctorFinding{
+		ID:     proto.DoctorCheckAccessAddress,
+		Status: proto.CheckFail,
+		Code:   proto.ErrorAgentAccessAddressStranded,
+		Probe:  "read " + filepath.Join(stateDir, accessAddressFileName),
+		Evidence: []proto.DoctorField{
+			{Name: "target", Value: rec.Target},
+			{Name: "previous", Value: rec.Previous},
+			{Name: "reason", Value: reason},
+			{Name: "fix", Value: accessAddressFixCommand(stateDir, rec.Previous)},
+		},
+		Recheck: "gpuworks-agent doctor --state " + stateDir,
+	}
+}
+
+func loadAccessAddressRecord(stateDir string) (*accessAddressRecord, error) {
+	if strings.TrimSpace(stateDir) == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(filepath.Join(stateDir, accessAddressFileName))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var rec accessAddressRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
+func saveAccessAddressRecord(stateDir string, rec accessAddressRecord) error {
+	if strings.TrimSpace(stateDir) == "" {
+		return nil
+	}
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(stateDir, ".access-address-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return os.Rename(tmpPath, filepath.Join(stateDir, accessAddressFileName))
+}
+
+func removeAccessAddressRecord(stateDir string) error {
+	if strings.TrimSpace(stateDir) == "" {
+		return nil
+	}
+	err := os.Remove(filepath.Join(stateDir, accessAddressFileName))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func randomDurationUpTo(max time.Duration) time.Duration {
+	if max <= 0 {
+		return 0
+	}
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return 0
+	}
+	return time.Duration(binary.LittleEndian.Uint64(b[:]) % uint64(max))
+}

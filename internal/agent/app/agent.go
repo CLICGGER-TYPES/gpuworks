@@ -99,6 +99,9 @@ type Config struct {
 	// token (the node was deleted or its token regenerated), so the node comes
 	// back by itself; nil for an agent that holds a node token of its own.
 	Reenroll func(ctx context.Context) (string, error)
+	// ServerURLSource classifies how ServerURL was obtained (conn.ServerSource*).
+	// Empty means gpuworks-agent.conf (persistable for access-address convergence).
+	ServerURLSource string
 }
 
 // Agent owns the reconnect lifecycle.
@@ -287,9 +290,20 @@ func (a *Agent) Run(ctx context.Context) error {
 	// end (ADR 0096); they belong to the process, and end with it.
 	retiring := conn.NewRetiringLanes(connectionLog)
 	defer retiring.Close()
+	accessAddr := conn.NewAccessAddressMigration(conn.AccessAddressConfig{
+		StateDir:         stateDir,
+		ServerSource:     a.cfg.ServerURLSource,
+		InitialServerURL: serverURL,
+		Log:              a.log,
+	})
 	for {
 		if ctx.Err() != nil {
 			return nil
+		}
+		if cur := accessAddr.CurrentServerURL(); cur != "" && cur != serverURL {
+			serverURL = cur
+			node.serverURL = serverURL
+			setOwner(nodeUUID)
 		}
 		creds := conn.Credentials{
 			ServerURL:      serverURL,
@@ -318,11 +332,22 @@ func (a *Agent) Run(ctx context.Context) error {
 
 		c := conn.New(creds, onReg, a.handlers(node), prober, connectionLog)
 		c.SetRetiringLanes(retiring)
+		c.SetAccessAddressMigration(accessAddr)
 		accepts := c.ServerAccepts
 		serverAccepts.Store(&accepts)
-		err := c.Run(ctx)
+		attemptCtx, cancelAttempt := context.WithCancel(ctx)
+		go accessAddr.WatchActiveSwitch(attemptCtx, cancelAttempt)
+		err := c.Run(attemptCtx)
+		cancelAttempt()
 		if ctx.Err() != nil {
 			return nil
+		}
+		if accessAddr.ConsumeImmediateReconnect() {
+			policy = newReconnectPolicy()
+			continue
+		}
+		if err != nil && registeredAt.IsZero() {
+			accessAddr.RecordDialFailure(err)
 		}
 		if err != nil {
 			var reject *conn.RejectError

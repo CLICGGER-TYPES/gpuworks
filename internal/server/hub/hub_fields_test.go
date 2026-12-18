@@ -47,6 +47,7 @@ func TestEveryHubFieldIsClassified(t *testing.T) {
 		"onBenchmarkDetail":         "a sink",
 		"onCardChecks":              "a sink",
 		"onNodeGone":                "a sink",
+		"accessAddress":             "a dependency",
 		"pushLimiter":               "a semaphore",
 		"mu":                        "a lock",
 		"peerRelayMu":               "a lock",

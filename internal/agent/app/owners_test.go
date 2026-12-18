@@ -154,6 +154,24 @@ var streamOwners = map[string]owner{
 	proto.StreamLaneRetire:       ownElsewhere, // served by the connection (agent/conn)
 }
 
+// accessAddressOwners records the access-address control messages owned by
+// accessAddressMigration in package conn (ADR 0153 decision 8, ADR 0066).
+var accessAddressOwners = map[string]owner{
+	proto.TAccessAddress:             ownElsewhere,
+	proto.TAccessAddressVerify:       ownElsewhere,
+	proto.TAccessAddressVerifyResult: ownElsewhere,
+	proto.TAccessAddressStatus:       ownElsewhere,
+}
+
+func TestAccessAddressMigrationIsOwnedElsewhere(t *testing.T) {
+	for msg, o := range accessAddressOwners {
+		checkOwner(t, "accessAddressOwners", msg, o)
+		if o != ownElsewhere {
+			t.Errorf("accessAddressOwners[%s] = %s, want %s", msg, o, ownElsewhere)
+		}
+	}
+}
+
 // stateOwners is the owner of every field the server syncs
 // (proto.DesiredState and proto.StateUpdate).
 var stateOwners = map[string]owner{

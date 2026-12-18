@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -186,6 +187,9 @@ type Conn struct {
 	trace             *smokeTrace
 	observation       connectionObservation
 	diagnosticRunning atomic.Bool
+	accessAddr        *AccessAddressMigration
+	regAccessAddr     *proto.AccessAddress
+	smokeClient       *http.Client
 }
 
 // discoverProber is the accelerator probe a normal connection runs when the
@@ -278,7 +282,7 @@ func helloCapabilitiesForRuntime(prober gpu.Prober, runtimeDriver string) []stri
 		// name; the handler must provide the concrete PTY implementation.
 	}
 	caps = append(caps, proto.CapNetworkUpdate, proto.CapBench, proto.CapBenchWarmup, proto.CapBenchArrival, proto.CapBenchInteractivity, proto.CapBenchEvidence, proto.CapBenchRequestTimeout, proto.CapImagePullCandidates,
-		proto.CapStorageFiles, proto.CapCardChecks, proto.CapLaunchNameVerbatim, proto.CapPeersFile, proto.CapStorageRemount, proto.CapHealthProbeResponds)
+		proto.CapStorageFiles, proto.CapCardChecks, proto.CapLaunchNameVerbatim, proto.CapPeersFile, proto.CapStorageRemount, proto.CapHealthProbeResponds, proto.CapAccessAddress)
 	if upgradeSupported() {
 		caps = append(caps, proto.CapUpgradePush)
 		if kubeboot.Running() {
@@ -542,6 +546,9 @@ func (c *Conn) reportStatus(ctx context.Context) {
 func (c *Conn) handleInbound(env proto.Envelope) {
 	if env.T == proto.TDataLaneLost { // the connection's own, with or without handlers
 		c.handleDataLaneLost(env)
+		return
+	}
+	if c.handleAccessAddressInbound(env) {
 		return
 	}
 	if c.handlers == nil {
