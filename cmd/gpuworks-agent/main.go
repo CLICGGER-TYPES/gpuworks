@@ -208,6 +208,7 @@ func run(log *slog.Logger, args []string) error {
 		return safeAgentConfigurationError(err)
 	}
 	cfg.ServerURL, cfg.Token, cfg.StateDir = conf.Server, conf.Token, stateDir
+	cfg.ServerURLSource = launch.serverURLSource(os.Getenv)
 	if strings.EqualFold(conf.RuntimeDriver, kube.DriverName) {
 		alignKubeAgent(log, conf.Server, conf.Token)
 	}

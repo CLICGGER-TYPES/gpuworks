@@ -2,6 +2,7 @@ import { LinkOutlined } from "@ant-design/icons";
 import { Button, Modal, Tabs, Typography } from "antd";
 import { Link } from "react-router-dom";
 import type { PlaygroundModel } from "./types";
+import { useDefaultAddress } from "../../extensions/featureAccess";
 import { useTranslation } from "react-i18next";
 
 function shellQuote(value: string): string {
@@ -28,7 +29,7 @@ export default function ViewCodeModal({
   const pretty = JSON.stringify(payload, null, 2);
   // Examples use the address this page was opened from: the one the reader
   // already reaches the server on.
-  const origin = window.location.origin;
+  const origin = useDefaultAddress("gateway");
   const curl = [
     `curl ${shellQuote(origin + "/v1/chat/completions")} \\`,
     `  -H "Authorization: Bearer <API Token>" \\`,

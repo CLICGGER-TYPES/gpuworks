@@ -53,13 +53,39 @@ flowchart LR
   | `standard` | `inter 2s fall 2 rise 2`，`timeout check 2s` | `interval 2`、`fall 2`、`rise 2`、`timeout 2` |
   | `slow-storage`（含 `slow-storage@<延迟>`） | `inter 2s fall 3 rise 2`，`timeout check 2s` | `interval 2`、`fall 3`、`rise 2`、`timeout 2` |
 
-  以下为入口健康检查参考配置（以 `standard` 档位为例，`slow-storage` 档位将 `fall` 改为 `3`）：
+  入口健康检查按 `/api/v1/readyz` 的回答分三类（[ADR 0153](../adr/0153-access-address-is-a-replicated-setting.md) 决策 6）：
+
+  | 类 | `/api/v1/readyz` 的回答 | 入口应当 |
+  |---|---|---|
+  | 就绪 | 200，正文 `{"status":"ready"}` | 正常转发 |
+  | 应答 | 503 且带 `X-Gpuworks-Refusal`（成员自己的闸门给出的拒绝，包括升级窗口的 `cluster_upgrade` 与 `business_reads_unavailable`），并且代码不是要运维处理的持久拒绝（`member_revoked`、`cluster_identity_conflict`、`target_not_current`、`forward_peer_not_admitted`、`cluster_data_superseded`） | 没有就绪成员时仍转给它，让客户端拿到带码、带 `Retry-After` 的 503 |
+  | 无应答 | 连接被拒绝、超时（检查超时 2 s）、其他任何状态，503 不带该头，或带的是持久拒绝 | 不转发 |
+
+  以下为入口健康检查参考配置（以 `standard` 档位为例，`slow-storage` 档位将 `fall` 改为 `3`）。HAProxy 需 2.2 及以上（按状态码加头判断需要多条 `http-check expect`）：每个成员配主、备两行，主服务器只认 200，全部主服务器不可用时由 `backup` 接管并将带非持久 `X-Gpuworks-Refusal` 的 503 原样转给客户端（例如集群升级窗口里的 `CLUSTER_UPGRADE_IN_PROGRESS`），而不是直接断连；低于 2.2 的版本只能按仅认 200 的单检查形态配置，在集群升级窗口全部成员关闭业务期间会把所有后端摘除并返回 `<NOSRV>` 断连：
 
   ```haproxy {tab="HAProxy" group="lb" value="haproxy"}
   backend gpuworks_cluster
     mode http
-    option httpchk GET /api/v1/readyz
+    option allbackups
+    option httpchk
+    http-check send meth GET uri /api/v1/readyz
     http-check expect status 200
+    timeout check 2s
+    default-server inter 2s fall 2 rise 2
+    server member1 10.0.0.11:8800 check
+    server member2 10.0.0.12:8800 check
+    server member3 10.0.0.13:8800 check
+    server member1-answering 10.0.0.11:8800 backup track gpuworks_answering_check/member1
+    server member2-answering 10.0.0.12:8800 backup track gpuworks_answering_check/member2
+    server member3-answering 10.0.0.13:8800 backup track gpuworks_answering_check/member3
+
+  backend gpuworks_answering_check
+    mode http
+    option httpchk
+    http-check send meth GET uri /api/v1/readyz
+    http-check expect status 503
+    http-check expect header name -i x-gpuworks-refusal
+    http-check expect ! header name -i x-gpuworks-refusal value -m reg ^(member_revoked|cluster_identity_conflict|target_not_current|forward_peer_not_admitted|cluster_data_superseded)$
     timeout check 2s
     default-server inter 2s fall 2 rise 2
     server member1 10.0.0.11:8800 check
@@ -77,7 +103,7 @@ flowchart LR
   }
   ```
 
-  - **后台业务库读取**：readyz 报告的业务库读取由成员在后台做，用它自己的数据库连接，不排在业务的连接后面；每次以档位的续期时限为限（`standard` 1.5 秒，`slow-storage` 5 秒），超过时 readyz 回 503 `request_deadline`，最近一次读取失败时回不带代码的 503。没超过时限的慢读取不让 readyz 变 503，`fall 3` 让慢存储上一次卡顿不摘掉成员。
+  - **后台业务库读取**：readyz 报告的业务库读取由成员在后台做，用它自己的数据库连接，不排在业务的连接后面；每次以档位的续期时限为限（`standard` 1.5 秒，`slow-storage` 5 秒），超过时 readyz 回 503 `request_deadline`，最近一次读取失败、本代际第一次读取尚未完成或读取者未运行时回 503，带 `X-Gpuworks-Refusal: business_reads_unavailable` 与 `Retry-After: 2`（仍属「应答」类，不会被入口当成失联成员）。没超过时限的慢读取不让 readyz 变 503，`fall 3` 让慢存储上一次卡顿不摘掉成员。
   - **失去多数的判定与摘除**：失去多数的成员由它自己的数据库节点判定——节点因收不到多数的回答而让位，或没有 leader 超过 `max(选举超时, 2 秒)`（`standard` 与 `slow-storage` 2 秒，`slow-storage@160ms` 2.4 秒，`slow-storage@200ms` 3 秒）时，readyz 立即回 503 `no_known_leader`，每次都在 2 秒内回答。不投票的成员（stand-by、spare）不受影响。
   - **多成员停机与慢存储表现**：另两个成员都停掉时，留下的原 leader 在一到两个选举超时后让位（`slow-storage` 0.75–1.5 秒，`@160ms` 2.4–4.8 秒），原 follower 或被切进少数派的 follower 在一到两个选举超时后开始竞选、再过上面的保持时间（`slow-storage` 2.75–3.5 秒，`@160ms` 4.8–7.2 秒；有慢写进行中时再加上那次写的时长），入口随后在 `fall` 次检查内摘掉它。慢存储上只停一个成员时，leader 也可能因一次慢写而让位，在新 leader 选出之前短暂回 `no_known_leader`；只要短于 `fall × inter`，入口不摘它。日志里记一行 `this member's database node knows no leader; readyz answers no_known_leader`，恢复时记 `this member's database node knows a leader again`。
   - **少数派关闭 vs 共用存储卡顿**：少数派的对等方都不回答它，没有答复的续期不再延续资格确认：`standard` 上次成功后约 10 秒、`slow-storage` 约 22 秒起 readyz 回 `proof_headroom`，约 15 秒、约 29 秒时业务关闭，此后只有一次成功的续期能重新开放。共用存储卡顿时对等方照常回答，没有答复的续期仍延续资格确认，最多到上次成功后 4 个资格确认窗口（`standard` 60 秒，`slow-storage` 116 秒），卡顿不让入口池整体被摘。推导见 [ADR 0109](../adr/0109-member-serving-state.md) 决策 10 与决策 14。
@@ -132,6 +158,7 @@ flowchart LR
   | `forward_peer_unidentified`、`forward_not_ready`、`forward_peer_undecided`、`forward_peer_not_admitted` | leader 一侧：转发方没有成员证书；成员通道未就绪；对转发方的资格得不到答复；转发方未被接纳（403） |
   | `stopping` | server 进程，或接纳这个请求的业务代际，正在停止；不计入 `business_refusals`，因为回答它的进程或代际正在离开，之后没有人读这个计数 |
   | `proof_headroom`、`request_deadline` | 只出现在 `/api/v1/readyz`：资格确认的剩余时间少于就绪余量（成员快要停止接纳）；后台的业务库读取超过了档位的时限 |
+  | `business_reads_unavailable` | 只出现在 `/api/v1/readyz`（非持久，带 `Retry-After: 2`）：后台业务库读取最近一次失败；本代际的第一次读取尚未完成；后台读取者没有在运行；或单机上 `Store` / `AuthSigner` 尚未就绪 |
   | `other` | 表中没有的原因 |
 - **成员为什么关闭了业务**：成员关闭业务接纳时，在日志里留一行 `closed business admission`，其中 `caller` 是下表中的一个原因，`first_of_period` 说明它是不是这一段关闭期的第一次。同一段关闭期里每个原因只记一行；成员已经关闭之后，资格确认自己的失败不再记这一行，而是记在 `candidate material proof failed while business admission is closed` 里。恢复时记一行 `candidate material proof succeeded after business admission closed`，其中 `close_callers` 是这段时间里出现过的原因个数。`caller` 的值只会是表里的词，不含函数名和行号；按旧形式（例如 `caller=app.(*materialEligibility).Reprove:422`）匹配日志的采集脚本需要改成匹配这些词。与拒绝代码一样，它们是诊断信息，可能随版本变化。
 

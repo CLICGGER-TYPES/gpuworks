@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { SlurmCluster, SlurmClusterRequest, SlurmClusterUpdate, SlurmDefaults } from "../../slurmApi";
+import { getDefaultAddress } from "../../extensions/featureAccess";
 
 /**
  * An entry made from a cloud account's HPC cluster: what the form starts
@@ -67,7 +68,7 @@ export function defaultsOf(prefill?: SlurmClusterPrefill, edit?: SlurmCluster): 
     };
   }
   return {
-    name: prefill?.name ?? "", server_url: window.location.origin, run_as: "", account_user: "",
+    name: prefill?.name ?? "", server_url: getDefaultAddress("agent"), run_as: "", account_user: "",
     install_dir: "", script_dir: "", sbatch_args: "", idle_return_seconds: null, pending_timeout_seconds: null,
   };
 }

@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/accessaddress"
 	"gpuworks.ai/gpuworks/internal/server/api"
 )
 
@@ -37,6 +38,9 @@ type businessHandlerGate struct {
 	// route is the member route of the generation serving now; nil without
 	// one. Business it refuses on the forward path is not open.
 	route *memberRoute
+	// entryProof answers GET /api/v1/entry-proof locally even while business
+	// is closed (ADR 0153 decision 4).
+	entryProof http.Handler
 }
 
 type businessHandler struct {
@@ -97,6 +101,10 @@ func livenessProbe(r *http.Request) bool {
 }
 
 func (g *businessHandlerGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if g.entryProof != nil && r.Method == http.MethodGet && r.URL.Path == accessaddress.EntryProofPath {
+		g.entryProof.ServeHTTP(w, r)
+		return
+	}
 	if g.upgradeProgress != nil && r.URL.Path == ClusterUpgradeProgressPath {
 		g.upgradeProgress.serve(w, r, g.businessOpen())
 		return
@@ -132,6 +140,48 @@ func (g *businessHandlerGate) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/readyz" {
 		g.logReadinessRejection(r, "entry", "no_business_generation", time.Time{}, 0, 0)
 	}
+}
+
+// readinessVerdict returns the member's current readiness and refusal code
+// without performing I/O or waiting, shared by readyz and GET /api/v1/entry-proof
+// (ADR 0153 decision 4).
+func (g *businessHandlerGate) readinessVerdict() (bool, string) {
+	if g == nil {
+		return true, ""
+	}
+	if g.clusterUpgrade.Load() {
+		return false, refusalClusterUpgrade
+	}
+	if g.materialRequired.Load() {
+		if ready, reason, _ := g.readiness(g.materialEligibility.Load()); !ready {
+			code := refusalCodeOf(reason)
+			if g.hold.answersAsUpgrade(code) {
+				return false, refusalClusterUpgrade
+			}
+			return false, code
+		}
+	}
+	g.mu.Lock()
+	active := g.active != nil && !g.active.retired
+	g.mu.Unlock()
+	if !active {
+		code := refusalNoGeneration
+		if g.hold.answersAsUpgrade(code) {
+			return false, refusalClusterUpgrade
+		}
+		return false, code
+	}
+	if g.route != nil {
+		if forward := g.route.current.Load(); forward != nil {
+			if ready, refusal := forward.readinessVerdict(); !ready {
+				if g.hold.answersAsUpgrade(refusal) {
+					return false, refusalClusterUpgrade
+				}
+				return false, refusal
+			}
+		}
+	}
+	return true, ""
 }
 
 // businessOpen reports whether a request arriving now would reach the

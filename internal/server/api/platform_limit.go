@@ -98,6 +98,7 @@ const (
 var platformRecoveryRoutes = map[string]bool{
 	"GET /healthz":            true,
 	"GET /api/v1/readyz":      true,
+	"GET /api/v1/entry-proof": true,
 	"GET /api/v1/healthz":     true,
 	"POST /api/v1/auth/login": true,
 	// The second step of a password sign-in is signing in.

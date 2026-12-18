@@ -42,10 +42,12 @@ type businessWorkers struct {
 // three-member handover matrix.
 func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
 	workers := []leaderterm.Worker{
-		// Reconcile deployments into instances and dispatch Agent upgrades.
+		// Reconcile deployments into instances, dispatch Agent upgrades, and drive access-address convergence.
 		leaderterm.Leader("controller",
 			leaderterm.Resumes("every deployment reconciled from its stored desired state, the term memory rebuilt from the store (TestEveryControllerFieldIsTermClassified); the cache operations and network tests an earlier term left running settled as the term begins (RecoverCacheOperations, InterruptRunningNetworkTests); agent upgrades from their stored phases (RecoverAgentUpgrades; drain preferences are dropped, ADR 0090 decision 10)"),
-			func(ctx context.Context) { a.agentUpgrades.RunBeside(ctx, a.ctrl.Run) }),
+			func(ctx context.Context) {
+				a.settings.runAccessAddressConvergerBeside(ctx, func(ctx context.Context) { a.agentUpgrades.RunBeside(ctx, a.ctrl.Run) })
+			}),
 		// Flip stale-online nodes to offline as a safety net, by the leader's
 		// clock.
 		leaderterm.Leader("stale_nodes",
@@ -118,7 +120,7 @@ func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
 		// Whoever deleted a node, forget it here (ADR 0138 decision 6).
 		leaderterm.Every("node_forgetting", "drops what this member keeps in memory of deleted nodes: the agent sessions it holds and its card checks",
 			func(ctx context.Context) {
-				forgetDeletedNodes(ctx, a.store.Bus, a.store, a.log, a.cards.ForgetNodes, a.hub.KickNodes)
+				forgetDeletedNodes(ctx, a.store.Bus, a.store, a.log, a.cards.ForgetNodes, a.hub.KickNodes, a.settings.forgetAccessAddressNodes)
 			}),
 	}
 	if a.obs != nil {

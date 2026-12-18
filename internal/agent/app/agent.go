@@ -99,6 +99,9 @@ type Config struct {
 	// token (the node was deleted or its token regenerated), so the node comes
 	// back by itself; nil for an agent that holds a node token of its own.
 	Reenroll func(ctx context.Context) (string, error)
+	// ServerURLSource classifies how ServerURL was obtained (conn.ServerSource*).
+	// Empty means gpuworks-agent.conf (persistable for access-address convergence).
+	ServerURLSource string
 }
 
 // Agent owns the reconnect lifecycle.
@@ -287,9 +290,38 @@ func (a *Agent) Run(ctx context.Context) error {
 	// end (ADR 0096); they belong to the process, and end with it.
 	retiring := conn.NewRetiringLanes(connectionLog)
 	defer retiring.Close()
+	accessAddr := conn.NewAccessAddressMigration(conn.AccessAddressConfig{
+		StateDir:         stateDir,
+		ServerSource:     a.cfg.ServerURLSource,
+		InitialServerURL: serverURL,
+		Log:              a.log,
+		Now:              a.now,
+	})
+	// iterMu holds the cancel function of the active dial/backoff iteration so
+	// WatchActiveSwitch (running under ctx across fast dial failures and
+	// backoffs) can interrupt whichever dial or backoff sleep is active when a
+	// revert commits.
+	var iterMu sync.Mutex
+	var cancelIter context.CancelFunc
+	cancelCurrentIter := func() {
+		iterMu.Lock()
+		fn := cancelIter
+		iterMu.Unlock()
+		if fn != nil {
+			fn()
+		}
+	}
 	for {
 		if ctx.Err() != nil {
 			return nil
+		}
+		if cur := accessAddr.CurrentServerURL(); cur != "" && cur != serverURL {
+			serverURL = cur
+			node.serverURL = serverURL
+			setOwner(nodeUUID)
+		}
+		if accessAddr.HasActiveSwitch() {
+			go accessAddr.WatchActiveSwitch(ctx, cancelCurrentIter)
 		}
 		creds := conn.Credentials{
 			ServerURL:      serverURL,
@@ -318,17 +350,32 @@ func (a *Agent) Run(ctx context.Context) error {
 
 		c := conn.New(creds, onReg, a.handlers(node), prober, connectionLog)
 		c.SetRetiringLanes(retiring)
+		c.SetAccessAddressMigration(accessAddr)
 		accepts := c.ServerAccepts
 		serverAccepts.Store(&accepts)
-		err := c.Run(ctx)
+		attemptCtx, cancelAttempt := context.WithCancel(ctx)
+		iterMu.Lock()
+		cancelIter = cancelAttempt
+		iterMu.Unlock()
+		err := c.Run(attemptCtx)
 		if ctx.Err() != nil {
+			cancelAttempt()
 			return nil
+		}
+		if accessAddr.ConsumeImmediateReconnect() {
+			cancelAttempt()
+			policy = newReconnectPolicy()
+			continue
+		}
+		if err != nil && registeredAt.IsZero() {
+			accessAddr.RecordDialFailure(err)
 		}
 		if err != nil {
 			var reject *conn.RejectError
 			if errors.As(err, &reject) {
 				logConnectionFailure(a.log, c, reject)
 				if token, ok := a.reenrollAfterReject(ctx, reject, nodeToken); ok {
+					cancelAttempt()
 					nodeToken = token
 					node.SetNodeToken(token)
 					continue
@@ -336,8 +383,13 @@ func (a *Agent) Run(ctx context.Context) error {
 				d := 5 * time.Minute
 				c.RecordReconnect(d)
 				a.log.Info("reconnecting", "in", d.String())
-				if !a.sleep(ctx, d) {
+				woke := a.sleep(attemptCtx, d)
+				cancelAttempt()
+				if ctx.Err() != nil {
 					return nil
+				}
+				if !woke && accessAddr.ConsumeImmediateReconnect() {
+					policy = newReconnectPolicy()
 				}
 				continue
 			}
@@ -358,8 +410,13 @@ func (a *Agent) Run(ctx context.Context) error {
 		d := policy.next(now, !registeredAt.IsZero(), served, err)
 		c.RecordReconnect(d)
 		logReconnect(a.log, d, err)
-		if !a.sleep(ctx, d) {
+		woke := a.sleep(attemptCtx, d)
+		cancelAttempt()
+		if ctx.Err() != nil {
 			return nil
+		}
+		if !woke && accessAddr.ConsumeImmediateReconnect() {
+			policy = newReconnectPolicy()
 		}
 	}
 }

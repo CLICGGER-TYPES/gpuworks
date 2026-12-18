@@ -98,6 +98,12 @@ const (
 	// (store.DataRetention). Only its own route reads and writes it; the
 	// generic settings routes neither list nor accept it.
 	SettingDataRetention SettingKey = "data_retention"
+
+	// SettingAccessAddress holds the platform access address as one JSON value
+	// (store.AccessAddress). Only its own route reads and writes it; the
+	// generic settings routes neither list nor accept it.
+	// Ownership: platform.
+	SettingAccessAddress SettingKey = "access_address"
 )
 
 // SettingKeys returns every setting key this server writes on its own. The
@@ -112,6 +118,7 @@ func SettingKeys() []SettingKey {
 		SettingMCPEnabled,
 		SettingTelemetryExport,
 		SettingDataRetention,
+		SettingAccessAddress,
 	}
 }
 

@@ -54,7 +54,7 @@ func TestMemberReadyzAnswersFromMemory(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("readyz of a member whose reads run reached the handler that reads for itself")
 	})
-	readyz := func() (int, string) {
+	readyz := func() (int, string, string) {
 		t.Helper()
 		rec := httptest.NewRecorder()
 		started := time.Now()
@@ -62,7 +62,7 @@ func TestMemberReadyzAnswersFromMemory(t *testing.T) {
 		if took := time.Since(started); took > 100*time.Millisecond {
 			t.Errorf("readyz took %s", took)
 		}
-		return rec.Code, rec.Header().Get(businessRefusalHeader)
+		return rec.Code, rec.Header().Get(businessRefusalHeader), rec.Header().Get("Retry-After")
 	}
 	if !f.readiness.begin() {
 		t.Fatal("no business reads")
@@ -73,27 +73,27 @@ func TestMemberReadyzAnswersFromMemory(t *testing.T) {
 	t.Cleanup(func() { cancel(); close(release); <-done })
 
 	waitReadsVerdict(t, reads, businessReadsReady)
-	if code, refusal := readyz(); code != http.StatusOK || refusal != "" {
+	if code, refusal, _ := readyz(); code != http.StatusOK || refusal != "" {
 		t.Fatalf("ready member: %d %q", code, refusal)
 	}
 
 	// The node lost the majority: no_known_leader first, whatever the read.
 	node.Store(&cluster.NodeLeader{Since: now(), NoMajority: true})
-	if code, refusal := readyz(); code != http.StatusServiceUnavailable || refusal != refusalNoKnownLeader {
+	if code, refusal, _ := readyz(); code != http.StatusServiceUnavailable || refusal != refusalNoKnownLeader {
 		t.Fatalf("node that lost the majority: %d %q", code, refusal)
 	}
 	// Without a leader within the hold it is not lost; past it, it is.
 	node.Store(&cluster.NodeLeader{Since: now()})
-	if code, _ := readyz(); code != http.StatusOK {
+	if code, _, _ := readyz(); code != http.StatusOK {
 		t.Fatalf("node within the hold: %d", code)
 	}
 	at.Add(int64(2*time.Second + time.Millisecond))
-	if code, refusal := readyz(); code != http.StatusServiceUnavailable || refusal != refusalNoKnownLeader {
+	if code, refusal, _ := readyz(); code != http.StatusServiceUnavailable || refusal != refusalNoKnownLeader {
 		t.Fatalf("node past the hold: %d %q", code, refusal)
 	}
 	// A node that is no voter never decides: the read does.
 	node.Store(&cluster.NodeLeader{Since: base, NonVoter: true})
-	if code, refusal := readyz(); code != http.StatusOK || refusal != "" {
+	if code, refusal, _ := readyz(); code != http.StatusOK || refusal != "" {
 		t.Fatalf("non-voter: %d %q", code, refusal)
 	}
 
@@ -104,17 +104,17 @@ func TestMemberReadyzAnswersFromMemory(t *testing.T) {
 	for start := calls.Load(); calls.Load() == start; time.Sleep(time.Millisecond) {
 	}
 	at.Add(int64(bound + time.Millisecond))
-	if code, refusal := readyz(); code != http.StatusServiceUnavailable || refusal != refusalRequestDeadline {
+	if code, refusal, _ := readyz(); code != http.StatusServiceUnavailable || refusal != refusalRequestDeadline {
 		t.Fatalf("hung read past its bound: %d %q", code, refusal)
 	}
 	// The lost node still comes first.
 	node.Store(&cluster.NodeLeader{Since: now(), NoMajority: true})
-	if code, refusal := readyz(); code != http.StatusServiceUnavailable || refusal != refusalNoKnownLeader {
+	if code, refusal, _ := readyz(); code != http.StatusServiceUnavailable || refusal != refusalNoKnownLeader {
 		t.Fatalf("lost node with a hung read: %d %q", code, refusal)
 	}
 	node.Store(&cluster.NodeLeader{Known: true})
 
-	// A failed read answers the API's own 503, without a code.
+	// A failed read answers 503 with business_reads_unavailable and Retry-After (ADR 0153 decision 6).
 	fail.Store(true)
 	hang.Store(false)
 	release <- struct{}{}
@@ -123,12 +123,13 @@ func TestMemberReadyzAnswersFromMemory(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	time.Sleep(businessReadsGap + 100*time.Millisecond)
-	if code, refusal := readyz(); code != http.StatusServiceUnavailable || refusal != "" {
-		t.Fatalf("failed read: %d %q", code, refusal)
+	if code, refusal, retryAfter := readyz(); code != http.StatusServiceUnavailable || refusal != refusalBusinessReadsUnavailable || retryAfter != "2" {
+		t.Fatalf("failed read: %d %q Retry-After=%q", code, refusal, retryAfter)
 	}
 }
 
-// A member whose reader has not started answers 503 without a code, and
+// A member whose reader has not started, has not finished its first read, or
+// has stopped answers 503 with business_reads_unavailable and Retry-After, and
 // never reads for itself: the handler behind is not reached.
 func TestMemberReadyzBeforeItsReadsRunIsNotReady(t *testing.T) {
 	f := &memberForward{refusals: newBusinessRefusals(), readiness: &memberReadiness{
@@ -144,12 +145,20 @@ func TestMemberReadyzBeforeItsReadsRunIsNotReady(t *testing.T) {
 	})
 	rec := httptest.NewRecorder()
 	f.serveReadiness(rec, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil), next)
-	if reached.Load() || rec.Code != http.StatusServiceUnavailable || rec.Header().Get(businessRefusalHeader) != "" {
-		t.Fatalf("readyz before the reads run: %d %q, reached %t", rec.Code, rec.Header().Get(businessRefusalHeader), reached.Load())
+	if reached.Load() || rec.Code != http.StatusServiceUnavailable || rec.Header().Get(businessRefusalHeader) != refusalBusinessReadsUnavailable || rec.Header().Get("Retry-After") != "2" {
+		t.Fatalf("readyz before the reads run: %d %q Retry-After=%q, reached %t", rec.Code, rec.Header().Get(businessRefusalHeader), rec.Header().Get("Retry-After"), reached.Load())
 	}
 	if f.readsReady() {
 		t.Fatal("healthz says the reads are ready before they run")
 	}
+	// Running, but the generation's first read has not finished yet.
+	f.readiness.begin()
+	rec = httptest.NewRecorder()
+	f.serveReadiness(rec, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil), next)
+	if reached.Load() || rec.Code != http.StatusServiceUnavailable || rec.Header().Get(businessRefusalHeader) != refusalBusinessReadsUnavailable || rec.Header().Get("Retry-After") != "2" {
+		t.Fatalf("readyz before first read finishes: %d %q Retry-After=%q, reached %t", rec.Code, rec.Header().Get(businessRefusalHeader), rec.Header().Get("Retry-After"), reached.Load())
+	}
+	f.readiness.running.Store(false)
 	// A reader that has stopped keeps its last verdict, which is not ready
 	// now: the stopped member answers as one whose reads have not run.
 	f.readiness.reads.mu.Lock()
@@ -157,8 +166,8 @@ func TestMemberReadyzBeforeItsReadsRunIsNotReady(t *testing.T) {
 	f.readiness.reads.mu.Unlock()
 	rec = httptest.NewRecorder()
 	f.serveReadiness(rec, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil), next)
-	if reached.Load() || rec.Code != http.StatusServiceUnavailable || rec.Header().Get(businessRefusalHeader) != "" {
-		t.Fatalf("readyz of a stopped reader: %d %q, reached %t", rec.Code, rec.Header().Get(businessRefusalHeader), reached.Load())
+	if reached.Load() || rec.Code != http.StatusServiceUnavailable || rec.Header().Get(businessRefusalHeader) != refusalBusinessReadsUnavailable || rec.Header().Get("Retry-After") != "2" {
+		t.Fatalf("readyz of a stopped reader: %d %q Retry-After=%q, reached %t", rec.Code, rec.Header().Get(businessRefusalHeader), rec.Header().Get("Retry-After"), reached.Load())
 	}
 }
 

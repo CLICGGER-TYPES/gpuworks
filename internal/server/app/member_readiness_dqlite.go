@@ -100,6 +100,37 @@ func (m *memberReadiness) readsVerdict() businessReadsVerdict {
 	return m.reads.state()
 }
 
+// readinessVerdict returns whether this member's forward path and background
+// business read are ready, and the refusal code when not ready. Both readyz
+// and GET /api/v1/entry-proof use this verdict (ADR 0153 decision 4).
+func (f *memberForward) readinessVerdict() (bool, string) {
+	if f == nil {
+		return true, ""
+	}
+	if f.readiness.nodeLost() {
+		return false, refusalNoKnownLeader
+	}
+	if leader, known := f.observedLeader(); known && leader != f.memberID() {
+		if f.leaderUnreachable(leader) {
+			return false, refusalLeaderUnreachable
+		}
+		if f.closedClock() != nil {
+			return false, refusalClockSkew
+		}
+	}
+	if f.readiness == nil || f.readiness.reads == nil {
+		return true, ""
+	}
+	switch f.readiness.readsVerdict() {
+	case businessReadsLate:
+		return false, refusalRequestDeadline
+	case businessReadsFailed:
+		return false, refusalBusinessReadsUnavailable
+	default:
+		return true, ""
+	}
+}
+
 // readsReady reports whether the member's answers may say ready on the
 // background read: true where the member has no reader, as readyz answers
 // without one (GWKS-674, ADR 0109 decision 3).

@@ -237,6 +237,7 @@ export interface Node {
   server_dial_listen?: string;
   agent_version?: string;
   agent_eligibility?: string;
+  access_address_state?: string;
   agent_version_change?: AgentVersionChange;
   caps?: string[];
   last_remote_addr?: string;

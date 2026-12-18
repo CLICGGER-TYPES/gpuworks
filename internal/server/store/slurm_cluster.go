@@ -56,8 +56,8 @@ type SlurmCluster struct {
 	// that enrolls. From then on the token is refused to nodes of any other
 	// Slurm cluster.
 	SlurmClusterName string `gorm:"size:128"`
-	// ServerURL is the address the agents connect to (ADR 0025: stated by the
-	// operator, never inferred).
+	// ServerURL is the address the agents connect to: stated by the operator,
+	// or rewritten when saving the access address (ADR 0153).
 	ServerURL string `gorm:"size:512"`
 	// RunAs is the account the agents run as (the systemd unit's User=).
 	RunAs string `gorm:"size:32"`

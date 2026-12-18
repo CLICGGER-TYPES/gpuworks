@@ -360,13 +360,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		restart = a.requestRestart
 	}
 	a.settings = newServerSettings(cfg, restart, st.SnapshotTo)
-	a.settings.replicated = st.RuntimeBackend().Replicated()
-	a.settings.clusterMember = ha != nil && ha.clusterMember()
-	a.settings.cluster = memberSettings
-	a.settings.markers = st.PluginMarkers
-	a.settings.dataFileTenancy = a.dataFileTenancy
-	a.settings.readPrivateHosts = readPrivateHosts
-	a.settings.installID = installIDOf(master)
+	a.configureServerSettings(st, ha, memberSettings, provSvc, readPrivateHosts, master)
 	outside := outsideSources(st, readPrivateHosts, cfg.Distribution, cfg.OutsideTransport)
 	a.usage, a.notices = newImprovementProgram(a.termStore, obs.fan, a.settings, outside.Channel, log, h.SessionCount)
 	h.SetUsageCounters(a.usage.Counters())

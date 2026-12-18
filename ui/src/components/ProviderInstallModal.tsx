@@ -8,6 +8,7 @@ import {
   type ProviderInstance,
 } from "../api";
 import { buildProviderInstallRequest } from "../providerInstallRequest";
+import { useDefaultAddress } from "../extensions/featureAccess";
 import { isCommandChannel } from "../providerConnections";
 import { installVerdict, type InstallOutcome } from "../providerInstallOutcome";
 import { useTranslation } from "react-i18next";
@@ -65,7 +66,8 @@ export default function ProviderInstallModal({
   const [password, setPassword] = useState("");
   const [connectMode, setConnectMode] = useState<"agent_dial" | "server_dial">("agent_dial");
   const [listen, setListen] = useState("");
-  const [serverURL, setServerURL] = useState(window.location.origin);
+  const defaultAgentAddress = useDefaultAddress("agent");
+  const [serverURL, setServerURL] = useState(defaultAgentAddress);
   const [sshConnectionID, setSSHConnectionID] = useState("auto");
   const [serverDialAddress, setServerDialAddress] = useState("");
   const [installDir, setInstallDir] = useState("");
@@ -87,7 +89,7 @@ export default function ProviderInstallModal({
       setPassword("");
       setConnectMode("agent_dial");
       setListen(serverDialAutoPort ? "" : defaultServerDialListen || DEFAULT_AGENT_LISTEN);
-      setServerURL(window.location.origin);
+      setServerURL(defaultAgentAddress);
       setSSHConnectionID("auto");
       setServerDialAddress(serverDialAutoPort ? "" : inst.public_ip || "");
       setInstallDir("");
@@ -95,7 +97,7 @@ export default function ProviderInstallModal({
       setResult(null);
       setRequestError(null);
     }
-  }, [defaultServerDialListen, inst, serverDialAutoPort]);
+  }, [defaultAgentAddress, defaultServerDialListen, inst, serverDialAutoPort]);
 
   const submit = async (allowInstanceRestart = false) => {
     if (!inst) return;
@@ -105,7 +107,7 @@ export default function ProviderInstallModal({
     try {
       const next = await api.installAgent(providerId, buildProviderInstallRequest({
         externalID: inst.external_id,
-        serverURL: serverURL.trim() || window.location.origin,
+        serverURL: serverURL.trim() || defaultAgentAddress,
         sshKeyPEM: key,
         password,
         sshConnectionID,
@@ -192,7 +194,7 @@ export default function ProviderInstallModal({
               {connectMode === "agent_dial" ? (
                 <>
                   <Label>{t("install.serverURL")}</Label>
-                  <Input aria-label={t("install.serverURL")} value={serverURL} onChange={(event) => setServerURL(event.target.value)} placeholder={window.location.origin} />
+                  <Input aria-label={t("install.serverURL")} value={serverURL} onChange={(event) => setServerURL(event.target.value)} placeholder={defaultAgentAddress} />
                   {/* What the node will be told to dial: a quick-tunnel address here
                       stops working as soon as the connector restarts. */}
                   <TemporaryAddressHint value={serverURL} />

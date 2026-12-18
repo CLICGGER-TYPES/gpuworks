@@ -224,6 +224,7 @@ type Node struct {
 	ServerDialListen          string        `json:"server_dial_listen,omitempty"`
 	AgentVersionChange        string        `json:"agent_version_change,omitempty"`
 	AgentEligibility          string        `json:"agent_eligibility,omitempty"`
+	AccessAddressState        string        `json:"access_address_state,omitempty"`
 	AgentVersion              string        `json:"agent_version,omitempty"`
 	Caps                      []string      `json:"caps,omitempty"`
 	LastRemoteAddr            string        `json:"last_remote_addr,omitempty"`

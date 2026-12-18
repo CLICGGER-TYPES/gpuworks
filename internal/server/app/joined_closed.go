@@ -97,6 +97,9 @@ func newWaitingClosedMemberApp(runtime *memberRuntime, session joinedRaftSession
 		gate.upgradeProgress.hold = runtime.upgradeHold
 	}
 	gate.followMemberRoute(runtime.route)
+	if responder := runtime.ensureEntryProofResponder(gate, proxies); responder != nil {
+		gate.entryProof = responder
+	}
 	return a
 }
 

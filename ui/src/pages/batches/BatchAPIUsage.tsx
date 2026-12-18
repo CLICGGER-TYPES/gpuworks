@@ -5,6 +5,7 @@ import { Tabs, TabsList, TabItem, TabPanel } from "../../components/ui/tabs";
 import { SideDrawer } from "../../ui-kit/SideDrawer";
 import CopyButton from "../../components/CopyButton";
 import { ConsoleIcon } from "../../ui-kit/consoleIcons";
+import { useDefaultAddress } from "../../extensions/featureAccess";
 
 export function batchAPISteps(gateway: string): { key: string; code: string }[] {
   return [
@@ -42,7 +43,8 @@ print(client.batches.retrieve(b.id).status)`,
 export default function BatchAPIUsage({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useTranslation("batches");
   const [tab, setTab] = useState("curl");
-  const steps = batchAPISteps(window.location.origin);
+  const gateway = useDefaultAddress("gateway");
+  const steps = batchAPISteps(gateway);
   const renderStep = (step: { key: string; code: string }) => (
     <section key={step.key} className="batch-api-step" aria-label={t(`api.steps.${step.key}`)}>
       <div className="batch-api-step-heading">

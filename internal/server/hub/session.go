@@ -100,8 +100,10 @@ type Session struct {
 	nvidiaIsolation atomic.Pointer[proto.NVIDIAIsolation]
 	// ucxNetlinkHang is the host's UCX hang as the last status stated it:
 	// non-nil while its IPv6 route dump hangs UCX (NIXL). Live, never stored.
-	ucxNetlinkHang atomic.Pointer[proto.UCXNetlinkHang]
-	rpcSeq         atomic.Uint64
+	ucxNetlinkHang      atomic.Pointer[proto.UCXNetlinkHang]
+	accessAddressStatus atomic.Pointer[proto.AccessAddressStatus]
+	verifyInFlight      atomic.Bool
+	rpcSeq              atomic.Uint64
 
 	// caps is what the agent advertised in its hello. Written during handshake,
 	// which completes before hub.register publishes the session; every reader
@@ -296,7 +298,8 @@ func (s *Session) handshake() error {
 		s.dialedServerURL = proto.NormalizeServerURL(hello.ServerURL)
 	}
 	s.hub.register(s)
-	if err := s.send(proto.TRegistered, 0, proto.Registered{NodeUUID: n.UUID, NodeToken: registeredToken, Proto: negotiated, SessionID: s.sessionID}); err != nil {
+	regAccessAddr := s.onAccessAddressHandshake(n, hello)
+	if err := s.send(proto.TRegistered, 0, proto.Registered{NodeUUID: n.UUID, NodeToken: registeredToken, Proto: negotiated, SessionID: s.sessionID, AccessAddress: regAccessAddr}); err != nil {
 		return err
 	}
 
@@ -371,6 +374,10 @@ func (s *Session) handle(env proto.Envelope) {
 		}
 	case proto.TRPCResp:
 		s.dispatchRPCResp(env)
+	case proto.TAccessAddressVerify:
+		s.handleAccessAddressVerify(env)
+	case proto.TAccessAddressStatus:
+		s.handleAccessAddressStatus(env.D)
 	default:
 		s.hub.log.Debug("unhandled ctrl msg", "t", env.T, "node", s.NodeUUID)
 	}

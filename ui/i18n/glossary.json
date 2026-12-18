@@ -1339,6 +1339,12 @@
       }
     },
     {
+      "term_en": "Access Address",
+      "translations": {
+        "zh": "访问地址"
+      }
+    },
+    {
       "term_en": "Exposure",
       "translations": {
         "zh": "公网入口"

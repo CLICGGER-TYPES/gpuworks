@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { api, type MCPStatus } from "../../api";
 import { apiErrorText } from "../../apiError";
 import { useIsAdmin } from "../../components/useIsAdmin";
+import { useDefaultAddress } from "../../extensions/featureAccess";
 import SettingsSection from "./SettingsSection";
 
 const { Paragraph, Text } = Typography;
@@ -39,7 +40,8 @@ export default function MCPCard() {
     }
   };
 
-  const endpoint = `${window.location.origin}${status?.path ?? "/api/v1/mcp"}`;
+  const consoleOrigin = useDefaultAddress("console");
+  const endpoint = `${consoleOrigin}${status?.path ?? "/api/v1/mcp"}`;
   const claudeCode = `claude mcp add --transport http gpuworks ${endpoint} \\
   --header "Authorization: Bearer <gwp_token>"`;
   const generic = JSON.stringify({ mcpServers: { gpuworks: { type: "http", url: endpoint, headers: { Authorization: "Bearer <gwp_token>" } } } }, null, 2);

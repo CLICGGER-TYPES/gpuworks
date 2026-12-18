@@ -103,6 +103,28 @@ type refusalBody struct {
 	Retry  bool           `json:"retry"`
 }
 
+func setRetryAfter(h http.Header, seconds int) {
+	if seconds > 0 {
+		h.Set("Retry-After", strconv.Itoa(seconds))
+	} else {
+		h.Del("Retry-After")
+	}
+}
+
+// WriteRateLimited writes a 429 Too Many Requests response with Cache-Control:
+// no-store and Retry-After through the central header writer.
+func WriteRateLimited(w http.ResponseWriter, after time.Duration, code, msg string) {
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	seconds := max(int((after+time.Second-1)/time.Second), 1)
+	setRetryAfter(h, seconds)
+	body, _ := json.Marshal(map[string]string{"code": code, "error": msg})
+	w.WriteHeader(http.StatusTooManyRequests)
+	_, _ = w.Write(append(body, '\n'))
+}
+
 // WriteRefusal answers r: 503 with the refusal's JSON body, Retry-After when
 // it is retryable, the refusal header when it has a reason, and neither
 // otherwise, whatever the handler set before. It is the only writer of a
@@ -113,11 +135,7 @@ func WriteRefusal(w http.ResponseWriter, r *Refusal) {
 	h.Set("Content-Type", "application/json")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
-	if seconds := r.RetryAfterSeconds(); seconds > 0 {
-		h.Set("Retry-After", strconv.Itoa(seconds))
-	} else {
-		h.Del("Retry-After")
-	}
+	setRetryAfter(h, r.RetryAfterSeconds())
 	if r.Reason != "" {
 		h.Set(proto.RefusalHeader, r.Reason)
 	} else {

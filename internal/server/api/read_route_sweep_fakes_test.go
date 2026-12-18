@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -110,6 +111,7 @@ func wireRecordingDeps(t *testing.T, d *Deps, st *store.Store) *sweepReached {
 		reached.reach("RecentRejects")
 		return []dto.AgentReject{}
 	}
+	d.Server = sweepAccessAddressServer{ServerSettings: d.Server}
 	d.UsageReport = &reachingUsageReport{fakeUsageReport: &fakeUsageReport{}, reached: reached}
 	return reached
 }
@@ -189,4 +191,69 @@ type reachingAI struct {
 func (r reachingAI) InstanceFindings(instanceUUID string) ([]aihelper.Finding, error) {
 	r.reached.reach("AI")
 	return r.AIService.InstanceFindings(instanceUUID)
+}
+
+type sweepAccessAddressServer struct {
+	ServerSettings
+}
+
+func (s sweepAccessAddressServer) base() ServerSettings {
+	if s.ServerSettings != nil {
+		return s.ServerSettings
+	}
+	return StaticServerSettings{}
+}
+
+func (s sweepAccessAddressServer) LoopbackURL() string          { return s.base().LoopbackURL() }
+func (s sweepAccessAddressServer) StorageDeniedPaths() []string { return s.base().StorageDeniedPaths() }
+func (s sweepAccessAddressServer) Listen() dto.ServerListen     { return s.base().Listen() }
+func (s sweepAccessAddressServer) UpdateListen(u dto.ServerListenUpdate, local string) (dto.ServerListen, error) {
+	return s.base().UpdateListen(u, local)
+}
+func (s sweepAccessAddressServer) Restart() error                { return s.base().Restart() }
+func (s sweepAccessAddressServer) UpdateChannel() (string, bool) { return s.base().UpdateChannel() }
+func (s sweepAccessAddressServer) SetUpdateChannel(ch string) error {
+	return s.base().SetUpdateChannel(ch)
+}
+func (s sweepAccessAddressServer) AutoCheckUpdates() (bool, bool) { return s.base().AutoCheckUpdates() }
+func (s sweepAccessAddressServer) SetAutoCheckUpdates(on bool) error {
+	return s.base().SetAutoCheckUpdates(on)
+}
+func (s sweepAccessAddressServer) InstallID() string          { return s.base().InstallID() }
+func (s sweepAccessAddressServer) SelfUpgradeBlocker() string { return s.base().SelfUpgradeBlocker() }
+func (s sweepAccessAddressServer) InstallDir() string         { return s.base().InstallDir() }
+func (s sweepAccessAddressServer) RollbackResult(a, b string) (dto.ServerUpgradeProgress, error) {
+	return s.base().RollbackResult(a, b)
+}
+func (s sweepAccessAddressServer) Upgrade(ctx context.Context, ar io.Reader, by string, target dto.ServerUpgradeSelection) (dto.ServerUpgradeStarted, error) {
+	return s.base().Upgrade(ctx, ar, by, target)
+}
+func (s sweepAccessAddressServer) ReleaseRefusedByData(r, b string) error {
+	return s.base().ReleaseRefusedByData(r, b)
+}
+func (s sweepAccessAddressServer) RaiseDataFileTenancy(v int) error {
+	return s.base().RaiseDataFileTenancy(v)
+}
+
+func (sweepAccessAddressServer) AccessAddressStatus(context.Context) (dto.AccessAddressStatus, error) {
+	return dto.AccessAddressStatus{Convergence: dto.AccessAddressConvergence{Buckets: []dto.AccessAddressConvergenceBucket{}}, Entries: []dto.AccessAddressEntry{}}, nil
+}
+
+func (sweepAccessAddressServer) CheckAccessAddress(_ context.Context, rawURL string) dto.AccessAddressCheck {
+	return dto.AccessAddressCheck{OK: true, URL: rawURL, CheckedAt: time.Now().UTC(), Items: []dto.AccessAddressCheckItem{{ID: "format", Status: "pass"}}}
+}
+
+func (sweepAccessAddressServer) SaveAccessAddress(context.Context, string, string) (dto.AccessAddressSaveResponse, bool, error) {
+	return dto.AccessAddressSaveResponse{}, false, nil
+}
+
+func (sweepAccessAddressServer) ClearAccessAddress(context.Context, string) error { return nil }
+
+func (sweepAccessAddressServer) RetryAccessAddressReverted(context.Context, dto.AccessAddressRetryRequest, string) (dto.AccessAddressRetryResponse, error) {
+	return dto.AccessAddressRetryResponse{Items: []dto.AccessAddressRetryItem{}}, nil
+}
+
+func (sweepAccessAddressServer) ServeEntryProof(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]string{"kind": "single", "proof": "sweep"})
 }

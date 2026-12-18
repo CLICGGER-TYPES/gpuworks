@@ -119,6 +119,8 @@ var readRoutes = map[string]bool{
 	"GET /api/v1/pull/proxies":                                true,
 	"GET /api/v1/pull/source-rules":                           true,
 	"GET /api/v1/pull/sync-groups":                            true,
+	"GET /api/v1/access-address":                              true,
+	"GET /api/v1/entry-proof":                                 true,
 	"GET /api/v1/readyz":                                      true,
 	"GET /api/v1/routing-policies":                            true,
 	"GET /api/v1/scheduling/activity":                         true,
@@ -154,6 +156,7 @@ var readRoutes = map[string]bool{
 	"POST /api/v1/kube/precheck":                              true,
 	"POST /api/v1/networks/{id}/tests/estimate":               true,
 	"POST /api/v1/nodes/{uuid}/connection-diagnostics":        true,
+	"POST /api/v1/access-address/check":                       true,
 	"POST /api/v1/server/outbound-policy/check":               true,
 }
 

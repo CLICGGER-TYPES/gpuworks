@@ -6,6 +6,7 @@ import { buildInstallCommand } from "../nodeInstallCommand";
 import { DEFAULT_AGENT_LISTEN } from "../agentListen";
 import SSHCredentialFields, { type SSHAuthMode, type SSHSecretValues } from "./SSHCredentialFields";
 import TemporaryAddressHint from "./TemporaryAddressHint";
+import { useDefaultAddress } from "../extensions/featureAccess";
 import { useCopy } from "./CopyButton";
 import OnboardingChecks, { countOnboardingChecks, type OnboardingCheckCounts } from "./OnboardingChecks";
 import { useTranslation } from "react-i18next";
@@ -46,7 +47,7 @@ export default function AddNodeDrawer({
   const { t } = useTranslation("nodes");
   const { t: tCommon } = useTranslation("common");
   const [copy, copyHolder] = useCopy();
-  const origin = window.location.origin;
+  const origin = useDefaultAddress("agent");
   const form = useForm<SSHFormValues>({ shouldFocusError: false, defaultValues: SSH_BLANK });
   const [sshSupported, setSshSupported] = useState<"yes" | "no">("yes");
   const [connectMode, setConnectMode] = useState<"agent_dial" | "server_dial">("agent_dial");

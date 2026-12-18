@@ -711,6 +711,10 @@ _Avoid_: 公网地址（只指地址本身，不含托管与状态）、反向�
 一种发布公网入口的实现：当前对用户开放的是 `cloudflare-quick`（免账号临时地址、不支持 SSE）；`cloudflare-named`（token + 已发布路由、固定域名、支持 SSE）已实现并有离线用例，但因首次使用需要用户自备 Cloudflare 域名与已发布路由而暂不开放。两者共用 cloudflared 获取与进程托管；与云资源 provider（租机）不是一套概念，也不是多入口并存。
 _Avoid_: 厂商（提供方不要求与厂商一一对应）、隧道类型（会与 server–agent 隧道混淆）、profile（本功能不做多 profile）
 
+**访问地址 — Access Address**:
+复制到控制面平台的统一入口 URL（设置键 `access_address`，`// Ownership: platform.`，ADR 0153）。保存前经七步核对与 `/api/v1/entry-proof` 验真（集群模式下拒绝成员直连地址并校验投票成员签名与代际），按监听功能为控制台下发默认地址预填，并由 leader 侧 `Converger` 驱动支持 `access_address` 能力的 agent 在验证公钥钉扎与同连接入口证明后渐进收敛（拒绝从 `https` 降级到 `http`，支持 10–20 分钟回退窗口与超期 `stranded` 诊断），同时在保存事务中改写 Kubernetes 与 Slurm 条目的 `server_url`。
+_Avoid_: 公网入口（那是隧道发布功能）、成员监听地址（单成员本地配置，不复制到集群）
+
 ### PD 分离部署
 
 **PD 部署 — PD Deployment**:

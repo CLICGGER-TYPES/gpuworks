@@ -49,8 +49,8 @@ type KubeCluster struct {
 	ClusterUID string `gorm:"size:64"`
 	// Namespace the agents and instance pods run in.
 	Namespace string `gorm:"size:63"`
-	// ServerURL is the address the agents connect to (ADR 0025: stated by the
-	// operator, never inferred).
+	// ServerURL is the address the agents connect to: stated by the operator,
+	// or rewritten when saving the access address (ADR 0153).
 	ServerURL string `gorm:"size:512"`
 	// AgentImage is the image the DaemonSet runs; empty runs the published
 	// agent image from AgentImageSource, at the runtime revision of the

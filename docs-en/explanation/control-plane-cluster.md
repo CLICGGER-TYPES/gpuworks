@@ -53,13 +53,39 @@ flowchart LR
   | `standard` | `inter 2s fall 2 rise 2`, `timeout check 2s` | `interval 2`, `fall 2`, `rise 2`, `timeout 2` |
   | `slow-storage` (including `slow-storage@<latency>`) | `inter 2s fall 3 rise 2`, `timeout check 2s` | `interval 2`, `fall 3`, `rise 2`, `timeout 2` |
 
-  Reference entry health-check examples (shown for `standard`; change `fall` to `3` for `slow-storage`):
+  The entry health check classifies `/api/v1/readyz` answers into three classes ([ADR 0153](../adr/0153-access-address-is-a-replicated-setting.md) decision 6):
+
+  | Class | `/api/v1/readyz` answer | What the entry should do |
+  |---|---|---|
+  | Ready | 200 with body `{"status":"ready"}` | Forward normally |
+  | Answering | 503 with `X-Gpuworks-Refusal` (a refusal from the member's own gate, including `cluster_upgrade` during an upgrade window and `business_reads_unavailable`), and the code is not a persistent refusal that requires operator action (`member_revoked`, `cluster_identity_conflict`, `target_not_current`, `forward_peer_not_admitted`, `cluster_data_superseded`) | Forward when no ready member exists so clients receive a coded 503 with `Retry-After` |
+  | Not answering | Connection refused, timeout (2 s check timeout), any other status, a 503 without that header, or a 503 carrying a persistent refusal | Do not forward |
+
+  Reference entry health-check examples (shown for `standard`; change `fall` to `3` for `slow-storage`). HAProxy requires 2.2 or later (matching both status and headers uses multiple `http-check expect` rules): each member has two lines—the primary accepts only 200, and when all primaries are DOWN the `backup` servers take over so clients receive coded 503 answers with `X-Gpuworks-Refusal` (such as `CLUSTER_UPGRADE_IN_PROGRESS` during a cluster upgrade window) rather than a `<NOSRV>` disconnect. Sites on HAProxy below 2.2 can only use the single-check 200 form and drop all backends with `<NOSRV>` while all members close business during a cluster upgrade window:
 
   ```haproxy {tab="HAProxy" group="lb" value="haproxy"}
   backend gpuworks_cluster
     mode http
-    option httpchk GET /api/v1/readyz
+    option allbackups
+    option httpchk
+    http-check send meth GET uri /api/v1/readyz
     http-check expect status 200
+    timeout check 2s
+    default-server inter 2s fall 2 rise 2
+    server member1 10.0.0.11:8800 check
+    server member2 10.0.0.12:8800 check
+    server member3 10.0.0.13:8800 check
+    server member1-answering 10.0.0.11:8800 backup track gpuworks_answering_check/member1
+    server member2-answering 10.0.0.12:8800 backup track gpuworks_answering_check/member2
+    server member3-answering 10.0.0.13:8800 backup track gpuworks_answering_check/member3
+
+  backend gpuworks_answering_check
+    mode http
+    option httpchk
+    http-check send meth GET uri /api/v1/readyz
+    http-check expect status 503
+    http-check expect header name -i x-gpuworks-refusal
+    http-check expect ! header name -i x-gpuworks-refusal value -m reg ^(member_revoked|cluster_identity_conflict|target_not_current|forward_peer_not_admitted|cluster_data_superseded)$
     timeout check 2s
     default-server inter 2s fall 2 rise 2
     server member1 10.0.0.11:8800 check
@@ -77,7 +103,7 @@ flowchart LR
   }
   ```
 
-  - **Background business database read**: the member performs the business database read reported by readyz in the background on its own database connections, never queued behind business connections. Each read is bounded by the tier's renewal bound (`standard` 1.5 s, `slow-storage` 5 s); past it readyz answers 503 `request_deadline`, and when the last read failed it answers 503 without a code. A slow read within the bound does not turn readyz to 503, and `fall 3` keeps a single stall on slow storage from taking the member out.
+  - **Background business database read**: the member performs the business database read reported by readyz in the background on its own database connections, never queued behind business connections. Each read is bounded by the tier's renewal bound (`standard` 1.5 s, `slow-storage` 5 s); past it readyz answers 503 `request_deadline`, and when the last read failed, the generation's first read has not finished, or the reader is not running it answers 503 with `X-Gpuworks-Refusal: business_reads_unavailable` and `Retry-After: 2` (keeping it in the "Answering" class rather than treating it as unreachable). A slow read within the bound does not turn readyz to 503, and `fall 3` keeps a single stall on slow storage from taking the member out.
   - **Minority detection and removal**: a member that lost the majority is judged by its own database node—when the node steps down because no majority answers it, or has had no leader for longer than `max(election timeout, 2 seconds)` (2 s on `standard` and `slow-storage`, 2.4 s on `slow-storage@160ms`, 3 s on `slow-storage@200ms`), readyz answers 503 `no_known_leader` at once, each answer within 2 seconds. Non-voting members (stand-by, spare) are unaffected.
   - **Multi-member stop and slow-storage behavior**: when the other two members stop, a remaining former leader steps down after one to two election timeouts (0.75–1.5 s on `slow-storage`, 2.4–4.8 s at `@160ms`); a remaining or partitioned follower campaigns after one to two election timeouts and answers after the hold above (2.75–3.5 s on `slow-storage`, 4.8–7.2 s at `@160ms`, plus any slow write in progress), and the entry removes it within `fall` checks. On slow storage with only one member stopped, the leader may briefly step down after one slow write and answer `no_known_leader` until a new leader is elected; while shorter than `fall × inter`, the entry keeps it. Logs record `this member's database node knows no leader; readyz answers no_known_leader`, and `this member's database node knows a leader again` on recovery.
   - **Minority close vs shared storage stall**: no peer answers a minority member, so unanswered renewals stop extending its proof—readyz answers `proof_headroom` from about 10 s (`standard`) or 22 s (`slow-storage`) after the last success, business closes at about 15 s or 29 s, and only a successful renewal reopens it. During a shared storage stall peers still answer, so unanswered renewals extend the proof up to 4 proof windows (60 s on `standard`, 116 s on `slow-storage`) and the stall does not empty the entry pool. See [ADR 0109](../adr/0109-member-serving-state.md) decisions 10 and 14.
@@ -132,6 +158,7 @@ flowchart LR
   | `forward_peer_unidentified`, `forward_not_ready`, `forward_peer_undecided`, `forward_peer_not_admitted` | On the leader: the forwarding side has no member certificate; the member route is not ready; no answer about the forwarding member; the forwarding member is not admitted (403) |
   | `stopping` | The server process, or the business generation that admitted the request, is stopping; not counted in `business_refusals`, because the process or generation that answers it is going away and nothing reads the count after |
   | `proof_headroom`, `request_deadline` | Only on `/api/v1/readyz`: less than the readiness margin of the confirmation is left (the member is about to stop admitting); the background business database read has run past the tier's bound |
+  | `business_reads_unavailable` | Only on `/api/v1/readyz` (non-persistent, with `Retry-After: 2`): the last background business database read failed; the generation's first read has not finished yet; the background reader is not running; or a single server's `Store` or `AuthSigner` is absent |
   | `other` | A reason this table does not name |
 - **Why a member closed its business**: when a member closes its business admission it leaves one log line, `closed business admission`, whose `caller` is one of the causes below; `first_of_period` says whether it is the first close of this closed period. Each cause is logged once per closed period. Once the member is closed, the confirmation's own failures no longer leave this line; they are in `candidate material proof failed while business admission is closed`. Recovery leaves `candidate material proof succeeded after business admission closed`, where `close_callers` is the number of causes seen in the period. `caller` only ever holds a word of this table, no function name and no line number; a collector that matches the earlier form (for example `caller=app.(*materialEligibility).Reprove:422`) must match these words instead. Like the refusal codes they are diagnostics and may change between releases.
 
@@ -451,7 +478,7 @@ The steps a single server takes at every start, before it serves, fall into two 
 
 <!-- translation-source-sha256: dca923bc3b28c21e5a06bd2cab3e7862342b2661b154368a905a65d66aa7d562 ## Composition -->
 
-<!-- translation-source-sha256: 0b8e15fc0d7152bdea8b5c37712a32349f6aa9a7f7376ca5ff0d06aef371c8ca ## Behaviour on Failure -->
+<!-- translation-source-sha256: 5414a564b226c2b65fe81a83b8c8b6552354238efd2eaebba9b4c92da5c3d712 ## Behaviour on Failure -->
 
 <!-- translation-source-sha256: b99d54de2e1bc3963c92e1d5c426457f642ac22818c11738a100fe6a7914ea64 ## Limits -->
 

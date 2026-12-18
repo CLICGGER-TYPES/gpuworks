@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"gpuworks.ai/gpuworks/internal/server/accessaddress"
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/clustersettings"
@@ -18,6 +19,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/replicated"
 	"gpuworks.ai/gpuworks/internal/server/selfinstall"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
+	"gpuworks.ai/gpuworks/internal/server/slurmcluster"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/storagerules"
 	"gpuworks.ai/gpuworks/internal/version"
@@ -73,6 +75,12 @@ type serverSettings struct {
 	usageReportOff bool
 	// installID is set once at assembly (see installIDOf) and never changes.
 	installID string
+	// entryProof answers GET /api/v1/entry-proof; accessAddress manages
+	// checking, saving, clearing, and convergence status (ADR 0153).
+	entryProof    *accessaddress.ProofResponder
+	accessAddress *accessaddress.Service
+	converger     *accessaddress.Converger
+	slurm         *slurmcluster.Memory
 }
 
 func newServerSettings(cfg Config, restart func(), snapshot func(dest string) error) *serverSettings {

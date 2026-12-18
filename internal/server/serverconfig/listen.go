@@ -234,10 +234,10 @@ func canonical(addr string) string {
 }
 
 // FunctionOf classifies a request path. The empty string means every listener
-// answers it (health checks).
+// answers it (health checks and entry-proof, ADR 0153 decision 4).
 func FunctionOf(path string) string {
 	switch {
-	case path == "/healthz":
+	case path == "/healthz", path == "/api/v1/entry-proof":
 		return ""
 	case path == "/api/v1/agent/connect", path == "/install.sh", strings.HasPrefix(path, "/dl/"):
 		return FunctionAgent

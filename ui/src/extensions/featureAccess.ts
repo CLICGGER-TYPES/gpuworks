@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { consoleManifestApi, type ConsoleBanner, type ConsoleFeature, type ConsolePlatform, type FeatureAccess } from "../consoleManifest";
+import { consoleManifestApi, type ConsoleBanner, type ConsoleFeature, type ConsolePlatform, type DefaultAddresses, type FeatureAccess } from "../consoleManifest";
 import { subscribeSessionChanges } from "../session";
 
 /**
@@ -34,6 +34,8 @@ interface Snapshot {
   offers?: ReadonlySet<ConsoleOffer>;
   /** True when the server has the console name the viewer's tenant (manifest.tenant_shown). */
   tenantShown?: boolean;
+  /** Server-computed prefill addresses by listener function when access_address is set. */
+  defaultAddresses?: DefaultAddresses;
 }
 
 /**
@@ -116,6 +118,7 @@ export function loadConsoleManifest(): Promise<boolean> {
         experienceAvailable: Boolean(manifest.experience_available),
         offers: offersOf(manifest),
         tenantShown: manifest.tenant_shown === true,
+        defaultAddresses: manifest.default_addresses,
       });
       return true;
     },
@@ -395,6 +398,31 @@ export function useTenantShown(): boolean {
     if (snapshot.status === "idle") void loadConsoleManifest();
   }, []);
   return current.status === "ready" && Boolean(current.tenantShown);
+}
+
+/**
+ * getDefaultAddress returns the server's prefill address for a listener
+ * function ("agent", "console", or "gateway") when access_address is set and
+ * that function shares the agent listener, falling back to browser origin.
+ */
+export function getDefaultAddress(fn: keyof DefaultAddresses, fallback?: string): string {
+  const value = snapshot.defaultAddresses?.[fn]?.trim();
+  if (value) return value;
+  if (fallback !== undefined) return fallback;
+  return typeof window !== "undefined" ? window.location.origin : "";
+}
+
+/**
+ * useDefaultAddress subscribes to the server's prefill address for one
+ * listener function, falling back to window.location.origin when unset or
+ * split onto a separate listener (ADR 0153 decision 7).
+ */
+export function useDefaultAddress(fn: keyof DefaultAddresses, fallback?: string): string {
+  const current = useSyncExternalStore(subscribe, () => snapshot, () => snapshot);
+  const value = current.defaultAddresses?.[fn]?.trim();
+  if (value) return value;
+  if (fallback !== undefined) return fallback;
+  return typeof window !== "undefined" ? window.location.origin : "";
 }
 
 /**

@@ -16,9 +16,10 @@ import (
 // same set on run, smoke and upgrade, so each reads its configuration one
 // way (resolve).
 type launchFlags struct {
-	fs    *flag.FlagSet
-	conf  agentconf.Config
-	state string
+	fs       *flag.FlagSet
+	conf     agentconf.Config
+	state    string
+	fromFile bool
 }
 
 func newLaunchFlags(fs *flag.FlagSet) *launchFlags {
@@ -129,7 +130,28 @@ func (l *launchFlags) resolve(getenv func(string) string) (conf agentconf.Config
 			conf.RuntimeDriver = l.conf.RuntimeDriver
 		}
 	})
+	l.fromFile = fromFile
 	return conf.Normalized(), stateDir, fromFile, nil
+}
+
+// serverURLSource reports how SERVER was provided, matching conn.ServerSource*.
+func (l *launchFlags) serverURLSource(getenv func(string) string) string {
+	flagSet := false
+	l.fs.Visit(func(f *flag.Flag) {
+		if f.Name == "server" {
+			flagSet = true
+		}
+	})
+	if flagSet {
+		return "flag_override"
+	}
+	if strings.TrimSpace(getenv("GPUWORKS_SERVER")) != "" {
+		return "env_override"
+	}
+	if !l.fromFile {
+		return "no_config_file"
+	}
+	return ""
 }
 
 // resumeArgs preserves explicit overrides across upgrade's exec into run.

@@ -21,6 +21,7 @@ change GET /kube/manifest.yaml
 change GET /slurm/setup.sh
 change OPTIONS /*
 read GET /api/v1/accelerator-vendors
+read GET /api/v1/access-address
 read GET /api/v1/agent-upgrades
 read GET /api/v1/agent-upgrades/summary
 read GET /api/v1/agent-upgrades/{id}
@@ -212,6 +213,7 @@ recovery GET /api/v1/diagnostics/bundles
 recovery GET /api/v1/diagnostics/bundles/{id}
 recovery GET /api/v1/diagnostics/bundles/{id}/download
 recovery GET /api/v1/diagnostics/debug-session
+recovery GET /api/v1/entry-proof
 recovery GET /api/v1/healthz
 recovery GET /api/v1/plugins
 recovery GET /api/v1/plugins/catalog
