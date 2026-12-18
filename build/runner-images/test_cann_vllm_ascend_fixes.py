@@ -279,6 +279,33 @@ class TestCannVllmAscendFixes(unittest.TestCase):
                 "ORIG_DP",
             )
             self.assertEqual(orig_dp_calls, [(1024, True, _QuantType.W4A8)])
+
+            # 6) Hybrid dp_size > 1 and pcp_size > 1 must fall back safely to orig_ep (no cross-group divergence)
+            quant_calls.clear()
+            hybrid_pf = _PrepareFinalize(ep_size=8, tp_size=2, dp_size=2, pcp_size=2)
+            _ExtraCtx.max_tokens_across_dp = 1024
+            _ExtraCtx.max_tokens_across_pcp = 1024
+            self.assertEqual(
+                hybrid_pf._prepare_with_ep_group(_FakeTensor(1024), _FakeTensor(1024), _QuantType.W4A8),
+                "ORIG_EP",
+            )
+            self.assertEqual(quant_calls, [])
+
+            # 7) 3-arg upstream orig_dp (without quant_type param) must NOT raise TypeError on replace_allreduce=True
+            orig_dp_3arg_calls = []
+
+            class _PrepareFinalize3Arg(_PrepareFinalize):
+                def _prepare_with_dp_group(self, hidden_states, router_logits, replace_allreduce=False):
+                    orig_dp_3arg_calls.append((hidden_states.shape[0], replace_allreduce))
+                    return "ORIG_DP_3ARG"
+
+            v4._patch_prepare_finalize_general(types.SimpleNamespace(PrepareAndFinalizeWithAllGather=_PrepareFinalize3Arg))
+            pf3 = _PrepareFinalize3Arg(ep_size=2, tp_size=1, dp_size=2, is_sp=False)
+            self.assertEqual(
+                pf3.prepare(_FakeTensor(1024), _FakeTensor(1024), replace_allreduce=True, quant_type=_QuantType.W4A8),
+                "ORIG_DP_3ARG",
+            )
+            self.assertEqual(orig_dp_3arg_calls, [(1024, True)])
         finally:
             for k, prev in saved.items():
                 if prev is None:

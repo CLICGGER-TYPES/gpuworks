@@ -26,6 +26,7 @@ and BOTH W8A8_DYNAMIC and W4A8_DYNAMIC quantization:
    - Triton BLOCK_ROWS=32.
 """
 import importlib.abc
+import inspect
 import os
 import sys
 
@@ -110,6 +111,14 @@ def _patch_prepare_finalize_general(mod):
 
     orig_ep = cls._prepare_with_ep_group
     orig_dp = cls._prepare_with_dp_group
+    try:
+        _orig_dp_params = inspect.signature(orig_dp).parameters
+        _orig_dp_accepts_quant_type = (
+            "quant_type" in _orig_dp_params
+            or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in _orig_dp_params.values())
+        )
+    except (TypeError, ValueError):
+        _orig_dp_accepts_quant_type = False
 
     def _can_pre_quant(self) -> bool:
         return (
@@ -133,7 +142,11 @@ def _patch_prepare_finalize_general(mod):
         # so uneven local shards across EP/DP/PCP/TP ranks can never diverge collectives.
         dp_size = getattr(self.moe_config, "dp_size", 1)
         pcp_size = getattr(self.moe_config, "pcp_size", 1)
-        if dp_size > 1:
+        if dp_size > 1 and pcp_size > 1:
+            # Hybrid DP+PCP: neither max_tokens_across_dp nor max_tokens_across_pcp alone
+            # is guaranteed globally consistent across both groups; fall back safely to orig_ep.
+            global_tokens = None
+        elif dp_size > 1:
             global_tokens = getattr(_EXTRA_CTX, "max_tokens_across_dp", None)
         elif pcp_size > 1:
             global_tokens = getattr(_EXTRA_CTX, "max_tokens_across_pcp", None)
@@ -167,12 +180,19 @@ def _patch_prepare_finalize_general(mod):
 
     def _prepare_with_dp_group_opt(self, hidden_states, router_logits, replace_allreduce=False, quant_type=QuantType.NONE):
         if replace_allreduce:
+            if _orig_dp_accepts_quant_type:
+                return orig_dp(
+                    self,
+                    hidden_states,
+                    router_logits,
+                    replace_allreduce=replace_allreduce,
+                    quant_type=quant_type,
+                )
             return orig_dp(
                 self,
                 hidden_states,
                 router_logits,
                 replace_allreduce=replace_allreduce,
-                quant_type=quant_type,
             )
         pertoken_scale = None
         can_pre_quant = _can_pre_quant(self)
