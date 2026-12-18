@@ -297,6 +297,7 @@ const clusterUpgradeRetryAfter = 5 * time.Second
 // will change without its doing anything.
 func answerClusterUpgrade(w http.ResponseWriter, r *http.Request, refusals *businessRefusals) {
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Connection", "close")
 	// The page is a refusal like any other answer in the window: an entry
 	// or a diagnosis counts it under its code.
 	refusals.mark(w, r, refusalClusterUpgrade)
@@ -377,9 +378,10 @@ func (f *memberForward) relayedAnswer(resp *http.Response) error {
 		return nil
 	}
 	if slices.Contains(refusalsRelayedInAReopening, reason) && f.hold.reopening() {
-		// Read the short refusal so that the connection to the leader is
-		// kept: the leader decides admission once per connection, and a new
-		// one would ask again (forward_peer_undecided).
+		// Drain the short refusal body cleanly before ReverseProxy closes the
+		// response (answerNotReady sets Connection: close on the refusal, so
+		// the transport will not reuse the socket; draining keeps EOF tidy
+		// when talking to an older leader that omits Connection: close).
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, relayedRefusalDrain))
 		return errRelayedReopening
 	}

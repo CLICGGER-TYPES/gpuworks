@@ -412,3 +412,51 @@ func TestHandoverEntryStartsMembersFullyInThePool(t *testing.T) {
 		t.Fatalf("logged %q after one failed check", got)
 	}
 }
+
+// A keep-alive HTTP client whose first request hits a member that refuses with
+// 503 and Connection: close opens a new TCP connection on its next request, so
+// once readyz takes that member out of the pool the next request reaches a
+// ready member instead of reusing a socket pinned to the removed member.
+func TestHandoverEntryKeepAliveClientLeavesMemberAfterConnectionCloseRefusal(t *testing.T) {
+	a := newEntryMember(t, "a", http.StatusServiceUnavailable)
+	a.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/readyz" {
+			a.checks.Add(1)
+			w.WriteHeader(int(a.ready.Load()))
+			return
+		}
+		a.served.Add(1)
+		w.Header().Set("Connection", "close")
+		w.Header().Set("Retry-After", "2")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	b := newEntryMember(t, "b", http.StatusOK)
+	// Long enough inter that request 1 hits a before fall checks remove it.
+	check := entryCheck{inter: 200 * time.Millisecond, timeout: 200 * time.Millisecond, fall: 2, rise: 2}
+	e, _ := startEntry(t, check, a, b)
+
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{MaxIdleConns: 4, MaxIdleConnsPerHost: 4}}
+	t.Cleanup(client.CloseIdleConnections)
+
+	resp1, err := client.Get(e.url() + "/api/v1/storages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(resp1.Body)
+	_ = resp1.Body.Close()
+	if resp1.StatusCode != http.StatusServiceUnavailable || !resp1.Close {
+		t.Fatalf("first request: status=%d close=%v, want 503 with Connection: close", resp1.StatusCode, resp1.Close)
+	}
+
+	awaitUp(t, e, a, false)
+
+	resp2, err := client.Get(e.url() + "/api/v1/storages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body2, _ := io.ReadAll(resp2.Body)
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK || string(body2) != "b" {
+		t.Fatalf("second request after a left the pool: status=%d body=%q, want 200 b", resp2.StatusCode, body2)
+	}
+}

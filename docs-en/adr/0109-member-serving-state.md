@@ -528,7 +528,7 @@ The cross-ticket analysis traces GWKS-633, 637, 641, 645, 652 and part of ADR 00
 
    Rules:
    - **The body becomes a product error**: `answerNotReady` writes `Content-Type: application/json` and the body `{"code":"CLUSTER_MEMBER_NOT_READY","error":"member business service is not ready"}`, no params. readyz's 503 body changes with it.
-   - **Status and headers are unchanged**: still 503; `X-Gpuworks-Refusal` as today (a forward whose client has gone carries none today and still carries none); a state that ends by itself still carries `Retry-After`; `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` are kept. The refusal code stays in the header only, not in the body's params: it is diagnostic information for operators and collectors and may change between versions (`control-plane-cluster.md`), so clients are not to depend on it.
+   - **Status and headers are unchanged**: still 503; `X-Gpuworks-Refusal` as today (a forward whose client has gone carries none today and still carries none); a state that ends by itself still carries `Retry-After`; `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` are kept. The refusal code stays in the header only, not in the body's params: it is diagnostic information for operators and collectors and may change between versions (`control-plane-cluster.md`), so clients are not to depend on it. Member-closure 503 refusals also emit `Connection: close` (which Go's `net/http` turns into an HTTP/2 `GOAWAY` graceful close), so keep-alive clients behind a Layer-4 TCP entry open a new connection to a ready member once `/api/v1/readyz` removes the unready member from the entry pool rather than staying pinned to it (GWKS-1212).
    - **Readers recognise the code, not the English.** This repository's reader (the business column of `gpuworks status` and `gpuworks cluster status`, `app/status_business_observation.go`) recognises `CLUSTER_MEMBER_NOT_READY`. To read a member not yet replaced in a mixed cluster it also keeps recognising the old plain text as a whole sentence, and drops that once the compatibility window no longer includes a version from before this change (ADR 0067: this repository's own error text is not a contract; that line exists only for older versions' answers). The English sentence is only the fallback and may change between versions.
    - **The code carries the `CLUSTER_` prefix**, like the cluster's other two codes.
    - **Copy**: en "The control plane cannot process this request right now. Try again; if this lasts, an administrator can check the members under Settings › High availability."; zh "控制面暂时不能处理这次请求。请重试；持续出现时，请管理员在『设置 › 高可用』查看成员状态。" Only a build with the cluster runtime answers this code (`answerNotReady` is behind the `linux && dqlite` tags), so the copy points to that build's settings page. A polling page asks again by itself; an action the user clicked does not, so the copy tells the user to try again rather than saying the page retries.
@@ -783,7 +783,7 @@ Consequences:
 
 <!-- translation-source-sha256: bcc62b420640405277bb3242f88a8327673213fe8fe967013a4e67930295343c ## Background -->
 
-<!-- translation-source-sha256: e987638e5bf13f07cc6858a9518e3f79df70e939aec0b95f7eda13535304afb1 ## Decision -->
+<!-- translation-source-sha256: 88446ba51556df1d19c351a625f38ea33d425aa2518cf691a6ab337d295d772b ## Decision -->
 
 <!-- translation-source-sha256: 5f6b8389940fbf3607733b679b1d883cfafd02ce5f96ca8f9e0a6c011cf46e72 ## Rejected alternatives -->
 

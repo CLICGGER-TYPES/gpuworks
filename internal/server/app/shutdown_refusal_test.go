@@ -33,7 +33,7 @@ func TestStoppingServerRefusalSaysWhenToComeBack(t *testing.T) {
 	}
 	for header, want := range map[string]string{
 		"Retry-After": "2", businessRefusalHeader: refusalStopping, "Cache-Control": "no-store",
-		"Content-Type": "application/json", "X-Content-Type-Options": "nosniff",
+		"Content-Type": "application/json", "X-Content-Type-Options": "nosniff", "Connection": "close",
 	} {
 		if got := rec.Header().Get(header); got != want {
 			t.Errorf("%s %q, want %q", header, got, want)

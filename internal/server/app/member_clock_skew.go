@@ -135,7 +135,9 @@ func (f *memberForward) refuseClockSkew(w http.ResponseWriter, r *http.Request) 
 	// The state passes once the clock is corrected; an agent comes back
 	// after the Retry-After, through the entry, to another member.
 	// A refusal: code, params, header and Retry-After as before, in the
-	// refusal's one shape (ADR 0147 decision 3 A).
+	// refusal's one shape (ADR 0147 decision 3 A). Close the connection so
+	// keep-alive clients behind a TCP entry reconnect to a ready member.
+	w.Header().Set("Connection", "close")
 	messages.WriteRefusal(w, messages.Retryable(api.ErrorClusterClockSkew, proto.ConnectRetryAfterSeconds*time.Second,
 		map[string]any{"offset_ms": clock.offset.Milliseconds(), "limit_ms": memberClockCloseAfter.Milliseconds()},
 		"this member's clock differs from the cluster leader's beyond the limit; the request was not processed").Because(w.Header().Get(businessRefusalHeader)))

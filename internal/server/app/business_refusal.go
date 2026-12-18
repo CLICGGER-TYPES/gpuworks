@@ -206,8 +206,14 @@ func (b *businessRefusals) refuse(w http.ResponseWriter, r *http.Request, reason
 // Retry-After instead of its growing backoff. A state an operator has to end
 // (the refusal code is one that persists) says nothing about when, and the
 // agent keeps its backoff.
+//
+// Connection: close asks the client (and HTTP/2 via GOAWAY) not to reuse this
+// TCP connection: behind a Layer-4 TCP entry, a kept-alive connection would
+// stay pinned to this unready member even after readyz removes it from the
+// entry's pool, so a Retry-After retry or later request would keep hitting it.
 func answerNotReady(w http.ResponseWriter) {
 	reason := w.Header().Get(businessRefusalHeader)
+	w.Header().Set("Connection", "close")
 	refusal := messages.Retryable(messages.ErrorClusterMemberNotReady, proto.ConnectRetryAfterSeconds*time.Second, nil, memberNotReadyText)
 	if proto.RefusalPersists(reason) {
 		refusal = messages.Persistent(messages.ErrorClusterMemberNotReady, nil, memberNotReadyText)

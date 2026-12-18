@@ -4,11 +4,14 @@ package app
 
 import (
 	"bytes"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -347,8 +350,90 @@ func TestAnswerNotReadyIsTheCodedRefusal(t *testing.T) {
 		if got := rec.Header().Values(businessRefusalHeader); tc.reason == "" && len(got) != 0 || tc.reason != "" && rec.Header().Get(businessRefusalHeader) != tc.reason {
 			t.Fatalf("%q: refusal header = %q", tc.reason, got)
 		}
-		if rec.Header().Get("Content-Type") != "application/json" || rec.Header().Get("X-Content-Type-Options") != "nosniff" || rec.Header().Get("Cache-Control") != "no-store" {
+		if rec.Header().Get("Content-Type") != "application/json" || rec.Header().Get("X-Content-Type-Options") != "nosniff" || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Connection") != "close" {
 			t.Fatalf("%q: headers = %v", tc.reason, rec.Header())
 		}
+	}
+}
+
+// Behind a Layer-4 TCP entry that stops sending new connections to an unready
+// member without tearing down existing ones, a closed member's 503 refusal must
+// close the client connection so keep-alive clients reconnect through the entry
+// and land on a ready member instead of staying pinned to the removed member.
+func TestClosedMemberRefusalClosesKeepAliveBehindTCPEntry(t *testing.T) {
+	gate := newBusinessHandlerGate(nil)
+	gate.requireMaterialEligibility()
+	closedMember := httptest.NewServer(gate)
+	t.Cleanup(closedMember.Close)
+
+	readyMember := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "served-by-ready")
+	}))
+	t.Cleanup(readyMember.Close)
+
+	var target atomic.Pointer[string]
+	closedAddr := closedMember.Listener.Addr().String()
+	readyAddr := readyMember.Listener.Addr().String()
+	target.Store(&closedAddr)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			client, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			upstreamAddr := *target.Load()
+			go func() {
+				upstream, err := net.DialTimeout("tcp", upstreamAddr, time.Second)
+				if err != nil {
+					_ = client.Close()
+					return
+				}
+				done := make(chan struct{}, 2)
+				go func() { _, _ = io.Copy(upstream, client); done <- struct{}{} }()
+				go func() { _, _ = io.Copy(client, upstream); done <- struct{}{} }()
+				<-done
+				_ = client.Close()
+				_ = upstream.Close()
+			}()
+		}
+	}()
+
+	// Keep-alive enabled (default Transport behavior, as Go HTTP clients use).
+	client := &http.Client{Transport: &http.Transport{MaxIdleConns: 4, MaxIdleConnsPerHost: 4}}
+	t.Cleanup(client.CloseIdleConnections)
+	entryURL := "http://" + ln.Addr().String() + "/api/v1/nodes"
+
+	resp1, err := client.Get(entryURL)
+	if err != nil {
+		t.Fatalf("first request: %v", err)
+	}
+	body1, _ := io.ReadAll(resp1.Body)
+	_ = resp1.Body.Close()
+	if resp1.StatusCode != http.StatusServiceUnavailable || !resp1.Close {
+		t.Fatalf("first answer: status=%d close=%v body=%q, want 503 with Connection: close", resp1.StatusCode, resp1.Close, body1)
+	}
+	if got := resp1.Header.Get(businessRefusalHeader); got != refusalProofMissing {
+		t.Fatalf("first refusal header = %q, want %q", got, refusalProofMissing)
+	}
+
+	// Simulate the entry removing the closed member from its pool without
+	// forcefully cutting existing sockets (standard TCP-mode LB behavior).
+	target.Store(&readyAddr)
+
+	resp2, err := client.Get(entryURL)
+	if err != nil {
+		t.Fatalf("second request: %v", err)
+	}
+	body2, _ := io.ReadAll(resp2.Body)
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK || string(body2) != "served-by-ready" {
+		t.Fatalf("second answer: status=%d body=%q, want 200 served-by-ready (must not stay pinned to the removed member)", resp2.StatusCode, body2)
 	}
 }

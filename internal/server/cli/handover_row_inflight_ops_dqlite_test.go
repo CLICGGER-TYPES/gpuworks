@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/testenv/apiwire"
 )
 
@@ -266,9 +267,32 @@ func (c *handoverCluster) downloadsAfterTheEvent(t *testing.T) func(t *testing.T
 			return
 		}
 		ledAt := c.ledAt
-		fetch := func(name string) {
-			if err := c.downloadOn(c.entry.url(), f); err != nil {
+		eviction := evictionWindow(c.entry.check)
+		fetch := func(name string, allowStartingRetry bool) {
+			err := c.downloadOn(c.entry.url(), f)
+			if err == nil {
+				return
+			}
+			if !allowStartingRetry {
 				r.problems = append(r.problems, fmt.Sprintf("%s through the entry: %v", name, err))
+				return
+			}
+			firstErr := err
+			retries := 0
+			deadline := ledAt.Add(eviction + 4*time.Second)
+			for {
+				wait, ok := startingMemberRetryAfter(err)
+				if !ok || time.Now().After(deadline) {
+					r.problems = append(r.problems, fmt.Sprintf("%s through the entry: %v", name, err))
+					return
+				}
+				retries++
+				time.Sleep(wait)
+				err = c.downloadOn(c.entry.url(), f)
+				if err == nil {
+					r.notes = append(r.notes, fmt.Sprintf("%s through the entry: retried %d time(s) after starting-member refusal (%v) and succeeded", name, retries, firstErr))
+					return
+				}
 			}
 		}
 		// The anchor is known at once unless the pool was empty; then the
@@ -283,7 +307,7 @@ func (c *handoverCluster) downloadsAfterTheEvent(t *testing.T) func(t *testing.T
 			plan = anchor.downloads(ledAt)
 		} else {
 			time.Sleep(time.Until(ledAt.Add(20 * time.Second)))
-			fetch("+20s from the new leader seen")
+			fetch("+20s from the new leader seen", false)
 			for !anchor.settled() && time.Now().Before(ledAt.Add(3*time.Minute)) {
 				time.Sleep(50 * time.Millisecond)
 				anchor = anchorAt(c.entry.seen(), c.entry.members, ledAt)
@@ -296,7 +320,8 @@ func (c *handoverCluster) downloadsAfterTheEvent(t *testing.T) func(t *testing.T
 		}
 		for _, d := range plan {
 			time.Sleep(time.Until(d.at))
-			fetch(d.name)
+			allowStartingRetry := !anchor.moved && !d.at.After(ledAt.Add(eviction))
+			fetch(d.name, allowStartingRetry)
 		}
 		if note, problem := anchor.movedSpan(ledAt, movedSpanBound(c.entry.check)); note != "" || problem != "" {
 			if note != "" {
@@ -371,7 +396,12 @@ func (c *handoverCluster) downloadOn(base string, f *nodeFile) error {
 	data, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%d %s", resp.StatusCode, bytes.TrimSpace(data[:min(len(data), 200)]))
+		return &downloadStatusError{
+			status:     resp.StatusCode,
+			refusal:    resp.Header.Get(proto.RefusalHeader),
+			retryAfter: resp.Header.Get("Retry-After"),
+			body:       bytes.TrimSpace(data[:min(len(data), 200)]),
+		}
 	}
 	if err != nil || len(data) != f.size || sha256.Sum256(data) != f.sum {
 		return fmt.Errorf("200 with %d bytes, not the file's %d (%v)", len(data), f.size, err)

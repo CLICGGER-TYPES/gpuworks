@@ -200,6 +200,9 @@ func answerSuperseded(w http.ResponseWriter, reason string, eligibility *materia
 	}
 	// A refusal someone has to end: code and params as before, no
 	// Retry-After, in the refusal's one shape (ADR 0147 decision 3 A).
+	// Close the connection so keep-alive clients behind a TCP entry leave
+	// this superseded member once readyz removes it from the pool.
+	w.Header().Set("Connection", "close")
 	product := superseded.ProductError()
 	messages.WriteRefusal(w, messages.Persistent(product.Code(), product.Params(), product.Error()).Because(w.Header().Get(businessRefusalHeader)))
 	return true

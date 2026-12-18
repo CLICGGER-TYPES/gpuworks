@@ -35,6 +35,7 @@ func newGenerationRequests(refusals *businessRefusals) *requestdrain.Set {
 			refusals.refuse(w, r, refusalGenerationChanged)
 			return
 		}
+		w.Header().Set("Connection", "close")
 		messages.WriteRefusal(w, messages.Retryable(messages.ErrorClusterMemberNotReady, proto.ConnectRetryAfterSeconds*time.Second, nil, memberNotReadyText).Because(refusalGenerationChanged))
 	}
 	return requestdrain.New(sessionRequest, refuse).OnCut(func(r *http.Request) (*http.Request, func(http.ResponseWriter, *http.Request)) {

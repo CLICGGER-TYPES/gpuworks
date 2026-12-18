@@ -127,6 +127,7 @@ func trackRunRequests(ctx context.Context, next http.Handler) (http.Handler, fun
 // closed member does, in the one shape of a refusal: CLUSTER_MEMBER_NOT_READY
 // with the refusal code stopping (ADR 0147 decision 2, ADR 0109 decision 15).
 func answerStopping(w http.ResponseWriter) {
+	w.Header().Set("Connection", "close")
 	messages.WriteRefusal(w, messages.Retryable(messages.ErrorClusterMemberNotReady, proto.ConnectRetryAfterSeconds*time.Second, nil,
 		"server is stopping").Because(refusalStopping))
 }

@@ -528,7 +528,7 @@
 
    规则：
    - **正文改为产品错误**：`answerNotReady` 写出 `Content-Type: application/json`，正文 `{"code":"CLUSTER_MEMBER_NOT_READY","error":"member business service is not ready"}`，不带参数。readyz 的 503 正文随之改变。
-   - **状态码与头不变**：仍是 503；`X-Gpuworks-Refusal` 照旧（客户端已断开的转发今天不带，仍不带）；会自己结束的状态照旧带 `Retry-After`；`Cache-Control: no-store` 与 `X-Content-Type-Options: nosniff` 保留。拒绝代码只在头里，不进正文的参数：它是给运维和采集工具的诊断信息，可能随版本变化（`control-plane-cluster.md`），不让客户端依赖。
+   - **状态码与头不变**：仍是 503；`X-Gpuworks-Refusal` 照旧（客户端已断开的转发今天不带，仍不带）；会自己结束的状态照旧带 `Retry-After`；`Cache-Control: no-store` 与 `X-Content-Type-Options: nosniff` 保留。拒绝代码只在头里，不进正文的参数：它是给运维和采集工具的诊断信息，可能随版本变化（`control-plane-cluster.md`），不让客户端依赖。成员关闭业务的 503 拒绝同时带 `Connection: close`（HTTP/2 下由 Go `net/http` 转为 `GOAWAY` 优雅断连），使四层 TCP 入口后使用 keep-alive 的客户端在 `/api/v1/readyz` 将该成员摘出入口池后按新连接重连到就绪成员，不继续复用钉在未就绪成员上的旧连接（GWKS-1212）。
    - **读者按码识别，不按英文。** 本仓库的读者（`gpuworks status` 与 `gpuworks cluster status` 的业务一列，`app/status_business_observation.go`）改为认 `CLUSTER_MEMBER_NOT_READY`；为了读混跑中还没换程序的成员，同时保留对旧纯文本整句的识别，到兼容窗口里不再有早于本改动的版本时去掉（ADR 0067：本仓库自己的错误文本不作契约，这一行只为旧版本的回答）。英文那一句只是 fallback，可能随版本变化。
    - **码带 `CLUSTER_` 前缀**，与集群的另外两个码一致。
    - **文案**：en「The control plane cannot process this request right now. Try again; if this lasts, an administrator can check the members under Settings › High availability.」；zh「控制面暂时不能处理这次请求。请重试；持续出现时，请管理员在『设置 › 高可用』查看成员状态。」只有带集群运行时的构建会回这个码（`answerNotReady` 在 `linux && dqlite` 标签后），所以文案指向那个构建的设置页。轮询的页面会自己再请求；用户点出来的操作不会，所以文案让用户重试，不说页面会自动重试。
