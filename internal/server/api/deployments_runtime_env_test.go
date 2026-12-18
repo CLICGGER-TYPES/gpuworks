@@ -107,6 +107,8 @@ func TestDeploymentRuntimeEnv(t *testing.T) {
 		if status, out := create(t, request("notices", notices)); status != http.StatusCreated {
 			t.Fatalf("create with notices = %d %v", status, out)
 		}
+		// An empty platform-owned key states nothing and is dropped from the
+		// launch (GWKS-965), so it is accepted like a switch at its off value.
 		if status, out := create(t, request("switch-off", `{"env":{"NVIDIA_MOFED":"disabled","ASCEND_VNPU_SPECS":""}}`)); status != http.StatusCreated {
 			t.Fatalf("create with switches off = %d %v", status, out)
 		}

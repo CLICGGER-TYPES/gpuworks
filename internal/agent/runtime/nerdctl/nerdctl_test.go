@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
 )
 
@@ -66,6 +68,73 @@ func TestInspectImageParsesJSONAndRunReportsErrors(t *testing.T) {
 	if err != nil || id != "run-id" {
 		t.Fatalf("run=%q err=%v", id, err)
 	}
+}
+
+// Nerdctl receives the exact selected host devices and ACL-visible
+// ordinals and never gets ASCEND_VNPU_SPECS from the grant. A whole-card
+// launch keeps its own environment and still gets the injected selection
+// (GWKS-965).
+func TestBuildRunArgsKeepsAscendSelectionAndOmitsPlatformOffValues(t *testing.T) {
+	args := New().buildRunArgs(runtime.WorkloadSpec{
+		Name: "gpuworks-ascend", Image: "ascend:v1",
+		Env:   map[string]string{"ASCEND_RT_VISIBLE_DEVICES": "0,1", "NPU_VISIBLE_DEVICES": "0,1"},
+		Grant: runtime.DeviceGrant{Vendor: accelerator.VendorAscend, Devices: []runtime.Device{{Path: "/dev/davinci3"}, {Path: "/dev/davinci7"}}},
+	})
+	env := envFlagValues(t, args)
+	want := map[string]string{"ASCEND_RT_VISIBLE_DEVICES": "0,1", "NPU_VISIBLE_DEVICES": "0,1"}
+	if !maps.Equal(env, want) {
+		t.Fatalf("nerdctl env = %v, want %v", env, want)
+	}
+	if !slices.Contains(args, "/dev/davinci3") || !slices.Contains(args, "/dev/davinci7") {
+		t.Fatalf("selected devices missing from nerdctl args: %v", args)
+	}
+	if _, ok := env["ASCEND_VNPU_SPECS"]; ok {
+		t.Fatalf("nerdctl received an Ascend platform-owned key: %v", args)
+	}
+
+	wholeCard := New().buildRunArgs(runtime.WorkloadSpec{
+		Name:  "gpuworks-ascend-whole",
+		Image: "ascend:v1",
+		Env: map[string]string{
+			"ASCEND_RT_VISIBLE_DEVICES": "0",
+			"ASCEND_RUNTIME_OPTIONS":    "\t",
+			"KEEP":                      "value",
+			"UNRELATED_EMPTY":           "",
+		},
+		Grant: runtime.DeviceGrant{Vendor: accelerator.VendorAscend, Devices: []runtime.Device{{Path: "/dev/davinci3"}}},
+	})
+	wholeEnv := envFlagValues(t, wholeCard)
+	wantWhole := map[string]string{"ASCEND_RT_VISIBLE_DEVICES": "0", "KEEP": "value", "UNRELATED_EMPTY": ""}
+	if !maps.Equal(wholeEnv, wantWhole) {
+		t.Fatalf("whole-card nerdctl env = %v, want %v", wholeEnv, wantWhole)
+	}
+	if !slices.Contains(wholeCard, "/dev/davinci3") {
+		t.Fatalf("whole-card nerdctl args missing /dev/davinci3: %v", wholeCard)
+	}
+	if _, ok := wholeEnv["ASCEND_VNPU_SPECS"]; ok {
+		t.Fatalf("whole-card nerdctl received an Ascend platform-owned key: %v", wholeCard)
+	}
+}
+
+// envFlagValues reads every "-e K=V" pair from argv.
+func envFlagValues(t *testing.T, argv []string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	for i := 0; i < len(argv); i++ {
+		if argv[i] != "-e" {
+			continue
+		}
+		if i+1 == len(argv) {
+			t.Fatalf("argv ends with -e: %q", argv)
+		}
+		i++
+		key, value, ok := strings.Cut(argv[i], "=")
+		if !ok {
+			t.Fatalf("-e %q has no =", argv[i])
+		}
+		got[key] = value
+	}
+	return got
 }
 
 func TestInspectWorkloadUsesNamespaceAndReturnsImmutableIdentities(t *testing.T) {

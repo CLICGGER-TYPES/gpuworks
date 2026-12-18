@@ -448,7 +448,7 @@ agent 不重建目录、镜像或命令语义，只做以下节点事实相关�
    - PPU：`/dev/alixpu*` 设备、`NVIDIA_VISIBLE_DEVICES=void`、`CUDA_VISIBLE_DEVICES`
    - 昆仑芯：Linux amd64 / Docker 整卡 TP；逐卡重新核对 UUID/BDF/minor 与 sysfs 后，注入所选 `/dev/xpuN` 和一个 `/dev/xpuctrl`。设备占用由公共计算进程清单上报，不以显存用量替代占用检查。模板参数遵循公共管理员契约，不另设厂商专属 Docker 参数过滤器。多机原生通信依赖见[厂商支持矩阵](support-matrix.md)。
    - `--runtime runc` 让默认运行时是某家厂商的节点不能再按环境变量加卡；Kubernetes 的 pod 不带它（kubelet 的默认运行时本来就是 runc）。
-   - 该厂商的设备开关与平台自管的键，启动配置里没写时，由运行时驱动在启动容器时写关闭值（docker、nerdctl、Kubernetes；不进工作负载的 env），盖过镜像自带的：NVIDIA 的 `NVIDIA_GDS`、`NVIDIA_MOFED`、`NVIDIA_NVSWITCH`、`NVIDIA_GDRCOPY` 写 `disabled`，`NVIDIA_IMEX_CHANNELS` 写 `void`；昇腾的 `ASCEND_VNPU_SPECS`、`ASCEND_RUNTIME_OPTIONS` 写空值。见[厂商运行时读取的环境变量](#厂商运行时读取的环境变量)。
+   - 该厂商的设备开关与平台自管的键，启动配置里没写时，由运行时驱动在启动容器时写关闭值（docker、nerdctl、Kubernetes；不进工作负载的 env），盖过镜像自带的：NVIDIA 的 `NVIDIA_GDS`、`NVIDIA_MOFED`、`NVIDIA_NVSWITCH`、`NVIDIA_GDRCOPY` 写 `disabled`，`NVIDIA_IMEX_CHANNELS` 写 `void`；昇腾的 `ASCEND_VNPU_SPECS`、`ASCEND_RUNTIME_OPTIONS` 不写，启动配置里写的空值也从组装后的启动配置中去掉，镜像自带的值保留（ascend-docker-runtime 在它已设置且同时指定 `ASCEND_VISIBLE_DEVICES` 时会创建任务失败，GWKS-965）。见[厂商运行时读取的环境变量](#厂商运行时读取的环境变量)。
 8. **dGPU 分区**：服务端只下发显存上限、算力百分比与后端名，注入全部在 agent：
    - HAMi-core：挂载 `libvgpu.so`，`LD_PRELOAD`、`CUDA_DEVICE_MEMORY_LIMIT_<i>`，以及部署带算力百分比时的 `CUDA_DEVICE_SM_LIMIT`（部署请求目前不接受算力百分比，见 [dGPU 说明](../explanation/dgpu.md)）。启动配置里 HAMi-core 读来定限额的键先去掉，再写平台的值：显存上限（`CUDA_DEVICE_MEMORY_LIMIT` 与 `_<i>`）、共享缓存路径 `CUDA_DEVICE_MEMORY_SHARED_CACHE`、`CUDA_REDIRECT` 总是去掉，算力的键（`CUDA_DEVICE_SM_LIMIT` 与 `_<i>`、`GPU_CORE_UTILIZATION_POLICY`）只在平台限制算力时去掉。部署或模板写了前一组键，而部署是 NVIDIA 切片（带显存上限，后端为 `nvidia-dgpu` 或未指定）时，评估与编辑预览警告 `ENV_PARTITION_LIMIT_IGNORED`（`key`）
    - vcann-rt：挂载 `libvruntime.so` 等，`ENPU_DSMI_HOOK=1`、`LD_LIBRARY_PATH`

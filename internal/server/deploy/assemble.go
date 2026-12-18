@@ -252,6 +252,9 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	for key, value := range overrides.Env {
 		launch.Env[key] = value
 	}
+	// An empty value states nothing, and Ascend's runtime fails when its
+	// platform-owned keys are set at all (GWKS-965).
+	dropEmptyPlatformOwnedEnv(launch.Env)
 	if err := validateVLLMSleepableEnv(input.Engine.Name(), params, launch.Env); err != nil {
 		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
 	}

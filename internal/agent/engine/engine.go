@@ -423,6 +423,7 @@ func toWorkloadSpec(spec proto.InstanceDesiredState, name string) runtime.Worklo
 	for k, v := range spec.Env {
 		env[k] = v
 	}
+	accelerator.DropEmptyPlatformOwnedEnv(env)
 	ws := runtime.WorkloadSpec{
 		Name:        name,
 		Image:       spec.Image,

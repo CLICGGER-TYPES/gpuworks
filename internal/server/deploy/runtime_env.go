@@ -12,9 +12,12 @@ import (
 // judged like host access, in key order: a vendor's device switch turned on
 // (refused unless the platform setting allows host access), and a
 // platform-owned key with a value (refused whatever the setting says). A
-// switch left at its off value, or a key left empty, takes nothing. The
-// key of an item is its name and value, so an edit keeps the same setting
-// and nothing else.
+// switch left at its off value takes nothing, and an empty value states
+// nothing: an empty platform-owned key is dropped from the launch
+// (dropEmptyPlatformOwnedEnv), because Ascend's runtime fails to create a
+// task when ASCEND_VNPU_SPECS is set at all (GWKS-965). The key of an item
+// is its name and value, so an edit keeps the same setting and nothing
+// else.
 func EnvHostAccess(env map[string]string) []HostAccess {
 	var items []HostAccess
 	for _, name := range sortedEnvKeys(env) {
@@ -37,6 +40,14 @@ func EnvHostAccess(env map[string]string) []HostAccess {
 		}
 	}
 	return items
+}
+
+// dropEmptyPlatformOwnedEnv removes each platform-owned key stated with an
+// empty value, which states nothing. It is the last step of assembling a
+// launch's environment, so neither a template nor a deployment can hand a
+// container an empty one (GWKS-965).
+func dropEmptyPlatformOwnedEnv(env map[string]string) {
+	accelerator.DropEmptyPlatformOwnedEnv(env)
 }
 
 // RuntimeEnvWarnings names, in key order, the environment keys of ADR 0129

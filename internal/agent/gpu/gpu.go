@@ -140,11 +140,17 @@ func UngrantedLaunch(p Prober, target runtime.Target) (inj RuntimeInjection, ok 
 }
 
 // offRuntimeEnv is the value written for each of the vendor's device
-// switches and platform-owned keys a workload does not state.
+// switches and platform-owned keys a workload does not state. A key with no
+// safe off value is left alone: Ascend's runtime rejects its
+// ASCEND_VNPU_SPECS beside ASCEND_VISIBLE_DEVICES even when empty
+// (GWKS-965).
 func offRuntimeEnv(vendor string) map[string]string {
 	var env map[string]string
 	for _, key := range accelerator.VendorRuntimeEnv(vendor) {
 		if key.Prefix || (key.Class != accelerator.RuntimeEnvDeviceSwitch && key.Class != accelerator.RuntimeEnvPlatformOwned) {
+			continue
+		}
+		if key.Off == "" && key.Class == accelerator.RuntimeEnvPlatformOwned {
 			continue
 		}
 		if env == nil {
