@@ -85,9 +85,10 @@ func clusterRestoreAnswering(ctx context.Context, addresses []string) string {
 // directory of before the restore hears it from any restored member and
 // refuses business (docs/adr/0137-membership-and-cluster-generation.md).
 //
-// Every file the restored database names must be in the archive, at its path
-// and with its bytes, as the member's material inventory reads them; an
-// archive that lacks one is refused.
+// Every trust-root file the restored member requires must be in the archive,
+// at its path and with its bytes; an archive that lacks one is refused.
+// Data-tier files absent from the archive do not refuse a restore and are
+// fetched by background completion once a holder is online (ADR 0148).
 //
 // The data directory appears complete or not at all. A failure leaves the
 // target as it was and removes the private staging directory.
@@ -294,11 +295,11 @@ func RestoreClusterMember(ctx context.Context, cfg Config, archive string, optio
 }
 
 // restoreClusterImage loads the image into a new private single-member
-// database, checks that data holds every file the database names, as the
-// member serving from served will read them, indexes replicas as the
-// restored member's copies in place of the image's material index, and
-// revokes every admission but the restoring member's, and writes the
-// restored cluster's generation, at least floor.
+// database, checks that data holds every trust-root file the restored member
+// serving from served requires, indexes replicas as the restored member's
+// copies in place of the image's material index, revokes every admission but
+// the restoring member's, and writes the restored cluster's generation, at
+// least floor.
 func restoreClusterImage(ctx context.Context, dir, name, image string, expected store.ClusterIdentity, memberKey, data, served string, replicas map[string]string, floor uint64) (rejoin, revoked []string, generation uint64, resultErr error) {
 	db, err := cluster.OpenSingleDatabase(ctx, dir, name)
 	if err != nil {
@@ -320,10 +321,12 @@ func restoreClusterImage(ctx context.Context, dir, name, image string, expected 
 	if actual.ClusterID != expected.ClusterID || actual.CAFingerprint != expected.CAFingerprint || actual.Protocol != expected.Protocol {
 		return nil, nil, 0, fmt.Errorf("%w: the database image belongs to another cluster", ErrClusterBackupInvalid)
 	}
-	// The same inventory a member's material replication takes: what fails
-	// it here would close the member once the others join again.
-	if _, err := inspectRequiredMaterials(ctx, data, served, st); err != nil {
-		return nil, nil, 0, fmt.Errorf("%w: the archive does not give the restored member at %s every file its database names: %w", ErrClusterRestoreRefused, served, err)
+	// The trust-root inventory a member's material replication takes: missing
+	// trust-root files would close the member once it starts, whereas data-tier
+	// files absent from the archive are fetched by completion once a holder is
+	// online (ADR 0148).
+	if _, err := inspectMaterials(ctx, data, served, st, true); err != nil {
+		return nil, nil, 0, fmt.Errorf("%w: the archive does not give the restored member at %s every trust-root file it requires: %w", ErrClusterRestoreRefused, served, err)
 	}
 	return st.TakeRestoredImage(ctx, expected.ClusterID, memberKey, store.RestoredMaterialIndex{MemberID: db.ID, Paths: replicas}, floor)
 }

@@ -51,6 +51,8 @@ func TestClusterCommandsReachTheInstallationSurface(t *testing.T) {
 		_ func(string) ([]app.ClusterBackup, error) = app.ListClusterBackups
 		_ func(string, int) ([]string, error)       = app.PruneClusterBackups
 		_                                           = app.ClusterBackupManifest{}.Migrations
+		_                                           = app.ClusterBackupManifest{}.MissingMaterials
+		_                                           = app.ClusterBackupMissingMaterial{}
 		_                                           = app.ClusterBackupOptions{}.Timeout
 		_                                           = app.ClusterRestoreOptions{}.ConfigFile
 		_ error                                     = app.ErrClusterBackupInvalid

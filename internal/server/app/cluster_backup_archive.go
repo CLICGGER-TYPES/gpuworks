@@ -21,6 +21,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/batch"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // ClusterBackupFormat is the archive layout this executable writes and reads.
@@ -78,6 +79,16 @@ type ClusterBackupMember struct {
 	Role    string `json:"role"`
 }
 
+// ClusterBackupMissingMaterial names one data-tier material the backed-up
+// database image references that was neither held locally nor fetched from a
+// reachable holder within the backup deadline, and was therefore left out of
+// the archive (ADR 0148).
+type ClusterBackupMissingMaterial struct {
+	Class string `json:"class"`
+	Key   string `json:"key"`
+	Code  string `json:"code"`
+}
+
 // ClusterBackupManifest describes one archive. Member is the member that took
 // the backup: the archive carries that member's key, and a restore rebuilds
 // the cluster from that member's addresses. The database image lies between
@@ -85,25 +96,26 @@ type ClusterBackupMember struct {
 // that wrote the archive, which during an upgrade is ahead of the schema;
 // Migrations says which schema the image has.
 type ClusterBackupManifest struct {
-	Format             int                   `json:"format"`
-	CreatedAt          time.Time             `json:"created_at"`
-	Release            string                `json:"release"`
-	ClusterID          string                `json:"cluster_id"`
-	CAFingerprint      string                `json:"ca_fingerprint"`
-	Protocol           uint                  `json:"protocol"`
-	StorageTier        string                `json:"storage_tier"`
-	MemberAddress      string                `json:"member_address"`
-	MemberKey          string                `json:"member_key"`
-	EnrollmentListen   string                `json:"enrollment_listen"`
-	EnrollmentURL      string                `json:"enrollment_url"`
-	Members            []ClusterBackupMember `json:"members"`
-	Term               uint64                `json:"term"`
-	IndexFrom          uint64                `json:"index_from"`
-	IndexTo            uint64                `json:"index_to"`
-	Migrations         []int                 `json:"migrations"`
-	ExtensionMigration map[string][]int      `json:"extension_migrations,omitempty"`
-	Files              []ClusterBackupFile   `json:"files"`
-	Excluded           []string              `json:"excluded"`
+	Format             int                            `json:"format"`
+	CreatedAt          time.Time                      `json:"created_at"`
+	Release            string                         `json:"release"`
+	ClusterID          string                         `json:"cluster_id"`
+	CAFingerprint      string                         `json:"ca_fingerprint"`
+	Protocol           uint                           `json:"protocol"`
+	StorageTier        string                         `json:"storage_tier"`
+	MemberAddress      string                         `json:"member_address"`
+	MemberKey          string                         `json:"member_key"`
+	EnrollmentListen   string                         `json:"enrollment_listen"`
+	EnrollmentURL      string                         `json:"enrollment_url"`
+	Members            []ClusterBackupMember          `json:"members"`
+	Term               uint64                         `json:"term"`
+	IndexFrom          uint64                         `json:"index_from"`
+	IndexTo            uint64                         `json:"index_to"`
+	Migrations         []int                          `json:"migrations"`
+	ExtensionMigration map[string][]int               `json:"extension_migrations,omitempty"`
+	Files              []ClusterBackupFile            `json:"files"`
+	Excluded           []string                       `json:"excluded"`
+	MissingMaterials   []ClusterBackupMissingMaterial `json:"missing_materials,omitempty"`
 }
 
 // ClusterBackup is an archive on disk and what its manifest says.
@@ -471,6 +483,17 @@ func validateClusterBackupManifest(manifest ClusterBackupManifest) error {
 		if !present {
 			return fail(name + " is missing")
 		}
+	}
+	seenMissing := make(map[ClusterBackupMissingMaterial]bool, len(manifest.MissingMaterials))
+	for _, missing := range manifest.MissingMaterials {
+		tier, ok := memberdata.TierOf(memberdata.Class(missing.Class))
+		if !ok || tier != memberdata.TierData || missing.Key == "" || missing.Code != messages.ErrorMaterialNotOnThisMember {
+			return fail("a missing material entry is invalid")
+		}
+		if seenMissing[missing] {
+			return fail("duplicate missing material entry")
+		}
+		seenMissing[missing] = true
 	}
 	return nil
 }

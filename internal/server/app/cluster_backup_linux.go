@@ -27,7 +27,8 @@ type ClusterBackupOptions struct {
 	Dir string
 	// ConfigFile, when set, is the installation's server.yaml to archive.
 	ConfigFile string
-	// Timeout bounds the reads from the database processes.
+	// Timeout bounds the reads from the database processes and fetching
+	// missing data-tier material from reachable cluster peers.
 	Timeout time.Duration
 }
 
@@ -58,22 +59,16 @@ func clusterBackupLeader(ctx context.Context, addresses []string, dial func(cont
 	return cluster.QuorumProof{}, "", fmt.Errorf("%w: no member answered as the leader: %w", ErrClusterBackupUnavailable, errors.Join(failures...))
 }
 
-// clusterBackupMaterialInventory runs, over the database image about to be
-// archived, the material inventory a restore from the archive runs: a member
-// that lacks a file the image names would write an archive no restore
-// accepts. Every missing file is named. The inventory reads every referenced
-// file whole, so it is bounded by ctx, not by the timeout of the database
-// reads.
+// clusterBackupTrustRootInventory runs the trust-root material inventory over
+// the database image about to be archived: a member that lacks a trust-root
+// file would write an archive no restore accepts (ADR 0148). Missing
+// data-tier files are handled separately by clusterBackupPrepareDataMaterials
+// and never refuse a backup.
 //
-// It answers the archive names of the inventory's files under the data
-// directory, which the written archive must hold.
-func clusterBackupMaterialInventory(ctx context.Context, dataDir, image string) (required []string, resultErr error) {
-	st, err := store.OpenDatabaseImage(ctx, image)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { resultErr = errors.Join(resultErr, st.Close()) }()
-	inventory, err := InspectRequiredMaterials(ctx, dataDir, st)
+// It answers the archive names of the inventory's trust-root files, which the
+// written archive must hold.
+func clusterBackupTrustRootInventory(ctx context.Context, dataDir string, st *store.Store) (required []string, resultErr error) {
+	inventory, err := inspectTrustRootMaterials(ctx, dataDir, st)
 	var missing *materialsMissingError
 	switch {
 	case err == nil:
@@ -93,12 +88,42 @@ func clusterBackupMaterialInventory(ctx context.Context, dataDir, image string) 
 		if err != nil {
 			return nil, err
 		}
-		name := "data/" + filepath.ToSlash(rel)
-		if validClusterBackupName(name) {
+		slash := filepath.ToSlash(rel)
+		if validClusterBackupName(slash) {
+			required = append(required, slash)
+		} else if name := "data/" + slash; validClusterBackupName(name) {
 			required = append(required, name)
 		}
 	}
 	return required, nil
+}
+
+// clusterBackupPrepareMaterials opens the database image once to verify all
+// trust-root materials and prepare data-tier materials (fetching any missing
+// locally from reachable peers until fetchDeadline, and listing any still
+// missing).
+func clusterBackupPrepareMaterials(
+	ctx context.Context,
+	dataDir, scratch, image string,
+	bundle *enrollmentBundle,
+	clusterID, memberKey string,
+	members []cluster.Member,
+	fetchDeadline time.Time,
+) (required []string, plan clusterBackupDataPlan, resultErr error) {
+	st, err := store.OpenDatabaseImage(ctx, image)
+	if err != nil {
+		return nil, plan, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, st.Close()) }()
+	required, err = clusterBackupTrustRootInventory(ctx, dataDir, st)
+	if err != nil {
+		return nil, plan, err
+	}
+	plan, err = clusterBackupPrepareDataMaterials(ctx, dataDir, scratch, st, bundle, clusterID, memberKey, members, fetchDeadline)
+	if err != nil {
+		return nil, plan, err
+	}
+	return required, plan, nil
 }
 
 func clusterBackupMaterialMissing(missing *materialsMissingError, cause error) error {
@@ -140,10 +165,13 @@ func clusterBackupHoldsRequired(dest string, written ClusterBackupManifest, requ
 // this member's key, so it needs no session and works while business is
 // closed. The archive holds secrets and is written as a private file.
 //
-// Before writing, it runs over the image the material inventory a restore
-// runs: a member that lacks a file the image names, or cannot read one as
-// the database records it, refuses with CLUSTER_BACKUP_MATERIAL_MISSING or
-// CLUSTER_BACKUP_MATERIAL_INVALID and writes no archive.
+// Before writing, it checks the trust-root material inventory: a member that
+// lacks a trust-root file, or cannot read one, refuses with
+// CLUSTER_BACKUP_MATERIAL_MISSING or CLUSTER_BACKUP_MATERIAL_INVALID and writes
+// no archive. Missing data-tier files are fetched from reachable peers within
+// options.Timeout; any still unavailable are left out of the archive and
+// reported in Manifest.MissingMaterials with MATERIAL_NOT_ON_THIS_MEMBER
+// (ADR 0148).
 func BackupCluster(ctx context.Context, cfg Config, options ClusterBackupOptions) (backup ClusterBackup, resultErr error) {
 	if options.Timeout <= 0 {
 		return backup, errors.New("a cluster backup requires a positive timeout")
@@ -244,7 +272,12 @@ func BackupCluster(ctx context.Context, cfg Config, options ClusterBackupOptions
 	if err != nil {
 		return backup, err
 	}
-	required, err := clusterBackupMaterialInventory(ctx, cfg.DataDir, imagePath)
+	bundle, err := clusterBackupEnrollmentBundle(cfg.DataDir, report, trust, now)
+	if err != nil {
+		return backup, err
+	}
+	fetchDeadline, _ := callCtx.Deadline()
+	required, dataPlan, err := clusterBackupPrepareMaterials(ctx, cfg.DataDir, scratch, imagePath, bundle, report.clusterID, memberKey, after.Members, fetchDeadline)
 	if err != nil {
 		return backup, err
 	}
@@ -254,6 +287,7 @@ func BackupCluster(ctx context.Context, cfg Config, options ClusterBackupOptions
 		MemberAddress: report.address, MemberKey: memberKey, EnrollmentListen: report.enrollmentListen, EnrollmentURL: report.publicURL,
 		Term: before.Term, IndexFrom: before.Index, IndexTo: after.Index,
 		Migrations: migrations, ExtensionMigration: extensions, Excluded: clusterBackupExcluded,
+		MissingMaterials: dataPlan.missing,
 	}
 	for _, member := range after.Members {
 		manifest.Members = append(manifest.Members, ClusterBackupMember{ID: member.ID, Address: member.Address, Role: member.Role})
@@ -272,7 +306,7 @@ func BackupCluster(ctx context.Context, cfg Config, options ClusterBackupOptions
 	if err != nil {
 		return backup, err
 	}
-	entries = append(entries, material...)
+	entries = append(entries, mergeClusterBackupMaterialEntries(material, dataPlan)...)
 	dest := filepath.Join(dir, clusterBackupArchiveName(manifest.CreatedAt))
 	written, err := writeClusterBackupArchiveOwned(dest, manifest, entries, owner)
 	if err != nil {

@@ -18,11 +18,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/testenv/testport"
 )
 
-// GWKS-750: a member that lacks a file its database names writes no
-// archive. The backup runs the material inventory a restore runs and refuses
-// with a code that names every missing file, instead of writing an archive
-// that inspect passes and only the restore refuses. Once the files are back,
-// the same member backs up.
+// GWKS-750, GWKS-1195, ADR 0148: a member missing a trust-root file writes no
+// archive and refuses with CLUSTER_BACKUP_MATERIAL_MISSING naming every
+// missing trust-root file; an unreadable or symlinked trust-root file refuses
+// with CLUSTER_BACKUP_MATERIAL_INVALID. Missing a data-tier file (such as an
+// offline image) never refuses a backup: when no peer holds it, the backup
+// succeeds, omits it from the archive, and lists it in
+// Manifest.MissingMaterials with MATERIAL_NOT_ON_THIS_MEMBER.
 func TestClusterBackupRefusesAMemberMissingAReferencedFile(t *testing.T) {
 	cfg, enrollmentAddress := enrollmentNativeConfig(t)
 	if err := os.Chmod(cfg.DataDir, 0750); err != nil {
@@ -42,37 +44,90 @@ func TestClusterBackupRefusesAMemberMissingAReferencedFile(t *testing.T) {
 	}
 	defer func() { _ = running.Close() }()
 	seedEveryMaterial(t, cfg.DataDir, running)
-	moved := map[string]string{}
-	for _, name := range []string{"images/offline.tar", "model-logos/logo.png"} {
-		from := filepath.Join(cfg.DataDir, filepath.FromSlash(name))
-		to := filepath.Join(t.TempDir(), filepath.Base(name))
-		if err := os.Rename(from, to); err != nil {
-			t.Fatal(err)
-		}
-		moved[from] = to
+
+	// 1. Missing a trust-root file (master.key) refuses backup and writes no archive.
+	masterFrom := filepath.Join(cfg.DataDir, "master.key")
+	masterTo := filepath.Join(t.TempDir(), "master.key")
+	if err := os.Rename(masterFrom, masterTo); err != nil {
+		t.Fatal(err)
 	}
-	// The logo is a reference this member may not have received yet (ADR
-	// 0095): the inventory, and so the restore, lets it be pending.
 	dir := t.TempDir()
 	_, err = BackupCluster(ctx, cfg, ClusterBackupOptions{Dir: dir, Timeout: 60 * time.Second})
 	var product *messages.ProductError
 	if !errors.As(err, &product) || product.Code() != messages.ErrorClusterBackupMaterialMissing {
-		t.Fatalf("backup of a member missing its offline image = %v, want %s", err, messages.ErrorClusterBackupMaterialMissing)
+		t.Fatalf("backup of a member missing master.key = %v, want %s", err, messages.ErrorClusterBackupMaterialMissing)
 	}
-	if got := product.Params(); got["paths"] != "images/offline.tar" || got["count"] != 1 {
-		t.Fatalf("refused backup names %v, want the offline image alone", got)
+	if got := product.Params(); got["paths"] != "master.key" || got["count"] != 1 {
+		t.Fatalf("refused backup names %v, want master.key alone", got)
 	}
 	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
 		t.Fatalf("a refused backup left %v in its directory (%v)", left, err)
 	}
-	for from, to := range moved {
-		if err := os.Rename(to, from); err != nil {
-			t.Fatal(err)
+	if err := os.Rename(masterTo, masterFrom); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. An invalid trust-root file (symlink under dl/) refuses backup with CLUSTER_BACKUP_MATERIAL_INVALID.
+	overrideLink := filepath.Join(cfg.DataDir, "dl", "bad-link")
+	if err := os.Symlink("/etc/hosts", overrideLink); err != nil {
+		t.Fatal(err)
+	}
+	_, err = BackupCluster(ctx, cfg, ClusterBackupOptions{Dir: dir, Timeout: 60 * time.Second})
+	if !errors.As(err, &product) || product.Code() != messages.ErrorClusterBackupMaterialInvalid {
+		t.Fatalf("backup with symlinked agent override = %v, want %s", err, messages.ErrorClusterBackupMaterialInvalid)
+	}
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Fatalf("a refused invalid backup left %v in its directory (%v)", left, err)
+	}
+	if err := os.Remove(overrideLink); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Missing a data-tier file (offline image) succeeds, omits it, and reports MATERIAL_NOT_ON_THIS_MEMBER.
+	offlineFrom := filepath.Join(cfg.DataDir, "images", "offline.tar")
+	offlineBytes, err := os.ReadFile(offlineFrom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offlineTo := filepath.Join(t.TempDir(), "offline.tar")
+	if err := os.Rename(offlineFrom, offlineTo); err != nil {
+		t.Fatal(err)
+	}
+	partialBackup, err := BackupCluster(ctx, cfg, ClusterBackupOptions{Dir: t.TempDir(), Timeout: 60 * time.Second})
+	if err != nil {
+		t.Fatalf("backup missing a data-tier offline image failed: %v", err)
+	}
+	for _, f := range partialBackup.Manifest.Files {
+		if f.Name == "data/images/offline.tar" {
+			t.Fatal("missing offline image was unexpectedly listed in archive files")
 		}
+	}
+	wantMissing := ClusterBackupMissingMaterial{
+		Class: string(MaterialOfflineImage),
+		Key:   materialTestDigest(offlineBytes),
+		Code:  messages.ErrorMaterialNotOnThisMember,
+	}
+	if len(partialBackup.Manifest.MissingMaterials) != 1 || partialBackup.Manifest.MissingMaterials[0] != wantMissing {
+		t.Fatalf("missing_materials = %+v, want [%+v]", partialBackup.Manifest.MissingMaterials, wantMissing)
+	}
+	inspected, err := InspectClusterBackup(partialBackup.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inspected.Manifest.MissingMaterials) != 1 || inspected.Manifest.MissingMaterials[0] != wantMissing {
+		t.Fatalf("inspected missing_materials = %+v, want [%+v]", inspected.Manifest.MissingMaterials, wantMissing)
+	}
+
+	// 4. Once the offline image is back locally, backup succeeds with no missing materials.
+	if err := os.Rename(offlineTo, offlineFrom); err != nil {
+		t.Fatal(err)
 	}
 	backup, err := BackupCluster(ctx, cfg, ClusterBackupOptions{Dir: dir, Timeout: 60 * time.Second})
 	if err != nil {
 		t.Fatalf("backup once the files are back: %v", err)
+	}
+	if len(backup.Manifest.MissingMaterials) != 0 {
+		t.Fatalf("complete backup missing_materials = %+v, want none", backup.Manifest.MissingMaterials)
 	}
 	if _, err := InspectClusterBackup(backup.Path); err != nil {
 		t.Fatal(err)
