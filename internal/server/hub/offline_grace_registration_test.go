@@ -70,7 +70,7 @@ func TestARegistrationDuringTheOfflineWriteLandsOnline(t *testing.T) {
 	var releaseOnce sync.Once
 	free := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(free) // a failure before the release does not leave the scan blocked
-	m.h.offline.write = func(lastSeen map[string]time.Time) error {
+	m.h.offline.write = func(lastSeen map[string]time.Time) ([]string, error) {
 		close(writing)
 		<-release
 		return m.h.store.SetNodesOfflineAt(lastSeen)

@@ -256,6 +256,7 @@ func bindNativeRuntimeCallbacks(st *Store, db *cluster.Database) {
 	}
 	st.presentedDatabaseCertificate = db.PresentedCertificate
 	st.SetDatabaseNodeLeader(db.NodeLeader)
+	st.SetDatabaseLocalLeadership(db.LocalLeadership)
 	if db.ID != 0 {
 		node := db.HandoverNode()
 		st.handoverNode = &node

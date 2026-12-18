@@ -74,6 +74,14 @@ func (c *graceClock) advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
+func (c *graceClock) advanceTo(at time.Time) {
+	c.mu.Lock()
+	if at.After(c.now) {
+		c.now = at
+	}
+	c.mu.Unlock()
+}
+
 // graceMember is a leader's hub with the reconnect grace on, its agents
 // attached through the leader's own in-process relay, the path a
 // three-member test cluster took.
@@ -121,6 +129,10 @@ func (m *graceMember) connectAt(t *testing.T, baseURL string) (drop func()) {
 	t.Helper()
 	ctrl, _, synced := dialCtrlLaneAt(t, baseURL, m.token, nil)
 	<-synced
+	// register writes last_seen_at using real time.Now(); keep the test clock
+	// at or after that registration instant so a subsequent disconnect's
+	// endedAt is not artificially older than the session's own online write.
+	m.clock.advanceTo(time.Now().Add(time.Millisecond))
 	s := m.h.session(m.uuid)
 	if s == nil {
 		t.Fatal("no session")
@@ -373,12 +385,12 @@ func TestOnlyADirectConnectionEndWaitsOutTheGrace(t *testing.T) {
 func TestDueOfflineWritesAreBatched(t *testing.T) {
 	h := newTestHub(t)
 	obs := &fakeObservations{}
-	clock := &graceClock{now: time.Unix(1000, 0)}
+	clock := &graceClock{now: time.Now().Add(time.Hour)}
 	h.now = clock.Now
 	h.SetReconnectGrace(ReconnectGraceConfig{Grace: time.Second, Observations: obs})
 	// Each write is one SetNodesOfflineAt call, one transaction.
 	var writes []int
-	h.offline.write = func(lastSeen map[string]time.Time) error {
+	h.offline.write = func(lastSeen map[string]time.Time) ([]string, error) {
 		writes = append(writes, len(lastSeen))
 		return h.store.SetNodesOfflineAt(lastSeen)
 	}

@@ -239,7 +239,7 @@ func TestStorageWaitsAfterClusterOutageObservationClock(t *testing.T) {
 	if err := h.store.TouchNodesAt(map[string]time.Time{onlineNode.UUID: twoMinAgo, offlineNode.UUID: twoMinAgo}); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.store.SetNodesOfflineAt(map[string]time.Time{offlineNode.UUID: twoMinAgo}); err != nil {
+	if _, err := h.store.SetNodesOfflineAt(map[string]time.Time{offlineNode.UUID: twoMinAgo}); err != nil {
 		t.Fatal(err)
 	}
 

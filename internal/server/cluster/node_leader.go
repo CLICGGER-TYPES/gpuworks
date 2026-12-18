@@ -25,6 +25,27 @@ type NodeLeader struct {
 	NonVoter bool
 }
 
+// LocalLeadership is what this member's own database node says about whether
+// it leads right now, and how many times it has stopped leading (or changed
+// leadership terms) since the database process started (ADR 0110 decision
+// 12.6, GWKS-1012). It is a pure in-memory read from the node's role records
+// and periodic local queries.
+type LocalLeadership struct {
+	// Known is true once a role record or local query has reported whether
+	// this member's own database node leads.
+	Known bool
+	// Leading is true while this member's own database node believes itself
+	// to be the leader.
+	Leading bool
+	// LossSeq increments whenever this member's own database node stops
+	// leading (step-down, state leaving LEADER, higher term, election,
+	// voting for another, following another leader, a new leader term after
+	// a dropped loss record, or a fresh local query reporting another or no
+	// leader). A caller that noted LossSeq before a lose-and-regain still
+	// sees it changed.
+	LossSeq uint64
+}
+
 // nodeLeadership keeps a NodeLeader from two producers: the node's role
 // records, which say when it lost and found a leader, and a periodic local
 // query of the node, which stands in for records the database process
@@ -42,6 +63,15 @@ type nodeLeadership struct {
 	// voter is what the last query read of the node's own role; known is
 	// false until a query has read it.
 	voter, voterKnown bool
+
+	// selfLeads tracks whether this member's own database node currently
+	// leads (LocalLeadership).
+	selfLeads  bool
+	selfKnown  bool
+	selfLedAt  time.Time
+	selfLostAt time.Time
+	selfTerm   string
+	lossSeq    uint64
 }
 
 func newNodeLeadership(started time.Time) *nodeLeadership {
@@ -57,12 +87,26 @@ func (l *nodeLeadership) lost(at time.Time, noMajority bool) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.selfLeads = false
+	l.selfKnown = true
+	l.selfTerm = ""
+	l.lossSeq++
+	if at.After(l.selfLostAt) {
+		l.selfLostAt = at
+	}
 	if l.since.IsZero() {
 		l.since = at
 		l.noMajority = noMajority
 		return
 	}
 	l.noMajority = l.noMajority || noMajority
+}
+
+func (l *nodeLeadership) foundLocked(at time.Time) {
+	l.since, l.noMajority = time.Time{}, false
+	if at.After(l.foundAt) {
+		l.foundAt = at
+	}
 }
 
 // found records that the node knew a leader at at.
@@ -72,9 +116,50 @@ func (l *nodeLeadership) found(at time.Time) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.since, l.noMajority = time.Time{}, false
-	if at.After(l.foundAt) {
-		l.foundAt = at
+	l.foundLocked(at)
+}
+
+// foundSelf records that this member's own database node became leader at at
+// in term (empty when unknown).
+func (l *nodeLeadership) foundSelf(at time.Time, term string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.foundLocked(at)
+	if l.selfLeads && term != "" && l.selfTerm != "" && term != l.selfTerm {
+		// A new Raft term without an intervening loss record means
+		// leadership changed hands while a role record was dropped.
+		l.lossSeq++
+	}
+	l.selfLeads = true
+	l.selfKnown = true
+	if term != "" {
+		l.selfTerm = term
+	}
+	if at.After(l.selfLedAt) {
+		l.selfLedAt = at
+	}
+}
+
+// foundOther records that this member's own database node follows another
+// leader at at.
+func (l *nodeLeadership) foundOther(at time.Time) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.foundLocked(at)
+	if l.selfLeads || !l.selfKnown {
+		l.lossSeq++
+	}
+	l.selfLeads = false
+	l.selfKnown = true
+	l.selfTerm = ""
+	if at.After(l.selfLostAt) {
+		l.selfLostAt = at
 	}
 }
 
@@ -106,6 +191,36 @@ func (l *nodeLeadership) answered(began time.Time, leader bool, voter, known boo
 	}
 }
 
+// answeredSelf applies whether the local query that began at began named
+// this member itself as the database leader. A query answer counts only when
+// it began after the last role record it would overrule.
+func (l *nodeLeadership) answeredSelf(began time.Time, selfLeader bool) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if selfLeader {
+		if !l.selfKnown || (!l.selfLeads && began.After(l.selfLostAt)) {
+			l.selfLeads = true
+			l.selfKnown = true
+		}
+		if l.selfLeads && began.After(l.selfLedAt) {
+			l.selfLedAt = began
+		}
+		return
+	}
+	if !l.selfKnown || (l.selfLeads && began.After(l.selfLedAt)) {
+		l.lossSeq++
+		l.selfLeads = false
+		l.selfKnown = true
+		l.selfTerm = ""
+	}
+	if !l.selfLeads && began.After(l.selfLostAt) {
+		l.selfLostAt = began
+	}
+}
+
 // state is the current NodeLeader.
 func (l *nodeLeadership) state() NodeLeader {
 	if l == nil {
@@ -118,6 +233,20 @@ func (l *nodeLeadership) state() NodeLeader {
 		Since:      l.since,
 		NoMajority: l.noMajority,
 		NonVoter:   l.voterKnown && !l.voter,
+	}
+}
+
+// localState is the current LocalLeadership.
+func (l *nodeLeadership) localState() LocalLeadership {
+	if l == nil {
+		return LocalLeadership{}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return LocalLeadership{
+		Known:   l.selfKnown,
+		Leading: l.selfLeads,
+		LossSeq: l.lossSeq,
 	}
 }
 

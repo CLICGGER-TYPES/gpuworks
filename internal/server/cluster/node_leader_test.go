@@ -195,3 +195,122 @@ func TestNodeLeaderHoldPerTier(t *testing.T) {
 		}
 	}
 }
+
+// LocalLeadership tracks whether this member's own database node currently
+// leads and counts every leadership loss from role records and periodic local
+// queries, so a lose-and-regain still advances LossSeq (ADR 0110 decision
+// 12.6, GWKS-1012).
+func TestLocalLeadershipFollowsRoleRecordsAndLocalQueries(t *testing.T) {
+	t.Run("role records advance LossSeq on loss and keep it advanced on regain", func(t *testing.T) {
+		tracker, leadership := trackedLeadership(t)
+		if got := leadership.localState(); got != (LocalLeadership{}) {
+			t.Fatalf("initial localState = %+v, want zero", got)
+		}
+		tracker.record(at(100) + " event=state old=FOLLOWER new=LEADER term=2 id=1 address=a")
+		led := leadership.localState()
+		if !led.Known || !led.Leading || led.LossSeq != 0 {
+			t.Fatalf("after becoming leader: %+v", led)
+		}
+		// Stepping down for a higher term or losing majority advances LossSeq.
+		tracker.record(at(200) + " event=step_down reason=higher_term was=LEADER term=2 new_term=3 from=2")
+		tracker.record(at(201) + " event=state old=LEADER new=FOLLOWER term=3 id=1 address=a")
+		tracker.record(at(205) + " event=following leader=2 leader_address=b term=3")
+		lost := leadership.localState()
+		if !lost.Known || lost.Leading || lost.LossSeq <= led.LossSeq {
+			t.Fatalf("after losing leadership: %+v (was %+v)", lost, led)
+		}
+		// Regaining leadership restores Leading=true but keeps LossSeq > led.LossSeq.
+		tracker.record(at(500) + " event=election_won term=4 votes=2 voters=3")
+		tracker.record(at(501) + " event=state old=CANDIDATE new=LEADER term=4 id=1 address=a")
+		regained := leadership.localState()
+		if !regained.Known || !regained.Leading || regained.LossSeq != lost.LossSeq {
+			t.Fatalf("after regaining leadership: %+v (lost was %+v)", regained, lost)
+		}
+		// A term change without an intervening loss record still advances LossSeq.
+		tracker.record(at(900) + " event=state old=CANDIDATE new=LEADER term=5 id=1 address=a")
+		jumped := leadership.localState()
+		if !jumped.Leading || jumped.LossSeq <= regained.LossSeq {
+			t.Fatalf("after term jump without loss record: %+v (was %+v)", jumped, regained)
+		}
+		// A dropped loss followed by following another leader advances LossSeq.
+		tracker.record(at(1000) + " event=following leader=3 leader_address=c term=6")
+		followed := leadership.localState()
+		if followed.Leading || followed.LossSeq <= jumped.LossSeq {
+			t.Fatalf("after following another leader: %+v (was %+v)", followed, jumped)
+		}
+	})
+
+	t.Run("local query answers respect role record timestamps", func(t *testing.T) {
+		l := newNodeLeadership(start)
+		// First query reports self leading before any role record.
+		l.answeredSelf(ms(100), true)
+		if got := l.localState(); !got.Known || !got.Leading || got.LossSeq != 0 {
+			t.Fatalf("after first self query: %+v", got)
+		}
+		// A stale query begun before selfLedAt returning not-self is ignored.
+		l.answeredSelf(ms(50), false)
+		if got := l.localState(); !got.Leading || got.LossSeq != 0 {
+			t.Fatalf("stale not-self query overruled self: %+v", got)
+		}
+		// A fresh query begun after selfLedAt returning not-self records a loss.
+		l.answeredSelf(ms(200), false)
+		lost := l.localState()
+		if !lost.Known || lost.Leading || lost.LossSeq != 1 {
+			t.Fatalf("fresh not-self query: %+v", lost)
+		}
+		// A stale query begun before selfLostAt returning self is ignored.
+		l.answeredSelf(ms(150), true)
+		if got := l.localState(); got.Leading || got.LossSeq != 1 {
+			t.Fatalf("stale self query overruled loss: %+v", got)
+		}
+		// A fresh query begun after selfLostAt returning self restores Leading,
+		// keeping LossSeq advanced.
+		l.answeredSelf(ms(300), true)
+		if got := l.localState(); !got.Known || !got.Leading || got.LossSeq != 1 {
+			t.Fatalf("fresh self query after loss: %+v", got)
+		}
+	})
+
+	t.Run("clearing selfTerm on loss prevents a spurious LossSeq bump when answeredSelf precedes foundSelf", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			lose func(*nodeLeadership)
+		}{
+			{"lost", func(l *nodeLeadership) { l.lost(ms(200), false) }},
+			{"foundOther", func(l *nodeLeadership) { l.foundOther(ms(200)) }},
+			{"answeredSelf false", func(l *nodeLeadership) { l.answeredSelf(ms(200), false) }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				l := newNodeLeadership(start)
+				l.foundSelf(ms(100), "2")
+				tc.lose(l)
+				if got := l.localState(); got.Leading || got.LossSeq != 1 {
+					t.Fatalf("after loss: %+v, want Leading=false LossSeq=1", got)
+				}
+				// Local query observes this member leading in the new term before
+				// the role record for term 4 arrives.
+				l.answeredSelf(ms(300), true)
+				if got := l.localState(); !got.Leading || got.LossSeq != 1 {
+					t.Fatalf("after answeredSelf(true): %+v, want Leading=true LossSeq=1", got)
+				}
+				l.foundSelf(ms(299), "4")
+				if got := l.localState(); !got.Leading || got.LossSeq != 1 {
+					t.Fatalf("after foundSelf(term 4): %+v, want Leading=true LossSeq=1 (no spurious second bump)", got)
+				}
+			})
+		}
+	})
+
+	t.Run("a database without a node reports unknown local leadership", func(t *testing.T) {
+		var l *nodeLeadership
+		l.foundSelf(start, "1")
+		l.foundOther(start)
+		l.answeredSelf(start, false)
+		if got := l.localState(); got != (LocalLeadership{}) {
+			t.Fatalf("nil nodeLeadership = %+v, want zero", got)
+		}
+		if got := (*Database)(nil).LocalLeadership(); got != (LocalLeadership{}) {
+			t.Fatalf("nil Database.LocalLeadership = %+v, want zero", got)
+		}
+	})
+}

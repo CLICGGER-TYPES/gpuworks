@@ -156,6 +156,10 @@ type storeState struct {
 	// nodeLeader is what the replicated database's own node says about its
 	// leader; nil on a store without one.
 	nodeLeader func() cluster.NodeLeader
+	// localLeadership is what the replicated database's own node says about
+	// whether it leads and how many leadership losses it has seen; nil on a
+	// store without one.
+	localLeadership func() cluster.LocalLeadership
 	// handoverNode is the replicated database's own node for a handover
 	// of the leadership; nil on a store without one.
 	handoverNode *cluster.HandoverNode

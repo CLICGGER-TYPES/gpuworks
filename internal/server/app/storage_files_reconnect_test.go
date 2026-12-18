@@ -275,7 +275,7 @@ func TestStorageFileDownloadRealHubWaitsForDataLaneAndOutageReconnect(t *testing
 	if err := st.TouchNodesAt(map[string]time.Time{onlineNode.UUID: twoMinAgo, offlineNode.UUID: twoMinAgo}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetNodesOfflineAt(map[string]time.Time{offlineNode.UUID: twoMinAgo}); err != nil {
+	if _, err := st.SetNodesOfflineAt(map[string]time.Time{offlineNode.UUID: twoMinAgo}); err != nil {
 		t.Fatal(err)
 	}
 	h.NoteObservationStart()

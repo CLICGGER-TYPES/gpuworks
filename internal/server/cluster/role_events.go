@@ -311,7 +311,7 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 		}
 		if roleValue(fields, "new") == "LEADER" {
 			newLeader = t.self
-			t.leadership.found(at)
+			t.leadership.foundSelf(at, roleValue(fields, "term"))
 		}
 	case "step_down":
 		why(join("this member stepped down: "+roleValue(fields, "reason"), "contacts", "voters", "peer_ack_age_ms", "from", "new_term"), true)
@@ -336,10 +336,10 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 	case "election_won":
 		// The state record that follows names the new leader; the win
 		// alone ends this node's span without one.
-		t.leadership.found(at)
+		t.leadership.foundSelf(at, roleValue(fields, "term"))
 	case "following":
 		newLeader = roleValue(fields, "leader")
-		t.leadership.found(at)
+		t.leadership.foundOther(at)
 	}
 	if newLeader == "" || (newLeader == t.leader && t.lostAt.IsZero()) {
 		return nil, false

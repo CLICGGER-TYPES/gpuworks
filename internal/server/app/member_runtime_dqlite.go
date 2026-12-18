@@ -320,7 +320,7 @@ func (r *memberRuntime) handler(next http.Handler) http.Handler {
 		// route writes an ended session's node offline at the end, as a
 		// server that is no member does (ADR 0110 decision 12.1, GWKS-981).
 		if routed {
-			a.hub.SetReconnectGrace(memberReconnectGrace(r.forward))
+			a.hub.SetReconnectGrace(memberReconnectGrace(r.forward, a.store.DatabaseLocalLeadership))
 		}
 		r.forward.answers = a.memberAnswerer
 		r.forward.files = a.memberFileReceiver

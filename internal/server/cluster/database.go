@@ -157,6 +157,17 @@ func (d *Database) NodeLeader() NodeLeader {
 	}
 	return d.leadership.state()
 }
+
+// LocalLeadership reports whether this member's own database node currently
+// leads and how many leadership losses it has seen, from its role records and
+// periodic local queries; it does no I/O. A database without a node of its
+// own returns the zero value (Known=false).
+func (d *Database) LocalLeadership() LocalLeadership {
+	if d == nil {
+		return LocalLeadership{}
+	}
+	return d.leadership.localState()
+}
 func (d *Database) Members(ctx context.Context) ([]Member, error) { return d.members(ctx) }
 func (d *Database) Transfer(ctx context.Context, id uint64) error { return d.transfer(ctx, id) }
 

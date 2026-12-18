@@ -80,6 +80,26 @@ func (s *Store) DatabaseNodeLeader() cluster.NodeLeader {
 	return s.nodeLeader()
 }
 
+// SetDatabaseLocalLeadership installs the source DatabaseLocalLeadership
+// reads, beside SetDatabaseNodeLeader.
+func (s *Store) SetDatabaseLocalLeadership(local func() cluster.LocalLeadership) {
+	if local == nil || s == nil || s.storeState == nil {
+		return
+	}
+	s.localLeadership = local
+}
+
+// DatabaseLocalLeadership reports whether this member's own database node
+// currently leads and how many leadership losses it has seen (ADR 0110
+// decision 12.6, GWKS-1012); a store without a node of its own returns the
+// zero value (Known=false). It does no I/O.
+func (s *Store) DatabaseLocalLeadership() cluster.LocalLeadership {
+	if s == nil || s.storeState == nil || s.localLeadership == nil {
+		return cluster.LocalLeadership{}
+	}
+	return s.localLeadership()
+}
+
 // ClusterMembershipNode is this member's own database node for a change of
 // the cluster membership (docs/adr/0137 decision 6); false on a store
 // without one.

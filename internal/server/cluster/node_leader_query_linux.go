@@ -58,6 +58,7 @@ func askNodeLeader(ctx context.Context, c *client.Client, self uint64, began tim
 	if err != nil {
 		return err
 	}
+	leadership.answeredSelf(began, leader != nil && leader.ID == self)
 	servers, err := c.Cluster(ctx)
 	if err != nil {
 		return err
