@@ -1110,6 +1110,196 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+# Project Maya v1.2.19 (maya-ds4) on consumer cards: Maya-XS IQ1_S GGUF (about
+# 1.6-bit routed experts, Q6_K dense layers and Engram tables), the 2-bit DSpark
+# drafter and the BF16 vision tower, 283.3 GB in all. The weights do not fit in
+# VRAM by design: the engine puts as many experts on the card as it holds, pins
+# the rest in host RAM (about 82-93 GB resident) and reads the 161 GB of Engram
+# tables (shards 4 and 5) from disk through the page cache for every new token.
+# Host RAM: at least 128 GB; 256 GB or more keeps the Engram tables cached, and
+# without that cold prefill of new text is several times slower. The catalog
+# spec has no host-memory admission field, so the requirement is in the README.
+# The placement resolvers therefore only gate the card, and their per-card value
+# is the VRAM the engine expects to fill, not a weight size.
+# Defaults measured on the RTX 4090 48G and 2 x RTX 3090: DSpark on, 4 parallel
+# conversations, 262144 tokens of context each, vision on. The engine's
+# own thinking switch is chat_template_kwargs.enable_thinking=false (or
+# reasoning_effort "none"); chat_template_kwargs.thinking is ignored.
+# The first start writes the engine's index of the model files to the managed
+# directory (about a minute), loading takes 30-70 s with a warm page cache and a
+# few minutes from a cold disk.
+- &maya_xs
+  name: maya-xs-nvidia-rtx4090-48g
+  display_name_zh_cn: RTX 4090 48G ×1 · IQ1_S · Maya · 图像
+  display_name_en: RTX 4090 48G ×1 · IQ1_S · Maya · images
+  scenario: latency
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:cuda13.0-maya1.2.19-r4
+  # Pulled in this order (ADR 0038): SWR first, reachable from the mainland
+  # without a proxy, then the image itself.
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-maya1.2.19-r4
+  # The callable engine runs the template's entrypoint, not the image's: the
+  # adapter packs the model files once and starts the Maya server.
+  entrypoint:
+  - /opt/maya/gpuworks-entrypoint.sh
+  args:
+  - --model
+  - ${GPUWORKS_MODEL_PATH}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-model-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  # Context per conversation (KV is about 1126 B per token per card and slot).
+  - --max-context
+  - '262144'
+  - --parallel
+  - '4'
+  - --dspark
+  - 'on'
+  - --vision
+  - 'on'
+  # The Hugging Face repository holds more than one quant folder; the adapter
+  # is told which one to serve.
+  - --quant
+  - Maya-XS
+  weights:
+    quantization: maya-xs
+    sources:
+    # The ModelScope copy holds only the nine files this recipe reads (Maya-XS
+    # shards 1-5, the DSpark drafter and the vision tower), byte for byte the
+    # Hugging Face files below (SHA-256 checked), so the adapter sees a single
+    # quant folder. The Hugging Face repository also holds a partial Maya-S
+    # folder and refusal-directions/, which the platform downloads with it
+    # (a source selects a repository or one subfolder, not a file list); the
+    # adapter serves the Maya-XS folder named by --quant.
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-Maya-GGUF
+        revision: 59e986b5ae298e95e8be3f8fa8027841afa7c185
+    - huggingface:
+        repo_id: peasantsmith/DeepSeek-V4.1-Flash-1214-Maya-GGUF
+        revision: 5e71ff63eef9af739a935b8577391a9487c625be
+  # Maya-XS 278,123,497,220 + dspark 4,251,824,714 + vision 970,556,746.
+  weight_bytes: 283345878680
+  gpus:
+    vendor: nvidia
+    name: RTX[ _-]?4090
+  # The engine pins the experts it keeps in host RAM.
+  memlock_unlimited: true
+  # /health answers only after the engine is READY; the budget covers the first
+  # start from a cold disk (pack index, then the experts copied into pinned
+  # RAM).
+  start_timeout_sec: 3600
+  # The pack (the engine's index of the model files) and what the engine learns
+  # (expert profile, lane times) survive container re-creation here.
+  dirs:
+  - name: maya-state
+    mount_path: /var/cache/maya
+    limit_bytes: 1073741824
+  placement:
+    language: starlark
+    resolver: |
+      # One 48 GB card. The engine fills the card with experts (about 48 of
+      # 49 GB used) and keeps the remaining ones in host RAM, so the value is a
+      # floor for the card, not the weight size. It stays under the 90% of a
+      # card the scheduler counts for a callable engine, which still leaves no
+      # room for a second deployment on it.
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("This recipe serves the model on one RTX 4090 48G")
+          if gpu.min_memory_gib < 44:
+              return reject("This recipe needs the 48 GB RTX 4090 (at least 44 GiB)")
+          return accept(gpu_memory_mib_per_device=44032)
+  api:
+    # The server listens only once the model is loaded.
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics/prometheus
+      # `inherit` accepts only vllm and sglang, so the llama.cpp style names
+      # are mapped one by one.
+      map:
+        'llamacpp:prompt_tokens_total': prompt_tokens_total
+        'llamacpp:prompt_tokens_cached_total': prompt_tokens_cache_hit_total
+        'llamacpp:tokens_predicted_total': generation_tokens_total
+        'llamacpp:requests_processing': requests_running
+        'llamacpp:requests_deferred': requests_waiting
+        'maya:requests_total': requests_success_total
+        'maya:drafts_offered_total': spec_draft_tokens_total
+        'maya:drafts_accepted_total': spec_accepted_tokens_total
+    # The last stream chunk carries timings, as in the Strata engine.
+    request_stats:
+      timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
+      timings.predicted_ms: {to: decode_seconds, scale: 0.001}
+# Two RTX 3090 24G: the engine splits the layers over both cards (no NVLink, no
+# peer-to-peer; the cards exchange through host memory) and puts about 5,100
+# experts on them. One card also works, with a smaller share of the experts in
+# VRAM and about 110 GB of RAM, but decode is about 1.8x slower, so it is not
+# offered here. --tp 2 is not possible with this model's expert blocks.
+- name: maya-xs-nvidia-rtx3090-x2
+  display_name_zh_cn: RTX 3090 24G ×2 · IQ1_S · Maya · 图像
+  display_name_en: RTX 3090 24G ×2 · IQ1_S · Maya · images
+  <<: *maya_xs
+  gpus:
+    vendor: nvidia
+    name: RTX[ _-]?3090
+  placement:
+    language: starlark
+    resolver: |
+      # Two 24 GB cards, both filled with experts by the engine.
+      def resolve(gpu):
+          if gpu.count != 2 or gpu.nnodes != 1:
+              return reject("This recipe serves the model on two RTX 3090 24G in one node")
+          if gpu.min_memory_gib < 22:
+              return reject("This recipe needs 24 GB RTX 3090 cards (at least 22 GiB each)")
+          return accept(gpu_memory_mib_per_device=22016)
+# One stock RTX 5090 32G (PCIe Gen5): about 3,000 experts on the card, the other
+# 12,700 (about 91 GB) pinned in host RAM, so decode is bound by the CPU lane
+# and PCIe rather than by the card.
+- name: maya-xs-nvidia-rtx5090-32g
+  display_name_zh_cn: RTX 5090 32G ×1 · IQ1_S · Maya · 图像
+  display_name_en: RTX 5090 32G ×1 · IQ1_S · Maya · images
+  <<: *maya_xs
+  gpus:
+    vendor: nvidia
+    name: RTX[ _-]?5090
+  placement:
+    language: starlark
+    resolver: |
+      # One 32 GB card; the 96 GB modded card has its own recipe.
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("This recipe serves the model on one RTX 5090 32G")
+          if gpu.min_memory_gib < 28:
+              return reject("This recipe needs the 32 GB RTX 5090 (at least 28 GiB)")
+          if gpu.min_memory_gib >= 64:
+              return reject("This card has more than 32 GB: use the RTX 5090 96G recipe")
+          return accept(gpu_memory_mib_per_device=28672)
+# The 96 GB modded RTX 5090: the same GB202 chip and memory bandwidth as the
+# stock card, three times the memory. Not yet measured with Maya; the engine
+# fills the card with experts and keeps the rest in host RAM.
+- name: maya-xs-nvidia-rtx5090-96g
+  display_name_zh_cn: RTX 5090 96G ×1 · IQ1_S · Maya · 图像
+  display_name_en: RTX 5090 96G ×1 · IQ1_S · Maya · images
+  <<: *maya_xs
+  gpus:
+    vendor: nvidia
+    name: RTX[ _-]?5090
+  placement:
+    language: starlark
+    resolver: |
+      # One 96 GB card; the engine fills it with experts.
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("This recipe serves the model on one RTX 5090 96G")
+          if gpu.min_memory_gib < 90:
+              return reject("This recipe needs the 96 GB RTX 5090 (at least 90 GiB)")
+          return accept(gpu_memory_mib_per_device=88064)
 # 8x Hygon BW1000 (64 GiB each, gfx936) DP8 + EP8 + DSPARK (block 5) + Engram
 # host offload using W4A8 converted weights and runner image
 # dtk26.04-sglang0.5.23-r5 (zero-extra-VRAM Triton kernels: 1-warp VL
