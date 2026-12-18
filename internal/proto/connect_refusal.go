@@ -19,6 +19,13 @@ const (
 	// process, or the business generation that admitted the request, is
 	// stopping.
 	RefusalStopping = "stopping"
+	// RefusalBusinessReadsUnavailable is the code of readyz's 503 when the
+	// business database read is unavailable: a failed background read, a
+	// generation's first read not yet finished, a background reader not
+	// running, or a single server whose store or signer is absent. It is a
+	// non-persistent refusal so entries keep the member in the answering class
+	// rather than treating it as dead (ADR 0153 decision 6).
+	RefusalBusinessReadsUnavailable = "business_reads_unavailable"
 	// ConnectRetryAfterSeconds is the Retry-After the server gives a refusal
 	// for a state that ends by itself. A cluster upgrade, which lasts
 	// minutes, gives its own (5 s). An agent that gets a refusal code

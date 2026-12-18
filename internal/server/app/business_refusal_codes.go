@@ -29,7 +29,8 @@ const (
 	refusalIdentityConflict   = proto.RefusalIdentityConflict // the database is another cluster's, or its protocol is not this program's
 	refusalDataSuperseded     = proto.RefusalDataSuperseded   // a member of the same cluster is at a higher generation: this member's data is from before a restore
 	refusalProofHeadroom      = "proof_headroom"              // readiness only: the proof ends too soon to advertise
-	refusalRequestDeadline    = "request_deadline"            // readiness only: the background business read has run past its bound
+	refusalRequestDeadline          = "request_deadline"                        // readiness only: the background business read has run past its bound
+	refusalBusinessReadsUnavailable = proto.RefusalBusinessReadsUnavailable     // readiness only: the business read failed, has not finished yet, is not running, or single-server store/signer is absent
 	refusalNoKnownLeader      = "no_known_leader"             // no leader was observed lately, or this member's database node knows none
 	refusalNotTheLeader       = "not_the_leader"              // a forwarded request reached a member that does not lead
 	refusalLeaderUnreachable  = "leader_unreachable"          // the request could not be forwarded to the leader
@@ -52,7 +53,7 @@ var businessRefusalCodes = []string{
 	refusalSessionsUnroutable, refusalTargetNotCurrent,
 	refusalProofNotEligible, refusalProofMissing, refusalProofExpired, refusalProofStopped,
 	refusalProofRunCanceled, refusalProofCanceled, refusalMemberRevoked, refusalIdentityConflict, refusalDataSuperseded, refusalProofHeadroom,
-	refusalRequestDeadline,
+	refusalRequestDeadline, refusalBusinessReadsUnavailable,
 	refusalNoKnownLeader, refusalNotTheLeader, refusalLeaderUnreachable, refusalClockSkew,
 	refusalPeerUnidentified, refusalForwardNotReady, refusalPeerUndecided, refusalPeerNotAdmitted,
 	refusalStopping, refusalOther,
