@@ -137,6 +137,33 @@ func (s *LegacyJoinedRaftSession) OpenClassifiedStore(ctx context.Context, b *bu
 	return s.openClassifiedStore(ctx, b, false)
 }
 
+// TransportPolicySnapshot returns the running database's currently active
+// transport policy snapshot without blocking on an in-flight classification.
+func (s *LegacyJoinedRaftSession) TransportPolicySnapshot() (identity.TransportPolicy, error) {
+	if s == nil {
+		return identity.TransportPolicy{}, errors.New("joined Raft session is unavailable")
+	}
+	db := s.live.Load()
+	if db == nil {
+		return identity.TransportPolicy{}, errors.New("joined Raft session is closed")
+	}
+	return db.TransportPolicySnapshot()
+}
+
+// ApplyTransportPolicySnapshot applies an authenticated source transport policy
+// snapshot to the running database before SQL classification succeeds, breaking
+// bootstrap deadlocks when the local policy lacks a replacement leader's key.
+func (s *LegacyJoinedRaftSession) ApplyTransportPolicySnapshot(snapshot identity.TransportPolicy) (identity.TransportPolicy, error) {
+	if s == nil {
+		return identity.TransportPolicy{}, errors.New("joined Raft session is unavailable")
+	}
+	db := s.live.Load()
+	if db == nil {
+		return identity.TransportPolicy{}, errors.New("joined Raft session is closed")
+	}
+	return db.ApplyTransportPolicySnapshot(snapshot)
+}
+
 func (s *LegacyJoinedRaftSession) openClassifiedStore(ctx context.Context, b *bus.Bus, legacyOnly bool) (*Store, bool, error) {
 	if s == nil {
 		return nil, false, errors.New("legacy joined Raft session is unavailable")

@@ -314,6 +314,8 @@ var registry = []Path{
 		Reason: "the lock of the server process serving this data directory"},
 	{Name: "admin-session.sock", Kind: KindMemberLocalByDesign,
 		Reason: "local root Unix socket for issuing short-lived admin sessions while business is closed (ADR 0109 decision 19)"},
+	{Name: "cluster-peer-origins.json", Kind: KindMemberLocalByDesign,
+		Reason: "local cache of active cluster peers' HTTPS enrollment origins so a restarted member can refresh a stale transport policy before replicated SQL opens"},
 	{Name: "baseline-exports/", Kind: KindMemberLocalByDesign,
 		Reason: "per-admission temporary baseline export session files removed on expiry and server startup (ADR 0137 decision 19)"},
 	{Name: "gpuworks.db.join.old/", Kind: KindMemberLocalByDesign,

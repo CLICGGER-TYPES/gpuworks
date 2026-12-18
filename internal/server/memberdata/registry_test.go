@@ -103,6 +103,7 @@ func TestLookupAnswersTheMostSpecificPath(t *testing.T) {
 		{"gpuworks.db.dqlite/.transport/node.key", "gpuworks.db.dqlite/.transport/", KindMaterial, true},
 		{"gpuworks.db.join/transport-policy.json", "gpuworks.db.join/transport-policy.json", KindDerivedTrustRoot, true},
 		{"gpuworks.db.dqlite/cluster.yaml", "gpuworks.db.dqlite/", KindMemberLocalByDesign, true},
+		{"cluster-peer-origins.json", "cluster-peer-origins.json", KindMemberLocalByDesign, true},
 		{"diagnostics/bundles/b-1.tar.gz", "diagnostics/bundles/", KindMemberLocalFanOut, true},
 		{"diagnostics/stalls/1.txt", "diagnostics/", KindMemberLocalByDesign, true},
 		{"plugins/acme/data/state.db", "plugins/", KindMemberLocalByDesign, true},

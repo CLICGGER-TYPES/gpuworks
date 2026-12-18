@@ -408,6 +408,7 @@ func (r *memberRuntime) start(ctx context.Context, a *App, failed chan<- error) 
 		control.Go(func() { bf.Run(ctx) })
 	}
 	if a.store.TransportAuthorizationEnabled() {
+		a.store.SetTransportAdmissionsObserver(newPeerOriginsPersister(a.cfg.DataDir, a.log))
 		control.Go(func() {
 			runTransportAuthorization(ctx, a.store.RefreshTransportAuthorization, a.log, time.Second, 5*time.Second)
 		})

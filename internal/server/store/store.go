@@ -137,6 +137,7 @@ type storeState struct {
 	// is SQLite (runtime_backend.go).
 	backend                       RuntimeBackend
 	refreshTransportAuthorization func(context.Context) error
+	transportAdmissionsObserver   atomic.Pointer[func(ClusterIdentity, []ClusterAdmission)]
 	confirmTransportAuthorization transportAuthorizationConfirmation
 	grantClusterMembership        clusterMembershipGrant
 	confirmedMembership           atomic.Pointer[confirmedClusterMembership]

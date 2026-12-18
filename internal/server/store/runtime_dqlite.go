@@ -294,6 +294,13 @@ func bindNativeActionLeader(st *Store, db *cluster.Database) {
 // transport policy lease; the returned closure only borrows them until the
 // session stops. It must be called after the joined database is SQL-ready.
 func JoinedTransportAuthorizationRefresher(ctx context.Context, db *cluster.Database) (func(context.Context) error, error) {
+	return JoinedTransportAuthorizationRefresherWithObserver(ctx, db, nil)
+}
+
+// JoinedTransportAuthorizationRefresherWithObserver is
+// JoinedTransportAuthorizationRefresher with an optional callback invoked after
+// each committed refresh with the observed cluster identity and admissions.
+func JoinedTransportAuthorizationRefresherWithObserver(ctx context.Context, db *cluster.Database, observe func(ClusterIdentity, []ClusterAdmission)) (func(context.Context) error, error) {
 	if db == nil {
 		return nil, errors.New("joined transport requires a running database")
 	}
@@ -311,6 +318,7 @@ func JoinedTransportAuthorizationRefresher(ctx context.Context, db *cluster.Data
 	if err != nil || current.ClusterID != expected.ClusterID || current.CAFingerprint != expected.CAFingerprint || current.Protocol != expected.Protocol {
 		return nil, errors.Join(ErrClusterIdentityConflict, err)
 	}
+	st.SetTransportAdmissionsObserver(observe)
 	st.bindTransportAuthorization(expected, key, db.ApplyTransportPolicySnapshot, db.TransportPolicySnapshot)
 	return st.RefreshTransportAuthorization, nil
 }

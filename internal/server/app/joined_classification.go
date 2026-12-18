@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
@@ -50,6 +51,17 @@ func (a *App) classifyJoinedStore(ctx context.Context) error {
 		if err := upgrader.SetClusterUpgradeExtensions(a.memberExtensionSchemas()); err != nil {
 			return err
 		}
+	}
+	if owner, ok := a.joinedRaft.(joinedTransportPolicyOwner); ok && a.cfg.DataDir != "" {
+		bootstrapCtx, stopBootstrap := context.WithCancel(ctx)
+		var bootstrapWG sync.WaitGroup
+		bootstrapWG.Go(func() {
+			runBootstrapTransportPolicyRefresh(bootstrapCtx, a.cfg, owner, a.log)
+		})
+		defer func() {
+			stopBootstrap()
+			bootstrapWG.Wait()
+		}()
 	}
 	announced := false
 	waiting := classificationWait{log: a.log, step: "classification"}

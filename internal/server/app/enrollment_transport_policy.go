@@ -15,7 +15,15 @@ import (
 )
 
 func registerEnrollmentTransportPolicy(router chi.Router, bundle *enrollmentBundle, st *store.Store) {
+	registerEnrollmentTransportPolicyWithGuard(router, bundle, st, nil)
+}
+
+func registerEnrollmentTransportPolicyWithGuard(router chi.Router, bundle *enrollmentBundle, st *store.Store, superseded func() bool) {
 	router.Post(enrollment.TransportPolicyPath, authorizeEnrollmentMaterial(bundle, st, func(w http.ResponseWriter, r *http.Request) {
+		if superseded != nil && superseded() {
+			http.Error(w, "transport authorization snapshot unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		// The outer wrapper proves TLS possession and checks the advertised address.
 		// This second grant binds a fresh quorum write AND the versioned complete
 		// snapshot to one commit, so a racing revocation cannot reuse that first grant.

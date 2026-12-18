@@ -97,7 +97,10 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 	}
 	// Ordinary requests follow the leader on any recorded member.
 	members := directoryMembers{dir: cfg.Dir, self: self}
-	normalDriver, err := driver.New(members, driver.WithDialFunc(dial))
+	normalLog := newRateLimitedDriverLogFunc("normal", info.ID, info.Address, nil, dqliteDriverLogInterval, nil)
+	localLog := newRateLimitedDriverLogFunc("local", info.ID, info.Address, nil, dqliteDriverLogInterval, nil)
+	leaderLog := newRateLimitedDriverLogFunc("leader", info.ID, info.Address, nil, dqliteDriverLogInterval, nil)
+	normalDriver, err := driver.New(members, driver.WithDialFunc(dial), driver.WithLogFunc(normalLog))
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +114,7 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 	}
 	localDriver, err := driver.New(localSeeds, driver.WithDialFunc(func(ctx context.Context, address string) (net.Conn, error) {
 		return dialQuorumSQLSocket(ctx, address, localDial)
-	}))
+	}), driver.WithLogFunc(localLog))
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +164,7 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 		}
 	}()
 	openLeader := func(ctx context.Context) (*client.Client, error) {
-		return client.FindLeader(ctx, members, client.WithDialFunc(dial))
+		return client.FindLeader(ctx, members, client.WithDialFunc(dial), client.WithLogFunc(leaderLog))
 	}
 	db.leader = func(ctx context.Context) (Member, error) {
 		c, err := openLeader(ctx)

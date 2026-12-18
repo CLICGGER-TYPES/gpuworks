@@ -24,6 +24,20 @@ func (s *Store) RefreshTransportAuthorization(ctx context.Context) error {
 	return s.refreshTransportAuthorization(ctx)
 }
 
+// SetTransportAdmissionsObserver registers a callback invoked after each
+// committed transport authorization refresh succeeds with the observed cluster
+// identity and admission rows. Passing nil clears the observer.
+func (s *Store) SetTransportAdmissionsObserver(fn func(ClusterIdentity, []ClusterAdmission)) {
+	if s == nil {
+		return
+	}
+	if fn == nil {
+		s.transportAdmissionsObserver.Store(nil)
+		return
+	}
+	s.transportAdmissionsObserver.Store(&fn)
+}
+
 type transportAuthorizationConfirmation func(context.Context, string, string) (identity.TransportPolicy, error)
 
 // ConfirmTransportAuthorization acknowledges a currently applied runtime policy

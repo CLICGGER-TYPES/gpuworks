@@ -238,6 +238,7 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 		control.Go(func() { backfiller.Run(ctx) })
 	}
 	if !a.legacyClosed && a.store.TransportAuthorizationEnabled() {
+		a.store.SetTransportAdmissionsObserver(newPeerOriginsPersister(a.cfg.DataDir, a.log))
 		control.Go(func() {
 			runTransportAuthorization(ctx, a.closedTransportAuthorizationRefresh(a.store.RefreshTransportAuthorization), a.log, time.Second, 5*time.Second)
 		})

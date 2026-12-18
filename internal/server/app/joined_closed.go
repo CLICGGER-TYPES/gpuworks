@@ -238,7 +238,10 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 		return err
 	}
 	registerEnrollmentCatalog(router, bundle, st, catalogPackages)
-	registerEnrollmentTransportPolicy(router, bundle, st)
+	registerEnrollmentTransportPolicyWithGuard(router, bundle, st, func() bool {
+		watch := a.generationWatch()
+		return watch != nil && watch.Err() != nil
+	})
 	registerEnrollmentTransportAuthorization(router, bundle, st)
 	registerEnrollmentMembership(router, bundle, st)
 	memberSvc := clusterMembershipService(st, bundle)

@@ -71,7 +71,7 @@ func JoinCluster(ctx context.Context, cfg Config, target ClusterJoinTarget) (_ *
 	if err := session.WaitReady(ctx); err != nil {
 		return nil, ClusterCatchUp{}, err
 	}
-	refresh, err := store.JoinedTransportAuthorizationRefresher(ctx, session.Database())
+	refresh, err := store.JoinedTransportAuthorizationRefresherWithObserver(ctx, session.Database(), newPeerOriginsPersister(cfg.DataDir, slog.Default()))
 	if err != nil {
 		return nil, ClusterCatchUp{}, err
 	}

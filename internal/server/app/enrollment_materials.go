@@ -78,7 +78,13 @@ func enrollmentMaterialHandlerWithMemberRoutes(bundle *enrollmentBundle, st *sto
 		}
 		registerEnrollmentMaterialReceiver(router, bundle, st, receiver, requests)
 	}
-	registerEnrollmentTransportPolicy(router, bundle, st)
+	registerEnrollmentTransportPolicyWithGuard(router, bundle, st, func() bool {
+		if closure == nil {
+			return false
+		}
+		refusal := closure()
+		return refusal != nil && refusal.Code() == messages.ErrorClusterDataSuperseded
+	})
 	registerEnrollmentTransportAuthorization(router, bundle, st)
 	registerEnrollmentMembership(router, bundle, st)
 	registerClusterMemberRoutes(router, bundle, st, memberSvc, receiver, closure)

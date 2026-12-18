@@ -365,7 +365,13 @@ func (s *Store) bindTransportAuthorization(expected ClusterIdentity, key string,
 		}
 		snapshot := transportAuthorizationSnapshot(expected, revision, admissions)
 		_, err = apply(snapshot)
-		return err
+		if err != nil {
+			return err
+		}
+		if obs := s.transportAdmissionsObserver.Load(); obs != nil && *obs != nil {
+			(*obs)(expected, slices.Clone(admissions))
+		}
+		return nil
 	}
 	s.confirmTransportAuthorization = func(ctx context.Context, requesterKey, expectedLocalKey string) (identity.TransportPolicy, error) {
 		if active == nil || !validClusterDigest(key, 32) || expectedLocalKey != key {
