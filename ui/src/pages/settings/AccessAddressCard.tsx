@@ -150,14 +150,14 @@ export default function AccessAddressCard() {
       title={t("accessAddress.title")}
       extra={
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" loading={checking} disabled={!draft.trim()} onClick={() => void runCheck()}>
+          <Button variant="secondary" loading={checking} disabled={!draft.trim()} onClick={() => void runCheck()}>
             {t("accessAddress.check")}
           </Button>
           <Button loading={saving} disabled={!draft.trim()} onClick={() => void runSave()}>
             {t("accessAddress.save")}
           </Button>
           {status?.url && (
-            <Button variant="outline" color="danger" loading={clearing} onClick={() => void runClear()}>
+            <Button variant="destructive" loading={clearing} onClick={() => void runClear()}>
               {t("accessAddress.clear")}
             </Button>
           )}
@@ -252,7 +252,7 @@ export default function AccessAddressCard() {
                 <Badge size="sm" status="info">{t("accessAddress.counting")}</Badge>
               )}
               {revertedBucket && (
-                <Button size="xs" variant="outline" loading={retrying} onClick={() => void runRetryReverted()}>
+                <Button size="xs" variant="secondary" loading={retrying} onClick={() => void runRetryReverted()}>
                   {t("accessAddress.retryReverted")}
                 </Button>
               )}
