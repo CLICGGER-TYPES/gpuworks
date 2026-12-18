@@ -45,6 +45,10 @@ type materialProofFetch struct {
 	// members are the proof's granted members by ID, unrevoked at the
 	// proof's read point.
 	members map[uint64]store.ClusterTransportMember
+	// verified are digests already confirmed indexed at their canonical path
+	// and present on disk during this proof's fetch step, avoiding repeated
+	// database and stat lookups across sources sharing the same trust roots.
+	verified map[string]bool
 	// unindexed are the copies this step holds without this member's index
 	// row, by digest, with their paths.
 	unindexed map[string]string
@@ -58,8 +62,16 @@ func newMaterialProofFetch(ctx context.Context, st *store.Store, bundle *enrollm
 	for _, member := range members {
 		byID[member.ID] = member
 	}
-	return &materialProofFetch{parent: ctx, ctx: stepCtx, st: st, bundle: bundle, receiver: receiver, expected: expected, members: byID, unindexed: map[string]string{}}, cancel
+	return &materialProofFetch{parent: ctx, ctx: stepCtx, st: st, bundle: bundle, receiver: receiver, expected: expected, members: byID, verified: map[string]bool{}, unindexed: map[string]string{}}, cancel
 }
+
+type fetchRowState uint8
+
+const (
+	fetchRowUnindexed fetchRowState = iota
+	fetchRowCanonical
+	fetchRowNonCanonical
+)
 
 // manifest makes sure this member holds the manifest pointer names and each
 // non-secret file it lists. It answers whether it fetched any bytes, and the
@@ -84,15 +96,69 @@ func (f *materialProofFetch) manifest(pointer store.MaterialManifestRecord) (boo
 	if err != nil {
 		return fetched, nil
 	}
+	copied := copiedMaterialFiles(manifest)
+	pendingDigests := make([]string, 0, len(copied))
+	seen := make(map[string]struct{}, len(copied))
+	for _, file := range copied {
+		if !validMaterialDigest(file.SHA256) || file.Bytes <= 0 {
+			continue
+		}
+		if f.verified[file.SHA256] {
+			continue
+		}
+		if _, noted := f.unindexed[file.SHA256]; noted {
+			continue
+		}
+		if _, dup := seen[file.SHA256]; dup {
+			continue
+		}
+		seen[file.SHA256] = struct{}{}
+		pendingDigests = append(pendingDigests, file.SHA256)
+	}
+	rowStates, ok := f.lookupRowStates(pendingDigests)
+	if !ok {
+		return fetched, nil
+	}
 	var errs []error
-	for _, file := range copiedMaterialFiles(manifest) {
-		got, err := f.ensure(file.SHA256, file.Bytes, source)
+	for _, file := range copied {
+		got, err := f.ensureWithRowState(file.SHA256, file.Bytes, source, rowStates[file.SHA256])
 		fetched = fetched || got
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s material %s: %w", file.Class, file.SHA256, err))
 		}
 	}
 	return fetched, errors.Join(errs...)
+}
+
+// lookupRowStates queries this member's replica index rows for digests in
+// batches of 64 instead of one query per file. A store error leaves the
+// decision to the authoritative verifier (ok=false), matching ensure.
+func (f *materialProofFetch) lookupRowStates(digests []string) (map[string]fetchRowState, bool) {
+	states := make(map[string]fetchRowState, len(digests))
+	const batchSize = 64
+	for start := 0; start < len(digests); start += batchSize {
+		batch := digests[start:min(start+batchSize, len(digests))]
+		rows, err := f.st.MaterialReplicasByDigests(f.ctx, int64(f.receiver.memberID), batch)
+		if err != nil {
+			return nil, false
+		}
+		classifyFetchReplicaRows(f.receiver.root, rows, states)
+	}
+	return states, true
+}
+
+func classifyFetchReplicaRows(root string, rows []store.MaterialReplica, states map[string]fetchRowState) {
+	for _, row := range rows {
+		if !validMaterialDigest(row.Digest) {
+			continue
+		}
+		expectedPath := filepath.Join(root, row.Digest[:2], row.Digest)
+		if _, exists := states[row.Digest]; exists || row.Path != expectedPath {
+			states[row.Digest] = fetchRowNonCanonical
+			continue
+		}
+		states[row.Digest] = fetchRowCanonical
+	}
 }
 
 // ensure makes sure this member's canonical copy of digest is there,
@@ -103,19 +169,44 @@ func (f *materialProofFetch) ensure(digest string, size int64, source uint64) (b
 	if !validMaterialDigest(digest) || size <= 0 {
 		return false, nil
 	}
+	if f.verified[digest] {
+		return false, nil
+	}
 	if _, noted := f.unindexed[digest]; noted {
 		return false, nil
 	}
 	path := filepath.Join(f.receiver.root, digest[:2], digest)
 	rowErr := checkReceivedMaterialRow(f.ctx, f.st, f.receiver, digest, path)
-	unindexed := errors.Is(rowErr, errMaterialNeverReceived)
-	if rowErr != nil && !unindexed {
+	state := fetchRowCanonical
+	switch {
+	case errors.Is(rowErr, errMaterialNeverReceived):
+		state = fetchRowUnindexed
+	case rowErr != nil:
+		state = fetchRowNonCanonical
+	}
+	return f.ensureWithRowState(digest, size, source, state)
+}
+
+func (f *materialProofFetch) ensureWithRowState(digest string, size int64, source uint64, state fetchRowState) (bool, error) {
+	if !validMaterialDigest(digest) || size <= 0 {
 		return false, nil
 	}
+	if f.verified[digest] {
+		return false, nil
+	}
+	if _, noted := f.unindexed[digest]; noted {
+		return false, nil
+	}
+	if state == fetchRowNonCanonical {
+		return false, nil
+	}
+	unindexed := state == fetchRowUnindexed
+	path := filepath.Join(f.receiver.root, digest[:2], digest)
 	_, statErr := os.Lstat(path)
 	missing := errors.Is(statErr, os.ErrNotExist)
 	switch {
 	case !unindexed && !missing:
+		f.verified[digest] = true
 		return false, nil
 	case missing:
 		// No row and no bytes, or a row whose bytes are gone (a lost copy):
@@ -132,6 +223,8 @@ func (f *materialProofFetch) ensure(digest string, size int64, source uint64) (b
 		// The bytes without a row: a push whose index row was never
 		// written, or the fetch just now.
 		f.unindexed[digest] = path
+	} else {
+		f.verified[digest] = true
 	}
 	return missing, nil
 }

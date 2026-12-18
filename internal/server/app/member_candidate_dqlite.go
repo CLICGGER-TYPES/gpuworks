@@ -33,19 +33,52 @@ func newCandidateMaterialEligibility(a *App) *materialEligibility {
 // has the member's journal told what each attempt ended on and what the
 // worker made of it.
 func newJournalledMaterialEligibility(a *App, log *slog.Logger, now func() time.Time, measure func(context.Context) (bool, CandidateProofMetrics, error)) *materialEligibility {
-	timing := processMaterialProofTiming()
+	if now == nil {
+		now = time.Now
+	}
+	tier := cluster.ProcessStorageTier()
+	timing := materialProofTimingFor(tier)
 	prove := func(ctx context.Context) (bool, error) {
 		ready, metrics, err := measure(ctx)
-		level := slog.LevelDebug
 		if metrics.Total.Duration > timing.slowRenewal {
 			// S is an assumption of the proof timing; a renewal slower
-			// than it is written where an operator sees it (ADR 0109
+			// than it is warned on and counted with its stage breakdown so
+			// operators can diagnose proof_headroom proactively (ADR 0109
 			// decision 10, amendment of 2026-12-12).
-			level = slog.LevelInfo
+			slowCount := uint64(1)
+			if a != nil {
+				slowCount = a.currentProofRenewals().recordSlow(now(), string(tier), timing.slowRenewal, ready, metrics)
+			}
+			stages := proofRenewalStagesFromMetrics(metrics)
+			log.Log(ctx, slog.LevelWarn, "candidate material proof completed",
+				"ready", ready,
+				"err_class", closedMemberErrorClass(err),
+				"failure_stage", metrics.FailureStage,
+				"failure_class", metrics.FailureClass,
+				"tier", string(tier),
+				"slow_renewal_ms", timing.slowRenewal.Milliseconds(),
+				"total_ms", float64(metrics.Total.Duration)/float64(time.Millisecond),
+				"slow_renewals", slowCount,
+				"enrollment_ms", stages.EnrollmentMS,
+				"digest_admission_ms", stages.DigestAdmissionMS,
+				"membership_grant_ms", stages.MembershipGrantMS,
+				"pointer_check_ms", stages.PointerCheckMS,
+				"local_hash_ms", stages.LocalHashMS,
+				"installed_paths_ms", stages.InstalledPathsMS,
+				"remote_batch_ms", stages.RemoteBatchMS,
+				"remote_probe_ms", stages.RemoteProbeMS,
+				"metrics", metrics,
+			)
+		} else {
+			log.Log(ctx, slog.LevelDebug, "candidate material proof completed",
+				"ready", ready,
+				"err_class", closedMemberErrorClass(err),
+				"failure_stage", metrics.FailureStage,
+				"failure_class", metrics.FailureClass,
+				"total_ms", float64(metrics.Total.Duration)/float64(time.Millisecond),
+				"metrics", metrics,
+			)
 		}
-		log.Log(ctx, level, "candidate material proof completed", "ready", ready, "err_class", closedMemberErrorClass(err),
-			"failure_stage", metrics.FailureStage, "failure_class", metrics.FailureClass,
-			"total_ms", float64(metrics.Total.Duration)/float64(time.Millisecond), "metrics", metrics)
 		if a != nil {
 			a.admissionJournal.attempted(ready && err == nil, closedMemberErrorClass(err), metrics.FailureStage, metrics.FailureClass, metrics.Total.Duration)
 		}

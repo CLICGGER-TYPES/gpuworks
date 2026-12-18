@@ -476,3 +476,56 @@ func TestManagementHealthCarriesMaterialReplicaFindings(t *testing.T) {
 		t.Fatalf("without findings: %q", body)
 	}
 }
+
+func TestManagementHealthCarriesSlowProofRenewals(t *testing.T) {
+	saved := version.Version
+	t.Cleanup(func() { version.Version = saved })
+	version.Version = "v9.9.9"
+	setEdition(t, "community")
+	observedAt := time.Date(2026, 12, 18, 9, 15, 0, 0, time.UTC)
+	renewals := &dto.MemberProofRenewals{
+		SlowCount:        3,
+		Tier:             "standard",
+		SlowRenewalMS:    1500,
+		LastTotalMS:      2140,
+		LastReady:        true,
+		LastFailureStage: "",
+		LastStages: dto.MemberProofRenewalStages{
+			EnrollmentMS:      25,
+			DigestAdmissionMS: 40,
+			MembershipGrantMS: 180,
+			PointerCheckMS:    35,
+			LocalHashMS:       90,
+			InstalledPathsMS:  620,
+			RemoteBatchMS:     1050,
+			RemoteProbeMS:     100,
+		},
+		LastObservedAt: observedAt,
+	}
+	r := newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers {
+			return dto.MemberAnswers{Live: true, BusinessReady: true, ProofRenewals: renewals}
+		}
+	})
+	rec, body := memberHealthGet(t, r, r.session, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %q", rec.Code, body)
+	}
+	var answers dto.MemberAnswers
+	if err := json.Unmarshal([]byte(body), &answers); err != nil || answers.ProofRenewals == nil || *answers.ProofRenewals != *renewals {
+		t.Fatalf("round trip: %+v %v", answers.ProofRenewals, err)
+	}
+	for _, path := range []string{"/healthz", "/api/v1/healthz", "/api/v1/readyz"} {
+		rec := httptest.NewRecorder()
+		r.h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if strings.Contains(rec.Body.String(), "proof_renewals") {
+			t.Fatalf("%s without a token: %q", path, rec.Body.String())
+		}
+	}
+	r = newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers { return dto.MemberAnswers{Live: true} }
+	})
+	if _, body := memberHealthGet(t, r, r.session, ""); strings.Contains(body, "proof_renewals") {
+		t.Fatalf("without slow renewals: %q", body)
+	}
+}

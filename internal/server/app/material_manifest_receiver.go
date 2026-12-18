@@ -107,7 +107,12 @@ func verifyReceivedMaterialManifestBytes(ctx context.Context, st *store.Store, r
 	// and keeps its own identity (ADR 0148 decision 1).
 	copied := copiedMaterialFiles(manifest)
 	digests := make([]string, 0, len(copied))
+	seenDigests := make(map[string]struct{}, len(copied))
 	for _, file := range copied {
+		if _, dup := seenDigests[file.SHA256]; dup {
+			continue
+		}
+		seenDigests[file.SHA256] = struct{}{}
 		digests = append(digests, file.SHA256)
 	}
 	if err := checkReceivedMaterialRows(ctx, st, receiver, digests); err != nil {
@@ -122,11 +127,21 @@ func verifyReceivedMaterialManifestBytes(ctx context.Context, st *store.Store, r
 			}
 		}
 	}
+	type verifiedCopy struct {
+		digest string
+		bytes  int64
+	}
+	verifiedCopies := make(map[verifiedCopy]struct{}, len(copied))
 	for _, file := range copied {
+		key := verifiedCopy{digest: file.SHA256, bytes: file.Bytes}
+		if _, done := verifiedCopies[key]; done {
+			continue
+		}
 		path := filepath.Join(receiver.root, file.SHA256[:2], file.SHA256)
 		if err := verifyReceivedMaterial(ctx, path, file.SHA256, file.Bytes); err != nil {
 			return materialManifest{}, fmt.Errorf("%s material differs locally: %w", file.Class, err)
 		}
+		verifiedCopies[key] = struct{}{}
 	}
 	if !masterSeen {
 		return materialManifest{}, errors.New("material manifest omits the installed master secret")

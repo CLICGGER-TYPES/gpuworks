@@ -75,6 +75,9 @@ type memberState struct {
 	// materialReplicas tracks canonical replica repairs and runtime own-replica
 	// corruption verdicts for /api/v1/healthz.
 	materialReplicas materialReplicaHealth
+	// proofRenewals counts material-proof renewals that exceeded this tier's
+	// slow-renewal budget S and keeps the latest stage breakdown for /api/v1/healthz.
+	proofRenewals proofRenewalHealth
 	// lentMaterial is, on a business generation, the closed member's
 	// materialHolders and materialDigests, lent read-only (ADR 0066): the
 	// generation serves the closed member's material receiver, so it reads

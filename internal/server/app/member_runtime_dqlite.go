@@ -221,21 +221,23 @@ func (r *memberRuntime) assemble(a *App, signer *auth.TokenSigner, catalog *pack
 // the closed member runs now, which may be replaced while the generation
 // serves.
 type memberMaterialPointers struct {
-	holders    *atomic.Pointer[materialHolders]
-	digests    *atomic.Pointer[materialdigest.Cache]
-	completion *materialCompletion
-	stability  *materialScanStability
-	replicas   *materialReplicaHealth
+	holders       *atomic.Pointer[materialHolders]
+	digests       *atomic.Pointer[materialdigest.Cache]
+	completion    *materialCompletion
+	stability     *materialScanStability
+	replicas      *materialReplicaHealth
+	proofRenewals *proofRenewalHealth
 }
 
 // materialPointers are a's own pointers, to lend to its generations.
 func (a *App) materialPointers() memberMaterialPointers {
 	return memberMaterialPointers{
-		holders:    &a.materialHolders,
-		digests:    &a.materialDigests,
-		completion: &a.materialCompletion,
-		stability:  &a.materialStability,
-		replicas:   &a.materialReplicas,
+		holders:       &a.materialHolders,
+		digests:       &a.materialDigests,
+		completion:    &a.materialCompletion,
+		stability:     &a.materialStability,
+		replicas:      &a.materialReplicas,
+		proofRenewals: &a.proofRenewals,
 	}
 }
 

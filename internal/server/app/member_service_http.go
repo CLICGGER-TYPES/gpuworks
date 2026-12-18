@@ -163,6 +163,7 @@ func (a *App) memberHealthAnswers() func(context.Context) dto.MemberAnswers {
 		}
 		answers.MaterialDigests = a.materialDigestsAnswer()
 		answers.MaterialReplicas = a.materialReplicasAnswer()
+		answers.ProofRenewals = a.proofRenewalsAnswer()
 		answers.Materials = a.memberMaterialsAnswer(time.Now())
 		answers.CatalogReplay = a.catalogReplay.snapshot()
 		return answers

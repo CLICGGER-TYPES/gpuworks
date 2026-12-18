@@ -252,10 +252,14 @@ func ensureMaterialParent(root *os.Root, name string) error {
 }
 
 func verifyRootMaterial(ctx context.Context, root *os.Root, name, digest string, size int64) error {
+	return verifyRootMaterialAt(ctx, root, name, filepath.Join(root.Name(), filepath.FromSlash(name)), digest, size)
+}
+
+func verifyRootMaterialAt(ctx context.Context, root *os.Root, name, cachePath, digest string, size int64) error {
 	started := candidateProofStart(ctx)
 	verifiedBytes := int64(0)
 	defer func() { candidateProofObserve(ctx, proofLocalHash, started, verifiedBytes) }()
-	if result, cached, err := cachedMaterialDigest(ctx, filepath.Join(root.Name(), filepath.FromSlash(name)), size); cached {
+	if result, cached, err := cachedMaterialDigest(ctx, cachePath, size); cached {
 		verifiedBytes = result.ReadBytes
 		return cachedMaterialVerdict(ctx, result, err, digest, errors.New("installed material conflicts with the manifest"))
 	}

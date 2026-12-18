@@ -347,6 +347,11 @@ type MemberAnswers struct {
 	// and the latest atomic repair of a corrupted canonical replica since
 	// process start. Absent when neither has occurred.
 	MaterialReplicas *MemberMaterialReplicas `json:"material_replicas,omitempty"`
+	// ProofRenewals reports candidate material-proof renewals that exceeded
+	// this member's storage-tier slow-renewal budget S since process start,
+	// with the latest slow renewal's stage breakdown (ADR 0109 decision 10).
+	// Absent when no renewal has exceeded S.
+	ProofRenewals *MemberProofRenewals `json:"proof_renewals,omitempty"`
 	// Materials is this member's visible data-tier material gaps (count and
 	// oldest missing duration per class) and trust-root files that kept
 	// changing for three consecutive passes (ADR 0148 decisions 3 and 6).
