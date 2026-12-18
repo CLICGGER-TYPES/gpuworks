@@ -92,7 +92,7 @@ func closedMemberExtensionsHandler(bundle *enrollmentBundle, requests *materialR
 	}
 	streamSlot := make(chan struct{}, 1)
 	return requests.wrap(func(w http.ResponseWriter, r *http.Request) {
-		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
+		if r.TLS == nil || !r.TLS.HandshakeComplete || len(r.TLS.PeerCertificates) == 0 {
 			http.Error(w, "member authentication rejected", http.StatusForbidden)
 			return
 		}
@@ -102,6 +102,7 @@ func closedMemberExtensionsHandler(bundle *enrollmentBundle, requests *materialR
 			return
 		}
 		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
@@ -159,11 +160,12 @@ func serveClosedMemberAsk(w http.ResponseWriter, r *http.Request, cfg Config, mo
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	connection := http.NewResponseController(w)
-	_ = connection.SetWriteDeadline(time.Now().Add(timeout))
+	_ = connection.SetWriteDeadline(time.Now().Add(timeout + 5*time.Second))
 	out, err := answerer.AnswerClosedMember(ctx, cfg, question)
 	if r.Context().Err() != nil {
 		panic(http.ErrAbortHandler)
 	}
+	_ = connection.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	if err != nil || len(out) > MemberQuestionLimit {
 		if err != nil {
 			log.Warn("closed member extension answer failed", "module", module, "requester", requester, "err", err)
@@ -186,6 +188,7 @@ func serveClosedMemberStream(w http.ResponseWriter, r *http.Request, cfg Config,
 	select {
 	case slot <- struct{}{}:
 	default:
+		w.Header().Set("Retry-After", "5")
 		http.Error(w, "a closed member extension stream is already running", http.StatusTooManyRequests)
 		return
 	}
@@ -194,24 +197,32 @@ func serveClosedMemberStream(w http.ResponseWriter, r *http.Request, cfg Config,
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	connection := http.NewResponseController(w)
-	_ = connection.SetWriteDeadline(time.Now().Add(timeout))
+	_ = connection.SetWriteDeadline(time.Now().Add(timeout + 5*time.Second))
+	afterDone := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
+		defer close(afterDone)
 		_ = connection.SetWriteDeadline(time.Now())
 	})
-	defer stop()
 	w.Header().Set("Cache-Control", "no-store")
 	sw := &closedStreamResponseWriter{w: w}
-	if err := streamer.StreamClosedMember(ctx, cfg, question, sw); err != nil {
+	err := streamer.StreamClosedMember(ctx, cfg, question, sw)
+	if !stop() {
+		<-afterDone
+	}
+	if err != nil {
 		log.Warn("closed member extension stream failed", "module", module, "requester", requester, "err", err)
 		if sw.wroteHeader {
 			// The status line is already sent: abort so the peer sees an
 			// incomplete stream rather than a silently truncated 200 OK.
 			panic(http.ErrAbortHandler)
 		}
+		if r.Context().Err() == nil {
+			_ = connection.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		}
 		http.Error(w, "the member stream failed", http.StatusServiceUnavailable)
 		return
 	}
-	if r.Context().Err() != nil && sw.wroteHeader {
+	if ctx.Err() != nil && sw.wroteHeader {
 		panic(http.ErrAbortHandler)
 	}
 }

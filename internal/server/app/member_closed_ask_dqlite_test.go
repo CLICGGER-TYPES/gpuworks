@@ -280,8 +280,8 @@ func TestClosedMemberAskAndStreamAuthAndBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = getResp.Body.Close()
-	if getResp.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("GET /_cluster/x/sample = %d, want 405", getResp.StatusCode)
+	if getResp.StatusCode != http.StatusMethodNotAllowed || getResp.Header.Get("Allow") != http.MethodPost {
+		t.Fatalf("GET /_cluster/x/sample = %d Allow=%q, want 405 POST", getResp.StatusCode, getResp.Header.Get("Allow"))
 	}
 	travResp, err := httpClient.Post(origin+"/_cluster/x/sample/extra", "application/octet-stream", strings.NewReader("hi"))
 	if err != nil {
@@ -290,6 +290,18 @@ func TestClosedMemberAskAndStreamAuthAndBounds(t *testing.T) {
 	_ = travResp.Body.Close()
 	if travResp.StatusCode != http.StatusNotFound {
 		t.Fatalf("POST /_cluster/x/sample/extra = %d, want 404", travResp.StatusCode)
+	}
+	encReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, origin+"/_cluster/x/sample%2Fstream", strings.NewReader("hi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encResp, err := httpClient.Do(encReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = encResp.Body.Close()
+	if encResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("POST /_cluster/x/sample%%2Fstream = %d, want 404", encResp.StatusCode)
 	}
 }
 
@@ -331,10 +343,27 @@ func TestClosedMemberStreamSingleConcurrencySlotAndWriteDeadline(t *testing.T) {
 
 	<-entered
 
-	// Second concurrent stream gets 429 immediately.
+	// Second concurrent stream gets 429 immediately with Retry-After: 5.
 	var statusErr *enrollment.StatusError
 	if err := StreamClosedMember(t.Context(), callerCfg, origin, f.serverKey, "slow", []byte("two"), io.Discard); !errors.As(err, &statusErr) || statusErr.Code != http.StatusTooManyRequests {
 		t.Fatalf("concurrent stream = %v, want 429", err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(f.bundle.ca)
+	busyClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{f.requesterPair}},
+		},
+	}
+	defer busyClient.CloseIdleConnections()
+	busyResp, err := busyClient.Post(origin+"/_cluster/x/slow/stream", "application/octet-stream", strings.NewReader("two"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = busyResp.Body.Close()
+	if busyResp.StatusCode != http.StatusTooManyRequests || busyResp.Header.Get("Retry-After") != "5" {
+		t.Fatalf("concurrent raw stream = %d Retry-After=%q, want 429 5", busyResp.StatusCode, busyResp.Header.Get("Retry-After"))
 	}
 
 	// Wait past the listener's own write timeout before finishing first stream.
@@ -351,7 +380,31 @@ func TestClosedMemberStreamSingleConcurrencySlotAndWriteDeadline(t *testing.T) {
 	}
 }
 
-func TestDiscoverClusterPeersLiveAndFallbackWithoutLeader(t *testing.T) {
+func TestClosedMemberStreamPreHeaderTimeoutReturns503(t *testing.T) {
+	prevTimeout := closedMemberStreamTimeout
+	closedMemberStreamTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { closedMemberStreamTimeout = prevTimeout })
+
+	f := newClosedFactsTLSFixture(t)
+	mod := &closedTestModule{
+		name: "hang",
+		streamFn: func(ctx context.Context, _ Config, _ []byte, _ http.ResponseWriter) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	}
+	server, _ := closedExtensionTestMember(t, f, []Module{mod}, []string{f.serverKey, f.requesterKey}, nil)
+	callerDir := t.TempDir()
+	writeMemberIdentity(t, f, callerDir, closedStatusPort(t), f.requesterPair)
+
+	var statusErr *enrollment.StatusError
+	err := StreamClosedMember(t.Context(), Config{DataDir: callerDir}, "https://"+server.Addr(), f.serverKey, "hang", []byte("wait"), io.Discard)
+	if !errors.As(err, &statusErr) || statusErr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("pre-header stream timeout = %v, want 503", err)
+	}
+}
+
+func TestDiscoverClusterPeersLivePruningAndFallbackWithoutLeader(t *testing.T) {
 	f := newClosedFactsTLSFixture(t)
 	data := writeStatusRaft(t, statusIdentity(9, "127.0.0.1:9911", 0), fixtureMembers(), map[string]string{"dqlite-lock": ""})
 	listen := "127.0.0.1:19443"
@@ -362,7 +415,7 @@ func TestDiscoverClusterPeersLiveAndFallbackWithoutLeader(t *testing.T) {
 	t.Cleanup(func() { clusterPeerDiscoveryFetch = prev })
 
 	// Fallback when no DB leader / discovery is reachable.
-	clusterPeerDiscoveryFetch = func(context.Context, clusterStatus, string, string, time.Duration) ([]enrollment.ClusterMember, bool) {
+	clusterPeerDiscoveryFetch = func(context.Context, Config, clusterStatus, string, string, time.Duration) ([]enrollment.ClusterMember, bool) {
 		return nil, false
 	}
 	peers, err := DiscoverClusterPeers(t.Context(), cfg, 2*time.Second)
@@ -379,20 +432,98 @@ func TestDiscoverClusterPeersLiveAndFallbackWithoutLeader(t *testing.T) {
 		t.Fatalf("self peer = %+v, want key %s", peers[1], f.requesterKey)
 	}
 
-	// Live discovery populates every peer's EnrollmentOrigin and KeyFingerprint.
-	clusterPeerDiscoveryFetch = func(context.Context, clusterStatus, string, string, time.Duration) ([]enrollment.ClusterMember, bool) {
+	// Live discovery replaces cached membership, pruning removed member 11 and adding member 13.
+	clusterPeerDiscoveryFetch = func(context.Context, Config, clusterStatus, string, string, time.Duration) ([]enrollment.ClusterMember, bool) {
 		return []enrollment.ClusterMember{
 			{ID: 7, Address: "127.0.0.1:9910", Role: "voter", EnrollmentOrigin: "https://127.0.0.1:29443", KeyFingerprint: f.serverKey},
 			{ID: 9, Address: "127.0.0.1:9911", Role: "voter", EnrollmentOrigin: "https://" + listen, KeyFingerprint: f.requesterKey},
-			{ID: 11, Address: "127.0.0.1:9912", Role: "voter", EnrollmentOrigin: "https://127.0.0.1:39443", KeyFingerprint: f.otherKey},
+			{ID: 13, Address: "127.0.0.1:9913", Role: "voter", EnrollmentOrigin: "https://127.0.0.1:39443", KeyFingerprint: f.otherKey},
 		}, true
 	}
 	live, err := DiscoverClusterPeers(t.Context(), cfg, 2*time.Second)
 	if err != nil {
 		t.Fatalf("live DiscoverClusterPeers: %v", err)
 	}
-	if len(live) != 3 || live[0].KeyFingerprint != f.serverKey || live[0].EnrollmentOrigin != "https://127.0.0.1:29443" ||
+	if len(live) != 3 || live[0].ID != 7 || live[1].ID != 9 || live[2].ID != 13 ||
+		live[0].KeyFingerprint != f.serverKey || live[0].EnrollmentOrigin != "https://127.0.0.1:29443" ||
 		live[2].KeyFingerprint != f.otherKey || live[2].EnrollmentOrigin != "https://127.0.0.1:39443" {
-		t.Fatalf("live peers = %+v", live)
+		t.Fatalf("live peers = %+v, want IDs [7,9,13] with member 11 pruned", live)
+	}
+}
+
+func TestDiscoverClusterPeersStoppedSelfUsesPeerQuorumDiscovery(t *testing.T) {
+	f, session := newClosedDiscoveryRouteFixture(t)
+	peerServer, err := newClosedFactsEnrollmentServer(f.bundle, session, Config{}, slog.New(slog.DiscardHandler), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := peerServer.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = peerServer.Close(ctx)
+	})
+	peerOrigin := "https://" + peerServer.Addr()
+
+	// Self (member 9) has a stopped local enrollment listener, a persisted
+	// transport_policy.json, and join config pointing to the live peer.
+	data := writeStatusRaft(t, statusIdentity(9, "127.0.0.1:9911", 0), fixtureMembers(), map[string]string{"dqlite-lock": ""})
+	writeMemberIdentity(t, f, data, closedStatusPort(t), f.requesterPair)
+	selfCfg := Config{DataDir: data, DBPath: filepath.Join(data, "gpuworks.db")}
+	joinDir := selfCfg.DBPath + ".join"
+	if err := os.MkdirAll(joinDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, requesterKeyPEM := memberPEM(t, f.requesterPair)
+	if err := os.WriteFile(filepath.Join(joinDir, "member.key"), requesterKeyPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	joinCfg := `{"cluster_id":"` + f.bundle.info.ClusterID + `","ca_fingerprint":"` + f.bundle.info.CAFingerprint + `","protocol":1,"address":"127.0.0.1:9911","key_fingerprint":"` + f.requesterKey + `","enrollment_url":"` + peerOrigin + enrollmentCertificatePath + `"}`
+	if err := os.WriteFile(filepath.Join(joinDir, "config.json"), []byte(joinCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	allowed := []string{f.serverKey, f.requesterKey, f.otherKey}
+	sort.Strings(allowed)
+	policy := identity.TransportPolicy{
+		ClusterID:     f.bundle.info.ClusterID,
+		CAFingerprint: f.bundle.info.CAFingerprint,
+		Revision:      1,
+		AllowedKeys:   allowed,
+		RevokedKeys:   []string{},
+	}
+	policyPath, _, err := ClusterTransportPolicyPath(selfCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(policyPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := identity.PublishTransportPolicy(policyPath, 0, policy); err != nil {
+		t.Fatal(err)
+	}
+
+	// Disable statusQuorumFetch so peer discovery must come from
+	// FetchClusterQuorumDiscovery via local transport_policy.json.
+	prevQuorum := statusQuorumFetch
+	statusQuorumFetch = func(context.Context, clusterStatus, time.Duration) (enrollment.ClusterQuorumFacts, bool) {
+		return enrollment.ClusterQuorumFacts{}, false
+	}
+	t.Cleanup(func() { statusQuorumFetch = prevQuorum })
+
+	peers, err := DiscoverClusterPeers(t.Context(), selfCfg, 5*time.Second)
+	if err != nil {
+		t.Fatalf("DiscoverClusterPeers with stopped self: %v", err)
+	}
+	if len(peers) != 3 {
+		t.Fatalf("peers = %+v, want 3", peers)
+	}
+	byID := map[uint64]ClusterPeerEndpoint{}
+	for _, p := range peers {
+		byID[p.ID] = p
+	}
+	if byID[7].KeyFingerprint != f.serverKey || byID[9].KeyFingerprint != f.requesterKey || !byID[9].Self || byID[11].KeyFingerprint != f.otherKey {
+		t.Fatalf("stopped-self discovered peers = %+v, want real peer key fingerprints", peers)
 	}
 }

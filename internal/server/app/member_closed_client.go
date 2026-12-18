@@ -10,6 +10,7 @@ import (
 	"sort"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
 	"gpuworks.ai/gpuworks/internal/server/enrollment"
 )
 
@@ -149,7 +150,32 @@ func ClusterUpgradeStepOnPeer(ctx context.Context, cfg Config, peerOrigin, peerK
 // tests may replace it.
 var clusterPeerDiscoveryFetch = fetchClusterPeerMembers
 
-func fetchClusterPeerMembers(ctx context.Context, report clusterStatus, ownKey, selfOrigin string, timeout time.Duration) ([]enrollment.ClusterMember, bool) {
+func discoveryPeerOrigins(report clusterStatus, selfOrigin string) []string {
+	var origins []string
+	add := func(origin string) {
+		if origin == "" || origin == selfOrigin || !enrollment.CanonicalEnrollmentOrigin(origin) {
+			return
+		}
+		for _, existing := range origins {
+			if existing == origin {
+				return
+			}
+		}
+		origins = append(origins, origin)
+	}
+	if origin, ok := originFromEnrollmentURL(report.joinURL); ok {
+		add(origin)
+	}
+	for _, member := range report.members {
+		if member.id == report.id {
+			continue
+		}
+		add(guessedEnrollmentOrigin(report, member.address))
+	}
+	return origins
+}
+
+func fetchClusterPeerMembers(ctx context.Context, cfg Config, report clusterStatus, ownKey, selfOrigin string, timeout time.Duration) ([]enrollment.ClusterMember, bool) {
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if enrollment.CanonicalEnrollmentOrigin(selfOrigin) && ownKey != "" {
@@ -158,6 +184,24 @@ func fetchClusterPeerMembers(ctx context.Context, report clusterStatus, ownKey, 
 			client.Close()
 			if discErr == nil && len(discovery.Members) > 0 {
 				return discovery.Members, true
+			}
+		}
+	}
+	if path, _, err := ClusterTransportPolicyPath(cfg); err == nil {
+		if policy, err := identity.LoadTransportPolicy(path); err == nil && len(policy.AllowedKeys) > 0 {
+			for _, origin := range discoveryPeerOrigins(report, selfOrigin) {
+				if callCtx.Err() != nil {
+					return nil, false
+				}
+				client, err := enrollment.NewClient(origin+enrollmentCertificatePath, report.clusterID, report.pin, report.protocol)
+				if err != nil {
+					continue
+				}
+				discovery, _, discErr := client.FetchClusterQuorumDiscovery(callCtx, report.cert, report.key, policy.AllowedKeys)
+				client.Close()
+				if discErr == nil && len(discovery.Members) > 0 {
+					return discovery.Members, true
+				}
 			}
 		}
 	}
@@ -193,42 +237,39 @@ func DiscoverClusterPeers(ctx context.Context, cfg Config, timeout time.Duration
 	if selfOrigin == "" && report.enrollmentListen != "" {
 		selfOrigin = "https://" + report.enrollmentListen
 	}
-	byID := make(map[uint64]ClusterPeerEndpoint, len(report.members))
-	for _, member := range report.members {
-		ep := ClusterPeerEndpoint{
-			ID:      member.id,
-			Address: member.address,
-			Role:    member.role,
-			Self:    member.id == report.id,
-		}
-		if ep.Self {
-			ep.EnrollmentOrigin = selfOrigin
-			ep.KeyFingerprint = ownKey
-		} else {
-			ep.EnrollmentOrigin = guessedEnrollmentOrigin(report, member.address)
-		}
-		byID[member.id] = ep
-	}
-	if discovered, ok := clusterPeerDiscoveryFetch(ctx, report, ownKey, selfOrigin, timeout); ok {
+	var byID map[uint64]ClusterPeerEndpoint
+	if discovered, ok := clusterPeerDiscoveryFetch(ctx, cfg, report, ownKey, selfOrigin, timeout); ok && len(discovered) > 0 {
+		byID = make(map[uint64]ClusterPeerEndpoint, len(discovered))
 		for _, member := range discovered {
-			ep := byID[member.ID]
-			ep.ID = member.ID
-			ep.Self = member.ID == report.id
-			if member.Address != "" {
-				ep.Address = member.Address
+			ep := ClusterPeerEndpoint{
+				ID:               member.ID,
+				Address:          member.Address,
+				Role:             member.Role,
+				Self:             member.ID == report.id,
+				EnrollmentOrigin: member.EnrollmentOrigin,
+				KeyFingerprint:   member.KeyFingerprint,
 			}
-			if member.Role != "" {
-				ep.Role = member.Role
-			}
-			if member.EnrollmentOrigin != "" {
-				ep.EnrollmentOrigin = member.EnrollmentOrigin
-			} else if ep.EnrollmentOrigin == "" && !ep.Self && ep.Address != "" {
+			if ep.EnrollmentOrigin == "" && !ep.Self && ep.Address != "" {
 				ep.EnrollmentOrigin = guessedEnrollmentOrigin(report, ep.Address)
 			}
-			if member.KeyFingerprint != "" {
-				ep.KeyFingerprint = member.KeyFingerprint
-			}
 			byID[member.ID] = ep
+		}
+	} else {
+		byID = make(map[uint64]ClusterPeerEndpoint, len(report.members))
+		for _, member := range report.members {
+			ep := ClusterPeerEndpoint{
+				ID:      member.id,
+				Address: member.address,
+				Role:    member.role,
+				Self:    member.id == report.id,
+			}
+			if ep.Self {
+				ep.EnrollmentOrigin = selfOrigin
+				ep.KeyFingerprint = ownKey
+			} else {
+				ep.EnrollmentOrigin = guessedEnrollmentOrigin(report, member.address)
+			}
+			byID[member.id] = ep
 		}
 	}
 	if self, ok := byID[report.id]; ok {
