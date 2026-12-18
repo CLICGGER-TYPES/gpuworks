@@ -671,7 +671,6 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `apikey_scope.go` `dropDeploymentGrants`（c）：删除部署的事务里删掉点名它的范围，并读出受影响 key 的前缀。
 - `auth.go` `ListAPIKeysAcrossTenants`（a）：监控按 id 取 key 的名字、启动提示看有没有可用的 key、用量分析的整台安装视图（`GET /api/v1/analytics/usage`）给 key 取名字；各 key 的用量（`GET /api/v1/analytics/key-usage`）只列调用方租户的 key（`TenantStore.ListAPIKeys`）。
 - `auth.go` `apiKeyByPrefix`（b）：网关按请求出示的前缀找没有吊销的 key，那时还不知道它的租户；找到之后按 key 的租户读属主（决策 4）。
-- `batch_file_digests.go` `BatchFileDigestsAcrossTenants`（a）：控制面集群成员的物料同步列出所有租户已记下摘要的批处理文件（ADR 0120 决策 1.2）。
 - `batch_file_digests.go` `BatchFilesWithoutDigest`（c）：持有字节的成员按本机磁盘上的文件 id 找出还没记摘要的存量文件行（ADR 0120 决策 1 的存量接管）。
 - `batch_file_digests.go` `TakeOverBatchFileDigest`（c）：同上，按 id 记下摘要，只有第一个成员写入。
 - `batches.go` `AppendBatchResultSegment`（c）：执行器按 id 为运行中的批处理追加已复制的部分结果段（ADR 0120 决策 1.4）；行经批处理所在租户的句柄写。
@@ -702,7 +701,6 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `bootstrap_api_key.go` `EnsureDefaultAPIKey`（c）：启动时整台安装没有任何 key 才建默认 key；默认 key 没有属主，经默认租户的句柄写。
 - `catalog_package_gc.go` `readCompleteCatalogPackageReferences`（c）：目录包回收在写屏障之后读所有租户的部署与实例引用的包。
 - `catalog_package_references.go` `ReferencedCatalogPackageDigests`（c）：目录包回收读所有部署与实例引用的包。
-- `catalog_package_references_complete.go` `CompleteCatalogPackageReferences`（c）：同上，完整清单。
 - `cross_tenant_credentials.go` `deleteSessionByHash`（b）：登出按出示的会话哈希删掉这一个会话。
 - `cross_tenant_credentials.go` `deleteSignInTicket`（b）：按哈希用掉一张登录票据（兑换与丢弃）。
 - `cross_tenant_credentials.go` `platformTokenByHash`（b）：按哈希找平台令牌，再在它的租户里读属主。
@@ -809,9 +807,12 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `list_joins.go` `RoutingInstances`（c）：网关路由表的实例快照，读所有租户的实例（决策 6）。
 - `list_joins.go` `recentScheduleEventsQuery`（c）：`RecentLatestScheduleEvents` 的语句，调度看板读窗口内的调度事件。
 - `managed_dir_groups.go` `ReleasedManagedDirGroups`（c）：托管目录回收读还在用的组。
-- `material_consumer_reads.go` `BatchResultSegmentRows`（c）：集群成员要持有的文件：读所有租户运行中批处理的已复制结果段（ADR 0120 决策 1.4）。
-- `material_consumer_reads.go` `BenchmarkDetailRows`（c）：集群成员要持有的文件：读所有租户的负载点引用的明细文件。
-- `material_consumer_reads.go` `BenchmarkTokenizerRows`（c）：同上，所有租户的运行引用的 tokenizer。
+- `material_incremental_reads.go` `BatchFileRowsSince`（a）：控制面集群成员的物料同步按分页或水位列出所有租户已记下摘要的批处理文件（ADR 0120 决策 1.2、ADR 0148 决策 4）。
+- `material_incremental_reads.go` `BatchResultSegmentRowsSince`（c）：集群成员要持有的文件：按分页或水位读所有租户运行中批处理的已复制结果段（ADR 0120 决策 1.4、ADR 0148 决策 4）。
+- `material_incremental_reads.go` `BenchmarkDetailRowsSince`（c）：集群成员要持有的文件：按分页或水位读所有租户的负载点引用的明细文件（ADR 0148 决策 4）。
+- `material_incremental_reads.go` `BenchmarkTokenizerRowsSince`（c）：同上，所有租户的运行引用的 tokenizer。
+- `material_incremental_reads.go` `CatalogPackageRowsSince`（c）：同上，所有租户的部署与实例引用的目录包（ADR 0148 决策 4）。
+- `material_incremental_reads.go` `MaterialTableCounts`（c）：物料增量推导经索引统计各表引用行数，以识别删除与补填（ADR 0148 决策 4）。
 - `model_delete.go` `modelReferences`（c）：删除模型前读引用它的部署（决策 6、7）。
 - `model_eviction.go` `modelFilesInUse`（c）：淘汰模型文件前读在用它的实例。
 - `model_file_retract.go` `retractMissingModelFiles`（c）：agent 上报模型路径缺失后收回节点上实例读的模型文件。

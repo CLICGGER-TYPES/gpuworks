@@ -57,6 +57,10 @@ type materialCompletion struct {
 	// timestamps for visible degradation reporting and metrics (ADR 0148
 	// decision 6).
 	gaps materialsync.GapTracker
+	// wantedCache keeps per-table watermarks and cached rows so derivations
+	// read only changed rows between periodic full reads and sweep re-checks
+	// read only the delta (ADR 0148 decision 4).
+	wantedCache materialWantedCache
 }
 
 // materialFullSyncTicks is how many ticks of the replication loop make one
@@ -258,16 +262,10 @@ type materialCompletionIO struct {
 // data-class files from it. An error means the wanted set could not be
 // derived, and nothing was done; the result keeps the last one.
 func (c *materialCompletion) completeMaterials(ctx context.Context, env materialCompletionIO) (materialCompletionResult, error) {
-	var wanted materialWanted
-	err := env.st.WithMaterialReadTx(ctx, func(tx *store.MaterialReadTx) error {
-		var err error
-		wanted, err = materialWantedAt(ctx, tx)
-		return err
-	})
+	wanted, err := c.deriveWanted(ctx, env.st, nil)
 	if err != nil {
 		return materialCompletionResult{}, fmt.Errorf("derive the wanted material set: %w", err)
 	}
-	c.remember(wanted)
 	result := materialCompletionResult{Wanted: wanted, Steps: map[materialsync.Step]int{}}
 	root, err := filepath.EvalSymlinks(env.dataDir)
 	if err != nil {

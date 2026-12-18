@@ -15,11 +15,18 @@ type BatchFileDigest struct {
 // BatchFileDigestsAcrossTenants lists every batch file whose digest is
 // recorded, for a control-plane member's material pass: the batch files are
 // material it lists, or records as pending when it has not received them
-// (ADR 0120 decision 1.2). Only the two columns are read.
+// (ADR 0120 decision 1.2). Only the three columns are read, in bounded indexed
+// keyset pages.
 func (s *Store) BatchFileDigestsAcrossTenants(ctx context.Context) ([]BatchFileDigest, error) {
-	var rows []BatchFileDigest
-	err := acrossTenants(s.reader().WithContext(ctx)).db.Model(&BatchFile{}).Select("id", "sha256", "bytes").Where("sha256 <> ''").Order("id").Scan(&rows).Error
-	return rows, err
+	paged, _, _, err := s.BatchFileRowsSince(ctx, MaterialBatchWatermark{})
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]BatchFileDigest, len(paged))
+	for i, r := range paged {
+		rows[i] = BatchFileDigest{ID: r.ID, SHA256: r.SHA256, Bytes: r.Bytes}
+	}
+	return rows, nil
 }
 
 // batchFileTakeOverChunk bounds the ids of one lookup of files without a

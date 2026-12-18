@@ -41,19 +41,10 @@ func (o materialHolderOpening) open(ctx context.Context) error {
 	if o.holders == nil || o.holders.opened() {
 		return nil
 	}
-	read := o.read
-	if read == nil {
-		read = o.store.WithMaterialReadTx
-	}
-	var wanted materialWanted
-	if err := read(ctx, func(tx *store.MaterialReadTx) error {
-		var err error
-		wanted, err = materialWantedAt(ctx, tx)
-		return err
-	}); err != nil {
+	wanted, err := o.completion.deriveWanted(ctx, o.store, o.read)
+	if err != nil {
 		return fmt.Errorf("derive the wanted material set: %w", err)
 	}
-	o.completion.remember(wanted)
 	copies := &materialCopySweep{holders: o.holders, clusterID: o.clusterID, self: o.self}
 	if _, err := o.completion.sweepCanonicalCopies(ctx, o.store, o.dataDir, wanted, time.Now(), copies); err != nil {
 		return fmt.Errorf("remove the canonical copies no member may read: %w", err)

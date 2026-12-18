@@ -242,21 +242,31 @@ func (c *materialCompletion) sweepWith(ctx context.Context, st *store.Store, dat
 		}
 		return nil, nil
 	}
-	var fresh materialWanted
-	if err := st.WithMaterialReadTx(ctx, func(tx *store.MaterialReadTx) error {
-		var err error
-		fresh, err = materialWantedAt(ctx, tx)
-		return err
-	}); err != nil {
-		return nil, fmt.Errorf("check removals against the rows: %w", err)
+	// Check removals against a fresh read-only transaction before deleting,
+	// reading only rows added or updated since wanted was derived instead of
+	// re-deriving every table (ADR 0148 decision 4). Secret copies and legacy
+	// peer-private replica files are never saved by data rows.
+	needsRowCheck := false
+	for _, name := range decided {
+		if digest, isCopy := materialCopyDigest(name); isCopy {
+			if !secret[digest] {
+				needsRowCheck = true
+				break
+			}
+			continue
+		}
+		if !strings.HasPrefix(name, materialCopiesDirectory+"/") {
+			needsRowCheck = true
+			break
+		}
 	}
-	named := make(map[string]bool, 2*len(fresh.Items)+len(fresh.Named))
-	for _, item := range fresh.Items {
-		named[item.Path] = true
-		named[item.Key] = true
-	}
-	for _, name := range fresh.Named {
-		named[name] = true
+	var named map[string]bool
+	if needsRowCheck {
+		var checkErr error
+		named, checkErr = c.checkRemovalsAgainstRows(ctx, st, wanted, decided)
+		if checkErr != nil {
+			return nil, fmt.Errorf("check removals against the rows: %w", checkErr)
+		}
 	}
 	// A copy stays when a row names its key by now, when it is kept, or when
 	// a push held it for a majority write since this cleanup began: that

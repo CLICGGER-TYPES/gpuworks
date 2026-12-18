@@ -46,9 +46,26 @@ type materialRowSource interface {
 	BatchResultSegmentRows(context.Context) ([]store.BatchResultSegment, error)
 }
 
+// materialIncrementalRowSource extends materialRowSource with indexed
+// keyset-paginated watermark reads and partial-index row counts used by the
+// incremental wanted-set cache (ADR 0148 decision 4).
+type materialIncrementalRowSource interface {
+	materialRowSource
+	MaterialTableCounts(context.Context) (store.MaterialTableCounts, error)
+	OfflineImageBlobRowsSince(context.Context, store.MaterialTableWatermark) ([]store.MaterialImageRow, store.MaterialTableWatermark, error)
+	CatalogPackageRowsSince(context.Context, store.CatalogPackageSource, store.MaterialTableWatermark) ([]store.MaterialCatalogPackageRow, store.MaterialTableWatermark, error)
+	BenchmarkDetailRowsSince(context.Context, store.MaterialTableWatermark) ([]store.MaterialBenchmarkPointRow, store.MaterialTableWatermark, error)
+	ModelLogoRowsSince(context.Context, store.MaterialTableWatermark) ([]store.MaterialModelLogoRow, store.MaterialTableWatermark, error)
+	BenchmarkTokenizerRowsSince(context.Context, store.MaterialTableWatermark) ([]store.MaterialBenchmarkRunRow, store.MaterialTableWatermark, error)
+	BatchFileRowsSince(context.Context, store.MaterialBatchWatermark) ([]store.MaterialBatchFileRow, store.MaterialBatchWatermark, bool, error)
+	BatchResultSegmentRowsSince(context.Context, store.MaterialBatchWatermark) ([]store.MaterialBatchResultSegmentRow, store.MaterialBatchWatermark, bool, error)
+}
+
 var (
-	_ materialRowSource = (*store.Store)(nil)
-	_ materialRowSource = (*store.MaterialReadTx)(nil)
+	_ materialRowSource            = (*store.Store)(nil)
+	_ materialRowSource            = (*store.MaterialReadTx)(nil)
+	_ materialIncrementalRowSource = (*store.Store)(nil)
+	_ materialIncrementalRowSource = (*store.MaterialReadTx)(nil)
 )
 
 // MaterialRowFault is one replicated row the material code leaves out
@@ -218,15 +235,133 @@ func batchResultSegmentDigests(ctx context.Context, st materialRowSource) ([]sto
 	out := make([]store.BatchFileDigest, 0, len(rows))
 	var faults []MaterialRowFault
 	for _, seg := range rows {
-		if !validMaterialDigest(seg.SHA256) || seg.Bytes <= 0 {
-			faults = append(faults, MaterialRowFault{
-				Class:  MaterialBatchFile,
-				Row:    fmt.Sprintf("batch result segment %s#%d", seg.BatchID, seg.Seq),
-				Reason: "the row has no valid segment digest and size",
-			})
+		file, fault := classifyBatchResultSegmentRow(seg.BatchID, seg.Seq, seg.SHA256, seg.Bytes)
+		if fault != nil {
+			faults = append(faults, *fault)
 			continue
 		}
-		out = append(out, store.BatchFileDigest{ID: batch.SegmentFileName(seg.SHA256), SHA256: seg.SHA256, Bytes: seg.Bytes})
+		out = append(out, file)
 	}
 	return out, faults, nil
+}
+
+// Incremental and paginated row readers below are the single gateway through
+// which materialWantedCache reads replicated rows (budget
+// material_row_reads_outside_rows). Each applies the exact same row-alone
+// fault classification as the full-slice readers above.
+
+func readMaterialTableCounts(ctx context.Context, st materialIncrementalRowSource) (store.MaterialTableCounts, error) {
+	return st.MaterialTableCounts(ctx)
+}
+
+func offlineImageMaterialRowsSince(ctx context.Context, st materialIncrementalRowSource, wm store.MaterialTableWatermark) ([]store.MaterialImageRow, store.MaterialTableWatermark, error) {
+	return st.OfflineImageBlobRowsSince(ctx, wm)
+}
+
+func catalogPackageMaterialRowsSince(ctx context.Context, st materialIncrementalRowSource, source store.CatalogPackageSource, wm store.MaterialTableWatermark) ([]store.MaterialCatalogPackageRow, store.MaterialTableWatermark, error) {
+	return st.CatalogPackageRowsSince(ctx, source, wm)
+}
+
+func benchmarkDetailMaterialRowsSince(ctx context.Context, st materialIncrementalRowSource, wm store.MaterialTableWatermark) ([]store.MaterialBenchmarkPointRow, store.MaterialTableWatermark, error) {
+	return st.BenchmarkDetailRowsSince(ctx, wm)
+}
+
+func modelLogoMaterialRowsSince(ctx context.Context, st materialIncrementalRowSource, wm store.MaterialTableWatermark) ([]store.MaterialModelLogoRow, store.MaterialTableWatermark, error) {
+	return st.ModelLogoRowsSince(ctx, wm)
+}
+
+func benchmarkTokenizerMaterialRowsSince(ctx context.Context, st materialIncrementalRowSource, wm store.MaterialTableWatermark) ([]store.MaterialBenchmarkRunRow, store.MaterialTableWatermark, error) {
+	return st.BenchmarkTokenizerRowsSince(ctx, wm)
+}
+
+func batchFileMaterialRowsSince(ctx context.Context, st materialIncrementalRowSource, wm store.MaterialBatchWatermark) ([]store.MaterialBatchFileRow, store.MaterialBatchWatermark, bool, error) {
+	return st.BatchFileRowsSince(ctx, wm)
+}
+
+func batchResultSegmentMaterialRowsSince(ctx context.Context, st materialIncrementalRowSource, wm store.MaterialBatchWatermark) ([]store.MaterialBatchResultSegmentRow, store.MaterialBatchWatermark, bool, error) {
+	return st.BatchResultSegmentRowsSince(ctx, wm)
+}
+
+// classifyOfflineImageRow splits one image row into either a kept image, a row
+// fault (optionally still naming a plain file cleanup must not remove).
+func classifyOfflineImageRow(id uint, blobPath, digest string, size int64) (kept bool, fault *MaterialRowFault, named string) {
+	row := fmt.Sprintf("image %d", id)
+	switch {
+	case !plainMaterialName(blobPath):
+		return false, &MaterialRowFault{Class: MaterialOfflineImage, Row: row, Reason: "offline_blob_path is not a plain file name"}, ""
+	case !validMaterialDigest(digest) || size <= 0:
+		return false, &MaterialRowFault{Class: MaterialOfflineImage, Row: row, Reason: "the row has no valid offline blob digest and size"}, blobPath
+	default:
+		return true, nil, ""
+	}
+}
+
+// classifyCatalogPackageRow converts one parsed catalog package row into its
+// digests or a row fault.
+func classifyCatalogPackageRow(row store.MaterialCatalogPackageRow) (digests []string, fault *MaterialRowFault) {
+	if row.Unreadable {
+		return nil, &MaterialRowFault{
+			Class:  MaterialCatalogPackage,
+			Row:    fmt.Sprintf("%s %d", row.Kind, row.ID),
+			Reason: "the package reference is not valid JSON or not a SHA-256",
+		}
+	}
+	return row.Digests, nil
+}
+
+// classifyBenchmarkDetailRow resolves one benchmark detail row into its detail
+// file name and published digest, or a row fault.
+func classifyBenchmarkDetailRow(id, runID uint, seq int, detailPath string) (name, digest string, fault *MaterialRowFault) {
+	resolved, ok := benchexec.DetailReferenceName(detailPath, runID, seq)
+	if !ok {
+		return "", "", &MaterialRowFault{
+			Class:  MaterialBenchmarkDetail,
+			Row:    fmt.Sprintf("benchmark point %d of run %d", id, runID),
+			Reason: "the reference is not this point's detail file",
+		}
+	}
+	d, ok := publishedDetailDigest(resolved)
+	if !ok {
+		return "", "", &MaterialRowFault{
+			Class:  MaterialBenchmarkDetail,
+			Row:    fmt.Sprintf("benchmark point %d of run %d", id, runID),
+			Reason: "the detail file has a fixed name without its digest",
+		}
+	}
+	return resolved, d, nil
+}
+
+// classifyModelLogoRow validates one model logo row into its file base name
+// and content digest, or a row fault.
+func classifyModelLogoRow(id uint, logoPath string) (name, digest string, fault *MaterialRowFault) {
+	if reason := materialReferenceShapeFault(logoPath); reason != "" {
+		return "", "", &MaterialRowFault{Class: MaterialModelLogo, Row: fmt.Sprintf("model %d", id), Reason: reason}
+	}
+	base := filepath.Base(logoPath)
+	d, ok := store.ModelLogoDigest(base)
+	if !ok {
+		return "", "", &MaterialRowFault{Class: MaterialModelLogo, Row: fmt.Sprintf("model %d", id), Reason: "the logo is not named by its content"}
+	}
+	return base, d, nil
+}
+
+// classifyBatchFileRow validates one batch file digest row.
+func classifyBatchFileRow(id string) *MaterialRowFault {
+	if !plainMaterialName(id) {
+		return &MaterialRowFault{Class: MaterialBatchFile, Row: "batch file " + strconv.Quote(id), Reason: "the id is not a plain file name"}
+	}
+	return nil
+}
+
+// classifyBatchResultSegmentRow validates one replicated partial-result
+// segment row as batch-file material (ADR 0120 decision 1.4).
+func classifyBatchResultSegmentRow(batchID string, seq int, digest string, size int64) (store.BatchFileDigest, *MaterialRowFault) {
+	if !validMaterialDigest(digest) || size <= 0 {
+		return store.BatchFileDigest{}, &MaterialRowFault{
+			Class:  MaterialBatchFile,
+			Row:    fmt.Sprintf("batch result segment %s#%d", batchID, seq),
+			Reason: "the row has no valid segment digest and size",
+		}
+	}
+	return store.BatchFileDigest{ID: batch.SegmentFileName(digest), SHA256: digest, Bytes: size}, nil
 }

@@ -66,13 +66,19 @@ func TestDeletedDeploymentTenantIndexMigration(t *testing.T) {
 		t.Fatalf("a new database's index = %q, want deleted_deployments(tenant_id)", got)
 	}
 
+	_, db274 := databaseThrough(t, 274)
+	want274 := resourceSchema(t, db274)
+	if got := want274["idx_deleted_deployments_tenant"]; got != want["idx_deleted_deployments_tenant"] {
+		t.Fatalf("schema-274 index = %q, want %q", got, want["idx_deleted_deployments_tenant"])
+	}
+
 	path, db := deletedDeploymentsBefore274(t)
 	rows := deletedDeploymentRows(t, db)
 	m := migrationByVersion(t, 274)
 	if err := migrateDB(db, []migration{m}); err != nil {
 		t.Fatal(err)
 	}
-	assertSchemaMatches(t, resourceSchema(t, db), want)
+	assertSchemaMatches(t, resourceSchema(t, db), want274)
 	if got := deletedDeploymentRows(t, db); !reflect.DeepEqual(got, rows) {
 		t.Fatalf("rows = %v, want %v", got, rows)
 	}

@@ -43,6 +43,10 @@ type materialWanted struct {
 	// tokenizer names a file that is not shaped like one a server keeps
 	// (benchrun.ManagedTokenizerRef): not material, only reported.
 	UnmanagedTokenizerRuns []uint
+	// revision links a derivation produced by materialWantedCache to the
+	// cache watermarks at that point, so sweep re-checks read only the delta
+	// since then instead of re-deriving every table (ADR 0148 decision 4).
+	revision uint64
 }
 
 // materialWantedSource is what the derivation reads: one read-only snapshot
