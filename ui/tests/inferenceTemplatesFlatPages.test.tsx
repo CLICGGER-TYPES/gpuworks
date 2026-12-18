@@ -1143,6 +1143,36 @@ test("a hypothetical AMD chip retains its architecture selector", async () => {
 });
 
 
+test("an online W7900 replaces the matching static chip without hiding other gfx1100 models", async (t) => {
+  api.inferenceTemplates = (async () => ({ items: [], page: 1, page_size: 200, total: 0 })) as never;
+  const w7900 = { vendor: "amd", key: "v1~amd~cmFkZW9uIHBybyB3NzkwMA~~gfx1100", display_name: "Radeon PRO W7900 · gfx1100", arch_id: "gfx1100" };
+  api.detectedInferenceTemplateChips = (async () => list([{ ...w7900, name: "Radeon PRO W7900" }])) as never;
+  const staticW7900 = { ...w7900, name: "AMD Radeon PRO W7900", category: "workstation-consumer", architecture: "RDNA 3", aliases: ["W7900"] };
+  const saved = { vendor: staticW7900.vendor, name: staticW7900.name, arch_id: staticW7900.arch_id };
+  const storageKey = "gpuworks.inferenceTemplates.hypotheticalChips";
+  localStorage.setItem(storageKey, JSON.stringify([saved]));
+  const resolveChip = t.mock.method(api, "resolveInferenceTemplateChip", async (params) => {
+    if (!params) return { status: "profiles", vendor_profiles: [] } as const;
+    return { status: "detected_duplicate", suggested_chip: staticW7900, suggested_detected: true } as const;
+  });
+  api.inferenceTemplateChips = (async () => list([
+    staticW7900,
+    { vendor: "amd", key: "v1~amd~cmFkZW9uIHJ4IDc5MDAgeHR4~~gfx1100", name: "AMD Radeon RX 7900 XTX", display_name: "Radeon RX 7900 XTX · gfx1100", category: "workstation-consumer", architecture: "RDNA 3", arch_id: "gfx1100" },
+  ])) as never;
+  renderList();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Manage watched chips" }));
+  const picker = within(await screen.findByRole("dialog", { name: "Manage watched chips" }));
+  const otherModel = await picker.findByRole("checkbox", { name: /RX 7900 XTX/ });
+  assert.equal(picker.getAllByRole("checkbox", { name: /W7900/ }).length, 1);
+  assert.equal(picker.getByRole("checkbox", { name: /W7900/ }).getAttribute("aria-disabled"), "true");
+  assert.equal(otherModel.getAttribute("aria-disabled") === "true", false);
+  assert.deepEqual(resolveChip.mock.calls[0]?.arguments, [{ ...saved, cc: undefined }]);
+  const watched = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+  assert.equal(watched.length, 1);
+  assert.equal(watched[0].key, w7900.key);
+});
+
 test("chip filtering sends architecture to the server and accepts Go-only predicate syntax", async () => {
   let requested: Record<string, string[]> | undefined;
   const model = { ...upstreamModel, display_title: "Go regex model", specs: [{ ...h100Spec, gpus: { vendor: "amd", name: "(?i)radeon", arch_id: "gfx1151" } }] };

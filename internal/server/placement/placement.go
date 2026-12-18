@@ -32,8 +32,9 @@ const (
 	// budget turned into spurious "exceeded wall time limit" boot failures
 	// across unrelated tests. Any script that legitimately trips 30s of wall
 	// time would have blown the step limit long before in CPU terms.
-	MaxWallTime          = 30 * time.Second
-	MaxGPUs              = 4096
+	MaxWallTime = 30 * time.Second
+	MaxGPUs     = 4096
+	// MaxNodes bounds the node count accepted by the resolver input.
 	MaxNodes             = 4096
 	MaxGPUNameBytes      = 512
 	MaxResultVariables   = 64
@@ -49,6 +50,14 @@ const (
 )
 
 var placementVariableName = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+// Contract is the topology policy carried by an inference spec. MaxNodes
+// limits the nodes in one engine launch. The resolver sees each node's GPUs.
+type Contract struct {
+	Language string    `yaml:"language" json:"language"`
+	Resolver string    `yaml:"resolver" json:"resolver"`
+	MaxNodes NodeLimit `yaml:"max_nodes,omitempty" json:"max_nodes,omitempty"`
+}
 
 // GPU is what a resolver judges: the cards one node gives the instance. A
 // multi-node instance resolves once per rank, each seeing only its own node's

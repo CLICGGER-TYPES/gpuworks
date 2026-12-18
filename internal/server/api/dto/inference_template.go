@@ -170,6 +170,7 @@ type InferenceAsset struct {
 type Placement struct {
 	Language string `json:"language"`
 	Resolver string `json:"resolver"`
+	MaxNodes int    `json:"max_nodes,omitempty"`
 }
 
 type APIContract struct {

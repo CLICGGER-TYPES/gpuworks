@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -315,6 +316,9 @@ func TestInferenceTemplateModelIDSplatCloneAndDetectedChips(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := st.DB().Create(&store.GPU{NodeID: node.ID, Index: 3, UUID: "gpu-w7900", Vendor: "amd", Name: "Radeon PRO W7900", ArchID: "gfx1100"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	h := &apiHandlers{d: Deps{Store: st}}
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("*", "acme/org/model")
@@ -339,6 +343,51 @@ func TestInferenceTemplateModelIDSplatCloneAndDetectedChips(t *testing.T) {
 		!strings.Contains(chipsRec.Body.String(), `"arch_id":"gfx1150"`) || !strings.Contains(chipsRec.Body.String(), `"arch_id":"gfx1151"`) {
 		t.Fatalf("my chips must preserve distinct arch_id values for same-name GPUs; status/body=%d %s", chipsRec.Code, chipsRec.Body.String())
 	}
+
+	const wantW7900Key = "v1~amd~cmFkZW9uIHBybyB3NzkwMA~~gfx1100"
+	var detected []dto.DetectedTemplateChip
+	if err := unmarshalList(chipsRec.Body.Bytes(), &detected); err != nil {
+		t.Fatal(err)
+	}
+	var w7900Key string
+	keys := make(map[string]bool)
+	for _, gpu := range detected {
+		if gpu.Name == "Radeon PRO W7900" {
+			w7900Key = gpu.Key
+		}
+		if gpu.Key == "" || keys[gpu.Key] {
+			t.Fatalf("detected GPU keys must be nonempty and distinct: %+v", detected)
+		}
+		keys[gpu.Key] = true
+	}
+	for _, name := range []string{"AMD Radeon PRO W7900", "W7900"} {
+		query := url.Values{"vendor": {"amd"}, "name": {name}, "arch_id": {"gfx1100"}}
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/inference-templates/chips/resolve?"+query.Encode(), nil)
+		rec := httptest.NewRecorder()
+		h.resolveTemplateChip(rec, req)
+		var resolved dto.TemplateChipResolution
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &resolved) != nil ||
+			resolved.Status != "detected_duplicate" || !resolved.SuggestedDetected ||
+			resolved.SuggestedChip == nil || resolved.SuggestedChip.Key != wantW7900Key {
+			t.Fatalf("resolve %q status/body=%d %s", name, rec.Code, rec.Body)
+		}
+	}
+
+	staticRec := httptest.NewRecorder()
+	h.listTemplateChips(staticRec, httptest.NewRequest(http.MethodGet, "/api/v1/inference-templates/chips", nil))
+	var catalog []dto.TemplateChip
+	if err := unmarshalList(staticRec.Body.Bytes(), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	for _, gpu := range catalog {
+		if gpu.Name == "AMD Radeon PRO W7900" {
+			if gpu.Key != wantW7900Key || w7900Key != wantW7900Key {
+				t.Fatalf("W7900 keys: detected=%q catalog=%q, want %q", w7900Key, gpu.Key, wantW7900Key)
+			}
+			return
+		}
+	}
+	t.Fatal("W7900 missing from chip catalog")
 }
 
 func TestInferenceTemplateImportBackfillsWeightBytesUsingDeclaredSourceOrder(t *testing.T) {
