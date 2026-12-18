@@ -90,6 +90,9 @@ func TestClosedMaterialStartupRoutesAndIdentity(t *testing.T) {
 			t.Fatalf("replica %s: response=%v body=%s err=%v", method, r, body, err)
 		}
 	}
+	if r, body, err := closedFactsRouteRequest(t, client, server, http.MethodGet, materialPackagePath+"/"+digest, ""); err != nil || r.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("package GET: response=%v body=%s err=%v", r, body, err)
+	}
 	for _, action := range []string{"verify", "materialize", "installed"} {
 		r, body, err := closedFactsRouteRequest(t, client, server, http.MethodPost, materialManifestPath+"/"+digest+"/"+action, "")
 		if err != nil || r.StatusCode != http.StatusServiceUnavailable {
@@ -104,9 +107,9 @@ func TestClosedMaterialStartupRoutesAndIdentity(t *testing.T) {
 		{http.MethodGet, materialBatchPath, http.StatusNotFound},
 		{http.MethodDelete, materialReplicaPath + "/" + digest, http.StatusMethodNotAllowed},
 		{http.MethodGet, materialReplicaPath + "/invalid", http.StatusNotFound},
+		{http.MethodGet, materialPackagePath + "/invalid", http.StatusNotFound},
 		{http.MethodPost, materialManifestPath + "/" + digest + "/unknown", http.StatusNotFound},
 		{http.MethodPost, "/_cluster/unknown", http.StatusNotFound},
-		{http.MethodPost, "/_cluster/bootstrap-secrets", http.StatusNotFound},
 		{http.MethodGet, "/api/v1/settings", http.StatusNotFound},
 	} {
 		r, body, err := closedFactsRouteRequest(t, client, server, probe.method, probe.path, "")
@@ -233,7 +236,7 @@ func TestClosedMaterialStartupTransitionsToRealReceiver(t *testing.T) {
 	// Use the production replacement path, retaining the published origin and identity.
 	bundle := *f.bundle
 	bundle.info.ListenAddress = before
-	requests := newMaterialRequestTracker()
+	requests := server.materialRequests
 	prepared, err := newEnrollmentServer(before, enrollmentMaterialHandlerWithTrackedReceiver(&bundle, st, http.NotFoundHandler(), nil, receiver, requests, nil), bundle.tls, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -244,27 +247,20 @@ func TestClosedMaterialStartupTransitionsToRealReceiver(t *testing.T) {
 	if err := a.replaceClosedEnrollment(t.Context(), prepared); err != nil {
 		t.Fatal(err)
 	}
-	if err := prepared.Start(t.Context()); err != nil {
-		t.Fatal(err)
+	if a.enrollment != server || prepared.run != nil || server.materialReceiver != receiver {
+		t.Fatal("in-place swap replaced the running listener instead of updating it")
 	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if err := prepared.Close(ctx); err != nil {
-			t.Error(err)
-		}
-	})
-	r, data, err := request(prepared, body)
+	r, data, err := request(server, body)
 	if err != nil || r.StatusCode != http.StatusOK {
 		t.Fatalf("ready response=%v body=%q err=%v", r, data, err)
 	}
-	if prepared.Addr() != before || r.Header.Get("Content-Type") != materialBatchType || r.Header.Get("Cache-Control") != "no-store" || r.Header.Get("X-Gpuworks-Material-Member") != "7" {
-		t.Fatalf("ready origin/headers changed: %s %v", prepared.Addr(), r.Header)
+	if server.Addr() != before || r.Header.Get("Content-Type") != materialBatchType || r.Header.Get("Cache-Control") != "no-store" || r.Header.Get("X-Gpuworks-Material-Member") != "7" {
+		t.Fatalf("ready origin/headers changed: %s %v", server.Addr(), r.Header)
 	}
 	if err := verifyMaterialBatchBody(t.Context(), strings.NewReader(string(data)), []materialBatchItem{{Digest: digest, Bytes: int64(len(content))}}); err != nil {
 		t.Fatal(err)
 	}
-	r, _, err = request(prepared, `{"files":[{"digest":"`+missing+`","bytes":1}]}`)
+	r, _, err = request(server, `{"files":[{"digest":"`+missing+`","bytes":1}]}`)
 	if err != nil || r.StatusCode != http.StatusNotFound {
 		t.Fatalf("real missing object lost404: response=%v err=%v", r, err)
 	}

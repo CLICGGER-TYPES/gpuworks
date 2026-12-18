@@ -7,7 +7,6 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -44,7 +43,7 @@ func (c *Client) FetchSecrets(ctx context.Context, certificatePEM, keyPEM []byte
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return BootstrapSecrets{}, fmt.Errorf("material request rejected: HTTP %d", response.StatusCode)
+		return BootstrapSecrets{}, parseEnrollmentStatusError(response)
 	}
 	const maxResponse = 1 << 20
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxResponse+1))
