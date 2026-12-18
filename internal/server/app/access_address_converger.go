@@ -13,12 +13,14 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/kubemanifest"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/slurmboot"
+	"gpuworks.ai/gpuworks/internal/server/slurmcluster"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 func (a *App) wireAccessAddressConverger(
 	termStore *store.Store,
 	provSvc *provider.Service,
+	slurmMem *slurmcluster.Memory,
 	svc *accessaddress.Service,
 ) *accessaddress.Converger {
 	conv := accessaddress.NewConverger(accessaddress.ConvergerDeps{
@@ -60,7 +62,7 @@ func (a *App) wireAccessAddressConverger(
 		SessionCaps:     a.hub.SessionCaps,
 		Push:            a.hub.PushAccessAddress,
 		ReapplyEntry: func(ctx context.Context, entry accessaddress.EntrySnapshot) error {
-			return reapplyAccessAddressEntry(ctx, termStore, provSvc, entry)
+			return reapplyAccessAddressEntry(ctx, termStore, provSvc, slurmMem, entry)
 		},
 	})
 
@@ -139,7 +141,7 @@ func listAccessAddressEntries(st *store.Store) ([]accessaddress.EntrySnapshot, e
 	return out, nil
 }
 
-func reapplyAccessAddressEntry(ctx context.Context, st *store.Store, provSvc *provider.Service, entry accessaddress.EntrySnapshot) error {
+func reapplyAccessAddressEntry(ctx context.Context, st *store.Store, provSvc *provider.Service, slurmMem *slurmcluster.Memory, entry accessaddress.EntrySnapshot) error {
 	if provSvc == nil {
 		return errors.New("provider service unavailable")
 	}
@@ -174,14 +176,27 @@ func reapplyAccessAddressEntry(ctx context.Context, st *store.Store, provSvc *pr
 		if err != nil {
 			return err
 		}
-		setupURL := strings.TrimRight(c.ServerURL, "/") + "/slurm/setup.sh?token=" + url.QueryEscape(c.Token)
-		_, err = provSvc.RunSlurmSetup(ctx, target, provider.SlurmApplyRequest{
+		if slurmMem == nil {
+			return errors.New("slurm setup code store unavailable")
+		}
+		code, err := slurmMem.IssueSetupCode(c.ID)
+		if err != nil {
+			return err
+		}
+		defer slurmMem.DiscardSetupCode(code)
+		setupURL := strings.TrimRight(c.ServerURL, "/") + "/slurm/setup.sh?once=" + code
+		res, err := provSvc.RunSlurmSetup(ctx, target, provider.SlurmApplyRequest{
 			Mode:      provider.SlurmModeSetup,
 			SetupURL:  setupURL,
 			ExpectGPU: target.ExpectGPU,
 			ServerURL: c.ServerURL,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		slurmMem.Reached(c.ID, res.Reach)
+		slurmMem.SetupRan(c.ID)
+		return nil
 	default:
 		return nil
 	}

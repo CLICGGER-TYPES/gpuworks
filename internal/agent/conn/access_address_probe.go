@@ -289,12 +289,16 @@ func probePreviousAddress(ctx context.Context, prevURL string, rootCAs *x509.Cer
 		return false
 	}
 	var body struct {
-		Nonce string `json:"nonce"`
+		Kind      string `json:"kind"`
+		Proof     string `json:"proof"`
+		Key       string `json:"key"`
+		Signature string `json:"signature"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, accessAddressMaxProofBytes)).Decode(&body); err != nil {
 		return false
 	}
-	return body.Nonce == nonce
+	return (body.Kind == "single" && body.Proof != "") ||
+		(body.Kind == "member" && body.Key != "" && body.Signature != "")
 }
 
 func spkiSHA256Hex(cert *x509.Certificate) string {
@@ -384,7 +388,17 @@ func (b *bufferedConn) Read(p []byte) (int, error) {
 }
 
 func normalizeAccessAddressURL(raw string) string {
-	return proto.NormalizeServerURL(raw)
+	v := proto.NormalizeServerURL(raw)
+	if v == "" {
+		return ""
+	}
+	u, err := url.Parse(v)
+	if err != nil {
+		return v
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.ToLower(u.Host)
+	return strings.TrimRight(u.String(), "/")
 }
 
 func isHTTPSURL(raw string) bool {
@@ -398,5 +412,5 @@ func accessAddressFixCommand(stateDir, serverURL string) string {
 	if strings.TrimSpace(serverURL) == "" {
 		serverURL = "<reachable-server-url>"
 	}
-	return fmt.Sprintf("gpuworks-agent configure --state %s --server %s < token", stateDir, serverURL)
+	return fmt.Sprintf("gpuworks-agent configure --state %s --server %s < token && sudo systemctl restart gpuworks-agent", stateDir, serverURL)
 }

@@ -177,7 +177,7 @@ func buildAccessAddressResponderAndHooks(a *App, st *store.Store, ha haRuntime) 
 					Name:           adm.Address,
 					KeyFingerprint: adm.KeyFingerprint,
 					Revoked:        adm.RevokedAt != nil,
-					Voter:          true,
+					Voter:          false,
 				}
 				if members, ok := st.ConfirmedClusterMembership(memberRouteMembershipAge()); ok {
 					for _, m := range members {

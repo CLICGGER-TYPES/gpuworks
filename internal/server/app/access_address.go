@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/clustersettings"
 	"gpuworks.ai/gpuworks/internal/server/provider"
+	"gpuworks.ai/gpuworks/internal/server/slurmcluster"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -56,7 +57,24 @@ func (a *App) configureServerSettings(
 	})
 	a.settings.entryProof = responder
 	a.settings.accessAddress = svc
-	a.settings.converger = a.wireAccessAddressConverger(a.termStore, provSvc, svc)
+	if a.settings.slurm == nil {
+		a.settings.slurm = slurmcluster.New()
+	}
+	a.settings.converger = a.wireAccessAddressConverger(a.termStore, provSvc, a.settings.slurm, svc)
+}
+
+func (s *serverSettings) SlurmMemory() *slurmcluster.Memory {
+	if s == nil {
+		return nil
+	}
+	return s.slurm
+}
+
+func (s *serverSettings) NodeAccessAddressStates() map[string]string {
+	if s == nil || s.converger == nil {
+		return nil
+	}
+	return s.converger.NodeStates()
 }
 
 func countHTTPSNodes(st *store.Store, h interface{ DialedServerURL(string) string }) int {

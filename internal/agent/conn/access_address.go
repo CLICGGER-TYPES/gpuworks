@@ -132,6 +132,7 @@ type AccessAddressMigration struct {
 	reconnectFn  func()
 	workerCancel context.CancelFunc
 	workerGen    uint64
+	watching     atomic.Bool
 
 	// Pending access.address.verify replies keyed by Envelope.ID.
 	verifySeq     atomic.Uint64
@@ -411,6 +412,21 @@ func (m *AccessAddressMigration) OnDesired(desired proto.AccessAddress) {
 		return
 	}
 
+	// Do not cancel an active probe/backoff or re-probe an already-succeeded
+	// non-persistable agent on a duplicate identical access.address message.
+	if !desiredCopy.Retry && m.desired != nil &&
+		m.desired.State == proto.AccessAddressStateSet &&
+		m.desired.URL == target &&
+		slices.Equal(m.desired.Pins, desiredCopy.Pins) {
+		if m.workerCancel != nil {
+			return
+		}
+		if m.cfg.ServerSource != ServerSourceFile && m.lastStatus != nil &&
+			m.lastStatus.URL == target && m.lastStatus.ProbeOK {
+			return
+		}
+	}
+
 	m.desired = &desiredCopy
 	m.startWorkerLocked(desiredCopy)
 }
@@ -465,6 +481,13 @@ func (m *AccessAddressMigration) runProbeWorker(
 	creds Credentials,
 	waitUntil time.Time,
 ) {
+	defer func() {
+		m.mu.Lock()
+		if m.workerGen == gen {
+			m.workerCancel = nil
+		}
+		m.mu.Unlock()
+	}()
 	if d := waitUntil.Sub(m.cfg.Now()); d > 0 {
 		if !sleepCtx(ctx, d) {
 			return
@@ -493,12 +516,9 @@ func (m *AccessAddressMigration) runProbeWorker(
 			return
 		}
 		if res.Reason == proto.AccessAddressReasonRateLimited {
-			m.reportStatusIfCurrent(gen, proto.AccessAddressStatus{
-				URL:    desired.URL,
-				State:  proto.AccessAddressNodeProbeFailed,
-				Code:   proto.ErrorAgentAccessAddressProbeFailed,
-				Reason: proto.AccessAddressReasonRateLimited,
-			})
+			// 429 is transient throttling, not a probe failure: wait Retry-After
+			// and retry without reporting AGENT_ACCESS_ADDRESS_PROBE_FAILED or
+			// growing backoff.
 			wait := res.RetryAfter
 			if wait <= 0 {
 				wait = time.Second
@@ -552,16 +572,17 @@ func (m *AccessAddressMigration) runProbeWorker(
 			continue
 		}
 
-		// Step 2 & 3: re-read gpuworks-agent.conf (yield if configure ran),
-		// write access-address.json, update SERVER, jitter 0-5s, reconnect.
-		reconnect := m.commitSwitch(gen, desired.URL)
-		if reconnect == nil {
-			return
-		}
+		// Step 2 & 3: sleep 0-5s stagger BEFORE mutating disk so cancellation
+		// during jitter leaves gpuworks-agent.conf and access-address.json
+		// untouched; once commitSwitch succeeds, immediately trigger reconnect.
 		if jitter := m.cfg.Jitter(defaultSwitchJitterMax); jitter > 0 {
 			if !sleepCtx(ctx, jitter) {
 				return
 			}
+		}
+		reconnect := m.commitSwitch(gen, desired.URL)
+		if reconnect == nil {
+			return
 		}
 		reconnect()
 		return

@@ -19,6 +19,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/replicated"
 	"gpuworks.ai/gpuworks/internal/server/selfinstall"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
+	"gpuworks.ai/gpuworks/internal/server/slurmcluster"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/storagerules"
 	"gpuworks.ai/gpuworks/internal/version"
@@ -79,6 +80,7 @@ type serverSettings struct {
 	entryProof    *accessaddress.ProofResponder
 	accessAddress *accessaddress.Service
 	converger     *accessaddress.Converger
+	slurm         *slurmcluster.Memory
 }
 
 func newServerSettings(cfg Config, restart func(), snapshot func(dest string) error) *serverSettings {

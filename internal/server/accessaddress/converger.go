@@ -267,17 +267,38 @@ func (c *Converger) periodicPinRecheck(ctx context.Context) {
 	target := c.activeURL
 	ready := c.leaderReady
 	incomplete := c.hasIncompleteNodesLocked()
-	prevPins := slices.Clone(c.activePins)
 	c.mu.Unlock()
-	if !ready || target == "" || !incomplete || c.deps.RunCheck == nil {
+	if target == "" || (ready && !incomplete) || c.deps.RunCheck == nil {
 		return
 	}
 	res, pins := c.deps.RunCheck(ctx, target)
-	if !res.OK {
+	c.OnCheckResult(target, res.OK, pins)
+}
+
+// OnCheckResult updates leader readiness and pins when a check of the saved
+// access address fails (transitioning DesiredFor back to pending) or recovers
+// (marking leaderReady=true and waking a convergence sweep).
+func (c *Converger) OnCheckResult(normalizedURL string, passed bool, pins []string) {
+	norm := CanonicalURL(normalizedURL)
+	c.mu.Lock()
+	if c.activeURL == "" || norm != c.activeURL {
+		c.mu.Unlock()
 		return
 	}
-	if !slices.Equal(prevPins, pins) {
-		c.OnPinsChanged(target, pins)
+	if !passed {
+		c.leaderReady = false
+		c.mu.Unlock()
+		return
+	}
+	wasReady := c.leaderReady
+	pinsChanged := pins != nil && !slices.Equal(c.activePins, pins)
+	c.leaderReady = true
+	if pins != nil {
+		c.activePins = slices.Clone(pins)
+	}
+	c.mu.Unlock()
+	if !wasReady || pinsChanged {
+		c.signalWake()
 	}
 }
 
@@ -337,6 +358,7 @@ func (c *Converger) OnPinsChanged(normalizedURL string, pins []string) {
 }
 
 func (c *Converger) setTarget(normalizedURL string, pins []string, ready bool) {
+	normalizedURL = CanonicalURL(normalizedURL)
 	c.mu.Lock()
 	changed := c.activeURL != normalizedURL
 	c.activeURL = normalizedURL
@@ -401,23 +423,58 @@ func (c *Converger) RetryReverted(_ context.Context, nodeUUIDs []string, filterA
 		return nil, messages.NewProductError(messages.ErrorConflict, "access address is not active", nil)
 	}
 
-	desired := proto.AccessAddress{
-		State: proto.AccessAddressStateSet,
-		URL:   target,
-		Pins:  pins,
-		Retry: true,
+	type retryPlan struct {
+		uuid            string
+		refuseCode      string
+		refuseMsg       string
+		reportedReverts int
 	}
-	items := make([]RetryResultItem, 0, len(targets))
+	plans := make([]retryPlan, 0, len(targets))
+	c.mu.Lock()
 	for _, uuid := range targets {
+		p := retryPlan{uuid: uuid}
+		if n := c.nodes[uuid]; n != nil {
+			p.reportedReverts = n.ReportedReverts
+			if n.ConnectMode == "server_dial" {
+				p.refuseCode = messages.ErrorBadRequest
+				p.refuseMsg = "node uses server_dial and does not dial the access address"
+			} else if !isHTTPS(target) {
+				curURL := n.DialedURL
+				if curURL == "" {
+					curURL = n.StoredURL
+				}
+				if isHTTPS(curURL) {
+					p.refuseCode = proto.ErrorAgentAccessAddressDowngradeRefused
+					p.refuseMsg = "refusing to downgrade https node to http"
+				}
+			}
+		}
+		plans = append(plans, p)
+	}
+	c.mu.Unlock()
+
+	items := make([]RetryResultItem, 0, len(plans))
+	for _, p := range plans {
+		if p.refuseCode != "" {
+			items = append(items, RetryResultItem{NodeUUID: p.uuid, OK: false, Code: p.refuseCode, Message: p.refuseMsg})
+			continue
+		}
 		if c.deps.Push == nil {
-			items = append(items, RetryResultItem{NodeUUID: uuid, OK: false, Code: messages.ErrorServiceUnavailable, Message: "hub unavailable"})
+			items = append(items, RetryResultItem{NodeUUID: p.uuid, OK: false, Code: messages.ErrorServiceUnavailable, Message: "hub unavailable"})
 			continue
 		}
-		if err := c.deps.Push(uuid, desired); err != nil {
-			items = append(items, RetryResultItem{NodeUUID: uuid, OK: false, Code: messages.ErrorNodeOffline, Message: err.Error()})
+		desired := proto.AccessAddress{
+			State:           proto.AccessAddressStateSet,
+			URL:             target,
+			Pins:            pins,
+			Retry:           true,
+			ReportedReverts: p.reportedReverts,
+		}
+		if err := c.deps.Push(p.uuid, desired); err != nil {
+			items = append(items, RetryResultItem{NodeUUID: p.uuid, OK: false, Code: messages.ErrorNodeOffline, Message: err.Error()})
 			continue
 		}
-		items = append(items, RetryResultItem{NodeUUID: uuid, OK: true})
+		items = append(items, RetryResultItem{NodeUUID: p.uuid, OK: true})
 	}
 	return items, nil
 }
@@ -436,13 +493,13 @@ func (c *Converger) seedNodesFromStore() {
 	for _, r := range rows {
 		n := c.ensureNodeLocked(r.ID, r.UUID, r.Name)
 		n.ConnectMode = r.ConnectMode
-		n.StoredURL = proto.NormalizeServerURL(r.ServerURL)
+		n.StoredURL = CanonicalURL(r.ServerURL)
 		n.KubeClusterID = r.KubeClusterID
 		n.SlurmClusterID = r.SlurmClusterID
 		if c.deps.SessionOnline != nil && c.deps.SessionOnline(r.UUID) {
 			n.Online = true
 			if c.deps.DialedServerURL != nil {
-				n.DialedURL = proto.NormalizeServerURL(c.deps.DialedServerURL(r.UUID))
+				n.DialedURL = CanonicalURL(c.deps.DialedServerURL(r.UUID))
 			}
 			if c.deps.SessionCaps != nil {
 				n.HasCap = slices.Contains(c.deps.SessionCaps(r.UUID), proto.CapAccessAddress)

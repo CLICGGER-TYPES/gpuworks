@@ -22,7 +22,7 @@ type AccessAddressHooks struct {
 	// node (nil for agents without CapAccessAddress).
 	DesiredFor func(nodeUUID, dialedURL string, caps []string, status *proto.AccessAddressStatus) *proto.AccessAddress
 	// OnHello notifies the converger of a node's handshake facts and status.
-	OnHello func(nodeID uint, nodeUUID, nodeName, connectMode, dialedURL string, caps []string, status *proto.AccessAddressStatus)
+	OnHello func(nodeID uint, nodeUUID, nodeName, connectMode, dialedURL string, kubeClusterID, slurmClusterID uint, caps []string, status *proto.AccessAddressStatus)
 	// OnStatus notifies the converger when an agent sends access.address.status.
 	OnStatus func(nodeUUID string, status proto.AccessAddressStatus)
 	// OnDisconnect notifies the converger when a session leaves the hub.
@@ -83,7 +83,7 @@ func (s *Session) onAccessAddressHandshake(n *store.Node, hello proto.Hello) *pr
 		return nil
 	}
 	if hooks.OnHello != nil {
-		hooks.OnHello(n.ID, n.UUID, n.Name, hello.ConnectMode, s.dialedServerURL, s.caps, hello.AccessAddress)
+		hooks.OnHello(n.ID, n.UUID, n.Name, hello.ConnectMode, s.dialedServerURL, n.KubeClusterID, n.SlurmClusterID, s.caps, hello.AccessAddress)
 	}
 	if hooks.DesiredFor == nil || !slices.Contains(s.caps, proto.CapAccessAddress) {
 		return nil

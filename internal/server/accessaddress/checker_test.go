@@ -398,3 +398,13 @@ func TestCheckerSeveralKeysWarningAndServiceAudit(t *testing.T) {
 		t.Fatalf("expected cleared state, saved=%q pins=%v", saved, svc.Pins())
 	}
 }
+
+func TestNormalizeURLMixedCaseCanonical(t *testing.T) {
+	norm, parsed, reason, ok := NormalizeURL("HTTPS://GPU.Example.COM:8443/prefix/")
+	if !ok || reason != "" || norm != "https://gpu.example.com:8443/prefix" || parsed.Host != "gpu.example.com:8443" {
+		t.Fatalf("NormalizeURL mixed-case = (%q, %v, %q, %t)", norm, parsed, reason, ok)
+	}
+	if got := CanonicalURL("HTTP://Node-01.LOCAL:8800/"); got != "http://node-01.local:8800" {
+		t.Fatalf("CanonicalURL = %q", got)
+	}
+}

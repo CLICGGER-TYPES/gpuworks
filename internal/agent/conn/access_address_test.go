@@ -118,7 +118,7 @@ func TestAccessAddressProbeSameConnAndNoTokenBeforeVerify(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc(accessAddressEntryProofPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"nonce": r.URL.Query().Get("nonce"), "mode": "single"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"kind": "single", "proof": "deadbeef0123456789"})
 	})
 	mux.HandleFunc("/api/v1/agent/connect", func(w http.ResponseWriter, r *http.Request) {
 		serveFakeSmokeWS(t, w, r, func(h proto.Hello) {
@@ -194,7 +194,7 @@ func TestAccessAddressProbeConnectionClosedAndRateLimited(t *testing.T) {
 		attempts.Add(1)
 		w.Header().Set("Connection", "close")
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"nonce": r.URL.Query().Get("nonce")})
+		_ = json.NewEncoder(w).Encode(map[string]any{"kind": "single", "proof": "deadbeef0123456789"})
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -468,5 +468,212 @@ func TestAccessAddressSwitchRevertStrandedConfigureYieldAndBackoff(t *testing.T)
 	conf, _ := agentconf.Load(stateDir)
 	if conf.Server != "https://operator.example:8443" {
 		t.Fatalf("configure change overwritten: %q", conf.Server)
+	}
+}
+
+func TestProbePreviousAddressAcceptsRealSingleAndMemberProofs(t *testing.T) {
+	singleSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != accessAddressEntryProofPath || r.URL.Query().Get("nonce") == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"kind": "single", "proof": "abc123def456"})
+	}))
+	defer singleSrv.Close()
+	if !probePreviousAddress(t.Context(), singleSrv.URL, nil) {
+		t.Fatal("probePreviousAddress rejected valid single ProofResponse")
+	}
+
+	memberSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"kind":       "member",
+			"key":        "MCowBQYDK2VwAyEAtestkey",
+			"signature":  "testsig",
+			"generation": 1,
+			"ready":      true,
+		})
+	}))
+	defer memberSrv.Close()
+	if !probePreviousAddress(t.Context(), memberSrv.URL, nil) {
+		t.Fatal("probePreviousAddress rejected valid member ProofResponse")
+	}
+
+	bogusSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"nonce": r.URL.Query().Get("nonce")})
+	}))
+	defer bogusSrv.Close()
+	if probePreviousAddress(t.Context(), bogusSrv.URL, nil) {
+		t.Fatal("probePreviousAddress accepted non-ProofResponse body")
+	}
+}
+
+func TestAccessAddressRecordWriteFailureAbortsConfigAndJitterCancelLeavesDiskUntouched(t *testing.T) {
+	// 1. If access-address.json cannot be written, gpuworks-agent.conf must stay untouched.
+	stateDir := t.TempDir()
+	if err := agentconf.Write(stateDir, agentconf.Config{Server: "https://old.example:8443", Token: "tok-1"}); err != nil {
+		t.Fatal(err)
+	}
+	// Block access-address.json with a non-empty directory so os.Rename fails.
+	blocker := filepath.Join(stateDir, accessAddressFileName)
+	if err := os.MkdirAll(filepath.Join(blocker, "nested"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mig := NewAccessAddressMigration(AccessAddressConfig{
+		StateDir:         stateDir,
+		ServerSource:     ServerSourceFile,
+		InitialServerURL: "https://old.example:8443",
+		Jitter:           func(time.Duration) time.Duration { return 0 },
+		Probe: func(context.Context, accessAddressProbeOpts) accessAddressProbeResult {
+			return accessAddressProbeResult{OK: true}
+		},
+	})
+	reconnected := atomic.Bool{}
+	mig.BindSession(t.Context(), func(string, uint64, any) error { return nil }, Credentials{NodeToken: "tok-1"}, func() {
+		reconnected.Store(true)
+	})
+	mig.OnDesired(proto.AccessAddress{State: proto.AccessAddressStateSet, URL: "https://new.example:8443", Pins: []string{"p1"}})
+	time.Sleep(100 * time.Millisecond)
+	if reconnected.Load() {
+		t.Fatal("must not reconnect when access-address.json write fails")
+	}
+	conf, _ := agentconf.Load(stateDir)
+	if conf.Server != "https://old.example:8443" {
+		t.Fatalf("gpuworks-agent.conf modified despite access-address.json failure: %q", conf.Server)
+	}
+
+	// 2. Cancelling during switch jitter via a new TAccessAddress leaves disk untouched.
+	stateDir2 := t.TempDir()
+	if err := agentconf.Write(stateDir2, agentconf.Config{Server: "https://old.example:8443", Token: "tok-1"}); err != nil {
+		t.Fatal(err)
+	}
+	probeStarted := make(chan struct{}, 1)
+	mig2 := NewAccessAddressMigration(AccessAddressConfig{
+		StateDir:         stateDir2,
+		ServerSource:     ServerSourceFile,
+		InitialServerURL: "https://old.example:8443",
+		Jitter:           func(time.Duration) time.Duration { return 300 * time.Millisecond },
+		Probe: func(context.Context, accessAddressProbeOpts) accessAddressProbeResult {
+			select {
+			case probeStarted <- struct{}{}:
+			default:
+			}
+			return accessAddressProbeResult{OK: true}
+		},
+	})
+	mig2.BindSession(t.Context(), func(string, uint64, any) error { return nil }, Credentials{NodeToken: "tok-1"}, func() {})
+	mig2.OnDesired(proto.AccessAddress{State: proto.AccessAddressStateSet, URL: "https://new.example:8443", Pins: []string{"p1"}})
+	<-probeStarted
+	time.Sleep(50 * time.Millisecond)
+	mig2.OnDesired(proto.AccessAddress{State: proto.AccessAddressStateUnset})
+	time.Sleep(100 * time.Millisecond)
+	conf2, _ := agentconf.Load(stateDir2)
+	if conf2.Server != "https://old.example:8443" {
+		t.Fatalf("cancelled jitter still mutated config: %q", conf2.Server)
+	}
+	if _, err := os.Stat(filepath.Join(stateDir2, accessAddressFileName)); !os.IsNotExist(err) {
+		t.Fatalf("cancelled jitter left access-address.json behind: %v", err)
+	}
+}
+
+func TestAccessAddressRateLimitedSilentAndDuplicateDesiredIgnored(t *testing.T) {
+	// 1. 429 rate_limited must NOT emit AGENT_ACCESS_ADDRESS_PROBE_FAILED.
+	stateDir := t.TempDir()
+	if err := agentconf.Write(stateDir, agentconf.Config{Server: "https://old.example:8443", Token: "tok-1"}); err != nil {
+		t.Fatal(err)
+	}
+	var attempts atomic.Int32
+	var statusMu sync.Mutex
+	var statuses []proto.AccessAddressStatus
+	reconnected := make(chan struct{}, 1)
+	mig := NewAccessAddressMigration(AccessAddressConfig{
+		StateDir:         stateDir,
+		ServerSource:     ServerSourceFile,
+		InitialServerURL: "https://old.example:8443",
+		Jitter:           func(time.Duration) time.Duration { return 0 },
+		Probe: func(context.Context, accessAddressProbeOpts) accessAddressProbeResult {
+			if attempts.Add(1) == 1 {
+				return accessAddressProbeResult{Reason: proto.AccessAddressReasonRateLimited, RetryAfter: 10 * time.Millisecond}
+			}
+			return accessAddressProbeResult{OK: true}
+		},
+	})
+	mig.BindSession(t.Context(), func(tp string, _ uint64, d any) error {
+		if tp == proto.TAccessAddressStatus {
+			statusMu.Lock()
+			statuses = append(statuses, d.(proto.AccessAddressStatus))
+			statusMu.Unlock()
+		}
+		return nil
+	}, Credentials{NodeToken: "tok-1"}, func() { reconnected <- struct{}{} })
+	mig.OnDesired(proto.AccessAddress{State: proto.AccessAddressStateSet, URL: "https://new.example:8443", Pins: []string{"p1"}})
+	select {
+	case <-reconnected:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for retry after 429")
+	}
+	statusMu.Lock()
+	for _, st := range statuses {
+		if st.Code == proto.ErrorAgentAccessAddressProbeFailed {
+			t.Fatalf("429 rate_limited erroneously reported PROBE_FAILED: %+v", st)
+		}
+	}
+	statusMu.Unlock()
+
+	// 2. Duplicate identical TAccessAddress does not re-probe a succeeded non-persistable agent
+	//    and does not cancel an active probe/backoff worker.
+	var envProbes atomic.Int32
+	doneCh := make(chan struct{}, 2)
+	migEnv := NewAccessAddressMigration(AccessAddressConfig{
+		StateDir:         stateDir,
+		ServerSource:     ServerSourceEnvOverride,
+		InitialServerURL: "https://old.example:8443",
+		Probe: func(context.Context, accessAddressProbeOpts) accessAddressProbeResult {
+			envProbes.Add(1)
+			return accessAddressProbeResult{OK: true}
+		},
+	})
+	migEnv.BindSession(t.Context(), func(tp string, _ uint64, _ any) error {
+		if tp == proto.TAccessAddressStatus {
+			doneCh <- struct{}{}
+		}
+		return nil
+	}, Credentials{NodeToken: "tok-1"}, func() {})
+	desired := proto.AccessAddress{State: proto.AccessAddressStateSet, URL: "https://new.example:8443", Pins: []string{"p1"}}
+	migEnv.OnDesired(desired)
+	<-doneCh
+	migEnv.OnDesired(desired)
+	time.Sleep(50 * time.Millisecond)
+	if envProbes.Load() != 1 {
+		t.Fatalf("duplicate TAccessAddress re-probed non-persistable agent: count=%d", envProbes.Load())
+	}
+
+	// Active probe worker in backoff must not be cancelled/restarted on duplicate TAccessAddress.
+	var failProbes atomic.Int32
+	firstFail := make(chan struct{}, 1)
+	migBackoff := NewAccessAddressMigration(AccessAddressConfig{
+		StateDir:            stateDir,
+		ServerSource:        ServerSourceFile,
+		InitialServerURL:    "https://old.example:8443",
+		ProbeBackoffInitial: time.Hour,
+		Probe: func(context.Context, accessAddressProbeOpts) accessAddressProbeResult {
+			failProbes.Add(1)
+			select {
+			case firstFail <- struct{}{}:
+			default:
+			}
+			return accessAddressProbeResult{Reason: proto.AccessAddressReasonConnect}
+		},
+	})
+	migBackoff.BindSession(t.Context(), func(string, uint64, any) error { return nil }, Credentials{NodeToken: "tok-1"}, func() {})
+	migBackoff.OnDesired(desired)
+	<-firstFail
+	time.Sleep(20 * time.Millisecond)
+	migBackoff.OnDesired(desired)
+	time.Sleep(50 * time.Millisecond)
+	if failProbes.Load() != 1 {
+		t.Fatalf("duplicate TAccessAddress restarted active backoff probe: count=%d", failProbes.Load())
 	}
 }

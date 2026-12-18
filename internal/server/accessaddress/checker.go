@@ -110,40 +110,6 @@ func NewChecker(deps CheckerDeps) *Checker {
 	return &Checker{deps: deps}
 }
 
-// NormalizeURL validates and canonicalizes an access address using the exact
-// same rules as normalizeInstallServerURL (ADR 0153 decision 1).
-func NormalizeURL(raw string) (normalized string, parsed *url.URL, reason string, ok bool) {
-	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
-	if trimmed == "" {
-		return "", nil, "empty", false
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return "", nil, "not_absolute_url", false
-	}
-	scheme := strings.ToLower(u.Scheme)
-	if scheme != "http" && scheme != "https" {
-		return "", nil, "unsupported_scheme", false
-	}
-	if u.User != nil {
-		return "", nil, "userinfo_not_allowed", false
-	}
-	if u.RawQuery != "" || u.Fragment != "" {
-		return "", nil, "query_or_fragment_not_allowed", false
-	}
-	if u.Hostname() == "" {
-		return "", nil, "missing_host", false
-	}
-	if p := u.Port(); p != "" {
-		n, err := strconv.Atoi(p)
-		if err != nil || n <= 0 || n > 65535 {
-			return "", nil, "invalid_port", false
-		}
-	}
-	u.Scheme = scheme
-	return trimmed, u, "", true
-}
-
 // Check runs all 7 verification steps against rawURL within the configured
 // total timeout (10 s default).
 func (c *Checker) Check(parentCtx context.Context, rawURL string) CheckResult {

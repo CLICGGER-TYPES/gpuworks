@@ -24,6 +24,11 @@ type fakeAccessAddressServer struct {
 	retryResp    dto.AccessAddressRetryResponse
 	lastActor    string
 	proofHandled bool
+	nodeStates   map[string]string
+}
+
+func (f *fakeAccessAddressServer) NodeAccessAddressStates() map[string]string {
+	return f.nodeStates
 }
 
 func (f *fakeAccessAddressServer) Listen() dto.ServerListen { return f.listen }
@@ -268,5 +273,38 @@ func TestConsoleManifestDefaultAddressesByListenerFunction(t *testing.T) {
 				t.Fatalf("DefaultAddresses = %+v, want %+v", m.DefaultAddresses, tc.want)
 			}
 		})
+	}
+}
+
+func TestListNodesAccessAddressFilterAndDTO(t *testing.T) {
+	fake := &fakeAccessAddressServer{nodeStates: map[string]string{}}
+	rig := newTokenRig(t, func(d *Deps) { d.Server = fake })
+
+	nStay, _, err := rig.st.CreateNodePending("https-node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nConv, _, err := rig.st.CreateNodePending("conv-node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.nodeStates[nStay.UUID] = "downgrade_refused"
+	fake.nodeStates[nConv.UUID] = "converged"
+
+	rec := rig.do(rig.session, http.MethodGet, "/api/v1/nodes?page=1&page_size=20&access_address=downgrade_refused", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /nodes?access_address=downgrade_refused = %d %s", rec.Code, rec.Body)
+	}
+	var page dto.NodePage
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].UUID != nStay.UUID || page.Items[0].AccessAddressState != "downgrade_refused" {
+		t.Fatalf("filtered page items = %+v, want only %s", page.Items, nStay.UUID)
+	}
+
+	bad := rig.do(rig.session, http.MethodGet, "/api/v1/nodes?page=1&page_size=20&access_address=bogus_state", "")
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("invalid access_address filter = %d %s, want 400", bad.Code, bad.Body)
 	}
 }

@@ -33,6 +33,7 @@ const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-l
 const apiModule = await import("../src/api.ts");
 const { consoleManifestApi } = await import("../src/consoleManifest.ts");
 const { getDefaultAddress, loadConsoleManifest, resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
+const { nodeAccessAddressOf } = await import("../src/nodeSources.ts");
 const AccessAddressCard = (await import("../src/pages/settings/AccessAddressCard.tsx")).default;
 
 afterEach(() => {
@@ -208,4 +209,10 @@ test("default_addresses prefill respects unset, shared listener, and split liste
   } finally {
     consoleManifestApi.manifest = originalManifest;
   }
+});
+
+test("nodeAccessAddressOf parses ?access_address= filter query parameter", () => {
+  assert.deepEqual(nodeAccessAddressOf(new URLSearchParams("")), []);
+  assert.deepEqual(nodeAccessAddressOf(new URLSearchParams("access_address=downgrade_refused")), ["downgrade_refused"]);
+  assert.deepEqual(nodeAccessAddressOf(new URLSearchParams("access_address=reverted,probe_failed")), ["reverted", "probe_failed"]);
 });

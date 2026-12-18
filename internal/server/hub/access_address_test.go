@@ -117,8 +117,9 @@ func TestHubRecordHandshakeUpdatesServerURLOnlyWhenMatchingAccessAddress(t *test
 		t.Fatalf("non-matching hello overwrote server_url: %q", got.ServerURL)
 	}
 
-	// Dialing the saved access address updates node.ServerURL inside the handshake write.
-	s.recordHandshakeFacts(got, proto.Hello{Version: "v1", ConnectMode: "agent_dial", ServerURL: "https://vip.example:8443/"})
+	// Dialing the saved access address (even with mixed-case scheme/host) updates
+	// node.ServerURL inside the handshake write canonically.
+	s.recordHandshakeFacts(got, proto.Hello{Version: "v1", ConnectMode: "agent_dial", ServerURL: "HTTPS://VIP.EXAMPLE:8443/"})
 	got, _ = h.store.NodeByUUID(node.UUID)
 	if got.ServerURL != "https://vip.example:8443" {
 		t.Fatalf("matching hello did not update server_url: %q", got.ServerURL)

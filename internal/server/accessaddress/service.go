@@ -82,8 +82,8 @@ type RetryResultItem struct {
 	Message  string
 }
 
-// ServiceDeps wires store, checker, audit logging, and (in Commit 3) converger
-// and entry rewriters into Service without importing store or api.
+// ServiceDeps wires store, checker, audit logging, converger, and entry
+// rewriters into Service without importing store or api.
 type ServiceDeps struct {
 	Log     *slog.Logger
 	Now     func() time.Time
@@ -98,10 +98,11 @@ type ServiceDeps struct {
 	// ClearURL removes the saved access address.
 	ClearURL func(ctx context.Context) error
 
-	// Optional convergence / entry hooks (wired by Commit 3; safe when nil).
+	// Optional convergence / entry hooks (safe when nil).
 	OnSaved       func(ctx context.Context, normalizedURL string, pins []string)
 	OnCleared     func(ctx context.Context)
 	OnPinsChanged func(normalizedURL string, pins []string)
+	OnCheckResult func(normalizedURL string, passed bool, pins []string)
 	Convergence   func(ctx context.Context) ConvergenceSnapshot
 	Entries       func(ctx context.Context) []EntryStatus
 	RetryReverted func(ctx context.Context, nodeUUIDs []string, filterAll bool, expectedTotal *int) ([]RetryResultItem, error)
@@ -131,13 +132,19 @@ func NewService(deps ServiceDeps) *Service {
 }
 
 // Check runs a fresh 7-step check without saving. If url matches the currently
-// saved access address and the check passes, its observed SPKIs are merged into
-// the pin union (with audit on change).
+// saved access address, its outcome updates the converger's readiness state and
+// (on pass) merges observed SPKIs into the pin union with audit on change.
 func (s *Service) Check(ctx context.Context, rawURL string) CheckResult {
 	res := s.deps.Checker.Check(ctx, rawURL)
-	if res.OK && s.deps.ReadSaved != nil {
-		if saved, ok, err := s.deps.ReadSaved(); err == nil && ok && saved == res.URL {
-			s.mergePins(res.URL, res.ObservedPins, "check")
+	if s.deps.ReadSaved != nil {
+		if saved, ok, err := s.deps.ReadSaved(); err == nil && ok && CanonicalURL(saved) == CanonicalURL(res.URL) {
+			var pins []string
+			if res.OK {
+				pins = s.mergePins(res.URL, res.ObservedPins, "check")
+			}
+			if s.deps.OnCheckResult != nil {
+				s.deps.OnCheckResult(CanonicalURL(res.URL), res.OK, pins)
+			}
 		}
 	}
 	return res
@@ -273,7 +280,7 @@ func (s *Service) Pins() []string {
 	return pins
 }
 
-// AttachConverger connects Service's save/clear/pin/status/retry hooks to c.
+// AttachConverger connects Service's save/clear/pin/check/status/retry hooks to c.
 func (s *Service) AttachConverger(c *Converger) {
 	if c == nil {
 		return
@@ -281,6 +288,7 @@ func (s *Service) AttachConverger(c *Converger) {
 	s.deps.OnSaved = c.OnSaved
 	s.deps.OnCleared = c.OnCleared
 	s.deps.OnPinsChanged = c.OnPinsChanged
+	s.deps.OnCheckResult = c.OnCheckResult
 	s.deps.Convergence = c.Snapshot
 	s.deps.Entries = c.Entries
 	s.deps.RetryReverted = c.RetryReverted
@@ -327,8 +335,12 @@ func (s *Service) cachedOrFreshCheck(ctx context.Context, savedURL string) Check
 	s.mu.Unlock()
 
 	res := s.deps.Checker.Check(ctx, savedURL)
+	var pins []string
 	if res.OK {
-		s.mergePins(savedURL, res.ObservedPins, "status_refresh")
+		pins = s.mergePins(savedURL, res.ObservedPins, "status_refresh")
+	}
+	if s.deps.OnCheckResult != nil {
+		s.deps.OnCheckResult(CanonicalURL(savedURL), res.OK, pins)
 	}
 	s.setCachedCheck(savedURL, res, s.deps.Now())
 	return res

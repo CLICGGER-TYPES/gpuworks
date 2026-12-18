@@ -1,11 +1,26 @@
 package hub
 
 import (
+	"net/url"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+func canonicalServerURL(raw string) string {
+	v := proto.NormalizeServerURL(raw)
+	if v == "" {
+		return ""
+	}
+	u, err := url.Parse(v)
+	if err != nil {
+		return v
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.ToLower(u.Host)
+	return strings.TrimRight(u.String(), "/")
+}
 
 // recordHandshakeFacts persists what an agent's hello says about its node.
 // It runs before the node reads as online, exactly as in the single-lane path
@@ -14,9 +29,9 @@ import (
 func (s *Session) recordHandshakeFacts(n *store.Node, hello proto.Hello) {
 	matchedServerURL := ""
 	if hello.ConnectMode != "server_dial" && s.hub.accessAddress != nil && s.hub.accessAddress.ActiveURL != nil {
-		if active := proto.NormalizeServerURL(s.hub.accessAddress.ActiveURL()); active != "" {
-			if dialed := proto.NormalizeServerURL(hello.ServerURL); dialed == active && n.ServerURL != dialed {
-				matchedServerURL = dialed
+		if active := canonicalServerURL(s.hub.accessAddress.ActiveURL()); active != "" {
+			if dialed := canonicalServerURL(hello.ServerURL); dialed == active && canonicalServerURL(n.ServerURL) != active {
+				matchedServerURL = active
 			}
 		}
 	}

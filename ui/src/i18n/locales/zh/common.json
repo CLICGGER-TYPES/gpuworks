@@ -802,7 +802,7 @@
     "AGENT_ACCESS_ADDRESS_DOWNGRADE_REFUSED": "节点代理拒绝从 https 降级到 http，已保留原 https 地址。",
     "AGENT_ACCESS_ADDRESS_PROBE_FAILED": "节点代理验证新访问地址失败（{{reason}}）。",
     "AGENT_ACCESS_ADDRESS_REVERTED": "节点代理连接新访问地址超时，已回退到原地址（{{reason}}）。",
-    "AGENT_ACCESS_ADDRESS_STRANDED": "节点代理切换至新访问地址后，新旧地址均无法连通。请在节点上重新配置可达的服务端地址。",
+    "AGENT_ACCESS_ADDRESS_STRANDED": "节点代理切换至新访问地址后新旧地址均不可达。请在该节点用 configure 写入可达地址并重启 gpuworks-agent 服务。",
     "ENTRY_PROOF_NONCE_INVALID": "入口证明的随机数须为 16 到 64 位十六进制字符。",
     "IMAGE_ARCHIVE_URL_NOT_DECLARED": "该归档 URL 未声明在此镜像上，请先把它加入镜像的获取地址。",
     "QUERY_WINDOW_INVALID": "请求的时间范围无效：start 必须早于 end。",

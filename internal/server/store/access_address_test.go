@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"gorm.io/gorm"
@@ -147,5 +148,8 @@ func TestAccessAddressRewriteEntryServerURLs(t *testing.T) {
 	gotKHTTP, _ = st.KubeClusterByUUID(kHTTP.UUID)
 	if gotKHTTP.ServerURL != "https://vip.example:8443" {
 		t.Fatalf("clear modified entry server_url: %q", gotKHTTP.ServerURL)
+	}
+	if !slices.Contains(SettingKeys(), SettingAccessAddress) {
+		t.Fatal("SettingKeys() is missing SettingAccessAddress")
 	}
 }

@@ -54,12 +54,18 @@ func (c *Converger) DesiredFor(nodeUUID, dialedURL string, caps []string, status
 
 // OnHello records a node's handshake facts and optional access-address status,
 // updating incremental counts and emitting a deduped revert audit when needed.
-func (c *Converger) OnHello(nodeID uint, nodeUUID, nodeName, connectMode, dialedURL string, caps []string, status *proto.AccessAddressStatus) {
+func (c *Converger) OnHello(nodeID uint, nodeUUID, nodeName, connectMode, dialedURL string, kubeClusterID, slurmClusterID uint, caps []string, status *proto.AccessAddressStatus) {
 	var auditRevert *proto.AccessAddressStatus
 	c.mu.Lock()
 	n := c.ensureNodeLocked(nodeID, nodeUUID, nodeName)
 	n.ConnectMode = connectMode
-	n.DialedURL = proto.NormalizeServerURL(dialedURL)
+	n.DialedURL = CanonicalURL(dialedURL)
+	if kubeClusterID > 0 {
+		n.KubeClusterID = kubeClusterID
+	}
+	if slurmClusterID > 0 {
+		n.SlurmClusterID = slurmClusterID
+	}
 	n.Online = true
 	n.HasCap = slices.Contains(caps, proto.CapAccessAddress)
 	if !n.Known {
@@ -70,7 +76,8 @@ func (c *Converger) OnHello(nodeID uint, nodeUUID, nodeName, connectMode, dialed
 		auditRevert = c.applyStatusLocked(n, *status)
 	}
 	c.updateNodeStateLocked(n)
-	needReapply := n.ProbeOK && (n.KubeClusterID > 0 || n.SlurmClusterID > 0)
+	needReapply := (n.KubeClusterID > 0 || n.SlurmClusterID > 0) &&
+		(n.ProbeOK || (c.activeURL != "" && n.DialedURL == c.activeURL))
 	c.mu.Unlock()
 
 	if auditRevert != nil {
@@ -208,6 +215,23 @@ func (c *Converger) Snapshot(_ context.Context) ConvergenceSnapshot {
 	}
 }
 
+// NodeStates returns a map of node UUID -> server-derived convergence state
+// (empty map when no access address is active).
+func (c *Converger) NodeStates() map[string]string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make(map[string]string, len(c.nodes))
+	if c.activeURL == "" {
+		return out
+	}
+	for uuid, n := range c.nodes {
+		if n.State != "" {
+			out[uuid] = n.State
+		}
+	}
+	return out
+}
+
 func (c *Converger) ensureNodeLocked(id uint, uuid, name string) *nodeConvergence {
 	n, ok := c.nodes[uuid]
 	if !ok {
@@ -225,7 +249,7 @@ func (c *Converger) ensureNodeLocked(id uint, uuid, name string) *nodeConvergenc
 }
 
 func (c *Converger) applyStatusLocked(n *nodeConvergence, status proto.AccessAddressStatus) *proto.AccessAddressStatus {
-	if status.URL != "" && c.activeURL != "" && proto.NormalizeServerURL(status.URL) != c.activeURL && status.State != proto.AccessAddressNodeReverted {
+	if status.URL != "" && c.activeURL != "" && CanonicalURL(status.URL) != c.activeURL && status.State != proto.AccessAddressNodeReverted {
 		return nil
 	}
 	n.Code = status.Code

@@ -16,18 +16,32 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 )
 
+// HasActiveSwitch reports whether an unconfirmed switch is currently in its
+// Step-4 confirmation/revert window.
+func (m *AccessAddressMigration) HasActiveSwitch() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rec != nil && m.rec.ActiveSwitch && !m.rec.Stranded
+}
+
 func (m *AccessAddressMigration) commitSwitch(gen uint64, target string) func() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.workerGen != gen {
 		return nil
 	}
-	if !m.writeConfigServerLocked(target) {
+	conf, ok := m.prepareConfigWriteLocked()
+	if !ok {
 		return nil
 	}
 	reverts := 0
-	if m.rec != nil && normalizeAccessAddressURL(m.rec.Target) == target {
-		reverts = m.rec.Reverts
+	var oldRec *accessAddressRecord
+	if m.rec != nil {
+		cp := *m.rec
+		oldRec = &cp
+		if normalizeAccessAddressURL(m.rec.Target) == target {
+			reverts = m.rec.Reverts
+		}
 	}
 	prev := m.currentURL
 	rec := accessAddressRecord{
@@ -38,8 +52,19 @@ func (m *AccessAddressMigration) commitSwitch(gen uint64, target string) func() 
 		Reported:     false,
 		ActiveSwitch: true,
 	}
+	// Persist access-address.json FIRST so a crash after updating
+	// gpuworks-agent.conf never leaves the agent without its revert record.
 	if err := saveAccessAddressRecord(m.cfg.StateDir, rec); err != nil {
-		m.cfg.Log.Warn("failed to persist access-address.json", "err", err)
+		m.cfg.Log.Warn("failed to persist access-address.json; aborting switch", "err", err)
+		return nil
+	}
+	if !m.commitConfigWriteLocked(conf, target) {
+		if oldRec != nil {
+			_ = saveAccessAddressRecord(m.cfg.StateDir, *oldRec)
+		} else {
+			_ = removeAccessAddressRecord(m.cfg.StateDir)
+		}
+		return nil
 	}
 	m.rec = &rec
 	m.currentURL = target
@@ -49,45 +74,55 @@ func (m *AccessAddressMigration) commitSwitch(gen uint64, target string) func() 
 	return m.reconnectFn
 }
 
-// writeConfigServerLocked re-reads gpuworks-agent.conf, yields if configure
-// changed it since our last read/write, and otherwise writes SERVER=newURL.
-func (m *AccessAddressMigration) writeConfigServerLocked(newURL string) bool {
+// prepareConfigWriteLocked re-reads gpuworks-agent.conf and yields if
+// configure modified it since our last read/write.
+func (m *AccessAddressMigration) prepareConfigWriteLocked() (agentconf.Config, bool) {
 	if m.cfg.ServerSource != ServerSourceFile || m.cfg.StateDir == "" {
-		return false
+		return agentconf.Config{}, false
 	}
 	path := agentconf.Path(m.cfg.StateDir)
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		m.cfg.Log.Warn("access address: cannot read config before write; yielding", "err", err)
-		return false
+		return agentconf.Config{}, false
 	}
 	if len(m.lastKnownConf) > 0 && !bytes.Equal(raw, m.lastKnownConf) {
 		m.cfg.Log.Info("access address: gpuworks-agent.conf changed externally (configure); yielding")
 		m.rec = nil
 		_ = removeAccessAddressRecord(m.cfg.StateDir)
-		return false
+		return agentconf.Config{}, false
 	}
 	conf, err := agentconf.Load(m.cfg.StateDir)
 	if err != nil {
 		m.cfg.Log.Warn("access address: cannot parse config before write; yielding", "err", err)
-		return false
+		return agentconf.Config{}, false
 	}
+	return conf, true
+}
+
+func (m *AccessAddressMigration) commitConfigWriteLocked(conf agentconf.Config, newURL string) bool {
 	conf.Server = newURL
 	if err := agentconf.Write(m.cfg.StateDir, conf); err != nil {
 		m.cfg.Log.Warn("access address: failed to write updated config", "err", err)
 		return false
 	}
-	if updated, err := os.ReadFile(path); err == nil {
+	if updated, err := os.ReadFile(agentconf.Path(m.cfg.StateDir)); err == nil {
 		m.lastKnownConf = updated
 	}
 	return true
 }
 
 // WatchActiveSwitch runs Step 4 (confirm/revert/stranded) while an active
-// switch is waiting for its first Registered on the new address. If the
-// previous address answers between 10 and 20 minutes, it reverts SERVER and
-// calls cancelDial to abort the in-flight dial to the new address.
+// switch is waiting for its first Registered on the new address. It is guarded
+// so only one watcher runs at a time, and should be given a switch-lifetime
+// context (not a single dial's context) so the 30s+jitter revert probe loop
+// survives fast dial failures and reconnect backoffs.
 func (m *AccessAddressMigration) WatchActiveSwitch(ctx context.Context, cancelDial func()) {
+	if !m.watching.CompareAndSwap(false, true) {
+		return
+	}
+	defer m.watching.Store(false)
+
 	m.mu.Lock()
 	if m.rec == nil || !m.rec.ActiveSwitch {
 		m.mu.Unlock()
@@ -154,24 +189,35 @@ func (m *AccessAddressMigration) commitRevert() bool {
 		// Confirmed while revert probe was in flight; confirmation wins.
 		return false
 	}
-	prev := m.rec.Previous
-	if !m.writeConfigServerLocked(prev) {
+	conf, ok := m.prepareConfigWriteLocked()
+	if !ok {
 		return false
 	}
-	m.rec.ActiveSwitch = false
-	m.rec.Reverts++
-	m.rec.Reported = false
-	m.rec.LastReason = m.lastDialReason
+	prev := m.rec.Previous
+	oldRec := *m.rec
+	nextRec := oldRec
+	nextRec.ActiveSwitch = false
+	nextRec.Reverts++
+	nextRec.Reported = false
+	nextRec.LastReason = m.lastDialReason
 	now := m.cfg.Now()
-	switch m.rec.Reverts {
+	switch nextRec.Reverts {
 	case 1:
-		m.rec.NextTryAt = now.Add(m.cfg.RevertBackoffFirst).Unix()
+		nextRec.NextTryAt = now.Add(m.cfg.RevertBackoffFirst).Unix()
 	case 2:
-		m.rec.NextTryAt = now.Add(m.cfg.RevertBackoffSecond).Unix()
+		nextRec.NextTryAt = now.Add(m.cfg.RevertBackoffSecond).Unix()
 	default:
-		m.rec.NextTryAt = 0
+		nextRec.NextTryAt = 0
 	}
-	_ = saveAccessAddressRecord(m.cfg.StateDir, *m.rec)
+	if err := saveAccessAddressRecord(m.cfg.StateDir, nextRec); err != nil {
+		m.cfg.Log.Warn("failed to persist reverted access-address.json; aborting revert", "err", err)
+		return false
+	}
+	if !m.commitConfigWriteLocked(conf, prev) {
+		_ = saveAccessAddressRecord(m.cfg.StateDir, oldRec)
+		return false
+	}
+	m.rec = &nextRec
 	m.currentURL = normalizeAccessAddressURL(prev)
 	m.immediateReconnect = true
 	m.cfg.Log.Warn("reverted access address to previous server", "code", proto.ErrorAgentAccessAddressReverted, "target", m.rec.Target, "previous", prev, "reverts", m.rec.Reverts, "reason", m.rec.LastReason)

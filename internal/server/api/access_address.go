@@ -8,8 +8,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/slurmcluster"
 )
 
 func (a *apiHandlers) accessAddressRoutes(r chi.Router) {
@@ -30,6 +32,74 @@ type AccessAddressManager interface {
 	ClearAccessAddress(ctx context.Context, actor string) error
 	RetryAccessAddressReverted(ctx context.Context, req dto.AccessAddressRetryRequest, actor string) (dto.AccessAddressRetryResponse, error)
 	ServeEntryProof(w http.ResponseWriter, r *http.Request)
+}
+
+// SlurmMemoryProvider is an optional interface implemented by ServerSettings
+// so app and api share one slurmcluster.Memory instance (for one-time setup
+// codes and SetupRan/Reached recording during cloud Slurm auto-reapply).
+type SlurmMemoryProvider interface {
+	SlurmMemory() *slurmcluster.Memory
+}
+
+func (a *apiHandlers) resolveSlurmMemory() *slurmcluster.Memory {
+	if p, ok := a.serverSettings().(SlurmMemoryProvider); ok && p.SlurmMemory() != nil {
+		return p.SlurmMemory()
+	}
+	return slurmcluster.New()
+}
+
+// AccessAddressNodeStatesProvider is an optional interface implemented by
+// ServerSettings supplying each node UUID's server-derived access-address
+// convergence state for GET /api/v1/nodes?access_address=... filtering.
+type AccessAddressNodeStatesProvider interface {
+	NodeAccessAddressStates() map[string]string
+}
+
+func (a *apiHandlers) nodeAccessAddressStates() map[string]string {
+	if p, ok := a.serverSettings().(AccessAddressNodeStatesProvider); ok {
+		return p.NodeAccessAddressStates()
+	}
+	return nil
+}
+
+var validAccessAddressNodeStates = []string{
+	proto.AccessAddressNodeConverged,
+	proto.AccessAddressNodeSwitching,
+	proto.AccessAddressNodeProbeFailed,
+	proto.AccessAddressNodeReverted,
+	proto.AccessAddressNodeNotPersistable,
+	proto.AccessAddressNodeEntryReapply,
+	proto.AccessAddressNodeOffline,
+	proto.AccessAddressNodeAgentUpgradeNeeded,
+	proto.AccessAddressNodeDowngradeRefused,
+	proto.AccessAddressNodeNotApplicable,
+	proto.AccessAddressNodeStranded,
+}
+
+func parseAccessAddressFilter(r *http.Request) ([]string, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get("access_address"))
+	if raw == "" {
+		return nil, nil
+	}
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		v := strings.TrimSpace(part)
+		if v == "" {
+			continue
+		}
+		valid := false
+		for _, allowed := range validAccessAddressNodeStates {
+			if v == allowed {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			return nil, listFilterError("access_address", v)
+		}
+		out = append(out, v)
+	}
+	return out, nil
 }
 
 func (a *apiHandlers) accessAddressManager() (AccessAddressManager, bool) {

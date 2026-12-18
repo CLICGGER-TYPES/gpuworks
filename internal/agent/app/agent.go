@@ -295,7 +295,22 @@ func (a *Agent) Run(ctx context.Context) error {
 		ServerSource:     a.cfg.ServerURLSource,
 		InitialServerURL: serverURL,
 		Log:              a.log,
+		Now:              a.now,
 	})
+	// iterMu holds the cancel function of the active dial/backoff iteration so
+	// WatchActiveSwitch (running under ctx across fast dial failures and
+	// backoffs) can interrupt whichever dial or backoff sleep is active when a
+	// revert commits.
+	var iterMu sync.Mutex
+	var cancelIter context.CancelFunc
+	cancelCurrentIter := func() {
+		iterMu.Lock()
+		fn := cancelIter
+		iterMu.Unlock()
+		if fn != nil {
+			fn()
+		}
+	}
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -304,6 +319,9 @@ func (a *Agent) Run(ctx context.Context) error {
 			serverURL = cur
 			node.serverURL = serverURL
 			setOwner(nodeUUID)
+		}
+		if accessAddr.HasActiveSwitch() {
+			go accessAddr.WatchActiveSwitch(ctx, cancelCurrentIter)
 		}
 		creds := conn.Credentials{
 			ServerURL:      serverURL,
@@ -336,13 +354,16 @@ func (a *Agent) Run(ctx context.Context) error {
 		accepts := c.ServerAccepts
 		serverAccepts.Store(&accepts)
 		attemptCtx, cancelAttempt := context.WithCancel(ctx)
-		go accessAddr.WatchActiveSwitch(attemptCtx, cancelAttempt)
+		iterMu.Lock()
+		cancelIter = cancelAttempt
+		iterMu.Unlock()
 		err := c.Run(attemptCtx)
-		cancelAttempt()
 		if ctx.Err() != nil {
+			cancelAttempt()
 			return nil
 		}
 		if accessAddr.ConsumeImmediateReconnect() {
+			cancelAttempt()
 			policy = newReconnectPolicy()
 			continue
 		}
@@ -354,6 +375,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			if errors.As(err, &reject) {
 				logConnectionFailure(a.log, c, reject)
 				if token, ok := a.reenrollAfterReject(ctx, reject, nodeToken); ok {
+					cancelAttempt()
 					nodeToken = token
 					node.SetNodeToken(token)
 					continue
@@ -361,8 +383,13 @@ func (a *Agent) Run(ctx context.Context) error {
 				d := 5 * time.Minute
 				c.RecordReconnect(d)
 				a.log.Info("reconnecting", "in", d.String())
-				if !a.sleep(ctx, d) {
+				woke := a.sleep(attemptCtx, d)
+				cancelAttempt()
+				if ctx.Err() != nil {
 					return nil
+				}
+				if !woke && accessAddr.ConsumeImmediateReconnect() {
+					policy = newReconnectPolicy()
 				}
 				continue
 			}
@@ -383,8 +410,13 @@ func (a *Agent) Run(ctx context.Context) error {
 		d := policy.next(now, !registeredAt.IsZero(), served, err)
 		c.RecordReconnect(d)
 		logReconnect(a.log, d, err)
-		if !a.sleep(ctx, d) {
+		woke := a.sleep(attemptCtx, d)
+		cancelAttempt()
+		if ctx.Err() != nil {
 			return nil
+		}
+		if !woke && accessAddr.ConsumeImmediateReconnect() {
+			policy = newReconnectPolicy()
 		}
 	}
 }

@@ -45,7 +45,7 @@ func (c *Converger) Entries(_ context.Context) []EntryStatus {
 		if e.Revoked {
 			continue
 		}
-		entryURL := proto.NormalizeServerURL(e.ServerURL)
+		entryURL := CanonicalURL(e.ServerURL)
 		st := EntryStatus{
 			Kind:      e.Kind,
 			UUID:      e.UUID,
@@ -129,7 +129,7 @@ func (c *Converger) reapplyManagedEntries(ctx context.Context) {
 		if e.Revoked || !e.Managed {
 			continue
 		}
-		entryURL := proto.NormalizeServerURL(e.ServerURL)
+		entryURL := CanonicalURL(e.ServerURL)
 		if entryURL != activeURL {
 			// Skip entries that stayed on https when saving an http address.
 			continue

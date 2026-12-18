@@ -118,6 +118,7 @@ func SettingKeys() []SettingKey {
 		SettingMCPEnabled,
 		SettingTelemetryExport,
 		SettingDataRetention,
+		SettingAccessAddress,
 	}
 }
 

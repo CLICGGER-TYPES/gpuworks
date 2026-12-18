@@ -802,7 +802,7 @@
     "AGENT_ACCESS_ADDRESS_DOWNGRADE_REFUSED": "Agent refused to switch from https to http and stayed on its https address.",
     "AGENT_ACCESS_ADDRESS_PROBE_FAILED": "Agent could not verify the new access address ({{reason}}).",
     "AGENT_ACCESS_ADDRESS_REVERTED": "Agent reverted to its previous server address after failing to connect to the new access address ({{reason}}).",
-    "AGENT_ACCESS_ADDRESS_STRANDED": "Agent switched to the new access address and could not reach either address. Reconfigure the node agent with a reachable server address.",
+    "AGENT_ACCESS_ADDRESS_STRANDED": "Agent switched to the new access address and could not reach either address. Run gpuworks-agent configure to set a reachable server URL and restart the agent service (e.g. sudo systemctl restart gpuworks-agent).",
     "ENTRY_PROOF_NONCE_INVALID": "Entry proof nonce must be 16 to 64 hexadecimal characters.",
     "IMAGE_ARCHIVE_URL_NOT_DECLARED": "That archive URL is not declared on this image. Add it to the image's acquisition addresses first.",
     "QUERY_WINDOW_INVALID": "The requested time window is invalid: start must be before end.",

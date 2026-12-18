@@ -75,8 +75,8 @@ func TestConvergerLeaderPendingIncrementalCountsDedupedRevertAndForget(t *testin
 	}
 
 	// Nodes say hello (n1 capable, n3 legacy without cap).
-	c.OnHello(1, "n1", "node-1", "agent_dial", "https://old.example:8443", []string{proto.CapAccessAddress}, nil)
-	c.OnHello(3, "n3", "node-3", "agent_dial", "https://old.example:8443", []string{"sysinfo"}, nil)
+	c.OnHello(1, "n1", "node-1", "agent_dial", "https://old.example:8443", 0, 0, []string{proto.CapAccessAddress}, nil)
+	c.OnHello(3, "n3", "node-3", "agent_dial", "https://old.example:8443", 0, 0, []string{"sysinfo"}, nil)
 
 	// Unblock initial leader check -> leaderReady=true and sweep pushes to n1 (NOT n3).
 	close(checkGate)
@@ -109,8 +109,8 @@ func TestConvergerLeaderPendingIncrementalCountsDedupedRevertAndForget(t *testin
 		SwitchedAt: 1700000100,
 		Previous:   "https://old.example:8443",
 	}
-	c.OnHello(1, "n1", "node-1", "agent_dial", "https://old.example:8443", []string{proto.CapAccessAddress}, &rev)
-	c.OnHello(1, "n1", "node-1", "agent_dial", "https://old.example:8443", []string{proto.CapAccessAddress}, &rev)
+	c.OnHello(1, "n1", "node-1", "agent_dial", "https://old.example:8443", 0, 0, []string{proto.CapAccessAddress}, &rev)
+	c.OnHello(1, "n1", "node-1", "agent_dial", "https://old.example:8443", 0, 0, []string{proto.CapAccessAddress}, &rev)
 	c.OnStatus("n1", rev)
 
 	auditCount := strings.Count(logBuf.String(), "action=access_address.agent_reverted")
@@ -172,8 +172,8 @@ func TestConvergerHTTPDoesNotPushToHTTPSNodes(t *testing.T) {
 			return nil
 		},
 	})
-	c.OnHello(1, "n-https", "n-https", "agent_dial", "https://secure.example:8443", []string{proto.CapAccessAddress}, nil)
-	c.OnHello(2, "n-http", "n-http", "agent_dial", "http://old.example:8080", []string{proto.CapAccessAddress}, nil)
+	c.OnHello(1, "n-https", "n-https", "agent_dial", "https://secure.example:8443", 0, 0, []string{proto.CapAccessAddress}, nil)
+	c.OnHello(2, "n-http", "n-http", "agent_dial", "http://old.example:8080", 0, 0, []string{proto.CapAccessAddress}, nil)
 	c.OnSaved(t.Context(), "http://new.example:8080", nil)
 
 	// DesiredFor gives pending to https node, set to http node.
@@ -230,10 +230,10 @@ func TestConvergerEntriesAndManagedAutoReapply(t *testing.T) {
 	c.OnSaved(t.Context(), "https://vip.example:8443", []string{"pin-1"})
 
 	// k-node-1 fails probe -> k-managed must NOT auto-reapply; s-managed has 0 online nodes -> auto-reapplies!
-	c.OnHello(1, "k-node-1", "k-node-1", "agent_dial", "https://old.example:8443", []string{proto.CapAccessAddress}, &proto.AccessAddressStatus{
+	c.OnHello(1, "k-node-1", "k-node-1", "agent_dial", "https://old.example:8443", 10, 0, []string{proto.CapAccessAddress}, &proto.AccessAddressStatus{
 		URL: "https://vip.example:8443", State: proto.AccessAddressNodeNotPersistable, Code: proto.ErrorAgentAccessAddressNotPersistable, Reason: proto.AccessAddressReasonEnvOverride, ProbeOK: false,
 	})
-	c.OnHello(2, "k-manual-node", "k-manual-node", "agent_dial", "https://old.example:8443", []string{proto.CapAccessAddress}, nil)
+	c.OnHello(2, "k-manual-node", "k-manual-node", "agent_dial", "https://old.example:8443", 11, 0, []string{proto.CapAccessAddress}, nil)
 
 	c.reapplyManagedEntries(t.Context())
 	if len(applied) != 1 || applied[0] != "slurm:s-managed" {
@@ -265,5 +265,90 @@ func TestConvergerEntriesAndManagedAutoReapply(t *testing.T) {
 	}
 	if strings.Count(logBuf.String(), "action=access_address.entry_reapplied") != 2 {
 		t.Fatalf("expected 2 entry_reapplied audit records, logs:\n%s", logBuf.String())
+	}
+}
+
+func TestConvergerCheckFailureTransitionsBackToPendingAndRecovers(t *testing.T) {
+	checkPass := false
+	c := NewConverger(ConvergerDeps{
+		PushRatePerSecond: 1000,
+		RunCheck: func(_ context.Context, rawURL string) (CheckResult, []string) {
+			return CheckResult{OK: checkPass, URL: rawURL}, []string{"pin-b"}
+		},
+	})
+	c.OnSaved(t.Context(), "HTTPS://VIP.EXAMPLE:8443/", []string{"pin-a"})
+	if got := c.ActiveURL(); got != "https://vip.example:8443" {
+		t.Fatalf("ActiveURL = %q, want canonical lowercase", got)
+	}
+	// Mixed-case dialed URL matches canonically.
+	c.OnHello(1, "n-mixed", "n-mixed", "agent_dial", "HTTPS://VIP.EXAMPLE:8443", 0, 0, []string{proto.CapAccessAddress}, nil)
+	if states := c.NodeStates(); states["n-mixed"] != proto.AccessAddressNodeConverged {
+		t.Fatalf("mixed-case node state = %q, want converged", states["n-mixed"])
+	}
+
+	// Subsequent check failure transitions DesiredFor back to pending.
+	c.OnCheckResult("https://vip.example:8443", false, nil)
+	if d := c.DesiredFor("n2", "https://old.example:8443", []string{proto.CapAccessAddress}, nil); d.State != proto.AccessAddressStatePending {
+		t.Fatalf("DesiredFor after check failure = %+v, want pending", d)
+	}
+
+	// periodicPinRecheck runs even when !ready and recovers readiness + pins on pass.
+	checkPass = true
+	c.periodicPinRecheck(t.Context())
+	d := c.DesiredFor("n2", "https://old.example:8443", []string{proto.CapAccessAddress}, nil)
+	if d.State != proto.AccessAddressStateSet || len(d.Pins) != 1 || d.Pins[0] != "pin-b" {
+		t.Fatalf("DesiredFor after recovery = %+v, want set with pin-b", d)
+	}
+}
+
+func TestConvergerPostElectionSlurmMigrationTriggersReapplyAndRetryGuards(t *testing.T) {
+	var pushed []proto.AccessAddress
+	var applied []string
+	c := NewConverger(ConvergerDeps{
+		PushRatePerSecond: 1000,
+		ListEntries: func() ([]EntrySnapshot, error) {
+			return []EntrySnapshot{
+				{Kind: "slurm", ID: 42, UUID: "s-42", Name: "ehpc-42", ServerURL: "http://new.example:8080", Managed: true},
+			}, nil
+		},
+		Push: func(_ string, desired proto.AccessAddress) error {
+			pushed = append(pushed, desired)
+			return nil
+		},
+		ReapplyEntry: func(_ context.Context, entry EntrySnapshot) error {
+			applied = append(applied, entry.UUID)
+			return nil
+		},
+	})
+	c.OnSaved(t.Context(), "http://new.example:8080", nil)
+
+	// Post-election Slurm node joins via OnHello (not in initial seed) and migrates to activeURL.
+	c.OnHello(10, "slurm-node", "slurm-node", "agent_dial", "http://new.example:8080", 0, 42, []string{proto.CapAccessAddress}, nil)
+	select {
+	case <-c.reapplyCh:
+	default:
+		t.Fatal("expected OnHello of migrated Slurm node to signal reapplyCh")
+	}
+	c.reapplyManagedEntries(t.Context())
+	if len(applied) != 1 || applied[0] != "s-42" {
+		t.Fatalf("applied = %v, want [s-42]", applied)
+	}
+
+	// RetryReverted with explicit node_uuids enforces server_dial & https->http guards
+	// and carries ReportedReverts on valid pushes.
+	c.OnHello(11, "n-sd", "n-sd", "server_dial", "", 0, 0, []string{proto.CapAccessAddress}, nil)
+	c.OnHello(12, "n-https", "n-https", "agent_dial", "https://secure.example:8443", 0, 0, []string{proto.CapAccessAddress}, nil)
+	c.OnHello(13, "n-http", "n-http", "agent_dial", "http://old.example:8080", 0, 0, []string{proto.CapAccessAddress}, &proto.AccessAddressStatus{
+		URL: "http://new.example:8080", State: proto.AccessAddressNodeReverted, Code: proto.ErrorAgentAccessAddressReverted, Reverts: 2, SwitchedAt: 100,
+	})
+	items, err := c.RetryReverted(t.Context(), []string{"n-sd", "n-https", "n-http"}, false, nil)
+	if err != nil || len(items) != 3 {
+		t.Fatalf("RetryReverted = (%+v, %v)", items, err)
+	}
+	if items[0].OK || items[1].OK || items[1].Code != proto.ErrorAgentAccessAddressDowngradeRefused || !items[2].OK {
+		t.Fatalf("explicit RetryReverted items = %+v", items)
+	}
+	if len(pushed) != 1 || pushed[0].ReportedReverts != 2 || !pushed[0].Retry {
+		t.Fatalf("pushed = %+v, want Retry=true ReportedReverts=2", pushed)
 	}
 }

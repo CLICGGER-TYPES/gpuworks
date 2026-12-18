@@ -10,7 +10,6 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
-	"gpuworks.ai/gpuworks/internal/server/slurmcluster"
 )
 
 // Router builds the top-level HTTP handler.
@@ -29,7 +28,7 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 	// routes and the extensions' AccessPublic routes), made before any
 	// request: a handler never creates it.
 	a.publicLimits, a.clock = newPublicLimiter(publicLimiterCapacity), now
-	a.slurm = slurmcluster.New()
+	a.slurm = a.resolveSlurmMemory()
 	a.kubeConflicts = newKubeConflictTracker(now)
 
 	r := chi.NewRouter()

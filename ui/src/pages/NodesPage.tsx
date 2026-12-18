@@ -21,7 +21,7 @@ import {
   type TopoHighlight,
 } from "../api";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { nodeSourcesOf, nodeStatesOf } from "../nodeSources";
+import { nodeAccessAddressOf, nodeSourcesOf, nodeStatesOf } from "../nodeSources";
 import { useTranslation } from "react-i18next";
 import ResourceTable, { storedPageSize, type ServerSort } from "../components/resourceTable/ResourceTable";
 import { NODE_TABLE_ID, nodeColumns } from "./nodes/nodeColumns";
@@ -91,15 +91,18 @@ export default function NodesPage() {
   // The state filter lives there too, so a link such as the overview's
   // offline-node count opens the list already filtered (?state=offline).
   const states = nodeStatesOf(searchParams);
+  // Access-address convergence state filter (?access_address=downgrade_refused),
+  // evaluated server-side against Converger's node states.
+  const accessAddressStates = nodeAccessAddressOf(searchParams);
 
   const { data, refetch, refresh, loading, error, updatedAt, pagination } = usePagedList(api.nodesPage, {
-    filters: { q: search, label: labelFilter, state: states, extra: { agent_upgrade: [fleetGroup], ...(sources.length ? { source: sources } : {}) }, ...(sort ? { sort: `${sort.order === "desc" ? "-" : ""}${sort.key}` } : {}) },
+    filters: { q: search, label: labelFilter, state: states, extra: { agent_upgrade: [fleetGroup], ...(sources.length ? { source: sources } : {}), ...(accessAddressStates.length ? { access_address: accessAddressStates } : {}) }, ...(sort ? { sort: `${sort.order === "desc" ? "-" : ""}${sort.key}` } : {}) },
     pageSize: storedPageSize(NODE_TABLE_ID, NODE_PAGE_SIZE),
     intervalMs: 8000,
   });
   // The batch whose reserved nodes left a version filter with nothing to list, whatever else is filtered.
   const reservingRunID = fleetGroup !== "all" && fleetGroup !== "check" && !data?.agent_fleet?.[fleetGroup] ? data?.agent_fleet?.run_id : undefined;
-  const filtering = fleetGroup !== "all" || search !== "" || labelFilter.length > 0 || states.length > 0 || sources.length > 0;
+  const filtering = fleetGroup !== "all" || search !== "" || labelFilter.length > 0 || states.length > 0 || sources.length > 0 || accessAddressStates.length > 0;
   const serverHealth = usePolling(api.health, 30000);
   const upgradeErrors = usePolling(api.agentUpgradeErrors, 8000);
   // Engine profiles are static server configuration; one load feeds the detail
@@ -330,6 +333,23 @@ export default function NodesPage() {
                 options={labelOptions}
                 prefix={<Typography.Text type="secondary">{t("labelFilter.label")}</Typography.Text>}
               />
+              {accessAddressStates.length > 0 && (
+                <span className="inline-flex items-center gap-1.5 rounded border border-border bg-surface-muted px-2 py-1 text-xs text-body">
+                  <span>{accessAddressStates.map((st) => t(`settings:accessAddress.states.${st}`, { defaultValue: st })).join(", ")}</span>
+                  <button
+                    type="button"
+                    className="text-muted hover:text-body"
+                    aria-label={t("common:actions.clear", { defaultValue: "Clear" })}
+                    onClick={() => {
+                      const next = new URLSearchParams(searchParams);
+                      next.delete("access_address");
+                      setSearchParams(next, { replace: true });
+                    }}
+                  >
+                    ×
+                  </button>
+                </span>
+              )}
             </>
           }
           emptyDescription={t(reservingRunID ? "empty.inBatch" : filtering ? "empty.filtered" : "empty.all")}
