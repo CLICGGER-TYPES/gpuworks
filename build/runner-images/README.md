@@ -92,6 +92,11 @@ Some vLLM patches under patches/ carry third-party attribution; see [NOTICE](NOT
    effective base and rejects it outright if it is not clean, and `verify.sh` re-checks the finished image.
    **Squash at the base layer, not on every final image**: measured, the two hggc tiers share all of the asllm layers
    (sum 50.4 GB / union 25.4 GB), and squashing each one would break that 50% deduplication into two independent single-layer copies.
+8. **Aim for at most 1 GB per new layer** (1,000,000,000 bytes). A client retrying a whole layer on a weak connection
+   pays for every byte in that layer. Check `layers[].size` in each platform manifest, including layers already present
+   at the destination registry. Group large installs and copies by component. Keep small layers small and reuse upstream
+   layers unchanged. If a new layer needs to exceed the target, for example because it contains one large binary,
+   record the platform, layer size and reason in the PR verification section. This also applies to standalone builds.
 
 ## Build machine setup (one-time)
 
@@ -332,6 +337,13 @@ Built from the same upstream base as the official `vllm/vllm-omni:v0.34.0` image
 4. Not carried over from the official omni image: the LMCache source rebuild and the private cuDNN 9.25.1 preload (added upstream for a Qwen-Image 2.1 pixel check).
 
 ## Publishing (internal registry -> public)
+
+`publish.py` reports large layers from its existing plan, including in `--dry-run`. Before each copy, `push.sh` runs
+`check_layers.py` with `skopeo inspect --raw`. Keep both Python files alongside `push.sh`. Its `--dry-run` still lists
+the planned copies without inspecting manifests. Size warnings and failed advisory inspections do not block copying.
+The check skips layer digests matched to the base for that platform. If the base is unavailable, review the reported
+layers for inherited content. For an independently built image, check a staged tag directly with
+`python3 check_layers.py <staged-image> --base <base-image>`. Omit `--base` to report all oversized layers.
 
 `publish.py` publishes `registry.zstack.ai/gpuworks/gpuworks-runner:<tag>` to Docker Hub / quay / Huawei SWR.
 Both `publish.py` and `push.sh` check the destination tag before any copy (`tag_check.py`): it must follow the release grammar,

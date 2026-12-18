@@ -61,6 +61,7 @@ DEFAULT_SRC = "registry.zstack.ai/gpuworks/gpuworks-runner"
 DEFAULT_ENV_FILE = "/home/weiw/workspace_vm/gpuworks/secrets/registries.env"
 DEFAULT_SKOPEO = "/usr/local/bin/skopeo"
 DEFAULT_WORKDIR = "/var/tmp/s7-publish"
+LAYER_TARGET_BYTES = 1_000_000_000
 
 MT_INDEX = ("application/vnd.oci.image.index.v1+json",
             "application/vnd.docker.distribution.manifest.list.v2+json")
@@ -449,10 +450,10 @@ def blobs_of(manifest):
     return out
 
 
-def base_layer_sets(base_ref, plats):
+def base_layer_sets(base_ref, plats, registry=Registry):
     """base 镜像各平台的层摘要集合；base 读不到（私有/内网/不存在）返回 {}。"""
     host, repo, tag = split_ref(base_ref)
-    reg = Registry(api_host(host))
+    reg = registry(api_host(host))
     try:
         _, _, bplats = load_platforms(reg, repo, tag)
     except PublishError as e:
@@ -470,6 +471,16 @@ def base_layer_sets(base_ref, plats):
         if bm is not None:
             sets[pk] = set(d for d, _, _ in blobs_of(bm[1]))
     return host, repo, sets
+
+
+def warn_large_layers(tag, plats, base_sets):
+    """Check what a cold client downloads, including blobs the target already has."""
+    for platform, (_, manifest) in sorted(plats.items()):
+        inherited = base_sets.get(platform, ())
+        for index, layer in enumerate(manifest.get("layers", []), 1):
+            if layer["size"] > LAYER_TARGET_BYTES and layer["digest"] not in inherited:
+                log("WARN %s [%s] layer %d %s (%d bytes > %g GB) 请检查能否拆分新增层" %
+                    (tag, platform, index, layer["digest"], layer["size"], LAYER_TARGET_BYTES / 1e9))
 
 
 # --------------------------------------------------------------------------
@@ -723,6 +734,7 @@ def main(argv=None):
         label = "%s:%s -> %s/%s:%s" % (a.src, a.tag, tgt["ref_host"], dst_repo, dst_tag)
         log("计划 " + label + ("  [DRY-RUN，无任何写入]" if a.dry_run else ""))
         report(plan, a.tag, note)
+        warn_large_layers(a.tag, plan.plats, base_info[2])
         if a.dry_run:
             return EXIT_OK
 
