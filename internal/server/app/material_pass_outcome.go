@@ -29,6 +29,7 @@ const (
 	passPendingUndecided         materialPassOutcome = "pending_undecided"          // no leader, too few answers, a commit of unknown outcome, or a manifest of another version
 	passPendingMembershipChanged materialPassOutcome = "pending_membership_changed" // the member list changed around this member (decision 16)
 	passPendingRewritten         materialPassOutcome = "pending_rewritten"          // a file of this member changed while the pass read it (ADR 0148 decision 3)
+	passPendingMaintenance       materialPassOutcome = "pending_maintenance"        // the cluster maintenance phase left serving or changed under the check (decision 16)
 
 	// Closing.
 	passMemberAbsent materialPassOutcome = "member_absent" // this member is gone from the member list
@@ -40,7 +41,7 @@ const (
 // materialPassOutcomes is every outcome, in the order above.
 var materialPassOutcomes = []materialPassOutcome{
 	passPendingUnpublished, passPendingMember, passPendingPeersUnbound, passPendingCheckpoint, passPendingUnreachable, passPendingUndecided, passPendingMembershipChanged,
-	passPendingRewritten,
+	passPendingRewritten, passPendingMaintenance,
 	passMemberAbsent, passCanceled, passVerdict, passUnclassified,
 }
 
@@ -49,7 +50,7 @@ var materialPassOutcomes = []materialPassOutcome{
 func (o materialPassOutcome) closes() bool {
 	switch o {
 	case passPendingUnpublished, passPendingMember, passPendingPeersUnbound, passPendingCheckpoint, passPendingUnreachable, passPendingUndecided, passPendingMembershipChanged,
-		passPendingRewritten:
+		passPendingRewritten, passPendingMaintenance:
 		return false
 	default:
 		return true
@@ -103,6 +104,10 @@ func materialPassOutcomeOf(err error) materialPassOutcome {
 			return passMemberAbsent
 		}
 		return passPendingMembershipChanged
+	case errors.Is(err, store.ErrMaintenanceNotServing), errors.Is(err, store.ErrMaintenancePhaseChanged):
+		// Cluster maintenance is cluster state, not a verdict on this member's
+		// trust roots (ADR 0095 decision 16, ADR 0148 decision 3).
+		return passPendingMaintenance
 	case errors.Is(err, context.Canceled):
 		return passCanceled
 	case errors.As(err, &rewritten), errors.Is(err, errMaterialOwnRewritten):
@@ -124,5 +129,5 @@ func materialPassVerdict(err error) bool {
 	var receiver *materialReceiverStatus
 	return errors.As(err, &refusal) || errors.As(err, &missing) || errors.As(err, &receiver) ||
 		errors.Is(err, errMaterialTransferDigestMismatch) || errors.Is(err, errMaterialRestartUnpublishedBytes) ||
-		errors.Is(err, errMaterialSSHHostKeysMalformed)
+		errors.Is(err, errMaterialRestartPointerChanged) || errors.Is(err, errMaterialSSHHostKeysMalformed)
 }

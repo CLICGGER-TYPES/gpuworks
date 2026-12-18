@@ -41,7 +41,6 @@ var untypedMaterialPassFailures = map[string]string{
 	"material restart requires the current source and peers":          "the check was started without this member in its list",
 	"material restart membership differs from observation":            "the grant returned no revision, so it observed no list",
 	"material restart pointer differs from current source":            "this member's own publication names another key or cluster",
-	"material restart phase or pointer changed":                       "maintenance began, or this member's own publication changed, under the check",
 	"local %s material is unavailable: %v":                            "a file this member is sending is gone from its disk",
 	"periodic material check observed a different installed manifest": "the installed manifest is not this member's publication",
 	"material replication requires a local member identity":           "this member has no identity to replicate with",
@@ -115,9 +114,9 @@ func TestEveryUntypedFailureOfAPassStepIsDecided(t *testing.T) {
 			t.Errorf("decided failure %q is no longer built by a pass step: remove its row", format)
 		}
 	}
-	for _, failure := range []string{"material member %d changed during manifest transfer", "material manifest verified peer differs from live membership", "material manifest needs another live member", "live material member %d has no HTTPS origin"} {
+	for _, failure := range []string{"material member %d changed during manifest transfer", "material manifest verified peer differs from live membership", "material manifest needs another live member", "live material member %d has no HTTPS origin", "material restart phase or pointer changed"} {
 		if _, decided := untypedMaterialPassFailures[failure]; decided {
-			t.Errorf("%q is a list change and must not close (decision 16)", failure)
+			t.Errorf("%q is a classified transition and must not close as unclassified (decision 16)", failure)
 		}
 	}
 }

@@ -35,11 +35,13 @@ func TestEveryMaterialPassOutcomeIsDecided(t *testing.T) {
 	}{
 		passPendingUnpublished:       {fmt.Errorf("self-check: %w", errMaterialInventoryUnpublished), false},
 		passPendingMember:            {&materialMemberPending{member: 4, source: 1, digest: "d", err: errMaterialNeverReceived}, false},
+		passPendingPeersUnbound:      {&store.MaterialPeersUnboundError{Configured: 3, Bound: 1}, false},
 		passPendingCheckpoint:        {checkpointBusyFixture(), false},
 		passPendingUnreachable:       {unreachable, false},
 		passPendingUndecided:         {fmt.Errorf("grant: %w", dqlitedriver.ErrNoAvailableLeader), false},
 		passPendingMembershipChanged: {materialMembershipChangedDuring("full replication", 1, "https://a.invalid", grown), false},
 		passPendingRewritten:         {fmt.Errorf("persist: %w", &materialLocalDigestMismatch{Class: MaterialMemberIdentity, Path: "/data/cluster-enrollment/server.pem", err: errMaterialTransferDigestMismatch}), false},
+		passPendingMaintenance:       {store.ErrMaintenanceNotServing, false},
 		passMemberAbsent:             {materialMembershipChangedDuring("full replication", 1, "https://a.invalid", members[1:]), true},
 		passCanceled:                 {context.Canceled, true},
 		passVerdict:                  {fmt.Errorf("transfer: %w", errMaterialTransferDigestMismatch), true},
@@ -77,6 +79,9 @@ func TestEveryMaterialPassOutcomeIsDecided(t *testing.T) {
 		{fmt.Errorf("pass: %w", errors.Join(rows[passPendingMembershipChanged].err, rows[passMemberAbsent].err)), passMemberAbsent},
 		{emptyJoin{}, passUnclassified},
 		{fmt.Errorf("probe: %w", &materialMemberWithoutOrigin{member: 4}), passPendingUnreachable},
+		{fmt.Errorf("restart: %w", store.ErrMaintenancePhaseChanged), passPendingMaintenance},
+		{fmt.Errorf("restart: %w", errMaterialRestartPointerChanged), passVerdict},
+		{errors.Join(store.ErrMaintenanceNotServing, errMaterialRestartPointerChanged), passVerdict},
 	} {
 		if got := materialPassOutcomeOf(tc.err); got != tc.want {
 			t.Errorf("%v: outcome %q, want %q", tc.err, got, tc.want)

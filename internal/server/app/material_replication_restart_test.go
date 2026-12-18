@@ -264,3 +264,298 @@ func TestMaterialRestartCancellationDoesNotFallBackToTransfer(t *testing.T) {
 		}
 	})
 }
+
+// GWKS-1141: at the restart check's closing grant, a membership change around
+// this member (member added, another member removed, another member replaced,
+// or an authorization revision advance) is pending_membership_changed and does
+// not close this member; only this member leaving the list or changing its
+// source address closes it as member_absent (ADR 0095 decision 16).
+func TestMaterialRestartClosingGrantMembershipChanges(t *testing.T) {
+	admitMember := func(t *testing.T, f *restartMaterialFixture, id uint64, key, addr, origin string) store.ClusterTransportMember {
+		t.Helper()
+		var admin store.User
+		if err := f.st.DB().Where("username=?", "restart-fixture-admin").First(&admin).Error; err != nil {
+			t.Fatal(err)
+		}
+		_, token, err := f.st.IssueClusterInvitation(t.Context(), f.expected.ClusterID, admin.ID, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.st.ClaimClusterInvitation(t.Context(), f.expected.ClusterID, token, key, addr); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.st.SetClusterEnrollmentOriginForVerifiedKey(t.Context(), f.expected, key, origin); err != nil {
+			t.Fatal(err)
+		}
+		return store.ClusterTransportMember{
+			ID:               id,
+			Address:          addr,
+			Role:             "spare",
+			KeyFingerprint:   key,
+			EnrollmentOrigin: origin,
+		}
+	}
+
+	for _, tc := range []struct {
+		name        string
+		mutate      func(t *testing.T, f *restartMaterialFixture)
+		wantOutcome materialPassOutcome
+		wantCloses  bool
+	}{
+		{
+			name: "member added while self stays",
+			mutate: func(t *testing.T, f *restartMaterialFixture) {
+				fourth := admitMember(t, f, 14, strings.Repeat("d", 64), "127.0.0.4:9001", "https://127.0.0.4:8443")
+				f.members = append(f.members, fourth)
+			},
+			wantOutcome: passPendingMembershipChanged,
+			wantCloses:  false,
+		},
+		{
+			name: "another member removed while self stays",
+			mutate: func(t *testing.T, f *restartMaterialFixture) {
+				f.members = f.members[:2]
+			},
+			wantOutcome: passPendingMembershipChanged,
+			wantCloses:  false,
+		},
+		{
+			name: "another member replaced while self stays",
+			mutate: func(t *testing.T, f *restartMaterialFixture) {
+				replacement := admitMember(t, f, 15, strings.Repeat("e", 64), "127.0.0.5:9001", "https://127.0.0.5:8443")
+				f.members[2] = replacement
+			},
+			wantOutcome: passPendingMembershipChanged,
+			wantCloses:  false,
+		},
+		{
+			name: "authorization revision advanced while members stay",
+			mutate: func(t *testing.T, f *restartMaterialFixture) {
+				var admin store.User
+				if err := f.st.DB().Where("username=?", "restart-fixture-admin").First(&admin).Error; err != nil {
+					t.Fatal(err)
+				}
+				_, token, err := f.st.IssueClusterInvitation(t.Context(), f.expected.ClusterID, admin.ID, time.Minute)
+				if err != nil {
+					t.Fatal(err)
+				}
+				key := strings.Repeat("f", 64)
+				if _, err := f.st.ClaimClusterInvitation(t.Context(), f.expected.ClusterID, token, key, "127.0.0.9:9001"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.st.RevokeClusterAdmission(t.Context(), f.expected.ClusterID, key); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantOutcome: passPendingMembershipChanged,
+			wantCloses:  false,
+		},
+		{
+			name: "self removed",
+			mutate: func(t *testing.T, f *restartMaterialFixture) {
+				f.members = f.members[1:]
+			},
+			wantOutcome: passMemberAbsent,
+			wantCloses:  true,
+		},
+		{
+			name: "self source address changed",
+			mutate: func(t *testing.T, f *restartMaterialFixture) {
+				if err := f.st.SetClusterEnrollmentOriginForVerifiedKey(t.Context(), f.expected, f.members[0].KeyFingerprint, "https://127.0.0.1:9999"); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantOutcome: passMemberAbsent,
+			wantCloses:  true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRestartMaterialFixture(t, "")
+			mutated := false
+			once := sync.OnceFunc(func() {
+				tc.mutate(t, f)
+				mutated = true
+			})
+			f.afterHTTP = func() {
+				if f.requests.Load() >= 2 {
+					once()
+				}
+			}
+			pointer, err := f.check(t.Context())
+			if !mutated || f.grantCalls != 2 {
+				t.Fatalf("mutation did not occur between grants: mutated=%v grants=%d", mutated, f.grantCalls)
+			}
+			if err == nil || pointer != (store.MaterialManifestRecord{}) {
+				t.Fatalf("restart check accepted mutated membership: pointer=%+v err=%v", pointer, err)
+			}
+			var changed *materialMembershipChanged
+			if !errors.As(err, &changed) {
+				t.Fatalf("expected typed *materialMembershipChanged, got %T (%v)", err, err)
+			}
+			if got := materialPassOutcomeOf(err); got != tc.wantOutcome {
+				t.Fatalf("outcome = %q, want %q (err=%v)", got, tc.wantOutcome, err)
+			}
+			if got := materialReplicationFailureInvalidates(err); got != tc.wantCloses {
+				t.Fatalf("closes = %v, want %v (err=%v)", got, tc.wantCloses, err)
+			}
+			gate := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, materialReproofInterval)
+			if ready, rerr := gate.Reprove(t.Context()); !ready || rerr != nil {
+				t.Fatalf("initial proof: ready=%v err=%v", ready, rerr)
+			}
+			a := &App{memberState: memberState{materialEligibility: gate}}
+			rejected, stop := a.materialStartupFailure(t.Context(), err)
+			if stop {
+				t.Fatalf("unexpected stop on non-canceled context: rejected=%v", rejected)
+			}
+			if tc.wantCloses {
+				if rejected == nil || gate.Eligible() {
+					t.Fatalf("expected startup failure to close eligibility: rejected=%v eligible=%v", rejected, gate.Eligible())
+				}
+			} else if rejected != nil || !gate.Eligible() {
+				t.Fatalf("pending membership change closed eligibility: rejected=%v eligible=%v", rejected, gate.Eligible())
+			}
+		})
+	}
+}
+
+// GWKS-1141: maintenance phase transitions and own-pointer changes at the
+// restart check's closing grant each return their own typed error instead of
+// falling into unclassified. Maintenance transitions are pending_maintenance
+// (cluster state, not a trust-root verdict); a changed or missing own pointer
+// is a closing verdict that is never hidden by a concurrent pending change.
+func TestMaterialRestartClosingGrantTypedPhaseAndPointerChanges(t *testing.T) {
+	t.Run("opening phase not serving", func(t *testing.T) {
+		f := newRestartMaterialFixture(t, "")
+		state, err := f.st.ReadMaintenancePhase(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.st.TransitionMaintenancePhase(t.Context(), state, store.MaintenanceFreezing); err != nil {
+			t.Fatal(err)
+		}
+		// Use a grant function that returns the initial members so the check
+		// reaches the opening phase check directly.
+		pointer, err := checkMaterialReplicationRestartWithGrant(t.Context(), f.root, f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, testGrantFromMembers(f.members), nil, func(context.Context) (uint64, store.ClusterMembershipGrant, error) {
+			return 1, testGrantFromMembers(f.members), nil
+		})
+		if pointer != (store.MaterialManifestRecord{}) || !errors.Is(err, store.ErrMaintenanceNotServing) {
+			t.Fatalf("got pointer=%+v err=%v, want ErrMaintenanceNotServing", pointer, err)
+		}
+		if got := materialPassOutcomeOf(err); got != passPendingMaintenance || materialReplicationFailureInvalidates(err) {
+			t.Fatalf("outcome=%q closes=%v, want %q/false", got, materialReplicationFailureInvalidates(err), passPendingMaintenance)
+		}
+	})
+
+	afterAllPeers := func(f *restartMaterialFixture, fn func()) {
+		once := sync.OnceFunc(fn)
+		f.afterHTTP = func() {
+			if f.requests.Load() >= 2 {
+				once()
+			}
+		}
+	}
+
+	t.Run("closing phase left serving", func(t *testing.T) {
+		f := newRestartMaterialFixture(t, "")
+		afterAllPeers(f, func() {
+			state, err := f.st.ReadMaintenancePhase(t.Context())
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if _, err := f.st.TransitionMaintenancePhase(t.Context(), state, store.MaintenanceFreezing); err != nil {
+				t.Error(err)
+			}
+		})
+		// Keep the grant succeeding so the closing finalPhase check itself runs.
+		pointer, err := checkMaterialReplicationRestartWithGrant(t.Context(), f.root, f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, testGrantFromMembers(f.members), nil, func(context.Context) (uint64, store.ClusterMembershipGrant, error) {
+			f.grantCalls++
+			return 1, testGrantFromMembers(f.members), nil
+		})
+		if f.grantCalls != 2 || pointer != (store.MaterialManifestRecord{}) || !errors.Is(err, store.ErrMaintenanceNotServing) {
+			t.Fatalf("grants=%d pointer=%+v err=%v, want ErrMaintenanceNotServing", f.grantCalls, pointer, err)
+		}
+		if got := materialPassOutcomeOf(err); got != passPendingMaintenance || materialReplicationFailureInvalidates(err) {
+			t.Fatalf("outcome=%q closes=%v, want %q/false", got, materialReplicationFailureInvalidates(err), passPendingMaintenance)
+		}
+	})
+
+	t.Run("closing phase ABA revision changed", func(t *testing.T) {
+		f := newRestartMaterialFixture(t, "")
+		afterAllPeers(f, func() {
+			state, err := f.st.ReadMaintenancePhase(t.Context())
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			for _, next := range []string{store.MaintenanceFreezing, store.MaintenanceServing} {
+				state, err = f.st.TransitionMaintenancePhase(t.Context(), state, next)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+		pointer, err := f.check(t.Context())
+		if f.grantCalls != 2 || pointer != (store.MaterialManifestRecord{}) || !errors.Is(err, store.ErrMaintenancePhaseChanged) {
+			t.Fatalf("grants=%d pointer=%+v err=%v, want ErrMaintenancePhaseChanged", f.grantCalls, pointer, err)
+		}
+		if got := materialPassOutcomeOf(err); got != passPendingMaintenance || materialReplicationFailureInvalidates(err) {
+			t.Fatalf("outcome=%q closes=%v, want %q/false", got, materialReplicationFailureInvalidates(err), passPendingMaintenance)
+		}
+	})
+
+	t.Run("closing published pointer changed", func(t *testing.T) {
+		f := newRestartMaterialFixture(t, "")
+		afterAllPeers(f, func() {
+			changed := f.pointer
+			changed.Digest = strings.Repeat("b", 64)
+			changed.RecordedAt = changed.RecordedAt.Add(time.Millisecond)
+			if err := f.st.DB().Save(&changed).Error; err != nil {
+				t.Error(err)
+			}
+		})
+		pointer, err := f.check(t.Context())
+		if f.grantCalls != 2 || pointer != (store.MaterialManifestRecord{}) || !errors.Is(err, errMaterialRestartPointerChanged) {
+			t.Fatalf("grants=%d pointer=%+v err=%v, want errMaterialRestartPointerChanged", f.grantCalls, pointer, err)
+		}
+		if got := materialPassOutcomeOf(err); got != passVerdict || !materialReplicationFailureInvalidates(err) {
+			t.Fatalf("outcome=%q closes=%v, want %q/true", got, materialReplicationFailureInvalidates(err), passVerdict)
+		}
+	})
+
+	t.Run("closing published pointer deleted", func(t *testing.T) {
+		f := newRestartMaterialFixture(t, "")
+		afterAllPeers(f, func() {
+			if err := f.st.DB().Delete(&f.pointer).Error; err != nil {
+				t.Error(err)
+			}
+		})
+		pointer, err := f.check(t.Context())
+		if f.grantCalls != 2 || pointer != (store.MaterialManifestRecord{}) || !errors.Is(err, errMaterialRestartPointerChanged) {
+			t.Fatalf("grants=%d pointer=%+v err=%v, want errMaterialRestartPointerChanged", f.grantCalls, pointer, err)
+		}
+		if got := materialPassOutcomeOf(err); got != passVerdict || !materialReplicationFailureInvalidates(err) {
+			t.Fatalf("outcome=%q closes=%v, want %q/true", got, materialReplicationFailureInvalidates(err), passVerdict)
+		}
+	})
+
+	t.Run("pointer verdict is not hidden by concurrent peer removal", func(t *testing.T) {
+		f := newRestartMaterialFixture(t, "")
+		afterAllPeers(f, func() {
+			f.members = f.members[:2]
+			changed := f.pointer
+			changed.RecordedAt = changed.RecordedAt.Add(time.Millisecond)
+			if err := f.st.DB().Save(&changed).Error; err != nil {
+				t.Error(err)
+			}
+		})
+		pointer, err := f.check(t.Context())
+		if f.grantCalls != 2 || pointer != (store.MaterialManifestRecord{}) || !errors.Is(err, errMaterialRestartPointerChanged) {
+			t.Fatalf("grants=%d pointer=%+v err=%v, want errMaterialRestartPointerChanged", f.grantCalls, pointer, err)
+		}
+		if got := materialPassOutcomeOf(err); got != passVerdict || !materialReplicationFailureInvalidates(err) {
+			t.Fatalf("outcome=%q closes=%v, want %q/true", got, materialReplicationFailureInvalidates(err), passVerdict)
+		}
+	})
+}

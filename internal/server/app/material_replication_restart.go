@@ -175,6 +175,13 @@ var errMaterialInventoryUnpublished = errors.New("material inventory changed sin
 // from the publication; the full pass that follows republishes.
 var errMaterialRestartUnpublishedBytes = errors.New("material restart inventory differs from published bytes")
 
+// errMaterialRestartPointerChanged is the restart check's verdict when this
+// member's own published manifest pointer changed or disappeared between the
+// check's opening and closing reads (ADR 0095 decision 16). Only this member
+// publishes its own pointer and the restart check never publishes, so a change
+// under the check is a verdict rather than pending work.
+var errMaterialRestartPointerChanged = errors.New("material restart published pointer changed")
+
 // checkMaterialReplicationRestart restores scheduling observations only. It
 // never publishes material, installs consumers, or grants business readiness.
 // Public authorization/phase revisions and the full pointer detect intervening
@@ -287,18 +294,33 @@ func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir strin
 		return result, err
 	}
 	latest, err := st.MaterialManifestBySource(ctx, int64(sourceID))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return result, errMaterialRestartPointerChanged
+	}
 	if err != nil {
 		return result, err
 	}
+	// Closing verdicts and member absence take precedence over pending changes
+	// so a concurrent membership or maintenance transition never hides them.
 	// The authorization revision is the membership snapshot's revision: a
 	// member claiming its admission advances it before the list shows the
 	// member. A change of database role alone leaves the member set unchanged
-	// (ADR 0095 decision 16, GWKS-1137).
-	if finalRevision != revision || !sameMembersAsideFromRoles(finalGrant.Authorized(), initial.Authorized()) || !sameCountedAsideFromRoles(finalGrant.Counted(), initial.Counted()) {
+	// (ADR 0095 decision 16, GWKS-1137, GWKS-1141).
+	membershipChanged := finalRevision != revision || !sameMembersAsideFromRoles(finalGrant.Authorized(), initial.Authorized()) || !sameCountedAsideFromRoles(finalGrant.Counted(), initial.Counted())
+	if membershipChanged && localMaterialMemberAbsent(sourceID, bundle.info.PublicURL, finalGrant.Authorized()) {
 		return result, materialMembershipChangedDuring("restart check", sourceID, bundle.info.PublicURL, finalGrant.Authorized())
 	}
-	if finalPhase != phase || !sameBootstrapMaterialPointers([]store.MaterialManifestRecord{pointer}, []store.MaterialManifestRecord{latest}) {
-		return result, errors.New("material restart phase or pointer changed")
+	if !sameBootstrapMaterialPointers([]store.MaterialManifestRecord{pointer}, []store.MaterialManifestRecord{latest}) {
+		return result, errMaterialRestartPointerChanged
+	}
+	if membershipChanged {
+		return result, materialMembershipChangedDuring("restart check", sourceID, bundle.info.PublicURL, finalGrant.Authorized())
+	}
+	if finalPhase.Phase != store.MaintenanceServing {
+		return result, store.ErrMaintenanceNotServing
+	}
+	if finalPhase != phase {
+		return result, store.ErrMaintenancePhaseChanged
 	}
 	return pointer, nil
 }
