@@ -159,6 +159,21 @@ func (a *App) installSingleMemberTrustClosure() error {
 	return a.store.OpenBusinessWrites()
 }
 
+// singleMemberTrustClosesOn reports whether cause closes business in the
+// single-member runtime: process stop, negative trust-root verdicts, and
+// admission or membership refusals (GWKS-1160). Routine enrollment-origin
+// registration (such as a freshly-activated seed recording its own origin on
+// first boot) only invalidates multi-member proofs and does not close a single
+// member.
+func singleMemberTrustClosesOn(cause admissionCloseCause) bool {
+	switch cause {
+	case closeOwnOriginChanged, closeOriginRegistered:
+		return false
+	default:
+		return true
+	}
+}
+
 func (a *App) singleMemberTrustClosed() bool {
 	return a != nil && a.singleMemberTrust.isClosed()
 }

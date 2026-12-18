@@ -414,3 +414,16 @@ func TestTableFollowsTheCurrentEntries(t *testing.T) {
 		}
 	}
 }
+
+func TestTrustedFilesystemIncludesOverlayAndRejectsRemote(t *testing.T) {
+	for _, magic := range []int64{magicExt4, magicXFS, magicBtrfs, magicTmpfs, magicOverlay} {
+		if !trustedFilesystem(magic) {
+			t.Fatalf("filesystem magic 0x%x should be trusted", magic)
+		}
+	}
+	for _, magic := range []int64{0x6969 /* NFS */, 0x65735546 /* FUSE */, 0} {
+		if trustedFilesystem(magic) {
+			t.Fatalf("filesystem magic 0x%x should not be trusted", magic)
+		}
+	}
+}

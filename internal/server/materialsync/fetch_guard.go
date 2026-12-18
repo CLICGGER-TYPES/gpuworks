@@ -125,6 +125,20 @@ func (g *FetchGuard) recordNegativeLocked(key string, err error, now time.Time) 
 // one in-flight call; each caller still honours its own ctx cancellation, and
 // the shared call is canceled only when the last waiter leaves.
 func (g *FetchGuard) Do(ctx context.Context, key string, fn func(context.Context) error) error {
+	return g.do(ctx, key, true, fn)
+}
+
+// DoFresh runs fn for key with singleflight deduplication under the same key
+// namespace as Do, but neither short-circuits on nor populates the read-path
+// negative cache. Background material completion uses DoFresh so a failed
+// pass always retries fresh on the next full sync (ADR 0148 decision 4) while
+// still coalescing with concurrent on-demand reads and clearing stale negative
+// cache entries once the fetch succeeds.
+func (g *FetchGuard) DoFresh(ctx context.Context, key string, fn func(context.Context) error) error {
+	return g.do(ctx, key, false, fn)
+}
+
+func (g *FetchGuard) do(ctx context.Context, key string, useNegativeCache bool, fn func(context.Context) error) error {
 	if g == nil {
 		return fn(ctx)
 	}
@@ -133,12 +147,14 @@ func (g *FetchGuard) Do(ctx context.Context, key string, fn func(context.Context
 	}
 	now := g.now()
 	g.mu.Lock()
-	if entry, ok := g.negative[key]; ok {
-		if now.Before(entry.until) {
-			g.mu.Unlock()
-			return entry.err
+	if useNegativeCache {
+		if entry, ok := g.negative[key]; ok {
+			if now.Before(entry.until) {
+				g.mu.Unlock()
+				return entry.err
+			}
+			delete(g.negative, key)
 		}
-		delete(g.negative, key)
 	}
 	if call, ok := g.inFlight[key]; ok {
 		call.waiters++
@@ -168,7 +184,7 @@ func (g *FetchGuard) Do(ctx context.Context, key string, fn func(context.Context
 		if err == nil {
 			delete(g.negative, key)
 			g.clearPriorityLocked(key)
-		} else if flightCtx.Err() == nil && memberdata.FetchFailed(err) {
+		} else if useNegativeCache && flightCtx.Err() == nil && memberdata.FetchFailed(err) {
 			g.recordNegativeLocked(key, err, g.now())
 		}
 		close(call.done)

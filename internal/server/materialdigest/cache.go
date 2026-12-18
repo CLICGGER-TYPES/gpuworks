@@ -44,13 +44,16 @@ const ReadBytes = 1 << 20
 const Slots = 2
 
 // Filesystem type numbers (statfs f_type) whose inode numbers and status
-// change times the cache trusts. Anything else, NFS and FUSE among them, is
-// read on every use.
+// change times the cache trusts. OverlayFS requires a local upper filesystem
+// in the Linux kernel and surfaces its inode metadata and ctime updates
+// synchronously, so container data directories on overlayfs use the cache too.
+// Anything else, NFS and FUSE among them, is read on every use.
 const (
-	magicExt4  = 0xEF53
-	magicXFS   = 0x58465342
-	magicBtrfs = 0x9123683E
-	magicTmpfs = 0x01021994
+	magicExt4    = 0xEF53
+	magicXFS     = 0x58465342
+	magicBtrfs   = 0x9123683E
+	magicTmpfs   = 0x01021994
+	magicOverlay = 0x794C7630
 )
 
 var (

@@ -227,7 +227,7 @@ func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir strin
 	if revision == 0 {
 		return result, errors.New("material restart membership differs from observation")
 	}
-	if !current.Equal(initial) {
+	if !sameMembersAsideFromRoles(current.Authorized(), initial.Authorized()) || !sameCountedAsideFromRoles(current.Counted(), initial.Counted()) {
 		return result, materialMembershipChangedDuring("restart check", sourceID, bundle.info.PublicURL, current.Authorized())
 	}
 	phase, err := st.ReadMaintenancePhase(ctx)
@@ -290,9 +290,11 @@ func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir strin
 	if err != nil {
 		return result, err
 	}
-	// Any change in membership, authorization revision, or roles interrupts
-	// the check so the next pass re-evaluates against the fresh voter set.
-	if finalRevision != revision || !finalGrant.Equal(initial) {
+	// The authorization revision is the membership snapshot's revision: a
+	// member claiming its admission advances it before the list shows the
+	// member. A change of database role alone leaves the member set unchanged
+	// (ADR 0095 decision 16, GWKS-1137).
+	if finalRevision != revision || !sameMembersAsideFromRoles(finalGrant.Authorized(), initial.Authorized()) || !sameCountedAsideFromRoles(finalGrant.Counted(), initial.Counted()) {
 		return result, materialMembershipChangedDuring("restart check", sourceID, bundle.info.PublicURL, finalGrant.Authorized())
 	}
 	if finalPhase != phase || !sameBootstrapMaterialPointers([]store.MaterialManifestRecord{pointer}, []store.MaterialManifestRecord{latest}) {

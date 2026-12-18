@@ -275,3 +275,49 @@ func TestFetchGuardInvalidateClearsTokenizerFilenameKey(t *testing.T) {
 		t.Fatal("expected Invalidate(digest) to clear tokenizer filename key")
 	}
 }
+
+func TestFetchGuardDoFreshBypassesAndClearsNegativeCache(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	g := &FetchGuard{
+		Now:         func() time.Time { return now },
+		NegativeTTL: 5 * time.Second,
+	}
+	miss := &memberdata.NotHeldError{Tried: 1}
+	var calls int
+	// A failing DoFresh must not populate the negative cache and a subsequent
+	// DoFresh within NegativeTTL must still execute fresh.
+	if err := g.DoFresh(context.Background(), "file:abc", func(context.Context) error {
+		calls++
+		return miss
+	}); !errors.Is(err, miss) {
+		t.Fatalf("first DoFresh = %v, want %v", err, miss)
+	}
+	if _, hit := g.CachedFailure("file:abc"); hit {
+		t.Fatal("DoFresh failure unexpectedly populated read-path negative cache")
+	}
+	if err := g.DoFresh(context.Background(), "file:abc", func(context.Context) error {
+		calls++
+		return miss
+	}); !errors.Is(err, miss) {
+		t.Fatalf("second DoFresh = %v, want %v", err, miss)
+	}
+	if calls != 2 {
+		t.Fatalf("DoFresh calls = %d, want 2", calls)
+	}
+
+	// Even when a read-path failure is cached, DoFresh still probes fresh and
+	// clears the negative cache once the fetch succeeds.
+	g.RecordFailure("file:abc", miss)
+	if err := g.DoFresh(context.Background(), "file:abc", func(context.Context) error {
+		calls++
+		return nil
+	}); err != nil {
+		t.Fatalf("DoFresh recovery = %v", err)
+	}
+	if calls != 3 {
+		t.Fatalf("DoFresh calls after recovery = %d, want 3", calls)
+	}
+	if _, hit := g.CachedFailure("file:abc"); hit {
+		t.Fatal("successful DoFresh did not clear read-path negative cache")
+	}
+}

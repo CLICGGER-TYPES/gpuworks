@@ -360,13 +360,20 @@ func readClusterBackup(archive, dir string) (backup ClusterBackup, resultErr err
 		return backup, fmt.Errorf("%w: %s is not a regular file", ErrClusterBackupInvalid, archive)
 	}
 	backup.Path, backup.Size = archive, info.Size()
-	reader := tar.NewReader(file)
+	strict := newStrictTarStream(file)
+	reader := tar.NewReader(strict)
 	header, err := reader.Next()
 	if err != nil || header.Name != clusterBackupManifestName || header.Typeflag != tar.TypeReg || header.Size <= 0 || header.Size > 16<<20 {
+		if strict.err != nil {
+			return backup, strict.err
+		}
 		return backup, fmt.Errorf("%w: the first entry is not a manifest", ErrClusterBackupInvalid)
 	}
 	raw, err := io.ReadAll(io.LimitReader(reader, header.Size))
 	if err != nil {
+		if strict.err != nil {
+			return backup, strict.err
+		}
 		return backup, fmt.Errorf("%w: %w", ErrClusterBackupInvalid, err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -380,6 +387,9 @@ func readClusterBackup(archive, dir string) (backup ClusterBackup, resultErr err
 	for _, expected := range backup.Manifest.Files {
 		header, err := reader.Next()
 		if err != nil {
+			if strict.err != nil {
+				return backup, strict.err
+			}
 			return backup, fmt.Errorf("%w: %s is missing", ErrClusterBackupInvalid, expected.Name)
 		}
 		if header.Name != expected.Name || header.Typeflag != tar.TypeReg || header.Size != expected.Size {
@@ -404,6 +414,9 @@ func readClusterBackup(archive, dir string) (backup ClusterBackup, resultErr err
 			copyErr = errors.Join(copyErr, target.Sync(), target.Close())
 		}
 		if copyErr != nil {
+			if strict.err != nil {
+				return backup, strict.err
+			}
 			return backup, copyErr
 		}
 		if written != expected.Size || hex.EncodeToString(hash.Sum(nil)) != expected.SHA256 {
@@ -411,11 +424,17 @@ func readClusterBackup(archive, dir string) (backup ClusterBackup, resultErr err
 		}
 	}
 	if header, err := reader.Next(); err != io.EOF {
+		if strict.err != nil {
+			return backup, strict.err
+		}
 		name := "unreadable data"
 		if err == nil {
 			name = header.Name
 		}
 		return backup, fmt.Errorf("%w: %s follows the manifest's last file", ErrClusterBackupInvalid, name)
+	}
+	if err := strict.verifyTrailer(); err != nil {
+		return backup, err
 	}
 	return backup, nil
 }

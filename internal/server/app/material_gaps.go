@@ -113,13 +113,15 @@ func (a *App) emitMaterialGapMetrics(now time.Time, self uint64) {
 	obs.IngestMetrics("server", samples)
 }
 
-// completionFetchFile wraps background completion file fetches in FetchGuard.Do
-// with the same "file:<digest>" key as on-demand clusterMaterialHolder.Fetch so
-// concurrent requests coalesce into a single peer transfer (ADR 0148 decision 5).
+// completionFetchFile wraps background completion file fetches in
+// FetchGuard.DoFresh with the same "file:<digest>" key as on-demand
+// clusterMaterialHolder.Fetch so concurrent requests coalesce into a single
+// peer transfer without letting the read-path negative cache suppress the next
+// full sync retry (ADR 0148 decisions 4 and 5).
 func (a *App) completionFetchFile(comp *materialCompletion, bundle *enrollmentBundle) func(context.Context, materialsync.Item) (string, error) {
 	return func(ctx context.Context, item materialsync.Item) (string, error) {
 		var canonical string
-		err := comp.fetchGuard.Do(ctx, "file:"+item.Key, func(flightCtx context.Context) error {
+		err := comp.fetchGuard.DoFresh(ctx, "file:"+item.Key, func(flightCtx context.Context) error {
 			path, fetchErr := fetchMaterialCopy(withMaterialFetchGuard(flightCtx, &comp.fetchGuard), a.cfg.DataDir, a.store, bundle, item.Key, item.Bytes, false)
 			if fetchErr != nil {
 				return materialFetchError(fetchErr)
@@ -146,10 +148,12 @@ func (a *App) completionFetchFile(comp *materialCompletion, bundle *enrollmentBu
 }
 
 // completionFetchPackage wraps background completion package fetches in
-// FetchGuard.Do with the same "pkg:<digest>" key as on-demand FetchPackage.
+// FetchGuard.DoFresh with the same "pkg:<digest>" key as on-demand
+// FetchPackage so concurrent requests coalesce while each full sync retries
+// fresh (ADR 0148 decisions 4 and 5).
 func (a *App) completionFetchPackage(comp *materialCompletion, bundle *enrollmentBundle) func(context.Context, materialsync.Item) error {
 	return func(ctx context.Context, item materialsync.Item) error {
-		return comp.fetchGuard.Do(ctx, "pkg:"+item.Key, func(flightCtx context.Context) error {
+		return comp.fetchGuard.DoFresh(ctx, "pkg:"+item.Key, func(flightCtx context.Context) error {
 			return materialFetchError(fetchMaterialPackage(withMaterialFetchGuard(flightCtx, &comp.fetchGuard), a.cfg.DataDir, a.store, bundle, item.Key))
 		})
 	}

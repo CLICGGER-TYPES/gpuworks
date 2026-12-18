@@ -69,7 +69,7 @@ func authenticateMemberManagementRequest(w http.ResponseWriter, r *http.Request,
 			return "", false
 		}
 	}
-	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
+	if r.TLS == nil || !r.TLS.HandshakeComplete || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
 		writeMemberRouteProductError(w, http.StatusForbidden, api.ErrorClusterAdmissionRejected, "member client certificate is required", nil)
 		return "", false
 	}

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"testing"
@@ -64,5 +65,38 @@ func TestAPublicationBySourceGoneFromTheListIsRefusedAsItsAbsence(t *testing.T) 
 				t.Errorf("%s: seen %v, %v; want %v", tc.name, seen, err, want)
 			}
 		}
+	}
+}
+
+func TestRequireLeaderVerifiedPublicationSkipsUnauthorizedRevokedLeader(t *testing.T) {
+	authorized := []ClusterTransportMember{
+		{ID: 1, KeyFingerprint: "key-1", Role: "voter", EnrollmentOrigin: "https://127.0.0.1:9441"},
+		{ID: 2, KeyFingerprint: "key-2", Role: "voter", EnrollmentOrigin: "https://127.0.0.1:9442"},
+	}
+	counted := []cluster.Member{
+		{ID: 1, Address: "127.0.0.1:9001", Role: "voter"},
+		{ID: 2, Address: "127.0.0.1:9002", Role: "voter"},
+		{ID: 3, Address: "127.0.0.1:9003", Role: "voter"},
+	}
+	grant := NewClusterMembershipGrant(authorized, counted)
+
+	var leaderID uint64
+	st := &Store{storeState: &storeState{currentClusterLeader: func(context.Context) (uint64, error) {
+		return leaderID, nil
+	}}}
+
+	// Leader 2 is authorized and has not verified: must refuse.
+	leaderID = 2
+	if err := st.requireLeaderVerifiedPublicationForGrant(t.Context(), 1, grant.Authorized(), map[uint64]bool{}); !errors.Is(err, ErrMaterialManifestNoMajority) {
+		t.Fatalf("unverified authorized leader: err = %v, want %v", err, ErrMaterialManifestNoMajority)
+	}
+	// Leader 2 is authorized and verified: accepted.
+	if err := st.requireLeaderVerifiedPublicationForGrant(t.Context(), 1, grant.Authorized(), map[uint64]bool{2: true}); err != nil {
+		t.Fatalf("verified authorized leader: err = %v", err)
+	}
+	// Leader 3 is revoked/unauthorized (not in grant.Authorized()): must not block publication.
+	leaderID = 3
+	if err := st.requireLeaderVerifiedPublicationForGrant(t.Context(), 1, grant.Authorized(), map[uint64]bool{2: true}); err != nil {
+		t.Fatalf("revoked/unauthorized leader blocked publication: err = %v", err)
 	}
 }

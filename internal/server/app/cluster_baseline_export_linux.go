@@ -44,20 +44,6 @@ func handleClusterBaseline(
 			return
 		}
 	}
-	var holders *materialHolders
-	if receiver != nil {
-		holders = receiver.holders
-	}
-	if holders != nil {
-		if !holders.opened() {
-			errMaterialReadNotReady.write(w)
-			return
-		}
-		if ref := holders.closedFor(""); ref != nil {
-			ref.write(w)
-			return
-		}
-	}
 	if r.TLS == nil || !r.TLS.HandshakeComplete || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
 		writeBaselineForbidden(w, "revoked")
 		return
@@ -68,12 +54,6 @@ func handleClusterBaseline(
 	if err != nil {
 		writeBaselineForbidden(w, "revoked")
 		return
-	}
-	if holders != nil {
-		if ref := holders.closedFor(key); ref != nil {
-			ref.write(w)
-			return
-		}
 	}
 	reader, err := st.ClusterMaterialReaderForVerifiedKey(r.Context(), bundle.info.ClusterID, key)
 	if errors.Is(err, store.ErrClusterAdmissionRejected) {
@@ -89,6 +69,24 @@ func handleClusterBaseline(
 	if err != nil || leaf.VerifyHostname(host) != nil {
 		writeBaselineForbidden(w, "revoked")
 		return
+	}
+	var holders *materialHolders
+	if receiver != nil {
+		holders = receiver.holders
+	}
+	if holders != nil {
+		if !holders.opened() {
+			errMaterialReadNotReady.write(w)
+			return
+		}
+		if ref := holders.closedFor(""); ref != nil {
+			ref.write(w)
+			return
+		}
+		if ref := holders.closedFor(key); ref != nil {
+			ref.write(w)
+			return
+		}
 	}
 	isMember := false
 	if holders != nil {

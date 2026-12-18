@@ -329,3 +329,19 @@ func TestSingleMemberTrustClosureWithOwnMaterialCheckAndTOFU(t *testing.T) {
 		t.Fatalf("business write after reopen = %d, want 201", w.Code)
 	}
 }
+
+func TestSingleMemberTrustClosureIgnoresOriginRegistration(t *testing.T) {
+	a, handler, _ := newSingleMemberClosureTestHarness(t)
+	for _, cause := range []admissionCloseCause{closeOwnOriginChanged, closeOriginRegistered} {
+		a.invalidateCandidateMaterialEligibility(cause)
+		if a.singleMemberTrustClosed() {
+			t.Fatalf("cause %s closed single-member business admission", cause)
+		}
+		if w := callTestEndpoint(handler, http.MethodGet, "/api/v1/readyz"); w.Code != http.StatusOK {
+			t.Fatalf("readyz after %s = %d, want 200", cause, w.Code)
+		}
+		if err := a.store.SetBusinessSetting(t.Context(), store.SettingKey("single.member.origin"), string(cause)); err != nil {
+			t.Fatalf("store business write after %s: %v", cause, err)
+		}
+	}
+}

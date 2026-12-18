@@ -62,7 +62,7 @@ func validRel(rel string) bool {
 
 func trustedFilesystem(magic int64) bool {
 	switch magic {
-	case magicExt4, magicXFS, magicBtrfs, magicTmpfs:
+	case magicExt4, magicXFS, magicBtrfs, magicTmpfs, magicOverlay:
 		return true
 	}
 	return false

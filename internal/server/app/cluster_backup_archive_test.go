@@ -249,6 +249,16 @@ func TestClusterBackupInspectRefusesAlteredArchives(t *testing.T) {
 			return bytes.Replace(b, []byte(`"format": 1`), []byte(`"format": 9`), 1)
 		},
 		"not an archive": func([]byte) []byte { return []byte("SQLite format 3\x00") },
+		"one byte in entry padding": func(b []byte) []byte {
+			i := bytes.Index(b, []byte(" image bytes"))
+			// Advance into the zero padding following the short image entry.
+			b[i+len(" image bytes")+16] ^= 0x01
+			return b
+		},
+		"one byte in trailing EOF zero block": func(b []byte) []byte {
+			b[len(b)-10] ^= 0x01
+			return b
+		},
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -448,5 +458,13 @@ func TestClusterBackupRefusesAManifestListedHostPinThatIsNotArchived(t *testing.
 	}
 	if _, err := readClusterBackup(altered, t.TempDir()); !errors.Is(err, ErrClusterBackupInvalid) {
 		t.Fatalf("unpack of an archive without its listed host pins = %v", err)
+	}
+}
+
+func TestParsePAXSizeRecordUsesLastOverride(t *testing.T) {
+	raw := []byte("12 size=100\n12 path=a/b\n13 size=4096\n")
+	got, ok := parsePAXSizeRecord(raw)
+	if !ok || got != 4096 {
+		t.Fatalf("parsePAXSizeRecord = (%d, %v), want (4096, true)", got, ok)
 	}
 }
