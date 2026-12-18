@@ -21,6 +21,10 @@ The weights are the original mixed FP8/FP4 checkpoint, 48 shards, 510.3 GB. The 
 | `fp8-pico-nvidia-gb10-tp4-turbo` | Same | max-speed plus relaxed draft acceptance and MoE expert pruning on verify rows: about 1.6× at one stream, **lossy** (one-stream GSM8K 94.5%, default 99.0%) |
 | `fp8-pico-nvidia-gb10-tp4-ring` | DGX Spark (GB10) × 4, **switchless ring** | The default recipe's engine and weights over a cabled ring (`--topology ring`); **not yet verified on hardware** |
 | `exl3-tensorfold-nvidia-gb10-tp2` | DGX Spark (GB10) × 2, one GPU per node, RoCE | Mia's AI Lab 1214 two-node recipe (TensorFold `83b5b7f1` + 74 patches) on Mia-AiLab's EXL3 2.9 bpw weights with per-rank packed Engram tables, TP2, 1M context, 8 concurrent slots, image input, Anthropic `/v1/messages`; see below |
+| `maya-xs-nvidia-rtx4090-48g` | RTX 4090 48G × 1 | Project Maya 1.2.19 (`cuda13.0-maya1.2.19-r4`) on the Maya-XS IQ1_S GGUF (about 1.6-bit experts, 283 GB with the DSpark drafter and vision tower): the experts that do not fit in VRAM are pinned in host RAM and the Engram tables are read from disk; DSpark, 4 conversations of 256K context each, image input; see below |
+| `maya-xs-nvidia-rtx3090-x2` | RTX 3090 24G × 2 | Same engine and weights, layers split over both cards |
+| `maya-xs-nvidia-rtx5090-32g` | RTX 5090 32G × 1 | Same engine and weights; VRAM holds only about 19% of the experts, so decode is much slower than on the 96G card; see below |
+| `maya-xs-nvidia-rtx5090-96g` | RTX 5090 96G (modded) × 1 | Same engine and weights; about 79% of the experts fit in VRAM, single-stream decode about 150 tok/s; see below |
 | `w4a8-sglang-hygon-bw-dp8-dspark` | Hygon BW1000 (64 GiB) × 8, single node | SGLang 0.5.23 (`dtk26.04-sglang0.5.23-r4`): W4A8 weights (`gpuworks/DeepSeek-V4.1-Flash-1214-Channel-INT4-w4a8`), 189 GiB Engram host offload, DP8+EP8 DeepEP/DeepGEMM + DSPARK block 5, 4 zero-extra-VRAM fused Triton kernels + pure single-stream graph folding, Radix prefix cache; see measurements below |
 | `w4a8-sglang-ppu-810e-tp8-dspark` | T-Head PPU-ZW810E (96 GB) × 8 | SGLang 0.5.23 (`hggc13.0-sglang0.5.23-r1`): loads the official FP8/FP4 weights directly, uses the bundled SM 8.0 asset to dequantize `[32,32]` MXFP8 dense layers to BF16, convert routed experts at load time via MSE-optimal per-channel clipping to INT4 W4A8 (PPU DeepGEMM INT8×INT4), and optimize small-batch `wo_a` projections, Engram in host memory, DSpark (block 5) + graph-overlap & sparse-indexer tuning (`--chunked-prefill-size 8192`), 256K context, ~16.23M KV tokens |
 | `fp4-sglang-ppu-810e-tp8-1m` | T-Head PPU-ZW810E (96 GB) × 8 | Same image and official weights, keeps native MXFP4 W4A16 routed experts without speculative decoding, full 1M context, ~15.35M KV tokens |
@@ -290,3 +294,25 @@ GSM8K first 200 98.5%, HumanEval 164 97.0% (4 streams, greedy). Eight slots take
 **Prefill** (measured the same way): 0.93 / 3.1 / 11.5 / 49.6 / 110 s to first token at 2K / 8K / 32K / 128K / 256K input, i.e. 2,100–2,800 tok/s; concurrent requests are prefilled one after another, so 8 requests of 8K arriving together total about 2,600 tok/s with 3.3–24.9 s to first token.
 
 Compared with the four-node default recipe: about 0.65× at one stream and 0.7× at four, with at most 8 concurrent streams (126 on four nodes); it needs only two boxes.
+
+## Consumer GPUs (Project Maya)
+
+RTX 4090 48G, 2 × RTX 3090 24G and RTX 5090 (32G stock card and 96G modded card) run the model with [Project Maya](https://github.com/mw00/project-maya) 1.2.19 and its Maya-XS IQ1_S GGUF (about 1.6-bit routed experts) plus the DSpark drafter and the vision tower, 283.3 GB in all. The weights do not fit in VRAM by design: the engine fills the card with experts, pins the rest in host RAM and reads the 161 GB of Engram tables from disk through the page cache.
+
+- **Host memory**: at least 128 GB of RAM (the engine itself uses about 74–93 GB on the 4090 and the 3090 pair, about 29 GB on the 96G 5090); 256 GB or more recommended, so the page cache can also hold the Engram tables. Without that, cold prefill of new text can be several times slower. The template cannot enforce this, so check it before deploying. About 290 GB of NVMe for the weights; the first start builds the engine's index of the weights (about a minute) and loading takes 30–70 s with a warm page cache and a few minutes from a cold disk.
+- **Weights**: ModelScope `gpuworks/DeepSeek-V4.1-Flash-1214-Maya-GGUF` (preselected) holds exactly the nine files the recipe reads. The Hugging Face repository `peasantsmith/DeepSeek-V4.1-Flash-1214-Maya-GGUF` also holds a partial Maya-S folder; the launcher serves the Maya-XS folder (`--quant Maya-XS`) and ignores it.
+- **Defaults** (measured on the 4090 and the 3090 pair): DSpark on, 4 conversations (`--parallel 4`, which also keeps 4 conversations in the prefix cache), 256K tokens of context per conversation, vision on. Managed directory `/var/cache/maya` keeps the index and what the engine learns between restarts.
+- **CPU cores**: when the container's CPU quota is below half the CPUs it can see, the launcher passes `--cpu-threads <quota>` and sets `MAYA_DS4_STREAM=0` (no expert streams from RAM over PCIe). Otherwise the engine sizes its threads from the visible CPUs and is throttled: on the 96G 5090 with a 24-CPU quota and 208 visible CPUs, single-stream decode was about 45 tok/s; with the threads set but streaming kept, 57–124 tok/s; with both, 93–172 tok/s. Explicit values win.
+- **Thinking is on by default.** A request turns it off with `chat_template_kwargs.enable_thinking=false` (or `reasoning_effort: "none"`); `chat_template_kwargs.thinking` has no effect on this engine.
+- **Usage**: a single-user or small-team interactive setup. Prompts are prefilled one after another, so every new prompt above a few hundred tokens costs several seconds before the first token, while prefix-cache hits answer in well under a second.
+
+### Measured (December 2026, one stream, DSpark on, 4 conversations, 256K context)
+
+| Hardware | Decode | Cold prefill (new text, no cache hit) |
+| --- | ---: | --- |
+| RTX 4090 48G × 1 | 60–67 tok/s | 470 / 2,165 / 2,936 tok/s at 2K / 32K / 124K |
+| RTX 3090 24G × 2 | 62–67 tok/s | ~500 / 950 / 1,300 / 1,540 tok/s at 2K / 8K / 28K / 124K |
+| RTX 5090 32G × 1 (1 conversation, 128K) | about 19–26 tok/s | 2K / 8K / 32K / 127K: 1,161 / 2,760 / 3,648 / 4,172 tok/s |
+| RTX 5090 96G × 1 (CPU quota 24) | 142–151 tok/s | 2K / 32K / 125K / 241K: 1,510 / 3,907 / 4,646 / 4,506 tok/s |
+
+Accuracy (thinking off, greedy): GSM8K first 200 97.5–98.5%, HumanEval 164 97.0–98.2% (4090, 3090 pair and 96G 5090). Compared item by item with the official API (unquantized), easy sets show no loss and hard sets lose 3.5–5 points: GPQA Diamond (thinking high, 198 items) 86.9% vs 91.9%, MMLU-Pro (980 items, thinking off) 81.1% vs 85.9%, mostly because the quantized model reasons longer (GPQA mean 7,280 vs 4,029 tokens); give hard questions a larger `max_tokens`. The prefix cache works with images: a picture is reused when the next request continues the same conversation or repeats it, so append-only multi-turn chats do not re-read the picture; changing the text after the picture in the same turn re-reads the picture and the text after it.

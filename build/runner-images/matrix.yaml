@@ -185,6 +185,20 @@ items:
     artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:0cdb8b0983b348bb9d91b5e7aff9e7d7de5e302f8971c9e294744be0e545529f
     platforms: [linux/amd64]
     manual_only: true
+  # Project Maya (mw00/project-maya, MIT): the v1.2.19 release tree with its
+  # maya-ds4 engine (DeepSeek-V4.1-Flash; vision and DSpark are part of the binary)
+  # compiled for sm_75/80/86/89/120 on the CUDA 13.0 runtime, and the GPUWorks
+  # callable adapter (build/maya-runner). It holds one model family's engine, so
+  # it stays out of the system image catalog: templates reference it by image.
+  - id: cuda13.0-maya1.2.19
+    revision: r4
+    backend: cuda
+    builder: prebuilt
+    catalog: false
+    registry_sources: [quay.io/gpuworks/gpuworks-runner:cuda13.0-maya1.2.19-r4]
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:48d1d92b5e2a9eb2dc1e083374fe09ba6384bdd9919728cad8f3e0fbd81621bb
+    platforms: [linux/amd64]
+    manual_only: true
   - id: cann8.5-vllm0.18.0
     revision: r1
     backend: cann

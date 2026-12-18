@@ -37,6 +37,7 @@ offline-images/
 ├── sglang-cuda/        # NVIDIA CUDA · SGLang 镜像归档
 ├── vllm-omni-cuda/     # NVIDIA CUDA · vLLM-Omni 多模态镜像归档
 ├── systemone-cuda/     # System One 决策模型镜像归档
+├── maya-cuda/          # Project Maya（DeepSeek 1214 消费级显卡）镜像归档
 ├── vllm-cann/          # 昇腾 CANN · vLLM 镜像归档（910b / a3 / 310p / 950）
 ├── sglang-cann/        # 昇腾 CANN · SGLang 镜像归档
 ├── vllm-omni-cann/     # 昇腾 CANN · vLLM-Omni 镜像归档
