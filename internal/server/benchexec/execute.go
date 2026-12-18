@@ -20,19 +20,36 @@ import (
 // the term ends first its writes fail and nothing records an ending: the
 // next term's first sweep does (ADR 0124 decision 6).
 func (e *Executor) Execute(ctx context.Context, w store.BenchmarkExecutionWrites, run *store.BenchmarkRun) {
+	e.execute(ctx, nil, w, run)
+}
+
+func (e *Executor) execute(ctx, termCtx context.Context, w store.BenchmarkExecutionWrites, run *store.BenchmarkRun) {
 	client, own := e.httpClient(run)
 	defer client.CloseIdleConnections()
 	apiKey, _ := store.DecryptAIKey(e.d.Secretbox, run.APIKey)
 	var detailMu sync.Mutex
 	var detail *DetailWriter
 	detailSeq := 0
+	defer func() {
+		detailMu.Lock()
+		d := detail
+		detailMu.Unlock()
+		if d != nil {
+			d.Discard()
+		}
+	}()
+	var abandonCanceled func() bool
+	if termCtx != nil {
+		abandonCanceled = func() bool { return termCtx.Err() != nil }
+	}
 	benchrun.Execute(ctx, benchrun.Run{
 		ID: run.ID, Model: run.Model, Mode: run.Mode,
 		Dataset: json.RawMessage(run.Dataset), Search: json.RawMessage(run.Search), TokenizerRef: run.TokenizerRef,
 		TokenizerFile: e.tokenizerFile(),
 		// Only this server's own gateway is told the run, and only its
 		// answer headers say which class a request ran at.
-		Client: loadgen.Client{HTTP: client, BaseURL: run.BaseURL, APIKey: apiKey, Header: RequestHeader(run.ID, run.PriorityClass, own), ObservePriorityClass: own},
+		Client:               loadgen.Client{HTTP: client, BaseURL: run.BaseURL, APIKey: apiKey, Header: RequestHeader(run.ID, run.PriorityClass, own), ObservePriorityClass: own},
+		AbandonCanceledPoint: abandonCanceled,
 	}, benchrun.Hooks{
 		Report: func(st proto.BenchmarkStatus) {
 			if st.CurrentPoint != nil && !st.CurrentPoint.Warmup && len(st.Sample) > 0 {

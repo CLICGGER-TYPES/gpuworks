@@ -125,3 +125,20 @@ func (d *DetailWriter) Close() (string, error) {
 	d.published = filepath.Base(published)
 	return d.published, nil
 }
+
+// Discard closes an unpublished writer and removes its staging file without
+// publishing it. It is a no-op if Close or Discard already ran.
+func (d *DetailWriter) Discard() {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return
+	}
+	d.closed = true
+	_ = d.gz.Close()
+	_ = d.file.Close()
+	_ = os.Remove(d.staged)
+}
