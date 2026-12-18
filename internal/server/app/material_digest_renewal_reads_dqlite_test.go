@@ -91,7 +91,15 @@ func TestNativeRenewalsOfUnchangedMaterialReadNoTrustRootContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache, err := materialdigest.New(root, materialdigest.Options{Window: 15 * time.Second, Renewal: 5 * time.Second, MaxBytes: maxMaterialReplicaBytes})
+	// Offset the cache clock past materialdigest's 2s racy-clean window so
+	// trust-root files written moments ago by replicateRequiredMaterials are
+	// treated as settled on fast CI hosts, matching cache_linux_test.go.
+	cache, err := materialdigest.New(root, materialdigest.Options{
+		Window:   15 * time.Second,
+		Renewal:  5 * time.Second,
+		MaxBytes: maxMaterialReplicaBytes,
+		Now:      func() time.Time { return time.Now().Add(time.Minute) },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
