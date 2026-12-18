@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext, useId, useState, type ReactNode, } from "react";
+import { cloneElement, createContext, useContext, useId, useState, type ReactNode, } from "react";
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
@@ -91,6 +91,10 @@ function Tooltip({ content, children, side = "top", sideOffset = 8, delayDuratio
     const contentId = `${triggerId}-tooltip`;
     const [internalOpen, setInternalOpen] = useState(false);
     const open = forceOpen !== undefined ? forceOpen : internalOpen;
+    const description = childProps["aria-describedby"];
+    const describedBy = open
+        ? [...new Set([...(description?.trim().split(/\s+/) ?? []), contentId])].filter(Boolean).join(" ")
+        : description;
     const portalContainer = useContext(TooltipPortalContainerContext);
     const fullscreenPortal = usePortalContainer();
     const hasAmbientProvider = useContext(TooltipGroupContext);
@@ -101,7 +105,7 @@ function Tooltip({ content, children, side = "top", sideOffset = 8, delayDuratio
         }}>
       {/* An explicit delayDuration overrides the ambient provider's delay;
             left undefined, the trigger inherits it from the provider. */}
-      <TooltipPrimitive.Trigger id={triggerId} aria-describedby={[childProps["aria-describedby"], open ? contentId : undefined].filter(Boolean).join(" ") || undefined} render={children} delay={delayDuration}/>
+      <TooltipPrimitive.Trigger id={triggerId} aria-describedby={describedBy} render={description ? cloneElement(children as React.ReactElement<typeof childProps>, { "aria-describedby": describedBy }) : children} delay={delayDuration}/>
       <TooltipPrimitive.Portal container={portalContainer ?? fullscreenPortal ?? undefined}>
         <TooltipPrimitive.Positioner side={side} sideOffset={sideOffset} className="z-popover">
           <TooltipPrimitive.Popup role="tooltip" id={contentId} render={(props, state) => {

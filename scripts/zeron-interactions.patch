@@ -1,0 +1,109 @@
+--- a/breadcrumb.tsx
++++ b/breadcrumb.tsx
+@@ -50,7 +50,7 @@
+ }
+ function BreadcrumbPage({ children, className, icon, resources, value, defaultValue, onValueChange, onPointerEnter, onPointerLeave, ...props }: BreadcrumbPageProps) {
+     const [internalValue, setInternalValue] = useState(defaultValue ?? resources?.[0]?.value ?? "");
+-    const [open, setOpen] = useState(false);
++    const [openBy, setOpenBy] = useState<"hover" | "press" | null>(null);
+     const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+     const hasResources = Boolean(resources?.length);
+     const selectedValue = value ?? internalValue;
+@@ -70,17 +70,23 @@
+     };
+     const scheduleClose = () => {
+         cancelClose();
+-        closeTimerRef.current = setTimeout(() => setOpen(false), 120);
++        closeTimerRef.current = setTimeout(() => setOpenBy(null), 120);
+     };
+     useEffect(() => cancelClose, []);
+     if (hasResources && resources && selectedResource) {
+-        return (<DropdownMenu open={open} onOpenChange={setOpen}>
+-        <DropdownTrigger render={<button type="button" aria-current="page" onPointerEnter={(event) => {
++        return (<DropdownMenu open={openBy !== null} onOpenChange={(open) => setOpenBy(open ? "press" : null)}>
++        <DropdownTrigger onMouseDown={(event) => {
++                // The first press confirms a hover-open menu. Later presses toggle it.
++                if (event.button === 0 && openBy === "hover") {
++                    event.preventBaseUIHandler();
++                    setOpenBy("press");
++                }
++            }} render={<button type="button" aria-current="page" onPointerEnter={(event) => {
+                     onPointerEnter?.(event as unknown as React.PointerEvent<HTMLSpanElement>);
+                     if (event.pointerType !== "mouse")
+                         return;
+                     cancelClose();
+-                    setOpen(true);
++                    setOpenBy((current) => current ?? "hover");
+                 }} onPointerLeave={(event) => {
+                     onPointerLeave?.(event as unknown as React.PointerEvent<HTMLSpanElement>);
+                     if (event.pointerType === "mouse")
+--- a/data-table.tsx
++++ b/data-table.tsx
+@@ -654,7 +654,7 @@
+     pageSizeOptions?: number[];
+     table: TanstackTable<TData>;
+ };
+-function DataTablePagination<TData>({ className, disabled = false, labels: providedLabels, pageSizeOptions = [10, 20, 30, 40, 50], table, ...props }: DataTablePaginationProps<TData>) {
++function DataTablePagination<TData>({ className, disabled = false, labels: providedLabels, pageSizeOptions: providedPageSizeOptions = [10, 20, 30, 40, 50], table, ...props }: DataTablePaginationProps<TData>) {
+     const ChevronLeft = useIcon("chevron-left");
+     const ChevronRight = useIcon("chevron-right");
+     const ChevronsLeft = useIcon("chevrons-left");
+@@ -663,9 +663,16 @@
+     const hasSelectionCheckbox = table
+         .getAllLeafColumns()
+         .some((column) => column.id === "select");
++    // Base UI can restore the initial value if a temporary option disappears mid-selection.
++    const [openPageSizeOptions, setOpenPageSizeOptions] = React.useState<number[] | null>(null);
++    const pageSizeOptions = openPageSizeOptions ?? providedPageSizeOptions;
+     const resolvedPageSizeOptions = pageSizeOptions.includes(pageSize)
+         ? pageSizeOptions
+         : [...pageSizeOptions, pageSize].sort((left, right) => left - right);
++    // A controlled parent can restore a saved size after the popup has opened.
++    if (openPageSizeOptions && !openPageSizeOptions.includes(pageSize)) {
++        setOpenPageSizeOptions(resolvedPageSizeOptions);
++    }
+     const labels = {
+         ...defaultDataTablePaginationLabels,
+         ...providedLabels,
+@@ -678,7 +685,11 @@
+       <div className="flex w-full min-w-0 flex-nowrap items-center gap-1.5 sm:w-auto sm:gap-6 lg:gap-8">
+         <div className="flex min-w-20 flex-1 items-center gap-2 whitespace-nowrap sm:flex-none">
+           <span className="min-w-0 truncate text-label text-fg-default" title={labels.rowsPerPage}>{labels.rowsPerPage}</span>
+-          <Select disabled={disabled} itemDensity="compact" onValueChange={(value) => table.setPageSize(Number(value))} size="sm" value={`${pageSize}`}>
++          <Select disabled={disabled} itemDensity="compact" onOpenChange={(open) => setOpenPageSizeOptions(open ? resolvedPageSizeOptions : null)} onValueChange={(value) => {
++                const size = Number(value);
++                if (Number.isInteger(size) && size > 0)
++                    table.setPageSize(size);
++            }} size="sm" value={`${pageSize}`}>
+             <SelectTrigger aria-label={labels.rowsPerPage} className="min-w-18 w-18 shrink-0 px-2 text-label" placeholder={`${pageSize}`}/>
+             <SelectContent>
+             {resolvedPageSizeOptions.map((option) => (<SelectItem key={option} value={`${option}`}>
+--- a/tooltip.tsx
++++ b/tooltip.tsx
+@@ -1,5 +1,5 @@
+ "use client";
+-import { createContext, useContext, useId, useState, type ReactNode, } from "react";
++import { cloneElement, createContext, useContext, useId, useState, type ReactNode, } from "react";
+ import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
+ import { motion } from "framer-motion";
+ import { cn } from "@lib/utils";
+@@ -91,6 +91,10 @@
+     const contentId = `${triggerId}-tooltip`;
+     const [internalOpen, setInternalOpen] = useState(false);
+     const open = forceOpen !== undefined ? forceOpen : internalOpen;
++    const description = childProps["aria-describedby"];
++    const describedBy = open
++        ? [...new Set([...(description?.trim().split(/\s+/) ?? []), contentId])].filter(Boolean).join(" ")
++        : description;
+     const portalContainer = useContext(TooltipPortalContainerContext);
+     const fullscreenPortal = usePortalContainer();
+     const hasAmbientProvider = useContext(TooltipGroupContext);
+@@ -101,7 +105,7 @@
+         }}>
+       {/* An explicit delayDuration overrides the ambient provider's delay;
+             left undefined, the trigger inherits it from the provider. */}
+-      <TooltipPrimitive.Trigger id={triggerId} aria-describedby={[childProps["aria-describedby"], open ? contentId : undefined].filter(Boolean).join(" ") || undefined} render={children} delay={delayDuration}/>
++      <TooltipPrimitive.Trigger id={triggerId} aria-describedby={describedBy} render={description ? cloneElement(children as React.ReactElement<typeof childProps>, { "aria-describedby": describedBy }) : children} delay={delayDuration}/>
+       <TooltipPrimitive.Portal container={portalContainer ?? fullscreenPortal ?? undefined}>
+         <TooltipPrimitive.Positioner side={side} sideOffset={sideOffset} className="z-popover">
+           <TooltipPrimitive.Popup role="tooltip" id={contentId} render={(props, state) => {

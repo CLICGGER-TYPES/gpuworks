@@ -11,7 +11,8 @@
 # it, installs the CLI's declared dependencies, and builds the static Registry
 # from the revision's committed build output (public/r): registryDependencies
 # URLs are rebased from https://zeron-ui.vercel.app/r to the loopback server,
-# component content is unchanged, and r/manifest.json records both hashes.
+# pinned backports in scripts/zeron-interactions.patch are applied before
+# installation, and r/manifest.json records upstream, patch, and local hashes.
 #
 # Environment:
 #   ZERON_CACHE_DIR     cache root for this commit
@@ -106,14 +107,14 @@ install_cli_deps() {
 # --- build -----------------------------------------------------------------
 
 build_registry() {
-  local out="$CACHE/registry-$PORT"
+  local out="$REGISTRY_DIR"
   [ -f "$out/r/manifest.json" ] && return 0
   log "building Registry for $BASE"
   rm -rf "$out.tmp"
   mkdir -p "$out.tmp/r"
-  node - "$CACHE/src" "$out.tmp/r" "$UPSTREAM_BASE" "$BASE" "$COMMIT" "$REGISTRY_SHA" <<'NODE' || { rm -rf "$out.tmp"; die "Registry build failed."; }
+  node - "$CACHE/src" "$out.tmp/r" "$UPSTREAM_BASE" "$BASE" "$COMMIT" "$REGISTRY_SHA" "$PATCH_FILE" "$PATCH_SHA" <<'NODE' || { rm -rf "$out.tmp"; die "Registry build failed."; }
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
-const [src, out, upstream, base, commit, expectedSurfaces] = process.argv.slice(2);
+const [src, out, upstream, base, commit, expectedSurfaces, patchFile, patchSha256] = process.argv.slice(2);
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
 const dir = path.join(src, "public/r");
 const names = fs.readdirSync(dir).filter((n) => n.endsWith(".json")).sort();
@@ -122,9 +123,37 @@ const surfaces = fs.readFileSync(path.join(dir, "surfaces.json"));
 if (expectedSurfaces && sha(surfaces) !== expectedSurfaces)
   throw new Error("public/r/surfaces.json does not match registrySha256 in source.json");
 const cliVersion = JSON.parse(fs.readFileSync(path.join(src, "packages/cli/package.json"), "utf8")).version;
+// Apply GWKS-1210 backports (merged upstream in Carlosfengv/zeron-ui 6640941b)
+// to the pinned registry inputs, never to installed files. Remove this step
+// when updating the pin to 6640941b or later.
+if (commit !== "1e036c58957a752bbd3ed61866f4616118a7dc28")
+  throw new Error("Review zeron-interactions.patch against the new Zeron revision");
+const items = new Map();
+for (const name of ["breadcrumb", "data-table", "tooltip"]) {
+  const item = JSON.parse(fs.readFileSync(path.join(dir, name + ".json")));
+  const file = item.files.find((f) => f.path === "packages/ui/src/components/" + name + ".tsx");
+  if (!file) throw new Error("Missing component source in " + name + ".json");
+  fs.writeFileSync(path.join(out, name + ".tsx"), file.content);
+  items.set(name + ".json", { item, file, name });
+}
+// A custom cache may itself be inside a Git worktree.
+require("node:child_process").execFileSync("git", ["apply", patchFile], {
+  cwd: out,
+  env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(out) },
+});
 const files = names.map((name) => {
   const raw = fs.readFileSync(path.join(dir, name));
-  const rebased = Buffer.from(raw.toString("utf8").split(upstream).join(base), "utf8");
+  let content = raw.toString("utf8");
+  if (items.has(name)) {
+    const entry = items.get(name);
+    const source = path.join(out, entry.name + ".tsx");
+    const patched = fs.readFileSync(source, "utf8");
+    if (patched === entry.file.content) throw new Error("Patch did not apply to " + name);
+    entry.file.content = patched;
+    fs.unlinkSync(source);
+    content = JSON.stringify(entry.item, null, 2) + "\n";
+  }
+  const rebased = Buffer.from(content.split(upstream).join(base), "utf8");
   fs.writeFileSync(path.join(out, name), rebased);
   return { path: name, sourceSha256: sha(raw), sha256: sha(rebased) };
 });
@@ -134,7 +163,8 @@ fs.writeFileSync(path.join(out, "manifest.json"), JSON.stringify({
   sourceRevision: commit,
   cliVersion,
   baseUrl: base,
-  transformation: "Only registryDependencies URLs rebased to loopback; component source content unchanged. Not an upstream public release.",
+  patchSha256,
+  transformation: "Registry dependencies rebased to loopback and zeron-interactions.patch applied. Not an upstream public release.",
   files,
 }, null, 2) + "\n");
 NODE
@@ -152,8 +182,11 @@ prepare() {
   mkdir -p "$CACHE"
   fetch_source
   install_cli_deps
+  PATCH_FILE="$ROOT/scripts/zeron-interactions.patch"
+  [ -f "$PATCH_FILE" ] || die "missing $PATCH_FILE."
+  PATCH_SHA="$(node -e 'process.stdout.write(require("crypto").createHash("sha256").update(require("fs").readFileSync(process.argv[1])).digest("hex"))' "$PATCH_FILE")"
+  REGISTRY_DIR="$CACHE/registry-$PORT-$PATCH_SHA"
   build_registry
-  REGISTRY_DIR="$CACHE/registry-$PORT"
   CLI="$CACHE/src/packages/cli/src/index.js"
 }
 
@@ -181,11 +214,11 @@ for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => server.close(() => pr
 # if something else holds it, "free" otherwise.
 port_state() {
   node -e '
-    const [base, commit] = process.argv.slice(1);
+    const [base, commit, patchSha] = process.argv.slice(1);
     fetch(base + "/manifest.json", { signal: AbortSignal.timeout(2000) })
       .then((r) => r.ok ? r.json() : null)
-      .then((m) => console.log(m && m.sourceRevision === commit && m.baseUrl === base ? "same" : "busy"))
-      .catch((e) => console.log(/ECONNREFUSED/.test(String(e.cause && e.cause.code || e.cause || e)) ? "free" : "busy"));' "$BASE" "$COMMIT"
+      .then((m) => console.log(m && m.sourceRevision === commit && m.patchSha256 === patchSha && m.baseUrl === base ? "same" : "busy"))
+      .catch((e) => console.log(/ECONNREFUSED/.test(String(e.cause && e.cause.code || e.cause || e)) ? "free" : "busy"));' "$BASE" "$COMMIT" "$PATCH_SHA"
 }
 
 SERVER_PID=""

@@ -50,7 +50,7 @@ interface BreadcrumbPageProps extends Omit<React.ComponentProps<"span">, "ref"> 
 }
 function BreadcrumbPage({ children, className, icon, resources, value, defaultValue, onValueChange, onPointerEnter, onPointerLeave, ...props }: BreadcrumbPageProps) {
     const [internalValue, setInternalValue] = useState(defaultValue ?? resources?.[0]?.value ?? "");
-    const [open, setOpen] = useState(false);
+    const [openBy, setOpenBy] = useState<"hover" | "press" | null>(null);
     const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const hasResources = Boolean(resources?.length);
     const selectedValue = value ?? internalValue;
@@ -70,17 +70,23 @@ function BreadcrumbPage({ children, className, icon, resources, value, defaultVa
     };
     const scheduleClose = () => {
         cancelClose();
-        closeTimerRef.current = setTimeout(() => setOpen(false), 120);
+        closeTimerRef.current = setTimeout(() => setOpenBy(null), 120);
     };
     useEffect(() => cancelClose, []);
     if (hasResources && resources && selectedResource) {
-        return (<DropdownMenu open={open} onOpenChange={setOpen}>
-        <DropdownTrigger render={<button type="button" aria-current="page" onPointerEnter={(event) => {
+        return (<DropdownMenu open={openBy !== null} onOpenChange={(open) => setOpenBy(open ? "press" : null)}>
+        <DropdownTrigger onMouseDown={(event) => {
+                // The first press confirms a hover-open menu. Later presses toggle it.
+                if (event.button === 0 && openBy === "hover") {
+                    event.preventBaseUIHandler();
+                    setOpenBy("press");
+                }
+            }} render={<button type="button" aria-current="page" onPointerEnter={(event) => {
                     onPointerEnter?.(event as unknown as React.PointerEvent<HTMLSpanElement>);
                     if (event.pointerType !== "mouse")
                         return;
                     cancelClose();
-                    setOpen(true);
+                    setOpenBy((current) => current ?? "hover");
                 }} onPointerLeave={(event) => {
                     onPointerLeave?.(event as unknown as React.PointerEvent<HTMLSpanElement>);
                     if (event.pointerType === "mouse")

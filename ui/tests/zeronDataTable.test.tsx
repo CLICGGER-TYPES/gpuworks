@@ -29,10 +29,8 @@ const { resetAnimationFrameScheduler } = await import("@base-ui/utils/useAnimati
 beforeEach(() => resetAnimationFrameScheduler());
 afterEach(() => { cleanup(); resetAnimationFrameScheduler(); });
 // Base UI's and framer-motion's frame loops are process-wide; let each test's frames finish.
-function test(name: string, ...args: [() => unknown] | [{ todo: string }, () => unknown]) {
-  const fn = args.length === 1 ? args[0] : args[1];
-  const options = args.length === 1 ? {} : args[0];
-  return nodeTest(name, options, async () => {
+function test(name: string, fn: () => unknown) {
+  return nodeTest(name, async () => {
     try { await fn(); } finally { await waitFor(() => assert.equal(pendingFrameCount(), 0)); }
   });
 }
@@ -123,14 +121,55 @@ test("a non-standard current page size is offered alongside the standard ones", 
   assert.deepEqual(options, ["5", "10", "20", "30", "40", "50"]);
 });
 
-test("switching from a non-standard page size to a standard one keeps the chosen size", { todo: "Zeron bug: DataTablePagination drops the non-standard size from its options as soon as the new size applies; Base UI then reports the open select's value as null, Select maps it to \"\", and setPageSize(Number(\"\")) leaves the table at 1 row per page instead of 20" }, async () => {
+test("switching from a non-standard page size to a standard one keeps the chosen size", async () => {
   render(<Harness options={{ initialState: { pagination: { pageIndex: 0, pageSize: 5 } } }} />);
   const user = userEvent.setup();
   await user.click(screen.getByRole("combobox", { name: "Rows per page" }));
   await user.click(await screen.findByRole("option", { name: "20" }));
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  await waitFor(() => assert.equal(screen.queryByRole("listbox") === null, true));
   assert.equal(bodyRows().length, 12);
+  assert.equal(screen.getByRole("combobox", { name: "Rows per page" }).textContent, "20");
 });
+
+for (const restoreWhileOpen of [false, true]) {
+  test(`restoring a saved size ${restoreWhileOpen ? "while open" : "before opening"} keeps the next selection`, async () => {
+    const updates: number[] = [];
+    let restore: () => void;
+    function ControlledTable() {
+      const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 });
+      restore = () => setPagination({ pageIndex: 0, pageSize: 5 });
+      return <Harness options={{
+        state: { pagination },
+        onPaginationChange: (updater) => {
+          const next = tanstack.functionalUpdate(updater, pagination);
+          updates.push(next.pageSize);
+          setPagination(next);
+        },
+      }} />;
+    }
+    render(<ControlledTable />);
+    const user = userEvent.setup();
+    const size = screen.getByRole("combobox", { name: "Rows per page" });
+    assert.equal(size.textContent, "10");
+    if (restoreWhileOpen) await user.click(size);
+    act(() => restore());
+    assert.equal(bodyRows().length, 5);
+    if (!restoreWhileOpen) await user.click(size);
+    await screen.findByRole("option", { name: "5" });
+    await user.click(screen.getByRole("option", { name: "20" }));
+    await waitFor(() => assert.equal(screen.queryByRole("listbox") === null, true));
+    assert.deepEqual(updates, [20]);
+    assert.equal(size.textContent, "20");
+    assert.equal(bodyRows().length, 12);
+    await user.click(size);
+    await screen.findByRole("option", { name: "20", selected: true });
+    assert.equal(screen.queryByRole("option", { name: "5" }) === null, true);
+    await user.click(screen.getByRole("option", { name: "10" }));
+    await waitFor(() => assert.equal(screen.queryByRole("listbox") === null, true));
+    assert.deepEqual(updates, [20, 10]);
+    assert.equal(bodyRows().length, 10);
+  });
+}
 
 test("pagination labels, page size options and a disabled state come from its props", () => {
   render(<Harness paginationProps={{ disabled: true, pageSizeOptions: [10, 25], labels: { nextPage: "Next", pageSummary: (page, count) => `${page}/${count}`, rowsPerPage: "Per page" } }} />);

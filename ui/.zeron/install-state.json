@@ -1310,6 +1310,248 @@
         "@base-ui/react@^1.4.1"
       ],
       "devDependencies": []
+    },
+    {
+      "items": [
+        "surfaces",
+        "tailwind-merge-tokens",
+        "utils",
+        "icon-context",
+        "springs",
+        "surface-classes",
+        "surface-context",
+        "use-proximity-hover",
+        "elevated",
+        "portal-container-context",
+        "compose-refs",
+        "dropdown",
+        "breadcrumb",
+        "badge",
+        "control-size",
+        "button",
+        "checkbox",
+        "use-merge-split",
+        "checkbox-group",
+        "empty",
+        "input",
+        "popover",
+        "select",
+        "sortable-collection",
+        "skeleton",
+        "table",
+        "data-table",
+        "tooltip"
+      ],
+      "registryBase": "http://127.0.0.1:5211/r",
+      "cliVersion": "0.2.0-beta.18",
+      "files": [
+        "src/lib/tailwind-merge-tokens.ts",
+        "src/lib/utils.ts",
+        "src/lib/icon-context.tsx",
+        "src/lib/huge-icon.tsx",
+        "src/lib/icon-catalog.ts",
+        "src/lib/hugeicons.d.ts",
+        "src/lib/springs.ts",
+        "src/lib/surface-classes.ts",
+        "src/lib/surface-context.tsx",
+        "src/hooks/use-proximity-hover.ts",
+        "src/lib/elevated.tsx",
+        "src/lib/portal-container-context.tsx",
+        "src/lib/compose-refs.ts",
+        "src/components/ui/dropdown.tsx",
+        "src/components/ui/menu-item.tsx",
+        "src/components/ui/breadcrumb.tsx",
+        "src/components/ui/badge.tsx",
+        "src/components/ui/badge-colors.ts",
+        "src/lib/tokens/control-size.ts",
+        "src/components/ui/button.tsx",
+        "src/components/ui/checkbox.tsx",
+        "src/hooks/use-merge-split.tsx",
+        "src/components/ui/checkbox-group.tsx",
+        "src/components/ui/empty.tsx",
+        "src/components/ui/input.tsx",
+        "src/components/ui/popover.tsx",
+        "src/components/ui/select.tsx",
+        "src/components/ui/sortable-collection.tsx",
+        "src/components/ui/skeleton.tsx",
+        "src/components/ui/table.tsx",
+        "src/components/ui/data-table.tsx",
+        "src/components/ui/tooltip.tsx"
+      ],
+      "fileHashes": {
+        "src/lib/tailwind-merge-tokens.ts": {
+          "sourceHash": "1277e5cfadb06fad8ce615472603bf5e75ae2270269ca42aa253459a74a7a317",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "79ed798cc175b8842548d59f0e7fd737b807af5817e2b7cea881190e9d642e8e"
+        },
+        "src/lib/utils.ts": {
+          "sourceHash": "cd8413121df9b741a6ae601589bfda72da030ea7f97e767365e058f414acb933",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "1831f143258d6933514dc37d1be90dbc5289489fb345e2eb7e8ea5f29b34a2b8"
+        },
+        "src/lib/icon-context.tsx": {
+          "sourceHash": "07f0868e8fe45508ced8b0928eecd67655f5707c5ed3bd7725930802080fd655",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "c8f1da9d186866d68f25db9e3843644deee2256a44d952d6129fbf954a203484"
+        },
+        "src/lib/huge-icon.tsx": {
+          "sourceHash": "f9957071efd430d3e6f76a52966ee906d707e418b584270e6daa04ffd36c4b9b",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "584994e6218791a875d50ba24b0685a442c1f3cffd3a65258da705a4b13c458b"
+        },
+        "src/lib/icon-catalog.ts": {
+          "sourceHash": "3737b6e64010f1f798836e2f88f3bf617ad61a90961270dee77f6ff3e87ba305",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "50f7dbc34e3ea18201ee9d4d2286f8c66d69f86eb0d58cc3e5a87a88b2f84aec"
+        },
+        "src/lib/hugeicons.d.ts": {
+          "sourceHash": "956607cd138a8e94e7ce66dca087ef34f51295e466abbf488850134025b2903e",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "b964d3891cdd6e57638f0affc647ade61724aa668dce4f7606c63e32d010e70c"
+        },
+        "src/lib/springs.ts": {
+          "sourceHash": "ed42d0bca6bce0d36d79a70cb162e38be422a45ad70155c5d008946d8cf4823f",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "5453027c1a35a2bb8879cfb883fc24ddebc041c59524095f8052d035df62be58"
+        },
+        "src/lib/surface-classes.ts": {
+          "sourceHash": "0ffd51810e24abe46e9a6b9c49bcc6c502031bc96ebe7c2a4685384cc69d7a71",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "1be43ecf97b2259a07c3e0d663040f3ecf50fd071ea48397267b87948b93b65e"
+        },
+        "src/lib/surface-context.tsx": {
+          "sourceHash": "29e215c6c587d16f30fffac78f4d6bc28caed0484c3a3397929066f60d5b301e",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "e5331794b0cb164c5d59cfe87abcd1887666be5e9bdc2e50965ea645db3f83ad"
+        },
+        "src/hooks/use-proximity-hover.ts": {
+          "sourceHash": "9b0d8f949290d3dcb2b6ad5cad38305007d41e9d7b8cfa6525b3713bee2ba657",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "67e0b976ccd96fef96f59cdbd568eb59264d8b3bd98ff5ba24ff314ff65e9e72"
+        },
+        "src/lib/elevated.tsx": {
+          "sourceHash": "f1c6ff8ab292f697c0d407d6db5061aa9e4a52b478c4ffaa10e49df55a9fcbdc",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "37c0eb562c370f21b4a30269b8a6f7b607932470c712dea01f0ed1fc2dbc29f9"
+        },
+        "src/lib/portal-container-context.tsx": {
+          "sourceHash": "d54747ee09d40f90939a98ea843641f5aa6268fca5300b1bd003615e87711e74",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "b13806446c6a669c943111aa1a361e587223492a75657d8bafd6743b1de200c2"
+        },
+        "src/lib/compose-refs.ts": {
+          "sourceHash": "a9f3ae263c45703612e5ae483c20bc4af267cf06c91863fad604e2f7f6347c02",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "26670b2e453d09da41bfe5cc8744eb98ee420e474ea3003c21e0c53e790407ba"
+        },
+        "src/components/ui/dropdown.tsx": {
+          "sourceHash": "af484d79dcd87df445d5652021f32d7d827f745aba23deb4e446f1a567260c12",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "b662a1d10985a99672e6861c20877adadc9ed8bb15b94a4e32ee73c579285ca5"
+        },
+        "src/components/ui/menu-item.tsx": {
+          "sourceHash": "735192420dd9eeeb6625152801178c1d52ab5c5260afaf3ff421e190955f8f06",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "38596314bbd219f3d04665b5e783167ae17043b41c1719eb47e3287c9d811a0b"
+        },
+        "src/components/ui/breadcrumb.tsx": {
+          "sourceHash": "c0be33d28454dae55745178217b4309fb1e81a3fd1afe77e009c1ad3c17e3ec7",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "bd6336dea31ba4822cea116e4c4764257d63554fd5477f73b22c23a12aab93b7"
+        },
+        "src/components/ui/badge.tsx": {
+          "sourceHash": "11b3367a37b6d7ca6c60d418cd7fcd37915becd9fd0f03e190f42442d44c2cbc",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "8e34b79ed8d6bf4ee467fe0cc3d611fb49e8714be9619798ecae7d8f752c6783"
+        },
+        "src/components/ui/badge-colors.ts": {
+          "sourceHash": "c70396c77a0de00736ead56707e8f8b3b47d8119088bcea920681bbc59563cb7",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "1fc1da77799937969804f959cf3466a1fa6a53e87044886703532a16291fb00b"
+        },
+        "src/lib/tokens/control-size.ts": {
+          "sourceHash": "54d54ff80e87d6af2ea17f4a9997fbb3f7037719c3233802dc5338e0fb6a2d74",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "4e6a2572c6d452f058d7cbf096e3c9a86c107c94350dd5919d8dccb35c5e6fa9"
+        },
+        "src/components/ui/button.tsx": {
+          "sourceHash": "90a7bcaec0077f7b6e42ab9a985f030287a7f132e81c5269276d9ed7d2b6aaec",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "1c423dcc0352fa34212be3a180cfcdcb0b92a24770780af058679a11c5c8ac94"
+        },
+        "src/components/ui/checkbox.tsx": {
+          "sourceHash": "1dc217d8239d691dcf85bf40bc97235c5dd94653e69fc237ca147094fa4d8f51",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "f3effb93ab6ad32da382c1fd5fd7b1cf269083f3a91144168c37fcf01d246941"
+        },
+        "src/hooks/use-merge-split.tsx": {
+          "sourceHash": "fff8e8386a2bace4a946dba2767d2ee8547a44066ca1dc7508ec1bc51cd5df87",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "1fa5061139006070dee45bc6c8114f2cdf0e7c779db4a21e280a54eff59ca8ca"
+        },
+        "src/components/ui/checkbox-group.tsx": {
+          "sourceHash": "3510ee9b30c92048600f5d481f7be0231929f4c6408c510a494d48f07a8e891f",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "ed1620e8c46700f5a989823a7d5b249bf951db735f87fc9662cae8630fc6fcd5"
+        },
+        "src/components/ui/empty.tsx": {
+          "sourceHash": "01bfa5c07c45496751d475bf91df43341f58150560e49ae8cb065a4abaa3d64e",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "202767ab9d3a170e5b80a849b7e9dddd6bf18606c65fd2b971e200c1b86c4340"
+        },
+        "src/components/ui/input.tsx": {
+          "sourceHash": "309947bc89d1c349cbafcd30290f45f1bb4cfe2747e10404772526eab7dd5104",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "a08d377d720e17de8e7dac10b6b438526385c50eb749a83399b235d4be6be185"
+        },
+        "src/components/ui/popover.tsx": {
+          "sourceHash": "35240136c8629aa21ff9f804b59bbcee7c06a0d317ab97f952410809f887d5e0",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "700abcebac2b1ccccda5fa053285416f2db35818618ae81866391ca0ac297a9a"
+        },
+        "src/components/ui/select.tsx": {
+          "sourceHash": "c8dc526f2ada3b66cc29808c64d35d9b7e82f5ff182c7f89fb711408e2fe9ac7",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "7566e064ff66f57757daf8a05d8b3eba58b09144374fbe28404346d21ccb59e5"
+        },
+        "src/components/ui/sortable-collection.tsx": {
+          "sourceHash": "e65402ec19b706d3b8c260bd2d4200c5734809e88f2be7e672097b04a5dad6ff",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "756d69348fd1cb4cd9cb300c62b4807b02d83be579a07c08bb3e619ea8b15f2d"
+        },
+        "src/components/ui/skeleton.tsx": {
+          "sourceHash": "25a6b53b732ae9ccd16164bceae5b263bbb7953006d66aad46f6f2891e62554a",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "7b4f0da87bceef218455895664128f678567a46ff8d892ece007c87b6ffb103d"
+        },
+        "src/components/ui/table.tsx": {
+          "sourceHash": "557d6846a83c0acf414503a8dd4069a8799b5c19f2f62375ab4125b46c4c24fa",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "20601123c80ac01d3b59911571a60e0cc9792158c8466fa0a973eed5e4c75c80"
+        },
+        "src/components/ui/data-table.tsx": {
+          "sourceHash": "d3c4e553a30237e9d368024b0e850eaca054d2f13f3b5852c5137908165c4e65",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "58b6acdd62f4b511857fa95f4ca8f81f53151a8108b5e0955a1623c7740060a1"
+        },
+        "src/components/ui/tooltip.tsx": {
+          "sourceHash": "4b4fb2a7403857b828528a60076adba0d9cca7b24d0dfba889b78b0a4dd72e52",
+          "configHash": "6b72dd83797f16783b4ab17b9bfb1eab2d773d8c45449a40c0dbce2bb700f87c",
+          "installedHash": "5fde01f3585aeee1eb7c5d5892e0a738288fe92791ab00debcc22bf7ea798a10"
+        }
+      },
+      "dependencies": [
+        "tw-animate-css@^1.4.0",
+        "clsx@^2.1.1",
+        "tailwind-merge@^3.4.0",
+        "@hugeicons/core-free-icons@^4.1.1",
+        "@hugeicons/react@^1.1.6",
+        "@base-ui/react@^1.4.1",
+        "framer-motion@^12.34.0",
+        "class-variance-authority@^0.7.1",
+        "@tanstack/react-table@^8.21.3"
+      ],
+      "devDependencies": []
     }
   ]
 }
