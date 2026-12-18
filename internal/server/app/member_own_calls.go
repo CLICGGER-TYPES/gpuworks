@@ -5,6 +5,8 @@ package app
 import (
 	"net/http"
 	"strings"
+
+	"gpuworks.ai/gpuworks/internal/server/accessaddress"
 )
 
 // serveOwn answers a member's own call on the member route: whichever member
@@ -34,6 +36,10 @@ func (f *memberForward) serveOwn(w http.ResponseWriter, r *http.Request) {
 		// When this member's database last stalled past the election
 		// timeout, for a leader that hands over (member_stalls_route.go).
 		f.serveStalls(w, r)
+	case path == accessaddress.MemberEntryAddressesPath:
+		// Which requested IPs this member holds on local interfaces and its
+		// agent HTTP listeners, plus checker nonce pre-registration (ADR 0153).
+		f.serveEntryAddresses(w, r)
 	default:
 		http.NotFound(w, r)
 	}

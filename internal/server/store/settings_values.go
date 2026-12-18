@@ -57,6 +57,8 @@ func CheckSettingValue(key SettingKey, raw string) error {
 		_, err = decodeTerminalSettings(raw)
 	case SettingSecurityPolicy:
 		_, err = decodeSecurityPolicy(raw)
+	case SettingAccessAddress:
+		_, err = decodeAccessAddress(raw)
 	}
 	if err != nil {
 		return InvalidSettingError(key, err)

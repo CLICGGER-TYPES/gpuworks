@@ -80,6 +80,7 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 		// mount on sub, below, with their own checks.
 		var r chi.Router = coreRoutes{Router: sub, prefix: "/api/v1"}
 		r.Get("/readyz", a.ready)
+		r.Get("/entry-proof", a.entryProof)
 		r.Post("/auth/login", a.login)
 		a.mfaRoutes(r) // second factors, their own auth per route (auth_mfa.go)
 		// A Kubernetes node's agent authenticates with the enrollment token.
@@ -517,6 +518,7 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 			r.Get("/server/listen", a.getServerListen)
 			r.Put("/server/listen", a.putServerListen)
 			r.Post("/server/restart", a.restartServer)
+			a.accessAddressRoutes(r)
 
 			// Metrics + logs.
 			r.Get("/metrics/query", a.metricsQuery)

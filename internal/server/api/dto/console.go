@@ -35,6 +35,10 @@ type ConsoleManifest struct {
 	// decision 11.10); omitted (false) otherwise, so an installation that
 	// has only the default tenant and can create no other never shows it.
 	TenantShown bool `json:"tenant_shown,omitempty"`
+	// DefaultAddresses are the server-computed prefill addresses by listener
+	// function when access_address is set (ADR 0153 decision 7); omitted when
+	// access_address is unset.
+	DefaultAddresses *DefaultAddresses `json:"default_addresses,omitempty"`
 }
 
 // ConsolePlatform is a limit on the whole server.

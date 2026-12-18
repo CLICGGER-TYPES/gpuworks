@@ -24,6 +24,7 @@ var deleteRoutesNotResources = map[string]string{
 	"DELETE /api/v1/playground/v1/*":               "the playground's gateway; the request goes to a deployment",
 	"DELETE /api/v1/diagnostics/debug-session":     "stops the debug session in memory; no rows",
 	"DELETE /api/v1/deployments/{id}/wake-waiting": "withdraws the deployment's waiting wakes; it deletes no resource",
+	"DELETE /api/v1/access-address":                "clears the access_address platform setting; it deletes no resource",
 }
 
 // deleteRoutesPending are the delete routes whose resource is not in the

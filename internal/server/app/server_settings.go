@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"gpuworks.ai/gpuworks/internal/server/accessaddress"
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/clustersettings"
@@ -73,6 +74,10 @@ type serverSettings struct {
 	usageReportOff bool
 	// installID is set once at assembly (see installIDOf) and never changes.
 	installID string
+	// entryProof answers GET /api/v1/entry-proof; accessAddress manages
+	// checking, saving, clearing, and convergence status (ADR 0153).
+	entryProof    *accessaddress.ProofResponder
+	accessAddress *accessaddress.Service
 }
 
 func newServerSettings(cfg Config, restart func(), snapshot func(dest string) error) *serverSettings {

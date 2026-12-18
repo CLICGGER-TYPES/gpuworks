@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useDefaultAddress } from "../extensions/featureAccess";
 import {
   Alert,
   Button,
@@ -161,7 +162,7 @@ function InferenceKeys() {
   ];
 
   // Integration examples use the address this page was opened from.
-  const gateway = window.location.origin;
+  const gateway = useDefaultAddress("gateway");
 
   return (
     <>

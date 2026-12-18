@@ -387,6 +387,8 @@ func (a *apiHandlers) getSettings(w http.ResponseWriter, r *http.Request) {
 	delete(out, store.SettingBranding.String())
 	// Data retention has its bounds and status beside it on its own route.
 	delete(out, store.SettingDataRetention.String())
+	// Access address is validated and converged through its own route only.
+	delete(out, store.SettingAccessAddress.String())
 	// The business settings a cluster keeps here instead of server.yaml are
 	// read through their own routes, as on a single server (ADR 0120).
 	for k := range out {
@@ -439,6 +441,10 @@ func (a *apiHandlers) putSetting(w http.ResponseWriter, r *http.Request) {
 	}
 	if key == store.SettingDataRetention.String() {
 		writeProductError(w, http.StatusBadRequest, ErrorSettingHasOwnRoute, "data_retention is set through PUT /api/v1/data-retention", map[string]any{"setting": key, "route": "/api/v1/data-retention"})
+		return
+	}
+	if key == store.SettingAccessAddress.String() {
+		writeProductError(w, http.StatusBadRequest, ErrorSettingHasOwnRoute, "access_address is set through PUT /api/v1/access-address", map[string]any{"setting": key, "route": "/api/v1/access-address"})
 		return
 	}
 	if route, ok := serverFileSettingRoutes[store.SettingKey(key)]; ok {

@@ -20,6 +20,7 @@ export interface SettingsCard {
 export const SETTINGS_CARDS: readonly SettingsCard[] = [
   { anchor: "branding", category: "general", titleKey: "branding.title", termKeys: ["branding.logo", "branding.productName", "branding.consoleTitle", "branding.loginDescription"] },
   { anchor: "experience", category: "general", titleKey: "experience.title", termKeys: ["experience.reset", "experience.changePassword"] },
+  { anchor: "access-address", category: "access", titleKey: "accessAddress.title", termKeys: ["accessAddress.url", "accessAddress.check", "accessAddress.convergence"] },
   { anchor: "listen", category: "access", titleKey: "listen.title", termKeys: ["listen.console", "listen.agent", "listen.gateway"] },
   { anchor: "security", category: "access", titleKey: "security.title", termKeys: ["security.previewNetwork", "security.inferenceOpenAccess"] },
   { anchor: "outbound-policy", category: "access", titleKey: "outboundPolicy.title", termKeys: ["outboundPolicy.restrict", "outboundPolicy.hosts"] },

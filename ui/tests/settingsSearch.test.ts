@@ -27,7 +27,7 @@ test("every word must match, case and full-width forms folded; an empty search f
 test("each card belongs to one place, and a category's cards are the ones outside its tabs", () => {
   const anchors = SETTINGS_CARDS.map((card) => card.anchor);
   assert.equal(new Set(anchors).size, anchors.length, "a fragment opens one card");
-  assert.deepEqual(anchorsOf("access"), ["listen", "security", "outbound-policy", "terminal", "ssh-key"]);
+  assert.deepEqual(anchorsOf("access"), ["access-address", "listen", "security", "outbound-policy", "terminal", "ssh-key"]);
   assert.deepEqual(anchorsOf("inference"), ["deployment", "request-priority", "orphan-cleanup"]);
   assert.deepEqual(anchorsOf("pull"), []);
   assert.deepEqual(anchorsOf("pull", "pull-proxies"), ["pull-proxies"]);

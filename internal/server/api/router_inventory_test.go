@@ -80,6 +80,7 @@ CONNECT /api/v1/playground/v1/* [action=playground.use]
 CONNECT /serve/*
 CONNECT /v1/*
 DELETE /*
+DELETE /api/v1/access-address [action=server.configure]
 DELETE /api/v1/ai/configs/{id} [action=ai.configure]
 DELETE /api/v1/apikeys/{prefix} [action=apikeys.manage]
 DELETE /api/v1/benchmarks/{id} [action=benchmarks.delete]
@@ -121,6 +122,7 @@ DELETE /serve/*
 DELETE /v1/*
 GET /*
 GET /api/v1/accelerator-vendors
+GET /api/v1/access-address [action=server.configure]
 GET /api/v1/agent-upgrades [action=agent_upgrades.read]
 GET /api/v1/agent-upgrades/summary [action=agent_upgrades.read]
 GET /api/v1/agent-upgrades/{id} [action=agent_upgrades.read]
@@ -174,6 +176,7 @@ GET /api/v1/diagnostics/bundles/{id} [action=diagnostics.manage]
 GET /api/v1/diagnostics/bundles/{id}/download [action=diagnostics.manage]
 GET /api/v1/diagnostics/debug-session [action=diagnostics.manage]
 GET /api/v1/engines
+GET /api/v1/entry-proof
 GET /api/v1/events
 GET /api/v1/experience [action=server.configure]
 GET /api/v1/gpus [action=fleet.read]
@@ -347,6 +350,8 @@ PATCH /api/v1/tenants/{id} [action=tenants.manage]
 PATCH /serve/*
 PATCH /v1/*
 POST /*
+POST /api/v1/access-address/check [action=server.configure]
+POST /api/v1/access-address/retry [action=server.configure]
 POST /api/v1/agent-upgrades [action=agent_upgrades.manage]
 POST /api/v1/agent-upgrades/preview [action=agent_upgrades.manage]
 POST /api/v1/agent-upgrades/{id}/continue-preview [action=agent_upgrades.manage]
@@ -516,6 +521,7 @@ POST /api/v1/users/{id}/unlock [action=users.manage]
 POST /serve/*
 POST /v1/*
 PUT /*
+PUT /api/v1/access-address [action=server.configure]
 PUT /api/v1/apikeys/{prefix}/priority [action=priority_classes.assign]
 PUT /api/v1/apikeys/{prefix}/scope [action=apikeys.manage]
 PUT /api/v1/auth/display-name

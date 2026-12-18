@@ -20,7 +20,15 @@ import (
 // page (ADR 0136 decisions 11.7 and 11.10).
 func (a *apiHandlers) consoleManifest(w http.ResponseWriter, r *http.Request) {
 	ext := a.d.Extensions
-	out := dto.ConsoleManifest{Edition: ext.Edition, Features: []dto.ConsoleFeature{}, Nav: []dto.NavContribution{}, Banners: []dto.ConsoleBanner{}, Actions: []string{}, ExperienceAvailable: a.experienceOffered()}
+	out := dto.ConsoleManifest{
+		Edition:             ext.Edition,
+		Features:            []dto.ConsoleFeature{},
+		Nav:                 []dto.NavContribution{},
+		Banners:             []dto.ConsoleBanner{},
+		Actions:             []string{},
+		ExperienceAvailable: a.experienceOffered(),
+		DefaultAddresses:    a.defaultAddresses(),
+	}
 	if out.Edition == "" {
 		out.Edition = "community"
 	}

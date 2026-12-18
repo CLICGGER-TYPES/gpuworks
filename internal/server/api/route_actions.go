@@ -29,6 +29,7 @@ var routesWithoutAction = map[string]noActionReason{
 	"* /v1/*":                               notManagementAuthenticated,
 	"* /serve/*":                            notManagementAuthenticated,
 	"GET /api/v1/readyz":                    notManagementAuthenticated,
+	"GET /api/v1/entry-proof":               notManagementAuthenticated,
 	"POST /api/v1/auth/login":               notManagementAuthenticated,
 	"POST /api/v1/auth/login/mfa":           notManagementAuthenticated,
 	"POST /api/v1/auth/logout":              notManagementAuthenticated,

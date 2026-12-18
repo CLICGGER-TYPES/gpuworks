@@ -443,6 +443,11 @@ var coreRouteActions = map[string]auth.Action{
 	"GET /api/v1/server/listen":                 auth.ActionServerConfigure,
 	"PUT /api/v1/server/listen":                 auth.ActionServerConfigure,
 	"POST /api/v1/server/restart":               auth.ActionServerConfigure,
+	"GET /api/v1/access-address":                auth.ActionServerConfigure,
+	"POST /api/v1/access-address/check":         auth.ActionServerConfigure,
+	"PUT /api/v1/access-address":                auth.ActionServerConfigure,
+	"DELETE /api/v1/access-address":             auth.ActionServerConfigure,
+	"POST /api/v1/access-address/retry":         auth.ActionServerConfigure,
 
 	// Diagnostics.
 	"GET /api/v1/diagnostics/debug-session":         auth.ActionDiagnosticsManage,

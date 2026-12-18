@@ -174,6 +174,8 @@ func (r *sweepRig) seedRows(t *testing.T, files sweepFiles, node *store.Node, mo
 	r.requests["GET /api/v1/pull/metadata-sources"] = sweepRequest{query: "source=huggingface"}
 	r.requests["GET /api/v1/scheduling/timeline"] = sweepRequest{query: "node=" + node.UUID}
 	r.requests["POST /api/v1/kube/precheck"] = sweepRequest{body: `{"server_url":"https://gpuworks.example"}`}
+	r.requests["GET /api/v1/entry-proof"] = sweepRequest{query: "nonce=0123456789abcdef0123456789abcdef"}
+	r.requests["POST /api/v1/access-address/check"] = sweepRequest{body: `{"url":"https://gpuworks.example"}`}
 	r.requests["POST /api/v1/server/outbound-policy/check"] = sweepRequest{body: `{"hosts":["127.0.0.1"]}`}
 	r.requests["POST /api/v1/deployments/preflight"] = sweepRequest{body: fmt.Sprintf(`{"node_uuids":[%q,%q]}`, node.UUID, second.UUID)}
 	r.requests["POST /api/v1/pull/source-rules/test"] = sweepRequest{body: fmt.Sprintf(`{"match":"https://huggingface.co","allow_upstream":true,"node_uuid":%q}`, node.UUID)}

@@ -49,6 +49,98 @@ export interface ServerListenUpdate {
   gateway: string[];
 }
 
+export interface AccessAddressCheckItem {
+  id: string;
+  status: "pass" | "warn" | "fail" | "skip" | "na";
+  code?: string;
+  params?: Record<string, unknown>;
+  message?: string;
+}
+
+export interface AccessAddressCheck {
+  ok: boolean;
+  url: string;
+  checked_at: string;
+  holder?: string;
+  items: AccessAddressCheckItem[];
+}
+
+export interface AccessAddressNodeSample {
+  node_uuid: string;
+  node_name: string;
+  code?: string;
+  reason?: string;
+  reverts?: number;
+}
+
+export interface AccessAddressConvergenceBucket {
+  state: string;
+  count: number;
+  samples: AccessAddressNodeSample[];
+}
+
+export interface AccessAddressConvergence {
+  known: number;
+  total: number;
+  buckets: AccessAddressConvergenceBucket[];
+}
+
+export interface AccessAddressEntry {
+  kind: "kubernetes" | "slurm";
+  uuid: string;
+  name: string;
+  server_url: string;
+  managed: boolean;
+  needs_apply: boolean;
+  status: string;
+  code?: string;
+  failed_nodes?: string[];
+  command?: string;
+}
+
+export interface AccessAddressStatus {
+  url: string;
+  check?: AccessAddressCheck;
+  holder?: string;
+  pin_count: number;
+  pins_last_changed_at?: string;
+  convergence: AccessAddressConvergence;
+  entries: AccessAddressEntry[];
+}
+
+export interface AccessAddressSaveResponse {
+  url: string;
+  check: AccessAddressCheck;
+  holder?: string;
+  pin_count: number;
+  pins_last_changed_at?: string;
+  https_nodes_staying: number;
+  https_entries_staying: number;
+  manual_kube_entries?: AccessAddressEntry[];
+  manual_slurm_entries?: AccessAddressEntry[];
+}
+
+export interface AccessAddressRetryRequest {
+  node_uuids?: string[];
+  filter?: "reverted";
+  expected_total?: number;
+}
+
+export interface AccessAddressRetryItem {
+  node_uuid: string;
+  ok: boolean;
+  code?: string;
+  params?: Record<string, unknown>;
+  message?: string;
+}
+
+export interface AccessAddressRetryResponse {
+  items: AccessAddressRetryItem[];
+  total: number;
+  succeeded: number;
+  failed: number;
+}
+
 // unreadableSetting reports a GET /settings entry the server could not read:
 // in place of the value it lists {"error": {"code": "SETTING_JSON_INVALID", ...}}.
 // A form starts from its defaults instead, and saving replaces the value.

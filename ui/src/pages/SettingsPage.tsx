@@ -18,6 +18,7 @@ import { NavMenu } from "@/components/ui/nav-menu";
 import { NavItem, NavItemContent, NavItemLabel, NavItemTrailing, NavItemTrigger } from "@/components/ui/nav-item";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger } from "@/components/ui/select";
 import { TabItem, Tabs, TabsList } from "@/components/ui/tabs";
+import AccessAddressCard from "./settings/AccessAddressCard";
 import ServerListenCard from "./settings/ServerListenCard";
 import PlatformSSHKeyCard from "./settings/PlatformSSHKeyCard";
 import DeploymentPolicyCard from "./settings/DeploymentPolicyCard";
@@ -102,7 +103,7 @@ const tab = (categoryKey: string, key: string, labelKey: string, cards: () => Re
 
 const SETTINGS_CATEGORIES: SettingsCategory[] = [
   category("general", "common", () => <GeneralSettingsCards />),
-  category("access", "common", () => <><Card$ id="listen"><ServerListenCard /></Card$><SecurityCard /><OutboundPolicyCard /><Card$ id="terminal"><TerminalCard /></Card$><Card$ id="ssh-key"><PlatformSSHKeyCard /></Card$></>),
+  category("access", "common", () => <><Card$ id="access-address"><AccessAddressCard /></Card$><Card$ id="listen"><ServerListenCard /></Card$><SecurityCard /><OutboundPolicyCard /><Card$ id="terminal"><TerminalCard /></Card$><Card$ id="ssh-key"><PlatformSSHKeyCard /></Card$></>),
   category("inference", "common", () => <><Card$ id="deployment"><DeploymentPolicyCard /></Card$><PrioritySettingsCard /><Card$ id="orphan-cleanup"><OrphanCleanupCard /></Card$></>),
   category("integrations", "common", () => <><Card$ id="ai-services"><AICard /></Card$><Card$ id="mcp"><MCPCard /></Card$><TelemetryCard /></>),
   {

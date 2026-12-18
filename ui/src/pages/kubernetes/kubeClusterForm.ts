@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { KubeCluster, KubeClusterRequest, KubeClusterUpdate, KubeDefaults, KubePrecheckRequest, ProviderClusterPool } from "../../api";
+import { getDefaultAddress } from "../../extensions/featureAccess";
 
 /**
  * A cluster entry made from a cloud account's cluster: what the form starts
@@ -100,7 +101,7 @@ export function defaultsOf(prefill?: KubeClusterPrefill, edit?: KubeCluster): Fo
   }
   return {
     name: prefill?.name ?? "",
-    server_url: window.location.origin,
+    server_url: getDefaultAddress("agent"),
     node_selector: "",
     namespace: "",
     state_dir: "",

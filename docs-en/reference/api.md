@@ -451,6 +451,7 @@ A disabled tenant refuses every credential of its accounts and starts no new wor
 | GET | `/install.sh` | curl\|sh installation script | None |
 | GET | `/api/v1/healthz` | Health check (control plane): the body of `/healthz`. A control-plane cluster member adds its own answers `live`, `business_ready`, `schedulable` and `entry_candidate` (booleans; while `/api/v1/readyz` answers 503 because the proof is inside its readiness margin, the member route to the leader is down or the clock is skewed, `business_ready` and `entry_candidate` are false), once it has refused business `business_refusals` (the count per refusal code since the process started), and with a member certificate `certificate_expires_at` (the earliest expiry of the certificates the member presents, RFC 3339, see [ADR 0119](../adr/0119-member-certificate-renewal.md)), on a member that does not lead and has measured its clock `clock_offset` (the median of this member's clock minus the leader's `offset_ms`, its error bound `uncertainty_ms`, the reference `leader`, the `state` `ok`, `warn` or `closed`, and `measured_at`, see [ADR 0109](../adr/0109-member-serving-state.md) decision 12), and while a storage stall warning stands `storage_stalls` (the `code` and its parameters `tier`, `recorded_tier`, `election_timeout_ms`, `threshold_ms`, `log_write_max_ms`, `loop_late_max_ms`, `over_minutes` and `window_minutes`, with `suggested_tier` and `steps` for the first code and `limit_ms` for the third, and `since`, when it began, see [ADR 0125](../adr/0125-storage-stalls-against-the-election-timeout.md)), and while the trust-root digests are behind `material_digests` (the `code` `CLUSTER_MATERIAL_DIGESTS_BEHIND` or `CLUSTER_MATERIAL_DIGESTS_STALE`, its parameters `oldest_age_ms`, `warn_ms`, `limit_ms`, `entries`, `bytes` and `read_bytes_per_s`, and `since`, when it began, see [ADR 0109](../adr/0109-member-serving-state.md) decision 10), with `Cache-Control: no-store`; whether the client accepts gzip does not change these fields | JWT |
 | GET | `/api/v1/readyz` | Business readiness check (no login required, for load balancers and the cluster entry): 200 with the fixed body `{"status":"ready"}` when ready; 503 while the business database cannot be read or the member has not opened business (a setting whose stored value cannot be read does not count: it is reported only by `GET /api/v1/settings` and by the readers of that setting), and in a control-plane cluster also while a member that does not lead has its route to the leader judged down (refusal code `leader_unreachable`) or its clock differs from the leader's by more than 30 s (refusal code `clock_skew`, product code `CLUSTER_CLOCK_SKEW`, reopening once back within 5 s), or while its data is superseded by a restore of the cluster, having seen a higher generation of the same cluster (refusal code `cluster_data_superseded`, product code `CLUSTER_DATA_SUPERSEDED`, without `Retry-After`, until the process stops); the response carries no settings, identities or counts | None |
+| GET | `/api/v1/entry-proof` | Entry proof (no login required, answered on every listener even while member business is closed): validates `nonce` (16–64 hex chars; 400 `ENTRY_PROOF_NONCE_INVALID` otherwise). Cluster members return their ed25519 SPKI public key, cluster generation, readiness verdict, and signature (never the certificate); single servers return an HMAC under a random startup key. Rate limited to 50/s (burst 100) per source and 500/s total (429 with `Retry-After: 1`); checker nonces pre-registered over the member channel bypass rate limits | None |
 | GET | `/api/v1/peer-transfers` | Peer transfer observations for this management-server process. Optional single `transfer_id`; returns effective relay policy, active relay count, bandwidth waiting count, cumulative results, and bounded runtime observations. Missing observations return an empty list; unavailable capability returns 503, invalid filters 400. Counters measure inner TLS stream bytes, not verified file progress. | JWT |
 | GET | `/healthz` | Health check (no login required, for liveness/load balancing): 200 while the process runs, with the JSON body `{"status":"ok","version":…,"edition":…,"nodes":…,"sessions":…}`, where `nodes` and `sessions` are the number of nodes and of agent connections. The node count is waited for at most 1 second; when it cannot be read (a database error or stall) the answer does not wait and is still 200, with `status`, `version` and `edition` only, never a count of 0. A control-plane cluster member whose business is closed (not open yet, its material eligibility proof lapsed, inside a cluster upgrade window, its business withdrawn, or closed after the request came in) gives the same answer: the two counts are read by the business service, and the member does not give them. Whether business is ready is `/api/v1/readyz` | None |
 | GET | `/api/v1/engines?target_vendor=amd` | Engine parameter dictionary for a target vendor (uses the general profile when `target_vendor` is omitted). With a vendor it publishes only the KV offload parameters that run there: the engine's own memory and disk tiers are absent from `param_specs`, `quick_form_keys` and `param_dict` on a vendor that does not run them (vLLM on Ascend), and `kv_offload_backend` lists the same backends as `kv_backends` and is not published when there is none; the AMD profile describes implementation admission scope, not validation on a specific GPU/ROCm version | JWT |
@@ -2351,6 +2352,11 @@ The latest internal test reports failed node pairs in `latest_test.failed_count`
 | GET | `/api/v1/server/outbound-policy` | Outbound private-host policy: configured `restrict_private_hosts` (false by default), `allow_private_hosts`, `editable`, and a `revision` based only on policy values; no other configuration fields are returned | JWT(admin) |
 | PUT | `/api/v1/server/outbound-policy` | Atomically save the required `restrict_private_hosts`, `allow_private_hosts`, and `revision`, returning the updated policy. Changes persist to server.yaml and apply immediately. Returns 400 `SERVER_OUTBOUND_POLICY_INVALID`, 409 `SERVER_OUTBOUND_POLICY_CONFLICT` / `SERVER_OUTBOUND_POLICY_READ_ONLY`, or 500 `SERVER_OUTBOUND_POLICY_UNAVAILABLE`; unrelated settings and comments are preserved and files that cannot be edited safely are left unchanged | JWT(admin) |
 | POST | `/api/v1/server/outbound-policy/check` | Read-only check of the bare hostnames or IP addresses in `{hosts:[]}`. Returns `{items:[{host,status}],total}`, with `allowed`, `needs_allow`, `blocked`, or `unresolved`. Limited to 32 entries, 253 bytes per entry, a 16 KiB body, and 10 seconds total. URLs, ports, CIDRs, and embedded credentials are rejected. Checks DNS and the current outbound policy without connecting to the upstream or writing the allowlist; it does not prove reachability. Invalid requests return 400 `SERVER_OUTBOUND_POLICY_INVALID`. DNS addresses and resolver details are not returned | JWT(admin) |
+| GET | `/api/v1/access-address` | Read the platform access address setting (ADR 0153): `url`, 5-second cached itemized `check` result, VIP `holder`, pin count and last-change time, agent `convergence` summary (`known`/`total` and per-state buckets), and Kubernetes/Slurm `entries` | JWT(admin) |
+| POST | `/api/v1/access-address/check` | Check `{url}` without saving: runs the 7-step verification (format, DNS lookup, member versions, not a member listener, 3x entry-proof, readiness, holder) and returns `{ok,url,checked_at,holder,items}` | JWT(admin) |
+| PUT | `/api/v1/access-address` | Re-runs the 7-step check; returns 409 with itemized results without saving on failure. On pass, saves `access_address` and rewrites Kubernetes/Slurm entry URLs atomically in one transaction (never downgrading `https` entries to `http`) and starts agent convergence | JWT(admin) |
+| DELETE | `/api/v1/access-address` | Clear the platform access address setting (204); agents and entries keep their current addresses | JWT(admin) |
+| POST | `/api/v1/access-address/retry` | Batch-retry reverted nodes: accepts `{node_uuids}` or `{filter:"reverted",expected_total}` and returns per-node outcomes | JWT(admin) |
 
 Sync-group create and rename require an exact case-sensitive unique name after trimming, up to 64 UTF-8 bytes. Duplicate names return 400 `PULL_SETTING_INVALID` with `params.field=name` and `params.reason=name_duplicate`. Validation errors carry a stable `reason` and arguments such as `max`; English `detail` remains for older clients and diagnostics. Clients localize by reason.
 
@@ -2842,6 +2848,11 @@ The routes without an action are a closed list: routes outside management authen
 
 | Method | Path | Action | Scope | Level |
 |---|---|---|---|---|
+| DELETE | `/api/v1/access-address` | `server.configure` | platform | administrator |
+| GET | `/api/v1/access-address` | `server.configure` | platform | administrator |
+| PUT | `/api/v1/access-address` | `server.configure` | platform | administrator |
+| POST | `/api/v1/access-address/check` | `server.configure` | platform | administrator |
+| POST | `/api/v1/access-address/retry` | `server.configure` | platform | administrator |
 | GET | `/api/v1/agent-upgrades` | `agent_upgrades.read` | platform | member |
 | POST | `/api/v1/agent-upgrades` | `agent_upgrades.manage` | platform | administrator |
 | POST | `/api/v1/agent-upgrades/preview` | `agent_upgrades.manage` | platform | administrator |
@@ -3386,7 +3397,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 48a0c94b53207706c7017f75767e0bd759b2bcc47956e2c6b81c5e49f04bdabf ### Disabling and enabling a tenant -->
 
-<!-- translation-source-sha256: fce4843ebaf945f747d3a4449adc992320da2b4513d5102d340951acd460fb03 ## Nodes (Node Connection) -->
+<!-- translation-source-sha256: eb232d6151788ce3e6f69216c60cd09355cc17199f64303ddf4e3dc7c49a2778 ## Nodes (Node Connection) -->
 
 <!-- translation-source-sha256: 361a459894c941a54fc504bbad1a5808c2ba6c7ea3855005b398451b894c5926 ### Bulk Agent Upgrades -->
 
@@ -3514,7 +3525,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 7858bdfd14670c6316f95db08d7f9198accf3451a7e655c9513ff13cf428941c ## Networks -->
 
-<!-- translation-source-sha256: bead86c102f54033244a6714a3c87677ae83fe2a1f97f10b279504f43f09d8e1 ## Settings / Network Presets -->
+<!-- translation-source-sha256: e892eeb9593e205a6fcf8719cc5281fdfe5f7664099a01b0cead0945ed5a6a19 ## Settings / Network Presets -->
 
 <!-- translation-source-sha256: 7916db8f457ab25c6be89a0076a927db54758dd9e8d1762ec58e97421494ca1d ### Update Check Results -->
 
@@ -3558,7 +3569,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 97f596d07a3431a2a65f3f83ccc0ab64ac789db14a30d97e9ed5aeb41cea05f6 ### OpenAI-Compatible Files and Batches Endpoints -->
 
-<!-- translation-source-sha256: 4ed852f835b1c01722379fef94e1201b3e1ae5376a3df4d34f46633b151ce7db ## Route Actions -->
+<!-- translation-source-sha256: 02df7e12dd6c0b345568f6445e514ab0410077546271c7fd651a5a8f356b5ef6 ## Route Actions -->
 
 <!-- translation-source-sha256: a896a5dab1c99b94dd8ffc62b82650f6309812d3ef0bf90b28daeb38d7cc2c25 ## Out of Scope -->
 

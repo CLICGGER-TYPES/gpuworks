@@ -478,7 +478,7 @@ The steps a single server takes at every start, before it serves, fall into two 
 
 <!-- translation-source-sha256: dca923bc3b28c21e5a06bd2cab3e7862342b2661b154368a905a65d66aa7d562 ## Composition -->
 
-<!-- translation-source-sha256: 0b8e15fc0d7152bdea8b5c37712a32349f6aa9a7f7376ca5ff0d06aef371c8ca ## Behaviour on Failure -->
+<!-- translation-source-sha256: 5414a564b226c2b65fe81a83b8c8b6552354238efd2eaebba9b4c92da5c3d712 ## Behaviour on Failure -->
 
 <!-- translation-source-sha256: b99d54de2e1bc3963c92e1d5c426457f642ac22818c11738a100fe6a7914ea64 ## Limits -->
 

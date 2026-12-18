@@ -6,6 +6,7 @@ import { api, usePolling, type List, type PlatformToken } from "../../api";
 import { apiErrorText } from "../../apiError";
 import ResourceTable, { type ResourceColumn } from "../../components/resourceTable/ResourceTable";
 import { formatTime } from "../../i18n/datetime";
+import { useDefaultAddress } from "../../extensions/featureAccess";
 import SecretModal from "./SecretModal";
 
 const { Paragraph, Text } = Typography;
@@ -26,6 +27,7 @@ const EXPIRY_DAYS = [0, 30, 90, 365];
 export default function PlatformTokensCard() {
   const { t } = useTranslation("apikeys");
   const { t: tCommon } = useTranslation("common");
+  const consoleOrigin = useDefaultAddress("console");
   const { data, refetch, loading, error, updatedAt } = usePolling<List<PlatformToken>>(api.platformTokens, 15000);
   const [createOpen, setCreateOpen] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
@@ -92,7 +94,7 @@ export default function PlatformTokensCard() {
         message={t("usage")}
         description={
           <pre className="code-block">
-            {`curl ${window.location.origin}/api/v1/nodes \\
+            {`curl ${consoleOrigin}/api/v1/nodes \\
   -H "Authorization: Bearer <gwp_token>"`}
           </pre>
         }
