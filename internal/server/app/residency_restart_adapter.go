@@ -8,13 +8,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// residencyOrderCodes are the events that put a deployment to sleep or wake
-// it: the newest of them says who put it to sleep last.
-var residencyOrderCodes = []string{
-	automation.EventAutoSleep, automation.EventAutoWake, automation.EventYieldedForWake,
-	store.EventSleepOrdered, store.EventWakeOrdered,
-}
-
 // AwakeSince is when the deployment's instances last began serving, as the
 // residency timeline (their state and sleep events) says, looking back
 // within: the latest start of them, false unless the timeline shows each one
@@ -81,7 +74,7 @@ func (a *residencyAdapter) Preempted() ([]automation.Preemption, error) {
 		if !ok || !dep.Policy().Preemptible() {
 			continue
 		}
-		ev, found, err := a.store.LatestDeploymentEvent(id, residencyOrderCodes)
+		ev, found, err := a.store.LatestDeploymentEvent(id, store.ResidencyOrderEventCodes())
 		if err != nil {
 			return nil, err
 		}

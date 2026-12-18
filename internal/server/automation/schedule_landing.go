@@ -37,27 +37,16 @@ type awaitingSleep struct {
 }
 
 // sleepScheduled puts a schedule's deployment to sleep, or the named
-// instances of it, and records AUTO_SLEEP for what slept; what the order held
-// back waits for its wake to land. err is a failure to record.
+// instances of it, writing AUTO_SLEEP in the same transaction for what slept;
+// what the order held back waits for its wake to land.
 func (e *Evaluator) sleepScheduled(s Schedule, at time.Time, instances []string, params map[string]any) error {
-	result, err := e.actions.Sleep(s.DeploymentID, s.SleepLevel, true, instances)
+	result, err := e.actions.Sleep(s.DeploymentID, s.SleepLevel, true, instances, copyParams(params))
 	if errors.Is(err, ErrWakeLanding) {
 		e.awaitLanding(s, at, instances)
 		return nil
 	}
 	if err != nil {
 		return err
-	}
-	slept := result.Slept
-	if slept == nil {
-		slept = instances
-	}
-	if instances == nil || len(slept) > 0 {
-		recorded := copyParams(params)
-		if slept != nil {
-			recorded["instances"] = slept
-		}
-		e.actions.Record(s.DeploymentID, EventAutoSleep, recorded)
 	}
 	if len(result.HeldBack) > 0 {
 		e.awaitLanding(s, at, result.HeldBack)

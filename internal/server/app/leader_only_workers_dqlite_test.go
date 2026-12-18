@@ -67,7 +67,7 @@ type countedSleeps struct {
 	orders *atomic.Int32
 }
 
-func (c countedSleeps) Sleep(_ uint, level int, _ bool, _ []string) (automation.SleepResult, error) {
+func (c countedSleeps) Sleep(_ uint, level int, _ bool, _ []string, _ map[string]any) (automation.SleepResult, error) {
 	c.orders.Add(1)
 	return automation.SleepResult{Level: level}, nil
 }

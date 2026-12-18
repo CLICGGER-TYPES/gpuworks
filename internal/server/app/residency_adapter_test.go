@@ -76,7 +76,7 @@ func TestResidencyAdapterFindsTheHolderAndPutsItToSleep(t *testing.T) {
 		t.Fatalf("holder = %+v", h)
 	}
 
-	level, err := res.Yield(other.ID, h.Instances, true)
+	level, err := res.Yield(other.ID, h.Instances, true, nil)
 	if err != nil || level != proto.SleepLevelL1 || intentOf(t, st, "batch-1") != proto.SleepLevelL1 {
 		t.Fatalf("yield = %d err=%v intent=%d", level, err, intentOf(t, st, "batch-1"))
 	}
@@ -213,7 +213,7 @@ func TestResidencyAdapterYieldsAtL2WhenTheHostCannotHoldTheWeights(t *testing.T)
 	if _, err := auto.Wake(dep.ID, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	level, err := res.Yield(other.ID, []string{"batch-1"}, false)
+	level, err := res.Yield(other.ID, []string{"batch-1"}, false, nil)
 	if err != nil || level != proto.SleepLevelL2 || intentOf(t, st, "batch-1") != proto.SleepLevelL2 {
 		t.Fatalf("yield = %d err=%v intent=%d, want L2", level, err, intentOf(t, st, "batch-1"))
 	}
@@ -247,7 +247,7 @@ func TestResidencyAdapterYieldFollowsTheHoldersSleepLevelPreference(t *testing.T
 			if _, err := auto.Wake(dep.ID, false, nil); err != nil {
 				t.Fatal(err)
 			}
-			level, err := res.Yield(other.ID, []string{"batch-1"}, false)
+			level, err := res.Yield(other.ID, []string{"batch-1"}, false, nil)
 			if c.refused {
 				if err == nil || intentOf(t, st, "batch-1") != 0 {
 					t.Fatalf("yield = %d err=%v intent=%d, want a refusal that changes nothing", level, err, intentOf(t, st, "batch-1"))

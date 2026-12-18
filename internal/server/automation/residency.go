@@ -486,7 +486,7 @@ func (e *Evaluator) yield(now time.Time, h Holder, reason yieldpolicy.Reason, w 
 func (e *Evaluator) sleepHolder(id uint, instances []string, abort bool, params map[string]any) {
 	r := e.res
 	params["abort"] = abort
-	level, err := r.actions.Yield(id, instances, abort)
+	_, err := r.actions.Yield(id, instances, abort, copyParams(params))
 	if errors.Is(err, ErrWakeLanding) {
 		// Its wake had not landed after all (ordered since the look): no
 		// failure; the next look, once it serves, judges it again.
@@ -503,8 +503,6 @@ func (e *Evaluator) sleepHolder(id uint, instances []string, abort bool, params 
 		e.actions.Record(id, EventScheduleActionFailed, failed)
 		return
 	}
-	params["level"] = level
-	e.actions.Record(id, EventAutoSleep, params)
 	delete(r.awakeAt, id)
 	delete(r.awakeSeen, id)
 	if to, ok := params["for_deployment"].(uint); ok {

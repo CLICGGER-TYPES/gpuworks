@@ -274,7 +274,7 @@ func (s *Store) publishInstancesSleep(depID uint, uuids []string) {
 // does not parse: asked only for an instance whose wake has not landed
 // (planning.WakesHeldBack).
 func (s *Store) LatestWakeOrderAt(depID uint, uuids []string, since time.Time) (time.Time, bool, error) {
-	rows, err := s.DeploymentEventsByCode(depID, []string{EventWakeOrdered, codeAutoWake}, latestWakeOrderPage)
+	rows, err := s.DeploymentEventsByCode(depID, WakeOrderEventCodes(), latestWakeOrderPage)
 	if err != nil {
 		return time.Time{}, false, err
 	}

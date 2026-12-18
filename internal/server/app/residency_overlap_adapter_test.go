@@ -83,14 +83,22 @@ func TestAnOverlapOnACardIsCorrectedWithNoOneWaiting(t *testing.T) {
 	if desired.SleepMode != proto.SleepModeWait || mustInstance(t, st, "batch-1").SleepHeld {
 		t.Fatalf("batch's sleep mode %q held %v, want wait and not held", desired.SleepMode, mustInstance(t, st, "batch-1").SleepHeld)
 	}
-	if !slices.Equal(rec.codes, []string{automation.EventResidencyOverlap, automation.EventAutoSleep}) {
+	if !slices.Equal(rec.codes, []string{automation.EventResidencyOverlap}) {
 		t.Fatalf("recorded %v", rec.codes)
 	}
 	if p := rec.params[0]; p["for_deployment"] != dep.ID || p["gpu"] != 0 {
 		t.Fatalf("overlap params = %v", p)
 	}
-	if p := rec.params[1]; p["overlap"] != true || p["for_deployment"] != dep.ID || p["reason"] != string(yieldpolicy.ReasonRank) {
-		t.Fatalf("sleep params = %v", p)
+	sleepRows, err := st.DeploymentEventsByCode(batch.ID, []string{store.EventAutoSleep}, 10)
+	if err != nil || len(sleepRows) != 1 {
+		t.Fatalf("AUTO_SLEEP rows = %+v err=%v, want 1", sleepRows, err)
+	}
+	var sleepParams map[string]any
+	if err := json.Unmarshal([]byte(sleepRows[0].Data), &sleepParams); err != nil {
+		t.Fatal(err)
+	}
+	if sleepParams["overlap"] != true || sleepParams["for_deployment"] != float64(dep.ID) || sleepParams["reason"] != string(yieldpolicy.ReasonRank) {
+		t.Fatalf("sleep params = %v", sleepParams)
 	}
 	// Its sleep is ordered: the card is no longer read as an overlap,
 	// landed or not.

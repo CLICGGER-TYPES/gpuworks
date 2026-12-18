@@ -710,6 +710,9 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `cross_tenant_credentials.go` `signInTicketSeen`（b）：兑换与丢弃前在读池上看票据在不在，不存在的票据不占写连接。
 - `cross_tenant_credentials.go` `sweepExpiredSessions`（c）：建会话时清扫所有租户过期的会话。
 - `cross_tenant_credentials.go` `sweepExpiredSignInTickets`（c）：签发票据时清扫所有租户过期的票据。
+- `decision_events.go` `HasInstanceEvent`（c）：PD 校验按实例 uuid 查是否已有校验结论事件。
+- `decision_events.go` `RecordPDVerification`（c）：PD 校验在事务里按实例 uuid 查实例并在该实例所属租户下写校验结论事件。
+- `decision_events.go` `RetireInstancesWithEvents`（c）：controller 在同一事务里把失联节点上的池副本置为移除并写 `NODE_REPLACED` 事件。
 - `deploy.go` `DeploymentEvents`（c）：诊断快照与监控按部署读事件。
 - `deploy.go` `DesiredStateForNode`（c）：给节点下发期望状态时读所有租户在这个节点发压的运行。
 - `deploy.go` `GetDeployment`（c）：调度、controller、平台视图（节点的副本与驱逐、调度看板）与 AI 助手的上下文（提问点名的部署已在提问者租户里读出）按 id 读部署；接口读请求点名的部署经租户句柄的 `Deployment`。
@@ -2004,16 +2007,30 @@ grep -rnE 'context\.WithoutCancel\(' internal/server --include='*.go' \
 码 `SLEEP_WAKE_IN_FLIGHT`（[ADR 0059](../docs/adr/0059-service-levels-and-the-residency-arbiter.md) 2026-12-09 修订决策 8，GWKS-979）。
 planning 之外直接调用 store 写休眠命令的方法，就绕过了这道守卫：一条在唤醒落地前下的休眠会按唤醒之前的上报被当作已落地，
 留下两个都醒着的共卡部署。计数对象是 `internal`、`cmd`、`pkg` 生产代码里对 `OrderInstancesSleep`、`OrderInstancesSleepHeld`、
-`OrderDeploymentSleep`、`SetDeploymentSleep` 的调用，单位是**行**。
+`OrderDeploymentSleep`、`SetDeploymentSleep`、`WriteSleepOrder` 的调用，单位是**行**。
 
 ```sh
-grep -rnE '\.(OrderInstancesSleep|OrderInstancesSleepHeld|OrderDeploymentSleep|SetDeploymentSleep)\(' internal cmd pkg --include='*.go' \
+grep -rnE '\.(OrderInstancesSleep|OrderInstancesSleepHeld|OrderDeploymentSleep|SetDeploymentSleep|WriteSleepOrder)\(' internal cmd pkg --include='*.go' \
   | grep -v '_test\.go:' | grep -v '^internal/server/planning/' | grep -v '^internal/server/store/' | grep -c .
 ```
 
 排除：测试文件（测试要直接摆出休眠的期望状态）；`planning` 包本身；`store` 包里一个方法包装另一个的两处。初值 0，2026-12-09 在
 分支基线 `d10c45f540` 与当时最新的 master `f0f20f659e` 上各测一次，都是 0：调用只在 `planning/lifecycle.go`（唤醒）与 `planning/sleep_level.go`（`OrderSleep`）。看不到的：
 经接口或函数值间接调用这些方法，这种写法在评审里拦。上报带上所回答命令的代际之后（GWKS-999），守卫可以收窄，这条预算仍然守住唯一写入口。
+
+### decision_event_writes_outside_tx（初值 0，2026-12-18）
+
+意图：后续控制面决策要读回的事件（`store.DecisionEventCodes`：`WAKE_ORDERED`、`AUTO_WAKE`、`SLEEP_ORDERED`、`AUTO_SLEEP`、`YIELDED_FOR_WAKE`、`NODE_REPLACED`、`NODE_REPLACE_REVERTED`、`PD_HANDOFF_VERIFIED`、`PD_HANDOFF_NOT_RDMA`、`PD_HANDOFF_FAILED`）必须与它描述的状态改动在同一个 store 事务里写入并返回错误（或经带事务、返回错误的 store 写入器，如 `RecordPDVerification`），不得在动作之后经非事务、丢弃错误的 `AddDeploymentEventCode` / `AddInstanceEventCode`（或其薄封装 `operatorEvent`、`operatorEventOfKind`、`actions.Record`）另行写入（GWKS-1043）。任期切换或插入失败时，拆开写会留下「动作生效、记录缺失」，换主或重启后读回出错。
+
+```sh
+# 见 check_architecture.sh 的 decision_event_writes_outside_tx：扫描 internal/、cmd/、pkg/
+# （排除 *_test.go 与 internal/server/store/）里对 AddDeploymentEventCode /
+# AddInstanceEventCode / operatorEvent / operatorEventOfKind / actions.Record 的
+# 完整调用（跨行也拼到匹配的右括号），参数里出现任一决策事件码常量、字面量或
+# pdverify.Event* 即计 1。
+```
+
+排除：`*_test.go`；`internal/server/store/`（store 自身的事务方法与定义处）。初值 0：所有休眠/唤醒命令走 `store.WriteSleepOrder` / `store.OrderWake`，节点替换走 `store.RetireInstancesWithEvents` / `store.ScheduleDeploymentReplicaUnits` / `store.ScheduleDeploymentPlacement`，PD 校验走 `store.RecordPDVerification`。看不到的：把决策事件码放进普通变量再传给 `AddDeploymentEventCode` 等非事务写入器，评审里拦。
 
 ### delete_routes_pending（初值 33，2026-12-07）
 

@@ -83,6 +83,12 @@ type SleepOrder struct {
 	// (lifecycle.Orders.Sightings): how long the guard holds an instance
 	// back counts from it when the timeline does not place the wake order.
 	Sightings WakeSightings
+	// Record, when set, builds the timeline entry written in the same
+	// transaction as the sleep order (store.WriteSleepOrder). It receives
+	// the resolved SleepOrdered (its resolved Level and, when some instances
+	// were held back, the instances put to sleep) and returns the entry to
+	// write; an empty Code writes the order alone.
+	Record func(SleepOrdered) store.EventRecord
 }
 
 // SleepOrdered is a sleep order written: the level it resolved to, and the
@@ -150,11 +156,11 @@ func OrderSleep(st *store.Store, dep *store.Deployment, order SleepOrder, host H
 			return SleepOrdered{}, refusal, nil
 		}
 	}
-	if order.Instances == nil {
-		err = st.OrderDeploymentSleep(dep.ID, out.Level, order.Mode)
-	} else {
-		err = st.OrderInstancesSleepHeld(dep.ID, order.Instances, out.Level, order.Mode, order.Held)
+	var rec store.EventRecord
+	if order.Record != nil {
+		rec = order.Record(out)
 	}
+	err = st.WriteSleepOrder(dep, order.Instances, out.Level, order.Mode, order.Held, rec)
 	if err != nil {
 		return SleepOrdered{}, nil, err
 	}

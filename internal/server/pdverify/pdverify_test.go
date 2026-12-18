@@ -39,8 +39,9 @@ type record struct {
 }
 type fakeRecorder struct{ records []record }
 
-func (f *fakeRecorder) Record(uuid, code string, params map[string]any) {
+func (f *fakeRecorder) Record(uuid, code string, params map[string]any) error {
 	f.records = append(f.records, record{uuid, code, params})
+	return nil
 }
 
 func run(t *testing.T, candidates []Candidate, prober fakeProber, counters *fakeCounters) []record {

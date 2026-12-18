@@ -66,7 +66,7 @@ func TestResidencyAdapterPreemptedReadsTheResumeListBack(t *testing.T) {
 	}
 	// other (anytime) yields its card to dep and sleeps; dep's policy (never)
 	// is not one the arbiter keeps on its resume list even with such an event.
-	if _, err := res.Yield(other.ID, []string{"batch-1"}, true); err != nil {
+	if _, err := res.Yield(other.ID, []string{"batch-1"}, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.UpdateInstanceStatus(proto.InstanceStatus{UUID: "batch-1", State: proto.InstRunning, SleepLevel: 1}); err != nil {

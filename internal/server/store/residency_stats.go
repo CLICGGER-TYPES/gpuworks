@@ -5,16 +5,9 @@ import (
 	"time"
 )
 
-// Automation event codes and the trigger the residency arbiter gives its
-// orders, as the automation writes them: the store cannot import it, so they
-// are spelled here once, and a test in the app package
-// (scheduling_catalogue_test.go) pins them to the automation's constants.
-const (
-	codeAutoSleep      = "AUTO_SLEEP"
-	codeAutoWake       = "AUTO_WAKE"
-	codeYieldedForWake = "YIELDED_FOR_WAKE"
-	triggerPreempt     = "preempt"
-)
+// Trigger the residency arbiter gives its preempting orders, as the
+// automation writes it: pinned by app/scheduling_catalogue_test.go.
+const triggerPreempt = "preempt"
 
 // IsYield reports whether an event records a yield: a deployment put to sleep
 // so that another could have its cards. It is either the residency arbiter's
@@ -24,9 +17,9 @@ const (
 // sharing stats) goes by.
 func IsYield(ev InstanceEvent) bool {
 	switch ev.Code {
-	case codeYieldedForWake:
+	case EventYieldedForWake:
 		return true
-	case codeAutoSleep:
+	case EventAutoSleep:
 		var data struct {
 			Trigger string `json:"trigger"`
 		}
@@ -37,7 +30,7 @@ func IsYield(ev InstanceEvent) bool {
 
 // IsAutoWake reports whether an event records a wake the platform ordered (a
 // request, a resume, a schedule).
-func IsAutoWake(ev InstanceEvent) bool { return ev.Code == codeAutoWake }
+func IsAutoWake(ev InstanceEvent) bool { return ev.Code == EventAutoWake }
 
 // EventForDeployment is the deployment an event's params say it acted for
 // (for_deployment: the one a yield made room for), 0 when they name none. It

@@ -63,19 +63,21 @@ type failoverEventParams struct {
 }
 
 // restoreFailovers reads the deployment's moves back once per process, on
-// the first pass that looks at them. A failed read is tried on the next pass.
+// the first pass that looks at them. A failed read returns the error so the
+// pass stops and retries rather than acting on an empty move history.
 // units are the deployment's units now, by role.
-func (c *Controller) restoreFailovers(dep *store.Deployment, deployment *unitDeployment, units map[string][]planning.PDUnit) {
+func (c *Controller) restoreFailovers(dep *store.Deployment, deployment *unitDeployment, units map[string][]planning.PDUnit) error {
 	c.failover.mu.Lock()
 	done := c.failover.restored[dep.ID]
 	c.failover.mu.Unlock()
 	if done {
-		return
+		return nil
 	}
-	evs, err := c.store.DeploymentEventsByCode(dep.ID, []string{EventNodeReplaced, EventNodeReplaceReverted}, failoverRestoreEvents)
+	evs, err := c.store.DeploymentEventsByCode(dep.ID, store.NodeFailoverEventCodes(), failoverRestoreEvents)
 	if err != nil {
 		c.log.Warn("node replacement moves could not be read back", "dep", dep.ID, "err", err)
-		return
+		c.q.addAfter(depKey(dep.ID), c.retryBackoff)
+		return err
 	}
 	c.failover.mu.Lock()
 	if c.failover.restored == nil {
@@ -137,6 +139,7 @@ func (c *Controller) restoreFailovers(dep *store.Deployment, deployment *unitDep
 		c.failover.set(dep.ID, moves)
 		c.log.Info("node replacement moves read back from the events", "dep", dep.ID, "moves", added)
 	}
+	return nil
 }
 
 // ranOnSince says an instance of the deployment served (or slept, having

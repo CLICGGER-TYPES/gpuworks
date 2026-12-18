@@ -115,6 +115,7 @@ leader_workers_without_handover_cell	16	max
 leader_workers_on_member_store	0	max
 server_unbounded_detached_contexts	13	max
 sleep_order_writes_outside_planning	0	max
+decision_event_writes_outside_tx	0	max
 delete_routes_pending	33	max
 delete_tables_pending	69	max
 read_routes_excluded_for_a_missing_fixture	74	max

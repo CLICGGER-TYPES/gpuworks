@@ -40,10 +40,14 @@ func (a *apiHandlers) sleepInstance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A replica sleeps whole or not at all: its members are one engine.
-	if _, ok := a.orderSleep(w, dep, planning.SleepOrder{Pref: planning.SleepPreference(level), Mode: mode, Held: !wakes, Instances: uuidsOf(members), Whole: true}, writeReplicaOrderErr); !ok {
+	if _, ok := a.orderSleep(w, dep, planning.SleepOrder{
+		Pref: planning.SleepPreference(level), Mode: mode, Held: !wakes, Instances: uuidsOf(members), Whole: true,
+		Record: func(planning.SleepOrdered) store.EventRecord {
+			return a.sleepOrderedRecord(r, level, mode, "replica", "", uuidsOf(members), wakes)
+		},
+	}, writeReplicaOrderErr); !ok {
 		return
 	}
-	a.sleepOrdered(r, dep, level, mode, "replica", "", uuidsOf(members), wakes)
 	writeJSON(w, http.StatusOK, dto.SleepOrder{Status: "sleeping", Level: level, Mode: mode, Instances: uuidsOf(members), WakeOnRequest: wakes})
 }
 

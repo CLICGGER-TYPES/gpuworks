@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"maps"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -235,10 +236,11 @@ func (a *residencyAdapter) Activity(id uint) automation.Activity {
 // Yield puts the holder's replica to sleep at the level its policy prefers
 // (yieldpolicy.Policy.SleepLevel, resolved by planning.OrderSleep: auto is
 // L1 unless the host cannot hold the weights), a sleep the platform chose
-// (not held: a request for it waits and wakes it again). A holder that
-// prefers L1 is refused when the host cannot hold the weights, as an
-// operator's L1 sleep is.
-func (a *residencyAdapter) Yield(id uint, instances []string, abort bool) (int, error) {
+// (not held: a request for it waits and wakes it again), and writes its
+// AUTO_SLEEP entry (record, with the resolved level) in the same transaction.
+// A holder that prefers L1 is refused when the host cannot hold the weights,
+// as an operator's L1 sleep is.
+func (a *residencyAdapter) Yield(id uint, instances []string, abort bool, record map[string]any) (int, error) {
 	defer a.orders.Lock()()
 	mode := proto.SleepModeWait
 	if abort {
@@ -248,10 +250,18 @@ func (a *residencyAdapter) Yield(id uint, instances []string, abort bool) (int, 
 	if err != nil {
 		return 0, err
 	}
-	ordered, refusal, err := planning.OrderSleep(a.store, dep, planning.SleepOrder{
+	order := planning.SleepOrder{
 		Pref: dep.Policy().SleepLevel, Mode: mode, Instances: append([]string{}, instances...), Whole: true,
 		Sightings: a.orders.Sightings(),
-	}, a.host)
+	}
+	if record != nil {
+		order.Record = func(o planning.SleepOrdered) store.EventRecord {
+			params := maps.Clone(record)
+			params["level"] = o.Level
+			return store.EventRecord{Kind: store.EventKindAutomation, Code: store.EventAutoSleep, Params: params}
+		}
+	}
+	ordered, refusal, err := planning.OrderSleep(a.store, dep, order, a.host)
 	if refusal != nil {
 		return 0, sleepRefusalErr(refusal)
 	}

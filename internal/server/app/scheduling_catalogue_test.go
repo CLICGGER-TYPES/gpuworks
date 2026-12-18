@@ -2,10 +2,12 @@ package app
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/automation"
 	"gpuworks.ai/gpuworks/internal/server/controller"
+	"gpuworks.ai/gpuworks/internal/server/pdverify"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -88,6 +90,37 @@ func TestStoreYieldClassifierReadsTheAutomationEvents(t *testing.T) {
 		}
 		if got := store.EventForDeployment(c.ev.Data); got != c.forDep {
 			t.Errorf("EventForDeployment(%s) = %d, want %d", c.ev.Data, got, c.forDep)
+		}
+	}
+}
+
+// The store holds the single inventory of decision-critical event codes read
+// back across leader changes and restarts; this pins the constants defined in
+// packages that cannot import store (automation, pdverify) and in controller
+// to the store's lists.
+func TestDecisionEventCodeListsMatchPackageConstants(t *testing.T) {
+	wantWake := []string{store.EventWakeOrdered, automation.EventAutoWake}
+	if got := store.WakeOrderEventCodes(); !slices.Equal(got, wantWake) {
+		t.Fatalf("WakeOrderEventCodes = %v, want %v", got, wantWake)
+	}
+	wantResidency := []string{
+		automation.EventAutoSleep, automation.EventAutoWake, automation.EventYieldedForWake,
+		store.EventSleepOrdered, store.EventWakeOrdered,
+	}
+	if got := store.ResidencyOrderEventCodes(); !slices.Equal(got, wantResidency) {
+		t.Fatalf("ResidencyOrderEventCodes = %v, want %v", got, wantResidency)
+	}
+	wantFailover := []string{controller.EventNodeReplaced, controller.EventNodeReplaceReverted}
+	if got := store.NodeFailoverEventCodes(); !slices.Equal(got, wantFailover) {
+		t.Fatalf("NodeFailoverEventCodes = %v, want %v", got, wantFailover)
+	}
+	wantPD := []string{pdverify.EventVerified, pdverify.EventNotRDMA, pdverify.EventFailed}
+	if got := store.PDVerifyEventCodes(); !slices.Equal(got, wantPD) {
+		t.Fatalf("PDVerifyEventCodes = %v, want %v", got, wantPD)
+	}
+	for _, code := range append(append(append([]string(nil), wantResidency...), wantFailover...), wantPD...) {
+		if !store.IsDecisionEventCode(code) {
+			t.Errorf("DecisionEventCodes missing %s", code)
 		}
 	}
 }

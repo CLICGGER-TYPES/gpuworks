@@ -19,17 +19,17 @@ func TestSchedulingActivityReasons(t *testing.T) {
 		code, data string
 		want       ActivityReason
 	}{
-		{codeAutoSleep, `{"trigger":"preempt","reason":"idle"}`, ActivityIdleYield},
-		{codeAutoSleep, `{"trigger":"preempt","reason":"rank"}`, ActivityRankPreemption},
-		{codeAutoSleep, `{"trigger":"preempt"}`, ActivityRankPreemption},
-		{codeAutoSleep, `{"trigger":"preempt","reason":"turn"}`, ActivityTimesliceTurn},
-		{codeAutoSleep, `{"trigger":"schedule","schedule_id":3}`, ActivityScheduled},
-		{codeAutoSleep, `not json`, ""},
-		{codeAutoWake, `{"trigger":"schedule"}`, ActivityScheduled},
-		{codeAutoWake, `{"trigger":"request"}`, ""},
-		{codeAutoWake, `{"trigger":"wake_waiting"}`, ""},
+		{EventAutoSleep, `{"trigger":"preempt","reason":"idle"}`, ActivityIdleYield},
+		{EventAutoSleep, `{"trigger":"preempt","reason":"rank"}`, ActivityRankPreemption},
+		{EventAutoSleep, `{"trigger":"preempt"}`, ActivityRankPreemption},
+		{EventAutoSleep, `{"trigger":"preempt","reason":"turn"}`, ActivityTimesliceTurn},
+		{EventAutoSleep, `{"trigger":"schedule","schedule_id":3}`, ActivityScheduled},
+		{EventAutoSleep, `not json`, ""},
+		{EventAutoWake, `{"trigger":"schedule"}`, ActivityScheduled},
+		{EventAutoWake, `{"trigger":"request"}`, ""},
+		{EventAutoWake, `{"trigger":"wake_waiting"}`, ""},
 		{"AUTO_SCALE", `{}`, ActivityScheduled},
-		{codeYieldedForWake, `{"deployment":"a"}`, ActivityOperatorYield},
+		{EventYieldedForWake, `{"deployment":"a"}`, ActivityOperatorYield},
 		{"WAKE_WAITING", `{}`, ActivityQueued},
 		{EventDeploymentUnschedulable, `{}`, ActivityQueued},
 		{"WAKE_WAIT_TIMEOUT", `{}`, ActivityFailure},
@@ -68,7 +68,7 @@ func TestEventObserverSeesCommittedEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.AddDeploymentEventCode(DefaultTenantID, ids["alpha"], EventKindAutomation, codeAutoSleep, map[string]any{"trigger": "preempt", "reason": "turn", "for_deployment": ids["beta"], "instances": []string{"obs-1"}})
+	s.AddDeploymentEventCode(DefaultTenantID, ids["alpha"], EventKindAutomation, EventAutoSleep, map[string]any{"trigger": "preempt", "reason": "turn", "for_deployment": ids["beta"], "instances": []string{"obs-1"}})
 	s.AddDeploymentEventCode(DefaultTenantID, ids["alpha"], EventKindLifecycle, EventSleepOrdered, map[string]any{"instances": []string{"obs-1"}})
 	if err := s.UpdateInstanceStatus(proto.InstanceStatus{UUID: "obs-1", State: proto.InstRunning}); err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func TestEventObserverSeesCommittedEvents(t *testing.T) {
 		t.Fatalf("handed over %v", codes)
 	}
 	s.SetEventObserver(nil)
-	s.AddDeploymentEventCode(DefaultTenantID, ids["alpha"], EventKindAutomation, codeAutoWake, map[string]any{"trigger": "request"})
+	s.AddDeploymentEventCode(DefaultTenantID, ids["alpha"], EventKindAutomation, EventAutoWake, map[string]any{"trigger": "request"})
 	if len(seen) != 4 {
 		t.Fatal("a removed observer was still called")
 	}

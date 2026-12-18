@@ -85,11 +85,11 @@ func SchedulingActivityReason(code, data string) (ActivityReason, bool) {
 		Trigger string `json:"trigger"`
 		Reason  string `json:"reason"`
 	}
-	if code == codeAutoSleep || code == codeAutoWake {
+	if code == EventAutoSleep || code == EventAutoWake {
 		_ = json.Unmarshal([]byte(data), &params)
 	}
 	switch code {
-	case codeAutoSleep:
+	case EventAutoSleep:
 		switch params.Trigger {
 		case triggerPreempt:
 			switch yieldpolicy.Reason(params.Reason) {
@@ -103,14 +103,14 @@ func SchedulingActivityReason(code, data string) (ActivityReason, bool) {
 			return ActivityScheduled, true
 		}
 		return "", false
-	case codeAutoWake:
+	case EventAutoWake:
 		if params.Trigger == triggerSchedule {
 			return ActivityScheduled, true
 		}
 		return "", false
 	case "AUTO_SCALE":
 		return ActivityScheduled, true
-	case codeYieldedForWake:
+	case EventYieldedForWake:
 		return ActivityOperatorYield, true
 	case codeUnitPlaced, codeNodeDrainMoved:
 		return ActivityPlacement, true
@@ -287,7 +287,7 @@ func observedEvent(row InstanceEvent, cards []EventCard) (ObservedEvent, bool) {
 // isSwitchCode says an event of the code may change a card's hands (a yield
 // or a wake: IsYield, IsAutoWake), so its cards are wanted.
 func isSwitchCode(code string) bool {
-	return code == codeAutoSleep || code == codeAutoWake || code == codeYieldedForWake
+	return code == EventAutoSleep || code == EventAutoWake || code == EventYieldedForWake
 }
 
 // InstanceUUIDs is the UUID of every instance row: what the scheduling

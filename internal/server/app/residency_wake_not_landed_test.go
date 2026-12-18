@@ -91,14 +91,14 @@ func TestAnOverlapWithAWakeNotLandedIsCorrectedOnceTheLimitPasses(t *testing.T) 
 func TestAYieldOfAWakeNotLandedGoesAheadPastTheLimit(t *testing.T) {
 	res, _, st, _, batch := bothAwake(t, 16<<30)
 	ev := batchWaking(t, st, batch, time.Minute)
-	if _, err := res.Yield(batch.ID, []string{"batch-1"}, false); err == nil || intentOf(t, st, "batch-1") != 0 {
+	if _, err := res.Yield(batch.ID, []string{"batch-1"}, false, nil); err == nil || intentOf(t, st, "batch-1") != 0 {
 		t.Fatalf("yield within the limit: err %v intent %d, want refused", err, intentOf(t, st, "batch-1"))
 	}
 	if err := st.DB().Model(ev).Update("created_at", time.Now().UTC().Add(-planning.WakeLandingLimit-time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
 	seenWakingFor(res.orders, batch.ID, "batch-1", planning.WakeLandingLimit+time.Minute)
-	level, err := res.Yield(batch.ID, []string{"batch-1"}, false)
+	level, err := res.Yield(batch.ID, []string{"batch-1"}, false, nil)
 	if err != nil || intentOf(t, st, "batch-1") != level {
 		t.Fatalf("yield past the limit: level %d err %v intent %d", level, err, intentOf(t, st, "batch-1"))
 	}
@@ -128,14 +128,14 @@ func TestAWakeWhoseEntryWasLostIsHeldBackByTheNextTermThenGoesAheadPastTheLimit(
 		t.Fatal(err)
 	}
 	res.orders = &lifecycle.Orders{}
-	if _, err := res.Yield(batch.ID, []string{"batch-1"}, false); err == nil || intentOf(t, st, "batch-1") != 0 {
+	if _, err := res.Yield(batch.ID, []string{"batch-1"}, false, nil); err == nil || intentOf(t, st, "batch-1") != 0 {
 		t.Fatalf("the next term's yield of a wake with no entry: err %v intent %d, want it held back", err, intentOf(t, st, "batch-1"))
 	}
 	if events, _ := st.DeploymentEventsByCode(batch.ID, []string{planning.EventWakeNotLanded}, 10); len(events) != 0 {
 		t.Fatalf("WAKE_NOT_LANDED %v before the limit passed", events)
 	}
 	seenWakingFor(res.orders, batch.ID, "batch-1", planning.WakeLandingLimit+time.Minute)
-	level, err := res.Yield(batch.ID, []string{"batch-1"}, false)
+	level, err := res.Yield(batch.ID, []string{"batch-1"}, false, nil)
 	if err != nil || level == 0 || intentOf(t, st, "batch-1") != level {
 		t.Fatalf("yield seen waking past the limit: level %d err %v intent %d", level, err, intentOf(t, st, "batch-1"))
 	}

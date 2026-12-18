@@ -946,8 +946,56 @@ measure() {
     # whose instances are still waking (SLEEP_WAKE_IN_FLIGHT, ADR 0059), and
     # a wake through planning's wake (level 0). The store's own wrappers of
     # one method by another are excluded.
-    grep -rnE '\.(OrderInstancesSleep|OrderInstancesSleepHeld|OrderDeploymentSleep|SetDeploymentSleep)\(' internal cmd pkg --include='*.go' 2>/dev/null \
+    grep -rnE '\.(OrderInstancesSleep|OrderInstancesSleepHeld|OrderDeploymentSleep|SetDeploymentSleep|WriteSleepOrder)\(' internal cmd pkg --include='*.go' 2>/dev/null \
       | grep -v '_test\.go:' | grep -v '^internal/server/planning/' | grep -v '^internal/server/store/' | grep -c . || true
+    ;;
+  decision_event_writes_outside_tx)
+    # Writes of decision-critical event codes (store.DecisionEventCodes:
+    # WAKE_ORDERED, AUTO_WAKE, SLEEP_ORDERED, AUTO_SLEEP, YIELDED_FOR_WAKE,
+    # NODE_REPLACED, NODE_REPLACE_REVERTED, PD_HANDOFF_VERIFIED,
+    # PD_HANDOFF_NOT_RDMA, PD_HANDOFF_FAILED) via non-transactional
+    # AddDeploymentEventCode / AddInstanceEventCode (or their thin wrappers
+    # operatorEvent / operatorEventOfKind / actions.Record) outside store.
+    # Every such event is read back by control-plane decisions and must be
+    # written in the same store transaction as its action (GWKS-1043).
+    find internal cmd pkg -name '*.go' ! -name '*_test.go' ! -path 'internal/server/store/*' -type f 2>/dev/null \
+      | xargs -r awk '
+        BEGIN {
+          call_re = "(AddDeploymentEventCode|AddInstanceEventCode|operatorEvent|operatorEventOfKind|actions\\.Record)\\("
+          code_re = "(EventWakeOrdered|EventAutoWake|EventSleepOrdered|EventAutoSleep|EventYieldedForWake|EventNodeReplaced|EventNodeReplaceReverted|EventPDHandoffVerified|EventPDHandoffNotRDMA|EventPDHandoffFailed|WAKE_ORDERED|AUTO_WAKE|SLEEP_ORDERED|AUTO_SLEEP|YIELDED_FOR_WAKE|NODE_REPLACED|NODE_REPLACE_REVERTED|PD_HANDOFF_VERIFIED|PD_HANDOFF_NOT_RDMA|PD_HANDOFF_FAILED|pdverify\\.(EventKind|EventVerified|EventNotRDMA|EventFailed))"
+        }
+        FNR == 1 { in_call = 0; buf = ""; depth = 0 }
+        {
+          line = $0
+          sub(/\/\/.*/, "", line)
+          if (!in_call && line ~ /^[[:space:]]*func[[:space:]]/) next
+          if (!in_call && line ~ call_re) {
+            in_call = 1
+            buf = ""
+            depth = 0
+            start = line
+            sub(".*" call_re, "(", start)
+            line = start
+          }
+          if (in_call) {
+            buf = buf " " line
+            for (i = 1; i <= length(line); i++) {
+              c = substr(line, i, 1)
+              if (c == "(") depth++
+              else if (c == ")") {
+                depth--
+                if (depth <= 0) {
+                  if (buf ~ code_re) count++
+                  in_call = 0
+                  buf = ""
+                  break
+                }
+              }
+            }
+          }
+        }
+        END { print count + 0 }
+      ' | awk '{ s += $1 } END { print s + 0 }' || true
     ;;
   template_recipes_without_readme)
     # Directories under build/inference-templates with no README.md. Every

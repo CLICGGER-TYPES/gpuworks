@@ -360,11 +360,11 @@ func TestResidencyQueryPlans(t *testing.T) {
 		"bounded events":  residencyWindowQuery(db, []string{"a", "b"}, 100, 200),
 		"prior state":     residencyPriorQuery(db, []string{"a", "b"}, 100, residencyStateCodes, 1),
 		"prior sleep":     residencyPriorQuery(db, []string{"a", "b"}, 100, []string{instanceEventSleepResult}, residencyPriorSleepResults),
-		"activity replay": activityReplayQuery(db, EventKindAutomation, []string{codeAutoSleep, codeAutoWake}, 100, 200),
+		"activity replay": activityReplayQuery(db, EventKindAutomation, []string{EventAutoSleep, EventAutoWake}, 100, 200),
 	}
 	// The activity's replay is one range of the (kind, id) index over the
 	// window, whatever deployments there are.
-	stmt := activityReplayQuery(db, EventKindAutomation, []string{codeAutoSleep, codeAutoWake}, 100, 200).Session(&gorm.Session{DryRun: true}).Find(&[]InstanceEvent{}).Statement
+	stmt := activityReplayQuery(db, EventKindAutomation, []string{EventAutoSleep, EventAutoWake}, 100, 200).Session(&gorm.Session{DryRun: true}).Find(&[]InstanceEvent{}).Statement
 	var plan []struct{ Detail string }
 	if err := db.Raw("EXPLAIN QUERY PLAN "+stmt.SQL.String(), stmt.Vars...).Scan(&plan).Error; err != nil {
 		t.Fatal(err)

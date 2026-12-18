@@ -54,11 +54,15 @@ func (a *apiHandlers) sleepDeployment(w http.ResponseWriter, r *http.Request) {
 		if a.refuseUnsupportedSleepTargets(w, dep.Engine, insts) {
 			return
 		}
-		ordered, ok := a.orderSleep(w, dep, planning.SleepOrder{Pref: planning.SleepPreference(level), Mode: mode, Held: !wakes}, writeErr500)
+		ordered, ok := a.orderSleep(w, dep, planning.SleepOrder{
+			Pref: planning.SleepPreference(level), Mode: mode, Held: !wakes,
+			Record: func(o planning.SleepOrdered) store.EventRecord {
+				return a.sleepOrderedRecord(r, level, mode, "deployment", "", o.Instances, wakes)
+			},
+		}, writeErr500)
 		if !ok {
 			return
 		}
-		a.sleepOrdered(r, dep, level, mode, "deployment", "", ordered.Instances, wakes)
 		writeJSON(w, http.StatusOK, sleepOrderDTO(ordered, level, mode, "", nil, wakes))
 		return
 	}
@@ -69,15 +73,19 @@ func (a *apiHandlers) sleepDeployment(w http.ResponseWriter, r *http.Request) {
 	if a.refuseUnsupportedSleepTargets(w, dep.Engine, named) {
 		return
 	}
-	ordered, ok := a.orderSleep(w, dep, planning.SleepOrder{Pref: planning.SleepPreference(level), Mode: mode, Held: !wakes, Instances: uuidsOf(named)}, writeErr500)
+	ordered, ok := a.orderSleep(w, dep, planning.SleepOrder{
+		Pref: planning.SleepPreference(level), Mode: mode, Held: !wakes, Instances: uuidsOf(named),
+		Record: func(o planning.SleepOrdered) store.EventRecord {
+			slept := uuidsOf(named)
+			if len(o.HeldBack) > 0 {
+				slept = o.Instances
+			}
+			return a.sleepOrderedRecord(r, level, mode, "role", role, slept, wakes)
+		},
+	}, writeErr500)
 	if !ok {
 		return
 	}
-	slept := uuidsOf(named)
-	if len(ordered.HeldBack) > 0 {
-		slept = ordered.Instances
-	}
-	a.sleepOrdered(r, dep, level, mode, "role", role, slept, wakes)
 	writeJSON(w, http.StatusOK, sleepOrderDTO(ordered, level, mode, role, uuidsOf(named), wakes))
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -131,9 +132,10 @@ func (a *automationAdapter) WaitingWakes() ([]automation.WaitingWake, error) {
 // the deployment's: refused when the deployment cannot sleep, or at an
 // explicit L1 when a host cannot hold the weights; at the auto level
 // (automation.LevelAuto) it sleeps at L1, or at L2 where the host cannot hold
-// the weights. An instance whose wake has not landed is held back, and with
-// every one held back it is refused with automation.ErrWakeLanding.
-func (a *automationAdapter) Sleep(deploymentID uint, level int, held bool, instances []string) (automation.SleepResult, error) {
+// the weights. The order is written with its AUTO_SLEEP entry (record) in the
+// same transaction. An instance whose wake has not landed is held back, and
+// with every one held back it is refused with automation.ErrWakeLanding.
+func (a *automationAdapter) Sleep(deploymentID uint, level int, held bool, instances []string, record map[string]any) (automation.SleepResult, error) {
 	defer a.orders.Lock()()
 	dep, err := a.store.GetDeployment(deploymentID)
 	if err != nil {
@@ -153,6 +155,17 @@ func (a *automationAdapter) Sleep(deploymentID uint, level int, held bool, insta
 		}
 		if len(order.Instances) == 0 {
 			return automation.SleepResult{Slept: []string{}}, nil
+		}
+	}
+	if record != nil {
+		order.Record = func(o planning.SleepOrdered) store.EventRecord {
+			params := maps.Clone(record)
+			if len(o.HeldBack) > 0 {
+				params["instances"] = o.Instances
+			} else if instances != nil {
+				params["instances"] = order.Instances
+			}
+			return store.EventRecord{Kind: store.EventKindAutomation, Code: store.EventAutoSleep, Params: params}
 		}
 	}
 	ordered, refusal, err := planning.OrderSleep(a.store, dep, order, a.host)

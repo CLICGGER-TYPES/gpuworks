@@ -56,8 +56,8 @@ func TestTheAdaptersHoldBackAWakeInFlight(t *testing.T) {
 	wakingSince(t, st, dep, time.Minute)
 
 	for name, sleep := range map[string]func() error{
-		"schedule": func() error { _, err := adapter.Sleep(dep.ID, 2, true, nil); return err },
-		"yield":    func() error { _, err := residency.Yield(dep.ID, []string{"auto-1"}, false); return err },
+		"schedule": func() error { _, err := adapter.Sleep(dep.ID, 2, true, nil, nil); return err },
+		"yield":    func() error { _, err := residency.Yield(dep.ID, []string{"auto-1"}, false, nil); return err },
 	} {
 		err := sleep()
 		if !errors.Is(err, automation.ErrWakeLanding) {
@@ -73,10 +73,10 @@ func TestTheAdaptersHoldBackAWakeInFlight(t *testing.T) {
 	}
 
 	addAwakeReplica(t, st, dep)
-	if _, err := residency.Yield(dep.ID, []string{"auto-1", "auto-2"}, false); !errors.Is(err, automation.ErrWakeLanding) || intentOf(t, st, "auto-2") != 0 {
+	if _, err := residency.Yield(dep.ID, []string{"auto-1", "auto-2"}, false, nil); !errors.Is(err, automation.ErrWakeLanding) || intentOf(t, st, "auto-2") != 0 {
 		t.Fatalf("a yield of both: err %v, auto-2 intent %d; want refused whole", err, intentOf(t, st, "auto-2"))
 	}
-	result, err := adapter.Sleep(dep.ID, 2, true, nil)
+	result, err := adapter.Sleep(dep.ID, 2, true, nil, nil)
 	if err != nil || !slices.Equal(result.Slept, []string{"auto-2"}) || !slices.Equal(result.HeldBack, []string{"auto-1"}) {
 		t.Fatalf("a schedule's sleep with auto-1 waking: %+v %v, want auto-2 asleep and auto-1 held back", result, err)
 	}
@@ -87,7 +87,7 @@ func TestTheAdaptersHoldBackAWakeInFlight(t *testing.T) {
 	if err := st.UpdateInstanceStatus(proto.InstanceStatus{UUID: "auto-1", State: proto.InstRunning, SleepLevel: 0}); err != nil {
 		t.Fatal(err)
 	}
-	result, err = adapter.Sleep(dep.ID, 2, true, []string{"auto-1", "gone"})
+	result, err = adapter.Sleep(dep.ID, 2, true, []string{"auto-1", "gone"}, nil)
 	if err != nil || !slices.Equal(result.Slept, []string{"auto-1"}) || len(result.HeldBack) != 0 || intentOf(t, st, "auto-1") != 2 {
 		t.Fatalf("after the wake landed: %+v %v intent %d", result, err, intentOf(t, st, "auto-1"))
 	}
@@ -104,11 +104,11 @@ func TestAWakeNotLandedWithinTheLimitHoldsNothingBack(t *testing.T) {
 	adapter, st, dep := automationFixture(t)
 	wakingSince(t, st, dep, planning.WakeLandingLimit+time.Minute)
 	seenWakingFor(adapter.orders, dep.ID, "auto-1", planning.WakeLandingLimit+time.Minute)
-	result, err := adapter.Sleep(dep.ID, 2, true, nil)
+	result, err := adapter.Sleep(dep.ID, 2, true, nil, nil)
 	if err != nil || len(result.HeldBack) != 0 || intentOf(t, st, "auto-1") != 2 {
 		t.Fatalf("sleep past the limit: %+v %v intent %d, want it asleep", result, err, intentOf(t, st, "auto-1"))
 	}
-	if _, err := adapter.Sleep(dep.ID, 2, true, nil); err != nil {
+	if _, err := adapter.Sleep(dep.ID, 2, true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	events, err := st.DeploymentEventsByCode(dep.ID, []string{planning.EventWakeNotLanded}, 10)

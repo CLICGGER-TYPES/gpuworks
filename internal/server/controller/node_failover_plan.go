@@ -263,7 +263,7 @@ func (c *Controller) trialUnitPlan(ctx context.Context, deployment *unitDeployme
 // checks. Moving units is a placement, so the write commits only while this
 // term's scheduling generation is current (store.ErrStaleSchedulingGeneration
 // otherwise; staleTerm).
-func (c *Controller) writeUnits(ctx context.Context, dep *store.Deployment, deployment *unitDeployment, units map[string][]planning.PDUnit) error {
+func (c *Controller) writeUnits(ctx context.Context, dep *store.Deployment, deployment *unitDeployment, units map[string][]planning.PDUnit, events ...store.EventRecord) error {
 	nodes := map[string]*store.Node{}
 	load := func(uuids []string) error {
 		for _, uuid := range uuids {
@@ -292,7 +292,7 @@ func (c *Controller) writeUnits(ctx context.Context, dep *store.Deployment, depl
 		if err != nil {
 			return err
 		}
-		return c.store.ScheduleDeploymentReplicaUnits(ctx, dep.ID, patch)
+		return c.store.ScheduleDeploymentReplicaUnits(ctx, dep.ID, patch, events...)
 	}
 	roles := map[string]planning.PDRole{}
 	for _, role := range deployment.pd.mode.Roles {
@@ -325,7 +325,7 @@ func (c *Controller) writeUnits(ctx context.Context, dep *store.Deployment, depl
 	if len(nodeIDs) > 0 {
 		primary = nodeIDs[0]
 	}
-	return c.store.ScheduleDeploymentPlacement(ctx, dep.ID, encoded, string(ids), primary)
+	return c.store.ScheduleDeploymentPlacement(ctx, dep.ID, encoded, string(ids), primary, events...)
 }
 
 // unitFacts reads what a choice of nodes for one rank of a deployment is

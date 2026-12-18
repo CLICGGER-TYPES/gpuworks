@@ -58,7 +58,7 @@ func (w *fakeWorld) Schedules() ([]Schedule, error) {
 	return out, nil
 }
 func (w *fakeWorld) WaitingWakes() ([]WaitingWake, error) { return w.waits, w.readErr }
-func (w *fakeWorld) Sleep(id uint, level int, held bool, instances []string) (SleepResult, error) {
+func (w *fakeWorld) Sleep(id uint, level int, held bool, instances []string, record map[string]any) (SleepResult, error) {
 	order := fmt.Sprintf("sleep %d L%d", id, level)
 	if instances != nil {
 		order += " " + strings.Join(instances, ",")
@@ -92,6 +92,13 @@ func (w *fakeWorld) Sleep(id uint, level int, held bool, instances []string) (Sl
 		result.Slept, result.HeldBack = slept, back
 	} else if instances != nil {
 		result.Slept = instances
+	}
+	if record != nil && (instances == nil || len(result.Slept) > 0) {
+		recorded := copyParams(record)
+		if result.Slept != nil {
+			recorded["instances"] = result.Slept
+		}
+		w.Record(id, EventAutoSleep, recorded)
 	}
 	return result, nil
 }

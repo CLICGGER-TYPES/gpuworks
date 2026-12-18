@@ -58,26 +58,38 @@ func placementCommitError(err error, written bool) error {
 // current (commitSchedulingDecision, ADR 0109 decision 2). A term another
 // member's term has superseded gets ErrStaleSchedulingGeneration and writes
 // nothing; the member that leads now decides where the replicas go
-// (commitPlacement).
-func (s *Store) ScheduleDeploymentReplicaUnits(ctx context.Context, id uint, patch ReplicaUnitsPatch) error {
+// (commitPlacement). Optional events (such as NODE_REPLACED or
+// NODE_REPLACE_REVERTED) are written in the same fenced transaction.
+func (s *Store) ScheduleDeploymentReplicaUnits(ctx context.Context, id uint, patch ReplicaUnitsPatch, events ...EventRecord) error {
+	prepared := s.prepareDeploymentEvents(events)
 	err := s.commitPlacement(ctx, func(tx *gorm.DB) error {
-		return setDeploymentReplicaUnits(tx, id, patch)
+		if err := setDeploymentReplicaUnits(tx, id, patch); err != nil {
+			return err
+		}
+		return writePreparedEvents(tx, 0, id, prepared)
 	})
 	if err == nil {
 		s.Bus.PublishChange("deployment", uintKey(id), "replicas")
+		s.observePreparedEvents(prepared)
 	}
 	return err
 }
 
 // ScheduleDeploymentPlacement is SetDeploymentPlacement for the scheduling
 // controller (a PD deployment's units moved to other nodes), fenced as
-// ScheduleDeploymentReplicaUnits is.
-func (s *Store) ScheduleDeploymentPlacement(ctx context.Context, id uint, placement, nodeIDs string, nodeID uint) error {
+// ScheduleDeploymentReplicaUnits is, writing any optional events in the same
+// fenced transaction.
+func (s *Store) ScheduleDeploymentPlacement(ctx context.Context, id uint, placement, nodeIDs string, nodeID uint, events ...EventRecord) error {
+	prepared := s.prepareDeploymentEvents(events)
 	err := s.commitPlacement(ctx, func(tx *gorm.DB) error {
-		return setDeploymentPlacement(tx, id, placement, nodeIDs, nodeID)
+		if err := setDeploymentPlacement(tx, id, placement, nodeIDs, nodeID); err != nil {
+			return err
+		}
+		return writePreparedEvents(tx, 0, id, prepared)
 	})
 	if err == nil {
 		s.Bus.PublishChange("deployment", uintKey(id), "placement")
+		s.observePreparedEvents(prepared)
 	}
 	return err
 }

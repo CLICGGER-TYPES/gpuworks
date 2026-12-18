@@ -50,12 +50,17 @@ func (w *residencyWorld) Wakeable(id uint) (yieldpolicy.Policy, bool) {
 func (w *residencyWorld) Blocking(id uint) (Blocking, error) { return w.blocking[id], nil }
 func (w *residencyWorld) Activity(id uint) Activity          { return w.activity[id] }
 func (w *residencyWorld) Settling(id uint) bool              { return w.settling[id] }
-func (w *residencyWorld) Yield(id uint, instances []string, abort bool) (int, error) {
+func (w *residencyWorld) Yield(id uint, instances []string, abort bool, record map[string]any) (int, error) {
 	w.yields = append(w.yields, fmt.Sprintf("%d abort=%v", id, abort))
 	if w.yieldErr != nil {
 		return 0, w.yieldErr
 	}
 	w.asleep[id] = true
+	if record != nil {
+		params := copyParams(record)
+		params["level"] = 1
+		w.Record(id, EventAutoSleep, params)
+	}
 	return 1, nil
 }
 func (w *residencyWorld) InstancesInFlight(instances []string) int {

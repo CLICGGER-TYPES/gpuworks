@@ -64,20 +64,20 @@ const (
 // instance_events index that serves it (migration 185), so a page costs a
 // bounded range scan rather than a pass over the timeline.
 var schedulingEventCodes = []SchedulingEventCode{
-	{codeAutoSleep, EventKindAutomation, SchedulingAuto},
-	{codeAutoWake, EventKindAutomation, SchedulingAuto},
+	{EventAutoSleep, EventKindAutomation, SchedulingAuto},
+	{EventAutoWake, EventKindAutomation, SchedulingAuto},
 	{"AUTO_SCALE", EventKindAutomation, SchedulingAuto},
 	{"WAKE_WAITING", EventKindAutomation, SchedulingAuto},
 	{"WAKE_WAIT_TIMEOUT", EventKindAutomation, SchedulingAuto},
 	{"SCHEDULE_ACTION_FAILED", EventKindAutomation, SchedulingAuto},
 	{"SCHEDULE_ACTION_SKIPPED", EventKindAutomation, SchedulingAuto},
-	{codeYieldedForWake, EventKindAutomation, SchedulingAuto},
+	{EventYieldedForWake, EventKindAutomation, SchedulingAuto},
 	{"RESIDENCY_OVERLAP", EventKindAutomation, SchedulingAuto},
 	{codeUnitPlaced, EventKindAutomation, SchedulingAuto},
 	{codeNodeDrainMoved, EventKindAutomation, SchedulingAuto},
 
-	{"NODE_REPLACED", EventKindAutomation, SchedulingFailure},
-	{"NODE_REPLACE_REVERTED", EventKindAutomation, SchedulingFailure},
+	{EventNodeReplaced, EventKindAutomation, SchedulingFailure},
+	{EventNodeReplaceReverted, EventKindAutomation, SchedulingFailure},
 	{"NODE_REPLACE_NO_CANDIDATE", EventKindAutomation, SchedulingFailure},
 	{"WAKE_NOT_LANDED", EventKindAutomation, SchedulingFailure},
 	{EventReplicaRebuilt, EventKindLifecycle, SchedulingFailure},

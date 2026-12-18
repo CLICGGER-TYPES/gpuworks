@@ -66,10 +66,12 @@ type Actions interface {
 	// Sleep puts the deployment's awake instances to sleep at level
 	// (LevelAuto: the platform's choice), or the named ones when instances
 	// is not nil. A held sleep (a schedule's) is not woken by a request; one
-	// the platform chose is. An instance whose wake has not landed is held
-	// back and the others sleep (SleepResult); with every one held back it
-	// is refused with ErrWakeLanding.
-	Sleep(deploymentID uint, level int, held bool, instances []string) (SleepResult, error)
+	// the platform chose is. The order is written with its AUTO_SLEEP entry
+	// (record, plus the instances slept when named or partial) in one
+	// transaction. An instance whose wake has not landed is held back and the
+	// others sleep (SleepResult); with every one held back it is refused with
+	// ErrWakeLanding.
+	Sleep(deploymentID uint, level int, held bool, instances []string, record map[string]any) (SleepResult, error)
 	// Wake wakes the deployment's sleepers that fit and leaves the rest
 	// waiting for room. A held wake (a schedule's) wakes every sleeper and
 	// lifts their holds; one a request or a resume drives wakes only the

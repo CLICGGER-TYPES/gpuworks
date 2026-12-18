@@ -96,7 +96,7 @@ type Counters interface {
 
 // Recorder writes the conclusion on the prefill instance's timeline.
 type Recorder interface {
-	Record(prefillUUID, code string, params map[string]any)
+	Record(prefillUUID, code string, params map[string]any) error
 }
 
 // Verifier runs the checks.
@@ -171,7 +171,9 @@ func (v *Verifier) Tick(ctx context.Context) {
 			continue
 		}
 		code, params := v.conclude(ctx, c, outcome)
-		v.Recorder.Record(c.PrefillUUID, code, params)
+		if err := v.Recorder.Record(c.PrefillUUID, code, params); err != nil {
+			v.log().Warn("record PD handoff conclusion", "deployment", c.DeploymentID, "prefill", c.PrefillUUID, "code", code, "err", err)
+		}
 	}
 }
 

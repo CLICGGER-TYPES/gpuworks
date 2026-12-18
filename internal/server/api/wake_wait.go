@@ -115,9 +115,20 @@ func (a *apiHandlers) wakeAndWait(w http.ResponseWriter, r *http.Request, dep *s
 			// up as it would to the platform: a request wakes it again. One
 			// that never yields stays asleep until someone wakes it.
 			wakes := planning.OperatorSleepWakesOnRequest(target.Deployment)
-			ordered, refusal, err := planning.OrderSleep(a.d.Store, target.Deployment, planning.SleepOrder{
-				Pref: how.yieldPref, Mode: proto.SleepModeWait, Held: !wakes, Instances: uuidsOf(target.Members), Whole: true,
+			members := uuidsOf(target.Members)
+			_, refusal, err := planning.OrderSleep(a.d.Store, target.Deployment, planning.SleepOrder{
+				Pref: how.yieldPref, Mode: proto.SleepModeWait, Held: !wakes, Instances: members, Whole: true,
 				Sightings: a.d.Orders.Sightings(),
+				Record: func(o planning.SleepOrdered) store.EventRecord {
+					return store.EventRecord{
+						Kind: store.EventKindAutomation,
+						Code: store.EventYieldedForWake,
+						Params: map[string]any{
+							"deployment": dep.Name, "for_deployment": dep.ID, "instances": members,
+							"level": o.Level, "wake_on_request": wakes,
+						},
+					}
+				},
 			}, a.hostMemory)
 			if err != nil {
 				writeReplicaOrderErr(w, err)
@@ -127,9 +138,6 @@ func (a *apiHandlers) wakeAndWait(w http.ResponseWriter, r *http.Request, dep *s
 				writeSleepRefusal(w, http.StatusConflict, refusal)
 				return
 			}
-			a.d.Store.AddDeploymentEventCode(target.Deployment.TenantID, target.Deployment.ID, store.EventKindAutomation, automation.EventYieldedForWake, map[string]any{
-				"deployment": dep.Name, "for_deployment": dep.ID, "instances": uuidsOf(target.Members), "level": ordered.Level, "wake_on_request": wakes,
-			})
 			if !planning.SameTenant(target.Deployment.TenantID, dep.TenantID) {
 				elsewhere = appendUniqueIDs(elsewhere, target.Deployment.ID)
 				continue

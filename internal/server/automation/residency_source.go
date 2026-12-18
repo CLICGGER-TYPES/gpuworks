@@ -123,9 +123,11 @@ type Preemption struct {
 // ResidencyActions is how the residency arbiter acts.
 type ResidencyActions interface {
 	// Yield puts a holder's replica to sleep for another deployment, cutting
-	// its requests off when abort; it returns the level it chose (the
-	// holder's sleep level preference, yieldpolicy.Policy.SleepLevel).
-	Yield(deploymentID uint, instances []string, abort bool) (int, error)
+	// its requests off when abort; it writes the sleep order and its
+	// AUTO_SLEEP entry (record, with the chosen level added) in one
+	// transaction and returns the level it chose (the holder's sleep level
+	// preference, yieldpolicy.Policy.SleepLevel).
+	Yield(deploymentID uint, instances []string, abort bool, record map[string]any) (int, error)
 	// Drain stops (on) or resumes routing new requests to the deployment's
 	// instances; its other replicas take them, and with none left they are
 	// held as if it slept.

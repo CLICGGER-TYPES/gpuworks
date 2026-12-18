@@ -86,7 +86,14 @@ func (a *pdVerifyAdapter) Pending(context.Context) ([]pdverify.Candidate, error)
 			continue
 		}
 		for _, inst := range insts {
-			if inst.Role != pdmode.RolePrefill || !ready(inst) || a.verified(inst.UUID) {
+			if inst.Role != pdmode.RolePrefill || !ready(inst) {
+				continue
+			}
+			done, err := a.verified(inst.UUID)
+			if err != nil {
+				return nil, err
+			}
+			if done {
 				continue
 			}
 			out = append(out, pdverify.Candidate{DeploymentID: dep.ID, PrefillUUID: inst.UUID, NetworkType: recordedNetworkType(inst)})
@@ -95,17 +102,8 @@ func (a *pdVerifyAdapter) Pending(context.Context) ([]pdverify.Candidate, error)
 	return out, nil
 }
 
-func (a *pdVerifyAdapter) verified(uuid string) bool {
-	events, err := a.store.InstanceEventsByUUID(uuid, 0)
-	if err != nil {
-		return false
-	}
-	for _, ev := range events {
-		if pdverify.IsConclusion(ev.Code) {
-			return true
-		}
-	}
-	return false
+func (a *pdVerifyAdapter) verified(uuid string) (bool, error) {
+	return a.store.HasInstanceEvent(uuid, store.PDVerifyEventCodes())
 }
 
 func (a *pdVerifyAdapter) Probe(ctx context.Context, deploymentID uint, prefillUUID string) (pdverify.Outcome, error) {
@@ -168,12 +166,8 @@ func (a *pdVerifyAdapter) RDMAReceived(ctx context.Context, nodeUUID string, fro
 	return total, true, nil
 }
 
-func (a *pdVerifyAdapter) Record(prefillUUID, code string, params map[string]any) {
-	inst, err := a.store.InstanceByUUID(prefillUUID)
-	if err != nil {
-		return
-	}
-	a.store.AddInstanceEventCode(inst, pdverify.EventKind, code, params)
+func (a *pdVerifyAdapter) Record(prefillUUID, code string, params map[string]any) error {
+	return a.store.RecordPDVerification(prefillUUID, pdverify.EventKind, code, params)
 }
 
 // recordedNetworkType is the compute network type an instance started on.
