@@ -2,7 +2,10 @@
 
 package app
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // keepBenchmarkTokenizer has no other member to tell on a server without the
 // cluster runtime.
@@ -13,3 +16,5 @@ func (a *App) keepBenchmarkTokenizer(context.Context, string, []byte) error { re
 func (a *App) fetchBenchmarkTokenizer(context.Context, string) ([]byte, error) {
 	return nil, ErrNotClusterMember
 }
+
+func (a *App) benchmarkTokenizerRetryInterval() time.Duration { return 0 }

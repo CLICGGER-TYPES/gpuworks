@@ -2,6 +2,7 @@ package templateexport
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path"
@@ -10,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // Source is a deployment's portable configuration and the identities needed
@@ -74,8 +76,12 @@ func (e Exporter) templatePackage(ctx context.Context, deploymentID uint, model 
 	}
 	files := make(map[string][]byte, len(assets))
 	for _, ref := range assets {
-		data, err := e.Packages.ReadAsset(ref.PackageDigest, ref.ModelID, ref.File)
+		data, err := e.Packages.ReadAssetContext(ctx, ref.PackageDigest, ref.ModelID, ref.File)
 		if err != nil {
+			var refusal *messages.Refusal
+			if errors.As(err, &refusal) {
+				return nil, err
+			}
 			return fail("read", err, "asset", ref.File, "package", ref.PackageDigest[:min(12, len(ref.PackageDigest))])
 		}
 		files[path.Join("models", model.ModelID, ref.File)] = data

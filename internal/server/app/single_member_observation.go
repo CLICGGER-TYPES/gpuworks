@@ -4,8 +4,10 @@ package app
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	"gpuworks.ai/gpuworks/internal/server/enrollment"
 )
 
 // singleMemberObservation mounts the member observation routes on the
@@ -34,9 +36,10 @@ func (a *App) singleMemberObservation(r *memberRuntime) enrollmentObservation {
 		return a.hub.SessionCount(), true
 	}
 	bundle, cfg, log, generation := r.bundle, a.cfg, a.log, r.clusterGeneration
+	materials := func() *enrollment.ClusterMemberMaterials { return a.memberMaterialsObservation(time.Now()) }
 	return func(prepared http.Handler, requests *materialRequestTracker) http.Handler {
 		router := chi.NewRouter()
-		if err := registerMemberObservation(router, bundle, observed, requests, agents, cfg, log, generation); err != nil {
+		if err := registerMemberObservation(router, bundle, observed, requests, agents, cfg, log, generation, materials); err != nil {
 			// A single member starts without them rather than not at all.
 			log.Error("member observation routes are not served: other members and the cluster's commands cannot ask this member", "err", err)
 			return prepared

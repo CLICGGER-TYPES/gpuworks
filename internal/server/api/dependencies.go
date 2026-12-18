@@ -154,7 +154,7 @@ type Deps struct {
 	InspectImage    func(ctx context.Context, imageID uint, nodeUUID string) (proto.ImageInspectResult, error)
 	ImageExists     func(ctx context.Context, ref, nodeUUID string) (bool, error)
 	CatalogPackages *packages.Store
-	ModelLogoDir    string
+	ModelLogos      ModelLogoHooks
 	// ForgetInitialCredentials removes the install-time admin credentials
 	// file once the account it records has changed its password.
 	ForgetInitialCredentials func(username string) error
@@ -267,6 +267,20 @@ type BenchmarkHooks struct {
 	// Executions stops a server-origin run this member's leader term is
 	// executing (benchexec.Executor). Nil: this server executes none.
 	Executions BenchmarkExecutions
+	// FetchDetail brings a published per-request detail file to path on a
+	// cluster member when it is not on disk yet (ADR 0148 decision 5).
+	// Returns messages.MaterialNotOnThisMember when no holder answers.
+	// Nil on a single server.
+	FetchDetail func(ctx context.Context, name, digest, path string) error
+}
+
+// ModelLogoHooks stores and fetches content-addressed model logo files under
+// Dir, calling Keep on writes and Fetch on misses on a cluster member
+// (ADR 0148 decision 5).
+type ModelLogoHooks struct {
+	Dir   string
+	Keep  func(ctx context.Context, digest, path string, size int64) error
+	Fetch func(ctx context.Context, digest, path string) error
 }
 
 // BenchmarkExecutions is what a cancellation asks of the server-side

@@ -76,8 +76,11 @@ var depsMemberGroups = map[string]memberGroup{
 	"Batches.List":                             memberNone, // model states through the shared lists and preparation
 	"Benchmarks.ArtifactDir":                   memberNone,
 	"Benchmarks.Executions.Cancel":             memberCall, // waits for the run's requests to instances to end
+	"Benchmarks.FetchDetail":                   memberNone, // fetches a published detail file from another member
 	"Benchmarks.Tokenizers.Path":               memberNone, // a missing file comes from another control-plane member
+	"Benchmarks.Tokenizers.PathForRun":         memberNone, // retries across sync intervals from another control-plane member
 	"Benchmarks.Tokenizers.Store":              memberNone,
+	"Benchmarks.Tokenizers.StoreExisting":      memberNone,
 	"Bus.Advance":                              memberNone,
 	"Bus.Generation":                           memberNone,
 	"Bus.Publish":                              memberNone,
@@ -90,14 +93,18 @@ var depsMemberGroups = map[string]memberGroup{
 	"CatalogPackages.Load":                     memberNone,
 	"CatalogPackages.LoadContext":              memberNone,
 	"CatalogPackages.Pack":                     memberNone,
+	"CatalogPackages.PackContext":              memberNone,
 	"CatalogPackages.Prune":                    memberNone,
 	"CatalogPackages.Put":                      memberNone,
 	"CatalogPackages.PutArchive":               memberNone,
 	"CatalogPackages.PutLoaded":                memberNone,
 	"CatalogPackages.PutOfficial":              memberNone,
 	"CatalogPackages.ReadAsset":                memberNone,
+	"CatalogPackages.ReadAssetContext":         memberNone,
 	"CatalogPackages.ReadDocumentation":        memberNone,
+	"CatalogPackages.ReadDocumentationContext": memberNone,
 	"CatalogPackages.Remove":                   memberNone,
+	"CatalogPackages.SetMaterials":             memberNone,
 	"CatalogTemplates.Export":                  memberCall, // probes the running instance through the gateway
 	"Diagnostics.DebugStatus":                  memberNone,
 	"Diagnostics.ListBundles":                  memberNone, // asks the other control-plane members, no agent
@@ -172,7 +179,9 @@ var depsMemberGroups = map[string]memberGroup{
 	"MetricsIngest":                            memberNone,
 	"MetricsLatest":                            memberNone,
 	"MetricsQuery":                             memberNone,
-	"ModelLogoDir":                             memberNone,
+	"ModelLogos.Dir":                           memberNone,
+	"ModelLogos.Fetch":                         memberNone, // fetches a missing logo from another control-plane member
+	"ModelLogos.Keep":                          memberNone,
 	"ModelTransfers.Cancel":                    memberCall,
 	"ModelTransfers.Copy":                      memberCall,
 	"ModelTransfers.Probe":                     memberCall,

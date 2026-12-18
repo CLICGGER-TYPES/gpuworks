@@ -337,6 +337,25 @@ type MemberAnswers struct {
 	// files. Under CLUSTER_MATERIAL_DIGESTS_STALE the member's proofs have
 	// no answer.
 	MaterialDigests *MemberMaterialDigests `json:"material_digests,omitempty"`
+	// Materials is this member's visible data-tier material gaps (count and
+	// oldest missing duration per class) and trust-root files that kept
+	// changing for three consecutive passes (ADR 0148 decisions 3 and 6).
+	// It is informational only and does not affect business readiness.
+	Materials *MemberMaterials `json:"materials,omitempty"`
+}
+
+// MemberMaterials is one control-plane member's visible material gaps and
+// unstable files (ADR 0148 decisions 3 and 6).
+type MemberMaterials struct {
+	Missing  map[string]MemberMaterialMissing `json:"missing,omitempty"`
+	Unstable map[string]int                   `json:"material_unstable,omitempty"`
+}
+
+// MemberMaterialMissing summarizes one material class's missing wanted files
+// on a control-plane member.
+type MemberMaterialMissing struct {
+	Count         int   `json:"count"`
+	OldestSeconds int64 `json:"oldest_seconds"`
 }
 
 // MemberMaterialDigests is a trust-root digest warning: the code

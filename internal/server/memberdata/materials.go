@@ -5,7 +5,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
+	"time"
 )
 
 // RefScheme starts every location-free material reference:
@@ -66,10 +68,26 @@ type Holder interface {
 	FetchPackage(ctx context.Context, digest string) error
 	// Fetch writes to path the size bytes whose SHA-256 is digest, from this
 	// member's own copy or from a member that holds them, checked against
-	// both. When nothing served them the error is one of the three outcomes
-	// FetchFailed reports: *NoVerdictError, *ReadForbiddenError, or
-	// ErrNotHeld when no reachable member answered with them.
+	// both (or against digest alone when size is 0). When nothing served
+	// them the error is one of the three outcomes FetchFailed reports:
+	// *NoVerdictError, *ReadForbiddenError, or ErrNotHeld when no reachable
+	// member answered with them.
 	Fetch(ctx context.Context, digest string, size int64, path string) error
+}
+
+// StreamTimeouts bounds a streamed forward of a large data-tier file
+// (offline-image) from a holder without waiting for a full local download
+// (ADR 0148 decision 5). Zero values use the holder's defaults.
+type StreamTimeouts struct {
+	Connect   time.Duration
+	FirstByte time.Duration
+	Idle      time.Duration
+}
+
+// StreamHolder is an optional extension of Holder for forwarding a large
+// data-tier file directly from a holder as a stream (ADR 0148 decision 5).
+type StreamHolder interface {
+	OpenStream(ctx context.Context, digest string, size int64, timeouts StreamTimeouts) (io.ReadCloser, int64, error)
 }
 
 // ErrNotHeld is a Fetch that found no reachable member holding the bytes.
@@ -170,15 +188,36 @@ func contentRef(class Class, c Content) (Ref, error) {
 // Fetch writes the bytes ref names to path, from this member's own copy or
 // from a member that holds them. It takes every data-tier class of single
 // files (ADR 0148 decision 5); a package tree is fetched with FetchPackage.
-// ErrNotHeld on a single server, which has no other member to ask.
+// A zero Size means the row records no length (model-logo, benchmark-detail,
+// benchmark-input) and the bytes are checked against the digest alone; batch
+// files always record a positive size. ErrNotHeld on a single server, which
+// has no other member to ask.
 func (m *Materials) Fetch(ctx context.Context, ref Ref, path string) error {
-	if !dataFileClass(ref.Class) || !validDigest(ref.SHA256) || ref.Size <= 0 {
+	if !dataFileClass(ref.Class) || !validDigest(ref.SHA256) || ref.Size < 0 || (ref.Class == ClassBatchFile && ref.Size == 0) {
 		return fmt.Errorf("material reference %s has no class, digest or size to fetch", ref)
 	}
 	if !m.Replicated() {
 		return ErrNotHeld
 	}
 	return m.holder.Fetch(ctx, ref.SHA256, ref.Size, path)
+}
+
+// OpenStream opens a direct stream of ref's bytes from this member's copy or
+// from a holder without waiting for a full local download (ADR 0148 decision
+// 5, for multi-GB offline images). ErrNotHeld on a single server or a holder
+// that does not support streaming.
+func (m *Materials) OpenStream(ctx context.Context, ref Ref, timeouts StreamTimeouts) (io.ReadCloser, int64, error) {
+	if !dataFileClass(ref.Class) || !validDigest(ref.SHA256) || ref.Size < 0 {
+		return nil, 0, fmt.Errorf("material reference %s has no class, digest or size to stream", ref)
+	}
+	if !m.Replicated() {
+		return nil, 0, ErrNotHeld
+	}
+	streamer, ok := m.holder.(StreamHolder)
+	if !ok {
+		return nil, 0, ErrNotHeld
+	}
+	return streamer.OpenStream(ctx, ref.SHA256, ref.Size, timeouts)
 }
 
 // FetchPackage installs the package tree ref names at its consumer path,

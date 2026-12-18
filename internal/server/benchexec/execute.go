@@ -93,5 +93,5 @@ func (e *Executor) tokenizerFile() func(context.Context, string) (string, error)
 	if e.d.Tokenizers.Dir == "" {
 		return nil
 	}
-	return e.d.Tokenizers.Path
+	return e.d.Tokenizers.PathForRun
 }

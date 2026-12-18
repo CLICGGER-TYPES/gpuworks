@@ -31,7 +31,7 @@ func TestModelLogoCacheAndEndpoint(t *testing.T) {
 	}))
 	defer logoServer.Close()
 	logoDir := t.TempDir()
-	h := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, Store: st, ModelLogoDir: logoDir}}
+	h := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, Store: st, ModelLogos: ModelLogoHooks{Dir: logoDir}}}
 	name := h.cacheModelLogo(context.Background(), logoServer.URL+"/avatar.png")
 	if name == "" {
 		t.Fatal("cacheModelLogo returned an empty path")
@@ -62,7 +62,7 @@ func TestModelLogoCacheSniffsModelScopeOctetStream(t *testing.T) {
 	}))
 	defer logoServer.Close()
 	logoDir := t.TempDir()
-	h := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, ModelLogoDir: logoDir}}
+	h := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, ModelLogos: ModelLogoHooks{Dir: logoDir}}}
 	name := h.cacheModelLogo(context.Background(), logoServer.URL+"/avatar.png")
 	if name == "" || filepath.Ext(name) != ".png" {
 		t.Fatalf("cacheModelLogo = %q", name)
@@ -84,7 +84,7 @@ func TestRefreshModelMetadataUpdatesLogoAndMetadata(t *testing.T) {
 	useManagementProxy(t, st, proxy.URL)
 
 	logoDir := t.TempDir()
-	h := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, Store: st, ModelLogoDir: logoDir, FetchModelMeta: func(context.Context, string, string, string, string, []string) (*modelmeta.Meta, error) {
+	h := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, Store: st, ModelLogos: ModelLogoHooks{Dir: logoDir}, FetchModelMeta: func(context.Context, string, string, string, string, []string) (*modelmeta.Meta, error) {
 		return &modelmeta.Meta{README: "# refreshed", Precision: "bfloat16", LogoURL: viaProxy(logoServer.URL) + "/avatar"}, nil
 	}}}
 	model, err := st.UpsertModel(&store.Model{Source: "modelscope", SourceID: "Qwen/Qwen3", Revision: "main", Name: "Qwen3"})
@@ -116,7 +116,7 @@ func TestModelLogoEndpointRejectsPathTraversal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, Store: st, ModelLogoDir: t.TempDir()}}
+	h := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, Store: st, ModelLogos: ModelLogoHooks{Dir: t.TempDir()}}}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/models/logo", nil)
 	req = req.WithContext(chiRouteContext(req.Context(), map[string]string{"id": fmt.Sprint(model.ID)}))
 	rec := httptest.NewRecorder()
@@ -138,7 +138,7 @@ func TestModelLogoCacheNamesBytesByContent(t *testing.T) {
 	}))
 	defer logoServer.Close()
 	logoDir := t.TempDir()
-	h := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, ModelLogoDir: logoDir}}
+	h := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, ModelLogos: ModelLogoHooks{Dir: logoDir}}}
 	digest := func(body string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(body))) }
 	first := h.cacheModelLogo(context.Background(), logoServer.URL+"/avatar")
 	if first != digest("first avatar")+".jpg" {
@@ -164,7 +164,7 @@ func TestModelLogoCacheNamesBytesByContent(t *testing.T) {
 		t.Fatalf("same bytes replaced the published file: %v", err)
 	}
 	png := "\x89PNG\r\n\x1a\n\x00\x00\x00\x00"
-	uploaded := h.cacheUploadedModelLogo("data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte(png)))
+	uploaded := h.cacheUploadedModelLogo(context.Background(), "data:image/png;base64,"+base64.StdEncoding.EncodeToString([]byte(png)))
 	if uploaded != digest(png)+".png" {
 		t.Fatalf("uploaded logo name = %q", uploaded)
 	}
@@ -185,13 +185,13 @@ func TestModelLogoCacheNamesBytesByContent(t *testing.T) {
 // logo; it is replaced as a whole, never appended to or trusted.
 func TestModelLogoCacheReplacesWrongBytesAtItsName(t *testing.T) {
 	logoDir := t.TempDir()
-	h := &apiHandlers{d: Deps{ModelLogoDir: logoDir}}
+	h := &apiHandlers{d: Deps{ModelLogos: ModelLogoHooks{Dir: logoDir}}}
 	png := "\x89PNG\r\n\x1a\n\x00\x00\x00\x01"
 	name := fmt.Sprintf("%x.png", sha256.Sum256([]byte(png)))
 	if err := os.WriteFile(filepath.Join(logoDir, name), []byte("torn"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.cacheUploadedModelLogo("data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte(png))); got != name {
+	if got := h.cacheUploadedModelLogo(context.Background(), "data:image/png;base64,"+base64.StdEncoding.EncodeToString([]byte(png))); got != name {
 		t.Fatalf("uploaded logo name = %q", got)
 	}
 	if got, err := os.ReadFile(filepath.Join(logoDir, name)); err != nil || string(got) != png {

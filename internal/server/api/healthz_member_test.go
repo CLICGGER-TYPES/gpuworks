@@ -292,3 +292,64 @@ func TestManagementHealthCarriesTheMaterialDigestWarning(t *testing.T) {
 		t.Fatalf("without the warning: %q", body)
 	}
 }
+
+// A member with missing or unstable data-class files reports them under
+// "materials" on authenticated /api/v1/healthz without changing /api/v1/readyz
+// or its eligibility answers (ADR 0148 decision 6).
+func TestManagementHealthCarriesMemberMaterialsAndReadyzUnaffected(t *testing.T) {
+	saved := version.Version
+	t.Cleanup(func() { version.Version = saved })
+	version.Version = "v9.9.9"
+	setEdition(t, "community")
+	materials := &dto.MemberMaterials{
+		Missing: map[string]dto.MemberMaterialMissing{
+			"benchmark-input": {Count: 2, OldestSeconds: 185},
+			"model-logo":      {Count: 1, OldestSeconds: 42},
+		},
+		Unstable: map[string]int{
+			"benchmark-detail": 1,
+		},
+	}
+	r := newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers {
+			return dto.MemberAnswers{Live: true, BusinessReady: true, Schedulable: true, EntryCandidate: true, Materials: materials}
+		}
+	})
+	want := `{"status":"ok","version":"v9.9.9","edition":"community","nodes":0,"sessions":0,"live":true,"business_ready":true,"schedulable":true,"entry_candidate":true,"materials":{"missing":{"benchmark-input":{"count":2,"oldest_seconds":185},"model-logo":{"count":1,"oldest_seconds":42}},"material_unstable":{"benchmark-detail":1}}}` + "\n"
+	for _, encoding := range []string{"", "gzip"} {
+		rec, body := memberHealthGet(t, r, r.session, encoding)
+		if rec.Code != http.StatusOK || body != want {
+			t.Fatalf("encoding %q: %d\n got %s\nwant %s", encoding, rec.Code, body, want)
+		}
+	}
+	var answers dto.MemberAnswers
+	_, body := memberHealthGet(t, r, r.session, "")
+	if err := json.Unmarshal([]byte(body), &answers); err != nil || answers.Materials == nil ||
+		answers.Materials.Missing["benchmark-input"].Count != 2 ||
+		answers.Materials.Missing["benchmark-input"].OldestSeconds != 185 ||
+		answers.Materials.Missing["model-logo"].Count != 1 ||
+		answers.Materials.Unstable["benchmark-detail"] != 1 {
+		t.Fatalf("round trip: %+v %v", answers.Materials, err)
+	}
+	// Readyz still returns 200 OK while data-class gaps are reported.
+	readyz := httptest.NewRecorder()
+	r.h.ServeHTTP(readyz, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil))
+	if readyz.Code != http.StatusOK {
+		t.Fatalf("/api/v1/readyz = %d %q, want 200", readyz.Code, readyz.Body.String())
+	}
+	// Anonymous callers never see materials.
+	for _, path := range []string{"/healthz", "/api/v1/healthz", "/api/v1/readyz"} {
+		rec := httptest.NewRecorder()
+		r.h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if strings.Contains(rec.Body.String(), `"materials"`) {
+			t.Fatalf("%s without a token: %q", path, rec.Body.String())
+		}
+	}
+	// No gaps: the "materials" key is omitted.
+	r = newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers { return dto.MemberAnswers{Live: true, BusinessReady: true} }
+	})
+	if _, body := memberHealthGet(t, r, r.session, ""); strings.Contains(body, `"materials"`) {
+		t.Fatalf("without gaps: %q", body)
+	}
+}

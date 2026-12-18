@@ -47,7 +47,7 @@ var (
 // The quorum routes are required; an upgrade, storage stall or diagnostics
 // route that cannot be built is left out and the reason logged, and the
 // member still starts.
-func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker, agents func() (int, bool), local Config, log *slog.Logger, generation *clustergeneration.Watch) error {
+func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker, agents func() (int, bool), local Config, log *slog.Logger, generation *clustergeneration.Watch, materials func() *enrollment.ClusterMemberMaterials) error {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
@@ -70,6 +70,11 @@ func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, sess
 		log.Error("storage stall route is not served: this member cannot be asked its storage stall warning", "err", err)
 	} else {
 		router.Post(enrollment.ClusterStorageStallsPath, stalls)
+	}
+	if matHandler, err := clusterMaterialsHandler(bundle, requests, local, materials); err != nil {
+		log.Error("materials route is not served: this member cannot be asked its material gaps", "err", err)
+	} else {
+		router.Post(enrollment.ClusterMaterialsPath, matHandler)
 	}
 	if generation != nil {
 		if answer, err := clusterGenerationHandler(bundle, requests, generation); err != nil {

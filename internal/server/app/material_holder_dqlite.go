@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -48,21 +49,52 @@ func (h clusterMaterialHolder) Hold(ctx context.Context, digest, path string, si
 		return nil
 	}
 	h.a.holdOwnMaterialCopy(digest)
-	return holdMaterialOnMajority(ctx, h.a.cfg.DataDir, h.a.store, bundle, digest, path, size, h.a.log)
+	err := holdMaterialOnMajority(ctx, h.a.cfg.DataDir, h.a.store, bundle, digest, path, size, h.a.log)
+	if err == nil {
+		h.a.currentMaterialCompletion().fetchGuard.Invalidate(digest)
+	}
+	return err
 }
 
 // Fetch brings the bytes from this member's own copy or from a member that
-// holds them.
+// holds them, guarded by singleflight per digest, max 4 concurrent fetches
+// per holder, 5 s negative cache and read-path completion priority (ADR 0148
+// decision 5).
 func (h clusterMaterialHolder) Fetch(ctx context.Context, digest string, size int64, path string) error {
 	bundle, ok := h.enrollment()
 	if !ok {
 		return &memberdata.NotHeldError{}
 	}
-	err := materialFetchError(fetchMaterialToPath(ctx, h.a.cfg.DataDir, h.a.store, bundle, digest, size, path))
-	if h.a.log != nil && memberdata.FetchFailed(err) {
-		h.a.log.WarnContext(ctx, "material could not be fetched from any member", "digest", digest, "err", err)
+	guard := &h.a.currentMaterialCompletion().fetchGuard
+	guard.Prioritize(digest)
+	var canonical string
+	err := guard.Do(ctx, "file:"+digest, func(flightCtx context.Context) error {
+		c, fetchErr := fetchMaterialCopy(withMaterialFetchGuard(flightCtx, guard), h.a.cfg.DataDir, h.a.store, bundle, digest, size, true)
+		if fetchErr != nil {
+			return materialFetchError(fetchErr)
+		}
+		canonical = c
+		return nil
+	})
+	if err != nil {
+		if h.a.log != nil && memberdata.FetchFailed(err) {
+			h.a.log.WarnContext(ctx, "material could not be fetched from any member", "digest", digest, "err", err)
+		}
+		return err
 	}
-	return err
+	if canonical == "" {
+		// Another caller's singleflight installed the canonical copy; locate it.
+		route, ok := h.a.store.ClusterSessionRoute()
+		if !ok {
+			return errors.New("this member has no live cluster route")
+		}
+		receiver, recErr := localMaterialReceiver(h.a.cfg.DataDir, route.ID)
+		if recErr != nil {
+			return recErr
+		}
+		canonical = filepath.Join(receiver.root, digest[:2], digest)
+	}
+	return copyMaterialFile(canonical, path)
 }
 
 // Keep puts the file at path into this member's canonical copies, checked
@@ -99,21 +131,51 @@ func (h clusterMaterialHolder) Keep(ctx context.Context, digest, path string, si
 	if _, err := receiver.receive(ctx, digest, file); err != nil {
 		return err
 	}
-	return h.a.store.RecordLocalMaterialReplicaReference(ctx, digest, route.ID, filepath.Join(receiver.root, digest[:2], digest))
+	if err := h.a.store.RecordLocalMaterialReplicaReference(ctx, digest, route.ID, filepath.Join(receiver.root, digest[:2], digest)); err != nil {
+		return err
+	}
+	h.a.currentMaterialCompletion().fetchGuard.Invalidate(digest)
+	return nil
 }
 
 // FetchPackage installs the package tree of digest from a member that
-// answers with its archive (ADR 0148 decision 4).
+// answers with its archive, guarded by singleflight, per-holder concurrency
+// cap, 5 s negative cache and read-path completion priority (ADR 0148
+// decisions 4 and 5).
 func (h clusterMaterialHolder) FetchPackage(ctx context.Context, digest string) error {
 	bundle, ok := h.enrollment()
 	if !ok {
 		return &memberdata.NotHeldError{}
 	}
-	err := materialFetchError(fetchMaterialPackage(ctx, h.a.cfg.DataDir, h.a.store, bundle, digest))
+	guard := &h.a.currentMaterialCompletion().fetchGuard
+	guard.Prioritize(digest)
+	err := guard.Do(ctx, "pkg:"+digest, func(flightCtx context.Context) error {
+		return materialFetchError(fetchMaterialPackage(withMaterialFetchGuard(flightCtx, guard), h.a.cfg.DataDir, h.a.store, bundle, digest))
+	})
 	if h.a.log != nil && memberdata.FetchFailed(err) {
 		h.a.log.WarnContext(ctx, "material package could not be fetched from any member", "digest", digest, "err", err)
 	}
 	return err
+}
+
+// OpenStream forwards a large data-tier file (offline-image) directly from
+// this member's copy or a reachable holder without waiting for a full local
+// download, with connect, first-byte and idle deadlines (ADR 0148 decision 5).
+func (h clusterMaterialHolder) OpenStream(ctx context.Context, digest string, size int64, timeouts memberdata.StreamTimeouts) (io.ReadCloser, int64, error) {
+	bundle, ok := h.enrollment()
+	if !ok {
+		return nil, 0, &memberdata.NotHeldError{}
+	}
+	guard := &h.a.currentMaterialCompletion().fetchGuard
+	body, length, err := openMaterialStreamFromHolders(ctx, h.a.cfg.DataDir, h.a.store, bundle, guard, digest, size, timeouts)
+	if err != nil {
+		err = materialFetchError(err)
+		if h.a.log != nil && memberdata.FetchFailed(err) {
+			h.a.log.WarnContext(ctx, "material stream could not be opened from any member", "digest", digest, "err", err)
+		}
+		return nil, 0, err
+	}
+	return body, length, nil
 }
 
 // currentMaterialHolders is the holder-route state of the material receiver

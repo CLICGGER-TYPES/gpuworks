@@ -69,6 +69,7 @@ func observeClusterStatus(ctx context.Context, cfg Config, httpAddr string, time
 	report.observeQuorum(ctx, cfg, timeout)
 	report.observeRaftProgress(ctx, cfg, timeout)
 	report.observeStorageStalls(ctx, timeout)
+	report.observeMaterials(ctx, timeout)
 	report.observeTransportPolicy(cfg)
 	report.observedAt, report.probeTimeout = time.Now(), timeout
 	return report, nil
@@ -117,6 +118,8 @@ type clusterStatus struct {
 	probeTimeout  time.Duration
 	// stalls is this member's answer to the storage stall question.
 	stalls statusStalls
+	// materialGaps is this member's answer to the visible materials question.
+	materialGaps statusMaterials
 	// certificate is the earliest expiry among the member certificates this
 	// member presents.
 	certificate statusCertificate
@@ -141,9 +144,10 @@ type statusPeer struct {
 	// origin is the peer's enrollment listener and key its member key
 	// fingerprint, as the leader reported them; empty when no leader was
 	// read.
-	origin, key string
-	stalls      statusStalls
-	certificate statusCertificate
+	origin, key  string
+	stalls       statusStalls
+	materialGaps statusMaterials
+	certificate  statusCertificate
 }
 
 type persistedRaftNode struct {
@@ -447,5 +451,6 @@ func (s clusterStatus) format() string {
 	s.formatCertificates(&b)
 	s.formatRaftProgress(&b)
 	s.formatStorageStalls(&b)
+	s.formatMaterials(&b)
 	return b.String()
 }

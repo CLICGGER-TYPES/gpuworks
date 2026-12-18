@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 )
@@ -156,6 +157,7 @@ func (a *App) memberHealthAnswers() func(context.Context) dto.MemberAnswers {
 			answers.StorageStalls = &converted
 		}
 		answers.MaterialDigests = a.materialDigestsAnswer()
+		answers.Materials = a.memberMaterialsAnswer(time.Now())
 		return answers
 	}
 }

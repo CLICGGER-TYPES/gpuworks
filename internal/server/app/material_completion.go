@@ -49,6 +49,14 @@ type materialCompletion struct {
 	// starts after it.
 	lastTried   materialsync.Item
 	triedBefore bool
+	// fetchGuard deduplicates concurrent fetches, caps fetches per holder,
+	// negative-caches misses for 5 s, and prioritizes read-path digests
+	// ahead of background completion (ADR 0148 decision 5).
+	fetchGuard materialsync.FetchGuard
+	// gaps tracks missing wanted data-tier files and their first-seen
+	// timestamps for visible degradation reporting and metrics (ADR 0148
+	// decision 6).
+	gaps materialsync.GapTracker
 }
 
 // materialFullSyncTicks is how many ticks of the replication loop make one
@@ -219,6 +227,8 @@ type materialCompletionResult struct {
 	IndexErr error
 	// Unfinished counts the items the pass's budget left to the next pass.
 	Unfinished int
+	// Unexamined are the wanted items not reached before the pass budget ran out.
+	Unexamined []materialsync.Item
 }
 
 // materialMissing is one wanted item this member does not hold after the
@@ -276,17 +286,20 @@ func (c *materialCompletion) completeMaterials(ctx context.Context, env material
 	// being written: it is not taken as other bytes yet.
 	settled := started.Add(-c.fullInterval())
 	copies := map[string]string{}
-	first := c.resumeAt(wanted.Items)
-	for n := range len(wanted.Items) {
-		item := wanted.Items[(first+n)%len(wanted.Items)]
+	ordered, prioCount := c.fetchGuard.OrderForCompletion(wanted.Items, c.resumeAt(wanted.Items))
+	ctx = withMaterialFetchGuard(ctx, &c.fetchGuard)
+	for n, item := range ordered {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
 		if env.budget > 0 && time.Since(started) >= env.budget {
-			result.Unfinished = len(wanted.Items) - n
+			result.Unfinished = len(ordered) - n
+			result.Unexamined = append([]materialsync.Item(nil), ordered[n:]...)
 			break
 		}
-		c.tried(item)
+		if n >= prioCount {
+			c.tried(item)
+		}
 		facts, err := materialItemFacts(root, receiver.root, item, settled)
 		if err != nil {
 			result.Missing = append(result.Missing, materialMissing{Item: item, Err: err})
@@ -304,6 +317,7 @@ func (c *materialCompletion) completeMaterials(ctx context.Context, env material
 			result.Missing = append(result.Missing, materialMissing{Item: item, Err: err})
 			continue
 		}
+		c.fetchGuard.Invalidate(item.Key)
 		if canonical != "" {
 			copies[item.Key] = canonical
 		}
@@ -497,17 +511,14 @@ func (c *materialCompletion) indexMaterialCopies(ctx context.Context, st *store.
 // is a gap, and a wanted set it cannot derive leaves the last one in place
 // (ADR 0148 decision 4).
 func (a *App) completeMaterialsLogged(ctx context.Context, bundle *enrollmentBundle, self uint64) {
-	result, err := a.materialCompletion.completeMaterials(ctx, materialCompletionIO{
-		dataDir: a.cfg.DataDir,
-		st:      a.store,
-		self:    self,
-		fetch: func(ctx context.Context, item materialsync.Item) (string, error) {
-			return fetchMaterialCopy(ctx, a.cfg.DataDir, a.store, bundle, item.Key, item.Bytes, false)
-		},
-		fetchPackage: func(ctx context.Context, item materialsync.Item) error {
-			return fetchMaterialPackage(ctx, a.cfg.DataDir, a.store, bundle, item.Key)
-		},
-		budget: a.materialCompletion.fullInterval(),
+	comp := a.currentMaterialCompletion()
+	result, err := comp.completeMaterials(ctx, materialCompletionIO{
+		dataDir:      a.cfg.DataDir,
+		st:           a.store,
+		self:         self,
+		fetch:        a.completionFetchFile(comp, bundle),
+		fetchPackage: a.completionFetchPackage(comp, bundle),
+		budget:       comp.fullInterval(),
 	})
 	// Remove only after a derivation that succeeded, and only once the
 	// completion itself finished (ADR 0148 decision 4).
@@ -521,7 +532,8 @@ func (a *App) completeMaterialsLogged(ctx context.Context, bundle *enrollmentBun
 		if holders := a.currentMaterialHolders(); holders != nil {
 			copies = &materialCopySweep{holders: holders, clusterID: bundle.info.ClusterID, self: self}
 		}
-		removed, sweepErr = a.materialCompletion.sweepMaterials(ctx, a.store, a.cfg.DataDir, result.Wanted, now, copies)
+		removed, sweepErr = comp.sweepMaterials(ctx, a.store, a.cfg.DataDir, result.Wanted, now, copies)
+		a.observeMaterialGaps(ctx, now, self, result)
 		// What the rows alone say, the files no member could resolve and
 		// the files this member still lacks close nothing; these lines are
 		// how an operator learns of them.

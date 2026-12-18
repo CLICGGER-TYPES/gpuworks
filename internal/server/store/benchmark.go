@@ -36,6 +36,10 @@ const (
 	// 2026-12-04 amendment); params {reason}, one of benchexec's
 	// Credential* reasons.
 	BenchmarkErrorCredentialExpired = "BENCHMARK_CREDENTIAL_EXPIRED"
+	// BenchmarkErrorTokenizerUnavailable fails a server-origin run whose
+	// managed tokenizer could not be fetched from any member within two
+	// full sync intervals (ADR 0148 decision 5); params {tokenizer_ref}.
+	BenchmarkErrorTokenizerUnavailable = messages.ErrorBenchmarkTokenizerUnavailable
 )
 
 // ErrBenchmarkActive: the evaluation has not finished (BENCHMARK_ACTIVE).

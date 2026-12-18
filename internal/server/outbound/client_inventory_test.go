@@ -167,6 +167,7 @@ var clientInventory = map[string]string{
 	"app/app.go:assembleBusiness":                                           "marked: the metadata client over TransportWithPrivateHosts",
 	"app/image_catalog.go:outsideSources":                                   "marked: the community browser and the distribution channel over TransportWithPrivateHosts",
 	"app/material_peer_client.go:memberMaterialClient":                      "members: replicates materials between the cluster's members; a request that stores one answers for its own outcome",
+	"app/material_stream_fetch.go:memberMaterialStreamClient":               "members: streams material bytes via GET from another cluster member; read-only",
 	"app/member_agent_relay.go:memberAgentRelay.attach":                     "members: relays an agent's session to the leading member; no request's write",
 	"app/member_forward.go:memberForward.proxyTo":                           "members: forwards the client's request to the leading member, whose router keeps that request's ledger; the forwarder's refusals come before it",
 	"app/status_business_observation.go:observeBusiness":                    "reads: GET of a member's readiness",

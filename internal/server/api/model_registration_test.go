@@ -363,8 +363,8 @@ func TestCreateModelUsesBrowserMetadataWithoutServerFetch(t *testing.T) {
 	fetched := false
 	logoDir := t.TempDir()
 	h := apiHandlers{d: Deps{
-		Store:        st,
-		ModelLogoDir: logoDir,
+		Store:      st,
+		ModelLogos: ModelLogoHooks{Dir: logoDir},
 		FetchModelMeta: func(context.Context, string, string, string, string, []string) (*modelmeta.Meta, error) {
 			fetched = true
 			return nil, fmt.Errorf("server fetch should not run")

@@ -104,6 +104,10 @@ type ClusterObservedMember struct {
 	// Stalls is its warning when the answer is ClusterStallsWarning.
 	StorageStalls ClusterStallsState
 	Stalls        *ClusterMemberStalls
+	// Materials is this member's visible data-tier material gaps and
+	// unstable trust-root files (ADR 0148 decisions 3 and 6); nil while
+	// none exist or unknown. It does not affect readiness or fault tolerance.
+	Materials *ClusterMemberMaterials `json:"materials,omitempty"`
 	// RaftProgress is the member's own Raft progress as its database node
 	// answered it (docs/adr/0109-member-serving-state.md decision 16); nil
 	// when the member was not asked or gave no answer, and
@@ -189,6 +193,20 @@ type ClusterMemberStalls struct {
 	Code   string
 	Params messages.ClusterStalls
 	Since  time.Time
+}
+
+// ClusterMemberMaterials is one member's visible data-tier material gaps and
+// unstable trust-root files (ADR 0148 decisions 3 and 6).
+type ClusterMemberMaterials struct {
+	Missing  map[string]ClusterMaterialMissing `json:"missing,omitempty"`
+	Unstable map[string]int                    `json:"material_unstable,omitempty"`
+}
+
+// ClusterMaterialMissing summarizes one material class's missing wanted files
+// on a cluster member.
+type ClusterMaterialMissing struct {
+	Count         int   `json:"count"`
+	OldestSeconds int64 `json:"oldest_seconds"`
 }
 
 // ClusterStallsAdvice is the cluster's suggestion. Code is
