@@ -366,9 +366,14 @@ func TestClusterBackupDataTierPeerFetchOmissionAndRestoreBackfill(t *testing.T) 
 	tokenizerDigest := tokenizerDigestOf(tokenizerBody)
 	files0 := benchexec.TokenizerFiles{
 		Dir: filepath.Join(f.dataDirs[0], "benchmark-artifacts"),
-		Keep: func(ctx context.Context, digest string, raw []byte) error {
+		Keep: func(ctx context.Context, digest, path string, size int64) error {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
 			f.receivers[0].holders.recordHeld(digest, time.Now())
-			return keepClusterBenchmarkTokenizer(ctx, f.dataDirs[0], f.stores[0], digest, raw)
+			_, err = persistLocalMaterialBytes(ctx, f.dataDirs[0], f.stores[0], f.databases[0].ID, digest, raw)
+			return err
 		},
 	}
 	tokName, err := files0.Store(ctx, tokenizerBody, ".json")
