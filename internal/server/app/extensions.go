@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"regexp"
 
 	"gpuworks.ai/gpuworks/internal/server/leaderterm"
@@ -48,6 +49,25 @@ type Migrator interface {
 // stops New, which closes the store again.
 type Initializer interface {
 	Init(ctx context.Context, h *Host) error
+}
+
+// ClosedMemberAnswerer is optional on a Module: it answers bounded
+// member-authenticated questions on the member's enrollment listener
+// (POST /_cluster/x/<module>) even while the member's business is closed and
+// without requiring a database leader. Question and answer are each at most
+// MemberQuestionLimit bytes.
+type ClosedMemberAnswerer interface {
+	AnswerClosedMember(ctx context.Context, cfg Config, question []byte) ([]byte, error)
+}
+
+// ClosedMemberStreamer is optional on a Module: it streams a
+// member-authenticated response on the member's enrollment listener
+// (POST /_cluster/x/<module>/stream) even while the member's business is
+// closed and without requiring a database leader. Question is at most
+// MemberQuestionLimit bytes; at most one stream runs on a member at a time,
+// under an independent write deadline.
+type ClosedMemberStreamer interface {
+	StreamClosedMember(ctx context.Context, cfg Config, question []byte, w http.ResponseWriter) error
 }
 
 // Service is optional on a Module: a background loop the server runs with

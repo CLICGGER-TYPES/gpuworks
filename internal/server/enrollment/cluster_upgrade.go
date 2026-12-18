@@ -1,10 +1,13 @@
 package enrollment
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"strings"
 )
 
 // ClusterUpgradePath is the member-authenticated route for the steps of a
@@ -95,6 +98,13 @@ func ValidClusterUpgradeAction(action string) bool {
 // ClusterUpgrade asks the member behind this client for one upgrade step,
 // authenticated with the caller's member certificate.
 func (c *Client) ClusterUpgrade(ctx context.Context, certificate, key []byte, action string) (ClusterUpgradeResponse, error) {
+	return c.ClusterUpgradeForPeer(ctx, certificate, key, action, "")
+}
+
+// ClusterUpgradeForPeer asks the member behind this client for one upgrade
+// step, authenticated with the caller's member certificate. expectedPeer,
+// when not empty, is the member key fingerprint the endpoint must present.
+func (c *Client) ClusterUpgradeForPeer(ctx context.Context, certificate, key []byte, action, expectedPeer string) (ClusterUpgradeResponse, error) {
 	if !ValidClusterUpgradeAction(action) {
 		return ClusterUpgradeResponse{}, errors.New("unknown cluster upgrade step")
 	}
@@ -102,13 +112,38 @@ func (c *Client) ClusterUpgrade(ctx context.Context, certificate, key []byte, ac
 	if err != nil {
 		return ClusterUpgradeResponse{}, err
 	}
-	data, _, err := c.memberRequestForPeerWithBodyAndKey(ctx, certificate, key, ClusterUpgradePath, body, 256<<10, "", http.StatusOK)
+	transport, err := c.memberTransport(certificate, key, expectedPeer)
 	if err != nil {
 		return ClusterUpgradeResponse{}, err
 	}
-	var response ClusterUpgradeResponse
-	if err := json.Unmarshal(data, &response); err != nil || response.Action != action {
+	defer transport.CloseIdleConnections()
+	client := *c.http
+	client.Transport = transport
+	if _, hasDeadline := ctx.Deadline(); hasDeadline {
+		transport.ResponseHeaderTimeout = 0
+		client.Timeout = 0
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(c.endpoint, certificatePath)+ClusterUpgradePath, bytes.NewReader(body))
+	if err != nil {
+		return ClusterUpgradeResponse{}, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := client.Do(request)
+	if err != nil {
+		return ClusterUpgradeResponse{}, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return ClusterUpgradeResponse{}, &StatusError{Code: response.StatusCode}
+	}
+	const maxUpgradeResponse = 256 << 10
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxUpgradeResponse+1))
+	if err != nil || len(data) > maxUpgradeResponse {
+		return ClusterUpgradeResponse{}, errors.New("member response is incomplete or too large")
+	}
+	var result ClusterUpgradeResponse
+	if err := json.Unmarshal(data, &result); err != nil || result.Action != action {
 		return ClusterUpgradeResponse{}, errors.New("cluster upgrade response rejected")
 	}
-	return response, nil
+	return result, nil
 }
