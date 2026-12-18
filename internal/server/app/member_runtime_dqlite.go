@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/accessaddress"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/clustergeneration"
+	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/materialdigest"
 	"gpuworks.ai/gpuworks/internal/server/requestdrain"
@@ -104,6 +105,31 @@ type memberRuntime struct {
 	// entryProof answers GET /api/v1/entry-proof for this member across its
 	// closed gate and every business generation (ADR 0153 decision 4).
 	entryProof *accessaddress.ProofResponder
+	// build and askBuild are test overrides for the member build reported over
+	// /_cluster/build and the peer query used before pre-business launch
+	// configuration normalization (ADR 0151 decision 6).
+	build    atomic.Pointer[string]
+	askBuild func(context.Context, store.ClusterTransportMember) (enrollment.ClusterBuildResponse, error)
+}
+
+func (r *memberRuntime) ownBuild() string {
+	if r != nil {
+		if p := r.build.Load(); p != nil {
+			return *p
+		}
+	}
+	return ""
+}
+
+func (r *memberRuntime) setBuild(b string) {
+	if r == nil {
+		return
+	}
+	if b == "" {
+		r.build.Store(nil)
+		return
+	}
+	r.build.Store(&b)
 }
 
 // startCertificateRenewal runs the member's certificate renewer on st until
@@ -515,6 +541,9 @@ func (a *App) assembleBusinessGeneration(bundle *enrollmentBundle, holdSchedulin
 	}
 	member := closed.member
 	if err := checkStoredPluginState(a.store); err != nil {
+		return nil, err
+	}
+	if err := requireNormalizedLaunchConfigs(a.store); err != nil {
 		return nil, err
 	}
 	// The cluster's key, never a new one: a member that lost master.key must

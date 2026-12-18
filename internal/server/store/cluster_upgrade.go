@@ -121,9 +121,11 @@ func positionOf(list []migration, sets []MigrationSet) schemaPosition {
 // clusterUpgrader performs the upgrade steps for one executable's schema:
 // the core migration list and the migration sets of its extension modules.
 type clusterUpgrader struct {
-	s    *Store
-	list []migration
-	sets []MigrationSet
+	s                *Store
+	list             []migration
+	sets             []MigrationSet
+	postMigrate      func(context.Context, *Store) error
+	postMigrateCheck func(context.Context, *Store) error
 }
 
 func (s *Store) clusterUpgrader() clusterUpgrader {
@@ -139,6 +141,16 @@ func (s *Store) ClusterUpgradeFor(sets []MigrationSet) ClusterUpgradeSteps {
 
 // ClusterUpgradeSteps are the upgrade steps bound to one executable's schema.
 type ClusterUpgradeSteps struct{ u clusterUpgrader }
+
+// WithPostMigrate attaches an idempotent data step that runs on the database
+// leader inside the upgrading maintenance window right after schema migrations
+// succeed, and a read-only check that Finish verifies before reopening serving
+// (ADR 0151 decision 6).
+func (c ClusterUpgradeSteps) WithPostMigrate(apply, check func(context.Context, *Store) error) ClusterUpgradeSteps {
+	c.u.postMigrate = apply
+	c.u.postMigrateCheck = check
+	return c
+}
 
 func (c ClusterUpgradeSteps) Status(ctx context.Context) (ClusterUpgradeStatus, error) {
 	return c.u.status(ctx)
@@ -342,6 +354,11 @@ func (u clusterUpgrader) migrate(ctx context.Context) (ClusterUpgradeStatus, err
 	if err := migrateNamespaces(db, u.sets); err != nil {
 		return status, err
 	}
+	if u.postMigrate != nil {
+		if err := u.postMigrate(ctx, s); err != nil {
+			return status, err
+		}
+	}
 	return u.status(ctx)
 }
 
@@ -369,6 +386,11 @@ func (u clusterUpgrader) finish(ctx context.Context) (ClusterUpgradeStatus, erro
 	}
 	if !status.Ready() {
 		return status, refuseNotReady(status)
+	}
+	if u.postMigrateCheck != nil {
+		if err := u.postMigrateCheck(ctx, s); err != nil {
+			return status, refuseClusterUpgrade("post-migration check did not pass; run migrate again: %v", err)
+		}
 	}
 	return s.reopenAfterClusterUpgrade(ctx, status)
 }

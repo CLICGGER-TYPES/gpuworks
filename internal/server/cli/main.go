@@ -422,20 +422,8 @@ func (o Options) migrate(log *slog.Logger, args []string) error {
 		return fmt.Errorf("open migration database %s: %w; use the installed gpuworks binary or run it with the service owner's privileges (sudo when required)", cfg.DBPath, err)
 	}
 	defer st.Close()
-	applyEmbedded, build, err := app.EmbeddedCatalogsDue(st, log)
-	if err != nil {
+	if err := runMigratePostSteps(st, log); err != nil {
 		return err
-	}
-	if applyEmbedded {
-		if err := app.SyncInferenceCatalog(st); err != nil {
-			return err
-		}
-		if err := app.SyncImageCatalog(st, log); err != nil {
-			return err
-		}
-		if err := st.RecordEmbeddedCatalogsApplied(build); err != nil {
-			return err
-		}
 	}
 	version, err := st.CurrentMigration()
 	if err != nil {

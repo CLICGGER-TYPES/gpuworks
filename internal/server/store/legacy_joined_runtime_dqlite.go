@@ -43,11 +43,15 @@ type LegacyJoinedRaftSession struct {
 	// live is db for the cluster upgrade steps, which must not wait for a
 	// classification that holds mu behind a running migration.
 	live atomic.Pointer[cluster.Database]
-	// upgradeSets are the executable's extension migration sets, and
-	// migration the one schema migration this member runs at a time.
-	upgradeMu   sync.Mutex
-	upgradeSets []MigrationSet
-	migration   clusterMigrationRun
+	// upgradeSets are the executable's extension migration sets,
+	// upgradePostMigrate/upgradePostMigrateCheck the optional leader-only step
+	// and finish check run inside the upgrading window, and migration the one
+	// schema migration this member runs at a time.
+	upgradeMu               sync.Mutex
+	upgradeSets             []MigrationSet
+	upgradePostMigrate      func(context.Context, *Store) error
+	upgradePostMigrateCheck func(context.Context, *Store) error
+	migration               clusterMigrationRun
 }
 
 // newJoinedRaftSession is the session of a member whose database runs.

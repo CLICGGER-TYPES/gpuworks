@@ -166,3 +166,28 @@ func logNamespaceVersions(log *slog.Logger, st *store.Store, ext app.Extensions)
 	}
 	return nil
 }
+
+// runMigratePostSteps runs the idempotent data steps that accompany an offline
+// `gpuworks migrate`: normalizing stored deployment launch configurations and
+// syncing the build's embedded catalogs when the build changed (ADR 0151).
+func runMigratePostSteps(st *store.Store, log *slog.Logger) error {
+	if err := app.NormalizeLaunchConfigs(st); err != nil {
+		return err
+	}
+	applyEmbedded, build, err := app.EmbeddedCatalogsDue(st, log)
+	if err != nil {
+		return err
+	}
+	if applyEmbedded {
+		if err := app.SyncInferenceCatalog(st); err != nil {
+			return err
+		}
+		if err := app.SyncImageCatalog(st, log); err != nil {
+			return err
+		}
+		if err := st.RecordEmbeddedCatalogsApplied(build); err != nil {
+			return err
+		}
+	}
+	return nil
+}

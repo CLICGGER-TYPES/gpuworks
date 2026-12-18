@@ -69,7 +69,7 @@ func (a *App) prepareClosedFactsListener(bundle *enrollmentBundle) error {
 	if strings.TrimSpace(bundle.info.ListenAddress) == "" || strings.TrimSpace(bundle.info.PublicURL) == "" {
 		return nil
 	}
-	server, err := newClosedFactsEnrollmentServer(bundle, a.joinedRaft, a.cfg, a.log, a.businessHTTP.upgradeHold(), a.generationWatch())
+	server, err := newClosedFactsEnrollmentServerWithBuild(bundle, a.joinedRaft, a.cfg, a.log, a.businessHTTP.upgradeHold(), a.generationWatch(), a.memberBuildObservation)
 	if err != nil {
 		return err
 	}
@@ -111,6 +111,7 @@ func newWaitingClosedMemberApp(runtime *memberRuntime, session joinedRaftSession
 	if responder := runtime.ensureEntryProofResponder(gate, proxies); responder != nil {
 		gate.entryProof = responder
 	}
+	wireClusterUpgradeLaunchConfigNormalization(session)
 	return a
 }
 
@@ -212,7 +213,7 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 	}
 	if a.joinedRaft != nil {
 		materials := func() *enrollment.ClusterMemberMaterials { return a.memberMaterialsObservation(time.Now()) }
-		if err := registerMemberObservation(router, bundle, a.joinedRaft, requests, a.heldAgentConnections, a.cfg, log, a.generationWatch(), materials); err != nil {
+		if err := registerMemberObservation(router, bundle, a.joinedRaft, requests, a.heldAgentConnections, a.cfg, log, a.generationWatch(), materials, a.memberBuildObservation); err != nil {
 			return err
 		}
 	} else {

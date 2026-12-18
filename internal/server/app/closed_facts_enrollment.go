@@ -28,9 +28,13 @@ import (
 // hold says whether the member awaits a cluster upgrade; nil never does.
 // generation answers other members' generation questions; nil does not.
 func newClosedFactsEnrollmentServer(bundle *enrollmentBundle, session joinedRaftSession, local Config, log *slog.Logger, hold *clusterUpgradeHold, generation *clustergeneration.Watch) (*enrollmentServer, error) {
+	return newClosedFactsEnrollmentServerWithBuild(bundle, session, local, log, hold, generation, nil)
+}
+
+func newClosedFactsEnrollmentServerWithBuild(bundle *enrollmentBundle, session joinedRaftSession, local Config, log *slog.Logger, hold *clusterUpgradeHold, generation *clustergeneration.Watch, build func() enrollment.ClusterBuildResponse) (*enrollmentServer, error) {
 	requests := newMaterialRequestTracker()
 	router := chi.NewRouter()
-	if err := registerMemberObservation(router, bundle, session, requests, nil, local, log, generation, nil); err != nil {
+	if err := registerMemberObservation(router, bundle, session, requests, nil, local, log, generation, nil, build); err != nil {
 		return nil, err
 	}
 	registerClosedMaterialUnavailable(router, bundle, session, requests, hold)
