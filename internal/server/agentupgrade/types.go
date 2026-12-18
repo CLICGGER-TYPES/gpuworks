@@ -25,6 +25,12 @@ type Config struct {
 	// upgrade is dispatched, and DrainPoll is how often the wait looks.
 	DrainTimeout time.Duration
 	DrainPoll    time.Duration
+	// TermIdleWindow is how long a new leadership term waits from its start
+	// (Service.Run) before treating zero gateway in-flight requests as idle
+	// during a node drain: streams started on the previous leader may still
+	// run on its retired data lane (ADR 0096, ADR 0109 decision 2). Zero
+	// disables the wait (single server).
+	TermIdleWindow time.Duration
 	// Slots is how many upgrades hold a slot at once, DefaultSlots when zero.
 	// Only tests set it: N is a server constant (ADR 0090 decision 1).
 	Slots int

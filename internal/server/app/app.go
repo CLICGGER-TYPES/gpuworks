@@ -310,7 +310,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	}
 	a.obs = obs
 	obs.reachMembers(a)
-	ctrl.SetInstanceViews(px, obs)
+	ctrl.SetInstanceViews(clusterDrainProbe(px, ha), obs)
 	diag := newDiagnostics(cfg, st, a.termStore, h, obs, px, a.memberBundles(), log)
 	if m, ok := diag.(*diagnostics.Manager); ok {
 		a.debugSessions = m
@@ -378,7 +378,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	provSvc.SetAgentBinaryReader(readAgent)
 	termProvSvc.SetAgentBinaryReader(readAgent)
 	h.SetAgentBinaryReader(readAgent)
-	a.agentUpgrades, err = newAgentUpgrades(st, a.termStore, h, px, cfg.DataDir, cfg.agents, log)
+	a.agentUpgrades, err = newAgentUpgrades(st, a.termStore, h, px, cfg.DataDir, cfg.agents, ha != nil && ha.clusterMember(), log)
 	if err != nil {
 		return nil, err
 	}

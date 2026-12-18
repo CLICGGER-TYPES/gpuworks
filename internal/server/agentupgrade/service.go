@@ -18,6 +18,10 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
+// DefaultDrainTimeout is the default bound on waiting for a node's in-flight
+// requests to finish before dispatching an agent upgrade.
+const DefaultDrainTimeout = 60 * time.Second
+
 type Service struct {
 	st          *store.Store
 	apiSt       *store.Store
@@ -31,6 +35,7 @@ type Service struct {
 	wake          chan struct{}
 	events        chan Observation
 	running       atomic.Bool
+	termStarted   atomic.Pointer[time.Time]
 	lastRetention time.Time
 	// holds is, per attempt, the gateway preferences its drain took
 	// (drain.go, drain_holds.go).
@@ -71,7 +76,7 @@ func New(st *store.Store, cfg Config) (*Service, error) {
 		cfg.OldVersionSettle = 30 * time.Second
 	}
 	if cfg.DrainTimeout <= 0 {
-		cfg.DrainTimeout = 60 * time.Second
+		cfg.DrainTimeout = DefaultDrainTimeout
 	}
 	if cfg.DrainPoll <= 0 {
 		cfg.DrainPoll = 250 * time.Millisecond
@@ -88,6 +93,10 @@ func New(st *store.Store, cfg Config) (*Service, error) {
 	return &Service{st: st, apiSt: apiSt, cfg: cfg, wake: make(chan struct{}, 1), events: make(chan Observation, 256)}, nil
 }
 func (s *Service) now() time.Time { return s.cfg.Now().UTC() }
+
+// TermIdleWindow returns the leadership-term idle grace window configured for
+// node drains (zero on single-server deployments).
+func (s *Service) TermIdleWindow() time.Duration { return s.cfg.TermIdleWindow }
 func (s *Service) notify() {
 	select {
 	case s.wake <- struct{}{}:

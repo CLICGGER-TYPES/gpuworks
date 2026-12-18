@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/controller"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/leaderterm"
 )
@@ -108,4 +109,16 @@ func (a *App) runLeaderTerm(ctx context.Context, workers []leaderterm.Worker) {
 		return
 	}
 	a.ha.runLeaderTerm(ctx, a, run)
+}
+
+// clusterDrainProbe wraps probe with the term idle window on a control-plane
+// cluster member so a new leader does not treat zero gateway in-flight work
+// as idle while streams from the previous leader may still run on its retired
+// data lane (ADR 0096, ADR 0109 decision 2). A single server leaves probe as
+// it is.
+func clusterDrainProbe(probe controller.DrainProbe, ha haRuntime) controller.DrainProbe {
+	if ha == nil || !ha.clusterMember() {
+		return probe
+	}
+	return controller.WithTermDrainIdleWindow(probe, controller.DefaultTermDrainIdleWindow)
 }

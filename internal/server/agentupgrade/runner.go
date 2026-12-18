@@ -28,6 +28,8 @@ func (s *Service) Run(ctx context.Context) {
 		return
 	}
 	defer s.running.Store(false)
+	started := s.now()
+	s.termStarted.Store(&started)
 	defer s.endLeadership()
 	// Before the leadership's memory goes: every attempt's goroutine ends,
 	// with its last compare-and-set write (ADR 0090 decision 10).

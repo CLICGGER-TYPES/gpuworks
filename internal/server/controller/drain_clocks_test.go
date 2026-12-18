@@ -1,12 +1,15 @@
 package controller
 
 import (
+	"context"
 	"maps"
 	"strings"
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // of is a copy of dep's clocks, nil when it has none.
@@ -86,5 +89,78 @@ func TestDrainedUnitsKeepTheirOrder(t *testing.T) {
 	}
 	if strings.Join(order, ",") != "c,a,b,a" {
 		t.Fatalf("drained %v, want c,a,b,a", order)
+	}
+}
+
+type staticDrainProbe map[string]int
+
+func (p staticDrainProbe) InFlight(uuid string) int { return p[uuid] }
+
+// On a cluster member, a new leadership term waits a full term idle window
+// from watchingSince before trusting zero gateway in-flight work as idle for
+// draining instances (GWKS-833).
+func TestTermDrainIdleWindowHoldsDrainingInstancesUntilFullWindow(t *testing.T) {
+	start := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	now := start
+	c := New(nil, nil, nil)
+	c.now = func() time.Time { return now }
+	c.watchingSince = start
+	c.SetInstanceViews(WithTermDrainIdleWindow(staticDrainProbe{}, DefaultTermDrainIdleWindow), nil)
+
+	draining := []store.Instance{{UUID: "inst-1"}}
+	// First sight starts the clock.
+	if got := c.drainedUnits(1, draining); len(got) != 0 {
+		t.Fatalf("removed on first sight: %v", got)
+	}
+	// Past drainMin (3s), InFlight is 0, but still inside the 60s term idle window.
+	now = start.Add(drainMin)
+	if got := c.drainedUnits(1, draining); len(got) != 0 {
+		t.Fatalf("removed at drainMin (%s) inside term idle window: %v", drainMin, got)
+	}
+	now = start.Add(DefaultTermDrainIdleWindow - time.Second)
+	if got := c.drainedUnits(1, draining); len(got) != 0 {
+		t.Fatalf("removed 1s before term idle window ended: %v", got)
+	}
+	// Once the full 60s window elapses, zero in-flight counts as idle.
+	now = start.Add(DefaultTermDrainIdleWindow)
+	if got := c.drainedUnits(1, draining); len(got) != 1 || got[0].UUID != "inst-1" {
+		t.Fatalf("at term idle window end: drained = %v, want [inst-1]", got)
+	}
+
+	// Steady state past the window: a new draining instance removes after drainMin alone.
+	now = start.Add(DefaultTermDrainIdleWindow + 10*time.Second)
+	second := []store.Instance{{UUID: "inst-2"}}
+	if got := c.drainedUnits(1, second); len(got) != 0 {
+		t.Fatalf("steady state removed on first sight: %v", got)
+	}
+	now = now.Add(drainMin)
+	if got := c.drainedUnits(1, second); len(got) != 1 || got[0].UUID != "inst-2" {
+		t.Fatalf("steady state after drainMin: drained = %v, want [inst-2]", got)
+	}
+
+	// A new leadership term (Run) resets watchingSince and waits a fresh full window.
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	c.store = st
+	term2 := start.Add(10 * time.Minute)
+	now = term2
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c.Run(ctx)
+
+	third := []store.Instance{{UUID: "inst-3"}}
+	if got := c.drainedUnits(1, third); len(got) != 0 {
+		t.Fatalf("term 2 removed on first sight: %v", got)
+	}
+	now = term2.Add(DefaultTermDrainIdleWindow - time.Second)
+	if got := c.drainedUnits(1, third); len(got) != 0 {
+		t.Fatalf("term 2 removed before its own idle window: %v", got)
+	}
+	now = term2.Add(DefaultTermDrainIdleWindow)
+	if got := c.drainedUnits(1, third); len(got) != 1 || got[0].UUID != "inst-3" {
+		t.Fatalf("term 2 at idle window end: drained = %v, want [inst-3]", got)
 	}
 }

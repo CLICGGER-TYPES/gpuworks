@@ -133,7 +133,11 @@ type Evaluator struct {
 	// before it has been watched for its whole idle period, since the
 	// gateway's request clock starts with the server.
 	started time.Time
-	wake    chan struct{}
+	// termIdleGrace guards a cluster member's new leadership term against
+	// treating instances as idle before the term has observed a full idle
+	// window of its own (ADR 0096, ADR 0109 decision 2).
+	termIdleGrace bool
+	wake          chan struct{}
 	// res is the residency arbiter, nil when off (WithResidency).
 	res *residencyState
 	// limits is the server's limit, nil when nothing limits it

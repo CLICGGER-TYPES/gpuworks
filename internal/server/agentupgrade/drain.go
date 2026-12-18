@@ -105,11 +105,21 @@ func (s *Service) drain(ctx context.Context, item *store.AgentUpgradeItem, set d
 	return true, nil
 }
 
+func (s *Service) inTermIdleWindow(now time.Time) bool {
+	if s.cfg.TermIdleWindow <= 0 {
+		return false
+	}
+	started := s.termStarted.Load()
+	return started != nil && !started.IsZero() && now.Sub(*started) < s.cfg.TermIdleWindow
+}
+
 // waitDrain waits for what set's instances serve, at most DrainTimeout long,
 // looking every DrainPoll. A deployment the gateway no longer serves elsewhere
 // leaves the wait (its instances keep serving to the restart), and an
-// operator's stop ends it within one look. It returns what was still in flight
-// when it stopped waiting.
+// operator's stop ends it within one look. On a cluster member, zero gateway
+// in-flight requests does not end the wait before TermIdleWindow has elapsed
+// since this leadership term began (ADR 0096, ADR 0109 decision 2). It returns
+// what was still in flight when it stopped waiting.
 func (s *Service) waitDrain(ctx context.Context, itemID, runID uint, set drainSet) (int, error) {
 	deadline := s.now().Add(s.cfg.DrainTimeout)
 	ticker := time.NewTicker(s.cfg.DrainPoll)
@@ -127,7 +137,8 @@ func (s *Service) waitDrain(ctx context.Context, itemID, runID uint, set drainSe
 		if err := ctx.Err(); err != nil {
 			return inFlight, err
 		}
-		if inFlight == 0 || !s.now().Before(deadline) {
+		now := s.now()
+		if len(set) == 0 || (inFlight == 0 && !s.inTermIdleWindow(now)) || !now.Before(deadline) {
 			return inFlight, nil
 		}
 		if run, err := s.st.AgentUpgradeRun(runID); err == nil && run.StopRequestedAt != nil {

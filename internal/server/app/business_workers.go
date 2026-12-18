@@ -175,7 +175,7 @@ func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
 // runAutomation runs the scheduling automation for one leadership term, on a
 // new evaluator: its idle clocks start with the term.
 func (a *App) runAutomation(ctx context.Context) {
-	runAutomation(ctx, a.termStore, a.proxy, a.proxyAcct, a.obs.hostMemory(), a.scaleReplicas, a.ctrl.PlacementWaits(), a.ctrl.Orders(), a.wake, a.platformLimiter(), a.log)
+	runAutomation(ctx, a.termStore, a.proxy, a.proxyAcct, a.obs.hostMemory(), a.scaleReplicas, a.ctrl.PlacementWaits(), a.ctrl.Orders(), a.wake, a.platformLimiter(), a.ha != nil && a.ha.clusterMember(), a.log)
 }
 
 // runDebugSessions ends the debug session with the term

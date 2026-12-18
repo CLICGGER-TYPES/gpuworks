@@ -22,7 +22,42 @@ const (
 	drainMin  = 3 * time.Second
 	drainMax  = 5 * time.Minute
 	drainPoll = 2 * time.Second
+	// DefaultTermDrainIdleWindow is how long a new leadership term of a
+	// cluster member waits from its start (Controller.watchingSince) before
+	// treating zero gateway in-flight work as idle for draining instances:
+	// streams started on the previous leader may still run on its retired
+	// data lane (ADR 0096, ADR 0109 decision 2).
+	DefaultTermDrainIdleWindow = 60 * time.Second
 )
+
+// WithTermDrainIdleWindow wraps probe so a draining instance is not treated
+// as idle until window has elapsed since the controller's leadership term
+// began. A nil probe or non-positive window returns probe unchanged.
+func WithTermDrainIdleWindow(probe DrainProbe, window time.Duration) DrainProbe {
+	if probe == nil || window <= 0 {
+		return probe
+	}
+	return termDrainProbe{DrainProbe: probe, window: window}
+}
+
+type termDrainProbe struct {
+	DrainProbe
+	window time.Duration
+}
+
+func (p termDrainProbe) termDrainIdleWindow() time.Duration { return p.window }
+
+func (c *Controller) inTermDrainIdleWindow(now time.Time) bool {
+	if c.watchingSince.IsZero() {
+		return false
+	}
+	tp, ok := c.views.drain.(interface{ termDrainIdleWindow() time.Duration })
+	if !ok {
+		return false
+	}
+	window := tp.termDrainIdleWindow()
+	return window > 0 && now.Sub(c.watchingSince) < window
+}
 
 // drainedUnits returns the draining instances that may be removed now: those
 // that have drained for at least drainMin and hold no work, or have drained
@@ -34,8 +69,10 @@ func (c *Controller) drainedUnits(depID uint, draining []store.Instance) []store
 	for i := range draining {
 		uuids[i] = draining[i].UUID
 	}
-	busy := func(uuid string) bool { return c.views.drain != nil && c.views.drain.InFlight(uuid) > 0 }
-	done, waiting := c.drainClocks.advance(depID, uuids, c.now(), busy)
+	now := c.now()
+	unseen := c.inTermDrainIdleWindow(now)
+	busy := func(uuid string) bool { return unseen || (c.views.drain != nil && c.views.drain.InFlight(uuid) > 0) }
+	done, waiting := c.drainClocks.advance(depID, uuids, now, busy)
 	var ready []store.Instance
 	for i := range draining {
 		if done[draining[i].UUID] {

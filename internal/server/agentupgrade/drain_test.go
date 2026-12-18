@@ -475,3 +475,97 @@ func TestNodeServingNothingIsUpgradedAtOnce(t *testing.T) {
 		t.Fatalf("item = %+v", i)
 	}
 }
+
+// On a cluster member, a new leadership term waits a full TermIdleWindow from
+// its start before trusting zero gateway in-flight requests as idle during an
+// agent upgrade drain, so streams still running on the previous leader's
+// retired data lane are not cut by an immediate agent restart (GWKS-833).
+func TestClusterTermWaitsFullIdleWindowBeforeAgentUpgradeDrainFinishes(t *testing.T) {
+	t.Run("holds drain through full term idle window when in-flight is zero", func(t *testing.T) {
+		f := drainFixture(t)
+		f.s.cfg.TermIdleWindow = DefaultDrainTimeout // 60s
+		f.s.cfg.DrainTimeout = DefaultDrainTimeout
+		start := f.now
+		f.s.termStarted.Store(&start)
+
+		r := f.create(t, "cluster-drain", []string{"n1"}, 0)
+		looks := 0
+		var dispatchAt time.Time
+		f.gw.inflight = func([]string) int {
+			looks++
+			// Advance 20s on each look after the first: looks at 0s, 20s, 40s stay
+			// inside the 60s term idle window; look 4 is at 60s.
+			if looks > 1 {
+				f.now = f.now.Add(20 * time.Second)
+			}
+			return 0
+		}
+		f.tr.onPush = func() { dispatchAt = f.now }
+		f.tick(t)
+		if f.tr.count() != 1 {
+			t.Fatalf("calls = %v, want upgrade dispatched once term idle window elapsed", f.tr.callList())
+		}
+		if looks != 4 {
+			t.Fatalf("looks = %d, want 4 (0s, 20s, 40s held; 60s dispatched)", looks)
+		}
+		if !dispatchAt.Equal(start.Add(DefaultDrainTimeout)) {
+			t.Fatalf("dispatched at %v, want %v (full term idle window)", dispatchAt, start.Add(DefaultDrainTimeout))
+		}
+		if i := f.item(t, r.Record.ID, "n1"); i.Phase != "waiting_registration" || i.Reason != "" {
+			t.Fatalf("item = %+v; want clean dispatch without drain_incomplete", i)
+		}
+	})
+
+	t.Run("steady state past term idle window dispatches on first zero look", func(t *testing.T) {
+		f := drainFixture(t)
+		f.s.cfg.TermIdleWindow = DefaultDrainTimeout
+		start := f.now
+		f.s.termStarted.Store(&start)
+		f.now = start.Add(DefaultDrainTimeout)
+
+		r := f.create(t, "steady-drain", []string{"n1"}, 0)
+		f.gw.inflight = func([]string) int { return 0 }
+		f.tick(t)
+		if f.tr.count() != 1 || f.gw.looksTaken() != 1 {
+			t.Fatalf("calls=%v looks=%d; want immediate dispatch past term idle window", f.tr.callList(), f.gw.looksTaken())
+		}
+		if i := f.item(t, r.Record.ID, "n1"); i.Phase != "waiting_registration" || i.Reason != "" {
+			t.Fatalf("item = %+v", i)
+		}
+	})
+
+	t.Run("losing last sibling still ends drain inside term idle window", func(t *testing.T) {
+		f := drainFixture(t)
+		f.s.cfg.TermIdleWindow = DefaultDrainTimeout
+		start := f.now
+		f.s.termStarted.Store(&start)
+
+		r := f.create(t, "sibling-lost", []string{"n1"}, 0)
+		looks := 0
+		f.gw.inflight = func([]string) int {
+			looks++
+			if looks == 1 {
+				f.gw.setServed(f.deploymentID(7), false)
+			}
+			return 0
+		}
+		f.tick(t)
+		if f.tr.count() != 1 {
+			t.Fatalf("calls = %v, want dispatch once sibling is gone", f.tr.callList())
+		}
+		if i := f.item(t, r.Record.ID, "n1"); i.Phase != "waiting_registration" || i.Reason != "" {
+			t.Fatalf("item = %+v", i)
+		}
+	})
+
+	t.Run("Run records term start and clears it when leadership ends", func(t *testing.T) {
+		f := drainFixture(t)
+		f.s.cfg.TermIdleWindow = DefaultDrainTimeout
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		f.s.Run(ctx)
+		if f.s.termStarted.Load() != nil {
+			t.Fatal("termStarted was not cleared when Run returned")
+		}
+	})
+}
