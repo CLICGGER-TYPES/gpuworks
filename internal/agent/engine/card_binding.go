@@ -175,30 +175,65 @@ func heldCardBindings(spec proto.InstanceDesiredState) ([]string, []int) {
 	return nil, spec.GPUIndexes
 }
 
+// A partitionRooter resolves the requested workload names in one batch. It
+// does not opt the driver into start-stall detection (runtime.ProcessRooter).
+type partitionRooter interface {
+	PartitionRootPIDs(ctx context.Context, names []string) (map[string]int, error)
+}
+
 // PartitionProcessPIDs identifies the listed host PIDs that descend from this
 // card's partition containers. An incomplete or changing view is no evidence.
 func (e *Engine) PartitionProcessPIDs(ctx context.Context, card proto.GPUInfo, slots int, pids []int) map[int]bool {
-	rooter, ok := e.Driver().(runtime.ProcessRooter)
-	if !ok {
-		return nil
-	}
 	partitions := e.partitionEpochsOnCard(card)
 	if len(partitions) == 0 || len(partitions) != slots {
 		return nil
 	}
-	roots := make(map[int]bool, slots)
+	names := make([]string, 0, slots)
 	for uuid := range partitions {
-		root, err := rooter.RootPID(ctx, containerName(uuid))
-		if err != nil || root <= 1 || roots[root] {
-			return nil
-		}
-		roots[root] = true
+		names = append(names, containerName(uuid))
+	}
+	roots := partitionRoots(ctx, e.Driver(), names)
+	if roots == nil {
+		return nil
 	}
 	own := partitionDescendants(procFS{}.orHost(), roots, pids)
 	if ctx.Err() != nil || !maps.Equal(partitions, e.partitionEpochsOnCard(card)) {
 		return nil
 	}
 	return own
+}
+
+func partitionRoots(ctx context.Context, driver runtime.Driver, names []string) map[int]bool {
+	roots := make(map[int]bool, len(names))
+	addRoot := func(pid int) bool {
+		if pid <= 1 || roots[pid] {
+			return false
+		}
+		roots[pid] = true
+		return true
+	}
+	switch d := driver.(type) {
+	case partitionRooter:
+		byName, err := d.PartitionRootPIDs(ctx, names)
+		if err != nil || len(byName) != len(names) {
+			return nil
+		}
+		for _, name := range names {
+			if !addRoot(byName[name]) {
+				return nil
+			}
+		}
+	case runtime.ProcessRooter:
+		for _, name := range names {
+			pid, err := d.RootPID(ctx, name)
+			if err != nil || !addRoot(pid) {
+				return nil
+			}
+		}
+	default:
+		return nil
+	}
+	return roots
 }
 
 func (e *Engine) partitionEpochsOnCard(card proto.GPUInfo) map[string]uint64 {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +16,41 @@ import (
 // reference. This survives later retags, but cannot detect a concurrent retag
 // between inspection and creation by nerdctl.
 const imageTargetLabel = "gpuworks.image-target"
+
+// InspectContainerPIDs reads only the running tasks' host PIDs. Match full
+// IDs: nerdctl also accepts names and prefixes and may return rows out of order.
+func (d *Driver) InspectContainerPIDs(ctx context.Context, ids []string) (map[string]int, error) {
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("no container IDs to inspect")
+	}
+	args := []string{"container", "inspect", "--format", "{{.ID}} {{.State.Running}} {{.State.Pid}}", "--"}
+	// A successful inspect can also warn on stderr about unrelated fields.
+	out, err := d.commandOutput(ctx, 10*time.Second, append(args, ids...), (*exec.Cmd).Output)
+	if err != nil {
+		return nil, err
+	}
+	pids := make(map[string]int, len(ids))
+	for line := range strings.Lines(out) {
+		fields := strings.Fields(line)
+		if len(fields) != 3 || fields[1] != "true" || pids[fields[0]] != 0 {
+			return nil, fmt.Errorf("unexpected container state from nerdctl inspect")
+		}
+		pid, err := strconv.Atoi(fields[2])
+		if err != nil || pid <= 1 {
+			return nil, fmt.Errorf("invalid host PID from nerdctl inspect")
+		}
+		pids[fields[0]] = pid
+	}
+	if len(pids) != len(ids) {
+		return nil, fmt.Errorf("nerdctl inspected %d containers, expected %d", len(pids), len(ids))
+	}
+	for _, id := range ids {
+		if pids[id] == 0 {
+			return nil, fmt.Errorf("no PID for container %s", id)
+		}
+	}
+	return pids, nil
+}
 
 func (d *Driver) InspectWorkload(ctx context.Context, id string) (runtime.WorkloadInspection, error) {
 	out, err := d.output(ctx, 10*time.Second, "container", "inspect", "--format", "{{json .}}", id)

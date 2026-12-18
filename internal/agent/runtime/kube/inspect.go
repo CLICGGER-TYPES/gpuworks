@@ -11,6 +11,52 @@ import (
 	"gpuworks.ai/gpuworks/internal/agent/runtime/kube/kubeapi"
 )
 
+type containerPIDInspector interface {
+	InspectContainerPIDs(ctx context.Context, ids []string) (map[string]int, error)
+}
+
+// PartitionRootPIDs resolves the named instance pods on this node to host
+// PIDs. Only the engine container can account for a partition, never a sidecar.
+func (d *Driver) PartitionRootPIDs(ctx context.Context, names []string) (map[string]int, error) {
+	inspector, ok := d.o.Images.(containerPIDInspector)
+	if !ok {
+		return nil, fmt.Errorf("container PID inspection unavailable")
+	}
+	pods, err := d.instancePods(ctx)
+	if err != nil {
+		return nil, err
+	}
+	containers := make(map[string]string, len(names))
+	for _, p := range pods {
+		if p.Metadata.Labels[LabelManagedBy] != "gpuworks" || !running(p) {
+			continue
+		}
+		if id, ok := strings.CutPrefix(engineStatus(p).ContainerID, "containerd://"); ok {
+			containers[p.Metadata.Name] = id
+		}
+	}
+	ids := make([]string, len(names))
+	for i, name := range names {
+		ids[i] = containers[name]
+		if ids[i] == "" {
+			return nil, fmt.Errorf("pod %s has no running engine container", name)
+		}
+	}
+	pids, err := inspector.InspectContainerPIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	roots := make(map[string]int, len(names))
+	for i, name := range names {
+		pid, ok := pids[ids[i]]
+		if !ok {
+			return nil, fmt.Errorf("missing engine PID for pod %s", name)
+		}
+		roots[name] = pid
+	}
+	return roots, nil
+}
+
 // InspectWorkload implements runtime.WorkloadInspector. The facts come from
 // the instance pod and its container's status, which the API server answers
 // for any pod; when the node's containerd can also be asked (nerdctl on the
