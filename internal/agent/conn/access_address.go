@@ -17,16 +17,16 @@ import (
 )
 
 const (
-	accessAddressFileName        = "access-address.json"
-	defaultConfirmWindow         = 10 * time.Minute
-	defaultRevertWindow          = 20 * time.Minute
-	defaultRevertProbeInterval   = 30 * time.Second
-	defaultProbeBackoffInitial   = time.Minute
-	defaultProbeBackoffMax       = 30 * time.Minute
-	defaultRevertBackoffFirst    = 30 * time.Minute
-	defaultRevertBackoffSecond   = 2 * time.Hour
-	defaultSwitchJitterMax       = 5 * time.Second
-	maxAutomaticReverts          = 3
+	accessAddressFileName      = "access-address.json"
+	defaultConfirmWindow       = 10 * time.Minute
+	defaultRevertWindow        = 20 * time.Minute
+	defaultRevertProbeInterval = 30 * time.Second
+	defaultProbeBackoffInitial = time.Minute
+	defaultProbeBackoffMax     = 30 * time.Minute
+	defaultRevertBackoffFirst  = 30 * time.Minute
+	defaultRevertBackoffSecond = 2 * time.Hour
+	defaultSwitchJitterMax     = 5 * time.Second
+	maxAutomaticReverts        = 3
 )
 
 var (

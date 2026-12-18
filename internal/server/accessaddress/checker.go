@@ -62,12 +62,12 @@ type ClusterMemberInfo struct {
 // CheckerDeps supplies external I/O and cluster dependencies to Checker so all
 // 7 steps can be unit-tested hermetically without a database.
 type CheckerDeps struct {
-	Log        *slog.Logger
-	Now        func() time.Time
-	Timeout    time.Duration
-	SampleGap  time.Duration
-	LookupIP   func(ctx context.Context, host string) ([]net.IPAddr, error)
-	TLSConfig  func() *tls.Config
+	Log         *slog.Logger
+	Now         func() time.Time
+	Timeout     time.Duration
+	SampleGap   time.Duration
+	LookupIP    func(ctx context.Context, host string) ([]net.IPAddr, error)
+	TLSConfig   func() *tls.Config
 	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
 
 	// Verifier validates entry-proof responses (single-node HMAC or cluster ed25519).

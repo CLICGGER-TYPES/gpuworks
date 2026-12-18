@@ -32,16 +32,16 @@ const (
 	// HTTP listen addresses (ADR 0153 decision 5).
 	MemberEntryAddressesPath = "/_member/entry-addresses"
 
-	entryProofDomain      = "gpuworks-entry-proof\n"
-	minNonceHexLen        = 16
-	maxNonceHexLen        = 64
-	maxPreRegNonces       = 64
-	preRegNonceTTL        = 15 * time.Second
-	maxRateSources        = 4096
-	perSourceRatePerSec   = 50.0
-	perSourceBurst        = 100.0
-	globalRatePerSec      = 500.0
-	globalBurst           = 500.0
+	entryProofDomain    = "gpuworks-entry-proof\n"
+	minNonceHexLen      = 16
+	maxNonceHexLen      = 64
+	maxPreRegNonces     = 64
+	preRegNonceTTL      = 15 * time.Second
+	maxRateSources      = 4096
+	perSourceRatePerSec = 50.0
+	perSourceBurst      = 100.0
+	globalRatePerSec    = 500.0
+	globalBurst         = 500.0
 )
 
 // ProofResponse is the JSON wire body of GET /api/v1/entry-proof.

@@ -47,9 +47,9 @@ func TestCheckerSingleNodePassAndErrorCodes(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	checker := NewChecker(CheckerDeps{
-		SampleGap:      5 * time.Millisecond,
-		LocalResponder: responder,
-		Verifier:       ProofVerifierConfig{SingleNodeKey: responder.SingleKey()},
+		SampleGap:          5 * time.Millisecond,
+		LocalResponder:     responder,
+		Verifier:           ProofVerifierConfig{SingleNodeKey: responder.SingleKey()},
 		CheckBusinessReads: func(context.Context) error { return nil },
 	})
 

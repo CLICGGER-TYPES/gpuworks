@@ -175,11 +175,11 @@ func probeAccessAddressOnce(ctx context.Context, u *url.URL, opts accessAddressP
 		return handed, nil
 	}
 	transport := &http.Transport{
-		DialContext:        dialSingle,
-		DialTLSContext:     dialSingle,
-		ForceAttemptHTTP2:  false,
-		TLSNextProto:       map[string]func(string, *tls.Conn) http.RoundTripper{},
-		MaxIdleConns:       1,
+		DialContext:         dialSingle,
+		DialTLSContext:      dialSingle,
+		ForceAttemptHTTP2:   false,
+		TLSNextProto:        map[string]func(string, *tls.Conn) http.RoundTripper{},
+		MaxIdleConns:        1,
 		MaxIdleConnsPerHost: 1,
 	}
 	defer transport.CloseIdleConnections()

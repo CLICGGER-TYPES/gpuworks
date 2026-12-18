@@ -51,15 +51,15 @@ type EntryStatus struct {
 
 // SaveOutcome summarizes non-migrating counts returned when saving an access address.
 type SaveOutcome struct {
-	URL                    string
-	Check                  CheckResult
-	Holder                 string
-	PinCount               int
-	PinsLastChangedAt      *time.Time
-	HTTPSNodesStaying      int
-	HTTPSEntriesStaying    int
-	ManualSlurmEntries     []EntryStatus
-	ManualKubeEntries      []EntryStatus
+	URL                 string
+	Check               CheckResult
+	Holder              string
+	PinCount            int
+	PinsLastChangedAt   *time.Time
+	HTTPSNodesStaying   int
+	HTTPSEntriesStaying int
+	ManualSlurmEntries  []EntryStatus
+	ManualKubeEntries   []EntryStatus
 }
 
 // Status is the full GET /api/v1/access-address response model.
@@ -114,10 +114,10 @@ type Service struct {
 	deps ServiceDeps
 	pins *PinSet
 
-	mu            sync.Mutex
-	cachedURL     string
-	cachedCheck   *CheckResult
-	cachedAt      time.Time
+	mu          sync.Mutex
+	cachedURL   string
+	cachedCheck *CheckResult
+	cachedAt    time.Time
 }
 
 // NewService constructs a Service.

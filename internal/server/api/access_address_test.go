@@ -202,10 +202,10 @@ func TestAccessAddressRoutesContract(t *testing.T) {
 
 func TestConsoleManifestDefaultAddressesByListenerFunction(t *testing.T) {
 	cases := []struct {
-		name    string
-		saved   string
-		listen  dto.ServerListen
-		want    *dto.DefaultAddresses
+		name   string
+		saved  string
+		listen dto.ServerListen
+		want   *dto.DefaultAddresses
 	}{
 		{
 			name:  "unset",

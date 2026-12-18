@@ -154,6 +154,7 @@ func TestEveryClientTheServerBuildsIsListed(t *testing.T) {
 // the rest are not a request's writes: background work, the data plane, or
 // traffic between the cluster's own members.
 var clientInventory = map[string]string{
+	"accessaddress/checker.go:Checker.fetchOneProof":                        "reads: GET of /api/v1/entry-proof through the candidate access address",
 	"aihelper/client.go:NewClient":                                          "marked: over Transport or TransportWithPrivateHosts",
 	"aihelper/client.go:NewClientRouted":                                    "marked: over TransportWithRoute",
 	"api/benchmarks.go:apiHandlers.listBenchmarkModels":                     "marked: over the handlers' outboundTransport",

@@ -382,7 +382,6 @@ func (c *Converger) setTarget(normalizedURL string, pins []string, ready bool) {
 	c.mu.Unlock()
 }
 
-
 // RetryReverted sends a Retry=true access.address push to either the specified
 // nodeUUIDs or all currently reverted nodes (following docs/dev/batch-operations.md).
 func (c *Converger) RetryReverted(_ context.Context, nodeUUIDs []string, filterAll bool, expectedTotal *int) ([]RetryResultItem, error) {

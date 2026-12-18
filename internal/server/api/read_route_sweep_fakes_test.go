@@ -210,10 +210,12 @@ func (s sweepAccessAddressServer) Listen() dto.ServerListen     { return s.base(
 func (s sweepAccessAddressServer) UpdateListen(u dto.ServerListenUpdate, local string) (dto.ServerListen, error) {
 	return s.base().UpdateListen(u, local)
 }
-func (s sweepAccessAddressServer) Restart() error                   { return s.base().Restart() }
-func (s sweepAccessAddressServer) UpdateChannel() (string, bool)    { return s.base().UpdateChannel() }
-func (s sweepAccessAddressServer) SetUpdateChannel(ch string) error { return s.base().SetUpdateChannel(ch) }
-func (s sweepAccessAddressServer) AutoCheckUpdates() (bool, bool)   { return s.base().AutoCheckUpdates() }
+func (s sweepAccessAddressServer) Restart() error                { return s.base().Restart() }
+func (s sweepAccessAddressServer) UpdateChannel() (string, bool) { return s.base().UpdateChannel() }
+func (s sweepAccessAddressServer) SetUpdateChannel(ch string) error {
+	return s.base().SetUpdateChannel(ch)
+}
+func (s sweepAccessAddressServer) AutoCheckUpdates() (bool, bool) { return s.base().AutoCheckUpdates() }
 func (s sweepAccessAddressServer) SetAutoCheckUpdates(on bool) error {
 	return s.base().SetAutoCheckUpdates(on)
 }
