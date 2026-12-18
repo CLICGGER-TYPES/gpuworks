@@ -403,7 +403,7 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 		return bad(err)
 	}
 	launch, err := deploy.Materialize(deploy.MaterializeInput{
-		Engine: engine.Name(), Command: &command, Raw: req.QuickParams, Unset: req.QuickParamsUnset,
+		Engine: engine.Name(), Command: &command, Raw: req.QuickParams, Unset: req.QuickParamsUnset, NoInherit: req.QuickParamsNoInherit,
 		TemplateArgs: snapshot.ExtraArgs, ExtraArgs: extra, Cards: deployment.DeployTargetCards(node, req.Placement), Base: &base,
 		FieldRoot: "deployment.",
 	})

@@ -155,7 +155,10 @@ export default function useDeployEvaluation({
         | undefined;
       const manual = overrides?.command_mode === "manual";
       const request = manual ? payload : quickParamsRef.current.prepare(payload);
-      const unset = new Set((request.quick_params_unset ?? []) as string[]);
+      const unset = new Set([
+        ...((request.quick_params_unset ?? []) as string[]),
+        ...((request.quick_params_no_inherit ?? []) as string[]),
+      ]);
       // A user-cleared field remains a tombstone when the server omits it.
       // Clearing it to undefined would let the next template reintroduce it.
       const targetProfile = profiles?.find((profile) => profile.name === payload.engine);

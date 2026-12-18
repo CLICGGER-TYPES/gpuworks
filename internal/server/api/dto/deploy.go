@@ -508,12 +508,12 @@ type DeployRequest struct {
 	Image              string         `json:"image,omitempty"`
 	ContainerOverrides map[string]any `json:"container_overrides,omitempty"`
 	QuickParams        map[string]any `json:"quick_params"`
-	// QuickParamsUnset is a request-only tombstone. It removes named engine
-	// dictionary keys from template/user launch layers without persisting a
-	// second launch configuration.
+	// QuickParamsUnset is a request-only tombstone removing dictionary keys from all layers.
 	QuickParamsUnset []string `json:"quick_params_unset,omitempty"`
-	ExtraArgs        string   `json:"extra_args"`
-	Sleepable        bool     `json:"sleepable"`
+	// QuickParamsNoInherit suppresses template/default backfill while yielding to extra_args.
+	QuickParamsNoInherit []string `json:"quick_params_no_inherit,omitempty"`
+	ExtraArgs            string   `json:"extra_args"`
+	Sleepable            bool     `json:"sleepable"`
 	// YieldPolicy: the never policy when absent (PUT .../yield-policy checks).
 	YieldPolicy   *YieldPolicyRequest `json:"yield_policy,omitempty"`
 	Replicas      int                 `json:"replicas,omitempty"`

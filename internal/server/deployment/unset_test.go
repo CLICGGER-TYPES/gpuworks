@@ -81,3 +81,43 @@ func TestMaterializeDeployRequestReportsUnsetConflictsAsStableProductErrors(t *t
 		})
 	}
 }
+
+func TestMaterializeDeployRequestNoInheritSuppressesBackfillAndYieldsToExtraArgs(t *testing.T) {
+	const specJSON = `{"method":"mtp","num_speculative_tokens":3}`
+	request := &dto.DeployRequest{
+		QuickParams: map[string]any{"gpu_memory_utilization": 0.9},
+		QuickParamsNoInherit: []string{
+			"dtype", "max_num_seqs", "reasoning_parser",
+			"speculative_algorithm", "speculative_draft_model", "speculative_tokens",
+		},
+		ExtraArgs: "--block-size 1024 --speculative-config '" + specJSON + "' --max-num-seqs 8",
+	}
+	selection := templateSelection{ExtraArgs: []string{"--max-num-seqs", "16", "--reasoning-parser", "qwen3"}}
+	materialized, err := materializeDeployRequest(deploy.EngineVLLM, request, selection, nil, "")
+	if err != nil {
+		t.Fatalf("NoInherit with added extra_args failed: %v", err)
+	}
+	if materialized.Quick.MaxNumSeqs != 8 || materialized.Quick.Dtype != "" || materialized.Quick.ReasoningParser != "" {
+		t.Fatalf("materialized.Quick = %+v, want max_num_seqs=8 and dtype/reasoning_parser omitted", materialized.Quick)
+	}
+	if len(materialized.CompositeFlagParams) != 3 || materialized.CompositeFlagParams[0].Value != specJSON {
+		t.Fatalf("CompositeFlagParams = %#v", materialized.CompositeFlagParams)
+	}
+	persisted := LaunchConfigJSON(materialized.Quick)
+	if strings.Contains(persisted, "no_inherit") {
+		t.Fatalf("persisted launch config carries no_inherit metadata: %s", persisted)
+	}
+
+	evaluate := dto.EvaluateRequest{DeployRequest: *request}
+	raw, err := json.Marshal(evaluate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var create dto.DeployRequest
+	if err := json.Unmarshal(raw, &create); err != nil {
+		t.Fatal(err)
+	}
+	if len(create.QuickParamsNoInherit) != len(request.QuickParamsNoInherit) {
+		t.Fatalf("evaluate/create quick_params_no_inherit = %#v, want %#v", create.QuickParamsNoInherit, request.QuickParamsNoInherit)
+	}
+}

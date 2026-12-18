@@ -1770,7 +1770,8 @@ For **single-node deployments**, submit the replica count: `{"replicas":N,"remov
 | Field | Semantics |
 |---|---|
 | `quick_params` | Submit values in the types declared by the `/engines` parameter dictionary; explicit `false` differs from omission. The model name the engine serves under is `served_name`: `quick_params.served_model_name` returns 400 `REQUEST_FIELD_MISPLACED` (`params.field` is the key's path, `params.use` is `served_name`), on evaluate, create and edit alike. A deployment an older server let an edit store that key on does not show it in its draft; an edit removes it with `quick_params_unset: ["served_model_name"]`, and the engine then serves under `served_name`. A create that states this returns 400. A key that neither the parameter dictionary nor the launch configuration has (a misspelt key, or an engine flag the dictionary does not carry, such as vLLM's `block_size`) returns 400 `REQUEST_FIELD_UNKNOWN`; `params.field` is the key's path in the request body (for example `quick_params.block_size`, and `deployment.quick_params.block_size` in an edit), the first by key name when there are several, and evaluate reports it in `errors` on the same path. Write an engine flag the dictionary does not carry in `extra_args`. A deployment an older server stored such a key on does not show it in its draft, and its draft written back unchanged is unaffected. On an edit the two codes currently write the path differently: `REQUEST_FIELD_UNKNOWN` reports the full path in the request body, `deployment.quick_params.<key>`, while `REQUEST_FIELD_MISPLACED` reports `quick_params.served_model_name` without `deployment.` (and so does its `params.use`) |
-| `quick_params_unset` | Array of parameter keys explicitly excluded from inheritance in this request, preventing template backfill; not written to persistent configuration |
+| `quick_params_unset` | Array of parameter keys explicitly disabled or cleared from stored, template, and default layers; supplying the same key in `quick_params` or `extra_args` in the same request returns 400 `LAUNCH_CONFIG_UNSET_CONFLICT`; not written to persistent configuration |
+| `quick_params_no_inherit` | Array of parameter keys excluded from template and dictionary-default backfill (untouched blank keys from an opened edit/clone draft); if the same request states the key in `quick_params` or `extra_args`, the request's value wins without conflict; not written to persistent configuration |
 | `placement_mode` | `auto` lets the server select nodes; `manual` uses explicit nodes. When omitted, a single-node request that names no node (`node_uuid`, PD units) is `auto` and any other is `manual`; create and evaluate follow the same rule. Single-node: only request terminology, the deployment does not store this field, and manual placement is stored as node requirement `gpuworks.ai/node: [node_uuid]`; an automatically placed create may omit `node_uuid`, in which case the server first picks a node by the same rules as evaluation and then creates as usual, answering 409 `AUTOMATIC_PLACEMENT_UNAVAILABLE` when no node fits (`params.candidates` is the number of candidate nodes, `reasons` each candidate's reason code); a create that carries the `node_uuid` evaluation selected is re-checked as before and answers `AUTOMATIC_PLACEMENT_STALE` when resources changed. Multi-node and PD: with `auto` the server picks nodes for the ranks or units the request leaves out at creation (see [Automatically Placed Multi-Node and PD Deployments](#自动放置多机与-pd-部署)), the deployment is stored as automatically placed, and `placement_mode` in the detail is `auto` |
 | `target_vendor` | Evaluation and creation use the same accelerator vendor; stored as node requirement `gpuworks.ai/vendor`. If omitted, creation fills it in using the destination node's vendor; under automatic placement with an `image` whose catalog row implies a vendor, an omitted vendor is that image's, and another vendor stated here or in `node_requirements` is 400 `NODE_REQUIREMENTS_INVALID` (ADR 0019, 2026-12-04 amendment) |
 | `node_requirements` | Node requirements: `{"<key>": ["<value>", …]}`. Multiple values for one key mean "any of these"; different keys must "all match." Keys can be node labels or system labels (see "Node Labels" above). Any key in the reserved domain other than the system keys in the table above is rejected (a misspelled key does not silently match 0 nodes). `gpuworks.ai/vendor` can have only one value; network key values are network IDs or `management`. Multi-node and PD deployments list nodes per rank and do not accept `gpuworks.ai/node`. Errors: `NODE_REQUIREMENTS_INVALID`; selected nodes do not meet requirements: `NODE_REQUIREMENTS_UNMET` (`params.detail` identifies the key) |
@@ -1886,7 +1887,7 @@ Independent request-level checks report their errors together. Request-level fie
 
 - Quick parameters use the dictionary key directly (the form field name), such as `max_model_len` and `gpu_memory_utilization`.
 - Request-level fields use their names in the request JSON: `replicas`, `nnodes`, `engine`, `target_vendor`, `extra_args`,
-  `quick_params_unset`, `master_port`, `placement`, `placement.gpus`, `placement.tp`, `placement.pp`, `node_requirements`,
+  `quick_params_unset`, `quick_params_no_inherit`, `master_port`, `placement`, `placement.gpus`, `placement.tp`, `placement.pp`, `node_requirements`,
   `placement_strategy`, `partition_backend`, `start_timeout_sec`, `health_check_threshold_sec`, and `container_resources`.
 - `node_uuids` (the multi-node list) maps to the `distributed_nodes` control in the form; when an automatic multi-node request cannot pick nodes or lacks `placement.tp`, the error is attributed to `placement_mode`.
 - All additional mount rows map to `container_mount_rows` (the request carries only user-added mounts, without row numbers).
@@ -3489,7 +3490,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 1b8a1d11bf3a8befff73eb9bf32b7fc1f55acd1831414e05383716569f1f4bac ### Adjust Replicas for Regular Deployments -->
 
-<!-- translation-source-sha256: bf3993dc5613b776dc7742d35853c0ad0ed216e57c67f8f82d9881f5a1c1f6aa ### Configuration Fields for Evaluation and Creation -->
+<!-- translation-source-sha256: 57059b1af1dfb33d193d1f30970bd7cf29d779bd0dc2aa130f13ca532b0da958 ### Configuration Fields for Evaluation and Creation -->
 
 <!-- translation-source-sha256: 6d27cf4bcd03785610e54e99e53f8e07c044372464c4e4d2573916e195b9d0f4 ### Health Checks -->
 
@@ -3497,7 +3498,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 4746449fc90f7cb2d9e16e5561c9f3741478453fa0b9ef38fbeb11182ab55bf9 ### Evaluation Requests and Acquisition Estimates -->
 
-<!-- translation-source-sha256: a3fb217f91f4a0e8a2432c86e3d69f98820d012de4b0015d9466ef57684ded2d ### Evaluation Field Errors (`errors[]`) and `ok=false` Semantics -->
+<!-- translation-source-sha256: 0b597135958103a251fbccfd14e37bf3ae08bb5838c9487eba4a3a1bd5851858 ### Evaluation Field Errors (`errors[]`) and `ok=false` Semantics -->
 
 <!-- translation-source-sha256: 6bcf12f225305d725f14798764df6de5aaf4e45f3b6d0e61917818240baa19d4 ### PD Disaggregation Deployments (`placement.pd`) -->
 

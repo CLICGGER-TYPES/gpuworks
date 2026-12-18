@@ -52,7 +52,11 @@ type MaterializeInput struct {
 	// Unset removes these dictionary keys from every launch layer. It is a
 	// request-time tombstone used by controls that preserve an edited draft
 	// while disabling its emission. It never becomes part of LaunchConfig.
-	Unset        []string
+	Unset []string
+	// NoInherit suppresses template and dictionary-default backfill for keys an
+	// opened draft left blank, while yielding to values stated in quick_params
+	// or extra_args. Like Unset, it never becomes part of LaunchConfig.
+	NoInherit    []string
 	TemplateArgs []string // catalog spec args, already tokenized
 	ExtraArgs    []string // user extra_args, already tokenized
 	// EngineVersion is the engine release the runtime image carries
@@ -182,6 +186,14 @@ func materialize(in MaterializeInput, legacy bool) (Materialized, error) {
 		}
 		unset[key] = struct{}{}
 	}
+	noInherit := make(map[string]struct{}, len(in.NoInherit))
+	for _, rawKey := range in.NoInherit {
+		key := strings.TrimSpace(rawKey)
+		if _, known := params[key]; !known {
+			return Materialized{}, paramErrorf(ParamFieldQuickParamsNoInherit, "invalid quick_params_no_inherit: unknown key %q", rawKey)
+		}
+		noInherit[key] = struct{}{}
+	}
 
 	base, baseOther, err := baseValues(params, in.Base)
 	if err != nil {
@@ -225,19 +237,6 @@ func materialize(in MaterializeInput, legacy bool) (Materialized, error) {
 		explicit[key] = raw
 	}
 
-	// A composite flag can belong to several dictionary keys and therefore
-	// stays residual during ordinary reverse parsing. It can be removed only
-	// when every key sharing that flag is explicitly unset; anything narrower
-	// would guess which part of an opaque JSON value the caller meant.
-	affectedCompositeFlags, fullyUnsetCompositeFlags := compositeFlagsAffectedByUnset(engine.Name(), unset)
-	templateArgs, err := removeUnsetTemplateFlags(engine, in.TemplateArgs, affectedCompositeFlags, fullyUnsetCompositeFlags, unset)
-	if err != nil {
-		return Materialized{}, err
-	}
-	templateParams, _, templateResidual, _, err := reverseArgs(engine.Name(), templateArgs)
-	if err != nil {
-		return Materialized{}, err
-	}
 	extraUnset := extraArgsUnsetKeys(unset, base)
 	extraAffectedCompositeFlags, _ := compositeFlagsAffectedByUnset(engine.Name(), extraUnset)
 	if flag, value, found := firstFlag(in.ExtraArgs, extraAffectedCompositeFlags); found {
@@ -251,6 +250,23 @@ func materialize(in MaterializeInput, legacy bool) (Materialized, error) {
 		if value, stated := extraParams[key]; stated {
 			return Materialized{}, unsetConflict(key, extraFlags[key], "extra_args", wireValue(params[key], value))
 		}
+	}
+
+	// A composite flag can belong to several dictionary keys and therefore
+	// stays residual during ordinary reverse parsing. It can be removed only
+	// when every key sharing that flag is explicitly unset (or omitted from
+	// inheritance via NoInherit on a removable platform flag); anything
+	// narrower would guess which part of an opaque JSON value the caller meant.
+	affectedCompositeFlags, fullyUnsetCompositeFlags := compositeFlagsAffectedByUnset(engine.Name(), unset)
+	suppressed := templateSuppressedKeys(unset, noInherit, explicit, extraParams, base)
+	_, fullySuppressedCompositeFlags := compositeFlagsAffectedByUnset(engine.Name(), suppressed)
+	templateArgs, err := removeUnsetTemplateFlags(engine, in.TemplateArgs, affectedCompositeFlags, fullyUnsetCompositeFlags, fullySuppressedCompositeFlags, unset)
+	if err != nil {
+		return Materialized{}, err
+	}
+	templateParams, _, templateResidual, _, err := reverseArgs(engine.Name(), templateArgs)
+	if err != nil {
+		return Materialized{}, err
 	}
 
 	var moved []MovedFlag
@@ -303,6 +319,9 @@ func materialize(in MaterializeInput, legacy bool) (Materialized, error) {
 		}
 		spec := params[key]
 		value, source, stated := resolveValue(key, explicit, extraParams, templateParams, legacy)
+		if _, skip := noInherit[key]; skip && source == sourceTemplate {
+			value, stated = nil, false
+		}
 		if baseValue, kept := base[key]; kept && (!stated || source == sourceTemplate || sameValue(value, baseValue)) {
 			// The edit left this key as the deployment has it.
 			value, source, stated = baseValue, sourceStored, true
@@ -322,7 +341,7 @@ func materialize(in MaterializeInput, legacy bool) (Materialized, error) {
 		values[key] = wireValue(spec, value)
 	}
 	if !legacy && in.Base == nil {
-		applyDictionaryDefaults(params, unset, engineDecides, values)
+		applyDictionaryDefaults(params, unset, noInherit, engineDecides, values)
 	}
 
 	encoded, err := json.Marshal(values)
@@ -364,7 +383,7 @@ func materialize(in MaterializeInput, legacy bool) (Materialized, error) {
 // dependency another default waits on (the memory tier's size enabling the
 // disk tier's companions); the graph is shallow, so this is two rounds at
 // most in practice and cannot loop: a key is only ever added once.
-func applyDictionaryDefaults(params map[string]engineParam, unset map[string]struct{}, engineDecides []string, values map[string]any) {
+func applyDictionaryDefaults(params map[string]engineParam, unset, noInherit map[string]struct{}, engineDecides []string, values map[string]any) {
 	var blocked map[string]struct{}
 	if len(engineDecides) > 0 {
 		blocked = make(map[string]struct{}, len(engineDecides))
@@ -380,6 +399,9 @@ func applyDictionaryDefaults(params map[string]engineParam, unset map[string]str
 				continue
 			}
 			if _, disabled := unset[key]; disabled {
+				continue
+			}
+			if _, skipped := noInherit[key]; skipped {
 				continue
 			}
 			if _, withheld := blocked[key]; withheld {

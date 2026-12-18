@@ -5,6 +5,12 @@ import { visibleParamSpecs } from "./deployParamApplicability";
 const NODE_KEY = "gpuworks.ai/node";
 const SYSTEM_PREFIX = "gpuworks.ai/";
 
+// Form-only list of dictionary keys the loaded deployment draft omitted (absent
+// from quick_params and shared template/extra_args flags). While left blank they
+// serialize as quick_params_no_inherit instead of quick_params_unset so newly
+// added extra_args can supply them without tripping LAUNCH_CONFIG_UNSET_CONFLICT.
+export const draftOmittedParamKeysField = "draft_omitted_param_keys";
+
 type Obj = Record<string, unknown>;
 
 const isObject = (value: unknown): value is Obj =>
@@ -191,8 +197,14 @@ export function draftToFormValues(
   if (profile) {
     const engine = String(request.engine || profile.name || "");
     const fromArgs = new Set([...(sources.template_param_keys ?? []), ...(sources.extra_arg_param_keys ?? [])]);
-    for (const spec of visibleParamSpecs(profile, engine, modalities))
-      if (!(spec.key in quick) && !fromArgs.has(spec.key)) values[spec.key] = "";
+    const omitted: string[] = [];
+    for (const spec of visibleParamSpecs(profile, engine, modalities)) {
+      if (!(spec.key in quick) && !fromArgs.has(spec.key)) {
+        values[spec.key] = "";
+        omitted.push(spec.key);
+      }
+    }
+    if (omitted.length) values[draftOmittedParamKeysField] = omitted;
   }
   return values;
 }

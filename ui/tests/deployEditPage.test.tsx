@@ -249,7 +249,8 @@ test("the draft fills the form, and the first evaluation cannot replace what it 
   assert.equal(first.node_uuid, "node-uuid-1");
   assert.equal(first.name, "qwen-prod");
   assert.deepEqual(first.quick_params, { gpu_memory_utilization: 0.8 });
-  assert.deepEqual(first.quick_params_unset, ["enable_prefix_caching", "max_num_seqs"], "keys the deployment lacks get no default");
+  assert.deepEqual(first.quick_params_no_inherit, ["enable_prefix_caching", "max_num_seqs"], "keys the deployment lacks get no default");
+  assert.equal(first.quick_params_unset, undefined, "untouched draft blanks do not emit quick_params_unset");
   assert.equal(first.image, "example/vllm:test");
   assert.equal(calls.drafts, 1, "the draft is read once");
 });

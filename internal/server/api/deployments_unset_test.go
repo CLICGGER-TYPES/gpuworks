@@ -17,7 +17,7 @@ import (
 )
 
 func TestDeployRequestQuickParamsUnsetUsesLiteralWireContract(t *testing.T) {
-	const wire = `{"model_id":3,"node_uuid":"node-1","quick_params":{"max_model_len":8192},"quick_params_unset":["kv_offloading_size","kv_disk_offload"],"extra_args":"","placement":{}}`
+	const wire = `{"model_id":3,"node_uuid":"node-1","quick_params":{"max_model_len":8192},"quick_params_unset":["kv_offloading_size","kv_disk_offload"],"quick_params_no_inherit":["max_num_seqs","speculative_tokens"],"extra_args":"","placement":{}}`
 	var request dto.DeployRequest
 	if err := json.Unmarshal([]byte(wire), &request); err != nil {
 		t.Fatal(err)
@@ -25,6 +25,10 @@ func TestDeployRequestQuickParamsUnsetUsesLiteralWireContract(t *testing.T) {
 	want := []string{"kv_offloading_size", "kv_disk_offload"}
 	if len(request.QuickParamsUnset) != len(want) || request.QuickParamsUnset[0] != want[0] || request.QuickParamsUnset[1] != want[1] {
 		t.Fatalf("quick_params_unset = %#v, want %#v", request.QuickParamsUnset, want)
+	}
+	wantNoInherit := []string{"max_num_seqs", "speculative_tokens"}
+	if len(request.QuickParamsNoInherit) != len(wantNoInherit) || request.QuickParamsNoInherit[0] != wantNoInherit[0] || request.QuickParamsNoInherit[1] != wantNoInherit[1] {
+		t.Fatalf("quick_params_no_inherit = %#v, want %#v", request.QuickParamsNoInherit, wantNoInherit)
 	}
 	raw, err := json.Marshal(request)
 	if err != nil {
@@ -38,7 +42,14 @@ func TestDeployRequestQuickParamsUnsetUsesLiteralWireContract(t *testing.T) {
 	if !ok || len(unset) != 2 || unset[0] != want[0] || unset[1] != want[1] {
 		t.Fatalf("round-trip object = %#v", object)
 	}
+	noInherit, ok := object["quick_params_no_inherit"].([]any)
+	if !ok || len(noInherit) != 2 || noInherit[0] != wantNoInherit[0] || noInherit[1] != wantNoInherit[1] {
+		t.Fatalf("round-trip quick_params_no_inherit = %#v", object)
+	}
 	if _, leaked := object["QuickParamsUnset"]; leaked {
+		t.Fatalf("Go field name leaked to wire: %#v", object)
+	}
+	if _, leaked := object["QuickParamsNoInherit"]; leaked {
 		t.Fatalf("Go field name leaked to wire: %#v", object)
 	}
 }

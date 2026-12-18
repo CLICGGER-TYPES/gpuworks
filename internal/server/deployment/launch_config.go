@@ -70,7 +70,7 @@ func materializeDeployRequestWithBase(engine string, req *dto.DeployRequest, sel
 		}
 	}
 	out, err := deploy.Materialize(deploy.MaterializeInput{
-		Engine: engine, Command: &command, Raw: req.QuickParams, Unset: req.QuickParamsUnset, TemplateArgs: templateArgs, ExtraArgs: extra, Cards: cards,
+		Engine: engine, Command: &command, Raw: req.QuickParams, Unset: req.QuickParamsUnset, NoInherit: req.QuickParamsNoInherit, TemplateArgs: templateArgs, ExtraArgs: extra, Cards: cards,
 		EngineVersion: engineVersion, Base: quickBase,
 	})
 	if err != nil {
@@ -128,7 +128,7 @@ func effectiveRequestCommand(req *dto.DeployRequest, selection templateSelection
 // dictionary cannot decode is rejected; making a curated recipe fail at deploy
 // time would only move that report to the worst possible moment.
 func validateRequestedLaunchConfig(engine string, req *dto.DeployRequest, extra []string) error {
-	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: req.QuickParams, Unset: req.QuickParamsUnset, ExtraArgs: extra})
+	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: req.QuickParams, Unset: req.QuickParamsUnset, NoInherit: req.QuickParamsNoInherit, ExtraArgs: extra})
 	if err != nil {
 		return err
 	}
@@ -158,7 +158,7 @@ func ValidateEditedLaunchConfig(engine string, req *dto.DeployRequest, extra []s
 		}
 		removed = filtered
 	}
-	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: edited, Unset: removed, ExtraArgs: extra})
+	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: edited, Unset: removed, NoInherit: req.QuickParamsNoInherit, ExtraArgs: extra})
 	if err != nil {
 		return err
 	}

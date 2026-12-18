@@ -67,14 +67,19 @@ test("a manual single-node draft round-trips through the form into the same requ
   assert.equal(payload.partition_backend, "hami-core");
 });
 
-test("a dictionary key the deployment does not state is removed explicitly, not defaulted", () => {
+test("a dictionary key the deployment does not state travels in quick_params_no_inherit, not quick_params_unset", () => {
   const values = draftToFormValues(manualDraft, vllm);
   assert.equal(values.max_num_seqs, "");
   assert.equal(values.max_model_len, 8192);
   const payload = editPayload(values, [], vllm, [], { request: manualDraft, locked: identity }) as Record<string, unknown>;
-  const unset = payload.quick_params_unset as string[];
-  assert.ok(unset.includes("max_num_seqs"));
-  for (const key of Object.keys(manualDraft.quick_params)) assert.ok(!unset.includes(key), key);
+  const noInherit = payload.quick_params_no_inherit as string[];
+  const unset = (payload.quick_params_unset as string[] | undefined) ?? [];
+  assert.ok(noInherit.includes("max_num_seqs"));
+  assert.ok(!unset.includes("max_num_seqs"), "untouched draft blanks must not emit quick_params_unset");
+  for (const key of Object.keys(manualDraft.quick_params)) {
+    assert.ok(!noInherit.includes(key), key);
+    assert.ok(!unset.includes(key), key);
+  }
   // without the profile nothing is guessed
   assert.equal(draftToFormValues(manualDraft).max_num_seqs, undefined);
 });
@@ -83,17 +88,25 @@ test("a dictionary key the deployment does not state is removed explicitly, not 
 // draft lists them in template_param_keys, and quick_params names none of them.
 const speculativeKeys = ["speculative_algorithm", "speculative_draft_model", "speculative_tokens"];
 
-test("a key the template supplies stays unstated, so neither an edit nor a clone removes it", () => {
+test("a key the template supplies stays unstated, so neither an edit nor a clone suppresses it", () => {
   for (const key of speculativeKeys) assert.equal(draftToFormValues(manualDraft, vllm)[key], "", key);
   const values = draftToFormValues(manualDraft, vllm, [], { template_param_keys: speculativeKeys });
   for (const key of speculativeKeys) assert.equal(values[key], undefined, key);
-  assert.equal(values.max_num_seqs, "", "a key the template does not supply is cleared as before");
-  const clone = buildPayload(cloneIdentity(values), vllm).payload.quick_params_unset as string[];
-  for (const key of speculativeKeys) assert.ok(!clone.includes(key), key);
+  assert.equal(values.max_num_seqs, "", "a key the template does not supply is blank as before");
+  const clonePayload = buildPayload(cloneIdentity(values), vllm).payload;
+  const cloneNoInherit = (clonePayload.quick_params_no_inherit as string[] | undefined) ?? [];
+  const cloneUnset = (clonePayload.quick_params_unset as string[] | undefined) ?? [];
+  for (const key of speculativeKeys) {
+    assert.ok(!cloneNoInherit.includes(key), key);
+    assert.ok(!cloneUnset.includes(key), key);
+  }
   values.max_model_len = 4096;
   const edit = editPayload(values, [], vllm, [], { request: manualDraft, locked: identity }) as Record<string, unknown>;
   assert.equal((edit.quick_params as Record<string, unknown>).max_model_len, 4096);
-  for (const key of speculativeKeys) assert.ok(!(edit.quick_params_unset as string[]).includes(key), key);
+  for (const key of speculativeKeys) {
+    assert.ok(!((edit.quick_params_no_inherit as string[] | undefined) ?? []).includes(key), key);
+    assert.ok(!((edit.quick_params_unset as string[] | undefined) ?? []).includes(key), key);
+  }
 });
 
 test("a key the template supplies is still removed when the deployer clears it", () => {
@@ -103,12 +116,51 @@ test("a key the template supplies is still removed when the deployer clears it",
   assert.ok((edit.quick_params_unset as string[]).includes("speculative_algorithm"));
 });
 
-test("a clone still removes a template parameter the deployment removed", () => {
+test("a clone still suppresses a template parameter the deployment removed", () => {
   // The deployer cleared the template's reasoning parser when creating, so the
   // template snapshot no longer supplies it; a clone reads the template again.
   const values = draftToFormValues(manualDraft, vllm, [], { template_param_keys: speculativeKeys });
-  const unset = buildPayload(cloneIdentity(values), vllm).payload.quick_params_unset as string[];
-  assert.ok(unset.includes("reasoning_parser"));
+  const clonePayload = buildPayload(cloneIdentity(values), vllm).payload;
+  assert.ok((clonePayload.quick_params_no_inherit as string[]).includes("reasoning_parser"));
+  assert.ok(!((clonePayload.quick_params_unset as string[] | undefined) ?? []).includes("reasoning_parser"));
+});
+
+test("editing or cloning a deployment to add speculative-config or single-key extra_args emits no quick_params_unset", () => {
+  const baseRequest = { ...manualDraft, extra_args: "--block-size 1024" };
+  const addedArgs = `--block-size 1024 --speculative-config '{"method":"mtp","num_speculative_tokens":3}' --max-num-seqs 8`;
+  const baselineValues = draftToFormValues(baseRequest, vllm);
+  const editedValues = { ...baselineValues, extra_args: addedArgs };
+
+  const baseEdit = editPayload(baselineValues, [], vllm, [], { request: baseRequest, locked: identity })!;
+  const nextEdit = editPayload(editedValues, [], vllm, [], { request: baseRequest, locked: identity })!;
+  assert.equal(nextEdit.extra_args, addedArgs);
+  assert.equal(nextEdit.quick_params_unset, undefined);
+  for (const key of [...speculativeKeys, "max_num_seqs"])
+    assert.ok((nextEdit.quick_params_no_inherit as string[]).includes(key), key);
+  assert.deepEqual(payloadChanges(baseEdit, nextEdit), ["extra_args"]);
+
+  const clone = buildPayload(cloneIdentity(editedValues), vllm).payload;
+  assert.equal(clone.extra_args, addedArgs);
+  assert.equal(clone.quick_params_unset, undefined);
+  for (const key of [...speculativeKeys, "max_num_seqs"])
+    assert.ok((clone.quick_params_no_inherit as string[]).includes(key), key);
+});
+
+test("clearing an initially-omitted numeric or select control to null/undefined keeps it in quick_params_no_inherit", () => {
+  const baselineValues = draftToFormValues(manualDraft, vllm);
+  const baseEdit = editPayload(baselineValues, [], vllm, [], { request: manualDraft, locked: identity })!;
+  const clearedValues = { ...baselineValues, max_num_seqs: null, quantization: undefined };
+
+  const nextEdit = editPayload(clearedValues, [], vllm, [], { request: manualDraft, locked: identity })!;
+  assert.equal(nextEdit.quick_params_unset, undefined);
+  assert.ok((nextEdit.quick_params_no_inherit as string[]).includes("max_num_seqs"));
+  assert.ok((nextEdit.quick_params_no_inherit as string[]).includes("quantization"));
+  assert.deepEqual(payloadChanges(baseEdit, nextEdit), []);
+
+  const clone = buildPayload(cloneIdentity(clearedValues), vllm).payload;
+  assert.equal(clone.quick_params_unset, undefined);
+  assert.ok((clone.quick_params_no_inherit as string[]).includes("max_num_seqs"));
+  assert.ok((clone.quick_params_no_inherit as string[]).includes("quantization"));
 });
 
 // A deployment on the disk tier whose request does not store the thread counts.

@@ -22,7 +22,7 @@
       "enable_request_metrics": true,
       "kv_cache_dtype": "auto"
     },
-    "quick_params_unset": [
+    "quick_params_no_inherit": [
       "quantization",
       "rope_scaling",
       "trust_remote_code",

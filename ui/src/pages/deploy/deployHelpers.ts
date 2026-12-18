@@ -13,6 +13,7 @@ import {
   domesticPartitionCapability,
   readyPartitionCapability,
 } from "../../components/partitionCapabilities.ts";
+import { draftOmittedParamKeysField } from "./deployDraftValues";
 import { visibleParamSpecs } from "./deployParamApplicability";
 import { buildPdPlacement, pdActive, unitsPlacementAuto } from "./deployPd";
 import { paramsOfValue } from "../yieldPolicy/model";
@@ -120,7 +121,7 @@ export function projectDraft(
   v: Record<string, unknown>,
   profile?: EngineProfile,
   modalities: string[] = [],
-): { quick: Record<string, unknown>; unset: string[] } {
+): { quick: Record<string, unknown>; unset: string[]; noInherit: string[] } {
   const engine = String(v.engine || profile?.name || "");
   const published = visibleParamSpecs(profile, engine, modalities);
   const tiers = kvTierSpecs(published);
@@ -129,15 +130,19 @@ export function projectDraft(
   // The disk tier depends on the memory tier - the same dependency the server
   // validates - so a memory tier that is off takes the disk keys with it.
   const diskOn = memoryOn && Boolean(tiers.disk && v[diskTierKey]);
+  const draftOmitted = new Set(
+    Array.isArray(v[draftOmittedParamKeysField]) ? (v[draftOmittedParamKeysField] as string[]) : [],
+  );
   const quick: Record<string, unknown> = {};
   const unset = new Set<string>();
+  const noInherit = new Set<string>();
   for (const spec of published) {
     const { key } = spec;
     if (key === memoryTierKey && !memoryOn) continue;
     if ((key === diskTierKey || companions.has(key)) && !diskOn) continue;
     const value = v[key];
-    if (value === "") {
-      unset.add(key);
+    if (value === "" || (value == null && draftOmitted.has(key))) {
+      (draftOmitted.has(key) ? noInherit : unset).add(key);
       continue;
     }
     if (value == null) continue;
@@ -173,7 +178,8 @@ export function projectDraft(
       unset.add(key);
     }
   }
-  return { quick, unset: [...unset] };
+  for (const key of unset) noInherit.delete(key);
+  return { quick, unset: [...unset], noInherit: [...noInherit] };
 }
 
 // buildQuickParams projects the form onto the parameter dictionary: every
@@ -195,7 +201,7 @@ export function buildPayload(
   profile?: EngineProfile,
   modalities: string[] = [],
 ) {
-  const { quick, unset } = projectDraft(v, profile, modalities);
+  const { quick, unset, noInherit } = projectDraft(v, profile, modalities);
   const placement: Record<string, unknown> = {};
   // A multi-node or PD draft the platform places states no node and no card:
   // only how big each rank is (tp/pp, the PD role's units and TP).
@@ -291,6 +297,7 @@ export function buildPayload(
     payload.start_timeout_sec = Math.round(startTimeout);
   if (Object.keys(quick).length) payload.quick_params = quick;
   if (unset.length) payload.quick_params_unset = unset;
+  if (noInherit.length) payload.quick_params_no_inherit = noInherit;
   if (Object.keys(placement).length) payload.placement = placement;
   if (unitsAuto) payload.placement_mode = "auto";
   if (v.nnodes != null) payload.nnodes = v.nnodes;

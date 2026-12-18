@@ -321,7 +321,7 @@ function serveSpeculativeDraft(keyList: "template_param_keys" | "extra_arg_param
 }
 
 for (const keyList of ["template_param_keys", "extra_arg_param_keys"] as const) {
-  test(`a clone keeps the shared flag declared by ${keyList} and clears unrelated missing keys`, async () => {
+  test(`a clone keeps the shared flag declared by ${keyList} and omits defaults on unrelated missing keys`, async () => {
     const source = serveSpeculativeDraft(keyList);
     const user = await loaded("/deploy?from=5");
     await waitFor(() => assert.ok(calls.evaluate.length > 0));
@@ -330,7 +330,8 @@ for (const keyList of ["template_param_keys", "extra_arg_param_keys"] as const) 
     await user.click(createButton);
     await waitFor(() => assert.equal(calls.creates.length, 1));
     for (const request of [calls.evaluate.at(-1)!, calls.creates[0]]) {
-      assert.deepEqual(request.quick_params_unset, ["enable_prefix_caching", "max_num_seqs"]);
+      assert.deepEqual(request.quick_params_no_inherit, ["enable_prefix_caching", "max_num_seqs"]);
+      assert.equal(request.quick_params_unset, undefined);
       assert.equal(request.extra_args ?? "", source.deployment.extra_args);
     }
   });
@@ -341,8 +342,9 @@ test("editing a deployment with MTP in extra_args keeps its command through eval
   const user = await loaded();
   await waitFor(() => assert.ok(calls.evaluate.length > 0, "an edit preview was sent"));
   assert.equal(reviewButton().disabled, true, "opening the draft changes nothing");
-  const expectedUnset = ["enable_prefix_caching", "max_num_seqs"];
-  assert.deepEqual(calls.evaluate[0].quick_params_unset, expectedUnset);
+  const expectedNoInherit = ["enable_prefix_caching", "max_num_seqs"];
+  assert.deepEqual(calls.evaluate[0].quick_params_no_inherit, expectedNoInherit);
+  assert.equal(calls.evaluate[0].quick_params_unset, undefined);
   await user.clear(replicasInput());
   await user.type(replicasInput(), "3");
   await waitFor(() => assert.equal(reviewButton().disabled, false));
@@ -352,7 +354,79 @@ test("editing a deployment with MTP in extra_args keeps its command through eval
   await waitFor(() => assert.equal(calls.saves.length, 1));
   for (const request of [calls.evaluate.at(-1)!, calls.dryRuns[0].body.deployment, calls.saves[0].body.deployment]) {
     assert.equal(request.extra_args, source.deployment.extra_args);
-    assert.deepEqual(request.quick_params_unset, expectedUnset);
+    assert.deepEqual(request.quick_params_no_inherit, expectedNoInherit);
+    assert.equal(request.quick_params_unset, undefined);
     assert.deepEqual(request.quick_params, source.deployment.quick_params);
+  }
+});
+
+// GWKS-1125: editing or cloning a deployment that had only --block-size 1024
+// and newly adding --speculative-config or --max-num-seqs in extra_args must
+// send untouched empty controls in quick_params_no_inherit, never quick_params_unset.
+test("editing a deployment to add speculative-config and single-key flags in extra_args submits without quick_params_unset", async () => {
+  const vllm = engineProfiles.find((profile) => profile.name === "vllm")!;
+  const speculative = vllm.param_specs!.filter((spec) => spec.flag === "--speculative-config");
+  const profile: EngineProfile = engineProfile;
+  stub("engines", async () => list([{ ...profile, param_specs: [...(profile.param_specs ?? []), ...speculative] }]));
+  const source = draft();
+  source.deployment.extra_args = "--block-size 1024";
+  draftAnswer = async () => source;
+
+  const user = await loaded();
+  await waitFor(() => assert.ok(calls.evaluate.length > 0));
+  assert.equal(calls.evaluate[0].quick_params_unset, undefined);
+  assert.deepEqual(calls.evaluate[0].quick_params_no_inherit, [
+    "enable_prefix_caching", "max_num_seqs", "speculative_algorithm", "speculative_draft_model", "speculative_tokens",
+  ]);
+
+  const extraArgsInput = document.getElementById("extra_args") as HTMLTextAreaElement;
+  assert.ok(extraArgsInput, "extra_args input must be mounted");
+  const addedArgs = `--block-size 1024 --speculative-config '{"method":"mtp","num_speculative_tokens":3}' --max-num-seqs 8`;
+  await user.clear(extraArgsInput);
+  await user.type(extraArgsInput, addedArgs.replace(/\{/g, "{{").replace(/\[/g, "[["));
+
+  await waitFor(() => assert.equal(reviewButton().disabled, false));
+  await waitFor(() => assert.equal(calls.evaluate.at(-1)?.extra_args, addedArgs));
+  await user.click(reviewButton());
+  const dialog = await screen.findByRole("dialog");
+  await user.click(within(dialog).getByRole("button", { name: deployLocale.edit.ok.save }));
+  await waitFor(() => assert.equal(calls.saves.length, 1));
+  for (const request of [calls.evaluate.at(-1)!, calls.dryRuns[0].body.deployment, calls.saves[0].body.deployment]) {
+    assert.equal(request.extra_args, addedArgs);
+    assert.equal(request.quick_params_unset, undefined);
+    assert.deepEqual(request.quick_params_no_inherit, [
+      "enable_prefix_caching", "max_num_seqs", "speculative_algorithm", "speculative_draft_model", "speculative_tokens",
+    ]);
+  }
+});
+
+test("cloning a deployment and adding speculative-config in extra_args submits without quick_params_unset", async () => {
+  const vllm = engineProfiles.find((profile) => profile.name === "vllm")!;
+  const speculative = vllm.param_specs!.filter((spec) => spec.flag === "--speculative-config");
+  const profile: EngineProfile = engineProfile;
+  stub("engines", async () => list([{ ...profile, param_specs: [...(profile.param_specs ?? []), ...speculative] }]));
+  const source = draft();
+  source.deployment.extra_args = "--block-size 1024";
+  draftAnswer = async () => source;
+
+  const user = await loaded("/deploy?from=5");
+  await waitFor(() => assert.ok(calls.evaluate.length > 0));
+  const extraArgsInput = document.getElementById("extra_args") as HTMLTextAreaElement;
+  assert.ok(extraArgsInput, "extra_args input must be mounted");
+  const addedArgs = `--block-size 1024 --speculative-config '{"method":"mtp","num_speculative_tokens":3}'`;
+  await user.clear(extraArgsInput);
+  await user.type(extraArgsInput, addedArgs.replace(/\{/g, "{{").replace(/\[/g, "[["));
+
+  await waitFor(() => assert.equal(calls.evaluate.at(-1)?.extra_args, addedArgs));
+  const createButton = screen.getByRole("button", { name: deployLocale.page.deploy }) as HTMLButtonElement;
+  await waitFor(() => assert.equal(createButton.disabled, false));
+  await user.click(createButton);
+  await waitFor(() => assert.equal(calls.creates.length, 1));
+  for (const request of [calls.evaluate.at(-1)!, calls.creates[0]]) {
+    assert.equal(request.extra_args, addedArgs);
+    assert.equal(request.quick_params_unset, undefined);
+    assert.deepEqual(request.quick_params_no_inherit, [
+      "enable_prefix_caching", "max_num_seqs", "speculative_algorithm", "speculative_draft_model", "speculative_tokens",
+    ]);
   }
 });

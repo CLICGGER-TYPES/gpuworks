@@ -136,6 +136,10 @@ func TestEvaluateCollectsFieldErrorsInsteadOfRejecting(t *testing.T) {
 			body: fmt.Sprintf(`{"model_id":%d,"node_uuid":"field-errors-node","engine":"vllm","quick_params_unset":["not_a_key"]}`, model.ID),
 			want: dto.FieldError{Field: "quick_params_unset", Code: ErrorFieldInvalid},
 		},
+		"unknown quick_params_no_inherit key": {
+			body: fmt.Sprintf(`{"model_id":%d,"node_uuid":"field-errors-node","engine":"vllm","quick_params_no_inherit":["not_a_key"]}`, model.ID),
+			want: dto.FieldError{Field: "quick_params_no_inherit", Code: ErrorFieldInvalid},
+		},
 		"omni json parameter is not valid json": {
 			body: fmt.Sprintf(`{"model_id":%d,"node_uuid":"field-errors-node","engine":"vllm","quick_params":{"limit_mm_per_prompt":"{bad"}}`, model.ID),
 			want: dto.FieldError{Field: "limit_mm_per_prompt", Code: ErrorQuickParamJSON, Params: map[string]any{"key": "limit_mm_per_prompt"}},

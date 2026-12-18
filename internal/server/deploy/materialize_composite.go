@@ -291,8 +291,33 @@ func firstFlag(args []string, flags map[string]struct{}) (string, string, bool) 
 	return "", "", false
 }
 
-func removeUnsetTemplateFlags(engine Engine, args []string, affected, fullyUnset, unset map[string]struct{}) ([]string, error) {
-	if len(affected) == 0 {
+// templateSuppressedKeys combines explicit unset keys with NoInherit keys that
+// are not overridden by explicit quick_params, extra_args, or stored Base.
+func templateSuppressedKeys(unset, noInherit map[string]struct{}, explicit, extraParams, base map[string]any) map[string]struct{} {
+	if len(noInherit) == 0 {
+		return unset
+	}
+	out := make(map[string]struct{}, len(unset)+len(noInherit))
+	for key := range unset {
+		out[key] = struct{}{}
+	}
+	for key := range noInherit {
+		if _, stated := explicit[key]; stated {
+			continue
+		}
+		if _, stated := extraParams[key]; stated {
+			continue
+		}
+		if _, stored := base[key]; stored {
+			continue
+		}
+		out[key] = struct{}{}
+	}
+	return out
+}
+
+func removeUnsetTemplateFlags(engine Engine, args []string, affected, fullyUnset, fullySuppressed, unset map[string]struct{}) ([]string, error) {
+	if len(affected) == 0 && len(fullySuppressed) == 0 {
 		return args, nil
 	}
 	out := make([]string, 0, len(args))
@@ -300,18 +325,31 @@ func removeUnsetTemplateFlags(engine Engine, args []string, affected, fullyUnset
 	for index := 0; index < len(args); index++ {
 		flag, inline, hasInline := splitInlineFlag(args[index])
 		canonical := normalizeLongFlag(flag)
-		if _, ok := affected[canonical]; !ok {
+		_, inAffected := affected[canonical]
+		_, inSuppressed := fullySuppressed[canonical]
+		if !inAffected && !inSuppressed {
 			out = append(out, args[index])
 			continue
 		}
+		rawTokens := args[index : index+1]
 		value := inline
 		if !hasInline && index+1 < len(args) {
+			rawTokens = args[index : index+2]
 			index++
 			value = args[index]
 		}
-		_, all := fullyUnset[canonical]
-		if !all || !unsetter.CanUnsetTemplateFlag(canonical, value) {
-			return nil, unsetConflict(firstUnsetKeyForFlag(engine.Name(), canonical, unset), canonical, "template_args", value)
+		if inAffected {
+			_, all := fullyUnset[canonical]
+			if (!all && !inSuppressed) || !unsetter.CanUnsetTemplateFlag(canonical, value) {
+				return nil, unsetConflict(firstUnsetKeyForFlag(engine.Name(), canonical, unset), canonical, "template_args", value)
+			}
+			continue
+		}
+		// Pure NoInherit suppression drops removable platform composite flags
+		// (so a clone does not revive a disabled tier) while leaving opaque
+		// flags verbatim without error.
+		if !unsetter.CanUnsetTemplateFlag(canonical, value) {
+			out = append(out, rawTokens...)
 		}
 	}
 	return out, nil
