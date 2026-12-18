@@ -208,6 +208,17 @@ func TestNativePermanentlyMissingTokenizerFailsRunWithCodedErrorWhileClusterKeep
 	}
 }
 
+// openOfflineImageStream mirrors the consumer read-path mapping for an offline
+// image stream via Materials.OpenStream, returning 503 MATERIAL_NOT_ON_THIS_MEMBER
+// when no holder answers (ADR 0148 decision 5).
+func openOfflineImageStream(ctx context.Context, m *memberdata.Materials, digest string, size int64, timeouts memberdata.StreamTimeouts) (io.ReadCloser, int64, error) {
+	body, length, err := m.OpenStream(ctx, memberdata.Ref{Class: memberdata.ClassOfflineImage, Name: digest, SHA256: digest, Size: size}, timeouts)
+	if err != nil && memberdata.FetchFailed(err) {
+		return nil, 0, messages.MaterialNotOnThisMember(string(memberdata.ClassOfflineImage), digest)
+	}
+	return body, length, err
+}
+
 // Offline-image reads stream directly from a holder without waiting for a full
 // local download, enforce the per-read idle deadline, and answer retryable 503
 // MATERIAL_NOT_ON_THIS_MEMBER when no holder answers (ADR 0148 decision 5).

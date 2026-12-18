@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"io"
 	"path/filepath"
 
 	"gpuworks.ai/gpuworks/internal/server/api"
@@ -47,15 +46,4 @@ func benchmarkDetailFetcher(m *memberdata.Materials) func(ctx context.Context, n
 		}
 		return err
 	}
-}
-
-// openOfflineImageStream opens a direct forwarded stream for an offline image
-// blob without waiting for a full local download, mapping unavailable holder
-// outcomes to 503 MATERIAL_NOT_ON_THIS_MEMBER (ADR 0148 decision 5).
-func openOfflineImageStream(ctx context.Context, m *memberdata.Materials, digest string, size int64, timeouts memberdata.StreamTimeouts) (io.ReadCloser, int64, error) {
-	body, length, err := m.OpenStream(ctx, memberdata.Ref{Class: memberdata.ClassOfflineImage, Name: digest, SHA256: digest, Size: size}, timeouts)
-	if err != nil && memberdata.FetchFailed(err) {
-		return nil, 0, messages.MaterialNotOnThisMember(string(memberdata.ClassOfflineImage), digest)
-	}
-	return body, length, err
 }
