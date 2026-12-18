@@ -443,10 +443,13 @@ type GPUHolding struct {
 	OwnerAccountID uint
 }
 
-// GPUTimeSnapshot reads the card-time sampler's view.
-func (s *Store) GPUTimeSnapshot() (GPUTimeSnapshot, error) {
-	db := s.reader()
+// GPUTimeSnapshot reads the card-time sampler's view under ctx.
+func (s *Store) GPUTimeSnapshot(ctx context.Context) (GPUTimeSnapshot, error) {
 	var out GPUTimeSnapshot
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
+	db := s.reader().WithContext(ctx)
 	var nodes []Node
 	if err := acrossTenants(db).db.Select("ID", "UUID").Where("state = ?", NodeStateOnline).Find(&nodes).Error; err != nil {
 		return out, err

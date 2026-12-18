@@ -156,15 +156,16 @@ peer_relay:
 
 控制面集群的成员上，保存与「立即重启」都回 409 `SERVER_SETTING_PER_MEMBER`：监听地址和重启是每个成员自己的，要在该成员的主机上改它的 `server.yaml`，再逐台重启成员（见[控制面集群的行为与边界](../explanation/control-plane-cluster.md#边界)）。
 
-### 控制面集群上的更新与出站设置
+### 控制面集群上的集群级设置
 
-`update_channel`、`auto_check_updates`、`usage_report`、`outbound_restrict_private_hosts` 与 `outbound_allow_private_hosts` 在控制面集群上是全集群一份，存在复制数据库里，不读各成员的 `server.yaml`：
+`update_channel`、`auto_check_updates`、`usage_report`、`outbound_restrict_private_hosts`、`outbound_allow_private_hosts`、`auth`（对应设置键 `auth_policy`）以及 `session_idle_timeout` / `session_max_lifetime`（对应设置键 `session_policy`）在控制面集群上是全集群一份，存在复制数据库里，不读各成员的 `server.yaml`：
 
 - 集群里还没有某一项时，当时的 leader 用它自己 `server.yaml` 里的值写入（新建的集群由创建它的成员写入），已有的项不覆盖。写入之前，每个成员按自己的 `server.yaml` 生效。
-- 设置页对这几项的修改经任何成员保存都写进复制库，不改任何成员的 `server.yaml`；保存它的成员立即生效，其余成员最多 5 秒后跟上。读不到复制库时沿用正在生效的值。
+- 设置页或管理 API（其中登录策略与会话时长为 `PUT /api/v1/settings/auth_policy` 与 `PUT /api/v1/settings/session_policy`）对这几项的修改经任何成员保存都写进复制库，不改任何成员的 `server.yaml`；保存它的成员立即生效，其余成员最多 5 秒后跟上。读不到复制库时沿用正在生效的值。
 - 成员启动时，自己 `server.yaml` 里的值与集群的不同时，日志记一行 `WARN` 的 `server.yaml settings differ from the cluster's`，`settings` 列出不同的键（不含值）；这时生效的是集群的值。
 - 出站策略全集群一份，所以每个成员都要能经同一个代理出网，内网放行名单对每个成员都成立。
 - 自动检查在集群上只检查、只提示新版本，不升级任何成员：集群用 `gpuworks cluster upgrade` 升级。
+- `plugins` 与 `storage_denied_paths` 涉及各成员主机上的本地文件与目录，在集群上保持按成员在各自的 `server.yaml` 里配置。
 
 「监听地址」只表示 server 在本机绑定哪些地址；节点、用户和客户端实际用哪个地址连过来是他们自己的
 选择——域名、反代或 NAT 转发到监听地址都可以，server 不关心也不记录。改节点接入监听地址会影响

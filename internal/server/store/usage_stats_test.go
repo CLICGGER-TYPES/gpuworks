@@ -283,7 +283,7 @@ func TestGPUTimeSnapshotReadsTheHeldCards(t *testing.T) {
 	if err := acrossTenants(st.db).db.Exec(`DELETE FROM deployments WHERE id = ?`, gone.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	snap, err := st.GPUTimeSnapshot()
+	snap, err := st.GPUTimeSnapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,5 +304,14 @@ func TestGPUTimeSnapshotReadsTheHeldCards(t *testing.T) {
 	}
 	if g := byDep[gone.ID]; g.TenantID != 0 || g.OwnerAccountID != 0 || g.VRAMLimitBytes != 0 {
 		t.Fatalf("the holding of a deployment gone = %+v, want no tenant", g)
+	}
+}
+
+func TestGPUTimeSnapshotHonorsCanceledContext(t *testing.T) {
+	st := newTestStore(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := st.GPUTimeSnapshot(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("GPUTimeSnapshot with canceled ctx = %v, want context.Canceled", err)
 	}
 }

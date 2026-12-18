@@ -65,8 +65,11 @@ func (o *opsStats) meteringMinute(ctx context.Context) {
 			"lead_ms", lead, "key_ms", key)
 	}
 	minute := store.MeteringMinute{Writer: o.tokens.id, NowMS: at.UnixMilli(), LiveSinceMS: o.liveSinceMS, MinuteMS: key}
-	snap, err := o.term.GPUTimeSnapshot()
+	snap, err := o.term.GPUTimeSnapshot(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		o.log.Warn("card time sample failed; the minute is not counted", "err", err)
 	} else {
 		held := readHeldCards(snap)

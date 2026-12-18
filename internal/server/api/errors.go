@@ -567,6 +567,10 @@ const (
 // members are restarted one at a time (ADR 0120 decision 6.4).
 const ErrorServerSettingPerMember = "SERVER_SETTING_PER_MEMBER"
 
+// ErrorServerSettingReadOnly refuses a write to a server.yaml-backed setting
+// on a single server started without server.yaml, where changes cannot persist.
+const ErrorServerSettingReadOnly = "SERVER_SETTING_READ_ONLY"
+
 // ErrorExperienceClusterMember refuses every experience environment route on
 // a member of a control plane cluster ({reason}: cluster_member): its process
 // and data would live on whichever member served the request and stay there

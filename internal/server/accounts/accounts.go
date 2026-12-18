@@ -119,11 +119,12 @@ var sourceName = regexp.MustCompile(`^[a-z][a-z0-9_]{1,31}$`)
 // declared while the extensions start, before any request; afterwards the
 // registry is only read.
 type Registry struct {
-	st        Store
-	provision string
-	owner     map[string]string
-	entries   []Offered
-	log       *slog.Logger
+	st          Store
+	provision   string
+	provisionFn func() string
+	owner       map[string]string
+	entries     []Offered
+	log         *slog.Logger
 }
 
 // NewRegistry is the registry of a server whose site policy for unlinked
@@ -135,6 +136,21 @@ func NewRegistry(st Store, provision string, log *slog.Logger) *Registry {
 		provision = serverconfig.ProvisionAuto
 	}
 	return &Registry{st: st, provision: provision, owner: map[string]string{}, log: log}
+}
+
+// SetProvisionReader supplies a live reader of auth.external.provision so a
+// cluster member follows the replicated auth_policy setting without restart.
+func (r *Registry) SetProvisionReader(read func() string) {
+	r.provisionFn = read
+}
+
+func (r *Registry) currentProvision() string {
+	if r.provisionFn != nil {
+		if p := r.provisionFn(); p != "" {
+			return p
+		}
+	}
+	return r.provision
 }
 
 // Declare claims sources for owner. A name belongs to one owner; claiming one
@@ -296,7 +312,7 @@ func refused(source, label string, cause error) SignInOutcome {
 // An account is never found by username or email, and a sign-in never renames
 // one: the username changes only through Upsert.
 func (a *Accounts) SignIn(source, subject string, p Profile, handle string) (string, error) {
-	return a.signIn(source, subject, p, handle, a.r.provision != serverconfig.ProvisionExisting)
+	return a.signIn(source, subject, p, handle, a.r.currentProvision() != serverconfig.ProvisionExisting)
 }
 
 // SignInWithoutProvisioning is SignIn for an identity that is linked

@@ -252,7 +252,7 @@ func TestOpsStatsSamplesCardTime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := ops.sampleGPUTime(now, time.Minute); err != nil {
+	if err := ops.sampleGPUTime(t.Context(), now, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	times, capacity := ops.gpuTimes.Take()
@@ -272,7 +272,7 @@ func TestOpsStatsSamplesCardTime(t *testing.T) {
 	if err := ops.SetRetention(r); err != nil {
 		t.Fatal(err)
 	}
-	if err := ops.sampleGPUTime(now, time.Minute); err != nil {
+	if err := ops.sampleGPUTime(t.Context(), now, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	if tt, _ := ops.gpuTimes.Take(); len(tt) != 0 {
@@ -394,7 +394,7 @@ func TestOpsStatsCountsAHeldCardAsSchedulableOnlyWhenAnOperatorEnabledIt(t *test
 					t.Fatal(err)
 				}
 			}
-			if err := ops.sampleGPUTime(now, time.Minute); err != nil {
+			if err := ops.sampleGPUTime(t.Context(), now, time.Minute); err != nil {
 				t.Fatal(err)
 			}
 			_, capacity := ops.gpuTimes.Take()

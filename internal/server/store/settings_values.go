@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
@@ -59,6 +60,10 @@ func CheckSettingValue(key SettingKey, raw string) error {
 		_, err = decodeSecurityPolicy(raw)
 	case SettingAccessAddress:
 		_, err = decodeAccessAddress(raw)
+	case SettingAuthPolicy:
+		_, err = auth.DecodePolicySetting(raw)
+	case SettingSessionPolicy:
+		_, err = auth.DecodeSessionPolicySetting(raw)
 	}
 	if err != nil {
 		return InvalidSettingError(key, err)

@@ -56,8 +56,12 @@ func newLog() (*slog.Logger, *logLines) {
 	return slog.New(slog.NewTextHandler(lines, nil)), lines
 }
 
-var yaml = Values{UpdateChannel: "release", AutoCheckUpdates: true, UsageReport: true,
-	Outbound: OutboundPolicy{RestrictPrivateHosts: true, AllowPrivateHosts: []string{"registry.internal"}}}
+var yaml = Values{
+	UpdateChannel: "release", AutoCheckUpdates: true, UsageReport: true,
+	Outbound: OutboundPolicy{RestrictPrivateHosts: true, AllowPrivateHosts: []string{"registry.internal"}},
+	Auth:     AuthPolicy{LocalPassword: serverconfig.LocalPasswordLocalAdmin, ExternalProvision: serverconfig.ProvisionExisting},
+	Session:  SessionPolicy{IdleTimeout: 2 * time.Hour, MaxLifetime: 72 * time.Hour},
+}
 
 // member is one member's settings over st, with its own followed group.
 func member(st *store.Store, local Values, log *slog.Logger) (*Settings, *replicated.Group) {
@@ -101,6 +105,8 @@ func TestAClusterWithoutTheRowsActsOnServerYAMLUntilTheLeaderSeedsThem(t *testin
 	want := map[store.SettingKey]string{
 		store.SettingUpdateChannel: `"release"`, store.SettingAutoCheckUpdates: `true`, store.SettingUsageReport: `true`,
 		store.SettingOutboundPolicy: `{"restrict_private_hosts":true,"allow_private_hosts":["registry.internal"]}`,
+		store.SettingAuthPolicy:     `{"local_password":"local_admin","external_provision":"existing"}`,
+		store.SettingSessionPolicy:  `{"idle_timeout":"2h0m0s","max_lifetime":"72h0m0s"}`,
 	}
 	if got := rows(t, st); !maps.Equal(got, want) {
 		t.Fatalf("seeded = %v\nwant %v", got, want)
@@ -122,15 +128,20 @@ func TestAMemberWhoseServerYAMLDiffersWarnsOnceAndFollowsTheCluster(t *testing.T
 	_, g := member(st, yaml, slog.New(slog.DiscardHandler))
 	g.Seed(context.Background(), st)
 	log, lines := newLog()
-	local := Values{UpdateChannel: "nightly", AutoCheckUpdates: true, UsageReport: false,
-		Outbound: OutboundPolicy{RestrictPrivateHosts: true, AllowPrivateHosts: []string{"10.9.9.9"}}}
+	local := Values{
+		UpdateChannel: "nightly", AutoCheckUpdates: true, UsageReport: false,
+		Outbound: OutboundPolicy{RestrictPrivateHosts: true, AllowPrivateHosts: []string{"10.9.9.9"}},
+		Auth:     AuthPolicy{LocalPassword: serverconfig.LocalPasswordAll, ExternalProvision: serverconfig.ProvisionAuto},
+		Session:  SessionPolicy{IdleTimeout: 30 * time.Minute, MaxLifetime: 24 * time.Hour},
+	}
 	s, _ := member(st, local, log)
 	if got := s.Current(); !equal(got, yaml) {
 		t.Fatalf("acts on %+v, want %+v", got, yaml)
 	}
 	warns := lines.lines("WARN")
-	if len(warns) != 1 || !strings.Contains(warns[0], "settings=\"[update_channel usage_report outbound_policy]\"") ||
-		strings.Contains(warns[0], "nightly") || strings.Contains(warns[0], "10.9.9.9") || strings.Contains(warns[0], "registry.internal") {
+	if len(warns) != 1 || !strings.Contains(warns[0], "settings=\"[update_channel usage_report outbound_policy auth_policy session_policy]\"") ||
+		strings.Contains(warns[0], "nightly") || strings.Contains(warns[0], "10.9.9.9") || strings.Contains(warns[0], "registry.internal") ||
+		strings.Contains(warns[0], "local_admin") || strings.Contains(warns[0], "30m") {
 		t.Fatalf("warnings = %v", warns)
 	}
 	// The same server.yaml as the cluster's: no warning.
@@ -157,6 +168,12 @@ func TestAMemberFollowsAnotherMembersSave(t *testing.T) {
 	if err := other.ReplaceOutbound(OutboundPolicy{AllowPrivateHosts: []string{}}, revisionOf(yaml.Outbound)); err != nil {
 		t.Fatal(err)
 	}
+	if err := other.SetAuthPolicy(context.Background(), AuthPolicy{LocalPassword: serverconfig.LocalPasswordAll, ExternalProvision: serverconfig.ProvisionAuto}); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.SetSessionPolicy(context.Background(), SessionPolicy{IdleTimeout: 45 * time.Minute, MaxLifetime: 48 * time.Hour}); err != nil {
+		t.Fatal(err)
+	}
 	if got := s.Current().UpdateChannel; got != "release" {
 		t.Fatalf("before a follow = %q", got)
 	}
@@ -166,7 +183,9 @@ func TestAMemberFollowsAnotherMembersSave(t *testing.T) {
 	defer func() { cancel(); <-done }()
 	waitFor(t, func() bool {
 		got := s.Current()
-		return got.UpdateChannel == "nightly" && !got.UsageReport && !got.Outbound.RestrictPrivateHosts
+		return got.UpdateChannel == "nightly" && !got.UsageReport && !got.Outbound.RestrictPrivateHosts &&
+			got.Auth == (AuthPolicy{LocalPassword: serverconfig.LocalPasswordAll, ExternalProvision: serverconfig.ProvisionAuto}) &&
+			got.Session == (SessionPolicy{IdleTimeout: 45 * time.Minute, MaxLifetime: 48 * time.Hour})
 	})
 	// Unrestricted: every private address is allowed (the transport's form).
 	if hosts := s.PrivateHosts(); !slices.Equal(hosts, serverconfig.EffectiveOutboundPrivateHosts(false, []string{})) {
@@ -212,7 +231,8 @@ func revisionOf(p OutboundPolicy) string {
 
 func equal(a, b Values) bool {
 	return a.UpdateChannel == b.UpdateChannel && a.AutoCheckUpdates == b.AutoCheckUpdates && a.UsageReport == b.UsageReport &&
-		a.Outbound.RestrictPrivateHosts == b.Outbound.RestrictPrivateHosts && slices.Equal(a.Outbound.AllowPrivateHosts, b.Outbound.AllowPrivateHosts)
+		a.Outbound.RestrictPrivateHosts == b.Outbound.RestrictPrivateHosts && slices.Equal(a.Outbound.AllowPrivateHosts, b.Outbound.AllowPrivateHosts) &&
+		a.Auth == b.Auth && a.Session == b.Session
 }
 
 func waitFor(t *testing.T, cond func() bool) {
@@ -239,6 +259,13 @@ func TestTheRowsAreTyped(t *testing.T) {
 		{func() (string, error) {
 			return encodeOutboundPolicy(OutboundPolicy{RestrictPrivateHosts: true, AllowPrivateHosts: []string{"10.0.0.0/8"}})
 		}, `{"restrict_private_hosts":true,"allow_private_hosts":["10.0.0.0/8"]}`},
+		{func() (string, error) { return encodeAuthPolicy(AuthPolicy{}) }, `{"local_password":"all","external_provision":"auto"}`},
+		{func() (string, error) {
+			return encodeAuthPolicy(AuthPolicy{LocalPassword: serverconfig.LocalPasswordLocalAdmin, ExternalProvision: serverconfig.ProvisionExisting})
+		}, `{"local_password":"local_admin","external_provision":"existing"}`},
+		{func() (string, error) {
+			return encodeSessionPolicy(SessionPolicy{IdleTimeout: 2 * time.Hour, MaxLifetime: 72 * time.Hour})
+		}, `{"idle_timeout":"2h0m0s","max_lifetime":"72h0m0s"}`},
 	} {
 		if got, err := c.encode(); err != nil || got != c.want {
 			t.Errorf("encoded %s, %v; want %s", got, err, c.want)
@@ -249,6 +276,8 @@ func TestTheRowsAreTyped(t *testing.T) {
 		keyAutoCheckUpdates: func(raw string) error { _, err := decodeSwitch(keyAutoCheckUpdates)(raw); return err },
 		keyUsageReport:      func(raw string) error { _, err := decodeSwitch(keyUsageReport)(raw); return err },
 		keyOutboundPolicy:   func(raw string) error { _, err := decodeOutboundPolicy(raw); return err },
+		keyAuthPolicy:       func(raw string) error { _, err := decodeAuthPolicy(raw); return err },
+		keySessionPolicy:    func(raw string) error { _, err := decodeSessionPolicy(raw); return err },
 	}
 	for _, c := range []struct {
 		key, raw string
@@ -269,6 +298,19 @@ func TestTheRowsAreTyped(t *testing.T) {
 		{keyOutboundPolicy, `{"restrict_private_hosts":false,"allow_private_hosts":null}`, false},
 		{keyOutboundPolicy, `{"restrict_private_hosts":false,"allow_private_hosts":[],"proxy":"x"}`, false},
 		{keyOutboundPolicy, `null`, false},
+		{keyAuthPolicy, `{"local_password":"all","external_provision":"auto"}`, true},
+		{keyAuthPolicy, `{"local_password":"local_admin","external_provision":"existing"}`, true},
+		{keyAuthPolicy, `{"local_password":"all"}`, false},
+		{keyAuthPolicy, `{"local_password":"all","external_provision":"auto","extra":"x"}`, false},
+		{keyAuthPolicy, `{"local_password":"bad","external_provision":"auto"}`, false},
+		{keyAuthPolicy, `null`, false},
+		{keySessionPolicy, `{"idle_timeout":"2h","max_lifetime":"72h"}`, true},
+		{keySessionPolicy, `{"idle_timeout":"0s","max_lifetime":"72h"}`, false},
+		{keySessionPolicy, `{"idle_timeout":"-1h","max_lifetime":"72h"}`, false},
+		{keySessionPolicy, `{"idle_timeout":"2h","max_lifetime":"bad"}`, false},
+		{keySessionPolicy, `{"idle_timeout":"2h"}`, false},
+		{keySessionPolicy, `{"idle_timeout":"2h","max_lifetime":"72h","extra":"1h"}`, false},
+		{keySessionPolicy, `null`, false},
 	} {
 		err := decode[c.key](c.raw)
 		var ve *ValueError
@@ -277,7 +319,7 @@ func TestTheRowsAreTyped(t *testing.T) {
 		}
 	}
 	// The row keys are the store's.
-	for i, key := range []string{keyUpdateChannel, keyAutoCheckUpdates, keyUsageReport, keyOutboundPolicy} {
+	for i, key := range []string{keyUpdateChannel, keyAutoCheckUpdates, keyUsageReport, keyOutboundPolicy, keyAuthPolicy, keySessionPolicy} {
 		if string(store.ServerFileSettingKeys()[i]) != key {
 			t.Errorf("row key %s is not the store's %s", key, store.ServerFileSettingKeys()[i])
 		}

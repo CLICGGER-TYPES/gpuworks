@@ -95,7 +95,7 @@ func (a *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 	// auth.local_password: local_admin keeps the password form for the
 	// administrators the platform cannot lose (ADR 0085 decision 8); checked
 	// after the password, so it tells nothing to anyone else.
-	if a.sessionPolicy.LocalPassword == auth.LocalPasswordLocalAdmin && !u.IsLocalAdmin() {
+	if a.currentSessionPolicy().LocalPassword == auth.LocalPasswordLocalAdmin && !u.IsLocalAdmin() {
 		finish(store.CheckAccepted, time.Now().UTC())
 		a.usageCounters().Inc(usagereport.KindLogin, "failed")
 		writeProductError(w, http.StatusForbidden, ErrorLocalPasswordDisabled,
@@ -115,7 +115,7 @@ func (a *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 // complete, and answers it: the opaque cookie for the browser and a Bearer
 // token for other clients, bound to the same revocable session.
 func (a *apiHandlers) startSession(w http.ResponseWriter, r *http.Request, u *store.User) {
-	policy := a.sessionPolicy.Normalized()
+	policy := a.currentSessionPolicy()
 	credential, session, err := a.d.Store.CreateManagementSession(u, policy.IdleTimeout, policy.MaxLifetime)
 	if err != nil {
 		// Disabled or locked between the password check and the session.
@@ -352,7 +352,7 @@ func (a *apiHandlers) managementAuth(next http.Handler) http.Handler {
 			if !a.requireManagementOrigin(w, r) {
 				return
 			}
-			session, err := a.d.Store.RenewManagementSession(id.claims.SessionID, a.sessionPolicy.Normalized().IdleTimeout)
+			session, err := a.d.Store.RenewManagementSession(id.claims.SessionID, a.currentSessionPolicy().IdleTimeout)
 			if err != nil {
 				a.writeManagementAuthError(w, err)
 				return

@@ -389,14 +389,14 @@ func (a *apiHandlers) getSettings(w http.ResponseWriter, r *http.Request) {
 	delete(out, store.SettingDataRetention.String())
 	// Access address is validated and converged through its own route only.
 	delete(out, store.SettingAccessAddress.String())
-	// The business settings a cluster keeps here instead of server.yaml are
-	// read through their own routes, as on a single server (ADR 0120).
-	for k := range out {
-		if store.IsServerFileSetting(store.SettingKey(k)) {
-			delete(out, k)
-		}
+	// The business settings a cluster keeps here instead of server.yaml that
+	// have their own routes are read through those routes, as on a single
+	// server (ADR 0120).
+	for k := range serverFileSettingRoutes {
+		delete(out, k.String())
 	}
 	out[store.SettingDeploymentPolicy.String()] = deploymentPolicyJSON(m[store.SettingDeploymentPolicy.String()])
+	a.overlayAuthSessionSettings(out)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -530,8 +530,16 @@ func (a *apiHandlers) putSetting(w http.ResponseWriter, r *http.Request) {
 	// This is the one boundary where an untyped key legitimately enters the
 	// store; every in-process caller names a store.Setting* constant instead.
 	if err := setSettingWithWriteRetry(r.Context(), a.d.Store.RuntimeBackend(), func(ctx context.Context) error {
+		if handled, err := a.saveAuthOrSessionSetting(ctx, store.SettingKey(key), body); handled {
+			return err
+		}
 		return a.d.Store.SetBusinessSetting(ctx, store.SettingKey(key), string(body))
 	}, settingsWriteRetryBudget); err != nil {
+		var settingsErr *ServerSettingsError
+		if errors.As(err, &settingsErr) {
+			writeServerSettingsError(w, err)
+			return
+		}
 		a.logSettingWriteError(r, err)
 		writeErr(w, http.StatusInternalServerError, err)
 		return

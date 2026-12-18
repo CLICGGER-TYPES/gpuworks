@@ -115,7 +115,7 @@ func (a *apiHandlers) signInOptions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	local := a.sessionPolicy.Normalized().LocalPassword
+	local := a.currentSessionPolicy().LocalPassword
 	out := dto.SignInOptions{LocalPassword: local, PasswordForm: passwordFormShown, Entries: []dto.SignInEntry{},
 		Refusal: a.signInRefusal(r), Tenant: page}
 	for _, o := range a.d.Extensions.SignIns {
@@ -259,7 +259,7 @@ func (a *apiHandlers) signInComplete(w http.ResponseWriter, r *http.Request) {
 		a.signInFault(fail, "redeem a sign-in ticket", source, err)
 		return
 	}
-	policy := a.sessionPolicy.Normalized()
+	policy := a.currentSessionPolicy()
 	credential, session, err := a.d.Store.CreateManagementSession(u, policy.IdleTimeout, policy.MaxLifetime)
 	// Disabled or locked between the redemption and the session: the same
 	// refusal the redemption would have given.

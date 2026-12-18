@@ -118,6 +118,7 @@
 3. 出站策略全集群一份，意味着每个成员都要能经同一个代理出网、内网放行名单对每个成员都成立（产品负责人决定 4）。
 4. 监听地址（`PUT /api/v1/server/listen`）与重启（`POST /api/v1/server/restart`）是按成员的，在集群上回 409 `SERVER_SETTING_PER_MEMBER`，参数给出应当使用的做法：监听地址在该成员的 `server.yaml` 里改、再按集群文档逐台重启成员（产品负责人决定 5）。
 5. **功能体验环境在集群上不提供**（补充，2026-12-09，GWKS-804；产品负责人 2026-12-09 决定）。体验环境是 server 旁边另起的进程和它自己的数据目录（`<数据目录>/experience`），在集群上只会起在处理请求的那个成员上，换主后设置卡片显示「已关闭」而进程仍在旧成员上运行，再开一次会在新 leader 上起第二套。它是单机演示用的，不复制、不随任期迁移：集群成员上 `GET /api/v1/experience`、`PUT /api/v1/experience/enabled`、`POST /api/v1/experience/reset`、`POST /api/v1/experience/password` 都回 409 `EXPERIENCE_CLUSTER_MEMBER`（`reason` 为 `cluster_member`），什么都不启动；设置页不显示这张卡片。单机行为不变。
+6. **登录策略（`auth`）与会话时长（`session_idle_timeout`、`session_max_lifetime`）在集群上进复制库**（补充，GWKS-1017）。它们决定同一用户在哪个成员上登录与续期，是业务策略而非成员本机事实：在集群上按决策 6.1 同样经 `replicated.Setting[T]` 存为 `auth_policy` 与 `session_policy` 两行设置，由 leader 用自己 `server.yaml` 初始化、各成员每 5 秒跟随、启动时与本机 `server.yaml` 不同记一行 Warn（只列键名），经 `PUT /api/v1/settings/auth_policy` 与 `PUT /api/v1/settings/session_policy` 保存一次全员生效；单机仍由 `server.yaml` 持有。`auth` 节当前只含登录策略字段（`local_password`、`external.provision`），不含主机本地文件路径；涉及本机文件（如 TLS 证书与私钥 `tls_cert_file`、`tls_key_file`）的键始终保留为按成员配置，不随 `auth_policy` 复制。`plugins` 与 `storage_denied_paths` 指向成员本机文件与目录，保持按成员配置。
 
 ### 7. 数据目录里的每个路径登记为一类，物料经类型化句柄写入
 

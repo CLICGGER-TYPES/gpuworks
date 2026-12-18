@@ -31,7 +31,7 @@ import (
 // localPasswordRefused writes 409 LOCAL_PASSWORD_DISABLED and reports true
 // when this server takes local passwords only from local administrators.
 func (a *apiHandlers) localPasswordRefused(w http.ResponseWriter) bool {
-	if a.sessionPolicy.Normalized().LocalPassword != auth.LocalPasswordLocalAdmin {
+	if a.currentSessionPolicy().LocalPassword != auth.LocalPasswordLocalAdmin {
 		return false
 	}
 	writeProductError(w, http.StatusConflict, ErrorLocalPasswordDisabled,

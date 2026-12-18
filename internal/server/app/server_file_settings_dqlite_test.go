@@ -29,9 +29,24 @@ func TestServerFileSettingsSavedThroughOneMemberAreEnforcedByEveryMember(t *test
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	locals := []clustersettings.Values{
-		{UpdateChannel: "release", AutoCheckUpdates: true, Outbound: clustersettings.OutboundPolicy{RestrictPrivateHosts: true, AllowPrivateHosts: []string{"10.1.0.0/16"}}},
-		{UpdateChannel: "nightly", Outbound: clustersettings.OutboundPolicy{AllowPrivateHosts: []string{}}},
-		{UpdateChannel: "beta", UsageReport: true, Outbound: clustersettings.OutboundPolicy{RestrictPrivateHosts: true, AllowPrivateHosts: []string{"10.3.0.0/16"}}},
+		{
+			UpdateChannel: "release", AutoCheckUpdates: true,
+			Outbound: clustersettings.OutboundPolicy{RestrictPrivateHosts: true, AllowPrivateHosts: []string{"10.1.0.0/16"}},
+			Auth:     clustersettings.AuthPolicy{LocalPassword: serverconfig.LocalPasswordLocalAdmin, ExternalProvision: serverconfig.ProvisionExisting},
+			Session:  clustersettings.SessionPolicy{IdleTimeout: 2 * time.Hour, MaxLifetime: 48 * time.Hour},
+		},
+		{
+			UpdateChannel: "nightly",
+			Outbound:      clustersettings.OutboundPolicy{AllowPrivateHosts: []string{}},
+			Auth:          clustersettings.AuthPolicy{LocalPassword: serverconfig.LocalPasswordAll, ExternalProvision: serverconfig.ProvisionAuto},
+			Session:       clustersettings.SessionPolicy{IdleTimeout: 24 * time.Hour, MaxLifetime: 7 * 24 * time.Hour},
+		},
+		{
+			UpdateChannel: "beta", UsageReport: true,
+			Outbound: clustersettings.OutboundPolicy{RestrictPrivateHosts: true, AllowPrivateHosts: []string{"10.3.0.0/16"}},
+			Auth:     clustersettings.AuthPolicy{LocalPassword: serverconfig.LocalPasswordLocalAdmin, ExternalProvision: serverconfig.ProvisionAuto},
+			Session:  clustersettings.SessionPolicy{IdleTimeout: 30 * time.Minute, MaxLifetime: 12 * time.Hour},
+		},
 	}
 	members := make([]*clustersettings.Settings, len(f.stores))
 	groups := make([]*replicated.Group, len(f.stores))
@@ -68,7 +83,8 @@ func TestServerFileSettingsSavedThroughOneMemberAreEnforcedByEveryMember(t *test
 			for {
 				got := m.Current()
 				if got.UpdateChannel == want.UpdateChannel && got.Outbound.RestrictPrivateHosts == want.Outbound.RestrictPrivateHosts &&
-					slices.Equal(got.Outbound.AllowPrivateHosts, want.Outbound.AllowPrivateHosts) && slices.Equal(m.PrivateHosts(), enforced) {
+					slices.Equal(got.Outbound.AllowPrivateHosts, want.Outbound.AllowPrivateHosts) && slices.Equal(m.PrivateHosts(), enforced) &&
+					got.Auth == want.Auth && got.Session == want.Session {
 					break
 				}
 				if time.Since(since) > bound {
@@ -85,7 +101,7 @@ func TestServerFileSettingsSavedThroughOneMemberAreEnforcedByEveryMember(t *test
 	seeded := locals[l]
 	allEnforce("seed from the leader's server.yaml", seeded)
 
-	save := func(through int, channel string, policy clustersettings.OutboundPolicy) clustersettings.Values {
+	save := func(through int, channel string, policy clustersettings.OutboundPolicy, ap clustersettings.AuthPolicy, sp clustersettings.SessionPolicy) clustersettings.Values {
 		t.Helper()
 		current := members[through].Current()
 		revision := serverconfig.OutboundPolicyRevision(current.Outbound.RestrictPrivateHosts, current.Outbound.AllowPrivateHosts)
@@ -102,11 +118,19 @@ func TestServerFileSettingsSavedThroughOneMemberAreEnforcedByEveryMember(t *test
 		if err := members[through].SetUpdateChannel(channel); err != nil {
 			t.Fatalf("channel through member %d: %v", through, err)
 		}
-		current.UpdateChannel, current.Outbound = channel, policy
+		if err := members[through].SetAuthPolicy(ctx, ap); err != nil {
+			t.Fatalf("auth policy through member %d: %v", through, err)
+		}
+		if err := members[through].SetSessionPolicy(ctx, sp); err != nil {
+			t.Fatalf("session policy through member %d: %v", through, err)
+		}
+		current.UpdateChannel, current.Outbound, current.Auth, current.Session = channel, policy, ap, sp
 		return current
 	}
 	follower := (l + 1) % 3
-	allEnforce("saved through a follower", save(follower, "nightly", clustersettings.OutboundPolicy{RestrictPrivateHosts: true, AllowPrivateHosts: []string{"192.168.7.0/24"}}))
+	firstAuth := clustersettings.AuthPolicy{LocalPassword: serverconfig.LocalPasswordLocalAdmin, ExternalProvision: serverconfig.ProvisionExisting}
+	firstSess := clustersettings.SessionPolicy{IdleTimeout: time.Hour, MaxLifetime: 24 * time.Hour}
+	allEnforce("saved through a follower", save(follower, "nightly", clustersettings.OutboundPolicy{RestrictPrivateHosts: true, AllowPrivateHosts: []string{"192.168.7.0/24"}}, firstAuth, firstSess))
 
 	// The database leader moves; the new leader enforces what was saved
 	// through the old one, and a save through the old leader reaches it.
@@ -133,6 +157,8 @@ func TestServerFileSettingsSavedThroughOneMemberAreEnforcedByEveryMember(t *test
 	}
 	// The new leader's term seeds nothing over the rows the cluster has.
 	groups[target].Seed(ctx, f.stores[target])
-	allEnforce("after the leader moved", save(follower, "nightly", clustersettings.OutboundPolicy{RestrictPrivateHosts: true, AllowPrivateHosts: []string{"192.168.7.0/24"}}))
-	allEnforce("saved through the old leader", save(l, "release", clustersettings.OutboundPolicy{AllowPrivateHosts: []string{}}))
+	allEnforce("after the leader moved", save(follower, "nightly", clustersettings.OutboundPolicy{RestrictPrivateHosts: true, AllowPrivateHosts: []string{"192.168.7.0/24"}}, firstAuth, firstSess))
+	secondAuth := clustersettings.AuthPolicy{LocalPassword: serverconfig.LocalPasswordAll, ExternalProvision: serverconfig.ProvisionAuto}
+	secondSess := clustersettings.SessionPolicy{IdleTimeout: 3 * time.Hour, MaxLifetime: 96 * time.Hour}
+	allEnforce("saved through the old leader", save(l, "release", clustersettings.OutboundPolicy{AllowPrivateHosts: []string{}}, secondAuth, secondSess))
 }

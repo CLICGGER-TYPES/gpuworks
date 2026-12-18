@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadReadsEveryKeyAndRejectsUnknownOnes(t *testing.T) {
@@ -425,5 +426,40 @@ func TestInvalidTrustedOriginsRejectTheFile(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "trusted_origins[0]") {
 			t.Errorf("%q: expected a trusted_origins configuration error", value)
 		}
+	}
+}
+
+func TestSetAuthAndSessionPolicyPreserveOtherKeysAndComments(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	initial := "# operator note\nlisten:\n  console: [127.0.0.1:8800]\n"
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetAuth(path, Auth{LocalPassword: LocalPasswordLocalAdmin, External: AuthExternal{Provision: ProvisionExisting}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetSessionPolicy(path, 2*time.Hour, 72*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetAuth(path, Auth{LocalPassword: "bad"}); err == nil {
+		t.Fatal("invalid auth accepted")
+	}
+	if err := SetSessionPolicy(path, 0, time.Hour); err == nil {
+		t.Fatal("zero session duration accepted")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "# operator note") {
+		t.Fatalf("comment lost:\n%s", raw)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Auth.LocalPassword != LocalPasswordLocalAdmin || loaded.Auth.External.Provision != ProvisionExisting ||
+		loaded.SessionIdleTimeout != "2h0m0s" || loaded.SessionMaxLifetime != "72h0m0s" {
+		t.Fatalf("loaded = %+v", loaded)
 	}
 }

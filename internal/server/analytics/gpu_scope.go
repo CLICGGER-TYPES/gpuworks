@@ -1,6 +1,7 @@
 package analytics
 
 import (
+	"context"
 	"sort"
 	"strconv"
 
@@ -33,7 +34,7 @@ type gpuScope struct {
 	holders map[cardKey][]string
 }
 
-func (s *Service) gpuScope(q GPUQuery) (*gpuScope, error) {
+func (s *Service) gpuScope(ctx context.Context, q GPUQuery) (*gpuScope, error) {
 	inv, err := s.Store.CardInventory()
 	if err != nil {
 		return nil, err
@@ -53,7 +54,7 @@ func (s *Service) gpuScope(q GPUQuery) (*gpuScope, error) {
 			sc.cards = append(sc.cards, c)
 		}
 	}
-	sc.holders, err = s.holdersNow()
+	sc.holders, err = s.holdersNow(ctx)
 	return sc, err
 }
 
@@ -180,8 +181,8 @@ func (sc *gpuScope) heatLabel(by store.GPUGroupBy, group string) string {
 
 // holdersNow are the deployments that hold each card of the online nodes
 // now.
-func (s *Service) holdersNow() (map[cardKey][]string, error) {
-	snap, err := s.Store.GPUTimeSnapshot()
+func (s *Service) holdersNow(ctx context.Context) (map[cardKey][]string, error) {
+	snap, err := s.Store.GPUTimeSnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -54,23 +54,19 @@ var keyScopes = map[string]KeyScope{
 	"outbound_restrict_private_hosts": replicated("outbound_policy"),
 	"outbound_allow_private_hosts":    replicated("outbound_policy"),
 	"storage_probe_roots":             perMember("the roots this host's startup check compares stored paths against"),
-	"storage_denied_paths":            perMember("read at this process's start; not yet a cluster setting"),
+	"storage_denied_paths":            perMember("the host directories this member denies to storages"),
 	// metrics_retention seeds the data retention setting on the first start;
 	// the setting decides from then on.
-	"metrics_retention": replicated("data_retention"),
-	"peer_relay":        perMember("bounds on this process's archive forwarding"),
-	// The session deadlines and auth decide how sign-in behaves, so per
-	// member they make it depend on which member a request reaches; moving
-	// them into the replicated database is GWKS-1017.
-	"session_idle_timeout":  perMember("read at this process's start; not yet a cluster setting"),
-	"session_max_lifetime":  perMember("read at this process's start; not yet a cluster setting"),
+	"metrics_retention":     replicated("data_retention"),
+	"peer_relay":            perMember("bounds on this process's archive forwarding"),
+	"session_idle_timeout":  replicated("session_policy"),
+	"session_max_lifetime":  replicated("session_policy"),
 	"udocker_bundle_source": perMember("a file on this host"),
 	"ssh_proxy":             perMember("a proxy this host reaches nodes through"),
 	"update_channel":        replicated("update_channel"),
 	"auto_check_updates":    replicated("auto_check_updates"),
 	"usage_report":          replicated("usage_report"),
 	"extensions":            perMember("each module's own section, scoped by the module that decodes it"),
-	"plugins":               perMember("read at this process's start; not yet a cluster setting"),
-	// Per member until GWKS-1017 moves it into the replicated database.
-	"auth": perMember("read at this process's start; not yet a cluster setting"),
+	"plugins":               perMember("the plugin trust files and policy local to this host"),
+	"auth":                  replicated("auth_policy"),
 }

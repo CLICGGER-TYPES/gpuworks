@@ -64,6 +64,15 @@ func TestCheckSettingValueRefusesWhatTheReaderWouldDiscard(t *testing.T) {
 		{SettingSecurityPolicy, `{"inference_open_access":true}`, true},
 		{SettingSecurityPolicy, `"open"`, false},
 		{SettingSecurityPolicy, `{"inference_open_access":"true"}`, false},
+		{SettingAuthPolicy, `{"local_password":"all","external_provision":"auto"}`, true},
+		{SettingAuthPolicy, `{"local_password":"local_admin","external_provision":"existing"}`, true},
+		{SettingAuthPolicy, `{"local_password":"all"}`, false},
+		{SettingAuthPolicy, `{"local_password":"none","external_provision":"auto"}`, false},
+		{SettingAuthPolicy, `null`, false},
+		{SettingSessionPolicy, `{"idle_timeout":"2h","max_lifetime":"72h"}`, true},
+		{SettingSessionPolicy, `{"idle_timeout":"0s","max_lifetime":"72h"}`, false},
+		{SettingSessionPolicy, `{"idle_timeout":"2h"}`, false},
+		{SettingSessionPolicy, `null`, false},
 	} {
 		err := CheckSettingValue(tc.key, tc.raw)
 		if (err == nil) != tc.accept {

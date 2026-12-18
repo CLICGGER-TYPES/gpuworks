@@ -55,6 +55,10 @@ type opsStats struct {
 	// minuteKeys holds the key of the last metering minute this process
 	// took (opsstats_metering.go).
 	minuteKeys meteringMinuteKeys
+	// gpuSampleInterval overrides gpuTimeEvery in tests when positive;
+	// snapshotGPUTime overrides store.GPUTimeSnapshot in tests when non-nil.
+	gpuSampleInterval time.Duration
+	snapshotGPUTime   func(context.Context) (store.GPUTimeSnapshot, error)
 
 	// fallback is what the configuration asks for, used when the setting
 	// row is broken.
@@ -282,14 +286,31 @@ func atoiOK(s string) (int, bool) {
 	return n, true
 }
 
+func (o *opsStats) gpuSampleEvery() time.Duration {
+	if o.gpuSampleInterval > 0 {
+		return o.gpuSampleInterval
+	}
+	return gpuTimeEvery
+}
+
+func (o *opsStats) gpuTimeSnapshot(ctx context.Context) (store.GPUTimeSnapshot, error) {
+	if o.snapshotGPUTime != nil {
+		return o.snapshotGPUTime(ctx)
+	}
+	return o.store.GPUTimeSnapshot(ctx)
+}
+
 // sampleGPUTime counts the cards held over the last interval and refreshes
 // the card models the GPU rows are written with.
-func (o *opsStats) sampleGPUTime(at time.Time, interval time.Duration) error {
+func (o *opsStats) sampleGPUTime(ctx context.Context, at time.Time, interval time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	r := o.Retention()
 	if !r.GPUTime && !r.GPU {
 		return nil
 	}
-	snap, err := o.store.GPUTimeSnapshot()
+	snap, err := o.gpuTimeSnapshot(ctx)
 	if err != nil {
 		return err
 	}
@@ -353,9 +374,14 @@ func errText(err error) string {
 // Leader-only scheduling activity, replicated day roll-ups and replicated
 // retention run in runUsageMaintenance (usage_rollup).
 func (o *opsStats) run(ctx context.Context) {
+	if ctx.Err() != nil {
+		o.finalFlush()
+		return
+	}
 	importDone := o.importLocalStats(ctx)
+	interval := o.gpuSampleEvery()
 	statsTick := time.NewTicker(statsFlushEvery)
-	gpuTick := time.NewTicker(gpuTimeEvery)
+	gpuTick := time.NewTicker(interval)
 	maintainTick := time.NewTicker(maintainEvery)
 	defer statsTick.Stop()
 	defer gpuTick.Stop()
@@ -371,6 +397,10 @@ func (o *opsStats) run(ctx context.Context) {
 			o.retain(ctx)
 		}
 	}
+	if ctx.Err() != nil {
+		o.finalFlush()
+		return
+	}
 	maintain(true)
 	for {
 		select {
@@ -378,6 +408,10 @@ func (o *opsStats) run(ctx context.Context) {
 			o.finalFlush()
 			return
 		case <-statsTick.C:
+			if ctx.Err() != nil {
+				o.finalFlush()
+				return
+			}
 			if !importDone {
 				importDone = o.importLocalStats(ctx)
 			}
@@ -385,15 +419,31 @@ func (o *opsStats) run(ctx context.Context) {
 				o.log.Warn("statistics flush failed; kept for the next one", "err", err)
 			}
 		case at := <-gpuTick.C:
+			if ctx.Err() != nil {
+				o.finalFlush()
+				return
+			}
 			if o.meteringSamples.Load() > 0 {
 				continue
 			}
-			if err := o.sampleGPUTime(at, gpuTimeEvery); err != nil {
+			if err := o.sampleGPUTime(ctx, at, interval); err != nil {
+				if ctx.Err() != nil {
+					o.finalFlush()
+					return
+				}
 				o.log.Warn("card time sample failed", "err", err)
 			}
 		case <-maintainTick.C:
+			if ctx.Err() != nil {
+				o.finalFlush()
+				return
+			}
 			maintain(false)
 		case <-o.kick:
+			if ctx.Err() != nil {
+				o.finalFlush()
+				return
+			}
 			maintain(true)
 		}
 	}

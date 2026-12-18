@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,10 +11,12 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/accessaddress"
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/clustersettings"
 	"gpuworks.ai/gpuworks/internal/server/distribution"
 	"gpuworks.ai/gpuworks/internal/server/replicated"
@@ -73,6 +76,13 @@ type serverSettings struct {
 	manualChecks bool
 	// usageReportOff is usage_report: false as last read or saved.
 	usageReportOff bool
+	// authLocalPassword, authExternalProvision, sessionIdleTimeout and
+	// sessionMaxLifetime hold the single-server values from server.yaml (or
+	// saved through the settings API); cluster members read s.cluster instead.
+	authLocalPassword     string
+	authExternalProvision string
+	sessionIdleTimeout    time.Duration
+	sessionMaxLifetime    time.Duration
 	// installID is set once at assembly (see installIDOf) and never changes.
 	installID string
 	// entryProof answers GET /api/v1/entry-proof; accessAddress manages
@@ -88,10 +98,22 @@ func newServerSettings(cfg Config, restart func(), snapshot func(dest string) er
 	if host.RouteIP == nil && host.Interfaces == nil {
 		host = serverconfig.SystemHost()
 	}
-	return &serverSettings{cfg: cfg, host: host, readPrivateHosts: privateHostPermissions(cfg, nil), restart: restart, snapshot: snapshot, inSharedRoot: selfinstall.Layout.InSharedRoot, saved: cfg.Listen, channel: cfg.UpdateChannel, manualChecks: cfg.ManualUpdateChecks, usageReportOff: cfg.UsageReportOff}
+	ap := (auth.PolicySetting{LocalPassword: cfg.AuthLocalPassword, ExternalProvision: cfg.AuthExternalProvision}).Normalized()
+	sp := (auth.SessionPolicy{IdleTimeout: cfg.SessionIdleTimeout, MaxLifetime: cfg.SessionMaxLifetime}).Normalized()
+	return &serverSettings{
+		cfg: cfg, host: host, readPrivateHosts: privateHostPermissions(cfg, nil),
+		restart: restart, snapshot: snapshot, inSharedRoot: selfinstall.Layout.InSharedRoot,
+		saved: cfg.Listen, channel: cfg.UpdateChannel, manualChecks: cfg.ManualUpdateChecks, usageReportOff: cfg.UsageReportOff,
+		authLocalPassword: ap.LocalPassword, authExternalProvision: ap.ExternalProvision,
+		sessionIdleTimeout: sp.IdleTimeout, sessionMaxLifetime: sp.MaxLifetime,
+	}
 }
 
-var _ api.ServerSettings = (*serverSettings)(nil)
+var (
+	_ api.ServerSettings           = (*serverSettings)(nil)
+	_ api.AuthSessionSettings      = (*serverSettings)(nil)
+	_ api.AuthSessionPolicyManager = (*serverSettings)(nil)
+)
 
 // serverSettings returns the app's settings, building them for an App
 // assembled without New (handler unit tests).
@@ -364,6 +386,99 @@ func (s *serverSettings) Restart() error {
 	return nil
 }
 
+// AuthLocalPassword is the sign-in local_password policy in effect.
+func (s *serverSettings) AuthLocalPassword() string {
+	if s.cluster != nil {
+		return s.cluster.Current().Auth.LocalPassword
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.authLocalPassword
+}
+
+// AuthExternalProvision is the external identity provisioning policy in effect.
+func (s *serverSettings) AuthExternalProvision() string {
+	if s.cluster != nil {
+		return s.cluster.Current().Auth.ExternalProvision
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.authExternalProvision
+}
+
+// SessionDurations are the management session idle and absolute timeouts in effect.
+func (s *serverSettings) SessionDurations() (time.Duration, time.Duration) {
+	if s.cluster != nil {
+		p := s.cluster.Current().Session
+		return p.IdleTimeout, p.MaxLifetime
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessionIdleTimeout, s.sessionMaxLifetime
+}
+
+// SetAuthPolicy saves auth_policy to the replicated database on a cluster
+// member, or to server.yaml on a single server, and applies it at once.
+func (s *serverSettings) SetAuthPolicy(ctx context.Context, localPassword, externalProvision string) error {
+	p := (auth.PolicySetting{LocalPassword: localPassword, ExternalProvision: externalProvision}).Normalized()
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	if s.cluster != nil {
+		return s.cluster.SetAuthPolicy(ctx, clustersettings.AuthPolicy{
+			LocalPassword:     p.LocalPassword,
+			ExternalProvision: p.ExternalProvision,
+		})
+	}
+	if s.cfg.ConfigPath == "" {
+		return &api.ServerSettingsError{
+			Code:     api.ErrorServerSettingReadOnly,
+			Fallback: "the server was started without server.yaml, so auth_policy cannot be changed here",
+			Params:   map[string]any{"setting": store.SettingAuthPolicy.String()},
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := serverconfig.SetAuth(s.cfg.ConfigPath, serverconfig.Auth{
+		LocalPassword: p.LocalPassword,
+		External:      serverconfig.AuthExternal{Provision: p.ExternalProvision},
+	}); err != nil {
+		return err
+	}
+	s.authLocalPassword = p.LocalPassword
+	s.authExternalProvision = p.ExternalProvision
+	return nil
+}
+
+// SetSessionPolicy saves session_policy to the replicated database on a
+// cluster member, or to server.yaml on a single server, and applies it at once.
+func (s *serverSettings) SetSessionPolicy(ctx context.Context, idleTimeout, maxLifetime time.Duration) error {
+	if idleTimeout <= 0 || maxLifetime <= 0 {
+		return fmt.Errorf("session_idle_timeout and session_max_lifetime must be positive")
+	}
+	if s.cluster != nil {
+		return s.cluster.SetSessionPolicy(ctx, clustersettings.SessionPolicy{
+			IdleTimeout: idleTimeout,
+			MaxLifetime: maxLifetime,
+		})
+	}
+	if s.cfg.ConfigPath == "" {
+		return &api.ServerSettingsError{
+			Code:     api.ErrorServerSettingReadOnly,
+			Fallback: "the server was started without server.yaml, so session_policy cannot be changed here",
+			Params:   map[string]any{"setting": store.SettingSessionPolicy.String()},
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := serverconfig.SetSessionPolicy(s.cfg.ConfigPath, idleTimeout, maxLifetime); err != nil {
+		return err
+	}
+	s.sessionIdleTimeout = idleTimeout
+	s.sessionMaxLifetime = maxLifetime
+	return nil
+}
+
 // clusterServerSettings are a cluster member's business settings of
 // server.yaml, kept in the replicated database; nil on a single server.
 // This member's server.yaml values seed the rows the cluster lacks and stand
@@ -372,11 +487,14 @@ func clusterServerSettings(cfg Config, settings *replicated.Group, st *store.Sto
 	if ha == nil || !ha.clusterMember() {
 		return nil
 	}
+	sess := (auth.SessionPolicy{IdleTimeout: cfg.SessionIdleTimeout, MaxLifetime: cfg.SessionMaxLifetime}).Normalized()
 	return clustersettings.New(settings, st, clustersettings.Values{
 		UpdateChannel: cfg.UpdateChannel, AutoCheckUpdates: !cfg.ManualUpdateChecks,
 		// A server started without server.yaml never reports (UsageReport).
 		UsageReport: cfg.ConfigPath != "" && !cfg.UsageReportOff,
 		Outbound:    clustersettings.OutboundPolicy{RestrictPrivateHosts: cfg.OutboundRestrictPrivateHosts, AllowPrivateHosts: cfg.OutboundAllowPrivateHosts},
+		Auth:        clustersettings.AuthPolicy{LocalPassword: cfg.AuthLocalPassword, ExternalProvision: cfg.AuthExternalProvision},
+		Session:     clustersettings.SessionPolicy{IdleTimeout: sess.IdleTimeout, MaxLifetime: sess.MaxLifetime},
 	}, log)
 }
 

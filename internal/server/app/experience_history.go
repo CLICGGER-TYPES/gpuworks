@@ -84,8 +84,8 @@ type StatisticsCard struct {
 }
 
 // StatisticsCards are the cards of the online nodes and who holds them now.
-func (a *App) StatisticsCards() ([]StatisticsCard, error) {
-	snap, err := a.store.GPUTimeSnapshot()
+func (a *App) StatisticsCards(ctx context.Context) ([]StatisticsCard, error) {
+	snap, err := a.store.GPUTimeSnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -56,6 +56,22 @@ func TestASignInFindsOrCreatesTheAccountAndNeverRenamesIt(t *testing.T) {
 	if _, err := existing.For("m").SignIn("acme", "corp:new", Profile{Username: "carol"}, handle); code(err) != messages.ErrorIdentityNotProvisioned {
 		t.Fatalf("an unlinked sign-in under existing = %v", err)
 	}
+
+	// A live provision reader overrides the startup value so a cluster member
+	// enforces a replicated auth_policy change without restart.
+	mode := serverconfig.ProvisionAuto
+	live := NewRegistry(&fakeStore{linked: map[string]User{}}, serverconfig.ProvisionAuto, nil)
+	live.SetProvisionReader(func() string { return mode })
+	if err := live.Declare("m", "acme"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := live.For("m").SignIn("acme", "corp:live1", Profile{Username: "dave"}, handle); err != nil {
+		t.Fatalf("live auto = %v", err)
+	}
+	mode = serverconfig.ProvisionExisting
+	if _, err := live.For("m").SignIn("acme", "corp:live2", Profile{Username: "eve"}, handle); code(err) != messages.ErrorIdentityNotProvisioned {
+		t.Fatalf("live switched to existing = %v", err)
+	}
 }
 
 // Two first sign-ins of one person that arrive together both sign in: the

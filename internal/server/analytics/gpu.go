@@ -112,7 +112,7 @@ func (s *Service) GPUs(ctx context.Context, q GPUQuery) (dto.GPUAnalytics, error
 	if err != nil {
 		return dto.GPUAnalytics{}, err
 	}
-	sc, err := s.gpuScope(q)
+	sc, err := s.gpuScope(ctx, q)
 	if err != nil {
 		return dto.GPUAnalytics{}, err
 	}

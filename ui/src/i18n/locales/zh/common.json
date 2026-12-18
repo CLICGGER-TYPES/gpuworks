@@ -260,6 +260,7 @@
     "SERVER_LISTEN_READ_ONLY": "本服务的监听地址不能在控制台修改。",
     "SERVER_RESTART_MANUAL": "没有服务管理器会自动拉起本服务，请在服务器上执行：{{command}}",
     "SERVER_SETTING_PER_MEMBER": "集群成员各有自己的监听地址与重启。请在该成员主机上改 {{config_path}} 里的 listen，再逐台重启成员。",
+    "SERVER_SETTING_READ_ONLY": "服务端没有 server.yaml，不能在这里修改 {{setting}}。",
     "CLUSTER_BACKUP_MATERIAL_INVALID": "未备份：本成员读不了数据库引用的某个文件，或它与库中记录不符。",
     "CLUSTER_BACKUP_MATERIAL_MISSING": "未备份：本成员缺少数据库引用的文件 {{paths}}，补齐后重试。",
     "CLUSTER_RESTORE_REPLICA_COPY_DISCARDED": "已恢复，但归档中有 {{count}} 份复制副本与其名称不符，已略过（{{paths}}）。成员会重新同步这些副本；请检查取备份的成员的磁盘。",

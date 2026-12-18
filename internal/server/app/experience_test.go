@@ -166,7 +166,7 @@ func TestStatisticsCards(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cards, err := a.StatisticsCards()
+	cards, err := a.StatisticsCards(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
