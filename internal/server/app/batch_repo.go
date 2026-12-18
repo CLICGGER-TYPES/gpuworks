@@ -52,6 +52,8 @@ func batchErr(err error) error {
 		return batch.ErrPriorityClassGone
 	case errors.Is(err, store.ErrTenantDisabled):
 		return batch.ErrTenantDisabled
+	case errors.Is(err, store.ErrBatchSegmentConflict):
+		return batch.ErrSegmentConflict
 	}
 	return err
 }
@@ -66,21 +68,28 @@ func fileOf(f store.BatchFile) batch.File {
 		Bytes: f.Bytes, Lines: f.Lines, Endpoint: f.Endpoint, SHA256: f.SHA256, CreatedAt: f.CreatedAt}
 }
 
-func batchOf(b store.Batch, metadata map[string]string) batch.Batch {
+func batchOf(b store.Batch, metadata map[string]string, segRows []store.BatchResultSegment) batch.Batch {
+	var segments []batch.ResultSegment
+	if len(segRows) > 0 {
+		segments = make([]batch.ResultSegment, len(segRows))
+		for i, seg := range segRows {
+			segments[i] = batch.ResultSegment{SHA256: seg.SHA256, Bytes: seg.Bytes}
+		}
+	}
 	return batch.Batch{
 		ID: b.ID, TenantID: uint(b.TenantID), UserID: b.UserID, APIKeyID: b.APIKeyID, Endpoint: b.Endpoint, InputFileID: b.InputFileID,
 		OutputFileID: b.OutputFileID, ErrorFileID: b.ErrorFileID, CompletionWindow: b.CompletionWindow, Model: b.ModelOverride, PriorityClass: b.PriorityClass, Status: b.Status,
 		ErrorCode: b.ErrorCode, ErrorMessage: b.ErrorMessage, Total: b.Total, Completed: b.Completed, Failed: b.Failed,
-		CheckpointOffset: b.CheckpointOffset, Metadata: metadata, CreatedAt: b.CreatedAt, ExpiresAt: b.ExpiresAt,
+		CheckpointOffset: b.CheckpointOffset, ResultSegments: segments, Metadata: metadata, CreatedAt: b.CreatedAt, ExpiresAt: b.ExpiresAt,
 		InProgressAt: b.InProgressAt, FinalizingAt: b.FinalizingAt, CompletedAt: b.CompletedAt, FailedAt: b.FailedAt,
 		ExpiredAt: b.ExpiredAt, CancellingAt: b.CancellingAt, CancelledAt: b.CancelledAt,
 	}
 }
 
-// batchesOf converts rows, reading their metadata in one query with
-// metadata: the handle of the rows' tenant, or across tenants for the
-// executor's.
-func batchesOf(rows []store.Batch, metadata func([]string) (map[string]map[string]string, error)) ([]batch.Batch, error) {
+// batchesOf converts rows, reading their metadata and replicated result
+// segments in one query each: through the tenant handle, or across tenants
+// for the executor's.
+func batchesOf(rows []store.Batch, metadata func([]string) (map[string]map[string]string, error), segments func([]string) (map[string][]store.BatchResultSegment, error)) ([]batch.Batch, error) {
 	ids := make([]string, len(rows))
 	for i, b := range rows {
 		ids[i] = b.ID
@@ -89,9 +98,13 @@ func batchesOf(rows []store.Batch, metadata func([]string) (map[string]map[strin
 	if err != nil {
 		return nil, err
 	}
+	segs, err := segments(ids)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]batch.Batch, len(rows))
 	for i, b := range rows {
-		out[i] = batchOf(b, meta[b.ID])
+		out[i] = batchOf(b, meta[b.ID], segs[b.ID])
 	}
 	return out, nil
 }
@@ -134,7 +147,7 @@ func (r batchRepo) GetBatch(tenant uint, id string) (batch.Batch, error) {
 	if err != nil {
 		return batch.Batch{}, batchErr(err)
 	}
-	out, err := batchesOf([]store.Batch{*row}, in.BatchMetadataOf)
+	out, err := batchesOf([]store.Batch{*row}, in.BatchMetadataOf, in.BatchResultSegmentsOf)
 	if err != nil {
 		return batch.Batch{}, err
 	}
@@ -147,7 +160,7 @@ func (r batchRepo) ListBatchesAfter(o batch.Owner, after string, limit int) ([]b
 	if err != nil {
 		return nil, err
 	}
-	return batchesOf(rows, in.BatchMetadataOf)
+	return batchesOf(rows, in.BatchMetadataOf, in.BatchResultSegmentsOf)
 }
 
 func (r batchRepo) ListBatchesPage(o batch.Owner, statuses []string, offset, limit int) ([]batch.Batch, int, error) {
@@ -156,7 +169,7 @@ func (r batchRepo) ListBatchesPage(o batch.Owner, statuses []string, offset, lim
 	if err != nil {
 		return nil, 0, err
 	}
-	out, err := batchesOf(rows, in.BatchMetadataOf)
+	out, err := batchesOf(rows, in.BatchMetadataOf, in.BatchResultSegmentsOf)
 	return out, total, err
 }
 
@@ -169,7 +182,7 @@ func (r batchRepo) Unfinished() ([]batch.Batch, error) {
 	if err != nil {
 		return nil, err
 	}
-	return batchesOf(rows, r.st.BatchMetadataAcrossTenants)
+	return batchesOf(rows, r.st.BatchMetadataAcrossTenants, r.st.BatchResultSegmentsAcrossTenants)
 }
 
 func (r batchRepo) Start(id string, at time.Time) (bool, error) { return r.st.StartBatch(id, at) }
@@ -178,13 +191,17 @@ func (r batchRepo) SaveProgress(ctx context.Context, id string, p batch.Progress
 	return r.st.SaveBatchProgress(ctx, id, store.BatchProgress{Completed: p.Completed, Failed: p.Failed, Offset: p.Offset})
 }
 
+func (r batchRepo) AppendResultSegment(ctx context.Context, id string, seg batch.ResultSegment, expectedCount int) error {
+	return batchErr(r.st.AppendBatchResultSegment(ctx, id, store.BatchResultSegment{SHA256: seg.SHA256, Bytes: seg.Bytes}, expectedCount))
+}
+
 func (r batchRepo) RequestCancel(tenant uint, id string, at time.Time) (batch.Batch, error) {
 	in := r.in(tenant)
 	row, err := in.RequestBatchCancel(id, at)
 	if row == nil {
 		return batch.Batch{}, batchErr(err)
 	}
-	out, merr := batchesOf([]store.Batch{*row}, in.BatchMetadataOf)
+	out, merr := batchesOf([]store.Batch{*row}, in.BatchMetadataOf, in.BatchResultSegmentsOf)
 	if merr != nil {
 		return batch.Batch{}, merr
 	}

@@ -1449,6 +1449,7 @@ var migrations = []migration{
 	{Version: 323, Name: "image_mooncake", Apply: migrateImageMooncake},
 	{Version: 324, Name: "metering_facts", Apply: addMeteringFacts},
 	{Version: 325, Name: "cluster_admission_member_id_and_replacement", Apply: addClusterAdmissionMemberIDAndReplacement},
+	{Version: 326, Name: "batch_result_segments", Apply: createBatchResultSegments},
 }
 
 // modelFileNetworkColumns are the columns migrations 76 and 77 added to

@@ -480,8 +480,13 @@ func inspectMaterials(ctx context.Context, dataDir, served string, st *store.Sto
 			return err
 		}
 		result.RowFaults = append(result.RowFaults, faults...)
+		segFiles, segFaults, err := batchResultSegmentDigests(ctx, st)
+		if err != nil {
+			return err
+		}
+		result.RowFaults = append(result.RowFaults, segFaults...)
 		batchRoot := classRoot(MaterialBatchFile)
-		for _, file := range batchFiles {
+		for _, file := range append(batchFiles, segFiles...) {
 			pending, err := pendingMaterialReference(root, batchRoot, file.ID)
 			if err != nil {
 				return fmt.Errorf("%s material: %w", MaterialBatchFile, err)

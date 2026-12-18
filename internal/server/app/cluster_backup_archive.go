@@ -179,7 +179,7 @@ func clusterBackupMaterial(dataDir string) ([]clusterBackupEntry, error) {
 			if directory == "model-logos" && api.IsModelLogoTemporary(entry.Name()) {
 				return nil // a crashed logo writer's leftover; no model refers to it
 			}
-			if directory == batchFileDirectory && !batch.IsFileID(entry.Name()) {
+			if directory == batchFileDirectory && !batch.IsFileID(entry.Name()) && !batch.IsSegmentFile(entry.Name()) {
 				// A running batch's partial results change while they are
 				// read, and an unfinished upload is referenced by no row:
 				// only the committed files are material (ADR 0120 decision 1.7).

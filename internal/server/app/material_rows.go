@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/server/batch"
 	"gpuworks.ai/gpuworks/internal/server/benchexec"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -42,6 +43,7 @@ type materialRowSource interface {
 	ModelLogoRows(context.Context) ([]store.Model, error)
 	BenchmarkTokenizerRows(context.Context) ([]store.BenchmarkRun, error)
 	BatchFileDigestsAcrossTenants(context.Context) ([]store.BatchFileDigest, error)
+	BatchResultSegmentRows(context.Context) ([]store.BatchResultSegment, error)
 }
 
 var (
@@ -202,4 +204,29 @@ func batchFileMaterialDigests(ctx context.Context, st materialRowSource) ([]stor
 		kept = append(kept, file)
 	}
 	return kept, faults, nil
+}
+
+// batchResultSegmentDigests lists the replicated partial-result segments of
+// unfinished batches as batch-file material (ADR 0120 decision 1.4). A row
+// with an invalid digest or non-positive size is a row fault and never closes
+// a member.
+func batchResultSegmentDigests(ctx context.Context, st materialRowSource) ([]store.BatchFileDigest, []MaterialRowFault, error) {
+	rows, err := st.BatchResultSegmentRows(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := make([]store.BatchFileDigest, 0, len(rows))
+	var faults []MaterialRowFault
+	for _, seg := range rows {
+		if !validMaterialDigest(seg.SHA256) || seg.Bytes <= 0 {
+			faults = append(faults, MaterialRowFault{
+				Class:  MaterialBatchFile,
+				Row:    fmt.Sprintf("batch result segment %s#%d", seg.BatchID, seg.Seq),
+				Reason: "the row has no valid segment digest and size",
+			})
+			continue
+		}
+		out = append(out, store.BatchFileDigest{ID: batch.SegmentFileName(seg.SHA256), SHA256: seg.SHA256, Bytes: seg.Bytes})
+	}
+	return out, faults, nil
 }

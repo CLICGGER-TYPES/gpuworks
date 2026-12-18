@@ -65,6 +65,11 @@ func (t *MaterialReadTx) BatchFileDigestsAcrossTenants(ctx context.Context) ([]B
 	return t.store.BatchFileDigestsAcrossTenants(ctx)
 }
 
+// BatchResultSegmentRows is Store.BatchResultSegmentRows in the snapshot.
+func (t *MaterialReadTx) BatchResultSegmentRows(ctx context.Context) ([]BatchResultSegment, error) {
+	return t.store.BatchResultSegmentRows(ctx)
+}
+
 // AdmittedMaterialManifests is Store.AdmittedMaterialManifests in the
 // snapshot: the trust-root pointers a baseline reads with its wanted set
 // (ADR 0148 decision 8).

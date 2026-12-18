@@ -166,16 +166,21 @@ type Batch struct {
 	Completed        int
 	Failed           int
 	CheckpointOffset int64
-	Metadata         map[string]string
-	CreatedAt        time.Time
-	ExpiresAt        time.Time
-	InProgressAt     *time.Time
-	FinalizingAt     *time.Time
-	CompletedAt      *time.Time
-	FailedAt         *time.Time
-	ExpiredAt        *time.Time
-	CancellingAt     *time.Time
-	CancelledAt      *time.Time
+	// ResultSegments are the immutable partial-result segments replicated to
+	// a majority of the control-plane members, in order (ADR 0120 decision
+	// 1.4). Empty on a single server, before the first segment is replicated,
+	// and once the batch finishes.
+	ResultSegments []ResultSegment
+	Metadata       map[string]string
+	CreatedAt      time.Time
+	ExpiresAt      time.Time
+	InProgressAt   *time.Time
+	FinalizingAt   *time.Time
+	CompletedAt    *time.Time
+	FailedAt       *time.Time
+	ExpiredAt      *time.Time
+	CancellingAt   *time.Time
+	CancelledAt    *time.Time
 	// Warnings are the non-blocking findings of creating the batch; set on the
 	// batch CreateBatch returns, never stored.
 	Warnings []Warning
@@ -217,6 +222,24 @@ type Progress struct {
 	Offset            int64
 }
 
+// ResultSegment is one immutable slice of a running batch's partial result
+// file replicated to a majority of the control-plane members (ADR 0120
+// decision 1.4).
+type ResultSegment struct {
+	SHA256 string
+	Bytes  int64
+}
+
+// ReplicatedBytes is the byte length of the partial result file covered by
+// segments.
+func ReplicatedBytes(segments []ResultSegment) int64 {
+	var total int64
+	for _, seg := range segments {
+		total += seg.Bytes
+	}
+	return total
+}
+
 // Finish is how a batch ends. Output and Error are the files written for it,
 // nil for none.
 type Finish struct {
@@ -238,6 +261,9 @@ var (
 	// ErrPriorityClassGone: the batch's class was deleted while it was
 	// being created.
 	ErrPriorityClassGone = errors.New("the priority class does not exist")
+	// ErrSegmentConflict: another leader already recorded a different
+	// partial-result segment at the same index.
+	ErrSegmentConflict = errors.New("a different result segment was already recorded at this index")
 )
 
 // Repo persists files and batches. Its writes are per state change or per
@@ -261,6 +287,10 @@ type Repo interface {
 	Start(id string, at time.Time) (bool, error)
 	// SaveProgress records a checkpoint within ctx.
 	SaveProgress(ctx context.Context, id string, p Progress) error
+	// AppendResultSegment appends seg at index expectedCount on an
+	// unfinished batch once a majority of the control-plane members hold
+	// its bytes (ADR 0120 decision 1.4).
+	AppendResultSegment(ctx context.Context, id string, seg ResultSegment, expectedCount int) error
 	RequestCancel(tenant uint, id string, at time.Time) (Batch, error)
 	BeginFinalize(id string, at time.Time) error
 	// Hold records why an unfinished batch is not being executed here (code

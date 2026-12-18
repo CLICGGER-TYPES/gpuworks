@@ -30,6 +30,7 @@ var tablesNoDeletionOwns = map[string]string{
 	"mfa_totp_factors":       "what a TOTP factor keeps, keyed by the factor: deleted with its factor (deleteTOTPMaterial through deleteFactorsTx), never on its own",
 	"mfa_challenges":         "a sign-in waiting for its second factor: deleted when used, at its attempt limit, or swept once expired (BeginMFAChallenge); it names an account, and accounts are never deleted",
 	"pstate_tenant_capacity": "an owner's tenant capacity, one row per owner: only pushed state writes and deletes it (a push replaces or clears it, clearPushedTable; the owner's uninstall deletes it, deleteOwnerRows); it names no resource",
+	"batch_result_segments":  "replicated partial-result segments of a running batch (ADR 0120 decision 1.4): batches are never deleted, and FinishBatch deletes a batch's segments in the same transaction that commits its output and error files (decision 1.6)",
 }
 
 // deleteRegistryPending are the tables whose resource is not in the

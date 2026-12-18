@@ -89,6 +89,10 @@
     },
     "noMetadata": "没有元数据。",
     "failureCode": "原因代码",
+    "failureReasons": {
+      "input_file_not_on_member": "输入文件不在当前成员，暂无可达成员持有，恢复后自动继续。",
+      "results_replication_lagging": "部分结果复制落后，已暂停派发新请求，待多数成员追上后恢复。"
+    },
     "download": {
       "input": "下载输入文件",
       "output": "下载输出文件",

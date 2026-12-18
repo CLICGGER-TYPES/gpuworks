@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/batch"
 	"gpuworks.ai/gpuworks/internal/server/materialsync"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -36,6 +37,7 @@ var materialSweepClasses = []struct {
 	}},
 	{MaterialModelLogo, store.ModelLogoDigest},
 	{MaterialBenchmarkDetail, publishedDetailDigest},
+	{MaterialBatchFile, batch.SegmentFileDigest},
 }
 
 // materialSweptConsumerKey answers the key a swept consumer file's name

@@ -141,6 +141,14 @@ func materialWantedAt(ctx context.Context, tx materialWantedSource) (materialWan
 	for _, file := range files {
 		add(MaterialBatchFile, file.SHA256, file.ID, file.Bytes)
 	}
+	segments, faults, err := batchResultSegmentDigests(ctx, tx)
+	if err != nil {
+		return materialWanted{}, err
+	}
+	result.Faults = append(result.Faults, faults...)
+	for _, seg := range segments {
+		add(MaterialBatchFile, seg.SHA256, seg.ID, seg.Bytes)
+	}
 
 	items, conflicts := materialsync.Settle(result.Items)
 	result.Items = items

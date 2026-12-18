@@ -289,6 +289,24 @@ func (m *memRepo) SaveProgress(_ context.Context, id string, p Progress) error {
 	return nil
 }
 
+func (m *memRepo) AppendResultSegment(_ context.Context, id string, seg ResultSegment, expectedCount int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if b, ok := m.batches[id]; !ok {
+		return ErrNotFound
+	} else if Terminal(b.Status) {
+		return ErrTerminal
+	} else if len(b.ResultSegments) > expectedCount && b.ResultSegments[expectedCount] == seg {
+		return nil
+	} else if len(b.ResultSegments) != expectedCount {
+		return ErrSegmentConflict
+	} else {
+		b.ResultSegments = append(slices.Clone(b.ResultSegments), seg)
+		m.batches[id] = b
+		return nil
+	}
+}
+
 func (m *memRepo) RequestCancel(tenant uint, id string, at time.Time) (Batch, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -347,6 +365,7 @@ func (m *memRepo) Finish(id string, f Finish) error {
 	}
 	at := f.At
 	b.Status, b.Completed, b.Failed, b.ErrorCode, b.ErrorMessage = f.Status, f.Completed, f.Failed, f.ErrorCode, f.ErrorMessage
+	b.ResultSegments = nil
 	switch f.Status {
 	case StatusCompleted:
 		b.CompletedAt = &at

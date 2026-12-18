@@ -196,6 +196,9 @@ func (f failingWantedSource) BenchmarkTokenizerRows(context.Context) ([]store.Be
 func (f failingWantedSource) BatchFileDigestsAcrossTenants(context.Context) ([]store.BatchFileDigest, error) {
 	return nil, f.fail("batch")
 }
+func (f failingWantedSource) BatchResultSegmentRows(context.Context) ([]store.BatchResultSegment, error) {
+	return nil, f.fail("batch-segments")
+}
 func (f failingWantedSource) MaterialHoldersWithPrefix(context.Context, string) ([]store.MaterialHolder, error) {
 	return nil, f.fail("holders")
 }

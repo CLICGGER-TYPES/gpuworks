@@ -68,6 +68,7 @@ var tenantChildTables = []tenantChildTable{
 		{column: "deployment_id", parents: []string{"deployments"}},
 	}},
 	{table: "batch_metadata", keys: []tenantParentKey{{column: "batch_id", parents: []string{"batches"}, text: true}}},
+	{table: "batch_result_segments", keys: []tenantParentKey{{column: "batch_id", parents: []string{"batches"}, text: true}}},
 	{table: "benchmark_points", keys: []tenantParentKey{{column: "run_id", parents: []string{"benchmark_runs"}}}},
 	{table: "notice_reads", keys: []tenantParentKey{{column: "user_id", parents: []string{"users"}}}},
 }

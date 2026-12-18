@@ -40,6 +40,18 @@ func (t *TenantStore) metadataUnder(db *gorm.DB, ids []string) *gorm.DB {
 	return db.Model(&BatchMetadata{}).Where("batch_id IN (?)", t.batches(t.reader()).Select("id").Where("id IN ?", ids))
 }
 
+// segmentsOf is db on the replicated result segments of the batches ids, for
+// the executor and FinishBatch.
+func segmentsOf(db *gorm.DB, ids []string) *gorm.DB {
+	return db.Model(&BatchResultSegment{}).Where("batch_id IN ?", ids)
+}
+
+// segmentsUnder is db on the replicated result segments of those of the
+// batches ids that belong to the tenant (ADR 0099 decision 2).
+func (t *TenantStore) segmentsUnder(db *gorm.DB, ids []string) *gorm.DB {
+	return db.Model(&BatchResultSegment{}).Where("batch_id IN (?)", t.batches(t.reader()).Select("id").Where("id IN ?", ids))
+}
+
 // CreateBatchFile records an uploaded or written file in the tenant.
 func (t *TenantStore) CreateBatchFile(f *BatchFile) error {
 	if f.CreatedAt.IsZero() {
@@ -180,6 +192,36 @@ func batchMetadata(q *gorm.DB, n int) (map[string]map[string]string, error) {
 			out[r.BatchID] = map[string]string{}
 		}
 		out[r.BatchID][r.Key] = r.Value
+	}
+	return out, nil
+}
+
+// BatchResultSegmentsOf reads the replicated partial-result segments of the
+// tenant's batches ids in Seq order; an id of another tenant's batch has none.
+func (t *TenantStore) BatchResultSegmentsOf(ids []string) (map[string][]BatchResultSegment, error) {
+	if len(ids) == 0 {
+		return map[string][]BatchResultSegment{}, nil
+	}
+	return batchResultSegments(t.segmentsUnder(t.reader(), ids), len(ids))
+}
+
+// BatchResultSegmentsAcrossTenants is BatchResultSegmentsOf for batches of
+// any tenant, for the executor, which reads every tenant's unfinished batches.
+func (s *Store) BatchResultSegmentsAcrossTenants(ids []string) (map[string][]BatchResultSegment, error) {
+	if len(ids) == 0 {
+		return map[string][]BatchResultSegment{}, nil
+	}
+	return batchResultSegments(segmentsOf(acrossTenants(s.reader()).db, ids), len(ids))
+}
+
+func batchResultSegments(q *gorm.DB, n int) (map[string][]BatchResultSegment, error) {
+	out := make(map[string][]BatchResultSegment, n)
+	var rows []BatchResultSegment
+	if err := q.Order("batch_id, seq").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		out[r.BatchID] = append(out[r.BatchID], r)
 	}
 	return out, nil
 }

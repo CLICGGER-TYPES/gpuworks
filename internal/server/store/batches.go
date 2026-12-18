@@ -16,6 +16,9 @@ var (
 	ErrBatchFileInUse = errors.New("a batch that has not finished uses the file")
 	// ErrBatchTerminal: the batch has finished, so the change is refused.
 	ErrBatchTerminal = errors.New("the batch has finished")
+	// ErrBatchSegmentConflict: another leader already recorded a different
+	// partial-result segment at the same index.
+	ErrBatchSegmentConflict = errors.New("a different batch result segment was already recorded at this index")
 )
 
 // BatchOwnerFilter narrows a tenant's listing to a user, and to its original
@@ -91,6 +94,45 @@ func (s *Store) SaveBatchProgress(ctx context.Context, id string, p BatchProgres
 	return acrossTenants(s.db.WithContext(ctx)).db.Model(&Batch{}).
 		Where("id = ? AND status IN ?", id, []string{BatchInProgress, BatchFinalizing, BatchCancelling}).
 		Updates(map[string]any{"completed": p.Completed, "failed": p.Failed, "checkpoint_offset": p.Offset}).Error
+}
+
+// AppendBatchResultSegment records seg at expectedCount on an unfinished
+// batch once a majority of the control-plane members hold its bytes (ADR 0120
+// decision 1.4). Repeating the exact same segment at expectedCount is
+// idempotent (safe to retry after an unknown commit outcome); a different
+// segment at expectedCount, or an out-of-sequence index, is
+// ErrBatchSegmentConflict.
+func (s *Store) AppendBatchResultSegment(ctx context.Context, id string, seg BatchResultSegment, expectedCount int) error {
+	if !materialDigest(seg.SHA256) || seg.Bytes <= 0 || expectedCount < 0 {
+		return errors.New("a batch result segment needs a SHA-256, a positive length and a non-negative index")
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var b Batch
+		if err := acrossTenants(tx).db.Model(&Batch{}).Where("id = ?", id).First(&b).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if BatchTerminal(b.Status) {
+			return ErrBatchTerminal
+		}
+		var cur []BatchResultSegment
+		if err := segmentsOf(markTenant(tx, b.TenantID), []string{id}).Order("batch_id, seq").Find(&cur).Error; err != nil {
+			return err
+		}
+		if len(cur) > expectedCount {
+			if cur[expectedCount].SHA256 == seg.SHA256 && cur[expectedCount].Bytes == seg.Bytes {
+				return nil
+			}
+			return ErrBatchSegmentConflict
+		}
+		if len(cur) < expectedCount {
+			return ErrBatchSegmentConflict
+		}
+		row := BatchResultSegment{BatchID: id, Seq: expectedCount, SHA256: seg.SHA256, Bytes: seg.Bytes}
+		return markTenant(tx, b.TenantID).Create(&row).Error
+	})
 }
 
 // BeginBatchFinalize moves an in_progress batch to finalizing, when the
@@ -180,7 +222,12 @@ func (s *Store) FinishBatch(id string, f BatchFinish) error {
 		if f.Error != nil {
 			update["error_file_id"] = f.Error.ID
 		}
-		return tenantBatches(markTenant(tx, b.TenantID), b.TenantID).Where("id = ?", id).Updates(update).Error
+		if err := tenantBatches(markTenant(tx, b.TenantID), b.TenantID).Where("id = ?", id).Updates(update).Error; err != nil {
+			return err
+		}
+		// ADR 0120 decision 1.6: output and error files replace the
+		// partial-result segments once the batch ends.
+		return segmentsOf(markTenant(tx, b.TenantID), []string{id}).Delete(&BatchResultSegment{}).Error
 	})
 	if err != nil {
 		return err
