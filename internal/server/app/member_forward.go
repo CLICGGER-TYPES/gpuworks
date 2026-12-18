@@ -562,6 +562,7 @@ func (f *memberForward) proxyTo(member uint64) *httputil.ReverseProxy {
 			// decides the links the server writes.
 			pr.Out.Host = pr.In.Host
 			setForwardedClient(pr.Out.Header, pr.In, f.trust)
+			pr.Out = traceForwardedOutcome(pr.Out)
 		},
 		// Called only before the leader's answer started: a failure after
 		// it ends the response the client is reading instead.

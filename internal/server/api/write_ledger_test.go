@@ -330,3 +330,50 @@ func TestAClusterAnswersCauseIsLoggedNotSent(t *testing.T) {
 		}
 	}
 }
+
+// beginLedger marks a request's drain Outcome unknown immediately for routes
+// that are neither read routes nor ledger-complete (they may commit without
+// r.Context() or change local disk), while leaving read routes and
+// ledger-complete routes clean until a send is marked (ADR 0147 decision 2).
+func TestOpenLedgerMarksDrainOutcomeOnlyWhenWritesMayBeUnrecorded(t *testing.T) {
+	run := func(method, pattern string, work func(*http.Request)) bool {
+		ctx, outcome := rpccontext.WithOutcome(context.Background())
+		req := httptest.NewRequest(method, "/", nil).WithContext(ctx)
+		answerScope(openLedger(method, pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if work != nil {
+				work(r)
+			}
+		}))).ServeHTTP(httptest.NewRecorder(), req)
+		return outcome.Unknown()
+	}
+
+	// Read route: clean without sends, unknown if a send is marked.
+	if run(http.MethodGet, "/api/v1/settings", nil) {
+		t.Fatal("read route with no sends marked outcome unknown")
+	}
+	if !run(http.MethodGet, "/api/v1/settings", func(r *http.Request) { rpccontext.Mark(r.Context(), rpccontext.CommitSend) }) {
+		t.Fatal("read route after CommitSend did not mark outcome unknown")
+	}
+
+	// Ledger-complete write route: clean before sends, unknown once any send is marked.
+	if run(http.MethodDelete, "/api/v1/deployments/{id}", nil) {
+		t.Fatal("ledger-complete route before any send marked outcome unknown")
+	}
+	for _, kind := range []rpccontext.Send{rpccontext.CommitSend, rpccontext.RPCSend, rpccontext.CallSend} {
+		if !run(http.MethodDelete, "/api/v1/deployments/{id}", func(r *http.Request) { rpccontext.Mark(r.Context(), kind) }) {
+			t.Fatalf("ledger-complete route after %s did not mark outcome unknown", kind)
+		}
+	}
+
+	// Unclassified write routes (including mutating GETs): unknown as soon as
+	// the handler begins, even if no send reached r.Context().
+	for _, route := range [][2]string{
+		{http.MethodPost, "/api/v1/deployments"},
+		{http.MethodGet, "/api/v1/kube/clusters/{uuid}/manifest"},
+		{http.MethodPost, "/api/v1/x/{plugin}/*"},
+	} {
+		if !run(route[0], route[1], nil) {
+			t.Fatalf("unclassified route %s %s did not mark outcome unknown", route[0], route[1])
+		}
+	}
+}

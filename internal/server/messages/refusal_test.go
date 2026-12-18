@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/proto"
 )
 
 // The wire shape of ADR 0147 decision 2: 503, the JSON body with retry,
@@ -122,5 +124,39 @@ func TestCauseIsWhatTheInnermostProductErrorWasMadeFrom(t *testing.T) {
 		if got := Cause(err); got != nil {
 			t.Errorf("Cause(%v) = %v, want nil", err, got)
 		}
+	}
+}
+
+// WriteOutcomeUnknown answers 500 CLUSTER_WRITE_OUTCOME_UNKNOWN with
+// refused_code when given, no retry field, and strips any Retry-After or
+// refusal header set earlier (ADR 0147 decisions 1 and 2).
+func TestWriteOutcomeUnknownIs500WithoutRefusalHeaders(t *testing.T) {
+	rec := httptest.NewRecorder()
+	rec.Header().Set("Retry-After", "2")
+	rec.Header().Set(proto.RefusalHeader, "generation_changed")
+	WriteOutcomeUnknown(rec, ErrorClusterMemberNotReady)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	want := `{"code":"CLUSTER_WRITE_OUTCOME_UNKNOWN","error":"the request may have taken effect before the cluster refused it (CLUSTER_MEMBER_NOT_READY); read the result back before doing it again","params":{"refused_code":"CLUSTER_MEMBER_NOT_READY"}}` + "\n"
+	if rec.Body.String() != want {
+		t.Fatalf("body = %s, want %s", rec.Body.String(), want)
+	}
+	if got := rec.Header().Get("Retry-After"); got != "" {
+		t.Fatalf("Retry-After = %q, want absent", got)
+	}
+	if got := rec.Header().Get(proto.RefusalHeader); got != "" {
+		t.Fatalf("%s = %q, want absent", proto.RefusalHeader, got)
+	}
+	if rec.Header().Get("Content-Type") != "application/json" || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("unexpected headers: %v", rec.Header())
+	}
+
+	bare := httptest.NewRecorder()
+	WriteOutcomeUnknown(bare, "")
+	wantBare := `{"code":"CLUSTER_WRITE_OUTCOME_UNKNOWN","error":"the request may have taken effect before the cluster refused it; read the result back before doing it again"}` + "\n"
+	if bare.Code != http.StatusInternalServerError || bare.Body.String() != wantBare {
+		t.Fatalf("bare: %d %s, want 500 %s", bare.Code, bare.Body.String(), wantBare)
 	}
 }

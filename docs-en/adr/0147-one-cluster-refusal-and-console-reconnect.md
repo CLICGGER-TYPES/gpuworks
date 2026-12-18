@@ -80,7 +80,6 @@ Date: 2026-12-10 · Status: Proposed
 - The 503 convention in `docs/reference/api-conventions.md` becomes decision 2's contract; `CLUSTER_WRITE_OUTCOME_UNKNOWN` (500) is added.
 - A node session missing or ending mid-call changes from 409 and 400 to decision 3's node codes; the gateway adds `MODEL_NODE_RECONNECTING`.
 - [ADR 0120](0120-member-local-data-in-a-cluster.md) (2026-12-11, the product owner's decision): a console batch upload that cannot reach a majority answers 500. **A known exception to decision 2**: the OpenAI-compatible upload (`POST /v1/files`) still answers 503 `BATCH_FILE_NOT_REPLICATED`, kept by the product owner's decision.
-- **A known exception to decision 2** (GWKS-1153): when a member stops serving business requests, a request already being handled that has not begun its answer within 5 seconds is cut off with 503 `CLUSTER_MEMBER_NOT_READY`, even if it has committed a write.
 - readyz answering 503 within the proof's readiness margin while business is still served is deliberate (the product owner chose A on 2026-12-10): the margin is advance notice for the entry. The behaviour is described in [the control plane cluster](../explanation/control-plane-cluster.md).
 
 ## What business code no longer needs to know about the cluster
@@ -120,7 +119,7 @@ Date: 2026-12-10 · Status: Proposed
 
 <!-- translation-source-sha256: 0d85cad69b74398dd73f8f903178a2b9598051d46cb86d6dc024960a2a2f1228 ## Decision -->
 
-<!-- translation-source-sha256: 40ebd38f5c22a854f74f37abeb3bee9d17fe5ace1bcfc794d7a5f528019f1735 ## Existing decisions amended or reversed -->
+<!-- translation-source-sha256: a958e26e16ef924a791314081fdefc603d6fea7833bebb6c0a13aa451ec6d423 ## Existing decisions amended or reversed -->
 
 <!-- translation-source-sha256: efc611ac1985fe51ddd0f8a2afeb12c1aa20ea7b52398ff7574989d6d79df048 ## What business code no longer needs to know about the cluster -->
 

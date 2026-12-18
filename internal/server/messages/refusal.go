@@ -146,6 +146,37 @@ func WriteRefusal(w http.ResponseWriter, r *Refusal) {
 	_, _ = w.Write(append(body, '\n'))
 }
 
+// outcomeUnknownBody is the wire body of CLUSTER_WRITE_OUTCOME_UNKNOWN when
+// written directly at a cluster boundary such as a request drain cut
+// (ADR 0147 decisions 1 and 2). It never carries retry.
+type outcomeUnknownBody struct {
+	Code   string         `json:"code"`
+	Error  string         `json:"error"`
+	Params map[string]any `json:"params,omitempty"`
+}
+
+// WriteOutcomeUnknown answers a request that was refused after work may
+// already have taken effect: 500 CLUSTER_WRITE_OUTCOME_UNKNOWN, with
+// refused_code in params when refusedCode is non-empty, and never Retry-After
+// or X-Gpuworks-Refusal, whatever was set before (ADR 0147 decisions 1 and 2).
+func WriteOutcomeUnknown(w http.ResponseWriter, refusedCode string) {
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Del("Retry-After")
+	h.Del(proto.RefusalHeader)
+	msg := "the request may have taken effect before the cluster refused it; read the result back before doing it again"
+	var params map[string]any
+	if refusedCode != "" {
+		msg = "the request may have taken effect before the cluster refused it (" + refusedCode + "); read the result back before doing it again"
+		params = map[string]any{"refused_code": refusedCode}
+	}
+	body, _ := json.Marshal(outcomeUnknownBody{Code: ErrorClusterWriteOutcomeUnknown, Error: msg, Params: params})
+	w.WriteHeader(http.StatusInternalServerError)
+	_, _ = w.Write(append(body, '\n'))
+}
+
 // Cause is what the innermost product error or refusal in err's chain was
 // made from: the database's or the network's own error behind a cluster
 // code. Its text is for the server's log, never the wire: it can name a

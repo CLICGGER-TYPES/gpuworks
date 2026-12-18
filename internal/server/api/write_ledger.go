@@ -110,6 +110,12 @@ func beginLedger(w http.ResponseWriter, r *http.Request, route string) (*http.Re
 	if scope := requestScopeOf(w); scope != nil && scope.ledger == nil {
 		scope.route, scope.ledger = route, ledger
 	}
+	if !readRoutes[route] && !ledgerCompleteRoutes[route] {
+		// A route whose writes are not proven to reach the ledger may commit on
+		// a context of its own or change local disk; cutting it after its
+		// handler began cannot answer a retryable 503 (ADR 0147 decisions 2 and 3 B).
+		rpccontext.MarkOutcomeUnknown(ctx)
+	}
 	return r.WithContext(ctx), end
 }
 

@@ -80,7 +80,6 @@
 - `docs/reference/api-conventions.md` 的 503 约定改为决策 2 的契约；增加 `CLUSTER_WRITE_OUTCOME_UNKNOWN`（500）。
 - 节点会话缺失或中途结束由 409、400 改为决策 3 的节点码；网关增加 `MODEL_NODE_RECONNECTING`。
 - [ADR 0120](0120-member-local-data-in-a-cluster.md)（2026-12-11，产品负责人决定）：控制台批处理上传达不到多数时回 500。**决策 2 已知的例外**：OpenAI 兼容的上传（`POST /v1/files`）照旧回 503 `BATCH_FILE_NOT_REPLICATED`，按产品负责人的决定保持。
-- **决策 2 已知的例外**（GWKS-1153）：成员停止服务业务请求时，已经在处理、5 秒内没有开始答复的请求被截断，回 503 `CLUSTER_MEMBER_NOT_READY`，即使它已经提交了写入。
 - 资格确认余量内 readyz 回 503 而业务照常处理，是有意的（产品负责人 2026-12-10 选 A）：余量是给入口的提前量。行为见[控制面集群](../explanation/control-plane-cluster.md)。
 
 ## 业务代码不再需要知道的集群知识

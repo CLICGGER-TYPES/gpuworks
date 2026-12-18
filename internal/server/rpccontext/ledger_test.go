@@ -123,3 +123,51 @@ func TestAnOutboundRequestIsMarkedBeforeItIsSentUnlessItIsARead(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestOutcomeTracksMarksWithoutOpeningALedger(t *testing.T) {
+	var nilOutcome *Outcome
+	if nilOutcome.Unknown() || OutcomeFrom(context.Background()) != nil {
+		t.Fatal("nil or unattached outcome reported unknown")
+	}
+	MarkOutcomeUnknown(context.Background())
+
+	ctx, outcome := WithOutcome(context.Background())
+	if LedgerFrom(ctx) != nil {
+		t.Fatal("WithOutcome opened a Ledger before the route handler began")
+	}
+	if outcome.Unknown() {
+		t.Fatal("fresh outcome reported unknown")
+	}
+	innerCtx, same := WithOutcome(ctx)
+	if same != outcome {
+		t.Fatal("nested WithOutcome replaced the outer outcome")
+	}
+	// Read requests leave Outcome clean; non-read requests mark it.
+	for _, method := range []string{"", http.MethodGet, http.MethodHead, http.MethodOptions} {
+		req, _ := http.NewRequestWithContext(innerCtx, method, "http://example.invalid", nil)
+		MarkRequest(req)
+	}
+	if outcome.Unknown() {
+		t.Fatal("read HTTP methods marked the outcome unknown")
+	}
+
+	for _, kind := range []Send{CommitSend, RPCSend, CallSend} {
+		c, o := WithOutcome(context.Background())
+		Mark(c, kind)
+		if !o.Unknown() {
+			t.Fatalf("Mark(%s) did not mark Outcome unknown", kind)
+		}
+	}
+
+	req, _ := http.NewRequestWithContext(innerCtx, http.MethodPost, "http://example.invalid", nil)
+	MarkRequest(req)
+	if !outcome.Unknown() {
+		t.Fatal("POST MarkRequest did not mark Outcome unknown")
+	}
+
+	c2, o2 := WithOutcome(context.Background())
+	MarkOutcomeUnknown(c2)
+	if !o2.Unknown() {
+		t.Fatal("MarkOutcomeUnknown did not mark Outcome unknown")
+	}
+}

@@ -17,6 +17,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // Authenticate names the caller of a /v1 request from its API key: the
@@ -258,6 +259,7 @@ func (s *Service) UploadMultipart(ctx context.Context, owner Owner, mr *multipar
 				s.discard(owner, saved)
 				return File{}, invalid("invalid_multipart", "file", "the request has more than one file")
 			}
+			rpccontext.MarkOutcomeUnknown(ctx)
 			f, err := s.Upload(ctx, owner, part.FileName(), part)
 			if err != nil {
 				return File{}, err
@@ -352,6 +354,7 @@ func (h *v1) fileContent(w http.ResponseWriter, r *http.Request) {
 
 func (h *v1) deleteFile(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	rpccontext.MarkOutcomeUnknown(r.Context())
 	if err := h.s.DeleteFile(h.owner(r), id); err != nil {
 		h.fail(w, r, err)
 		return
@@ -377,6 +380,7 @@ func (h *v1) createBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	// A key's batch runs at the batch class: the key's binding says what its
 	// own requests may ask for, and the OpenAI request names no class.
+	rpccontext.MarkOutcomeUnknown(r.Context())
 	b, err := h.s.CreateBatch(h.owner(r), CreateRequest{
 		InputFileID: body.InputFileID, Endpoint: body.Endpoint, CompletionWindow: body.CompletionWindow, Metadata: body.Metadata, Model: body.Model,
 	})
@@ -421,6 +425,7 @@ func (h *v1) listBatches(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *v1) cancelBatch(w http.ResponseWriter, r *http.Request) {
+	rpccontext.MarkOutcomeUnknown(r.Context())
 	b, err := h.s.Cancel(h.owner(r), chi.URLParam(r, "id"))
 	if err != nil {
 		h.fail(w, r, err)

@@ -1,6 +1,7 @@
 package requestdrain
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -242,5 +243,84 @@ func TestARefusalWithoutAnOwnerAnswerIsA503(t *testing.T) {
 	q.Serve(rec, httptest.NewRequest(http.MethodGet, "/", nil), http.NotFoundHandler())
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status %d, want 503", rec.Code)
+	}
+}
+
+// OnCut separates admission refusals (handler never ran) from drain cuts of
+// admitted requests, passing per-request state from prepare into the cut
+// answer while preserving header stripping.
+func TestOnCutDistinguishesAdmissionRefusalFromDrainCut(t *testing.T) {
+	type stateKey struct{}
+	type reqState struct{ mutated bool }
+
+	prepareCalls := 0
+	q := newTestSet().OnCut(func(r *http.Request) (*http.Request, func(http.ResponseWriter, *http.Request)) {
+		prepareCalls++
+		st := &reqState{}
+		r = r.WithContext(context.WithValue(r.Context(), stateKey{}, st))
+		return r, func(w http.ResponseWriter, r *http.Request) {
+			if st.mutated {
+				w.Header().Set("X-Cut-Kind", "mutated")
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("X-Cut-Kind", "clean")
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	})
+
+	// Admitted request cut BEFORE mutating -> clean cut answer.
+	recClean := httptest.NewRecorder()
+	recClean.Header().Set("X-Outer", "kept")
+	q.Serve(recClean, httptest.NewRequest(http.MethodPost, "/write", nil), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Handler", "dropped")
+		q.Cut()
+		<-r.Context().Done()
+	}))
+	if recClean.Code != http.StatusServiceUnavailable || recClean.Header().Get("X-Cut-Kind") != "clean" {
+		t.Fatalf("clean cut: status=%d kind=%q", recClean.Code, recClean.Header().Get("X-Cut-Kind"))
+	}
+	if recClean.Header().Get("X-Outer") != "kept" || recClean.Header().Get("X-Handler") != "" {
+		t.Fatalf("clean cut headers: outer=%q handler=%q", recClean.Header().Get("X-Outer"), recClean.Header().Get("X-Handler"))
+	}
+
+	// Admitted request cut AFTER mutating -> mutated cut answer (500).
+	qMut := newTestSet().OnCut(func(r *http.Request) (*http.Request, func(http.ResponseWriter, *http.Request)) {
+		prepareCalls++
+		st := &reqState{}
+		r = r.WithContext(context.WithValue(r.Context(), stateKey{}, st))
+		return r, func(w http.ResponseWriter, r *http.Request) {
+			if st.mutated {
+				w.Header().Set("X-Cut-Kind", "mutated")
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("X-Cut-Kind", "clean")
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	})
+	recMut := httptest.NewRecorder()
+	qMut.Serve(recMut, httptest.NewRequest(http.MethodPost, "/write", nil), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Context().Value(stateKey{}).(*reqState).mutated = true
+		w.Header().Set("Retry-After", "2")
+		qMut.Cut()
+		<-r.Context().Done()
+	}))
+	if recMut.Code != http.StatusInternalServerError || recMut.Header().Get("X-Cut-Kind") != "mutated" || recMut.Header().Get("Retry-After") != "" {
+		t.Fatalf("mutated cut: status=%d kind=%q retry-after=%q", recMut.Code, recMut.Header().Get("X-Cut-Kind"), recMut.Header().Get("Retry-After"))
+	}
+
+	// Admission refusal after drain: prepareCut is NOT called, refuse answers.
+	before := prepareCalls
+	qMut.Drain(0)
+	recRefused := httptest.NewRecorder()
+	qMut.Serve(recRefused, httptest.NewRequest(http.MethodPost, "/write", nil), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("handler reached after drain")
+	}))
+	if prepareCalls != before {
+		t.Fatalf("prepareCut called on admission refusal (%d -> %d)", before, prepareCalls)
+	}
+	if recRefused.Code != http.StatusServiceUnavailable || recRefused.Header().Get(testRefusalHeader) != testRefusalCode {
+		t.Fatalf("admission refusal: status=%d header=%q", recRefused.Code, recRefused.Header().Get(testRefusalHeader))
 	}
 }

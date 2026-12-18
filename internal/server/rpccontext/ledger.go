@@ -56,6 +56,55 @@ type Ledger struct {
 
 type ledgerKey struct{}
 
+// Outcome tracks, for a request that a drain may cut before its response
+// begins, whether the request may already have changed something: a marked
+// send (COMMIT, mutating node RPC or mutating outbound call), entry into a
+// route whose writes are not proven to reach the ledger, or a forwarded
+// request already handed to the leader (ADR 0147 decision 2).
+//
+// Unlike Ledger — which opens only where a route's handler begins, after
+// authentication and session checks — an Outcome is attached at the drain
+// boundary before any handler runs, and never makes LedgerFrom non-nil.
+type Outcome struct {
+	unknown atomic.Bool
+}
+
+type outcomeKey struct{}
+
+// WithOutcome attaches a fresh Outcome to ctx and returns both. A context
+// that already carries one keeps it, so an inner call shares the outer
+// request's outcome.
+func WithOutcome(ctx context.Context) (context.Context, *Outcome) {
+	if o := OutcomeFrom(ctx); o != nil {
+		return ctx, o
+	}
+	o := &Outcome{}
+	return context.WithValue(ctx, outcomeKey{}, o), o
+}
+
+// OutcomeFrom is the Outcome ctx carries, or nil.
+func OutcomeFrom(ctx context.Context) *Outcome {
+	if ctx == nil {
+		return nil
+	}
+	o, _ := ctx.Value(outcomeKey{}).(*Outcome)
+	return o
+}
+
+// MarkOutcomeUnknown records on ctx's Outcome that the request may already
+// have changed something, so cutting it must answer CLUSTER_WRITE_OUTCOME_UNKNOWN
+// rather than a retryable refusal. Without an Outcome it does nothing.
+func MarkOutcomeUnknown(ctx context.Context) {
+	if o := OutcomeFrom(ctx); o != nil {
+		o.unknown.Store(true)
+	}
+}
+
+// Unknown reports whether the request may already have changed something.
+func (o *Outcome) Unknown() bool {
+	return o != nil && o.unknown.Load()
+}
+
 // OpenLedger puts a ledger on ctx for the handler that begins now and
 // returns the function that ends it. A context that already carries one (a
 // request the server makes to itself while serving another) keeps it: what
@@ -84,14 +133,18 @@ func LedgerFrom(ctx context.Context) *Ledger {
 	return l
 }
 
-// Mark records on ctx's ledger that s is about to be sent. It is called
-// before the send, never after: a mark without its send is a conservative
-// answer, a send without its mark is a wrong one. Without a ledger it does
-// nothing.
+// Mark records on ctx's ledger that s is about to be sent, and marks any
+// request Outcome on ctx as unknown. It is called before the send, never
+// after: a mark without its send is a conservative answer, a send without
+// its mark is a wrong one. Without a ledger or outcome it does nothing.
 func Mark(ctx context.Context, s Send) {
-	if l := LedgerFrom(ctx); l != nil && s < sendKinds {
+	if s >= sendKinds {
+		return
+	}
+	if l := LedgerFrom(ctx); l != nil {
 		l.marks[s].Add(1)
 	}
+	MarkOutcomeUnknown(ctx)
 }
 
 // Empty reports whether nothing that may change something was marked.
