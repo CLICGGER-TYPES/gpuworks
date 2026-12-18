@@ -1647,6 +1647,328 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+# Eight T-Head ZW-M890P (144 GiB HBM3e, ~126.7 GiB visible/card, SM 8.9) on one
+# node running SGLang 0.5.23 (hggc13.0-sglang0.5.23-r6) with DP8 + EP8 +
+# DP-LM-Head, W4A4 MXFP4 MegaMoE, FlashMLA Mega, FP8 KV cache, DSPARK (block 5),
+# ~189.1 GiB INT8 Engram tables offloaded to host RAM (per_node), Track B
+# load-time channelwise FP8 repacking for [32,32] dense projections (zero extra
+# VRAM), v4.1 lossless pre-lm_head hidden-state sync (0/300 bad chars), 1M-context
+# DeepSelect row-chunking OOM guard (<=256 MiB), and loopback PCCL bootstrap
+# (PCCL_*_IFNAME=lo) with a 7,200 s cold-start readiness budget. Verified on
+# 8x ZW-M890P: 20.6 GiB free VRAM/card at mem-fraction-static=0.76 (~106.1 GiB
+# measured per-card footprint), c=1 196.9 tok/s, c=64 3,084.9 tok/s, c=256
+# 6,711.8 tok/s (peak 16,915), 209.5K prefill 10.34 s (18.4K tok/s/card),
+# GSP c=2048 24,641.5 tok/s, and 4/4 1M-context pass up to 1,027,066 tokens (0 OOM).
+# L2 HiCache is omitted from defaults so hosts with < 1 TiB RAM do not OOM.
+- name: fp8-sglang-ppu-m890p-dp8-dspark-1m
+  display_name_zh_cn: ZW-M890P · FP8 · 8 卡 DP8 · 高并发 · DSPARK · 1M 上下文
+  display_name_en: ZW-M890P · FP8 · 8 cards DP8 · High-Throughput · DSPARK · 1M context
+  scenario: throughput
+  engine: sglang
+  image: gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r6
+  weights:
+    quantization: fp4
+    sources:
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+  weight_bytes: 510296712944
+  # ~189.1 GiB Engram tables live in host RAM; ~321.2 GiB backbone + experts + draft span 8 cards.
+  runtime_weight_bytes: 321166712944
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?M890P([^A-Za-z0-9]|$)
+  shm_bytes: 274877906944
+  memlock_unlimited: true
+  # Includes cold DeepGEMM/Triton JIT compilation on first start without a warm cache.
+  start_timeout_sec: 7200
+  args:
+  - --trust-remote-code
+  - --context-length
+  - '1048576'
+  - --engram-config
+  - '{"placement":"cpu","replication":"per_node"}'
+  - --cuda-graph-backend-prefill
+  - disabled
+  - --disable-prefill-cuda-graph
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '8'
+  - --attn-dp-size
+  - '8'
+  - --enable-dp-lm-head
+  - --enable-dp-attention-local-control-broadcast
+  - --load-balance-method
+  - total_requests
+  - --tokenizer-worker-num
+  - '8'
+  - --detokenizer-worker-num
+  - '8'
+  - --enable-http-worker-reuseport
+  - --moe-a2a-backend
+  - megamoe
+  - --moe-dense-tp-size
+  - '1'
+  - --enable-w4a4-mxfp4-megamoe
+  - --enable-deepseek-v4-fp4-indexer
+  - --enable-decoder-swa-bounded-replay
+  - --dsv4-attn-backend
+  - flashmla_mega
+  - --kv-cache-dtype
+  - fp8_e4m3
+  - --chunked-prefill-size
+  - '32768'
+  - --max-prefill-tokens
+  - '32768'
+  - --prefill-decode-interval
+  - '4'
+  - --cuda-graph-max-bs-decode
+  - '256'
+  - --cuda-graph-bs-decode
+  - '1'
+  - '2'
+  - '4'
+  - '8'
+  - '16'
+  - '24'
+  - '32'
+  - '48'
+  - '64'
+  - '80'
+  - '96'
+  - '112'
+  - '128'
+  - '160'
+  - '192'
+  - '224'
+  - '256'
+  - --mem-fraction-static
+  - '0.76'
+  - --max-running-requests
+  - '2048'
+  - --speculative-algorithm
+  - DSPARK
+  - --speculative-attention-mode
+  - decode
+  - --speculative-dspark-block-size
+  - '5'
+  - --disable-custom-all-reduce
+  - --disable-shared-experts-fusion
+  - --enable-cache-report
+  - --enable-metrics
+  - --decode-log-interval
+  - '40'
+  - --stream-interval
+  - '16'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --limit-mm-data-per-request
+  - '{"image":20}'
+  - --dist-timeout
+  - '3600'
+  - --watchdog-timeout
+  - '3600'
+  env:
+    PCCL_OOB_NET_IFNAME: lo
+    PCCL_SOCKET_IFNAME: lo
+    NCCL_CUMEM_ENABLE: '1'
+    SGLANG_WARMUP_TIMEOUT: '3600'
+    SGLANG_ENGRAM_SERIAL_HOST_REGISTER: auto
+    SGLANG_DSV4_KV_LAYOUT: auto
+    SGLANG_RAGGED_VERIFY_MODE: static
+    SGLANG_OPT_FLASHMLA_SPARSE_PREFILL: '1'
+    SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: '1'
+    SGLANG_OPT_DSV41_MEGA_MHC_DECODE: '1'
+    SGLANG_OPT_DEEPGEMM_MEGA_GATE: '1'
+    SGLANG_OPT_DSV41_BF16_INDEX_LOGITS: '1'
+    SGLANG_ENABLE_JIT_DEEPGEMM: '1'
+    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
+    SGLANG_OPT_DEEPGEMM_HC_PRENORM: '1'
+    SGLANG_OPT_FUSE_MHC_POST_PRE: '1'
+    SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '32768'
+    SGLANG_DSV4_SAFE_FINAL_NORM: '1'
+    SGLANG_DSV4_SAFE_NORM_BCAST: '0'
+    SGLANG_LOGITS_SYNC_HIDDEN: '1'
+    SGLANG_DISABLE_MULTIMEM_LOGITS_AG: '1'
+    SGLANG_PPU_DEEPINFER: '1'
+    SGLANG_PPU_BLOCK32_MODE: channelwise
+    SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+    SGLANG_ENABLE_WEIGHT_LOADER_V2: '1'
+    SGLANG_OPT_DEEPGEMM_MEGA_MOE_LOCALIZE: '1'
+    SGLANG_OPT_FUSED_Q_A_RMSNORM_QUANT: '1'
+    SGLANG_OPT_FP8_WO_A_FUSED_INVROPE: '1'
+    SGLANG_OPT_ENGRAM_EXTEND_HASH: '1'
+    SGLANG_OPT_DSV41_ENGRAM_HOST_STAGING: '1'
+    SGLANG_ENABLE_DP_GATHER_FP8: '1'
+    SGLANG_OPT_MASK_DP_PAD_MOE: '1'
+    SGLANG_ENABLE_MLP_SYNC_METADATA_FILL: '1'
+    SGLANG_SPARSE_INDEXER_MAX_LOGITS_MB: '512'
+    SGLANG_DEEPSELECT_FP32_CHUNK_MB: '256'
+  placement:
+    language: starlark
+    resolver: |
+      # Measured on 8x ZW-M890P (126.7 GiB visible/card): mem-fraction-static=0.76
+      # leaves 20.6 GiB free VRAM/card (~106.1 GiB per-card footprint including
+      # weights, graphs, and static KV pool; ~189.1 GiB Engram lives in host RAM).
+      def resolve(gpu):
+          if gpu.count != 8 or gpu.nnodes != 1:
+              return reject("this ZW-M890P recipe requires exactly 8 cards on one node")
+          if gpu.min_memory_gib < 110:
+              return reject("each ZW-M890P card requires at least 126 GiB visible HBM")
+          return accept(gpu_memory_mib_per_device=108544,
+                        variables={"GPU_COUNT": 8, "TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Eight T-Head ZW-M890P low-TTFT variant sharing the same r6 image, Engram CPU
+# offload, DSPARK (block 5), Track B channelwise FP8, 057 v4.1 lossless sync,
+# 1M DeepSelect OOM guard, and PCCL loopback bootstrap, substituting TP8 + CP8
+# (interleave) for DP8 to prioritize single-stream long-context TTFT. Derived
+# from the live-verified DP8 stack; TP8+CP8 long-context throughput pending
+# dedicated hardware verification.
+- name: fp8-sglang-ppu-m890p-tp8-cp8-dspark-1m
+  display_name_zh_cn: ZW-M890P · FP8 · 8 卡 TP8+CP8 · 低首字 · DSPARK · 1M 上下文（待实测）
+  display_name_en: ZW-M890P · FP8 · 8 cards TP8+CP8 · Low-TTFT · DSPARK · 1M context (unverified)
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r6
+  weights:
+    quantization: fp4
+    sources:
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+  weight_bytes: 510296712944
+  runtime_weight_bytes: 321166712944
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?M890P([^A-Za-z0-9]|$)
+  shm_bytes: 274877906944
+  memlock_unlimited: true
+  start_timeout_sec: 7200
+  args:
+  - --trust-remote-code
+  - --context-length
+  - '1048576'
+  - --engram-config
+  - '{"placement":"cpu","replication":"per_node"}'
+  - --cuda-graph-backend-prefill
+  - disabled
+  - --disable-prefill-cuda-graph
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '8'
+  - --enable-prefill-cp
+  - --cp-strategy
+  - interleave
+  - --attn-cp-size
+  - '8'
+  - --moe-a2a-backend
+  - megamoe
+  - --moe-dense-tp-size
+  - '1'
+  - --enable-w4a4-mxfp4-megamoe
+  - --enable-deepseek-v4-fp4-indexer
+  - --enable-decoder-swa-bounded-replay
+  - --dsv4-attn-backend
+  - flashmla_mega
+  - --kv-cache-dtype
+  - fp8_e4m3
+  - --chunked-prefill-size
+  - '32768'
+  - --max-prefill-tokens
+  - '32768'
+  - --prefill-decode-interval
+  - '4'
+  - --cuda-graph-max-bs-decode
+  - '128'
+  - --mem-fraction-static
+  - '0.76'
+  - --max-running-requests
+  - '128'
+  - --speculative-algorithm
+  - DSPARK
+  - --speculative-attention-mode
+  - decode
+  - --speculative-dspark-block-size
+  - '5'
+  - --disable-custom-all-reduce
+  - --disable-shared-experts-fusion
+  - --enable-cache-report
+  - --enable-metrics
+  - --decode-log-interval
+  - '40'
+  - --stream-interval
+  - '4'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --limit-mm-data-per-request
+  - '{"image":20}'
+  - --dist-timeout
+  - '3600'
+  - --watchdog-timeout
+  - '3600'
+  env:
+    PCCL_OOB_NET_IFNAME: lo
+    PCCL_SOCKET_IFNAME: lo
+    NCCL_CUMEM_ENABLE: '1'
+    SGLANG_WARMUP_TIMEOUT: '3600'
+    SGLANG_ENGRAM_SERIAL_HOST_REGISTER: auto
+    SGLANG_DSV4_KV_LAYOUT: auto
+    SGLANG_RAGGED_VERIFY_MODE: static
+    SGLANG_OPT_FLASHMLA_SPARSE_PREFILL: '1'
+    SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: '1'
+    SGLANG_OPT_DSV41_MEGA_MHC_DECODE: '1'
+    SGLANG_OPT_DEEPGEMM_MEGA_GATE: '1'
+    SGLANG_OPT_DSV41_BF16_INDEX_LOGITS: '1'
+    SGLANG_ENABLE_JIT_DEEPGEMM: '1'
+    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
+    SGLANG_OPT_DEEPGEMM_HC_PRENORM: '1'
+    SGLANG_OPT_FUSE_MHC_POST_PRE: '1'
+    SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '32768'
+    SGLANG_DSV4_SAFE_FINAL_NORM: '1'
+    SGLANG_DSV4_SAFE_NORM_BCAST: '0'
+    SGLANG_LOGITS_SYNC_HIDDEN: '1'
+    SGLANG_DISABLE_MULTIMEM_LOGITS_AG: '1'
+    SGLANG_PPU_DEEPINFER: '1'
+    SGLANG_PPU_BLOCK32_MODE: channelwise
+    SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+    SGLANG_ENABLE_WEIGHT_LOADER_V2: '1'
+    SGLANG_OPT_DEEPGEMM_MEGA_MOE_LOCALIZE: '1'
+    SGLANG_OPT_FUSED_Q_A_RMSNORM_QUANT: '1'
+    SGLANG_OPT_FP8_WO_A_FUSED_INVROPE: '1'
+    SGLANG_OPT_ENGRAM_EXTEND_HASH: '1'
+    SGLANG_OPT_DSV41_ENGRAM_HOST_STAGING: '1'
+    SGLANG_SPARSE_INDEXER_MAX_LOGITS_MB: '512'
+    SGLANG_DEEPSELECT_FP32_CHUNK_MB: '256'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8 or gpu.nnodes != 1:
+              return reject("this ZW-M890P TP8+CP8 recipe requires exactly 8 cards on one node")
+          return {"GPU_COUNT": 8, "TP_SIZE": 8, "SP_DEGREE": 1}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 # Eight Ascend 910B (Atlas A2, 64 GiB HBM2e each, full HCCS interconnect)
 # running DP8 + TP1 + EP8 with DSpark speculative decoding (K=5), 1M context
 # (8.43M total KV cache tokens across 8 DP ranks), host-offloaded shared INT8
