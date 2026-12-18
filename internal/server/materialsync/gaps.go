@@ -80,6 +80,15 @@ type GapTracker struct {
 // returns the gaps that newly appeared and those that cleared (sorted by
 // class, then path).
 func (t *GapTracker) Observe(now time.Time, current []GapObservation) (appeared, cleared []GapTransition) {
+	return t.ObservePartial(now, current, nil)
+}
+
+// ObservePartial updates the tracked missing set at instant now after a pass
+// that may have stopped early on its time budget. Any previously missing key
+// present in unexamined is preserved with its original first-seen timestamp
+// instead of being falsely cleared, while keys no longer wanted (neither in
+// current nor in unexamined) are cleared as usual.
+func (t *GapTracker) ObservePartial(now time.Time, current []GapObservation, unexamined map[GapKey]bool) (appeared, cleared []GapTransition) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.missing == nil {
@@ -108,7 +117,7 @@ func (t *GapTracker) Observe(now time.Time, current []GapObservation) (appeared,
 		}
 	}
 	for k, rec := range t.missing {
-		if seen[k] {
+		if seen[k] || unexamined[k] {
 			continue
 		}
 		delete(t.missing, k)

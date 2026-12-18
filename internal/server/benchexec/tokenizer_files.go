@@ -247,6 +247,9 @@ func (f TokenizerFiles) PathForRun(ctx context.Context, file string) (string, er
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
+			if !memberdata.FetchFailed(err) {
+				return "", err
+			}
 		}
 	}
 	return "", messages.BenchmarkTokenizerUnavailable(file)

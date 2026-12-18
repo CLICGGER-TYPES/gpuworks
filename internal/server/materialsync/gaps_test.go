@@ -72,3 +72,50 @@ func TestGapTrackerAppearPersistClearAndPrometheusMetrics(t *testing.T) {
 		t.Fatalf("expected empty snapshot after clear")
 	}
 }
+
+func TestGapTrackerObservePartialPreservesUnexaminedGapsAndClearsRemoved(t *testing.T) {
+	var tracker GapTracker
+	t0 := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+
+	// Pass 1 sees three missing items.
+	appeared, cleared := tracker.Observe(t0, []GapObservation{
+		{Class: memberdata.ClassBenchmarkInput, Path: "tok-a.json", Key: "ka", Reason: "not held"},
+		{Class: memberdata.ClassBenchmarkInput, Path: "tok-b.json", Key: "kb", Reason: "not held"},
+		{Class: memberdata.ClassModelLogo, Path: "logo-c.png", Key: "kc", Reason: "not held"},
+	})
+	if len(appeared) != 3 || len(cleared) != 0 {
+		t.Fatalf("pass 1: appeared=%d cleared=%d", len(appeared), len(cleared))
+	}
+
+	// Pass 2 is budget-truncated: tok-a was re-examined (still missing), tok-b
+	// was unexamined due to budget, and logo-c is no longer wanted (neither
+	// examined-missing nor unexamined).
+	t1 := t0.Add(45 * time.Second)
+	unexamined := map[GapKey]bool{
+		{Class: memberdata.ClassBenchmarkInput, Path: "tok-b.json"}: true,
+	}
+	appeared, cleared = tracker.ObservePartial(t1, []GapObservation{
+		{Class: memberdata.ClassBenchmarkInput, Path: "tok-a.json", Key: "ka", Reason: "not held"},
+	}, unexamined)
+	if len(appeared) != 0 || len(cleared) != 1 || cleared[0].Path != "logo-c.png" {
+		t.Fatalf("pass 2: appeared=%+v cleared=%+v, want only logo-c.png cleared", appeared, cleared)
+	}
+	snap := tracker.Snapshot(t1)
+	if got := snap.Missing[memberdata.ClassBenchmarkInput]; got.Count != 2 || got.OldestSeconds != 45 {
+		t.Fatalf("pass 2 benchmark-input = %+v, want count=2 oldest=45 (tok-b preserved)", got)
+	}
+
+	// Pass 3 finishes examining tok-b (still missing): its original t0 timestamp
+	// is preserved rather than reset to t2, and no duplicate appeared transition fires.
+	t2 := t0.Add(90 * time.Second)
+	appeared, cleared = tracker.Observe(t2, []GapObservation{
+		{Class: memberdata.ClassBenchmarkInput, Path: "tok-b.json", Key: "kb", Reason: "not held"},
+	})
+	if len(appeared) != 0 || len(cleared) != 1 || cleared[0].Path != "tok-a.json" {
+		t.Fatalf("pass 3: appeared=%+v cleared=%+v, want only tok-a.json cleared", appeared, cleared)
+	}
+	snap = tracker.Snapshot(t2)
+	if got := snap.Missing[memberdata.ClassBenchmarkInput]; got.Count != 1 || got.OldestSeconds != 90 {
+		t.Fatalf("pass 3 benchmark-input = %+v, want count=1 oldest=90 (original since preserved)", got)
+	}
+}

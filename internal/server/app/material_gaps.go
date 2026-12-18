@@ -4,7 +4,8 @@ package app
 
 import (
 	"context"
-	"io"
+	"errors"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -41,7 +42,14 @@ func (a *App) observeMaterialGaps(ctx context.Context, now time.Time, self uint6
 			Reason: g.Reason,
 		})
 	}
-	appeared, cleared := comp.gaps.Observe(now, observations)
+	var unexamined map[materialsync.GapKey]bool
+	if len(result.Unexamined) > 0 {
+		unexamined = make(map[materialsync.GapKey]bool, len(result.Unexamined))
+		for _, item := range result.Unexamined {
+			unexamined[materialsync.GapKey{Class: item.Class, Path: item.Path}] = true
+		}
+	}
+	appeared, cleared := comp.gaps.ObservePartial(now, observations, unexamined)
 	if a.log != nil {
 		for _, g := range appeared {
 			a.log.WarnContext(ctx, "material gap appeared",
@@ -55,8 +63,32 @@ func (a *App) observeMaterialGaps(ctx context.Context, now time.Time, self uint6
 	a.emitMaterialGapMetrics(now, self)
 }
 
+// activeObs resolves the active observability sink: a.obs on a single server or
+// business App, or the retained business generation's obs when called on the
+// outer closed-member App that drives runMaterialReplication (ADR 0148 decision 6).
+func (a *App) activeObs() *observability {
+	if a == nil {
+		return nil
+	}
+	if a.obs != nil {
+		return a.obs
+	}
+	g, ok := a.currentClosedBusiness().(*closedBusinessGeneration)
+	if !ok || g == nil {
+		return nil
+	}
+	g.phaseMu.Lock()
+	b, stopping := g.business, g.stopping
+	g.phaseMu.Unlock()
+	if stopping || b == nil {
+		return nil
+	}
+	return b.obs
+}
+
 func (a *App) emitMaterialGapMetrics(now time.Time, self uint64) {
-	if a.obs == nil {
+	obs := a.activeObs()
+	if obs == nil {
 		return
 	}
 	snap := a.currentMaterialCompletion().gaps.Snapshot(now)
@@ -78,13 +110,49 @@ func (a *App) emitMaterialGapMetrics(now time.Time, self uint64) {
 			proto.MetricSample{Metric: materialsync.MetricMaterialMissingOldestSeconds, Labels: labels, Value: float64(summary.OldestSeconds), TimeMS: ts},
 		)
 	}
-	a.obs.IngestMetrics("server", samples)
+	obs.IngestMetrics("server", samples)
 }
 
-// writeMaterialPrometheusMetrics writes this member's material gap gauges in
-// Prometheus text format 0.0.4 (ADR 0148 decision 6).
-func (a *App) writeMaterialPrometheusMetrics(w io.Writer, now time.Time) error {
-	return a.currentMaterialCompletion().gaps.WritePrometheusMetrics(w, now)
+// completionFetchFile wraps background completion file fetches in FetchGuard.Do
+// with the same "file:<digest>" key as on-demand clusterMaterialHolder.Fetch so
+// concurrent requests coalesce into a single peer transfer (ADR 0148 decision 5).
+func (a *App) completionFetchFile(comp *materialCompletion, bundle *enrollmentBundle) func(context.Context, materialsync.Item) (string, error) {
+	return func(ctx context.Context, item materialsync.Item) (string, error) {
+		var canonical string
+		err := comp.fetchGuard.Do(ctx, "file:"+item.Key, func(flightCtx context.Context) error {
+			path, fetchErr := fetchMaterialCopy(withMaterialFetchGuard(flightCtx, &comp.fetchGuard), a.cfg.DataDir, a.store, bundle, item.Key, item.Bytes, false)
+			if fetchErr != nil {
+				return materialFetchError(fetchErr)
+			}
+			canonical = path
+			return nil
+		})
+		if err != nil {
+			return "", err
+		}
+		if canonical == "" {
+			route, ok := a.store.ClusterSessionRoute()
+			if !ok {
+				return "", errors.New("this member has no live cluster route")
+			}
+			receiver, recErr := localMaterialReceiver(a.cfg.DataDir, route.ID)
+			if recErr != nil {
+				return "", recErr
+			}
+			canonical = filepath.Join(receiver.root, item.Key[:2], item.Key)
+		}
+		return canonical, nil
+	}
+}
+
+// completionFetchPackage wraps background completion package fetches in
+// FetchGuard.Do with the same "pkg:<digest>" key as on-demand FetchPackage.
+func (a *App) completionFetchPackage(comp *materialCompletion, bundle *enrollmentBundle) func(context.Context, materialsync.Item) error {
+	return func(ctx context.Context, item materialsync.Item) error {
+		return comp.fetchGuard.Do(ctx, "pkg:"+item.Key, func(flightCtx context.Context) error {
+			return materialFetchError(fetchMaterialPackage(withMaterialFetchGuard(flightCtx, &comp.fetchGuard), a.cfg.DataDir, a.store, bundle, item.Key))
+		})
+	}
 }
 
 // memberMaterialsAnswer returns this member's visible material gaps and

@@ -72,8 +72,11 @@ func (a *apiHandlers) exportCatalogTemplate(w http.ResponseWriter, r *http.Reque
 }
 
 func writeCatalogTemplateError(w http.ResponseWriter, err error) {
+	var refusal *messages.Refusal
 	var product *messages.ProductError
 	switch {
+	case errors.As(err, &refusal):
+		writeErr(w, http.StatusServiceUnavailable, err)
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, err)
 	case errors.As(err, &product) && (product.Code() == messages.ErrorTemplateExportUnavailable || product.Code() == deploy.ErrorLaunchNotExportable):

@@ -91,7 +91,7 @@ func (a *App) fetchBenchmarkTokenizer(ctx context.Context, name string) ([]byte,
 	guard := &a.currentMaterialCompletion().fetchGuard
 	guard.Prioritize(prefix)
 	var raw []byte
-	err := guard.Do(ctx, "prefix:"+prefix, func(flightCtx context.Context) error {
+	err := guard.Do(ctx, "tokenizer:"+name, func(flightCtx context.Context) error {
 		data, fetchErr := fetchClusterBenchmarkTokenizer(withMaterialFetchGuard(flightCtx, guard), a.store, bundle, name, a.log)
 		if fetchErr != nil {
 			return materialFetchError(fetchErr)

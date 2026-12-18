@@ -151,3 +151,127 @@ func TestFetchGuardPrioritizesReadPathDigests(t *testing.T) {
 		t.Fatalf("after invalidate: prioCount=%d front=%s", prioCount, ordered[0].Key)
 	}
 }
+
+func TestFetchGuardCanceledLastWaiterEvictsFlightSoNextCallerStartsFresh(t *testing.T) {
+	g := &FetchGuard{}
+	flight1Started := make(chan struct{})
+	releaseFlight1 := make(chan struct{})
+	flight2Started := make(chan struct{})
+	releaseFlight2 := make(chan struct{})
+
+	ctx1, cancel1 := context.WithCancel(t.Context())
+	err1Ch := make(chan error, 1)
+	go func() {
+		err1Ch <- g.Do(ctx1, "file:k", func(fctx context.Context) error {
+			close(flight1Started)
+			// Stay blocked even after fctx cancels to simulate a slow cleanup,
+			// proving caller 2 never joins this zombie flight and flight 1's
+			// late exit never removes flight 2 from g.inFlight.
+			<-releaseFlight1
+			return fctx.Err()
+		})
+	}()
+	<-flight1Started
+	cancel1()
+	if err := <-err1Ch; !errors.Is(err, context.Canceled) {
+		t.Fatalf("caller 1 err = %v, want context.Canceled", err)
+	}
+
+	// Caller 2 immediately starts a fresh flight while flight 1 is still winding down.
+	var flight2Calls atomic.Int32
+	err2Ch := make(chan error, 1)
+	go func() {
+		err2Ch <- g.Do(t.Context(), "file:k", func(fctx context.Context) error {
+			flight2Calls.Add(1)
+			close(flight2Started)
+			<-releaseFlight2
+			return nil
+		})
+	}()
+	<-flight2Started
+
+	// Now let zombie flight 1 finish while flight 2 is still running.
+	close(releaseFlight1)
+	// Caller 3 must coalesce onto flight 2, not start a third flight (proving
+	// zombie flight 1 did not delete flight 2 from g.inFlight).
+	err3Ch := make(chan error, 1)
+	go func() {
+		err3Ch <- g.Do(t.Context(), "file:k", func(fctx context.Context) error {
+			flight2Calls.Add(1)
+			return nil
+		})
+	}()
+	// Wait briefly until caller 3 joins flight 2, then release flight 2.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		g.mu.Lock()
+		call := g.inFlight["file:k"]
+		waiters := 0
+		if call != nil {
+			waiters = call.waiters
+		}
+		g.mu.Unlock()
+		if waiters == 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(releaseFlight2)
+	if err2, err3 := <-err2Ch, <-err3Ch; err2 != nil || err3 != nil {
+		t.Fatalf("caller 2/3 errors = %v, %v", err2, err3)
+	}
+	if flight2Calls.Load() != 1 {
+		t.Fatalf("flight2Calls = %d, want 1 (caller 3 coalesced onto flight 2)", flight2Calls.Load())
+	}
+}
+
+func TestFetchGuardNegativeCacheBoundedAndEvictsExpiredThenEarliest(t *testing.T) {
+	now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+	g := &FetchGuard{
+		Now:                func() time.Time { return now },
+		NegativeTTL:        5 * time.Second,
+		MaxNegativeEntries: 3,
+	}
+	miss := &memberdata.NotHeldError{Tried: 1}
+	g.RecordFailure("file:k1", miss)
+	now = now.Add(time.Second)
+	g.RecordFailure("file:k2", miss)
+	now = now.Add(time.Second)
+	g.RecordFailure("file:k3", miss)
+
+	// Adding k4 while all 3 are unexpired evicts earliest-expiring (k1).
+	now = now.Add(time.Second)
+	g.RecordFailure("file:k4", miss)
+	if _, ok := g.CachedFailure("file:k1"); ok {
+		t.Fatal("expected earliest-expiring k1 to be evicted")
+	}
+	if _, ok := g.CachedFailure("file:k4"); !ok {
+		t.Fatal("expected k4 to be cached")
+	}
+
+	// Advance past k2's expiry: adding k5 prunes expired k2 without evicting k3/k4.
+	now = now.Add(3 * time.Second)
+	g.RecordFailure("file:k5", miss)
+	if _, ok := g.CachedFailure("file:k3"); !ok {
+		t.Fatal("expected unexpired k3 to remain after expired k2 was pruned")
+	}
+	if _, ok := g.CachedFailure("file:k4"); !ok {
+		t.Fatal("expected unexpired k4 to remain")
+	}
+	if _, ok := g.CachedFailure("file:k5"); !ok {
+		t.Fatal("expected k5 to be cached")
+	}
+}
+
+func TestFetchGuardInvalidateClearsTokenizerFilenameKey(t *testing.T) {
+	g := &FetchGuard{}
+	digest := "abcdef0123456789000000000000000000000000000000000000000000000000"
+	g.RecordFailure("tokenizer:tokenizer-abcdef0123456789.json", &memberdata.NotHeldError{Tried: 1})
+	if _, ok := g.CachedFailure("tokenizer:tokenizer-abcdef0123456789.json"); !ok {
+		t.Fatal("expected tokenizer failure to be cached")
+	}
+	g.Invalidate(digest)
+	if _, ok := g.CachedFailure("tokenizer:tokenizer-abcdef0123456789.json"); ok {
+		t.Fatal("expected Invalidate(digest) to clear tokenizer filename key")
+	}
+}

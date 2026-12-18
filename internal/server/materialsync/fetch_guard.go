@@ -24,6 +24,9 @@ const (
 	// maxPrioritizedDigests bounds the read-path priority set so repeated
 	// requests for unknown digests cannot grow memory without limit.
 	maxPrioritizedDigests = 1024
+	// maxNegativeCacheEntries caps the in-memory negative-cache map so a burst
+	// of requests for distinct missing digests cannot grow memory without bound.
+	maxNegativeCacheEntries = 4096
 )
 
 type negEntry struct {
@@ -44,11 +47,13 @@ type flightCall struct {
 // outcomes, and priority ordering so read-path digests complete ahead of
 // background completion. Its zero value is ready to use.
 type FetchGuard struct {
-	// Now, NegativeTTL and MaxPerHolder are configurable for tests; zero
-	// values use time.Now, NegativeCacheTTL and MaxConcurrentFetchesPerHolder.
-	Now          func() time.Time
-	NegativeTTL  time.Duration
-	MaxPerHolder int
+	// Now, NegativeTTL, MaxPerHolder and MaxNegativeEntries are configurable
+	// for tests; zero values use time.Now, NegativeCacheTTL,
+	// MaxConcurrentFetchesPerHolder and maxNegativeCacheEntries.
+	Now                func() time.Time
+	NegativeTTL        time.Duration
+	MaxPerHolder       int
+	MaxNegativeEntries int
 
 	mu          sync.Mutex
 	inFlight    map[string]*flightCall
@@ -77,6 +82,42 @@ func (g *FetchGuard) maxPerHolder() int {
 		return g.MaxPerHolder
 	}
 	return MaxConcurrentFetchesPerHolder
+}
+
+func (g *FetchGuard) maxNegativeEntries() int {
+	if g != nil && g.MaxNegativeEntries > 0 {
+		return g.MaxNegativeEntries
+	}
+	return maxNegativeCacheEntries
+}
+
+func (g *FetchGuard) recordNegativeLocked(key string, err error, now time.Time) {
+	if g.negative == nil {
+		g.negative = map[string]negEntry{}
+	}
+	capEntries := g.maxNegativeEntries()
+	if _, exists := g.negative[key]; !exists && len(g.negative) >= capEntries {
+		for k, entry := range g.negative {
+			if !now.Before(entry.until) {
+				delete(g.negative, k)
+			}
+		}
+		for len(g.negative) >= capEntries {
+			var oldestKey string
+			var oldestUntil time.Time
+			first := true
+			for k, entry := range g.negative {
+				if first || entry.until.Before(oldestUntil) {
+					oldestKey, oldestUntil, first = k, entry.until, false
+				}
+			}
+			if first {
+				break
+			}
+			delete(g.negative, oldestKey)
+		}
+	}
+	g.negative[key] = negEntry{err: err, until: now.Add(g.negTTL())}
 }
 
 // Do runs fn for key with singleflight deduplication and negative caching of
@@ -121,15 +162,14 @@ func (g *FetchGuard) Do(ctx context.Context, key string, fn func(context.Context
 		err := fn(flightCtx)
 		g.mu.Lock()
 		call.err = err
-		delete(g.inFlight, key)
+		if g.inFlight[key] == call {
+			delete(g.inFlight, key)
+		}
 		if err == nil {
 			delete(g.negative, key)
 			g.clearPriorityLocked(key)
 		} else if flightCtx.Err() == nil && memberdata.FetchFailed(err) {
-			if g.negative == nil {
-				g.negative = map[string]negEntry{}
-			}
-			g.negative[key] = negEntry{err: err, until: g.now().Add(g.negTTL())}
+			g.recordNegativeLocked(key, err, g.now())
 		}
 		close(call.done)
 		g.mu.Unlock()
@@ -146,6 +186,9 @@ func (g *FetchGuard) waitFlight(ctx context.Context, key string, call *flightCal
 		g.mu.Lock()
 		call.waiters--
 		if call.waiters <= 0 {
+			if g.inFlight[key] == call {
+				delete(g.inFlight, key)
+			}
 			call.cancel()
 		}
 		g.mu.Unlock()
@@ -219,17 +262,15 @@ func (g *FetchGuard) RecordFailure(key string, err error) {
 	if g == nil || !memberdata.FetchFailed(err) {
 		return
 	}
+	now := g.now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.negative == nil {
-		g.negative = map[string]negEntry{}
-	}
-	g.negative[key] = negEntry{err: err, until: g.now().Add(g.negTTL())}
+	g.recordNegativeLocked(key, err, now)
 }
 
 // Invalidate drops any negative cache or priority entries for digest (across
-// file, package, stream and prefix keys), called when this member writes or
-// completes digest locally.
+// file, package, stream, tokenizer and prefix keys), called when this member
+// writes or completes digest locally.
 func (g *FetchGuard) Invalidate(digest string) {
 	if g == nil || digest == "" {
 		return
@@ -237,7 +278,9 @@ func (g *FetchGuard) Invalidate(digest string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for k := range g.negative {
-		if k == digest || strings.HasSuffix(k, ":"+digest) || (strings.HasPrefix(k, "prefix:") && strings.HasPrefix(digest, strings.TrimPrefix(k, "prefix:"))) {
+		if k == digest || strings.HasSuffix(k, ":"+digest) ||
+			(strings.HasPrefix(k, "prefix:") && strings.HasPrefix(digest, strings.TrimPrefix(k, "prefix:"))) ||
+			(strings.HasPrefix(k, "tokenizer:") && len(digest) >= 16 && strings.Contains(k, digest[:16])) {
 			delete(g.negative, k)
 		}
 	}

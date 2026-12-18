@@ -16,6 +16,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/benchrun"
 	"gpuworks.ai/gpuworks/internal/server/benchexec"
+	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/seed"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
@@ -385,4 +386,74 @@ func TestTemplateCloneMissingCatalogPackageIsRefusalBeforeWork(t *testing.T) {
 		t.Fatalf("clone refusal payload = %+v, want digest=%q", payload, digest)
 	}
 	expectRefusalBeforeWork(t, watch, "POST /api/v1/inference-templates/clone", messages.ErrorMaterialNotOnThisMember)
+}
+
+func TestTemplateImportOverwriteMissingCatalogPackageIsRefusalBeforeWork(t *testing.T) {
+	pkgStore, err := packages.New(filepath.Join(t.TempDir(), "packages"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgStore.SetMaterials(memberdata.NewMaterials(apiFakePackageHolder{fetchErr: &memberdata.NotHeldError{Tried: 2}}))
+	st, signer, token := monitorTestToken(t)
+	digest := strings.Repeat("d", 64)
+	userModel := store.InferenceModel{
+		ModelID:       "me/packaged-missing",
+		DisplayTitle:  "Packaged Missing",
+		Source:        "user",
+		ReadmeEN:      "README.en.md",
+		PackageDigest: digest,
+		Specs: []store.InferenceSpecRow{{
+			Source:        "user",
+			Name:          "default",
+			Scenario:      "balanced",
+			Engine:        "vllm",
+			Image:         "vllm/vllm-openai:v0.10.0",
+			Quantization:  "bf16",
+			WeightBytes:   1 << 30,
+			WeightSources: `[{"provider":"huggingface","repo_id":"me/packaged-missing"}]`,
+			GPUs:          `{"vendor":"nvidia"}`,
+			PackageDigest: digest,
+		}},
+	}
+	if err := st.ImportUserInferenceCatalog([]store.InferenceModel{userModel}, true); err != nil {
+		t.Fatal(err)
+	}
+	flatModel, err := inferencecatalog.FromFlatStoreModel(userModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yamlBytes, err := inferencecatalog.MarshalYAML(inferencecatalog.FlatCatalog{Models: []inferencecatalog.InferenceModel{flatModel}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := Router(Deps{
+		Store: st, Bus: st.Bus, AuthSigner: signer, Monitor: &fakeMonitorService{},
+		CatalogPackages: pkgStore,
+		Outside:         OutsideSources{Channel: newTestChannel(t).sources().Channel, Community: publicSources.forTest(t).browser()},
+		AgentConnect:    func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) },
+	})
+	watch := watchLedgers(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/inference-templates/import?overwrite=true", bytes.NewReader(yamlBytes))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/x-yaml")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	assertMaterialRefusalResponse(t, rec, string(memberdata.ClassCatalogPackage), digest)
+	expectRefusalBeforeWork(t, watch, "POST /api/v1/inference-templates/import", messages.ErrorMaterialNotOnThisMember)
+}
+
+func TestDeploymentCatalogTemplateExportMissingAssetIsRefusalBeforeWork(t *testing.T) {
+	digest := strings.Repeat("f", 64)
+	router, _, admin := catalogTemplateRouter(t, &fakeCatalogTemplates{
+		err: messages.MaterialNotOnThisMember(string(memberdata.ClassRuntimeAsset), digest),
+	})
+	watch := watchLedgers(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/deployments/7/catalog-template", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+admin)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	assertMaterialRefusalResponse(t, rec, string(memberdata.ClassRuntimeAsset), digest)
+	expectRefusalBeforeWork(t, watch, "POST /api/v1/deployments/{id}/catalog-template", messages.ErrorMaterialNotOnThisMember)
 }

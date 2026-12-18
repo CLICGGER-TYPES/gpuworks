@@ -132,3 +132,35 @@ func TestExecutorFailsWithBenchmarkTokenizerUnavailableBeforeSendingRequests(t *
 		t.Fatalf("run.TokenizerRef was rewritten to %q, want %q", run.TokenizerRef, ref)
 	}
 }
+
+func TestTokenizerPathForRunReturnsNonFetchErrorOnRetryImmediately(t *testing.T) {
+	raw := []byte(`{"version":"1.0","model":{"type":"WordLevel","vocab":{"hello":0,"world":1},"unk_token":"hello"}}`)
+	name := TokenizerName(raw, ".json")
+	ref := benchrun.ArtifactTokenizerRef(name)
+
+	diskFull := errors.New("write tokenizer: no space left on device")
+	var attempts int
+	files := TokenizerFiles{
+		Dir:           t.TempDir(),
+		RetryInterval: time.Minute,
+		Fetch: func(context.Context, string) ([]byte, error) {
+			attempts++
+			if attempts == 1 {
+				return nil, &memberdata.NotHeldError{Tried: 2}
+			}
+			return nil, diskFull
+		},
+		Sleep: func(context.Context, time.Duration) error { return nil },
+	}
+	_, err := files.PathForRun(t.Context(), ref)
+	if !errors.Is(err, diskFull) {
+		t.Fatalf("PathForRun err = %v, want %v (must not misreport as BENCHMARK_TOKENIZER_UNAVAILABLE)", err, diskFull)
+	}
+	var product *messages.ProductError
+	if errors.As(err, &product) && product.Code() == messages.ErrorBenchmarkTokenizerUnavailable {
+		t.Fatalf("non-fetch error was misreported as %s", messages.ErrorBenchmarkTokenizerUnavailable)
+	}
+	if attempts != 2 {
+		t.Fatalf("attempts = %d, want 2 (stopped immediately on non-fetch error)", attempts)
+	}
+}

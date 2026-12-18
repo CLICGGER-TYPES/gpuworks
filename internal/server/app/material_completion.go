@@ -227,6 +227,8 @@ type materialCompletionResult struct {
 	IndexErr error
 	// Unfinished counts the items the pass's budget left to the next pass.
 	Unfinished int
+	// Unexamined are the wanted items not reached before the pass budget ran out.
+	Unexamined []materialsync.Item
 }
 
 // materialMissing is one wanted item this member does not hold after the
@@ -292,6 +294,7 @@ func (c *materialCompletion) completeMaterials(ctx context.Context, env material
 		}
 		if env.budget > 0 && time.Since(started) >= env.budget {
 			result.Unfinished = len(ordered) - n
+			result.Unexamined = append([]materialsync.Item(nil), ordered[n:]...)
 			break
 		}
 		if n >= prioCount {
@@ -314,7 +317,7 @@ func (c *materialCompletion) completeMaterials(ctx context.Context, env material
 			result.Missing = append(result.Missing, materialMissing{Item: item, Err: err})
 			continue
 		}
-		c.fetchGuard.ClearPriority(item.Key)
+		c.fetchGuard.Invalidate(item.Key)
 		if canonical != "" {
 			copies[item.Key] = canonical
 		}
@@ -510,16 +513,12 @@ func (c *materialCompletion) indexMaterialCopies(ctx context.Context, st *store.
 func (a *App) completeMaterialsLogged(ctx context.Context, bundle *enrollmentBundle, self uint64) {
 	comp := a.currentMaterialCompletion()
 	result, err := comp.completeMaterials(ctx, materialCompletionIO{
-		dataDir: a.cfg.DataDir,
-		st:      a.store,
-		self:    self,
-		fetch: func(ctx context.Context, item materialsync.Item) (string, error) {
-			return fetchMaterialCopy(ctx, a.cfg.DataDir, a.store, bundle, item.Key, item.Bytes, false)
-		},
-		fetchPackage: func(ctx context.Context, item materialsync.Item) error {
-			return fetchMaterialPackage(ctx, a.cfg.DataDir, a.store, bundle, item.Key)
-		},
-		budget: comp.fullInterval(),
+		dataDir:      a.cfg.DataDir,
+		st:           a.store,
+		self:         self,
+		fetch:        a.completionFetchFile(comp, bundle),
+		fetchPackage: a.completionFetchPackage(comp, bundle),
+		budget:       comp.fullInterval(),
 	})
 	// Remove only after a derivation that succeeded, and only once the
 	// completion itself finished (ADR 0148 decision 4).

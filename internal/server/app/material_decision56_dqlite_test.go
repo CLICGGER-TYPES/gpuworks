@@ -116,7 +116,7 @@ func TestNativePermanentlyMissingTokenizerFailsRunWithCodedErrorWhileClusterKeep
 		t.Fatalf("memberMaterialsObservation = %+v, want benchmark-input missing count 1", obs)
 	}
 	var prom bytes.Buffer
-	if err := member1.writeMaterialPrometheusMetrics(&prom, time.Now()); err != nil {
+	if err := member1.currentMaterialCompletion().gaps.WritePrometheusMetrics(&prom, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(prom.String(), `gpuworks_cluster_material_missing{class="benchmark-input"} 1`) ||
@@ -246,6 +246,7 @@ func TestNativeOfflineImageStreamsDirectlyFromHolderWithoutFullDownload(t *testi
 	var gateMu sync.Mutex
 	gate := make(chan struct{})
 	stall := false
+	var headerDelay time.Duration
 	origIntercept := b.candidateGrantFixture.intercept
 	b.candidateGrantFixture.mu.Lock()
 	b.candidateGrantFixture.intercept = func(index int, w http.ResponseWriter, r *http.Request) bool {
@@ -253,7 +254,15 @@ func TestNativeOfflineImageStreamsDirectlyFromHolderWithoutFullDownload(t *testi
 			gateMu.Lock()
 			myGate := gate
 			myStall := stall
+			delay := headerDelay
 			gateMu.Unlock()
+			if delay > 0 {
+				select {
+				case <-time.After(delay):
+				case <-r.Context().Done():
+					return true
+				}
+			}
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.Header().Set("X-Gpuworks-Material-Member", fmt.Sprint(b.member(0)))
 			w.WriteHeader(http.StatusOK)
@@ -327,6 +336,25 @@ func TestNativeOfflineImageStreamsDirectlyFromHolderWithoutFullDownload(t *testi
 	}
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
 		t.Fatalf("idle timeout took %v, want ~150ms", elapsed)
+	}
+
+	// 2b. Slow-header proof (Idle < FirstByte): response headers taking longer
+	// than Idle but shorter than FirstByte must still succeed (materialProgressConn
+	// must not cut off FirstByte prematurely).
+	gateMu.Lock()
+	stall = false
+	headerDelay = 180 * time.Millisecond
+	gateMu.Unlock()
+	streamSlowHdr, _, err := openOfflineImageStream(ctx, m1Materials, digest, int64(len(full)), memberdata.StreamTimeouts{
+		Connect: 5 * time.Second, FirstByte: 2 * time.Second, Idle: 80 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("openOfflineImageStream (Idle < FirstByte slow header): %v", err)
+	}
+	gotAll, err := io.ReadAll(streamSlowHdr)
+	_ = streamSlowHdr.Close()
+	if err != nil || !bytes.Equal(gotAll, full) {
+		t.Fatalf("slow-header read = %q (%v), want %q", gotAll, err, full)
 	}
 
 	// 3. No holder answers: member 0 goes down -> 503 MATERIAL_NOT_ON_THIS_MEMBER.
@@ -416,5 +444,200 @@ func TestStatusMaterialsAndClusterObservationDoNotChangeVerdicts(t *testing.T) {
 	gotObs := materialsOf(degraded.materialGaps)
 	if gotObs == nil || gotObs.Missing["benchmark-input"].Count != 2 || gotObs.Missing["benchmark-input"].OldestSeconds != 120 || gotObs.Unstable["trust-root"] != 1 {
 		t.Fatalf("materialsOf = %+v", gotObs)
+	}
+}
+
+// On a real cluster member, runMaterialReplication runs on the outer closed-member
+// App (where a.obs == nil) while observability lives on the retained business
+// generation. emitMaterialGapMetrics must resolve the business generation's
+// observability sink and write both gauges into TSDB (ADR 0148 decision 6).
+func TestClosedMemberEmitsMaterialGapMetricsThroughRetainedBusinessGeneration(t *testing.T) {
+	obs, err := openObservability(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(obs.Close)
+	obsCtx, stopObs := context.WithCancel(t.Context())
+	obsDone := make(chan struct{})
+	go func() {
+		defer close(obsDone)
+		obs.RunMetrics(obsCtx)
+	}()
+
+	outer := &App{} // a.obs == nil, as on a joined/closed member
+	business := &App{obs: obs}
+	gen := &closedBusinessGeneration{
+		owner:     outer,
+		business:  business,
+		setupDone: make(chan struct{}),
+		done:      make(chan struct{}),
+	}
+	close(gen.setupDone)
+	if err := outer.retainClosedBusiness(gen); err != nil {
+		t.Fatal(err)
+	}
+
+	t0 := time.Now().UTC().Truncate(time.Second)
+	outer.observeMaterialGaps(t.Context(), t0, 42, materialCompletionResult{
+		Missing: []materialMissing{{
+			Item: materialsync.Item{Class: memberdata.ClassBenchmarkInput, Path: "tok.json", Key: strings.Repeat("a", 64)},
+			Err:  errors.New("not held"),
+		}},
+	})
+	t1 := t0.Add(30 * time.Second)
+	outer.observeMaterialGaps(t.Context(), t1, 42, materialCompletionResult{
+		// Budget-truncated pass leaves tok.json unexamined: gap must stay intact
+		// with age 30s and emit matching TSDB samples through business.obs.
+		Unfinished: 1,
+		Unexamined: []materialsync.Item{{Class: memberdata.ClassBenchmarkInput, Path: "tok.json", Key: strings.Repeat("a", 64)}},
+	})
+	// Stop RunMetrics so it drains and flushes all queued metric batches into TSDB.
+	stopObs()
+	<-obsDone
+
+	countPoints, err := obs.TSDB().QueryLatest(
+		materialsync.MetricMaterialMissing,
+		map[string]string{"class": string(memberdata.ClassBenchmarkInput), "member": "42"},
+		t0.Add(-time.Second).UnixMilli(),
+	)
+	if err != nil || len(countPoints) != 1 || countPoints[0].Value != 1 {
+		t.Fatalf("missing count points = %+v, err=%v (want 1 point with value 1)", countPoints, err)
+	}
+	agePoints, err := obs.TSDB().QueryLatest(
+		materialsync.MetricMaterialMissingOldestSeconds,
+		map[string]string{"class": string(memberdata.ClassBenchmarkInput), "member": "42"},
+		t0.Add(-time.Second).UnixMilli(),
+	)
+	if err != nil || len(agePoints) != 1 || agePoints[0].Value != 30 {
+		t.Fatalf("oldest age points = %+v, err=%v (want 1 point with value 30)", agePoints, err)
+	}
+
+	// Once the generation begins stopping, activeObs returns nil cleanly.
+	gen.phaseMu.Lock()
+	gen.stopping = true
+	gen.phaseMu.Unlock()
+	if outer.activeObs() != nil {
+		t.Fatal("activeObs returned non-nil after generation entered stopping state")
+	}
+}
+
+// Background completion wraps its file fetches in FetchGuard.Do under the same
+// "file:<digest>" key as on-demand reads and invalidates negative-cache entries
+// once an item completes (ADR 0148 decision 5).
+func TestCompletionCoalescesThroughFetchGuardAndInvalidatesNegativeCache(t *testing.T) {
+	b := newBatchFileFixture(t)
+	ctx := b.ctx
+	var members materialSyncMembers
+
+	member0 := b.memberApp(&members, 0)
+	member0.enrollment = &enrollmentServer{materialReceiver: b.receivers[0]}
+	member1 := b.memberApp(&members, 1)
+	member1.enrollment = &enrollmentServer{materialReceiver: b.receivers[1]}
+	member1.ha = &memberRuntime{bundle: b.bundles[1]}
+
+	logo := []byte("\x89PNG\r\n\x1a\ncoalesced-logo")
+	digest := tokenizerDigestOf(logo)
+	srcPath := filepath.Join(b.bundles[0].dataDir, "model-logos", digest+".png")
+	if err := os.MkdirAll(filepath.Dir(srcPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(srcPath, logo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m0Materials := memberdata.NewMaterials(clusterMaterialHolder{a: member0, bundle: b.bundles[0]})
+	if _, err := m0Materials.Keep(ctx, memberdata.ClassModelLogo, memberdata.Content{
+		Path: srcPath, Name: digest + ".png", SHA256: digest, Size: int64(len(logo)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Gate member 0's GET for this digest so an on-demand Fetch and background
+	// completionFetchFile overlap in flight and coalesce into 1 HTTP GET.
+	var gets atomic.Int32
+	inFlight := make(chan struct{})
+	release := make(chan struct{})
+	origIntercept := b.candidateGrantFixture.intercept
+	b.candidateGrantFixture.mu.Lock()
+	b.candidateGrantFixture.intercept = func(index int, w http.ResponseWriter, r *http.Request) bool {
+		if index == 0 && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/"+digest) {
+			if gets.Add(1) == 1 {
+				close(inFlight)
+				<-release
+			}
+		}
+		if origIntercept != nil {
+			return origIntercept(index, w, r)
+		}
+		return false
+	}
+	b.candidateGrantFixture.mu.Unlock()
+
+	comp := member1.currentMaterialCompletion()
+	onDemandOut := filepath.Join(t.TempDir(), "logo.png")
+	m1Materials := memberdata.NewMaterials(clusterMaterialHolder{a: member1, bundle: b.bundles[1]})
+	errOnDemand := make(chan error, 1)
+	go func() {
+		errOnDemand <- m1Materials.Fetch(ctx, memberdata.Ref{Class: memberdata.ClassModelLogo, Name: digest + ".png", SHA256: digest}, onDemandOut)
+	}()
+	<-inFlight
+
+	compFetch := member1.completionFetchFile(comp, b.bundles[1])
+	compPathCh := make(chan string, 1)
+	compErrCh := make(chan error, 1)
+	go func() {
+		p, e := compFetch(ctx, materialsync.Item{Class: memberdata.ClassModelLogo, Key: digest, Path: "model-logos/" + digest + ".png", Bytes: int64(len(logo))})
+		compPathCh <- p
+		compErrCh <- e
+	}()
+	time.Sleep(40 * time.Millisecond)
+	close(release)
+
+	if err := <-errOnDemand; err != nil {
+		t.Fatalf("on-demand Fetch: %v", err)
+	}
+	compPath, compErr := <-compPathCh, <-compErrCh
+	if compErr != nil || compPath == "" {
+		t.Fatalf("completionFetchFile = %q, %v", compPath, compErr)
+	}
+	if gets.Load() != 1 {
+		t.Fatalf("peer GET count = %d, want 1 (coalesced through FetchGuard.Do)", gets.Load())
+	}
+
+	// Verify Invalidate clears stale negative cache entries for this digest.
+	comp.fetchGuard.RecordFailure("file:"+digest, &memberdata.NotHeldError{Tried: 1})
+	comp.fetchGuard.Invalidate(digest)
+	if _, hit := comp.fetchGuard.CachedFailure("file:" + digest); hit {
+		t.Fatal("expected Invalidate to clear negative cache entry")
+	}
+}
+
+type orderCheckReadCloser struct {
+	events *[]string
+}
+
+func (r orderCheckReadCloser) Read([]byte) (int, error) { return 0, io.EOF }
+func (r orderCheckReadCloser) Close() error {
+	*r.events = append(*r.events, "body.Close")
+	return nil
+}
+
+func TestIdleStreamReaderCloseOrder(t *testing.T) {
+	var events []string
+	reader := newIdleStreamReader(
+		orderCheckReadCloser{events: &events},
+		time.Second,
+		func() { events = append(events, "cancel") },
+		func() { events = append(events, "afterClose") },
+	)
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Second Close is a no-op.
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want := "cancel,body.Close,afterClose"
+	if got := strings.Join(events, ","); got != want {
+		t.Fatalf("Close event order = %q, want %q", got, want)
 	}
 }
