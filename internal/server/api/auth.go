@@ -40,7 +40,7 @@ func (a *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.d.AuthSigner == nil || a.d.Store == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorAuthNotConfigured, "management auth is not configured", nil)
+		writeUnavailable(w, ErrorAuthNotConfigured, "management auth is not configured", nil)
 		return
 	}
 	var req loginRequest
@@ -151,7 +151,7 @@ func (a *apiHandlers) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.d.Store == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorAuthNotConfigured, "management auth is not configured", nil)
+		writeUnavailable(w, ErrorAuthNotConfigured, "management auth is not configured", nil)
 		return
 	}
 	// Revoke every presented credential, even if a stale Authorization header
@@ -171,7 +171,9 @@ func (a *apiHandlers) logout(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if err := a.d.Store.DeleteManagementSession(hash); err != nil {
-			writeErr(w, http.StatusServiceUnavailable, err)
+			// An earlier credential may already be revoked: not a 503
+			// (ADR 0147 decision 2).
+			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
 	}
@@ -181,9 +183,8 @@ func (a *apiHandlers) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *apiHandlers) me(w http.ResponseWriter, r *http.Request) {
-	id, err := a.authenticateIdentity(r)
-	if err != nil {
-		a.writeManagementAuthError(w, err)
+	id, ok := a.requestIdentity(w, r)
+	if !ok {
 		return
 	}
 	me, err := a.meOf(r, id.claims, id.token == nil)
@@ -231,7 +232,7 @@ func (a *apiHandlers) authenticateManagement(r *http.Request) (auth.Claims, *sto
 	if err != nil {
 		return auth.Claims{}, nil, err
 	}
-	u, session, err := a.d.Store.ManagementSessionByHash(hash)
+	u, session, err := a.d.Store.ManagementSessionByHashContext(r.Context(), hash)
 	if err != nil {
 		return auth.Claims{}, nil, err
 	}
@@ -247,56 +248,30 @@ func (a *apiHandlers) authenticateManagement(r *http.Request) (auth.Claims, *sto
 	return auth.Claims{UserID: u.ID, Username: u.Username, DisplayName: u.DisplayName, Role: u.Role, SessionID: hash, LocalAdmin: u.IsLocalAdmin(), TenantID: uint(u.TenantID)}, session, nil
 }
 
+// requestIdentity is the identity managementAuth resolved for r, before the
+// route's write ledger opened, or r authenticated now when the handler is
+// reached without it; with neither it writes the refusal itself. A handler
+// reads the sign-in this way instead of checking it again: a second check
+// inside the handler runs after the ledger opened, so a store refusal there
+// would answer a read as an unknown outcome (ADR 0147 decision 3 B).
+func (a *apiHandlers) requestIdentity(w http.ResponseWriter, r *http.Request) (identity, bool) {
+	if id, ok := r.Context().Value(identityKey{}).(identity); ok {
+		return id, true
+	}
+	id, err := a.authenticateIdentity(r)
+	if err != nil {
+		a.writeManagementAuthError(w, err)
+		return identity{}, false
+	}
+	return id, true
+}
+
 func (a *apiHandlers) claimsFromRequest(r *http.Request) (auth.Claims, bool) {
 	if id, ok := r.Context().Value(identityKey{}).(identity); ok {
 		return id.claims, true
 	}
 	id, err := a.authenticateIdentity(r)
 	return id.claims, err == nil
-}
-
-// managementStreamAllowed authenticates a long-lived stream's request
-// again, as its route's checks did when it opened, and asks the role
-// ceiling for act again with the identity read now; auth.NoAction for a
-// stream that takes none.
-func (a *apiHandlers) managementStreamAllowed(r *http.Request, act auth.Action) bool {
-	id, err := a.authenticateIdentity(r)
-	return err == nil && streamMay(id.claims, act)
-}
-
-// streamAccess is what a long-lived stream's re-check found.
-type streamAccess int
-
-const (
-	streamAllowed streamAccess = iota
-	// streamRefused: the sign-in is gone (revoked, expired, its account
-	// disabled or locked) or the role may no longer take the action.
-	streamRefused
-	// streamUnchecked: the store could not answer, so neither is known.
-	streamUnchecked
-)
-
-// managementStreamAccess is managementStreamAllowed that tells a refusal from
-// a check the store could not answer, split as writeManagementAuthError
-// splits 401/403 from 503.
-func (a *apiHandlers) managementStreamAccess(r *http.Request, act auth.Action) streamAccess {
-	id, err := a.authenticateIdentity(r)
-	if err == nil {
-		if streamMay(id.claims, act) {
-			return streamAllowed
-		}
-		return streamRefused
-	}
-	if platformTokenRefused(err) || signInGone(err) {
-		return streamRefused
-	}
-	return streamUnchecked
-}
-
-// streamMay reports whether a stream's caller, re-read, may still take act:
-// always for auth.NoAction, else what the role ceiling says.
-func streamMay(claims auth.Claims, act auth.Action) bool {
-	return act == auth.NoAction || claims.May(act)
 }
 
 // errPlatformTokenOwnerDisabled is authenticateIdentity's answer for a whole
@@ -359,7 +334,10 @@ func (a *apiHandlers) writeManagementAuthError(w http.ResponseWriter, err error)
 		writeProductError(w, http.StatusUnauthorized, ErrorAuthenticationRequired, "authentication required", nil)
 		return
 	}
-	writeErr(w, http.StatusServiceUnavailable, err)
+	// The session could not be checked. A cluster member's store answers a
+	// refusal for what it did not run, which writeErr answers 503; anything
+	// else is this server's failure (ADR 0147 decision 3).
+	writeErr(w, http.StatusInternalServerError, err)
 }
 
 func (a *apiHandlers) managementAuth(next http.Handler) http.Handler {

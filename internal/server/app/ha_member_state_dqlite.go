@@ -6,6 +6,8 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+
+	"gpuworks.ai/gpuworks/internal/server/materialdigest"
 )
 
 // memberState is what an App holds as a member of a replicated control
@@ -65,6 +67,18 @@ type memberState struct {
 	// materialHolders is the holder-route state of the material receiver
 	// the replication loop runs for; nil while none runs.
 	materialHolders atomic.Pointer[materialHolders]
+	// materialDigests is the digest cache of the long-lived material
+	// receiver's data directory, which the proof shares with the holder's
+	// HEAD probe (ADR 0109 decision 10, amendment of 2026-12-12); nil while
+	// there is none.
+	materialDigests atomic.Pointer[materialdigest.Cache]
+	// lentMaterial is, on a business generation, the closed member's
+	// materialHolders and materialDigests, lent read-only (ADR 0066): the
+	// generation serves the closed member's material receiver, so it reads
+	// whatever holder state and cache the closed member holds now,
+	// including after the closed member replaces its enrollment. Zero on
+	// every other App.
+	lentMaterial memberMaterialPointers
 	// batchFilesTakenOver says this process has given every batch file on
 	// its disk written before digests were recorded its digest (ADR 0120
 	// decision 1, existing rows).

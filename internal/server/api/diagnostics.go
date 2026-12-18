@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/diagnostics"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -207,7 +208,7 @@ func keptBundleDTO(b diagnostics.KeptBundle) dto.DiagnosticsBundle {
 func writeBundleNotKept(w http.ResponseWriter, id string, err error, notFound string) {
 	var silent *diagnostics.BundleMemberUnavailableError
 	if errors.As(err, &silent) {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorDiagnosticsBundleMemberUnavailable,
+		writeUnavailable(w, ErrorDiagnosticsBundleMemberUnavailable,
 			"the collection is kept on a control-plane member that did not answer", map[string]any{"bundle": id, "member": strings.Join(silent.Members, ", ")})
 		return
 	}
@@ -252,8 +253,12 @@ func (a *apiHandlers) postDiagnosticsBundle(w http.ResponseWriter, r *http.Reque
 	case errors.As(err, &pe) && pe.Code() == ErrorDiagnosticsBundleRunning:
 		writeErr(w, http.StatusConflict, err)
 	case errors.As(err, &pe) && pe.Code() == messages.ErrorDiagnosticsCollectionTermEnded:
-		// This member does not lead now: the one that does takes it.
-		writeErr(w, http.StatusServiceUnavailable, err)
+		// This member does not lead now, so the collection was not begun:
+		// StartBundle answers this before it records anything, and a
+		// collection whose term ends once begun fails in its own record.
+		// A refusal before work, which passes with the leader change (ADR
+		// 0147 decision 2).
+		writeErr(w, http.StatusServiceUnavailable, messages.Retryable(pe.Code(), proto.ConnectRetryAfterSeconds*time.Second, pe.Params(), pe.Error()).Wrapping(err))
 	case errors.As(err, &pe):
 		writeErr(w, http.StatusBadRequest, err)
 	case err != nil:

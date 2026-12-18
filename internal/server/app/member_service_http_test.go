@@ -111,7 +111,7 @@ func TestHealthyFollowerAcceptsTheEngineCatalog(t *testing.T) {
 		t.Fatalf("leader without materials = %+v", withoutMaterials)
 	}
 	refused := requestMemberEntry(entry, http.MethodGet, "/api/v1/engines", token)
-	if refused.Code != http.StatusServiceUnavailable || !strings.Contains(refused.Body.String(), "member business service is not ready") {
+	if refused.Code != http.StatusServiceUnavailable || !strings.Contains(refused.Body.String(), `"code":"CLUSTER_MEMBER_NOT_READY"`) {
 		t.Fatalf("leader without materials catalog = %d %s", refused.Code, refused.Body.String())
 	}
 	stillUp := requestMemberEntry(entry, http.MethodGet, "/healthz", "")

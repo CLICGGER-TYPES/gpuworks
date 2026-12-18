@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -114,13 +115,19 @@ func (s *Store) AppendBenchmarkCurveSample(runID uint, seq int, at time.Time, sa
 // executor's, the detail sink's, or one the API adds to a run it has just
 // created in the caller's tenant.
 func (s *Store) AddBenchmarkWarning(id uint, warning string) error {
+	return s.AddBenchmarkWarningContext(context.Background(), id, warning)
+}
+
+// AddBenchmarkWarningContext is AddBenchmarkWarning on ctx: a request's
+// write reaches its write ledger (ADR 0147 decision 3 B).
+func (s *Store) AddBenchmarkWarningContext(ctx context.Context, id uint, warning string) error {
 	if warning == "" {
 		return nil
 	}
 	if _, err := s.GetBenchmarkRun(id); err != nil {
 		return err
 	}
-	if err := s.db.Transaction(func(tx *gorm.DB) error {
+	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return mergeBenchmarkWarnings(tx, id, []string{warning})
 	}); err != nil {
 		return err

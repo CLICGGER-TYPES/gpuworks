@@ -73,6 +73,7 @@ func nodeDTO(n *store.Node, includeToken bool, hold store.NodeHold) dto.Node {
 		MemTotalGiB:               float64(n.MemTotalKB) * 1024 / bytesPerGiB,
 		DiskTotalGiB:              float64(n.DiskTotalKB) * 1024 / bytesPerGiB,
 		GPUCount:                  n.GPUCount,
+		HasGPU:                    nodeHasGPU(n),
 		GPUVendor:                 nodeDTOGPUVendor(n),
 		GPUDriver:                 nodeDTOGPUDriver(n),
 		NvidiaDriver:              n.NvidiaDriver,

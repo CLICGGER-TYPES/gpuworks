@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/cluster"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // replicatedWriterPool is the pool every write of a replicated Store goes
@@ -45,7 +46,7 @@ func (p *replicatedWriterPool) BeginTx(ctx context.Context, options *sql.TxOptio
 	write := options == nil || !options.ReadOnly
 	tx, err := p.beginTx(ctx, options)
 	if err != nil {
-		return nil, p.guard.classify(err, write, false, stopCallClassOf(ctx), "BEGIN")
+		return nil, clusterAnswer(phaseBegin, p.guard.classify(err, write, false, stopCallClassOf(ctx), "BEGIN"))
 	}
 	return &stopClassifiedTx{stopBoundTxPool: tx, guard: p.guard, write: write, class: stopCallClassOf(ctx)}, nil
 }
@@ -173,7 +174,11 @@ func (t readOnlyTx) PrepareContext(ctx context.Context, query string) (*sql.Stmt
 // a transaction of its own, so that it carries the admission read too.
 func (p *replicatedWriterPool) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	result, committing, err := p.exec(ctx, query, args...)
-	return result, p.guard.classify(err, true, committing, stopCallClassOf(ctx), statementVerb(query))
+	phase := phaseStatement
+	if committing {
+		phase = phaseCommit
+	}
+	return result, clusterAnswer(phase, p.guard.classify(err, true, committing, stopCallClassOf(ctx), statementVerb(query)))
 }
 
 // exec reports with its error whether the statement may have reached the
@@ -181,9 +186,14 @@ func (p *replicatedWriterPool) ExecContext(ctx context.Context, query string, ar
 func (p *replicatedWriterPool) exec(ctx context.Context, query string, args ...any) (sql.Result, bool, error) {
 	// VACUUM cannot run inside a transaction and changes no row.
 	key, ok := p.guard.applies(ctx)
-	if !ok || (statementVerb(query) == "VACUUM" && singleStatement(query)) {
+	if vacuum := statementVerb(query) == "VACUUM" && singleStatement(query); !ok || vacuum {
 		// One statement that commits on its own: a failure on its round
-		// trip leaves its outcome unknown.
+		// trip leaves its outcome unknown. It has no COMMIT for the
+		// connection layer to mark, so it is marked here, before it is
+		// sent, like one (ADR 0147 decision 3 B); VACUUM changes no row.
+		if !vacuum {
+			rpccontext.Mark(ctx, rpccontext.CommitSend)
+		}
 		result, err := p.DB.ExecContext(ctx, query, args...)
 		return result, true, err
 	}
@@ -209,22 +219,47 @@ func (p *replicatedWriterPool) exec(ctx context.Context, query string, args ...a
 // QueryContext and QueryRowContext are statements outside any transaction. A
 // write that returns rows would go to the database unchecked, so on a member
 // it is refused: it belongs in a transaction. A read is never refused.
+//
+// Where the check does not apply (an exempt context, a member still opening,
+// a store without an admission key) a write that returns rows is sent: it
+// commits on its own, so it is marked before it is sent and answered like a
+// COMMIT (ADR 0147 decisions 3 A and 3 B).
 func (p *replicatedWriterPool) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	if _, ok := p.guard.applies(ctx); ok && !readStatement(query) {
-		return nil, errWriteNeedsTransaction
+	phase, write := phaseRead, !readStatement(query)
+	if write {
+		if _, ok := p.guard.applies(ctx); ok {
+			return nil, errWriteNeedsTransaction
+		}
+		phase = phaseCommit
+		rpccontext.Mark(ctx, rpccontext.CommitSend)
 	}
 	rows, err := p.DB.QueryContext(ctx, query, args...)
-	return rows, p.guard.classify(err, false, false, stopCallClassOf(ctx), statementVerb(query))
+	return rows, clusterAnswer(phase, p.guard.classify(err, write, write, stopCallClassOf(ctx), statementVerb(query)))
 }
 
 func (p *replicatedWriterPool) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	if _, ok := p.guard.applies(ctx); ok && !readStatement(query) {
-		ctx = refusedContext(ctx)
+	if !readStatement(query) {
+		if _, ok := p.guard.applies(ctx); ok {
+			ctx = refusedContext(ctx)
+		} else {
+			rpccontext.Mark(ctx, rpccontext.CommitSend)
+		}
 	}
 	// A row carries its error to Scan, past this pool, so a read a stop
 	// gave up is not counted or logged here; its error still wraps
 	// cluster.ErrStopNotSent.
 	return p.DB.QueryRowContext(ctx, query, args...)
+}
+
+// PrepareContext refuses a statement that writes: a prepared statement run
+// outside a transaction would commit on its own past this pool, where
+// nothing marks it on the request's write ledger or answers it (ADR 0147
+// decision 3). A write belongs in a transaction, whose COMMIT is marked.
+func (p *replicatedWriterPool) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error) {
+	if !readStatement(query) {
+		return nil, errWriteNeedsTransaction
+	}
+	return p.DB.PrepareContext(ctx, query)
 }
 
 func (p *replicatedWriterPool) GetDBConn() (*sql.DB, error) { return p.DB, nil }

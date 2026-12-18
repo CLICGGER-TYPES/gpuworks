@@ -19,7 +19,7 @@ func TestClosedGateNamesTheClusterUpgrade(t *testing.T) {
 		gate.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		return w
 	}
-	if w := answer("/api/v1/readyz"); w.Code != http.StatusServiceUnavailable || w.Body.String() != "member business service is not ready\n" {
+	if w := answer("/api/v1/readyz"); w.Code != http.StatusServiceUnavailable || w.Body.String() != memberNotReadyWire+"\n" {
 		t.Fatalf("closed member: %d %q", w.Code, w.Body.String())
 	}
 	gate.clusterUpgrade.Store(true)
@@ -37,7 +37,7 @@ func TestClosedGateNamesTheClusterUpgrade(t *testing.T) {
 		t.Fatalf("liveness during the upgrade: %d", w.Code)
 	}
 	gate.clusterUpgrade.Store(false)
-	if w := answer("/api/v1/readyz"); w.Body.String() != "member business service is not ready\n" {
+	if w := answer("/api/v1/readyz"); w.Body.String() != memberNotReadyWire+"\n" {
 		t.Fatalf("after the upgrade: %q", w.Body.String())
 	}
 }

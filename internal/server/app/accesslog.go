@@ -3,7 +3,9 @@ package app
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -22,6 +24,10 @@ import (
 )
 
 const maxAccessLogBody = 64 << 10
+
+// statusClientClosed is the status the access log records for a request
+// whose client went away before anything was answered.
+const statusClientClosed = 499
 
 var accessLogSensitiveFields = map[string]struct{}{
 	"authorization": {}, "cookie": {}, "credentials": {}, "env": {},
@@ -63,8 +69,21 @@ func serverAccessLog(log *slog.Logger, dataDir string, proxies *auth.ProxyTrust,
 			if stream {
 				message = "http stream closed"
 			}
+			status := rw.statusCode()
+			clientClosed := errors.Is(r.Context().Err(), context.Canceled) && !rw.readEnded
+			if clientClosed && !rw.written {
+				// Nothing was answered: the client went away first. 499 is
+				// the status logs conventionally give such a request.
+				status = statusClientClosed
+			}
 			attrs := []any{"request_id", requestID, "method", r.Method, "path", r.URL.Path,
-				"status", rw.statusCode(), "bytes", rw.bytes, "duration_ms", time.Since(started).Seconds() * 1000}
+				"status", status, "bytes", rw.bytes, "duration_ms", time.Since(started).Seconds() * 1000}
+			if clientClosed {
+				// The request's own context was canceled: its failure, if
+				// any, is neither a refusal nor an unknown outcome (ADR
+				// 0147 decision 3 B).
+				attrs = append(attrs, "outcome", "client_closed")
+			}
 			if params != "" {
 				attrs = append(attrs, "params", params)
 			}
@@ -285,6 +304,10 @@ type accessResponseWriter struct {
 	// (api.noteCredential).
 	credential string
 	signIn     bool
+	// readEnded marks a request whose body the server stopped reading
+	// itself (api.noteServerEndedRead): net/http canceled its context with
+	// that read, and the client did not go away.
+	readEnded bool
 }
 
 // NoteCredential records the credential the request used; signIn marks a
@@ -299,6 +322,10 @@ func (w *accessResponseWriter) NoteEvaluationOutcome(ok, skipped bool) {
 
 // ServerDataDir is the data directory of the server answering.
 func (w *accessResponseWriter) ServerDataDir() string { return w.dataDir }
+
+// NoteServerEndedRead records that the server ended the request body's
+// read itself.
+func (w *accessResponseWriter) NoteServerEndedRead() { w.readEnded = true }
 
 // NoteProductError records the product error the response carries.
 func (w *accessResponseWriter) NoteProductError(code string, params map[string]any) {

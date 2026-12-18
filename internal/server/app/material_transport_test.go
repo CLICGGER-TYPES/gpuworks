@@ -390,8 +390,8 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 	if err := verifyCandidateRemoteReplica(proofCtx, client, server.URL, digest, int64(len(body)), 7); err != nil {
 		t.Fatalf("authenticated remote read failed: %v", err)
 	}
-	if got := recorder.snapshot().RemoteGet; got.Calls != 1 || got.VerifiedBytes != int64(len(body)) || got.Duration <= 0 {
-		t.Fatalf("remote GET metrics=%+v", got)
+	if got := recorder.snapshot().RemoteProbe; got.Calls != 1 || got.VerifiedBytes != int64(len(body)) || got.Duration <= 0 {
+		t.Fatalf("remote probe metrics=%+v", got)
 	}
 	if err := probeRemoteMaterialReplica(t.Context(), client, server.URL, digest, int64(len(body)), 7); err != nil {
 		t.Fatalf("authenticated current-byte probe failed: %v", err)

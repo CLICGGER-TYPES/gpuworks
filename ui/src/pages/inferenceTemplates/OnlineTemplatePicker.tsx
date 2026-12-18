@@ -5,14 +5,13 @@ import { APIError } from "../../apiError";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
-import { Alert, AlertTitle } from "../../components/ui/alert";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "../../components/ui/alert";
 import { Pager } from "../../ui-kit/Pager";
 import { Segmented } from "../../ui-kit/Segmented";
 import { Spinner } from "../../ui-kit/Spinner";
 import { message } from "../../ui-kit/feedback";
 import { engineDisplayName } from "../../engineLabels";
 import { specDisplayName, templateChannelLabel } from "../inferenceTemplateFlat";
-import TemplateDownloadLinks from "./TemplateDownloadLinks";
 import TemplateSpecDetails from "./TemplateSpecDetails";
 
 const pageSize = 6;
@@ -130,15 +129,21 @@ export default function OnlineTemplatePicker({ onClose, onImported }: {
           options={channels.map(value => ({ value, label: templateChannelLabel(value), disabled: busy }))} />}
         {catalog && <span className="text-label text-fg-muted">{t("online.version", { version: catalog.version })}</span>}
       </div>
-      {error && <Alert status="danger"><AlertTitle>{sourceError ? t("online.unavailable") : error.message}</AlertTitle>
-        {sourceError && <details className="break-words text-label">
-          <summary>{t("online.diagnostics")}</summary>
-          {error.message}
-        </details>}
-        <div className="flex gap-2">
+      {error && <Alert status="danger">
+        <AlertTitle>{sourceError ? t("online.unavailable.summary") : error.message}</AlertTitle>
+        {sourceError && <AlertDescription>
+          <ul className="list-disc pl-4">
+            <li>{t("online.unavailable.fix.connection")}</li>
+            <li>{t("online.unavailable.fix.offline")}</li>
+          </ul>
+          <details className="break-words">
+            <summary>{t("online.diagnostics")}</summary>
+            {error.message}
+          </details>
+        </AlertDescription>}
+        <AlertAction>
           <Button variant="secondary" size="sm" onClick={() => { refresh(channel); }}>{t("online.reload")}</Button>
-          <TemplateDownloadLinks compact initialChannel={channel} />
-        </div>
+        </AlertAction>
       </Alert>}
       {conflict && <Alert status="warning">
         <AlertTitle>{t("online.conflict", { model: conflict.model_id, spec: conflict.spec_name })}</AlertTitle>

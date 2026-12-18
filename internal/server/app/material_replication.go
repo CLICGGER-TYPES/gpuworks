@@ -429,14 +429,12 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 	if requests == nil {
 		return
 	}
-	if receiver := a.enrollment.materialReceiver; receiver != nil {
-		a.materialHolders.Store(receiver.holders)
-	}
+	a.installMaterialService(a.enrollment.materialReceiver)
 	if interval <= 0 {
 		interval = time.Minute
 	}
 	a.materialCompletion.setInterval(materialFullSyncInterval(interval))
-	if holders := a.materialHolders.Load(); holders != nil {
+	if holders := a.currentMaterialHolders(); holders != nil {
 		holders.setInterval(materialFullSyncInterval(interval))
 	}
 	ticker := time.NewTicker(interval)
@@ -473,7 +471,7 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 				// The holder routes open before anything of this pass asks
 				// another member, the restart check included (ADR 0148
 				// decision 1, GWKS-1076).
-				if holders := a.materialHolders.Load(); holders != nil {
+				if holders := a.currentMaterialHolders(); holders != nil {
 					holders.observeMembers(members)
 				}
 				a.openMaterialHoldersLogged(workCtx, bundle, sourceID)

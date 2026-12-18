@@ -145,7 +145,7 @@ func (a *apiHandlers) deleteAIConfig(w http.ResponseWriter, r *http.Request) {
 // reference and the server seeds the answer with that subject's context.
 func (a *apiHandlers) aiAsk(w http.ResponseWriter, r *http.Request) {
 	if a.d.AI == nil || !a.d.AI.Available() {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorAIEndpointNotConfigured, "no AI endpoint configured", nil)
+		writeUnavailable(w, ErrorAIEndpointNotConfigured, "no AI endpoint configured", nil)
 		return
 	}
 	var body dto.AIAskRequest

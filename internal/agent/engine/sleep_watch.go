@@ -45,12 +45,18 @@ func (d *engineDied) Error() string { return "the engine died during the request
 
 // watchEngine returns a context for a sleep or wake request of spec that is
 // cancelled, with an *engineDied cause, once the engine is seen dead. stop
-// ends the watch; it must be called when the request returns.
+// ends the watch and waits for its goroutine to exit, so nothing of the watch
+// runs after the request returns; it must be called when the request returns.
 func (e *Engine) watchEngine(ctx context.Context, spec proto.InstanceDesiredState) (context.Context, func()) {
 	watched, cancel := context.WithCancelCause(ctx)
 	done := make(chan struct{})
+	exited := make(chan struct{})
+	// Read the interval here, not in the goroutine: the goroutine may not have
+	// started by the time the request returns.
+	interval := sleepWatchInterval
 	go func() {
-		ticker := time.NewTicker(sleepWatchInterval)
+		defer close(exited)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		refused := 0
 		for {
@@ -70,6 +76,7 @@ func (e *Engine) watchEngine(ctx context.Context, spec proto.InstanceDesiredStat
 	return watched, func() {
 		close(done)
 		cancel(nil)
+		<-exited
 	}
 }
 

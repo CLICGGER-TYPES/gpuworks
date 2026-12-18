@@ -37,6 +37,11 @@ type benchmarkTargetError struct {
 }
 
 func (e *benchmarkTargetError) write(w http.ResponseWriter) {
+	if e.status == http.StatusServiceUnavailable {
+		// Nothing was resolved, let alone run: a refusal before work.
+		writeUnavailable(w, e.code, e.fallback, nil)
+		return
+	}
 	writeProductError(w, e.status, e.code, e.fallback, nil)
 }
 

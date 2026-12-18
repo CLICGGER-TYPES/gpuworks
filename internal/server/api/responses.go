@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/diagnostics"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -31,8 +32,14 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 // code and params, any other error with its text and its status's generic
 // code (messages.GenericErrorCode). It is for a handler in
 // front of the router (the experience environment's guard), so a refusal
-// there reads like one from the API.
-func WriteError(w http.ResponseWriter, status int, err error) { writeErr(w, status, err) }
+// there reads like one from the API. Nothing behind the router ran yet, so it
+// answers as before the handler (ADR 0147 decision 3 B).
+func WriteError(w http.ResponseWriter, status int, err error) {
+	if requestScopeOf(w) == nil {
+		w = &requestScope{ResponseWriter: w}
+	}
+	writeErr(w, status, err)
+}
 
 func writeErr(w http.ResponseWriter, code int, err error) { writeErrWith(w, code, err, nil) }
 
@@ -40,12 +47,46 @@ func writeErr(w http.ResponseWriter, code int, err error) { writeErrWith(w, code
 // text and params, for a refusal that carries what the client needs to
 // show (the impact of an unconfirmed plugin uninstall).
 func writeErrWith(w http.ResponseWriter, code int, err error, extra map[string]any) {
-	// Both mean "not here, now": a closed member, or a follower asked for a
-	// write only the scheduling leader may commit. Nothing committed, so 503
-	// tells the client it may send the request again, instead of surfacing a
-	// server error for a healthy cluster; the entry does not replay it.
-	if errors.Is(err, store.ErrBusinessWritesClosed) || errors.Is(err, store.ErrStaleSchedulingGeneration) {
-		code = http.StatusServiceUnavailable
+	writeErrAnswer(w, code, err, extra, false)
+}
+
+// writeDeclaredErr passes on a plugin's own product error with the status
+// the plugin answered, 503 included: the plugin's 503 is its own statement
+// that nothing ran, so it is not rewritten to an unknown outcome, whatever
+// the request's ledger holds (ADR 0147 decision 2).
+func writeDeclaredErr(w http.ResponseWriter, code int, err *messages.ProductError) {
+	writeErrAnswer(w, code, err, nil, true)
+}
+
+func writeErrAnswer(w http.ResponseWriter, code int, err error, extra map[string]any, declared bool) {
+	scope := requestScopeOf(w)
+	if scope.clientLeft() {
+		// The client went away: no code, no refusal, no body. The access
+		// log records client_closed (ADR 0147 decision 3 B).
+		return
+	}
+	// A refusal decides its own answer whatever status the handler passed:
+	// the request did not run here (ADR 0147 decision 2), unless it may
+	// have changed something before the refusal, and then its outcome is
+	// unknown (decision 3 B).
+	var refusal *messages.Refusal
+	if errors.As(err, &refusal) {
+		if scope.refusalStands(refusal.Code()) {
+			w.Header().Set(usageErrorHeader, refusal.Code())
+			noteProductError(w, refusal.Code(), notedWithCause(refusal.Params(), err))
+			messages.WriteRefusal(w, refusal)
+			return
+		}
+		err, code = outcomeUnknownAfter(refusal), http.StatusInternalServerError
+	}
+	if code == http.StatusServiceUnavailable && !declared {
+		// Only a refusal, or a plugin's own declared 503, is a 503: the
+		// entry and the client send a 503 again, and nothing else says this
+		// request did not run (ADR 0147 decision 2). A Retry-After or
+		// refusal header a handler set for it goes too.
+		code = http.StatusInternalServerError
+		w.Header().Del("Retry-After")
+		w.Header().Del(proto.RefusalHeader)
 	}
 	var productErr *messages.ProductError
 	if !errors.As(err, &productErr) && store.IsStorageFull(err) {
@@ -54,15 +95,13 @@ func writeErrWith(w http.ResponseWriter, code int, err error, extra map[string]a
 		err = messages.WrapProductError(ErrorServerStorageFull, "the server's disk is full; free space on the server host and retry: "+err.Error(), serverStorageParams(w), err)
 		code = http.StatusInsufficientStorage
 	}
-	// Both mean "not here, now": a closed member, or a follower asked for a
-	// write only the scheduling leader may commit. 503 tells the client it may
-	// send the request again instead of surfacing a server error for a healthy
-	// cluster; the entry does not replay it. So does a statement the cluster
-	// database leader refused for a checkpoint for longer than the storage
-	// tier waits: it did not run.
-	if errors.Is(err, store.ErrBusinessWritesClosed) || errors.Is(err, store.ErrStaleSchedulingGeneration) ||
-		checkpointBusy(err) {
-		code = http.StatusServiceUnavailable
+	if outcomeUnknown(err) {
+		// The write may have taken effect: never a 503 the entry or a
+		// client would send again, whatever the handler passed (ADR 0147
+		// decision 1). The client reads back before doing it again.
+		code = http.StatusInternalServerError
+		w.Header().Del("Retry-After")
+		w.Header().Del(proto.RefusalHeader)
 	}
 	response := map[string]any{"error": err.Error()}
 	report := boundedDiagnosticReport(diagnosticsFromError(err))
@@ -85,11 +124,31 @@ func writeErrWith(w http.ResponseWriter, code int, err error, extra map[string]a
 		}
 		noted["diagnostics"] = summary
 	}
+	if outcomeUnknown(err) {
+		noted = notedWithCause(noted, err)
+	}
 	for key, value := range extra {
 		response[key] = value
 	}
 	noteProductError(w, errorCode, noted)
 	writeJSON(w, code, response)
+}
+
+// notedWithCause is params with the text of the cause behind a cluster
+// answer under "cause", for the server's access log only: the wire carries
+// the code and its fixed text, never what the database or the network said
+// (messages.Cause).
+func notedWithCause(params map[string]any, err error) map[string]any {
+	cause := messages.Cause(err)
+	if cause == nil {
+		return params
+	}
+	noted := make(map[string]any, len(params)+1)
+	for key, value := range params {
+		noted[key] = value
+	}
+	noted["cause"] = cause.Error()
+	return noted
 }
 
 // serverStorageParams are SERVER_STORAGE_FULL's params: the data directory
@@ -177,10 +236,9 @@ func noteProductError(w http.ResponseWriter, code string, params map[string]any)
 // cannot flush.
 var errStreamingUnsupported = errors.New("streaming unsupported")
 
-// checkpointBusy is CLUSTER_DATABASE_CHECKPOINT_BUSY: the cluster database
-// leader refused a statement for a checkpoint for as long as the storage
-// tier waits, and the statement never ran.
-func checkpointBusy(err error) bool {
+// outcomeUnknown is CLUSTER_WRITE_OUTCOME_UNKNOWN: a write that may have
+// committed.
+func outcomeUnknown(err error) bool {
 	var product *messages.ProductError
-	return errors.As(err, &product) && product.Code() == messages.ErrorClusterDatabaseCheckpointBusy
+	return errors.As(err, &product) && product.Code() == messages.ErrorClusterWriteOutcomeUnknown
 }

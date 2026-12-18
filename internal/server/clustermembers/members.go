@@ -22,6 +22,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // The steps a removal or a replacement reports, in the order they are
@@ -300,7 +301,7 @@ func (s *Service) Remove(ctx context.Context, req dto.ClusterMemberRemoveRequest
 	}
 	var changed error
 	if t.in || !t.revoked() {
-		changed = s.change.Remove(ctx, t.memberID(), req.KeyFingerprint, req.Force)
+		changed = s.remove(ctx, t.memberID(), req.KeyFingerprint, req.Force)
 	}
 	return s.finish(ctx, before, changed, req.KeyFingerprint, "", without(before.members, t.memberID()))
 }
@@ -340,11 +341,11 @@ func (s *Service) Replace(ctx context.Context, req dto.ClusterMemberReplaceReque
 		// The leader already promoted the replacement in place of a
 		// voter that stopped answering, and demoted that voter: only the
 		// removal is left.
-		changed = s.change.Remove(ctx, old.memberID(), req.KeyFingerprint, req.Force)
+		changed = s.remove(ctx, old.memberID(), req.KeyFingerprint, req.Force)
 	case old.in && old.member.Role != "voter":
 		return dto.ClusterMembershipChangeResponse{}, replacementRefused(ReasonNotAVoter, req.ReplacementKeyFingerprint)
 	case old.in || !old.revoked():
-		changed = s.change.Replace(ctx, old.memberID(), successor.member.ID, req.KeyFingerprint, req.Force)
+		changed = s.replace(ctx, old.memberID(), successor.member.ID, req.KeyFingerprint, req.Force)
 	}
 	after := without(before.members, old.memberID())
 	for i := range after {
@@ -353,6 +354,22 @@ func (s *Service) Replace(ctx context.Context, req dto.ClusterMemberReplaceReque
 		}
 	}
 	return s.finish(ctx, before, changed, req.KeyFingerprint, req.ReplacementKeyFingerprint, after)
+}
+
+// remove and replace send the membership change, marked first on the
+// request's write ledger as a call (it goes to the database membership,
+// not through a COMMIT) and counted like every other send: from here the
+// change may have taken effect, so a failure after it is not a refusal that
+// says nothing ran (ADR 0147 decision 3 B). The reads before it send
+// nothing.
+func (s *Service) remove(ctx context.Context, id uint64, key string, force bool) error {
+	rpccontext.Sending(ctx, rpccontext.CallSend)
+	return s.change.Remove(ctx, id, key, force)
+}
+
+func (s *Service) replace(ctx context.Context, oldID, newID uint64, key string, force bool) error {
+	rpccontext.Sending(ctx, rpccontext.CallSend)
+	return s.change.Replace(ctx, oldID, newID, key, force)
 }
 
 func (t target) memberID() uint64 {

@@ -409,6 +409,23 @@ func TestWithoutATenantCapacityOnlyTheDefaultTenantIsAllowed(t *testing.T) {
 	}
 }
 
+// A creation refused because the capacity in force is not read yet is a
+// refusal before work: the request opened one handler's ledger and sent
+// nothing in it (ADR 0147 decision 2).
+//
+//	CGO_ENABLED=0 go test -tags tenantguard -run TestTenantCreationBeforeTheCapacityIsReadIsARefusalBeforeWork ./internal/server/api/
+func TestTenantCreationBeforeTheCapacityIsReadIsARefusalBeforeWork(t *testing.T) {
+	rig := newTenantsRig(t)
+	rig.capacity = &store.TenantLimit{Max: 50, NotRead: true,
+		Refuse: messages.NewProductError(messages.ErrorTenantCapacityNotRead, messages.TenantCapacityNotReadFallback, nil)}
+	watch := watchLedgers(t)
+	rec := tenantRequest(rig.router, http.MethodPost, "/api/v1/tenants", rig.admin, `{"slug":"acme","name":"Acme"}`)
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"TENANT_CAPACITY_NOT_READ"`) {
+		t.Fatalf("a creation before the capacity is read = %d %s, want 503 TENANT_CAPACITY_NOT_READ", rec.Code, rec.Body)
+	}
+	expectRefusalBeforeWork(t, watch, "POST /api/v1/tenants", messages.ErrorTenantCapacityNotRead)
+}
+
 // While the capacity in force is not read yet, a creation is refused 503
 // with the refusal and Retry-After: 1, whatever the tenants are, and
 // creates nothing; the list gives the same refusal. Validation still comes
@@ -419,7 +436,7 @@ func TestTenantCreationWaitsForTheCapacityToBeRead(t *testing.T) {
 	rig := newTenantsRig(t)
 	rig.capacity = &store.TenantLimit{Max: 50, NotRead: true,
 		Refuse: messages.NewProductError(messages.ErrorTenantCapacityNotRead, messages.TenantCapacityNotReadFallback, nil)}
-	const notRead = `{"code":"TENANT_CAPACITY_NOT_READ","error":"the tenant capacity in force is still being read; try again in a moment"}`
+	const notRead = `{"code":"TENANT_CAPACITY_NOT_READ","error":"the tenant capacity in force is still being read; try again in a moment","retry":true}`
 	rec := tenantRequest(rig.router, http.MethodPost, "/api/v1/tenants", rig.admin, `{"slug":"acme","name":"Acme"}`)
 	if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != notRead+"\n" || rec.Header().Get("Retry-After") != "1" || rig.tenants(t) != 2 {
 		t.Fatalf("a creation before the capacity is read = %d %s (Retry-After %q), %d tenants", rec.Code, rec.Body, rec.Header().Get("Retry-After"), rig.tenants(t))
@@ -512,10 +529,12 @@ func TestTheManifestOffersTheTenantsPage(t *testing.T) {
 	if code != http.StatusOK || strings.Contains(got, "tenants_available") || strings.Contains(got, "tenant_shown") || !strings.Contains(got, `"tenants.manage"`) {
 		t.Fatalf("the manifest when the tenants cannot be read = %d %s", code, got)
 	}
+	// The session check failed on a store error that is not a cluster
+	// refusal: this server's failure, 500 (ADR 0147 decision 3).
 	code, got = rig.do(http.MethodGet, "/api/v1/console/manifest", rig.other, "")
-	if code != http.StatusServiceUnavailable || !strings.HasPrefix(got, `{"code":"SERVICE_UNAVAILABLE",`) ||
+	if code != http.StatusInternalServerError || !strings.HasPrefix(got, `{"code":"INTERNAL_ERROR",`) ||
 		strings.Contains(got, "tenant_shown") || strings.Contains(got, `"second"`) || strings.Contains(got, "Second") {
-		t.Fatalf("another tenant's manifest when the tenants cannot be read = %d %s, want 503 SERVICE_UNAVAILABLE naming no tenant", code, got)
+		t.Fatalf("another tenant's manifest when the tenants cannot be read = %d %s, want 500 INTERNAL_ERROR naming no tenant", code, got)
 	}
 
 	// Another tenant's caller is named its tenant without reading whether a

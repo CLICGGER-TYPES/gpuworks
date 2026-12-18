@@ -616,12 +616,35 @@ func testRunpodCrash(t *testing.T, d *runpodDeployment) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	beforeRestart, err := d.env.Control.Store().InstanceByUUID(d.instanceUUID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The restarted agent adopts the running container with a report that
+	// leaves the row as it is; the store does not write it (updated_at stays)
+	// and announces the instance's progress instead. That announcement, seen
+	// after the old agent is gone, is the proof the new agent took the
+	// container. The command returns once the new process exists, before it
+	// connects, so what is queued by then is the old agent's and is dropped.
+	events := d.env.Control.Store().Bus.Subscribe(1024, "instance")
+	defer events.Close()
 	if output, err := runCloudCommand(t.Context(), d.env.Instance, runpodAgentCrashRestartCommand); err != nil {
 		t.Fatalf("restart RunPod agent: %v: %s", err, strings.TrimSpace(output))
+	}
+	for drained := false; !drained; {
+		select {
+		case <-events.C():
+		default:
+			drained = true
+		}
+	}
+	reported := false
+	sawReport := func() bool {
+		for !reported {
+			select {
+			case event := <-events.C():
+				reported = event.Key == d.instanceUUID
+			default:
+				return false
+			}
+		}
+		return true
 	}
 	if node.ConnectMode == "server_dial" {
 		if d.env.Tunnel == nil || d.env.NodeToken == "" {
@@ -634,7 +657,7 @@ func testRunpodCrash(t *testing.T, d *runpodDeployment) {
 	d.env.Control.WaitNodeOnlineUUID(t, d.env.NodeUUID)
 	d.env.Control.Eventually(t, 3*time.Minute, func() bool {
 		instance, _ := d.env.Control.Store().InstanceByUUID(d.instanceUUID)
-		return instance != nil && instance.UpdatedAt.After(beforeRestart.UpdatedAt) && instance.State == proto.InstRunning && instance.ContainerID == d.containerID
+		return sawReport() && instance != nil && instance.State == proto.InstRunning && instance.ContainerID == d.containerID
 	})
 	d.chat(t, http.StatusOK)
 }

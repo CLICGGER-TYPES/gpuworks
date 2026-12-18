@@ -52,7 +52,7 @@ func (a *apiHandlers) putNodeServerURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uuid := chi.URLParam(r, "uuid")
-	n, err := a.d.Store.NodeByUUID(uuid)
+	n, err := a.d.Store.NodeWithGPUs(uuid)
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, err)
 		return

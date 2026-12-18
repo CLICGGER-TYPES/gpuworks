@@ -79,7 +79,11 @@ func isDatabasePool(pool gorm.ConnPool) bool {
 }
 
 // watchedPool is a connection pool whose calls the stall watch sees.
-type watchedPool struct{ gorm.ConnPool }
+// inTx is a transaction's: its statements commit with it, not on their own.
+type watchedPool struct {
+	gorm.ConnPool
+	inTx bool
+}
 
 func (p *watchedPool) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error) {
 	defer stallwatch.Begin(StallSiteStatement)()
@@ -87,16 +91,19 @@ func (p *watchedPool) PrepareContext(ctx context.Context, query string) (*sql.St
 }
 
 func (p *watchedPool) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	p.writeSent(ctx, query)
 	defer stallwatch.Begin(StallSiteStatement)()
 	return p.ConnPool.ExecContext(ctx, query, args...)
 }
 
 func (p *watchedPool) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	p.writeSent(ctx, query)
 	defer stallwatch.Begin(StallSiteStatement)()
 	return p.ConnPool.QueryContext(ctx, query, args...)
 }
 
 func (p *watchedPool) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	p.writeSent(ctx, query)
 	defer stallwatch.Begin(StallSiteStatement)()
 	return p.ConnPool.QueryRowContext(ctx, query, args...)
 }
@@ -112,7 +119,7 @@ func (p *watchedPool) BeginTx(ctx context.Context, options *sql.TxOptions) (gorm
 		if err != nil {
 			return nil, err
 		}
-		return &watchedTx{watchedPool: watchedPool{ConnPool: tx}, tx: tx}, nil
+		return newWatchedTx(ctx, options, tx, tx), nil
 	case gorm.ConnPoolBeginner:
 		tx, err := beginner.BeginTx(ctx, options)
 		if err != nil {
@@ -122,7 +129,7 @@ func (p *watchedPool) BeginTx(ctx context.Context, options *sql.TxOptions) (gorm
 		if !ok {
 			return nil, gorm.ErrInvalidTransaction
 		}
-		return &watchedTx{watchedPool: watchedPool{ConnPool: tx}, tx: committer}, nil
+		return newWatchedTx(ctx, options, tx, committer), nil
 	}
 	return nil, gorm.ErrInvalidTransaction
 }
@@ -140,9 +147,17 @@ func (p *watchedPool) GetDBConn() (*sql.DB, error) {
 
 // watchedTx is a transaction whose statements, commit and rollback the stall
 // watch sees. It begins nothing itself: inside it GORM uses savepoints.
+// ctx is the context it began with, and write says it did not begin
+// read-only; its commit is reported with them (commitSent).
 type watchedTx struct {
 	watchedPool
-	tx gorm.TxCommitter
+	tx    gorm.TxCommitter
+	ctx   context.Context
+	write bool
+}
+
+func newWatchedTx(ctx context.Context, options *sql.TxOptions, pool gorm.ConnPool, tx gorm.TxCommitter) *watchedTx {
+	return &watchedTx{watchedPool: watchedPool{ConnPool: pool, inTx: true}, tx: tx, ctx: ctx, write: options == nil || !options.ReadOnly}
 }
 
 func (t *watchedTx) BeginTx(context.Context, *sql.TxOptions) (gorm.ConnPool, error) {
@@ -152,6 +167,9 @@ func (t *watchedTx) BeginTx(context.Context, *sql.TxOptions) (gorm.ConnPool, err
 func (t *watchedTx) GetDBConn() (*sql.DB, error) { return nil, gorm.ErrInvalidDB }
 
 func (t *watchedTx) Commit() error {
+	if t.write {
+		commitSent(t.ctx)
+	}
 	defer stallwatch.Begin(StallSiteCommit)()
 	return t.tx.Commit()
 }

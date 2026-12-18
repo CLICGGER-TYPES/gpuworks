@@ -288,7 +288,7 @@ func (a *apiHandlers) nodeDoctor(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	}
 	uuid := chi.URLParam(r, "uuid")
@@ -310,7 +310,7 @@ func (a *apiHandlers) nodeDoctor(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) updateNodeRuntime(w http.ResponseWriter, r *http.Request) {
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	}
 	uuid := chi.URLParam(r, "uuid")
@@ -368,7 +368,7 @@ func (a *apiHandlers) upgradeNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	}
 	uuid := chi.URLParam(r, "uuid")

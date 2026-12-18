@@ -15,7 +15,7 @@ func init() {
 		}
 		image := secrets["GITEE_IMAGE"]
 		if image == "" {
-			image = "easzlab.io.local:5000/ascend/torch-npu:2.9.0-CANN-8.5.1-py311-openeuler24.03"
+			image = "easzlab.io.local:5000/metax/torch-npu:2.10.0-910b-openeuler24.03-py3.11"
 		}
 		return cloudprovider.NewGitee(secrets["GITEE_API_TOKEN"], zone, image, cloudTestRunID())
 	})

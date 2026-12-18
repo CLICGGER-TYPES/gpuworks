@@ -1,6 +1,5 @@
 import { VersionDrawer } from "./VersionDrawer";
 import { Button } from "../../components/ui/button";
-import TemplateDownloadLinks from "../inferenceTemplates/TemplateDownloadLinks";
 import ReplaceUploadedCatalogDialog from "../../components/ReplaceUploadedCatalogDialog";
 import { Switch } from "../../components/ui/switch";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../../components/ui/dialog";
@@ -324,7 +323,6 @@ export default function UpdatesCard() {
           accept={images ? ".json,application/json" : ".tgz,.gz,application/gzip"}
           disabled={busy !== ""} loading={busy === (images ? "imagesUpload" : "templatesUpload")}
           onFile={images ? uploadImages : uploadTemplates} />
-        {!images && hasChannel && <TemplateDownloadLinks compact />}
       </Space>
     );
   };
@@ -385,7 +383,7 @@ export default function UpdatesCard() {
       </div>
     }>
       <div className="gw-updates">
-        {status && <RunningBuild version={status.server.current} build={status.server.current_build} />}
+        {status && <RunningBuild version={status.server.current} build={status.server.current_build} hasChannel={hasChannel} />}
         <SettingsSection headingId="update-version-heading" title={t("updates.updateGroup")}>
           <div className="gw-update-body">
             {!status && showServerNotice && serverNotice}
@@ -461,10 +459,11 @@ function UploadButton({ label, accept, disabled, loading, onFile }: {
   </>;
 }
 
-function RunningBuild({ version, build }: { version: string; build?: ServerBuildInfo }) {
+function RunningBuild({ version, build, hasChannel }: { version: string; build?: ServerBuildInfo; hasChannel: boolean }) {
   const { t } = useTranslation("common");
   const info = build?.version === version ? build : undefined;
   const kind = info && ["stable", "prerelease", "development"].includes(info.kind) ? info.kind : "unknown";
+  const showKind = hasChannel || kind !== "unknown";
   const tone = { stable: "success", prerelease: "warning", development: "info", unknown: "neutral" } as const;
   const { t: settings } = useTranslation("settings");
   return <SettingsSection aria-label={settings("updates.currentBuild")} title={<span className="inline-flex items-center gap-1">{settings("updates.currentBuild")} <HelpTip content={settings("updates.serverHelp")} /></span>}>
@@ -472,9 +471,9 @@ function RunningBuild({ version, build }: { version: string; build?: ServerBuild
     <div className="gw-build-identity">
       <div className="gw-build-id">
         <strong>{version}</strong>
-        <Badge size="sm" status={tone[kind]}>{t(`buildInfo.kind.${kind}`)}</Badge>
+        {showKind && <Badge size="sm" status={tone[kind]}>{t(`buildInfo.kind.${kind}`)}</Badge>}
       </div>
-      <p>{t(`buildInfo.description.${kind}`)}</p>
+      {showKind && <p>{t(`buildInfo.description.${kind}`)}</p>}
     </div>
     <div className="gw-build-record">
       <dl className="gw-build-meta">
@@ -486,8 +485,10 @@ function RunningBuild({ version, build }: { version: string; build?: ServerBuild
           <dt>{settings("updates.buildFields.builtAt")}</dt>
           <dd>{formatTime(info.built_at)}</dd>
         </>}
-        <dt>{settings("updates.buildFields.matched")}</dt>
-        <dd>{info?.published_version || t("buildInfo.unmatched")}</dd>
+        {(hasChannel || info?.published_version) && <>
+          <dt>{settings("updates.buildFields.matched")}</dt>
+          <dd>{info?.published_version || t("buildInfo.unmatched")}</dd>
+        </>}
       </dl>
       {info?.commit && <details className="gw-build-details">
         <summary>{t("buildInfo.details")}</summary>
@@ -508,7 +509,7 @@ function UnavailableAlert({ status, channelName }: { status: UpdateStatus; chann
   const { t } = useTranslation("settings");
   switch (status.unavailable_reason) {
     case "no_channel":
-      return <Notice tone="info" title={t("updates.noChannel")}>{t("updates.noChannelFix")}</Notice>;
+      return <p className="gw-channel-help">{t("updates.noChannelFix")}</p>;
     case "unpublished":
       return <Notice tone="info" title={t("updates.unpublished", { channel: channelName })}>{t("updates.unpublishedHelp")}</Notice>;
     case "invalid":

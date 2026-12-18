@@ -114,6 +114,7 @@ type Node struct {
 	MemTotalGiB    float64 `json:"mem_total_gib"`
 	DiskTotalGiB   float64 `json:"disk_total_gib"`
 	GPUCount       int     `json:"gpu_count"`
+	HasGPU         *bool   `json:"has_gpu"`
 	// GPUProbeError is why the last accelerator probe failed and
 	// GPUProbeFailedAt since when probes have been failing, so a reader
 	// knows the cards shown are as the last successful probe left them and
@@ -330,6 +331,29 @@ type MemberAnswers struct {
 	// (docs/adr/0125-storage-stalls-against-the-election-timeout.md). It is a
 	// notice only: it changes none of the answers above.
 	StorageStalls *MemberStorageStalls `json:"storage_stalls,omitempty"`
+	// MaterialDigests is this member's trust-root digest warning while it
+	// stands (docs/adr/0109-member-serving-state.md, decision 10, amendment
+	// of 2026-12-12): its disk does not keep up with re-reading those
+	// files. Under CLUSTER_MATERIAL_DIGESTS_STALE the member's proofs have
+	// no answer.
+	MaterialDigests *MemberMaterialDigests `json:"material_digests,omitempty"`
+}
+
+// MemberMaterialDigests is a trust-root digest warning: the code
+// (CLUSTER_MATERIAL_DIGESTS_BEHIND past warn_ms, 2.5 proof windows;
+// CLUSTER_MATERIAL_DIGESTS_STALE past limit_ms, 3 windows) and its
+// parameters: the oldest digest's age oldest_age_ms, the files counted
+// (entries) and their bytes, the re-reads' latest rate read_bytes_per_s
+// (0 before one), and since, when the warning began.
+type MemberMaterialDigests struct {
+	Code          string    `json:"code"`
+	OldestAgeMS   int64     `json:"oldest_age_ms"`
+	WarnMS        int64     `json:"warn_ms"`
+	LimitMS       int64     `json:"limit_ms"`
+	Entries       int       `json:"entries"`
+	Bytes         int64     `json:"bytes"`
+	ReadBytesPerS int64     `json:"read_bytes_per_s"`
+	Since         time.Time `json:"since"`
 }
 
 // MemberStorageStalls is a storage stall warning: the code (one of

@@ -96,6 +96,9 @@ func validateBenchmarkSearch(mode string, raw json.RawMessage, dc dataset.Config
 	default:
 		return doc, benchmarkParameterError("search.objective", fmt.Sprintf("unknown benchmark objective %q", doc.Objective))
 	}
+	if dc.Kind != "agentic" {
+		doc = doc.WithLengthDefaults(dc.InputTokens, dc.OutputTokens)
+	}
 	if err := validateBenchmarkRequestCounts(mode, doc, conc, dc); err != nil {
 		return doc, err
 	}

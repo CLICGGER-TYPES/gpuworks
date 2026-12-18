@@ -122,7 +122,7 @@ func (a *apiHandlers) listNodes(w http.ResponseWriter, r *http.Request) {
 		summary, statuses, err = a.nodeAgentSummary(r, fleet)
 		if mode != "all" {
 			if err != nil {
-				writeErr(w, http.StatusServiceUnavailable, err)
+				writeErr(w, http.StatusInternalServerError, err)
 				return
 			}
 			matched = slices.DeleteFunc(matched, func(n store.Node) bool {
@@ -288,7 +288,7 @@ func (a *apiHandlers) agentFleetSummary(w http.ResponseWriter, r *http.Request) 
 	}
 	summary, _, err := a.nodeAgentSummary(r, nodes)
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, err)
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, summary)

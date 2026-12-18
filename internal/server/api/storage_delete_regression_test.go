@@ -254,10 +254,12 @@ func TestStoragePeersNeedTheInstallationsIdentity(t *testing.T) {
 		fail   string // "read lost", "read", "write"
 		status int
 	}{
-		{"list, connection lost", false, "read lost", http.StatusServiceUnavailable},
+		// A bare driver error is not a refusal: 500 (ADR 0147 decision 3;
+		// a cluster member's store makes CLUSTER_LEADER_CHANGING of it).
+		{"list, connection lost", false, "read lost", http.StatusInternalServerError},
 		{"list, read fails", false, "read", http.StatusInternalServerError},
 		{"list, save fails", false, "write", http.StatusInternalServerError},
-		{"model copy delete, connection lost", true, "read lost", http.StatusServiceUnavailable},
+		{"model copy delete, connection lost", true, "read lost", http.StatusInternalServerError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0

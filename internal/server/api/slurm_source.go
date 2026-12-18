@@ -22,7 +22,7 @@ import (
 // waits for a new read, as after a sync.
 func (a *apiHandlers) providerHPCClusters(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	id := parseUint(chi.URLParam(r, "id"))

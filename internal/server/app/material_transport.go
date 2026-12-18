@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 
+	"gpuworks.ai/gpuworks/internal/server/materialdigest"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
@@ -46,6 +47,9 @@ type materialReceiver struct {
 	syncFile func(*os.File) error
 	syncDir  func(string) error
 	log      *slog.Logger
+	// digests is the data directory's digest cache when this is the
+	// member's long-lived receiver; nil otherwise, and every probe reads.
+	digests *materialdigest.Cache
 }
 
 type materialContextReader struct {
@@ -253,54 +257,6 @@ func verifyMaterialFile(path, digest string, size int64) error {
 		return errors.New("published material digest differs")
 	}
 	return nil
-}
-
-// probeMaterialFile hashes the current inode without returning its bytes over
-// the network. A size or digest from a prior receipt is not enough here.
-func probeMaterialFile(ctx context.Context, path, digest string) (int64, error) {
-	before, err := os.Lstat(path)
-	if err != nil || !before.Mode().IsRegular() || before.Size() <= 0 || before.Size() > maxMaterialReplicaBytes {
-		return 0, errors.New("material probe source is unavailable")
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return 0, err
-	}
-	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil || !os.SameFile(before, opened) {
-		return 0, errors.New("material probe source changed before reading")
-	}
-	hash := sha256.New()
-	buffer := make([]byte, 128<<10)
-	var count int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		n, readErr := file.Read(buffer)
-		if n > 0 {
-			count += int64(n)
-			if count > before.Size() {
-				return 0, errors.New("material probe source grew while reading")
-			}
-			_, _ = hash.Write(buffer[:n])
-		}
-		if errors.Is(readErr, io.EOF) {
-			break
-		}
-		if readErr != nil {
-			return 0, readErr
-		}
-	}
-	after, err := os.Lstat(path)
-	if err != nil || !os.SameFile(opened, after) || count != before.Size() || hex.EncodeToString(hash.Sum(nil)) != digest {
-		return 0, errors.New("material probe source differs")
-	}
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	return count, nil
 }
 
 func syncMaterialDir(path string) error {

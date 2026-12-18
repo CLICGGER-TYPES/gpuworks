@@ -257,7 +257,9 @@ func TestSharedStorageFilesNodeSelection(t *testing.T) {
 
 	rig.streams.setAttached(rig.n1.UUID, false)
 	rig.streams.setAttached(rig.n2.UUID, false)
+	watch := watchLedgers(t)
 	expectError(t, rig.do(rig.admin, http.MethodGet, rig.url(rig.shared, "?path=files"), nil), http.StatusServiceUnavailable, ErrorStorageFileDataLaneUnavailable)
+	expectRefusalBeforeWork(t, watch, "GET /api/v1/storages/{id}/files", ErrorStorageFileDataLaneUnavailable)
 	rig.streams.setAttached(rig.n1.UUID, true)
 	rig.streams.setAttached(rig.n2.UUID, true)
 

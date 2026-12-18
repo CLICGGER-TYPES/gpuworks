@@ -97,6 +97,12 @@ const giteeNoHostMarker = "没有找到符合条件的可用主机"
 // the only Rent failure worth waiting out and retrying.
 var ErrGiteeNoHost = errors.New("gitee: no available host matches the profile")
 
+// ErrGiteeInstanceFailed marks an instance Gitee created and then put in its
+// failed state while starting it: a fault on Gitee's side, seen once on a
+// profile that rented fine an hour before and after (2026-12-17). Rent has
+// already destroyed the instance when it returns this.
+var ErrGiteeInstanceFailed = errors.New("gitee: the instance failed while starting")
+
 // IsGiteeNoHost reports whether err is Gitee's create refusal for lack of an
 // available host.
 func IsGiteeNoHost(err error) bool {
@@ -180,7 +186,7 @@ func (p *Gitee) Rent(ctx context.Context, spec GPUSpec) (*Instance, error) {
 		instance, found, listErr := p.instance(ctx, id)
 		if listErr == nil && found {
 			if instance.Status == "failed" {
-				return nil, fmt.Errorf("gitee instance %s entered failed state", id)
+				return nil, fmt.Errorf("gitee instance %s entered failed state: %w", id, ErrGiteeInstanceFailed)
 			}
 			if instance.Status == "running" && instance.SSH.Host != "" && instance.SSH.Port > 0 && instance.SSH.User != "" {
 				failed = false

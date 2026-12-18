@@ -114,44 +114,50 @@ test("export supports the entire model and an exact user spec with the same name
   assert.deepEqual(calls, [[modelID, undefined, undefined], [modelID, "user", name]]);
 });
 
-test("the Chinese picker keeps source diagnostics out of the main error", async () => {
-  const { i18n: zh } = await createI18n(["inferenceTemplates", "common"], "zh");
+for (const copy of [
+  {
+    language: "en", summary: "Online templates are unavailable.",
+    connection: "Check that the management node can reach the release source and try again.",
+    offline: "To update the official catalog offline, ask an administrator to select Upload package under Settings → Version and updates.",
+    diagnostics: "Show error details", reload: "Reload catalog", removed: "View template package download links",
+  },
+  {
+    language: "zh", summary: "暂时无法获取在线模板。",
+    connection: "请确认管理节点能访问发布源后重试。",
+    offline: "如需离线更新官方目录，请管理员在「设置 → 版本与更新」选择「上传目录包」。",
+    diagnostics: "查看错误详情", reload: "重新加载目录", removed: "查看模板包下载链接",
+  },
+] as const) {
   for (const code of ["UPDATE_SOURCES_UNAVAILABLE", "UPDATE_DOWNLOAD_FAILED"]) {
-    const detail = "upstream request timed out";
-    api.onlineTemplates = async () => { throw new APIError(code, { detail }, detail, 502); };
-    show(undefined, zh);
-    const title = await screen.findByText("暂时无法获取在线模板。请检查网络连接或查看模板包下载链接。");
-    assert.equal(title.textContent?.includes(detail), false);
-    const summary = screen.getByText("查看错误详情");
-    const diagnostics = summary.closest("details");
-    assert.equal(diagnostics?.open, false);
-    await userEvent.setup().click(summary);
-    assert.equal(diagnostics?.open, true);
-    assert.equal(diagnostics?.textContent?.includes(detail), true);
-    cleanup();
+    test(`picker separates the fix and diagnostics from ${code} and retries in ${copy.language}`, async () => {
+      const { i18n: language } = await createI18n(["inferenceTemplates", "common"], copy.language);
+      const detail = "upstream request timed out";
+      const requests: string[] = [];
+      // Both source errors return 502 in TestOnlineTemplatesRejectInvalidPublicationsBeforeImport.
+      api.onlineTemplates = async channel => {
+        requests.push(channel);
+        throw new APIError(code, { detail }, detail, 502);
+      };
+      show(undefined, language);
+      const alert = await screen.findByRole("alert");
+      assert.equal(alert.querySelector('[data-slot="alert-title"]')?.textContent, copy.summary);
+      const fixes = Array.from(alert.querySelectorAll('[data-slot="alert-description"] li'), item => item.textContent);
+      assert.deepEqual(fixes, [copy.connection, copy.offline]);
+      assert.equal(screen.queryAllByRole("button", { name: copy.removed }).length, 0);
+      const user = userEvent.setup();
+      const summary = screen.getByText(copy.diagnostics);
+      const diagnostics = summary.closest("details");
+      assert.equal(diagnostics?.open, false);
+      await user.click(summary);
+      assert.equal(diagnostics?.open, true);
+      assert.equal(diagnostics?.textContent?.includes(detail), true);
+      await user.click(screen.getByRole("button", { name: copy.reload }));
+      assert.deepEqual(requests, ["release", "release"]);
+    });
   }
-});
+}
 
-test("offline addresses use local metadata even when no catalog can be reached", async () => {
-  const { default: TemplateDownloadLinks } = await import("../src/pages/inferenceTemplates/TemplateDownloadLinks.tsx");
-  const channels = ["release", "nightly"];
-  const downloads = channels.map(channel => ({
-    channel, version: channel + "-version", sha256: "d".repeat(64), urls: ["https://downloads.example/" + channel + ".tar.gz"],
-  }));
-  api.templateChannels = async () => ({ default_channel: "release", channels, downloads });
-  let probes = 0;
-  api.onlineTemplates = async () => { probes++; throw Error("offline"); };
-  render(<I18nextProvider i18n={i18n}><TemplateDownloadLinks /></I18nextProvider>);
-  const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "View template package download links" }));
-  assert.equal((await screen.findByRole("link")).getAttribute("href"), "https://downloads.example/release.tar.gz");
-  await user.click(screen.getByRole("tab", { name: "Nightly" }));
-  assert.equal(screen.getByRole("link").getAttribute("href"), "https://downloads.example/nightly.tar.gz");
-  assert.equal(screen.getAllByRole("button", { name: "Copy download link" }).length, 1);
-  assert.equal(probes, 0);
-});
-
-test("unavailable detail offers no import and an empty mirror list offers no download", async () => {
+test("unavailable detail offers no import", async () => {
   api.onlineTemplates = async channel => publication(channel);
   api.onlineTemplateDetail = async () => ({ ...model, specs: [] });
   show();
@@ -161,15 +167,6 @@ test("unavailable detail offers no import and an empty mirror list offers no dow
   await user.click(button);
   await screen.findByRole("alert");
   assert.equal(screen.queryAllByRole("button", { name: "Import" }).length, 0);
-  cleanup();
-  const { default: TemplateDownloadLinks } = await import("../src/pages/inferenceTemplates/TemplateDownloadLinks.tsx");
-  api.templateChannels = async () => ({ channels: ["release"], default_channel: "release", downloads: [
-    { channel: "release", version: "unknown", urls: [], sha256: "a".repeat(64) },
-  ] });
-  render(<I18nextProvider i18n={i18n}><TemplateDownloadLinks /></I18nextProvider>);
-  await user.click(screen.getByRole("button", { name: "View template package download links" }));
-  await screen.findByText(/No compatible catalog URL/);
-  assert.equal(screen.queryAllByRole("link").length, 0);
 });
 
 test("a failed import keeps the online list available for paging and a verified refresh", async () => {
@@ -186,7 +183,8 @@ test("a failed import keeps the online list available for paging and a verified 
   assert.equal(screen.getAllByRole("listitem").length, 1);
   await user.click(screen.getByRole("button", { name: "Import" }));
   await screen.findByText("Catalog was replaced");
-  assert.equal(screen.queryAllByRole("button", { name: "View template package download links" }).length, 1);
+  assert.equal(screen.queryAllByText(/update the official catalog offline/i).length, 0);
+  assert.equal(screen.queryAllByRole("button", { name: "View template package download links" }).length, 0);
   await user.click(screen.getByRole("button", { name: "Reload catalog" }));
   await waitFor(() => assert.equal(screen.queryAllByRole("listitem").length, 6));
   assert.equal(screen.queryAllByText("Catalog was replaced").length, 0);

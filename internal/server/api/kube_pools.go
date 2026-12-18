@@ -145,7 +145,7 @@ func (a *apiHandlers) kubePoolSelection(w http.ResponseWriter, r *http.Request, 
 		return nil, provider.Cluster{}, false
 	}
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return nil, provider.Cluster{}, false
 	}
 	clusters, err := a.d.Providers.Clusters(r.Context(), providerID)

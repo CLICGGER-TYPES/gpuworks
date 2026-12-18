@@ -72,7 +72,7 @@ func (a *apiHandlers) remountStorage(w http.ResponseWriter, r *http.Request) {
 	results, err := service.Remount(r.Context(), storage.ID, req.NodeUUIDs)
 	switch {
 	case errors.Is(err, storageremount.ErrNoNodeRPC):
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	case err != nil:
 		writeErr(w, http.StatusInternalServerError, err)

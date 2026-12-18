@@ -409,6 +409,17 @@ func TestCancelServerBenchmarkWaitsForInFlightRequestToStop(t *testing.T) {
 	if canceled.Code != http.StatusOK {
 		t.Fatalf("cancel status=%d body=%s", canceled.Code, canceled.Body.String())
 	}
+	var canceledBody map[string]json.RawMessage
+	if err := json.Unmarshal(canceled.Body.Bytes(), &canceledBody); err != nil {
+		t.Fatal(err)
+	}
+	var progress map[string]json.RawMessage
+	if err := json.Unmarshal(canceledBody["progress"], &progress); err != nil {
+		t.Fatal(err)
+	}
+	if string(canceledBody["state"]) != `"canceled"` || string(progress["state"]) != `"canceled"` || string(progress["stop_reason"]) != `"canceled"` {
+		t.Fatalf("cancellation wire response = %s", canceled.Body.Bytes())
+	}
 	select {
 	case <-requestCanceled:
 	case <-time.After(time.Second):
@@ -439,7 +450,9 @@ func TestCancelAgentBenchmarkRequiresExecutionAcknowledgement(t *testing.T) {
 		wantStatus int
 	}{
 		{name: "acknowledged", wantStatus: http.StatusOK},
-		{name: "agent offline", callErr: errors.New("node not connected: agent-1"), wantStatus: http.StatusServiceUnavailable},
+		// The run is marked canceled before the stop is asked for, so a stop
+		// the agent does not confirm is not a 503 (ADR 0147 decision 2).
+		{name: "agent offline", callErr: errors.New("node not connected: agent-1"), wantStatus: http.StatusInternalServerError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st, err := store.Open(memdb.DSN(t, "benchmark_cancel_agent_"+strings.ReplaceAll(tc.name, " ", "_")), bus.New())
@@ -460,6 +473,11 @@ func TestCancelAgentBenchmarkRequiresExecutionAcknowledgement(t *testing.T) {
 					calls.Add(1)
 					if uuid != "agent-1" || method != proto.RPCBenchCancel || params != (proto.BenchmarkCancelParams{ID: run.ID}) {
 						t.Fatalf("call uuid=%q method=%q params=%#v", uuid, method, params)
+					}
+					// The cancel is committed before the agent is asked to
+					// stop: a stop it does not confirm comes after work.
+					if marked, err := st.GetBenchmarkRun(run.ID); err != nil || marked.State != "canceled" {
+						t.Errorf("the agent was asked to stop before the run was marked canceled: %+v %v", marked, err)
 					}
 					if tc.callErr != nil {
 						return nil, tc.callErr

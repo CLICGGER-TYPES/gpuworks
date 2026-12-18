@@ -172,9 +172,12 @@ func registerEnrollmentMaterialReceiver(router chi.Router, bundle *enrollmentBun
 		if !servable(w, r, []string{digest}) {
 			return
 		}
-		name := filepath.Join(receiver.root, digest[:2], digest)
-		size, err := probeMaterialFile(r.Context(), name, digest)
-		if err != nil {
+		size, verdict := probeHeldMaterial(r.Context(), receiver, digest)
+		switch {
+		case verdict == materialProbeNoVerdict:
+			refuseMaterialTransferInterrupted(w, digest)
+			return
+		case verdict != materialProbeHeld:
 			http.Error(w, materialReplicaAbsentBody, http.StatusNotFound)
 			return
 		}

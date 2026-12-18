@@ -177,6 +177,7 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err)
 		return
 	}
+	req.Search = benchmarkSearchLengths(req.Search, datasetConfig)
 	if req.TargetKind == "external" && strings.TrimSpace(req.Model) == "" {
 		writeErr(w, 400, benchmarkParameterError("model", "external target model required"))
 		return
@@ -288,7 +289,7 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 	// caller's tenant's and records the caller as its creator (ADR 0099
 	// decision 1).
 	claims, _ := a.claimsFromRequest(r)
-	run, err := a.inTenant(r).CreateBenchmarkRun(&store.BenchmarkRun{CreatedBy: claims.UserID, Name: req.Name, TargetKind: req.TargetKind, DeploymentID: req.DeploymentID, InstanceUUID: instanceUUID, BaseURL: req.BaseURL, APIKey: encryptedKey, Model: req.Model, LoadOrigin: req.LoadOrigin, PriorityClass: req.PriorityClass, NumGPUs: req.NumGPUs, Dataset: string(req.Dataset), Mode: req.Mode, Search: string(req.Search), TokenizerRef: req.TokenizerRef, TargetSnapshot: targetSnapshot, KeepDetail: req.KeepDetail, DetailCapMB: req.DetailCapMB}, policy)
+	run, err := a.inTenant(r).CreateBenchmarkRunContext(r.Context(), &store.BenchmarkRun{CreatedBy: claims.UserID, Name: req.Name, TargetKind: req.TargetKind, DeploymentID: req.DeploymentID, InstanceUUID: instanceUUID, BaseURL: req.BaseURL, APIKey: encryptedKey, Model: req.Model, LoadOrigin: req.LoadOrigin, PriorityClass: req.PriorityClass, NumGPUs: req.NumGPUs, Dataset: string(req.Dataset), Mode: req.Mode, Search: string(req.Search), TokenizerRef: req.TokenizerRef, TargetSnapshot: targetSnapshot, KeepDetail: req.KeepDetail, DetailCapMB: req.DetailCapMB}, policy)
 	var conflict *store.BenchmarkConflictError
 	if errors.As(err, &conflict) {
 		writeBenchmarkConflict(w, req.LoadOrigin, conflict)
@@ -306,13 +307,13 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, warning := range loadWarnings {
-		_ = a.d.Store.AddBenchmarkWarning(run.ID, warning)
+		_ = a.d.Store.AddBenchmarkWarningContext(r.Context(), run.ID, warning)
 	}
 	// An admitted agent-origin run reaches its node through desired state;
 	// a server-origin one is claimed by the leader's executor, which the
 	// creation event wakes. A queued run waits for the admission loop.
 	if run.State == "pending" && req.LoadOrigin != "server" && a.d.NodeSync != nil {
-		_ = a.d.NodeSync.SyncNode(req.LoadOrigin)
+		_ = a.d.NodeSync.SyncNodeContext(r.Context(), req.LoadOrigin)
 	}
 	out, err := a.oneBenchmarkDTO(run, false)
 	if err != nil {
@@ -392,7 +393,7 @@ func (a *apiHandlers) cancelBenchmark(w http.ResponseWriter, r *http.Request) {
 			// The acknowledged RPC determines whether execution stopped. This
 			// best-effort full sync preserves desired-state convergence if the
 			// session disconnects immediately after acknowledging cancellation.
-			_ = a.d.NodeSync.SyncNode(run.LoadOrigin)
+			_ = a.d.NodeSync.SyncNodeContext(r.Context(), run.LoadOrigin)
 		}
 	}
 	updated, getErr := tenant.GetBenchmarkRun(id)
@@ -401,9 +402,11 @@ func (a *apiHandlers) cancelBenchmark(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if stopErr != nil {
+		// The run is already marked canceled: not a 503 (ADR 0147
+		// decision 2).
 		writeProductError(
 			w,
-			http.StatusServiceUnavailable,
+			http.StatusInternalServerError,
 			ErrorBenchmarkCancelUnconfirmed,
 			fmt.Sprintf("benchmark %d was marked canceled, but execution stop was not confirmed: %v", id, stopErr),
 			map[string]any{"run_id": id, "detail": stopErr.Error()},
@@ -446,7 +449,7 @@ func (a *apiHandlers) cancelAgentBenchmark(parent context.Context, nodeUUID stri
 }
 func (a *apiHandlers) probeBenchmark(w http.ResponseWriter, r *http.Request) {
 	if a.d.CallNode == nil {
-		writeProductError(w, 503, ErrorBenchmarkAgentRPCUnavailable, "agent RPC unavailable", nil)
+		writeUnavailable(w, ErrorBenchmarkAgentRPCUnavailable, "agent RPC unavailable", nil)
 		return
 	}
 	var req struct {
@@ -485,7 +488,7 @@ func (a *apiHandlers) listBenchmarkModels(w http.ResponseWriter, r *http.Request
 	}
 	if req.NodeUUID != "" && req.NodeUUID != "server" {
 		if a.d.CallNode == nil {
-			writeProductError(w, 503, ErrorBenchmarkAgentRPCUnavailable, "agent RPC unavailable", nil)
+			writeUnavailable(w, ErrorBenchmarkAgentRPCUnavailable, "agent RPC unavailable", nil)
 			return
 		}
 		raw, err := a.d.CallNode(r.Context(), req.NodeUUID, proto.RPCBenchProbe, map[string]string{"url": normalizedURL, "api_key": req.APIKey})
@@ -539,7 +542,7 @@ func writeBenchmarkProbeError(w http.ResponseWriter, err error, normalizedURL st
 
 func (a *apiHandlers) importBenchmarkTokenizer(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(a.d.Benchmarks.ArtifactDir) == "" {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorBenchmarkArtifactDirUnavailable, "benchmark artifact directory unavailable", nil)
+		writeUnavailable(w, ErrorBenchmarkArtifactDirUnavailable, "benchmark artifact directory unavailable", nil)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 20<<20)

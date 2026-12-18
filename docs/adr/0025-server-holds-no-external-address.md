@@ -1,6 +1,6 @@
 # ADR 0025: server 不管理自己的对外地址
 
-**Status**: Accepted
+**Status**: Accepted；决策 1、2 与「后果」第 2 条由 [ADR 0153](0153-access-address-is-a-replicated-setting.md) 修订：server 至多存一个由管理员给出并核对过的访问地址，只用于预填与 agent 收敛
 **Date**: 2026-09-27
 
 ## Context

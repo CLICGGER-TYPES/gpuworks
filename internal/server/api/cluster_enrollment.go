@@ -16,6 +16,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -79,6 +80,13 @@ func ClusterEnrollmentRouter(ctx context.Context, d ClusterEnrollmentDeps) (http
 	a := &clusterEnrollment{store: d.Store, signer: d.Signer, authority: d.Issuer, identity: cluster, caPEM: string(caPEM), storageTier: d.StorageTier, certificateURL: strings.TrimSuffix(d.PublicURL, "/") + "/api/v1/cluster/enrollment/certificate"}
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.Recoverer)
+	// As on the core router: what writeErr knows of the request, and the
+	// write ledger opened where each handler begins, so a refusal after the
+	// handler committed is never a 503 (ADR 0147 decision 3 B).
+	r.Use(answerScope)
+	route := func(r chi.Router, method, pattern string, h http.HandlerFunc) {
+		r.Method(method, pattern, openLedger(method, pattern, h))
+	}
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
@@ -94,25 +102,28 @@ func ClusterEnrollmentRouter(ctx context.Context, d ClusterEnrollmentDeps) (http
 		})
 	})
 	// Inviting a member configures the server (ADR 0101 decision 4).
-	r.With(enrollmentAction(d.Store, d.Signer, auth.ActionServerConfigure)).Post("/api/v1/cluster/invitations", a.invite)
+	route(r.With(enrollmentAction(d.Store, d.Signer, auth.ActionServerConfigure)), http.MethodPost, "/api/v1/cluster/invitations", a.invite)
 	if d.Membership != nil {
 		// Changing the membership configures the server, as inviting a
 		// member does (docs/adr/0137 decision 6).
 		members := &clusterMembers{membership: d.Membership}
 		configure := enrollmentAction(d.Store, d.Signer, auth.ActionServerConfigure)
-		r.With(configure).Get("/api/v1/cluster/members", members.list)
-		r.With(configure).Post("/api/v1/cluster/members/remove", members.remove)
-		r.With(configure).Post("/api/v1/cluster/members/replace", members.replace)
+		route(r.With(configure), http.MethodGet, "/api/v1/cluster/members", members.list)
+		route(r.With(configure), http.MethodPost, "/api/v1/cluster/members/remove", members.remove)
+		route(r.With(configure), http.MethodPost, "/api/v1/cluster/members/replace", members.replace)
 	}
-	r.Post("/api/v1/cluster/enrollment/certificate", a.enroll)
-	r.Post("/api/v1/cluster/enrollment/certificate/recover", a.recoverCertificate)
+	route(r, http.MethodPost, "/api/v1/cluster/enrollment/certificate", a.enroll)
+	route(r, http.MethodPost, "/api/v1/cluster/enrollment/certificate/recover", a.recoverCertificate)
 	return r, nil
 }
 
 func (a *clusterEnrollment) current(w http.ResponseWriter, r *http.Request) bool {
 	current, err := a.store.ClusterIdentity(r.Context())
 	if err != nil || current.ClusterID != a.identity.ClusterID || current.CAFingerprint != a.identity.CAFingerprint || current.Protocol != a.identity.Protocol {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorClusterUnavailable, "cluster enrollment identity is unavailable", nil)
+		// Read only, nothing written yet: a refusal before work (ADR 0147
+		// decision 2), registered for each route that calls this and
+		// proven by TestEnrollmentIdentityRefusalComesBeforeWork.
+		writeUnavailable(w, ErrorClusterUnavailable, "cluster enrollment identity is unavailable", nil)
 		return false
 	}
 	return true
@@ -271,6 +282,15 @@ func clusterOperationError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrClusterEnrollmentOriginInvalid):
 		writeProductError(w, http.StatusBadRequest, ErrorClusterRequestInvalid, "invalid cluster enrollment origin", nil)
 	default:
-		writeProductError(w, http.StatusServiceUnavailable, ErrorClusterUnavailable, "cluster operation failed; query the existing admission before retrying", nil)
+		// A refusal answers as one: nothing ran, or its outcome is unknown
+		// once the request may have changed something (ADR 0147 decisions
+		// 2 and 3 B). Anything else may have run, as the text says, so it is
+		// not a 503 an entry or a client would send again (decision 2).
+		var refusal *messages.Refusal
+		if errors.As(err, &refusal) {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeProductError(w, http.StatusInternalServerError, ErrorClusterUnavailable, "cluster operation failed; query the existing admission before retrying", nil)
 	}
 }

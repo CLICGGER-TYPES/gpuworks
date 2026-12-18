@@ -373,6 +373,9 @@ func (m *extensionMounter) checkNav(n dto.NavContribution) dto.NavContribution {
 // the action restrictions of the extension's namespace. A hidden feature's
 // 404 so stays ahead of every 403 an action earns (ADR 0101 decision 7).
 func (a *apiHandlers) extensionChain(name string, spec RouteSpec, h http.Handler) http.Handler {
+	// The request's write ledger opens immediately before the handler, as
+	// on a core route (ADR 0147 decision 3 B).
+	h = openLedger(spec.Method, "/api/v1"+spec.Pattern, h)
 	if spec.Access == AccessPublic {
 		// No session is read, so there are no claims, no restriction and
 		// no assistant read; the limiter stands where authentication

@@ -11,6 +11,8 @@ DeepSeek 2026-12-12 发布的 V4.1-Flash 升级版，权重结构与 [DeepSeek-V
 | `fp4-vllm-nvidia-b300-tp2` | B300 × 2 | vLLM 0.34（`cuda13.0-vllm0.34.0-r1`）：TP2，Engram 表放主机内存（`--engram-config {"cpu_offload":true}`），FP8 KV，1M 上下文，最多 256 个并发序列；每卡约 141 GiB 权重，放置脚本声明每卡 166 GiB |
 | `fp4-sglang-nvidia-b200-tp4` | B200 / B300 / GB300 × 4 | SGLang `dev-dsv41`（镜像 `gpuworks/gpuworks-runner:cuda13.0-sglang0.5.19.dsv41.1214.20260911-r1`）：上游 Blackwell 低延迟命令，EP4，DSpark 投机解码（block 5），1M 上下文 |
 | `fp4-vllm-nvidia-h200-tp4-engram-host` | H200 / H20（141 GB）× 4 | vLLM 0.34：TP4，Engram 表放主机内存，1M 上下文；每卡约 79 GiB 权重。8 卡机器可以跑两个副本 |
+| `fp4-vllm-nvidia-h200-dp8-ep` | H100 / H800 / H200 / H20 × 8 | vLLM 0.34，**高吞吐**：DP8 + EP8（注意力数据并行、每卡独立 KV，专家按 EP 分片），两张 Engram 表（188.8 GiB）在 `/dev/shm` 里只放一份、8 个副本共享（`shm_bytes` 224 GiB），每卡约 46 GiB 权重，每卡最多 128 个并发序列。H200 上 8 卡共约 2.6 亿 token 的 KV |
+| `fp4-vllm-nvidia-h200-tp8-dspark` | H200 / H20（141 GB）× 8 | vLLM 0.34，**低延迟**：TP8，Engram 表放 GPU，DSpark 投机解码（`--speculative-config {"method":"dspark"}`），每卡约 72 GiB 权重；单路最快，64 路以上请用 DP8 档位 |
 | `fp4-sglang-nvidia-rtx-pro-6000-tp4-engram-host` | RTX PRO 6000 Blackwell（96 GB）× 4 | SGLang 1.0 nightly（`nightly-dev-20261214-42783e2d`，镜像 `gpuworks/gpuworks-runner:cuda13.4-sglang1.0.0.dsv41.1214.20261214-r1`）：EP4，Engram 表放主机内存（`--engram-config {"placement":"cpu"}`），128K 上下文，最多 64 个并发请求 |
 | `vq-ds4-nvidia-gb10-single` | DGX Spark（GB10，128 GB 统一内存）× 1 | ds4-dfm-rs（`b9a630f0`，镜像 `gpuworks/ds4-dfm-rs-dsv41:b9a630f0-r1`）+ Baekpica 的 1214 VQ GGUF：路由专家 VQ 编码、其余 Q4_K，带原生 MTP 头，113.6 GB 常驻；Engram 表从 NVMe 读取；带视觉塔，可输入图片。单路服务。权重约 317.6 GB，Hugging Face 与 ModelScope（`gpuworks/DeepSeek-V4.1-Flash-1214-VQ-GGUF`）两个来源 |
 | `vq-ds4-nvidia-gb10-single-relaxed` | DGX Spark（GB10）× 1 | 同上，镜像 `b9a630f0-r2`，设置 `DS41_RELAX_P=0.05`：temperature 0 时，目标模型给出概率 ≥ 5% 的草稿 token 也接受。写代码快约 25%，HumanEval 低 1–2 个点（有损）；temperature > 0 的请求不受影响 |
@@ -54,6 +56,32 @@ Engram 放主机内存的配方需要约 200–256 GiB 以上空闲主机内存�
 - 选型：同样 Blackwell，vLLM 两卡的 prefill 和高并发吞吐都更好，SGLang 四卡的 DSpark 单路最快。Hopper 上用 vLLM。
 - RTX PRO 6000 的并发吞吐取决于卡间拓扑：上表来自 4 张卡两两挂在同一 PCIe 交换芯片下（`nvidia-smi topo -m` 显示 PIX）的机器；卡各自直连 CPU（NODE）或跨 CPU（SYS）的机器上，16 路只有约 190–220 tok/s。选机器时先看拓扑。
 
+## 实测：8 × H200（2026-12-17）
+
+Vast 8 × H200 SXM（NVSwitch 全互联，2 × Xeon Platinum 8568Y+，2 TB 内存），在机器上直接运行与平台生成的启动命令相同的 vLLM 命令，用 `gpuworks-agent bench`（与平台评测同一实现）发压：随机输入、`ignore_eos` 固定输出长度，每个并发点 3 倍并发数的请求（1K/8K 为 2 倍）。对照组是上面的 `fp4-vllm-nvidia-h200-tp4-engram-host`（4 卡）在同一台机器、同一负载下的结果。
+
+**1K 输入 / 1K 输出，输出吞吐（tok/s）与单用户速度（tok/s/用户）**
+
+| 配方 | 卡数 | 1 路 | 16 路 | 64 路 | 256 路 | 512 路 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| TP4 · Engram 主机内存（对照） | 4 | 134（136/用户） | 1,390 | 3,312 | 6,430（TPOT 38.7 ms） | — |
+| `fp4-vllm-nvidia-h200-tp8-dspark` | 8 | **318（309/用户，TPOT 3.2 ms）** | **1,628** | 3,039 | 3,258 | — |
+| `fp4-vllm-nvidia-h200-dp8-ep` | 8 | — | 1,233 | **3,939** | **9,926** | **15,891（TPOT 29.6 ms）** |
+
+**DP8 档位的其他长度**
+
+| 负载 | 16 路 | 64 路 | 256 路 |
+| --- | ---: | ---: | ---: |
+| 8K 输入 / 1K 输出：输出 / 总吞吐 | 1,110 / 10,224 | 3,256 / 29,999 | 6,615 / **60,940** |
+| 1K 输入 / 8K 输出：输出吞吐 | 1,301 | 4,298 | **10,895**（TPOT 23.3 ms） |
+
+- TP8 DSpark 档位的长输入首 token（单路）：32K 0.77 s、128K 3.03 s、200K 4.85 s；DSpark 每步平均多接受 1.65 个草稿 token。
+- DP8 档位 Engram 表放 GPU（`{"cpu_offload":false,"embedding_across_dp":true}`）与放主机内存共享一份相比，吞吐只高不到 1%（512 路 16,030 对 15,891），模板选主机内存：每卡省出约 24 GiB 显存，H100 / H800（80 GB）按显存也放得下（只在 H200 上实测）。
+- 8 卡 TP 不投机时批量伸缩很差（16 路只有 714 tok/s）：单 KV 头在每张卡上各存一份，每层都要 all-reduce。高并发用 DP8，单用户用 TP8 + DSpark。
+- DSpark 在 64 路以内更快，256 路以上验证草稿反而占用算力（DP8 + DSpark 512 路只有 11,155）。
+- MoE 计算核保持默认（humming）：`--moe-backend marlin` 慢约 25%，triton 核不支持该模型的激活；`--all2all-backend deepep_low_latency` 启动时缓冲区超限。
+- 8 卡档位需要 Docker 节点：在无 docker 的 udocker 节点上，PRoot 单线程跟踪 8 个 rank 的系统调用，启动远超一小时；`embedding_across_dp` 还依赖进程间传递文件描述符，PRoot 下不可用。
+
 ## 功能
 
 - 思考：SGLang 默认不思考，请求带 `chat_template_kwargs: {"thinking": true}` 开启，思考内容在 `reasoning_content`；vLLM 默认思考，`{"thinking": false}` 关闭，思考内容在 `reasoning` 字段。
@@ -92,7 +120,7 @@ Engram 放主机内存的配方需要约 200–256 GiB 以上空闲主机内存�
 ## 注意
 
 - 1214 模板只收录在 1214 权重上实测过的档位。1017 模板里的 H200 8 卡 SGLang、DeepInfer、Hyperflare、pico 及昇腾 910C/A3 档位依赖 1017 专用的转换权重或尚未在 1214 上验证，没有复制过来；DGX Spark 档位用 1214 重新转换的权重，见下文。
-- 在无 docker 的 udocker 节点上，8 个 rank 同时加载权重会被 PRoot 的系统调用开销拖慢（实测 8 卡 TP 30 分钟内加载不完），所以 H200 用 4 卡档位；标准 Docker 节点不受此限。
+- 在无 docker 的 udocker 节点上，8 个 rank 同时加载权重会被 PRoot 的系统调用开销拖慢（实测 8 卡 TP 30 分钟内加载不完），这类节点上 H200 用 4 卡档位；标准 Docker 节点上 8 卡用 DP8（高吞吐）或 TP8 DSpark（低延迟）档位。
 - vLLM 0.31（`cuda12.9-vllm0.31.0-r2`）不含 B300（SM103）的 `cooperative_topk` 内核，在 B300 上启动报 `no kernel image is available`，请用 0.34 镜像。
 
 ## 海光 BW1000（8 卡 W4A8 + Engram 卸载 + DSPARK）
@@ -184,6 +212,44 @@ Engram 放主机内存的配方需要约 200–256 GiB 以上空闲主机内存�
 | 8 个 8K 同时 | 1.0–6.9 s | 合计 9,200 tok/s | 0.8–5.3 s | 合计 11,900 tok/s |
 
 部署刚启动后的头几个长请求明显更慢（128K 约 22 s），之后稳定在上表水平。
+
+## DGX Spark（GB10）× 4 · Hyperflare
+
+档位 `fp4-flare-nvidia-gb10-tp4`：用 NVIDIA Hyperflare（`flare` 0.7.5）运行 Local Inference Lab 为 4 台 DGX Spark 发布的 1214 签名运行包（Hugging Face `local-inference-lab/DeepSeek-V4.1-Flash-1214-FLARE` 的 `gb10` 分支）。专家权重为 MXFP4，使用 DSpark 投机解码（每次最多 7 个草稿 token，自适应验证），32 个请求槽，1M 上下文，支持文本和图像输入。
+
+- **镜像**：`gpuworks-runner:cuda13.2-flare0.7.5-r1`，内容是官方 release 二进制，加上 NVIDIA 的 CUDA 13.2 forward-compat 用户态驱动（`cuda-compat-13-2` 595.58.03）和 RDMA 用户态库。
+  - DGX OS 自带的 580 驱动（CUDA 13.0）不认识运行包里 CUDA graph 的一个 kernel-node 属性，`flare run` 会在 “Prepare execution” 报 `CUDA_ERROR_INVALID_VALUE`。
+  - 镜像入口检测到宿主驱动低于 595 时，自动改用 compat 库；驱动为 595 或更新时使用宿主驱动。宿主机不需要升级驱动。
+- **权重**：上游运行包原样按 rank 分组，发布在 ModelScope `gpuworks/DeepSeek-V4.1-Flash-1214-FLARE-gb10-tp4`。每个 `rank<r>/` 含签名运行包（`model.safetensors`）、`publisher.json`，以及该 rank 的权重、内核、graph 和 Engram 分片，约 129.6 GB。每个节点只下载自己那一份。
+- **启动**：每个节点以 `flare run --rank <r> --rendezvous <rank0>:<port> --prestaged` 读取本节点的文件。Flare 每次启动都会校验运行包签名；模板用 `--dangerously-approve-key` 和 `--dangerously-accept-publisher` 只接受这个发布者（Local Inference Lab，公钥指纹 `937c0143…`），这同时表示接受模型的 MIT 许可。从容器创建到可以服务约 40 秒。
+- **节点前提**：四台在同一个「主机 RDMA」参数网络上（每台两条 RoCE rail）；Engram 表从磁盘用 io_uring 读取，所以模板带 `seccomp=unconfined`。
+
+### 实测（2026-12-17，4 × DGX Spark，200G RoCE 交换机）
+
+经平台网关，代码类提示，`temperature=0`，每个请求输出 4096 token，默认开启思考；合计吞吐（tok/s）：
+
+| 并发 | 合计 tok/s | 每路 p50 | 首 token p50 / max |
+|---:|---:|---:|---|
+| 1 | 107 | 107 | 0.23 s |
+| 4 | 189 | 56 | 0.89 / 1.69 s |
+| 16 | 323 | 22 | 2.97 / 5.21 s |
+| 32 | 480 | 17 | 1.96 / 3.87 s |
+
+精度（贪心）：GSM8K 前 200 题 98.0%（`max_tokens` 4096），HumanEval 164 题 96.3%。默认开启思考，`max_tokens` 只给 1024 时部分题目的思考会被截断，GSM8K 降到 95.0%。
+
+**Prefill**（经网关，随机内容的提示、不命中前缀缓存，`max_tokens=1`）：
+
+| 输入 | 首 token | 速度 |
+|---:|---:|---:|
+| 2K | 0.58 s | 3,600 tok/s |
+| 8K | 1.17 s | 6,800 tok/s |
+| 32K | 3.40 s | 9,300 tok/s |
+| 128K | 12.3 s | 10,300 tok/s |
+| 256K | 24.5 s | 10,400 tok/s |
+
+与 `fp8-pico-nvidia-gb10-tp4`（默认档）相比：单路约 0.8 倍，4 路和 16 路持平，32 路略高；prefill 稍低；最多 32 个请求槽（pico 为 126）。
+
+**KV 容量与长上下文**：KV 池约 1340 万 token（每个 rank 11.34 GiB，104,732 页，见 `flare_total_kv_tokens`），32 个请求槽共享，每个请求最长 1M。按容量算，可同时容纳约 12 个接近 1M 的会话，或 32 个各约 40 万 token 的会话。pico Wave 12 的 126 个槽里只有 1 个能用到 1M，其余每个最多 64K，会话存储每个 rank 不超过 12 GiB（另有磁盘溢出层）。因此：几十到上百路、每路几万 token 以内的负载选 pico；多路 100K–1M 级长文档、长代码库或长 agent 会话同时进行时选本档。以上是按两边启动日志与指标算出的容量，未做并发长上下文实测。图像理解可用，一张约 400 token 的图片端到端约 1.4 s 出首 token。
 
 ## DGX Spark（GB10）× 2
 

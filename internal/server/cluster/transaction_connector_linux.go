@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 
 	dqlitedriver "github.com/canonical/go-dqlite/v3/driver"
+
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // openTransactionSQL wraps a native connector so failed transaction
@@ -252,7 +254,7 @@ func (c *transactionSQLConn) BeginTx(ctx context.Context, options driver.TxOptio
 	if err != nil {
 		return nil, err
 	}
-	return &transactionSQLTx{Tx: tx, conn: c, releaseWriter: release, ctx: ctx}, nil
+	return &transactionSQLTx{Tx: tx, conn: c, releaseWriter: release, ctx: ctx, readOnly: options.ReadOnly}, nil
 }
 
 // beginOwningWriter starts an admitted transaction that holds the database
@@ -288,6 +290,9 @@ type transactionSQLTx struct {
 	conn          *transactionSQLConn
 	releaseWriter func()
 	ctx           context.Context
+	// readOnly is a transaction begun read-only: its COMMIT changes nothing
+	// and is not marked on the request's write ledger.
+	readOnly bool
 }
 
 func (tx *transactionSQLTx) Commit() error {
@@ -307,6 +312,16 @@ func (tx *transactionSQLTx) complete(statement string, legacy func() error) erro
 		// Begin has no lifetime context; retain the SDK compatibility path.
 		err = sendPastCheckpoint(context.Background(), statement, legacy)
 	} else if err = tx.ctx.Err(); err == nil {
+		if statement == "COMMIT" && !tx.readOnly {
+			// Marked before it is sent: a COMMIT that reached the leader
+			// may have taken effect even if its answer is lost or the
+			// connection is closed under it, so the request's later
+			// refusal is not "nothing ran" (ADR 0147 decision 3 B). On an
+			// admitted member a write outside a transaction is sent inside
+			// a transaction of its own (store's replicatedWriterPool),
+			// whose COMMIT is marked here.
+			rpccontext.Mark(tx.ctx, rpccontext.CommitSend)
+		}
 		// The pinned SDK Tx methods replace the BeginTx context with
 		// Background. Send their same single statement through the native
 		// connection so its original deadline bounds the response read.

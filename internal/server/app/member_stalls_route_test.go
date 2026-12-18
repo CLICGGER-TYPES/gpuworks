@@ -124,7 +124,7 @@ func TestStallAnswerWire(t *testing.T) {
 		status int
 		body   string
 	}{
-		{http.StatusServiceUnavailable, "member business service is not ready\n"},
+		{http.StatusServiceUnavailable, memberNotReadyWire + "\n"},
 		{http.StatusOK, "not json"},
 		{http.StatusOK, `{"stalled":true,"since_ms":-1}`},
 	} {

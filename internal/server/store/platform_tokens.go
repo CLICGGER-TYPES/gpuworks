@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
@@ -150,15 +151,22 @@ func (t *TenantStore) ListPlatformTokens(userID uint) ([]PlatformToken, error) {
 // DeletePlatformToken revokes one of userID's tokens. Another account's
 // token, or another tenant's, reads as not found.
 func (t *TenantStore) DeletePlatformToken(userID, id uint) (*PlatformToken, error) {
+	return t.DeletePlatformTokenContext(context.Background(), userID, id)
+}
+
+// DeletePlatformTokenContext is DeletePlatformToken on ctx: a request's
+// write reaches its write ledger (ADR 0147 decision 3 B).
+func (t *TenantStore) DeletePlatformTokenContext(ctx context.Context, userID, id uint) (*PlatformToken, error) {
 	s := t.s
+	db := t.db().WithContext(ctx)
 	var row PlatformToken
-	if err := t.platformTokens(t.db()).Where("id = ? AND user_id = ?", id, userID).First(&row).Error; err != nil {
+	if err := t.platformTokens(db).Where("id = ? AND user_id = ?", id, userID).First(&row).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
-	err := t.platformTokens(t.db()).Where("id = ?", row.ID).Delete(&PlatformToken{}).Error
+	err := t.platformTokens(db).Where("id = ?", row.ID).Delete(&PlatformToken{}).Error
 	// Forget the token even when the delete errored: re-reading is always
 	// safe, trusting a possibly revoked token is not.
 	s.platformTokens.forget(row.Hash)

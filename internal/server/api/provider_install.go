@@ -18,7 +18,7 @@ import (
 
 func (a *apiHandlers) installAgentOnInstance(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	var req struct {

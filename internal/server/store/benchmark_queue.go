@@ -283,7 +283,7 @@ func (s *Store) AdmitBenchmarkRuns(round BenchmarkAdmissionRound) (BenchmarkAdmi
 func endQueuedBenchmarkRun(tx *gorm.DB, id uint, state string, now time.Time, code string, params map[string]any) (bool, error) {
 	updates := map[string]any{
 		"state": state, "error": code, "ended_at": now, "updated_at": now,
-		"progress": string(mustJSON(proto.BenchmarkStatus{ID: id, State: state, Code: code, Params: params})),
+		"progress": string(mustJSON(proto.BenchmarkStatus{ID: id, State: state, StopReason: benchmarkTerminationReason(state), Code: code, Params: params})),
 	}
 	if state == "failed" {
 		updates["verdict"] = string(mustJSON(BenchmarkVerdict{Kind: "failed"}))

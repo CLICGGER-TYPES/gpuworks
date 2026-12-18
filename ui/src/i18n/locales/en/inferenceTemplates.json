@@ -1,15 +1,4 @@
 {
-  "offline": {
-    "title": "View template package download links",
-    "header": "Inference template catalog download links",
-    "hint": "Open or copy the address on a computer with internet access, then transfer the .tar.gz file to the offline installation.",
-    "known": "The version known to this server may be older than the latest publication.",
-    "source": "Download source",
-    "hash": "Copy SHA-256",
-    "copy": "Copy download link",
-    "install": "In Settings → Version and updates, upload the package to replace the built-in catalog and keep user specs.",
-    "none": "No compatible catalog URL is known for this distribution. Obtain a package from the publisher."
-  },
   "online": {
     "close": "Close",
     "browse": "Online templates",
@@ -25,7 +14,13 @@
     "success": "Imported {{model}} / {{spec}}",
     "image": "Runtime image",
     "arguments": "Launch arguments",
-    "unavailable": "Online templates are unavailable. Check your connection or view the template package download links.",
+    "unavailable": {
+      "summary": "Online templates are unavailable.",
+      "fix": {
+        "connection": "Check that the management node can reach the release source and try again.",
+        "offline": "To update the official catalog offline, ask an administrator to select Upload package under Settings → Version and updates."
+      }
+    },
     "diagnostics": "Show error details",
     "reload": "Reload catalog"
   },

@@ -46,7 +46,7 @@ type localModelPreview struct {
 
 func (a *apiHandlers) previewLocalModel(w http.ResponseWriter, r *http.Request) {
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	}
 	var req struct {
@@ -183,7 +183,7 @@ func archOfConfig(cfg *modelconfig.Config) string {
 
 func (a *apiHandlers) registerLocalModel(w http.ResponseWriter, r *http.Request) {
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	}
 	var req struct {
@@ -246,7 +246,7 @@ func (a *apiHandlers) registerLocalModel(w http.ResponseWriter, r *http.Request)
 
 func (a *apiHandlers) registerModelPath(w http.ResponseWriter, r *http.Request) {
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	}
 	id := parseUint(chi.URLParam(r, "id"))

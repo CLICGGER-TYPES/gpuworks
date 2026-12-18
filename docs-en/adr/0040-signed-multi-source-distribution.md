@@ -1,6 +1,6 @@
 # ADR 0040: Server Upgrades and Official Catalogs Use a Signed-Index, Multi-Source Distribution Channel; the Last Official Catalog Import Takes Effect
 
-Date: 2026-10-11 · Status: Accepted
+Date: 2026-10-11 · Status: Accepted; who replays under decision 5 in a control-plane cluster is in [ADR 0151](0151-start-steps-in-a-cluster.md)
 
 ## Context
 
@@ -126,9 +126,9 @@ Consequences: console upgrades have one more refusal (`SERVER_UPGRADE_START_PREF
 
 - **Channels and permissions (decisions 4 and 5)** Members with `templates.read` can explicitly browse any known channel. Importing requires `templates.manage`. It saves the user spec, its dependencies and origin while preserving the installation channel and the official catalog.
 - **Checks (decision 6)** `auto_check_updates` controls automatic checks only. Explicit browsing is throttled independently per channel, sends no fleet report and leaves system update times and results unchanged. Import verifies the signature again. A changed digest requires renewed confirmation.
-- **Downloads (decision 6)** Viewing or copying links uses local metadata. The browser contacts the publisher only when a user opens a link.
+- **Channel selection (decision 6)** Listing channels and the default selection uses only local information. An offline server cannot confirm that a saved link still points to the latest compatible package. The channels API therefore omits download links, and builds no longer embed them.
 
-<!-- translation-source-sha256: 5605f8c28ea5595b3d98cedfda1e49c76b36bc3b692a93067f1d715de9839a8f # ADR 0040: Server Upgrades and Official Catalogs Use a Signed-Index, Multi-Source Distribution Channel; the Last Official Catalog Import Takes Effect -->
+<!-- translation-source-sha256: 1827061fd3271075167106d6567a1c31aa37391add7f85f03a57c014c8753157 # ADR 0040: Server Upgrades and Official Catalogs Use a Signed-Index, Multi-Source Distribution Channel; the Last Official Catalog Import Takes Effect -->
 
 <!-- translation-source-sha256: 4c311a14c6fc75216b276b75d161202938f8b6d5fc2244f1d8d200f272d6c489 ## Context -->
 
@@ -148,4 +148,4 @@ Consequences: console upgrades have one more refusal (`SERVER_UPGRADE_START_PREF
 
 <!-- translation-source-sha256: d1f8cefd78039cc572062cff960f04af0968e43a4e82a918164f467307eab2e7 ## Supplement (2026-12-09): A Console Upgrade Preflights the New Release's Start Before It Stops the Service -->
 
-<!-- translation-source-sha256: f0d7a25c2ceb77cbe18b03c35a639ea6d88b1e5ff37dc7f0fa933f86a972127b ## Proposed amendment (2026-12-14) for importing one inference spec across channels -->
+<!-- translation-source-sha256: 7c84b718938fd733264b60c61a3aa7907978c1c8d072d53b62fcb9f6a56e67ae ## Proposed amendment (2026-12-14) for importing one inference spec across channels -->

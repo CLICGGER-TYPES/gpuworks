@@ -8,6 +8,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -446,8 +447,32 @@ func finishRejectedBatchUpload(w http.ResponseWriter, r *http.Request) {
 		_ = controller.SetReadDeadline(time.Time{})
 		return
 	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		// The deadline above ended the read and net/http canceled the
+		// request's context with it; the client is still there to read
+		// the refusal.
+		noteServerEndedRead(w)
+	}
 	w.Header().Set("Connection", "close")
 	// net/http closes (and may read) the body after the handler returns.
 	// Preserve the bound for that final read as well.
 	_ = controller.SetReadDeadline(time.Now().UTC())
+}
+
+// noteServerEndedRead tells the writers in w's chain that record it (the
+// access log) that the server ended the request body's read itself, so the
+// context net/http canceled with that read is not taken for a client that
+// went away. The API's helper of the same name does the same for its
+// writers.
+func noteServerEndedRead(w http.ResponseWriter) {
+	for w != nil {
+		if ender, ok := w.(interface{ NoteServerEndedRead() }); ok {
+			ender.NoteServerEndedRead()
+		}
+		unwrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+		w = unwrapper.Unwrap()
+	}
 }

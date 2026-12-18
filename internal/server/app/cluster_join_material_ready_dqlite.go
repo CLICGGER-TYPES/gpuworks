@@ -499,8 +499,11 @@ func materialReadinessFailure(ctx context.Context, cause ...error) (bool, error)
 	for _, err := range cause {
 		// A fetch no holder gave a verdict on leaves the proof unanswered,
 		// as a read it could not start does (ADR 0148 decision 8).
+		// So does a cached digest that compared nothing: the file changed
+		// while it was read, the digest is past 3W, or the cache stopped
+		// (ADR 0109 decision 10, amendment of 2026-12-12).
 		var noVerdict *memberdata.NoVerdictError
-		if proofClusterLost(err) || store.ProofReadUnanswered.Unanswered(err) || errors.As(err, &noVerdict) {
+		if proofClusterLost(err) || store.ProofReadUnanswered.Unanswered(err) || errors.As(err, &noVerdict) || materialDigestNoVerdict(err) {
 			return false, context.DeadlineExceeded
 		}
 	}

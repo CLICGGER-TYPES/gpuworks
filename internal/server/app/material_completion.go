@@ -518,7 +518,7 @@ func (a *App) completeMaterialsLogged(ctx context.Context, bundle *enrollmentBun
 		// The canonical copies are swept with the consumer files once this
 		// member serves them (ADR 0148 decision 1).
 		var copies *materialCopySweep
-		if holders := a.materialHolders.Load(); holders != nil {
+		if holders := a.currentMaterialHolders(); holders != nil {
 			copies = &materialCopySweep{holders: holders, clusterID: bundle.info.ClusterID, self: self}
 		}
 		removed, sweepErr = a.materialCompletion.sweepMaterials(ctx, a.store, a.cfg.DataDir, result.Wanted, now, copies)
@@ -536,7 +536,7 @@ func (a *App) completeMaterialsLogged(ctx context.Context, bundle *enrollmentBun
 		// The holder routes serve from the set just derived, and open only
 		// once a derivation and the cleanup after it have run (ADR 0148
 		// decision 1).
-		if holders := a.materialHolders.Load(); holders != nil {
+		if holders := a.currentMaterialHolders(); holders != nil {
 			holders.rememberWanted(result.Wanted)
 			if sweepErr == nil {
 				holders.open()

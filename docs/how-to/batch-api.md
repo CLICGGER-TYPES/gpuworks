@@ -313,7 +313,7 @@ curl -sS "$GPUWORKS_URL/v1/batches" \
 - 没有记录用户归属的历史令牌（`user_id=0`）只能看到原令牌创建的文件和任务，其他历史令牌或匿名调用均不可见。重新发放个人令牌不会自动转移旧数据；管理员仍可在控制台管理旧任务，并在切换后显式吊销旧令牌。
 - 同时执行：每个任务 8 个并发请求，所有任务合计 64 个在途请求。
 - 文件存放在 server 数据目录的 `batch-files/` 下，占用 server 磁盘；`GET /v1/files` 可以列出自己的文件，不再需要的输入文件请删除。
-- 控制面集群上，上传的文件先复制到多数成员（含接收上传的成员）才算上传成功，超时按文件大小每 MiB 1 秒、至少 60 秒；达不到多数时上传回 503 `BATCH_FILE_NOT_REPLICATED`、什么都不保存，可以重发。剩余空间低于存储预留的成员拒绝接收副本、不算在多数里。任务结束时的输出与错误文件同样先到多数成员再记下。任何成员上的执行器或下载缺文件时，从持有它的成员取回并按内容摘要核对；持有它的成员都不应答时，执行器保持任务不动（错误字段 `input_file_not_on_member`），下载回 503 `BATCH_FILE_MEMBER_UNAVAILABLE`。集群升级之前写下、没有记录内容摘要的文件，由持有它的成员在升级完成后接管；哪个成员都没有它时，下载回 404 `BATCH_FILE_LOST`。因此集群上每个文件至少占两个成员的磁盘。依据见 [ADR 0120](../adr/0120-member-local-data-in-a-cluster.md) 决策 1。
+- 控制面集群上，上传的文件先复制到多数成员（含接收上传的成员）才算上传成功，超时按文件大小每 MiB 1 秒、至少 60 秒；达不到多数时不记下这个文件（已经送到别的成员的副本没有引用，随后清理）：`POST /v1/files` 回 503 `BATCH_FILE_NOT_REPLICATED`，可以重发；控制台创建任务回 500 `CLUSTER_WRITE_OUTCOME_UNKNOWN`（`params.refused_code` 为 `BATCH_FILE_NOT_REPLICATED`），刷新确认后重新上传。剩余空间低于存储预留的成员拒绝接收副本、不算在多数里。任务结束时的输出与错误文件同样先到多数成员再记下。任何成员上的执行器或下载缺文件时，从持有它的成员取回并按内容摘要核对；持有它的成员都不应答时，执行器保持任务不动（错误字段 `input_file_not_on_member`），下载回 503 `BATCH_FILE_MEMBER_UNAVAILABLE`。集群升级之前写下、没有记录内容摘要的文件，由持有它的成员在升级完成后接管；哪个成员都没有它时，下载回 404 `BATCH_FILE_LOST`。因此集群上每个文件至少占两个成员的磁盘。依据见 [ADR 0120](../adr/0120-member-local-data-in-a-cluster.md) 决策 1。
 - 完成时限是 `1h` 到 `72h` 的整小时，默认 `24h`。
 
 ## 排查
@@ -331,6 +331,7 @@ curl -sS "$GPUWORKS_URL/v1/batches" \
 | 任务停在 `in_progress`、计数不动 | 打开任务详情看“有请求在等待重试”：哪个模型、什么状态、网关最近的应答。部署失败就修复后重启，停止了就启动，手动休眠就唤醒或允许请求唤醒；在休眠或被让卡时看部署时间线和调度分析。请求在重试，不算失败 |
 | 全部请求进了错误文件，状态码 404 | `model` 与部署对外的模型名不一致 |
 | 读输出文件 404 | 任务已结束超过 30 天，文件已删除；或者没有成功的请求，输出文件本就不存在 |
-| 集群上上传回 503 `BATCH_FILE_NOT_REPLICATED` | 文件没能及时复制到多数成员：看各成员是否在线、磁盘剩余空间是否高于存储预留（server 日志 `a control-plane member did not take a copy of a file`），然后重新上传 |
+| 集群上 `POST /v1/files` 回 503 `BATCH_FILE_NOT_REPLICATED` | 文件没能及时复制到多数成员：看各成员是否在线、磁盘剩余空间是否高于存储预留（server 日志 `a control-plane member did not take a copy of a file`），然后重新上传 |
+| 集群上控制台创建任务回 500 `CLUSTER_WRITE_OUTCOME_UNKNOWN`，`refused_code` 为 `BATCH_FILE_NOT_REPLICATED` | 同上，文件没能及时复制到多数成员，没有记下：先排除上面的原因，刷新任务列表确认没有这个任务，再重新上传 |
 | 集群上读文件回 503 `BATCH_FILE_MEMBER_UNAVAILABLE`，或任务停在 `input_file_not_on_member` | 持有这个文件的成员都不应答（server 日志 `batch file is held by no reachable member` 列出尝试过的成员）；成员恢复后自动继续 |
 | 401 `invalid_api_key` | 检查 `Authorization: Bearer <key>` |

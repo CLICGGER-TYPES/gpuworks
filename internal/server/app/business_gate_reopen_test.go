@@ -130,7 +130,7 @@ func TestBusinessGateReopenBudgetExhausted(t *testing.T) {
 	rec := httptest.NewRecorder()
 	gate.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/settings", nil))
 	elapsed := time.Since(started)
-	if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != "member business service is not ready\n" {
+	if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != memberNotReadyWire+"\n" {
 		t.Fatalf("status=%d body=%q", rec.Code, rec.Body.String())
 	}
 	if elapsed < businessTransientReopenWait-200*time.Millisecond || elapsed > businessTransientReopenWait+time.Second {
@@ -232,7 +232,7 @@ func TestBusinessGateStaleProofClosureStaysImmediate(t *testing.T) {
 	started := time.Now()
 	rec := httptest.NewRecorder()
 	gate.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/settings", nil))
-	if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != "member business service is not ready\n" {
+	if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != memberNotReadyWire+"\n" {
 		t.Fatalf("status=%d body=%q", rec.Code, rec.Body.String())
 	}
 	if elapsed := time.Since(started); elapsed > time.Second {

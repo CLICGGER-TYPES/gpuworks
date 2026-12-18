@@ -104,7 +104,7 @@ func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBund
 		func(pointer store.MaterialManifestRecord) {
 			// The holder routes serve this member's new publication, and
 			// refuse a push of its secrets, from now (ADR 0148 decision 1).
-			if holders := a.materialHolders.Load(); holders != nil && a.enrollment != nil && a.enrollment.materialReceiver != nil {
+			if holders := a.currentMaterialHolders(); holders != nil && a.enrollment != nil && a.enrollment.materialReceiver != nil {
 				holders.notePublished(expected.ClusterID, a.enrollment.materialReceiver.root, pointer)
 			}
 			a.enforceAtPublication(&veto)

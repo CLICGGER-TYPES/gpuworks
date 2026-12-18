@@ -16,6 +16,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -50,6 +51,20 @@ func (e *storageFilesError) Unwrap() error { return e.err }
 func storageFilesRefusal(status int, code, fallback string, params map[string]any) error {
 	return &storageFilesError{status: status, err: productError(code, fallback, params)}
 }
+
+// storageFilesUnavailable refuses an operation before anything was sent to
+// the node: a 503 refusal (ADR 0147 decision 2), retryable after retry when
+// the state ends by itself (zero: someone has to act).
+func storageFilesUnavailable(code, fallback string, params map[string]any, retry time.Duration) error {
+	if retry > 0 {
+		return &storageFilesError{status: http.StatusServiceUnavailable, err: messages.Retryable(code, retry, params, fallback)}
+	}
+	return &storageFilesError{status: http.StatusServiceUnavailable, err: messages.Persistent(code, params, fallback)}
+}
+
+// storageFileDataLaneRetry is how long a transfer waits for the node's data
+// lane to attach again (ADR 0147 decision 3 A).
+const storageFileDataLaneRetry = 2 * time.Second
 
 // writeStorageFilesErr answers err with its own status when it carries one.
 func writeStorageFilesErr(w http.ResponseWriter, r *http.Request, err error) {
@@ -111,7 +126,7 @@ func (a *apiHandlers) storageFilesTargetFor(r *http.Request, nodeUUID string, ne
 		}
 	}
 	if a.d.CallNode == nil || a.d.NodeStreams == nil {
-		return nil, storageFilesRefusal(http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		return nil, storageFilesUnavailable(ErrorNodeRPCUnavailable, "node RPC is not configured", nil, 0)
 	}
 	var node *store.Node
 	if uuid := strings.TrimSpace(nodeUUID); uuid != "" {
@@ -178,8 +193,8 @@ func (a *apiHandlers) storageFilesNodeReady(node *store.Node, stream bool) error
 			map[string]any{"node": nodeDisplayName(node)})
 	}
 	if stream && !a.d.NodeStreams.DataLaneAttached(node.UUID) {
-		return storageFilesRefusal(http.StatusServiceUnavailable, ErrorStorageFileDataLaneUnavailable, "node "+nodeDisplayName(node)+" has no data connection for a transfer now; retry shortly",
-			map[string]any{"node": nodeDisplayName(node)})
+		return storageFilesUnavailable(ErrorStorageFileDataLaneUnavailable, "node "+nodeDisplayName(node)+" has no data connection for a transfer now; retry shortly",
+			map[string]any{"node": nodeDisplayName(node)}, storageFileDataLaneRetry)
 	}
 	return nil
 }

@@ -322,7 +322,7 @@ Configuration migrates automatically during an upgrade. No manual steps are requ
 | Manually selected endpoints and proxy columns for each download | Removed. |
 | “Registry credentials” | Renamed “Credentials”, with existing entries classified as image registry credentials. |
 
-Proxies are migrated before the server starts serving requests. On success, old network settings are deleted. On failure, they are retained and migration is retried on the next startup.
+Proxies are migrated before the server starts serving requests. On success, old network settings are deleted. On failure, they are retained and migration is retried on the next startup. A running server also retries (from 2 seconds doubling up to once an hour). On a control-plane cluster the database leader migrates them at the start of its term and retries within the term (see [Data Rewrites After a Build Change](../explanation/control-plane-cluster.md#换构建之后的数据改写)).
 
 Behavior changes:
 
@@ -364,7 +364,7 @@ Behavior changes:
 
 <!-- translation-source-sha256: 1f5c4f11670d97521e84e7f5ba4e5d78fe0c4e2a5a41a3330484f830d7be18ff ## Estimates on the Deployment Page -->
 
-<!-- translation-source-sha256: 1eb299016a9a845b16895f992ee3c13f589a482cffd24853650a5cf1b6f69c94 ## Upgrade from Earlier Versions -->
+<!-- translation-source-sha256: 134444c9a293afffa173d745b3252b546ed82fdf53502b7e755df4d9ff85e66f ## Upgrade from Earlier Versions -->
 
 <!-- translation-localized-code-block: 1eb737e513b0e6469a162401ece44cf4c6b955834b0ded1e47cf9e451843a260 fab08a654e31dec1447f5a7301f822d5fcbe888a6bd1f9a3307fab9d7bee6569 -->
 

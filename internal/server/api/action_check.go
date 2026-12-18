@@ -136,13 +136,9 @@ func withRouteAction(method, pattern string, h http.Handler) http.Handler {
 // the identity managementAuth resolved, or authenticates when the handler
 // is reached without it.
 func (a *apiHandlers) requireAction(w http.ResponseWriter, r *http.Request, act auth.Action) bool {
-	id, ok := r.Context().Value(identityKey{}).(identity)
+	id, ok := a.requestIdentity(w, r)
 	if !ok {
-		var err error
-		if id, err = a.authenticateIdentity(r); err != nil {
-			a.writeManagementAuthError(w, err)
-			return false
-		}
+		return false
 	}
 	return writeCeilingRefusal(w, id.claims.Decide(act), act)
 }
@@ -169,8 +165,12 @@ type coreRoutes struct {
 	prefix string
 }
 
+// bind checks the route's action, then opens the request's write ledger
+// immediately before the handler (ADR 0147 decision 3 B): authentication,
+// the session check and renewal, the origin check and the action check all
+// come before it.
 func (c coreRoutes) bind(method, pattern string, h http.Handler) http.Handler {
-	return withRouteAction(method, c.prefix+pattern, h)
+	return withRouteAction(method, c.prefix+pattern, openLedger(method, c.prefix+pattern, h))
 }
 
 func (c coreRoutes) Get(p string, h http.HandlerFunc) {

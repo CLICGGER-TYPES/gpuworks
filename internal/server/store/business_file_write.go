@@ -17,7 +17,8 @@ func (s *Store) withBusinessFileWrite(ctx context.Context, work func(check func(
 	if b != nil {
 		release, err := b.acquire()
 		if err != nil {
-			return err
+			// Refused before any work.
+			return clusterAnswer(phaseBegin, err)
 		}
 		defer release()
 	}

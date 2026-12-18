@@ -189,13 +189,16 @@ func TestManagementSessionUsesCurrentRoleAndReportsStoreFailure(t *testing.T) {
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if rec := sessionRequest(router, http.MethodGet, "/api/v1/auth/me", cookie, ""); rec.Code != http.StatusServiceUnavailable {
+	// A session the store could not check is this server's failure, not a
+	// refusal: only the store's Refusal is a 503 (ADR 0147 decisions 2 and 3).
+	if rec := sessionRequest(router, http.MethodGet, "/api/v1/auth/me", cookie, ""); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("store failure must not look like expiry: %d", rec.Code)
 	}
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"username":"admin","password":"gpuworks-test-password-2026"}`))
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusServiceUnavailable {
+	// Not a refusal either: 500 (ADR 0147 decisions 2 and 3).
+	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("login store failure must not look like bad password: %d", rec.Code)
 	}
 }

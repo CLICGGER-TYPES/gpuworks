@@ -260,12 +260,16 @@ func TestRemountStorageAnswersEveryRequestedNode(t *testing.T) {
 }
 
 // A node that may be remounted on a server that cannot call nodes fails the
-// request with 503; how each failed call is coded is storageremount's test.
+// request with 503, a refusal before work: the service only read which nodes
+// apply before it found it could not call them, and called none (ADR 0147
+// decision 2); how each failed call is coded is storageremount's test.
 func TestRemountStorageWithoutNodeRPCIsUnavailable(t *testing.T) {
 	f := newRemountFixture(t)
+	watch := watchLedgers(t)
 	rec := f.do(t, Deps{}, http.MethodPost, fmt.Sprintf("/api/v1/storages/%d/remount", f.storage.ID),
 		`{"node_uuids":["`+f.nodes["outdated"].UUID+`"]}`)
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"`+ErrorNodeRPCUnavailable+`"`) {
 		t.Fatalf("no node RPC: %d %s", rec.Code, rec.Body)
 	}
+	expectRefusalBeforeWork(t, watch, "POST /api/v1/storages/{id}/remount", ErrorNodeRPCUnavailable)
 }

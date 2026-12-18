@@ -66,7 +66,7 @@ func (o materialHolderOpening) open(ctx context.Context) error {
 // openMaterialHolders opens the App's holder routes (materialHolderOpening).
 func (a *App) openMaterialHolders(ctx context.Context, bundle *enrollmentBundle, self uint64) error {
 	return materialHolderOpening{store: a.store, completion: &a.materialCompletion, dataDir: a.cfg.DataDir,
-		holders: a.materialHolders.Load(), clusterID: bundle.info.ClusterID, self: self}.open(ctx)
+		holders: a.currentMaterialHolders(), clusterID: bundle.info.ClusterID, self: self}.open(ctx)
 }
 
 // openMaterialHoldersLogged is openMaterialHolders for the replication

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"fmt"
@@ -199,7 +200,28 @@ type stopBoundTxPool interface {
 }
 
 func (t *stopClassifiedTx) Commit() error {
-	return t.guard.classify(t.stopBoundTxPool.Commit(), t.write, true, t.class, "COMMIT")
+	return clusterAnswer(t.phase(phaseCommit), t.guard.classify(t.stopBoundTxPool.Commit(), t.write, true, t.class, "COMMIT"))
+}
+
+// ExecContext and QueryContext are statements inside the transaction: its
+// COMMIT was not sent, so a lost connection there committed nothing.
+func (t *stopClassifiedTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	result, err := t.stopBoundTxPool.ExecContext(ctx, query, args...)
+	return result, clusterAnswer(t.phase(phaseStatement), err)
+}
+
+func (t *stopClassifiedTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	rows, err := t.stopBoundTxPool.QueryContext(ctx, query, args...)
+	return rows, clusterAnswer(t.phase(phaseStatement), err)
+}
+
+// phase is the phase of a statement of the transaction: every statement of a
+// read-only one is a read.
+func (t *stopClassifiedTx) phase(write statementPhase) statementPhase {
+	if !t.write {
+		return phaseRead
+	}
+	return write
 }
 
 func (g *writerGuard) logger() *slog.Logger {

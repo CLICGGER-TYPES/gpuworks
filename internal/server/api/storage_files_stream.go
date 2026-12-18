@@ -51,7 +51,7 @@ func (a *apiHandlers) uploadStorageFile(w http.ResponseWriter, r *http.Request) 
 	}
 	identity, err := a.d.Store.EnsureControlPlaneIdentity()
 	if err != nil {
-		writeErr(w, settingsStoreErrorStatus(a.d.Store.RuntimeBackend(), err), err)
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	hdr := proto.StreamHeader{
@@ -81,7 +81,9 @@ func (a *apiHandlers) uploadStorageFile(w http.ResponseWriter, r *http.Request) 
 // retryable condition the precheck reports; anything else broke mid-way.
 func (a *apiHandlers) storageFilesTransferErr(target *storageFilesTarget, err error) error {
 	if !a.d.NodeStreams.DataLaneAttached(target.node.UUID) {
-		return storageFilesRefusal(http.StatusServiceUnavailable, ErrorStorageFileDataLaneUnavailable,
+		// Part of the transfer may have been written: not a 503 (ADR 0147
+		// decision 2).
+		return storageFilesRefusal(http.StatusInternalServerError, ErrorStorageFileDataLaneUnavailable,
 			"the data connection to "+nodeDisplayName(target.node)+" dropped during the transfer: "+err.Error(), map[string]any{"node": nodeDisplayName(target.node)})
 	}
 	return storageFilesRefusal(http.StatusBadGateway, ErrorStorageFileOperationFailed, "transfer with "+nodeDisplayName(target.node)+" failed: "+err.Error(),

@@ -324,6 +324,13 @@
           "compatible": true,
           "engine": "callable",
           "engine_version": "0.5.3"
+        },
+        {
+          "image": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.2-flare0.7.5-r1",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "callable",
+          "engine_version": "0.7.5"
         }
       ]
     },

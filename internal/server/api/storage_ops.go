@@ -239,7 +239,7 @@ func (e storageIdentityError) Unwrap() error { return e.err }
 func (a *apiHandlers) writeStoragePeersErr(w http.ResponseWriter, err error) {
 	var identity storageIdentityError
 	if errors.As(err, &identity) {
-		writeErr(w, settingsStoreErrorStatus(a.d.Store.RuntimeBackend(), err), err)
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeErr(w, http.StatusConflict, err)
@@ -248,7 +248,7 @@ func (a *apiHandlers) writeStoragePeersErr(w http.ResponseWriter, err error) {
 func (a *apiHandlers) getStorageSettings(w http.ResponseWriter, r *http.Request) {
 	identity, err := a.d.Store.EnsureControlPlaneIdentity()
 	if err != nil {
-		writeErr(w, settingsStoreErrorStatus(a.d.Store.RuntimeBackend(), err), err)
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	defaults := store.DefaultStorageDirs()
@@ -304,7 +304,7 @@ func (a *apiHandlers) clearStorageCache(w http.ResponseWriter, r *http.Request) 
 	}
 	only := strings.TrimSpace(r.URL.Query().Get("node_uuid"))
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	}
 	var freed int64

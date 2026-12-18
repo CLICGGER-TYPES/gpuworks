@@ -286,6 +286,10 @@ func (h *clusterUpgradeHold) verdict(cause admissionCloseCause) {
 	}
 }
 
+// clusterUpgradeRetryAfter is when a client refused for a cluster upgrade
+// asks again.
+const clusterUpgradeRetryAfter = 5 * time.Second
+
 // answerClusterUpgrade is the answer of a member closed by a cluster
 // upgrade: a browser gets the progress page, anything else 503 with the
 // upgrade's code. The status is any closed member's, so an entry keeps
@@ -300,9 +304,10 @@ func answerClusterUpgrade(w http.ResponseWriter, r *http.Request, refusals *busi
 		serveClusterUpgradePage(w)
 		return
 	}
-	w.Header().Set("Retry-After", "5")
-	messages.WriteHTTPError(w, http.StatusServiceUnavailable, messages.NewProductError(api.ErrorClusterUpgradeInProgress,
-		"the control-plane cluster is being upgraded; the request was not processed", nil))
+	// A refusal: code, header and Retry-After as before, in the refusal's
+	// one shape (ADR 0147 decision 3 A).
+	messages.WriteRefusal(w, messages.Retryable(api.ErrorClusterUpgradeInProgress, clusterUpgradeRetryAfter, nil,
+		"the control-plane cluster is being upgraded; the request was not processed").Because(w.Header().Get(businessRefusalHeader)))
 }
 
 // refusePublic refuses a request on the public path: as the cluster upgrade

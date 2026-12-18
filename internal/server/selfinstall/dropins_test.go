@@ -42,7 +42,7 @@ var productDropInContents = map[string]string{
 	"license current, member": selfinstalltest.EnterpriseLicenseDropIn("ops"),
 	"kill-mode":               KillModeDropIn,
 	// The enterprise cluster commands' stop bound for a member on a slow
-	// tier (ADR 0112 decision 10; enterprise ADR 0053 decision 10).
+	// tier (ADR 0112 decision 10; enterprise ADR 0055 decision 10).
 	"stop-timeout": StopTimeoutDropIn(105 * time.Second),
 }
 

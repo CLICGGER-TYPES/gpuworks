@@ -50,7 +50,7 @@ func TestProbeImageTransportFailureAndLegacy(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := apiHandlers{d: Deps{PeerSync: tc.hooks}}
-			resp := postJSON(t, h.probeImageToNode, "/", tc.body, map[string]string{"id": "19", "uuid": "dst"})
+			resp := postJSON(t, servedOn("POST /api/v1/images/{id}/nodes/{uuid}/sync/probe", h.probeImageToNode), "/", tc.body, map[string]string{"id": "19", "uuid": "dst"})
 			if resp.Code != tc.status || !strings.Contains(resp.Body.String(), tc.wire) {
 				t.Fatalf("response=%d %s", resp.Code, resp.Body.String())
 			}

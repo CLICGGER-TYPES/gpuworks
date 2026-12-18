@@ -217,13 +217,13 @@ func TestAdmissionRoundExpiresFailsAndAdmits(t *testing.T) {
 	expired, _ := s.GetBenchmarkRun(old.ID)
 	var progress proto.BenchmarkStatus
 	_ = json.Unmarshal([]byte(expired.Progress), &progress)
-	if expired.State != "canceled" || progress.Code != BenchmarkErrorQueueExpired || progress.Params["waited_s"] != float64(7200) || expired.AdmittedAt != nil {
+	if expired.State != "canceled" || progress.StopReason != proto.BenchmarkStopCanceled || progress.Code != BenchmarkErrorQueueExpired || progress.Params["waited_s"] != float64(7200) || expired.AdmittedAt != nil {
 		t.Fatalf("expired: %q %+v admitted %v", expired.State, progress, expired.AdmittedAt)
 	}
 	failed, _ := s.GetBenchmarkRun(gone.ID)
 	progress = proto.BenchmarkStatus{}
 	_ = json.Unmarshal([]byte(failed.Progress), &progress)
-	if failed.State != "failed" || progress.Code != BenchmarkErrorTargetGone || progress.Params["what"] != "deployment" || progress.Params["id"] != "7" {
+	if failed.State != "failed" || progress.StopReason != proto.BenchmarkStopFatal || progress.Code != BenchmarkErrorTargetGone || progress.Params["what"] != "deployment" || progress.Params["id"] != "7" {
 		t.Fatalf("gone: %q %+v", failed.State, progress)
 	}
 	admitted, _ := s.GetBenchmarkRun(free.ID)

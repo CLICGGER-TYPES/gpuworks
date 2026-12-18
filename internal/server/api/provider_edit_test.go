@@ -83,7 +83,7 @@ func readProviderForEdit(h *apiHandlers, id uint) *httptest.ResponseRecorder {
 	route.URLParams.Add("id", fmt.Sprint(id))
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, route))
 	rec := httptest.NewRecorder()
-	h.getProvider(rec, req)
+	servedOn("GET /api/v1/providers/{id}", h.getProvider)(rec, req)
 	return rec
 }
 

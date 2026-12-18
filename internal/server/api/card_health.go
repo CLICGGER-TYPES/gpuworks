@@ -250,7 +250,7 @@ func (a *apiHandlers) recheckCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	}
 	if !a.cardChecksReachable(w, node.UUID) {

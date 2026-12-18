@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"sync"
 	"time"
 
@@ -77,7 +76,7 @@ func (a *apiHandlers) writePlatformTokenUnchecked(w http.ResponseWriter, err err
 		return false
 	}
 	a.platformTokenCheckLog.failed(a.d.Log, unchecked.err)
-	w.Header().Set("Retry-After", strconv.Itoa(platformTokenCheckRetryAfterSeconds))
-	writeProductError(w, http.StatusServiceUnavailable, messages.ErrorServiceUnavailable, platformTokenUncheckedFallback, nil)
+	// Nothing ran: the check is before the handler (ADR 0147 decision 2).
+	writeErr(w, http.StatusServiceUnavailable, messages.Retryable(messages.ErrorServiceUnavailable, platformTokenCheckRetryAfterSeconds*time.Second, nil, platformTokenUncheckedFallback))
 	return true
 }

@@ -161,7 +161,7 @@ func TestTemplateArchiveRejectsMissingFiles(t *testing.T) {
 	}
 }
 
-func TestTemplateChannelListingsReuseCachedIndexAndRequireAvailableStorage(t *testing.T) {
+func TestTemplateChannelsIgnoreCachedIndexAndImportsRequireStorage(t *testing.T) {
 	const id = "org/portable"
 	model := inferencecatalog.InferenceModel{ModelID: id, Source: "user", Specs: []inferencecatalog.InferenceSpec{{
 		Name: "general", Engine: "vllm", Image: "runner:v1", GPUs: inferencecatalog.GPUSelector{Vendor: "nvidia"},
@@ -191,8 +191,9 @@ func TestTemplateChannelListingsReuseCachedIndexAndRequireAvailableStorage(t *te
 	rec := httptest.NewRecorder()
 	h.templateChannels(rec, httptest.NewRequest("GET", "/channels", nil))
 	var result dto.TemplateChannels
-	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.DefaultChannel != distribution.Channels[0] || len(result.Downloads) != 1 || result.Downloads[0].Channel != "nightly" || len(source.requested()) != before {
-		t.Fatalf("cached channel list: %s", rec.Body)
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.DefaultChannel != distribution.Channels[0] ||
+		bytes.Contains(rec.Body.Bytes(), []byte(`"downloads"`)) || len(source.requested()) != before {
+		t.Fatalf("channel choices after an update check: %d %s", rec.Code, rec.Body)
 	}
 	router := chi.NewRouter()
 	h.onlineTemplateRoutes(router)

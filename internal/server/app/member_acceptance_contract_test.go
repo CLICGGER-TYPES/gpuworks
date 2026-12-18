@@ -149,7 +149,7 @@ func TestMaterialProofResultIsJournaledWithItsLiteralText(t *testing.T) {
 }
 
 func TestClosedMemberRefusesBusinessAndReadinessButAnswersHealth(t *testing.T) {
-	const refusal = "member business service is not ready\n"
+	const refusal = memberNotReadyWire + "\n"
 	// The business service answers liveness with its counts, as the API
 	// router does; a closed gate answers it from the build alone.
 	businessHealth := `{"status":"ok","version":"` + version.Version + `","edition":"` + version.Edition + `","nodes":2,"sessions":1}` + "\n"

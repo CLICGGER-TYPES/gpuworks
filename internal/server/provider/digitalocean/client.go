@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/provider"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // httpDoer is the part of *http.Client the driver uses.
@@ -152,6 +153,9 @@ func (d *Driver) do(ctx context.Context, creds provider.Credentials, method, pat
 			req.Header.Set("Content-Type", "application/json")
 		}
 		wait := time.Duration(attempt) * time.Second
+		// A call that is not a read is marked on the request's write ledger
+		// before it is sent (ADR 0147 decision 3 B).
+		rpccontext.MarkRequest(req)
 		resp, err := d.client.Do(req)
 		if err != nil {
 			lastErr = fmt.Errorf("digitalocean: %s %s: %w", method, path, err)

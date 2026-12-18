@@ -18,6 +18,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/provision"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // defaultBaseURL is the AutoDL open-API host documented at
@@ -213,6 +214,9 @@ func (d *Driver) power(ctx context.Context, creds provider.Credentials, path, ex
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", creds.APIKey)
+	// A call that is not a read is marked on the request's write ledger
+	// before it is sent (ADR 0147 decision 3 B).
+	rpccontext.MarkRequest(req)
 	resp, err := d.http.Do(req)
 	if err != nil {
 		return fmt.Errorf("autodl: power request: %w", err)
@@ -331,6 +335,9 @@ func (d *Driver) listPage(ctx context.Context, creds provider.Credentials, page,
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", creds.APIKey)
 
+	// A call that is not a read is marked on the request's write ledger
+	// before it is sent (ADR 0147 decision 3 B).
+	rpccontext.MarkRequest(req)
 	resp, err := d.http.Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("autodl: list request: %w", err)

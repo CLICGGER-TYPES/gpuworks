@@ -261,13 +261,6 @@ export interface CatalogTemplateCheck {
   evidence?: string;
 }
 
-export interface TemplateDownload {
-  channel: string;
-  version: string;
-  urls: string[];
-  sha256: string;
-}
-
 export interface CatalogTemplateExport {
   package_base64?: string;
   model_id: string;

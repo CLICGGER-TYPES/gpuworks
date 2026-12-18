@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -29,7 +31,7 @@ func (a *apiHandlers) instanceLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.d.NodeStreams == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoLogtail)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoLogtail))
 		return
 	}
 	fl, ok := w.(http.Flusher)
@@ -56,9 +58,9 @@ func (a *apiHandlers) instanceLogs(w http.ResponseWriter, r *http.Request) {
 		// The node's agent is away or its data lane is not attached yet:
 		// both pass by themselves, so the console asks again after
 		// Retry-After instead of giving up (an agent reconnects within
-		// seconds of a member or network event).
-		w.Header().Set("Retry-After", logStreamRetryAfter)
-		writeErr(w, http.StatusServiceUnavailable, err)
+		// seconds of a member or network event). Nothing was sent to the
+		// node: a refusal (ADR 0147 decision 2), with the code it had.
+		writeErr(w, http.StatusServiceUnavailable, logStreamRefusal(err))
 		return
 	}
 	defer conn.Close()
@@ -179,6 +181,19 @@ func nodeAwayForLong(node *store.Node, now time.Time) bool {
 	return node.State == store.NodeStateOffline && (node.LastSeenAt == nil || now.Sub(*node.LastSeenAt) > logStreamNodeAwayLimit)
 }
 
-// logStreamRetryAfter is the Retry-After, in seconds, of a live log stream
-// that could not reach the node's agent.
-const logStreamRetryAfter = "2"
+// logStreamRetryAfter is the Retry-After of a live log stream that could not
+// reach the node's agent.
+const logStreamRetryAfter = 2 * time.Second
+
+// logStreamRefusal is the refusal of a log stream the node's agent could not
+// be asked for: the code err carries, SERVICE_UNAVAILABLE when it has none,
+// retryable after logStreamRetryAfter. A refusal err already is answers as
+// itself.
+func logStreamRefusal(err error) error {
+	var refusal *messages.Refusal
+	if errors.As(err, &refusal) {
+		return err
+	}
+	code, params := messages.HTTPErrorCode(http.StatusServiceUnavailable, err)
+	return messages.Retryable(code, logStreamRetryAfter, params, err.Error()).Wrapping(err)
+}

@@ -128,7 +128,7 @@ func TestLostLeaderSignalKeepsOrdinaryAdmission(t *testing.T) {
 	if eligibility.Eligible() {
 		t.Fatal("kept proof outlived its original window")
 	}
-	if code, body := settings(); code != http.StatusServiceUnavailable || body != "member business service is not ready\n" {
+	if code, body := settings(); code != http.StatusServiceUnavailable || body != memberNotReadyWire+"\n" {
 		t.Fatalf("expired proof still served settings: %d %q", code, body)
 	}
 }

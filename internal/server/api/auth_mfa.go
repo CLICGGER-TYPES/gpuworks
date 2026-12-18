@@ -72,7 +72,7 @@ func (a *apiHandlers) beginSecondStep(w http.ResponseWriter, tenant *store.Tenan
 	}
 	finish(store.CheckUnchecked, time.Now().UTC())
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, err)
+		writeErr(w, http.StatusInternalServerError, err)
 		return true
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -89,7 +89,7 @@ func (a *apiHandlers) loginMFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.d.AuthSigner == nil || a.d.Store == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorAuthNotConfigured, "management auth is not configured", nil)
+		writeUnavailable(w, ErrorAuthNotConfigured, "management auth is not configured", nil)
 		return
 	}
 	var req dto.LoginMFARequest
@@ -116,7 +116,7 @@ func (a *apiHandlers) loginMFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, err)
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	finish, wait := a.loginThrottle.begin(time.Now().UTC(), a.loginClientIP(r), tenantAccount(summary.ID, u.Username))
@@ -138,10 +138,12 @@ func (a *apiHandlers) loginMFA(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusUnauthorized, ErrorMFACodeInvalid, "the second factor code is wrong", map[string]any{"method": string(method)})
 	case errors.Is(err, store.ErrMFAUnavailable):
 		finish(store.CheckUnchecked, time.Now().UTC())
-		writeProductError(w, http.StatusServiceUnavailable, ErrorMFAUnavailable, "the server cannot check second factors", nil)
+		// The check rolled back with nothing written: a refusal before
+		// work, until the server is configured (ADR 0147 decision 2).
+		writeUnavailable(w, ErrorMFAUnavailable, "the server cannot check second factors", nil)
 	default:
 		finish(store.CheckUnchecked, time.Now().UTC())
-		writeErr(w, http.StatusServiceUnavailable, err)
+		writeErr(w, http.StatusInternalServerError, err)
 	}
 }
 
@@ -161,7 +163,10 @@ func writeMFAError(w http.ResponseWriter, method mfa.Method, err error) bool {
 	case errors.Is(err, store.ErrMFAEnrollmentInvalid):
 		writeProductError(w, http.StatusBadRequest, ErrorMFAEnrollmentInvalid, "the enrollment expired; start it again", params)
 	case errors.Is(err, store.ErrMFAUnavailable):
-		writeProductError(w, http.StatusServiceUnavailable, ErrorMFAUnavailable, "the server cannot seal second factors", nil)
+		// The store has no key to seal or open factors with and refuses
+		// before it writes anything; it lasts until the server is
+		// configured, so it is not retried (ADR 0147 decision 2).
+		writeUnavailable(w, ErrorMFAUnavailable, "the server cannot seal second factors", nil)
 	default:
 		return false
 	}
@@ -178,7 +183,7 @@ func (a *apiHandlers) mfaStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	factors, err := a.callerTenant(r).MFAFactors(claims.UserID)
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, err)
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

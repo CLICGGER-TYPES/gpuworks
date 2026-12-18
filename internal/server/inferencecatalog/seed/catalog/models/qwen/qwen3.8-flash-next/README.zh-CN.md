@@ -2,7 +2,7 @@
 
 [官方 SGLang 配方](https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.8-Flash-Next)。原始 FP8 权重约 185.5 GB；单节点 H200/H20 × 4 或 MI350X/MI355X × 8。使用配方专用镜像。NVIDIA 启用原生 MTP，AMD 使用 AITER 配方。
 
-现有 Apple GGUF 和 NVIDIA Strata 模板保持独立；NVIDIA H200 × 4 配方已在本平台实测（见下），AMD 配方尚未实测。昇腾档位使用 vLLM-Ascend 官方实验性 W8A8-MTP 配方：固定权重 revision `c76aa96a…`，8 个 64 GiB 的 A3 逻辑设备，TP8。910B（A2）另有单机 4 卡档，见下文。不能使用本页 NVIDIA/AMD 的 FP8 模板代替。海光和 PPU 未核实可执行配方。
+现有 Apple GGUF 和 NVIDIA Strata 模板保持独立；NVIDIA H200 × 4 配方已在本平台实测（见下），AMD 配方尚未实测。昇腾档位使用 vLLM-Ascend 官方实验性 W8A8-MTP 配方：固定权重 revision `c76aa96a…`，8 个 64 GiB 的 A3 逻辑设备，TP8。910B（A2）另有单机 4 卡档，见下文。不能使用本页 NVIDIA/AMD 的 FP8 模板代替。海光单机 8 卡 BF16 vLLM 规格按厂商配方收录，端到端推理待真机验证，详见下文海光小节。
 
 H20 的 96 GB 和 141 GB 版本共用 4 卡配方，资源准入使用节点上报的实际显存。以上指 SGLang 档；H20 的 SGLang 档尚未完成真机推理验证。
 
@@ -154,3 +154,11 @@ jemalloc 预加载路径）没有带入。
 
 **运行时**：udocker（proot）下 8 个 rank 的系统调用都经过单线程的 proot，引擎启动 14 分钟以上没有完成；用 Docker 或 nerdctl。
 **主机内存**：每个 rank 各映射一份嵌入表，实测每个 rank 11.9 GiB，8 个 rank 约需 95 GiB 空闲内存，另加权重文件的页缓存。
+
+## 海光 DCU · vLLM · BF16
+
+**待真机验证。** K100_AI、BW1000 和 BW1100 的单机八卡配置均采用[海光官方配方](https://github.com/HYGON-AI/inference-cookbook-das/blob/a6999b7c946c5ea224f82dea5aaed690196b30c6/docs/model-deployment/vllm/qwen3.8.md)。已核对 GPUWorks 生成的启动命令，尚未在这三种机型上完成八卡服务启动和对话推理验证。
+
+仅上报 BW 系列名的节点不会自动匹配。驱动需要上报 BW1000 或 BW1100 的具体型号。
+
+三个规格均使用海光 vLLM 0.28.1 / DTK 26.10、原版 BF16 权重和单机 TP8。K100_AI（64 GiB）使用 Triton MoE，上下文为 131072。BW1000（64 GiB）使用 AITER MoE 和 FP8 E5M2 KV。以上两档都将 PLE 嵌入表卸载到 CPU，需为锁页内存预留充足的主机内存。BW1100（96 GiB）使用 AITER MoE 和 Triton QSA，嵌入表保留在卡上。宿主驱动须兼容 DTK 26.10。

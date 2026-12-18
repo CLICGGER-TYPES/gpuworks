@@ -33,9 +33,12 @@ type candidateRemoteSetFixture struct {
 	client               *http.Client
 	server               *httptest.Server
 	mu                   sync.Mutex
-	requests             [][]materialBatchItem
-	beforeServe          func(http.ResponseWriter, *http.Request) bool
-	handler              http.Handler
+	// requests records each batch read by its items, a GET of one file as
+	// that file with Bytes 0 and a HEAD probe as that file with Bytes -1.
+	requests    [][]materialBatchItem
+	beforeServe func(http.ResponseWriter, *http.Request) bool
+	handler     http.Handler
+	receiver    *materialReceiver
 }
 
 func newCandidateRemoteSetFixture(t *testing.T, memberID uint64) *candidateRemoteSetFixture {
@@ -109,11 +112,19 @@ func newCandidateRemoteSetFixture(t *testing.T, memberID uint64) *candidateRemot
 	if _, err := st.ClaimClusterInvitation(t.Context(), clusterID, token, senderKey, "127.0.0.1:9911"); err != nil {
 		t.Fatal(err)
 	}
-	f := &candidateRemoteSetFixture{store: st, t: t, root: t.TempDir(), memberID: memberID, clusterID: clusterID, senderKey: senderKey}
+	// The receiver keeps its copies where a member's does, under the data
+	// directory's material-replicas, so a digest cache over that directory
+	// finds them by the same keys.
+	root := filepath.Join(t.TempDir(), materialCopiesDirectory)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := &candidateRemoteSetFixture{store: st, t: t, root: root, memberID: memberID, clusterID: clusterID, senderKey: senderKey}
 	receiver, err := newMaterialReceiver(f.root, memberID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.receiver = receiver
 	// The member's first derivation and cleanup have run, and the sender is
 	// a database member: the holder routes serve what is published (ADR
 	// 0148 decision 1).
@@ -139,6 +150,8 @@ func newCandidateRemoteSetFixture(t *testing.T, memberID uint64) *candidateRemot
 			r.Body = io.NopCloser(bytes.NewReader(raw))
 		} else if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, materialReplicaPath+"/") {
 			items = []materialBatchItem{{Digest: strings.TrimPrefix(r.URL.Path, materialReplicaPath+"/")}}
+		} else if r.Method == http.MethodHead && strings.HasPrefix(r.URL.Path, materialReplicaPath+"/") {
+			items = []materialBatchItem{{Digest: strings.TrimPrefix(r.URL.Path, materialReplicaPath+"/"), Bytes: -1}}
 		} else {
 			http.Error(w, "unexpected method or route", http.StatusBadRequest)
 			return

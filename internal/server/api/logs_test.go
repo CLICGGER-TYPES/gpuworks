@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,21 +80,47 @@ func serveInstanceLogs(h *apiHandlers, uuid string) *httptest.ResponseRecorder {
 	route.URLParams.Add("uuid", uuid)
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, route))
 	rec := httptest.NewRecorder()
-	h.instanceLogs(rec, req)
+	// As the router serves it: the request's scope outside, its write ledger
+	// opened where the handler begins.
+	answerScope(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r, end := beginLedger(w, r, "GET /api/v1/instances/{uuid}/logs")
+		defer end()
+		h.instanceLogs(w, r)
+	})).ServeHTTP(rec, req)
 	return rec
 }
 
 // While the node's agent is away the stream cannot open; the answer says when
-// to ask again, so the console retries instead of giving up (GWKS-769).
+// to ask again, so the console retries instead of giving up (GWKS-769). It is
+// the registered refusal before work of the route, (GET
+// /api/v1/instances/{uuid}/logs, SERVICE_UNAVAILABLE): the handler's ledger
+// opened and nothing was sent inside it (ADR 0147 decision 2). So is the
+// refusal of a server without the node streams.
 func TestInstanceLogsAgentAwayAnswersRetryAfter(t *testing.T) {
 	var opened []string
 	h, node := newLogtailHandlers(t, func(nodeUUID, ref string) (net.Conn, error) {
 		opened = append(opened, nodeUUID+"/"+ref)
 		return nil, errors.New("node not connected: " + nodeUUID)
 	})
+	watch := watchLedgers(t)
 	rec := serveInstanceLogs(h, "inst-logs")
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503; body %s", rec.Code, rec.Body)
+	}
+	if opened, _, _, inside, _ := watch.seen(); opened != 1 || len(inside) != 0 {
+		t.Fatalf("ledgers opened %d, sent %v before the refusal; want one handler that sent nothing", opened, inside)
+	}
+	if !refusalsBeforeWork["GET /api/v1/instances/{uuid}/logs"]["SERVICE_UNAVAILABLE"] {
+		t.Fatal("the refusal is not registered for its route")
+	}
+	watch.reset()
+	without := &apiHandlers{d: h.d}
+	without.d.NodeStreams = nil
+	if rec := serveInstanceLogs(without, "inst-logs"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"SERVICE_UNAVAILABLE"`) {
+		t.Fatalf("without node streams = %d %s, want the 503 refusal", rec.Code, rec.Body)
+	}
+	if opened, _, _, inside, _ := watch.seen(); opened != 1 || len(inside) != 0 {
+		t.Fatalf("without node streams: ledgers opened %d, sent %v", opened, inside)
 	}
 	if got := rec.Header().Get("Retry-After"); got != "2" {
 		t.Fatalf("Retry-After = %q, want 2", got)

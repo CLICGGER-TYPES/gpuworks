@@ -255,6 +255,10 @@ func verifyRootMaterial(ctx context.Context, root *os.Root, name, digest string,
 	started := candidateProofStart(ctx)
 	verifiedBytes := int64(0)
 	defer func() { candidateProofObserve(ctx, proofLocalHash, started, verifiedBytes) }()
+	if result, cached, err := cachedMaterialDigest(ctx, filepath.Join(root.Name(), filepath.FromSlash(name)), size); cached {
+		verifiedBytes = result.ReadBytes
+		return cachedMaterialVerdict(ctx, result, err, digest, errors.New("installed material conflicts with the manifest"))
+	}
 	before, err := root.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return err

@@ -110,20 +110,29 @@ func responseContentType(ct string) (string, bool) {
 	return out, out != ""
 }
 
-// callRefused maps a refused call: the plugin was not reached (503, retry
-// in 5 s), was busy (503, retry in 1 s), timed out (504), failed after it
-// had the request (502, no retry), or is gone (the core 404).
+// callRefused maps a refused call: the plugin was not reached (a refusal,
+// retry in 5 s) or was busy (a refusal, retry in 1 s), timed out (504),
+// failed after it had the request (502, no retry), or is gone (the core
+// 404). A refusal stands as a 503 while nothing was marked on the request's
+// ledger: the plugin host marks a call that is not a read right before it
+// sends it, so a refusal after that is the unknown outcome, 500 (ADR 0147
+// decisions 2 and 3 B).
 func (e *dynamicEndpoint) callRefused(w http.ResponseWriter, r *http.Request, err error) int {
 	status := http.StatusInternalServerError
 	var pe *messages.ProductError
 	if errors.As(err, &pe) {
 		switch pe.Code() {
-		case messages.ErrorPluginUnavailable:
+		case messages.ErrorPluginUnavailable, messages.ErrorPluginBusy:
+			after := pluginUnavailableRetry
+			if pe.Code() == messages.ErrorPluginBusy {
+				after = pluginBusyRetry
+			}
 			status = http.StatusServiceUnavailable
-			retryAfter(w, 5)
-		case messages.ErrorPluginBusy:
-			status = http.StatusServiceUnavailable
-			retryAfter(w, 1)
+			if !requestScopeOf(w).refusalStands(pe.Code()) {
+				status = http.StatusInternalServerError
+			}
+			writeErr(w, status, messages.Retryable(pe.Code(), after, pe.Params(), pe.Error()).Wrapping(err))
+			return status
 		case messages.ErrorPluginTimeout:
 			status = http.StatusGatewayTimeout
 		case messages.ErrorPluginRouteFailed:
@@ -136,6 +145,14 @@ func (e *dynamicEndpoint) callRefused(w http.ResponseWriter, r *http.Request, er
 	writeErr(w, status, err)
 	return status
 }
+
+// pluginUnavailableRetry and pluginBusyRetry are when a client a plugin
+// route refused asks again: a plugin that is not running is started or
+// restarted within seconds; a busy one frees a slot as soon as a call ends.
+const (
+	pluginUnavailableRetry = 5 * time.Second
+	pluginBusyRetry        = time.Second
+)
 
 // passProductError passes on a plugin's product error when its body is
 // one, its code one the route's plugin may answer with (route.Codes) and
@@ -156,7 +173,7 @@ func (e *dynamicEndpoint) passProductError(w http.ResponseWriter, route *Dynamic
 	if v := resp.Header.Get("Retry-After"); v != "" {
 		w.Header().Set("Retry-After", v)
 	}
-	writeErr(w, resp.StatusCode, pe)
+	writeDeclaredErr(w, resp.StatusCode, pe)
 	return resp.StatusCode
 }
 

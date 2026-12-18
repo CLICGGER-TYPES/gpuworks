@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 const maxCloudResponseBytes = 8 << 20
@@ -85,6 +87,9 @@ func (c *APIClient) requestOnce(ctx context.Context, policy clientPolicy, method
 	}
 	req, phase := traceConnection(req)
 	viaProxy := requestUsesProxy(c.http, req)
+	// A call that is not a read is marked on the request's write ledger
+	// before it is sent (ADR 0147 decision 3 B).
+	rpccontext.MarkRequest(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

@@ -121,7 +121,9 @@ func TestUploadStorageFilePrechecksBeforeReadingTheBody(t *testing.T) {
 	put(rig.url(rig.local, "/upload?path=files/a"), http.StatusBadRequest, ErrorStorageFileNodeRequired)
 
 	rig.streams.setAttached(rig.n1.UUID, false)
+	watch := watchLedgers(t)
 	put(rig.url(rig.local, "/upload?node_uuid="+rig.n1.UUID+"&path=files/a"), http.StatusServiceUnavailable, ErrorStorageFileDataLaneUnavailable)
+	expectRefusalBeforeWork(t, watch, "PUT /api/v1/storages/{id}/files/upload", ErrorStorageFileDataLaneUnavailable)
 	rig.streams.setAttached(rig.n1.UUID, true)
 	rig.setCaps(rig.n1.UUID)
 	put(rig.url(rig.local, "/upload?node_uuid="+rig.n1.UUID+"&path=files/a"), http.StatusConflict, ErrorStorageFileAgentUnsupported)
@@ -154,7 +156,9 @@ func TestUploadStorageFileAgentFailures(t *testing.T) {
 		{status: proto.StorageFilesStatus{State: proto.StorageFilesFailed, Code: proto.StorageFilesErrNotWritable, Error: "no space"}, lane: true, want: http.StatusConflict, code: ErrorStorageNotWritable},
 		{status: proto.StorageFilesStatus{State: proto.StorageFilesFailed, Error: "?"}, lane: true, want: http.StatusBadGateway, code: ErrorStorageFileOperationFailed},
 		{err: errors.New("stream reset"), lane: true, want: http.StatusBadGateway, code: ErrorStorageFileOperationFailed},
-		{err: errors.New("data lane closed"), lane: false, want: http.StatusServiceUnavailable, code: ErrorStorageFileDataLaneUnavailable},
+		// Part of the transfer may have been written before the lane went
+		// away: not a 503 (ADR 0147 decision 2).
+		{err: errors.New("data lane closed"), lane: false, want: http.StatusInternalServerError, code: ErrorStorageFileDataLaneUnavailable},
 	} {
 		rig.streams.upload = func(_ context.Context, uuid string, _ proto.StreamHeader, body io.Reader) (proto.StorageFilesStatus, error) {
 			_, _ = io.CopyN(io.Discard, body, 3)
@@ -297,7 +301,9 @@ func TestDownloadStorageFileRefusals(t *testing.T) {
 	expectError(t, rig.do(rig.admin, http.MethodGet, rig.url(rig.shared, "/download?path=files/d&format=rar"), nil), http.StatusBadRequest, ErrorFieldInvalid)
 	expectError(t, rig.do(rig.admin, http.MethodGet, rig.url(rig.local, "/download?path=files/a"), nil), http.StatusBadRequest, ErrorStorageFileNodeRequired)
 	rig.streams.setAttached(rig.n1.UUID, false)
+	watch := watchLedgers(t)
 	expectError(t, rig.do(rig.admin, http.MethodGet, rig.url(rig.local, "/download?node_uuid="+rig.n1.UUID+"&path=files/a"), nil), http.StatusServiceUnavailable, ErrorStorageFileDataLaneUnavailable)
+	expectRefusalBeforeWork(t, watch, "GET /api/v1/storages/{id}/files/download", ErrorStorageFileDataLaneUnavailable)
 	if rig.streams.opened() != opened {
 		t.Fatal("a refused download opened a stream")
 	}

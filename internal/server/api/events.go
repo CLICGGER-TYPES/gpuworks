@@ -39,7 +39,11 @@ var pingFrame = []byte("event: ping\ndata: {}\n\n")
 // The UI re-fetches affected resources on each event (events carry no payload),
 // which keeps the stream tiny and the client logic idempotent.
 func (a *apiHandlers) events(w http.ResponseWriter, r *http.Request) {
-	if !a.managementStreamAllowed(r, auth.NoAction) {
+	// The sign-in the route's check read as the request came in; the clock
+	// below checks it again while the stream is open, and only ends the
+	// stream (ADR 0147 decision 3 B: nothing in the handler may answer a
+	// failed check after the ledger opened).
+	if _, ok := a.requestIdentity(w, r); !ok {
 		return
 	}
 	fl, ok := w.(http.Flusher)

@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"strings"
 
-	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/seed"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -29,17 +28,10 @@ func applyStartupState(cfg Config, st *store.Store, catalogPackages *packages.St
 	// The stored priority switch is the one the deployment runs with: a
 	// one-time step turns off rows an earlier create stored on where the
 	// launch leaves it out, each with a timeline event, and records itself
-	// done so later starts read nothing for it. A row that cannot be read is
-	// logged and left as stored: it does not keep the server from starting.
-	off, skipped, err := deployment.TurnOffUnrunPriorityScheduling(st)
-	if err != nil {
+	// done so later starts read nothing for it. On a cluster the leader runs
+	// it as its term begins (databaseSteps).
+	if err := turnOffUnrunPriorityScheduling(st, log); err != nil {
 		return err
-	}
-	if off > 0 {
-		log.Info("stored priority scheduling off where the launch leaves it out", "deployments", off)
-	}
-	for id, cause := range skipped {
-		log.Warn("priority scheduling of a deployment left as stored: it cannot be read", "deployment", id, "error", cause)
 	}
 	// Materialize the exact package embedded in this binary before updating the
 	// database projection. A later server version then keeps this directory as

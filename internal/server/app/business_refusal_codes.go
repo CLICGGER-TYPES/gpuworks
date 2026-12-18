@@ -1,10 +1,6 @@
 package app
 
-import (
-	"strconv"
-
-	"gpuworks.ai/gpuworks/internal/proto"
-)
+import "gpuworks.ai/gpuworks/internal/proto"
 
 // businessRefusalHeader names, on a refused request, why this member did not
 // serve it. The value is one of businessRefusalCodes and nothing else: the
@@ -14,13 +10,6 @@ import (
 // the codes may change between releases. The agent's connect reads it too
 // (proto.RefusalHeader): a 503 with it says to come back later.
 const businessRefusalHeader = proto.RefusalHeader
-
-// closedRetryAfter is the Retry-After of a 503 a member gives while it is
-// closed or stopping for a state that passes by itself: an agent's connect
-// comes back after it instead of after its growing backoff. A cluster
-// upgrade, which lasts minutes, gives its own; a state an operator has to
-// end (proto.RefusalPersists) gives none.
-var closedRetryAfter = strconv.Itoa(proto.ConnectRetryAfterSeconds)
 
 // Why a member refuses business.
 const (

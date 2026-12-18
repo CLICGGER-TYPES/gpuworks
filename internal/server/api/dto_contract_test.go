@@ -350,7 +350,7 @@ func TestNodeWireCarriesWhySlurmWillNotRunJobs(t *testing.T) {
 	}
 	// encoding/json escapes "<" as \u003c.
 	want := `{"uuid":"node-1","scheduling":"cordoned","scheduling_by":"platform","cordon_reason":"slurm_node_unavailable","uncordon":"",` +
-		`"state":"","hostname":"","os":"","kernel":"","arch":"","cpu_model":"","cpu_cores":0,"mem_total_gib":0,"disk_total_gib":0,"gpu_count":0,` +
+		`"state":"","hostname":"","os":"","kernel":"","arch":"","cpu_model":"","cpu_cores":0,"mem_total_gib":0,"disk_total_gib":0,"gpu_count":0,"has_gpu":null,` +
 		`"slurm_node":"gpu-1","slurm_unavailable":"gres_missing","slurm_reason":"gres/gpu count reported lower than configured (0 \u003c 2)",` +
 		`"slurm_fixes":[{"code":"gres_conf","commands":["NodeName=gpu-1 Name=gpu File=/dev/nvidia[0-1]"]},{"code":"resume","commands":["scontrol update nodename=gpu-1 state=resume"]}],"labels":{},"has_ssh_credential":false,"created_at":"0001-01-01T00:00:00Z","gpus":null}`
 	if string(raw) != want {
@@ -444,5 +444,23 @@ func TestDeploymentSleepKeysWireContract(t *testing.T) {
 	}
 	if got := row["sleep_level"]; got != float64(1) {
 		t.Fatalf("list row sleep_level = %#v, want 1", got)
+	}
+}
+
+func TestNodeHasGPUAcceptsLiteralThreeStateWire(t *testing.T) {
+	for _, literal := range []string{"null", "false", "true"} {
+		var node dto.Node
+		if err := json.Unmarshal([]byte(`{"has_gpu":`+literal+`}`), &node); err != nil {
+			t.Fatal(err)
+		}
+		object := marshalJSONObject(t, node)
+		got, ok := object["has_gpu"]
+		if !ok {
+			t.Fatal("has_gpu is omitted")
+		}
+		raw, err := json.Marshal(got)
+		if err != nil || string(raw) != literal {
+			t.Fatalf("round trip = %s, want %s, err=%v", raw, literal, err)
+		}
 	}
 }

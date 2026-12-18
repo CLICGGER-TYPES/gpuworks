@@ -21,7 +21,7 @@ import (
 // with the entry already made from each.
 func (a *apiHandlers) providerClusters(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	id := parseUint(chi.URLParam(r, "id"))
@@ -144,7 +144,7 @@ func (a *apiHandlers) kubeClusterOperation(w http.ResponseWriter, r *http.Reques
 	}
 	dryRun := *req.DryRun
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	c, err := a.d.Store.KubeClusterByUUID(chi.URLParam(r, "uuid"))

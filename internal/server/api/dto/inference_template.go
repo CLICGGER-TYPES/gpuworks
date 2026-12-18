@@ -360,16 +360,6 @@ type InferenceTemplateImportResult struct {
 type TemplateChannels struct {
 	Channels       []string `json:"channels"`
 	DefaultChannel string   `json:"default_channel"`
-
-	Downloads []TemplateDownload `json:"downloads,omitempty"`
-}
-
-// TemplateDownload is a whole official catalog for manual transfer.
-type TemplateDownload struct {
-	Channel string   `json:"channel"`
-	Version string   `json:"version"`
-	SHA256  string   `json:"sha256"`
-	URLs    []string `json:"urls"`
 }
 
 type OnlineTemplateList = List[OnlineTemplateSpec]

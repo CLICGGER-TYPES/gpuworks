@@ -2,6 +2,7 @@ package store
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -55,6 +56,12 @@ func pointsOf(db *gorm.DB, runID uint) *gorm.DB {
 // A run whose State the caller already set is a recorded run (a fixture, a
 // restored row): it is inserted as it is, neither admitted nor queued.
 func (t *TenantStore) CreateBenchmarkRun(run *BenchmarkRun, policy BenchmarkConflictPolicy) (*BenchmarkRun, error) {
+	return t.CreateBenchmarkRunContext(context.Background(), run, policy)
+}
+
+// CreateBenchmarkRunContext is CreateBenchmarkRun on ctx: a request's write
+// reaches its write ledger (ADR 0147 decision 3 B).
+func (t *TenantStore) CreateBenchmarkRunContext(ctx context.Context, run *BenchmarkRun, policy BenchmarkConflictPolicy) (*BenchmarkRun, error) {
 	if !policy.Valid() {
 		return nil, fmt.Errorf("unknown benchmark conflict policy %q", policy)
 	}
@@ -72,7 +79,7 @@ func (t *TenantStore) CreateBenchmarkRun(run *BenchmarkRun, policy BenchmarkConf
 		// What a transaction that did not commit decided, and the id its
 		// insert took, belong to it.
 		*run = given
-		err = t.s.db.Transaction(func(tx *gorm.DB) error {
+		err = t.s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if err := requirePriorityClass(tx, run.PriorityClass); err != nil {
 				return err
 			}
@@ -285,12 +292,19 @@ func (t *TenantStore) CancelBenchmarkRun(id uint, reason string) error {
 	}
 	now := time.Now().UTC()
 	updates := map[string]any{"state": "canceled", "error": reason, "ended_at": now, "updated_at": now}
-	result := t.benchmarkRuns(t.db()).
-		Where("id = ? AND state IN ?", id, []string{"", "queued", "pending", "running"}).Updates(updates)
-	if result.Error != nil {
-		return result.Error
+	applied := false
+	if err := t.s.db.Transaction(func(tx *gorm.DB) error {
+		result := t.benchmarkRuns(t.mark(tx)).
+			Where("id = ? AND state IN ?", id, []string{"", "queued", "pending", "running"}).Updates(updates)
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
+		}
+		applied = true
+		return closeBenchmarkProgress(tx, t.id, id, "canceled", reason, "")
+	}); err != nil {
+		return err
 	}
-	if result.RowsAffected > 0 && t.s.Bus != nil {
+	if applied && t.s.Bus != nil {
 		t.s.Bus.PublishChange("benchmark", fmt.Sprint(id), "canceled")
 	}
 	return nil

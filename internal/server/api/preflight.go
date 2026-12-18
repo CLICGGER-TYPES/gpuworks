@@ -84,7 +84,7 @@ func (a *apiHandlers) distributedPreflight(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	}
 	var req deployment.DistributedPreflightRequest

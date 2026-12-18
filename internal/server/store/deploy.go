@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -282,26 +283,7 @@ func (s *Store) UpdateInstanceDesiredState(uuid, desiredStateJSON string) error 
 // rolling restart in progress: its instances are removed anyway. A deletion
 // cannot be withdrawn by a later state write (ErrStateChanged).
 func (s *Store) SetDeploymentState(id uint, state DeploymentState) error {
-	updates := map[string]any{"desired_state": string(state)}
-	if state != DeployActive {
-		updates["restart_requested_at"] = nil
-	}
-	query := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id)
-	if state != DeployDeleting {
-		query = query.Where("desired_state <> ?", string(DeployDeleting))
-	}
-	result := query.Updates(updates)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		if _, err := s.GetDeployment(id); err != nil {
-			return err
-		}
-		return ErrStateChanged
-	}
-	s.Bus.PublishChange("deployment", uintKey(id), "state:"+string(state))
-	return nil
+	return s.SetDeploymentStateContext(context.Background(), id, state)
 }
 
 // DeleteDeployment removes a deployment after its instances have been torn
@@ -309,16 +291,7 @@ func (s *Store) SetDeploymentState(id uint, state DeploymentState) error {
 // retention removes (deleteInstancesTx); its names stay behind in
 // DeletedDeployment for the usage and statistics it leaves.
 func (s *Store) DeleteDeployment(id uint) error {
-	var gone deletedDeployment
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		var err error
-		gone, err = deleteDeploymentTx(tx, id)
-		return err
-	})
-	if err == nil {
-		s.publishDeletedDeployment(id, gone)
-	}
-	return err
+	return s.DeleteDeploymentContext(context.Background(), id)
 }
 
 // deletedDeployment is what deleting a deployment's rows leaves to announce

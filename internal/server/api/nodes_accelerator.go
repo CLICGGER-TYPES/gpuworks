@@ -19,7 +19,7 @@ import (
 // manage them, and the choice is stored once it has accepted.
 func (a *apiHandlers) updateNodeAccelerator(w http.ResponseWriter, r *http.Request) {
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	}
 	uuid := chi.URLParam(r, "uuid")

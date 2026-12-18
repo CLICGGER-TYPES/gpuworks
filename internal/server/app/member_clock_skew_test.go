@@ -48,12 +48,14 @@ func assertClockSkewRefusal(t *testing.T, rec *httptest.ResponseRecorder) {
 		Code   string           `json:"code"`
 		Error  string           `json:"error"`
 		Params map[string]int64 `json:"params"`
+		Retry  *bool            `json:"retry"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("body %q: %v", rec.Body.String(), err)
 	}
-	if body.Code != "CLUSTER_CLOCK_SKEW" || body.Error == "" {
-		t.Fatalf("body %q, want code CLUSTER_CLOCK_SKEW with an error text", rec.Body.String())
+	// The refusal's one shape, retryable (ADR 0147 decision 3 A).
+	if body.Code != "CLUSTER_CLOCK_SKEW" || body.Error == "" || body.Retry == nil || !*body.Retry {
+		t.Fatalf("body %q, want code CLUSTER_CLOCK_SKEW with an error text and retry true", rec.Body.String())
 	}
 	if body.Params["offset_ms"] != 40000 || body.Params["limit_ms"] != 30000 || len(body.Params) != 2 {
 		t.Fatalf("params %v, want offset_ms 40000 and limit_ms 30000", body.Params)

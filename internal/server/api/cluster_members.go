@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
@@ -19,18 +21,22 @@ type ClusterMembership interface {
 	Replace(context.Context, dto.ClusterMemberReplaceRequest) (dto.ClusterMembershipChangeResponse, error)
 }
 
-// clusterMembershipStatus is the status each membership code answers with;
-// a code not listed, and an error without one, is the membership being
-// unavailable for now.
+// clusterMembershipStatus is the status each membership code that refuses
+// the request answers with; the membership being unavailable and a removal
+// whose revocation is pending are answered by writeClusterMembershipError.
 var clusterMembershipStatus = map[string]int{
 	messages.ErrorClusterMemberNotFound:             http.StatusNotFound,
 	messages.ErrorClusterMemberRemovalBreaksQuorum:  http.StatusConflict,
 	messages.ErrorClusterMemberRemovalTooFewMembers: http.StatusConflict,
 	messages.ErrorClusterMemberReplacementRefused:   http.StatusConflict,
 	messages.ErrorClusterMemberRemovalSelf:          http.StatusConflict,
-	messages.ErrorClusterMemberRevocationPending:    http.StatusServiceUnavailable,
-	messages.ErrorClusterMembershipUnavailable:      http.StatusServiceUnavailable,
 }
+
+// clusterMembershipRetry is when a client the membership was unavailable to
+// asks again.
+const clusterMembershipRetry = proto.ConnectRetryAfterSeconds * time.Second
+
+const clusterMembershipUnavailableText = "the cluster membership could not be read or changed now; send the same request again"
 
 func writeClusterMembershipError(w http.ResponseWriter, err error) {
 	var product *messages.ProductError
@@ -39,9 +45,27 @@ func writeClusterMembershipError(w http.ResponseWriter, err error) {
 			writeProductError(w, status, product.Code(), product.Error(), product.Params())
 			return
 		}
+		if product.Code() == messages.ErrorClusterMemberRevocationPending {
+			// The member left the database membership before its
+			// revocation failed: only a change that was sent, and marked
+			// first, ends here, so writeErr's rewrite answers it as the
+			// unknown outcome with refused_code; no route registers it,
+			// so it is never a 503 even without the mark (ADR 0147
+			// decision 2).
+			writeErr(w, http.StatusServiceUnavailable, messages.Retryable(product.Code(), clusterMembershipRetry, product.Params(), product.Error()).Wrapping(err))
+			return
+		}
 	}
-	writeProductError(w, http.StatusServiceUnavailable, messages.ErrorClusterMembershipUnavailable,
-		"the cluster membership could not be read or changed now; send the same request again", nil)
+	// The membership was unavailable, or failed without a code. A refusal:
+	// it stands as a 503 only while the request's write ledger is empty (a
+	// read before any change; the membership change is marked before it is
+	// sent), and is otherwise the unknown outcome with refused_code (ADR
+	// 0147 decisions 2 and 3 B).
+	text := clusterMembershipUnavailableText
+	if product != nil && product.Code() == messages.ErrorClusterMembershipUnavailable {
+		text = product.Error()
+	}
+	writeErr(w, http.StatusServiceUnavailable, messages.Retryable(messages.ErrorClusterMembershipUnavailable, clusterMembershipRetry, nil, text).Wrapping(err))
 }
 
 type clusterMembers struct {

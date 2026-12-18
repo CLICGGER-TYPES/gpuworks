@@ -86,7 +86,7 @@ func (a *apiHandlers) deletePlatformToken(w http.ResponseWriter, r *http.Request
 		writeProductError(w, http.StatusBadRequest, ErrorPlatformTokenIDInvalid, "invalid token id", nil)
 		return
 	}
-	row, err := a.inTenant(r).DeletePlatformToken(claims.UserID, uint(id))
+	row, err := a.inTenant(r).DeletePlatformTokenContext(r.Context(), claims.UserID, uint(id))
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, err)
 		return

@@ -1,6 +1,6 @@
 # ADR 0051: agent 的启动配置记在 `<state>/gpuworks-agent.conf`，所有启动方式都是 `run --state`
 
-日期：2026-10-19。状态：已接受。
+日期：2026-10-19。状态：已接受；决策 2 由 [ADR 0153](0153-access-address-is-a-replicated-setting.md) 修订：访问地址的切换是第二个写入方，同样经 `agentconf.Write`。
 
 ## 背景
 

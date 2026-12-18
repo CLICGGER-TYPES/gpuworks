@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -87,11 +88,22 @@ func testBatchUploadRefusalSurvivesAnUnfinishedUpload(t *testing.T, application 
 // that stop or keep sending beyond that allowance cannot hold the handler.
 func testBatchUploadRefusalBoundsStalledCancelledAndOversizedBodies(t *testing.T, application *App) {
 	t.Helper()
-	finished := make(chan struct{}, 1)
+	// Each case watches its own upload's handler. The signal never blocks
+	// the handler: a case that failed before it read the signal must not hold
+	// the next case's upload (or srv.Close) until the test times out.
+	var current atomic.Pointer[chan struct{}]
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upload := r.Method == http.MethodPost && (r.URL.Path == "/api/v1/batches" || r.URL.Path == "/v1/files")
+		var finished *chan struct{}
+		if upload {
+			finished = current.Load()
+		}
 		application.http.Handler.ServeHTTP(w, r)
-		if r.Method == http.MethodPost && (r.URL.Path == "/api/v1/batches" || r.URL.Path == "/v1/files") {
-			finished <- struct{}{}
+		if finished != nil {
+			select {
+			case *finished <- struct{}{}:
+			default:
+			}
 		}
 	}))
 	defer srv.Close()
@@ -106,6 +118,8 @@ func testBatchUploadRefusalBoundsStalledCancelledAndOversizedBodies(t *testing.T
 	} {
 		for _, mode := range []string{"stalled", "stalled-chunked", "cancelled", "oversized"} {
 			t.Run(tc.path+"/"+mode, func(t *testing.T) {
+				finished := make(chan struct{}, 1)
+				current.Store(&finished)
 				const boundary = "bounded-batch-upload"
 				head := "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"bad.jsonl\"\r\n\r\nnot-json\n"
 				conn, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
@@ -169,9 +183,14 @@ func testBatchUploadRefusalBoundsStalledCancelledAndOversizedBodies(t *testing.T
 						if err != nil {
 							t.Fatalf("stalled error response: %v", err)
 						}
+						if resp.StatusCode != http.StatusBadRequest {
+							raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+							_ = resp.Body.Close()
+							t.Fatalf("a stalled refused upload answered %d %q close=%v, want 400 with %s", resp.StatusCode, raw, resp.Close, tc.code)
+						}
 						raw, err := io.ReadAll(resp.Body)
 						_ = resp.Body.Close()
-						if err != nil || resp.StatusCode != 400 || !bytes.Contains(raw, []byte(tc.code)) || !resp.Close {
+						if err != nil || !bytes.Contains(raw, []byte(tc.code)) || !resp.Close {
 							t.Fatalf("response = %d %s close=%v err=%v", resp.StatusCode, raw, resp.Close, err)
 						}
 						// Handler return is insufficient: net/http itself closes

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
@@ -39,6 +40,12 @@ func TestFailInterruptedLeavesAdmittedPendingAndThisTermsRuns(t *testing.T) {
 		run, _ := s.GetBenchmarkRun(id)
 		if run.State != want {
 			t.Errorf("%s: %q, want %q", run.Name, run.State, want)
+		}
+		if want == "failed" {
+			var p proto.BenchmarkStatus
+			if json.Unmarshal([]byte(run.Progress), &p) != nil || p.ID != id || p.State != "failed" || p.Code != BenchmarkErrorServerRestarted || p.StopReason != proto.BenchmarkStopFatal {
+				t.Errorf("inconsistent interruption %q", run.Progress)
+			}
 		}
 		if want == "failed" && (run.Error != BenchmarkErrorServerRestarted || run.EndedAt == nil) {
 			t.Errorf("%s: error %q ended %v", run.Name, run.Error, run.EndedAt)

@@ -16,7 +16,7 @@ import (
 // connection still answers 200 with failed checks inside.
 func (a *apiHandlers) testProviderConnection(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	var req struct {
@@ -48,7 +48,7 @@ func (a *apiHandlers) testProviderConnection(w http.ResponseWriter, r *http.Requ
 // secret means the stored value, as in an update.
 func (a *apiHandlers) testSavedProviderConnection(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	id := parseUint(chi.URLParam(r, "id"))

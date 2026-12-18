@@ -135,6 +135,7 @@ test("flat catalog exposes loading, success, keyboard navigation, and chip filte
   const { container } = renderList();
   assert.ok(screen.getByRole("status"));
   const importButton = screen.getByRole("button", { name: "Import Templates" });
+  assert.equal(screen.queryAllByRole("button", { name: "View template package download links" }).length, 0);
   assert.ok(importButton.classList.contains("text-fg-on-primary-action"));
   assert.equal(Boolean(importButton.querySelector('[data-slot="button-leading-icon"]')), true);
   assert.ok(screen.getByRole("button", { name: "Manage watched chips" }).classList.contains("text-fg-default"));

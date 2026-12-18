@@ -101,7 +101,7 @@ func (a *apiHandlers) deleteNode(w http.ResponseWriter, r *http.Request) {
 		a.writeNodeDeleteError(w, err)
 		return
 	}
-	a.releaseDeletedDeploymentDirs(deleted)
+	a.releaseDeletedDeploymentDirs(r.Context(), deleted)
 	// What the server keeps of the node in memory (its card checks, its
 	// session) is forgotten by the deletion's subscriber
 	// (app/node_forget.go, ADR 0138 decision 6); its entry's list memory

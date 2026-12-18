@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // gateWordCodes is the refusal code of each reason the gate and the material
@@ -198,15 +199,21 @@ func (b *businessRefusals) refuse(w http.ResponseWriter, r *http.Request, reason
 	answerNotReady(w)
 }
 
-// answerNotReady is a closed member's answer, without a reason or a count.
-// When the state passes by itself it says when to ask again: an agent's
-// connect comes back after the Retry-After instead of its growing backoff.
-// A state an operator has to end (the refusal code mark set is one that
-// persists) says nothing about when, and the agent keeps its backoff.
+// answerNotReady is a closed member's answer, without a reason or a count:
+// 503 CLUSTER_MEMBER_NOT_READY, with the refusal code mark set in the header
+// (ADR 0109 decision 15, ADR 0147 decision 2). When the state passes by
+// itself it says when to ask again: an agent's connect comes back after the
+// Retry-After instead of its growing backoff. A state an operator has to end
+// (the refusal code is one that persists) says nothing about when, and the
+// agent keeps its backoff.
 func answerNotReady(w http.ResponseWriter) {
-	w.Header().Set("Cache-Control", "no-store")
-	if !proto.RefusalPersists(w.Header().Get(businessRefusalHeader)) {
-		w.Header().Set("Retry-After", closedRetryAfter)
+	reason := w.Header().Get(businessRefusalHeader)
+	refusal := messages.Retryable(messages.ErrorClusterMemberNotReady, proto.ConnectRetryAfterSeconds*time.Second, nil, memberNotReadyText)
+	if proto.RefusalPersists(reason) {
+		refusal = messages.Persistent(messages.ErrorClusterMemberNotReady, nil, memberNotReadyText)
 	}
-	http.Error(w, "member business service is not ready", http.StatusServiceUnavailable)
+	messages.WriteRefusal(w, refusal.Because(reason))
 }
+
+// memberNotReadyText is CLUSTER_MEMBER_NOT_READY's English fallback.
+const memberNotReadyText = "member business service is not ready"

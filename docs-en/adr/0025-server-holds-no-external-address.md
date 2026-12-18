@@ -1,6 +1,6 @@
 # ADR 0025: The Server Does Not Manage Its Own External Address
 
-**Status**: Accepted
+**Status**: Accepted; decisions 1 and 2 and the second item of "Consequences" amended by [ADR 0153](0153-access-address-is-a-replicated-setting.md): the server stores at most one access address, given by an administrator and checked, used only for prefill and agent convergence
 **Date**: 2026-09-27
 
 ## Context
@@ -42,7 +42,7 @@ There is a similar issue on the serving-network side: `serving_source` requires 
 - [Configure Node Networks](../how-to/configure-networks.md): operating instructions for listen addresses and "how others connect"
 - `artifacts/archive/2026-09-27-server-address-cleanup/plan.md`: the plan and acceptance records for this change
 
-<!-- translation-source-sha256: 26c338bb3c4a11f62eee0123a3fb24d977e0b2a61b6ae0fef8aced91a973c704 # ADR 0025: The Server Does Not Manage Its Own External Address -->
+<!-- translation-source-sha256: fafc2516ff9ce75dbee84cf87973d8b47968a92bf8c533ab48faf0ebbf4af614 # ADR 0025: The Server Does Not Manage Its Own External Address -->
 
 <!-- translation-source-sha256: 1f212d0ff1e6ad0ba795510c119a18019643eb61e76400113043526ac21f467e ## Context -->
 

@@ -20,6 +20,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/provision"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 const (
@@ -307,6 +308,9 @@ func (d *Driver) doJSON(ctx context.Context, creds provider.Credentials, method,
 		if payload != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
+		// A call that is not a read is marked on the request's write ledger
+		// before it is sent (ADR 0147 decision 3 B).
+		rpccontext.MarkRequest(req)
 		resp, err := d.http.Do(req)
 		if err == nil {
 			return resp, nil

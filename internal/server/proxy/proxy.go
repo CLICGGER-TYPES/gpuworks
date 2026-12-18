@@ -20,6 +20,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -360,7 +361,13 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			p.log.Warn("proxy upstream error", "request_id", requestID(r), "method", r.Method, "path", r.URL.Path, "err", err)
+			attrs := []any{"request_id", requestID(r), "method", r.Method, "path", r.URL.Path, "err", err}
+			if cause := messages.Cause(err); cause != nil {
+				// A cluster answer's text is fixed; what the database or
+				// the network said is logged here, never sent.
+				attrs = append(attrs, "cause", cause)
+			}
+			p.log.Warn("proxy upstream error", attrs...)
 			// A detached data lane that did not reattach within the hub's wait
 			// budget is a distinct, retryable condition, not a dead upstream: the
 			// node is online and the tunnel will likely open on the very next
@@ -368,9 +375,14 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 			// short Retry-After instead of the generic 502; the retry transport
 			// (which already treats every tunnelOpenError as retryable) still gets
 			// first chance to switch to another instance when one exists.
+			// A refusal (nothing ran) answers with its own code and wait.
+			var clusterRefusal *messages.Refusal
+			isRefusal := errors.As(err, &clusterRefusal)
 			code := upstreamErrorCode(err)
 			status := gatewayErrors[code].status
-			if status == http.StatusServiceUnavailable {
+			if isRefusal {
+				status = http.StatusServiceUnavailable
+			} else if status == http.StatusServiceUnavailable {
 				w.Header().Set("Retry-After", strconv.Itoa(dataLaneUnavailableRetryAfterSeconds))
 			}
 			// RoundTrip failed before any response arrived (e.g. the tunnel
@@ -383,6 +395,10 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 				ob.upstreamFailed = true
 				ob.clientGone = r.Context().Err() != nil || errors.Is(err, context.Canceled)
 				ob.finish(err)
+			}
+			if isRefusal {
+				writeClusterRefusal(w, r, clusterRefusal)
+				return
 			}
 			writeAPIError(w, r, code, map[string]any{"detail": err.Error()})
 		},

@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -33,7 +34,9 @@ var brandingLogoTypes = []string{"image/png", "image/jpeg", "image/webp", "image
 func (a *apiHandlers) getBranding(w http.ResponseWriter, r *http.Request) {
 	b, err := a.d.Store.ReadBranding()
 	if err != nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorBrandingUnavailable, "branding could not be read; retry in a moment", nil)
+		// A read that failed ran nothing: a refusal (ADR 0147 decision 2),
+		// with the code and no Retry-After, as before.
+		writeErr(w, http.StatusServiceUnavailable, messages.Persistent(ErrorBrandingUnavailable, nil, "branding could not be read; retry in a moment").Wrapping(err))
 		return
 	}
 	writeBranding(w, b)
@@ -64,7 +67,7 @@ func (a *apiHandlers) patchBranding(w http.ResponseWriter, r *http.Request) {
 	}
 	b, err := a.d.Store.ReadBranding()
 	if err != nil {
-		writeErr(w, settingsStoreErrorStatus(a.d.Store.RuntimeBackend(), err), err)
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	for _, f := range []struct {

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 )
@@ -201,7 +203,8 @@ func apiErrorBody(code string, params map[string]any, status int) []byte {
 
 // writeAPIError answers r with the gateway error code and its params, and
 // names the request in X-Request-ID when no earlier step did. It is the only
-// writer of the gateway's own errors.
+// writer of the gateway's own errors; a cluster refusal, whose code is the
+// refusal's, goes through writeClusterRefusal.
 func writeAPIError(w http.ResponseWriter, r *http.Request, code string, params map[string]any) {
 	if w.Header().Get("X-Request-ID") == "" {
 		w.Header().Set("X-Request-ID", requestID(r))
@@ -209,6 +212,34 @@ func writeAPIError(w http.ResponseWriter, r *http.Request, code string, params m
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(gatewayErrors[code].status)
 	_, _ = w.Write(append(apiErrorBody(code, params, 0), '\n'))
+}
+
+// writeClusterRefusal answers r with a messages.Refusal in the gateway's
+// error body: 503, its code, params and English text, Retry-After when it is
+// retryable and the refusal header when it names a reason, taken from the
+// type as the management API's messages.WriteRefusal takes them (ADR 0147
+// decision 2).
+func writeClusterRefusal(w http.ResponseWriter, r *http.Request, refusal *messages.Refusal) {
+	if w.Header().Get("X-Request-ID") == "" {
+		w.Header().Set("X-Request-ID", requestID(r))
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	if seconds := refusal.RetryAfterSeconds(); seconds > 0 {
+		h.Set("Retry-After", strconv.Itoa(seconds))
+	} else {
+		h.Del("Retry-After")
+	}
+	if refusal.Reason != "" {
+		h.Set(proto.RefusalHeader, refusal.Reason)
+	} else {
+		h.Del(proto.RefusalHeader)
+	}
+	body := messages.GatewayError{Message: refusal.Error(), Type: typeServer, Code: refusal.Code(), Params: refusal.Params()}.Body()
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write(append(body, '\n'))
 }
 
 // writeRefusal answers r with e.

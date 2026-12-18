@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // stopRun is the one stop/drain order for cancellation and listener failure.
@@ -121,10 +124,9 @@ func trackRunRequests(ctx context.Context, next http.Handler) (http.Handler, fun
 
 // answerStopping refuses a request that arrives while the server stops. A
 // restart or another member serves soon, so it says when to ask again, as a
-// closed member does.
+// closed member does, in the one shape of a refusal: CLUSTER_MEMBER_NOT_READY
+// with the refusal code stopping (ADR 0147 decision 2, ADR 0109 decision 15).
 func answerStopping(w http.ResponseWriter) {
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set(businessRefusalHeader, refusalStopping)
-	w.Header().Set("Retry-After", closedRetryAfter)
-	http.Error(w, "server is stopping", http.StatusServiceUnavailable)
+	messages.WriteRefusal(w, messages.Retryable(messages.ErrorClusterMemberNotReady, proto.ConnectRetryAfterSeconds*time.Second, nil,
+		"server is stopping").Because(refusalStopping))
 }

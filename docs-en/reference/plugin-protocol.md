@@ -431,7 +431,7 @@ Every `gwx/1` error, in both directions, and every product error a plugin route 
 | `reason` | A handling class independent of the code, closed within major 1: `invalid_argument`, `permission_denied`, `not_found`, `failed_precondition`, `conflict`, `busy`, `unavailable`, `unsupported`, `cancelled`, `deadline_exceeded`, `internal` |
 | `retry_after_ms` | A suggested retry delay, 0–86400000, only with `busy` and `unavailable` |
 
-The HTTP status of an error response follows its `reason` (`extapi.StatusForReason`): `invalid_argument` 400, `permission_denied` 403, `not_found` 404, `conflict` 409, `failed_precondition` 412, `busy` 429, `cancelled` 499, `unsupported` 501, `unavailable` 503, `deadline_exceeded` 504, `internal` 500. Readers go by the body; the status only lets a generic HTTP client tell success from failure and retry from refusal.
+The HTTP status of an error response follows its `reason` (`extapi.StatusForReason`): `invalid_argument` 400, `permission_denied` 403, `not_found` 404, `conflict` 409, `failed_precondition` 412, `busy` 429, `cancelled` 499, `unsupported` 501, `unavailable` 503, `deadline_exceeded` 504, `internal` 500. Readers go by the body; the status only lets a generic HTTP client tell success from failure and retry from refusal. The server passes a plugin route's error to the client with this status unchanged, an `unavailable` 503 included: it is the plugin's statement that the request did not run (see [extensions](../dev/extensions.md)).
 
 A plugin that finds, during the handshake, no version of a capability it cannot run without in the server's `offer` (or none within the range it speaks) refuses `initialize` with `PLUGIN_CAPABILITY_MISSING`:
 
@@ -767,7 +767,7 @@ From the repository root, `make test-extapi` runs the format check, vet and test
 
 <!-- translation-source-sha256: eabd0bccfa1774a64d2317ce2dd8499c6d2fbd18f686f7745f6245acd6dd5b5b ## Route requests and the principal -->
 
-<!-- translation-source-sha256: 2b3ff811a753947e0540897fb65172f852c291cb8a7d04b13b3de943f2e8eac9 ## Health and errors -->
+<!-- translation-source-sha256: 8b15c670cab8a8aaa66a05086f28ddf497f749e8ed599f973e6c28ae6b2e7cbd ## Health and errors -->
 
 <!-- translation-source-sha256: 93722f818870ffa714f7dec647d64496ed65658396e76f6bbf47203c624e0e17 ## Pushes and acknowledgements -->
 

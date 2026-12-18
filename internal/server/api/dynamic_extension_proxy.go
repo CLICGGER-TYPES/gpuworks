@@ -114,6 +114,13 @@ func (e *dynamicEndpoint) serve(w http.ResponseWriter, r *http.Request, c Dynami
 		writeProductError(w, status, messages.ErrorRequestTooLarge, "the request body is larger than this route takes", map[string]any{"max_bytes": route.MaxBody})
 		return
 	}
+	// The request's write ledger opens innermost, where the request is
+	// forwarded: a refusal written by the checks above stands, as on a
+	// compiled route (ADR 0147 decision 3 B). Every plugin route of a
+	// method shares one ledger route, whose refusals before work are the
+	// plugin host's (refusalsBeforeWork).
+	r, end := beginLedger(w, r, pluginLedgerRoute(r.Method))
+	defer end()
 	// A stream's timeout bounds the wait for its headers (the plugin host
 	// holds it to that); its body runs until it goes idle.
 	ctx, cancel := context.WithTimeout(r.Context(), route.Timeout)
@@ -134,6 +141,12 @@ func (e *dynamicEndpoint) serve(w http.ResponseWriter, r *http.Request, c Dynami
 		return
 	}
 	c.RequestID = middleware.GetReqID(r.Context())
+	// The plugin host marks the call on the request's write ledger right
+	// before it sends it, once the plugin runs and has a slot for it, so a
+	// refusal before that (PLUGIN_UNAVAILABLE, PLUGIN_BUSY) stands (ADR
+	// 0147 decisions 2 and 3 B). It marks every method: a plugin route
+	// declares no effect of its own. A 503 the plugin answers itself is
+	// passed on unchanged (passProductError).
 	resp, err := e.ext.Forward(ctx, route, out, c)
 	if err == nil && resp != nil {
 		// What the audit line records if the response aborts after its
@@ -163,6 +176,14 @@ func (e *dynamicEndpoint) requireFeature(w http.ResponseWriter, r *http.Request,
 		return access, false
 	}
 	return access, true
+}
+
+// pluginLedgerRoute is the route a plugin route with method is registered
+// under in the write ledger's tables: one for every plugin route of that
+// method, since what the plugin host refuses before it sends does not
+// depend on the route.
+func pluginLedgerRoute(method string) string {
+	return method + " /api/v1" + extensionRoot + "/{plugin}/*"
 }
 
 func isReadMethod(m string) bool {

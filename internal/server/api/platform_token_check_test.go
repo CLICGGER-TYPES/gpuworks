@@ -37,7 +37,9 @@ func failPlatformTokenReads(t *testing.T, st *store.Store) *atomic.Bool {
 }
 
 const (
-	platformTokenUncheckedBody = `{"code":"SERVICE_UNAVAILABLE","error":"the service cannot answer right now; send the request again"}` + "\n"
+	// A refusal before the handler, retryable, in the refusal's one shape
+	// (ADR 0147 decision 3 A: the body carries retry).
+	platformTokenUncheckedBody = `{"code":"SERVICE_UNAVAILABLE","error":"the service cannot answer right now; send the request again","retry":true}` + "\n"
 	authenticationRequiredBody = `{"code":"AUTHENTICATION_REQUIRED","error":"authentication required"}` + "\n"
 )
 

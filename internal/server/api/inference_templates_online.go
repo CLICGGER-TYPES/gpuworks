@@ -39,13 +39,6 @@ func (a *apiHandlers) templateChannels(w http.ResponseWriter, r *http.Request) {
 	}
 	// This endpoint must work on the first boot of an air-gapped server.
 	choices := dto.TemplateChannels{Channels: distribution.Channels, DefaultChannel: selected}
-	for _, channel := range choices.Channels {
-		publication := a.knownTemplatePublication(channel)
-		catalog, urls := a.d.Outside.channel().TemplateDownload(channel, publication)
-		if len(urls) > 0 && catalog.SchemaVersion <= inferencecatalog.PackageSchemaVersion {
-			choices.Downloads = append(choices.Downloads, dto.TemplateDownload{Channel: channel, Version: catalog.Version, SHA256: catalog.SHA256, URLs: urls})
-		}
-	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	writeJSON(w, http.StatusOK, choices)
 }
@@ -61,19 +54,6 @@ type onlineCatalogCache struct {
 func (a *apiHandlers) templateChannel(channel string) *onlineCatalogCache {
 	entry, _ := a.onlineCatalogs.LoadOrStore(channel, &onlineCatalogCache{slot: make(chan struct{}, 1)})
 	return entry.(*onlineCatalogCache)
-}
-
-// Offline links can use the latest local observation from either path.
-// Neither a probe nor an in-flight download should delay this endpoint.
-func (a *apiHandlers) knownTemplatePublication(channel string) *distribution.TemplateCatalog {
-	fetched, err, at, _ := a.templateChannel(channel).index.TryCached(channel)
-	if update, updateErr, checked, ok := a.updates.TryCached(channel); ok && checked.After(at) {
-		fetched, err = update, updateErr
-	}
-	if err != nil || fetched == nil {
-		return nil
-	}
-	return fetched.Index.TemplateCatalog
 }
 
 // Each channel retains one immutable result. A different signed publication

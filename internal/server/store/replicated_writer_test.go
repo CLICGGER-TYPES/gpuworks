@@ -243,8 +243,16 @@ func TestStoreHasNoUnreviewedWayAroundTheGuardedPool(t *testing.T) {
 		// one state and a file is never named by one read and missed by the
 		// next. Every call in it is a SELECT; on a member it is a readOnlyTx,
 		// which refuses every write, so it takes no writer and leaves the
-		// check of writes as it is.
-		`sql\.TxOptions\{ReadOnly: true\}`: {"uxstore/named_ids.go": 1, "store/closed_cluster_discovery_dqlite.go": 1, "store/uninstall_inventory.go": 1, "store/backup_sqlite_schema.go": 1, "cluster/quorum_snapshot.go": 1, "store/legacy_joined_runtime_dqlite.go": 1, "store/material_read_tx_dqlite.go": 1},
+		// check of writes as it is. And the session lookup behind a
+		// management sign-in, a pure read on a readOnlyTx, so a route that
+		// checks its sign-in again stays a read route (ADR 0147 decision 3 B).
+		// And two more pure reads for the same reason: MFAChallengeAccount
+		// (a Find on the tenant's MFA challenges and a First on its users),
+		// so a sign-in's second step refuses before any work, and
+		// SharingDeployments (a SELECT of the sharing deployments' versions
+		// and a Find of their rows), so a read route that plans from it stays
+		// one.
+		`sql\.TxOptions\{ReadOnly: true\}`: {"store/session.go": 1, "store/account_mfa_challenge.go": 1, "store/yield_policy.go": 1, "uxstore/named_ids.go": 1, "store/closed_cluster_discovery_dqlite.go": 1, "store/uninstall_inventory.go": 1, "store/backup_sqlite_schema.go": 1, "cluster/quorum_snapshot.go": 1, "store/legacy_joined_runtime_dqlite.go": 1, "store/material_read_tx_dqlite.go": 1},
 		// Every Store on a cluster's database. Those bound to the member's key
 		// are checked: the runtime, a joined member, the legacy joined runtime
 		// and the join's authorization refresher. The others are offline tools

@@ -138,7 +138,7 @@ func TestCandidateRemoteMaterialSetsSecondSourceFailures(t *testing.T) {
 	}
 }
 
-func TestCandidateRemoteMaterialSetsPreserveBatchAndLargeGET(t *testing.T) {
+func TestCandidateRemoteMaterialSetsPreserveBatchAndLargeProbe(t *testing.T) {
 	for _, shape := range []string{"count", "aggregate-bytes", "large-shared"} {
 		t.Run(shape, func(t *testing.T) {
 			f := newCandidateRemoteSetFixture(t, 7)
@@ -181,9 +181,12 @@ func TestCandidateRemoteMaterialSetsPreserveBatchAndLargeGET(t *testing.T) {
 				t.Fatalf("requests=%d want%d: %v", len(requests), want, requests)
 			}
 			for _, request := range requests {
-				if len(request) == 1 && request[0].Bytes == 0 {
+				if len(request) == 1 && request[0].Bytes <= 0 {
+					if request[0].Bytes == 0 {
+						t.Fatal("the proof read a file too large for a batch back with a GET")
+					}
 					if shape != "large-shared" || request[0].Digest != files[0].Digest {
-						t.Fatal("unexpected GET")
+						t.Fatal("unexpected probe")
 					}
 					continue
 				}

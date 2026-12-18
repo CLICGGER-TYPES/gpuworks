@@ -1,14 +1,21 @@
 package api
 
+import "context"
+
 // NodeSync separates the full desired-state replay a request waits for from
-// the ones it only asks for. SyncNode replays to one node and returns when it
-// is written; RequestSync and RequestNetworkSync schedule a replay (full, or of
+// the ones it only asks for. SyncNodeContext replays to one node and returns
+// when it is written, marked on the request's write ledger before it is sent
+// (ADR 0147 decision 3 B), which is why it takes the request's context; RequestSync and RequestNetworkSync schedule a replay (full, or of
 // the network policy alone) on the node's own coalescing worker and return at
 // once. A change that reaches many nodes asks: saving it must not wait on every
 // agent's control stream in turn. A change for one node may wait for it, and
 // does where the caller reports the result or orders a later step after the
 // replay.
 type NodeSync interface {
+	SyncNodeContext(ctx context.Context, uuid string) error
+	// SyncNode is SyncNodeContext without a request: it marks nothing. Only
+	// the deployment service, whose use cases take no context, is handed it;
+	// a handler calls SyncNodeContext.
 	SyncNode(uuid string) error
 	RequestSync(uuid string)
 	RequestNetworkSync(uuid string)

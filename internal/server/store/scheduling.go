@@ -32,7 +32,8 @@ func (s *Store) WithSchedulingTx(ctx context.Context, fn func(*SchedulingTx) err
 	ctx, cancel := context.WithTimeout(ctx, schedulingTransactionTimeout)
 	defer cancel()
 	if err := s.rejectKnownRemoteSchedulingLeader(ctx); err != nil {
-		return err
+		// Another member leads scheduling: nothing was sent.
+		return clusterAnswer(phaseBegin, err)
 	}
 	epoch, err := s.observedSchedulingGeneration(ctx)
 	if err != nil {

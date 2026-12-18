@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"slices"
 	"sync"
 	"time"
@@ -63,7 +64,9 @@ func (s *Store) SetDeploymentYieldPolicy(id uint, p yieldpolicy.Policy) error {
 // each (updated_at as stored, which every write the store makes to a
 // deployment sets; compared for being the same, never for order) and reads
 // the rows only when that differs from what it keeps, or when the rows are
-// older than sharingMaxAge.
+// older than sharingMaxAge. The look is a read-only transaction: it commits
+// nothing, so a read route that plans from it stays one (ADR 0147 decision
+// 3 B).
 func (s *Store) SharingDeployments() ([]Deployment, error) {
 	var generation uint64
 	if s.Bus != nil {
@@ -90,7 +93,7 @@ func (s *Store) SharingDeployments() ([]Deployment, error) {
 		}
 		where, args := sharingDeploymentWhere()
 		return acrossTenants(tx).db.Model(&Deployment{}).Where(where, args...).Order("id").Find(&out).Error
-	})
+	}, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}

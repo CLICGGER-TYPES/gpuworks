@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"time"
 
@@ -66,7 +67,9 @@ func (t *TenantStore) endMFAChallengesTx(tx *gorm.DB, id uint) error {
 
 // MFAChallengeAccount reads the account a ticket of the tenant signs in, for
 // the sign-in throttle to name it before the code is checked:
-// ErrMFAChallengeInvalid for a ticket that is unknown or expired.
+// ErrMFAChallengeInvalid for a ticket that is unknown or expired. It is a
+// read-only transaction: it commits nothing, so a refusal the second step
+// answers after it still comes before any work (ADR 0147 decision 3 B).
 func (t *TenantStore) MFAChallengeAccount(ticket string, now time.Time) (*User, error) {
 	var u *User
 	err := t.reader().Transaction(func(tx *gorm.DB) error {
@@ -80,7 +83,7 @@ func (t *TenantStore) MFAChallengeAccount(ticket string, now time.Time) (*User, 
 		}
 		u = &row
 		return nil
-	})
+	}, &sql.TxOptions{ReadOnly: true})
 	return u, err
 }
 

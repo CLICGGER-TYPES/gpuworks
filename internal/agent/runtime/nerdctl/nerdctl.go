@@ -12,14 +12,12 @@ package nerdctl
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"os/exec"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +35,9 @@ const Namespace = "gpuworks"
 // Driver runs containers via `nerdctl -n <namespace>`.
 type Driver struct {
 	ns string
+	// Only the standalone driver launches workloads itself. A delegated
+	// image store cannot substitute a digest in another launcher.
+	runsContainers bool
 	// authDir is where a pull's private registry login is written; "" is the
 	// system temp directory.
 	authDir string
@@ -46,11 +47,11 @@ type Driver struct {
 }
 
 // New returns a nerdctl driver pinned to the GPUWorks namespace.
-func New() *Driver { return &Driver{ns: Namespace} }
+func New() *Driver { return &Driver{ns: Namespace, runsContainers: true} }
 
 // NewInNamespace returns a driver pinned to another containerd namespace.
-// The Kubernetes runtime uses it for kubelet's "k8s.io" namespace, where the
-// images its pods run from must live. Local imports also inspect their source here.
+// The Kubernetes runtime and local imports use this as an image store.
+// Only the original reference is usable by an external launcher.
 func NewInNamespace(ns string) *Driver { return &Driver{ns: ns} }
 
 // WithAuthDir makes pulls write their private registry login under dir
@@ -86,18 +87,17 @@ func (d *Driver) Detect(ctx context.Context) (bool, error) {
 
 // ImageExists reports whether the image is present locally.
 func (d *Driver) ImageExists(ctx context.Context, image string) (bool, error) {
-	slog.Debug("runtime command", "runtime", "nerdctl", "args", commandlog.Argv([]string{"-n", d.ns, "image", "inspect", image}))
-	out, err := exec.CommandContext(ctx, "nerdctl", "-n", d.ns, "image", "inspect", image).CombinedOutput()
+	out, stderr, err := d.imageInspectOutput(ctx, image)
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	if err == nil {
-		return true, nil
+	if err != nil {
+		return d.checkImageFailure(ctx, image, string(out), stderr, err)
 	}
-	if cliNoSuchImage(string(out)) {
-		return false, nil
+	if stderr != "" && !cliImageHasConsistentID(out) {
+		return false, fmt.Errorf("nerdctl image inspect returned missing or inconsistent image IDs: %s", tailOutput(stderr, 400))
 	}
-	return false, fmt.Errorf("nerdctl image inspect: %w: %s", err, strings.TrimSpace(string(out)))
+	return true, nil
 }
 
 // RemoveImage deletes a local image in the gpuworks namespace. containerd
@@ -126,29 +126,8 @@ func (d *Driver) InspectImage(ctx context.Context, image string) (runtime.ImageI
 // dockercompat mode converts this same selected config, so native mode does not
 // change the platform selection. A Run --platform override is not applied here.
 func (d *Driver) inspectImage(ctx context.Context, image string) (runtime.ImageInspection, string, error) {
-	out, err := d.output(ctx, 10*time.Second, "image", "inspect", "--mode=native", "--format", "{{json .}}", image)
+	raw, err := d.nativeImageConfig(ctx, image)
 	if err != nil {
-		if ctx.Err() == nil && cliAnswered(err) && cliNoSuchImage(out) {
-			return runtime.ImageInspection{}, "", fmt.Errorf("nerdctl image inspect: %w: %s", runtime.ErrImageNotFound, strings.TrimSpace(out))
-		}
-		if ctx.Err() == nil && cliAnswered(err) && cliPermissionDenied(out) {
-			return runtime.ImageInspection{}, "", fmt.Errorf("nerdctl image inspect: %w: %s", runtime.ErrPermissionDenied, strings.TrimSpace(out))
-		}
-		return runtime.ImageInspection{}, "", err
-	}
-	// nerdctl's `image inspect --format {{json .}}` prints one JSON object per
-	// matching image on its own line (not a JSON array like `docker image
-	// inspect`); take the first line for the requested reference.
-	line := strings.TrimSpace(out)
-	// nerdctl 2.x can return success with no formatted objects for a missing tag.
-	if line == "" {
-		return runtime.ImageInspection{}, "", runtime.ErrImageNotFound
-	}
-	if i := strings.IndexByte(line, '\n'); i >= 0 {
-		line = line[:i]
-	}
-	var raw nativeImageInspection
-	if err := json.Unmarshal([]byte(line), &raw); err != nil {
 		return runtime.ImageInspection{}, "", err
 	}
 	// nerdctl resolves image IDs against the target (manifest/index) digest.
@@ -353,14 +332,7 @@ func (d *Driver) RunningContainers(ctx context.Context) ([]string, error) {
 // runtime.DefaultRunTimeout fails the launch; its container is removed once the
 // CLI returns (see runtime.RunDetached).
 func (d *Driver) Run(ctx context.Context, spec runtime.WorkloadSpec) (string, error) {
-	_, target, err := d.inspectImage(ctx, spec.Image)
-	if err != nil {
-		// Observation is optional; a failed read must not prevent nerdctl from
-		// following its normal image lookup/pull and launch behavior.
-		slog.Warn("cannot record container image identity", "runtime", "nerdctl", "image", spec.Image, "err", err)
-	} else {
-		spec.DockerArgs = append(slices.Clone(spec.DockerArgs), "--label", imageTargetLabel+"="+target)
-	}
+	spec = d.prepareRunImage(ctx, spec)
 	return runtime.RunDetached(ctx, runtime.DetachedRun{
 		CLI: "nerdctl", Args: d.buildRunArgs(spec), Name: spec.Name, Remove: d.Remove,
 		Timeout: runTimeout, AbandonGrace: abandonGrace,

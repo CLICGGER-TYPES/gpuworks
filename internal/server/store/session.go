@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"time"
 
@@ -66,13 +68,21 @@ func (s *Store) CreateManagementSession(user *User, idleTTL, maxTTL time.Duratio
 // whatever status-update write was in flight (see Store.readDB). WAL readers
 // see every committed revocation, so nothing is served stale.
 func (s *Store) ManagementSessionByHash(hash string) (*User, *ManagementSession, error) {
+	return s.ManagementSessionByHashContext(context.Background(), hash)
+}
+
+// ManagementSessionByHashContext is ManagementSessionByHash on ctx, the
+// request's. It is a read-only transaction: it commits nothing, so a route
+// handler that checks its sign-in again (the console's own account, the
+// event stream's re-checks) stays a read route (ADR 0147 decision 3 B).
+func (s *Store) ManagementSessionByHashContext(ctx context.Context, hash string) (*User, *ManagementSession, error) {
 	var user *User
 	var session *ManagementSession
-	err := s.reader().Transaction(func(tx *gorm.DB) error {
+	err := s.reader().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
 		user, session, err = managementSessionByHash(tx, hash, time.Now().UTC())
 		return err
-	})
+	}, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, nil, err
 	}

@@ -93,6 +93,10 @@ func readBackRefusalCase(t *testing.T, n int, answer func(http.ResponseWriter), 
 			reads++
 			answer(w)
 			return
+		case r.Method == http.MethodHead:
+			// The proof's probe of a file too large for a batch.
+			answer(w)
+			return
 		case r.Method == http.MethodPost:
 			uploads++
 		}
@@ -124,9 +128,11 @@ func readBackRefusalCase(t *testing.T, n int, answer func(http.ResponseWriter), 
 	}
 
 	// The proof reads the same way: a refusal without a verdict casts no
-	// vote. A file too large for a batch is read alone, and there anything
-	// else fails the vote, except a 404 saying the member holds no copy,
-	// which is no verdict to the proof. (The batch read counts any 503 as no
+	// vote. A file too large for a batch is probed alone with a HEAD, and
+	// there anything else fails the vote, except a 404, which is no verdict
+	// to the proof: a HEAD answer has no body, so the holder's 404 is no vote
+	// whether it lacks the copy or holds one that differs (ADR 0109 decision
+	// 10, amendment of 2026-12-12). (The batch read counts any 503 as no
 	// answer, so only its refusals without a verdict are asserted.)
 	if n == 1 {
 		err = verifyCandidateRemoteReplica(t.Context(), f.client, peer.URL, items[0].Digest, items[0].Bytes, 7)

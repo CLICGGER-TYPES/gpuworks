@@ -48,7 +48,7 @@ func (a *apiHandlers) deleteBenchmark(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if run.LoadOrigin != "server" && a.d.NodeSync != nil {
-		_ = a.d.NodeSync.SyncNode(run.LoadOrigin)
+		_ = a.d.NodeSync.SyncNodeContext(r.Context(), run.LoadOrigin)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -29,6 +29,8 @@ For external endpoints, prepare the address, model name, and required API key. S
 3. In **Configure Load**, select a **Dataset** and enter the applicable input / output lengths, concurrency list or arrival rates, and requests per point.
    To import a dataset, first upload JSONL (up to 5 MiB). Multi-turn conversations send requests in session order, and the output length is an upper limit. Each sample is converted to the conversation format the benchmark carries;
    plain-text and `prompt` lines grow a lot in that conversion, and when the converted dataset is larger than a benchmark takes, the import reports `BENCHMARK_DATASET_TOO_LARGE` (with the sample and byte counts): import fewer samples.
+   When creating random token-length workloads through the API, explicit `search.isl` / `search.osl` dimensions take precedence; omitted dimensions use `dataset.input_tokens` / `dataset.output_tokens`, then product defaults. Multi-turn corpus input comes from the corpus, imported lengths come from each sample, and Agentic uses its own mean input and output budget per turn.
+   Report lengths identify their source and prefer recorded point targets. Without point targets, they describe only the stored search or dataset configuration, which does not prove actual token counts.
    Random token-length and Agentic datasets require a loadable tokenizer. **Automatic** tries, in order: the inference service's own tokenize endpoints
    (`/v1/tokenize` and `/v1/detokenize` through the gateway, which a server-origin evaluation of a managed deployment reaches through the console playground's routes of the same names, under the same rules; for an instance reached directly or an external endpoint, under `/v1` first and then at the root, the only place vLLM serves them; served by vLLM and SGLang and on by default for a deployment; sampling uses the engine's tokenizer, so lengths match the engine's count whatever the tokenizer format),
    the `tokenizer.json` or `tiktoken.model` already on the target machine, then the tokenizer repository explicitly declared by the template; without that declaration, it uses the weight repository.
@@ -175,7 +177,7 @@ images, and startup arguments. Configuration values cannot substitute for logs o
 
 <!-- translation-source-sha256: f9739b38f9f61cd86aadbd5a826ad69c9d2be2d06af88ef48c6ce0da975faf06 # Run Evaluations and Interpret Reports -->
 
-<!-- translation-source-sha256: 2b69628058eb31fa1f0cc757a93a56ed4cdfcb818771f61ea570a0de4254a7f9 ## Create and Complete an Evaluation Run -->
+<!-- translation-source-sha256: 2d0ee473bb7628f37bd6f461757acc087abeeb9d56a2ef33f5a8cc950ffcb504 ## Create and Complete an Evaluation Run -->
 
 <!-- translation-source-sha256: 31e536c2a0ab236e8edb522663d6ea858d86f46947b21739891a061b81312a0e ## Metric Definitions -->
 

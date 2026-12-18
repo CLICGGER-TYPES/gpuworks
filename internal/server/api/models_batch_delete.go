@@ -78,7 +78,7 @@ func (a *apiHandlers) batchDeleteModels(w http.ResponseWriter, r *http.Request) 
 				}
 				item.DeletedDeployments = append(item.DeletedDeployments, dto.ModelDeploymentRef{ID: dep.ID, Name: dep.Name})
 			}
-			a.releaseDeletedDeploymentDirs(o.Deployments)
+			a.releaseDeletedDeploymentDirs(r.Context(), o.Deployments)
 		case errors.Is(o.Err, store.ErrNotFound):
 			item.Status = dto.ModelBatchNotFound
 			result.NotFound++

@@ -78,6 +78,56 @@ func TestCancelDownloadAPIErrors(t *testing.T) {
 	}
 }
 
+func TestCancelDownloadAPIOptionalBodyUsesDefaultStorage(t *testing.T) {
+	for _, body := range []string{"", " \n\t", "{}"} {
+		t.Run(fmt.Sprintf("body=%q", body), func(t *testing.T) {
+			r := newSaveToRig(t)
+			isDefault := true
+			if _, err := r.st.UpdateStorage(r.nfs.ID, store.StoragePatch{IsDefault: &isDefault}); err != nil {
+				t.Fatal(err)
+			}
+			row, err := r.st.PrepareModelDownload(store.FileRef{ModelID: r.model.ID, StorageID: r.nfs.ID}, "org/model")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+			req = req.WithContext(chiRouteContext(req.Context(), map[string]string{"id": fmt.Sprint(r.model.ID)}))
+			rec := httptest.NewRecorder()
+			r.h.cancelModelDownload(rec, req)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"canceled"`) {
+				t.Fatalf("default-storage cancellation = %d %s", rec.Code, rec.Body.String())
+			}
+			got, err := r.st.ModelFileByID(row.ID)
+			if err != nil || got.State != proto.MFCanceled {
+				t.Fatalf("download persisted as %+v, err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestCancelDownloadAPIInvalidBodyDoesNotCancel(t *testing.T) {
+	for _, body := range []string{`{`, `{"storage_id":"bad"}`, `{"unknown":1}`, `{} {}`} {
+		t.Run(body, func(t *testing.T) {
+			r := newSaveToRig(t)
+			row, err := r.st.PrepareModelDownload(store.FileRef{ModelID: r.model.ID, StorageID: r.nfs.ID}, "org/model")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+			req = req.WithContext(chiRouteContext(req.Context(), map[string]string{"id": fmt.Sprint(r.model.ID)}))
+			rec := httptest.NewRecorder()
+			r.h.cancelModelDownload(rec, req)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":`) || strings.Contains(rec.Body.String(), "EOF") {
+				t.Fatalf("invalid body response = %d %s", rec.Code, rec.Body.String())
+			}
+			got, err := r.st.ModelFileByID(row.ID)
+			if err != nil || got.State != row.State || got.TransferID != row.TransferID {
+				t.Fatalf("invalid request changed download: %+v, err=%v", got, err)
+			}
+		})
+	}
+}
+
 func TestCancelDownloadRouteRequiresAuthenticationAndPost(t *testing.T) {
 	rig := newTokenRig(t)
 	t.Cleanup(func() { _ = rig.st.Close() })

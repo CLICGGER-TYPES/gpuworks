@@ -725,11 +725,11 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `deploy.go` `SetDeploymentHealthCheck`（c）：按 id 改健康检查；调用方按 id 读出了部署。
 - `deploy.go` `SetDeploymentPlacement`（c）：PD 部署按角色缩容时按 id 改放置，只在存的放置仍是调用方读到的那个时写；调用方按 id 读出了部署。
 - `deploy.go` `SetDeploymentRoutingPolicy`（c）：按 id 改路由策略；调用方按 id 读出了部署。
-- `deploy.go` `SetDeploymentState`（c）：按 id 改部署的目标状态；调用方按 id 读出了部署。
 - `deploy.go` `SetDeploymentTokenize`（c）：按 id 开关 tokenize；调用方按 id 读出了部署。
 - `deploy.go` `UpdateDeploymentLaunchConfig`（c）：启动时规范化部署的启动配置。
 - `deploy.go` `UpdateInstanceDesiredState`（c）：controller 按 uuid 改实例的目标状态。
 - `deploy.go` `addPhaseSummary`（c）：agent 上报写事件前读同一实例上一段的事件。
+- `deploy_request_writes.go` `SetDeploymentStateContext`（c）：按 id 改部署的目标状态，语句带调用方的 context（`deploy.go` 的 `SetDeploymentState` 是它不带请求的形式）；调用方按 id 读出了部署。
 - `deployment_tenant.go` `deploymentTenant`（c）：平台流程在部署下写行之前读出部署的租户，再经该租户的句柄写（决策 6）。
 - `deployment_tenant.go` `deploymentTenants`（c）：读出一批部署各自的租户：平台流程在部署下写行之前（同上）、只点名调用方租户的拒绝与时间线（删除模型文件时的 `MODEL_IN_USE`，让位给别的租户时的时间线去名），以及补用量时取请求的租户。
 - `deploy.go` `scheduleEvent`（c）：controller 与 AI 助手的上下文读部署最早、最新的调度事件。
@@ -1941,6 +1941,8 @@ grep -cE '^[[:space:]]+"[a-z_]+": +handoverGap\(' internal/server/app/leader_han
 `card_health`、`usage_report`、`notices`、`batches`、`usage_rollup`、`usage_backfill`、`extension_plugins`、
 `extension_scheduling_holds`、`replicated_settings_seed`（只在集群上注册，未合入主线前按 14 记的初值没有数到它）；有行的 5 个是 `controller`、`automation`、`health_checks`、`benchmarks`、`debug_session`（T1）。
 
+- 放宽 `leader_workers_without_handover_cell` 15→16（GWKS-1179）：新的只在 leader 上的工作者 `database_steps` 在任期开始时做每个数据库只做一次的数据改写（[ADR 0151](../docs/adr/0151-start-steps-in-a-cluster.md) 决策 5）；每一步是一个带完成记录的事务，换主时没有在途的工作可交接，矩阵行证明不了什么，任期里的执行由 `TestALeaderTermRunsTheDatabaseStepsAGenerationSkips` 验证；回落条件：交接矩阵有一行在换主前后留下待做的数据改写并检查新 leader 做完时，改成该行并降回 15
+
 每给一个工作者补上矩阵行，同一个改动里把它从缺口改成行并把限额降 1。看不到的：一项一行的写法之外（多行、换了函数名）
 不会被数到，测试要求每个工作者有且只有一项，换写法要在评审里拦。
 
@@ -2048,6 +2050,66 @@ awk '/^var deleteRegistryPending = \[\]string\{/ {inside=1; next}
 
 初值 69：store 迁移出的表里，节点、部署、实例三种资源的表与 `tablesNoDeletionOwns`（两张迁移记录表、只由推送状态写入与删除的计数上限：推送替换或清空、属主卸载时删除，租户从不删除；调试会话记录：不指向节点、部署或实例，只由写入方 `OpenDebugSession` 删去最旧的）之外的全部。看不到的：扩展经 `store.MigrationSet`
 在自己的命名空间里建的表不在测试用的 store 里，不在本测试的范围内。
+
+### read_routes_excluded_for_a_missing_fixture（初值 74，2026-12-10）
+
+意图：效果为 `read` 的路由（`internal/server/api/route_effects.go`）要么是读路由（`route_ledger.go` 的 `readRoutes`，
+`TestReadRoutesSendNothing` 证明它在台账里什么也没发出），要么在 `internal/server/api/read_route_exclusions_test.go` 的
+`readRouteExclusions` 里写明原因。不是读路由的路由，处理器内的拒绝一律是 500 `CLUSTER_WRITE_OUTCOME_UNKNOWN`
+（[ADR 0147](../docs/adr/0147-one-cluster-refusal-and-console-reconnect.md) 决策 3 B）：答复保守、不会错，但控制台会把一次读当成
+「可能已经保存」。原因里有三种只是扫测的夹具缺东西（`exDependency`：没接的依赖；`exAgent`：要连上的 agent 或 SSH；
+`exOutbound`：服务器之外的 URL），补上夹具路由就能进读路由；另几种（会写、会发改变东西的 RPC、登录步骤、不开台账、数据面）是路由本身的性质。
+本预算计前三种的条目，单位是**路由**，只减不增：新的读效果路由不能靠「夹具没有」免费留在清单上，只能补夹具进读路由，
+或者确实是路由本身的性质、换成对应的原因（换原因要在评审里单独核对）。
+
+```sh
+awk '/^var readRouteExclusions = map\[string\]string\{/ {inside=1; found=1; next}
+     inside && /^\}/ {inside=0}
+     inside && /^\t"[^"]+": +(exDependency|exAgent|exOutbound),$/ {n++}
+     END {if (found) print n+0; else print "NOTFOUND"}' internal/server/api/read_route_exclusions_test.go
+```
+
+初值 74：清单 106 条里 `exDependency` 52、`exAgent` 14、`exOutbound` 8；其余 32 条是 `exNoLedger` 17、`exChangingRPC` 5、`exSignIn` 4、`exDataPlane` 4、`exWrites` 2。
+看不到的：条目按 gofmt 对齐后的 `"<路由>": <原因>,` 一行一条计；原因写成别的常量或字面量的条目不计，所以新增原因常量与改原因都要在评审里核对。
+
+### cluster_refusal_writers（初值 24，2026-12-16）
+
+意图：集群拒绝只有一个写出者（[ADR 0147](../docs/adr/0147-one-cluster-refusal-and-console-reconnect.md) 决策 2）。管理 API 的拒绝都是
+`messages.Refusal`，由 `messages.WriteRefusal` 写出状态、`retry`、`Retry-After` 与 `X-Gpuworks-Refusal`；网关从同一类型按 OpenAI 错误体写出。
+本预算数 `internal/server` 下非测试代码里在**响应**上设置 `Retry-After` 或 `X-Gpuworks-Refusal` 的调用，计数单位是**调用**（同一函数设两个头算两处），
+只减不增：新的拒绝经 `WriteRefusal` 写出，不再自己设头；留下的写出者迁到 `WriteRefusal` 下时把限额降下来。
+
+```sh
+go run ./scripts/refusalwriters -tags dqlite ./internal/server/...
+```
+
+怎么数：`scripts/refusalwriters` 用 `go/packages` 以 `GOOS=linux` 各载入一次不带标签与带 `dqlite` 标签的包，两次都有的一处只计一次。
+一处是函数体或函数字面量（闭包里的也算，各用自己的局部变量）里 `http.Header` 上的 `Set` 或 `Add` 调用，头来自 `Header()` 方法调用（`w.Header().Set`），或来自赋值为它的局部变量（`h := w.Header(); h.Set`）；
+头名是调用的第一个参数，用 `go/types` 求值，经常量（`proto.RefusalHeader`、`businessRefusalHeader`）设置的按其值计，大小写不敏感。
+不计请求的头（`req.Header`）与客户端读到的响应（`resp.Header`，云厂商客户端、`traceexport`）。`-v` 逐条打印位置。
+`scripts/refusalwriters` 的用例钉住这些规则，并验证多一处写出计数加一。
+
+初值 24，逐条的理由：
+
+- `messages/refusal.go` 两处（`Retry-After`、`X-Gpuworks-Refusal`）：`WriteRefusal`，唯一的写出者。
+- `proxy/api_errors.go` 两处：`writeClusterRefusal`，网关从同一个 `messages.Refusal` 取码、`RetryAfter` 与 `Reason`，只按 [OpenAI 兼容网关](../docs/reference/openai-gateway.md)的错误体写出。
+- 与集群无关的 429 节流：`api/auth_throttle.go`（登录节流）、`api/dynamic_extension.go` 的 `retryAfter`（扩展公开路由与核心登录路由的按地址限速）、
+  `api/card_health.go`（卡健康检查正忙）、`proxy/busy_reject.go`（模型忙）。
+- 网关数据面的答复，不是集群拒绝：`proxy/wake_hold.go` 三处（唤醒持有满、持有到期而模型仍在休眠、持有时服务器正在重启），`proxy/pd_concurrent.go` 与
+  `proxy/pd_sequential.go`（PD 预填不可用的 503），`proxy/proxy.go` 的隧道打不开（数据通道不可用的 503，`Retry-After` 是数据通道重连的等待）。
+- `api/dynamic_extension_response.go`：扩展插件的产品错误透传，`Retry-After` 是插件自己给的，码由插件声明。
+- `app/cluster_upgrade_progress.go`：升级窗口里给浏览器的 HTML 进度页，状态 503 是给入口层看的「未就绪」，不是 JSON 拒绝。
+- `app/member_forward_reach.go`：成员之间的 leader 探测答「不领导」，不是客户端的请求，也不计入拒绝统计。
+- `app/material_holders.go`：成员之间的物料读取太多时的 429，答的是另一个成员，不是客户端的请求。
+- 待迁到 `WriteRefusal` 的集群拒绝：`hub/session_lifetime.go` 两处（hub 停止接 agent 会话时对 agent 接入的 503，agent 的
+  `conn/retry_later.go` 读这两个头）；`proxy/proxy.go` 与 `batch/v1.go`（网关与 `/v1` 批处理接口的 API 密钥核对失败的 503，库不可用，按 OpenAI 错误体写出）；
+  `app/generation_requests.go`（业务代际结束时被拒或被截断的请求，没有拒绝计数时自己把原因 `generation_changed` 写在头上，随后同样交给 `answerNotReady`）；`app/business_refusal.go` 的 `mark`
+  （关停成员按原因计数并把原因写在头上，随后的 `answerNotReady` 从头上读回原因交给 `WriteRefusal`，原因随 `messages.Refusal` 传递后这一处可去掉）。
+
+看不到的：头名不是常量（变量、函数参数）的调用；头经形参传入的函数（`func set(h http.Header)`）或经结构体字段保存后再设置的；
+直接给 `http.Header` 赋 map 元素（`h["Retry-After"] = ...`）。这几种写法要在评审里拦。
+计数的是设头的那一处，不是调用它的地方：已计入的辅助函数（如 `api/dynamic_extension.go` 的 `retryAfter(w, n)`）多一个调用方，计数不变；
+评审时看新调用方答的是不是集群拒绝。
 
 ---
 

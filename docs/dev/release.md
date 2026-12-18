@@ -248,12 +248,6 @@ tag 是运行环境版本（`build/agent-image/REVISION`，如 `r1`），也就�
 
 ## 数据库与目录包
 
-发布新构建前，`scripts/publish_dist.sh` 运行 `go run ./scripts/templatedownloads -check`，下载并校验内嵌链接指向的各渠道模板包。复用已发布制品时跳过检查。
-
-**离线下载链接的发布策略（GWKS-841）**　正式发布时，校验失败会中止发布。Nightly 每次构建都校验，失败时告警并继续，以免已发布的旧包暂时不可用就阻断新预览版。两条渠道仍须校验新制品和签名索引。待构建能从本次发布制品生成离线链接并在切换索引前验证时，恢复 Nightly 的阻断检查。
-
-收到告警后先检查发布源。若包已下线，执行 `go generate ./internal/server/distribution` 从签名索引刷新 `template_downloads.json`，提交后重新构建。
-
 server 启动会执行版本化迁移；发布前必须验证 migration marker（记录迁移版本的标记）、重复执行的幂等性和事务回滚。
 内置推理目录是内容寻址包，即以内容摘要标识包；发布构建应对包做同一套 schema、路径和摘要校验。系统镜像目录
 由 `make image-manifest` 从 gpuworks-runner 构建矩阵生成内嵌种子，随每次发布进入[发布通道](#发布通道)，见

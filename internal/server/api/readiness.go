@@ -17,10 +17,12 @@ func (a *apiHandlers) ready(w http.ResponseWriter, r *http.Request) {
 // WriteReadiness writes readyz's answer: ready, or the fixed 503 a probe
 // learns nothing more from. A control-plane member that made its business
 // read in the background answers with it.
+// Nothing ran for a probe, so not ready is a refusal (ADR 0147 decision 2);
+// in front of the router it answers as before a handler, as WriteError does.
 func WriteReadiness(w http.ResponseWriter, ready bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !ready {
-		writeErr(w, http.StatusServiceUnavailable, errBusinessNotReady)
+		WriteError(w, http.StatusServiceUnavailable, unavailable(errBusinessNotReady))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})

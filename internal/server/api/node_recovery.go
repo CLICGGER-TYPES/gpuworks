@@ -140,7 +140,7 @@ func (a *apiHandlers) deleteNodeSSH(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) probeNodeRecovery(w http.ResponseWriter, r *http.Request) {
 	if a.d.Recovery == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRecoveryUnavailable, "node recovery is not configured", nil)
+		writeUnavailable(w, ErrorNodeRecoveryUnavailable, "node recovery is not configured", nil)
 		return
 	}
 	outcome, err := a.d.Recovery.Trigger(r.Context(), chi.URLParam(r, "uuid"))

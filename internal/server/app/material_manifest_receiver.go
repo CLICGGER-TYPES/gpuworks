@@ -219,6 +219,16 @@ func verifyReceivedMaterial(ctx context.Context, path, digest string, size int64
 	started := candidateProofStart(ctx)
 	verifiedBytes := int64(0)
 	defer func() { candidateProofObserve(ctx, proofLocalHash, started, verifiedBytes) }()
+	if result, cached, err := cachedMaterialDigest(ctx, path, size); cached {
+		verifiedBytes = result.ReadBytes
+		if errors.Is(err, os.ErrNotExist) {
+			// As without the cache: a missing copy is a finding, never
+			// "not installed yet".
+			err = nil
+			result.Digest = ""
+		}
+		return cachedMaterialVerdict(ctx, result, err, digest, errors.New("received material digest differs"))
+	}
 	file, initial, err := openReceivedMaterial(path, size)
 	if err != nil {
 		return err

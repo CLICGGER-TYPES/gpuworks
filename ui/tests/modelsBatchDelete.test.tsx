@@ -3,6 +3,7 @@ import { after, afterEach, beforeEach, test } from "node:test";
 import React from "react";
 import { I18nextProvider } from "react-i18next";
 import { createI18n, dom } from "./helpers/dom.ts";
+import { keepToastsOpen } from "./helpers/stickyToasts.ts";
 import type { ListQuery, ModelBatchDeleteResult, ModelPage } from "../src/api";
 
 const { i18n, locale } = await createI18n(["models"]);
@@ -17,6 +18,8 @@ const { act, cleanup, render, screen, waitFor, within } = await import("@testing
 const userEvent = (await import("@testing-library/user-event")).default;
 const { api } = await import("../src/api.ts");
 const { FeedbackHost, message } = await import("../src/ui-kit/feedback");
+// The toasts these tests read come after several other waits (helpers/stickyToasts.ts).
+const restoreToasts = keepToastsOpen(message);
 const { default: ModelsPage } = await import("../src/pages/ModelsPage.tsx");
 const { installFleet } = await import("./helpers/fakeFleet.ts");
 
@@ -65,7 +68,7 @@ afterEach(async () => {
   Object.assign(api, originals);
   globalThis.fetch = originalFetch;
 });
-after(() => dom.window.close());
+after(() => { restoreToasts(); dom.window.close(); });
 
 function renderPage() {
   render(<I18nextProvider i18n={i18n}><FeedbackHost /><MemoryRouter initialEntries={["/models"]}><ModelsPage /></MemoryRouter></I18nextProvider>);

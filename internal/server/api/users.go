@@ -99,7 +99,7 @@ func externalIdentityDTO(i store.UserIdentity) dto.ExternalIdentity {
 // taken, so q and state are refused rather than ignored.
 func (a *apiHandlers) listUsers(w http.ResponseWriter, r *http.Request) {
 	if a.d.Store == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorAuthNotConfigured, "management auth is not configured", nil)
+		writeUnavailable(w, ErrorAuthNotConfigured, "management auth is not configured", nil)
 		return
 	}
 	tenant, ok := a.accountTenant(w, r, auth.ActionUsersRead)
@@ -305,7 +305,7 @@ func (a *apiHandlers) unlinkUserIdentity(w http.ResponseWriter, r *http.Request)
 
 func (a *apiHandlers) userIDFromPath(w http.ResponseWriter, r *http.Request) (uint, bool) {
 	if a.d.Store == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorAuthNotConfigured, "management auth is not configured", nil)
+		writeUnavailable(w, ErrorAuthNotConfigured, "management auth is not configured", nil)
 		return 0, false
 	}
 	return pathID(w, r, "id", ErrorUserNotFound)

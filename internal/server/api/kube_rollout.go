@@ -23,7 +23,7 @@ const kubeRolloutPollAfter = 10
 // apply's dialog or a stalled entry's troubleshooting is open.
 func (a *apiHandlers) kubeClusterRollout(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	c, err := a.d.Store.KubeClusterByUUID(chi.URLParam(r, "uuid"))

@@ -35,6 +35,7 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
+	r.Use(answerScope) // what writeErr knows of the request (write_ledger.go)
 	r.Use(a.countUsage)
 	a.aiAsks.limit, a.mcpCalls.limit = aiAsksPerUser, mcpCallsPerUser
 	r.Use(a.securityHeaders)

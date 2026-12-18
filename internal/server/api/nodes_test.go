@@ -701,7 +701,7 @@ func TestNodeDoctorEndpointRequiresRPC(t *testing.T) {
 	req = req.WithContext(chiRouteContext(req.Context(), map[string]string{"uuid": "node-doctor"}))
 	rec := httptest.NewRecorder()
 
-	h.nodeDoctor(rec, req)
+	servedOn("POST /api/v1/nodes/{uuid}/doctor", h.nodeDoctor)(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}

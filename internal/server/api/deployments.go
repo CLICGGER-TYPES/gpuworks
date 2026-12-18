@@ -143,25 +143,25 @@ func (a *apiHandlers) deleteDeployment(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		if err := a.d.Store.DeleteDeployment(id); err != nil {
+		if err := a.d.Store.DeleteDeploymentContext(r.Context(), id); err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
 		for uuid := range nodeUUIDs {
-			if err := a.d.NodeSync.SyncNode(uuid); err != nil && a.d.Log != nil {
+			if err := a.d.NodeSync.SyncNodeContext(r.Context(), uuid); err != nil && a.d.Log != nil {
 				a.d.Log.Warn("force delete: could not re-sync node to reap the container",
 					"deployment", id, "node", uuid, "err", err)
 			}
 		}
 		// Its managed directories go the way an ordinary delete's do (ADR 0077).
-		if releaser, ok := a.d.NodeSync.(interface{ ReleaseDeploymentDirs(uint) int }); ok && deploy.SnapshotDeclaresManagedDirs(dep.CatalogSelectionSnapshot) {
-			releaser.ReleaseDeploymentDirs(id)
+		if releaser, ok := a.d.NodeSync.(deploymentDirReleaser); ok && deploy.SnapshotDeclaresManagedDirs(dep.CatalogSelectionSnapshot) {
+			releaser.ReleaseDeploymentDirsContext(r.Context(), id)
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 		return
 	}
 	if dep.State != store.DeployDeleting {
-		if err := a.d.Store.SetDeploymentState(id, store.DeployDeleting); err != nil {
+		if err := a.d.Store.SetDeploymentStateContext(r.Context(), id, store.DeployDeleting); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				writeErr(w, http.StatusNotFound, err)
 			} else {

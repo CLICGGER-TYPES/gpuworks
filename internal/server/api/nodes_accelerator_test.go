@@ -239,7 +239,7 @@ func TestTheAcceleratorChoiceNeedsNodeRPC(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPatch, "/api/v1/nodes/mixed/accelerator", strings.NewReader(`{"accelerator":"nvidia"}`))
 	req = req.WithContext(chiRouteContext(req.Context(), map[string]string{"uuid": "mixed"}))
 	rec := httptest.NewRecorder()
-	h.updateNodeAccelerator(rec, req)
+	servedOn("PATCH /api/v1/nodes/{uuid}/accelerator", h.updateNodeAccelerator)(rec, req)
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), ErrorNodeRPCUnavailable) {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}

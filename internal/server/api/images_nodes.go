@@ -21,7 +21,7 @@ func (a *apiHandlers) syncImageToNode(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) probeImageToNode(w http.ResponseWriter, r *http.Request) {
 	if a.d.PeerSync.ProbeImage == nil && a.d.PeerSync.ProbeImageResult == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorImageSyncUnavailable, "image peer probe is not configured", nil)
+		writeUnavailable(w, ErrorImageSyncUnavailable, "image peer probe is not configured", nil)
 		return
 	}
 	req, ok := decodeImageNodeSyncRequest(w, r)
@@ -72,7 +72,7 @@ func (a *apiHandlers) retryImageToNode(w http.ResponseWriter, r *http.Request) {
 	// path, which would lose the retry semantics and source validation.
 	if req.SourceNode != "" {
 		if a.d.PeerSync.SyncImageWithRate == nil {
-			writeProductError(w, http.StatusServiceUnavailable, ErrorImageRetryUnavailable, "direct image retry is not configured", nil)
+			writeUnavailable(w, ErrorImageRetryUnavailable, "direct image retry is not configured", nil)
 			return
 		}
 		if req.RateLimitKiB < 0 {
@@ -118,7 +118,7 @@ func (a *apiHandlers) nodeIDOf(uuid string) uint {
 // it does not rewrite a result.
 func (a *apiHandlers) cancelImageToNode(w http.ResponseWriter, r *http.Request) {
 	if a.d.ImageFetch.Cancel == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorImageSyncUnavailable, "image cancellation is not configured", nil)
+		writeUnavailable(w, ErrorImageSyncUnavailable, "image cancellation is not configured", nil)
 		return
 	}
 	row, err := a.d.ImageFetch.Cancel(r.Context(), parseUint(chi.URLParam(r, "id")), chi.URLParam(r, "uuid"))
@@ -134,7 +134,7 @@ func (a *apiHandlers) cancelImageToNode(w http.ResponseWriter, r *http.Request) 
 // refusal is passed back rather than worked around.
 func (a *apiHandlers) removeImageFromNode(w http.ResponseWriter, r *http.Request) {
 	if a.d.ImageFetch.Remove == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorImageSyncUnavailable, "image removal is not configured", nil)
+		writeUnavailable(w, ErrorImageSyncUnavailable, "image removal is not configured", nil)
 		return
 	}
 	row, err := a.d.ImageFetch.Remove(r.Context(), parseUint(chi.URLParam(r, "id")), chi.URLParam(r, "uuid"))
@@ -147,7 +147,7 @@ func (a *apiHandlers) removeImageFromNode(w http.ResponseWriter, r *http.Request
 
 func (a *apiHandlers) inspectImageOnNode(w http.ResponseWriter, r *http.Request) {
 	if a.d.InspectImage == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorImageInspectionUnavailable, "image inspection is not configured", nil)
+		writeUnavailable(w, ErrorImageInspectionUnavailable, "image inspection is not configured", nil)
 		return
 	}
 	result, err := a.d.InspectImage(r.Context(), parseUint(chi.URLParam(r, "id")), chi.URLParam(r, "uuid"))

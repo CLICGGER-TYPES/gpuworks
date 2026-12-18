@@ -321,46 +321,51 @@ func TestCandidateVerifiedProgressLateSlotEntryUsesRemainingBudget(t *testing.T)
 	}
 }
 
-func TestCandidateVerifiedProgressLargeGETRequiresCompleteDigest(t *testing.T) {
-	for _, shape := range []string{"complete", "corrupt", "truncated"} {
+// A file too large for a batch is checked by its holder: the proof sends a
+// HEAD and reads no bytes back (ADR 0109 decision 10, amendment of
+// 2026-12-12). The holder answers 404 for a copy it lacks and for one whose
+// bytes differ; either way it casts no vote, and the proof does not go on to
+// the next batch of that peer.
+func TestCandidateVerifiedProgressLargeProbeAsksTheHolder(t *testing.T) {
+	for _, shape := range []string{"complete", "holder copy differs", "holder copy missing"} {
 		t.Run(shape, func(t *testing.T) {
 			f := newCandidateRemoteSetFixture(t, 7)
-			large := f.put(bytes.Repeat([]byte("L"), int(maxMaterialBatchBytes)+1))
-			small := f.put([]byte("material after complete large GET"))
+			body := bytes.Repeat([]byte("L"), int(maxMaterialBatchBytes)+1)
+			large := f.put(body)
+			small := f.put([]byte("material after a complete large probe"))
 			pointer, manifest := f.source(11, []materialBatchItem{large, small})
-			f.beforeServe = func(w http.ResponseWriter, r *http.Request) bool {
-				if shape == "complete" || r.Method != http.MethodGet {
-					return false
+			path := filepath.Join(f.root, large.Digest[:2], large.Digest)
+			switch shape {
+			case "holder copy differs":
+				body[len(body)-1] ^= 1
+				if err := os.WriteFile(path, body, 0o600); err != nil {
+					t.Fatal(err)
 				}
-				actual := httptest.NewRecorder()
-				f.handler.ServeHTTP(actual, r)
-				if actual.Code != http.StatusOK {
-					t.Errorf("actual large GET status=%d", actual.Code)
-					return true
+			case "holder copy missing":
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
 				}
-				body := bytes.Clone(actual.Body.Bytes())
-				if shape == "corrupt" {
-					body[len(body)-1] ^= 1
-				} else {
-					body = body[:len(body)-1]
-				}
-				for key, values := range actual.Header() {
-					w.Header()[key] = values
-				}
-				w.WriteHeader(actual.Code)
-				_, _ = w.Write(body)
-				return true
 			}
 			completed := 0
 			err := verifyCandidateRemoteMaterialSetsWithProgress(t.Context(), f.client, f.server.URL, map[uint64]store.MaterialManifestRecord{11: pointer}, map[uint64]materialManifest{11: manifest}, 7, func() { completed++ })
 			requests := f.takeRequests()
+			for _, request := range requests {
+				if len(request) == 1 && request[0].Bytes == 0 {
+					t.Fatalf("the proof read a large file back with a GET: %v", requests)
+				}
+			}
 			if shape == "complete" {
 				if err != nil || completed != 3 || len(requests) != 3 {
-					t.Fatalf("batch/largeGET/batch completions=%d requests=%d err=%v", completed, len(requests), err)
+					t.Fatalf("batch/large probe/batch completions=%d requests=%d err=%v", completed, len(requests), err)
 				}
 				assertCandidateRemoteSetReads(t, requests, map[string]int{pointer.Digest: 1, large.Digest: 1, small.Digest: 1})
-			} else if err == nil || completed != 1 || len(requests) != 2 {
-				t.Fatalf("invalid large GET renewed progress or sent next batch: completed=%d requests=%d err=%v", completed, len(requests), err)
+				return
+			}
+			if err == nil || completed != 1 || len(requests) != 2 {
+				t.Fatalf("a failed large probe renewed progress or sent the next batch: completed=%d requests=%d err=%v", completed, len(requests), err)
+			}
+			if voted, voteErr := materialPeerVote(err); voted || voteErr != nil || peerUnansweredReasonOf(err) != string(peerHoldsNoCopy) {
+				t.Fatalf("the holder's 404 voted=%v voteErr=%v reason=%q (err %v)", voted, voteErr, peerUnansweredReasonOf(err), err)
 			}
 		})
 	}

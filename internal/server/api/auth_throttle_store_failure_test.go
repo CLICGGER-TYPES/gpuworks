@@ -35,7 +35,10 @@ func failSignInReads(t *testing.T, rig *tokenRig) *atomic.Bool {
 
 // A sign-in the store could not judge is not a failed login: it neither
 // counts toward the throttle nor leaves the client throttled once the store
-// answers again (GWKS-973). Wrong passwords still do.
+// answers again (GWKS-973). Wrong passwords still do. The injected error is
+// not a refusal, so it is answered 500 (ADR 0147 decision 3: only the store
+// makes a code of a database error, and a cluster member's store makes
+// CLUSTER_LEADER_CHANGING of a missing leader).
 func TestStoreFailureDuringSignInIsNotALoginFailure(t *testing.T) {
 	rig := newTokenRig(t)
 	failing := failSignInReads(t, rig)
@@ -44,8 +47,8 @@ func TestStoreFailureDuringSignInIsNotALoginFailure(t *testing.T) {
 	failing.Store(true)
 	for i := 0; i < 3*loginFailureAllowance; i++ {
 		rec := rig.do("", http.MethodPost, "/api/v1/auth/login", good)
-		if rec.Code != http.StatusServiceUnavailable {
-			t.Fatalf("attempt %d while the store fails: %d %s, want 503", i+1, rec.Code, rec.Body)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("attempt %d while the store fails: %d %s, want 500", i+1, rec.Code, rec.Body)
 		}
 	}
 	failing.Store(false)
@@ -75,8 +78,8 @@ func TestStoreFailureDuringPasswordChangeIsNotALoginFailure(t *testing.T) {
 	failing.Store(true)
 	for i := 0; i < 3*loginFailureAllowance; i++ {
 		rec := rig.do(rig.session, http.MethodPost, "/api/v1/auth/password", body)
-		if rec.Code != http.StatusServiceUnavailable {
-			t.Fatalf("attempt %d while the store fails: %d %s, want 503", i+1, rec.Code, rec.Body)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("attempt %d while the store fails: %d %s, want 500", i+1, rec.Code, rec.Body)
 		}
 	}
 	failing.Store(false)

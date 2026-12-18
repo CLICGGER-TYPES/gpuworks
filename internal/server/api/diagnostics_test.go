@@ -197,9 +197,10 @@ func TestDiagnosticsBundleRoutes(t *testing.T) {
 		t.Fatalf("empty list = %d %s", rec.Code, rec.Body.String())
 	}
 	// No leadership term has begun: no collection starts, and the answer
-	// says to ask again.
+	// says to ask again, a retryable refusal before work (ADR 0147
+	// decision 2).
 	if rec := call(admin, http.MethodPost, "/api/v1/diagnostics/bundles", `{"doctor":false}`); rec.Code != http.StatusServiceUnavailable ||
-		!strings.Contains(rec.Body.String(), `"code":"DIAGNOSTICS_COLLECTION_TERM_ENDED"`) {
+		!strings.Contains(rec.Body.String(), `"code":"DIAGNOSTICS_COLLECTION_TERM_ENDED"`) || !strings.Contains(rec.Body.String(), `"retry":true`) || rec.Header().Get("Retry-After") != "2" {
 		t.Fatalf("start between terms = %d %s", rec.Code, rec.Body.String())
 	}
 	termCtx, endTerm := context.WithCancel(context.Background())

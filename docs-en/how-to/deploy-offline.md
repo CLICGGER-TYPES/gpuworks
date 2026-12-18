@@ -220,13 +220,15 @@ For images, the equivalent is a source rule with “Allow upstream” disabled.
 
 ### Update the Image Catalog and Inference Templates
 
-Open **View template package download links** on the Inference Templates page or in the inference template catalog row under Settings → Version and updates. Choose Release or Nightly and copy the URL and SHA-256. Download and verify the archive on a connected computer, then transfer it to the offline system. The displayed compatible version is known locally and may lag behind the publisher. Opening the links contacts no external service and leaves the update channel unchanged. For a custom distribution source, the server shows only links known for that source and excludes URLs containing a username or password.
+On a computer with internet access, obtain the signed index `<channel>/index.json` for the Release or Nightly channel from your distribution source (such as `https://dl.gpuworks.ai`).
 
-Administrators can use **Upload catalog package** under Version and updates to replace the built-in catalog while retaining user specs. For a model or spec exported separately by another cluster, choose **Import Templates → Local file** under Inference Templates.
+**Inference templates** Download the `catalog/templates/<sha256>.tar.gz` archive at `template_catalog.path` from the same source. Verify it against `template_catalog.sha256` before transferring it to the offline system.
 
-To use system image and inference template catalogs newer than those embedded in the server, download the file at `image_catalog_v8.path` in the signed index (use `image_catalog_v7.path` for schema 7, `image_catalog_v6.path` for schema 6, `image_catalog_v5.path` for schema 5, `image_catalog_v4.path` for a server of v26.12.0 or earlier, and `<channel>/manifest.json` for an older one)
-and the `catalog/templates/<sha256>.tar.gz` listed in `<channel>/index.json` from any release source (such as `https://dl.gpuworks.ai`) on the online machine. Under “Version and updates” on the Settings page, click “Upload manifest” and “Upload catalog package.”
-For the rules, see [Image Catalog](../reference/image-families.md#更新目录). In an offline environment, “Check for updates” returns 502 `UPDATE_SOURCES_UNAVAILABLE` because release sources cannot be reached; the database is unchanged.
+Administrators can select **Upload package** under **Settings → Version and updates** to replace the built-in catalog while retaining user specs. For a model or spec exported separately by another cluster, choose **Import Templates → Local file** under Inference Templates.
+
+**System image catalog** Download the file listed in the signed index at `image_catalog_v8.path` (use `image_catalog_v7.path` for schema 7, `image_catalog_v6.path` for schema 6, `image_catalog_v5.path` for schema 5, `image_catalog_v4.path` for a server of v26.12.0 or earlier, and `<channel>/manifest.json` for an older one). Transfer the file to the offline system and select **Upload manifest** under **Settings → Version and updates**. See [Image Catalog](../reference/image-families.md#更新目录) for details.
+
+In an offline environment, “Check for updates” returns 502 `UPDATE_SOURCES_UNAVAILABLE` because release sources cannot be reached; the database is unchanged.
 
 ## Offline Boundaries
 
@@ -272,7 +274,7 @@ Configuring offline sources does not disconnect the operating system from the ne
 
 <!-- translation-source-sha256: 2b52ee21896a93065c94e0d039ec0f784fb9abc4ba4a9d37c828086bfd5e0aa9 ### Immediately Report Why an Image or Model Is Missing -->
 
-<!-- translation-source-sha256: e5aaf50ceb1d8e93d5f05b7e87d35d99ad6173193406654d1dd3e3ae531c77ec ### Update the Image Catalog and Inference Templates -->
+<!-- translation-source-sha256: 365e66ecf137a955b75dd261a3292f015323814249d76f1f9d91116aa76d7ad1 ### Update the Image Catalog and Inference Templates -->
 
 <!-- translation-source-sha256: a3a925dcbbad8133b709314d36a4cc3ba4a8464bfa8cd5a3e7664bc959ffb4d4 ## Offline Boundaries -->
 

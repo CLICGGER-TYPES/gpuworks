@@ -8,6 +8,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // modelSourceAccountTail is how long the wait for a model send's answer
@@ -135,6 +136,12 @@ func (s *Session) exchange(ctx context.Context, method string, params any, leave
 		s.pendMu.Lock()
 		delete(s.pending, id)
 		s.pendMu.Unlock()
+	}
+	if !proto.ReadOnlyRPC(method) {
+		// Marked before it is sent: once sent, the agent may run it, so a
+		// later refusal of the request is not "nothing ran" (ADR 0147
+		// decision 3 B).
+		rpccontext.Sending(ctx, rpccontext.RPCSend)
 	}
 	if err := s.send(proto.TRPCReq, id, rpcRequest{Method: method, Params: params}); err != nil {
 		forget()

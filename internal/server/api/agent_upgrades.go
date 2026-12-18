@@ -49,7 +49,7 @@ type AgentUpgradeHooks struct {
 
 func (a *apiHandlers) upgradeService(w http.ResponseWriter) AgentUpgradeService {
 	if a.d.AgentUpgrades.Service == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorAgentUpgradeRefused, "agent upgrade service is unavailable", map[string]any{"reason": "AGENT_UPGRADE_UNAVAILABLE", "detail": "agent upgrade service is unavailable"})
+		writeUnavailable(w, ErrorAgentUpgradeRefused, "agent upgrade service is unavailable", map[string]any{"reason": "AGENT_UPGRADE_UNAVAILABLE", "detail": "agent upgrade service is unavailable"})
 	}
 	return a.d.AgentUpgrades.Service
 }
@@ -69,7 +69,9 @@ func writeAgentUpgradeError(w http.ResponseWriter, err error) {
 		case "AGENT_UPGRADE_NOT_FOUND":
 			status = http.StatusNotFound
 		case "AGENT_UPGRADE_UNAVAILABLE":
-			status = http.StatusServiceUnavailable
+			// The service ran and could not finish: not a refusal before
+			// work, so not a 503 (ADR 0147 decision 2).
+			status = http.StatusInternalServerError
 		}
 	}
 	var waits interface {

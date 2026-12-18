@@ -1,7 +1,7 @@
 {
   "schema_version": 8,
-  "catalog_version": "2026-12-16.64df2a5d",
-  "sha256": "89b3574ef93ed827d0e9fc3cf90d9e244ca413f9835d3cb5633e74621adc9893",
+  "catalog_version": "2026-12-17.19bec879",
+  "sha256": "e03ab84d544f059157d1760a3c2ccd1c938d12cc23eaa401101c4d19ca629886",
   "series": [
     {
       "name": "Basalt · CUDA",
@@ -40,6 +40,19 @@
           ],
           "registry_digest": "sha256:89be3f3037625f2fc1490fec65a1d1fe2e64749463f9720a80db6c76cb35f722",
           "auto_select": "manual"
+        },
+        {
+          "name": "cuda13.2-flare0.7.5-r1",
+          "image_ref": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.2-flare0.7.5-r1",
+          "engine_version": "0.7.5",
+          "framework_version": "13.2",
+          "arch": "multi",
+          "registry_sources": [
+            "quay.io/gpuworks/gpuworks-runner:cuda13.2-flare0.7.5-r1"
+          ],
+          "registry_digest": "sha256:24df475c907e32da41df45362d588170961726d98470e3fca48e5618bbd187e4",
+          "auto_select": "manual",
+          "notes": "Flare 0.7.5 on 4 x DGX Spark (GB10, SM121), DGX OS kernel 6.17.0-1031-nvidia, driver 580.173.02, 200G RoCE switch, 2026-12-17: serves the DeepSeek-V4.1-Flash-1214 gb10 TP4 core with the compat libcuda 595.58.03 (without it, Prepare execution fails in cuGraphKernelNodeSetAttribute with CUDA_ERROR_INVALID_VALUE); RoCE over two rails needs the image's libibverbs."
         }
       ]
     },
@@ -303,6 +316,18 @@
           "notes": "PPU 的 sglang 档。与 vllm 档同一 vanilla、同一 rootfs，只有 label 与引擎标识 不同，因此两档共享 base 的全部层（前提是 base 只压一次，见本线说明）。 r3 加 PPU 同机 PD 补丁（hggc/ppu-pd，pdmode sglang-ppu-ipc），只在 PD 的 环境变量打开时生效；r2 → r3 只多这一层，r2 的部署照常可用。\nrequires: engine, diffusion, overlays, ppu_pd"
         },
         {
+          "name": "hggc13.0-sglang0.5.23-r6",
+          "image_ref": "gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r6",
+          "engine_version": "0.5.23",
+          "framework_version": "13.0",
+          "arch": "amd64",
+          "registry_sources": [
+            "quay.io/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r6",
+            "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r6"
+          ],
+          "notes": "T-Head PPU（ZW810E / ZW-M890P）SGLang 0.5.23 稳定性与性能优化配方。r6 已于 2026-12-18 按 Dockerfile.sglang 正式构建并通过 assert_requires 门禁与 8× PPU-ZW810E（宿主内核 4.19.90-89.20.v2401.ky10.x86_64，PPU SDK 2.2.1）真机部署与服务验收：以默认 ENTRYPOINT [\"tini\", \"--\"] 拉起内置 DeepSeek-V4.1-Flash-1214（w4a8-sglang-ppu-810e-tp8-dspark，TP=8/EP=8， 189 GiB Engram 宿主内存卸载 + DSPARK block_size=5），16.2M KV token 池正常分配，单并发代码 145.5 tok/s、c=8 并发 16 请求聚合 217.9 tok/s（p50=2.63s，accept_len=3.89）、11.6K 长上下文 needle 召回精确命中，全部 37/37 实测请求 0 乱码 0 报错；早期同源 r5 overlay 基线亦已于 2026-12-15 在 8× PPU-ZW810E（内核 4.19.90）与 8× ZW-M890P（1214 / 1017）完成无回归验证。 r6 内置 Engram shmem_alloc_page Host/cgroup OOM 防护、大内存自适应并发注册 （SGLANG_ENGRAM_SERIAL_HOST_REGISTER=auto）与多 DP posix_fadvise 锁竞争防护、v4.1 无损全词表 lm_head 同步（覆盖 DSPARK TARGET_VERIFY）、1M 上下文稀疏预填充 deep_select.py 行分块防 OOM 补丁 （峰值暂存 12 GiB → \u003c=768 MiB）、1214/1215 [32,32] FP8 权重加载期 channelwise/bf16 快速路径 （SGLANG_PPU_BLOCK32_MODE，默认关闭不影响其他模型），以及 28 个按 device_name=ZW-M890P 严格隔离的 FP8 GEMM 调优配置。\nrequires: engine, overlays, hggc_sglang_fixes"
+        },
+        {
           "name": "hggc13.0-sglang0.5.23-r1",
           "image_ref": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r1",
           "engine_version": "0.5.23",
@@ -311,7 +336,8 @@
           "registry_sources": [
             "quay.io/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r1"
           ],
-          "registry_digest": "sha256:7ec12ff4e3072c50a935ddb68d1fd7b95b658c94115bc3676908f4ced03712a3"
+          "registry_digest": "sha256:7ec12ff4e3072c50a935ddb68d1fd7b95b658c94115bc3676908f4ced03712a3",
+          "auto_select": "manual"
         }
       ]
     },

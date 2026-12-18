@@ -1,8 +1,10 @@
 # gpuworks-runner: T-Head PPU（HGGC）SGLang 线
 #
-# 与 vllm 线同一 vanilla（asllm 自带 sglang 0.5.13+asllm2.0.0.8 与 diffusion 全家），
-# rootfs 完全相同，只有 label 与引擎标识不同；sglang 本体与 diffusers 均继承 vanilla。
-# 同样必须配合 build.sh --squash（厂商 history 含明文凭据，理由见 Dockerfile.vllm）。
+# 支持两档：
+#   - 0.5.13（base=asllm:2.0.0-vanilla，requires 含 diffusion 与 ppu_pd）：与 vllm 线同一 vanilla，
+#     必须配合 prepare-base.sh 先压 base history，安装 hggc/ppu-pd 同机 PD 补丁。
+#   - 0.5.23-r6（base=hggc13.0-sglang0.5.23-r1，requires 含 hggc_sglang_fixes）：严格安装
+#     hggc/sglang-fixes（不带 --allow-missing）与 28 个 ZW-M890P FP8 GEMM 配置，跳过 ppu-pd。
 ARG BASE_IMAGE=asllm:2.0.0-vanilla
 FROM ${BASE_IMAGE}
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
@@ -12,6 +14,8 @@ ARG SGLANG_VERSION=0.5.13
 ARG IMAGE_ID=unknown
 ARG IMAGE_REVISION=unknown
 ARG REQUIRES="engine overlays"
+ARG PPU_SDK_VERSION="2.1.0"
+ARG DIFFUSION_LABEL="inherited-diffusers0.37.0"
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -27,8 +31,13 @@ RUN <<EOF
         rm -rf /var/cache/apt /var/tmp/* /tmp/*
     else
         yum install -y jq curl wget vim less tree bc iproute iputils net-tools procps-ng sysstat htop ffmpeg patch
+        if ! command -v tini >/dev/null 2>&1; then
+            yum install -y tini || true
+        fi
         rm -rf /var/cache/yum /tmp/*
     fi
+    # ENTRYPOINT ["tini", "--"] requires tini to exist on both 0.5.13 (asllm) and 0.5.23 (r1) bases.
+    command -v tini >/dev/null 2>&1 || { echo "tini not found on PATH" >&2; exit 1; }
 EOF
 
 ## 厂商 base 的运行期 env 里带着 T-Head 内网的包源（`PIP_INDEX_URL`、`PYTHON_PKG_URL`、
@@ -62,11 +71,32 @@ ENTRYPOINT [ "tini", "--" ]
 
 COPY overlays/ /opt/gpuworks/overlays/
 
-## PPU 同机 PD（pdmode sglang-ppu-ipc）：给 sglang 的 mooncake 后端打补丁，只在
-## SGLANG_PPU_PD_IPC=1 / SGLANG_PPU_PD_SERIAL_TRANSFER=1 时生效，普通部署不受影响。
-## 补丁逐处按原文锚定，锚点不在就构建失败，不猜。说明见 hggc/ppu-pd/install_ppu_pd_ipc.py。
+## PPU 同机 PD（pdmode sglang-ppu-ipc）：仅对 0.5.13（且 REQUIRES 含 ppu_pd）启用；
+## 0.5.23-r6 等不声明 ppu_pd 的档直接跳过，不改写 sglang 源码。
 COPY hggc/ppu-pd/ /opt/gpuworks/ppu-pd/
-RUN python3 /opt/gpuworks/ppu-pd/install_ppu_pd_ipc.py
+RUN <<EOF
+    set -eux
+    if [ "${SGLANG_VERSION}" = "0.5.13" ] && [[ " ${REQUIRES} " == *" ppu_pd "* ]]; then
+        python3 /opt/gpuworks/ppu-pd/install_ppu_pd_ipc.py
+    else
+        rm -rf /opt/gpuworks/ppu-pd
+        echo "ppu-pd skipped for SGLANG_VERSION=${SGLANG_VERSION} REQUIRES='${REQUIRES}'"
+    fi
+EOF
+
+## HGGC/PPU SGLang 0.5.23 稳定性与性能优化修复（Engram OOM + DSV4 v4.1 + DeepSelect 1M +
+## PPU Block32 + ZW-M890P GEMM 配置）：仅对 REQUIRES 含 hggc_sglang_fixes 的档启用，
+## 且严格运行（不带 --allow-missing），任何锚点缺失即构建失败。
+COPY hggc/sglang-fixes/ /opt/gpuworks/sglang-fixes/
+RUN <<EOF
+    set -eux
+    if [[ " ${REQUIRES} " == *" hggc_sglang_fixes "* ]]; then
+        python3 /opt/gpuworks/sglang-fixes/install_hggc_sglang_fixes.py --no-backup
+    else
+        rm -rf /opt/gpuworks/sglang-fixes
+        echo "sglang-fixes skipped for SGLANG_VERSION=${SGLANG_VERSION} REQUIRES='${REQUIRES}'"
+    fi
+EOF
 
 COPY shared/assert_requires.sh /opt/gpuworks/shared/assert_requires.sh
 RUN <<EOF
@@ -92,6 +122,6 @@ LABEL org.opencontainers.image.title="gpuworks-runner" \
       io.gpuworks.engine="sglang-hggc" \
       io.gpuworks.framework="hggc" \
       io.gpuworks.framework.version="13.0" \
-      io.gpuworks.ppu-sdk="2.1.0" \
-      io.gpuworks.diffusion="inherited-diffusers0.37.0" \
+      io.gpuworks.ppu-sdk="${PPU_SDK_VERSION}" \
+      io.gpuworks.diffusion="${DIFFUSION_LABEL}" \
       io.gpuworks.requires="${REQUIRES}"

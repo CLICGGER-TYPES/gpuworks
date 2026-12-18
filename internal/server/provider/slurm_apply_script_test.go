@@ -26,6 +26,10 @@ type manager struct {
 	t    *testing.T
 	dir  string
 	gres string
+	// lock is this manager's apply lock. The script's own is one file per
+	// host, so every run of it on the machine (other tests, other CI jobs)
+	// would share it, and a run would answer busy while another held it.
+	lock string
 	env  []string
 }
 
@@ -84,7 +88,7 @@ cp "$FAKE_DIR/setup.sh" "$out"
 			_ = os.Symlink(p, filepath.Join(bin, tool))
 		}
 	}
-	m := &manager{t: t, dir: dir, gres: filepath.Join(dir, "gres.conf")}
+	m := &manager{t: t, dir: dir, gres: filepath.Join(dir, "gres.conf"), lock: filepath.Join(dir, "apply.lock")}
 	m.env = []string{"PATH=" + bin, "FAKE_DIR=" + dir, "TMPDIR=" + dir, "HOME=" + dir, "LC_ALL=C"}
 	m.file("nodes", strings.Join(nodes, "\n")+"\n")
 	m.setup(0, "GWKS_SLURM step=precheck status=ok cluster=demo", "GWKS_SLURM step=check_script status=ok path=/opt/gpuworks-slurm/check.sh",
@@ -129,10 +133,16 @@ func (m *manager) conf() string {
 }
 
 // run runs the script in a real shell, as the cloud's command channel does,
-// with gres.conf redirected into the test directory.
+// with gres.conf and the apply lock redirected into the test directory.
 func (m *manager) run(shell string, req SlurmApplyRequest) string {
 	m.t.Helper()
 	script := strings.Replace(SlurmManagerScript(req), "'"+SlurmGRESConfPath+"'", "'"+m.gres+"'", 1)
+	for _, hostLock := range []string{"/run/gpuworks-slurm-apply.lock", "/tmp/gpuworks-slurm-apply.lock"} {
+		if !strings.Contains(script, hostLock) {
+			m.t.Fatalf("the apply script no longer locks %s; update the harness", hostLock)
+		}
+		script = strings.ReplaceAll(script, hostLock, "'"+m.lock+"'")
+	}
 	cmd := exec.Command(shell, "-c", script)
 	cmd.Env = m.env
 	out, _ := cmd.CombinedOutput()
@@ -541,12 +551,7 @@ func TestSlurmApplyRefusesASecondRunAtTheSameTime(t *testing.T) {
 	}
 	eachShell(t, func(t *testing.T, shell string) {
 		m := newManager(t, "gpu000")
-		lock := "/run/gpuworks-slurm-apply.lock"
-		if f, err := os.OpenFile(lock, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err != nil {
-			lock = "/tmp/gpuworks-slurm-apply.lock"
-		} else {
-			f.Close()
-		}
+		lock := m.lock
 		holder := exec.Command("flock", lock, "sleep", "30")
 		holder.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		if err := holder.Start(); err != nil {

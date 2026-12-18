@@ -116,13 +116,23 @@ func (h clusterMaterialHolder) FetchPackage(ctx context.Context, digest string) 
 	return err
 }
 
+// currentMaterialHolders is the holder-route state of the material receiver
+// this App serves: its own, or on a business generation the closed
+// member's, lent to it (memberMaterialPointers). nil while none runs.
+func (a *App) currentMaterialHolders() *materialHolders {
+	if lent := a.lentMaterial.holders; lent != nil {
+		return lent.Load()
+	}
+	return a.materialHolders.Load()
+}
+
 // holdOwnMaterialCopy tells the cleanup and the holder routes that this
 // member puts digest into its canonical copies for a write whose row it has
 // not committed yet: the copy stays, and is served, for the grace of a copy
 // held for a majority write (ADR 0148 decision 1). Called before the copy is
 // written, so no cleanup sees it unheld.
 func (a *App) holdOwnMaterialCopy(digest string) {
-	if holders := a.materialHolders.Load(); holders != nil {
+	if holders := a.currentMaterialHolders(); holders != nil {
 		holders.recordHeld(digest, time.Now())
 	}
 }

@@ -455,7 +455,7 @@ func (a *apiHandlers) deleteStorage(w http.ResponseWriter, r *http.Request) {
 	if a.d.NodeSync != nil {
 		for _, node := range nodes {
 			if a.d.Online == nil || a.d.Online(node.UUID) {
-				if err := a.d.NodeSync.SyncNode(node.UUID); err != nil {
+				if err := a.d.NodeSync.SyncNodeContext(r.Context(), node.UUID); err != nil {
 					cleanupErr = errors.Join(cleanupErr, fmt.Errorf("sync storage state to node %s: %w", node.UUID, err))
 				}
 			}

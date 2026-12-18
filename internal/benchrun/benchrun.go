@@ -113,6 +113,9 @@ func (e *execution) execute(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("invalid search config: %w", err)
 	}
+	if e.dc.Kind != "agentic" {
+		doc = doc.WithLengthDefaults(e.dc.InputTokens, e.dc.OutputTokens)
+	}
 	e.doc = doc
 	if err := e.loadTokenizer(ctx); err != nil {
 		return err

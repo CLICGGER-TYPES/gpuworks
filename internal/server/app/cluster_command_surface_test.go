@@ -33,7 +33,7 @@ func TestClusterCommandsReachTheInstallationSurface(t *testing.T) {
 		_                                                                                 = selfinstall.UnitConfig{}
 		// A member's unit, the installer's handover wait and an upgrade's
 		// stop-timeout drop-in all take the stop bound of the member's tier
-		// (ADR 0112 decision 10; enterprise ADR 0053 decision 10).
+		// (ADR 0112 decision 10; enterprise ADR 0055 decision 10).
 		_ func(storagetier.Tier) time.Duration = app.MemberStopTimeout
 		_                                      = selfinstall.UnitConfig{}.StopTimeout
 		_ func(time.Duration) string           = selfinstall.StopTimeoutDropIn

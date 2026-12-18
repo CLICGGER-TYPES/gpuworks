@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/clustergeneration"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
+	"gpuworks.ai/gpuworks/internal/server/materialdigest"
 	"gpuworks.ai/gpuworks/internal/server/requestdrain"
 	"gpuworks.ai/gpuworks/internal/server/restorehold"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -67,6 +68,12 @@ type memberRuntime struct {
 	// (member_forward_reach.go), borrowed the same way (GWKS-959). nil
 	// leaves each forwarder its own.
 	reach *memberReachVerdict
+	// material is the closed member's pointers to its material service's
+	// state: set on the closed member's runtime when its App is built
+	// (newWaitingClosedMemberApp) and copied to each generation, like the
+	// clock and route verdicts. Zero on a single member, whose App uses its
+	// own.
+	material memberMaterialPointers
 	// clusterGeneration is the member process's cluster generation and whether a
 	// restore superseded its data (cluster_generation_dqlite.go), shared by
 	// every generation of its business. nil on a member without enrollment.
@@ -171,14 +178,47 @@ func (r *memberRuntime) assemble(a *App, signer *auth.TokenSigner, catalog *pack
 	// Writers hold their copies from the start, before the replication
 	// loop runs its first cleanup (ADR 0148 decision 1).
 	if enrollment != nil && enrollment.materialReceiver != nil {
-		a.materialHolders.Store(enrollment.materialReceiver.holders)
-		enrollment.materialReceiver.holders.setClosure(r.materialHolderClosure)
+		r.takeMaterialReceiver(a, enrollment.materialReceiver)
 	}
 	if r.holdScheduling {
 		state := BeginDisasterRecovery()
 		a.disaster = &state
 	}
 	return nil
+}
+
+// memberMaterialPointers are a closed member's pointers to the state of its
+// material service: the holder-route state (ADR 0148 decision 1) and the
+// digest cache (ADR 0109 decision 10, amendment of 2026-12-12). A business
+// generation borrows them and never writes them (ADR 0066): its majority
+// writes hold their copies, and its healthz reads the cache, of the service
+// the closed member runs now, which may be replaced while the generation
+// serves.
+type memberMaterialPointers struct {
+	holders *atomic.Pointer[materialHolders]
+	digests *atomic.Pointer[materialdigest.Cache]
+}
+
+// materialPointers are a's own pointers, to lend to its generations.
+func (a *App) materialPointers() memberMaterialPointers {
+	return memberMaterialPointers{holders: &a.materialHolders, digests: &a.materialDigests}
+}
+
+// takeMaterialReceiver gives a the holder routes and the digest cache of
+// receiver. A generation serves the closed member's receiver, whose material
+// service owns both and installed them already: the generation reads the
+// closed member's pointers, lent to it, and never keeps or adopts its own, so
+// a replacement of the closed member's enrollment while the generation runs
+// leaves its holds and its healthz on the new service, not the stopped one.
+// A generation lent nothing has neither: no cache and no holds, rather than
+// a copy that would outlive the closed member's service.
+func (r *memberRuntime) takeMaterialReceiver(a *App, receiver *materialReceiver) {
+	if r.borrowed {
+		a.lentMaterial = r.material
+	} else {
+		a.installMaterialService(receiver)
+	}
+	receiver.holders.setClosure(r.materialHolderClosure)
 }
 
 func (r *memberRuntime) runClosed(ctx context.Context, a *App) (bool, error) {
@@ -405,11 +445,11 @@ func (a *App) assembleBusinessGeneration(bundle *enrollmentBundle, holdSchedulin
 // member: it borrows the closed member's enrollment and shares what lives
 // for the member process, not for one generation (refusal counts, the
 // certificate renewer, the member route, the upgrade hold, the clock and
-// route verdicts). admitted is the
+// route verdicts, the material service pointers). admitted is the
 // owner's accessor for the request set of the generation it serves.
 func (closed *memberRuntime) generationRuntime(bundle *enrollmentBundle, owner *enrollmentServer, holdScheduling bool, grace *proofGrace, gate *businessHandlerGate, admitted func() *requestdrain.Set) *memberRuntime {
 	return &memberRuntime{bundle: bundle, owner: owner, borrowed: true, holdScheduling: holdScheduling,
-		refusals: closed.refusals, upgradeHold: closed.upgradeHold, certificates: closed.certificates, route: closed.route, clock: closed.clock, reach: closed.reach, clusterGeneration: closed.clusterGeneration, grace: grace, gate: gate, admitted: admitted}
+		refusals: closed.refusals, upgradeHold: closed.upgradeHold, certificates: closed.certificates, route: closed.route, clock: closed.clock, reach: closed.reach, clusterGeneration: closed.clusterGeneration, grace: grace, gate: gate, admitted: admitted, material: closed.material}
 }
 
 // discardBusinessGeneration releases a generation that was assembled but

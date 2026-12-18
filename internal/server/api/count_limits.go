@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
@@ -30,9 +31,8 @@ func (a *apiHandlers) getLimits(w http.ResponseWriter, r *http.Request) {
 	if src := a.d.Extensions.CountLimits; src != nil {
 		limits, ready := src.TenantLimits(uint(requestTenant(r)))
 		if !ready {
-			w.Header().Set("Retry-After", "1")
-			writeProductError(w, http.StatusServiceUnavailable, messages.ErrorCountLimitsNotRead,
-				"what the tenants hold is being counted; read the limits again in a second", nil)
+			writeErr(w, http.StatusServiceUnavailable, messages.Retryable(messages.ErrorCountLimitsNotRead, time.Second, nil,
+				"what the tenants hold is being counted; read the limits again in a second"))
 			return
 		}
 		if limits != nil {

@@ -174,9 +174,9 @@ func TestPutSettingExhaustsWriteRetryWithLastError(t *testing.T) {
 	rec := httptest.NewRecorder()
 	(&apiHandlers{d: Deps{Store: st}}).putSetting(rec, putSettingRequest("test.ha.retry", `{"round":1}`))
 	elapsed := time.Since(started)
-	// Still no leader after the whole budget: 503 hands the idempotent write
-	// to another member through the edge, keeping the last driver error.
-	if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != "{\"code\":\"SERVICE_UNAVAILABLE\",\"error\":\"driver: bad connection\"}\n" {
+	// Still no leader after the whole budget: the last error is kept, and
+	// answered as each build answers it (settingsWriteExhaustedBody).
+	if rec.Code != http.StatusInternalServerError || rec.Body.String() != settingsWriteExhaustedBody {
 		t.Fatalf("status=%d body=%q", rec.Code, rec.Body.String())
 	}
 	if elapsed < settingsWriteRetryBudget-200*time.Millisecond || elapsed > settingsWriteRetryBudget+3*time.Second {

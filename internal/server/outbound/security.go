@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // ErrTargetDenied deliberately reveals neither DNS answers nor network errors.
@@ -187,6 +189,9 @@ func (t *SafeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, ErrTargetDenied
 	}
 	transport := t.requestTransport(proxy, pinned)
+	// A request that is not a read is marked on the request's write ledger
+	// before it is sent (ADR 0147 decision 3 B).
+	rpccontext.MarkRequest(req)
 	resp, err := transport.RoundTrip(clone)
 	if resp != nil && resp.Body != nil {
 		resp.Body = &closeTransportBody{ReadCloser: resp.Body, transport: transport, owner: t}

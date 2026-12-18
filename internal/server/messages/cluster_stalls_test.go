@@ -75,3 +75,47 @@ func jsonText(v any) string {
 	data, _ := json.Marshal(v)
 	return string(data)
 }
+
+// The same for the trust-root digest warning (ADR 0109 decision 10,
+// amendment of 2026-12-12).
+func TestClusterMaterialDigestsFallbackIsTheEnglishCopy(t *testing.T) {
+	locales := map[string]map[string]string{}
+	for _, lang := range []string{"en", "zh"} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "ui", "src", "i18n", "locales", lang, "common.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var file struct {
+			APIError map[string]string `json:"apiError"`
+		}
+		if err := json.Unmarshal(raw, &file); err != nil {
+			t.Fatal(err)
+		}
+		locales[lang] = file.APIError
+	}
+	p := ClusterMaterialDigests{OldestAgeMS: 90000, WarnMS: 84500, LimitMS: 101400, Entries: 29, Bytes: 168865498, ReadBytesPerSecond: 1480000}
+	params := p.Params()
+	placeholder := regexp.MustCompile(`\{\{(\w+)\}\}`)
+	for _, code := range []string{ErrorClusterMaterialDigestsBehind, ErrorClusterMaterialDigestsStale} {
+		for lang, copy := range locales {
+			text, ok := copy[code]
+			if !ok {
+				t.Fatalf("%s has no %s copy", lang, code)
+			}
+			for _, m := range placeholder.FindAllStringSubmatch(text, -1) {
+				if _, ok := params[m[1]]; !ok {
+					t.Errorf("%s %s names {{%s}}, which the code does not carry", lang, code, m[1])
+				}
+			}
+		}
+		filled := placeholder.ReplaceAllStringFunc(locales["en"][code], func(m string) string {
+			return strings.Trim(jsonText(params[m[2:len(m)-2]]), `"`)
+		})
+		if got := ClusterMaterialDigestsFallback(code, p); got != filled {
+			t.Errorf("%s fallback\n got %s\nwant %s", code, got, filled)
+		}
+	}
+	if ClusterMaterialDigestsFallback("OTHER", p) != "" {
+		t.Fatal("another code has a digest fallback")
+	}
+}

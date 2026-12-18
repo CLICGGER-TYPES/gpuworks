@@ -148,11 +148,14 @@ func TestSupersededMemberRefusesWithItsCode(t *testing.T) {
 		var body struct {
 			Code   string         `json:"code"`
 			Params map[string]any `json:"params"`
+			Retry  *bool          `json:"retry"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatalf("%s: body %q: %v", path, rec.Body.String(), err)
 		}
-		if body.Code != "CLUSTER_DATA_SUPERSEDED" || body.Params["generation"] != "3" || body.Params["superseding_generation"] != "1765000000000" || body.Params["peer"] != "192.0.2.7" || len(body.Params) != 3 {
+		// The refusal's one shape, not retryable: someone has to act (ADR
+		// 0147 decision 3 A).
+		if body.Code != "CLUSTER_DATA_SUPERSEDED" || body.Retry == nil || *body.Retry || body.Params["generation"] != "3" || body.Params["superseding_generation"] != "1765000000000" || body.Params["peer"] != "192.0.2.7" || len(body.Params) != 3 {
 			t.Fatalf("%s: body %s", path, rec.Body.String())
 		}
 	}

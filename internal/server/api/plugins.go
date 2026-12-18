@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -108,7 +109,7 @@ func (a *apiHandlers) pluginAdmin(w http.ResponseWriter, r *http.Request) (Plugi
 	}
 	p := a.d.Extensions.Plugins
 	if p == nil {
-		writeProductError(w, http.StatusServiceUnavailable, messages.ErrorPluginsUnavailable, "this server runs no plugin host", nil)
+		writeUnavailable(w, messages.ErrorPluginsUnavailable, "this server runs no plugin host", nil)
 		return nil, false
 	}
 	return p, true
@@ -247,7 +248,8 @@ func (a *apiHandlers) adminName(r *http.Request) string {
 // cluster), asks for approval or confirmation, or a
 // disabled package 409; a package too large 413; a snapshot that could
 // not be written 500; any other refused package, upgrade rolled back or
-// override (PLUGIN_OVERRIDE_REJECTED) 422; anything else 500.
+// override (PLUGIN_OVERRIDE_REJECTED) 422; anything else 500. A write whose
+// leadership term ended (PLUGIN_STATE_TERM_ENDED) is writePluginError's.
 func pluginErrorStatus(err error) int {
 	var pe *messages.ProductError
 	if !errors.As(err, &pe) {
@@ -264,10 +266,6 @@ func pluginErrorStatus(err error) int {
 		return http.StatusRequestEntityTooLarge
 	case messages.ErrorPluginSnapshotFailed:
 		return http.StatusInternalServerError
-	case messages.ErrorPluginStateTermEnded:
-		// Nothing was written and the leader takes it: sent again, it
-		// commits there.
-		return http.StatusServiceUnavailable
 	}
 	return http.StatusUnprocessableEntity
 }
@@ -277,6 +275,22 @@ func pluginErrorStatus(err error) int {
 // administration hands on as a product error.
 const errorPluginStateTooNew = "PLUGIN_STATE_TOO_NEW"
 
+// pluginStateTermEndedRetry is when a client asks again after this
+// server's leadership term ended under its write, as a push is told.
+const pluginStateTermEndedRetry = time.Second
+
 func writePluginError(w http.ResponseWriter, err error) {
+	var pe *messages.ProductError
+	if errors.As(err, &pe) && pe.Code() == messages.ErrorPluginStateTermEnded {
+		// The pushed-state write was refused, but it went to the state
+		// writer's batch, which the request's ledger does not see, and
+		// what the operation did before it (an uninstall's stop and
+		// removal) is not on it either. It is a refusal only by its code:
+		// no route registers it, so writeErr answers it as the unknown
+		// outcome, 500 with refused_code, without exception (ADR 0147
+		// decision 2).
+		writeErr(w, http.StatusServiceUnavailable, messages.Retryable(pe.Code(), pluginStateTermEndedRetry, pe.Params(), pe.Error()).Wrapping(err))
+		return
+	}
 	writeErr(w, pluginErrorStatus(err), err)
 }

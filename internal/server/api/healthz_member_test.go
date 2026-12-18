@@ -251,3 +251,44 @@ func TestManagementHealthCarriesTheStorageStallWarning(t *testing.T) {
 		t.Fatalf("member without a warning: %q", body)
 	}
 }
+
+// A member whose trust-root digest warning stands (ADR 0109 decision 10,
+// amendment of 2026-12-12) says it under exactly these keys, after the
+// other answers; without it the key is absent, and a caller without a token
+// never sees it.
+func TestManagementHealthCarriesTheMaterialDigestWarning(t *testing.T) {
+	saved := version.Version
+	t.Cleanup(func() { version.Version = saved })
+	version.Version = "v9.9.9"
+	setEdition(t, "community")
+	since := time.Date(2026, 12, 12, 9, 34, 33, 0, time.FixedZone("CST", 8*3600)).UTC()
+	digests := &dto.MemberMaterialDigests{Code: "CLUSTER_MATERIAL_DIGESTS_STALE", OldestAgeMS: 102000, WarnMS: 84500, LimitMS: 101400,
+		Entries: 29, Bytes: 168865498, ReadBytesPerS: 1480000, Since: since}
+	r := newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers {
+			return dto.MemberAnswers{Live: true, MaterialDigests: digests}
+		}
+	})
+	want := `{"status":"ok","version":"v9.9.9","edition":"community","nodes":0,"sessions":0,"live":true,"business_ready":false,"schedulable":false,"entry_candidate":false,"material_digests":{"code":"CLUSTER_MATERIAL_DIGESTS_STALE","oldest_age_ms":102000,"warn_ms":84500,"limit_ms":101400,"entries":29,"bytes":168865498,"read_bytes_per_s":1480000,"since":"2026-12-12T01:34:33Z"}}` + "\n"
+	rec, body := memberHealthGet(t, r, r.session, "")
+	if rec.Code != http.StatusOK || body != want {
+		t.Fatalf("%d\n got %s\nwant %s", rec.Code, body, want)
+	}
+	var answers dto.MemberAnswers
+	if err := json.Unmarshal([]byte(body), &answers); err != nil || answers.MaterialDigests == nil || *answers.MaterialDigests != *digests {
+		t.Fatalf("round trip: %+v %v", answers.MaterialDigests, err)
+	}
+	for _, path := range []string{"/healthz", "/api/v1/healthz", "/api/v1/readyz"} {
+		rec := httptest.NewRecorder()
+		r.h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if strings.Contains(rec.Body.String(), "material_digests") {
+			t.Fatalf("%s without a token: %q", path, rec.Body.String())
+		}
+	}
+	r = newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers { return dto.MemberAnswers{Live: true} }
+	})
+	if _, body := memberHealthGet(t, r, r.session, ""); strings.Contains(body, "material_digests") {
+		t.Fatalf("without the warning: %q", body)
+	}
+}

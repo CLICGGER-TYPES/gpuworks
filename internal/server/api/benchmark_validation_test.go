@@ -92,8 +92,19 @@ func TestCreateBenchmarkPreservesSearchDefaultsAndSupportedShapes(t *testing.T) 
 				t.Fatal(err)
 			}
 			run, err := st.GetBenchmarkRun(response.ID)
-			if err != nil || run.Search != search {
+			if err != nil {
 				t.Fatalf("run=%+v err=%v", run, err)
+			}
+			var gotSearch, wantSearch map[string]any
+			if err := json.Unmarshal([]byte(run.Search), &gotSearch); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(search), &wantSearch); err != nil {
+				t.Fatal(err)
+			}
+			wantSearch["isl"], wantSearch["osl"] = []any{float64(8)}, []any{float64(4)}
+			if !reflect.DeepEqual(gotSearch, wantSearch) {
+				t.Fatalf("stored search = %v, want %v", gotSearch, wantSearch)
 			}
 		})
 	}
@@ -146,7 +157,7 @@ func TestCreateBenchmarkOmittedOptionsKeepDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.TargetKind != "external" || run.Mode != "grid" || run.Search != `{"concurrency":1}` || run.DetailCapMB != 20 || run.Dataset != `{"kind":"random","input_tokens":4096,"output_tokens":1024}` || run.NumGPUs != 0 {
+	if run.TargetKind != "external" || run.Mode != "grid" || run.Search != `{"concurrency":1,"isl":[4096],"osl":[1024]}` || run.DetailCapMB != 20 || run.Dataset != `{"kind":"random","input_tokens":4096,"output_tokens":1024}` || run.NumGPUs != 0 {
 		t.Fatalf("defaults=%+v", run)
 	}
 	if strings.Contains(w.Body.String(), `"api_key"`) {
@@ -358,5 +369,18 @@ func TestCreateBenchmarkSharesRunnerAllocationBound(t *testing.T) {
 	runs, _, err := f.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 	if err != nil || len(runs) != 0 {
 		t.Fatalf("persisted runs=%v err=%v", runs, err)
+	}
+}
+
+func TestBenchmarkDatasetLengthFallbackAllocation(t *testing.T) {
+	h, st, token := benchmarkLoadRouter(t, "dataset_length_allocation", currentBenchCaps)
+	body := strings.Replace(agentBenchmarkBody("grid", `{"concurrency":1}`), `"input_tokens":8`, fmt.Sprintf(`"input_tokens":%d`, dataset.MaxAllocationBytes), 1)
+	w := postBenchmark(t, h, token, body)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("oversized dataset fallback accepted: %d %s", w.Code, w.Body)
+	}
+	runs, _, err := st.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
+	if err != nil || len(runs) != 0 {
+		t.Fatalf("invalid run persisted: %d %v", len(runs), err)
 	}
 }

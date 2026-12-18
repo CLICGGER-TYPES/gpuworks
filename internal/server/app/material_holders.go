@@ -333,6 +333,23 @@ func (h *materialHolders) noteRecent(pointers []store.MaterialManifestRecord) []
 	return manifests
 }
 
+// recentOf answers the recent manifests of the sources pointers name that
+// pointers supersede, as noteRecent does, without taking pointers as
+// recent: the digest cache's admission read is not a request.
+func (h *materialHolders) recentOf(pointers []store.MaterialManifestRecord) []store.MaterialManifestRecord {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var manifests []store.MaterialManifestRecord
+	for _, pointer := range pointers {
+		for _, seen := range h.recent[pointer.SourceMemberID] {
+			if seen.SourceKey == pointer.SourceKey && seen.Digest != pointer.Digest {
+				manifests = append(manifests, seen)
+			}
+		}
+	}
+	return manifests
+}
+
 func (h *materialHolders) addRecentLocked(pointers []store.MaterialManifestRecord) {
 	for _, pointer := range pointers {
 		seen := h.recent[pointer.SourceMemberID]

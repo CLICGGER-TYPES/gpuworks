@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/server/materialdigest"
 	"gpuworks.ai/gpuworks/internal/server/requestdrain"
 )
 
@@ -20,6 +21,8 @@ func TestBusinessGenerationSharesTheClosedMembersState(t *testing.T) {
 	grace := &proofGrace{}
 	gate := newBusinessHandlerGate()
 	requests := newGenerationRequests(closed.refusals)
+	material := memberMaterialPointers{holders: new(atomic.Pointer[materialHolders]), digests: new(atomic.Pointer[materialdigest.Cache])}
+	closed.material = material
 	generation := closed.generationRuntime(nil, nil, true, grace, gate, func() *requestdrain.Set { return requests })
 	switch {
 	case generation.upgradeHold != closed.upgradeHold:
@@ -36,6 +39,8 @@ func TestBusinessGenerationSharesTheClosedMembersState(t *testing.T) {
 		t.Fatal("the generation has its own route verdict: a rebuilt business stack would forget a route judged down")
 	case generation.admitted == nil || generation.admitted() != requests:
 		t.Fatal("the generation's member route does not count requests in the owner's request set")
+	case generation.material != material:
+		t.Fatal("the generation does not read the closed member's material service pointers")
 	case generation.gate != gate:
 		t.Fatal("the generation does not borrow the closed member's gate")
 	case generation.grace != grace || !generation.borrowed || !generation.holdScheduling:

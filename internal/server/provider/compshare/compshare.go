@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/provider"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // defaultBaseURL is the compshare / UCloud POST form API gateway.
@@ -224,6 +225,9 @@ func (d *Driver) call(ctx context.Context, creds provider.Credentials, params ma
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	// A call that is not a read is marked on the request's write ledger
+	// before it is sent (ADR 0147 decision 3 B).
+	rpccontext.MarkRequest(req)
 	resp, err := d.hc.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("compshare: request failed: %w", err)

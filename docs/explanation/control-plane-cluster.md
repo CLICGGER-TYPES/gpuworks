@@ -46,7 +46,7 @@ flowchart LR
 ## 故障时的行为
 
 - **失去一个成员**：其余两个继续服务。入口应当依据 `GET /api/v1/readyz` 把请求转给返回 200 的成员。
-- **入口的健康检查**：`/api/v1/readyz` 按成员此刻的状态立即回答，不等资格确认续期。资格确认按集群的存储档位（`gpuworks cluster-status` 输出里的「存储档位」）续期；剩余时间少于这个档位的就绪余量（`standard` 5 秒，`slow-storage` 7 秒）时，readyz 回 503 `proof_headroom`，成员健康检查的 `business_ready`、`entry_candidate` 同为 false，业务照常处理：这个成员快要停止接纳，入口应在余量之内把它摘掉。例行续期不会让剩余时间跌进余量，包括慢存储上一次失败后重试的续期。所以入口检查的 `fall × inter` 不超过余量减 1 秒。readyz 回答时不读数据库，各档位的检查超时都是 2 秒。参考值：
+- **入口的健康检查**：`/api/v1/readyz` 按成员此刻的状态立即回答，不等资格确认续期。资格确认按集群的存储档位（`gpuworks cluster-status` 输出里的「存储档位」）续期；剩余时间少于这个档位的就绪余量（入口检查的 `fall × inter` 加 1 秒：`standard` 5 秒，`slow-storage` 7 秒）时，以及期限已到、而一次续期还在进行，且成员最近确认过、对等方仍在回答时，readyz 回 503，正文是 `CLUSTER_MEMBER_NOT_READY`（`retry` 为 `true`），带 `Retry-After: 2` 和 `X-Gpuworks-Refusal: proof_headroom`，成员健康检查的 `business_ready`、`entry_candidate` 同为 false。这段时间里业务照常处理，到达的请求不因余量被拒：这个成员快要停止接纳，入口应在余量之内把它摘掉。续期成功后 readyz 立即不再因余量回 503（只要它不是在自己窗口的末尾才完成）。没有答复、而成员最近确认过、对等方仍在回答的续期延续准入（见下面），这时 readyz 也可能不经成功的续期就回到 200。准入因期限用完而没有得到答复关闭时，业务请求与 readyz 都回 `proof_expired`（见下面「资格确认用完而没有否定结论时，业务代际保留一个资格确认窗口」）。续期被数据库拒绝时立即关闭，不保留窗口，回 `member_revoked`、`cluster_identity_conflict` 或 `cluster_data_superseded`。续期得到否定结论或无法归类的答复时，前一次确认的期限还没到就用到这个期限为止，此后没有答复的续期不再延续它；期限过后才到的这类答复立即关闭，不保留窗口，回 `proof_missing`。成员处在集群升级中、升级挡住续期或升级之后重新开放时，余量内回的是升级窗口的回答（见下面「升级集群的表结构」）。成员上 readyz 先看资格确认，没有问题时才回它自己的其他拒绝（`no_known_leader`、`leader_unreachable`、`clock_skew`、`request_deadline`）。在资格确认上，readyz 与业务准入只在余量这一段不一致，是有意的（[ADR 0147](../adr/0147-one-cluster-refusal-and-console-reconnect.md)）。例行续期不会让剩余时间跌进余量，包括慢存储上一次失败后重试的续期。所以入口检查的 `fall × inter` 不超过余量减 1 秒。readyz 回答时不读数据库，各档位的检查超时都是 2 秒。参考值：
 
   | 档位 | HAProxy | keepalived `vrrp_script` |
   |---|---|---|
@@ -99,11 +99,11 @@ flowchart LR
   - **采样与窗口**：不是 leader 的成员每次经成员通道探测 leader 时，用 leader 回答里的墙上时间测一次时钟偏差（往返超过 1 秒的样本丢弃），取最近 5 次探测里样本（至少 3 个）的中位数；样本不足以重新判断时保持已有结论，最多保持 3 次探测（连续 3 次无新中位数或无样本时忘掉结论、照常开放并记警告；隔一次有样本则保持）。
   - **阈值与动作**：偏差超过 5 秒记警告；超过 30 秒（登录票据有效期 60 秒的一半）后，`/api/v1/readyz`、agent 接入和业务请求立即回 503，拒绝代码 `clock_skew`、产品码 `CLUSTER_CLOCK_SKEW`、带 `Retry-After: 2`，带鉴权的成员健康回答里 `business_ready`、`entry_candidate` 为 false，升级进度里业务开放为 false；回到 5 秒以内才恢复。
   - **参照与观测**：leader 是参照，从不因时钟拒绝；`/healthz` 不受影响，带鉴权的成员健康回答里的 `clock_offset` 给出偏差、不确定度、参照的 leader 和状态。leader 自己与多数成员的偏差及据此交出 leader 目前不做。
-- **向不能提交写入的成员发写请求**：返回 503，没有任何内容被提交，客户端可以重发。
+- **向不能提交写入的成员发写请求，或数据库正在换主**：语句没有运行时返回 503 `CLUSTER_LEADER_CHANGING`，带 `Retry-After: 1`，没有任何内容被提交，客户端可以重发；`COMMIT` 已经发出、答复丢失时返回 500 `CLUSTER_WRITE_OUTCOME_UNKNOWN`，写入可能已经生效，先读回结果再决定是否重做（见 [API 约定](../reference/api-conventions.md)）。
 - **数据库 leader 正在做检查点**：
   - **自动重发**：数据库 leader 整理预写日志（检查点或 SQLite 重建 WAL 索引，两者占用同一把锁）期间，收到的语句在执行前即被拒绝（`SQLITE_BUSY`，`checkpoint in progress`）。因语句未执行，server 会在同一连接上重发（含 `BEGIN`、`COMMIT`、读写及仲裁快照读），所在事务不受影响。数据库的其他忙回答（如写者被占用超过忙等时间）来自已执行的语句，不重发。
   - **时限与失败码**：重发总时长取本存储档位最长的选举计时且至少 1 秒（`standard` 1 秒，`slow-storage` 1.5 秒）。超时仍被拒绝时管理接口回 503，产品码 `CLUSTER_DATABASE_CHECKPOINT_BUSY`（参数 `statement`、`attempts`、`waited_ms`），未提交任何内容，客户端可重发。调用方取消时等待立即结束；成员停止的截止时间不截断已在 leader 连接上的等待（[ADR 0112](../adr/0112-server-unit-kill-mode-mixed.md) 决策 9）。
-- **成员尚未开放业务**（刚启动、与多数失联，或材料尚未校验完成）：业务请求和 `/api/v1/readyz` 都返回 503，正文是 `member business service is not ready`，带 `Retry-After: 2`。
+- **成员尚未开放业务**（刚启动、与多数失联，或材料尚未校验完成）：业务请求和 `/api/v1/readyz` 都返回 503 `CLUSTER_MEMBER_NOT_READY`（正文形状见 [API 约定](../reference/api-conventions.md)），带 `Retry-After: 2`。
 - **控制面恢复后 agent 多快重连**：成员关闭、正在停止、观察不到 leader 或到 leader 的成员通道不通时，给 agent 接入（`/api/v1/agent/connect`，WebSocket 升级之前）的 503 都带下表的拒绝代码，状态会自己结束的还带 `Retry-After`（一般是 2 秒，集群升级期间是 5 秒）；`member_revoked`、`cluster_identity_conflict`、`cluster_data_superseded`、`target_not_current` 要运维处理才会结束，不带 `Retry-After`。agent 的控制通道和数据通道这样重连：
   - **收到带 `Retry-After` 或拒绝代码的 503 或 429**：按 `Retry-After` 等待（只带拒绝代码时按 2 秒），不少于 1 秒、不多于 10 秒，再加至多一半的随机量（所以最长 15 秒），并把退避从头算。上面四个要运维处理的代码不在此列，见下面最后一条。
   - **server 接受了（回了注册确认）并服务了至少 10 秒的会话断开**（例如 leader 换了）：在 0 至 1 秒内随机选一个时刻重连，退避从头算，不管之前的停机让退避涨到了多少。注册后不到 10 秒就被断开的会话按退避逐级拉长，所以接受了又立刻断开的 server 不会被连续重拨。
@@ -439,3 +439,10 @@ sequenceDiagram
 - 成员每次启动都报告自己的程序，等待升级期间每隔几秒重报一次。某个成员在窗口内被换成另一个版本的程序并启动后，它的报告随之改变，后面的步骤会被拒绝。不带这项功能的旧版本不会报告，这种情况察觉不到；迁移完成之后它会因为表结构比它新而拒绝启动。
 - 成员停机时它最后一次报告仍然有效，只要多数成员在最近 30 秒内重报过，步骤就继续，停机的成员回来后再追上。
 - 逐台替换程序并依次调用这些步骤的是提供集群的发行版的 `gpuworks cluster upgrade`；这个仓库的构建没有这条命令，控制台界面也暂不提供一键触发集群升级的入口。此外，若前置负载均衡按 `/api/v1/readyz` 在窗口期把全部成员摘除，客户端会收到负载均衡自身的 503（除非入口层保留对成员或自定义维护页的转发），成员自带的 503 进度页仅在请求到达成员时直接呈现。
+
+## 换构建之后的数据改写
+
+单机 server 每次启动、对外服务之前做的几件事，在集群里分两类（[ADR 0151](../adr/0151-start-steps-in-a-cluster.md)）：
+
+- **每个数据库只做一次的数据改写由数据库 leader 在每个任期开始时执行**（决策 5）：部署优先调度开关的一次性修正（做过就有完成记录，不再读），以及旧网络设置里的代理转为代理条目（旧设置行不在了就是做完）。成员装配业务代际时不做这些改写。某一步失败（换主之后数据库常常一时忙）时，leader 在本任期内从 2 秒起加倍、最长每小时重试一次，日志记 `a data step of the database failed; retried`（带 `step`）；任期先结束的由下一个任期重做。
+- **内嵌镜像目录与推理模板目录不随构建重放**：决策 1–4 要等「成员缺数据档文件时降级而不关闭业务」的规则一同生效，在此之前集群换构建后目录仍是之前构建的，记录的构建也不变。只有一个成员的集群照单机在启动时重放。

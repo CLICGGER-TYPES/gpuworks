@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/enrollment"
@@ -133,11 +134,11 @@ func (f *memberForward) refuseClockSkew(w http.ResponseWriter, r *http.Request) 
 	f.refusals.mark(w, r, refusalClockSkew)
 	// The state passes once the clock is corrected; an agent comes back
 	// after the Retry-After, through the entry, to another member.
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Retry-After", closedRetryAfter)
-	messages.WriteHTTPError(w, http.StatusServiceUnavailable, messages.NewProductError(api.ErrorClusterClockSkew,
-		"this member's clock differs from the cluster leader's beyond the limit; the request was not processed",
-		map[string]any{"offset_ms": clock.offset.Milliseconds(), "limit_ms": memberClockCloseAfter.Milliseconds()}))
+	// A refusal: code, params, header and Retry-After as before, in the
+	// refusal's one shape (ADR 0147 decision 3 A).
+	messages.WriteRefusal(w, messages.Retryable(api.ErrorClusterClockSkew, proto.ConnectRetryAfterSeconds*time.Second,
+		map[string]any{"offset_ms": clock.offset.Milliseconds(), "limit_ms": memberClockCloseAfter.Milliseconds()},
+		"this member's clock differs from the cluster leader's beyond the limit; the request was not processed").Because(w.Header().Get(businessRefusalHeader)))
 	return true
 }
 

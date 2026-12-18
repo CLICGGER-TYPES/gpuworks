@@ -111,9 +111,11 @@ member_data_paths_without_handover_cell	18	max
 member_local_reads_outside_fanout	2	max
 cluster_membership_mutations_outside_change	0	max
 api_detached_contexts	3	max
-leader_workers_without_handover_cell	15	max
+leader_workers_without_handover_cell	16	max
 leader_workers_on_member_store	0	max
 server_unbounded_detached_contexts	13	max
 sleep_order_writes_outside_planning	0	max
 delete_routes_pending	33	max
 delete_tables_pending	69	max
+read_routes_excluded_for_a_missing_fixture	74	max
+cluster_refusal_writers	24	max

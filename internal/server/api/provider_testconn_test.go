@@ -307,12 +307,12 @@ func TestProviderTestMalformedJSONIs400(t *testing.T) {
 func TestProviderTestWithoutProvidersIs503(t *testing.T) {
 	h := apiHandlers{d: Deps{}}
 	rec := httptest.NewRecorder()
-	h.testProviderConnection(rec, httptest.NewRequest(http.MethodPost, "/api/v1/providers/test", strings.NewReader(`{"kind":"zstack"}`)))
+	servedOn("POST /api/v1/providers/test", h.testProviderConnection)(rec, httptest.NewRequest(http.MethodPost, "/api/v1/providers/test", strings.NewReader(`{"kind":"zstack"}`)))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("explicit test status = %d", rec.Code)
 	}
 	rec = httptest.NewRecorder()
-	h.testSavedProviderConnection(rec, savedTestconnRequest(1, ""))
+	servedOn("POST /api/v1/providers/{id}/test", h.testSavedProviderConnection)(rec, savedTestconnRequest(1, ""))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("stored test status = %d", rec.Code)
 	}

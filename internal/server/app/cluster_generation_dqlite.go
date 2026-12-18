@@ -198,8 +198,10 @@ func answerSuperseded(w http.ResponseWriter, reason string, eligibility *materia
 	if superseded == nil {
 		return false
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	messages.WriteHTTPError(w, http.StatusServiceUnavailable, superseded.ProductError())
+	// A refusal someone has to end: code and params as before, no
+	// Retry-After, in the refusal's one shape (ADR 0147 decision 3 A).
+	product := superseded.ProductError()
+	messages.WriteRefusal(w, messages.Persistent(product.Code(), product.Params(), product.Error()).Because(w.Header().Get(businessRefusalHeader)))
 	return true
 }
 

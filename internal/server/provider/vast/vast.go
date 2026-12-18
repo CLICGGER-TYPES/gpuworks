@@ -21,6 +21,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/provision"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 const defaultBaseURL = provider.VastEndpoint
@@ -188,6 +189,9 @@ func (d *Driver) doRequest(ctx context.Context, creds provider.Credentials, meth
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	// A call that is not a read is marked on the request's write ledger
+	// before it is sent (ADR 0147 decision 3 B).
+	rpccontext.MarkRequest(req)
 	return d.http.Do(req)
 }
 

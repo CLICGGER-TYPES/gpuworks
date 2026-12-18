@@ -82,22 +82,27 @@ func (w BenchmarkExecutionWrites) FailInterrupted(executing []uint, unadmittedPe
 	if unadmittedPending {
 		cond, args = "load_origin = ? AND (state = ? OR (state = ? AND admitted_at IS NULL))", []any{"server", "running", "pending"}
 	}
-	var ids []uint
-	if err := acrossTenants(w.s.db).db.Model(&BenchmarkRun{}).Where(cond, args...).Pluck("id", &ids).Error; err != nil {
+	type interruptedRun struct {
+		ID       uint
+		TenantID TenantID
+	}
+	var runs []interruptedRun
+	if err := acrossTenants(w.s.db).db.Model(&BenchmarkRun{}).Where(cond, args...).Select("id", "tenant_id").Find(&runs).Error; err != nil {
 		return nil, err
 	}
-	ids = slices.DeleteFunc(ids, func(id uint) bool { return slices.Contains(executing, id) })
-	if len(ids) == 0 {
+	runs = slices.DeleteFunc(runs, func(run interruptedRun) bool { return slices.Contains(executing, run.ID) })
+	if len(runs) == 0 {
 		return nil, nil
 	}
 	now := time.Now().UTC()
 	var failed []uint
 	if err := w.s.db.Transaction(func(tx *gorm.DB) error {
 		failed = failed[:0]
-		for _, id := range ids {
+		for _, run := range runs {
+			id := run.ID
 			// The selection is repeated as the update's condition, so a run
 			// that finished or was claimed in between is left alone.
-			result := acrossTenants(tx).db.Model(&BenchmarkRun{}).Where("id = ?", id).Where(cond, args...).Updates(map[string]any{
+			result := tenantBenchmarkRuns(markTenant(tx, run.TenantID), run.TenantID).Where("id = ?", id).Where(cond, args...).Updates(map[string]any{
 				"state": "failed", "error": BenchmarkErrorServerRestarted,
 				"verdict": string(mustJSON(BenchmarkVerdict{Kind: "failed"})), "ended_at": now, "updated_at": now,
 			})
@@ -105,6 +110,9 @@ func (w BenchmarkExecutionWrites) FailInterrupted(executing []uint, unadmittedPe
 				return result.Error
 			}
 			if result.RowsAffected > 0 {
+				if err := closeBenchmarkProgress(tx, run.TenantID, id, "failed", "", BenchmarkErrorServerRestarted); err != nil {
+					return err
+				}
 				failed = append(failed, id)
 			}
 		}

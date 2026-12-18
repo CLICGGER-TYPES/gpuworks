@@ -383,6 +383,7 @@ const (
 	ErrorImageArchiveURLPolicyBlocked           = "IMAGE_ARCHIVE_URL_POLICY_BLOCKED"
 	ErrorImageArchiveURLNotDeclared             = "IMAGE_ARCHIVE_URL_NOT_DECLARED"
 	ErrorMonitorRangeInvalid                    = "MONITOR_RANGE_INVALID"
+	ErrorMonitorMetricInvalid                   = "MONITOR_METRIC_INVALID"
 	ErrorMonitorGroupInvalid                    = "MONITOR_GROUP_INVALID"
 	ErrorMonitorAggregationInvalid              = "MONITOR_AGGREGATION_INVALID"
 	ErrorMonitorSeriesTooLarge                  = "MONITOR_SERIES_TOO_LARGE"

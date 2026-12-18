@@ -53,13 +53,16 @@ func TestDynamicRoutesAnswerInOrderWithThePluginDown(t *testing.T) {
 	if n := rig.dyn.calls.Load(); n != 0 {
 		t.Fatalf("refused requests reached the plugin host %d times", n)
 	}
+	// A plugin that is not reached refuses before the plugin host marks
+	// the call: a registered refusal before work, 503 with retry (ADR 0147
+	// decision 2).
 	set(featuregate.ReadOnly)
 	rec := rig.do(rig.session, "GET", "/api/v1/x/acme_fake/jobs", "")
 	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "5" || rig.dyn.last.Load().caller.Access != "read_only" {
 		t.Fatalf("read-only read = %d %s, caller %+v", rec.Code, rec.Body, rig.dyn.last.Load().caller)
 	}
 	rec = rig.do(rig.session, "GET", "/api/v1/x/acme_fake/open", "")
-	want := `{"code":"PLUGIN_UNAVAILABLE","error":"the plugin is not running","params":{"plugin":"acme_fake","state":"crashloop"}}`
+	want := `{"code":"PLUGIN_UNAVAILABLE","error":"the plugin is not running","params":{"plugin":"acme_fake","state":"crashloop"},"retry":true}`
 	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "5" || strings.TrimSpace(rec.Body.String()) != want ||
 		rig.dyn.last.Load().caller.Access != "" {
 		t.Fatalf("ungated = %d %s", rec.Code, rec.Body)
@@ -74,8 +77,10 @@ func TestDynamicRouteRefusalsMapToStatuses(t *testing.T) {
 		status      int
 		retry, body string
 	}{
+		// Refused before the plugin host marks the call: a refusal before
+		// work (ADR 0147 decision 2).
 		{messages.NewProductError(messages.ErrorPluginBusy, "the plugin is busy", map[string]any{"id": "acme_fake", "limit": 4}), 503, "1",
-			`{"code":"PLUGIN_BUSY","error":"the plugin is busy","params":{"id":"acme_fake","limit":4}}`},
+			`{"code":"PLUGIN_BUSY","error":"the plugin is busy","params":{"id":"acme_fake","limit":4},"retry":true}`},
 		{messages.NewProductError(messages.ErrorPluginTimeout, "the plugin did not answer in time", map[string]any{"id": "acme_fake", "timeout_s": 5, "state": "starting"}), 504, "",
 			`{"code":"PLUGIN_TIMEOUT","error":"the plugin did not answer in time","params":{"id":"acme_fake","state":"starting","timeout_s":5}}`},
 		{messages.NewProductError(messages.ErrorPluginRouteFailed, "the plugin failed", map[string]any{"id": "acme_fake"}), 502, "",

@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"io"
@@ -13,9 +14,13 @@ import (
 	"net/url"
 	"os"
 	"syscall"
+	"time"
 
 	dqlitedriver "github.com/canonical/go-dqlite/v3/driver"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/server/cluster"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // An error from the cluster is one of three things to its caller: no answer
@@ -366,4 +371,98 @@ func (p AnswerPolicy) accepted(err error) bool {
 		accept &^= p.UnlessFile
 	}
 	return (accept != 0 && Causes(err, accept) != 0) || leafCause(err)&p.NoAnswerLeaf != 0
+}
+
+// What a member answers for a statement the replicated database did not
+// take (ADR 0147 decision 3 A): the one place that turns a database error
+// into a cluster code. The replicated pools ask with the phase the statement
+// failed in, the business write entries with what their transaction
+// returned. An error already answered is returned as it is.
+func clusterAnswer(phase statementPhase, err error) error {
+	if err == nil || alreadyAnswered(err) {
+		return err
+	}
+	var product *messages.ProductError
+	switch {
+	case errors.As(err, &product) && product.Code() == messages.ErrorClusterDatabaseCheckpointBusy:
+		// The leader refused the statement for its checkpoint as long as
+		// the tier waits: it never ran. Its code and its Retry-After (none)
+		// are as before; it is now a refusal.
+		return messages.Persistent(product.Code(), product.Params(), product.Error()).Wrapping(err)
+	case errors.Is(err, ErrBusinessWritesClosed):
+		// The member's business write gate is closed: the transaction did
+		// not begin, or rolled back at its gate.
+		return messages.Retryable(messages.ErrorClusterMemberNotReady, memberNotReadyRetry, nil,
+			"this control-plane member is not serving business writes right now; nothing was written").
+			Because(refusalBusinessWritesClosed).Wrapping(err)
+	case errors.Is(err, ErrStaleSchedulingGeneration):
+		// The scheduling transaction failed its leader check and committed
+		// nothing.
+		return leaderChanging(err)
+	case Causes(err, CauseNoLeader) != 0 || errors.Is(err, cluster.ErrStopNotSent):
+		// No leader to send it to: nothing was sent.
+		return leaderChanging(err)
+	case errors.Is(err, ErrStopWriteOutcomeUnknown):
+		// The stopping member's guard found the COMMIT sent and its answer
+		// lost (a lost connection, a deadline or a network timeout on the
+		// way): it may have committed, whichever cause it was.
+		return writeOutcomeUnknown(err)
+	case !lostLeader(err):
+		return err
+	case phase == phaseCommit:
+		// The COMMIT was sent and its answer lost: it may have committed.
+		return writeOutcomeUnknown(err)
+	}
+	// A read, a BEGIN, or a statement of a transaction whose COMMIT was not
+	// sent: the transaction rolls back and nothing committed.
+	return leaderChanging(err)
+}
+
+// Each answer's fallback text is fixed: it goes on the wire, to console users
+// and through the gateway to API-key holders, and the cause's own text can
+// carry a member's database address or the driver's words (ADR 0147
+// decision 3 A keeps platform facts out of those answers). The cause stays
+// wrapped for errors.Is and errors.As, and the place that writes the answer
+// logs it (messages.Cause).
+
+// The retry intervals of ADR 0147 decision 3 A.
+const (
+	leaderChangingRetry = time.Second
+	memberNotReadyRetry = 2 * time.Second
+)
+
+// refusalBusinessWritesClosed is the diagnostic refusal code of a closed
+// business write gate (the X-Gpuworks-Refusal header).
+const refusalBusinessWritesClosed = "business_writes_closed"
+
+// writeOutcomeUnknown is a COMMIT sent whose answer was lost: its cause
+// stays wrapped for the log, the text is fixed (ADR 0147 decision 3 A).
+func writeOutcomeUnknown(err error) error {
+	return messages.WrapProductError(messages.ErrorClusterWriteOutcomeUnknown,
+		"the write was sent to the cluster database and its answer was lost, so it may have taken effect; read the result back before doing it again",
+		nil, err)
+}
+
+func leaderChanging(err error) error {
+	return messages.Retryable(messages.ErrorClusterLeaderChanging, leaderChangingRetry, nil,
+		"the cluster database is changing its leader; nothing was written, try again").Wrapping(err)
+}
+
+// lostLeader is a connection to the database leader that went away under a
+// statement: dropped or reset, refused, ended inside the reply, or
+// interrupted because its leader stepped down (the driver reports a lost
+// leadership as a bad connection).
+func lostLeader(err error) bool {
+	return Causes(err, CauseBadConn|CauseEOF|CauseUnexpectedEOF|CausePeerUnreachable|CauseBrokenPipe|CauseInterrupted) != 0 ||
+		errors.Is(err, sql.ErrConnDone)
+}
+
+// alreadyAnswered is an error a pool below already turned into a code.
+func alreadyAnswered(err error) bool {
+	var refusal *messages.Refusal
+	if errors.As(err, &refusal) {
+		return true
+	}
+	var product *messages.ProductError
+	return errors.As(err, &product) && product.Code() == messages.ErrorClusterWriteOutcomeUnknown
 }

@@ -157,10 +157,11 @@ var (
 		return chainWant{status: http.StatusOK, servedBy: by, noStore: true, body: `{"status":"ready"}` + "\n"}
 	}
 	// notReady says when to come back, so an agent's connect returns then
-	// rather than after its backoff.
+	// rather than after its backoff; its body is the coded refusal (ADR 0109
+	// decision 15, ADR 0147 decision 2).
 	notReady = func(refusal string) chainWant {
 		return chainWant{status: http.StatusServiceUnavailable, refusal: refusal, noStore: true, retryAfter: closedRetryAfter,
-			body: "member business service is not ready\n"}
+			contentType: "application/json", body: memberNotReadyWire + "\n"}
 	}
 	upgradeRefusal = chainWant{status: http.StatusServiceUnavailable, refusal: refusalClusterUpgrade, noStore: true, retryAfter: "5",
 		code: "CLUSTER_UPGRADE_IN_PROGRESS"}

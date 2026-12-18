@@ -135,7 +135,10 @@ func (a *apiHandlers) fetchImageForNode(w http.ResponseWriter, r *http.Request, 
 	}
 	if req.SourceNode != "" {
 		if a.d.PeerSync.SyncImageWithRate == nil {
-			writeProductError(w, http.StatusServiceUnavailable, ErrorImageSyncUnavailable, "direct image sync is not configured", nil)
+			// Only reads came before (a local import is refused above
+			// when a source node is named, and its audit is a log line):
+			// a refusal before work (ADR 0147 decision 2).
+			writeUnavailable(w, ErrorImageSyncUnavailable, "direct image sync is not configured", nil)
 			return
 		}
 		if req.RateLimitKiB < 0 {
@@ -157,7 +160,9 @@ func (a *apiHandlers) fetchImageForNode(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if a.d.ImageFetch.Pull == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorImageSyncUnavailable, "image acquisition is not configured", nil)
+		// Only reads and the archive's audit log line came before: a
+		// refusal before work (ADR 0147 decision 2).
+		writeUnavailable(w, ErrorImageSyncUnavailable, "image acquisition is not configured", nil)
 		return
 	}
 	if fetch.IsURLFetch() {

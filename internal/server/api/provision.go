@@ -16,7 +16,7 @@ import (
 
 func (a *apiHandlers) precheckNode(w http.ResponseWriter, r *http.Request) {
 	if a.d.NodePrecheck == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodePrecheckUnavailable, "node precheck is not configured", nil)
+		writeUnavailable(w, ErrorNodePrecheckUnavailable, "node precheck is not configured", nil)
 		return
 	}
 	var req provision.SSHPrecheckRequest
@@ -71,7 +71,7 @@ func nodeNames(nodes []store.Node) string {
 
 func (a *apiHandlers) installNode(w http.ResponseWriter, r *http.Request) {
 	if a.d.NodeInstaller == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeInstallerUnavailable, "node installer is not configured", nil)
+		writeUnavailable(w, ErrorNodeInstallerUnavailable, "node installer is not configured", nil)
 		return
 	}
 	var req provision.SSHInstallRequest
@@ -97,7 +97,7 @@ func (a *apiHandlers) installNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.d.Store == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeStoreUnavailable, "node store is not configured", nil)
+		writeUnavailable(w, ErrorNodeStoreUnavailable, "node store is not configured", nil)
 		return
 	}
 	// Installing onto an SSH address (host and port) that is already a node,

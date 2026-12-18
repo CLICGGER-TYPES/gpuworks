@@ -1,9 +1,9 @@
 # ADR 0112: The Server's systemd Unit Moves to `KillMode=mixed`, and the Server Stops Its Own Children in Order
 
-Date: 2026-12-03 · Status: Proposed. Decisions 1–8 implemented (2026-12-03); decision 9 implemented (2026-12-05), awaiting the product owner's confirmation; decision 10 proposed. On 2026-12-03 the product owner agreed to move to `KillMode=mixed` and asked that upgrades handle existing installations automatically, with no manual step for operators (decision 6); the stop bound of decision 4 (10 s for the business generation) was confirmed by the product owner on 2026-12-03. This ADR changes the rule in the `selfinstall/unit.go` comment and in [Install layout](../reference/install-layout.md#systemd-单元) that `KillMode` stays at its default.
+Date: 2026-12-03 · Status: Proposed. Decisions 1–8 implemented (2026-12-03); decision 9 implemented (2026-12-05), awaiting the product owner's confirmation; decision 10 accepted by the product owner on 2026-12-17. On 2026-12-03 the product owner agreed to move to `KillMode=mixed` and asked that upgrades handle existing installations automatically, with no manual step for operators (decision 6); the stop bound of decision 4 (10 s for the business generation) was confirmed by the product owner on 2026-12-03. This ADR changes the rule in the `selfinstall/unit.go` comment and in [Install layout](../reference/install-layout.md#systemd-单元) that `KillMode` stays at its default.
 
 - 2026-12-04: decision 9 added (GWKS-710: a member's stop without a majority), with the end of the waits for a leader added on 2026-12-05 (GWKS-776), implemented 2026-12-05, proposed: it changes a result of decision 4 the product owner confirmed (a stop without a majority ends `inactive` instead of `failed`, and up to the last minute of usage may be lost), so it needs the product owner's confirmation, which is not yet on record.
-- 2026-12-12: decision 10 added (GWKS-455: the stop bounds that depend on storage scale with the storage tier), proposed.
+- 2026-12-12: decision 10 added (GWKS-455: the stop bounds that depend on storage scale with the storage tier), accepted by the product owner on 2026-12-17.
 
 ## Background
 
@@ -63,7 +63,7 @@ The command-line `upgrade` always rewrites the unit and runs `daemon-reload` bef
    - **Where the next start recovers from.** Without a majority, the cluster's committed state is the state at the moment the majority was lost, the same as a kill -9 at that moment ([ADR 0109](0109-member-serving-state.md) decision 6). A write with an unknown outcome that commits later comes before any newer write in the Raft log, and cannot overwrite later state. Each kind of given-up write has its recovery: the offline mark is taken over by the agent reconnecting or by expiry; plugin state counts as down when loaded; the last flush of usage loses up to about a minute of increments (counted at most once when the outcome is unknown, never twice); sessions, leases and confirmations are reaped by the expiry rules of ADR 0109 and [ADR 0110](0110-session-migration.md); a term's final write is reloaded by the next term or resumed from the last checkpoint.
    - **Not done.** No check for a majority before deciding whether to write (the check itself has to wait); no recording of given-up writes locally to replay at the next start (replaying a write with an unknown outcome would count it twice, and a stale write would overwrite newer state). A commit stuck while there is a majority (a storage stall, say) is not this decision's concern and ends `failed` by decision 4.
 
-10. **Waits in a stop that depend on storage scale with the storage tier** (added 2026-12-12, GWKS-455; proposed).
+10. **Waits in a stop that depend on storage scale with the storage tier** (added 2026-12-12, GWKS-455; accepted by the product owner on 2026-12-17).
     - **Problem.** Tiers slower than `slow-storage` tolerate storage stalls of up to 2.4 s ([ADR 0125](0125-storage-stalls-against-the-election-timeout.md)), but decision 4's bounds are fixed: a few serial commits in the stop that each meet a stall the tier allows use up the 5 s the business generation has after the outer HTTP shutdown, and the stop takes path A; the same holds for a confirmation renewal, the material requests an access listener has admitted, and the helper closing its Raft directory.
     - **How they scale.** Through `storagetier.Tier.Stretch`, the same function as [ADR 0109](0109-member-serving-state.md) decisions 2 and 10: `slow-storage` (50 ms) and faster tiers keep the value, slower ones scale it by their latency over 50 ms.
     - **Only the steps that wait for storage scale.** Scaled: the business generation's wind-down after the outer HTTP shutdown (bound 5 s + `Stretch(5 s)`), the confirmation's stop and each access listener's close (`Stretch(5 s)` each), and the helper's stop wait (`Stretch(15 s)`). Not scaled: the outer HTTP shutdown (5 s, which depends on clients and the network); the withdraw's three waits for the business generation, the material requests and the confirmation (5 s each: the same work has already been waited for with the scaled bounds, so this is a second chance and does not lengthen the whole stop); the material receiver of a join (5 s, run only in the `cluster-join` command); decision 9's deadline and end. The leadership handover waits for the longest election timer, which already follows the tier.
@@ -79,8 +79,8 @@ The command-line `upgrade` always rewrites the unit and runs `daemon-reload` bef
 
     - **The tier comes from** the process: the installation's recorded tier, or for a joining member the one the cluster gave it in the join materials. A process without one (a single node, a single-member replica) counts as `standard`, and its bounds do not change.
     - **The unit.** `RenderUnit` writes the stop bound it is given, zero meaning 30 s, so the units of a single node and of `standard` and `slow-storage` members render byte for byte as before. launchd's `ExitTimeout` does not change (the helper runs on Linux only). The open-source side exports the whole server's stop bound, available in the default build too.
-    - **The enterprise half** is enterprise ADR 0053 decision 10: the `TimeoutStopSec` in a member's unit and the product drop-in `stop-timeout.conf` ([ADR 0113](0113-uninstall-removes-product-drop-ins.md) decision 2) both come from `app.MemberStopTimeout`.
-    - **Not part of this addition.** The total time a join's requests ask again on a 503 (still 90 s; it belongs to the join's timing); resuming a failed install from the step that failed (enterprise ADR 0053 decision 5); storage that stalls longer than any tier tolerates (ADR 0125's warning points it out, and scaling these bounds does not fix it).
+    - **The enterprise half** is enterprise ADR 0055 decision 10: the `TimeoutStopSec` in a member's unit and the product drop-in `stop-timeout.conf` ([ADR 0113](0113-uninstall-removes-product-drop-ins.md) decision 2) both come from `app.MemberStopTimeout`.
+    - **Not part of this addition.** The total time a join's requests ask again on a 503 (still 90 s; it belongs to the join's timing); resuming a failed install from the step that failed (enterprise ADR 0055 decision 5); storage that stalls longer than any tier tolerates (ADR 0125's warning points it out, and scaling these bounds does not fix it).
 
 ## Out of scope
 
@@ -108,11 +108,11 @@ The command-line `upgrade` always rewrites the unit and runs `daemon-reload` bef
 - A member stopped without a majority ends `inactive` too, taking at most up to the 8 s end (plus at most one more ask) and then the helper's stop; each given-up call is logged, with a summary at close. With a majority decision 9 has no effect.
 - A member on a tier slower than `slow-storage` can take up to decision 10's whole-server bound to stop (105 s on `slow-storage@200ms`), and each member of a rolling upgrade takes correspondingly longer; `standard` and `slow-storage` are unchanged.
 
-<!-- translation-source-sha256: 87f177a6957a3e02a6c1ee0b2351c9dcd9be12d8ad705d8dcf13ccabe6abffba # ADR 0112: The Server's systemd Unit Moves to `KillMode=mixed`, and the Server Stops Its Own Children in Order -->
+<!-- translation-source-sha256: 01121ba3fb2b69b7482492d6550c26d20a9426dcfa0b8f6ff0da26a08d494b36 # ADR 0112: The Server's systemd Unit Moves to `KillMode=mixed`, and the Server Stops Its Own Children in Order -->
 
 <!-- translation-source-sha256: 33e79f327152f1d9c8b3c20bc4518a14cb0a888dfe9f463b8d6d5b71957cf592 ## Background -->
 
-<!-- translation-source-sha256: 84aa6b4ff1aae1490c02fe2ba74d64e7ee9b9733a3e23282e7709e5f3c9ff292 ## Decision -->
+<!-- translation-source-sha256: b18f5d640d5bb8073d03f2f2aa39de5e5da55c6a92d5414816323a78269937b2 ## Decision -->
 
 <!-- translation-source-sha256: 54511923bbd65c02b859fc65f313506e96ce1ecfc2a0cd067d5e0aa077a94942 ## Out of scope -->
 

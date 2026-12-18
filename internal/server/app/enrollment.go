@@ -86,6 +86,7 @@ func prepareEnrollmentServerWithOwner(bundle *enrollmentBundle, st *store.Store,
 			return nil, err
 		}
 		receiver.log = log
+		receiver.digests = newMaterialDigestCache(receiver, log)
 		if err := recoverOrphanedMaterialTransfers(ctx, receiver); err != nil {
 			return nil, err
 		}
@@ -124,4 +125,5 @@ func (a *App) stopEnrollment() {
 		a.log.Warn("enrollment HTTPS forced shutdown", "err", err)
 	}
 	_ = a.enrollment.Wait()
+	a.releaseMaterialDigests(a.enrollment)
 }

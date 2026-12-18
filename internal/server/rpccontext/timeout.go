@@ -1,4 +1,6 @@
-// Package rpccontext carries per-call RPC wait budgets through existing contexts.
+// Package rpccontext carries what a call's context says about the call
+// through existing contexts: its RPC wait budget, and the write ledger of the
+// request it is made for (ledger.go).
 package rpccontext
 
 import (

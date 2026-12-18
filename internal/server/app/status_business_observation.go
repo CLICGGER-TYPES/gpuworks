@@ -15,6 +15,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 func probeBusiness(ctx context.Context, httpAddr string, timeout time.Duration) string {
@@ -47,7 +48,7 @@ func observeBusiness(ctx context.Context, httpAddr string, timeout time.Duration
 		return "not observed", "readyz response body exceeds 512 bytes"
 	}
 	text := strings.Join(strings.Fields(string(body)), " ")
-	if strings.Contains(text, "member business service is not ready") {
+	if strings.Contains(text, messages.ErrorClusterMemberNotReady) {
 		return "member business service is not ready", ""
 	}
 	if strings.Contains(text, api.ErrorClusterUpgradeInProgress) {

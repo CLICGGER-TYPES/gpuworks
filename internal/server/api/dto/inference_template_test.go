@@ -7,15 +7,12 @@ import (
 )
 
 func TestTemplateChannelWireRoundTrip(t *testing.T) {
-	download := TemplateDownload{Channel: "nightly", Version: "v2", SHA256: "sum", URLs: []string{"https://mirror.example/catalog"}}
-	const link = `{"channel":"nightly","version":"v2","sha256":"sum","urls":["https://mirror.example/catalog"]}`
 	spec := OnlineTemplateSpec{ModelID: "org/model", SpecName: "tp2", Engine: "vllm", DisplayNameZHCN: "双卡", DisplayNameEN: "Two GPUs"}
 	const item = `{"model_id":"org/model","spec_name":"tp2","engine":"vllm","display_name_zh_cn":"双卡","display_name_en":"Two GPUs"}`
-	checkTemplateWire(t, download, link)
 	checkTemplateWire(t, TemplateChannels{Channels: []string{"release"}, DefaultChannel: "release"},
 		`{"channels":["release"],"default_channel":"release"}`)
-	checkTemplateWire(t, TemplateChannels{Channels: []string{"release", "nightly"}, DefaultChannel: "release", Downloads: []TemplateDownload{download}},
-		`{"channels":["release","nightly"],"default_channel":"release","downloads":[`+link+`]}`)
+	checkTemplateWire(t, TemplateChannels{Channels: []string{"release", "nightly"}, DefaultChannel: "nightly"},
+		`{"channels":["release","nightly"],"default_channel":"nightly"}`)
 	checkTemplateWire(t, spec, item)
 	checkTemplateWire(t, OnlineTemplateSpec{ModelID: "org/model", SpecName: "small", Engine: "vllm"},
 		`{"model_id":"org/model","spec_name":"small","engine":"vllm"}`)

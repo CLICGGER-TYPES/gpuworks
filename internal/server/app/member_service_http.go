@@ -155,6 +155,7 @@ func (a *App) memberHealthAnswers() func(context.Context) dto.MemberAnswers {
 			converted := dto.MemberStorageStalls(*stalls)
 			answers.StorageStalls = &converted
 		}
+		answers.MaterialDigests = a.materialDigestsAnswer()
 		return answers
 	}
 }

@@ -172,9 +172,15 @@ func (a *apiHandlers) downloadModel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if a.d.NodeSync != nil {
-			if err := a.d.NodeSync.SyncNode(node.UUID); err != nil {
-				writeErr(w, http.StatusServiceUnavailable, err)
-				return
+			// The download is recorded. The push only sends the node its
+			// whole desired state again, which it gets anyway when its
+			// next session starts, so a failed push is not this request's
+			// failure: the committed result is answered and the push
+			// logged (ADR 0147 decision 2). Asked again, the request finds
+			// the transfer under way and leaves it running.
+			if err := a.d.NodeSync.SyncNodeContext(r.Context(), node.UUID); err != nil && a.d.Log != nil {
+				a.d.Log.WarnContext(r.Context(), "model download recorded; its push to the node failed, the node gets it when its session starts",
+					"model_id", m.ID, "node", node.UUID, "err", err)
 			}
 		}
 	}
@@ -223,7 +229,7 @@ func (a *apiHandlers) locationRef(modelID uint, loc locationRequest) (store.File
 // copyModel copies a model's files between two locations.
 func (a *apiHandlers) copyModel(w http.ResponseWriter, r *http.Request) {
 	if a.d.ModelTransfers == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorModelSyncUnavailable, "model copy is not configured", nil)
+		writeUnavailable(w, ErrorModelSyncUnavailable, "model copy is not configured", nil)
 		return
 	}
 	modelID := parseUint(chi.URLParam(r, "id"))

@@ -232,6 +232,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"NodeSync.RequestSync":                     memberCall,
 	"NodeSync.ResetServerDialBackoff":          memberCall, // makes the server dial the node now
 	"NodeSync.SyncNode":                        memberCall,
+	"NodeSync.SyncNodeContext":                 memberCall,
 	"Notices.List":                             memberNone,
 	"Notices.MarkRead":                         memberNone,
 	"Notices.Refresh":                          memberNone,
@@ -253,7 +254,6 @@ var depsMemberGroups = map[string]memberGroup{
 	"Outside.Channel.HasChannel":               memberNone,
 	"Outside.Channel.ProbeIndex":               memberNone,
 	"Outside.Channel.ReadFile":                 memberNone,
-	"Outside.Channel.TemplateDownload":         memberNone,
 	"Outside.Community.Browse":                 memberNone,
 	"PeerSync.ProbeImage":                      memberCall,
 	"PeerSync.ProbeImageResult":                memberCall,

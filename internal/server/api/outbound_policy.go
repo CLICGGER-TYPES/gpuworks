@@ -3,8 +3,11 @@ package api
 import (
 	"errors"
 	"net/http"
+	"time"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // OutboundPolicyManager is separate from the runtime permission reader: callers
@@ -22,7 +25,7 @@ func (a *apiHandlers) getServerOutboundPolicy(w http.ResponseWriter, r *http.Req
 	}
 	policy, err := manager.OutboundPolicy()
 	if err != nil {
-		writeOutboundPolicyError(w, err)
+		writeOutboundPolicyError(w, err, true)
 		return
 	}
 	writeJSON(w, http.StatusOK, policy)
@@ -47,25 +50,41 @@ func (a *apiHandlers) putServerOutboundPolicy(w http.ResponseWriter, r *http.Req
 	}
 	policy, err := manager.UpdateOutboundPolicy(update)
 	if err != nil {
-		writeOutboundPolicyError(w, err)
+		writeOutboundPolicyError(w, err, false)
 		return
 	}
 	writeJSON(w, http.StatusOK, policy)
 }
 
-func writeOutboundPolicyError(w http.ResponseWriter, err error) {
+// outboundPolicyReadRetry is when a client whose read of the policy failed
+// asks again.
+const outboundPolicyReadRetry = proto.ConnectRetryAfterSeconds * time.Second
+
+// writeOutboundPolicyError answers a failed read (reading) or save of the
+// policy. The policy being unavailable to a read ran nothing: a retryable
+// refusal, 503 on the read route. To a save it may follow part of
+// server.yaml written, so it is 500 (ADR 0147 decision 2).
+func writeOutboundPolicyError(w http.ResponseWriter, err error, reading bool) {
+	const unavailableText = "the outbound policy configuration could not be read or saved"
 	var setting *ServerSettingsError
-	if errors.As(err, &setting) {
+	if errors.As(err, &setting) && setting.Code != ErrorServerOutboundPolicyUnavailable {
 		status := http.StatusBadRequest
 		switch setting.Code {
 		case ErrorServerOutboundPolicyConflict, ErrorServerOutboundPolicyReadOnly:
 			status = http.StatusConflict
-		case ErrorServerOutboundPolicyUnavailable:
-			status = http.StatusServiceUnavailable
 		}
 		writeProductError(w, status, setting.Code, setting.Fallback, setting.Params)
 		return
 	}
-	// YAML parser and filesystem errors may contain credentials or private paths.
-	writeProductError(w, http.StatusServiceUnavailable, ErrorServerOutboundPolicyUnavailable, "the outbound policy configuration could not be read or saved", nil)
+	// YAML parser and filesystem errors may contain credentials or private
+	// paths: the answer carries the fixed text, the cause stays wrapped.
+	text, params := unavailableText, map[string]any(nil)
+	if setting != nil {
+		text, params = setting.Fallback, setting.Params
+	}
+	if reading {
+		writeErr(w, http.StatusServiceUnavailable, messages.Retryable(ErrorServerOutboundPolicyUnavailable, outboundPolicyReadRetry, params, text).Wrapping(err))
+		return
+	}
+	writeProductError(w, http.StatusInternalServerError, ErrorServerOutboundPolicyUnavailable, text, params)
 }

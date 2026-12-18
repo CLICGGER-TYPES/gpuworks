@@ -5,7 +5,7 @@
 # verify.sh 对成品再跑一次（registry 里的东西和当时构建的是不是一回事）。
 #
 # requires 取值：engine engine_import omni omni_no_mooncake omni_patched indextts2_frontend voxcpm decord moviepy mooncake
-# diffusion overlays audit hcu_patches ppu_pd systemone（见 matrix.yaml 顶部说明）。
+# diffusion overlays audit hcu_patches ppu_pd hggc_sglang_fixes systemone（见 matrix.yaml 顶部说明）。
 #
 # 用法：REQUIRES="engine omni mooncake" ENGINE=vllm [ENGINE_VERSION=0.30.0] \
 #         bash assert_requires.sh
@@ -445,6 +445,34 @@ assert "ppu_serial_transfer_enabled" in (root / "prefill.py").read_text()
 PY
 }
 
+check_hggc_sglang_fixes() {
+    # HGGC/PPU SGLang 0.5.23 稳定性与性能补丁（hggc/sglang-fixes）：
+    # 只读源码（find_spec 不执行 import sglang，避免构建容器缺宿主驱动库）。
+    python3 - <<'PY' >/dev/null 2>&1 || FAILED+=("hggc_sglang_fixes: SGLang lacks required HGGC 0.5.23 fixes or ZW-M890P GEMM configs (hggc/sglang-fixes/install_hggc_sglang_fixes.py)")
+import importlib.util, pathlib
+spec = importlib.util.find_spec("sglang")
+assert spec is not None and spec.submodule_search_locations, "sglang spec missing"
+root = pathlib.Path(list(spec.submodule_search_locations)[0])
+
+checks = [
+    ("srt/layers/engram.py", ("[GPUWORKS-HGGC-FIX1] shmem OOM guard (v2)", "_hggc_broadcast_error_or_raise")),
+    ("srt/models/deepseek_v4.py", ("[GPUWORKS-HGGC-V4-NORM] (v4.1)",)),
+    ("srt/layers/logits_processor.py", ("[GPUWORKS-HGGC-V4-LOGITS] (v4.1)",)),
+    ("kernels/ops/attention/deep_select.py", ("SGLANG_DEEPSELECT_FP32_CHUNK_MB",)),
+    ("srt/layers/quantization/fp8.py", ("[GPUWORKS-HGGC-PPU-BLOCK32-V2]",)),
+    ("kernels/ops/speculative/dspark/dspark_draft_model.py", ("[GPUWORKS-HGGC-DSPARK-B32-V2]", "_ppu_block32_is_bf16")),
+]
+for rel, markers in checks:
+    src = (root / rel).read_text(encoding="utf-8")
+    for marker in markers:
+        assert marker in src, f"missing {marker} in {rel}"
+
+cfg_dir = root / "kernels/ops/gemm/configs"
+cfgs = list(cfg_dir.glob("*device_name=ZW-M890P*.json"))
+assert len(cfgs) >= 28, f"expected >=28 ZW-M890P GEMM configs, got {len(cfgs)}"
+PY
+}
+
 [ -n "${REQUIRES}" ] || { echo "assert_requires: REQUIRES is empty" >&2; exit 2; }
 
 for item in ${REQUIRES}; do
@@ -464,6 +492,7 @@ for item in ${REQUIRES}; do
         audit)        check_audit ;;
         hcu_patches)  check_hcu_patches ;;
         ppu_pd)       check_ppu_pd ;;
+        hggc_sglang_fixes) check_hggc_sglang_fixes ;;
         mooncake_load_errors) check_mooncake_load_errors ;;
         mooncake_hybrid) check_mooncake_hybrid ;;
         systemone)    check_systemone ;;

@@ -965,6 +965,34 @@ measure() {
          inside && /^\t"/ {n++}
          END {print n+0}' internal/server/api/delete_rule_routes_test.go
     ;;
+  read_routes_excluded_for_a_missing_fixture)
+    # Routes of effect read that are not read routes because the sweep's
+    # rig lacks what their handler needs (ADR 0147 decision 3 B): the
+    # entries of readRouteExclusions whose reason is exDependency, exAgent
+    # or exOutbound, which TestReadRoutesSendNothing holds to the routes of
+    # effect read. Prints NOTFOUND when the table is gone.
+    awk '/^var readRouteExclusions = map\[string\]string\{/ {inside=1; found=1; next}
+         inside && /^\}/ {inside=0}
+         inside && /^\t"[^"]+": +(exDependency|exAgent|exOutbound),$/ {n++}
+         END {if (found) print n+0; else print "NOTFOUND"}' internal/server/api/read_route_exclusions_test.go
+    ;;
+  cluster_refusal_writers)
+    # Places in internal/server's non-test code that set Retry-After or
+    # X-Gpuworks-Refusal on a response, the header name resolved with
+    # go/types, in the untagged and the dqlite build (ADR 0147 decision 2).
+    # The tool is built first, so a build failure (BROKEN) is told apart from
+    # a package that does not type-check (REFUSED); stderr is shown only when
+    # either fails. Intent: scripts/arch-constraints.md.
+    rw_dir=$(mktemp -d)
+    if ! CGO_ENABLED=0 go build -o "$rw_dir/refusalwriters" ./scripts/refusalwriters 2>"$rw_dir/err"; then
+      sed 's/^/    /' "$rw_dir/err" >&2
+      echo BROKEN
+    elif ! "$rw_dir/refusalwriters" -tags dqlite ./internal/server/... 2>"$rw_dir/err"; then
+      sed 's/^/    /' "$rw_dir/err" >&2
+      echo REFUSED
+    fi
+    rm -rf "$rw_dir"
+    ;;
   delete_tables_pending)
     # Tables whose resource is not in the deletion registry yet (ADR 0138
     # decision 7): the entries of deleteRegistryPending, which
@@ -1574,6 +1602,7 @@ tree_forbids ./internal/server/leaderterm 'gpuworks/' 'leaderterm imports nothin
 tree_forbids ./internal/server/benchqueue 'gpuworks/' 'benchqueue imports nothing from this repository (a leaf: the queue rule the store and the read model share, ADR 0124)'
 tree_forbids ./internal/server/requestdrain 'gpuworks/' 'requestdrain imports nothing from this repository (a leaf: the bounded drain of the requests a serving period admitted, ADR 0109 decision 9; its owner injects sessions and the refusal)'
 tree_forbids ./internal/server/tenantscope 'gpuworks/' 'tenantscope imports nothing from this repository (a leaf: the tenant scopes the store builds and the independent stores read, ADR 0099)'
+tree_forbids ./internal/server/materialdigest 'gpuworks/' 'materialdigest imports nothing from this repository (a leaf: the trust-root digest cache the proof and the holder probe share, ADR 0109 decision 10)'
 
 # --- agent sessions -----------------------------------------------------------
 # ADR 0126 decision 3: every route keeps its class toward agent sessions

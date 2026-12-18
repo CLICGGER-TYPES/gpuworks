@@ -210,7 +210,8 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	}
 	// A business generation of a cluster member starts on a database and on
 	// package files the cluster already serves from: the steps that rewrite
-	// them belong to the start of a server that owns its store.
+	// them belong to the start of a server that owns its store, and the
+	// once-per-database ones to the leader's term (databaseSteps).
 	generation := ha != nil && ha.generation()
 	if !generation {
 		if err := applyStartupState(cfg, st, catalogPackages, log); err != nil {

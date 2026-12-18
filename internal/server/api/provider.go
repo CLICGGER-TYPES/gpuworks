@@ -79,7 +79,7 @@ func providerCategories(kinds []provider.KindInfo) []providerCategoryDTO {
 // getProvider exposes an explicit edit projection, never the credential object.
 func (a *apiHandlers) getProvider(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	p, err := a.d.Store.GetProvider(parseUint(chi.URLParam(r, "id")))
@@ -104,7 +104,7 @@ func (a *apiHandlers) getProvider(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) addProvider(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	var req struct {
@@ -134,7 +134,7 @@ func (a *apiHandlers) addProvider(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) updateProvider(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	id := parseUint(chi.URLParam(r, "id"))
@@ -169,7 +169,7 @@ func (a *apiHandlers) updateProvider(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) syncProvider(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	id := parseUint(chi.URLParam(r, "id"))
@@ -251,7 +251,7 @@ func (a *apiHandlers) providerInstances(w http.ResponseWriter, r *http.Request) 
 
 func (a *apiHandlers) createProviderInstance(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	var req provider.CreateInstanceRequest
@@ -271,7 +271,7 @@ func (a *apiHandlers) createProviderInstance(w http.ResponseWriter, r *http.Requ
 
 func (a *apiHandlers) deleteProviderInstance(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	err := a.d.Providers.DeleteInstance(r.Context(), parseUint(chi.URLParam(r, "id")), chi.URLParam(r, "externalID"))
@@ -284,7 +284,7 @@ func (a *apiHandlers) deleteProviderInstance(w http.ResponseWriter, r *http.Requ
 
 func (a *apiHandlers) powerProviderInstance(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	var req struct {
@@ -313,7 +313,7 @@ func (a *apiHandlers) powerProviderInstance(w http.ResponseWriter, r *http.Reque
 
 func (a *apiHandlers) resizeProviderInstance(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	var req provider.ResizeInstanceRequest
@@ -369,7 +369,7 @@ func (a *apiHandlers) getSettings(w http.ResponseWriter, r *http.Request) {
 	// never serves stale or cached settings.
 	m, err := allSettingsWithReadRetry(r.Context(), a.d.Store.RuntimeBackend(), a.d.Store.AllSettings, store.ClusterMembershipGrantTimeout)
 	if err != nil {
-		writeErr(w, settingsStoreErrorStatus(a.d.Store.RuntimeBackend(), err), err)
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	// Values are JSON strings; return them parsed for convenience.
@@ -527,7 +527,7 @@ func (a *apiHandlers) putSetting(w http.ResponseWriter, r *http.Request) {
 		return a.d.Store.SetBusinessSetting(ctx, store.SettingKey(key), string(body))
 	}, settingsWriteRetryBudget); err != nil {
 		a.logSettingWriteError(r, err)
-		writeErr(w, settingsStoreErrorStatus(a.d.Store.RuntimeBackend(), err), err)
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	if key == "orphan_cleanup" {

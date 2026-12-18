@@ -32,7 +32,13 @@ func installFakeNerdctl(t *testing.T, body string) string {
 
 func TestDetectAndImageExistsUseGPUWorksNamespace(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "args")
-	installFakeNerdctl(t, "printf '%s\\n' \"$*\" >> '"+log+"'\ncase \"$1 $2 $3\" in '-n gpuworks ps') exit 0;; '-n gpuworks image') exit 0;; esac")
+	installFakeNerdctl(t, `
+printf '%s\n' "$*" >> '`+log+`'
+case "$3" in
+  ps) exit 0 ;;
+  image) echo '[{"Id":"`+testImageDigest+`"}]' ;;
+  *) exit 1 ;;
+esac`)
 	d := New()
 	ok, err := d.Detect(context.Background())
 	if err != nil || !ok {
@@ -43,8 +49,8 @@ func TestDetectAndImageExistsUseGPUWorksNamespace(t *testing.T) {
 		t.Fatalf("ImageExists=%v,%v", present, err)
 	}
 	data, _ := os.ReadFile(log)
-	if !strings.Contains(string(data), "-n gpuworks ps") || !strings.Contains(string(data), "-n gpuworks image inspect img:test") {
-		t.Fatalf("namespace was not pinned: %s", data)
+	if string(data) != "-n gpuworks ps\n-n gpuworks image inspect img:test\n" {
+		t.Fatalf("unexpected namespace or command: %s", data)
 	}
 }
 

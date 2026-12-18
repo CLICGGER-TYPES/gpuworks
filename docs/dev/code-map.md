@@ -60,6 +60,7 @@
   `provider` 的可选 `DriverFactory` 绑定应用级依赖，`InferenceNodeLifecycleProvider` 由驱动判断节点归属并提供生命周期处理。`provider/zstack/cloud/agent_install.go` 组织主机接入准备与共享 SSH 安装，`host_onboarding.go` 负责 Cloud 主机检查和初始快照；`cloud/resourceclaim.Service` 负责所选 GPU 的占用、释放与核对，占用所需的查询、变更和核对接口由该子包维护；`cloud/inventory` 保存发现、接入与占用共用的主机/GPU/容量类型，`cloud.Driver` 适配资源接口并组装服务。`cloud/apiclient` 负责远端 API 通信。部署暂不做 CPU/内存累计预留，当前不启动定时核对任务，超时或中断后的自动恢复待实现。`app` 不引用具体厂商实现。
 - `recovery`：独立 SSH 旁路恢复离线 agent（刻意放在 controller 外，SSH 可阻塞几十秒）。登录前先重读关联的云厂商实例（`endpoints.go`）：被平台重新编号的 SSH 端点与 server_dial 的映射地址在这里跟随，一个云账号的实例清单一轮内只读一次（30 秒缓存）。
 - `requestdrain`：纯叶子包（仅标准库），一段服务期接纳的请求集合：撤下时先停止接纳，已接纳的请求在上限内跑完，再截断剩下的；还没开始回答就被截断的请求用所有者给的拒绝应答。哪些请求是会话、拒绝怎么答由所有者注入；控制面集群的业务代际用它做 5 秒排空（`app` 只装配）。
+- `materialdigest`：纯叶子包（仅标准库），成员数据目录里信任根文件的摘要缓存：按（设备、inode、模式、长度、修改时间、状态改变时间）记下 SHA-256，路径逐级不跟随链接打开，前后 `fstat` 一致且路径重走仍是同一文件才记入；只收录准入集合里的键（发布者按开始顺序最新的一次读到的信任根条目），集合外的键由调用方自己读。后台重算者先补缺失与超过 2.5W 的条目，再按每轮字节预算重算到期的条目（首次在 [W, 2W]，之后每 2W），最多占两个读槽中的一个；资格确认遇到超过 3W 的摘要不当场读、给出无答复，HEAD 探针最多等 2 s。读用 1 MiB 缓冲并 `posix_fadvise` 顺序与预读；落后 2.5W/3W 时经 `Health` 报告。只信 ext4、xfs、btrfs、tmpfs。每份缓存属于一个成员的物料服务，服务停止时关闭（[ADR 0109](../adr/0109-member-serving-state.md) 决策 10 的修订）。
 - `installscript`：agent 安装脚本 `/install.sh` 的唯一来源（叶子包），server 提供、SSH 向导上传、离线包内嵌的是同一份。
 - `offlinepkg`：离线包 `/dl/gpuworks-agent.run` 的构建与服务（自解压 sh：三个平台的 agent + `installscript.Script`，server 启动后第一次被请求时构建，存进 `<data_dir>/offline/`，不含 token）。
 - `tsdb` / `logstore`：内嵌时序库 + FTS5 日志检索。

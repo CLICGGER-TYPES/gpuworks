@@ -186,7 +186,7 @@ func (a *apiHandlers) deleteModel(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	a.releaseDeletedDeploymentDirs(deleted)
+	a.releaseDeletedDeploymentDirs(r.Context(), deleted)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -290,7 +290,7 @@ func modelsForTenant(tenant store.TenantID, models ...dto.Model) []dto.Model {
 
 func (a *apiHandlers) syncModelToNode(w http.ResponseWriter, r *http.Request) {
 	if a.d.ModelTransfers == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorModelSyncUnavailable, "model sync is not configured", nil)
+		writeUnavailable(w, ErrorModelSyncUnavailable, "model sync is not configured", nil)
 		return
 	}
 	id := parseUint(chi.URLParam(r, "id"))
@@ -320,7 +320,7 @@ func (a *apiHandlers) syncModelToNode(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) probeModelToNode(w http.ResponseWriter, r *http.Request) {
 	if a.d.ModelTransfers == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorModelSyncUnavailable, "model direct probe is not configured", nil)
+		writeUnavailable(w, ErrorModelSyncUnavailable, "model direct probe is not configured", nil)
 		return
 	}
 	var req struct {
@@ -342,7 +342,7 @@ func (a *apiHandlers) probeModelToNode(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) cancelModelSync(w http.ResponseWriter, r *http.Request) {
 	if a.d.ModelTransfers == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorModelSyncUnavailable, "model sync is not configured", nil)
+		writeUnavailable(w, ErrorModelSyncUnavailable, "model sync is not configured", nil)
 		return
 	}
 	id := parseUint(chi.URLParam(r, "id"))
@@ -393,7 +393,7 @@ func writeModelFileReferenced(w http.ResponseWriter, r *http.Request, err error)
 
 func (a *apiHandlers) nodeFSList(w http.ResponseWriter, r *http.Request) {
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	}
 	uuid := chi.URLParam(r, "uuid")

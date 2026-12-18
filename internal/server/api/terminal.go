@@ -117,15 +117,15 @@ var (
 // otherwise have to be reported as a WebSocket close code that browsers surface
 // poorly. Everything that can say "no" says it while this is still plain HTTP.
 func (a *apiHandlers) nodeTerminal(w http.ResponseWriter, r *http.Request) {
-	id, authErr := a.authenticateIdentity(r)
-	if authErr != nil {
-		// The route also checks nodes.terminal; this is belt and braces for a
-		// feature that hands out a root shell.
-		a.writeManagementAuthError(w, authErr)
+	// The route also checks nodes.terminal; this is belt and braces for a
+	// feature that hands out a root shell. It reads the identity the route's
+	// check resolved before the ledger opened (requestIdentity).
+	id, ok := a.requestIdentity(w, r)
+	if !ok {
 		return
 	}
 	if a.d.OpenTerminal == nil || a.d.Terminal == nil {
-		writeErr(w, http.StatusServiceUnavailable, errTerminalUnavailable)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errTerminalUnavailable))
 		return
 	}
 
@@ -145,14 +145,14 @@ func (a *apiHandlers) nodeTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.d.Online != nil && !a.d.Online(node.UUID) {
-		writeErr(w, http.StatusServiceUnavailable, errNodeOffline)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNodeOffline))
 		return
 	}
 	// Agents predating the web terminal do not advertise webterm. Refusing
 	// here produces a clear message instead of a terminal that connects and
 	// then goes blank.
 	if a.d.NodeCaps != nil && !hasCap(a.d.NodeCaps(node.UUID), proto.CapWebterm) {
-		writeErr(w, http.StatusServiceUnavailable, errAgentNoTerminal)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errAgentNoTerminal))
 		return
 	}
 
@@ -181,7 +181,7 @@ func (a *apiHandlers) nodeTerminal(w http.ResponseWriter, r *http.Request) {
 			if isUdockerRuntime(node.RuntimeDriver) {
 				writeErr(w, http.StatusBadRequest, errUdockerNoContainerTerm)
 			} else {
-				writeErr(w, http.StatusServiceUnavailable, errAgentNoContainerTerm)
+				writeErr(w, http.StatusServiceUnavailable, unavailable(errAgentNoContainerTerm))
 			}
 			return
 		}

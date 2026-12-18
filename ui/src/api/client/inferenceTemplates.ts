@@ -1,6 +1,6 @@
 import { getJSON, listQueryString, sendJSON, type List, type ListQuery } from "../http";
 import type { TemplateWeightModels, WeightSourceProbe } from "../models";
-import type { DetectedTemplateChip, InferenceSpec, InferenceTemplate, InferenceTemplateChip, InferenceTemplateDetail, InferenceTemplateImportResult, InferenceTemplateIndex, InferenceTemplateOrganizations, InferenceTemplatePage, InferenceTemplateSummary, OnlineTemplates, OfficialInferenceCatalogResult, TemplateChipResolution, TemplateDownload, WeightSource } from "../inferenceTemplates";
+import type { DetectedTemplateChip, InferenceSpec, InferenceTemplate, InferenceTemplateChip, InferenceTemplateDetail, InferenceTemplateImportResult, InferenceTemplateIndex, InferenceTemplateOrganizations, InferenceTemplatePage, InferenceTemplateSummary, OnlineTemplates, OfficialInferenceCatalogResult, TemplateChipResolution, WeightSource } from "../inferenceTemplates";
 import { getText, sendFile } from "./transport";
 import { downloadFile } from "../../apiFiles";
 
@@ -12,7 +12,7 @@ function channelURL(channel: string) {
 
 export const inferenceTemplatesApi = {
   templateChannels: (signal?: AbortSignal) =>
-    getJSON<{ channels: string[]; default_channel: string; downloads?: TemplateDownload[] }>("/api/v1/inference-templates/channels", signal),
+    getJSON<{ channels: string[]; default_channel: string }>("/api/v1/inference-templates/channels", signal),
   onlineTemplates: (channel: string, signal?: AbortSignal) =>
     getJSON<OnlineTemplates>(channelURL(channel), signal),
   onlineTemplateDetail: (channel: string, selection: OnlineSelection, signal?: AbortSignal) =>
