@@ -102,7 +102,7 @@ func (s *Store) KubeClusterPools(clusterIDs ...uint) (map[uint][]KubeClusterPool
 		return out, nil
 	}
 	var rows []KubeClusterPool
-	if err := s.db.Where("kube_cluster_id IN ?", clusterIDs).Order("pool_id").Find(&rows).Error; err != nil {
+	if err := s.reader().Where("kube_cluster_id IN ?", clusterIDs).Order("pool_id").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	for _, r := range rows {

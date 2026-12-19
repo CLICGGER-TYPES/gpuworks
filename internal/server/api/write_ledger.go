@@ -44,7 +44,8 @@ type requestScope struct {
 // decision 3 B).
 func answerScope(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(&requestScope{ResponseWriter: w, ctx: r.Context()}, r)
+		ctx := rpccontext.WithAdmissionWait(r.Context(), rpccontext.AdmissionWaitBudget)
+		next.ServeHTTP(&requestScope{ResponseWriter: w, ctx: ctx}, r.WithContext(ctx))
 	})
 }
 

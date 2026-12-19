@@ -127,6 +127,10 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 	}
 	normal := openTransactionSQL(normalConnector, true)
 	normal.SetMaxOpenConns(4)
+	// Pure reads use their own connection pool without writer admission so
+	// read-only requests never queue behind a stalled or saturated writer.
+	read := openTransactionSQL(normalConnector, false)
+	read.SetMaxOpenConns(8)
 	// The local-only scheduling pool deliberately has no writer admission.
 	local := openTransactionSQL(localConnector, false)
 	local.SetMaxOpenConns(1)
@@ -138,7 +142,7 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 	readiness.SetMaxOpenConns(2)
 	queryCtx, stopQuery := context.WithCancel(context.Background())
 	queried := make(chan struct{})
-	db := &Database{SQL: normal, Scheduling: local, Readiness: readiness, ID: info.ID, Address: info.Address, leadership: process.leadership, stop: func() error {
+	db := &Database{SQL: normal, Read: read, Scheduling: local, Readiness: readiness, ID: info.ID, Address: info.Address, leadership: process.leadership, stop: func() error {
 		// A leader hands over before its process stops: the process
 		// itself only steps down when interrupted (GWKS-765).
 		handOverLeadership(info.ID, handoverBound(tier), func(ctx context.Context) (leadershipNode, error) {
@@ -160,6 +164,7 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 		if err != nil {
 			stopQuery()
 			<-queried
+			_ = read.Close()
 			_ = readiness.Close()
 		}
 	}()

@@ -490,7 +490,7 @@ measure() {
       | grep -vE '^[[:space:]]*//' | grep -c . || true
     ;;
   store_db_accessor_callers)
-    grep -rnE '\.(Readiness)?DB\(\)' internal cmd pkg scripts test --include='*.go' 2>/dev/null \
+    grep -rnE '\.(Readiness|Read)?DB\(\)' internal cmd pkg scripts test --include='*.go' 2>/dev/null \
       | grep -v '_test\.go' | grep -v '^internal/server/store/' | grep -c . || true
     ;;
   store_entities_without_ownership)

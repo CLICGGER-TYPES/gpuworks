@@ -267,11 +267,10 @@ func (s *LegacyJoinedRaftSession) openClassifiedStore(ctx context.Context, b *bu
 }
 
 // The snapshot is a read-only transaction: it does not take the database's
-// writer (BEGIN, not BEGIN IMMEDIATE), so a writer held by another
-// connection (a recovering member's catch-up, a staggered peer's startup
-// write) does not make it wait or fail. It still queues behind this
-// process's own writers on the pool's admission, of which a starting member
-// has none. A begin that failed and failed reads
+// writer (BEGIN, not BEGIN IMMEDIATE) and does not queue on writer admission,
+// so a writer held by another connection (a recovering member's catch-up, a
+// staggered peer's startup write) does not make it wait or fail. A begin that
+// failed and failed reads
 // inside it are observed again when the database left them unobserved (busy,
 // interrupted, no leader, a dropped connection). A completion error after
 // successful reads remains fatal, even if the driver calls it ErrBadConn: an

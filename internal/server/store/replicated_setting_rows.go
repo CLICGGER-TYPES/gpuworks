@@ -23,7 +23,7 @@ var ErrSettingChanged = errors.New("the setting changed since it was read")
 // that fails is an error, never "absent".
 func (s *Store) LookupSettingRow(key string) (string, bool, error) {
 	var st Setting
-	err := s.db.First(&st, "key = ?", key).Error
+	err := s.reader().First(&st, "key = ?", key).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", false, nil
 	}

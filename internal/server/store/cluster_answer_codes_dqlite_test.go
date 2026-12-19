@@ -124,6 +124,22 @@ func TestClusterAnswerByPhase(t *testing.T) {
 		}
 	}
 
+	dbBusy := messages.WrapProductError(messages.ErrorClusterDatabaseBusy, "stayed busy on 192.0.2.7:9001", map[string]any{"waited_ms": int64(3012)}, context.DeadlineExceeded)
+	for _, phase := range everyPhase {
+		answered := clusterAnswer(phase, fmt.Errorf("begin tx: %w", dbBusy))
+		var refusal *messages.Refusal
+		if !errors.As(answered, &refusal) || refusal.Code() != messages.ErrorClusterDatabaseBusy || !refusal.Retry() ||
+			refusal.RetryAfter != 2*time.Second || refusal.Params()["waited_ms"] != int64(3012) {
+			t.Errorf("phase %d: database busy refusal answered %v (%+v)", phase, answered, readAnswer(answered))
+		}
+		if !errors.Is(answered, context.DeadlineExceeded) {
+			t.Errorf("phase %d: database busy refusal lost its cause", phase)
+		}
+		if strings.Contains(answered.Error(), "192.0.2.7") {
+			t.Errorf("phase %d: database busy refusal leaked cause text: %s", phase, answered.Error())
+		}
+	}
+
 	// The cause is still there for errors.Is.
 	for _, err := range append(lost, ErrStaleSchedulingGeneration, ErrBusinessWritesClosed, dqlitedriver.ErrNoAvailableLeader) {
 		for _, phase := range everyPhase {

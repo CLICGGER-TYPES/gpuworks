@@ -28,6 +28,12 @@ const (
 	// whose COMMIT was not sent. A Refusal, retryable after 1 s (ADR 0147
 	// decision 3 A).
 	ErrorClusterLeaderChanging = "CLUSTER_LEADER_CHANGING"
+	// ErrorClusterDatabaseBusy is a statement the cluster database did not run
+	// because waiting before work began (writer admission queue, pool
+	// connection, leader search, or BEGIN) reached its upper bound: nothing
+	// was written. A Refusal, retryable after 2 s, with waited_ms in params
+	// (ADR 0147 decisions 3 A and 4).
+	ErrorClusterDatabaseBusy = "CLUSTER_DATABASE_BUSY"
 )
 
 // Refusal is the one way to say that a request was not served here now and

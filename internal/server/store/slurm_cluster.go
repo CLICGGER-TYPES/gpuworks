@@ -174,7 +174,7 @@ func (s *Store) CreateSlurmCluster(c SlurmCluster) (*SlurmCluster, error) {
 // SlurmClusters lists every cluster, oldest first.
 func (s *Store) SlurmClusters() ([]SlurmCluster, error) {
 	var rows []SlurmCluster
-	err := s.db.Order("id").Find(&rows).Error
+	err := s.reader().Order("id").Find(&rows).Error
 	return rows, err
 }
 
@@ -199,7 +199,7 @@ func (s *Store) SlurmClusterRefs(ids []uint) (map[uint]SlurmCluster, error) {
 // SlurmClusterByUUID returns one cluster or ErrNotFound.
 func (s *Store) SlurmClusterByUUID(uuid string) (*SlurmCluster, error) {
 	var c SlurmCluster
-	err := s.db.Where("uuid = ?", uuid).First(&c).Error
+	err := s.reader().Where("uuid = ?", uuid).First(&c).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
 	}
@@ -223,7 +223,7 @@ func (s *Store) SlurmClusterByToken(token string) (*SlurmCluster, error) {
 		return nil, ErrSlurmTokenUnknown
 	}
 	var c SlurmCluster
-	err := s.db.Where("token_hash = ? AND revoked_at IS NULL", HashToken(token)).First(&c).Error
+	err := s.reader().Where("token_hash = ? AND revoked_at IS NULL", HashToken(token)).First(&c).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrSlurmTokenUnknown
 	}
@@ -239,7 +239,7 @@ func (s *Store) SlurmClusterByAnyToken(token string) (*SlurmCluster, error) {
 		return nil, ErrSlurmTokenUnknown
 	}
 	var c SlurmCluster
-	err := s.db.Where("token_hash = ?", HashToken(token)).First(&c).Error
+	err := s.reader().Where("token_hash = ?", HashToken(token)).First(&c).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrSlurmTokenUnknown
 	}

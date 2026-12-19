@@ -13,11 +13,18 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/usagereport"
 )
 
-const managementCookie = "gpuworks_session"
+const (
+	managementCookie = "gpuworks_session"
+	// sessionRenewWaitBudget caps best-effort session renewal in managementAuth
+	// so a saturated writer never blocks or fails read-only POST routes
+	// (ADR 0147 decision 10.1).
+	sessionRenewWaitBudget = 200 * time.Millisecond
+)
 
 // sessionCookie is the management session cookie's name (SessionPolicy.Cookie).
 func (a *apiHandlers) sessionCookie() string {
@@ -352,12 +359,18 @@ func (a *apiHandlers) managementAuth(next http.Handler) http.Handler {
 			if !a.requireManagementOrigin(w, r) {
 				return
 			}
-			session, err := a.d.Store.RenewManagementSession(id.claims.SessionID, a.currentSessionPolicy().IdleTimeout)
+			renewCtx := rpccontext.WithAdmissionWait(rpccontext.WithoutWriteLedger(r.Context()), sessionRenewWaitBudget)
+			session, err := a.d.Store.RenewManagementSessionContext(renewCtx, id.claims.SessionID, a.currentSessionPolicy().IdleTimeout)
 			if err != nil {
-				a.writeManagementAuthError(w, err)
-				return
-			}
-			if auth.BearerToken(r.Header.Get("Authorization")) == "" {
+				// Session renewal is best-effort: a cluster refusal must not
+				// fail the request (ADR 0147 decision 10.1), while a revoked,
+				// expired, disabled or locked session still answers 401.
+				var refusal *messages.Refusal
+				if !errors.As(err, &refusal) {
+					a.writeManagementAuthError(w, err)
+					return
+				}
+			} else if auth.BearerToken(r.Header.Get("Authorization")) == "" {
 				cookie, _ := r.Cookie(a.sessionCookie())
 				a.setManagementCookie(w, r, cookie.Value, session.AbsoluteExpiresAt)
 			}
@@ -425,7 +438,7 @@ func (a *apiHandlers) authenticateIdentity(r *http.Request) (identity, error) {
 		if a.d.Store == nil {
 			return identity{}, auth.ErrInvalidToken
 		}
-		token, user, err := a.d.Store.VerifyPlatformToken(bearer)
+		token, user, err := a.d.Store.VerifyPlatformTokenContext(r.Context(), bearer)
 		if errors.Is(err, store.ErrTenantDisabled) {
 			return identity{}, errPlatformTokenTenantDisabled
 		}

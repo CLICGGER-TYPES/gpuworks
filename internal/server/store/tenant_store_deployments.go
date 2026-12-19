@@ -52,7 +52,7 @@ func (t *TenantStore) ListDeployments() ([]Deployment, error) {
 // or it is another tenant's.
 func (t *TenantStore) Deployment(id uint) (*Deployment, error) {
 	var d Deployment
-	if err := t.deployments(t.db()).Where("id = ?", id).First(&d).Error; err != nil {
+	if err := t.deployments(t.reader()).Where("id = ?", id).First(&d).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrNotFound
 		}
@@ -65,7 +65,7 @@ func (t *TenantStore) Deployment(id uint) (*Deployment, error) {
 // name, newest first (Store.DeploymentsByServedName).
 func (t *TenantStore) DeploymentsByServedName(name string) ([]Deployment, error) {
 	var deployments []Deployment
-	err := t.deployments(t.db()).Where("served_name = ? AND desired_state = ?", name, DeployActive).Order("id desc").Find(&deployments).Error
+	err := t.deployments(t.reader()).Where("served_name = ? AND desired_state = ?", name, DeployActive).Order("id desc").Find(&deployments).Error
 	return deployments, err
 }
 
@@ -91,7 +91,7 @@ func (t *TenantStore) ListInstances() ([]Instance, error) {
 // depID, newest first; none for another tenant's.
 func (t *TenantStore) InstancesForDeployment(depID uint) ([]Instance, error) {
 	var is []Instance
-	err := t.instances(t.db()).Where("deployment_id = ?", depID).Order("id desc").Find(&is).Error
+	err := t.instances(t.reader()).Where("deployment_id = ?", depID).Order("id desc").Find(&is).Error
 	return is, err
 }
 

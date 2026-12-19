@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // A platform token is a 256-bit random secret, so it is stored as a SHA-256
@@ -30,6 +31,9 @@ const (
 	// platformTokenLastUsedInterval is how often last_used_at is written per
 	// token: it answers "is this token still used?", which minutes answer.
 	platformTokenLastUsedInterval = time.Minute
+	// platformTokenLastUsedWaitBudget caps the best-effort last_used_at write
+	// so a held writer never stalls a pure-read platform-token request.
+	platformTokenLastUsedWaitBudget = 100 * time.Millisecond
 )
 
 type verifiedPlatformToken struct {
@@ -208,6 +212,14 @@ var errPlatformTokenTenantDisabled = fmt.Errorf("%w: %w", ErrInvalidPlatformToke
 // the next request. A token that verified within platformTokenCacheTTL
 // is answered from memory.
 func (s *Store) VerifyPlatformToken(presented string) (*PlatformToken, *User, error) {
+	return s.VerifyPlatformTokenContext(context.Background(), presented)
+}
+
+// VerifyPlatformTokenContext is VerifyPlatformToken bounded by ctx. The
+// token and owner lookup run on the read pool, and the once-per-minute
+// last_used_at update is best-effort with a short pre-work wait budget so a
+// saturated writer never hangs a read-only platform-token request.
+func (s *Store) VerifyPlatformTokenContext(ctx context.Context, presented string) (*PlatformToken, *User, error) {
 	if !auth.IsPlatformToken(presented) {
 		return nil, nil, ErrInvalidPlatformToken
 	}
@@ -216,11 +228,11 @@ func (s *Store) VerifyPlatformToken(presented string) (*PlatformToken, *User, er
 	v, ok := s.platformTokens.lookup(hash, now)
 	if !ok {
 		generation := s.platformTokens.snapshot()
-		if err := platformTokenByHash(s.db, hash, &v.token); err != nil {
+		if err := platformTokenByHash(s.reader().WithContext(ctx), hash, &v.token); err != nil {
 			return nil, nil, platformTokenReadError("read platform token", err)
 		}
 		// The token names its tenant; its account is read there.
-		if err := credentialAccounts(s.db, v.token.TenantID).First(&v.user, v.token.UserID).Error; err != nil {
+		if err := credentialAccounts(s.reader().WithContext(ctx), v.token.TenantID).First(&v.user, v.token.UserID).Error; err != nil {
 			return nil, nil, platformTokenReadError("read platform token owner", err)
 		}
 		v.until = now.Add(platformTokenCacheTTL)
@@ -249,7 +261,8 @@ func (s *Store) VerifyPlatformToken(presented string) (*PlatformToken, *User, er
 		return nil, nil, fmt.Errorf("%w: %w", ErrInvalidPlatformToken, err)
 	}
 	if s.platformTokens.dueLastUsed(v.token.ID, now) {
-		tenantPlatformTokens(markTenant(s.db, v.token.TenantID), v.token.TenantID).Where("id = ?", v.token.ID).Update("last_used_at", now)
+		touchCtx := rpccontext.WithAdmissionWait(rpccontext.WithoutWriteLedger(ctx), platformTokenLastUsedWaitBudget)
+		tenantPlatformTokens(markTenant(s.db.WithContext(touchCtx), v.token.TenantID), v.token.TenantID).Where("id = ?", v.token.ID).Update("last_used_at", now)
 		v.token.LastUsedAt = &now
 		s.platformTokens.usedAt(hash, now)
 	}

@@ -171,3 +171,24 @@ func TestOutcomeTracksMarksWithoutOpeningALedger(t *testing.T) {
 		t.Fatal("MarkOutcomeUnknown did not mark Outcome unknown")
 	}
 }
+
+func TestWithoutWriteLedgerDetachesLedgerAndOutcomeWhileKeepingCancellation(t *testing.T) {
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx, outcome := WithOutcome(parent)
+	ctx, ledger, end := OpenLedger(ctx)
+	defer end()
+
+	detached := WithoutWriteLedger(ctx)
+	if LedgerFrom(detached) != nil || OutcomeFrom(detached) != nil {
+		t.Fatal("WithoutWriteLedger still exposes ledger or outcome")
+	}
+	Mark(detached, CommitSend)
+	if !ledger.Empty() || outcome.Unknown() {
+		t.Fatal("Mark on detached context tainted parent ledger or outcome")
+	}
+	cancel()
+	if detached.Err() == nil {
+		t.Fatal("WithoutWriteLedger did not inherit parent cancellation")
+	}
+}

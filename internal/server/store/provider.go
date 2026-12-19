@@ -340,7 +340,7 @@ func (s *Store) GetSetting(key SettingKey) string {
 // policy readers must not interpret a failed lookup as permission to go direct.
 func (s *Store) LookupSetting(key SettingKey) (string, error) {
 	var st Setting
-	err := s.db.First(&st, "key = ?", string(key)).Error
+	err := s.reader().First(&st, "key = ?", string(key)).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", nil
 	}

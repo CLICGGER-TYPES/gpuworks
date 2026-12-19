@@ -166,6 +166,14 @@ func (s *Store) DB() *gorm.DB { return s.db }
 // DB's (store_db_accessor_callers).
 func (s *Store) ReadinessDB() *gorm.DB { return s.readinessHandle() }
 
+// ReadDB exposes to tests the handle pure-read Store methods read through:
+// the dedicated read pool (SQLite WAL mode=ro or replicated db.Read), or the
+// store's own handle where there is none (in-memory SQLite). Like DB and
+// ReadinessDB, it is for tests only: production code outside the store goes
+// through Store's methods and never calls it; the architecture check holds its
+// non-test callers at zero with DB's (store_db_accessor_callers).
+func (s *Store) ReadDB() *gorm.DB { return s.reader() }
+
 // Close releases the underlying SQLite connection pool. Applications usually
 // keep a Store for their entire process lifetime, while tests may create
 // several in-memory stores with the same named shared-cache DSN (for example

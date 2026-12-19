@@ -384,6 +384,12 @@ func clusterAnswer(phase statementPhase, err error) error {
 	}
 	var product *messages.ProductError
 	switch {
+	case errors.As(err, &product) && product.Code() == messages.ErrorClusterDatabaseBusy:
+		// Pre-work wait (writer admission queue, leader search, or BEGIN)
+		// reached its upper bound before anything ran (ADR 0147 decisions
+		// 3 A and 4).
+		return messages.Retryable(messages.ErrorClusterDatabaseBusy, databaseBusyRetry, product.Params(),
+			"the cluster database is busy; nothing was written, try again").Wrapping(err)
 	case errors.As(err, &product) && product.Code() == messages.ErrorClusterDatabaseCheckpointBusy:
 		// The leader refused the statement for its checkpoint as long as
 		// the tier waits: it never ran. Its code and its Retry-After (none)
@@ -429,6 +435,7 @@ func clusterAnswer(phase statementPhase, err error) error {
 const (
 	leaderChangingRetry = time.Second
 	memberNotReadyRetry = 2 * time.Second
+	databaseBusyRetry   = 2 * time.Second
 )
 
 // refusalBusinessWritesClosed is the diagnostic refusal code of a closed

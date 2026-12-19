@@ -261,10 +261,17 @@ func bindNativeRuntimeCallbacks(st *Store, db *cluster.Database) {
 		node := db.HandoverNode()
 		st.handoverNode = &node
 	}
+	if db.Read != nil {
+		// Pure reads use their own connections without writer admission so
+		// read requests never queue behind a stalled or saturated writer.
+		if readDB, err := bindReplicated(&replicatedWriterPool{DB: db.Read, readOnly: true, guard: st.writerGuard}); err == nil {
+			st.readDB = readDB
+		}
+	}
 	if db.Readiness != nil {
 		// readyz's read runs on its own connections (ADR 0109 decision
 		// 14); it only reads, so it has no writer admission.
-		if readiness, err := bindReplicated(&replicatedWriterPool{DB: db.Readiness, guard: st.writerGuard}); err == nil {
+		if readiness, err := bindReplicated(&replicatedWriterPool{DB: db.Readiness, readOnly: true, guard: st.writerGuard}); err == nil {
 			st.readinessDB = readiness
 		}
 	}

@@ -199,9 +199,12 @@ func TestStoreHasNoUnreviewedWayAroundTheGuardedPool(t *testing.T) {
 		// helpers. Any other write of a member goes through a checked one.
 		`\.membership(Write)?Transaction\(`: {"store/cluster_admission.go": 3, "store/cluster_authorizations.go": 3, "store/cluster_material_grant_read.go": 1,
 			"store/cluster_membership_binding.go": 2, "store/cluster_replacement_binding.go": 2, "store/cluster_transport_grant.go": 1, "store/cluster_seed.go": 2, "store/restore_image.go": 1},
-		// A held connection: a consistent read of the schema for a backup, and
-		// the read-only discovery of a closed cluster.
-		`\.Conn\(ctx\)`: {"store/backup_sqlite_schema.go": 1, "store/closed_cluster_discovery_dqlite.go": 1, "cluster/quorum_snapshot.go": 1},
+		// A held connection: a consistent read of the schema for a backup, the
+		// read-only discovery of a closed cluster, and the guarded pool's own
+		// admission-bounded connection checkout helper (called only by
+		// replicatedWriterPool and BeginBoundedWriterTransaction; never
+		// bypasses writerGuard).
+		`\.Conn\(ctx\)`: {"store/backup_sqlite_schema.go": 1, "store/closed_cluster_discovery_dqlite.go": 1, "cluster/quorum_snapshot.go": 1, "cluster/database_busy.go": 1},
 		// GORM's held connection, which is a raw connection of the pool: one
 		// helper, used by one read with its preloads.
 		`\.Connection\(`:      {"store/stall_watch.go": 1},

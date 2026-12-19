@@ -140,11 +140,17 @@ func sessionLookupError(err error) error {
 // RenewManagementSession extends an existing live session without exceeding
 // its absolute deadline. A deleted or expired session can never be renewed.
 func (s *Store) RenewManagementSession(hash string, idleTTL time.Duration) (*ManagementSession, error) {
+	return s.RenewManagementSessionContext(context.Background(), hash, idleTTL)
+}
+
+// RenewManagementSessionContext is RenewManagementSession bounded by ctx so a
+// management request's pre-work wait budget applies to session renewal too.
+func (s *Store) RenewManagementSessionContext(ctx context.Context, hash string, idleTTL time.Duration) (*ManagementSession, error) {
 	if idleTTL <= 0 {
 		return nil, errors.New("session lifetime must be positive")
 	}
 	var session *ManagementSession
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := time.Now().UTC()
 		var err error
 		_, session, err = managementSessionByHash(tx, hash, now)

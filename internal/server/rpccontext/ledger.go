@@ -133,6 +133,17 @@ func LedgerFrom(ctx context.Context) *Ledger {
 	return l
 }
 
+// WithoutWriteLedger returns ctx without any inherited Ledger or Outcome so
+// best-effort housekeeping writes (such as platform token last_used_at or
+// management session renewal) do not taint a read request's write ledger or
+// outcome while still inheriting ctx's cancellation and deadline.
+func WithoutWriteLedger(ctx context.Context) context.Context {
+	if ctx == nil {
+		return nil
+	}
+	return context.WithValue(context.WithValue(ctx, ledgerKey{}, (*Ledger)(nil)), outcomeKey{}, (*Outcome)(nil))
+}
+
 // Mark records on ctx's ledger that s is about to be sent, and marks any
 // request Outcome on ctx as unknown. It is called before the send, never
 // after: a mark without its send is a conservative answer, a send without
