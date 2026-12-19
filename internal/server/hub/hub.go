@@ -85,7 +85,7 @@ type Hub struct {
 	imageSyncOwners  map[string]context.CancelFunc
 	sessions         map[string]*Session             // keyed by node UUID
 	duplicates       duplicateAgents                 // agent processes trading a node (duplicate_agents.go)
-	replaced         map[string]string               // node UUID to the session identity last replaced (relay_replaced.go)
+	replaced         map[string][]string             // node UUID to recently replaced session identities (relay_replaced.go)
 	retiring         retiringLanes                   // data lanes retiring, by node (lane_retiring.go)
 	imageWatches     map[[2]uint]map[string]struct{} // active image/node watchers, owned by transfer id
 	rejectMu         sync.Mutex

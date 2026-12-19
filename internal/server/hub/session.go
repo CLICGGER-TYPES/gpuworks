@@ -130,8 +130,9 @@ type Session struct {
 	// endReason and closed are the session's end (End, session_end.go): the
 	// reason, empty while it lives, and a channel closed with it, for those
 	// that wait without dataMu. Both change once, under dataMu.
-	closed    chan struct{}
-	endReason string
+	closed        chan struct{}
+	handshakeDone chan struct{} // closed once Registered and server Hello have been written; nil when constructed without handshake
+	endReason     string
 	// telTail holds, per batch type, the done channel of the telemetry
 	// stream accepted last (telemetry.go); guarded by telMu.
 	telMu   sync.Mutex
@@ -289,8 +290,17 @@ func (s *Session) handshake() error {
 	// s.sessionID already set by acceptYamuxServer) closes the race. register also
 	// marks the node online and replaces any prior session for this UUID.
 	// Persist the handshake facts first so that the instant the node reads as
-	// online (register below) they are already on record.
+	// online (register below) they are already on record. Bail out if the
+	// transport already closed while token lookup or persistence was waiting
+	// (e.g. a storage stall during election) so a dead connection cannot evict
+	// a newer live session.
+	if s.ysess != nil && s.ysess.IsClosed() {
+		return errors.New("connection closed before registration")
+	}
 	s.recordHandshakeFacts(n, hello)
+	if s.ysess != nil && s.ysess.IsClosed() {
+		return errors.New("connection closed before registration")
+	}
 	if id := strings.TrimSpace(hello.InstanceID); len(id) <= maxInstanceIDLen {
 		s.instanceID = id
 	}
@@ -298,16 +308,18 @@ func (s *Session) handshake() error {
 	if hello.ConnectMode != "server_dial" {
 		s.dialedServerURL = proto.NormalizeServerURL(hello.ServerURL)
 	}
+	s.handshakeDone = make(chan struct{})
 	s.hub.register(s)
 	regAccessAddr := s.onAccessAddressHandshake(n, hello)
-	if err := s.send(proto.TRegistered, 0, proto.Registered{NodeUUID: n.UUID, NodeToken: registeredToken, Proto: negotiated, SessionID: s.sessionID, AccessAddress: regAccessAddr}); err != nil {
+	if err := s.sendHandshake(proto.TRegistered, 0, proto.Registered{NodeUUID: n.UUID, NodeToken: registeredToken, Proto: negotiated, SessionID: s.sessionID, AccessAddress: regAccessAddr}); err != nil {
 		return err
 	}
 
 	// Server hello reply completes the handshake.
-	if err := s.send(proto.THello, 0, s.hub.serverHello()); err != nil {
+	if err := s.sendHandshake(proto.THello, 0, s.hub.serverHello()); err != nil {
 		return err
 	}
+	close(s.handshakeDone)
 	s.lastSeen.Store(time.Now().UnixMilli())
 	s.upgradeHandshakeComplete.Store(true)
 	return nil
@@ -384,24 +396,6 @@ func (s *Session) handle(env proto.Envelope) {
 	}
 }
 
-// send writes one envelope as a JSON line on the ctrl stream (mutex-guarded).
-func (s *Session) send(t string, id uint64, d any) error {
-	if s.sendFn != nil { // test seam: observe envelopes without a transport
-		return s.sendFn(t, id, d)
-	}
-	raw, err := json.Marshal(d)
-	if err != nil {
-		return err
-	}
-	env := proto.Envelope{T: t, ID: id, D: raw}
-	line, err := json.Marshal(env)
-	if err != nil {
-		return err
-	}
-	line = append(line, '\n')
-	return s.writeCtrl(line)
-}
-
 // openStream opens a new yamux stream and writes its one-line JSON header. ctx
 // bounds both an in-flight wait for a detached data lane to reattach (see
 // dataLaneRoute) and the OpenStream call itself.
@@ -412,6 +406,9 @@ func (s *Session) send(t string, id uint64, d any) error {
 // silently replaced by ctrl: see dataLaneRoute and docs/adr for why the two
 // planes must not share a connection.
 func (s *Session) openStream(ctx context.Context, hdr proto.StreamHeader) (net.Conn, error) {
+	if err := s.waitHandshake(ctx); err != nil {
+		return nil, err
+	}
 	ysess, usedData, err := s.dataLaneRoute(ctx, hdr.Kind)
 	if err != nil {
 		return nil, err

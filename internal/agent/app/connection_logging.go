@@ -84,8 +84,10 @@ func (h *connectionEventHandler) WithGroup(name string) slog.Handler {
 
 // connectionFailureReason is the controlled reason a connection ended for.
 func connectionFailureReason(c *conn.Conn) string {
-	if reason := proto.ConnectionValue(c.ConnectionReport(), "connection.reason"); reason != "" {
-		return reason
+	if c != nil {
+		if reason := proto.ConnectionValue(c.ConnectionReport(), "connection.reason"); reason != "" {
+			return reason
+		}
 	}
 	return "transport"
 }
@@ -142,15 +144,24 @@ func rejectionNextStep(reason string) string {
 	return ""
 }
 
-// logReconnect says when the agent connects again; when the server said when
-// (conn.RetryLaterError), also that it did, with its status and refusal code.
-func logReconnect(log *slog.Logger, d time.Duration, err error) {
+// logReconnect says when the agent connects again, together with the
+// controlled failure reason and stage of the attempt that just ended so every
+// retry in a failure run records why it failed even while repeatedFailureLog
+// rate-limits Warn records. When the server said when (conn.RetryLaterError),
+// it also records that it did, with its status and refusal code.
+func logReconnect(log *slog.Logger, d time.Duration, c *conn.Conn, err error) {
+	attrs := []any{"in", d.String()}
+	if err != nil {
+		attrs = append(attrs, "reason", connectionFailureReason(c))
+		if stage := c.ConnectionFailureStage(); stage != "" {
+			attrs = append(attrs, "stage", stage)
+		}
+	}
 	var later *conn.RetryLaterError
 	if errors.As(err, &later) {
-		log.Info("reconnecting", "in", d.String(), "server_asked", true, "status", later.Status, "refusal", later.Refusal)
-		return
+		attrs = append(attrs, "server_asked", true, "status", later.Status, "refusal", later.Refusal)
 	}
-	log.Info("reconnecting", "in", d.String())
+	log.Info("reconnecting", attrs...)
 }
 
 // repeatedFailureLogEvery is how often a run of failed connects writes its

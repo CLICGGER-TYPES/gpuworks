@@ -366,3 +366,21 @@ func (c *Conn) strictConnectivityProbe() bool {
 	defer c.observation.mu.Unlock()
 	return c.observation.strictProbe
 }
+
+// ConnectionFailureStage reports the controlled stage at which this connection
+// attempt failed, or "" when it did not fail.
+func (c *Conn) ConnectionFailureStage() string {
+	if c == nil {
+		return ""
+	}
+	o := &c.observation
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.facts["outcome"] != "failed" {
+		return ""
+	}
+	if o.active != "" {
+		return o.active
+	}
+	return "dial"
+}

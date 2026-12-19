@@ -127,6 +127,9 @@ type lateAnswer struct {
 // as long as it wants the answer and then calls late.forget. In every other
 // case late is nil and the entry is already removed.
 func (s *Session) exchange(ctx context.Context, method string, params any, leave bool) (json.RawMessage, *lateAnswer, error) {
+	if err := s.waitHandshake(ctx); err != nil {
+		return nil, nil, err
+	}
 	id := s.rpcSeq.Add(1)
 	ch := make(chan proto.Envelope, 1)
 	s.pendMu.Lock()

@@ -35,7 +35,10 @@ const (
 	// answerGrowthRefused: upgraded, then the handshake refuses a node that
 	// never joined while the server refuses growth, with the limit's code.
 	answerGrowthRefused = "growth_refused"
-	answerHandshake     = "handshake" // upgraded and the hello read: the control plane serves
+	// answerDropWaitRegistered: upgraded and hello read, then closed before
+	// Registered (the agent fails in wait_registered with reason=transport).
+	answerDropWaitRegistered = "drop_wait_registered"
+	answerHandshake          = "handshake" // upgraded and the hello read: the control plane serves
 	// answerServedPrefix, followed by a duration ("served 35s"): the server
 	// registers the agent, serves it for that long on the agent's clock and
 	// then drops the session, as a leader change does.
@@ -177,6 +180,8 @@ func (s *controlPlaneScript) handshake(w http.ResponseWriter, r *http.Request, a
 		write(proto.TReject, proto.Reject{Reason: proto.RejectBadToken})
 	case answerGrowthRefused:
 		write(proto.TReject, proto.Reject{Reason: proto.RejectGrowthRefused, Code: "FAKE_OVER_QUOTA", Detail: "over the capacity"})
+	case answerDropWaitRegistered:
+		return
 	default:
 		s.hello <- hello
 	}
@@ -446,4 +451,97 @@ func TestAgentAnsweredRefusalsAfterALossKeepTheFullBackoff(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Reproduces GWKS-952 / GWKS-894 / GWKS-915 reconnect logging: during a run of
+// consecutive reconnect failures, repeatedFailureLog still rate-limits Warn
+// records (selflog), while every Info "reconnecting" line records the failure
+// reason and stage so consecutive wait_registered/ws_upgrade failures are never
+// reduced to bare "reconnecting in=...".
+func TestReconnectLogRecordsReasonAndStageForEveryFailedAttempt(t *testing.T) {
+	clock := &fakeClock{t: time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)}
+	cp := &controlPlaneScript{
+		clock: clock,
+		script: []string{
+			answerLater,
+			answerDropWaitRegistered,
+			answerDropWaitRegistered,
+			answerDropWaitRegistered,
+		},
+		hello: make(chan proto.Hello, 1),
+	}
+	srv := httptest.NewServer(cp)
+	t.Cleanup(srv.Close)
+
+	var logMu sync.Mutex
+	var logBuf strings.Builder
+	logger := slog.New(slog.NewTextHandler(&syncStringWriter{mu: &logMu, b: &logBuf}, nil))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a := newTestAgent(t, Config{
+		ServerURL: srv.URL, Token: "node-token",
+		Driver: recording.New(filepath.Join(t.TempDir(), "calls.jsonl")),
+		Prober: &gpu.FixedProber{VendorName: "nvidia"},
+	})
+	a.log = logger
+	a.now = clock.Now
+	a.wait = func(ctx context.Context, d time.Duration) bool {
+		clock.Advance(d)
+		return ctx.Err() == nil
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	select {
+	case <-cp.hello:
+		cancel()
+	case err := <-done:
+		t.Fatalf("Run returned before handshake: %v", err)
+	case <-time.After(30 * time.Second):
+		cancel()
+		t.Fatal("agent did not finish scripted reconnect sequence")
+	}
+	<-done
+
+	logMu.Lock()
+	logs := logBuf.String()
+	logMu.Unlock()
+
+	var reconnectingLines []string
+	var transportWarns int
+	for line := range strings.SplitSeq(logs, "\n") {
+		if strings.Contains(line, "msg=reconnecting") {
+			reconnectingLines = append(reconnectingLines, line)
+		}
+		if strings.Contains(line, `level=WARN`) && strings.Contains(line, `msg="connection ended"`) && strings.Contains(line, `reason=transport`) {
+			transportWarns++
+		}
+	}
+	if len(reconnectingLines) != 4 {
+		t.Fatalf("expected 4 reconnecting lines, got %d:\n%s", len(reconnectingLines), logs)
+	}
+	if !strings.Contains(reconnectingLines[0], "reason=ws_upgrade") || !strings.Contains(reconnectingLines[0], "stage=ws_upgrade") || !strings.Contains(reconnectingLines[0], "refusal=no_business_generation") {
+		t.Fatalf("first reconnecting line missing ws_upgrade reason/stage/refusal: %s", reconnectingLines[0])
+	}
+	for i := 1; i < 4; i++ {
+		if !strings.Contains(reconnectingLines[i], "reason=transport") || !strings.Contains(reconnectingLines[i], "stage=wait_registered") {
+			t.Fatalf("reconnecting line %d missing wait_registered transport reason/stage: %s", i, reconnectingLines[i])
+		}
+	}
+	// Repeated Warn records stay rate-limited to once a minute (selflog protection).
+	if transportWarns != 1 {
+		t.Fatalf("expected 1 rate-limited WARN for repeated transport failures, got %d:\n%s", transportWarns, logs)
+	}
+}
+
+type syncStringWriter struct {
+	mu *sync.Mutex
+	b  *strings.Builder
+}
+
+func (w *syncStringWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.Write(p)
 }

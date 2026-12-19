@@ -317,6 +317,9 @@ func (a *relayedAgent) run() {
 			return
 		}
 		if end == nil {
+			if verdict == relayRetryNow {
+				continue
+			}
 			select {
 			case <-ctx.Done():
 			case <-time.After(relayAttachRetry):
@@ -334,90 +337,6 @@ func (a *relayedAgent) run() {
 			return
 		}
 	}
-}
-
-type relayVerdict int
-
-const (
-	relayRetry relayVerdict = iota
-	relayAttached
-	relayRefused
-)
-
-// attachOnce opens a session with the serving member and repeats the agent's
-// hello. The first time, the member's answer goes to the agent as it is. A
-// later time the agent is already registered: the member's confirmation is
-// read and kept from it, and a refusal ends the agent's connection.
-func (a *relayedAgent) attachOnce(ctx context.Context) (*relayEnd, relayVerdict) {
-	dial, cancel := context.WithTimeout(ctx, relayOpenTimeout)
-	defer cancel()
-	conn, target, ok, err := a.relay.attach(dial, a.lane, a.sessionID, a.remote)
-	if err != nil || !ok {
-		return nil, relayRetry
-	}
-	if a.gone() {
-		// The agent went while the session was being opened: repeating its
-		// hello would register a session for an agent that is gone.
-		_ = conn.Close()
-		return nil, relayRefused
-	}
-	profile := proto.LaneData
-	if a.lane == proto.LaneCtrl {
-		profile = proto.LaneCtrl
-	}
-	sess, err := yamux.Client(conn, laneYamuxConfig(profile, nil), nil)
-	if err != nil {
-		_ = conn.Close()
-		return nil, relayRetry
-	}
-	end := &relayEnd{target: target, conn: conn, sess: sess, gone: make(chan struct{})}
-	ctrl, err := sess.OpenStream(dial)
-	if err != nil {
-		end.close()
-		return nil, relayRetry
-	}
-	end.ctrl = ctrl
-	if _, err := ctrl.Write(append(append([]byte(nil), a.header...), a.hello...)); err != nil {
-		end.close()
-		return nil, relayRetry
-	}
-	in := bufio.NewReaderSize(ctrl, 64<<10)
-	// The handshake answer is `registered` then the member's own hello, or a
-	// single `reject`.
-	for answered := 0; answered < 2; answered++ {
-		line, err := relayLine(in)
-		if err != nil {
-			end.close()
-			if !a.attached || a.once {
-				return nil, relayRefused // the member closed a first handshake: so does the agent's connection
-			}
-			return nil, relayRetry
-		}
-		var env proto.Envelope
-		_ = json.Unmarshal(line, &env)
-		if !a.attached || env.T == proto.TReject {
-			if a.writeAgent(line) != nil || env.T == proto.TReject {
-				end.close()
-				return nil, relayRefused
-			}
-		}
-	}
-	a.attached = true
-	a.mu.Lock()
-	if a.gone() {
-		// close ran meanwhile and saw no session to end: end this one.
-		a.mu.Unlock()
-		end.close()
-		return nil, relayRefused
-	}
-	a.current = end
-	changed := a.changed
-	a.changed = make(chan struct{})
-	a.mu.Unlock()
-	close(changed)
-	go a.memberLines(end, in)
-	go a.memberStreams(end)
-	return end, relayAttached
 }
 
 // serveEnd holds one session until it ends or another member serves.
