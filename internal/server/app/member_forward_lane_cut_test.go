@@ -196,10 +196,16 @@ func TestAResetMemberRouteEndsOnlyTheDataLanesItForwards(t *testing.T) {
 		t.Fatalf("a request before the cut: %v", err)
 	}
 
+	// Point the entry at member 3 before tearing member 2's leg down: moving
+	// the entry only directs future dials and leaves the open data lane on
+	// member 2 untouched. Doing it after reset raced with the agent's immediate
+	// zero-backoff redial, which could land back on member 2's cut proxy
+	// (blackholed by setCut(true) because withoutReach is set) and stall its
+	// 15s WebSocket dial past hub.dataLaneReattachWait (GWKS-1120).
+	lc.moveDataLaneToMember3()
 	lc.cut.setCut(true)
 	lc.cut.reset()
 	cutAt := time.Now()
-	lc.moveDataLaneToMember3()
 
 	// The stream in flight on the reset lane fails with the retryable error as
 	// soon as the leader sees the lane end. The bound is generous for a loaded
