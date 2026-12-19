@@ -121,6 +121,7 @@ Measured on 8 × PPU-ZW810E (96 GiB HBM3 each, single CPU socket ICN fabric, dri
 | `fp4-sglang-ppu-810e-tp8-1m` 29.6K / 98.7K TTFT | 7.72 s / **9.20 s (10,732 tok/s)** |
 
 - Both PPU-ZW810E recipes set `--max-running-requests 64` to match `--cuda-graph-max-bs-decode 64`, avoiding eager-mode fallback under heavy concurrency.
+- Both PPU-ZW810E recipes set `--dist-timeout` and `--watchdog-timeout` to `3600`, matching `start_timeout_sec`, so other ranks do not time out while rank 0 compiles DeepGEMM kernels during a cold start. Adjust both together with the startup limit.
 - Place all 8 cards within a single CPU socket's ICN domain when deploying on 16-card hosts.
 
 ## Notes

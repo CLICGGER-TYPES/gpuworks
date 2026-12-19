@@ -1515,6 +1515,12 @@ specs:
   - auto
   - --enable-metrics
   - --enable-cache-report
+  # A cold start can keep rank 0 in DeepGEMM JIT long enough for the other
+  # ranks to time out waiting for it; both waits last start_timeout_sec.
+  - --dist-timeout
+  - '3600'
+  - --watchdog-timeout
+  - '3600'
   env:
     PYTHONPATH: /opt/gpuworks/dsv41-ppu-sm80
     GPUWORKS_PPU_SM80_BF16_DENSE: '1'
@@ -1618,6 +1624,12 @@ specs:
   - auto
   - --enable-metrics
   - --enable-cache-report
+  # A cold start can keep rank 0 in DeepGEMM JIT long enough for the other
+  # ranks to time out waiting for it; both waits last start_timeout_sec.
+  - --dist-timeout
+  - '3600'
+  - --watchdog-timeout
+  - '3600'
   env:
     PYTHONPATH: /opt/gpuworks/dsv41-ppu-sm80
     GPUWORKS_PPU_SM80_BF16_DENSE: '1'

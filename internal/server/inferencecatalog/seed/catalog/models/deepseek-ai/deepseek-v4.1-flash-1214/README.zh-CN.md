@@ -121,6 +121,7 @@ Vast 8 × H200 SXM（NVSwitch 全互联，2 × Xeon Platinum 8568Y+，2 TB 内�
 | `fp4-sglang-ppu-810e-tp8-1m` 长上下文 29.6K / 98.7K TTFT | 7.72 s / **9.20 s（10,732 tok/s）** |
 
 - PPU-ZW810E 档位将 `--max-running-requests` 设为 `64`，与 `--cuda-graph-max-bs-decode 64` 对齐，避免超并发跌出 CUDA Graph 导致延迟劣化。
+- PPU-ZW810E 档位将 `--dist-timeout` 和 `--watchdog-timeout` 设为 `3600`，与启动上限 `start_timeout_sec` 对齐，避免冷启动时 rank 0 编译 DeepGEMM 太久，其他 rank 提前等待超时退出。调大启动上限时，这两项要一起调整。
 - 多卡部署建议优先将 8 张卡分配在同一 CPU Socket 的 ICN 互联域内。
 
 ## 注意
