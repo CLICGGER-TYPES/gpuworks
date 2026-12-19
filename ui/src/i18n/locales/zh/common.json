@@ -290,6 +290,8 @@
     "CLUSTER_LEADERSHIP_HANDED_OVER_FOR_STORAGE": "集群成员 {{member}} 数据目录剩余空间严重不足，已主动把数据库领导权交给 {{leader}}。",
     "CLUSTER_LEADERSHIP_KEPT_FOR_STORAGE": "集群成员 {{member}} 数据目录剩余空间严重不足，但未能交出数据库领导权（{{reason}}）。",
     "CLUSTER_LEADERSHIP_STORAGE_HANDOVER_REFUSED": "集群成员 {{member}} 因剩余空间严重不足尝试将领导权交给 {{target}} 失败，仍继续领导。",
+    "OBSERVABILITY_REPLICA_STORAGE_LOW": "成员剩余存储空间不足，已暂停接收对端观测副本并优先清理最旧副本。",
+    "OBSERVABILITY_REPLICA_RESTORED_CONFLICT": "目标成员持有该来源的灾备恢复归档副本，在线同步已自动切换至其他健康成员。",
     "CLUSTER_MEMBER_STOP_TIMED_OUT": "停止本集群成员在步骤 {{step}} 超时，请查看该成员的服务端日志。",
     "CLUSTER_MEMBER_STOP_FAILED": "停止本集群成员在步骤 {{step}} 失败，请查看该成员的服务端日志。",
     "MATERIAL_MANIFEST_NOT_RECEIVED": "集群成员 {{member}} 还没收到成员 {{source}} 的清单 {{digest}}，下一次完整同步会送到；持续出现再排查。",

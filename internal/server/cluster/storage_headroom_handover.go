@@ -78,6 +78,7 @@ type HeadroomCoordinator struct {
 	log                func() *slog.Logger
 
 	storageFull atomic.Bool
+	onSample    atomic.Pointer[func(context.Context, StorageHeadroom)]
 
 	mu          sync.Mutex
 	peers       map[uint64]StorageHeadroom
@@ -203,6 +204,7 @@ func (c *HeadroomCoordinator) SetHeadroomForTest(h StorageHeadroom, storageFull 
 	}
 	c.tracker.Set(h)
 	c.storageFull.Store(storageFull)
+	c.notifySample(context.Background(), h)
 }
 
 // SetPeerHeadroomForTest records a peer's cached headroom for banner tests.
@@ -321,6 +323,7 @@ func (c *HeadroomCoordinator) SampleOnce(ctx context.Context) (StorageHeadroom, 
 	if err != nil {
 		return cur, err
 	}
+	c.notifySample(ctx, cur)
 	if cur.Level != HeadroomCritical {
 		c.storageFull.Store(false)
 		c.clearLastKept()

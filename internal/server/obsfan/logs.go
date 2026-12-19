@@ -54,6 +54,9 @@ type logsQuestion struct {
 	Before   json.RawMessage `json:"before,omitempty"`
 	// context: the anchor row and the window.
 	Anchor *LogAnchor `json:"anchor,omitempty"`
+	// ReplicaOrigin, when positive, asks the peer to answer from its shadow
+	// obs-replicas/<ReplicaOrigin>/logs.db instead of its own logs.db.
+	ReplicaOrigin uint64 `json:"replica_origin,omitempty"`
 }
 
 const (
@@ -90,14 +93,19 @@ func (r *Reader) SearchLogs(ctx context.Context, f logstore.Filter, cursor strin
 	}
 	f.CursorTS, f.CursorID, f.Limit = 0, 0, 0
 	members, plan := r.membersWithReplicas(obsreplica.StoreLogs)
-	readReplica := func(originID uint64, position *logPosition, lim int) (memberdata.MemberPage[logstore.Entry], bool, error) {
+	readHolder := func(ctx context.Context, h replicaHolder, position *logPosition, lim int) (memberdata.MemberPage[logstore.Entry], bool, error) {
+		if h.Peer == nil {
+			var page memberdata.MemberPage[logstore.Entry]
+			found, err := r.Replicas.WithLogs(h.OriginID, func(st logstore.Store) error {
+				var qErr error
+				page, qErr = searchStore(st, f, position, lim)
+				return qErr
+			})
+			return page, found, err
+		}
 		var page memberdata.MemberPage[logstore.Entry]
-		found, err := r.Replicas.WithLogs(originID, func(st logstore.Store) error {
-			var qErr error
-			page, qErr = searchStore(st, f, position, lim)
-			return qErr
-		})
-		return page, found, err
+		err := r.ask(ctx, *h.Peer, LogsModule, logsQuestion{Op: opSearch, Filter: f, Limit: lim, After: position, ReplicaOrigin: h.OriginID}, &page)
+		return page, err == nil, err
 	}
 	pages := memberdata.Pages[logstore.Entry]{
 		Members: members,
@@ -112,15 +120,21 @@ func (r *Reader) SearchLogs(ctx context.Context, f logstore.Filter, cursor strin
 			if m.Self {
 				return r.searchOwn(f, position, limit)
 			}
-			if originID, ok := plan.directOrigin(m.ID); ok {
-				page, _, err := readReplica(originID, position, limit)
+			if h, ok := plan.directHolder(m.ID); ok {
+				page, _, err := readHolder(ctx, h, position, limit)
+				return page, err
+			}
+			if h, ok := plan.activeFallback(m.ID); ok {
+				page, _, err := readHolder(ctx, h, position, limit)
 				return page, err
 			}
 			var page memberdata.MemberPage[logstore.Entry]
 			err := r.ask(ctx, m, LogsModule, logsQuestion{Op: opSearch, Filter: f, Limit: limit, After: position}, &page)
-			if err != nil && r.Replicas != nil && plan.allowFallback(m.ID) {
-				if fallback, found, fbErr := readReplica(m.ID, position, limit); found {
-					return fallback, fbErr
+			if err != nil {
+				if h, ok := plan.resolveFallback(ctx, m.ID); ok {
+					if fallback, found, fbErr := readHolder(ctx, h, position, limit); found || fbErr != nil {
+						return fallback, fbErr
+					}
 				}
 			}
 			return page, err
@@ -174,8 +188,8 @@ const lineKept = 8 << 10
 
 // answerSearch is this member's page for another member, cut to limit
 // bytes: the newest lines that fit, and More when any are left out.
-func (r *Reader) answerSearch(q logsQuestion, limit int) ([]byte, error) {
-	page, err := r.searchOwn(q.Filter, q.After, q.Limit)
+func answerSearchFrom(st logstore.Store, q logsQuestion, limit int) ([]byte, error) {
+	page, err := searchStore(st, q.Filter, q.After, q.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -233,17 +247,22 @@ type histogramBefore struct {
 // each round within AnswerLimit.
 func (r *Reader) HistogramLogs(ctx context.Context, f logstore.Filter, bucketMS int64) (HistogramResult, error) {
 	members, plan := r.membersWithReplicas(obsreplica.StoreLogs)
-	readReplica := func(originID uint64) (memberdata.Chunk[[]bucketWire], bool, error) {
-		var out []bucketWire
-		found, err := r.Replicas.WithLogs(originID, func(st logstore.Store) error {
-			buckets, qErr := st.Histogram(f, bucketMS)
-			if qErr != nil {
-				return qErr
-			}
-			out = bucketsWire(buckets)
-			return nil
-		})
-		return memberdata.Chunk[[]bucketWire]{Value: out}, found, err
+	readHolder := func(ctx context.Context, h replicaHolder, before json.RawMessage) (memberdata.Chunk[[]bucketWire], bool, error) {
+		if h.Peer == nil {
+			var out []bucketWire
+			found, err := r.Replicas.WithLogs(h.OriginID, func(st logstore.Store) error {
+				buckets, qErr := st.Histogram(f, bucketMS)
+				if qErr != nil {
+					return qErr
+				}
+				out = bucketsWire(buckets)
+				return nil
+			})
+			return memberdata.Chunk[[]bucketWire]{Value: out}, found, err
+		}
+		var chunk memberdata.Chunk[[]bucketWire]
+		err := r.ask(ctx, *h.Peer, LogsModule, logsQuestion{Op: opHistogram, Filter: f, BucketMS: bucketMS, Before: before, ReplicaOrigin: h.OriginID}, &chunk)
+		return chunk, err == nil, err
 	}
 	collect := memberdata.Collect[[]bucketWire]{
 		Members: members,
@@ -252,15 +271,21 @@ func (r *Reader) HistogramLogs(ctx context.Context, f logstore.Filter, bucketMS 
 				buckets, err := r.Logs.Histogram(f, bucketMS)
 				return memberdata.Chunk[[]bucketWire]{Value: bucketsWire(buckets)}, err
 			}
-			if originID, ok := plan.directOrigin(m.ID); ok {
-				chunk, _, err := readReplica(originID)
+			if h, ok := plan.directHolder(m.ID); ok {
+				chunk, _, err := readHolder(ctx, h, before)
+				return chunk, err
+			}
+			if h, ok := plan.activeFallback(m.ID); ok {
+				chunk, _, err := readHolder(ctx, h, before)
 				return chunk, err
 			}
 			var chunk memberdata.Chunk[[]bucketWire]
 			err := r.ask(ctx, m, LogsModule, logsQuestion{Op: opHistogram, Filter: f, BucketMS: bucketMS, Before: before}, &chunk)
-			if err != nil && len(before) == 0 && r.Replicas != nil && plan.allowFallback(m.ID) {
-				if fallback, found, fbErr := readReplica(m.ID); found {
-					return fallback, fbErr
+			if err != nil && len(before) == 0 {
+				if h, ok := plan.resolveFallback(ctx, m.ID); ok {
+					if fallback, found, fbErr := readHolder(ctx, h, before); found || fbErr != nil {
+						return fallback, fbErr
+					}
 				}
 			}
 			return chunk, err
@@ -302,7 +327,7 @@ func bucketsWire(buckets []logstore.Bucket) []bucketWire {
 // answerHistogram is a round of this member's buckets for another member:
 // the newest that fit, from before the previous round's oldest. Each round
 // reads only the time before the previous one.
-func (r *Reader) answerHistogram(q logsQuestion, limit int) ([]byte, error) {
+func answerHistogramFrom(st logstore.Store, q logsQuestion, limit int) ([]byte, error) {
 	f := q.Filter
 	if len(q.Before) > 0 {
 		var before histogramBefore
@@ -316,7 +341,7 @@ func (r *Reader) answerHistogram(q logsQuestion, limit int) ([]byte, error) {
 			return json.Marshal(memberdata.Chunk[[]bucketWire]{Value: []bucketWire{}})
 		}
 	}
-	buckets, err := r.Logs.Histogram(f, q.BucketMS)
+	buckets, err := st.Histogram(f, q.BucketMS)
 	if err != nil {
 		return nil, err
 	}
@@ -390,14 +415,28 @@ func (r *Reader) ContextLogs(ctx context.Context, member string, a LogAnchor) (W
 		}
 		return WindowResult{Entries: entriesOf(rows, member), MatchIndex: idx}, true, nil
 	}
+	holderContext := func(h replicaHolder) (WindowResult, bool, error) {
+		if h.Peer == nil {
+			return replicaContext(h.OriginID)
+		}
+		askCtx, cancel := context.WithTimeout(ctx, memberdata.DefaultWait)
+		defer cancel()
+		var window windowWire
+		if err := r.ask(askCtx, *h.Peer, LogsModule, logsQuestion{Op: opContext, Anchor: &a, ReplicaOrigin: h.OriginID}, &window); err != nil {
+			return WindowResult{}, false, err
+		}
+		return WindowResult{Entries: entriesOf(window.Entries, member), MatchIndex: window.MatchIndex}, true, nil
+	}
 	if member == "" || (r.Members == nil && r.Replicas == nil) {
 		return own()
 	}
+	var liveMembers []memberdata.Member
 	if r.Members != nil {
 		members, err := r.Members(ctx)
 		if err != nil {
 			return WindowResult{Coverage: memberdata.Coverage{Partial: true, Unavailable: []string{member}}, MatchIndex: -1, Entries: []Entry{}}, nil
 		}
+		liveMembers = members
 		for _, m := range members {
 			if m.Name != member {
 				continue
@@ -411,17 +450,36 @@ func (r *Reader) ContextLogs(ctx context.Context, member string, a LogAnchor) (W
 			if err := r.ask(askCtx, m, LogsModule, logsQuestion{Op: opContext, Anchor: &a}, &window); err == nil {
 				return WindowResult{Entries: entriesOf(window.Entries, member), MatchIndex: window.MatchIndex}, nil
 			}
-			if r.Replicas != nil && !obsreplica.IsRestoredOrigin(r.Replicas.DataDir(), m.ID) {
-				if res, found, fbErr := replicaContext(m.ID); found {
-					return res, fbErr
+			if r.Replicas != nil {
+				peerInv := r.fetchPeerInventoryLazy(ctx, liveMembers, m.ID)
+				if h, ok := pickBestHolder(r.Replicas, peerInv, liveMembers, obsreplica.StoreLogs, m.ID, false, m.ID); ok {
+					if res, found, fbErr := holderContext(h); found {
+						return res, fbErr
+					}
 				}
 			}
 			return WindowResult{Coverage: memberdata.Coverage{Partial: true, Unavailable: []string{member}}, MatchIndex: -1, Entries: []Entry{}}, nil
 		}
 	}
 	if originID, ok := parseReplicaMemberName(member); ok {
-		if res, found, fbErr := replicaContext(originID); found {
-			return res, fbErr
+		wantRestored := strings.HasPrefix(member, restoredMemberPrefix)
+		var peerInv map[uint64][]obsreplica.OriginInventory
+		if r.Replicas != nil && len(liveMembers) > 0 {
+			peerInv = r.fetchPeerInventoryLazy(ctx, liveMembers, 0)
+		}
+		if h, found := pickBestHolder(r.Replicas, peerInv, liveMembers, obsreplica.StoreLogs, originID, wantRestored, 0); found {
+			if res, ok, fbErr := holderContext(h); ok {
+				return res, fbErr
+			}
+		}
+		// Fallback for a departed member whose only archive is a .restored copy
+		// exposed under "member-<id>" when no non-restored replica exists.
+		if !wantRestored {
+			if h, found := pickBestHolder(r.Replicas, peerInv, liveMembers, obsreplica.StoreLogs, originID, true, 0); found {
+				if res, ok, fbErr := holderContext(h); ok {
+					return res, fbErr
+				}
+			}
 		}
 	}
 	if r.Members == nil {
@@ -440,12 +498,12 @@ func entriesOf(rows []logstore.Entry, member string) []Entry {
 
 // answerContext is this member's window for another member, cut to limit
 // bytes: the lines farthest from the anchor are left out first.
-func (r *Reader) answerContext(q logsQuestion, limit int) ([]byte, error) {
+func answerContextFrom(st logstore.Store, q logsQuestion, limit int) ([]byte, error) {
 	if q.Anchor == nil {
 		return nil, errors.New("a context question names no line")
 	}
 	a := *q.Anchor
-	rows, idx, err := r.Logs.Context(a.Instance, a.Node, a.TS, a.ID, a.Before, a.After)
+	rows, idx, err := st.Context(a.Instance, a.Node, a.TS, a.ID, a.Before, a.After)
 	if err != nil {
 		return nil, err
 	}
@@ -482,15 +540,37 @@ func (r *Reader) answerContext(q logsQuestion, limit int) ([]byte, error) {
 	}
 }
 
-// answerLogs answers another member's question about its logs.
+// answerLogs answers another member's question about its logs (or a shadow
+// replica's logs when q.ReplicaOrigin > 0).
 func (r *Reader) answerLogs(q logsQuestion, limit int) ([]byte, error) {
-	switch q.Op {
-	case opSearch:
-		return r.answerSearch(q, limit)
-	case opHistogram:
-		return r.answerHistogram(q, limit)
-	case opContext:
-		return r.answerContext(q, limit)
+	run := func(st logstore.Store) ([]byte, error) {
+		switch q.Op {
+		case opSearch:
+			return answerSearchFrom(st, q, limit)
+		case opHistogram:
+			return answerHistogramFrom(st, q, limit)
+		case opContext:
+			return answerContextFrom(st, q, limit)
+		}
+		return nil, fmt.Errorf("no logs question %q", q.Op)
 	}
-	return nil, fmt.Errorf("no logs question %q", q.Op)
+	if q.ReplicaOrigin > 0 {
+		if r.Replicas == nil {
+			return nil, errors.New("logs replica pool is not available")
+		}
+		var out []byte
+		found, err := r.Replicas.WithLogs(q.ReplicaOrigin, func(st logstore.Store) error {
+			var qErr error
+			out, qErr = run(st)
+			return qErr
+		})
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, fmt.Errorf("no logs replica for origin %d", q.ReplicaOrigin)
+		}
+		return out, nil
+	}
+	return run(r.Logs)
 }

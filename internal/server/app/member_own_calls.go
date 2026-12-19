@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/accessaddress"
+	"gpuworks.ai/gpuworks/internal/server/obsreplica"
 )
 
 // memberRoutePrefix starts every path the member route answers itself
@@ -34,6 +35,10 @@ func (f *memberForward) serveOwn(w http.ResponseWriter, r *http.Request) {
 		// A diagnostics collection kept here, streamed to the member a
 		// client asked (member_diagnostics_stream.go).
 		f.serveBundleStream(w, r)
+	case strings.HasPrefix(path, obsreplica.SyncPathPrefix):
+		// Incremental live observability replication and stats.db catch-up
+		// (ADR 0155, member_obs_sync_dqlite.go).
+		f.serveObsSync(w, r)
 	case path == memberReachPath:
 		// The probe of the route.
 		f.serveReach(w, r)

@@ -138,6 +138,9 @@ func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
 			// server-source logs instead of living only in the process's
 			// rotated file.
 			leaderterm.Every("self_logs", "keeps this member's own server log, which no other member holds", func(ctx context.Context) { a.obs.RunSelfLogs(ctx, a.selfLog) }),
+			// Live 2-copy incremental observability replication and stats.db
+			// catch-up between control-plane cluster members (ADR 0155).
+			leaderterm.Every("obs_replication", "replicates this member's metrics.db, logs.db and ux.db to its deterministic ring buddy and catches up stats.db from peers (ADR 0155)", a.runObsReplication),
 			// The replicated token usage, quality, GPU utilization and
 			// scheduling activity maintenance: term-start event replay,
 			// historical scheduling recomputation, scheduling hour writes,

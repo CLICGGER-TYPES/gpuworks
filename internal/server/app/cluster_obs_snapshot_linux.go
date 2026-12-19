@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/server/obsreplica"
 	"gpuworks.ai/gpuworks/internal/sqliteutil"
@@ -34,9 +35,13 @@ var clusterObsSnapshotOptions func() sqliteutil.SnapshotOptions
 // (working while business is closed and without a leader), enforces a single
 // concurrency slot, checks disk headroom, runs online VACUUM INTO into a
 // private scratch directory, streams the compacted SQLite file, and cleans up.
-func clusterObservabilitySnapshotHandler(bundle *enrollmentBundle, requests *materialRequestTracker, local Config, log *slog.Logger) (http.HandlerFunc, error) {
+func clusterObservabilitySnapshotHandler(bundle *enrollmentBundle, requests *materialRequestTracker, local Config, log *slog.Logger, headroom ...func() *enrollment.ClusterStorageHeadroom) (http.HandlerFunc, error) {
 	if requests == nil || bundle == nil || bundle.trust == nil || bundle.dataDir == "" {
 		return nil, errors.New("cluster observability snapshot requires an authenticated enrollment identity")
+	}
+	var liveHeadroom func() *enrollment.ClusterStorageHeadroom
+	if len(headroom) > 0 {
+		liveHeadroom = headroom[0]
 	}
 	cfg := Config{DataDir: bundle.dataDir, DBPath: local.DBPath, LogFile: local.LogFile}
 	slot := make(chan struct{}, 1)
@@ -56,10 +61,37 @@ func clusterObservabilitySnapshotHandler(bundle *enrollmentBundle, requests *mat
 			http.Error(w, "invalid observability snapshot request", http.StatusBadRequest)
 			return
 		}
-		filename, ok := obsreplica.ValidStore(req.Store)
-		if !ok {
-			http.Error(w, "unknown observability store", http.StatusBadRequest)
-			return
+		var srcPath string
+		if req.OriginID > 0 {
+			if _, ok := obsreplica.ValidReplicaStore(req.Store); !ok {
+				http.Error(w, "unknown observability replica store", http.StatusBadRequest)
+				return
+			}
+			if obsreplica.IsRestoredOrigin(bundle.dataDir, req.OriginID) {
+				http.Error(w, "observability live replica not present", http.StatusNotFound)
+				return
+			}
+			srcPath, err = obsreplica.StorePath(bundle.dataDir, req.OriginID, req.Store)
+			if err != nil {
+				http.Error(w, "invalid observability replica request", http.StatusBadRequest)
+				return
+			}
+		} else {
+			filename, ok := obsreplica.ValidStore(req.Store)
+			if !ok {
+				http.Error(w, "unknown observability store", http.StatusBadRequest)
+				return
+			}
+			srcPath = filepath.Join(bundle.dataDir, filename)
+		}
+		if liveHeadroom != nil {
+			if h := liveHeadroom(); h != nil && h.Level == string(cluster.HeadroomCritical) {
+				log.Warn("cluster observability snapshot refused at critical storage headroom",
+					"store", req.Store, "origin", req.OriginID, "requester", requester,
+					"available_bytes", h.AvailableBytes, "required_bytes", h.RequiredBytes)
+				http.Error(w, "storage headroom is critical; snapshot refused", http.StatusInsufficientStorage)
+				return
+			}
 		}
 		select {
 		case slot <- struct{}{}:
@@ -80,7 +112,6 @@ func clusterObservabilitySnapshotHandler(bundle *enrollmentBundle, requests *mat
 		})
 		defer stop()
 
-		srcPath := filepath.Join(bundle.dataDir, filename)
 		var opts sqliteutil.SnapshotOptions
 		if clusterObsSnapshotOptions != nil {
 			opts = clusterObsSnapshotOptions()
@@ -115,6 +146,9 @@ func clusterObservabilitySnapshotHandler(bundle *enrollmentBundle, requests *mat
 		w.Header().Set("Content-Type", "application/vnd.sqlite3")
 		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 		w.Header().Set("Cache-Control", "no-store")
+		if req.OriginID > 0 {
+			w.Header().Set(enrollment.ClusterObservabilityOriginHeader, strconv.FormatUint(req.OriginID, 10))
+		}
 		w.WriteHeader(http.StatusOK)
 
 		written, err := io.Copy(w, io.LimitReader(file, size))
@@ -127,11 +161,11 @@ func clusterObservabilitySnapshotHandler(bundle *enrollmentBundle, requests *mat
 
 // registerClusterObservabilitySnapshot mounts the observability snapshot route
 // on the member's enrollment listener.
-func registerClusterObservabilitySnapshot(router chi.Router, bundle *enrollmentBundle, requests *materialRequestTracker, local Config, log *slog.Logger) {
+func registerClusterObservabilitySnapshot(router chi.Router, bundle *enrollmentBundle, requests *materialRequestTracker, local Config, log *slog.Logger, headroom ...func() *enrollment.ClusterStorageHeadroom) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	handler, err := clusterObservabilitySnapshotHandler(bundle, requests, local, log)
+	handler, err := clusterObservabilitySnapshotHandler(bundle, requests, local, log, headroom...)
 	if err != nil {
 		log.Error("cluster observability snapshot route is not served", "err", err)
 		return

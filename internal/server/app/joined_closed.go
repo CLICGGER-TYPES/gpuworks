@@ -221,8 +221,12 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 			return err
 		}
 	} else {
+		var headroom func() *enrollment.ClusterStorageHeadroom
+		if rt, ok := a.ha.(*memberRuntime); ok && rt.headroom != nil {
+			headroom = rt.headroom.enrollmentAnswer
+		}
 		registerClusterDiagnostics(router, bundle, requests, a.cfg, log)
-		registerClusterObservabilitySnapshot(router, bundle, requests, a.cfg, log)
+		registerClusterObservabilitySnapshot(router, bundle, requests, a.cfg, log, headroom)
 		registerClosedMemberExtensions(router, bundle, requests, a.cfg, log)
 	}
 	registerEnrollmentMaterialReceiver(router, bundle, st, receiver, requests)

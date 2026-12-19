@@ -178,7 +178,7 @@ func clusterBackupPrepareObservability(
 
 			peer, hasPeer := peerByID[memberID]
 			if !hasPeer || bundle == nil || unreachablePeers[memberID] || fetchCtx.Err() != nil {
-				if fbSize, fbCode, fbPresent := fallbackLocalReplica(ctx, dataDir, obsScratch, memberID, storeName, destPath, remaining); fbPresent {
+				if fbSize, fbCode, fbPresent := fallbackReplica(ctx, fetchCtx, dataDir, obsScratch, bundle, peerByID, unreachablePeers, memberID, storeName, destPath, remaining); fbPresent {
 					if fbCode != "" {
 						recordMissing(memberID, storeName, fbCode)
 					} else {
@@ -195,13 +195,13 @@ func clusterBackupPrepareObservability(
 				continue
 			}
 
-			size, code, present, unreachable := fetchPeerObsSnapshot(fetchCtx, bundle, peer, storeName, destPath, remaining)
+			size, code, present, unreachable := fetchPeerObsSnapshot(fetchCtx, bundle, peer, 0, storeName, destPath, remaining)
 			if err := ctx.Err(); err != nil {
 				return plan, err
 			}
 			if unreachable {
 				unreachablePeers[memberID] = true
-				if fbSize, fbCode, fbPresent := fallbackLocalReplica(ctx, dataDir, obsScratch, memberID, storeName, destPath, remaining); fbPresent {
+				if fbSize, fbCode, fbPresent := fallbackReplica(ctx, fetchCtx, dataDir, obsScratch, bundle, peerByID, unreachablePeers, memberID, storeName, destPath, remaining); fbPresent {
 					if fbCode != "" {
 						recordMissing(memberID, storeName, fbCode)
 					} else {
@@ -301,6 +301,58 @@ func snapshotLocalObsDB(ctx context.Context, srcPath, scratchDir, destPath strin
 	return snapSize, "", true
 }
 
+// fallbackReplica tries local obs-replicas/<memberID>/ first and, if absent,
+// asks surviving reachable peers for their live shadow replica of memberID
+// (ADR 0155 decision 3).
+func fallbackReplica(
+	parentCtx, fetchCtx context.Context,
+	dataDir, obsScratch string,
+	bundle *enrollmentBundle,
+	peerByID map[uint64]store.ClusterTransportMember,
+	unreachablePeers map[uint64]bool,
+	memberID uint64,
+	storeName, destPath string,
+	remaining int64,
+) (size int64, code string, present bool) {
+	if sz, c, ok := fallbackLocalReplica(parentCtx, dataDir, obsScratch, memberID, storeName, destPath, remaining); ok {
+		return sz, c, true
+	}
+	if bundle == nil || fetchCtx.Err() != nil {
+		return 0, "", false
+	}
+	if _, isRep := obsreplica.ValidReplicaStore(storeName); !isRep {
+		return 0, "", false
+	}
+	peerIDs := make([]uint64, 0, len(peerByID))
+	for pid := range peerByID {
+		if pid != memberID && !unreachablePeers[pid] {
+			peerIDs = append(peerIDs, pid)
+		}
+	}
+	slices.Sort(peerIDs)
+	var lastErrCode string
+	for _, pid := range peerIDs {
+		if remaining <= 0 {
+			return 0, messages.ErrorClusterBackupObservabilityOverCap, true
+		}
+		sz, c, ok, unreachable := fetchPeerObsSnapshot(fetchCtx, bundle, peerByID[pid], memberID, storeName, destPath, remaining)
+		if unreachable {
+			unreachablePeers[pid] = true
+			continue
+		}
+		if ok && c == "" {
+			return sz, "", true
+		}
+		if ok && c != "" && lastErrCode == "" {
+			lastErrCode = c
+		}
+	}
+	if lastErrCode != "" {
+		return 0, lastErrCode, true
+	}
+	return 0, "", false
+}
+
 // fallbackLocalReplica snapshots this member's local live replica of an
 // offline active peer (metrics, logs, ux only). It refuses .restored
 // prior-generation snapshots so an offline live peer is never silently
@@ -378,6 +430,7 @@ func fetchPeerObsSnapshot(
 	ctx context.Context,
 	bundle *enrollmentBundle,
 	peer store.ClusterTransportMember,
+	originID uint64,
 	storeName, destPath string,
 	remaining int64,
 ) (size int64, code string, present bool, unreachable bool) {
@@ -389,6 +442,7 @@ func fetchPeerObsSnapshot(
 
 	payload, err := json.Marshal(enrollment.ClusterObservabilitySnapshotRequest{
 		Store:    storeName,
+		OriginID: originID,
 		MaxBytes: remaining,
 	})
 	if err != nil {
@@ -408,6 +462,13 @@ func fetchPeerObsSnapshot(
 
 	switch resp.StatusCode {
 	case http.StatusOK:
+		if originID > 0 {
+			// Guard against an older peer that ignores unknown origin_id and
+			// returns its own primary database instead of a shadow replica.
+			if resp.Header.Get(enrollment.ClusterObservabilityOriginHeader) != fmt.Sprintf("%d", originID) {
+				return 0, "", false, false
+			}
+		}
 	case http.StatusNotFound:
 		return 0, "", false, false
 	case http.StatusRequestEntityTooLarge:

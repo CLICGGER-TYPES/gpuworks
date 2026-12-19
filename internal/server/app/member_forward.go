@@ -81,6 +81,7 @@ type memberForward struct {
 	// bundles opens a ready diagnostics collection this member keeps, for
 	// a peer that streams it (member_diagnostics_stream.go); nil keeps none.
 	bundles func(id string) (*os.File, diagnostics.Bundle, error)
+	obsSync http.Handler
 	// build is the build this member tells its peers it runs; empty is
 	// this executable's (memberBuild). businessClosed, when set, reports
 	// that this member's business is currently closed so serveBuild refuses

@@ -31,9 +31,30 @@ const memberAskStorageHeadroom = "storage_headroom"
 // control-plane cluster member, shared across business generations like the
 // clock and route verdicts.
 type memberStorageHeadroom struct {
-	dataDir string
-	dbPath  string
-	coord   atomic.Pointer[cluster.HeadroomCoordinator]
+	dataDir  string
+	dbPath   string
+	coord    atomic.Pointer[cluster.HeadroomCoordinator]
+	onSample atomic.Pointer[func(context.Context, cluster.StorageHeadroom)]
+}
+
+func (m *memberStorageHeadroom) setSampleObserver(fn func(context.Context, cluster.StorageHeadroom)) {
+	if m == nil {
+		return
+	}
+	if fn == nil {
+		m.onSample.Store(nil)
+		if c := m.coord.Load(); c != nil {
+			c.SetSampleObserver(nil)
+		}
+		return
+	}
+	m.onSample.Store(&fn)
+	if c := m.coord.Load(); c != nil {
+		c.SetSampleObserver(fn)
+		if cur := c.Headroom(); cur.Valid() {
+			fn(context.Background(), cur)
+		}
+	}
 }
 
 func newMemberStorageHeadroom(dataDir, dbPath string) *memberStorageHeadroom {
@@ -93,6 +114,9 @@ func (m *memberStorageHeadroom) setForTest(memberID uint64, h cluster.StorageHea
 			Node:              cluster.HandoverNode{Self: memberID},
 			IsolatedHandovers: true,
 		})
+		if obs := m.onSample.Load(); obs != nil {
+			c.SetSampleObserver(*obs)
+		}
 		m.coord.Store(c)
 	}
 	c.SetHeadroomForTest(h, storageFull)
@@ -210,6 +234,9 @@ func (r *memberRuntime) startStorageHeadroom(ctx context.Context, a *App) (stop 
 		MaintenanceServing: maintenanceServing,
 		Log:                logFn,
 	})
+	if obs := r.headroom.onSample.Load(); obs != nil {
+		coord.SetSampleObserver(*obs)
+	}
 	r.headroom.coord.Store(coord)
 	return coord.Start(ctx)
 }

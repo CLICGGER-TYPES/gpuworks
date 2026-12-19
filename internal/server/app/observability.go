@@ -27,6 +27,7 @@ type observability struct {
 	*obsingest.Pipeline
 	fan      *obsfan.Reader
 	replicas *obsreplica.Pool
+	guard    *obsreplica.Guard
 }
 
 // openObservability opens the metrics.db, logs.db and ux.db under the data
@@ -53,10 +54,14 @@ func newObservabilityWithReplicas(p *obsingest.Pipeline, replicas *obsreplica.Po
 	}
 }
 
-// Close closes any cached local shadow-replica handles and the primary stores.
+// Close stops any subordinate headroom guard worker, closes any cached local
+// shadow-replica handles, and closes the primary stores.
 func (o *observability) Close() {
 	if o == nil {
 		return
+	}
+	if o.guard != nil {
+		o.guard.Stop()
 	}
 	if o.replicas != nil {
 		_ = o.replicas.Close()

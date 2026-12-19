@@ -34,14 +34,20 @@ func (r *Reader) LatestMetrics(ctx context.Context, metric string, matchers map[
 		asOf = &asOfMS[0]
 	}
 	members, plan := r.membersWithReplicas(obsreplica.StoreMetrics)
-	readReplica := func(originID uint64) (memberdata.Chunk[[]latestWire], bool, error) {
-		var pts []latestWire
-		found, err := r.Replicas.WithMetrics(originID, func(st tsdb.Store) error {
-			var qErr error
-			pts, qErr = latestFrom(st, metric, matchers, sinceMS, asOf)
-			return qErr
-		})
-		return memberdata.Chunk[[]latestWire]{Value: pts}, found, err
+	readHolder := func(ctx context.Context, h replicaHolder, q metricsQuestion) (memberdata.Chunk[[]latestWire], bool, error) {
+		if h.Peer == nil {
+			var pts []latestWire
+			found, err := r.Replicas.WithMetrics(h.OriginID, func(st tsdb.Store) error {
+				var qErr error
+				pts, qErr = latestFrom(st, metric, matchers, sinceMS, asOf)
+				return qErr
+			})
+			return memberdata.Chunk[[]latestWire]{Value: pts}, found, err
+		}
+		q.ReplicaOrigin = h.OriginID
+		var chunk memberdata.Chunk[[]latestWire]
+		err := r.ask(ctx, *h.Peer, MetricsModule, q, &chunk)
+		return chunk, err == nil, err
 	}
 	collect := memberdata.Collect[[]latestWire]{
 		Members: members,
@@ -50,15 +56,22 @@ func (r *Reader) LatestMetrics(ctx context.Context, metric string, matchers map[
 				points, err := r.latestOwn(metric, matchers, sinceMS, asOf)
 				return memberdata.Chunk[[]latestWire]{Value: points}, err
 			}
-			if originID, ok := plan.directOrigin(m.ID); ok {
-				chunk, _, err := readReplica(originID)
+			q := metricsQuestion{Op: opLatest, Metric: metric, Matchers: matchers, StartMS: sinceMS, AsOfMS: asOf, AfterKey: after}
+			if h, ok := plan.directHolder(m.ID); ok {
+				chunk, _, err := readHolder(ctx, h, q)
+				return chunk, err
+			}
+			if h, ok := plan.activeFallback(m.ID); ok {
+				chunk, _, err := readHolder(ctx, h, q)
 				return chunk, err
 			}
 			var chunk memberdata.Chunk[[]latestWire]
-			err := r.ask(ctx, m, MetricsModule, metricsQuestion{Op: opLatest, Metric: metric, Matchers: matchers, StartMS: sinceMS, AsOfMS: asOf, AfterKey: after}, &chunk)
-			if err != nil && len(after) == 0 && r.Replicas != nil && plan.allowFallback(m.ID) {
-				if fallback, found, fbErr := readReplica(m.ID); found {
-					return fallback, fbErr
+			err := r.ask(ctx, m, MetricsModule, q, &chunk)
+			if err != nil && len(after) == 0 {
+				if h, ok := plan.resolveFallback(ctx, m.ID); ok {
+					if fallback, found, fbErr := readHolder(ctx, h, q); found || fbErr != nil {
+						return fallback, fbErr
+					}
 				}
 			}
 			return chunk, err
@@ -97,6 +110,24 @@ func latestFrom(st tsdb.Store, metric string, matchers map[string]string, sinceM
 // answerLatest is a round of this member's newest samples for another
 // member, in label order from after the previous round's last.
 func (r *Reader) answerLatest(q metricsQuestion, limit int) ([]byte, error) {
+	if q.ReplicaOrigin > 0 {
+		if r.Replicas == nil {
+			return nil, errors.New("metrics replica pool is not available")
+		}
+		var points []latestWire
+		found, err := r.Replicas.WithMetrics(q.ReplicaOrigin, func(st tsdb.Store) error {
+			var qErr error
+			points, qErr = latestFrom(st, q.Metric, q.Matchers, q.StartMS, q.AsOfMS)
+			return qErr
+		})
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, fmt.Errorf("no metrics replica for origin %d", q.ReplicaOrigin)
+		}
+		return answerSorted(points, func(p latestWire) string { return labelKey(p.Labels) }, q.AfterKey, limit)
+	}
 	points, err := r.latestOwn(q.Metric, q.Matchers, q.StartMS, q.AsOfMS)
 	if err != nil {
 		return nil, err

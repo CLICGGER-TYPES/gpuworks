@@ -107,6 +107,9 @@ func (s *Store) run() {
 			if err == nil && req.retain {
 				err = s.retain()
 			}
+			if err == nil && req.fn != nil {
+				err = req.fn()
+			}
 			req.done <- err
 		case <-s.stop:
 			s.drainQueue()

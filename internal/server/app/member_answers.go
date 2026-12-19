@@ -30,7 +30,7 @@ func (a *App) ownBundleAnswerer(name string) MemberAnswerer {
 // question about its logs, metrics or request records; nil for any other
 // name.
 func (a *App) ownObservabilityAnswerer(name string) MemberAnswerer {
-	if a.obs == nil || (name != obsfan.LogsModule && name != obsfan.MetricsModule && name != obsfan.RequestsModule) {
+	if a.obs == nil || (name != obsfan.LogsModule && name != obsfan.MetricsModule && name != obsfan.RequestsModule && name != obsfan.ReplicaInventoryModule) {
 		return nil
 	}
 	fan := a.obs.fan

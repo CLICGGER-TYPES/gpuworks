@@ -355,9 +355,8 @@ func (r *memberRuntime) handler(next http.Handler) http.Handler {
 		if routed {
 			a.hub.SetReconnectGrace(memberReconnectGrace(r.forward, a.store.DatabaseLocalLeadership))
 		}
-		r.forward.answers = a.memberAnswerer
-		r.forward.files = a.memberFileReceiver
-		r.forward.bundles = a.ownBundle
+		r.forward.answers, r.forward.files, r.forward.bundles = a.memberAnswerer, a.memberFileReceiver, a.ownBundle
+		r.attachObsSync(a)
 		r.forward.entryProof = r.ensureEntryProofResponder(r.gate, a.proxyTrust)
 		r.forward.agentListeners = r.memberAgentListeners(a.cfg)
 		if r.gate != nil && r.gate.entryProof == nil && r.forward.entryProof != nil {

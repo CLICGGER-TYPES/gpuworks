@@ -18,10 +18,18 @@ import (
 // remains reachable while business is closed.
 const ClusterObservabilitySnapshotPath = "/_cluster/observability/snapshot"
 
+// ClusterObservabilityOriginHeader echoes the shadow replica origin ID when
+// /_cluster/observability/snapshot returns a peer shadow replica instead of
+// the serving member's own primary database.
+const ClusterObservabilityOriginHeader = "X-Gpuworks-Obs-Origin"
+
 // ClusterObservabilitySnapshotRequest selects which observability database to
-// snapshot and optionally bounds the compacted snapshot size.
+// snapshot and optionally bounds the compacted snapshot size. When OriginID is
+// positive, the handler snapshots this member's live shadow replica under
+// obs-replicas/<OriginID>/<Store>.db (never a .restored prior-generation copy).
 type ClusterObservabilitySnapshotRequest struct {
 	Store    string `json:"store"`
+	OriginID uint64 `json:"origin_id,omitempty"`
 	MaxBytes int64  `json:"max_bytes,omitempty"`
 }
 

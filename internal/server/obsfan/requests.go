@@ -44,6 +44,9 @@ type requestsQuestion struct {
 	Lookup *uxstore.LookupQuery `json:"lookup,omitempty"`
 	// Where the previous round stopped (answerSorted).
 	After json.RawMessage `json:"after,omitempty"`
+	// ReplicaOrigin, when positive, asks the peer to answer from its shadow
+	// obs-replicas/<ReplicaOrigin>/ux.db instead of its own ux.db.
+	ReplicaOrigin uint64 `json:"replica_origin,omitempty"`
 }
 
 const (
@@ -90,14 +93,19 @@ func (r *Reader) RequestPage(ctx context.Context, q uxstore.RequestQuery, cursor
 	limit = min(limit, uxstore.MaxRequestLimit)
 	q.Cursor = ""
 	members, plan := r.membersWithReplicas(obsreplica.StoreUX)
-	readReplica := func(originID uint64, mq uxstore.RequestQuery) (memberdata.MemberPage[uxstore.PositionedRequest], bool, error) {
+	readHolder := func(ctx context.Context, h replicaHolder, mq uxstore.RequestQuery) (memberdata.MemberPage[uxstore.PositionedRequest], bool, error) {
+		if h.Peer == nil {
+			var page memberdata.MemberPage[uxstore.PositionedRequest]
+			found, err := r.Replicas.WithRequests(h.OriginID, func(st *uxstore.Store) error {
+				var qErr error
+				page, qErr = requestPageFrom(ctx, st, mq)
+				return qErr
+			})
+			return page, found, err
+		}
 		var page memberdata.MemberPage[uxstore.PositionedRequest]
-		found, err := r.Replicas.WithRequests(originID, func(st *uxstore.Store) error {
-			var qErr error
-			page, qErr = requestPageFrom(ctx, st, mq)
-			return qErr
-		})
-		return page, found, err
+		err := r.ask(ctx, *h.Peer, RequestsModule, requestsQuestion{Op: opPage, Query: &mq, ReplicaOrigin: h.OriginID}, &page)
+		return page, err == nil, err
 	}
 	pages := memberdata.Pages[uxstore.PositionedRequest]{
 		Members: members,
@@ -112,15 +120,21 @@ func (r *Reader) RequestPage(ctx context.Context, q uxstore.RequestQuery, cursor
 			if m.Self {
 				return r.requestPageOwn(ctx, mq)
 			}
-			if originID, ok := plan.directOrigin(m.ID); ok {
-				page, _, err := readReplica(originID, mq)
+			if h, ok := plan.directHolder(m.ID); ok {
+				page, _, err := readHolder(ctx, h, mq)
+				return page, err
+			}
+			if h, ok := plan.activeFallback(m.ID); ok {
+				page, _, err := readHolder(ctx, h, mq)
 				return page, err
 			}
 			var page memberdata.MemberPage[uxstore.PositionedRequest]
 			err := r.ask(ctx, m, RequestsModule, requestsQuestion{Op: opPage, Query: &mq}, &page)
-			if err != nil && r.Replicas != nil && plan.allowFallback(m.ID) {
-				if fallback, found, fbErr := readReplica(m.ID, mq); found {
-					return fallback, fbErr
+			if err != nil {
+				if h, ok := plan.resolveFallback(ctx, m.ID); ok {
+					if fallback, found, fbErr := readHolder(ctx, h, mq); found || fbErr != nil {
+						return fallback, fbErr
+					}
 				}
 			}
 			return page, err
@@ -152,8 +166,8 @@ func requestPageFrom(ctx context.Context, st *uxstore.Store, q uxstore.RequestQu
 }
 
 // answerPage is this member's page for another member, cut to limit bytes.
-func (r *Reader) answerPage(ctx context.Context, q uxstore.RequestQuery, limit int) ([]byte, error) {
-	page, err := r.requestPageOwn(ctx, q)
+func answerPageFrom(ctx context.Context, st *uxstore.Store, q uxstore.RequestQuery, limit int) ([]byte, error) {
+	page, err := requestPageFrom(ctx, st, q)
 	if err != nil {
 		return nil, err
 	}
@@ -310,10 +324,6 @@ func (r *Reader) LookupRequests(ctx context.Context, tenant uint, q uxstore.Look
 	return out, nil
 }
 
-func (r *Reader) lookupOwn(ctx context.Context, tenant uint, q uxstore.LookupQuery) ([]uxrecord.Request, error) {
-	return r.lookupFrom(ctx, r.Requests, tenant, q)
-}
-
 func (r *Reader) lookupFrom(ctx context.Context, st *uxstore.Store, tenant uint, q uxstore.LookupQuery) ([]uxrecord.Request, error) {
 	deployments, keys, err := r.Scope(tenant)
 	if err != nil {
@@ -353,10 +363,6 @@ func (r *Reader) RequestsByDeployment(ctx context.Context, fromMS, toMS int64) (
 type deploymentCount struct {
 	Deployment uint  `json:"d"`
 	N          int64 `json:"n"`
-}
-
-func (r *Reader) byDeploymentOwn(ctx context.Context, fromMS, toMS int64) ([]deploymentCount, error) {
-	return byDeploymentFrom(ctx, r.Requests, fromMS, toMS)
 }
 
 func byDeploymentFrom(ctx context.Context, st *uxstore.Store, fromMS, toMS int64) ([]deploymentCount, error) {
@@ -404,14 +410,20 @@ func (r *Reader) EarliestRequestDay(ctx context.Context) (int64, bool, memberdat
 
 func fanOutRequests[T any](ctx context.Context, r *Reader, fromStore func(*uxstore.Store) (T, error), question requestsQuestion) (memberdata.Gathered[T], error) {
 	members, plan := r.membersWithReplicas(obsreplica.StoreUX)
-	readReplica := func(originID uint64) (T, bool, error) {
+	readHolder := func(ctx context.Context, h replicaHolder) (T, bool, error) {
 		var out T
-		found, err := r.Replicas.WithRequests(originID, func(st *uxstore.Store) error {
-			var qErr error
-			out, qErr = fromStore(st)
-			return qErr
-		})
-		return out, found, err
+		if h.Peer == nil {
+			found, err := r.Replicas.WithRequests(h.OriginID, func(st *uxstore.Store) error {
+				var qErr error
+				out, qErr = fromStore(st)
+				return qErr
+			})
+			return out, found, err
+		}
+		q := question
+		q.ReplicaOrigin = h.OriginID
+		err := r.ask(ctx, *h.Peer, RequestsModule, q, &out)
+		return out, err == nil, err
 	}
 	return memberdata.FanOut[T]{
 		Members: members,
@@ -419,15 +431,17 @@ func fanOutRequests[T any](ctx context.Context, r *Reader, fromStore func(*uxsto
 			if m.Self {
 				return fromStore(r.Requests)
 			}
-			if originID, ok := plan.directOrigin(m.ID); ok {
-				val, _, err := readReplica(originID)
+			if h, ok := plan.directHolder(m.ID); ok {
+				val, _, err := readHolder(ctx, h)
 				return val, err
 			}
 			var out T
 			err := r.ask(ctx, m, RequestsModule, question, &out)
-			if err != nil && r.Replicas != nil && plan.allowFallback(m.ID) {
-				if fallback, found, fbErr := readReplica(m.ID); found {
-					return fallback, fbErr
+			if err != nil {
+				if h, ok := plan.resolveFallback(ctx, m.ID); ok {
+					if fallback, found, fbErr := readHolder(ctx, h); found || fbErr != nil {
+						return fallback, fbErr
+					}
 				}
 			}
 			return out, err
@@ -440,14 +454,21 @@ func fanOutRequests[T any](ctx context.Context, r *Reader, fromStore func(*uxsto
 // a round after the previous one.
 func collectSorted[T any](ctx context.Context, r *Reader, fromStore func(*uxstore.Store) ([]T, error), question func(after json.RawMessage) requestsQuestion) (memberdata.Gathered[[]T], error) {
 	members, plan := r.membersWithReplicas(obsreplica.StoreUX)
-	readReplica := func(originID uint64) (memberdata.Chunk[[]T], bool, error) {
-		var items []T
-		found, err := r.Replicas.WithRequests(originID, func(st *uxstore.Store) error {
-			var qErr error
-			items, qErr = fromStore(st)
-			return qErr
-		})
-		return memberdata.Chunk[[]T]{Value: items}, found, err
+	readHolder := func(ctx context.Context, h replicaHolder, after json.RawMessage) (memberdata.Chunk[[]T], bool, error) {
+		if h.Peer == nil {
+			var items []T
+			found, err := r.Replicas.WithRequests(h.OriginID, func(st *uxstore.Store) error {
+				var qErr error
+				items, qErr = fromStore(st)
+				return qErr
+			})
+			return memberdata.Chunk[[]T]{Value: items}, found, err
+		}
+		q := question(after)
+		q.ReplicaOrigin = h.OriginID
+		var chunk memberdata.Chunk[[]T]
+		err := r.ask(ctx, *h.Peer, RequestsModule, q, &chunk)
+		return chunk, err == nil, err
 	}
 	return memberdata.Collect[[]T]{
 		Members: members,
@@ -456,15 +477,21 @@ func collectSorted[T any](ctx context.Context, r *Reader, fromStore func(*uxstor
 				items, err := fromStore(r.Requests)
 				return memberdata.Chunk[[]T]{Value: items}, err
 			}
-			if originID, ok := plan.directOrigin(m.ID); ok {
-				chunk, _, err := readReplica(originID)
+			if h, ok := plan.directHolder(m.ID); ok {
+				chunk, _, err := readHolder(ctx, h, after)
+				return chunk, err
+			}
+			if h, ok := plan.activeFallback(m.ID); ok {
+				chunk, _, err := readHolder(ctx, h, after)
 				return chunk, err
 			}
 			var chunk memberdata.Chunk[[]T]
 			err := r.ask(ctx, m, RequestsModule, question(after), &chunk)
-			if err != nil && len(after) == 0 && r.Replicas != nil && plan.allowFallback(m.ID) {
-				if fallback, found, fbErr := readReplica(m.ID); found {
-					return fallback, fbErr
+			if err != nil && len(after) == 0 {
+				if h, ok := plan.resolveFallback(ctx, m.ID); ok {
+					if fallback, found, fbErr := readHolder(ctx, h, after); found || fbErr != nil {
+						return fallback, fbErr
+					}
 				}
 			}
 			return chunk, err
@@ -474,34 +501,56 @@ func collectSorted[T any](ctx context.Context, r *Reader, fromStore func(*uxstor
 }
 
 // answerRequests answers another member's question about this member's
-// request records, within limit bytes.
+// request records (or a shadow replica's when q.ReplicaOrigin > 0), within limit bytes.
 func (r *Reader) answerRequests(ctx context.Context, q requestsQuestion, limit int) ([]byte, error) {
+	if q.ReplicaOrigin > 0 {
+		if r.Replicas == nil {
+			return nil, ErrRequestsUnavailable
+		}
+		var out []byte
+		found, err := r.Replicas.WithRequests(q.ReplicaOrigin, func(st *uxstore.Store) error {
+			var qErr error
+			out, qErr = r.answerRequestsFrom(ctx, st, q, limit)
+			return qErr
+		})
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, fmt.Errorf("no request replica for origin %d", q.ReplicaOrigin)
+		}
+		return out, nil
+	}
 	if r.Requests == nil {
 		return nil, ErrRequestsUnavailable
 	}
+	return r.answerRequestsFrom(ctx, r.Requests, q, limit)
+}
+
+func (r *Reader) answerRequestsFrom(ctx context.Context, st *uxstore.Store, q requestsQuestion, limit int) ([]byte, error) {
 	switch q.Op {
 	case opPage:
 		if q.Query == nil {
 			break
 		}
-		return r.answerPage(ctx, *q.Query, limit)
+		return answerPageFrom(ctx, st, *q.Query, limit)
 	case opGrid:
 		if q.Grid == nil {
 			break
 		}
-		cells, err := r.Requests.Grid(ctx, *q.Grid)
+		cells, err := st.Grid(ctx, *q.Grid)
 		if err != nil {
 			return nil, err
 		}
 		return answerSorted(cells, cellKey, q.After, limit)
 	case opCoverage:
-		stats, err := r.Requests.Coverage(ctx, q.DeploymentID, q.FromMS, q.ToMS)
+		stats, err := st.Coverage(ctx, q.DeploymentID, q.FromMS, q.ToMS)
 		if err != nil {
 			return nil, err
 		}
 		return json.Marshal(stats)
 	case opLatency:
-		sums, err := r.Requests.Latency(ctx, q.DeploymentID, q.FromMS, q.ToMS)
+		sums, err := st.Latency(ctx, q.DeploymentID, q.FromMS, q.ToMS)
 		if err != nil {
 			return nil, err
 		}
@@ -510,19 +559,19 @@ func (r *Reader) answerRequests(ctx context.Context, q requestsQuestion, limit i
 		if q.Lookup == nil || r.Scope == nil {
 			break
 		}
-		found, err := r.lookupOwn(ctx, q.Tenant, *q.Lookup)
+		found, err := r.lookupFrom(ctx, st, q.Tenant, *q.Lookup)
 		if err != nil {
 			return nil, err
 		}
 		return answerSorted(found, lookupKey, q.After, limit)
 	case opByDeployment:
-		counts, err := r.byDeploymentOwn(ctx, q.FromMS, q.ToMS)
+		counts, err := byDeploymentFrom(ctx, st, q.FromMS, q.ToMS)
 		if err != nil {
 			return nil, err
 		}
 		return answerSorted(counts, deploymentKey, q.After, limit)
 	case opEarliest:
-		start, ok, err := r.Requests.EarliestDayMS()
+		start, ok, err := st.EarliestDayMS()
 		if err != nil {
 			return nil, err
 		}
