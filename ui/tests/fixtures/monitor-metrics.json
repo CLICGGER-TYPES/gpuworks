@@ -1381,7 +1381,20 @@
         "node"
       ],
       "description": "Requests the gateway routed to each replica."
+    },
+    {
+      "series": "gpuworks_stats_rows_dropped_total",
+      "name": "stats_rows_dropped_total",
+      "source": "cluster",
+      "kind": "counter",
+      "unit": "rows",
+      "quantiles": false,
+      "labels": [
+        "node",
+        "reason"
+      ],
+      "description": "Replicated statistics rows this server dropped without writing, by reason."
     }
   ],
-  "total": 134
+  "total": 135
 }

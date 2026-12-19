@@ -5,13 +5,32 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"strconv"
 	"sync"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/metering"
 	"gpuworks.ai/gpuworks/internal/server/rollup"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+const (
+	metricStatsRowsDroppedTotal = "gpuworks_stats_rows_dropped_total"
+	statsDropReasonUnwritten    = "unwritten"
+	statsDropReasonForgotten    = "forgotten"
+)
+
+// statsDropTracker records cumulative replicated statistics rows dropped by
+// this process without writing, by reason, together with the last cumulative
+// count emitted to local metrics.db so samples are written only when a counter
+// advances (GWKS-1140). Guarded by opsStats.mu.
+type statsDropTracker struct {
+	unwritten        int64
+	emittedUnwritten int64
+	forgotten        int64
+	emittedForgotten int64
+}
 
 // The token usage and replicated statistics write-out of this process as a
 // metering writer (ADR 0103 decision 2; ADR 0120 decision 4.4): token usage
@@ -127,8 +146,9 @@ func (o *opsStats) flushUsage(ctx context.Context, final bool) error {
 	stamp := metering.NextStamp(started.UnixMilli(), w.lastStamp)
 	w.lastStamp = stamp
 	rows, late := len(delta), 0
+	memberID := w.member()
 	out, err := w.write(ctx, store.TokenFlush{
-		Writer: w.id, MemberID: w.member(), AtMS: started.UnixMilli(), Stamp: stamp,
+		Writer: w.id, MemberID: memberID, AtMS: started.UnixMilli(), Stamp: stamp,
 		Delta: delta, Pending: w.pending, PendingStats: w.pendingStats, Final: final, RowSeen: w.rowSeen,
 	})
 	switch {
@@ -139,6 +159,13 @@ func (o *opsStats) flushUsage(ctx context.Context, final bool) error {
 			o.log.Warn("token usage writes of unknown outcome dropped: this writer's row was forgotten, so whether they committed cannot be told",
 				"dropped_writes", out.Dropped, "dropped_rows", out.DroppedRows, "requests", out.DroppedRequests,
 				"recorded_hour", time.UnixMilli(out.DroppedRecordedHourMS).UTC())
+		}
+		if out.DroppedStats > 0 {
+			o.log.Warn("statistics writes of unknown outcome dropped: this writer's row was forgotten, so whether they committed cannot be told",
+				"dropped_writes", out.DroppedStats, "dropped_rows", out.DroppedStatsRows)
+		}
+		if forgotten := out.DroppedRows + out.DroppedStatsRows; forgotten > 0 {
+			o.recordDroppedForgotten(forgotten, started, memberID)
 		}
 	case errors.Is(err, store.ErrTokenWriteRolledBack):
 		o.requests.GiveBackUsage(delta)
@@ -192,8 +219,9 @@ func (o *opsStats) flushReplicatedStats(ctx context.Context, final, dropOnFail b
 	started := o.now()
 	stamp := metering.NextStamp(started.UnixMilli(), w.lastStamp)
 	w.lastStamp = stamp
+	memberID := w.member()
 	out, err := w.statsWrite(ctx, store.StatsFlush{
-		Writer: w.id, MemberID: w.member(), AtMS: started.UnixMilli(), Stamp: stamp,
+		Writer: w.id, MemberID: memberID, AtMS: started.UnixMilli(), Stamp: stamp,
 		Quality: q, GPUs: g, Models: models,
 		PendingUsage: w.pending, PendingStats: w.pendingStats,
 		Final: final, RowSeen: w.rowSeen,
@@ -206,6 +234,13 @@ func (o *opsStats) flushReplicatedStats(ctx context.Context, final, dropOnFail b
 				"dropped_writes", out.DroppedUsage, "dropped_rows", out.DroppedUsageRows, "requests", out.DroppedUsageRequests,
 				"recorded_hour", time.UnixMilli(out.DroppedRecordedHourMS).UTC())
 		}
+		if out.DroppedStats > 0 {
+			o.log.Warn("statistics writes of unknown outcome dropped: this writer's row was forgotten, so whether they committed cannot be told",
+				"dropped_writes", out.DroppedStats, "dropped_rows", out.DroppedStatsRows)
+		}
+		if forgotten := out.DroppedUsageRows + out.DroppedStatsRows; forgotten > 0 {
+			o.recordDroppedForgotten(forgotten, started, memberID)
+		}
 		if out.LateUsageRows > 0 {
 			o.mu.Lock()
 			o.last.lateRows += int64(out.LateUsageRows)
@@ -213,7 +248,7 @@ func (o *opsStats) flushReplicatedStats(ctx context.Context, final, dropOnFail b
 		}
 	case errors.Is(err, store.ErrStatsWriteRolledBack):
 		if dropOnFail {
-			o.countDroppedStats(len(q)+len(g), err)
+			o.countDroppedStats(len(q)+len(g), started, memberID, err)
 		} else {
 			if len(q) > 0 {
 				o.requests.GiveBackQuality(q)
@@ -227,7 +262,7 @@ func (o *opsStats) flushReplicatedStats(ctx context.Context, final, dropOnFail b
 		}
 	default:
 		if dropOnFail {
-			o.countDroppedStats(len(q)+len(g), err)
+			o.countDroppedStats(len(q)+len(g), started, memberID, err)
 		} else if len(q) > 0 || len(g) > 0 {
 			if len(w.pending) == 0 && len(w.pendingStats) == 0 {
 				w.pendingSince = started
@@ -257,12 +292,62 @@ func (o *opsStats) trackUnresolvedLocked(w *tokenWriter) time.Time {
 	return since
 }
 
-func (o *opsStats) countDroppedStats(rows int, err error) {
+func (o *opsStats) countDroppedStats(rows int, at time.Time, memberID int64, err error) {
 	if rows <= 0 {
 		return
 	}
 	o.mu.Lock()
 	o.last.droppedStatsRows += int64(rows)
+	o.dropped.unwritten += int64(rows)
 	o.mu.Unlock()
 	o.log.Warn("term-end statistics delta dropped", "rows", rows, "err", err)
+	o.emitDroppedStatsMetrics(at, memberID)
+}
+
+func (o *opsStats) recordDroppedForgotten(rows int, at time.Time, memberID int64) {
+	if rows <= 0 {
+		return
+	}
+	o.mu.Lock()
+	o.dropped.forgotten += int64(rows)
+	o.mu.Unlock()
+	o.emitDroppedStatsMetrics(at, memberID)
+}
+
+// emitDroppedStatsMetrics writes cumulative gpuworks_stats_rows_dropped_total
+// samples into this member's local metrics.db for any drop reason whose count
+// advanced since the last emission (GWKS-1140). Because metrics.db is local to
+// the member, samples are preserved even when the replicated main database has
+// lost majority.
+func (o *opsStats) emitDroppedStatsMetrics(at time.Time, memberID int64) {
+	if o.obs == nil {
+		return
+	}
+	var samples []proto.MetricSample
+	ts := at.UnixMilli()
+	addSample := func(reason string, total int64) {
+		labels := map[string]string{"node": "server", "reason": reason}
+		if memberID > 0 {
+			labels["member"] = strconv.FormatInt(memberID, 10)
+		}
+		samples = append(samples, proto.MetricSample{
+			Metric: metricStatsRowsDroppedTotal,
+			Labels: labels,
+			Value:  float64(total),
+			TimeMS: ts,
+		})
+	}
+	o.mu.Lock()
+	if o.dropped.unwritten > o.dropped.emittedUnwritten {
+		o.dropped.emittedUnwritten = o.dropped.unwritten
+		addSample(statsDropReasonUnwritten, o.dropped.emittedUnwritten)
+	}
+	if o.dropped.forgotten > o.dropped.emittedForgotten {
+		o.dropped.emittedForgotten = o.dropped.forgotten
+		addSample(statsDropReasonForgotten, o.dropped.emittedForgotten)
+	}
+	o.mu.Unlock()
+	if len(samples) > 0 {
+		o.obs.IngestMetrics("server", samples)
+	}
 }

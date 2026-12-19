@@ -83,6 +83,7 @@ type opsStats struct {
 	importMu sync.Mutex
 	mu       sync.Mutex
 	last     opsPasses
+	dropped  statsDropTracker
 }
 
 // opsPasses are the last maintenance results the status reports.

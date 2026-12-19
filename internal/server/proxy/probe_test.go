@@ -83,8 +83,10 @@ func (p rerankProbe) Targets(context.Context) ([]healthcheck.Target, error) {
 
 func (p rerankProbe) Probe(ctx context.Context, id uint, path string, body map[string]any) healthcheck.Reply {
 	r := p.gateway.Probe(ctx, id, path, body)
-	return healthcheck.Reply{NoReplica: r.NoReplica, HTTPStatus: r.HTTPStatus, InstanceUUID: r.InstanceUUID, Message: r.Message}
+	return healthcheck.Reply{NoReplica: r.NoReplica, DataLaneUnavailable: r.DataLaneUnavailable, HTTPStatus: r.HTTPStatus, InstanceUUID: r.InstanceUUID, Message: r.Message}
 }
+
+func (p rerankProbe) Ready(id uint) (ready, known bool) { return p.gateway.ServesNow(id) }
 
 func TestRerankProbeReachesTheDeclaredEndpoint(t *testing.T) {
 	for _, tc := range []struct{ engine, path string }{
@@ -163,5 +165,47 @@ func TestAProbeReportsAnErrorReplyATimeoutAndNoReplica(t *testing.T) {
 	}
 	if reply := p.Probe(context.Background(), depID+100, chatPath, map[string]any{"input": "1"}); !reply.NoReplica {
 		t.Fatalf("unknown deployment = %+v", reply)
+	}
+}
+
+// GWKS-1108: when a new leader probes a deployment whose replica's node has no
+// live agent session on this member yet, Proxy.Probe flags DataLaneUnavailable,
+// the health checker records no failure and awaits the replica, and once the
+// node registers the recovery pass immediately rechecks and records ok.
+func TestProbeDataLaneUnavailableAwaitsSessionAndRecovers(t *testing.T) {
+	hub := &reconnectingHub{
+		budget:       15 * time.Millisecond,
+		online:       map[string]bool{},
+		reconnecting: map[string]bool{"node-a": true},
+		registered:   make(chan struct{}),
+	}
+	p, _, dep := reconnectFixtureStore(t, hub, "node-a")
+	p.routes.rebuild()
+
+	reply := p.Probe(t.Context(), dep.ID, chatPath, healthcheck.Payload(healthcheck.KindChat))
+	if !reply.DataLaneUnavailable || reply.HTTPStatus != http.StatusServiceUnavailable || reply.NoReplica {
+		t.Fatalf("probe without live session = %+v; want DataLaneUnavailable 503", reply)
+	}
+
+	probe := rerankProbe{gateway: p, target: healthcheck.Target{
+		DeploymentID: dep.ID, Kind: healthcheck.KindChat, Path: chatPath, Active: true, Threshold: time.Minute,
+	}}
+	checker := healthcheck.New(probe, probe, probe)
+	checker.Start(t.Context())
+	checker.Wait()
+
+	h := checker.Health(dep.ID)
+	if h.Status != healthcheck.StatusNoReplica || !h.AwaitingReplica || len(h.Recent) != 0 {
+		t.Fatalf("initial health without session = %+v; want no_replica awaiting with empty Recent", h)
+	}
+
+	// Agent registers on the new leader: Recover immediately rechecks and gets ok.
+	hub.register("node-a")
+	checker.Recover(t.Context())
+	checker.Wait()
+
+	h = checker.Health(dep.ID)
+	if h.Status != healthcheck.StatusOK || h.AwaitingReplica || len(h.Recent) != 1 || h.Recent[0].Status != healthcheck.StatusOK {
+		t.Fatalf("health after agent registered = %+v; want ok with 1 probe and no prior failure", h)
 	}
 }

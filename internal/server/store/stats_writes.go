@@ -54,6 +54,7 @@ type StatsFlushResult struct {
 	GPURows               int
 	ResolvedStats         int
 	DroppedStats          int
+	DroppedStatsRows      int
 	UsageRows             int
 	LateUsageRows         int
 	ResolvedUsage         int
@@ -126,8 +127,8 @@ func (s *Store) FlushStats(ctx context.Context, f StatsFlush) (StatsFlushResult,
 				}
 			}
 		}
-		qualityDelta, gpuDelta, models, resolved, dropped := mergePendingStats(found, row.LastFlushMS, f.RowSeen, f.AtMS, f.PendingStats, f.Quality, f.GPUs, f.Models)
-		out.ResolvedStats, out.DroppedStats = resolved, dropped
+		qualityDelta, gpuDelta, models, resolved, dropped, droppedRows := mergePendingStats(found, row.LastFlushMS, f.RowSeen, f.AtMS, f.PendingStats, f.Quality, f.GPUs, f.Models)
+		out.ResolvedStats, out.DroppedStats, out.DroppedStatsRows = resolved, dropped, droppedRows
 		out.QualityRows, out.GPURows = len(qualityDelta), len(gpuDelta)
 		if len(qualityDelta) > 0 {
 			if err := s.addQualityTx(tx, qualityDelta, keylessQualityTenant); err != nil {
@@ -164,19 +165,19 @@ func (s *Store) FlushStats(ctx context.Context, f StatsFlush) (StatsFlushResult,
 	return out, err
 }
 
-func (s *Store) applyPendingStatsTx(tx *gorm.DB, found bool, lastFlushMS int64, rowSeen bool, atMS int64, pending []PendingStats) error {
-	qualityDelta, gpuDelta, models, _, _ := mergePendingStats(found, lastFlushMS, rowSeen, atMS, pending, nil, nil, nil)
+func (s *Store) applyPendingStatsTx(tx *gorm.DB, found bool, lastFlushMS int64, rowSeen bool, atMS int64, pending []PendingStats) (dropped, droppedRows int, err error) {
+	qualityDelta, gpuDelta, models, _, dropped, droppedRows := mergePendingStats(found, lastFlushMS, rowSeen, atMS, pending, nil, nil, nil)
 	if len(qualityDelta) > 0 {
 		if err := s.addQualityTx(tx, qualityDelta, keylessQualityTenant); err != nil {
-			return err
+			return 0, 0, err
 		}
 	}
 	if len(gpuDelta) > 0 {
 		if err := addGPUsTx(tx, gpuDelta, models); err != nil {
-			return err
+			return 0, 0, err
 		}
 	}
-	return nil
+	return dropped, droppedRows, nil
 }
 
 func mergePendingStats(
@@ -188,7 +189,7 @@ func mergePendingStats(
 	curQuality map[rollup.QualityKey]rollup.Quality,
 	curGPUs map[rollup.GPUKey]rollup.GPU,
 	curModels map[rollup.GPUKey]string,
-) (map[rollup.QualityKey]rollup.Quality, map[rollup.GPUKey]rollup.GPU, map[rollup.GPUKey]string, int, int) {
+) (map[rollup.QualityKey]rollup.Quality, map[rollup.GPUKey]rollup.GPU, map[rollup.GPUKey]string, int, int, int) {
 	quality := make(map[rollup.QualityKey]rollup.Quality, len(curQuality))
 	gpus := make(map[rollup.GPUKey]rollup.GPU, len(curGPUs))
 	models := make(map[rollup.GPUKey]string, len(curModels))
@@ -212,6 +213,8 @@ func mergePendingStats(
 		}
 	}
 	resolved, dropped := 0, 0
+	var droppedQ map[rollup.QualityKey]bool
+	var droppedG map[rollup.GPUKey]bool
 	for _, p := range pending {
 		switch {
 		case found && p.Stamp <= lastFlushMS:
@@ -219,6 +222,22 @@ func mergePendingStats(
 			continue
 		case !found && (rowSeen || metering.MayBeForgotten(p.Stamp, atMS)):
 			dropped++
+			if len(p.Quality) > 0 {
+				if droppedQ == nil {
+					droppedQ = map[rollup.QualityKey]bool{}
+				}
+				for k := range p.Quality {
+					droppedQ[k] = true
+				}
+			}
+			if len(p.GPUs) > 0 {
+				if droppedG == nil {
+					droppedG = map[rollup.GPUKey]bool{}
+				}
+				for k := range p.GPUs {
+					droppedG[k] = true
+				}
+			}
 			continue
 		}
 		addQ(p.Quality)
@@ -226,7 +245,7 @@ func mergePendingStats(
 	}
 	addQ(curQuality)
 	addG(curGPUs, curModels)
-	return quality, gpus, models, resolved, dropped
+	return quality, gpus, models, resolved, dropped, len(droppedQ) + len(droppedG)
 }
 
 func keylessQualityTenant(rollup.QualityKey) TenantID { return DefaultTenantID }

@@ -92,6 +92,10 @@ type Reply struct {
 	// NoReplica: the gateway had no awake running replica to send it to;
 	// nothing was sent.
 	NoReplica bool
+	// DataLaneUnavailable: the gateway rejected the probe because the selected
+	// replica's node has no live agent session or data lane on this member;
+	// the inference service was never reached.
+	DataLaneUnavailable bool
 	// HTTPStatus is the reply's status; 0 when none came.
 	HTTPStatus int
 	// InstanceUUID is the replica that answered (or was last tried).
@@ -417,6 +421,13 @@ func (c *Checker) check(ctx context.Context, t Target, probe *inFlightProbe) {
 	switch {
 	case reply.NoReplica:
 		c.finish(t.DeploymentID, probe, &Probe{Status: StatusNoReplica}, c.awaitingReplica(t.DeploymentID))
+		return
+	case reply.DataLaneUnavailable:
+		// Gateway could not open a tunnel because the node has no live agent
+		// session or data lane on this member yet (e.g. right after leader
+		// takeover): do not record a service failure; wait for a ready replica
+		// and recheck on the next recovery pass.
+		c.finish(t.DeploymentID, probe, &Probe{Status: StatusNoReplica}, true)
 		return
 	case cctx.Err() != nil || elapsed >= threshold:
 		p.Status, p.LatencyMS = StatusTimeout, threshold.Milliseconds()

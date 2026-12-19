@@ -174,7 +174,7 @@ func (h *Hub) recentlyOnline(uuid string) bool {
 			lastSeen = since
 		}
 	}
-	return h.now().Sub(lastSeen) <= nodeRecentlyOnlineWindow
+	return h.clusterNow().Sub(lastSeen) <= nodeRecentlyOnlineWindow
 }
 
 // tunnelWaitBudget is how long an OpenTunnel call waits in all: the detached

@@ -1,26 +1,57 @@
 package store
 
 import (
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
 )
 
-// TouchNode bumps last-seen (heartbeat). Kept cheap; no event published.
-func (s *Store) TouchNode(uuid string) error {
-	return s.TouchNodesAt(map[string]time.Time{uuid: time.Now().UTC()})
+// dbNow reads the database engine's current UTC wall clock via SQLite's
+// strftime('%Y-%m-%dT%H:%M:%fZ', 'now'). On a replicated dqlite cluster, write
+// transactions execute on the database leader, so this reads the leader's UTC
+// clock regardless of the calling member's local clock skew (GWKS-747).
+func dbNow(tx *gorm.DB) (time.Time, error) {
+	var raw string
+	if err := tx.Raw(`SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`).Scan(&raw).Error; err != nil {
+		return time.Time{}, err
+	}
+	now, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("parse database clock %q: %w", raw, err)
+	}
+	return now.UTC(), nil
 }
 
-// TouchNodesAt records heartbeats, each node's at the time it was observed,
-// in one transaction: a fleet's heartbeats arrive tens a second, and one
-// writer transaction each kept them queuing behind the store's single
-// writer until nodes with live sessions read as stale.
+// TouchNode bumps last-seen (heartbeat) using the database's UTC clock. Kept
+// cheap; no event published.
+func (s *Store) TouchNode(uuid string) error {
+	return s.TouchNodesAt(map[string]time.Time{uuid: {}})
+}
+
+// TouchNodesAt records heartbeats, each node's at the time it was observed
+// (or the database's UTC clock when zero), in one transaction: a fleet's
+// heartbeats arrive tens a second, and one writer transaction each kept them
+// queuing behind the store's single writer until nodes with live sessions read
+// as stale.
 func (s *Store) TouchNodesAt(seen map[string]time.Time) error {
 	if len(seen) == 0 {
 		return nil
 	}
 	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var now time.Time
 		for uuid, at := range seen {
+			if at.IsZero() {
+				if now.IsZero() {
+					var err error
+					if now, err = dbNow(tx); err != nil {
+						return err
+					}
+				}
+				at = now
+			} else {
+				at = at.UTC()
+			}
 			if err := tx.Model(&Node{}).Where("uuid = ?", uuid).Update("last_seen_at", at).Error; err != nil {
 				return err
 			}

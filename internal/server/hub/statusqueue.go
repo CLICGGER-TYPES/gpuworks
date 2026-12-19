@@ -241,7 +241,7 @@ func (s *Session) maxSeenAt() time.Time {
 // bump: a fleet's heartbeats must never queue behind the store on the read
 // loop.
 func (s *Session) handleHeartbeat() {
-	sawHeartbeat := s.hub.now().UTC()
+	sawHeartbeat := s.hub.clusterNow()
 	s.lastSeen.Store(sawHeartbeat.UnixMilli())
 	s.noteSeenAt(sawHeartbeat)
 	s.hub.touchQ.submit(s.NodeUUID, sawHeartbeat)
@@ -265,7 +265,7 @@ func (s *Session) handleStatusNode(raw json.RawMessage) {
 	}
 	// Every report, in memory: the card checks are never queued behind the
 	// store, and a report the queue coalesces away still counts.
-	observedAt := s.hub.now().UTC()
+	observedAt := s.hub.clusterNow()
 	s.noteSeenAt(observedAt)
 	if s.hub.onCardChecks != nil {
 		s.hub.onCardChecks(s.NodeUUID, s.nodeID, observedAt, st.GPUs)

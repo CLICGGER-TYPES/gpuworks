@@ -92,6 +92,11 @@ type TokenFlushResult struct {
 	DroppedRows           int
 	DroppedRequests       int64
 	DroppedRecordedHourMS int64
+	// DroppedStats and DroppedStatsRows count pending service-quality/GPU
+	// writes and distinct rows dropped alongside this write because the
+	// writer's row was forgotten.
+	DroppedStats     int
+	DroppedStatsRows int
 }
 
 // FlushTokenUsage writes one minute of a writer's token usage in one
@@ -175,7 +180,9 @@ func (s *Store) FlushTokenUsage(ctx context.Context, f TokenFlush) (TokenFlushRe
 			}
 		}
 		if len(f.PendingStats) > 0 {
-			if err := s.applyPendingStatsTx(tx, found, row.LastFlushMS, f.RowSeen, f.AtMS, f.PendingStats); err != nil {
+			var err error
+			out.DroppedStats, out.DroppedStatsRows, err = s.applyPendingStatsTx(tx, found, row.LastFlushMS, f.RowSeen, f.AtMS, f.PendingStats)
+			if err != nil {
 				return err
 			}
 		}

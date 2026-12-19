@@ -76,7 +76,7 @@ func (s healthSender) Ready(id uint) (ready, known bool) { return s.proxy.Serves
 
 func (s healthSender) Probe(ctx context.Context, id uint, path string, payload map[string]any) healthcheck.Reply {
 	r := s.proxy.Probe(ctx, id, path, payload)
-	return healthcheck.Reply{NoReplica: r.NoReplica, HTTPStatus: r.HTTPStatus, InstanceUUID: r.InstanceUUID, Message: r.Message}
+	return healthcheck.Reply{NoReplica: r.NoReplica, DataLaneUnavailable: r.DataLaneUnavailable, HTTPStatus: r.HTTPStatus, InstanceUUID: r.InstanceUUID, Message: r.Message}
 }
 
 // templateProbe is how saving a deployment as a template tests the

@@ -379,6 +379,9 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 			var clusterRefusal *messages.Refusal
 			isRefusal := errors.As(err, &clusterRefusal)
 			code := upstreamErrorCode(err)
+			if probe := probeFrom(r.Context()); probe != nil && code == ErrorDataLaneUnavailable {
+				probe.dataLaneUnavailable = true
+			}
 			status := gatewayErrors[code].status
 			if isRefusal {
 				status = http.StatusServiceUnavailable

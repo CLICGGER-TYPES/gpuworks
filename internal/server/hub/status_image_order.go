@@ -42,8 +42,8 @@ func (h *Hub) applyQueuedNodeStatus(nodeUUID string, queued queuedNodeStatus) er
 		queued.status.Images = nil
 	}
 	observedAt := queued.observedAt
-	if observedAt.IsZero() && h.now != nil {
-		observedAt = h.now().UTC()
+	if observedAt.IsZero() && (h.clusterClock != nil || h.now != nil) {
+		observedAt = h.clusterNow()
 	}
 	s.noteSeenAt(observedAt)
 	_, err := s.applyCurrent(func(uint) error { return h.store.UpdateNodeStatusAt(nodeUUID, queued.status, observedAt) })

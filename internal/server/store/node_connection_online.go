@@ -3,7 +3,6 @@ package store
 import (
 	"errors"
 	"strings"
-	"time"
 )
 
 // SetNodeConnected is used only inside ApplyAgentConnectionStatus after that
@@ -26,8 +25,12 @@ func (s *Store) setNodeConnected(uuid, version, remoteAddr, connectMode, hostnam
 	if !s.agentStatusTx || uuid == "" {
 		return errors.New("node connection update requires a current agent status transaction")
 	}
+	now, err := dbNow(s.db)
+	if err != nil {
+		return err
+	}
 	updates := map[string]any{
-		"state": NodeStateOnline, "last_seen_at": time.Now().UTC(),
+		"state": NodeStateOnline, "last_seen_at": now,
 		"recovery_phase": "", "recovery_attempts": 0,
 		"last_probe_at": nil, "last_recovery_error": "",
 	}

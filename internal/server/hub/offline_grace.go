@@ -97,6 +97,7 @@ type pendingOffline struct {
 	owner    *Session
 	endedAt  time.Time
 	deadline time.Time
+	grace    time.Duration
 	// lossSeq is the local database node's leadership-loss counter read when
 	// the record was placed. If it advances, this member lost leadership in
 	// between and the node belongs to the new leader (GWKS-1012).
@@ -155,6 +156,10 @@ func (g *offlineGrace) graceFor(s *Session, reason string) time.Duration {
 // expiry scan writes it. Called under Hub.mu, while s leaves the table, so a
 // registration cannot fall between the two.
 func (g *offlineGrace) placeLocked(s *Session, endedAt time.Time, grace time.Duration) *pendingOffline {
+	return g.placeWithDeadlineLocked(s, endedAt, endedAt.Add(grace), grace)
+}
+
+func (g *offlineGrace) placeWithDeadlineLocked(s *Session, endedAt, deadline time.Time, grace time.Duration) *pendingOffline {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.pending == nil {
@@ -164,7 +169,7 @@ func (g *offlineGrace) placeLocked(s *Session, endedAt time.Time, grace time.Dur
 	if g.cfg.LocalLeadership != nil {
 		_, _, lossSeq = g.cfg.LocalLeadership()
 	}
-	rec := &pendingOffline{owner: s, endedAt: endedAt, deadline: endedAt.Add(grace), lossSeq: lossSeq, writing: grace <= 0 && g.cfg.Observations == nil, done: make(chan struct{})}
+	rec := &pendingOffline{owner: s, endedAt: endedAt, deadline: deadline, grace: grace, lossSeq: lossSeq, writing: grace <= 0 && g.cfg.Observations == nil, done: make(chan struct{})}
 	// A record already there is an earlier end of the node: a newer end
 	// replaces it (one whose write is in flight finishes on its own).
 	g.pending[s.NodeUUID] = rec
@@ -342,7 +347,7 @@ func (h *Hub) writeDueOfflineBatch() int {
 	for uuid, rec := range claimed {
 		if err == nil {
 			if _, ok := writtenSet[uuid]; ok {
-				h.log.Info("node written offline after the reconnect grace", "node", uuid, "ended_at", rec.endedAt, "grace", rec.deadline.Sub(rec.endedAt))
+				h.log.Info("node written offline after the reconnect grace", "node", uuid, "ended_at", rec.endedAt, "grace", rec.grace)
 			} else {
 				h.log.Info("offline write skipped: node has newer last_seen_at", "node", uuid, "ended_at", rec.endedAt)
 			}

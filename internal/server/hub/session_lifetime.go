@@ -147,7 +147,7 @@ func (h *Hub) StartSessions() {
 // migration window — are treated as reconnecting for nodeRecentlyOnlineWindow
 // from this moment (ADR 0147 decision 5).
 func (h *Hub) NoteObservationStart() {
-	h.sessionWork.markStarted(h.now())
+	h.sessionWork.markStarted(h.clusterNow())
 	h.recent.clear()
 }
 

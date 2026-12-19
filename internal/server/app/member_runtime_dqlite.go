@@ -348,6 +348,7 @@ func (r *memberRuntime) handler(next http.Handler) http.Handler {
 		// a single member has none (nil).
 		r.forward.admitted = r.admitted
 		r.forward.agents = newMemberAgentRelay(r.forward, a.hub)
+		a.hub.SetClusterClock(r.clusterClock)
 		// The grace reads the leader observation, which runs with the
 		// member route as the reader does. A server that never starts the
 		// route writes an ended session's node offline at the end, as a

@@ -491,16 +491,20 @@ func (s *Store) RegenerateNodeToken(uuid string) (*Node, string, error) {
 	return n, token, err
 }
 
-// SetNodeState updates the connection state and last-seen time.
+// SetNodeState updates the connection state and last-seen time using the
+// database's UTC clock.
 func (s *Store) SetNodeState(uuid, state string) error {
-	return s.SetNodeStateAt(uuid, state, time.Now().UTC())
+	return s.SetNodeStateAt(uuid, state, time.Time{})
 }
 
 // SetNodeStateAt updates the connection state and last-seen time to at (or
-// time.Now().UTC() when zero).
+// the database's UTC clock when zero).
 func (s *Store) SetNodeStateAt(uuid, state string, at time.Time) error {
 	if at.IsZero() {
-		at = time.Now().UTC()
+		var err error
+		if at, err = dbNow(s.db); err != nil {
+			return err
+		}
 	} else {
 		at = at.UTC()
 	}

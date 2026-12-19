@@ -418,7 +418,7 @@ The cross-ticket analysis traces GWKS-633, 637, 641, 645, 652 and part of ADR 00
      | Cluster invitations | `store/cluster_admission.go:23,161` | At most 1 h | At most the offset |
      | Member certificates and transport checks | `cluster/identity/transport.go:67,107,129`; issued 1 h back (`certificate.go:31,173`) | At most 365 d | The 1 h backdate is far beyond 30 s; the member route does not drop on skew, and measurement and reopening depend on it |
      | Enrollment HTTPS certificate | `app/enrollment_server.go:89` | The operator's certificate | At most the offset |
-     | Node offline verdict | `app/maintenance.go:51` → `store/node_status.go:286` | `StaleAfter`, 90 s by default | `last_seen_at` is written by the member holding the session, on its own wall clock; since patch set A (PR #483, GWKS-705) `stale_nodes` runs on the leader only and compares against the leader's wall clock, so the error is the difference between the two. Within the limit, nodes on a member 30 s behind the leader are marked offline after 60 s without a report at the earliest, and nodes on a member ahead of it later. A follower beyond the limit closes readiness and takes no new agents, but the sessions already on it keep reporting; when it is behind the leader (or the leader is ahead, and a skewed leader is only reported, not handed off), those nodes are marked offline early by the whole offset until the clock is corrected |
+     | Node offline verdict | `app/maintenance.go` → `store/node_status.go` (`MarkStaleOffline`); `hub/statusqueue.go` / `hub/hub.go` (`SetClusterClock`); `store/node_heartbeat.go` (`dbNow`) | `StaleAfter`, 90 s by default | 2026-12-19 revision (GWKS-747): `stale_nodes` judges staleness on the leader against the database UTC clock (`dbNow`), cluster members' hubs stamp and compare `last_seen_at` using the leader-adjusted clock (`memberRuntime.clusterClock`), and store writes without an explicit timestamp likewise read the database UTC clock, so nodes with live sessions on a clock-slow follower are no longer marked offline early; local wall clock is used only during the few seconds before 3 probes establish a verdict |
      | Deployment event retention | `app/business_workers.go:43` (leader only); `app/maintenance.go:18` → `store/deployment_policy.go:174,190` | `EventRetentionDays`, 180 d by default | `instance_events.created_at` is written by the member that writes the event, on its own wall clock; the sweep runs on the leader only and takes the cutoff from the leader's wall clock, so the error is the difference between the two, at most 30 s within the limit, negligible against 180 d; a follower's clock never enters the cutoff |
      | Licence (enterprise) | Enterprise repository | Days | At most the offset |
      | Model logo reservations | `store/model_logo_publication.go:65-79` | — | Unaffected: the remaining time comes from the database's `julianday('now')`, and the member only uses relative durations |
@@ -783,7 +783,7 @@ Consequences:
 
 <!-- translation-source-sha256: bcc62b420640405277bb3242f88a8327673213fe8fe967013a4e67930295343c ## Background -->
 
-<!-- translation-source-sha256: d3e32b3e59d704efeca6d578f7bf20df7300daacb054af1d23c0b3c4f9e18585 ## Decision -->
+<!-- translation-source-sha256: feeb059ccbfbff30786620d4675d3eaca69aed36187ebc18da60047fa3470769 ## Decision -->
 
 <!-- translation-source-sha256: 5f6b8389940fbf3607733b679b1d883cfafd02ce5f96ca8f9e0a6c011cf46e72 ## Rejected alternatives -->
 

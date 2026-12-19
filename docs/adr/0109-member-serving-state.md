@@ -418,7 +418,7 @@
      | 集群邀请 | `store/cluster_admission.go:23,161` | 最长 1 h | 不超过偏差 |
      | 成员证书与传输层核验 | `cluster/identity/transport.go:67,107,129`；签发提前 1 h（`certificate.go:31,173`） | 最长 365 d | 提前量 1 h 远大于 30 s；成员通道不因偏差断开，测量与重新开放靠它 |
      | 接入 HTTPS 证书 | `app/enrollment_server.go:89` | 运维的证书 | 不超过偏差 |
-     | 节点离线判定 | `app/maintenance.go:51` → `store/node_status.go:286` | `StaleAfter` 默认 90 s | `last_seen_at` 由持有会话的成员按本机墙钟写下；补丁集 A（PR #483，GWKS-705）之后 `stale_nodes` 只在 leader 上运行、按 leader 的墙钟比较，误差是两者之差。在上限以内时，比 leader 慢 30 s 的成员上的节点最早在 60 s 无上报时被标离线，比 leader 快的成员上的节点晚标。超过上限的 follower 关闭就绪、不接新的 agent，但已经在它上面的会话照常上报；它比 leader 慢时（或 leader 偏快，偏的 leader 只报告、不换下），这些节点提前被标离线的量就是整个偏差，直到时钟改好 |
+     | 节点离线判定 | `app/maintenance.go` → `store/node_status.go`（`MarkStaleOffline`）；`hub/statusqueue.go` / `hub/hub.go`（`SetClusterClock`）；`store/node_heartbeat.go`（`dbNow`） | `StaleAfter` 默认 90 s | 2026-12-19 修订（GWKS-747）：`stale_nodes` 在 leader 上按数据库 UTC 时钟（`dbNow`）判断过期，集群成员上的 hub 以 leader 校准时钟（`memberRuntime.clusterClock`）写入和比较 `last_seen_at`，store 未指定时刻的写路径同样取数据库 UTC 时钟，使时钟偏慢的 follower 上已有会话的节点不再被提前判为离线；仅在尚未形成时钟判定或刚跳钟等待 3 次探测的数秒内沿用本机时钟 |
      | 部署事件的保留 | `app/business_workers.go:43`（只在 leader 上）；`app/maintenance.go:18` → `store/deployment_policy.go:174,190` | `EventRetentionDays` 默认 180 d | `instance_events.created_at` 由写入事件的成员按本机墙钟写下；清扫只在 leader 上运行，截止时刻取 leader 的墙钟，误差是两者之差，上限以内不超过 30 s，相对 180 d 可以忽略；follower 的时钟不进截止时刻 |
      | 授权（企业版） | 企业仓库 | 按天 | 不超过偏差 |
      | 模型 logo 的保留 | `store/model_logo_publication.go:65-79` | — | 不受偏差影响：剩余时间由数据库的 `julianday('now')` 算出，本机只用相对时长 |

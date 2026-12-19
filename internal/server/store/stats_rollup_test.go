@@ -199,7 +199,7 @@ func TestFlushStatsAndUsageSharedIdempotency(t *testing.T) {
 			Quality: map[rollup.QualityKey]rollup.Quality{qKey: makeTestQuality(10, 0, 100)},
 		}},
 	})
-	if err != nil || res.DroppedStats != 1 {
+	if err != nil || res.DroppedStats != 1 || res.DroppedStatsRows != 1 {
 		t.Fatalf("forgotten writer flush = %+v, %v", res, err)
 	}
 	qRows, _ = st.InTenant(DefaultTenantID).Quality(ctx, StatsRange{From: h, To: h + statsHourSpanMS}, dep.ID)

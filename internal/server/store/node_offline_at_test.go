@@ -291,4 +291,21 @@ func TestUpdateNodeStatusAtStampsReceiptTimeAndNeverRollsBackLastSeen(t *testing
 	if n.Hostname != "h3" || n.LastSeenAt == nil || n.LastSeenAt.Before(beforeZero) {
 		t.Fatalf("zero fallback: hostname=%q last_seen_at=%v, want >= %v", n.Hostname, n.LastSeenAt, beforeZero)
 	}
+
+	// Zero timestamp in TouchNodesAt and TouchNode uses the database UTC clock
+	// (GWKS-747).
+	if err := st.TouchNodesAt(map[string]time.Time{"n1": t0}); err != nil {
+		t.Fatal(err)
+	}
+	beforeTouch := time.Now().UTC().Add(-time.Second)
+	if err := st.TouchNodesAt(map[string]time.Time{"n1": {}}); err != nil {
+		t.Fatal(err)
+	}
+	n, err = st.NodeByUUID("n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.LastSeenAt == nil || n.LastSeenAt.Before(beforeTouch) || n.LastSeenAt.Location() != time.UTC {
+		t.Fatalf("TouchNodesAt zero timestamp = %v, want UTC >= %v", n.LastSeenAt, beforeTouch)
+	}
 }

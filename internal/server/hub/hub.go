@@ -38,6 +38,7 @@ type Hub struct {
 	networks                  Networks
 	log                       *slog.Logger
 	now                       func() time.Time
+	clusterClock              func() time.Time
 	agentBinary               func(name string) ([]byte, error) // /dl/ artifacts, for pushed upgrades
 	proxies                   *auth.ProxyTrust
 	runtimeAssetLoader        func(packageDigest, modelID, file string) ([]byte, error)
@@ -489,12 +490,30 @@ func (h *Hub) register(s *Session) {
 		<-offlineInFlight // the online write lands after it (ADR 0110 decision 12.4)
 	}
 	_, _ = s.applyCurrent(func(uint) error {
-		at := h.now().UTC()
+		at := h.clusterNow()
 		s.noteSeenAt(at)
 		return h.store.SetNodeStateAt(s.NodeUUID, store.NodeStateOnline, at)
 	})
 	_ = h.store.ClearNodeRecovery(s.NodeUUID)
 	h.trackSessionWork(func() { h.resumeDirectImageTransfers(s.NodeUUID) })
+}
+
+// SetClusterClock installs the leader-adjusted UTC clock used for persisted
+// replicated node liveness timestamps (last_seen_at) and recency checks on a
+// control-plane cluster member (ADR 0109 decision 12, GWKS-747). Passing nil
+// falls back to the member's local clock.
+func (h *Hub) SetClusterClock(now func() time.Time) {
+	h.clusterClock = now
+}
+
+// clusterNow returns the UTC timestamp to stamp on replicated node liveness
+// records (last_seen_at) and compare against them: the leader-adjusted cluster
+// clock when configured, otherwise this process's local clock.
+func (h *Hub) clusterNow() time.Time {
+	if h.clusterClock != nil {
+		return h.clusterClock().UTC()
+	}
+	return h.now().UTC()
 }
 
 // trackSessionWork counts a child before starting it. Call only while its
@@ -523,11 +542,12 @@ func (h *Hub) deregister(s *Session) {
 		reason := s.endedFor()
 		var offline *pendingOffline
 		if !s.keepsNode(reason) {
-			endedAt := h.now().UTC()
+			endedAt := h.clusterNow()
 			if last := s.maxSeenAt(); last.After(endedAt) {
 				endedAt = last
 			}
-			offline = h.offline.placeLocked(s, endedAt, h.offline.graceFor(s, reason))
+			grace := h.offline.graceFor(s, reason)
+			offline = h.offline.placeWithDeadlineLocked(s, endedAt, h.now().Add(grace), grace)
 		}
 		h.mu.Unlock()
 		h.statusQ.forget(s.NodeUUID) // a stale report would mark it online again
