@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
@@ -198,5 +199,96 @@ func verifySetNodesOfflineAtConditional(t *testing.T, st *Store) {
 		if reason, ok := published[skipped]; ok {
 			t.Fatalf("skipped/missing node %s published unexpected event %q", skipped, reason)
 		}
+	}
+}
+
+// UpdateNodeStatusAt stamps last_seen_at with the report's receipt time rather
+// than commit-time wall clock, and never rolls back an already-newer
+// last_seen_at (from a newer heartbeat or a re-registration on another member).
+//
+//	go test ./internal/server/store -count=1 -run '^TestUpdateNodeStatusAtStampsReceiptTimeAndNeverRollsBackLastSeen$'
+func TestUpdateNodeStatusAtStampsReceiptTimeAndNeverRollsBackLastSeen(t *testing.T) {
+	st, err := Open(memdb.DSN(t, "node_status_at"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.RegisterNode("n1", HashToken("n1"), "n1"); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 12, 10, 4, 0, 0, 0, time.UTC)
+	east := time.FixedZone("UTC+08", 8*60*60)
+	if err := st.SetNodeStateAt("n1", NodeStateOnline, t0.In(east)); err != nil {
+		t.Fatal(err)
+	}
+	n, err := st.NodeByUUID("n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.LastSeenAt == nil || !n.LastSeenAt.Equal(t0) {
+		t.Fatalf("SetNodeStateAt non-UTC last_seen_at = %v, want %v", n.LastSeenAt, t0)
+	}
+	t1 := t0.Add(time.Second)
+	probeFailed := false
+	if err := st.UpdateNodeStatusAt("n1", proto.NodeStatus{
+		Sys:           proto.SysInfo{Hostname: "h1"},
+		GPUProbeOK:    &probeFailed,
+		GPUProbeError: "nvidia-smi timeout",
+		PathUsage:     []proto.PathUsage{{Kind: proto.PathKindStorage, Path: "/models", TotalBytes: 100, AvailableBytes: 50}},
+	}, t1.In(east)); err != nil {
+		t.Fatal(err)
+	}
+	n, err = st.NodeByUUID("n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.LastSeenAt == nil || !n.LastSeenAt.Equal(t1) {
+		t.Fatalf("last_seen_at = %v, want %v", n.LastSeenAt, t1)
+	}
+	if n.PathUsageObservedAt == nil || !n.PathUsageObservedAt.Equal(t1) {
+		t.Fatalf("path_usage_observed_at = %v, want %v", n.PathUsageObservedAt, t1)
+	}
+	if n.GPUProbeFailedAt == nil || !n.GPUProbeFailedAt.Equal(t1) {
+		t.Fatalf("gpu_probe_failed_at = %v, want %v", n.GPUProbeFailedAt, t1)
+	}
+
+	// A newer heartbeat/re-registration must not be rolled back by an older
+	// status report, while path_usage_observed_at still records observedAt.
+	t2 := t1.Add(5 * time.Second)
+	if err := st.TouchNodesAt(map[string]time.Time{"n1": t2}); err != nil {
+		t.Fatal(err)
+	}
+	tOlder := t1.Add(500 * time.Millisecond)
+	if err := st.UpdateNodeStatusAt("n1", proto.NodeStatus{
+		Sys:       proto.SysInfo{Hostname: "h2"},
+		PathUsage: []proto.PathUsage{{Kind: proto.PathKindStorage, Path: "/models", TotalBytes: 100, AvailableBytes: 40}},
+	}, tOlder); err != nil {
+		t.Fatal(err)
+	}
+	n, err = st.NodeByUUID("n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Hostname != "h2" || n.LastSeenAt == nil || !n.LastSeenAt.Equal(t2) {
+		t.Fatalf("node = hostname %q last_seen_at %v, want h2 at %v", n.Hostname, n.LastSeenAt, t2)
+	}
+	if n.PathUsageObservedAt == nil || !n.PathUsageObservedAt.Equal(tOlder) {
+		t.Fatalf("path_usage_observed_at = %v, want %v (not clamped last_seen_at)", n.PathUsageObservedAt, tOlder)
+	}
+
+	// Zero timestamps fall back to current wall clock.
+	beforeZero := time.Now().UTC().Add(-time.Second)
+	if err := st.SetNodeStateAt("n1", NodeStateOnline, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateNodeStatusAt("n1", proto.NodeStatus{Sys: proto.SysInfo{Hostname: "h3"}}, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	n, err = st.NodeByUUID("n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Hostname != "h3" || n.LastSeenAt == nil || n.LastSeenAt.Before(beforeZero) {
+		t.Fatalf("zero fallback: hostname=%q last_seen_at=%v, want >= %v", n.Hostname, n.LastSeenAt, beforeZero)
 	}
 }

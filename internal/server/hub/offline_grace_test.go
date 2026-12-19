@@ -74,14 +74,6 @@ func (c *graceClock) advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
-func (c *graceClock) advanceTo(at time.Time) {
-	c.mu.Lock()
-	if at.After(c.now) {
-		c.now = at
-	}
-	c.mu.Unlock()
-}
-
 // graceMember is a leader's hub with the reconnect grace on, its agents
 // attached through the leader's own in-process relay, the path a
 // three-member test cluster took.
@@ -129,10 +121,6 @@ func (m *graceMember) connectAt(t *testing.T, baseURL string) (drop func()) {
 	t.Helper()
 	ctrl, _, synced := dialCtrlLaneAt(t, baseURL, m.token, nil)
 	<-synced
-	// register writes last_seen_at using real time.Now(); keep the test clock
-	// at or after that registration instant so a subsequent disconnect's
-	// endedAt is not artificially older than the session's own online write.
-	m.clock.advanceTo(time.Now().Add(time.Millisecond))
 	s := m.h.session(m.uuid)
 	if s == nil {
 		t.Fatal("no session")

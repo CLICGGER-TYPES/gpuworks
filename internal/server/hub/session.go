@@ -81,6 +81,7 @@ type Session struct {
 	path            sessionPath // how the connection reached the hub; set before handshake
 	proto           int
 	lastSeen        atomic.Int64 // unix ms
+	maxSeenUnixNano atomic.Int64 // max wall-clock UTC last_seen_at stamped by this session
 	// instanceID and hostname are the agent process's, from its hello;
 	// written before register publishes the session (duplicate_agents.go).
 	instanceID, hostname string

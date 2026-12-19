@@ -488,7 +488,11 @@ func (h *Hub) register(s *Session) {
 	if offlineInFlight != nil {
 		<-offlineInFlight // the online write lands after it (ADR 0110 decision 12.4)
 	}
-	_ = h.store.SetNodeState(s.NodeUUID, store.NodeStateOnline)
+	_, _ = s.applyCurrent(func(uint) error {
+		at := h.now().UTC()
+		s.noteSeenAt(at)
+		return h.store.SetNodeStateAt(s.NodeUUID, store.NodeStateOnline, at)
+	})
 	_ = h.store.ClearNodeRecovery(s.NodeUUID)
 	h.trackSessionWork(func() { h.resumeDirectImageTransfers(s.NodeUUID) })
 }
@@ -519,7 +523,11 @@ func (h *Hub) deregister(s *Session) {
 		reason := s.endedFor()
 		var offline *pendingOffline
 		if !s.keepsNode(reason) {
-			offline = h.offline.placeLocked(s, h.now(), h.offline.graceFor(s, reason))
+			endedAt := h.now().UTC()
+			if last := s.maxSeenAt(); last.After(endedAt) {
+				endedAt = last
+			}
+			offline = h.offline.placeLocked(s, endedAt, h.offline.graceFor(s, reason))
 		}
 		h.mu.Unlock()
 		h.statusQ.forget(s.NodeUUID) // a stale report would mark it online again

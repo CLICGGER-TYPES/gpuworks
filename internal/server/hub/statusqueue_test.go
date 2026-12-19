@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -401,4 +402,100 @@ func TestTouchQueuePersistsHeartbeatsInBatches(t *testing.T) {
 			t.Fatalf("%s last_seen = %v, want %v", uuid, n.LastSeenAt, want)
 		}
 	}
+}
+
+// A status.node report received before disconnect whose DB write commits after
+// deregister samples endedAt (while deregister waits in fenceReports) must
+// stamp its receipt time, not apply-time h.now() or wall-clock commit time, so
+// SetNodesOfflineAt's newer-last_seen_at guard still marks the disconnected
+// node offline. A backward wall-clock jump before deregister also cannot keep
+// the node online.
+//
+//	go test ./internal/server/hub -count=1 -run '^TestInFlightStatusReportDoesNotBlockOfflineWrite$'
+func TestInFlightStatusReportDoesNotBlockOfflineWrite(t *testing.T) {
+	t.Run("post_ended_at_apply", func(t *testing.T) {
+		h := newTestHub(t)
+		t.Cleanup(h.StopSessions)
+		clock := &graceClock{now: time.Now().UTC().Add(-time.Hour)}
+		h.now = clock.Now
+
+		uuid, _ := newTestNode(t, h.store)
+		sess := &Session{hub: h, NodeUUID: uuid, closed: make(chan struct{})}
+		h.register(sess)
+
+		// Receive status.node and heartbeat at t0 while wall clock is an hour ahead.
+		clock.advance(time.Second)
+		t0 := clock.Now()
+		raw, err := json.Marshal(proto.NodeStatus{Sys: proto.SysInfo{Hostname: "before-drop"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess.handleStatusNode(raw)
+		sess.handleHeartbeat()
+		gotUUID, queued, ok := h.statusQ.pop()
+		if !ok || gotUUID != uuid {
+			t.Fatalf("statusQ pop = (%q, %v), want %q", gotUUID, ok, uuid)
+		}
+		batch := h.touchQ.popBatch(nodeQueueBatchMax)
+		if len(batch) != 1 {
+			t.Fatalf("touchQ batch len = %d, want 1", len(batch))
+		}
+
+		// Advance the hub clock strictly past the planned endedAt before applying
+		// the queued writes: both must still stamp receipt time t0 rather than
+		// apply-time h.now() (t0+1s) or real wall-clock time.Now() (t0+1h).
+		endedAt := t0.Add(10 * time.Millisecond)
+		clock.advance(time.Second)
+		if err := h.applyQueuedNodeStatus(uuid, queued); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.touchQ.applyBatch(batch); err != nil {
+			t.Fatal(err)
+		}
+		n, err := h.store.NodeByUUID(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n.Hostname != "before-drop" || n.LastSeenAt == nil || !n.LastSeenAt.Equal(t0) {
+			t.Fatalf("after apply: hostname=%q last_seen_at=%v, want before-drop at %v", n.Hostname, n.LastSeenAt, t0)
+		}
+
+		// Deregister at endedAt = t0+10ms (earlier than apply-time clock t0+1s).
+		clock.mu.Lock()
+		clock.now = endedAt
+		clock.mu.Unlock()
+		h.deregister(sess)
+
+		n, err = h.store.NodeByUUID(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n.State != store.NodeStateOffline || n.Hostname != "before-drop" || n.LastSeenAt == nil || !n.LastSeenAt.Equal(endedAt) {
+			t.Fatalf("node = state %q hostname %q last_seen_at %v, want offline/before-drop at %v", n.State, n.Hostname, n.LastSeenAt, endedAt)
+		}
+	})
+
+	t.Run("backward_clock_step_on_same_session", func(t *testing.T) {
+		h := newTestHub(t)
+		t.Cleanup(h.StopSessions)
+		clock := &graceClock{now: time.Date(2026, 12, 10, 4, 0, 10, 0, time.UTC)}
+		h.now = clock.Now
+
+		uuid, _ := newTestNode(t, h.store)
+		sess := &Session{hub: h, NodeUUID: uuid, closed: make(chan struct{})}
+		h.register(sess)
+		seenAt := clock.Now()
+
+		// Simulate an NTP backward wall-clock jump before disconnect.
+		clock.advance(-5 * time.Second)
+		h.deregister(sess)
+
+		n, err := h.store.NodeByUUID(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n.State != store.NodeStateOffline || n.LastSeenAt == nil || !n.LastSeenAt.Equal(seenAt) {
+			t.Fatalf("node = state %q last_seen_at %v, want offline at %v", n.State, n.LastSeenAt, seenAt)
+		}
+	})
 }

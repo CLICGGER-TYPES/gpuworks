@@ -18,6 +18,22 @@ import (
 // UpdateNodeStatus applies a status.node report: host summary + GPU set.
 // GPUs are reconciled (upsert by node+index, delete missing) in one transaction.
 func (s *Store) UpdateNodeStatus(uuid string, st proto.NodeStatus) error {
+	return s.UpdateNodeStatusAt(uuid, st, time.Now().UTC())
+}
+
+// UpdateNodeStatusAt applies a status.node report stamped at observedAt (or
+// time.Now().UTC() when zero). Queued reports from a hub session pass receipt
+// time so an in-flight report fenced by deregister cannot stamp last_seen_at
+// later than the session's end time and cause SetNodesOfflineAt to skip
+// marking the disconnected node offline. If the row already carries a newer
+// last_seen_at (from a newer heartbeat or a re-registration on another
+// member), last_seen_at is not rolled back.
+func (s *Store) UpdateNodeStatusAt(uuid string, st proto.NodeStatus, observedAt time.Time) error {
+	if observedAt.IsZero() {
+		observedAt = time.Now().UTC()
+	} else {
+		observedAt = observedAt.UTC()
+	}
 	cordoned, uncordoned := false, false
 	cordonedFor := ""
 	var heldBy SchedulingSource
@@ -36,7 +52,11 @@ func (s *Store) UpdateNodeStatus(uuid string, st proto.NodeStatus) error {
 			return err
 		}
 		updatedNodeID = n.ID
-		now := time.Now().UTC()
+		now := observedAt
+		lastSeen := now
+		if n.LastSeenAt != nil && n.LastSeenAt.After(lastSeen) {
+			lastSeen = n.LastSeenAt.UTC()
+		}
 		if adoptCards(st) != adoptNothing {
 			crossSig = crossSourceSignature(n.HostSystemUUID, st.GPUs)
 			var skip bool
@@ -79,7 +99,7 @@ func (s *Store) UpdateNodeStatus(uuid string, st proto.NodeStatus) error {
 			"gpu_count":                 ownedCardCount(st.GPUs),
 			"partition_safety_protocol": st.Sys.PartitionSafetyProtocol,
 			"state":                     NodeStateOnline,
-			"last_seen_at":              now,
+			"last_seen_at":              lastSeen,
 		}
 		if len(st.PathUsage) > 0 {
 			if b, err := json.Marshal(st.PathUsage); err == nil {
