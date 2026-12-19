@@ -25,6 +25,11 @@ type DeploymentHealth struct {
 // HealthProbe is one health check.
 type HealthProbe struct {
 	AtMS int64 `json:"at_ms"`
+	// Seq is the strictly increasing check sequence number within the active
+	// checker lifetime, keeping chronological order across wall-clock jumps.
+	Seq uint64 `json:"seq,omitempty"`
+	// MemberID is the cluster member that ran the check; absent on a single server.
+	MemberID uint64 `json:"member_id,omitempty"`
 	// Status is ok, timeout or failed.
 	Status string `json:"status"`
 	// LatencyMS is how long the reply took; a timeout's is the threshold.

@@ -89,7 +89,7 @@ type routeTable struct {
 	// urgent is dirty for a change that may alter which instances route
 	// (urgentOn): it rebuilds without waiting out routeEventRebuildGap.
 	urgent           chan struct{}
-	lastRebuild      atomic.Int64
+	lastRebuild      atomic.Pointer[time.Time]
 	onRebuild        func(map[string]bool)
 	onInstanceChange func(string)
 	callbackMu       sync.RWMutex
@@ -250,16 +250,15 @@ func (r *routeTable) urgentOn(e plane.Change) bool {
 // keep routeEventRebuildGap after the last rebuild.
 func (r *routeTable) eventRebuildWait() time.Duration {
 	last := r.lastRebuild.Load()
-	if last == 0 {
+	if last == nil {
 		return 0
 	}
-	return routeEventRebuildGap - time.Since(time.Unix(0, last))
+	return routeEventRebuildGap - time.Since(*last)
 }
 
 func (r *routeTable) requestRebuild() {
-	now := time.Now()
 	last := r.lastRebuild.Load()
-	if last != 0 && now.Sub(time.Unix(0, last)) < time.Second {
+	if last != nil && time.Since(*last) < time.Second {
 		return
 	}
 	r.enqueueRebuild()
@@ -285,7 +284,8 @@ func (r *routeTable) rebuild() {
 		return
 	}
 	r.current.Store(snap)
-	r.lastRebuild.Store(time.Now().UnixNano())
+	rebuiltAt := time.Now()
+	r.lastRebuild.Store(&rebuiltAt)
 	r.callbackMu.RLock()
 	onRebuild := r.onRebuild
 	r.callbackMu.RUnlock()

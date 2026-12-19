@@ -3,6 +3,7 @@ package proxy
 import (
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +17,8 @@ import (
 
 func TestRouteTableEventRebuildBypassesRequestThrottle(t *testing.T) {
 	r := &routeTable{dirty: make(chan struct{}, 1)}
-	r.lastRebuild.Store(time.Now().UnixNano())
+	now := time.Now()
+	r.lastRebuild.Store(&now)
 	r.requestRebuild()
 	select {
 	case <-r.dirty:
@@ -125,6 +127,57 @@ func TestRouteTableDefersEventRebuildsWithinTheGap(t *testing.T) {
 			t.Fatal("the deferred rebuild never ran")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A route table records lastRebuild with a monotonic reading (time.Now()) so
+// that elapsed-time checks cannot be stretched by a wall-clock jump (GWKS-953).
+func TestRouteTableLastRebuildCarriesMonotonicReading(t *testing.T) {
+	r := &routeTable{dirty: make(chan struct{}, 1)}
+	// Nil lastRebuild (before the first rebuild) must not wait or throttle.
+	if wait := r.eventRebuildWait(); wait != 0 {
+		t.Fatalf("eventRebuildWait with nil lastRebuild = %s, want 0", wait)
+	}
+	r.requestRebuild()
+	select {
+	case <-r.dirty:
+	default:
+		t.Fatal("requestRebuild did not enqueue when lastRebuild is nil")
+	}
+
+	// A real rebuild stores a non-nil timestamp carrying a monotonic reading.
+	st, err := store.Open(memdb.DSN(t, "route_table_mono_"+t.Name()), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	realTable := newRouteTable(storeplane.New(st), storeNetworks(st), readinessTestHub{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer realTable.close()
+	realTable.rebuild()
+	got := realTable.lastRebuild.Load()
+	if got == nil {
+		t.Fatal("rebuild left lastRebuild nil")
+	}
+	if !strings.Contains(got.String(), "m=") {
+		t.Fatalf("lastRebuild %q does not carry a monotonic reading", got.String())
+	}
+
+	now := time.Now()
+	r.lastRebuild.Store(&now)
+	if wait := r.eventRebuildWait(); wait > routeEventRebuildGap {
+		t.Fatalf("eventRebuildWait = %s, exceeds gap %s", wait, routeEventRebuildGap)
+	}
+	// A timestamp past the gap yields a non-positive wait immediately.
+	past := time.Now().Add(-2 * time.Second)
+	r.lastRebuild.Store(&past)
+	if wait := r.eventRebuildWait(); wait > 0 {
+		t.Fatalf("eventRebuildWait for past rebuild = %s, want <= 0", wait)
+	}
+	r.requestRebuild()
+	select {
+	case <-r.dirty:
+	default:
+		t.Fatal("requestRebuild did not enqueue after throttle window passed")
 	}
 }
 

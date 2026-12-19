@@ -41,7 +41,7 @@ func (s *Service) Health(id uint, enabled bool, thresholdSec int, ready *int) dt
 	}
 	for _, p := range h.Recent {
 		out.Recent = append(out.Recent, dto.HealthProbe{
-			AtMS: p.AtMS, Status: string(p.Status), LatencyMS: p.LatencyMS,
+			AtMS: p.AtMS, Seq: p.Seq, MemberID: p.MemberID, Status: string(p.Status), LatencyMS: p.LatencyMS,
 			HTTPStatus: p.HTTPStatus, InstanceUUID: p.InstanceUUID, Message: p.Message,
 		})
 	}

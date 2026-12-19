@@ -141,7 +141,7 @@ func TestEachOutcomeIsRecordedWithItsTimeAndReplica(t *testing.T) {
 	c := newChecker(src, send)
 	round(c)
 
-	if got := c.Health(1); got.Status != StatusOK || len(got.Recent) != 1 || got.Recent[0] != (Probe{AtMS: got.Recent[0].AtMS, Status: StatusOK, LatencyMS: 120, HTTPStatus: 200, InstanceUUID: "i-1"}) {
+	if got := c.Health(1); got.Status != StatusOK || len(got.Recent) != 1 || got.Recent[0] != (Probe{AtMS: got.Recent[0].AtMS, Seq: 1, Status: StatusOK, LatencyMS: 120, HTTPStatus: 200, InstanceUUID: "i-1"}) {
 		t.Errorf("ok: %+v", got)
 	}
 	if got, _ := c.Health(2).Last(); got.Status != StatusFailed || got.HTTPStatus != 500 || got.Message != "engine error" || got.InstanceUUID != "i-2" {

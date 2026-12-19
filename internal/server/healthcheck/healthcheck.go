@@ -125,7 +125,13 @@ type Readiness interface {
 
 // Probe is one check's result.
 type Probe struct {
-	AtMS         int64
+	AtMS int64
+	// Seq is the strictly increasing sequence number of checks recorded for
+	// this deployment within this checker's lifetime, preserving chronological
+	// order even if the host wall clock jumps backwards.
+	Seq uint64
+	// MemberID is the cluster member that ran the check, or 0 on a single server.
+	MemberID     uint64
 	Status       Status
 	LatencyMS    int64
 	HTTPStatus   int
@@ -183,7 +189,17 @@ type Checker struct {
 	interval, recoverEvery time.Duration
 	// concurrency bounds the checks in flight at once.
 	concurrency int
-	now         func() time.Time
+	// now reads the wall clock for Probe.AtMS; nil defaults to time.Now().UTC().
+	now func() time.Time
+	// monoNow reads the monotonic clock for elapsed durations and timeout
+	// classification; nil uses time.Now when now is nil (or now in tests that
+	// inject a fake clock).
+	monoNow func() time.Time
+	// timeoutGrace bounds how long check waits for send.Probe to return after
+	// cctx expires before detaching a wedged call and releasing inflight.
+	timeoutGrace time.Duration
+	// memberID returns the cluster member ID stamping recorded probes (0 when unset).
+	memberID func() uint64
 
 	mu sync.Mutex
 	// records holds each listed deployment's check state; a deployment
@@ -202,6 +218,8 @@ type record struct {
 	// target is the deployment as the last round listed it: what a check
 	// again between rounds sends.
 	target Target
+	// seq numbers recorded probes for this deployment strictly monotonically.
+	seq uint64
 }
 
 type inFlightProbe struct {
@@ -222,10 +240,53 @@ const Interval = time.Minute
 // deployment waiting for a replica that now has one.
 const RecoveryInterval = 10 * time.Second
 
+// defaultTimeoutGrace bounds how long check waits for a cooperative Sender.Probe
+// to return after its monotonic context deadline expires before detaching the
+// stalled call and releasing c.inflight for future rounds.
+const defaultTimeoutGrace = time.Second
+
 // New builds a Checker that checks every Interval and, with ready, checks
 // a deployment again as soon as a replica it was waiting for is ready.
 func New(src Source, send Sender, ready Readiness) *Checker {
-	return &Checker{src: src, send: send, ready: ready, interval: Interval, recoverEvery: RecoveryInterval, concurrency: 32, now: time.Now, records: map[uint]*record{}, inflight: map[uint]*inFlightProbe{}}
+	return &Checker{src: src, send: send, ready: ready, interval: Interval, recoverEvery: RecoveryInterval, concurrency: 32, records: map[uint]*record{}, inflight: map[uint]*inFlightProbe{}}
+}
+
+// WithMemberID stamps each recorded probe with the cluster member ID returned
+// by fn (0 on a single server) and returns c for chaining.
+func (c *Checker) WithMemberID(fn func() uint64) *Checker {
+	c.memberID = fn
+	return c
+}
+
+func (c *Checker) wallNow() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now().UTC()
+}
+
+func (c *Checker) elapsedNow() time.Time {
+	if c.monoNow != nil {
+		return c.monoNow()
+	}
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+func (c *Checker) currentMemberID() uint64 {
+	if c.memberID == nil {
+		return 0
+	}
+	return c.memberID()
+}
+
+func (c *Checker) probeTimeoutGrace(threshold time.Duration) time.Duration {
+	if c.timeoutGrace > 0 {
+		return c.timeoutGrace
+	}
+	return min(threshold, defaultTimeoutGrace)
 }
 
 // Run checks every interval, and makes a recovery pass every recoverEvery,
@@ -409,15 +470,44 @@ func (c *Checker) check(ctx context.Context, t Target, probe *inFlightProbe) {
 	}
 	cctx, cancel := context.WithTimeout(ctx, threshold)
 	defer cancel()
-	started := c.now()
-	reply := c.send.Probe(cctx, t.DeploymentID, t.Path, Payload(t.Kind))
-	elapsed := c.now().Sub(started)
+	startedWall := c.wallNow()
+	startedMono := c.elapsedNow()
+	replyCh := make(chan Reply, 1)
+	go func() {
+		replyCh <- c.send.Probe(cctx, t.DeploymentID, t.Path, Payload(t.Kind))
+	}()
+	var reply Reply
+	timedOut := false
+	select {
+	case reply = <-replyCh:
+	case <-ctx.Done():
+		// The round ended or this target was invalidated, so the result is stale.
+		c.finish(t.DeploymentID, probe, nil, false)
+		return
+	case <-cctx.Done():
+		// Give a cooperative sender a brief monotonic grace to return its reply
+		// after cctx expires; if it remains wedged, detach it so c.inflight is
+		// released and future rounds are never skipped.
+		grace := time.NewTimer(c.probeTimeoutGrace(threshold))
+		select {
+		case reply = <-replyCh:
+			grace.Stop()
+		case <-ctx.Done():
+			grace.Stop()
+			c.finish(t.DeploymentID, probe, nil, false)
+			return
+		case <-grace.C:
+			timedOut = true
+			reply = Reply{Message: context.DeadlineExceeded.Error()}
+		}
+	}
+	elapsed := max(c.elapsedNow().Sub(startedMono), 0)
 	if ctx.Err() != nil {
 		// The round ended or this target was invalidated, so the result is stale.
 		c.finish(t.DeploymentID, probe, nil, false)
 		return
 	}
-	p := Probe{AtMS: started.UnixMilli(), LatencyMS: elapsed.Milliseconds(), HTTPStatus: reply.HTTPStatus, InstanceUUID: reply.InstanceUUID, Message: reply.Message}
+	p := Probe{AtMS: startedWall.UnixMilli(), MemberID: c.currentMemberID(), LatencyMS: elapsed.Milliseconds(), HTTPStatus: reply.HTTPStatus, InstanceUUID: reply.InstanceUUID, Message: reply.Message}
 	switch {
 	case reply.NoReplica:
 		c.finish(t.DeploymentID, probe, &Probe{Status: StatusNoReplica}, c.awaitingReplica(t.DeploymentID))
@@ -429,7 +519,7 @@ func (c *Checker) check(ctx context.Context, t Target, probe *inFlightProbe) {
 		// and recheck on the next recovery pass.
 		c.finish(t.DeploymentID, probe, &Probe{Status: StatusNoReplica}, true)
 		return
-	case cctx.Err() != nil || elapsed >= threshold:
+	case timedOut || cctx.Err() != nil || elapsed >= threshold:
 		p.Status, p.LatencyMS = StatusTimeout, threshold.Milliseconds()
 	case reply.HTTPStatus >= 200 && reply.HTTPStatus < 300:
 		p.Status = StatusOK
@@ -479,7 +569,10 @@ func (c *Checker) finish(id uint, probe *inFlightProbe, p *Probe, awaiting bool)
 		return
 	}
 	h.Status = p.Status
-	h.Recent = append(h.Recent, *p)
+	rec.seq++
+	recorded := *p
+	recorded.Seq = rec.seq
+	h.Recent = append(h.Recent, recorded)
 	if len(h.Recent) > RecentSize {
 		h.Recent = append([]Probe(nil), h.Recent[len(h.Recent)-RecentSize:]...)
 	}
