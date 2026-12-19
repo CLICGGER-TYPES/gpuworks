@@ -37,52 +37,52 @@ func TestNodeLeaderFollowsTheRoleRecords(t *testing.T) {
 			NodeLeader{Since: start}, ms(2001)},
 		{"a follower that hears its leader knows one", []string{
 			at(100) + " event=following leader=1 leader_address=a term=2"},
-			NodeLeader{Known: true}, time.Time{}},
+			NodeLeader{Known: true, Epoch: 1, LeaderID: 1, LeaderAddress: "a"}, time.Time{}},
 		{"a leader that steps down for want of a majority is lost at once", []string{
 			at(0) + " event=state old=FOLLOWER new=LEADER term=2 id=1 address=a",
 			at(5000) + " event=step_down reason=no_majority_contact term=2 contacts=1 voters=3",
 			at(5000) + " event=state old=LEADER new=FOLLOWER term=2 id=1 address=a"},
-			NodeLeader{Since: ms(5000), NoMajority: true}, ms(5000)},
+			NodeLeader{Since: ms(5000), NoMajority: true, Epoch: 2}, ms(5000)},
 		{"a leader that steps down for a higher term waits the hold", []string{
 			at(0) + " event=state old=FOLLOWER new=LEADER term=2 id=1 address=a",
 			at(5000) + " event=step_down reason=higher_term was=LEADER term=2 new_term=3 from=2"},
-			NodeLeader{Since: ms(5000)}, ms(7001)},
+			NodeLeader{Since: ms(5000), Epoch: 2}, ms(7001)},
 		{"a follower that campaigns waits the hold from its campaign", []string{
 			at(100) + " event=following leader=1 leader_address=a term=2",
 			at(4000) + " event=election_start reason=election_timeout term=2 leader=1 since_leader_contact_ms=3000 timeout_ms=2400",
 			at(6400) + " event=election_retry reason=no_majority_of_votes term=3 timeout_ms=2400"},
-			NodeLeader{Since: ms(4000)}, ms(6001)},
+			NodeLeader{Since: ms(4000), Epoch: 2}, ms(6001)},
 		{"entering candidate state starts the loss span even if election_start was dropped", []string{
 			at(100) + " event=following leader=1 leader_address=a term=2",
 			at(4000) + " event=state old=FOLLOWER new=CANDIDATE term=2 id=2 address=b"},
-			NodeLeader{Since: ms(4000)}, ms(6001)},
+			NodeLeader{Since: ms(4000), Epoch: 2}, ms(6001)},
 		{"election_retry starts the loss span even if election_start and state were dropped", []string{
 			at(100) + " event=following leader=1 leader_address=a term=2",
 			at(4000) + " event=election_retry reason=no_majority_of_votes term=3 timeout_ms=2400"},
-			NodeLeader{Since: ms(4000)}, ms(6001)},
+			NodeLeader{Since: ms(4000), Epoch: 2}, ms(6001)},
 		{"a campaign that is won ends it", []string{
 			at(100) + " event=following leader=1 leader_address=a term=2",
 			at(4000) + " event=election_start reason=election_timeout term=2 leader=1",
 			at(4500) + " event=state old=CANDIDATE new=LEADER term=3 id=2 address=b"},
-			NodeLeader{Known: true}, time.Time{}},
+			NodeLeader{Known: true, Epoch: 3, IdentityEpoch: 1, LeaderID: 2, LeaderAddress: "b"}, time.Time{}},
 		{"a won election alone ends it", []string{
 			at(100) + " event=following leader=1 leader_address=a term=2",
 			at(4000) + " event=election_start reason=election_timeout term=2 leader=1",
 			at(4500) + " event=election_won term=3 votes=2 voters=3"},
-			NodeLeader{Known: true}, time.Time{}},
+			NodeLeader{Known: true, Epoch: 3}, time.Time{}},
 		{"a vote for another starts it", []string{
 			at(100) + " event=following leader=1 leader_address=a term=2",
 			at(3000) + " event=vote_reply candidate=3 granted=1 reason=ok pre_vote=0 disrupt_leader=0 request_term=3 term=3"},
-			NodeLeader{Since: ms(3000)}, ms(5001)},
+			NodeLeader{Since: ms(3000), Epoch: 2}, ms(5001)},
 		{"a pre-vote does not", []string{
 			at(100) + " event=following leader=1 leader_address=a term=2",
 			at(3000) + " event=vote_reply candidate=3 granted=1 reason=ok pre_vote=1 disrupt_leader=0 request_term=3 term=2"},
-			NodeLeader{Known: true}, time.Time{}},
+			NodeLeader{Known: true, Epoch: 1, LeaderID: 1, LeaderAddress: "a"}, time.Time{}},
 		{"the earliest loss of a span stands, and a later step-down still marks it", []string{
 			at(100) + " event=following leader=1 leader_address=a term=2",
 			at(3000) + " event=term_bump term=2 new_term=3 from=3",
 			at(4000) + " event=step_down reason=no_majority_contact term=3"},
-			NodeLeader{Since: ms(3000), NoMajority: true}, ms(3000)},
+			NodeLeader{Since: ms(3000), NoMajority: true, Epoch: 2}, ms(3000)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tracker, leadership := trackedLeadership(t)
@@ -319,6 +319,112 @@ func TestLocalLeadershipFollowsRoleRecordsAndLocalQueries(t *testing.T) {
 		}
 		if got := (*Database)(nil).LocalLeadership(); got != (LocalLeadership{}) {
 			t.Fatalf("nil Database.LocalLeadership = %+v, want zero", got)
+		}
+	})
+}
+
+// NodeLeader.Epoch advances on every leadership edge (ADR 0147 decision 10.2),
+// while NodeLeader.IdentityEpoch advances ONLY when the leader genuinely moves
+// from one member to another, never on same-leader observation jitter (ADR 0147
+// decision 10.3, GWKS-927).
+func TestNodeLeaderEpochAndIdentityEpoch(t *testing.T) {
+	t.Run("same-leader jitter advances Epoch without advancing IdentityEpoch", func(t *testing.T) {
+		tracker, l := trackedLeadership(t)
+		var observerCalls int
+		l.addIdentityObserver(func(uint64, string, uint64) { observerCalls++ })
+
+		tracker.record(at(10) + " event=state old=UNAVAILABLE new=FOLLOWER term=1 id=2 address=127.0.0.1:9002")
+		tracker.record(at(20) + " event=following leader=1 leader_address=127.0.0.1:9001 term=1")
+		st := l.state()
+		if !st.Known || st.LeaderID != 1 || st.LeaderAddress != "127.0.0.1:9001" {
+			t.Fatalf("first leader state = %+v", st)
+		}
+		if st.IdentityEpoch != 0 || observerCalls != 0 {
+			t.Fatalf("first leader bumped IdentityEpoch=%d observers=%d, want 0", st.IdentityEpoch, observerCalls)
+		}
+		epoch1 := st.Epoch
+
+		// Lose leader temporarily and return to the same leader (observation jitter).
+		_, ch := l.epochWatch()
+		tracker.record(at(100) + " event=election_start reason=timeout term=2")
+		select {
+		case <-ch:
+		default:
+			t.Fatal("epochWatch channel was not closed on leader loss")
+		}
+		st = l.state()
+		if st.Known || st.Epoch <= epoch1 || st.IdentityEpoch != 0 {
+			t.Fatalf("after loss state = %+v, want Known=false Epoch>%d IdentityEpoch=0", st, epoch1)
+		}
+		epoch2 := st.Epoch
+
+		_, ch2 := l.epochWatch()
+		tracker.record(at(150) + " event=following leader=1 leader_address=127.0.0.1:9001 term=2")
+		select {
+		case <-ch2:
+		default:
+			t.Fatal("epochWatch channel was not closed on leader regain")
+		}
+		st = l.state()
+		if !st.Known || st.LeaderID != 1 || st.Epoch <= epoch2 || st.IdentityEpoch != 0 || observerCalls != 0 {
+			t.Fatalf("same-leader regain = %+v observers=%d, want Epoch>%d IdentityEpoch=0 observers=0", st, observerCalls, epoch2)
+		}
+	})
+
+	t.Run("genuine leader change advances IdentityEpoch and fires observers", func(t *testing.T) {
+		tracker, l := trackedLeadership(t)
+		var observedID uint64
+		var observedAddr string
+		var observedEpoch uint64
+		l.addIdentityObserver(func(id uint64, addr string, ep uint64) {
+			observedID, observedAddr, observedEpoch = id, addr, ep
+		})
+
+		tracker.record(at(10) + " event=state old=UNAVAILABLE new=FOLLOWER term=1 id=2 address=127.0.0.1:9002")
+		tracker.record(at(20) + " event=following leader=1 leader_address=127.0.0.1:9001 term=1")
+		tracker.record(at(100) + " event=election_start reason=timeout term=2")
+		tracker.record(at(140) + " event=election_won term=2 votes=2 voters=3")
+		tracker.record(at(141) + " event=state old=CANDIDATE new=LEADER term=2 id=2 address=127.0.0.1:9002")
+
+		st := l.state()
+		if !st.Known || st.LeaderID != 2 || st.LeaderAddress != "127.0.0.1:9002" {
+			t.Fatalf("after election_won state = %+v", st)
+		}
+		if st.IdentityEpoch != 1 || observedID != 2 || observedAddr != "127.0.0.1:9002" || observedEpoch != 1 {
+			t.Fatalf("identity observer = (%d, %q, %d) state.IdentityEpoch=%d, want (2, 127.0.0.1:9002, 1)", observedID, observedAddr, observedEpoch, st.IdentityEpoch)
+		}
+	})
+
+	t.Run("local query observing a different leader after a dropped role record advances IdentityEpoch", func(t *testing.T) {
+		l := newNodeLeadership(start)
+		var observed []uint64
+		l.addIdentityObserver(func(id uint64, _ string, _ uint64) { observed = append(observed, id) })
+
+		l.foundOtherIdentity(ms(20), 1, "127.0.0.1:9001")
+		// Stale query begun before foundAt is ignored.
+		l.answeredLeader(ms(10), 3, "127.0.0.1:9003", true, true)
+		if got := l.state(); got.IdentityEpoch != 0 || got.LeaderID != 1 {
+			t.Fatalf("stale query moved leader: %+v", got)
+		}
+		// Fresh query begun after foundAt observing leader 3 advances IdentityEpoch.
+		l.answeredLeader(ms(50), 3, "127.0.0.1:9003", true, true)
+		if got := l.state(); got.IdentityEpoch != 1 || got.LeaderID != 3 || got.LeaderAddress != "127.0.0.1:9003" || len(observed) != 1 || observed[0] != 3 {
+			t.Fatalf("fresh query leader change = %+v observed=%v", got, observed)
+		}
+	})
+
+	t.Run("address-only leader change clears previous lastLeaderID", func(t *testing.T) {
+		l := newNodeLeadership(start)
+		l.foundOtherIdentity(ms(10), 1, "127.0.0.1:9001")
+		// Address-only change to another host (id=0): must advance IdentityEpoch
+		// and clear lastLeaderID so returning to id=1 later is not mistaken for same-leader.
+		l.foundOtherIdentity(ms(20), 0, "127.0.0.1:9002")
+		if got := l.state(); got.IdentityEpoch != 1 || got.LeaderID != 0 || got.LeaderAddress != "127.0.0.1:9002" {
+			t.Fatalf("after address-only change = %+v", got)
+		}
+		l.foundOtherIdentity(ms(30), 1, "127.0.0.1:9001")
+		if got := l.state(); got.IdentityEpoch != 2 || got.LeaderID != 1 || got.LeaderAddress != "127.0.0.1:9001" {
+			t.Fatalf("returning to old leader after address-only change = %+v, want IdentityEpoch=2", got)
 		}
 	})
 }

@@ -70,9 +70,10 @@ func memberDialServerName(address string) (string, error) {
 // restarted spare whose cache predates voter replacements can still reach
 // live voters.
 type directoryMembers struct {
-	dir   string
-	self  client.NodeInfo
-	seeds []string
+	dir        string
+	self       client.NodeInfo
+	seeds      []string
+	leadership *nodeLeadership
 }
 
 func (m directoryMembers) Get(context.Context) ([]client.NodeInfo, error) {
@@ -80,7 +81,29 @@ func (m directoryMembers) Get(context.Context) ([]client.NodeInfo, error) {
 	if raw, err := os.ReadFile(filepath.Join(m.dir, "cluster.yaml")); err == nil {
 		members = dialMembers(raw, m.self)
 	}
-	return appendSeedMembers(members, m.seeds), nil
+	members = appendSeedMembers(members, m.seeds)
+	if m.leadership != nil {
+		if _, leaderAddr := m.leadership.identityEpochState(); leaderAddr != "" {
+			members = prioritizeLeaderMember(members, leaderAddr)
+		}
+	}
+	return members, nil
+}
+
+func prioritizeLeaderMember(members []client.NodeInfo, leaderAddr string) []client.NodeInfo {
+	for i, node := range members {
+		if node.Address == leaderAddr {
+			if i == 0 {
+				return members
+			}
+			reordered := make([]client.NodeInfo, 0, len(members))
+			reordered = append(reordered, node)
+			reordered = append(reordered, members[:i]...)
+			reordered = append(reordered, members[i+1:]...)
+			return reordered
+		}
+	}
+	return append([]client.NodeInfo{{Address: leaderAddr, Role: client.Voter}}, members...)
 }
 
 // Set is ignored: the database process owns cluster.yaml.

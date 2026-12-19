@@ -45,14 +45,17 @@ func (e *materialEligibility) carriedUntil(deadline time.Time) time.Time {
 // askPeersAfter runs the contact check after an attempt that brought no
 // answer, bounded by the retry interval, and reports whether a majority
 // answered and when the check started. It asks nothing after any other
-// outcome, or without a contact check.
+// outcome, without a contact check, or while admission is already closed or
+// latched (ADR 0109 decision 11: an expired or closed proof is reopened only
+// by a successful proof, never by peer contact).
 func (e *materialEligibility) askPeersAfter(ctx context.Context, started time.Time, ready bool, err error) (bool, time.Time) {
 	e.mu.Lock()
 	contact, interval, window := e.contact, e.interval, e.timing.window()
 	now := e.now()
+	closed := e.answered || e.deadline.IsZero() || e.lapsedUnseen(now)
 	e.mu.Unlock()
 	lateSuccess := err == nil && ready && !now.Before(started.Add(window))
-	if contact == nil || ctx.Err() != nil || !(lateSuccess || (err != nil && store.ProofUnanswered.Unanswered(err))) {
+	if contact == nil || closed || ctx.Err() != nil || !(lateSuccess || (err != nil && store.ProofUnanswered.Unanswered(err))) {
 		return false, time.Time{}
 	}
 	check, cancel := context.WithTimeout(ctx, interval)

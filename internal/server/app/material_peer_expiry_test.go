@@ -129,3 +129,44 @@ func TestOutlivedRenewalIsBoundedByThePeersLastAnswer(t *testing.T) {
 		})
 	}
 }
+
+// Once admission is closed (for example after proof expiry forgot confirmed
+// cluster membership), subsequent unanswered proof retries cannot carry
+// admission over (ADR 0109 decision 11) and must not invoke the peer contact
+// check or emit spurious membership_unconfirmed warnings (GWKS-910).
+func TestClosedAdmissionSkipsPeerContactOnUnansweredRetry(t *testing.T) {
+	timing := materialProofTimingFor(storagetier.SlowStorage)
+	clock := &materialTestClock{now: time.Unix(1000, 0)}
+	var proveCalls, contactCalls atomic.Int32
+	e := newMaterialEligibility(clock.Now, func(context.Context) (bool, error) {
+		if proveCalls.Add(1) == 1 {
+			return true, nil
+		}
+		return false, context.DeadlineExceeded
+	}, materialReproofInterval)
+	e.setProofTiming(timing)
+	e.setPeerContact(func(context.Context) bool {
+		contactCalls.Add(1)
+		return true
+	})
+	e.setOnInvalidated(func(admissionCloseCause) {})
+
+	if ready, err := e.Reprove(t.Context()); !ready || err != nil {
+		t.Fatalf("initial proof = (%t, %v), want (true, nil)", ready, err)
+	}
+	// Let the initial proof expire and latch admission closed.
+	clock.Advance(timing.window() + time.Second)
+	if e.Eligible() {
+		t.Fatal("proof should have expired")
+	}
+	before := contactCalls.Load()
+	for range 3 {
+		clock.Advance(timing.interval)
+		if ready, _ := e.Reprove(t.Context()); ready {
+			t.Fatal("unanswered retry reopened closed admission")
+		}
+	}
+	if got := contactCalls.Load() - before; got != 0 {
+		t.Fatalf("closed unanswered retries invoked peer contact %d times, want 0", got)
+	}
+}

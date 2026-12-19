@@ -129,3 +129,44 @@ func TestPeerSilenceWarnsOncePerInterval(t *testing.T) {
 		t.Fatalf("warning without its reason:\n%s", logs.String())
 	}
 }
+
+// Once enough peers answer to form a majority, a hanging/blackholed follower
+// must not hold the peer-contact check until the full retry-interval context
+// timeout (GWKS-910).
+func TestPeersAnswerCancelsHangingPeerOnceMajorityAnswers(t *testing.T) {
+	fast := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(fast.Close)
+	hang := make(chan struct{})
+	silent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-hang:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() { close(hang); silent.Close() })
+
+	clients := map[string]*http.Client{
+		fast.URL:   fast.Client(),
+		silent.URL: silent.Client(),
+	}
+	members := []store.ClusterTransportMember{
+		{ID: 1, EnrollmentOrigin: "https://self.invalid"},
+		{ID: 2, EnrollmentOrigin: fast.URL},
+		{ID: 3, EnrollmentOrigin: silent.URL},
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started := time.Now()
+	got, failures := askPeersForContact(ctx, members, 1, func(peer store.ClusterTransportMember) (*http.Client, error) {
+		return clients[peer.EnrollmentOrigin], nil
+	})
+	took := time.Since(started)
+	if !got {
+		t.Fatalf("askPeersForContact = false, want true (failures %q)", failures)
+	}
+	if took > 1500*time.Millisecond {
+		t.Fatalf("askPeersForContact waited %s on a hanging peer after majority answered, want prompt return near %s", took, peerContactQuorumGrace)
+	}
+}

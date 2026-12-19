@@ -64,6 +64,14 @@ var errWriterQueue = errors.New("waiting for the database writer")
 
 type transactionSQLConnector struct {
 	driver.Connector
+	// connMu guards swapping Connector via freshConnector when IdentityEpoch
+	// advances so go-dqlite's internal LeaderTracker does not stay pinned to
+	// a paused or stepped-down former leader.
+	connMu                 sync.Mutex
+	freshConnector         func() (driver.Connector, error)
+	connectorIdentityEpoch uint64
+	leadership             *nodeLeadership
+
 	writer chan struct{}
 	// connectSlots caps concurrent in-flight/abandoned Connector.Connect
 	// goroutines for this connector (ADR 0147 decision 10.2). maxConnects
@@ -105,7 +113,9 @@ func (c *transactionSQLConnector) Driver() driver.Driver { return c }
 
 func (c *transactionSQLConnector) Open(name string) (driver.Conn, error) {
 	// database/sql opens through Connect; Open has no context to bound.
-	return wrapTransactionSQLConn(c.Connector.Driver().Open(name))
+	connector, idEpoch := c.currentConnector()
+	conn, err := connector.Driver().Open(name)
+	return wrapTransactionSQLConnWithLeadership(conn, err, c.leadership, idEpoch, nil)
 }
 
 func (c *transactionSQLConnector) acquireWriter(ctx context.Context) (func(), error) {
@@ -209,113 +219,14 @@ func poolConnCallerContext(ctx context.Context) context.Context {
 }
 
 func (c *transactionSQLConnector) Connect(ctx context.Context) (driver.Conn, error) {
-	callerCtx := poolConnCallerContext(ctx)
-	started, deadline, hasWait := activeAdmissionWait(callerCtx)
-	if hasWait && callerCtx.Err() == nil && !time.Now().Before(deadline) {
-		return nil, databaseBusyError("connect", time.Since(started), context.DeadlineExceeded)
-	}
-	waitCtx := callerCtx
-	if hasWait {
-		var cancelWait context.CancelFunc
-		waitCtx, cancelWait = context.WithDeadline(callerCtx, deadline)
-		defer cancelWait()
-	}
-	stop := c.stopDeadline()
-	search, done, cut := stop.boundLeaderWait(waitCtx, true)
-	if cut() {
-		// Given up before it began (the stop found no leader and its end
-		// is past): the client would still make an attempt and sleep its
-		// first backoff before it looked at the context.
-		done()
-		return nil, notSent(errSearchNotBegun)
-	}
-	if err := callerCtx.Err(); err != nil && stop.Begun() {
-		done()
-		return nil, err
-	}
-	sem := c.connectSem()
-	select {
-	case sem <- struct{}{}:
-	default:
-		select {
-		case sem <- struct{}{}:
-		case <-search.Done():
-			done()
-			if cut() {
-				return nil, notSent(errSearchAbandoned)
-			}
-			if hasWait && callerCtx.Err() == nil && (waitCtx.Err() != nil || !time.Now().Before(deadline)) {
-				return nil, databaseBusyError("connect", time.Since(started), context.DeadlineExceeded)
-			}
-			return nil, callerCtx.Err()
-		}
-	}
-	type answer struct {
-		conn driver.Conn
-		err  error
-	}
-	answered := make(chan answer, 1)
-	go func() {
-		defer func() { <-sem }()
-		conn, err := c.Connector.Connect(search)
-		answered <- answer{conn, err}
-	}()
-	abandon := func() {
-		done()
-		go func() {
-			if late := <-answered; late.conn != nil {
-				_ = late.conn.Close()
-				stop.foundLeader()
-			}
-		}()
-	}
-	var got answer
-	select {
-	case got = <-answered:
-	case <-search.Done():
-		if cut() {
-			abandon()
-			return nil, notSent(errSearchAbandoned)
-		}
-		if hasWait && callerCtx.Err() == nil && (waitCtx.Err() != nil || !time.Now().Before(deadline)) {
-			abandon()
-			return nil, databaseBusyError("connect", time.Since(started), context.DeadlineExceeded)
-		}
-		// The caller's own end: outside a stop, wait for the client as it
-		// always has; once the member is stopping, abandon a client call
-		// that outlives the canceled caller so shutdown drains on time
-		// without setting leaderless.
-		select {
-		case got = <-answered:
-		default:
-			select {
-			case got = <-answered:
-			case <-stop.begunSignal():
-				abandon()
-				return nil, callerCtx.Err()
-			}
-		}
-	}
-	conn, err := got.conn, got.err
-	ended := search.Err() != nil
-	done()
-	if err != nil && cut() {
-		return nil, notSent(err)
-	}
-	if err != nil && hasWait && callerCtx.Err() == nil && (waitCtx.Err() != nil || !time.Now().Before(deadline)) {
-		return nil, databaseBusyError("connect", time.Since(started), context.DeadlineExceeded)
-	}
-	if err == nil || !ended {
-		// The search ended on an answer (a connection, or an error of the
-		// leader's own), not on its context: there is a leader, whatever an
-		// earlier search concluded. A connection proves it even when the
-		// stop cut the search in the moment it returned.
-		stop.foundLeader()
-	}
-	return wrapTransactionSQLConn(conn, err)
+	return c.connectWithLeadershipEdge(ctx)
 }
 
 func wrapTransactionSQLConn(conn driver.Conn, err error) (driver.Conn, error) {
+	return wrapTransactionSQLConnWithLeadership(conn, err, nil, 0, nil)
+}
+
+func wrapTransactionSQLConnWithLeadership(conn driver.Conn, err error, leadership *nodeLeadership, identityEpoch uint64, wire *trackedLeaderConn) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -323,7 +234,12 @@ func wrapTransactionSQLConn(conn driver.Conn, err error) (driver.Conn, error) {
 	if !ok {
 		return nil, errors.Join(errors.New("transaction SQL requires a native dqlite connection"), conn.Close())
 	}
-	return &transactionSQLConn{checkpointConn: checkpointConn{native}}, nil
+	return &transactionSQLConn{
+		checkpointConn: checkpointConn{native},
+		leadership:     leadership,
+		identityEpoch:  identityEpoch,
+		wire:           wire,
+	}, nil
 }
 
 // Embedding the concrete SDK connection preserves its optional execution,
@@ -332,10 +248,37 @@ func wrapTransactionSQLConn(conn driver.Conn, err error) (driver.Conn, error) {
 // (checkpointConn).
 type transactionSQLConn struct {
 	checkpointConn
-	invalid atomic.Bool
+	leadership    *nodeLeadership
+	identityEpoch uint64
+	wire          *trackedLeaderConn
+	invalid       atomic.Bool
 }
 
-func (c *transactionSQLConn) IsValid() bool { return !c.invalid.Load() }
+func (c *transactionSQLConn) IsValid() bool {
+	if c.invalid.Load() {
+		return false
+	}
+	if c.wire != nil {
+		if c.wire.isClosed() {
+			return false
+		}
+		if c.leadership != nil {
+			if curEpoch, curAddr := c.leadership.identityEpochState(); curEpoch != c.identityEpoch {
+				// Keep a connection whose actual dialed peer already matches
+				// the newly observed leader even if it was opened before
+				// IdentityEpoch advanced.
+				return curAddr != "" && c.wire.address == curAddr
+			}
+		}
+		return true
+	}
+	if c.leadership != nil {
+		if curEpoch, _ := c.leadership.identityEpochState(); curEpoch != c.identityEpoch {
+			return false
+		}
+	}
+	return true
+}
 
 // database/sql serializes driver calls on this connection. Failed completion
 // discards its wire before writer admission is released; the later pool close
@@ -470,6 +413,9 @@ func (c *transactionSQLConn) beginBounded(ctx context.Context, options driver.Tx
 	}
 	var tx driver.Tx
 	err := sendPastCheckpoint(loopCtx, "BEGIN", func() error {
+		if !c.IsValid() {
+			return driver.ErrBadConn
+		}
 		attemptDeadline := time.Now().Add(beginReplyLimit())
 		if hasWait && waitDeadline.Before(attemptDeadline) {
 			attemptDeadline = waitDeadline
@@ -490,7 +436,7 @@ func (c *transactionSQLConn) beginBounded(ctx context.Context, options driver.Tx
 			_ = c.Close()
 			return databaseBusyError("begin", time.Since(waitStarted), context.DeadlineExceeded)
 		}
-		if sendErr != nil && ctx.Err() != nil {
+		if sendErr != nil && (ctx.Err() != nil || errors.Is(sendErr, driver.ErrBadConn)) {
 			_ = c.Close()
 		}
 		return sendErr
@@ -565,7 +511,16 @@ func (tx *transactionSQLTx) complete(statement string, legacy func() error) erro
 		// A refusal for a checkpoint comes before the statement runs, so
 		// it is sent again on this connection (sendPastCheckpoint); the
 		// transaction is still open as it was.
-		_, err = tx.conn.ExecContext(tx.ctx, statement, nil)
+		// Do not abort an already-begun transaction's COMMIT/ROLLBACK through
+		// transactionSQLConn.ExecContext's IsValid() IdentityEpoch check: a
+		// connection already pointing at the new leader must still complete,
+		// while a genuinely stale old-leader socket is closed by
+		// leaderConnTracker.closeStale.
+		if tx.conn.invalid.Load() {
+			err = driver.ErrBadConn
+		} else {
+			_, err = tx.conn.checkpointConn.ExecContext(tx.ctx, statement, nil)
+		}
 	}
 	if err != nil {
 		// A failed or canceled completion may leave the native transaction

@@ -1,12 +1,15 @@
 package app
 
 import (
+	"bufio"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -329,4 +332,91 @@ func TestAccessLogLeavesOutCollectorHeadersAndProxyCredentials(t *testing.T) {
 			t.Fatalf("%s was changed:\n%s", kept, out)
 		}
 	}
+}
+
+// Non-streaming requests held longer than slowHTTPRequestThreshold emit an
+// extra Warn record ("slow http request") so Info access-log throttling never
+// hides requests held past W = 5 s (GWKS-927). Streaming requests do not.
+func TestAccessLogWarnsOnSlowNonStreamingRequest(t *testing.T) {
+	prev := slowHTTPRequestThreshold
+	slowHTTPRequestThreshold = 20 * time.Millisecond
+	t.Cleanup(func() { slowHTTPRequestThreshold = prev })
+
+	var logs strings.Builder
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	h := accessLogHandler(log, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(35 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/deployments/57", nil))
+	out := logs.String()
+	if !strings.Contains(out, `level=WARN msg="slow http request"`) || !strings.Contains(out, "path=/api/v1/deployments/57") || !strings.Contains(out, "duration_ms=") {
+		t.Fatalf("slow non-streaming request did not emit Warn record:\n%s", out)
+	}
+
+	logs.Reset()
+	streamReq := httptest.NewRequest(http.MethodGet, "/api/v1/events", nil)
+	h.ServeHTTP(httptest.NewRecorder(), streamReq)
+	if strings.Contains(logs.String(), `msg="slow http request"`) {
+		t.Fatalf("streaming request unexpectedly emitted slow http request Warn:\n%s", logs.String())
+	}
+
+	// Inference requests legitimately run longer than W (model generation / wake).
+	logs.Reset()
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+	if strings.Contains(logs.String(), `msg="slow http request"`) {
+		t.Fatalf("inference request unexpectedly emitted slow http request Warn:\n%s", logs.String())
+	}
+
+	// SSE responses initiated without Accept: text/event-stream must not warn.
+	logs.Reset()
+	sseHandler := accessLogHandler(log, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		time.Sleep(35 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	sseHandler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/v1/ai/ask", nil))
+	if strings.Contains(logs.String(), `msg="slow http request"`) {
+		t.Fatalf("SSE response without Accept header unexpectedly emitted slow http request Warn:\n%s", logs.String())
+	}
+
+	// Attachment downloads (e.g. diagnostics bundles) must not warn.
+	logs.Reset()
+	downloadHandler := accessLogHandler(log, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Disposition", `attachment; filename="bundle.tar.gz"`)
+		time.Sleep(35 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	downloadHandler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/diagnostics/bundles/1/download", nil))
+	if strings.Contains(logs.String(), `msg="slow http request"`) {
+		t.Fatalf("attachment download unexpectedly emitted slow http request Warn:\n%s", logs.String())
+	}
+
+	// Hijacked connections (e.g. WebSocket without Upgrade header) must not warn.
+	logs.Reset()
+	hijackHandler := accessLogHandler(log, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Fatal("writer is not http.Hijacker")
+		}
+		conn, _, err := hj.Hijack()
+		if err != nil {
+			t.Fatalf("Hijack: %v", err)
+		}
+		defer conn.Close()
+		time.Sleep(35 * time.Millisecond)
+	}))
+	hijackHandler.ServeHTTP(&hijackableRecorder{ResponseRecorder: httptest.NewRecorder()}, httptest.NewRequest(http.MethodGet, "/api/v1/custom/ws", nil))
+	if strings.Contains(logs.String(), `msg="slow http request"`) {
+		t.Fatalf("hijacked connection unexpectedly emitted slow http request Warn:\n%s", logs.String())
+	}
+}
+
+type hijackableRecorder struct{ *httptest.ResponseRecorder }
+
+func (r *hijackableRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	a, b := net.Pipe()
+	_ = b.Close()
+	return a, bufio.NewReadWriter(bufio.NewReader(a), bufio.NewWriter(a)), nil
 }
