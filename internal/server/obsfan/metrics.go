@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
+	"gpuworks.ai/gpuworks/internal/server/obsreplica"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
 )
 
@@ -57,12 +58,29 @@ type MetricsResult struct {
 // QueryRange answers a range query from every member's samples, merged by
 // mergeRange.
 func (r *Reader) QueryRange(ctx context.Context, metric string, matchers map[string]string, startMS, endMS, stepMS int64) (MetricsResult, error) {
+	members, plan := r.membersWithReplicas(obsreplica.StoreMetrics)
+	readReplica := func(originID uint64) (memberdata.Chunk[[]seriesWire], bool, error) {
+		var out []seriesWire
+		found, err := r.Replicas.WithMetrics(originID, func(st tsdb.Store) error {
+			series, qErr := st.QueryRange(metric, matchers, startMS, endMS, stepMS)
+			if qErr != nil {
+				return qErr
+			}
+			out = seriesToWire(series)
+			return nil
+		})
+		return memberdata.Chunk[[]seriesWire]{Value: out}, found, err
+	}
 	collect := memberdata.Collect[[]seriesWire]{
-		Members: r.Members,
+		Members: members,
 		Ask: func(ctx context.Context, m memberdata.Member, after json.RawMessage) (memberdata.Chunk[[]seriesWire], error) {
 			if m.Self {
 				series, err := r.Metrics.QueryRange(metric, matchers, startMS, endMS, stepMS)
 				return memberdata.Chunk[[]seriesWire]{Value: seriesToWire(series)}, err
+			}
+			if originID, ok := plan.directOrigin(m.ID); ok {
+				chunk, _, err := readReplica(originID)
+				return chunk, err
 			}
 			q := metricsQuestion{Metric: metric, Matchers: matchers, StartMS: startMS, EndMS: endMS, StepMS: stepMS}
 			if len(after) > 0 {
@@ -73,6 +91,11 @@ func (r *Reader) QueryRange(ctx context.Context, metric string, matchers map[str
 			}
 			var chunk memberdata.Chunk[[]seriesWire]
 			err := r.ask(ctx, m, MetricsModule, q, &chunk)
+			if err != nil && len(after) == 0 && r.Replicas != nil && plan.allowFallback(m.ID) {
+				if fallback, found, fbErr := readReplica(m.ID); found {
+					return fallback, fbErr
+				}
+			}
 			return chunk, err
 		},
 		Merge: func(into *[]seriesWire, round []seriesWire) { *into = append(*into, round...) },

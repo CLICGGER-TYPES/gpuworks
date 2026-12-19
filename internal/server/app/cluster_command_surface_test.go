@@ -52,8 +52,13 @@ func TestClusterCommandsReachTheInstallationSurface(t *testing.T) {
 		_ func(string, int) ([]string, error)       = app.PruneClusterBackups
 		_                                           = app.ClusterBackupManifest{}.Migrations
 		_                                           = app.ClusterBackupManifest{}.MissingMaterials
+		_                                           = app.ClusterBackupManifest{}.MissingObservability
 		_                                           = app.ClusterBackupMissingMaterial{}
+		_                                           = app.ClusterBackupMissingObservability{}
 		_                                           = app.ClusterBackupOptions{}.Timeout
+		_                                           = app.ClusterBackupOptions{}.ExcludeObservability
+		_                                           = app.ClusterBackupOptions{}.ObservabilityMaxBytes
+		_ int64                                     = app.DefaultClusterBackupObservabilityMaxBytes
 		_                                           = app.ClusterRestoreOptions{}.ConfigFile
 		_ error                                     = app.ErrClusterBackupInvalid
 		_                                           = dto.ClusterInvitationResponse{}

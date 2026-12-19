@@ -9,6 +9,7 @@ import (
 	"sort"
 
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
+	"gpuworks.ai/gpuworks/internal/server/obsreplica"
 	"gpuworks.ai/gpuworks/internal/server/tenantscope"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
 	"gpuworks.ai/gpuworks/internal/server/uxstore"
@@ -88,8 +89,18 @@ func (r *Reader) RequestPage(ctx context.Context, q uxstore.RequestQuery, cursor
 	}
 	limit = min(limit, uxstore.MaxRequestLimit)
 	q.Cursor = ""
+	members, plan := r.membersWithReplicas(obsreplica.StoreUX)
+	readReplica := func(originID uint64, mq uxstore.RequestQuery) (memberdata.MemberPage[uxstore.PositionedRequest], bool, error) {
+		var page memberdata.MemberPage[uxstore.PositionedRequest]
+		found, err := r.Replicas.WithRequests(originID, func(st *uxstore.Store) error {
+			var qErr error
+			page, qErr = requestPageFrom(ctx, st, mq)
+			return qErr
+		})
+		return page, found, err
+	}
 	pages := memberdata.Pages[uxstore.PositionedRequest]{
-		Members: r.Members,
+		Members: members,
 		Ask: func(ctx context.Context, m memberdata.Member, after json.RawMessage, limit int) (memberdata.MemberPage[uxstore.PositionedRequest], error) {
 			mq := q
 			mq.Limit = limit
@@ -101,8 +112,17 @@ func (r *Reader) RequestPage(ctx context.Context, q uxstore.RequestQuery, cursor
 			if m.Self {
 				return r.requestPageOwn(ctx, mq)
 			}
+			if originID, ok := plan.directOrigin(m.ID); ok {
+				page, _, err := readReplica(originID, mq)
+				return page, err
+			}
 			var page memberdata.MemberPage[uxstore.PositionedRequest]
 			err := r.ask(ctx, m, RequestsModule, requestsQuestion{Op: opPage, Query: &mq}, &page)
+			if err != nil && r.Replicas != nil && plan.allowFallback(m.ID) {
+				if fallback, found, fbErr := readReplica(m.ID, mq); found {
+					return fallback, fbErr
+				}
+			}
 			return page, err
 		},
 		Before:   func(a, b uxstore.PositionedRequest) bool { return a.ReceivedMS > b.ReceivedMS },
@@ -123,7 +143,11 @@ func (r *Reader) RequestPage(ctx context.Context, q uxstore.RequestQuery, cursor
 }
 
 func (r *Reader) requestPageOwn(ctx context.Context, q uxstore.RequestQuery) (memberdata.MemberPage[uxstore.PositionedRequest], error) {
-	items, more, err := r.Requests.RequestPage(ctx, q)
+	return requestPageFrom(ctx, r.Requests, q)
+}
+
+func requestPageFrom(ctx context.Context, st *uxstore.Store, q uxstore.RequestQuery) (memberdata.MemberPage[uxstore.PositionedRequest], error) {
+	items, more, err := st.RequestPage(ctx, q)
 	return memberdata.MemberPage[uxstore.PositionedRequest]{Items: items, More: more}, err
 }
 
@@ -160,7 +184,7 @@ func (r *Reader) RequestGrid(ctx context.Context, q uxstore.GridQuery) (GridResu
 	if r.Requests == nil {
 		return GridResult{}, ErrRequestsUnavailable
 	}
-	gathered, err := collectSorted(ctx, r, func() ([]uxrecord.Cell, error) { return r.Requests.Grid(ctx, q) },
+	gathered, err := collectSorted(ctx, r, func(st *uxstore.Store) ([]uxrecord.Cell, error) { return st.Grid(ctx, q) },
 		func(after json.RawMessage) requestsQuestion {
 			return requestsQuestion{Op: opGrid, Grid: &q, After: after}
 		})
@@ -202,14 +226,11 @@ func (r *Reader) RequestCoverage(ctx context.Context, deploymentID uint, fromMS,
 	if r.Requests == nil {
 		return CoverageResult{}, ErrRequestsUnavailable
 	}
-	gathered, err := memberdata.FanOut[uxstore.CoverageStats]{Members: r.Members, Answer: func(ctx context.Context, m memberdata.Member) (uxstore.CoverageStats, error) {
-		if m.Self {
-			return r.Requests.Coverage(ctx, deploymentID, fromMS, toMS)
-		}
-		var out uxstore.CoverageStats
-		err := r.ask(ctx, m, RequestsModule, requestsQuestion{Op: opCoverage, DeploymentID: deploymentID, FromMS: fromMS, ToMS: toMS}, &out)
-		return out, err
-	}}.Gather(ctx)
+	gathered, err := fanOutRequests(ctx, r,
+		func(st *uxstore.Store) (uxstore.CoverageStats, error) {
+			return st.Coverage(ctx, deploymentID, fromMS, toMS)
+		},
+		requestsQuestion{Op: opCoverage, DeploymentID: deploymentID, FromMS: fromMS, ToMS: toMS})
 	if err != nil {
 		return CoverageResult{}, err
 	}
@@ -234,14 +255,11 @@ func (r *Reader) RequestLatency(ctx context.Context, deploymentID uint, fromMS, 
 	if r.Requests == nil {
 		return LatencyResult{}, ErrRequestsUnavailable
 	}
-	gathered, err := memberdata.FanOut[uxrecord.LatencySums]{Members: r.Members, Answer: func(ctx context.Context, m memberdata.Member) (uxrecord.LatencySums, error) {
-		if m.Self {
-			return r.Requests.Latency(ctx, deploymentID, fromMS, toMS)
-		}
-		var out uxrecord.LatencySums
-		err := r.ask(ctx, m, RequestsModule, requestsQuestion{Op: opLatency, DeploymentID: deploymentID, FromMS: fromMS, ToMS: toMS}, &out)
-		return out, err
-	}}.Gather(ctx)
+	gathered, err := fanOutRequests(ctx, r,
+		func(st *uxstore.Store) (uxrecord.LatencySums, error) {
+			return st.Latency(ctx, deploymentID, fromMS, toMS)
+		},
+		requestsQuestion{Op: opLatency, DeploymentID: deploymentID, FromMS: fromMS, ToMS: toMS})
 	if err != nil {
 		return LatencyResult{}, err
 	}
@@ -267,7 +285,7 @@ func (r *Reader) LookupRequests(ctx context.Context, tenant uint, q uxstore.Look
 	if r.Requests == nil || r.Scope == nil {
 		return LookupResult{}, ErrRequestsUnavailable
 	}
-	gathered, err := collectSorted(ctx, r, func() ([]uxrecord.Request, error) { return r.lookupOwn(ctx, tenant, q) },
+	gathered, err := collectSorted(ctx, r, func(st *uxstore.Store) ([]uxrecord.Request, error) { return r.lookupFrom(ctx, st, tenant, q) },
 		func(after json.RawMessage) requestsQuestion {
 			return requestsQuestion{Op: opLookup, Tenant: tenant, Lookup: &q, After: after}
 		})
@@ -293,11 +311,15 @@ func (r *Reader) LookupRequests(ctx context.Context, tenant uint, q uxstore.Look
 }
 
 func (r *Reader) lookupOwn(ctx context.Context, tenant uint, q uxstore.LookupQuery) ([]uxrecord.Request, error) {
+	return r.lookupFrom(ctx, r.Requests, tenant, q)
+}
+
+func (r *Reader) lookupFrom(ctx context.Context, st *uxstore.Store, tenant uint, q uxstore.LookupQuery) ([]uxrecord.Request, error) {
 	deployments, keys, err := r.Scope(tenant)
 	if err != nil {
 		return nil, err
 	}
-	return r.Requests.LookupInTenant(ctx, q, deployments, keys)
+	return st.LookupInTenant(ctx, q, deployments, keys)
 }
 
 // lookupKey orders a lookup's requests newest first, each named by its id.
@@ -311,7 +333,7 @@ func (r *Reader) RequestsByDeployment(ctx context.Context, fromMS, toMS int64) (
 	if r.Requests == nil {
 		return nil, memberdata.Coverage{}, ErrRequestsUnavailable
 	}
-	gathered, err := collectSorted(ctx, r, func() ([]deploymentCount, error) { return r.byDeploymentOwn(ctx, fromMS, toMS) },
+	gathered, err := collectSorted(ctx, r, func(st *uxstore.Store) ([]deploymentCount, error) { return byDeploymentFrom(ctx, st, fromMS, toMS) },
 		func(after json.RawMessage) requestsQuestion {
 			return requestsQuestion{Op: opByDeployment, FromMS: fromMS, ToMS: toMS, After: after}
 		})
@@ -334,7 +356,11 @@ type deploymentCount struct {
 }
 
 func (r *Reader) byDeploymentOwn(ctx context.Context, fromMS, toMS int64) ([]deploymentCount, error) {
-	counts, err := r.Requests.RequestsByDeploymentAcrossTenants(ctx, fromMS, toMS)
+	return byDeploymentFrom(ctx, r.Requests, fromMS, toMS)
+}
+
+func byDeploymentFrom(ctx context.Context, st *uxstore.Store, fromMS, toMS int64) ([]deploymentCount, error) {
+	counts, err := st.RequestsByDeploymentAcrossTenants(ctx, fromMS, toMS)
 	if err != nil {
 		return nil, err
 	}
@@ -359,15 +385,10 @@ func (r *Reader) EarliestRequestDay(ctx context.Context) (int64, bool, memberdat
 	if r.Requests == nil {
 		return 0, false, memberdata.Coverage{}, ErrRequestsUnavailable
 	}
-	gathered, err := memberdata.FanOut[earliestWire]{Members: r.Members, Answer: func(ctx context.Context, m memberdata.Member) (earliestWire, error) {
-		if m.Self {
-			start, ok, err := r.Requests.EarliestDayMS()
-			return earliestWire{StartMS: start, OK: ok}, err
-		}
-		var out earliestWire
-		err := r.ask(ctx, m, RequestsModule, requestsQuestion{Op: opEarliest}, &out)
-		return out, err
-	}}.Gather(ctx)
+	gathered, err := fanOutRequests(ctx, r, func(st *uxstore.Store) (earliestWire, error) {
+		start, ok, err := st.EarliestDayMS()
+		return earliestWire{StartMS: start, OK: ok}, err
+	}, requestsQuestion{Op: opEarliest})
 	if err != nil {
 		return 0, false, memberdata.Coverage{}, err
 	}
@@ -381,18 +402,71 @@ func (r *Reader) EarliestRequestDay(ctx context.Context) (int64, bool, memberdat
 	return start, found, gathered.Coverage, nil
 }
 
-// collectSorted reads every member's whole list in rounds: own is this
-// member's, question the question for a round after the previous one.
-func collectSorted[T any](ctx context.Context, r *Reader, own func() ([]T, error), question func(after json.RawMessage) requestsQuestion) (memberdata.Gathered[[]T], error) {
+func fanOutRequests[T any](ctx context.Context, r *Reader, fromStore func(*uxstore.Store) (T, error), question requestsQuestion) (memberdata.Gathered[T], error) {
+	members, plan := r.membersWithReplicas(obsreplica.StoreUX)
+	readReplica := func(originID uint64) (T, bool, error) {
+		var out T
+		found, err := r.Replicas.WithRequests(originID, func(st *uxstore.Store) error {
+			var qErr error
+			out, qErr = fromStore(st)
+			return qErr
+		})
+		return out, found, err
+	}
+	return memberdata.FanOut[T]{
+		Members: members,
+		Answer: func(ctx context.Context, m memberdata.Member) (T, error) {
+			if m.Self {
+				return fromStore(r.Requests)
+			}
+			if originID, ok := plan.directOrigin(m.ID); ok {
+				val, _, err := readReplica(originID)
+				return val, err
+			}
+			var out T
+			err := r.ask(ctx, m, RequestsModule, question, &out)
+			if err != nil && r.Replicas != nil && plan.allowFallback(m.ID) {
+				if fallback, found, fbErr := readReplica(m.ID); found {
+					return fallback, fbErr
+				}
+			}
+			return out, err
+		},
+	}.Gather(ctx)
+}
+
+// collectSorted reads every member's whole list in rounds: fromStore reads a
+// local store (own or shadow replica), question builds the wire question for
+// a round after the previous one.
+func collectSorted[T any](ctx context.Context, r *Reader, fromStore func(*uxstore.Store) ([]T, error), question func(after json.RawMessage) requestsQuestion) (memberdata.Gathered[[]T], error) {
+	members, plan := r.membersWithReplicas(obsreplica.StoreUX)
+	readReplica := func(originID uint64) (memberdata.Chunk[[]T], bool, error) {
+		var items []T
+		found, err := r.Replicas.WithRequests(originID, func(st *uxstore.Store) error {
+			var qErr error
+			items, qErr = fromStore(st)
+			return qErr
+		})
+		return memberdata.Chunk[[]T]{Value: items}, found, err
+	}
 	return memberdata.Collect[[]T]{
-		Members: r.Members,
+		Members: members,
 		Ask: func(ctx context.Context, m memberdata.Member, after json.RawMessage) (memberdata.Chunk[[]T], error) {
 			if m.Self {
-				items, err := own()
+				items, err := fromStore(r.Requests)
 				return memberdata.Chunk[[]T]{Value: items}, err
+			}
+			if originID, ok := plan.directOrigin(m.ID); ok {
+				chunk, _, err := readReplica(originID)
+				return chunk, err
 			}
 			var chunk memberdata.Chunk[[]T]
 			err := r.ask(ctx, m, RequestsModule, question(after), &chunk)
+			if err != nil && len(after) == 0 && r.Replicas != nil && plan.allowFallback(m.ID) {
+				if fallback, found, fbErr := readReplica(m.ID); found {
+					return fallback, fbErr
+				}
+			}
 			return chunk, err
 		},
 		Merge: func(into *[]T, round []T) { *into = append(*into, round...) },

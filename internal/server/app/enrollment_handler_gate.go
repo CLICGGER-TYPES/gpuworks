@@ -42,9 +42,9 @@ func newEnrollmentHandlerGate(base http.Handler) *enrollmentHandlerGate {
 // as they are while business is closed.
 func listenerObservationPath(path string) bool {
 	return path == enrollment.ClusterQuorumFactsPath || path == enrollment.ClusterQuorumDiscoveryPath || path == enrollment.ClusterUpgradePath ||
-		path == enrollment.ClusterDiagnosticsPath || path == enrollment.ClusterStorageStallsPath || path == enrollment.ClusterStorageHeadroomPath ||
-		path == enrollment.ClusterGenerationPath || path == enrollment.ClusterMaterialsPath || path == enrollment.ClusterBuildPath ||
-		strings.HasPrefix(path, enrollment.ClusterExtensionPrefix)
+		path == enrollment.ClusterDiagnosticsPath || path == enrollment.ClusterObservabilitySnapshotPath || path == enrollment.ClusterStorageStallsPath ||
+		path == enrollment.ClusterStorageHeadroomPath || path == enrollment.ClusterGenerationPath || path == enrollment.ClusterMaterialsPath ||
+		path == enrollment.ClusterBuildPath || strings.HasPrefix(path, enrollment.ClusterExtensionPrefix)
 }
 
 func (g *enrollmentHandlerGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {

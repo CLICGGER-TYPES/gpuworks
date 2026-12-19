@@ -167,6 +167,7 @@ var clientInventory = map[string]string{
 	"api/pull_credentials.go:apiHandlers.testCredential":                    "marked: over the handlers' outboundTransport",
 	"app/admin_session_dqlite.go:RequestLocalAdminSession":                  "local cli: calls the local member's Unix admin-session socket from the root CLI command, outside any HTTP request handler",
 	"app/app.go:assembleBusiness":                                           "marked: the metadata client over TransportWithPrivateHosts",
+	"app/cluster_backup_obs_linux.go:memberObsSnapshotClient":               "members: pulls read-only observability SQLite snapshots from another cluster member during cluster-backup, outside any HTTP request handler",
 	"app/image_catalog.go:outsideSources":                                   "marked: the community browser and the distribution channel over TransportWithPrivateHosts",
 	"app/material_peer_client.go:memberMaterialClient":                      "members: replicates materials between the cluster's members; a request that stores one answers for its own outcome",
 	"app/material_stream_fetch.go:memberMaterialStreamClient":               "members: streams material bytes via GET from another cluster member; read-only",

@@ -61,6 +61,7 @@ var pathHandoverCells = map[string]handoverCells{
 	"logs.db":                           handoverTest("app", "TestLogsAndMetricsAnOldLeaderTookInReadOnTheNewLeader"),
 	"metrics.db":                        handoverTest("app", "TestLogsAndMetricsAnOldLeaderTookInReadOnTheNewLeader"),
 	"ux.db":                             handoverTest("app", "TestRequestsAndBundlesAnOldLeaderKeptReadOnTheNewLeader"),
+	"obs-replicas/":                     handoverTest("app", "TestClusterBackupRestoreObservabilityEndToEnd"),
 }
 
 // matrixRows reads the row names the handover matrix defines from its source

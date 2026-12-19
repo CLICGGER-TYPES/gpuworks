@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/obsreplica"
 	"gpuworks.ai/gpuworks/internal/server/replicated"
 	"gpuworks.ai/gpuworks/internal/server/rollup"
 	"gpuworks.ai/gpuworks/internal/server/schedactivity"
@@ -559,8 +560,18 @@ func (o *opsStats) retain(ctx context.Context) {
 	if o.obs != nil {
 		// Both honour ctx between batches; what a stop cuts short resumes on
 		// the next pass.
-		note("metrics", o.obs.TSDB().Retain(ctx, now.Add(-time.Duration(r.MetricsHours)*time.Hour).UnixMilli()))
-		note("logs", o.obs.Logs().Retain(ctx, now.Add(-time.Duration(r.LogsHours)*time.Hour).UnixMilli()))
+		metricsCutoff := now.Add(-time.Duration(r.MetricsHours) * time.Hour).UnixMilli()
+		logsCutoff := now.Add(-time.Duration(r.LogsHours) * time.Hour).UnixMilli()
+		note("metrics", o.obs.TSDB().Retain(ctx, metricsCutoff))
+		note("logs", o.obs.Logs().Retain(ctx, logsCutoff))
+		if o.obs.replicas != nil {
+			note("observability replicas", o.obs.replicas.Retain(ctx, obsreplica.RetentionPolicy{
+				MetricsCutoffMS: metricsCutoff,
+				LogsCutoffMS:    logsCutoff,
+				RequestMaxAge:   time.Duration(r.RequestLogDays) * 24 * time.Hour,
+				RequestMaxBytes: int64(r.RequestLogMaxMB) << 20,
+			}))
+		}
 	}
 	o.mu.Lock()
 	o.last.retainAt, o.last.retainErr = now, strings.Join(errs, "; ")

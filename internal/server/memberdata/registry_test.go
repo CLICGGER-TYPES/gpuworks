@@ -105,6 +105,7 @@ func TestLookupAnswersTheMostSpecificPath(t *testing.T) {
 		{"gpuworks.db.dqlite/cluster.yaml", "gpuworks.db.dqlite/", KindMemberLocalByDesign, true},
 		{"cluster-peer-origins.json", "cluster-peer-origins.json", KindMemberLocalByDesign, true},
 		{"diagnostics/bundles/b-1.tar.gz", "diagnostics/bundles/", KindMemberLocalFanOut, true},
+		{"obs-replicas/2/metrics.db", "obs-replicas/", KindMemberLocalFanOut, true},
 		{"diagnostics/stalls/1.txt", "diagnostics/", KindMemberLocalByDesign, true},
 		{"material-quarantine/offline-image/20261218T000000Z-x.tar", "material-quarantine/", KindMemberLocalByDesign, true},
 		{"plugins/acme/data/state.db", "plugins/", KindMemberLocalByDesign, true},
@@ -159,7 +160,7 @@ func TestBackupNamesComeFromTheRegistry(t *testing.T) {
 // Declared answers the names directly under the data directory the registry
 // covers.
 func TestDeclaredTopLevelNames(t *testing.T) {
-	for _, name := range []string{"master.key", "plugins", "gpuworks.db.join", "logs.db", "agent-cache", "material-quarantine"} {
+	for _, name := range []string{"master.key", "plugins", "gpuworks.db.join", "logs.db", "agent-cache", "material-quarantine", "obs-replicas"} {
 		if !Declared(name) {
 			t.Errorf("Declared(%q) = false", name)
 		}

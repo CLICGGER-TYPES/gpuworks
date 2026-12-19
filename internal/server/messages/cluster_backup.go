@@ -20,4 +20,19 @@ const (
 	// "(+N)"). A copy is a cache the members send again, so the restore goes on;
 	// the disk of the member that took the backup deserves a check.
 	ErrorClusterRestoreReplicaCopyDiscarded = "CLUSTER_RESTORE_REPLICA_COPY_DISCARDED"
+	// ErrorClusterBackupObservabilityPeerUnavailable: a cluster member could
+	// not be reached during backup, so its observability database was omitted
+	// without failing the core cluster backup (ADR 0155).
+	ErrorClusterBackupObservabilityPeerUnavailable = "CLUSTER_BACKUP_OBSERVABILITY_PEER_UNAVAILABLE"
+	// ErrorClusterBackupObservabilityOverCap: an observability database was
+	// omitted because including it would exceed ObservabilityMaxBytes
+	// (ADR 0155).
+	ErrorClusterBackupObservabilityOverCap = "CLUSTER_BACKUP_OBSERVABILITY_OVER_CAP"
+	// ErrorClusterBackupObservabilityLowDisk: a member lacked enough free disk
+	// headroom to run an online VACUUM INTO snapshot safely (ADR 0155).
+	ErrorClusterBackupObservabilityLowDisk = "CLUSTER_BACKUP_OBSERVABILITY_LOW_DISK"
+	// ErrorClusterBackupObservabilitySnapshotFailed: an online observability
+	// snapshot failed on the member (busy, timeout, or I/O error) and was
+	// omitted without failing the core cluster backup (ADR 0155).
+	ErrorClusterBackupObservabilitySnapshotFailed = "CLUSTER_BACKUP_OBSERVABILITY_SNAPSHOT_FAILED"
 )

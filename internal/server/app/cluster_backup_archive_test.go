@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -287,7 +288,12 @@ func TestClusterBackupInspectRefusesAlteredArchives(t *testing.T) {
 			return append(b[:len(b)-1024], extra.Bytes()...)
 		},
 		"a manifest of another format": func(b []byte) []byte {
-			return bytes.Replace(b, []byte(`"format": 1`), []byte(`"format": 9`), 1)
+			from := []byte(fmt.Sprintf(`"format": %d`, ClusterBackupFormat))
+			tampered := bytes.Replace(b, from, []byte(`"format": 9`), 1)
+			if bytes.Equal(tampered, b) {
+				t.Fatalf("manifest did not contain %s", from)
+			}
+			return tampered
 		},
 		"not an archive": func([]byte) []byte { return []byte("SQLite format 3\x00") },
 		"one byte in entry padding": func(b []byte) []byte {

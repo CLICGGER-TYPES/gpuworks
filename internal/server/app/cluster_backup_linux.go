@@ -28,8 +28,15 @@ type ClusterBackupOptions struct {
 	// ConfigFile, when set, is the installation's server.yaml to archive.
 	ConfigFile string
 	// Timeout bounds the reads from the database processes and fetching
-	// missing data-tier material from reachable cluster peers.
+	// missing data-tier material and observability snapshots from peers.
 	Timeout time.Duration
+	// ExcludeObservability omits metrics.db, logs.db, ux.db and stats.db
+	// from the archive. Default false (included, ADR 0155).
+	ExcludeObservability bool
+	// ObservabilityMaxBytes bounds the total bytes of observability databases
+	// archived (priority: stats -> ux -> metrics -> logs). Non-positive
+	// defaults to DefaultClusterBackupObservabilityMaxBytes (4 GiB).
+	ObservabilityMaxBytes int64
 }
 
 // ClusterBackupDirectory is where a member keeps its backups by default.
@@ -99,31 +106,36 @@ func clusterBackupTrustRootInventory(ctx context.Context, dataDir string, st *st
 }
 
 // clusterBackupPrepareMaterials opens the database image once to verify all
-// trust-root materials and prepare data-tier materials (fetching any missing
+// trust-root materials, prepare data-tier materials (fetching any missing
 // locally from reachable peers until fetchDeadline, and listing any still
-// missing).
+// missing), and collect online observability database snapshots (ADR 0155).
 func clusterBackupPrepareMaterials(
 	ctx context.Context,
 	dataDir, scratch, image string,
 	bundle *enrollmentBundle,
-	clusterID, memberKey string,
+	clusterID, memberKey, memberAddress string,
 	members []cluster.Member,
+	opts ClusterBackupOptions,
 	fetchDeadline time.Time,
-) (required []string, plan clusterBackupDataPlan, resultErr error) {
+) (required []string, plan clusterBackupDataPlan, obsPlan clusterBackupObsPlan, resultErr error) {
 	st, err := store.OpenDatabaseImage(ctx, image)
 	if err != nil {
-		return nil, plan, err
+		return nil, plan, obsPlan, err
 	}
 	defer func() { resultErr = errors.Join(resultErr, st.Close()) }()
 	required, err = clusterBackupTrustRootInventory(ctx, dataDir, st)
 	if err != nil {
-		return nil, plan, err
+		return nil, plan, obsPlan, err
 	}
 	plan, err = clusterBackupPrepareDataMaterials(ctx, dataDir, scratch, st, bundle, clusterID, memberKey, members, fetchDeadline)
 	if err != nil {
-		return nil, plan, err
+		return nil, plan, obsPlan, err
 	}
-	return required, plan, nil
+	obsPlan, err = clusterBackupPrepareObservability(ctx, dataDir, scratch, st, bundle, clusterID, memberKey, memberAddress, members, opts, fetchDeadline)
+	if err != nil {
+		return nil, plan, obsPlan, err
+	}
+	return required, plan, obsPlan, nil
 }
 
 func clusterBackupMaterialMissing(missing *materialsMissingError, cause error) error {
@@ -277,7 +289,7 @@ func BackupCluster(ctx context.Context, cfg Config, options ClusterBackupOptions
 		return backup, err
 	}
 	fetchDeadline, _ := callCtx.Deadline()
-	required, dataPlan, err := clusterBackupPrepareMaterials(ctx, cfg.DataDir, scratch, imagePath, bundle, report.clusterID, memberKey, after.Members, fetchDeadline)
+	required, dataPlan, obsPlan, err := clusterBackupPrepareMaterials(ctx, cfg.DataDir, scratch, imagePath, bundle, report.clusterID, memberKey, report.address, after.Members, options, fetchDeadline)
 	if err != nil {
 		return backup, err
 	}
@@ -286,8 +298,8 @@ func BackupCluster(ctx context.Context, cfg Config, options ClusterBackupOptions
 		ClusterID: report.clusterID, CAFingerprint: report.pin, Protocol: report.protocol, StorageTier: string(report.storageTier),
 		MemberAddress: report.address, MemberKey: memberKey, EnrollmentListen: report.enrollmentListen, EnrollmentURL: report.publicURL,
 		Term: before.Term, IndexFrom: before.Index, IndexTo: after.Index,
-		Migrations: migrations, ExtensionMigration: extensions, Excluded: clusterBackupExcluded,
-		MissingMaterials: dataPlan.missing,
+		Migrations: migrations, ExtensionMigration: extensions, Excluded: clusterBackupExcludedList(options.ExcludeObservability),
+		MissingMaterials: dataPlan.missing, MissingObservability: obsPlan.missing,
 	}
 	for _, member := range after.Members {
 		manifest.Members = append(manifest.Members, ClusterBackupMember{ID: member.ID, Address: member.Address, Role: member.Role})
@@ -307,6 +319,7 @@ func BackupCluster(ctx context.Context, cfg Config, options ClusterBackupOptions
 		return backup, err
 	}
 	entries = append(entries, mergeClusterBackupMaterialEntries(material, dataPlan)...)
+	entries = append(entries, obsPlan.entries...)
 	dest := filepath.Join(dir, clusterBackupArchiveName(manifest.CreatedAt))
 	written, err := writeClusterBackupArchiveOwned(dest, manifest, entries, owner)
 	if err != nil {

@@ -1154,6 +1154,14 @@ Adds a mechanism-neutral closed-member extension channel on the member enrollmen
 
 **Status** Accepted
 
+## ADR 0155
+
+Durability, two-copy replication, and backup/restore for control-plane cluster observability databases (`metrics.db`, `logs.db`, `ux.db`, `stats.db`): Tier 1 uses per-origin isolated shadow SQLite replicas (`obs-replicas/<origin>/`) with ring incremental cursor sync and fallback-only fan-out reads (zero double-counting when live members answer), while Tier 2 (`stats.db`) stays member-local with deterministic merge; cluster backups move to default-ON format v2 (`--exclude-observability` opt-out, 4 GiB default cap, priority `stats` → `ux` → `metrics` → `logs`) via enrollment mTLS `POST /_cluster/observability/snapshot` running headroom-checked online `VACUUM INTO` and recording non-fatal `MissingObservability` entries; restore places own DBs at primary paths, peer DBs under `obs-replicas/`, merges `stats.db`, and extends `readyDataFiles` across restored `obs-replicas/*/ux.db`; replica storage headroom stays strictly subordinate to dqlite and primary stores (amends 0120 decision 4.1)
+
+[Decision record](0155-observability-durability-and-backup.md) · 2026-12-19
+
+**Status** Accepted
+
 ## Numbering history
 
 Note: 0012–0014 originally collided with 0004, 0004, and 0006, respectively, and were renumbered by creation order during cleanup on 2026-09-03. Old numbers in historical commit messages and MR descriptions are no longer accurate. Similarly, the original 0024 (node network objects) was renumbered to 0030 on 2026-09-30 because it collided with the data-plane lane's 0024. Earlier references to “ADR 0024” meaning network objects were updated accordingly; “ADR 0024” in `CLAUDE.md` and `todo.md` refers to the data-plane lane. On 2026-12-13 the proposed 0141 (the node holds its own boundary when the server is compromised) and 0142 (tighter management-plane access) were withdrawn and moved out of the ADR directory as pending designs, to take new numbers when taken up; decisions 3 and 6 of 0142, on TOTP, are superseded by 0143. Numbers 0141 and 0142 are no longer used.
@@ -1447,5 +1455,7 @@ Note: 0012–0014 originally collided with 0004, 0004, and 0006, respectively, a
 <!-- translation-source-sha256: b9fee66a5c24bef17c6bcc50a4978a45341678b087c7b5ddf92b1d081ecb93f7 ## ADR 0153 -->
 
 <!-- translation-source-sha256: 4527dea2b795fe4a1e0784bf3228d0e21ce923f9f43d064a55ac9a4350258276 ## ADR 0154 -->
+
+<!-- translation-source-sha256: 5f6e43dfadf4f4d5ddb04cf27be4f1045dc6535da6425a39779fa2eeef1e7fb6 ## ADR 0155 -->
 
 <!-- translation-source-sha256: c4ad26c5ab5a9456bd4fa33953382dcce795d9f0a26d1bcb1e33b2e027c736a0 ## Numbering history -->

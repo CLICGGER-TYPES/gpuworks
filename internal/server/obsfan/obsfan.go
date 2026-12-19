@@ -16,6 +16,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/logstore"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
+	"gpuworks.ai/gpuworks/internal/server/obsreplica"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
 	"gpuworks.ai/gpuworks/internal/server/uxstore"
 )
@@ -43,6 +44,10 @@ type Reader struct {
 	// member alone (a single server).
 	Members memberdata.MemberList
 	Ask     Ask
+	// Replicas, when non-nil, reads local <dataDir>/obs-replicas/<originID>/
+	// shadow databases only for origins not answering as live members
+	// (ADR 0155).
+	Replicas *obsreplica.Pool
 }
 
 // Answer answers another member's question to module (LogsModule,

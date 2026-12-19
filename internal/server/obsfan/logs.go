@@ -10,6 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/logstore"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
+	"gpuworks.ai/gpuworks/internal/server/obsreplica"
 )
 
 // Entry is a log line and the member that keeps it. Its ID is a row of
@@ -88,8 +89,18 @@ func (r *Reader) SearchLogs(ctx context.Context, f logstore.Filter, cursor strin
 		limit = logstore.MaxLimit
 	}
 	f.CursorTS, f.CursorID, f.Limit = 0, 0, 0
+	members, plan := r.membersWithReplicas(obsreplica.StoreLogs)
+	readReplica := func(originID uint64, position *logPosition, lim int) (memberdata.MemberPage[logstore.Entry], bool, error) {
+		var page memberdata.MemberPage[logstore.Entry]
+		found, err := r.Replicas.WithLogs(originID, func(st logstore.Store) error {
+			var qErr error
+			page, qErr = searchStore(st, f, position, lim)
+			return qErr
+		})
+		return page, found, err
+	}
 	pages := memberdata.Pages[logstore.Entry]{
-		Members: r.Members,
+		Members: members,
 		Ask: func(ctx context.Context, m memberdata.Member, after json.RawMessage, limit int) (memberdata.MemberPage[logstore.Entry], error) {
 			var position *logPosition
 			if after != nil {
@@ -101,8 +112,17 @@ func (r *Reader) SearchLogs(ctx context.Context, f logstore.Filter, cursor strin
 			if m.Self {
 				return r.searchOwn(f, position, limit)
 			}
+			if originID, ok := plan.directOrigin(m.ID); ok {
+				page, _, err := readReplica(originID, position, limit)
+				return page, err
+			}
 			var page memberdata.MemberPage[logstore.Entry]
 			err := r.ask(ctx, m, LogsModule, logsQuestion{Op: opSearch, Filter: f, Limit: limit, After: position}, &page)
+			if err != nil && r.Replicas != nil && plan.allowFallback(m.ID) {
+				if fallback, found, fbErr := readReplica(m.ID, position, limit); found {
+					return fallback, fbErr
+				}
+			}
 			return page, err
 		},
 		Before: func(a, b logstore.Entry) bool { return a.TimeMS > b.TimeMS },
@@ -129,11 +149,15 @@ func (r *Reader) SearchLogs(ctx context.Context, f logstore.Filter, cursor strin
 
 // searchOwn is this member's page.
 func (r *Reader) searchOwn(f logstore.Filter, after *logPosition, limit int) (memberdata.MemberPage[logstore.Entry], error) {
+	return searchStore(r.Logs, f, after, limit)
+}
+
+func searchStore(st logstore.Store, f logstore.Filter, after *logPosition, limit int) (memberdata.MemberPage[logstore.Entry], error) {
 	if after != nil {
 		f.CursorTS, f.CursorID = after.TS, after.ID
 	}
 	f.Limit = limit
-	res, err := r.Logs.Search(f)
+	res, err := st.Search(f)
 	if err != nil {
 		return memberdata.MemberPage[logstore.Entry]{}, err
 	}
@@ -208,15 +232,37 @@ type histogramBefore struct {
 // adds the counts up. A member answers its buckets in rounds, newest first,
 // each round within AnswerLimit.
 func (r *Reader) HistogramLogs(ctx context.Context, f logstore.Filter, bucketMS int64) (HistogramResult, error) {
+	members, plan := r.membersWithReplicas(obsreplica.StoreLogs)
+	readReplica := func(originID uint64) (memberdata.Chunk[[]bucketWire], bool, error) {
+		var out []bucketWire
+		found, err := r.Replicas.WithLogs(originID, func(st logstore.Store) error {
+			buckets, qErr := st.Histogram(f, bucketMS)
+			if qErr != nil {
+				return qErr
+			}
+			out = bucketsWire(buckets)
+			return nil
+		})
+		return memberdata.Chunk[[]bucketWire]{Value: out}, found, err
+	}
 	collect := memberdata.Collect[[]bucketWire]{
-		Members: r.Members,
+		Members: members,
 		Ask: func(ctx context.Context, m memberdata.Member, before json.RawMessage) (memberdata.Chunk[[]bucketWire], error) {
 			if m.Self {
 				buckets, err := r.Logs.Histogram(f, bucketMS)
 				return memberdata.Chunk[[]bucketWire]{Value: bucketsWire(buckets)}, err
 			}
+			if originID, ok := plan.directOrigin(m.ID); ok {
+				chunk, _, err := readReplica(originID)
+				return chunk, err
+			}
 			var chunk memberdata.Chunk[[]bucketWire]
 			err := r.ask(ctx, m, LogsModule, logsQuestion{Op: opHistogram, Filter: f, BucketMS: bucketMS, Before: before}, &chunk)
+			if err != nil && len(before) == 0 && r.Replicas != nil && plan.allowFallback(m.ID) {
+				if fallback, found, fbErr := readReplica(m.ID); found {
+					return fallback, fbErr
+				}
+			}
 			return chunk, err
 		},
 		Merge: func(into *[]bucketWire, round []bucketWire) { *into = append(*into, round...) },
@@ -328,27 +374,58 @@ func (r *Reader) ContextLogs(ctx context.Context, member string, a LogAnchor) (W
 		}
 		return WindowResult{Entries: entriesOf(rows, member), MatchIndex: idx}, nil
 	}
-	if member == "" || r.Members == nil {
+	replicaContext := func(originID uint64) (WindowResult, bool, error) {
+		if r.Replicas == nil || originID == 0 {
+			return WindowResult{}, false, nil
+		}
+		var rows []logstore.Entry
+		var idx int
+		found, err := r.Replicas.WithLogs(originID, func(st logstore.Store) error {
+			var qErr error
+			rows, idx, qErr = st.Context(a.Instance, a.Node, a.TS, a.ID, a.Before, a.After)
+			return qErr
+		})
+		if !found || err != nil {
+			return WindowResult{}, found, err
+		}
+		return WindowResult{Entries: entriesOf(rows, member), MatchIndex: idx}, true, nil
+	}
+	if member == "" || (r.Members == nil && r.Replicas == nil) {
 		return own()
 	}
-	members, err := r.Members(ctx)
-	if err != nil {
-		return WindowResult{Coverage: memberdata.Coverage{Partial: true, Unavailable: []string{member}}, MatchIndex: -1, Entries: []Entry{}}, nil
+	if r.Members != nil {
+		members, err := r.Members(ctx)
+		if err != nil {
+			return WindowResult{Coverage: memberdata.Coverage{Partial: true, Unavailable: []string{member}}, MatchIndex: -1, Entries: []Entry{}}, nil
+		}
+		for _, m := range members {
+			if m.Name != member {
+				continue
+			}
+			if m.Self {
+				return own()
+			}
+			askCtx, cancel := context.WithTimeout(ctx, memberdata.DefaultWait)
+			defer cancel()
+			var window windowWire
+			if err := r.ask(askCtx, m, LogsModule, logsQuestion{Op: opContext, Anchor: &a}, &window); err == nil {
+				return WindowResult{Entries: entriesOf(window.Entries, member), MatchIndex: window.MatchIndex}, nil
+			}
+			if r.Replicas != nil && !obsreplica.IsRestoredOrigin(r.Replicas.DataDir(), m.ID) {
+				if res, found, fbErr := replicaContext(m.ID); found {
+					return res, fbErr
+				}
+			}
+			return WindowResult{Coverage: memberdata.Coverage{Partial: true, Unavailable: []string{member}}, MatchIndex: -1, Entries: []Entry{}}, nil
+		}
 	}
-	for _, m := range members {
-		if m.Name != member {
-			continue
+	if originID, ok := parseReplicaMemberName(member); ok {
+		if res, found, fbErr := replicaContext(originID); found {
+			return res, fbErr
 		}
-		if m.Self {
-			return own()
-		}
-		askCtx, cancel := context.WithTimeout(ctx, memberdata.DefaultWait)
-		defer cancel()
-		var window windowWire
-		if err := r.ask(askCtx, m, LogsModule, logsQuestion{Op: opContext, Anchor: &a}, &window); err != nil {
-			break
-		}
-		return WindowResult{Entries: entriesOf(window.Entries, member), MatchIndex: window.MatchIndex}, nil
+	}
+	if r.Members == nil {
+		return own()
 	}
 	return WindowResult{Coverage: memberdata.Coverage{Partial: true, Unavailable: []string{member}}, MatchIndex: -1, Entries: []Entry{}}, nil
 }

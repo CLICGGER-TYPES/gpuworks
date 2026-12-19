@@ -172,7 +172,11 @@ func (a *App) openRequestSinks(readPrivateHosts func() []string) error {
 	// check exempts this one ux.db argument from
 	// member_local_reads_outside_fanout (scripts/arch-constraints.md).
 	ctx := context.Background()
-	raise, err := readyDataFiles(ctx, a.store, a.log, dataFile{"ux.db", a.obs.UX()}, dataFile{"stats.db", a.ops.stats})
+	replicaUX, err := replicaUXDataFiles(a.obs.replicas)
+	if err != nil {
+		return err
+	}
+	raise, err := readyDataFiles(ctx, a.store, a.log, dataFile{"ux.db", a.obs.UX()}, dataFile{"stats.db", a.ops.stats}, replicaUX)
 	if err != nil {
 		return err
 	}

@@ -258,6 +258,9 @@ func RestoreClusterMember(ctx context.Context, cfg Config, archive string, optio
 	if err := os.Rename(target.Dir, filepath.Join(data, name+".dqlite")); err != nil {
 		return result, err
 	}
+	if err := restoreClusterObservability(ctx, manifest, unpacked, data, generation); err != nil {
+		return result, err
+	}
 	if err := syncAddressActivationTree(ctx, data); err != nil {
 		return result, err
 	}

@@ -222,6 +222,7 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 		}
 	} else {
 		registerClusterDiagnostics(router, bundle, requests, a.cfg, log)
+		registerClusterObservabilitySnapshot(router, bundle, requests, a.cfg, log)
 		registerClosedMemberExtensions(router, bundle, requests, a.cfg, log)
 	}
 	registerEnrollmentMaterialReceiver(router, bundle, st, receiver, requests)

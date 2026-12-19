@@ -305,6 +305,9 @@ func (s *Store) sync(retain bool) error {
 // fill reads the log right after, and tests in place of the flush ticker.
 func (s *Store) Sync() error { return s.sync(false) }
 
+// RetainNow drains pending writes and runs a retention pass synchronously.
+func (s *Store) RetainNow() error { return s.sync(true) }
+
 // Tenancy is the main database's highest tenancy version this file has been
 // written under, 0 before a server recorded one (RaiseTenancy).
 func (s *Store) Tenancy() (int, error) { return sqliteutil.ReadTenancy(s.writer) }

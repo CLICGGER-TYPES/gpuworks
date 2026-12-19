@@ -1154,6 +1154,14 @@ callable 模板可在 `api.routes` 声明自带接口（`name`/`path`/`upstream`
 
 **状态** 已接受
 
+## ADR 0155
+
+控制面集群观测数据库（`metrics.db`、`logs.db`、`ux.db`、`stats.db`）的持久化与备份恢复：第一层采用按来源隔离的影子库（`obs-replicas/<origin>/`）环形双副本增量游标同步与仅回退扇出读取（在线成员应答时零重复计数），第二层 `stats.db` 保留在成员本地并在恢复与补齐时确定性合并；集群备份升级为默认开启的 v2 归档（`--exclude-observability` 可关闭，默认 4 GiB 上限，优先级 `stats` → `ux` → `metrics` → `logs`），通过注册监听 `POST /_cluster/observability/snapshot` 执行带磁盘余量检查的在线 `VACUUM INTO`，缺失项以非致命 `MissingObservability` 记录；恢复时本成员回主库、他成员落 `obs-replicas/`、`stats.db` 合并、`readyDataFiles` 同步检查副本 `ux.db`；副本存储余量严格从属于 dqlite 与主库（修订 0120 决策 4.1）
+
+[决策原文](0155-observability-durability-and-backup.md) · 2026-12-19
+
+**状态** 已接受
+
 ## 编号沿革
 
 说明：0012–0014 原分别与 0004、0004、0006 撞号，2026-09-03 整理时按创建顺序重新编号；历史提交信息与 MR 描述中的旧编号不再准确。原 0024（节点网络对象）同理，因与数据面 lane 的 0024 撞号，2026-09-30 改为 0030；此前引用「ADR 0024」指网络对象的文字已随之更新，`CLAUDE.md` 与 `todo.md` 中的「ADR 0024」指数据面 lane。2026-12-13 撤回了提议中的 0141（server 失守时节点守住自己的边界）与 0142（管理面的访问收紧），两份作为待办设计移出 ADR 目录，推进时另取新编号；0142 关于 TOTP 的决策 3 与 6 由 0143 取代。0141、0142 号不再使用。

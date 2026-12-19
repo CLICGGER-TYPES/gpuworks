@@ -24,8 +24,9 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
-// ClusterBackupFormat is the archive layout this executable writes and reads.
-const ClusterBackupFormat = 1
+// ClusterBackupFormat is the archive layout this executable writes; formats
+// clusterBackupMinFormat through ClusterBackupFormat are read.
+const ClusterBackupFormat = 2
 
 // clusterBackupManifestName is the first entry of every archive.
 const clusterBackupManifestName = "manifest.json"
@@ -96,26 +97,27 @@ type ClusterBackupMissingMaterial struct {
 // that wrote the archive, which during an upgrade is ahead of the schema;
 // Migrations says which schema the image has.
 type ClusterBackupManifest struct {
-	Format             int                            `json:"format"`
-	CreatedAt          time.Time                      `json:"created_at"`
-	Release            string                         `json:"release"`
-	ClusterID          string                         `json:"cluster_id"`
-	CAFingerprint      string                         `json:"ca_fingerprint"`
-	Protocol           uint                           `json:"protocol"`
-	StorageTier        string                         `json:"storage_tier"`
-	MemberAddress      string                         `json:"member_address"`
-	MemberKey          string                         `json:"member_key"`
-	EnrollmentListen   string                         `json:"enrollment_listen"`
-	EnrollmentURL      string                         `json:"enrollment_url"`
-	Members            []ClusterBackupMember          `json:"members"`
-	Term               uint64                         `json:"term"`
-	IndexFrom          uint64                         `json:"index_from"`
-	IndexTo            uint64                         `json:"index_to"`
-	Migrations         []int                          `json:"migrations"`
-	ExtensionMigration map[string][]int               `json:"extension_migrations,omitempty"`
-	Files              []ClusterBackupFile            `json:"files"`
-	Excluded           []string                       `json:"excluded"`
-	MissingMaterials   []ClusterBackupMissingMaterial `json:"missing_materials,omitempty"`
+	Format               int                                 `json:"format"`
+	CreatedAt            time.Time                           `json:"created_at"`
+	Release              string                              `json:"release"`
+	ClusterID            string                              `json:"cluster_id"`
+	CAFingerprint        string                              `json:"ca_fingerprint"`
+	Protocol             uint                                `json:"protocol"`
+	StorageTier          string                              `json:"storage_tier"`
+	MemberAddress        string                              `json:"member_address"`
+	MemberKey            string                              `json:"member_key"`
+	EnrollmentListen     string                              `json:"enrollment_listen"`
+	EnrollmentURL        string                              `json:"enrollment_url"`
+	Members              []ClusterBackupMember               `json:"members"`
+	Term                 uint64                              `json:"term"`
+	IndexFrom            uint64                              `json:"index_from"`
+	IndexTo              uint64                              `json:"index_to"`
+	Migrations           []int                               `json:"migrations"`
+	ExtensionMigration   map[string][]int                    `json:"extension_migrations,omitempty"`
+	Files                []ClusterBackupFile                 `json:"files"`
+	Excluded             []string                            `json:"excluded"`
+	MissingMaterials     []ClusterBackupMissingMaterial      `json:"missing_materials,omitempty"`
+	MissingObservability []ClusterBackupMissingObservability `json:"missing_observability,omitempty"`
 }
 
 // ClusterBackup is an archive on disk and what its manifest says.
@@ -152,6 +154,9 @@ func validClusterBackupName(name string) bool {
 		if name == "data/"+file {
 			return true
 		}
+	}
+	if _, _, ok := parseClusterBackupObservabilityName(name); ok {
+		return true
 	}
 	return false
 }
@@ -453,8 +458,8 @@ func readClusterBackup(archive, dir string) (backup ClusterBackup, resultErr err
 
 func validateClusterBackupManifest(manifest ClusterBackupManifest) error {
 	fail := func(reason string) error { return fmt.Errorf("%w: manifest: %s", ErrClusterBackupInvalid, reason) }
-	if manifest.Format != ClusterBackupFormat {
-		return fail(fmt.Sprintf("format %d, this executable reads format %d", manifest.Format, ClusterBackupFormat))
+	if manifest.Format < clusterBackupMinFormat || manifest.Format > ClusterBackupFormat {
+		return fail(fmt.Sprintf("format %d, this executable reads formats %d..%d", manifest.Format, clusterBackupMinFormat, ClusterBackupFormat))
 	}
 	if manifest.CreatedAt.IsZero() || manifest.ClusterID == "" || manifest.CAFingerprint == "" || manifest.MemberAddress == "" || manifest.MemberKey == "" || manifest.EnrollmentListen == "" {
 		return fail("the cluster or member identity is incomplete")
@@ -495,7 +500,7 @@ func validateClusterBackupManifest(manifest ClusterBackupManifest) error {
 		}
 		seenMissing[missing] = true
 	}
-	return nil
+	return validateClusterBackupObservability(manifest)
 }
 
 // clusterBackupStamp is the fixed-width time in an archive's name, so names

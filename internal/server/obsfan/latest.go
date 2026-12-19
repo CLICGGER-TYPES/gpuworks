@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
+	"gpuworks.ai/gpuworks/internal/server/obsreplica"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
 )
 
@@ -32,15 +33,34 @@ func (r *Reader) LatestMetrics(ctx context.Context, metric string, matchers map[
 	if len(asOfMS) > 0 {
 		asOf = &asOfMS[0]
 	}
+	members, plan := r.membersWithReplicas(obsreplica.StoreMetrics)
+	readReplica := func(originID uint64) (memberdata.Chunk[[]latestWire], bool, error) {
+		var pts []latestWire
+		found, err := r.Replicas.WithMetrics(originID, func(st tsdb.Store) error {
+			var qErr error
+			pts, qErr = latestFrom(st, metric, matchers, sinceMS, asOf)
+			return qErr
+		})
+		return memberdata.Chunk[[]latestWire]{Value: pts}, found, err
+	}
 	collect := memberdata.Collect[[]latestWire]{
-		Members: r.Members,
+		Members: members,
 		Ask: func(ctx context.Context, m memberdata.Member, after json.RawMessage) (memberdata.Chunk[[]latestWire], error) {
 			if m.Self {
 				points, err := r.latestOwn(metric, matchers, sinceMS, asOf)
 				return memberdata.Chunk[[]latestWire]{Value: points}, err
 			}
+			if originID, ok := plan.directOrigin(m.ID); ok {
+				chunk, _, err := readReplica(originID)
+				return chunk, err
+			}
 			var chunk memberdata.Chunk[[]latestWire]
 			err := r.ask(ctx, m, MetricsModule, metricsQuestion{Op: opLatest, Metric: metric, Matchers: matchers, StartMS: sinceMS, AsOfMS: asOf, AfterKey: after}, &chunk)
+			if err != nil && len(after) == 0 && r.Replicas != nil && plan.allowFallback(m.ID) {
+				if fallback, found, fbErr := readReplica(m.ID); found {
+					return fallback, fbErr
+				}
+			}
 			return chunk, err
 		},
 		Merge: func(into *[]latestWire, round []latestWire) { *into = append(*into, round...) },
@@ -53,12 +73,16 @@ func (r *Reader) LatestMetrics(ctx context.Context, metric string, matchers map[
 }
 
 func (r *Reader) latestOwn(metric string, matchers map[string]string, sinceMS int64, asOf *int64) ([]latestWire, error) {
+	return latestFrom(r.Metrics, metric, matchers, sinceMS, asOf)
+}
+
+func latestFrom(st tsdb.Store, metric string, matchers map[string]string, sinceMS int64, asOf *int64) ([]latestWire, error) {
 	var points []tsdb.LatestPoint
 	var err error
 	if asOf != nil {
-		points, err = r.Metrics.QueryLatest(metric, matchers, sinceMS, *asOf)
+		points, err = st.QueryLatest(metric, matchers, sinceMS, *asOf)
 	} else {
-		points, err = r.Metrics.QueryLatest(metric, matchers, sinceMS)
+		points, err = st.QueryLatest(metric, matchers, sinceMS)
 	}
 	if err != nil {
 		return nil, err

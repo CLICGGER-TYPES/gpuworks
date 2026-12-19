@@ -288,6 +288,8 @@ var registry = []Path{
 		Reason: "metric samples stay on the member that received them; queries ask every member (ADR 0120 decision 4)"},
 	{Name: "ux.db", Kind: KindMemberLocalFanOut,
 		Reason: "request records stay on the member that received them; pages ask every member (ADR 0120 decision 4)"},
+	{Name: "obs-replicas/", Kind: KindMemberLocalFanOut,
+		Reason: "per-origin shadow replicas of peer members' metrics.db, logs.db and ux.db (restored from cluster backups or replicated from peers); obsfan reads them only when the origin is not answering as a live member (ADR 0155)"},
 
 	// This member only.
 	{Name: "gpuworks.db", Kind: KindMemberLocalByDesign,

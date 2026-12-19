@@ -163,3 +163,12 @@ func applySchemaMigration(db *sql.DB, m schemaMigration) error {
 	}
 	return tx.Commit()
 }
+
+// Empty reports whether the store holds no metric samples.
+func (s *sqliteStore) Empty() (bool, error) {
+	var exists int
+	if err := s.reader.QueryRow(`SELECT EXISTS(SELECT 1 FROM samples LIMIT 1)`).Scan(&exists); err != nil {
+		return false, err
+	}
+	return exists == 0, nil
+}
