@@ -473,13 +473,15 @@ func (f *memberForward) observeLeaderOnce(ctx context.Context) {
 	if f.leader == nil || f.dropIfNodeLost() {
 		return
 	}
+	f.dropIfSessionHoldExpired()
 	seq := f.attempts.Add(1)
 	attempt, cancel := context.WithTimeout(ctx, memberLeaderObserveTimeout)
 	leader, err := f.leader(attempt)
 	cancel()
 	if f.dropIfNodeLost() || err != nil || leader == 0 {
 		// No answer says nothing about who leads; the last observation
-		// simply ages out.
+		// simply ages out, and a former leader past its hold drops sessions.
+		f.dropIfSessionHoldExpired()
 		return
 	}
 	now := time.Now()

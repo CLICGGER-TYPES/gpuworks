@@ -39,17 +39,19 @@ import (
 // own network, where 3 s without an answer is a slow uplink as often as a
 // dead one, and the yamux keepalive stays its judge.
 //
-// One direct lane is checked all the same: on a cluster member, the current
-// lane, whichever way the session's control connection came (directly,
-// through the member's own in-process relay, or relayed by another member).
-// Without it a cut between the leader and the agent holds every request on
-// the lane until the session's keepalive ends the session, 30-40 s, while a
-// forwarded lane answers within 5 s; which member the agent reaches is the
-// entry's choice, not the user's (ADR 0110 decision 10.8, GWKS-820; the
-// relayed control connection since 2026-12-08, GWKS-783). It counts only the pong and the bytes the lane
-// delivers, not the peer's kernel: behind a proxy entry the peer is the proxy,
-// which keeps acknowledging after the agent's side of it is cut. An agent
-// stalled for a few seconds loses its lane, and redials when it resumes.
+// Direct lanes on a cluster member are checked all the same — both while
+// current and while retiring (lane_retire.go) — whichever way the session's
+// control connection came (directly, through the member's own in-process
+// relay, or relayed by another member). Without it a cut between the leader
+// and the agent holds every request on the lane until the session's keepalive
+// ends the lane, 30-40 s, while a forwarded lane answers within 5 s; which
+// member the agent reaches is the entry's choice, not the user's (ADR 0110
+// decision 10.8, GWKS-820; the relayed control connection since 2026-12-08,
+// GWKS-783; direct retiring lanes, GWKS-885). It counts only the pong and the
+// bytes the lane delivers, not the peer's kernel: behind a proxy entry the
+// peer is the proxy, which keeps acknowledging after the agent's side of it is
+// cut. An agent stalled for a few seconds loses its lane, and redials when it
+// resumes.
 //
 // No value is stretched by the storage tier: no storage is on the path.
 
@@ -86,8 +88,9 @@ const (
 	// checkCurrentLane is a session's current data lane that another member
 	// forwards (watchCurrentLane).
 	checkCurrentLane livenessCheck = "current_lane"
-	// checkRetiringLane is a retiring data lane that another member forwards
-	// (drainRetiredLane).
+	// checkRetiringLane is a retiring data lane that another member forwards,
+	// or a retiring direct data lane on a cluster member (drainRetiredLane,
+	// GWKS-885).
 	checkRetiringLane livenessCheck = "retiring_lane"
 	// checkDirectLane is a session's current data lane that reached this
 	// cluster member directly (watchCurrentLane, ADR 0110 decision 10.8).
