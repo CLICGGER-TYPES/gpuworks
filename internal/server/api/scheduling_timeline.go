@@ -189,6 +189,7 @@ func (a *apiHandlers) residencyTimeline(ctx context.Context, uuids []string, rng
 // only those instances: their awake and present time from the same segments,
 // their yields and wakes from the scheduling activity's counts of the nodes.
 func (a *apiHandlers) fillTimeline(ctx context.Context, out dto.SchedulingTimeline, nodeUUIDs []string, cards map[uint]map[int]*timelineCard, insts []store.ResidencyInstance, events map[string][]store.ResidencyEvent, from, to time.Time) (dto.SchedulingTimeline, error) {
+	store.NormalizeResidencyEvents(events, to)
 	type derived struct {
 		inst store.ResidencyInstance
 		segs []store.ResidencySegment

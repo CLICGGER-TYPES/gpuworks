@@ -134,10 +134,19 @@ func DeriveResidency(inst ResidencyInstance, events []ResidencyEvent, from, to t
 		m = residencyMachine{alive: true, state: inst.State, phase: inst.Phase, level: inst.SleepLevel}
 	}
 	var out []ResidencySegment
+	eff := normalizeResidencyTimes(events)
 	start := from
 	if inst.Live && inst.Start.After(from) {
-		// A live instance holds nothing before its row exists.
+		// A live instance holds nothing before its row exists, unless a
+		// forward clock jump stamped its creation ahead of a subsequent
+		// event's normalized time.
 		start = inst.Start
+		if len(eff) > 0 && eff[0].Before(start) {
+			start = eff[0]
+			if start.Before(from) {
+				start = from
+			}
+		}
 	}
 	emit := func(until time.Time) {
 		if !until.After(start) {
@@ -153,8 +162,8 @@ func DeriveResidency(inst ResidencyInstance, events []ResidencyEvent, from, to t
 		}
 		out = append(out, ResidencySegment{DeploymentID: inst.DeploymentID, Instance: inst.UUID, State: state, Level: level, From: start, To: until})
 	}
-	for _, ev := range events {
-		at := ev.At
+	for i, ev := range events {
+		at := eff[i]
 		if at.Before(from) {
 			at = from
 		}
@@ -169,6 +178,96 @@ func DeriveResidency(inst ResidencyInstance, events []ResidencyEvent, from, to t
 	}
 	emit(to)
 	return out
+}
+
+// normalizeResidencyTimes clamps each event's timestamp to be no later than
+// any causally subsequent event (higher id), via a suffix-minimum pass. When
+// wall clocks are monotonic every timestamp is unchanged; after a forward
+// clock jump and rollback, fast-clock events cannot sort past later real-time
+// events or abort DeriveResidency early.
+func normalizeResidencyTimes(events []ResidencyEvent) []time.Time {
+	if len(events) == 0 {
+		return nil
+	}
+	eff := make([]time.Time, len(events))
+	minAt := events[len(events)-1].At
+	eff[len(events)-1] = minAt
+	for i := len(events) - 2; i >= 0; i-- {
+		if events[i].At.Before(minAt) {
+			minAt = events[i].At
+		}
+		eff[i] = minAt
+	}
+	return eff
+}
+
+// NormalizeResidencyEvents makes every instance's event timestamps monotonic
+// in id order via a per-instance suffix-minimum pass, and when ceiling is
+// non-zero (the end of the queried window), clamps any fast-clock event whose
+// timestamp lies after ceiling down to the earliest causally subsequent
+// timestamp at or before ceiling (or ceiling itself). Past timestamps
+// (<= ceiling) on independent instances are never clamped against each other.
+func NormalizeResidencyEvents(events map[string][]ResidencyEvent, ceiling time.Time) {
+	// Step 1: per-instance suffix-minimum in id order.
+	hasFuture := false
+	for uuid, list := range events {
+		if len(list) == 0 {
+			continue
+		}
+		minAt := list[len(list)-1].At
+		for i := len(list) - 2; i >= 0; i-- {
+			if list[i].At.Before(minAt) {
+				minAt = list[i].At
+			} else if list[i].At.After(minAt) {
+				list[i].At = minAt
+			}
+		}
+		if !ceiling.IsZero() && list[len(list)-1].At.After(ceiling) {
+			hasFuture = true
+		}
+		events[uuid] = list
+	}
+	if ceiling.IsZero() || !hasFuture {
+		return
+	}
+	// Step 2: only for events still stamped after ceiling (e.g. a trailing
+	// fast-clock event on an instance that has not yet written a post-rollback
+	// event), clamp to the earliest timestamp among causally later ids across
+	// all instances, capped at ceiling.
+	type ref struct {
+		uuid string
+		idx  int
+		id   uint
+	}
+	total := 0
+	for _, list := range events {
+		total += len(list)
+	}
+	order := make([]ref, 0, total)
+	for uuid, list := range events {
+		for i := range list {
+			order = append(order, ref{uuid: uuid, idx: i, id: list[i].ID})
+		}
+	}
+	sort.Slice(order, func(i, j int) bool {
+		if order[i].id != order[j].id {
+			return order[i].id < order[j].id
+		}
+		if order[i].uuid != order[j].uuid {
+			return order[i].uuid < order[j].uuid
+		}
+		return order[i].idx < order[j].idx
+	})
+	minAt := ceiling
+	for i := len(order) - 1; i >= 0; i-- {
+		r := order[i]
+		at := events[r.uuid][r.idx].At
+		if at.After(ceiling) {
+			events[r.uuid][r.idx].At = minAt
+		} else if at.Before(minAt) {
+			minAt = at
+		}
+	}
 }
 
 // SortResidencyEvents puts events in id order, the order they happened in.

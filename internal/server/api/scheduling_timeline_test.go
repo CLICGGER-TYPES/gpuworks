@@ -373,3 +373,86 @@ func TestSharingStatsSayWhereEachDeploymentIs(t *testing.T) {
 		t.Fatalf("cards = %s", line)
 	}
 }
+
+func TestSchedulingTimelineClockJumpForwardThenBackHasNoFalseSimultaneousAwake(t *testing.T) {
+	r := newTimelineRig(t)
+	// Put both inst-shared and a second deployment's instance on card 0.
+	peer := &store.Instance{
+		TenantID: store.DefaultTenantID, UUID: "inst-peer", DeploymentID: r.plain.ID,
+		NodeID: r.node.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: r.t0.Add(-time.Hour),
+	}
+	if err := r.st.DB().Create(peer).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	putAt := func(uuid string, dep uint, kind, code string, when time.Time, data string) {
+		t.Helper()
+		if err := r.st.DB().Create(&store.InstanceEvent{InstanceUUID: uuid, DeploymentID: dep, Kind: kind, Code: code, Data: data, CreatedAt: when}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	running := `{"state":"running","phase":""}`
+	sleepL1 := `{"result":"applied","level":1}`
+	wakeL0 := `{"result":"applied","level":0}`
+
+	// Baseline: inst-shared awake, inst-peer asleep.
+	putAt("inst-shared", r.shared.ID, "state", "INSTANCE_STATUS_UPDATED", now.Add(-10*time.Minute), running)
+	putAt("inst-shared", r.shared.ID, "sleep", "INSTANCE_SLEEP_RESULT", now.Add(-10*time.Minute), wakeL0)
+	putAt("inst-peer", r.plain.ID, "state", "INSTANCE_STATUS_UPDATED", now.Add(-10*time.Minute), running)
+	putAt("inst-peer", r.plain.ID, "sleep", "INSTANCE_SLEEP_RESULT", now.Add(-10*time.Minute), sleepL1)
+
+	// Leader clock jumped +300 s forward: stamped in the future relative to now.
+	putAt("inst-shared", r.shared.ID, "sleep", "INSTANCE_SLEEP_RESULT", now.Add(240*time.Second), sleepL1)
+	putAt("inst-peer", r.plain.ID, "sleep", "INSTANCE_SLEEP_RESULT", now.Add(240*time.Second), wakeL0)
+
+	// Leader clock jumped back to real time: peer sleeps, shared wakes at now-30s.
+	putAt("inst-peer", r.plain.ID, "sleep", "INSTANCE_SLEEP_RESULT", now.Add(-30*time.Second), sleepL1)
+	putAt("inst-shared", r.shared.ID, "sleep", "INSTANCE_SLEEP_RESULT", now.Add(-30*time.Second), wakeL0)
+
+	status, body := r.get("?node=" + r.node.UUID + "&window=15m")
+	if status != http.StatusOK {
+		t.Fatalf("timeline = %d %s", status, body)
+	}
+	var got dto.SchedulingTimeline
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Nodes) != 1 || len(got.Nodes[0].GPUs) == 0 {
+		t.Fatalf("unexpected nodes = %+v", got.Nodes)
+	}
+	segs := got.Nodes[0].GPUs[0].Segments
+	var sharedAwake, peerAwake []dto.TimelineSegment
+	var sharedLatest, peerLatest string
+	for _, s := range segs {
+		switch s.Instance {
+		case "inst-shared":
+			sharedLatest = s.State
+			if s.State == "awake" {
+				sharedAwake = append(sharedAwake, s)
+			}
+		case "inst-peer":
+			peerLatest = s.State
+			if s.State == "awake" {
+				peerAwake = append(peerAwake, s)
+			}
+		}
+	}
+	for _, sa := range sharedAwake {
+		for _, pa := range peerAwake {
+			start := sa.From
+			if pa.From.After(start) {
+				start = pa.From
+			}
+			end := sa.To
+			if pa.To.Before(end) {
+				end = pa.To
+			}
+			if end.After(start) {
+				t.Fatalf("card 0 shows simultaneous awake [%s, %s]: shared=%+v peer=%+v", start, end, sa, pa)
+			}
+		}
+	}
+	if sharedLatest != "awake" || peerLatest != "asleep" {
+		t.Fatalf("latest states = shared:%q peer:%q, want awake / asleep; segs=%+v", sharedLatest, peerLatest, segs)
+	}
+}

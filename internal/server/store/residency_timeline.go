@@ -53,11 +53,20 @@ func (s *Store) ResidencyWindowStart(since time.Time) (uint, bool, error) {
 	return rows[0].ID, true, nil
 }
 
-// ResidencyWindowEnd is the id of the first event at or after until, and
-// whether there is one: the events of a window that ended at until are those
-// before it. Like ResidencyWindowStart it is one seek of the created_at index.
+// ResidencyWindowEnd is the exclusive upper event id for a window ending at
+// until: one past LastEventIDBefore(until), so a forward leader clock jump
+// followed by a rollback cannot cut off later-id events written before until.
+// When no event precedes until, it falls back to ResidencyWindowStart(until)
+// so an empty past window still bounds id < endID.
 func (s *Store) ResidencyWindowEnd(until time.Time) (uint, bool, error) {
-	return s.ResidencyWindowStart(until)
+	lastID, err := s.LastEventIDBefore(until)
+	if err != nil {
+		return 0, false, err
+	}
+	if lastID == 0 {
+		return s.ResidencyWindowStart(until)
+	}
+	return lastID + 1, true, nil
 }
 
 // residencyBoundaryQuery reads the first event at or after since by the
@@ -180,6 +189,22 @@ func (s *Store) residencyInputs(since, until time.Time, where string, ids []uint
 		} else if found {
 			endID = id
 		}
+		// When until falls inside a forward clock jump wider than eventClockSkew,
+		// LastEventIDBefore(until) can land on an earlier fast-clock row whose id
+		// precedes firstID. Recover the highest id inside [since, until) over the
+		// covering idx_instance_events_created_at index; a genuinely quiet window
+		// has no rows in [since, until) (maxID == 0) and stays empty.
+		if endID > 0 && endID <= firstID && since.Before(until) {
+			var maxID uint
+			if err := acrossTenants(db).db.Model(&InstanceEvent{}).Select("COALESCE(MAX(id), 0)").
+				Where("created_at >= ? AND created_at < ?", since.UTC(), until.UTC()).
+				Scan(&maxID).Error; err != nil {
+				return nil, nil, err
+			}
+			if maxID >= firstID {
+				endID = maxID + 1
+			}
+		}
 	}
 	var rows []Instance
 	if err := acrossTenants(db).db.Select("ID", "UUID", "DeploymentID", "NodeID", "State", "Phase", "SleepLevel", "GPUIndexes", "CreatedAt", "Headless", "DistGroup", "DistAttempt").
@@ -222,7 +247,7 @@ func (s *Store) residencyInputs(since, until time.Time, where string, ids []uint
 	for _, inst := range insts {
 		sources[inst.EventsOf()] = true
 	}
-	events, err := s.residencyEvents(sources, firstID, endID, haveWindow)
+	events, err := s.residencyEvents(sources, firstID, endID, haveWindow, since, until)
 	return insts, events, err
 }
 
@@ -282,7 +307,7 @@ func (s *Store) residencyFollowers(rows []Instance, insts []ResidencyInstance) e
 // residencyEvents reads each source instance's events: the newest before the
 // window (state and sleep level), then those inside it (before endID, when
 // not 0), in id order.
-func (s *Store) residencyEvents(sources map[string]bool, firstID, endID uint, haveWindow bool) (map[string][]ResidencyEvent, error) {
+func (s *Store) residencyEvents(sources map[string]bool, firstID, endID uint, haveWindow bool, since, until time.Time) (map[string][]ResidencyEvent, error) {
 	db := s.reader()
 	out := map[string][]ResidencyEvent{}
 	uuids := make([]string, 0, len(sources))
@@ -290,6 +315,15 @@ func (s *Store) residencyEvents(sources map[string]bool, firstID, endID uint, ha
 		if uuid != "" {
 			uuids = append(uuids, uuid)
 		}
+	}
+	priorTime := func(ev ResidencyEvent) ResidencyEvent {
+		// Prior events (id < firstID) describe the state entering the window;
+		// if a forward clock jump stamped one ahead of since, clamp it back to
+		// since so DeriveResidency applies it at the window's start.
+		if !since.IsZero() && ev.At.After(since) {
+			ev.At = since.UTC()
+		}
+		return ev
 	}
 	for start := 0; start < len(uuids); start += residencyEventChunk {
 		chunk := uuids[start:min(start+residencyEventChunk, len(uuids))]
@@ -301,7 +335,7 @@ func (s *Store) residencyEvents(sources map[string]bool, firstID, endID uint, ha
 			return nil, err
 		}
 		for _, row := range state {
-			out[row.InstanceUUID] = append(out[row.InstanceUUID], decodeResidencyEvent(row))
+			out[row.InstanceUUID] = append(out[row.InstanceUUID], priorTime(decodeResidencyEvent(row)))
 		}
 		// Newest first, so each instance keeps its newest sleep result that applied.
 		sort.Slice(sleeps, func(i, j int) bool { return sleeps[i].ID > sleeps[j].ID })
@@ -311,7 +345,7 @@ func (s *Store) residencyEvents(sources map[string]bool, firstID, endID uint, ha
 				continue
 			}
 			if ev := decodeResidencyEvent(row); ev.Result == "applied" {
-				out[row.InstanceUUID] = append(out[row.InstanceUUID], ev)
+				out[row.InstanceUUID] = append(out[row.InstanceUUID], priorTime(ev))
 				took[row.InstanceUUID] = true
 			}
 		}
@@ -331,5 +365,6 @@ func (s *Store) residencyEvents(sources map[string]bool, firstID, endID uint, ha
 	for uuid := range out {
 		SortResidencyEvents(out[uuid])
 	}
+	NormalizeResidencyEvents(out, until)
 	return out, nil
 }
