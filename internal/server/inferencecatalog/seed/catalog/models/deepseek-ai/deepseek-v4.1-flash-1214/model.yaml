@@ -1448,8 +1448,8 @@ specs:
 # Keep the 1214 Engram tables in host memory. The BW DeepGEMM binaries
 # cannot launch mega_mhc on this generation.
 - name: w4a8-sglang-hygon-k100ai-tp8-dspark
-  display_name_zh_cn: 海光 K100 AI · W4A8 · 8 卡 · Engram 卸载 · DSPARK
-  display_name_en: Hygon K100 AI · W4A8 · 8 cards · Engram offload · DSPARK
+  display_name_zh_cn: K100 AI · W4A8 · 8 卡 · Engram 卸载 · DSPARK
+  display_name_en: K100 AI · W4A8 · 8 cards · Engram offload · DSPARK
   scenario: balanced
   engine: sglang
   image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.18-r1
@@ -1487,7 +1487,6 @@ specs:
   - auto
   - --trust-remote-code
   - --enable-metrics
-  - --disable-radix-cache
   - --mem-fraction-static
   - '0.87'
   - --dist-timeout
@@ -1516,11 +1515,6 @@ specs:
   - none
   - --speculative-moe-runner-backend
   - triton
-  performance_tradeoffs:
-  - param: --disable-radix-cache
-    reason: task_type
-    detail_zh: 面向前缀互不相同的长文请求。每次完整计算输入，避免复用预热请求的 KV。共享长前缀的多轮对话会重复预填充，首字延迟可能增加。
-    detail_en: This recipe targets independent long documents. Each request processes its full input without reusing warm-up KV entries. Repeated chat prefixes incur extra prefill work and may increase time to first token.
   env:
     SGLANG_OPT_SWIGLU_CLAMP_FUSION: 'false'
     SGLANG_USE_AITER: '0'
@@ -1552,48 +1546,17 @@ specs:
     GPUWORKS_K100_WO_A: '1'
     GPUWORKS_K100_ROUTE_GEMV: '1'
     GPUWORKS_K100_LIGHTOP_MM: '1'
-  entrypoint:
-  - /bin/sh
-  - -c
-  - |-
-    set -eu
-    # Use SGLang's shared HSA IPC tables under Docker's default NUMA policy.
-    # Only use the compatibility path when get_mempolicy is denied.
-    PYTHONPATH="$(python -B - <<'PY'
-    import ctypes, errno, hashlib, os, shutil, tempfile
-    from pathlib import Path
-    from importlib.util import find_spec
-    lib = ctypes.CDLL("libnuma.so.1", use_errno=True)
-    mode = ctypes.c_int()
-    original = os.environ.get("PYTHONPATH", "")
-    if lib.get_mempolicy(ctypes.byref(mode), None, 0, None, 0) == 0:
-        print(original)
-    elif ctypes.get_errno() in (errno.EPERM, errno.EACCES):
-        src = Path(find_spec("sglang").origin).parent
-        rel = "srt/utils/host_shared_memory.py"
-        code = (src / rel).read_bytes()
-        if hashlib.sha256(code).hexdigest() != "e9dab99176a4ff05e1bd689b66e11231c650f32b6937674bbb2ec4b519403904":
-            raise RuntimeError("unexpected SGLang HSA IPC allocator version")
-        root = Path(os.environ.get("TMPDIR") or "/tmp")
-        root.mkdir(parents=True, exist_ok=True)
-        overlay = Path(tempfile.mkdtemp(prefix="k100-engram-", dir=root))
-        shutil.copytree(src, overlay / "sglang", symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
-        text = code.decode().replace("self.policy = _NumaPolicy()", "self.policy = None  # Use the host default policy for HSA IPC.")
-        text = text.replace("return self.policy.nodes", "return []")
-        text = text.replace("with self.policy.interleave(self.nodes):", "from contextlib import nullcontext\n        with nullcontext():")
-        text = text.replace("self.span, _HIP_HOST_MALLOC_NUMA_USER", "self.span, 0")
-        compile(text, rel, "exec")
-        (overlay / "sglang" / rel).write_text(text)
-        print(str(overlay) + (os.pathsep + original if original else ""))
-    else:
-        raise OSError(ctypes.get_errno(), "get_mempolicy")
-    PY
-    )"
-    export PYTHONPATH
-    exec python -m sglang.launch_server "$@"
-  - k100-sglang
+  assets:
+  - file: assets/k100-engram.tar.gz
+    sha256: 0e6a1e51a88f24d56edacb39bb317adf53f4671ddb8e4df1e52ddf5f443c538b
+    size_bytes: 1159
+    unpack_to: /opt/gpuworks/k100-engram
   pre_start_script: |
     . /opt/hyhal/env.sh
+    overlay=$(python -B /opt/gpuworks/k100-engram/prepare_engram.py)
+    if [ -n "$overlay" ]; then
+        export PYTHONPATH="$overlay${PYTHONPATH:+:$PYTHONPATH}"
+    fi
   placement:
     language: starlark
     resolver: |

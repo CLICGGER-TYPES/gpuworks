@@ -133,6 +133,8 @@ Measured on 8 × PPU-ZW810E (96 GiB HBM3 each, single CPU socket ICN fabric, dri
 
 ## Hygon K100 AI (8 cards, W4A8)
 
+GPUWorks uses the standard SGLang entrypoint and leaves prefix caching at the engine default. The measurements below used the earlier configuration with prefix caching disabled. At a static fraction of 0.87 on a 64 GiB card, the estimated static budget is 55.7 GiB. Runtime allocations also use the remaining 8.3 GiB. Check free GPU memory before deployment.
+
 Use the model-specific runner `dtk26.04-sglang0.5.18-r1` with `gpuworks/DeepSeek-V4.1-Flash-1214-Channel-INT4-w4a8` (revision `2b0b18fe1e5552b175925e17bfb13c477c9d1b4f`). The TP8 recipe uses a single attention group, TP-sharded experts, native LightOp FP4 paged Indexer scoring, and a Triton W4A8 kernel for small routed batches. It keeps about 189 GiB of Engram tables on the host. The test machine had 409 GiB of RAM and 256 GiB of shared memory.
 
 Hardware test on 2026-12-18 with 8 × K100 AI (gfx928, 64 GiB each), driver `6.3.30-V1.4.1a`, DTK 26.04.1, SGLang 0.5.18. The server ran in an isolated vendor root filesystem with the image patches mounted. This was a direct engine test. Context 131,072, chunked prefill 8,192, DSPARK block size 5, tuned LightOp INT8 tiles and fused MHC boundaries, metrics enabled, radix cache disabled. One warm-up precedes one measured streaming request per run. TPOT is the time between first and last output divided by 199.
@@ -144,7 +146,7 @@ Hardware test on 2026-12-18 with 8 × K100 AI (gfx928, 64 GiB each), driver `6.3
 
 We retested the GPUWorks Docker deployment directly against the engine using the same client, prompt and sampling seed. Each timed request followed one warm-up. The prefill logs recorded zero cached tokens in both runs.
 
-The Hygon build reads `SGLANG_HCU_DSV41_ENGRAM_HOST_TABLE_LAYOUT=shared` and shares two Engram tables over HSA IPC. The `per_rank` path reduces lookup results across ranks and averaged 122.12 ms/token on this host, compared with 17.52 ms/token for shared tables. If Docker denies `get_mempolicy`, the launcher checks the allocator version and prepares a temporary copy inside the container that uses the default memory policy. The image files and host security settings remain unchanged.
+The Hygon build reads `SGLANG_HCU_DSV41_ENGRAM_HOST_TABLE_LAYOUT=shared` and shares two Engram tables over HSA IPC. The `per_rank` path reduces lookup results across ranks and averaged 122.12 ms/token on this host, compared with 17.52 ms/token for shared tables. If Docker denies `get_mempolicy`, the pre-start step checks the allocator digest, places a copy using the default memory policy under `/opt/gpuworks/k100-engram-compat` in the container and links the other modules to the original package. The installed SGLang files and host security policy stay intact.
 
 | Run | Input tokens | Output tokens | Concurrency | TTFT (ms) | TPOT (ms/token) | End to end (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

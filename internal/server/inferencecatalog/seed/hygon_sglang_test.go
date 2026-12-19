@@ -1,6 +1,7 @@
 package seed
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/placement"
 )
 
@@ -180,5 +182,46 @@ func TestHygonSGLangSpecLaunchesWithThePageSizeOnce(t *testing.T) {
 	overridden := launch([]string{"--page-size", "128"})
 	if got, count := commandFlagValue(overridden, "--page-size"), commandFlagCount(overridden, "--page-size"); got != "128" || count != 1 {
 		t.Fatalf("user --page-size 128 launched as %q (%d flags): %v", got, count, overridden)
+	}
+}
+
+func TestDeepSeekV41K100UsesSGLangLaunch(t *testing.T) {
+	_, spec := catalogSpec(t, "deepseek-ai/deepseek-v4.1-flash-1214", "w4a8-sglang-hygon-k100ai-tp8-dspark")
+	gpu := placement.GPU{Vendor: "hygon", Count: 8, NNodes: 1, MinMemoryGiB: 64}
+	result, err := placement.Resolve(t.Context(), spec.Placement.Resolver, gpu)
+	if err != nil || result.Reason != "" || result.Variables["TP_SIZE"] != int64(8) {
+		t.Fatalf("K100 AI TP8 placement: %+v, %v", result, err)
+	}
+	engine, err := deploy.SelectEngine(spec.Engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch, warnings, err := deploy.ResolveLaunchWithWarnings(deploy.ResolveLaunchInput{
+		Engine: engine, Entrypoint: spec.Entrypoint, APIContract: spec.API, PlacementVariables: result.Variables,
+		PreStartScript: spec.PreStartScript, TemplateShmBytes: spec.ShmBytes, TemplateMemlockUnlimited: spec.MemlockUnlimited,
+		Params: deploy.Params{Vendor: gpu.Vendor, AssignedGPUs: gpu.Count, TensorParallel: gpu.Count,
+			ModelPath: "/model", APIPort: 30000, TemplateArgs: spec.Args, TemplateEnv: spec.Env},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := append(slices.Clone(launch.Entrypoint), launch.Argv...)
+	if len(cmd) < 3 || !slices.Equal(cmd[:3], []string{"python", "-m", "sglang.launch_server"}) {
+		t.Error("expected direct SGLang launch for dialect detection")
+	}
+	for _, w := range warnings {
+		if w.Code == messages.WarningEngramManualUnchecked {
+			t.Error("the platform must be able to check the Engram launch")
+		}
+	}
+	if launch.ShmBytes != 256<<30 || commandFlagValue(launch.DockerArgs, "--ulimit") != "memlock=-1:-1" {
+		t.Errorf("shared Engram needs 256 GiB shm and unlimited memlock, got %d and %v", launch.ShmBytes, launch.DockerArgs)
+	}
+	if slices.Contains(cmd, "--disable-radix-cache") {
+		t.Error("production deployments must allow prefix reuse")
+	}
+	if spec.Env["SGLANG_HCU_DSV41_ENGRAM_HOST_TABLE_LAYOUT"] != "shared" ||
+		len(spec.Assets) != 1 || !strings.Contains(launch.PreStartScript, spec.Assets[0].UnpackTo+"/prepare_engram.py") {
+		t.Error("shared Engram needs the K100 allocator setup on NUMA-restricted containers")
 	}
 }

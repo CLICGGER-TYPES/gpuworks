@@ -133,6 +133,8 @@ Vast 8 × H200 SXM（NVSwitch 全互联，2 × Xeon Platinum 8568Y+，2 TB 内�
 
 ## 海光 K100 AI（8 卡 W4A8）
 
+平台使用 SGLang 标准入口，沿用引擎默认的前缀缓存策略。下表为旧版关闭前缀缓存时的测量结果。单卡 64 GiB 按静态比例 0.87 估算，静态预算约 55.7 GiB，余下约 8.3 GiB 还要供运行时使用。请在部署前核对空闲显存。
+
 本配方使用模型专用镜像 `dtk26.04-sglang0.5.18-r1`，配套权重为 `gpuworks/DeepSeek-V4.1-Flash-1214-Channel-INT4-w4a8`，版本 `2b0b18fe1e5552b175925e17bfb13c477c9d1b4f`。注意力和专家层均采用 TP8。Indexer 使用海光 LightOp 原生 FP4 分页打分，小批量 MoE 使用按路由直接计算的 Triton W4A8 内核。Engram 表占用约 189 GiB 主机内存。实测机器配有 409 GiB 主机内存，共享内存上限为 256 GiB。
 
 2026-12-18 在 8 张 K100 AI（gfx928，单卡 64 GiB）上实测，驱动 `6.3.30-V1.4.1a`，DTK 26.04.1，SGLang 0.5.18。使用海光镜像的隔离根文件系统挂载镜像补丁，直接请求引擎。上下文 131,072，分块预填充 8,192，DSPARK 块长 5，启用 LightOp INT8 分块调优、MHC 边界融合和监控指标，关闭前缀缓存。每轮预热一次，再计时一次流式请求。TPOT 按最后一个与首个输出 token 的时间差除以 199 计算。
@@ -144,7 +146,7 @@ Vast 8 × H200 SXM（NVSwitch 全互联，2 × Xeon Platinum 8568Y+，2 TB 内�
 
 GPUWorks 在 Docker 中部署同一配方后，使用相同的测试脚本、提示词和采样种子直连引擎复测。每轮先预热一次，再计时一次。两轮预填充日志均显示命中 0 个缓存 token。
 
-海光版 SGLang 使用 `SGLANG_HCU_DSV41_ENGRAM_HOST_TABLE_LAYOUT=shared`，通过 HSA IPC 共享两张 Engram 表。分片模式 `per_rank` 需要跨卡归并查询结果，在这台机器上两轮平均 TPOT 为 122.12 ms/token。共享模式下为 17.52 ms/token。若 Docker 拒绝 `get_mempolicy`，启动脚本会校验分配器版本，在容器临时目录内创建兼容副本，使用系统默认内存策略。镜像原文件与宿主机的安全策略保持不变。
+海光版 SGLang 使用 `SGLANG_HCU_DSV41_ENGRAM_HOST_TABLE_LAYOUT=shared`，通过 HSA IPC 共享两张 Engram 表。分片模式 `per_rank` 需要跨卡归并查询结果，在这台机器上两轮平均 TPOT 为 122.12 ms/token。共享模式下为 17.52 ms/token。若 Docker 拒绝 `get_mempolicy`，启动前步骤校验分配器版本，并在容器内的 `/opt/gpuworks/k100-engram-compat` 下单独放置采用默认内存策略的分配器，其他模块链接到原包。镜像内的 SGLang 和宿主机安全策略保持不变。
 
 | 轮次 | 输入 token | 输出 token | 并发 | TTFT (ms) | TPOT (ms/token) | 端到端 (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
