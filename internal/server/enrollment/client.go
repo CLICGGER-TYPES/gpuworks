@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"reflect"
 	"strconv"
 	"sync/atomic"
 	"syscall"
@@ -100,18 +101,62 @@ func parseEnrollmentStatusError(response *http.Response) *StatusError {
 	return &StatusError{Code: response.StatusCode, ProductCode: body.Code, Params: body.Params}
 }
 
-// retryableJoinConnError reports the two connection-layer failures the join
-// command retries with backoff within its context deadline (ADR 0109 decision
-// 19): connection refused, and connection reset or EOF before or during the
-// handshake with no TLS alert. Any TLS alert, certificate check failure, or
-// post-handshake/post-write error fails immediately.
-func retryableJoinConnError(err error, handshakeDone, wroteRequest bool) bool {
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return false
+// tlsAlertCertificateRequired is the RFC 8446 §6.2 TLS 1.3 alert code
+// ("certificate_required") sent by a server enforcing RequireAndVerifyClientCert
+// when a client presents an empty certificate message.
+const tlsAlertCertificateRequired tls.AlertError = 116
+
+// remoteTLSAlert extracts the RFC 8446 / IANA TLS alert code from err when err
+// carries either an exported tls.AlertError (e.g. QUIC) or a crypto/tls
+// *net.OpError{Op: "remote error"} wrapping the unexported crypto/tls.alert
+// uint8 value.
+func remoteTLSAlert(err error) (tls.AlertError, bool) {
+	if opErr, ok := err.(*net.OpError); ok && opErr == nil {
+		return 0, false
 	}
 	var alert tls.AlertError
 	if errors.As(err, &alert) {
+		return alert, true
+	}
+	for cur := err; cur != nil; {
+		var opErr *net.OpError
+		if !errors.As(cur, &opErr) || opErr == nil {
+			break
+		}
+		if opErr.Op == "remote error" && opErr.Err != nil {
+			v := reflect.ValueOf(opErr.Err)
+			if v.Kind() == reflect.Uint8 && v.Type().PkgPath() == "crypto/tls" && v.Type().Name() == "alert" {
+				return tls.AlertError(v.Uint()), true
+			}
+		}
+		cur = opErr.Err
+	}
+	return 0, false
+}
+
+// retryableJoinConnError reports the connection-layer failures the join command
+// retries with backoff within its context deadline (ADR 0109 decision 19):
+// connection refused, connection reset or EOF before or during the handshake
+// with no TLS alert, and — exclusively when allowCertRequired is true (un-certed
+// first-time certificate claim/recovery before the source member finishes
+// database classification and switches its enrollment listener from
+// RequireAndVerifyClientCert to VerifyClientCertIfGiven) — TLS 1.3 alert
+// certificate_required (116).
+//
+// In TLS 1.3 the client completes its local Handshake and net/http writes the
+// HTTP request after sending an empty Certificate+Finished, while the server
+// aborts its server-side handshake with certificate_required before passing the
+// connection to http.Server (zero application bytes are processed), so
+// alert==116 is safe to retry even after client-side handshakeDone/wroteRequest.
+// All other TLS alerts (bad_certificate, certificate_revoked, unknown_ca, etc.),
+// server certificate verification failures, and mTLS calls (allowCertRequired
+// false) fail immediately.
+func retryableJoinConnError(err error, handshakeDone, wroteRequest, allowCertRequired bool) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
+	}
+	if alert, ok := remoteTLSAlert(err); ok {
+		return allowCertRequired && alert == tlsAlertCertificateRequired
 	}
 	var recErr tls.RecordHeaderError
 	if errors.As(err, &recErr) {
@@ -126,12 +171,35 @@ func retryableJoinConnError(err error, handshakeDone, wroteRequest bool) bool {
 	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
-// doWithConnRetry sends a request through client, retrying only the two
-// connection-layer failures allowed by ADR 0109 decision 19 with bounded
-// backoff until ctx ends. When ctx has no deadline, retries stop once
-// client.Timeout (default 15s) has elapsed so callers cannot hang forever on
-// an offline endpoint.
+// clientOmitsCertificate reports whether client is positively verified to use
+// a standard *http.Transport with no custom TLS dialer and an explicit
+// TLSClientConfig that configures no client certificate. It fails closed
+// (returns false) for nil clients, custom RoundTrippers, custom DialTLS hooks,
+// nil TLSClientConfig, or any configured client certificate callback/chain.
+func clientOmitsCertificate(client *http.Client) bool {
+	if client == nil {
+		return false
+	}
+	tr, ok := client.Transport.(*http.Transport)
+	//nolint:staticcheck // Deliberately fail closed on deprecated DialTLS too.
+	if !ok || tr == nil || tr.DialTLSContext != nil || tr.DialTLS != nil || tr.TLSClientConfig == nil {
+		return false
+	}
+	return len(tr.TLSClientConfig.Certificates) == 0 && tr.TLSClientConfig.GetClientCertificate == nil
+}
+
+// doWithConnRetry sends an mTLS or general join request through client,
+// retrying only connection refused and pre-handshake reset/EOF without any TLS
+// alert (ADR 0109 decision 19).
 func doWithConnRetry(ctx context.Context, client *http.Client, makeRequest func(context.Context) (*http.Request, error)) (*http.Response, error) {
+	return doWithConnRetryPolicy(ctx, client, false, makeRequest)
+}
+
+// doWithConnRetryPolicy sends a request through client with bounded backoff
+// until ctx ends (or client.Timeout, default 15s, when ctx has no deadline).
+// allowCertRequired is honored only when clientOmitsCertificate(client) is true.
+func doWithConnRetryPolicy(ctx context.Context, client *http.Client, allowCertRequired bool, makeRequest func(context.Context) (*http.Request, error)) (*http.Response, error) {
+	retryCertRequired := allowCertRequired && clientOmitsCertificate(client)
 	delay := 50 * time.Millisecond
 	const maxDelay = time.Second
 	var retryDeadline time.Time
@@ -158,7 +226,7 @@ func doWithConnRetry(ctx context.Context, client *http.Client, makeRequest func(
 			return nil, err
 		}
 		resp, err := client.Do(req)
-		if err == nil || ctx.Err() != nil || !retryableJoinConnError(err, handshakeDone.Load(), wroteRequest.Load()) {
+		if err == nil || ctx.Err() != nil || !retryableJoinConnError(err, handshakeDone.Load(), wroteRequest.Load(), retryCertRequired) {
 			return resp, err
 		}
 		if !retryDeadline.IsZero() && !time.Now().Add(delay).Before(retryDeadline) {
@@ -205,7 +273,7 @@ func (c *Client) request(ctx context.Context, token string, keyPEM []byte, addre
 	if err != nil {
 		return result, err
 	}
-	response, err := doWithConnRetry(ctx, c.http, func(reqCtx context.Context) (*http.Request, error) {
+	response, err := doWithConnRetryPolicy(ctx, c.http, true, func(reqCtx context.Context) (*http.Request, error) {
 		request, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
 		if err != nil {
 			return nil, err

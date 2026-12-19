@@ -119,14 +119,18 @@ func (s *enrollmentServer) replaceClosedHandler(prepared *enrollmentServer) (*ma
 	if prepared.run != nil {
 		return nil, errors.New("prepared closed enrollment server must not be started")
 	}
-	s.config = prepared.config.Clone()
-	s.activeTLS.Store(prepared.config.Clone())
-	s.handler.replaceBase(prepared.handler.baseHandler())
+	// Swap the base handler and material receiver BEFORE publishing the
+	// relaxed TLS config (VerifyClientCertIfGiven) via activeTLS so an
+	// un-certed first-time joiner cannot pass TLS against the old closed-facts
+	// router and observe a transient 404 (ADR 0109 decision 19).
 	oldReceiver := s.materialReceiver
 	s.materialReceiver = prepared.materialReceiver
 	if s.materialRequests == nil {
 		s.materialRequests = prepared.materialRequests
 	}
+	s.handler.replaceBase(prepared.handler.baseHandler())
+	s.config = prepared.config.Clone()
+	s.activeTLS.Store(prepared.config.Clone())
 	return oldReceiver, nil
 }
 

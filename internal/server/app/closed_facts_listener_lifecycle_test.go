@@ -4,15 +4,21 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
 	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/testport"
@@ -220,5 +226,116 @@ func TestClosedFactsListenerMissingCoordinatesKeepsHealthOnly(t *testing.T) {
 				t.Fatal("missing coordinates manufactured owner")
 			}
 		})
+	}
+}
+
+// TestUncertedEnrollmentExchangeRetriesAcrossClosedFactsSwap verifies that an
+// un-certed first-time enrollment Exchange retries TLS 1.3 certificate_required
+// while the running listener serves closed facts (RequireAndVerifyClientCert),
+// and succeeds as soon as replaceClosedEnrollment swaps the base router and
+// relaxes activeTLS to VerifyClientCertIfGiven (ADR 0109 decision 19, GWKS-1090).
+func TestUncertedEnrollmentExchangeRetriesAcrossClosedFactsSwap(t *testing.T) {
+	f := newClosedFactsTLSFixture(t)
+	f.bundle.info.ListenAddress = testport.Address(t)
+	server := f.start(t)
+	a := newWaitingClosedMemberApp(&memberRuntime{member: closedMember{cfg: Config{Addr: "127.0.0.1:0"}, log: nil}}, f.session)
+	a.enrollment = server
+
+	// Pre-swap: direct un-certed TLS request MUST still be rejected by
+	// RequireAndVerifyClientCert with tls: certificate required.
+	_, _, probeErr := closedFactsRouteRequest(t, f.client(t, nil), server, http.MethodPost, "/api/v1/cluster/enrollment/certificate", "{}")
+	if probeErr == nil || !strings.Contains(probeErr.Error(), "tls: certificate required") {
+		t.Fatalf("expected closed-facts listener to enforce RequireAndVerifyClientCert, got err=%v", probeErr)
+	}
+
+	// Start an un-certed first-time enrollment.Client.Exchange while the
+	// listener is still in its pre-classification closed-facts phase.
+	endpoint := "https://" + server.Addr() + "/api/v1/cluster/enrollment/certificate"
+	client, err := enrollment.NewClient(endpoint, f.bundle.info.ClusterID, f.bundle.info.CAFingerprint, f.bundle.info.Protocol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	joinKey, err := identity.NewMemberKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	type exchangeOutcome struct {
+		resp dto.ClusterCertificateResponse
+		err  error
+	}
+	done := make(chan exchangeOutcome, 1)
+	go func() {
+		resp, err := client.Exchange(ctx, "valid-invitation-token", joinKey, "127.0.0.1:9920")
+		done <- exchangeOutcome{resp: resp, err: err}
+	}()
+
+	// Hold in closed-facts phase across multiple retry rounds; client must not abort.
+	time.Sleep(250 * time.Millisecond)
+	select {
+	case out := <-done:
+		t.Fatalf("first-time enrollment aborted while listener was in closed-facts phase: %+v", out)
+	default:
+	}
+
+	// Swap in the post-classification closed-state router + VerifyClientCertIfGiven
+	// on the same running listener via replaceClosedEnrollment.
+	router := chi.NewRouter()
+	router.Post("/api/v1/cluster/enrollment/certificate", func(w http.ResponseWriter, r *http.Request) {
+		var req dto.ClusterCertificateRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		fp, err := identity.CSRKeyFingerprint([]byte(req.CSRPEM))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		cert, err := f.bundle.issuer.IssueMember([]byte(req.CSRPEM), fp, req.Address, time.Now().UTC(), time.Hour)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(dto.ClusterCertificateResponse{
+			ClusterID:        f.bundle.info.ClusterID,
+			Protocol:         proto.ClusterProtocolVersion,
+			Address:          req.Address,
+			KeyFingerprint:   fp,
+			CertificatePEM:   string(cert),
+			CACertificatePEM: string(f.bundle.ca),
+		})
+	})
+	if f.bundle.tls.ClientAuth != tls.VerifyClientCertIfGiven {
+		t.Fatalf("expected bundle TLS to use VerifyClientCertIfGiven, got %v", f.bundle.tls.ClientAuth)
+	}
+	prepared, err := newEnrollmentServer(f.bundle.info.ListenAddress, router, f.bundle.tls, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared.materialRequests = server.materialRequests
+	prepared.materialReceiver, err = newMaterialReceiver(t.TempDir(), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.replaceClosedEnrollment(ctx, prepared); err != nil {
+		t.Fatalf("replaceClosedEnrollment: %v", err)
+	}
+
+	select {
+	case out := <-done:
+		if out.err != nil {
+			t.Fatalf("first-time enrollment failed after closed-facts swap: %v", out.err)
+		}
+		if out.resp.CertificatePEM == "" || out.resp.Address != "127.0.0.1:9920" {
+			t.Fatalf("unexpected certificate response: %+v", out.resp)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for first-time enrollment to complete after swap")
 	}
 }
