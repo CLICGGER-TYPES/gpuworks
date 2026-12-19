@@ -36,7 +36,7 @@ func (a *apiHandlers) getBenchmarkMeta(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (a *apiHandlers) getBenchmark(w http.ResponseWriter, r *http.Request) {
-	run, err := a.inTenant(r).GetBenchmarkRun(parseUint(chi.URLParam(r, "id")))
+	run, err := a.inTenant(r).GetBenchmarkRunContext(r.Context(), parseUint(chi.URLParam(r, "id")))
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, 404, err)
 		return
@@ -45,7 +45,7 @@ func (a *apiHandlers) getBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	out, err := a.oneBenchmarkDTO(run, true)
+	out, err := a.oneBenchmarkDTOContext(r.Context(), run, true)
 	if err != nil {
 		writeErr(w, 500, err)
 		return
@@ -56,7 +56,7 @@ func (a *apiHandlers) getBenchmark(w http.ResponseWriter, r *http.Request) {
 func (a *apiHandlers) downloadBenchmarkDetail(w http.ResponseWriter, r *http.Request) {
 	runID := parseUint(chi.URLParam(r, "id"))
 	seq := parseUint(chi.URLParam(r, "seq"))
-	points, err := a.inTenant(r).ListBenchmarkPoints(runID)
+	points, err := a.inTenant(r).ListBenchmarkPointsContext(r.Context(), runID)
 	if err != nil {
 		writeErr(w, 500, err)
 		return
@@ -188,6 +188,7 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 	}
 	instanceUUID := ""
 	var targetDeployment *store.Deployment
+	var targetModel *store.Model
 	var targetInstance *store.Instance
 	var targetInstances []store.Instance
 	var targetNode *store.Node
@@ -198,7 +199,7 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 			targetErr.write(w)
 			return
 		}
-		targetDeployment, targetInstances, targetInstance, targetNode = target.deployment, target.instances, target.instance, target.node
+		targetDeployment, targetModel, targetInstances, targetInstance, targetNode = target.deployment, target.modelRow, target.instances, target.instance, target.node
 		req.BaseURL, req.Model, req.LoadOrigin, entry = target.baseURL, target.model, target.origin, target.entry
 		instanceUUID = target.instanceUUID
 		if target.apiKey != "" {
@@ -233,12 +234,10 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.TokenizerSource) == "" {
 		// No source named: the client's own reference stands, and a managed
 		// target with no reference uses its declared tokenizer or model repository.
-		if req.TargetKind == "instance" && strings.TrimSpace(req.TokenizerRef) == "" && targetDeployment != nil {
-			if model, e := a.d.Store.GetModel(targetDeployment.ModelID); e == nil {
-				req.TokenizerRef = tokenizerRefForModel(model)
-				if declared := a.declaredBenchmarkTokenizer(targetDeployment, model); declared != "" {
-					req.TokenizerRef = declared
-				}
+		if req.TargetKind == "instance" && strings.TrimSpace(req.TokenizerRef) == "" && targetDeployment != nil && targetModel != nil {
+			req.TokenizerRef = tokenizerRefForModel(targetModel)
+			if declared := a.declaredBenchmarkTokenizer(targetDeployment, targetModel); declared != "" {
+				req.TokenizerRef = declared
 			}
 		}
 	} else {
@@ -275,7 +274,7 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err)
 		return
 	}
-	targetSnapshot, err := benchexec.TargetSnapshot(a.d.Store, benchexec.SnapshotInput{
+	targetSnapshot, err := benchexec.TargetSnapshot(ctxSnapshotReader{ctx: r.Context(), st: a.d.Store}, benchexec.SnapshotInput{
 		TargetKind: req.TargetKind, Entry: entry, BaseURL: req.BaseURL, Model: req.Model, LoadOrigin: req.LoadOrigin, NumGPUs: req.NumGPUs,
 		Deployment: targetDeployment, Leader: targetInstance, Instances: targetInstances,
 	})
@@ -319,7 +318,7 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 	if run.State == "pending" && req.LoadOrigin != "server" && a.d.NodeSync != nil {
 		_ = a.d.NodeSync.SyncNodeContext(r.Context(), req.LoadOrigin)
 	}
-	out, err := a.oneBenchmarkDTO(run, false)
+	out, err := a.oneBenchmarkDTOContext(r.Context(), run, false)
 	if err != nil {
 		writeErr(w, 500, err)
 		return
@@ -370,7 +369,7 @@ func (a *apiHandlers) cancelBenchmark(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if run.State == "done" || run.State == "failed" || run.State == "canceled" {
-		out, err := a.oneBenchmarkDTO(run, false)
+		out, err := a.oneBenchmarkDTOContext(r.Context(), run, false)
 		if err != nil {
 			writeErr(w, 500, err)
 			return
@@ -417,7 +416,7 @@ func (a *apiHandlers) cancelBenchmark(w http.ResponseWriter, r *http.Request) {
 		)
 		return
 	}
-	out, err := a.oneBenchmarkDTO(updated, false)
+	out, err := a.oneBenchmarkDTOContext(r.Context(), updated, false)
 	if err != nil {
 		writeErr(w, 500, err)
 		return

@@ -8,6 +8,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/aihelper"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/mcp"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/version"
@@ -41,14 +42,51 @@ func mcpTools(t *store.PlatformToken) []aihelper.Tool {
 	return tools
 }
 
-func (a *apiHandlers) mcpEnabled() bool {
-	return a.d.Store != nil && a.d.Store.GetSetting(store.SettingMCPEnabled) == "true"
+func (a *apiHandlers) mcpEnabledContext(ctx context.Context) (bool, error) {
+	if a.d.Store == nil {
+		return false, nil
+	}
+	v, err := a.d.Store.LookupSettingContext(ctx, store.SettingMCPEnabled)
+	if err != nil {
+		return false, err
+	}
+	return v == "true", nil
+}
+
+type mcpEnabledCheckedKey struct{}
+
+// requireMCPEnabled checks ActionMCPCall before touching the store, then reads
+// SettingMCPEnabled on the request context before the route's write ledger
+// opens so a restricted caller gets 403 ACTION_NOT_ALLOWED without leaking
+// MCP_DISABLED/503 and a cluster refusal answers retryable 503 with
+// Retry-After instead of 403 MCP_DISABLED or 500 CLUSTER_WRITE_OUTCOME_UNKNOWN
+// (GWKS-1026).
+func (a *apiHandlers) requireMCPEnabled(next http.Handler) http.Handler {
+	return actionGuard(auth.ActionMCPCall, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		enabled, err := a.mcpEnabledContext(r.Context())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		if !enabled {
+			writeProductError(w, http.StatusForbidden, ErrorMCPDisabled, "the MCP service is turned off", nil)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), mcpEnabledCheckedKey{}, true)))
+	}))
 }
 
 func (a *apiHandlers) mcp(w http.ResponseWriter, r *http.Request) {
-	if !a.mcpEnabled() {
-		writeProductError(w, http.StatusForbidden, ErrorMCPDisabled, "the MCP service is turned off", nil)
-		return
+	if checked, _ := r.Context().Value(mcpEnabledCheckedKey{}).(bool); !checked {
+		enabled, err := a.mcpEnabledContext(r.Context())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		if !enabled {
+			writeProductError(w, http.StatusForbidden, ErrorMCPDisabled, "the MCP service is turned off", nil)
+			return
+		}
 	}
 	// A JSON-RPC message: the MCP server answers a malformed one itself.
 	body, ok := readJSONBody(w, r, rawRequestBody)
@@ -109,12 +147,17 @@ func (a *apiHandlers) mcpServer(r *http.Request) mcp.Server {
 
 // mcpStatus says whether MCP serves and how to reach it.
 func (a *apiHandlers) mcpStatus(w http.ResponseWriter, r *http.Request) {
+	enabled, err := a.mcpEnabledContext(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
 	tools := mcpTools(requestToken(r))
 	names := make([]string, 0, len(tools))
 	for _, t := range tools {
 		names = append(names, t.Name)
 	}
-	writeJSON(w, http.StatusOK, dto.MCPStatus{Enabled: a.mcpEnabled(), Path: "/api/v1/mcp", ProtocolVersion: mcp.ProtocolVersions[0], Tools: names})
+	writeJSON(w, http.StatusOK, dto.MCPStatus{Enabled: enabled, Path: "/api/v1/mcp", ProtocolVersion: mcp.ProtocolVersions[0], Tools: names})
 }
 
 // putMCPSettings turns MCP on or off (administrators only).

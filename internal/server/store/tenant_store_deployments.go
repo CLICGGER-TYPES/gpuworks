@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 
 	"gorm.io/gorm"
@@ -51,8 +52,13 @@ func (t *TenantStore) ListDeployments() ([]Deployment, error) {
 // Deployment is the tenant's deployment id; ErrNotFound when there is none,
 // or it is another tenant's.
 func (t *TenantStore) Deployment(id uint) (*Deployment, error) {
+	return t.DeploymentContext(context.Background(), id)
+}
+
+// DeploymentContext is Deployment bounded by ctx.
+func (t *TenantStore) DeploymentContext(ctx context.Context, id uint) (*Deployment, error) {
 	var d Deployment
-	if err := t.deployments(t.reader()).Where("id = ?", id).First(&d).Error; err != nil {
+	if err := t.deployments(t.reader().WithContext(ctx)).Where("id = ?", id).First(&d).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrNotFound
 		}
@@ -90,8 +96,13 @@ func (t *TenantStore) ListInstances() ([]Instance, error) {
 // InstancesForDeployment is the instances of the tenant's deployment
 // depID, newest first; none for another tenant's.
 func (t *TenantStore) InstancesForDeployment(depID uint) ([]Instance, error) {
+	return t.InstancesForDeploymentContext(context.Background(), depID)
+}
+
+// InstancesForDeploymentContext is InstancesForDeployment bounded by ctx.
+func (t *TenantStore) InstancesForDeploymentContext(ctx context.Context, depID uint) ([]Instance, error) {
 	var is []Instance
-	err := t.instances(t.reader()).Where("deployment_id = ?", depID).Order("id desc").Find(&is).Error
+	err := t.instances(t.reader().WithContext(ctx)).Where("deployment_id = ?", depID).Order("id desc").Find(&is).Error
 	return is, err
 }
 
@@ -131,8 +142,13 @@ func (t *TenantStore) InstanceMemoryLimits(uuids []string) (map[string]int64, er
 // InstanceByUUID is the tenant's instance uuid; ErrNotFound when there is
 // none, or it is another tenant's.
 func (t *TenantStore) InstanceByUUID(uuid string) (*Instance, error) {
+	return t.InstanceByUUIDContext(context.Background(), uuid)
+}
+
+// InstanceByUUIDContext is InstanceByUUID bounded by ctx.
+func (t *TenantStore) InstanceByUUIDContext(ctx context.Context, uuid string) (*Instance, error) {
 	var i Instance
-	err := t.instances(t.reader()).Where("uuid = ?", uuid).First(&i).Error
+	err := t.instances(t.reader().WithContext(ctx)).Where("uuid = ?", uuid).First(&i).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
 	}

@@ -172,6 +172,7 @@ var ledgerCompleteRoutes = map[string]bool{
 	"DELETE /api/v1/deployments/{id}":     true,
 	"DELETE /api/v1/platform-tokens/{id}": true,
 	"POST /api/v1/benchmarks":             true,
+	"POST /api/v1/platform-tokens":        true,
 }
 
 // refusalsBeforeWork are (route, code) pairs a route answers before any

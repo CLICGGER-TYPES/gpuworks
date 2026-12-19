@@ -62,8 +62,13 @@ func (s *Store) UpsertModel(m *Model) (*Model, error) {
 
 // GetModel loads a model by id.
 func (s *Store) GetModel(id uint) (*Model, error) {
+	return s.GetModelContext(context.Background(), id)
+}
+
+// GetModelContext loads a model by id on the read pool bounded by ctx.
+func (s *Store) GetModelContext(ctx context.Context, id uint) (*Model, error) {
 	var m Model
-	if err := s.db.First(&m, id).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := s.reader().WithContext(ctx).First(&m, id).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
 	} else if err != nil {
 		return nil, err

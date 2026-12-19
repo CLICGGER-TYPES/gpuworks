@@ -133,8 +133,8 @@ func TestPutSettingChecksTheTypeOfKeysTheServerReads(t *testing.T) {
 		}
 	}
 	// The readers agree with what was accepted.
-	if !(&apiHandlers{d: Deps{Store: st}}).mcpEnabled() {
-		t.Fatal("mcp.enabled stored as true with a trailing newline does not read as on")
+	if enabled, err := (&apiHandlers{d: Deps{Store: st}}).mcpEnabledContext(t.Context()); err != nil || !enabled {
+		t.Fatalf("mcp.enabled stored as true with a trailing newline = (%v, %v), want (true, nil)", enabled, err)
 	}
 	if got := st.StoragePolicy().ReserveFreeBytes; got != 1024 {
 		t.Fatalf("storage policy reserve = %d, want 1024", got)

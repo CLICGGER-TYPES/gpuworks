@@ -42,10 +42,21 @@ type verifiedPlatformToken struct {
 	until time.Time
 }
 
+type pendingPlatformTokenTouch struct {
+	tenantID TenantID
+	at       time.Time
+}
+
 type platformTokenCache struct {
-	mu       sync.Mutex
-	verified map[string]verifiedPlatformToken // by token hash
-	lastUsed map[uint]time.Time
+	mu           sync.Mutex
+	verified     map[string]verifiedPlatformToken // by token hash
+	lastUsed     map[uint]time.Time               // monotonic clock of last touch
+	lastUsedWall map[uint]time.Time               // UTC wall clock of last touch
+	pending      map[uint]pendingPlatformTokenTouch
+	notify       chan struct{}
+	stop         context.CancelFunc
+	done         chan struct{}
+	closed       bool
 	// generation advances on every revoke; a verifier may only remember
 	// what it read if none happened since, so a revoke that races a read
 	// is never undone by the cache.
@@ -81,10 +92,19 @@ func (c *platformTokenCache) remember(generation uint64, hash string, v verified
 }
 
 func (c *platformTokenCache) forget(hash string) {
+	c.forgetToken(hash, 0)
+}
+
+func (c *platformTokenCache) forgetToken(hash string, tokenID uint) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.generation++
 	delete(c.verified, hash)
+	if tokenID != 0 {
+		delete(c.lastUsed, tokenID)
+		delete(c.lastUsedWall, tokenID)
+		delete(c.pending, tokenID)
+	}
 }
 
 // forgetUser drops every remembered token of one user, after the user was
@@ -97,6 +117,8 @@ func (c *platformTokenCache) forgetUser(userID uint) {
 		if v.user.ID == userID {
 			delete(c.verified, hash)
 			delete(c.lastUsed, v.token.ID)
+			delete(c.lastUsedWall, v.token.ID)
+			delete(c.pending, v.token.ID)
 		}
 	}
 	c.generation++
@@ -116,14 +138,102 @@ func (c *platformTokenCache) usedAt(hash string, now time.Time) {
 func (c *platformTokenCache) dueLastUsed(id uint, now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if now.Sub(c.lastUsed[id]) < platformTokenLastUsedInterval {
+	if last, ok := c.lastUsed[id]; ok && now.Sub(last) < platformTokenLastUsedInterval {
 		return false
 	}
-	if c.lastUsed == nil {
+	if c.lastUsed == nil || len(c.lastUsed) >= platformTokenCacheMaxEntries {
 		c.lastUsed = map[uint]time.Time{}
 	}
 	c.lastUsed[id] = now
 	return true
+}
+
+// lastUsedAt returns the latest in-memory UTC timestamp observed for token id.
+func (c *platformTokenCache) lastUsedAt(id uint) (time.Time, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	at, ok := c.lastUsedWall[id]
+	return at, ok
+}
+
+// enqueueLastUsed records the token's last_used_at in memory and schedules a
+// best-effort asynchronous DB write so a slow replicated COMMIT never stalls a
+// pure-read request (GWKS-1026).
+func (c *platformTokenCache) enqueueLastUsed(db *gorm.DB, tenantID TenantID, tokenID uint, at time.Time) {
+	c.mu.Lock()
+	if c.lastUsedWall == nil || len(c.lastUsedWall) >= platformTokenCacheMaxEntries {
+		c.lastUsedWall = map[uint]time.Time{}
+	}
+	c.lastUsedWall[tokenID] = at
+	if c.closed || db == nil {
+		c.mu.Unlock()
+		return
+	}
+	if c.pending == nil {
+		c.pending = map[uint]pendingPlatformTokenTouch{}
+	}
+	if len(c.pending) >= platformTokenCacheMaxEntries {
+		clear(c.pending)
+	}
+	c.pending[tokenID] = pendingPlatformTokenTouch{tenantID: tenantID, at: at}
+	if c.done == nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		c.notify = make(chan struct{}, 1)
+		c.stop = cancel
+		c.done = make(chan struct{})
+		go c.runLastUsedFlusher(ctx, db)
+	}
+	notify := c.notify
+	c.mu.Unlock()
+	select {
+	case notify <- struct{}{}:
+	default:
+	}
+}
+
+func (c *platformTokenCache) runLastUsedFlusher(ctx context.Context, db *gorm.DB) {
+	defer close(c.done)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.notify:
+		}
+		for {
+			c.mu.Lock()
+			if len(c.pending) == 0 || c.closed {
+				c.mu.Unlock()
+				break
+			}
+			batch := c.pending
+			c.pending = map[uint]pendingPlatformTokenTouch{}
+			c.mu.Unlock()
+			for id, touch := range batch {
+				if ctx.Err() != nil {
+					return
+				}
+				touchCtx := rpccontext.WithAdmissionWait(rpccontext.WithoutWriteLedger(ctx), platformTokenLastUsedWaitBudget)
+				tenantPlatformTokens(markTenant(db.WithContext(touchCtx), touch.tenantID), touch.tenantID).Where("id = ?", id).Update("last_used_at", touch.at)
+			}
+		}
+	}
+}
+
+// close stops any running last_used_at flusher and waits for it to finish
+// before the store closes its SQL pools.
+func (c *platformTokenCache) close() {
+	c.mu.Lock()
+	c.closed = true
+	clear(c.pending)
+	stop := c.stop
+	done := c.done
+	c.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	if done != nil {
+		<-done
+	}
 }
 
 // CreatePlatformToken stores a new token for userID, an account of the
@@ -133,12 +243,18 @@ func (c *platformTokenCache) dueLastUsed(id uint, now time.Time) bool {
 // never accepted (VerifyPlatformToken), and the dynamic check refuses
 // writing one (tenant_guard_writes.go).
 func (t *TenantStore) CreatePlatformToken(userID uint, name, scope string, expiresAt *time.Time) (string, *PlatformToken, error) {
+	return t.CreatePlatformTokenContext(context.Background(), userID, name, scope, expiresAt)
+}
+
+// CreatePlatformTokenContext is CreatePlatformToken on ctx: a request's write
+// reaches its write ledger and AdmissionWait budget (ADR 0147).
+func (t *TenantStore) CreatePlatformTokenContext(ctx context.Context, userID uint, name, scope string, expiresAt *time.Time) (string, *PlatformToken, error) {
 	if !ValidPlatformTokenScope(scope) {
 		return "", nil, errors.New("scope must be read, recoverable or write")
 	}
 	full, prefix := auth.NewPlatformToken()
 	row := &PlatformToken{TenantID: t.id, UserID: userID, Name: name, Prefix: prefix, Hash: auth.HashPlatformToken(full), Scope: scope, ExpiresAt: expiresAt}
-	if err := t.db().Create(row).Error; err != nil {
+	if err := t.db().WithContext(ctx).Create(row).Error; err != nil {
 		return "", nil, err
 	}
 	return full, row, nil
@@ -147,9 +263,23 @@ func (t *TenantStore) CreatePlatformToken(userID uint, name, scope string, expir
 // ListPlatformTokens returns the tokens of userID, an account of the tenant,
 // newest first (idx_platform_tokens_tenant_user, no sort).
 func (t *TenantStore) ListPlatformTokens(userID uint) ([]PlatformToken, error) {
+	return t.ListPlatformTokensContext(context.Background(), userID)
+}
+
+// ListPlatformTokensContext is ListPlatformTokens bounded by ctx on the read pool.
+func (t *TenantStore) ListPlatformTokensContext(ctx context.Context, userID uint) ([]PlatformToken, error) {
 	var rows []PlatformToken
-	err := t.platformTokens(t.reader()).Where("user_id = ?", userID).Order("id desc").Find(&rows).Error
-	return rows, err
+	err := t.platformTokens(t.reader().WithContext(ctx)).Where("user_id = ?", userID).Order("id desc").Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		if at, ok := t.s.platformTokens.lastUsedAt(rows[i].ID); ok && (rows[i].LastUsedAt == nil || at.After(*rows[i].LastUsedAt)) {
+			ts := at
+			rows[i].LastUsedAt = &ts
+		}
+	}
+	return rows, nil
 }
 
 // DeletePlatformToken revokes one of userID's tokens. Another account's
@@ -162,18 +292,21 @@ func (t *TenantStore) DeletePlatformToken(userID, id uint) (*PlatformToken, erro
 // write reaches its write ledger (ADR 0147 decision 3 B).
 func (t *TenantStore) DeletePlatformTokenContext(ctx context.Context, userID, id uint) (*PlatformToken, error) {
 	s := t.s
-	db := t.db().WithContext(ctx)
+	// Share one pre-work admission window across the lookup and delete, and
+	// run the lookup on the read pool so a missing token never queues on the
+	// replicated writer (GWKS-904).
+	ctx, _, _, _ = rpccontext.BeginAdmissionWait(ctx)
 	var row PlatformToken
-	if err := t.platformTokens(db).Where("id = ? AND user_id = ?", id, userID).First(&row).Error; err != nil {
+	if err := t.platformTokens(t.reader().WithContext(ctx)).Where("id = ? AND user_id = ?", id, userID).First(&row).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
-	err := t.platformTokens(db).Where("id = ?", row.ID).Delete(&PlatformToken{}).Error
+	err := t.platformTokens(t.db().WithContext(ctx)).Where("id = ?", row.ID).Delete(&PlatformToken{}).Error
 	// Forget the token even when the delete errored: re-reading is always
 	// safe, trusting a possibly revoked token is not.
-	s.platformTokens.forget(row.Hash)
+	s.platformTokens.forgetToken(row.Hash, row.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -273,10 +406,14 @@ func (s *Store) VerifyPlatformTokenAt(ctx context.Context, presented string, now
 		return nil, nil, fmt.Errorf("%w: %w", ErrInvalidPlatformToken, err)
 	}
 	if s.platformTokens.dueLastUsed(v.token.ID, cacheNow) {
-		touchCtx := rpccontext.WithAdmissionWait(rpccontext.WithoutWriteLedger(ctx), platformTokenLastUsedWaitBudget)
-		tenantPlatformTokens(markTenant(s.db.WithContext(touchCtx), v.token.TenantID), v.token.TenantID).Where("id = ?", v.token.ID).Update("last_used_at", now)
 		v.token.LastUsedAt = &now
 		s.platformTokens.usedAt(hash, now)
+		if s.RuntimeBackend().Replicated() {
+			s.platformTokens.enqueueLastUsed(s.db, v.token.TenantID, v.token.ID, now)
+		} else {
+			touchCtx := rpccontext.WithAdmissionWait(rpccontext.WithoutWriteLedger(ctx), platformTokenLastUsedWaitBudget)
+			tenantPlatformTokens(markTenant(s.db.WithContext(touchCtx), v.token.TenantID), v.token.TenantID).Where("id = ?", v.token.ID).Update("last_used_at", now)
+		}
 	}
 	return &v.token, &v.user, nil
 }

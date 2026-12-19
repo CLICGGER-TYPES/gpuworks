@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -208,8 +209,13 @@ func (s *Store) DeleteNodeSSHCredential(uuid string) error {
 // through the read pool like the rest of those callers' queries — see
 // Store.reader.
 func (s *Store) HasNodeSSHCredential(nodeID uint) (bool, error) {
+	return s.HasNodeSSHCredentialContext(context.Background(), nodeID)
+}
+
+// HasNodeSSHCredentialContext is HasNodeSSHCredential bounded by ctx.
+func (s *Store) HasNodeSSHCredentialContext(ctx context.Context, nodeID uint) (bool, error) {
 	var count int64
-	err := s.reader().Model(&NodeSSHCredential{}).Where("node_id = ?", nodeID).Count(&count).Error
+	err := s.reader().WithContext(ctx).Model(&NodeSSHCredential{}).Where("node_id = ?", nodeID).Count(&count).Error
 	return count > 0, err
 }
 

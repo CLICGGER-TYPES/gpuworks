@@ -36,7 +36,7 @@ func (a *apiHandlers) listBenchmarks(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	out, err := a.benchmarkDTOs(runs, false)
+	out, err := a.benchmarkDTOsContext(r.Context(), runs, false)
 	if err != nil {
 		writeErr(w, 500, err)
 		return

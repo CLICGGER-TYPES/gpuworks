@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -100,14 +101,24 @@ func (s *Store) priorityChanged() { s.priorityGen.Add(1) }
 
 // PriorityClasses lists the classes, most important first.
 func (s *Store) PriorityClasses() ([]PriorityClass, error) {
+	return s.PriorityClassesContext(context.Background())
+}
+
+// PriorityClassesContext is PriorityClasses bounded by ctx.
+func (s *Store) PriorityClassesContext(ctx context.Context) ([]PriorityClass, error) {
 	var rows []PriorityClass
-	err := s.reader().Order("value desc, name").Find(&rows).Error
+	err := s.reader().WithContext(ctx).Order("value desc, name").Find(&rows).Error
 	return rows, err
 }
 
 // PriorityClassTable is the classes as the gateway's rules see them.
 func (s *Store) PriorityClassTable() (priority.Table, error) {
-	rows, err := s.PriorityClasses()
+	return s.PriorityClassTableContext(context.Background())
+}
+
+// PriorityClassTableContext is PriorityClassTable bounded by ctx.
+func (s *Store) PriorityClassTableContext(ctx context.Context) (priority.Table, error) {
+	rows, err := s.PriorityClassesContext(ctx)
 	if err != nil {
 		return priority.Table{}, err
 	}

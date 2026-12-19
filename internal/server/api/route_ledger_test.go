@@ -168,10 +168,13 @@ func TestLedgerCompleteRoutesMarkEverySend(t *testing.T) {
 			}
 			return rows
 		}},
-		{"platform token delete", func(t *testing.T, rig *tokenRig, _ string) []row {
+		{"platform token create and delete", func(t *testing.T, rig *tokenRig, _ string) []row {
 			bearer := rig.mint(store.PlatformTokenRead)
 			id := platformTokenID(t, rig, bearer)
-			return []row{{"delete", http.MethodDelete, "/api/v1/platform-tokens/{id}", fmt.Sprintf("/api/v1/platform-tokens/%d", id), "", true, false}}
+			return []row{
+				{"create", http.MethodPost, "/api/v1/platform-tokens", "/api/v1/platform-tokens", `{"name":"ledger-tok","scope":"read"}`, true, false},
+				{"delete", http.MethodDelete, "/api/v1/platform-tokens/{id}", fmt.Sprintf("/api/v1/platform-tokens/%d", id), "", true, false},
+			}
 		}},
 		{"benchmark create", func(t *testing.T, rig *tokenRig, artifacts string) []row {
 			// A node load origin probes the endpoint from the node (a

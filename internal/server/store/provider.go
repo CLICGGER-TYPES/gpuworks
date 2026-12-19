@@ -339,8 +339,13 @@ func (s *Store) GetSetting(key SettingKey) string {
 // LookupSetting distinguishes an absent setting from a storage failure. Network
 // policy readers must not interpret a failed lookup as permission to go direct.
 func (s *Store) LookupSetting(key SettingKey) (string, error) {
+	return s.LookupSettingContext(context.Background(), key)
+}
+
+// LookupSettingContext is LookupSetting on the read pool bounded by ctx.
+func (s *Store) LookupSettingContext(ctx context.Context, key SettingKey) (string, error) {
 	var st Setting
-	err := s.reader().First(&st, "key = ?", string(key)).Error
+	err := s.reader().WithContext(ctx).First(&st, "key = ?", string(key)).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", nil
 	}

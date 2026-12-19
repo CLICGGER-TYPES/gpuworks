@@ -278,6 +278,19 @@ func (s *Store) NodeByID(id uint) (*Node, error) {
 	return &n, err
 }
 
+// NodeByIDContext loads a node with GPUs by primary key on the read pool bounded by ctx.
+func (s *Store) NodeByIDContext(ctx context.Context, id uint) (*Node, error) {
+	var n Node
+	err := s.withCards(s.reader().WithContext(ctx), func(q *gorm.DB) error { return q.First(&n, id).Error })
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err == nil {
+		n.HasSSHCredential, err = s.HasNodeSSHCredentialContext(ctx, n.ID)
+	}
+	return &n, err
+}
+
 // NodeWithGPUs loads a single node with GPUs by UUID.
 func (s *Store) NodeWithGPUs(uuid string) (*Node, error) {
 	var n Node

@@ -131,7 +131,7 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 			r.Delete("/platform-tokens/{id}", a.deletePlatformToken)
 		})
 		// MCP serves read-only tools, so a read token may POST to it.
-		r.With(a.managementAuth).Post("/mcp", a.mcp)
+		r.With(a.managementAuth, a.requireMCPEnabled).Post("/mcp", a.mcp)
 		r.Group(func(r chi.Router) {
 			r.Use(a.managementAuth, tokensWithinScope)
 			r.Use(compressJSON)

@@ -10,6 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 	benchmeta "gpuworks.ai/gpuworks/pkg/bench"
 )
 
@@ -74,6 +75,9 @@ func (t *TenantStore) CreateBenchmarkRunContext(ctx context.Context, run *Benchm
 	run.TenantID = t.id
 	recorded := run.State != ""
 	given := *run
+	// Share one pre-work admission window across all busy-writer retry
+	// attempts so retries never multiply AdmissionWaitBudget (GWKS-904).
+	ctx, _, deadline, hasWait := rpccontext.BeginAdmissionWait(ctx)
 	var err error
 	for attempt := 1; attempt <= benchmarkCreateAttempts; attempt++ {
 		// What a transaction that did not commit decided, and the id its
@@ -99,6 +103,9 @@ func (t *TenantStore) CreateBenchmarkRunContext(ctx context.Context, run *Benchm
 		if err == nil || !t.s.writerBusy(err) {
 			break
 		}
+		if hasWait && !elapsedClock().Before(deadline) {
+			break
+		}
 	}
 	if err != nil {
 		*run = given
@@ -113,8 +120,14 @@ func (t *TenantStore) CreateBenchmarkRunContext(ctx context.Context, run *Benchm
 // GetBenchmarkRun reads one of the tenant's runs, ErrNotFound when there is
 // none or it is another tenant's.
 func (t *TenantStore) GetBenchmarkRun(id uint) (*BenchmarkRun, error) {
+	return t.GetBenchmarkRunContext(context.Background(), id)
+}
+
+// GetBenchmarkRunContext is GetBenchmarkRun on ctx using the read pool so
+// pure reads do not queue behind the replicated writer.
+func (t *TenantStore) GetBenchmarkRunContext(ctx context.Context, id uint) (*BenchmarkRun, error) {
 	var r BenchmarkRun
-	err := t.benchmarkRuns(t.db()).Where("id = ?", id).First(&r).Error
+	err := t.benchmarkRuns(t.reader().WithContext(ctx)).Where("id = ?", id).First(&r).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
 	}
@@ -196,7 +209,7 @@ func (t *TenantStore) BenchmarkRunPage(filter BenchmarkRunFilter, offset, limit 
 // finished; queued runs are counted apart (CountQueuedBenchmarkRuns).
 func (t *TenantStore) CountActiveBenchmarkRuns() (int64, error) {
 	var n int64
-	return n, t.benchmarkRuns(t.db()).Where("state IN ?", activeBenchmarkStates).Count(&n).Error
+	return n, t.benchmarkRuns(t.reader()).Where("state IN ?", activeBenchmarkStates).Count(&n).Error
 }
 
 // CountQueuedBenchmarkRuns counts the tenant's queued runs.
@@ -209,7 +222,12 @@ func (t *TenantStore) CountQueuedBenchmarkRuns() (int64, error) {
 // it: the queue is the whole installation's, but a blocker that is another
 // tenant's run is not named (ADR 0099 decision 6).
 func (t *TenantStore) BenchmarkQueueView() (BenchmarkQueueView, error) {
-	view, err := t.s.benchmarkQueueView()
+	return t.BenchmarkQueueViewContext(context.Background())
+}
+
+// BenchmarkQueueViewContext is BenchmarkQueueView bounded by ctx.
+func (t *TenantStore) BenchmarkQueueViewContext(ctx context.Context) (BenchmarkQueueView, error) {
+	view, err := t.s.benchmarkQueueViewContext(ctx)
 	if err != nil {
 		return BenchmarkQueueView{}, err
 	}
@@ -220,24 +238,34 @@ func (t *TenantStore) BenchmarkQueueView() (BenchmarkQueueView, error) {
 // ListBenchmarkPoints lists the points of one of the tenant's runs in
 // sequence order; a run of another tenant has none.
 func (t *TenantStore) ListBenchmarkPoints(runID uint) ([]BenchmarkPoint, error) {
-	if _, err := t.GetBenchmarkRun(runID); err != nil {
+	return t.ListBenchmarkPointsContext(context.Background(), runID)
+}
+
+// ListBenchmarkPointsContext is ListBenchmarkPoints bounded by ctx on the read pool.
+func (t *TenantStore) ListBenchmarkPointsContext(ctx context.Context, runID uint) ([]BenchmarkPoint, error) {
+	if _, err := t.GetBenchmarkRunContext(ctx, runID); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return nil, nil
 		}
 		return nil, err
 	}
 	var out []BenchmarkPoint
-	return out, pointsOf(t.db(), runID).Order("seq asc").Find(&out).Error
+	return out, pointsOf(t.reader().WithContext(ctx), runID).Order("seq asc").Find(&out).Error
 }
 
 // GetBenchmarkPoint reads point seq of one of the tenant's runs,
 // ErrNotFound when there is none or the run is another tenant's.
 func (t *TenantStore) GetBenchmarkPoint(runID uint, seq int) (*BenchmarkPoint, error) {
-	if _, err := t.GetBenchmarkRun(runID); err != nil {
+	return t.GetBenchmarkPointContext(context.Background(), runID, seq)
+}
+
+// GetBenchmarkPointContext is GetBenchmarkPoint bounded by ctx on the read pool.
+func (t *TenantStore) GetBenchmarkPointContext(ctx context.Context, runID uint, seq int) (*BenchmarkPoint, error) {
+	if _, err := t.GetBenchmarkRunContext(ctx, runID); err != nil {
 		return nil, err
 	}
 	var point BenchmarkPoint
-	err := pointsOf(t.db(), runID).Where("seq = ?", seq).First(&point).Error
+	err := pointsOf(t.reader().WithContext(ctx), runID).Where("seq = ?", seq).First(&point).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
 	}

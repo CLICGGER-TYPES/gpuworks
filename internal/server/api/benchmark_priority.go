@@ -36,7 +36,7 @@ func (a *apiHandlers) benchmarkPriorityClass(w http.ResponseWriter, r *http.Requ
 		writeProductError(w, http.StatusBadRequest, ErrorBenchmarkPriorityClassGateway, "a request priority class applies only to a run of a managed deployment measured from the server, whose requests go through the gateway", nil)
 		return "", false
 	}
-	table, err := a.d.Store.PriorityClassTable()
+	table, err := a.d.Store.PriorityClassTableContext(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return "", false

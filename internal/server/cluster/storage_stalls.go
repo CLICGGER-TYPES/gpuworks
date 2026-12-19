@@ -109,18 +109,20 @@ type storageStalls struct {
 	leaderStalls *func(StallPastElection)
 }
 
-// StallPastElection is one record the window counted whose stall, the
-// longer of its log write and its main loop's lateness, was longer than the
-// election timeout it was measured against: for that long this member's
-// database neither wrote nor answered, and a leader that does so keeps its
-// followers waiting rather than letting them elect another (ADR 0125
-// decision 9).
+// StallPastElection is one record the window counted whose stall — the
+// longer of its log write, its main loop's lateness, and any local process
+// CPU starvation or scheduling pause — was longer than the election timeout
+// it was measured against: for that long this member neither wrote nor served
+// promptly, and a leader that does so keeps its followers waiting rather than
+// letting them elect another (ADR 0125 decision 9).
 type StallPastElection struct {
-	LogWrite, LoopLate, ElectionTimeout time.Duration
+	LogWrite, LoopLate, ProcessStall, ElectionTimeout time.Duration
 }
 
-// Stall is the longer of the two measures.
-func (s StallPastElection) Stall() time.Duration { return max(s.LogWrite, s.LoopLate) }
+// Stall is the longest of the stall measures.
+func (s StallPastElection) Stall() time.Duration {
+	return max(s.LogWrite, s.LoopLate, s.ProcessStall)
+}
 
 func newStorageStalls(now func() time.Time, log func() *slog.Logger) *storageStalls {
 	if log == nil {
@@ -261,6 +263,45 @@ func (s *storageStalls) observeAs(fields []roleField, started time.Time, leads b
 	if stalled != nil {
 		stalled(past)
 	}
+}
+
+// observeProcessStall records a local process CPU starvation or scheduling
+// pause longer than the election timeout. Unlike observeAs, it does not mark
+// the storage-tier warning slots (changing the storage tier does not fix CPU
+// starvation), but it updates pastElection so peers pass over this member as a
+// handover target and hands the stall to leaderStalls while this member leads.
+// It returns true when leaderStalls was invoked.
+func (s *storageStalls) observeProcessStall(stall, electionTimeout time.Duration, leads, notifyLeader bool) bool {
+	if stall <= 0 || electionTimeout <= 0 || stall <= electionTimeout {
+		return false
+	}
+	s.mu.Lock()
+	now := s.now()
+	if s.withinStartupGraceLocked(now) || within(now, s.awaitedUpgrade, s.upgradeGrace) {
+		s.mu.Unlock()
+		return false
+	}
+	s.pastElection = now
+	var stalled func(StallPastElection)
+	if leads && notifyLeader && s.leaderStalls != nil {
+		stalled = *s.leaderStalls
+	}
+	s.mu.Unlock()
+	if stalled != nil {
+		stalled(StallPastElection{ProcessStall: stall, ElectionTimeout: electionTimeout})
+		return true
+	}
+	return false
+}
+
+func (s *storageStalls) withinStartupGraceLocked(now time.Time) bool {
+	if s.processStarted.IsZero() || s.startGrace <= 0 {
+		return false
+	}
+	if s.firstLeader.IsZero() {
+		return true
+	}
+	return now.Sub(s.firstLeader) < s.startGrace
 }
 
 // sincePastElection is how long ago the window last counted a record past

@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/aihelper"
+	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 func (r *tokenRig) rpc(bearer, body string) map[string]any {
@@ -118,5 +120,35 @@ func TestMCPServesTheAssistantToolsToAReadToken(t *testing.T) {
 	}
 	if rec := rig.do(read, "GET", "/api/v1/mcp", ""); rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("GET: %d", rec.Code)
+	}
+}
+
+// A caller restricted from mcp.call must receive 403 ACTION_NOT_ALLOWED even
+// when mcp.enabled is false, without probing the setting store first.
+func TestMCPRestrictedCallerGetsActionNotAllowedWhenDisabled(t *testing.T) {
+	restrictions := auth.NewActionRestrictions([]auth.RestrictionRow{
+		{TenantID: 1, Allow: []string{"deployments.read"}},
+	})
+	rig := newTokenRig(t, func(d *Deps) {
+		d.Extensions.Restrictions = func() *auth.ActionRestrictions { return restrictions }
+	})
+	member := store.User{TenantID: store.DefaultTenantID, Username: "mcp-restricted", PasswordHash: "hash", Role: "user"}
+	if err := rig.st.DB().Create(&member).Error; err != nil {
+		t.Fatal(err)
+	}
+	memberSession, err := managementSessionTestToken(t, rig.st, rig.signer, auth.Claims{UserID: member.ID, Username: member.Username, Role: member.Role})
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberToken, _, err := rig.st.InTenant(store.DefaultTenantID).CreatePlatformToken(member.ID, "mcp-restricted-tok", store.PlatformTokenRead, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"code":"ACTION_NOT_ALLOWED","error":"this action is not allowed to the caller","params":{"action":"mcp.call"}}`
+	for name, bearer := range map[string]string{"session": memberSession, "platform_token": memberToken} {
+		rec := rig.do(bearer, "POST", "/api/v1/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+		if rec.Code != http.StatusForbidden || strings.TrimSpace(rec.Body.String()) != want {
+			t.Fatalf("%s: status=%d body=%s, want 403 %s", name, rec.Code, rec.Body.String(), want)
+		}
 	}
 }
