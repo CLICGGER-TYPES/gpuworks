@@ -56,13 +56,14 @@ func (c *createState) checkRequest() error {
 	if err := checkManualCommandRanks(c.req); err != nil {
 		return invalid(err)
 	}
-	// Host access in the deployment's own container options (ADR 0129). An
-	// override the type cannot read is refused with its own code when the
-	// launch is materialized.
-	if overrides, err := RequestContainerOverrides(c.req.ContainerOverrides); err == nil {
-		if err := c.s.CheckContainerHostAccess(overrides, nil); err != nil {
-			return err
-		}
+	// Reject conflicting env/env_unset before automatic node picking and
+	// distributed parallelism calculation, and check host access (ADR 0129).
+	overrides, err := RequestContainerOverrides(c.req.ContainerOverrides)
+	if err != nil {
+		return invalid(err)
+	}
+	if err := c.s.CheckContainerHostAccess(overrides, nil); err != nil {
+		return err
 	}
 	c.pdReq, err = c.s.preparePDDeployRequest(c.req, "")
 	if err == nil && c.pdReq != nil {

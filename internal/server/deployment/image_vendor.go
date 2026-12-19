@@ -52,7 +52,14 @@ func (s *Service) settleImageVendor(req *dto.DeployRequest) error {
 // vendor as its target_vendor).
 func (s *Service) SettleEditedImageVendor(req *dto.DeployRequest, dep *store.Deployment, reqs map[string][]string) (map[string][]string, error) {
 	image := strings.TrimSpace(req.Image)
-	if dep == nil || !editPlacedAutomatically(req, dep) || image == "" || image == strings.TrimSpace(dep.Image) {
+	if dep == nil || image == "" || image == strings.TrimSpace(dep.Image) {
+		return reqs, nil
+	}
+	auto, err := editPlacedAutomatically(req, dep)
+	if err != nil {
+		return nil, invalid(err)
+	}
+	if !auto {
 		return reqs, nil
 	}
 	if err := s.takeImageVendor(req); err != nil {
@@ -65,11 +72,18 @@ func (s *Service) SettleEditedImageVendor(req *dto.DeployRequest, dep *store.Dep
 // edit leaves: for a single-node one, the placement mode the edit states; for
 // a multi-node or PD one, whose units the controller picks again, its own
 // (store.Deployment.UnitsAuto).
-func editPlacedAutomatically(req *dto.DeployRequest, dep *store.Deployment) bool {
-	if dep.NNodes <= 1 && placementPD(req) == nil {
-		return IsAutomaticPlacement(req)
+func editPlacedAutomatically(req *dto.DeployRequest, dep *store.Deployment) (bool, error) {
+	if dep.NNodes > 1 {
+		return dep.UnitsAuto, nil
 	}
-	return dep.UnitsAuto
+	pd, err := placementPD(req)
+	if err != nil {
+		return false, err
+	}
+	if pd == nil {
+		return IsAutomaticPlacement(req), nil
+	}
+	return dep.UnitsAuto, nil
 }
 
 func (s *Service) takeImageVendor(req *dto.DeployRequest) error {

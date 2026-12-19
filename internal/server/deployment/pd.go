@@ -32,11 +32,10 @@ type pdRequest struct {
 }
 
 // placementPD returns the request's PD section, or nil for any other shape.
-// A placement that cannot be read is left to the ordinary placement check,
-// which rejects it.
-func placementPD(req *dto.DeployRequest) *planning.PDPlacement {
-	pd, _ := planning.PDOf(req.Placement)
-	return pd
+// A placement that cannot be read returns its decode error so callers never
+// silently treat a malformed PD placement as an ordinary one.
+func placementPD(req *dto.DeployRequest) (*planning.PDPlacement, error) {
+	return planning.PDOf(req.Placement)
 }
 
 // preparePDDeployRequest validates a PD request against its mode and the
@@ -45,9 +44,9 @@ func placementPD(req *dto.DeployRequest) *planning.PDPlacement {
 // states its instances per role, so a multi-node group, a node list or a
 // replica count beside it is a conflict rather than something to merge.
 func (s *Service) preparePDDeployRequest(req *dto.DeployRequest, engine string) (*pdRequest, error) {
-	pd := placementPD(req)
-	if pd == nil {
-		return nil, nil
+	pd, err := placementPD(req)
+	if err != nil || pd == nil {
+		return nil, err
 	}
 	if req.NNodes > 1 || len(req.NodeUUIDs) > 0 || req.Replicas > 1 || IsAutomaticPlacement(req) {
 		return nil, productError(messages.ErrorPDShapeConflict, "a PD deployment states its instances per role; nnodes, node_uuids and replicas do not apply", nil)

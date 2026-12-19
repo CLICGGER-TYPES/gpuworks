@@ -109,7 +109,7 @@ func (c *Controller) launchGeneration(ctx context.Context, deployment *unitDeplo
 	if c.tenantHolds(deployment.dep) {
 		return false, nil
 	}
-	if refused := c.refuseSharedNode(deployment.dep, nodes); refused {
+	if refused := c.refuseSharedNode(deployment, nodes); refused {
 		return false, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -130,7 +130,7 @@ func (c *Controller) launchGeneration(ctx context.Context, deployment *unitDeplo
 		if len(nodes) == 1 {
 			at = nodes[0].DisplayName()
 		}
-		c.recordWaitingOnNode(deployment.dep, waitingStageCacheEviction, at)
+		c.recordUnitWait(deployment.dep, deployment, waitingStageCacheEviction, at)
 		c.q.addAfter(depKey(deployment.dep.ID), groupPollInterval)
 		return false, nil
 	}
@@ -186,7 +186,12 @@ func (c *Controller) launchGeneration(ctx context.Context, deployment *unitDeplo
 			return false, err
 		}
 		if launch == nil {
-			c.recordRankWait(dep, refusal, yield, rank, node)
+			if !deployment.refused {
+				c.recordRankWait(dep, refusal, yield, rank, node)
+				deployment.refused = true
+			} else if refusal != nil && yield != nil {
+				c.noteYieldWait(dep, *refusal, yield)
+			}
 			return false, nil
 		}
 		launches = append(launches, *launch)
@@ -199,12 +204,15 @@ func (c *Controller) launchGeneration(ctx context.Context, deployment *unitDeplo
 // the node as it stands; two on the same node would each count the same free
 // cards. Replica lists are validated to name distinct nodes, so this only
 // guards against a placement that slipped past that.
-func (c *Controller) refuseSharedNode(dep *store.Deployment, nodes []*store.Node) bool {
+func (c *Controller) refuseSharedNode(deployment *unitDeployment, nodes []*store.Node) bool {
 	seen := make(map[uint]int, len(nodes))
 	for index, node := range nodes {
 		if first, dup := seen[node.ID]; dup {
-			c.recordUnschedulableRank(dep, scheduler.Reason{Code: scheduler.ReasonPlacementRejected, Params: map[string]any{
-				"detail": fmt.Sprintf("ranks %d and %d of one replica are on the same node", first, index)}}, &rankPlace{Rank: index, Node: node})
+			if !deployment.refused {
+				c.recordUnschedulableRank(deployment.dep, scheduler.Reason{Code: scheduler.ReasonPlacementRejected, Params: map[string]any{
+					"detail": fmt.Sprintf("ranks %d and %d of one replica are on the same node", first, index)}}, &rankPlace{Rank: index, Node: node})
+				deployment.refused = true
+			}
 			return true
 		}
 		seen[node.ID] = index

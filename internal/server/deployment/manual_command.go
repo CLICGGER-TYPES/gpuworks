@@ -31,7 +31,10 @@ func checkManualCommandRanks(req *dto.DeployRequest) error {
 		return nil
 	}
 	nnodes := req.NNodes
-	pd := placementPD(req)
+	pd, err := placementPD(req)
+	if err != nil {
+		return err
+	}
 	if pd != nil {
 		// A PD instance of several nodes is a multi-node group of its own.
 		for role := range pd.Roles {

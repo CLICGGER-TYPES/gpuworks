@@ -80,7 +80,7 @@ Rejections (the original quota remains unchanged):
 | `DGPU_QUOTA_NOT_EDITABLE` | Multi-node or PD deployments place each rank separately; their quotas cannot be changed here |
 | `DGPU_QUOTA_INVALID` | The limit is not a positive number |
 
-For a GPUWorks-managed NVIDIA vLLM launch with a known weight size, evaluation and creation compare estimated startup memory per GPU with the dGPU quota multiplied by the configured GPU memory utilization. A refusal reports the estimate, quota, and effective budget. Lowering utilization reduces the budget while the weights and startup overhead still need to fit. Explicit KV cache sizes, CPU weight offload, and custom launch commands retain the existing admission rules.
+For a GPUWorks-managed NVIDIA vLLM or SGLang launch with a known weight size, evaluation and creation compare estimated startup memory per GPU with the dGPU quota multiplied by the configured GPU memory utilization (deducting any per-GPU CPU weight offload allowance from the GPU-resident weight estimate). A refusal reports the estimate, quota, and effective budget. Lowering utilization reduces the budget while the weights and startup overhead still need to fit. Explicit KV cache sizes and custom launch commands retain the existing admission rules.
 
 The deployment timeline records “dGPU memory limit A → B” with the counts of instances updated immediately and those awaiting restart. When an instance exits because usage reaches its limit, the failure reason is
 `dGPU memory limit reached on GPU N: the engine needed X GiB, its limit is Y GiB`.
@@ -89,4 +89,4 @@ The deployment timeline records “dGPU memory limit A → B” with the counts 
 
 <!-- translation-source-sha256: 24a4564c66e27fc50e9090e3093ae8c5f27d475dc6891822823d05da7f3ae2c5 ## Check Capabilities and Deploy -->
 
-<!-- translation-source-sha256: 77459e6997e30868907847181b3df78abdd93a92b646a9c8612ce91b0a9cb076 ## Adjust dGPU Quotas -->
+<!-- translation-source-sha256: 9195605e9e9983950d89906ad1d44030b41177315555b43f280bb989d75e150d ## Adjust dGPU Quotas -->

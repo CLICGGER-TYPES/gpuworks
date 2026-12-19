@@ -1,9 +1,11 @@
 package scheduler
 
 import (
+	"math"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
+	"gpuworks.ai/gpuworks/internal/server/parallelism"
 	"gpuworks.ai/gpuworks/pkg/topoparse"
 )
 
@@ -409,9 +411,41 @@ func TestScheduleDGPUStartupUsesTheMeasuredContractWhenPresent(t *testing.T) {
 			return CandidateEvaluation{GPUMemoryBytesPerDevice: contracted}
 		}
 		wantFit := contracted <= req.PerGPULimitBytes
-		if got := Schedule(req, node); got.OK != wantFit {
+		got := Schedule(req, node)
+		if got.OK != wantFit {
 			t.Errorf("contract %d: got %+v, want fit=%t", contracted, got, wantFit)
 		}
+		if !wantFit && (len(got.Explain.Rejected) != 1 || len(got.Explain.Rejected[0].GPUIndexes) != 1 || got.Explain.Rejected[0].GPUIndexes[0] != 0) {
+			t.Errorf("contract %d: rejected = %+v, want candidate GPU index [0]", contracted, got.Explain.Rejected)
+		}
+	}
+	req.EvaluateCandidate = nil
+	got := Schedule(req, node)
+	if got.OK || got.Message.Code != ReasonDGPUStartupBudgetExceeded {
+		t.Fatalf("budget refusal = %+v, want %s", got, ReasonDGPUStartupBudgetExceeded)
+	}
+	if len(got.Explain.Rejected) != 1 || len(got.Explain.Rejected[0].GPUIndexes) != 1 || got.Explain.Rejected[0].GPUIndexes[0] != 0 {
+		t.Fatalf("budget rejected = %+v, want candidate GPU index [0]", got.Explain.Rejected)
+	}
+}
+
+// TestPartitionStartupRefusalOffloadDoesNotOverflow verifies that deducting a
+// max-int64 per-GPU offload across multiple shards does not overflow int64.
+func TestPartitionStartupRefusalOffloadDoesNotOverflow(t *testing.T) {
+	req := Request{
+		WeightBytes:             16 * giB,
+		ReserveBytes:            1 * giB,
+		PerGPULimitBytes:        8 * giB,
+		DGPUStartupBudgetBytes:  7 * giB,
+		DGPUStartupOffloadBytes: math.MaxInt64,
+		Parallel:                parallelism.Spec{TP: 2, NNodes: 1},
+	}
+	if reason := partitionStartupRefusal(req, nil, 2, 0); reason.Code != "" {
+		t.Fatalf("partitionStartupRefusal with max offload = %+v, want empty reason", reason)
+	}
+	req.ReserveBytes = 8 * giB
+	if reason := partitionStartupRefusal(req, nil, 2, 0); reason.Code != ReasonDGPUStartupBudgetExceeded {
+		t.Fatalf("partitionStartupRefusal with reserve above budget = %+v, want %s", reason, ReasonDGPUStartupBudgetExceeded)
 	}
 }
 

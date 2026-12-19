@@ -30,7 +30,7 @@ Once clients rely on "an extra key is ignored", the contract can no longer be ti
 
 5. **Open fields are judged by the endpoint; a misplaced key says where it belongs.**
    - Fields typed `any`, `map[string]any` or `json.RawMessage` (such as a deployment's `quick_params` and `container_overrides`) are open: the decoder does not check the keys inside them (`container_overrides` is now decoded as a named type; see the 2026-12-04 amendment).
-   - When an endpoint recognizes a misplaced key, it answers 400 `REQUEST_FIELD_MISPLACED`, with `params.field` set to the key's path in the request and `params.use` to the field to write instead, for example `quick_params.tensor_parallel_size` → `placement.tp` and `quick_params.served_model_name` → `served_name`.
+   - When an endpoint recognizes a misplaced key, it answers 400 `REQUEST_FIELD_MISPLACED`, with `params.field` set to the key's path in the request and `params.use` to the field to write instead, for example `quick_params.tensor_parallel_size` → `placement.tp` and `quick_params.served_model_name` → `served_name`; if the operation has a dedicated endpoint, `params.use` gives its HTTP method and path, such as `PUT /api/v1/deployments/{id}/yield-policy`.
    - Sub-objects with a named type (such as `placement.Document`) are read level by level under decisions 2 to 4, with the path written down to the level at fault.
 
 6. **Only requests are strict; stored data is read as it is.**
@@ -103,7 +103,7 @@ Background: decision 5 listed `container_overrides` together with `quick_params`
 
 <!-- translation-source-sha256: d9d247ebf5ef24ef9d45fceff971ca21125d195be1f4ef1931d32dd50071f912 ## Background -->
 
-<!-- translation-source-sha256: 0d59f78f689d9e0b8d83cc7d55862b6e1163bdbb40f7958ec2680735707affc1 ## Decision -->
+<!-- translation-source-sha256: 5b9b7a1944cb6ad20d422ae00cf003d1b1135470babf33c0d7425c40006ee7c6 ## Decision -->
 
 <!-- translation-source-sha256: f80ccd853cda7794260dd2399a854a39c00adc4e9e3ba4337b1faa68743dd554 ## Trade-offs -->
 

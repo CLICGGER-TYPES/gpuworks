@@ -49,3 +49,12 @@ func ResolveEffectiveCommand(overrides ContainerOverrides, templateEntrypoint []
 		templateEntrypoint:     templateEffective,
 	}, nil
 }
+
+// HasCustomCommand reports whether the effective command overrides the
+// platform-managed engine launch (non-engine mode, or an explicit command or
+// entrypoint override).
+func (c EffectiveCommand) HasCustomCommand(overrides ContainerOverrides) bool {
+	return c.Mode != CommandEngine ||
+		strings.TrimSpace(overrides.CmdDisplay) != "" ||
+		strings.TrimSpace(overrides.EntrypointDisplay) != ""
+}

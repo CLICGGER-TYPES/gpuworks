@@ -79,9 +79,6 @@ func admit(req Request, node NodeSnapshot, pool []GPU, tp int) (placement, Reaso
 		return placement{}, reason, false
 	}
 	if reason := partitionStartupRefusal(req, pool, tp, evaluation.GPUMemoryBytesPerDevice); reason.Code != "" {
-		if evaluation.GPUMemoryBytesPerDevice > req.PerGPULimitBytes {
-			return placement{}, reason, false
-		}
 		return placed, reason, false
 	}
 	cReq := candidateRequest(req, evaluation.GPUMemoryBytesPerDevice)
@@ -141,7 +138,12 @@ func partitionStartupRefusal(req Request, pool []GPU, tp int, contract int64) Re
 	if contract > 0 || req.DGPUStartupBudgetBytes <= 0 {
 		return Reason{}
 	}
-	required := perGPUNeed(req, tp)
+	shards := max(req.Parallel.Assigned(tp).World(), 1)
+	perGPUWeight := req.WeightBytes / int64(shards)
+	if req.DGPUStartupOffloadBytes > 0 {
+		perGPUWeight = max(perGPUWeight-req.DGPUStartupOffloadBytes, 0)
+	}
+	required := perGPUWeight + serverestimate.RequiredPerGPUBytes(0, req.MMEncoderBytes, reserveFor(req), shards)
 	if required <= req.DGPUStartupBudgetBytes {
 		return Reason{}
 	}

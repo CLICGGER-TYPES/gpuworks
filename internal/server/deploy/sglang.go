@@ -45,6 +45,8 @@ func (sglangEngine) SplitCommand(launch ResolvedLaunch) ([]string, []string) {
 	return launch.Entrypoint, launch.Argv
 }
 
+func (sglangEngine) usesDeviceMemoryStartupBudget() bool { return true }
+
 func (sglangEngine) Profile() Profile {
 	dict := paramDictForEngine(EngineSGLang)
 	return Profile{

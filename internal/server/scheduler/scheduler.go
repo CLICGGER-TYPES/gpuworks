@@ -245,7 +245,11 @@ type Request struct {
 	// use for startup, when its managed settings provide a usable estimate.
 	// The slice's claim on the physical card is independent of this budget.
 	DGPUStartupBudgetBytes int64
-	PartitionBackend       string
+	// DGPUStartupOffloadBytes is the per-GPU weight offload allowance deducted
+	// from the GPU-resident startup weight estimate when checking
+	// DGPUStartupBudgetBytes.
+	DGPUStartupOffloadBytes int64
+	PartitionBackend        string
 	// UtilizationIsShare says the engine takes GPUMemUtil of the card for
 	// itself (vLLM, SGLang); on a GPU shared by memory that share, not only
 	// its startup need, is what it claims (GPU.Claim).

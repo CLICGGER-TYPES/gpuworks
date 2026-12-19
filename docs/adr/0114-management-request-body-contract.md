@@ -30,7 +30,7 @@
 
 5. **开放字段由接口自己判断；放错位置的键说出该写在哪里。**
    - 类型为 `any`、`map[string]any` 或 `json.RawMessage` 的字段（如部署的 `quick_params`、`container_overrides`）是开放的，解码器不检查里面的键（`container_overrides` 已改为按具名类型解码，见 2026-12-04 修订）。
-   - 接口认出一个放错位置的键时，回 400 `REQUEST_FIELD_MISPLACED`，`params.field` 是它在请求里的路径，`params.use` 是应写的字段，例如 `quick_params.tensor_parallel_size` → `placement.tp`、`quick_params.served_model_name` → `served_name`。
+   - 接口认出一个放错位置的键时，回 400 `REQUEST_FIELD_MISPLACED`，`params.field` 是它在请求里的路径，`params.use` 是应写的字段，例如 `quick_params.tensor_parallel_size` → `placement.tp`、`quick_params.served_model_name` → `served_name`；如果该操作有专用接口，`params.use` 给出其 HTTP 方法与路径，例如 `PUT /api/v1/deployments/{id}/yield-policy`。
    - 有具名类型的子对象（如 `placement.Document`）逐层按决策 2 到 4 读，路径一直写到出问题的那一层。
 
 6. **只有请求严格，存量数据按原样读。**

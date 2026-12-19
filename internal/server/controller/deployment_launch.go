@@ -102,6 +102,16 @@ func (c *Controller) recordWaitingOnNode(dep *store.Deployment, stage, node stri
 	c.recordUnschedulableRank(dep, scheduler.Reason{Code: scheduler.ReasonWaitingOnNode, Params: params}, nil)
 }
 
+// recordUnitWait records a unit wait stage once per reconcile pass so two
+// waiting units do not alternate LatestScheduleEvent every refusalChangeFloor.
+func (c *Controller) recordUnitWait(dep *store.Deployment, deployment *unitDeployment, stage, node string) {
+	if deployment.refused {
+		return
+	}
+	deployment.refused = true
+	c.recordWaitingOnNode(dep, stage, node)
+}
+
 // recordUnschedulable makes a placement failure visible, and arranges for the
 // deployment to be re-checked on its own.
 //

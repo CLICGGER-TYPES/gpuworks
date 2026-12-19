@@ -28,7 +28,11 @@ func (r *evaluateState) resolveEngineAndModel() bool {
 	}
 	// Whether the form may offer a yield policy other than never: the create's
 	// own check, answered even when a field error stops the preview below.
-	yieldEligible := dto.EligibilityOf(planning.DraftYieldPolicyRefusal(r.req.Sleepable, r.eng.Name(), r.req.NNodes, placementPD(r.req) != nil))
+	pd, pdErr := placementPD(r.req)
+	if pdErr != nil {
+		r.errs.add(fieldPDPlacement, pdErr)
+	}
+	yieldEligible := dto.EligibilityOf(planning.DraftYieldPolicyRefusal(r.req.Sleepable, r.eng.Name(), r.req.NNodes, pd != nil))
 	r.resp.YieldPolicyEligible = &yieldEligible
 	if !r.errs.empty() {
 		// A draft with an early field error is what the form must fix before a
@@ -104,7 +108,13 @@ func (r *evaluateState) materializeLaunch() bool {
 	if command, err := effectiveRequestCommand(r.req, r.selection); err == nil && command.InterpretEngineDialect && !sameStoredExtraArgs(r.eng.Name(), submittedExtra, storedArgs) {
 		r.resp.Warnings = append(r.resp.Warnings, deploy.ExtraArgsEngineWarnings(r.eng.Name(), r.launch.UserResidual)...)
 	}
-	priority := requestPriorityScheduling(r.req, r.eng.Name(), r.targetVendor, placementPD(r.req) != nil, r.launch.TemplateResidual, r.launch.UserResidual, r.selection.Entrypoint)
+	pd, pdErr := placementPD(r.req)
+	if pdErr != nil {
+		r.errs.add(fieldPDPlacement, pdErr)
+		r.writeFieldErrors()
+		return false
+	}
+	priority := requestPriorityScheduling(r.req, r.eng.Name(), r.targetVendor, pd != nil, r.launch.TemplateResidual, r.launch.UserResidual, r.selection.Entrypoint)
 	r.resp.PriorityScheduling = &priority
 	if _, priorityErr := ResolvePriorityScheduling(r.req.PriorityScheduling, priority); r.errs.add("priority_scheduling", priorityErr) {
 		r.writeFieldErrors()

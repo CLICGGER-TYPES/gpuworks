@@ -13,6 +13,7 @@ package deploy
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
@@ -58,7 +59,7 @@ func StoredKVCPUTierBytes(engineName string, q LaunchConfig, overrides Container
 }
 
 func kvCPUTierInEffect(engineName string, q LaunchConfig, interpretsDialect bool, cmdDisplay string) int64 {
-	if !interpretsDialect || cmdDisplay != "" {
+	if !interpretsDialect || strings.TrimSpace(cmdDisplay) != "" {
 		return 0
 	}
 	if _, expressible := engineParams(engineName)[paramKVOffloadingSize]; !expressible {
@@ -67,21 +68,33 @@ func kvCPUTierInEffect(engineName string, q LaunchConfig, interpretsDialect bool
 	return KVCPUTierBytes(q)
 }
 
+// CPUOffloadBytes is the per-GPU CPU weight offload allowance in bytes for an
+// engine that declares cpu_offload_gb, clamped at math.MaxInt64.
+func CPUOffloadBytes(engineName string, q LaunchConfig) int64 {
+	if math.IsNaN(q.CPUOffloadGB) || q.CPUOffloadGB <= 0 {
+		return 0
+	}
+	if _, expressible := engineParams(engineName)[paramCPUOffloadGB]; !expressible {
+		return 0
+	}
+	if math.IsInf(q.CPUOffloadGB, 1) {
+		return math.MaxInt64
+	}
+	bytes := q.CPUOffloadGB * float64(uint64(1)<<30)
+	if bytes >= float64(math.MaxInt64) {
+		return math.MaxInt64
+	}
+	return int64(bytes)
+}
+
 // launchCPUOffloadBytes is the CPU weight offload (cpu_offload_gb) the
 // resolved launch will run with, under the same rule as launchKVCPUTierBytes:
 // only an engine command the platform builds, for an engine that takes it.
 func launchCPUOffloadBytes(engine Engine, q LaunchConfig, command EffectiveCommand, overrides ContainerOverrides) int64 {
-	if !command.InterpretEngineDialect || overrides.CmdDisplay != "" || q.CPUOffloadGB <= 0 {
+	if !command.InterpretEngineDialect || strings.TrimSpace(overrides.CmdDisplay) != "" {
 		return 0
 	}
-	if _, expressible := engineParams(engine.Name())[paramCPUOffloadGB]; !expressible {
-		return 0
-	}
-	bytes := q.CPUOffloadGB * float64(uint64(1)<<30)
-	if bytes >= math.MaxInt64 {
-		return math.MaxInt64
-	}
-	return int64(bytes)
+	return CPUOffloadBytes(engine.Name(), q)
 }
 
 // launchShmBytes derives the container's /dev/shm size, where zero means the

@@ -161,13 +161,15 @@ func TestLegacySleepQuickParamsDraftRoundTripsUnchanged(t *testing.T) {
 	}
 }
 
+// TestEditPDDeploymentCanClearStoredPriorityScheduling verifies an edit can
+// clear a legacy stored priority_scheduling flag on a PD deployment.
 func TestEditPDDeploymentCanClearStoredPriorityScheduling(t *testing.T) {
 	h, modelID, st := pdAPIFixture(t)
 	create := httptest.NewRecorder()
 	h.createDeployment(create, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(pdBody(modelID, pdOneEach, "")))))
 	var dep dto.Deployment
 	if err := json.Unmarshal(create.Body.Bytes(), &dep); create.Code != http.StatusCreated || err != nil {
-		t.Fatalf("create PD = %d %s, decode=%v", create.Code, create.Body, err)
+		t.Fatalf("create PD = %d %s, decode=%v, want 201", create.Code, create.Body, err)
 	}
 	if err := st.DB().Model(&store.Deployment{}).Where("id = ?", dep.ID).Update("priority_scheduling", true).Error; err != nil {
 		t.Fatal(err)
@@ -177,7 +179,7 @@ func TestEditPDDeploymentCanClearStoredPriorityScheduling(t *testing.T) {
 	draft.Deployment.PriorityScheduling = &off
 	status, body := putEdit(t, h, dep.ID, dto.DeploymentEditRequest{Deployment: draft.Deployment, BaseRevision: draft.Revision, Apply: "none"}, false)
 	if status != http.StatusOK || decodeEditResult(t, body).Deployment.PriorityScheduling {
-		t.Fatalf("clearing legacy PD priority = %d %s", status, body)
+		t.Fatalf("clearing legacy PD priority = %d %s, want 200 with priority_scheduling=false", status, body)
 	}
 	row, err := st.GetDeployment(dep.ID)
 	if err != nil {
@@ -185,5 +187,69 @@ func TestEditPDDeploymentCanClearStoredPriorityScheduling(t *testing.T) {
 	}
 	if row.PriorityScheduling {
 		t.Fatal("the edit kept the legacy PD priority setting")
+	}
+}
+
+// TestUndeclaredQuickParamsKeysAreRefusedAcrossWrites verifies that request-level
+// fields, retired keys, and arbitrary invented keys placed inside quick_params
+// are refused with REQUEST_FIELD_UNKNOWN across create, evaluate, and edit.
+func TestUndeclaredQuickParamsKeysAreRefusedAcrossWrites(t *testing.T) {
+	h, st := automaticPlacementFixture(t)
+	modelID := automaticPlacementModel(t, st)
+	dep := editableDeployment(t, h, modelID)
+	draft, _ := getDraft(t, h, dep.ID)
+
+	for _, tc := range []struct {
+		key   string
+		value any
+	}{
+		{key: "yield_policy", value: map[string]any{"policy": "anytime"}},
+		{key: "priority_scheduling", value: true},
+		{key: "replicas", value: 2},
+		{key: "vram_limit_gib", value: 8},
+		{key: "image", value: "example/vllm:other"},
+		{key: "extra_args", value: "--foo"},
+		{key: "env", value: map[string]any{"FOO": "bar"}},
+		{key: "sleep_level", value: 1},
+		{key: "wake_on_request", value: true},
+		{key: "invented_param", value: "x"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			field := "quick_params." + tc.key
+			quick, err := json.Marshal(map[string]any{tc.key: tc.value})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := fmt.Sprintf(`{"name":"undeclared-qp","served_name":"undeclared-qp","model_id":%d,"engine":"vllm","image":"example/vllm:test","node_uuid":"auto-big","quick_params":%s}`, modelID, quick)
+			t.Run("create", func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
+				refusal := decodeRefusal(t, rec.Body.String())
+				if rec.Code != http.StatusBadRequest || refusal.Code != ErrorRequestFieldUnknown || refusal.Params["field"] != field {
+					t.Fatalf("create = %d %s, want 400 %s on %s", rec.Code, rec.Body, ErrorRequestFieldUnknown, field)
+				}
+			})
+			t.Run("evaluate", func(t *testing.T) {
+				status, preview := evaluateForFieldErrors(t, h, body)
+				errs := fieldErrorsOf(t, preview)
+				if status != http.StatusOK || string(preview["ok"]) != "false" || len(errs) != 1 ||
+					errs[0].Field != field || errs[0].Code != ErrorRequestFieldUnknown {
+					t.Fatalf("evaluate = %d ok=%s errors=%+v, want %s on %s", status, preview["ok"], errs, ErrorRequestFieldUnknown, field)
+				}
+			})
+			t.Run("edit", func(t *testing.T) {
+				edit := draft.Deployment
+				edit.QuickParams = cloneAnyMap(edit.QuickParams)
+				edit.QuickParams[tc.key] = tc.value
+				wantField := "deployment." + field
+				for _, dryRun := range []bool{true, false} {
+					status, body := putEdit(t, h, dep.ID, dto.DeploymentEditRequest{Deployment: edit, BaseRevision: draft.Revision}, dryRun)
+					refusal := decodeRefusal(t, body)
+					if status != http.StatusBadRequest || refusal.Code != ErrorRequestFieldUnknown || refusal.Params["field"] != wantField {
+						t.Fatalf("edit dry_run=%v = %d %s, want 400 %s on %s", dryRun, status, body, ErrorRequestFieldUnknown, wantField)
+					}
+				}
+			})
+		})
 	}
 }

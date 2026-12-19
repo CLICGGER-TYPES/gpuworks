@@ -295,42 +295,32 @@ func (in Input) Evaluate(st *store.Store) Output {
 	// admission enforces have to be the same one.
 	reserveBase := engineReserveBase(in.Engine)
 	graphs := in.Quick.EnforceEager == nil || !*in.Quick.EnforceEager
-	reserve := estimate.ReserveBytes(reserveBase, arch, graphs, util)
 	residentBytes := residentWeightBytes + componentWeightBytes
-	var dgpuStartupBudget int64
-	backend, _ := accelerator.Lookup(in.PartitionBackend)
-	if in.VRAMLimitBytes > 0 && residentBytes > 0 && !in.CustomCommand &&
-		accelerator.ReportsSliceCapacity(backend) && deploy.UsesDeviceMemoryStartupBudget(in.Engine) &&
-		in.Quick.CPUOffloadGB == 0 && in.Quick.KVCacheMemoryBytes == 0 {
-		// The whole-card driver shortfall is outside the slice and accounted
-		// for in its claim. Offload is skipped because the requested CPU
-		// allowance does not tell us which weights will remain on each GPU.
-		dgpuStartupBudget = int64(float64(in.VRAMLimitBytes) * util)
-		reserve = estimate.ReserveBytes(reserveBase, arch, graphs, 0)
-	}
+	dgpuStartupBudget, dgpuStartupOffload, reserve := dgpuStartupBudgetFor(in, residentBytes, util, reserveBase, arch, graphs)
 	maxUtil := deploy.MaxGPUMemUtil(in.Engine)
 	req := scheduler.Request{
-		MaxGPUMemUtil:          maxUtil,
-		ReserveAtMax:           estimate.ReserveBytes(reserveBase, arch, graphs, maxUtil),
-		ReserveBytes:           reserve,
-		ReserveBase:            reserveBase,
-		WeightBytes:            residentBytes,
-		MMEncoderBytes:         mmEncoder,
-		DiskNeedBytes:          diskNeedBytes,
-		RuntimeDiskNeedBytes:   runtimeImageBytes,
-		ManagedDirNeedBytes:    managedDirs.NeedBytes,
-		HeadCount:              estimate.HeadCount(cfg),
-		AllowedGPUIndexes:      in.GPUIndexes,
-		Consent:                in.Consent,
-		PerGPULimitBytes:       in.VRAMLimitBytes,
-		DGPUStartupBudgetBytes: dgpuStartupBudget,
-		PartitionBackend:       in.PartitionBackend,
-		GPUMemUtil:             util,
-		StorageRefusal:         storageAdmit.Refusal,
-		KVDiskMinKernel:        in.KVDiskMinKernel,
-		Features:               requestedInputFeaturesForVendor(in, snap.Vendor),
-		UtilizationIsShare:     deploy.UtilizationSizesMemory(in.Engine),
-		ContractUsesFullCard:   !deploy.UtilizationSizesMemory(in.Engine),
+		MaxGPUMemUtil:           maxUtil,
+		ReserveAtMax:            estimate.ReserveBytes(reserveBase, arch, graphs, maxUtil),
+		ReserveBytes:            reserve,
+		ReserveBase:             reserveBase,
+		WeightBytes:             residentBytes,
+		MMEncoderBytes:          mmEncoder,
+		DiskNeedBytes:           diskNeedBytes,
+		RuntimeDiskNeedBytes:    runtimeImageBytes,
+		ManagedDirNeedBytes:     managedDirs.NeedBytes,
+		HeadCount:               estimate.HeadCount(cfg),
+		AllowedGPUIndexes:       in.GPUIndexes,
+		Consent:                 in.Consent,
+		PerGPULimitBytes:        in.VRAMLimitBytes,
+		DGPUStartupBudgetBytes:  dgpuStartupBudget,
+		DGPUStartupOffloadBytes: dgpuStartupOffload,
+		PartitionBackend:        in.PartitionBackend,
+		GPUMemUtil:              util,
+		StorageRefusal:          storageAdmit.Refusal,
+		KVDiskMinKernel:         in.KVDiskMinKernel,
+		Features:                requestedInputFeaturesForVendor(in, snap.Vendor),
+		UtilizationIsShare:      deploy.UtilizationSizesMemory(in.Engine),
+		ContractUsesFullCard:    !deploy.UtilizationSizesMemory(in.Engine),
 	}
 	req.Parallel = in.Parallel
 	if !in.Parallel.Stated() && strings.TrimSpace(in.PlacementResolver) != "" && len(in.GPUIndexes) > 0 {

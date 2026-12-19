@@ -258,7 +258,7 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	if err := validateVLLMSleepableEnv(input.Engine.Name(), params, launch.Env); err != nil {
 		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
 	}
-	if overrides.CmdDisplay != "" {
+	if strings.TrimSpace(overrides.CmdDisplay) != "" {
 		launch.Argv = append([]string(nil), commandArgv...)
 		if mode == CommandManual && manualScript == "" && len(launch.Entrypoint) == 0 && len(commandArgv) > 0 {
 			launch.Entrypoint = append([]string(nil), commandArgv[:1]...)
@@ -266,7 +266,7 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 		}
 	}
 	if mode == CommandEngine && len(finalEntrypoint) > 0 {
-		if overrides.CmdDisplay != "" {
+		if strings.TrimSpace(overrides.CmdDisplay) != "" {
 			// A deployment command override is the complete argv. Replacing the
 			// executable must not re-extract parameters from the adapter command
 			// and overwrite that explicit argv.

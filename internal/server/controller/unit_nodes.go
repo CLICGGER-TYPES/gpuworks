@@ -151,7 +151,10 @@ func (c *Controller) unitNodes(ctx context.Context, dep *store.Deployment, deplo
 				continue
 			}
 			if err := c.matchDeploymentRequirements(deployment, node); err != nil {
-				c.recordUnschedulable(dep, scheduler.Reason{Code: scheduler.ReasonPlacementRejected, Params: map[string]any{"detail": err.Error()}})
+				if !deployment.refused {
+					c.recordUnschedulable(dep, scheduler.Reason{Code: scheduler.ReasonPlacementRejected, Params: map[string]any{"detail": err.Error()}})
+					deployment.refused = true
+				}
 				rejected = true
 				continue
 			}
@@ -163,19 +166,25 @@ func (c *Controller) unitNodes(ctx context.Context, dep *store.Deployment, deplo
 					}
 					continue
 				}
-				c.recordUnschedulable(dep, scheduler.Reason{Code: scheduler.ReasonNodeCordoned, Params: map[string]any{"node": node.DisplayName()}})
+				if !deployment.refused {
+					c.recordUnschedulable(dep, scheduler.Reason{Code: scheduler.ReasonNodeCordoned, Params: map[string]any{"node": node.DisplayName()}})
+					deployment.refused = true
+				}
 				return nil, false
 			}
 			if !c.hub.Online(node.UUID) {
 				c.log.Debug("deployment waiting: node offline", "dep", dep.ID, "node", node.UUID)
-				c.recordWaitingOnNode(dep, waitingStageNodeOffline, node.DisplayName())
+				c.recordUnitWait(dep, deployment, waitingStageNodeOffline, node.DisplayName())
 				return nil, false
 			}
 			// A rank named on a node whose driver the platform's image
 			// cannot start on waits with that node's driver, rather than
 			// pulling the image and failing there.
 			if refusal := c.hardDriverRefusal(deployment, node); refusal != nil {
-				c.recordUnschedulable(dep, *refusal)
+				if !deployment.refused {
+					c.recordUnschedulable(dep, *refusal)
+					deployment.refused = true
+				}
 				return nil, false
 			}
 			picked = node
@@ -183,13 +192,16 @@ func (c *Controller) unitNodes(ctx context.Context, dep *store.Deployment, deplo
 		}
 		if picked == nil {
 			if refused != nil {
-				c.recordUnschedulable(dep, scheduler.Reason{Code: scheduler.ReasonNodeCordoned, Params: map[string]any{"node": refused.DisplayName()}})
+				if !deployment.refused {
+					c.recordUnschedulable(dep, scheduler.Reason{Code: scheduler.ReasonNodeCordoned, Params: map[string]any{"node": refused.DisplayName()}})
+					deployment.refused = true
+				}
 				return nil, false
 			}
 			// A candidate that failed the requirements was recorded as that;
 			// only nodes gone from the placement are missing.
 			if !rejected {
-				c.recordWaitingOnNode(dep, waitingStageNodeMissing, strings.Join(rank.Nodes, ", "))
+				c.recordUnitWait(dep, deployment, waitingStageNodeMissing, strings.Join(rank.Nodes, ", "))
 			}
 			return nil, false
 		}

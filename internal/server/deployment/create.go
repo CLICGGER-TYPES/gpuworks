@@ -145,7 +145,8 @@ func (s *Service) create(ctx context.Context, caller Caller, req dto.DeployReque
 		return nil, err
 	}
 	defaultPlacementMode(&req)
-	if !leavesNodeToServer(&req) {
+	autoNode, err := leavesNodeToServer(&req)
+	if err != nil || !autoNode {
 		return s.createOnce(ctx, caller, req)
 	}
 	for attempt := 1; ; attempt++ {
