@@ -7,7 +7,7 @@
 | AMD / ROCm | amdgpu sysfs, KFD | Linux amd64, whole-card deployment on Docker/nerdctl/runveil/Kubernetes; the upstream vLLM ROCm image has been tested for single-GPU BF16 text inference on MI325X (gfx942) and AMD395 (gfx1151), other combinations require per-profile validation | amd-dgpu memory quota (rocm-slicing-shim, user space; tested on MI300X/gfx942 under Docker and runveil and on MI325X under Kubernetes; Docker/nerdctl/runveil/Kubernetes) | Multi-node and PP run on the vLLM mp backend (RCCL reads the NCCL_* network variables; PP=2 and cross-node TP=2 tested on two MI325X hosts); vLLM sleep/wake (L1/L2) and PD (`vllm-nixl`, Ethernet UCX TCP) tested on MI300X; not a compatibility claim for all AMD GPUs or ROCm combinations |
 | PPU / HGGC | ppu-smi | Depends on provider/runtime | ppu-slicing-shim memory quota and weighted QoS (Docker, Kubernetes) | Sustained 20/80 workloads have demonstrated throughput weighting under load, not hard SM partitioning |
 | Hygon / DTK | hy-smi | Determined by the catalog spec and runtime | Native Z100 / K100_AI / BW vdev (experimental, x86_64, Docker or runveil/udocker) | Requires the optional native helper, host libraries and a per-GPU behavioral probe; other models remain full-GPU only |
-| MetaX / MACA | mx-smi, PCI/sysfs | Not supported | Unsupported | Discovery and monitoring only; no automatic host runtime check; container isolation and inference are unverified |
+| MetaX / MACA | mx-smi, PCI/sysfs | Linux amd64, Docker (explicit card selection; grants `/dev/mxcd` and that card's single DRM render node, so the container sees only that card) | Unsupported | Single-node single-card whole-card deployment (one card's isolation and one real chat verified on an eight-card MXC550 host); no multi-card, multi-node, PD, sleep, KV disk tier or CPU weight offload; requires matching MACA images |
 | Apple / Metal | sysctl, ioreg (macOS 15+, Apple silicon) | host (the engine is a host process; the image is a darwin environment package) | None; a Mac runs multiple instances concurrently using unified memory | One unified-memory card; GPU memory is the Metal working set; engine sleep, multi-node operation, the KV disk tier and other platform features are unsupported (the full list is under "Support Declared in the Definitions" below); see [ADR 0044](../adr/0044-mac-engines-as-host-processes.md) |
 | Kunlunxin / XRE | xpu-smi XML, PCI/sysfs device identity | Linux amd64, Docker/nerdctl/Kubernetes, P800 PCIe / KL3, whole-card TP / PP / DP | Unsupported | TP, PP and engine DP; cross-node communication prerequisites apply; no PD, sleep or runveil; explicit image/model catalog specs |
 | Iluvatar / CoreX | `ixsmi`, `/dev/itrctl`, PCI/sysfs | Linux amd64, Docker (explicit card selection; mounts host `libcuda`/`libixml`, e.g., MR-V100) | Unsupported | Single-node whole-card deployment; no multi-node, PD, PP, DP, sleep, KV disk tier, or CPU weight offload; requires matching CoreX catalog images |
@@ -41,7 +41,7 @@ The table below is generated from each vendor's definition (`internal/accelerato
 | Ascend | `cann` | `npu-smi info` | any | `docker`, `nerdctl`, `udocker`, `kube` | `cpu_weight_offload` | `ascend-dgpu` (`docker`, `nerdctl`, `udocker`, `kube`) |
 | T-Head | `hggc` | `ppu-smi` | any | `docker`, `nerdctl`, `udocker`, `kube` | none | `ppu-dgpu` (`docker`, `kube`) |
 | Hygon | `dtk` | `hy-smi` | any | `docker`, `nerdctl`, `udocker`, `kube` | none | `hygon-dgpu` (`docker`, `udocker`) |
-| MetaX | `maca`, `cu-bridge` | `mx-smi` | any | none | `engine_sleep`, `multi_node`, `prefill_decode_disaggregation`, `kv_disk_tier`, `pipeline_parallelism`, `data_parallelism`, `external_kv_cache`, `cpu_weight_offload` | none |
+| MetaX | `maca`, `cu-bridge` | `mx-smi` | `linux/amd64` | `docker` | `engine_sleep`, `multi_node`, `prefill_decode_disaggregation`, `kv_disk_tier`, `pipeline_parallelism`, `data_parallelism`, `external_kv_cache`, `cpu_weight_offload` | none |
 | Apple | `metal` | none | any | `host` | `engine_sleep`, `multi_node`, `prefill_decode_disaggregation`, `kv_disk_tier`, `pipeline_parallelism`, `data_parallelism`, `external_kv_cache`, `cpu_weight_offload` | none |
 | Kunlunxin | `xre` | `xpu-smi -q -x` | `linux/amd64` | `docker`, `nerdctl`, `kube` | `engine_sleep`, `prefill_decode_disaggregation`, `cpu_weight_offload` | none |
 | Iluvatar | `corex` | `ixsmi` | `linux/amd64` | `docker` | `engine_sleep`, `multi_node`, `prefill_decode_disaggregation`, `kv_disk_tier`, `pipeline_parallelism`, `data_parallelism`, `external_kv_cache`, `cpu_weight_offload` | none |
@@ -165,9 +165,9 @@ Single-node device injection does not require XDR or RDMA. Multi-node TP require
 
 Container options follow the common administrator template contract. Scheduled device injection is not a security sandbox for arbitrary privileged options, images or host mounts. The agent injects container-logical `XPU_VISIBLE_DEVICES`, and `CUDA_VISIBLE_DEVICES` in the image entrypoint also uses container-logical indexes. Import suitable image and model specs explicitly; see [Kunlun P800 deployment](../how-to/kunlun-p800.md).
 
-<!-- translation-source-sha256: e0365afeec3102aae7dc77032cd09dbe792c16ae4f077d91ab85aaa73edbc978 # Vendor Support Matrix -->
+<!-- translation-source-sha256: fbe2e106063ce93565af62bb589d3e8f686a95ac468ebf3c500ab2a7f3aaaab6 # Vendor Support Matrix -->
 
-<!-- translation-source-sha256: ec6a86bb07bc0e9bbb6f34ada5a999afe3a722fc3c709c76a9c23eb390bf0bbe ## Support Declared in the Definitions -->
+<!-- translation-source-sha256: d747eca07a640918cc00a37b915f4bbac679413a063e36fa63b4c4cafb8c24fd ## Support Declared in the Definitions -->
 
 <!-- translation-source-sha256: 6964ffed4400f853715fb4b3e5eb090ca10e86f445836ae7702b695ba55c78c2 ## dGPU Capability Comparison -->
 

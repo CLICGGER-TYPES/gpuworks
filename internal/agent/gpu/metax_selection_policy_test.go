@@ -6,13 +6,18 @@ import (
 	"gpuworks.ai/gpuworks/internal/accelerator"
 )
 
-// MetaX is registered before NVIDIA and answers as soon as mx-smi lists a
-// card, so a host that carries both a stale mx-smi and real NVIDIA cards
-// would otherwise be reported as MetaX and lose the cards it runs workloads
-// on. The automatic choice belongs to the workload vendor whose cards are
-// physically on the bus, and to MetaX when no such card is there to be found.
-func TestMetaXAutomaticSelectionYieldsToPhysicalWorkloadVendors(t *testing.T) {
+// MetaX declares a workload runtime (Docker), so it is no longer a
+// discovery-only vendor: the automatic choice follows the registered order,
+// where MetaX stands before NVIDIA's compatibility CLI like the other
+// vendors whose hosts are commonly left with a stale nvidia-smi. A host that
+// answers with a valid mx-smi listing is a MetaX host.
+//
+// A host carrying both real MetaX cards and real NVIDIA cards is therefore
+// reported as MetaX. Which vendor such a host should report is a question
+// for the shared selection policy, not for this vendor's definition.
+func TestMetaXAutomaticSelectionFollowsTheRegisteredOrder(t *testing.T) {
 	metax := &choiceTestProber{vendor: accelerator.VendorMetaX, available: true}
+	metaxSilent := &choiceTestProber{vendor: accelerator.VendorMetaX}
 	nvidia := &choiceTestProber{vendor: accelerator.VendorNVIDIA, available: true}
 	nvidiaFailed := &choiceTestProber{vendor: accelerator.VendorNVIDIA}
 	unknown := &choiceTestProber{vendor: "no-such-vendor", available: true}
@@ -34,13 +39,13 @@ func TestMetaXAutomaticSelectionYieldsToPhysicalWorkloadVendors(t *testing.T) {
 			"MetaX answers beside a working NVIDIA card",
 			[]Prober{metax, nvidia},
 			func(v string) bool { return v == accelerator.VendorNVIDIA },
-			nvidia,
+			metax,
 		},
 		{
 			"MetaX answers beside an NVIDIA card whose driver failed",
 			[]Prober{metax, nvidiaFailed},
 			func(v string) bool { return v == accelerator.VendorNVIDIA },
-			nvidiaFailed,
+			metax,
 		},
 		{
 			"only MetaX cards on the bus",
@@ -53,6 +58,12 @@ func TestMetaXAutomaticSelectionYieldsToPhysicalWorkloadVendors(t *testing.T) {
 			[]Prober{metax, nvidia},
 			func(string) bool { return false },
 			metax,
+		},
+		{
+			"MetaX does not answer",
+			[]Prober{metaxSilent, nvidia},
+			func(v string) bool { return v == accelerator.VendorNVIDIA },
+			nvidia,
 		},
 		{
 			"a vendor this build does not know keeps the registered order",

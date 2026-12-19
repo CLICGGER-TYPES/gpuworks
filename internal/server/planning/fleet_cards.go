@@ -243,7 +243,7 @@ func nodeCards(st *store.Store, node *store.Node, rows []store.Instance, residue
 			continue // a card the vendor tool does not list holds nothing schedulable
 		}
 		alloc := allocations[gpu.Index]
-		card := cardOf(gpu)
+		card := cardOf(node, gpu)
 		card.AwakeBytes, card.SleepingBytes = alloc.AllocatedBytes, alloc.SleepingBytes
 		for _, o := range occupants[gpu.Index] {
 			card.Occupants = append(card.Occupants, FleetOccupant{
@@ -274,24 +274,24 @@ func inFlux(in *store.Instance, reported func(*store.Instance) (int, uint64), sl
 }
 
 // cardOf builds the base FleetCard view of an owned GPU.
-func cardOf(gpu store.GPU) FleetCard {
+func cardOf(node *store.Node, gpu store.GPU) FleetCard {
 	heldOutside := gpu.HeldOutsidePlatform()
 	return FleetCard{
 		Index:       gpu.Index,
 		Name:        gpu.Name,
 		MemoryBytes: gpu.MemoryTotal,
 		HeldOutside: heldOutside,
-		Unhealthy:   !gpu.CanTakeWork() && !heldOutside,
+		Unhealthy:   !node.CardTakesWork(gpu) && !heldOutside,
 	}
 }
 
 // UnindexedCard builds the FleetCard view of an owned GPU the vendor tool does
 // not list (Index < 0). Because the scheduler refuses any card without a valid
-// device index regardless of CanTakeWork(), every unindexed owned card that is
-// not held outside the platform is unhealthy, so summary counts never report
-// an unschedulable card as free.
-func UnindexedCard(gpu store.GPU) FleetCard {
-	card := cardOf(gpu)
+// device index regardless of Node.CardTakesWork(), every unindexed owned card
+// that is not held outside the platform is unhealthy, so summary counts never
+// report an unschedulable card as free.
+func UnindexedCard(node *store.Node, gpu store.GPU) FleetCard {
+	card := cardOf(node, gpu)
 	card.Unhealthy = !card.HeldOutside
 	return card
 }

@@ -269,7 +269,7 @@ func nodeArch(node *store.Node) string {
 	vendor := nodeVendor(node)
 	families := map[string]bool{}
 	for _, gpu := range node.OwnedGPUs() {
-		if gpu.CanTakeWork() {
+		if node.CardTakesWork(gpu) {
 			families[node.ArchOf(gpu).Family] = true
 		}
 	}

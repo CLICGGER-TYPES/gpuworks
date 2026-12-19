@@ -236,6 +236,17 @@ func sliceUsage(spec *proto.InstanceDesiredState) (memory, compute bool) {
 	return accelerator.SliceUsage(backend, spec.SMLimitPct)
 }
 
+// cardRuntimeRefusal is why the node's runtime does not carry the card, as
+// the reason a client shows, or nil when it does. It is planning's refusal
+// (planning.CardRuntimeRefusal), so what a card is told here and what a
+// deployment is refused with cannot disagree.
+func cardRuntimeRefusal(node *store.Node, gpu store.GPU) *dto.ScheduleReason {
+	if refusal := planning.CardRuntimeRefusal(node, gpu); refusal != nil {
+		return &dto.ScheduleReason{Code: refusal.Code, Params: refusal.Params}
+	}
+	return nil
+}
+
 func physicalGPU(node *store.Node, partitionReports partitioncap.Reports, gpu *store.GPU, allocation planning.GPUAllocation, policy store.DeploymentPolicy, deployment func(uint) *store.Deployment, metrics map[string]map[string]MetricLatest) dto.PhysicalGPU {
 	foreign, headroom, foreignKnown := planning.ForeignHold(node, gpu, policy)
 	available := gpu.MemoryTotal - allocation.AllocatedBytes - allocation.SleepingBytes - foreign - headroom
@@ -252,9 +263,10 @@ func physicalGPU(node *store.Node, partitionReports partitioncap.Reports, gpu *s
 		NUMANode: gpu.NUMANode, PartitionCapabilities: partitionReports.ForGPU(gpu),
 		Ownership: gpu.Ownership, ForeignProcesses: gpu.ForeignUse(),
 		SchedulingStopped: gpu.SchedulingStopped, SchedulingAllowed: gpu.SchedulingAllowedAt != nil,
-		SchedulingActions: gpu.SchedulingActions(),
+		SchedulingActions: node.CardSchedulingActions(*gpu),
 		SchedulingHeldBy:  string(gpu.SchedulingHeldBy),
-		Schedulable:       gpu.CanTakeWork(),
+		Schedulable:       node.CardTakesWork(*gpu),
+		RuntimeRefusal:    cardRuntimeRefusal(node, *gpu),
 		HealthStatus:      gpu.HealthStatus, HealthCode: gpu.HealthCode, HealthMessage: gpu.HealthMessage,
 		HealthEvidence: evidence, HealthGuide: guide,
 		NodeUUID: node.UUID, NodeName: node.DisplayName(), NodeState: node.ConnectionState(), DriverVersion: node.GPUDriver,
@@ -267,10 +279,12 @@ func physicalGPU(node *store.Node, partitionReports partitioncap.Reports, gpu *s
 		// "available" of a card nobody can reach is the stale reading
 		// dressed up as a fact.
 		item.AllocationState = "unknown"
-	case !gpu.CanTakeWork():
-		// Not only an unhealthy card: one lent to a virtual machine, or
-		// held by a process outside the platform, takes no work either and
-		// must not read as available.
+	case !node.CardTakesWork(*gpu):
+		// Not only an unhealthy card: one lent to a virtual machine, one
+		// held by a process outside the platform, or one this node's
+		// runtime does not carry takes no work either and must not read as
+		// available. RuntimeRefusal says which, so a healthy card is not
+		// shown as faulty.
 		item.AllocationState = "unusable"
 	case allocation.AllocatedBytes <= 0 && allocation.SleepingBytes <= 0:
 		item.AllocationState = "available"

@@ -231,12 +231,38 @@ func (g *GPU) BeforeSave(*gorm.DB) error {
 // at a health level that still serves, and not taken by something outside
 // the platform. It is the one rule, asked of the card's own facts, so it
 // answers for a card read from the database and for one built in memory
-// alike.
+// alike. Whether the node's runtime carries the card's vendor is a fact of
+// the host rather than of the card: a reader that holds the node asks
+// Node.CardTakesWork, which is what every projection of schedulable
+// capacity asks.
 //
 // Why not is told by Ownership, HealthStatus and HealthCode, each of which
 // names something an operator can act on; a boolean could not.
 func (g GPU) CanTakeWork() bool {
 	return cardTakesWork(g.Ownership, g.HealthStatus, g.HeldOutsidePlatform(), g.SchedulingStopped, g.SchedulingAllowedAt != nil, g.HeldByHolder())
+}
+
+// CardRuntimeRefusal is why this node's runtime does not carry the card, or
+// nil when it does. It is the rule planning refuses a target with
+// (accelerator.RuntimeMismatchFor over the node's reported host), so a
+// projection of schedulable capacity and a refusal cannot disagree.
+func (n *Node) CardRuntimeRefusal(g GPU) *accelerator.RuntimeMismatch {
+	if !accelerator.CardUsable(g.Ownership) {
+		return nil
+	}
+	host := accelerator.HostRuntime{}
+	if n != nil {
+		host = accelerator.HostRuntime{OS: n.OS, Arch: n.Arch, Driver: n.RuntimeDriver}
+	}
+	return accelerator.RuntimeMismatchFor(n.VendorOf(g), host)
+}
+
+// CardTakesWork is whether work may be placed on this card of this node: the
+// card's own verdict and the host's runtime contract for its vendor. An
+// operator allowing a card (card_scheduling.go) does not reach the host
+// contract, which planning refuses whatever the card's state.
+func (n *Node) CardTakesWork(g GPU) bool {
+	return g.CanTakeWork() && n.CardRuntimeRefusal(g) == nil
 }
 
 // cardTakesWork is CanTakeWork from the columns, for readers that aggregate

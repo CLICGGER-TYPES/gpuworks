@@ -16,9 +16,10 @@ import (
 
 // takesWorkFor is whether the card may host this request at all: a card no
 // gate withholds (resolveGates) that takes work, or one held outside the
-// platform that a partition may share by memory.
+// platform that a partition may share by memory. A node whose runtime does
+// not carry the card hosts nothing on it, whatever the request consents to.
 func (g GPU) takesWorkFor(req Request) bool {
-	if g.withheld > 0 {
+	if g.RuntimeRefusal != nil || g.withheld > 0 {
 		return false
 	}
 	if g.Schedulable {

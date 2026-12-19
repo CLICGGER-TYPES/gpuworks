@@ -4,7 +4,7 @@ import React from "react";
 import { I18nextProvider } from "react-i18next";
 import { createI18n } from "./helpers/dom.ts";
 
-const { i18n } = await createI18n(["nodes"], "zh");
+const { i18n } = await createI18n(["nodes", "gpuHealth"], "zh");
 const { cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
 const { default: GPUHealthTag, gpuHealthStatus } = await import("../src/components/GPUHealth.tsx");
 const { default: NodeDoctorReport } = await import("../src/components/NodeDoctorReport.tsx");
@@ -274,6 +274,47 @@ test("incomplete driver inventory is visible without disabling verified cards", 
  fireEvent.click(screen.getByRole("button", { name: "查看健康详情" }));
  await waitFor(() => assert.equal(screen.queryByText(/驱动报告的卡数与设备清单行数不一致/) !== null, true));
  assert.equal(screen.queryByText("已停止调度。") === null, true);
+});
+
+test("a healthy card its runtime does not carry explains the host refusal", async () => {
+  wrap(<GPUHealthTag gpu={{
+    schedulable: false, health_status: "OK",
+    runtime_refusal: {
+      code: "runtime_unsupported",
+      params: { vendor: "MetaX", os: "linux", arch: "amd64", runtime: "nerdctl", required_os: "linux", required_arch: "amd64", required_runtime: "docker" },
+    },
+  }} />);
+  assert.ok(screen.getByText("正常"));
+  fireEvent.click(screen.getByRole("button", { name: "查看健康详情" }));
+  await waitFor(() => assert.ok(screen.getAllByText("MetaX 需要 linux/amd64 · docker；此节点报告 linux/amd64 · nerdctl。").length > 0));
+  assert.ok(screen.getByText("已停止调度。"));
+});
+
+test("a runtime refusal without reported facts renders a dash", async () => {
+  wrap(<GPUHealthTag gpu={{
+    schedulable: false, health_status: "OK",
+    runtime_refusal: {
+      code: "runtime_unsupported",
+      params: { vendor: "MetaX", required_os: "linux", required_arch: "amd64", required_runtime: "docker" },
+    },
+  }} />);
+  fireEvent.click(screen.getByRole("button", { name: "查看健康详情" }));
+  await waitFor(() => assert.ok(screen.getAllByText("MetaX 需要 linux/amd64 · docker；此节点报告 —。").length > 0));
+});
+
+test("a card's own fault stays the summary when its host runtime also refuses it", async () => {
+  wrap(<GPUHealthTag gpu={{
+    schedulable: false, health_status: "Error", health_code: "MEMORY_REMAP_FAILED",
+    health_evidence: [{ name: "remapped_rows.failure", value: "Yes" }],
+    runtime_refusal: {
+      code: "runtime_unsupported",
+      params: { vendor: "MetaX", os: "linux", arch: "amd64", runtime: "nerdctl", required_os: "linux", required_arch: "amd64", required_runtime: "docker" },
+    },
+  }} />);
+  fireEvent.click(screen.getByRole("button", { name: "查看健康详情" }));
+  await waitFor(() => assert.ok(screen.getByText("该卡的显存行替换失败。")));
+  assert.ok(screen.getByText("请联系硬件厂商。"));
+  assert.ok(screen.getByText("MetaX 需要 linux/amd64 · docker；此节点报告 linux/amd64 · nerdctl。"));
 });
 
 test("a known card with an inventory timeout shows a schedulable warning", async () => {

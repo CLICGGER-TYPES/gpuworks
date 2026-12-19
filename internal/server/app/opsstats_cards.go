@@ -22,11 +22,12 @@ type heldCards struct {
 }
 
 // readHeldCards reads snap. A card counts as capacity, and as schedulable
-// once an operator enables scheduling on a held one (CanTakeWork); one a
-// deployment was pinned to by hand does not, since the scheduler never uses
-// it on its own (ADR 0068). An instance's card on a node that is offline,
-// or that is gone, is not held. A dGPU slice holds its deployment's memory
-// limit's share of the card, at most the whole card.
+// once an operator enables scheduling on a held one (Node.CardTakesWork); one
+// a deployment was pinned to by hand does not, since the scheduler never uses
+// it on its own (ADR 0068). A card the node's runtime does not carry is not
+// capacity either: nothing can be placed on it. An instance's card on a node
+// that is offline, or that is gone, is not held. A dGPU slice holds its
+// deployment's memory limit's share of the card, at most the whole card.
 func readHeldCards(snap store.GPUTimeSnapshot) heldCards {
 	out := heldCards{models: make(map[rollup.GPUKey]string, len(snap.Cards)), cards: make([]rollup.Card, 0, len(snap.Cards))}
 	type cardKey struct {
@@ -42,7 +43,8 @@ func readHeldCards(snap store.GPUTimeSnapshot) heldCards {
 		if c.Ownership != "" {
 			continue
 		}
-		out.cards = append(out.cards, rollup.Card{Model: c.Name, Schedulable: c.CanTakeWork()})
+		host := snap.NodeHosts[c.NodeID]
+		out.cards = append(out.cards, rollup.Card{Model: c.Name, Schedulable: host.CardTakesWork(c)})
 	}
 	out.instances = make([]rollup.CardHolding, 0, len(snap.Holdings))
 	for _, h := range snap.Holdings {

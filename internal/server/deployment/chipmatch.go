@@ -26,7 +26,7 @@ func nodeTemplateHardware(node *store.Node) templateHardware {
 	first := owned[0]
 	hardware := templateHardware{NodeID: node.ID, GPU: chipmatch.ReportedGPU(first.Name, first.Vendor, first.ArchID, first.ComputeCapability), HBMBytes: first.MemoryTotal}
 	for _, gpu := range owned {
-		if !gpu.CanTakeWork() || !strings.EqualFold(gpu.Name, first.Name) {
+		if !node.CardTakesWork(gpu) || !strings.EqualFold(gpu.Name, first.Name) {
 			continue
 		}
 		hardware.CardCount++

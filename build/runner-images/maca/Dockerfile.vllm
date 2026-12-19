@@ -1,0 +1,41 @@
+# vLLM on MACA (MetaX), from the vendor's own public vllm-metax image. The MACA
+# stack is not redistributed as pip wheels or apt packages the way ROCm is:
+# torch, the MACA toolkit and the vendor's flash-attention build are installed
+# inside that image, so the base is the vendor's and this layer only adds the
+# platform's self-description.
+#
+# The base is pinned by digest in matrix.yaml. Do not move it to a mutable tag.
+# cr.metax-tech.com requires authentication (anonymous pulls return HTTP 401):
+# run `docker login cr.metax-tech.com` before pulling or building the base.
+#
+# The engine lives in the base's conda environment, whose interpreter is
+# /opt/conda/bin/python, and the base's PATH does not list /opt/conda/bin: the
+# system python3 carries no vllm metadata, so the requires gate fails with
+# "engine: no dist metadata for vllm" unless that directory comes first
+# (measured 2026-12-13 on the pinned base in a GPU-less container). The recipe
+# persists /opt/conda/bin first in the image's PATH so the manifest writer, the
+# build-time gate and verify.sh (which runs inside the finished image) resolve
+# the same interpreter. Templates still reach the engine through the absolute
+# entrypoint /opt/conda/bin/vllm.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+ARG ENGINE_VERSION
+ARG FRAMEWORK_VERSION
+ARG IMAGE_ID
+ARG IMAGE_REVISION
+ARG REQUIRES="engine"
+COPY maca/write_manifest.py /opt/gpuworks/maca/write_manifest.py
+COPY shared/assert_requires.sh /opt/gpuworks/shared/assert_requires.sh
+ENV PATH="/opt/conda/bin:${PATH}"
+ENV GPUWORKS_EXPECT_ENGINE=vllm GPUWORKS_EXPECT_ENGINE_VERSION=${ENGINE_VERSION}
+RUN ENGINE=vllm python3 /opt/gpuworks/maca/write_manifest.py \
+    && ENGINE=vllm bash /opt/gpuworks/shared/assert_requires.sh
+LABEL org.opencontainers.image.title="gpuworks-runner" \
+      org.opencontainers.image.vendor="gpuworks" \
+      org.opencontainers.image.revision="${IMAGE_REVISION}" \
+      io.gpuworks.image.id="${IMAGE_ID}" \
+      io.gpuworks.engine="vllm" \
+      io.gpuworks.engine.version="${ENGINE_VERSION}" \
+      io.gpuworks.framework="maca" \
+      io.gpuworks.framework.version="${FRAMEWORK_VERSION}" \
+      io.gpuworks.requires="${REQUIRES}"

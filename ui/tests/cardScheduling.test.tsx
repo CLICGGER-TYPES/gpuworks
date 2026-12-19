@@ -23,7 +23,7 @@ Object.defineProperty(globalThis, "ResizeObserver", { value: ResizeObserverStub,
 
 const read = (ns: string) => JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/en/${ns}.json`, import.meta.url), "utf8"));
 const i18n = createInstance();
-await i18n.use(initReactI18next).init({ lng: "en", resources: { en: { nodes: read("nodes"), common: read("common") } }, interpolation: { escapeValue: false } });
+await i18n.use(initReactI18next).init({ lng: "en", ns: ["nodes", "common", "gpuHealth"], resources: { en: { nodes: read("nodes"), common: read("common"), gpuHealth: read("gpuHealth") } }, interpolation: { escapeValue: false } });
 const cs = i18n.getResourceBundle("en", "nodes").cardScheduling;
 
 const { cleanup, render, screen, waitFor } = await import("@testing-library/react");
@@ -117,6 +117,43 @@ test("an enabled held card reads as enabled, not as held", () => {
   show(card({ scheduling_allowed: true, foreign_processes: [{ pid: 1, name: "python3" }], scheduling_actions: ["stopped"] }));
   assert.ok(screen.getByText(cs.state.allowed));
   assert.equal(screen.queryByText(cs.state.heldOutside), null);
+});
+
+test("a card its node runtime does not carry shows the refusal and offers no actions", () => {
+  const runtimeRefusal = {
+    code: "runtime_unsupported",
+    params: { vendor: "MetaX", os: "linux", arch: "amd64", runtime: "nerdctl", required_os: "linux", required_arch: "amd64", required_runtime: "docker" },
+  };
+  show(card({ schedulable: false, scheduling_actions: [], runtime_refusal: runtimeRefusal }));
+  assert.ok(screen.getByText("MetaX requires linux/amd64 · docker; this node reports linux/amd64 · nerdctl."));
+  assert.equal(screen.queryByRole("button", { name: cs.stop }), null, "no one-way stop is offered");
+  assert.equal(screen.queryByRole("button", { name: cs.resume }), null, "enabling cannot place work there");
+});
+
+test("an operator's stop stays visible on a card its runtime also refuses", () => {
+  show(card({
+    schedulable: false, scheduling_stopped: true, scheduling_actions: [],
+    runtime_refusal: {
+      code: "runtime_unsupported",
+      params: { vendor: "MetaX", os: "linux", arch: "amd64", runtime: "nerdctl", required_os: "linux", required_arch: "amd64", required_runtime: "docker" },
+    },
+  }));
+  assert.ok(screen.getByText(cs.state.stopped));
+  assert.equal(screen.queryByText(/MetaX requires/), null);
+  assert.equal(screen.queryByRole("button", { name: cs.resume }), null);
+});
+
+test("a runtime-refused card hides an operator's allowed tag", () => {
+  render(<I18nextProvider i18n={i18n}>
+    <CardSchedulingTag gpu={card({
+      scheduling_allowed: true,
+      runtime_refusal: {
+        code: "runtime_unsupported",
+        params: { vendor: "MetaX", os: "linux", arch: "amd64", runtime: "nerdctl", required_os: "linux", required_arch: "amd64", required_runtime: "docker" },
+      },
+    })} />
+  </I18nextProvider>);
+  assert.equal(screen.queryByText(cs.allowedTag), null);
 });
 
 test("explicit scheduling uses persistent enable/disable wording", async () => {

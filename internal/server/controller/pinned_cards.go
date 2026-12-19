@@ -35,7 +35,7 @@ func (p pinnedCards) mayBeHeld() bool {
 		return false
 	}
 	for _, gpu := range p.node.OwnedGPUs() {
-		if slices.Contains(p.gpus, gpu.Index) && (gpu.HeldOutsidePlatform() || !gpu.CanTakeWork()) {
+		if slices.Contains(p.gpus, gpu.Index) && (gpu.HeldOutsidePlatform() || !p.node.CardTakesWork(gpu)) {
 			return false
 		}
 	}

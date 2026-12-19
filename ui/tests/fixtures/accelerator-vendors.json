@@ -126,7 +126,9 @@
         "maca",
         "cu-bridge"
       ],
-      "runtimes": [],
+      "runtimes": [
+        "docker"
+      ],
       "features": []
     },
     {

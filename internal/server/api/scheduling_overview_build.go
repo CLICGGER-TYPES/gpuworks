@@ -94,7 +94,7 @@ func (a *apiHandlers) buildOverview(now time.Time) (*dto.SchedulingOverview, err
 			if gpu.Index >= 0 {
 				continue
 			}
-			count(summary, planning.UnindexedCard(gpu).State(isOnline))
+			count(summary, planning.UnindexedCard(node, gpu).State(isOnline))
 		}
 		item.Contention = pressure.waitingOn[node.ID]
 		for id := range asleepOnNode {

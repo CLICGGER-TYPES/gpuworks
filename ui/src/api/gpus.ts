@@ -1,4 +1,5 @@
 import type { ProductMessage } from "../apiError";
+import type { ScheduleMessage } from "./scheduling";
 import type { ListPage } from "./http";
 import type { GPUHealthField, GPUHealthGuide } from "./cardHealth";
 
@@ -23,12 +24,15 @@ export interface GPU {
   mig_enabled?: boolean;
   /** Empty when this node owns the card; otherwise why it cannot use it. */
   ownership?: "" | "passthrough" | "no_driver" | "held_elsewhere";
+  /** Why the node's runtime cannot carry this otherwise healthy card. */
+  runtime_refusal?: ScheduleMessage;
   /**
    * Whether work may be placed on this card, as the server decided
-   * (accelerator.CardSchedulable). A card lent to a virtual machine is
+   * (store.Node.CardTakesWork). A card lent to a virtual machine is
    * not faulty and still takes no work; a card held by somebody else's
    * process is healthy and takes none either. Why not is in
-   * `health_status` / `health_code` / `ownership` / `foreign_processes`.
+   * `health_status` / `health_code` / `ownership` / `foreign_processes`
+   * / `runtime_refusal`.
    */
   schedulable: boolean;
   /** Compute processes on the card that the platform does not account for. */
@@ -170,6 +174,8 @@ export interface PhysicalGPU {
    * rather than deriving one from the health level: a card can be
    * perfectly well and still take no work. */
   schedulable: boolean;
+  /** Why the node's runtime cannot carry this otherwise healthy card. */
+  runtime_refusal?: ScheduleMessage;
   /** Empty for a card this node may use, otherwise why not. */
   ownership?: "" | "passthrough" | "no_driver" | "held_elsewhere";
   /** Compute processes on the card that no instance of ours accounts for. */

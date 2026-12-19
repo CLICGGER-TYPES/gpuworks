@@ -307,14 +307,14 @@ func TestUnindexedCardState(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := UnindexedCard(tc.gpu).State(tc.online); got != tc.want {
+			if got := UnindexedCard(&store.Node{}, tc.gpu).State(tc.online); got != tc.want {
 				t.Fatalf("UnindexedCard(%+v).State(%v) = %q, want %q", tc.gpu, tc.online, got, tc.want)
 			}
 		})
 	}
-	// Listed (indexed) cards still respect CanTakeWork() via cardOf.
+	// Listed (indexed) cards still respect Node.CardTakesWork() via cardOf.
 	allowedIndexed := store.GPU{Index: 0, Name: "RTX 3090", HealthStatus: "Error", SchedulingAllowedAt: &now}
-	if got := cardOf(allowedIndexed).State(true); got != CardFree {
+	if got := cardOf(&store.Node{}, allowedIndexed).State(true); got != CardFree {
 		t.Fatalf("cardOf(operator-allowed indexed).State(true) = %q, want %q", got, CardFree)
 	}
 }

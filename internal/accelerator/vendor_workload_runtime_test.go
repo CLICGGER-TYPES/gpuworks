@@ -10,7 +10,7 @@ func TestWorkloadRuntimeDeclared(t *testing.T) {
 		vendor          string
 		declared, known bool
 	}{
-		{VendorMetaX, false, true},
+		{VendorMetaX, true, true},
 		{VendorNVIDIA, true, true},
 		{VendorKunlunxin, true, true},
 		{"no-such-vendor", false, false},

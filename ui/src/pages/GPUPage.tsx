@@ -205,7 +205,7 @@ function PhysicalGPUView({ page, loading, error, pagination, query, onQuery, fil
               an operator's or an extension's decision. A card without a
               device number has no detail page, so the row is the only place
               this is said. */}
-          {(gpuHealthStatus(gpu) !== "OK" || !!gpu.health_code || !gpuOwned(gpu) || !!gpu.foreign_processes?.length) && <GPUHealthTag gpu={gpu} />}
+          {(gpuHealthStatus(gpu) !== "OK" || !!gpu.health_code || !gpuOwned(gpu) || !!gpu.foreign_processes?.length || !!gpu.runtime_refusal) && <GPUHealthTag gpu={gpu} />}
           <CardSchedulingTag gpu={gpu} />
         </Space>
       ),

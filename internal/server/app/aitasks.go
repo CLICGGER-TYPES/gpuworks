@@ -238,7 +238,7 @@ func (a *aiService) nodeContext(uuid string) (aihelper.NodeContext, error) {
 		}
 		c.GPUs = append(c.GPUs, aihelper.GPUHealthLine{
 			Index: g.Index, PCIeBDF: g.PCIeBDF, Name: g.Name, Level: gpuHealthLevel(g), Code: g.HealthCode,
-			Schedulable: g.CanTakeWork(), Ownership: g.Ownership, ForeignUse: foreign, Evidence: g.HealthMessage,
+			Schedulable: n.CardTakesWork(g), Ownership: g.Ownership, ForeignUse: foreign, Evidence: g.HealthMessage,
 		})
 	}
 	if t := a.store.NodeTopology(n.ID); t != nil {

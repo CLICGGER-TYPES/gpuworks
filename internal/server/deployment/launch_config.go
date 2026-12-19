@@ -322,7 +322,7 @@ func DeployTargetCards(node *store.Node, placement any) []deploy.CardFacts {
 	owned := node.OwnedGPUs()
 	cards := make([]deploy.CardFacts, 0, len(owned))
 	for _, gpu := range owned {
-		if gpu.CanTakeWork() {
+		if node.CardTakesWork(gpu) {
 			cards = append(cards, deploy.CardFacts{Name: gpu.Name, MemoryTotalBytes: gpu.MemoryTotal})
 		}
 	}

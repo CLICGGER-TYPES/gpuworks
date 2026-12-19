@@ -26,7 +26,7 @@ Object.defineProperty(globalThis, "localStorage", { value: (await import("./help
 
 (await import("./helpers/dom.ts")).dom.window.HTMLCanvasElement.prototype.getContext = (() => anyContext) as never;
 
-const { i18n } = await createI18n(["gpus", "nodes", "deploy"], "en");
+const { i18n } = await createI18n(["gpus", "nodes", "deploy", "gpuHealth"], "en");
 const { cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
 const { Form } = await import("antd");
@@ -164,6 +164,51 @@ test("the deploy GPU select greys out cards that cannot be picked and says why",
   const open = options.find((option) => option.textContent?.startsWith("GPU 0 ·"))!;
   assert.ok(!open.classList.contains("ant-select-item-option-disabled"));
   noKeyWarning();
+});
+
+test("the GPU list shows a runtime-refused card's reason beside the verdict and hides its allowed tag", async () => {
+  const refusal = {
+    code: "runtime_unsupported",
+    params: { vendor: "MetaX", os: "linux", arch: "amd64", runtime: "nerdctl", required_os: "linux", required_arch: "amd64", required_runtime: "docker" },
+  };
+  const refused = card({
+    index: 0, uuid: "GPU-refused", pcie_bdf: "0000:5f:00.0", schedulable: false, health_status: "OK",
+    scheduling_allowed: true, runtime_refusal: refusal, scheduling_actions: [],
+  });
+  const physical = (g: GPUT): PhysicalGPUT => ({
+    ...g, node_uuid: "n1", node_name: "gpu-a", node_state: "online",
+    allocation_state: "unusable", allocated_bytes: 0, available_bytes: 0, occupants: [], load: {},
+  } as unknown as PhysicalGPUT);
+  api.dgpus = async () => ({ items: [] });
+  api.gpusPage = async (query) => ({
+    items: [physical(refused)], page: query.page, page_size: query.page_size, total: 1,
+    overview: { total: 1, health: { ok: 1, warning: 0, error: 0 }, allocation: { allocated: 0, allocatable: 0, unusable: 1, unknown: 0 } },
+    facets: { nodes: [{ uuid: "n1", name: "gpu-a" }], models: [], vendors: ["metax"] },
+  } as never);
+  render(<I18nextProvider i18n={i18n}><MemoryRouter><GPUPage /></MemoryRouter></I18nextProvider>);
+  await waitFor(() => assert.equal(screen.getAllByRole("row").slice(1).length, 1));
+  assert.equal(screen.queryByText("Scheduling enabled"), null, "a runtime-refused card does not show the allowed tag");
+  fireEvent.click(screen.getByRole("button", { name: "Show health details" }));
+  await waitFor(() => assert.ok(screen.getAllByText("MetaX requires linux/amd64 · docker; this node reports linux/amd64 · nerdctl.").length > 0));
+});
+
+test("the node GPU detail keeps the scheduling row visible when the runtime refuses the card", async () => {
+  const refusal = {
+    code: "runtime_unsupported",
+    params: { vendor: "MetaX", os: "linux", arch: "amd64", runtime: "nerdctl", required_os: "linux", required_arch: "amd64", required_runtime: "docker" },
+  };
+  const refused = card({
+    index: 0, uuid: "GPU-refused", name: "MXC550", pcie_bdf: "0000:5f:00.0", schedulable: false, health_status: "OK",
+    runtime_refusal: refusal, scheduling_actions: [],
+  });
+  api.metricsQuery = (async () => ({ items: [] })) as never;
+  const node = { uuid: "n1", hostname: "gpu-a", state: "online", os: "linux", gpu_count: 1, gpus: [refused] } as unknown as NodeT;
+  render(<I18nextProvider i18n={i18n}><MemoryRouter><NodeGpuTab node={node} onUpdated={() => {}} /></MemoryRouter></I18nextProvider>);
+  await screen.findByText("MXC550");
+  fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+  await waitFor(() => assert.ok(screen.getAllByText("MetaX requires linux/amd64 · docker; this node reports linux/amd64 · nerdctl.").length > 0));
+  assert.equal(screen.queryByRole("button", { name: "Disable scheduling" }), null);
+  assert.equal(screen.queryByRole("button", { name: "Enable scheduling" }), null);
 });
 
 test("the manual GPU grid disables unnumbered and unschedulable cards", () => {

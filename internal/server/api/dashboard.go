@@ -118,7 +118,7 @@ func capacityOf(n *store.Node) nodeCapacity {
 	c := nodeCapacity{gpus: n.GPUCount}
 	for i := range owned {
 		c.vramGiB += float64(owned[i].MemoryTotal) / bytesPerGiB
-		if !owned[i].CanTakeWork() {
+		if !n.CardTakesWork(owned[i]) {
 			c.unusable++
 		}
 	}
@@ -167,7 +167,7 @@ func summarizeNodes(nodes []store.Node, wantKey string) dto.DashboardSummary {
 				card := vendorCapacity[vendor]
 				card.gpus++
 				card.vramGiB += float64(gpu.MemoryTotal) / bytesPerGiB
-				if !gpu.CanTakeWork() {
+				if !n.CardTakesWork(gpu) {
 					card.unusable++
 				}
 				vendorCapacity[vendor] = card

@@ -30,10 +30,19 @@ type GPU struct {
 	SleepingBytes  int64
 	NUMANode       int
 	// Schedulable is whether work may go on this card at all
-	// (store.GPU.CanTakeWork): this node's own, at a level that serves,
-	// and not held outside the platform - or one an operator enabled
-	// scheduling on, whatever the platform judged.
+	// (store.Node.CardTakesWork): this node's own, at a level that serves,
+	// not held outside the platform - or one an operator enabled
+	// scheduling on, whatever the platform judged - and carried by the
+	// node's runtime.
 	Schedulable bool
+	// RuntimeRefusal is why this node's runtime does not carry the card
+	// (store.Node.CardRuntimeRefusal), nil when it does: the vendor lists
+	// no runtime the node reports, or the node reported none and the
+	// vendor needs a particular host. It is one reason a card takes no
+	// work that is not a fault and that no decision about the card
+	// changes, so the refusal names it (ReasonRuntimeUnsupported /
+	// ReasonRuntimeUnreported) rather than the card's health.
+	RuntimeRefusal *Reason
 	// HeldOutsidePlatform marks a card a process outside the platform is
 	// using — one reason it is not Schedulable that is not a fault, and
 	// that the refusal names so an operator looks at the right thing.

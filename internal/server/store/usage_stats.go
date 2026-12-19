@@ -427,6 +427,10 @@ type GPUTimeSnapshot struct {
 	Cards    []GPU
 	// NodeUUIDs names the online nodes by ID: GPU samples carry the UUID.
 	NodeUUIDs map[uint]string
+	// NodeHosts are the online nodes by ID, in the columns a card's vendor
+	// is admitted on: the sampler counts a card as capacity only where the
+	// node's runtime carries it (Node.CardTakesWork).
+	NodeHosts map[uint]Node
 }
 
 // GPUHolding is an instance holding cards: its deployment, node and the
@@ -451,17 +455,19 @@ func (s *Store) GPUTimeSnapshot(ctx context.Context) (GPUTimeSnapshot, error) {
 	}
 	db := s.reader().WithContext(ctx)
 	var nodes []Node
-	if err := acrossTenants(db).db.Select("ID", "UUID").Where("state = ?", NodeStateOnline).Find(&nodes).Error; err != nil {
+	if err := acrossTenants(db).db.Select("ID", "UUID", "OS", "Arch", "RuntimeDriver", "Framework").Where("state = ?", NodeStateOnline).Find(&nodes).Error; err != nil {
 		return out, err
 	}
 	online := make([]uint, 0, len(nodes))
 	out.NodeUUIDs = make(map[uint]string, len(nodes))
+	out.NodeHosts = make(map[uint]Node, len(nodes))
 	for _, n := range nodes {
 		online = append(online, n.ID)
 		out.NodeUUIDs[n.ID] = n.UUID
+		out.NodeHosts[n.ID] = n
 	}
 	if len(online) > 0 {
-		if err := acrossTenants(db).db.Select("ID", "NodeID", "Ident", "Index", "UUID", "Name", "MemoryTotal", "Ownership", "HealthStatus", "ForeignProcesses", "SchedulingStopped", "SchedulingAllowedAt", "SchedulingHeldBy").
+		if err := acrossTenants(db).db.Select("ID", "NodeID", "Ident", "Index", "UUID", "Name", "Vendor", "ArchID", "ComputeCapability", "MemoryTotal", "Ownership", "HealthStatus", "ForeignProcesses", "SchedulingStopped", "SchedulingAllowedAt", "SchedulingHeldBy").
 			Where("node_id IN ?", online).Find(&out.Cards).Error; err != nil {
 			return out, err
 		}

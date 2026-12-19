@@ -13,7 +13,7 @@
 #   id          矩阵项 ID，同时就是裸 tag 名
 #   revision    构建版次（r1、r2…）。配方变了必须 +1，不许原地覆盖同名 tag：
 #               节点上已有同名镜像时不会重拉，覆盖等于改了没生效
-#   backend     cuda | cann | dtk | hggc | metal | musa | rocm | xre
+#   backend     cuda | cann | dtk | hggc | maca | metal | musa | rocm | xre
 #   builder     缺省为本目录的 buildx 构建。host-env 表示 macOS 宿主环境包：由
 #               build/host-envs/build.sh 构建（框架档 = 最低 macOS），本目录的
 #               build.sh / verify.sh 跳过它，push.sh / publish.py 照常分发
@@ -337,6 +337,40 @@ items:
     args: {SGLANG_VERSION: "0.5.21", FRAMEWORK_VERSION: "7.2.0"}
     requires: [engine]
     note: Unpublished pinned MI300X ROCm candidate; no gfx1151 compatibility claim.
+
+  # =======================================================================
+  # MetaX MACA
+  # =======================================================================
+  # The MACA stack is only distributed inside the vendor's own images, so the
+  # base is theirs and this entry adds only the platform's self-description; the
+  # release and acceptance contract is in maca/README.md. The entry is
+  # catalog: false until it has served on real hardware and an inference
+  # template references the tag.
+  - id: maca3.9.0-vllm0.30.0
+    revision: r1
+    backend: maca
+    engine: vllm
+    catalog: false
+    platforms: [linux/amd64]
+    base: cr.metax-tech.com/public-ai-release/maca/vllm-metax@sha256:326a0ba09611a39b4f342e54fc6dd3f4a8340038ca250ef89c3f12b4acbdadeb
+    args: {ENGINE_VERSION: "0.30.0", FRAMEWORK_VERSION: "3.9.0"}
+    requires: [engine, engine_import]
+    base_note: >-
+      cr.metax-tech.com is the vendor's registry; the digest is the amd64 manifest of
+      public-ai-release/maca/vllm-metax:0.30.0-maca.ai3.9.0.1010-torch2.10-py312-ubuntu24.04-amd64,
+      read 2026-12-12. The registry requires authentication (anonymous manifest requests
+      return HTTP 401, measured 2026-12-15): run `docker login cr.metax-tech.com` before
+      pulling or building the base.
+    note: >-
+      vLLM 0.30.0 on MACA 3.9.0 (the vendor's own vllm-metax release image), Linux amd64.
+      The engine lives in the image's conda environment and the base's PATH does not list
+      /opt/conda/bin, so the recipe puts it first in the image's PATH for the manifest writer,
+      the requires gate and verify.sh; templates keep using the absolute entrypoint
+      /opt/conda/bin/vllm.
+      The image states no card selection environment of its own; the agent's grant writes
+      MACA_VISIBLE_DEVICES and CUDA_VISIBLE_DEVICES. Validated on one MXC550 card
+      (mx-smi/KMD 3.100.0, host MACA 3.8.5.14, 2026-12-12): Qwen3-0.6B answered a real chat
+      request through the platform gateway. Single card only; no multi-card, PD or dGPU claim.
 
   # =======================================================================
   # Moore Threads MUSA

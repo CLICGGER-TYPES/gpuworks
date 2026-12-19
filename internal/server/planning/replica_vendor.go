@@ -64,7 +64,7 @@ func nodeVendor(node *store.Node) string {
 
 func hasWorkingCard(node *store.Node) bool {
 	for _, gpu := range node.OwnedGPUs() {
-		if gpu.CanTakeWork() {
+		if node.CardTakesWork(gpu) {
 			return true
 		}
 	}

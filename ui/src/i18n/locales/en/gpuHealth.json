@@ -1,0 +1,6 @@
+{
+  "runtimeRefusal": {
+    "unsupported": "{{vendor}} requires {{required}}; this node reports {{actual}}.",
+    "unreported": "{{vendor}} requires {{required}}; this node has not reported all required runtime facts."
+  }
+}

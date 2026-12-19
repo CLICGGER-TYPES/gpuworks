@@ -133,7 +133,7 @@ func FreeHealthyGPUs(node *store.Node, held map[int]bool) int {
 func freeHealthyGPUs(node *store.Node, held map[int]bool, allowed []int) int {
 	free := 0
 	for _, gpu := range node.OwnedGPUs() {
-		if gpu.CanTakeWork() && !held[gpu.Index] && (len(allowed) == 0 || slices.Contains(allowed, gpu.Index)) {
+		if node.CardTakesWork(gpu) && !held[gpu.Index] && (len(allowed) == 0 || slices.Contains(allowed, gpu.Index)) {
 			free++
 		}
 	}
