@@ -382,7 +382,7 @@ func (a *Agent) Run(ctx context.Context) error {
 				}
 				d := 5 * time.Minute
 				c.RecordReconnect(d)
-				a.log.Info("reconnecting", "in", d.String())
+				logReconnect(a.log, d, c, err)
 				woke := a.sleep(attemptCtx, d)
 				cancelAttempt()
 				if ctx.Err() != nil {
@@ -409,7 +409,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 		d := policy.next(now, !registeredAt.IsZero(), served, err)
 		c.RecordReconnect(d)
-		logReconnect(a.log, d, err)
+		logReconnect(a.log, d, c, err)
 		woke := a.sleep(attemptCtx, d)
 		cancelAttempt()
 		if ctx.Err() != nil {
