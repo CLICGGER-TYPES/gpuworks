@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
@@ -99,7 +100,7 @@ func (s *Store) LoadPushedState(ctx context.Context) (pstate.Snapshot, error) {
 			snap.Clock = &clocks[0]
 		}
 		return nil
-	})
+	}, &sql.TxOptions{ReadOnly: true})
 	return snap, err
 }
 

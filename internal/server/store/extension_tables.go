@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 
@@ -54,5 +55,5 @@ func (t *ExtensionTables) Write(fn func(tx *gorm.DB) error) error {
 // one snapshot and never wait on a write in flight. An in-memory database
 // has no read pool and reads on the writer.
 func (t *ExtensionTables) Read(fn func(db *gorm.DB) error) error {
-	return t.reader.Transaction(fn)
+	return t.reader.Transaction(fn, &sql.TxOptions{ReadOnly: true})
 }

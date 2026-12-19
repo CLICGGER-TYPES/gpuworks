@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
 	"strconv"
 	"time"
@@ -411,7 +412,7 @@ func (s *Store) withCards(db *gorm.DB, query func(*gorm.DB) error) error {
 	if db == s.db {
 		return watchedConnection(db, run)
 	}
-	return db.Transaction(run)
+	return db.Transaction(run, &sql.TxOptions{ReadOnly: true})
 }
 
 // encodeCardProcesses stores the card's foreign processes as the snapshot

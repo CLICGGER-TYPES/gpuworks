@@ -2,6 +2,7 @@ package store
 
 import (
 	"cmp"
+	"database/sql"
 	"slices"
 	"sync"
 	"time"
@@ -116,7 +117,7 @@ func (s *Store) SharingInstancesKept(kept *KeptInstances, ids []uint) (rows []In
 			}
 		}
 		return nil
-	})
+	}, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, nil, false, err
 	}

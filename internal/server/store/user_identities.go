@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"regexp"
@@ -73,7 +74,7 @@ func (t *TenantStore) UserPage(offset, limit int) ([]User, int64, error) {
 			return nil
 		}
 		return t.users(tx).Order("id").Offset(offset).Limit(limit).Find(&out).Error
-	})
+	}, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, 0, err
 	}

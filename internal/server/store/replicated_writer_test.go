@@ -254,8 +254,23 @@ func TestStoreHasNoUnreviewedWayAroundTheGuardedPool(t *testing.T) {
 		// so a sign-in's second step refuses before any work, and
 		// SharingDeployments (a SELECT of the sharing deployments' versions
 		// and a Find of their rows), so a read route that plans from it stays
-		// one.
-		`sql\.TxOptions\{ReadOnly: true\}`: {"store/session.go": 1, "store/account_mfa_challenge.go": 1, "store/yield_policy.go": 1, "uxstore/named_ids.go": 1, "store/closed_cluster_discovery_dqlite.go": 1, "store/uninstall_inventory.go": 1, "store/backup_sqlite_schema.go": 1, "cluster/quorum_snapshot.go": 1, "store/legacy_joined_runtime_dqlite.go": 1, "store/material_read_tx_dqlite.go": 1},
+		// one. And the remaining read-pool snapshots, which run on the
+		// read-only replicated pool (replicatedWriterPool{readOnly: true},
+		// where BeginTx requires ReadOnly: true and every statement runs in
+		// readOnlyTx): LoadPushedState (Find on pstate tables), NodeFleetWork
+		// and busyNodes (SELECT node/instance work and recovery versions),
+		// SharingInstancesKept (SELECT sharing instance versions and rows),
+		// UserPage (Count + Find on tenant users), ExtensionTables.Read (read
+		// snapshot on the read pool, where readOnlyTx refuses any write), and
+		// withCards (preload read of nodes and cards on the read pool).
+		`sql\.TxOptions\{ReadOnly: true\}`: {
+			"store/session.go": 1, "store/account_mfa_challenge.go": 1, "store/yield_policy.go": 1,
+			"store/pushed_state.go": 1, "store/node_work.go": 2, "store/kept_instances.go": 1,
+			"store/user_identities.go": 1, "store/extension_tables.go": 1, "store/node_accelerator_report.go": 1,
+			"uxstore/named_ids.go": 1, "store/closed_cluster_discovery_dqlite.go": 1, "store/uninstall_inventory.go": 1,
+			"store/backup_sqlite_schema.go": 1, "cluster/quorum_snapshot.go": 1, "store/legacy_joined_runtime_dqlite.go": 1,
+			"store/material_read_tx_dqlite.go": 1,
+		},
 		// Every Store on a cluster's database. Those bound to the member's key
 		// are checked: the runtime, a joined member, the legacy joined runtime
 		// and the join's authorization refresher. The others are offline tools

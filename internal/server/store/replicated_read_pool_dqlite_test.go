@@ -10,10 +10,14 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/rpccontext"
+	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
 )
 
 // When all connections of the dedicated 8-connection replicated read pool
@@ -159,5 +163,135 @@ func TestNativeVerifyPlatformTokenContextDoesNotHangBehindHeldWriter(t *testing.
 	}
 	if elapsed > time.Second {
 		t.Fatalf("VerifyPlatformTokenContext took %s while writer held; want fast bounded best-effort write", elapsed)
+	}
+}
+
+// Every Store / TenantStore / ExtensionTables method that opens a transaction
+// on the dedicated read-only replicated pool (st.readDB) must pass
+// &sql.TxOptions{ReadOnly: true} and succeed against a real dqlite store.
+func TestNativeReaderTransactionsUseReadOnlyOptions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+
+	dbPath := filepath.Join(t.TempDir(), "gpuworks.db")
+	st, err := OpenRuntimeWith(ctx, dbPath, bus.New(), OpenOptions{
+		Backend:    ReplicatedBackend(),
+		Extensions: []MigrationSet{quotaSet()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	if st.readDB == nil {
+		t.Fatal("expected dedicated replicated readDB to be bound")
+	}
+
+	admin := User{TenantID: DefaultTenantID, Username: "readonly-admin", PasswordHash: "hash", Role: "admin"}
+	if err := st.DB().Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	node := &Node{UUID: "node-ro-1", Name: "node-ro-1", Hostname: "node-ro-1", State: "online"}
+	if err := st.DB().Create(node).Error; err != nil {
+		t.Fatal(err)
+	}
+	dep := Deployment{
+		TenantID:       DefaultTenantID,
+		OwnerAccountID: admin.ID,
+		Name:           "sharing-dep",
+		ServedName:     "sharing-dep",
+		NodeID:         node.ID,
+		State:          DeployActive,
+		YieldPolicy:    yieldpolicy.Idle,
+	}
+	if err := st.DB().Create(&dep).Error; err != nil {
+		t.Fatal(err)
+	}
+	inst := Instance{
+		TenantID:     DefaultTenantID,
+		UUID:         "inst-ro-1",
+		DeploymentID: dep.ID,
+		NodeID:       node.ID,
+		State:        proto.InstRunning,
+	}
+	if err := st.DB().Create(&inst).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := st.LoadPushedState(ctx); err != nil {
+		t.Fatalf("LoadPushedState on replicated readDB: %v", err)
+	}
+
+	work, err := st.NodeFleetWork(ctx, nil)
+	if err != nil {
+		t.Fatalf("NodeFleetWork on replicated readDB: %v", err)
+	}
+	if len(work) != 1 || work[0].ActiveInstances != 1 {
+		t.Fatalf("NodeFleetWork = %+v, want 1 node with 1 active instance", work)
+	}
+
+	busy, err := st.busyNodes(ctx, nil)
+	if err != nil {
+		t.Fatalf("busyNodes on replicated readDB: %v", err)
+	}
+	if !busy[node.ID] {
+		t.Fatalf("busyNodes = %v, want node %d marked busy", busy, node.ID)
+	}
+
+	sharingDeps, err := st.SharingDeployments()
+	if err != nil {
+		t.Fatalf("SharingDeployments on replicated readDB: %v", err)
+	}
+	if len(sharingDeps) != 1 || sharingDeps[0].ID != dep.ID {
+		t.Fatalf("SharingDeployments = %+v, want dep %d", sharingDeps, dep.ID)
+	}
+
+	kept := NewKeptInstances(time.Minute)
+	keptRows, _, _, err := st.SharingInstancesKept(kept, []uint{dep.ID})
+	if err != nil {
+		t.Fatalf("SharingInstancesKept on replicated readDB: %v", err)
+	}
+	if len(keptRows) != 1 || keptRows[0].UUID != inst.UUID {
+		t.Fatalf("SharingInstancesKept = %+v, want %q", keptRows, inst.UUID)
+	}
+
+	users, total, err := st.InTenant(DefaultTenantID).UserPage(0, 10)
+	if err != nil {
+		t.Fatalf("UserPage on replicated readDB: %v", err)
+	}
+	if total == 0 || len(users) == 0 {
+		t.Fatalf("UserPage = (%d rows, total=%d), want seeded admin", len(users), total)
+	}
+
+	nodes, err := st.ListNodes()
+	if err != nil {
+		t.Fatalf("ListNodes on replicated readDB: %v", err)
+	}
+	if len(nodes) != 1 || nodes[0].UUID != node.UUID {
+		t.Fatalf("ListNodes = %+v, want %q", nodes, node.UUID)
+	}
+
+	tables, err := st.ExtensionTables("quota")
+	if err != nil {
+		t.Fatalf("ExtensionTables(quota): %v", err)
+	}
+	if err := tables.Write(func(tx *gorm.DB) error {
+		return tx.Create(&quotaItem{Key: "k1"}).Error
+	}); err != nil {
+		t.Fatalf("ExtensionTables.Write: %v", err)
+	}
+	var keys []string
+	if err := tables.Read(func(db *gorm.DB) error {
+		return db.Model(&quotaItem{}).Order("id").Pluck("key", &keys).Error
+	}); err != nil {
+		t.Fatalf("ExtensionTables.Read on replicated readDB: %v", err)
+	}
+	if len(keys) != 1 || keys[0] != "k1" {
+		t.Fatalf("ExtensionTables.Read keys = %v, want [k1]", keys)
+	}
+	if err := tables.Read(func(db *gorm.DB) error {
+		return db.Create(&quotaItem{Key: "k2"}).Error
+	}); !errors.Is(err, errWriteNeedsTransaction) {
+		t.Fatalf("write inside ExtensionTables.Read = %v, want errWriteNeedsTransaction", err)
 	}
 }
