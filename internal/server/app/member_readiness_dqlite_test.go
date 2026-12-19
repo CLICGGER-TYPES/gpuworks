@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -232,4 +233,61 @@ func TestUnroutedServerReadyzAnswersAsAServerDoes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestMemberReadinessVerdictMatchesServeReadiness verifies that readinessVerdict
+// (used by /api/v1/entry-proof) evaluates routeDown and standing clock_skew
+// identically to serveReadiness (/api/v1/readyz), including when the leader
+// observation has aged out while a clock_skew verdict stands.
+func TestMemberReadinessVerdictMatchesServeReadiness(t *testing.T) {
+	reads := newBusinessReadsProbe(func(context.Context) error { return nil }, time.Second)
+	reads.mu.Lock()
+	reads.finished, reads.verdict = true, businessReadsReady
+	reads.mu.Unlock()
+	mr := &memberReadiness{
+		node:  func() cluster.NodeLeader { return cluster.NodeLeader{Known: true} },
+		hold:  2 * time.Second,
+		reads: reads,
+		now:   time.Now,
+	}
+	mr.running.Store(true)
+
+	f := newMemberForward(nil, newBusinessRefusals(), nil, nil, nil)
+	f.readiness = mr
+	f.id = 2
+	f.server = &http.Server{}
+	f.peerTLS = func(context.Context, uint64, string) (*tls.Config, error) { return &tls.Config{}, nil }
+	f.observed.Store(&memberLeaderObservation{leader: 1, at: time.Now()})
+
+	checkMatch := func(label string, wantReady bool, wantCode string) {
+		t.Helper()
+		gotReady, gotCode := f.readinessVerdict()
+		rec := httptest.NewRecorder()
+		f.serveReadiness(rec, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil), http.NotFoundHandler())
+		serveReady := rec.Code == http.StatusOK
+		serveCode := rec.Header().Get(businessRefusalHeader)
+		if gotReady != wantReady || gotCode != wantCode {
+			t.Fatalf("%s: readinessVerdict = (%t, %q), want (%t, %q)", label, gotReady, gotCode, wantReady, wantCode)
+		}
+		if serveReady != wantReady || serveCode != wantCode {
+			t.Fatalf("%s: serveReadiness = (%d, %q), want ready=%t code=%q", label, rec.Code, serveCode, wantReady, wantCode)
+		}
+	}
+
+	checkMatch("healthy follower", true, "")
+
+	// Down route to observed leader.
+	f.reach.Store(&memberReach{leader: 1, failures: memberReachFailuresDown, down: true})
+	checkMatch("unreachable leader", false, refusalLeaderUnreachable)
+
+	// Unrouted forwarder does not refuse on reach verdict.
+	f.server = nil
+	checkMatch("unrouted ignores reach", true, "")
+	f.server = &http.Server{}
+	f.reach.Store(nil)
+
+	// Standing closed clock verdict still refuses even after leader observation ages out.
+	f.clock.Store(&memberClock{leader: 1, level: memberClockClosed, offset: time.Minute})
+	f.observed.Store(&memberLeaderObservation{leader: 1, at: time.Now().Add(-time.Hour)})
+	checkMatch("standing clock_skew with stale observation", false, refusalClockSkew)
 }
