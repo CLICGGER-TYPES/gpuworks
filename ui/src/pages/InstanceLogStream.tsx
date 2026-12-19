@@ -5,7 +5,8 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { api, useEventPayload, type InstanceEvent, type LogEntry } from "../api";
 import { ansiToSegments, decodeLogEvent, ReplayOverlap } from "./logStream";
-import { openLiveStream, type LiveStreamEnd, type LiveStreamState } from "../liveStream";
+import { LIVE_STREAM_NETWORK_RETRY_MS, openLiveStream, type LiveStreamEnd, type LiveStreamState } from "../liveStream";
+import { CHANGE_STREAM_IDLE_MS, CHANGE_STREAM_KEEPALIVE_EVENT } from "../events/keepalive";
 import { APIError, apiErrorText, apiResponseError, isGenericAPIErrorCode, productMessageText } from "../apiError";
 import { formatTimeShort } from "../i18n/datetime";
 import { instanceEventText, phaseSummaryText } from "./instanceEvents";
@@ -175,6 +176,12 @@ export function LogStream({
     };
     const stream = openLiveStream({
       url: `/api/v1/instances/${uuid}/logs`,
+      connectTimeoutMs: 10_000,
+      keepalive: { event: CHANGE_STREAM_KEEPALIVE_EVENT, idleMs: CHANGE_STREAM_IDLE_MS },
+      refusedDelay: (refusals, response) => {
+        if (!response || (response.status !== 502 && response.status !== 503 && response.status !== 504)) return null;
+        return Math.min(6_000, LIVE_STREAM_NETWORK_RETRY_MS * 2 ** (refusals - 1)) * (0.8 + 0.2 * Math.random());
+      },
       onOpen: () => {
         endReplay();
         // Every open replays the container's last lines (the agent decides
@@ -182,7 +189,8 @@ export function LogStream({
         // does not repeat them.
         overlap = new ReplayOverlap(linesRef.current.map((line) => line.text));
       },
-      onEvent: (_event, data) => {
+      onEvent: (event, data) => {
+        if (event === CHANGE_STREAM_KEEPALIVE_EVENT) return;
         const text = decodeLogEvent(data);
         if (!overlap?.comparing) {
           append([text]);

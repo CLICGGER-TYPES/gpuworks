@@ -23,6 +23,9 @@ import (
 // Callers must mount it below management JWT authentication.
 func (p *Proxy) PlaygroundHandler(box *auth.Secretbox) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		hbw := newPlaygroundSSEHeartbeatWriter(w, r.Context(), playgroundSSEKeepalive)
+		defer hbw.Close()
+		w = hbw
 		// The management API hands over the signed-in user's claims; the
 		// request record attributes the request to them.
 		caller := uxrecord.Caller{Source: uxrecord.SourcePlayground, ReceivedMS: time.Now().UnixMilli()}

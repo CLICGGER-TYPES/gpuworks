@@ -345,6 +345,9 @@ func TestAIAskStreamErrors(t *testing.T) {
 
 // An idle stream pings; a client that leaves ends the handler.
 func TestAIAskStreamPingsWhileIdleAndStopsWhenClientLeaves(t *testing.T) {
+	if aiStreamPing != 2*time.Second {
+		t.Fatalf("aiStreamPing = %v, want 2s", aiStreamPing)
+	}
 	old := aiStreamPing
 	aiStreamPing = 20 * time.Millisecond
 	defer func() { aiStreamPing = old }()

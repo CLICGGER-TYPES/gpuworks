@@ -1,6 +1,7 @@
 import type { MemoryScope } from "../api/memoryScope";
 import { lastSessionChange, subscribeSessionChanges } from "../session";
-import { CHANGE_STREAM_IDLE_MS, CHANGE_STREAM_KEEPALIVE_EVENT } from "./keepalive";
+import { LIVE_STREAM_NETWORK_RETRY_MS } from "../liveStream";
+import { CHANGE_STREAM_CONNECT_TIMEOUT_MS, CHANGE_STREAM_IDLE_MS, CHANGE_STREAM_KEEPALIVE_EVENT } from "./keepalive";
 
 function parseConnectedOrigin(data: string): MemoryScope | null | undefined {
   try {
@@ -46,9 +47,14 @@ function nativeStream(
   let delay = 3_000;
   let closed = false;
   // The silence watchdog: armed by a ping on the current connection and
-  // pushed back by every frame after it.
+  // pushed back by every frame after it. Once a ping has been seen on this
+  // stream, subsequent opens also bound how long EventSource may stay stuck
+  // in CONNECTING before being closed and retried.
+  let seenKeepalive = false;
   let watched = false;
   let idle: ReturnType<typeof setTimeout> | undefined;
+  let connectTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearConnectTimer = () => { clearTimeout(connectTimer); connectTimer = undefined; };
   const stopWatching = () => { watched = false; clearTimeout(idle); idle = undefined; };
   const nodeOrigin: EventListener = (event) => {
     if (event.currentTarget !== source) return;
@@ -59,7 +65,10 @@ function nativeStream(
   };
   const frame: EventListener = (event) => {
     if (event.currentTarget !== source) return;
-    watched ||= event.type === CHANGE_STREAM_KEEPALIVE_EVENT;
+    if (event.type === CHANGE_STREAM_KEEPALIVE_EVENT) {
+      seenKeepalive = true;
+      watched = true;
+    }
     if (!watched) return;
     clearTimeout(idle);
     idle = setTimeout(() => {
@@ -72,6 +81,7 @@ function nativeStream(
   function open() {
     clearTimeout(timer);
     timer = undefined;
+    clearConnectTimer();
     stopWatching();
     source?.close();
     if (closed) return;
@@ -83,11 +93,27 @@ function nativeStream(
       current.addEventListener(topic, frame);
       for (const handler of handlers) current.addEventListener(topic, handler);
     }
-    current.onopen = () => { delay = 3_000; onState("open"); };
+    if (seenKeepalive) {
+      connectTimer = setTimeout(() => {
+        connectTimer = undefined;
+        if (source !== current || closed || current.readyState === EventSource.OPEN) return;
+        current.close();
+        onState("down");
+        onError();
+        timer = setTimeout(open, LIVE_STREAM_NETWORK_RETRY_MS * (0.8 + 0.2 * Math.random()));
+      }, CHANGE_STREAM_CONNECT_TIMEOUT_MS);
+    }
+    current.onopen = () => {
+      if (source !== current) return;
+      clearConnectTimer();
+      delay = 3_000;
+      onState("open");
+    };
     current.onerror = () => {
       if (source !== current) return;
       // A break or a refusal takes its own way back; the next connection
       // arms the watchdog again with its first ping.
+      clearConnectTimer();
       stopWatching();
       onState("down");
       onError();
@@ -119,6 +145,7 @@ function nativeStream(
     close() {
       closed = true;
       clearTimeout(timer);
+      clearConnectTimer();
       stopWatching();
       source?.close();
       source = null;

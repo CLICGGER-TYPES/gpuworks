@@ -209,9 +209,11 @@ func (a *apiHandlers) aiAsk(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// aiStreamPing is how often an idle answer stream says it is alive: under the
-// common 60s proxy idle timeout, while a model thinks or a tool runs.
-var aiStreamPing = 10 * time.Second
+// aiStreamPing is how often an idle answer stream says it is alive: keeps the
+// stream under proxy idle timeouts and lets the console's silence watchdog
+// detect a dead connection (such as after VIP failover) within seconds while a
+// model thinks or a tool runs.
+var aiStreamPing = 2 * time.Second
 
 // aiAskStream serves /ai/ask as SSE. What fails before the model is asked
 // still answers with a status code; after that every outcome is an event.

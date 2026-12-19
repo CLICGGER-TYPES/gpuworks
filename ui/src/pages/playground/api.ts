@@ -13,6 +13,18 @@ import type {
 
 const ROOT = "/api/v1/playground";
 export const STREAM_INTERRUPTED_ERROR = "__playground_stream_interrupted__";
+// The server sends ": ping\n\n" every 2 s while a Playground SSE stream is
+// idle; 5 s without any bytes means the connection is silently dead (e.g. VIP
+// failover) and should end cleanly so the user can retry.
+export const PLAYGROUND_STREAM_IDLE_MS = 5_000;
+
+function linkAbortSignal(signal: AbortSignal): { controller: AbortController; dispose: () => void } {
+  const controller = new AbortController();
+  const forward = () => controller.abort();
+  if (signal.aborted) controller.abort();
+  else signal.addEventListener("abort", forward, { once: true });
+  return { controller, dispose: () => signal.removeEventListener("abort", forward) };
+}
 
 export async function getPlaygroundCatalog(signal?: AbortSignal): Promise<PlaygroundCatalog> {
   const response = await fetch(`${ROOT}/models`, { credentials: "include", signal });
@@ -127,25 +139,58 @@ export async function streamChat(
   streamOptions: StreamOptionDefinition[],
   callbacks: StreamCallbacks,
   signal: AbortSignal,
+  options?: { idleMs?: number },
 ): Promise<StreamResult> {
+  const idleMs = options?.idleMs ?? PLAYGROUND_STREAM_IDLE_MS;
+  const linked = linkAbortSignal(signal);
   const requestBody = buildChatBody(model, messages, parameters, streamOptions);
-  const response = await fetch(`${ROOT}/v1/chat/completions`, {
-    method: "POST",
-    credentials: "include",
-    headers: requestHeaders(parameters),
-    body: JSON.stringify(requestBody),
-    signal,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${ROOT}/v1/chat/completions`, {
+      method: "POST",
+      credentials: "include",
+      headers: requestHeaders(parameters),
+      body: JSON.stringify(requestBody),
+      signal: linked.controller.signal,
+    });
+  } catch (error) {
+    linked.dispose();
+    throw error;
+  }
   const ranAt = response.headers.get(PRIORITY_CLASS_HEADER);
   if (ranAt) callbacks.onPriorityClass?.(ranAt);
-  if (!response.ok) throw new Error(await responseError(response));
-  if (!response.body) throw new Error("The browser did not receive a streaming response body");
+  if (!response.ok) {
+    linked.dispose();
+    throw new Error(await responseError(response));
+  }
+  if (!response.body) {
+    linked.dispose();
+    throw new Error("The browser did not receive a streaming response body");
+  }
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let usage: Usage | undefined;
   let truncated = false;
+  let timedOut = false;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearIdle = () => {
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    }
+  };
+  const armIdle = () => {
+    clearIdle();
+    if (idleMs > 0 && !linked.controller.signal.aborted) {
+      idleTimer = setTimeout(() => {
+        timedOut = true;
+        linked.controller.abort();
+        void reader.cancel().catch(() => {});
+      }, idleMs);
+    }
+  };
 
   const consumeEvent = (event: string) => {
     const data = event
@@ -184,16 +229,20 @@ export async function streamChat(
 
   let failed = false;
   try {
+    armIdle();
     while (true) {
       let chunk: ReadableStreamReadResult<Uint8Array>;
       try {
         chunk = await reader.read();
       } catch (error) {
-        // Transport failures belong to the stream, not an upstream API error.
+        // Transport failures and silence timeouts belong to the stream, not an upstream API error.
         if (signal.aborted) throw error;
         throw new Error(STREAM_INTERRUPTED_ERROR);
       }
+      if (timedOut && !signal.aborted) throw new Error(STREAM_INTERRUPTED_ERROR);
+      if (signal.aborted) throw new DOMException("aborted", "AbortError");
       const { done, value } = chunk;
+      if (value && value.byteLength > 0) armIdle();
       // Normalize after joining: CR and LF may arrive in different reads.
       buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, "\n");
       let boundary = buffer.indexOf("\n\n");
@@ -212,6 +261,8 @@ export async function streamChat(
     failed = true;
     throw error;
   } finally {
+    clearIdle();
+    linked.dispose();
     let cleanupError: unknown;
     try { await reader.cancel(); } catch (error) { cleanupError = error; }
     try { reader.releaseLock(); } catch (error) { cleanupError ??= error; }
@@ -232,20 +283,53 @@ export async function streamCompletion(
   body: Record<string, unknown>,
   onText: (text: string) => void,
   signal: AbortSignal,
+  options?: { idleMs?: number },
 ): Promise<CompletionStreamResult> {
-  const response = await fetch(operationURL(operation.endpoint), {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...body, stream: true }),
-    signal,
-  });
-  if (!response.ok) throw new Error(await responseError(response));
-  if (!response.body) throw new Error("The browser did not receive a streaming response body");
+  const idleMs = options?.idleMs ?? PLAYGROUND_STREAM_IDLE_MS;
+  const linked = linkAbortSignal(signal);
+  let response: Response;
+  try {
+    response = await fetch(operationURL(operation.endpoint), {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, stream: true }),
+      signal: linked.controller.signal,
+    });
+  } catch (error) {
+    linked.dispose();
+    throw error;
+  }
+  if (!response.ok) {
+    linked.dispose();
+    throw new Error(await responseError(response));
+  }
+  if (!response.body) {
+    linked.dispose();
+    throw new Error("The browser did not receive a streaming response body");
+  }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let usage: Usage | undefined;
+  let timedOut = false;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearIdle = () => {
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    }
+  };
+  const armIdle = () => {
+    clearIdle();
+    if (idleMs > 0 && !linked.controller.signal.aborted) {
+      idleTimer = setTimeout(() => {
+        timedOut = true;
+        linked.controller.abort();
+        void reader.cancel().catch(() => {});
+      }, idleMs);
+    }
+  };
   const consumeEvent = (event: string) => {
     const data = event.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n");
     if (!data || data === "[DONE]") return;
@@ -263,19 +347,37 @@ export async function streamCompletion(
     if (typeof choice?.text === "string" && choice.text) onText(choice.text);
     if (frame.usage && typeof frame.usage === "object") usage = frame.usage as Usage;
   };
-  while (true) {
-    const { done, value } = await reader.read();
-    buffer += decoder.decode(value, { stream: !done }).replace(/\r\n/g, "\n");
-    let boundary = buffer.indexOf("\n\n");
-    while (boundary >= 0) {
-      consumeEvent(buffer.slice(0, boundary));
-      buffer = buffer.slice(boundary + 2);
-      boundary = buffer.indexOf("\n\n");
+  try {
+    armIdle();
+    while (true) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (error) {
+        if (signal.aborted) throw error;
+        throw new Error(STREAM_INTERRUPTED_ERROR);
+      }
+      if (timedOut && !signal.aborted) throw new Error(STREAM_INTERRUPTED_ERROR);
+      if (signal.aborted) throw new DOMException("aborted", "AbortError");
+      const { done, value } = chunk;
+      if (value && value.byteLength > 0) armIdle();
+      buffer += decoder.decode(value, { stream: !done }).replace(/\r\n/g, "\n");
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0) {
+        consumeEvent(buffer.slice(0, boundary));
+        buffer = buffer.slice(boundary + 2);
+        boundary = buffer.indexOf("\n\n");
+      }
+      if (done) break;
     }
-    if (done) break;
+    if (buffer.trim()) consumeEvent(buffer);
+    return { usage };
+  } finally {
+    clearIdle();
+    linked.dispose();
+    try { await reader.cancel(); } catch { /* ignore */ }
+    try { reader.releaseLock(); } catch { /* ignore */ }
   }
-  if (buffer.trim()) consumeEvent(buffer);
-  return { usage };
 }
 
 export async function invokeJSON(operation: PlaygroundOperation, model: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {

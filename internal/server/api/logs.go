@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -68,34 +69,90 @@ func (a *apiHandlers) instanceLogs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
 
-	// Close the tunnel when the browser disconnects.
+	// Flush headers and an initial keepalive ping at once (matching events.go)
+	// so the console sees the stream open immediately even for quiet containers
+	// and arms its silence watchdog without a blind window.
+	if _, err := w.Write(pingFrame); err != nil {
+		return
+	}
+	fl.Flush()
+
+	// One helper goroutine watches both client disconnect (closing conn to
+	// unblock sc.Scan) and periodic keepalive pings while the container is quiet.
+	// writeMu serializes writes and flushes; waiting for watcherDone before
+	// returning guarantees no write happens after the handler exits.
+	var writeMu sync.Mutex
+	var writeClosed bool
+	done := make(chan struct{})
+	watcherDone := make(chan struct{})
 	go func() {
-		<-r.Context().Done()
-		_ = conn.Close()
+		defer close(watcherDone)
+		ticker := time.NewTicker(logStreamKeepalive)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-r.Context().Done():
+				_ = conn.Close()
+				return
+			case <-done:
+				return
+			case <-ticker.C:
+				writeMu.Lock()
+				if writeClosed || r.Context().Err() != nil {
+					writeMu.Unlock()
+					return
+				}
+				_, err := w.Write(pingFrame)
+				if err == nil {
+					fl.Flush()
+				}
+				writeMu.Unlock()
+				if err != nil {
+					_ = conn.Close()
+					return
+				}
+			}
+		}
+	}()
+	defer func() {
+		writeMu.Lock()
+		writeClosed = true
+		writeMu.Unlock()
+		close(done)
+		<-watcherDone
 	}()
 
 	sc := bufio.NewScanner(conn)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
 		text, end := proto.ReadLogtailLine(sc.Text())
+		writeMu.Lock()
 		if end != nil {
 			_ = writeSSELogEnd(w, logStreamEndOf(end))
 			fl.Flush()
+			writeMu.Unlock()
 			return
 		}
-		if err := writeSSELogLine(w, text); err != nil {
+		err := writeSSELogLine(w, text)
+		if err == nil {
+			fl.Flush()
+		}
+		writeMu.Unlock()
+		if err != nil {
 			return
 		}
-		fl.Flush()
 	}
 	if r.Context().Err() != nil {
 		return // the browser left; nobody reads an end
 	}
 	// The stream ended without the agent saying why: an agent older than
 	// proto.CapLogtailEnd, or the stream was cut (the agent's connection).
+	writeMu.Lock()
 	_ = writeSSELogEnd(w, logStreamEnd{Code: ErrorLogStreamEnded, Error: logStreamEndedFallback, Retry: true})
 	fl.Flush()
+	writeMu.Unlock()
 }
 
 // logStreamEnd is the data of a live log stream's last SSE event (event
@@ -180,6 +237,11 @@ const logStreamNodeAwayLimit = 2 * time.Minute
 func nodeAwayForLong(node *store.Node, now time.Time) bool {
 	return node.State == store.NodeStateOffline && (node.LastSeenAt == nil || now.Sub(*node.LastSeenAt) > logStreamNodeAwayLimit)
 }
+
+// logStreamKeepalive is how often an open live log stream sends a named ping
+// event so the console's silence watchdog detects a hung connection within
+// seconds even when the container is quiet.
+var logStreamKeepalive = 2 * time.Second
 
 // logStreamRetryAfter is the Retry-After of a live log stream that could not
 // reach the node's agent.

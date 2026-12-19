@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type AIAction, type AIAskRequest, type AIAvailability, type AIFinding, type AIHeldAction, type AIHistoryMessage, type AIImageLimit, type AIModelFit, type AIStreamEvent } from "../api";
+import { AI_STREAM_INTERRUPTED_ERROR } from "../api/client/ai";
 import { APIError, apiErrorText } from "../apiError";
 import { useSessionUser } from "../components/sessionUser";
 import type { LiveStep } from "../components/AIAssistantParts";
@@ -384,7 +385,8 @@ export function AssistantProvider({ children, threadDB }: { children: ReactNode;
       },
       (e) => {
         if (ac.signal.aborted) return;
-        if (e instanceof APIError && e.code === "AI_ENDPOINT_NOT_CONFIGURED") update(turn.id, (x) => ({ ...x, answer: { status: "unconfigured" } }));
+        if (e instanceof Error && e.message === AI_STREAM_INTERRUPTED_ERROR) update(turn.id, (x) => ({ ...x, answer: { status: "error", live: liveOf(x), message: t("streamCut") } }));
+        else if (e instanceof APIError && e.code === "AI_ENDPOINT_NOT_CONFIGURED") update(turn.id, (x) => ({ ...x, answer: { status: "unconfigured" } }));
         else update(turn.id, (x) => ({ ...x, answer: { status: "error", live: liveOf(x), message: apiErrorText(tc, e) || t("requestFailed") } }));
       },
     );

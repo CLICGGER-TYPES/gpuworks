@@ -1,6 +1,10 @@
 import { openLiveStream, type LiveStream } from "../liveStream";
 import type { MemoryScope } from "../api/memoryScope";
-import { CHANGE_STREAM_IDLE_MS, CHANGE_STREAM_KEEPALIVE_EVENT } from "./keepalive";
+import {
+  CHANGE_STREAM_CONNECT_TIMEOUT_MS,
+  CHANGE_STREAM_IDLE_MS,
+  CHANGE_STREAM_KEEPALIVE_EVENT,
+} from "./keepalive";
 
 // One cookie-authenticated change stream per origin / session generation,
 // read with fetch so a refusal's Retry-After is honoured (a native
@@ -83,6 +87,7 @@ function syncTopics() {
   source = openLiveStream({
     url: "/api/v1/events",
     refusedDelay,
+    connectTimeoutMs: CHANGE_STREAM_CONNECT_TIMEOUT_MS,
     keepalive: { event: CHANGE_STREAM_KEEPALIVE_EVENT, idleMs: CHANGE_STREAM_IDLE_MS },
     endEvent: "end",
     onOpen: () => {
