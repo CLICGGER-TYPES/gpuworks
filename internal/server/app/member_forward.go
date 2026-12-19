@@ -66,10 +66,11 @@ type memberForward struct {
 	// behind the member's own admission, set before the route is served.
 	// sessions reports how many agent sessions this process holds and drop
 	// closes them all.
-	local    http.Handler
-	sessions func() int
-	drop     func()
-	admitted func() *requestdrain.Set // the request set of local's generation (requestdrain.ServeIn)
+	local        http.Handler
+	sessions     func() int
+	drop         func()
+	onLeaderLost func()
+	admitted     func() *requestdrain.Set // the request set of local's generation (requestdrain.ServeIn)
 	// answers is the module that answers a peer's question by name
 	// (member_ask.go); nil answers none.
 	answers func(name string) MemberAnswerer
@@ -263,6 +264,7 @@ func (f *memberForward) CloseMemberSessions(ctx context.Context) error {
 	f.proxies = map[uint64]*httputil.ReverseProxy{}
 	f.dialed = map[uint64]*memberRouteConns{}
 	f.mu.Unlock()
+	f.notifyLeaderLost()
 	if f.agents != nil {
 		f.agents.relay.Close()
 	}
@@ -470,7 +472,11 @@ func (f *memberForward) observeLeader(ctx context.Context) {
 }
 
 func (f *memberForward) observeLeaderOnce(ctx context.Context) {
-	if f.leader == nil || f.dropIfNodeLost() {
+	if f.leader == nil {
+		return
+	}
+	if f.dropIfNodeLost() {
+		f.notifyLeaderLost()
 		return
 	}
 	f.dropIfSessionHoldExpired()
@@ -482,6 +488,7 @@ func (f *memberForward) observeLeaderOnce(ctx context.Context) {
 		// No answer says nothing about who leads; the last observation
 		// simply ages out, and a former leader past its hold drops sessions.
 		f.dropIfSessionHoldExpired()
+		f.notifyLeaderLostIfUnobserved()
 		return
 	}
 	now := time.Now()
@@ -489,12 +496,7 @@ func (f *memberForward) observeLeaderOnce(ctx context.Context) {
 	f.noteFormerLeader(previous, leader)
 	f.hold.reconsider("leader_observed")
 	id := f.memberID()
-	closed := 0
-	if leader != id && f.sessions != nil && f.drop != nil {
-		if closed = f.sessions(); closed > 0 {
-			f.drop()
-		}
-	}
+	closed := f.onObservedLeaderRole(previous, leader, id)
 	if f.log == nil || (previous != nil && previous.leader == leader) {
 		return
 	}

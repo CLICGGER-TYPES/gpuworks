@@ -307,6 +307,12 @@ type HealthHooks struct {
 	// UTC wall clock for evaluating replicated credential lifetimes on local
 	// routes such as authenticated /api/v1/healthz; nil uses local time.
 	ClusterClock func() time.Time
+	// WatchLeaderStream, on a control-plane cluster member, returns a channel
+	// that closes when this member loses leadership or its business generation
+	// ends, plus whether this member is currently serving as leader. When
+	// leading is false, /api/v1/events refuses before opening with 503
+	// CLUSTER_LEADER_CHANGING. Nil on a single server.
+	WatchLeaderStream func() (lost <-chan struct{}, leading bool)
 }
 
 // PeerSyncHooks groups explicitly sourced model/image operations

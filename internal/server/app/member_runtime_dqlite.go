@@ -358,6 +358,7 @@ func (r *memberRuntime) handler(next http.Handler) http.Handler {
 		}
 		r.forward.answers, r.forward.files, r.forward.bundles = a.memberAnswerer, a.memberFileReceiver, a.ownBundle
 		r.attachObsSync(a)
+		r.attachEventStreamLeadership(a)
 		r.forward.entryProof = r.ensureEntryProofResponder(r.gate, a.proxyTrust)
 		r.forward.agentListeners = r.memberAgentListeners(a.cfg)
 		if r.gate != nil && r.gate.entryProof == nil && r.forward.entryProof != nil {

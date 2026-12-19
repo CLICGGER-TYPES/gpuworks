@@ -12,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -200,5 +203,106 @@ func TestEventsStreamPingsAsANamedEventFromTheFirstFlush(t *testing.T) {
 	}
 	if max := int(time.Since(requested) / streamKeepalive); pings > max {
 		t.Fatalf("%d clock pings %v after the request, want at most %d at one per %v", pings, time.Since(requested), max, streamKeepalive)
+	}
+}
+
+func newEventStreamRouterWithWatch(t *testing.T, watch func() (<-chan struct{}, bool)) (http.Handler, *http.Cookie) {
+	t.Helper()
+	st, err := store.Open(t.TempDir()+"/events.db", bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if _, _, _, err := st.EnsureAdmin("admin", "gpuworks-test-password-2026"); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := auth.NewTokenSigner("events-test-secret", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := Router(Deps{
+		Store:      st,
+		Bus:        st.Bus,
+		AuthSigner: signer,
+		Health: HealthHooks{
+			WatchLeaderStream: watch,
+		},
+	})
+	cookie, _ := sessionLogin(t, router, "gpuworks-test-password-2026")
+	return router, cookie
+}
+
+func TestEventsStreamClosesWithEndEventOnLeadershipLoss(t *testing.T) {
+	lost := make(chan struct{})
+	router, cookie := newEventStreamRouterWithWatch(t, func() (<-chan struct{}, bool) { return lost, true })
+	server := httptest.NewServer(router)
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/v1/events", nil)
+	req.AddCookie(cookie)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	reader := bufio.NewReader(resp.Body)
+	priming := "event: node\ndata: {\"reason\":\"connected\"}\n\nevent: ping\ndata: {}\n\n"
+	buf := make([]byte, len(priming))
+	if _, err := io.ReadFull(reader, buf); err != nil || string(buf) != priming {
+		t.Fatalf("priming = %q (err %v), want %q", buf, err, priming)
+	}
+
+	// Simulate leadership loss: the stream must emit event: end and close
+	// promptly rather than staying open and sending pings indefinitely.
+	close(lost)
+	rest, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read after leadership loss: %v", err)
+	}
+	wantPrefix := "event: end\ndata: "
+	if !strings.HasPrefix(string(rest), wantPrefix) {
+		t.Fatalf("closing frame = %q, want prefix %q", string(rest), wantPrefix)
+	}
+	payload := strings.TrimSuffix(strings.TrimPrefix(string(rest), wantPrefix), "\n\n")
+	var end streamEndEvent
+	if err := json.Unmarshal([]byte(payload), &end); err != nil {
+		t.Fatalf("decode end payload %q: %v", payload, err)
+	}
+	if end.Code != messages.ErrorClusterLeaderChanging || !end.Retry || end.Error == "" {
+		t.Fatalf("end event = %+v, want code=%s retry=true non-empty error", end, messages.ErrorClusterLeaderChanging)
+	}
+}
+
+func TestEventsStreamRefusesBeforeOpenWhenNotLeading(t *testing.T) {
+	closed := make(chan struct{})
+	close(closed)
+	router, cookie := newEventStreamRouterWithWatch(t, func() (<-chan struct{}, bool) { return closed, false })
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/events", nil)
+	req.AddCookie(cookie)
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503; body=%s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Retry-After") != "1" {
+		t.Fatalf("Retry-After = %q, want 1", rec.Header().Get("Retry-After"))
+	}
+	if rec.Header().Get(proto.RefusalHeader) != "not_the_leader" {
+		t.Fatalf("%s = %q, want not_the_leader", proto.RefusalHeader, rec.Header().Get(proto.RefusalHeader))
+	}
+	var body struct {
+		Code  string `json:"code"`
+		Retry bool   `json:"retry"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+	}
+	if body.Code != messages.ErrorClusterLeaderChanging || !body.Retry {
+		t.Fatalf("body = %+v, want code=%s retry=true", body, messages.ErrorClusterLeaderChanging)
 	}
 }
