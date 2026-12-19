@@ -3,10 +3,12 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -220,8 +222,10 @@ func TestMemberStopLeaderWaitsEndWithinTheGenerationsBound(t *testing.T) {
 		if got := memberStopDrainReserve(tier); got != reserve || memberStopLeaderWaitEnd+got != memberBusinessStopTimeoutFor(tier) {
 			t.Fatalf("on %s leader waits end at %s with a reserve of %s, want %s and the generation's bound %s", tier, memberStopLeaderWaitEnd, got, reserve, memberBusinessStopTimeoutFor(tier))
 		}
-		// One probe per pool after the end, each returning within its cut's
-		// lateness, still leaves the drain's other steps 900 ms.
+		// Cluster-wide pools (SQL, Read, Readiness) share one StopDeadline and
+		// Scheduling observes its leaderless mark one-way, so at most two
+		// probes (local + cluster) can run after the end, leaving the drain's
+		// other steps at least 900 ms.
 		if worst := 2 * (cluster.StopEndProbe + cluster.StopCutLateness); memberStopDrainReserve(tier)-worst < 900*time.Millisecond {
 			t.Fatalf("on %s a reserve of %s leaves %s after the waits after the end, %s; want at least 900ms", tier, memberStopDrainReserve(tier), memberStopDrainReserve(tier)-worst, worst)
 		}
@@ -268,3 +272,146 @@ func TestStoppingMemberOnASlowTierWaitsItsStretchedBound(t *testing.T) {
 		t.Fatalf("Close after the request returned: %v", err)
 	}
 }
+
+// When stop begins while a goroutine tracked by control (runClosedBusiness
+// resuming from proof grace) is still blocked and no proof worker invalidation
+// fires on cancel, runJoinedMaterialLifecycle must still close business
+// admission (caller=member_stopping) and start the generation's BeginStop
+// immediately before control.Wait() (GWKS-776).
+func TestStoppingMemberClosesBusinessAdmissionBeforeControlWait(t *testing.T) {
+	t.Parallel()
+	controlBlocked := make(chan struct{})
+	controlRelease := make(chan struct{})
+	var blockedOnce, releaseOnce sync.Once
+	releaseControl := func() { releaseOnce.Do(func() { close(controlRelease) }) }
+	t.Cleanup(releaseControl)
+
+	dataDir := t.TempDir()
+	path := filepath.Join(dataDir, "member.db")
+	open := func() *sql.DB {
+		db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		return db
+	}
+	st, err := store.OpenReplicated(t.Context(), open(), open(), bus.New(), store.RuntimeBackend{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InstallBusinessWriteBarrier(func(context.Context) error {
+		blockedOnce.Do(func() { close(controlBlocked) })
+		<-controlRelease
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	suspension := st.SuspendBusinessWritesForReopen()
+
+	// Valid proof whose Run is already marked running so no proof worker
+	// AfterFunc or Stop callback masks closeBusinessAdmission(closeMemberStopping).
+	elig := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, time.Hour)
+	if ready, err := elig.Reprove(t.Context()); !ready || err != nil {
+		t.Fatalf("initial proof = %t, %v", ready, err)
+	}
+	elig.running = true
+
+	var logBuf syncLogBuffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+
+	beganStop := make(chan struct{})
+	var stopOnce sync.Once
+	gen := &beginSignalGeneration{onBegin: func() { stopOnce.Do(func() { close(beganStop) }) }}
+	enrollment, _ := enrollmentListener(t, "127.0.0.1:0", http.NotFoundHandler())
+	enrollment.materialReceiver = &materialReceiver{root: dataDir, memberID: 9}
+	a := &App{
+		cfg:         Config{Addr: "127.0.0.1:0", DataDir: dataDir},
+		log:         logger,
+		store:       st,
+		http:        &http.Server{Handler: http.NotFoundHandler()},
+		ha:          &memberRuntime{},
+		memberState: memberState{joinedClosed: true, enrollment: enrollment, materialEligibility: elig, proofGrace: proofGrace{active: true, seq: 1, suspension: suspension}},
+	}
+	if err := a.retainClosedBusiness(gen); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+
+	// Wait until runClosedBusiness (tracked by control) is blocked inside ReopenBusinessWrites.
+	select {
+	case <-controlBlocked:
+	case err := <-done:
+		t.Fatalf("Run exited early: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("control goroutine (runClosedBusiness) did not enter blocked ReopenBusinessWrites")
+	}
+	if gen.Stopping() {
+		t.Fatal("business generation began stopping before Run was canceled")
+	}
+
+	cancel()
+	select {
+	case <-beganStop:
+	case <-time.After(time.Second):
+		t.Fatal("business generation BeginStop waited for blocked control goroutine")
+	}
+	// closeBusinessAdmission logs admissionJournal.closed right after BeginStop
+	// returns, still strictly before control.Wait().
+	deadline := time.Now().Add(time.Second)
+	for {
+		logged := logBuf.String()
+		if strings.Contains(logged, `msg="closed business admission"`) && strings.Contains(logged, "caller=member_stopping") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected immediate closeBusinessAdmission(member_stopping) before control.Wait(), got log:\n%s", logged)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	releaseControl()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run = %v, want nil", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not exit after control goroutine released")
+	}
+}
+
+type syncLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+type beginSignalGeneration struct {
+	stopping atomic.Bool
+	onBegin  func()
+}
+
+func (g *beginSignalGeneration) BeginStop() {
+	g.stopping.Store(true)
+	if g.onBegin != nil {
+		g.onBegin()
+	}
+}
+func (g *beginSignalGeneration) Stopping() bool             { return g.stopping.Load() }
+func (g *beginSignalGeneration) Wait(context.Context) error { return nil }

@@ -32,7 +32,13 @@ const maxInflightConnects = 16
 // openTransactionSQL wraps a native connector so failed transaction
 // completion discards its wire. Only the ordinary pool queues writers.
 func openTransactionSQL(connector driver.Connector, admission bool) *sql.DB {
-	owner := &transactionSQLConnector{Connector: connector}
+	return openTransactionSQLWithStop(connector, admission, nil)
+}
+
+// openTransactionSQLWithStop is openTransactionSQL with a caller-supplied
+// StopDeadline so pools targeting the same cluster leader share stop state.
+func openTransactionSQLWithStop(connector driver.Connector, admission bool, stop *StopDeadline) *sql.DB {
+	owner := &transactionSQLConnector{Connector: connector, sharedStop: stop}
 	if admission {
 		owner.writer = make(chan struct{}, 1)
 	}
@@ -68,9 +74,17 @@ type transactionSQLConnector struct {
 	// stop bounds the waits for a leader once the member stops: the leader
 	// search in Connect and the writer admission queue (BoundConnectsForStop).
 	stop StopDeadline
+	// sharedStop, when non-nil, overrides stop so pools talking to the same
+	// cluster leader share one StopDeadline.
+	sharedStop *StopDeadline
 }
 
-func (c *transactionSQLConnector) stopDeadline() *StopDeadline { return &c.stop }
+func (c *transactionSQLConnector) stopDeadline() *StopDeadline {
+	if c.sharedStop != nil {
+		return c.sharedStop
+	}
+	return &c.stop
+}
 
 func (c *transactionSQLConnector) hasWriterAdmission() bool { return c.writer != nil }
 
@@ -125,7 +139,7 @@ func (c *transactionSQLConnector) acquireWriter(ctx context.Context) (func(), er
 	// waiting for it. The stop cuts it only once a leader search found no
 	// leader, and its cut concludes nothing: the writer ahead may be slow on
 	// a leader that is there.
-	queued, done, cut := c.stop.boundLeaderWait(waitCtx, false)
+	queued, done, cut := c.stopDeadline().boundLeaderWait(waitCtx, false)
 	select {
 	case c.writer <- struct{}{}:
 		// A free writer is taken before anything else: a select between it
@@ -206,13 +220,18 @@ func (c *transactionSQLConnector) Connect(ctx context.Context) (driver.Conn, err
 		waitCtx, cancelWait = context.WithDeadline(callerCtx, deadline)
 		defer cancelWait()
 	}
-	search, done, cut := c.stop.boundLeaderWait(waitCtx, true)
+	stop := c.stopDeadline()
+	search, done, cut := stop.boundLeaderWait(waitCtx, true)
 	if cut() {
 		// Given up before it began (the stop found no leader and its end
 		// is past): the client would still make an attempt and sleep its
 		// first backoff before it looked at the context.
 		done()
 		return nil, notSent(errSearchNotBegun)
+	}
+	if err := callerCtx.Err(); err != nil && stop.Begun() {
+		done()
+		return nil, err
 	}
 	sem := c.connectSem()
 	select {
@@ -241,32 +260,41 @@ func (c *transactionSQLConnector) Connect(ctx context.Context) (driver.Conn, err
 		conn, err := c.Connector.Connect(search)
 		answered <- answer{conn, err}
 	}()
+	abandon := func() {
+		done()
+		go func() {
+			if late := <-answered; late.conn != nil {
+				_ = late.conn.Close()
+				stop.foundLeader()
+			}
+		}()
+	}
 	var got answer
 	select {
 	case got = <-answered:
 	case <-search.Done():
 		if cut() {
-			done()
-			go func() {
-				if late := <-answered; late.conn != nil {
-					_ = late.conn.Close()
-					c.stop.foundLeader()
-				}
-			}()
+			abandon()
 			return nil, notSent(errSearchAbandoned)
 		}
 		if hasWait && callerCtx.Err() == nil && (waitCtx.Err() != nil || !time.Now().Before(deadline)) {
-			done()
-			go func() {
-				if late := <-answered; late.conn != nil {
-					_ = late.conn.Close()
-					c.stop.foundLeader()
-				}
-			}()
+			abandon()
 			return nil, databaseBusyError("connect", time.Since(started), context.DeadlineExceeded)
 		}
-		// The caller's own end: the client returns on it as it always has.
-		got = <-answered
+		// The caller's own end: outside a stop, wait for the client as it
+		// always has; once the member is stopping, abandon a client call
+		// that outlives the canceled caller so shutdown drains on time
+		// without setting leaderless.
+		select {
+		case got = <-answered:
+		default:
+			select {
+			case got = <-answered:
+			case <-stop.begunSignal():
+				abandon()
+				return nil, callerCtx.Err()
+			}
+		}
 	}
 	conn, err := got.conn, got.err
 	ended := search.Err() != nil
@@ -282,7 +310,7 @@ func (c *transactionSQLConnector) Connect(ctx context.Context) (driver.Conn, err
 		// leader's own), not on its context: there is a leader, whatever an
 		// earlier search concluded. A connection proves it even when the
 		// stop cut the search in the moment it returned.
-		c.stop.foundLeader()
+		stop.foundLeader()
 	}
 	return wrapTransactionSQLConn(conn, err)
 }

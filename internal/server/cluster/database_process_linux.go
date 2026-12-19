@@ -125,20 +125,28 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	normal := openTransactionSQL(normalConnector, true)
+	// Cluster-wide pools (normal, read, readiness) search the same cluster
+	// database leader and share one StopDeadline so a stopping member without
+	// a majority never pays redundant post-end probes across them. The
+	// local-only scheduling pool observes the cluster leaderless mark one-way
+	// so cluster leaderlessness cuts it too, while a follower's local search
+	// never poisons cluster-wide pools.
+	clusterStop := &StopDeadline{}
+	localStop := &StopDeadline{cluster: clusterStop}
+	normal := openTransactionSQLWithStop(normalConnector, true, clusterStop)
 	normal.SetMaxOpenConns(4)
 	// Pure reads use their own connection pool without writer admission so
 	// read-only requests never queue behind a stalled or saturated writer.
-	read := openTransactionSQL(normalConnector, false)
+	read := openTransactionSQLWithStop(normalConnector, false, clusterStop)
 	read.SetMaxOpenConns(8)
 	// The local-only scheduling pool deliberately has no writer admission.
-	local := openTransactionSQL(localConnector, false)
+	local := openTransactionSQLWithStop(localConnector, false, localStop)
 	local.SetMaxOpenConns(1)
 	// readyz's business read has connections of its own, so it never waits
 	// behind statements of the business pool (ADR 0109 decision 14). One
 	// reads; the second is for a read abandoned past its bound that has
 	// not returned yet.
-	readiness := openTransactionSQL(normalConnector, false)
+	readiness := openTransactionSQLWithStop(normalConnector, false, clusterStop)
 	readiness.SetMaxOpenConns(2)
 	queryCtx, stopQuery := context.WithCancel(context.Background())
 	queried := make(chan struct{})

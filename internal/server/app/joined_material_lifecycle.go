@@ -269,10 +269,13 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 	}
 	defer func() {
 		// The member's Run ends with this, however the lifecycle got here
-		// (a failed enrollment server too): mark before cancel, which ends
-		// the proof's worker and so starts the generation's drain.
+		// (a failed enrollment server too): mark before cancel, then close
+		// business admission right away so route withdrawal and the
+		// generation's drain begin immediately instead of waiting for an
+		// in-flight material proof or control loop to exit first.
 		a.markServerStopping()
 		cancel()
+		a.closeBusinessAdmission(closeMemberStopping)
 		control.Wait()
 		shutdown, done := context.WithTimeout(context.Background(), memberBusinessStopTimeoutFor(cluster.ProcessStorageTier()))
 		defer done()

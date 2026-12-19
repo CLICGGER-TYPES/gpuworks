@@ -4,8 +4,10 @@ package cluster
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -336,9 +338,18 @@ func TestBoundConnectsForStopLeavesASlowAttemptBehindAndClosesItsConnection(t *t
 // not return at the cut, and still returns a connection. (Cut while it is
 // still looking for the leader, go-dqlite returns an error, not a
 // connection, once it looks at its context.)
-type slowAttempt struct{ answer, closed chan struct{} }
+type slowAttempt struct {
+	answer, closed chan struct{}
+	entered        chan struct{}
+}
 
 func (a slowAttempt) Connect(context.Context) (driver.Conn, error) {
+	if a.entered != nil {
+		select {
+		case a.entered <- struct{}{}:
+		default:
+		}
+	}
 	<-a.answer
 	return closingConn{closed: a.closed}, nil
 }
@@ -471,3 +482,237 @@ func (c *blockedClient) Connect(context.Context) (driver.Conn, error) {
 }
 
 func (*blockedClient) Driver() driver.Driver { return nil }
+
+// When a stop has begun (or begins while waiting), a caller-canceled leader
+// search must abandon a blocked database client call immediately rather than
+// stalling shutdown on the client's backoff or attempt timeout, must free its
+// pool slot and close any late connection, and must not falsely mark the
+// cluster leaderless (GWKS-776).
+func TestBoundConnectsForStopAbandonsCallerCanceledSearchDuringStop(t *testing.T) {
+	t.Run("stop_already_begun", func(t *testing.T) {
+		answer := make(chan struct{})
+		closed := make(chan struct{})
+		entered := make(chan struct{}, 1)
+		var releaseOnce sync.Once
+		releaseAnswer := func() { releaseOnce.Do(func() { close(answer) }) }
+		t.Cleanup(releaseAnswer)
+
+		owner := &transactionSQLConnector{Connector: slowAttempt{answer: answer, closed: closed, entered: entered}}
+		owner.stop.grace, owner.stop.retry = time.Hour, time.Hour
+		owner.stop.Begin(time.Now().Add(time.Hour), time.Now().Add(time.Hour))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		returned := make(chan error, 1)
+		go func() {
+			conn, err := owner.Connect(ctx)
+			if conn != nil {
+				_ = conn.Close()
+			}
+			returned <- err
+		}()
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("slowAttempt.Connect did not start")
+		}
+		began := time.Now()
+		cancel()
+		select {
+		case err := <-returned:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("Connect = %v, want context.Canceled", err)
+			}
+			if errors.Is(err, ErrStopNotSent) {
+				t.Fatalf("caller-canceled Connect reported ErrStopNotSent: %v", err)
+			}
+			if took := time.Since(began); took > 2*stopPoll {
+				t.Fatalf("Connect took %s after cancel during stop, want immediate abandonment", took)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("Connect stayed blocked on client after caller cancel during stop")
+		}
+		if owner.stop.leaderless.Load() {
+			t.Fatal("caller-canceled search during stop falsely marked leaderless")
+		}
+		releaseAnswer()
+		select {
+		case <-closed:
+		case <-time.After(2 * time.Second):
+			t.Fatal("late connection from abandoned caller-canceled Connect was not closed")
+		}
+	})
+
+	t.Run("stop_begins_after_caller_cancel", func(t *testing.T) {
+		answer := make(chan struct{})
+		closed := make(chan struct{})
+		entered := make(chan struct{}, 1)
+		var releaseOnce sync.Once
+		releaseAnswer := func() { releaseOnce.Do(func() { close(answer) }) }
+		t.Cleanup(releaseAnswer)
+
+		owner := &transactionSQLConnector{Connector: slowAttempt{answer: answer, closed: closed, entered: entered}}
+		owner.stop.grace, owner.stop.retry = time.Hour, time.Hour
+
+		ctx, cancel := context.WithCancel(context.Background())
+		returned := make(chan error, 1)
+		go func() {
+			conn, err := owner.Connect(ctx)
+			if conn != nil {
+				_ = conn.Close()
+			}
+			returned <- err
+		}()
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("slowAttempt.Connect did not start")
+		}
+		cancel()
+		// Before stop begins, Connect waits for the client as before.
+		select {
+		case err := <-returned:
+			t.Fatalf("Connect returned %v before stop began", err)
+		case <-time.After(3 * stopPoll):
+		}
+
+		began := time.Now()
+		owner.stop.Begin(time.Now().Add(time.Hour), time.Now().Add(time.Hour))
+		select {
+		case err := <-returned:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("Connect = %v, want context.Canceled", err)
+			}
+			if took := time.Since(began); took > 2*stopPoll {
+				t.Fatalf("Connect took %s after Begin, want immediate abandonment", took)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("Connect stayed blocked on client after stop began")
+		}
+		if owner.stop.leaderless.Load() {
+			t.Fatal("caller-canceled search abandoned on stop begin falsely marked leaderless")
+		}
+		releaseAnswer()
+		select {
+		case <-closed:
+		case <-time.After(2 * time.Second):
+			t.Fatal("late connection was not closed")
+		}
+	})
+
+	t.Run("already_canceled_during_stop", func(t *testing.T) {
+		client := &blockedClient{release: make(chan struct{})}
+		defer close(client.release)
+		owner := &transactionSQLConnector{Connector: client}
+		owner.stop.grace, owner.stop.retry = time.Hour, time.Hour
+		owner.stop.Begin(time.Now().Add(time.Hour), time.Now().Add(time.Hour))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		conn, err := owner.Connect(ctx)
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Connect = %v, want context.Canceled", err)
+		}
+		if calls := client.calls.Load(); calls != 0 {
+			t.Fatalf("already-canceled Connect during stop made %d client calls, want 0", calls)
+		}
+	})
+}
+
+// Cluster-wide pools (normal, read, readiness) share one StopDeadline and the
+// local scheduling pool observes its leaderless mark one-way: once normal cuts
+// past the stop end, read, readiness, and local all give up immediately with
+// zero extra client probes; conversely, local cutting does not poison normal
+// or read (GWKS-776).
+func TestBoundConnectsForStopSharesLeaderlessAcrossClusterPoolsAndOneWayToLocal(t *testing.T) {
+	t.Run("cluster_leaderless_cuts_read_readiness_and_local_at_once", func(t *testing.T) {
+		normalClient := &blockedClient{release: make(chan struct{})}
+		localClient := &blockedClient{release: make(chan struct{})}
+		defer close(normalClient.release)
+		defer close(localClient.release)
+
+		clusterStop := &StopDeadline{grace: time.Hour, retry: time.Hour}
+		localStop := &StopDeadline{grace: time.Hour, retry: time.Hour, cluster: clusterStop}
+		normal := openTransactionSQLWithStop(normalClient, true, clusterStop)
+		read := openTransactionSQLWithStop(normalClient, false, clusterStop)
+		readiness := openTransactionSQLWithStop(normalClient, false, clusterStop)
+		local := openTransactionSQLWithStop(localClient, false, localStop)
+		defer func() {
+			_ = normal.Close()
+			_ = read.Close()
+			_ = readiness.Close()
+			_ = local.Close()
+		}()
+
+		end := time.Now().Add(150 * time.Millisecond)
+		BoundConnectsForStop(normal, end.Add(-time.Hour), end)
+		BoundConnectsForStop(read, end.Add(-time.Hour), end)
+		BoundConnectsForStop(local, end.Add(-time.Hour), end)
+
+		// First search on normal cuts at end and marks clusterStop leaderless.
+		if _, err := normal.QueryContext(context.Background(), "SELECT 1"); !errors.Is(err, ErrStopNotSent) {
+			t.Fatalf("normal query = %v, want ErrStopNotSent", err)
+		}
+		// read, readiness, and local must all fail immediately without reaching clients.
+		for _, tc := range []struct {
+			name string
+			pool *sql.DB
+		}{
+			{"read", read},
+			{"readiness", readiness},
+			{"local", local},
+		} {
+			began := time.Now()
+			_, err := tc.pool.QueryContext(context.Background(), "SELECT 1")
+			if !errors.Is(err, ErrStopNotSent) {
+				t.Fatalf("%s query = %v, want ErrStopNotSent", tc.name, err)
+			}
+			if took := time.Since(began); took > 2*stopPoll {
+				t.Fatalf("%s query after cluster leaderless took %s, want immediate failure", tc.name, took)
+			}
+		}
+		if got := normalClient.calls.Load(); got != 1 {
+			t.Fatalf("normalClient calls = %d, want 1", got)
+		}
+		if got := localClient.calls.Load(); got != 0 {
+			t.Fatalf("localClient calls = %d, want 0", got)
+		}
+	})
+
+	t.Run("local_leaderless_does_not_poison_cluster_pools", func(t *testing.T) {
+		normalClient := &blockedClient{release: make(chan struct{})}
+		localClient := &blockedClient{release: make(chan struct{})}
+		defer close(normalClient.release)
+		defer close(localClient.release)
+
+		clusterStop := &StopDeadline{grace: time.Hour, retry: time.Hour}
+		localStop := &StopDeadline{grace: time.Hour, retry: time.Hour, cluster: clusterStop}
+		normal := openTransactionSQLWithStop(normalClient, true, clusterStop)
+		local := openTransactionSQLWithStop(localClient, false, localStop)
+		defer func() {
+			_ = normal.Close()
+			_ = local.Close()
+		}()
+
+		past := time.Now().Add(-time.Millisecond)
+		BoundConnectsForStop(normal, past.Add(-time.Hour), past)
+		BoundConnectsForStop(local, past.Add(-time.Hour), past)
+
+		if _, err := local.QueryContext(context.Background(), "SELECT 1"); !errors.Is(err, ErrStopNotSent) {
+			t.Fatalf("local query = %v, want ErrStopNotSent", err)
+		}
+		// normal must still run its StopEndProbe rather than failing immediately.
+		began := time.Now()
+		if _, err := normal.QueryContext(context.Background(), "SELECT 1"); !errors.Is(err, ErrStopNotSent) {
+			t.Fatalf("normal query = %v, want ErrStopNotSent", err)
+		}
+		if took := time.Since(began); took < StopEndProbe/2 {
+			t.Fatalf("normal query after local-only leaderless took %s, want StopEndProbe (%s)", took, StopEndProbe)
+		}
+		if got := normalClient.calls.Load(); got != 1 {
+			t.Fatalf("normalClient calls = %d, want 1", got)
+		}
+	})
+}

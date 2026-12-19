@@ -19,6 +19,13 @@ var ErrStopNotSent = errors.New("not sent: the member is stopping and found no d
 // errStopCut is the cause a wait for a leader is cut with.
 var errStopCut = errors.New("stop deadline")
 
+// closedStopBegun is returned by StopDeadline.begunSignal once Begin has run.
+var closedStopBegun = func() chan struct{} {
+	ch := make(chan struct{})
+	close(ch)
+	return ch
+}()
+
 // StopDeadline bounds the waits for a database leader of a stopping member,
 // and only those: a statement already on a connection to a leader is never
 // cut, so with a majority every write the stop makes is made however late
@@ -49,8 +56,9 @@ type StopDeadline struct {
 	deadline time.Time
 	// end is when every wait for a leader is given up, the queue's
 	// included; never before deadline.
-	end   time.Time
-	begun bool
+	end     time.Time
+	begun   bool
+	begunCh chan struct{}
 	// grace is the leader search a wait gets after the deadline; zero is
 	// leaderSearchGrace. retry is the search a leader search still gets once
 	// the stop found no leader; zero is leaderRetry.
@@ -59,6 +67,20 @@ type StopDeadline struct {
 	// for an election window past the deadline. A queue wait never sets it.
 	// It is cleared only through foundLeader.
 	leaderless atomic.Bool
+	// cluster, when non-nil on a local-only pool's StopDeadline, points to the
+	// shared cluster-leader StopDeadline of the same Database. When a
+	// cluster-wide search has already concluded there is no leader anywhere,
+	// the local-only pool knows it cannot lead either and skips a redundant
+	// probe; the reverse does not propagate so a follower stopping with a
+	// majority never poisons cluster-wide pools.
+	cluster *StopDeadline
+}
+
+func (d *StopDeadline) isLeaderless() bool {
+	if d.leaderless.Load() {
+		return true
+	}
+	return d.cluster != nil && d.cluster.leaderless.Load()
 }
 
 // foundLeader records that a leader search got an answer, which shows there
@@ -72,11 +94,16 @@ func (d *StopDeadline) foundLeader() {
 		return
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.begun && !time.Now().Before(d.end) {
+	pastEnd := d.begun && !time.Now().Before(d.end)
+	cluster := d.cluster
+	d.mu.Unlock()
+	if pastEnd {
 		return
 	}
 	d.leaderless.Store(false)
+	if cluster != nil {
+		cluster.foundLeader()
+	}
 }
 
 // leaderRetry is how long a leader search still asks once the stop has
@@ -106,6 +133,9 @@ func (d *StopDeadline) Begin(deadline, end time.Time) {
 	defer d.mu.Unlock()
 	if !d.begun {
 		d.begun, d.deadline, d.end = true, deadline, later(deadline, end)
+		if d.begunCh != nil {
+			close(d.begunCh)
+		}
 	}
 }
 
@@ -119,6 +149,23 @@ func (d *StopDeadline) Begun() bool {
 	return d.begun
 }
 
+// begunSignal returns a channel closed once Begin has been called on d, or
+// nil when d is nil.
+func (d *StopDeadline) begunSignal() <-chan struct{} {
+	if d == nil {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.begun {
+		return closedStopBegun
+	}
+	if d.begunCh == nil {
+		d.begunCh = make(chan struct{})
+	}
+	return d.begunCh
+}
+
 // cutAt is when a wait for a leader that began at start is given up, and
 // whether the stop has begun at all. It is polled, so a wait that began
 // before the stop is cut too.
@@ -130,7 +177,7 @@ func (d *StopDeadline) cutAt(start time.Time, search bool) (time.Time, bool) {
 	}
 	// The mark is read once: Connect clears it without the lock, and a queue
 	// wait must not be timed as a search because it changed in between.
-	leaderless := d.leaderless.Load()
+	leaderless := d.isLeaderless()
 	if !search && !leaderless {
 		// A queue wait is cut only once a leader search has shown there is
 		// no leader: until then the writer ahead is on a leader, slow or
