@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
+	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
 	"gpuworks.ai/gpuworks/internal/server/hub"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -290,4 +292,168 @@ func TestMemberReadinessVerdictMatchesServeReadiness(t *testing.T) {
 	f.clock.Store(&memberClock{leader: 1, level: memberClockClosed, offset: time.Minute})
 	f.observed.Store(&memberLeaderObservation{leader: 1, at: time.Now().Add(-time.Hour)})
 	checkMatch("standing clock_skew with stale observation", false, refusalClockSkew)
+}
+
+// GWKS-951 regression: exercises the full cluster member readyz handler chain
+// (businessHandlerGate -> requestdrain -> memberServiceHandler -> memberForward
+// -> memberReadiness) at slow-storage@160ms timing while material proof renewal,
+// background business reads, and leader observation are all simultaneously
+// stalled in-flight. Verifies readyz answers strictly from memory (< 100 ms,
+// well below the 2 s entry check bound): 200 while a storage stall is inside
+// readBound (5 s), and 503 request_deadline immediately once past readBound.
+func TestFullMemberReadyzChainNeverBlocksOnSlowStorageOrNetwork(t *testing.T) {
+	tier, err := storagetier.Parse("slow-storage@160ms")
+	if err != nil {
+		t.Fatal(err)
+	}
+	timing := materialProofTimingFor(tier)
+	base := time.Now()
+	var offset atomic.Int64
+	clock := func() time.Time { return base.Add(time.Duration(offset.Load())) }
+
+	// Block the second material proof renewal in-flight (simulating slow storage).
+	var proofCalls atomic.Int32
+	proofBlocked := make(chan struct{})
+	releaseProof := make(chan struct{})
+	e := newMaterialEligibility(clock, func(ctx context.Context) (bool, error) {
+		if proofCalls.Add(1) == 2 {
+			close(proofBlocked)
+			select {
+			case <-releaseProof:
+			case <-ctx.Done():
+				return false, ctx.Err()
+			}
+		}
+		return true, nil
+	}, materialReproofInterval)
+	e.setProofTiming(timing)
+	if ready, err := e.Reprove(t.Context()); !ready || err != nil {
+		t.Fatalf("initial proof: ready=%t err=%v", ready, err)
+	}
+	reproveDone := make(chan struct{})
+	go func() {
+		defer close(reproveDone)
+		_, _ = e.Reprove(t.Context())
+	}()
+	<-proofBlocked
+
+	// Block the background business read in-flight after the first success.
+	var readCalls atomic.Int32
+	readBlocked := make(chan struct{})
+	releaseRead := make(chan struct{})
+	reads := newBusinessReadsProbe(func(ctx context.Context) error {
+		if readCalls.Add(1) == 2 {
+			close(readBlocked)
+			<-releaseRead
+		}
+		return nil
+	}, timing.readBound())
+	reads.now = clock
+
+	// Block observeLeader in-flight on a slow leader query.
+	leaderBlocked := make(chan struct{})
+	releaseLeader := make(chan struct{})
+	var leaderOnce sync.Once
+	refusals := newBusinessRefusals()
+	f := newMemberForward(nil, refusals, func(ctx context.Context) (uint64, error) {
+		leaderOnce.Do(func() { close(leaderBlocked) })
+		select {
+		case <-releaseLeader:
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+		return 1, nil
+	}, nil, nil)
+	f.id = 2
+	f.server = &http.Server{}
+	f.peerTLS = func(context.Context, uint64, string) (*tls.Config, error) { return &tls.Config{}, nil }
+	f.observed.Store(&memberLeaderObservation{leader: 1, at: time.Now()})
+	f.readiness = &memberReadiness{
+		node:  func() cluster.NodeLeader { return cluster.NodeLeader{Known: true} },
+		hold:  cluster.NodeLeaderHold(tier),
+		reads: reads,
+		now:   clock,
+	}
+
+	st, err := store.Open(filepath.Join(t.TempDir(), "readyz-chain.db"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	st.NoteClusterSessionRoute(store.ClusterSessionRoute{ID: 2, Secure: true, Listen: "127.0.0.1:9102"})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	if !f.readiness.begin() {
+		t.Fatal("readiness.begin returned false")
+	}
+	var loops sync.WaitGroup
+	loops.Go(func() { f.readiness.run(ctx) })
+	loops.Go(func() { f.observeLeader(ctx) })
+	t.Cleanup(func() {
+		cancel()
+		close(releaseProof)
+		close(releaseRead)
+		close(releaseLeader)
+		<-reproveDone
+		loops.Wait()
+	})
+
+	// Wait until the first background read succeeds and the second blocks, and
+	// observeLeader is also blocked in-flight.
+	waitReadsVerdict(t, reads, businessReadsReady)
+	<-readBlocked
+	<-leaderBlocked
+
+	var fallbackReached atomic.Bool
+	fallback := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fallbackReached.Store(true)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	member := &App{store: st, memberState: memberState{materialEligibility: e}}
+	requests := newGenerationRequests(refusals)
+	gate := newBusinessHandlerGate()
+	gate.refusals = refusals
+	gate.requireMaterialEligibility()
+	gate.setMaterialEligibility(e)
+	gate.setBusinessHandler(requests.Handler(memberServiceHandler(f.wrap(fallback), member, refusals)))
+
+	// Simulate a 1.9 s storage stall (within slow-storage@160ms tolerance and
+	// well under readBound = 5 s): concurrent readyz probes must all answer
+	// 200 immediately from memory without waiting on the blocked proof, read,
+	// or leader observation.
+	offset.Store(int64(1900 * time.Millisecond))
+	var burst sync.WaitGroup
+	for range 16 {
+		burst.Go(func() {
+			rec := httptest.NewRecorder()
+			started := time.Now()
+			gate.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil))
+			took := time.Since(started)
+			if rec.Code != http.StatusOK {
+				t.Errorf("readyz during 1.9s stall = %d %q, want 200", rec.Code, rec.Header().Get(businessRefusalHeader))
+			}
+			if took >= 100*time.Millisecond {
+				t.Errorf("readyz during 1.9s stall took %s, want < 100ms", took)
+			}
+		})
+	}
+	burst.Wait()
+
+	// Advance past readBound (5 s) while the background read is still hung:
+	// readyz must immediately answer 503 request_deadline from memory.
+	offset.Store(int64(timing.readBound() + 100*time.Millisecond))
+	rec := httptest.NewRecorder()
+	started := time.Now()
+	gate.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil))
+	took := time.Since(started)
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get(businessRefusalHeader) != refusalRequestDeadline || rec.Header().Get("Retry-After") != "2" {
+		t.Fatalf("readyz past readBound = %d refusal=%q Retry-After=%q, want 503 %q Retry-After=2",
+			rec.Code, rec.Header().Get(businessRefusalHeader), rec.Header().Get("Retry-After"), refusalRequestDeadline)
+	}
+	if took >= 100*time.Millisecond {
+		t.Fatalf("readyz past readBound took %s, want < 100ms", took)
+	}
+	if fallbackReached.Load() {
+		t.Fatal("readyz reached the synchronous fallback handler on a routed member")
+	}
 }
