@@ -345,6 +345,7 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 			why("this member stopped leading", false)
 			lose()
 			t.leadership.lost(at, false)
+			t.leadership.requestLeaderQuery()
 			t.ledBefore = true
 		}
 		if roleValue(fields, "new") == "CANDIDATE" {
@@ -361,6 +362,7 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 		why(join("this member stepped down: "+roleValue(fields, "reason"), "contacts", "voters", "peer_ack_age_ms", "from", "new_term"), true)
 		lose()
 		t.leadership.lost(at, roleValue(fields, "reason") == "no_majority_contact")
+		t.leadership.requestLeaderQuery()
 	case "election_start":
 		why(join("this member started an election: "+roleValue(fields, "reason"), "since_leader_contact_ms", "timeout_ms", "from"), true)
 		lose()
@@ -382,6 +384,10 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 		}
 	case "transfer_start":
 		why(join("this member was asked to hand the leadership over", "to"), true)
+	case "transfer_end":
+		if roleValue(fields, "result") == "leadership_left" {
+			t.leadership.requestLeaderQuery()
+		}
 	case "election_won":
 		// The state record that follows names the new leader; the win
 		// alone ends this node's span without one.

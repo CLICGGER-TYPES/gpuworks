@@ -413,6 +413,9 @@ func (c *transactionSQLConn) beginBounded(ctx context.Context, options driver.Tx
 	}
 	var tx driver.Tx
 	err := sendPastCheckpoint(loopCtx, "BEGIN", func() error {
+		if !c.IsValid() {
+			return driver.ErrBadConn
+		}
 		attemptDeadline := time.Now().Add(beginReplyLimit())
 		if hasWait && waitDeadline.Before(attemptDeadline) {
 			attemptDeadline = waitDeadline
@@ -433,7 +436,7 @@ func (c *transactionSQLConn) beginBounded(ctx context.Context, options driver.Tx
 			_ = c.Close()
 			return databaseBusyError("begin", time.Since(waitStarted), context.DeadlineExceeded)
 		}
-		if sendErr != nil && ctx.Err() != nil {
+		if sendErr != nil && (ctx.Err() != nil || errors.Is(sendErr, driver.ErrBadConn)) {
 			_ = c.Close()
 		}
 		return sendErr

@@ -246,7 +246,11 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 			return err
 		}
 		defer c.Close()
-		return c.Transfer(ctx, id)
+		err = c.Transfer(ctx, id)
+		if err == nil {
+			process.leadership.requestLeaderQuery()
+		}
+		return err
 	}
 	db.remove = func(ctx context.Context, id uint64) error {
 		c, err := openLeader(ctx)

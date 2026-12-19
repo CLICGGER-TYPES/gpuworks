@@ -101,11 +101,29 @@ type nodeLeadership struct {
 	epoch          uint64
 	identityEpoch  uint64
 	epochCh        chan struct{}
+	queryWakeCh    chan struct{}
 	onIdentity     []func(leaderID uint64, leaderAddr string, identityEpoch uint64)
 }
 
 func newNodeLeadership(started time.Time) *nodeLeadership {
-	return &nodeLeadership{since: started, epochCh: make(chan struct{})}
+	return &nodeLeadership{
+		since:       started,
+		epochCh:     make(chan struct{}),
+		queryWakeCh: make(chan struct{}, 1),
+	}
+}
+
+// requestLeaderQuery nudges the local node-leader poller to query the helper
+// promptly (e.g. after voluntary leadership transfer or step-down) instead of
+// waiting for the next periodic poll interval (GWKS-931).
+func (l *nodeLeadership) requestLeaderQuery() {
+	if l == nil || l.queryWakeCh == nil {
+		return
+	}
+	select {
+	case l.queryWakeCh <- struct{}{}:
+	default:
+	}
 }
 
 // setSelf records this member's own database ID and address.
