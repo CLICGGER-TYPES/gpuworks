@@ -23,31 +23,32 @@ func TestReadBackRefusalWithoutAVerdictIsAnUnavailablePeer(t *testing.T) {
 		serve       func(http.ResponseWriter, *http.Request) bool
 		wantErr     bool
 		unavailable bool
+		invalidates bool
 	}{
-		{"current bytes", func(http.ResponseWriter, *http.Request) bool { return false }, false, false},
+		{"current bytes", func(http.ResponseWriter, *http.Request) bool { return false }, false, false, false},
 		{"labelled 503", func(w http.ResponseWriter, r *http.Request) bool {
 			w.Header().Set(materialRefusalHeader, materialRefusalAuthorization)
 			http.Error(w, "material authorization unavailable", http.StatusServiceUnavailable)
 			return true
-		}, true, true},
+		}, true, true, false},
 		{"unlabelled 503", func(w http.ResponseWriter, r *http.Request) bool {
 			http.Error(w, "not serving", http.StatusServiceUnavailable)
 			return true
-		}, true, false},
+		}, true, false, true},
 		{"403 with label", func(w http.ResponseWriter, r *http.Request) bool {
 			w.Header().Set(materialRefusalHeader, materialRefusalAuthorization)
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return true
-		}, true, false},
+		}, true, false, true},
 		{"404 missing bytes", func(w http.ResponseWriter, r *http.Request) bool {
 			http.Error(w, "material unavailable", http.StatusNotFound)
 			return true
-		}, true, false},
+		}, true, false, false},
 		{"200 naming another member", func(w http.ResponseWriter, r *http.Request) bool {
 			w.Header().Set("X-Gpuworks-Material-Member", "8")
 			w.WriteHeader(http.StatusOK)
 			return true
-		}, true, false},
+		}, true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCandidateRemoteSetFixture(t, 7)
@@ -75,8 +76,8 @@ func TestReadBackRefusalWithoutAVerdictIsAnUnavailablePeer(t *testing.T) {
 			if got := peerUnreachable(wrapped); got != tc.unavailable {
 				t.Fatalf("unavailable=%v, want %v: %v", got, tc.unavailable, err)
 			}
-			if got := materialReplicationFailureInvalidates(wrapped); got == tc.unavailable {
-				t.Fatalf("invalidates=%v for unavailable=%v: %v", got, tc.unavailable, err)
+			if got := materialReplicationFailureInvalidates(wrapped); got != tc.invalidates {
+				t.Fatalf("invalidates=%v, want %v (outcome %q): %v", got, tc.invalidates, materialPassOutcomeOf(wrapped), err)
 			}
 		})
 	}

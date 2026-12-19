@@ -135,13 +135,24 @@ func (e *materialEligibility) outlivedWindow(parent, proofCtx context.Context, e
 }
 
 // ranOutUnanswered reports a member whose admission ran out after a proof
-// that succeeded, with no refusal since: a renewal that ends without an
-// answer then closes as that expiry (proof_expired), whose grace window a
-// success, a verdict or the window's end decides (ADR 0109 decisions 9 and
-// 11). A member that never proved has nothing that ran out. Called with e.mu
-// held.
+// that succeeded, with no refusal or negative verdict since: a renewal that
+// ends without an answer then closes as that expiry (proof_expired), whose
+// grace window a success, a verdict or the window's end decides (ADR 0109
+// decisions 9 and 11). A member that never proved has nothing that ran out.
+// Called with e.mu held.
 func (e *materialEligibility) ranOutUnanswered(now time.Time) bool {
-	return !e.provedAt.IsZero() && e.refusal == "" && (e.deadline.IsZero() || !now.Before(e.deadline))
+	return !e.provedAt.IsZero() && e.refusal == "" && !e.negativeVerdict && (e.deadline.IsZero() || !now.Before(e.deadline))
+}
+
+// hadNegativeVerdict reports whether a negative verdict or unclassified answer
+// arrived since the last successful proof.
+func (e *materialEligibility) hadNegativeVerdict() bool {
+	if e == nil {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.negativeVerdict
 }
 
 // undisturbed reports a proof nobody cancelled, invalidated or stopped and

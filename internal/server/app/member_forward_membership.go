@@ -4,6 +4,8 @@ package app
 
 import (
 	"context"
+	"net/http"
+	"net/http/httputil"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -43,16 +45,20 @@ func (f *memberForward) followMembership(ctx context.Context) {
 
 // routeMembers sets the route of every member in members other than this
 // one to the session address of its database address, and drops the route
-// of every member missing from it. A route whose address changes or goes
-// away loses its proxy and the connections that proxy dialed; a route that
-// stays the same keeps both. A request already holding the old proxy may
-// still dial through it once; that connection is not tracked here and ends
-// with the transport's idle timeout.
+// of every member missing from it except the currently observed leader. A
+// route whose address changes replaces its proxy and closes only the old
+// transport's idle connections so responses already streaming finish before
+// the transport closes those connections; only a removed member closes every
+// dialed connection immediately (GWKS-1144). A route that stays the same
+// keeps both its proxy and its connections. A request already holding the
+// old proxy may still dial through it once; that connection is not tracked
+// here and ends with the transport's idle timeout.
 //
 // An empty list, or one that does not name this member, says nothing about
 // the others (this member's own admission is closing), so it changes
 // nothing; neither does an entry whose address has no session address.
 func (f *memberForward) routeMembers(members []store.ClusterTransportMember) {
+	leader, leaderKnown := f.observedLeader()
 	f.mu.Lock()
 	self := f.id
 	if self == 0 {
@@ -77,7 +83,8 @@ func (f *memberForward) routeMembers(members []store.ClusterTransportMember) {
 		f.mu.Unlock()
 		return
 	}
-	var stale []*memberRouteConns
+	var movedProxies []*httputil.ReverseProxy
+	var removedConns []*memberRouteConns
 	var added, moved, removed []uint64
 	for id, address := range f.routes {
 		if id == self {
@@ -90,13 +97,25 @@ func (f *memberForward) routeMembers(members []store.ClusterTransportMember) {
 		if kept {
 			moved = append(moved, id)
 			f.routes[id] = next
-		} else {
-			removed = append(removed, id)
-			delete(f.routes, id)
+			if proxy := f.proxies[id]; proxy != nil {
+				movedProxies = append(movedProxies, proxy)
+			}
+			delete(f.proxies, id)
+			delete(f.dialed, id)
+			continue
 		}
+		if leaderKnown && id == leader {
+			// Never drop the currently observed leader's route on a snapshot
+			// that omits it: in-flight forwarded responses finish intact and
+			// the route is retired only once another leader is observed or
+			// the leader observation ages out.
+			continue
+		}
+		removed = append(removed, id)
+		delete(f.routes, id)
 		delete(f.proxies, id)
 		if dialed := f.dialed[id]; dialed != nil {
-			stale = append(stale, dialed)
+			removedConns = append(removedConns, dialed)
 		}
 		delete(f.dialed, id)
 	}
@@ -107,7 +126,12 @@ func (f *memberForward) routeMembers(members []store.ClusterTransportMember) {
 		}
 	}
 	f.mu.Unlock()
-	for _, dialed := range stale {
+	for _, proxy := range movedProxies {
+		if transport, ok := proxy.Transport.(*http.Transport); ok {
+			transport.CloseIdleConnections()
+		}
+	}
+	for _, dialed := range removedConns {
 		dialed.closeAll()
 	}
 	if f.log != nil && len(added)+len(moved)+len(removed) > 0 {

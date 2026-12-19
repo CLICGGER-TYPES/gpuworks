@@ -100,9 +100,10 @@ func (g *proofGrace) leadsUnlessHeld(leads func(context.Context) (bool, error)) 
 
 // enterProofGrace opens the grace window for a bare proof expiry: a member
 // whose generation is installed and not stopping, and whose proof's owner
-// has no refusal. It suspends business writes for a later same-generation
-// reopen, holds the controller stopped, and reports whether the window is
-// open. A proof that succeeded while the window opened reopens at once.
+// has no refusal or negative verdict. It suspends business writes for a later
+// same-generation reopen, holds the controller stopped, and reports whether
+// the window is open. A proof that succeeded while the window opened reopens
+// at once.
 //
 // The window is one proof window W at the member's storage tier: a renewal
 // that started by the expiry ends one way or the other within it
@@ -116,7 +117,7 @@ func (a *App) enterProofGrace() bool {
 		return false
 	}
 	eligibility := a.currentClosedMaterialEligibility()
-	if eligibility.refusedAs() != "" {
+	if eligibility.refusedAs() != "" || eligibility.hadNegativeVerdict() {
 		return false
 	}
 	g := &a.proofGrace

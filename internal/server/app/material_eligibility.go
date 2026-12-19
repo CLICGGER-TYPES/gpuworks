@@ -40,6 +40,11 @@ type materialEligibility struct {
 	// Stop was seen since the last successful proof. From then on an attempt
 	// that brings no answer extends nothing; only a successful proof clears it.
 	answered bool
+	// negativeVerdict is set when a non-refusal negative verdict or
+	// unclassified answer was seen since the last successful proof (not a bare
+	// expiry or no-answer). Expiry after one closes as closeProofFailed with
+	// proof_missing and opens no grace window (ADR 0109 decision 9, GWKS-1117).
+	negativeVerdict bool
 	// refusal is the refusal code of the database's refusal of this member
 	// that a proof ended on, cleared by the next successful proof. While it
 	// stands the closed member answers with it, not "no proof yet".
@@ -225,6 +230,10 @@ func (e *materialEligibility) eligibleForResult(minRemaining time.Duration) (boo
 			}
 			return false, "headroom", 0
 		}
+		cause, reason := closeProofExpired, "expired"
+		if e.negativeVerdict {
+			cause, reason = closeProofFailed, "proof_missing"
+		}
 		e.admitUntil(time.Time{})
 		e.bridging = false
 		// An expiry is not reopened by a renewal without an answer; only a
@@ -233,9 +242,9 @@ func (e *materialEligibility) eligibleForResult(minRemaining time.Duration) (boo
 		onInvalidated := e.onInvalidated
 		e.mu.Unlock()
 		if onInvalidated != nil {
-			onInvalidated(closeProofExpired)
+			onInvalidated(cause)
 		}
-		return false, "expired", remaining
+		return false, reason, remaining
 	}
 	ready := minRemaining <= 0 || proofRemains(e.deadline, now, minRemaining)
 	e.mu.Unlock()
@@ -445,13 +454,15 @@ func (e *materialEligibility) Reprove(ctx context.Context) (bool, error) {
 	}
 	switch {
 	case proved:
-		e.provedAt, e.answered, e.refusal, e.superseded, e.managementClose, e.membershipClose = started, false, "", nil, "", ""
+		e.provedAt, e.answered, e.negativeVerdict, e.refusal, e.superseded, e.managementClose, e.membershipClose = started, false, false, "", nil, "", ""
 		if started.After(e.contactAt) {
 			e.contactAt = started
 		}
 		e.admitUntil(attemptDeadline)
 	case keepEarlier:
-		e.answered = e.answered || !noAnswer
+		if !noAnswer {
+			e.answered, e.negativeVerdict = true, true
+		}
 		ready = false
 	case renewAttempt:
 		// Not a successful proof: provedAt stays, so a write gate stops
@@ -464,6 +475,9 @@ func (e *materialEligibility) Reprove(ctx context.Context) (bool, error) {
 	default:
 		if e.epoch == epoch {
 			e.closeAdmission()
+		}
+		if !noAnswer && !refused && ctx.Err() == nil && !e.stopped {
+			e.negativeVerdict = true
 		}
 		if refused {
 			e.refusal = refusalMemberRevoked

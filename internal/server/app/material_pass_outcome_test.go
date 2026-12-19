@@ -167,3 +167,26 @@ func TestMaterialPassOutcomeClassifiesDigestCacheNoVerdictAsUndecided(t *testing
 		}
 	}
 }
+
+// GWKS-873: an authenticated peer 404 (holds_no_copy or serves_no_route) is a
+// typed no-verdict answer (ADR 0137 decision 7), so a replication pass keeps
+// the source open as pending_undecided instead of falling into unclassified
+// and closing business admission. A verdict joined with it still closes.
+func TestMaterialPassOutcomeClassifiesPeerUnansweredAsUndecided(t *testing.T) {
+	for _, reason := range []peerUnansweredReason{peerHoldsNoCopy, peerServesNoRoute} {
+		err := fmt.Errorf("read back material batch from member 7: %w", &materialPeerUnanswered{reason: reason, status: 404})
+		if got := materialPassOutcomeOf(err); got != passPendingUndecided {
+			t.Errorf("%s: materialPassOutcomeOf = %q, want %q", reason, got, passPendingUndecided)
+		}
+		if materialReplicationFailureInvalidates(err) {
+			t.Errorf("%s: peer unanswered 404 closed the source", reason)
+		}
+		joined := errors.Join(err, errMaterialTransferDigestMismatch)
+		if got := materialPassOutcomeOf(joined); got != passVerdict {
+			t.Errorf("%s joined with verdict: materialPassOutcomeOf = %q, want %q", reason, got, passVerdict)
+		}
+		if !materialReplicationFailureInvalidates(joined) {
+			t.Errorf("%s joined with verdict: did not close the source", reason)
+		}
+	}
+}

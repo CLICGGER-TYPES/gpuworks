@@ -212,9 +212,15 @@ func TestDisableAndEnableTenantWriteOnceAndAnnounce(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := []string{}
+	disableTimer := time.NewTimer(2 * time.Second)
+	defer disableTimer.Stop()
 	for len(got) < 2 {
-		ev := <-sub.C()
-		got = append(got, ev.Topic+"|"+ev.Key+"|"+ev.Reason)
+		select {
+		case ev := <-sub.C():
+			got = append(got, ev.Topic+"|"+ev.Key+"|"+ev.Reason)
+		case <-disableTimer.C:
+			t.Fatalf("disable tenant published %d/2 events (%v) before timeout", len(got), got)
+		}
 	}
 	if want := []string{"management-session|" + HashToken(c.session) + "|tenant-disabled", TenantStateTopic + "|2|disabled"}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("events = %v, want %v", got, want)
@@ -238,8 +244,16 @@ func TestDisableAndEnableTenantWriteOnceAndAnnounce(t *testing.T) {
 	if _, err := st.EnableTenant(ctx, 2); err != nil {
 		t.Fatal(err)
 	}
-	if ev := <-sub.C(); ev.Topic != TenantStateTopic || ev.Key != "2" || ev.Reason != string(TenantStateEnabled) {
-		t.Fatalf("enable event = %+v (a second disable must announce nothing)", ev)
+	enableTimer := time.NewTimer(2 * time.Second)
+	defer enableTimer.Stop()
+	var enableEvent bus.Event
+	select {
+	case enableEvent = <-sub.C():
+	case <-enableTimer.C:
+		t.Fatal("enable tenant did not publish an event before timeout")
+	}
+	if enableEvent.Topic != TenantStateTopic || enableEvent.Key != "2" || enableEvent.Reason != string(TenantStateEnabled) {
+		t.Fatalf("enable event = %+v (a second disable must announce nothing)", enableEvent)
 	}
 	if again, err := st.EnableTenant(ctx, 2); err != nil || again.Disabled != nil {
 		t.Fatalf("a second enable = %+v, %v", again, err)
