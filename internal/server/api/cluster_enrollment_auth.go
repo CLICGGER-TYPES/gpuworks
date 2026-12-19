@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -24,9 +25,13 @@ type enrollmentClaimsContextKey struct{}
 // with Retry-After rather than 401, so a client does not discard a valid
 // session when the database loses majority (ADR 0109 decision 19).
 func enrollmentAction(st *store.Store, signer *auth.TokenSigner, act auth.Action) func(http.Handler) http.Handler {
+	return enrollmentActionWithClock(st, signer, act, nil)
+}
+
+func enrollmentActionWithClock(st *store.Store, signer *auth.TokenSigner, act auth.Action, clock func() time.Time) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			claims, unavailable, ok := claimsFromRequest(st, signer, r)
+			claims, unavailable, ok := claimsFromRequestWithClock(st, signer, clock, r)
 			if unavailable {
 				messages.WriteRefusal(w, messages.Retryable(ErrorClusterUnavailable, clusterMembershipRetry, nil, "cluster database is unavailable"))
 				return
@@ -42,18 +47,24 @@ func enrollmentAction(st *store.Store, signer *auth.TokenSigner, act auth.Action
 	}
 }
 
-func claimsFromRequest(st *store.Store, signer *auth.TokenSigner, r *http.Request) (claims auth.Claims, unavailable bool, ok bool) {
+func claimsFromRequestWithClock(st *store.Store, signer *auth.TokenSigner, clock func() time.Time, r *http.Request) (claims auth.Claims, unavailable bool, ok bool) {
 	if cached, found := r.Context().Value(enrollmentClaimsContextKey{}).(auth.Claims); found {
 		return cached, false, true
 	}
 	if st == nil || signer == nil {
 		return auth.Claims{}, false, false
 	}
-	hash, err := enrollmentSessionHash(signer, r)
+	now := time.Now().UTC()
+	if clock != nil {
+		if adjusted := clock(); !adjusted.IsZero() {
+			now = adjusted.UTC()
+		}
+	}
+	hash, err := enrollmentSessionHashAt(signer, r, now)
 	if err != nil {
 		return auth.Claims{}, false, false
 	}
-	user, _, err := st.ManagementSessionByHashContext(r.Context(), hash)
+	user, _, err := st.ManagementSessionByHashAt(r.Context(), hash, now)
 	if err != nil {
 		if sessionAuthRejection(err) {
 			return auth.Claims{}, false, false
@@ -64,7 +75,7 @@ func claimsFromRequest(st *store.Store, signer *auth.TokenSigner, r *http.Reques
 		return auth.Claims{}, false, false
 	}
 	if bearer := auth.BearerToken(r.Header.Get("Authorization")); bearer != "" {
-		verified, err := signer.Verify(bearer)
+		verified, err := signer.VerifyAt(bearer, now)
 		if err != nil || verified.UserID != user.ID {
 			return auth.Claims{}, false, false
 		}
@@ -89,9 +100,9 @@ func sessionAuthRejection(err error) bool {
 	return errors.As(err, &locked)
 }
 
-func enrollmentSessionHash(signer *auth.TokenSigner, r *http.Request) (string, error) {
+func enrollmentSessionHashAt(signer *auth.TokenSigner, r *http.Request, now time.Time) (string, error) {
 	if bearer := auth.BearerToken(r.Header.Get("Authorization")); bearer != "" {
-		claims, err := signer.Verify(bearer)
+		claims, err := signer.VerifyAt(bearer, now)
 		if err != nil {
 			return "", err
 		}

@@ -303,6 +303,10 @@ type HealthHooks struct {
 	// leadership term began (zero outside a term, nil on a single server), for
 	// reads answered from process memory (ADR 0120 decision 8).
 	LeaderTermSince func() time.Time
+	// ClusterClock returns this member's best estimate of the cluster leader's
+	// UTC wall clock for evaluating replicated credential lifetimes on local
+	// routes such as authenticated /api/v1/healthz; nil uses local time.
+	ClusterClock func() time.Time
 }
 
 // PeerSyncHooks groups explicitly sourced model/image operations

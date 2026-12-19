@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"strconv"
@@ -348,5 +349,45 @@ func TestManagementSessionLookupDoesNotWaitForTheWriter(t *testing.T) {
 	close(release)
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestManagementSessionByHashAt(t *testing.T) {
+	s := newTestStore(t)
+	if _, _, _, err := s.EnsureAdmin("admin", "gpuworks-test-password-2026"); err != nil {
+		t.Fatal(err)
+	}
+	u, ok := s.VerifyUser("admin", "gpuworks-test-password-2026")
+	if !ok {
+		t.Fatal("verify")
+	}
+	// Create a 95 s session, then simulate evaluating it from a follower whose
+	// local clock is +112 s ahead or -112 s behind the leader.
+	_, session, err := s.CreateManagementSession(u, 300*time.Second, 95*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaderStart := session.CreatedAt
+	if got, _, err := s.ManagementSessionByHashAt(context.Background(), session.TokenHash, leaderStart.Add(37*time.Second)); err != nil || got.ID != u.ID {
+		t.Fatalf("valid at T+37s: got=(%v, %v)", got, err)
+	}
+	if _, _, err := s.ManagementSessionByHashAt(context.Background(), session.TokenHash, leaderStart.Add(95*time.Second)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("at absolute expiry T+95s: err=%v, want ErrNotFound", err)
+	}
+	if _, _, err := s.ManagementSessionByHashAt(context.Background(), session.TokenHash, leaderStart.Add(112*time.Second)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("past expiry T+112s: err=%v, want ErrNotFound", err)
+	}
+	// Zero now falls back to local time (session is currently live).
+	if _, _, err := s.ManagementSessionByHashAt(context.Background(), session.TokenHash, time.Time{}); err != nil {
+		t.Fatalf("zero now: err=%v, want nil", err)
+	}
+	// Account lock deadlines are also evaluated against the supplied clock.
+	lockUntil := leaderStart.Add(60 * time.Second)
+	lockRow(t, s, u.ID, leaderStart, &lockUntil, LockReasonPolicy)
+	if _, _, err := s.ManagementSessionByHashAt(context.Background(), session.TokenHash, leaderStart.Add(50*time.Second)); !errors.Is(err, ErrAccountLocked) {
+		t.Fatalf("locked at T+50s: err=%v, want ErrAccountLocked", err)
+	}
+	if _, _, err := s.ManagementSessionByHashAt(context.Background(), session.TokenHash, leaderStart.Add(61*time.Second)); err != nil {
+		t.Fatalf("unlocked at T+61s: err=%v, want nil", err)
 	}
 }

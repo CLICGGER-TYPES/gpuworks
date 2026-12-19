@@ -214,7 +214,7 @@ func (r *memberRuntime) assemble(a *App, signer *auth.TokenSigner, catalog *pack
 			r.takeMaterialReceiver(a, r.owner.materialReceiver)
 		}
 	} else {
-		enrollment, err := prepareEnrollmentServerWithClosure(r.bundle, a.store, signer, a.log, catalog, r.owner, a.singleMemberObservation(r), r.managementClosure)
+		enrollment, err := prepareEnrollmentServerWithClosure(r.bundle, a.store, signer, a.log, catalog, r.owner, a.singleMemberObservation(r), r.managementClosure, r.clusterClock)
 		if err != nil {
 			return err
 		}

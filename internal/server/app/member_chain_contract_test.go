@@ -269,7 +269,7 @@ func newChainClusterOf(t *testing.T, st *store.Store, signer *auth.TokenSigner, 
 		assets := newChainEntryAssets(t, business)
 		deps := api.Deps{Store: st, AuthSigner: signer, AgentConnect: m.hub.ServeWS,
 			InstallSh: assets.installScript, UIHandler: assets.ui,
-			Health: api.HealthHooks{SessionCount: m.hub.SessionCount, MemberAnswers: business.memberHealthAnswers()}}
+			Health: api.HealthHooks{SessionCount: m.hub.SessionCount, MemberAnswers: business.memberHealthAnswers(), ClusterClock: business.memberClusterClock()}}
 		if shape.deps != nil {
 			shape.deps(&deps)
 		}

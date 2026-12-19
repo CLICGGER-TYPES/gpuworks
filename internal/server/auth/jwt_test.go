@@ -72,3 +72,27 @@ func TestTokensNeverCarryTheLocalAdministratorFlag(t *testing.T) {
 		}
 	}
 }
+
+func TestTokenSignerVerifyAt(t *testing.T) {
+	s, err := NewTokenSigner("skew-secret", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := s.Sign(Claims{UserID: 7, Username: "admin", Role: "admin", SessionID: "sid-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Valid before expiry (including when caller adjusts a fast clock back).
+	got, err := s.VerifyAt(tok, time.Now().Add(30*time.Minute))
+	if err != nil || got.UserID != 7 || got.SessionID != "sid-1" {
+		t.Fatalf("VerifyAt(+30m) = (%+v, %v), want valid claims", got, err)
+	}
+	// Expired at/after expiry (including when caller adjusts a slow clock forward).
+	if _, err := s.VerifyAt(tok, time.Now().Add(2*time.Hour)); err != ErrExpiredToken {
+		t.Fatalf("VerifyAt(+2h) err = %v, want ErrExpiredToken", err)
+	}
+	// Zero time falls back to local now.
+	if _, err := s.VerifyAt(tok, time.Time{}); err != nil {
+		t.Fatalf("VerifyAt(zero) err = %v, want nil", err)
+	}
+}

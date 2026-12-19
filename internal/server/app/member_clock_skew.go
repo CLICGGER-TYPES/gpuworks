@@ -180,3 +180,49 @@ func (f *memberForward) clockAnswer() *dto.MemberClockOffset {
 		MeasuredAt:    clock.measuredAt,
 	}
 }
+
+// leaderNow returns this member's best estimate of the leader's UTC wall clock
+// for evaluating replicated credential lifetimes on local routes such as
+// authenticated /api/v1/healthz. The leader is the reference and always uses
+// its own wall clock; a follower with a standing verdict against its leader
+// adjusts its wall clock by the measured offset with a monotonic probe floor.
+func (f *memberForward) leaderNow() time.Time {
+	if f == nil {
+		return time.Now().UTC()
+	}
+	wall := f.wallNow()
+	if leader, known := f.observedLeader(); known {
+		if leader == f.memberID() {
+			return wall.UTC()
+		}
+		clock := f.clock.current()
+		if clock == nil || clock.level == "" || clock.leader != leader {
+			return wall.UTC()
+		}
+		return clock.leaderTime(wall, time.Now())
+	}
+	// No fresh leader observation right now (e.g. brief election): keep using
+	// the standing verdict for a remote leader, consistent with clockAnswer.
+	clock := f.clock.current()
+	if clock == nil || clock.level == "" || clock.leader == f.memberID() {
+		return wall.UTC()
+	}
+	return clock.leaderTime(wall, time.Now())
+}
+
+// clusterClock returns this member's best estimate of the leader's UTC wall
+// clock, whether a business generation is active or not.
+func (r *memberRuntime) clusterClock() time.Time {
+	if r == nil {
+		return time.Now().UTC()
+	}
+	if r.forward != nil {
+		return r.forward.leaderNow()
+	}
+	if r.route != nil {
+		if f := r.route.current.Load(); f != nil {
+			return f.leaderNow()
+		}
+	}
+	return r.clock.current().leaderTime(time.Now(), time.Now())
+}

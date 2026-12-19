@@ -55,6 +55,9 @@ type ClusterEnrollmentDeps struct {
 	// beyond limit, member not admitted / revoked, or own trust-root negative
 	// verdict — ADR 0109 decision 19).
 	Closure func() *messages.Refusal
+	// ClusterClock, when non-nil, returns the leader-adjusted UTC wall clock
+	// used to check management session expiry on this member.
+	ClusterClock func() time.Time
 }
 
 // ClusterCertificateIssuer owns signing policy and private material. The
@@ -78,6 +81,7 @@ type clusterEnrollment struct {
 	releaseExpiredAtAddress func(ctx context.Context, address string, now time.Time) error
 	liveMembers             func(ctx context.Context) ([]store.ClusterLiveMember, error)
 	checkAdmissionInUse     func(ctx context.Context, key string, now time.Time) (bool, error)
+	clusterClock            func() time.Time
 }
 
 // ClusterEnrollmentRouter exposes enrollment's public-certificate operations.
@@ -113,6 +117,7 @@ func ClusterEnrollmentRouter(ctx context.Context, d ClusterEnrollmentDeps) (http
 		releaseExpiredAtAddress: d.ReleaseExpiredAtAddress,
 		liveMembers:             d.LiveMembers,
 		checkAdmissionInUse:     d.CheckAdmissionInUse,
+		clusterClock:            d.ClusterClock,
 	}
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.Recoverer)
@@ -144,12 +149,12 @@ func ClusterEnrollmentRouter(ctx context.Context, d ClusterEnrollmentDeps) (http
 		})
 	})
 	// Inviting a member configures the server (ADR 0101 decision 4).
-	route(r.With(enrollmentAction(d.Store, d.Signer, auth.ActionServerConfigure)), http.MethodPost, "/api/v1/cluster/invitations", a.invite)
+	configure := enrollmentActionWithClock(d.Store, d.Signer, auth.ActionServerConfigure, d.ClusterClock)
+	route(r.With(configure), http.MethodPost, "/api/v1/cluster/invitations", a.invite)
 	if d.Membership != nil {
 		// Changing the membership configures the server, as inviting a
 		// member does (docs/adr/0137 decision 6).
 		members := &clusterMembers{membership: d.Membership}
-		configure := enrollmentAction(d.Store, d.Signer, auth.ActionServerConfigure)
 		route(r.With(configure), http.MethodGet, "/api/v1/cluster/members", members.list)
 		route(r.With(configure), http.MethodPost, "/api/v1/cluster/members/remove", members.remove)
 		route(r.With(configure), http.MethodPost, "/api/v1/cluster/members/replace", members.replace)
@@ -184,7 +189,7 @@ func (a *clusterEnrollment) invite(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, 400, ErrorClusterRequestInvalid, "invitation lifetime must be between 1 and 3600 seconds", nil)
 		return
 	}
-	claims, unavailable, ok := claimsFromRequest(a.store, a.signer, r)
+	claims, unavailable, ok := claimsFromRequestWithClock(a.store, a.signer, a.clusterClock, r)
 	if unavailable {
 		messages.WriteRefusal(w, messages.Retryable(ErrorClusterUnavailable, clusterMembershipRetry, nil, "cluster database is unavailable"))
 		return

@@ -68,6 +68,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"Analytics.Usage":                          memberNone,
 	"AuthSigner.Sign":                          memberNone,
 	"AuthSigner.Verify":                        memberNone,
+	"AuthSigner.VerifyAt":                      memberNone,
 	"Batches.Cancel":                           memberNone,
 	"Batches.CreateFromUpload":                 memberRead, // checks the models through the shared lists and preparation
 	"Batches.Dictionary":                       memberRead, // model states through the shared lists and preparation
@@ -161,6 +162,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"Extensions.SignIns":                       memberNone,
 	"FetchModelMeta":                           memberNone,
 	"ForgetInitialCredentials":                 memberNone,
+	"Health.ClusterClock":                      memberNone, // leader-adjusted UTC clock for local credential checks
 	"Health.LeaderTermSince":                   memberNone, // when this cluster member's leadership term began
 	"Health.MemberAnswers":                     memberNone, // the control-plane cluster member's own answers
 	"Health.SessionCount":                      memberRead,

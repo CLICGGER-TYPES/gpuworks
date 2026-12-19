@@ -210,12 +210,25 @@ func (a *apiHandlers) activity(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (a *apiHandlers) credentialNow() time.Time {
+	if a.d.Health.ClusterClock != nil {
+		if now := a.d.Health.ClusterClock(); !now.IsZero() {
+			return now.UTC()
+		}
+	}
+	return time.Now().UTC()
+}
+
 func (a *apiHandlers) managementSessionHash(r *http.Request) (string, error) {
+	return a.managementSessionHashAt(r, a.credentialNow())
+}
+
+func (a *apiHandlers) managementSessionHashAt(r *http.Request, now time.Time) (string, error) {
 	if bearer := auth.BearerToken(r.Header.Get("Authorization")); bearer != "" {
 		if a.d.AuthSigner == nil {
 			return "", auth.ErrInvalidToken
 		}
-		claims, err := a.d.AuthSigner.Verify(bearer)
+		claims, err := a.d.AuthSigner.VerifyAt(bearer, now)
 		if err != nil {
 			return "", err
 		}
@@ -235,16 +248,17 @@ func (a *apiHandlers) authenticateManagement(r *http.Request) (auth.Claims, *sto
 	if a.d.Store == nil {
 		return auth.Claims{}, nil, auth.ErrInvalidToken
 	}
-	hash, err := a.managementSessionHash(r)
+	now := a.credentialNow()
+	hash, err := a.managementSessionHashAt(r, now)
 	if err != nil {
 		return auth.Claims{}, nil, err
 	}
-	u, session, err := a.d.Store.ManagementSessionByHashContext(r.Context(), hash)
+	u, session, err := a.d.Store.ManagementSessionByHashAt(r.Context(), hash, now)
 	if err != nil {
 		return auth.Claims{}, nil, err
 	}
 	if bearer := auth.BearerToken(r.Header.Get("Authorization")); bearer != "" {
-		claims, err := a.d.AuthSigner.Verify(bearer)
+		claims, err := a.d.AuthSigner.VerifyAt(bearer, now)
 		if err != nil {
 			return auth.Claims{}, nil, err
 		}
@@ -438,7 +452,7 @@ func (a *apiHandlers) authenticateIdentity(r *http.Request) (identity, error) {
 		if a.d.Store == nil {
 			return identity{}, auth.ErrInvalidToken
 		}
-		token, user, err := a.d.Store.VerifyPlatformTokenContext(r.Context(), bearer)
+		token, user, err := a.d.Store.VerifyPlatformTokenAt(r.Context(), bearer, a.credentialNow())
 		if errors.Is(err, store.ErrTenantDisabled) {
 			return identity{}, errPlatformTokenTenantDisabled
 		}

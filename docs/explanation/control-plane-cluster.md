@@ -124,7 +124,7 @@ flowchart LR
 - **时钟与 leader 相差太大的成员不就绪**（依据见 [ADR 0109](../adr/0109-member-serving-state.md) 决定 12）：
   - **采样与窗口**：不是 leader 的成员每次经成员通道探测 leader 时，用 leader 回答里的墙上时间测一次时钟偏差（往返超过 1 秒的样本丢弃），取最近 5 次探测里样本（至少 3 个）的中位数；样本不足以重新判断时保持已有结论，最多保持 3 次探测（连续 3 次无新中位数或无样本时忘掉结论、照常开放并记警告；隔一次有样本则保持）。
   - **阈值与动作**：偏差超过 5 秒记警告；超过 30 秒（登录票据有效期 60 秒的一半）后，`/api/v1/readyz`、agent 接入和业务请求立即回 503，拒绝代码 `clock_skew`、产品码 `CLUSTER_CLOCK_SKEW`、带 `Retry-After: 2`，带鉴权的成员健康回答里 `business_ready`、`entry_candidate` 为 false，升级进度里业务开放为 false；回到 5 秒以内才恢复。
-  - **参照与观测**：leader 是参照，从不因时钟拒绝；`/healthz` 不受影响，带鉴权的成员健康回答里的 `clock_offset` 给出偏差、不确定度、参照的 leader 和状态。leader 自己与多数成员的偏差及据此交出 leader 目前不做。
+  - **参照与观测**：leader 是参照，从不因时钟拒绝；`/healthz` 不受影响，带鉴权的成员健康回答里的 `clock_offset` 给出偏差、不确定度、参照的 leader 和状态。已测得有效偏差的 follower 在本机核对管理会话、Bearer 令牌和平台令牌到期时间时按 leader 校准时间（并以最近一次有效探测的 leader 时间加本机单调时钟流逝作下界），使时钟偏快且已关闭就绪的 follower 在会话按 leader 时钟仍有效时仍能返回 200 与 `clock_offset`，偏慢或回调时钟时也不会放过已过期凭据。leader 自己与多数成员的偏差及据此交出 leader 目前不做。
 - **向不能提交写入的成员发写请求，或数据库正在换主**：语句没有运行时返回 503 `CLUSTER_LEADER_CHANGING`，带 `Retry-After: 1`，没有任何内容被提交，客户端可以重发；`COMMIT` 已经发出、答复丢失时返回 500 `CLUSTER_WRITE_OUTCOME_UNKNOWN`，写入可能已经生效，先读回结果再决定是否重做（见 [API 约定](../reference/api-conventions.md)）。
 - **数据库 leader 正在做检查点**：
   - **自动重发**：数据库 leader 整理预写日志（检查点或 SQLite 重建 WAL 索引，两者占用同一把锁）期间，收到的语句在执行前即被拒绝（`SQLITE_BUSY`，`checkpoint in progress`）。因语句未执行，server 会在同一连接上重发（含 `BEGIN`、`COMMIT`、读写及仲裁快照读），所在事务不受影响。数据库的其他忙回答（如写者被占用超过忙等时间）来自已执行的语句，不重发。

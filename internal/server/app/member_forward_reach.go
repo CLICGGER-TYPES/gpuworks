@@ -458,8 +458,10 @@ func (f *memberForward) askReach(ctx context.Context, proxy *httputil.ReversePro
 		return reachOtherFailure, true, sample
 	}
 	sent := f.wallNow()
+	monoSent := time.Now()
 	response, err := proxy.Transport.RoundTrip(request)
 	received := f.wallNow()
+	monoReceived := time.Now()
 	if err != nil {
 		if attempt.Err() != nil {
 			// Out of time: whatever the error says, nothing answered in time.
@@ -469,6 +471,9 @@ func (f *memberForward) askReach(ctx context.Context, proxy *httputil.ReversePro
 	}
 	response.Body.Close()
 	sample, _ = memberClockSampleOf(sent, received, response.Header.Get(enrollment.ClusterDiagnosticsClockHeader))
+	if sample.measured {
+		sample.monoAt = monoSent.Add(monoReceived.Sub(monoSent) / 2)
+	}
 	switch {
 	case response.StatusCode == http.StatusForbidden:
 		return reachOtherFailure, true, sample

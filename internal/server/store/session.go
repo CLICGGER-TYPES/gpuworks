@@ -94,11 +94,25 @@ func (s *Store) ManagementSessionByHash(hash string) (*User, *ManagementSession,
 // handler that checks its sign-in again (the console's own account, the
 // event stream's re-checks) stays a read route (ADR 0147 decision 3 B).
 func (s *Store) ManagementSessionByHashContext(ctx context.Context, hash string) (*User, *ManagementSession, error) {
+	return s.ManagementSessionByHashAt(ctx, hash, time.Now().UTC())
+}
+
+// ManagementSessionByHashAt is ManagementSessionByHashContext with session
+// expiry and account lock deadlines evaluated as of now (in UTC). Cluster
+// followers with a measured clock offset from the leader pass the
+// leader-adjusted time so replicated sessions are judged against the leader's
+// clock rather than a skewed local wall clock.
+func (s *Store) ManagementSessionByHashAt(ctx context.Context, hash string, now time.Time) (*User, *ManagementSession, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
 	var user *User
 	var session *ManagementSession
 	err := s.reader().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		user, session, err = managementSessionByHash(tx, hash, time.Now().UTC())
+		user, session, err = managementSessionByHash(tx, hash, now)
 		return err
 	}, &sql.TxOptions{ReadOnly: true})
 	if err != nil {

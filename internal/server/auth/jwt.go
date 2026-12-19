@@ -82,6 +82,13 @@ func (s *TokenSigner) Sign(c Claims) (string, error) {
 }
 
 func (s *TokenSigner) Verify(token string) (Claims, error) {
+	return s.VerifyAt(token, time.Now())
+}
+
+// VerifyAt validates token as of now. Cluster followers whose wall clock
+// differs from the leader's pass the leader-adjusted time so bearer tokens
+// issued by the leader are neither rejected early nor accepted past expiry.
+func (s *TokenSigner) VerifyAt(token string, now time.Time) (Claims, error) {
 	var c Claims
 	if s == nil || len(s.key) == 0 {
 		return c, ErrInvalidToken
@@ -97,7 +104,10 @@ func (s *TokenSigner) Verify(token string) (Claims, error) {
 	if err != nil || json.Unmarshal(payload, &c) != nil || c.UserID == 0 || c.Expires == 0 {
 		return c, ErrInvalidToken
 	}
-	if time.Now().Unix() >= c.Expires {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if now.Unix() >= c.Expires {
 		return c, ErrExpiredToken
 	}
 	return c, nil

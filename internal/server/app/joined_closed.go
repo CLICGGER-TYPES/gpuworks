@@ -277,6 +277,7 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 			LiveMembers:             liveMembers,
 			CheckAdmissionInUse:     checkInUse,
 			Closure:                 a.managementClosure,
+			ClusterClock:            a.memberClusterClock(),
 		})
 		if err != nil {
 			return err

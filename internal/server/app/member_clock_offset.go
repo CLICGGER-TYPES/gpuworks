@@ -56,10 +56,15 @@ const (
 // memberClockSample is one probe in the window. When measured it holds this
 // member's clock minus the leader's (positive when this member is fast),
 // true to within uncertainty; a probe that gave no sample is not measured.
+// leaderClock and monoAt record the leader's UTC wall clock and this process's
+// local monotonic time at the probe midpoint, anchoring leader time against
+// later local wall-clock steps.
 type memberClockSample struct {
 	offset      time.Duration
 	uncertainty time.Duration
 	measured    bool
+	leaderClock time.Time
+	monoAt      time.Time
 }
 
 // memberClockSampleOf measures one probe: sent and received are this
@@ -92,6 +97,7 @@ func memberClockSampleOf(sent, received time.Time, header string) (memberClockSa
 		offset:      midpoint.Sub(leaderClock),
 		uncertainty: roundTrip / 2,
 		measured:    true,
+		leaderClock: leaderClock.UTC(),
 	}, true
 }
 
@@ -112,6 +118,12 @@ type memberClock struct {
 	// unjudged counts the probes since the last median. The window cannot
 	// tell it: a median was taken on a probe whose window has slid on.
 	unjudged int
+	// anchorLeader and anchorMono hold the latest measured probe's leader UTC
+	// wall clock and local monotonic midpoint so leaderTime never steps
+	// backward when this member's wall clock is stepped back while the median
+	// window catches up.
+	anchorLeader time.Time
+	anchorMono   time.Time
 }
 
 // next is the verdict after one more probe of leader at at; sample is what
@@ -129,6 +141,10 @@ func (c *memberClock) next(leader uint64, sample memberClockSample, at time.Time
 		out.level, out.measuredAt = c.level, c.measuredAt
 		out.offset, out.uncertainty = c.offset, c.uncertainty
 		out.unjudged = c.unjudged
+		out.anchorLeader, out.anchorMono = c.anchorLeader, c.anchorMono
+	}
+	if sample.measured && !sample.leaderClock.IsZero() && !sample.monoAt.IsZero() {
+		out.anchorLeader, out.anchorMono = sample.leaderClock, sample.monoAt
 	}
 	out.probes = append(out.probes, sample)
 	if len(out.probes) > memberClockWindow {
@@ -147,6 +163,7 @@ func (c *memberClock) next(leader uint64, sample memberClockSample, at time.Time
 		if out.level != "" && (out.unjudged >= memberClockForgetAfter ||
 			unmeasuredRun(out.probes) >= memberClockForgetAfter) {
 			out.level, out.offset, out.uncertainty, out.measuredAt = "", 0, 0, time.Time{}
+			out.anchorLeader, out.anchorMono = time.Time{}, time.Time{}
 		}
 		return out
 	}
@@ -154,6 +171,32 @@ func (c *memberClock) next(leader uint64, sample memberClockSample, at time.Time
 	out.offset, out.uncertainty, out.measuredAt, out.unjudged = median.offset, median.uncertainty, at, 0
 	out.level = memberClockLevel(out.level, median.offset)
 	return out
+}
+
+// leaderTime estimates the leader's UTC wall clock from this member's wallNow
+// and local monotonic monoNow. Without a standing verdict it returns wallNow
+// in UTC unchanged. With a verdict, wallNow - offset maps both fast and slow
+// clocks (and VM suspends, where wall time advances while monotonic time
+// pauses) into the leader's time frame; when a real-probe anchor is present,
+// anchorLeader + max(0, monoNow - anchorMono) forms a monotonic floor so a
+// backward wall-clock step cannot extend expired credentials while the median
+// window catches up.
+func (c *memberClock) leaderTime(wallNow, monoNow time.Time) time.Time {
+	utc := wallNow.UTC()
+	if c == nil || c.level == "" {
+		return utc
+	}
+	adjusted := utc.Add(-c.offset)
+	if !c.anchorLeader.IsZero() && !c.anchorMono.IsZero() && !monoNow.IsZero() {
+		elapsed := monoNow.Sub(c.anchorMono)
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		if floor := c.anchorLeader.Add(elapsed); floor.After(adjusted) {
+			adjusted = floor
+		}
+	}
+	return adjusted
 }
 
 // unmeasuredRun is how many of the latest probes in a row gave no sample.

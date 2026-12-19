@@ -220,12 +220,24 @@ func (s *Store) VerifyPlatformToken(presented string) (*PlatformToken, *User, er
 // last_used_at update is best-effort with a short pre-work wait budget so a
 // saturated writer never hangs a read-only platform-token request.
 func (s *Store) VerifyPlatformTokenContext(ctx context.Context, presented string) (*PlatformToken, *User, error) {
+	return s.VerifyPlatformTokenAt(ctx, presented, time.Now().UTC())
+}
+
+// VerifyPlatformTokenAt is VerifyPlatformTokenContext with token expiry and
+// account lock deadlines evaluated as of now (in UTC), while in-memory cache
+// lifetimes stay on the process's local clock.
+func (s *Store) VerifyPlatformTokenAt(ctx context.Context, presented string, now time.Time) (*PlatformToken, *User, error) {
 	if !auth.IsPlatformToken(presented) {
 		return nil, nil, ErrInvalidPlatformToken
 	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
 	hash := auth.HashPlatformToken(presented)
-	now := time.Now().UTC()
-	v, ok := s.platformTokens.lookup(hash, now)
+	cacheNow := elapsedClock()
+	v, ok := s.platformTokens.lookup(hash, cacheNow)
 	if !ok {
 		generation := s.platformTokens.snapshot()
 		if err := platformTokenByHash(s.reader().WithContext(ctx), hash, &v.token); err != nil {
@@ -235,7 +247,7 @@ func (s *Store) VerifyPlatformTokenContext(ctx context.Context, presented string
 		if err := credentialAccounts(s.reader().WithContext(ctx), v.token.TenantID).First(&v.user, v.token.UserID).Error; err != nil {
 			return nil, nil, platformTokenReadError("read platform token owner", err)
 		}
-		v.until = now.Add(platformTokenCacheTTL)
+		v.until = cacheNow.Add(platformTokenCacheTTL)
 		if AccountRefusal(&v.user, AccountUsePlatformToken, now) == nil {
 			s.platformTokens.remember(generation, hash, v)
 		}
@@ -260,7 +272,7 @@ func (s *Store) VerifyPlatformTokenContext(ctx context.Context, presented string
 	case err != nil:
 		return nil, nil, fmt.Errorf("%w: %w", ErrInvalidPlatformToken, err)
 	}
-	if s.platformTokens.dueLastUsed(v.token.ID, now) {
+	if s.platformTokens.dueLastUsed(v.token.ID, cacheNow) {
 		touchCtx := rpccontext.WithAdmissionWait(rpccontext.WithoutWriteLedger(ctx), platformTokenLastUsedWaitBudget)
 		tenantPlatformTokens(markTenant(s.db.WithContext(touchCtx), v.token.TenantID), v.token.TenantID).Where("id = ?", v.token.ID).Update("last_used_at", now)
 		v.token.LastUsedAt = &now

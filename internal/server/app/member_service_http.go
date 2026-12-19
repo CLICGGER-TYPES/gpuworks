@@ -170,6 +170,18 @@ func (a *App) memberHealthAnswers() func(context.Context) dto.MemberAnswers {
 	}
 }
 
+// memberClusterClock returns this member's best estimate of the leader's UTC
+// wall clock (member_clock_skew.go), used to evaluate replicated credential
+// lifetimes on local routes such as authenticated /api/v1/healthz. Nil on an
+// App with no member runtime.
+func (a *App) memberClusterClock() func() time.Time {
+	runtime, ok := a.ha.(*memberRuntime)
+	if !ok {
+		return nil
+	}
+	return runtime.clusterClock
+}
+
 type capturingResponse struct {
 	header http.Header
 	status int
