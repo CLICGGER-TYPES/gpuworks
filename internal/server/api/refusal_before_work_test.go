@@ -185,6 +185,15 @@ var refusalsProvenElsewhere = map[refusalPair]string{
 	{"POST /api/v1/storages/{id}/files/mkdir", "NODE_SESSION_RECONNECTING"}:                    "TestNodeSessionReconnectingIsARefusalBeforeWork",
 	{"POST /api/v1/storages/{id}/files/rename", "NODE_SESSION_RECONNECTING"}:                   "TestNodeSessionReconnectingIsARefusalBeforeWork",
 	{"POST /api/v1/storages/{id}/scan", "NODE_SESSION_RECONNECTING"}:                           "TestNodeSessionReconnectingIsARefusalBeforeWork",
+	{"GET /api/v1/nodes/{uuid}/fs", "NODE_RECONNECTING"}:                                       "TestNodeReadRPCReconnectingIsARefusalBeforeWork",
+	{"GET /api/v1/images/nodes/{uuid}/runtime-images", "NODE_RECONNECTING"}:                    "TestNodeReadRPCReconnectingIsARefusalBeforeWork",
+	{"POST /api/v1/images/nodes/{uuid}/runtime-images/inspect", "NODE_RECONNECTING"}:           "TestNodeReadRPCReconnectingIsARefusalBeforeWork",
+	{"POST /api/v1/images/{id}/nodes/{uuid}/inspect", "NODE_RECONNECTING"}:                     "TestNodeReadRPCReconnectingIsARefusalBeforeWork",
+	{"GET /api/v1/storages/{id}/files", "NODE_RECONNECTING"}:                                   "TestNodeReadRPCReconnectingIsARefusalBeforeWork",
+	{"POST /api/v1/models/local/preview", "NODE_RECONNECTING"}:                                 "TestNodeReadRPCReconnectingIsARefusalBeforeWork",
+	{"POST /api/v1/models/local", "NODE_RECONNECTING"}:                                         "TestNodeReadRPCReconnectingIsARefusalBeforeWork",
+	{"POST /api/v1/models/{id}/register-path", "NODE_RECONNECTING"}:                            "TestNodeReadRPCReconnectingIsARefusalBeforeWork",
+	{"DELETE /api/v1/models/{id}/nodes/{uuid}", "NODE_RECONNECTING"}:                           "TestNodeReadRPCReconnectingIsARefusalBeforeWork",
 }
 
 // refusalProofDeps are the routes whose registered refusal comes from a

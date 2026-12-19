@@ -41,6 +41,11 @@ func (a *apiHandlers) runtimeImageCall(w http.ResponseWriter, r *http.Request, n
 	defer cancel()
 	result, err := a.d.CallNode(ctx, node.UUID, method, p)
 	if err != nil {
+		var refusal *messages.Refusal
+		if errors.As(err, &refusal) {
+			writeErr(w, http.StatusServiceUnavailable, refusal)
+			return nil, false
+		}
 		code := proto.ErrorLocalImageUnavailable
 		var rpc *proto.RPCError
 		if errors.Is(err, proto.ErrRPCUnknownMethod) {

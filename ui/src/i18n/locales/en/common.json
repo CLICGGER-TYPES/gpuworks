@@ -336,6 +336,7 @@
     "AGENT_DUPLICATE_INSTANCE": "Two agent processes use this node's identity and keep replacing each other's connection. Stop the extra `gpuworks-agent`; if a cloned disk caused it, add that host as its own node.",
     "PATH_NOT_FOUND": "The path {{path}} does not exist on the node.",
     "NODE_RPC_UNAVAILABLE": "Node RPC is not configured.",
+    "NODE_RECONNECTING": "Node {{node}} is temporarily unreachable or reconnecting. Try again shortly.",
     "NODE_OFFLINE": "The node is offline.",
     "NODE_ENROLLMENT_REFUSED": "A new node cannot join the fleet now; nothing was created.",
     "NODE_SCHEDULING_HELD": "An extension holds this node out of scheduling, so it cannot be made schedulable now. What already runs there keeps running.",

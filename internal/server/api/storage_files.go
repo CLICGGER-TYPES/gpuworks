@@ -393,6 +393,10 @@ func (a *apiHandlers) callStorageFiles(ctx context.Context, target *storageFiles
 	defer cancel()
 	raw, err := a.d.CallNode(callCtx, target.node.UUID, method, params)
 	if err != nil {
+		var refusal *messages.Refusal
+		if errors.As(err, &refusal) {
+			return nil, refusal
+		}
 		return nil, storageFilesAgentErr(target, err)
 	}
 	return raw, nil

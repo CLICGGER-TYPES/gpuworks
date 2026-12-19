@@ -119,9 +119,12 @@ type memberForward struct {
 	// (member_route_conns.go).
 	dialed        map[uint64]*memberRouteConns
 	formerLeaders map[uint64]struct{}
-	server        *http.Server
-	stop          context.CancelFunc
-	done          chan struct{}
+	// pending tracks forwarded requests still awaiting response headers so a
+	// newly observed leader cancels stale forwards at once (member_forward_pending.go).
+	pending pendingForwards
+	server  *http.Server
+	stop    context.CancelFunc
+	done    chan struct{}
 
 	observed   atomic.Pointer[memberLeaderObservation]
 	leaderLost atomic.Bool
@@ -394,7 +397,9 @@ func (f *memberForward) wrap(next http.Handler) http.Handler {
 			// carries nothing, or served by a member whose clock is off.
 			return
 		}
-		proxy.ServeHTTP(w, r)
+		forwarded, finish := f.beginForward(r)
+		defer finish()
+		proxy.ServeHTTP(w, forwarded)
 	})
 }
 
@@ -496,6 +501,9 @@ func (f *memberForward) observeLeaderOnce(ctx context.Context) {
 	now := time.Now()
 	previous := f.observed.Swap(&memberLeaderObservation{leader: leader, at: now, seq: seq})
 	f.noteFormerLeader(previous, leader)
+	if previous != nil && previous.leader != leader {
+		f.pending.cancelExcept(leader)
+	}
 	f.hold.reconsider("leader_observed")
 	id := f.memberID()
 	closed := f.onObservedLeaderRole(previous, leader, id)
@@ -566,33 +574,17 @@ func (f *memberForward) proxyTo(member uint64) *httputil.ReverseProxy {
 			// decides the links the server writes.
 			pr.Out.Host = pr.In.Host
 			setForwardedClient(pr.Out.Header, pr.In, f.trust)
+			pr.Out = f.trackPendingForward(pr.Out, member)
 			pr.Out = traceForwardedOutcome(pr.Out)
 		},
 		// Called only before the leader's answer started: a failure after
 		// it ends the response the client is reading instead.
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			if f.answerRelayedReopening(w, r, err) {
-				return
-			}
-			if f.log != nil {
-				// A client that gave up says nothing about the route.
-				level := slog.LevelWarn
-				if r.Context().Err() != nil && errors.Is(err, context.Canceled) {
-					level = slog.LevelInfo
-				}
-				f.log.Log(r.Context(), level, "request not forwarded to the leader", "member", member, "method", r.Method,
-					"path", r.URL.Path, "client_gone", r.Context().Err() != nil, "err", err)
-			}
-			if r.Context().Err() != nil {
-				// The client went away; that says nothing about the leader.
-				answerNotReady(w)
-				return
-			}
-			f.refusePublic(w, r, refusalLeaderUnreachable)
+			f.handleForwardError(member, w, r, err)
 		},
 		// The leader's answer, unless it is itself a refusal, ends a run of
 		// refusals on this member, and a reopening (relayedAnswer).
-		ModifyResponse: f.relayedAnswer,
+		ModifyResponse: f.modifyForwardResponse,
 	}
 	f.proxies[member] = proxy
 	return proxy

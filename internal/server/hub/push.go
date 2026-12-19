@@ -285,10 +285,39 @@ func (s *Session) omitCachedAssetContent(instances []proto.InstanceDesiredState)
 // ---- server→agent RPC ----
 
 // Call issues an RPC and waits for the response (or ctx/timeout).
+//
+// On a control-plane cluster member, a request-scoped read-only RPC carrying
+// the request's admission wait budget W (ADR 0147 decision 4) is bounded by W
+// so a briefly unreachable agent whose session is kept open by design does not
+// hold the request until the ingress times out; when W expires while the caller
+// is still waiting, it returns a coded retryable 503 NODE_RECONNECTING refusal
+// without closing the session (GWKS-908). Archive decompression previews
+// (RPCImagePreviewPath) keep their explicit scan deadline.
 func (s *Session) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	ctx, cancel := context.WithTimeout(ctx, rpccontext.Timeout(ctx, 30*time.Second))
+	timeout := rpccontext.Timeout(ctx, 30*time.Second)
+	if s.hub != nil && s.hub.clusterMember && boundedClusterReadRPC(method) {
+		if budget, ok := rpccontext.AdmissionWait(ctx); ok && budget < timeout {
+			callCtx, cancel := context.WithTimeout(ctx, budget)
+			defer cancel()
+			raw, err := s.call(callCtx, method, params)
+			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+				return nil, messages.Retryable(
+					messages.ErrorNodeReconnecting,
+					2*time.Second,
+					map[string]any{"node": s.NodeUUID},
+					fmt.Sprintf("node %s did not answer within %s; retry shortly", s.NodeUUID, budget),
+				).Wrapping(context.DeadlineExceeded)
+			}
+			return raw, err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return s.call(ctx, method, params)
+}
+
+func boundedClusterReadRPC(method string) bool {
+	return proto.ReadOnlyRPC(method) && method != proto.RPCImagePreviewPath
 }
 
 // CallLong issues a cancellable RPC without the ordinary 30-second management

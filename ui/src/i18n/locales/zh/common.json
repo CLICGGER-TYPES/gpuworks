@@ -336,6 +336,7 @@
     "AGENT_DUPLICATE_INSTANCE": "两个 agent 进程在用同一节点身份，互相顶替连接。请停止多余的 `gpuworks-agent`；若由克隆磁盘引起，请为那台主机单独添加节点。",
     "PATH_NOT_FOUND": "节点上不存在路径 {{path}}。",
     "NODE_RPC_UNAVAILABLE": "节点 RPC 尚未配置。",
+    "NODE_RECONNECTING": "节点 {{node}} 暂时不可达或正在重连，请稍后重试。",
     "NODE_OFFLINE": "计算节点已离线。",
     "NODE_ENROLLMENT_REFUSED": "当前不能再接入新节点，未创建任何节点。",
     "NODE_SCHEDULING_HELD": "扩展模块将该节点保持在停止调度状态，现在不能恢复调度。节点上已运行的服务不受影响。",

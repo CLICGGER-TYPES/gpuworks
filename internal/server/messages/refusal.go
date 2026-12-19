@@ -40,6 +40,11 @@ const (
 	// window. A Refusal, retryable after 1 s, with node in params (ADR 0067,
 	// ADR 0147).
 	ErrorNodeSessionReconnecting = "NODE_SESSION_RECONNECTING"
+	// ErrorNodeReconnecting is a node-scoped read RPC that could not complete
+	// within the request wait budget while the agent session is temporarily
+	// unreachable or reconnecting: nothing changed on the node. A Refusal,
+	// retryable after 2 s, with node in params (ADR 0147 decision 3 A, GWKS-908).
+	ErrorNodeReconnecting = "NODE_RECONNECTING"
 )
 
 // NodeSessionReconnectingRefusal returns the retryable 503 refusal for a node
