@@ -27,11 +27,14 @@ const memberStallsPath = memberRoutePrefix + "stalls"
 
 // memberStallsAnswer is the answer's body. Stalled is false when the
 // member's window has counted no such stall since its server started;
-// SinceMS is then 0. A duration, not an instant: the members' clocks need
-// not agree.
+// SinceMS is then 0. Unobserved is true while the member's stall window is
+// still excluding records (startup before its first countable interval, or
+// upgrade grace) and omitted when false for wire compatibility. A duration,
+// not an instant: the members' clocks need not agree.
 type memberStallsAnswer struct {
-	Stalled bool  `json:"stalled"`
-	SinceMS int64 `json:"since_ms"`
+	Stalled    bool  `json:"stalled"`
+	SinceMS    int64 `json:"since_ms"`
+	Unobserved bool  `json:"unobserved,omitempty"`
 }
 
 // serveStalls answers a peer the stall question.
@@ -41,14 +44,18 @@ func (f *memberForward) serveStalls(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	read := f.sinceStall
-	if read == nil {
-		read = cluster.SinceStallPastElection
+	var status cluster.PeerStalls
+	switch {
+	case f.stallStatus != nil:
+		status = f.stallStatus()
+	case f.sinceStall != nil:
+		status.Since, status.Stalled = f.sinceStall()
+	default:
+		status = cluster.StallHandoverStatus()
 	}
-	since, stalled := read()
-	answer := memberStallsAnswer{Stalled: stalled}
-	if stalled {
-		answer.SinceMS = since.Milliseconds()
+	answer := memberStallsAnswer{Stalled: status.Stalled, Unobserved: status.Unobserved}
+	if status.Stalled {
+		answer.SinceMS = status.Since.Milliseconds()
 	}
 	body, err := json.Marshal(answer)
 	if err != nil {
@@ -102,7 +109,7 @@ func readStallsAnswer(member uint64, status int, body []byte) (cluster.PeerStall
 	if err := json.Unmarshal(body, &answer); err != nil || answer.SinceMS < 0 {
 		return cluster.PeerStalls{}, fmt.Errorf("member %d gave no readable stall answer", member)
 	}
-	return cluster.PeerStalls{Stalled: answer.Stalled, Since: time.Duration(answer.SinceMS) * time.Millisecond}, nil
+	return cluster.PeerStalls{Stalled: answer.Stalled, Since: time.Duration(answer.SinceMS) * time.Millisecond, Unobserved: answer.Unobserved}, nil
 }
 
 // askStalls asks over the member route of the generation serving now.

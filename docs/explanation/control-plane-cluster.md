@@ -381,7 +381,7 @@ time=2026-11-23T22:50:56.829Z level=INFO msg="cluster database leader changed" o
 成员用自己的 `health` 角色记录判断本成员的存储是否跟得上档位（[ADR 0125](../adr/0125-storage-stalls-against-the-election-timeout.md)）。数据库辅助程序在日志写达到选举超时的五分之四、主循环晚到达到选举超时的四分之一、或 `ack_gap`/`leader_gap` 达到选举超时的一半时写出那一分钟的 `health`（本成员卸任 leader 或发起、重试选举时也写一条，带此前测得的值）；server 读每一条（包括超过每分钟 240 条上限、没写进日志的），取本成员自己的两项：日志写 `log_write_max_ms` 与主循环晚到 `loop_late_max_ms`，较大的一项超过选举超时 ÷ 1.25（`slow-storage` 是 600 毫秒）时，这一分钟算作超过。`ack_gap` 与 `leader_gap` 量的是别的成员，不计入。日志写的写出门槛与 server 的门槛相同，所以日志写超过门槛的每一分钟 server 都能看到。
 
 - 最近 15 分钟里有 3 分钟超过，告警成立，server 日志写一行 `WARN` 的 `cluster database storage stalls past the storage tier`；之后连续 15 分钟没有超过才解除，写一行 `INFO` 的 `cluster database storage stalls cleared`。窗口在 server 内存里，server 重启后清空；数据库进程被原地重启时保留。
-- 重启与升级中的停顿不计入：数据库进程启动后 90 秒内的记录，以及本成员等待集群升级期间与之后 75 秒内的记录，都直接丢弃。启动时重放日志、加入集群、选举带来的停顿不说明存储慢；数据库进程每分钟读一次测量值，90 秒盖住带着这些停顿、在启动后约 60 秒到达的第一条记录，之后的停顿照常计入。所以重启本身不会带来换档建议，一次启动之后告警最快约 4 分钟成立；重启几分钟后仍有的停顿是存储本身的。
+- 重启与升级中的停顿不计入：数据库进程启动后、在首次看到 leader 之前及之后 90 秒内的记录，以及本成员等待集群升级期间与之后 75 秒内的记录，都直接丢弃。启动时重放日志、加入集群、选举带来的停顿不说明存储慢（全员停机错峰启动时，先启的成员在形成多数、首次看到 leader 后才开始重放与选举，因此 90 秒从首次看到 leader 起算）；数据库进程每分钟读一次测量值，90 秒盖住带着这些停顿的第一条记录，之后的停顿照常计入。所以重启本身不会带来换档建议，一次启动之后告警最快约 4 分钟成立；重启几分钟后仍有的停顿是存储本身的。
 - 告警给出三种码之一：`CLUSTER_STALLS_EXCEED_TIER` 给出能盖住这些停顿的档位与逐个成员重启时依次换到的档位（`cluster-storage-tier --set`，或停止全部成员后加 `--offline` 一次到位）；`CLUSTER_STALLS_TIER_RECORDED` 说本成员记录的档位已经够用，重启即生效；`CLUSTER_STALLS_TOO_LONG_FOR_ANY_TIER` 说停顿超过了任何档位能容忍的 2.4 秒，要换更快的存储或负载更低的主机。建议的档位与安装检查用同一条规则：选举超时不短于最长停顿的 1.25 倍。
 - 按建议换档位：按给出的档位依次执行 `gpuworks cluster-storage-tier --set <档位>`，每一步都逐个成员重启（每一步只换到与当前档位能并存的最慢档位，见上面的「存储档位」；跨度过大的一步命令会拒绝），或停止全部成员后加 `--offline` 一次换到最终档位。换完重启后窗口清空，新档位下有新的停顿才会再告警。
 - 在哪里看：带令牌的 `/api/v1/healthz` 的 `storage_stalls`；`cluster-status` 的 `Storage stalls` 一节（逐个成员向注册监听问一次，数据库端口不通的成员不问；有成员告警或答不上来时每个成员一行，没有告警的写 `none`，答不上来的与旧版本的成员写 `unknown`），末尾给出整个集群需要的档位（能盖住各成员最长停顿的档位，成员已记录、待重启的更慢档位不被退回）。企业版控制台的集群页同样显示这条告警与建议的档位。
@@ -389,7 +389,7 @@ time=2026-11-23T22:50:56.829Z level=INFO msg="cluster database leader changed" o
 - leader 自己的停顿超过选举超时时交出领导（[ADR 0125](../adr/0125-storage-stalls-against-the-election-timeout.md) 决策 9）：本成员是 leader、窗口计入的一条记录的停顿超过这条记录的选举超时时，它问其他投票成员 5 分钟内有没有这样的停顿，把领导交给记录干净、id 最小的那个；每个成员两次交接之间至少 5 分钟。每次记一行带码的日志，都带 `member`、`stall_ms`、`log_write_max_ms`、`loop_late_max_ms`、`election_timeout_ms`：
   - 交出去了：`WARN` 的 `database leadership handed over after a stall`，码 `CLUSTER_LEADERSHIP_HANDED_OVER_AFTER_STALL`，另带接手的 `leader` 与各成员的答复 `members`；
   - 数据库拒绝或请求失败：`WARN` 的 `database leadership handover after a stall refused`，码 `CLUSTER_LEADERSHIP_STALL_HANDOVER_REFUSED`，带选中的 `target`、`members` 与 `err`，下一条记录再试；
-  - 没有交：`database leadership kept after a stall`，码 `CLUSTER_LEADERSHIP_KEPT_AFTER_STALL`，`reason` 是 `no_clean_member`（`WARN`，`members` 里每个成员的答复是 `clean`、`stalled`、`no_answer`、`question_unknown` 或 `not_asked`）、`node_unreachable`（`WARN`，带 `err`）、`handed_over_recently`（`INFO`，带 `retry_after_ms`）或 `not_leader`（`INFO`，带此刻的 `leader`）。
+  - 没有交：`database leadership kept after a stall`，码 `CLUSTER_LEADERSHIP_KEPT_AFTER_STALL`，`reason` 是 `no_clean_member`（`WARN`，`members` 里每个成员的答复是 `clean`、`stalled`、`unobserved`、`no_answer`、`question_unknown` 或 `not_asked`；其中 `unobserved` 表示该成员仍在启动宽限及首个可计入周期内，或仍在集群升级宽限内，尚未建立干净的停顿观测记录）、`node_unreachable`（`WARN`，带 `err`）、`handed_over_recently`（`INFO`，带 `retry_after_ms`）或 `not_leader`（`INFO`，带此刻的 `leader`）。
 
 ## 成员追上了没有：Raft 进度
 

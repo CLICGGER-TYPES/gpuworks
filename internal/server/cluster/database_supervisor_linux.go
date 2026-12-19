@@ -327,7 +327,7 @@ func startHelperAs(ctx context.Context, args []string, as *HelperAccount, stalls
 	}
 	// Taken before the start, so that no record of it comes before the mark.
 	leadership := newNodeLeadership(time.Now())
-	notes := &cappedStderr{stalls: stalls, started: stallsWindow(stalls).startedAt(), leadership: leadership}
+	notes := &cappedStderr{stalls: stalls, started: stallsWindow(stalls).noteProcessStart(), leadership: leadership}
 	cmd.Stderr = notes
 	// Tells the database process that this server files its role records.
 	// One that is not told keeps them to itself, so a server without this

@@ -135,9 +135,12 @@ type roleTracker struct {
 	ledBefore bool   // this member led and stopped leading since the last summary
 	// stalls receives every record, filed or not (storage_stalls.go); nil
 	// keeps none. started is when the database process this tracker reads
-	// started, so that the window leaves out the records of its start.
-	stalls  *storageStalls
-	started time.Time
+	// started, and firstLeader is when it first saw a leader on stalls' clock,
+	// so that the window leaves out the records of its start even after a
+	// staggered start where the member waited alone without quorum.
+	stalls      *storageStalls
+	started     time.Time
+	firstLeader time.Time
 }
 
 func newRoleTracker(log func() *slog.Logger) *roleTracker {
@@ -227,7 +230,8 @@ func (t *roleTracker) record(record string) {
 		attrs = append(attrs, f.key, f.value)
 	}
 	if t.stalls != nil {
-		t.stalls.observeAs(fields, t.started, t.leads())
+		graceOrigin, leads := t.stallState()
+		t.stalls.observeAs(fields, graceOrigin, leads)
 	}
 	log := t.log()
 	file, leftOut, decisiveLeftOut := t.admit(fields)
@@ -246,7 +250,10 @@ func (t *roleTracker) record(record string) {
 	if ms, err := strconv.ParseInt(roleValue(fields, "mono"), 10, 64); err == nil && ms >= 0 {
 		mono = ms
 	}
-	if summary, changed := t.follow(fields, at, mono); summary != nil {
+	if summary, changed, firstSeen := t.follow(fields, at, mono); summary != nil {
+		if firstSeen && t.stalls != nil && !t.started.IsZero() {
+			t.setFirstLeader(t.stalls.noteFirstLeader())
+		}
 		if changed {
 			log.Info("cluster database leader changed", summary...)
 		} else {
@@ -255,12 +262,36 @@ func (t *roleTracker) record(record string) {
 	}
 }
 
-// leads reports whether this member leads as far as its records say: it is
-// the leader it last found and has not lost it since.
-func (t *roleTracker) leads() bool {
+// stallState returns the startup-grace origin and leadership state for
+// storageStalls.observeAs without nesting the tracker and stalls locks.
+// Before a started process has seen its first leader, the grace origin is
+// "now" so startup records while waiting for quorum are dropped whenever
+// startGrace > 0 (and kept when startGrace == 0 in unit tests).
+func (t *roleTracker) stallState() (time.Time, bool) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.self != "" && t.leader == t.self && t.lostAt.IsZero()
+	leads := t.self != "" && t.leader == t.self && t.lostAt.IsZero()
+	started := t.started
+	hadLeader := t.hadLeader
+	firstLeader := t.firstLeader
+	t.mu.Unlock()
+	if started.IsZero() {
+		return time.Time{}, leads
+	}
+	if !hadLeader {
+		return t.stalls.now(), leads
+	}
+	if !firstLeader.IsZero() {
+		return firstLeader, leads
+	}
+	return started, leads
+}
+
+func (t *roleTracker) setFirstLeader(at time.Time) {
+	t.mu.Lock()
+	if t.firstLeader.IsZero() {
+		t.firstLeader = at
+	}
+	t.mu.Unlock()
 }
 
 // follow returns the summary to write when this record names the leader this
@@ -269,7 +300,7 @@ func (t *roleTracker) leads() bool {
 // with the same leader before and after, when that leader lost the role and
 // won it again: the term is then another, or this member itself stopped
 // leading in between.
-func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]any, bool) {
+func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]any, bool, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	lose := func() {
@@ -342,7 +373,7 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 		t.leadership.foundOther(at)
 	}
 	if newLeader == "" || (newLeader == t.leader && t.lostAt.IsZero()) {
-		return nil, false
+		return nil, false, false
 	}
 	term := roleValue(fields, "term")
 	changed := newLeader != t.leader || t.ledBefore || (term != "" && t.term != "" && term != t.term)
@@ -381,9 +412,10 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 		// The same member again: the terms tell the two leaderships apart.
 		summary = append(summary, "old_term", t.term)
 	}
+	firstSeen := !t.hadLeader
 	t.leader, t.lostAt, t.lostMono, t.reason, t.hadLeader = newLeader, time.Time{}, -1, "", true
 	t.term, t.ledBefore = term, false
-	return summary, changed
+	return summary, changed, firstSeen
 }
 
 // roleLineWriter separates the role records from the rest of a database

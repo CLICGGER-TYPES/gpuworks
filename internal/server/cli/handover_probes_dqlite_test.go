@@ -247,6 +247,49 @@ type probe struct {
 	check func(t *testing.T, since time.Time) error
 }
 
+// c11Window holds C11's takeover-relative round bound and polling deadline.
+// deadline is computed once at initialization and extended only when a newer
+// leadership term actually starts, so a quiet poll loop always terminates.
+type c11Window struct {
+	led       time.Time
+	termSince time.Time
+	bound     time.Time
+	deadline  time.Time
+}
+
+func newC11Window(initialLed, since, latest, now time.Time) c11Window {
+	w := c11Window{led: initialLed, termSince: since}
+	if latest.After(w.led) {
+		w.led = latest
+		w.termSince = latest.Add(-time.Second)
+	}
+	w.bound, w.deadline = c11Bounds(w.led, now)
+	return w
+}
+
+func (w *c11Window) advance(latest, now time.Time) bool {
+	if !latest.After(w.led) {
+		return false
+	}
+	w.led = latest
+	w.termSince = latest.Add(-time.Second)
+	var nextDeadline time.Time
+	w.bound, nextDeadline = c11Bounds(w.led, now)
+	if nextDeadline.After(w.deadline) {
+		w.deadline = nextDeadline
+	}
+	return true
+}
+
+func c11Bounds(led, now time.Time) (bound, deadline time.Time) {
+	bound = led.Add(time.Minute + 15*time.Second)
+	deadline = bound.Add(5 * time.Second)
+	if late := now.Add(30 * time.Second); late.After(deadline) {
+		deadline = late
+	}
+	return bound, deadline
+}
+
 // rowProbes are the checks of the rows a scenario can observe from outside
 // the cluster, against the long-lived deployment watched. Each leaves the
 // fleet as it found it.
@@ -256,21 +299,26 @@ func (c *handoverCluster) rowProbes(model, watched uint) []probe {
 			// The new leader's health check, whose records live in the
 			// leader's memory, checks the watched deployment within one
 			// round (healthcheck.Interval) of taking over and finds it ok:
-			// every check recorded after the event is ok, the first of them
-			// within the round, and the status read is never no_replica (a
-			// no_replica result is not kept in the history, so only a read
-			// can see it; a failed or timeout one is, with its time). The
-			// replica ran throughout. The history is judged when read, so the probe
-			// may run after the round is over; it runs first among the
-			// probes, before any of them sleeps or scales the deployment.
-			led := c.ledAt
-			bound := led.Add(time.Minute + 15*time.Second)
-			deadline := bound.Add(5 * time.Second)
-			if late := time.Now().Add(30 * time.Second); late.After(deadline) {
-				deadline = late
+			// every check recorded after the event is ok, the first of the
+			// active leader's term within one round of its takeover, and the
+			// status read is never no_replica (a no_replica result is not kept
+			// in the history, so only a read can see it; a failed or timeout
+			// one is, with its time). If leadership moved again after the
+			// initial takeover (c.ledAt), the round bound is measured from the
+			// latest leadership term start so the active leader's in-memory
+			// history is judged against its own takeover. The replica ran
+			// throughout. The history is judged when read, so the probe may
+			// run after the round is over; it runs first among the probes,
+			// before any of them sleeps or scales the deployment.
+			win := newC11Window(c.ledAt, since, c.latestTermStart(since), time.Now())
+			if win.led.After(c.ledAt) {
+				t.Logf("C11: leadership moved again at %s (after initial %s); measuring one round from latest takeover", win.led.Format(wallClock), c.ledAt.Format(wallClock))
 			}
 			var last string
 			for {
+				if prev := win.led; win.advance(c.latestTermStart(since), time.Now()) {
+					t.Logf("C11: leadership moved again at %s (after previous %s); measuring one round from latest takeover", win.led.Format(wallClock), prev.Format(wallClock))
+				}
 				var dep struct {
 					Health struct {
 						Status string `json:"status"`
@@ -289,7 +337,7 @@ func (c *handoverCluster) rowProbes(model, watched uint) []probe {
 					last = err.Error()
 				case dep.Health.Status == "no_replica":
 					return fmt.Errorf("the health check reports the watched deployment no_replica after the change, its replica running throughout")
-				case len(dep.Health.Recent) == healthcheck.RecentSize && dep.Health.Recent[0].AtMS > since.UnixMilli():
+				case len(dep.Health.Recent) == healthcheck.RecentSize && dep.Health.Recent[0].AtMS > win.termSince.UnixMilli():
 					// A new leader's history starts with its own first check,
 					// after the change; only a full history can have lost
 					// the checks since.
@@ -304,21 +352,21 @@ func (c *handoverCluster) rowProbes(model, watched uint) []probe {
 							return fmt.Errorf("a health check at %s, after the change, ended %s (HTTP %d, instance %s, message %q), the replica running throughout",
 								time.UnixMilli(p.AtMS).Format("15:04:05.000"), p.Status, p.HTTPStatus, p.InstanceUUID, p.Message)
 						}
-						if first.IsZero() {
+						if p.AtMS > win.termSince.UnixMilli() && first.IsZero() {
 							first = time.UnixMilli(p.AtMS)
 						}
 					}
 					switch {
 					case first.IsZero():
-						last = fmt.Sprintf("status %s, %d recent checks, none after the change", dep.Health.Status, len(dep.Health.Recent))
-					case first.After(bound):
-						return fmt.Errorf("the first health check after the change ran %s after the new leader took over, more than one round", first.Sub(led).Round(time.Second))
+						last = fmt.Sprintf("status %s, %d recent checks, none after the takeover at %s", dep.Health.Status, len(dep.Health.Recent), win.led.Format(time.TimeOnly))
+					case first.After(win.bound):
+						return fmt.Errorf("the first health check after the change ran %s after the new leader took over, more than one round", first.Sub(win.led).Round(time.Second))
 					default:
 						return nil
 					}
 				}
-				if time.Now().After(deadline) {
-					return fmt.Errorf("no health check within one round of the new leader taking over at %s: %s", led.Format(time.TimeOnly), last)
+				if time.Now().After(win.deadline) {
+					return fmt.Errorf("no health check within one round of the new leader taking over at %s: %s", win.led.Format(time.TimeOnly), last)
 				}
 				time.Sleep(time.Second)
 			}

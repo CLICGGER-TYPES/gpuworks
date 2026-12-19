@@ -225,22 +225,29 @@ func New(src Source, send Sender, ready Readiness) *Checker {
 }
 
 // Run checks every interval, and makes a recovery pass every recoverEvery,
-// until ctx ends; then it waits for the checks in flight to give up.
+// until ctx ends; then it waits for the checks in flight to give up. If the
+// initial listing fails transiently (e.g. database busy right after a leader
+// change), Run retries it on the recovery cadence instead of waiting a full
+// round interval.
 func (c *Checker) Run(ctx context.Context) {
 	defer c.wg.Wait()
 	t := time.NewTicker(c.interval)
 	defer t.Stop()
 	r := time.NewTicker(c.recoverEvery)
 	defer r.Stop()
-	c.Start(ctx)
+	started := c.start(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			c.Start(ctx)
+			started = c.start(ctx) || started
 		case <-r.C:
-			c.Recover(ctx)
+			if !started {
+				started = c.start(ctx)
+			} else {
+				c.Recover(ctx)
+			}
 		}
 	}
 }
@@ -249,9 +256,13 @@ func (c *Checker) Run(ctx context.Context) {
 // not send to, and sends the rest in the background, skipping any whose
 // previous check is still waiting. Wait waits for the round's checks.
 func (c *Checker) Start(ctx context.Context) {
+	_ = c.start(ctx)
+}
+
+func (c *Checker) start(ctx context.Context) bool {
 	targets, err := c.src.Targets(ctx)
 	if err != nil {
-		return
+		return false
 	}
 	c.mu.Lock()
 	listed := make(map[uint]bool, len(targets))
@@ -290,6 +301,7 @@ func (c *Checker) Start(ctx context.Context) {
 	}
 	c.mu.Unlock()
 	c.dispatch(send)
+	return true
 }
 
 // newCheckRequest initializes a probe's cancellable context while c.mu is held.

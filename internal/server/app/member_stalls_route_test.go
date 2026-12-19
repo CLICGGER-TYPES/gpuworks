@@ -135,6 +135,16 @@ func TestStallAnswerWire(t *testing.T) {
 	if _, err := readStallsAnswer(2, http.StatusBadGateway, nil); !errors.Is(err, ErrMemberUnreachable) {
 		t.Fatalf("502: err=%v", err)
 	}
+	// An unobserved member (startup or upgrade grace) serializes unobserved:true
+	// and round-trips it; when observed, the key stays omitted.
+	rec = httptest.NewRecorder()
+	(&memberForward{stallStatus: func() cluster.PeerStalls { return cluster.PeerStalls{Unobserved: true} }}).serveStalls(rec, httptest.NewRequest(http.MethodGet, memberStallsPath, nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != `{"stalled":false,"since_ms":0,"unobserved":true}`+"\n" {
+		t.Fatalf("unobserved answer = %d %q", rec.Code, rec.Body.String())
+	}
+	if got, err := readStallsAnswer(3, rec.Code, rec.Body.Bytes()); err != nil || !got.Unobserved || got.Stalled || got.Since != 0 {
+		t.Fatalf("unobserved round trip: %+v err=%v", got, err)
+	}
 }
 
 // A store without a database node of its own starts no handover.

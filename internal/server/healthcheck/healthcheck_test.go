@@ -269,3 +269,34 @@ func TestAStoppingServerRecordsNothingAndAListingErrorKeepsTheLastHealth(t *test
 		t.Errorf("a failed listing changed the health: %+v", h)
 	}
 }
+
+func TestRunRetriesFailedInitialListingBeforeNextRound(t *testing.T) {
+	clock := &fakeClock{t: time.UnixMilli(1_000_000)}
+	send := &fakeSender{clock: clock, replies: map[uint]Reply{1: {HTTPStatus: 200, InstanceUUID: "i-1"}}}
+	src := &fakeSource{
+		targets: []Target{{DeploymentID: 1, Kind: KindChat, Path: "/v1/chat/completions", Threshold: time.Minute, Active: true}},
+		err:     errors.New("database is busy"),
+	}
+	c := newChecker(src, send)
+	c.interval = time.Hour
+	c.recoverEvery = 5 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { c.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	// Clear the transient listing error after the initial Start failed.
+	time.Sleep(15 * time.Millisecond)
+	src.mu.Lock()
+	src.err = nil
+	src.mu.Unlock()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for c.Health(1).Status != StatusOK {
+		if time.Now().After(deadline) {
+			t.Fatalf("initial failed listing was not retried before the next round: %+v", c.Health(1))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

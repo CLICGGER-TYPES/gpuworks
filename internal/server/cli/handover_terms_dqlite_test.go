@@ -153,6 +153,20 @@ func (c *handoverCluster) leaderChangedSince(since time.Time) bool {
 	return false
 }
 
+// latestTermStart returns the latest leadership term start time recorded by
+// any member after since, or the zero time when none is recorded.
+func (c *handoverCluster) latestTermStart(since time.Time) time.Time {
+	var latest time.Time
+	for _, m := range c.members {
+		for _, rec := range m.terms() {
+			if rec.start && rec.at.After(since) && rec.at.After(latest) {
+				latest = rec.at
+			}
+		}
+	}
+	return latest
+}
+
 // followersOf is every member but leader.
 func (c *handoverCluster) followersOf(leader *clusterServeMember) []*clusterServeMember {
 	var out []*clusterServeMember

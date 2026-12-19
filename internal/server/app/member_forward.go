@@ -91,6 +91,7 @@ type memberForward struct {
 	build          string
 	businessClosed func() bool
 	sinceStall     func() (time.Duration, bool)
+	stallStatus    func() cluster.PeerStalls
 	// agents keeps agent connections this member accepted attached to the
 	// member that leads; nil serves them like any other request.
 	agents *memberAgentRelay

@@ -114,10 +114,12 @@ func (d *Database) HandoverNode() HandoverNode {
 
 // PeerStalls is what another member answers about its own database: how long
 // ago it last counted a stall past the election timeout, if it has since its
-// server started.
+// server started, and whether its window is currently unobserved (during
+// startup before its first countable interval, or during upgrade grace).
 type PeerStalls struct {
-	Since   time.Duration
-	Stalled bool
+	Since      time.Duration
+	Stalled    bool
+	Unobserved bool
 }
 
 // ErrStallsQuestionUnknown is a member's answer when its program does not
@@ -202,10 +204,11 @@ func (h *stallHandover) stalled(s StallPastElection) {
 
 // stallHandoverReason says why a member cannot take the leadership.
 const (
-	stallReasonStalled  = "stalled"
-	stallReasonNoAnswer = "no_answer"
-	stallReasonUnknown  = "question_unknown"
-	stallReasonNotAsked = "not_asked"
+	stallReasonStalled    = "stalled"
+	stallReasonUnobserved = "unobserved"
+	stallReasonNoAnswer   = "no_answer"
+	stallReasonUnknown    = "question_unknown"
+	stallReasonNotAsked   = "not_asked"
 )
 
 // attempt hands the leadership over for one record and reports whether the
@@ -281,6 +284,8 @@ func (h *stallHandover) judge(ctx context.Context, id uint64) string {
 		return stallReasonNoAnswer
 	case answer.Stalled && answer.Since < LeadershipHandoverInterval:
 		return stallReasonStalled
+	case answer.Unobserved:
+		return stallReasonUnobserved
 	}
 	return ""
 }
