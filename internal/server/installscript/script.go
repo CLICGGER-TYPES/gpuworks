@@ -78,6 +78,9 @@ var MacInstallDirFuncs = strings.NewReplacer(
 }`)
 
 const script = `#!/bin/sh
+# Wrapped in a function so a truncated download piped to sh executes nothing
+# (ADR 0147 decision 9).
+gw_main() {
 set -eu
 
 SERVER_URL=""
@@ -256,7 +259,7 @@ if [ "${GPUWORKS_AGENT_BINARY:-}" != "$BIN" ]; then
   if [ -n "${GPUWORKS_AGENT_BINARY:-}" ]; then
     cp "$GPUWORKS_AGENT_BINARY" "$TMP_BIN"
   else
-    curl -fsSL "${SERVER_URL}/dl/gpuworks-agent-${GOOS}-${GOARCH}" -o "$TMP_BIN"
+    curl -fsSL --retry 5 --retry-connrefused "${SERVER_URL}/dl/gpuworks-agent-${GOOS}-${GOARCH}" -o "$TMP_BIN"
   fi
   chmod +x "$TMP_BIN"
   mv -f "$TMP_BIN" "$BIN"
@@ -416,4 +419,6 @@ GPUWORKS_AGENT_RESTART
   printf '%s\n' "$AGENT_PID" > "$PID_FILE"
   echo "gpuworks: agent started via nohup pid $AGENT_PID (logs: $STATE_DIR/agent.log)"
 fi
+}
+gw_main "$@"
 `
