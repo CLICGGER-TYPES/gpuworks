@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -199,6 +200,9 @@ func (c *Conn) runYamuxClient(ctx context.Context, netConn net.Conn, lane string
 	// (errServerEndedSession, ADR 0110 decision 10.9).
 	sctx, endCtrl := context.WithCancelCause(ctx)
 	defer endCtrl(nil)
+	if wantData && lane == proto.LaneCtrl && c.sessionID != "" && !c.creds.Smoke && c.serverCtrlLiveness {
+		go c.watchCtrlLiveness(sctx, c.ysess, endCtrl)
+	}
 	if c.accessAddr != nil {
 		c.accessAddr.BindSession(sctx, c.send, c.creds, func() { endCtrl(errAccessAddressReconnect) })
 		defer c.accessAddr.UnbindSession()
@@ -221,8 +225,13 @@ func (c *Conn) runYamuxClient(ctx context.Context, netConn net.Conn, lane string
 	c.deferImageInventory()
 	c.requestStatus(ctx)
 	err = c.serve(sctx)
-	if cause := context.Cause(sctx); err == nil && ctx.Err() == nil && errors.Is(cause, errServerEndedSession) {
-		return &connectionFailure{reason: proto.RejectStaleSession, cause: cause, stage: "session"}
+	if cause := context.Cause(sctx); err == nil && ctx.Err() == nil {
+		switch {
+		case errors.Is(cause, errServerEndedSession):
+			return &connectionFailure{reason: proto.RejectStaleSession, cause: cause, stage: "session"}
+		case errors.Is(cause, errCtrlLivenessTimeout):
+			return &connectionFailure{reason: "timeout", cause: cause, stage: "session"}
+		}
 	}
 	return err
 }
@@ -344,6 +353,7 @@ func (c *Conn) handshake() error {
 		serverHello = proto.Hello{}
 	}
 	c.tel.setServerCaps(serverHello.Caps)
+	c.serverCtrlLiveness = slices.Contains(serverHello.Caps, proto.CapCtrlLiveness)
 	return nil
 }
 

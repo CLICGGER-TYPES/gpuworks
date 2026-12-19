@@ -177,6 +177,12 @@ const (
 	// got only after asking for them; without this capability the agent
 	// returns cards other than the ones placed and fails the start.
 	CapInstanceCardRebind = "instance.card_rebind"
+	// CapCtrlLiveness: the server is a cluster member where dual-lane
+	// agent_dial control connections should run fast yamux ping liveness
+	// (1 s interval / 5 s timeout) to recover from silent VIP-drift blackholes
+	// within seconds (GWKS-980). Single servers omit it so WAN agents stay on
+	// standard yamux keepalive.
+	CapCtrlLiveness = "ctrl.liveness"
 )
 
 // StreamHeader is the first line written on every yamux stream.

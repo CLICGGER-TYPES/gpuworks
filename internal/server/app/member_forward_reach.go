@@ -40,17 +40,15 @@ const (
 
 // memberReachDropAfter is as long as an election can keep a dead leader
 // looking fresh (memberLeaderFresh, stretched by the tier), counted from the
-// first failed probe of a run. Two things wait for it (ADR 0106 decision 6):
-//   - a run of refused probes is judged down no earlier: a killed leader's
-//     route refuses at once while the followers still see it lead, and
-//     judging it then would take every follower out of readiness during the
-//     election;
-//   - the agent sessions this member relays are ended no earlier, whatever
-//     the run's failures: a dead leader host times out like a cut, and until
-//     the new leader is observed the relay may yet move the sessions to it by
-//     itself. At the standard tier a dropped route is judged later than this,
-//     so they end on the verdict itself, as the leader ends them on its side
-//     (ADR 0110 decision 10); on slower tiers they end at this floor.
+// first failed probe of a run (ADR 0106 decision 6). A run of refused probes
+// is judged down no earlier: a killed leader's route refuses at once while
+// the followers still see it lead, and judging it then would take every
+// follower out of readiness and drop its relayed agent sessions during the
+// election. An unrefused failure (a dropped route / timeout or 403) is judged
+// down on its memberReachFailuresDown-th failure without the floor, and
+// relayed agent sessions end immediately on that down verdict so agents
+// re-register through another member within seconds at every storage tier
+// (GWKS-826).
 func memberReachDropAfter() time.Duration {
 	return cluster.ProcessStorageTier().Stretch(memberLeaderFresh)
 }
@@ -300,17 +298,20 @@ func (f *memberForward) probeLeaderRoute(ctx context.Context) {
 
 // dropRelayedSessionsAfterOutage ends the agent sessions this member relays
 // once the route to leader, still the leader observed (or the leader last
-// observed, while none is known now), is judged down and has been failing
-// for memberReachDropAfter. The agents cannot reach the leader
-// through this member, and an entry layer that marks the member down leaves
-// their sessions open; ended, they dial the entry again, and new ones are
-// refused here while the route stays down. A leader observed in between
-// starts a new verdict, which cancels the drop: the relay moves the sessions
-// itself.
+// observed, while none is known now), is judged down. The agents cannot reach
+// the leader through this member, and an entry layer that marks the member
+// down (or a VIP still pointing here while the route is cut) leaves their
+// sessions open; ended, they dial the entry again, and new ones are refused
+// here while the route stays down. A run of refused probes (leader process
+// killed) stays below the down verdict until memberReachDropAfter (judgeable),
+// so a new leader observed during an election still moves the sessions without
+// dropping them (ADR 0106 decision 6). An unrefused outage (cut route /
+// dropped packets) drops relayed sessions immediately on the down verdict
+// instead of holding them until the stretched floor (GWKS-826).
 func (f *memberForward) dropRelayedSessionsAfterOutage(leader uint64) {
 	reach := f.reach.current()
 	if f.agents == nil || reach == nil || reach.leader != leader || !reach.down || reach.dropped ||
-		time.Since(reach.failingSince) < memberReachDropAfter() || !f.stillReachTarget(leader) {
+		!f.stillReachTarget(leader) {
 		return
 	}
 	next := *reach

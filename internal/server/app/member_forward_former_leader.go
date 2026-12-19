@@ -220,7 +220,7 @@ func (f *memberForward) watchFormerLeaderRoute(ctx context.Context, former uint6
 			if ctx.Err() != nil || f.isCurrentLeaderTarget(former) || f.dialedCount(former) == 0 {
 				return
 			}
-			closed := f.closeRouteTo(former)
+			closed := f.closeFormerRouteTo(former)
 			if f.log != nil && closed > 0 {
 				f.log.Warn("route to former database leader is down; closed remaining forwarded connections",
 					"former_leader", former, "this_member", f.memberID(),
@@ -232,6 +232,24 @@ func (f *memberForward) watchFormerLeaderRoute(ctx context.Context, former uint6
 			return
 		}
 	}
+}
+
+// closeFormerRouteTo closes dialed connections to former only if former is
+// still not the current leader target when the dialed set is fetched under
+// f.mu, preventing a concurrent leadership return from having its live
+// connections torn down mid-response (GWKS-809).
+func (f *memberForward) closeFormerRouteTo(former uint64) int {
+	f.mu.Lock()
+	if f.isCurrentLeaderTarget(former) {
+		f.mu.Unlock()
+		return 0
+	}
+	dialed := f.dialed[former]
+	f.mu.Unlock()
+	if dialed == nil || f.isCurrentLeaderTarget(former) {
+		return 0
+	}
+	return dialed.closeAll()
 }
 
 func waitMemberForwardContext(ctx context.Context, d time.Duration) bool {

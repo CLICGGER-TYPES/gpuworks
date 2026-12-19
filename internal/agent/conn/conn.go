@@ -186,12 +186,13 @@ type Conn struct {
 	viaProxy bool
 
 	// trace records smoke stage timings. It is nil for a normal connection.
-	trace             *smokeTrace
-	observation       connectionObservation
-	diagnosticRunning atomic.Bool
-	accessAddr        *AccessAddressMigration
-	regAccessAddr     *proto.AccessAddress
-	smokeClient       *http.Client
+	trace              *smokeTrace
+	observation        connectionObservation
+	diagnosticRunning  atomic.Bool
+	accessAddr         *AccessAddressMigration
+	regAccessAddr      *proto.AccessAddress
+	serverCtrlLiveness bool
+	smokeClient        *http.Client
 }
 
 // discoverProber is the accelerator probe a normal connection runs when the

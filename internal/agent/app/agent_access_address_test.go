@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/agent/gpu"
+	"gpuworks.ai/gpuworks/internal/agent/runtime/recording"
 	"gpuworks.ai/gpuworks/internal/agentconf"
 )
 
@@ -77,6 +78,7 @@ func TestAgentRunRevertsAcrossFastDialFailures(t *testing.T) {
 		ServerURL: deadURL,
 		Token:     "tok-1",
 		StateDir:  stateDir,
+		Driver:    recording.New(filepath.Join(stateDir, "calls.json")),
 		Prober:    gpu.NoAccelerator{},
 		NodeLogs:  NoNodeLogs,
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))

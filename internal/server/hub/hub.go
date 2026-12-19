@@ -574,10 +574,14 @@ func (h *Hub) deregister(s *Session) {
 
 // serverHello builds the hello the server sends back to the agent.
 func (h *Hub) serverHello() proto.Hello {
+	caps := []string{proto.CapTelemetryStream, proto.CapInstanceCardRebind, proto.CapLogtailEnd}
+	if h.clusterMember {
+		caps = append(caps, proto.CapCtrlLiveness)
+	}
 	return proto.Hello{
 		ProtoMin: proto.ProtoMin,
 		ProtoMax: proto.ProtoMax,
 		Version:  version.Version,
-		Caps:     []string{proto.CapTelemetryStream, proto.CapInstanceCardRebind, proto.CapLogtailEnd},
+		Caps:     caps,
 	}
 }

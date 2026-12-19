@@ -307,6 +307,9 @@ func (a *relayedAgent) run() {
 	a.mu.Unlock()
 	go a.agentLines()
 	go a.agentStreams()
+	if a.lane == proto.LaneCtrl && !a.once {
+		go a.watchAgentLiveness(ctx)
+	}
 	for ctx.Err() == nil {
 		end, verdict := a.attachOnce(ctx)
 		if verdict == relayRefused {

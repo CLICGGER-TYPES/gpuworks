@@ -45,20 +45,22 @@ func (f *memberForward) followMembership(ctx context.Context) {
 
 // routeMembers sets the route of every member in members other than this
 // one to the session address of its database address, and drops the route
-// of every member missing from it except the currently observed leader. A
-// route whose address changes replaces its proxy and closes only the old
-// transport's idle connections so responses already streaming finish before
-// the transport closes those connections; only a removed member closes every
-// dialed connection immediately (GWKS-1144). A route that stays the same
-// keeps both its proxy and its connections. A request already holding the
-// old proxy may still dial through it once; that connection is not tracked
-// here and ends with the transport's idle timeout.
+// of every member missing from it except the current leader target (the
+// freshly observed leader, or the last observed leader while an observation
+// has momentarily aged out). A route whose address changes replaces its
+// proxy and closes only the old transport's idle connections so responses
+// already streaming finish before the transport closes those connections;
+// only a removed non-leader member closes every dialed connection
+// immediately (GWKS-1144, GWKS-809). A route that stays the same keeps both
+// its proxy and its connections. A request already holding the old proxy may
+// still dial through it once; that connection is not tracked here and ends
+// with the transport's idle timeout.
 //
 // An empty list, or one that does not name this member, says nothing about
 // the others (this member's own admission is closing), so it changes
 // nothing; neither does an entry whose address has no session address.
 func (f *memberForward) routeMembers(members []store.ClusterTransportMember) {
-	leader, leaderKnown := f.observedLeader()
+	leader := f.reachTargetLeader()
 	f.mu.Lock()
 	self := f.id
 	if self == 0 {
@@ -104,11 +106,12 @@ func (f *memberForward) routeMembers(members []store.ClusterTransportMember) {
 			delete(f.dialed, id)
 			continue
 		}
-		if leaderKnown && id == leader {
-			// Never drop the currently observed leader's route on a snapshot
-			// that omits it: in-flight forwarded responses finish intact and
-			// the route is retired only once another leader is observed or
-			// the leader observation ages out.
+		if leader != 0 && id == leader {
+			// Never drop the current leader target's route (whether freshly
+			// observed or momentarily stale during a storage stall) on a
+			// snapshot that omits it: in-flight forwarded responses finish
+			// intact and the route is retired only once another leader is
+			// observed (GWKS-1144, GWKS-809).
 			continue
 		}
 		removed = append(removed, id)
