@@ -17,6 +17,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/webterm"
 )
@@ -143,6 +144,10 @@ func (a *apiHandlers) nodeTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.d.Online != nil && !a.d.Online(node.UUID) {
+		if a.nodeSessionReconnecting(node.UUID) {
+			writeErr(w, http.StatusServiceUnavailable, messages.NodeSessionReconnectingRefusal(node.UUID))
+			return
+		}
 		writeErr(w, http.StatusServiceUnavailable, unavailable(errNodeOffline))
 		return
 	}

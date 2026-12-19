@@ -223,3 +223,86 @@ func TestServesLeaderEventStreamRefusesDuringQuorumLoss(t *testing.T) {
 		t.Fatalf("refusal = %+v, want code=%s retry=true", body, messages.ErrorClusterLeaderChanging)
 	}
 }
+
+func TestMemberForwardAcquiringLeadershipTriggersSessionObservationStart(t *testing.T) {
+	now := time.Now()
+	var leader atomic.Uint64
+	leader.Store(2)
+	var observeErr atomic.Bool
+	var nodeLeader atomic.Pointer[cluster.NodeLeader]
+	nodeLeader.Store(&cluster.NodeLeader{Known: true, Since: now})
+
+	forward := newMemberForward(nil, newBusinessRefusals(), func(context.Context) (uint64, error) {
+		if observeErr.Load() {
+			return 0, errors.New("leader query failed")
+		}
+		return leader.Load(), nil
+	}, nil, nil)
+	forward.SetMemberIdentity(1, nil)
+	forward.readiness = &memberReadiness{
+		node: func() cluster.NodeLeader { return *nodeLeader.Load() },
+		hold: 2 * time.Second,
+		now:  func() time.Time { return now },
+	}
+	var became atomic.Int32
+	forward.onBecameLeader = func() { became.Add(1) }
+
+	// Observing another leader does not trigger onBecameLeader.
+	forward.observeLeaderOnce(t.Context())
+	if got := became.Load(); got != 0 {
+		t.Fatalf("became = %d while follower, want 0", got)
+	}
+
+	// Transitioning from follower -> leader fires onBecameLeader once; steady-state
+	// 500 ms leader polls must never re-fire it.
+	leader.Store(1)
+	forward.observeLeaderOnce(t.Context())
+	forward.observeLeaderOnce(t.Context())
+	if got := became.Load(); got != 1 {
+		t.Fatalf("became = %d across repeated leader polls, want 1", got)
+	}
+
+	// A single transient observe error while the leader observation is still fresh
+	// (no quorum loss, no observation expiry) must not spuriously trigger a new
+	// observation window on the next successful poll.
+	observeErr.Store(true)
+	forward.observeLeaderOnce(t.Context())
+	observeErr.Store(false)
+	forward.observeLeaderOnce(t.Context())
+	if got := became.Load(); got != 1 {
+		t.Fatalf("became = %d after brief transient observe error, want 1", got)
+	}
+
+	// Losing leadership to another member and regaining it fires onBecameLeader again.
+	leader.Store(2)
+	forward.observeLeaderOnce(t.Context())
+	leader.Store(1)
+	forward.observeLeaderOnce(t.Context())
+	forward.observeLeaderOnce(t.Context())
+	if got := became.Load(); got != 2 {
+		t.Fatalf("became = %d after re-acquiring leadership from another leader, want 2", got)
+	}
+
+	// Same-leader re-election after observation expiry must trigger onBecameLeader
+	// once, and subsequent steady-state polls must stay quiet.
+	forward.observed.Store(&memberLeaderObservation{leader: 1, at: time.Now().Add(-time.Minute), seq: 99})
+	observeErr.Store(true)
+	forward.observeLeaderOnce(t.Context())
+	observeErr.Store(false)
+	forward.observeLeaderOnce(t.Context())
+	forward.observeLeaderOnce(t.Context())
+	if got := became.Load(); got != 3 {
+		t.Fatalf("became = %d after same-leader re-election following observation expiry, want 3", got)
+	}
+
+	// Same-leader re-election after quorum loss (readinessNodeLost) must trigger
+	// onBecameLeader once, and subsequent steady-state polls must stay quiet.
+	nodeLeader.Store(&cluster.NodeLeader{Known: false, Since: now.Add(-5 * time.Second)})
+	forward.observeLeaderOnce(t.Context())
+	nodeLeader.Store(&cluster.NodeLeader{Known: true, Since: now})
+	forward.observeLeaderOnce(t.Context())
+	forward.observeLeaderOnce(t.Context())
+	if got := became.Load(); got != 4 {
+		t.Fatalf("became = %d after same-leader re-election following quorum loss, want 4", got)
+	}
+}

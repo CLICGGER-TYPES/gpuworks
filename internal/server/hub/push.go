@@ -395,7 +395,7 @@ func (h *Hub) OpenTunnel(ctx context.Context, nodeUUID, dst string) (net.Conn, e
 func (h *Hub) OpenLogtail(ctx context.Context, nodeUUID, ref string) (net.Conn, error) {
 	s := h.session(nodeUUID)
 	if s == nil {
-		return nil, errors.New("node not connected: " + nodeUUID)
+		return nil, h.nodeNotConnectedErr(nodeUUID)
 	}
 	return s.openStream(ctx, proto.StreamHeader{Kind: proto.StreamLogtail, Ref: ref})
 }
@@ -432,7 +432,7 @@ func (h *Hub) OpenLargeFileRead(ctx context.Context, nodeUUID, path string) (net
 func (h *Hub) OpenTerminal(nodeUUID, target, ref string, rows, cols uint16, graceSec int) (net.Conn, error) {
 	s := h.session(nodeUUID)
 	if s == nil {
-		return nil, errors.New("node not connected: " + nodeUUID)
+		return nil, h.nodeNotConnectedErr(nodeUUID)
 	}
 	if target == "" {
 		target = proto.TermTargetHost
@@ -527,7 +527,7 @@ func (h *Hub) StopModelSync(ctx context.Context, nodeUUID, key, transferID strin
 func (h *Hub) CallNode(ctx context.Context, uuid, method string, params any) (json.RawMessage, error) {
 	s := h.session(uuid)
 	if s == nil {
-		return nil, errors.New("node not connected: " + uuid)
+		return nil, h.nodeNotConnectedErr(uuid)
 	}
 	result, err := s.Call(ctx, method, params)
 	if method == proto.RPCNodeConnectionDiagnostics && h.session(uuid) != s {

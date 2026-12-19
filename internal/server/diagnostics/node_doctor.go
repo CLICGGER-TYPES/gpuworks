@@ -39,9 +39,13 @@ func (d *DoctorService) Diagnose(ctx context.Context, uuid string, inspect bool)
 			}
 			return AgentDoctorReport(report), nil
 		}
-		if ctx.Err() != nil || d.Nodes.Online(uuid) {
+		var refusal *messages.Refusal
+		if ctx.Err() != nil || d.Nodes.Online(uuid) || errors.As(callErr, &refusal) {
 			return DoctorReport{}, callErr
 		}
+	}
+	if rc, ok := d.Nodes.(interface{ SessionReconnecting(string) bool }); ok && rc.SessionReconnecting(uuid) {
+		return DoctorReport{}, messages.NodeSessionReconnectingRefusal(uuid)
 	}
 	report := d.Connection.Diagnose(ctx, node, inspect)
 	for _, stage := range []string{stageHost, stageRuntimes, stageAccelerators} {

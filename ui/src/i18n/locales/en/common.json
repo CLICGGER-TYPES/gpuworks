@@ -1149,6 +1149,7 @@
     "CLUSTER_WRITE_OUTCOME_UNKNOWN": "This request may have taken effect before the control plane stopped serving it. Refresh and check the result before doing it again.",
     "CLUSTER_LEADER_CHANGING": "The control plane's database is changing its leader, so this request was not carried out. Try again in a moment; if this lasts, an administrator can check the members under Settings › Management service.",
     "CLUSTER_DATABASE_BUSY": "The control plane's database is busy (waited {{waited_ms}} ms), so this request was not carried out. Try again in a moment.",
+    "NODE_SESSION_RECONNECTING": "Node “{{node}}” is reconnecting its agent session after a control-plane transition. Try again in a moment.",
     "CLUSTER_UPGRADE_IN_PROGRESS": "The control plane is being upgraded. Try again shortly.",
     "CLUSTER_CLOCK_SKEW": "This member's clock differs from the cluster leader's by {{offset_ms}} ms, more than the {{limit_ms}} ms limit. Correct its time synchronization; it reopens by itself.",
     "CLUSTER_DATA_SUPERSEDED": "This member's data predates a restore of the cluster: {{peer}} is at generation {{superseding_generation}}, this member at {{generation}}. Remove its data directory and join it again.",

@@ -109,6 +109,9 @@ func (a *apiHandlers) probeNode(nodeUUID string, row *store.Storage, targets []s
 			return nil, err
 		}
 		if a.d.Online != nil && !a.d.Online(node.UUID) {
+			if a.nodeSessionReconnecting(node.UUID) {
+				return nil, messages.NodeSessionReconnectingRefusal(node.UUID)
+			}
 			return nil, productError(ErrorStorageProbeFailed, "the probe node is offline", map[string]any{"node": uuid})
 		}
 		return node, nil

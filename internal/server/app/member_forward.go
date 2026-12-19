@@ -66,11 +66,12 @@ type memberForward struct {
 	// behind the member's own admission, set before the route is served.
 	// sessions reports how many agent sessions this process holds and drop
 	// closes them all.
-	local        http.Handler
-	sessions     func() int
-	drop         func()
-	onLeaderLost func()
-	admitted     func() *requestdrain.Set // the request set of local's generation (requestdrain.ServeIn)
+	local          http.Handler
+	sessions       func() int
+	drop           func()
+	onLeaderLost   func()
+	onBecameLeader func()
+	admitted       func() *requestdrain.Set // the request set of local's generation (requestdrain.ServeIn)
 	// answers is the module that answers a peer's question by name
 	// (member_ask.go); nil answers none.
 	answers func(name string) MemberAnswerer
@@ -122,7 +123,8 @@ type memberForward struct {
 	stop          context.CancelFunc
 	done          chan struct{}
 
-	observed atomic.Pointer[memberLeaderObservation]
+	observed   atomic.Pointer[memberLeaderObservation]
+	leaderLost atomic.Bool
 	// attempts numbers each leader observation as it starts, failed ones
 	// included (memberLeaderObservations).
 	attempts atomic.Uint64

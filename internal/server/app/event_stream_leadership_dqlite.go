@@ -19,6 +19,9 @@ func (r *memberRuntime) attachEventStreamLeadership(a *App) {
 		return
 	}
 	r.forward.onLeaderLost = a.eventStreams.notifyLost
+	if a.hub != nil {
+		r.forward.onBecameLeader = a.hub.NoteObservationStart
+	}
 	a.eventForward.Store(r.forward)
 }
 
@@ -38,7 +41,11 @@ func (a *App) servesLeaderEventStream() bool {
 }
 
 func (f *memberForward) notifyLeaderLost() {
-	if f != nil && f.onLeaderLost != nil {
+	if f == nil {
+		return
+	}
+	f.leaderLost.Store(true)
+	if f.onLeaderLost != nil {
 		f.onLeaderLost()
 	}
 }
@@ -56,7 +63,13 @@ func (f *memberForward) notifyLeaderLostIfUnobserved() {
 	}
 }
 
-func (f *memberForward) onObservedLeaderRole(_ *memberLeaderObservation, leader, id uint64) int {
+func (f *memberForward) notifyBecameLeader() {
+	if f != nil && f.onBecameLeader != nil {
+		f.onBecameLeader()
+	}
+}
+
+func (f *memberForward) onObservedLeaderRole(previous *memberLeaderObservation, leader, id uint64) int {
 	if leader != id {
 		f.notifyLeaderLost()
 		if f.sessions != nil && f.drop != nil {
@@ -65,6 +78,11 @@ func (f *memberForward) onObservedLeaderRole(_ *memberLeaderObservation, leader,
 				return closed
 			}
 		}
+		return 0
+	}
+	regained := f.leaderLost.Swap(false)
+	if previous == nil || previous.leader != id || regained {
+		f.notifyBecameLeader()
 	}
 	return 0
 }
