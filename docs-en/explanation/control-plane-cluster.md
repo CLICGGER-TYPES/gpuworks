@@ -84,8 +84,8 @@ flowchart LR
     option httpchk
     http-check send meth GET uri /api/v1/readyz
     http-check expect status 503
-    http-check expect header name -i x-gpuworks-refusal
-    http-check expect ! header name -i x-gpuworks-refusal value -m reg ^(member_revoked|cluster_identity_conflict|target_not_current|forward_peer_not_admitted|cluster_data_superseded)$
+    http-check expect hdr name x-gpuworks-refusal
+    http-check expect ! hdr name x-gpuworks-refusal value -m reg ^(member_revoked|cluster_identity_conflict|target_not_current|forward_peer_not_admitted|cluster_data_superseded)$
     timeout check 2s
     default-server inter 2s fall 2 rise 2
     server member1 10.0.0.11:8800 check
@@ -480,7 +480,7 @@ The steps a single server takes at every start, before it serves, fall into two 
 
 <!-- translation-source-sha256: dca923bc3b28c21e5a06bd2cab3e7862342b2661b154368a905a65d66aa7d562 ## Composition -->
 
-<!-- translation-source-sha256: 6c3f71a3171472243ccfd67899500ebcefac7154b994c2281d1f887b0378fcd6 ## Behaviour on Failure -->
+<!-- translation-source-sha256: 1eab6f21b9f674528b6b3657de7d41fa7a4bed31934e66e37760bfd1fc5d189d ## Behaviour on Failure -->
 
 <!-- translation-source-sha256: 6ca74f5cc002a8dfb04d76d741283c22356a5862c722763cc97ed718d207c51b ## Limits -->
 

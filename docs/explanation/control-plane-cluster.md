@@ -84,8 +84,8 @@ flowchart LR
     option httpchk
     http-check send meth GET uri /api/v1/readyz
     http-check expect status 503
-    http-check expect header name -i x-gpuworks-refusal
-    http-check expect ! header name -i x-gpuworks-refusal value -m reg ^(member_revoked|cluster_identity_conflict|target_not_current|forward_peer_not_admitted|cluster_data_superseded)$
+    http-check expect hdr name x-gpuworks-refusal
+    http-check expect ! hdr name x-gpuworks-refusal value -m reg ^(member_revoked|cluster_identity_conflict|target_not_current|forward_peer_not_admitted|cluster_data_superseded)$
     timeout check 2s
     default-server inter 2s fall 2 rise 2
     server member1 10.0.0.11:8800 check
