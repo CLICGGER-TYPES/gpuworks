@@ -176,6 +176,8 @@ type Conn struct {
 	tel        telemetry
 	// redialWait waits before the next data-lane attempt; nil waits on a timer.
 	redialWait func(context.Context, time.Duration) bool
+	// redialNow returns the current time for data-lane redial windows; nil uses time.Now.
+	redialNow func() time.Time
 
 	// localMu guards the local end of the connection to the server and whether
 	// it goes through an HTTP proxy; they decide the management address.
