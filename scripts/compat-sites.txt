@@ -50,3 +50,9 @@ internal/server/app/material_manifest.go earlierMaterialManifest
 internal/server/planning/sleep_intent.go legacySleepOrderReportAllowed
 internal/server/store/deployment_sleep.go legacySleepRollbackWithoutGen
 internal/server/controller/sleep.go legacySleepSyncWithoutGen
+
+# Extension migration steps recorded under a superseded pre-release version
+# number with the same name and schema effect.
+internal/server/store/migrate_namespace.go RenumberedMigration
+internal/server/store/migrate_namespace.go resolveNamespaceMarkers
+internal/server/store/migrate_namespace.go rewriteRenumberedNamespaceMarkers

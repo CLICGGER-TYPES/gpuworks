@@ -57,8 +57,14 @@ func (s ClusterUpgradeStatus) AppliedExtensionMarkers() map[string]int {
 	if len(s.applied.Sets) == 0 {
 		return nil
 	}
-	markers := make(map[string]int, len(s.applied.Sets))
+	var markers map[string]int
 	for namespace, position := range s.applied.Sets {
+		if position.Markers == 0 {
+			continue
+		}
+		if markers == nil {
+			markers = make(map[string]int, len(s.applied.Sets))
+		}
 		markers[namespace] = position.Markers
 	}
 	return markers
@@ -203,21 +209,29 @@ func appliedNamespacePositions(tx *gorm.DB, sets []MigrationSet) (map[string]sch
 	for _, set := range sets {
 		applied := recorded[set.Namespace]
 		delete(recorded, set.Namespace)
-		if len(applied) > len(set.Migrations) {
-			return nil, fmt.Errorf("%w: namespace %s has %d markers, this executable knows %d", ErrSchemaIncompatible, set.Namespace, len(applied), len(set.Migrations))
+		resolved, err := resolveNamespaceMarkers(applied, set)
+		if err != nil {
+			return nil, fmt.Errorf("%w: namespace %s: %w", ErrSchemaIncompatible, set.Namespace, err)
 		}
-		keys := make([]markerKey, len(applied))
-		for i, marker := range applied {
-			keys[i] = markerKey{marker.Version, marker.Name}
-		}
-		if _, err := missingMarkers(keys, setMarkers(set)); err != nil {
+		if _, err := missingMarkers(resolved.canonical, setMarkers(set)); err != nil {
 			return nil, fmt.Errorf("%w: namespace %s: %w", ErrSchemaIncompatible, set.Namespace, err)
 		}
 		if len(applied) > 0 {
+			rawKeys := make([]markerKey, len(applied))
+			for i, marker := range applied {
+				rawKeys[i] = markerKey{marker.Version, marker.Name}
+			}
+			// Keep the digest and last marker from the raw rows so Abort
+			// still detects an in-place marker rewrite before a later step
+			// fails. Exclude un-rewritten legacy markers from Markers so
+			// Pending() stays >= len(resolved.remaps) > 0 and cluster upgrade
+			// opens the maintenance window even when no new steps are added.
+			pos := markersPosition(rawKeys)
+			pos.Markers = len(resolved.canonical) - len(resolved.remaps)
 			if positions == nil {
 				positions = map[string]schemaPosition{}
 			}
-			positions[set.Namespace] = markersPosition(keys)
+			positions[set.Namespace] = pos
 		}
 	}
 	for namespace := range recorded {
