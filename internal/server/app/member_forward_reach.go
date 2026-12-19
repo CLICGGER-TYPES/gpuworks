@@ -218,6 +218,9 @@ func (f *memberForward) probeLeaderRoute(ctx context.Context) {
 	interval := memberReachInterval
 	ticker := time.NewTicker(memberLeaderObserveInterval)
 	defer ticker.Stop()
+	var former formerLeaderWatcher
+	defer former.wait()
+	var currentLeader uint64
 	var probed uint64
 	var last time.Time
 	for {
@@ -242,6 +245,14 @@ func (f *memberForward) probeLeaderRoute(ctx context.Context) {
 			// observation. The verdict it borrowed is the member's and
 			// stands; the first leader observed is probed at once.
 			continue
+		}
+		former.cancel(leader)
+		if currentLeader != 0 && currentLeader != leader {
+			former.watchFormer(ctx, f, currentLeader, leader)
+		}
+		currentLeader = leader
+		for _, formerID := range f.takeFormerLeaders(leader) {
+			former.watchFormer(ctx, f, formerID, leader)
 		}
 		if leader == f.memberID() {
 			// This member serves business itself.
