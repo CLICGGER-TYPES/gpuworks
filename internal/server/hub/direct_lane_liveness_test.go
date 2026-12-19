@@ -116,28 +116,7 @@ func closesADirectDataLane(t *testing.T, ctrl func(c *routeCut) http.HandlerFunc
 
 	link.cutDataLanes()
 	interval := c.clock.await(t, laneTick(livenessPingInterval.Load()), "the next ping after the cut")
-	interval.fire()
-	elapsed := interval.d
-	var last *livenessTick
-	for quiet := time.Duration(0); quiet < time.Duration(livenessPingTimeout.Load()); {
-		if last != nil {
-			last.fire()
-		}
-		prev := last
-		last = c.clock.await(t, func(k *livenessTick) bool {
-			return k.s == sess && k.checked == lane && k.check == checkDirectLane && k != prev && k.d <= time.Duration(livenessSampleInterval.Load())
-		}, "the unanswered ping's next sample")
-		quiet += last.d
-		elapsed += last.d
-	}
-	if bound := time.Duration(livenessPingInterval.Load() + livenessPingTimeout.Load()); elapsed > bound {
-		t.Fatalf("a direct data lane is judged after %s without an answer, want at most %s", elapsed, bound)
-	}
-	if lane.IsClosed() {
-		t.Fatal("the lane closed before a whole timeout without an answer")
-	}
-	fired := time.Now()
-	last.fire()
+	fired := fireUnansweredLaneSamples(t, c.clock, sess, lane, checkDirectLane, interval, nil)
 
 	if err := tunnelError(t, inFlight); !errors.Is(err, ErrDataLaneUnavailable) {
 		t.Fatalf("the tunnel in flight failed with %v, want ErrDataLaneUnavailable", err)

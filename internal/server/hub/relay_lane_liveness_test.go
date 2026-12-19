@@ -61,36 +61,14 @@ func TestLeaderClosesARelayedDataLaneWhoseMemberRouteStopsCarrying(t *testing.T)
 	engine := newChainEngine(t)
 	inFlight := c.request(engine)
 
-	c.f.hole.cut.Store(true)
+	c.f.hole.setCut(true)
 	interval := c.clock.await(t, laneTick(livenessPingInterval.Load()), "the next ping after the cut")
-	interval.fire()
-	// The unanswered ping is sampled every second; the last sample of a
-	// timeout without progress is the verdict.
-	elapsed := interval.d
-	var last *livenessTick
-	for quiet := time.Duration(0); quiet < time.Duration(livenessPingTimeout.Load()); {
-		if last != nil {
-			last.fire()
-		}
-		prev := last
-		last = c.clock.await(t, func(k *livenessTick) bool {
-			return k.s == sess && k.checked == lane && k.check == checkCurrentLane && k != prev && k.d <= time.Duration(livenessSampleInterval.Load())
-		}, "the unanswered ping's next sample")
-		quiet += last.d
-		elapsed += last.d
-	}
-	if bound := time.Duration(livenessPingInterval.Load() + livenessPingTimeout.Load()); elapsed > bound {
-		t.Fatalf("a relayed data lane is judged after %s without an answer, want at most %s", elapsed, bound)
-	}
-	if lane.IsClosed() {
-		t.Fatal("the lane closed before a whole timeout without an answer")
-	}
 	// The agent's next lane reaches the leader through G: the entry hands
 	// it to a member that carries (here G; in the field, another pick of
 	// the entry or the same member after its own verdict).
-	c.dataVia.Store(c.g)
-	fired := time.Now()
-	last.fire()
+	fired := fireUnansweredLaneSamples(t, c.clock, sess, lane, checkCurrentLane, interval, func() {
+		c.dataVia.Store(c.g)
+	})
 
 	if err := tunnelError(t, inFlight); !errors.Is(err, ErrDataLaneUnavailable) {
 		t.Fatalf("the tunnel in flight failed with %v, want ErrDataLaneUnavailable", err)
@@ -156,6 +134,85 @@ func TestLeaderClosesARelayedDataLaneWhoseMemberRouteStopsCarrying(t *testing.T)
 	}
 	if lines := c.log.lines("relayed agent session stopped answering on the member route; ending it"); len(lines) != 0 {
 		t.Fatalf("the session whose own connection carries was judged lost: %q", lines)
+	}
+}
+
+func (s *Session) laneBytesRead(lane *yamux.Session) uint64 {
+	s.dataMu.Lock()
+	rec := s.lanes[lane]
+	var activity *laneActivity
+	if rec != nil {
+		activity = rec.activity
+	}
+	s.dataMu.Unlock()
+	if activity == nil {
+		return 0
+	}
+	return activity.read.Load()
+}
+
+// fireUnansweredLaneSamples fires the fake clock through the unanswered ping's
+// sample timers until lane closes, returning when the verdict-triggering sample
+// was fired. It enforces that lane stays open until a full livenessPingTimeout
+// has elapsed, and that no extra sample beyond livenessPingTimeout is accepted
+// unless pre-cut bytes still queued in the socket drained into lane's activity
+// counter after the ping started (resetting awaitAnswer's quiet window per ADR
+// 0110 decision 10.6). That keeps the test strictly driven by the fake clock
+// instead of ever falling through to go-yamux's 30 s ConnectionWriteTimeout.
+func fireUnansweredLaneSamples(t *testing.T, clock *livenessClock, sess *Session, lane *yamux.Session, check livenessCheck, interval *livenessTick, beforeVerdict func()) time.Time {
+	t.Helper()
+	readBeforePing := sess.laneBytesRead(lane)
+	interval.fire()
+	timeout := time.Duration(livenessPingTimeout.Load())
+	sampleMatch := func(prev *livenessTick) func(*livenessTick) bool {
+		return func(k *livenessTick) bool {
+			return k.s == sess && k.checked == lane && k.check == check && k != prev && k.d <= time.Duration(livenessSampleInterval.Load())
+		}
+	}
+	elapsed := interval.d
+	var last *livenessTick
+	for quiet := time.Duration(0); quiet < timeout; {
+		if last != nil {
+			last.fire()
+		}
+		prev := last
+		last = clock.await(t, sampleMatch(prev), "the unanswered ping's next sample")
+		quiet += last.d
+		elapsed += last.d
+	}
+	if bound := time.Duration(livenessPingInterval.Load()) + timeout; elapsed > bound {
+		t.Fatalf("lane %s is judged after %s without an answer, want at most %s", check, elapsed, bound)
+	}
+	if lane.IsClosed() {
+		t.Fatal("the lane closed before a whole timeout without an answer")
+	}
+	if beforeVerdict != nil {
+		beforeVerdict()
+	}
+	lastRead := readBeforePing
+	var extraQuiet time.Duration
+	for {
+		fired := time.Now()
+		last.fire()
+		next, closed := clock.awaitOrClosed(t, lane.CloseChan(), sampleMatch(last), 4*time.Second, "the dead lane to close or schedule the next sample")
+		if closed {
+			return fired
+		}
+		nowRead := sess.laneBytesRead(lane)
+		if nowRead == readBeforePing {
+			t.Fatalf("lane %s asked for another sample after %s with no bytes read since the ping; want verdict after %s", check, elapsed, timeout)
+		}
+		if nowRead > lastRead {
+			lastRead = nowRead
+			extraQuiet = 0
+		} else {
+			extraQuiet += next.d
+			if extraQuiet > timeout {
+				t.Fatalf("lane %s did not close after %s quiet following the last pre-cut byte (total %s)", check, extraQuiet, elapsed+next.d)
+			}
+		}
+		elapsed += next.d
+		last = next
 	}
 }
 

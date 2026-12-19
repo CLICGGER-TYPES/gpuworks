@@ -151,7 +151,7 @@ func (c *routeCut) newLeg() *memberLeg {
 		if err != nil {
 			return nil, 0, false, err
 		}
-		return wsconn.Wrap(websocket.NetConn(context.Background(), ws, websocket.MessageBinary)), 1, true, nil
+		return wsconn.WrapCloseNow(websocket.NetConn(context.Background(), ws, websocket.MessageBinary), ws.CloseNow), 1, true, nil
 	}
 	leg.relay = NewAgentRelay(nil, attach, func() (uint64, bool) { return 1, true })
 	target, err := url.Parse(c.leader.URL)
@@ -293,7 +293,7 @@ func TestLeaderEndsARelayedSessionWhoseMemberRouteStopsCarrying(t *testing.T) {
 	inFlight := c.request(engine)
 
 	phase("healthy round checked, tunnel in flight")
-	c.f.hole.cut.Store(true)
+	c.f.hole.setCut(true)
 	interval := c.clock.await(t, ctrlTick(livenessPingInterval.Load()), "the next ping after the cut")
 	interval.fire()
 	timeout := c.clock.await(t, ctrlTick(livenessPingTimeout.Load()), "the unanswered ping's deadline")
@@ -386,7 +386,7 @@ func TestRetiringLaneOnACutMemberRouteClosesWhenItStopsAnswering(t *testing.T) {
 	engine := newChainEngine(t)
 	inFlight := c.request(engine)
 
-	c.f.hole.cut.Store(true)
+	c.f.hole.setCut(true)
 	c.moveToG()
 	c.session(old)
 	if got := old.endedFor(); got != retireSessionReplaced {
@@ -495,6 +495,36 @@ func (k *livenessClock) await(t *testing.T, match func(*livenessTick) bool, what
 	}
 }
 
+// awaitOrClosed waits for either done to close or a pending timer match
+// accepts to be asked for, within bound. It reports whether done closed.
+func (k *livenessClock) awaitOrClosed(t *testing.T, done <-chan struct{}, match func(*livenessTick) bool, bound time.Duration, what string) (*livenessTick, bool) {
+	t.Helper()
+	timeout := time.After(bound)
+	for {
+		select {
+		case <-done:
+			return nil, true
+		default:
+		}
+		k.mu.Lock()
+		added := k.added
+		for _, p := range k.pending {
+			if match(p) {
+				k.mu.Unlock()
+				return p, false
+			}
+		}
+		k.mu.Unlock()
+		select {
+		case <-done:
+			return nil, true
+		case <-added:
+		case <-timeout:
+			t.Fatalf("neither closed nor got timer for %s within %s", what, bound)
+		}
+	}
+}
+
 // timers reports how many timers a check of checked asked for.
 func (k *livenessClock) timers(checked *yamux.Session) int {
 	k.mu.Lock()
@@ -513,9 +543,19 @@ func (tick *livenessTick) fire() {
 // every write and deliver nothing, neither bytes nor a close, in either
 // direction, as when a firewall drops the packets.
 type blackHole struct {
+	ioMu   sync.RWMutex
 	cut    atomic.Bool
 	mu     sync.Mutex
 	parked []net.Conn // connections closed on the cut side, kept open beyond it
+}
+
+// setCut toggles the black hole while serialized against in-flight Writes so
+// no write that started before the cut can push bytes onto the underlying
+// socket after setCut(true) returns.
+func (b *blackHole) setCut(cut bool) {
+	b.ioMu.Lock()
+	b.cut.Store(cut)
+	b.ioMu.Unlock()
 }
 
 func (b *blackHole) dial(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -544,6 +584,8 @@ type holeConn struct {
 }
 
 func (c *holeConn) Write(p []byte) (int, error) {
+	c.hole.ioMu.RLock()
+	defer c.hole.ioMu.RUnlock()
 	if c.hole.cut.Load() {
 		return len(p), nil
 	}

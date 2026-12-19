@@ -76,7 +76,7 @@ func (c *Conn) Run(ctx context.Context) (err error) {
 		return err
 	}
 	ws.SetReadLimit(-1) // yamux frames can exceed the default 32KiB limit
-	netConn := wsconn.Wrap(websocket.NetConn(context.Background(), ws, websocket.MessageBinary))
+	netConn := wsconn.WrapCloseNow(websocket.NetConn(context.Background(), ws, websocket.MessageBinary), ws.CloseNow)
 	defer netConn.Close()
 	c.setLocal(dialedFrom(), proxiedServer(c.creds.ServerURL))
 	stopClose := make(chan struct{})

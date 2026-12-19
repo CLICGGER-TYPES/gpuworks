@@ -124,5 +124,5 @@ func (m *memberAgentRelay) attach(ctx context.Context, lane, sessionID, remote s
 	if err != nil {
 		return nil, 0, false, errors.Join(errors.New("leader did not accept the relayed agent session"), err)
 	}
-	return wsconn.Wrap(websocket.NetConn(context.Background(), ws, websocket.MessageBinary)), leader, true, nil
+	return wsconn.WrapCloseNow(websocket.NetConn(context.Background(), ws, websocket.MessageBinary), ws.CloseNow), leader, true, nil
 }

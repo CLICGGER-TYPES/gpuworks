@@ -59,7 +59,7 @@ func TestGatewayAnswersARequestOnALostRelayWithARetryable503(t *testing.T) {
 		t.Fatal("the request never reached the engine")
 	}
 
-	c.f.hole.cut.Store(true)
+	c.f.hole.setCut(true)
 	ctrl := func(k *livenessTick) bool { return k.s == old && k.checked == old.ysess }
 	c.clock.await(t, func(k *livenessTick) bool {
 		return ctrl(k) && k.d == time.Duration(livenessPingInterval.Load())

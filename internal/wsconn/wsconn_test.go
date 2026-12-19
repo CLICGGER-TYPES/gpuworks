@@ -319,3 +319,33 @@ func TestCloseWriteReportsAConnectionThatHasNone(t *testing.T) {
 		t.Fatal("want an error for a connection with no half close")
 	}
 }
+
+func TestWrapCloseNowDoesNotWaitForPeerCloseHandshake(t *testing.T) {
+	// Server accepts the WebSocket and then stops reading, simulating a
+	// black-holed path that never answers a close frame.
+	done := make(chan struct{})
+	defer close(done)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		<-done
+	}))
+	defer server.Close()
+
+	c, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := WrapCloseNow(websocket.NetConn(context.Background(), c, websocket.MessageBinary), c.CloseNow)
+
+	start := time.Now()
+	if err := conn.Close(); err != nil {
+		t.Fatalf("WrapCloseNow Close: %v", err)
+	}
+	if took := time.Since(start); took >= time.Second {
+		t.Fatalf("WrapCloseNow Close waited %s (likely blocked on WebSocket close handshake)", took)
+	}
+}

@@ -184,7 +184,7 @@ func (c *Conn) dialDataLane(ctx context.Context) (err error) {
 		return err
 	}
 	ws.SetReadLimit(-1)
-	netConn := wsconn.Wrap(websocket.NetConn(context.Background(), ws, websocket.MessageBinary))
+	netConn := wsconn.WrapCloseNow(websocket.NetConn(context.Background(), ws, websocket.MessageBinary), ws.CloseNow)
 	// Until the yamux session owns the connection, this attempt closes it on
 	// return and when the ctrl connection ends.
 	owned := false

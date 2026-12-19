@@ -38,7 +38,7 @@ func TestAStaleSessionOnTheDataLaneEndsTheAgentsControlConnection(t *testing.T) 
 		t.Fatal("the agent's control connection did not reach the leader over the member route")
 	}
 
-	c.f.hole.cut.Store(true)
+	c.f.hole.setCut(true)
 	c.via.Store(c.g)
 	ctrlTick := func(d int64) func(*livenessTick) bool {
 		return func(k *livenessTick) bool {

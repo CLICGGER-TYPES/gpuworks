@@ -85,7 +85,8 @@ type laneRecord struct {
 	// on a cluster member, directLaneChecked) is the session's data lane and
 	// closed when it stops being so (takeOffLocked), which ends the check of
 	// the current lane. Nil for a lane that is not checked.
-	current chan struct{}
+	current  chan struct{}
+	activity *laneActivity
 }
 
 // laneRecords maps each data lane of a session to its record.

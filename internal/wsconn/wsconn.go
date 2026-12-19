@@ -47,6 +47,16 @@ var errNoHalfClose = errors.New("connection does not support a half close")
 // changes.
 func Wrap(conn net.Conn) net.Conn { return &deadlineSafeConn{Conn: conn} }
 
+// WrapCloseNow is Wrap with an immediate close callback (such as
+// (*websocket.Conn).CloseNow). On Close it tears down the underlying WebSocket
+// without waiting for coder/websocket's 5-second peer close handshake before
+// calling conn.Close to release the adapter's timers and contexts. That keeps
+// closing a dead or black-holed yamux lane from hanging for 5 seconds while
+// holding in-flight streams open.
+func WrapCloseNow(conn net.Conn, closeNow func() error) net.Conn {
+	return &deadlineSafeConn{Conn: conn, closeNow: closeNow}
+}
+
 // deadlineSafeConn remembers the write deadline yamux last asked for. Both
 // SetWriteDeadline and Write are called only from the yamux send loop, which is
 // a single goroutine, so the field needs no lock; the flag being corrected is
@@ -54,6 +64,16 @@ func Wrap(conn net.Conn) net.Conn { return &deadlineSafeConn{Conn: conn} }
 type deadlineSafeConn struct {
 	net.Conn
 	writeDeadline time.Time
+	closeNow      func() error
+}
+
+func (c *deadlineSafeConn) Close() error {
+	if c.closeNow != nil {
+		err := c.closeNow()
+		_ = c.Conn.Close()
+		return err
+	}
+	return c.Conn.Close()
 }
 
 func (c *deadlineSafeConn) SetWriteDeadline(t time.Time) error {
