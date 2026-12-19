@@ -72,3 +72,22 @@ type ProviderBootstrapToken struct {
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 }
+
+// ProviderSSHHostKey records the trusted SSH host key fingerprint learned on
+// first use for a cloud provider instance, keyed by provider kind and vendor
+// instance ID so every control-plane cluster member verifies against the same
+// pin across leader changes (ADR 0120 decision 9, GWKS-832).
+//
+// Ownership: platform.
+type ProviderSSHHostKey struct {
+	ID           uint   `gorm:"primaryKey"`
+	ProviderKind string `gorm:"size:32;uniqueIndex:idx_provider_ssh_host_key,priority:1;not null"`
+	ExternalID   string `gorm:"size:128;uniqueIndex:idx_provider_ssh_host_key,priority:2;not null"`
+	Fingerprint  string `gorm:"size:128;not null"`
+	// Endpoint is the host:port observed when the key was first trusted; it is
+	// informational and also records the matched address when legacy
+	// compshare-hostkeys.json entries are imported.
+	Endpoint  string `gorm:"size:128"`
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}

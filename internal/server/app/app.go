@@ -138,7 +138,8 @@ type App struct {
 	termTrace leaderterm.Trace
 	// wake is the gateway's and the placement waits' wake demand, set once
 	// per generation and forwarded to the running term's automation.
-	wake *termWake
+	wake                         *termWake
+	importLegacyProviderHostKeys func() error
 	// ha is the replicated control plane's part of this member's lifecycle
 	// (ha_runtime.go); nil on a single-node server. memberState is the
 	// state that lifecycle keeps on the App.
@@ -297,10 +298,8 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		}
 	}
 	provSvc := provider.NewService(st, box)
+	provSvc.SetDataDir(cfg.DataDir)
 	termProvSvc := provSvc.WithStore(a.termStore)
-	if err := provider.UseDataDir(cfg.DataDir); err != nil {
-		log.Warn("cloud provider state stays in memory", "err", err)
-	}
 
 	ctrl.SetLaunchGates(controller.LaunchGates{InferenceNode: termProvSvc, Counts: a.countLimits()})
 	// Metrics + logs stores, wired to the hub ingest sinks.
@@ -395,6 +394,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	provision.SetSSHProxy(cfg.SSHProxy)
 	provSvc.ConfigureDrivers(nodeInstaller)
 	termProvSvc.ConfigureDrivers(nodeInstaller)
+	a.setupLegacyProviderHostKeys(provSvc, termProvSvc, generation)
 	recoverer := recovery.New(a.termStore, h, termProvSvc, nodeInstaller, log, recovery.Config{
 		Enabled: cfg.RecoveryEnabled, GracePeriod: cfg.RecoveryGracePeriod,
 		InitialInterval: cfg.RecoveryInitialInterval, BackoffMultiplier: cfg.RecoveryBackoffMultiplier,

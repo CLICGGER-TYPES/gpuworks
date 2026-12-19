@@ -302,6 +302,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"Providers.ForgetAccount":                  memberNone,
 	"Providers.HPCClusters":                    memberNone,
 	"Providers.HPCSharedModelDir":              memberNone,
+	"Providers.ImportLegacyHostKeys":           memberNone,
 	"Providers.Install":                        memberCall, // installs the agent over SSH
 	"Providers.InstanceDetail":                 memberNone,
 	"Providers.KindCapabilities":               memberNone,
@@ -318,6 +319,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"Providers.ServerDialAddress":              memberNone,
 	"Providers.SetAgentBinaryReader":           memberNone,
 	"Providers.SetConnectionTestRunner":        memberNone,
+	"Providers.SetDataDir":                     memberNone,
 	"Providers.SetDriver":                      memberNone,
 	"Providers.SetSSHPrechecker":               memberNone,
 	"Providers.ShownHPCClusters":               memberNone,
@@ -328,6 +330,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"Providers.TestConnection":                 memberNone,
 	"Providers.TestSavedConnection":            memberNone,
 	"Providers.Update":                         memberNone,
+	"Providers.ValidateLegacyHostKeys":         memberNone,
 	"Providers.WithStore":                      memberNone,
 	"ProxyV1.ServeHTTP":                        memberCall,
 	"RecentRejects":                            memberRead, // the hub's record of refused agent handshakes

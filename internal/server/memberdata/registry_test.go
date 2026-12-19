@@ -134,7 +134,7 @@ func TestBackupNamesComeFromTheRegistry(t *testing.T) {
 	if want := []string{"batch-files", "benchmark-artifacts", "catalog-packages", "dl", "images", "material-replicas", "model-logos"}; !slices.Equal(directories, want) {
 		t.Errorf("directories archived under data/ = %v, want %v", directories, want)
 	}
-	if want := []string{"compshare-hostkeys.json", "ssh-hostkeys.json"}; !slices.Equal(files, want) {
+	if want := []string{"ssh-hostkeys.json"}; !slices.Equal(files, want) {
 		t.Errorf("files archived under data/ = %v, want %v", files, want)
 	}
 	directories, files = BackupOwnNames()
@@ -213,7 +213,7 @@ func TestConsumerPathIsEachClassRule(t *testing.T) {
 		{ClassBenchmarkDetail, "benchmark-artifacts/tokenizer-0123.json", true},
 		{ClassModelLogo, "model-logos/logo.png", true},
 		{ClassSSHHostKeys, "ssh-hostkeys.json", true},
-		{ClassSSHHostKeys, "compshare-hostkeys.json", true},
+		{ClassSSHHostKeys, "compshare-hostkeys.json", false},
 		{ClassSSHHostKeys, "ssh-hostkeys.json.tmp", false},
 		{ClassAgentOverride, "dl/gpuworks-agent-linux-amd64", true},
 		{ClassBatchFile, "batch-files/file-1", true},

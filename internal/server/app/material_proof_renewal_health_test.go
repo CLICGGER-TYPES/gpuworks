@@ -217,7 +217,6 @@ func TestInstalledPathsParentRootCachingAndIdentityCheck(t *testing.T) {
 		}{
 			{MaterialMasterSecret, "master.key", []byte("shared master secret")},
 			{MaterialSSHHostKeys, "ssh-hostkeys.json", []byte(`{"version":1,"hosts":{}}`)},
-			{MaterialSSHHostKeys, "compshare-hostkeys.json", []byte(`{"version":1,"hosts":{}}`)},
 		}
 		for i := range 8 {
 			files = append(files, struct {

@@ -53,7 +53,6 @@ var pathHandoverCells = map[string]handoverCells{
 	"benchmark-artifacts/tokenizer-*":   handoverGap("K1 names no tokenizer file (GWKS-782)"),
 	"model-logos/":                      handoverGap("no row uploads a model logo"),
 	"ssh-hostkeys.json":                 handoverGap("the matrix drives no SSH, and host-key verification is off"),
-	"compshare-hostkeys.json":           handoverGap("the matrix rents no CompShare instance, and host-key verification is off"),
 	"dl/":                               handoverGap("no row places an agent override"),
 	"batch-files/":                      handoverGap("no row runs a batch across an event"),
 	"material-replicas/":                handoverGap("no row fetches a canonical copy from another member after the event"),

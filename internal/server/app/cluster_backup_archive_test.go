@@ -50,7 +50,7 @@ func backupFixture(t *testing.T) (dataDir string, manifest ClusterBackupManifest
 	write("material-replicas/0f/replica", "replica")
 	write("model-logos/logo.png", "logo")
 	write("ssh-hostkeys.json", `{"192.0.2.20:22":"SHA256:pin"}`)
-	write("compshare-hostkeys.json", `{"192.0.2.21:22":"SHA256:pin"}`)
+	write("compshare-hostkeys.json", `{"192.0.2.21:22":"SHA256:pin"}`) // legacy member-local, not archived (GWKS-832)
 	write("logs.db", "not archived")
 	write("ssh-hostkeys.json.tmp", "not archived")
 	material, err := clusterBackupMaterial(dataDir)
@@ -86,7 +86,7 @@ func TestClusterBackupArchiveRoundTrip(t *testing.T) {
 	for _, file := range written.Files {
 		names = append(names, file.Name)
 	}
-	want := "database/gpuworks.db master.key cluster-enrollment/ca.key cluster-enrollment/ca.pem cluster-enrollment/config.json cluster-enrollment/master.binding cluster-enrollment/server.key cluster-enrollment/server.pem data/benchmark-artifacts/run-1-point-1-" + strings.Repeat("e", 64) + ".jsonl.gz data/catalog-packages/aa/package.tar data/compshare-hostkeys.json data/dl/gpuworks-agent-linux-amd64 data/images/offline.tar data/material-replicas/0f/replica data/model-logos/logo.png data/ssh-hostkeys.json"
+	want := "database/gpuworks.db master.key cluster-enrollment/ca.key cluster-enrollment/ca.pem cluster-enrollment/config.json cluster-enrollment/master.binding cluster-enrollment/server.key cluster-enrollment/server.pem data/benchmark-artifacts/run-1-point-1-" + strings.Repeat("e", 64) + ".jsonl.gz data/catalog-packages/aa/package.tar data/dl/gpuworks-agent-linux-amd64 data/images/offline.tar data/material-replicas/0f/replica data/model-logos/logo.png data/ssh-hostkeys.json"
 	if got := strings.Join(names, " "); got != want {
 		t.Fatalf("archived files\n got %s\nwant %s", got, want)
 	}
@@ -94,7 +94,7 @@ func TestClusterBackupArchiveRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if backup.Size != info.Size() || backup.Manifest.IndexTo != 104 || backup.Manifest.Members[2].ID != 3 || len(backup.Manifest.Files) != 16 {
+	if backup.Size != info.Size() || backup.Manifest.IndexTo != 104 || backup.Manifest.Members[2].ID != 3 || len(backup.Manifest.Files) != 15 {
 		t.Fatalf("inspected manifest = %+v", backup.Manifest)
 	}
 	sum := sha256.Sum256([]byte("master"))
@@ -213,7 +213,7 @@ func TestClusterBackupArchiveFailureLeavesNothing(t *testing.T) {
 		}
 		dest := filepath.Join(t.TempDir(), "cluster-backup.tar")
 		written, err := writeClusterBackupArchive(dest, manifest, entries)
-		if err != nil || len(written.Files) != 15 {
+		if err != nil || len(written.Files) != 14 {
 			t.Fatalf("files = %d, %v", len(written.Files), err)
 		}
 		if _, err := InspectClusterBackup(dest); err != nil {

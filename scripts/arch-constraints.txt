@@ -107,7 +107,7 @@ material_row_reads_outside_rows	0	max
 server_datadir_paths_undeclared	0	max
 api_os_file_writes	1	max
 material_holds_outside_materials	0	max
-member_data_paths_without_handover_cell	18	max
+member_data_paths_without_handover_cell	17	max
 member_local_reads_outside_fanout	2	max
 cluster_membership_mutations_outside_change	0	max
 api_detached_contexts	3	max

@@ -1453,6 +1453,7 @@ var migrations = []migration{
 	{Version: 327, Name: "replicated_stats_rollup", Apply: addReplicatedStatsRollup},
 	{Version: 328, Name: "material_wanted_indexes", Apply: createMaterialWantedIndexes},
 	{Version: 329, Name: "instance_sleep_order_gen", Apply: addInstanceSleepOrderGen},
+	{Version: 330, Name: "provider_ssh_host_keys", Apply: createProviderSSHHostKeys},
 }
 
 // modelFileNetworkColumns are the columns migrations 76 and 77 added to

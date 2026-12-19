@@ -88,7 +88,6 @@ func TestMaterialInstallCopiesListedClassesAndKeepsSecretsOffConsumerPaths(t *te
 		"cluster-enrollment/ca.key":     sourceCA,
 		"gpuworks.db.join/member.key":   sourceMemberKey,
 		"ssh-hostkeys.json":             hostKeys,
-		"compshare-hostkeys.json":       []byte(compshareHostKeysForClassCopy),
 	}
 	files := []materialManifestFile{
 		manifestFile(MaterialAgentOverride, "dl/gpuworks-agent-linux-amd64", agent),
@@ -96,7 +95,6 @@ func TestMaterialInstallCopiesListedClassesAndKeepsSecretsOffConsumerPaths(t *te
 		manifestFile(MaterialMasterSecret, "master.key", master),
 		manifestFile(MaterialMemberIdentity, "cluster-enrollment/ca.key", sourceCA),
 		manifestFile(MaterialMemberIdentity, "gpuworks.db.join/member.key", sourceMemberKey),
-		manifestFile(MaterialSSHHostKeys, "compshare-hostkeys.json", []byte(compshareHostKeysForClassCopy)),
 		manifestFile(MaterialSSHHostKeys, "ssh-hostkeys.json", hostKeys),
 	}
 	for _, file := range files {
@@ -138,7 +136,6 @@ func TestMaterialInstallCopiesListedClassesAndKeepsSecretsOffConsumerPaths(t *te
 	}
 	for path, want := range map[string][]byte{
 		"ssh-hostkeys.json":             hostKeys,
-		"compshare-hostkeys.json":       []byte(compshareHostKeysForClassCopy),
 		"dl/gpuworks-agent-linux-amd64": agent,
 		"dl/gpuworks-agent-linux-arm64": armAgent,
 	} {
@@ -188,7 +185,3 @@ func TestMaterialInstallCopiesListedClassesAndKeepsSecretsOffConsumerPaths(t *te
 func manifestFile(class MaterialClass, path string, body []byte) materialManifestFile {
 	return materialManifestFile{Class: class, Path: path, SHA256: materialTestDigest(body), Bytes: int64(len(body))}
 }
-
-// compshareHostKeysForClassCopy is the CompShare provider's host pins, the
-// second path of the ssh-host-keys class (ADR 0120 decision 7.3).
-const compshareHostKeysForClassCopy = "compshare host key bytes for class copy"

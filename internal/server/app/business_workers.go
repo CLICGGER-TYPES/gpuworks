@@ -86,7 +86,7 @@ func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
 		// The data rewrites a database gets once and the embedded catalogs a
 		// build gets once, which a business generation does not make (ADR 0151).
 		leaderterm.Leader("database_steps",
-			leaderterm.Resumes("each database rewrite has its own record of being done (DataStepPriorityScheduling and the remaining network settings rows), and embedded catalog replay is gated by official_catalogs.seeded_build and uniform member builds; a step or replay cut short before recording completion is repeated idempotently by the next term"),
+			leaderterm.Resumes("each database rewrite has its own record of being done (DataStepPriorityScheduling and the remaining network settings rows), legacy cloud provider SSH host-key import is insert-if-absent (provider_ssh_host_keys), and embedded catalog replay is gated by official_catalogs.seeded_build and uniform member builds; a step or replay cut short before recording completion is repeated idempotently by the next term"),
 			a.runStartSteps),
 		leaderterm.Leader("health_checks",
 			leaderterm.Forgets("the results are memory (package healthcheck): the new leader's history starts with its own round, run as the term begins; a check the term cut is not recorded"),

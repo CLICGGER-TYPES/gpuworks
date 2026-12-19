@@ -293,10 +293,12 @@ var oneTimeAssemblyCalls = map[string]bool{
 	"ensurePlatformSSHKey":             true,
 	"warnUnmanagedStoragePaths":        true,
 	"newServerSettings":                true, // receives st.SnapshotTo only
+	"provSvc.SetDataDir":               true,
 	"provSvc.SetAgentBinaryReader":     true,
 	"termProvSvc.SetAgentBinaryReader": true,
 	"provSvc.ConfigureDrivers":         true,
 	"termProvSvc.ConfigureDrivers":     true,
+	"a.setupLegacyProviderHostKeys":    true,
 	"st.InstanceByUUID":                true, // inside obs.SetDeploymentResolver closure
 	"a.settings.SetUsageReport":        true,
 }

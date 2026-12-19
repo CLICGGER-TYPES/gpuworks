@@ -143,6 +143,14 @@ func (a *App) runStartSteps(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
+	if a.importLegacyProviderHostKeys != nil {
+		if err := a.importLegacyProviderHostKeys(); err != nil && ctx.Err() == nil && a.log != nil {
+			a.log.Warn("import legacy cloud provider host keys", "err", err)
+		}
+	}
+	if ctx.Err() != nil {
+		return
+	}
 	a.runEmbeddedCatalogs(ctx)
 }
 

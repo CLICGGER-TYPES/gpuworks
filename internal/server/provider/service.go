@@ -19,6 +19,8 @@ import (
 type Service struct {
 	store           *store.Store
 	box             *auth.Secretbox
+	dataDir         string
+	hostKeyDrivers  *sharedHostKeyDrivers
 	readAgentBinary AgentBinaryReader
 	drivers         map[string]Driver
 	clusterLists    *listCache[[]Cluster]
@@ -38,24 +40,27 @@ func NewService(st *store.Store, box *auth.Secretbox) *Service {
 		st.SetSecretbox(box)
 	}
 	return &Service{
-		store:         st,
-		box:           box,
-		clusterLists:  &listCache[[]Cluster]{},
-		hpcLists:      &listCache[HPCClusterList]{},
-		clusterIssues: &accountIssueTracker{},
+		store:          st,
+		box:            box,
+		hostKeyDrivers: newSharedHostKeyDrivers(),
+		clusterLists:   &listCache[[]Cluster]{},
+		hpcLists:       &listCache[HPCClusterList]{},
+		clusterIssues:  &accountIssueTracker{},
 	}
 }
 
-// WithStore returns a Service view over st that shares s's cluster caches and
-// observed-issue tracker while keeping its own store handle and drivers, so
-// ForgetAccount on the API service invalidates the leader-worker view at once.
+// WithStore returns a Service view over st that shares s's cluster caches,
+// issue tracker and legacy host-key handles while keeping its own store handle
+// and drivers.
 func (s *Service) WithStore(st *store.Store) *Service {
 	return &Service{
-		store:         st,
-		box:           s.box,
-		clusterLists:  s.clusterLists,
-		hpcLists:      s.hpcLists,
-		clusterIssues: s.clusterIssues,
+		store:          st,
+		box:            s.box,
+		dataDir:        s.dataDir,
+		hostKeyDrivers: s.hostKeyDrivers,
+		clusterLists:   s.clusterLists,
+		hpcLists:       s.hpcLists,
+		clusterIssues:  s.clusterIssues,
 	}
 }
 

@@ -270,8 +270,6 @@ var registry = []Path{
 		Reason: "uploaded model logos (ADR 0095)"},
 	{Name: "ssh-hostkeys.json", Kind: KindMaterial, Class: ClassSSHHostKeys, Backup: BackupUnderData,
 		Reason: "the SSH host keys installs and recovery trust on first use (ADR 0095)"},
-	{Name: "compshare-hostkeys.json", Kind: KindMaterial, Class: ClassSSHHostKeys, Backup: BackupUnderData,
-		Reason: "the SSH host keys CompShare installs trust on first use: a trust record a new leader must not rebuild silently (ADR 0120 decision 7)"},
 	{Name: "dl/", Kind: KindMaterial, Class: ClassAgentOverride, Backup: BackupUnderData,
 		Reason: "agent binaries an operator put in place of the embedded ones (ADR 0095)"},
 	{Name: "batch-files/", Flat: true, Kind: KindMaterial, Class: ClassBatchFile, Backup: BackupUnderData,
@@ -336,6 +334,10 @@ var registry = []Path{
 		Reason: "the first administrator's password as the installation on this host printed it; it means nothing on another host (ADR 0120 decision 7.5)"},
 	{Name: "material-quarantine/", Kind: KindMemberLocalByDesign,
 		Reason: "mismatched data-tier consumer files moved aside before completion installs verified bytes from the canonical copy or a holder (ADR 0148 decision 8); bounded per member and never replicated"},
+	{Name: "compshare-hostkeys.json", Kind: KindMemberLocalByDesign,
+		Reason: "legacy CompShare SSH host-key file before GWKS-832: trusted pins now live in the replicated provider_ssh_host_keys table keyed by instance id; kept read-only for import and read-time promotion (ADR 0120 decision 9)"},
+	{Name: "compshare-hostkeys.json.imported", Kind: KindMemberLocalByDesign,
+		Reason: "legacy CompShare SSH host-key file renamed aside after all entries were imported into the replicated provider_ssh_host_keys table (ADR 0120 decision 9, ADR 0148 decision 1)"},
 
 	// Trust roots this member rebuilds from the replicated database
 	// (ADR 0148 decision 3).

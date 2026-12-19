@@ -1,6 +1,6 @@
 # ADR 0120: 控制面集群里只写在一个成员上的数据，按类别复制、转发或扇出读取
 
-日期：2026-12-04 · 状态：已接受（2026-12-05，GWKS-712；八个产品问题的决定见「产品负责人决定（2026-12-05）」）；补充决策 6.5（2026-12-09，GWKS-804，产品负责人决定）；补充决策 8「内存态读取」（2026-12-07 产品负责人决定，GWKS-831 已实施）；实施步骤 1、2 已实施（GWKS-796，取回路径评测分词器与批处理文件共用），步骤 3 与决策 1.6 的输出与错误文件已实施（GWKS-797），步骤 5 已实施（GWKS-797），步骤 6 里决策 4.2 的日志、指标与请求记录读取已实施（GWKS-797，实施细则见决策 4.2 的补充），步骤 8 已实施（2026-12-09，GWKS-804），步骤 10 已实施（GWKS-831）；产品负责人决定 1 在控制台接口上的答复修订（2026-12-11，产品负责人决定，见文末修订（2026-12-11））；决策 5 与步骤 7 本期以过渡代替，集群上拒绝插件的安装与升级（GWKS-804，见文末修订（2026-12-09）），完整方案见 GWKS-1019；其余步骤尚未实施。补充 [ADR 0095](0095-material-references-bind-through-publication.md) 决策 5：`batch-file`、`plugin-package` 自第一天起是待复制类别（见 0095 末尾的补充）。与 [ADR 0103](0103-metering-facts.md) 衔接：卡时与它的写出、周期与水位归 0103，本 ADR 不重复定义；补充 0103 决策 2：写出结果未知时按写出者行的 `last_flush_ms` 判断是否已提交（见 0103 末尾的补充，0103 的负责人已于 2026-12-09 确认）；决策 7.2 对内嵌目录包的例外见 [ADR 0151](0151-start-steps-in-a-cluster.md)；决策 4.1 由 [ADR 0155](0155-observability-durability-and-backup.md) 修订（四份观测数据库的双副本同步、集群备份与按来源恢复）
+日期：2026-12-04 · 状态：已接受（2026-12-05，GWKS-712；八个产品问题的决定见「产品负责人决定（2026-12-05）」）；补充决策 6.5（2026-12-09，GWKS-804，产品负责人决定）；补充决策 8「内存态读取」（2026-12-07 产品负责人决定，GWKS-831 已实施）；补充决策 9「CompShare 已信任的 SSH 主机密钥」（2026-12-07 产品负责人决定，GWKS-832 已实施）；实施步骤 1、2 已实施（GWKS-796，取回路径评测分词器与批处理文件共用），步骤 3 与决策 1.6 的输出与错误文件已实施（GWKS-797），步骤 5 已实施（GWKS-797），步骤 6 里决策 4.2 的日志、指标与请求记录读取已实施（GWKS-797，实施细则见决策 4.2 的补充），步骤 8 已实施（2026-12-09，GWKS-804），步骤 10 已实施（GWKS-831），步骤 11 已实施（GWKS-832）；产品负责人决定 1 在控制台接口上的答复修订（2026-12-11，产品负责人决定，见文末修订（2026-12-11））；决策 5 与步骤 7 本期以过渡代替，集群上拒绝插件的安装与升级（GWKS-804，见文末修订（2026-12-09）），完整方案见 GWKS-1019；其余步骤尚未实施。补充 [ADR 0095](0095-material-references-bind-through-publication.md) 决策 5：`batch-file`、`plugin-package` 自第一天起是待复制类别（见 0095 末尾的补充）。与 [ADR 0103](0103-metering-facts.md) 衔接：卡时与它的写出、周期与水位归 0103，本 ADR 不重复定义；补充 0103 决策 2：写出结果未知时按写出者行的 `last_flush_ms` 判断是否已提交（见 0103 末尾的补充，0103 的负责人已于 2026-12-09 确认）；决策 7.2 对内嵌目录包的例外见 [ADR 0151](0151-start-steps-in-a-cluster.md)；决策 4.1 由 [ADR 0155](0155-observability-durability-and-backup.md) 修订（四份观测数据库的双副本同步、集群备份与按来源恢复）
 
 ## 背景
 
@@ -15,6 +15,7 @@
 | 插件包 | 安装到处理请求的成员的数据目录 | 新 leader 上没有装过的插件包（进程放在 leader 上已由 GWKS-705 完成） |
 | 写在 `server.yaml` 里的设置 | 更新通道与自动检查、用量上报、出站策略、监听地址 | 只写进当时 leader 所在成员的文件；换主后回到新 leader 自己文件里的值 |
 | 内存态读取（控制台事件流、拒绝环、卡健康片段、传输观察） | 当前 leader 进程内存（`bus`、`hub` 拒绝环与 peer 传输观察、`cardhealth` 节点最新快照） | 换主后新 leader 从空内存开始：SSE 断线重连，拒绝环、卡健康当前表格与 peer 传输观察没有换主之前的记录，但原先界面与 API 不说明起点，容易被误认为完整历史 |
+| CompShare 已信任的 SSH 主机密钥 | 成员本地 `compshare-hostkeys.json`（按 `host:port` 键存） | 不进复制库；换主后新 leader 重新首次信任，进行中的租机可能重复信任并打开一次中间人窗口，且按地址键存会在公网 IP 回收复用时误伤新实例 |
 
 复制数据库里的设置，有几项被各成员读进进程内的副本、只在本进程写入时更新（数据保留、请求追踪导出、拉取源规则与代理），API key 的校验缓存也是这样。这一部分不在本 ADR 里，由 GWKS-712 的代码分支处理：其他成员每 5 秒重读一次。本 ADR 只处理上表的数据。
 
@@ -133,7 +134,7 @@
 
    物料类别的列表、集群备份打包的路径、恢复放回的路径都从登记表派生，不再各写一份清单。每个类别的消费方路径规则与接收方式（不安装、只核对、整包安装、随包到达、逐文件安装）同样写在登记表里：物料清单的扫描、接收方的安装与核对、消费方路径校验都按类别查登记表；新类别缺少清单扫描时，生成清单直接失败。
 2. **物料经 `memberdata.Materials.Put` 写入。** 它在多数成员持有内容之后才返回与位置无关的引用（`artifact://<内容名>`，与决策 2.1 的分词器引用同一形式），调用方此后才提交点名它的行；缺字节的成员经 `Materials.Fetch` 从持有者取回。单机上 `Put` 立即返回。批处理文件（决策 1）走这条路径；分词器按产品负责人决定 7 不等多数，沿用决策 2 的写法。
-3. **CompShare 的 SSH 主机密钥 `compshare-hostkeys.json` 是物料，归 `ssh-host-keys` 类别**（产品负责人 2026-12-09 决定）。它与 `ssh-hostkeys.json` 同样是首次信任的记录，换主后新 leader 重新首次信任等于静默降级。不新增类别，因为清单里的类别列表是成员间协议的一部分。
+3. **CompShare 的 SSH 主机密钥 `compshare-hostkeys.json` 曾作为过渡归入 `ssh-host-keys` 类别**（2026-12-09），现由决策 9 取代：CompShare 已信任的主机密钥按云厂商实例 ID 迁入复制库表 `provider_ssh_host_keys`（GWKS-832），旧的 `compshare-hostkeys.json` 与导入完成后改名的 `compshare-hostkeys.json.imported` 在登记表里改为按设计只在本成员（只读迁移与读时兼容来源）。`ssh-host-keys` 类别留在只追加的类别列表里，继续承载 `ssh-hostkeys.json`。
 4. **守卫**（`scripts/arch-constraints.md`）：
    - 预算 `server_datadir_paths_undeclared`（0）：server 生产代码里 `filepath.Join(<数据目录>, "<字面量>")` 的顶层名必须登记；
    - 预算 `api_os_file_writes`：API handler 里直接创建或写文件的调用只降不升；
@@ -166,6 +167,21 @@
    - 控制台事件流在连接/重连获得新任期起点后提示实时更新起点（可按本次起点确认收起，下次换主再次提示）；
    - 拒绝环提示、节点/卡健康检查标签页、peer 传输观测详情各自展示该起点标示。
 4. **控制台事件流在断开后 3 秒内重连到新 leader。** 共享 worker 的流客户端在连接断开或收到可重试的 `event: end` 后按 2 秒（带 0.8–1.0 抖动，≤ 2 s）重连，收到集群 503 拒绝时按 `Retry-After` 重连，无 `Retry-After` 的首次拒绝按 3 秒内重连；无共享 worker 时的原生 `EventSource` 回退路径同样在 3 秒内重连。服务端每 2 秒发送 `event: ping` 保活，4 秒无帧即由静默看门狗主动关闭并立即重连，避免地址切换后半开连接静默挂起。
+
+### 9. CompShare 已信任的 SSH 主机密钥进复制库，按云厂商实例 ID 核对
+
+CompShare 实例的 SSH 首次信任记录不再写成员本地的 `compshare-hostkeys.json`，改存复制库（2026-12-07 产品负责人决定，GWKS-832）：
+
+1. **按云厂商实例 ID 存带类型的复制表。** 新增平台归属表 `provider_ssh_host_keys`（`ProviderSSHHostKey`，`Ownership: platform.`），唯一键 `(provider_kind, external_id)`，保存首次信任的 SHA-256 指纹与当时观测到的 `endpoint`（仅作辅助信息与旧文件匹配）。按云厂商实例 ID 而非公网 `host:port` 键存，避免了云厂商回收公网 IP 给新实例时误拒新实例，也不再依赖成员本地文件复制。
+2. **首次信任由当时的 leader 原子写入，任何 leader 均按复制库核对。** CompShare 的 SSH 预检查、server 主动连接端口探测与一键安装都使用按实例 ID 绑定的主机密钥校验器：
+   - 先查复制库 `(compshare, external_id)`：命中时严格比对指纹，不符即以 `SSH_HOST_KEY_MISMATCH` 拒绝，绝不覆盖已有记录，也不作为可重试连接错误回退；
+   - 未命中时由当前 leader 执行首次信任（`INSERT ... ON CONFLICT DO NOTHING`）：并发或换主竞态下只有一个指纹提交，其余调用读回已提交指纹并核对，不符即拒绝；
+   - 复制库读写失败直接报错，绝不静默降级为首次信任。
+3. **旧本地文件 `compshare-hostkeys.json` 的迁移与读时兼容。** 新写入永不再创建或修改 `compshare-hostkeys.json`。升级后保留单向只读兼容（`compat: until v26.12`）：
+   - 单机启动与集群 leader 任期开始时，按已同步的 CompShare `provider_instances`（`public_ip:ssh_port` 及 `ssh_connections`）匹配旧文件条目并导入复制库（不覆盖已有记录）；全部条目导入完成后将旧文件改名为 `compshare-hostkeys.json.imported`；
+   - 启动时尚未匹配到实例的条目留在只读旧文件中，首次连接该实例且复制库尚无记录时按 `endpoint` 命中旧指纹，将其原子提升进复制库并按它核对，防止升级后首次连接打开中间人窗口；
+   - 损坏的旧 `compshare-hostkeys.json` 会被拒绝，不会静默回退到首次信任。
+   - `compshare-hostkeys.json` 与 `compshare-hostkeys.json.imported` 在 `memberdata` 登记为按设计只在本成员（`KindMemberLocalByDesign`），不再作为物料备份或复制；复制库里的 `provider_ssh_host_keys` 随数据库一并复制和备份。
 
 ## 不采用的方案
 
@@ -207,6 +223,7 @@
 8. `server.yaml` 设置进复制库与按成员设置的拒绝（决策 6）。测试：经 A 改出站策略，换主到 B 后 B 按新策略放行与拒绝；更新通道同样；集群上自动检查只提示不执行；`PUT /server/listen` 与 `POST /server/restart` 回 409 `SERVER_SETTING_PER_MEMBER`；单机上这两个接口不变。
 9. 数据目录登记表（决策 7）：登记表、`Materials.Put`、批处理文件改经它写入、备份与恢复的清单从登记表派生、物料清单扫描与接收方安装和消费方路径校验按登记表查类别、CompShare 主机密钥进物料清单、四个预算。测试：每个登记路径恰好一类且写明理由；每个物料路径是它类别的消费方路径、在备份里、由恢复放回；每个类别都写明接收方式；物料清单收录 `compshare-hostkeys.json`；达不到多数时 `Put` 不返回引用。
 10. 内存态读取起点标明与 SSE 重连（决策 8，GWKS-831）：`leaderterm.Current` 记录本任期开始时刻，集群成员在四个内存态读取接口下发 `since` 与 `since_reason: "leader_change"`（单机省略），控制台四个对应界面展示「自 HH:MM（换主）起」，事件流断开后 ≤ 3 秒重连到新 leader。测试：四个接口的单机省略与集群任期起点线上 JSON 契约用例、四个前端组件的中英文展示用例、SSE 断开 ≤ 3 秒重连用例。
+11. CompShare 已信任的 SSH 主机密钥进复制库（决策 9，GWKS-832）：新增带类型的 `provider_ssh_host_keys` 表与迁移，`compshare` 驱动按云厂商实例 ID 经复制库核对与原子首次信任（不符回 `SSH_HOST_KEY_MISMATCH`），旧 `compshare-hostkeys.json` 只读导入与读时提升兼容，登记表改为按设计只在本成员。测试：表迁移与并发原子首次信任 `-race` 用例、换主后新 leader 按复制库核对并拒绝中间人密钥用例、公网地址复用给新实例不冲突用例、旧 `compshare-hostkeys.json` 迁移/改名/读时提升/损坏拒绝用例。
 
 每一步都要有在 master 上失败的测试，三成员的用 dqlite 标签与真实辅助程序。真机上的「换主后成员本地数据」回归用例按本 ADR 的定义断言：批次续跑、分词器可用、诊断包可下载或写明所在成员、观测历史连续或标出缺口、插件在新 leader 上可用、设置不回退。
 
@@ -223,6 +240,7 @@
   - 设置键：更新通道、自动检查、用量上报、出站策略四项从 `server.yaml` 搬进 settings 表，各一个键。
   - DTO 字段：诊断包列表的 `member`、`unavailable_members`，扇出读取响应的 `partial`、`unavailable_members` 与带成员位置的游标，以及内存态读取响应（事件流首帧、拒绝环、卡健康快照、传输观察）的 `since`、`since_reason`；它们描述的是读取时的事实，不持久化。
   - 本成员 `stats.db` 里的「已导入」标记：只在本成员上，防止重启时重复导入。
+  - `provider_ssh_host_keys`（决策 9，GWKS-832）：CompShare API 不返回实例的 SSH 主机公钥指纹，只能在首次连接时观测并持久保存，无法从现有数据推出；按 `(provider_kind, external_id)` 存进复制库后任何 leader 都能核对。
 - 新增物料类别 `batch-file`、`plugin-package`，新增码 `BATCH_FILE_NOT_REPLICATED`、`BATCH_FILE_LOST`、`BATCH_FILE_MEMBER_UNAVAILABLE`（持有字节的成员都没有应答，可重试的 503，与无人持有的 `BATCH_FILE_LOST` 区分）、`MATERIAL_RECEIVER_FULL`、`BENCHMARK_TOKENIZER_NOT_ON_NODE`、`DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE`、`SERVER_SETTING_PER_MEMBER`、`EXPERIENCE_CLUSTER_MEMBER`（决策 6.5），批次状态原因 `results_replication_lagging`，各有 en/zh 文案。
 
 ## 修订（2026-12-09）：集群上先不支持插件，决策 5 的复制方案另行设计

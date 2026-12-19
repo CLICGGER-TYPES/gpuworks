@@ -1,8 +1,10 @@
 package app
 
 import (
+	"errors"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -96,5 +98,74 @@ func TestALeaderTermRunsTheDatabaseStepsAGenerationSkips(t *testing.T) {
 	proxies, err := st.PullProxies()
 	if err != nil || len(proxies) != 1 || proxies[0].HTTPProxy != "http://global.corp:3128" || proxies[0].Username != "alice" || proxies[0].Password != "pw" {
 		t.Fatalf("proxy entries = %+v, %v; want the network settings' proxy with its login", proxies, err)
+	}
+}
+
+func TestALeaderTermImportsLegacyCompShareHostKeysInsideRunTerm(t *testing.T) {
+	dir := t.TempDir()
+	cfg := normalizeRuntimeConfig(Config{
+		Addr: "127.0.0.1:0", DataDir: dir,
+		DBPath:    filepath.Join(dir, "gpuworks.db"),
+		AdminUser: "admin", AdminPassword: "gpuworks-test-password-2026",
+	})
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	events := bus.New()
+	st, master, err := openCredentialStore(cfg, events, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	cfg.agents, err = agentbin.Prepare(cfg.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	acct, err := st.CreateProvider(&store.Provider{Name: "cs", Kind: "compshare", CredsCipher: "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertProviderInstance(&store.ProviderInstance{
+		ProviderID: acct.ID, ExternalID: "uhost-term-1", PublicIP: "192.0.2.44", SSHPort: 22, SSHUser: "root",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := filepath.Join(dir, "compshare-hostkeys.json")
+	if err := os.WriteFile(legacyPath, []byte(`{"192.0.2.44:22":"SHA256:term-legacy-pin"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ha := generationRuntime{&recordingRuntime{controllerRan: make(chan struct{})}}
+	a, err := assembleBusiness(cfg, log, events, st, master, ha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Generation assembly must not write to the replicated DB before leadership.
+	if _, err := st.ProviderSSHHostKeyByInstance("compshare", "uhost-term-1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("generation assembly imported host key before term start: %v", err)
+	}
+	if _, err := os.Stat(legacyPath); err != nil {
+		t.Fatalf("legacy file was moved before term start: %v", err)
+	}
+
+	_, cancel, done := runUntilBound(t, a)
+	defer func() {
+		cancel()
+		if err := waitRun(t, done); err != nil {
+			t.Error(err)
+		}
+		_ = a.Close()
+	}()
+
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		row, err := st.ProviderSSHHostKeyByInstance("compshare", "uhost-term-1")
+		_, renamedErr := os.Stat(legacyPath + ".imported")
+		if err == nil && row.Fingerprint == "SHA256:term-legacy-pin" && renamedErr == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("leader term did not import legacy host key: row=%+v err=%v renamedErr=%v", row, err, renamedErr)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

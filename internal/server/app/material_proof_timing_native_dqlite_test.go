@@ -20,11 +20,11 @@ import (
 )
 
 // Realistic standard-tier trust-root renewal benchmark/contract test (GWKS-1093):
-// three real dqlite members with master.key, ssh-hostkeys.json,
-// compshare-hostkeys.json, and 16 agent-override files under dl/ (including
-// nested directories and duplicate-digest entries). With materialdigest.Cache
-// warm, routine renewals stay well below standard tier S = 1.5s, emit zero
-// slow-renewal Warn logs, and leave proof_renewals nil.
+// three real dqlite members with master.key, ssh-hostkeys.json, and 16
+// agent-override files under dl/ (including nested directories and
+// duplicate-digest entries). With materialdigest.Cache warm, routine renewals
+// stay well below standard tier S = 1.5s, emit zero slow-renewal Warn logs,
+// and leave proof_renewals nil.
 //
 //	GPUWORKS_DQLITE_BIN=<helper> GPUWORKS_TEST_STRICT=1 go test -tags dqlite,nosqlite3 -count=1 \
 //	  -run TestNativeStandardTierTrustRootRenewalStaysWithinSlowRenewalBudget ./internal/server/app
@@ -38,11 +38,10 @@ func TestNativeStandardTierTrustRootRenewalStaysWithinSlowRenewalBudget(t *testi
 	f, _, _ := newAliasBootstrapMaterialFixture(t, ctx, []string{"127.0.0.1", "127.0.0.2", "127.0.0.3"})
 
 	// Populate realistic trust-root files on member 0 before initial replication:
-	// ssh-hostkeys.json, compshare-hostkeys.json, and 16 dl/ agent overrides.
+	// ssh-hostkeys.json and 16 dl/ agent overrides.
 	seedDir := f.bundles[0].dataDir
 	for rel, body := range map[string][]byte{
-		"ssh-hostkeys.json":       []byte(`{"version":1,"hosts":{"10.0.0.1:22":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample1"}}`),
-		"compshare-hostkeys.json": []byte(`{"version":1,"hosts":{"10.0.0.2:22":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample2"}}`),
+		"ssh-hostkeys.json": []byte(`{"version":1,"hosts":{"10.0.0.1:22":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample1"}}`),
 	} {
 		if err := os.WriteFile(filepath.Join(seedDir, rel), body, 0600); err != nil {
 			t.Fatal(err)

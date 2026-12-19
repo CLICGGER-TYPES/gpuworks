@@ -92,7 +92,7 @@ No installation has a second tenant today, and no code can create one. Until one
    - **Tenant-owned data, step decided**: `User`, `UserIdentity` (step 1); `APIKey`, `APIKeyDeployment` (step 2); `ManagementSession`, `PlatformToken`, `SignInTicket` (step 3); `MFAFactor`, `TOTPFactor`, `MFAChallenge` ([ADR 0143](0143-multi-factor-sign-in.md), tenant-owned from their creation); `CardTimeHourly`, `CardTimeDaily` ([ADR 0103](0103-metering-facts.md), tenant-owned from their creation); `QualityHourly`, `QualityDaily`, `SchedDeploymentHourly`, `SchedDeploymentDaily` ([ADR 0120](0120-member-local-data-in-a-cluster.md) decision 4.3, tenant-owned from their creation).
    - **Platform-owned data**:
      - Nodes, hardware and access to nodes: `Node`, `GPU`, `CardHealthEpisode`, `DeletedNode`, `AgentUpgradeRun`, `AgentUpgradeItem`, `NodeSSHCredential`, `PlatformSSHKey`.
-     - The clusters nodes live in and cloud provider onboarding: `KubeCluster`, `KubeClusterPool`, `SlurmCluster`, `SlurmGPUNode`, `Provider`, `ProviderInstance`, `ProviderBootstrapToken`, and `CloudHost` and `CloudResourceLease` of `store/zstack/cloud` (the discovered snapshot of a ZStack Cloud host and the reservations of resources on it, shared like nodes by deployments of several tenants).
+     - The clusters nodes live in and cloud provider onboarding: `KubeCluster`, `KubeClusterPool`, `SlurmCluster`, `SlurmGPUNode`, `Provider`, `ProviderInstance`, `ProviderBootstrapToken`, `ProviderSSHHostKey`, and `CloudHost` and `CloudResourceLease` of `store/zstack/cloud` (the discovered snapshot of a ZStack Cloud host and the reservations of resources on it, shared like nodes by deployments of several tenants).
      - Storage and networks that nodes mount: `Storage`, `StorageNode`, `StorageNodeState`, `StorageCacheOperation`, `Network`, `NetworkAttachment`, `NetworkTestRun`. They describe what is attached to nodes (mount points, network interfaces, RDMA networks) and, like nodes, are shared by deployments of several tenants, so they stay with the platform and keep their global names; a tenant reaches them only through its deployments, and once deployments are owned by tenants (step 2), the storage and networks a tenant can see follow from its deployments.
      - The control-plane cluster and replication: `ClusterIdentity`, `ClusterInvitation`, `ClusterAdmission`, `ActionDrainBarrier`, `ActionGrantReservation`, `ActionGrantRosterRecord`, `ActionGrantRosterMemberRecord`, `ActionRosterDrainBarrier`, `MaterialManifestRecord`, `MaterialRemoteReceipt`, `MaterialReplica`, `OfflineBlobGCClaim`, `CommittedNotification`.
      - Scheduling policy and whole-installation settings: `PriorityClass`, `Setting`, `AIConfig`.
@@ -130,7 +130,7 @@ Not applicable: this ADR opens no extension contract. The two items of decision 
 
 <!-- translation-source-sha256: cab2f88e67f73e81232f135f85dbfa4c2c10975ce88c558dc50fdea4a1b0b750 ## Background -->
 
-<!-- translation-source-sha256: 2bd4c6133b58c65a97f58e50c9c79e241274960df15655c54e1f288749ca66b1 ## Decision -->
+<!-- translation-source-sha256: d59ce1befa04f46f210feddc9518bc9f4344fe569c644f1514de9891e7b1a26f ## Decision -->
 
 <!-- translation-source-sha256: ed449f82a8e05298faa42cedfe63d9ba3490e869c94883e02eba9f9ed34cef8c ## Extension level -->
 

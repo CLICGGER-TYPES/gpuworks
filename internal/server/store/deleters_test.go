@@ -38,6 +38,7 @@ var tablesNoDeletionOwns = map[string]string{
 	"stats_rollup_state":     "single bookkeeping row for quality backfill and scheduling recomputation state: names no resource, never deleted",
 	"stats_local_imports":    "idempotency ledger of one-time member-local stats.db imports: names no resource, never deleted",
 	"batch_result_segments":  "replicated partial-result segments of a running batch (ADR 0120 decision 1.4): batches are never deleted, and FinishBatch deletes a batch's segments in the same transaction that commits its output and error files (decision 1.6)",
+	"provider_ssh_host_keys": "replicated TOFU SSH host-key pins keyed by cloud provider kind and vendor instance ID (ADR 0120 decision 9, GWKS-832): deleting a cloud account or node does not destroy the remote instance, so retaining its pin prevents silent re-TOFU if the account is re-added",
 }
 
 // deleteRegistryPending are the tables whose resource is not in the

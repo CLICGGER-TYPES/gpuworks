@@ -61,3 +61,8 @@ internal/server/store/migrate_namespace.go rewriteRenumberedNamespaceMarkers
 # (batch_files.sha256) and 326 (batch_result_segments) ran.
 internal/server/store/material_incremental_reads.go Store.hasBatchFileSHA256Column
 internal/server/store/material_incremental_reads.go Store.hasBatchResultSegmentsTable
+
+# Legacy member-local compshare-hostkeys.json read-only import and promotion
+# into the replicated provider_ssh_host_keys table (ADR 0120 decision 9, GWKS-832).
+internal/server/provider/compshare/hostkey.go legacyHostKeysFile
+internal/server/provider/compshare/hostkey.go loadLegacyCompShareHostKeys

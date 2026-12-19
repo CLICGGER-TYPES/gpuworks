@@ -9,6 +9,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/controller"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/leaderterm"
+	"gpuworks.ai/gpuworks/internal/server/provider"
 )
 
 // haRuntime is what membership of a replicated control plane adds to one
@@ -132,4 +133,22 @@ func (a *App) leaderTermSince() func() time.Time {
 		return nil
 	}
 	return a.terms.StartedAt
+}
+
+// setupLegacyProviderHostKeys validates any legacy member-local provider
+// host-key file on this App's own provider service (without mutating global
+// driver prototypes) and wires one-time import into the replicated database on
+// single-server startup and inside the leader-term start-steps worker
+// (ADR 0120 decision 9, GWKS-832).
+func (a *App) setupLegacyProviderHostKeys(provSvc, termProvSvc *provider.Service, generation bool) {
+	a.importLegacyProviderHostKeys = termProvSvc.ImportLegacyHostKeys
+	if generation {
+		if err := provSvc.ValidateLegacyHostKeys(); err != nil && a.log != nil {
+			a.log.Warn("cloud provider legacy host-key file could not be loaded", "err", err)
+		}
+		return
+	}
+	if err := provSvc.ImportLegacyHostKeys(); err != nil && a.log != nil {
+		a.log.Warn("import legacy cloud provider host keys", "err", err)
+	}
 }

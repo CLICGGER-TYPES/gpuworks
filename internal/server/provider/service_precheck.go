@@ -54,6 +54,9 @@ func (s *Service) Precheck(ctx context.Context, providerID uint, externalID, ser
 		// setup and the whole precheck independently bounded while leaving
 		// enough time for that first-boot load to settle.
 		defaults.Timeout = 10 * time.Second
+		if hkProvider, ok := drv.(InstanceHostKeyProvider); ok {
+			defaults.HostKeys = hkProvider.HostKeysForInstance(externalID)
+		}
 		checker = defaults
 	}
 	precheckCtx, cancel := context.WithTimeout(ctx, 30*time.Second)

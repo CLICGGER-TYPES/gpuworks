@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/provision"
 )
@@ -102,8 +103,11 @@ func (d *Driver) serverDialPort(ctx context.Context, creds provider.Credentials,
 		return "", "", provision.CheckResult{}, err
 	}
 	sshPort := firstPort(req.Instance.SSHPort)
-	client, _, err := provision.DialSSH(ctx, firstNonEmptyLocal(req.Instance.SSHUser, "root"), req.Instance.PublicIP, sshPort, req.SSHAuth(), 15*time.Second, d.hostKeys)
+	client, _, err := provision.DialSSH(ctx, firstNonEmptyLocal(req.Instance.SSHUser, "root"), req.Instance.PublicIP, sshPort, req.SSHAuth(), 15*time.Second, d.HostKeysForInstance(req.Instance.ExternalID))
 	if err != nil {
+		if code, ok := provision.FailureCode(err); ok && code == messages.ErrorSSHHostKeyMismatch {
+			return "", "", provision.CheckResult{}, fmt.Errorf("compshare: ssh %s: %w", net.JoinHostPort(req.Instance.PublicIP, strconv.Itoa(sshPort)), err)
+		}
 		return "", "", provision.CheckResult{}, provider.RetryableSSHConnectionError("compshare: ssh "+net.JoinHostPort(req.Instance.PublicIP, strconv.Itoa(sshPort)), err)
 	}
 	listening, err := provision.ListeningPorts(ctx, client)

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/provision"
 )
@@ -36,7 +37,7 @@ func (d *Driver) InstallAgentWithReport(ctx context.Context, creds provider.Cred
 		}
 	}
 	installer := provision.NewSSHInstaller(provision.AgentBinaryReader(req.ReadAgentBinary))
-	installer.HostKeys = d.hostKeys
+	installer.HostKeys = d.HostKeysForInstance(req.Instance.ExternalID)
 	report, err := installer.InstallSSH(ctx, provision.SSHInstallRequest{
 		Target: net.JoinHostPort(req.Instance.PublicIP, strconv.Itoa(firstPort(req.Instance.SSHPort))),
 		User:   firstNonEmptyLocal(req.Instance.SSHUser, "root"), Port: firstPort(req.Instance.SSHPort), ServerURL: req.ServerURL, Token: req.Token,
@@ -48,6 +49,9 @@ func (d *Driver) InstallAgentWithReport(ctx context.Context, creds provider.Cred
 		SSHAuth:           req.SSHAuth(),
 	})
 	if err != nil {
+		if code, ok := provision.FailureCode(err); ok && code == messages.ErrorSSHHostKeyMismatch {
+			return provider.InstallReport{}, fmt.Errorf("compshare: SSH connection: %w", err)
+		}
 		var connectionErr *provision.SSHConnectionError
 		if errors.As(err, &connectionErr) {
 			return provider.InstallReport{}, provider.RetryableSSHConnectionError("compshare: SSH connection", connectionErr)
