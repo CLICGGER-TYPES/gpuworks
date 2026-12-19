@@ -115,10 +115,11 @@ type memberForward struct {
 	proxies   map[uint64]*httputil.ReverseProxy
 	// dialed are the connections each member's proxy dialed
 	// (member_route_conns.go).
-	dialed map[uint64]*memberRouteConns
-	server *http.Server
-	stop   context.CancelFunc
-	done   chan struct{}
+	dialed        map[uint64]*memberRouteConns
+	formerLeaders map[uint64]struct{}
+	server        *http.Server
+	stop          context.CancelFunc
+	done          chan struct{}
 
 	observed atomic.Pointer[memberLeaderObservation]
 	// attempts numbers each leader observation as it starts, failed ones
@@ -328,7 +329,7 @@ func (f *memberForward) serveForwarded(w http.ResponseWriter, r *http.Request) {
 	// A member forwards to the leader it observed. One that is no longer the
 	// leader answers as a closed member does and never forwards again, so a
 	// request crosses the member route at most once.
-	if leader, known := f.observedLeader(); !known {
+	if leader, known := f.observedLeader(); !known || f.readinessNodeLost() {
 		f.refusals.refuse(w, r, refusalNoKnownLeader)
 		return
 	} else if leader != f.memberID() {
@@ -469,20 +470,21 @@ func (f *memberForward) observeLeader(ctx context.Context) {
 }
 
 func (f *memberForward) observeLeaderOnce(ctx context.Context) {
-	if f.leader == nil {
+	if f.leader == nil || f.dropIfNodeLost() {
 		return
 	}
 	seq := f.attempts.Add(1)
 	attempt, cancel := context.WithTimeout(ctx, memberLeaderObserveTimeout)
 	leader, err := f.leader(attempt)
 	cancel()
-	if err != nil || leader == 0 {
+	if f.dropIfNodeLost() || err != nil || leader == 0 {
 		// No answer says nothing about who leads; the last observation
 		// simply ages out.
 		return
 	}
 	now := time.Now()
 	previous := f.observed.Swap(&memberLeaderObservation{leader: leader, at: now, seq: seq})
+	f.noteFormerLeader(previous, leader)
 	f.hold.reconsider("leader_observed")
 	id := f.memberID()
 	closed := 0

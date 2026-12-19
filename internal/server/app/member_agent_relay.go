@@ -87,11 +87,53 @@ func (f *memberForward) serveAgentConnect(w http.ResponseWriter, r *http.Request
 	return true
 }
 
+// dropIfNodeLost drops this member's agent sessions when its database node has
+// lost the majority or known no leader past the hold, and reports whether it
+// was lost.
+func (f *memberForward) dropIfNodeLost() bool {
+	if !f.readinessNodeLost() {
+		return false
+	}
+	f.dropSessionsOnNodeLoss()
+	return true
+}
+
+// dropSessionsOnNodeLoss ends the agent sessions this member still holds once
+// its database node has lost the majority or known no leader past the hold
+// (readyz answers no_known_leader, GWKS-921).
+//
+// Hub.DropSessions runs first so every live hub session ends as leader_changed
+// (keeping the node online in the store and retiring data lanes so in-flight
+// streams finish), before AgentRelay.DropAll closes the agent-facing control
+// sockets of a member that was leading. A follower's relayed connections stay
+// governed by probeLeaderRoute's route verdict and floor (memberReachDropAfter)
+// so a brief split-vote election does not drop them unnecessarily.
+func (f *memberForward) dropSessionsOnNodeLoss() {
+	closed := 0
+	if f.sessions != nil && f.drop != nil {
+		if closed = f.sessions(); closed > 0 {
+			f.drop()
+		}
+	}
+	id := f.memberID()
+	dropped := 0
+	if f.agents != nil && (closed > 0 || (id != 0 && f.lastObservedLeader() == id)) {
+		dropped = f.agents.relay.DropAll()
+	}
+	if f.log != nil && (closed > 0 || dropped > 0) {
+		f.log.Info("dropped agent sessions on a member whose database node knows no leader",
+			"this_member", id, "agent_sessions_closed", closed, "relayed_sessions_closed", dropped)
+	}
+}
+
 func (m *memberAgentRelay) serve(w http.ResponseWriter, r *http.Request) {
 	m.relay.ServeWS(w, r, m.remote(r))
 }
 
 func (m *memberAgentRelay) attach(ctx context.Context, lane, sessionID, remote string) (net.Conn, uint64, bool, error) {
+	if m.forward.readinessNodeLost() {
+		return nil, 0, false, nil
+	}
 	leader, known := m.forward.observedLeader()
 	if !known {
 		return nil, 0, false, nil

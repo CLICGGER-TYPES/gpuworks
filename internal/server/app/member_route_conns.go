@@ -141,6 +141,13 @@ func (s *memberRouteConns) track(conn *tls.Conn) net.Conn {
 	return tracked
 }
 
+// count reports how many dialed connections are currently tracked in the set.
+func (s *memberRouteConns) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.conns)
+}
+
 // closeAll closes every connection in the set and reports how many.
 func (s *memberRouteConns) closeAll() int {
 	s.mu.Lock()
