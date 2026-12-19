@@ -15,7 +15,7 @@ func TestEveryHubFieldIsClassified(t *testing.T) {
 		"offline":           "dropped when written, canceled or by StopSessions (TestStopSessionsLeavesNoOfflineRecord)",
 		"sessions":          "the session table: deregister",
 		"duplicates":        "swept after its window (duplicate_agents.go)",
-		"replaced":          "one session identity per node, kept for the process's life (relay_replaced.go)",
+		"replaced":          "bounded recent replaced session identities per node, kept for the process's life (relay_replaced.go)",
 		"retiring":          "dropped when the lane ends (lane_retiring.go)",
 		"waits":             "dropped when its waiter stops (session_waits.go)",
 		"recent":            "forgotten on register and deregister, swept after a second (session_wait.go)",
