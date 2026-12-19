@@ -21,7 +21,15 @@ func TestDefaultSystemdInstallRootOwnsDirAndBinary(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("systemd root-owned layout is Linux-only")
 	}
-	root := mustEvalSymlinks(t, t.TempDir())
+	// Use a direct child of os.TempDir() instead of t.TempDir() (which nests
+	// under a 0700 parent dir) so the root-mode DAC check running as uid 65534
+	// can traverse into the fixture root and reach server-config/ and data/.
+	rawRoot, err := os.MkdirTemp("", "gpuworks-root-layout-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(rawRoot) })
+	root := mustEvalSymlinks(t, rawRoot)
 	if err := os.Chmod(root, 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -88,16 +88,16 @@ func (l Layout) inspectSharedConfig(restoreMissingLeaf bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !rootInfo.IsDir() || !trustedWriteOwner(rootInfo) || rootInfo.Mode().Perm()&0o022 != 0 {
+	if !rootInfo.IsDir() || !trustedWriteOwner(rootInfo) || rootInfo.Mode().Perm()&0o022 != 0 || rootInfo.Mode()&os.ModeSetgid != 0 {
 		// The older installer's shape gets an actionable error that a
 		// privileged install or upgrade migrates (migrateLegacySharedRoot).
 		if inShared {
 			if legacy := legacySharedRoot(l.Dir, rootInfo); legacy != nil {
 				return false, legacy
 			}
-			return false, fmt.Errorf("shared application root %s must remain a trusted non-writable directory (mode %04o)", l.Dir, rootInfo.Mode().Perm())
+			return false, fmt.Errorf("shared application root %s must remain a trusted non-writable directory (mode %s)", l.Dir, octalMode(rootInfo.Mode()))
 		}
-		return false, fmt.Errorf("install directory %s must remain a trusted non-writable directory (mode %04o)", l.Dir, rootInfo.Mode().Perm())
+		return false, fmt.Errorf("install directory %s must remain a trusted non-writable directory (mode %s)", l.Dir, octalMode(rootInfo.Mode()))
 	}
 	rootFile, err := os.Open(l.Dir)
 	if err != nil {

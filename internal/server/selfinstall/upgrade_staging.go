@@ -61,8 +61,12 @@ func (i *Installer) upgradeStagingDirectory() (string, error) {
 		i.staging = &upgradeStaging{dir: i.layout.TmpDir()}
 		return i.staging.dir, nil
 	}
-	if _, err := trustedWriteParent(i.layout.Dir, -1); err != nil {
+	parentInfo, err := trustedWriteParent(i.layout.Dir, -1)
+	if err != nil {
 		return "", fmt.Errorf("refusing to stage upgrade under untrusted install directory %s: %w", i.layout.Dir, err)
+	}
+	if parentInfo.Mode()&os.ModeSetgid != 0 || parentInfo.Mode().Perm()&0o022 != 0 {
+		return "", fmt.Errorf("refusing to stage upgrade under untrusted install directory %s: mode %s must not be setgid or writable beyond root", i.layout.Dir, octalMode(parentInfo.Mode()))
 	}
 	dir := i.layout.upgradeStagingDir()
 	// A run that died before its cleanup leaves the directory behind; one
