@@ -94,7 +94,7 @@ func TestServingPathIsCheckedBeforeAnInstanceStarts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.startScheduledInstance(&store.Deployment{}, plain, inst); err != nil {
+	if err := c.startScheduledInstance(context.Background(), &store.Deployment{}, plain, inst); err != nil {
 		t.Fatal(err)
 	}
 	failed, _ := st.InstanceByUUID(inst.UUID)

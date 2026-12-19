@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/cluster"
@@ -25,6 +26,7 @@ type businessWorkers struct {
 	logsCancel    context.CancelFunc
 	logsDone      <-chan struct{}
 	stopped       sync.Once
+	stopStep      atomic.Pointer[string]
 }
 
 // businessWorkerPlan is every background loop of a business generation with
@@ -175,7 +177,7 @@ func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
 // runAutomation runs the scheduling automation for one leadership term, on a
 // new evaluator: its idle clocks start with the term.
 func (a *App) runAutomation(ctx context.Context) {
-	runAutomation(ctx, a.termStore, a.proxy, a.proxyAcct, a.obs.hostMemory(), a.scaleReplicas, a.ctrl.PlacementWaits(), a.ctrl.Orders(), a.wake, a.platformLimiter(), a.ha != nil && a.ha.clusterMember(), a.log)
+	runAutomation(ctx, a.termStore, a.proxy, a.proxyAcct, a.obs.hostMemoryContext(ctx), a.scaleReplicas, a.ctrl.PlacementWaits(), a.ctrl.Orders(), a.wake, a.platformLimiter(), a.ha != nil && a.ha.clusterMember(), a.log)
 }
 
 // runDebugSessions ends the debug session with the term
@@ -276,18 +278,31 @@ func (a *App) startBusinessWorkers(ctx context.Context) *businessWorkers {
 	return w
 }
 
+func (w *businessWorkers) setStopStep(step string) {
+	if w == nil {
+		return
+	}
+	w.stopStep.Store(&step)
+}
+
 // stop waits for the loops after their ctx has ended and no handler can
 // produce more work, then stops accounting, metrics and log ingest in that
 // order. The App's stores stay open; Close releases them.
 func (w *businessWorkers) stop() {
 	w.stopped.Do(func() {
 		a := w.app
+		w.setStopStep("background_workers")
 		w.bg.wait() // Batch/automation producers may still complete gateway requests.
+		w.setStopStep("proxy_accounting")
 		w.acctCancel()
 		a.stopProxyAccounting(w.acctDone)
+		w.setStopStep("metrics_ingest")
 		a.stopMetricsIngest(w.metricsCancel, w.metricsDone)
+		w.setStopStep("logs_ingest")
 		w.logsCancel()
 		<-w.logsDone
+		w.setStopStep("request_sinks_flush")
 		a.flushRequestSinks()
+		w.setStopStep("done")
 	})
 }

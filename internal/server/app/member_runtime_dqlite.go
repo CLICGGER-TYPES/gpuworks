@@ -500,7 +500,10 @@ func (r *memberRuntime) afterClose(a *App) error {
 	if a.joinedRaft == nil {
 		return nil
 	}
-	return a.joinedRaft.Close()
+	if err := a.joinedRaft.Close(); err != nil {
+		return memberStopError(a.log, "stop_database_helper", "", "stop database helper", err)
+	}
+	return nil
 }
 
 // withdrawMember stops the member's business generation, material requests
@@ -511,7 +514,7 @@ func (a *App) withdrawMember(timeout time.Duration) error {
 	err := a.stopClosedBusiness(businessCtx)
 	businessCancel()
 	if err != nil {
-		return err
+		return memberStopError(a.log, "withdraw_business_generation", a.closedBusinessDrainStep(), "withdraw joined business generation", err)
 	}
 	if a.enrollment != nil && a.enrollment.materialRequests != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -519,7 +522,7 @@ func (a *App) withdrawMember(timeout time.Duration) error {
 		if err := a.enrollment.materialRequests.withdraw(ctx); err != nil {
 			// A forced listener close does not wait for a handler that ignores
 			// cancellation. Keep Store and its runtime lease for a later retry.
-			return err
+			return memberStopError(a.log, "withdraw_material_requests", "", "withdraw material requests", err)
 		}
 	}
 	a.materialEligibilityMu.Lock()
@@ -529,7 +532,10 @@ func (a *App) withdrawMember(timeout time.Duration) error {
 	defer cancel()
 	// A proof stuck in external I/O may outlive cancellation. Its Store and
 	// runtime lease stay owned by this App until a later Close drains it.
-	return a.stopClosedMaterialEligibility(ctx)
+	if err := a.stopClosedMaterialEligibility(ctx); err != nil {
+		return memberStopError(a.log, "withdraw_material_eligibility", "", "withdraw material eligibility", err)
+	}
+	return nil
 }
 
 // assembleBusinessGeneration builds one business generation on the closed

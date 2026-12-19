@@ -62,14 +62,15 @@ type AgentRelay struct {
 	attach RelayAttach
 	target RelayTarget
 
-	mu     sync.Mutex
-	closed bool
-	conns  map[*relayedAgent]struct{}
-	work   sync.WaitGroup
+	mu      sync.Mutex
+	closed  bool
+	closing chan struct{}
+	conns   map[*relayedAgent]struct{}
+	work    sync.WaitGroup
 }
 
 func NewAgentRelay(log *slog.Logger, attach RelayAttach, target RelayTarget) *AgentRelay {
-	return &AgentRelay{log: log, attach: attach, target: target, conns: map[*relayedAgent]struct{}{}}
+	return &AgentRelay{log: log, attach: attach, target: target, closing: make(chan struct{}), conns: map[*relayedAgent]struct{}{}}
 }
 
 type relayedSessionKey struct{}
@@ -110,7 +111,12 @@ func (r *AgentRelay) Count() int {
 // again. Later connections are refused.
 func (r *AgentRelay) Close() {
 	r.mu.Lock()
-	r.closed = true
+	if !r.closed {
+		r.closed = true
+		if r.closing != nil {
+			close(r.closing)
+		}
+	}
 	conns := make([]*relayedAgent, 0, len(r.conns))
 	for c := range r.conns {
 		conns = append(conns, c)
@@ -145,6 +151,18 @@ func (r *AgentRelay) ServeWS(w http.ResponseWriter, req *http.Request, remote st
 	}
 	netConn := wsconn.Wrap(websocket.NetConn(context.Background(), c, websocket.MessageBinary))
 	defer func() { _ = netConn.Close() }()
+	// Interrupt handshakes (AcceptStream / relayLine) before r.conns registers a.
+	if r.closing != nil {
+		handshakeDone := make(chan struct{})
+		defer close(handshakeDone)
+		go func() {
+			select {
+			case <-r.closing:
+				_ = netConn.Close()
+			case <-handshakeDone:
+			}
+		}()
+	}
 	profile := proto.LaneData
 	if lane == proto.LaneCtrl {
 		profile = proto.LaneCtrl
@@ -538,45 +556,6 @@ func (a *relayedAgent) memberStreams(end *relayEnd) {
 		}
 		go relaySplice(stream, func(ctx context.Context) (*yamux.Stream, error) { return a.agent.OpenStream(ctx) }, end.gone)
 	}
-}
-
-// relaySplice joins an accepted stream to one opened on the other side. Each
-// direction's end of data is passed on as a half close; an error, or the end
-// of the session the stream belongs to, resets both.
-func relaySplice(from *yamux.Stream, open func(context.Context) (*yamux.Stream, error), gone <-chan struct{}) {
-	ctx, cancel := context.WithTimeout(context.Background(), relayOpenTimeout)
-	to, err := open(ctx)
-	cancel()
-	if err != nil {
-		_ = from.Reset()
-		return
-	}
-	finished := make(chan struct{})
-	go func() {
-		select {
-		case <-gone:
-			_ = from.Reset()
-			_ = to.Reset()
-		case <-finished:
-		}
-	}()
-	var both sync.WaitGroup
-	pass := func(dst, src *yamux.Stream) {
-		defer both.Done()
-		if _, err := io.Copy(dst, src); err != nil {
-			_ = dst.Reset()
-			_ = src.Reset()
-			return
-		}
-		_ = dst.CloseWrite()
-	}
-	both.Add(2)
-	go pass(to, from)
-	go pass(from, to)
-	both.Wait()
-	close(finished)
-	_ = from.Close()
-	_ = to.Close()
 }
 
 // DropAll ends every connection the relay holds now and returns how many.

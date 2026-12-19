@@ -145,8 +145,7 @@ func (h *Hub) startImageSync(ctx context.Context, imageID uint, targetNodeUUID, 
 	// what tells a live copy from one whose driver is gone, so a concurrent
 	// start that reads the row once it names this attempt must already find
 	// the attempt owned, or it would take over a copy that is just starting.
-	copyCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	stopEpoch := context.AfterFunc(epoch, cancel)
+	copyCtx, cancel := context.WithCancel(epoch)
 	h.imageSyncMu.Lock()
 	if h.imageSyncOwners == nil {
 		h.imageSyncOwners = make(map[string]context.CancelFunc)
@@ -157,7 +156,6 @@ func (h *Hub) startImageSync(ctx context.Context, imageID uint, targetNodeUUID, 
 		h.imageSyncMu.Lock()
 		delete(h.imageSyncOwners, transferID)
 		h.imageSyncMu.Unlock()
-		stopEpoch()
 		cancel()
 	}
 	var targetRow *store.ImageNode
@@ -206,7 +204,6 @@ func (h *Hub) startImageSync(ctx context.Context, imageID uint, targetNodeUUID, 
 		orphanID = orphan.TransferID
 	}
 	h.trackSessionWork(func() {
-		defer stopEpoch()
 		h.runDirectImageSync(copyCtx, image, target, sourceNode, target.ID, transferID, orphanID, sizeBytes, rateLimitKiB, confirmationWait, relay)
 	})
 	return targetRow, nil

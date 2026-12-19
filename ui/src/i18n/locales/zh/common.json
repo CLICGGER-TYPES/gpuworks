@@ -279,6 +279,8 @@
     "CLUSTER_LEADERSHIP_HANDED_OVER_AFTER_STALL": "集群成员 {{member}} 是数据库 leader，它的数据库停顿了 {{stall_ms}} 毫秒，超过选举超时 {{election_timeout_ms}} 毫秒，已把领导权交给 {{leader}}。",
     "CLUSTER_LEADERSHIP_KEPT_AFTER_STALL": "集群成员 {{member}} 是数据库 leader，它的数据库停顿了 {{stall_ms}} 毫秒，超过选举超时 {{election_timeout_ms}} 毫秒，仍保留领导权（{{reason}}）。",
     "CLUSTER_LEADERSHIP_STALL_HANDOVER_REFUSED": "集群成员 {{member}} 的数据库停顿 {{stall_ms}} 毫秒，超过选举超时 {{election_timeout_ms}} 毫秒；它请求把领导权交给 {{target}} 失败，仍保留领导权，下次停顿再试。",
+    "CLUSTER_MEMBER_STOP_TIMED_OUT": "停止本集群成员在步骤 {{step}} 超时，请查看该成员的服务端日志。",
+    "CLUSTER_MEMBER_STOP_FAILED": "停止本集群成员在步骤 {{step}} 失败，请查看该成员的服务端日志。",
     "MATERIAL_MANIFEST_NOT_RECEIVED": "集群成员 {{member}} 还没收到成员 {{source}} 的清单 {{digest}}，下一次完整同步会送到；持续出现再排查。",
     "MATERIAL_MANIFEST_NOT_CURRENT": "集群成员 {{member}} 确认不了成员 {{source}} 的清单 {{digest}}：它的副本缺失、不同或过期。请检查该成员的数据目录和日志。",
     "MATERIAL_RECEIVER_FULL": "控制面成员拒绝接收文件副本：收下后它的数据目录剩余空间会低于存储预留。请清理该成员的磁盘。",

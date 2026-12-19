@@ -1,9 +1,14 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
+
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 func TestServeCleanupPreservesRunAndCloseResults(t *testing.T) {
@@ -33,4 +38,49 @@ func TestServeCleanupPreservesRunAndCloseResults(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCloseServerResourcesLogsStopStepAndCode(t *testing.T) {
+	t.Run("uncoded timeout gets stop step and timeout code", func(t *testing.T) {
+		err := closeServerResources(nil, func() error { return context.DeadlineExceeded })
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want DeadlineExceeded", err)
+		}
+		if !strings.Contains(err.Error(), "close server resources") {
+			t.Fatalf("err = %v, want close server resources prefix", err)
+		}
+		var buf bytes.Buffer
+		slog.New(slog.NewTextHandler(&buf, nil)).Error("server exited", failureAttrs(err)...)
+		line := buf.String()
+		for _, want := range []string{
+			"code=" + messages.ErrorClusterMemberStopTimedOut,
+			"params.step=close_server_resources",
+		} {
+			if !strings.Contains(line, want) {
+				t.Fatalf("exit log missing %q:\n%s", want, line)
+			}
+		}
+	})
+
+	t.Run("inner product error step and substep are preserved", func(t *testing.T) {
+		inner := messages.WrapProductError(
+			messages.ErrorClusterMemberStopTimedOut,
+			"withdraw joined business generation (substep business_workers_stop.background_workers): context deadline exceeded",
+			map[string]any{"step": "withdraw_business_generation", "substep": "business_workers_stop.background_workers"},
+			context.DeadlineExceeded,
+		)
+		err := closeServerResources(nil, func() error { return inner })
+		var buf bytes.Buffer
+		slog.New(slog.NewTextHandler(&buf, nil)).Error("server exited", failureAttrs(err)...)
+		line := buf.String()
+		for _, want := range []string{
+			"code=" + messages.ErrorClusterMemberStopTimedOut,
+			"params.step=withdraw_business_generation",
+			"params.substep=business_workers_stop.background_workers",
+		} {
+			if !strings.Contains(line, want) {
+				t.Fatalf("exit log missing %q:\n%s", want, line)
+			}
+		}
+	})
 }

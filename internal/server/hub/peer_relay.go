@@ -125,9 +125,17 @@ func relayPeerArchive(ctx context.Context, source, target *Session, kind, method
 	// EOF alone never confirms a transfer. Close and join both pumps on all paths.
 	targetStream.Close()
 	bridge.Wait()
+	if err != nil && ctx.Err() != nil && messages.PeerSourceRefusalCode(err) == "" {
+		// The copy was cancelled (term end, StopSessions, or operator cancel)
+		// without a source refusal to preserve; skip waiting on target release
+		// so shutdown does not stall for 10s.
+		return nil, relaySendFailure(ctx, err)
+	}
 	// Wait for the receiver attachment to be released on the remote agent, not
 	// merely for local pumps to stop. A probe can then safely reuse its receiver.
 	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	releaseCtx, stopEpoch := target.hub.withSessionEpoch(releaseCtx)
+	defer stopEpoch()
 	defer cancel()
 	_, releaseErr := target.Call(releaseCtx, proto.RPCPeerRelayWaitClosed, proto.PeerRelayWaitClosedParams{Kind: kind, TransferID: transferID})
 	if err != nil {

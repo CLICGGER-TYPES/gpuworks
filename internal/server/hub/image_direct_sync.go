@@ -122,7 +122,12 @@ func coordinateImageCopy(ctx context.Context, req proto.ImageSyncCopyRequest, to
 	}
 	sendRaw, transport, err := sendPeerArchive(ctx, req.SourceNodeUUID, proto.RPCImageSyncSend, req.TransferID, params, true, req.AllowRelay, modelSyncCall(call), relays)
 	if err != nil {
-		stopImageReceiver(call, req.TargetNodeUUID, req.TransferID)
+		// When ctx already ended (StopSessions or operator cancel, which sends
+		// RPCImageSyncStop itself), do not block shutdown or tear down a
+		// receiver the next leader can adopt.
+		if ctx.Err() == nil {
+			stopImageReceiver(call, req.TargetNodeUUID, req.TransferID)
+		}
 		return proto.ImageSyncCopyResult{TransferID: req.TransferID}, fmt.Errorf("send peer image archive: %w", err)
 	}
 	var sent proto.ImageSyncTransferResult
@@ -144,6 +149,11 @@ func stopImageReceiver(call imageSyncCall, target, transferID string) {
 }
 
 func (h *Hub) callNodeForImageSync(ctx context.Context, uuid, method string, params any, long bool) (json.RawMessage, error) {
+	ctx, stopEpoch := h.withSessionEpoch(ctx)
+	defer stopEpoch()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	s := h.session(uuid)
 	if s == nil {
 		return nil, nodeNotConnected(uuid)

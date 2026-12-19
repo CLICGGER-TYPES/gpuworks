@@ -279,6 +279,8 @@
     "CLUSTER_LEADERSHIP_HANDED_OVER_AFTER_STALL": "Cluster member {{member}} led the database while its database stalled for {{stall_ms}} ms, longer than its {{election_timeout_ms}} ms election timeout, and handed the leadership over to {{leader}}.",
     "CLUSTER_LEADERSHIP_KEPT_AFTER_STALL": "Cluster member {{member}} led the database while its database stalled for {{stall_ms}} ms, longer than its {{election_timeout_ms}} ms election timeout, and kept the leadership ({{reason}}).",
     "CLUSTER_LEADERSHIP_STALL_HANDOVER_REFUSED": "Cluster member {{member}} led the database while its database stalled for {{stall_ms}} ms, longer than its {{election_timeout_ms}} ms election timeout, and asked to hand the leadership over to {{target}}; the request failed, so it kept the leadership and tries again on the next stall.",
+    "CLUSTER_MEMBER_STOP_TIMED_OUT": "Stopping this cluster member timed out at step {{step}}. Check the member's server log for that step.",
+    "CLUSTER_MEMBER_STOP_FAILED": "Stopping this cluster member failed at step {{step}}. Check the member's server log for that step.",
     "MATERIAL_MANIFEST_NOT_RECEIVED": "Cluster member {{member}} has not received manifest {{digest}} from member {{source}} yet. The next full replication delivers it; nothing to do unless this persists.",
     "MATERIAL_MANIFEST_NOT_CURRENT": "Cluster member {{member}} cannot confirm manifest {{digest}} from member {{source}}: its copy is missing, different or out of date. Check that member's data directory and logs.",
     "MATERIAL_RECEIVER_FULL": "A control-plane member refused a file copy: its data directory would keep less free space than the storage reserve. Free disk space on that member.",

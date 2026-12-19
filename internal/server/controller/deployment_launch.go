@@ -461,7 +461,7 @@ func scheduledInstance(dep *store.Deployment, plan planning.LaunchPlan, port int
 
 // startScheduledInstance pushes a persisted instance's desired state to its
 // node, or fails it when the node's serving path cannot reach it.
-func (c *Controller) startScheduledInstance(dep *store.Deployment, node *store.Node, inst *store.Instance) error {
+func (c *Controller) startScheduledInstance(ctx context.Context, dep *store.Deployment, node *store.Node, inst *store.Instance) error {
 	// The store starts the instance under the deployment's standing sleep
 	// order, read as it inserts the row; push what it stored.
 	spec, err := inst.DesiredState()
@@ -469,7 +469,10 @@ func (c *Controller) startScheduledInstance(dep *store.Deployment, node *store.N
 		return err
 	}
 	c.log.Info("scheduled instance", "dep", dep.ID, "instance", spec.UUID, "gpus", spec.GPUIndexes, "port", spec.APIPort)
-	if err := c.checkServingPath(context.Background(), node); err != nil {
+	if err := c.checkServingPath(ctx, node); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		// The instance could never be reached: fail it with the reason instead
 		// of starting a container nobody can call.
 		c.log.Warn("instance not started: serving path unavailable", "dep", dep.ID, "instance", spec.UUID, "node", node.UUID, "err", err)

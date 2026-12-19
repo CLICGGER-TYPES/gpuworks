@@ -355,7 +355,7 @@ func (c *Controller) persistGeneration(ctx context.Context, dep *store.Deploymen
 	// reconnects.
 	var pushErrs []error
 	for index, inst := range insts {
-		if err := c.startScheduledInstance(dep, launches[index].node, inst); err != nil {
+		if err := c.startScheduledInstance(ctx, dep, launches[index].node, inst); err != nil {
 			pushErrs = append(pushErrs, err)
 		}
 	}

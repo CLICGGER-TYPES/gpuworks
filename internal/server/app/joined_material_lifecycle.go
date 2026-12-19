@@ -187,7 +187,9 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 			}
 			return err
 		}
-		defer func() { resultErr = errors.Join(resultErr, closeJoinedEnrollment(initial, "initial")) }()
+		defer func() {
+			resultErr = errors.Join(resultErr, closeJoinedEnrollment(a.log, initial, "initial"))
+		}()
 	}
 	err := a.prepareJoinedMaterialRuntime(ctx)
 	// Classification hands the store over even when the stop interrupts
@@ -206,7 +208,9 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 			}
 			return err
 		}
-		defer func() { resultErr = errors.Join(resultErr, closeJoinedEnrollment(prepared, "prepared")) }()
+		defer func() {
+			resultErr = errors.Join(resultErr, closeJoinedEnrollment(a.log, prepared, "prepared"))
+		}()
 	}
 	if !a.legacyClosed && a.store != nil {
 		memberLabel := a.cfg.DataDir
@@ -217,7 +221,11 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 		if sockErr != nil {
 			return sockErr
 		}
-		defer func() { resultErr = errors.Join(resultErr, adminSock.Close()) }()
+		defer func() {
+			if err := adminSock.Close(); err != nil {
+				resultErr = errors.Join(resultErr, memberStopError(a.log, "close_admin_session_socket", "", "close admin session socket", err))
+			}
+		}()
 	}
 	var backfiller interface{ Run(context.Context) }
 	if !a.legacyClosed {
@@ -265,7 +273,7 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 		shutdown, done := context.WithTimeout(context.Background(), memberBusinessStopTimeoutFor(cluster.ProcessStorageTier()))
 		defer done()
 		if err := a.stopClosedBusiness(shutdown); err != nil {
-			resultErr = errors.Join(resultErr, fmt.Errorf("stop joined business generation: %w", err))
+			resultErr = errors.Join(resultErr, memberStopError(a.log, "stop_joined_business_generation", a.closedBusinessDrainStep(), "stop joined business generation", err))
 		}
 	}()
 	if a.enrollment == nil {
@@ -298,11 +306,11 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 // the member's other stop steps that wait for storage: memberStopStep of the
 // process's tier (ADR 0112, decision 10). which names the listener in the
 // error.
-func closeJoinedEnrollment(server *enrollmentServer, which string) error {
+func closeJoinedEnrollment(log *slog.Logger, server *enrollmentServer, which string) error {
 	shutdown, done := context.WithTimeout(context.Background(), memberStopStep(cluster.ProcessStorageTier()))
 	defer done()
 	if err := server.Close(shutdown); err != nil {
-		return fmt.Errorf("close %s joined enrollment: %w", which, err)
+		return memberStopError(log, "close_"+which+"_joined_enrollment", "", fmt.Sprintf("close %s joined enrollment", which), err)
 	}
 	return nil
 }
@@ -315,7 +323,7 @@ func (a *App) stopJoinedMaterialEligibility() error {
 	shutdown, done := context.WithTimeout(context.Background(), memberStopStep(cluster.ProcessStorageTier()))
 	defer done()
 	if err := a.stopClosedMaterialEligibility(shutdown); err != nil {
-		return fmt.Errorf("stop joined material eligibility: %w", err)
+		return memberStopError(a.log, "stop_joined_material_eligibility", "", "stop joined material eligibility", err)
 	}
 	return nil
 }

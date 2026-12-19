@@ -313,12 +313,25 @@ func (e *Exporter) Status() Status {
 // stops the sender. Records observed during or after Close are dropped and
 // counted. Close is idempotent.
 func (e *Exporter) Close() {
+	e.CloseWithin(e.opts.CloseWait)
+}
+
+// CloseWithin is Close with an explicit flush wait bound. A negative or zero
+// wait cancels pending posts immediately once CloseWithin begins.
+func (e *Exporter) CloseWithin(wait time.Duration) {
 	e.once.Do(func() {
 		e.closed.Store(true)
 		close(e.stop)
-		deadline := time.AfterFunc(e.opts.CloseWait, e.cancel)
+		var deadline *time.Timer
+		if wait <= 0 {
+			e.cancel()
+		} else {
+			deadline = time.AfterFunc(wait, e.cancel)
+		}
 		<-e.done
-		deadline.Stop()
+		if deadline != nil {
+			deadline.Stop()
+		}
 		e.cancel()
 		// Records that raced in after the sender's last drain.
 		for len(e.queue) > 0 {

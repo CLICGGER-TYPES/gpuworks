@@ -502,6 +502,11 @@ func (h *Hub) ProbeModelPath(ctx context.Context, req proto.ModelSyncCopyRequest
 }
 
 func (h *Hub) callNodeForModelSync(ctx context.Context, uuid, method string, params any, long bool) (json.RawMessage, error) {
+	ctx, stopEpoch := h.withSessionEpoch(ctx)
+	defer stopEpoch()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	s := h.session(uuid)
 	if s == nil {
 		return nil, nodeNotConnected(uuid)

@@ -70,6 +70,14 @@ const (
 	// (docs/adr/0125-storage-stalls-against-the-election-timeout.md,
 	// decision 9). Logged, not returned.
 	ErrorClusterLeadershipStallHandoverRefused = "CLUSTER_LEADERSHIP_STALL_HANDOVER_REFUSED"
+	// ErrorClusterMemberStopTimedOut: cluster member shutdown timed out at
+	// {step} (and optional {substep} when draining the business generation).
+	// Logged when the server process exits non-zero during stop.
+	ErrorClusterMemberStopTimedOut = "CLUSTER_MEMBER_STOP_TIMED_OUT"
+	// ErrorClusterMemberStopFailed: cluster member shutdown failed at {step}
+	// (and optional {substep}). Logged when the server process exits non-zero
+	// during stop.
+	ErrorClusterMemberStopFailed = "CLUSTER_MEMBER_STOP_FAILED"
 )
 
 // A member's database stalled, over the last {window_minutes} minutes, for

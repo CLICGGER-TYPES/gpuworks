@@ -87,8 +87,14 @@ func coverageDTO(c memberdata.Coverage) dto.Coverage {
 // hostMemory reads a node's host memory from the members' newest samples
 // by planning.RecentHostMemory, the reader an operator's L1 sleep uses too.
 func (o *observability) hostMemory() planning.HostMemory {
+	return o.hostMemoryContext(context.Background())
+}
+
+// hostMemoryContext is hostMemory bound to ctx so background term workers
+// cancel peer metric fan-out promptly when their term or generation ends.
+func (o *observability) hostMemoryContext(ctx context.Context) planning.HostMemory {
 	return planning.RecentHostMemory(func(metric, node string, sinceMS int64) (float64, bool) {
-		res, err := o.fan.LatestMetrics(context.Background(), metric, map[string]string{"node": node}, sinceMS)
+		res, err := o.fan.LatestMetrics(ctx, metric, map[string]string{"node": node}, sinceMS)
 		if err != nil || len(res.Points) == 0 {
 			return 0, false
 		}

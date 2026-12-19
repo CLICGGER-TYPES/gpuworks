@@ -100,6 +100,37 @@ func (l *sessionLifetime) stop() {
 	close(done)
 }
 
+// current returns the active session-epoch context, or nil before the first
+// session starts. StopSessions cancels it immediately.
+func (l *sessionLifetime) current() context.Context {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.ctx
+}
+
+// withSessionEpoch derives a child of ctx that is also cancelled when
+// StopSessions ends the current session epoch, so cleanup RPCs cannot stall
+// shutdown after sessions begin stopping.
+func (h *Hub) withSessionEpoch(ctx context.Context) (context.Context, func()) {
+	if h == nil {
+		return ctx, func() {}
+	}
+	epoch := h.sessionWork.current()
+	if epoch == nil {
+		return ctx, func() {}
+	}
+	c, cancel := context.WithCancel(ctx)
+	if epoch.Err() != nil {
+		cancel()
+		return c, cancel
+	}
+	stop := context.AfterFunc(epoch, cancel)
+	return c, func() {
+		stop()
+		cancel()
+	}
+}
+
 // StartSessions reopens session admission after the previous StopSessions has
 // drained, clears MarkStopping, and watches again the image transfers the
 // previous run left in flight. The App calls it before serving a new Run.
