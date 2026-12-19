@@ -16,6 +16,10 @@ export type HealthStatus = "ok" | "timeout" | "failed" | "off" | "no_replica" | 
 
 export interface HealthProbe {
   at_ms: number;
+  // Strictly increasing check sequence within the active checker lifetime.
+  seq?: number;
+  // Cluster member ID that ran the check; absent on a single server.
+  member_id?: number;
   status: "ok" | "timeout" | "failed";
   // A timeout's latency is the threshold.
   latency_ms: number;

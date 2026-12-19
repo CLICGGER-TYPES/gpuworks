@@ -1810,7 +1810,7 @@ The `health` field in deployment details, deployment lists, and the monitoring s
 |---|---|
 | `status` | `ok` (responded within the threshold), `timeout` (no response within the threshold), `failed` (returned an error, or the gateway could not connect to the replica), `off` (not enabled), `no_replica` (no replica available to check; no request sent. Also shown when the latest check succeeded but no replica is ready now; that check stays in `last`), `pending` (enabled but not yet checked; also shown when the latest check returned `no_replica` or `failed` while no replica was ready and a replica is ready now: the checker revisits it on recovery passes, which run about every 10 seconds; if a check for the deployment is already queued or in flight, it is deduplicated and a later pass handles it. Until a check returns, the status is `pending`; the previous check stays in `last`) |
 | `threshold_sec` | Threshold |
-| `last` | Most recent check, `{at_ms, status, latency_ms, http_status?, instance_uuid?, message?}`: `instance_uuid` identifies the replica that responded; `message` is the beginning of the error response or the reason for no response. For timeouts, `latency_ms` is recorded as the threshold. `null` if no check exists |
+| `last` | Most recent check, `{at_ms, seq?, member_id?, status, latency_ms, http_status?, instance_uuid?, message?}`: `seq` is the strictly increasing check sequence number for this deployment within the active checker lifetime (preserving order across backward wall-clock jumps); `member_id` is the cluster member ID that ran the check (omitted on a single server); `instance_uuid` identifies the replica that responded; `message` is the beginning of the error response or the reason for no response. For timeouts, `latency_ms` is recorded as the threshold. `null` if no check exists |
 | `recent` | Up to 10 most recent checks, oldest first |
 | `recent_mean_ms`, `recent_ok` | Mean latency and count of checks that responded within the threshold; `null` and `0` if none |
 
@@ -3492,7 +3492,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 57059b1af1dfb33d193d1f30970bd7cf29d779bd0dc2aa130f13ca532b0da958 ### Configuration Fields for Evaluation and Creation -->
 
-<!-- translation-source-sha256: 6d27cf4bcd03785610e54e99e53f8e07c044372464c4e4d2573916e195b9d0f4 ### Health Checks -->
+<!-- translation-source-sha256: 0f0a082457b71b7b84fc5ccfbc720519dfaadc866643d2f9b66c82663bc1e829 ### Health Checks -->
 
 <!-- translation-source-sha256: fd579e56a957aaffc7a43af7349548043546c9178bddc1067d6725c22c784ef3 ### Automatically Placed Multi-Node and PD Deployments -->
 

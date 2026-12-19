@@ -146,3 +146,27 @@ func TestHealthContradictedByAReadyReplicaReadsPending(t *testing.T) {
 		t.Errorf("the contradicted check is not kept: %+v", got)
 	}
 }
+
+func TestHealthPreservesProbeSeqAndMemberIDOnTheWire(t *testing.T) {
+	found := healthcheck.Health{
+		Status:    healthcheck.StatusOK,
+		Threshold: time.Minute,
+		Recent: []healthcheck.Probe{
+			{AtMS: 400_000, Seq: 1, MemberID: 7, Status: healthcheck.StatusOK, LatencyMS: 40, HTTPStatus: 200, InstanceUUID: "i-1"},
+			{AtMS: 160_000, Seq: 2, MemberID: 7, Status: healthcheck.StatusOK, LatencyMS: 35, HTTPStatus: 200, InstanceUUID: "i-1"},
+		},
+	}
+	s := New(Deps{Health: func(uint) healthcheck.Health { return found }})
+	got := s.Health(1, true, 60, nil)
+	if got.Last == nil || got.Last.Seq != 2 || got.Last.MemberID != 7 || got.Last.AtMS != 160_000 {
+		t.Fatalf("last = %+v, want seq=2 member_id=7 at_ms=160000", got.Last)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"status":"ok","threshold_sec":60,"last":{"at_ms":160000,"seq":2,"member_id":7,"status":"ok","latency_ms":35,"http_status":200,"instance_uuid":"i-1"},"recent_mean_ms":37,"recent_ok":2,"recent":[{"at_ms":400000,"seq":1,"member_id":7,"status":"ok","latency_ms":40,"http_status":200,"instance_uuid":"i-1"},{"at_ms":160000,"seq":2,"member_id":7,"status":"ok","latency_ms":35,"http_status":200,"instance_uuid":"i-1"}]}`
+	if string(raw) != want {
+		t.Fatalf("wire:\n got %s\nwant %s", raw, want)
+	}
+}
