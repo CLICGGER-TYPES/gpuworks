@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -263,7 +264,8 @@ func freezeDatabaseHelperForTest(t *testing.T, addr string) {
 		if err != nil {
 			continue
 		}
-		if strings.Contains(string(raw), "gpuworks-dqlite") && strings.Contains(string(raw), addr) {
+		args := strings.Split(string(raw), "\x00")
+		if len(args) > 0 && strings.Contains(args[0], "gpuworks-dqlite") && slices.Contains(args[1:], addr) {
 			if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
 				t.Fatal(err)
 			}
@@ -359,6 +361,9 @@ func TestNativeReadyzOfASurvivingFollowerWithoutHandoverNeverFlapsBackTo200(t *t
 			}
 			if code == refusalNoKnownLeader && noKnownLeaderAt.IsZero() {
 				noKnownLeaderAt = time.Now()
+			} else if !noKnownLeaderAt.IsZero() && code != refusalNoKnownLeader {
+				t.Errorf("readyz %d at %s regressed from %q to 503 %q after %s",
+					attempt, time.Since(stopped).Round(time.Millisecond), refusalNoKnownLeader, code, noKnownLeaderAt.Sub(stopped).Round(time.Millisecond))
 			}
 		} else if !first503At.IsZero() {
 			t.Errorf("readyz %d at %s flapped back to %d %q after refusing at %s",

@@ -26,7 +26,7 @@ import (
 //   - When all primary servers enter the cluster upgrade window (503
 //     X-Gpuworks-Refusal: cluster_upgrade), HAProxy routes traffic to the
 //     backup servers so clients receive the coded 503 CLUSTER_UPGRADE_IN_PROGRESS
-//   - Retry-After response instead of a <NOSRV> disconnect.
+//     and Retry-After response instead of a <NOSRV> disconnect.
 //   - Non-persistent business_reads_unavailable keeps backup UP; bare 503 and
 //     persistent refusals (member_revoked, cluster_data_superseded) mark backup
 //     DOWN so traffic is never sent to them.
@@ -120,24 +120,6 @@ frontend gpuworks_entry
 		}
 	}
 
-	// Non-persistent business_reads_unavailable also counts as answering.
-	members[0].setMode(memberModeBusinessReadsUnavailable)
-	members[1].setMode(memberModeBusinessReadsUnavailable)
-	members[2].setMode(memberModeBusinessReadsUnavailable)
-	waitHAProxyStates(t, stats, map[string]string{
-		"gpuworks_answering_check/member1": "UP",
-		"gpuworks_answering_check/member2": "UP",
-		"gpuworks_answering_check/member3": "UP",
-	})
-	gotReads := callEntry(t, client, entryURL)
-	if gotReads.status != http.StatusServiceUnavailable ||
-		gotReads.refusal != "business_reads_unavailable" ||
-		gotReads.retryAfter != "2" ||
-		gotReads.body["code"] != "CLUSTER_MEMBER_NOT_READY" {
-		t.Fatalf("phase 2b (business_reads_unavailable): got status=%d refusal=%q retryAfter=%q body=%v",
-			gotReads.status, gotReads.refusal, gotReads.retryAfter, gotReads.body)
-	}
-
 	// Phase 3: discriminate answering vs unanswering:
 	//   member1: cluster_upgrade (non-persistent -> UP)
 	//   member2: bare 503 without X-Gpuworks-Refusal (unanswering -> DOWN)
@@ -166,12 +148,45 @@ frontend gpuworks_entry
 		}
 	}
 
-	// Phase 4: persistent refusal (cluster_data_superseded) marks member1 DOWN too.
+	// Phase 4: persistent refusal (cluster_data_superseded) marks member1 DOWN too,
+	// leaving all primary and backup servers DOWN.
 	members[0].setMode(memberModeDataSuperseded)
 	waitHAProxyStates(t, stats, map[string]string{
+		"gpuworks_cluster/member1":           "DOWN",
+		"gpuworks_cluster/member2":           "DOWN",
+		"gpuworks_cluster/member3":           "DOWN",
 		"gpuworks_cluster/member1-answering": "DOWN",
+		"gpuworks_cluster/member2-answering": "DOWN",
+		"gpuworks_cluster/member3-answering": "DOWN",
 		"gpuworks_answering_check/member1":   "DOWN",
+		"gpuworks_answering_check/member2":   "DOWN",
+		"gpuworks_answering_check/member3":   "DOWN",
 	})
+
+	// Phase 4b: from all-DOWN, non-persistent business_reads_unavailable must pass
+	// rise 2 health checks and bring the backup servers back UP.
+	for _, m := range members {
+		m.setMode(memberModeBusinessReadsUnavailable)
+	}
+	waitHAProxyStates(t, stats, map[string]string{
+		"gpuworks_cluster/member1":           "DOWN",
+		"gpuworks_cluster/member2":           "DOWN",
+		"gpuworks_cluster/member3":           "DOWN",
+		"gpuworks_cluster/member1-answering": "UP",
+		"gpuworks_cluster/member2-answering": "UP",
+		"gpuworks_cluster/member3-answering": "UP",
+		"gpuworks_answering_check/member1":   "UP",
+		"gpuworks_answering_check/member2":   "UP",
+		"gpuworks_answering_check/member3":   "UP",
+	})
+	gotReads := callEntry(t, client, entryURL)
+	if gotReads.status != http.StatusServiceUnavailable ||
+		gotReads.refusal != "business_reads_unavailable" ||
+		gotReads.retryAfter != "2" ||
+		gotReads.body["code"] != "CLUSTER_MEMBER_NOT_READY" {
+		t.Fatalf("phase 4b (business_reads_unavailable): got status=%d refusal=%q retryAfter=%q body=%v",
+			gotReads.status, gotReads.refusal, gotReads.retryAfter, gotReads.body)
+	}
 
 	// Phase 5: recovery -> all 3 members return ready (200), primaries UP again.
 	for _, m := range members {
