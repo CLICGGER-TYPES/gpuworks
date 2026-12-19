@@ -593,13 +593,107 @@ func TestALeaderKillDoesNotEndRelayedSessionsBeforeTheElection(t *testing.T) {
 	if n := follower.forward.agents.relay.Count(); n != 1 {
 		t.Fatalf("the follower relays %d agent sessions during the election, want 1", n)
 	}
-	follower.leader.Store(3)
 	c.members[3].leader.Store(3)
-	if left := memberReachDropAfter() - time.Since(run.failingSince); left < memberLeaderObserveInterval {
-		t.Fatalf("the test observed the new leader %s before the floor, less than a probe tick: it overran its own timing, not a product failure", left)
+	follower.leader.Store(3)
+	// Wait until the follower has actually observed the new leader, not just
+	// until the mock DB holds it: on a loaded runner observeLeader's ticker
+	// may lag past the floor if we only checked the store time.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if observed, known := follower.forward.observedLeader(); known && observed == 3 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("follower never observed leader 3")
+		}
 	}
+	if left := memberReachDropAfter() - time.Since(run.failingSince); left <= 0 {
+		t.Fatalf("the follower observed the new leader %s past the floor: the test overran its own timing, not a product failure", -left)
+	}
+	c.lead(3)
 	if !agent.connected(memberReachDropAfter() + 2*time.Second) {
 		t.Fatal("the relayed agent session was ended during the election; the relay should have moved it to the new leader")
+	}
+	if n := follower.forward.agents.relay.Count(); n != 1 {
+		t.Fatalf("the follower relays %d agent sessions after the election, want 1", n)
+	}
+	waitReadyz(t, follower, http.StatusOK, "", 20*time.Second)
+}
+
+// If a probe to the dead leader is already in flight when the follower
+// observes the new leader, that probe's failure returning after the floor must
+// not record a down verdict for the superseded leader or drop the relayed
+// agent sessions that the relay is moving to the new leader (GWKS-878).
+func TestNewLeaderObservedDuringInFlightProbeDoesNotDropRelayedSessions(t *testing.T) {
+	c := newForwardCluster(t, 2, 3)
+	follower := c.members[2]
+	var probeCount atomic.Int32
+	inFlight := make(chan struct{})
+	release := make(chan struct{})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := c.certificate("member-9", 19)
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != memberReachPath {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch probeCount.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusNoContent)
+		case 2:
+			// First failure starts the failing run immediately (403 is
+			// unrefused, so the second failure would mark the route down
+			// immediately).
+			w.Header().Set(businessRefusalHeader, refusalPeerNotAdmitted)
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			// Hold the second failing probe in flight until the test has
+			// observed the new leader and crossed memberReachDropAfter.
+			select {
+			case <-inFlight:
+			default:
+				close(inFlight)
+			}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+			w.Header().Set(businessRefusalHeader, refusalPeerNotAdmitted)
+			w.WriteHeader(http.StatusForbidden)
+		}
+	})}
+	tlsCfg := &tls.Config{Certificates: []tls.Certificate{cert}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: c.pool, MinVersion: tls.VersionTLS13}
+	go func() { _ = srv.Serve(tls.NewListener(ln, tlsCfg)) }()
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		_ = srv.Close()
+	})
+	follower.forward.SetMemberRoute(9, ln.Addr().String())
+	leader := &fakeLeaderSessions{}
+	relayAgentsThrough(follower, leader)
+	c.lead(9)
+	agent, _ := dialAgent(t, follower)
+	run := waitFailingRun(t, follower, 9)
+	select {
+	case <-inFlight:
+	case <-time.After(10 * time.Second):
+		t.Fatal("second failing probe to old leader never started")
+	}
+	// Observe new leader 3 while probe #2 to old leader 9 is still in flight
+	// and before memberReachDropAfter elapses.
+	c.lead(3)
+	if left := memberReachDropAfter() - time.Since(run.failingSince); left > 0 {
+		time.Sleep(left + 100*time.Millisecond)
+	}
+	close(release)
+	if !agent.connected(2 * time.Second) {
+		t.Fatal("a probe to the superseded leader finishing after the floor ended the relayed agent session")
 	}
 	if n := follower.forward.agents.relay.Count(); n != 1 {
 		t.Fatalf("the follower relays %d agent sessions after the election, want 1", n)
