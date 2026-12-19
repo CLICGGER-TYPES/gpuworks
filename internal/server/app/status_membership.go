@@ -189,3 +189,100 @@ func (s clusterStatus) membershipShortfall(now time.Time) string {
 		return ""
 	}
 }
+
+// handoverDegradedReason reports why a listening member whose business probe
+// returned a transient leadership-handover refusal is degraded rather than
+// not ready (GWKS-1028). It requires a reachable voting majority so a member
+// that has lost quorum or whose own gate is closed still reports not ready.
+func (s clusterStatus) handoverDegradedReason() string {
+	if s.httpAddr == "" || (s.business != "member business service is not ready" && s.business != "HTTP 503") || s.httpState != "listening" || s.database != "listening" || s.sync == "not replicating" {
+		return ""
+	}
+	cause := s.handoverRefusalCause()
+	if cause == "" {
+		return ""
+	}
+	live := s.liveMembers() > 0
+	if live && s.roleSource != "live raft" {
+		return ""
+	}
+	peerDB := make(map[uint64]string, len(s.peers))
+	for _, peer := range s.peers {
+		peerDB[peer.id] = peer.database
+	}
+	totalVoters, reachableVoters := 0, 0
+	var unreachable, silent []string
+	for _, member := range s.members {
+		if live && member.source != "live raft" {
+			continue
+		}
+		if member.role != "voter" {
+			continue
+		}
+		totalVoters++
+		if member.id == s.id {
+			reachableVoters++
+			continue
+		}
+		switch peerDB[member.id] {
+		case "open":
+			reachableVoters++
+		case "connection refused", "unreachable":
+			unreachable = append(unreachable, formatStatusVoter(member))
+		case "timed out":
+			silent = append(silent, formatStatusVoter(member))
+		}
+	}
+	if totalVoters < 2 || reachableVoters*2 <= totalVoters {
+		return ""
+	}
+	parts := []string{cause}
+	if len(unreachable) > 0 || len(silent) > 0 {
+		var missing []string
+		if len(unreachable) > 0 {
+			missing = append(missing, fmt.Sprintf("%d of %d voters unreachable (%s)", len(unreachable), totalVoters, strings.Join(unreachable, ", ")))
+		}
+		if len(silent) > 0 {
+			if s.probeTimeout > 0 {
+				missing = append(missing, fmt.Sprintf("%d of %d voters did not answer within %s (%s)", len(silent), totalVoters, s.probeTimeout, strings.Join(silent, ", ")))
+			} else {
+				missing = append(missing, fmt.Sprintf("%d of %d voters did not answer (%s)", len(silent), totalVoters, strings.Join(silent, ", ")))
+			}
+		}
+		switch {
+		case (totalVoters-len(unreachable)-1)*2 <= totalVoters:
+			missing = append(missing, "not fault tolerant")
+		case (totalVoters-len(unreachable)-len(silent)-1)*2 <= totalVoters:
+			missing = append(missing, "fault tolerance unverified")
+		}
+		parts = append(parts, strings.Join(missing, ", "))
+	} else if shortfall := s.membershipShortfall(s.observedAt); shortfall != "" {
+		parts = append(parts, shortfall)
+	}
+	return strings.Join(parts, "; ")
+}
+
+func (s clusterStatus) handoverRefusalCause() string {
+	switch s.businessRefusal {
+	case refusalNoKnownLeader:
+		return "leadership handover: no known leader"
+	case refusalLeaderUnreachable:
+		return "leadership handover: leader unreachable"
+	case refusalNotTheLeader:
+		return "leadership handover: member is no longer the leader"
+	case refusalBusinessReadsUnavailable, refusalRequestDeadline:
+		if s.leader == "not observed" {
+			return "leadership handover: no known leader"
+		}
+		return ""
+	default:
+		return ""
+	}
+}
+
+func formatStatusVoter(member statusMember) string {
+	if member.address == "" {
+		return fmt.Sprintf("%d", member.id)
+	}
+	return fmt.Sprintf("%d %s", member.id, member.address)
+}

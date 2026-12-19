@@ -10,7 +10,7 @@ test("custom agent-dial URL replaces both bootstrap URLs", () => {
     serverURL: "http://sa1.tunnelfrp.com:10001/",
     origin: "http://192.0.2.58:8199",
   });
-  assert.equal(command, "curl -fsSL 'http://sa1.tunnelfrp.com:10001/install.sh' | sh -s -- --server 'http://sa1.tunnelfrp.com:10001' --token 'token-1'");
+  assert.equal(command, "curl -fsSL --retry 5 'http://sa1.tunnelfrp.com:10001/install.sh' | sh -s -- --server 'http://sa1.tunnelfrp.com:10001' --token 'token-1'");
   assert.equal((command.match(/--server /g) ?? []).length, 1);
   assert.ok(!command.includes("192.0.2.58"));
 });
@@ -61,7 +61,7 @@ test("custom command arguments stay single shell words", () => {
     origin: "http://localhost:8800",
     installDir: "/srv/gpu works",
   });
-  assert.equal(command, "curl -fsSL 'https://control.example/o'\\'';touch /tmp/pwned/install.sh' | sh -s -- --server 'https://control.example/o'\\'';touch /tmp/pwned' --token 'token-1' --install-dir '/srv/gpu works'");
+  assert.equal(command, "curl -fsSL --retry 5 'https://control.example/o'\\'';touch /tmp/pwned/install.sh' | sh -s -- --server 'https://control.example/o'\\'';touch /tmp/pwned' --token 'token-1' --install-dir '/srv/gpu works'");
 });
 
 // The default directory is the node's (/opt/gpuworks on Linux, ~/gpuworks on

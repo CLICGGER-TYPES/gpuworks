@@ -173,7 +173,7 @@ var clientInventory = map[string]string{
 	"app/material_stream_fetch.go:memberMaterialStreamClient":               "members: streams material bytes via GET from another cluster member; read-only",
 	"app/member_agent_relay.go:memberAgentRelay.attach":                     "members: relays an agent's session to the leading member; no request's write",
 	"app/member_forward.go:memberForward.proxyTo":                           "members: forwards the client's request to the leading member, whose router keeps that request's ledger; the forwarder's refusals come before it",
-	"app/status_business_observation.go:observeBusiness":                    "reads: GET of a member's readiness",
+	"app/status_business_observation.go:observeBusinessRefusal":             "reads: GET of a member's readiness",
 	"app/status_quorum.go:probeMaterialHTTPS":                               "reads: GET of a member's material endpoint",
 	"benchexec/client.go:Executor.httpClient":                               "data plane: a benchmark run's load against the inference endpoint, sent by the run's executor, not by a request",
 	"benchexec/term.go:New":                                                 "data plane: the default transport of a benchmark run's load",

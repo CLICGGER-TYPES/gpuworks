@@ -23,7 +23,7 @@ export function buildInstallCommand(options: InstallCommandOptions): string {
   const customControlPlane = options.connectMode === "agent_dial" &&
     normalizedServerURL && normalizedServerURL !== options.origin;
   const command = customControlPlane
-    ? `curl -fsSL ${shellQuoteArg(`${normalizedServerURL}/install.sh`)} | sh -s -- --server ${shellQuoteArg(normalizedServerURL)} --token ${shellQuoteArg(options.token)}`
+    ? `curl -fsSL --retry 5 ${shellQuoteArg(`${normalizedServerURL}/install.sh`)} | sh -s -- --server ${shellQuoteArg(normalizedServerURL)} --token ${shellQuoteArg(options.token)}`
     : options.baseCommand;
   // An empty directory is left to the script, whose default depends on the
   // node (/opt/gpuworks on Linux, ~/gpuworks on a Mac); a typed one, even

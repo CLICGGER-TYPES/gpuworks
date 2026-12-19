@@ -215,17 +215,19 @@ if [ "$1" = "-fsS" ] && [ "$2" = "--max-time" ] && [ "$4" = "-o" ] && [ "$5" = "
 	done
 	exit 0
 fi
-# The agent binary the real installer downloads (-fsSL URL -o FILE).
-case "$2" in
-*/dl/gpuworks-agent-linux-*)
-	if [ "$1" = "-fsSL" ] && [ "$3" = "-o" ] && [ "$#" -eq 4 ] && [ -e "$S/agent-binary" ]; then
-		cat "$S/agent-binary" > "$4"
-		exit 0
-	fi
-	echo "curl: (22) The requested URL returned error: 404" >&2
-	exit 22
-	;;
-esac
+# The agent binary the real installer downloads (-fsSL --retry N URL -o FILE).
+if [ "$1" = "-fsSL" ] && [ "$2" = "--retry" ] && [ "$5" = "-o" ] && [ "$#" -eq 6 ]; then
+	case "$4" in
+	*/dl/gpuworks-agent-linux-*)
+		if [ -e "$S/agent-binary" ]; then
+			cat "$S/agent-binary" > "$6"
+			exit 0
+		fi
+		echo "curl: (22) The requested URL returned error: 404" >&2
+		exit 22
+		;;
+	esac
+fi
 if [ "$1" != "-fsSL" ] || [ "$2" != "--max-time" ] || [ "$4" != "${FAKE_SERVER:-https://gw.example:8800}/install.sh" ] || [ "$5" != "-o" ] || [ "$#" -ne 6 ]; then
 	echo "curl: unsupported arguments: $*" >&2
 	exit 2

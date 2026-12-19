@@ -45,11 +45,11 @@ func ObserveClusterStatus(ctx context.Context, cfg Config, httpAddr string, time
 	// Peer/quorum discovery can outlast an earlier material eligibility result.
 	// Observe business admission last, through the same gate as real requests.
 	if httpAddr != "" && report.httpState == "listening" {
-		report.business, report.businessObservation = observeBusiness(ctx, httpAddr, timeout)
+		report.business, report.businessObservation, report.businessRefusal = observeBusinessRefusal(ctx, httpAddr, timeout)
 	} else if httpAddr != "" {
 		report.businessObservation = "readyz skipped: HTTP listener " + report.httpState
 	}
-	if httpAddr != "" && report.business != "open" {
+	if httpAddr != "" && report.business != "open" && report.handoverDegradedReason() == "" {
 		return report.format(), fmt.Errorf("%w: %s", ErrBusinessStatusNotReady, report.business)
 	}
 	return report.format(), nil
@@ -91,6 +91,7 @@ type clusterStatus struct {
 	database            string
 	business            string
 	businessObservation string
+	businessRefusal     string
 	materials           string
 	leader              string
 	leaderID            uint64
@@ -399,6 +400,7 @@ func (s clusterStatus) format() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Status report\n")
 	shortfall := s.membershipShortfall(s.observedAt)
+	handover := s.handoverDegradedReason()
 	switch {
 	case s.business == "open" && shortfall != "":
 		// Business answers, but the next member to fail may stop it.
@@ -407,6 +409,11 @@ func (s clusterStatus) format() string {
 		fmt.Fprintln(&b, "Overall: ready (business reads verified)")
 	case s.httpAddr == "":
 		fmt.Fprintln(&b, "Overall: unverified (supply --http-addr to check business readiness)")
+	case handover != "":
+		// Transient leadership handover while a voting majority is reachable:
+		// report degraded with the handover cause and any missing members
+		// instead of failing as not ready (GWKS-1028).
+		fmt.Fprintf(&b, "Overall: degraded (%s)\n", handover)
 	default:
 		fmt.Fprintf(&b, "Overall: not ready (business: %s)\n", s.business)
 	}
@@ -434,6 +441,9 @@ func (s clusterStatus) format() string {
 	}
 	fmt.Fprintf(&b, "Database %s: %s\n", s.address, s.database)
 	fmt.Fprintf(&b, "Business: %s\n", s.business)
+	if s.businessRefusal != "" {
+		fmt.Fprintf(&b, "Business refusal: %s\n", s.businessRefusal)
+	}
 	if s.businessObservation != "" {
 		fmt.Fprintf(&b, "Business observation: %s\n", s.businessObservation)
 	}

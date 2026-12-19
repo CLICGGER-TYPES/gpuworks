@@ -140,10 +140,13 @@ func ServerDialAddress(hostAddress, listen string) string {
 
 // ScriptInstallCommand is the one-line install a node runs itself: fetch
 // install.sh from the server and run it with the node's token. It is what the
-// add-node page shows for an operator to paste.
+// add-node page shows for an operator to paste. --retry 5 retries transient
+// HTTP 503 refusals (honoring Retry-After) during control-plane leadership
+// handover while staying compatible with older curl releases (ADR 0147
+// decision 9, GWKS-1027).
 func ScriptInstallCommand(serverURL, token, connectMode, listen string) string {
 	serverURL = strings.TrimRight(strings.TrimSpace(serverURL), "/")
-	return "curl -fsSL " + shellQuote(serverURL+"/install.sh") + " | sh -s -- " + scriptInstallArgs(serverURL, token, connectMode, listen)
+	return "curl -fsSL --retry 5 " + shellQuote(serverURL+"/install.sh") + " | sh -s -- " + scriptInstallArgs(serverURL, token, connectMode, listen)
 }
 
 // OfflineInstallCommand runs the offline package (offlinepkg) the operator
@@ -177,7 +180,7 @@ func ScriptInstallSteps(serverURL, token, connectMode, listen string, opts Scrip
 		`script=$(mktemp)`,
 		`trap 'rm -f "$script"' EXIT`,
 		`n=0`,
-		"until curl -fsSL --connect-timeout 10 -o \"$script\" " + shellQuote(serverURL+"/install.sh") + `; do n=$((n+1)); [ "$n" -ge 3 ] && exit 1; sleep 1; done`,
+		"until curl -fsSL --retry 5 --connect-timeout 10 -o \"$script\" " + shellQuote(serverURL+"/install.sh") + `; do n=$((n+1)); [ "$n" -ge 3 ] && exit 1; sleep 1; done`,
 		`sh "$script" ` + scriptInstallArgs(serverURL, token, connectMode, listen) + opts.args(),
 	}, "\n")
 }
