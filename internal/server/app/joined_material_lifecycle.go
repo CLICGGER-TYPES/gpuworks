@@ -256,6 +256,10 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 		// A leader that stalls past the election timeout hands over
 		// (ADR 0125 decision 9); the stop waits for an attempt under way.
 		defer runtime.startStallHandover(ctx, a)()
+		// Sample member data directory headroom every 10 s, poll peers every
+		// 30 s while leading, and hand off leadership proactively on critical
+		// headroom (ADR 0109 decision 7).
+		defer runtime.startStorageHeadroom(ctx, a)()
 	}
 	if !a.legacyClosed {
 		// Each complete material iteration belongs to enrollment's tracker.

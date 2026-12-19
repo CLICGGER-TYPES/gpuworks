@@ -47,7 +47,7 @@ var (
 // The quorum routes are required; an upgrade, storage stall or diagnostics
 // route that cannot be built is left out and the reason logged, and the
 // member still starts.
-func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker, agents func() (int, bool), local Config, log *slog.Logger, generation *clustergeneration.Watch, materials func() *enrollment.ClusterMemberMaterials, build func() enrollment.ClusterBuildResponse) error {
+func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker, agents func() (int, bool), local Config, log *slog.Logger, generation *clustergeneration.Watch, materials func() *enrollment.ClusterMemberMaterials, build func() enrollment.ClusterBuildResponse, headroom ...func() *enrollment.ClusterStorageHeadroom) error {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
@@ -70,6 +70,15 @@ func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, sess
 		log.Error("storage stall route is not served: this member cannot be asked its storage stall warning", "err", err)
 	} else {
 		router.Post(enrollment.ClusterStorageStallsPath, stalls)
+	}
+	var liveHeadroom func() *enrollment.ClusterStorageHeadroom
+	if len(headroom) > 0 {
+		liveHeadroom = headroom[0]
+	}
+	if hr, err := clusterStorageHeadroomHandler(bundle, requests, local, liveHeadroom); err != nil {
+		log.Error("storage headroom route is not served: this member cannot be asked its storage headroom", "err", err)
+	} else {
+		router.Post(enrollment.ClusterStorageHeadroomPath, hr)
 	}
 	if matHandler, err := clusterMaterialsHandler(bundle, requests, local, materials); err != nil {
 		log.Error("materials route is not served: this member cannot be asked its material gaps", "err", err)

@@ -34,6 +34,7 @@ func (o *observability) reachMembers(a *App) {
 	o.fan.Members = a.dataMembers
 	o.fan.Ask = a.askDataMember
 	o.fan.Scope = requestScope(a.store)
+	o.SetStorageCritical(a.storageCritical)
 }
 
 // requestScope reads a tenant's deployments and keys from the replicated

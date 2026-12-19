@@ -9,6 +9,15 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/accessaddress"
 )
 
+// memberRoutePrefix starts every path the member route answers itself
+// rather than forwarding. A member's public listener answers none of them.
+const memberRoutePrefix = "/_member/"
+
+// memberRoutePath reports a path only the member route answers.
+func memberRoutePath(r *http.Request) bool {
+	return strings.HasPrefix(r.URL.Path, memberRoutePrefix)
+}
+
 // serveOwn answers a member's own call on the member route: whichever member
 // it reaches answers it, whether or not that member leads. Anything else on
 // the route is not found.

@@ -13,6 +13,10 @@ import (
 	"strings"
 )
 
+// ErrMemberAskNotFound means the asked member has no answerer registered for
+// the requested module name (for example an older program).
+var ErrMemberAskNotFound = errors.New("member has no answerer for module")
+
 // memberAskPrefix starts the member route's paths on which one member asks
 // another's module a question (Host.AskMember). Like every request on the
 // route it is served only to an admitted member's certificate; unlike a
@@ -86,6 +90,8 @@ func (f *memberForward) ask(ctx context.Context, member uint64, name string, que
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("%w: member %d: %v", ErrMemberUnreachable, member, err)
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, fmt.Errorf("%w: %w: member %d module %s", ErrMemberUnreachable, ErrMemberAskNotFound, member, name)
 	case resp.StatusCode != http.StatusOK:
 		return nil, fmt.Errorf("%w: member %d answered %d", ErrMemberUnreachable, member, resp.StatusCode)
 	case len(out) > MemberQuestionLimit:
@@ -122,6 +128,9 @@ func (a *App) memberAnswerer(name string) MemberAnswerer {
 		return own
 	}
 	if own := a.ownObservabilityAnswerer(name); own != nil {
+		return own
+	}
+	if own := a.ownStorageHeadroomAnswerer(name); own != nil {
 		return own
 	}
 	if a.ext == nil {

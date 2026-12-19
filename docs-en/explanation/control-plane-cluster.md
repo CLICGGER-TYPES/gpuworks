@@ -155,6 +155,7 @@ flowchart LR
   | `sessions_not_routable`, `target_not_current` | The member cannot accept session calls, or its target version is not the current one |
   | `no_known_leader`, `not_the_leader`, `leader_unreachable` | No leader was observed in the last few seconds, or this member's database node judges the majority lost (then also on `/api/v1/readyz`); a forwarded request reached a member that does not lead; the forward to the leader failed, or the route to the leader was judged down (then also on `/api/v1/readyz`) |
   | `clock_skew` | This member's clock differs from the leader's by more than 30 s (product code `CLUSTER_CLOCK_SKEW`, also on `/api/v1/readyz`); it reopens on its own once back within 5 s |
+  | `storage_full` | This member leads while its data directory headroom is `critical` and no `ok` voter can take over: management-API writes (`business_write`) receive HTTP 507 `SERVER_STORAGE_FULL`, while reads, inference (`/v1`), authentication (`/api/v1/auth/`), agent connections/enrolment and `/api/v1/readyz` continue |
   | `forward_peer_unidentified`, `forward_not_ready`, `forward_peer_undecided`, `forward_peer_not_admitted` | On the leader: the forwarding side has no member certificate; the member route is not ready; no answer about the forwarding member; the forwarding member is not admitted (403) |
   | `stopping` | The server process, or the business generation that admitted the request, is stopping; not counted in `business_refusals`, because the process or generation that answers it is going away and nothing reads the count after |
   | `proof_headroom`, `request_deadline` | Only on `/api/v1/readyz`: less than the readiness margin of the confirmation is left (the member is about to stop admitting); the background business database read has run past the tier's bound |
@@ -172,6 +173,7 @@ flowchart LR
   | `member_absent`, `own_origin_changed`, `origin_registered` | The member is not in the observed member list; the member's enrollment address is not the registered one; a member registered a changed address |
   | `material_probe_rejected`, `material_startup_rejected`, `material_check_rejected`, `material_pass_rejected` | A check of the trust-root key files ended on a negative finding: the probe of the published manifest, the first copy after start, the periodic check of the installed files, a copy pass |
   | `other` | A cause this table does not name |
+- **Member data directory headroom and proactive leadership handover** ([ADR 0109](../adr/0109-member-serving-state.md) decision 7): every 10 seconds each member runs `statfs` on its data directory and checks the newest Raft snapshot file size `S` (floored at 64 MiB). Free space below `16 MiB + 2 × S` (at least 144 MiB) is `low`, and below `8 MiB + S` (at least 72 MiB) is `critical`; returning to a better level requires two consecutive samples above the threshold. Level transitions log once on the edge with code `MEMBER_STORAGE_LOW` or `MEMBER_STORAGE_CRITICAL`; the authenticated `/api/v1/healthz` summary (`storage_headroom`, including the `member_storage_headroom` diagnostics check: `pass` for `ok`, `warn` for `low`, `fail` for `critical`) and the `Storage headroom` section of `cluster-status` report the same level; every 30 seconds the leader queries peers over the member route and shows administrator banners in the console. Headroom does not affect `/api/v1/readyz` (a follower at `critical` still follows and catches up once space is freed). When the leader reaches `critical` while the maintenance phase is `serving`, it re-checks candidate voters right before transferring and hands leadership to a voter still at `ok` (sharing the 5-minute cooldown with storage-stall handovers). When no `ok` voter is available, the leader keeps leading and, while `critical`, refuses `business_write` requests with HTTP 507 `SERVER_STORAGE_FULL` (`X-Gpuworks-Refusal: storage_full`) while inference, sign-in, agent enrolment/connect and reads continue; it drops and counts metrics, keeps reading and drops logs while writing periodic `warn` gap markers per instance and source (`gpuworks: N log lines from <start> to <end> were dropped: member storage critical`), and resumes automatically once headroom returns to `low` or `ok`.
 - **A short storage stall**:
 
 ```mermaid
@@ -478,7 +480,7 @@ The steps a single server takes at every start, before it serves, fall into two 
 
 <!-- translation-source-sha256: dca923bc3b28c21e5a06bd2cab3e7862342b2661b154368a905a65d66aa7d562 ## Composition -->
 
-<!-- translation-source-sha256: 6935b4415f2eee639567e76d919d00dfdc612fb26454610a69bd03b36152adb1 ## Behaviour on Failure -->
+<!-- translation-source-sha256: 6c3f71a3171472243ccfd67899500ebcefac7154b994c2281d1f887b0378fcd6 ## Behaviour on Failure -->
 
 <!-- translation-source-sha256: 6ca74f5cc002a8dfb04d76d741283c22356a5862c722763cc97ed718d207c51b ## Limits -->
 

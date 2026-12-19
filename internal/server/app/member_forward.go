@@ -13,7 +13,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -145,8 +144,9 @@ type memberForward struct {
 	// the verdict; newMemberForward gives a forwarder its own until the
 	// runtime hands it the member's. now is this member's wall clock,
 	// time.Now when nil; a test sets it before the route serves.
-	clock *memberClockVerdict
-	now   func() time.Time
+	clock    *memberClockVerdict
+	headroom *memberStorageHeadroom
+	now      func() time.Time
 	// readiness is what readyz answers from beyond the proof (ADR 0109
 	// decision 14); nil leaves readyz to the business handler.
 	readiness *memberReadiness
@@ -373,6 +373,9 @@ func (f *memberForward) wrap(next http.Handler) http.Handler {
 		}
 		proxy, forward := f.forwardTarget()
 		if !forward {
+			if f.refuseStorageFull(w, r) {
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -387,15 +390,6 @@ func (f *memberForward) wrap(next http.Handler) http.Handler {
 		}
 		proxy.ServeHTTP(w, r)
 	})
-}
-
-// memberRoutePrefix starts every path the member route answers itself
-// rather than forwarding. A member's public listener answers none of them.
-const memberRoutePrefix = "/_member/"
-
-// memberRoutePath reports a path only the member route answers.
-func memberRoutePath(r *http.Request) bool {
-	return strings.HasPrefix(r.URL.Path, memberRoutePrefix)
 }
 
 // memberProbe reports a request that asks about this member itself, the

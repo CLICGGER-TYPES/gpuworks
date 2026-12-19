@@ -71,6 +71,9 @@ type memberRuntime struct {
 	// (member_forward_reach.go), borrowed the same way (GWKS-959). nil
 	// leaves each forwarder its own.
 	reach *memberReachVerdict
+	// headroom tracks this member's data directory headroom across generations
+	// (ADR 0109 decision 7).
+	headroom *memberStorageHeadroom
 	// material is the closed member's pointers to its material service's
 	// state: set on the closed member's runtime when its App is built
 	// (newWaitingClosedMemberApp) and copied to each generation, like the
@@ -173,7 +176,7 @@ func newClosedMemberRuntime(member closedMember) (*memberRuntime, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &memberRuntime{member: member, bundle: bundle, refusals: newBusinessRefusals(), upgradeHold: newClusterUpgradeHold(member.log), certificates: new(atomic.Pointer[memberCertificateRenewer]), route: &memberRoute{}, clock: new(memberClockVerdict), reach: new(memberReachVerdict), clusterGeneration: newMemberGenerationWatch(bundle, member.log)}, nil
+	return &memberRuntime{member: member, bundle: bundle, refusals: newBusinessRefusals(), upgradeHold: newClusterUpgradeHold(member.log), certificates: new(atomic.Pointer[memberCertificateRenewer]), route: &memberRoute{}, clock: new(memberClockVerdict), reach: new(memberReachVerdict), headroom: newMemberStorageHeadroom(member.cfg.DataDir, member.cfg.DBPath), clusterGeneration: newMemberGenerationWatch(bundle, member.log)}, nil
 }
 
 // newSingleMemberRuntime is the runtime of a single member whose business is
@@ -183,7 +186,7 @@ func newSingleMemberRuntime(cfg Config, bundle *enrollmentBundle) (*memberRuntim
 	if err != nil {
 		return nil, err
 	}
-	return &memberRuntime{bundle: bundle, holdScheduling: hold, refusals: newBusinessRefusals(), certificates: new(atomic.Pointer[memberCertificateRenewer]), route: &memberRoute{}, clock: new(memberClockVerdict), reach: new(memberReachVerdict), clusterGeneration: newMemberGenerationWatch(bundle, nil)}, nil
+	return &memberRuntime{bundle: bundle, holdScheduling: hold, refusals: newBusinessRefusals(), certificates: new(atomic.Pointer[memberCertificateRenewer]), route: &memberRoute{}, clock: new(memberClockVerdict), reach: new(memberReachVerdict), headroom: newMemberStorageHeadroom(cfg.DataDir, cfg.DBPath), clusterGeneration: newMemberGenerationWatch(bundle, nil)}, nil
 }
 
 func (r *memberRuntime) generation() bool { return r.borrowed }
@@ -337,8 +340,10 @@ func (r *memberRuntime) handler(next http.Handler) http.Handler {
 			return st.ConfirmedClusterMembership(memberRouteMembershipAge())
 		}
 		// Admission comes first on either end: a member whose business is
-		// not ready neither serves nor forwards.
-		r.forward.local = memberServiceHandler(next, a, r.refusals)
+		// not ready neither serves nor forwards. Storage-full refusal runs
+		// only after memberServiceHandler admits the request (ADR 0109
+		// decision 3 & 7).
+		r.forward.local = memberServiceHandler(r.forward.withStorageFull(next), a, r.refusals)
 		// A generation's requests count in its closed member's request set;
 		// a single member has none (nil).
 		r.forward.admitted = r.admitted
@@ -402,6 +407,7 @@ func (r *memberRuntime) lendMemberState(f *memberForward) {
 		r.reach.forNewRelay()
 		f.reach = r.reach
 	}
+	f.headroom = r.headroom
 }
 
 // start runs what a single member keeps beside business. A generation is
@@ -475,7 +481,9 @@ func (r *memberRuntime) start(ctx context.Context, a *App, failed chan<- error) 
 			}
 		}()
 	}
+	stopHeadroom := r.startStorageHeadroom(ctx, a)
 	return func() {
+		stopHeadroom()
 		control.Wait()
 		_ = adminSock.Close()
 		closeSessions()
@@ -578,7 +586,7 @@ func (a *App) assembleBusinessGeneration(bundle *enrollmentBundle, holdSchedulin
 // owner's accessor for the request set of the generation it serves.
 func (closed *memberRuntime) generationRuntime(bundle *enrollmentBundle, owner *enrollmentServer, holdScheduling bool, grace *proofGrace, gate *businessHandlerGate, admitted func() *requestdrain.Set) *memberRuntime {
 	return &memberRuntime{bundle: bundle, owner: owner, borrowed: true, holdScheduling: holdScheduling,
-		refusals: closed.refusals, upgradeHold: closed.upgradeHold, certificates: closed.certificates, route: closed.route, clock: closed.clock, reach: closed.reach, clusterGeneration: closed.clusterGeneration, grace: grace, gate: gate, eligibility: closed.eligibility, admitted: admitted, material: closed.material, entryProof: closed.entryProof}
+		refusals: closed.refusals, upgradeHold: closed.upgradeHold, certificates: closed.certificates, route: closed.route, clock: closed.clock, reach: closed.reach, headroom: closed.headroom, clusterGeneration: closed.clusterGeneration, grace: grace, gate: gate, eligibility: closed.eligibility, admitted: admitted, material: closed.material, entryProof: closed.entryProof}
 }
 
 // discardBusinessGeneration releases a generation that was assembled but

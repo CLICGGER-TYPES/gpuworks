@@ -60,6 +60,11 @@ func (o *Pipeline) IngestMetrics(_ string, samples []proto.MetricSample) {
 	if len(samples) == 0 {
 		return
 	}
+	if o.isStorageCritical() {
+		o.metricsDropped.Add(int64(len(samples)))
+		o.metricsStorageDropped.Add(int64(len(samples)))
+		return
+	}
 	batch := make([]tsdb.Sample, 0, len(samples))
 	for _, s := range samples {
 		batch = append(batch, tsdb.Sample{Metric: s.Metric, Labels: s.Labels, Value: s.Value, TimeMS: s.TimeMS})
@@ -104,6 +109,11 @@ func (o *Pipeline) warnMetricsDrop() {
 // comment for why a per-insert eviction check does not scale.
 func (o *Pipeline) writeMetricsBatch(batch []tsdb.Sample) {
 	if len(batch) == 0 {
+		return
+	}
+	if o.isStorageCritical() {
+		o.metricsDropped.Add(int64(len(batch)))
+		o.metricsStorageDropped.Add(int64(len(batch)))
 		return
 	}
 	for i := range batch {
@@ -182,6 +192,7 @@ func (o *Pipeline) RunMetrics(ctx context.Context) {
 		case <-observe.C:
 			slog.Info("metrics ingest pipeline",
 				"taken", o.metricsTaken.Load(), "dropped", o.metricsDropped.Load(),
+				"storage_dropped", o.metricsStorageDropped.Load(),
 				"queued", len(o.metricsQueue),
 				"deploy_cache_evicted", o.deployEvicted.Load(), "bucket_state_evicted", o.bucketEvicted.Load())
 			// The one place either TTL map gets a full sweep: cheap in

@@ -69,6 +69,7 @@ func observeClusterStatus(ctx context.Context, cfg Config, httpAddr string, time
 	report.observeQuorum(ctx, cfg, timeout)
 	report.observeRaftProgress(ctx, cfg, timeout)
 	report.observeStorageStalls(ctx, timeout)
+	report.observeStorageHeadroom(ctx, cfg, timeout)
 	report.observeMaterials(ctx, timeout)
 	report.observeTransportPolicy(cfg)
 	report.observedAt, report.probeTimeout = time.Now(), timeout
@@ -118,6 +119,8 @@ type clusterStatus struct {
 	probeTimeout  time.Duration
 	// stalls is this member's answer to the storage stall question.
 	stalls statusStalls
+	// headroom is this member's data directory storage headroom.
+	headroom statusHeadroom
 	// materialGaps is this member's answer to the visible materials question.
 	materialGaps statusMaterials
 	// certificate is the earliest expiry among the member certificates this
@@ -146,6 +149,7 @@ type statusPeer struct {
 	// read.
 	origin, key  string
 	stalls       statusStalls
+	headroom     statusHeadroom
 	materialGaps statusMaterials
 	certificate  statusCertificate
 }
@@ -451,6 +455,7 @@ func (s clusterStatus) format() string {
 	s.formatCertificates(&b)
 	s.formatRaftProgress(&b)
 	s.formatStorageStalls(&b)
+	s.formatStorageHeadroom(&b)
 	s.formatMaterials(&b)
 	return b.String()
 }

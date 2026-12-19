@@ -269,6 +269,10 @@ type MemberAnswers struct {
 	// (docs/adr/0125-storage-stalls-against-the-election-timeout.md). It is a
 	// notice only: it changes none of the answers above.
 	StorageStalls *MemberStorageStalls `json:"storage_stalls,omitempty"`
+	// StorageHeadroom is this member's data directory storage headroom
+	// summary and member_storage_headroom diagnostics check (ADR 0109
+	// decision 7). It does not change readiness.
+	StorageHeadroom *MemberStorageHeadroom `json:"storage_headroom,omitempty"`
 	// MaterialDigests is this member's trust-root digest warning while it
 	// stands (docs/adr/0109-member-serving-state.md, decision 10, amendment
 	// of 2026-12-12): its disk does not keep up with re-reading those

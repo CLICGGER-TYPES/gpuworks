@@ -35,9 +35,10 @@ type Pipeline struct {
 	// IngestLogs only enqueues, and RunLogs is the sole appender. A
 	// store stall (lock wait, checkpoint) then delays one batcher goroutine
 	// instead of stalling every node's heartbeat behind it.
-	logQueue   chan []logstore.Entry
-	logDropped atomic.Int64
-	logTaken   atomic.Int64
+	logQueue          chan []logstore.Entry
+	logDropped        atomic.Int64
+	logStorageDropped atomic.Int64
+	logTaken          atomic.Int64
 
 	// metricsQueue decouples metrics ingest the same way logQueue does (see
 	// metrics.go): IngestMetrics only converts and enqueues, and RunMetrics is
@@ -46,8 +47,16 @@ type Pipeline struct {
 	// stalling the hub ctrl read loop that every node's heartbeat rides.
 	metricsQueue          chan []tsdb.Sample
 	metricsDropped        atomic.Int64
+	metricsStorageDropped atomic.Int64
 	metricsTaken          atomic.Int64
 	lastMetricsDropWarnMS atomic.Int64
+
+	// storageCritical reports whether ADR 0109 decision 7's ingestion throttle
+	// is active on this leader; while true, metrics are dropped and counted and
+	// logs are read and dropped with periodic warn gap markers.
+	storageCritical          func() bool
+	storageLogMarkerInterval time.Duration
+	storageLogDrops          storageDropTracker
 
 	// resolveDeployment backfills the "deployment" label for old agents that
 	// send an "instance" label but no "deployment" label (see metrics.go's
@@ -179,8 +188,22 @@ func (o *Pipeline) IngestLogs(nodeUUID string, lines []proto.LogLine) {
 	if len(lines) == 0 {
 		return
 	}
+	if o.isStorageCritical() {
+		o.logDropped.Add(int64(len(lines)))
+		o.logStorageDropped.Add(int64(len(lines)))
+		o.storageLogDrops.record(nodeUUID, lines, o.clock().UnixMilli())
+		if o.logQueue == nil {
+			o.flushStorageLogMarkers(false)
+		}
+		return
+	}
 	entries := logEntries(nodeUUID, lines)
 	if o.logQueue == nil {
+		// Flush any gap markers accumulated before recovery ahead of surviving
+		// lines (ADR 0109 decision 7).
+		if o.storageLogDrops.hasPending() {
+			o.flushStorageLogMarkers(true)
+		}
 		// Constructions without the batcher (tests) keep the old synchronous
 		// behavior rather than silently dropping everything.
 		_ = o.logs.Append(entries)
@@ -195,13 +218,29 @@ func (o *Pipeline) IngestLogs(nodeUUID string, lines []proto.LogLine) {
 
 // IngestLogsWait is IngestLogs for a caller that can afford to wait: an
 // agent's telemetry stream, whose wait reaches the agent as flow control and
-// leaves the lines in its buffer. It drops nothing unless ctx ends first.
+// leaves the lines in its buffer. It drops nothing unless ctx ends first, with
+// one exception (ADR 0109 decision 7, revising ADR 0064 decision 5): while this
+// leader's data directory headroom is critical and no ok voter can take over,
+// it accepts and drops the batch immediately without backpressure and records
+// a warn gap marker.
 func (o *Pipeline) IngestLogsWait(ctx context.Context, nodeUUID string, lines []proto.LogLine) error {
 	if len(lines) == 0 {
 		return nil
 	}
+	if o.isStorageCritical() {
+		o.logDropped.Add(int64(len(lines)))
+		o.logStorageDropped.Add(int64(len(lines)))
+		o.storageLogDrops.record(nodeUUID, lines, o.clock().UnixMilli())
+		if o.logQueue == nil {
+			o.flushStorageLogMarkers(false)
+		}
+		return nil
+	}
 	entries := logEntries(nodeUUID, lines)
 	if o.logQueue == nil {
+		if o.storageLogDrops.hasPending() {
+			o.flushStorageLogMarkers(true)
+		}
 		return o.logs.Append(entries)
 	}
 	select {
@@ -242,16 +281,30 @@ func (o *Pipeline) RunLogs(ctx context.Context) {
 	observe := time.NewTicker(5 * time.Second)
 	defer observe.Stop()
 	batch := make([]logstore.Entry, 0, logIngestFlushRows)
-	flush := func() {
-		if len(batch) == 0 {
-			return
+	flush := func() int {
+		if o.storageLogDrops.hasPending() {
+			o.flushStorageLogMarkers(!o.isStorageCritical())
 		}
-		if err := o.logs.Append(batch); err != nil {
+		if len(batch) == 0 {
+			return 0
+		}
+		if o.isStorageCritical() {
+			o.logDropped.Add(int64(len(batch)))
+			o.logStorageDropped.Add(int64(len(batch)))
+			o.storageLogDrops.recordEntries(batch, o.clock().UnixMilli())
+			batch = batch[:0]
+			o.flushStorageLogMarkers(false)
+			return 0
+		}
+		n := len(batch)
+		err := o.logs.Append(batch)
+		batch = batch[:0]
+		if err != nil {
 			// The rows are lost either way; the store's own error is the
 			// actionable signal. batch is reused only after Append returned.
-			_ = err
+			return 0
 		}
-		batch = batch[:0]
+		return n
 	}
 	ticker := time.NewTicker(logIngestFlushEvery)
 	defer ticker.Stop()
@@ -268,6 +321,7 @@ func (o *Pipeline) RunLogs(ctx context.Context) {
 					batch = append(batch, es...)
 				default:
 					flush()
+					o.flushStorageLogMarkers(true)
 					return
 				}
 			}
@@ -275,19 +329,18 @@ func (o *Pipeline) RunLogs(ctx context.Context) {
 			o.logTaken.Add(int64(len(es)))
 			batch = append(batch, es...)
 			if len(batch) >= logIngestFlushRows {
-				n := len(batch)
-				flush()
-				committed(n)
+				committed(flush())
 			}
 		case <-ticker.C:
 			if len(batch) > 0 {
-				n := len(batch)
-				flush()
-				committed(n)
+				committed(flush())
+			} else if o.storageLogDrops.hasPending() {
+				o.flushStorageLogMarkers(!o.isStorageCritical())
 			}
 		case <-observe.C:
 			slog.Info("log ingest pipeline",
 				"taken", o.logTaken.Load(), "dropped", o.logDropped.Load(),
+				"storage_dropped", o.logStorageDropped.Load(),
 				"queued", len(o.logQueue))
 		case <-checkpoint.C:
 			// WAL hygiene, gated: a passive checkpoint is a write-lock copy
@@ -340,7 +393,7 @@ func (o *Pipeline) RunSelfLogs(ctx context.Context, c *selflog.Collector) {
 // bypass the agent entirely: there is no TLogs hop, the writer is local.
 func (o *Pipeline) drainSelfLogs(c *selflog.Collector) {
 	recs := c.Drain(256)
-	if len(recs) == 0 {
+	if len(recs) == 0 || o.isStorageCritical() {
 		return
 	}
 	entries := make([]logstore.Entry, 0, len(recs))

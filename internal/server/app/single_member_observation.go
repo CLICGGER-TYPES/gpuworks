@@ -40,9 +40,13 @@ func (a *App) singleMemberObservation(r *memberRuntime) enrollmentObservation {
 	build := func() enrollment.ClusterBuildResponse {
 		return enrollment.ClusterBuildResponse{Build: a.clusterBuildString(), BusinessOpen: true}
 	}
+	var headroom func() *enrollment.ClusterStorageHeadroom
+	if r.headroom != nil {
+		headroom = r.headroom.enrollmentAnswer
+	}
 	return func(prepared http.Handler, requests *materialRequestTracker) http.Handler {
 		router := chi.NewRouter()
-		if err := registerMemberObservation(router, bundle, observed, requests, agents, cfg, log, generation, materials, build); err != nil {
+		if err := registerMemberObservation(router, bundle, observed, requests, agents, cfg, log, generation, materials, build, headroom); err != nil {
 			// A single member starts without them rather than not at all.
 			log.Error("member observation routes are not served: other members and the cluster's commands cannot ask this member", "err", err)
 			return prepared

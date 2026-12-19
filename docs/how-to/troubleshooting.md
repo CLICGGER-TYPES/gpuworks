@@ -1566,6 +1566,7 @@ leader 日志每 60 秒打印一行 `shm_broadcast.py … No available shared me
    磁盘满着时，控制台的「收集诊断信息」也写不进去，会在列表里显示为失败（`no space left on device`）。这时在 server 主机上执行 [`gpuworks support-bundle`](../reference/cli.md#gpuworks-support-bundle)，用 `--out` 指到另一块有空间的盘。包里的 `server/disk.json` 记录了这些目录所在文件系统的总量和剩余量，以及每个目录下各项的大小。`disk.json` 只列这些目录里的内容：剩余为 0、目录里的内容加起来却远小于总量时，占空间的是同一文件系统上的其他目录（例如同在根分区上的 `/var/log`），用 `du -xsh /*` 接着找。
 2. 清出空间后直接重试，不用重启 server。写失败期间 server 日志文件停写，记录仍写进 stderr（systemd 下即 `journalctl -u gpuworks`）。空间恢复后 30 秒内日志文件会续写，第一行是 `log file writes resumed`，带丢弃的条数（`dropped`）和停写的起点（`since`）。
 3. 不要在清出空间之前重启 server：剩余为 0 时 server 起不来，SQLite 连共享内存文件都建不了。这时退出原因 `msg="server exited"` 会在原错误后写明数据目录所在磁盘剩多少（`the disk holding the data directory … has 0 B free of …`）。清出空间后再启动即可。
+4. **控制面集群成员**：成员每 10 秒检查数据目录余量（低于 `16 MiB + 2 × S`、最小 144 MiB 为 `low`，低于 `8 MiB + S`、最小 72 MiB 为 `critical`，`S` 为最新快照大小且不低于 64 MiB）。leader 进入 `critical` 时会优先把领导权交给状态为 `ok` 的投票成员（5 分钟冷却）；若没有 `ok` 的投票成员可交，leader 会对管理接口写入返回 507 `SERVER_STORAGE_FULL`（推理、登录、agent 接入与读不受影响），并丢弃指标、读取并丢弃日志同时写入 `warn` 级缺口标记行。清理该成员的数据目录所在磁盘后，连续两次采样高于阈值即自动恢复，无需手动集群操作；若某个成员在两次采样之间写满导致数据库辅助程序退出，清理空间后由 systemd 服务单元拉起并自动追上。
 
 ## 忘记 admin 密码
 

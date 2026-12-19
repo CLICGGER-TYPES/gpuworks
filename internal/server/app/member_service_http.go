@@ -161,6 +161,7 @@ func (a *App) memberHealthAnswers() func(context.Context) dto.MemberAnswers {
 			converted := dto.MemberStorageStalls(*stalls)
 			answers.StorageStalls = &converted
 		}
+		answers.StorageHeadroom = runtime.storageHeadroomAnswer(a)
 		answers.MaterialDigests = a.materialDigestsAnswer()
 		answers.MaterialReplicas = a.materialReplicasAnswer()
 		answers.ProofRenewals = a.proofRenewalsAnswer()

@@ -104,6 +104,9 @@ type ClusterObservedMember struct {
 	// Stalls is its warning when the answer is ClusterStallsWarning.
 	StorageStalls ClusterStallsState
 	Stalls        *ClusterMemberStalls
+	// StorageHeadroom is this member's data directory headroom and
+	// member_storage_headroom diagnostics check (ADR 0109 decision 7).
+	StorageHeadroom *ClusterMemberStorageHeadroom `json:"storage_headroom,omitempty"`
 	// Materials is this member's visible data-tier material gaps and
 	// unstable trust-root files (ADR 0148 decisions 3 and 6); nil while
 	// none exist or unknown. It does not affect readiness or fault tolerance.
@@ -193,6 +196,20 @@ type ClusterMemberStalls struct {
 	Code   string
 	Params messages.ClusterStalls
 	Since  time.Time
+}
+
+// ClusterMemberStorageHeadroom is one member's data directory storage
+// headroom and member_storage_headroom check outcome (ADR 0109 decision 7).
+type ClusterMemberStorageHeadroom struct {
+	Level          string    `json:"level"`
+	AvailableBytes int64     `json:"available_bytes"`
+	TotalBytes     int64     `json:"total_bytes"`
+	RequiredBytes  int64     `json:"required_bytes"`
+	CriticalBytes  int64     `json:"critical_bytes"`
+	SampledAt      time.Time `json:"sampled_at"`
+	CheckID        string    `json:"check_id"`
+	CheckStatus    string    `json:"check_status"`
+	CheckCode      string    `json:"check_code"`
 }
 
 // ClusterMemberMaterials is one member's visible data-tier material gaps and

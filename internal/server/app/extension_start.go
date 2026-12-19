@@ -179,6 +179,9 @@ func startExtensions(cfg Config, a *App, master string, deps *api.Deps) (err err
 	if deps.Extensions, err = set.apiDeps(); err != nil {
 		return err
 	}
+	if b := a.storageHeadroomBannerSource(); b != nil {
+		deps.Extensions.Banners = append(deps.Extensions.Banners, b)
+	}
 	if set.state.Load() != nil {
 		deps.Extensions.CountLimits = countLimitsView{a.countLimits()}
 	}

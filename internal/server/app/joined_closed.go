@@ -69,7 +69,7 @@ func (a *App) prepareClosedFactsListener(bundle *enrollmentBundle) error {
 	if strings.TrimSpace(bundle.info.ListenAddress) == "" || strings.TrimSpace(bundle.info.PublicURL) == "" {
 		return nil
 	}
-	server, err := newClosedFactsEnrollmentServerWithBuild(bundle, a.joinedRaft, a.cfg, a.log, a.businessHTTP.upgradeHold(), a.generationWatch(), a.memberBuildObservation)
+	server, err := newClosedFactsEnrollmentServerWithBuild(bundle, a.joinedRaft, a.cfg, a.log, a.businessHTTP.upgradeHold(), a.generationWatch(), a.headroomObservation(), a.memberBuildObservation)
 	if err != nil {
 		return err
 	}
@@ -213,7 +213,11 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 	}
 	if a.joinedRaft != nil {
 		materials := func() *enrollment.ClusterMemberMaterials { return a.memberMaterialsObservation(time.Now()) }
-		if err := registerMemberObservation(router, bundle, a.joinedRaft, requests, a.heldAgentConnections, a.cfg, log, a.generationWatch(), materials, a.memberBuildObservation); err != nil {
+		var headroom func() *enrollment.ClusterStorageHeadroom
+		if rt, ok := a.ha.(*memberRuntime); ok && rt.headroom != nil {
+			headroom = rt.headroom.enrollmentAnswer
+		}
+		if err := registerMemberObservation(router, bundle, a.joinedRaft, requests, a.heldAgentConnections, a.cfg, log, a.generationWatch(), materials, a.memberBuildObservation, headroom); err != nil {
 			return err
 		}
 	} else {

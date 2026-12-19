@@ -155,6 +155,7 @@ flowchart LR
   | `sessions_not_routable`、`target_not_current` | 成员不能接收会话调用，或它的目标版本不是当前版本 |
   | `no_known_leader`、`not_the_leader`、`leader_unreachable` | 最近几秒没有观察到 leader，或本成员的数据库节点判定失去多数（这时也出现在 `/api/v1/readyz`）；转来的请求到了不是 leader 的成员；转给 leader 失败，或到 leader 的成员通道被判定不通（这时也出现在 `/api/v1/readyz`） |
   | `clock_skew` | 本成员的时钟与 leader 相差超过 30 秒（产品码 `CLUSTER_CLOCK_SKEW`，也出现在 `/api/v1/readyz`），回到 5 秒以内后自动恢复 |
+  | `storage_full` | 本成员是 leader、数据目录余量为 `critical` 且没有 `ok` 的投票成员可交出领导权时，管理接口的写入（`business_write`）回 507 `SERVER_STORAGE_FULL`；读、推理（`/v1`）、登录（`/api/v1/auth/`）、agent 接入与 `/api/v1/readyz` 照常 |
   | `forward_peer_unidentified`、`forward_not_ready`、`forward_peer_undecided`、`forward_peer_not_admitted` | leader 一侧：转发方没有成员证书；成员通道未就绪；对转发方的资格得不到答复；转发方未被接纳（403） |
   | `stopping` | server 进程，或接纳这个请求的业务代际，正在停止；不计入 `business_refusals`，因为回答它的进程或代际正在离开，之后没有人读这个计数 |
   | `proof_headroom`、`request_deadline` | 只出现在 `/api/v1/readyz`：资格确认的剩余时间少于就绪余量（成员快要停止接纳）；后台的业务库读取超过了档位的时限 |
@@ -172,6 +173,7 @@ flowchart LR
   | `member_absent`、`own_origin_changed`、`origin_registered` | 成员不在观察到的成员名单里；成员的登记地址与已登记的不一致；有成员登记了变化后的地址 |
   | `material_probe_rejected`、`material_startup_rejected`、`material_check_rejected`、`material_pass_rejected` | 信任根档关键文件的检查得到了否定结论：对已发布清单的探测、启动后的第一轮同步、对已安装文件的定期检查、一轮同步 |
   | `other` | 表中没有的原因 |
+- **成员数据目录余量与提前交出 leader**（[ADR 0109](../adr/0109-member-serving-state.md) 决策 7）：每个成员每 10 秒对数据目录做一次 `statfs` 并查看 Raft 目录里最新快照文件的大小 `S`（下限 64 MiB）。可用空间低于 `16 MiB + 2 × S`（最小 144 MiB）为 `low`，低于 `8 MiB + S`（最小 72 MiB）为 `critical`；回到更好的级别需要连续两次采样都高于阈值。级别变化时在边沿记一行日志（码 `MEMBER_STORAGE_LOW` 或 `MEMBER_STORAGE_CRITICAL`），带令牌的 `/api/v1/healthz` 的 `storage_headroom`（含诊断检查 `member_storage_headroom`：`ok` 为 `pass`、`low` 为 `warn`、`critical` 为 `fail`）与 `cluster-status` 的 `Storage headroom` 一节给出同一级别；leader 每 30 秒经成员通道提问其他成员的级别并向平台管理员显示控制台横幅。余量不进 `/api/v1/readyz`（`critical` 的 follower 仍可跟随并在空间释放后追上）。leader 进入 `critical` 且维护阶段为 `serving` 时，交接前再次向候选投票成员核对级别，向仍为 `ok` 的投票成员交出领导权（与存储停顿交接共用 5 分钟冷却）；没有 `ok` 的投票成员可交时，leader 继续领导，在此期间对 `business_write` 回 507 `SERVER_STORAGE_FULL`（`X-Gpuworks-Refusal: storage_full`），推理、登录、agent 接入与读照常，同时丢弃并计数指标、照常读取并丢弃日志并按实例与来源周期写入 `warn` 级缺口标记行（`gpuworks: N log lines from <起> to <止> were dropped: member storage critical`），级别回到 `low` 或 `ok` 后自动恢复。
 - **存储短暂卡顿**：
 
 ```mermaid

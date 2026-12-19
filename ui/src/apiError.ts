@@ -174,6 +174,11 @@ export function apiErrorText(t: APIErrorTranslator, error: unknown): string {
   if (error.code === "SERVER_STORAGE_FULL" && typeof params.path === "string" && typeof params.available_bytes === "number" && typeof params.total_bytes === "number") {
     return t("serverStorageFull.at", { path: params.path, available: formatBytes(params.available_bytes), total: formatBytes(params.total_bytes), defaultValue: error.fallback || error.code });
   }
+  if (error.code === "MEMBER_STORAGE_LOW" || error.code === "MEMBER_STORAGE_CRITICAL") {
+    if (typeof params.available_bytes === "number") params.available_bytes = formatBytes(params.available_bytes);
+    if (typeof params.total_bytes === "number") params.total_bytes = formatBytes(params.total_bytes);
+    if (typeof params.required_bytes === "number") params.required_bytes = formatBytes(params.required_bytes);
+  }
   if (error.code === "SLEEP_WAKE_IN_FLIGHT" && (typeof params.waited_sec === "number" || typeof params.limit_sec === "number")) {
     // How long the wake has been in flight, when the server could tell, and
     // how long the server lets a wake take before it no longer holds the

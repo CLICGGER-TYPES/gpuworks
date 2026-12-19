@@ -84,6 +84,14 @@ test("a dataset too large for a benchmark states its size and the limit in MiB",
   assert.equal(apiErrorText(t, error), "apiError.BENCHMARK_DATASET_TOO_LARGE|21.3 MiB|14.8 MiB|400000");
 });
 
+test("member storage headroom codes format byte counts", () => {
+  const t = (key: string, options: Record<string, unknown>) => `${key}|${options.member ?? ""}|${options.available_bytes ?? ""}|${options.total_bytes ?? ""}|${options.required_bytes ?? ""}`;
+  const low = new APIError("MEMBER_STORAGE_LOW", { member: 2, available_bytes: 100 << 20, total_bytes: 500 << 20, required_bytes: 144 << 20 }, "low", 200);
+  assert.equal(apiErrorText(t, low), "apiError.MEMBER_STORAGE_LOW|2|100.0 MiB|500.0 MiB|144.0 MiB");
+  const crit = new APIError("MEMBER_STORAGE_CRITICAL", { member: 1, available_bytes: 50 << 20, total_bytes: 500 << 20, required_bytes: 144 << 20 }, "critical", 200);
+  assert.equal(apiErrorText(t, crit), "apiError.MEMBER_STORAGE_CRITICAL|1|50.0 MiB|500.0 MiB|144.0 MiB");
+});
+
 // Argument text the parser refused says why in the reader's language: the
 // server sends a typed reason with the English detail as the fallback
 // (GWKS-635).

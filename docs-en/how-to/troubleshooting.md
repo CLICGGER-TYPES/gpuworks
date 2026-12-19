@@ -1564,6 +1564,7 @@ Not every write fails once the disk fills: SQLite first uses up the space it alr
    While the disk is full, the console's "Collect diagnostics" cannot write either, and the list shows the collection as failed (`no space left on device`). Run [`gpuworks support-bundle`](../reference/cli.md#gpuworks-support-bundle) on the server host instead, with `--out` on another disk that has room. `server/disk.json` in it records the size and free space of these directories' filesystems, and the size of each entry in every directory. `disk.json` lists only what these directories hold: when free space is 0 but their contents add up to far less than the size, the space is taken by another directory on the same filesystem (such as `/var/log` on the same root partition); keep looking with `du -xsh /*`.
 2. Retry once space is freed; the server does not need a restart. While writes fail, the server log file stops, and records still go to stderr (`journalctl -u gpuworks` under systemd). Within 30 seconds of space coming back the log file resumes, starting with a `log file writes resumed` line that carries the number of records dropped (`dropped`) and when writing stopped (`since`).
 3. Do not restart the server before freeing space: with 0 bytes free it cannot start, since SQLite cannot even create its shared-memory file. The exit reason, `msg="server exited"`, then adds to the original error how much the data directory's disk has left (`the disk holding the data directory … has 0 B free of …`). Start it again once there is room.
+4. **Control-plane cluster members**: each member samples its data directory headroom every 10 seconds (`low` below `16 MiB + 2 × S`, at least 144 MiB; `critical` below `8 MiB + S`, at least 72 MiB, where `S` is the newest snapshot size floored at 64 MiB). When the leader reaches `critical`, it hands leadership to a voter at level `ok` (with a 5-minute cooldown); if no `ok` voter is available, the leader refuses management-API writes with HTTP 507 `SERVER_STORAGE_FULL` (while inference, sign-in, agent connections and reads continue), drops and counts metrics, and keeps reading and drops logs while writing `warn` gap markers. After freeing space on that member's disk, two consecutive samples above the threshold recover automatically without manual cluster actions; if a member fills between samples and its database helper exits, freeing space lets systemd restart it and catch up.
 
 ## Forgotten Admin Password
 
@@ -1815,7 +1816,7 @@ When filing an issue or asking for help, attach a [diagnostics archive](#无法�
 
 <!-- translation-source-sha256: 3b9bd45c354e3073dc0f5409212c860a80f62f127a30e9819da2c6a8338d6430 ## Reverse Proxy Batches Streaming Output or Truncates Long Requests -->
 
-<!-- translation-source-sha256: 81e18958b5bcfae45dda667e516faaf018d2cb221db969636794a3ff6ac384e8 ## An Operation Reports "The Server Host's Disk Is Full" -->
+<!-- translation-source-sha256: dfe9143f7badc36cca911e7978ae45f0f1fc7c61adf48041566546ecc9693e9f ## An Operation Reports "The Server Host's Disk Is Full" -->
 
 <!-- translation-source-sha256: b0834e1bb1b00d344ab133dd87553f7399555d48589d4f1005833f1b338f7d74 ## Forgotten Admin Password -->
 
