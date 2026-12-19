@@ -131,14 +131,23 @@ func askPeersForContact(ctx context.Context, members []store.ClusterTransportMem
 	return askPeerListForContact(ctx, peers, need, client)
 }
 
+// peerContactQuorumGrace bounds how long askPeerListForContact waits for
+// remaining peers after enough peers have already answered to form a majority.
+// This lets fast peers finish without letting a silent or dead follower stall
+// the proof slot for the entire retry interval.
+var peerContactQuorumGrace = 200 * time.Millisecond
+
 func askPeerListForContact(ctx context.Context, peers []store.ClusterTransportMember, need int, client func(store.ClusterTransportMember) (*http.Client, error)) (bool, []string) {
+	askCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var mu sync.Mutex
 	answered := 0
 	var failures []string
+	var grace *time.Timer
 	var asks sync.WaitGroup
 	for _, peer := range peers {
 		asks.Go(func() {
-			err := askPeer(ctx, peer, client)
+			err := askPeer(askCtx, peer, client)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -146,10 +155,21 @@ func askPeerListForContact(ctx context.Context, peers []store.ClusterTransportMe
 				return
 			}
 			answered++
+			if answered >= need && grace == nil && peerContactQuorumGrace > 0 {
+				grace = time.AfterFunc(peerContactQuorumGrace, cancel)
+			} else if answered >= need && peerContactQuorumGrace <= 0 {
+				cancel()
+			}
 		})
 	}
 	asks.Wait()
-	return answered >= need, failures
+	mu.Lock()
+	if grace != nil {
+		grace.Stop()
+	}
+	ok := answered >= need
+	mu.Unlock()
+	return ok, failures
 }
 
 // askPeer returns nil when the peer gave any HTTP answer.

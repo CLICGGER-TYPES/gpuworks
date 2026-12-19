@@ -215,7 +215,11 @@ func superviseTerms(ctx context.Context, held bool, observe func(context.Context
 			if cancel != nil || held {
 				held = false
 				named = time.Time{}
-				log.Info("stopping controller after local scheduling role lost")
+				if err != nil {
+					log.Info("stopping controller after local scheduling role lost", "reason", "observation_failed", "err", err)
+				} else {
+					log.Info("stopping controller after local scheduling role lost", "reason", "not_leader")
+				}
 				if cancel != nil {
 					drain()
 				}
