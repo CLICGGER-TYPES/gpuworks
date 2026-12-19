@@ -358,9 +358,13 @@ func TestABusyLaneCutDuringAPingIsJudgedATimeoutAfterTheCut(t *testing.T) {
 	clock := newLivenessClock()
 	l := newStalledLegLane(t, clock) // the agent reads nothing, so no pong
 	l.attach()
-	ofLane := func(k *livenessTick) bool { return k.s == l.s && k.checked == l.lane && k.check == checkCurrentLane }
-	clock.await(t, ofLane, "the first ping").fire()
-	pending := clock.await(t, ofLane, "the outstanding ping's first timer")
+	ofLane := func(wait livenessWait) func(*livenessTick) bool {
+		return func(k *livenessTick) bool {
+			return k.s == l.s && k.checked == l.lane && k.check == checkCurrentLane && k.wait == wait
+		}
+	}
+	clock.await(t, ofLane(livenessWaitPing), "the first ping").fire()
+	pending := clock.await(t, ofLane(livenessWaitAnswer), "the outstanding ping's first timer")
 	atPing := l.activity.read.Load()
 
 	// The agent's side sends after the ping.
@@ -393,7 +397,7 @@ func TestABusyLaneCutDuringAPingIsJudgedATimeoutAfterTheCut(t *testing.T) {
 		}
 		fired := pending
 		fired.fire()
-		pending = nextTimerOrClose(t, clock, func(k *livenessTick) bool { return ofLane(k) && k != fired }, l.lane.IsClosed)
+		pending = nextTimerOrClose(t, clock, func(k *livenessTick) bool { return ofLane(livenessWaitAnswer)(k) && k != fired }, l.lane.IsClosed)
 	}
 	if after < limit {
 		t.Fatalf("the lane closed %s (timer time) after the ping: the bytes after it should have restarted the timeout at the first sample", after)

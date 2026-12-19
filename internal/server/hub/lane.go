@@ -196,6 +196,7 @@ func (s *Session) attachDataVia(data *yamux.Session, via laneVia) {
 	s.recordLaneLocked(data)
 	rec := s.lanes[data]
 	rec.viaMemberRoute = viaMemberRoute
+	rec.activity = via.activity
 	var current chan struct{}
 	if (viaMemberRoute || via.checkedDirect) && rec.current == nil {
 		current = make(chan struct{})

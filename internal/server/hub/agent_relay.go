@@ -149,7 +149,7 @@ func (r *AgentRelay) ServeWS(w http.ResponseWriter, req *http.Request, remote st
 	if err != nil {
 		return
 	}
-	netConn := wsconn.Wrap(websocket.NetConn(context.Background(), c, websocket.MessageBinary))
+	netConn := wsconn.WrapCloseNow(websocket.NetConn(context.Background(), c, websocket.MessageBinary), c.CloseNow)
 	defer func() { _ = netConn.Close() }()
 	// Interrupt handshakes (AcceptStream / relayLine) before r.conns registers a.
 	if r.closing != nil {
