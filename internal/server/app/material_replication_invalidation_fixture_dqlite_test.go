@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -126,30 +127,14 @@ func newReplicationInvalidationFixture(t *testing.T, ctx context.Context, interc
 			}
 		}
 	}
-	for {
-		members, err := f.databases[0].Members(ctx)
-		if err == nil && len(members) == 3 && slices.ContainsFunc(members, func(m cluster.Member) bool { return m.Role == "voter" }) {
-			voters := 0
-			for _, m := range members {
-				if m.Role == "voter" {
-					voters++
-				}
-			}
-			if voters == 3 {
-				break
-			}
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
+	waitForAllVoters(t, ctx, f.databases)
 	for i, db := range f.databases {
-		st, err := store.OpenJoinedMemberStore(ctx, db, bus.New())
-		if err != nil {
-			t.Fatal(err)
-		}
+		var st *store.Store
+		retryClusterSetup(t, ctx, fmt.Sprintf("open joined store %d", i), func() error {
+			var openErr error
+			st, openErr = store.OpenJoinedMemberStore(ctx, db, bus.New())
+			return openErr
+		})
 		f.stores = append(f.stores, st)
 		pair, err := tls.X509KeyPair(append(bytes.Clone(certificates[i]), ca...), privateKeys[i])
 		if err != nil {
@@ -182,9 +167,9 @@ func newReplicationInvalidationFixture(t *testing.T, ctx context.Context, interc
 		t.Cleanup(server.Close)
 		bundle.info.PublicURL = server.URL
 		bundle.info.ListenAddress = server.Listener.Addr().String()
-		if err := st.SetClusterEnrollmentOriginForVerifiedKey(ctx, expected, f.keys[i], server.URL); err != nil {
-			t.Fatal(err)
-		}
+		retryClusterSetup(t, ctx, fmt.Sprintf("set enrollment origin %d", i), func() error {
+			return st.SetClusterEnrollmentOriginForVerifiedKey(ctx, expected, f.keys[i], server.URL)
+		})
 	}
 	master, override := []byte("shared tiny master"), []byte("tiny agent override")
 	for i, receiver := range f.receivers {

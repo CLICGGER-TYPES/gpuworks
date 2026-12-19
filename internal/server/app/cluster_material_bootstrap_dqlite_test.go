@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net"
 	"net/http"
@@ -24,7 +25,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
-	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/testport"
 )
@@ -152,30 +152,14 @@ func newAliasBootstrapMaterialFixture(t *testing.T, ctx context.Context, hosts [
 			}
 		}
 	}
-	for {
-		members, err := f.databases[0].Members(ctx)
-		if err == nil && len(members) == 3 && slices.ContainsFunc(members, func(m cluster.Member) bool { return m.Role == "voter" }) {
-			voters := 0
-			for _, m := range members {
-				if m.Role == "voter" {
-					voters++
-				}
-			}
-			if voters == 3 {
-				break
-			}
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
+	waitForAllVoters(t, ctx, f.databases)
 	for i, db := range f.databases {
-		st, err := store.OpenJoinedMemberStore(ctx, db, bus.New())
-		if err != nil {
-			t.Fatal(err)
-		}
+		var st *store.Store
+		retryClusterSetup(t, ctx, fmt.Sprintf("open joined store %d", i), func() error {
+			var openErr error
+			st, openErr = store.OpenJoinedMemberStore(ctx, db, bus.New())
+			return openErr
+		})
 		f.stores = append(f.stores, st)
 		pair, err := tls.X509KeyPair(append(bytes.Clone(certificates[i]), ca...), privateKeys[i])
 		if err != nil {
@@ -225,9 +209,9 @@ func newAliasBootstrapMaterialFixture(t *testing.T, ctx context.Context, hosts [
 		t.Cleanup(server.Close)
 		bundle.info.PublicURL = server.URL
 		bundle.info.ListenAddress = server.Listener.Addr().String()
-		if err := st.SetClusterEnrollmentOriginForVerifiedKey(ctx, expected, f.keys[i], server.URL); err != nil {
-			t.Fatal(err)
-		}
+		retryClusterSetup(t, ctx, fmt.Sprintf("set enrollment origin %d", i), func() error {
+			return st.SetClusterEnrollmentOriginForVerifiedKey(ctx, expected, f.keys[i], server.URL)
+		})
 	}
 	master, override := []byte("shared tiny master"), []byte("tiny agent override")
 	for i, receiver := range f.receivers {
@@ -513,36 +497,4 @@ func TestNativeClusterMaterialBootstrapActualInstalledPeersAndClosedSnapshots(t 
 			t.Fatalf("actual HTTPS cancellation lost: err=%v HTTP=%d", err, f.requests.Load()-requests)
 		}
 	})
-}
-
-// publishSetupManifests runs each member's first material pass, the setup
-// of a test that starts from published manifests. While the fixture
-// promotes its members to voters, the leader can stall long enough that a
-// receiver's check stops before a verdict; its 503 says so with a code, and
-// the pass then finds too few members verified. The loop's next pass
-// completes it, so setup retries such an answer, and nothing else
-// (GWKS-860).
-func publishSetupManifests(t *testing.T, members int, pass func(i int) error) {
-	t.Helper()
-	for i := range members {
-		var err error
-		for try := 1; try <= 3; try++ {
-			if err = pass(i); err == nil || !setupPublicationUnanswered(err) {
-				break
-			}
-			t.Logf("initial publication of member %d, try %d: no verdict, retrying: %v", i, try, err)
-		}
-		if err != nil {
-			t.Fatalf("initial publication of member %d: %v", i, err)
-		}
-	}
-}
-
-// setupPublicationUnanswered reports a setup pass that ended without a
-// verdict: a receiver answered MATERIAL_MANIFEST_INTERRUPTED, or refused
-// before it inspected anything, or the pass found too few members verified
-// because members answered so. A refusal about bytes, identity or the
-// manifest is a verdict and fails the test at once.
-func setupPublicationUnanswered(err error) bool {
-	return materialManifestRefusalCode(err) == messages.ErrorMaterialManifestInterrupted || peerUnreachable(err) || errors.Is(err, store.ErrMaterialManifestNoMajority)
 }

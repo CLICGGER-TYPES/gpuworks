@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -208,30 +209,16 @@ func newBackupDataTierClusterFixture(t *testing.T, ctx context.Context) *backupD
 		}
 	}
 
-	for {
-		members, err := f.databases[0].Members(ctx)
-		voters := 0
-		for _, m := range members {
-			if m.Role == "voter" {
-				voters++
-			}
-		}
-		if err == nil && len(members) == 3 && voters == 3 {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
+	waitForAllVoters(t, ctx, f.databases)
 
 	master := []byte("shared cluster backup master key")
 	for i, db := range f.databases {
-		st, err := store.OpenJoinedMemberStore(ctx, db, bus.New())
-		if err != nil {
-			t.Fatal(err)
-		}
+		var st *store.Store
+		retryClusterSetup(t, ctx, fmt.Sprintf("open joined store %d", i), func() error {
+			var openErr error
+			st, openErr = store.OpenJoinedMemberStore(ctx, db, bus.New())
+			return openErr
+		})
 		f.stores = append(f.stores, st)
 
 		pair, err := tls.X509KeyPair(append(bytes.Clone(certificates[i]), ca...), privateKeys[i])
@@ -300,9 +287,9 @@ func newBackupDataTierClusterFixture(t *testing.T, ctx context.Context) *backupD
 
 		bundle.info.PublicURL = server.URL
 		bundle.info.ListenAddress = server.Listener.Addr().String()
-		if err := st.SetClusterEnrollmentOriginForVerifiedKey(ctx, expected, f.keys[i], server.URL); err != nil {
-			t.Fatal(err)
-		}
+		retryClusterSetup(t, ctx, fmt.Sprintf("set enrollment origin %d", i), func() error {
+			return st.SetClusterEnrollmentOriginForVerifiedKey(ctx, expected, f.keys[i], server.URL)
+		})
 
 		if err := os.WriteFile(filepath.Join(f.dataDirs[i], "master.key"), master, 0o600); err != nil {
 			t.Fatal(err)

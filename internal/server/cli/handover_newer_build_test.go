@@ -14,6 +14,14 @@ import (
 // it does for a release with migrations.
 const handoverNewerBuildEnv = "GPUWORKS_HANDOVER_NEWER_BUILD"
 
+// handoverIgnoreSIGXFSZEnv makes a serve child ignore SIGXFSZ (SIG_IGN) before
+// spawning its database helper. Linux preserves SIG_IGN across execve and Go's
+// runtime records it as the forwarded disposition for C threads, so lowering
+// the helper's RLIMIT_FSIZE in E8 turns writes past the limit into EFBIG
+// (reported by Raft as out-of-space) and drives HelperExitLocalWriteFailed
+// (exit 75) instead of a SIGXFSZ core dump (GWKS-1066).
+const handoverIgnoreSIGXFSZEnv = "GPUWORKS_HANDOVER_IGNORE_SIGXFSZ"
+
 func handoverNewerBuild() app.Extensions {
 	return app.Extensions{Modules: []app.Module{handoverMigrationModule{}}}
 }
