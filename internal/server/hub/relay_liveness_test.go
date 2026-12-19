@@ -271,19 +271,19 @@ func TestLeaderEndsARelayedSessionWhoseMemberRouteStopsCarrying(t *testing.T) {
 	c.startAgent()
 	old, oldLane := c.session(nil)
 	phase("session with its lane")
-	ctrlTick := func(d int64) func(*livenessTick) bool {
+	ctrlTick := func(wait livenessWait, d int64) func(*livenessTick) bool {
 		return func(k *livenessTick) bool {
-			return k.s == old && k.checked == old.ysess && k.check == checkRelayedSession && k.d == time.Duration(d)
+			return k.s == old && k.checked == old.ysess && k.check == checkRelayedSession && k.wait == wait && k.d == time.Duration(d)
 		}
 	}
 
 	// Healthy: the relay answers, and the check only waits for the next round.
 	// Without the leader's own check no timer is ever asked for: the await
 	// fails naming the missing check rather than a later symptom.
-	first := c.clock.await(t, ctrlTick(livenessPingInterval.Load()), "the leader's liveness check of the relayed session (watchRelay never started)")
+	first := c.clock.await(t, ctrlTick(livenessWaitPing, livenessPingInterval.Load()), "the leader's liveness check of the relayed session (watchRelay never started)")
 	first.fire()
 	c.clock.await(t, func(k *livenessTick) bool {
-		return ctrlTick(livenessPingInterval.Load())(k) && k != first
+		return ctrlTick(livenessWaitPing, livenessPingInterval.Load())(k) && k != first
 	}, "the round after an answered ping")
 	if old.isClosed() {
 		t.Fatalf("a relayed session whose pings are answered ended: %s", old.endedFor())
@@ -294,9 +294,9 @@ func TestLeaderEndsARelayedSessionWhoseMemberRouteStopsCarrying(t *testing.T) {
 
 	phase("healthy round checked, tunnel in flight")
 	c.f.hole.setCut(true)
-	interval := c.clock.await(t, ctrlTick(livenessPingInterval.Load()), "the next ping after the cut")
+	interval := c.clock.await(t, ctrlTick(livenessWaitPing, livenessPingInterval.Load()), "the next ping after the cut")
 	interval.fire()
-	timeout := c.clock.await(t, ctrlTick(livenessPingTimeout.Load()), "the unanswered ping's deadline")
+	timeout := c.clock.await(t, ctrlTick(livenessWaitAnswer, livenessPingTimeout.Load()), "the unanswered ping's deadline")
 	if bound := interval.d + timeout.d; bound > 4*time.Second {
 		t.Fatalf("a relayed session is judged after %s without an answer, want at most 4s", bound)
 	}
@@ -392,16 +392,16 @@ func TestRetiringLaneOnACutMemberRouteClosesWhenItStopsAnswering(t *testing.T) {
 	if got := old.endedFor(); got != retireSessionReplaced {
 		t.Fatalf("the old session ended as %q, want %q", got, retireSessionReplaced)
 	}
-	laneTick := func(d int64) func(*livenessTick) bool {
+	laneTick := func(wait livenessWait, d int64) func(*livenessTick) bool {
 		return func(k *livenessTick) bool {
-			return k.s == old && k.checked == oldLane && k.check == checkRetiringLane && k.d == time.Duration(d)
+			return k.s == old && k.checked == oldLane && k.check == checkRetiringLane && k.wait == wait && k.d == time.Duration(d)
 		}
 	}
-	c.clock.await(t, laneTick(livenessPingInterval.Load()), "the retiring lane's first ping").fire()
+	c.clock.await(t, laneTick(livenessWaitPing, livenessPingInterval.Load()), "the retiring lane's first ping").fire()
 	if oldLane.IsClosed() {
 		t.Fatal("the retiring lane closed before its ping went unanswered")
 	}
-	c.clock.await(t, laneTick(livenessPingTimeout.Load()), "the retiring lane's unanswered ping").fire()
+	c.clock.await(t, laneTick(livenessWaitAnswer, livenessPingTimeout.Load()), "the retiring lane's unanswered ping").fire()
 
 	if err := tunnelError(t, inFlight); !errors.Is(err, ErrDataLaneUnavailable) {
 		t.Fatalf("the tunnel on the retiring lane failed with %v, want ErrDataLaneUnavailable", err)
@@ -429,12 +429,13 @@ type livenessClock struct {
 }
 
 // livenessTick is one timer a check asked for: the session, the yamux
-// session it checks and the duration.
+// session it checks, the wait phase, and the duration.
 type livenessTick struct {
 	clock   *livenessClock
 	s       *Session
 	checked *yamux.Session
 	check   livenessCheck
+	wait    livenessWait
 	d       time.Duration
 	c       chan time.Time
 }
@@ -443,8 +444,8 @@ func newLivenessClock() *livenessClock {
 	return &livenessClock{added: make(chan struct{}), asked: map[*yamux.Session]int{}}
 }
 
-func (k *livenessClock) after(s *Session, checked *yamux.Session, check livenessCheck, d time.Duration) (<-chan time.Time, func() bool) {
-	tick := &livenessTick{clock: k, s: s, checked: checked, check: check, d: d, c: make(chan time.Time, 1)}
+func (k *livenessClock) after(s *Session, checked *yamux.Session, check livenessCheck, wait livenessWait, d time.Duration) (<-chan time.Time, func() bool) {
+	tick := &livenessTick{clock: k, s: s, checked: checked, check: check, wait: wait, d: d, c: make(chan time.Time, 1)}
 	k.mu.Lock()
 	k.asked[checked]++
 	if k.lapse != nil && k.lapse(tick) {

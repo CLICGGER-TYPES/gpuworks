@@ -96,16 +96,16 @@ func closesADirectDataLane(t *testing.T, ctrl func(c *routeCut) http.HandlerFunc
 	if sess.path.memberRoute != relayed {
 		t.Fatalf("the session reached the leader over the member route: %t, want %t", sess.path.memberRoute, relayed)
 	}
-	laneTick := func(d int64) func(*livenessTick) bool {
+	laneTick := func(wait livenessWait, d int64) func(*livenessTick) bool {
 		return func(k *livenessTick) bool {
-			return k.s == sess && k.checked == lane && k.check == checkDirectLane && k.d == time.Duration(d)
+			return k.s == sess && k.checked == lane && k.check == checkDirectLane && k.wait == wait && k.d == time.Duration(d)
 		}
 	}
 
-	first := c.clock.await(t, laneTick(livenessPingInterval.Load()), "the check of a direct data lane on a cluster member")
+	first := c.clock.await(t, laneTick(livenessWaitPing, livenessPingInterval.Load()), "the check of a direct data lane on a cluster member")
 	first.fire()
 	c.clock.await(t, func(k *livenessTick) bool {
-		return laneTick(livenessPingInterval.Load())(k) && k != first
+		return laneTick(livenessWaitPing, livenessPingInterval.Load())(k) && k != first
 	}, "the round after an answered ping")
 	if lane.IsClosed() {
 		t.Fatal("a direct data lane whose pings are answered was closed")
@@ -115,7 +115,7 @@ func closesADirectDataLane(t *testing.T, ctrl func(c *routeCut) http.HandlerFunc
 	inFlight := c.request(engine)
 
 	link.cutDataLanes()
-	interval := c.clock.await(t, laneTick(livenessPingInterval.Load()), "the next ping after the cut")
+	interval := c.clock.await(t, laneTick(livenessWaitPing, livenessPingInterval.Load()), "the next ping after the cut")
 	fired := fireUnansweredLaneSamples(t, c.clock, sess, lane, checkDirectLane, interval, nil)
 
 	if err := tunnelError(t, inFlight); !errors.Is(err, ErrDataLaneUnavailable) {

@@ -38,21 +38,21 @@ func TestLeaderClosesARelayedDataLaneWhoseMemberRouteStopsCarrying(t *testing.T)
 	c.dataVia.Store(c.f)
 	c.startAgent()
 	sess, lane := c.session(nil)
-	laneTick := func(d int64) func(*livenessTick) bool {
+	laneTick := func(wait livenessWait, d int64) func(*livenessTick) bool {
 		return func(k *livenessTick) bool {
 			// Only the current lane's check pings it: the lane never retires
 			// here.
-			return k.s == sess && k.checked == lane && k.d == time.Duration(d)
+			return k.s == sess && k.checked == lane && k.check == checkCurrentLane && k.wait == wait && k.d == time.Duration(d)
 		}
 	}
 
 	// Healthy: the lane answers, and the check only waits for the next
 	// round. Without the leader's check of the current lane no timer is
 	// asked for, and the await names the missing check.
-	first := c.clock.await(t, laneTick(livenessPingInterval.Load()), "the leader's liveness check of the relayed current data lane")
+	first := c.clock.await(t, laneTick(livenessWaitPing, livenessPingInterval.Load()), "the leader's liveness check of the relayed current data lane")
 	first.fire()
 	c.clock.await(t, func(k *livenessTick) bool {
-		return laneTick(livenessPingInterval.Load())(k) && k != first
+		return laneTick(livenessWaitPing, livenessPingInterval.Load())(k) && k != first
 	}, "the round after an answered ping")
 	if lane.IsClosed() {
 		t.Fatal("a relayed data lane whose pings are answered was closed")
@@ -62,7 +62,7 @@ func TestLeaderClosesARelayedDataLaneWhoseMemberRouteStopsCarrying(t *testing.T)
 	inFlight := c.request(engine)
 
 	c.f.hole.setCut(true)
-	interval := c.clock.await(t, laneTick(livenessPingInterval.Load()), "the next ping after the cut")
+	interval := c.clock.await(t, laneTick(livenessWaitPing, livenessPingInterval.Load()), "the next ping after the cut")
 	// The agent's next lane reaches the leader through G: the entry hands
 	// it to a member that carries (here G; in the field, another pick of
 	// the entry or the same member after its own verdict).
@@ -166,7 +166,7 @@ func fireUnansweredLaneSamples(t *testing.T, clock *livenessClock, sess *Session
 	timeout := time.Duration(livenessPingTimeout.Load())
 	sampleMatch := func(prev *livenessTick) func(*livenessTick) bool {
 		return func(k *livenessTick) bool {
-			return k.s == sess && k.checked == lane && k.check == check && k != prev && k.d <= time.Duration(livenessSampleInterval.Load())
+			return k.s == sess && k.checked == lane && k.check == check && k.wait == livenessWaitAnswer && k != prev && k.d <= time.Duration(livenessSampleInterval.Load())
 		}
 	}
 	elapsed := interval.d
@@ -264,17 +264,17 @@ func newSilentLane(t *testing.T, activity *laneActivity, via laneVia, check live
 	return &silentRelayedLane{s: s, lane: lane, activity: activity, agentRaw: agentRaw, clock: clock, check: check}
 }
 
-func (l *silentRelayedLane) tick(d int64) func(*livenessTick) bool {
+func (l *silentRelayedLane) tick(wait livenessWait, d int64) func(*livenessTick) bool {
 	return func(k *livenessTick) bool {
-		return k.s == l.s && k.checked == l.lane && k.check == l.check && k.d == time.Duration(d)
+		return k.s == l.s && k.checked == l.lane && k.check == l.check && k.wait == wait && k.d == time.Duration(d)
 	}
 }
 
 // firstSample sends the first ping and returns its first sample, not fired.
 func (l *silentRelayedLane) firstSample(t *testing.T) *livenessTick {
 	t.Helper()
-	l.clock.await(t, l.tick(livenessPingInterval.Load()), "the first ping").fire()
-	return l.clock.await(t, l.tick(livenessSampleInterval.Load()), "the ping's first sample")
+	l.clock.await(t, l.tick(livenessWaitPing, livenessPingInterval.Load()), "the first ping").fire()
+	return l.clock.await(t, l.tick(livenessWaitAnswer, livenessSampleInterval.Load()), "the ping's first sample")
 }
 
 // fireOpen fires sample and requires the same ping to get another sample,
@@ -283,7 +283,7 @@ func (l *silentRelayedLane) fireOpen(t *testing.T, sample *livenessTick, what st
 	t.Helper()
 	sample.fire()
 	next := l.clock.await(t, func(k *livenessTick) bool {
-		return l.tick(livenessSampleInterval.Load())(k) && k != sample
+		return l.tick(livenessWaitAnswer, livenessSampleInterval.Load())(k) && k != sample
 	}, "another sample of the same ping")
 	if l.lane.IsClosed() {
 		t.Fatalf("%s was closed", what)
@@ -486,7 +486,9 @@ func TestAnAnsweredPingReadsNoLeg(t *testing.T) {
 	t.Cleanup(func() { _ = agent.Close() })
 	s.attachDataVia(lane, laneVia{memberRoute: true, id: "lane-770", activity: activity})
 
-	ofLane := func(k *livenessTick) bool { return k.s == s && k.checked == lane && k.check == checkCurrentLane }
+	ofLane := func(k *livenessTick) bool {
+		return k.s == s && k.checked == lane && k.check == checkCurrentLane && k.wait == livenessWaitPing
+	}
 	// Each round asks for two timers: the ping's first sample, cancelled when
 	// the pong comes, and the wait before the next ping.
 	for i := 1; i <= 3; i++ {

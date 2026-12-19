@@ -94,15 +94,26 @@ const (
 	checkDirectLane livenessCheck = "direct_lane"
 )
 
+// livenessWait distinguishes a check's inter-ping wait (awaitSilence) from
+// its per-ping sample/timeout wait (awaitAnswer) so tests using livenessTimer
+// never mistake a sample timer for the next ping interval when both share the
+// same duration.
+type livenessWait uint8
+
+const (
+	livenessWaitPing livenessWait = iota + 1
+	livenessWaitAnswer
+)
+
 // livenessTimer is a timer of a liveness check: the channel it fires on and a
 // stop. A Hub's livenessTimer, set only by tests, makes them instead of the
-// runtime; it is told which session, which of its yamux sessions and which
-// check asks for it.
-type livenessTimer func(s *Session, checked *yamux.Session, check livenessCheck, d time.Duration) (<-chan time.Time, func() bool)
+// runtime; it is told which session, which of its yamux sessions, which check
+// and which wait asks for it.
+type livenessTimer func(s *Session, checked *yamux.Session, check livenessCheck, wait livenessWait, d time.Duration) (<-chan time.Time, func() bool)
 
-func (s *Session) livenessAfter(checked *yamux.Session, check livenessCheck, d time.Duration) (<-chan time.Time, func() bool) {
+func (s *Session) livenessAfter(checked *yamux.Session, check livenessCheck, wait livenessWait, d time.Duration) (<-chan time.Time, func() bool) {
 	if s.hub != nil && s.hub.livenessTimer != nil {
-		return s.hub.livenessTimer(s, checked, check, d)
+		return s.hub.livenessTimer(s, checked, check, wait, d)
 	}
 	t := time.NewTimer(d)
 	return t.C, t.Stop
@@ -121,7 +132,7 @@ func (s *Session) livenessAfter(checked *yamux.Session, check livenessCheck, d t
 // until checked shuts down, which the caller then does.
 func (s *Session) awaitSilence(checked *yamux.Session, check livenessCheck, activity *laneActivity, stop <-chan struct{}) bool {
 	for {
-		wait, cancel := s.livenessAfter(checked, check, time.Duration(livenessPingInterval.Load()))
+		wait, cancel := s.livenessAfter(checked, check, livenessWaitPing, time.Duration(livenessPingInterval.Load()))
 		select {
 		case <-stop:
 			cancel()
@@ -159,7 +170,7 @@ func (s *Session) awaitAnswer(checked *yamux.Session, check livenessCheck, activ
 	var quiet time.Duration // since the ping, or since the lane last progressed
 	for {
 		d := min(step, timeout-quiet)
-		deadline, cancel := s.livenessAfter(checked, check, d)
+		deadline, cancel := s.livenessAfter(checked, check, livenessWaitAnswer, d)
 		select {
 		case <-stop:
 			cancel()
