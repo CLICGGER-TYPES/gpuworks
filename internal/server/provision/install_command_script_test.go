@@ -13,12 +13,12 @@ import (
 // secret (the token): each must stay one shell word, quotes included.
 func TestScriptInstallCommandQuotesEveryArgument(t *testing.T) {
 	got := ScriptInstallCommand("https://control.example/o'mal/", "tok'en", "agent_dial", "")
-	want := `curl -fsSL --retry 5 --retry-connrefused 'https://control.example/o'\''mal/install.sh' | sh -s -- --server 'https://control.example/o'\''mal' --token 'tok'\''en'`
+	want := `curl -fsSL --retry 5 'https://control.example/o'\''mal/install.sh' | sh -s -- --server 'https://control.example/o'\''mal' --token 'tok'\''en'`
 	if got != want {
 		t.Fatalf("command = %s\nwant      %s", got, want)
 	}
 	got = ScriptInstallCommand("http://10.0.0.1:8800", "t", "server_dial", ":19090")
-	want = `curl -fsSL --retry 5 --retry-connrefused 'http://10.0.0.1:8800/install.sh' | sh -s -- --server 'http://10.0.0.1:8800' --token 't' --connect-mode server_dial --listen ':19090'`
+	want = `curl -fsSL --retry 5 'http://10.0.0.1:8800/install.sh' | sh -s -- --server 'http://10.0.0.1:8800' --token 't' --connect-mode server_dial --listen ':19090'`
 	if got != want {
 		t.Fatalf("server_dial command = %s\nwant %s", got, want)
 	}

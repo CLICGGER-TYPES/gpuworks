@@ -44,6 +44,24 @@ func TestC12OutcomeUnknownAnswerClassification(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "500 CLUSTER_WRITE_OUTCOME_UNKNOWN with refusal header alone is rejected",
+			status: &handoverStatusError{
+				code:    http.StatusInternalServerError,
+				refusal: "generation_changed",
+				body:    []byte(`{"code":"CLUSTER_WRITE_OUTCOME_UNKNOWN","error":"unknown"}`),
+			},
+			want: false,
+		},
+		{
+			name: "500 CLUSTER_WRITE_OUTCOME_UNKNOWN with Retry-After alone is rejected",
+			status: &handoverStatusError{
+				code:       http.StatusInternalServerError,
+				retryAfter: "2",
+				body:       []byte(`{"code":"CLUSTER_WRITE_OUTCOME_UNKNOWN","error":"unknown"}`),
+			},
+			want: false,
+		},
+		{
 			name: "500 with another code is rejected",
 			status: &handoverStatusError{
 				code: http.StatusInternalServerError,

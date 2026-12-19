@@ -140,13 +140,13 @@ func ServerDialAddress(hostAddress, listen string) string {
 
 // ScriptInstallCommand is the one-line install a node runs itself: fetch
 // install.sh from the server and run it with the node's token. It is what the
-// add-node page shows for an operator to paste. --retry 5 --retry-connrefused
-// retries transient HTTP 503 refusals (honoring Retry-After) and brief
-// connection refusals during control-plane leadership handover (ADR 0147
+// add-node page shows for an operator to paste. --retry 5 retries transient
+// HTTP 503 refusals (honoring Retry-After) during control-plane leadership
+// handover while staying compatible with older curl releases (ADR 0147
 // decision 9, GWKS-1027).
 func ScriptInstallCommand(serverURL, token, connectMode, listen string) string {
 	serverURL = strings.TrimRight(strings.TrimSpace(serverURL), "/")
-	return "curl -fsSL --retry 5 --retry-connrefused " + shellQuote(serverURL+"/install.sh") + " | sh -s -- " + scriptInstallArgs(serverURL, token, connectMode, listen)
+	return "curl -fsSL --retry 5 " + shellQuote(serverURL+"/install.sh") + " | sh -s -- " + scriptInstallArgs(serverURL, token, connectMode, listen)
 }
 
 // OfflineInstallCommand runs the offline package (offlinepkg) the operator

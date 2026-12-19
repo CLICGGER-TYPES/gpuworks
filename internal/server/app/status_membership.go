@@ -195,7 +195,7 @@ func (s clusterStatus) membershipShortfall(now time.Time) string {
 // not ready (GWKS-1028). It requires a reachable voting majority so a member
 // that has lost quorum or whose own gate is closed still reports not ready.
 func (s clusterStatus) handoverDegradedReason() string {
-	if s.httpAddr == "" || s.business == "open" || s.httpState != "listening" || s.database != "listening" || s.sync == "not replicating" {
+	if s.httpAddr == "" || (s.business != "member business service is not ready" && s.business != "HTTP 503") || s.httpState != "listening" || s.database != "listening" || s.sync == "not replicating" {
 		return ""
 	}
 	cause := s.handoverRefusalCause()
@@ -203,6 +203,9 @@ func (s clusterStatus) handoverDegradedReason() string {
 		return ""
 	}
 	live := s.liveMembers() > 0
+	if live && s.roleSource != "live raft" {
+		return ""
+	}
 	peerDB := make(map[uint64]string, len(s.peers))
 	for _, peer := range s.peers {
 		peerDB[peer.id] = peer.database

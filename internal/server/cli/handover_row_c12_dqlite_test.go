@@ -225,7 +225,7 @@ func (c *handoverCluster) rentAcrossTheEvent(t *testing.T) func(t *testing.T) er
 // commit may have taken effect: HTTP 500 with code CLUSTER_WRITE_OUTCOME_UNKNOWN
 // and neither Retry-After nor X-Gpuworks-Refusal.
 func isOutcomeUnknownAnswer(status *handoverStatusError) bool {
-	if status == nil || status.code != http.StatusInternalServerError || status.refused {
+	if status == nil || status.code != http.StatusInternalServerError || status.refused || status.refusal != "" || status.retryAfter != "" {
 		return false
 	}
 	var body struct {

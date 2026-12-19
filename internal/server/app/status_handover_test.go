@@ -253,4 +253,31 @@ func TestStatusReportsDegradedDuringLeadershipHandover(t *testing.T) {
 			t.Fatalf("untrusted refusal header leaked into report:\n%s", report)
 		}
 	})
+
+	t.Run("evicted member absent from live raft membership stays not ready", func(t *testing.T) {
+		root := writeStatusRaft(t, statusIdentity(7, selfDB, 0), statusMembers(
+			statusIdentity(7, selfDB, 0),
+			statusIdentity(8, alivePeerDB, 0),
+			statusIdentity(9, alivePeerDB, 0),
+		), map[string]string{"metadata1": "m", "0000000000000001-0000000000000001": "s"})
+		prevFetch, prevProof := statusQuorumFetch, statusQuorumProofRead
+		t.Cleanup(func() { statusQuorumFetch, statusQuorumProofRead = prevFetch, prevProof })
+		// Live quorum reports members 8, 9, and 10; this member (7) was evicted.
+		statusQuorumFetch = func(context.Context, clusterStatus, time.Duration) (enrollment.ClusterQuorumFacts, bool) {
+			return enrollment.ClusterQuorumFacts{LeaderID: 8, Term: 4, Index: 20, ConfigurationIndex: 6, Members: []enrollment.ClusterMember{
+				{ID: 8, Address: alivePeerDB, Role: "voter"}, {ID: 9, Address: alivePeerDB, Role: "voter"}, {ID: 10, Address: alivePeerDB, Role: "voter"},
+			}}, true
+		}
+		statusQuorumProofRead = func(context.Context, Config, clusterStatus, time.Duration) (enrollment.ClusterQuorumFacts, bool) {
+			return enrollment.ClusterQuorumFacts{}, false
+		}
+		httpAddr := newReadyzServer(t, func(w http.ResponseWriter) {
+			w.Header().Set(businessRefusalHeader, refusalNoKnownLeader)
+			answerNotReady(w)
+		})
+		report, err := ObserveClusterStatus(context.Background(), Config{DataDir: root}, httpAddr, time.Second)
+		if !errors.Is(err, ErrBusinessStatusNotReady) || !strings.Contains(report, "Overall: not ready (") {
+			t.Fatalf("evicted member must stay not ready, got err=%v\n%s", err, report)
+		}
+	})
 }

@@ -100,3 +100,64 @@ func TestInstallScriptRetriesAgentDownloadOnTransient503(t *testing.T) {
 		t.Fatalf("agent binary missing: %v", err)
 	}
 }
+
+// GWKS-1027: install.sh must also retry transient connection refusals on
+// /dl/gpuworks-agent-* using a POSIX shell loop rather than curl's
+// --retry-connrefused flag (which older curl 7.29.0 rejects with exit 2).
+func TestInstallScriptRetriesAgentDownloadOnConnectionRefused(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	if strings.Contains(Script, "--retry-connrefused") {
+		t.Fatal("install.sh must not use --retry-connrefused (unsupported on curl 7.29.0)")
+	}
+	dir, home := t.TempDir(), t.TempDir()
+	for _, tool := range []string{"sh", "cat", "cp", "sed", "mkdir", "rm", "chmod", "mv", "printf", "echo", "nohup", "tr", "awk", "uname", "id"} {
+		real, err := exec.LookPath(tool)
+		if err != nil {
+			t.Skipf("no %s", tool)
+		}
+		if err := os.Symlink(real, filepath.Join(dir, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Stub sleep so the test runs immediately, and stub curl to fail with exit 7
+	// (CURLE_COULDNT_CONNECT) on the first two calls then succeed on the third.
+	attemptsFile := filepath.Join(t.TempDir(), "attempts")
+	if err := os.WriteFile(filepath.Join(dir, "sleep"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	curlStub := `#!/bin/sh
+n=0
+if [ -f "$ATTEMPTS_FILE" ]; then n="$(cat "$ATTEMPTS_FILE")"; fi
+n=$((n + 1))
+printf '%s' "$n" > "$ATTEMPTS_FILE"
+if [ "$n" -le 2 ]; then
+  exit 7
+fi
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-o" ]; then
+    printf '#!/bin/sh\nexit 0\n' > "$2"
+  fi
+  shift
+done
+`
+	if err := os.WriteFile(filepath.Join(dir, "curl"), []byte(curlStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	installDir := filepath.Join(t.TempDir(), "agent")
+	cmd := exec.Command(filepath.Join(dir, "sh"), "-c", Script, "install.sh", "--server", "http://127.0.0.1:8800", "--token", "tok", "--install-dir", installDir)
+	cmd.Env = []string{"PATH=" + dir, "HOME=" + home, "GPUWORKS_NO_SYSTEMD=1", "ATTEMPTS_FILE=" + attemptsFile}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("install.sh failed across transient connection refused: %v\n%s", err, out)
+	}
+	got, err := os.ReadFile(attemptsFile)
+	if err != nil || string(got) != "3" {
+		t.Fatalf("curl attempts = %q (err=%v), want 3", string(got), err)
+	}
+	if _, err := os.Stat(filepath.Join(installDir, "gpuworks-agent")); err != nil {
+		t.Fatalf("agent binary missing: %v", err)
+	}
+}

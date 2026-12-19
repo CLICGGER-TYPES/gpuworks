@@ -259,7 +259,12 @@ if [ "${GPUWORKS_AGENT_BINARY:-}" != "$BIN" ]; then
   if [ -n "${GPUWORKS_AGENT_BINARY:-}" ]; then
     cp "$GPUWORKS_AGENT_BINARY" "$TMP_BIN"
   else
-    curl -fsSL --retry 5 --retry-connrefused "${SERVER_URL}/dl/gpuworks-agent-${GOOS}-${GOARCH}" -o "$TMP_BIN"
+    DL_ATTEMPT=0
+    until curl -fsSL --retry 5 "${SERVER_URL}/dl/gpuworks-agent-${GOOS}-${GOARCH}" -o "$TMP_BIN"; do
+      DL_ATTEMPT=$((DL_ATTEMPT + 1))
+      if [ "$DL_ATTEMPT" -ge 3 ]; then exit 1; fi
+      sleep 1
+    done
   fi
   chmod +x "$TMP_BIN"
   mv -f "$TMP_BIN" "$BIN"
