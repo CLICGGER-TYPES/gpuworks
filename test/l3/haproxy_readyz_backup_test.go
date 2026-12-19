@@ -3,18 +3,20 @@
 package l3
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+//go:embed testdata/haproxy_readyz_backup.cfg
+var referenceHAProxyConfig string
 
 // TestHAProxyThreeClassReadyzRoutesToBackupDuringUpgrade validates the exact
 // HAProxy 2.2+ reference configuration in docs/explanation/control-plane-cluster.md
@@ -32,7 +34,7 @@ import (
 //     DOWN so traffic is never sent to them.
 func TestHAProxyThreeClassReadyzRoutesToBackupDuringUpgrade(t *testing.T) {
 	image := requireHAProxy(t)
-	refBlock := loadReferenceHAProxyConfig(t)
+	refBlock := referenceHAProxyConfig
 
 	members := []*mockClusterMember{
 		startMockClusterMember(t, "member1"),
@@ -297,39 +299,4 @@ func callEntry(t *testing.T, client *http.Client, url string) entryCallResult {
 		retryAfter: resp.Header.Get("Retry-After"),
 		body:       body,
 	}
-}
-
-func loadReferenceHAProxyConfig(t *testing.T) string {
-	t.Helper()
-	zh := extractHAProxyFencedBlock(t, filepath.Join("..", "..", "docs", "explanation", "control-plane-cluster.md"))
-	en := extractHAProxyFencedBlock(t, filepath.Join("..", "..", "docs-en", "explanation", "control-plane-cluster.md"))
-	if zh != en {
-		t.Fatalf("HAProxy reference config differs between docs/ and docs-en/")
-	}
-	return zh
-}
-
-func extractHAProxyFencedBlock(t *testing.T, path string) string {
-	t.Helper()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var lines []string
-	inBlock := false
-	for _, line := range strings.Split(string(raw), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if !inBlock {
-			if strings.HasPrefix(trimmed, "```haproxy") && (len(trimmed) == len("```haproxy") || trimmed[len("```haproxy")] == ' ') {
-				inBlock = true
-			}
-			continue
-		}
-		if trimmed == "```" {
-			return strings.Join(lines, "\n")
-		}
-		lines = append(lines, line)
-	}
-	t.Fatalf("%s has no haproxy fenced code block", path)
-	return ""
 }

@@ -144,14 +144,23 @@ func TestHAProxyReferenceConfigHealthCheckRules(t *testing.T) {
 		}
 	})
 
+	fixtureRaw, err := os.ReadFile("../../../test/l3/testdata/haproxy_readyz_backup.cfg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureCfg := strings.TrimRight(string(fixtureRaw), "\n")
+
 	for _, page := range []string{"../../../docs/explanation/control-plane-cluster.md", "../../../docs-en/explanation/control-plane-cluster.md"} {
 		raw, err := os.ReadFile(page)
 		if err != nil {
 			t.Fatal(err)
 		}
 		blocks := extractFencedCodeBlocks(string(raw), "haproxy")
-		if len(blocks) == 0 {
-			t.Fatalf("%s has no haproxy fenced code block", page)
+		if len(blocks) != 1 {
+			t.Fatalf("%s has %d haproxy fenced code blocks, want 1", page, len(blocks))
+		}
+		if got := dedentFencedBlock(t, page, blocks[0]); got != fixtureCfg {
+			t.Fatalf("%s haproxy fenced block drifted from test/l3/testdata/haproxy_readyz_backup.cfg:\ngot:\n%s\nwant:\n%s", page, got, fixtureCfg)
 		}
 
 		var sawStatus200, sawStatus503, sawHdrPresence bool
@@ -270,6 +279,31 @@ matchKeyword:
 		rule.pattern = args[1]
 	}
 	return rule, true, nil
+}
+
+func dedentFencedBlock(t *testing.T, page, block string) string {
+	t.Helper()
+	lines := strings.Split(block, "\n")
+	var indent string
+	for _, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		indent = line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+		break
+	}
+	out := make([]string, len(lines))
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			out[i] = ""
+			continue
+		}
+		if !strings.HasPrefix(line, indent) {
+			t.Fatalf("%s: haproxy block line %d %q lacks common indent %q", page, i+1, line, indent)
+		}
+		out[i] = strings.TrimPrefix(line, indent)
+	}
+	return strings.Join(out, "\n")
 }
 
 func extractFencedCodeBlocks(doc, lang string) []string {
