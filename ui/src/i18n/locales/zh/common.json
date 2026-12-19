@@ -1149,6 +1149,7 @@
     "CLUSTER_WRITE_OUTCOME_UNKNOWN": "这个请求在控制面停止处理它之前可能已经生效，也可能没有。请先刷新、确认结果，再决定是否重做。",
     "CLUSTER_LEADER_CHANGING": "控制面数据库正在切换 leader，这次请求没有执行。请稍后重试；持续出现时，请管理员在「设置 › 管理服务」查看成员状态。",
     "CLUSTER_DATABASE_BUSY": "控制面数据库正忙（已等待 {{waited_ms}} 毫秒），这次请求没有执行，请稍后重试。",
+    "NODE_SESSION_RECONNECTING": "节点“{{node}}”的 agent 会话正在控制面切换后重新连接，请稍后重试。",
     "CLUSTER_UPGRADE_IN_PROGRESS": "控制面正在升级，请稍后重试。",
     "CLUSTER_CLOCK_SKEW": "本成员的时钟与集群 leader 相差 {{offset_ms}} 毫秒，超过 {{limit_ms}} 毫秒的上限。请修正它的时间同步，修正后自动恢复。",
     "CLUSTER_DATA_SUPERSEDED": "本成员的数据早于集群恢复：{{peer}} 的代际是 {{superseding_generation}}，本成员是 {{generation}}。请删除它的数据目录后重新加入集群。",

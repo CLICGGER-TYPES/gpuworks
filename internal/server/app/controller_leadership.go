@@ -43,6 +43,7 @@ func (a *App) runLeaderController(ctx context.Context, grace *proofGrace, run fu
 			return nil
 		}
 		logNodeLoss(a.log, a.store.DatabaseNodeLeader(), time.Now(), hold)
+		a.eventStreams.notifyLost()
 		a.noteInferenceRole(false)
 		return a.store.NoteSchedulingLeadership(ctx, false)
 	}, a.restoredSchedulingOpen, grace.Wake())

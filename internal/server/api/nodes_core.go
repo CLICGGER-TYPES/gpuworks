@@ -16,6 +16,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/diagnostics"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/provision"
 	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -377,6 +378,10 @@ func (a *apiHandlers) upgradeNode(w http.ResponseWriter, r *http.Request) {
 	}
 	uuid := chi.URLParam(r, "uuid")
 	if a.d.Online != nil && !a.d.Online(uuid) {
+		if a.nodeSessionReconnecting(uuid) {
+			writeErr(w, http.StatusServiceUnavailable, messages.NodeSessionReconnectingRefusal(uuid))
+			return
+		}
 		writeProductError(w, http.StatusConflict, ErrorNodeOffline, "node is offline", nil)
 		return
 	}
@@ -411,6 +416,14 @@ func (a *apiHandlers) upgradeNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "upgrading"})
+}
+
+// nodeSessionReconnecting reports whether nodeUUID has no live session on this
+// member right now but is still recorded online in the store within the
+// leader-takeover / reconnect grace window.
+func (a *apiHandlers) nodeSessionReconnecting(nodeUUID string) bool {
+	rc, ok := a.d.NodeRuntime.(interface{ SessionReconnecting(string) bool })
+	return ok && rc.SessionReconnecting(nodeUUID)
 }
 
 func (a *apiHandlers) renameNode(w http.ResponseWriter, r *http.Request) {

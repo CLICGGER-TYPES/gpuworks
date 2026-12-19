@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/cardhealth"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -277,6 +278,10 @@ func (a *apiHandlers) recheckCard(w http.ResponseWriter, r *http.Request) {
 // asked about its checks: offline, or too old to have them.
 func (a *apiHandlers) cardChecksReachable(w http.ResponseWriter, nodeUUID string) bool {
 	if a.d.Online != nil && !a.d.Online(nodeUUID) {
+		if a.nodeSessionReconnecting(nodeUUID) {
+			writeErr(w, http.StatusServiceUnavailable, messages.NodeSessionReconnectingRefusal(nodeUUID))
+			return false
+		}
 		writeProductError(w, http.StatusConflict, ErrorNodeOffline, "the node is offline", nil)
 		return false
 	}

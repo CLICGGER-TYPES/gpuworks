@@ -117,6 +117,12 @@ type memberState struct {
 	// runtime borrows it.
 	proofGrace proofGrace
 
+	// eventStreams closes open /api/v1/events SSE streams when this member
+	// loses leadership or its business generation ends; eventForward points to
+	// this generation's forwarder for pre-open leadership checks.
+	eventStreams eventStreamLeadership
+	eventForward atomic.Pointer[memberForward]
+
 	// disaster is set when startup finds a restored data directory that
 	// still requires the old member to be isolated.
 	disasterMu sync.Mutex

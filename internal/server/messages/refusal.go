@@ -34,7 +34,25 @@ const (
 	// was written. A Refusal, retryable after 2 s, with waited_ms in params
 	// (ADR 0147 decisions 3 A and 4).
 	ErrorClusterDatabaseBusy = "CLUSTER_DATABASE_BUSY"
+	// ErrorNodeSessionReconnecting is a refusal when a node is still recorded
+	// online in the store but its agent session has not yet re-registered on
+	// this control-plane member during a leadership-takeover or reconnect grace
+	// window. A Refusal, retryable after 1 s, with node in params (ADR 0067,
+	// ADR 0147).
+	ErrorNodeSessionReconnecting = "NODE_SESSION_RECONNECTING"
 )
+
+// NodeSessionReconnectingRefusal returns the retryable 503 refusal for a node
+// that is still recorded online in the store while its agent session is
+// reconnecting to this control-plane member.
+func NodeSessionReconnectingRefusal(nodeUUID string) *Refusal {
+	return Retryable(
+		ErrorNodeSessionReconnecting,
+		time.Second,
+		map[string]any{"node": nodeUUID},
+		"node "+nodeUUID+" is reconnecting its agent session; try again",
+	).Because("node_session_reconnecting")
+}
 
 // Refusal is the one way to say that a request was not served here now and
 // that nothing of it ran (ADR 0147 decision 1). It is a product error: an

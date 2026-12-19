@@ -113,6 +113,9 @@ func (g *closedBusinessGeneration) BeginStop() {
 		if g.cancel != nil {
 			g.cancel()
 		}
+		if g.business != nil {
+			g.business.eventStreams.stop()
+		}
 		if g.requests != nil {
 			// New requests are refused from here on; the admitted ones run
 			// out the same drain on a stop as on a withdraw (ADR 0112), which

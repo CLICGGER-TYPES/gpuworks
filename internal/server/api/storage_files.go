@@ -218,6 +218,9 @@ func (a *apiHandlers) namedStorageFilesNode(ctx context.Context, storage *store.
 		return node, nil
 	}
 	if a.d.Online != nil && !a.d.Online(node.UUID) {
+		if a.nodeSessionReconnecting(node.UUID) {
+			return nil, messages.NodeSessionReconnectingRefusal(node.UUID)
+		}
 		return nil, storageFilesRefusal(http.StatusConflict, ErrorNodeOffline, "node "+nodeDisplayName(node)+" is offline", map[string]any{"node": nodeDisplayName(node)})
 	}
 	if err := a.storageFilesNodeReady(node, false); err != nil {
@@ -359,6 +362,10 @@ func (a *apiHandlers) firstReadyStorageFilesNode(nodes []*store.Node) *store.Nod
 // upload/download answer's code) to a product error and its status. Anything
 // that is not a proto.StorageFilesError is a failed operation.
 func storageFilesAgentErr(target *storageFilesTarget, err error) error {
+	var msgRefusal *messages.Refusal
+	if errors.As(err, &msgRefusal) {
+		return err
+	}
 	refusal := &proto.StorageFilesError{Code: proto.StorageFilesErrFailed, Detail: err.Error()}
 	errors.As(err, &refusal)
 	detail := refusal.Detail

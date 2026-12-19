@@ -18,6 +18,7 @@ func (a *App) stopRun(lns []*trackingListener, waitRequests func(), workers *bus
 	// leave their nodes' state for the next process (Hub.MarkStopping).
 	a.hub.MarkStopping()
 	a.proxy.StopHolding()
+	a.stopLeaderEventStreams()
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := a.http.Shutdown(shutCtx); err != nil {

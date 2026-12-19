@@ -92,6 +92,19 @@ func (h *Hub) DefersOfflineWrites() bool {
 	return h.offline.cfg.Observations != nil || h.offline.cfg.Grace > 0
 }
 
+func (g *offlineGrace) graceWindow() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.cfg.Grace
+}
+
+func (g *offlineGrace) isPending(uuid string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p := g.pending[uuid]
+	return p != nil && !p.writing
+}
+
 // pendingOffline is one node's offline write that has not landed yet.
 type pendingOffline struct {
 	owner    *Session
