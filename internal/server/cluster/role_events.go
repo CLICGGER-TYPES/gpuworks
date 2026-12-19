@@ -126,6 +126,7 @@ type roleTracker struct {
 	kinds     map[string]bool
 	lostMono  int64 // the database process' monotonic clock when the leader was lost, in ms; -1 without one
 	self      string
+	selfAddr  string
 	leader    string    // member id of the leader this member follows or is; "" when none
 	lostAt    time.Time // when this member last stopped having a leader; zero while it has one
 	reason    string
@@ -329,6 +330,12 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 		if id := roleValue(fields, "id"); id != "" {
 			t.self = id
 		}
+		if addr := roleValue(fields, "address"); addr != "" {
+			t.selfAddr = addr
+		}
+		if t.self != "" || t.selfAddr != "" {
+			t.leadership.setSelf(parseRoleMemberID(t.self), t.selfAddr)
+		}
 		if roleValue(fields, "old") == "UNAVAILABLE" {
 			// The process has just started and knows no leader yet.
 			lose()
@@ -348,7 +355,7 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 		}
 		if roleValue(fields, "new") == "LEADER" {
 			newLeader = t.self
-			t.leadership.foundSelf(at, roleValue(fields, "term"))
+			t.leadership.foundSelfIdentity(at, roleValue(fields, "term"), parseRoleMemberID(t.self), t.selfAddr)
 		}
 	case "step_down":
 		why(join("this member stepped down: "+roleValue(fields, "reason"), "contacts", "voters", "peer_ack_age_ms", "from", "new_term"), true)
@@ -378,10 +385,10 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 	case "election_won":
 		// The state record that follows names the new leader; the win
 		// alone ends this node's span without one.
-		t.leadership.foundSelf(at, roleValue(fields, "term"))
+		t.leadership.foundSelfIdentity(at, roleValue(fields, "term"), parseRoleMemberID(t.self), t.selfAddr)
 	case "following":
 		newLeader = roleValue(fields, "leader")
-		t.leadership.foundOther(at)
+		t.leadership.foundOtherIdentity(at, parseRoleMemberID(newLeader), roleValue(fields, "leader_address"))
 	}
 	if newLeader == "" || (newLeader == t.leader && t.lostAt.IsZero()) {
 		return nil, false, false
@@ -427,6 +434,16 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 	t.leader, t.lostAt, t.lostMono, t.reason, t.hadLeader = newLeader, time.Time{}, -1, "", true
 	t.term, t.ledBefore = term, false
 	return summary, changed, firstSeen
+}
+
+// parseRoleMemberID parses a numeric member ID from a role event field;
+// non-numeric or empty values yield 0.
+func parseRoleMemberID(value string) uint64 {
+	id, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return id
 }
 
 // roleLineWriter separates the role records from the rest of a database

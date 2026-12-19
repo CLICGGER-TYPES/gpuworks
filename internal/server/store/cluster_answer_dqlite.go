@@ -461,7 +461,7 @@ func leaderChanging(err error) error {
 // leadership as a bad connection).
 func lostLeader(err error) bool {
 	return Causes(err, CauseBadConn|CauseEOF|CauseUnexpectedEOF|CausePeerUnreachable|CauseBrokenPipe|CauseInterrupted) != 0 ||
-		errors.Is(err, sql.ErrConnDone)
+		errors.Is(err, sql.ErrConnDone) || errors.Is(err, net.ErrClosed)
 }
 
 // alreadyAnswered is an error a pool below already turned into a code.

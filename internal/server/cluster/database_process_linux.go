@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/canonical/go-dqlite/v3/client"
@@ -82,11 +84,14 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 	shortest, longest := tier.ElectionTimer()
 	slog.Info("database node started", "storage_tier", string(tier), "network_latency_ms", tier.NetworkLatency().Milliseconds(), "election_timer_min_ms", shortest.Milliseconds(), "election_timer_max_ms", longest.Milliseconds())
 	self := client.NodeInfo{ID: info.ID, Address: info.Address, Role: client.Voter}
+	process.leadership.setSelf(info.ID, info.Address)
 	// The child accepts its private socket only from itself, so every
 	// connection from this process uses the member address.
 	dial := func(ctx context.Context, address string) (net.Conn, error) {
 		return dialMember(ctx, cfg.DialTLS, address)
 	}
+	connTracker := newLeaderConnTracker(process.leadership)
+	sqlDial := connTracker.dialFunc(dial)
 	localDial := func(ctx context.Context, address string) (net.Conn, error) {
 		// The driver also dials addresses learned during leader discovery, so
 		// restricting only the initial seed list would not fence scheduling.
@@ -96,15 +101,26 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 		return dial(ctx, address)
 	}
 	// Ordinary requests follow the leader on any recorded member.
-	members := directoryMembers{dir: cfg.Dir, self: self, seeds: append([]string(nil), cfg.Seeds...)}
+	members := directoryMembers{dir: cfg.Dir, self: self, seeds: append([]string(nil), cfg.Seeds...), leadership: process.leadership}
 	normalLog := newRateLimitedDriverLogFunc("normal", info.ID, info.Address, nil, dqliteDriverLogInterval, nil)
 	localLog := newRateLimitedDriverLogFunc("local", info.ID, info.Address, nil, dqliteDriverLogInterval, nil)
 	leaderLog := newRateLimitedDriverLogFunc("leader", info.ID, info.Address, nil, dqliteDriverLogInterval, nil)
-	normalDriver, err := driver.New(members, driver.WithDialFunc(dial), driver.WithLogFunc(normalLog))
+	normalDriver, err := driver.New(members, driver.WithDialFunc(sqlDial), driver.WithLogFunc(normalLog))
 	if err != nil {
 		return nil, err
 	}
-	normalConnector, err := normalDriver.OpenConnector(cfg.Name)
+	openNormalConnector := func() (sqldriver.Connector, error) {
+		return normalDriver.OpenConnector(cfg.Name)
+	}
+	normalConnector, err := openNormalConnector()
+	if err != nil {
+		return nil, err
+	}
+	readConnector, err := openNormalConnector()
+	if err != nil {
+		return nil, err
+	}
+	readinessConnector, err := openNormalConnector()
 	if err != nil {
 		return nil, err
 	}
@@ -133,11 +149,11 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 	// never poisons cluster-wide pools.
 	clusterStop := &StopDeadline{}
 	localStop := &StopDeadline{cluster: clusterStop}
-	normal := openTransactionSQLWithStop(normalConnector, true, clusterStop)
+	normal := openTransactionSQLWithLeadership(normalConnector, openNormalConnector, true, clusterStop, process.leadership)
 	normal.SetMaxOpenConns(4)
 	// Pure reads use their own connection pool without writer admission so
 	// read-only requests never queue behind a stalled or saturated writer.
-	read := openTransactionSQLWithStop(normalConnector, false, clusterStop)
+	read := openTransactionSQLWithLeadership(readConnector, openNormalConnector, false, clusterStop, process.leadership)
 	read.SetMaxOpenConns(8)
 	// The local-only scheduling pool deliberately has no writer admission.
 	local := openTransactionSQLWithStop(localConnector, false, localStop)
@@ -146,11 +162,13 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 	// behind statements of the business pool (ADR 0109 decision 14). One
 	// reads; the second is for a read abandoned past its bound that has
 	// not returned yet.
-	readiness := openTransactionSQLWithStop(normalConnector, false, clusterStop)
+	readiness := openTransactionSQLWithLeadership(readinessConnector, openNormalConnector, false, clusterStop, process.leadership)
 	readiness.SetMaxOpenConns(2)
 	queryCtx, stopQuery := context.WithCancel(context.Background())
 	queried := make(chan struct{})
-	db := &Database{SQL: normal, Read: read, Scheduling: local, Readiness: readiness, ID: info.ID, Address: info.Address, leadership: process.leadership, stop: func() error {
+	var db *Database
+	db = &Database{SQL: normal, Read: read, Scheduling: local, Readiness: readiness, ID: info.ID, Address: info.Address, leadership: process.leadership, stop: func() error {
+		databaseHelperPIDs.Delete(db)
 		// A leader hands over before its process stops: the process
 		// itself only steps down when interrupted (GWKS-765).
 		handOverLeadership(info.ID, handoverBound(tier), func(ctx context.Context) (leadershipNode, error) {
@@ -164,6 +182,9 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 		<-queried
 		return stopDatabaseNode(process, cfg.stopWait())
 	}}
+	if process.cmd != nil && process.cmd.Process != nil {
+		databaseHelperPIDs.Store(db, process.cmd.Process.Pid)
+	}
 	go func() {
 		defer close(queried)
 		queryNodeLeader(queryCtx, self, localDial, process.leadership)
@@ -284,6 +305,15 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 	// From here an exit of the child takes this process down with it.
 	process.guard()
 	return db, nil
+}
+
+var databaseHelperPIDs sync.Map
+
+func (d *Database) helperProcessPID() int {
+	if pid, ok := databaseHelperPIDs.Load(d); ok {
+		return pid.(int)
+	}
+	return 0
 }
 
 // localLeadershipNode is a member's own database node, as a stop's handover
