@@ -290,7 +290,10 @@ func TestMaterialInstallationRefusalIsPendingOnlyWhenThisPassPushed(t *testing.T
 		{"", true, false},
 	} {
 		refused := fmt.Errorf("member 7: %w", &materialReceiverStatus{status: 409, text: "refused", code: tc.code})
-		got := pushedMaterialRefusal(member, 3, digest, tc.pushed, refused)
+		got, ok := pushedMaterialRefusal(member, 3, digest, tc.pushed, refused)
+		if ok != tc.wantPending {
+			t.Fatalf("code %q pushed=%v: ok=%v, want %v (%v)", tc.code, tc.pushed, ok, tc.wantPending, got)
+		}
 		var pending *materialMemberPending
 		if isPending := errors.As(got, &pending); isPending != tc.wantPending {
 			t.Fatalf("code %q pushed=%v: pending=%v, want %v (%v)", tc.code, tc.pushed, isPending, tc.wantPending, got)

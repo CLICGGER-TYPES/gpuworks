@@ -60,6 +60,10 @@ type memberState struct {
 	// materialUnstable says since when self-checks have found files that
 	// keep changing without settling.
 	materialUnstable materialReferencePendingNotice
+	// materialPeerNotReceived counts consecutive passes in which a peer
+	// accepted a pushed manifest yet still refused it as not received, so
+	// persistent drop loops are reported with a throttled warning.
+	materialPeerNotReceived materialPeerNotReceived
 	// materialCompletion is the data-class completion's state: the last
 	// wanted set and the copies this process knows are indexed (ADR 0148
 	// decision 4).

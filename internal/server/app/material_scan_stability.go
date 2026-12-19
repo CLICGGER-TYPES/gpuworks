@@ -3,7 +3,10 @@
 package app
 
 import (
+	"context"
 	"errors"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -54,6 +57,14 @@ type materialScanStability struct {
 	// settling; counted marks the files this pass has counted already.
 	unstable map[string]int
 	counted  map[string]bool
+	// mismatch counts, per file, the passes in a row copying it from disk
+	// returned bytes other than the pass's scan hashed
+	// (materialLocalDigestMismatch), including when size and modification
+	// time stayed unchanged (GWKS-1169); mismatchPass and mismatchCounted
+	// bound it to one sighting per pass.
+	mismatch        map[string]int
+	mismatchPass    uint64
+	mismatchCounted map[string]bool
 }
 
 // begin starts a pass: the judgments until the next begin are one sighting.
@@ -112,31 +123,118 @@ func (s *materialScanStability) judge(differing map[string]materialScanFacts) (s
 	return stable, reached
 }
 
-// unstableCount answers how many files have differed without settling for
-// materialUnstablePasses checks or more.
+// recordMismatch records that copying path in this pass read bytes other than
+// the pass's scan hashed (materialLocalDigestMismatch). Multiple sightings in
+// the same pass count once. It answers true once, when the file reaches
+// materialUnstablePasses passes in a row (GWKS-1169).
+func (s *materialScanStability) recordMismatch(path string) bool {
+	if path == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.mismatch == nil {
+		s.mismatch = map[string]int{}
+	}
+	if s.mismatchCounted == nil {
+		s.mismatchCounted = map[string]bool{}
+	}
+	if s.mismatchPass != s.pass {
+		s.mismatchPass = s.pass
+		s.mismatchCounted = map[string]bool{}
+	}
+	if s.mismatchCounted[path] {
+		return false
+	}
+	s.mismatchCounted[path] = true
+	s.mismatch[path]++
+	return s.mismatch[path] == materialUnstablePasses
+}
+
+// clearMismatchPath forgets one file's copy-mismatch count after it was
+// copied or confirmed stably from disk.
+func (s *materialScanStability) clearMismatchPath(path string) {
+	if path == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.mismatch, path)
+	delete(s.mismatchCounted, path)
+}
+
+// clearMismatches forgets every copy-mismatch count after a pass read all
+// local trust-root files stably.
+func (s *materialScanStability) clearMismatches() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.mismatch)
+	clear(s.mismatchCounted)
+}
+
+type materialLocalCopyObserver struct {
+	onFileCopied func(path string)
+	onAllCopied  func()
+}
+
+type materialLocalCopyObserverKey struct{}
+
+func withMaterialLocalCopyObserver(ctx context.Context, obs materialLocalCopyObserver) context.Context {
+	if obs.onFileCopied == nil && obs.onAllCopied == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, materialLocalCopyObserverKey{}, obs)
+}
+
+func observeLocalMaterialFileCopied(ctx context.Context, path string) {
+	if obs, ok := ctx.Value(materialLocalCopyObserverKey{}).(materialLocalCopyObserver); ok && obs.onFileCopied != nil {
+		obs.onFileCopied(path)
+	}
+}
+
+func observeLocalMaterialInventoryCopied(ctx context.Context) {
+	if obs, ok := ctx.Value(materialLocalCopyObserverKey{}).(materialLocalCopyObserver); ok && obs.onAllCopied != nil {
+		obs.onAllCopied()
+	}
+}
+
+func (s *materialScanStability) unstablePathsLocked() map[string]struct{} {
+	var paths map[string]struct{}
+	for path, passes := range s.unstable {
+		if passes >= materialUnstablePasses {
+			if paths == nil {
+				paths = map[string]struct{}{}
+			}
+			paths[path] = struct{}{}
+		}
+	}
+	for path, passes := range s.mismatch {
+		if passes >= materialUnstablePasses {
+			if paths == nil {
+				paths = map[string]struct{}{}
+			}
+			paths[path] = struct{}{}
+		}
+	}
+	return paths
+}
+
+// unstableCount answers how many files have differed without settling, or
+// mismatched between scan and copy, for materialUnstablePasses checks or more.
 func (s *materialScanStability) unstableCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n := 0
-	for _, passes := range s.unstable {
-		if passes >= materialUnstablePasses {
-			n++
-		}
-	}
-	return n
+	return len(s.unstablePathsLocked())
 }
 
 // unstableByClass answers the count per material class of files that have
-// differed without settling for materialUnstablePasses checks or more
-// (ADR 0148 decisions 3 and 6).
+// differed without settling, or mismatched between scan and copy, for
+// materialUnstablePasses checks or more (ADR 0148 decisions 3 and 6).
 func (s *materialScanStability) unstableByClass() map[MaterialClass]int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out map[MaterialClass]int
-	for path, passes := range s.unstable {
-		if passes < materialUnstablePasses {
-			continue
-		}
+	for path := range s.unstablePathsLocked() {
 		p, ok := memberdata.Lookup(path)
 		if !ok || p.Class == "" {
 			continue
@@ -147,4 +245,51 @@ func (s *materialScanStability) unstableByClass() map[MaterialClass]int {
 		out[p.Class]++
 	}
 	return out
+}
+
+// materialRelativePath normalizes path to a slash path relative to dataDir so
+// materialScanStability keys match memberdata.Lookup.
+func materialRelativePath(dataDir, path string) string {
+	if path == "" {
+		return ""
+	}
+	if !filepath.IsAbs(path) {
+		rel := filepath.ToSlash(filepath.Clean(path))
+		if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+			return ""
+		}
+		return rel
+	}
+	if dataDir == "" {
+		return ""
+	}
+	tryRel := func(base, target string) string {
+		rel, err := filepath.Rel(base, target)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return ""
+		}
+		return filepath.ToSlash(rel)
+	}
+	absDir, errDir := filepath.Abs(dataDir)
+	absPath, errPath := filepath.Abs(path)
+	if resolvedDir, err := filepath.EvalSymlinks(dataDir); err == nil {
+		if absResolvedDir, err := filepath.Abs(resolvedDir); err == nil {
+			if resolvedPath, err := filepath.EvalSymlinks(path); err == nil {
+				if absResolvedPath, err := filepath.Abs(resolvedPath); err == nil {
+					if rel := tryRel(absResolvedDir, absResolvedPath); rel != "" {
+						return rel
+					}
+				}
+			}
+			if errPath == nil {
+				if rel := tryRel(absResolvedDir, absPath); rel != "" {
+					return rel
+				}
+			}
+		}
+	}
+	if errDir == nil && errPath == nil {
+		return tryRel(absDir, absPath)
+	}
+	return ""
 }

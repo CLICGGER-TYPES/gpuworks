@@ -134,6 +134,11 @@ func (a *App) logMaterialMembersPending(err error) {
 		return
 	}
 	for _, pending := range materialMembersPending(err) {
+		if a.materialPeerNotReceived.peerPasses(pending.member) > 0 {
+			a.log.Debug("cluster member has not received the published material manifest; the full pass delivers it",
+				"member", pending.member, "source_member", pending.source, "digest", pending.digest, "code", messages.ErrorMaterialManifestNotReceived)
+			continue
+		}
 		a.log.Warn("cluster member has not received the published material manifest; the full pass delivers it",
 			"member", pending.member, "source_member", pending.source, "digest", pending.digest, "code", messages.ErrorMaterialManifestNotReceived)
 	}

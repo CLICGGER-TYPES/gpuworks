@@ -46,6 +46,7 @@ func replicateRequiredMaterialsObserving(ctx context.Context, dataDir string, st
 		return err
 	}
 	members := grant.Authorized()
+	pruneMaterialPeerNotReceived(ctx, members)
 	// The manifest lists the trust roots only; data-class files reach the
 	// members through the completion (ADR 0148 decisions 2 and 4).
 	inventory, err := inspectTrustRootMaterials(ctx, dataDir, st)
@@ -140,8 +141,10 @@ func replicateRequiredMaterialsObserving(ctx context.Context, dataDir string, st
 			}
 			client.CloseIdleConnections()
 			if err != nil {
-				return fmt.Errorf("member %d did not complete material handoff: %w", member.ID, pushedMaterialRefusal(member, routeID, manifestDigest, pushedTo[member.ID], err))
+				pending, _ := recordPushedMaterialRefusal(ctx, member, routeID, manifestDigest, pushedTo[member.ID], err, log)
+				return fmt.Errorf("member %d did not complete material handoff: %w", member.ID, pending)
 			}
+			observeMaterialPeerConfirmed(ctx, member.ID, manifestDigest, log)
 		}
 		installedPeers = len(verifiedPeers)
 		return nil
@@ -199,10 +202,7 @@ func replicateRequiredMaterialsObserving(ctx context.Context, dataDir string, st
 			continue
 		}
 		if err != nil {
-			if pending := pushedMaterialRefusal(member, routeID, manifestDigest, pushedTo[member.ID], err); pending != err {
-				if log != nil {
-					log.Warn("cluster member dropped what this pass pushed to it; the next pass pushes it again", "member", member.ID, "err", err)
-				}
+			if pending, ok := recordPushedMaterialRefusal(ctx, member, routeID, manifestDigest, pushedTo[member.ID], err, log); ok {
 				silent = append(silent, silentMaterialMember(member, pending))
 				continue
 			}
@@ -232,15 +232,8 @@ func replicateRequiredMaterialsObserving(ctx context.Context, dataDir string, st
 		}
 		return namingSilentMaterialMembers(publishAndInstall(), silent)
 	}
+	observeMaterialPeersConfirmed(ctx, verifiedPeers, manifestDigest, log)
 	return nil
-}
-
-func shouldMaterializeManifest(force bool, installedDigest, currentDigest string, transferred bool) bool {
-	return force || installedDigest != currentDigest || transferred
-}
-
-func materialInstallationDue(now, lastInstall time.Time, interval time.Duration, sameMembers bool) bool {
-	return !sameMembers || lastInstall.IsZero() || now.Before(lastInstall) || now.Sub(lastInstall) >= 15*interval
 }
 
 // ensureRemoteMaterialReplica uses a receipt only as a hint. A fresh pinned
@@ -355,24 +348,13 @@ func persistLocalMaterialInventory(ctx context.Context, dataDir string, st *stor
 			return nil, err
 		}
 		paths[material.SHA256] = path
+		observeLocalMaterialFileCopied(ctx, material.Path)
 	}
+	observeLocalMaterialInventoryCopied(ctx)
 	if err := st.RecordLocalMaterialReplicaReferences(ctx, memberID, paths); err != nil {
 		return nil, fmt.Errorf("index material inventory locally: %w", err)
 	}
 	return paths, nil
-}
-
-// A successful full pass gives new local references a five-tick upper bound.
-// A shorter remote verification pass finds lost copies without rescanning the
-// source or reinstalling unchanged consumer paths on every tick.
-func materialReplicationDue(now time.Time, interval time.Duration, lastFull, lastProbe time.Time, sameMembers bool) (full, probe bool) {
-	if !sameMembers || lastFull.IsZero() || now.Before(lastFull) || now.Sub(lastFull) >= materialFullSyncTicks*interval {
-		return true, false
-	}
-	if lastProbe.IsZero() || now.Before(lastProbe) || now.Sub(lastProbe) >= 2*interval {
-		return false, true
-	}
-	return false, false
 }
 
 // This is a repair probe, not a readiness decision. The receiver freshly
@@ -487,6 +469,7 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 						return startupRejected
 					}
 					if restartErr == nil {
+						a.materialRestartConfirmed(members, sourceID, pointer.Digest)
 						if prev := lastObservedGrant.Authorized(); len(prev) > 0 && !sameMembers && !observedMembersOnlyShrink(prev, members) && localMaterialMemberAbsent(sourceID, bundle.info.PublicURL, members) {
 							a.invalidateCandidateMaterialEligibility(closeMemberAbsent)
 						}
@@ -569,6 +552,7 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 						}
 						err = fullRun()
 					} else {
+						a.observeMaterialProbeConfirmed(members, sourceID, lastInstalledDigest)
 						lastProbe = time.Now()
 					}
 				}
