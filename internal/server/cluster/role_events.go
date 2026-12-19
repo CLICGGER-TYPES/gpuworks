@@ -340,6 +340,12 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 			t.leadership.lost(at, false)
 			t.ledBefore = true
 		}
+		if roleValue(fields, "new") == "CANDIDATE" {
+			// Entering candidate state always means this node has no leader,
+			// even if the preceding election_start record was dropped.
+			lose()
+			t.leadership.lost(at, false)
+		}
 		if roleValue(fields, "new") == "LEADER" {
 			newLeader = t.self
 			t.leadership.foundSelf(at, roleValue(fields, "term"))
@@ -350,6 +356,11 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 		t.leadership.lost(at, roleValue(fields, "reason") == "no_majority_contact")
 	case "election_start":
 		why(join("this member started an election: "+roleValue(fields, "reason"), "since_leader_contact_ms", "timeout_ms", "from"), true)
+		lose()
+		t.leadership.lost(at, false)
+	case "election_retry":
+		// A retry keeps the earliest loss timestamp when already lost, and
+		// starts the span if the initial election_start record was dropped.
 		lose()
 		t.leadership.lost(at, false)
 	case "term_bump":

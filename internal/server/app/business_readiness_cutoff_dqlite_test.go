@@ -6,6 +6,12 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -236,5 +242,145 @@ func TestNativeReadyzDoesNotQueueBehindTheBusinessPool(t *testing.T) {
 		if rec.Code != http.StatusOK || took >= readyzAnswer {
 			t.Fatalf("readyz with the business pool held: %d %q after %s", rec.Code, rec.Header().Get(businessRefusalHeader), took)
 		}
+	}
+}
+
+// freezeDatabaseHelperForTest pauses the helper process serving addr with
+// SIGSTOP so the surviving follower receives no graceful leadership handover
+// and stays a follower while quorum is lost. Cleanup resumes it with SIGCONT
+// before the fixture closes its databases.
+func freezeDatabaseHelperForTest(t *testing.T, addr string) {
+	t.Helper()
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "cmdline"))
+		if err != nil {
+			continue
+		}
+		args := strings.Split(string(raw), "\x00")
+		if len(args) > 0 && strings.Contains(args[0], "gpuworks-dqlite") && slices.Contains(args[1:], addr) {
+			if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGCONT) })
+			return
+		}
+	}
+	t.Fatalf("database helper process not found for %s", addr)
+}
+
+// GWKS-906 regression: on slow-storage@200ms, when both the leader and the
+// idle follower stop abruptly without handing leadership over, the surviving
+// follower must stay a follower, answer every readyz within 2 s, transition to
+// 503 no_known_leader within election_start + hold (3 s) + 1 s, and never
+// return 200 again once it has started refusing.
+func TestNativeReadyzOfASurvivingFollowerWithoutHandoverNeverFlapsBackTo200(t *testing.T) {
+	tier, err := storagetier.Parse("slow-storage@200ms")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := cluster.ProcessStorageTier()
+	t.Cleanup(func() { cluster.UseStorageTier(previous) })
+	cluster.UseStorageTier(tier)
+
+	f := newCandidateGrantFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	defer cancel()
+	leader, err := f.databases[0].Leader(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remain := -1
+	for i, database := range f.databases {
+		if database.ID != leader.ID {
+			remain = i
+			break
+		}
+	}
+	st := f.stores[remain]
+	for deadline, voterFor := time.Now().Add(time.Minute), 0; voterFor < 5; time.Sleep(500 * time.Millisecond) {
+		if node := st.DatabaseNodeLeader(); node.Known && !node.NonVoter {
+			voterFor++
+		} else {
+			voterFor = 0
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the surviving follower does not count itself a voter: %+v", st.DatabaseNodeLeader())
+		}
+	}
+	e := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, materialReproofInterval)
+	e.setProofTiming(materialProofTimingFor(tier))
+	gate := memberReadinessGate(t, ctx, st, e)
+	if ready, err := e.Reprove(ctx); !ready || err != nil {
+		t.Fatal(ready, err)
+	}
+	readyz := func() (*httptest.ResponseRecorder, time.Duration) {
+		rec := httptest.NewRecorder()
+		started := time.Now()
+		gate.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil).WithContext(ctx))
+		return rec, time.Since(started)
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if rec, _ := readyz(); rec.Code == http.StatusOK {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("readyz before the stop: %d %q", rec.Code, rec.Header().Get(businessRefusalHeader))
+		}
+	}
+
+	stopped := time.Now()
+	for i, database := range f.databases {
+		if i != remain {
+			freezeDatabaseHelperForTest(t, database.Address)
+		}
+	}
+
+	var first503At, noKnownLeaderAt time.Time
+	for attempt := 0; time.Since(stopped) < 18*time.Second; attempt++ {
+		if ready, err := e.Reprove(ctx); !ready || err != nil {
+			t.Fatal(ready, err)
+		}
+		rec, took := readyz()
+		code := rec.Header().Get(businessRefusalHeader)
+		if took >= readyzAnswer {
+			t.Errorf("readyz %d at %s took %s, past %s", attempt, time.Since(stopped).Round(time.Millisecond), took.Round(time.Millisecond), readyzAnswer)
+		}
+		if local := st.DatabaseLocalLeadership(); local.Leading {
+			t.Errorf("surviving follower unexpectedly became leader at %s: %+v", time.Since(stopped).Round(time.Millisecond), local)
+		}
+		if rec.Code == http.StatusServiceUnavailable {
+			if first503At.IsZero() {
+				first503At = time.Now()
+			}
+			if code == refusalNoKnownLeader && noKnownLeaderAt.IsZero() {
+				noKnownLeaderAt = time.Now()
+			} else if !noKnownLeaderAt.IsZero() && code != refusalNoKnownLeader {
+				t.Errorf("readyz %d at %s regressed from %q to 503 %q after %s",
+					attempt, time.Since(stopped).Round(time.Millisecond), refusalNoKnownLeader, code, noKnownLeaderAt.Sub(stopped).Round(time.Millisecond))
+			}
+		} else if !first503At.IsZero() {
+			t.Errorf("readyz %d at %s flapped back to %d %q after refusing at %s",
+				attempt, time.Since(stopped).Round(time.Millisecond), rec.Code, code, first503At.Sub(stopped).Round(time.Millisecond))
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	node := st.DatabaseNodeLeader()
+	if noKnownLeaderAt.IsZero() {
+		t.Fatalf("surviving follower never answered 503 %q; node=%+v", refusalNoKnownLeader, node)
+	}
+	if node.Known || node.NoMajority {
+		t.Fatalf("surviving follower node state = %+v, want Known=false NoMajority=false", node)
+	}
+	bound := cluster.NodeLeaderHold(tier) + time.Second
+	if took := noKnownLeaderAt.Sub(node.Since); node.Since.Before(stopped) || took > bound {
+		t.Errorf("surviving follower answered %q %s after losing leader (%s after stop), want within %s",
+			refusalNoKnownLeader, took, node.Since.Sub(stopped), bound)
 	}
 }

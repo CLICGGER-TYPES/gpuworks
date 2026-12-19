@@ -110,13 +110,11 @@ func (f *memberForward) readinessVerdict() (bool, string) {
 	if f.readiness.nodeLost() {
 		return false, refusalNoKnownLeader
 	}
-	if leader, known := f.observedLeader(); known && leader != f.memberID() {
-		if f.leaderUnreachable(leader) {
-			return false, refusalLeaderUnreachable
-		}
-		if f.closedClock() != nil {
-			return false, refusalClockSkew
-		}
+	if f.routeDown() {
+		return false, refusalLeaderUnreachable
+	}
+	if f.closedClock() != nil {
+		return false, refusalClockSkew
 	}
 	if f.readiness == nil || f.readiness.reads == nil {
 		return true, ""

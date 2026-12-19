@@ -52,6 +52,14 @@ func TestNodeLeaderFollowsTheRoleRecords(t *testing.T) {
 			at(4000) + " event=election_start reason=election_timeout term=2 leader=1 since_leader_contact_ms=3000 timeout_ms=2400",
 			at(6400) + " event=election_retry reason=no_majority_of_votes term=3 timeout_ms=2400"},
 			NodeLeader{Since: ms(4000)}, ms(6001)},
+		{"entering candidate state starts the loss span even if election_start was dropped", []string{
+			at(100) + " event=following leader=1 leader_address=a term=2",
+			at(4000) + " event=state old=FOLLOWER new=CANDIDATE term=2 id=2 address=b"},
+			NodeLeader{Since: ms(4000)}, ms(6001)},
+		{"election_retry starts the loss span even if election_start and state were dropped", []string{
+			at(100) + " event=following leader=1 leader_address=a term=2",
+			at(4000) + " event=election_retry reason=no_majority_of_votes term=3 timeout_ms=2400"},
+			NodeLeader{Since: ms(4000)}, ms(6001)},
 		{"a campaign that is won ends it", []string{
 			at(100) + " event=following leader=1 leader_address=a term=2",
 			at(4000) + " event=election_start reason=election_timeout term=2 leader=1",
