@@ -9,6 +9,55 @@ import (
 	"gorm.io/gorm"
 )
 
+// hasBatchFileSHA256Column reports whether batch_files carries the sha256
+// column (migration 312). Pre-upgrade backups inspect a database snapshot
+// taken before migration 312 runs, where no batch file digests are recorded
+// yet. Once observed present on a Store, the result is latched in memory so
+// live serving reads pay no extra schema query.
+//
+// compat: until v26.12 pre-migration-312 cluster snapshots lack batch_files.sha256
+func (s *Store) hasBatchFileSHA256Column(ctx context.Context, db *gorm.DB) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if s.storeState != nil && s.storeState.hasBatchFileSHA256.Load() {
+		return true, nil
+	}
+	present, err := tableHasColumn(db, "batch_files", "sha256")
+	if err != nil {
+		return false, err
+	}
+	if present && s.storeState != nil {
+		s.storeState.hasBatchFileSHA256.Store(true)
+	}
+	return present, nil
+}
+
+// hasBatchResultSegmentsTable reports whether batch_result_segments exists
+// (migration 326). Pre-upgrade backups inspect a database snapshot taken
+// before migration 326 runs, where no replicated partial-result segments
+// exist. Once observed present on a Store, the result is latched in memory so
+// live serving reads pay no extra schema query.
+//
+// compat: until v26.12 pre-migration-326 cluster snapshots lack batch_result_segments
+func (s *Store) hasBatchResultSegmentsTable(ctx context.Context, db *gorm.DB) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if s.storeState != nil && s.storeState.hasBatchResultSegments.Load() {
+		return true, nil
+	}
+	var n int64
+	if err := db.Raw("SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = ?", "batch_result_segments").Scan(&n).Error; err != nil {
+		return false, err
+	}
+	present := n > 0
+	if present && s.storeState != nil {
+		s.storeState.hasBatchResultSegments.Store(true)
+	}
+	return present, nil
+}
+
 // MaterialTableCounts counts the non-empty material reference rows in each
 // replicated table using the partial/covering indexes.
 func (s *Store) MaterialTableCounts(ctx context.Context) (MaterialTableCounts, error) {
@@ -46,8 +95,14 @@ func (s *Store) MaterialTableCounts(ctx context.Context) (MaterialTableCounts, e
 	if counts.Tokenizers, err = count("benchmark_runs", "tokenizer_ref", true); err != nil {
 		return MaterialTableCounts{}, err
 	}
-	if counts.BatchFiles, err = count("batch_files", "sha256", true); err != nil {
+	hasBatchSHA256, err := s.hasBatchFileSHA256Column(ctx, acrossTenants(s.reader().WithContext(ctx)).db)
+	if err != nil {
 		return MaterialTableCounts{}, err
+	}
+	if hasBatchSHA256 {
+		if counts.BatchFiles, err = count("batch_files", "sha256", true); err != nil {
+			return MaterialTableCounts{}, err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return MaterialTableCounts{}, err
@@ -55,11 +110,14 @@ func (s *Store) MaterialTableCounts(ctx context.Context) (MaterialTableCounts, e
 	if err := acrossTenants(s.reader().WithContext(ctx)).db.Raw("SELECT COUNT(*) FROM batch_files").Scan(&counts.BatchFilesTotal).Error; err != nil {
 		return MaterialTableCounts{}, err
 	}
-	if err := ctx.Err(); err != nil {
+	hasSegments, err := s.hasBatchResultSegmentsTable(ctx, acrossTenants(s.reader().WithContext(ctx)).db)
+	if err != nil {
 		return MaterialTableCounts{}, err
 	}
-	if err := acrossTenants(s.reader().WithContext(ctx)).db.Raw("SELECT COUNT(*) FROM batch_result_segments").Scan(&counts.BatchResultSegments).Error; err != nil {
-		return MaterialTableCounts{}, err
+	if hasSegments {
+		if err := acrossTenants(s.reader().WithContext(ctx)).db.Raw("SELECT COUNT(*) FROM batch_result_segments").Scan(&counts.BatchResultSegments).Error; err != nil {
+			return MaterialTableCounts{}, err
+		}
 	}
 	return counts, nil
 }
@@ -258,6 +316,13 @@ func (s *Store) BenchmarkTokenizerRowsSince(ctx context.Context, wm MaterialTabl
 // rowid reuse protection). The bool reports whether a full table read was
 // performed so callers replace rather than merge cached rows.
 func (s *Store) BatchFileRowsSince(ctx context.Context, wm MaterialBatchWatermark) ([]MaterialBatchFileRow, MaterialBatchWatermark, bool, error) {
+	hasSHA256, err := s.hasBatchFileSHA256Column(ctx, acrossTenants(s.reader().WithContext(ctx)).db)
+	if err != nil {
+		return nil, MaterialBatchWatermark{}, false, err
+	}
+	if !hasSHA256 {
+		return nil, MaterialBatchWatermark{}, true, nil
+	}
 	db := acrossTenants(s.reader().WithContext(ctx)).db
 	needFull := wm.MaxRowID == 0
 	if !needFull {
@@ -347,6 +412,13 @@ func (s *Store) BatchFileRowsSince(ctx context.Context, wm MaterialBatchWatermar
 // full table read was performed so callers replace rather than merge cached
 // rows.
 func (s *Store) BatchResultSegmentRowsSince(ctx context.Context, wm MaterialBatchWatermark) ([]MaterialBatchResultSegmentRow, MaterialBatchWatermark, bool, error) {
+	hasTable, err := s.hasBatchResultSegmentsTable(ctx, acrossTenants(s.reader().WithContext(ctx)).db)
+	if err != nil {
+		return nil, MaterialBatchWatermark{}, false, err
+	}
+	if !hasTable {
+		return nil, MaterialBatchWatermark{}, true, nil
+	}
 	db := acrossTenants(s.reader().WithContext(ctx)).db
 	needFull := wm.MaxRowID == 0
 	if !needFull {

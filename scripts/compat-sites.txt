@@ -56,3 +56,8 @@ internal/server/controller/sleep.go legacySleepSyncWithoutGen
 internal/server/store/migrate_namespace.go RenumberedMigration
 internal/server/store/migrate_namespace.go resolveNamespaceMarkers
 internal/server/store/migrate_namespace.go rewriteRenumberedNamespaceMarkers
+
+# Pre-upgrade backups inspect database snapshots taken before migrations 312
+# (batch_files.sha256) and 326 (batch_result_segments) ran.
+internal/server/store/material_incremental_reads.go Store.hasBatchFileSHA256Column
+internal/server/store/material_incremental_reads.go Store.hasBatchResultSegmentsTable

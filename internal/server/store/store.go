@@ -99,7 +99,12 @@ type storeState struct {
 	scheduleEvents atomic.Uint64
 	// priorityGen counts priority class changes (PriorityClassGeneration).
 	priorityGen atomic.Uint64
-	secretbox   *auth.Secretbox
+	// hasBatchFileSHA256 and hasBatchResultSegments latch true once the store
+	// observes those post-v26.12 schema additions so live serving reads avoid
+	// repeated schema probes while pre-upgrade backup snapshots degrade cleanly.
+	hasBatchFileSHA256     atomic.Bool
+	hasBatchResultSegments atomic.Bool
+	secretbox              *auth.Secretbox
 	// apiKeys remembers verified gateway keys so /v1 does not pay argon2id
 	// and a last_used write on every request (apikey_cache.go).
 	apiKeys apiKeyCache
