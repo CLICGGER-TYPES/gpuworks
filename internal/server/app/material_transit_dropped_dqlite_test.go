@@ -241,6 +241,15 @@ func TestNativeAMemberThatRestartsMidPassRefusesAnEntryUploadAsPending(t *testin
 				t.Errorf("removing member 1's copy of the pushed manifest: %v", err)
 			}
 		}
+		// A restarted member also starts with no cached manifest parses from
+		// before the restart; clearing them after removing the dropped copy
+		// prevents admitsPublishedEntry from serving a stale pre-restart
+		// parse when member 2 happened to publish the new manifest first.
+		holders.mu.Lock()
+		holders.manifests = nil
+		holders.misses = nil
+		holders.recent = nil
+		holders.mu.Unlock()
 		restarted.Store(true)
 		return false
 	}

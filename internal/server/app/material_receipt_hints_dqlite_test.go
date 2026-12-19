@@ -230,7 +230,7 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 			before := admission()
 			notices := 0
 			changed, err := replicateMaterialInventoryToPeer(workCtx, f.stores[0], client, target, expected, f.keys[0], files, local, func() { notices++ })
-			success := shape != "corrupt" && shape != "cancel" && shape != "deadline" && shape != "membership"
+			success := shape != "cancel" && shape != "deadline" && shape != "membership"
 			if (err == nil) != success {
 				t.Fatalf("changed=%v notices=%d success=%v err=%v", changed, notices, success, err)
 			}
@@ -267,13 +267,9 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 				if !slices.Equal(gotBatches, []int{2, 1}) || gotHeads != 0 || gotUploads != 0 || changed {
 					t.Fatalf("byte-boundary batches=%v HEAD/POST=%d/%d", gotBatches, gotHeads, gotUploads)
 				}
-			case "missing":
+			case "missing", "corrupt":
 				if !slices.Equal(gotBatches, []int{4}) || gotHeads != 4 || gotUploads != 1 || gotGets != 1 || !changed || notices != 1 {
-					t.Fatalf("missing counts batches=%v HEAD/POST/GET=%d/%d/%d changed=%v", gotBatches, gotHeads, gotUploads, gotGets, changed)
-				}
-			case "corrupt":
-				if gotHeads != 3 || gotUploads != 1 {
-					t.Fatalf("corruption didn't use fail-closed canonical repair: HEAD=%d POST=%d", gotHeads, gotUploads)
+					t.Fatalf("%s counts batches=%v HEAD/POST/GET=%d/%d/%d notices=%d changed=%v", shape, gotBatches, gotHeads, gotUploads, gotGets, notices, changed)
 				}
 			case "partial", "badmeta", "unavailable":
 				if !slices.Equal(gotBatches, []int{4}) || gotHeads != 4 || gotUploads != 0 || changed || notices != 0 {
