@@ -22,10 +22,53 @@ import (
 // election and the removal outlast the confirmation they hold; what is
 // required is that they serve again afterwards. Three real voters.
 func TestNativeRevokedLeaderClosesAndTheOthersKeepServing(t *testing.T) {
+	t.Run("current_leader", func(t *testing.T) {
+		runRevokedLeaderClosesAndTheOthersKeepServing(t, false)
+	})
+	t.Run("non_seed_leader", func(t *testing.T) {
+		runRevokedLeaderClosesAndTheOthersKeepServing(t, true)
+	})
+}
+
+func runRevokedLeaderClosesAndTheOthersKeepServing(t *testing.T, transferToNonSeed bool) {
 	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	expected := f.expected()
+	// Every member publishes its material, as in a running cluster; the
+	// fixture leaves the first member out. A member proves against the
+	// copies of the other admitted sources, so without this the remaining
+	// non-seed member has no source left whenever a non-seed member leads
+	// and is revoked and removed (GWKS-848).
+	f.publish(t, ctx, 0)
+	if transferToNonSeed {
+		transferred := false
+		var lastLeader cluster.Member
+		var lastErr error
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline) && !transferred && ctx.Err() == nil; time.Sleep(100 * time.Millisecond) {
+			leaderCtx, cancelLeader := context.WithTimeout(ctx, 5*time.Second)
+			cur, err := f.databases[0].Leader(leaderCtx)
+			cancelLeader()
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			lastLeader = cur
+			if cur.ID == f.databases[2].ID {
+				transferred = true
+				break
+			}
+			transferCtx, cancelTransfer := context.WithTimeout(ctx, 5*time.Second)
+			err = f.databases[0].Transfer(transferCtx, f.databases[2].ID)
+			cancelTransfer()
+			if err != nil {
+				lastErr = err
+			}
+		}
+		if !transferred {
+			t.Fatalf("leadership did not transfer to member 2 (%d): last leader %+v, last err %v, ctx err %v", f.databases[2].ID, lastLeader, lastErr, ctx.Err())
+		}
+	}
 	leader, err := f.databases[0].Leader(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -38,6 +81,9 @@ func TestNativeRevokedLeaderClosesAndTheOthersKeepServing(t *testing.T) {
 	}
 	if lead < 0 {
 		t.Fatalf("leader %d is not a fixture member", leader.ID)
+	}
+	if transferToNonSeed && lead != 2 {
+		t.Fatalf("expected non-seed member 2 to lead, got member %d", lead)
 	}
 	rest := []int{(lead + 1) % 3, (lead + 2) % 3}
 	members := make([]*refusalMember, 3)
