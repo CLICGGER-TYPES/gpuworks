@@ -3,6 +3,7 @@ package seed
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -29,6 +30,10 @@ func TestQwen4M890PFP8LaunchUsesAssignedCards(t *testing.T) {
 	for engineName, tpFlag := range map[string]string{"sglang": "--tp-size", "vllm": "--tensor-parallel-size"} {
 		t.Run(engineName, func(t *testing.T) {
 			model, spec := catalogSpec(t, "qwen/qwen4-35b-a3b", "fp8-"+engineName+"-ppu-m890p")
+			if engineName == "vllm" {
+				// vLLM also supplies these defaults, so check the exported profile itself.
+				checkM890PLoopback(t, spec.Env)
+			}
 			pred := chipmatch.Predicate{Vendor: spec.GPUs.Vendor, Name: spec.GPUs.Name, CC: spec.GPUs.CC}
 			for name, want := range map[string]bool{"PPU M890P": true, "PPU M890": false, "M890PX": false} {
 				if chipmatch.Evaluate(chipmatch.GPU{Vendor: "ppu", Name: name}, pred).Matched != want {
@@ -111,6 +116,9 @@ func TestQwen4M890PFP8LaunchUsesAssignedCards(t *testing.T) {
 				if engineName == "vllm" && (!slices.Equal(launch.Entrypoint, spec.Entrypoint) || len(launch.Argv) == 0) {
 					t.Fatalf("vLLM must keep the PPU wrapper and arguments: %v", launch)
 				}
+				if engineName == "vllm" {
+					checkM890PLoopback(t, launch.Env)
+				}
 				if commandFlagCount(command, "--reasoning-parser") != 1 || commandFlagCount(command, "--tool-call-parser") != 1 {
 					t.Fatalf("unexpected entrypoint or parser options: %v", command)
 				}
@@ -122,6 +130,138 @@ func TestQwen4M890PFP8LaunchUsesAssignedCards(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func checkM890PLoopback(t *testing.T, env map[string]string) {
+	t.Helper()
+	for _, key := range []string{"NCCL_SOCKET_IFNAME", "GLOO_SOCKET_IFNAME"} {
+		if env[key] != "lo" {
+			t.Errorf("%s = %q, want lo", key, env[key])
+		}
+	}
+}
+
+func TestQwenImage21M890PImportAndLaunch(t *testing.T) {
+	data, err := os.ReadFile("../../../../build/inference-templates/qwen-image21-m890p/model.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := inferencecatalog.ParseYAML(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Models) != 1 || catalog.Models[0].ModelID != "qwen/qwen-image-2.1" || len(catalog.Models[0].Specs) != 1 {
+		t.Fatal("expected only the M890P profile for Qwen-Image-2.1")
+	}
+	checkQwenImageProfileMerge(t, catalog)
+	spec := catalog.Models[0].Specs[0]
+	if spec.Name != "bf16-sglang-ppu-m890p-single-gpu" || spec.Engine != "sglang" {
+		t.Fatalf("unexpected profile %s/%s", spec.Name, spec.Engine)
+	}
+	pred := chipmatch.Predicate{Vendor: spec.GPUs.Vendor, Name: spec.GPUs.Name}
+	for name, want := range map[string]bool{"ZW-M890P": true, "PPU M890P": true, "M890": false, "ZW810E": false} {
+		if chipmatch.Evaluate(chipmatch.GPU{Vendor: "ppu", Name: name}, pred).Matched != want {
+			t.Errorf("incorrect match for %s", name)
+		}
+	}
+	for _, tc := range []struct {
+		cards, nodes int
+		accept       bool
+	}{{1, 1, true}, {2, 1, false}, {1, 2, false}} {
+		result, err := placement.Resolve(t.Context(), spec.Placement.Resolver, placement.GPU{
+			Count: tc.cards, NNodes: tc.nodes, Vendor: "ppu", MinMemoryGiB: 126.7,
+		})
+		if err != nil || (result.Reason == "") != tc.accept {
+			t.Fatalf("placement %+v: %s, %v", tc, result.Reason, err)
+		}
+	}
+	if spec.API == nil || len(spec.API.Operations) != 1 {
+		t.Fatal("missing image generation API")
+	}
+	op := spec.API.Operations[0]
+	if op.Type != "openai.image.generate" || op.Endpoint != "/v1/images/generations" ||
+		op.RequestDefaults["output_format"] != "png" || op.RequestDefaults["response_format"] != "b64_json" {
+		t.Fatalf("unexpected image generation contract: %+v", op)
+	}
+	engine, err := deploy.SelectEngine(spec.Engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := deploy.ImageEngineVersion(spec.Engine, spec.Image, "")
+	if version != "0.5.18" {
+		t.Fatalf("ASLLM image selected SGLang %q", version)
+	}
+	effective, err := deploy.ResolveEffectiveCommand(deploy.ContainerOverrides{}, spec.Entrypoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	materialized, err := deploy.Materialize(deploy.MaterializeInput{
+		Engine: spec.Engine, TemplateArgs: spec.Args, EngineVersion: version, Command: &effective,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch, err := deploy.ResolveLaunch(deploy.ResolveLaunchInput{
+		Engine: engine, Entrypoint: spec.Entrypoint, APIContract: spec.API,
+		Params: deploy.Params{ModelPath: "/model", APIPort: 31007, AssignedGPUs: 1,
+			Quick: materialized.Quick, TemplateArgs: materialized.TemplateResidual, TemplateEnv: spec.Env},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkM890PLoopback(t, launch.Env)
+	command := append(slices.Clone(launch.Entrypoint), launch.Argv...)
+	if slices.Contains(command, "--enable-metrics") {
+		t.Fatal("the 0.5.18 diffusion server does not accept --enable-metrics")
+	}
+	if len(command) < 2 || command[0] != "sglang" || command[1] != "serve" {
+		t.Fatalf("unexpected diffusion entrypoint: %v", command)
+	}
+	for flag, value := range map[string]string{
+		"--model-type": "diffusion", "--num-gpus": "1",
+		"--model-path": "/model", "--port": "31007",
+	} {
+		if commandFlagCount(command, flag) != 1 || commandFlagValue(command, flag) != value {
+			t.Errorf("want exactly one %s %s in %v", flag, value, command)
+		}
+	}
+}
+
+func checkQwenImageProfileMerge(t *testing.T, imported inferencecatalog.FlatCatalog) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "qwen-image.db"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	upstream, _ := catalogSpec(t, "qwen/qwen-image-2.1", "bf16-sglang-nvidia-single-gpu")
+	models, err := inferencecatalog.ToFlatStoreModels(inferencecatalog.FlatCatalog{Models: []inferencecatalog.InferenceModel{upstream}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReconcileInferenceCatalog(models); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := inferencecatalog.ToFlatStoreModels(imported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ImportUserInferenceCatalog(rows, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.InferenceModelByModelID(upstream.ModelID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := map[string]string{}
+	for _, spec := range got.Specs {
+		sources[spec.Name] = spec.Source
+	}
+	if sources["bf16-sglang-nvidia-single-gpu"] != "upstream" ||
+		sources["bf16-sglang-diffusers-ppu-zw810e"] != "upstream" ||
+		sources["bf16-sglang-ppu-m890p-single-gpu"] != "user" {
+		t.Fatalf("import must add the M890P profile without replacing upstream profiles: %v", sources)
 	}
 }
 

@@ -36,6 +36,10 @@ H20 的 96 GB 和 141 GB 版本共用 4 卡配方，资源准入使用节点上�
 
 启动日志显示，W4A8 的共享 KV 池有 1,454,528 个 token 槽位。W8A8 在静态显存比例 0.85 时只有 828,352 个，调至 0.88 后增至 1,108,352 个。实际可用长度还受框架预留、分块和其他请求影响。更换驱动、卡型或启动参数后，请重新核对日志中的 `max_total_num_tokens`。
 
+## 真武 M890P 单机 8 卡
+
+`fp8-sglang-ppu-m890p-tp8-256k` 使用 TP8 和 256K 上下文。八个进程共享网络命名空间，`NCCL_SOCKET_IFNAME` 和 `GLOO_SOCKET_IFNAME` 均设为 `lo`，避免初始化时选中不可达的网卡。本档拒绝跨节点部署，`lo` 仅供同一网络命名空间内的八个进程通信。
+
 ## vLLM 档（Hopper × 8，TP8）
 
 vLLM 是本平台唯一支持 sleep/wake 的引擎，所以 H200、H20（96/141 GB）、H100 80 GB 另有一个单节点 8 卡 TP8 的 vLLM 档 `bf16-vllm-nvidia-hopper-tp8`，其他卡数会被拒绝。参数取自 [vLLM 配方](https://recipes.vllm.ai/Qwen/Qwen3.8-Flash-Next)（`--max-num-seqs 256`、`qwen3_coder` 工具解析器、`qwen3` 推理解析器、`VLLM_ENGINE_READY_TIMEOUT_S=1800`）。镜像用平台自带的 `gpuworks-runner:cuda13.0-vllm0.30.0-r4`（vLLM 0.30.0），不用上游 nightly：该镜像已注册 `Qwen4ExpForConditionalGeneration`，上游配方也写明稳定版 vLLM ≥ 0.30.0 即可。

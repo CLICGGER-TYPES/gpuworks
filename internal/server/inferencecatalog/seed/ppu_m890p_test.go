@@ -124,6 +124,16 @@ func TestM890PProfilesResolveEightCardsAndLaunch256KOnce(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if modelID == "qwen/qwen3.8-flash-next" {
+				checkM890PLoopback(t, launch.Env)
+				// A loopback interface cannot reach ranks on another node.
+				multi, err := placement.Resolve(t.Context(), spec.Placement.Resolver, placement.GPU{
+					Count: 8, NNodes: 2, Vendor: "ppu", MinMemoryGiB: 144,
+				})
+				if err != nil || multi.Reason == "" {
+					t.Fatalf("expected a single-node restriction, got %+v, err=%v", multi, err)
+				}
+			}
 			command := append(append([]string(nil), launch.Entrypoint...), launch.Argv...)
 			for flag, value := range map[string]string{
 				"--tp-size": "8", "--pp-size": "1", "--context-length": "262144",
