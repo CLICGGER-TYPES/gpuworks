@@ -186,7 +186,7 @@ func TestHygonSGLangSpecLaunchesWithThePageSizeOnce(t *testing.T) {
 }
 
 func TestDeepSeekV41K100UsesSGLangLaunch(t *testing.T) {
-	_, spec := catalogSpec(t, "deepseek-ai/deepseek-v4.1-flash-1214", "w4a8-sglang-hygon-k100ai-tp8-dspark")
+	model, spec := catalogSpec(t, "deepseek-ai/deepseek-v4.1-flash-1214", "w4a8-sglang-hygon-k100ai-tp8-dspark")
 	gpu := placement.GPU{Vendor: "hygon", Count: 8, NNodes: 1, MinMemoryGiB: 64}
 	result, err := placement.Resolve(t.Context(), spec.Placement.Resolver, gpu)
 	if err != nil || result.Reason != "" || result.Variables["TP_SIZE"] != int64(8) {
@@ -216,6 +216,36 @@ func TestDeepSeekV41K100UsesSGLangLaunch(t *testing.T) {
 	}
 	if launch.ShmBytes != 256<<30 || commandFlagValue(launch.DockerArgs, "--ulimit") != "memlock=-1:-1" {
 		t.Errorf("shared Engram needs 256 GiB shm and unlimited memlock, got %d and %v", launch.ShmBytes, launch.DockerArgs)
+	}
+	if !slices.Contains(model.InputModalities, "image") || slices.Contains(cmd, "--language-only") {
+		t.Error("K100 AI must accept image input")
+	}
+	for flag, want := range map[string]string{
+		"--tp-size": "8", "--context-length": "1048576", "--max-total-tokens": "1114112",
+		"--max-running-requests": "8", "--max-queued-requests": "16",
+		"--chunked-prefill-size": "8192", "--max-prefill-tokens": "8192",
+		"--speculative-algorithm": "DSPARK", "--speculative-dspark-block-size": "4",
+		"--prefill-decode-interval": "160", "--cuda-graph-max-bs-decode": "8",
+		"--mem-fraction-static": "0.87",
+	} {
+		if got := commandFlagValue(cmd, flag); got != want || commandFlagCount(cmd, flag) != 1 {
+			t.Errorf("expected one %s %s in K100 AI command, got %q in %v", flag, want, got, cmd)
+		}
+	}
+	const graphFlag = "--cuda-graph-bs-decode"
+	graphIndex := slices.Index(cmd, graphFlag)
+	if graphIndex < 0 || commandFlagCount(cmd, graphFlag) != 1 {
+		t.Fatalf("expected one %s list in %v", graphFlag, cmd)
+	}
+	sizes := cmd[graphIndex+1:]
+	if next := slices.IndexFunc(sizes, func(s string) bool { return strings.HasPrefix(s, "--") }); next >= 0 {
+		sizes = sizes[:next]
+	}
+	if !slices.Equal(sizes, []string{"1", "2", "3", "4", "5", "6", "7", "8"}) {
+		t.Errorf("expected decode graphs for batch sizes 1 through 8, got %v", sizes)
+	}
+	if got := launch.Env["PYTORCH_ALLOC_CONF"]; got != "per_process_memory_fraction:0.98,garbage_collection_threshold:0.85" {
+		t.Errorf("unexpected allocator settings for 1M context: %q", got)
 	}
 	if slices.Contains(cmd, "--disable-radix-cache") {
 		t.Error("production deployments must allow prefix reuse")

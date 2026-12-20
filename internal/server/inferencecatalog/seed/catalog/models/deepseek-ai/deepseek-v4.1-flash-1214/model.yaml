@@ -1448,8 +1448,8 @@ specs:
 # Keep the 1214 Engram tables in host memory. The BW DeepGEMM binaries
 # cannot launch mega_mhc on this generation.
 - name: w4a8-sglang-hygon-k100ai-tp8-dspark
-  display_name_zh_cn: K100 AI · W4A8 · 8 卡 · Engram 卸载 · DSPARK
-  display_name_en: K100 AI · W4A8 · 8 cards · Engram offload · DSPARK
+  display_name_zh_cn: K100 AI · W4A8 · 8 卡 · Engram 卸载 · DSPARK · 1M 上下文
+  display_name_en: K100 AI · W4A8 · 8 cards · Engram offload · DSPARK · 1M context
   scenario: balanced
   engine: sglang
   image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.18-r1
@@ -1502,20 +1502,36 @@ specs:
   - --chunked-prefill-size
   - '8192'
   - --context-length
-  - '131072'
+  - '1048576'
   - --max-total-tokens
-  - '163840'
+  - '1114112'
   - --cuda-graph-max-bs-decode
-  - '1'
+  - '8'
   - --speculative-algorithm
   - DSPARK
   - --speculative-dspark-block-size
-  - '5'
+  - '4'
   - --speculative-moe-a2a-backend
   - none
   - --speculative-moe-runner-backend
   - triton
+  - --max-queued-requests
+  - '16'
+  - --max-prefill-tokens
+  - '8192'
+  - --cuda-graph-bs-decode
+  - '1'
+  - '2'
+  - '3'
+  - '4'
+  - '5'
+  - '6'
+  - '7'
+  - '8'
+  - --prefill-decode-interval
+  - '160'
   env:
+    PYTORCH_ALLOC_CONF: 'per_process_memory_fraction:0.98,garbage_collection_threshold:0.85'
     SGLANG_OPT_SWIGLU_CLAMP_FUSION: 'false'
     SGLANG_USE_AITER: '0'
     SGLANG_USE_AITER_AG: '0'
