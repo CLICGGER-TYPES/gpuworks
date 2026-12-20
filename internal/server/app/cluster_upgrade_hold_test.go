@@ -423,7 +423,7 @@ func TestReopeningAfterTheUpgradingPhaseAnswersAsTheUpgrade(t *testing.T) {
 
 // GWKS-763 regression: during post-migration reopening (after serving, before
 // business opens), transient database contention (SQLITE_BUSY, SQLITE_INTERRUPT,
-// io.EOF, checkpoint busy), earlier-version manifest republication, and
+// io.ErrUnexpectedEOF, checkpoint busy), earlier-version manifest republication, and
 // unclassified safe-default replication failures must NOT clear the reopening
 // hold early with why=verdict. Refusals (proof_missing, no_business_generation,
 // leader_unreachable) must keep answering CLUSTER_UPGRADE_IN_PROGRESS until
@@ -457,7 +457,7 @@ func TestReopeningHoldSurvivesPostMigrationContentionUntilBusinessOpens(t *testi
 		{"sqlite_busy", dqlitedriver.Error{Code: dqlitedriver.ErrBusy, Message: "database is locked"}},
 		{"sqlite_interrupt", dqlitedriver.Error{Code: 9, Message: "interrupted"}},
 		{"checkpoint_busy", checkpointBusyFixture()},
-		{"eof", io.EOF},
+		{"unexpected_eof", io.ErrUnexpectedEOF},
 	}
 	a := &App{memberState: memberState{businessHTTP: gate}}
 	for _, tc := range transientProofErrors {

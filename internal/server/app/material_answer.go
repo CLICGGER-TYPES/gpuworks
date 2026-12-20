@@ -19,12 +19,14 @@ var proofClusterLostPolicy = store.ProofClusterLost.Also(func(err error) bool {
 })
 
 // proofDatabaseContentionPolicy: transient database writer contention,
-// statement interruption, dropped stream EOF, or membership change observed
-// during a proof without any refusal, file error, or missing-row finding.
-// Treating these as unanswered keeps post-migration reopening holds and proof
-// grace windows from collapsing on startup write contention (GWKS-763).
+// statement interruption, or membership change observed during a proof without
+// any refusal, file error, or missing-row finding. Treating these as
+// unanswered keeps post-migration reopening holds and proof grace windows from
+// collapsing on startup write contention (GWKS-763). Bare io.EOF stays a
+// finding at every proof stage; unexpected EOFs and lost connections are
+// handled by ProofClusterLost (excluding file errors).
 var proofDatabaseContentionPolicy = store.AnswerPolicy{
-	NoAnswer: store.CauseWriterBusy | store.CauseInterrupted | store.CauseEOF | store.CauseMembershipChanged,
+	NoAnswer: store.CauseWriterBusy | store.CauseInterrupted | store.CauseMembershipChanged,
 	Verdict:  store.CauseRefused | store.CausePhaseChanged | store.CauseNoRow | store.CauseFile,
 	Joined:   store.EveryBranchAlone,
 }

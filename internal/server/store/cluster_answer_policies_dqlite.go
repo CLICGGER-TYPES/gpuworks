@@ -37,11 +37,12 @@ var (
 	// ProofReadUnanswered: a database read the proof could not complete because
 	// the database had no leader, changed leader, or was briefly busy or
 	// interrupted. A generic database failure response stays a verdict: a
-	// refusal raised inside a statement arrives the same way (GWKS-966).
+	// refusal raised inside a statement arrives the same way (GWKS-966). Bare
+	// EOF stays a finding at every proof stage; lost connections and
+	// unexpected EOFs are handled by ProofClusterLost (excluding file errors).
 	ProofReadUnanswered = AnswerPolicy{
-		NoAnswer:     CauseNoLeader | CauseObservationTimeout | CauseInterrupted | CauseWriterBusy | CauseMembershipChanged,
-		NoAnswerLeaf: CauseEOF,
-		Verdict:      CauseRefused | CauseNoRow,
+		NoAnswer: CauseNoLeader | CauseObservationTimeout | CauseInterrupted | CauseWriterBusy | CauseMembershipChanged,
+		Verdict:  CauseRefused | CauseNoRow,
 	}
 
 	// ProofClusterLost: the proof lost its context, its database connection
@@ -89,14 +90,18 @@ var (
 	// ReplicationUndecided: a replication pass that carries no verdict on
 	// the member's material. The caller's cancellation, a refusal, and a
 	// missing row are not undecided. Transient leader-loss and failover
-	// database failures (interrupted/busy statements, lost connections,
-	// EOF/UnexpectedEOF, membership view shifts) stay undecided so a
-	// background check during leader failover does not close business
-	// admission or cancel an in-flight proof (GWKS-966). A joined error is
-	// never undecided here; the caller asks about each branch.
+	// database failures (interrupted statements, lost connections excluding
+	// file errors, membership view shifts) stay undecided so a background
+	// check during leader failover does not close business admission or
+	// cancel an in-flight proof (GWKS-966). Arbitrary SQLITE_BUSY keeps
+	// invalidating as the safe default (exact checkpoint contention is
+	// matched separately via cluster.RefusedForCheckpoint), and bare
+	// EOF/UnexpectedEOF outside a peer request stays a finding (peer-request
+	// EOF is matched via PeerUnreachable). A joined error is never undecided
+	// here; the caller asks about each branch.
 	ReplicationUndecided = AnswerPolicy{
-		NoAnswer:     CauseNoLeader | CauseObservationTimeout | CauseBadConn | CauseNoMajority | CauseInterrupted | CauseWriterBusy | CauseMembershipChanged | CauseLostConnection,
-		NoAnswerLeaf: CauseDeadline | CauseEOF | CauseUnexpectedEOF,
+		NoAnswer:     CauseNoLeader | CauseObservationTimeout | CauseBadConn | CauseNoMajority | CauseInterrupted | CauseMembershipChanged | CauseLostConnection,
+		NoAnswerLeaf: CauseDeadline,
 		UnlessFile:   CauseLostConnection,
 		Verdict:      CauseRefused | CauseNoRow | CauseCanceled,
 		Joined:       NotJoined,

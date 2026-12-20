@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/url"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -231,29 +232,34 @@ func TestMaterialEligibilityRetriesPromptlyOnLeaderChange(t *testing.T) {
 }
 
 // GWKS-966: transient database errors caused by a killed leader helper or
-// failover (EOF, SQLITE_INTERRUPT, SQLITE_BUSY, lost TCP connection) must be
-// treated as unanswered / undecided rather than closing business admission as
-// material_check_rejected or latching a negative proof verdict.
+// failover (SQLITE_INTERRUPT, lost TCP connection, exact checkpoint busy,
+// peer-request EOF) must be treated as unanswered / undecided rather than
+// closing business admission as material_check_rejected or latching a negative
+// proof verdict, while arbitrary non-checkpoint SQLITE_BUSY and bare non-peer
+// EOF/UnexpectedEOF keep their closing / finding contracts.
 func TestFailoverDatabaseErrorsStayUndecidedInReplicationAndProof(t *testing.T) {
 	reset := &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}
 	brokenPipe := &net.OpError{Op: "write", Net: "tcp", Err: os.NewSyscallError("write", syscall.EPIPE)}
 	interrupted := dqlitedriver.Error{Code: 9, Message: "interrupted"}
 	busy := dqlitedriver.Error{Code: dqlitedriver.ErrBusy, Message: "database is locked"}
+	peerEOF := fmt.Errorf("probe material member 2: %w", &url.Error{Op: "Post", URL: "https://member/_cluster", Err: io.EOF})
+	peerUnexpectedEOF := fmt.Errorf("probe material member 2: %w", &url.Error{Op: "Post", URL: "https://member/_cluster", Err: io.ErrUnexpectedEOF})
 
-	t.Run("replication pass treats failover database errors as pending_undecided", func(t *testing.T) {
+	t.Run("replication pass treats failover database errors as non-closing", func(t *testing.T) {
 		for _, tc := range []struct {
 			name string
 			err  error
+			want materialPassOutcome
 		}{
-			{"eof", fmt.Errorf("read maintenance phase: %w", io.EOF)},
-			{"unexpected_eof", fmt.Errorf("read manifest: %w", io.ErrUnexpectedEOF)},
-			{"sqlite_interrupt", fmt.Errorf("grant membership: %w", interrupted)},
-			{"sqlite_busy", fmt.Errorf("grant membership: %w", busy)},
-			{"tcp_reset", fmt.Errorf("read manifest: %w", reset)},
-			{"broken_pipe", fmt.Errorf("read manifest: %w", brokenPipe)},
+			{"sqlite_interrupt", fmt.Errorf("grant membership: %w", interrupted), passPendingUndecided},
+			{"tcp_reset", fmt.Errorf("read manifest: %w", reset), passPendingUndecided},
+			{"broken_pipe", fmt.Errorf("read manifest: %w", brokenPipe), passPendingUndecided},
+			{"checkpoint_busy", fmt.Errorf("grant membership: %w", checkpointBusyFixture()), passPendingCheckpoint},
+			{"peer_request_eof", peerEOF, passPendingUnreachable},
+			{"peer_request_unexpected_eof", peerUnexpectedEOF, passPendingUnreachable},
 		} {
-			if got := materialPassOutcomeOf(tc.err); got != passPendingUndecided {
-				t.Errorf("%s: materialPassOutcomeOf = %q, want %q", tc.name, got, passPendingUndecided)
+			if got := materialPassOutcomeOf(tc.err); got != tc.want {
+				t.Errorf("%s: materialPassOutcomeOf = %q, want %q", tc.name, got, tc.want)
 			}
 			if materialReplicationFailureInvalidates(tc.err) {
 				t.Errorf("%s: failover database error invalidated eligibility", tc.name)
@@ -264,11 +270,15 @@ func TestFailoverDatabaseErrorsStayUndecidedInReplicationAndProof(t *testing.T) 
 			}
 		}
 
-		// File I/O errors, corrupt DB, missing rows, refusals, and cancellation still close.
+		// Arbitrary SQLITE_BUSY, bare non-peer EOF/UnexpectedEOF, file I/O
+		// errors, corrupt DB, missing rows, refusals, and cancellation still close.
 		for _, tc := range []struct {
 			name string
 			err  error
 		}{
+			{"arbitrary_sqlite_busy", fmt.Errorf("grant membership: %w", busy)},
+			{"bare_eof", fmt.Errorf("read maintenance phase: %w", io.EOF)},
+			{"bare_unexpected_eof", fmt.Errorf("read manifest: %w", io.ErrUnexpectedEOF)},
 			{"file_timed_out", &fs.PathError{Op: "read", Path: "master.key", Err: syscall.ETIMEDOUT}},
 			{"file_reset", &fs.PathError{Op: "read", Path: "master.key", Err: syscall.ECONNRESET}},
 			{"db_corrupt", dqlitedriver.Error{Code: 11, Message: "database disk image is malformed"}},
@@ -288,9 +298,11 @@ func TestFailoverDatabaseErrorsStayUndecidedInReplicationAndProof(t *testing.T) 
 			name string
 			err  error
 		}{
-			{"eof", fmt.Errorf("read manifest: %w", io.EOF)},
+			{"unexpected_eof", fmt.Errorf("read manifest: %w", io.ErrUnexpectedEOF)},
+			{"tcp_reset", fmt.Errorf("read manifest: %w", reset)},
 			{"sqlite_interrupt", fmt.Errorf("grant membership: %w", interrupted)},
 			{"sqlite_busy", fmt.Errorf("grant membership: %w", busy)},
+			{"checkpoint_busy", fmt.Errorf("grant membership: %w", checkpointBusyFixture())},
 		} {
 			ready, err := materialReadinessFailure(t.Context(), tc.err)
 			if ready || !store.ProofUnanswered.Unanswered(err) {
@@ -298,11 +310,13 @@ func TestFailoverDatabaseErrorsStayUndecidedInReplicationAndProof(t *testing.T) 
 			}
 		}
 
-		// Definitive findings still return (false, nil).
+		// Bare EOF and definitive findings still return (false, nil).
 		for _, tc := range []struct {
 			name string
 			err  error
 		}{
+			{"bare_eof", fmt.Errorf("read manifest: %w", io.EOF)},
+			{"file_unexpected_eof", &fs.PathError{Op: "read", Path: "master.key", Err: io.ErrUnexpectedEOF}},
 			{"db_corrupt", dqlitedriver.Error{Code: 11, Message: "database disk image is malformed"}},
 			{"db_failure", dqlitedriver.Error{Code: 3, Message: "constraint"}},
 			{"record_not_found", gorm.ErrRecordNotFound},
