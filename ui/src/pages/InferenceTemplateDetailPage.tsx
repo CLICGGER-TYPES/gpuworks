@@ -1,4 +1,6 @@
 import { DetailList } from "../components/ui/detail-list";
+import { CommunityCopies } from "./inferenceTemplates/CommunityCopies";
+import { catalogView } from "./inferenceTemplates/communityLinks";
 import { Fact } from "./inferenceTemplates/SpecFacts";
 import TemplateSpecDetails from "./inferenceTemplates/TemplateSpecDetails";
 import TemplateExportButton from "./inferenceTemplates/TemplateExportButton";
@@ -76,6 +78,7 @@ export default function InferenceTemplateDetailPage() {
   // right after it `model` is still the source template; its YAML must not be
   // loaded into the copy's editor.
   const [modelFor, setModelFor] = useState("");
+  const [hasCopies, setHasCopies] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [engine, setEngine] = useState("");
@@ -83,7 +86,9 @@ export default function InferenceTemplateDetailPage() {
   const [preview, setPreview] = useState<EvaluateResponse>();
   const [previewLoading, setPreviewLoading] = useState(false);
   const previewRequest = useRef(0);
-  const [editing, setEditing] = useState(search.get("edit") === "1");
+  const [editRequested, setEditing] = useState(search.get("edit") === "1");
+  const canEdit = model?.specs.some(spec => spec.source === "user") ?? false;
+  const editing = editRequested && modelFor === modelID && (canEdit || (!hasCopies && model?.source === "user"));
   const [yaml, setYAML] = useState("");
   const [savedYAML, setSavedYAML] = useState("");
   const [editError, setEditError] = useState<EditError>();
@@ -102,7 +107,9 @@ export default function InferenceTemplateDetailPage() {
     const requested = modelID;
     setLoading(true); setError("");
     try {
-      const value = await api.inferenceTemplate(requested);
+      const detail = await api.inferenceTemplate(requested);
+      const value = catalogView(detail);
+      setHasCopies(value.specs.length !== detail.specs.length);
       setModel(value); setModelFor(requested);
       yamlRequest.current += 1;
       setYAML(""); setSavedYAML(""); setYAMLState("idle"); setEditError(undefined);
@@ -120,8 +127,8 @@ export default function InferenceTemplateDetailPage() {
     const request = ++yamlRequest.current;
     setYAMLState("loading"); setYAMLFailure("");
     try {
-      // An upstream template is edited through its user specs only.
-      const text = await api.inferenceTemplateYAML(value.model_id, value.source === "upstream" ? "user" : undefined);
+      // A shared parent is edited through its user specs only.
+      const text = await api.inferenceTemplateYAML(value.model_id, hasCopies || value.source === "upstream" ? "user" : undefined);
       if (request !== yamlRequest.current) return;
       setYAML(text); setSavedYAML(text); setYAMLState("ready");
     } catch (reason) {
@@ -267,18 +274,18 @@ export default function InferenceTemplateDetailPage() {
   const operations = operationTypesOf(model.specs.flatMap((spec) => spec.api?.operations ?? []));
   const modalities = inputModalitiesOf(model.input_modalities);
   return <div className="resource-page inference-template-detail-page">
-    <PageHeader title={model.display_title || model.model_id} description={compactModelMetadata(model)} parents={[<Link key="list" to={listURL}>{t("breadcrumb.templates")}</Link>]} extra={<div className="flex flex-wrap items-center gap-2">
-      <Button variant="secondary" leadingIcon={Back} onClick={() => navigate(listURL)}>{t("detail.back")}</Button>
+    <PageHeader title={model.display_title || model.model_id} description={compactModelMetadata(model)} parents={[<Link key="list" to={listURL} state={{ focusModel: modelID }}>{t("breadcrumb.templates")}</Link>]} extra={<div className="flex flex-wrap items-center gap-2">
+      <Button variant="secondary" leadingIcon={Back} onClick={() => navigate(listURL, { state: { focusModel: modelID } })}>{t("detail.back")}</Button>
       {model.can_export && <TemplateExportButton model={model} />}
-      {model.export_single_only ? <DropdownMenu>
+      {model.specs.length > 0 && (model.export_single_only ? <DropdownMenu>
         <DropdownTrigger render={<Button variant="secondary" leadingIcon={ConsoleIcon.copy} trailingIcon={ConsoleIcon.chevronDown}>{t("detail.clone")}</Button>} />
         <DropdownContent align="end">
           {model.specs.map((item, index) => <MenuItem key={item.id} index={index}
             label={specChoiceLabel(item, t)}
             onSelect={() => void clone(item)} />)}
         </DropdownContent>
-      </DropdownMenu> : <Button variant="secondary" leadingIcon={ConsoleIcon.copy} onClick={() => void clone()}>{t("detail.clone")}</Button>}
-      {model.specs.some((spec) => spec.source === "user") && <Button variant="secondary" leadingIcon={ConsoleIcon.edit} onClick={() => setEditing(true)}>{t("flat.edit")}</Button>}
+      </DropdownMenu> : <Button variant="secondary" leadingIcon={ConsoleIcon.copy} onClick={() => void clone()}>{t("detail.clone")}</Button>)}
+      {canEdit && <Button variant="secondary" leadingIcon={ConsoleIcon.edit} onClick={() => setEditing(true)}>{t("flat.edit")}</Button>}
       {model.can_delete && (
         <Button variant="tertiary" className="text-fg-danger" leadingIcon={ConsoleIcon.delete} onClick={() => confirmTemplateDeletion(model)}>
           {t("editor.deleteTemplate")}
@@ -288,9 +295,9 @@ export default function InferenceTemplateDetailPage() {
     <TemplateWarnings warnings={saveWarnings} onClose={() => setSaveWarnings([])} />
     <DetailList className="template-model-facts grid gap-0 p-0 sm:[--fact-columns:2] xl:[--fact-columns:3]">
       <Fact label={t("detail.modelID")}><span>{model.model_id}<CopyButton size="xs" className="-my-1 ml-1 align-middle text-fg-brand" text={model.model_id} label={t("runtime.copy", { field: t("detail.modelID") })} /></span></Fact>
-      <Fact label={t("detail.source")}><Badge size="sm" color={model.source === "user" ? "purple" : "blue"}>{t(model.source === "user" ? "flat.userSource" : "flat.builtInSource")}</Badge></Fact>
+      <Fact label={t("detail.source")}><Badge size="sm" color={model.source === "user" ? "purple" : "blue"}>{t(model.source === "community" ? "market.readOnly" : model.source === "user" ? "flat.userSource" : "flat.builtInSource")}</Badge></Fact>
       <Fact label={t("flat.context")}>{model.context_length ? model.context_length.toLocaleString(i18n.language) : "—"}</Fact>
-      <Fact label={t("flat.specCount")}>{model.specs.length}</Fact>
+      {model.specs.length > 0 && <Fact label={t("flat.specCount")}>{model.specs.length}</Fact>}
       <Fact label={t("detail.operations")} className="sm:col-span-full xl:col-span-4">
         {operations.length ? operations.map(value => <Badge key={value} size="sm" color="blue">{t(operationLabelKey[value])}</Badge>) : "—"}
       </Fact>
@@ -301,6 +308,7 @@ export default function InferenceTemplateDetailPage() {
         {modalities.length ? modalities.map(value => <Badge key={value} size="sm">{t(inputModalityLabelKey[value])}</Badge>) : "—"}
       </Fact>
     </DetailList>
+    {hasCopies && <CommunityCopies key={model.model_id} modelKey={model.model_id} />}
     {engines.length >= 2 && <div className="template-engine-switch w-fit max-w-full"><Segmented label={t("detail.engine")} value={engine} options={engines.map((value) => ({ value, label: engineOptionLabel(value) }))} onChange={setEngine} /></div>}
     {model.detected_support?.warnings.map((item, index) => <Notice key={`${item.reason}:${index}`} tone="warning" title={item.reason}>{item.alternative_available && t("flat.alternativeAvailable")}</Notice>)}
     <div className="template-spec-groups">{specGroups.map(([vendor, vendorSpecs]) => <section className="template-spec-vendor-group" key={vendor}>
@@ -332,7 +340,7 @@ export default function InferenceTemplateDetailPage() {
           </ConfirmPopover>}
         </div>
       </article>)}</div>
-    </section>)}{!specs.length && <EmptyState compact description={t("flat.emptySpecs")} />}</div>
+    </section>)}{!hasCopies && !specs.length && <EmptyState compact description={t("flat.emptySpecs")} />}</div>
     <SideDrawer open={Boolean(drawerSpec)} width={760} title={drawerSpec && specDisplayName(drawerSpec, i18n.language)}
       extra={model.can_export && drawerSpec && <TemplateExportButton model={model} spec={drawerSpec} />} onClose={() => { previewRequest.current += 1; setDrawerSpec(undefined); }}>
       {drawerSpec && <TemplateSpecDetails model={model} spec={drawerSpec} preview={preview} loading={previewLoading} />}

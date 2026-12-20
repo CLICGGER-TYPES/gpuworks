@@ -1,4 +1,20 @@
 .inference-template-page { min-height: calc(100vh - 116px); container-type: inline-size; }
+.template-view-nav { width: 100%; min-width: 0; }
+.template-market-filters {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) repeat(2, minmax(112px, 1fr)) auto;
+  gap: 8px;
+  max-width: 960px;
+}
+@container (max-width: 700px) {
+  .template-market-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .template-market-filters > :first-child, .template-market-filters > :last-child { grid-column: 1 / -1; }
+}
+.template-view-nav [role="tab"] { flex-shrink: 0; }
+@media (max-width: 639px) {
+  .inference-templates-page .page-header-copy { flex-basis: auto; }
+  .template-view-nav [role="tab"] { padding-inline: 6px; }
+}
 .template-filter-panel { overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-floating); }
 .template-filter-heading { position: relative; background: var(--surface-raised); }
 .template-filter-clear { position: absolute; right: 36px; top: 50%; transform: translateY(-50%); }

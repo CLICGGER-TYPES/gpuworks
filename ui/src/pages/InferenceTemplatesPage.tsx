@@ -9,10 +9,18 @@ import { message, confirm } from "../ui-kit/feedback";
 import { ConsoleIcon } from "../ui-kit/consoleIcons";
 import { engineDisplayName } from "../engineLabels";
 import { FilterChips } from "../ui-kit/FilterChips";
-import { useSearchParams } from "react-router-dom";
+import { APIError } from "../apiError";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { LibraryTable, libraryModels, type LibraryModel } from "./inferenceTemplates/LibraryTable";
+import { CommunityImportMenu, LinkDialog } from "./inferenceTemplates/CommunityImportMenu";
+import { catalogView, modelsForView, templateView, type TemplateView } from "./inferenceTemplates/communityLinks";
+import TemplateMarket from "./inferenceTemplates/TemplateMarket";
+import { useSessionUser } from "../components/sessionUser";
+import { Tabs, TabsList, TabItem, TabPanel } from "../components/ui/tabs";
+import { useIsAdmin } from "../components/useIsAdmin";
 import { useTranslation } from "react-i18next";
 
-import { api, inferenceCatalogFileAccept, type DetectedTemplateChip, type InferenceTemplate, type InferenceTemplateChip, type InferenceTemplateIssue } from "../api";
+import { api, inferenceCatalogFileAccept, type CommunityCopy, type DetectedTemplateChip, type InferenceTemplate, type InferenceTemplateChip, type InferenceTemplateIssue } from "../api";
 import TemplateWarnings from "../components/TemplateWarnings";
 import { fetchAllPages } from "../pagedList";
 import PageHeader from "../components/PageHeader";
@@ -67,13 +75,13 @@ export function loadCustomChips(): DetectedTemplateChip[] {
 
 // The catalog is small enough to hold whole; it is read page by page all the
 // same, the way every paged list is.
-export function loadAllInferenceTemplates(fetchPage = api.inferenceTemplates, chip?: DetectedTemplateChip): Promise<InferenceTemplate[]> {
+export function loadAllInferenceTemplates(fetchPage = api.inferenceTemplates, chip?: DetectedTemplateChip, includeCopies = false): Promise<InferenceTemplate[]> {
   const extra = chip ? {
     gpu: [chip.name], vendor: [chip.vendor],
     ...(chip.cc ? { cc: [chip.cc] } : {}),
     ...(chip.arch_id ? { arch_id: [chip.arch_id] } : {}),
   } : undefined;
-  return fetchAllPages(fetchPage, { extra }, pageSize);
+  return fetchAllPages(fetchPage, { extra }, pageSize).then(models => includeCopies ? models : models.map(catalogView));
 }
 
 function initials(value: string) {
@@ -97,8 +105,118 @@ export function compareModelsByReleaseDateDesc(a: InferenceTemplate, b: Inferenc
 
 export default function InferenceTemplatesPage() {
   const { t } = useTranslation("inferenceTemplates");
-  const [urlSearch, setURLSearch] = useSearchParams();
+  const [search, setSearch] = useSearchParams();
+  const navigate = useNavigate();
+  const session = useSessionUser();
+  const online = session?.template_market_online === true;
+  const admin = useIsAdmin();
+  const view = templateView(search, online);
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 520px)");
+    const update = () => setCompact(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  const previous = useRef<Partial<Record<TemplateView, string>>>({});
   const fileRef = useRef<HTMLInputElement>(null);
+  const [showLink, setShowLink] = useState(false);
+  const [showOnline, setShowOnline] = useState(false);
+  const [addingChip, setAddingChip] = useState(false);
+  const [importWarnings, setImportWarnings] = useState<InferenceTemplateIssue[]>([]);
+  const [generation, setGeneration] = useState(0);
+  const local = view === "mine" || view === "builtin";
+
+  const changeView = (next: TemplateView) => {
+    if (next === view || (next === "market" && !online)) return;
+    if (local || view === "market") previous.current[view] = search.toString();
+    setSearch(previous.current[next] || { view: next });
+  };
+
+  const imported = () => setGeneration(value => value + 1);
+  const importCatalog = async (file: File, overwrite = false) => {
+    try {
+      const result = await api.importInferenceTemplates(file, overwrite);
+      setImportWarnings(result?.warnings ?? []);
+      message.success(overwrite ? t("flat.overwritten") : t("flat.imported"));
+      imported();
+      if (view === "builtin") changeView("mine");
+    } catch (reason) {
+      if (reason instanceof APIError && reason.code === "COMMUNITY_PREVIEW_REQUIRED") {
+        message.info(reason.message);
+        navigate("/community/import");
+        return;
+      }
+      const errorMessage = (reason as Error).message;
+      // Only a same-named user spec collision is worth an overwrite prompt;
+      // parse and validation errors must surface as errors instead.
+      if (!overwrite && /already exists/i.test(errorMessage)) {
+        confirm({
+          title: t("flat.overwriteTitle"),
+          content: t("flat.overwritePrompt", { detail: errorMessage }),
+          okText: t("flat.overwriteOk"),
+          okButtonProps: { danger: true },
+          cancelText: t("flat.cancel"),
+          onOk: () => importCatalog(file, true),
+        });
+        return;
+      }
+      message.error(errorMessage);
+    }
+  };
+
+  const controls = local ? <div className="flex flex-wrap items-center gap-2">
+    <input ref={fileRef} aria-label={t("flat.importTemplates")} hidden type="file" accept={inferenceCatalogFileAccept}
+      onChange={(event) => { const file = event.target.files?.[0]; if (file) void importCatalog(file); event.target.value = ""; }} />
+    <Button variant="tertiary" onClick={() => setAddingChip(true)}>{t("chips.edit")}</Button>
+    {admin && <DropdownMenu>
+      <Tooltip content={t("online.importHint")}>
+        <DropdownTrigger render={<Button variant="primary" leadingIcon={ConsoleIcon.add} trailingIcon={ConsoleIcon.chevronDown}>{t("flat.importTemplates")}</Button>} />
+      </Tooltip>
+      <DropdownContent align="end">
+        <MenuItem index={0} label={t("views.custom")} title={t("flat.importHint")} onSelect={() => fileRef.current?.click()} />
+        <MenuItem index={1} label={t("views.file")} onSelect={() => navigate("/community/import")} />
+        {online && <MenuItem index={2} label={t("importLink.title")} onSelect={() => setShowLink(true)} />}
+        <MenuItem index={online ? 3 : 2} label={t("online.browse")} onSelect={() => setShowOnline(true)} />
+      </DropdownContent>
+    </DropdownMenu>}
+  </div> : admin && (online
+    ? <CommunityImportMenu key={[session?.tenant?.id, session?.id, view].join("|")} />
+    : <Button variant="primary" leadingIcon={ConsoleIcon.upload} onClick={() => navigate("/community/import")}>{t("views.file")}</Button>);
+
+  return <Tabs className="resource-page inference-template-page inference-templates-page" variant="underline"
+    value={view} onValueChange={value => changeView(value as TemplateView)}>
+    <PageHeader title={t("page.title")} description={t(view === "mine" ? "views.mineHint" : view === "market" ? "views.marketHint"
+      : "views.builtinHint")} extra={controls}
+      toolbar={<div className="template-view-nav">
+        <TabsList className="w-full" aria-label={t("views.navigation")} activationMode="manual">
+          <TabItem value="mine" aria-label={t("flat.myTemplates")} label={t(compact ? "views.mineShort" : "flat.myTemplates")} />
+          {online && <TabItem value="market" aria-label={t("views.market")} label={t(compact ? "views.marketShort" : "views.market")} />}
+          <TabItem value="builtin" aria-label={t("views.builtin")} label={t(compact ? "views.builtinShort" : "views.builtin")} className="ml-auto" />
+        </TabsList>
+      </div>} />
+    <TemplateWarnings warnings={importWarnings} onClose={() => setImportWarnings([])} />
+    <TabPanel key={view} value={view} className="min-w-0">
+      {local ? <TemplateCatalog key={[generation, session?.tenant?.id, session?.id, session?.role].join("|")} view={view} addingChip={addingChip} setAddingChip={setAddingChip} /> :
+        <TemplateMarket compact={compact} />}
+    </TabPanel>
+    {showLink && admin && online && <LinkDialog onClose={() => setShowLink(false)} />}
+    {showOnline && <OnlineTemplatePicker onClose={() => setShowOnline(false)} onImported={imported} />}
+  </Tabs>;
+}
+
+function TemplateCatalog({ view, addingChip, setAddingChip }: {
+  view: "mine" | "builtin";
+  addingChip: boolean;
+  setAddingChip: (open: boolean) => void;
+}) {
+  const { t } = useTranslation("inferenceTemplates");
+  const [urlSearch, setURLSearch] = useSearchParams();
+  const [copies, setCopies] = useState<CommunityCopy[]>([]);
+  const [offlineFallback] = useState(() => view === "mine" && urlSearch.get("view") === "market");
+  const selected = view === "mine" ? urlSearch.get("copy_id") : null;
+  const [origin, setOrigin] = useState(() => urlSearch.get("view") === "community" || urlSearch.get("view") === "market" || urlSearch.get("origin") === "imported" || (selected && !urlSearch.has("origin")) ? "imported" : urlSearch.get("origin") === "created" ? "created" : "all");
   const [models, setModels] = useState<InferenceTemplate[]>([]);
   const [chips, setChips] = useState<DetectedTemplateChip[]>([]);
   const [savedCustomChips, setSavedCustomChips] = useState<DetectedTemplateChip[]>([]);
@@ -107,10 +225,7 @@ export default function InferenceTemplatesPage() {
   const selectedChipRef = useRef(selectedChip);
   selectedChipRef.current = selectedChip;
   const [sharedChipMissing, setSharedChipMissing] = useState(false);
-  const [showOnline, setShowOnline] = useState(false);
-  const [addingChip, setAddingChip] = useState(false);
-  const [filtersOpen, setFiltersOpen] = useState(true);
-  const [importWarnings, setImportWarnings] = useState<InferenceTemplateIssue[]>([]);
+  const [filtersOpen, setFiltersOpen] = useState(() => urlSearch.has("filters") ? urlSearch.get("filters") === "open" : view === "builtin");
   const [detectedKeys, setDetectedKeys] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState(() => urlSearch.get("query") || "");
   const [engine, setEngine] = useState(() => urlSearch.get("engine") || "");
@@ -129,9 +244,13 @@ export default function InferenceTemplatesPage() {
     setLoading(true);
     setError("");
     try {
-      const [catalog, detected, available] = await Promise.all([loadAllInferenceTemplates(), api.detectedInferenceTemplateChips(), api.inferenceTemplateChips()]);
+      const [catalog, detected, available, originals] = await Promise.all([
+        loadAllInferenceTemplates(api.inferenceTemplates, undefined, view === "mine"), api.detectedInferenceTemplateChips(), api.inferenceTemplateChips(),
+        view === "mine" ? api.community.copies() : undefined,
+      ]);
       if (!mountedRef.current || reloadSeqRef.current !== seq) return;
       setModels(catalog);
+      setCopies(originals?.items ?? []);
       setCatalogChips(available.items);
       const nextDetectedKeys = new Set(detected.items.map(chipKey));
       setDetectedKeys(nextDetectedKeys);
@@ -202,14 +321,17 @@ export default function InferenceTemplatesPage() {
     return () => { mountedRef.current = false; };
   }, []);
   const catalogQuery = useMemo(() => {
-    const next = new URLSearchParams();
-    if (activeOrganization) next.set("organization", activeOrganization);
+    const next = new URLSearchParams({ view });
+    if (view === "mine" && (origin !== "all" || selected)) next.set("origin", origin);
+    if (selected) next.set("copy_id", selected);
+    if (view === "builtin" && activeOrganization) next.set("organization", activeOrganization);
+    if (filtersOpen !== (view === "builtin")) next.set("filters", filtersOpen ? "open" : "closed");
     if (query) next.set("query", query);
     if (selectedChip) next.set("chip", selectedChip);
     if (engine) next.set("engine", engine);
     if (operation) next.set("operation", operation);
     return next.toString();
-  }, [activeOrganization, query, selectedChip, engine, operation]);
+  }, [view, origin, selected, activeOrganization, filtersOpen, query, selectedChip, engine, operation]);
   useEffect(() => {
     if (catalogQuery !== urlSearch.toString()) setURLSearch(catalogQuery, { replace: true });
   }, [catalogQuery, urlSearch, setURLSearch]);
@@ -233,19 +355,22 @@ export default function InferenceTemplatesPage() {
     let active = true;
     const key = chipKey(activeChip);
     setHardwareCatalog({ key });
-    void loadAllInferenceTemplates(api.inferenceTemplates, activeChip).then(
+    void loadAllInferenceTemplates(api.inferenceTemplates, activeChip, view === "mine").then(
       (models) => { if (active) setHardwareCatalog({ key, models }); },
       (reason) => { if (active) setHardwareCatalog({ key, error: (reason as Error).message }); },
     );
     return () => { active = false; };
   }, [activeChip, models]);
   const currentHardwareCatalog = activeChip && hardwareCatalog?.key === chipKey(activeChip) ? hardwareCatalog : undefined;
-  const catalogModels = activeChip ? currentHardwareCatalog?.models || [] : models;
+  const catalogModels = useMemo<LibraryModel[]>(() => {
+    const rows = activeChip ? currentHardwareCatalog?.models || [] : models;
+    return view === "mine" ? libraryModels(rows, copies, origin) : modelsForView(rows, view);
+  }, [activeChip, currentHardwareCatalog, models, view, copies, origin]);
   const catalogLoading = loading || Boolean(activeChip && !currentHardwareCatalog?.models && !currentHardwareCatalog?.error);
   const catalogError = error || currentHardwareCatalog?.error;
   const operationFacetModels = useMemo(() => catalogModels.filter((model) => {
     const needle = query.trim().toLowerCase();
-    const inSearch = !needle || `${model.model_id} ${model.display_title || ""} ${model.specs.flatMap((spec) => spec.weight_sources.map((source) => source.repo_id)).join(" ")}`.toLowerCase().includes(needle);
+    const inSearch = !needle || `${model.model_id} ${model.original?.spec_name ?? ""} ${model.original?.publisher_id ?? ""} ${model.display_title || ""} ${model.specs.flatMap((spec) => spec.weight_sources.map((source) => source.repo_id)).join(" ")}`.toLowerCase().includes(needle);
     return inSearch && model.specs.some((spec) => !engine || spec.engine === engine);
   }), [catalogModels, query, engine]);
   const operationCounts = useMemo(() => Object.fromEntries(operationTypes.map((item) => [item, operationFacetModels.filter((model) => model.specs.some((spec) => (!engine || spec.engine === engine)
@@ -255,7 +380,7 @@ export default function InferenceTemplatesPage() {
   const groups = useMemo<OrganizationGroup[]>(() => {
     const grouped = new Map<string, InferenceTemplate[]>();
     for (const model of visible) {
-      const key = model.source === "user" ? "my-templates" : modelOrganizationKey(model.model_id);
+      const key = view === "mine" ? "my-templates" : modelOrganizationKey(model.model_id);
       grouped.set(key, [...(grouped.get(key) || []), model]);
     }
     return [...grouped.entries()].map(([key, items]) => ({
@@ -264,7 +389,7 @@ export default function InferenceTemplatesPage() {
       label: key === "my-templates" ? t("flat.myTemplates") : modelOrganizationName(key, t),
       items: [...items].sort(compareModelsByReleaseDateDesc),
     })).sort((a, b) => a.key === "my-templates" ? -1 : b.key === "my-templates" ? 1 : a.label.localeCompare(b.label));
-  }, [visible, t]);
+  }, [visible, t, view]);
 
   useEffect(() => {
     if (catalogLoading) return;
@@ -274,7 +399,7 @@ export default function InferenceTemplatesPage() {
   const activeGroup = groups.find((group) => group.key === activeOrganization);
   const availableEngines = useMemo(() => {
     const seen = new Set<string>();
-    for (const source of [models, catalogModels]) {
+    for (const source of [modelsForView(models, view), catalogModels]) {
       for (const model of source) {
         for (const spec of model.specs) {
           if (spec.engine) seen.add(spec.engine);
@@ -283,7 +408,7 @@ export default function InferenceTemplatesPage() {
     }
     if (engine) seen.add(engine);
     return [...seen].sort();
-  }, [models, catalogModels, engine]);
+  }, [models, catalogModels, engine, view]);
 
   const applyHypothetical = (
     selected: DetectedTemplateChip[],
@@ -309,47 +434,9 @@ export default function InferenceTemplatesPage() {
     });
     setAddingChip(false);
   };
-  const importCatalog = async (file: File, overwrite = false) => {
-    try {
-      const result = await api.importInferenceTemplates(file, overwrite);
-      setImportWarnings(result?.warnings ?? []);
-      message.success(overwrite ? t("flat.overwritten") : t("flat.imported"));
-      await reload();
-    } catch (reason) {
-      const errorMessage = (reason as Error).message;
-      // Only a same-named user spec collision is worth an overwrite prompt;
-      // parse and validation errors must surface as errors instead.
-      if (!overwrite && /already exists/i.test(errorMessage)) {
-        confirm({
-          title: t("flat.overwriteTitle"),
-          content: t("flat.overwritePrompt", { detail: errorMessage }),
-          okText: t("flat.overwriteOk"),
-          okButtonProps: { danger: true },
-          cancelText: t("flat.cancel"),
-          onOk: () => importCatalog(file, true),
-        });
-        return;
-      }
-      message.error(errorMessage);
-    }
-  };
-
-  return <div className="resource-page inference-template-page inference-templates-page">
-    <PageHeader title={t("page.title")} description={t("flat.description")} extra={<div className="flex flex-wrap items-center gap-2">
-      <input ref={fileRef} aria-label={t("flat.importTemplates")} hidden type="file" accept={inferenceCatalogFileAccept} onChange={(event) => { const file = event.target.files?.[0]; if (file) void importCatalog(file); event.target.value = ""; }} />
-      <Button variant="tertiary" onClick={() => setAddingChip(true)}>{t("chips.edit")}</Button>
-      <DropdownMenu>
-        <Tooltip content={t("online.importHint")}>
-          <DropdownTrigger render={<Button variant="primary" leadingIcon={ConsoleIcon.add} trailingIcon={ConsoleIcon.chevronDown}>{t("flat.importTemplates")}</Button>} />
-        </Tooltip>
-        <DropdownContent align="end">
-          <MenuItem index={0} label={t("online.browse")} onSelect={() => { setShowOnline(true); }} />
-          <MenuItem index={1} label={t("online.local")} title={t("flat.importHint")} onSelect={() => fileRef.current?.click()} />
-        </DropdownContent>
-      </DropdownMenu>
-    </div>} />
+  return <>
+    {offlineFallback && <Alert status="info"><AlertTitle>{t("views.offline")}</AlertTitle></Alert>}
     {sharedChipMissing && <Alert status="info" className="mb-3"><AlertTitle>{t("chips.sharedChipMissing")}</AlertTitle><AlertAction><Button variant="ghost" size="sm" onClick={() => setSharedChipMissing(false)}>{t("actions.close", { ns: "common" })}</Button></AlertAction></Alert>}
-    <TemplateWarnings warnings={importWarnings} onClose={() => setImportWarnings([])} />
 
     <Accordion className="template-filter-panel" value={filtersOpen ? "filters" : ""} onValueChange={(value: string) => setFiltersOpen(value === "filters")}>
       <AccordionItem value="filters" className="[&>div.pointer-events-none]:hidden">
@@ -382,13 +469,18 @@ export default function InferenceTemplatesPage() {
 
     <section className="template-catalog-card">
       <div className="template-filter-band">
+        {view === "mine" && <FilterChips label={t("market.source")} value={origin} onChange={setOrigin} items={[
+          { value: "all", label: t("filters.all") }, { value: "created", label: t("flow.created") }, { value: "imported", label: t("views.community") },
+        ]} />}
         <Input className="template-search" aria-label={t("flat.search")} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("flat.search")} />
-        <span className="text-label text-fg-muted">{t("flat.modelCount", { count: visible.length })}</span>
+        <span className="text-label text-fg-muted">{t(view === "mine" ? "flow.count" : "flat.modelCount", { count: visible.length })}</span>
       </div>
       {catalogLoading && <div className="template-loading"><Spinner label={t("page.loading")} /></div>}
       {!catalogLoading && catalogError && <Alert status="danger"><AlertTitle>{t("page.loadFailed", { detail: catalogError })}</AlertTitle><AlertAction><Button onClick={() => void reload()}>{t("flat.retry")}</Button></AlertAction></Alert>}
-      {!catalogLoading && !catalogError && !groups.length && <EmptyState description={t("flat.empty")} />}
-      {!catalogLoading && !catalogError && groups.length > 0 && <div className="template-organization-browser">
+      {!catalogLoading && !catalogError && view === "builtin" && !groups.length && <EmptyState description={t("flat.empty")} />}
+      {!catalogLoading && !catalogError && view === "mine" &&
+        <LibraryTable models={visible} copies={copies} selected={selected} catalogQuery={catalogQuery} onRefresh={() => void reload()} />}
+      {!catalogLoading && !catalogError && view === "builtin" && groups.length > 0 && <div className="template-organization-browser">
         <aside className="template-organization-sidebar"><header><strong>{t("organization.title")}</strong><span>{groups.length}</span></header><nav aria-label={t("organization.aria")}>
           {groups.map((group) => <button type="button" key={group.key} className={group.key === activeOrganization ? "is-active" : ""} onClick={() => setActiveOrganization(group.key)}>
             <OrganizationAvatar group={group} size={30} />
@@ -401,8 +493,7 @@ export default function InferenceTemplatesPage() {
         </>}</main>
       </div>}
     </section>
-    {showOnline && <OnlineTemplatePicker onClose={() => { setShowOnline(false); }} onImported={() => void reload()} />}
     {addingChip && <TemplateChipPicker catalog={catalogChips} existing={chips} customChips={savedCustomChips} detectedKeys={detectedKeys} onClose={() => setAddingChip(false)} onApply={applyHypothetical} />}
 
-  </div>;
+  </>;
 }

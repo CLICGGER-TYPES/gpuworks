@@ -37,6 +37,7 @@ const { MemoryRouter, Route, Routes, useLocation } = await import("react-router-
 const { cleanup, render, screen, waitFor, within, fireEvent } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
 const { api } = await import("../src/api.ts");
+const { SessionUserContext } = await import("../src/components/sessionUser.ts");
 const { APIError } = await import("../src/apiError.ts");
 const { default: InferenceTemplatesPage, loadAllInferenceTemplates } = await import("../src/pages/InferenceTemplatesPage.tsx");
 const { listQueryString } = await import("../src/api.ts");
@@ -96,8 +97,14 @@ function serverYAML(modelID: string) {
 `;
 }
 
-function renderList() {
-  return render(<I18nextProvider i18n={i18n}><MemoryRouter><InferenceTemplatesPage /></MemoryRouter></I18nextProvider>);
+function renderList(view = "builtin", online = false, role = "admin") {
+  return render(<I18nextProvider i18n={i18n}>
+    <SessionUserContext.Provider value={{ id: 1, username: "test", role, template_market_online: online }}>
+      <MemoryRouter initialEntries={["/inference-templates" + (view ? "?view=" + view : "")]}>
+        <InferenceTemplatesPage />
+      </MemoryRouter>
+    </SessionUserContext.Provider>
+  </I18nextProvider>);
 }
 
 function renderDetail(path = "/inference-templates/deepseek-ai/model") {
@@ -109,14 +116,16 @@ function RouteLocation() {
   return <div>{location.pathname}{location.search}</div>;
 }
 
-function renderCatalogFlow(initialEntry = "/inference-templates") {
+function renderCatalogFlow(initialEntry = "/inference-templates?view=builtin") {
   return render(<I18nextProvider i18n={i18n}><MemoryRouter initialEntries={[initialEntry]}><Routes><Route path="/inference-templates" element={<InferenceTemplatesPage />} /><Route path="/inference-templates/*" element={<InferenceTemplateDetailPage />} /></Routes></MemoryRouter></I18nextProvider>);
 }
 
 // Tests that open the editor get the server-written document of the model they show.
 const { FeedbackHost } = await import("../src/ui-kit/feedback/index.tsx");
 
-beforeEach(() => {
+beforeEach(t => {
+  t.mock.method(api.community, "copies", async () => list([]));
+  t.mock.method(api, "deployments", async () => list([]));
   render(<I18nextProvider i18n={i18n}><FeedbackHost /></I18nextProvider>);
   api.inferenceTemplateYAML = (async (modelID: string) => serverYAML(modelID)) as never;
 });
@@ -253,29 +262,110 @@ test("a column filter set in one organization does not carry into the next", asy
   assert.equal(document.querySelector('[aria-label^="Clear filter"]'), null, "no filter chip is carried over");
 });
 
-test("an organization's heading shows its display name and model count once without the internal identifier", async () => {
-  api.inferenceTemplates = (async () => list([{ ...upstreamModel, source: "user" }])) as never;
-  api.detectedInferenceTemplateChips = (async () => list([])) as never;
-  api.inferenceTemplateChips = (async () => list([])) as never;
-  const { container } = renderList();
-  await screen.findByRole("heading", { name: "My Templates", exact: true });
-  const main = container.querySelector<HTMLElement>(".template-organization-main")!;
-  assert.equal(within(main).getAllByText("1 models").length, 1);
-  assert.ok(within(main).queryByText("my-templates") === null);
+test("members browse the cluster index without a preview or manage actions and use manual keyboard activation", async t => {
+  const row = { hub: "flitai", plan_id: "P2", release_id: "R20", model_key: "qwen/8b", spec_name: "H20",
+    source: "community" as const, publisher_id: "publisher-a", version: "v1", manifest_sha: "abc", file_sha: "def" };
+  const plans = t.mock.method(api.community, "plans", async () => ({
+    ...list([row, { ...row, plan_id: "P3", publisher_id: "publisher-b" }]), last_verified_at: null,
+  }));
+  const copies = t.mock.method(api.community, "copies", async () => list([]));
+  for (const key of ["inferenceTemplates", "detectedInferenceTemplateChips", "inferenceTemplateChips"] as const) {
+    t.mock.method(api, key, async () => list([]));
+  }
+  const preview = t.mock.method(api.community, "preview", async () => { throw new Error("unexpected preview"); });
+  renderList("market", true, "user");
+  await screen.findByText("publisher-a");
+  assert.ok(screen.getByText("publisher-b"));
+  assert.equal(screen.queryByRole("button", { name: "Import offline package" }), null);
+  assert.equal(screen.queryByRole("button", { name: "Import Templates" }), null);
+  const user = userEvent.setup();
+  const market = screen.getByRole("tab", { name: "Marketplace" });
+  market.focus();
+  await user.keyboard("{ArrowLeft}");
+  assert.equal(market.getAttribute("aria-selected"), "true");
+  assert.equal(copies.mock.callCount(), 0);
+  await user.keyboard("{Enter}");
+  await screen.findByText("No models match the filters");
+  assert.equal(screen.getByRole("tab", { name: "My Templates" }).getAttribute("aria-selected"), "true");
+  assert.equal(plans.mock.callCount(), 1);
+  assert.equal(copies.mock.callCount(), 1);
+  assert.equal(preview.mock.callCount(), 0);
 });
 
-test("an organization logo that fails to load falls back to colored initials, and My Templates keeps the pinned purple", async () => {
-  api.inferenceTemplates = (async () => list([upstreamModel, { ...upstreamModel, id: 8, model_id: "custom/model", source: "user" }])) as never;
+test("market loading and errors do not look like a verified empty index, and retry stays local", async t => {
+  let reject!: (error: Error) => void;
+  const pending = new Promise<never>((_, fail) => { reject = fail; });
+  const plans = t.mock.method(api.community, "plans", async () => ({ ...list([]), last_verified_at: null }));
+  plans.mock.mockImplementationOnce(() => pending);
+  renderList("market", true);
+  await waitFor(() => assert.equal(plans.mock.callCount(), 1));
+  assert.equal(screen.queryByText("No verified plans yet"), null);
+  reject(new Error("Index unavailable"));
+  await screen.findByText("Index unavailable");
+  assert.equal(screen.queryByText("No verified plans yet"), null);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByText("No verified plans yet");
+  assert.equal(plans.mock.callCount(), 2);
+});
+
+test("a disabled market link opens local copies and offline import without loading the index", async t => {
+  const plans = t.mock.method(api.community, "plans", async () => { throw new Error("unexpected catalog"); });
+  t.mock.method(api.community, "copies", async () => list([]));
+  for (const key of ["inferenceTemplates", "detectedInferenceTemplateChips", "inferenceTemplateChips"] as const) {
+    t.mock.method(api, key, async () => list([]));
+  }
+  renderList("market");
+  await screen.findByText("No models match the filters");
+  assert.ok(screen.getByText(/marketplace is offline/));
+  await userEvent.setup().click(screen.getByRole("button", { name: "Import Templates" }));
+  assert.ok(await screen.findByRole("menuitem", { name: "Import offline package" }));
+  await userEvent.setup().keyboard("{Escape}");
+  assert.equal(screen.queryByRole("tab", { name: "Marketplace" }), null);
+  assert.equal(screen.getByRole("tab", { name: "My Templates" }).getAttribute("aria-selected"), "true");
+  assert.equal(plans.mock.callCount(), 0);
+});
+
+test("personal and built-in tabs isolate specs of a shared model and retain their own filters", async () => {
+  const personal = { ...h100Spec, source: "user", engine: "private-engine", name: "saved" };
+  const managed = { ...h100Spec, source: "community", engine: "managed-only" };
+  const shared = { ...upstreamModel, specs: [...upstreamModel.specs, personal, managed] };
+  api.inferenceTemplates = (async () => list([shared, { ...upstreamModel, id: 8, model_id: "org/managed", display_title: "Managed", specs: [managed] }])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([])) as never;
+  api.inferenceTemplateChips = (async () => list([])) as never;
+  renderList("");
+  const user = userEvent.setup();
+  const mine = screen.getByRole("tab", { name: "My Templates", selected: true });
+  assert.equal(screen.queryByRole("tab", { name: "Marketplace" }), null);
+  await screen.findByRole("link", { name: "DeepSeek Model" });
+  assert.match(screen.getByRole("table").textContent ?? "", /private-engine/i);
+  assert.doesNotMatch(screen.getByRole("table").textContent ?? "", /managed-only|sglang/i);
+  assert.equal(screen.queryByText("Managed"), null);
+  await user.type(screen.getByRole("textbox"), "Deep");
+  await user.click(screen.getByRole("tab", { name: "Built-in Catalog" }));
+  await screen.findByRole("button", { name: /DeepSeek/ });
+  assert.equal((screen.getByRole("textbox") as HTMLInputElement).value, "");
+  assert.doesNotMatch(screen.getByRole("table").textContent ?? "", /private-engine|managed-only/i);
+  await user.type(screen.getByRole("textbox"), "Model");
+  mine.focus();
+  await user.keyboard("{Enter}");
+  await screen.findByRole("link", { name: "DeepSeek Model" });
+  assert.equal((screen.getByRole("textbox") as HTMLInputElement).value, "Deep");
+  await user.click(screen.getByRole("tab", { name: "Built-in Catalog" }));
+  await screen.findByRole("link", { name: "DeepSeek Model" });
+  assert.equal((screen.getByRole("textbox") as HTMLInputElement).value, "Model");
+});
+
+test("the built-in organization shows its count once and falls back to initials on a logo failure", async () => {
+  api.inferenceTemplates = (async () => list([upstreamModel])) as never;
   api.detectedInferenceTemplateChips = (async () => list([])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   const { container } = renderList();
-  await screen.findByRole("heading", { name: "My Templates", exact: true });
-  const sidebar = container.querySelector<HTMLElement>(".template-organization-sidebar")!;
-  const mine = within(sidebar).getByRole("button", { name: /My Templates/ });
-  assert.equal(mine.querySelector("[data-color]")?.getAttribute("data-color"), "var(--organization-avatar-5)");
-  const deepseek = within(sidebar).getByRole("button", { name: /DeepSeek/ });
+  await screen.findByRole("heading", { name: "DeepSeek", exact: true });
+  const main = container.querySelector<HTMLElement>(".template-organization-main")!;
+  assert.equal(within(main).getAllByText("1 models").length, 1);
+  const deepseek = screen.getByRole("button", { name: /DeepSeek/ });
   const logo = deepseek.querySelector("img");
-  assert.ok(logo, "a known organization shows its official logo first");
+  assert.ok(logo);
   fireEvent.error(logo);
   await waitFor(() => assert.equal(deepseek.querySelector("img"), null));
   const fallback = deepseek.querySelector<HTMLElement>("[data-color]");
@@ -398,6 +488,7 @@ test("returning from any model detail restores the catalog organization and filt
   assert.ok((await screen.findAllByText("paddlepaddle/paddleocr-vl-1.6")).length >= 1);
   await userEvent.setup().click(screen.getByRole("button", { name: /Back to List/ }));
   await screen.findByText("PaddleOCR VL 1.6");
+  await waitFor(() => assert.equal(document.activeElement, screen.getByRole("link", { name: "PaddleOCR VL 1.6" })));
   assert.match(container.querySelector(".template-organization-sidebar button.is-active")?.textContent || "", /PaddlePaddle/);
   assert.equal((screen.getByPlaceholderText("Search models or weight repositories") as HTMLInputElement).value, "Paddle");
   assert.equal(screen.getByRole("button", { name: "H100" }).getAttribute("aria-pressed"), "true");
@@ -514,7 +605,8 @@ test("template import accepts a catalog package next to YAML and sends it as gzi
   assert.equal(hints.length, 1, "import options missing on hover");
   await user.click(button);
   assert.equal((await screen.findAllByRole("menuitem", { name: "Online templates" })).length, 1);
-  assert.equal(screen.getAllByRole("menuitem", { name: "Local file" }).length, 1);
+  assert.equal(screen.getAllByRole("menuitem", { name: "Import local template" }).length, 1);
+  assert.equal(screen.getAllByRole("menuitem", { name: "Import offline package" }).length, 1);
 
   const requests: Array<{ url: string; type: string | null }> = [];
   const originalFetch = globalThis.fetch;

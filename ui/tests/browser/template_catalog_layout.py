@@ -62,7 +62,7 @@ function fixturePage() {
 i18n.init({lng:locale,defaultNS:'inferenceTemplates',interpolation:{escapeValue:false},resources:{en:{
  monitoring:require('./src/i18n/locales/en/monitoring.json'),inferenceTemplates:require('./src/i18n/locales/en/inferenceTemplates.json'),common:require('./src/i18n/locales/en/common.json')
 },zh:{monitoring:require('./src/i18n/locales/zh/monitoring.json'),inferenceTemplates:require('./src/i18n/locales/zh/inferenceTemplates.json'),common:require('./src/i18n/locales/zh/common.json')}}}).then(()=>createRoot(document.getElementById('root')).render(h(I18nextProvider,{i18n},
- h(MemoryRouter,{initialEntries:[monitor ? '/monitor' : catalogPath]},h('div',{style:{marginLeft:208,padding:24,minWidth:0}},fixturePage())))));
+ h(MemoryRouter,{initialEntries:[monitor ? '/monitor' : catalogPath+'?view=builtin']},h('div',{style:{marginLeft:208,padding:24,minWidth:0}},fixturePage())))));
 """
 
 
@@ -73,7 +73,8 @@ class TemplateCatalogLayout(unittest.TestCase):
             ["node", "-e", BUILD, str(UI / "node_modules/esbuild"), FIXTURE, str(UI)],
             capture_output=True, text=True, check=True,
         ).stdout
-        css_files = list((UI.parent / "internal/server/webui/dist/assets").glob("*.css"))
+        output = UI.parent / os.environ.get("GPUWORKS_UI_OUT_DIR", "internal/server/webui/dist")
+        css_files = list((output / "assets").glob("*.css"))
         if not css_files:
             raise RuntimeError("Run npm run build in ui first")
         cls.css = "\n".join(path.read_text() for path in css_files)

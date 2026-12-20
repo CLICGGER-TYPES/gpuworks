@@ -1,0 +1,501 @@
+import { createI18n } from "./helpers/dom.ts";
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, test } from "node:test";
+import React from "react";
+import { MemoryRouter, Route, Routes, Link, useLocation } from "react-router-dom";
+import { I18nextProvider } from "react-i18next";
+import type { CommunityRelease } from "../src/api";
+
+const { i18n } = await createI18n(["inferenceTemplates"], "zh");
+const { act, cleanup, render, screen, waitFor } = await import("@testing-library/react");
+const userEvent = (await import("@testing-library/user-event")).default;
+const { api } = await import("../src/api.ts");
+const { APIError } = await import("../src/apiError.ts");
+const { SessionUserContext } = await import("../src/components/sessionUser.ts");
+const { default: ImportPage } = await import("../src/pages/inferenceTemplates/CommunityImportPage.tsx");
+const { default: Templates } = await import("../src/pages/InferenceTemplatesPage.tsx");
+afterEach(cleanup);
+beforeEach(t => {
+  const empty = async () => ({ items: [], total: 0 });
+  t.mock.method(api.community, "copies", empty);
+  for (const name of ["inferenceTemplates", "detectedInferenceTemplateChips", "inferenceTemplateChips", "deployments"] as const) {
+    t.mock.method(api, name, empty);
+  }
+});
+
+const ref = { hub: "flitai", plan_id: "P2", release_id: "R20" };
+const address = "/community/import?hub=flitai&plan_id=P2&release_id=R20";
+const pending = { state: "unknown", code: "REQUIREMENT_UNKNOWN" };
+const plan = {
+  ...ref, publisher_id: "tester", source: "community", model_key: "qwen/8b", spec_name: "test-spec",
+  version: "v1", manifest_sha: "manifest", file_sha: "file", format: "yaml", engine: "vllm",
+  quantization: "BF16", gpu_match: pending, install_state: "not_imported", local: null,
+  gpus: { vendor: "NVIDIA" }, config_sha: "config", args: ["--max-model-len", "32768"],
+};
+const details = {
+  index_revision: 7, title_zh: "测试", title_en: "Test", recommended: false,
+  ...plan, display: { guide_zh: "<b>原样显示</b>", publisher_name: "test author" },
+  image: "image:version", weights: "org/weights", files: [{ path: "example.yaml", size: 4, sha256: "digest" }],
+  risks: [{ id: "risk1", field_path: "spec.args", code: "trust_remote_code", value: "--trust-remote-code", level: "high" }],
+  checks: { card_count: pending, vram: pending, image: pending, weights: pending, placement: pending, deployment_permission: pending },
+  diff: [],
+};
+const preview = {
+  ...details, blockers: ["WEIGHTS_MISSING"], expected_local_release_id: null, revocations_stale: false,
+  preview_token: "private", can_import: true, can_deploy: false, expires_at: new Date(Date.now() + 200000).toISOString(),
+};
+const market = "/inference-templates?view=market";
+const imported = "/inference-templates?view=mine&origin=imported";
+
+function Destination() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="destination">{pathname + search}</output>;
+}
+
+function mount(path = address, role = "admin", online = true) {
+  render(<I18nextProvider i18n={i18n}>
+    <SessionUserContext.Provider value={{ id: 7, role, username: "user", template_market_online: online }}>
+      <MemoryRouter initialEntries={[path]}>
+        <Destination />
+        <Link to={address.replace("R20", "R21")}>next-release</Link>
+        <Routes>
+          <Route path="/community/import" element={<ImportPage />} />
+          <Route path="/inference-templates" element={<Templates />} />
+          <Route path="/deploy" element={<p>configure</p>} />
+        </Routes>
+      </MemoryRouter>
+    </SessionUserContext.Provider>
+  </I18nextProvider>);
+  return userEvent.setup();
+}
+
+function releaseDetail() {
+  const { index_revision, title_zh, title_en, recommended, gpus, engine, quantization, ...signed } = details;
+  return { ...signed, resolution_source: "release", last_verified_at: new Date().toISOString() };
+}
+
+const releaseReview = { ...preview, resolution: "release", blockers: ["REQUIREMENT_UNKNOWN"], last_verified_at: new Date().toISOString() };
+
+async function openLink(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "导入模板" }));
+  await user.click(await screen.findByRole("menuitem", { name: "从市场链接导入" }));
+  return screen.findByRole("textbox", { name: "导入链接" });
+}
+
+test("pasting a link sends it only to the local parser, then opens the exact version and automatically previews it", async t => {
+  const link = "https://MARKET.example:443/import/P2+CUDA/R20.rc-1";
+  const exact = { ...ref, plan_id: "P2+CUDA", release_id: "R20.rc-1" };
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    calls.push(url);
+    if (calls.length === 1) {
+      assert.equal(init.method, "POST");
+      assert.equal(init.credentials, "include");
+      assert.equal(new Headers(init.headers).get("Content-Type"), "application/json");
+      assert.deepEqual(JSON.parse(String(init.body)), { link });
+      return Response.json({ ...exact, link });
+    }
+    if (url.endsWith("/preview")) return Response.json({ ...releaseReview, ...exact }, { headers: { "X-Community-Resolution": "release" } });
+    return Response.json({ ...releaseDetail(), ...exact });
+  });
+  const user = mount(imported);
+  const box = await openLink(user);
+  const review = screen.getByRole("button", { name: "查看指定版本" }) as HTMLButtonElement;
+  assert.ok(review.disabled);
+  await user.click(box);
+  await user.paste(link);
+  assert.deepEqual(calls, []);
+  await user.keyboard("{Enter}");
+  await screen.findByRole("button", { name: "仅导入模板" });
+  assert.equal(screen.getByTestId("destination").textContent, "/community/import?hub=flitai&plan_id=P2%2BCUDA&release_id=R20.rc-1");
+  assert.deepEqual(calls, ["/api/v1/community/imports/resolve-link", "/api/v1/community/plans/P2%2BCUDA?hub=flitai&release_id=R20.rc-1", "/api/v1/community/imports/preview"]);
+  for (const storage of [window.localStorage, window.sessionStorage]) assert.ok(!JSON.stringify(storage).includes(link));
+});
+
+test("marketplace accepts a pasted release even when the local catalog is unavailable", async t => {
+  t.mock.method(api.community, "plans", async () => { throw new Error("Index unavailable"); });
+  const resolve = t.mock.method(api.community, "resolveLink", async () => ref);
+  const detail = t.mock.method(api.community, "detail", async () => releaseDetail());
+  const preview = t.mock.method(api.community, "preview", async () => releaseReview);
+  const user = mount(market);
+  await screen.findByText("Index unavailable");
+  const box = await openLink(user);
+  const link = "https://market.example/import/P2/R20";
+  await user.click(box);
+  await user.paste(link);
+  await user.keyboard("{Enter}");
+  await screen.findByRole("button", { name: "仅导入模板" });
+  assert.equal(screen.getByTestId("destination").textContent, address);
+  assert.deepEqual(resolve.mock.calls.map(call => call.arguments[0]), [{ link }]);
+  assert.deepEqual(detail.mock.calls.map(call => call.arguments[0]), [ref]);
+  assert.equal(preview.mock.callCount(), 1);
+});
+
+test("invalid or untrusted links leave the dialog open and allow a manual offline import", async t => {
+  const detail = t.mock.method(api.community, "detail", async () => assert.fail("unexpected Hub read"));
+  const resolve = t.mock.method(api.community, "resolveLink", async () => { throw new APIError("COMMUNITY_UNTRUSTED", undefined, "", 422); });
+  resolve.mock.mockImplementationOnce(async () => { throw new APIError("COMMUNITY_LINK_INVALID", undefined, "", 400); });
+  const user = mount(imported);
+  const box = await openLink(user);
+  await user.click(box);
+  const spaced = " https://market.example/import/P2/R20\n";
+  await user.paste(spaced);
+  await user.click(screen.getByRole("button", { name: "查看指定版本" }));
+  assert.match((await screen.findByRole("alert")).textContent!, /首尾空格或换行.*复制导入链接/);
+  assert.deepEqual(resolve.mock.calls[0].arguments[0], { link: spaced });
+  await user.clear(box);
+  assert.equal(screen.queryByRole("alert"), null);
+  await user.paste("https://other.example/import/P2/R20");
+  await user.keyboard("{Enter}");
+  assert.match((await screen.findByRole("alert")).textContent!, /未信任/);
+  await user.click(screen.getByRole("button", { name: "导入离线包" }));
+  await screen.findByLabelText("签名文件");
+  assert.equal(screen.getByTestId("destination").textContent, "/community/import");
+  assert.equal(detail.mock.callCount(), 0);
+});
+
+test("a policy change during paste does not navigate, expose errors or fetch details", async t => {
+  const detail = t.mock.method(api.community, "detail", async () => assert.fail("unexpected detail"));
+  const resolve = t.mock.method(api.community, "resolveLink", async () => { throw new Error("raw network error"); });
+  for (const [index, code] of ["ACTION_NOT_ALLOWED", "COMMUNITY_OFFLINE"].entries()) {
+    resolve.mock.mockImplementationOnce(async () => { throw new APIError(code, undefined, "raw server error", 403); }, index);
+  }
+  const user = mount(imported);
+  const box = await openLink(user);
+  await user.click(box);
+  await user.paste("https://market.example/import/P2/R20");
+  for (const message of [/无权查看模板/, /联动未开启/, /暂时无法核对链接/]) {
+    await user.keyboard("{Enter}");
+    assert.match((await screen.findByRole("alert")).textContent!, message);
+    assert.equal(screen.getByTestId("destination").textContent, imported);
+  }
+  assert.equal(detail.mock.callCount(), 0);
+});
+
+test("editing or closing cancels a pending resolution and reopening clears the pasted value", async t => {
+  const completions: Array<() => void> = [];
+  const requests = t.mock.method(api.community, "resolveLink", async () =>
+    new Promise<CommunityRelease>(resolve => completions.push(() => resolve(ref))));
+  const user = mount(imported);
+  const box = await openLink(user);
+  await user.click(box);
+  await user.paste("https://market.example/import/P2/R20");
+  await user.keyboard("{Enter}{Enter}");
+  assert.equal(requests.mock.callCount(), 1);
+  assert.ok((screen.getByRole("button", { name: "查看指定版本" }) as HTMLButtonElement).disabled);
+  await user.keyboard("1{Enter}");
+  assert.equal(requests.mock.calls[0].arguments[1]?.aborted, true);
+  await user.keyboard("{Escape}");
+  await waitFor(() => assert.equal(screen.queryByRole("dialog"), null));
+  assert.equal(requests.mock.calls[1].arguments[1]?.aborted, true);
+  await act(async () => completions.forEach(finish => finish()));
+  assert.equal(screen.getByTestId("destination").textContent, imported);
+  assert.equal((await openLink(user) as HTMLTextAreaElement).value, "");
+});
+
+test("only online administrators get the link option and the offline choice does not resolve a link", async t => {
+  const resolve = t.mock.method(api.community, "resolveLink", async () => assert.fail("unexpected link"));
+  mount(imported, "user");
+  assert.equal(screen.queryByRole("button", { name: "导入模板" }), null);
+  cleanup();
+  mount(imported, "admin", false);
+  await userEvent.setup().click(await screen.findByRole("button", { name: "导入模板" }));
+  assert.equal(screen.queryByRole("menuitem", { name: "从市场链接导入" }), null);
+  assert.ok(await screen.findByRole("menuitem", { name: "导入离线包" }));
+  cleanup();
+  const user = mount(imported);
+  await user.click(screen.getByRole("button", { name: "导入模板" }));
+  await user.click(await screen.findByRole("menuitem", { name: "导入离线包" }));
+  await screen.findByLabelText("签名文件");
+  assert.equal(resolve.mock.callCount(), 0);
+});
+
+test("a direct handoff shows verified fields only and checks the same version again after sync", async t => {
+  const direct = releaseDetail();
+  const load = t.mock.method(api.community, "detail", async () => direct);
+  const ticket = t.mock.method(api.community, "preview", async () => releaseReview);
+  const user = mount();
+  await screen.findByRole("button", { name: "仅导入模板" });
+  assert.ok(screen.getByText(/已核验链接指定的版本/));
+  assert.equal(screen.queryByText("vllm"), null);
+  assert.equal(screen.queryByText("NVIDIA"), null);
+  await user.click(screen.getByText("风险 (1)"));
+  assert.ok(screen.getByText("--trust-remote-code"));
+  await user.click(screen.getByText("配置摘要"));
+  assert.ok(screen.getByText("digest"));
+  load.mock.mockImplementation(async () => ({ ...details, resolution_source: "catalog" }));
+  ticket.mock.mockImplementation(async () => preview);
+  await user.click(screen.getByRole("button", { name: "重新预览" }));
+  await screen.findByRole("button", { name: "仅导入模板" });
+  assert.ok(screen.getByText("NVIDIA"));
+  assert.deepEqual(load.mock.calls.map(call => call.arguments[0]), [ref, ref]);
+  assert.equal(ticket.mock.callCount(), 2);
+});
+
+test("an explicit release preview reads the pinned version, cancels and rechecks without an import", async t => {
+  const requests: string[] = [];
+  const confirm = t.mock.method(api.community, "confirm", async () => assert.fail("unexpected import"));
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    requests.push(url);
+    if (url.includes("/plans/")) return Response.json(releaseDetail());
+    assert.equal(url, "/api/v1/community/imports/preview");
+    assert.equal(init.method, "POST");
+    assert.deepEqual(JSON.parse(String(init.body)), ref);
+    return Response.json({ ...releaseReview, preview_token: "review-" + requests.length },
+      { headers: { "X-Community-Resolution": "release" } });
+  });
+  const user = mount();
+  const start = await screen.findByRole("button", { name: "仅导入模板" });
+  assert.equal(requests.length, 2);
+  assert.ok(screen.getByText("<b>原样显示</b>"));
+  assert.ok((screen.getByRole("button", { name: "导入并部署" }) as HTMLButtonElement).disabled);
+  await user.click(start);
+  assert.ok((screen.getByRole("button", { name: "确认导入" }) as HTMLButtonElement).disabled);
+  await user.click(screen.getByRole("checkbox"));
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "重新预览" }));
+  await user.click(await screen.findByRole("button", { name: "仅导入模板" }));
+  assert.equal(screen.getByRole("checkbox").getAttribute("aria-checked"), "false");
+  assert.deepEqual(requests, Array(2).fill(["/api/v1/community/plans/P2?hub=flitai&release_id=R20", "/api/v1/community/imports/preview"]).flat());
+  assert.equal(confirm.mock.callCount(), 0);
+});
+
+test("a direct upgrade saves the pinned release after risk and replacement consent, then opens the returned copy", async t => {
+  const local = { copy_id: "old", release_id: "R19", revision: 3 };
+  t.mock.method(api.community, "detail", async () => ({ ...releaseDetail(), local }));
+  t.mock.method(api.community, "preview", async () => ({ ...releaseReview, expected_local_release_id: "R19", etag: '"3"' }));
+  const sent: RequestInit[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url.includes("?limit=")) return Response.json({ items: [], index_revision: 0, total: 0 });
+    assert.equal(url, "/api/v1/community/imports");
+    sent.push(init);
+    return Response.json({ copy_id: local.copy_id, release_id: ref.release_id, reused: false, next: "copies" });
+  });
+  const user = mount();
+  await user.click(await screen.findByRole("button", { name: "仅更新模板" }));
+  const save = await screen.findByRole("button", { name: "确认更新" }) as HTMLButtonElement;
+  assert.equal(screen.queryByRole("button", { name: "确认保存并评估" }), null);
+  const boxes = screen.getAllByRole("checkbox");
+  assert.equal(boxes.length, 2);
+  for (const box of boxes) {
+    assert.ok(save.disabled);
+    await user.click(box);
+  }
+  assert.equal(save.disabled, false);
+  assert.equal(sent.length, 0);
+  await user.click(save);
+  await waitFor(() => assert.equal(screen.getByTestId("destination").textContent, "/inference-templates?view=mine&origin=imported&copy_id=old"));
+  assert.equal(sent.length, 1);
+  const headers = new Headers(sent[0].headers);
+  assert.equal(headers.get("If-Match"), '"3"');
+  assert.match(headers.get("Idempotency-Key")!, /^[a-f0-9]{32}$/);
+  assert.deepEqual(JSON.parse(String(sent[0].body)), {
+    preview_token: "private", intent: "import_only", accepted_risk_ids: ["risk1"], expected_local_release_id: "R19",
+  });
+});
+
+test("a direct preview rejects changed evidence, deployment authority and a silent switch of source", async t => {
+  t.mock.method(api.community, "detail", async () => releaseDetail());
+  for (const patch of [{ resolution: undefined }, { resolution: "catalog" }, { can_deploy: true }, { last_verified_at: null },
+    { blockers: [] }, { manifest_sha: "other" }, { risks: [] }, { expires_at: "invalid" }]) {
+    const call = t.mock.method(api.community, "preview", async () => ({ ...releaseReview, ...patch }));
+    mount();
+    await screen.findByRole("alert");
+    assert.equal(screen.queryByText(/可直接保存指定版本/), null);
+    cleanup();
+    call.mock.restore();
+  }
+});
+
+test("a reader can inspect a release but cannot request a preview", async t => {
+  t.mock.method(api.community, "detail", async () => releaseDetail());
+  const call = t.mock.method(api.community, "preview", async () => releaseReview);
+  mount(address, "member");
+  await screen.findByText(/已核验链接指定的版本/);
+  assert.equal(screen.queryByRole("button", { name: "仅导入模板" }), null);
+  assert.equal(call.mock.callCount(), 0);
+});
+
+test("mixed and unknown resolution evidence fails closed", async t => {
+  for (const patch of [{ resolution_source: "release" }, { resolution_source: "other" }, { index_revision: 0 }, { gpus: null }]) {
+    const load = t.mock.method(api.community, "detail", async () => ({ ...details, ...patch, last_verified_at: new Date().toISOString() }));
+    mount();
+    await screen.findByRole("alert");
+    assert.equal(screen.queryByRole("button", { name: "仅导入模板" }), null);
+    cleanup();
+    load.mock.restore();
+  }
+});
+
+test("public links and catalog selection use the same review and send only three identifiers", async t => {
+  for (const path of [address, market]) {
+    const calls: string[] = [];
+    const mock = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+      calls.push(url);
+      if (url.includes("?limit=")) return Response.json({ items: [plan], index_revision: 1, total: 1 });
+      if (url.includes("/plans/")) return Response.json(details);
+      assert.equal(init.method, "POST");
+      assert.equal(new Headers(init.headers).get("Content-Type"), "application/json");
+      assert.deepEqual(JSON.parse(String(init.body)), ref);
+      return Response.json(preview);
+    });
+    const user = mount(path);
+    if (path === market) await user.click(await screen.findByRole("button", { name: "test-spec" }));
+    await screen.findByRole("button", { name: "仅导入模板" });
+    assert.ok(screen.getByText("<b>原样显示</b>"));
+    await user.click(screen.getByRole("button", { name: "仅导入模板" }));
+    assert.ok((await screen.findAllByText("兼容节点缺少权重")).some(el => el.closest("[role='dialog']")));
+    const risk = screen.getAllByRole("checkbox").at(-1)!;
+    await user.click(risk);
+    assert.equal(risk.getAttribute("aria-checked"), "true");
+    await user.keyboard("{Escape}");
+    assert.equal(screen.queryByRole("checkbox"), null);
+    assert.deepEqual(calls.slice(path === market ? 1 : 0), [
+      "/api/v1/community/plans/P2?hub=flitai&release_id=R20", "/api/v1/community/imports/preview",
+    ]);
+    cleanup();
+    mock.mock.restore();
+  }
+});
+
+test("readers get exact details, file hashes and a read-only view without a ticket", async t => {
+  const load = t.mock.method(api.community, "detail", async () => ({
+    ...details, local: { copy_id: "B", release_id: "R20", revision: 7 }, install_state: "imported",
+  }));
+  const ticket = t.mock.method(api.community, "preview", async () => preview);
+  const user = mount(address, "user");
+  await user.click(await screen.findByRole("tab", { name: "配置摘要" }));
+  assert.ok(screen.getByText("digest"));
+  assert.equal(screen.queryByRole("checkbox"), null);
+  assert.equal(screen.queryByRole("button", { name: "仅导入模板" }), null);
+  assert.equal(load.mock.callCount(), 1);
+  assert.equal(ticket.mock.callCount(), 0);
+});
+
+test("ambiguous, external and disabled handoffs never start a read", async t => {
+  const load = t.mock.method(api.community, "detail", async () => details);
+  for (const path of [address + "&release_id=R20", address + "&return_to=https://x", address + "#key",
+    address.replace("flitai", "https%3A%2F%2Fx"), address.replace("P2", "")]) {
+    mount(path);
+    await screen.findByText("链接缺少唯一的方案版本");
+    cleanup();
+  }
+  mount(address, "admin", false);
+  assert.ok(screen.getByLabelText("签名文件"));
+  assert.equal(load.mock.callCount(), 0);
+});
+
+test("an unreachable Hub offers local import pinned to the same release", async t => {
+  t.mock.method(api.community, "detail", async () => { throw new APIError("COMMUNITY_UNAVAILABLE", undefined, "error", 500); });
+  const user = mount();
+  await user.click(await screen.findByRole("link", { name: "直接导入本地文件" }));
+  assert.ok(screen.getByText("flitai / P2 / R20"));
+  assert.ok(screen.getByLabelText("签名文件"));
+});
+
+test("preview cannot replace previously displayed claims or reuse a changed local revision", async t => {
+  t.mock.method(api.community, "detail", async () => ({ ...details, local: { copy_id: "X", revision: 3, release_id: "old" } }));
+  for (const change of [{ file_sha: "different" }, { risks: [] }, { etag: '"4"' }, { expected_local_release_id: null }, { release_id: "R21" }]) {
+    const load = t.mock.method(api.community, "preview", async () => ({
+      ...preview, expected_local_release_id: "old", etag: '"3"', ...change,
+    }));
+    mount();
+    await screen.findByText("方案或本地副本已变化，请重新核对详情");
+    assert.equal(screen.queryByRole("checkbox"), null);
+    cleanup();
+    load.mock.restore();
+  }
+});
+
+test("switching release forgets acknowledgments and aborts an outstanding review", async t => {
+  t.mock.method(api.community, "detail", async (locator: CommunityRelease) => ({ ...details, ...locator }));
+  let signal: AbortSignal | undefined;
+  let finish!: () => void;
+  let count = 0;
+  t.mock.method(api.community, "preview", async (locator: CommunityRelease, request: AbortSignal) => {
+    if (++count === 2) {
+      signal = request;
+      await new Promise<void>(resolve => { finish = resolve; });
+    }
+    return { ...preview, ...locator };
+  });
+  const user = mount();
+  const start = async () => user.click(await screen.findByRole("button", { name: "仅导入模板" }));
+  await start();
+  await user.click(await screen.findByRole("checkbox"));
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "重新预览" }));
+  await waitFor(() => assert.ok(signal));
+  await user.click(screen.getByText("next-release"));
+  await waitFor(() => assert.equal(signal?.aborted, true));
+  await act(async () => finish());
+  await screen.findByText("R21");
+  assert.equal(screen.queryByRole("checkbox"), null);
+  await start();
+  assert.equal((await screen.findByRole("checkbox")).getAttribute("aria-checked"), "false");
+});
+
+test("online upgrade requires each risk, separate replacement consent and exact retry after a lost response", async t => {
+  const risks = [...details.risks, { ...details.risks[0], id: "risk2", value: "second-risk" }];
+  const local = { copy_id: "original", release_id: "R19", revision: 12 };
+  t.mock.method(api.community, "detail", async () => ({ ...details, local, risks }));
+  t.mock.method(api.community, "preview", async () => ({ ...preview, risks, expected_local_release_id: "R19", etag: '"12"' }));
+  const submissions: RequestInit[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url.includes("?limit=")) return Response.json({ items: [], index_revision: 1, total: 0 });
+    assert.equal(url, "/api/v1/community/imports");
+    submissions.push(init);
+    if (submissions.length === 1) throw new TypeError("connection lost");
+    return Response.json({ copy_id: local.copy_id, release_id: ref.release_id, reused: false, next: "copies" });
+  });
+  const user = mount();
+  await user.click(await screen.findByRole("button", { name: "仅更新模板" }));
+  const save = await screen.findByRole("button", { name: "确认更新" }) as HTMLButtonElement;
+  const boxes = screen.getAllByRole("checkbox");
+  assert.equal(boxes.length, 3);
+  for (const box of boxes) {
+    assert.equal(save.disabled, true);
+    await user.click(box);
+  }
+  assert.equal(save.disabled, false);
+  assert.equal(screen.queryByRole("button", { name: "确认保存并评估" }), null);
+  assert.equal(submissions.length, 0);
+  await user.click(save);
+  await screen.findByText(/导入结果未知/);
+  assert.equal(screen.queryByRole("button", { name: "确认更新" }), null);
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: i18n.t("inferenceTemplates:flat.retry") }));
+  const retry = screen.getByRole("button", { name: i18n.t("inferenceTemplates:flat.retry") });
+  await user.click(retry);
+  await waitFor(() => assert.equal(screen.getByTestId("destination").textContent, "/inference-templates?view=mine&origin=imported&copy_id=original"));
+  assert.equal(submissions.length, 2);
+  assert.deepEqual(submissions[0], submissions[1]);
+  const headers = new Headers(submissions[0].headers);
+  assert.equal(headers.get("Content-Type"), "application/json");
+  assert.equal(headers.get("If-Match"), '"12"');
+  assert.match(headers.get("Idempotency-Key")!, /^[a-f0-9]{32}$/);
+  assert.equal(submissions[0].method, "POST");
+  assert.deepEqual(JSON.parse(String(submissions[0].body)), {
+    preview_token: "private", expected_local_release_id: "R19",
+    accepted_risk_ids: ["risk1", "risk2"], intent: "import_only",
+  });
+});
+
+test("online configure identifies the saved release in the dialog without a deployment request", async t => {
+  t.mock.method(api.community, "detail", async () => details);
+  t.mock.method(api.community, "preview", async () => ({ ...preview, can_deploy: true, blockers: [] }));
+  const submit = t.mock.method(api.community, "confirm", async () => ({
+    copy_id: "B", release_id: "R20", next: "configure", reused: false,
+  }));
+  t.mock.method(api.community, "copies", async () => ({ items: submit.mock.callCount() ? [{ ...details, copy_id: "B", template_id: 2, local_spec_name: "managed" }] : [] }));
+  const user = mount();
+  await user.click(await screen.findByRole("button", { name: "导入并部署" }));
+  await user.click(await screen.findByRole("checkbox"));
+  await user.click(screen.getByRole("button", { name: "确认保存并评估" }));
+  await screen.findByText(/模板已保存/);
+  assert.equal(submit.mock.callCount(), 1);
+  const [metadata, , file] = submit.mock.calls[0].arguments;
+  assert.equal(metadata.intent, "configure");
+  assert.equal(file, undefined);
+  assert.equal(screen.getByTestId("destination").textContent, address);
+});
