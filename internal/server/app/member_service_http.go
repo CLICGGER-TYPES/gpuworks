@@ -60,8 +60,14 @@ func memberServiceHandler(next http.Handler, member *App, refusals *businessRefu
 	})
 }
 
+// healthSchedulingWait bounds the fallback LocalSchedulingLeader probe when a
+// store does not expose an in-memory local database leadership view.
+var healthSchedulingWait = 250 * time.Millisecond
+
 // memberService reads the facts this process already has. Scheduling leadership
-// is consulted only when the caller is presenting that answer. Business
+// is consulted only when the caller is presenting that answer, preferring the
+// zero-I/O local database leadership view so a partitioned or minority member
+// never blocks /api/v1/healthz waiting on a quorum RPC (GWKS-963). Business
 // admission does not need it, so a follower can serve without a leader query.
 func (a *App) memberService(ctx context.Context, scheduling bool) MemberService {
 	if a == nil || a.store == nil {
@@ -69,9 +75,14 @@ func (a *App) memberService(ctx context.Context, scheduling bool) MemberService 
 	}
 	leader := false
 	if scheduling {
-		local, err := a.store.LocalSchedulingLeader(ctx)
-		if err == nil {
-			leader = local
+		if local := a.store.DatabaseLocalLeadership(); local.Known {
+			leader = local.Leading
+		} else {
+			leaderCtx, cancel := context.WithTimeout(ctx, healthSchedulingWait)
+			defer cancel()
+			if ok, err := a.store.LocalSchedulingLeader(leaderCtx); err == nil {
+				leader = ok
+			}
 		}
 	}
 	return EvaluateMemberService(true, a.materialsSurviveFault(), leader, a.sessionsRoutable(), a.targetsCurrent())
@@ -136,13 +147,14 @@ func (a *App) memberHealthAnswers() func(context.Context) dto.MemberAnswers {
 		return nil
 	}
 	return func(ctx context.Context) dto.MemberAnswers {
-		service := a.memberService(ctx, true)
+		nodeLost := runtime.forward.readinessNodeLost()
+		service := a.memberService(ctx, !nodeLost)
 		// The member does not say it is ready while its readiness says it
 		// is not (GWKS-674): readiness refuses for the forward path, inside
 		// the proof's readiness margin, while its database node has lost the
 		// majority, and while its background business read is not ready
 		// (ADR 0109 decisions 3, 10 and 14).
-		ready := service.BusinessReady && runtime.forward.businessRefusal() == "" && runtime.gate.proofReady() && !runtime.forward.readinessNodeLost() && runtime.forward.readsReady()
+		ready := service.BusinessReady && !a.heldInProofGrace() && runtime.forward.businessRefusal() == "" && runtime.gate.proofReady() && !nodeLost && runtime.forward.readsReady()
 		answers := dto.MemberAnswers{
 			Live:           service.Live,
 			BusinessReady:  ready,

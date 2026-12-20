@@ -166,16 +166,24 @@ func (h *Hub) recentlyOnline(uuid string) bool {
 		return false
 	}
 	node, err := h.store.NodeByUUID(uuid)
-	if err != nil || node.LastSeenAt == nil {
+	if err != nil {
 		return false
 	}
-	lastSeen := *node.LastSeenAt
 	if node.State == store.NodeStateOnline {
-		if since := h.sessionWork.started(); !since.IsZero() && lastSeen.Before(since) {
-			lastSeen = since
+		if h.offline.isPending(uuid) {
+			return true
+		}
+		if since := h.sessionWork.started(); !since.IsZero() {
+			grace := max(nodeRecentlyOnlineWindow, h.sessionMigrationGrace())
+			if h.clusterNow().Sub(since) <= grace {
+				return true
+			}
 		}
 	}
-	return h.clusterNow().Sub(lastSeen) <= nodeRecentlyOnlineWindow
+	if node.LastSeenAt == nil {
+		return false
+	}
+	return h.clusterNow().Sub(*node.LastSeenAt) <= nodeRecentlyOnlineWindow
 }
 
 // sessionMigrationGrace returns how long after observation start a node still
@@ -210,7 +218,7 @@ func (h *Hub) nodeNotConnectedErr(uuid string) error {
 	if h.SessionReconnecting(uuid) {
 		return messages.NodeSessionReconnectingRefusal(uuid)
 	}
-	return errors.New("node not connected: " + uuid)
+	return nodeNotConnected(uuid)
 }
 
 // tunnelWaitBudget is how long an OpenTunnel call waits in all: the detached

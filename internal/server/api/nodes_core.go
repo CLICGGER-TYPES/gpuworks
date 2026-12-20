@@ -28,6 +28,12 @@ import (
 // waits on it, from finishing.
 var healthCountWait = time.Second
 
+// healthNotReadyCountWait caps the node count read on /api/v1/healthz when the
+// member already reports business_ready=false, so a minority member answers
+// promptly with its member diagnostics instead of waiting a full second on an
+// unreachable quorum (GWKS-963).
+var healthNotReadyCountWait = 250 * time.Millisecond
+
 func (a *apiHandlers) health(w http.ResponseWriter, r *http.Request) {
 	nodes, sessions, counted := a.healthCounts(r)
 	if !counted {
@@ -48,7 +54,11 @@ func (a *apiHandlers) managementHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	health := dto.MemberHealth{Liveness: Liveness(), MemberAnswers: a.d.Health.MemberAnswers(r.Context())}
-	if nodes, sessions, counted := a.healthCounts(r); counted {
+	countWait := healthCountWait
+	if !health.BusinessReady {
+		countWait = min(countWait, healthNotReadyCountWait)
+	}
+	if nodes, sessions, counted := a.healthCountsWithin(r, countWait); counted {
 		health.Nodes, health.Sessions = &nodes, &sessions
 	}
 	// The answers change with the member's state; no cache may keep them.
@@ -60,8 +70,13 @@ func (a *apiHandlers) managementHealth(w http.ResponseWriter, r *http.Request) {
 // request, and the agent connections; counted is false when the nodes could
 // not be counted.
 func (a *apiHandlers) healthCounts(r *http.Request) (nodes, sessions int, counted bool) {
-	ctx, cancel := context.WithTimeout(r.Context(), healthCountWait)
+	return a.healthCountsWithin(r, healthCountWait)
+}
+
+func (a *apiHandlers) healthCountsWithin(r *http.Request, limit time.Duration) (nodes, sessions int, counted bool) {
+	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
+	ctx = rpccontext.WithAdmissionWait(ctx, limit)
 	nodes, err := a.d.Store.CountNodesContext(ctx)
 	if err != nil {
 		return 0, 0, false

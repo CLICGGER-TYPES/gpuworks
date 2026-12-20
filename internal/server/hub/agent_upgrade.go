@@ -40,7 +40,7 @@ func (h *Hub) SetAgentBinaryReader(read func(name string) ([]byte, error)) {
 func (h *Hub) UpgradeAgent(uuid, goos, arch string) (pushed bool, err error) {
 	s := h.session(uuid)
 	if s == nil {
-		return false, errors.New("node not connected: " + uuid)
+		return false, h.nodeNotConnectedErr(uuid)
 	}
 	if h.agentBinary == nil || strings.TrimSpace(arch) == "" || !slices.Contains(s.Caps(), proto.CapUpgradePush) {
 		return false, nil

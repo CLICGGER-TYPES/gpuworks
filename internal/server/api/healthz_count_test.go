@@ -172,3 +172,44 @@ func TestMemberHealthKeepsTheAnswersWhenTheCountFails(t *testing.T) {
 		t.Fatalf("member with a failed count: %d %q %v, want %q", rec.Code, rec.Body.String(), rec.Header(), want)
 	}
 }
+
+// When /api/v1/healthz receives an uncached platform token while the store
+// cannot answer (e.g. minority member with expired token cache), auth fails
+// within healthAuthWait as 503 SERVICE_UNAVAILABLE with Retry-After instead of
+// hanging until the probe client times out (GWKS-963).
+func TestMemberHealthBoundsUncachedPlatformTokenVerification(t *testing.T) {
+	saved := healthAuthWait
+	t.Cleanup(func() { healthAuthWait = saved })
+	healthAuthWait = 60 * time.Millisecond
+
+	st, err := store.Open(":memory:", bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	h := Router(Deps{Store: st, Health: HealthHooks{
+		MemberAnswers: func(context.Context) dto.MemberAnswers { return dto.MemberAnswers{Live: true} },
+	}})
+	pool, err := st.DB().DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := pool.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = held.Close() })
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/healthz", nil)
+	req.Header.Set("Authorization", "Bearer gwp_uncached_token_for_stalled_store")
+	start := time.Now()
+	rec := serveWithin(t, h, req, 2*time.Second)
+	elapsed := time.Since(start)
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "2" {
+		t.Fatalf("stalled platform token check = %d Retry-After=%q body=%s, want 503 Retry-After=2",
+			rec.Code, rec.Header().Get("Retry-After"), rec.Body.String())
+	}
+	if elapsed > time.Second {
+		t.Fatalf("stalled platform token check took %s, want bounded by healthAuthWait (%s)", elapsed, healthAuthWait)
+	}
+}

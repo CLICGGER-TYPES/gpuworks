@@ -696,7 +696,12 @@ func testModelFileKey(t *testing.T, st *store.Store, modelID, nodeID uint) strin
 // probingHub records the probe a controller sends.
 type probingHub struct {
 	*modelSyncHub
-	probed []proto.ModelSyncCopyRequest
+	reconnecting map[string]bool
+	probed       []proto.ModelSyncCopyRequest
+}
+
+func (h *probingHub) SessionReconnecting(uuid string) bool {
+	return h.reconnecting[uuid]
 }
 
 func (h *probingHub) ProbeModelPath(_ context.Context, req proto.ModelSyncCopyRequest) error {
@@ -722,5 +727,81 @@ func TestProbeModelSyncAsksForTheCopysTargetPath(t *testing.T) {
 	}
 	if len(hub.probed) != 1 || hub.probed[0].TargetPath != relModelPath(model) || !hub.probed[0].AllowRelay {
 		t.Fatalf("probe = %+v, want target path %q", hub.probed, relModelPath(model))
+	}
+}
+
+// Controller.Transfers().Probe classifies disconnected target and source nodes
+// before checking peerSourcesOn or calling Hub.ProbeModelPath, so an offline
+// source returns typed NODE_OFFLINE (not "no longer holds a complete model")
+// and a node in session migration grace returns retryable 503
+// NODE_SESSION_RECONNECTING without invoking ProbeModelPath (GWKS-916).
+func TestProbeModelSyncReturnsTypedNodeOfflineAndReconnectingErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		online       map[string]bool
+		reconnecting map[string]bool
+		wantRefusal  bool
+		wantCode     string
+		wantNode     string
+	}{
+		{
+			name:     "offline source node",
+			online:   map[string]bool{"dst": true},
+			wantCode: messages.ErrorNodeOffline,
+			wantNode: "src",
+		},
+		{
+			name:         "reconnecting source node",
+			online:       map[string]bool{"dst": true},
+			reconnecting: map[string]bool{"src": true},
+			wantRefusal:  true,
+			wantCode:     messages.ErrorNodeSessionReconnecting,
+			wantNode:     "src",
+		},
+		{
+			name:     "offline target node",
+			online:   map[string]bool{"src": true},
+			wantCode: messages.ErrorNodeOffline,
+			wantNode: "dst",
+		},
+		{
+			name:         "reconnecting target node",
+			online:       map[string]bool{"src": true},
+			reconnecting: map[string]bool{"dst": true},
+			wantRefusal:  true,
+			wantCode:     messages.ErrorNodeSessionReconnecting,
+			wantNode:     "dst",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, model, _, dst, _ := setupModelSyncController(t)
+			hub := &probingHub{
+				modelSyncHub: &modelSyncHub{online: tc.online},
+				reconnecting: tc.reconnecting,
+			}
+			c := New(st, hub, nil)
+			err := c.Transfers().Probe(context.Background(), model.ID, dst.UUID, "src")
+			if err == nil {
+				t.Fatal("probe succeeded unexpectedly")
+			}
+			if len(hub.probed) != 0 {
+				t.Fatalf("ProbeModelPath called %d times for disconnected node, want 0", len(hub.probed))
+			}
+			if tc.wantRefusal {
+				var refusal *messages.Refusal
+				if !errors.As(err, &refusal) || refusal.Code() != tc.wantCode || refusal.Params()["node"] != tc.wantNode || !refusal.Retry() {
+					t.Fatalf("err = %v, want retryable Refusal %s node=%s", err, tc.wantCode, tc.wantNode)
+				}
+				return
+			}
+			var refusal *messages.Refusal
+			if errors.As(err, &refusal) {
+				t.Fatalf("offline probe returned refusal %v, want plain ProductError", refusal)
+			}
+			var product *messages.ProductError
+			if !errors.As(err, &product) || product.Code() != tc.wantCode || product.Params()["node"] != tc.wantNode {
+				t.Fatalf("err = %v, want ProductError %s node=%s", err, tc.wantCode, tc.wantNode)
+			}
+		})
 	}
 }

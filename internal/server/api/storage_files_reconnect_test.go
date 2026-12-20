@@ -256,6 +256,9 @@ func expectRetryableStorageLane503(t *testing.T, rec *httptest.ResponseRecorder)
 	if got := rec.Header().Get("Retry-After"); got != "2" {
 		t.Fatalf("Retry-After = %q, want 2 (headers: %v)", got, rec.Header())
 	}
+	if got := rec.Header().Get(proto.RefusalHeader); got != "data_lane_unavailable" {
+		t.Fatalf("%s = %q, want data_lane_unavailable (headers: %v)", proto.RefusalHeader, got, rec.Header())
+	}
 	var body struct {
 		Retry bool `json:"retry"`
 	}

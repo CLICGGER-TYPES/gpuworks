@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 	"unicode/utf8"
 
@@ -148,6 +149,13 @@ func (s *Session) exchange(ctx context.Context, method string, params any, leave
 	}
 	if err := s.send(proto.TRPCReq, id, rpcRequest{Method: method, Params: params}); err != nil {
 		forget()
+		var ended *sessionEndedError
+		if errors.As(err, &ended) {
+			return nil, nil, err
+		}
+		if s.isClosed() {
+			return nil, nil, sessionClosedWithCause(s.NodeUUID, err)
+		}
 		return nil, nil, err
 	}
 	select {

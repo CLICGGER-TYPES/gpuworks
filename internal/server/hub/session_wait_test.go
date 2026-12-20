@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // parkSignal makes h report every waiter about to block; the returned function
@@ -436,5 +437,55 @@ func TestReconnectingAnswersSweepAtMostOnceATTL(t *testing.T) {
 	a.put("third", true, now.Add(reconnectingAnswerTTL))
 	if _, ok := a.answers["stale"]; ok {
 		t.Fatal("a put a TTL after the last sweep did not sweep")
+	}
+}
+
+// Reconnecting honors active offline reconnect grace (including stretched
+// grace windows longer than 30 s) and post-takeover observation start even
+// when last_seen_at is old or nil, while returning false once the node is
+// genuinely offline (GWKS-988, ADR 0147 decision 5).
+func TestReconnectingHonorsOfflineGraceAndStretchedMigrationWindow(t *testing.T) {
+	h := newTestHub(t)
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	h.SetClusterClock(func() time.Time { return now })
+	h.SetReconnectGrace(ReconnectGraceConfig{Grace: 45 * time.Second})
+
+	uuid, _ := newTestNode(t, h.store)
+	if err := h.store.SetNodeState(uuid, store.NodeStateOnline); err != nil {
+		t.Fatal(err)
+	}
+	// Online node with nil last_seen_at after NoteObservationStart is reconnecting
+	// for the full stretched migration grace (45 s > 30 s).
+	h.NoteObservationStart()
+	now = now.Add(35 * time.Second)
+	h.recent.clear()
+	if !h.Reconnecting(uuid) {
+		t.Fatal("online node within 45 s stretched migration grace should be reconnecting")
+	}
+
+	// Past the grace window, Reconnecting turns false.
+	now = now.Add(15 * time.Second)
+	h.recent.clear()
+	if h.Reconnecting(uuid) {
+		t.Fatal("node past migration grace should not be reconnecting")
+	}
+
+	// An active pending offline-grace record keeps Reconnecting true while the
+	// node stays online in the store.
+	h.offline.mu.Lock()
+	h.offline.pending = map[string]*pendingOffline{uuid: {deadline: now.Add(10 * time.Second)}}
+	h.offline.mu.Unlock()
+	h.recent.clear()
+	if !h.Reconnecting(uuid) {
+		t.Fatal("online node with pending offline grace record should be reconnecting")
+	}
+
+	// Once written offline in the store, Reconnecting is false immediately.
+	if err := h.store.SetNodeState(uuid, store.NodeStateOffline); err != nil {
+		t.Fatal(err)
+	}
+	h.recent.clear()
+	if h.Reconnecting(uuid) {
+		t.Fatal("offline node should not be reconnecting")
 	}
 }

@@ -111,7 +111,7 @@ func (g *businessHandlerGate) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 	if g.materialRequired.Load() {
 		ready, reason, _ := g.admission(0)
-		if !ready && r.URL.Path != "/api/v1/readyz" && !livenessProbe(r) {
+		if !ready && r.URL.Path != "/api/v1/readyz" && r.URL.Path != "/api/v1/healthz" && !livenessProbe(r) {
 			// Probes report the current state immediately; business requests
 			// may wait out a transient closure.
 			g.awaitTransientReopen(r.Context(), businessTransientReopenWait)

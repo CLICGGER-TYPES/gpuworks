@@ -361,6 +361,16 @@ func (c *Controller) fallbackModelDownload(model *store.Model, node *store.Node,
 	return true, nil
 }
 
+func (c *Controller) probeNodeConnected(uuid string) error {
+	if c.hub.Online(uuid) {
+		return nil
+	}
+	if rc, ok := c.hub.(interface{ SessionReconnecting(string) bool }); ok && rc.SessionReconnecting(uuid) {
+		return messages.NodeSessionReconnectingRefusal(uuid)
+	}
+	return messages.NewProductError(messages.ErrorNodeOffline, "node not connected: "+uuid, map[string]any{"node": uuid})
+}
+
 func (c *Controller) probeModelSync(ctx context.Context, st *store.Store, nets Networks, modelID uint, targetUUID, sourceUUID string) error {
 	model, err := st.GetModel(modelID)
 	if err != nil {
@@ -372,6 +382,12 @@ func (c *Controller) probeModelSync(ctx context.Context, st *store.Store, nets N
 	}
 	source, err := st.NodeByUUID(sourceUUID)
 	if err != nil {
+		return err
+	}
+	if err := c.probeNodeConnected(target.UUID); err != nil {
+		return err
+	}
+	if err := c.probeNodeConnected(source.UUID); err != nil {
 		return err
 	}
 	sources, err := c.peerSourcesOn(st, model.ID, target.ID, source.ID)

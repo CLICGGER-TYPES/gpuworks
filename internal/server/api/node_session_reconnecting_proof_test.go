@@ -37,6 +37,14 @@ func (reconnectingDoctorStub) Diagnose(_ context.Context, uuid string, _ bool) (
 	return diagnostics.DoctorReport{}, messages.NodeSessionReconnectingRefusal(uuid)
 }
 
+type reconnectingModelTransfersStub struct {
+	ModelTransfers
+}
+
+func (reconnectingModelTransfersStub) Probe(_ context.Context, _ uint, targetUUID, _ string) error {
+	return messages.NodeSessionReconnectingRefusal(targetUUID)
+}
+
 // Proves every (route, NODE_SESSION_RECONNECTING) pair in refusalsBeforeWork
 // (ADR 0147 decision 2): each route answers 503 with Retry-After: 1 and
 // NODE_SESSION_RECONNECTING while its handler's ledger stays empty.
@@ -55,6 +63,10 @@ func TestNodeSessionReconnectingIsARefusalBeforeWork(t *testing.T) {
 		d.NodeRuntime = reconnectingRuntimeStub{}
 		d.NodeStreams = reconnectingStreamsStub{}
 		d.NodeDoctor = reconnectingDoctorStub{}
+		d.ModelTransfers = reconnectingModelTransfersStub{}
+		d.PeerSync.ProbeImage = func(_ context.Context, _ uint, targetUUID, _ string) error {
+			return messages.NodeSessionReconnectingRefusal(targetUUID)
+		}
 		d.NodeCaps = func(string) []string {
 			return []string{proto.CapStorageFiles, proto.CapCardChecks, proto.CapWebterm}
 		}
@@ -132,8 +144,10 @@ func TestNodeSessionReconnectingIsARefusalBeforeWork(t *testing.T) {
 		{"POST /api/v1/benchmarks/models", http.MethodPost, "/api/v1/benchmarks/models", `{"url":"http://127.0.0.1:8000/v1","node_uuid":"1"}`},
 		{"POST /api/v1/benchmarks/probe", http.MethodPost, "/api/v1/benchmarks/probe", `{"url":"http://127.0.0.1:8000/v1","node_uuid":"1"}`},
 		{"GET /api/v1/instances/{uuid}/logs", http.MethodGet, "/api/v1/instances/inst-reconnect-1/logs", ""},
+		{"POST /api/v1/images/{id}/nodes/{uuid}/sync/probe", http.MethodPost, "/api/v1/images/1/nodes/1/sync/probe", `{"source_node":"online-race"}`},
 		{"POST /api/v1/models/local", http.MethodPost, "/api/v1/models/local", `{"node_uuid":"1","path":"/models/demo"}`},
 		{"POST /api/v1/models/local/preview", http.MethodPost, "/api/v1/models/local/preview", `{"node_uuid":"1","path":"/models/demo"}`},
+		{"POST /api/v1/models/{id}/nodes/{uuid}/sync/probe", http.MethodPost, "/api/v1/models/1/nodes/1/sync/probe", `{"source_node":"online-race"}`},
 		{"POST /api/v1/models/{id}/register-path", http.MethodPost, "/api/v1/models/1/register-path", `{"node_uuid":"1","path":"/models/demo"}`},
 		{"PATCH /api/v1/nodes/{uuid}/accelerator", http.MethodPatch, "/api/v1/nodes/1/accelerator", `{"accelerator":"auto"}`},
 		{"POST /api/v1/nodes/{uuid}/doctor", http.MethodPost, "/api/v1/nodes/1/doctor", `{}`},

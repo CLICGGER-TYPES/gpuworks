@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -144,20 +145,35 @@ var gatewayErrors = map[string]gatewayError{
 
 // refusal is a gateway error a step of the request path settled on: a code
 // of gatewayErrors and its params. A nil *refusal is no refusal; it is an
-// error so the request-reading steps can return it.
+// error so the request-reading steps can return it. When cluster is set,
+// writeRefusal answers through writeClusterRefusal so Retry-After and
+// X-Gpuworks-Refusal follow ADR 0147 decision 2.
 type refusal struct {
-	code   string
-	params map[string]any
+	code    string
+	params  map[string]any
+	cluster *messages.Refusal
 }
 
 func refuse(code string, params map[string]any) *refusal {
 	return &refusal{code: code, params: params}
 }
 
+func refuseRetryable(code string, params map[string]any, after time.Duration, reason string) *refusal {
+	msg := renderGatewayMessage(gatewayErrors[code].template, params)
+	return &refusal{
+		code:    code,
+		params:  params,
+		cluster: messages.Retryable(code, after, params, msg).Because(reason),
+	}
+}
+
 // status is the HTTP status the refusal answers with, 0 for none.
 func (e *refusal) status() int {
 	if e == nil {
 		return 0
+	}
+	if e.cluster != nil {
+		return http.StatusServiceUnavailable
 	}
 	return gatewayErrors[e.code].status
 }
@@ -166,6 +182,9 @@ func (e *refusal) status() int {
 func (e *refusal) message() string {
 	if e == nil {
 		return ""
+	}
+	if e.cluster != nil {
+		return e.cluster.Error()
 	}
 	return renderGatewayMessage(gatewayErrors[e.code].template, e.params)
 }
@@ -244,6 +263,10 @@ func writeClusterRefusal(w http.ResponseWriter, r *http.Request, refusal *messag
 
 // writeRefusal answers r with e.
 func writeRefusal(w http.ResponseWriter, r *http.Request, e *refusal) {
+	if e != nil && e.cluster != nil {
+		writeClusterRefusal(w, r, e.cluster)
+		return
+	}
 	writeAPIError(w, r, e.code, e.params)
 }
 
@@ -277,4 +300,15 @@ func upstreamErrorCode(err error) string {
 		return ErrorInstanceUnavailable
 	}
 	return ErrorUpstreamUnavailable
+}
+
+func upstreamRefusalReason(code string) string {
+	switch code {
+	case ErrorDataLaneUnavailable:
+		return "data_lane_unavailable"
+	case ErrorInstanceUnavailable:
+		return "instance_unavailable"
+	default:
+		return ""
+	}
 }

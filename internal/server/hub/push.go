@@ -306,7 +306,7 @@ func (s *Session) Call(ctx context.Context, method string, params any) (json.Raw
 					2*time.Second,
 					map[string]any{"node": s.NodeUUID},
 					fmt.Sprintf("node %s did not answer within %s; retry shortly", s.NodeUUID, budget),
-				).Wrapping(context.DeadlineExceeded)
+				).Because("node_reconnecting").Wrapping(context.DeadlineExceeded)
 			}
 			return raw, err
 		}
@@ -524,7 +524,16 @@ func (h *Hub) ProbeModelPath(ctx context.Context, req proto.ModelSyncCopyRequest
 	if req.TransferID == "" {
 		req.TransferID = auth.NewUUID()
 	}
+	// HTTP probe callers check target/source sessions in controller.probeModelSync
+	// before calling here; direct hub callers still record the observed probe failure.
 	ctx, finish := h.beginObservedPeerTransfer(ctx, prepobs.PeerTransferSpec{TransferID: req.TransferID, Kind: "model", Operation: "probe", SourceNodeUUID: req.SourceNodeUUID, TargetNodeUUID: req.TargetNodeUUID, ResourceKey: req.Key})
+	for _, uuid := range []string{req.TargetNodeUUID, req.SourceNodeUUID} {
+		if h.session(uuid) == nil {
+			err := h.nodeNotConnectedErr(uuid)
+			finish(err, false)
+			return err
+		}
+	}
 	result, err := coordinateModelCopyProbe(ctx, req, auth.NewToken(32), h.callNodeForModelSync, h.observeArchiveRelay(req.TransferID, h.archiveRelayFor(req.SourceNodeUUID, req.TargetNodeUUID, "model"), nil))
 	finish(err, result.InProgress)
 	return err
@@ -538,7 +547,7 @@ func (h *Hub) callNodeForModelSync(ctx context.Context, uuid, method string, par
 	}
 	s := h.session(uuid)
 	if s == nil {
-		return nil, nodeNotConnected(uuid)
+		return nil, h.nodeNotConnectedErr(uuid)
 	}
 	if long {
 		return s.CallLong(ctx, method, params)

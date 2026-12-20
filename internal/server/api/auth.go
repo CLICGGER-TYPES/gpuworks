@@ -448,6 +448,8 @@ func requestToken(r *http.Request) *store.PlatformToken {
 // authenticateIdentity revalidates login sessions and uses the platform-token
 // verifier, including on streams where a request's identity can be stale.
 func (a *apiHandlers) authenticateIdentity(r *http.Request) (identity, error) {
+	r, cancel := withHealthAuthBound(r)
+	defer cancel()
 	if bearer := auth.BearerToken(r.Header.Get("Authorization")); auth.IsPlatformToken(bearer) {
 		if a.d.Store == nil {
 			return identity{}, auth.ErrInvalidToken

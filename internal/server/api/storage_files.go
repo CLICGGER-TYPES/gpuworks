@@ -80,8 +80,16 @@ func isDataLaneUnavailable(err error) bool {
 }
 
 func storageFilesDataLaneUnavailable(node *store.Node) error {
-	return storageFilesUnavailable(ErrorStorageFileDataLaneUnavailable, "node "+nodeDisplayName(node)+" has no data connection for a transfer now; retry shortly",
-		map[string]any{"node": nodeDisplayName(node)}, storageFileDataLaneRetry)
+	name := nodeDisplayName(node)
+	return &storageFilesError{
+		status: http.StatusServiceUnavailable,
+		err: messages.Retryable(
+			ErrorStorageFileDataLaneUnavailable,
+			storageFileDataLaneRetry,
+			map[string]any{"node": name},
+			"node "+name+" has no data connection for a transfer now; retry shortly",
+		).Because("data_lane_unavailable"),
+	}
 }
 
 // writeStorageFilesErr answers err with its own status when it carries one.

@@ -386,7 +386,14 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 			if isRefusal {
 				status = http.StatusServiceUnavailable
 			} else if status == http.StatusServiceUnavailable {
-				w.Header().Set("Retry-After", strconv.Itoa(dataLaneUnavailableRetryAfterSeconds))
+				params := map[string]any{"detail": err.Error()}
+				clusterRefusal = messages.Retryable(
+					code,
+					dataLaneUnavailableRetryAfterSeconds*time.Second,
+					params,
+					renderGatewayMessage(gatewayErrors[code].template, params),
+				).Because(upstreamRefusalReason(code))
+				isRefusal = true
 			}
 			// RoundTrip failed before any response arrived (e.g. the tunnel
 			// dial itself failed), so ModifyResponse never ran and the normal
