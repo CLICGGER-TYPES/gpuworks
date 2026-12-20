@@ -3159,9 +3159,9 @@ specs:
   display_name_en: 950PR · FP8 (MXFP8) · 1 NPU · 1M · MTP
   scenario: balanced
   engine: sglang
-  image: quay.io/gpuworks/gpuworks-runner:cann9.2-950-sglang0.5.21-r1
+  image: quay.io/gpuworks/gpuworks-runner:cann9.2-950-sglang0.5.21-r1@sha256:d93456f8ae6427434e313045755b6fbf721993c6127733090f3371c17d2b2d4e
   image_sources:
-  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.2-950-sglang0.5.21-r1
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.2-950-sglang0.5.21-r1@sha256:d93456f8ae6427434e313045755b6fbf721993c6127733090f3371c17d2b2d4e
   weights:
     quantization: fp8
     sources:
@@ -3249,9 +3249,9 @@ specs:
   display_name_en: 950PR · FP8 (MXFP8) · 1 NPU · 1M · DFlash2
   scenario: latency
   engine: sglang
-  image: quay.io/gpuworks/gpuworks-runner:cann9.2-950-sglang0.5.21-r1
+  image: quay.io/gpuworks/gpuworks-runner:cann9.2-950-sglang0.5.21-r1@sha256:d93456f8ae6427434e313045755b6fbf721993c6127733090f3371c17d2b2d4e
   image_sources:
-  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.2-950-sglang0.5.21-r1
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.2-950-sglang0.5.21-r1@sha256:d93456f8ae6427434e313045755b6fbf721993c6127733090f3371c17d2b2d4e
   weights:
     quantization: fp8
     sources:

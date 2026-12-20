@@ -1134,11 +1134,11 @@ specs:
   display_name_en: RTX 4090 48G ×1 · IQ1_S · Maya · images
   scenario: latency
   engine: callable
-  image: quay.io/gpuworks/gpuworks-runner:cuda13.0-maya1.2.19-r4
+  image: quay.io/gpuworks/gpuworks-runner:cuda13.0-maya1.2.19-r4@sha256:48d1d92b5e2a9eb2dc1e083374fe09ba6384bdd9919728cad8f3e0fbd81621bb
   # Pulled in this order (ADR 0038): SWR first, reachable from the mainland
   # without a proxy, then the image itself.
   image_sources:
-  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-maya1.2.19-r4
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-maya1.2.19-r4@sha256:48d1d92b5e2a9eb2dc1e083374fe09ba6384bdd9919728cad8f3e0fbd81621bb
   # The callable engine runs the template's entrypoint, not the image's: the
   # adapter packs the model files once and starts the Maya server.
   entrypoint:
