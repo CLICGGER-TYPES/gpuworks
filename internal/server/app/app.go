@@ -116,8 +116,7 @@ type App struct {
 	// selfLog captures the server's own error-level slog records into the
 	// logstore under source=server; nil disables the drain loop.
 	selfLog *selflog.Collector
-	// usage is the user experience improvement program's daily report;
-	// notices the console's notice bell.
+	// usage sends the daily improvement report. notices serves the console bell.
 	usage   *usageReporter
 	notices *noticeService
 	marketplaceWorkers
@@ -365,7 +364,8 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	}
 	a.settings = newServerSettings(cfg, restart, st.SnapshotTo)
 	a.configureServerSettings(st, ha, memberSettings, termProvSvc, readPrivateHosts, master)
-	outside := a.configuredSources(catalogPackages, generation, readPrivateHosts)
+	outside := outsideSources(st, readPrivateHosts, cfg.Distribution, cfg.OutsideTransport)
+	outside.Marketplace = a.configuredMarketplace(st, catalogPackages, generation, readPrivateHosts)
 	a.usage, a.notices = newImprovementProgram(st, a.termStore, obs.fan, a.settings, outside.Channel, log, h.SessionCount)
 	h.SetUsageCounters(a.usage.Counters())
 	if a.cards, err = newCardHealth(log, a.termStore, h); err != nil {

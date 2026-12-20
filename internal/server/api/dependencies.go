@@ -46,7 +46,7 @@ type ImageFetchHooks struct {
 // CommunityMarketplace verifies operator-selected sources before any
 // catalog change. No handler controls which servers or keys to trust.
 type CommunityMarketplace interface {
-	deployment.DeploymentVerifier
+	deployment.Verifier
 	AnnotateCopies(context.Context, []dto.CommunityCopy)
 	OnlineEnabled() bool
 	ResolveLink(raw []byte) (dto.CommunityRelease, error)

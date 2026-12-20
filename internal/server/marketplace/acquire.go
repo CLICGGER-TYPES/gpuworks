@@ -98,7 +98,7 @@ func (s *Service) acquire(ctx context.Context, d checkedRelease, accepted []stri
 		return nil, "", ErrMismatch
 	}
 	var random [32]byte
-	rand.Read(random[:])
+	_, _ = rand.Read(random[:])
 	nonce := b64.EncodeToString(random[:])
 	grant, err := s.issueGrant(ctx, d, nonce, accepted)
 	if err != nil {

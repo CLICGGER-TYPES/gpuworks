@@ -47,7 +47,7 @@ type Previews struct {
 
 func NewPreviews(catalog *Service, db PreviewStore, inventory Inventory) *Previews {
 	p := &Previews{catalog: catalog, db: db, inventory: inventory}
-	rand.Read(p.key[:])
+	_, _ = rand.Read(p.key[:])
 	return p
 }
 
@@ -244,7 +244,7 @@ func (p *Previews) ticketMAC(header []byte, b ticketBinding) []byte {
 func (p *Previews) issue(b ticketBinding, expires time.Time) string {
 	header := make([]byte, ticketHeader)
 	binary.BigEndian.PutUint64(header, uint64(expires.Unix()))
-	rand.Read(header[8:])
+	_, _ = rand.Read(header[8:])
 	return b64.EncodeToString(append(header, p.ticketMAC(header, b)...))
 }
 

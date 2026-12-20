@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"time"
 
@@ -62,64 +61,39 @@ func (t *TenantStore) consumeCommunityStage(tx *gorm.DB, account uint, id string
 // Cancel is scoped to the caller. Expired leases are swept even if the
 // browser disappeared. Never retire a current copy to discard a draft.
 func (t *TenantStore) CancelCommunityStage(ctx context.Context, account uint, id string) error {
-	return t.s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var rows []CommunityOperation
-		if err := t.stages(tx, account).Where("idempotency_key = ?", id).Find(&rows).Error; err != nil {
-			return err
-		}
-		return dropCommunityStages(tx, rows)
+	return t.s.dropCommunityStages(ctx, func(tx *gorm.DB) *gorm.DB {
+		return t.stages(tx, account).Where("idempotency_key = ?", id)
 	})
 }
 
 func (s *Store) PruneCommunityStages(ctx context.Context) error {
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var rows []CommunityOperation
-		if err := acrossTenants(tx).db.Where("operation = ? AND expires_at <= ?", stageOperation, time.Now().UTC()).Find(&rows).Error; err != nil {
-			return err
-		}
-		return dropCommunityStages(tx, rows)
+	cutoff := time.Now().UTC()
+	return s.dropCommunityStages(ctx, func(tx *gorm.DB) *gorm.DB {
+		return acrossTenants(tx).db.Model(&CommunityOperation{}).
+			Where("operation = ? AND expires_at <= ?", stageOperation, cutoff)
 	})
 }
 
-func dropCommunityStages(tx *gorm.DB, rows []CommunityOperation) error {
-	for _, op := range rows {
-		if err := acrossTenants(tx).db.Delete(&op).Error; err != nil {
+func (s *Store) dropCommunityStages(ctx context.Context, scope func(*gorm.DB) *gorm.DB) error {
+	var changed []uint
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var ids []string
+		if err := scope(tx).Distinct("object_id").Pluck("object_id", &ids).Error; err != nil || len(ids) == 0 {
 			return err
 		}
-		var rel CommunityRelease
-		err := tx.Where("id = ?", op.ObjectID).Take(&rel).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			continue
-		}
-		if err != nil {
+		if err := scope(tx).Delete(&CommunityOperation{}).Error; err != nil {
 			return err
 		}
-		var copy CommunityCopy
-		if err := tx.Where("copy_id = ?", rel.CopyID).Take(&copy).Error; err != nil {
-			return err
-		}
-		if copy.CurrentLocalReleaseID != nil && *copy.CurrentLocalReleaseID == rel.ID {
-			continue
-		}
-		keep, _, err := communityPins(tx, rel)
-		if err != nil {
-			return err
-		}
-		if keep {
-			continue
-		}
-		if err := deleteCommunityRelease(tx, rel); err != nil {
-			return err
-		}
-		var count int64
-		if err := tx.Model(&CommunityRelease{}).Where("copy_id = ?", rel.CopyID).Count(&count).Error; err != nil {
-			return err
-		}
-		if count == 0 {
-			if err := deleteEmptyCommunityCopy(tx, rel); err != nil {
-				return err
-			}
+		var err error
+		changed, err = deleteCommunityReleasesTx(tx, func(q *gorm.DB) *gorm.DB {
+			return q.Where("id IN ?", ids)
+		})
+		return err
+	})
+	if err == nil {
+		for _, id := range changed {
+			s.Bus.PublishChange(InferenceTemplateTopic, fmt.Sprint(id), "")
 		}
 	}
-	return nil
+	return err
 }

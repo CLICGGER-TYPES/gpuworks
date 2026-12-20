@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -76,6 +77,47 @@ func communityInput(plan, release string) VerifiedCommunitySpec {
 			{Name: "h20-bf16-vllm", Source: "user", Engine: "vllm", Quantization: "bf16", Image: "market:" + release, WeightSources: "[]", GPUs: `{"vendor":"nvidia"}`},
 		}},
 	}
+}
+
+func TestCommunityStageCollectionRespectsOtherTenants(t *testing.T) {
+	s := newTestStore(t)
+	defer s.Close()
+	in := communityInput("staged", "v1")
+	in.DeploymentOnly = true
+	rel, _, err := s.StoreCommunitySpec(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for tenant, expires := range map[TenantID]time.Time{1: now.Add(-time.Minute), 2: now.Add(time.Hour)} {
+		op := CommunityOperation{TenantID: tenant, OwnerAccountID: 7, Operation: stageOperation,
+			ObjectID: fmt.Sprint(rel.ID), IdempotencyKey: "same", Result: []byte("{}"),
+			ConsumedAt: now.Add(-time.Hour), ExpiresAt: expires}
+		if err := s.InTenant(tenant).mark(s.DB()).Create(&op).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertRows := func(want int64) {
+		t.Helper()
+		for _, table := range []string{"community_copies", "community_releases", "community_operations", "inference_specs", "inference_models"} {
+			var rows int64
+			if err := s.DB().Table(table).Count(&rows).Error; err != nil || rows != want {
+				t.Fatalf("%s has %d rows, want %d: %v", table, rows, want, err)
+			}
+		}
+	}
+	if err := s.PruneCommunityStages(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertRows(1)
+	if err := s.InTenant(1).CancelCommunityStage(t.Context(), 7, "same"); err != nil {
+		t.Fatal(err)
+	}
+	assertRows(1)
+	if err := s.InTenant(2).CancelCommunityStage(t.Context(), 7, "same"); err != nil {
+		t.Fatal(err)
+	}
+	assertRows(0)
 }
 
 func TestCommunityCatalogSharedModelAndProtection(t *testing.T) {

@@ -10,6 +10,40 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store/marketstate"
 )
 
+func TestCommunityReleasePinsMigration(t *testing.T) {
+	_, db := databaseThrough(t, 332)
+	m := migrationByName(t, "community_release_pins")
+	if m.Version != 333 {
+		t.Fatal(m.Version)
+	}
+	indexes := []string{"idx_community_stage_release", "idx_deployment_origin_release", "idx_private_origin_release"}
+	assertIndexes := func(want int64) {
+		t.Helper()
+		var n int64
+		if err := db.Table("sqlite_master").Where("type = 'index' AND name IN ?", indexes).Count(&n).Error; err != nil || n != want {
+			t.Fatalf("pin indexes = %d, want %d: %v", n, want, err)
+		}
+	}
+	assertIndexes(0)
+	fail := m
+	fail.Apply = func(tx *gorm.DB) error {
+		if err := m.Apply(tx); err != nil {
+			t.Fatal(err)
+		}
+		return errors.New("injected before marking indexes")
+	}
+	if migrateDB(db, []migration{fail}) == nil {
+		t.Fatal("migration did not propagate the failure")
+	}
+	assertIndexes(0)
+	for range 2 {
+		if err := migrateDB(db, []migration{m}); err != nil {
+			t.Fatal(err)
+		}
+		assertIndexes(3)
+	}
+}
+
 func TestCommunityReleaseDigestMigration(t *testing.T) {
 	_, db := databaseThrough(t, 331)
 	m := migrationByName(t, "community_release_bindings")

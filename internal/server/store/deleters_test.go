@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -39,12 +41,8 @@ var tablesNoDeletionOwns = map[string]string{
 	"stats_local_imports":       "idempotency ledger of one-time member-local stats.db imports: names no resource, never deleted",
 	"batch_result_segments":     "replicated partial-result segments of a running batch (ADR 0120 decision 1.4): batches are never deleted, and FinishBatch deletes a batch's segments in the same transaction that commits its output and error files (decision 1.6)",
 	"provider_ssh_host_keys":    "replicated TOFU SSH host-key pins keyed by cloud provider kind and vendor instance ID (ADR 0120 decision 9, GWKS-832): deleting a cloud account or node does not destroy the remote instance, so retaining its pin prevents silent re-TOFU if the account is re-added",
-	"community_copies":          "Hub plan pointers belong to the managed catalog. Neither user template deletion nor upstream reconciliation owns them.",
-	"community_releases":        "immutable catalog history pinned by copies, private derivatives and deployments, including deleted deployments",
 	"community_sync":            "the catalog verifier owns each Hub stream's high-water mark independently of its plans",
 	"community_release_digests": "a Hub release keeps its original digest after catalog refresh or removal of all local copies",
-	"private_origins":           "immutable ancestry of private revisions retained for their derivatives and deployment history",
-	"community_operations":      "ticket consumption and idempotency results remain valid until expiry, independent of resource deletion",
 }
 
 // deleteRegistryPending are the tables whose resource is not in the
@@ -229,6 +227,36 @@ type deleteCase struct {
 // deleteCases are the cases of the registered resources; a resource
 // registered without one fails the rule test.
 var deleteCases = map[string]deleteCase{
+	"community_release": {
+		seed: func(t *testing.T, s *Store, n int) ([]string, []string) {
+			t.Helper()
+			// The parent is shared with a visible copy that must survive.
+			if _, _, err := s.StoreCommunitySpec(communityInput("visible", "current")); err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for i := range n {
+				in := communityInput(fmt.Sprint("plan", i), fmt.Sprint("release", i))
+				in.DeploymentOnly = true
+				rel, _, err := s.StoreCommunitySpec(in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				id := fmt.Sprint(rel.ID)
+				op := CommunityOperation{TenantID: 1, OwnerAccountID: 1, Operation: stageOperation, ObjectID: id,
+					IdempotencyKey: id, Result: []byte("{}"), ConsumedAt: time.Unix(1, 0), ExpiresAt: time.Unix(2, 0)}
+				if err := s.InTenant(1).mark(s.DB()).Create(&op).Error; err != nil {
+					t.Fatal(err)
+				}
+				ids = append(ids, id)
+			}
+			return ids, nil
+		},
+		del: func(s *Store, keys []string) ([]error, error) {
+			return make([]error, len(keys)), s.PruneCommunityStages(context.Background())
+		},
+		topics: []string{InferenceTemplateTopic},
+	},
 	"node": {
 		seed: func(t *testing.T, s *Store, n int) ([]string, []string) {
 			nodes := seedNodeDeleteFleet(t, s, n+1, n)

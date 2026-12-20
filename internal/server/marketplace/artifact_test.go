@@ -121,14 +121,18 @@ func TestStrictArchiveAndRepacking(t *testing.T) {
 	a, err := splitArtifact(raw)
 	check(t, err)
 	const asset = "models/qwen/qwen3-8b/assets/sampling.json"
-	for _, tc := range []string{"repack", "duplicate", "extra", "missing", "escape", "absolute", "symlink", "hardlink", "backslash", "oversize", "many", "extra-dir", "tail", "truncated"} {
+	for _, tc := range []string{"repack", "duplicate", "extra", "missing", "escape", "absolute", "symlink", "hardlink", "backslash", "oversize", "many", "extra-dir", "tail", "truncated", "xattr"} {
 		t.Run(tc, func(t *testing.T) {
 			var buf bytes.Buffer
 			g, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
 			check(t, err)
 			w := tar.NewWriter(g)
 			write := func(name string, kind byte, data []byte) {
-				check(t, w.WriteHeader(&tar.Header{Name: name, Mode: 0777, ModTime: testNow, Typeflag: kind, Size: int64(len(data))}))
+				h := &tar.Header{Name: name, Mode: 0777, ModTime: testNow, Typeflag: kind, Size: int64(len(data))}
+				if tc == "xattr" && name == a.model {
+					h.PAXRecords = map[string]string{"SCHILY.xattr.user.comment": "unexpected"}
+				}
+				check(t, w.WriteHeader(h))
 				if len(data) > 0 {
 					_, err := w.Write(data)
 					check(t, err)

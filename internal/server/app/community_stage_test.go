@@ -145,8 +145,9 @@ func TestCommunityOverlappingStages(t *testing.T) {
 			launch := func() uint {
 				return launched(t, r.deploymentPost(t, "deployments", keep, a.Token, highIDs(a))).ID
 			}
-			if launch() != launch() {
-				t.Fatal("lost-response retry created a second deployment")
+			firstID := launch()
+			if retryID := launch(); retryID != firstID {
+				t.Fatalf("lost-response retry returned deployment %d, want %d", retryID, firstID)
 			}
 			r.launchCounts(t, 1)
 			expectImport(t, r.deploymentPost(t, "deployments", cancel, a.Token, highIDs(a)), 409, messages.ErrorCommunityIdempotency)

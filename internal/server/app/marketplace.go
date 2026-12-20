@@ -11,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/marketplace"
 	"gpuworks.ai/gpuworks/internal/server/outbound"
 	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 type marketplaceWorkers struct {
@@ -18,9 +19,7 @@ type marketplaceWorkers struct {
 	syncMarketplace func(context.Context)
 }
 
-func (a *App) configuredSources(files *packages.Store, generation bool, readPrivateHosts func() []string) api.OutsideSources {
-	st := a.store
-	outside := outsideSources(st, readPrivateHosts, a.cfg.Distribution, a.cfg.OutsideTransport)
+func (a *App) configuredMarketplace(st *store.Store, files *packages.Store, generation bool, readPrivateHosts func() []string) api.CommunityMarketplace {
 	cfg := marketplace.OfflineConfig{Directory: filepath.Join(a.cfg.DataDir, "marketplace"), ReadOnly: generation,
 		Imports: communityImports{st: st, files: files, log: a.log}}
 	transport := outbound.TransportWithPrivateHosts(func() (proto.NetworkConfig, error) { return planning.ControlPlaneNetwork(st) }, readPrivateHosts)
@@ -28,11 +27,11 @@ func (a *App) configuredSources(files *packages.Store, generation bool, readPriv
 	if err != nil {
 		a.log.Warn("marketplace configuration unavailable", "err", err)
 	}
-	if previews != nil {
-		outside.Marketplace = previews
-		if previews.OnlineEnabled() {
-			a.syncMarketplace = previews.RunCatalogSync
-		}
+	if previews == nil {
+		return nil
 	}
-	return outside
+	if previews.OnlineEnabled() {
+		a.syncMarketplace = previews.RunCatalogSync
+	}
+	return previews
 }
