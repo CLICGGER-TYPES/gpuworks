@@ -451,10 +451,11 @@ func TestReconnectingHonorsOfflineGraceAndStretchedMigrationWindow(t *testing.T)
 	h.SetReconnectGrace(ReconnectGraceConfig{Grace: 45 * time.Second})
 
 	uuid, _ := newTestNode(t, h.store)
-	if err := h.store.SetNodeState(uuid, store.NodeStateOnline); err != nil {
+	stale := now.Add(-5 * time.Minute)
+	if err := h.store.SetNodeStateAt(uuid, store.NodeStateOnline, stale); err != nil {
 		t.Fatal(err)
 	}
-	// Online node with nil last_seen_at after NoteObservationStart is reconnecting
+	// Online node with stale last_seen_at after NoteObservationStart is reconnecting
 	// for the full stretched migration grace (45 s > 30 s).
 	h.NoteObservationStart()
 	now = now.Add(35 * time.Second)
@@ -480,8 +481,8 @@ func TestReconnectingHonorsOfflineGraceAndStretchedMigrationWindow(t *testing.T)
 		t.Fatal("online node with pending offline grace record should be reconnecting")
 	}
 
-	// Once written offline in the store, Reconnecting is false immediately.
-	if err := h.store.SetNodeState(uuid, store.NodeStateOffline); err != nil {
+	// Once written offline in the store with stale last_seen_at, Reconnecting is false immediately.
+	if err := h.store.SetNodeStateAt(uuid, store.NodeStateOffline, stale); err != nil {
 		t.Fatal(err)
 	}
 	h.recent.clear()
