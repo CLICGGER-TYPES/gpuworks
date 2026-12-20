@@ -1456,6 +1456,7 @@ var migrations = []migration{
 	{Version: 330, Name: "provider_ssh_host_keys", Apply: createProviderSSHHostKeys},
 	{Version: 331, Name: "community_catalog", Apply: addCommunityCatalog},
 	{Version: 332, Name: "community_release_bindings", Apply: addCommunityReleaseDigests},
+	{Version: 333, Name: "community_release_pins", Apply: addCommunityReleasePins},
 }
 
 // modelFileNetworkColumns are the columns migrations 76 and 77 added to
@@ -1729,7 +1730,7 @@ func migrateDB(db *gorm.DB, migrationList []migration) error {
 					continue
 				}
 				switch m.Version {
-				case 325, 326, 331, 332:
+				case 325, 326, 331, 332, 333:
 					return fmt.Errorf("unexpected migration %d: recorded %q, expected %q", m.Version, row.Name, m.Name)
 				}
 				if repairableLegacyMigration(m) {
