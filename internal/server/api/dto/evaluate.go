@@ -40,9 +40,23 @@ type EvictionSuggestion struct {
 	FreesGiB     float64 `json:"frees_gib"`
 }
 
+// EvaluateRequest previews an assembled command line for the deploy form. It
+// is the create body itself: embedding keeps the two requests one field list,
+// so an input that reaches the create (sleepable)
+// can never go missing from the preview.
+type EvaluateRequest struct {
+	DeployRequest
+	// DeploymentID previews the draft as an edit of that deployment: the GPU
+	// memory its own instances hold now is left out of the plan, since the
+	// edit replaces them. Zero previews a new deployment.
+	DeploymentID uint `json:"deployment_id,omitempty"`
+}
+
 // EvaluateResponse is the deploy-form feedback (argv preview + VRAM breakdown +
 // schedule plan).
 type EvaluateResponse struct {
+	// Only a fully resolved, successful managed create preview carries a ticket.
+	CommunityCheck *CommunityCheck `json:"community_check,omitempty"`
 	// GPUCandidates describes every card's resource availability for a manual
 	// single-node draft. Unavailability is informational, not a selection ban.
 	GPUCandidates *GPUCandidates `json:"gpu_candidates,omitempty"`

@@ -25,6 +25,12 @@ type CatalogTemplateExport struct {
 	ExcludedEnv []string               `json:"excluded_env"`
 	Evidence    string                 `json:"evidence"`
 
+	// SaveDigest stays inside the server. A managed deployment binds its
+	// approved export to the caller, launch and origin through SaveToken.
+	SaveDigest string `json:"-"`
+	Managed    bool   `json:"managed,omitempty"`
+	SaveToken  string `json:"save_token,omitempty"`
+
 	// Package is the importable gzip archive when the launch uses assets.
 	Package []byte `json:"package_base64,omitempty"`
 }

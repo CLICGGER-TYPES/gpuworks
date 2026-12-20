@@ -353,6 +353,7 @@ type InferenceTemplateEvaluation struct {
 // Warnings is the same list evaluate returns for the imported models and is
 // left out when empty.
 type InferenceTemplateImportResult struct {
+	ModelID       string           `json:"model_id,omitempty"`
 	Models        int              `json:"models"`
 	PackageDigest string           `json:"package_digest"`
 	Warnings      []messages.Issue `json:"warnings,omitempty"`
