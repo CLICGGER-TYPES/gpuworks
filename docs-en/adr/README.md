@@ -816,7 +816,7 @@ Audit events are appended in the same transaction as each core management write 
 
 [Decision record](0104-audit-events.md) · 2026-12-02
 
-**Status** Proposed
+**Status** Proposed (amended 2026-12-20: core audit substrate activated on demand by compiled modules via `app.AuditStoreUser`; zero-value community builds stay inert with no switch or product surface)
 
 ## ADR 0105
 
@@ -1370,7 +1370,7 @@ Note: 0012–0014 originally collided with 0004, 0004, and 0006, respectively, a
 
 <!-- translation-source-sha256: fe430e86d18a74d187828126fa8df9ef6ecc9926984e2eeaee9b8fd0d415d47f ## ADR 0103 -->
 
-<!-- translation-source-sha256: 75eb19d20144413df4a84249c4d80aba5a566050cbe1e19c4dff46681ca755b3 ## ADR 0104 -->
+<!-- translation-source-sha256: 9034719e69b2a4c6ce40771ba310087033315ee9584d3f0c6332986729c0f33a ## ADR 0104 -->
 
 <!-- translation-source-sha256: c646392d83f1377841232a823a54e37db43d7e1ffbf02faed39dc505fd4a3719 ## ADR 0105 -->
 

@@ -1,6 +1,6 @@
 # ADR 0104: 审计事件在核心写入的同一事务里追加并连成哈希链：谁、在哪个租户、对什么、做了什么、结果
 
-日期：2026-12-02 · 状态：提议中（依赖 [ADR 0094](0094-tenant-as-ownership-scope.md) 的租户句柄与租户数据规则、[ADR 0101](0101-action-authorization.md) 的动作名；补充 [ADR 0071](0071-installable-extensions.md) 决策 10、11、12 里「审计」的落处，落实 ADR 0071 决策 19 的哈希链，并修订其中保留期的分工（决策 6、9）；与 [ADR 0103](0103-metering-facts.md) 的计量事实分工；扩展等级的说法见 [ADR 0084](0084-extension-levels-and-table-kind-registry.md)）
+日期：2026-12-02 · 状态：提议中；2026-12-20 修订（改为由编译模块按需启用的 T1 核心审计底座，见文末修订章节）（依赖 [ADR 0094](0094-tenant-as-ownership-scope.md) 的租户句柄与租户数据规则、[ADR 0101](0101-action-authorization.md) 的动作名；补充 [ADR 0071](0071-installable-extensions.md) 决策 10、11、12 里「审计」的落处，落实 ADR 0071 决策 19 的哈希链，并修订其中保留期的分工（决策 6、9）；与 [ADR 0103](0103-metering-facts.md) 的计量事实分工；扩展等级的说法见 [ADR 0084](0084-extension-levels-and-table-kind-registry.md)）
 
 ## 背景
 
@@ -153,4 +153,34 @@ ADR 0071 已经承诺了审计：限制覆盖「持久化、审计」（决策 1
 4. 拒绝与失败：中间件、有上限的队列、按操作者限速、指标 `gpuworks_audit_dropped_total`；账号事件与 `system` 事件；补记路由级事件的测试。
 5. 保留期：`audit_days`、修剪（分批、上下文结束即停、读走读连接池的测试）与每批的锚点行、保留状态里的行数与大小；契约测试证明修剪之后从最新锚点的校验照样通过，删掉或改掉锚点、或者删掉锚点之后剩下的第一行，都会被发现。
 6. 读取面：租户句柄与 `AuditEventsAcrossTenants`；`GET /api/v1/audit-events`，路由清单黄金文件，字面 wire JSON 的 DTO 测试，覆盖平台管理员、租户管理员、成员（403）、匿名（401）、参数校验、405；控制台的审计页（只展示 server 下发的字段与可用的过滤）；总线主题 `audit_event` 与 `AuditEventChangeOf`；`Host.AuditEvents`、`Host.AuditEventsAcrossTenants` 与 `WriteAudited`，`internal/testenv/extmodule` 的契约测试（不是自己的前缀、没有授予的跨租户读取都被拒绝，租户范围的读取不带链的列，游标不透露 `id`，没有 `audit.read` 的调用方被拒绝）。插件包的 `POST /host/v1/audit` 与 `GET /host/v1/audit` 等第一个要用它的包，届时加对假插件进程的契约测试（另含过期的请求 id）。校验与导出：`gpuworks audit verify`（SQLite 构建上 server 停着与运行时各测一次，副本库构建上 server 运行时由 `server.lock` 拒绝；输出含最旧的剩余行与最新锚点的 `at`）、`POST /api/v1/audit-events/verify`（只给平台管理员，租户管理员 403，分段与游标）、`GET /api/v1/audit-events/export`（平台管理员的导出交给一个独立实现的校验器能通过，跨两段导出首尾相接；租户管理员的列表与导出只含本租户、不带链的列；每次导出与校验各记一条事件）。
-7. 文档：`docs/reference/api.md`（新路由；`PUT /api/v1/data-retention` 多一个可选字段 `audit_days`，不带时保留当前值）、`docs/how-to/upgrade-and-compatibility.md` 的升级说明写明三处行为变化（每个管理写入多一条插入、审计插入失败时写入失败、`audit` 标记拒绝降级到不认识它的发布），CLI 参考里的 `audit` 标记、`configuration.md`（数据保留）、`plugin-protocol.md`、`docs/dev/extensions.md`；`docs/reference/cli.md` 的 `gpuworks audit verify`；导出格式与规范编码写进参考文档；新码 `AUDIT_ACTION_NOT_OWNED`、`AUDIT_REQUEST_UNKNOWN`、`AUDIT_CHAIN_BROKEN` 的 en/zh 文案；`CONTEXT.md` 的术语。
+7. 文档：`docs/reference/api.md`（按 2026-12-20 修订，核心不直接暴露 HTTP 审计路由，文档改记核心宿主契约与 `audit` 标记）、`docs/how-to/upgrade-and-compatibility.md` 的升级说明写明启用的构建上的行为变化（每个管理写入多一条插入、审计插入失败时写入失败、`audit` 标记拒绝降级到不认识它的发布或未启用审计的构建）、`docs/dev/extensions.md`（`app.AuditStoreUser`、`ExtensionTables.WriteAudited`、`Host.AppendAudit`、`Host.AuditEvents*`、`Host.VerifyAuditChain`、`Host.ExportAuditEvents`、`Host.AuditRetention`/`SetAuditRetention`、`cli.Env.ReadMaintenanceStore`）、`plugin-protocol.md`（保留 id 清单更新）；导出格式与规范编码写进参考文档；新码 `AUDIT_ACTION_NOT_OWNED`、`AUDIT_REQUEST_UNKNOWN`、`AUDIT_CHAIN_BROKEN`、`AUDIT_REQUIRED` 的 en/zh 文案；`CONTEXT.md` 的术语。
+
+## 修订（2026-12-20）：由编译模块按需启用的核心审计底座
+
+按 2026-12-20 产品边界决定，本 ADR 保持核心同事务写入、全局 SHA-256 哈希链、租户隔离与机密防泄漏的全部机制，但将其产品暴露面修订为 **仅由编译模块（T1）在单独构建的 server 中按需激活的内核底座**（修订原决策 1、5、6、7、10 及「扩展等级」）：
+
+1. **社区零值构建保持惰性，不暴露开关与产品面**：
+   - 社区构建（`cli.Options{}` 零值，无编译模块）不启用审计：不执行 `audit_events` 迁移、不写入核心标记 `audit=1`、不挂载 `/api/v1/audit-events*` 路由、不提供 `gpuworks audit verify` 子命令、不在控制台显示审计页面、也不提供配置文件或命令行开关。
+   - 在 `app.Module` 上新增编译期可选接口 `app.AuditStoreUser`（与 `app.Migrator` 同级），由 `app.AuditEnabled(ext)` 在 `store.Open` 阶段静态判定并传入 `store.OpenOptions.Audit`；只有在编译进实现了该接口的模块时，核心才迁移 `audit_events`、写入核心标记 `audit=1`、在核心写事务中执行 `recordAudit`、启动拒绝/失败有界队列并在 leader 上执行保留期修剪。
+   - **Fail-closed 启动守卫**：在 `store.Open`、`OpenRuntimeWith`、`OpenMaintenance` 与 `AdoptExtensionSchemas` 中，若库内已存在核心标记 `audit=1` 而当前构建 `auditEnabled == false`，直接拒绝启动，绝不静默跳过审计写入。
+
+2. **可选核心表接入全部单源迁移与集群升级路径**：
+   - 将可选核心审计 schema 的版本与摘要纳入 `store/cluster_upgrade.go`（`positionOf`、`begin`、`migrate`、`ClusterUpgradeStatus`）、`store/migration_markers.go`（`SchemaInventoryOf`）、`store/runtime_options.go`（`AdoptExtensionSchemas`）、`store/runtime_conversion_dqlite.go`（`ConvertRuntimeSQLite` / `OpenRuntimeForMigration`）以及 `store/migration_snapshot.go`（进程级空库快照缓存按 `auditEnabled` 分桶），确保单机迁移、SQLite 转副本库与三节点滚动升级都能准确识别增量与回滚边界，并为核心审计迁移步序配齐只增不改契约测试。
+
+3. **保留期策略与仅 leader 修剪（修订决策 6）**：
+   - 核心不强行修改社区 `PUT /api/v1/data-retention` 的请求体与全必填校验，保留天数（默认 180 天，硬边界 30–1825 天）改为由核心持久化并通过宿主方法 `Host.AuditRetention` / `Host.SetAuditRetention` 供编译模块读写。
+   - 分批修剪（每批至多 200 行、读走读连接池、同事务追加 `audit.trim` 锚点行）严格挂在仅 leader 运行的 `runUsageMaintenance`（`o.usageKick` / `o.term`），绝不挂到每成员运行的 `o.kick`。
+
+4. **T1 编译模块宿主契约与只读离线取证（修订决策 5、7、10）**：
+   - 面向编译模块暴露并由 `internal/testenv/extmodule` 契约测试守卫：`ExtensionTables.WriteAudited`（模块表写入与 `audit_events` 同事务原子提交）、`Host.AppendAudit`（供无 `Host.Tables()` 或非数据库操作的模块追加扩展审计事件）、`Host.AuditEvents`（租户范围读，剥离链列与 `peer_addr`，`auth.Secretbox` 加密游标）、`Host.AuditEventsAcrossTenants`（跨租户按 `id` 升序分页读，带链列）、`Host.VerifyAuditChain`、`Host.ExportAuditEvents`、`Host.AuditRetention` / `Host.SetAuditRetention`，以及总线主题 `store.AuditEventTopic` / `store.AuditEventChangeOf`。
+   - 在 `cli.Env` 新增只读维护开库辅助 `ReadMaintenanceStore`（不执行待跑迁移、不写库）与窄方法 `(*store.Store).VerifyAuditChain(...)`，供编译模块经 `cli.Options.Commands` 注册的离线校验子命令在单机 SQLite 与停机单机副本库上执行只读取证校验。
+   - 保留扩展 ID 清单（`ReservedIDs`）纳入 ADR 0101 动作词表全部资源名以及 `auth`、`audit`，编译模块启动与插件安装共用同一份校验。
+
+5. **代码基线更新与新增路由归类（2026-12-19 核实）**：
+   - 核心生产代码写事务已由原稿时的 ~195 处增至 **257 处 `Transaction(`（139 个文件）**，`/api/v1/` 非 GET 路由为 **276 条**，另加 `batch/v1.go` 的 4 条 `/v1` 写路由；逐路由覆盖通过 `audit_routes_pending` 按业务域分批清零。
+   - 将 2026-12-02 之后新增的 MFA 路由（`auth/login/mfa`、`auth/mfa/totp`、`auth/mfa/totp/enrollment`、`auth/mfa/{method}/remove`）与 `PUT /api/v1/auth/display-name` 并入 `AuditOnlyActions()`；其余尚无 `[action=...]` 的非 GET 路由（`auth/activity`、`kube/conflict`、`kube/enroll`、`slurm/enroll`、`slurm/gpu-nodes`、`notices/read`、`updates/prefetch`）在实施步骤 3 的封闭清单中逐条定性。
+
+6. **对 ADR 0070 与 ADR 0084 的显式取舍说明**：
+   - **ADR 0084 准则 3.6**：社区零值构建行为零变化、零表与标记侵入；显式代价为核心需持续维护 ~257 处写事务的 `store.Audit` 参数与 `TestEveryWriteRouteAppendsAuditEvent` 预算以服务 T1 编译模块。
+   - **ADR 0084 决策 6**：读/校验/导出/保留期采用命令式 `Host` 方法而非推送表，因为同事务哈希链追加、百万行级游标分页与加密游标不适合整表替换语义。
+   - **ADR 0070 决策 6**：`audit_events` 为无 `ee_` 前缀但按 `app.AuditStoreUser` 按需迁移的核心表，作为无条件核心迁移与 `namespace_migrations` 之间的显式声明例外。
