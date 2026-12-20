@@ -7,18 +7,44 @@ import (
 	"log/slog"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/chipmatch"
+	"gpuworks.ai/gpuworks/internal/server/distribution/officialspec"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/store/marketstate"
 )
+
+// ReviewRequest pairs the authenticated principal with the snapshot
+// resolved in that principal's catalog scope.
+type ReviewRequest struct {
+	Caller   Caller
+	Template *store.DeploymentTemplate
+}
+
+// DeploymentVerifier authenticates a local release before the planner
+// reads its executable fields. It never authorizes implicit selection.
+type DeploymentVerifier interface {
+	VerifyDeployment(context.Context, ReviewRequest) (DeploymentReview, error)
+}
+
+// DeploymentReview checks the actual hardware and either issues a fresh
+// ticket or verifies the one submitted with the create headers.
+type DeploymentReview interface {
+	Authorization() marketstate.DeploymentAuthorization
+	Matches(chipmatch.GPU) bool
+	DeploymentCheck(context.Context, string, string, []officialspec.Exposure, *dto.CommunityConfirmation) (*dto.CommunityCheck, error)
+}
 
 // Deps is what the deployment use cases read and call. Every function may be
 // nil: the use case then reads what the store recorded instead.
 type Deps struct {
-	Store *store.Store
-	Log   *slog.Logger
+	Marketplace DeploymentVerifier
+	Store       *store.Store
+	Log         *slog.Logger
 	// Online reports whether a node's agent is connected.
 	Online func(uuid string) bool
 	// UCXNetlinkHang is the live fact a node's agent last reported about its
@@ -68,7 +94,15 @@ type Deps struct {
 
 // Service runs the deployment use cases over Deps. It keeps no state of its
 // own, so building one per request costs nothing.
-type Service struct{ d Deps }
+type Service struct {
+	d Deps
+	// Only on a request-local copy. Neither an account nor a verified row
+	// can leak into another evaluation, including concurrent auto-placement.
+	target       *store.DeploymentTemplate
+	targetErr    error
+	review       DeploymentReview
+	confirmation *confirmedLaunch
+}
 
 // Caller is who asks for a use case that writes a deployment: the tenant
 // it is made in and the account it is owned by (ADR 0099 decision 3). The

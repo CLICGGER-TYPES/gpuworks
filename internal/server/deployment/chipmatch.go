@@ -54,6 +54,12 @@ func decodeUnsupported(model store.InferenceModel) ([]chipmatch.Unsupported, err
 }
 
 func selectInferenceSpec(model store.InferenceModel, requestedSource, requestedName string, gpu chipmatch.GPU, engine, scenario string) (*store.InferenceSpecRow, chipmatch.Selection, error) {
+	return selectAuthorizedSpec(model, requestedSource, requestedName, gpu, engine, scenario, 0)
+}
+
+// A managed selection is scoped to the one row verified from the local
+// pointer. The generic selector and every implicit selection pass no ID.
+func selectAuthorizedSpec(model store.InferenceModel, requestedSource, requestedName string, gpu chipmatch.GPU, engine, scenario string, verifiedID uint) (*store.InferenceSpecRow, chipmatch.Selection, error) {
 	requestedSource = strings.ToLower(strings.TrimSpace(requestedSource))
 	requestedName = strings.TrimSpace(requestedName)
 	engine = strings.ToLower(strings.TrimSpace(engine))
@@ -70,6 +76,12 @@ func selectInferenceSpec(model store.InferenceModel, requestedSource, requestedN
 	var candidates []candidate
 	for index := range model.Specs {
 		spec := &model.Specs[index]
+		if verifiedID != 0 && (spec.ID != verifiedID || requestedName == "" || requestedSource == "") {
+			continue
+		}
+		if spec.Source == store.CommunitySpecSource && verifiedID == 0 {
+			continue
+		}
 		if requestedSource != "" && spec.Source != requestedSource {
 			continue
 		}
@@ -91,7 +103,7 @@ func selectInferenceSpec(model store.InferenceModel, requestedSource, requestedN
 	if requestedName != "" && len(candidates) == 0 {
 		return nil, chipmatch.Selection{}, fmt.Errorf("inference spec %s/%q does not exist for the selected engine and scenario", requestedSource, requestedName)
 	}
-	if requestedName != "" && requestedSource == "" && len(candidates) > 1 {
+	if requestedName != "" && len(candidates) > 1 {
 		return nil, chipmatch.Selection{Ambiguous: true}, fmt.Errorf("inference spec %q exists in multiple catalog sources; request template_spec_source explicitly", requestedName)
 	}
 	rows := make([]chipmatch.Spec, len(candidates))

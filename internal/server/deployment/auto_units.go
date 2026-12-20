@@ -67,11 +67,11 @@ func (s *Service) placementImage(req *dto.DeployRequest) string {
 	if image := strings.TrimSpace(req.Image); image != "" || req.TemplateID == 0 || strings.TrimSpace(req.TemplateSpecName) == "" {
 		return image
 	}
-	model, err := s.d.Store.InferenceModelByID(req.TemplateID)
+	model, err := s.templateModel(req.TemplateID)
 	if err != nil {
 		return ""
 	}
-	spec, _, err := selectInferenceSpec(*model, req.TemplateSpecSource, req.TemplateSpecName, chipmatch.GPU{}, req.Engine, req.Scenario)
+	spec, _, err := selectAuthorizedSpec(*model, req.TemplateSpecSource, req.TemplateSpecName, chipmatch.GPU{}, req.Engine, req.Scenario, s.verifiedSpecID())
 	if err != nil || spec == nil {
 		return ""
 	}

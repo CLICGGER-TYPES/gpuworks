@@ -265,11 +265,11 @@ func (s *Service) resolveTemplateComponentModels(selection *templateSelection, f
 }
 
 func (s *Service) applyTemplateDefaults(req *dto.DeployRequest, hardware templateHardware) (templateSelection, error) {
-	selection := templateSelection{NodeID: hardware.NodeID, StoragePins: store.StoragePins(req.NodeRequirements), WeightRanks: max(req.NNodes, 1)}
+	selection := templateSelection{previewWeights: s.review != nil, NodeID: hardware.NodeID, StoragePins: store.StoragePins(req.NodeRequirements), WeightRanks: max(req.NNodes, 1)}
 	if req.TemplateID == 0 {
 		return selection, nil
 	}
-	model, err := s.d.Store.InferenceModelByID(req.TemplateID)
+	model, err := s.templateModel(req.TemplateID)
 	if err != nil {
 		return selection, err
 	}
@@ -278,7 +278,7 @@ func (s *Service) applyTemplateDefaults(req *dto.DeployRequest, hardware templat
 	}
 	requestedEngine, requestedScenario := req.Engine, req.Scenario
 	requestedSpec := req.TemplateSpecName
-	spec, match, err := selectInferenceSpec(*model, req.TemplateSpecSource, requestedSpec, hardware.GPU, requestedEngine, requestedScenario)
+	spec, match, err := selectAuthorizedSpec(*model, req.TemplateSpecSource, requestedSpec, hardware.GPU, requestedEngine, requestedScenario, s.verifiedSpecID())
 	if err != nil {
 		return selection, err
 	}

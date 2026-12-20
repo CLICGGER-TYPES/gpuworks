@@ -248,8 +248,22 @@ func (r *evaluateState) placeAutomatically() bool {
 				// was resolved from a request that names no node, and leaving
 				// it nil answers node_unselected beside a selected_node that
 				// already names the node.
-				if withGPUs, nodeErr := r.s.d.Store.NodeWithGPUs(selected.UUID); nodeErr == nil {
+				withGPUs, nodeErr := r.s.d.Store.NodeWithGPUs(selected.UUID)
+				if nodeErr == nil {
 					r.profileNode = withGPUs
+				}
+				if r.s.review != nil {
+					// The first pass ranked nodes without knowing the chosen cards.
+					// Rebuild hardware-dependent defaults before planning ranks and
+					// signing the review, just as create does on the selected node.
+					if nodeErr != nil || withGPUs == nil {
+						r.errs.add("node_uuid", productError(messages.ErrorCommunityHardware, "the selected node is unavailable", nil))
+						r.writeFieldErrors()
+						return false
+					}
+					if !r.materializeLaunch() {
+						return false
+					}
 				}
 				if r.resp.OK && !r.resp.Skipped {
 					r.resp.OK = true
