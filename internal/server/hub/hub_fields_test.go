@@ -61,6 +61,7 @@ func TestEveryHubFieldIsClassified(t *testing.T) {
 		"upgradeMu":                 "a lock",
 		"upgradeObserver":           "a sink",
 		"reconnectMu":               "a lock",
+		"serverDial":                "in-flight server_dial cancels and leadership gate (serverdial_reconnect.go)",
 		"usage":                     "counters",
 		"sessionWork":               "the session goroutines",
 		"livenessTimer":             "a test seam",

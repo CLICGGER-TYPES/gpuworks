@@ -106,7 +106,7 @@ func openSingleDatabase(ctx context.Context, dir, name string, as *HelperAccount
 	default:
 		return nil, err
 	}
-	db, err := OpenDatabase(ctx, DatabaseConfig{Dir: dir, Address: info.Address, Name: name, RunAs: as})
+	db, err := OpenDatabase(ctx, singleDatabaseConfig(dir, info.Address, name, as))
 	if err != nil {
 		return nil, err
 	}
@@ -170,4 +170,11 @@ func canMigrateSingleDatabasePort(dir string) (bool, error) {
 		}
 	}
 	return hasMetadata, nil
+}
+
+// singleDatabaseConfig returns the DatabaseConfig for an uninitialized
+// single-member database: its storage stall warning window is disabled because
+// a single member has no peers to lose leadership to or roll tiers across.
+func singleDatabaseConfig(dir, address, name string, as *HelperAccount) DatabaseConfig {
+	return DatabaseConfig{Dir: dir, Address: address, Name: name, RunAs: as, disableStalls: true}
 }

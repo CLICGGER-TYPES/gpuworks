@@ -366,17 +366,43 @@ var refusalsRelayedInAReopening = []string{refusalNoKnownLeader, refusalNotTheLe
 // the proxy's error handler.
 var errRelayedReopening = errors.New("the leader's refusal is answered as the cluster upgrade while this member reopens")
 
+// isClosedForRecovery reports whether this member is currently closed to new
+// business requests (clock skew, unreachable leader, proof closure, upgrade).
+// While closed, a pre-closure in-flight request finishing must not report that
+// business is served again (GWKS-897).
+func (f *memberForward) isClosedForRecovery() bool {
+	if f == nil {
+		return false
+	}
+	if f.businessClosed != nil && f.businessClosed() {
+		return true
+	}
+	return f.businessRefusal() != ""
+}
+
 // relayedAnswer is the proxy's view of the leader's answer. Any answer but a
-// refusal ends a run of refusals, and a reopening: business is served. A
-// refusal of the leader's settling, while this member reopens, is replaced
-// by the upgrade's answer; every other refusal reaches the client as the
-// leader gave it.
+// refusal ends a run of refusals, and a reopening: business is served, unless
+// this member is currently closed or the request was admitted before the latest
+// refusal (GWKS-897). A refusal of the leader's settling, while this member
+// reopens, is replaced by the upgrade's answer; every other refusal reaches the
+// client as the leader gave it.
 func (f *memberForward) relayedAnswer(resp *http.Response) error {
 	reason := resp.Header.Get(businessRefusalHeader)
 	if reason == "" {
-		f.refusals.served()
-		if f.hold.reopening() {
-			f.hold.endReopening("relayed_served", "")
+		if !f.isClosedForRecovery() {
+			var recovered bool
+			if resp.Request != nil {
+				if admitted, ok := admittedRefusalEpoch(resp.Request.Context()); ok {
+					recovered = f.refusals.servedAt(admitted)
+				} else {
+					recovered = f.refusals.servedAt(f.refusals.currentEpoch())
+				}
+			} else {
+				recovered = f.refusals.servedAt(f.refusals.currentEpoch())
+			}
+			if recovered && f.hold.reopening() {
+				f.hold.endReopening("relayed_served", "")
+			}
 		}
 		return nil
 	}

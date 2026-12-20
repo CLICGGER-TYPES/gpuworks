@@ -237,6 +237,7 @@ func ctrlWriteEnd(err error) string {
 // its data lane retired, so inference streams on it run to their end. The
 // list is taken under h.mu and the sessions are ended after releasing it.
 func (h *Hub) DropSessions() {
+	h.CancelServerDials()
 	h.mu.RLock()
 	sessions := make([]*Session, 0, len(h.sessions))
 	for _, session := range h.sessions {

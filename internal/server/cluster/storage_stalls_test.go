@@ -286,6 +286,9 @@ func TestADatabaseConfigFilesStallsIntoTheWindowItNamesElseTheProcessWindow(t *t
 	if got := (DatabaseConfig{stalls: own}).stallWindow(); got != own {
 		t.Fatalf("a configuration naming its window files into %p, want %p", got, own)
 	}
+	if got := singleDatabaseConfig("/d", "127.0.0.1:9001", "gpuworks.db", nil).stallWindow(); got != nil {
+		t.Fatalf("single-member configuration files into %p, want nil (disabled)", got)
+	}
 }
 
 // Under a staggered start a member may wait alone without quorum longer than

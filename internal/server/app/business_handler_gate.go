@@ -260,7 +260,7 @@ func (g *businessHandlerGate) installBusinessHandler(handler http.Handler) {
 				g.serveReadiness(w, r, active, handler, started)
 				return
 			}
-			handler.ServeHTTP(w, r)
+			handler.ServeHTTP(w, withAdmittedRefusalEpoch(r, g.refusals))
 		})
 		active.Handler = business
 		g.active = active

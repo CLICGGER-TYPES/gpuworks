@@ -294,12 +294,12 @@ func (s *Session) handshake() error {
 	// transport already closed while token lookup or persistence was waiting
 	// (e.g. a storage stall during election) so a dead connection cannot evict
 	// a newer live session.
-	if s.ysess != nil && s.ysess.IsClosed() {
-		return errors.New("connection closed before registration")
+	if err := s.checkBeforeRegister(); err != nil {
+		return err
 	}
 	s.recordHandshakeFacts(n, hello)
-	if s.ysess != nil && s.ysess.IsClosed() {
-		return errors.New("connection closed before registration")
+	if err := s.checkBeforeRegister(); err != nil {
+		return err
 	}
 	if id := strings.TrimSpace(hello.InstanceID); len(id) <= maxInstanceIDLen {
 		s.instanceID = id
@@ -310,6 +310,9 @@ func (s *Session) handshake() error {
 	}
 	s.handshakeDone = make(chan struct{})
 	s.hub.register(s)
+	if err := s.checkBeforeRegister(); err != nil {
+		return err
+	}
 	regAccessAddr := s.onAccessAddressHandshake(n, hello)
 	if err := s.sendHandshake(proto.TRegistered, 0, proto.Registered{NodeUUID: n.UUID, NodeToken: registeredToken, Proto: negotiated, SessionID: s.sessionID, AccessAddress: regAccessAddr}); err != nil {
 		return err

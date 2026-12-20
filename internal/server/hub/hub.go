@@ -93,10 +93,11 @@ type Hub struct {
 	upgradeMu        sync.RWMutex
 	upgradeErrors    map[string]string
 	upgradeObserver  func(agentupgrade.Observation)
-	reconnectMu      sync.Mutex
-	reconnect        map[string]reconnectState
-
+	// reconnectMu guards reconnect and reconnectAttempts.
+	reconnectMu       sync.Mutex
+	reconnect         map[string]reconnectState
 	reconnectAttempts map[string]*serverDialReconnectAttempt
+	serverDial        serverDialGate
 
 	// usage counts agent-link failures for the usage report; nil counts
 	// nothing.
@@ -282,14 +283,22 @@ func (h *Hub) DialAgentWithSecret(ctx context.Context, addr, secret string) erro
 
 // tcpTimeout only bounds opening the socket. Authentication keeps its own
 // deadline; the caller's context can cancel either stage of the handshake.
-func (h *Hub) dialAgentWithSecret(ctx context.Context, addr, secret string, tcpTimeout time.Duration) error {
+func (h *Hub) dialAgentWithSecret(parentCtx context.Context, addr, secret string, tcpTimeout time.Duration) (retErr error) {
 	sessionCtx, done, ok := h.sessionWork.begin()
 	if !ok {
 		return errSessionsStopped
 	}
 	defer done()
-	ctx, cancel := context.WithCancel(ctx)
+	if !h.serverDialAllowed() {
+		return errServerDialNotLeader
+	}
+	ctx, cancel, untrack, canceledByGate := h.serverDial.begin(parentCtx)
+	defer untrack()
 	defer cancel()
+	defer func() { retErr = h.serverDialErr(parentCtx, canceledByGate, retErr) }()
+	if !h.serverDialAllowed() {
+		return errServerDialNotLeader
+	}
 	stopDial := context.AfterFunc(sessionCtx, cancel)
 	defer stopDial()
 	if strings.TrimSpace(secret) == "" {
@@ -416,10 +425,14 @@ func (h *Hub) acceptYamuxServerAs(netConn net.Conn, lane, sessionID string, path
 	}
 	// handshake registers the session (non-smoke) before it sends Registered.
 	if err := sess.handshake(); err != nil {
-		// go-yamux does not flush queued frames on Close; give the agent a
-		// chance to read the reject/smoke reply written during handshake.
-		sess.flushCtrlBeforeClose()
-		sess.End(endHandshakeFailed)
+		if errors.Is(err, errServerDialNotLeader) {
+			sess.End(retireLeaderChanged)
+		} else {
+			// go-yamux does not flush queued frames on Close; give the agent a
+			// chance to read the reject/smoke reply written during handshake.
+			sess.flushCtrlBeforeClose()
+			sess.End(endHandshakeFailed)
+		}
 		h.deregister(sess)
 		return nil, nil, err
 	}

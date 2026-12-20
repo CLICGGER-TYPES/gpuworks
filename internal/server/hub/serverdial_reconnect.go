@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -10,6 +11,131 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/recovery"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+var errServerDialNotLeader = errors.New("server_dial canceled: member does not lead")
+
+type serverDialCancel struct {
+	cancel   context.CancelFunc
+	canceled *atomic.Bool
+}
+
+// serverDialGate tracks in-flight reverse server_dial attempts and enforces a
+// leadership check before dialing and before registering a session (GWKS-818).
+type serverDialGate struct {
+	mu       sync.Mutex
+	allowed  func() bool
+	cancels  map[uint64]serverDialCancel
+	nextID   uint64
+	wakeOnce sync.Once
+	wake     chan struct{}
+}
+
+func (g *serverDialGate) setAllowed(fn func() bool) {
+	g.mu.Lock()
+	g.allowed = fn
+	g.mu.Unlock()
+}
+
+func (g *serverDialGate) isAllowed() bool {
+	g.mu.Lock()
+	fn := g.allowed
+	g.mu.Unlock()
+	return fn == nil || fn()
+}
+
+func (g *serverDialGate) begin(parent context.Context) (context.Context, context.CancelFunc, func(), *atomic.Bool) {
+	ctx, cancel := context.WithCancel(parent)
+	canceled := &atomic.Bool{}
+	g.mu.Lock()
+	g.nextID++
+	id := g.nextID
+	if g.cancels == nil {
+		g.cancels = make(map[uint64]serverDialCancel)
+	}
+	g.cancels[id] = serverDialCancel{cancel: cancel, canceled: canceled}
+	g.mu.Unlock()
+	untrack := func() {
+		g.mu.Lock()
+		delete(g.cancels, id)
+		g.mu.Unlock()
+	}
+	return ctx, cancel, untrack, canceled
+}
+
+func (g *serverDialGate) cancelAll() {
+	g.mu.Lock()
+	if len(g.cancels) == 0 {
+		g.mu.Unlock()
+		return
+	}
+	cancels := make([]serverDialCancel, 0, len(g.cancels))
+	for id, entry := range g.cancels {
+		cancels = append(cancels, entry)
+		delete(g.cancels, id)
+	}
+	g.mu.Unlock()
+	for _, entry := range cancels {
+		entry.canceled.Store(true)
+		entry.cancel()
+	}
+}
+
+func (g *serverDialGate) wakeCh() <-chan struct{} {
+	g.wakeOnce.Do(func() { g.wake = make(chan struct{}, 1) })
+	return g.wake
+}
+
+func (g *serverDialGate) signalWake() {
+	g.wakeCh()
+	select {
+	case g.wake <- struct{}{}:
+	default:
+	}
+}
+
+// SetServerDialAllowed sets the leadership predicate checked before dialing or
+// registering a reverse server_dial session. Nil allows all dials.
+func (h *Hub) SetServerDialAllowed(fn func() bool) {
+	h.serverDial.setAllowed(fn)
+}
+
+// CancelServerDials cancels every in-flight reverse server_dial attempt so a
+// stepped-down member stops dialing before its leader-only workers finish
+// shutting down (GWKS-818).
+func (h *Hub) CancelServerDials() {
+	h.serverDial.cancelAll()
+}
+
+// WakeServerDialReconnect wakes RunServerDialReconnect so a newly elected
+// leader whose first pass ran before the leader observation settled retries
+// immediately instead of waiting a full interval.
+func (h *Hub) WakeServerDialReconnect() {
+	h.serverDial.signalWake()
+}
+
+func (h *Hub) serverDialAllowed() bool {
+	return h.serverDial.isAllowed()
+}
+
+func (h *Hub) serverDialErr(parentCtx context.Context, canceledByGate *atomic.Bool, err error) error {
+	if err == nil || parentCtx.Err() != nil {
+		return err
+	}
+	if canceledByGate.Load() || !h.serverDialAllowed() {
+		return errServerDialNotLeader
+	}
+	return err
+}
+
+func (s *Session) checkBeforeRegister() error {
+	if s.ysess != nil && s.ysess.IsClosed() {
+		return errors.New("connection closed before registration")
+	}
+	if s.path.serverDial && !s.hub.serverDialAllowed() {
+		return errServerDialNotLeader
+	}
+	return nil
+}
 
 // On a control-plane cluster member, a new leadership term's first server_dial
 // reconnects may hit an agent still held by the isolated former leader during
@@ -56,6 +182,9 @@ func (h *Hub) reconnectServerDialNode(ctx context.Context, node *store.Node, for
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if !h.serverDialAllowed() {
+		return errServerDialNotLeader
+	}
 	h.reconnectMu.Lock()
 	if attempt := h.reconnectAttempts[node.UUID]; attempt != nil {
 		h.reconnectMu.Unlock()
@@ -95,8 +224,9 @@ func (h *Hub) reconnectServerDialNode(ctx context.Context, node *store.Node, for
 		err = ctx.Err()
 	}
 
+	allowed := err == nil || h.serverDialAllowed()
 	h.reconnectMu.Lock()
-	if !attempt.reset {
+	if !attempt.reset && !errors.Is(err, errServerDialNotLeader) && ctx.Err() == nil && allowed {
 		if err == nil {
 			delete(h.reconnect, node.UUID)
 		} else {
@@ -145,6 +275,7 @@ func (h *Hub) RunServerDialReconnect(ctx context.Context, interval time.Duration
 		handoverUntil = h.now().Add(time.Duration(serverDialHandoverWindow.Load()))
 	}
 	ok := h.reconnectServerDialFrom(ctx, nodes, handoverUntil)
+	wake := h.serverDial.wakeCh()
 	for {
 		wait := interval
 		if ok {
@@ -155,6 +286,9 @@ func (h *Hub) RunServerDialReconnect(ctx context.Context, interval time.Duration
 		case <-ctx.Done():
 			timer.Stop()
 			return
+		case <-wake:
+			timer.Stop()
+			ok = h.reconnectServerDialFrom(ctx, nodes, handoverUntil)
 		case <-timer.C:
 			ok = h.reconnectServerDialFrom(ctx, nodes, handoverUntil)
 		}
@@ -171,6 +305,9 @@ func (h *Hub) reconnectServerDial(ctx context.Context) {
 }
 
 func (h *Hub) reconnectServerDialFrom(ctx context.Context, list ServerDialNodes, handoverUntil time.Time) bool {
+	if ctx.Err() != nil || !h.serverDialAllowed() {
+		return false
+	}
 	// The owner's context bounds discovery: a member that lost database
 	// quorum must still stop this loop when its business generation ends.
 	nodes, err := list(ctx)
@@ -190,6 +327,9 @@ func (h *Hub) reconnectServerDialFrom(ctx context.Context, list ServerDialNodes,
 	}
 	h.reconnectMu.Unlock()
 	for i := range nodes {
+		if ctx.Err() != nil || !h.serverDialAllowed() {
+			return false
+		}
 		_ = h.reconnectServerDialNode(ctx, &nodes[i], false, handoverUntil)
 	}
 	return true

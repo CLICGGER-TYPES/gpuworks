@@ -134,6 +134,7 @@ func (p *pendingForwards) cancelExcept(leader uint64) int {
 }
 
 func (f *memberForward) beginForward(r *http.Request) (*http.Request, func()) {
+	r = withAdmittedRefusalEpoch(r, f.refusals)
 	slot := &pendingForwardSlot{}
 	ctx := context.WithValue(r.Context(), pendingForwardSlotKey{}, slot)
 	return r.WithContext(ctx), func() {

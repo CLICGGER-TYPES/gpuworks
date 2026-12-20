@@ -243,12 +243,12 @@ func helperAccountEnvironment() []string {
 }
 
 func startHelperUntilReady(ctx context.Context, args []string) (*helperProcess, helperIdentity, error) {
-	return startHelperUntilReadyAs(ctx, args, nil, nil)
+	return startHelperUntilReadyAs(ctx, args, nil, processStorageStalls)
 }
 
 // startHelperUntilReadyAs starts the database process as the account as
-// (nil for this process's) and files its health records into stalls (nil for
-// the window of this server process).
+// (nil for this process's) and files its health records into stalls (nil
+// disables the storage stall window, as for single-member databases).
 func startHelperUntilReadyAs(ctx context.Context, args []string, as *HelperAccount, stalls *storageStalls) (*helperProcess, helperIdentity, error) {
 	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -312,7 +312,7 @@ func retryHelperLockBusy(ctx context.Context, fn func() error) error {
 // startHelper starts the child and waits for its identity line. The child is
 // not bound to ctx after that: only stop ends it.
 func startHelper(ctx context.Context, args []string) (*helperProcess, helperIdentity, error) {
-	return startHelperAs(ctx, args, nil, nil)
+	return startHelperAs(ctx, args, nil, processStorageStalls)
 }
 
 func startHelperAs(ctx context.Context, args []string, as *HelperAccount, stalls *storageStalls) (*helperProcess, helperIdentity, error) {
@@ -327,7 +327,11 @@ func startHelperAs(ctx context.Context, args []string, as *HelperAccount, stalls
 	}
 	// Taken before the start, so that no record of it comes before the mark.
 	leadership := newNodeLeadership(time.Now())
-	notes := &cappedStderr{stalls: stalls, started: stallsWindow(stalls).noteProcessStart(), leadership: leadership}
+	var started time.Time
+	if stalls != nil {
+		started = stalls.noteProcessStart()
+	}
+	notes := &cappedStderr{stalls: stalls, noStalls: stalls == nil, started: started, leadership: leadership}
 	cmd.Stderr = notes
 	// Tells the database process that this server files its role records.
 	// One that is not told keeps them to itself, so a server without this
@@ -428,7 +432,8 @@ func (p *helperProcess) stop(wait time.Duration) error {
 // records, into the storage stall window stalls (nil for the window of this
 // server process).
 type cappedStderr struct {
-	stalls *storageStalls
+	stalls   *storageStalls
+	noStalls bool
 	// started is when the database process writing here started.
 	started time.Time
 	mu      sync.Mutex
@@ -443,7 +448,10 @@ type cappedStderr struct {
 func (c *cappedStderr) Write(p []byte) (int, error) {
 	c.once.Do(func() {
 		tracker := newRoleTracker(nil)
-		tracker.stalls, tracker.started = stallsWindow(c.stalls), c.started
+		if !c.noStalls {
+			tracker.stalls = stallsWindow(c.stalls)
+		}
+		tracker.started = c.started
 		tracker.leadership = c.leadership
 		c.lines = &roleLineWriter{tracker: tracker, rest: stderrNotes{c}}
 	})

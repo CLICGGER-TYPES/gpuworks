@@ -20,6 +20,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
+	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -438,5 +440,45 @@ func TestMemberHealthFollowsTheReadsVerdict(t *testing.T) {
 		if !got.Live || got.BusinessReady != tc.ready || got.EntryCandidate != tc.ready {
 			t.Errorf("%s: %+v, want business_ready and entry_candidate %t", tc.name, got, tc.ready)
 		}
+	}
+}
+
+// A single-member installation without enrollment omits storage_stalls from
+// /api/v1/healthz; a cluster member includes it (GWKS-791).
+func TestSingleMemberHealthzOmitsStorageStalls(t *testing.T) {
+	previous := storageStallsWarning
+	t.Cleanup(func() { storageStallsWarning = previous })
+	storageStallsWarning = func(func() storagetier.Tier) *cluster.StorageStallsWarning {
+		return &cluster.StorageStallsWarning{
+			Code: messages.ErrorClusterStallsExceedTier,
+			StorageStallsReport: cluster.StorageStallsReport{
+				Firing:          true,
+				Since:           time.Date(2026, 12, 5, 1, 0, 0, 0, time.UTC),
+				OverMinutes:     3,
+				WindowMinutes:   15,
+				ElectionTimeout: 150 * time.Millisecond,
+				LogWriteMax:     400 * time.Millisecond,
+			},
+			Tier:          storagetier.Standard,
+			RecordedTier:  storagetier.Standard,
+			Threshold:     120 * time.Millisecond,
+			SuggestedTier: storagetier.SlowStorage,
+			Steps:         []storagetier.Tier{storagetier.SlowStorage},
+		}
+	}
+	st, err := store.Open(filepath.Join(t.TempDir(), "member.db"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	single := &App{store: st}
+	single.ha = &memberRuntime{business: single, refusals: newBusinessRefusals()}
+	if ans := single.memberHealthAnswers()(t.Context()); ans.StorageStalls != nil {
+		t.Fatalf("single-member healthz included storage_stalls: %+v", ans.StorageStalls)
+	}
+	clustered := &App{store: st}
+	clustered.ha = &memberRuntime{business: clustered, bundle: &enrollmentBundle{}, refusals: newBusinessRefusals()}
+	if ans := clustered.memberHealthAnswers()(t.Context()); ans.StorageStalls == nil || ans.StorageStalls.Code != messages.ErrorClusterStallsExceedTier {
+		t.Fatalf("cluster-member healthz omitted storage_stalls: %+v", ans.StorageStalls)
 	}
 }

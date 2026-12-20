@@ -194,9 +194,13 @@ func (s *storageStalls) awaitUpgrade() {
 var processStorageStalls = newStorageStalls(time.Now, nil)
 
 // stallWindow is the window a database process started with this
-// configuration files its stall records into: the one the configuration
-// names, else the window of this server process.
+// configuration files its stall records into: nil when disabled for a
+// single-member database, the one the configuration names, else the window of
+// this server process.
 func (c DatabaseConfig) stallWindow() *storageStalls {
+	if c.disableStalls {
+		return nil
+	}
 	return stallsWindow(c.stalls)
 }
 

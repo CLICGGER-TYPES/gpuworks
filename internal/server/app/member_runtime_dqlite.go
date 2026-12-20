@@ -16,7 +16,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/clustergeneration"
 	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
-	"gpuworks.ai/gpuworks/internal/server/materialdigest"
 	"gpuworks.ai/gpuworks/internal/server/requestdrain"
 	"gpuworks.ai/gpuworks/internal/server/restorehold"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -108,6 +107,10 @@ type memberRuntime struct {
 	// entryProof answers GET /api/v1/entry-proof for this member across its
 	// closed gate and every business generation (ADR 0153 decision 4).
 	entryProof *accessaddress.ProofResponder
+	// inferenceRole carries the last database leadership edge across business
+	// generations of this member process so a replacement supervisor knows
+	// whether the previous generation ended while holding leadership.
+	inferenceRole *inferenceRoleObservation
 	// build and askBuild are test overrides for the member build reported over
 	// /_cluster/build and the peer query used before pre-business launch
 	// configuration normalization (ADR 0151 decision 6).
@@ -176,7 +179,7 @@ func newClosedMemberRuntime(member closedMember) (*memberRuntime, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &memberRuntime{member: member, bundle: bundle, refusals: newBusinessRefusals(), upgradeHold: newClusterUpgradeHold(member.log), certificates: new(atomic.Pointer[memberCertificateRenewer]), route: &memberRoute{}, clock: new(memberClockVerdict), reach: new(memberReachVerdict), headroom: newMemberStorageHeadroom(member.cfg.DataDir, member.cfg.DBPath), clusterGeneration: newMemberGenerationWatch(bundle, member.log)}, nil
+	return &memberRuntime{member: member, bundle: bundle, refusals: newBusinessRefusals(), upgradeHold: newClusterUpgradeHold(member.log), certificates: new(atomic.Pointer[memberCertificateRenewer]), route: &memberRoute{}, clock: new(memberClockVerdict), reach: new(memberReachVerdict), headroom: newMemberStorageHeadroom(member.cfg.DataDir, member.cfg.DBPath), clusterGeneration: newMemberGenerationWatch(bundle, member.log), inferenceRole: new(inferenceRoleObservation)}, nil
 }
 
 // newSingleMemberRuntime is the runtime of a single member whose business is
@@ -186,7 +189,7 @@ func newSingleMemberRuntime(cfg Config, bundle *enrollmentBundle) (*memberRuntim
 	if err != nil {
 		return nil, err
 	}
-	return &memberRuntime{bundle: bundle, holdScheduling: hold, refusals: newBusinessRefusals(), certificates: new(atomic.Pointer[memberCertificateRenewer]), route: &memberRoute{}, clock: new(memberClockVerdict), reach: new(memberReachVerdict), headroom: newMemberStorageHeadroom(cfg.DataDir, cfg.DBPath), clusterGeneration: newMemberGenerationWatch(bundle, nil)}, nil
+	return &memberRuntime{bundle: bundle, holdScheduling: hold, refusals: newBusinessRefusals(), certificates: new(atomic.Pointer[memberCertificateRenewer]), route: &memberRoute{}, clock: new(memberClockVerdict), reach: new(memberReachVerdict), headroom: newMemberStorageHeadroom(cfg.DataDir, cfg.DBPath), clusterGeneration: newMemberGenerationWatch(bundle, nil), inferenceRole: new(inferenceRoleObservation)}, nil
 }
 
 func (r *memberRuntime) generation() bool { return r.borrowed }
@@ -240,52 +243,6 @@ func (r *memberRuntime) assemble(a *App, signer *auth.TokenSigner, catalog *pack
 		a.disaster = &state
 	}
 	return nil
-}
-
-// memberMaterialPointers are a closed member's pointers to the state of its
-// material service: the holder-route state (ADR 0148 decision 1) and the
-// digest cache (ADR 0109 decision 10, amendment of 2026-12-12). A business
-// generation borrows them and never writes them (ADR 0066): its majority
-// writes hold their copies, and its healthz reads the cache, of the service
-// the closed member runs now, which may be replaced while the generation
-// serves.
-type memberMaterialPointers struct {
-	holders       *atomic.Pointer[materialHolders]
-	digests       *atomic.Pointer[materialdigest.Cache]
-	completion    *materialCompletion
-	stability     *materialScanStability
-	replicas      *materialReplicaHealth
-	proofRenewals *proofRenewalHealth
-}
-
-// materialPointers are a's own pointers, to lend to its generations.
-func (a *App) materialPointers() memberMaterialPointers {
-	return memberMaterialPointers{
-		holders:       &a.materialHolders,
-		digests:       &a.materialDigests,
-		completion:    &a.materialCompletion,
-		stability:     &a.materialStability,
-		replicas:      &a.materialReplicas,
-		proofRenewals: &a.proofRenewals,
-	}
-}
-
-// currentMaterialCompletion is the completion state this App shares with the
-// closed member that lent its material service (memberMaterialPointers).
-func (a *App) currentMaterialCompletion() *materialCompletion {
-	if a.lentMaterial.completion != nil {
-		return a.lentMaterial.completion
-	}
-	return &a.materialCompletion
-}
-
-// currentMaterialStability is the trust-root scan stability tracker this App
-// shares with the closed member that lent its material service.
-func (a *App) currentMaterialStability() *materialScanStability {
-	if a.lentMaterial.stability != nil {
-		return a.lentMaterial.stability
-	}
-	return &a.materialStability
 }
 
 // takeMaterialReceiver gives a the holder routes and the digest cache of
@@ -587,7 +544,7 @@ func (a *App) assembleBusinessGeneration(bundle *enrollmentBundle, holdSchedulin
 // owner's accessor for the request set of the generation it serves.
 func (closed *memberRuntime) generationRuntime(bundle *enrollmentBundle, owner *enrollmentServer, holdScheduling bool, grace *proofGrace, gate *businessHandlerGate, admitted func() *requestdrain.Set) *memberRuntime {
 	return &memberRuntime{bundle: bundle, owner: owner, borrowed: true, holdScheduling: holdScheduling,
-		refusals: closed.refusals, upgradeHold: closed.upgradeHold, certificates: closed.certificates, route: closed.route, clock: closed.clock, reach: closed.reach, headroom: closed.headroom, clusterGeneration: closed.clusterGeneration, grace: grace, gate: gate, eligibility: closed.eligibility, admitted: admitted, material: closed.material, entryProof: closed.entryProof}
+		refusals: closed.refusals, upgradeHold: closed.upgradeHold, certificates: closed.certificates, route: closed.route, clock: closed.clock, reach: closed.reach, headroom: closed.headroom, clusterGeneration: closed.clusterGeneration, grace: grace, gate: gate, eligibility: closed.eligibility, admitted: admitted, material: closed.material, entryProof: closed.entryProof, inferenceRole: closed.inferenceRole}
 }
 
 // discardBusinessGeneration releases a generation that was assembled but

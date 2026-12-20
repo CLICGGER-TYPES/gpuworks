@@ -6,11 +6,16 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/cluster"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 const (
@@ -236,3 +241,125 @@ func holdStartUntil(journal *syncedLog, ended *atomic.Bool) io.Writer {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// On a cluster member, each business generation builds a fresh App that borrows
+// the closed member's runtime. Leadership held when generation 1 is withdrawn
+// must carry across to generation 2 so runLeaderController journals a restart
+// if this member still leads, or journals and records the loss once (advancing
+// the shared store's scheduling epoch via NoteSchedulingLeadership(false)) if
+// leadership moved away during the gap (GWKS-787).
+func TestControllerHeldRoleCarriesAcrossMemberBusinessGenerations(t *testing.T) {
+	newSharedMember := func(t *testing.T) (*store.Store, *memberRuntime, *atomic.Bool, *syncedLog, *slog.Logger) {
+		t.Helper()
+		st, err := store.Open(filepath.Join(t.TempDir(), "member.db"), bus.New())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		var leads atomic.Bool
+		leads.Store(true)
+		st.SetLocalSchedulingLeader(func(context.Context) (bool, error) {
+			return leads.Load(), nil
+		})
+		st.SetDatabaseNodeLeader(func() cluster.NodeLeader {
+			return cluster.NodeLeader{Known: true}
+		})
+		closed := &memberRuntime{inferenceRole: new(inferenceRoleObservation)}
+		journal := &syncedLog{}
+		log := slog.New(slog.NewTextHandler(journal, &slog.HandlerOptions{Level: slog.LevelInfo}))
+		return st, closed, &leads, journal, log
+	}
+	newGenApp := func(st *store.Store, closed *memberRuntime, log *slog.Logger) *App {
+		return &App{
+			store: st,
+			log:   log,
+			ha:    closed.generationRuntime(nil, nil, false, nil, nil, nil),
+		}
+	}
+
+	t.Run("still leader in next generation journals restart", func(t *testing.T) {
+		st, closed, _, journal, log := newSharedMember(t)
+		gen1 := newGenApp(st, closed, log)
+		ctx1, withdraw1 := context.WithCancel(t.Context())
+		done1 := make(chan struct{})
+		go func() {
+			defer close(done1)
+			gen1.runLeaderController(ctx1, nil, func(ctx context.Context) { <-ctx.Done() })
+		}()
+		awaitLog(t, journal, journalStarted, 1)
+		if !gen1.inferenceRoleHeld() {
+			t.Fatal("gen1 did not record held leadership")
+		}
+		withdraw1()
+		<-done1
+		awaitLog(t, journal, journalEndedWithGeneration, 1)
+
+		// Fresh App for business generation 2 must inherit held=true.
+		gen2 := newGenApp(st, closed, log)
+		if !gen2.inferenceRoleHeld() {
+			t.Fatal("gen2 lost held leadership across business generation boundary")
+		}
+		ctx2, withdraw2 := context.WithCancel(t.Context())
+		done2 := make(chan struct{})
+		go func() {
+			defer close(done2)
+			gen2.runLeaderController(ctx2, nil, func(ctx context.Context) { <-ctx.Done() })
+		}()
+		t.Cleanup(func() { withdraw2(); <-done2 })
+		awaitLog(t, journal, journalRestarted, 1)
+		if journal.count(journalStarted) != 1 || journal.count(journalStopped) != 0 {
+			t.Fatalf("unexpected journal across still-leader generation replacement:\n%s", journal.String())
+		}
+	})
+
+	t.Run("role lost during gap journals loss and fences store epoch", func(t *testing.T) {
+		st, closed, leads, journal, log := newSharedMember(t)
+		gen1 := newGenApp(st, closed, log)
+		ctx1, withdraw1 := context.WithCancel(t.Context())
+		done1 := make(chan struct{})
+		go func() {
+			defer close(done1)
+			gen1.runLeaderController(ctx1, nil, func(ctx context.Context) { <-ctx.Done() })
+		}()
+		awaitLog(t, journal, journalStarted, 1)
+		epoch1, err := st.SchedulingGeneration(t.Context())
+		if err != nil || epoch1 == 0 {
+			t.Fatalf("gen1 scheduling generation = %d, err = %v", epoch1, err)
+		}
+		withdraw1()
+		<-done1
+		awaitLog(t, journal, journalEndedWithGeneration, 1)
+
+		// Lose leadership during the gap before generation 2 starts.
+		leads.Store(false)
+		gen2 := newGenApp(st, closed, log)
+		if !gen2.inferenceRoleHeld() {
+			t.Fatal("gen2 did not see previously held leadership")
+		}
+		ctx2, withdraw2 := context.WithCancel(t.Context())
+		done2 := make(chan struct{})
+		go func() {
+			defer close(done2)
+			gen2.runLeaderController(ctx2, nil, func(ctx context.Context) { <-ctx.Done() })
+		}()
+		t.Cleanup(func() { withdraw2(); <-done2 })
+		awaitLog(t, journal, journalStopped, 1)
+		if gen2.inferenceRoleHeld() {
+			t.Fatal("gen2 still reports role held after recording loss")
+		}
+		if !gen2.inferenceDatabaseRoleChanged(t.Context()) {
+			t.Fatal("gen2 did not observe role change from held leader to follower")
+		}
+		// Regaining leadership now is an ordinary start and advances the epoch
+		// because NoteSchedulingLeadership(false) cleared the old owner token.
+		leads.Store(true)
+		awaitLog(t, journal, journalStarted, 2)
+		if journal.count(journalRestarted) != 0 {
+			t.Fatalf("regained role after gap loss was journaled as a restart:\n%s", journal.String())
+		}
+		epoch2, err := st.SchedulingGeneration(t.Context())
+		if err != nil || epoch2 <= epoch1 {
+			t.Fatalf("scheduling generation after gap loss and regain = %d, want > %d (err=%v)", epoch2, epoch1, err)
+		}
+	})
+}

@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -436,4 +438,125 @@ func TestClosedMemberRefusalClosesKeepAliveBehindTCPEntry(t *testing.T) {
 	if resp2.StatusCode != http.StatusOK || string(body2) != "served-by-ready" {
 		t.Fatalf("second answer: status=%d body=%q, want 200 served-by-ready (must not stay pinned to the removed member)", resp2.StatusCode, body2)
 	}
+}
+
+// A request admitted before a member closes (for clock skew or any other
+// refusal) must not log "business served again after refusals" when it finishes
+// either while the member is still closed or after reopening; only a request
+// admitted after the member reopens ends the refusal run (GWKS-897).
+func TestPreClosureInFlightRequestDoesNotLogBusinessServedAgain(t *testing.T) {
+	t.Run("forwarded request admitted before clock skew close does not log recovery", func(t *testing.T) {
+		b, out := newTestRefusals(time.Nanosecond)
+		f := routedForward(t, 2, "")
+		f.refusals = b
+
+		releaseFirst := make(chan struct{})
+		releaseSecond := make(chan struct{})
+		enteredFirst := make(chan struct{}, 1)
+		enteredSecond := make(chan struct{}, 1)
+		leader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/first":
+				enteredFirst <- struct{}{}
+				<-releaseFirst
+			case "/api/v1/second":
+				enteredSecond <- struct{}{}
+				<-releaseSecond
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(leader.Close)
+		target, err := url.Parse(leader.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.proxies[2] = &httputil.ReverseProxy{
+			Rewrite: func(pr *httputil.ProxyRequest) {
+				pr.SetURL(target)
+				pr.Out = f.trackPendingForward(pr.Out, 2)
+			},
+			ModifyResponse: f.modifyForwardResponse,
+		}
+		handler := f.wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+		// Admit two requests while business is open.
+		firstDone := make(chan int, 1)
+		go func() {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/first", nil))
+			firstDone <- rec.Code
+		}()
+		secondDone := make(chan int, 1)
+		go func() {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/second", nil))
+			secondDone <- rec.Code
+		}()
+		<-enteredFirst
+		<-enteredSecond
+
+		// Close business with clock skew and refuse two new requests.
+		f.clock.Store(feedMemberClock(t, nil, 2, repeatOffset(40*time.Second, 3)...))
+		for range 2 {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/nodes", nil))
+			if rec.Code != http.StatusServiceUnavailable {
+				t.Fatalf("closed request status = %d, want 503", rec.Code)
+			}
+		}
+		out.Reset()
+
+		// First pre-closure request completes while still closed: must NOT log recovery.
+		close(releaseFirst)
+		if code := <-firstDone; code != http.StatusOK {
+			t.Fatalf("first in-flight status = %d, want 200", code)
+		}
+		if strings.Contains(out.String(), "business served again after refusals") || !b.open.Load() {
+			t.Fatalf("pre-closure request logged recovery while still closed (open=%v):\n%s", b.open.Load(), out.String())
+		}
+
+		// Clear clock skew (business reopens), then let the second pre-closure
+		// request finish: it was admitted before the refusals, so it STILL must
+		// not log recovery.
+		f.clock.Store(feedMemberClock(t, nil, 2, repeatOffset(time.Second, 5)...))
+		close(releaseSecond)
+		if code := <-secondDone; code != http.StatusOK {
+			t.Fatalf("second in-flight status = %d, want 200", code)
+		}
+		if strings.Contains(out.String(), "business served again after refusals") || !b.open.Load() {
+			t.Fatalf("pre-closure request logged recovery after reopen (open=%v):\n%s", b.open.Load(), out.String())
+		}
+
+		// A new request admitted AFTER reopening completes and logs recovery once
+		// with all 2 refusals from the closed span.
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/nodes", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("post-reopen request status = %d, want 200", rec.Code)
+		}
+		text := out.String()
+		if strings.Count(text, "business served again after refusals") != 1 || !strings.Contains(text, "refused=2 lasted_ms=") || b.open.Load() {
+			t.Fatalf("post-reopen recovery log (open=%v):\n%s", b.open.Load(), text)
+		}
+	})
+
+	t.Run("local serving handler ignores request admitted before refusal", func(t *testing.T) {
+		b, out := newTestRefusals(time.Nanosecond)
+		served := b.serving(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+		preClosure := withAdmittedRefusalEpoch(httptest.NewRequest(http.MethodGet, "/api/v1/nodes", nil), b)
+		b.record(refusalClockSkew)
+		out.Reset()
+
+		served.ServeHTTP(httptest.NewRecorder(), preClosure)
+		if strings.Contains(out.String(), "business served again after refusals") || !b.open.Load() {
+			t.Fatalf("pre-closure local request ended refusal run (open=%v):\n%s", b.open.Load(), out.String())
+		}
+
+		postReopen := withAdmittedRefusalEpoch(httptest.NewRequest(http.MethodGet, "/api/v1/nodes", nil), b)
+		served.ServeHTTP(httptest.NewRecorder(), postReopen)
+		if strings.Count(out.String(), "business served again after refusals") != 1 || b.open.Load() {
+			t.Fatalf("post-reopen local request did not end refusal run (open=%v):\n%s", b.open.Load(), out.String())
+		}
+	})
 }

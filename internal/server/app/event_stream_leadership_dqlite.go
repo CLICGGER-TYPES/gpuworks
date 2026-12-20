@@ -18,11 +18,42 @@ func (r *memberRuntime) attachEventStreamLeadership(a *App) {
 	if r == nil || r.forward == nil || a == nil {
 		return
 	}
-	r.forward.onLeaderLost = a.eventStreams.notifyLost
+	r.forward.onLeaderLost = func() {
+		a.eventStreams.notifyLost()
+		if a.hub != nil {
+			a.hub.CancelServerDials()
+		}
+		a.leaderWake.Signal()
+	}
 	if a.hub != nil {
-		r.forward.onBecameLeader = a.hub.NoteObservationStart
+		a.hub.SetServerDialAllowed(a.allowsServerDial)
+		r.forward.onBecameLeader = func() {
+			a.hub.NoteObservationStart()
+			a.hub.WakeServerDialReconnect()
+		}
 	}
 	a.eventForward.Store(r.forward)
+}
+
+// allowsServerDial reports whether this member may start or complete a reverse
+// server_dial connection. Once memberForward observes another leader or node
+// loss, it immediately returns false so an in-flight redial cannot register an
+// agent on a stepped-down member before leader-only workers stop (GWKS-818).
+func (a *App) allowsServerDial() bool {
+	if a == nil {
+		return true
+	}
+	f := a.eventForward.Load()
+	if f == nil || !f.routed() {
+		return true
+	}
+	if f.sessionsUnheld() || f.leaderLost.Load() {
+		return false
+	}
+	if obs := f.observed.Load(); obs != nil {
+		return obs.leader == f.memberID()
+	}
+	return true
 }
 
 func (a *App) servesLeaderEventStream() bool {

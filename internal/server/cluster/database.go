@@ -84,6 +84,10 @@ type DatabaseConfig struct {
 	// A test names one so that the records of the database processes it
 	// starts stay out of the process window other tests read.
 	stalls *storageStalls
+	// disableStalls turns off the storage stall window for single-member
+	// databases (OpenSingleDatabase*): without peer voters there is no
+	// leadership to lose or rolling tier change to perform (GWKS-791).
+	disableStalls bool
 }
 
 // HelperAccount is the account a database process runs as. It is only ever

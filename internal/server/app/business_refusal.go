@@ -3,6 +3,7 @@
 package app
 
 import (
+	"context"
 	"log/slog"
 	"math/bits"
 	"net/http"
@@ -52,6 +53,9 @@ type businessRefusals struct {
 	log atomic.Pointer[slog.Logger]
 	// open is set by a refusal and cleared by the next served request.
 	open atomic.Bool
+	// epoch increments on every refusal so a request admitted before a refusal
+	// run cannot close that run when it finishes later (GWKS-897).
+	epoch atomic.Uint64
 	// recoveryEvery replaces businessRecoveryLogEvery in tests.
 	recoveryEvery time.Duration
 
@@ -100,19 +104,73 @@ func (b *businessRefusals) record(reason string) {
 		b.runStart = time.Now()
 	}
 	b.runCount++
-	b.mu.Unlock()
+	b.epoch.Add(1)
 	b.open.Store(true)
+	b.mu.Unlock()
 	if bits.OnesCount64(inRun) == 1 {
 		b.logger().Warn("refused a business request", "reason", reason, "refused", inRun, "since_start", total)
 	}
 }
 
+type admittedRefusalEpochKey struct{}
+
+// withAdmittedRefusalEpoch stamps the current refusal epoch on r's context the
+// first time a request passes business admission. A request admitted before a
+// later refusal carries an older epoch and cannot log recovery when it finishes.
+func withAdmittedRefusalEpoch(r *http.Request, b *businessRefusals) *http.Request {
+	if r == nil || b == nil {
+		return r
+	}
+	if _, ok := r.Context().Value(admittedRefusalEpochKey{}).(uint64); ok {
+		return r
+	}
+	return r.WithContext(context.WithValue(r.Context(), admittedRefusalEpochKey{}, b.currentEpoch()))
+}
+
+func admittedRefusalEpoch(ctx context.Context) (uint64, bool) {
+	if ctx == nil {
+		return 0, false
+	}
+	epoch, ok := ctx.Value(admittedRefusalEpochKey{}).(uint64)
+	return epoch, ok
+}
+
+func (b *businessRefusals) currentEpoch() uint64 {
+	if b == nil {
+		return 0
+	}
+	return b.epoch.Load()
+}
+
 // served notes that business is served again after a refusal.
 func (b *businessRefusals) served() {
-	if b == nil || !b.open.Load() || !b.open.CompareAndSwap(true, false) {
-		return
+	b.servedAt(b.currentEpoch())
+}
+
+// servedAt notes that a request admitted at admittedEpoch was served. If any
+// refusal was recorded after admittedEpoch, the request was already in flight
+// before business closed and does not end the refusal run (GWKS-897).
+// It reports whether the request was admitted at the current refusal epoch.
+func (b *businessRefusals) servedAt(admittedEpoch uint64) bool {
+	if b == nil {
+		return true
+	}
+	if b.epoch.Load() != admittedEpoch {
+		return false
+	}
+	if !b.open.Load() {
+		return b.epoch.Load() == admittedEpoch
 	}
 	b.mu.Lock()
+	if b.epoch.Load() != admittedEpoch {
+		b.mu.Unlock()
+		return false
+	}
+	if !b.open.Load() {
+		b.mu.Unlock()
+		return true
+	}
+	b.open.Store(false)
 	if wait := b.every() - time.Since(b.reported); !b.reported.IsZero() && wait > 0 {
 		// Too soon after the last line: say it once the interval is over,
 		// unless business is being refused again by then.
@@ -121,9 +179,10 @@ func (b *businessRefusals) served() {
 			time.AfterFunc(wait, b.reportLater)
 		}
 		b.mu.Unlock()
-		return
+		return true
 	}
 	b.reportLocked()
+	return true
 }
 
 func (b *businessRefusals) reportLater() {
@@ -174,7 +233,11 @@ func (b *businessRefusals) serving(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !memberProbe(r) {
-			b.served()
+			if admitted, ok := admittedRefusalEpoch(r.Context()); ok {
+				b.servedAt(admitted)
+			} else {
+				b.served()
+			}
 		}
 		next.ServeHTTP(w, r)
 	})

@@ -411,3 +411,91 @@ func TestClusterServerDialHandoverCapsRetryDelayAndWakesOnSchedule(t *testing.T)
 		}
 	})
 }
+
+// Once a cluster member loses leadership, reverse server_dial must neither
+// start a new redial nor finish an in-flight dial and register an agent on the
+// non-leader before leader-only workers finish stopping (GWKS-818).
+func TestServerDialStopsAndNeverRegistersAfterLeadershipLost(t *testing.T) {
+	t.Run("stepped-down member does not redial before worker stops and wakes when leadership returns", func(t *testing.T) {
+		h, node, secret := newServerDialReconnectNode(t)
+		h.SetClusterMember()
+		var leads atomic.Bool
+		leads.Store(false)
+		h.SetServerDialAllowed(leads.Load)
+
+		ln := listenForReconnect(t, h, node)
+		accepted := serveReconnectAgent(t, ln, node, secret, nil, nil)
+
+		// RunServerDialReconnect is still running (simulating the gap before
+		// the leader supervisor cancels it), with a fast interval so it would
+		// dial repeatedly if not gated.
+		runCtx, cancelRun := context.WithCancel(t.Context())
+		runDone := make(chan struct{})
+		go func() {
+			defer close(runDone)
+			h.RunServerDialReconnect(runCtx, 20*time.Millisecond, h.store.ServerDialNodesContext)
+		}()
+		t.Cleanup(func() { cancelRun(); <-runDone })
+
+		time.Sleep(120 * time.Millisecond)
+		if got := accepted.Load(); got != 0 || h.Online(node.UUID) {
+			t.Fatalf("stepped-down member dialed %d times (online=%v), want 0 dials and offline", got, h.Online(node.UUID))
+		}
+
+		// Regaining leadership + WakeServerDialReconnect dials immediately.
+		leads.Store(true)
+		h.WakeServerDialReconnect()
+		deadline := time.Now().Add(3 * time.Second)
+		for !h.Online(node.UUID) {
+			if time.Now().After(deadline) {
+				t.Fatal("leader did not reconnect server_dial node after WakeServerDialReconnect")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+
+	t.Run("in-flight dial cancelled on step-down never registers agent", func(t *testing.T) {
+		h, node, secret := newServerDialReconnectNode(t)
+		var leads atomic.Bool
+		leads.Store(true)
+		h.SetServerDialAllowed(leads.Load)
+
+		ln := listenForReconnect(t, h, node)
+		dialEntered := make(chan struct{}, 1)
+		release := make(chan struct{})
+		serveReconnectAgent(t, ln, node, secret, release, dialEntered)
+
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- h.reconnectServerDialNode(t.Context(), node, false, time.Time{})
+		}()
+
+		select {
+		case <-dialEntered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("in-flight dial never reached agent listener")
+		}
+		// Member steps down while the dial is waiting on the challenge/auth.
+		leads.Store(false)
+		h.DropSessions()
+		close(release)
+
+		select {
+		case err := <-errCh:
+			if !errors.Is(err, errServerDialNotLeader) {
+				t.Fatalf("in-flight server_dial err = %v, want %v", err, errServerDialNotLeader)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("in-flight server_dial did not abort after DropSessions")
+		}
+		if h.Online(node.UUID) || h.SessionCount() != 0 {
+			t.Fatalf("stepped-down member registered agent session: online=%v sessions=%d", h.Online(node.UUID), h.SessionCount())
+		}
+		h.reconnectMu.Lock()
+		_, hasBackoff := h.reconnect[node.UUID]
+		h.reconnectMu.Unlock()
+		if hasBackoff {
+			t.Fatal("step-down cancellation recorded spurious server_dial backoff")
+		}
+	})
+}

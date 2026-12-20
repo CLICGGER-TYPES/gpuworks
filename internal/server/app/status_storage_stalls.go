@@ -105,6 +105,11 @@ func stallsOf(answer statusStalls) (ClusterStallsState, *ClusterMemberStalls) {
 // stall, the storage is too slow and no tier is named. nil while no member
 // warns.
 func (s clusterStatus) stallsAdvice() *ClusterStallsAdvice {
+	if len(s.peers) == 0 && len(s.members) == 1 {
+		// A single-member cluster has no peers to lose leadership to or roll
+		// storage tiers across (GWKS-791).
+		return nil
+	}
 	answers := []statusStalls{s.stalls}
 	for _, peer := range s.peers {
 		answers = append(answers, peer.stalls)

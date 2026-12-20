@@ -176,3 +176,23 @@ func TestStatusReportSaysWhyAMemberWasNotAsked(t *testing.T) {
 		t.Fatalf("report\n got %s\nwant %s", b.String(), want)
 	}
 }
+
+// A single-member cluster has no peers to roll storage tiers across; both
+// stallsAdvice and the status report omit the cluster rolling-tier advice
+// (GWKS-791).
+func TestSingleMemberClusterStatusOmitsStorageTierAdvice(t *testing.T) {
+	s := clusterStatus{
+		id:      7,
+		address: "10.0.0.7:9001",
+		members: []statusMember{{id: 7, address: "10.0.0.7:9001", role: "voter", source: "live raft"}},
+		stalls:  statusStalls{warning: exceedWarning("standard", "slow-storage@100ms", "slow-storage@30ms", "slow-storage@100ms")},
+	}
+	if advice := s.stallsAdvice(); advice != nil {
+		t.Fatalf("single-member stallsAdvice = %+v, want nil", advice)
+	}
+	var b strings.Builder
+	s.formatStorageStalls(&b)
+	if strings.Contains(b.String(), "  Cluster:") {
+		t.Fatalf("single-member status report included cluster tier advice:\n%s", b.String())
+	}
+}
