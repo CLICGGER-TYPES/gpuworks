@@ -22,7 +22,7 @@ data
 
 | Version | Release date | Type | Highlights |
 |---|---|---|---|
-| [v26.13.0](v26.13.0.md) | TBD | First release of the line | The AI assistant and platform tokens change the platform by effect, host access written by a deployment refused by default, container CPU and memory limits, benchmark queueing, Ascend 950DT recognition |
+| [v26.13.0](v26.13.0.md) | 2026-12-20 | First release of the line | AI assistant and platform tokens change the platform by effect, deployment host access refused by default, container CPU and memory limits, benchmark queueing, Ascend 950DT/950PR & MetaX MXC550, and DeepSeek-V4.1-Flash-1214 / Qwen4 / Muse Glimmer 1.5 templates |
 | [v26.12.0](v26.12.0.md) | 2026-11-26 | First release of the line | Kubernetes and Slurm clusters connect as a whole, AMD and Kunlunxin accelerators, request priority, `/v1` requires an API key by default, save a deployment as an inference template |
 | [v26.11.4](v26.11.4.md) | 2026-11-18 | Patch release | SGLang instances no longer retired as unresponsive during long prefills (decode no longer loses its prefill under PD disaggregation), official inference template catalog read tolerantly, template platform variables accept the `GPUWORKS_` prefix |
 | [v26.11.3](v26.11.3.md) | 2026-11-12 | Patch release | Hygon cards reporting only `BW` match built-in templates, Hygon cards other than card 0 work under Docker/nerdctl, deployments no longer refused when the selected model and weight source disagree |
@@ -45,7 +45,7 @@ and `SHA256SUMS` in the same directory lists the checksum of each platform's arc
 
 <!-- translation-source-sha256: f4c1f8427aed27fb9cd917daad263d7b98d81573c2e445a98296b67a2758928c # Release Notes -->
 
-<!-- translation-source-sha256: 815c78f2f5f1d418edafa801ff4d3950e1d604d523f50b7d371d92377a46676d ## Versions -->
+<!-- translation-source-sha256: 1f09ac422b88d7112ff9ddb9cd3c2eef5c7d202dbd8962eec650c71bbffeaaad ## Versions -->
 
 <!-- translation-source-sha256: aa7e3b044e7b8e647dbd381f34c26a845cfda4df594ed9941c686a6a5cd85436 ## Version Numbers -->
 
