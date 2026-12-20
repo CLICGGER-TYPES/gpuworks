@@ -1,7 +1,7 @@
 {
   "schema_version": 8,
-  "catalog_version": "2026-12-20.fee37123",
-  "sha256": "dd0cb87b91acead6d41aa93a09839925e71a28914caeb3bdde06536e60c371ed",
+  "catalog_version": "2026-12-20.da45344d",
+  "sha256": "09cd3949984a7c8610b46b55c11f1605874477fe60c7362c752f2de69056734e",
   "series": [
     {
       "name": "Basalt · CUDA",
@@ -313,7 +313,7 @@
             "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.13-r3"
           ],
           "auto_select": "manual",
-          "notes": "PPU 的 sglang 档。与 vllm 档同一 vanilla、同一 rootfs，只有 label 与引擎标识 不同，因此两档共享 base 的全部层（前提是 base 只压一次，见本线说明）。 r3 加 PPU 同机 PD 补丁（hggc/ppu-pd，pdmode sglang-ppu-ipc），只在 PD 的 环境变量打开时生效；r2 → r3 只多这一层，r2 的部署照常可用。\nrequires: engine, diffusion, overlays, ppu_pd"
+          "notes": "PPU 的 sglang 档。与 vllm 档同一 vanilla、同一 rootfs，只有 label 与引擎标识 不同，因此两档共享 base 的全部层（前提是 base 只压一次，见本线说明）。 r3 加 PPU 同机 PD 补丁（hggc/ppu-pd，pdmode sglang-ppu-mooncake-ipc），只在 PD 的 环境变量打开时生效；r2 → r3 只多这一层，r2 的部署照常可用。\nrequires: engine, diffusion, overlays, ppu_pd"
         },
         {
           "name": "hggc13.0-sglang0.5.23-r6",
@@ -648,7 +648,7 @@
             "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.1-910b-vllm0.26.0rc1-r2"
           ],
           "auto_select": "manual",
-          "notes": "910B，**驱动 26.0.rc1 可用**，也可在 26.1.1 上跑。驱动未升级到 26.1.1 的机队 选本档，不要选 0.27.1rc1。含 NPU 版 mooncake，PD 分离（vllm-ascend-mooncake 模式）用本线。\nrequires: engine, mooncake, overlays\nmodel: 910b"
+          "notes": "910B，**驱动 26.0.rc1 可用**，也可在 26.1.1 上跑。驱动未升级到 26.1.1 的机队 选本档，不要选 0.27.1rc1。含 NPU 版 mooncake，PD 分离（vllm-ascend-mooncake-hccl 模式）用本线。\nrequires: engine, mooncake, overlays\nmodel: 910b"
         },
         {
           "name": "cann9.1-910b-vllm0.27.1rc1-r2",

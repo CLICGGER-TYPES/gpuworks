@@ -165,13 +165,13 @@ Single-node device injection does not require XDR or RDMA. Multi-node TP require
 
 Container options follow the common administrator template contract. Scheduled device injection is not a security sandbox for arbitrary privileged options, images or host mounts. The agent injects container-logical `XPU_VISIBLE_DEVICES`, and `CUDA_VISIBLE_DEVICES` in the image entrypoint also uses container-logical indexes. Import suitable image and model specs explicitly; see [Kunlun P800 deployment](../how-to/kunlun-p800.md).
 
-<!-- translation-source-sha256: fbe2e106063ce93565af62bb589d3e8f686a95ac468ebf3c500ab2a7f3aaaab6 # Vendor Support Matrix -->
+<!-- translation-source-sha256: ee115e92e4ffc57473964d1b73485f29ae637063b6cc7610c86aef93aed79d5a # Vendor Support Matrix -->
 
 <!-- translation-source-sha256: d747eca07a640918cc00a37b915f4bbac679413a063e36fa63b4c4cafb8c24fd ## Support Declared in the Definitions -->
 
 <!-- translation-source-sha256: 6964ffed4400f853715fb4b3e5eb090ca10e86f445836ae7702b695ba55c78c2 ## dGPU Capability Comparison -->
 
-<!-- translation-source-sha256: 93e3bfdf5c66434e9d9ae2c02ed1bd545a3b4fe6aa211a8fd426b8e04533a0cb ## AMD full-GPU implementation boundary and validation status -->
+<!-- translation-source-sha256: 8fa50484658f6f18bb6673df7e65b54aa5f44ab80d0f06af6cddeca0fe823c80 ## AMD full-GPU implementation boundary and validation status -->
 
 <!-- translation-source-sha256: 1387c582596b2644621140db2548f8aab41b1f81f7eaf5329052ee731ef1b261 ## AMD dGPU memory quota -->
 

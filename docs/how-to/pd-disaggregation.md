@@ -7,7 +7,7 @@
 **前置条件**：
 
 - 已熟悉普通部署流程，见[部署模型、选卡与解释调度结果](deploy-models.md)。
-- 硬件与引擎符合所选 PD 模式：`vllm-nixl-ucx` 面向 NVIDIA 与 AMD，`vllm-ascend-mooncake-hccl` 面向昇腾，`vllm-mooncake` 面向海光 DCU（要求 vLLM 0.21 的海光镜像，见[海光 DCU](#海光-dcu)），`sglang-ppu-mooncake-ipc` 面向 PPU（P、D 必须在同一节点），`sglang-ppu-mooncake-rdma`、`vllm-ppu-mooncake-rdma` 面向经 RoCE 网卡传 KV 的 PPU（可跨机），`sglang-hygon-mooncake-rdma` 面向海光 DCU 上的 SGLang（经 RDMA 网卡传 KV，见[海光 SGLang 经 Mooncake RDMA](#海光-sglang-经-mooncake-rdma)，未验证），`sglang-nvidia-nixl-ucx` 面向 NVIDIA 上的 SGLang（经 UCX 传 KV）。
+- 硬件与引擎符合所选 PD 模式：`vllm-nixl-ucx` 面向 NVIDIA 与 AMD，`vllm-ascend-mooncake-hccl` 面向昇腾，`vllm-mooncake` 面向摩尔线程 S4000 与海光 DCU（要求 vLLM 0.21 的海光镜像，见[海光 DCU](#海光-dcu)），`sglang-ppu-mooncake-ipc` 面向 PPU（P、D 必须在同一节点），`sglang-ppu-mooncake-rdma`、`vllm-ppu-mooncake-rdma` 面向经 RoCE 网卡传 KV 的 PPU（可跨机），`sglang-hygon-mooncake-rdma` 面向海光 DCU 上的 SGLang（经 RDMA 网卡传 KV，见[海光 SGLang 经 Mooncake RDMA](#海光-sglang-经-mooncake-rdma)，未验证），`sglang-nvidia-nixl-ucx` 面向 NVIDIA 上的 SGLang（经 UCX 传 KV）。
 - NVIDIA Mooncake RDMA 选用 `sglang-nvidia-mooncake-rdma`，仅支持 `docker` 和 `nerdctl`。节点须加载 NVIDIA peer memory，在共用的 `host_rdma` 参数网络上有可路由地址和 HCA。该模式尚待跨机实测，可手动配置。验证时检查 Mooncake 日志和对应 HCA 的收发计数。
 - PPU Mooncake 模式：节点在主机 RDMA 参数网络上，并已加载 `alixpu_peermem`（见[PPU 经 RDMA 传 KV](#ppu-经-rdma-传-kv)）。
 - `sglang-hygon-mooncake-rdma`：P、D 的节点共用一个主机 RDMA 参数网络（单机也一样）。
