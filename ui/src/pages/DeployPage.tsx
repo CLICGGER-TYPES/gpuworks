@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import CommunityConfiguration from "./inferenceTemplates/CommunityConfiguration";
 import { Button, Form, Result, Segmented, Select, Skeleton, Space, Typography } from "antd";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -75,6 +76,17 @@ import "./deploy/deployEdit.css";
 // or from=<id> (clone it and modify the copy) it first reads the deployment's
 // draft, and fills the same form from it.
 export default function DeployPage() {
+  const { search } = useLocation();
+  const query = new URLSearchParams(search);
+  // Keep the ticket and acknowledgements local to one exact release.
+  // Changing a locator must also discard any pending confirmation.
+  if (query.has("copy_id") || query.has("release_id")) {
+    return <CommunityConfiguration key={search} query={query} />;
+  }
+  return <DeploymentEditor />;
+}
+
+function DeploymentEditor() {
   const { t } = useTranslation("deploy");
   const { t: tCommon } = useTranslation("common");
   const navigate = useNavigate();

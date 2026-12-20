@@ -60,6 +60,10 @@ globalThis.fetch = async (input, init) => {
   calls.push({ method, url, body });
   if (url === "/api/v1/auth/me") return Response.json({ id: 1, username: role, role });
   if (method === "POST" && url === "/api/v1/deployments/1/catalog-template") return exportAnswers.shift() ?? Response.json(exported);
+  if (method === "POST" && url === "/api/v1/inference-templates/import?from_deployment=1") {
+    assert.equal(new Headers(init?.headers).get("X-Template-Save-Token"), "receipt");
+    return Response.json({ ...imported, model_id: "mine/copied" });
+  }
   if (method === "POST" && url === "/api/v1/inference-templates/import") return Response.json(imported);
   throw new Error(`Unexpected request: ${method} ${url}`);
 };
@@ -143,6 +147,18 @@ test("an administrator saves the edited YAML into the catalog", async () => {
   assert.equal(upload?.body, edited);
   assert.equal(within(dialog).getByRole("link", { name: text.openTemplate }).getAttribute("href"), `/inference-templates/${exported.model_id}`);
   assert.equal((within(dialog).getByRole("button", { name: new RegExp(text.save) }) as HTMLButtonElement).disabled, true);
+});
+
+test("the running market configuration saves with its receipt and opens the private identity", async () => {
+  exportAnswers = [Response.json({ ...exported, managed: true, save_token: "receipt" })];
+  const dialog = await open();
+  const yaml = await within(dialog).findByRole("textbox", { name: text.yaml });
+  assert.ok((yaml as HTMLTextAreaElement).readOnly);
+  assert.equal(within(dialog).queryByRole("button", { name: new RegExp(text.download) }), null);
+  fireEvent.click(within(dialog).getByRole("button", { name: new RegExp(text.save) }));
+  const link = await within(dialog).findByRole("link", { name: text.openTemplate });
+  assert.equal(link.getAttribute("href"), "/inference-templates/mine/copied");
+  assert.equal(calls.find(call => call.url.includes("?from_deployment=1"))?.body, exported.yaml);
 });
 
 test("a user who is not an administrator can download but not save", async () => {

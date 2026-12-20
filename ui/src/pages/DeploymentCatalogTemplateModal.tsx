@@ -44,6 +44,7 @@ export default function DeploymentCatalogTemplateModal({ deploymentID, onClose }
   const [keepEnv, setKeepEnv] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [savedModel, setSavedModel] = useState<string>();
   const [savedYAML, setSavedYAML] = useState<string>();
   const saved = savedYAML !== undefined && savedYAML === yaml;
   const generation = useRef(0);
@@ -76,6 +77,7 @@ export default function DeploymentCatalogTemplateModal({ deploymentID, onClose }
       setExported(answer);
       setYAML(answer.yaml);
       setSavedYAML(undefined);
+      setSavedModel(undefined);
     } catch (reason) {
       if (generation.current !== current) return;
       setExported(undefined);
@@ -104,9 +106,13 @@ export default function DeploymentCatalogTemplateModal({ deploymentID, onClose }
     setSaving(true);
     setSaveError("");
     try {
-      await api.importInferenceTemplates(templateFile(exported, submittedYAML), false);
+      const file = templateFile(exported, submittedYAML);
+      const result = exported.managed
+        ? await api.saveDeploymentCopy(deploymentID, file, exported.save_token ?? "")
+        : await api.importInferenceTemplates(file, false);
       if (generation.current !== current) return;
       setSavedYAML(submittedYAML);
+      setSavedModel(result?.model_id ?? (yamlModelID(submittedYAML) === exported.model_id ? exported.model_id : undefined));
       message.success(t("catalogTemplate.saved"));
     } catch (reason) {
       if (generation.current !== current) return;
@@ -127,9 +133,9 @@ export default function DeploymentCatalogTemplateModal({ deploymentID, onClose }
   );
 
   const footer = !loading && exported ? [
-    <Button key="download" icon={<DownloadOutlined />} onClick={download}>{t(exported.package_base64 ? "catalogTemplate.downloadPackage" : "catalogTemplate.download")}</Button>,
+    !exported.managed && <Button key="download" icon={<DownloadOutlined />} onClick={download}>{t(exported.package_base64 ? "catalogTemplate.downloadPackage" : "catalogTemplate.download")}</Button>,
     <Button key="evidence" icon={<CopyOutlined />} onClick={() => void copy(exported.evidence, { success: t("catalogTemplate.evidenceCopied") })}>{t("catalogTemplate.copyEvidence")}</Button>,
-    isAdmin && <Button key="save" type="primary" icon={<SaveOutlined />} loading={saving} disabled={!exported.saveable || saved} onClick={() => void save()}>{t("catalogTemplate.save")}</Button>,
+    isAdmin && <Button key="save" type="primary" icon={<SaveOutlined />} loading={saving} disabled={!exported.saveable || saved || (exported.managed && !exported.save_token)} onClick={() => void save()}>{t("catalogTemplate.save")}</Button>,
   ].filter(Boolean) : [<Button key="close" onClick={onClose}>{t("catalogTemplate.close")}</Button>];
 
   return (
@@ -167,13 +173,13 @@ export default function DeploymentCatalogTemplateModal({ deploymentID, onClose }
             <Button size="small" icon={<ReloadOutlined />} onClick={() => void run(keepEnv)}>{t("catalogTemplate.rebuild")}</Button>
           </Space>
         </section>}
-        {exported.package_base64 ? <>
-          <p className="text-fg-muted">{t("catalogTemplate.packaged")}</p>
+        {exported.managed || exported.package_base64 ? <>
+          <p className="text-fg-muted">{t(exported.managed ? "catalogTemplate.managed" : "catalogTemplate.packaged")}</p>
           <Textarea aria-label={t("catalogTemplate.yaml")} value={yaml} readOnly rows={12} className="font-mono" />
         </> : editor}
         {!isAdmin && <Typography.Text type="secondary">{t("catalogTemplate.saveNeedsAdmin")}</Typography.Text>}
         {saveError && <Alert type="error" showIcon message={t("catalogTemplate.saveFailed")} description={saveError} />}
-        {saved && <Alert type="success" showIcon message={<Link to={yamlModelID(savedYAML) === exported.model_id ? `/inference-templates/${exported.model_id.split("/").map(encodeURIComponent).join("/")}` : "/inference-templates"}>{t("catalogTemplate.openTemplate")}</Link>} />}
+        {saved && <Alert type="success" showIcon message={<Link to={savedModel ? `/inference-templates/${savedModel.split("/").map(encodeURIComponent).join("/")}` : "/inference-templates"}>{t("catalogTemplate.openTemplate")}</Link>} />}
       </Space>}
     </Modal>
   );
