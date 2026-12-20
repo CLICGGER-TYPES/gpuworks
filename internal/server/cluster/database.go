@@ -162,6 +162,16 @@ func (d *Database) NodeLeader() NodeLeader {
 	return d.leadership.state()
 }
 
+// WatchNodeLeader returns the current NodeLeader snapshot and a channel that
+// closes on the next leadership Epoch advance. A database without a node of
+// its own returns (NodeLeader{Known: true}, nil).
+func (d *Database) WatchNodeLeader() (NodeLeader, <-chan struct{}) {
+	if d == nil {
+		return NodeLeader{Known: true}, nil
+	}
+	return d.leadership.stateAndWatch()
+}
+
 // LocalLeadership reports whether this member's own database node currently
 // leads and how many leadership losses it has seen, from its role records and
 // periodic local queries; it does no I/O. A database without a node of its

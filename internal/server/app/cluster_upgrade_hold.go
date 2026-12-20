@@ -323,17 +323,27 @@ func (f *memberForward) refusePublic(w http.ResponseWriter, r *http.Request, rea
 }
 
 // routeReadyForReopening is the forwarder's half of rule 3's clear: true on
-// a member that does not forward (no member route, or it leads by a fresh
-// observation); otherwise its verdict on the leader it observes exists,
-// counts no failure, is not down, and was last counted by this generation's
-// own probe. This is stricter than readiness, for which no verdict yet is
-// reachable (ADR 0106 decision 3), and a member with no fresh observation
-// forwards nowhere and is not ready. A verdict a rebuilt generation carried
-// over keeps a route that is down closed, but does not reopen it: the stack
-// that reopens has not had an answer through the route yet (GWKS-969).
+// a member that does not forward (no member route configured, or it leads by
+// a fresh observation); otherwise its route must be serving and its verdict on
+// the leader it observes must exist, count no failure, not be down, and have
+// been last counted by this generation's own probe. A member configured for
+// the member route whose ServeMemberSessions has not registered its server yet
+// (or already stopped) is not ready, not "not forwarding" (GWKS-971). This is
+// stricter than readiness, for which no verdict yet is reachable (ADR 0106
+// decision 3), and a member with no fresh observation forwards nowhere and is
+// not ready. A verdict a rebuilt generation carried over keeps a route that is
+// down closed, but does not reopen it: the stack that reopens has not had an
+// answer through the route yet (GWKS-969).
 func (f *memberForward) routeReadyForReopening() bool {
-	if !f.routed() {
+	f.mu.Lock()
+	configured := f.id != 0 && f.peerTLS != nil
+	serving := f.server != nil
+	f.mu.Unlock()
+	if !configured {
 		return true
+	}
+	if !serving {
+		return false
 	}
 	leader, known := f.observedLeader()
 	if !known {

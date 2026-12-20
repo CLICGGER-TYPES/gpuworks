@@ -200,36 +200,41 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 	openLeader := func(ctx context.Context) (*client.Client, error) {
 		return client.FindLeader(ctx, members, client.WithDialFunc(dial), client.WithLogFunc(leaderLog))
 	}
+	leaderCallSem := make(chan struct{}, maxInflightConnects)
 	db.leader = func(ctx context.Context) (Member, error) {
-		c, err := openLeader(ctx)
-		if err != nil {
-			return Member{}, err
-		}
-		defer c.Close()
-		leader, err := c.Leader(ctx)
-		if err != nil {
-			return Member{}, err
-		}
-		if leader == nil {
-			return Member{}, errors.New("database has no leader")
-		}
-		return Member{ID: leader.ID, Address: leader.Address, Role: leader.Role.String()}, nil
+		return boundLeaderClientCall(ctx, clusterStop, leaderCallSem, func(search context.Context) (Member, error) {
+			c, err := openLeader(search)
+			if err != nil {
+				return Member{}, err
+			}
+			defer c.Close()
+			leader, err := c.Leader(search)
+			if err != nil {
+				return Member{}, err
+			}
+			if leader == nil {
+				return Member{}, errors.New("database has no leader")
+			}
+			return Member{ID: leader.ID, Address: leader.Address, Role: leader.Role.String()}, nil
+		})
 	}
 	db.members = func(ctx context.Context) ([]Member, error) {
-		c, err := openLeader(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer c.Close()
-		listed, err := c.Cluster(ctx)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]Member, 0, len(listed))
-		for _, m := range listed {
-			out = append(out, Member{ID: m.ID, Address: m.Address, Role: m.Role.String()})
-		}
-		return out, nil
+		return boundLeaderClientCall(ctx, clusterStop, leaderCallSem, func(search context.Context) ([]Member, error) {
+			c, err := openLeader(search)
+			if err != nil {
+				return nil, err
+			}
+			defer c.Close()
+			listed, err := c.Cluster(search)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]Member, 0, len(listed))
+			for _, m := range listed {
+				out = append(out, Member{ID: m.ID, Address: m.Address, Role: m.Role.String()})
+			}
+			return out, nil
+		})
 	}
 	db.ready = func(ctx context.Context) error {
 		if err := waitDatabase(ctx, normal); err != nil {
@@ -241,15 +246,18 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 		return waitJoined(ctx, cfg.Dir)
 	}
 	db.transfer = func(ctx context.Context, id uint64) error {
-		c, err := openLeader(ctx)
-		if err != nil {
-			return err
-		}
-		defer c.Close()
-		err = c.Transfer(ctx, id)
-		if err == nil {
-			process.leadership.requestLeaderQuery()
-		}
+		_, err := boundLeaderClientCall(ctx, clusterStop, leaderCallSem, func(search context.Context) (struct{}, error) {
+			c, err := openLeader(search)
+			if err != nil {
+				return struct{}{}, err
+			}
+			defer c.Close()
+			err = c.Transfer(search, id)
+			if err == nil {
+				process.leadership.requestLeaderQuery()
+			}
+			return struct{}{}, err
+		})
 		return err
 	}
 	db.remove = func(ctx context.Context, id uint64) error {

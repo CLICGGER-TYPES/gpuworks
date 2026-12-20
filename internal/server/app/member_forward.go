@@ -213,50 +213,11 @@ func (f *memberForward) SetMemberRoute(memberID uint64, addr string) {
 // ServeMemberSessions serves what other members forward until the listener
 // closes, and observes the leader meanwhile.
 func (f *memberForward) ServeMemberSessions(ln net.Listener) error {
-	f.mu.Lock()
-	if f.serverTLS == nil || f.server != nil {
-		f.mu.Unlock()
-		return errors.New("member route is not configured, or is already served")
+	serve, err := f.prepareMemberSessions(ln)
+	if err != nil {
+		return err
 	}
-	ctx, stop := context.WithCancel(context.Background())
-	server := &http.Server{
-		Handler:           http.HandlerFunc(f.serveForwarded),
-		ReadHeaderTimeout: 15 * time.Second,
-		ConnContext:       memberRouteConnContext,
-		// HTTP/2 cannot hand a connection over to an upgrade.
-		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
-	}
-	f.server, f.stop, f.done = server, stop, make(chan struct{})
-	config, done := f.serverTLS, f.done
-	f.mu.Unlock()
-	var loops sync.WaitGroup
-	loops.Go(func() { f.observeLeader(ctx) })
-	loops.Go(func() { f.followMembership(ctx) })
-	if !f.withoutReach {
-		loops.Go(func() { f.probeLeaderRoute(ctx) })
-	}
-	if f.readiness.begin() {
-		loops.Go(func() { f.readiness.run(ctx) })
-	}
-	go func() {
-		defer close(done)
-		loops.Wait()
-	}()
-	routeLn := memberRouteListener{Listener: ln, log: func(err error) {
-		if f.log != nil {
-			f.log.Warn("member route connection refused: its socket could not take the route's keepalive", "err", err)
-		}
-	}}
-	err := server.Serve(tls.NewListener(routeLn, config))
-	// The loops end with the route, also when it stops without
-	// CloseMemberSessions (a listener closed before this call took the
-	// server): they write the member's shared verdicts, and a loop left
-	// running would probe beside the next generation's.
-	stop()
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
-	}
-	return err
+	return serve()
 }
 
 // CloseMemberSessions stops serving forwarded requests. Requests in flight

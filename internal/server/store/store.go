@@ -160,7 +160,8 @@ type storeState struct {
 	presentedDatabaseCertificate func(context.Context) (*x509.Certificate, error)
 	// nodeLeader is what the replicated database's own node says about its
 	// leader; nil on a store without one.
-	nodeLeader func() cluster.NodeLeader
+	nodeLeader      func() cluster.NodeLeader
+	nodeLeaderWatch func() (cluster.NodeLeader, <-chan struct{})
 	// localLeadership is what the replicated database's own node says about
 	// whether it leads and how many leadership losses it has seen; nil on a
 	// store without one.

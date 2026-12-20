@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
 	"gpuworks.ai/gpuworks/internal/server/clustergeneration"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -83,7 +84,8 @@ type materialEligibility struct {
 	peerRecheck chan struct{}
 	// upgrade is told whether each renewal was blocked by a cluster upgrade
 	// (material_upgrade_block.go); nil tells nobody.
-	upgrade *clusterUpgradeHold
+	upgrade     *clusterUpgradeHold
+	leaderWatch func() (cluster.NodeLeader, <-chan struct{})
 }
 
 func newMaterialEligibility(now func() time.Time, prove func(context.Context) (bool, error), interval time.Duration) *materialEligibility {
@@ -545,6 +547,7 @@ func (e *materialEligibility) Run(ctx context.Context) {
 	ticker := time.NewTicker(e.interval)
 	defer ticker.Stop()
 	for {
+		beforeLeader, _ := e.watchLeader()
 		ready, err := e.Reprove(ctx)
 		if ready && err == nil {
 			// A slow success can leave an old tick pending. Rest only inside
@@ -566,10 +569,8 @@ func (e *materialEligibility) Run(ctx context.Context) {
 		if !e.Eligible() {
 			ticker.Reset(e.interval)
 		}
-		select {
-		case <-ctx.Done():
+		if !e.waitRetry(ctx, ticker.C, beforeLeader) {
 			return
-		case <-ticker.C:
 		}
 	}
 }

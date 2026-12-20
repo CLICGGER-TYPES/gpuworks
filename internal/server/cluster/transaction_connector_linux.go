@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
-	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -44,19 +43,6 @@ func openTransactionSQLWithStop(connector driver.Connector, admission bool, stop
 	}
 	return sql.OpenDB(owner)
 }
-
-// notSent marks err as a wait for a leader the stop gave up.
-func notSent(err error) error {
-	return fmt.Errorf("%w: %w", ErrStopNotSent, err)
-}
-
-// errSearchAbandoned is what a leader search the stop gave up while the
-// client was still searching returns; the client's call finishes on its own.
-var errSearchAbandoned = errors.New("leader search given up while the database client was still searching")
-
-// errSearchNotBegun is why a leader search the stop had already given up
-// before it began made no attempt.
-var errSearchNotBegun = errors.New("no leader search made: the stop already found no database leader")
 
 // errWriterQueue is what a write cut in the writer admission queue was
 // waiting for.

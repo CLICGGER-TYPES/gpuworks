@@ -80,6 +80,25 @@ func (s *Store) DatabaseNodeLeader() cluster.NodeLeader {
 	return s.nodeLeader()
 }
 
+// SetDatabaseNodeLeaderWatch installs the source WatchDatabaseNodeLeader reads,
+// beside SetDatabaseNodeLeader.
+func (s *Store) SetDatabaseNodeLeaderWatch(watch func() (cluster.NodeLeader, <-chan struct{})) {
+	if watch == nil || s == nil || s.storeState == nil {
+		return
+	}
+	s.nodeLeaderWatch = watch
+}
+
+// WatchDatabaseNodeLeader returns the current database node leader snapshot and
+// a channel closed on the next leadership Epoch advance; a store without a node
+// of its own returns (NodeLeader{Known: true}, nil).
+func (s *Store) WatchDatabaseNodeLeader() (cluster.NodeLeader, <-chan struct{}) {
+	if s == nil || s.storeState == nil || s.nodeLeaderWatch == nil {
+		return cluster.NodeLeader{Known: true}, nil
+	}
+	return s.nodeLeaderWatch()
+}
+
 // SetDatabaseLocalLeadership installs the source DatabaseLocalLeadership
 // reads, beside SetDatabaseNodeLeader.
 func (s *Store) SetDatabaseLocalLeadership(local func() cluster.LocalLeadership) {

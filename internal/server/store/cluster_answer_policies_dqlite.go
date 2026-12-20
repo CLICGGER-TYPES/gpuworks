@@ -34,12 +34,15 @@ var (
 		Joined:       EveryBranchAlone,
 	}
 
-	// ProofReadUnanswered: a database read the proof could not start. A
-	// failure response of the database stays a verdict: a refusal raised
-	// inside a statement arrives the same way. A join is not split: one of
-	// these causes anywhere in it is enough, also next to a refusal. Kept
-	// as it was; to tighten with ProofUnanswered.
-	ProofReadUnanswered = AnswerPolicy{NoAnswer: CauseNoLeader | CauseObservationTimeout}
+	// ProofReadUnanswered: a database read the proof could not complete because
+	// the database had no leader, changed leader, or was briefly busy or
+	// interrupted. A generic database failure response stays a verdict: a
+	// refusal raised inside a statement arrives the same way (GWKS-966).
+	ProofReadUnanswered = AnswerPolicy{
+		NoAnswer:     CauseNoLeader | CauseObservationTimeout | CauseInterrupted | CauseWriterBusy | CauseMembershipChanged,
+		NoAnswerLeaf: CauseEOF,
+		Verdict:      CauseRefused | CauseNoRow,
+	}
 
 	// ProofClusterLost: the proof lost its context, its database connection
 	// or the peer it was reading from.
@@ -84,12 +87,18 @@ var (
 	}
 
 	// ReplicationUndecided: a replication pass that carries no verdict on
-	// the member's material. The caller's cancellation is not undecided. A
-	// joined error is never undecided here; the caller asks about each
-	// branch.
+	// the member's material. The caller's cancellation, a refusal, and a
+	// missing row are not undecided. Transient leader-loss and failover
+	// database failures (interrupted/busy statements, lost connections,
+	// EOF/UnexpectedEOF, membership view shifts) stay undecided so a
+	// background check during leader failover does not close business
+	// admission or cancel an in-flight proof (GWKS-966). A joined error is
+	// never undecided here; the caller asks about each branch.
 	ReplicationUndecided = AnswerPolicy{
-		NoAnswer:     CauseNoLeader | CauseObservationTimeout | CauseBadConn | CauseNoMajority,
-		NoAnswerLeaf: CauseDeadline,
+		NoAnswer:     CauseNoLeader | CauseObservationTimeout | CauseBadConn | CauseNoMajority | CauseInterrupted | CauseWriterBusy | CauseMembershipChanged | CauseLostConnection,
+		NoAnswerLeaf: CauseDeadline | CauseEOF | CauseUnexpectedEOF,
+		UnlessFile:   CauseLostConnection,
+		Verdict:      CauseRefused | CauseNoRow | CauseCanceled,
 		Joined:       NotJoined,
 	}
 

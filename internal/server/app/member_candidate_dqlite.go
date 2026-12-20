@@ -26,6 +26,9 @@ func newCandidateMaterialEligibility(a *App) *materialEligibility {
 	// An unanswered renewal carries admission over only while the peers
 	// still answer this member (ADR 0109 decision 11).
 	eligibility.setPeerContact(a.peersAnswer(time.Now, processMaterialProofTiming().interval))
+	if a != nil && a.store != nil {
+		eligibility.setLeaderWatch(a.store.WatchDatabaseNodeLeader)
+	}
 	return eligibility
 }
 
