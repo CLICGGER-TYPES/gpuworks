@@ -151,34 +151,52 @@ ADR 0071 已经承诺了审计：限制覆盖「持久化、审计」（决策 1
 2. `store.Audit`、`recordAudit` 与请求内的记号；api 从 `identity`、路由动作、请求 id、客户端地址与凭证引用构造它的辅助函数；地址取自 `auth.ProxyTrust.ClientAddr` 与 `auth.PeerAddr`，凭证引用取自 `identity.credentialRef`，与访问日志相同（终端会话的 `ClientIP` 仍记 socket 对端，hub 的 `agentRemote` 不变）；测试：经 `TrustedProxies` 里列出的代理的请求记下转发来的客户端地址并在 `peer_addr` 记代理，经没有列出的代理的请求记 socket 对端、忽略它送来的转发头，直连的请求 `peer_addr` 为空，租户范围的读取不带 `peer_addr`；一次写入的 `credential_ref` 等于它的会话的 `auth.sign_in` 事件的，平台令牌与 API key 的引用是各自的前缀，事件的 `client_addr`、`peer_addr` 与 `credential_ref` 等于同一请求的访问日志行的 `client_addr`、`peer_addr` 与 `credential`，任何一列都不出现令牌或令牌哈希；审计中间件的写入器经 `productErrorNoter` 拿到产品码，访问日志照样在请求行上记下它；请求 id 跨重启唯一（两次启动的 id 不重复）；`on_behalf_of` 的取值。
 3. 逐路由覆盖：按路由组给管理写入的 Store 方法与服务包加上 `store.Audit`；契约测试 `TestEveryWriteRouteAppendsAuditEvent` 与封闭清单 `auditAfterEffect`、`auditNoEffect`（每条写明理由）；预算 `audit_routes_pending` 登记进 `scripts/arch-constraints.txt`，只减不增，到 0 为止；`host.accounts` 各操作（含 ADR 0100 的锁定与解锁）带上 `store.Audit`，契约测试 `TestHostAccountOperationsAppendAuditEvents`；永不记录的事实由测试守住：路由覆盖测试在请求体、查询串与请求头里放一个哨兵值，`host.accounts` 的测试用一个哨兵 subject，断言它不出现在任何一行的任何一列里，也不出现在导出里；按 `CLAUDE.md` 的规模规则加一个机群 churn 用例（`GPUWORKS_FLEET_NODES=200`，调度中心的自动化作用于大量部署），对比带审计与不带审计时 server 的 CPU 秒数。
 4. 拒绝与失败：中间件、有上限的队列、按操作者限速、指标 `gpuworks_audit_dropped_total`；账号事件与 `system` 事件；补记路由级事件的测试。
-5. 保留期：`audit_days`、修剪（分批、上下文结束即停、读走读连接池的测试）与每批的锚点行、保留状态里的行数与大小；契约测试证明修剪之后从最新锚点的校验照样通过，删掉或改掉锚点、或者删掉锚点之后剩下的第一行，都会被发现。
-6. 读取面：租户句柄与 `AuditEventsAcrossTenants`；`GET /api/v1/audit-events`，路由清单黄金文件，字面 wire JSON 的 DTO 测试，覆盖平台管理员、租户管理员、成员（403）、匿名（401）、参数校验、405；控制台的审计页（只展示 server 下发的字段与可用的过滤）；总线主题 `audit_event` 与 `AuditEventChangeOf`；`Host.AuditEvents`、`Host.AuditEventsAcrossTenants` 与 `WriteAudited`，`internal/testenv/extmodule` 的契约测试（不是自己的前缀、没有授予的跨租户读取都被拒绝，租户范围的读取不带链的列，游标不透露 `id`，没有 `audit.read` 的调用方被拒绝）。插件包的 `POST /host/v1/audit` 与 `GET /host/v1/audit` 等第一个要用它的包，届时加对假插件进程的契约测试（另含过期的请求 id）。校验与导出：`gpuworks audit verify`（SQLite 构建上 server 停着与运行时各测一次，副本库构建上 server 运行时由 `server.lock` 拒绝；输出含最旧的剩余行与最新锚点的 `at`）、`POST /api/v1/audit-events/verify`（只给平台管理员，租户管理员 403，分段与游标）、`GET /api/v1/audit-events/export`（平台管理员的导出交给一个独立实现的校验器能通过，跨两段导出首尾相接；租户管理员的列表与导出只含本租户、不带链的列；每次导出与校验各记一条事件）。
-7. 文档：`docs/reference/api.md`（按 2026-12-20 修订，核心不直接暴露 HTTP 审计路由，文档改记核心宿主契约与 `audit` 标记）、`docs/how-to/upgrade-and-compatibility.md` 的升级说明写明启用的构建上的行为变化（每个管理写入多一条插入、审计插入失败时写入失败、`audit` 标记拒绝降级到不认识它的发布或未启用审计的构建）、`docs/dev/extensions.md`（`app.AuditStoreUser`、`ExtensionTables.WriteAudited`、`Host.AppendAudit`、`Host.AuditEvents*`、`Host.VerifyAuditChain`、`Host.ExportAuditEvents`、`Host.AuditRetention`/`SetAuditRetention`、`cli.Env.ReadMaintenanceStore`）、`plugin-protocol.md`（保留 id 清单更新）；导出格式与规范编码写进参考文档；新码 `AUDIT_ACTION_NOT_OWNED`、`AUDIT_REQUEST_UNKNOWN`、`AUDIT_CHAIN_BROKEN`、`AUDIT_REQUIRED` 的 en/zh 文案；`CONTEXT.md` 的术语。
+5. 保留期：独立设置键 `store.SettingAuditRetentionDays`（`"audit_retention_days"`，不改写社区 `store.SettingDataRetention` 与 `GET /api/v1/data-retention/status`）、仅 leader 运行的 `runUsageMaintenance` 修剪（分批、上下文结束即停、读走读连接池的测试）与每批的锚点行、`Host.AuditRetention` / `Host.SetAuditRetention`（含行数与估算大小）；契约测试证明修剪之后从最新锚点的校验照样通过，删掉或改掉锚点、或者删掉锚点之后剩下的第一行，都会被发现。
+6. 读取面、宿主契约与离线校验：租户句柄与 `AuditEventsAcrossTenants`；总线主题 `audit_event` 与 `AuditEventChangeOf`；编译模块宿主接口 `Host.AuditEvents`（租户范围倒序分页，剥离链列与 `peer_addr`，`auth.Secretbox` 加密游标）、`Host.QueryAuditEventsPlatform`（平台管理员倒序分页，支持全部租户或 `tenant_id`，支持 `client_addr`/`credential_ref` 过滤并含 `peer_addr`）、`Host.AuditEventsAcrossTenants`（跨租户按 `id` 升序分页，带链列）、`Host.VerifyAuditChain`、`Host.ExportAuditEvents`（平台管理员导出交给独立校验器通过且相邻两段首尾相接；租户管理员导出仅含本租户且不含链列与 `peer_addr`）、`ExtensionTables.WriteAudited`、`Host.AppendAudit` 以及 `api.RouteSpec` 受控审计豁免；在 `internal/testenv/extmodule` 的契约测试中覆盖非自有前缀拒绝、未授予跨租户读拒绝、无 `audit.read`/`audit.verify` 拒绝、自审计去重（含 `VerifyAuditChain` 返回 `broken` 时记 `failed` 且不补写重复 2xx `ok` 事件）。离线维护接口 `cli.Env.ReadMaintenanceStore` 与 `(*store.Store).VerifyAuditChain`（单机 SQLite 停机与运行中各测一次，单机副本库运行中按 ADR 0107 由 `server.lock` 拒绝，输出含最旧剩余行与最新锚点的 `at`）。插件包的 `POST /host/v1/audit` 与 `GET /host/v1/audit` 等第一个要用它的包，届时加对假插件进程的契约测试（另含过期的请求 id）。
+7. 文档：`docs/reference/api.md`（按 2026-12-20 修订，核心不直接暴露 HTTP 审计路由，文档改记核心宿主契约与 `audit` 标记）、`docs/how-to/upgrade-and-compatibility.md` 的升级说明写明启用的构建上的行为变化（每个管理写入多一条插入、审计插入失败时写入失败、`audit` 标记拒绝降级到不认识它的发布或未启用审计的构建）、`docs/dev/extensions.md`（`app.AuditStoreUser`、`ExtensionTables.WriteAudited`、`Host.AppendAudit`、`Host.AuditEvents`、`Host.QueryAuditEventsPlatform`、`Host.AuditEventsAcrossTenants`、`Host.VerifyAuditChain`、`Host.ExportAuditEvents`、`Host.AuditRetention`/`SetAuditRetention`、`api.RouteSpec` 审计豁免、`cli.Env.ReadMaintenanceStore`）、`plugin-protocol.md`（保留 id 清单更新）；导出格式与规范编码写进参考文档；新码 `AUDIT_ACTION_NOT_OWNED`、`AUDIT_REQUEST_UNKNOWN`、`AUDIT_CHAIN_BROKEN`、`AUDIT_REQUIRED` 的 en/zh 文案；`CONTEXT.md` 的术语。
 
 ## 修订（2026-12-20）：由编译模块按需启用的核心审计底座
 
-按 2026-12-20 产品边界决定，本 ADR 保持核心同事务写入、全局 SHA-256 哈希链、租户隔离与机密防泄漏的全部机制，但将其产品暴露面修订为 **仅由编译模块（T1）在单独构建的 server 中按需激活的内核底座**（修订原决策 1、5、6、7、10 及「扩展等级」）：
+按 2026-12-20 产品边界决定，本 ADR 保持核心同事务写入、全局 SHA-256 哈希链、租户隔离与机密防泄漏的全部机制，但将其产品暴露面修订为 **仅由编译模块（T1）在单独构建的 server 中按需激活的内核底座**（修订原决策 1、3、4、5、6、7、10 及「扩展等级」）：
 
-1. **社区零值构建保持惰性，不暴露开关与产品面**：
+1. **社区零值构建保持惰性，不暴露开关与产品面，并明确定义 `AUDIT_REQUIRED`**：
    - 社区构建（`cli.Options{}` 零值，无编译模块）不启用审计：不执行 `audit_events` 迁移、不写入核心标记 `audit=1`、不挂载 `/api/v1/audit-events*` 路由、不提供 `gpuworks audit verify` 子命令、不在控制台显示审计页面、也不提供配置文件或命令行开关。
    - 在 `app.Module` 上新增编译期可选接口 `app.AuditStoreUser`（与 `app.Migrator` 同级），由 `app.AuditEnabled(ext)` 在 `store.Open` 阶段静态判定并传入 `store.OpenOptions.Audit`；只有在编译进实现了该接口的模块时，核心才迁移 `audit_events`、写入核心标记 `audit=1`、在核心写事务中执行 `recordAudit`、启动拒绝/失败有界队列并在 leader 上执行保留期修剪。
-   - **Fail-closed 启动守卫**：在 `store.Open`、`OpenRuntimeWith`、`OpenMaintenance` 与 `AdoptExtensionSchemas` 中，若库内已存在核心标记 `audit=1` 而当前构建 `auditEnabled == false`，直接拒绝启动，绝不静默跳过审计写入。
+   - **Fail-closed 启动守卫与 `AUDIT_REQUIRED` 产品码（ADR 0067）**：
+     - 产品码 `AUDIT_REQUIRED` 带类型化参数 `{"marker": "audit", "stored_version": <int>}`。
+     - 与 `PLUGIN_STATE_TOO_NEW` 的语义分工：当构建不认识 `audit` 标记或所支持的 `audit` 标记版本低于库内版本（`stored_version > supported_version`）时，返回 `PLUGIN_STATE_TOO_NEW`；当构建认识 `audit` 标记但当前构建未启用审计（`auditEnabled == false`）而库内存在 `audit >= 1` 时，返回 `AUDIT_REQUIRED`，明确指示该数据库必须由启用审计的构建打开，绝不静默跳过审计写入。
+     - 统一触发点：`store.Open`、`OpenRuntimeWith`、`OpenMaintenance`、`AdoptExtensionSchemas`、`compat.CheckStartup` 与 `gpuworks plugin compat`。
 
-2. **可选核心表接入全部单源迁移与集群升级路径**：
-   - 将可选核心审计 schema 的版本与摘要纳入 `store/cluster_upgrade.go`（`positionOf`、`begin`、`migrate`、`ClusterUpgradeStatus`）、`store/migration_markers.go`（`SchemaInventoryOf`）、`store/runtime_options.go`（`AdoptExtensionSchemas`）、`store/runtime_conversion_dqlite.go`（`ConvertRuntimeSQLite` / `OpenRuntimeForMigration`）以及 `store/migration_snapshot.go`（进程级空库快照缓存按 `auditEnabled` 分桶），确保单机迁移、SQLite 转副本库与三节点滚动升级都能准确识别增量与回滚边界，并为核心审计迁移步序配齐只增不改契约测试。
+2. **可选核心表与标记接入全部单源迁移、集群升级、恢复、兼容性与 CLI 路径**：
+   - 将 `auditEnabled` 参数化接入全部 schema 盘点、升级、恢复与转换路径：
+     - **集群与已加入成员 schema 检查**：`store/cluster_upgrade.go`（`positionOf`、`begin`、`migrate`、`pendingSchemaMigrations`、`ClusterUpgradeStatus`）、`store/cluster_compatibility.go`（`checkCurrentSchema`）、`store/closed_cluster_discovery.go`（`classifyJoinedSchemaClass`）、`store/cluster_upgrade_session_dqlite.go` 与 `app/joined_classification.go`（`SetClusterUpgradeExtensions`）、`store/single_member_observation_dqlite.go` 与 `app/single_member_observation.go`（`SingleMemberObservation`）、`store/migration_markers.go`（`SchemaInventoryOf`）、`store/runtime_options.go`（`AdoptExtensionSchemas`）；
+     - **备份恢复与 SQLite 转换**：`store/restore_image.go`（`validateRestoreImageMigrations`）、`store/runtime_conversion_dqlite.go`（`InspectRuntimeSQLite`、`ConvertRuntimeSQLite`、`OpenRuntimeForMigration`）、`store/import_runtime_dqlite.go`（`ImportRuntimeSQLite`）、`store/migration_snapshot.go`（进程级空库快照缓存按 `auditEnabled` 分桶）；
+     - **兼容性与降级守卫**：`compat.CoreMarkers()`、`compat.CheckStartup()` 与 `gpuworks plugin compat` 参数化 `auditEnabled`（避免社区构建对 `audit=1` 库误报 `OK()` 而 `store.Open` fail-closed；按第 1 条区分报告 `AUDIT_REQUIRED` 与 `PLUGIN_STATE_TOO_NEW`）；`datafloor.CheckRelease()` 在库内存在 `audit >= 1` 时拒绝降级到 `< v26.12.0` 的发布；
+     - **CLI 迁移盘点**：`gpuworks database-migrations` 与兼容命令 `gpuworks database-migration` 均按 `auditEnabled` 输出一致的核心迁移步序与最高版本号。
+   - 为核心审计迁移步序配齐只增不改契约测试，确保单机迁移、备份恢复、SQLite 转副本库与三节点滚动升级都能准确识别增量与回滚边界。
 
-3. **保留期策略与仅 leader 修剪（修订决策 6）**：
-   - 核心不强行修改社区 `PUT /api/v1/data-retention` 的请求体与全必填校验，保留天数（默认 180 天，硬边界 30–1825 天）改为由核心持久化并通过宿主方法 `Host.AuditRetention` / `Host.SetAuditRetention` 供编译模块读写。
+3. **保留期键隔离与仅 leader 修剪（修订决策 6）**：
+   - 保留天数（默认 180 天，硬边界 30–1825 天）持久化在独立设置键 `store.SettingAuditRetentionDays`（`"audit_retention_days"`），绝不混入 `store.SettingDataRetention` JSON（避免社区 `PUT /api/v1/data-retention` 整对象覆写时误覆盖 `audit_days`），并同 `SettingDataRetention` 一样禁止经通用设置接口直接读写。
+   - 社区 `PUT /api/v1/data-retention` 与 `GET /api/v1/data-retention/status` 保持原样零变化；审计保留天数以及 `audit_events` 表的行数与估算大小由 `Host.AuditRetention` / `Host.SetAuditRetention` 向编译模块提供。
    - 分批修剪（每批至多 200 行、读走读连接池、同事务追加 `audit.trim` 锚点行）严格挂在仅 leader 运行的 `runUsageMaintenance`（`o.usageKick` / `o.term`），绝不挂到每成员运行的 `o.kick`。
 
-4. **T1 编译模块宿主契约与只读离线取证（修订决策 5、7、10）**：
-   - 面向编译模块暴露并由 `internal/testenv/extmodule` 契约测试守卫：`ExtensionTables.WriteAudited`（模块表写入与 `audit_events` 同事务原子提交）、`Host.AppendAudit`（供无 `Host.Tables()` 或非数据库操作的模块追加扩展审计事件）、`Host.AuditEvents`（租户范围读，剥离链列与 `peer_addr`，`auth.Secretbox` 加密游标）、`Host.AuditEventsAcrossTenants`（跨租户按 `id` 升序分页读，带链列）、`Host.VerifyAuditChain`、`Host.ExportAuditEvents`、`Host.AuditRetention` / `Host.SetAuditRetention`，以及总线主题 `store.AuditEventTopic` / `store.AuditEventChangeOf`。
-   - 在 `cli.Env` 新增只读维护开库辅助 `ReadMaintenanceStore`（不执行待跑迁移、不写库）与窄方法 `(*store.Store).VerifyAuditChain(...)`，供编译模块经 `cli.Options.Commands` 注册的离线校验子命令在单机 SQLite 与停机单机副本库上执行只读取证校验。
+4. **T1 编译模块宿主契约、自审计去重、路由豁免与只读离线取证（修订决策 3、5、7、10）**：
+   - **宿主读写、校验与导出契约**（均由 `internal/testenv/extmodule` 契约测试守卫）：
+     - `ExtensionTables.WriteAudited`（模块表写入与 `audit_events` 同事务原子提交）与 `Host.AppendAudit`（供无 `Host.Tables()` 或非数据库操作的模块追加扩展审计事件）；
+     - `Host.AuditEvents`：租户范围过滤与按 `(at, id)` 倒序分页读（限定调用方请求的租户、校验 `audit.read`、剥离链列与 `peer_addr`、`auth.Secretbox` 加密游标）；
+     - `Host.QueryAuditEventsPlatform`：平台管理员过滤与按 `(at, id)` 倒序分页读（限定平台管理员与 `audit.read`、支持全部租户或按 `tenant_id` 收窄、支持 `client_addr` 与 `credential_ref` 过滤并返回 `peer_addr`）；
+     - `Host.AuditEventsAcrossTenants`：特权跨租户按 `id` 升序分页读（带 `id`、`hash_version`、`prev_hash`、`hash` 链列），专供无调用请求的后台签名/外送游标追尾，不用于控制台倒序检索；
+     - `Host.ExportAuditEvents`：按 `(at, id)` 连续区间流式导出 NDJSON（同时支持平台管理员全租户含链列可独立校验导出，以及租户管理员本租户剥离链列与 `peer_addr` 导出，均校验 `audit.read`）；
+     - `Host.VerifyAuditChain`（校验 `audit.verify`，平台管理员分段校验）、`Host.AuditRetention` / `Host.SetAuditRetention`，以及总线主题 `store.AuditEventTopic` / `store.AuditEventChangeOf`。
+   - **自审计去重**：`Host.VerifyAuditChain`（包括 HTTP 200 返回 `broken: true` 时记 `audit.verify` `result=failed` `code=AUDIT_CHAIN_BROKEN`）、`Host.ExportAuditEvents`（记 `audit.read` `ok`/`failed`）与 `Host.SetAuditRetention`（记保留期变更事件）在追加核心权威审计事件后标记当前请求的 `store.Audit` 已记账，核心扩展路由中间件据此不补写重复的 2xx 兜底 `ok` 事件。
+   - **扩展路由受控审计豁免（`api.RouteSpec`）**：在 `api.RouteSpec` 新增封闭枚举字段（如 `AuditExempt`，仅接受封闭理由常量 `AuditExemptChunkedStream` 用于高频大文件分片上传、`AuditExemptReadOnlyPost` 用于只读预检/预览类 POST 路由）。命中豁免时，核心中间件跳过 2xx 路由级兜底 `ok` 事件，但仍按决策 3 记录 4xx/5xx 拒绝与失败；未声明的枚举值在路由注册与契约测试阶段拒绝，且每条豁免路由须在路由盘点测试中登记理由。
+   - **离线维护取证校验（对齐 ADR 0107 决策 2）**：在 `cli.Env` 新增只读维护开库辅助 `ReadMaintenanceStore` 与窄方法 `(*store.Store).VerifyAuditChain(...)`，供编译模块经 `cli.Options.Commands` 注册的离线校验子命令使用。在单机 SQLite 上以只读模式打开（停机或与运行中 WAL server 并存）；在单机副本库（`linux && dqlite`）上按 ADR 0107 决策 2 经 `server.lock`、运行时租约与辅助进程降权打开（运行中由 `server.lock` 拒绝）；此处「只读」指不执行待跑 schema 迁移、不写入任何业务数据（副本库打开时 dqlite 底层仍会写入 Raft 元数据）。
    - 保留扩展 ID 清单（`ReservedIDs`）纳入 ADR 0101 动作词表全部资源名以及 `auth`、`audit`，编译模块启动与插件安装共用同一份校验。
 
 5. **代码基线更新与新增路由归类（2026-12-19 核实）**：
    - 核心生产代码写事务已由原稿时的 ~195 处增至 **257 处 `Transaction(`（139 个文件）**，`/api/v1/` 非 GET 路由为 **276 条**，另加 `batch/v1.go` 的 4 条 `/v1` 写路由；逐路由覆盖通过 `audit_routes_pending` 按业务域分批清零。
-   - 将 2026-12-02 之后新增的 MFA 路由（`auth/login/mfa`、`auth/mfa/totp`、`auth/mfa/totp/enrollment`、`auth/mfa/{method}/remove`）与 `PUT /api/v1/auth/display-name` 并入 `AuditOnlyActions()`；其余尚无 `[action=...]` 的非 GET 路由（`auth/activity`、`kube/conflict`、`kube/enroll`、`slurm/enroll`、`slurm/gpu-nodes`、`notices/read`、`updates/prefetch`）在实施步骤 3 的封闭清单中逐条定性。
+   - 将 2026-12-02 之后新增的 MFA 与显示名路由并入 `AuditOnlyActions()` 并明确动作码：`auth.mfa_sign_in`（`POST /api/v1/auth/login/mfa`）、`auth.mfa_enroll_start`（`POST /api/v1/auth/mfa/totp/enrollment`）、`auth.mfa_enroll_confirm`（`POST /api/v1/auth/mfa/totp`）、`auth.mfa_remove`（`POST /api/v1/auth/mfa/{method}/remove`）与 `auth.display_name`（`PUT /api/v1/auth/display-name`）；其中 `POST /api/v1/auth/mfa/totp/enrollment` 与 `POST /api/v1/auth/mfa/totp` 须纳入哨兵防泄漏测试，确保 TOTP 密钥（`secret`）、`otpauth_uri` 与登记令牌（`token`）绝不出现在任何审计列或导出中。
+   - `POST /api/v1/auth/activity` 与 `POST /api/v1/notices/read` 已在原决策 4 定性为不审计；其余尚无 `[action=...]` 的非 GET 路由（`kube/conflict`、`kube/enroll`、`slurm/enroll`、`slurm/gpu-nodes`、`updates/prefetch`）在实施步骤 3 的封闭清单中逐条定性。
 
 6. **对 ADR 0070 与 ADR 0084 的显式取舍说明**：
    - **ADR 0084 准则 3.6**：社区零值构建行为零变化、零表与标记侵入；显式代价为核心需持续维护 ~257 处写事务的 `store.Audit` 参数与 `TestEveryWriteRouteAppendsAuditEvent` 预算以服务 T1 编译模块。
