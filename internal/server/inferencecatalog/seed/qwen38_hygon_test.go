@@ -102,13 +102,18 @@ func TestQwen38HygonProfilesRenderForTheirTarget(t *testing.T) {
 			if tc.cards == 4 {
 				if commandFlagValue(cmd, "--speculative-config.method") != "mtp" ||
 					commandFlagValue(cmd, "--speculative-config.num_speculative_tokens") != "3" ||
-					slices.Contains(cmd, "--engram-config.embedding_across_dp=true") != tc.cpuOffload ||
+					slices.Contains(cmd, "--engram-config.embedding_across_dp=true") != (tc.dp > 1) ||
+					spec.Env["VLLM_ENGINE_READY_TIMEOUT_S"] != "3600" ||
 					!slices.Contains(cmd, "--enable-mamba-fine-grained-prefix-cache") {
 					t.Errorf("missing K100_AI quantized profile settings: %v", cmd)
 				}
 				if deploy.ExpertParallelAcrossReplicas(spec.Engine, cmd, nil) != (tc.quant == "w4a8") ||
 					(dp > 1 && commandFlagValue(cmd, "--data-parallel-size") != strconv.Itoa(dp)) {
 					t.Errorf("unexpected expert or data parallelism: %v", cmd)
+				}
+				if !tc.cpuOffload && (commandFlagValue(cmd, "--max-model-len") != "32768" ||
+					commandFlagValue(cmd, "--max-num-seqs") != "2" || commandFlagValue(cmd, "--gpu-memory-utilization") != "0.85") {
+					t.Error("device-resident W4A8 needs bounded KV allocation and concurrency")
 				}
 				if !tc.cpuOffload && (!slices.Contains(cmd, "--engram-config.cpu_offload=false") ||
 					spec.Env["VLLM_HCU_PLE_PREFETCH_STREAM"] != "0") {

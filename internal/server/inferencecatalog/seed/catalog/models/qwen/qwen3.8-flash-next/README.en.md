@@ -2,7 +2,7 @@
 
 [Official SGLang recipe](https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.8-Flash-Next). Native FP8 weights (~185.5 GB), single-node 4 H200/H20 or 8 MI350X/MI355X GPUs. Uses the dedicated recipe images. NVIDIA enables native MTP; AMD uses AITER.
 
-Existing Apple GGUF and NVIDIA Strata profiles remain separate. The NVIDIA 4× H200 profile was measured on this platform (below); the AMD profile is untested. The Ascend profile uses vLLM-Ascend's experimental W8A8-MTP recipe: immutable revision `c76aa96a…`, eight 64 GiB A3 logical devices, TP8. 910B (A2) has its own single-node 4-card profiles, below. The NVIDIA/AMD FP8 recipe is not a substitute. Hygon's single-node eight-card BF16 and four-card quantized vLLM profiles follow the vendor recipes. End-to-end inference on those cards is pending. See the Hygon section below.
+Existing Apple GGUF and NVIDIA Strata profiles remain separate. The NVIDIA 4× H200 profile was measured on this platform (below); the AMD profile is untested. The Ascend profile uses vLLM-Ascend's experimental W8A8-MTP recipe: immutable revision `c76aa96a…`, eight 64 GiB A3 logical devices, TP8. 910B (A2) has its own single-node 4-card profiles, below. The NVIDIA/AMD FP8 recipe is not a substitute. The original four-card Hygon W4A8 settings were tested directly in an isolated root filesystem. GPUWorks Docker validation is pending. See the Hygon section below.
 
 The 96 GB and 141 GB H20 variants share the 4-GPU profile; admission uses the capacity reported by the node. This describes the SGLang profile; H20 inference with SGLang has not been validated on hardware.
 
@@ -220,13 +220,15 @@ All three profiles use Hygon vLLM 0.28.1 / DTK 26.10 with the original BF16 weig
 
 ## Hygon K100_AI · vLLM · Four-GPU quantized profiles
 
-**The two W4A8 profiles have been tested on hardware. W8A8 and BF16 validation is pending.** Select a profile in the UI or set `template_spec_name` in the deployment API. Both W4A8 options use the same checkpoint, so precision alone cannot distinguish them. The four-DCU profiles require a single node with four 64 GiB-class K100_AI devices. Devices reporting only K100 do not match. The DP4 W4A8 and TP4 W8A8 options follow [Hygon’s recipes](https://github.com/HYGON-AI/inference-cookbook-das/blob/78b132370c998c7bc43f31e62ad2c9a41db79f68/docs/model-deployment/vllm/qwen3.8.md). The TP4 W4A8 option uses the same vendor image.
+**Both original W4A8 profiles ran directly against the engine. GPUWorks Docker validation is pending for the current profiles.** Select a profile in the UI or set `template_spec_name` in the deployment API. Both W4A8 options use the same checkpoint, so precision alone cannot distinguish them. The four-DCU profiles require a single node with four 64 GiB-class K100_AI devices. Devices reporting only K100 do not match. The DP4 W4A8 and TP4 W8A8 options follow [Hygon’s recipes](https://github.com/HYGON-AI/inference-cookbook-das/blob/78b132370c998c7bc43f31e62ad2c9a41db79f68/docs/model-deployment/vllm/qwen3.8.md). The TP4 W4A8 option uses the same vendor image.
 
 | Profile | ModelScope checkpoint | Parallelism | GPU memory utilization setting |
 | --- | --- | --- | --- |
 | `w4a8-vllm-hygon-k100ai-dp4-ep4` | `hygon/Qwen3.8-Flash-Next-Mixed-w4a8` | TP1 + DP4 with experts sharded across four DCUs (EP4) | Engine default |
-| `w4a8-vllm-hygon-k100ai-tp4-ep4` | `hygon/Qwen3.8-Flash-Next-Mixed-w4a8` | TP4 + EP4 | Engine default |
+| `w4a8-vllm-hygon-k100ai-tp4-ep4` | `hygon/Qwen3.8-Flash-Next-Mixed-w4a8` | TP4 + EP4 | 0.85 |
 | `int8-vllm-hygon-k100ai-tp4` | `hygon/Qwen3.8-Flash-Next-Channel-INT8-w8a8` | TP4 with `--dtype bfloat16` | 0.80 |
+
+The previous TP4 configuration peaked at 64,830 of 65,520 MiB on a single 100K request. TP4 now limits each sequence to 32,768 tokens, runs at most two at a time and requires 60 GiB available per GPU. The measurements below used the previous settings. Two concurrent requests and DP4 container shared memory still need validation.
 
 The host driver must support DTK 26.10. All three four-DCU profiles use Hygon vLLM 0.28.1, Triton MoE, MTP with three draft tokens and fine-grained Mamba prefix caching. Thinking is off by default. GPUWorks adds `--enable-auto-tool-choice`, `--tool-call-parser qwen3_coder` and `--reasoning-parser qwen3` to preserve tool calling and reasoning parsing.
 
@@ -243,6 +245,6 @@ Tested on 2026-12-18 with four K100 AI DCUs (gfx928, 64 GiB each), driver `6.3.3
 | `w4a8-vllm-hygon-k100ai-dp4-ep4` | 100,000 | 200 | 1 | 84,179.966 | 26.557 | 89,465.040 |
 | `w4a8-vllm-hygon-k100ai-tp4-ep4` | 100,000 | 200 | 1 | 117,353.000 | 24.165 | 122,162.062 |
 
-`benchmark-a-fixed.py` used different random prompts for one warm-up and one timed request. Prefix caching was enabled. The vLLM prefix hit counter increased by zero during the run. TPOT is the elapsed time from the first to the last output token divided by 199. These results cover single-request performance only.
+The test used different random prompts for one warm-up and one timed request. Prefix caching was enabled. The vLLM prefix hit counter increased by zero during the run. TPOT is the elapsed time from the first to the last output token divided by 199. These results cover single-request performance only.
 
 For a 100K prompt, DP4 returned the first token sooner and completed the 200-token response sooner. TP4 had a shorter interval per generated token, with a larger model footprint of 32.60 GiB per DCU versus 27.28 GiB for DP4. Peak observed allocation on one DCU after the TP4 long prompt was about 64,830 MiB. Check available memory before serving concurrent or mixed image and text workloads.
