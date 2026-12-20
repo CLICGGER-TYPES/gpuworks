@@ -71,7 +71,7 @@ func (a *App) replicateMaterialCycleWith(
 		if canceled := ctx.Err(); canceled != nil {
 			if materialCycleHasLiveCause(err) {
 				if materialReplicationFailureInvalidates(err) {
-					a.invalidateCandidateMaterialEligibility(closeMaterialCheck)
+					a.invalidateCandidateMaterialEligibilityOutcome(closeMaterialCheck, materialPassOutcomeOf(err).verdict())
 				}
 				return veto.result(errors.Join(err, canceled))
 			}
@@ -87,7 +87,7 @@ func (a *App) replicateMaterialCycleWith(
 		if materialReplicationFailureInvalidates(err) {
 			// Repairing the bytes cannot erase this failure or revive the
 			// previous proof. A new readiness proof must establish authority.
-			a.invalidateCandidateMaterialEligibility(closeMaterialCheck)
+			a.invalidateCandidateMaterialEligibilityOutcome(closeMaterialCheck, materialPassOutcomeOf(err).verdict())
 			veto = veto.with(err, closeMaterialCheck)
 		}
 		// A member that answered "not received" is asked again by this
@@ -136,7 +136,7 @@ func (a *App) replicateMaterialCycleWith(
 					return err
 				}
 				if err != nil && materialReplicationFailureInvalidates(err) {
-					a.invalidateCandidateMaterialEligibility(closeMaterialCheck)
+					a.invalidateCandidateMaterialEligibilityOutcome(closeMaterialCheck, materialPassOutcomeOf(err).verdict())
 					veto = veto.with(err, closeMaterialCheck)
 					if errors.Is(err, errMaterialSSHHostKeysMalformed) {
 						// Never publish a corrupted ssh-hostkeys.json as the new trust root.

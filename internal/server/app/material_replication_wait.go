@@ -86,7 +86,7 @@ func namingSilentMaterialMembers(err error, silent []string) error {
 func (a *App) materialReplicationPassFailed(err error) {
 	outcome := materialPassOutcomeOf(err)
 	if outcome.closes() {
-		a.invalidateCandidateMaterialEligibility(closeMaterialPass)
+		a.invalidateCandidateMaterialEligibilityOutcome(closeMaterialPass, outcome.verdict())
 		a.materialPending.ended()
 		if a.log != nil {
 			a.log.Warn("cluster material replication pending", append([]any{"err", err, "outcome", outcome, "closes_member", true}, materialLocalDigestMismatchFields(err)...)...)

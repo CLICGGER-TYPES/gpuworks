@@ -192,7 +192,7 @@ When output is a terminal and `--quiet` is not set, install first prints a banne
 The service unit reads the server configuration through `server.yaml`; it does not contain these configuration values or passwords:
 
 - `ExecStart=<dir>/gpuworks serve --config <dir>/server-config/server.yaml` (Linux systemd with a non-root service user uses the isolated configuration path while `<dir>/server.yaml` remains a controlled relative symlink; `--service-user root`, nohup, and macOS use `<dir>/server.yaml` directly); nohup mode runs the same command line, with identical logging, data, and health check behavior.
-- `User=` is the service account specified by `--service-user`; `Restart=always` and `RestartSec=3`; `TimeoutStopSec=30` allows ongoing model and image sync operations time to shut down gracefully; a control-plane cluster member on a storage tier slower than `slow-storage` has a longer one, scaled with the tier ([ADR 0112](../adr/0112-server-unit-kill-mode-mixed.md) decision 10).
+- `User=` is the service account specified by `--service-user`; `Restart=always`, `RestartSec=3`, and `RestartPreventExitStatus=3` (exit status `3` marks an unrecoverable stop that systemd must not blindly restart); `TimeoutStopSec=30` allows ongoing model and image sync operations time to shut down gracefully; a control-plane cluster member on a storage tier slower than `slow-storage` has a longer one, scaled with the tier ([ADR 0112](../adr/0112-server-unit-kill-mode-mixed.md) decision 10).
 - `KillMode=mixed`: `systemctl stop` sends SIGTERM to the server alone, which stops the child processes it started in its own order: it drains requests and stops plugins, a cluster member then withdraws from the cluster, and the database helper (on a cluster member or a single-member replica) stops last. Once the server has exited, or `TimeoutStopSec` runs out, systemd sends SIGKILL to whatever is left in the unit's cgroup, including the whole subtree delegated to the server. No child process outlives the server; it is just no longer signalled before the server has stopped it ([ADR 0112](../adr/0112-server-unit-kill-mode-mixed.md)). The agent unit uses `KillMode=process`, so that it does not kill the inference containers it started.
 - `Delegate=yes` hands the unit's cgroup to the server, which moves itself into a `server` child cgroup of it and gives each plugin a cgroup with memory, CPU and process limits ([Extension points: trampoline](../dev/extensions.md#跳板gpuworks-plugin-exec)). Console upgrades leave the unit untouched; without delegation, the RSS watchdog bounds plugin memory.
 - `LimitCORE=0`: disables core dumps for the service and its child processes (including the `gpuworks-dqlite` database helper) so a crash does not write in-memory credentials or the replicated database to a file core dump; only override `LimitCORE=` in a systemd drop-in together with `GPUWORKS_DQLITE_ALLOW_CORE=1` temporarily while investigating a crash (see [Configuration Reference](configuration.md#server-读取的变量)).
@@ -300,7 +300,7 @@ UDOCKER_BUNDLE=
 
 <!-- translation-source-sha256: 5bec77008dd27bc084c4d4d6c054df69acb034965d65899ae0cad17e979e11cc ## Interactive install Prompts -->
 
-<!-- translation-source-sha256: f29b1bc6a3748c0d9c53caf4299e9b4d4201ab00864f1100899ca104be0ae7a7 ## systemd Unit -->
+<!-- translation-source-sha256: 63c4dc379c22b6bc658cefe37957f77aa82b4cb89de58032cb510142dadd7ef2 ## systemd Unit -->
 
 <!-- translation-source-sha256: 9e299898626f679ce3525b0c8b233af42dc19771fbd9992fa6e108fa99ed92e2 ## launchd plist (macOS) -->
 

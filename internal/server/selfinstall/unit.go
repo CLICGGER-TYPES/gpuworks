@@ -88,6 +88,9 @@ const killModeLine = "KillMode=mixed\n"
 //     server starts is either stopped on the server's close path or survives
 //     SIGKILL. The agent's unit differs again (KillMode=process): it must not
 //     kill the inference containers it started.
+//   - RestartPreventExitStatus=3 stops systemd from looping Restart=always
+//     when the server exits with status 3 for an unrecoverable condition that
+//     needs operator intervention rather than blind restarts.
 //   - TimeoutStopSec gives graceful shutdown room to finish in-flight model and
 //     image syncs before systemd escalates to SIGKILL: 30 seconds, longer for
 //     a cluster member on a tier slower than slow-storage (StopTimeout).
@@ -132,6 +135,7 @@ func RenderUnit(cfg UnitConfig) string {
 	fmt.Fprintf(&b, "ExecStartPre=/usr/bin/test -x %s\n", systemdQuote(cfg.Binary))
 	b.WriteString("Restart=always\n")
 	b.WriteString("RestartSec=3\n")
+	b.WriteString("RestartPreventExitStatus=3\n")
 	fmt.Fprintf(&b, "TimeoutStopSec=%d\n", stopTimeoutSeconds(cfg.StopTimeout))
 	b.WriteString(killModeLine)
 	b.WriteString("Delegate=yes\n")

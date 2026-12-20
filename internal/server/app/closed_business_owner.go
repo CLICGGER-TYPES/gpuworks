@@ -60,7 +60,11 @@ func (a *App) stopClosedBusiness(ctx context.Context) error {
 // closes Store admission first and starts route withdrawal without waiting for
 // old work, which the owner drains separately.
 func (a *App) closeBusinessAdmission(cause admissionCloseCause) {
-	if a.businessHTTP != nil && slices.Contains(verdictCloseCauses, cause) {
+	a.closeBusinessAdmissionVerdict(cause, true)
+}
+
+func (a *App) closeBusinessAdmissionVerdict(cause admissionCloseCause, isVerdict bool) {
+	if isVerdict && a.businessHTTP != nil && slices.Contains(verdictCloseCauses, cause) {
 		// A verdict is not hidden behind a cluster upgrade.
 		a.businessHTTP.hold.verdict(cause)
 	}

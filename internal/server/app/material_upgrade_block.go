@@ -208,3 +208,40 @@ func (e *materialEligibility) admitsUnrecorded() bool {
 	}
 	return e.now().Before(e.deadline)
 }
+
+func (e *materialEligibility) setOnInvalidatedVerdict(fn func(admissionCloseCause, bool)) {
+	e.mu.Lock()
+	e.onInvalidatedVerdict = fn
+	if fn != nil {
+		e.onInvalidated = func(cause admissionCloseCause) { fn(cause, true) }
+	} else {
+		e.onInvalidated = nil
+	}
+	e.mu.Unlock()
+}
+
+// invalidateWithVerdict closes eligibility immediately and cancels a proof in
+// progress. verdict distinguishes a positive finding against this member from
+// a safe-default unclassified close so post-upgrade reopening holds are not
+// cleared prematurely (GWKS-763).
+func (e *materialEligibility) invalidateWithVerdict(cause admissionCloseCause, verdict bool) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	e.epoch++
+	e.noteCloseCauseLocked(cause)
+	e.closeAdmission()
+	cancel := e.cancel
+	onInvalidated := e.onInvalidated
+	onInvalidatedVerdict := e.onInvalidatedVerdict
+	e.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if onInvalidatedVerdict != nil {
+		onInvalidatedVerdict(cause, verdict)
+	} else if onInvalidated != nil {
+		onInvalidated(cause)
+	}
+}

@@ -37,7 +37,7 @@ func (a *App) enforceAtPublication(v *materialVeto) {
 		a.log.Warn("cluster material republished after a verdict; proofs made before the publication are closed",
 			"err", v.err, "caller", string(v.cause))
 	}
-	a.invalidateCandidateMaterialEligibility(v.cause)
+	a.invalidateCandidateMaterialEligibilityOutcome(v.cause, materialPassOutcomeOf(v.err).verdict())
 }
 
 // result is the cycle's result: its own error once the verdict was enforced

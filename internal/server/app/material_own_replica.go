@@ -135,7 +135,7 @@ func verifyOwnCanonicalReplicaFiles(ctx context.Context, replicas string, manife
 }
 
 func ownCanonicalErrorUnanswered(ctx context.Context, err error) bool {
-	return ctx.Err() != nil || proofClusterLost(err) || store.ProofReadUnanswered.Unanswered(err) || materialDigestNoVerdict(err)
+	return ctx.Err() != nil || proofClusterLost(err) || store.ProofReadUnanswered.Unanswered(err) || proofDatabaseUnanswered(err) || materialDigestNoVerdict(err)
 }
 
 func ownCanonicalIndexIssue(ctx context.Context, st *store.Store, receiver *materialReceiver, pointer store.MaterialManifestRecord, copied []materialManifestFile) ownCanonicalReplicaIssue {

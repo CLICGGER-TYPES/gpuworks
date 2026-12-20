@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +16,10 @@ import (
 	"testing"
 	"time"
 
+	dqlitedriver "github.com/canonical/go-dqlite/v3/driver"
+
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -415,4 +419,154 @@ func TestReopeningAfterTheUpgradingPhaseAnswersAsTheUpgrade(t *testing.T) {
 	rec := httptest.NewRecorder()
 	gate.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", nil))
 	assertUpgradeAnswer(t, "a business write after serving, before business opens", rec)
+}
+
+// GWKS-763 regression: during post-migration reopening (after serving, before
+// business opens), transient database contention (SQLITE_BUSY, SQLITE_INTERRUPT,
+// io.EOF, checkpoint busy), earlier-version manifest republication, and
+// unclassified safe-default replication failures must NOT clear the reopening
+// hold early with why=verdict. Refusals (proof_missing, no_business_generation,
+// leader_unreachable) must keep answering CLUSTER_UPGRADE_IN_PROGRESS until
+// business opens, while genuine verdicts still clear the hold immediately.
+func TestReopeningHoldSurvivesPostMigrationContentionUntilBusinessOpens(t *testing.T) {
+	var logs bytes.Buffer
+	hold := newClusterUpgradeHold(slog.New(slog.NewTextHandler(&logs, nil)))
+	gate := newBusinessHandlerGate()
+	gate.refusals = newBusinessRefusals()
+	gate.hold = hold
+	gate.requireMaterialEligibility()
+	hold.setBusinessOpen(gate.openUnrecorded)
+
+	forward := newMemberForward(nil, gate.refusals, nil, nil, nil)
+	forward.hold = hold
+
+	// Enter reopening after awaiting schema migration.
+	hold.awaitSchema()
+	hold.observePhase(store.MaintenanceServing, 31*time.Second)
+	if !hold.reopening() {
+		t.Fatal("expected reopening hold after serving")
+	}
+
+	// 1. Transient DB contention during material proof must classify as
+	// unanswered (context.DeadlineExceeded), never as a negative (false, nil)
+	// verdict that ends reopening with why=verdict.
+	transientProofErrors := []struct {
+		name string
+		err  error
+	}{
+		{"sqlite_busy", dqlitedriver.Error{Code: dqlitedriver.ErrBusy, Message: "database is locked"}},
+		{"sqlite_interrupt", dqlitedriver.Error{Code: 9, Message: "interrupted"}},
+		{"checkpoint_busy", checkpointBusyFixture()},
+		{"eof", io.EOF},
+	}
+	a := &App{memberState: memberState{businessHTTP: gate}}
+	for _, tc := range transientProofErrors {
+		ready, err := materialReadinessFailure(t.Context(), tc.err)
+		if ready || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("materialReadinessFailure(%s) = (%t, %v), want (false, DeadlineExceeded)", tc.name, ready, err)
+		}
+		if !ownCanonicalErrorUnanswered(t.Context(), tc.err) {
+			t.Fatalf("ownCanonicalErrorUnanswered(%s) = false, want true", tc.name)
+		}
+		elig := newMaterialEligibility(nil, func(context.Context) (bool, error) {
+			return materialReadinessFailure(t.Context(), tc.err)
+		}, time.Hour)
+		elig.setOnInvalidatedVerdict(a.closeBusinessAdmissionVerdict)
+		elig.setUpgradeHold(hold)
+		gate.setMaterialEligibility(elig)
+		a.materialEligibility = elig
+		_, _ = elig.Reprove(t.Context())
+		if !hold.reopening() {
+			t.Fatalf("transient proof error %s cleared reopening hold prematurely; logs:\n%s", tc.name, logs.String())
+		}
+	}
+
+	// 2. Unclassified safe-default replication failures (e.g. SQLITE_BUSY on
+	// startup check or pass) still close admission, but must NOT end the
+	// reopening hold with why=verdict.
+	busyErr := dqlitedriver.Error{Code: dqlitedriver.ErrBusy, Message: "database is locked"}
+	if !materialReplicationFailureInvalidates(busyErr) {
+		t.Fatal("expected SQLITE_BUSY to keep invalidating admission as safe default")
+	}
+	if materialPassOutcomeOf(busyErr).verdict() {
+		t.Fatal("expected unclassified SQLITE_BUSY not to be classified as a positive verdict")
+	}
+	_, _ = a.materialStartupFailure(t.Context(), busyErr)
+	if !hold.reopening() {
+		t.Fatalf("unclassified startup failure cleared reopening hold prematurely; logs:\n%s", logs.String())
+	}
+	a.materialReplicationPassFailed(busyErr)
+	if !hold.reopening() {
+		t.Fatalf("unclassified replication pass failure cleared reopening hold prematurely; logs:\n%s", logs.String())
+	}
+
+	// 3. Manifest receiver read hitting SQLITE_BUSY / SQLITE_INTERRUPT answers
+	// labelled MATERIAL_MANIFEST_INTERRUPTED rather than an unlabelled verdict.
+	for _, cause := range []error{busyErr, dqlitedriver.Error{Code: 9, Message: "interrupted"}, checkpointBusyFixture()} {
+		code, _, interrupted := materialManifestRefusalAnswer(manifestNotCurrent, cause)
+		if !interrupted || code != messages.ErrorMaterialManifestInterrupted {
+			t.Fatalf("manifest refusal for %v = (%q, interrupted=%t), want (%q, true)", cause, code, interrupted, messages.ErrorMaterialManifestInterrupted)
+		}
+	}
+
+	// 4. An earlier-version peer manifest excluded from proved that republishes
+	// during the proof is an upgrade interruption, not a verdict.
+	rec1 := store.MaterialManifestRecord{ClusterID: "c", SourceKey: "k1", Digest: "d1-old", Bytes: 10}
+	rec1New := store.MaterialManifestRecord{ClusterID: "c", SourceKey: "k1", Digest: "d1-new", Bytes: 12}
+	rec2 := store.MaterialManifestRecord{ClusterID: "c", SourceKey: "k2", Digest: "d2", Bytes: 10}
+	previous := map[uint64]store.MaterialManifestRecord{1: rec1, 2: rec2}
+	proved := map[uint64]store.MaterialManifestRecord{2: rec2} // source 1 skipped as earlier version
+	latest := map[uint64]store.MaterialManifestRecord{1: rec1New, 2: rec2}
+	if !materialPointersOnlyGrewOrUpgraded(previous, proved, latest) {
+		t.Fatal("expected earlier-version source republication to be treated as interrupted")
+	}
+	// If a proved source itself changed, it is NOT excused.
+	rec2New := store.MaterialManifestRecord{ClusterID: "c", SourceKey: "k2", Digest: "d2-new", Bytes: 12}
+	if materialPointersOnlyGrewOrUpgraded(previous, proved, map[uint64]store.MaterialManifestRecord{1: rec1, 2: rec2New}) {
+		t.Fatal("expected changed proved source not to be excused as upgrade growth")
+	}
+
+	// 5. Throughout reopening, proof_missing, no_business_generation, and
+	// leader_unreachable all answer CLUSTER_UPGRADE_IN_PROGRESS.
+	for _, reason := range []string{refusalProofMissing, refusalNoGeneration} {
+		rec := httptest.NewRecorder()
+		gate.refuse(rec, httptest.NewRequest(http.MethodGet, "/api/v1/nodes", nil), reason)
+		assertUpgradeAnswer(t, "reopening "+reason, rec)
+	}
+	recLeader := httptest.NewRecorder()
+	forward.refusePublic(recLeader, httptest.NewRequest(http.MethodGet, "/api/v1/nodes", nil), refusalLeaderUnreachable)
+	assertUpgradeAnswer(t, "reopening leader_unreachable", recLeader)
+
+	if strings.Contains(logs.String(), "why=verdict") {
+		t.Fatalf("unexpected why=verdict during healthy post-migration reopening:\n%s", logs.String())
+	}
+
+	// 6. Once a proof succeeds and the business generation is installed, the
+	// reopening hold clears cleanly on business_open.
+	okElig := newMaterialEligibility(nil, func(context.Context) (bool, error) { return true, nil }, time.Hour)
+	okElig.setOnInvalidatedVerdict(a.closeBusinessAdmissionVerdict)
+	okElig.setUpgradeHold(hold)
+	gate.setMaterialEligibility(okElig)
+	if ready, err := okElig.Reprove(t.Context()); !ready || err != nil {
+		t.Fatalf("final proof failed: ready=%t err=%v", ready, err)
+	}
+	gate.setBusinessHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	if hold.reopening() {
+		t.Fatal("reopening hold did not clear after business opened")
+	}
+	if !strings.Contains(logs.String(), "why=business_open") {
+		t.Fatalf("expected why=business_open in logs:\n%s", logs.String())
+	}
+
+	// 7. A genuine typed material verdict during reopening still clears immediately.
+	hold2 := newClusterUpgradeHold(nil)
+	hold2.awaitSchema()
+	hold2.observePhase(store.MaintenanceServing, 31*time.Second)
+	a2 := &App{memberState: memberState{businessHTTP: &businessHandlerGate{hold: hold2}}}
+	a2.materialReplicationPassFailed(errMaterialTransferDigestMismatch)
+	if hold2.reopening() {
+		t.Fatal("genuine passVerdict did not clear reopening hold")
+	}
 }

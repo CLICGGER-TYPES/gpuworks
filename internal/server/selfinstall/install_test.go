@@ -67,6 +67,7 @@ func TestInstallSystemdFresh(t *testing.T) {
 		"ExecStart=" + h.layout.Binary() + " serve --config " + h.layout.ConfigPath() + "\n",
 		"ExecStartPre=/usr/bin/test -x " + h.layout.Binary(),
 		"Restart=always",
+		"RestartPreventExitStatus=3",
 		"TimeoutStopSec=30",
 		"Delegate=yes",
 		"LimitCORE=0",

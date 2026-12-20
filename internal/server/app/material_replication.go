@@ -548,7 +548,7 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 					a.logMaterialMembersPending(err)
 					if err != nil {
 						if materialReplicationFailureInvalidates(err) {
-							a.invalidateCandidateMaterialEligibility(closeMaterialProbe)
+							a.invalidateCandidateMaterialEligibilityOutcome(closeMaterialProbe, materialPassOutcomeOf(err).verdict())
 						}
 						err = fullRun()
 					} else {

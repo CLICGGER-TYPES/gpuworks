@@ -386,7 +386,7 @@ func (a *App) startClosedMaterialEligibility(ctx context.Context) error {
 		return nil
 	}
 	if a.store != nil {
-		eligibility.setOnInvalidated(a.closeBusinessAdmission)
+		eligibility.setOnInvalidatedVerdict(a.closeBusinessAdmissionVerdict)
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -446,15 +446,23 @@ func (a *App) stopClosedMaterialEligibility(ctx context.Context) error {
 // immediately; the background worker will perform the next full proof. New
 // material arriving, installed or published is not a verdict (GWKS-800).
 func (a *App) invalidateCandidateMaterialEligibility(cause admissionCloseCause) {
+	a.invalidateCandidateMaterialEligibilityOutcome(cause, true)
+}
+
+// invalidateCandidateMaterialEligibilityOutcome closes admission immediately
+// and notifies the upgrade hold of a verdict only when isVerdict is true.
+// Unclassified safe-default closes still close admission without clearing an
+// active post-upgrade reopening hold (GWKS-763).
+func (a *App) invalidateCandidateMaterialEligibilityOutcome(cause admissionCloseCause, isVerdict bool) {
 	a.materialEligibilityMu.Lock()
 	eligibility := a.materialEligibility
 	a.materialEligibilityMu.Unlock()
 	if eligibility != nil {
 		// Latch ineligibility before BeginStop can wait on an activation phase.
 		// Its callback closes Store admission and withdraws the old routes.
-		eligibility.Invalidate(cause)
+		eligibility.invalidateWithVerdict(cause, isVerdict)
 	}
-	a.closeBusinessAdmission(cause)
+	a.closeBusinessAdmissionVerdict(cause, isVerdict)
 }
 
 // installClosedBusinessWriteBarrier keeps ordinary target writes closed until
@@ -463,7 +471,7 @@ func (a *App) invalidateCandidateMaterialEligibility(cause admissionCloseCause) 
 func (a *App) installClosedBusinessWriteBarrier() error {
 	a.materialEligibilityMu.Lock()
 	if a.materialEligibility != nil {
-		a.materialEligibility.setOnInvalidated(a.closeBusinessAdmission)
+		a.materialEligibility.setOnInvalidatedVerdict(a.closeBusinessAdmissionVerdict)
 	}
 	a.materialEligibilityMu.Unlock()
 	// A write the database refused because this member is no longer admitted
@@ -502,7 +510,7 @@ func (a *App) closedTransportAuthorizationRefresh(refresh func(context.Context) 
 		undecided := store.GrantUndecided.Unanswered(err)
 		closes := errors.Is(ctxErr, context.Canceled) || !undecided
 		if closes {
-			a.invalidateCandidateMaterialEligibility(closeTransportRefused)
+			a.invalidateCandidateMaterialEligibilityOutcome(closeTransportRefused, !errors.Is(ctxErr, context.Canceled))
 		}
 		if a.log != nil {
 			message := "closed transport refresh kept material eligibility after an undecided failure"

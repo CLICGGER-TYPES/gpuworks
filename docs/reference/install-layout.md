@@ -192,7 +192,7 @@ install 时的密码优先级：
 服务单元通过 `server.yaml` 读取 server 配置，不在单元文件中写入这些配置值或密码：
 
 - `ExecStart=<dir>/gpuworks serve --config <dir>/server-config/server.yaml`（Linux systemd 非 root 服务下使用隔离配置路径，`<dir>/server.yaml` 保留指向它的受控相对链接；`--service-user root`、nohup 与 macOS 直接使用 `<dir>/server.yaml`）；nohup 模式跑的是同一条命令行，日志、数据和探活行为一致。
-- `User=` 为 `--service-user` 指定的服务账户；`Restart=always`、`RestartSec=3`；`TimeoutStopSec=30`，给进行中的模型与镜像同步留出优雅退出时间；控制面集群成员在慢于 `slow-storage` 的存储档位上更长，随档位放大（[ADR 0112](../adr/0112-server-unit-kill-mode-mixed.md) 决策 10）。
+- `User=` 为 `--service-user` 指定的服务账户；`Restart=always`、`RestartSec=3`、`RestartPreventExitStatus=3`（退出码 `3` 表示不可自动恢复的终止状态，不反复拉起）；`TimeoutStopSec=30`，给进行中的模型与镜像同步留出优雅退出时间；控制面集群成员在慢于 `slow-storage` 的存储档位上更长，随档位放大（[ADR 0112](../adr/0112-server-unit-kill-mode-mixed.md) 决策 10）。
 - `KillMode=mixed`：`systemctl stop` 只给 server 发 SIGTERM，server 按自己的顺序停它启动的子进程：先排空请求、停插件，集群成员再撤出成员，最后停数据库辅助程序（集群成员与单成员副本库才有）。server 退出后，或到 `TimeoutStopSec` 时，systemd 给单元 cgroup 里剩下的进程发 SIGKILL，包括交给 server 的整棵子树。子进程不比 server 活得久，只是不再在 server 停下它们之前就收到信号（[ADR 0112](../adr/0112-server-unit-kill-mode-mixed.md)）。agent 的单元是 `KillMode=process`，不杀它启动的推理容器。
 - `Delegate=yes`：把单元的 cgroup 交给 server，server 把自己迁进其中的 `server` 子 cgroup，给每个插件建带内存、CPU 与进程数限制的 cgroup（[扩展点：跳板](../dev/extensions.md#跳板gpuworks-plugin-exec)）。控制台升级不重写单元，未委派 cgroup 时由 RSS 看门狗限制插件内存。
 - `LimitCORE=0`：关闭服务及其子进程（包括数据库辅助程序 `gpuworks-dqlite`）的 core 转储，避免崩溃时把内存中的凭据或复制库写入 core 文件；仅在排查崩溃时经 systemd drop-in 放开 `LimitCORE=` 并临时设置 `GPUWORKS_DQLITE_ALLOW_CORE=1`（见[配置参考](configuration.md#server-读取的变量)）。

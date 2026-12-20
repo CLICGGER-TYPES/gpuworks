@@ -474,3 +474,76 @@ func TestEnrollmentClientStopsImmediatelyOnOtherTLSAlertsAndMTLS(t *testing.T) {
 		}
 	})
 }
+
+func TestDoWithConnRetryCapsRetriesAtJoinConnRetryForOrShorterDeadline(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+
+	client := &http.Client{
+		Transport: &http.Transport{DisableKeepAlives: true},
+		Timeout:   2 * time.Second,
+	}
+
+	t.Run("shorter caller deadline stops before cap", func(t *testing.T) {
+		saved := joinConnRetryFor
+		joinConnRetryFor = 500 * time.Millisecond
+		t.Cleanup(func() { joinConnRetryFor = saved })
+
+		var attempts atomic.Int32
+		ctx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		resp, err := doWithConnRetry(ctx, client, func(reqCtx context.Context) (*http.Request, error) {
+			attempts.Add(1)
+			return http.NewRequestWithContext(reqCtx, http.MethodGet, "http://"+addr+"/", nil)
+		})
+		elapsed := time.Since(start)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if !errors.Is(err, syscall.ECONNREFUSED) {
+			t.Fatalf("expected ECONNREFUSED, got %v", err)
+		}
+		if attempts.Load() < 1 {
+			t.Fatalf("expected at least 1 attempt, got %d", attempts.Load())
+		}
+		if elapsed >= 200*time.Millisecond {
+			t.Fatalf("retry did not stop at 40ms caller deadline (cap=500ms): elapsed=%v attempts=%d", elapsed, attempts.Load())
+		}
+	})
+
+	t.Run("longer caller deadline stops at cap and returns last connection error", func(t *testing.T) {
+		saved := joinConnRetryFor
+		joinConnRetryFor = 180 * time.Millisecond
+		t.Cleanup(func() { joinConnRetryFor = saved })
+
+		var attempts atomic.Int32
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		start := time.Now()
+		resp, err := doWithConnRetry(ctx, client, func(reqCtx context.Context) (*http.Request, error) {
+			attempts.Add(1)
+			return http.NewRequestWithContext(reqCtx, http.MethodGet, "http://"+addr+"/", nil)
+		})
+		elapsed := time.Since(start)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if !errors.Is(err, syscall.ECONNREFUSED) {
+			t.Fatalf("expected last connection error ECONNREFUSED, got %v", err)
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("caller 5s context should still be active, got %v", ctx.Err())
+		}
+		if attempts.Load() < 2 {
+			t.Fatalf("expected multiple attempts before 180ms cap, got %d", attempts.Load())
+		}
+		if elapsed > time.Second {
+			t.Fatalf("retry exceeded 180ms cap (caller deadline 5s): elapsed=%v attempts=%d", elapsed, attempts.Load())
+		}
+	})
+}

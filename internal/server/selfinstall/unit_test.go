@@ -45,6 +45,11 @@ func TestRenderUnitQuotesEverythingThatNeedsIt(t *testing.T) {
 	if strings.Count(unit, "\nKillMode=") != 1 || !strings.Contains(unit, "\nKillMode=mixed\n") {
 		t.Fatalf("the unit must carry exactly one KillMode=mixed line:\n%s", unit)
 	}
+	// Exit status 3 signals an unrecoverable stop where systemd must not loop
+	// Restart=always every 3 seconds.
+	if strings.Count(unit, "\nRestartPreventExitStatus=") != 1 || !strings.Contains(unit, "\nRestartPreventExitStatus=3\n") {
+		t.Fatalf("the unit must carry exactly one RestartPreventExitStatus=3 line:\n%s", unit)
+	}
 	if !strings.Contains(unit, "\nTimeoutStopSec=30\n") {
 		t.Fatalf("the unit's stop timeout changed:\n%s", unit)
 	}

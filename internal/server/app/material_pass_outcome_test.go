@@ -84,6 +84,8 @@ func TestEveryMaterialPassOutcomeIsDecided(t *testing.T) {
 		{fmt.Errorf("restart: %w", store.ErrMaintenancePhaseChanged), passPendingMaintenance},
 		{fmt.Errorf("restart: %w", errMaterialRestartPointerChanged), passVerdict},
 		{errors.Join(store.ErrMaintenanceNotServing, errMaterialRestartPointerChanged), passVerdict},
+		{errors.Join(dqlitedriver.Error{Code: 5, Message: "database is locked"}, errMaterialTransferDigestMismatch), passVerdict},
+		{errors.Join(context.Canceled, errMaterialTransferDigestMismatch), passVerdict},
 	} {
 		if got := materialPassOutcomeOf(tc.err); got != tc.want {
 			t.Errorf("%v: outcome %q, want %q", tc.err, got, tc.want)

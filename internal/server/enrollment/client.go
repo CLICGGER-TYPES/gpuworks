@@ -188,6 +188,11 @@ func clientOmitsCertificate(client *http.Client) bool {
 	return len(tr.TLSClientConfig.Certificates) == 0 && tr.TLSClientConfig.GetClientCertificate == nil
 }
 
+// joinConnRetryFor bounds connection-layer retries for a single enrollment or
+// inter-member join request, matching the 90s cap on join 503 retries
+// (ADR 0109 decision 19). A shorter caller context deadline still wins.
+var joinConnRetryFor = 90 * time.Second
+
 // doWithConnRetry sends an mTLS or general join request through client,
 // retrying only connection refused and pre-handshake reset/EOF without any TLS
 // alert (ADR 0109 decision 19).
@@ -196,19 +201,29 @@ func doWithConnRetry(ctx context.Context, client *http.Client, makeRequest func(
 }
 
 // doWithConnRetryPolicy sends a request through client with bounded backoff
-// until ctx ends (or client.Timeout, default 15s, when ctx has no deadline).
+// until min(callerDeadline, now+joinConnRetryFor) (or min(client.Timeout,
+// joinConnRetryFor), default 15s, when ctx has no deadline).
 // allowCertRequired is honored only when clientOmitsCertificate(client) is true.
 func doWithConnRetryPolicy(ctx context.Context, client *http.Client, allowCertRequired bool, makeRequest func(context.Context) (*http.Request, error)) (*http.Response, error) {
 	retryCertRequired := allowCertRequired && clientOmitsCertificate(client)
 	delay := 50 * time.Millisecond
 	const maxDelay = time.Second
+	now := time.Now()
 	var retryDeadline time.Time
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+	if callerDeadline, hasDeadline := ctx.Deadline(); hasDeadline {
+		retryDeadline = callerDeadline
+		if capDeadline := now.Add(joinConnRetryFor); joinConnRetryFor > 0 && capDeadline.Before(retryDeadline) {
+			retryDeadline = capDeadline
+		}
+	} else {
 		budget := client.Timeout
 		if budget <= 0 {
 			budget = 15 * time.Second
 		}
-		retryDeadline = time.Now().Add(budget)
+		if joinConnRetryFor > 0 && budget > joinConnRetryFor {
+			budget = joinConnRetryFor
+		}
+		retryDeadline = now.Add(budget)
 	}
 	for {
 		var handshakeDone, wroteRequest atomic.Bool

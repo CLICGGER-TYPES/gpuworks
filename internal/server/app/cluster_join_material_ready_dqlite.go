@@ -351,7 +351,7 @@ func proveJoinedStoreMaterial(ctx context.Context, st *store.Store, bundle *enro
 		return fail(proofStageClosingGrant, err)
 	}
 	latest, err := joinedMaterialPointers(ctx, st, expected, current, memberID)
-	if err == nil && !maps.Equal(pointers, latest) && materialPointersOnlyGrew(pointers, latest) {
+	if err == nil && !maps.Equal(pointers, latest) && materialPointersOnlyGrewOrUpgraded(pointers, proved, latest) {
 		return materialProofInterrupted(ctx, proofStagePointersChangedDuringProof)
 	}
 	if err != nil || !maps.Equal(pointers, latest) {
@@ -379,6 +379,29 @@ func materialPointersOnlyGrew(previous, latest map[uint64]store.MaterialManifest
 		return false
 	}
 	for id, pointer := range previous {
+		if seen, ok := latest[id]; !ok || seen != pointer {
+			return false
+		}
+	}
+	return true
+}
+
+// materialPointersOnlyGrewOrUpgraded reports pointer changes that are solely
+// newly published sources or earlier-version sources that were excluded from
+// proved while awaiting republication after an upgrade (ADR 0148 decision 2).
+func materialPointersOnlyGrewOrUpgraded(previous, proved, latest map[uint64]store.MaterialManifestRecord) bool {
+	if materialPointersOnlyGrew(previous, latest) {
+		return true
+	}
+	if len(latest) < len(previous) || maps.Equal(previous, latest) {
+		return false
+	}
+	for id := range previous {
+		if _, ok := latest[id]; !ok {
+			return false
+		}
+	}
+	for id, pointer := range proved {
 		if seen, ok := latest[id]; !ok || seen != pointer {
 			return false
 		}
@@ -554,7 +577,7 @@ func materialReadinessFailure(ctx context.Context, cause ...error) (bool, error)
 		// while it was read, the digest is past 3W, or the cache stopped
 		// (ADR 0109 decision 10, amendment of 2026-12-12).
 		var noVerdict *memberdata.NoVerdictError
-		if proofClusterLost(err) || store.ProofReadUnanswered.Unanswered(err) || errors.As(err, &noVerdict) || materialDigestNoVerdict(err) {
+		if proofClusterLost(err) || store.ProofReadUnanswered.Unanswered(err) || proofDatabaseUnanswered(err) || errors.As(err, &noVerdict) || materialDigestNoVerdict(err) {
 			return false, context.DeadlineExceeded
 		}
 	}

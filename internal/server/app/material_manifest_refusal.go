@@ -112,8 +112,8 @@ func materialManifestRefusalAnswer(reason materialManifestRefusal, cause error) 
 		code, body = messages.ErrorMaterialManifestNotReceived, string(manifestNotReceived)
 	}
 	recheck := reason == manifestChangedInstalling || reason == manifestChangedInstalled
-	if reason == manifestInterrupted || (recheck && store.ManifestRecheckInterrupted.Unanswered(cause)) ||
-		(reason == manifestNotCurrent && store.ManifestReadUnanswered.Unanswered(cause)) {
+	if reason == manifestInterrupted || (recheck && (store.ManifestRecheckInterrupted.Unanswered(cause) || manifestReadTransientUnanswered(cause))) ||
+		(reason == manifestNotCurrent && (store.ManifestReadUnanswered.Unanswered(cause) || manifestReadTransientUnanswered(cause))) {
 		return messages.ErrorMaterialManifestInterrupted, body, true
 	}
 	return code, body, false
