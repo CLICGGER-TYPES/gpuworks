@@ -36,8 +36,9 @@ export default defineConfig({
     proxy: {
       // ws must stay on: the web terminal upgrades /api/v1/nodes/{uuid}/terminal
       // to a WebSocket, and with proxying disabled the handshake fails under
-      // `npm run dev`.
-      "/api": { target: "http://127.0.0.1:8080", ws: true, changeOrigin: true },
+      // `npm run dev`. Keep Host aligned with the browser's Origin for
+      // management requests, including sign-in and multipart imports.
+      "/api": { target: "http://127.0.0.1:8080", ws: true, changeOrigin: false },
     },
   },
 });

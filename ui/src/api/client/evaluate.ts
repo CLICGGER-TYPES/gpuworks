@@ -1,7 +1,7 @@
 import { sendJSON } from "../http";
-import type { EvaluateResponse } from "../evaluate";
+import type { CommunityEvaluation } from "../communityTemplates";
 
 export const evaluateApi = {
   evaluate: (body: unknown, signal?: AbortSignal) =>
-    sendJSON<EvaluateResponse>("POST", "/api/v1/evaluate", body, signal),
+    sendJSON<CommunityEvaluation>("POST", "/api/v1/evaluate", body, signal),
 };

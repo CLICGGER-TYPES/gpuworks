@@ -262,6 +262,8 @@ export interface CatalogTemplateCheck {
 }
 
 export interface CatalogTemplateExport {
+  managed?: boolean;
+  save_token?: string;
   package_base64?: string;
   model_id: string;
   spec_name: string;
@@ -275,6 +277,7 @@ export interface CatalogTemplateExport {
 }
 
 export interface InferenceTemplateImportResult {
+  model_id?: string;
   models: number;
   package_digest?: string;
   warnings?: InferenceTemplateIssue[];

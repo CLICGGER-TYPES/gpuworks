@@ -1175,6 +1175,7 @@
     "hoursMinutes": "{{hours}} h {{minutes}} min"
   },
   "catalogTemplate": {
+    "managed": "Save the running configuration as a private template with its market origin. Edit it after saving.",
     "open": "Save as template",
     "title": "Save as inference template",
     "testing": "Testing the API and writing the template from what the deployment runs…",

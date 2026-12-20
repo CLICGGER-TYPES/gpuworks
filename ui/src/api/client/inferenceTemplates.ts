@@ -100,6 +100,8 @@ export const inferenceTemplatesApi = {
   // An official catalog package uploaded for a server that cannot reach the channel.
   uploadOfficialInferenceCatalog: (file: File) =>
     sendFile<OfficialInferenceCatalogResult>("/api/v1/inference-templates/official", file),
+  saveDeploymentCopy: (id: number, file: File, saveToken: string) =>
+    sendFile<InferenceTemplateImportResult>("/api/v1/inference-templates/import?from_deployment=" + id, file, saveToken),
   importInferenceTemplates: (file: File, overwrite = false) =>
     sendFile<InferenceTemplateImportResult>(
       `/api/v1/inference-templates/import${overwrite ? "?overwrite=true" : ""}`,
