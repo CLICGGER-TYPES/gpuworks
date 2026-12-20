@@ -114,6 +114,7 @@ var sharedServiceStores = map[string]sharedServiceEntry{
 	"newMonitorAPIServiceOn":             readOnlyStore("monitor API service only reads the store"),
 	"newRequestSource":                   readOnlyStore("monitor request source only reads the store"),
 	"outsideSources":                     readOnlyStore("outbound transport and update channel config only reads settings"),
+	"a.configuredMarketplace":            apiMemberStore("marketplace imports and confirmations use the member store for API writes; background catalog sync only runs on standalone servers"),
 	"planning.ControlPlaneNetwork":       readOnlyStore("model metadata outbound transport reads proxy settings read-only"),
 	"newNodeDoctor":                      apiMemberStore("API node doctor runs diagnostics and records checks on the member store"),
 	"planning.ModelLogins":               readOnlyStore("model metadata fetch reads stored registry credentials read-only"),

@@ -25,15 +25,15 @@ type ReviewRequest struct {
 	Template *store.DeploymentTemplate
 }
 
-// DeploymentVerifier authenticates a local release before the planner
+// Verifier authenticates a local release before the planner
 // reads its executable fields. It never authorizes implicit selection.
-type DeploymentVerifier interface {
-	VerifyDeployment(context.Context, ReviewRequest) (DeploymentReview, error)
+type Verifier interface {
+	VerifyDeployment(context.Context, ReviewRequest) (Review, error)
 }
 
-// DeploymentReview checks the actual hardware and either issues a fresh
+// Review checks the actual hardware and either issues a fresh
 // ticket or verifies the one submitted with the create headers.
-type DeploymentReview interface {
+type Review interface {
 	Authorization() marketstate.DeploymentAuthorization
 	Matches(chipmatch.GPU) bool
 	DeploymentCheck(context.Context, string, string, []officialspec.Exposure, *dto.CommunityConfirmation) (*dto.CommunityCheck, error)
@@ -42,7 +42,7 @@ type DeploymentReview interface {
 // Deps is what the deployment use cases read and call. Every function may be
 // nil: the use case then reads what the store recorded instead.
 type Deps struct {
-	Marketplace DeploymentVerifier
+	Marketplace Verifier
 	Store       *store.Store
 	Log         *slog.Logger
 	// Online reports whether a node's agent is connected.
@@ -100,7 +100,7 @@ type Service struct {
 	// can leak into another evaluation, including concurrent auto-placement.
 	target       *store.DeploymentTemplate
 	targetErr    error
-	review       DeploymentReview
+	review       Review
 	confirmation *confirmedLaunch
 }
 

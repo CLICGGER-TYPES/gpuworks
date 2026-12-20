@@ -92,9 +92,10 @@ func unpack(data []byte) (fstest.MapFS, string, error) {
 			name = strings.TrimSuffix(name, "/")
 		}
 		if len(name) > maxHeader || !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:\x00") || files[name] != nil || dirs[name] ||
-			h.Linkname != "" || len(h.Xattrs) != 0 {
+			h.Linkname != "" {
 			return nil, "", ErrArtifact
 		}
+		// PAX records also include extended attributes (SCHILY.xattr.*).
 		for k := range h.PAXRecords {
 			switch k {
 			case "path", "mtime", "atime", "ctime":

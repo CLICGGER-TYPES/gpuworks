@@ -35,7 +35,7 @@ func (review *DeploymentReview) Authorization() marketstate.DeploymentAuthorizat
 }
 
 // VerifyDeployment performs no online fetch and grants no launch permission.
-func (p *Previews) VerifyDeployment(ctx context.Context, request deployment.ReviewRequest) (deployment.DeploymentReview, error) {
+func (p *Previews) VerifyDeployment(ctx context.Context, request deployment.ReviewRequest) (deployment.Review, error) {
 	target := request.Template
 	files, ok := p.imports.(interface{ Received(string) ([]byte, error) })
 	if !ok || request.Caller.Account == 0 || request.Caller.Tenant == 0 || !target.Managed() || len(target.Model.Specs) != 1 {

@@ -16,6 +16,7 @@ import (
 	"regexp"
 
 	"gopkg.in/yaml.v3"
+
 	"gpuworks.ai/gpuworks/internal/server/distribution"
 	ic "gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/pkg/catalogasset"
