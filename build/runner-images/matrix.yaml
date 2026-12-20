@@ -281,7 +281,7 @@ items:
     backend: hggc
     # 成品 image.json 只声明引擎，未提供 Omni 包清单；保持未知。
     builder: prebuilt
-    registry_sources: []
+    registry_sources: [quay.io/gpuworks/gpuworks-runner:hggc13.0-vllm0.34.0-r1]
     artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:7101f82edb338dbb5657d8368b3e9e6b2fc517c2bd5ec278c62531c97bb94c5f
     platforms: [linux/amd64]
   - id: xre5.37.1.0-sglang0.5.18

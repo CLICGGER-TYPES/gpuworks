@@ -1,0 +1,6 @@
+model_id: meta-models/muse-glimmer-1.5-30b-assistant
+source: upstream
+display_title: Muse Glimmer 1.5 30B Assistant (DFlash-2)
+release_date: '2026-12-10'
+specs: []
+input_modalities: [text]
