@@ -51,6 +51,9 @@ read GET /api/v1/benchmarks/{id}/curve
 read GET /api/v1/benchmarks/{id}/points/{seq}/detail
 read GET /api/v1/benchmarks/{id}/points/{seq}/timeline
 read GET /api/v1/benchmarks/{id}/report
+read GET /api/v1/community/copies
+read GET /api/v1/community/plans
+read GET /api/v1/community/plans/{plan_id}
 read GET /api/v1/dashboard/attention
 read GET /api/v1/dashboard/summary
 read GET /api/v1/data-retention

@@ -296,6 +296,7 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 			r.Get("/inference-templates", a.listInferenceTemplates)
 			r.Get("/inference-templates/index", a.listInferenceTemplateIndex)
 			a.onlineTemplateRoutes(r)
+			a.communityRoutes(r)
 			r.Get("/inference-templates/organizations", a.listInferenceTemplateOrganizations)
 			r.Get("/inference-templates/chips", a.listTemplateChips)
 			r.Get("/inference-templates/chips/resolve", a.resolveTemplateChip)

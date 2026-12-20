@@ -184,6 +184,19 @@ func Build(in Input) (Export, error) {
 
 // A draft holds the exact YAML body to publish. Verification contributes
 // comments and evidence only; it cannot change the spec that was tested.
+// SaveDigest binds a successful probe to the exact bytes the client saves,
+// including the pinned assets in a packaged export.
+func (out Export) SaveDigest() string {
+	if !out.Saveable {
+		return ""
+	}
+	raw := out.Package
+	if len(raw) == 0 {
+		raw = []byte(out.YAML)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+
 type draft struct {
 	input    Input
 	model    inferencecatalog.InferenceModel

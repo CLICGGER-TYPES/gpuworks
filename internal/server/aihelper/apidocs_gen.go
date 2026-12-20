@@ -77,6 +77,12 @@ var routeDocs = map[string]string{
 
 	"/api/v1/branding": "品牌外观：`product_name`、`console_title`、`login_description`、`logo`（base64 `data:` URL，PNG/JPEG/WebP/SVG），四个字段总是出现，空串表示用内置默认值（默认文案由客户端按界面语言渲染）。读不出已存的品牌外观时回 503 `BRANDING_UNAVAILABLE`（不带原因），不回空值，登录页这时用默认外观。登录页在登录前就要显示，所以不需登录",
 
+	"/api/v1/community/copies": "返回 `items, total`。每个只读副本提供 `copy_id, revision`、原档位名、发布者和当前发布版本。`template_id, local_spec_name` 对应当前版本的本地目录父记录和受管档位",
+
+	"/api/v1/community/plans": "检索已核验的本地索引，关联当前副本。离线配置返回 403 `COMMUNITY_OFFLINE`",
+
+	"/api/v1/community/plans/{}": "必传 `hub` 和 `release_id`，只读同版签名详情、可选展示资料、本地差异和适配检查。此接口不发票据或下载原件",
+
 	"/api/v1/console/manifest": "控制台外壳在自身页面之外显示的内容 `{edition, features, nav, banners, actions}`，全部由 server 决定，控制台只负责渲染，见[控制台清单与扩展路由](#控制台清单与扩展路由)。社区版服务端返回 `{\"edition\":\"community\",\"features\":[],\"nav\":[],\"banners\":[],\"actions\":[...]}`，`actions` 是调用方的角色上限",
 
 	"/api/v1/dashboard/attention": "概览「需要关注」：每类需要处理的对象一项 `{code,count,list,filter,objects?}`，计数与列表筛选由 server 用同一谓词算出，字段见[需要关注](#需要关注)",

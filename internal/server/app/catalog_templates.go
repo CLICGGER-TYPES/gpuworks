@@ -32,7 +32,7 @@ func (c catalogTemplates) Export(ctx context.Context, deploymentID uint, include
 
 func catalogTemplateDTO(out templateexport.Export) dto.CatalogTemplateExport {
 	result := dto.CatalogTemplateExport{
-		ModelID: out.Model.ModelID, YAML: out.YAML, Package: out.Package, Verified: out.Verified, Saveable: out.Saveable,
+		ModelID: out.Model.ModelID, YAML: out.YAML, SaveDigest: out.SaveDigest(), Package: out.Package, Verified: out.Verified, Saveable: out.Saveable,
 		Checks: []dto.CatalogTemplateCheck{}, Notes: []messages.Warning{}, ExcludedEnv: []string{}, Evidence: out.Evidence,
 	}
 	if len(out.Model.Specs) > 0 {

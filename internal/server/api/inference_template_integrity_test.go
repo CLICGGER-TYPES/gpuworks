@@ -210,7 +210,7 @@ func TestTemplateExportSnapshotSurvivesSourceDeletion(t *testing.T) {
 	if _, err := f.packages.Load(row.PackageDigest); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, _, err := f.handler.snapshotTemplateExport(fullTemplateID, "", "")
+	snapshot, _, err := f.handler.snapshotTemplateExport(httptest.NewRequest("GET", "/", nil), fullTemplateID, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestCatalogChangeDiscardsOnlyNewUnreferencedPackage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, _, err := f.handler.snapshotTemplateExport(fullTemplateID, "", "")
+	snapshot, _, err := f.handler.snapshotTemplateExport(httptest.NewRequest("GET", "/", nil), fullTemplateID, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

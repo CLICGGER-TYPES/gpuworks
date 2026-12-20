@@ -1023,6 +1023,72 @@ For template package structure and import rules, see [Executable Inference Catal
 
 Template details expose `detected_support` with the server-selected `preferred_engine` and `warnings` (including `alternative_available`). The UI only presents these facts. Hardware-filtered lists, details, and recommendations share the server chipmatch unsupported veto and specificity rules; the browser does not recompile name regexes or infer architecture eligibility.
 
+### Offline Preview of Signed Marketplace Templates
+
+`GET /api/v1/auth/me` includes `template_market_online: true` when the cluster allows online catalog reads. An absent or false value hides Marketplace. The UI can still list imported copies and administrators can import offline packages. This flag grants no permissions. The server checks policy on every catalog request and requires `templates.read` for browsing, `templates.manage` for imports and `deployments.create` to configure a deployment.
+
+| Method | Path | Description | Authentication |
+|---|---|---|---|
+| GET | `/api/v1/community/plans` | Search the verified cluster index and check local versions. Offline mode returns 403 `COMMUNITY_OFFLINE` | JWT |
+| GET | `/api/v1/community/plans/{plan_id}` | Require `hub` and `release_id` for signed details, optional public display data, local differences and resource checks. No preview ticket or download | JWT |
+| GET | `/api/v1/community/copies` | Returns `items, total`. Each read-only copy includes `copy_id, revision`, its original spec name, publisher and current release. `template_id, local_spec_name` identify the local parent and managed spec for that release | JWT |
+| POST | `/api/v1/community/imports/resolve-link` | Parse a trusted marketplace import link locally and return only the exact release locator | JWT |
+| POST | `/api/v1/community/imports/preview` | Preview an exact online release or one signed upload. Check differences, risks, files and resources without installing anything | JWT(admin) |
+| POST | `/api/v1/community/imports` | Confirm an online or offline import or a version change with an idempotency key | JWT(admin) |
+| POST | `/api/v1/community/copies/{id}/clone` | Create an independently editable user template and preserve its origin. Returns 201 with `template_id, spec_name` | JWT(admin) |
+| DELETE | `/api/v1/community/copies/{id}` | Remove a market copy after checking deployment references. Returns 204 | JWT(admin) |
+| DELETE | `/api/v1/community/stages/{id}` | Cancel a staging lease owned by the current account in its tenant. Repeated cancellation returns 204 | JWT(admin) |
+
+Cloning and deletion require `Idempotency-Key` and a strong `If-Match: "1"` using the listed `revision`. Retries by the same account replay the original result. Stale revisions return 412. Reusing the key with different input or deleting a copy in use returns 409. Deletion checks every version and derivative, retaining pinned snapshots, private origins and shared weights. Conflicts list only deployment IDs the caller can read.
+
+Generic import, overwrite and evaluation verify market envelopes before returning 409 `COMMUNITY_PREVIEW_REQUIRED` for a valid file. Use market preview and confirmation. Invalid signatures and revoked releases cannot fall back to user imports. Plain unsigned YAML remains a user template. To download the original use `GET /api/v1/inference-templates/export` with `model_id`, `spec_source=community` and `spec_name=<local_spec_name>`. Digest and whole-model exports cannot repackage managed specs. The CLI command `gpuworks community export --server URL --copy-id ID --token-file PATH --out PATH` checks the received SHA-256 and writes to a new file.
+
+To evaluate an imported marketplace plan, look up local weights with `GET /api/v1/inference-templates/weight-models`. Pass the copy’s `template_id`, `community`, and `local_spec_name` as `template_id`, `spec_source`, and `spec_name`. Submit the full deployment configuration to `POST /api/v1/evaluate` with the same catalog parent `template_id`, `template_spec_source=community`, `template_spec_name=<local_spec_name>`, and the selected local weight `model_id`. For visible copies, new deployments can select only the current release. A private derivative uses its own parent, the `user` source, and the exact spec name. Only the owning account in its tenant can access it. It retains its original release.
+
+The server verifies the stored original against local signatures and known revocations. It checks the final launch parameters, GPUs, image, and readable weights on the selected nodes. A successful managed evaluation adds `community_check` with `token`, `hub`, `plan_id`, `release_id`, `source`, `effective_config_sha`, and `risks`. The ticket lasts up to five minutes and expires on restart. Evaluate again after changes to the account, tenant, release, parameters, actual resources, or risks. Ordinary templates omit this field.
+
+After explicit confirmation, send the evaluated deployment body to `POST /api/v1/deployments` with one `X-Community-Check` token, one `X-Accepted-Risks` header and one `Idempotency-Key`. Send every high-risk ID from this evaluation once, sorted and comma-separated, or send an explicit empty risk header if there are none. The key accepts 1–128 visible ASCII characters excluding commas. The server rechecks placement and trust and commits the deployment, original version, launch settings, attachment references and ticket receipt together. A 201 response means the deployment was created. Check `GET /api/v1/deployments/{id}` for instance status before testing inference.
+
+Within 24 hours the same tenant and account can retry the identical request for that template with the same key to retrieve the existing deployment ID, even after a server restart. Changing that request returns 409 `IDEMPOTENCY_CONFLICT`. Reusing the ticket with another key returns 409 `PREVIEW_CONSUMED`. Uncommitted requests with an expired evaluation must be evaluated again.
+
+To save a managed deployment, first call `POST /api/v1/deployments/{id}/catalog-template`. When `managed=true` and `saveable=true`, submit the exact decoded package bytes or original YAML to `POST /api/v1/inference-templates/import?from_deployment={id}` with `save_token` in `X-Template-Save-Token`. This five-minute receipt binds the actor, tenant, running configuration, origin and file. Preview again after changes. The returned `model_id` opens the new private template.
+
+The administrator provisions `trust.json` under `marketplace/` in the data directory. Set `hub_id` to the preset alias. Both `root` and `official` require distinct `key_id` and Ed25519 `public_key` values in unpadded Base64url. Place the root-signed `keys.json` and optional `revocations.json` alongside it. A standalone server verifies updates on restart. Removing a file never clears known revocations. Cluster members read replicated streams at startup and disable previews if local input files differ from the stored versions. An unconfigured preview returns 500 `COMMUNITY_UNAVAILABLE`. Offline mode makes no external requests and refuses online JSON references with 403.
+
+To enable online browsing and import on a standalone server, provision `marketplace/online.json` with `{"enabled":true,"hub_id":"flitai","endpoint":"https://hub.example.org"}` and restart. Replace the example origin with the trusted HTTPS origin for the alias in `trust.json`. At startup the server fetches keys, revocations and the signed index under its outbound policy. It stores verified streams locally and waits 55 to 65 seconds between successful checks. Repeated failures extend the wait to at most 15 minutes. A supporting Hub can confirm all three unchanged streams in one request. The server saves changes immediately and periodically records the verification time for unchanged streams. After a restart, the page shows the last recorded time until the next successful check. Browsing can reuse a successful refresh for up to five minutes or until signed material expires. Background sync never downloads packages or updates imported copies. Set `"import_receipts":true` in the same file to opt in to anonymous receipts on first save. The default is off.
+
+If the public market and Hub have different origins, add `"market_origin":"https://market.example.org"` to `marketplace/online.json` and restart. This replaces the default origin from `endpoint` for paste checks only. Use one HTTPS origin without credentials, path, query or fragment. The hostname is case insensitive and an omitted port equals 443. Only the configured Hub endpoint receives verification requests.
+
+With online access enabled, `POST /api/v1/community/imports/resolve-link` requires `templates.read` and accepts only `{"link":"https://market.example.org/import/P2/R20"}` as `application/json` with no query. Each ID starts with an ASCII letter or digit and uses up to 128 ASCII letters, digits, dots, underscores, plus signs or hyphens. A plus is literal in the path. Encode it as `%2B` in a query. Credentials, escapes, extra fields, query strings and fragments return 400 `COMMUNITY_LINK_INVALID`. An untrusted origin returns 422 `COMMUNITY_UNTRUSTED` and offline mode returns 403 `COMMUNITY_OFFLINE`. The result `{"hub":"flitai","plan_id":"P2","release_id":"R20"}` identifies the version for a separate detail request. Parsing does no network or catalog I/O and issues no preview token.
+
+For an exact release, `GET /api/v1/community/plans/{plan_id}?hub=flitai&release_id=…` reports the verification source in `resolution_source`. On an exact match in a valid catalog, a `catalog` response includes `index_revision` and the catalog verification time. If the index is absent, expired or missing the release, the cluster checks the keys, full revocation list and live signed detail independently of index sync. In a `release` response, `last_verified_at` records the time of this release check. The response omits the index revision, titles, engine, quantization, GPU selectors and recommendation flag. Requirements without trusted evidence remain unknown.
+
+Concurrent reads of the same Hub, plan and release share public data. Permissions and local differences are evaluated per request. Each Hub allows up to 60 direct lookups per minute, with up to 12 per account on that Hub. Excess requests return 429 `TOO_MANY_REQUESTS`. A temporary verification failure returns 500 `COMMUNITY_UNAVAILABLE`. Conflicts and withdrawals stop the operation. The cluster never substitutes another release. Detail and preview requests coalesce separately. Confirmations run serially per plan and make fresh checks before and after a transfer. All stages share the direct lookup limits.
+
+For an online preview, send `POST /api/v1/community/imports/preview` with `Content-Type: application/json`. The body contains only `{"hub":"flitai","plan_id":"P2","release_id":"R20"}`. Use the exact identifiers for the requested release. Disabled access returns 403, a replaced release 409, delisting or revocation 410 and an unknown alias, expired material or failed verification 422. The `X-Community-Resolution` response header identifies the verification path. With `catalog`, the cluster rechecks the three signed streams, release details and local copy. With `release`, it checks keys, revocations, signed release details and the local copy without fetching the missing index. Hardware and placement stay unknown when evidence is insufficient. Confirm a direct ticket with `intent=import_only`. The saved copy is immediately available through `GET /api/v1/community/copies`. Reading details issues no ticket. Previewing requests no grant, downloads no artifact and writes no copy. An online ticket cannot confirm a file upload.
+
+Pass `limit` (1–100) on the first page. Filters `hub, q, source, engine, gpu, compatible_only` run locally. `q` splits on whitespace and requires every term to match, ignoring case. Terms may span model, plan, publisher, engine and quantization fields. Recognized GPU names and aliases use the plan’s hardware requirements and exclusions. For example, `qwen 5090` finds Qwen plans that support the GeForce RTX 5090. Search terms and the `gpu` filter leave reported cluster hardware and `gpu_match` unchanged. Keep them and the page size unchanged, then send `next_cursor` as `cursor` with `index_revision` until `next_cursor` is null. On 409 `COMMUNITY_CATALOG_CHANGED`, restart from page one. Clients using only `hub, q` retain the unpaged response. Check `last_verified_at`, `expired` and optional `sync_failed` before relying on results. Expired data is for browsing only.
+
+The GPU filter accepts a model name. `compatible_only=true` requires a verified model match against visible schedulable GPUs. Only selecting a release checks memory, card count, images, weights, placement and deployment access. Missing permissions or incomplete requirements leave the affected checks unknown. Unsigned publisher estimates never authorize deployment.
+
+Callers with `templates.manage` submit one original YAML or `.gpuworks-catalog.tar.gz` as the only `file` part in `multipart/form-data`, up to 16,000,000 bytes. Malformed requests return 400, oversized uploads 413, invalid contents or signatures 422, known revocations 410 and release identity conflicts 409. Success returns 200 and `Cache-Control: no-store`.
+
+`hub, plan_id, release_id, publisher_id, source, model_key, spec_name, version` identify the plan. `file_sha, manifest_sha, format, files, image, weights` describe the received file and dependencies. `last_verified_at` is the last local revocation check or null if unknown. `revocations_stale` indicates that the withdrawal status may be outdated. `expected_local_release_id` is null for a first preview. An installed copy supplies its current release ID and a strong ETag. `diff` lists changes and `risks` retains original fields and values.
+
+`can_import` indicates whether the content can be saved after confirmation. Missing hardware, images, weights or `deployments.create` affect only `blockers` and `can_deploy`. In online previews, `REQUIREMENT_UNKNOWN` blocks configuration until the remaining checks are verified. The local preflight reserves no resources. The `preview_token` binds the account, tenant, file, signed manifest and local copy revision. It expires at `expires_at` within five minutes. Discard it to cancel. Preview again after a restart.
+
+Confirmation requires `templates.manage`. For an online preview, send the `metadata` object itself to `POST /api/v1/community/imports` as `application/json`. Omit files, URLs and download credentials. For offline confirmation, submit `multipart/form-data` with the exact previewed `file` and one JSON `metadata` part (up to 64 KiB). Include all four fields `preview_token, expected_local_release_id, accepted_risk_ids, intent`. For the first import send an explicit null and omit `If-Match`. For an existing copy, send its current release ID and use the strong ETag from the preview as `If-Match`. Missing or stale preconditions return 412 `REVISION_MISMATCH`. The recipient must independently acknowledge every high risk. Send an empty list if there are none. Missing, duplicate or extra acknowledgements return 422 `RISK_ACK_REQUIRED` with `params.required_risk_ids`.
+
+`intent=import_only` saves a read-only copy and returns `next=copies`. `intent=configure` rechecks `deployments.create` and local resources. A blocker returns 422 `DEPLOYMENT_BLOCKED` with `params.blockers` and saves nothing. Otherwise it returns `next=configure`. Both intents return 200 with `copy_id, release_id, reused, next` on success. Neither downloads images or weights nor starts a deployment. Upgrades preserve previous assets.
+
+`intent=deploy_only` returns `next=deploy_only`, `template_id` and `local_spec_name` without advancing the visible copy. A new staging lease returns a `stage_id` scoped to this tenant, account and release for 15 minutes. Include the same `stage_id` in the JSON bodies for evaluation and creation. Each tab uses its own lease. Creation consumes it once in the transaction. A cancelled, expired or missing lease cannot authorize a launch from an earlier evaluation. Omit it when reusing the current visible release. Copy responses always include a boolean `can_deploy`. Hide the launch action when older responses omit it.
+
+An ordinary dependency failure returns 500 `COMMUNITY_UNAVAILABLE`. Only an explicit control plane refusal establishing that no work ran returns 503. After 500 `CLUSTER_WRITE_OUTCOME_UNKNOWN`, read the result back before retrying the original request with its original idempotency key.
+
+Online confirmation follows the verification path bound to the ticket. Catalog imports require all three signed streams. Direct imports recheck keys, revocations and the current signed details before and after a transfer without requiring the index. The transaction checks the release digest, signed stream heads and local copy revision without advancing catalog verification time. Catalog sync reuses the same release and stops on conflicting evidence. The server obtains a single-use grant when needed, enforces the size limit and verifies the complete artifact. A matching installation reuses the verified local file. After a lost response or interrupted transfer, retry the same request with its original key. A committed result returns directly. An incomplete transfer needs a fresh grant. Preview again if the release or changes differ. Only the first save of a new copy can send an anonymous receipt. Receipt failures do not undo the import.
+
+Use a unique `Idempotency-Key` (1–128 visible ASCII characters excluding spaces and commas) per confirmation. Within the same tenant, account and plan, identical retries return the original result for 24 hours. The file digest, ticket, preconditions, risk set and intent must match. Changes return 409 `IDEMPOTENCY_CONFLICT`. A spent ticket with another key returns 409 `PREVIEW_CONSUMED`. Expired or mismatched tickets return 403 `PREVIEW_INVALID`. A fresh preview and confirmation of the current version returns `reused=true` and preserves the first received file.
+
 ### Pre-Import Checks
 
 `POST /api/v1/inference-templates/evaluate` accepts the same flat YAML or `.gpuworks-catalog.tar.gz` catalog package as `import`, also supports `?overwrite=true`, and uses the same parsing and validation.
@@ -2910,6 +2976,15 @@ The routes without an action are a closed list: routes outside management authen
 | GET | `/api/v1/benchmarks/{id}/points/{seq}/timeline` | `benchmarks.read` | tenant | member |
 | GET | `/api/v1/benchmarks/{id}/report` | `benchmarks.read` | tenant | member |
 | PATCH | `/api/v1/branding` | `settings.manage` | platform | administrator |
+| GET | `/api/v1/community/copies` | `templates.read` | catalog | member |
+| DELETE | `/api/v1/community/copies/{id}` | `templates.manage` | platform | administrator |
+| POST | `/api/v1/community/copies/{id}/clone` | `templates.manage` | platform | administrator |
+| POST | `/api/v1/community/imports` | `templates.manage` | platform | administrator |
+| POST | `/api/v1/community/imports/preview` | `templates.manage` | platform | administrator |
+| POST | `/api/v1/community/imports/resolve-link` | `templates.read` | catalog | member |
+| GET | `/api/v1/community/plans` | `templates.read` | catalog | member |
+| GET | `/api/v1/community/plans/{plan_id}` | `templates.read` | catalog | member |
+| DELETE | `/api/v1/community/stages/{id}` | `templates.manage` | platform | administrator |
 | GET | `/api/v1/dashboard/attention` | `fleet.read` | platform | member |
 | GET | `/api/v1/dashboard/summary` | `fleet.read` | platform | member |
 | GET | `/api/v1/data-retention` | `settings.read` | platform | member |
@@ -3448,6 +3523,8 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: af4a0e45802819579673e22b4cfc6fa8ae963cc821783220d65f6d8268a31b8e ## Inference Templates (Inference Catalog/Templates) -->
 
+<!-- translation-source-sha256: 1ae2ca34acd6ce9b84ce79d7be9d20a94eb46dd7df6875ccb05b83d2ad7dae09 ### Offline Preview of Signed Marketplace Templates -->
+
 <!-- translation-source-sha256: 4b7e28c06adfbce76189556587fc94653baf4749acae30f34cec3772bf431f37 ### Pre-Import Checks -->
 
 <!-- translation-source-sha256: 275167a86241ed156a60186c603e39f7c55d27eef528fe3d4f213ff46ed9fdaa ## Deployments / Instances (Deployments and Instances) -->
@@ -3574,7 +3651,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 97f596d07a3431a2a65f3f83ccc0ab64ac789db14a30d97e9ed5aeb41cea05f6 ### OpenAI-Compatible Files and Batches Endpoints -->
 
-<!-- translation-source-sha256: 02df7e12dd6c0b345568f6445e514ab0410077546271c7fd651a5a8f356b5ef6 ## Route Actions -->
+<!-- translation-source-sha256: 131f8db7c4700ba66c9448191f694cf61b0daba731717807b10cdb8265747d2e ## Route Actions -->
 
 <!-- translation-source-sha256: a896a5dab1c99b94dd8ffc62b82650f6309812d3ef0bf90b28daeb38d7cc2c25 ## Out of Scope -->
 

@@ -41,7 +41,7 @@ func (a *apiHandlers) withComponentModels(catalog inferencecatalog.FlatCatalog) 
 					continue
 				}
 				carried[componentID] = struct{}{}
-				row, err := a.d.Store.InferenceModelByModelID(componentID)
+				row, err := a.d.Store.ComponentInferenceModel(componentID)
 				if errors.Is(err, store.ErrNotFound) {
 					continue
 				}

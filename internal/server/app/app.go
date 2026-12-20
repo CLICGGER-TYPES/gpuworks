@@ -120,6 +120,7 @@ type App struct {
 	// notices the console's notice bell.
 	usage   *usageReporter
 	notices *noticeService
+	marketplaceWorkers
 	// debugSessions runs the debug sessions; nil when the server has no
 	// debug tee. Its debug_session worker ends a session with the term.
 	debugSessions *diagnostics.Manager
@@ -364,7 +365,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	}
 	a.settings = newServerSettings(cfg, restart, st.SnapshotTo)
 	a.configureServerSettings(st, ha, memberSettings, termProvSvc, readPrivateHosts, master)
-	outside := outsideSources(st, readPrivateHosts, cfg.Distribution, cfg.OutsideTransport)
+	outside := a.configuredSources(catalogPackages, generation, readPrivateHosts)
 	a.usage, a.notices = newImprovementProgram(st, a.termStore, obs.fan, a.settings, outside.Channel, log, h.SessionCount)
 	h.SetUsageCounters(a.usage.Counters())
 	if a.cards, err = newCardHealth(log, a.termStore, h); err != nil {

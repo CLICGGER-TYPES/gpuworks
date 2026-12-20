@@ -78,6 +78,14 @@ func applyStartupState(cfg Config, st *store.Store, catalogPackages *packages.St
 // pruneCatalogPackages removes the package directories no deployment or
 // instance snapshot references any more.
 func pruneCatalogPackages(st *store.Store, catalogPackages *packages.Store, log *slog.Logger) {
+	if err := st.PruneCommunityStages(context.Background()); err != nil {
+		log.Warn("prune expired deployment stages", "error", err)
+	}
+	if received, err := st.CommunityReceivedDigests(); err != nil {
+		log.Warn("list original catalog files during startup", "error", err)
+	} else if err = catalogPackages.PruneReceived(received); err != nil {
+		log.Warn("prune original catalog files during startup", "error", err)
+	}
 	if referenced, referenceErr := st.CatalogPackageReferencesForGC(context.Background()); referenceErr != nil {
 		log.Warn("list referenced inference catalog packages during startup", "error", referenceErr)
 	} else if removed, pruneErr := catalogPackages.Prune(referenced); pruneErr != nil {

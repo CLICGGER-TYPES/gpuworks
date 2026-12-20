@@ -55,6 +55,8 @@ served DELETE /api/v1/access-address
 served DELETE /api/v1/ai/configs/{id}
 served DELETE /api/v1/apikeys/{prefix}
 served DELETE /api/v1/benchmarks/{id}
+served DELETE /api/v1/community/copies/{id}
+served DELETE /api/v1/community/stages/{id}
 served DELETE /api/v1/deployments/{id}
 served DELETE /api/v1/deployments/{id}/schedule/{sid}
 served DELETE /api/v1/deployments/{id}/wake-waiting
@@ -138,6 +140,10 @@ served POST /api/v1/benchmarks/models
 served POST /api/v1/benchmarks/probe
 served POST /api/v1/benchmarks/tokenizers/import
 served POST /api/v1/benchmarks/{id}/cancel
+served POST /api/v1/community/copies/{id}/clone
+served POST /api/v1/community/imports
+served POST /api/v1/community/imports/preview
+served POST /api/v1/community/imports/resolve-link
 served POST /api/v1/deployments/preflight
 served POST /api/v1/deployments/{id}/catalog-template
 served POST /api/v1/deployments/{id}/image-sources/refresh

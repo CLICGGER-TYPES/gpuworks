@@ -34,7 +34,7 @@ func (a *apiHandlers) listInferenceTemplates(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	models, err := a.d.Store.ListInferenceModels()
+	models, err := a.inTenant(r).VisibleInferenceModels(a.deploymentCaller(r).Account)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -72,7 +72,7 @@ func (a *apiHandlers) listInferenceTemplateIndex(w http.ResponseWriter, r *http.
 	if strings.TrimSpace(r.URL.Query().Get("node_uuid")) != "" && !a.requireAction(w, r, auth.ActionNodesRead) {
 		return
 	}
-	models, err := a.d.Store.ListInferenceModels()
+	models, err := a.inTenant(r).VisibleInferenceModels(a.deploymentCaller(r).Account)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -146,7 +146,7 @@ func (a *apiHandlers) listInferenceTemplateIndex(w http.ResponseWriter, r *http.
 }
 
 func (a *apiHandlers) listInferenceTemplateOrganizations(w http.ResponseWriter, r *http.Request) {
-	models, err := a.d.Store.ListInferenceModels()
+	models, err := a.inTenant(r).VisibleInferenceModels(a.deploymentCaller(r).Account)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -178,7 +178,7 @@ func (a *apiHandlers) listInferenceTemplateOrganizations(w http.ResponseWriter, 
 
 func (a *apiHandlers) getInferenceTemplate(w http.ResponseWriter, r *http.Request) {
 	modelID := strings.Trim(strings.TrimSpace(chi.URLParam(r, "*")), "/")
-	model, err := a.d.Store.InferenceModelByModelID(modelID)
+	model, err := a.inTenant(r).VisibleInferenceModel(a.deploymentCaller(r).Account, modelID)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -211,7 +211,7 @@ func (a *apiHandlers) getInferenceTemplate(w http.ResponseWriter, r *http.Reques
 }
 
 func (a *apiHandlers) summarizeInferenceTemplates(w http.ResponseWriter, r *http.Request) {
-	models, err := a.d.Store.ListInferenceModels()
+	models, err := a.inTenant(r).VisibleInferenceModels(a.deploymentCaller(r).Account)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -256,8 +256,16 @@ func (a *apiHandlers) importInferenceTemplates(w http.ResponseWriter, r *http.Re
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if r.URL.Query().Has("from_deployment") {
+		a.saveDeploymentCopy(w, r, raw)
+		return
+	}
 	overwrite, _ := strconv.ParseBool(r.URL.Query().Get("overwrite"))
 	catalog, files, err := a.decodeInferenceCatalog(raw)
+	if errors.Is(err, inferencecatalog.ErrMarketEnvelope) {
+		a.requireCommunityPreview(w, r, raw)
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, catalogInvalid(err))
 		return
@@ -279,6 +287,16 @@ func (a *apiHandlers) importInferenceTemplates(w http.ResponseWriter, r *http.Re
 				return catalogInvalid(err)
 			}
 		} else if needsFiles {
+			for _, m := range catalog.Models {
+				if _, err := a.inTenant(r).VisibleInferenceModel(a.deploymentCaller(r).Account, m.ModelID); err != nil {
+					if errors.Is(err, store.ErrNotFound) {
+						// A file-backed edit needs a visible base package. Respond
+						// identically for a missing model and another owner's model.
+						return catalogInvalid(errors.New("model " + m.ModelID + " has local files but no existing packaged template"))
+					}
+					return err
+				}
+			}
 			var err error
 			change.digest, change.created, err = a.materializeEditedInferenceCatalogPackage(catalog)
 			if err != nil {
@@ -297,9 +315,13 @@ func (a *apiHandlers) importInferenceTemplates(w http.ResponseWriter, r *http.Re
 		}
 		change.attach(models)
 		result.Models, result.PackageDigest = len(models), change.digest
-		return a.d.Store.ImportUserInferenceCatalog(models, overwrite)
+		return a.inTenant(r).ImportUserCatalog(a.deploymentCaller(r).Account, models, overwrite)
 	})
 	if err != nil {
+		if errors.Is(err, store.ErrCommunityReadOnly) {
+			writeErr(w, http.StatusConflict, refusalManaged())
+			return
+		}
 		writeErr(w, catalogImportErrorStatus(err), err)
 		return
 	}
@@ -308,7 +330,10 @@ func (a *apiHandlers) importInferenceTemplates(w http.ResponseWriter, r *http.Re
 }
 
 func catalogImportErrorStatus(err error) int {
-	if errors.Is(err, store.ErrInferenceCatalogConflict) {
+	if errors.Is(err, store.ErrNotFound) {
+		return http.StatusNotFound
+	}
+	if errors.Is(err, store.ErrInferenceCatalogConflict) || errors.Is(err, store.ErrCommunityReadOnly) {
 		return http.StatusConflict
 	}
 	return http.StatusBadRequest
@@ -319,11 +344,14 @@ func (a *apiHandlers) decodeInferenceCatalog(raw []byte) (inferencecatalog.FlatC
 		if a.d.CatalogPackages == nil {
 			return inferencecatalog.FlatCatalog{}, nil, errors.New("catalog package storage is unavailable")
 		}
-		archive, err := inferencecatalog.ReadPackageArchive(bytes.NewReader(raw))
+		archive, err := inferencecatalog.ReadImportArchive(bytes.NewReader(raw))
 		if err != nil {
 			return inferencecatalog.FlatCatalog{}, nil, err
 		}
 		return archive.Package.Catalog, archive.FS, nil
+	}
+	if inferencecatalog.HasMarketEnvelope(raw) {
+		return inferencecatalog.FlatCatalog{}, nil, inferencecatalog.ErrMarketEnvelope
 	}
 	catalog, err := inferencecatalog.DecodeYAML(raw)
 	if err != nil {
@@ -352,6 +380,7 @@ func (a *apiHandlers) updateCatalog(apply func(*catalogChange) error) error {
 		return err
 	}
 	a.pruneUnreferencedCatalogPackages()
+	a.pruneCommunityFiles()
 	return nil
 }
 

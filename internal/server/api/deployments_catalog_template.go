@@ -46,6 +46,11 @@ func (a *apiHandlers) exportCatalogTemplate(w http.ResponseWriter, r *http.Reque
 		writeCatalogTemplateError(w, err)
 		return
 	}
+	origin, err := a.inTenant(r).DeploymentProvenance(a.deploymentCaller(r).Account, id)
+	if err != nil {
+		writeCatalogTemplateError(w, err)
+		return
+	}
 	// Reject a packaged export before probing the running deployment. The
 	// pinned selection, not the current catalog, owns its attachments.
 	if !canRequest(r, auth.ActionTemplatesManage) {
@@ -67,6 +72,16 @@ func (a *apiHandlers) exportCatalogTemplate(w http.ResponseWriter, r *http.Reque
 	if len(out.Package) > 0 && !a.requireAction(w, r, auth.ActionTemplatesManage) {
 		return
 	}
+	if origin != nil {
+		out.Managed = true
+		if out.Saveable {
+			if out.SaveDigest == "" || a.d.AuthSigner == nil {
+				writeCatalogTemplateError(w, store.ErrCommunityConflict)
+				return
+			}
+			out.SaveToken = a.d.AuthSigner.CatalogSaveToken(a.deploymentCaller(r).Account, store.DeploymentSaveKey(dep, origin), out.SaveDigest)
+		}
+	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	writeJSON(w, http.StatusOK, out)
 }
@@ -77,6 +92,8 @@ func writeCatalogTemplateError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &refusal):
 		writeErr(w, http.StatusServiceUnavailable, err)
+	case errors.Is(err, store.ErrCommunityConflict):
+		writeErr(w, http.StatusConflict, refusalManaged())
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, err)
 	case errors.As(err, &product) && (product.Code() == messages.ErrorTemplateExportUnavailable || product.Code() == deploy.ErrorLaunchNotExportable):

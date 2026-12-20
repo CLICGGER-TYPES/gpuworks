@@ -29,6 +29,10 @@ func (a *apiHandlers) evaluateInferenceTemplates(w http.ResponseWriter, r *http.
 	overwrite, _ := strconv.ParseBool(r.URL.Query().Get("overwrite"))
 	result := dto.InferenceTemplateEvaluation{Errors: []messages.Issue{}, Warnings: []messages.Issue{}}
 	catalog, err := a.evaluateCatalog(raw, overwrite)
+	if errors.Is(err, inferencecatalog.ErrMarketEnvelope) {
+		a.requireCommunityPreview(w, r, raw)
+		return
+	}
 	if err != nil {
 		result.Errors = append(result.Errors, catalogIssue(err))
 	} else if issues := catalogWarningIssues(catalog); len(issues) > 0 {
@@ -43,12 +47,15 @@ func (a *apiHandlers) evaluateCatalog(raw []byte, overwrite bool) (inferencecata
 	var catalog inferencecatalog.FlatCatalog
 	packaged := len(raw) >= 2 && raw[0] == 0x1f && raw[1] == 0x8b
 	if packaged {
-		archive, err := inferencecatalog.ReadPackageArchive(bytes.NewReader(raw))
+		archive, err := inferencecatalog.ReadImportArchive(bytes.NewReader(raw))
 		if err != nil {
 			return catalog, err
 		}
 		catalog = archive.Package.Catalog
 	} else {
+		if inferencecatalog.HasMarketEnvelope(raw) {
+			return catalog, inferencecatalog.ErrMarketEnvelope
+		}
 		decoded, err := inferencecatalog.DecodeYAML(raw)
 		if err != nil {
 			return catalog, err

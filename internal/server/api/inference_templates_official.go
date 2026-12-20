@@ -40,7 +40,7 @@ func (a *apiHandlers) syncInferenceTemplates(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	a.applyOfficialInferenceCatalog(w, raw)
+	a.applyOfficialInferenceCatalog(w, r, raw)
 }
 
 // uploadOfficialInferenceCatalog applies an official catalog package an
@@ -53,13 +53,17 @@ func (a *apiHandlers) uploadOfficialInferenceCatalog(w http.ResponseWriter, r *h
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	a.applyOfficialInferenceCatalog(w, raw)
+	a.applyOfficialInferenceCatalog(w, r, raw)
 }
 
 // applyOfficialInferenceCatalog reconciles the upstream specs to a catalog
 // package (ADR 0011: user specs are untouched). The last import wins; the
 // embedded catalog comes back only when the server build changes (ADR 0040).
-func (a *apiHandlers) applyOfficialInferenceCatalog(w http.ResponseWriter, raw []byte) {
+func (a *apiHandlers) applyOfficialInferenceCatalog(w http.ResponseWriter, r *http.Request, raw []byte) {
+	if !bytes.HasPrefix(raw, []byte{0x1f, 0x8b}) && inferencecatalog.HasMarketEnvelope(raw) {
+		a.requireCommunityPreview(w, r, raw)
+		return
+	}
 	if len(raw) < 2 || raw[0] != 0x1f || raw[1] != 0x8b {
 		writeProductError(w, http.StatusBadRequest, ErrorOfficialCatalogPackageRequired, "an official inference template catalog must be a .tar.gz catalog package", nil)
 		return
@@ -72,6 +76,10 @@ func (a *apiHandlers) applyOfficialInferenceCatalog(w http.ResponseWriter, raw [
 	// cannot read are left out and reported, the rest is applied (a user's own
 	// import stays strict, see decodeInferenceCatalog).
 	archive, _, err := inferencecatalog.ReadPackageArchiveTolerant(bytes.NewReader(raw))
+	if errors.Is(err, inferencecatalog.ErrMarketEnvelope) {
+		a.requireCommunityPreview(w, r, raw)
+		return
+	}
 	if err != nil {
 		writeOfficialCatalogRejected(w, err)
 		return

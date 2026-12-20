@@ -33,13 +33,17 @@ func (a *apiHandlers) inferenceTemplateYAML(w http.ResponseWriter, r *http.Reque
 		writeProductError(w, http.StatusBadRequest, messages.ErrorInferenceTemplateSpecSourceInvalid, "spec_source must be user or upstream", map[string]any{"spec_source": specSource})
 		return
 	}
-	model, err := a.d.Store.InferenceModelByModelID(modelID)
+	model, err := a.inTenant(r).VisibleInferenceModel(a.deploymentCaller(r).Account, modelID)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, store.ErrNotFound) {
 			status = http.StatusNotFound
 		}
 		writeErr(w, status, err)
+		return
+	}
+	if specSource == "" && includesCommunity(model) {
+		writeErr(w, http.StatusConflict, refusalManaged())
 		return
 	}
 	data, err := inferencecatalog.EditableYAML(*model, specSource)
@@ -65,7 +69,7 @@ func (a *apiHandlers) deleteInferenceTemplateSpec(w http.ResponseWriter, r *http
 	var modelDeleted bool
 	err := a.updateCatalog(func(_ *catalogChange) error {
 		var err error
-		modelDeleted, err = a.d.Store.DeleteUserInferenceSpec(modelID, specName)
+		modelDeleted, err = a.inTenant(r).DeleteUserSpec(a.deploymentCaller(r).Account, modelID, specName)
 		return err
 	})
 	a.finishInferenceTemplateDelete(w, r, modelDeleted, err)
@@ -78,7 +82,7 @@ func (a *apiHandlers) deleteInferenceTemplate(w http.ResponseWriter, r *http.Req
 		return
 	}
 	err := a.updateCatalog(func(_ *catalogChange) error {
-		return a.d.Store.DeleteUserInferenceTemplate(modelID)
+		return a.inTenant(r).DeleteUserTemplate(a.deploymentCaller(r).Account, modelID)
 	})
 	a.finishInferenceTemplateDelete(w, r, true, err)
 }
@@ -86,6 +90,8 @@ func (a *apiHandlers) deleteInferenceTemplate(w http.ResponseWriter, r *http.Req
 func (a *apiHandlers) finishInferenceTemplateDelete(w http.ResponseWriter, r *http.Request, modelDeleted bool, err error) {
 	if err != nil {
 		switch {
+		case errors.Is(err, store.ErrCommunityReadOnly):
+			writeErr(w, http.StatusConflict, refusalManaged())
 		case writeInUse(w, r, err):
 		case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrInferenceSpecNotFound):
 			writeErr(w, http.StatusNotFound, err)

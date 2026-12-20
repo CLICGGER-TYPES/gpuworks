@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -29,7 +30,11 @@ func (a *apiHandlers) exportTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	source, name := q.Get("spec_source"), q.Get("spec_name")
-	snapshot, status, err := a.snapshotTemplateExport(modelID, source, name)
+	if source == store.CommunitySpecSource && name != "" {
+		a.exportCommunityOriginal(w, r, strings.ToLower(modelID), name)
+		return
+	}
+	snapshot, status, err := a.snapshotTemplateExport(r, modelID, source, name)
 	if err != nil {
 		writeErr(w, status, err)
 		return
@@ -59,10 +64,10 @@ type templateExportSnapshot struct {
 	files   map[string][]byte
 }
 
-func (a *apiHandlers) snapshotTemplateExport(modelID, source, name string) (*templateExportSnapshot, int, error) {
+func (a *apiHandlers) snapshotTemplateExport(r *http.Request, modelID, source, name string) (*templateExportSnapshot, int, error) {
 	a.catalogWrite.Lock()
 	defer a.catalogWrite.Unlock()
-	row, err := a.d.Store.InferenceModelByModelID(modelID)
+	row, err := a.inTenant(r).VisibleInferenceModel(a.deploymentCaller(r).Account, modelID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, http.StatusNotFound, err
@@ -79,9 +84,46 @@ func (a *apiHandlers) snapshotTemplateExport(modelID, source, name string) (*tem
 	return snapshot, 0, nil
 }
 
+func includesCommunity(row *store.InferenceModel) bool {
+	return slices.ContainsFunc(row.Specs, func(s store.InferenceSpecRow) bool { return s.Source == store.CommunitySpecSource })
+}
+
+// Only the bytes verified on receipt carry the publisher's signature.
+// Copy them under the catalog lock and release it before writing to the client.
+func (a *apiHandlers) exportCommunityOriginal(w http.ResponseWriter, r *http.Request, modelID, name string) {
+	var raw []byte
+	a.catalogWrite.Lock()
+	rel, err := a.d.Store.CurrentCommunitySpec(r.Context(), modelID, name)
+	if err == nil {
+		if a.d.CatalogPackages == nil {
+			err = errors.New("catalog package storage unavailable")
+		} else {
+			raw, err = a.d.CatalogPackages.ReadReceived(rel.ReceivedFileSHA, dto.CommunityMaxArtifactBytes)
+		}
+	}
+	a.catalogWrite.Unlock()
+	if err != nil {
+		a.writeCopyError(w, r, err)
+		return
+	}
+	typ, ext := "application/yaml", ".yaml"
+	if bytes.HasPrefix(raw, []byte{0x1f, 0x8b}) {
+		typ, ext = "application/gzip", ".gpuworks-catalog.tar.gz"
+	}
+	filename := strings.NewReplacer("/", "-", "\\", "-").Replace(rel.OriginalSpecName) + ext
+	w.Header().Set("Content-Type", typ)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+	_, _ = w.Write(raw)
+}
+
 // Both cloning and exporting flatten the source dimension. Never pick
 // between an identically named built-in and user spec on the user's behalf.
 func selectPortableSpecs(row *store.InferenceModel, source, name string) (int, error) {
+	if source == store.CommunitySpecSource || source == "" && name == "" && includesCommunity(row) {
+		return http.StatusConflict, refusalManaged()
+	}
 	if (source != "" && source != "user" && source != "upstream") || (source == "") != (name == "") {
 		return http.StatusBadRequest, productError(ErrorTemplateExportSelection, "choose a spec and its source together", nil)
 	}
@@ -134,6 +176,19 @@ func (a *apiHandlers) exportInferenceTemplatePackage(w http.ResponseWriter, r *h
 		return
 	}
 
+	managed, err := a.d.Store.IsCommunityPackage(r.Context(), digest)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if managed {
+		writeErr(w, http.StatusConflict, refusalManaged())
+		return
+	}
+	if err = a.inTenant(r).CanReadCatalogPackage(a.deploymentCaller(r).Account, digest); err != nil {
+		writeErr(w, http.StatusNotFound, store.ErrNotFound)
+		return
+	}
 	var archive bytes.Buffer
 	if a.d.CatalogPackages == nil {
 		err = errors.New("catalog package storage is unavailable")

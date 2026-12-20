@@ -130,6 +130,11 @@ func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
 				forgetDeletedNodes(ctx, a.store.Bus, a.store, a.log, a.cards.ForgetNodes, a.hub.KickNodes, a.settings.forgetAccessAddressNodes)
 			}),
 	}
+	if a.syncMarketplace != nil && (a.ha == nil || !a.ha.clusterMember()) {
+		workers = append(workers, leaderterm.Every("marketplace_catalog",
+			"only a standalone server revalidates its own local catalog; no cluster member registers this worker",
+			a.syncMarketplace))
+	}
 	if a.obs != nil {
 		workers = append(workers,
 			leaderterm.Every("ops_statistics", "flushes this member's quality and GPU deltas to the replicated store, imports legacy local stats.db rows once, and maintains this member's local stats.db (analytics card time), metrics.db and logs.db (ADR 0120 decisions 4.3 and 4.4)", a.ops.run),

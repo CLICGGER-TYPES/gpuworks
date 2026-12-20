@@ -20,6 +20,8 @@ package api
 // every kind they look up, and fails on any send; each route of effect read
 // is here or excluded there with its reason (read_route_exclusions_test.go).
 var readRoutes = map[string]bool{
+	"GET /api/v1/community/copies":                            true,
+	"POST /api/v1/community/imports/resolve-link":             true,
 	"GET /api/v1/accelerator-vendors":                         true,
 	"GET /api/v1/agent/rejects":                               true,
 	"GET /api/v1/agent/upgrade-errors":                        true,

@@ -330,6 +330,8 @@ var registry = []Path{
 		Reason: "a backup stays on the member that ran the command, and the operator copies it off the host (ADR 0120 decision 7.5)"},
 	{Name: "expose/", Kind: KindMemberLocalByDesign,
 		Reason: "the public entry point is configured per host, by that host's connector service (ADR 0120 decision 7.5)"},
+	{Name: "marketplace/", Kind: KindMemberLocalByDesign,
+		Reason: "operator-provisioned verification roots and input documents on this host. Accepted signed streams are stored in the catalog database"},
 	{Name: "initial-credentials", Kind: KindMemberLocalByDesign,
 		Reason: "the first administrator's password as the installation on this host printed it; it means nothing on another host (ADR 0120 decision 7.5)"},
 	{Name: "material-quarantine/", Kind: KindMemberLocalByDesign,

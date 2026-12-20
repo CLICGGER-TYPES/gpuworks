@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -30,7 +31,8 @@ func (a *apiHandlers) cloneInferenceTemplate(w http.ResponseWriter, r *http.Requ
 	var lookupErr error
 	status := http.StatusNotFound
 	err := a.updateCatalog(func(change *catalogChange) error {
-		source, err := a.d.Store.InferenceModelByModelID(input.SourceModelID)
+		tenant, owner := a.inTenant(r), a.deploymentCaller(r).Account
+		source, err := tenant.VisibleInferenceModel(owner, input.SourceModelID)
 		if err != nil {
 			return err
 		}
@@ -58,7 +60,29 @@ func (a *apiHandlers) cloneInferenceTemplate(w http.ResponseWriter, r *http.Requ
 		}
 		models := []store.InferenceModel{clone}
 		change.attach(models)
-		if err := a.d.Store.ImportUserInferenceCatalog(models, false); err != nil {
+		var parentID uint
+		for _, spec := range source.Specs {
+			if spec.Source != "user" {
+				continue
+			}
+			origin, lookup := tenant.PrivateOrigin(owner, spec.ID)
+			if lookup != nil && !errors.Is(lookup, store.ErrNotFound) {
+				return lookup
+			}
+			if origin != nil {
+				if len(source.Specs) != 1 {
+					status = http.StatusConflict
+					return refusalManaged()
+				}
+				parentID = origin.PrivateID
+			}
+		}
+		if parentID != 0 {
+			_, err = tenant.DerivePrivate(r.Context(), owner, models[0], store.PrivateParent{PrivateID: parentID})
+		} else {
+			err = tenant.ImportUserCatalog(owner, models, false)
+		}
+		if err != nil {
 			status = catalogImportErrorStatus(err)
 			return err
 		}
@@ -75,6 +99,50 @@ func (a *apiHandlers) cloneInferenceTemplate(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeJSON(w, http.StatusCreated, inferenceTemplateView(*created))
+}
+
+// Two publishers can share one catalog parent but ship different model
+// facts. Re-read the digest-checked original, including its own attachments.
+func (a *apiHandlers) preparePrivateCopy(change *catalogChange, rel store.CommunityRelease) (*store.InferenceModel, error) {
+	if a.d.CatalogPackages == nil {
+		return nil, errors.New("catalog package storage unavailable")
+	}
+	raw, err := a.d.CatalogPackages.ReadReceived(rel.ReceivedFileSHA, dto.CommunityMaxArtifactBytes)
+	if err != nil {
+		return nil, err
+	}
+	var catalog inferencecatalog.FlatCatalog
+	var files fs.FS
+	if rel.PackageDigest != "" {
+		archive, err := inferencecatalog.ReadPackageArchive(bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		catalog, files = archive.Package.Catalog, archive.FS
+	} else {
+		catalog, err = inferencecatalog.ParseYAML(raw)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(catalog.Models) != 1 || len(catalog.Models[0].Specs) != 1 || catalog.Models[0].Specs[0].Name != rel.OriginalSpecName {
+		return nil, store.ErrCommunityConflict
+	}
+	model := &catalog.Models[0]
+	parent, err := a.d.Store.InferenceModelByID(rel.TemplateID)
+	if err != nil {
+		return nil, err
+	}
+	if parent.ModelID != model.ModelID {
+		return nil, store.ErrCommunityConflict
+	}
+	for _, spec := range parent.Specs {
+		if spec.Source == store.CommunitySpecSource && spec.Name == rel.LocalSpecName && spec.PackageDigest == rel.PackageDigest {
+			model.DisplayTitle = strings.TrimSpace(model.DisplayTitle + " Copy")
+			return a.preparePrivateModel(change, catalog, files)
+		}
+	}
+	return nil, store.ErrCommunityConflict
 }
 
 func (a *apiHandlers) nextTemplateCopyID(sourceID string) (string, error) {

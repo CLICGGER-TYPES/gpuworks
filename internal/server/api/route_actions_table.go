@@ -227,6 +227,15 @@ var coreRouteActions = map[string]auth.Action{
 	"POST /api/v1/storages/{id}/files/rename":    auth.ActionStoragesFiles,
 
 	// Templates.
+	"DELETE /api/v1/community/copies/{id}":                auth.ActionTemplatesManage,
+	"DELETE /api/v1/community/stages/{id}":                auth.ActionTemplatesManage,
+	"GET /api/v1/community/copies":                        auth.ActionTemplatesRead,
+	"GET /api/v1/community/plans":                         auth.ActionTemplatesRead,
+	"GET /api/v1/community/plans/{plan_id}":               auth.ActionTemplatesRead,
+	"POST /api/v1/community/copies/{id}/clone":            auth.ActionTemplatesManage,
+	"POST /api/v1/community/imports":                      auth.ActionTemplatesManage,
+	"POST /api/v1/community/imports/preview":              auth.ActionTemplatesManage,
+	"POST /api/v1/community/imports/resolve-link":         auth.ActionTemplatesRead,
 	"GET /api/v1/inference-templates":                     auth.ActionTemplatesRead,
 	"GET /api/v1/inference-templates/index":               auth.ActionTemplatesRead,
 	"GET /api/v1/inference-templates/organizations":       auth.ActionTemplatesRead,

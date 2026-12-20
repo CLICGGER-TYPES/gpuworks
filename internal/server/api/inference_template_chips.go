@@ -191,7 +191,7 @@ func (a *apiHandlers) resolveTemplateChip(w http.ResponseWriter, r *http.Request
 		if a.d.Store == nil {
 			return nil, nil
 		}
-		return a.d.Store.ListInferenceModels()
+		return a.inTenant(r).VisibleInferenceModels(a.deploymentCaller(r).Account)
 	}
 
 	// Catalog & alias resolution checks the selected vendor first, then

@@ -123,6 +123,7 @@ func (a *apiHandlers) meOf(r *http.Request, claims auth.Claims, session bool) (d
 		return dto.Me{}, err
 	}
 	return dto.Me{ID: claims.UserID, Username: claims.Username, DisplayName: claims.DisplayName, Role: claims.Role,
-		LocalAdmin: claims.LocalAdmin, CanSetDisplayName: may, PasswordPolicy: passwordPolicy(), MFAMethods: methods,
+		TemplateMarketOnline: a.d.Outside.Marketplace != nil && a.d.Outside.Marketplace.OnlineEnabled(),
+		LocalAdmin:           claims.LocalAdmin, CanSetDisplayName: may, PasswordPolicy: passwordPolicy(), MFAMethods: methods,
 		Tenant: dto.MeTenant{ID: uint64(tenant.ID), Slug: tenant.Slug, Name: tenant.Name, SignInPath: tenantSignInPath(tenant)}}, nil
 }

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/printer"
@@ -18,6 +19,32 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/leaderterm"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+func TestCatalogWorkerOnlyOnOptedInStandalone(t *testing.T) {
+	a, _ := newTestApp(t, "gpuworks-test-password-2026")
+	hasWorker := func() bool {
+		t.Helper()
+		plan, err := a.businessWorkerPlan()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.Contains(workerNames(plan.EveryMember()), "marketplace_catalog") ||
+			slices.Contains(workerNames(plan.LeaderOnly()), "marketplace_catalog")
+	}
+	if hasWorker() {
+		t.Fatal("unconfigured marketplace attempted to sync")
+	}
+	a.syncMarketplace = func(ctx context.Context) { <-ctx.Done() }
+	if !hasWorker() {
+		t.Fatal("configured standalone server has no catalog worker")
+	}
+	original := a.ha
+	defer func() { a.ha = original }()
+	a.ha = &recordingRuntime{member: true}
+	if hasWorker() {
+		t.Fatal("a replicated member must not write local catalog state")
+	}
+}
 
 func workerNames(ws []leaderterm.Worker) []string {
 	out := make([]string, 0, len(ws))
