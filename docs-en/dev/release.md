@@ -261,6 +261,18 @@ The built-in inference catalog is a content-addressed package, meaning it is ide
 embedded seed is generated from the gpuworks-runner build matrix by `make image-manifest` and enters the [distribution channel](#发布通道) with every release; see the
 [CLI Reference](../reference/cli.md#gpuworks-image-manifest). Unit tests fail if the embedded seed differs from the matrix.
 
+### Official Single-Spec Proof
+
+Run `gpuworks-dist official-spec` offline on the signing host. Prepare a read-only mirror containing `release.json` or `nightly.json` and the template archive named `<sha256>.tar.gz` using the SHA-256 in that index. Check the market, release ID, market version, original model, spec and channel version against the approval. Supply the exact compact UTF-8 JSON payload awaiting platform signature without a trailing newline.
+
+```sh
+gpuworks-dist official-spec -dir "$MIRROR" -channel "$CHANNEL" -channel-version "$CATALOG_VERSION" \
+  -model "$MODEL_ID" -spec "$SPEC_NAME" -hub "$HUB_ID" -release-id "$RELEASE_ID" -version "$VERSION" \
+  -manifest "$PAYLOAD" -key-id "$PROOF_KEY_ID" -key-file "$PROOF_KEY_FILE" > proof.json
+```
+
+The tool checks the index against the embedded public keys, verifies the version, length, archive hash, native package digest and schema, then recomputes the configuration digest, risks and file list for one spec. It emits an `official-spec-v1` proof only on an exact byte match. Discard output on any failure. Use a dedicated Ed25519 PKCS8 PEM private key file accessible only to its owner. Share the proof and verification public key with the market. Keep the private key on the signing host. This command leaves whole-package indexes, catalog synchronization and release activation unchanged.
+
 ## Upgrade and Rollback
 
 - Server: `gpuworks upgrade` automatically stops the service, creates a backup (database + `master.key` + old binary), performs an atomic replacement,
@@ -288,6 +300,8 @@ embedded seed is generated from the gpuworks-runner build matrix by `make image-
 <!-- translation-source-sha256: 28162a8691fe3e14460cdf3b97b977de5713069ca949be433af79bd0c0473b36 ## Embedded Native Assets -->
 
 <!-- translation-source-sha256: a6733565856202d23003d644b735bd8ce7dce418fb278199d5e2dd49c202561d ## Database and Catalog Packages -->
+
+<!-- translation-source-sha256: 7f5485b3bf7e625da2b388312285191c16a1ce81d03f93c399295ef3eb06895a ### Official Single-Spec Proof -->
 
 <!-- translation-source-sha256: 3027f836a7754e1a3e7900b93c5102a75164ef89c3a9c1e20e9bcc2541175d09 ## Upgrade and Rollback -->
 

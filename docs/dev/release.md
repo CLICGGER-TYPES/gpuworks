@@ -253,6 +253,18 @@ server 启动会执行版本化迁移；发布前必须验证 migration marker�
 由 `make image-manifest` 从 gpuworks-runner 构建矩阵生成内嵌种子，随每次发布进入[发布通道](#发布通道)，见
 [CLI 参考](../reference/cli.md#gpuworks-image-manifest)；内嵌种子与矩阵不一致时单测失败。
 
+### 官方单方案证明
+
+`gpuworks-dist official-spec` 是签发端的离线命令。准备只读渠道镜像，目录含 `release.json` 或 `nightly.json` 和索引中模板包 SHA-256 命名的 `<sha256>.tar.gz`。从批准记录核对市场、发布 ID、市场版本、原始模型、档位和渠道版本。输入清单是平台待签名的紧凑 UTF-8 JSON 原字节，末尾无换行。
+
+```sh
+gpuworks-dist official-spec -dir "$MIRROR" -channel "$CHANNEL" -channel-version "$CATALOG_VERSION" \
+  -model "$MODEL_ID" -spec "$SPEC_NAME" -hub "$HUB_ID" -release-id "$RELEASE_ID" -version "$VERSION" \
+  -manifest "$PAYLOAD" -key-id "$PROOF_KEY_ID" -key-file "$PROOF_KEY_FILE" > proof.json
+```
+
+工具用内置公钥验证索引，核对版本、长度、整包哈希、原生包摘要与 schema，再按单档位重算运行摘要、风险和逐文件清单。仅在载荷逐字节一致时输出 `official-spec-v1` 证明。任一步失败时丢弃输出。使用独立的 Ed25519 PKCS8 PEM 私钥文件，仅允许所有者访问。与市场交换证明和验证公钥，私钥留在签发端。此命令不会修改整包索引、同步目录或激活发布。
+
 ## 升级与回滚
 
 - server：`gpuworks upgrade` 自动完成停服、备份（数据库 + `master.key` + 旧二进制）、原子替换、

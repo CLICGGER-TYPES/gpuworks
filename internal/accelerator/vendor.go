@@ -144,6 +144,30 @@ func VendorBrand(vendor string) string {
 	return spec.brand
 }
 
+// CatalogSelectorLabel is the fallback when a published template names no
+// specific card. Keep the selector expression intact: these labels are part
+// of the market's versioned configuration digest, not hardware matching.
+func CatalogSelectorLabel(vendor, cc, archID string) string {
+	switch strings.ToLower(vendor) {
+	case VendorNVIDIA:
+		if cc != "" {
+			return VendorBrand(vendor) + " (CC " + cc + ")"
+		}
+		if archID != "" {
+			return VendorBrand(vendor) + " (" + archID + ")"
+		}
+	case VendorAscend:
+		if archID != "" {
+			return VendorBrand(vendor) + " " + archID
+		}
+		return VendorBrand(vendor)
+	}
+	if NormalizeVendor(vendor) == VendorPPU {
+		return strings.ToUpper(VendorPPU)
+	}
+	return strings.ToUpper(vendor)
+}
+
 // TemplateMatchField returns the extra hardware fact ("cc", "arch_id", or "")
 // that inference-template predicates inspect for this vendor beyond vendor and
 // model name.
