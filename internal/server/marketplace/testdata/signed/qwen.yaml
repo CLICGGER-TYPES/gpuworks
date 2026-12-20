@@ -1,0 +1,55 @@
+# flitai-release-v1 eyJrZXlfaWQiOiJyZWxlYXNlLWxhYiIsInBheWxvYWQiOiJleUpvZFdKZmFXUWlPaUptYkdsMFlXa2lMQ0p3ZFdKc2FYTm9aWEpmYVdRaU9pSndkV0l0YjJabWFXTnBZV3dpTENKemIzVnlZMlVpT2lKdlptWnBZMmxoYkNJc0luQnNZVzVmYVdRaU9pSndiRzR0TnpWaE5tVXdNR00wTVRka016QXlaQ0lzSW5KbGJHVmhjMlZmYVdRaU9pSnlaV3d0WldNeVkyUmxOall3TTJWaFlqTTNNemd5TkRKaU9HWXlZakptTnpkbVpUa2lMQ0oyWlhKemFXOXVJam9pZGpFdU1DSXNJbTF2WkdWc1gydGxlU0k2SW5GM1pXNHZjWGRsYmpNdE9HSWlMQ0p6Y0dWalgyNWhiV1VpT2lKaVpqRTJMWFpzYkcwdGJuWnBaR2xoTFdkbGJtVnlZV3dpTENKamIyNW1hV2RmYzJoaElqb2ljMmhoTWpVMk9qYzVZekExTnpabU5HWTJObVJpWVRObU1qVTVZbUZoWldVNVl6bGhOVEpsTW1GaU9HWXdPVEk1TjJZNE56SmhNamxtTnpZeE5EVmtaR1UwTnpjMU1UY2lMQ0p0YVc1ZlkyeHBaVzUwWDJOaGNHRmlhV3hwZEdsbGN5STZXMTBzSW5KcGMydHpJanBiZXlKcFpDSTZJbkpwYzJzdE9XRTBOVEJtWVdNME1XTXlJaXdpWTI5a1pTSTZJbTFwYzNOcGJtZGZkbkpoYlY5b2FXNTBJaXdpYkdWMlpXd2lPaUp1YjNScFkyVWlMQ0ptYVdWc1pGOXdZWFJvSWpvaWMzQmxZeTV3YkdGalpXMWxiblFpZlYwc0ltWnBiR1Z6SWpwYmV5SndZWFJvSWpvaWJXOWtaV3d1ZVdGdGJDSXNJbk5wZW1VaU9qRTJOamtzSW5Ob1lUSTFOaUk2SWprMU4yUmpZak5qWkdKbE5XVmhPV05pTldVelpEWTNPVGd4WmprMU1ERmhZMkkxWWprMk5EQXlaRGt3TUdOa1lqRmhNR0kyTXpsaE1XVTVNbUkxTkRRaWZWMTkiLCJzaWduYXR1cmUiOiJQVGhrb0lYUlVZdE9IaTdmZGNQNXhkTEM1OS1uUmc0dUhtOWxzYlRRZks5Zmk0ZDBmajdnclFfU2JwVmRaWng4a0V4SmRZM29fVmU3MmhrQjJVRTlDdyIsIm9mZmljaWFsX3Byb29mIjp7ImtleV9pZCI6Im9mZmljaWFsLWxhYiIsInBheWxvYWQiOiJleUpqYUdGdWJtVnNJam9pYm1sbmFIUnNlU0lzSW1Ob1lXNXVaV3hmZG1WeWMybHZiaUk2SWpJd01qWXRNVEl0TVRjdU9USmxPR1l3TlRjaUxDSndZV05yWVdkbFgyUnBaMlZ6ZENJNklqa3laVGhtTURVM1pqQTVaREZtWkRCa1lqSmhNRFZoWTJNM1pEQXpOMkZsTldJMU5Ua3pOMlZrTW1FMlpqVmxZelEyTWpWalltSTVPVFJsTWpkaU5ERWlMQ0p3ZFdKc2FYTm9aWEpmYVdRaU9pSndkV0l0YjJabWFXTnBZV3dpTENKd2JHRnVYMmxrSWpvaWNHeHVMVGMxWVRabE1EQmpOREUzWkRNd01tUWlMQ0p5Wld4bFlYTmxYMmxrSWpvaWNtVnNMV1ZqTW1Oa1pUWTJNRE5sWVdJek56TTRNalF5WWpobU1tSXlaamMzWm1VNUlpd2lkbVZ5YzJsdmJpSTZJbll4TGpBaUxDSnRiMlJsYkY5clpYa2lPaUp4ZDJWdUwzRjNaVzR6TFRoaUlpd2ljM0JsWTE5dVlXMWxJam9pWW1ZeE5pMTJiR3h0TFc1MmFXUnBZUzFuWlc1bGNtRnNJaXdpWTI5dVptbG5YM05vWVNJNkluTm9ZVEkxTmpvM09XTXdOVGMyWmpSbU5qWmtZbUV6WmpJMU9XSmhZV1ZsT1dNNVlUVXlaVEpoWWpobU1Ea3lPVGRtT0RjeVlUSTVaamMyTVRRMVpHUmxORGMzTlRFM0lpd2liV0Z1YVdabGMzUmZjMmhoSWpvaWMyaGhNalUyT21ZMVlqRmhNbUkwTnpVMVpXVTJaR0prWmpRMFl6RmhNemcxTUdSbFpEVm1NelZtWm1RMk9HVmlNMlJqTkRReFpESmhaV0V5TWpjd01HVTFaR1F4WmpFaWZRIiwic2lnbmF0dXJlIjoiN2ZvWVZ1MDVha0pxTWFBYU84VWV0OGIydnItMlBCV3l0RVQtOEVuNk04SWRxdkJPcjhVREhKN096V3loZUJhX2JwamdKaXBfcmp0bmlWdHg5SzN0RFEifX0
+models:
+    - model_id: qwen/qwen3-8b
+      source: upstream
+      display_title: Qwen3-8B
+      parameter_count: 8.2B
+      architecture: dense
+      input_modalities:
+        - text
+      model_config:
+        model_type: qwen3
+        num_hidden_layers: 36
+        hidden_size: 4096
+        num_attention_heads: 32
+        num_key_value_heads: 8
+        head_dim: 128
+        max_position_embeddings: 40960
+      kv_bytes_per_token:
+        sglang: 147456
+        vllm: 147456
+      context_length: 40960
+      release_date: "2025-04-27"
+      specs:
+        - name: bf16-vllm-nvidia-general
+          display_name_zh_cn: Ampere 及以上 · BF16
+          display_name_en: Ampere+ · BF16
+          scenario: balanced
+          engine: vllm
+          image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
+          weights:
+            quantization: bf16
+            sources:
+                - huggingface:
+                    repo_id: Qwen/Qwen3-8B
+                    revision: b968826d9c46dd6066d109eabc6255188de91218
+                - modelscope:
+                    repo_id: Qwen/Qwen3-8B
+                    revision: 26028140be3ee69b82b1d1450179ab71bb1121b9
+          weight_bytes: 16397461266
+          gpus:
+            vendor: nvidia
+            cc: '>=8.0'
+          args:
+            - --enable-auto-tool-choice
+            - --tool-call-parser
+            - hermes
+            - --reasoning-parser
+            - qwen3
+          api:
+            health_endpoint: /health
+            operations:
+                - request_encoding: json
+                  type: openai.chat
+                  endpoint: /v1/chat/completions
+                  mode: stream

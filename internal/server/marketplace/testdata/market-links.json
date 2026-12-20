@@ -1,0 +1,38 @@
+{
+  "market_origin": "https://market.example",
+  "hub": "flitai",
+  "endpoint": "https://hub.example",
+  "invalid": [
+    "",
+    "http://market.example/import/P2/R20",
+    "//market.example/import/P2/R20",
+    "https://user@market.example/import/P2/R20",
+    "https://market.example/templates/@tensor-notes/h20-bf16-vllm",
+    "https://market.example/api/v1/plans/P2/download?release_id=R20",
+    "https://market.example/import/P2",
+    "https://market.example/import/P2/",
+    "https://market.example/import//P2/R20",
+    "https://market.example/import/P2/R20/",
+    "https://market.example/import/P2/R20#",
+    "https://market.example/import/P2/R20?",
+    "https://market.example/import/P2/./R20",
+    "https://market.example/import/P2/../R20",
+    "https://market.example/import/P2%2FR20",
+    "https://market.example/import/P2/%2e%2e",
+    "https://market.example/import/P2/R%32%30",
+    "https://market.example/import/P2\\R20",
+    "https://market.example/import/P2/-R20",
+    "https://market.example/import/P2/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  "untrusted": [
+    "https://market.example:8443/import/P2/R20",
+    "https://market.example.other.example/import/P2/R20",
+    "https://hub.example/import/P2/R20"
+  ],
+  "invalid_json_bodies": [
+    "{\"link\":\"https://market.example/import/P2/R20\",\"link\":\"https://market.example/import/P2/R21\"}",
+    "{\"link\":null}",
+    "{\"link\":1}",
+    "{\"link\":\"https://market.example/import/P2/R20\"}{}"
+  ]
+}

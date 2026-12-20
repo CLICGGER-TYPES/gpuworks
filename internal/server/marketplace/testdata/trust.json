@@ -1,0 +1,12 @@
+{
+  "test_only": true,
+  "hub_id": "flitai",
+  "root": {
+    "key_id": "root-lab",
+    "public_key": "XLyMcMcb2hHTn9n1fv68N-1T6yA3nEOQ9r5t3cbWqcE"
+  },
+  "official": {
+    "key_id": "official-lab",
+    "public_key": "DwgkQBQgFIBczbED4Po52zlsWpwI1pxln-kAsWM34LI"
+  }
+}
