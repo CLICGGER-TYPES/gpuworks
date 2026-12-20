@@ -26,10 +26,33 @@ func runCandidateHedgedPeerQuorum(ctx context.Context, count, required, parallel
 	})
 }
 
+type hedgeTimer interface {
+	Reset(time.Duration) bool
+	Stop() bool
+}
+
+type hedgeClock interface {
+	Now() time.Time
+	AfterFunc(time.Duration, func()) hedgeTimer
+}
+
+type realHedgeClock struct{}
+
+func (realHedgeClock) Now() time.Time { return time.Now() }
+
+func (realHedgeClock) AfterFunc(d time.Duration, f func()) hedgeTimer { return time.AfterFunc(d, f) }
+
 // The primary starts its hedge clock only after acquiring its remote slot.
 // Complete verified batches renew that clock; headers and partial bytes do not.
 // These signals schedule the backup only and never contribute a quorum vote.
 func runCandidateProgressHedgedPeerQuorum(ctx context.Context, count, required, parallel int, delay time.Duration, check func(context.Context, int, func(), func()) (bool, error)) error {
+	return runCandidateProgressHedgedPeerQuorumWithClock(ctx, count, required, parallel, delay, realHedgeClock{}, check)
+}
+
+func runCandidateProgressHedgedPeerQuorumWithClock(ctx context.Context, count, required, parallel int, delay time.Duration, clock hedgeClock, check func(context.Context, int, func(), func()) (bool, error)) error {
+	if clock == nil {
+		clock = realHedgeClock{}
+	}
 	if check == nil {
 		return runCandidatePeerQuorum(ctx, count, required, parallel, nil)
 	}
@@ -51,7 +74,7 @@ func runCandidateProgressHedgedPeerQuorum(ctx context.Context, count, required, 
 	var release sync.Once
 	allowBackup := func() { release.Do(func() { close(backupReady) }) }
 	var mu sync.Mutex
-	var timer *time.Timer
+	var timer hedgeTimer
 	var expires time.Time
 	active := false
 	var onIdle func()
@@ -63,7 +86,7 @@ func runCandidateProgressHedgedPeerQuorum(ctx context.Context, count, required, 
 		}
 		// A completed batch can renew while an old timer callback is queued.
 		// That stale callback must observe the new deadline before releasing.
-		if remaining := time.Until(expires); remaining > 0 {
+		if remaining := expires.Sub(clock.Now()); remaining > 0 {
 			timer.Reset(remaining)
 			return
 		}
@@ -77,8 +100,8 @@ func runCandidateProgressHedgedPeerQuorum(ctx context.Context, count, required, 
 		}
 		active = true
 		wait := boundedDelay()
-		expires = time.Now().Add(wait)
-		timer = time.AfterFunc(wait, onIdle)
+		expires = clock.Now().Add(wait)
+		timer = clock.AfterFunc(wait, onIdle)
 	}
 	progress := func() {
 		mu.Lock()
@@ -90,7 +113,7 @@ func runCandidateProgressHedgedPeerQuorum(ctx context.Context, count, required, 
 		}
 		if active && ctx.Err() == nil {
 			wait := boundedDelay()
-			expires = time.Now().Add(wait)
+			expires = clock.Now().Add(wait)
 			timer.Reset(wait)
 		}
 	}

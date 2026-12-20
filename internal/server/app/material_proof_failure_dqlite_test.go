@@ -16,7 +16,7 @@ import (
 )
 
 func TestNativeCandidateProofFailureDiagnosticsPreserveReadiness(t *testing.T) {
-	for _, name := range []string{"received_manifest", "received_manifest_after_quorum", "remote_quorum", "remote_quorum_one_unreachable", "canceled_before_proof"} {
+	for _, name := range []string{"received_manifest", "received_manifest_after_quorum", "remote_quorum", "remote_differs", "remote_quorum_one_unreachable", "canceled_before_proof"} {
 		t.Run(name, func(t *testing.T) {
 			f := newCandidateGrantFixture(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
@@ -30,6 +30,19 @@ func TestNativeCandidateProofFailureDiagnosticsPreserveReadiness(t *testing.T) {
 				t.Helper()
 				digest := f.pointers[0].Digest
 				if err := os.Remove(filepath.Join(f.receivers[index].root, digest[:2], digest)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			corruptManifest := func(index int) {
+				t.Helper()
+				digest := f.pointers[0].Digest
+				path := filepath.Join(f.receivers[index].root, digest[:2], digest)
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw[len(raw)-1] ^= 1
+				if err := os.WriteFile(path, raw, 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -71,6 +84,12 @@ func TestNativeCandidateProofFailureDiagnosticsPreserveReadiness(t *testing.T) {
 				// readiness and none speaks against it either.
 				removeManifest(1)
 				removeManifest(2)
+			case "remote_differs":
+				// Both peers hold same-length canonical manifest bytes whose content
+				// differs: unlike a 404 (no copy), differing bytes remain a definite
+				// negative verdict (false, nil) at stage remote_quorum (GWKS-1089).
+				corruptManifest(1)
+				corruptManifest(2)
 			case "remote_quorum_one_unreachable":
 				// One peer holds no copy, the other drops its connections: the
 				// step did not end for want of a copy, so it keeps the plain
@@ -94,6 +113,8 @@ func TestNativeCandidateProofFailureDiagnosticsPreserveReadiness(t *testing.T) {
 			switch name {
 			case "received_manifest_after_quorum":
 				wantStage = "recheck_received_manifest"
+			case "remote_differs":
+				wantStage = "remote_quorum"
 			case "remote_quorum_one_unreachable":
 				wantStage = "remote_quorum"
 				var noAnswer *materialProofUnanswered
@@ -126,7 +147,7 @@ func TestNativeCandidateProofFailureDiagnosticsPreserveReadiness(t *testing.T) {
 			} else if metrics.InstalledPaths.Calls != 1 || metrics.RemoteBatch.Calls < 1 || f.requests.Load() <= beforeRequests {
 				t.Fatalf("failure did not reach actual final quorum/second verification: %+v", metrics)
 			}
-			if strings.HasPrefix(name, "remote_quorum") && metrics.RemoteBatch.VerifiedBytes != 0 {
+			if (strings.HasPrefix(name, "remote_quorum") || name == "remote_differs") && metrics.RemoteBatch.VerifiedBytes != 0 {
 				t.Fatal("incomplete remote manifest counted as verified")
 			}
 			raw, err := json.Marshal(metrics)

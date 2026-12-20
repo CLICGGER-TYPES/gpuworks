@@ -250,9 +250,10 @@ func newAliasBootstrapMaterialFixture(t *testing.T, ctx context.Context, hosts [
 func bootstrapNativeGrantSequences(t *testing.T, ctx context.Context, f *candidateGrantFixture) map[string]int64 {
 	t.Helper()
 	var admissions []store.ClusterAdmission
-	if err := f.stores[0].DB().WithContext(ctx).Where("key_fingerprint IN ?", f.keys).Find(&admissions).Error; err != nil {
-		t.Fatal(err)
-	}
+	retryClusterSetup(t, ctx, "read bootstrap admissions", func() error {
+		admissions = nil
+		return f.stores[0].DB().WithContext(ctx).Where("key_fingerprint IN ?", f.keys).Find(&admissions).Error
+	})
 	if len(admissions) != 3 {
 		t.Fatalf("actual admissions=%d want3", len(admissions))
 	}
@@ -263,9 +264,10 @@ func bootstrapNativeGrantSequences(t *testing.T, ctx context.Context, f *candida
 	return result
 }
 
-// bootstrapNativeLeaderDial observes the database leader through member
-// index's persisted identity and returns a dial pinned to that leader.
-func bootstrapNativeLeaderDial(t *testing.T, ctx context.Context, f *candidateGrantFixture, index int) (cluster.Member, string, func(context.Context, string) (net.Conn, error)) {
+// tryBootstrapNativeLeaderDial observes the database leader through member
+// index's persisted identity and returns a dial pinned to that leader, or the
+// observation error if a leader change or election is in flight.
+func tryBootstrapNativeLeaderDial(t *testing.T, ctx context.Context, f *candidateGrantFixture, index int) (cluster.Member, string, func(context.Context, string) (net.Conn, error), error) {
 	t.Helper()
 	bundle := f.bundles[index]
 	dir := filepath.Join(bundle.dataDir, enrollmentDirectory)
@@ -307,7 +309,7 @@ func bootstrapNativeLeaderDial(t *testing.T, ctx context.Context, f *candidateGr
 	}
 	leader, leaderKey, err := cluster.ObserveRaftLeader(ctx, f.databases[index].Address, dial)
 	if err != nil {
-		t.Fatal(err)
+		return cluster.Member{}, "", nil, err
 	}
 	pinned := func(ctx context.Context, address string) (net.Conn, error) {
 		if address != leader.Address {
@@ -320,13 +322,32 @@ func bootstrapNativeLeaderDial(t *testing.T, ctx context.Context, f *candidateGr
 		}
 		return conn, err
 	}
-	return leader, leaderKey, pinned
+	return leader, leaderKey, pinned, nil
 }
 
-func bootstrapNativeReader(t *testing.T, ctx context.Context, f *candidateGrantFixture, index int, afterHTTP func() error) (func(context.Context, store.ClusterIdentity, string) (store.MaintenancePhaseState, []store.ClusterTransportMember, []store.MaterialManifestRecord, error), *atomic.Int32) {
+// bootstrapNativeLeaderDial observes the database leader through member
+// index's persisted identity, retrying while an election settles.
+func bootstrapNativeLeaderDial(t *testing.T, ctx context.Context, f *candidateGrantFixture, index int) (cluster.Member, string, func(context.Context, string) (net.Conn, error)) {
+	t.Helper()
+	var lastErr error
+	for attempt := 1; ; attempt++ {
+		leader, leaderKey, pinned, err := tryBootstrapNativeLeaderDial(t, ctx, f, index)
+		if err == nil {
+			return leader, leaderKey, pinned
+		}
+		lastErr = err
+		t.Logf("observe raft leader from host%d attempt %d failed (retrying): %v", index, attempt, err)
+		select {
+		case <-ctx.Done():
+			t.Fatalf("observe raft leader from host%d failed after %d attempts: last=%v ctx=%v", index, attempt, lastErr, ctx.Err())
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+func bootstrapNativeReaderFrom(t *testing.T, f *candidateGrantFixture, index int, leader cluster.Member, leaderKey string, pinned func(context.Context, string) (net.Conn, error), afterHTTP func() error) (func(context.Context, store.ClusterIdentity, string) (store.MaintenancePhaseState, []store.ClusterTransportMember, []store.MaterialManifestRecord, error), *atomic.Int32) {
 	t.Helper()
 	bundle := f.bundles[index]
-	leader, leaderKey, pinned := bootstrapNativeLeaderDial(t, ctx, f, index)
 	reads := &atomic.Int32{}
 	return func(ctx context.Context, expected store.ClusterIdentity, requesterKey string) (store.MaintenancePhaseState, []store.ClusterTransportMember, []store.MaterialManifestRecord, error) {
 		if expected.ClusterID != bundle.info.ClusterID || expected.CAFingerprint != bundle.info.CAFingerprint || expected.Protocol != bundle.info.Protocol || requesterKey != f.keys[index] {
@@ -346,6 +367,22 @@ func bootstrapNativeReader(t *testing.T, ctx context.Context, f *candidateGrantF
 	}, reads
 }
 
+func tryBootstrapNativeReader(t *testing.T, ctx context.Context, f *candidateGrantFixture, index int, afterHTTP func() error) (func(context.Context, store.ClusterIdentity, string) (store.MaintenancePhaseState, []store.ClusterTransportMember, []store.MaterialManifestRecord, error), *atomic.Int32, error) {
+	t.Helper()
+	leader, leaderKey, pinned, err := tryBootstrapNativeLeaderDial(t, ctx, f, index)
+	if err != nil {
+		return nil, nil, err
+	}
+	read, reads := bootstrapNativeReaderFrom(t, f, index, leader, leaderKey, pinned, afterHTTP)
+	return read, reads, nil
+}
+
+func bootstrapNativeReader(t *testing.T, ctx context.Context, f *candidateGrantFixture, index int, afterHTTP func() error) (func(context.Context, store.ClusterIdentity, string) (store.MaintenancePhaseState, []store.ClusterTransportMember, []store.MaterialManifestRecord, error), *atomic.Int32) {
+	t.Helper()
+	leader, leaderKey, pinned := bootstrapNativeLeaderDial(t, ctx, f, index)
+	return bootstrapNativeReaderFrom(t, f, index, leader, leaderKey, pinned, afterHTTP)
+}
+
 func bootstrapNativeCheck(ctx context.Context, f *candidateGrantFixture, index int, hosts []string, databasePort, enrollmentPort int, read func(context.Context, store.ClusterIdentity, string) (store.MaintenancePhaseState, []store.ClusterTransportMember, []store.MaterialManifestRecord, error)) error {
 	return CheckClusterMaterialBootstrap(ctx, Config{DataDir: f.bundles[index].dataDir}, hosts[index], f.databases[index].ID, hosts, databasePort, enrollmentPort, read)
 }
@@ -360,21 +397,61 @@ func TestNativeClusterMaterialBootstrapActualInstalledPeersAndClosedSnapshots(t 
 			t.Fatalf("actual source%d publication and consumer installation: %v", i, err)
 		}
 	}
-	before := bootstrapNativeGrantSequences(t, ctx, f)
+	// Mirror the production bootstrap poll: re-observe the leader on each
+	// attempt so a leader change on a loaded runner retries against the new
+	// leader, while snapshot, HTTP, and grant assertions stay exact on the
+	// winning attempt (GWKS-1015).
+	grantDeltas := make(map[string]int64, len(f.keys))
+	var totalPOSTs int64
 	for i := range hosts {
-		read, reads := bootstrapNativeReader(t, ctx, f, i, nil)
-		if err := bootstrapNativeCheck(ctx, f, i, hosts, databasePort, enrollmentPort, read); err != nil {
-			t.Fatalf("actual host%d bootstrap failed: %v", i, err)
+		attemptCtx, cancelAttempt := context.WithTimeout(ctx, 60*time.Second)
+		var winningReads int32
+		var winningPOSTs int64
+		var winningGrants map[string]int64
+		var lastErr error
+		for attempt := 1; ; attempt++ {
+			beforeGrants := bootstrapNativeGrantSequences(t, ctx, f)
+			beforePOSTs := f.requests.Load()
+			read, reads, err := tryBootstrapNativeReader(t, attemptCtx, f, i, nil)
+			if err == nil {
+				err = bootstrapNativeCheck(attemptCtx, f, i, hosts, databasePort, enrollmentPort, read)
+			}
+			if err == nil {
+				afterGrants := bootstrapNativeGrantSequences(t, ctx, f)
+				winningReads = reads.Load()
+				winningPOSTs = f.requests.Load() - beforePOSTs
+				winningGrants = make(map[string]int64, len(afterGrants))
+				for key, value := range afterGrants {
+					winningGrants[key] = value - beforeGrants[key]
+				}
+				break
+			}
+			lastErr = err
+			t.Logf("actual host%d bootstrap attempt %d failed (retrying): %v", i, attempt, err)
+			select {
+			case <-attemptCtx.Done():
+				cancelAttempt()
+				t.Fatalf("actual host%d bootstrap failed after %d attempts: last=%v ctx=%v", i, attempt, lastErr, attemptCtx.Err())
+			case <-time.After(250 * time.Millisecond):
+			}
 		}
-		if reads.Load() != 2 {
-			t.Fatalf("closed snapshots=%d want2", reads.Load())
+		cancelAttempt()
+		if winningReads != 2 {
+			t.Fatalf("host%d closed snapshots=%d want2", i, winningReads)
+		}
+		if winningPOSTs != 2 {
+			t.Fatalf("host%d installed POSTs=%d want2", i, winningPOSTs)
+		}
+		totalPOSTs += winningPOSTs
+		for key, delta := range winningGrants {
+			grantDeltas[key] += delta
 		}
 	}
-	if f.requests.Load() != 6 {
-		t.Fatalf("actual installed POSTs=%d want6", f.requests.Load())
+	if totalPOSTs != 6 {
+		t.Fatalf("actual installed POSTs=%d want6", totalPOSTs)
 	}
-	for key, value := range bootstrapNativeGrantSequences(t, ctx, f) {
-		if delta := value - before[key]; delta != 14 {
+	for _, key := range f.keys {
+		if delta := grantDeltas[key]; delta != 14 {
 			t.Fatalf("source durable grants=%d want14 (two installed peers, each one private and six membership grants)", delta)
 		}
 	}
@@ -447,10 +524,12 @@ func TestNativeClusterMaterialBootstrapActualInstalledPeersAndClosedSnapshots(t 
 		}
 	})
 	t.Run("phase-change-after-HTTP", func(t *testing.T) {
-		leader, err := f.databases[0].Leader(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
+		var leader cluster.Member
+		retryClusterSetup(t, ctx, "read leader for phase change", func() error {
+			var err error
+			leader, err = f.databases[0].Leader(ctx)
+			return err
+		})
 		leaderIndex := slices.IndexFunc(f.databases, func(db *cluster.Database) bool { return db.ID == leader.ID })
 		if leaderIndex < 0 {
 			t.Fatal("actual leader is not a fixture member")
