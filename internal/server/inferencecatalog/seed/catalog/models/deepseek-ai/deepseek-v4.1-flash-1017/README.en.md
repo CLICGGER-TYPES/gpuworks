@@ -12,7 +12,7 @@ The mixed FP8/FP4 checkpoint is about 510.3 GB. This template carries recipes fo
 
 | Profile | Hardware | Notes |
 | --- | --- | --- |
-| `fp4-callable-h20-1p1d` | 8 × H20-3e | Single-host 1P1D, four GPUs per role. The previous launcher was tested on December 6. The current launcher awaits a hardware rerun. |
+| `fp4-callable-h20-1p1d` | 8 × H20-3e | Single-host 1P1D, four GPUs per role. The final launcher passed the eight-GPU hardware rerun on December 20. |
 | `fp4-sglang-nvidia-h200-tp8` | 8× H200/H20 | Upstream H200 low-latency command, 1M context, no speculation |
 | `fp4-sglang-nvidia-h200-tp8-throughput` | 8× H200/H20 | Upstream H200 high-throughput command: up to 256 running requests |
 | `fp4-sglang-nvidia-h200-tp4-engram-host` | 4× H200/H20 (141 GB) | `SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE=1` moves the ~196 GB Engram tables to host memory, leaving ~73 GB of backbone per GPU; needs ~250 GB of host RAM; 1M context |
@@ -227,6 +227,28 @@ TTFT runs from request send to the first nonempty SSE output, whether reasoning 
 | 200,000 | 220 | 8 | 16 | 0 | 16 | 0 | 28.660 | 4.794 | 35.895 |
 
 The input generator seeds in table order were `10483301079515111411`, `8419794837435448011`, `16476040811539452517`, `8592445610252282368`, `9087471084356544699`, `5189527874117034462`. The sampling seed was `20261021`.
+
+### Final H20-3e 1P1D hardware rerun (2026-12-20)
+
+GPUWorks deployed `gpuworks/gpuworks-runner:cuda13.0-sglang0.5.23.dsv41.h20-r2@sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6` on one node with eight H20-3e GPUs. The launcher asset SHA256 was `fb72f10475e0c7e8ebd9619244453f268a049c842edece2636c70ab6dc781d2a`. Both roles used TP4 and DSPARK block 5 with a 1,000,000-token context. Prefill used interleaved CP4 and 32K chunks, and decode used Attention DP4. With a verified local NVMe checkpoint copy and the template's default 64 GiB managed cache, the replica became ready 21 minutes 27 seconds after container startup.
+
+The router returned HTTP 200 for `/health`, `/metrics`, and `/v1/models`. The standard GPUWorks API, authenticated by a temporary deployment-scoped key, passed model listing and both streaming and non-streaming chat and text completions. The repeated-prefix requests reported 1792/1989 cached tokens (90.10%); the router's `sglang:token_usage` and `sglang:cache_hit_rate` series matched prefill, and the platform monitoring chart displayed an 89.2% hit rate. The console Playground exposes the operations configured on the registered model, so an explicitly chat-only model configuration still shows chat only.
+
+Checkpoint shard loading took 55 seconds for prefill and 37 seconds for decode. Engram host tables reached 100% huge-page residency. In a four-way concurrent 64 KiB random direct-read probe against the same shard, measured mean latency was 16.14 ms on NFS and 0.12 ms on local NVMe. The local copy resolved the prolonged startup wait previously encountered with NFS.
+
+This rerun used the same random fixed-length methodology as the historical table, with one warm-up and two measured rounds per point. All 52 measured requests succeeded, produced 220 tokens, and reported zero cached prefix tokens.
+
+| Input tokens | Output tokens | Concurrency | Valid requests | Failures | TPOT samples | TPOT exclusions | Mean TTFT (s) | Mean TPOT (ms/token) | End-to-end output throughput (tokens/s) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 140,000 | 220 | 1 | 2 | 0 | 2 | 0 | 4.349 | 8.295 | 35.677 |
+| 140,000 | 220 | 4 | 8 | 0 | 8 | 0 | 11.888 | 4.765 | 48.823 |
+| 140,000 | 220 | 8 | 16 | 0 | 16 | 0 | 20.147 | 4.439 | 51.852 |
+| 200,000 | 220 | 1 | 2 | 0 | 2 | 0 | 6.236 | 7.827 | 27.666 |
+| 200,000 | 220 | 4 | 8 | 0 | 8 | 0 | 16.788 | 5.609 | 34.230 |
+| 200,000 | 220 | 8 | 16 | 0 | 16 | 0 | 28.614 | 4.581 | 36.158 |
+
+Compared with the December 6 results, mean TTFT differed by at most 2.1% and end-to-end output throughput by at most 3.3%. Mean TPOT at 200K C4 increased by 12.1%.
+
 
 ## Notes
 

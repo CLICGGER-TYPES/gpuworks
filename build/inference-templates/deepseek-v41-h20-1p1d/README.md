@@ -9,7 +9,7 @@
 
 2026-12-06 的八卡 H20-3e 验证使用 `gpuworks/gpuworks-runner:cuda13.0-h20-sglang0.5.23-r2`
 和旧启动器 `9a04cdb8ae9a03da8c6b67e59351511931a3cb1858eda9f7bcf550812ad56cc5`。
-当前归档仍需在相同硬件上复测对话和文本补全。
+2026-12-20 在单机 8 张 H20-3e 上经 GPUWorks 完成终版归档 `fb72f10475e0c7e8ebd9619244453f268a049c842edece2636c70ab6dc781d2a` 和新镜像标签的复验。使用逐文件校验后的本地 NVMe 权重，保留模板默认的 64 GiB 托管缓存，从容器启动到单副本就绪耗时约 21 分 27 秒。路由的 `/health`、`/metrics`、`/v1/models`，以及标准数据面 `/v1/models`、`/v1/chat/completions` 和 `/v1/completions`（后两者分别含流式与非流式）均返回 HTTP 200。重复前缀请求命中 1792/1989 token，Router 的 P 端 KV 指标验证通过，平台监控曲线显示 89.2% 的缓存命中率。使用同一发布镜像禁用 GPU 复跑全部 35 项启动器和路由单元测试，通过。
 
 默认资产检查只使用 Python 标准库。要运行完整路由测试，请在已安装 `requirements-test.txt` 依赖的环境中进入本目录执行 `python3 -B -m unittest discover -p 'test_*.py'`。测试包括流式断连后关闭上游请求。
 
