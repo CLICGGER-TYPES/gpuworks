@@ -779,6 +779,10 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `import_runtime_secrets.go` `validateImportedSecrets`（c）：导入后检查所有租户的评测运行存下的凭据能否解开。
 - `in_use.go` `storageInUse`（c）：存储在用的拒绝读引用它的部署与实例的名字和租户（ADR 0138 决定 4）。
 - `inference_catalog_delete.go` `refusePinnedInferenceTemplate`（c）：删除推理模板前读钉住它的部署（决策 7）。
+- `community_retire.go` `communityPins`（c）：回收共享市场版本前检查全部租户的私有来源、部署快照和实例引用（决策 7）。
+- `tenant_store_community_stage.go` `PruneCommunityStages`（c）按到期时间清扫各租户失效的仅部署授权。
+- `tenant_store_community_stage.go` `dropCommunityStages`（c）删除过期清单或租户与账号已限定的取消清单中的记录，并在检查所有引用后回收未使用的版本。
+- `tenant_store_private_catalog.go` `visibleModels`（c）：平台目录按操作者排除其他所有者或租户的私有模板。
 - `instance_delete.go` `deleteInstancesTx`（c）：按集合删除实例的行与它们的模型读取（ADR 0138 决定 1）。
 - `instance_gpu_binding.go` `realignInstanceGPUs`（c）：节点上报卡后按卡的身份重排它上面所有实例的卡号。
 - `instance_model_files.go` `InstanceModelFiles`（c）：列表快照与诊断读实例的模型读取。

@@ -22,6 +22,10 @@ var ErrInferenceTemplateMixedSources = errors.New("template contains non-user sp
 // "deleting" still pins the spec, or while another model mounts a
 // to-be-dropped model as a component.
 func (s *Store) DeleteUserInferenceSpec(modelID, specName string) (modelDeleted bool, err error) {
+	return s.deleteUserSpec(modelID, specName, CatalogOwner{})
+}
+
+func (s *Store) deleteUserSpec(modelID, specName string, owner CatalogOwner) (modelDeleted bool, err error) {
 	modelID = strings.ToLower(strings.TrimSpace(modelID))
 	specName = strings.TrimSpace(specName)
 	if modelID == "" || specName == "" {
@@ -35,8 +39,14 @@ func (s *Store) DeleteUserInferenceSpec(modelID, specName string) (modelDeleted 
 			}
 			return err
 		}
+		if err := owner.check(tx, model.ID); err != nil {
+			return err
+		}
 		target := -1
 		for i := range model.Specs {
+			if model.Specs[i].Source == CommunitySpecSource && model.Specs[i].Name == specName {
+				return ErrCommunityReadOnly
+			}
 			if model.Specs[i].Source == "user" && model.Specs[i].Name == specName {
 				target = i
 				break
@@ -49,6 +59,9 @@ func (s *Store) DeleteUserInferenceSpec(modelID, specName string) (modelDeleted 
 			return err
 		}
 		if err := tx.Delete(&InferenceSpecRow{}, model.Specs[target].ID).Error; err != nil {
+			return err
+		}
+		if err := owner.releaseOrigins(tx, model.ID, model.Specs[target].ID); err != nil {
 			return err
 		}
 		if len(model.Specs) > 1 {
@@ -73,6 +86,10 @@ func (s *Store) DeleteUserInferenceSpec(modelID, specName string) (modelDeleted 
 
 // DeleteUserInferenceTemplate removes a custom model and its specs atomically.
 func (s *Store) DeleteUserInferenceTemplate(modelID string) error {
+	return s.deleteUserTemplate(modelID, CatalogOwner{})
+}
+
+func (s *Store) deleteUserTemplate(modelID string, owner CatalogOwner) error {
 	var model InferenceModel
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		err := tx.Where("model_id = ? AND source = ?", strings.ToLower(strings.TrimSpace(modelID)), "user").First(&model).Error
@@ -82,10 +99,16 @@ func (s *Store) DeleteUserInferenceTemplate(modelID string) error {
 		if err != nil {
 			return err
 		}
+		if err := owner.check(tx, model.ID); err != nil {
+			return err
+		}
 		if err := refusePinnedInferenceTemplate(tx, model.ID, ""); err != nil {
 			return err
 		}
 		if err := refuseDanglingComponentReference(tx, model.ID, model.ModelID); err != nil {
+			return err
+		}
+		if err := owner.releaseOrigins(tx, model.ID, 0); err != nil {
 			return err
 		}
 		if err := tx.Where("model_id = ? AND source = ?", model.ID, "user").Delete(&InferenceSpecRow{}).Error; err != nil {

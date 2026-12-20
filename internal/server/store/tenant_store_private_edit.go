@@ -1,0 +1,141 @@
+package store
+
+import (
+	"errors"
+	"gorm.io/gorm"
+)
+
+func (t *TenantStore) ImportUserCatalog(owner uint, models []InferenceModel, overwrite bool) error {
+	return t.s.importUserInferenceCatalog(models, overwrite, "", "", t.CatalogOwner(owner))
+}
+
+func (t *TenantStore) DeleteUserSpec(owner uint, model, name string) (bool, error) {
+	return t.s.deleteUserSpec(model, name, t.CatalogOwner(owner))
+}
+
+func (t *TenantStore) DeleteUserTemplate(owner uint, model string) error {
+	return t.s.deleteUserTemplate(model, t.CatalogOwner(owner))
+}
+
+func (o CatalogOwner) origins(tx *gorm.DB) *gorm.DB {
+	return markTenant(tx, o.Tenant).Model(&PrivateOrigin{}).Where("tenant_id = ?", o.Tenant).Where("owner_account_id = ?", o.Account)
+}
+
+func (o CatalogOwner) modelOrigins(tx *gorm.DB, id uint) *gorm.DB {
+	specs := tx.Model(&InferenceSpecRow{}).Select("id").Where("model_id = ? AND source = ?", id, "user")
+	return o.origins(tx).Where("private_id IN (?)", specs)
+}
+
+// Never let a renamed or appended spec silently detach from the origin
+// of a private derivative. Clone it explicitly to create a new identity.
+func (o CatalogOwner) allowEdit(tx *gorm.DB, existing, incoming InferenceModel) error {
+	if err := o.check(tx, existing.ID); err != nil {
+		return err
+	}
+	if o.Account == 0 || len(incoming.Specs) == 0 {
+		return nil
+	}
+	var origin PrivateOrigin
+	err := o.modelOrigins(tx, existing.ID).Take(&origin).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, current := range existing.Specs {
+		if current.ID == origin.PrivateID && len(incoming.Specs) == 1 && incoming.Specs[0].Name == current.Name {
+			return nil
+		}
+	}
+	return ErrCommunityReadOnly
+}
+
+func (o CatalogOwner) refreshOrigins(tx *gorm.DB, models []InferenceModel) error {
+	if o.Account == 0 {
+		return nil
+	}
+	for _, model := range models {
+		var origin PrivateOrigin
+		err := o.modelOrigins(tx, model.ID).Take(&origin).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var spec InferenceSpecRow
+		if err = tx.First(&spec, origin.PrivateID).Error; err != nil {
+			return err
+		}
+		digest, err := privateConfigSHA(spec)
+		if err != nil {
+			return err
+		}
+		if origin.ConfigSHA != digest {
+			if err = o.origins(tx).Where("private_id = ?", origin.PrivateID).Updates(map[string]any{"config_sha": digest, "remediation": nil}).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// A child or deployment still needs the lineage even if the user has
+// removed its parent's editable row. Drop only unreferenced ancestors.
+func (o CatalogOwner) releaseOrigins(tx *gorm.DB, model, id uint) error {
+	if o.Account == 0 {
+		return nil
+	}
+	var origin PrivateOrigin
+	q := o.origins(tx).Where("private_id = ?", id)
+	if id == 0 {
+		q = o.modelOrigins(tx, model)
+	}
+	err := q.Take(&origin).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for {
+		var children, pins int64
+		if err = o.origins(tx).Where("parent_id = ?", origin.PrivateID).Count(&children).Error; err != nil {
+			return err
+		}
+		if err = markTenant(tx, o.Tenant).Model(&DeploymentOrigin{}).Where("tenant_id = ?", o.Tenant).Where("owner_account_id = ? AND private_id = ?", o.Account, origin.PrivateID).Count(&pins).Error; err != nil {
+			return err
+		}
+		if children+pins != 0 {
+			return nil
+		}
+		if err = o.origins(tx).Where("private_id = ?", origin.PrivateID).Delete(&PrivateOrigin{}).Error; err != nil {
+			return err
+		}
+		if origin.ParentID == nil {
+			break
+		}
+		var existing int64
+		if err = tx.Model(&InferenceSpecRow{}).Where("id = ?", *origin.ParentID).Count(&existing).Error; err != nil || existing != 0 {
+			return err
+		}
+		parent := *origin.ParentID
+		origin = PrivateOrigin{}
+		if err = o.origins(tx).Where("private_id = ?", parent).Take(&origin).Error; err != nil {
+			return err
+		}
+	}
+	var rel CommunityRelease
+	if err = tx.First(&rel, origin.LocalReleaseID).Error; err != nil {
+		return err
+	}
+	var copy CommunityCopy
+	if err = tx.Where("copy_id = ?", rel.CopyID).Take(&copy).Error; err != nil {
+		return err
+	}
+	if copy.CurrentLocalReleaseID == nil {
+		return retireCommunityCopy(tx, rel)
+	}
+	return nil
+}

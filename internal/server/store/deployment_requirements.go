@@ -64,6 +64,7 @@ func requirementRows(deploymentID uint, reqs nodelabel.Requirements) []Deploymen
 // initialize on its model. It is not a new persisted fact: the two strings go
 // to the existing model columns under the same conditions as a template init.
 type templateInferenceConfig struct {
+	review          *ReviewedLaunch
 	modelID         uint
 	operations      string
 	inputModalities string

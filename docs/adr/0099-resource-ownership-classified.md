@@ -116,6 +116,9 @@ ADR 0094 决策 1 要求每一行租户数据都存 `tenant_id`。照字面做�
 
 ## 实施状态
 
+- 受管模板的共享副本、版本、同步流和版本摘要（`CommunityCopy`、`CommunityRelease`、`CommunitySync`、`CommunityReleaseDigest`）属于平台，按 Hub 与方案隔离。已核验的发布 ID 在同一 Hub 内固定对应首次确认的清单摘要，移出目录或删除副本不清除该绑定。只读档位使用 `community` 来源，不能进入通用自动选档或用户覆盖。首次保存受管档位的事务写入 `community_catalog` 兼容标记。
+- 私有衍生、部署来源与一次性操作记录（`PrivateOrigin`、`DeploymentOrigin`、`CommunityOperation`）属于租户。通过租户句柄按所有者查询，版本关联指向不可变的本地版本，避免升级后原部署改用新制品。
+
 步骤按原定顺序编号（代码按「实施第 N 步」引用）。下面只留实施时定下、代码按编号引用的规则。
 
 - 第 1 步（已实施）：分类落到代码。改归平台的类型写 `// Ownership: platform.`；子表按决策 2 写父类型，如 `APIKeyDeployment` 写 `from APIKey and Deployment`，`InstanceEvent` 写 `from Deployment or DeletedDeployment`。

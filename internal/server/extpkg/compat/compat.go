@@ -38,7 +38,7 @@ import (
 // 7); a store test keeps each equal to what the store writes.
 var coreMarkers = knownCoreMarkers()
 
-// The versions of "tenancy", "account_states", "mfa" and "metering" this
+// The versions of the core markers (including managed templates) this
 // build reads.
 const (
 	tenancyMarkerVersion       = 2
@@ -49,6 +49,7 @@ const (
 
 func knownCoreMarkers() map[string]int {
 	out := map[string]int{"tenancy": tenancyMarkerVersion, "account_states": accountStatesMarkerVersion, "mfa": mfaMarkerVersion, "metering": meteringMarkerVersion}
+	out["community_catalog"] = 1
 	// Every kind pushed state stores, the module-only ones among them.
 	for _, kind := range append(extapi.TableKinds(), extapi.ModuleTableKinds()...) {
 		out["pstate."+kind] = 1

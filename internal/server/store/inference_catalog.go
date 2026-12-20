@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 var ErrInferenceCatalogConflict = errors.New("inference catalog user spec already exists")
@@ -88,7 +87,7 @@ func (s *Store) ReconcileInferenceCatalogKeeping(models []InferenceModel, keep [
 // spec for the same engine, while replacing an equally named user spec still
 // requires overwrite=true.
 func (s *Store) ImportUserInferenceCatalog(models []InferenceModel, overwrite bool) error {
-	return s.importUserInferenceCatalog(models, overwrite, "", "")
+	return s.importUserInferenceCatalog(models, overwrite, "", "", CatalogOwner{})
 }
 
 // ImportOnlineInferenceSpec merges the chosen spec and any missing component
@@ -97,10 +96,10 @@ func (s *Store) ImportOnlineInferenceSpec(models []InferenceModel, overwrite boo
 	if channel == "" || version == "" || len(models) == 0 || len(models[0].Specs) != 1 {
 		return errors.New("online import requires a channel, a version and one selected spec")
 	}
-	return s.importUserInferenceCatalog(models, overwrite, channel, version)
+	return s.importUserInferenceCatalog(models, overwrite, channel, version, CatalogOwner{})
 }
 
-func (s *Store) importUserInferenceCatalog(models []InferenceModel, overwrite bool, channel, version string) error {
+func (s *Store) importUserInferenceCatalog(models []InferenceModel, overwrite bool, channel, version string, owner CatalogOwner) error {
 	if len(models) == 0 {
 		return errors.New("inference catalog is empty")
 	}
@@ -108,8 +107,14 @@ func (s *Store) importUserInferenceCatalog(models []InferenceModel, overwrite bo
 		writeModels := models[:0]
 		for i := range models {
 			models[i].ModelID = strings.ToLower(strings.TrimSpace(models[i].ModelID))
+			if strings.EqualFold(strings.TrimSpace(models[i].Source), CommunitySpecSource) {
+				return ErrCommunityReadOnly
+			}
 			models[i].Source = "user"
 			for specIndex := range models[i].Specs {
+				if strings.EqualFold(strings.TrimSpace(models[i].Specs[specIndex].Source), CommunitySpecSource) {
+					return ErrCommunityReadOnly
+				}
 				models[i].Specs[specIndex].Source = "user"
 				models[i].Specs[specIndex].CatalogChannel = channel
 				models[i].Specs[specIndex].CatalogVersion = version
@@ -126,6 +131,9 @@ func (s *Store) importUserInferenceCatalog(models []InferenceModel, overwrite bo
 			if err != nil {
 				return err
 			}
+			if err := owner.allowEdit(tx, existing, models[i]); err != nil {
+				return err
+			}
 			// validateComponentOnlyModels permits empty specs only for a
 			// referenced model. Its metadata fills a missing dependency, but
 			// never replaces a model the destination already owns.
@@ -139,6 +147,9 @@ func (s *Store) importUserInferenceCatalog(models []InferenceModel, overwrite bo
 				incoming[spec.Name] = spec
 			}
 			for _, spec := range existing.Specs {
+				if _, collision := incoming[spec.Name]; spec.Source == CommunitySpecSource && collision {
+					return ErrCommunityReadOnly
+				}
 				if spec.Source == "user" {
 					replacement, collision := incoming[spec.Name]
 					samePublication := channel != "" && spec.CatalogChannel == channel && spec.CatalogVersion == version && spec.PackageDigest == models[i].PackageDigest
@@ -153,13 +164,15 @@ func (s *Store) importUserInferenceCatalog(models []InferenceModel, overwrite bo
 			preserved := make([]InferenceSpecRow, 0, len(existing.Specs)+len(models[i].Specs))
 			for _, spec := range existing.Specs {
 				_, replacedUserSpec := incoming[spec.Name]
-				if spec.Source != "user" || !replacedUserSpec {
+				// Reconcile prunes user rows only. Other sources must never
+				// be written back from the editor's copy of this model.
+				if spec.Source == "user" && !replacedUserSpec {
 					spec.ID = 0
 					preserved = append(preserved, spec)
 				}
 			}
 			models[i].Specs = append(preserved, models[i].Specs...)
-			if existing.Source == "upstream" || channel != "" {
+			if existing.Source == "upstream" || existing.Source == CommunitySpecSource || channel != "" {
 				// A single online spec also preserves local model metadata.
 				// A user package may extend an existing original model, but does not
 				// take ownership of its canonical metadata or documentation.
@@ -177,12 +190,19 @@ func (s *Store) importUserInferenceCatalog(models []InferenceModel, overwrite bo
 				models[i].InputModalities = existing.InputModalities
 				models[i].ModelConfig = existing.ModelConfig
 				models[i].KVBytesPerToken = existing.KVBytesPerToken
-				models[i].Source = existing.Source
+				// An online user spec may share a model created by a managed
+				// import, but can never inherit a managed source.
+				if existing.Source == "upstream" {
+					models[i].Source = "upstream"
+				}
 			}
 			writeModels = append(writeModels, models[i])
 		}
 		models = writeModels
-		return reconcileInferenceCatalog(tx, models, false, nil)
+		if err := reconcileInferenceCatalog(tx, models, false, nil); err != nil {
+			return err
+		}
+		return owner.refreshOrigins(tx, models)
 	})
 	if err == nil {
 		for _, model := range models {
@@ -232,6 +252,9 @@ func reconcileInferenceCatalog(tx *gorm.DB, models []InferenceModel, pruneUpstre
 		if model.Source == "" {
 			model.Source = "upstream"
 		}
+		if model.Source == CommunitySpecSource {
+			return ErrCommunityReadOnly
+		}
 		if model.Source != "upstream" && model.Source != "user" {
 			return fmt.Errorf("catalog model %s has invalid source %q", model.ModelID, model.Source)
 		}
@@ -274,6 +297,9 @@ func reconcileInferenceCatalog(tx *gorm.DB, models []InferenceModel, pruneUpstre
 			spec.ModelID = model.ID
 			if spec.Name == "" || spec.Engine == "" || spec.Image == "" || spec.Quantization == "" {
 				return fmt.Errorf("model %s spec %d requires name, engine, image, and quantization", model.ModelID, j)
+			}
+			if spec.Source == CommunitySpecSource {
+				return ErrCommunityReadOnly
 			}
 			if spec.Source != "upstream" && spec.Source != "user" {
 				return fmt.Errorf("model %s spec %s has invalid source %q", model.ModelID, spec.Name, spec.Source)
@@ -356,7 +382,21 @@ func reconcileInferenceCatalog(tx *gorm.DB, models []InferenceModel, pruneUpstre
 				if err := tx.Delete(&InferenceModel{}, item.ID).Error; err != nil {
 					return err
 				}
-			} else if err := tx.Model(&InferenceModel{}).Where("id = ?", item.ID).Updates(map[string]any{"source": "user", "package_digest": "", "readme_zh_cn": "", "readme_en": ""}).Error; err != nil {
+				continue
+			}
+			// Keep the shared parent, without the obsolete upstream package.
+			source := "user"
+			if remaining > 0 {
+				var local int64
+				if err := tx.Model(&InferenceSpecRow{}).Where("model_id = ? AND source = ?", item.ID, "user").Count(&local).Error; err != nil {
+					return err
+				}
+				if local == 0 {
+					source = CommunitySpecSource
+				}
+			}
+			if err := tx.Model(&InferenceModel{}).Where("id = ?", item.ID).
+				Select("source", "package_digest", "readme_zh_cn", "readme_en").Updates(InferenceModel{Source: source}).Error; err != nil {
 				return err
 			}
 		}
@@ -514,30 +554,4 @@ func (s *Store) ListDistinctDetectedGPUs() ([]DetectedGPU, error) {
 		Group("lower(trim(vendor)), trim(name), trim(compute_capability), trim(arch_id)").
 		Order("vendor, name, cc, arch_id").Scan(&rows).Error
 	return rows, err
-}
-
-// UpsertInferenceSpec is useful to user-template editors that save one spec
-// at a time. JSON columns are validated before the write.
-func (s *Store) UpsertInferenceSpec(spec *InferenceSpecRow) error {
-	if spec == nil {
-		return errors.New("inference spec is nil")
-	}
-	normalizeInferenceSpec(spec)
-	if spec.ModelID == 0 || spec.Name == "" || spec.Engine == "" || spec.Image == "" || spec.Quantization == "" {
-		return errors.New("inference spec requires model_id, name, engine, image, and quantization")
-	}
-	if err := validateCatalogJSON(spec); err != nil {
-		return err
-	}
-	if spec.Source == "" {
-		spec.Source = "user"
-	}
-	if spec.Source != "user" {
-		return errors.New("individual inference spec edits must use source=user")
-	}
-	if err := s.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "model_id"}, {Name: "source"}, {Name: "name"}}, UpdateAll: true}).Create(spec).Error; err != nil {
-		return err
-	}
-	s.Bus.PublishChange(InferenceTemplateTopic, strconv.FormatUint(uint64(spec.ModelID), 10), "")
-	return nil
 }

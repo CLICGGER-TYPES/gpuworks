@@ -1454,6 +1454,8 @@ var migrations = []migration{
 	{Version: 328, Name: "material_wanted_indexes", Apply: createMaterialWantedIndexes},
 	{Version: 329, Name: "instance_sleep_order_gen", Apply: addInstanceSleepOrderGen},
 	{Version: 330, Name: "provider_ssh_host_keys", Apply: createProviderSSHHostKeys},
+	{Version: 331, Name: "community_catalog", Apply: addCommunityCatalog},
+	{Version: 332, Name: "community_release_bindings", Apply: addCommunityReleaseDigests},
 }
 
 // modelFileNetworkColumns are the columns migrations 76 and 77 added to
@@ -1720,6 +1722,16 @@ func migrateDB(db *gorm.DB, migrationList []migration) error {
 		err := db.Where("version = ?", m.Version).First(&row).Error
 		if err == nil {
 			if row.Name != m.Name {
+				if m.Version == 325 && m.Name == "cluster_admission_member_id_and_replacement" && row.Name == communityCatalogMarker {
+					if err := repairCommunityPilot(db); err != nil {
+						return fmt.Errorf("repair community pilot at migration 325: %w", err)
+					}
+					continue
+				}
+				switch m.Version {
+				case 325, 326, 331, 332:
+					return fmt.Errorf("unexpected migration %d: recorded %q, expected %q", m.Version, row.Name, m.Name)
+				}
 				if repairableLegacyMigration(m) {
 					if err := repairLegacyMigration(db, m); err != nil {
 						return fmt.Errorf("repair migration %d (%s): %w", m.Version, m.Name, err)

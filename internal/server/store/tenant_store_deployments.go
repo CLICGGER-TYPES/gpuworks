@@ -248,6 +248,10 @@ func (t *TenantStore) CreateDeploymentFromTemplate(d *Deployment, reqs nodelabel
 }
 
 func (t *TenantStore) createDeployment(d *Deployment, reqs nodelabel.Requirements, config *templateInferenceConfig) (*Deployment, error) {
+	var review *ReviewedLaunch
+	if config != nil {
+		review = config.review
+	}
 	normalized, err := nodelabel.NormalizeRequirements(reqs)
 	if err != nil {
 		return nil, err
@@ -260,11 +264,19 @@ func (t *TenantStore) createDeployment(d *Deployment, reqs nodelabel.Requirement
 		d.PlacementStrategy = PlacementSpread
 	}
 	modelChanged := false
+	var cached *Deployment
 	err = t.s.db.Transaction(func(tx *gorm.DB) error {
 		// A disabled tenant makes no new deployment (ADR 0100 decision 5),
 		// read in the write's transaction.
 		if err := tenantRefusalTx(tx, t.id); err != nil {
 			return err
+		}
+		if review != nil {
+			var err error
+			cached, err = t.deploymentResult(tx, review.DeploymentAttempt)
+			if err != nil || cached != nil {
+				return err
+			}
 		}
 		if err := t.servedNameFree(t.mark(tx), d.ServedName); err != nil {
 			return err
@@ -294,6 +306,11 @@ func (t *TenantStore) createDeployment(d *Deployment, reqs nodelabel.Requirement
 				return err
 			}
 		}
+		if review != nil {
+			if err := t.freezeLaunch(tx, d, review); err != nil {
+				return err
+			}
+		}
 		if config == nil || config.modelID == 0 {
 			return nil
 		}
@@ -303,6 +320,9 @@ func (t *TenantStore) createDeployment(d *Deployment, reqs nodelabel.Requirement
 	})
 	if err != nil {
 		return nil, err
+	}
+	if cached != nil {
+		return cached, nil
 	}
 	if modelChanged {
 		t.s.Bus.PublishChange("model", uintKey(config.modelID), "inference_config")

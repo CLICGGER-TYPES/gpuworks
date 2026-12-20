@@ -134,6 +134,7 @@ var deleters = []deleter{
 			{"lifecycle_schedules", "deployment_id", rowsDeleted, "its schedules"},
 			{"api_key_deployments", "deployment_id", rowsDeleted, "the grants of API keys scoped to it"},
 			{"deleted_deployments", "id", rowsKept, "the names the deletion writes, for the usage and statistics it leaves"},
+			{"deployment_origins", "deployment_id", rowsKept, "the deleted deployment's original release, effective parameters and artifact references remain part of its history"},
 			{"usage_hourly", "deployment_id", rowsKept, "usage history; retention removes it"},
 			{"usage_daily", "deployment_id", rowsKept, "usage history; retention removes it"},
 			{"card_time_hourly", "deployment_id", rowsKept, "metered card time: written under the tenant and owner it was sampled with and never rewritten when the deployment goes (ADR 0103 decision 1); no retention removes it yet (ADR 0103 step 3)"},

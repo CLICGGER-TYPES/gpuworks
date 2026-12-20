@@ -116,6 +116,9 @@ Current level: L1. Ownership has one definition: the entities' ownership comment
 
 ## Implementation status
 
+- The platform owns shared managed template copies, releases, sync streams, and release digests (`CommunityCopy`, `CommunityRelease`, `CommunitySync`, and `CommunityReleaseDigest`). Each Hub and plan has its own copy. Within each Hub a verified release ID retains its first manifest digest even after the entry leaves the index or a local copy is removed. Specs with the `community` source are read-only and excluded from automatic selection and user overwrites. Saving the first managed spec writes the `community_catalog` compatibility marker in the same transaction.
+- Tenants own records of private derivatives, deployment origins, and one-time operations (`PrivateOrigin`, `DeploymentOrigin`, and `CommunityOperation`). Queries through the tenant handle filter by owner. Each reference points to an immutable local release so upgrades preserve the artifact used by an existing deployment.
+
 The steps keep their planned numbers (code cites them as "implementation step N"). Only the rules settled during implementation that code cites by number are kept below.
 
 - Step 1 (implemented): the classification in code. Types that become platform-owned say `// Ownership: platform.`; child tables name their parent type per decision 2, for example `APIKeyDeployment` says `from APIKey and Deployment` and `InstanceEvent` says `from Deployment or DeletedDeployment`.
@@ -151,4 +154,4 @@ The steps keep their planned numbers (code cites them as "implementation step N"
 
 <!-- translation-source-sha256: e99f60bf2d1ca76804cd097ae73eefae476336b786c65f97dd2f090056675bd6 ## Trade-offs -->
 
-<!-- translation-source-sha256: 2ef63261d44bedd68430ac4e9c5ef0eefc7b5ed69de928f4fb598a638f455aa8 ## Implementation status -->
+<!-- translation-source-sha256: 8a0a2d8d3469513f551ec825bcda821821c3a90a133193bb3db65d9ff45a58b5 ## Implementation status -->
