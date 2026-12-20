@@ -6,6 +6,36 @@
 
 H20 的 96 GB 和 141 GB 版本共用 4 卡配方，资源准入使用节点上报的实际显存。以上指 SGLang 档；H20 的 SGLang 档尚未完成真机推理验证。
 
+## 海光 BW1000 四卡 · SGLang W4A8 / W8A8
+
+镜像为海光发布的 `harbor.sourcefind.cn:5443/hcu/admin/base/sglang:0.5.18-ubuntu22.04-dtk26041-py3.10@sha256:a19a5f25ef700c8fc8f830402eb23dd698a21fc3de49b3652c78391ad177bdd7`。
+
+| 模板 | ModelScope 权重 | 并行 | 上下文 | KV 缓存 | 预填充分块 | 静态显存比例 | 调度间隔 |
+|---|---|---|---:|---|---:|---:|---:|
+| `w4a8-sglang-hygon-bw1000-tp4-ep4` | [hygon/Qwen3.8-Flash-Next-Mixed-w4a8](https://modelscope.cn/models/hygon/Qwen3.8-Flash-Next-Mixed-w4a8) | TP4 + EP4 | 1,000,000 | `bfloat16` | 16,384 | 0.85 | 220 |
+| `int8-sglang-hygon-bw1000-tp4` | [hygon/Qwen3.8-Flash-Next-Channel-INT8-w8a8](https://modelscope.cn/models/hygon/Qwen3.8-Flash-Next-Channel-INT8-w8a8) | TP4 | 1,000,000 | `fp8_e5m2` | 8,192 | 0.88 | 220 |
+
+单机四卡，使用显存中的 PLE 嵌入。最多同时运行 8 个请求，未启用 Attention DP 或推测解码。解码使用全图，预填充关闭图捕获。每次启动时在实例内应用版本固定的补丁，优化小批量 HC Mix 和 QSA KV 回写。W4A8 还优化了 AITER EP4 的专家路由对齐。补丁只写入当前实例，原始权重和镜像保持不变。
+
+原生上下文为 262,144 token。1,000,000 档使用 [YaRN](https://huggingface.co/Qwen/Qwen3.8-Flash-Next#best-practices) 扩展，因子为 4。上下文包含输入和输出，KV 池由并发请求共享。下表只验证了 100,000 token 输入，未验证满窗口质量或 8 路满窗口容量。
+
+### BW1000 真机实测 (2026-12-16)
+
+单机 4 张 BW1000，架构 `gfx936`，每卡 80 CU、65,520 MiB 显存，卡间 HSW 一跳互联。Hygon C86 主机，实验环境 CPU 配额为 60 核，内存限额为 236 GiB。驱动 `6.3.31-V1.5.3.beta`，主机 DTK 26.04，镜像 DTK 26.04.1，SGLang 0.5.18，PyTorch 2.11.0，Triton 3.6.0。
+
+| 权重量化 | 输入 / 输出（token） | 并发 | 成功 / 实测 | 平均 TTFT（秒） | 平均 TPOT（毫秒/token） | 输出吞吐（token/s） |
+|---|---:|---:|---:|---:|---:|---:|
+| W4A8 | 100,000 / 220 | 1 | 1/1 | 11.570 | 24.494 | 12.990 |
+| W4A8 | 100,000 / 220 | 4 | 4/4 | 34.762 | 23.631 | 14.114 |
+| W8A8 | 100,000 / 220 | 1 | 1/1 | 12.631 | 22.342 | 12.553 |
+| W8A8 | 100,000 / 220 | 4 | 4/4 | 37.277 | 21.004 | 13.300 |
+
+每个并发档预热一轮、正式一轮。使用独立随机文本发送流式请求，按服务上报的 token 数验收。TTFT 包含排队时间。每个请求的 TPOT 为末个输出块与首个输出块的时间差除以 219，再取请求均值。输出吞吐按整轮输出 token 数除以整轮耗时计算。并发 4 表示同时提交 4 个请求，长输入可能排队，平均 TTFT 无法表示每个请求的等待时间。另用两张不同数字图片检查了图片输入。
+
+四卡 W4A8 模板保留前缀缓存。单独的重复前缀检查命中 99,968 / 100,000 个输入 token。对几乎不复用前缀的独立长请求，可移除 `--mamba-radix-cache-strategy extra_buffer`、`--max-mamba-cache-size 128` 和 `--enable-cache-report`，改用 `--disable-radix-cache`。该对照组在相同输入输出长度下，C1 / C4 的 TTFT 为 11.122 / 34.774 秒，TPOT 为 22.898 / 23.362 毫秒。关闭缓存后，多轮对话需要重新计算公共前缀。
+
+启动日志显示，W4A8 的共享 KV 池有 1,454,528 个 token 槽位。W8A8 在静态显存比例 0.85 时只有 828,352 个，调至 0.88 后增至 1,108,352 个。实际可用长度还受框架预留、分块和其他请求影响。更换驱动、卡型或启动参数后，请重新核对日志中的 `max_total_num_tokens`。
+
 ## vLLM 档（Hopper × 8，TP8）
 
 vLLM 是本平台唯一支持 sleep/wake 的引擎，所以 H200、H20（96/141 GB）、H100 80 GB 另有一个单节点 8 卡 TP8 的 vLLM 档 `bf16-vllm-nvidia-hopper-tp8`，其他卡数会被拒绝。参数取自 [vLLM 配方](https://recipes.vllm.ai/Qwen/Qwen3.8-Flash-Next)（`--max-num-seqs 256`、`qwen3_coder` 工具解析器、`qwen3` 推理解析器、`VLLM_ENGINE_READY_TIMEOUT_S=1800`）。镜像用平台自带的 `gpuworks-runner:cuda13.0-vllm0.30.0-r4`（vLLM 0.30.0），不用上游 nightly：该镜像已注册 `Qwen4ExpForConditionalGeneration`，上游配方也写明稳定版 vLLM ≥ 0.30.0 即可。

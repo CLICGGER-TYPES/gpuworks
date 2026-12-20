@@ -305,6 +305,7 @@ test-runner-image-scripts:
 .PHONY: test-inference-template-assets
 test-inference-template-assets:
 	python3 -B build/inference-templates/test_layout.py
+	python3 -B -m unittest discover -s build/inference-templates/flash-next-bw1000 -p 'test_*.py'
 	python3 -B -m unittest discover -s build/inference-templates/glm53-910c -p 'test_*.py'
 	python3 -B -m unittest discover -s build/inference-templates/glm53-910b -p 'test_*.py'
 	python3 -B -m unittest discover -s build/inference-templates/deepseek-v41-ppu-810e -p 'test_*.py'

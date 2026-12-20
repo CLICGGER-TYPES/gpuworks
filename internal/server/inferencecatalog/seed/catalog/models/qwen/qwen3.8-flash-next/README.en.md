@@ -6,6 +6,36 @@ Existing Apple GGUF and NVIDIA Strata profiles remain separate. The NVIDIA 4× H
 
 The 96 GB and 141 GB H20 variants share the 4-GPU profile; admission uses the capacity reported by the node. This describes the SGLang profile; H20 inference with SGLang has not been validated on hardware.
 
+## Hygon BW1000 · four GPUs · SGLang W4A8 / W8A8
+
+Use the Hygon image `harbor.sourcefind.cn:5443/hcu/admin/base/sglang:0.5.18-ubuntu22.04-dtk26041-py3.10@sha256:a19a5f25ef700c8fc8f830402eb23dd698a21fc3de49b3652c78391ad177bdd7`.
+
+| Profile | ModelScope weights | Parallelism | Context | KV cache | Prefill chunk | Static memory fraction | Scheduling interval |
+|---|---|---|---:|---|---:|---:|---:|
+| `w4a8-sglang-hygon-bw1000-tp4-ep4` | [hygon/Qwen3.8-Flash-Next-Mixed-w4a8](https://modelscope.cn/models/hygon/Qwen3.8-Flash-Next-Mixed-w4a8) | TP4 + EP4 | 1,000,000 | `bfloat16` | 16,384 | 0.85 | 220 |
+| `int8-sglang-hygon-bw1000-tp4` | [hygon/Qwen3.8-Flash-Next-Channel-INT8-w8a8](https://modelscope.cn/models/hygon/Qwen3.8-Flash-Next-Channel-INT8-w8a8) | TP4 | 1,000,000 | `fp8_e5m2` | 8,192 | 0.88 | 220 |
+
+The four cards on one node keep PLE embeddings in device memory. Up to eight requests can run, with attention DP and speculative decoding off. Decode uses full graphs and prefill runs without graph capture. A version-pinned startup patch optimizes small-batch HC Mix and QSA KV writes. W4A8 also optimizes AITER EP4 expert routing. The patch writes only to this instance and leaves the image and original weights unchanged.
+
+The native context is 262,144 tokens. The 1,000,000-token setting uses [YaRN](https://huggingface.co/Qwen/Qwen3.8-Flash-Next#best-practices) with a factor of 4. Context includes input and output, and requests share the KV pool. The measurements cover 100,000 input tokens. Full-window quality and eight simultaneous full windows remain untested.
+
+### BW1000 measurements (2026-12-16)
+
+One node with four BW1000 GPUs (`gfx936`, 80 CUs and 65,520 MiB per card) and one-hop HSW links. The Hygon C86 host provided a CPU quota equivalent to 60 cores and a 236 GiB memory limit. Driver `6.3.31-V1.5.3.beta`, host DTK 26.04, image DTK 26.04.1, SGLang 0.5.18, PyTorch 2.11.0 and Triton 3.6.0.
+
+| Quantization | Input / output (tokens) | Concurrency | Successful / measured | Mean TTFT (s) | Mean TPOT (ms/token) | Output throughput (tokens/s) |
+|---|---:|---:|---:|---:|---:|---:|
+| W4A8 | 100,000 / 220 | 1 | 1/1 | 11.570 | 24.494 | 12.990 |
+| W4A8 | 100,000 / 220 | 4 | 4/4 | 34.762 | 23.631 | 14.114 |
+| W8A8 | 100,000 / 220 | 1 | 1/1 | 12.631 | 22.342 | 12.553 |
+| W8A8 | 100,000 / 220 | 4 | 4/4 | 37.277 | 21.004 | 13.300 |
+
+One warm-up round and one measured round per concurrency level used independent random texts and streaming requests. Lengths were verified against server usage. TTFT includes queuing. TPOT averages each request’s first-to-last output chunk interval divided by 219. Throughput divides total output tokens by wall time for the round. Four requests submitted together can queue during long prefill, so mean TTFT hides individual waits. Two images with distinct numbers were checked separately.
+
+The W4A8 profile keeps prefix caching enabled. A separate replay reused 99,968 out of 100,000 input tokens. For independent long prompts with little reuse, remove `--mamba-radix-cache-strategy extra_buffer`, `--max-mamba-cache-size 128` and `--enable-cache-report` and pass `--disable-radix-cache`. At the same input and output lengths, this comparison run measured 11.122 / 34.774 s TTFT and 22.898 / 23.362 ms TPOT at concurrency 1 / 4. Disabling the cache recomputes shared prefixes in multi-turn chat.
+
+Startup logs reported 1,454,528 shared KV token slots for W4A8. W8A8 allocated 828,352 slots at a static memory fraction of 0.85 and 1,108,352 at 0.88. Runtime reserves, chunking and concurrent requests also affect the usable length. Recheck `max_total_num_tokens` after changing hardware, drivers or launch options.
+
 ## vLLM profile (Hopper × 8, TP8)
 
 vLLM is the only engine on this platform that supports sleep/wake, so H200, H20 (96/141 GB) and H100 80 GB also have one single-node, 8-GPU, TP8 vLLM profile, `bf16-vllm-nvidia-hopper-tp8`; other GPU counts are rejected. Arguments follow the [vLLM recipe](https://recipes.vllm.ai/Qwen/Qwen3.8-Flash-Next) (`--max-num-seqs 256`, the `qwen3_coder` tool parser, the `qwen3` reasoning parser, `VLLM_ENGINE_READY_TIMEOUT_S=1800`). The image is the platform's own `gpuworks-runner:cuda13.0-vllm0.30.0-r4` (vLLM 0.30.0), not the upstream nightly: it registers `Qwen4ExpForConditionalGeneration`, and the recipe states that stable vLLM >= 0.30.0 is supported.
