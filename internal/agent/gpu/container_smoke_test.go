@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -87,8 +88,22 @@ int cuMemFree_v2(uint64_t p) { return 0; }
 int cuCtxDestroy_v2(void *c) { return 0; }
 `)
 	lib := "LD_LIBRARY_PATH=" + dir
+	script := accelerator.CUDAGradedSmokeScript
+	if runtime.GOOS == "darwin" {
+		// System Python can discard DYLD_* variables. Bind the compiled stub
+		// by its absolute path and still exercise the actual CUDA calls.
+		lib = "STUB_CUDA_PATH=" + filepath.Join(dir, "libcuda.so.1")
+		script = `import ctypes, os
+load_library = ctypes.CDLL
+def load_stub(name, *args, **kwargs):
+    if name == "libcuda.so.1":
+        name = os.environ["STUB_CUDA_PATH"]
+    return load_library(name, *args, **kwargs)
+ctypes.CDLL = load_stub
+` + script
+	}
 	grade := func(env ...string) error {
-		out, code := runPython(t, accelerator.CUDAGradedSmokeScript, append([]string{lib}, env...)...)
+		out, code := runPython(t, script, append([]string{lib}, env...)...)
 		return ContainerSmokeVerdict("ppu", out, code)
 	}
 	if err := grade(); err != nil {

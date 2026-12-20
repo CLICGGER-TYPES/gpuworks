@@ -35,7 +35,7 @@ import DataRetentionCard from "./settings/DataRetentionCard";
 import PrioritySettingsCard from "./settings/PrioritySettingsCard";
 import AICard, { externalHost } from "./settings/AIConfigCard";
 import ExperienceCard, { EXPERIENCE_ANCHOR } from "./settings/ExperienceCard";
-import SettingsSearch from "./settings/SettingsSearch";
+import SettingsSearch from "./settings/SettingsSearchBox";
 import { anchorsOf, LEGACY_FRAGMENTS, SETTINGS_CARDS, type SearchItem } from "./settings/settingsSearch";
 import { SettingsActionsSlot } from "../extensions/settingsActions";
 import { consoleExtensions, isExtensionTab, mergeSettingsCards, mergeSettingsTabs, type ResolvedSettingsCard, type ResolvedSettingsTab } from "../extensions";

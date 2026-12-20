@@ -5,9 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -19,19 +17,7 @@ func (amdTestDeviceInfo) Size() int64        { return 0 }
 func (amdTestDeviceInfo) Mode() os.FileMode  { return os.ModeDevice | os.ModeCharDevice }
 func (amdTestDeviceInfo) ModTime() time.Time { return time.Time{} }
 func (amdTestDeviceInfo) IsDir() bool        { return false }
-func (d amdTestDeviceInfo) Sys() any         { return amdFakeStat(d.rdev) }
-
-func amdFakeStat(rdev uint64) any {
-	stat := &syscall.Stat_t{}
-	field := reflect.ValueOf(stat).Elem().FieldByName("Rdev")
-	switch field.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		field.SetInt(int64(rdev))
-	default:
-		field.SetUint(rdev)
-	}
-	return stat
-}
+func (d amdTestDeviceInfo) Sys() any         { return fakeDeviceStat(d.rdev) }
 
 func testAMD(files map[string]string) *AMDProber {
 	return &AMDProber{stat: func(path string) (os.FileInfo, error) {

@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -132,7 +131,7 @@ func (f fakeDevice) Size() int64        { return 0 }
 func (f fakeDevice) Mode() os.FileMode  { return f.mode }
 func (f fakeDevice) ModTime() time.Time { return time.Time{} }
 func (f fakeDevice) IsDir() bool        { return false }
-func (f fakeDevice) Sys() any           { return &syscall.Stat_t{Rdev: f.rdev} }
+func (f fakeDevice) Sys() any           { return fakeDeviceStat(f.rdev) }
 
 func newFakeIluvatarHost(t *testing.T) *fakeIluvatarHost {
 	h := &fakeIluvatarHost{t: t, sysfs: map[string]string{}, devices: map[string]os.FileInfo{}, missingLibraries: map[string]bool{}}
@@ -146,7 +145,8 @@ func newFakeIluvatarHost(t *testing.T) *fakeIluvatarHost {
 
 func (h *fakeIluvatarHost) prober() *IluvatarProber {
 	return &IluvatarProber{
-		hostRoot: h.t.TempDir(),
+		hostRoot:    h.t.TempDir(),
+		hostRuntime: func() accelerator.HostRuntime { return accelerator.HostRuntime{OS: "linux", Arch: "amd64"} },
 		readFile: func(path string) ([]byte, error) {
 			if raw, ok := h.sysfs[path]; ok {
 				return []byte(raw), nil
@@ -323,6 +323,15 @@ func TestIluvatarRefusesACardThatChangedSinceProbe(t *testing.T) {
 	}
 	if inj := p.RuntimeInjectionForDriver([]int{1}, agentruntime.TargetNamed(accelerator.RuntimeDocker)); inj.UnsupportedReason != "" {
 		t.Fatalf("an unchanged card was refused: %s", inj.UnsupportedReason)
+	}
+}
+
+func TestIluvatarRejectsUnsupportedHostBeforeDeviceGrant(t *testing.T) {
+	p := newFakeIluvatarHost(t).prober()
+	p.hostRuntime = func() accelerator.HostRuntime { return accelerator.HostRuntime{OS: "darwin", Arch: "arm64"} }
+	inj := p.RuntimeInjectionForDriver([]int{0}, agentruntime.TargetNamed(accelerator.RuntimeDocker))
+	if inj.Failure == nil || inj.Failure.OS != "darwin" || inj.Failure.RequiredOS != "linux" || len(inj.Grant.Devices) != 0 {
+		t.Fatalf("unsupported host did not receive the platform rejection: %+v", inj)
 	}
 }
 
