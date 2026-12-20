@@ -89,6 +89,10 @@ func clusterBackupPrepareDataMaterials(
 	if err != nil {
 		return plan, err
 	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return plan, err
+	}
 	dataRoot, err := os.OpenRoot(root)
 	if err != nil {
 		return plan, err

@@ -17,6 +17,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/version"
 )
@@ -87,6 +88,10 @@ func clusterBackupTrustRootInventory(ctx context.Context, dataDir string, st *st
 		return nil, messages.WrapProductError(messages.ErrorClusterBackupMaterialInvalid, "cluster backup refused: "+err.Error(), nil, err)
 	}
 	root, err := filepath.EvalSymlinks(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	root, err = filepath.Abs(root)
 	if err != nil {
 		return nil, err
 	}
@@ -184,10 +189,49 @@ func clusterBackupHoldsRequired(dest string, written ClusterBackupManifest, requ
 // options.Timeout; any still unavailable are left out of the archive and
 // reported in Manifest.MissingMaterials with MATERIAL_NOT_ON_THIS_MEMBER
 // (ADR 0148).
+func resolveClusterBackupDataDir(cfg Config, options ClusterBackupOptions) (string, error) {
+	fromConfig := func() (string, error) {
+		file, err := serverconfig.Load(options.ConfigFile)
+		if err != nil {
+			return "", fmt.Errorf("cluster backup could not read %s: %w", options.ConfigFile, err)
+		}
+		if file.DataDir == "" {
+			return "", fmt.Errorf("cluster backup requires a data directory: %s sets no data_dir", options.ConfigFile)
+		}
+		dir := file.DataDir
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(filepath.Dir(options.ConfigFile), dir)
+		}
+		return filepath.Abs(dir)
+	}
+	dataDir := cfg.DataDir
+	if dataDir == "" {
+		if options.ConfigFile != "" {
+			return fromConfig()
+		}
+		return "", errors.New("cluster backup requires a data directory")
+	}
+	absDataDir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return "", err
+	}
+	if dataDir == DefaultConfig().DataDir && options.ConfigFile != "" {
+		if _, statErr := os.Stat(absDataDir); errors.Is(statErr, os.ErrNotExist) {
+			return fromConfig()
+		}
+	}
+	return absDataDir, nil
+}
+
 func BackupCluster(ctx context.Context, cfg Config, options ClusterBackupOptions) (backup ClusterBackup, resultErr error) {
 	if options.Timeout <= 0 {
 		return backup, errors.New("a cluster backup requires a positive timeout")
 	}
+	dataDir, err := resolveClusterBackupDataDir(cfg, options)
+	if err != nil {
+		return backup, err
+	}
+	cfg.DataDir = dataDir
 	if cfg.DBPath == "" {
 		cfg.DBPath = filepath.Join(cfg.DataDir, "gpuworks.db")
 	}

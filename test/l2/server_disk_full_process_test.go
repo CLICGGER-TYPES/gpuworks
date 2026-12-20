@@ -384,14 +384,17 @@ func TestProcessServerOnAFullDisk(t *testing.T) {
 	}
 
 	// 2. A console collection on the full disk fails visibly: either the
-	// request itself is refused, or the collection is listed as failed.
+	// request itself is refused, or the collection is listed as failed with
+	// DIAGNOSTICS_COLLECTION_STORAGE_FULL, structured params, and per-item
+	// statuses (GWKS-900).
 	b := r.post(token, "/api/v1/diagnostics/bundles", `{}`)
 	switch b.status {
 	case http.StatusInsufficientStorage:
-		if b.Code != "SERVER_STORAGE_FULL" {
+		if b.Code != "SERVER_STORAGE_FULL" && b.Code != "DIAGNOSTICS_COLLECTION_STORAGE_FULL" {
 			t.Fatalf("collection refusal = %+v", b)
 		}
 	case http.StatusAccepted:
+		wantBundleDir := filepath.Join(r.data, "diagnostics", "bundles")
 		deadline := time.Now().Add(20 * time.Second)
 		for {
 			req, _ := http.NewRequest(http.MethodGet, r.base+"/api/v1/diagnostics/bundles", nil)
@@ -401,13 +404,39 @@ func TestProcessServerOnAFullDisk(t *testing.T) {
 				t.Fatal(err)
 			}
 			var list struct {
-				Bundles []struct{ ID, State, Error string } `json:"bundles"`
+				Bundles []struct {
+					ID     string `json:"id"`
+					State  string `json:"state"`
+					Code   string `json:"code"`
+					Params *struct {
+						Path           string `json:"path"`
+						AvailableBytes *int64 `json:"available_bytes"`
+						TotalBytes     *int64 `json:"total_bytes"`
+					} `json:"params"`
+					Error string `json:"error"`
+					Items []struct {
+						Path   string `json:"path"`
+						Status string `json:"status"`
+						Code   string `json:"code"`
+					} `json:"items"`
+				} `json:"bundles"`
 			}
 			_ = json.NewDecoder(resp.Body).Decode(&list)
 			resp.Body.Close()
 			found := false
 			for _, item := range list.Bundles {
-				if item.ID == b.ID && item.State == "failed" && strings.Contains(item.Error, "no space left on device") {
+				if item.ID == b.ID && item.State == "failed" {
+					if item.Code != "DIAGNOSTICS_COLLECTION_STORAGE_FULL" {
+						t.Fatalf("collection %s failed without DIAGNOSTICS_COLLECTION_STORAGE_FULL: %+v", b.ID, item)
+					}
+					if item.Params == nil || item.Params.Path != wantBundleDir ||
+						item.Params.AvailableBytes == nil || *item.Params.AvailableBytes != 0 ||
+						item.Params.TotalBytes == nil || *item.Params.TotalBytes != r.total {
+						t.Fatalf("collection %s params = %+v, want path=%q available_bytes=0 total_bytes=%d", b.ID, item.Params, wantBundleDir, r.total)
+					}
+					if len(item.Items) == 0 {
+						t.Fatalf("collection %s failed with empty items (expected per-item stage statuses): %+v", b.ID, item)
+					}
 					found = true
 				}
 			}

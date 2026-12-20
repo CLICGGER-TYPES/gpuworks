@@ -174,6 +174,8 @@ type Manager struct {
 	hostFacts func() hostidentity.Facts
 	// bundleDir, when set, holds the collections instead of <dir>/bundles.
 	bundleDir string
+	// fs lets tests inject filesystem errors (e.g., ENOSPC); nil uses os.
+	fs *bundleFS
 
 	mu      sync.Mutex
 	current *runningSession

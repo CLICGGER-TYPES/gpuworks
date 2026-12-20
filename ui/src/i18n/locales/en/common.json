@@ -640,6 +640,7 @@
     "DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE": "Diagnostics collection {{bundle}} is kept on control-plane member {{member}}, which did not answer. Try again once that member is back.",
     "DIAGNOSTICS_COLLECTION_TERM_ENDED": "The diagnostics collection was not completed because this server no longer leads the cluster (another member took over, or the server is stopping). Start a new collection.",
     "DIAGNOSTICS_COLLECTION_INTERRUPTED": "The server that ran this diagnostics collection stopped before it finished, so the collection was not completed. Start a new collection.",
+    "DIAGNOSTICS_COLLECTION_STORAGE_FULL": "The diagnostics collection could not be written because the disk holding the server's data directory is full. Free space on that member or run support-bundle on another member, then retry.",
     "EXPERIENCE_UNSUPPORTED": "The experience mode is for showing the product and does not support this operation.",
     "EXPERIENCE_MODEL_NOT_PRELOADED": "The experience mode deploys only its preloaded models: {{models}}.",
     "EXPERIENCE_UNAVAILABLE": "This server has no experience mode.",

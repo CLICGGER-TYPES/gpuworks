@@ -35,8 +35,9 @@ const doctorTimeout = 2*time.Minute + 10*time.Second
 // appears under its name only when complete.
 func (m *Manager) buildBundle(ctx context.Context, b Bundle) (Bundle, error) {
 	work := filepath.Join(m.BundleDir(), b.ID+".work")
-	if err := os.MkdirAll(work, 0o700); err != nil {
-		return b, err
+	if err := m.mkdirAll(work, 0o700); err != nil {
+		b.Items = stageFailedItems(b, err)
+		return b, m.classifyBundleError(err)
 	}
 	defer os.RemoveAll(work)
 	var mu sync.Mutex
@@ -51,18 +52,25 @@ func (m *Manager) buildBundle(ctx context.Context, b Bundle) (Bundle, error) {
 	}
 	stage := func(name string, write func(io.Writer) (int64, bool, error)) {
 		local := filepath.Join(work, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(local), 0o700); err != nil {
+		if err := m.mkdirAll(filepath.Dir(local), 0o700); err != nil {
 			add(failedItem(name, messages.CheckDiagnosticsItemStageFailed, err, 0), nil)
 			return
 		}
-		f, err := os.Create(local)
+		f, err := m.createFile(local)
 		if err != nil {
 			add(failedItem(name, messages.CheckDiagnosticsItemStageFailed, err, 0), nil)
 			return
 		}
 		n, truncated, err := write(f)
-		_ = f.Close()
+		closeErr := f.Close()
+		if err == nil {
+			err = closeErr
+		}
 		if err != nil {
+			if isStorageFullError(err) {
+				add(failedItem(name, messages.CheckDiagnosticsItemStageFailed, err, n), nil)
+				return
+			}
 			add(failedItem(name, messages.CheckDiagnosticsItemReadFailed, err, n), &stagedEntry{name: name, path: local})
 			return
 		}
@@ -194,7 +202,10 @@ func (m *Manager) buildBundle(ctx context.Context, b Bundle) (Bundle, error) {
 
 	sort.Slice(b.Items, func(i, j int) bool { return b.Items[i].Path < b.Items[j].Path })
 	sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
-	return b, m.pack(b, entries)
+	if err := m.pack(b, entries); err != nil {
+		return b, m.classifyBundleError(err)
+	}
+	return b, nil
 }
 
 type stagedEntry struct{ name, path string }
@@ -202,7 +213,7 @@ type stagedEntry struct{ name, path string }
 // pack writes manifest.json and the staged entries as <id>.tar.gz.
 func (m *Manager) pack(b Bundle, entries []stagedEntry) error {
 	tmp := m.bundleArchive(b.ID) + ".tmp"
-	f, err := os.Create(tmp)
+	f, err := m.createFile(tmp)
 	if err != nil {
 		return err
 	}
@@ -326,18 +337,29 @@ func (m *Manager) collectNode(ctx context.Context, uuid string, sessions []strin
 			}
 		case strings.HasPrefix(clean, "debug/") && !strings.Contains(clean[len("debug/"):], "/"):
 			local := filepath.Join(work, "nodes", uuid, filepath.FromSlash(clean))
-			_ = os.MkdirAll(filepath.Dir(local), 0o700)
-			f, err := os.Create(local)
-			if err != nil {
+			if err := m.mkdirAll(filepath.Dir(local), 0o700); err != nil {
+				add(failedItem(name+"/"+clean, messages.CheckDiagnosticsItemStageFailed, err, 0), nil)
 				continue
 			}
-			n, err := io.Copy(f, io.LimitReader(tr, NodeDebugBytes))
-			_ = f.Close()
-			item := collectedItem(name+"/"+clean, n, false)
+			f, err := m.createFile(local)
 			if err != nil {
-				item = failedItem(name+"/"+clean, messages.CheckDiagnosticsItemReadFailed, err, n)
+				add(failedItem(name+"/"+clean, messages.CheckDiagnosticsItemStageFailed, err, 0), nil)
+				continue
 			}
-			add(item, &stagedEntry{name: name + "/" + clean, path: local})
+			n, copyErr := io.Copy(f, io.LimitReader(tr, NodeDebugBytes))
+			closeErr := f.Close()
+			if copyErr == nil {
+				copyErr = closeErr
+			}
+			if copyErr != nil {
+				code := messages.CheckDiagnosticsItemReadFailed
+				if isStorageFullError(copyErr) {
+					code = messages.CheckDiagnosticsItemStageFailed
+				}
+				add(failedItem(name+"/"+clean, code, copyErr, n), nil)
+				continue
+			}
+			add(collectedItem(name+"/"+clean, n, false), &stagedEntry{name: name + "/" + clean, path: local})
 		}
 	}
 	if !got {
@@ -346,20 +368,34 @@ func (m *Manager) collectNode(ctx context.Context, uuid string, sessions []strin
 		return
 	}
 	local := filepath.Join(work, "nodes", uuid, "agent.log")
-	_ = os.MkdirAll(filepath.Dir(local), 0o700)
-	f, err := os.Create(local)
+	if err := m.mkdirAll(filepath.Dir(local), 0o700); err != nil {
+		add(failedItem(name+"/agent.log", messages.CheckDiagnosticsItemStageFailed, err, 0), nil)
+		return
+	}
+	f, err := m.createFile(local)
 	if err != nil {
 		add(failedItem(name+"/agent.log", messages.CheckDiagnosticsItemStageFailed, err, 0), nil)
 		return
 	}
 	var written int64
 	truncated := false
+	var writeErr error
 	for _, raw := range logs {
-		n, cut, _ := filterLogWindow(bytes.NewReader(raw), f, from, to, agentLogBytes-written)
+		n, cut, err := filterLogWindow(bytes.NewReader(raw), f, from, to, agentLogBytes-written)
 		written += n
 		truncated = truncated || cut
+		if err != nil {
+			writeErr = err
+			break
+		}
 	}
-	_ = f.Close()
+	if closeErr := f.Close(); closeErr != nil && writeErr == nil {
+		writeErr = closeErr
+	}
+	if writeErr != nil {
+		add(failedItem(name+"/agent.log", messages.CheckDiagnosticsItemStageFailed, writeErr, written), nil)
+		return
+	}
 	add(collectedItem(name+"/agent.log", written, truncated), &stagedEntry{name: name + "/agent.log", path: local})
 }
 

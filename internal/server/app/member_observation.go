@@ -47,7 +47,7 @@ var (
 // The quorum routes are required; an upgrade, storage stall or diagnostics
 // route that cannot be built is left out and the reason logged, and the
 // member still starts.
-func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker, agents func() (int, bool), local Config, log *slog.Logger, generation *clustergeneration.Watch, materials func() *enrollment.ClusterMemberMaterials, build func() enrollment.ClusterBuildResponse, headroom ...func() *enrollment.ClusterStorageHeadroom) error {
+func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker, agents func() (int, bool), local Config, log *slog.Logger, generation *clustergeneration.Watch, materials func() *enrollment.ClusterMemberMaterials, build func() enrollment.ClusterBuildResponse, memberRoute func() *enrollment.ClusterMemberRoute, headroom ...func() *enrollment.ClusterStorageHeadroom) error {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
@@ -89,6 +89,11 @@ func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, sess
 		log.Error("cluster build route is not served: other members cannot learn this member's build", "err", err)
 	} else {
 		router.Post(enrollment.ClusterBuildPath, buildHandler)
+	}
+	if routeHandler, err := clusterMemberRouteHandler(bundle, requests, local, memberRoute); err != nil {
+		log.Error("member route observation is not served: other members cannot read this member's route verdict", "err", err)
+	} else {
+		router.Post(enrollment.ClusterMemberRoutePath, routeHandler)
 	}
 	if generation != nil {
 		if answer, err := clusterGenerationHandler(bundle, requests, generation); err != nil {

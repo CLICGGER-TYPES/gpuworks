@@ -70,14 +70,16 @@ const (
 )
 
 // ClusterShortfall is the reason behind a degraded verdict. Voters and
-// Members are set for every kind but none; Unreachable and Silent count the
-// voters that refused a connection (or whose host is unreachable) and the ones
+// Members are set for every kind but none; Unreachable, RouteDown, and Silent
+// count the voters that refused a connection (or whose host is unreachable),
+// the voters whose member route to the leader is judged down, and the ones
 // that gave no answer within the probe timeout.
 type ClusterShortfall struct {
 	Kind        ClusterShortfallKind
 	Voters      int
 	Members     int
 	Unreachable int
+	RouteDown   int
 	Silent      int
 }
 

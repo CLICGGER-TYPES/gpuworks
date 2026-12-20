@@ -104,10 +104,11 @@ func (s clusterStatus) toleratesLosing(missing int) bool {
 // that only gave no answer in time leaves the question open.
 func (s clusterStatus) faultToleranceVerdict() ClusterFaultTolerance {
 	unreachable, silent := s.voterAnswers()
-	if !s.faultTolerant || !s.toleratesLosing(unreachable) {
+	routeDown := len(s.routeDownVoters())
+	if !s.faultTolerant || !s.toleratesLosing(unreachable+routeDown) {
 		return ClusterNotTolerant
 	}
-	if !s.toleratesLosing(unreachable + silent) {
+	if !s.toleratesLosing(unreachable + routeDown + silent) {
 		return ClusterToleranceUnverified
 	}
 	return ClusterTolerant
@@ -153,10 +154,11 @@ func (s clusterStatus) shortfall(now time.Time) ClusterShortfall {
 		return ClusterShortfall{Kind: ClusterShortfallFewVoters, Voters: s.voters, Members: live}
 	}
 	unreachable, silent := s.voterAnswers()
-	if unreachable == 0 && silent == 0 {
+	routeDown := len(s.routeDownVoters())
+	if unreachable == 0 && silent == 0 && routeDown == 0 {
 		return ClusterShortfall{}
 	}
-	return ClusterShortfall{Kind: ClusterShortfallVotersMissing, Voters: s.voters, Members: live, Unreachable: unreachable, Silent: silent}
+	return ClusterShortfall{Kind: ClusterShortfallVotersMissing, Voters: s.voters, Members: live, Unreachable: unreachable, Silent: silent, RouteDown: routeDown}
 }
 
 // membershipShortfall words shortfall for the report's "Overall" line, or
@@ -175,13 +177,25 @@ func (s clusterStatus) membershipShortfall(now time.Time) string {
 		if short.Unreachable > 0 {
 			reasons = append(reasons, fmt.Sprintf("%d of %d voters unreachable", short.Unreachable, short.Voters))
 		}
+		if short.RouteDown > 0 {
+			downVoters := s.routeDownVoters()
+			if len(downVoters) > 0 {
+				names := make([]string, 0, len(downVoters))
+				for _, m := range downVoters {
+					names = append(names, formatStatusVoter(m))
+				}
+				reasons = append(reasons, fmt.Sprintf("%d of %d voters member route down (%s)", short.RouteDown, short.Voters, strings.Join(names, ", ")))
+			} else {
+				reasons = append(reasons, fmt.Sprintf("%d of %d voters member route down", short.RouteDown, short.Voters))
+			}
+		}
 		if short.Silent > 0 {
 			reasons = append(reasons, s.silentVoters(short.Silent))
 		}
 		switch {
-		case !s.toleratesLosing(short.Unreachable):
+		case !s.toleratesLosing(short.Unreachable + short.RouteDown):
 			reasons = append(reasons, "not fault tolerant")
-		case !s.toleratesLosing(short.Unreachable + short.Silent):
+		case !s.toleratesLosing(short.Unreachable + short.RouteDown + short.Silent):
 			reasons = append(reasons, "fault tolerance unverified")
 		}
 		return strings.Join(reasons, ", ")
@@ -195,6 +209,9 @@ func (s clusterStatus) membershipShortfall(now time.Time) string {
 // not ready (GWKS-1028). It requires a reachable voting majority so a member
 // that has lost quorum or whose own gate is closed still reports not ready.
 func (s clusterStatus) handoverDegradedReason() string {
+	if s.selfMemberRouteDownToLeader() {
+		return ""
+	}
 	if s.httpAddr == "" || (s.business != "member business service is not ready" && s.business != "HTTP 503") || s.httpState != "listening" || s.database != "listening" || s.sync == "not replicating" {
 		return ""
 	}

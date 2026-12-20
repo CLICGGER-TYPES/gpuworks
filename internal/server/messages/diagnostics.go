@@ -45,6 +45,11 @@ const (
 	// the collection stopped before it finished (it restarted or was
 	// killed), so it was found still running with nothing building it.
 	ErrorDiagnosticsCollectionInterrupted = "DIAGNOSTICS_COLLECTION_INTERRUPTED"
+	// ErrorDiagnosticsCollectionStorageFull: the filesystem holding the
+	// server's diagnostics directory ran out of space while staging or
+	// packing the collection. Params carry path, available_bytes,
+	// total_bytes, and (on a cluster) member.
+	ErrorDiagnosticsCollectionStorageFull = "DIAGNOSTICS_COLLECTION_STORAGE_FULL"
 )
 
 // Diagnostics collection items (ADR 0067): why a part of a collection was

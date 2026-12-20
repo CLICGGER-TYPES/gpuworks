@@ -93,10 +93,11 @@ type Bundle struct {
 	// (messages.ErrorDiagnosticsCollection*); Error is then its English
 	// fallback. Empty for any other failure, and in manifests written
 	// before it.
-	Code      string       `json:"code,omitempty"`
-	Error     string       `json:"error,omitempty"`
-	SizeBytes int64        `json:"size_bytes"`
-	Items     []BundleItem `json:"items"`
+	Code      string             `json:"code,omitempty"`
+	Params    *BundleErrorParams `json:"params,omitempty"`
+	Error     string             `json:"error,omitempty"`
+	SizeBytes int64              `json:"size_bytes"`
+	Items     []BundleItem       `json:"items"`
 }
 
 // BundleItem is one part of a collection, reported as a check (ADR 0067):
@@ -155,7 +156,12 @@ func (m *Manager) StartBundle(_ context.Context, req BundleRequest) (Bundle, err
 		return Bundle{}, err
 	}
 	go func() {
-		defer close(run.done)
+		defer func() {
+			if run.cancel != nil {
+				run.cancel()
+			}
+			close(run.done)
+		}()
 		built, err := m.buildBundle(run.ctx, run.begun)
 		m.finishBundle(run, built, run.outcome(err))
 	}()
@@ -254,10 +260,15 @@ func (m *Manager) beginBundle(req BundleRequest, inTerm bool) (*runningBundle, e
 	m.bundle = run
 	m.mu.Unlock()
 
-	if err := os.MkdirAll(m.BundleDir(), 0o700); err != nil {
-		m.finishBundle(run, b, err)
+	if err := m.mkdirAll(m.BundleDir(), 0o700); err != nil {
+		if run.cancel != nil {
+			run.cancel()
+		}
+		b.Items = stageFailedItems(b, err)
+		classified := m.classifyBundleError(err)
+		m.finishBundle(run, b, classified)
 		close(run.done)
-		return nil, err
+		return nil, classified
 	}
 	sweepBundles(m.BundleDir(), BundleKeep, now)
 	m.writeBundleManifest(b)
@@ -307,6 +318,7 @@ func (m *Manager) finishBundle(run *runningBundle, b Bundle, err error) {
 		var pe *messages.ProductError
 		if errors.As(err, &pe) {
 			b.Code = pe.Code()
+			b.Params = bundleErrorParamsFrom(pe)
 		}
 		_ = os.Remove(m.bundleArchive(b.ID))
 	} else if info, statErr := os.Stat(m.bundleArchive(b.ID)); statErr == nil {

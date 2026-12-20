@@ -640,6 +640,7 @@
     "DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE": "诊断信息收集（{{bundle}}）保存在控制面成员 {{member}} 上，该成员没有应答。请在它恢复后重试。",
     "DIAGNOSTICS_COLLECTION_TERM_ENDED": "本服务器已不再是集群的 leader（已由其他成员接管，或服务器正在停止），这次诊断信息收集没有完成。请重新发起收集。",
     "DIAGNOSTICS_COLLECTION_INTERRUPTED": "运行这次诊断信息收集的服务器在收集完成前停止了，收集没有完成。请重新发起收集。",
+    "DIAGNOSTICS_COLLECTION_STORAGE_FULL": "服务端数据目录所在磁盘已满，无法写入这次诊断信息收集。请释放该成员的磁盘空间，或在其他成员上运行 support-bundle 后重试。",
     "EXPERIENCE_UNSUPPORTED": "体验模式仅用于展示，不支持此操作。",
     "EXPERIENCE_MODEL_NOT_PRELOADED": "体验模式只能部署预置模型：{{models}}。",
     "EXPERIENCE_UNAVAILABLE": "当前服务端不提供功能体验模式。",

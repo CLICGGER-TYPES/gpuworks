@@ -28,13 +28,13 @@ import (
 // hold says whether the member awaits a cluster upgrade; nil never does.
 // generation answers other members' generation questions; nil does not.
 func newClosedFactsEnrollmentServer(bundle *enrollmentBundle, session joinedRaftSession, local Config, log *slog.Logger, hold *clusterUpgradeHold, generation *clustergeneration.Watch) (*enrollmentServer, error) {
-	return newClosedFactsEnrollmentServerWithBuild(bundle, session, local, log, hold, generation, nil, nil)
+	return newClosedFactsEnrollmentServerWithBuild(bundle, session, local, log, hold, generation, nil, nil, nil)
 }
 
-func newClosedFactsEnrollmentServerWithBuild(bundle *enrollmentBundle, session joinedRaftSession, local Config, log *slog.Logger, hold *clusterUpgradeHold, generation *clustergeneration.Watch, headroom func() *enrollment.ClusterStorageHeadroom, build func() enrollment.ClusterBuildResponse) (*enrollmentServer, error) {
+func newClosedFactsEnrollmentServerWithBuild(bundle *enrollmentBundle, session joinedRaftSession, local Config, log *slog.Logger, hold *clusterUpgradeHold, generation *clustergeneration.Watch, headroom func() *enrollment.ClusterStorageHeadroom, build func() enrollment.ClusterBuildResponse, memberRoute func() *enrollment.ClusterMemberRoute) (*enrollmentServer, error) {
 	requests := newMaterialRequestTracker()
 	router := chi.NewRouter()
-	if err := registerMemberObservation(router, bundle, session, requests, nil, local, log, generation, nil, build, headroom); err != nil {
+	if err := registerMemberObservation(router, bundle, session, requests, nil, local, log, generation, nil, build, memberRoute, headroom); err != nil {
 		return nil, err
 	}
 	registerClosedMaterialUnavailable(router, bundle, session, requests, hold)

@@ -106,6 +106,8 @@ func (a *apiHandlers) postDebugSession(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.As(err, &pe) && pe.Code() == ErrorDebugSessionOpen:
 		writeErr(w, http.StatusConflict, err)
+	case errors.As(err, &pe) && pe.Code() == messages.ErrorDiagnosticsCollectionStorageFull:
+		writeErr(w, http.StatusInsufficientStorage, err)
 	case errors.As(err, &pe):
 		writeErr(w, http.StatusBadRequest, err)
 	case err != nil:
@@ -155,6 +157,14 @@ func bundleDTO(b diagnostics.Bundle) dto.DiagnosticsBundle {
 		From: b.From.UTC().Format(time.RFC3339), To: b.To.UTC().Format(time.RFC3339), DeploymentIDs: b.Deployments,
 		InstanceUUIDs: b.Instances, NodeUUIDs: b.Nodes, Doctor: b.Doctor, State: b.State, Code: b.Code, Error: b.Error, SizeBytes: b.SizeBytes,
 		Items: []dto.DiagnosticsBundleItem{}}
+	if b.Params != nil {
+		out.Params = &dto.DiagnosticsBundleErrorParams{
+			Path:           b.Params.Path,
+			AvailableBytes: b.Params.AvailableBytes,
+			TotalBytes:     b.Params.TotalBytes,
+			Member:         b.Params.Member,
+		}
+	}
 	if b.FinishedAt != nil {
 		out.FinishedAt = b.FinishedAt.UTC().Format(time.RFC3339)
 	}
@@ -200,6 +210,9 @@ func (a *apiHandlers) getDiagnosticsBundles(w http.ResponseWriter, r *http.Reque
 func keptBundleDTO(b diagnostics.KeptBundle) dto.DiagnosticsBundle {
 	out := bundleDTO(b.Bundle)
 	out.Member, out.ItemsOmitted = b.Member, b.ItemsOmitted
+	if out.Params != nil && out.Params.Member == "" && b.Member != "" {
+		out.Params.Member = b.Member
+	}
 	return out
 }
 
@@ -259,6 +272,8 @@ func (a *apiHandlers) postDiagnosticsBundle(w http.ResponseWriter, r *http.Reque
 		// A refusal before work, which passes with the leader change (ADR
 		// 0147 decision 2).
 		writeErr(w, http.StatusServiceUnavailable, messages.Retryable(pe.Code(), proto.ConnectRetryAfterSeconds*time.Second, pe.Params(), pe.Error()).Wrapping(err))
+	case errors.As(err, &pe) && pe.Code() == messages.ErrorDiagnosticsCollectionStorageFull:
+		writeErr(w, http.StatusInsufficientStorage, err)
 	case errors.As(err, &pe):
 		writeErr(w, http.StatusBadRequest, err)
 	case err != nil:
