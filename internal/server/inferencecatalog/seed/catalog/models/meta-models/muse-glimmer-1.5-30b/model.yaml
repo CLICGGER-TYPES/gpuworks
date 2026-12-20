@@ -7,6 +7,295 @@ context_length: 1048576
 release_date: '2026-12-10'
 model_config: {model_type: muse_glimmer, num_hidden_layers: 52, hidden_size: 6656, num_attention_heads: 32, num_key_value_heads: 2, head_dim: 128, max_position_embeddings: 1048576, sliding_window: 2048, layer_types: [sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention], vision_config: {patch_size: 14, max_position_embeddings: 1024}}
 specs:
+- name: bf16-vllm-nvidia-general
+  display_name_zh_cn: Ampere 及以上 · BF16
+  display_name_en: Ampere+ · BF16
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.34.0-r1
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: meta-models/Muse-Glimmer-1.5-30B
+        revision: 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
+    - modelscope:
+        repo_id: meta-models/Muse-Glimmer-1.5-30B
+        revision: bf2a186c76ca66a27a6c7952109d2ba9a062dede
+  weight_bytes: 59581842047
+  gpus:
+    vendor: nvidia
+    cc: '>=8.0'
+  # Disable video warmup profiling by default so 4x 24 GiB cards (e.g. RTX 3090)
+  # do not OOM during startup multimodal encoder warmup.
+  args:
+  - --enable-prefix-caching
+  - --limit-mm-per-prompt
+  - '{"image":4,"video":0}'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - muse_glimmer
+  - --reasoning-parser
+  - muse_glimmer
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: q4k-llamacpp-nvidia-24g
+  display_name_zh_cn: Ampere 及以上 · GGUF Q4_K + DFlash-2 · 单卡 ≥24G
+  display_name_en: Ampere+ · GGUF Q4_K + DFlash-2 · Single 24G+ GPU
+  scenario: latency
+  engine: callable
+  image: ghcr.io/ggml-org/llama.cpp@sha256:be3d4d956db624268f4d5cbe265b699a2b24c0c23e3fb24e578dcae5b06c89d5
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda12.8-llama.cpp-b13499-r1
+  - ghcr.io/ggml-org/llama.cpp@sha256:be3d4d956db624268f4d5cbe265b699a2b24c0c23e3fb24e578dcae5b06c89d5
+  weights:
+    quantization: Q4_K
+    sources:
+    - huggingface:
+        repo_id: meta-models/Muse-Glimmer-1.5-30B-GGUF
+        revision: 916bf4e6737f6e99751310a7d4c569f21da516aa
+    - modelscope:
+        repo_id: meta-models/Muse-Glimmer-1.5-30B-GGUF
+        revision: 317b04c6a8b502fa4ffb4614be9731da36948bf6
+  weight_bytes: 19234157302
+  gpus:
+    vendor: nvidia
+    cc: '>=8.0'
+  entrypoint:
+  - /app/llama-server
+  # Q8_0 KV cache keeps 64K total context (16K/slot across 4 slots) comfortably
+  # inside 24 GiB alongside the Q4_K weights, mmproj, and DFlash-2 drafter.
+  args:
+  - -m
+  - ${GPUWORKS_MODEL_PATH}/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
+  - --mmproj
+  - ${GPUWORKS_MODEL_PATH}/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf
+  - --image-max-tokens
+  - '4096'
+  - --model-draft
+  - ${GPUWORKS_MODEL_PATH}/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
+  - --spec-type
+  - draft-dflash
+  - --spec-draft-n-max
+  - '15'
+  - -ngld
+  - '999'
+  - -ctk
+  - q8_0
+  - -ctv
+  - q8_0
+  - --alias
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - -ngl
+  - '999'
+  - -c
+  - '65536'
+  - -np
+  - '4'
+  - -fa
+  - 'on'
+  - --jinja
+  - --metrics
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.min_memory_gib < 22:
+              return reject("needs a single GPU with at least 24 GiB VRAM for Q4_K weights, mmproj, DFlash-2 drafter, and Q8_0 KV cache")
+          return accept(gpu_memory_mib_per_device=22528)
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      map:
+        'llamacpp:requests_processing': requests_running
+        'llamacpp:requests_deferred': requests_waiting
+        'llamacpp:prompt_tokens_total': prompt_tokens_total
+        'llamacpp:prompt_tokens_cached_total': prompt_tokens_cache_hit_total
+        'llamacpp:tokens_predicted_total': generation_tokens_total
+        'llamacpp:spec_decode_num_draft_tokens_total': spec_draft_tokens_total
+        'llamacpp:spec_decode_num_accepted_tokens_total': spec_accepted_tokens_total
+    request_stats:
+      timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
+      timings.predicted_ms: {to: decode_seconds, scale: 0.001}
+- name: nvfp4-vllm-nvidia-blackwell
+  display_name_zh_cn: Blackwell · NVFP4
+  display_name_en: Blackwell · NVFP4
+  scenario: throughput
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.34.0-r1
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: meta-models/Muse-Glimmer-1.5-30B-NVFP4
+        revision: 10be8b0abc62ea899ac715f7d9ad29517b203604
+    - modelscope:
+        repo_id: meta-models/Muse-Glimmer-1.5-30B-NVFP4
+        revision: 661994a91f4f301f713efc4b50149004610686a9
+  weight_bytes: 17430148363
+  gpus:
+    vendor: nvidia
+    cc: '>=10.0'
+  args:
+  - --enable-prefix-caching
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - muse_glimmer
+  - --reasoning-parser
+  - muse_glimmer
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: bf16-vllm-ascend-910b
+  display_name_zh_cn: 昇腾 910B · BF16
+  display_name_en: Ascend 910B · BF16
+  scenario: balanced
+  engine: vllm
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1
+  - quay.io/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: meta-models/Muse-Glimmer-1.5-30B
+        revision: 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
+    - modelscope:
+        repo_id: meta-models/Muse-Glimmer-1.5-30B
+        revision: bf2a186c76ca66a27a6c7952109d2ba9a062dede
+  weight_bytes: 59581842047
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  args:
+  - --max-model-len
+  - '32768'
+  - --enable-prefix-caching
+  - --limit-mm-per-prompt
+  - '{"image":4,"video":0}'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - muse_glimmer
+  - --reasoning-parser
+  - muse_glimmer
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: bf16-vllm-ascend-910b-dflash2
+  display_name_zh_cn: 昇腾 910B · BF16 · DFlash-2 投机解码
+  display_name_en: Ascend 910B · BF16 · DFlash-2 Speculative
+  scenario: latency
+  engine: vllm
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1
+  - quay.io/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: meta-models/Muse-Glimmer-1.5-30B
+        revision: 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
+    - modelscope:
+        repo_id: meta-models/Muse-Glimmer-1.5-30B
+        revision: bf2a186c76ca66a27a6c7952109d2ba9a062dede
+  weight_bytes: 59581842047
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  env:
+    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+  # Disable qknorm_rope fusion for the DFlash-2 drafter on vllm-ascend 0.34.0rc1
+  # and include batch size 16 in cudagraph_capture_sizes so the 15-token verify
+  # step hits ACL Graph instead of falling back to eager execution.
+  args:
+  - --dtype
+  - bfloat16
+  - --max-model-len
+  - '32768'
+  - --gpu-memory-utilization
+  - '0.90'
+  - --enable-prefix-caching
+  - --limit-mm-per-prompt
+  - '{"image":4,"video":0}'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - muse_glimmer
+  - --reasoning-parser
+  - muse_glimmer
+  - --speculative-config
+  - '{"method":"dflash","model":"/models/draft","num_speculative_tokens":15}'
+  - --additional-config
+  - '{"ascend_compilation_config":{"fuse_qknorm_rope":false}}'
+  - --compilation-config
+  - '{"cudagraph_capture_sizes":[1,16,32,64]}'
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: meta-models/Muse-Glimmer-1.5-30B
+          revision: 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
+      - modelscope:
+          repo_id: meta-models/Muse-Glimmer-1.5-30B
+          revision: bf2a186c76ca66a27a6c7952109d2ba9a062dede
+    weight_bytes: 59581842047
+    mount_path: /models/target
+  - name: draft
+    role: speculative_draft
+    model_id: meta-models/muse-glimmer-1.5-30b-assistant
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: meta-models/Muse-Glimmer-1.5-30B-assistant
+          revision: f8417c127ef82fd30337acd210ea2a89c9f9f65c
+      - modelscope:
+          repo_id: meta-models/Muse-Glimmer-1.5-30B-assistant
+          revision: 15e0c0c7ef52e072f6ad7c72c2c38cc3ba69f4df
+    weight_bytes: 5544365883
+    mount_path: /models/draft
+  placement:
+    language: starlark
+    resolver: |-
+      def resolve(gpu):
+          # Main BF16 weights (55.5 GiB), DFlash-2 assistant (5.2 GiB), 32K KV
+          # cache, and ACL Graph buffers fit across >=128 GiB total HBM at 0.90
+          # utilization: e.g. 4 x 32 GiB (910B4, TP=4) or 2+ x 64 GiB (910B2/910B3,
+          # TP=2/4). The scheduler picks the fewest qualifying cards whose count
+          # divides the attention heads.
+          if gpu.min_memory_gib < 30:
+              return reject("each Ascend 910B NPU requires at least 32 GiB HBM")
+          if gpu.count * (gpu.min_memory_gib * 0.90 - 2) < 96:
+              return reject("weights, DFlash-2 drafter, and 32K KV cache require at least 4 x 32 GiB or 2 x 64 GiB HBM")
+          return {"GPU_COUNT": gpu.count, "TP_SIZE": gpu.count, "SP_DEGREE": 1}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: bf16-vllm-ppu-810e-dflash2
   display_name_zh_cn: PPU 810E · BF16 + DFlash-2 · 低延迟
   display_name_en: PPU 810E · BF16 + DFlash-2 · Low Latency

@@ -6,8 +6,60 @@ Meta's 29.6B dense multimodal reasoning model supporting text and image inputs, 
 
 | Profile | Target hardware | Engine | Quantization | Notes |
 |---|---|---|---|---|
+| `bf16-vllm-nvidia-general` | Ampere+ NVIDIA GPUs | vLLM 0.34.0 | BF16 | Balanced multi-GPU serving; disables video warmup by default for 4 × 24 GiB cards |
+| `q4k-llamacpp-nvidia-24g` | Single 24 GiB+ NVIDIA GPU | llama.cpp b13499 | Q4_K | Single-GPU DFlash-2 speculative decoding with Q8_0 KV cache for lowest single-stream latency |
+| `nvfp4-vllm-nvidia-blackwell` | Blackwell (SM100 / SM120) | vLLM 0.34.0 | NVFP4 | High-concurrency single-GPU serving |
+| `bf16-vllm-ascend-910b` | Huawei Ascend 910B (CANN 9.3) | vLLM-Ascend 0.34.0rc1 | BF16 | Balanced multi-NPU serving for 32 GiB (4 NPUs) and 64 GiB (2/4 NPUs) Ascend 910B with ACL Graph, long-context prefill, and vision |
+| `bf16-vllm-ascend-910b-dflash2` | Huawei Ascend 910B (CANN 9.3) | vLLM-Ascend 0.34.0rc1 | BF16 + DFlash-2 | Low-latency speculative decoding with the bundled DFlash-2 assistant and `cudagraph_capture_sizes=[1,16,32,64]`; supports 4 × 32 GiB and 2/4 × 64 GiB 910B |
 | `bf16-vllm-ppu-810e-dflash2` | 1 or 2 × T-Head PPU-ZW810E (96 GiB) | vLLM 0.34.0 | BF16 + DFlash-2 | **Recommended**: low-latency coding/agentic profile; lossless BF16 + DFlash-2 fits on 1 card (256K default, up to 1M on TP=2) with bundled 1.5 vision and `to=commentary` parser fixes |
 | `bf16-vllm-ppu-810e` | 1 or 2 × T-Head PPU-ZW810E (96 GiB) | vLLM 0.34.0 | BF16 | Non-speculative baseline with full 1M native context out of the box on 1 or 2 cards |
+
+## Benchmark results (NVIDIA GPU & Huawei Ascend 910B)
+
+Recorded on 2026-12-19 to 2026-12-20 (UTC+8) using a unified benchmark harness covering single-stream (chat / code / math), concurrent throughput (`max_tokens=256`), long-context NIAH prefill, and tool-calling / vision checks.
+
+### Single GeForce RTX 3090 (24 GiB) · `q4k-llamacpp-nvidia-24g`
+
+Engine `llama.cpp` b13499 (`Q4_K` + `mmproj` + `DFlash-2` `draft-n-max=15` + `-ctk q8_0 -ctv q8_0 -c 65536 -np 4`):
+
+- Single-stream decode: **76.8 tok/s** (chat), **89.9 tok/s** (code), and **139–170 tok/s** on short reasoning prompts (+63%–91% over the 47.1 tok/s non-speculative baseline)
+- Prefill & concurrency: C=1 **89.1 tok/s** (TTFT p50 328 ms); Q8_0 KV cache restores 4K prefill from 138 tok/s to **854 tok/s** (6.2×) and achieves **677 tok/s** at 16K with 100% NIAH pass at 4K/16K
+- Functional checks: tool calling passed, reasoning parsing passed
+
+### 4 × GeForce RTX 3090 (24 GiB per GPU, TP=4) · `bf16-vllm-nvidia-general`
+
+Engine `vLLM 0.34.0` (`cuda13.0-vllm0.34.0-r1`, `--limit-mm-per-prompt '{"image":4,"video":0}'`):
+
+- Single-stream decode: **42.0 tok/s** (chat), **41.8 tok/s** (code), TTFT **153–168 ms**
+- Concurrent aggregate throughput: C=1 **41.4 tok/s** → C=4 **152.8 tok/s** (40.0 tok/s/user) → C=8 **279.0 tok/s** (37.1 tok/s/user, TTFT p50 453 ms)
+- Prefill: 4K **2,051 tok/s**, 16K **2,230 tok/s**, 100% NIAH pass at 4K/16K
+- Functional checks: tool calling passed, vision input passed (TTFT 258 ms)
+
+### 4 × Ascend 910B4 (32 GiB per NPU, TP=4) · `bf16-vllm-ascend-910b`
+
+Engine `vLLM-Ascend 0.34.0rc1` (`cann9.3-910b-vllm0.34.0rc1-r1`, ACL Graph + `torch.compile`):
+
+- Single-stream decode: **29.9 tok/s** (chat), **29.6 tok/s** (code), TTFT **205–249 ms**
+- Concurrent aggregate throughput: C=1 **30.0 tok/s** → C=4 **113.3 tok/s** (29.2 tok/s/user) → C=8 **214.1 tok/s** (27.8 tok/s/user, TTFT p50 372 ms)
+- Prefill: 4K **3,169 tok/s**, 16K **3,857 tok/s**, 100% NIAH pass at 4K/16K
+- Functional checks: tool calling passed, vision input passed (TTFT 375 ms)
+
+### Ascend 910B (32 GiB / 64 GiB) · `bf16-vllm-ascend-910b-dflash2`
+
+Engine `vLLM-Ascend 0.34.0rc1` (`cann9.3-910b-vllm0.34.0rc1-r1`, bundled `meta-models/Muse-Glimmer-1.5-30B-assistant` with `num_speculative_tokens=15`, `fuse_qknorm_rope=false`, `cudagraph_capture_sizes=[1,16,32,64]`, and `PYTORCH_NPU_ALLOC_CONF=expandable_segments:True`):
+
+- **4 × Ascend 910B4 (32 GiB per NPU, PCIe PHB+SYS, TP=4)**: single-stream **42.6 tok/s** (chat), **71.8 tok/s** (code, 2.43×), **92.3 tok/s** (math, 3.18×); C=4 aggregate **137.4 tok/s** (54.7 tok/s/user); 16K prefill **3,900 tok/s**, 16K NIAH decode **132.8 tok/s**; tool calling and vision passed
+- **2 × Ascend 910B3 (64 GiB per NPU, full-mesh HCCS, TP=2)**: 140K-token NPU KV cache; single-stream **43.3 tok/s** (chat), **80.5 tok/s** (code), **94.6 tok/s** (math); C=4 aggregate **139.9 tok/s** (61.4 tok/s/user); 16K prefill **4,304 tok/s**, 16K NIAH decode **146.4 tok/s**; 4K/16K NIAH, tool calling, and vision passed
+- **4 × Ascend 910B3 (64 GiB per NPU, full-mesh HCCS, TP=4)**: 259K-token NPU KV cache; single-stream **57.9 tok/s** (chat), **98.4 tok/s** (code), **125.6 tok/s** (math), TTFT **241–280 ms**; C=4 aggregate **258.1 tok/s** (74.0 tok/s/user, TTFT p50 332 ms); 4K prefill **4,716 tok/s**, 16K prefill **7,384 tok/s**, 16K NIAH decode **173.0 tok/s**; 4K/16K NIAH, tool calling, and vision passed
+
+### Single RTX PRO 6000 Blackwell (96 GiB) · `nvfp4-vllm-nvidia-blackwell`
+
+Engine `vLLM 0.34.0` (`cuda13.0-vllm0.34.0-r1`, FP8 KV cache):
+
+- Single-stream decode: **71.1–71.7 tok/s**
+- Concurrent aggregate throughput: C=16 **1,013.7–1,029.7 tok/s**
+- Prefill: 4K–64K **4,387–5,782 tok/s**, 100% NIAH pass across 4K/16K/32K/64K
+- Functional checks: tool calling passed, vision input passed
 
 ## Benchmark results (T-Head PPU-ZW810E 96 GiB HBM3)
 
@@ -35,4 +87,5 @@ Recorded on 2026-12-20 with `swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuwo
 - **No NVFP4 profile on PPU-ZW810E**: `vllm-sail` in `hggc13.0-vllm0.34.0-r1` does not implement `_C::marlin_gemm` on PPU (SM 8.0), which `W4A16_NVFP4` relies on. Because PPU-ZW810E provides 96 GiB HBM3 per card, lossless BF16 + DFlash-2 already fits on a single card with 1.10M KV cache tokens.
 - **TP degrees restricted to 1 or 2**: the model has 2 KV heads (`num_key_value_heads: 2`), so TP=1 and TP=2 avoid KV head replication overhead.
 - **Video disabled by default**: `--limit-mm-per-prompt '{"image":4,"video":0}'` skips the 76,800-token video encoder warmup budget to maximize KV cache capacity; remove or override it if video input is needed.
-- **DFlash-2 concurrency cap**: `--max-num-seqs 64` avoids a vLLM 0.34 DFlash-2 warmup bug at higher default sequence caps.
+- **DFlash-2 concurrency cap**: `--max-num-seqs 64` on the PPU profile avoids a vLLM 0.34 DFlash-2 warmup bug at higher default sequence caps.
+- **Ascend 910B profile selection**: `bf16-vllm-ascend-910b-dflash2` targets single-stream and low-to-moderate concurrency latency (minimum 4 × 32 GiB or 2 × 64 GiB HBM); for higher concurrency (C ≥ 8) where aggregate throughput and low TTFT are prioritized, use the non-speculative `bf16-vllm-ascend-910b` profile.

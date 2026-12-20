@@ -199,6 +199,19 @@ items:
     artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:48d1d92b5e2a9eb2dc1e083374fe09ba6384bdd9919728cad8f3e0fbd81621bb
     platforms: [linux/amd64]
     manual_only: true
+  # Upstream ggml-org/llama.cpp server-cuda (b13499, CUDA 12.8, linux/amd64)
+  # mirrored to SWR for mainland pull acceleration. GGUF callable templates
+  # reference it via explicit public image_sources, so it stays out of the
+  # system image catalog.
+  - id: cuda12.8-llama.cpp-b13499
+    revision: r1
+    backend: cuda
+    builder: prebuilt
+    catalog: false
+    registry_sources: []
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:1afd6266a63d6eafa73b352109f2cd83e98db2617ee00301a6466516d60ecaa7
+    platforms: [linux/amd64]
+    manual_only: true
   - id: cann8.5-vllm0.18.0
     revision: r1
     backend: cann
