@@ -7,7 +7,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/placement"
-	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/pkg/modelconfig"
 )
@@ -49,18 +48,13 @@ func componentDiskNeed(st *store.Store, node *store.Node, storageID uint, fallba
 	return needed
 }
 
-// refusedPlacementContract is the per-card memory a placement resolver
-// declares, for the breakdown of an evaluation the scheduler refused: with no
-// group chosen there is nothing it resolved against, and sizing the breakdown
-// on the weights instead would contradict a template that says they do not
-// apply (a tiered engine). The request's cards, else the node's, stand in; a
-// resolver that rejects them or cannot run declares nothing.
-func refusedPlacementContract(resolver string, node *store.Node, indexes []int, nnodes int) int64 {
+// Resolve the same group and selection mode as admission. For a refusal
+// before group selection, fall back to the requested cards or the whole node.
+func refusedPlacementContract(resolver string, node *store.Node, indexes []int, automatic bool, nnodes int) int64 {
 	if strings.TrimSpace(resolver) == "" || node == nil {
 		return 0
 	}
-	automatic := len(indexes) == 0
-	if automatic {
+	if len(indexes) == 0 {
 		for _, gpu := range node.OwnedGPUs() {
 			indexes = append(indexes, gpu.Index)
 		}
@@ -102,15 +96,13 @@ func placementGPU(node *store.Node, indexes []int, automatic bool, nnodes int) p
 	return input
 }
 
-func selectedGPUCapacity(node *store.Node, plan *scheduler.Plan) int64 {
+func selectedGPUCapacity(node *store.Node, indexes []int) int64 {
 	if node == nil {
 		return 0
 	}
 	selected := map[int]bool{}
-	if plan != nil {
-		for _, index := range plan.GPUIndexes {
-			selected[index] = true
-		}
+	for _, index := range indexes {
+		selected[index] = true
 	}
 	var capacity int64
 	for _, gpu := range node.OwnedGPUs() {

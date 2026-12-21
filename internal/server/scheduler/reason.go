@@ -278,41 +278,36 @@ func qualifyingByCapacity(req Request, gpus []GPU) []GPU {
 	return qualifying
 }
 
-// blockingReason explains why no candidate could be placed. The planner records
-// one rejection per tensor-parallel option in the order it considered them, so
-// the least demanding option — the one that needs the fewest GPUs per card and
-// therefore the easiest to satisfy — carries the binding constraint. Reporting
-// that rejection, instead of a separately derived verdict, is what keeps the
-// message consistent with the decision that was actually made.
-//
-// An option the template's placement resolver refused is not a smaller version
-// of the deployment but one the recipe never runs: on an eight-card node a
-// recipe for exactly eight cards refuses two and four. When the resolver
-// accepted some option, the binding constraint is among those it accepted
-// (an eight-card set whose cards are too small, say), so they are reported
-// first; the resolver's own refusal only when it accepted none.
+// SizingGroup returns the device count and indexes used to size the chosen
+// plan or the candidate that explains a refusal. A filter can reject the node
+// before the planner has considered any group.
+func (r Result) SizingGroup() (int, []int) {
+	if r.Plan != nil {
+		return r.Plan.TP, r.Plan.GPUIndexes
+	}
+	blocked := blockingRejection(r.Explain.Rejected)
+	return blocked.TP, blocked.GPUIndexes
+}
+
 func blockingReason(rejected []Rejected) Reason {
+	return blockingRejection(rejected).Reason
+}
+
+// Prefer shapes accepted by the placement resolver. Among equally eligible
+// shapes, explain the smallest group, preserving the first rejection on ties.
+func blockingRejection(rejected []Rejected) Rejected {
 	if len(rejected) == 0 {
-		// Unreachable while allowedTPs always yields at least one option; a bare
-		// code beats inventing numbers for a verdict nobody computed.
-		return Reason{Code: ReasonNoFit}
+		return Rejected{Reason: Reason{Code: ReasonNoFit}}
 	}
-	considered := make([]Rejected, 0, len(rejected))
-	for _, r := range rejected {
-		if r.Reason.Code != ReasonPlacementRejected {
-			considered = append(considered, r)
-		}
-	}
-	if len(considered) == 0 {
-		considered = rejected
-	}
-	least := considered[0]
-	for _, r := range considered[1:] {
-		if r.TP < least.TP {
+	least := rejected[0]
+	for _, r := range rejected[1:] {
+		refused := r.Reason.Code == ReasonPlacementRejected
+		leastRefused := least.Reason.Code == ReasonPlacementRejected
+		if (!refused && leastRefused) || (refused == leastRefused && r.TP < least.TP) {
 			least = r
 		}
 	}
-	return least.Reason
+	return least
 }
 
 // TargetLaunchRefusal converts a structured target capability error into the
