@@ -162,6 +162,7 @@ The chosen port is the instance's port: the gateway, health checks and benchmark
 
 - **Hard constraint.** When the port is already taken on a node (another instance's engine may still be listening, including a replica of the same deployment that is draining, or the agent reported a listener), the replica is not placed on that node, and the scheduling reason is `engine_port_taken`. Automatic placement picks a node where the port is free and waits while there is none; a deployment pinned to a node is refused at evaluate and create (`REQUESTED_API_PORT_TAKEN`). The platform never falls back to another port, so a node holds at most one replica on that port.
 - **Ports outside the engine port range work too.** The agent reports listeners only inside the engine port range, so the platform cannot see a conflict outside it in advance; the pre-launch port check reports the real conflict as `ENGINE_PORT_REFUSED`.
+- The launch preview on the deploy page shows this port and says it is fixed rather than bound per instance (`requested_api_port` in the evaluate response).
 - The port must be a number from 1 to 65535 (`REQUESTED_API_PORT_INVALID`), and one manual command may state only one port number (`REQUESTED_API_PORT_AMBIGUOUS`).
 - When a Kubernetes entry exists and the port is outside its engine port range, evaluate warns with `REQUESTED_API_PORT_OUTSIDE_KUBE_RANGE` without refusing.
 - Each node holds at most one replica on the port, and evaluate warns with `REQUESTED_API_PORT_SCALING`: when scaling up later, a new replica waits while no node has the port free.
@@ -214,7 +215,7 @@ The deployment's launch configuration is determined by materializing and resolvi
 
 <!-- translation-source-sha256: 71995a467d55f734f2196e6946ed49953054a23909052a712bb62382067ff313 ### Manual Commands for Multi-Node and PD Deployments -->
 
-<!-- translation-source-sha256: 9ab79cc16d254229cffc48d198b4ecdb26f943472507ab7f030ed821254493d6 ## Choosing the API Port -->
+<!-- translation-source-sha256: c8cab326c877a514dcac69aa60c92de907482d5a8633cf42ec871378c2f3f3bb ## Choosing the API Port -->
 
 <!-- translation-source-sha256: ab342512414deee8d489d84158c54b9c5d1e52f00c6b920680407283f4bd5c79 ## Engine API Key -->
 

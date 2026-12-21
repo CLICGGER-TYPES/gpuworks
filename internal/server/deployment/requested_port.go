@@ -93,6 +93,7 @@ func (r *evaluateState) checkRequestedAPIPort() {
 	if r.errs.add(field, err) || port <= 0 {
 		return
 	}
+	r.resp.RequestedAPIPort = port
 	// Each node holds one replica on the port: growing the deployment later
 	// waits while no other node has it free.
 	r.resp.Warnings = append(r.resp.Warnings, messages.NewWarning(messages.WarningRequestedAPIPortScaling, map[string]any{"port": port}))

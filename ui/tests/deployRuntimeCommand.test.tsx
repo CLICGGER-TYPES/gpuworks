@@ -54,6 +54,12 @@ function show(result: EvaluateResponse | null, loading = false, error: string | 
 
 after(() => { closeChannels(); dom.window.close(); });
 
+test("a preview whose command states the API port says the port stays", () => {
+  show({ ...launch, requested_api_port: 8000 } as EvaluateResponse);
+  assert.ok(screen.getByText(locale.runtimeCommand.dynamicBindingsFixedPort.replace("{{port}}", "8000")));
+  assert.equal(screen.queryByText(locale.runtimeCommand.dynamicBindings), null);
+});
+
 test("resolved logging environment and preparation are visible and copied together", async () => {
   const user = userEvent.setup();
   let copied = "";

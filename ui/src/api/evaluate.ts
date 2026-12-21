@@ -184,10 +184,16 @@ export interface EvaluateResponse {
   // PD previews a PD disaggregated draft instance by instance (ADR 0028); the
   // command fields above then describe the first decode instance.
   pd?: EvaluatePd;
-  // The shell script a multi-node or PD draft's manual command starts from,
-  // written with platform variables the server expands per rank. Absent for a
-  // single launch and when no faithful script exists (MANUAL_DRAFT_UNAVAILABLE).
+  // The shell script the draft's manual command starts from: for a
+  // multi-node or PD draft one script for every rank, written with platform
+  // variables the server expands per rank; for a single launch its
+  // environment, preparation and command, with the assigned API port written
+  // as ${GPUWORKS_API_PORT}. Absent when no faithful script exists
+  // (MANUAL_DRAFT_UNAVAILABLE).
   manual_command_draft?: string;
+  // The API port the draft's own command states; every instance listens on
+  // it. Absent when the platform assigns each instance its port.
+  requested_api_port?: number;
   // The prefixed platform variable names these launches state, sorted.
   manual_command_variables?: string[];
   // Whether the draft may be created with a yield policy other than never,

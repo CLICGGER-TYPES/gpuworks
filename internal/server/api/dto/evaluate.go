@@ -160,6 +160,11 @@ type EvaluateResponse struct {
 	// as ${GPUWORKS_API_PORT}: a port number in a manual command is the port
 	// the deployment asks for.
 	ManualCommandDraft string `json:"manual_command_draft,omitempty"`
+	// RequestedAPIPort is the API port the draft's own command states
+	// (deploy.RequestedAPIPort): every instance listens on it, so the preview
+	// shows the port it will have. Absent when the platform assigns each
+	// instance its port.
+	RequestedAPIPort int `json:"requested_api_port,omitempty"`
 	// ManualCommandVariables are the prefixed variable names this draft's
 	// launches state, sorted: what a manual command may reference.
 	ManualCommandVariables []string `json:"manual_command_variables,omitempty"`

@@ -119,7 +119,9 @@ export default function DeployRuntimeCommand({
           </Typography.Text>
           {result && (
             <Typography.Text type="warning">
-              {t("runtimeCommand.dynamicBindings")}
+              {result.requested_api_port
+                ? t("runtimeCommand.dynamicBindingsFixedPort", { port: result.requested_api_port })
+                : t("runtimeCommand.dynamicBindings")}
             </Typography.Text>
           )}
         </div>

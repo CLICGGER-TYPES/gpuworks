@@ -203,6 +203,10 @@ func TestRequestedAPIPortTakenOnTheNamedNodeIsRefused(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 				t.Fatal(err)
 			}
+			// The preview says its port is the one every instance gets.
+			if !strings.Contains(rec.Body.String(), `"requested_api_port":30000`) {
+				t.Fatalf("evaluate = %s, want requested_api_port 30000", rec.Body.String())
+			}
 			refused := false
 			for _, item := range response.Errors {
 				if item.Code == messages.ErrorRequestedAPIPortTaken && item.Field == test.field && fmt.Sprint(item.Params["port"]) == "30000" && item.Params["node"] == node.DisplayName() {

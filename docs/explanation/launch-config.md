@@ -162,6 +162,7 @@ exec vllm serve ${GPUWORKS_MODEL_PATH} \
 
 - **硬约束。** 节点上这个端口已被占用（另一个实例的引擎可能还在监听，包括本部署正在排空的副本；或 agent 上报有程序在监听），副本不会放到这个节点，调度原因是 `engine_port_taken`。自动放置会选端口空闲的节点，没有就等待；部署钉在某个节点上时，评估与创建直接拒绝（`REQUESTED_API_PORT_TAKEN`）。平台不会退回去换一个端口。所以同一节点上只能放一个用这个端口的副本。
 - **端口段外的端口也能用。** agent 只上报引擎端口段内的监听，段外的占用平台事先查不到，启动前的端口检查会以 `ENGINE_PORT_REFUSED` 报出实际冲突。
+- 部署页的启动配置预览显示的就是这个端口，并注明端口固定，不随实例变化（评估结果的 `requested_api_port`）。
 - 端口必须是 1–65535 的数字（`REQUESTED_API_PORT_INVALID`）；一段手工命令只能写一个端口号（`REQUESTED_API_PORT_AMBIGUOUS`）。
 - 存在 Kubernetes 入口而端口不在它的引擎端口段内时，评估给出 `REQUESTED_API_PORT_OUTSIDE_KUBE_RANGE` 提醒，不拦截。
 - 每个节点只能放一个用这个端口的副本，评估给出 `REQUESTED_API_PORT_SCALING` 提醒：以后扩容时，没有端口空闲的节点，新副本会一直等待。
