@@ -34,24 +34,9 @@ func imageStallFixture(t *testing.T, name string) (*Hub, *store.Image, *store.No
 		t.Fatal(err)
 	}
 	h := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	_ = h.transferSvc()
 	t.Cleanup(h.StopSessions)
 	return h, image, source, target
-}
-
-func TestAbandonedImageSnapshotCannotCancelNewPeerAttempt(t *testing.T) {
-	h, image, source, target := imageStallFixture(t, "stale_snapshot")
-	old, err := h.store.UpsertImageNode(&store.ImageNode{ImageID: image.ID, NodeID: target.ID, SourceNodeID: source.ID, Source: "peer", State: store.ImageStateSyncing, TransferID: "old"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = h.store.UpsertImageNode(&store.ImageNode{ImageID: image.ID, NodeID: target.ID, SourceNodeID: source.ID, Source: "peer", State: store.ImageStateSyncing, TransferID: "new"}); err != nil {
-		t.Fatal(err)
-	}
-	h.abandonDirectImageTransfer(context.Background(), image.ID, target.ID, old)
-	current, err := h.store.ImageNode(image.ID, target.ID)
-	if err != nil || current.State != store.ImageStateSyncing || current.TransferID != "new" {
-		t.Fatalf("old watchdog cancelled newer attempt: %+v err=%v", current, err)
-	}
 }
 
 // A start on a copy whose driver is gone, with its source no longer
@@ -75,39 +60,6 @@ func TestResumingPeerImageSyncWithoutItsSourceEndsTheAttempt(t *testing.T) {
 	}
 }
 
-func TestOldImageWatchDoesNotCancelAdvancedProgressOrReusedTimestamp(t *testing.T) {
-	for _, newer := range []bool{false, true} {
-		name := "advanced_progress"
-		if newer {
-			name = "new_id_same_time"
-		}
-		t.Run(name, func(t *testing.T) {
-			h, image, source, target := imageStallFixture(t, name)
-			old, err := h.store.UpsertImageNode(&store.ImageNode{ImageID: image.ID, NodeID: target.ID, SourceNodeID: source.ID, Source: "peer", State: store.ImageStateSyncing, TransferID: "old"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			id := "old"
-			if newer {
-				id = "new"
-				if _, err := h.store.UpsertImageNode(&store.ImageNode{ImageID: image.ID, NodeID: target.ID, SourceNodeID: source.ID, Source: "peer", State: store.ImageStateSyncing, TransferID: id}); err != nil {
-					t.Fatal(err)
-				}
-				if err := h.store.DB().Model(&store.ImageNode{}).Where("id = ?", old.ID).Update("updated_at", old.UpdatedAt).Error; err != nil {
-					t.Fatal(err)
-				}
-			} else if _, err := h.store.UpdateImageSyncProgressIfActive(image.ID, target.ID, id, 100, 50, 1); err != nil {
-				t.Fatal(err)
-			}
-			h.abandonDirectImageTransfer(context.Background(), image.ID, target.ID, old)
-			row, err := h.store.ImageNode(image.ID, target.ID)
-			if err != nil || row.State != store.ImageStateSyncing || row.TransferID != id {
-				t.Fatalf("stale observation cancelled live attempt: %+v %v", row, err)
-			}
-		})
-	}
-}
-
 func TestImageWatchSharesOneAttemptAndReleasesAfterCompletion(t *testing.T) {
 	h, image, source, target := imageStallFixture(t, "watch_dedup")
 	if _, err := h.store.UpsertImageNode(&store.ImageNode{ImageID: image.ID, NodeID: target.ID, SourceNodeID: source.ID, Source: "peer", State: store.ImageStateSyncing, TransferID: "one"}); err != nil {
@@ -118,9 +70,7 @@ func TestImageWatchSharesOneAttemptAndReleasesAfterCompletion(t *testing.T) {
 	defer func() { imageDirectStallCheck = previousCheck }()
 	h.WatchImageTransfer(image.ID, target.ID)
 	h.WatchImageTransfer(image.ID, target.ID)
-	h.mu.RLock()
-	watches := len(h.imageWatches)
-	h.mu.RUnlock()
+	watches := h.transferSvc().ActiveWatchCount()
 	if watches != 1 {
 		t.Fatalf("duplicate watch count=%d", watches)
 	}
@@ -129,9 +79,7 @@ func TestImageWatchSharesOneAttemptAndReleasesAfterCompletion(t *testing.T) {
 	}
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		h.mu.RLock()
-		remaining := len(h.imageWatches)
-		h.mu.RUnlock()
+		remaining := h.transferSvc().ActiveWatchCount()
 		if remaining == 0 {
 			return
 		}

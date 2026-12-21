@@ -1,4 +1,4 @@
-package hub
+package imagetransfer
 
 import (
 	"context"
@@ -10,27 +10,29 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
-	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/prepobs"
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-func (h *Hub) CopyImagePath(ctx context.Context, req proto.ImageSyncCopyRequest) (proto.ImageSyncCopyResult, error) {
-	return h.copyImagePath(ctx, req, nil)
+func (s *Service) CopyImagePath(ctx context.Context, req proto.ImageSyncCopyRequest) (proto.ImageSyncCopyResult, error) {
+	return s.copyImagePath(ctx, req, nil)
 }
 
-func (h *Hub) copyImagePath(ctx context.Context, req proto.ImageSyncCopyRequest, onBusy func()) (proto.ImageSyncCopyResult, error) {
-	if h.session(strings.TrimSpace(req.SourceNodeUUID)) == nil {
+func (s *Service) copyImagePath(ctx context.Context, req proto.ImageSyncCopyRequest, onBusy func()) (proto.ImageSyncCopyResult, error) {
+	if !s.transport.Online(strings.TrimSpace(req.SourceNodeUUID)) {
 		return proto.ImageSyncCopyResult{}, fmt.Errorf("source node is offline: %s", req.SourceNodeUUID)
 	}
-	if h.session(strings.TrimSpace(req.TargetNodeUUID)) == nil {
+	if !s.transport.Online(strings.TrimSpace(req.TargetNodeUUID)) {
 		return proto.ImageSyncCopyResult{}, fmt.Errorf("target node is offline: %s", req.TargetNodeUUID)
 	}
 	if req.TransferID == "" {
 		req.TransferID = auth.NewUUID()
 	}
-	ctx, finish := h.beginObservedPeerTransfer(ctx, prepobs.PeerTransferSpec{TransferID: req.TransferID, Kind: "image", Operation: "copy", SourceNodeUUID: req.SourceNodeUUID, TargetNodeUUID: req.TargetNodeUUID, ResourceKey: req.ImageRef})
-	result, err := coordinateImageCopy(ctx, req, auth.NewToken(32), h.callNodeForImageSync, false, h.observeArchiveRelay(req.TransferID, h.archiveRelayFor(req.SourceNodeUUID, req.TargetNodeUUID, "image"), onBusy))
+	ctx, finish := s.transport.BeginObservedPeerTransfer(ctx, prepobs.PeerTransferSpec{
+		TransferID: req.TransferID, Kind: "image", Operation: "copy",
+		SourceNodeUUID: req.SourceNodeUUID, TargetNodeUUID: req.TargetNodeUUID, ResourceKey: req.ImageRef,
+	})
+	relay := s.transport.ArchiveRelayFor(req.SourceNodeUUID, req.TargetNodeUUID, "image", req.TransferID, onBusy)
+	result, err := coordinateImageCopy(ctx, req, auth.NewToken(32), s.transport.CallNodeForTransfer, false, relay)
 	finish(err, result.InProgress)
 	return result, err
 }
@@ -38,52 +40,60 @@ func (h *Hub) copyImagePath(ctx context.Context, req proto.ImageSyncCopyRequest,
 // ProbeImagePath creates a short-lived receiver, performs the real TLS/token
 // handshake from the selected source, then tears the receiver down. No image
 // bytes are sent and no image ledger row is created.
-func (h *Hub) ProbeImagePath(ctx context.Context, imageID uint, targetUUID, sourceUUID string) error {
-	_, err := h.ProbeImagePathResult(ctx, imageID, targetUUID, sourceUUID)
+func (s *Service) ProbeImagePath(ctx context.Context, imageID uint, targetUUID, sourceUUID string) error {
+	_, err := s.ProbeImagePathResult(ctx, imageID, targetUUID, sourceUUID)
 	return err
 }
 
-func (h *Hub) ProbeImagePathResult(ctx context.Context, imageID uint, targetUUID, sourceUUID string) (proto.ImageSyncCopyResult, error) {
-	image, err := h.store.GetImage(imageID)
+func (s *Service) ProbeImagePathResult(ctx context.Context, imageID uint, targetUUID, sourceUUID string) (proto.ImageSyncCopyResult, error) {
+	image, err := s.store.GetImage(imageID)
 	if err != nil {
 		return proto.ImageSyncCopyResult{}, err
 	}
-	target, err := h.store.NodeByUUID(targetUUID)
+	target, err := s.store.NodeByUUID(targetUUID)
 	if err != nil {
 		return proto.ImageSyncCopyResult{}, err
 	}
-	sourceNode, err := h.store.NodeByUUID(sourceUUID)
+	sourceNode, err := s.store.NodeByUUID(sourceUUID)
 	if err != nil {
 		return proto.ImageSyncCopyResult{}, err
 	}
-	if h.session(targetUUID) == nil {
-		return proto.ImageSyncCopyResult{}, h.nodeNotConnectedErr(targetUUID)
+	if !s.transport.Online(targetUUID) {
+		return proto.ImageSyncCopyResult{}, s.transport.NodeNotConnectedErr(targetUUID)
 	}
-	if h.session(sourceUUID) == nil {
-		return proto.ImageSyncCopyResult{}, h.nodeNotConnectedErr(sourceUUID)
+	if !s.transport.Online(sourceUUID) {
+		return proto.ImageSyncCopyResult{}, s.transport.NodeNotConnectedErr(sourceUUID)
 	}
-	sourceRow, err := h.store.ImageNode(image.ID, sourceNode.ID)
+	sourceRow, err := s.store.ImageNode(image.ID, sourceNode.ID)
 	if err != nil {
 		return proto.ImageSyncCopyResult{}, err
 	}
-	if sourceRow.State != store.ImageStatePresent {
+	if sourceRow.State != ImageStatePresent {
 		return proto.ImageSyncCopyResult{}, errors.New("selected source node does not have this image")
 	}
-	path, err := h.storagePath(sourceNode, target)
+	path, err := s.store.StoragePath(sourceNode, target)
 	if err != nil {
 		return proto.ImageSyncCopyResult{}, err
 	}
-	req := proto.ImageSyncCopyRequest{ImageRef: image.ImageRef, SourceNodeUUID: sourceUUID, TargetNodeUUID: targetUUID, SourceIP: path.SourceIP, TargetIP: path.TargetIP, ExpectedBytes: sourceRow.SizeBytes, AllowRelay: network.PeerRelayAllowed(sourceNode, target)}
+	req := proto.ImageSyncCopyRequest{
+		ImageRef: image.ImageRef, SourceNodeUUID: sourceUUID, TargetNodeUUID: targetUUID,
+		SourceIP: path.SourceIP, TargetIP: path.TargetIP, ExpectedBytes: sourceRow.SizeBytes,
+		AllowRelay: s.store.PeerRelayAllowed(sourceNode.ID, target.ID),
+	}
 	req.TransferID = auth.NewUUID()
-	ctx, finish := h.beginObservedPeerTransfer(ctx, prepobs.PeerTransferSpec{TransferID: req.TransferID, Kind: "image", Operation: "probe", SourceNodeUUID: sourceUUID, TargetNodeUUID: targetUUID, ResourceKey: image.ImageRef})
-	result, err := coordinateImageCopy(ctx, req, auth.NewToken(32), h.callNodeForImageSync, true, h.observeArchiveRelay(req.TransferID, h.archiveRelayFor(sourceUUID, targetUUID, "image"), nil))
+	ctx, finish := s.transport.BeginObservedPeerTransfer(ctx, prepobs.PeerTransferSpec{
+		TransferID: req.TransferID, Kind: "image", Operation: "probe",
+		SourceNodeUUID: sourceUUID, TargetNodeUUID: targetUUID, ResourceKey: image.ImageRef,
+	})
+	relay := s.transport.ArchiveRelayFor(sourceUUID, targetUUID, "image", req.TransferID, nil)
+	result, err := coordinateImageCopy(ctx, req, auth.NewToken(32), s.transport.CallNodeForTransfer, true, relay)
 	finish(err, result.InProgress)
 	return result, err
 }
 
 type imageSyncCall func(context.Context, string, string, any, bool) (json.RawMessage, error)
 
-func coordinateImageCopy(ctx context.Context, req proto.ImageSyncCopyRequest, token string, call imageSyncCall, probe bool, relays ...archiveRelay) (proto.ImageSyncCopyResult, error) {
+func coordinateImageCopy(ctx context.Context, req proto.ImageSyncCopyRequest, token string, call imageSyncCall, probe bool, relays ...ArchiveRelay) (proto.ImageSyncCopyResult, error) {
 	req.TransferID = strings.TrimSpace(req.TransferID)
 	if req.TransferID == "" {
 		req.TransferID = auth.NewUUID()
@@ -114,7 +124,12 @@ func coordinateImageCopy(ctx context.Context, req proto.ImageSyncCopyRequest, to
 	if len(listen.Endpoints) == 0 || listen.Fingerprint == "" {
 		return proto.ImageSyncCopyResult{TransferID: req.TransferID}, errors.New("target image receiver returned no endpoint or fingerprint")
 	}
-	params := proto.ImageSyncSendParams{TransferID: req.TransferID, ImageRef: req.ImageRef, Token: token, Endpoints: listen.Endpoints, Fingerprint: listen.Fingerprint, RateLimitKBs: req.RateLimitKBs, SourceIP: req.SourceIP, ReportPhase: true, AllowRelay: relayEnabled(req.AllowRelay, relays)}
+	params := proto.ImageSyncSendParams{
+		TransferID: req.TransferID, ImageRef: req.ImageRef, Token: token,
+		Endpoints: listen.Endpoints, Fingerprint: listen.Fingerprint,
+		RateLimitKBs: req.RateLimitKBs, SourceIP: req.SourceIP,
+		ReportPhase: true, AllowRelay: relayEnabled(req.AllowRelay, relays),
+	}
 	if probe {
 		_, transport, err := sendPeerArchive(ctx, req.SourceNodeUUID, proto.RPCImageSyncProbe, req.TransferID, params, false, req.AllowRelay, modelSyncCall(call), relays)
 		stopImageReceiver(call, req.TargetNodeUUID, req.TransferID)
@@ -149,20 +164,4 @@ func stopImageReceiver(call imageSyncCall, target, transferID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, _ = call(ctx, target, proto.RPCImageSyncStop, proto.ImageSyncStopParams{TransferID: transferID}, false)
-}
-
-func (h *Hub) callNodeForImageSync(ctx context.Context, uuid, method string, params any, long bool) (json.RawMessage, error) {
-	ctx, stopEpoch := h.withSessionEpoch(ctx)
-	defer stopEpoch()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	s := h.session(uuid)
-	if s == nil {
-		return nil, h.nodeNotConnectedErr(uuid)
-	}
-	if long {
-		return s.CallLong(ctx, method, params)
-	}
-	return s.Call(ctx, method, params)
 }

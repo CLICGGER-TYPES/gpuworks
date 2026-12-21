@@ -14,6 +14,7 @@ import (
 	agentconn "gpuworks.ai/gpuworks/internal/agent/conn"
 	"gpuworks.ai/gpuworks/internal/agent/gpu"
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/agentupgrade"
 	"gpuworks.ai/gpuworks/internal/version"
 )
 
@@ -26,7 +27,8 @@ func TestSmokePreservesLiveControlDataAndUpgradeFailure(t *testing.T) {
 	}
 	data, dataClient := yamuxPairData(t)
 	live.attachData(data)
-	h.setUpgradeError(uuid, "installed binary did not reconnect")
+	var observed []agentupgrade.Observation
+	h.SetAgentUpgradeObserver(func(o agentupgrade.Observation) { observed = append(observed, o) })
 	srv := httptest.NewServer(hServe(h))
 	defer srv.Close()
 	probe := agentconn.New(agentconn.Credentials{ServerURL: srv.URL, NodeToken: token, Smoke: true}, nil, nil, gpu.NoAccelerator{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -35,8 +37,8 @@ func TestSmokePreservesLiveControlDataAndUpgradeFailure(t *testing.T) {
 	if err := probe.Run(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if h.session(uuid) != live || live.DataLaneState() != "attached" || h.UpgradeErrors()[uuid] != "installed binary did not reconnect" {
-		t.Fatal("diagnostic handshake replaced a live session or cleared upgrade failure")
+	if h.session(uuid) != live || live.DataLaneState() != "attached" || len(observed) != 0 {
+		t.Fatalf("diagnostic handshake replaced a live session or emitted upgrade observation: observed=%+v", observed)
 	}
 	// Exchange real bytes on the original data lane, not just an attached flag.
 	// The server opens and the agent accepts, as every server-side data-plane

@@ -9,37 +9,8 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
-	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
-
-// A copy started without the relay never asks for it, whatever the two nodes
-// allow; a copy that may be relayed still needs both nodes to let the
-// management network carry storage sync.
-func TestImageCopyRequestAsksForTheRelayOnlyWhenTheCopyMayUseIt(t *testing.T) {
-	image := &store.Image{ImageRef: "fixture/image:relay"}
-	open := &store.Node{UUID: "open"}
-	closed := &store.Node{UUID: "closed", ManagementRolesOff: `["` + netplan.RoleStorageSync + `"]`}
-	path := netplan.StoragePath{Network: netplan.ManagementName, SourceIP: "10.0.0.1", TargetIP: "10.0.0.2"}
-	for _, tc := range []struct {
-		name           string
-		source, target *store.Node
-		relay, want    bool
-	}{
-		{"direct only", open, open, false, false},
-		{"relay allowed by both nodes", open, open, true, true},
-		{"relay refused by the target", open, closed, true, false},
-		{"relay refused by the source", closed, open, true, false},
-	} {
-		req := imageCopyRequest(image, tc.source, tc.target, path, "transfer", 1024, 512, tc.relay)
-		if req.AllowRelay != tc.want {
-			t.Errorf("%s: AllowRelay = %v, want %v", tc.name, req.AllowRelay, tc.want)
-		}
-		if req.SourceIP != "10.0.0.1" || req.TargetIP != "10.0.0.2" || req.RateLimitKBs != 512 || req.ExpectedBytes != 1024 || req.ImageRef != image.ImageRef {
-			t.Errorf("%s: request = %+v", tc.name, req)
-		}
-	}
-}
 
 // relayWiringFixture is two connected nodes whose source answers every send
 // with a failed dial, as a source behind another NAT does. sent receives the

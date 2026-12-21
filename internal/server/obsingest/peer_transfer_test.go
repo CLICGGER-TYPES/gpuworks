@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/hub"
 	"gpuworks.ai/gpuworks/internal/server/logstore"
+	"gpuworks.ai/gpuworks/internal/server/prepobs"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
@@ -30,7 +30,8 @@ func TestPeerTransferProducersDoNotBlockOnFullProductionIngestQueues(t *testing.
 	h.SetSinks(o.IngestMetrics, o.IngestLogs)
 	done := make(chan struct{})
 	go func() {
-		_ = h.ProbeModelPath(context.Background(), proto.ModelSyncCopyRequest{TransferID: "probe-full", Key: "probe", SourceNodeUUID: "offline-source", TargetNodeUUID: "offline-target", SourcePath: "source", TargetPath: "target"})
+		_, finish := h.BeginObservedPeerTransfer(context.Background(), prepobs.PeerTransferSpec{TransferID: "probe-full", Kind: "model", Operation: "probe", SourceNodeUUID: "offline-source", TargetNodeUUID: "offline-target", ResourceKey: "probe"})
+		finish(h.NodeNotConnectedErr("offline-target"), false)
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		h.RunPeerTransferMetrics(ctx)

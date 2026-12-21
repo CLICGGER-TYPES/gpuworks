@@ -152,6 +152,7 @@ func (s *Service) start(ctx context.Context, run store.AgentUpgradeRun, item sto
 		}
 		item.BaselineSessionID, item.StartedAt, item.DeadlineAt, item.Phase = conn.SessionID, &now, &deadline, "transferring"
 	}
+	s.setUpgradeError(item.NodeUUID, "")
 	s.attempts.start(ctx, item.ID, func(ctx context.Context) error {
 		return s.carry(ctx, run, item, conn, set)
 	}, func(err error) {

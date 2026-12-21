@@ -128,6 +128,11 @@ func TestPeerImageStartCannotReplaceConcurrentLocalImport(t *testing.T) {
 			if _, err := h.store.UpsertImageNode(&store.ImageNode{ImageID: h.image.ID, NodeID: source.ID, State: store.ImageStatePresent}); err != nil {
 				t.Fatal(err)
 			}
+			if force {
+				if _, err := h.store.UpsertImageNode(&store.ImageNode{ImageID: h.image.ID, NodeID: h.node.ID, State: store.ImageStateFailed, Source: "peer", SourceNodeID: source.ID}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			h.hub.mu.Lock()
 			h.hub.sessions[source.UUID] = &Session{NodeUUID: source.UUID}
 			h.hub.mu.Unlock()
@@ -149,7 +154,13 @@ func TestPeerImageStartCannotReplaceConcurrentLocalImport(t *testing.T) {
 			}
 			peer := make(chan result, 1)
 			go func() {
-				row, err := h.hub.syncImageDirect(context.Background(), h.image.ID, h.node.UUID, source.UUID, 0, force)
+				var row *store.ImageNode
+				var err error
+				if force {
+					row, err = h.hub.RetryImageSync(context.Background(), h.image.ID, h.node.UUID)
+				} else {
+					row, err = h.hub.SyncImageFromRate(context.Background(), h.image.ID, h.node.UUID, source.UUID, 0)
+				}
 				peer <- result{row, err}
 			}()
 			select {

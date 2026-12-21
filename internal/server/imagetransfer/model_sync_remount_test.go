@@ -1,4 +1,4 @@
-package hub
+package imagetransfer
 
 import (
 	"context"
@@ -11,14 +11,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
-// A model copy attempt that a side refuses because its storage is being
-// remounted says which side refused, so the copy's retry can end it with
-// that side's code (ADR 0116 decision 5, GWKS-1048). Any other refusal is
-// not a remount.
-//
-// go test ./internal/server/hub -run '^TestAModelCopyRefusedForARemountSaysWhichSide$' -count=1
 func TestAModelCopyRefusedForARemountSaysWhichSide(t *testing.T) {
-	remounting := remoteRPCError(proto.RPCModelSyncListen, proto.ErrorStorageRemounting, "the storage mounted on /mnt/a is being remounted; try again", nil)
+	remounting := messages.NewProductError(proto.ErrorStorageRemounting, "the storage mounted on /mnt/a is being remounted; try again", nil)
 	for _, c := range []struct {
 		name       string
 		refuses    string
@@ -28,7 +22,7 @@ func TestAModelCopyRefusedForARemountSaysWhichSide(t *testing.T) {
 	}{
 		{"target listen", proto.RPCModelSyncListen, remounting, true, true},
 		{"source send", proto.RPCModelSyncSend, remounting, false, true},
-		{"target refuses otherwise", proto.RPCModelSyncListen, remoteRPCError(proto.RPCModelSyncListen, proto.ErrorPeerTargetDiskFull, "insufficient disk space", nil), false, false},
+		{"target refuses otherwise", proto.RPCModelSyncListen, messages.NewProductError(proto.ErrorPeerTargetDiskFull, "insufficient disk space", nil), false, false},
 		{"source fails otherwise", proto.RPCModelSyncSend, errors.New("source disconnected"), false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {

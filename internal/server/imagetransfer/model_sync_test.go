@@ -1,14 +1,25 @@
-package hub
+package imagetransfer
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 )
+
+func mustJSON(t *testing.T, value any) json.RawMessage {
+	t.Helper()
+	b, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
 
 func TestCoordinateModelCopyUsesDirectAgentRPCs(t *testing.T) {
 	type callRecord struct {
@@ -51,7 +62,6 @@ func TestCoordinateModelCopyUsesDirectAgentRPCs(t *testing.T) {
 	if len(listen.Token) != 64 || listen.Token != send.Token {
 		t.Fatalf("one-time token mismatch: listen=%q send=%q", listen.Token, send.Token)
 	}
-	// The target listens on, and the source dials from, the pair's network.
 	if listen.BindIP != "10.0.0.2" || send.SourceIP != "10.0.0.1" || send.Endpoints[0] != "10.0.0.2:39123" {
 		t.Fatalf("direct endpoint not preserved: listen=%+v send=%+v", listen, send)
 	}
@@ -108,22 +118,6 @@ func TestCoordinateModelCopyDoesNotDuplicateActiveTarget(t *testing.T) {
 	}
 }
 
-func mustJSON(t *testing.T, value any) json.RawMessage {
-	t.Helper()
-	b, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
-}
-
-// A listen that does not yield a usable receiver must still release the
-// target. The agent registers the receiver and reports the model file as
-// syncing before it answers, so a lost reply, an expired caller context or a
-// malformed answer leaves a receiver that makes every retry answer InProgress
-// until its 10-minute TTL expires — the model file sits in syncing with
-// nothing downloaded (todo T23). Only an InProgress answer is left alone: that
-// receiver belongs to a transfer an earlier request already owns.
 func TestCoordinateModelCopyReleasesTheTargetWhenListenYieldsNoReceiver(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -186,11 +180,62 @@ func TestCoordinateModelCopyReleasesTheTargetWhenListenYieldsNoReceiver(t *testi
 			if strings.Join(methods, ",") != strings.Join(want, ",") {
 				t.Fatalf("RPC order = %v, want %v", methods, want)
 			}
-			// The stop has to name the same receiver the listen would have
-			// created, or the agent refuses it as a transfer-id mismatch.
 			if stopNode != "target" || stopped.Key != "7-9" || stopped.TransferID != "transfer-4" {
 				t.Fatalf("stop sent to %q with %+v, want the target's own key and transfer id", stopNode, stopped)
 			}
 		})
+	}
+}
+
+func TestCoordinateModelCopyCancelSkipsHangingStopRPC(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	sending := make(chan struct{})
+	var stopCalled atomic.Int32
+	call := func(callCtx context.Context, _ string, method string, _ any, _ bool) (json.RawMessage, error) {
+		switch method {
+		case proto.RPCModelSyncListen:
+			return mustJSON(t, proto.ModelSyncListenResult{
+				Endpoints: []string{"10.0.0.2:39123"}, Fingerprint: strings.Repeat("a", 64), TransferID: "transfer-cancel",
+			}), nil
+		case proto.RPCModelSyncSend:
+			close(sending)
+			<-callCtx.Done()
+			return nil, callCtx.Err()
+		case proto.RPCModelSyncStop:
+			stopCalled.Add(1)
+			<-callCtx.Done()
+			return nil, callCtx.Err()
+		default:
+			return nil, errors.New("unexpected method: " + method)
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := coordinateModelCopy(ctx, proto.ModelSyncCopyRequest{
+			TransferID: "transfer-cancel", Key: "7-9", SourceNodeUUID: "source", SourcePath: "src",
+			TargetNodeUUID: "target", TargetPath: "dst",
+		}, strings.Repeat("c", 64), call)
+		done <- err
+	}()
+	select {
+	case <-sending:
+	case <-time.After(2 * time.Second):
+		t.Fatal("model copy did not enter send")
+	}
+	start := time.Now()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("coordinateModelCopy err = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("coordinateModelCopy stalled after context cancel")
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("coordinateModelCopy took %s after cancel, want < 2s", took)
+	}
+	if got := stopCalled.Load(); got != 0 {
+		t.Fatalf("cancelled model copy sent %d RPCModelSyncStop call(s), want 0", got)
 	}
 }

@@ -52,6 +52,9 @@ func (s *Service) endLeadership() {
 	s.holds.forgetRequeues(nil)
 	s.sharing.discard()
 	s.oldVersion = nil
+	s.errMu.Lock()
+	clear(s.latestErrors)
+	s.errMu.Unlock()
 }
 
 // beginLeadershipUntil retries beginLeadership until it succeeds or ctx

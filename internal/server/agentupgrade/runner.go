@@ -3,6 +3,7 @@ package agentupgrade
 import (
 	"context"
 	"sort"
+	"strings"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -143,7 +144,10 @@ func (s *Service) finish(i store.AgentUpgradeItem, phase, reason, detail string)
 	now := s.now()
 	s.attempts.cancel(i.ID)
 	s.holds.release(i.ID)
-	_, err := s.st.UpdateAgentUpgradeItem(i.ID, []string{"transferring", "waiting_registration", "observing_recovery"}, map[string]any{"phase": phase, "reason": reason, "error": detail, "finished_at": now})
+	changed, err := s.st.UpdateAgentUpgradeItem(i.ID, []string{"transferring", "waiting_registration", "observing_recovery"}, map[string]any{"phase": phase, "reason": reason, "error": detail, "finished_at": now})
+	if err == nil && changed && phase == "failed" && strings.TrimSpace(detail) != "" {
+		s.setUpgradeError(i.NodeUUID, detail)
+	}
 	s.notify()
 	return err
 }
@@ -213,17 +217,31 @@ func (s *Service) observeConnection(i store.AgentUpgradeItem) error {
 	}
 	now := s.now()
 	if i.Phase == "unconfirmed" {
-		_, err = s.st.VerifyAgentUpgrade(i.ID, now, "system", "target_registered", "the original upgrade later reached the fixed target on a new formal session")
+		changed, err := s.st.VerifyAgentUpgrade(i.ID, now, "system", "target_registered", "the original upgrade later reached the fixed target on a new formal session")
+		if err == nil && changed {
+			s.setUpgradeError(i.NodeUUID, "")
+		}
 		return err
 	}
 	s.attempts.cancel(i.ID)
 	s.holds.release(i.ID)
-	_, err = s.st.UpdateAgentUpgradeItem(i.ID, []string{"transferring", "waiting_registration", "observing_recovery"}, map[string]any{"phase": "succeeded", "reason": "target_registered", "registered_at": now, "observed_version": conn.Version, "finished_at": now})
+	changed, err := s.st.UpdateAgentUpgradeItem(i.ID, []string{"transferring", "waiting_registration", "observing_recovery"}, map[string]any{"phase": "succeeded", "reason": "target_registered", "registered_at": now, "observed_version": conn.Version, "finished_at": now})
+	if err == nil && changed {
+		s.setUpgradeError(i.NodeUUID, "")
+	}
 	s.notify()
 	return err
 }
 
 func (s *Service) observeEvent(o Observation) error {
+	if o.State == "registered" {
+		if strings.TrimSpace(o.Version) == s.cfg.TargetVersion && s.cfg.TargetVersion != "" {
+			if conn, online := s.cfg.Transport.AgentUpgradeConnection(o.NodeUUID); online && conn.SessionID == o.SessionID && conn.Version == s.cfg.TargetVersion {
+				s.setUpgradeError(o.NodeUUID, "")
+			}
+		}
+		return nil
+	}
 	if o.State != "failed" {
 		return nil
 	}
@@ -266,7 +284,10 @@ func (s *Service) observeEvent(o Observation) error {
 			reason = "rolled_back"
 		}
 		if i.Phase == "unconfirmed" {
-			_, err = s.st.VerifyAgentUpgrade(i.ID, s.now(), "system", reason, o.Error)
+			changed, err := s.st.VerifyAgentUpgrade(i.ID, s.now(), "system", reason, o.Error)
+			if err == nil && changed && strings.TrimSpace(o.Error) != "" {
+				s.setUpgradeError(i.NodeUUID, o.Error)
+			}
 			return err
 		}
 		return s.finish(i, "failed", reason, o.Error)
@@ -285,11 +306,22 @@ func (s *Service) observeEvent(o Observation) error {
 // attempt. The sweeps remove a node only after it has been gone longer than
 // the deadline, so their attempts are always unconfirmed by then.
 func (s *Service) settleRemovedNodes(items []store.AgentUpgradeItem) error {
+	seen := make(map[string]struct{})
 	var uuids []string
+	addUUID := func(uuid string) {
+		if _, ok := seen[uuid]; !ok {
+			seen[uuid] = struct{}{}
+			uuids = append(uuids, uuid)
+		}
+	}
 	for _, i := range items {
 		if i.Phase == "unconfirmed" && i.VerifiedAt == nil {
-			uuids = append(uuids, i.NodeUUID)
+			addUUID(i.NodeUUID)
 		}
+	}
+	errUUIDs := s.upgradeErrorUUIDs()
+	for _, uuid := range errUUIDs {
+		addUUID(uuid)
 	}
 	if len(uuids) == 0 {
 		return nil
@@ -297,6 +329,11 @@ func (s *Service) settleRemovedNodes(items []store.AgentUpgradeItem) error {
 	exists, err := s.st.ExistingNodeUUIDs(uuids)
 	if err != nil {
 		return err
+	}
+	for _, uuid := range errUUIDs {
+		if !exists[uuid] {
+			s.setUpgradeError(uuid, "")
+		}
 	}
 	for index := range items {
 		i := &items[index]
@@ -307,6 +344,7 @@ func (s *Service) settleRemovedNodes(items []store.AgentUpgradeItem) error {
 			if _, err := s.st.VerifyAgentUpgrade(i.ID, s.now(), "system", ReasonNodeRemoved, ""); err != nil {
 				return err
 			}
+			s.setUpgradeError(i.NodeUUID, "")
 			now := s.now()
 			i.VerifiedAt = &now
 			s.notify()

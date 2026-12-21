@@ -87,10 +87,6 @@ func (f *fakeNodeStreams) OpenLogtail(context.Context, string, string) (net.Conn
 	return nil, errors.New("logtail is not part of this test")
 }
 
-func (*fakeNodeStreams) UpgradeAgent(string, string, string) (bool, error) {
-	return false, errors.New("fakeNodeStreams does not upgrade agents")
-}
-
 func (f *fakeNodeStreams) OpenLargeFileRead(_ context.Context, nodeUUID, path string) (net.Conn, error) {
 	if f.fixture.laneOffline {
 		return nil, errors.New("node " + nodeUUID + " has no data lane for a file transfer")

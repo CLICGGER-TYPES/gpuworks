@@ -979,7 +979,7 @@ grep -rnE '\*store\.Store' internal/server/planning --include='*.go' | grep -v '
   | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | grep -c .
 grep -rlE '^[[:space:]]*"sync(/atomic)?"|^import "sync(/atomic)?"' internal/server/planning --include='*.go' \
   | grep -v '_test\.go' | grep -c .
-find internal/server/app -maxdepth 1 -type f -name '*.go' ! -name '*_test.go' -exec cat {} + | grep -c ''
+find internal/server/app -type f -name '*.go' ! -name '*_test.go' -exec cat {} + | grep -c ''
 ```
 
 - 声明在包内换文件仍照常测量；整个声明找不到（改名、搬出包）时 `decl_count` 输出 `NOTFOUND`，预算循环直接失败——
@@ -2040,8 +2040,8 @@ grep -rnE 'context\.WithoutCancel\(' internal/server --include='*.go' \
 - `app/joined_material_lifecycle.go` `cancelAfter`：父 context 结束且 `first`（唯一调用处是只置内存标志的 `markServerStopping`）返回后取消，或调用方取消；只把取消顺延一个不做 I/O 的调用。
 - `leaderterm/leaderterm.go` `Current.RunTerm`：任期的调用 context，任期 context 结束后再过 `Grace`（最终写入期限）由 `AfterFunc` 结束，`RunTerm` 返回时 `defer end()`。
 - `controller/model_copy.go` `copyIntoLocal`、`copyIntoShared`（2 处），`controller/modelsync_operator.go` `syncModelToNode` 的接管与发起（2 处）：传给 `trySyncModelFromPeer`，拷贝的 run 登记在 `c.syncs`，任期结束时 `cancelAll` 取消；`ended` 为真时不再登记；否则由传输完成、目标的终态报告或操作员取消结束。脱离的只是发起它的请求。
-- `hub/image_sync.go` `startImageSync`、`trackImageTransfer`（2 处）：`AfterFunc(epoch, cancel)` 绑在 hub 的会话周期上（`StopSessions`：业务代际关闭或进程停止），另由 `imageSyncOwners` 里的取消（操作员取消、接管）与传输完成结束。
-- `hub/image_takeover.go` `awaitAdoptedImageReceiver` 停掉被接管后卡住的接收端：只做 `stopImageTransfer` 的两次 `CallNode`，每次受 `Session.Call` 的 30 s 期限约束。
+- `imagetransfer/image_sync.go` `trackImageTransfer`：`AfterFunc(epoch, cancel)` 绑在 hub 的会话周期上（`StopSessions`：业务代际关闭或进程停止），另由传输完成结束。
+- `imagetransfer/image_takeover.go` `awaitAdoptedImageReceiver` 停掉被接管后卡住的接收端：只做 `stopImageTransfer` 的两次 `CallNode`，每次受 `Session.Call` 的 30 s 期限约束。
 - `pluginbridge/upgrade.go` `Upgrade`、`Rollback`（2 处）：请求断开也要做完；阻塞的步骤各自有期限（停插件 `stopWait`，健康门 `upgradeGate + gateStartSlack`），同一 id 的停用或卸载等待超过 10 s 会结束健康门。
 - `pluginbridge/bridge.go` `Run`：推送状态的 writer 在插件全部停下后由 `defer stopState()` 结束，`Run` 随任期 context 结束返回；它经任期视图写库，受最终写入期限约束。
 

@@ -400,26 +400,6 @@ func (a *apiHandlers) upgradeNode(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusConflict, ErrorNodeOffline, "node is offline", nil)
 		return
 	}
-	if a.d.NodeStreams != nil && a.d.Store != nil {
-		node, err := a.d.Store.NodeByUUID(uuid)
-		if errors.Is(err, store.ErrNotFound) {
-			writeErr(w, http.StatusNotFound, err)
-			return
-		}
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-		pushed, err := a.d.NodeStreams.UpgradeAgent(uuid, node.OS, node.Arch)
-		if err != nil {
-			writeErr(w, http.StatusConflict, err)
-			return
-		}
-		if pushed {
-			writeJSON(w, http.StatusAccepted, map[string]string{"status": "upgrading"})
-			return
-		}
-	}
 	raw, err := a.d.CallNode(r.Context(), uuid, proto.RPCAgentUpgrade, map[string]any{})
 	if err != nil {
 		writeErr(w, http.StatusConflict, err)
