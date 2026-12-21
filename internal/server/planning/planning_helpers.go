@@ -16,8 +16,8 @@ import (
 // selected node. A complete local artifact consumes no new capacity, while a
 // partial transfer reserves its remaining bytes. Missing or unusable state is
 // treated conservatively as a full download.
-func modelDiskNeed(st *store.Store, model *store.Model, node *store.Node, storageID uint, totalBytes int64) int64 {
-	if totalBytes <= 0 || st == nil || model == nil || node == nil || model.ID == 0 || node.ID == 0 {
+func modelDiskNeed(st modelFileAtReader, model *store.Model, node *store.Node, storageID uint, totalBytes int64) int64 {
+	if totalBytes <= 0 || isNilReader(st) || model == nil || node == nil || model.ID == 0 || node.ID == 0 {
 		return max(totalBytes, 0)
 	}
 	mf, err := st.ModelFileAt(store.FileRef{ModelID: model.ID, StorageID: storageID, NodeID: node.ID})
@@ -38,7 +38,7 @@ func modelDiskNeed(st *store.Store, model *store.Model, node *store.Node, storag
 	return totalBytes
 }
 
-func componentDiskNeed(st *store.Store, node *store.Node, storageID uint, fallbackBytes int64, artifacts []Artifact) int64 {
+func componentDiskNeed(st modelFileAtReader, node *store.Node, storageID uint, fallbackBytes int64, artifacts []Artifact) int64 {
 	if len(artifacts) == 0 {
 		return max(fallbackBytes, 0)
 	}

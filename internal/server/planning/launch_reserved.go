@@ -32,7 +32,10 @@ type ReservedSleeper struct {
 
 // launchReserved re-plans req without the reservation; nil when nothing is
 // reserved, or the launch does not fit even so. insts are the node's.
-func launchReserved(st *store.Store, node *store.Node, insts []store.Instance, req scheduler.Request, dtypeOK bool, dtypeReason string, view ledgerView) *LaunchReserved {
+func launchReserved(st launchYieldReader, node *store.Node, insts []store.Instance, req scheduler.Request, dtypeOK bool, dtypeReason string, view ledgerView) *LaunchReserved {
+	if isNilReader(st) {
+		return nil
+	}
 	reserved := view.reserved
 	if reserved == nil {
 		return nil

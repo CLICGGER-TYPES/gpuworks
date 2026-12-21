@@ -274,7 +274,7 @@ func TestAPIModelTransfersSucceedAfterTermEnds(t *testing.T) {
 	fh := &fakeTransferHub{online: map[string]bool{src.UUID: true, dst.UUID: true}}
 	ctrl := controller.New(a.termStore, fh, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	termNetworks := network.New(a.termStore, network.StoreCatalog{Store: a.termStore})
-	ctrl.SetNetworks(termNetworks)
+	ctrl.Configure(controller.WithNetworks(termNetworks))
 	memberNetworks := network.New(st, network.StoreCatalog{Store: st})
 	transfers := ctrl.Transfers().WithAPI(st, memberNetworks)
 

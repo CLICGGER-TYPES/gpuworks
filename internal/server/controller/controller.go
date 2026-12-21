@@ -80,7 +80,7 @@ type Controller struct {
 	// listeners to report, so it is atomic.
 	enginePorts atomic.Pointer[proto.PortRange]
 	// startTimeout is the harness override of the instance health budget
-	// (SetStartTimeout); zero leaves it to the deployment and the policy.
+	// (WithStartTimeout); zero leaves it to the deployment and the policy.
 	startTimeout int
 	// syncs are the peer model syncs this controller runs (model_sync_runs.go).
 	syncs modelSyncRuns
@@ -108,7 +108,7 @@ type Controller struct {
 	// flushEventRoutes tick (event_routes.go).
 	routes eventRoutes
 	// gates are what a launch must pass besides the placement
-	// (SetLaunchGates).
+	// (WithLaunchGates).
 	gates LaunchGates
 	// observation coalesces catalog changes into in-place refreshes of the
 	// instances' observation (observation.go).
@@ -136,21 +136,8 @@ type LaunchGates struct {
 	Counts CountLimiter
 }
 
-// SetLaunchGates sets the launch gates; called before Run.
-func (c *Controller) SetLaunchGates(g LaunchGates) { c.gates = g }
-
 // defaultEnginePorts is the production engine host-port range.
 var defaultEnginePorts = proto.PortRange{Start: 30000, End: 32767}
-
-// SetEnginePorts gives hermetic harnesses disjoint engine-port ranges when
-// several `go test` package processes run concurrently. Production keeps the
-// historical 30000–32767 range.
-func (c *Controller) SetEnginePorts(start, end int) {
-	if start < 1 || end < start || end > 65535 {
-		return
-	}
-	c.enginePorts.Store(&proto.PortRange{Start: start, End: end})
-}
 
 // EnginePorts is the host-port range engine instances are allocated from.
 func (c *Controller) EnginePorts() proto.PortRange { return *c.enginePorts.Load() }
@@ -165,7 +152,7 @@ var modelSyncConfirmationTimeout = 2 * time.Minute
 const quotaChangeRemovalPending = "quota change removal pending"
 
 // New builds a Controller.
-func New(st *store.Store, hub HubPusher, log *slog.Logger) *Controller {
+func New(st *store.Store, hub HubPusher, log *slog.Logger, opts ...Option) *Controller {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -176,7 +163,8 @@ func New(st *store.Store, hub HubPusher, log *slog.Logger) *Controller {
 		waits: placewait.New(), imageRefsNotify: make(chan struct{}, 1), orders: &lifecycle.Orders{},
 	}
 	c.maxAttempts.Store(planning.UnitAttempts)
-	c.SetEnginePorts(defaultEnginePorts.Start, defaultEnginePorts.End)
+	c.enginePorts.Store(&proto.PortRange{Start: defaultEnginePorts.Start, End: defaultEnginePorts.End})
+	c.Configure(opts...)
 	return c
 }
 
@@ -184,25 +172,6 @@ func New(st *store.Store, hub HubPusher, log *slog.Logger) *Controller {
 // its replica starts read. The app hands the same Orders to the API and the
 // automation, so every order and hint goes through one.
 func (c *Controller) Orders() *lifecycle.Orders { return c.orders }
-
-// SetOfflineGrace overrides how long a distributed rank may remain
-// disconnected before its whole collective is reset. It is primarily used by
-// hermetic tests; production allows normal agent reconnect backoff to finish.
-func (c *Controller) SetOfflineGrace(grace time.Duration) {
-	if grace >= 0 {
-		c.offlineGrace = grace
-	}
-}
-
-// SetStartTimeout overrides the instance startup health budget for every
-// deployment, ahead of a deployment's own value and the cluster default. It
-// exists for hermetic harnesses that exercise timeout/failure paths without
-// waiting for the production budget.
-func (c *Controller) SetStartTimeout(seconds int) {
-	if seconds > 0 {
-		c.startTimeout = seconds
-	}
-}
 
 // Run subscribes to change events and processes the reconcile queue until ctx
 // is cancelled.

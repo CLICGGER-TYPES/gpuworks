@@ -76,23 +76,23 @@ func (p *preparationPlacements) changes() uint64 {
 	return p.generation
 }
 
-// Placements reads the nodes the controller's passes chose for instances to
-// come.
-type Placements struct{ p *preparationPlacements }
+// Placements reads the controller's preparation state: the nodes its passes
+// chose for instances to come and the eviction phases of cache entries.
+type Placements struct{ c *Controller }
 
-// Placements is the read side of the controller's preparation placements.
-func (c *Controller) Placements() Placements { return Placements{&c.placements} }
+// Placements is the read side of the controller's preparation state.
+func (c *Controller) Placements() Placements { return Placements{c: c} }
 
 // Nodes are the nodes the deployment's last pass chose and is preparing
 // weights on; nil before a pass chose any.
-func (v Placements) Nodes(dep *store.Deployment) []uint { return v.p.get(dep) }
+func (v Placements) Nodes(dep *store.Deployment) []uint { return v.c.placements.get(dep) }
 
 // Generation counts the changes of what Nodes answers; it moves only when a
 // deployment's chosen nodes actually change.
-func (v Placements) Generation() uint64 { return v.p.changes() }
+func (v Placements) Generation() uint64 { return v.c.placements.changes() }
 
 // CachePhase is the eviction phase the controller is in for a cache entry it
 // is making room for, or "" (prepobs.PhaseEvicting / PhaseEvictionFailed).
-func (c *Controller) CachePhase(ref store.FileRef) string {
-	return c.evictions.Get(ref, c.now())
+func (v Placements) CachePhase(ref store.FileRef) string {
+	return v.c.evictions.Get(ref, v.c.now())
 }

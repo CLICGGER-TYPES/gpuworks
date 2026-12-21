@@ -60,7 +60,7 @@ func RecentHostMemory(latest func(metric, nodeUUID string, sinceMS int64) (float
 // its own share of the weights onto its own host. A node with no recent host
 // memory observation is not refused: the platform does not know, and the
 // operator still decides.
-func L1HostMemoryRefusal(st *store.Store, dep *store.Deployment, named []store.Instance, host HostMemory) *SleepRefusal {
+func L1HostMemoryRefusal(st SleepLevelReader, dep *store.Deployment, named []store.Instance, host HostMemory) *SleepRefusal {
 	if host == nil || len(named) == 0 {
 		return nil
 	}

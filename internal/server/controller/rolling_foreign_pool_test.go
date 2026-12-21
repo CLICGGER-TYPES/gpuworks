@@ -63,7 +63,7 @@ func TestRollingRestartDrainsAPoolReplicaOnACardHeldSince(t *testing.T) {
 	// Placed while only the shared node was online.
 	hub := &distributedTestHub{online: map[string]bool{shared.UUID: true}, updates: map[string][]proto.StateUpdate{}}
 	c := New(st, hub, nil)
-	c.SetInstanceViews(fakeDrainProbe{}, nil)
+	c.Configure(WithInstanceViews(fakeDrainProbe{}, nil))
 	if err := c.reconcileDeployment(context.Background(), dep.ID); err != nil {
 		t.Fatal(err)
 	}

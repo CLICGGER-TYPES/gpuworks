@@ -15,15 +15,12 @@ import (
 // not confirm, and the retry is refused rather than racing it.
 const cacheCopyStopWait = 5 * time.Second
 
-// RetryCacheCopy restarts a failed same-node cache copy an operator asked to
-// retry. The new intent is written only after the agent confirmed the old
-// worker exited, so a late result of the old copy can neither install nor be
-// mistaken for the new one; a concurrent replacement or completion wins the
-// transfer-ID compare-and-swap. Refusals are *planning.CacheRetryBlocked.
-func (c *Controller) RetryCacheCopy(ctx context.Context, ref store.FileRef) error {
-	return c.retryCacheCopy(ctx, c.store, c.networks, ref)
-}
-
+// retryCacheCopy restarts a failed same-node cache copy an operator asked to
+// retry (exposed through ModelTransfers.RetryCacheCopy). The new intent is
+// written only after the agent confirmed the old worker exited, so a late
+// result of the old copy can neither install nor be mistaken for the new one;
+// a concurrent replacement or completion wins the transfer-ID compare-and-swap.
+// Refusals are *planning.CacheRetryBlocked.
 func (c *Controller) retryCacheCopy(ctx context.Context, st *store.Store, nets Networks, ref store.FileRef) error {
 	file, err := st.ModelFileAt(ref)
 	if err != nil {

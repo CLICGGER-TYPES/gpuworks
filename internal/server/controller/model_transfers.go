@@ -72,7 +72,7 @@ func (t ModelTransfers) Copy(ctx context.Context, modelID uint, src, dst store.F
 	return t.c.copyModelFile(ctx, t.st(), t.nets(), modelID, src, dst, rateLimitKiB)
 }
 
-// RetryCacheCopy restarts a failed same-node cache copy (Controller.RetryCacheCopy).
+// RetryCacheCopy restarts a failed same-node cache copy (retryCacheCopy).
 func (t ModelTransfers) RetryCacheCopy(ctx context.Context, ref store.FileRef) error {
 	return t.c.retryCacheCopy(ctx, t.st(), t.nets(), ref)
 }

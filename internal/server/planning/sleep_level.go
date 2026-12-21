@@ -40,7 +40,7 @@ func SleepPreference(level int) string {
 // (SLEEP_MEMORY_LIMIT_INSUFFICIENT) cannot hold is refused, an auto one falls
 // back to L2. host nil knows nothing of the hosts and refuses nothing for
 // them.
-func ResolveSleepLevel(st *store.Store, dep *store.Deployment, named []store.Instance, pref string, host HostMemory) (int, *SleepRefusal) {
+func ResolveSleepLevel(st SleepLevelReader, dep *store.Deployment, named []store.Instance, pref string, host HostMemory) (int, *SleepRefusal) {
 	if pref == yieldpolicy.LevelL2 {
 		return proto.SleepLevelL2, nil
 	}
@@ -117,7 +117,7 @@ type SleepOrdered struct {
 // It is the one writer of sleep orders: no caller outside planning writes
 // them to the store (the budget sleep_order_writes_outside_planning), so
 // every sleep passes the guard against a wake in flight.
-func OrderSleep(st *store.Store, dep *store.Deployment, order SleepOrder, host HostMemory) (SleepOrdered, *SleepRefusal, error) {
+func OrderSleep(st SleepOrderStore, dep *store.Deployment, order SleepOrder, host HostMemory) (SleepOrdered, *SleepRefusal, error) {
 	if code := SleepEligibility(dep); code != "" {
 		return SleepOrdered{}, &SleepRefusal{Code: code, Params: map[string]any{"engine": dep.Engine}}, nil
 	}
@@ -218,19 +218,13 @@ func instancesNamed(insts []store.Instance, uuids []string) []store.Instance {
 	return out
 }
 
-// sleepLimitReads are the rows an L1 sleep's memory limit check reads.
-type sleepLimitReads interface {
-	GetModel(id uint) (*store.Model, error)
-	NodeByID(id uint) (*store.Node, error)
-}
-
 // l1MemoryLimitRefusal reads what L1MemoryLimitRefusal needs of dep: its
 // model's weights (for instances with no record of their launch's), the CPU
 // KV tier its stored launch runs with
 // (deploy.StoredKVCPUTierBytes) and its engine's process memory
 // (deploy.EngineProcessHostBytes). It reads nothing when no named instance
 // was launched with a memory limit.
-func l1MemoryLimitRefusal(reads sleepLimitReads, dep *store.Deployment, named []store.Instance) *SleepRefusal {
+func l1MemoryLimitRefusal(reads SleepLevelReader, dep *store.Deployment, named []store.Instance) *SleepRefusal {
 	limited := false
 	for i := range named {
 		limited = limited || named[i].MemoryLimit() > 0

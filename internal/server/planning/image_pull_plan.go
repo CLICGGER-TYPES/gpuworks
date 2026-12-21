@@ -48,7 +48,7 @@ func (p ImagePullPlan) Refs() []string {
 // Where the node pulls from is not the deployment's to say: the image's own
 // copies (the template's sources, ADR 0038, then the catalog's) are planned
 // against the pull source rules that apply to the node (PullCandidatesFor).
-func ImagePullPlanFor(st *store.Store, resolve NodeResolver, source LaunchSource, node *store.Node, selection deploy.CatalogSelection) (ImagePullPlan, error) {
+func ImagePullPlanFor(st ImagePullPlanReader, resolve NodeResolver, source LaunchSource, node *store.Node, selection deploy.CatalogSelection) (ImagePullPlan, error) {
 	if node == nil {
 		return ImagePullPlan{}, fmt.Errorf("image pull plan requires a node")
 	}
@@ -57,7 +57,7 @@ func ImagePullPlanFor(st *store.Store, resolve NodeResolver, source LaunchSource
 		return ImagePullPlan{}, fmt.Errorf("deployment %d has no runtime image", source.DeploymentID)
 	}
 	var plan ImagePullPlan
-	if st != nil {
+	if !isNilReader(st) {
 		if row, err := st.ResolveImageRef(runtimeImage); err == nil {
 			if imageNode, nodeErr := st.ImageNode(row.ID, node.ID); nodeErr == nil {
 				plan.DigestID = imageNode.ImageDigestID
@@ -82,7 +82,7 @@ type PullProxyReader interface {
 
 // PullSettingsReader is the narrow store read PullSettingsFor/RulesFor/PullCandidatesFor need.
 type PullSettingsReader interface {
-	PullSourceRules() ([]store.PullSourceRuleSpec, error)
+	PullSourceRulesReader
 	PullProxyReader
 	NodeFactsReader
 }
@@ -320,8 +320,8 @@ func WithStoragePaths(resolve NodeResolver, target *store.Node, sources []store.
 // with, in the order given. A node in several groups may copy from a node of
 // any of them; when two nodes share several groups the strictest cap applies.
 // A node in no group copies from no one automatically.
-func SyncPeersFor(st *store.Store, resolve NodeResolver, target *store.Node, sources []store.Node) ([]SyncPeer, error) {
-	if st == nil || target == nil || len(sources) == 0 {
+func SyncPeersFor(st SyncPeersReader, resolve NodeResolver, target *store.Node, sources []store.Node) ([]SyncPeer, error) {
+	if isNilReader(st) || target == nil || len(sources) == 0 {
 		return nil, nil
 	}
 	groups, err := st.SyncGroups()

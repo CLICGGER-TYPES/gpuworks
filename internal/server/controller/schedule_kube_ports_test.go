@@ -33,7 +33,7 @@ func TestPickPortUsesTheKubeEntrysRange(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := New(st, nil, nil)
-	c.SetEnginePorts(30000, 30010)
+	c.Configure(WithEnginePorts(30000, 30010))
 
 	// The entry's range, whatever the agent reports: an older agent reports
 	// the range its manifest named, a newer one none.

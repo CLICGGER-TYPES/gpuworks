@@ -22,7 +22,9 @@ func (p modelPreparation) ModelFetchRetry(file *store.ModelFile) (proto.ModelFet
 	return p.hub.ModelFetchRetry(file)
 }
 
-func (p modelPreparation) CachePhase(ref store.FileRef) string { return p.ctrl.CachePhase(ref) }
+func (p modelPreparation) CachePhase(ref store.FileRef) string {
+	return p.ctrl.Placements().CachePhase(ref)
+}
 func (p modelPreparation) PreparationNodes(dep *store.Deployment) []uint {
 	return p.ctrl.Placements().Nodes(dep)
 }

@@ -93,7 +93,7 @@ type FleetLedger struct {
 // for the fleet, not once per node as GPUAllocations and GPUOccupants do. The
 // figures are the same ones, because the same arithmetic charges them
 // (allocateInstances, occupantsOf).
-func FleetCards(st *store.Store, nodes []store.Node) (*FleetLedger, error) {
+func FleetCards(st FleetCardsReader, nodes []store.Node) (*FleetLedger, error) {
 	instances, err := st.LiveInstances()
 	if err != nil {
 		return nil, err
@@ -128,7 +128,7 @@ func FleetCards(st *store.Store, nodes []store.Node) (*FleetLedger, error) {
 // The deployments are full rows: a memory-limited slice's claim reads its
 // deployment's gpu_mem_util (QuickParams) from them rather than one row at a
 // time.
-func FleetAllocations(st *store.Store, nodes []store.Node, instances []store.Instance, deployments []store.Deployment) (map[uint]map[int]GPUAllocation, error) {
+func FleetAllocations(st FleetAllocationsReader, nodes []store.Node, instances []store.Instance, deployments []store.Deployment) (map[uint]map[int]GPUAllocation, error) {
 	charge, err := newFleetCharge(st, instances, deployments)
 	if err != nil {
 		return nil, err
@@ -166,7 +166,7 @@ type fleetCharge struct {
 
 // newFleetCharge prepares the charge of instances against the fleet. The
 // deployments need only carry their ID and model.
-func newFleetCharge(st *store.Store, instances []store.Instance, deployments []store.Deployment) (*fleetCharge, error) {
+func newFleetCharge(st FleetAllocationsReader, instances []store.Instance, deployments []store.Deployment) (*fleetCharge, error) {
 	modelOf := make(map[uint]uint, len(deployments))
 	for i := range deployments {
 		modelOf[deployments[i].ID] = deployments[i].ModelID
@@ -221,7 +221,7 @@ func newFleetCharge(st *store.Store, instances []store.Instance, deployments []s
 
 // NodeCards is one node's cards, as FleetCards gives them, from that node's
 // instances alone: what a view of one node reads.
-func NodeCards(st *store.Store, node *store.Node) ([]FleetCard, error) {
+func NodeCards(st GPUAllocationsReader, node *store.Node) ([]FleetCard, error) {
 	rows, err := st.InstancesForNode(node.ID)
 	if err != nil {
 		return nil, err
@@ -234,7 +234,7 @@ func NodeCards(st *store.Store, node *store.Node) ([]FleetCard, error) {
 // nodeCards charges a node's instances (rows) to its cards - the arithmetic
 // of the ledger, allocateInstances and occupantsOf - with what a card shows
 // besides.
-func nodeCards(st *store.Store, node *store.Node, rows []store.Instance, residue *residues, sleeper func(*store.Instance) bool, reported func(*store.Instance) (int, uint64)) []FleetCard {
+func nodeCards(st deploymentReader, node *store.Node, rows []store.Instance, residue *residues, sleeper func(*store.Instance) bool, reported func(*store.Instance) (int, uint64)) []FleetCard {
 	allocations := allocateInstances(st, node, rows, ledgerView{}, residue, sleeper)
 	occupants := occupantsOf(st, node, rows, residue, sleeper)
 	cards := make([]FleetCard, 0, len(node.GPUs))

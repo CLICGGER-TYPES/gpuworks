@@ -51,7 +51,7 @@ func TestRetryCacheCopyNeedsConfirmedExitThenPushesANewIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	var blocked *planning.CacheRetryBlocked
-	if err := f.c.RetryCacheCopy(context.Background(), ref); !errors.As(err, &blocked) || len(hub.stops) != 0 {
+	if err := f.c.Transfers().RetryCacheCopy(context.Background(), ref); !errors.As(err, &blocked) || len(hub.stops) != 0 {
 		t.Fatalf("a copy that has not failed was retried: %v", err)
 	}
 	if err := f.st.SetModelFileState(file.ID, proto.MFFailed, "read failed"); err != nil {
@@ -59,7 +59,7 @@ func TestRetryCacheCopyNeedsConfirmedExitThenPushesANewIntent(t *testing.T) {
 	}
 	for _, rpcErr := range []error{nil, errors.New("blocked I/O")} {
 		hub.rpcErr = rpcErr
-		if err := f.c.RetryCacheCopy(context.Background(), ref); !errors.As(err, &blocked) {
+		if err := f.c.Transfers().RetryCacheCopy(context.Background(), ref); !errors.As(err, &blocked) {
 			t.Fatalf("unconfirmed exit (rpc err %v) accepted: %v", rpcErr, err)
 		}
 		current, _ := f.st.ModelFileByID(file.ID)
@@ -71,13 +71,13 @@ func TestRetryCacheCopyNeedsConfirmedExitThenPushesANewIntent(t *testing.T) {
 		t.Fatalf("stop requests = %+v", hub.stops)
 	}
 	hub.online[f.node.UUID] = false
-	if err := f.c.RetryCacheCopy(context.Background(), ref); !errors.As(err, &blocked) || len(hub.stops) != 2 {
+	if err := f.c.Transfers().RetryCacheCopy(context.Background(), ref); !errors.As(err, &blocked) || len(hub.stops) != 2 {
 		t.Fatalf("offline node: %v, stops %d", err, len(hub.stops))
 	}
 	hub.online[f.node.UUID] = true
 	hub.rpcErr, hub.confirmed = nil, true
 	before := len(hub.updates[f.node.UUID])
-	if err := f.c.RetryCacheCopy(context.Background(), ref); err != nil {
+	if err := f.c.Transfers().RetryCacheCopy(context.Background(), ref); err != nil {
 		t.Fatal(err)
 	}
 	current, _ := f.st.ModelFileByID(file.ID)
@@ -94,7 +94,7 @@ func TestRetryCacheCopyNeedsConfirmedExitThenPushesANewIntent(t *testing.T) {
 	if !found {
 		t.Fatalf("the new intent was not pushed: %+v", pushed)
 	}
-	if err := f.c.RetryCacheCopy(context.Background(), ref); !errors.As(err, &blocked) {
+	if err := f.c.Transfers().RetryCacheCopy(context.Background(), ref); !errors.As(err, &blocked) {
 		t.Fatalf("duplicate retry accepted: %v", err)
 	}
 }
@@ -124,7 +124,7 @@ func TestCacheEvictionFailureIsShownAndRetried(t *testing.T) {
 		t.Fatalf("ready=%v err=%v", ready, err)
 	}
 	ref := store.FileRef{ModelID: f.model.ID, NodeID: f.node.ID, StorageID: f.cached.ID}
-	if got := f.c.CachePhase(ref); got != "eviction_failed" {
+	if got := f.c.Placements().CachePhase(ref); got != "eviction_failed" {
 		t.Fatalf("cache phase = %q", got)
 	}
 	f.c.q.mu.Lock()
@@ -137,7 +137,7 @@ func TestCacheEvictionFailureIsShownAndRetried(t *testing.T) {
 	if _, _, err := f.c.ensureModelReady(context.Background(), f.node, dep, f.model, store.SourceRules{SaveTo: dep.SaveToStorageID}); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.c.CachePhase(ref); got != "" {
+	if got := f.c.Placements().CachePhase(ref); got != "" {
 		t.Fatalf("cache phase after a successful eviction = %q", got)
 	}
 }

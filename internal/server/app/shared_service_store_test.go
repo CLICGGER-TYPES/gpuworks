@@ -75,8 +75,8 @@ var sharedServiceStores = map[string]sharedServiceEntry{
 
 	// Dual-use components split into worker (term view) and API (member store) halves (GWKS-1221).
 	"controller.New":               sharedTermView(),
-	"ctrl.SetNetworks":             sharedTermView(),
-	"controller.SetLaunchGates":    sharedTermView(),
+	"controller.WithNetworks":      sharedTermView(),
+	"controller.WithLaunchGates":   sharedTermView(),
 	"ModelTransfers.WithAPI":       apiMemberStore("operator model transfer APIs (Sync, Probe, Cancel, Copy, RetryCacheCopy) write desired transfer rows on the member store and member networks"),
 	"newImprovementProgram.api":    apiMemberStore("UsageReport (Status, SetEnabled, Preview) and Notices (List, MarkRead, API Refresh) serve API reads and writes on the member store"),
 	"newImprovementProgram.worker": sharedTermView(),
@@ -397,9 +397,14 @@ func inspectAssembleBusiness(t *testing.T, fn *ast.FuncDecl, record func(name st
 				_, termNet, txtNet := storeHandleKind(node.Args[1])
 				record("ModelTransfers.WithAPI", termSt || termNet, txtSt+","+txtNet)
 				return false
-			case "ctrl.SetLaunchGates":
+			case "controller.New":
+				_, isTerm, text := storeHandleKind(node.Args[0])
+				record("controller.New", isTerm, text)
+				// Also inspect nested controller.With* options (e.g. controller.WithNetworks).
+				return true
+			case "controller.WithLaunchGates":
 				hasTerm, text := findStoreInNode(node.Args[0])
-				record("controller.SetLaunchGates", hasTerm, text)
+				record("controller.WithLaunchGates", hasTerm, text)
 				return false
 			case "newSlurmSweep":
 				_, termSt, txtSt := storeHandleKind(node.Args[1])

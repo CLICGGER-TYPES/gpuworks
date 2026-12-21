@@ -17,6 +17,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/partitioncap"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/pkg/topoparse"
 )
 
 // EvictSuggestion names a sleepable instance whose sleep would free GPU memory.
@@ -37,7 +38,10 @@ type EvictSuggestion struct {
 // put to sleep only its own tenant's deployments, and another tenant's are
 // never named to it (ADR 0099 decision 7). The instance row states its
 // tenant, so they are skipped without a read.
-func suggestEviction(st *store.Store, node *store.Node, req scheduler.Request, view ledgerView, tenant store.TenantID) []EvictSuggestion {
+func suggestEviction(st NodeSnapshotReader, node *store.Node, req scheduler.Request, view ledgerView, tenant store.TenantID) []EvictSuggestion {
+	if isNilReader(st) {
+		return nil
+	}
 	insts, _ := st.InstancesForNode(node.ID)
 	_, _, archFamily, _ := nodeGPUProfile(node)
 	capacity := map[int]int64{}
@@ -104,7 +108,7 @@ func suggestEviction(st *store.Store, node *store.Node, req scheduler.Request, v
 // states one. A deployment that stated none - or has since been deleted - is
 // charged the engine's own default, which is exactly what its engine is running
 // at, read from the dictionary rather than written down here.
-func instanceClaim(st *store.Store, inst *store.Instance, archFamily string) int64 {
+func instanceClaim(st deploymentReader, inst *store.Instance, archFamily string) int64 {
 	spec := ledgerFactsOf(inst)
 	if spec.MemoryClaimBytes > 0 {
 		// Admitted onto a GPU shared by memory: the claim is the decision.
@@ -161,8 +165,8 @@ func (r *residues) claim(inst *store.Instance, archFamily string) int64 {
 	})
 }
 
-func instanceGPUMemUtil(st *store.Store, inst *store.Instance, engine string) float64 {
-	if st != nil {
+func instanceGPUMemUtil(st deploymentReader, inst *store.Instance, engine string) float64 {
+	if !isNilReader(st) {
 		if dep, err := st.GetDeployment(inst.DeploymentID); err == nil {
 			var quick deploy.LaunchConfig
 			if json.Unmarshal([]byte(dep.QuickParams), &quick) == nil && quick.GPUMemUtil > 0 {
@@ -177,7 +181,7 @@ func instanceGPUMemUtil(st *store.Store, inst *store.Instance, engine string) fl
 // running-instance ledger (whole-GPU model pre-dGPU), topology, and filters.
 // Whether the node may serve is a network decision the caller adds
 // (Input.ServingUnavailable).
-func NodeSnapshot(st *store.Store, node *store.Node, dtypeOK bool, dtypeReason string) scheduler.NodeSnapshot {
+func NodeSnapshot(st NodeSnapshotReader, node *store.Node, dtypeOK bool, dtypeReason string) scheduler.NodeSnapshot {
 	return nodeSnapshot(st, node, dtypeOK, dtypeReason, ledgerView{})
 }
 
@@ -209,7 +213,7 @@ func (v ledgerView) excludes(in *store.Instance) bool {
 }
 
 // nodeSnapshot is NodeSnapshot read through view.
-func nodeSnapshot(st *store.Store, node *store.Node, dtypeOK bool, dtypeReason string, view ledgerView) scheduler.NodeSnapshot {
+func nodeSnapshot(st NodeSnapshotReader, node *store.Node, dtypeOK bool, dtypeReason string, view ledgerView) scheduler.NodeSnapshot {
 	// Derived per-GPU allocation ledger (K8s model, no stored allocated table):
 	// a whole-GPU instance claims the full memory; a dGPU memory-limited instance
 	// claims its limit + context reserve, so several can share one GPU; a
@@ -232,7 +236,10 @@ func nodeSnapshot(st *store.Store, node *store.Node, dtypeOK bool, dtypeReason s
 		var foreignHeadroomBytes int64
 		if foreignBytes > 0 {
 			if policy == nil {
-				read := st.DeploymentPolicy()
+				var read store.DeploymentPolicy
+				if !isNilReader(st) {
+					read = st.DeploymentPolicy()
+				}
 				policy = &read
 			}
 			foreignHeadroomBytes = foreignHeadroom(*policy, g.MemoryTotal)
@@ -252,12 +259,16 @@ func nodeSnapshot(st *store.Store, node *store.Node, dtypeOK bool, dtypeReason s
 		})
 	}
 	vendor, _, _, _ := nodeGPUProfile(node)
+	var topo *topoparse.Topology
+	if !isNilReader(st) {
+		topo = st.NodeTopology(node.ID)
+	}
 	return scheduler.NodeSnapshot{
 		UUID:     node.UUID,
 		Vendor:   vendor,
 		Kernel:   node.Kernel,
 		GPUs:     gpus,
-		Topology: st.NodeTopology(node.ID),
+		Topology: topo,
 		// A node whose runtime cannot run instances (it cannot hand a
 		// container the accelerators, or never came up) is not refused
 		// here: the platform cordons it (Node.RuntimeGPUBlocked), because
@@ -331,12 +342,12 @@ type GPUAllocation struct {
 
 // GPUAllocations derives per-GPU claims from non-terminal instances. It is the
 // shared source for scheduling and the read-only GPU inventory API.
-func GPUAllocations(st *store.Store, node *store.Node) map[int]GPUAllocation {
+func GPUAllocations(st GPUAllocationsReader, node *store.Node) map[int]GPUAllocation {
 	return gpuAllocations(st, node, ledgerView{})
 }
 
-func gpuAllocations(st *store.Store, node *store.Node, view ledgerView) map[int]GPUAllocation {
-	if st == nil || node == nil {
+func gpuAllocations(st GPUAllocationsReader, node *store.Node, view ledgerView) map[int]GPUAllocation {
+	if isNilReader(st) || node == nil {
 		return map[int]GPUAllocation{}
 	}
 	instances, _ := st.InstancesForNode(node.ID)
@@ -347,7 +358,7 @@ func gpuAllocations(st *store.Store, node *store.Node, view ledgerView) map[int]
 // of the ledger, apart from where the instances come from (one node's read,
 // or the fleet's single pass, FleetCards) and how a confirmed sleeper is told
 // (sleeper: chargesResidue, or the same test over rows already in hand).
-func allocateInstances(st *store.Store, node *store.Node, instances []store.Instance, view ledgerView, residue *residues, sleeper func(*store.Instance) bool) map[int]GPUAllocation {
+func allocateInstances(st deploymentReader, node *store.Node, instances []store.Instance, view ledgerView, residue *residues, sleeper func(*store.Instance) bool) map[int]GPUAllocation {
 	result := map[int]GPUAllocation{}
 	if node == nil {
 		return result
@@ -408,14 +419,10 @@ func allocateInstances(st *store.Store, node *store.Node, instances []store.Inst
 // not taken effect, a wake in flight, a sleep ordered over an unlanded wake
 // whose stale report answers an older generation, and an uncertain failed
 // transition all retain the full GPU claim.
-func chargesResidue(st *store.Store, in *store.Instance) bool {
+func chargesResidue(st DeploymentInstancesReader, in *store.Instance) bool {
 	if in == nil || in.State != proto.InstRunning || InstanceSleepIntent(in) == 0 {
 		return false
 	}
-	var reader deploymentInstanceReader
-	if st != nil {
-		reader = st
-	}
-	level, observedGen := reportedSleep(reader, in)
+	level, observedGen := reportedSleep(st, in)
 	return level > 0 && sleepOrderGenLanded(in.DesiredSleepGen, observedGen)
 }

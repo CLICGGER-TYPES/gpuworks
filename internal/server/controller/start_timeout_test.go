@@ -66,7 +66,7 @@ func TestInstanceStartTimeoutAtScheduling(t *testing.T) {
 			hub := &distributedTestHub{online: map[string]bool{node.UUID: true}, updates: map[string][]proto.StateUpdate{}}
 			ctrl := New(st, hub, nil)
 			if tc.harness > 0 {
-				ctrl.SetStartTimeout(tc.harness)
+				ctrl.Configure(WithStartTimeout(tc.harness))
 			}
 			if err := ctrl.reconcileDeployment(context.Background(), dep.ID); err != nil {
 				t.Fatal(err)

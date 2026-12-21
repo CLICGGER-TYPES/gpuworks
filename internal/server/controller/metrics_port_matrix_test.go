@@ -534,7 +534,7 @@ func TestMetricsPortAllocationFailureRefusesTheLaunchInsteadOfFallingBack(t *tes
 		t.Run(tc.name, func(t *testing.T) {
 			e := newMetricsEnv(t, 1)
 			node := e.nodes[0]
-			e.ctrl.SetEnginePorts(tc.start, tc.end)
+			e.ctrl.Configure(WithEnginePorts(tc.start, tc.end))
 			if len(tc.blocked) > 0 {
 				listeners, _ := json.Marshal(tc.blocked)
 				if err := e.st.DB().Model(&store.Node{}).Where("id = ?", node.ID).
@@ -572,7 +572,7 @@ func TestMetricsPortAllocationFailureRefusesTheLaunchInsteadOfFallingBack(t *tes
 // launched, so no headless rank starts against a leader that never will.
 func TestMultiNodeUnitWithoutTwoLeaderPortsLaunchesNoRank(t *testing.T) {
 	e := newMetricsEnv(t, 2)
-	e.ctrl.SetEnginePorts(30000, 30000)
+	e.ctrl.Configure(WithEnginePorts(30000, 30000))
 	dep := e.deployment(t, "ranked-full", "vllm", metricsSnapshot("vllm", map[string]any{"port": "separate"}, true), e.nodes...)
 	if instances := e.reconcile(t, dep.ID, 2); len(instances) != 0 {
 		t.Fatalf("a unit whose leader has no metrics port launched ranks: %+v", instances)
