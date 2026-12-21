@@ -151,11 +151,14 @@ type EvaluateResponse struct {
 	// PD previews a PD disaggregated draft instance by instance; the command
 	// fields above then describe the first decode instance.
 	PD *EvaluatePD `json:"pd,omitempty"`
-	// ManualCommandDraft is the script a multi-node or PD draft's manual
-	// command starts from: one shell script for every rank, written with the
-	// platform variables the server expands per rank. Absent for a single
-	// launch (the form starts from that launch's own command) and when no
-	// faithful script exists (a MANUAL_DRAFT_UNAVAILABLE warning says so).
+	// ManualCommandDraft is the script the draft's manual command starts
+	// from. For a multi-node or PD draft it is one shell script for every
+	// rank, written with the platform variables the server expands per rank;
+	// absent when no faithful script exists (a MANUAL_DRAFT_UNAVAILABLE
+	// warning says so). For a single launch it is that launch's environment,
+	// preparation and command, with the API port the platform assigns written
+	// as ${GPUWORKS_API_PORT}: a port number in a manual command is the port
+	// the deployment asks for.
 	ManualCommandDraft string `json:"manual_command_draft,omitempty"`
 	// ManualCommandVariables are the prefixed variable names this draft's
 	// launches state, sorted: what a manual command may reference.

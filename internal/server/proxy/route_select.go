@@ -147,7 +147,7 @@ func (p *Proxy) pickRouted(rd *routeDeployment, modelName, affinity string, drai
 		return target{}, false, busy && instanceRowsUnchanged(p.store, candidates[0].routedAt)
 	}
 	attempt := &routeAttempt{candidates: candidates, current: lease, tried: map[string]bool{lease.c.instanceUUID: true}, attempts: 1, started: time.Now(), modelName: lease.c.modelName, policy: rd.policy, affinity: affinity, deploymentID: rd.id, accountant: p.acct, admission: adm, prioritized: lease.c.prioritized, avoided: avoided}
-	return target{nodeUUID: lease.c.nodeUUID, port: lease.c.port, modelName: lease.c.modelName, instanceUUID: lease.c.instanceUUID, lease: lease, candidates: candidates, attempt: attempt, pd: rd.pd, affinity: affinity}, true, false
+	return target{nodeUUID: lease.c.nodeUUID, port: lease.c.port, modelName: lease.c.modelName, instanceUUID: lease.c.instanceUUID, engineKey: lease.c.engineKey, lease: lease, candidates: candidates, attempt: attempt, pd: rd.pd, affinity: affinity}, true, false
 }
 
 func (p *Proxy) selectDeploymentInstances(dep *store.Deployment, modelName, affinity string, adm admission) (target, *refusal, bool) {
@@ -204,8 +204,8 @@ func (p *Proxy) selectDeploymentInstances(dep *store.Deployment, modelName, affi
 			if err != nil {
 				continue
 			}
-			name, slots := instanceLaunchFacts(dep, &in, planning.HostTranslatesModelPaths(node.RuntimeDriver))
-			c := candidate{instanceID: in.ID, instanceUUID: in.UUID, nodeUUID: node.UUID, port: in.APIPort, modelName: name, uuidHash: fnv64([]byte(in.UUID)), slots: slots, prioritized: runsPriority(dep, &in)}
+			facts := instanceLaunchFacts(dep, &in, planning.HostTranslatesModelPaths(node.RuntimeDriver))
+			c := candidate{instanceID: in.ID, instanceUUID: in.UUID, nodeUUID: node.UUID, port: in.APIPort, modelName: facts.name, uuidHash: fnv64([]byte(in.UUID)), slots: facts.slots, prioritized: runsPriority(dep, &in), engineKey: facts.engineKey}
 			if !p.hub.Online(node.UUID) {
 				nodeOffline = true
 				offlineNodes = append(offlineNodes, node.UUID)
@@ -266,7 +266,7 @@ func (p *Proxy) selectDeploymentInstances(dep *store.Deployment, modelName, affi
 		lease, busy := p.pickAvoiding(candidates, avoided, policy, affinity, true, pd == nil, adm)
 		if lease != nil {
 			attempt := &routeAttempt{candidates: candidates, current: lease, tried: map[string]bool{lease.c.instanceUUID: true}, attempts: 1, started: time.Now(), modelName: lease.c.modelName, policy: policy, affinity: affinity, deploymentID: dep.ID, accountant: p.acct, admission: adm, prioritized: lease.c.prioritized, avoided: avoided}
-			return target{nodeUUID: lease.c.nodeUUID, port: lease.c.port, modelName: lease.c.modelName, instanceUUID: lease.c.instanceUUID, lease: lease, candidates: candidates, attempt: attempt, pd: pd, affinity: affinity}, nil, false
+			return target{nodeUUID: lease.c.nodeUUID, port: lease.c.port, modelName: lease.c.modelName, instanceUUID: lease.c.instanceUUID, engineKey: lease.c.engineKey, lease: lease, candidates: candidates, attempt: attempt, pd: pd, affinity: affinity}, nil, false
 		}
 		if busy {
 			return target{}, busyRefusal(modelName), false
@@ -437,8 +437,8 @@ func (p *Proxy) selectDistributedInstanceWithNodes(dep *store.Deployment, insts 
 			offlineDistNodes = append(offlineDistNodes, genOffline...)
 			continue
 		}
-		name, slots := instanceLaunchFacts(dep, in, planning.HostTranslatesModelPaths(nodeDriver(in.NodeID)))
-		candidates = append(candidates, candidate{instanceID: in.ID, instanceUUID: in.UUID, nodeUUID: nodeUUID(in.NodeID), port: in.APIPort, modelName: name, uuidHash: fnv64([]byte(in.UUID)), slots: slots, prioritized: runsPriority(dep, in)})
+		facts := instanceLaunchFacts(dep, in, planning.HostTranslatesModelPaths(nodeDriver(in.NodeID)))
+		candidates = append(candidates, candidate{instanceID: in.ID, instanceUUID: in.UUID, nodeUUID: nodeUUID(in.NodeID), port: in.APIPort, modelName: facts.name, uuidHash: fnv64([]byte(in.UUID)), slots: facts.slots, prioritized: runsPriority(dep, in), engineKey: facts.engineKey})
 	}
 	if len(candidates) == 0 {
 		if anySleeping {
@@ -455,7 +455,7 @@ func (p *Proxy) selectDistributedInstanceWithNodes(dep *store.Deployment, insts 
 		return target{}, refuse(ErrorDistributedLeaderOffline, map[string]any{"model": modelName}), false
 	}
 	attempt := &routeAttempt{candidates: candidates, current: lease, tried: map[string]bool{lease.c.instanceUUID: true}, attempts: 1, started: time.Now(), modelName: lease.c.modelName, policy: policy, affinity: affinity, deploymentID: dep.ID, accountant: p.acct, admission: adm, prioritized: lease.c.prioritized}
-	return target{nodeUUID: lease.c.nodeUUID, port: lease.c.port, modelName: lease.c.modelName, instanceUUID: lease.c.instanceUUID, lease: lease, candidates: candidates, attempt: attempt, affinity: affinity}, nil, false
+	return target{nodeUUID: lease.c.nodeUUID, port: lease.c.port, modelName: lease.c.modelName, instanceUUID: lease.c.instanceUUID, engineKey: lease.c.engineKey, lease: lease, candidates: candidates, attempt: attempt, affinity: affinity}, nil, false
 }
 
 // refuseAsleep is the refusal of a request for dep because its replicas

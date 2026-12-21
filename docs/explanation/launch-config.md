@@ -113,7 +113,7 @@ Entrypoint 覆盖，以及 `engine`、`image-entry` 下的 Cmd 覆盖，可以�
 
 - 命令文本是真源，**参数表不再控制手工命令**；估算不适用，页面会明示。所以不能把表单里的容量推导当成手工命令的实际容量。
 - 资源放置仍可编辑：节点、GPU、张量并行与 dGPU 显存限额仍由表单决定。
-- 平台仍会把命令里已有的 `--port` 改写为本次部署实际分配的端口；配置了引擎别名时，同样改写 `--served-model-name`。
+- 单机非 PD 的手工命令里写成数字的 `--port` 是部署要用的端口，平台不改写，见下文[指定 API 端口](#指定-api-端口)；多机 rank 与 PD 实例的命令里写的端口仍改写为平台分配的端口。配置了引擎别名时，平台改写 `--served-model-name`。
 - 手工脚本可以选择是否包含准备步骤，见[SGLang 日志注入 · 怎么自己接管](sglang-logging.md#怎么自己接管)。
 
 `engine` 与 `image-entry` 不是例外：它们的引擎参数全部来自那一份启动配置。
@@ -137,8 +137,8 @@ exec vllm serve ${GPUWORKS_MODEL_PATH} \
   --tensor-parallel-size ${GPUWORKS_TP_SIZE}
 ```
 
-- **一定要写端口。** 命令里没有 `--port` 时，引擎监听自己的默认端口（vLLM 是 8000，SGLang 是 30000），健康检查和网关访问的却是平台分配的端口，实例会一直停在启动中，网关返回 `MODEL_NOT_READY`。评估对这种命令给出 `MANUAL_COMMAND_PORT_UNSTATED` 提醒；headless rank 不监听 API，不检查。
-- **写死的端口号会被改写。** 写的端口号在提供 API 的节点上已被占用（本节点其他未停止的实例占着，或 agent 上报有程序在监听）时，评估给出 `MANUAL_COMMAND_PORT_TAKEN` 提醒；只查得到引擎端口段内的占用。两条都只是提醒，不拦截创建，部署页把它们显示在命令框下方。
+- **一定要写端口。** 命令里没有 `--port` 时，引擎监听自己的默认端口（vLLM 是 8000，SGLang 是 30000），健康检查和网关访问的却是平台分配的端口，实例会一直停在启动中，网关返回 `MODEL_NOT_READY`。评估对这种命令给出 `MANUAL_COMMAND_PORT_UNSTATED` 提醒，不拦截创建；headless rank 不监听 API，不检查。
+- **写 `${GPUWORKS_API_PORT}` 由平台分配，写数字就是指定。** 单机部署点「编辑命令文本」得到的初稿已经写成 `--port ${GPUWORKS_API_PORT}`。改成数字（如 `--port 8000`）就是要求部署用这个端口，规则见[指定 API 端口](#指定-api-端口)。
 
 ### 多机与 PD 的手工命令
 
@@ -150,6 +150,29 @@ exec vllm serve ${GPUWORKS_MODEL_PATH} \
 - 部署页在多机或 PD 时点「编辑命令文本」，编辑框从服务端生成的脚本初稿开始：每类 rank（PD 角色 × 是否 headless）一条引擎命令，放在一个按 `${GPUWORKS_PD_ROLE}/${GPUWORKS_HEADLESS}`（非 PD 时只按 `${GPUWORKS_HEADLESS}`）分支的 `case` 里。初稿不含准备脚本与环境变量，准备脚本仍由平台按 rank 执行。同一类 rank 的命令有变量表达不了的差异（例如两个节点的 RDMA 设备名不同）时没有初稿，评估给出 `MANUAL_DRAFT_UNAVAILABLE` 提醒，命令不能从表单编辑。
 - 评估与创建拒绝看不出 rank 的手工命令：多机的命令必须引用 `${GPUWORKS_NODE_RANK}` 或 `${GPUWORKS_HEADLESS}`，PD 的命令必须引用 `${GPUWORKS_PD_ROLE}`（PD 实例跨多机时两条都要满足），否则返回 `MANUAL_COMMAND_RANK_BLIND`。这条规则不作用于已经存下的部署，它们照常启动。
 - 多机与 PD 部署只有手工命令能按 rank 展开。`engine` 或 `image-entry` 模式下的 Cmd 覆盖会原样交给每个 rank，评估与创建以 `COMMAND_OVERRIDE_RANK_BLIND` 拒绝；已经存下的部署同样不受影响。
+
+## 指定 API 端口
+
+单机、非 PD 的部署可以自己指定 API 端口：
+
+- `engine` 与 `image-entry` 模式：在「自定义参数」里写 `--port 8000`。它挡住平台注入的 `--port`，引擎就监听 8000。推理模板参数里写成数字的 `--port` 同样算指定，部署时可以在自定义参数里改写；模板里的值不是端口时不算指定，也不拒绝。
+- `manual` 模式：在命令里写 `--port 8000`。写 `${GPUWORKS_API_PORT}`、`$PORT` 这样的变量，或者不写，仍由平台分配。
+
+指定的端口就是实例的端口，网关、健康检查与评测都访问它，`${GPUWORKS_API_PORT}` 也展开成它（[ADR 0020 修订](../adr/0020-launch-config-single-source.md#用户指定的-api-端口与引擎-api-key2026-12-21)）：
+
+- **硬约束。** 节点上这个端口已被占用（另一个实例的引擎可能还在监听，包括本部署正在排空的副本；或 agent 上报有程序在监听），副本不会放到这个节点，调度原因是 `engine_port_taken`。自动放置会选端口空闲的节点，没有就等待；部署钉在某个节点上时，评估与创建直接拒绝（`REQUESTED_API_PORT_TAKEN`）。平台不会退回去换一个端口。所以同一节点上只能放一个用这个端口的副本。
+- **端口段外的端口也能用。** agent 只上报引擎端口段内的监听，段外的占用平台事先查不到，启动前的端口检查会以 `ENGINE_PORT_REFUSED` 报出实际冲突。
+- 端口必须是 1–65535 的数字（`REQUESTED_API_PORT_INVALID`）；一段手工命令只能写一个端口号（`REQUESTED_API_PORT_AMBIGUOUS`）。
+- 存在 Kubernetes 入口而端口不在它的引擎端口段内时，评估给出 `REQUESTED_API_PORT_OUTSIDE_KUBE_RANGE` 提醒，不拦截。
+- 每个节点只能放一个用这个端口的副本，评估给出 `REQUESTED_API_PORT_SCALING` 提醒：以后扩容时，没有端口空闲的节点，新副本会一直等待。
+- 多机与 PD 部署不能指定端口：各 rank 共用一段命令，端口由平台为每个 rank 分配。自定义参数里写了 `--port`、或手工命令里写了端口号，评估与创建拒绝（`API_PORT_MULTI_RANK`）；手工命令写 `${GPUWORKS_API_PORT}`。已经存下的部署只要编辑时不改命令，照常保存和启动。
+- `--host` 由用户自己决定，平台不检查。引擎默认只绑 `127.0.0.1`，网关经 agent 的隧道访问；改成 `0.0.0.0` 后节点上的其他网卡也能直接访问引擎。
+
+## 引擎 API key
+
+在额外参数或手工命令里给 vLLM、SGLang 写 `--api-key <key>`（vLLM 也认环境变量 `VLLM_API_KEY`）时，引擎的 OpenAI API 只接受带这个 key 的请求。平台从最终启动参数里读出 key，它自己访问引擎时都带上 `Authorization: Bearer <key>`：网关转发（含健康检查、playground、批处理）、单实例评测，以及 agent 的健康检查、端口身份核对、指标抓取。调用方访问网关用的仍是平台的 API key，网关转发前把它去掉，不会传给引擎。
+
+key 写成 shell 变量（如 `--api-key $KEY`）时平台读不到它的值，评估给出 `ENGINE_API_KEY_UNRESOLVED` 提醒：这时平台访问引擎不带 key，引擎会对 API 请求返回 401。
 
 ## 配置环境与镜像环境
 

@@ -2,10 +2,15 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -152,16 +157,21 @@ func TestManualCommandWithoutPortWarnsInEvaluateAndCreateSucceeds(t *testing.T) 
 	}
 }
 
-// A port the manual command states that another deployment's instance holds
-// on the node is named in evaluate; the create still succeeds, since the
-// launch runs on the port the platform assigns either way.
-func TestManualCommandPortTakenWarnsInEvaluateAndCreateSucceeds(t *testing.T) {
+// The API port a deployment's own command states is its port or nothing: on
+// a node the operator named where another deployment's instance holds it,
+// evaluate refuses it on the field it was written in and the create is
+// refused too; a free port is taken as written. The manual command and the
+// extra arguments of the engine mode read alike.
+func TestRequestedAPIPortTakenOnTheNamedNodeIsRefused(t *testing.T) {
 	for name, test := range map[string]struct {
-		port  string
+		extra map[string]any
+		field string
 		taken bool
 	}{
-		"taken port": {port: "30000", taken: true},
-		"free port":  {port: "30001"},
+		"manual taken":          {extra: manualCommand("vllm serve /model --port 30000"), field: "container_cmd", taken: true},
+		"manual free":           {extra: manualCommand("vllm serve /model --port 30001"), field: "container_cmd"},
+		"extra arguments taken": {extra: map[string]any{"extra_args": "--port 30000"}, field: "extra_args", taken: true},
+		"extra arguments free":  {extra: map[string]any{"extra_args": "--port 30001"}, field: "extra_args"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, st, modelID := launchWarningRig(t, "docker", "nvidia")
@@ -177,12 +187,63 @@ func TestManualCommandPortTakenWarnsInEvaluateAndCreateSucceeds(t *testing.T) {
 				Image: "example/engine:1", GPUIndexes: "[0]", Ports: "[30000]"}); err != nil {
 				t.Fatal(err)
 			}
-			body := launchWarningBody(t, modelID, "private.example/vllm:custom", manualCommand("vllm serve /model --port "+test.port))
-			if got := slices.Contains(evaluateWarningCodes(t, h, body), messages.WarningManualCommandPortTaken); got != test.taken {
-				t.Fatalf("port taken warning = %t, want %t", got, test.taken)
+			body := launchWarningBody(t, modelID, "private.example/vllm:custom", test.extra)
+			if !test.taken {
+				// Evaluate answers without an error, saying that a scale-up
+				// waits for a node where the port is free.
+				if codes := evaluateWarningCodes(t, h, body); !slices.Contains(codes, messages.WarningRequestedAPIPortScaling) {
+					t.Fatalf("evaluate warnings = %v, want %s", codes, messages.WarningRequestedAPIPortScaling)
+				}
+				requireCreateSucceeds(t, h, st, body)
+				return
 			}
-			requireCreateSucceeds(t, h, st, body)
+			rec := httptest.NewRecorder()
+			h.evaluate(rec, httptest.NewRequest(http.MethodPost, "/api/v1/evaluate", strings.NewReader(body)))
+			var response dto.EvaluateResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			refused := false
+			for _, item := range response.Errors {
+				if item.Code == messages.ErrorRequestedAPIPortTaken && item.Field == test.field && fmt.Sprint(item.Params["port"]) == "30000" && item.Params["node"] == node.DisplayName() {
+					refused = true
+				}
+			}
+			if !refused {
+				t.Fatalf("evaluate errors = %+v, want %s on %s", response.Errors, messages.ErrorRequestedAPIPortTaken, test.field)
+			}
+			rec = httptest.NewRecorder()
+			h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), messages.ErrorRequestedAPIPortTaken) {
+				t.Fatalf("create = %d %s, want 400 %s", rec.Code, rec.Body.String(), messages.ErrorRequestedAPIPortTaken)
+			}
 		})
+	}
+}
+
+// Replicas pinned to one node cannot share the one port their command
+// states: evaluate and create refuse the request instead of starting one and
+// leaving the others waiting for the port forever.
+func TestRequestedAPIPortWithSeveralPinnedReplicasIsRefused(t *testing.T) {
+	h, _, modelID := launchWarningRig(t, "docker", "nvidia")
+	body := launchWarningBody(t, modelID, "private.example/vllm:custom", map[string]any{"extra_args": "--port 8000", "replicas": 2})
+	rec := httptest.NewRecorder()
+	h.evaluate(rec, httptest.NewRequest(http.MethodPost, "/api/v1/evaluate", strings.NewReader(body)))
+	var response dto.EvaluateResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	refused := false
+	for _, item := range response.Errors {
+		refused = refused || (item.Code == messages.ErrorRequestedAPIPortReplicas && item.Field == "extra_args")
+	}
+	if !refused {
+		t.Fatalf("evaluate errors = %+v, want %s", response.Errors, messages.ErrorRequestedAPIPortReplicas)
+	}
+	rec = httptest.NewRecorder()
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), messages.ErrorRequestedAPIPortReplicas) {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body.String())
 	}
 }
 

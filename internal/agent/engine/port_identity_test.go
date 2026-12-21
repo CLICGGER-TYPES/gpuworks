@@ -130,6 +130,26 @@ func TestCheckServesOwnModelOnlyRefusesAListWithoutOurName(t *testing.T) {
 	}
 }
 
+// An engine started with --api-key answers its model list only with the key:
+// the check sends the launch's key, so another engine on the port is caught
+// even when this instance demands one.
+func TestCheckServesOwnModelSendsTheEngineAPIKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sk-engine" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"other-team-model"}]}`)
+	}))
+	defer srv.Close()
+	port, _ := strconv.Atoi(srv.URL[strings.LastIndex(srv.URL, ":")+1:])
+	spec := proto.InstanceDesiredState{APIPort: port, ServedModelName: "q06", ResolvedLaunch: proto.ResolvedLaunch{
+		Argv: []string{"vllm", "serve", "/model", "--served-model-name", "q06", "--api-key", "sk-engine"}, EngineAPIKey: "sk-engine"}}
+	if err := checkServesOwnModel(context.Background(), &http.Client{}, spec); !errors.Is(err, errForeignEngine) {
+		t.Fatalf("err = %v, want the foreign engine read with the key", err)
+	}
+}
+
 // A port another process took after the server allocated it fails the launch
 // before anything is pulled or created, with a reason the server can act on.
 func TestStartRefusesAPortTakenSinceAllocation(t *testing.T) {

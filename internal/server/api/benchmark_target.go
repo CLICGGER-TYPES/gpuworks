@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,11 +11,22 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/benchexec"
+	serverdeploy "gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+// instanceEngineAPIKey is the key the instance's engine demands of a
+// benchmark that loads it directly, "" for none (deploy.InstanceEngineAPIKey).
+func instanceEngineAPIKey(dep *store.Deployment, instance *store.Instance) string {
+	var desired proto.InstanceDesiredState
+	if json.Unmarshal([]byte(instance.DesiredStateJSON), &desired) != nil {
+		return ""
+	}
+	return serverdeploy.InstanceEngineAPIKey(dep.Engine, desired)
+}
 
 // managedBenchmarkTarget is where a benchmark of a managed deployment sends
 // its load, and what the snapshot records about it.
@@ -141,6 +153,7 @@ func (a *apiHandlers) resolveManagedBenchmarkTarget(r *http.Request, deploymentI
 		}
 		target.origin, target.entry, target.instanceUUID = target.node.UUID, benchexec.EntryInstance, instanceUUID
 		target.baseURL = fmt.Sprintf("http://127.0.0.1:%d", target.instance.APIPort)
+		target.apiKey = instanceEngineAPIKey(dep, target.instance)
 		target.numGPUs = instanceGPUCount(*target.instance)
 		return target, nil
 	}
@@ -165,6 +178,7 @@ func (a *apiHandlers) resolveManagedBenchmarkTarget(r *http.Request, deploymentI
 		}
 		target.origin, target.entry, target.instanceUUID = origin, benchexec.EntryInstance, target.instance.UUID
 		target.baseURL = fmt.Sprintf("http://127.0.0.1:%d", target.instance.APIPort)
+		target.apiKey = instanceEngineAPIKey(dep, target.instance)
 		return target, nil
 	}
 	for i := range insts {

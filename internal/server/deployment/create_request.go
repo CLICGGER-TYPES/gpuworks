@@ -107,5 +107,8 @@ func (c *createState) resolveTemplate() error {
 		return invalid(err)
 	}
 	trimServedName(c.req)
+	if err := c.s.CheckRequestedAPIPort(c.req, c.selection.ExtraArgs, 0); err != nil {
+		return invalid(err)
+	}
 	return nil
 }

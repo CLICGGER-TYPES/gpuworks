@@ -284,6 +284,9 @@ func (s *Service) evaluatePD(env evaluatePDEnv) {
 	if err := checkManualCommandRanks(req); err != nil {
 		env.errs.add(fieldContainerCmd, err)
 	}
+	if _, field, err := s.requestedAPIPort(req, env.selection.ExtraArgs, env.excludeDeployment); err != nil {
+		env.errs.add(field, err)
+	}
 	if !env.errs.empty() {
 		resp.OK = false
 		resp.Errors = env.errs.items

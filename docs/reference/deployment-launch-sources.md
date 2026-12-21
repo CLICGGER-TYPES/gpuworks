@@ -225,12 +225,12 @@ sleep、LoRA、投机解码、KV 卸载等特性只在对应字典字段被声�
 |---|---|---|---|
 | `engine`（默认） | 引擎生成；覆盖 entrypoint > 模板 entrypoint | 引擎参数 + 模板剩余 + 用户剩余 | 系统 → 模板 → 用户 |
 | `image-entry` | 空（使用镜像 ENTRYPOINT），可覆盖 | 覆盖命令（若有）+ 引擎参数向量 | 系统 → 模板 → 用户 |
-| `manual`（手写命令） | `/bin/sh -c`，整段脚本由用户写 | 带 `GPUWORKS_` 前缀的平台变量按 rank 展开；`--port`、`--served-model-name` 会被改写成平台分配值 | 单机非 PD **不含系统层**，只有模板 → 用户；多机 rank 与 PD 实例为系统 → 模板 → 用户 |
+| `manual`（手写命令） | `/bin/sh -c`，整段脚本由用户写 | 带 `GPUWORKS_` 前缀的平台变量按 rank 展开；单机非 PD 写成数字的 `--port` 是指定的端口，其他情况 `--port` 改写成平台分配值；配置了引擎别名时改写 `--served-model-name` | 单机非 PD **不含系统层**，只有模板 → 用户；多机 rank 与 PD 实例为系统 → 模板 → 用户 |
 
 手写命令勾选「命令已包含准备脚本」后，模板的准备脚本不再执行，避免重复。多机与 PD 的手写命令由所有 rank 共用，
 必须引用能区分 rank 的变量，否则评估与创建返回 `MANUAL_COMMAND_RANK_BLIND`，见
-[多机与 PD 的手工命令](../explanation/launch-config.md#多机与-pd-的手工命令)。手写命令要写 `--port ${GPUWORKS_API_PORT}`；没写端口或写的端口已被占用时，
-评估分别给出 `MANUAL_COMMAND_PORT_UNSTATED`、`MANUAL_COMMAND_PORT_TAKEN` 提醒，见[手工命令的端口与平台变量](../explanation/launch-config.md#手工命令的端口与平台变量)。
+[多机与 PD 的手工命令](../explanation/launch-config.md#多机与-pd-的手工命令)。手写命令要写 `--port ${GPUWORKS_API_PORT}`，没写端口时评估给出 `MANUAL_COMMAND_PORT_UNSTATED` 提醒，见[手工命令的端口与平台变量](../explanation/launch-config.md#手工命令的端口与平台变量)；
+写成数字是指定端口，被占用的节点放不了副本，见[指定 API 端口](../explanation/launch-config.md#指定-api-端口)。
 
 ### 容器覆盖字段
 

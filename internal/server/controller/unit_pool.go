@@ -345,6 +345,12 @@ func (c *Controller) trialPoolNode(ctx context.Context, dep *store.Deployment, n
 	if refusal, err := c.modelUnavailable(dep, node, model, 0); refusal != nil || err != nil {
 		return refusal, nil, nil, err
 	}
+	// The API port the deployment's own command states is the replica's
+	// port or nothing: a node where it is taken is passed over for one
+	// where it is free.
+	if refusal, err := c.requestedPortRefusal(dep, node); refusal != nil || err != nil {
+		return refusal, nil, nil, err
+	}
 	req, templateLayer, _, err := c.launchRequest(dep, node, model, nil)
 	if err != nil {
 		return nil, nil, nil, err

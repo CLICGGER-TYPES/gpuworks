@@ -413,6 +413,9 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err := deployment.ValidateEditedLaunchConfig(engine.Name(), req, extra, base, launch.Quick); err != nil {
 		return bad(err)
 	}
+	if err := a.deployments().CheckRequestedAPIPort(req, snapshot.ExtraArgs, dep.ID); err != nil {
+		return bad(err)
+	}
 	if shape == deploymentShapeMulti {
 		// Count the effective DP after applying the stored base and edits,
 		// exactly as create does. An omitted field retains the stored value.

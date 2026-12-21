@@ -107,9 +107,10 @@ func (n *NodeRuntime) runningInstances() []collector.RunningInstance {
 		out = append(out, collector.RunningInstance{
 			UUID: s.UUID, APIPort: s.APIPort, MetricsPort: s.MetricsPort, Engine: s.Engine,
 			MetricPath: s.MetricPath, MetricPrefix: s.MetricPrefix, MetricMap: s.MetricMap, Observation: s.Observation,
-			GPUIndexes:   s.GPUIndexes,
-			DGPUUsage:    func() ([]dgpucache.DeviceUsage, bool, error) { return n.engine.DGPUUsage(s) },
-			DeploymentID: s.DeploymentID,
+			GPUIndexes:    s.GPUIndexes,
+			DGPUUsage:     func() ([]dgpucache.DeviceUsage, bool, error) { return n.engine.DGPUUsage(s) },
+			DeploymentID:  s.DeploymentID,
+			Authorization: s.EngineAuthorization(),
 		})
 	}
 	return out

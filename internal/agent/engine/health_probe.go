@@ -31,7 +31,22 @@ func engineHealthRequest(ctx context.Context, spec proto.InstanceDesiredState) (
 	if path == "" {
 		path = "/health"
 	}
-	return http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", spec.APIPort, path), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", spec.APIPort, path), nil)
+	if err != nil {
+		return nil, err
+	}
+	authorizeEngineRequest(req, spec)
+	return req, nil
+}
+
+// authorizeEngineRequest gives a request the agent makes to an instance's
+// engine the bearer token the engine demands (ResolvedLaunch.EngineAPIKey).
+// The engines leave their health and metrics paths open but guard the OpenAI
+// API, so a model list or OpenAPI read without it is answered 401.
+func authorizeEngineRequest(req *http.Request, spec proto.InstanceDesiredState) {
+	if value := spec.EngineAuthorization(); value != "" {
+		req.Header.Set("Authorization", value)
+	}
 }
 
 // probeEngineHealth retries only the HTTP check, until it succeeds or has
