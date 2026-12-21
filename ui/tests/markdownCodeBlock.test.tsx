@@ -8,6 +8,7 @@ const { i18n, locale } = await createI18n(["common"]);
 const { cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
 const { default: MarkdownContent } = await import("../src/components/MarkdownContent.tsx");
+const { drawing, copyIcon, checkIcon } = await import("./helpers/copyIcon.tsx");
 const copyLabel = locale.common.copy.code as string;
 
 const fenced = "Intro with `inline code`.\n\n```python\nprint(\"a\")\nprint(\"b\")\n```\n\nAfter.";
@@ -71,7 +72,7 @@ test("copy writes the exact block source through the Clipboard API", async () =>
   renderMarkdown(fenced);
   fireEvent.click(screen.getByRole("button", { name: copyLabel }));
   await waitFor(() => assert.deepEqual(copied, ["print(\"a\")\nprint(\"b\")"]));
-  await waitFor(() => assert.ok(screen.getByRole("button", { name: copyLabel }).querySelector("[aria-label=check]"), "copied feedback"));
+  await waitFor(() => assert.equal(drawing(screen.getByRole("button", { name: copyLabel })), checkIcon));
 });
 
 test("plain HTTP copies through the selection fallback", async () => {
@@ -103,7 +104,7 @@ test("when both paths fail the code is offered pre-selected for manual copy", as
     return found;
   });
   assert.equal(editor.readOnly, true);
-  assert.ok(!trigger.querySelector("[aria-label=check]"), "no copied feedback");
+  assert.equal(drawing(trigger), copyIcon, "no copied feedback");
   await user.click(within(dialog).getByRole("button", { name: locale.common.copy.done }));
   await waitFor(() => assert.ok(screen.queryByRole("dialog") === null, "dialog closes"));
 });
@@ -145,12 +146,12 @@ test("a growing reply keeps its existing code blocks mounted", async () => {
   const block = document.querySelector(".markdown-code-block");
   fireEvent.click(screen.getByRole("button", { name: copyLabel }));
   await waitFor(() => assert.equal(copied.length, 1));
-  await waitFor(() => assert.ok(screen.getByRole("button", { name: copyLabel }).querySelector("[aria-label=check]")));
+  await waitFor(() => assert.equal(drawing(screen.getByRole("button", { name: copyLabel })), checkIcon));
   // A streamed chunk re-renders the whole reply with more text.
   view.rerender(<I18nextProvider i18n={i18n}><MarkdownContent content={`${fenced}\n\nAnd one more sentence.`} /></I18nextProvider>);
   await screen.findByText("And one more sentence.");
   assert.ok(document.querySelector(".markdown-code-block") === block, "the block element survives the re-render");
-  assert.ok(screen.getByRole("button", { name: copyLabel }).querySelector("[aria-label=check]"), "its copied feedback survives too");
+  assert.equal(drawing(screen.getByRole("button", { name: copyLabel })), checkIcon, "its copied feedback survives too");
 });
 
 test("a block reports whether its closing fence has arrived", () => {

@@ -53,7 +53,6 @@
   "files": {
     "ui/src/assistant/AssistantPanel.tsx": {"components":{"Alert":4,"Button":8,"Drawer":1,"Empty":1,"Input":1,"Space":12,"Spin":2,"Tag":1,"Tooltip":1,"Typography":12},"icons":5,"imports":["Alert","Button","Drawer","Empty","Input","Space","Spin","Tag","Tooltip","Typography"],"sites":43,"types":[]},
     "ui/src/components/AcceleratorChoice.tsx": {"components":{},"icons":2,"imports":[],"sites":0,"types":[]},
-    "ui/src/components/CopyButton.tsx": {"components":{},"icons":2,"imports":[],"sites":0,"types":[]},
     "ui/src/components/GPUHealth.tsx": {"components":{"Button":2,"Popover":1,"Space":3,"Tag":3,"Tooltip":1,"Typography":11},"icons":1,"imports":["Button","Popover","Space","Tag","Tooltip","Typography"],"sites":21,"types":[]},
     "ui/src/components/KVDiskKernelWarning.tsx": {"components":{"Tooltip":1},"icons":1,"imports":["Tooltip"],"sites":1,"types":[]},
     "ui/src/components/NodeConnectionBadge.tsx": {"components":{},"icons":1,"imports":[],"sites":0,"types":[]},
@@ -348,5 +347,5 @@
     "ui/src/ui-kit/Spinner.tsx": {"components":{},"icons":1,"imports":[],"sites":0,"types":[]},
     "ui/src/ui-kit/feedback/index.tsx": {"components":{},"icons":1,"imports":[],"sites":0,"types":[]}
   },
-  "summary": {"antRules":176,"antdFiles":267,"cssFilesWithAntRules":12,"iconFiles":86,"iconImports":204,"sites":3764}
+  "summary": {"antRules":176,"antdFiles":267,"cssFilesWithAntRules":12,"iconFiles":85,"iconImports":202,"sites":3764}
 }
