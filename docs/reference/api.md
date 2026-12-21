@@ -1071,7 +1071,9 @@ const importBody = {
 
 首页传 `limit`（1–100），可选 `hub, q, source, engine, gpu, compatible_only` 在集群内筛选。`q` 按空白分词，忽略大小写，支持跨模型、方案、发布者、引擎和量化等字段组合查询，所有词都须命中。已识别的显卡型号和别名按方案的适配和排除规则筛选。例如 `qwen 5090` 查找支持 GeForce RTX 5090 的 Qwen 方案。搜索词与 `gpu` 筛选都不改变集群上报的显卡和 `gpu_match`。续页保持条件与页大小不变，把 `next_cursor` 作为 `cursor`，连同 `index_revision` 传回，直至 `next_cursor` 为 null。遇 409 `COMMUNITY_CATALOG_CHANGED` 时从首页重查。只传旧参数 `hub, q` 保留非分页响应。查看 `last_verified_at`、`expired` 和可选 `sync_failed` 判断时效，过期数据仅供浏览。
 
-`gpu` 可指定目标显卡。`compatible_only=true` 仅保留与可见、可调度显卡型号匹配的方案。选中版本才检查卡数、显存、镜像、权重、资源分布和部署权限。信息或资源读取权限不足的项目显示待核验。未经签名的发布者声明仅供查看。
+分页响应的 `page` 从 1 开始。请求上一页或末页时，将 `previous_cursor` 或 `last_cursor` 作为 `cursor` 传入，并携带相同的 `index_revision`。返回首页或更改每页条数时，省略 `cursor` 和 `index_revision`。
+
+分页响应的 `engines` 列出当前目录中未撤销方案使用的全部引擎，不受筛选和分页影响。`gpu` 可指定目标显卡。若硬件目录未收录该型号，按名称精确匹配当前用户可见、可调度的显卡。`compatible_only=true` 仅保留与可见、可调度显卡型号匹配的方案。选中版本才检查卡数、显存、镜像、权重、资源分布和部署权限。信息或资源读取权限不足的项目显示待核验。未经签名的发布者声明仅供查看。
 
 `templates.manage` 调用方用 `multipart/form-data` 的唯一 `file` 部分提交原始 YAML 或 `.gpuworks-catalog.tar.gz`，上限 16,000,000 字节。结构错误返回 400，超限返回 413，内容或签名无效返回 422，已知撤回返回 410，发布标识冲突返回 409。成功返回 200 和 `Cache-Control: no-store`。
 

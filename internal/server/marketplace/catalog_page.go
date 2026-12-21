@@ -7,6 +7,8 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,10 +109,22 @@ func (p *Previews) CatalogPage(ctx context.Context, q dto.CommunityCatalogQuery,
 	membership := sha256.New()
 	search := parseCatalogSearch(q.Q)
 	target, known := catalogDevice(q.GPU)
+	// A detected chip can be newer than the planning catalog. Only use
+	// exact names from the caller's visible, schedulable inventory.
+	if !known && q.GPU != "" {
+		for _, gpu := range gpus {
+			if strings.EqualFold(gpu.Name, q.GPU) {
+				target, known = gpu, true
+				break
+			}
+		}
+	}
+	engines := make(map[string]struct{})
 	for i, plan := range index.Plans {
 		if _, revoked := x.revoked[plan.ReleaseID]; revoked {
 			continue
 		}
+		engines[strings.ToLower(plan.Engine)] = struct{}{}
 		if q.Source != "" && q.Source != plan.Source || q.Engine != "" && !strings.EqualFold(q.Engine, plan.Engine) {
 			continue
 		}
@@ -128,6 +142,7 @@ func (p *Previews) CatalogPage(ctx context.Context, q dto.CommunityCatalogQuery,
 		membership.Write([]byte(plan.ReleaseID))
 		membership.Write([]byte{0})
 	}
+	page.Engines = slices.Sorted(maps.Keys(engines))
 	page.Total = len(rows)
 	q.IndexRevision = index.Revision
 	fingerprint := membership.Sum(nil)
@@ -136,9 +151,17 @@ func (p *Previews) CatalogPage(ctx context.Context, q dto.CommunityCatalogQuery,
 		return page, err
 	}
 	end := min(page.Total, start+q.Limit)
+	page.Page = start/q.Limit + 1
+	// The first page is requested without a cursor.
+	if start > q.Limit {
+		previous := p.pageCursor(q, fingerprint, start-q.Limit)
+		page.PreviousCursor = &previous
+	}
 	if end < page.Total {
 		next := p.pageCursor(q, fingerprint, end)
 		page.NextCursor = &next
+		last := p.pageCursor(q, fingerprint, (page.Total-1)/q.Limit*q.Limit)
+		page.LastCursor = &last
 	}
 	page.Items = make([]dto.CommunityCatalogItem, 0, end-start)
 	for _, row := range rows[start:end] {
