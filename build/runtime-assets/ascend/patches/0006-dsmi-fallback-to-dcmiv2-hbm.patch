@@ -1,0 +1,337 @@
+Separate the physical HBM query from the DSMI slice view.
+
+On Ascend 950DT with driver 25.6.rc3.1, DSMI reports 0xfffe and
+legacy dcmi_init returns -8255 even though its symbols still exist.
+Use DCMI v2 only for a verified slice on an unsupported DSMI query.
+Since patch 0003 reads usage from the ledger, the hook no longer needs
+to select global DCMI callbacks. Leave that selection to the CANN runtime.
+
+Apply after 0005 to the pinned vcann-rt source.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -52,7 +52,7 @@
+ message(STATUS "CMakeList build start")
+ # src/dsmi/ is deliberately outside SRC_LIST's globs: the dsmi hook belongs to the
+ # preloaded library only, never to the enpu-monitor tool.
+-add_library(vruntime SHARED src/ascend/hook.c src/dsmi/dsmi_hook.c src/acl/acl_memory.c ${SRC_LIST})
++add_library(vruntime SHARED src/ascend/hook.c src/dsmi/dsmi_hook.c src/dsmi/hbm_query.c src/acl/acl_memory.c ${SRC_LIST})
+ add_custom_command(
+     TARGET vruntime POST_BUILD
+     COMMAND chmod 400 $<TARGET_FILE:vruntime>
+diff --git a/src/dsmi/hbm_query.h b/src/dsmi/hbm_query.h
+new file mode 100644
+--- /dev/null
++++ b/src/dsmi/hbm_query.h
+@@ -0,0 +1,33 @@
++/*
++ * Copyright (c) GPUStack contributors. 2026.
++ * A vendored addition to ubs-virt-enpu/vcann-rt, licensed under Mulan PSL v2 like the
++ * tree it extends. You may obtain a copy of Mulan PSL v2 at:
++ *          http://license.coscl.org.cn/MulanPSL2
++ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
++ * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
++ * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
++ * See the Mulan PSL v2 for more details.
++ */
++#ifndef VCANN_HBM_QUERY_H
++#define VCANN_HBM_QUERY_H
++
++#include <stdbool.h>
++
++/*
++ * From driver/include/dsmi_common_interface.h, declared here rather than included:
++ * the build image carries no host HDK (build-libvnpu.sh stubs libdcmi from
++ * test/stub), so no dsmi header exists at compile time. Sizes are in KB.
++ */
++struct dsmi_hbm_info_stru {
++    unsigned long long memory_size;
++    unsigned int freq;
++    unsigned long long memory_usage;
++    int temp;
++    unsigned int bandwith_util_rate;
++};
++
++/* Return DSMI status and the card view in KiB. A negative target disables
++ * adaptation. Only a verified match may be rewritten by the slice hook. */
++int query_card_hbm(int logical_id, int target_phy_id, struct dsmi_hbm_info_stru *info, bool *matched);
++
++#endif
+diff --git a/src/dsmi/hbm_query.c b/src/dsmi/hbm_query.c
+new file mode 100644
+--- /dev/null
++++ b/src/dsmi/hbm_query.c
+@@ -0,0 +1,125 @@
++/*
++ * Copyright (c) GPUStack contributors. 2026.
++ * A vendored addition to ubs-virt-enpu/vcann-rt, licensed under Mulan PSL v2 like the
++ * tree it extends. You may obtain a copy of Mulan PSL v2 at:
++ *          http://license.coscl.org.cn/MulanPSL2
++ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
++ * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
++ * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
++ * See the Mulan PSL v2 for more details.
++ */
++#define _GNU_SOURCE
++#include <dlfcn.h>
++#include <limits.h>
++#include <pthread.h>
++#include "common.h"
++#include "dcmi_wrapper.h"
++#include "hbm_query.h"
++#include "npu_manager.h"
++
++typedef int (*dsmi_get_hbm_info_fn)(int device_id, struct dsmi_hbm_info_stru *info);
++/* DSMI uses container-local IDs. Resolve the configured physical card before
++ * accepting its result or consulting another driver API. */
++typedef int (*dsmi_get_phyid_from_logicid_fn)(unsigned int logicid, unsigned int *phyid);
++
++/* ascend_hal_error.h and dcmi_interface_api.h from HDK 25.6.rc3.1.
++ * The SDK build has no host driver. Older drivers may omit any v2 symbol. */
++#define DRV_ERROR_NOT_SUPPORT 0xfffe
++#define KIB_PER_MIB 1024ULL
++
++struct dcmi_hbm_info {
++    unsigned long long memory_size;
++    unsigned int freq;
++    unsigned long long memory_usage;
++    int temp;
++    unsigned int bandwith_util_rate;
++};
++
++extern int dcmiv2_init(void) __attribute__((weak));
++extern int dcmiv2_get_dev_id_by_chip_phy_id(int phy_id, unsigned int *dev_id) __attribute__((weak));
++extern int dcmiv2_get_chip_phy_id_by_dev_id(int dev_id, unsigned int *phy_id) __attribute__((weak));
++extern int dcmiv2_get_device_hbm_info(int dev_id, struct dcmi_hbm_info *info) __attribute__((weak));
++
++static pthread_once_t g_dsmi_once = PTHREAD_ONCE_INIT;
++static dsmi_get_hbm_info_fn g_real_hbm_info = NULL;
++static dsmi_get_phyid_from_logicid_fn g_real_phyid_of = NULL;
++
++static void resolve_dsmi(void)
++{
++    g_real_hbm_info = (dsmi_get_hbm_info_fn)dlsym(RTLD_NEXT, "dsmi_get_hbm_info");
++    g_real_phyid_of = (dsmi_get_phyid_from_logicid_fn)dlsym(RTLD_NEXT, "dsmi_get_phyid_from_logicid");
++}
++
++static pthread_once_t g_v2_once = PTHREAD_ONCE_INIT;
++static bool g_v2_ready;
++static _Thread_local bool g_in_v2_query;
++
++static void init_v2(void)
++{
++    /* A successfully initialized 950 CANN process already called dcmiv2_init. */
++    g_v2_ready = (check_init_success() && get_soc_version() == SOC_VERSION_ASCEND_950) || dcmiv2_init() == 0;
++}
++
++static bool read_v2_hbm(unsigned int phy_id, struct dsmi_hbm_info_stru *info)
++{
++    if (!dcmiv2_init || !dcmiv2_get_dev_id_by_chip_phy_id || !dcmiv2_get_chip_phy_id_by_dev_id ||
++        !dcmiv2_get_device_hbm_info) {
++        return false;
++    }
++    (void)pthread_once(&g_v2_once, init_v2);
++
++    /* Container logical IDs, physical IDs and v2 device IDs can all differ. */
++    unsigned int dev_id = UINT_MAX;
++    unsigned int mapped_phy = UINT_MAX;
++    if (!g_v2_ready || dcmiv2_get_dev_id_by_chip_phy_id((int)phy_id, &dev_id) != 0 || dev_id > INT_MAX ||
++        dcmiv2_get_chip_phy_id_by_dev_id((int)dev_id, &mapped_phy) != 0 || mapped_phy != phy_id) {
++        return false;
++    }
++
++    /* 950DT reports 98304 MiB for a 96 GiB card. DSMI uses KiB for both fields. */
++    struct dcmi_hbm_info raw = {0};
++    if (dcmiv2_get_device_hbm_info((int)dev_id, &raw) != 0 || raw.memory_size == 0 ||
++        raw.memory_size > ULLONG_MAX / KIB_PER_MIB || raw.memory_usage > raw.memory_size) {
++        return false;
++    }
++    info->memory_size = raw.memory_size * KIB_PER_MIB;
++    info->memory_usage = raw.memory_usage * KIB_PER_MIB;
++    info->freq = raw.freq;
++    info->temp = raw.temp;
++    info->bandwith_util_rate = raw.bandwith_util_rate;
++    return true;
++}
++
++int query_card_hbm(int logical_id, int target_phy_id, struct dsmi_hbm_info_stru *info, bool *matched)
++{
++    *matched = false;
++    (void)pthread_once(&g_dsmi_once, resolve_dsmi);
++    if (g_real_hbm_info == NULL) {
++        return ENPU_FAIL;
++    }
++
++    int rc = g_real_hbm_info(logical_id, info);
++    if ((rc != 0 && rc != DRV_ERROR_NOT_SUPPORT) || info == NULL || target_phy_id < 0 ||
++        logical_id < 0 || g_in_v2_query) {
++        return rc;
++    }
++
++    unsigned int phy_id = UINT_MAX;
++    if (g_real_phyid_of == NULL || g_real_phyid_of((unsigned int)logical_id, &phy_id) != 0 ||
++        phy_id != (unsigned int)target_phy_id) {
++        return rc;
++    }
++
++    if (rc == DRV_ERROR_NOT_SUPPORT) {
++        /* A driver may re-enter DSMI during v2 initialization or a query. */
++        g_in_v2_query = true;
++        bool ok = read_v2_hbm(phy_id, info);
++        g_in_v2_query = false;
++        if (!ok) {
++            return rc;
++        }
++    }
++
++    *matched = true;
++    return 0;
++}
+diff --git a/src/dsmi/dsmi_hook.c b/src/dsmi/dsmi_hook.c
+--- a/src/dsmi/dsmi_hook.c
++++ b/src/dsmi/dsmi_hook.c
+@@ -30,7 +30,6 @@
+  * devices by container-local logic id, so that last check has to translate.
+  */
+ #define _GNU_SOURCE
+-#include <dlfcn.h>
+ #include <pthread.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -39,49 +38,14 @@
+ #include "common.h"
+ #include "config.h"
+ #include "memory_ledger.h"
+-#include "dcmi_wrapper.h"
++#include "hbm_query.h"
+ #include "npu_manager.h"
+ 
+-/*
+- * From driver/include/dsmi_common_interface.h, declared here rather than included:
+- * the build image carries no host HDK (build-libvnpu.sh stubs libdcmi from
+- * test/stub), so no dsmi header exists at compile time. Sizes are in KB.
+- */
+-struct dsmi_hbm_info_stru {
+-    unsigned long long memory_size;
+-    unsigned int freq;
+-    unsigned long long memory_usage;
+-    int temp;
+-    unsigned int bandwith_util_rate;
+-};
+-
+ #define DSMI_HOOK_ENV "ENPU_DSMI_HOOK"
+ #define B_TO_KB (1024ULL)
+ 
+-typedef int (*dsmi_get_hbm_info_fn)(int device_id, struct dsmi_hbm_info_stru *info);
+-/* dsmi_common_interface.h:2268 — the logic id is what the caller passes to every dsmi
+- * getter, and inside a container it is renumbered: a container scoped to physical NPU 1
+- * queries logic id 0. dcmi, and therefore npu_info.config's physical-npu-id, stays
+- * physical, so the two only line up on card 0 — hence this mapping (measured). */
+-typedef int (*dsmi_get_phyid_from_logicid_fn)(unsigned int logicid, unsigned int *phyid);
+-
+-/*
+- * Which dcmi family the driver ships. enpu_soc_init() answers that with
+- * rtGetSocVersion, but npu-smi has no libruntime.so to ask, so probe the weak symbol
+- * instead: an Ascend950 driver ships the dcmiv2_* entry points, the others dcmi_*.
+- */
+-extern int dcmi_get_card_id_device_id_from_phyid(int *card_id, int *device_id, unsigned int device_phy_id)
+-    __attribute__((weak));
+-
+ static pthread_once_t g_hook_once = PTHREAD_ONCE_INIT;
+-static dsmi_get_hbm_info_fn g_real_hbm_info = NULL;
+-static dsmi_get_phyid_from_logicid_fn g_real_phyid_of = NULL;
+-static bool g_hook_enabled = false; /* ENPU_DSMI_HOOK opted in */
+-static bool g_quota_known = false;  /* config parsed, so memory_size can be rewritten */
+-static bool g_usage_known = false;  /* dcmi ids resolved, so memory_usage can be too */
+-static int g_card_id = -1;
+-static int g_device_id = -1;
+-static int g_logic_id = -1;
++static int g_target_phy_id = INVALID_VALUE;
+ 
+ static bool hook_enabled_by_env(void)
+ {
+@@ -103,21 +67,12 @@
+ 
+ static void dsmi_hook_init(void)
+ {
+-    g_real_hbm_info = (dsmi_get_hbm_info_fn)dlsym(RTLD_NEXT, "dsmi_get_hbm_info");
+-    g_real_phyid_of = (dsmi_get_phyid_from_logicid_fn)dlsym(RTLD_NEXT, "dsmi_get_phyid_from_logicid");
+-    g_hook_enabled = hook_enabled_by_env();
+-    if (!g_hook_enabled || g_real_hbm_info == NULL) {
++    if (!hook_enabled_by_env()) {
+         return;
+     }
+ 
+     if (check_init_success()) {
+-        /* A CANN process: the rt hooks already ran the full init, so reuse the ids it
+-         * resolved instead of re-deciding the dcmi family behind its back. */
+-        g_card_id = get_card_id();
+-        g_device_id = get_device_id();
+-        g_logic_id = get_logic_id();
+-        g_quota_known = true;
+-        g_usage_known = true;
++        g_target_phy_id = config.phy_npu_id;
+         return;
+     }
+ 
+@@ -137,31 +92,15 @@
+      * npu-manager init merely failed must keep its configured level, being the one that most
+      * needs it. */
+     EnpuLogLevel level = g_log_config.min_log_level;
+-    uint8_t soc;
+ 
+     g_log_config.min_log_level = ENPU_LOG_FATAL;
+ 
+     if (enpu_load_config() != ENPU_SUCCESS) {
+         fprintf(stderr, "[eNPU] %s is on but %s is unusable, so the physical card is reported.\n", DSMI_HOOK_ENV,
+                 NPU_CONFIG_PATH);
+-        goto restore;
+-    }
+-    g_quota_known = true;
+-
+-    /* Only the 950 branch matters here: register_callback() routes 910 and 310 to one
+-     * get_device_resource_info_callback, and that is the sole callback this hook uses. */
+-    soc = (dcmi_get_card_id_device_id_from_phyid != NULL) ? SOC_VERSION_ASCEND_910 : SOC_VERSION_ASCEND_950;
+-    if (register_callback(soc) != ENPU_SUCCESS) {
+-        goto restore;
++    } else {
++        g_target_phy_id = config.phy_npu_id;
+     }
+-    /* Out-params only: this leaves the npu manager's own state alone. */
+-    if (enpu_dcmi_get_card_info((uint32_t)config.phy_npu_id, &g_card_id, &g_device_id, &g_logic_id, soc) !=
+-        ENPU_SUCCESS) {
+-        goto restore; /* the quota is still reported; only the slice's own usage is lost */
+-    }
+-    g_usage_known = true;
+-
+-restore:
+     g_log_config.min_log_level = level;
+ }
+ 
+@@ -169,22 +108,9 @@
+ {
+     (void)pthread_once(&g_hook_once, dsmi_hook_init);
+ 
+-    if (g_real_hbm_info == NULL) {
+-        /* libdrvdsmi_host.so is not in this process, so there is nothing to report. */
+-        return ENPU_FAIL;
+-    }
+-
+-    int rc = g_real_hbm_info(device_id, info);
+-    if (rc != 0 || info == NULL || !g_hook_enabled || !g_quota_known) {
+-        return rc;
+-    }
+-    /* libvruntime.so is preloaded container-wide and this is a strong definition, so
+-     * every process here lands in it: only the sliced device gets rewritten. The caller
+-     * names the device by logic id, which the config does not carry, so translate — and
+-     * report the card untouched when that mapping is unavailable rather than guess. */
+-    unsigned int phy_id = 0;
+-    if (g_real_phyid_of == NULL || g_real_phyid_of((unsigned int)device_id, &phy_id) != 0 ||
+-        (int32_t)phy_id != config.phy_npu_id) {
++    bool matched;
++    int rc = query_card_hbm(device_id, g_target_phy_id, info, &matched);
++    if (rc != 0 || !matched) {
+         return rc;
+     }
+ 
