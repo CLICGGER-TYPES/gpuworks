@@ -3,6 +3,24 @@ async ({ version, commit, language }) => {
   document.querySelector('[data-handbook-commit]').textContent = commit;
   const articles = [...document.querySelectorAll('article[data-page-path]')];
   if (!articles.length) throw new Error('The handbook contains no articles');
+  const leakedMap = /\bmap\[(?:book|plain):/;
+  const leakedMarkup = /<(?:p|div|h[1-6]|table|ul|ol|pre|img)\b[^>]*>|<\/(?:p|div|h[1-6]|table|ul|ol|pre)>/i;
+  for (const article of articles) {
+    const label = article.dataset.sourcePath || article.id;
+    if (leakedMap.test(article.textContent)) {
+      throw new Error(`Unrendered template map in handbook article: ${label}`);
+    }
+    if (![...article.children].some(child => child.tagName !== 'H1')) {
+      throw new Error(`Handbook article has no rendered body elements: ${label}`);
+    }
+    const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.parentElement && node.parentElement.closest('code, pre')) continue;
+      if (leakedMarkup.test(node.nodeValue)) {
+        throw new Error(`Escaped HTML markup in handbook article: ${label}`);
+      }
+    }
+  }
   const canonical = new URL(document.querySelector('meta[name="handbook-base-url"]').content);
   const pages = new Map(articles.map(article => [decodeURI(article.dataset.pagePath), article]));
   const anchors = new Map();

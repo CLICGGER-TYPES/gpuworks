@@ -27,7 +27,7 @@ sequenceDiagram
     else Original node returns after new generation is running
         New-->>S: New replica ready and serving
         Old-->>S: Original node reconnects
-        S->>Old: Keep new placement; remove leftover containers on old node
+        S->>Old: Keep new placement, remove leftover containers on old node
     end
 ```
 
@@ -161,4 +161,4 @@ curl --fail-with-body -sS -X PUT \
 
 <!-- translation-source-sha256: 7d74326590dc54b628b509fe6d89b4b547db28262cab019a6b457af6e5445416 ## Limitations -->
 
-<!-- translation-localized-code-block: 0b1f3a8141383b1b51710a81b8e7dea18cecc981e05ec03d9b33261d0447ec08 51d5a6e5e6ddb4a796199e8b7bab1c00d66c215c78d45b8288b57c81f5e270ff -->
+<!-- translation-localized-code-block: 0b1f3a8141383b1b51710a81b8e7dea18cecc981e05ec03d9b33261d0447ec08 f1f19020ca504848549c4af9e71114771c822092bd24d59ac17a5611b52c1e39 -->

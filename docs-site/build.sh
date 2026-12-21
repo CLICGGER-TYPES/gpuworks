@@ -74,4 +74,16 @@ test -s "$output_dir/tutorials/getting-started/index.html"
 test -s "$output_dir/offline-search-index.zh."*.json
 test -s "$output_dir/en/index.html"
 test -s "$output_dir/offline-search-index.en."*.json
+python3 - "$site_root" "$output_dir" <<'PY'
+from pathlib import Path
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import export_pdf
+
+output = Path(sys.argv[2])
+for rel in ("handbook/index.html", "en/handbook/index.html"):
+    stats = export_pdf.validate_handbook_html(output / rel, require_images=True)
+    print(f"validated {rel}: {stats['articles']} articles, {stats['images']} images")
+PY
 printf 'built docs at %s from %s\n' "$output_dir" "$short_commit"

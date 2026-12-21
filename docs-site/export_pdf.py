@@ -19,6 +19,15 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 TITLES = {"zh": "GPUWorks 用户手册", "en": "GPUWorks User Guide"}
+LEAKED_MAP_RE = re.compile(r"\bmap\[(?:book|plain):")
+LEAKED_MARKUP_RE = re.compile(
+    r"<(?:p|div|h[1-6]|table|ul|ol|pre|img)\b[^>]*>|</(?:p|div|h[1-6]|table|ul|ol|pre)>",
+    re.IGNORECASE,
+)
+LEAKED_PDF_PATTERNS = (
+    ("template map output", LEAKED_MAP_RE),
+    ("rendered theme HTML", re.compile(r'<(?:div|pre|figure)\s+class="td-|<img\s+class="td-image"')),
+)
 
 
 class Metadata(HTMLParser):
@@ -33,6 +42,94 @@ class Metadata(HTMLParser):
             self.base_url = attrs.get("content", "")
 
 
+class HandbookHTMLValidator(HTMLParser):
+    def __init__(self, path):
+        super().__init__()
+        self.path = path
+        self.articles = []
+        self.images = 0
+        self._current_article = None
+        self._article_depth = 0
+        self._code_depth = 0
+        self._text_buf = []
+
+    def _flush_text(self):
+        if not self._text_buf:
+            return
+        text = "".join(self._text_buf)
+        self._text_buf.clear()
+        if self._current_article is None:
+            return
+        label = self._current_article["label"]
+        match = LEAKED_MAP_RE.search(text)
+        if match:
+            raise ValueError(f"{self.path}: unrendered template map in article {label}: {match.group(0)}")
+        if self._code_depth == 0:
+            match = LEAKED_MARKUP_RE.search(text)
+            if match:
+                raise ValueError(f"{self.path}: escaped HTML markup in article {label}: {match.group(0)}")
+
+    def handle_starttag(self, tag, attrs):
+        self._flush_text()
+        attrs = dict(attrs)
+        if tag == "article":
+            self._article_depth += 1
+            if self._article_depth == 1:
+                self._current_article = {
+                    "label": attrs.get("data-source-path") or attrs.get("id") or f"#{len(self.articles) + 1}",
+                    "body_elements": 0,
+                }
+        elif self._current_article is not None and tag != "h1":
+            self._current_article["body_elements"] += 1
+        if tag in ("code", "pre"):
+            self._code_depth += 1
+        if tag == "img":
+            self.images += 1
+
+    def handle_startendtag(self, tag, attrs):
+        self._flush_text()
+        if self._current_article is not None and tag != "h1":
+            self._current_article["body_elements"] += 1
+        if tag == "img":
+            self.images += 1
+
+    def handle_endtag(self, tag):
+        self._flush_text()
+        if tag in ("code", "pre") and self._code_depth > 0:
+            self._code_depth -= 1
+        if tag == "article" and self._article_depth > 0:
+            if self._article_depth == 1 and self._current_article is not None:
+                self.articles.append(self._current_article)
+                self._current_article = None
+            self._article_depth -= 1
+
+    def handle_data(self, data):
+        if self._current_article is not None:
+            self._text_buf.append(data)
+
+    def close(self):
+        self._flush_text()
+        super().close()
+
+
+def validate_handbook_html(path, *, require_images=False):
+    path = Path(path)
+    if not path.is_file() or path.stat().st_size == 0:
+        raise ValueError(f"{path}: handbook HTML is missing or empty")
+    source = path.read_text(encoding="utf-8")
+    validator = HandbookHTMLValidator(path)
+    validator.feed(source)
+    validator.close()
+    if not validator.articles:
+        raise ValueError(f"{path}: handbook HTML contains no <article> elements")
+    for article in validator.articles:
+        if article["body_elements"] == 0:
+            raise ValueError(f"{path}: article has no rendered body elements: {article['label']}")
+    if require_images and validator.images == 0:
+        raise ValueError(f"{path}: handbook HTML contains no rendered <img> elements")
+    return {"articles": len(validator.articles), "images": validator.images}
+
+
 def validate_identity(version, commit):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", version):
         raise ValueError("version must be a filename-safe release identifier")
@@ -40,15 +137,23 @@ def validate_identity(version, commit):
         raise ValueError("commit must be the source Git commit (7 to 40 hex digits)")
 
 
+def validate_pdf_text(text, path, language, version, commit, last_title):
+    normalized = " ".join(text.split())
+    for expected in (TITLES[language], version, commit, last_title):
+        if " ".join(expected.split()) not in normalized:
+            raise ValueError(f"{path}: missing searchable text: {expected}")
+    for label, pattern in LEAKED_PDF_PATTERNS:
+        match = pattern.search(normalized)
+        if match:
+            raise ValueError(f"{path}: leaked {label} in PDF text: {match.group(0)}")
+
+
 def validate_pdf(path, language, version, commit, last_title):
     data = path.read_bytes()
     if not data.startswith(b"%PDF-") or not data.rstrip().endswith(b"%%EOF"):
         raise ValueError(f"{path}: incomplete PDF")
     text = subprocess.run(["pdftotext", str(path), "-"], check=True, capture_output=True, text=True).stdout
-    normalized = " ".join(text.split())
-    for expected in (TITLES[language], version, commit, last_title):
-        if " ".join(expected.split()) not in normalized:
-            raise ValueError(f"{path}: missing searchable text: {expected}")
+    validate_pdf_text(text, path, language, version, commit, last_title)
     info = subprocess.run(["pdfinfo", str(path)], check=True, capture_output=True, text=True).stdout
     pages = re.search(r"(?m)^Pages:\s+(\d+)$", info)
     if not pages or int(pages[1]) < 3:
@@ -93,6 +198,8 @@ def export(public, output, version, commit, chrome):
     if "zh-cn" not in font_languages:
         raise RuntimeError("Install Noto Sans CJK SC before generating the Chinese handbook")
     inputs = {language: public / ("en/handbook/index.html" if language == "en" else "handbook/index.html") for language in TITLES}
+    for path in inputs.values():
+        validate_handbook_html(path)
     metadata = {language: Metadata(path.read_text(encoding="utf-8")) for language, path in inputs.items()}
     bases = {item.base_url for item in metadata.values()}
     if len(bases) != 1 or not urlsplit(next(iter(bases))).netloc:
