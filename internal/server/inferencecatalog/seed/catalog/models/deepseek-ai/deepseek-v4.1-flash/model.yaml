@@ -126,6 +126,9 @@ specs:
         repo_id: Eco-Tech/DeepSeek-V4.1-Flash-w8a8
         revision: 155aced390c4692698400b744546a8bc396699c6
   weight_bytes: 797570284599
+  # cpu_offload moves engram_embed_{weight,scale}_l{1,14} to the host.
+  # Their four shards total 221190581248 bytes at the revision above.
+  runtime_weight_bytes: 576379703351
   gpus:
     vendor: ascend
     name: (^|[^A-Za-z0-9])910C([^A-Za-z0-9]|$)
