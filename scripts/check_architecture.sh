@@ -789,7 +789,7 @@ measure() {
     # Calls of the store readers that list the replicated rows naming
     # cluster material (the Rows methods of store/material_consumer_reads.go,
     # CompleteCatalogPackageReferences, BatchFileDigestsAcrossTenants) in
-    # server production code outside internal/server/app/material_rows.go.
+    # server production code outside internal/server/materials/material_rows.go.
     # The rows enter the material code there, split into rows to check
     # against this member and faults of the row alone, which close no
     # member (ADR 0095 decision 12). The reader list is read from the store
@@ -797,7 +797,7 @@ measure() {
     readers=$( { grep -oE '^func \(s \*Store\) [A-Za-z]+Rows\(' internal/server/store/material_consumer_reads.go 2>/dev/null \
       | sed -E 's/^func \(s \*Store\) ([A-Za-z]+)\($/\1/'; echo CompleteCatalogPackageReferences; echo BatchFileDigestsAcrossTenants; } | paste -sd'|' -)
     grep -rnE "\.(${readers})\(" internal/server --include='*.go' 2>/dev/null \
-      | grep -v '_test\.go:' | grep -v '^internal/server/store/' | grep -v '^internal/server/app/material_rows\.go:' | grep -c . || true
+      | grep -v '_test\.go:' | grep -v '^internal/server/store/' | grep -v '^internal/server/materials/material_rows\.go:' | grep -c . || true
     ;;
   server_datadir_paths_undeclared)
     # Names directly under the server's data directory that server
@@ -826,11 +826,11 @@ measure() {
   material_holds_outside_materials)
     # Calls of the cluster material transport's hold and fetch
     # (holdMaterialOnMajority, fetchMaterialToPath) in server production code
-    # outside the transport itself (internal/server/app/material_majority.go)
-    # and its memberdata.Holder (internal/server/app/material_holder_dqlite.go):
+    # outside the transport itself (internal/server/materials/material_majority.go)
+    # and its memberdata.Holder (internal/server/materials/material_holder_dqlite.go):
     # business code reaches them through memberdata.Materials.
-    grep -rnE '\b(holdMaterialOnMajority|fetchMaterialToPath)\(' internal/server --include='*.go' 2>/dev/null \
-      | grep -v '_test\.go:' | grep -vE '^internal/server/app/(material_majority|material_holder_dqlite)\.go:' \
+    grep -rnE '\b(holdMaterialOnMajority|fetchMaterialToPath|HoldMaterialOnMajority|FetchMaterialToPath)\(' internal/server --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go:' | grep -vE '^internal/server/materials/(material_majority|material_holder_dqlite)\.go:' \
       | grep -c . || true
     ;;
   member_data_paths_without_handover_cell)
@@ -1811,6 +1811,8 @@ forbid_import ./internal/server/opsstats 'gpuworks/internal/server/app' 'opsstat
 forbid_import ./internal/server/diagnostics 'gpuworks/internal/server/store' 'diagnostics does not import store'
 forbid_import ./internal/server/batch 'gpuworks/internal/server/store' 'batch does not import store'
 forbid_import ./internal/server/batch/consoleapi 'gpuworks/internal/server/store' 'batch/consoleapi does not import store'
+forbid_import ./internal/server/materials 'gpuworks/internal/server/store' 'materials does not import store'
+forbid_import ./internal/server/materials/materialmodel 'gpuworks/internal/server/store' 'materialmodel does not import store'
 
 # --- agent sessions -----------------------------------------------------------
 # ADR 0126 decision 3: every route keeps its class toward agent sessions

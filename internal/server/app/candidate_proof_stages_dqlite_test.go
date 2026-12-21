@@ -69,20 +69,20 @@ func TestCandidateProofStageRecordsTheFirstStep(t *testing.T) {
 	ctx := context.WithValue(t.Context(), candidateProofMetricsKey{}, recorder)
 	recordCandidateProofStage(ctx, proofStageSelfNotMember, nil)
 	recordCandidateProofStage(ctx, proofStageRemoteQuorum, context.DeadlineExceeded)
-	if got := recorder.snapshot(); got.FailureStage != string(proofStageSelfNotMember) || got.FailureClass != proofNotReadyClass {
+	if got := recorder.Snapshot(); got.FailureStage != string(proofStageSelfNotMember) || got.FailureClass != proofNotReadyClass {
 		t.Fatalf("not-ready step: %q %q", got.FailureStage, got.FailureClass)
 	}
 	recorder = &candidateProofRecorder{}
 	ctx = context.WithValue(t.Context(), candidateProofMetricsKey{}, recorder)
 	recordCandidateProofStage(ctx, proofStageMembershipGrant, context.DeadlineExceeded)
-	if got := recorder.snapshot(); got.FailureStage != string(proofStageMembershipGrant) || got.FailureClass != "deadline_exceeded" {
+	if got := recorder.Snapshot(); got.FailureStage != string(proofStageMembershipGrant) || got.FailureClass != "deadline_exceeded" {
 		t.Fatalf("failed step: %q %q", got.FailureStage, got.FailureClass)
 	}
 	// The error-only recorder still records nothing for a step that passed.
 	recorder = &candidateProofRecorder{}
 	ctx = context.WithValue(t.Context(), candidateProofMetricsKey{}, recorder)
 	recordCandidateProofFailure(ctx, proofStageReceivedManifest, nil)
-	if got := recorder.snapshot(); got.FailureStage != "" {
+	if got := recorder.Snapshot(); got.FailureStage != "" {
 		t.Fatalf("a passed step was recorded: %q", got.FailureStage)
 	}
 }

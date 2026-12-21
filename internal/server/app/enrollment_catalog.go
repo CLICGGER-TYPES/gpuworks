@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"net/http"
 	"slices"
 	"strconv"
@@ -32,7 +33,7 @@ import (
 // carry them to the joiner.
 func registerEnrollmentCatalog(router chi.Router, bundle *enrollmentBundle, st *store.Store, catalog *packages.Store) {
 	router.Post(enrollment.CatalogPackagesPath, authorizeEnrollmentMaterial(bundle, st, func(w http.ResponseWriter, r *http.Request) {
-		digests, _, err := catalogPackageMaterialDigests(r.Context(), st)
+		digests, _, err := materials.CatalogPackageDigests(r.Context(), st.MaterialRepo())
 		if err != nil {
 			http.Error(w, "catalog references unavailable", http.StatusServiceUnavailable)
 			return
@@ -55,7 +56,7 @@ func registerEnrollmentCatalog(router chi.Router, bundle *enrollmentBundle, st *
 			http.Error(w, "invalid catalog digest", http.StatusBadRequest)
 			return
 		}
-		refs, _, err := catalogPackageMaterialDigests(r.Context(), st)
+		refs, _, err := materials.CatalogPackageDigests(r.Context(), st.MaterialRepo())
 		if err != nil {
 			http.Error(w, "catalog references unavailable", http.StatusServiceUnavailable)
 			return

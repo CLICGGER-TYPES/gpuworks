@@ -21,6 +21,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 	"gpuworks.ai/gpuworks/internal/server/materialsync"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -229,11 +230,11 @@ func holderRequest(leaf *x509.Certificate) *http.Request {
 // failingMaterialReaders answers every read with err.
 type failingMaterialReaders struct{ err error }
 
-func (f failingMaterialReaders) ClusterMaterialReaderForVerifiedKey(context.Context, string, string) (store.ClusterMaterialReader, error) {
-	return store.ClusterMaterialReader{}, f.err
+func (f failingMaterialReaders) ClusterMaterialReaderForVerifiedKey(context.Context, string, string) (materialmodel.ClusterMaterialReader, error) {
+	return materialmodel.ClusterMaterialReader{}, f.err
 }
 
-func (f failingMaterialReaders) AdmittedMaterialManifests(context.Context, string) ([]store.MaterialManifestRecord, error) {
+func (f failingMaterialReaders) AdmittedMaterialManifests(context.Context, string) ([]materialmodel.MaterialManifestRecord, error) {
 	return nil, f.err
 }
 
@@ -248,34 +249,34 @@ func (f failingMaterialReaders) AdmittedMaterialManifests(context.Context, strin
 //	go test -tags dqlite,linux -count=1 -run TestMaterialHoldersAdmitByAdmissionAndMembership ./internal/server/app
 func TestMaterialHoldersAdmitByAdmissionAndMembership(t *testing.T) {
 	f := newHolderGateFixture(t)
-	h := f.receiver.holders
+	h := f.receiver.Holders()
 	now := time.Now().UTC()
-	if _, _, refusal := h.admit(holderRequest(f.seed), f.bundle, f.st, now); refusal != errMaterialReadNotReady {
+	if _, _, refusal := h.Admit(holderRequest(f.seed), f.bundle.materialBundle(), f.st.MaterialRepo(), now); refusal != errMaterialReadNotReady {
 		t.Fatalf("before the first cleanup: %v, want not ready", refusal)
 	}
-	h.rememberWanted(materialWanted{})
-	h.open()
-	h.observeMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
+	h.RememberWanted(materialWanted{})
+	h.Open()
+	h.ObserveMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
 
 	var releases []func()
 	for range materialHolderInFlight {
-		_, release, refusal := h.admit(holderRequest(f.seed), f.bundle, f.st, now)
+		_, release, refusal := h.Admit(holderRequest(f.seed), f.bundle.materialBundle(), f.st.MaterialRepo(), now)
 		if refusal != nil {
 			t.Fatalf("a member: %v", refusal)
 		}
 		releases = append(releases, release)
 	}
-	if _, _, refusal := h.admit(holderRequest(f.seed), f.bundle, f.st, now); refusal != errMaterialReadBusy {
+	if _, _, refusal := h.Admit(holderRequest(f.seed), f.bundle.materialBundle(), f.st.MaterialRepo(), now); refusal != errMaterialReadBusy {
 		t.Fatalf("a fifth request under way: %v, want busy", refusal)
 	}
 	// Another key has its own count.
-	_, release, refusal := h.admit(holderRequest(f.invited), f.bundle, f.st, now)
+	_, release, refusal := h.Admit(holderRequest(f.invited), f.bundle.materialBundle(), f.st.MaterialRepo(), now)
 	if refusal != nil {
 		t.Fatalf("a joiner within its invitation's lifetime: %v", refusal)
 	}
 	release()
 	releases[0]()
-	if _, release, refusal := h.admit(holderRequest(f.seed), f.bundle, f.st, now); refusal != nil {
+	if _, release, refusal := h.Admit(holderRequest(f.seed), f.bundle.materialBundle(), f.st.MaterialRepo(), now); refusal != nil {
 		t.Fatalf("after one request ended: %v", refusal)
 	} else {
 		release()
@@ -285,27 +286,27 @@ func TestMaterialHoldersAdmitByAdmissionAndMembership(t *testing.T) {
 	}
 
 	late := f.invitedAt.Add(30*time.Minute + time.Second)
-	if _, _, refusal := h.admit(holderRequest(f.invited), f.bundle, f.st, late); refusal != errMaterialReadForbidden {
+	if _, _, refusal := h.Admit(holderRequest(f.invited), f.bundle.materialBundle(), f.st.MaterialRepo(), late); refusal != errMaterialReadForbidden {
 		t.Fatalf("a joiner past its invitation's lifetime: %v, want forbidden", refusal)
 	}
-	h.observeMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}, {ID: 2, KeyFingerprint: f.invitedKey}})
-	if _, release, refusal := h.admit(holderRequest(f.invited), f.bundle, f.st, late); refusal != nil {
+	h.ObserveMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}, {ID: 2, KeyFingerprint: f.invitedKey}})
+	if _, release, refusal := h.Admit(holderRequest(f.invited), f.bundle.materialBundle(), f.st.MaterialRepo(), late); refusal != nil {
 		t.Fatalf("the same key once a database member: %v", refusal)
 	} else {
 		release()
 	}
 	for name, leaf := range map[string]*x509.Certificate{"unknown key": f.unknown, "another address": f.moved} {
-		if _, _, refusal := h.admit(holderRequest(leaf), f.bundle, f.st, now); refusal != errMaterialReadForbidden {
+		if _, _, refusal := h.Admit(holderRequest(leaf), f.bundle.materialBundle(), f.st.MaterialRepo(), now); refusal != errMaterialReadForbidden {
 			t.Fatalf("%s: %v, want forbidden", name, refusal)
 		}
 	}
 	if err := f.st.DB().Model(&store.ClusterAdmission{}).Where("key_fingerprint = ?", f.invitedKey).Update("revoked_at", now).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, _, refusal := h.admit(holderRequest(f.invited), f.bundle, f.st, now); refusal != errMaterialReadForbidden {
+	if _, _, refusal := h.Admit(holderRequest(f.invited), f.bundle.materialBundle(), f.st.MaterialRepo(), now); refusal != errMaterialReadForbidden {
 		t.Fatalf("a revoked key that is still listed as a member: %v, want forbidden", refusal)
 	}
-	if _, _, refusal := h.admit(holderRequest(f.seed), f.bundle, failingMaterialReaders{errors.New("database stalled")}, now); refusal != errMaterialReadNoAnswer {
+	if _, _, refusal := h.Admit(holderRequest(f.seed), f.bundle.materialBundle(), failingMaterialReaders{errors.New("database stalled")}, now); refusal != errMaterialReadNoAnswer {
 		t.Fatalf("an unanswered admission read: %v, want no answer", refusal)
 	}
 }
@@ -321,9 +322,9 @@ func TestMaterialHoldersAdmitByAdmissionAndMembership(t *testing.T) {
 //	go test -tags dqlite,linux -count=1 -run TestMaterialHoldersServeOnlyWantedAndPublishedTrustRoots ./internal/server/app
 func TestMaterialHoldersServeOnlyWantedAndPublishedTrustRoots(t *testing.T) {
 	f := newHolderGateFixture(t)
-	h := f.receiver.holders
+	h := f.receiver.Holders()
 	logo := strings.Repeat("c", 64)
-	h.rememberWanted(materialWanted{Items: []materialsync.Item{{Class: MaterialModelLogo, Key: logo, Path: "model-logos/" + logo + ".png"}}})
+	h.RememberWanted(materialWanted{Items: []materialsync.Item{{Class: MaterialModelLogo, Key: logo, Path: "model-logos/" + logo + ".png"}}})
 	clusterID := f.bundle.info.ClusterID
 	// serves classifies digests as a request of the joiner does: against
 	// the publications its admission statement reads.
@@ -333,7 +334,7 @@ func TestMaterialHoldersServeOnlyWantedAndPublishedTrustRoots(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return h.servable(f.invitedKey, h.publishedOf(clusterID, f.receiver.root, reader.Publications), digests)
+		return h.Servable(f.invitedKey, h.PublishedOf(clusterID, f.receiver.Root(), store.ManifestRecordsToModel(reader.Publications)), digests)
 	}
 	// No cleanup has run: the publications are served all the same.
 	for _, digests := range [][]string{{logo}, {f.manifest}, {f.override}, {logo, f.manifest, f.override}} {
@@ -352,8 +353,8 @@ func TestMaterialHoldersServeOnlyWantedAndPublishedTrustRoots(t *testing.T) {
 	}
 	// The secrets are decided first: a wanted set or a copy this process
 	// wrote that names one does not serve it.
-	h.rememberWanted(materialWanted{Items: []materialsync.Item{{Class: MaterialModelLogo, Key: f.master, Path: "model-logos/" + f.master + ".png"}}})
-	h.recordHeld(f.id, time.Now())
+	h.RememberWanted(materialWanted{Items: []materialsync.Item{{Class: MaterialModelLogo, Key: f.master, Path: "model-logos/" + f.master + ".png"}}})
+	h.RecordHeld(f.id, time.Now())
 	for name, digest := range map[string]string{"wanted master key": f.master, "held member identity": f.id} {
 		if refusal := serves(digest); refusal != errMaterialReadForbidden {
 			t.Fatalf("a %s: %v, want forbidden", name, refusal)
@@ -385,9 +386,9 @@ func TestMaterialReadRefusalsAnswerWithTheirCodes(t *testing.T) {
 		{errMaterialReadNoAnswer, http.StatusServiceUnavailable, "", materialRefusalAuthorization, ""},
 	} {
 		w := httptest.NewRecorder()
-		tc.refusal.write(w)
+		tc.refusal.Write(w)
 		if w.Code != tc.status || w.Header().Get(materialManifestRefusalHeader) != tc.code || w.Header().Get(materialRefusalHeader) != tc.refusalHdr || w.Header().Get("Retry-After") != tc.retryAfter {
-			t.Fatalf("%s: %d %v", tc.refusal.reason, w.Code, w.Header())
+			t.Fatalf("%s: %d %v", tc.refusal.Reason(), w.Code, w.Header())
 		}
 	}
 }

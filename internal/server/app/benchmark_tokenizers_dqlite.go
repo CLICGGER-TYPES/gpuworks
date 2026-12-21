@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -39,7 +40,7 @@ func (a *App) benchmarkTokenizerRetryInterval() time.Duration {
 	if _, ok := a.clusterMaterialBundle(); !ok {
 		return 0
 	}
-	return a.currentMaterialCompletion().fullInterval()
+	return a.currentMaterialCompletion().FullInterval()
 }
 
 // fetchBenchmarkTokenizer reads the bytes of the content-named tokenizer
@@ -53,15 +54,15 @@ func (a *App) fetchBenchmarkTokenizer(ctx context.Context, name string) ([]byte,
 	}
 	prefix, ok := benchexec.TokenizerDigestPrefix(name)
 	if !ok {
-		return nil, &memberdata.NotHeldError{Err: errMaterialNotHeld}
+		return nil, &memberdata.NotHeldError{Err: materials.ErrNotHeld}
 	}
-	guard := &a.currentMaterialCompletion().fetchGuard
+	guard := a.currentMaterialCompletion().FetchGuard()
 	guard.Prioritize(prefix)
 	var raw []byte
 	err := guard.Do(ctx, "tokenizer:"+name, func(flightCtx context.Context) error {
-		data, fetchErr := fetchClusterBenchmarkTokenizer(withMaterialFetchGuard(flightCtx, guard), a.store, bundle, name, a.log)
+		data, fetchErr := fetchClusterBenchmarkTokenizer(materials.WithFetchGuard(flightCtx, guard), a.store, bundle, name, a.log)
 		if fetchErr != nil {
-			return materialFetchError(fetchErr)
+			return materials.FetchError(fetchErr)
 		}
 		// Persist to the consumer path so any coalesced singleflight waiter
 		// reads the same verified bytes immediately.
@@ -88,13 +89,13 @@ func (a *App) fetchBenchmarkTokenizer(ctx context.Context, name string) ([]byte,
 func fetchClusterBenchmarkTokenizer(ctx context.Context, st *store.Store, bundle *enrollmentBundle, name string, log *slog.Logger) ([]byte, error) {
 	prefix, ok := benchexec.TokenizerDigestPrefix(name)
 	if !ok {
-		return nil, errMaterialNotHeld
+		return nil, materials.ErrNotHeld
 	}
 	holders, err := st.MaterialHoldersWithPrefix(ctx, prefix)
 	if err != nil {
 		return nil, err
 	}
-	raw, digest, tried, err := fetchMaterialFromHolders(ctx, st, bundle, holders, benchmarkTokenizerFetchLimit)
+	raw, digest, tried, err := materials.FetchFromHolders(ctx, st.MaterialRepo(), bundle.materialBundle(), holders, benchmarkTokenizerFetchLimit)
 	if err != nil {
 		if log != nil && ctx.Err() == nil {
 			log.WarnContext(ctx, "benchmark tokenizer is held by no reachable member", "name", name, "holders", len(holders), "tried", strings.Join(tried, "; "), "err", err)

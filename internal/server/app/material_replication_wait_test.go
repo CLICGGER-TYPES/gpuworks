@@ -114,7 +114,7 @@ func TestMaterialReplicationPassClosesMemberOnlyOnVerdict(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			closed := 0
 			gate := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, materialReproofInterval)
-			gate.setOnInvalidated(func(admissionCloseCause) { closed++ })
+			gate.SetOnInvalidated(func(admissionCloseCause) { closed++ })
 			if ready, err := gate.Reprove(t.Context()); !ready || err != nil {
 				t.Fatal(ready, err)
 			}
@@ -138,7 +138,7 @@ func TestMaterialPendingNoticeReportsOnceThenAtALowRate(t *testing.T) {
 	start := time.Unix(1_700_000_000, 0)
 	reports := 0
 	for elapsed := time.Duration(0); elapsed <= 11*time.Minute; elapsed += 2 * time.Second {
-		report, since, _ := n.pending(start.Add(elapsed))
+		report, since, _ := n.Pending(start.Add(elapsed))
 		if !since.Equal(start) {
 			t.Fatalf("run began at %v, want %v", since, start)
 		}
@@ -152,16 +152,16 @@ func TestMaterialPendingNoticeReportsOnceThenAtALowRate(t *testing.T) {
 	if reports != 3 {
 		t.Fatalf("%d reports in eleven minutes, want 3", reports)
 	}
-	if reported, since, passes := n.ended(); !reported || !since.Equal(start) || passes != 331 {
+	if reported, since, passes := n.Ended(); !reported || !since.Equal(start) || passes != 331 {
 		t.Fatalf("end of a reported run: reported=%t since=%v passes=%d", reported, since, passes)
 	}
 	// A short run is never reported, and neither is its end.
-	n.pending(start)
-	n.pending(start.Add(10 * time.Second))
-	if reported, _, passes := n.ended(); reported || passes != 2 {
+	n.Pending(start)
+	n.Pending(start.Add(10 * time.Second))
+	if reported, _, passes := n.Ended(); reported || passes != 2 {
 		t.Fatalf("end of a short run: reported=%t passes=%d", reported, passes)
 	}
-	if reported, _, passes := n.ended(); reported || passes != 0 {
+	if reported, _, passes := n.Ended(); reported || passes != 0 {
 		t.Fatalf("end with no run: reported=%t passes=%d", reported, passes)
 	}
 }
@@ -180,9 +180,7 @@ func TestMaterialReplicationPendingRunIsLoggedOnceAndCleared(t *testing.T) {
 		t.Fatalf("a single pending pass was logged above debug: %s", logged.String())
 	}
 	a.materialReplicationPassFailed(noMajority)
-	a.materialPending.mu.Lock()
-	a.materialPending.since = time.Now().Add(-materialPendingReportAfter - time.Second)
-	a.materialPending.mu.Unlock()
+	a.materials.Pending.SetSince(time.Now().Add(-materialPendingReportAfter - time.Second))
 	for range 5 {
 		a.materialReplicationPassFailed(noMajority)
 	}
@@ -206,7 +204,7 @@ func TestMaterialReplicationPendingRunIsLoggedOnceAndCleared(t *testing.T) {
 	if out := logged.String(); strings.Count(out, "level=WARN") != 1 || !strings.Contains(out, "closes_member=true") {
 		t.Fatalf("a verdict: %s", out)
 	}
-	if reported, _, passes := a.materialPending.ended(); reported || passes != 0 {
+	if reported, _, passes := a.materials.Pending.Ended(); reported || passes != 0 {
 		t.Fatalf("a verdict started a pending run: reported=%t passes=%d", reported, passes)
 	}
 }

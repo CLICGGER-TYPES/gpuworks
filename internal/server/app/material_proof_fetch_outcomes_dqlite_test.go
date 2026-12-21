@@ -101,7 +101,7 @@ func TestMaterialProofFetchOutcomesFollowDecisionEight(t *testing.T) {
 		"not held":      {materialFetchOutcome([]materialHolderAnswer{answerNotHeld}, nil), false},
 		"none answered": {materialFetchOutcome(nil, nil), false},
 	} {
-		cause := &materialOfSource{source: 2, err: fmt.Errorf("%w (fetching it from the members that hold it: %w)", errMaterialNeverReceived, fmt.Errorf("material manifest x: %w", tc.fetchErr))}
+		cause := &materialOfSource{Source: 2, Err: fmt.Errorf("%w (fetching it from the members that hold it: %w)", errMaterialNeverReceived, fmt.Errorf("material manifest x: %w", tc.fetchErr))}
 		ready, err := materialReadinessFailure(t.Context(), cause)
 		if ready || (err != nil) != tc.unanswered || (tc.unanswered && !errors.Is(err, context.DeadlineExceeded)) {
 			t.Errorf("%s: ready=%t err=%v, want unanswered %t", name, ready, err, tc.unanswered)
@@ -121,9 +121,9 @@ type candidateProofRun struct {
 func (f *candidateGrantFixture) proveFirst(ctx context.Context) candidateProofRun {
 	recorder := &candidateProofRecorder{}
 	proofCtx := context.WithValue(ctx, candidateProofMetricsKey{}, recorder)
-	ready, err := checkJoinedStoreMaterialReadiness(proofCtx, f.stores[0], f.bundles[0], f.databases[0].ID, Config{DataDir: filepath.Dir(f.receivers[0].root)})
-	_, cause := recorder.failure()
-	return candidateProofRun{ready: ready, metrics: recorder.snapshot(), cause: cause, err: err}
+	ready, err := checkJoinedStoreMaterialReadiness(proofCtx, f.stores[0], f.bundles[0], f.databases[0].ID, Config{DataDir: filepath.Dir(f.receivers[0].Root())})
+	_, cause := recorder.Failure()
+	return candidateProofRun{ready: ready, metrics: recorder.Snapshot(), cause: cause, err: err}
 }
 
 func (f *candidateGrantFixture) setIntercept(intercept func(index int, w http.ResponseWriter, r *http.Request) bool) {
@@ -146,15 +146,15 @@ func TestNativeAProofFetchAnswersByOutcome(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	receiver := f.receivers[0]
-	data := filepath.Dir(receiver.root)
+	data := filepath.Dir(receiver.Root())
 	if run := f.proveFirst(ctx); !run.ready || run.err != nil {
 		t.Fatalf("baseline proof: %+v", run)
 	}
 	lacked := f.pointers[1]
-	copyPath := filepath.Join(receiver.root, lacked.Digest[:2], lacked.Digest)
+	copyPath := filepath.Join(receiver.Root(), lacked.Digest[:2], lacked.Digest)
 	lack := func() {
 		t.Helper()
-		if err := f.stores[0].ForgetLocalMaterialCopies(ctx, receiver.memberID, []string{lacked.Digest}); err != nil {
+		if err := f.stores[0].ForgetLocalMaterialCopies(ctx, receiver.MemberID(), []string{lacked.Digest}); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Remove(copyPath); err != nil && !os.IsNotExist(err) {
@@ -211,7 +211,7 @@ func TestNativeAProofFetchAnswersByOutcome(t *testing.T) {
 		w.Header().Set("X-Gpuworks-Material-Member", fmt.Sprint(f.databases[index].ID))
 		w.Header().Set("Content-Length", fmt.Sprint(lacked.Bytes))
 		w.WriteHeader(http.StatusOK)
-		raw, _ := os.ReadFile(filepath.Join(f.receivers[index].root, lacked.Digest[:2], lacked.Digest))
+		raw, _ := os.ReadFile(filepath.Join(f.receivers[index].Root(), lacked.Digest[:2], lacked.Digest))
 		_, _ = w.Write(raw[:len(raw)/2])
 		if flusher, ok := w.(http.Flusher); ok {
 			flusher.Flush()
@@ -249,9 +249,9 @@ func TestNativeAProofFetchAnswersByOutcome(t *testing.T) {
 	// and the received manifest pass, and installed_paths judges.
 	override := []byte("tiny agent override")
 	overrideDigest := materialTestDigest(override)
-	overrideCopy := filepath.Join(receiver.root, overrideDigest[:2], overrideDigest)
+	overrideCopy := filepath.Join(receiver.Root(), overrideDigest[:2], overrideDigest)
 	installed := filepath.Join(data, "dl", "tiny-agent")
-	if err := f.stores[0].ForgetLocalMaterialCopies(ctx, receiver.memberID, []string{overrideDigest}); err != nil {
+	if err := f.stores[0].ForgetLocalMaterialCopies(ctx, receiver.MemberID(), []string{overrideDigest}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(overrideCopy); err != nil {
@@ -331,10 +331,10 @@ func TestNativeAProofFetchStepHasOneDeadline(t *testing.T) {
 	slow := map[string]bool{}
 	for _, pointer := range f.pointers {
 		slow[pointer.Digest] = true
-		if err := f.stores[0].ForgetLocalMaterialCopies(ctx, receiver.memberID, []string{pointer.Digest}); err != nil {
+		if err := f.stores[0].ForgetLocalMaterialCopies(ctx, receiver.MemberID(), []string{pointer.Digest}); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Remove(filepath.Join(receiver.root, pointer.Digest[:2], pointer.Digest)); err != nil {
+		if err := os.Remove(filepath.Join(receiver.Root(), pointer.Digest[:2], pointer.Digest)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -380,17 +380,17 @@ func TestNativeAProofFetchSlowHolderLeavesTheQuorumItsWindow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	receiver := f.receivers[0]
-	window := materialProofTimingFor(storagetier.Standard).window()
+	window := materialProofTimingFor(storagetier.Standard).Window()
 	// Slow, but well inside the step's deadline.
 	delay := materialProofFetchTimeout / 2
 	if run := f.proveFirst(ctx); !run.ready || run.err != nil {
 		t.Fatalf("baseline proof: %+v", run)
 	}
 	lacked := f.pointers[1]
-	if err := f.stores[0].ForgetLocalMaterialCopies(ctx, receiver.memberID, []string{lacked.Digest}); err != nil {
+	if err := f.stores[0].ForgetLocalMaterialCopies(ctx, receiver.MemberID(), []string{lacked.Digest}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(receiver.root, lacked.Digest[:2], lacked.Digest)); err != nil {
+	if err := os.Remove(filepath.Join(receiver.Root(), lacked.Digest[:2], lacked.Digest)); err != nil {
 		t.Fatal(err)
 	}
 	var once sync.Once
@@ -429,7 +429,7 @@ func TestNativeAProofFetchSlowHolderLeavesTheQuorumItsWindow(t *testing.T) {
 	if took >= window {
 		t.Fatalf("the proof took %s, not inside one proof window of %s", took, window)
 	}
-	if err := verifyMaterialFile(filepath.Join(receiver.root, lacked.Digest[:2], lacked.Digest), lacked.Digest, lacked.Bytes); err != nil {
+	if err := verifyMaterialFile(filepath.Join(receiver.Root(), lacked.Digest[:2], lacked.Digest), lacked.Digest, lacked.Bytes); err != nil {
 		t.Fatalf("the slowly served manifest was not kept: %v", err)
 	}
 }

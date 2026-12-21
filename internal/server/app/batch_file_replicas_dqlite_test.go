@@ -308,7 +308,7 @@ func TestNativeAMemberTakesOverABatchFileWithoutADigest(t *testing.T) {
 	if err != nil || row.SHA256 != digest {
 		t.Fatalf("row after the takeover = %+v, %v", row, err)
 	}
-	if !first.batchFilesTakenOver.Load() {
+	if !first.materials.BatchTakenOver.Load() {
 		t.Fatal("the takeover is not done after every file was taken over")
 	}
 	if _, err := os.Stat(b.canonical(1, digest)); err != nil {
@@ -316,7 +316,7 @@ func TestNativeAMemberTakesOverABatchFileWithoutADigest(t *testing.T) {
 	}
 	second := member(1)
 	second.takeOverBatchFiles(ctx, b.bundles[1])
-	if !second.batchFilesTakenOver.Load() {
+	if !second.materials.BatchTakenOver.Load() {
 		t.Fatal("a member whose files are taken over by another is not done")
 	}
 	if won, err := b.stores[1].TakeOverBatchFileDigest(ctx, id, strings.Repeat("f", 64)); err != nil || won {
