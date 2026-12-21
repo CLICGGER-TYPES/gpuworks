@@ -590,7 +590,11 @@ utilization in the deployment form (GPUMemUtil in planning, default 0.9) are two
 
 By default, the per-GPU admission requirement is estimated from the **on-disk weight size** of the registered model. Some engines use far less: they offload weights to host memory, or quantize at load time (for example a bf16 checkpoint with vLLM-Omni `--quantization fp8`, whose real peak is well below the weight size). A 35 GB checkpoint on a 24 GB card is estimated at about 37 GB, so creating the deployment is refused with 400 `DEPLOYMENT_NEVER_FITS` (reason `no_fit`) and the deploy form's node list marks the node ineligible, although the engine would run.
 
-A template can then declare the engine's **measured per-GPU peak** in `placement`. The value `accept(gpu_memory_mib_per_device=...)` returns replaces the weight-derived estimate as the scheduling admission requirement; cards that cannot hold it are still turned down by `reject`:
+**For weights known to stay on the host**, keep the full `weight_bytes` for storage planning. Set the spec's `runtime_weight_bytes` to the total device-resident weight bytes before parallel sharding. For a checkpoint published by rank, follow the per-rank convention above. The scheduler still accounts for parallel sharding, the encoder and runtime overhead.
+
+For example, the DeepSeek V4.1 Flash 1017 W8A8 recipe for 910C keeps two Engram embedding tables and their scales on the host. The tensor index and file sizes at the pinned revision give `781477421602 - 101377628608 - 101380404312 = 578719388682` bytes on the device side. Both `engram-extra` shards contain projection weights and remain in the estimate. File names or launch flags alone cannot establish how many bytes to subtract.
+
+**For dynamic offload, uneven sharding or transient loading peaks**, measure the busiest device for each engine version and hardware topology. Use `placement` to limit the recipe to verified combinations and declare the **measured per-device peak**. The scheduler compares the total returned by `accept(gpu_memory_mib_per_device=...)` in MiB directly with each device's available budget without sharding it again.
 
 ```python
 def resolve(gpu):
@@ -599,7 +603,7 @@ def resolve(gpu):
     return accept(gpu_memory_mib_per_device=22528)
 ```
 
-- Editing `weight_bytes` in the spec does not help: the registered model's weight size takes precedence, so per-GPU memory can only be declared through `placement`.
+- Recheck the sizing evidence, host memory, shared memory and memory locking when the checkpoint, image, offload settings or parallel layout change. Keep the default estimate when the evidence is insufficient. Test preview, creation and rescheduling from the saved recipe on the target topology, including a refusal with too little memory.
 - Use the measured total peak (weights + activations + CUDA graphs, and so on), not the weight size; a value set too low lets a deployment onto a card that cannot hold it and the engine runs out of memory at startup.
 - When the estimate is what refused the request, the server adds the param `memory_contract_hint: true` to the reason (once on `DEPLOYMENT_NEVER_FITS` and once in its `reason_params`; the evaluation's node reason carries it too), and the UI appends a sentence to the reason. It is added only when all three hold: the reason is `no_fit`; the per-GPU requirement is the weight estimate (the template declares no memory through `placement`); and that estimate does not fit even an empty card. Too few cards, an unsupported data type, a resolver that itself `reject`s, and a card that is only temporarily busy never carry it.
 
@@ -936,7 +940,7 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-source-sha256: 326983de77aaf4bb52b0516a7cb8fe35122d37bffd501bf241bd514297f95ad7 ### How Thresholds Relate to Scheduling Admission -->
 
-<!-- translation-source-sha256: cb98dec344064c257aaf84b6c93df2d9329bb8760be072aea372759f1f3d666f ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
+<!-- translation-source-sha256: eb7f289bccfd24e82e1fe7d1e879b2584a67098176d7ce3f5f7b9c2c84b04e39 ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
 
 <!-- translation-source-sha256: 1e72298d021e805bb637a9104c27c7e5a3088de47cfc538580f0a748a073d93b ## api: External HTTP Contract -->
 
