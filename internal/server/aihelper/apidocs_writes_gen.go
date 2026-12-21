@@ -87,7 +87,7 @@ var writeRouteDocs = map[string]string{
 
 	"PATCH /api/v1/nodes/{}/accelerator": "选择节点管理的加速卡厂商：`{\"accelerator\":\"auto\"}`，也可选 `nvidia`、`ascend`、`hygon`、`ppu`、`amd`。成功重启 agent 并返回节点；限制见[节点调度与加速卡切换](#节点调度与加速卡切换)",
 
-	"PATCH /api/v1/nodes/{}/name": "重命名节点",
+	"PATCH /api/v1/nodes/{}/name": "修改节点显示名。传入字符串 `name`，用 `{\"name\":\"\"}` 清除显示名。缺少 `name` 或值为 `null` 时返回 400 `FIELD_INVALID`，保留原名",
 
 	"PATCH /api/v1/security/settings": "修改上述开关，只改 body 里出现的字段；读取现有策略失败时返回 500 `SECURITY_SETTINGS_UNAVAILABLE` 且不写入；成功响应为已提交的策略",
 

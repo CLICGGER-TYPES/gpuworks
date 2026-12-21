@@ -185,3 +185,45 @@ func TestNodeNameRoutesEnforceTrimmedUTF8ByteBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestRenameNodeRequiresExplicitName(t *testing.T) {
+	st, call := nodeNameRouteFixture(t, &fakeInstaller{})
+	for _, tc := range []struct {
+		body     string
+		status   int
+		wantName string
+	}{
+		{`{}`, http.StatusBadRequest, "original"},
+		{`{"name":null}`, http.StatusBadRequest, "original"},
+		{`{"name":""}`, http.StatusOK, ""},
+		{`{"name":"  "}`, http.StatusOK, ""},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			node, _, err := st.CreateNodePending("original")
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := call(http.MethodPatch, "/api/v1/nodes/"+node.UUID+"/name", json.RawMessage(tc.body))
+			if rec.Code != tc.status {
+				t.Errorf("status=%d, want %d", rec.Code, tc.status)
+			}
+			if tc.status == http.StatusBadRequest {
+				var got map[string]any
+				want := map[string]any{
+					"code": "FIELD_INVALID", "error": "name is required",
+					"params": map[string]any{"field": "name", "detail": "is required"},
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || !reflect.DeepEqual(got, want) {
+					t.Errorf("response=%s, want %#v", rec.Body, want)
+				}
+			}
+			saved, err := st.NodeByUUID(node.UUID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if saved.Name != tc.wantName {
+				t.Errorf("stored name=%q, want %q", saved.Name, tc.wantName)
+			}
+		})
+	}
+}

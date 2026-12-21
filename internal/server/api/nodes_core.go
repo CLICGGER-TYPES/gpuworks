@@ -443,12 +443,19 @@ func (a *apiHandlers) nodeSessionReconnecting(nodeUUID string) bool {
 
 func (a *apiHandlers) renameNode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"name"`
+		Name *string `json:"name"`
 	}
-	if !decodeJSONBody(w, r, &req) || !validateNodeName(w, req.Name) {
+	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	n, err := a.d.Store.RenameNode(chi.URLParam(r, "uuid"), req.Name)
+	if req.Name == nil {
+		writeFieldInvalid(w, "name", "is required")
+		return
+	}
+	if !validateNodeName(w, *req.Name) {
+		return
+	}
+	n, err := a.d.Store.RenameNode(chi.URLParam(r, "uuid"), *req.Name)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, http.StatusNotFound, err)
