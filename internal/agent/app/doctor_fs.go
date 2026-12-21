@@ -44,16 +44,6 @@ func doctorJudged(kinds map[string]bool, kind, runtimeName string, write bool) b
 	return !doctorRunveilKinds[kind] || (write && kind == doctorKindAgent)
 }
 
-// doctorPathUsage is the paths the node reports for capacity plus the agent's
-// own directory, which the runtime executes from and the doctor checks too.
-func (n *NodeRuntime) doctorPathUsage() []proto.PathUsage {
-	paths := n.pathUsage()
-	if n.stateDir == "" {
-		return paths
-	}
-	return append(paths, statAgentOwnedPath(doctorKindAgent, n.stateDir))
-}
-
 // doctorMountTable reads the mount table; doctorResolvePath follows symlinks
 // of a path (or of its nearest existing ancestor); doctorContainerMarker
 // names the file that shows the node itself runs in a container, "" when it

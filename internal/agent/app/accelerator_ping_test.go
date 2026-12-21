@@ -87,7 +87,7 @@ func (p *pingProber) PingAcceleratorPort(_ context.Context, card, target string,
 
 func acceleratorPing(t *testing.T, n *NodeRuntime, params string) []proto.AcceleratorPingResult {
 	t.Helper()
-	out, err := n.rpcAcceleratorPing(t.Context(), json.RawMessage(params))
+	out, err := n.networkWork().rpcAcceleratorPing(t.Context(), json.RawMessage(params))
 	if err != nil {
 		t.Fatalf("accelerator.ping %s: %v", params, err)
 	}
@@ -154,7 +154,7 @@ func TestAcceleratorPingLimits(t *testing.T) {
 	prober := &pingProber{FixedProber: gpu.FixedProber{VendorName: "ascend", GPUs: []proto.GPUInfo{{Index: 3}, {Index: 4}}}}
 	n := &NodeRuntime{prober: prober}
 	for _, params := range []string{`{`, `{"probes":[]}`, `{}`} {
-		if _, err := n.rpcAcceleratorPing(t.Context(), json.RawMessage(params)); err == nil {
+		if _, err := n.networkWork().rpcAcceleratorPing(t.Context(), json.RawMessage(params)); err == nil {
 			t.Fatalf("params %s were accepted", params)
 		}
 	}
@@ -163,7 +163,7 @@ func TestAcceleratorPingLimits(t *testing.T) {
 		many.Probes = append(many.Probes, proto.AcceleratorPingProbe{Card: "npu3", Target: "203.0.113.82"})
 	}
 	raw, _ := json.Marshal(many)
-	if _, err := n.rpcAcceleratorPing(t.Context(), raw); err == nil {
+	if _, err := n.networkWork().rpcAcceleratorPing(t.Context(), raw); err == nil {
 		t.Fatal("too many probes were accepted")
 	}
 	// The time limit defaults to three seconds and is capped.

@@ -116,11 +116,11 @@ func TestRecheckSwitchesToDockerOnceItsDaemonAnswers(t *testing.T) {
 	host.installToolkit()
 	host.liveness(daemonStarting, -1, daemonWithNVIDIA)
 	n := fallbackNode(t)
-	n.runtimeChoice.reset(true, runtimeFallback{from: "docker", reason: proto.RuntimeFallbackDaemonNotReady})
+	n.runtimeCtl.choice.reset(true, runtimeFallback{from: "docker", reason: proto.RuntimeFallbackDaemonNotReady})
 	ctx := context.Background()
 	n.engine.SetDesiredFull(ctx, []proto.InstanceDesiredState{{UUID: "inst-1", DesiredState: "running", Image: "img:1"}})
 
-	n.recheckRuntimeFallback(ctx)
+	n.runtimeWork().recheckRuntimeFallback(ctx)
 	if got := n.RuntimeDriverName(); got != "udocker" {
 		t.Fatalf("runtime = %q while dockerd is not answering", got)
 	}
@@ -129,7 +129,7 @@ func TestRecheckSwitchesToDockerOnceItsDaemonAnswers(t *testing.T) {
 	}
 
 	host.liveness(daemonStarting, 0, daemonWithNVIDIA)
-	n.recheckRuntimeFallback(ctx)
+	n.runtimeWork().recheckRuntimeFallback(ctx)
 	if got := n.RuntimeDriverName(); got != "udocker" {
 		t.Fatalf("runtime = %q: switched with an instance on the node", got)
 	}
@@ -139,7 +139,7 @@ func TestRecheckSwitchesToDockerOnceItsDaemonAnswers(t *testing.T) {
 
 	n.engine.SetDesiredFull(ctx, nil)
 	waitIdle(t, n)
-	n.recheckRuntimeFallback(ctx)
+	n.runtimeWork().recheckRuntimeFallback(ctx)
 	if got := n.RuntimeDriverName(); got != "docker" {
 		t.Fatalf("runtime = %q, want docker once the node is idle", got)
 	}

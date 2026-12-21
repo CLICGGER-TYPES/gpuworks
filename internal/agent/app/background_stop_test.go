@@ -51,7 +51,7 @@ func (s *heldSource) Stream(ctx context.Context, _ []string, _ NodeLogPosition) 
 func TestStartBackgroundSaysWhenTheNodeLogFollowerHasStopped(t *testing.T) {
 	n := newNodeRuntime(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, filepath.Join(t.TempDir(), "models"), "none", metricsOnlyProber{}, nil)
 	source := &heldSource{release: make(chan struct{}), closing: make(chan struct{})}
-	n.journal = source
+	n.logs.journal = source
 	n.Bind(func(string, any) error { return nil })
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := n.StartBackground(ctx, "node-stop")
@@ -85,7 +85,7 @@ func TestStartBackgroundSaysWhenTheNodeLogFollowerHasStopped(t *testing.T) {
 // for one, while it runs or after it stops.
 func TestAnAgentWithoutNodeLogsKeepsNoPosition(t *testing.T) {
 	n := newNodeRuntime(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, filepath.Join(t.TempDir(), "models"), "none", metricsOnlyProber{}, nil)
-	n.journal = NoNodeLogs
+	n.logs.journal = NoNodeLogs
 	n.Bind(func(string, any) error { return nil })
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := n.StartBackground(ctx, "node-no-logs")

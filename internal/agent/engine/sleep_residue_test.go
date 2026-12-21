@@ -77,7 +77,7 @@ func TestSleepReportsMeasuredResidueWhenAloneOnItsCard(t *testing.T) {
 	prober.procs = []gpu.ComputeProcess{{PID: 41, Name: "VLLM::Worker", PCIeBDF: "00000000:3F:00.0", MemoryBytes: 1 << 30}}
 	e, reported := newResidueEngine(t, prober)
 	spec := residueSpec(h, t, "res-1", 0)
-	e.desired[spec.UUID] = spec
+	e.setDesiredLocked(spec)
 
 	spec.DesiredSleep = 1
 	e.reconcileSleep(context.Background(), spec)
@@ -101,7 +101,7 @@ func TestSleepResidueIsUnmeasuredWhenTheReadingIsTheHostPool(t *testing.T) {
 		slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})), t.TempDir(), prober)
 	e.residueSettle = 0
 	spec := residueSpec(h, t, "res-host-pool", 0)
-	e.desired[spec.UUID] = spec
+	e.setDesiredLocked(spec)
 
 	spec.DesiredSleep = 1
 	e.reconcileSleep(context.Background(), spec)
@@ -122,7 +122,7 @@ func TestSleepMultiGPUResidueIsTheLargestCard(t *testing.T) {
 	prober := newResidueProber(map[int]float64{0: 2 << 30, 1: 3 << 30})
 	e, reported := newResidueEngine(t, prober)
 	spec := residueSpec(h, t, "res-2", 0, 1)
-	e.desired[spec.UUID] = spec
+	e.setDesiredLocked(spec)
 
 	spec.DesiredSleep = 2
 	e.reconcileSleep(context.Background(), spec)
@@ -143,8 +143,8 @@ func TestSleepResidueIsUnmeasuredWhenAnotherInstanceSharesACard(t *testing.T) {
 			e, reported := newResidueEngine(t, prober)
 			spec := residueSpec(h, t, "res-3", 0, 1)
 			spec.GPUIdents = []string{"pci:0000:3f:00.0", "pci:0000:40:00.0"}
-			e.desired[spec.UUID] = spec
-			e.desired[other.UUID] = other
+			e.setDesiredLocked(spec)
+			e.setDesiredLocked(other)
 
 			spec.DesiredSleep = 1
 			e.reconcileSleep(context.Background(), spec)
@@ -164,8 +164,8 @@ func TestSleepResidueIgnoresInstancesOnOtherCards(t *testing.T) {
 	prober := newResidueProber(map[int]float64{0: 2 << 30, 1: 9 << 30})
 	e, reported := newResidueEngine(t, prober)
 	spec := residueSpec(h, t, "res-4", 0)
-	e.desired[spec.UUID] = spec
-	e.desired["neighbour"] = proto.InstanceDesiredState{UUID: "neighbour", DesiredState: "running", GPUIndexes: []int{1}}
+	e.setDesiredLocked(spec)
+	e.setDesiredLocked(proto.InstanceDesiredState{UUID: "neighbour", DesiredState: "running", GPUIndexes: []int{1}})
 
 	spec.DesiredSleep = 1
 	e.reconcileSleep(context.Background(), spec)
@@ -181,7 +181,7 @@ func TestSleepResidueFollowsTheCardToItsCurrentIndex(t *testing.T) {
 	e, reported := newResidueEngine(t, prober)
 	spec := residueSpec(h, t, "res-5", 0)
 	spec.GPUIdents = []string{"pci:0000:40:00.0"}
-	e.desired[spec.UUID] = spec
+	e.setDesiredLocked(spec)
 
 	spec.DesiredSleep = 1
 	e.reconcileSleep(context.Background(), spec)
@@ -199,7 +199,7 @@ func TestSleepResidueIsUnmeasuredWhenAForeignProcessIsOnTheCard(t *testing.T) {
 	}
 	e, reported := newResidueEngine(t, prober)
 	spec := residueSpec(h, t, "res-6", 0)
-	e.desired[spec.UUID] = spec
+	e.setDesiredLocked(spec)
 
 	spec.DesiredSleep = 1
 	e.reconcileSleep(context.Background(), spec)
@@ -215,7 +215,7 @@ func TestSleepResidueIsUnmeasuredWhenProcessesCannotBeListed(t *testing.T) {
 	prober.procsErr = errors.New("nvidia-smi: timed out")
 	e, reported := newResidueEngine(t, prober)
 	spec := residueSpec(h, t, "res-7", 0)
-	e.desired[spec.UUID] = spec
+	e.setDesiredLocked(spec)
 
 	spec.DesiredSleep = 1
 	e.reconcileSleep(context.Background(), spec)
@@ -235,7 +235,7 @@ func TestSleepStillSucceedsWhenMetricsFailOrLackTheCard(t *testing.T) {
 			h := newSleepHTTPServer(t)
 			e, reported := newResidueEngine(t, prober)
 			spec := residueSpec(h, t, "res-8", 0)
-			e.desired[spec.UUID] = spec
+			e.setDesiredLocked(spec)
 
 			spec.DesiredSleep = 1
 			e.reconcileSleep(context.Background(), spec)
@@ -255,7 +255,7 @@ func TestWakeNeverCarriesAResidue(t *testing.T) {
 	prober := newResidueProber(map[int]float64{0: 2 << 30})
 	e, reported := newResidueEngine(t, prober)
 	spec := residueSpec(h, t, "res-9", 0)
-	e.desired[spec.UUID] = spec
+	e.setDesiredLocked(spec)
 	e.setSleepLevelLocked(spec.UUID, 1)
 
 	spec.DesiredSleep = 0
@@ -275,7 +275,7 @@ func TestFailedSleepNeverCarriesAResidue(t *testing.T) {
 	prober := newResidueProber(map[int]float64{0: 2 << 30})
 	e, reported := newResidueEngine(t, prober)
 	spec := residueSpec(h, t, "res-10", 0)
-	e.desired[spec.UUID] = spec
+	e.setDesiredLocked(spec)
 
 	spec.DesiredSleep = 1
 	e.reconcileSleep(context.Background(), spec)
@@ -292,7 +292,7 @@ func TestSleepThatTookEffectDespiteATransportFailureCarriesAResidue(t *testing.T
 	prober := newResidueProber(map[int]float64{0: 2 << 30})
 	e, reported := newResidueEngine(t, prober)
 	spec := residueSpec(h, t, "res-11", 0)
-	e.desired[spec.UUID] = spec
+	e.setDesiredLocked(spec)
 
 	spec.DesiredSleep = 1
 	e.reconcileSleep(context.Background(), spec)
@@ -308,7 +308,7 @@ func TestSleepResidueWaitsForTheSettleTimeAndStopsOnCancel(t *testing.T) {
 	e, _ := newResidueEngine(t, prober)
 	e.residueSettle = time.Hour
 	spec := residueSpec(h, t, "res-12", 0)
-	e.desired[spec.UUID] = spec
+	e.setDesiredLocked(spec)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan int64, 1)
@@ -340,7 +340,7 @@ func TestASleepersOwnProcessIsKnownUntilItWakes(t *testing.T) {
 	e, reported := newResidueEngine(t, prober)
 	spec := residueSpec(h, t, "res-pid", 0)
 	spec.GPUIdents = []string{"pci:0000:3f:00.0"}
-	e.desired[spec.UUID] = spec
+	e.setDesiredLocked(spec)
 
 	if got := e.SleepingCardPIDs(); len(got) != 0 {
 		t.Fatalf("an awake instance's card = %v, want none", got)
@@ -355,11 +355,11 @@ func TestASleepersOwnProcessIsKnownUntilItWakes(t *testing.T) {
 
 	// Another instance of ours, awake, on the same card: its processes are
 	// not known, so the card is not offered.
-	e.desired["awake"] = proto.InstanceDesiredState{UUID: "awake", DesiredState: "running", GPUIndexes: []int{0}, GPUIdents: []string{"pci:0000:3f:00.0"}}
+	e.setDesiredLocked(proto.InstanceDesiredState{UUID: "awake", DesiredState: "running", GPUIndexes: []int{0}, GPUIdents: []string{"pci:0000:3f:00.0"}})
 	if got := e.SleepingCardPIDs(); len(got) != 0 {
 		t.Fatalf("a card with an awake instance of ours = %v, want none", got)
 	}
-	delete(e.desired, "awake")
+	e.clearDesiredLocked("awake")
 
 	spec.DesiredSleep = 0
 	e.reconcileSleep(context.Background(), spec)
@@ -384,7 +384,7 @@ func TestASleepersOwnProcessIsKnownOnAnAddresslessCard(t *testing.T) {
 	e, reported := newResidueEngine(t, prober)
 	spec := residueSpec(h, t, "res-ub-pid", 0)
 	spec.GPUIdents = []string{"uuid:ascend-0"}
-	e.desired[spec.UUID] = spec
+	e.setDesiredLocked(spec)
 
 	spec.DesiredSleep = 1
 	e.reconcileSleep(context.Background(), spec)
@@ -430,7 +430,7 @@ func TestAnAddresslessCardsMissingIdentityOrProcessEvidenceIsConservative(t *tes
 			e, reported := newResidueEngine(t, prober)
 			spec := residueSpec(h, t, "res-ub-unknown", 0)
 			spec.GPUIdents = tc.idents
-			e.desired[spec.UUID] = spec
+			e.setDesiredLocked(spec)
 
 			spec.DesiredSleep = 1
 			e.reconcileSleep(context.Background(), spec)

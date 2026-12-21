@@ -34,7 +34,7 @@ func TestAGuessedOwnerIsNotKeptOnceTheCardSaysOtherwise(t *testing.T) {
 			prober := &occupiedProber{FixedProber: gpu.FixedProber{VendorName: "nvidia", GPUs: twoOwnedCards()}}
 			start := func() *NodeRuntime {
 				n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, stateDir, "none", prober, nil)
-				n.heldCards = func() engine.HeldCards {
+				n.cards.heldCards = func() engine.HeldCards {
 					return engine.HeldCards{Idents: []string{ours}, Partitions: []string{ours}}
 				}
 				return n

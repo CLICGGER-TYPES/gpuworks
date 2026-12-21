@@ -37,14 +37,14 @@ type nvlinkFindings struct {
 	read  bool
 }
 
-func (n *NodeRuntime) applyNVLinkFindings(ctx context.Context, gpus []proto.GPUInfo) nvlinkFindings {
-	reporter, ok := n.prober.(gpu.NVLinkReporter)
+func (c *nodeCards) applyNVLinkFindings(ctx context.Context, gpus []proto.GPUInfo) nvlinkFindings {
+	reporter, ok := c.deps.prober().(gpu.NVLinkReporter)
 	if !ok {
 		return nvlinkFindings{}
 	}
 	cards, at, ok := reporter.NVLinks(ctx)
 	found := nvlinkFindings{cards: map[string]finding{}, at: at, read: ok}
-	w := &n.nvlink
+	w := &c.nvlink
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.most == nil {

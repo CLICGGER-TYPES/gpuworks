@@ -42,7 +42,7 @@ func TestSupersededRetryCompletionIsNotPublished(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	var startedOnce, releaseOnce sync.Once
 	original := completionOnDiskForTask
-	completionOnDiskForTask = func(_ *NodeRuntime, _ proto.ModelFileTask, _ string) (modelCompletion, int64, bool, error) {
+	completionOnDiskForTask = func(_ *nodeModels, _ proto.ModelFileTask, _ string) (modelCompletion, int64, bool, error) {
 		startedOnce.Do(func() { close(started) })
 		<-release
 		return modelCompletion{}, 0, true, nil
@@ -54,12 +54,12 @@ func TestSupersededRetryCompletionIsNotPublished(t *testing.T) {
 
 	// A parked task is retried from a snapshot; a newer task replaces it while
 	// the retry reads the completion marker.
-	if !r.parkStorageModelFile(task, false) {
+	if !r.storageWork().park(task, false, false) {
 		t.Fatal("task was not parked")
 	}
 	finished := make(chan struct{})
 	go func() {
-		r.retryParkedModelFile(context.Background(), task)
+		r.modelWork().retryParkedModelFile(context.Background(), task)
 		close(finished)
 	}()
 	select {
@@ -69,7 +69,7 @@ func TestSupersededRetryCompletionIsNotPublished(t *testing.T) {
 	}
 	next := task
 	next.Revision = "next"
-	r.parkStorageModelFile(next, false)
+	r.storageWork().park(next, false, false)
 	releaseOnce.Do(func() { close(release) })
 	select {
 	case <-finished:
@@ -80,13 +80,13 @@ func TestSupersededRetryCompletionIsNotPublished(t *testing.T) {
 	if got := r.fileStatusCount(task.Key); got != 0 {
 		t.Fatalf("superseded retry published %d statuses", got)
 	}
-	r.dlMu.Lock()
-	active := len(r.downloading)
-	r.dlMu.Unlock()
+	r.modelWork().dlMu.Lock()
+	active := len(r.modelWork().downloading)
+	r.modelWork().dlMu.Unlock()
 	if active != 0 {
 		t.Fatalf("superseded retry started %d writers", active)
 	}
-	if parked, ok := r.parkedModelFile(task.Key); !ok || parked.Revision != "next" {
+	if parked, ok := r.storageWork().parked(task.Key); !ok || parked.Revision != "next" {
 		t.Fatalf("the newer task lost its place in the queue: %+v, %v", parked, ok)
 	}
 }
@@ -113,7 +113,7 @@ func TestCopyStopConcurrentWithStateReplay(t *testing.T) {
 				defer wg.Done()
 				<-start
 				for i := 0; i < rounds; i++ {
-					if _, err := r.stopModelCopy(context.Background(), raw); err != nil {
+					if _, err := r.modelWork().rpcModelCopyStop(context.Background(), raw); err != nil {
 						errs <- fmt.Errorf("stop: %w", err)
 						return
 					}
@@ -140,7 +140,7 @@ func TestCopyStopConcurrentWithStateReplay(t *testing.T) {
 
 			assertNoModelTaskWaiting(t, r)
 			old := proto.ModelFileTask{Key: task.Key, Acquisition: proto.ModelAcquireCopy, TransferID: task.TransferID}
-			if !r.copyTaskRunning(old, false) {
+			if !r.modelWork().copyTaskRunning(old, false) {
 				t.Fatal("stopped transfer lost its fence during concurrent state replay")
 			}
 		})
@@ -159,14 +159,14 @@ func TestStopOfEarlierTransferKeepsTheParkedReplacement(t *testing.T) {
 
 	// The server stopped T1 before it replaced it with T2; the stop arrives late.
 	raw := mustRaw(t, proto.ModelCopyStopParams{Key: task.Key, TransferID: "T1"})
-	if _, err := r.stopModelCopy(context.Background(), raw); err != nil {
+	if _, err := r.modelWork().rpcModelCopyStop(context.Background(), raw); err != nil {
 		t.Fatal(err)
 	}
 	assertModelTaskParked(t, r, task.Key)
 
 	// Stopping the parked transfer itself does withdraw it.
 	raw = mustRaw(t, proto.ModelCopyStopParams{Key: task.Key, TransferID: "T2"})
-	if _, err := r.stopModelCopy(context.Background(), raw); err != nil {
+	if _, err := r.modelWork().rpcModelCopyStop(context.Background(), raw); err != nil {
 		t.Fatal(err)
 	}
 	assertNoModelTaskWaiting(t, r)
@@ -181,9 +181,9 @@ func TestCopyReplayUsesTransferIdentity(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "source")
 	task := modelWriterTask("copy-replay", "copy/replay", proto.ModelAcquireCopy, source, "")
 	owner := startBlockedModelWriter(t, r, task.Key, filepath.Join(r.ModelsRoot(), "copy", "replay"), true)
-	r.dlMu.Lock()
+	r.modelWork().dlMu.Lock()
 	owner.active.transferID = task.TransferID
-	r.dlMu.Unlock()
+	r.modelWork().dlMu.Unlock()
 
 	replay := task
 	replay.SourcePath = filepath.Join(t.TempDir(), "different")
@@ -201,5 +201,5 @@ func TestCopyReplayUsesTransferIdentity(t *testing.T) {
 		t.Fatalf("a new TransferID canceled the running copy %d times, want 1", got)
 	}
 	assertModelTaskParked(t, r, task.Key)
-	r.dropWaiting(task.Key) // the replacement would otherwise start while the test cleans up
+	r.storageWork().drop(task.Key) // the replacement would otherwise start while the test cleans up
 }

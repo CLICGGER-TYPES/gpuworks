@@ -17,7 +17,7 @@ const maxProbeBases = 17
 // rpcSourceProbe asks each address whether it serves a repository, in
 // parallel, through the client and with the login a download from it would
 // use: the answer is about the path this node's downloads take.
-func (n *NodeRuntime) rpcSourceProbe(ctx context.Context, raw json.RawMessage) (any, error) {
+func (m *nodeModels) rpcSourceProbe(ctx context.Context, raw json.RawMessage) (any, error) {
 	var p proto.SourceProbeParams
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err
@@ -28,8 +28,8 @@ func (n *NodeRuntime) rpcSourceProbe(ctx context.Context, raw json.RawMessage) (
 	if p.Repo == "" || len(p.Bases) == 0 || len(p.Bases) > maxProbeBases {
 		return nil, fmt.Errorf("source.probe needs a repository and 1 to %d addresses", maxProbeBases)
 	}
-	net := n.network()
-	logins := n.modelLogins()
+	net := m.deps.network()
+	logins := m.deps.modelLogins()
 	out := proto.SourceProbeResult{Outcomes: make([]proto.SourceProbeOutcome, len(p.Bases))}
 	var wg sync.WaitGroup
 	for i, base := range p.Bases {

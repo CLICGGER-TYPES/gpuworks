@@ -108,8 +108,8 @@ func (s *instanceLinesSink) waitFor(t *testing.T, want ...string) {
 func newDrainTestNode(t *testing.T, driver *drainTestDriver) (*NodeRuntime, *instanceLinesSink) {
 	t.Helper()
 	n := newNodeRuntime(slog.New(slog.NewTextHandler(io.Discard, nil)), driver, t.TempDir()+"/models", "", metricsOnlyProber{}, nil)
-	n.instanceLogs.quiet = 50 * time.Millisecond
-	n.instanceLogs.max = time.Second
+	n.logs.instanceLogs.quiet = 50 * time.Millisecond
+	n.logs.instanceLogs.max = time.Second
 	shipped := &instanceLinesSink{}
 	shipped.bind(n)
 	return n, shipped
@@ -130,7 +130,7 @@ func TestDrainShipsTheLastLinesOfAContainerThatExitedUnfollowed(t *testing.T) {
 	driver.final = strings.Join(lines, "\n") + "\n"
 	n, shipped := newDrainTestNode(t, driver)
 
-	n.drainInstanceLogs(t.Context(), "inst-quick-exit", true)()
+	n.logWork().drainInstanceLogs(t.Context(), "inst-quick-exit", true)()
 
 	got := shipped.text()
 	if len(got) != finalLogLines-1 {
@@ -159,7 +159,7 @@ func TestDrainShipsNothingForAContainerTheRemovalStopped(t *testing.T) {
 	driver := &drainTestDriver{final: "already shipped by an earlier agent\n"}
 	n, shipped := newDrainTestNode(t, driver)
 
-	n.drainInstanceLogs(t.Context(), "inst-asleep", false)()
+	n.logWork().drainInstanceLogs(t.Context(), "inst-asleep", false)()
 
 	if got := shipped.text(); len(got) != 0 {
 		t.Fatalf("shipped %q for a container the removal stopped", got)
@@ -175,11 +175,11 @@ func TestDrainShipsNothingForAContainerTheRemovalStopped(t *testing.T) {
 func TestDrainDoesNotReshipAContainerAFollowerStreamed(t *testing.T) {
 	driver := &drainTestDriver{followEOF: "starting\ncrashed\n", final: "starting\ncrashed\n"}
 	n, shipped := newDrainTestNode(t, driver)
-	f := n.instanceLogs.start(t.Context(), "inst-streamed")
-	n.followOne(f.ctx, "inst-streamed", f)
+	f := n.logs.instanceLogs.start(t.Context(), "inst-streamed")
+	n.logWork().followOne(f.ctx, "inst-streamed", f)
 	shipped.waitFor(t, "starting", "crashed")
 
-	n.drainInstanceLogs(t.Context(), "inst-streamed", true)()
+	n.logWork().drainInstanceLogs(t.Context(), "inst-streamed", true)()
 
 	shipped.waitFor(t, "starting", "crashed")
 	if _, tails := driver.counts(); len(tails) != 0 {
@@ -196,10 +196,10 @@ func TestDrainLetsTheFollowerShipWhatIsLeft(t *testing.T) {
 	n, shipped := newDrainTestNode(t, driver)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go n.runLogShipper(ctx, 10*time.Millisecond, logShipperDeps{
+	go n.logWork().runLogShipper(ctx, 10*time.Millisecond, logShipperDeps{
 		running: func() []string { return []string{"inst-followed"} },
 		follow: func(uuid string, f *logFollower) {
-			go n.followOne(f.ctx, uuid, f)
+			go n.logWork().followOne(f.ctx, uuid, f)
 		},
 	})
 	waitForFollows(t, driver, 1)
@@ -207,7 +207,7 @@ func TestDrainLetsTheFollowerShipWhatIsLeft(t *testing.T) {
 	driver.write(t, "serving")
 
 	drained := make(chan func())
-	go func() { drained <- n.drainInstanceLogs(t.Context(), "inst-followed", false) }()
+	go func() { drained <- n.logWork().drainInstanceLogs(t.Context(), "inst-followed", false) }()
 	// Lines written once the container stopped, before the stream went quiet.
 	time.Sleep(10 * time.Millisecond)
 	driver.write(t, "shutting down", "server stopped")
@@ -234,9 +234,9 @@ func TestDrainLetsTheFollowerShipWhatIsLeft(t *testing.T) {
 func TestDrainOfAChattyContainerIsBounded(t *testing.T) {
 	driver := &drainTestDriver{}
 	n, _ := newDrainTestNode(t, driver)
-	n.instanceLogs.max = 200 * time.Millisecond
-	f := n.instanceLogs.start(t.Context(), "inst-chatty")
-	go n.followOne(f.ctx, "inst-chatty", f)
+	n.logs.instanceLogs.max = 200 * time.Millisecond
+	f := n.logs.instanceLogs.start(t.Context(), "inst-chatty")
+	go n.logWork().followOne(f.ctx, "inst-chatty", f)
 	waitForFollows(t, driver, 1)
 	waitStreamed(t, n, "inst-chatty")
 	stop := make(chan struct{})
@@ -258,7 +258,7 @@ func TestDrainOfAChattyContainerIsBounded(t *testing.T) {
 	}()
 
 	start := time.Now()
-	n.drainInstanceLogs(t.Context(), "inst-chatty", false)()
+	n.logWork().drainInstanceLogs(t.Context(), "inst-chatty", false)()
 	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("drain took %v, want it bounded by the drain maximum", took)
 	}
@@ -275,9 +275,9 @@ func TestDrainReadsTheTailWhenTheFollowerHadNoStreamYet(t *testing.T) {
 	driver := &drainTestDriver{final: "engine boot\nfatal startup detail\n"}
 	n, shipped := newDrainTestNode(t, driver)
 	// The follower was registered but has not opened a stream.
-	f := n.instanceLogs.start(t.Context(), "inst-waiting")
+	f := n.logs.instanceLogs.start(t.Context(), "inst-waiting")
 
-	n.drainInstanceLogs(t.Context(), "inst-waiting", true)()
+	n.logWork().drainInstanceLogs(t.Context(), "inst-waiting", true)()
 
 	select {
 	case <-f.ctx.Done():
@@ -304,10 +304,10 @@ func waitStreamed(t *testing.T, n *NodeRuntime, uuid string) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		n.instanceLogs.mu.Lock()
-		rec := n.instanceLogs.byID[uuid]
+		n.logs.instanceLogs.mu.Lock()
+		rec := n.logs.instanceLogs.byID[uuid]
 		streamed := rec != nil && rec.streamed
-		n.instanceLogs.mu.Unlock()
+		n.logs.instanceLogs.mu.Unlock()
 		if streamed {
 			return
 		}
@@ -324,10 +324,10 @@ func TestFollowerShipsTheFinalProgressFrame(t *testing.T) {
 	n, shipped := newDrainTestNode(t, driver)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go n.runLogShipper(ctx, 10*time.Millisecond, logShipperDeps{
+	go n.logWork().runLogShipper(ctx, 10*time.Millisecond, logShipperDeps{
 		running: func() []string { return []string{"inst-vllm"} },
 		follow: func(uuid string, f *logFollower) {
-			go n.followOne(f.ctx, uuid, f)
+			go n.logWork().followOne(f.ctx, uuid, f)
 		},
 	})
 	waitForFollows(t, driver, 1)

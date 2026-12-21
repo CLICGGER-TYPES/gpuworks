@@ -117,20 +117,20 @@ func TestTheRecheckOfADeniedSocketTurnsIntoRestartPending(t *testing.T) {
 	n.engine.SetDesiredFull(ctx, nil)
 	waitIdle(t, n)
 
-	n.recheckRuntimeFallback(ctx)
+	n.runtimeWork().recheckRuntimeFallback(ctx)
 	from, reason, socket := n.RuntimeFallback()
 	if from != "docker" || reason != proto.RuntimeFallbackSocketPermissionDenied || socket == nil || socket.Account != "gpusvc" || socket.RestartPending {
 		t.Fatalf("fallback = %q/%q/%+v, want docker/%s for gpusvc, no restart pending", from, reason, socket, proto.RuntimeFallbackSocketPermissionDenied)
 	}
 	for range 3 {
-		n.recheckRuntimeFallback(ctx)
+		n.runtimeWork().recheckRuntimeFallback(ctx)
 	}
 	if got := strings.Count(logs.String(), "passed over"); got != 1 {
 		t.Fatalf("%d passed-over lines for one change of finding, want 1:\n%s", got, logs.String())
 	}
 
 	setListed(fmt.Sprintf("uid=51001(gpusvc) gid=51001(gpusvc) groups=51001(gpusvc),%d(docker)", gid))
-	n.recheckRuntimeFallback(ctx)
+	n.runtimeWork().recheckRuntimeFallback(ctx)
 	if _, _, socket := n.RuntimeFallback(); socket == nil || !socket.RestartPending {
 		t.Fatalf("socket = %+v after gpasswd, want restart pending", socket)
 	}

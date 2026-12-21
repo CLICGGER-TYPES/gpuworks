@@ -47,16 +47,21 @@ type runtimeGPUChecker interface {
 // detecting shells out to the vendor's tooling, and on a node whose driver
 // is wedged that call is one of the slow ones.
 func (n *NodeRuntime) RuntimeGPU(ctx context.Context) (plugin, blocked string) {
-	driver := n.runtimeDriver()
+	return n.runtimeWork().runtimeGPU(ctx)
+}
+
+func (r *nodeRuntimeControl) runtimeGPU(ctx context.Context) (plugin, blocked string) {
+	driver := r.deps.driver()
 	if driver == nil {
 		// No runtime at all: the code for why the one it was told to use did
 		// not come up, if it was told one (runtime_missing.go, ADR 0097).
-		return "", n.runtimeChoice.missingRuntime().code
+		return "", r.choice.missingRuntime().code
 	}
-	if n.prober == nil {
+	prober := r.deps.prober()
+	if prober == nil {
 		return "", ""
 	}
-	info := runtime.DetectPlugin(ctx, n.prober, driver.Name())
+	info := runtime.DetectPlugin(ctx, prober, driver.Name())
 	switch {
 	case !info.Installed:
 	case info.Version != "":
@@ -64,7 +69,7 @@ func (n *NodeRuntime) RuntimeGPU(ctx context.Context) (plugin, blocked string) {
 	default:
 		plugin = info.Name
 	}
-	return plugin, n.runtimeGPUBlocked(ctx, driver, info)
+	return plugin, r.runtimeGPUBlocked(ctx, driver, info)
 }
 
 // runtimeGPUVerdict is the last verdict a daemon actually gave. A daemon
@@ -91,15 +96,15 @@ func (v *runtimeGPUVerdict) get() string {
 }
 
 // runtimeGPUBlocked is the verdict half of RuntimeGPU.
-func (n *NodeRuntime) runtimeGPUBlocked(ctx context.Context, driver runtime.Driver, info runtime.PluginInfo) string {
-	blocked, answered := judgeRuntimeGPU(ctx, n.log, n.prober, driver, info)
+func (r *nodeRuntimeControl) runtimeGPUBlocked(ctx context.Context, driver runtime.Driver, info runtime.PluginInfo) string {
+	blocked, answered := judgeRuntimeGPU(ctx, r.deps.log(), r.deps.prober(), driver, info)
 	if !answered {
-		last := n.runtimeGPU.get()
-		n.log.Info("container runtime could not be asked about GPU support; keeping the last answer",
+		last := r.gpu.get()
+		r.deps.log().Info("container runtime could not be asked about GPU support; keeping the last answer",
 			"runtime", driver.Name(), "last", last)
 		return last
 	}
-	return n.runtimeGPU.set(blocked)
+	return r.gpu.set(blocked)
 }
 
 // judgeRuntimeGPU says why driver cannot give a container the prober's

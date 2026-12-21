@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/agent/engine"
 	"gpuworks.ai/gpuworks/internal/agent/modelscan"
 	"gpuworks.ai/gpuworks/internal/agent/storagemount"
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -114,28 +115,25 @@ func (n *NodeRuntime) storageWork() *storageRuntime { return n.storage }
 
 // mountBusy reports whether a running instance mounts something under path,
 // so a storage is never unmounted from under a live container.
-func (n *NodeRuntime) mountBusy(path string) bool {
-	if n.engine == nil {
-		return false
-	}
-	clean := filepath.Clean(path)
-	for _, spec := range n.engine.RunningSpecs() {
-		if spec.ModelPath != "" && pathWithin(clean, filepath.Clean(spec.ModelPath)) {
-			return true
+func mountBusy(eng func() *engine.Engine) func(string) bool {
+	return func(path string) bool {
+		e := eng()
+		if e == nil {
+			return false
 		}
-		for _, mount := range spec.Mounts {
-			if mount.Source != "" && pathWithin(clean, filepath.Clean(mount.Source)) {
+		clean := filepath.Clean(path)
+		for _, spec := range e.RunningSpecs() {
+			if spec.ModelPath != "" && pathWithin(clean, filepath.Clean(spec.ModelPath)) {
 				return true
 			}
+			for _, mount := range spec.Mounts {
+				if mount.Source != "" && pathWithin(clean, filepath.Clean(mount.Source)) {
+					return true
+				}
+			}
 		}
+		return false
 	}
-	return false
-}
-
-// applyStorages records the server's storage list and wakes the background
-// loop. A nil list is a server that predates storages: nothing changes.
-func (n *NodeRuntime) applyStorages(tasks []proto.StorageTask) {
-	n.storageWork().apply(tasks)
 }
 
 func (s *storageRuntime) apply(tasks []proto.StorageTask) {
@@ -186,11 +184,10 @@ func (s *storageRuntime) poke(force bool) {
 	}
 }
 
-// runStorages is the background loop: check on every trigger and every
+// run is the background loop: check on every trigger and every
 // storageHealthInterval, report changes, keep heartbeats fresh and retry the
 // model-file tasks that were waiting for a storage.
-func (n *NodeRuntime) runStorages(ctx context.Context) {
-	s := n.storageWork()
+func (s *storageRuntime) run(ctx context.Context, emit func(string, any), retry func(context.Context, proto.ModelFileTask)) {
 	if s == nil {
 		return
 	}
@@ -204,26 +201,28 @@ func (n *NodeRuntime) runStorages(ctx context.Context) {
 		case force = <-s.pokes():
 		case <-ticker.C:
 		}
-		n.checkStorages(ctx, force)
+		s.checkAndDispatch(ctx, force, emit, retry)
 	}
 }
 
 // pokes is where the background loop hears a poke.
 func (s *storageRuntime) pokes() <-chan bool { return s.trigger }
 
-func (n *NodeRuntime) checkStorages(ctx context.Context, force bool) {
-	s := n.storageWork()
+func (s *storageRuntime) checkAndDispatch(ctx context.Context, force bool, emit func(string, any), retry func(context.Context, proto.ModelFileTask)) {
+	if s == nil {
+		return
+	}
 	report, changed, waiting, known := s.check(ctx, force)
 	if !known {
 		return
 	}
 	if changed {
-		n.emit(proto.TStatusStorage, proto.StorageStatusReport{Storages: report})
+		emit(proto.TStatusStorage, proto.StorageStatusReport{Storages: report})
 	}
 	s.refreshHeartbeats()
 	s.sweepIncomingOnce()
 	for _, task := range waiting {
-		n.retryParkedModelFile(ctx, task)
+		retry(ctx, task)
 	}
 }
 
@@ -323,18 +322,10 @@ func storageSpec(task proto.StorageTask) storagemount.Spec {
 		Export: task.Export, MountOptions: task.MountOptions, Existing: task.Existing, CachePath: task.CachePath}
 }
 
-// storageRoot is the directory a model-file task's RelPath is relative to,
-// and whether the storage is usable for it now. A storage that is ready but
-// read-only here can never take the write, which is an error rather than a
-// wait.
-func (n *NodeRuntime) storageRoot(task proto.ModelFileTask) (string, bool, error) {
-	if task.StorageID == 0 || n.storageWork() == nil {
-		return n.ModelsRoot(), true, nil
-	}
-	return n.storageWork().root(task)
-}
-
-// root is storageRoot for a task on one of the storages.
+// root is the directory a model-file task's RelPath is relative to on one of
+// the configured storages, and whether the storage is usable for it now. A
+// storage that is ready but read-only here can never take the write, which is
+// an error rather than a wait.
 func (s *storageRuntime) root(task proto.ModelFileTask) (string, bool, error) {
 	s.mu.RLock()
 	storageTask, ok := s.tasks[task.StorageID]
@@ -366,70 +357,15 @@ func (s *storageRuntime) root(task proto.ModelFileTask) (string, bool, error) {
 	}
 }
 
-// storageDo runs a filesystem access under a storage through the mount
-// manager's guard: bounded by timeout, and at most one call in flight per
-// (storage, op), so a hung NFS mount costs one blocked goroutine rather than
-// one per caller. It returns storagemount.ErrUnresponsive when the call did not
-// finish or an earlier one still has not.
-func (n *NodeRuntime) storageDo(storageID uint, op string, timeout time.Duration, fn func() error) error {
-	return n.storageWork().do(storageID, op, timeout, fn)
-}
-
-// do is storageDo; without storage support fn runs unguarded.
+// do runs a filesystem access under a storage through the mount manager's
+// guard: bounded by timeout, and at most one call in flight per (storage, op),
+// so a hung NFS mount costs one blocked goroutine rather than one per caller.
+// Without storage support fn runs unguarded.
 func (s *storageRuntime) do(storageID uint, op string, timeout time.Duration, fn func() error) error {
 	if s == nil {
 		return fn()
 	}
 	return s.manager.Do(storageID, op, timeout, fn)
-}
-
-// waitForStorage parks a task until its storage is ready and asks for a check
-// now; the check retries it.
-func (n *NodeRuntime) waitForStorage(task proto.ModelFileTask, retry bool) {
-	if n.parkStorageModelFile(task, retry) {
-		n.storageWork().poke(false)
-	}
-}
-
-// dropWaitingUnder forgets the parked tasks whose target is, or lies below or
-// above, a directory that was evicted.
-func (n *NodeRuntime) dropWaitingUnder(target string) {
-	if n.storageWork() == nil {
-		return
-	}
-	for _, task := range n.parkedModelFiles() {
-		root, _, err := n.storageRoot(task)
-		if err != nil {
-			continue
-		}
-		abs, err := resolveStorageTarget(root, taskTarget(task))
-		if err == nil && (pathWithin(target, abs) || pathWithin(abs, target)) {
-			// Only the task that was inspected: a newer task parked for the key
-			// meanwhile is not the one that was found under the directory.
-			n.dropParkedModelFile(task)
-		}
-	}
-}
-
-// pruneWaiting drops the parked tasks a full desired state no longer lists.
-func (n *NodeRuntime) pruneWaiting(desired []proto.ModelFileTask) {
-	listed := make(map[string]bool, len(desired))
-	for _, task := range desired {
-		listed[task.Key] = true
-	}
-	n.dlMu.Lock()
-	for key := range n.stoppedCopies {
-		if !listed[key] {
-			delete(n.stoppedCopies, key)
-		}
-	}
-	for key, active := range n.downloading {
-		if active.copy && !listed[key] {
-			active.cancel()
-		}
-	}
-	n.dlMu.Unlock()
-	n.storageWork().pruneParked(listed)
 }
 
 // pruneParked drops the parked tasks whose key is not listed.
@@ -451,14 +387,8 @@ func (s *storageRuntime) pruneParked(listed map[string]bool) {
 	}
 }
 
-// storageRoots lists every directory model files may be written to or removed
-// from on this node: the models root, local storages and node caches. A
-// shared storage's own files are removed through storage.remove instead.
-func (n *NodeRuntime) storageRoots() []string {
-	return append([]string{filepath.Clean(n.ModelsRoot())}, n.storageWork().roots()...)
-}
-
-// roots is storageRoots without the models root.
+// roots lists local storage roots and node cache directories (without the
+// models root).
 func (s *storageRuntime) roots() []string {
 	if s == nil {
 		return nil
@@ -502,13 +432,9 @@ func (s *storageRuntime) readyMount(storageID uint) (string, storagemount.Status
 	return storageSpec(task).Path, status, nil
 }
 
-// storagePathUsage reports the last known capacity of each storage on this
-// node without touching the filesystems again (a hung NFS mount must not stall
-// the node status report).
-func (n *NodeRuntime) storagePathUsage() []proto.PathUsage {
-	return n.storageWork().pathUsage()
-}
-
+// pathUsage reports the last known capacity of each storage on this node
+// without touching the filesystems again (a hung NFS mount must not stall the
+// node status report).
 func (s *storageRuntime) pathUsage() []proto.PathUsage {
 	if s == nil {
 		return nil
@@ -577,13 +503,7 @@ func defaultStorageTimeouts() storageTimeouts {
 	}
 }
 
-// storageTimeouts are the runtime's limits, the defaults when it has no
-// storage support.
-func (n *NodeRuntime) storageTimeouts() storageTimeouts {
-	return n.storageWork().limits()
-}
-
-// limits is storageTimeouts.
+// limits returns the runtime's timeouts, or defaults when storage support is absent.
 func (s *storageRuntime) limits() storageTimeouts {
 	if s == nil {
 		return defaultStorageTimeouts()

@@ -45,13 +45,13 @@ func TestNoNodeLogsStartsNoJournalctl(t *testing.T) {
 	record := shadowJournalctl(t)
 	run := func(source NodeLogSource) {
 		n := newNodeRuntime(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, t.TempDir(), "none", metricsOnlyProber{}, nil)
-		n.journal = source
-		if n.journal == nil {
-			n.journal = journald{}
+		n.logs.journal = source
+		if n.logs.journal == nil {
+			n.logs.journal = journald{}
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 		defer cancel()
-		n.shipNodeLogs(ctx)
+		n.logWork().shipNodeLogs(ctx)
 	}
 
 	run(NoNodeLogs)

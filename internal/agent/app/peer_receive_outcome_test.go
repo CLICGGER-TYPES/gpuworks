@@ -114,11 +114,10 @@ func refusalCode(t *testing.T, err error) string {
 func TestPeerListenRefusalsCarryTheirCode(t *testing.T) {
 	t.Run("model over the transfer limit", func(t *testing.T) {
 		node := &NodeRuntime{
-			log: slog.New(slog.NewTextHandler(io.Discard, nil)), modelsDir: t.TempDir(),
-			modelSyncs: map[string]*activeModelSync{}, progress: newProgressGate(),
+			log: slog.New(slog.NewTextHandler(io.Discard, nil)), shared: nodeShared{modelsDir: t.TempDir()}, link: nodeLink{progress: newProgressGate()},
 		}
 		node.Bind(func(string, any) error { return nil })
-		_, err := node.rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{
+		_, err := node.modelWork().rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{
 			Key: "1", TransferID: "big", TargetPath: "model", Token: "secret", BindIP: "127.0.0.1", ExpectedFileBytes: modelArchiveHardLimit,
 		}))
 		if got := refusalCode(t, err); got != proto.ErrorPeerArchiveTooLarge {
@@ -127,7 +126,7 @@ func TestPeerListenRefusalsCarryTheirCode(t *testing.T) {
 	})
 	t.Run("model into a storage this node does not have", func(t *testing.T) {
 		r := newStorageTestRuntime(t)
-		_, err := r.rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{
+		_, err := r.modelWork().rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{
 			Key: "f1", StorageID: 9, TransferID: "peer-1", TargetPath: "Qwen/a", Token: "secret", BindIP: "127.0.0.1",
 		}))
 		if got := refusalCode(t, err); got != proto.ErrorPeerTargetStorageUnavailable {
@@ -135,8 +134,8 @@ func TestPeerListenRefusalsCarryTheirCode(t *testing.T) {
 		}
 	})
 	t.Run("model with incomplete parameters", func(t *testing.T) {
-		node := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), modelsDir: t.TempDir(), modelSyncs: map[string]*activeModelSync{}}
-		_, err := node.rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{Key: "1"}))
+		node := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), shared: nodeShared{modelsDir: t.TempDir()}}
+		_, err := node.modelWork().rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{Key: "1"}))
 		if got := refusalCode(t, err); got != proto.ErrorPeerTransferFailed {
 			t.Fatalf("code = %q", got)
 		}
@@ -182,8 +181,7 @@ func TestAPeerModelCopyThatFailsReportsWhy(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			node := &NodeRuntime{
-				log: slog.New(slog.NewTextHandler(io.Discard, nil)), modelsDir: t.TempDir(),
-				modelSyncs: map[string]*activeModelSync{}, progress: newProgressGate(),
+				log: slog.New(slog.NewTextHandler(io.Discard, nil)), shared: nodeShared{modelsDir: t.TempDir()}, link: nodeLink{progress: newProgressGate()},
 			}
 			statuses := make(chan proto.ModelFileStatus, 64)
 			node.Bind(func(kind string, data any) error {
@@ -192,7 +190,7 @@ func TestAPeerModelCopyThatFailsReportsWhy(t *testing.T) {
 				}
 				return nil
 			})
-			raw, err := node.rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{
+			raw, err := node.modelWork().rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{
 				Key: "1", TransferID: "copy-1", TargetPath: "org/model", Token: "secret", BindIP: "127.0.0.1",
 			}))
 			if err != nil {
@@ -247,7 +245,7 @@ func TestAPeerImageCopyThatFailsReportsWhy(t *testing.T) {
 			}
 			node := NewNodeRuntime(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError})), driver, t.TempDir()+"/models")
 			statuses := make(chan proto.ImageNodeStatus, 64)
-			node.send = func(kind string, data any) error {
+			node.link.send = func(kind string, data any) error {
 				if kind == proto.TStatusImageNode {
 					statuses <- data.(proto.ImageNodeStatus)
 				}
@@ -291,7 +289,7 @@ func TestAnExpiredImageReceiverReportsInterrupted(t *testing.T) {
 	const ref = "example/peer:expired"
 	node := NewNodeRuntime(slog.New(slog.NewTextHandler(io.Discard, nil)), recording.New(t.TempDir()+"/spec.json"), t.TempDir()+"/models")
 	var statuses []proto.ImageNodeStatus
-	node.send = func(kind string, data any) error {
+	node.link.send = func(kind string, data any) error {
 		if kind == proto.TStatusImageNode {
 			statuses = append(statuses, data.(proto.ImageNodeStatus))
 		}

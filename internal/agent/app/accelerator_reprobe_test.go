@@ -76,7 +76,7 @@ func TestWatchForLateAcceleratorRestartsOnceTheToolAnswers(t *testing.T) {
 		return &fakeLateProber{vendor: "nvidia", available: n >= 3}
 	}
 	done := make(chan struct{})
-	go func() { n.watchForLateAccelerator(ctx, redetect, ticks); close(done) }()
+	go func() { n.cardWork().watchForLateAccelerator(ctx, redetect, ticks); close(done) }()
 
 	tickN(t, ticks, 2)
 	time.Sleep(20 * time.Millisecond)
@@ -108,7 +108,7 @@ func TestWatchForLateAcceleratorNeverAppearingDoesNotBusyLoop(t *testing.T) {
 		return &fakeLateProber{vendor: "", available: false}
 	}
 	done := make(chan struct{})
-	go func() { n.watchForLateAccelerator(ctx, redetect, ticks); close(done) }()
+	go func() { n.cardWork().watchForLateAccelerator(ctx, redetect, ticks); close(done) }()
 
 	tickN(t, ticks, 5)
 	time.Sleep(20 * time.Millisecond)
@@ -156,7 +156,7 @@ func TestWatchForLateAcceleratorToleratesAFlickeringTool(t *testing.T) {
 			}
 			close(done)
 		}()
-		n.watchForLateAccelerator(ctx, redetect, ticks)
+		n.cardWork().watchForLateAccelerator(ctx, redetect, ticks)
 	}()
 
 	tickN(t, ticks, len(sequence))
@@ -183,7 +183,7 @@ func TestWatchForLateAcceleratorDefersWhileTheNodeIsBusy(t *testing.T) {
 	ticks := make(chan time.Time)
 	redetect := func() gpu.Prober { return &fakeLateProber{vendor: "nvidia", available: true} }
 	done := make(chan struct{})
-	go func() { n.watchForLateAccelerator(ctx, redetect, ticks); close(done) }()
+	go func() { n.cardWork().watchForLateAccelerator(ctx, redetect, ticks); close(done) }()
 
 	tickN(t, ticks, 3)
 	time.Sleep(20 * time.Millisecond)
@@ -215,7 +215,7 @@ func TestWatchForLateAcceleratorRetriesAfterAFailedRestart(t *testing.T) {
 	ticks := make(chan time.Time)
 	redetect := func() gpu.Prober { return &fakeLateProber{vendor: "nvidia", available: true} }
 	done := make(chan struct{})
-	go func() { n.watchForLateAccelerator(ctx, redetect, ticks); close(done) }()
+	go func() { n.cardWork().watchForLateAccelerator(ctx, redetect, ticks); close(done) }()
 
 	tickN(t, ticks, 1)
 	probe.wait(t)

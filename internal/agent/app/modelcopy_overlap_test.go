@@ -28,12 +28,12 @@ func startBlockedModelWriter(t *testing.T, r *storageTestRuntime, key, target st
 	t.Helper()
 	started, release := make(chan struct{}), make(chan struct{})
 	run := func(context.Context) { close(started); <-release }
-	r.dlMu.Lock()
+	r.modelWork().dlMu.Lock()
 	transferID := ""
 	if copyWriter {
 		transferID = "owner-transfer"
 	}
-	r.startTransferLocked(context.Background(), key, target, copyWriter, transferID, run)
+	r.modelWork().startTransferLocked(context.Background(), key, target, copyWriter, transferID, run)
 	select {
 	case <-started:
 	case <-time.After(5 * time.Second):
@@ -42,10 +42,10 @@ func startBlockedModelWriter(t *testing.T, r *storageTestRuntime, key, target st
 	}
 
 	writer := &blockedModelWriter{release: release}
-	r.dlMu.Lock()
-	writer.active = r.downloading[key]
+	r.modelWork().dlMu.Lock()
+	writer.active = r.modelWork().downloading[key]
 	if writer.active == nil {
-		r.dlMu.Unlock()
+		r.modelWork().dlMu.Unlock()
 		close(release)
 		t.Fatal("owner is not registered")
 	}
@@ -54,7 +54,7 @@ func startBlockedModelWriter(t *testing.T, r *storageTestRuntime, key, target st
 		writer.cancels.Add(1)
 		cancel()
 	}
-	r.dlMu.Unlock()
+	r.modelWork().dlMu.Unlock()
 	t.Cleanup(func() { writer.finish(t) })
 	return writer
 }
@@ -75,7 +75,7 @@ func reconcileModelFileWithoutBlocking(t *testing.T, r *storageTestRuntime, task
 	defer cancel()
 	returned := make(chan struct{})
 	go func() {
-		r.reconcileModelFile(ctx, task)
+		r.modelWork().reconcileModelFile(ctx, task)
 		close(returned)
 	}()
 	select {
@@ -93,10 +93,10 @@ func reconcileModelFileWithoutBlocking(t *testing.T, r *storageTestRuntime, task
 
 func assertOnlyModelWriter(t *testing.T, r *storageTestRuntime, key string) {
 	t.Helper()
-	r.dlMu.Lock()
-	defer r.dlMu.Unlock()
-	if len(r.downloading) != 1 || r.downloading[key] == nil {
-		t.Fatalf("active writers = %v, want only %q", r.downloading, key)
+	r.modelWork().dlMu.Lock()
+	defer r.modelWork().dlMu.Unlock()
+	if len(r.modelWork().downloading) != 1 || r.modelWork().downloading[key] == nil {
+		t.Fatalf("active writers = %v, want only %q", r.modelWork().downloading, key)
 	}
 }
 
@@ -188,7 +188,7 @@ func TestContenderRegistrationCannotMissOwnerWake(t *testing.T) {
 			original := parkWriterModelFileForTask
 			atPark, allowPark := make(chan struct{}), make(chan struct{})
 			var parkOnce, allowOnce sync.Once
-			parkWriterModelFileForTask = func(n *NodeRuntime, parked proto.ModelFileTask, retry bool) bool {
+			parkWriterModelFileForTask = func(n *nodeModels, parked proto.ModelFileTask, retry bool) bool {
 				if parked.Key != task.Key {
 					return original(n, parked, retry)
 				}
@@ -203,7 +203,7 @@ func TestContenderRegistrationCannotMissOwnerWake(t *testing.T) {
 			})
 			reconciled := make(chan struct{})
 			go func() {
-				r.reconcileModelFile(context.Background(), task)
+				r.modelWork().reconcileModelFile(context.Background(), task)
 				close(reconciled)
 			}()
 			select {
@@ -215,9 +215,9 @@ func TestContenderRegistrationCannotMissOwnerWake(t *testing.T) {
 			// If registration released dlMu, finish the owner and its empty wake
 			// before letting the contender park. Atomic registration instead keeps
 			// the owner blocked until the contender is visible to that wake.
-			ownerCanFinishFirst := r.dlMu.TryLock()
+			ownerCanFinishFirst := r.modelWork().dlMu.TryLock()
 			if ownerCanFinishFirst {
-				r.dlMu.Unlock()
+				r.modelWork().dlMu.Unlock()
 			}
 			ownerDone := make(chan struct{})
 			go func() {
@@ -251,9 +251,9 @@ func TestContenderRegistrationCannotMissOwnerWake(t *testing.T) {
 			if err != nil || string(data) != "weights" {
 				t.Fatalf("contender contents = %q, err=%v", data, err)
 			}
-			r.dlMu.Lock()
-			active := r.downloading[task.Key]
-			r.dlMu.Unlock()
+			r.modelWork().dlMu.Lock()
+			active := r.modelWork().downloading[task.Key]
+			r.modelWork().dlMu.Unlock()
 			if active != nil {
 				select {
 				case <-active.done:
@@ -308,7 +308,7 @@ func TestReconcileParksOverlappingWriters(t *testing.T) {
 				if got := r.fileStatusCount(task.Key); got != 0 {
 					t.Fatalf("contender reported %d statuses without a writer", got)
 				}
-				r.dropWaiting(task.Key)
+				r.storageWork().drop(task.Key)
 			})
 		}
 	}
@@ -404,9 +404,9 @@ func TestCopyConcurrencyLimitParksAdditionalWriter(t *testing.T) {
 
 	reconcileModelFileWithoutBlocking(t, r, task)
 
-	r.dlMu.Lock()
-	active := len(r.downloading)
-	r.dlMu.Unlock()
+	r.modelWork().dlMu.Lock()
+	active := len(r.modelWork().downloading)
+	r.modelWork().dlMu.Unlock()
 	if active != maxConcurrentModelCopies {
 		t.Fatalf("active writers = %d, want copy limit %d", active, maxConcurrentModelCopies)
 	}
@@ -461,7 +461,7 @@ func TestStaleStorageRetryCannotCancelNewCopyTransfer(t *testing.T) {
 	task.TransferID = "B1"
 	task.RateLimitKBs = 128
 	owner := startBlockedModelWriter(t, r, "owner", filepath.Join(root, "owner"), true)
-	r.reconcileModelFile(context.Background(), task)
+	r.modelWork().reconcileModelFile(context.Background(), task)
 	assertModelTaskParked(t, r, task.Key)
 	r.storage.mu.RLock()
 	b1 := r.storage.writerWaiting[task.Key]
@@ -478,13 +478,13 @@ func TestStaleStorageRetryCannotCancelNewCopyTransfer(t *testing.T) {
 	task.SourceID = "org/b2"
 	task.TransferID = "B2"
 	task.RateLimitKBs = 64
-	r.reconcileModelFile(context.Background(), task)
+	r.modelWork().reconcileModelFile(context.Background(), task)
 	var b2Active *modelDownload
 	var b2Cancels atomic.Int64
 	deadline := time.Now().Add(10 * time.Second)
 	for b2Active == nil {
-		r.dlMu.Lock()
-		active := r.downloading[task.Key]
+		r.modelWork().dlMu.Lock()
+		active := r.modelWork().downloading[task.Key]
 		if active != nil && active.transferID == "B2" {
 			b2Active = active
 			cancelB2 := b2Active.cancel
@@ -493,7 +493,7 @@ func TestStaleStorageRetryCannotCancelNewCopyTransfer(t *testing.T) {
 				cancelB2()
 			}
 		}
-		r.dlMu.Unlock()
+		r.modelWork().dlMu.Unlock()
 		if b2Active == nil {
 			if time.Now().After(deadline) {
 				t.Fatal("B2 did not start after B1 returned")
@@ -504,16 +504,16 @@ func TestStaleStorageRetryCannotCancelNewCopyTransfer(t *testing.T) {
 
 	// A storage check took its snapshot of B1 before B2 replaced it. By the time
 	// the retry runs, nothing is parked for the key, so B1 has no standing.
-	r.retryParkedModelFile(context.Background(), b1)
+	r.modelWork().retryParkedModelFile(context.Background(), b1)
 	r.checkStorages(context.Background(), true)
 
 	if got := b2Cancels.Load(); got != 0 {
 		t.Fatalf("stale B1 canceled B2 %d times", got)
 	}
-	r.dlMu.Lock()
-	active := r.downloading[task.Key]
-	activeCount := len(r.downloading)
-	r.dlMu.Unlock()
+	r.modelWork().dlMu.Lock()
+	active := r.modelWork().downloading[task.Key]
+	activeCount := len(r.modelWork().downloading)
+	r.modelWork().dlMu.Unlock()
 	if active != b2Active || activeCount != 1 {
 		t.Fatalf("stale B1 replaced B2: active=%p want=%p count=%d", active, b2Active, activeCount)
 	}
@@ -553,7 +553,7 @@ func TestWriterWakeStillRequiresNonZeroStorageReady(t *testing.T) {
 	task := modelWriterTask("contender", "org/model", proto.ModelAcquireCopy, source, "")
 	task.StorageID = 2
 	owner := startBlockedModelWriter(t, r, "owner", filepath.Join(shared, "org"), true)
-	r.reconcileModelFile(context.Background(), task)
+	r.modelWork().reconcileModelFile(context.Background(), task)
 	assertModelTaskParked(t, r, task.Key)
 
 	r.storage.mu.Lock()
@@ -577,9 +577,9 @@ func TestWriterWakeStillRequiresNonZeroStorageReady(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	r.dlMu.Lock()
-	active := len(r.downloading)
-	r.dlMu.Unlock()
+	r.modelWork().dlMu.Lock()
+	active := len(r.modelWork().downloading)
+	r.modelWork().dlMu.Unlock()
 	if active != 0 || r.fileStatusCount(task.Key) != 0 {
 		t.Fatalf("non-ready task started a writer: active=%d statuses=%d", active, r.fileStatusCount(task.Key))
 	}

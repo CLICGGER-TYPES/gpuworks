@@ -107,14 +107,14 @@ func nodeLogUnits(vendor string) []string {
 
 // shipNodeLogs follows node infrastructure logs for the agent's lifetime
 // (nodeLogFollower).
-func (n *NodeRuntime) shipNodeLogs(ctx context.Context) {
+func (l *nodeLogs) shipNodeLogs(ctx context.Context) {
 	// An agent that does not stand for its machine has no node log: there
 	// is nothing to follow and no position to keep.
-	if n.journal == nil || n.journal == NoNodeLogs {
+	if l.journal == nil || l.journal == NoNodeLogs {
 		return
 	}
-	f := &nodeLogFollower{source: n.journal, units: nodeLogUnits(n.prober.Vendor()), log: n.log, ship: n.followNodeLogs,
-		positionFile: filepath.Join(n.stateDir, nodeLogPositionFile)}
+	f := &nodeLogFollower{source: l.journal, units: nodeLogUnits(l.deps.prober().Vendor()), log: l.deps.log(), ship: l.followNodeLogs,
+		positionFile: filepath.Join(l.deps.stateDir(), nodeLogPositionFile)}
 	f.run(ctx)
 }
 
@@ -122,7 +122,7 @@ func (n *NodeRuntime) shipNodeLogs(ctx context.Context) {
 // per-minute rate cap, and node-source batches. It reports how the stream
 // ended, and calls lasting (when set) once the stream has stayed open for
 // lastingAfter and shipped (when set) after each batch it hands on.
-func (n *NodeRuntime) followNodeLogs(ctx context.Context, rc io.ReadCloser, lastingAfter time.Duration, lasting, shipped func()) (end nodeLogStreamEnd) {
+func (l *nodeLogs) followNodeLogs(ctx context.Context, rc io.ReadCloser, lastingAfter time.Duration, lasting, shipped func()) (end nodeLogStreamEnd) {
 	defer rc.Close()
 	sc := logtext.NewScanner(rc)
 
@@ -163,7 +163,7 @@ func (n *NodeRuntime) followNodeLogs(ctx context.Context, rc io.ReadCloser, last
 		if len(batch) == 0 {
 			return
 		}
-		n.emit(proto.TLogs, proto.LogBatch{Lines: batch})
+		l.deps.emit(proto.TLogs, proto.LogBatch{Lines: batch})
 		// Hand over ownership: the connection may marshal the batch
 		// asynchronously, so the next lines must append into a fresh slice
 		// instead of reusing the handed-off backing array.
@@ -195,8 +195,8 @@ func (n *NodeRuntime) followNodeLogs(ctx context.Context, rc io.ReadCloser, last
 			}
 			end.lines++
 			if !admit(time.Now()) {
-				if dropped := n.logNodeDropped.Add(1); dropped%1000 == 1 {
-					n.log.Info("dropping node log lines over the rate cap", "dropped", dropped)
+				if dropped := l.nodeDropped.Add(1); dropped%1000 == 1 {
+					l.deps.log().Info("dropping node log lines over the rate cap", "dropped", dropped)
 				}
 				continue
 			}

@@ -363,7 +363,7 @@ func TestStrataReadinessInvalidHealthPathDoesNotPanicOrReload(t *testing.T) {
 	serve(t, e, log, spec)
 	e.mu.Lock()
 	spec.HealthPath = "/%invalid"
-	e.desired[spec.UUID] = spec
+	e.setDesiredLocked(spec)
 	e.mu.Unlock()
 	defer func() {
 		if caught := recover(); caught != nil {

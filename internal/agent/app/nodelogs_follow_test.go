@@ -174,7 +174,7 @@ func followerFor(t *testing.T, source NodeLogSource, wait func(ctx context.Conte
 		}
 		return nil
 	})
-	f = &nodeLogFollower{source: source, units: []string{"docker"}, log: slog.New(slog.NewTextHandler(records, nil)), ship: n.followNodeLogs, sleep: wait}
+	f = &nodeLogFollower{source: source, units: []string{"docker"}, log: slog.New(slog.NewTextHandler(records, nil)), ship: n.logWork().followNodeLogs, sleep: wait}
 	f.positionFile = filepath.Join(t.TempDir(), nodeLogPositionFile)
 	return f, func() []string {
 		var out []string

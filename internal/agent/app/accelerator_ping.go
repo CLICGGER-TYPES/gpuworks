@@ -23,7 +23,7 @@ const (
 // rpcAcceleratorPing pings each probe's target from the port of its card.
 // Probes are grouped by card: cards run side by side, the probes of one card
 // in request order, and the answers come back in request order.
-func (n *NodeRuntime) rpcAcceleratorPing(ctx context.Context, params json.RawMessage) (any, error) {
+func (w *nodeNetwork) rpcAcceleratorPing(ctx context.Context, params json.RawMessage) (any, error) {
 	var p proto.AcceleratorPingParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, fmt.Errorf("accelerator ping params: %w", err)
@@ -48,7 +48,8 @@ func (n *NodeRuntime) rpcAcceleratorPing(ctx context.Context, params json.RawMes
 	for i, probe := range p.Probes {
 		results[i] = proto.AcceleratorPingResult{Card: probe.Card, Target: probe.Target}
 	}
-	pinger, ok := n.prober.(gpu.AcceleratorPortPinger)
+	prober := w.deps.prober()
+	pinger, ok := prober.(gpu.AcceleratorPortPinger)
 	if !ok {
 		for i := range results {
 			results[i].Code, results[i].Error = proto.AcceleratorPingNoCard, "this node's accelerators have no network ports of their own"
@@ -72,7 +73,7 @@ func (n *NodeRuntime) rpcAcceleratorPing(ctx context.Context, params json.RawMes
 				var rtt float64
 				var err error
 				if p.Protocol == proto.AcceleratorPingProtocolHCCS {
-					protocolPinger, supported := n.prober.(gpu.AcceleratorPortProtocolPinger)
+					protocolPinger, supported := prober.(gpu.AcceleratorPortProtocolPinger)
 					if !supported {
 						err = errors.New("the accelerator prober does not support HCCS ping")
 					} else {

@@ -39,7 +39,7 @@ func (b *benchCalls) snapshot() []string {
 func benchNode(available bool) (*NodeRuntime, *benchCalls) {
 	calls := &benchCalls{}
 	n := &NodeRuntime{log: slog.Default()}
-	n.perftest = perftest.Runner{
+	n.networkOps.perftest = perftest.Runner{
 		Locate: func() (string, error) {
 			if !available {
 				return "", perftest.ErrToolMissing
@@ -61,14 +61,14 @@ func benchNode(available bool) (*NodeRuntime, *benchCalls) {
 func TestRDMABenchRPCs(t *testing.T) {
 	n, calls := benchNode(true)
 	params, _ := json.Marshal(proto.RDMABenchParams{Rails: []string{"mlx5_0:1", "mlx5_1:1"}, BasePort: 18515, Seconds: 3, Target: "10.96.0.48"})
-	served, err := n.rpcRDMABenchServe(params)
+	served, err := n.networkWork().rpcRDMABenchServe(context.Background(), params)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if wire, _ := json.Marshal(served); string(wire) != `{}` {
 		t.Fatalf("serve result = %s", wire)
 	}
-	res, err := n.rpcRDMABenchRun(context.Background(), params)
+	res, err := n.networkWork().rpcRDMABenchRun(context.Background(), params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,22 +87,22 @@ func TestRDMABenchRPCs(t *testing.T) {
 		{Rails: []string{"mlx5_0:x"}, BasePort: 18515, Seconds: 3},
 	} {
 		raw, _ := json.Marshal(bad)
-		if _, err := n.rpcRDMABenchServe(raw); err == nil {
+		if _, err := n.networkWork().rpcRDMABenchServe(context.Background(), raw); err == nil {
 			t.Fatalf("serve accepted %+v", bad)
 		}
 	}
 	noTarget, _ := json.Marshal(proto.RDMABenchParams{Rails: []string{"mlx5_0:1"}, BasePort: 18515, Seconds: 3, Target: "node-b"})
-	if _, err := n.rpcRDMABenchRun(context.Background(), noTarget); err == nil || !strings.Contains(err.Error(), "IP address") {
+	if _, err := n.networkWork().rpcRDMABenchRun(context.Background(), noTarget); err == nil || !strings.Contains(err.Error(), "IP address") {
 		t.Fatalf("hostname target err = %v", err)
 	}
-	if _, err := n.rpcRDMABenchServe(json.RawMessage(`{`)); err == nil {
+	if _, err := n.networkWork().rpcRDMABenchServe(context.Background(), json.RawMessage(`{`)); err == nil {
 		t.Fatal("malformed params accepted")
 	}
 
 	// A node without the tool answers per rail, so the server can say which
 	// node lacks it instead of failing the whole RPC.
 	missing, _ := benchNode(false)
-	served, err = missing.rpcRDMABenchServe(params)
+	served, err = missing.networkWork().rpcRDMABenchServe(context.Background(), params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestRDMABenchRPCs(t *testing.T) {
 	if want := `{"failed":[{"rail":"mlx5_0:1","gbps":0,"code":"tool_missing","error":"ib_write_bw is not installed (install perftest)"},{"rail":"mlx5_1:1","gbps":0,"code":"tool_missing","error":"ib_write_bw is not installed (install perftest)"}]}`; string(wire) != want {
 		t.Fatalf("serve result = %s", wire)
 	}
-	ran, err := missing.rpcRDMABenchRun(context.Background(), params)
+	ran, err := missing.networkWork().rpcRDMABenchRun(context.Background(), params)
 	if err != nil {
 		t.Fatal(err)
 	}

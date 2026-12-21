@@ -197,7 +197,7 @@ func TestForcedRuntimeConstructorsAndModelSyncStopNotRunning(t *testing.T) {
 		}
 	}
 	n := newNodeRuntime(log, nil, t.TempDir(), "none", metricsOnlyProber{}, nil)
-	result, err := n.rpcModelSyncStop([]byte(`{"key":"missing","transfer_id":"xfer"}`))
+	result, err := n.modelWork().rpcModelSyncStop(context.Background(), []byte(`{"key":"missing","transfer_id":"xfer"}`))
 	if err != nil || result.(map[string]string)["status"] != "not_running" {
 		t.Fatalf("model sync stop = %v err=%v", result, err)
 	}

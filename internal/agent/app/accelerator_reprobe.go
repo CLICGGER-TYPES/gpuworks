@@ -45,7 +45,7 @@ var lateAcceleratorRestart = reexecAgent
 // ctx ending (the agent shutting down) or redetect never finding a working
 // tool simply leaves the watch running until one of them does; it is a
 // no-op between ticks, never a busy loop.
-func (n *NodeRuntime) watchForLateAccelerator(ctx context.Context, redetect func() gpu.Prober, ticks <-chan time.Time) {
+func (c *nodeCards) watchForLateAccelerator(ctx context.Context, redetect func() gpu.Prober, ticks <-chan time.Time) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -55,14 +55,14 @@ func (n *NodeRuntime) watchForLateAccelerator(ctx context.Context, redetect func
 			if candidate == nil || !candidate.Available() {
 				continue
 			}
-			if n.engine != nil && !n.engine.Idle() {
-				n.log.Info("an accelerator tool answered after the agent started, but instances are running on this node; restarting once it is idle",
+			if eng := c.deps.engine(); eng != nil && !eng.Idle() {
+				c.deps.log().Info("an accelerator tool answered after the agent started, but instances are running on this node; restarting once it is idle",
 					"vendor", candidate.Vendor())
 				continue
 			}
-			n.log.Info("an accelerator tool answered after the agent started; restarting to manage it", "vendor", candidate.Vendor())
+			c.deps.log().Info("an accelerator tool answered after the agent started; restarting to manage it", "vendor", candidate.Vendor())
 			if err := lateAcceleratorRestart(); err != nil {
-				n.log.Error("restarting to pick up a newly answering accelerator tool failed; it will try again", "err", err)
+				c.deps.log().Error("restarting to pick up a newly answering accelerator tool failed; it will try again", "err", err)
 				continue
 			}
 			return
@@ -73,8 +73,8 @@ func (n *NodeRuntime) watchForLateAccelerator(ctx context.Context, redetect func
 // startLateAcceleratorWatch runs watchForLateAccelerator with a real
 // ticker, for the life of ctx. Run calls it only when the automatically
 // chosen prober has no usable CLI or cards yet.
-func (n *NodeRuntime) startLateAcceleratorWatch(ctx context.Context, redetect func() gpu.Prober) {
+func (c *nodeCards) startLateAcceleratorWatch(ctx context.Context, redetect func() gpu.Prober) {
 	ticker := time.NewTicker(acceleratorReprobeInterval)
 	defer ticker.Stop()
-	n.watchForLateAccelerator(ctx, redetect, ticker.C)
+	c.watchForLateAccelerator(ctx, redetect, ticker.C)
 }

@@ -85,19 +85,19 @@ func batchOf(instance string, timeMS int64, lines ...string) proto.LogBatch {
 // order, as soon as one is bound.
 func TestLogsEmittedOfflineAreSentInOrderOnReconnect(t *testing.T) {
 	n := quietNode()
-	n.emit(proto.TLogs, batchOf("inst-1", 1, "a", "b"))
-	n.emit(proto.TLogs, batchOf("inst-1", 2, "c"))
+	n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 1, "a", "b"))
+	n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 2, "c"))
 	sink := &logSink{}
 	n.Bind(sink.send)
 	sink.waitBatches(t, 2)
 	if got := strings.Join(sink.lines(), ","); got != "a,b,c" {
 		t.Fatalf("sent %q after reconnect, want a,b,c", got)
 	}
-	n.emit(proto.TLogs, batchOf("inst-1", 3, "d"))
+	n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 3, "d"))
 	if got := strings.Join(sink.lines(), ","); got != "a,b,c,d" {
 		t.Fatalf("sent %q once online, want a,b,c,d", got)
 	}
-	if n.logOutbox().pending() != 0 {
+	if n.logWork().outbox().pending() != 0 {
 		t.Fatal("sent batches were still held")
 	}
 }
@@ -108,18 +108,18 @@ func TestLogsHeldWhileSendsFailAndRetriedInOrder(t *testing.T) {
 	n := quietNode()
 	sink := &logSink{}
 	n.Bind(sink.send)
-	n.emit(proto.TLogs, batchOf("inst-1", 1, "sent"))
+	n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 1, "sent"))
 	sink.setFail(errors.New("data lane detached"))
-	n.emit(proto.TLogs, batchOf("inst-1", 2, "held-1"))
-	n.emit(proto.TLogs, batchOf("inst-1", 3, "held-2"))
-	if n.logOutbox().pending() != 2 {
-		t.Fatalf("held %d batches, want 2", n.logOutbox().pending())
+	n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 2, "held-1"))
+	n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 3, "held-2"))
+	if n.logWork().outbox().pending() != 2 {
+		t.Fatalf("held %d batches, want 2", n.logWork().outbox().pending())
 	}
 	sink.setFail(nil)
 	ctx := t.Context()
-	go n.retryLogs(ctx, 5*time.Millisecond)
+	go n.logWork().retryLogs(ctx, 5*time.Millisecond)
 	deadline := time.Now().Add(2 * time.Second)
-	for n.logOutbox().pending() > 0 && time.Now().Before(deadline) {
+	for n.logWork().outbox().pending() > 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	if got := strings.Join(sink.lines(), ","); got != "sent,held-1,held-2" {
@@ -132,12 +132,12 @@ func TestLogsHeldWhileSendsFailAndRetriedInOrder(t *testing.T) {
 func TestFullLogBufferDropsOldestAndReportsTheGap(t *testing.T) {
 	n := quietNode()
 	one := logBatchBytes(batchOf("inst-1", 0, "line-x"))
-	n.logOut = newLogOutbox(3 * one)
-	n.emit(proto.TLogs, batchOf("inst-1", 1000, "line-1"))
-	n.emit(proto.TLogs, batchOf("inst-2", 2000, "line-2"))
-	n.emit(proto.TLogs, batchOf("inst-1", 3000, "line-3"))
-	n.emit(proto.TLogs, batchOf("inst-1", 4000, "line-4"))
-	n.emit(proto.TLogs, batchOf("inst-1", 5000, "line-5"))
+	n.logs.out = newLogOutbox(3 * one)
+	n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 1000, "line-1"))
+	n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-2", 2000, "line-2"))
+	n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 3000, "line-3"))
+	n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 4000, "line-4"))
+	n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 5000, "line-5"))
 
 	sink := &logSink{}
 	n.Bind(sink.send)
@@ -170,12 +170,12 @@ func TestFullLogBufferDropsOldestAndReportsTheGap(t *testing.T) {
 func TestUnsentDropMarkerIsMergedWithLaterDrops(t *testing.T) {
 	n := quietNode()
 	one := logBatchBytes(batchOf("inst-1", 0, "line-x"))
-	n.logOut = newLogOutbox(one)
-	n.emit(proto.TLogs, batchOf("inst-1", 1000, "line-1"))
-	n.emit(proto.TLogs, batchOf("inst-1", 2000, "line-2"))
+	n.logs.out = newLogOutbox(one)
+	n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 1000, "line-1"))
+	n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 2000, "line-2"))
 	failing := &logSink{fail: errors.New("detached")}
-	n.logOutbox().flush(failing.send, nil)
-	n.emit(proto.TLogs, batchOf("inst-1", 3000, "line-3"))
+	n.logWork().outbox().flush(failing.send, nil)
+	n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 3000, "line-3"))
 
 	sink := &logSink{}
 	n.Bind(sink.send)
@@ -224,11 +224,11 @@ func TestLogEmitterWaitsBehindABlockedSend(t *testing.T) {
 		<-release
 		return nil
 	})
-	go n.emit(proto.TLogs, batchOf("inst-1", 1, "first"))
+	go n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 1, "first"))
 	<-entered
 	returned := make(chan struct{})
 	go func() {
-		n.emit(proto.TLogs, batchOf("inst-1", 2, "second"))
+		n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 2, "second"))
 		close(returned)
 	}()
 	select {
@@ -247,7 +247,7 @@ func TestLogEmitterWaitsBehindABlockedSend(t *testing.T) {
 // Metric batches stay best-effort: dropped while offline, never held.
 func TestMetricsAreNotHeldOffline(t *testing.T) {
 	n := quietNode()
-	n.emit(proto.TMetrics, proto.MetricBatch{Samples: []proto.MetricSample{{Metric: "m"}}})
+	n.link.emit(n.log, n.logWork(), proto.TMetrics, proto.MetricBatch{Samples: []proto.MetricSample{{Metric: "m"}}})
 	var got []string
 	n.Bind(func(t string, d any) error { got = append(got, t); return nil })
 	if len(got) != 0 {
@@ -259,7 +259,7 @@ func TestMetricsAreNotHeldOffline(t *testing.T) {
 // at once even when the link holds the first send.
 func TestBindDoesNotWaitForTheLogBacklog(t *testing.T) {
 	n := quietNode()
-	n.emit(proto.TLogs, batchOf("inst-1", 1, "held"))
+	n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 1, "held"))
 	release := make(chan struct{})
 	defer close(release)
 	bound := make(chan struct{})
@@ -308,23 +308,23 @@ func TestFlushPassStopsAtTheBatchesQueuedWhenItBegan(t *testing.T) {
 func TestRetrySendsADropMarkerWithNothingElseQueued(t *testing.T) {
 	n := quietNode()
 	one := logBatchBytes(batchOf("inst-1", 0, "line-x"))
-	n.logOut = newLogOutbox(one)
-	n.logOut.enqueue(batchOf("inst-1", 1000, "line-1"))
-	n.logOut.enqueue(batchOf("inst-1", 2000, "line-2")) // drops line-1
-	n.logOut.mu.Lock()
-	n.logOut.queue = nil // line-2 went out on an earlier connection
-	n.logOut.bytes = 0
-	n.logOut.mu.Unlock()
-	if n.logOutbox().pending() != 0 || !n.logOutbox().hasWork() {
+	n.logs.out = newLogOutbox(one)
+	n.logs.out.enqueue(batchOf("inst-1", 1000, "line-1"))
+	n.logs.out.enqueue(batchOf("inst-1", 2000, "line-2")) // drops line-1
+	n.logs.out.mu.Lock()
+	n.logs.out.queue = nil // line-2 went out on an earlier connection
+	n.logs.out.bytes = 0
+	n.logs.out.mu.Unlock()
+	if n.logWork().outbox().pending() != 0 || !n.logWork().outbox().hasWork() {
 		t.Fatal("setup: want an empty queue with a pending drop marker")
 	}
 	sink := &logSink{}
 	// Bound directly: Bind's own background flush could deliver the marker
 	// and hide whether the retry loop does.
-	n.sendMu.Lock()
-	n.send = sink.send
-	n.sendMu.Unlock()
-	go n.retryLogs(t.Context(), 5*time.Millisecond)
+	n.link.mu.Lock()
+	n.link.send = sink.send
+	n.link.mu.Unlock()
+	go n.logWork().retryLogs(t.Context(), 5*time.Millisecond)
 	batches := sink.waitBatches(t, 1)
 	if len(batches) != 1 || !strings.Contains(batches[0].Lines[0].Line, "were dropped") {
 		t.Fatalf("sent %+v, want the drop marker", batches)
@@ -338,9 +338,9 @@ func TestMetricsDroppedQuietlyWhileTheDataLaneIsUnavailable(t *testing.T) {
 	var mu sync.Mutex
 	n := &NodeRuntime{log: slog.New(slog.NewTextHandler(lockedWriter{&mu, &out}, nil))}
 	n.Bind(func(string, any) error { return conn.ErrTelemetryUnavailable })
-	n.emit(proto.TMetrics, proto.MetricBatch{Samples: []proto.MetricSample{{Metric: "m"}}})
+	n.link.emit(n.log, n.logWork(), proto.TMetrics, proto.MetricBatch{Samples: []proto.MetricSample{{Metric: "m"}}})
 	n.Bind(func(string, any) error { return errors.New("broken pipe") })
-	n.emit(proto.TMetrics, proto.MetricBatch{Samples: []proto.MetricSample{{Metric: "m"}}})
+	n.link.emit(n.log, n.logWork(), proto.TMetrics, proto.MetricBatch{Samples: []proto.MetricSample{{Metric: "m"}}})
 	mu.Lock()
 	defer mu.Unlock()
 	if strings.Count(out.String(), "emit failed") != 1 || !strings.Contains(out.String(), "broken pipe") {
@@ -363,17 +363,17 @@ func (l lockedWriter) Write(p []byte) (int, error) {
 // not dropped: the bound is for the backlog an outage builds up.
 func TestABatchLargerThanTheBoundIsSentWhole(t *testing.T) {
 	n := quietNode()
-	n.logOut = newLogOutbox(1 << 10)
+	n.logs.out = newLogOutbox(1 << 10)
 	sink := &logSink{}
-	n.sendMu.Lock()
-	n.send = sink.send
-	n.sendMu.Unlock()
-	n.emit(proto.TLogs, batchOf("inst-1", 1, strings.Repeat("x", 4<<10)))
+	n.link.mu.Lock()
+	n.link.send = sink.send
+	n.link.mu.Unlock()
+	n.link.emit(n.log, n.logWork(), proto.TLogs, batchOf("inst-1", 1, strings.Repeat("x", 4<<10)))
 	batches := sink.snapshot()
 	if len(batches) != 1 || len(batches[0].Lines) != 1 || len(batches[0].Lines[0].Line) != 4<<10 {
 		t.Fatalf("sent %d batches, want the oversized batch itself", len(batches))
 	}
-	if n.logOutbox().hasWork() {
+	if n.logWork().outbox().hasWork() {
 		t.Fatal("a drop was recorded for a batch that was sent")
 	}
 }

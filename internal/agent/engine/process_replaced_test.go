@@ -99,7 +99,7 @@ func TestAReplacedEngineProcessIsPutToSleepAgain(t *testing.T) {
 				running := up && now.containers[containerName(spec.UUID)].running
 				now.mu.Unlock()
 				e.mu.Lock()
-				busy := e.inFlight[spec.UUID]
+				busy := e.inFlightLocked(spec.UUID)
 				e.mu.Unlock()
 				if running && !busy && proc.sleeping() {
 					break

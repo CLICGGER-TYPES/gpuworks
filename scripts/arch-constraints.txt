@@ -51,12 +51,12 @@ account_state_reads_outside_refusal	0	max
 controller_struct_fields	34	max
 controller_struct_mutexes	0	max
 controller_struct_maps	0	max
-agent_node_runtime_fields	69	max
-agent_node_runtime_mutexes	9	max
-agent_node_runtime_methods	203	max
-agent_onrpc_cases	35	max
+agent_node_runtime_fields	23	max
+agent_node_runtime_mutexes	0	max
+agent_node_runtime_methods	56	max
+agent_onrpc_cases	0	max
 agent_image_deps_fields	9	max
-agent_engine_struct_maps	9	max
+agent_engine_struct_maps	2	max
 controller_exported_methods	15	max
 planning_concrete_store_refs	64	max
 planning_sync_files	0	max

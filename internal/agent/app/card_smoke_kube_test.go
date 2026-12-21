@@ -69,20 +69,20 @@ func TestKubeNodeAsksOnlyTheCardsThePlatformHolds(t *testing.T) {
 		return check, ok
 	}
 
-	check, ok := n.cardRuntimeCheck("ascend")
+	check, ok := n.cardWork().cardRuntimeCheck("ascend")
 	if !ok {
 		t.Fatal("a Kubernetes node has no runtime check")
 	}
-	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
-		Cards: func(ctx context.Context) []cardsmoke.Card { return n.smokeCards(ctx, check) },
+	n.cards.smoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
+		Cards: func(ctx context.Context) []cardsmoke.Card { return n.cardWork().smokeCards(ctx, check) },
 		Try:   cardSmokeAttempt(check),
 	})})
-	n.cardSmoke.Load().runner.RunOnce(context.Background())
+	n.cards.smoke.Load().runner.RunOnce(context.Background())
 
 	if len(asked) != 1 || asked[0] != "1" || heldWhileAsking[0] != 1 || driver.holds() != 0 {
 		t.Fatalf("cards asked = %v (holds open while asking %v, after %d); want only die 1, held while asked and released after", asked, heldWhileAsking, driver.holds())
 	}
-	skips, outcomes := n.cardSmoke.Load().runner.Skips(), n.cardSmoke.Load().runner.Outcomes()
+	skips, outcomes := n.cards.smoke.Load().runner.Skips(), n.cards.smoke.Load().runner.Outcomes()
 	for _, ident := range []string{"pci:0000:95:00.0", "pci:0000:97:00.0"} {
 		if skips[ident].Reason != cardsmoke.SkipNotHeld {
 			t.Fatalf("skip of %s = %+v", ident, skips[ident])
@@ -99,7 +99,7 @@ func TestKubeNodeAsksOnlyTheCardsThePlatformHolds(t *testing.T) {
 	}
 
 	// A recheck of a card Kubernetes owns says so too, and still asks nobody.
-	if _, reason := n.cardSmoke.Load().runner.CheckCard(context.Background(), "pci:0000:97:00.0"); reason != cardsmoke.SkipNotHeld || len(asked) != 1 {
+	if _, reason := n.cards.smoke.Load().runner.CheckCard(context.Background(), "pci:0000:97:00.0"); reason != cardsmoke.SkipNotHeld || len(asked) != 1 {
 		t.Fatalf("recheck of a card that is not held: reason %q, asked %v", reason, asked)
 	}
 }
@@ -116,7 +116,7 @@ func TestKubeNodeHasNoContainerCardCheck(t *testing.T) {
 	old := doctorHostRuntimeCheck
 	t.Cleanup(func() { doctorHostRuntimeCheck = old })
 	doctorHostRuntimeCheck = func(string) (gpu.HostRuntimeCheck, bool) { return gpu.HostRuntimeCheck{}, false }
-	if check, ok := n.cardRuntimeCheck("ppu"); ok {
+	if check, ok := n.cardWork().cardRuntimeCheck("ppu"); ok {
 		t.Fatalf("a Kubernetes node got a runtime check for PPU: %+v", check)
 	}
 }

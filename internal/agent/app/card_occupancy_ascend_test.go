@@ -224,7 +224,7 @@ func TestUBOwnedAscendCardSharedWithAPartitionCarriesKnownMemoryForward(t *testi
 
 	// Our partition and its engine worker join the card, then the tool prints
 	// no memory for the first holder.
-	n.heldCards = func() engine.HeldCards {
+	n.cards.heldCards = func() engine.HeldCards {
 		return engine.HeldCards{Idents: []string{ident}, Partitions: []string{ident}}
 	}
 	n.prober = &occupiedProber{FixedProber: gpu.FixedProber{VendorName: accelerator.VendorAscend, GPUs: twoUBOwnedCards()},
@@ -272,7 +272,7 @@ func TestOurOwnEngineOnAUBOwnedAscendCardIsNotForeign(t *testing.T) {
 	n := occupancyNode(t, twoUBOwnedCards(), []gpu.ComputeProcess{
 		ubProcess(7001, "python3", 0, 20<<30),
 	}, nil)
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{Idents: []string{ident}} }
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{Idents: []string{ident}} }
 	got := twoUBOwnedCards()
 	n.CardHealthFindings(context.Background(), got, true)
 	if len(got[0].ForeignProcesses) != 0 {

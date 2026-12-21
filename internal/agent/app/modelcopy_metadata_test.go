@@ -61,7 +61,7 @@ func TestCopyModelDirSkipsUnreadableSourceMarkers(t *testing.T) {
 		}
 	}
 	target := filepath.Join(t.TempDir(), "dst")
-	r.copyModelDir(context.Background(), copyTask("markers", source), target, target)
+	r.modelWork().copyModelDir(context.Background(), copyTask("markers", source), target, target)
 	got := r.lastFile(t, "markers")
 	if got.State != proto.MFPresent {
 		t.Fatalf("an unreadable .msc/.mv failed the copy: %+v", got)
@@ -88,7 +88,7 @@ func TestCopyModelDirNeverTouchesSourceMarkers(t *testing.T) {
 		}
 	}
 	target := filepath.Join(t.TempDir(), "dst")
-	r.copyModelDir(context.Background(), copyTask("dangling-markers", source), target, target)
+	r.modelWork().copyModelDir(context.Background(), copyTask("dangling-markers", source), target, target)
 	if got := r.lastFile(t, "dangling-markers"); got.State != proto.MFPresent {
 		t.Fatalf("copy touched a source marker: %+v", got)
 	}
@@ -111,7 +111,7 @@ func TestCopyModelDirStillFailsOnUnreadableWeights(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := filepath.Join(t.TempDir(), "dst")
-	r.copyModelDir(context.Background(), copyTask("unreadable-weight", source), target, target)
+	r.modelWork().copyModelDir(context.Background(), copyTask("unreadable-weight", source), target, target)
 	got := r.lastFile(t, "unreadable-weight")
 	if got.State != proto.MFFailed {
 		t.Fatalf("an unreadable weight was tolerated: %+v", got)
@@ -134,7 +134,7 @@ func TestCopyModelDirFailsOnDanglingWeightLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := filepath.Join(t.TempDir(), "dst")
-	r.copyModelDir(context.Background(), copyTask("dangling-weight", source), target, target)
+	r.modelWork().copyModelDir(context.Background(), copyTask("dangling-weight", source), target, target)
 	if got := r.lastFile(t, "dangling-weight"); got.State != proto.MFFailed {
 		t.Fatalf("an unresolvable weight file was skipped: %+v", got)
 	}
@@ -273,7 +273,7 @@ func TestCopyResumeOfAMarkerLibraryKeepsPartialBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	attempts := map[string]bool{}
-	r.copyModelDir(context.Background(), copyTask("resume-markers", source), target, target)
+	r.modelWork().copyModelDir(context.Background(), copyTask("resume-markers", source), target, target)
 	if got := r.lastFile(t, "resume-markers"); got.State != proto.MFPresent {
 		t.Fatalf("resumed copy = %+v", got)
 	}
@@ -340,7 +340,7 @@ func TestResumeOfALegacySnapshotThatNamedMarkersStartsOverOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r.copyModelDir(context.Background(), copyTask("legacy-markers", source), target, target)
+	r.modelWork().copyModelDir(context.Background(), copyTask("legacy-markers", source), target, target)
 	if got := r.lastFile(t, "legacy-markers"); got.State != proto.MFPresent {
 		t.Fatalf("a legacy snapshot naming .msc did not converge: %+v", got)
 	}

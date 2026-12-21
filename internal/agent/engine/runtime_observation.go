@@ -39,7 +39,7 @@ func (e *Engine) collectAndPublishRuntimeObservation(ctx context.Context, spec p
 		return false
 	}
 	e.mu.Lock()
-	current, desired := e.desired[spec.UUID]
+	current, desired := e.desiredLocked(spec.UUID)
 	valid := e.runtimeEpoch[spec.UUID] == epoch && desired && current.DesiredState != "stopped"
 	e.mu.Unlock()
 	if !valid {

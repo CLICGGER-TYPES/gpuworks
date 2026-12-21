@@ -19,14 +19,15 @@ func TestStorageUsersListsInstancesInEveryState(t *testing.T) {
 	if specs, settled := e.StorageUsers(); !settled || len(specs) != 0 {
 		t.Fatalf("an agent told it runs nothing: specs=%v settled=%v", specs, settled)
 	}
-	e.desired["awake"] = proto.InstanceDesiredState{UUID: "awake", DesiredState: "running", ModelPath: "/s/a"}
-	e.desired["asleep"] = proto.InstanceDesiredState{UUID: "asleep", DesiredState: "running", DesiredSleep: 2, ModelPath: "/s/b"}
+	e.setDesiredLocked(proto.InstanceDesiredState{UUID: "awake", DesiredState: "running", ModelPath: "/s/a"})
+	e.setDesiredLocked(proto.InstanceDesiredState{UUID: "asleep", DesiredState: "running", DesiredSleep: 2, ModelPath: "/s/b"})
 	e.setSleepLevelLocked("asleep", 2)
-	e.desired["stopped"] = proto.InstanceDesiredState{UUID: "stopped", DesiredState: "stopped", ModelPath: "/s/c"}
-	e.desired["stopping"] = proto.InstanceDesiredState{UUID: "stopping", DesiredState: "stopped", ModelPath: "/s/e"}
-	e.cleanupRequired["stopping"] = proto.InstanceDesiredState{UUID: "stopping", DesiredState: "running", ModelPath: "/s/e"}
-	e.cleanupRequired["old"] = proto.InstanceDesiredState{UUID: "old", ModelPath: "/s/d"}
-	e.inFlight["awake"], e.inFlight["old"] = true, true
+	e.setDesiredLocked(proto.InstanceDesiredState{UUID: "stopped", DesiredState: "stopped", ModelPath: "/s/c"})
+	e.setDesiredLocked(proto.InstanceDesiredState{UUID: "stopping", DesiredState: "stopped", ModelPath: "/s/e"})
+	e.requireCleanupLocked(proto.InstanceDesiredState{UUID: "stopping", DesiredState: "running", ModelPath: "/s/e"})
+	e.requireCleanupLocked(proto.InstanceDesiredState{UUID: "old", ModelPath: "/s/d"})
+	e.instanceLocked("awake").inFlight = true
+	e.instanceLocked("old").inFlight = true
 	specs, settled := e.StorageUsers()
 	var paths []string
 	for _, spec := range specs {
@@ -43,13 +44,14 @@ func TestStorageUsersListsInstancesInEveryState(t *testing.T) {
 	}
 
 	// A container being torn down that the agent has no record of.
-	e.inFlight["gone"] = true
+	e.instanceLocked("gone").inFlight = true
 	if _, settled := e.StorageUsers(); settled {
 		t.Fatal("settled while an instance without a record is being torn down")
 	}
-	delete(e.inFlight, "gone")
+	e.instanceLocked("gone").inFlight = false
+	e.pruneInstanceLocked("gone")
 	// One removed before the agent ever knew what it mounted.
-	e.cleanupRequired["unknown"] = proto.InstanceDesiredState{UUID: "unknown"}
+	e.requireCleanupLocked(proto.InstanceDesiredState{UUID: "unknown"})
 	if _, settled := e.StorageUsers(); settled {
 		t.Fatal("settled with an instance to reclaim whose mounts are unknown")
 	}

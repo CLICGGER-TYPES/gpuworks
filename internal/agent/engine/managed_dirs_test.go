@@ -143,7 +143,7 @@ func TestEngineReleasesManagedDirGroupsTheServerNames(t *testing.T) {
 	}
 	still := managedDirSpec("i-2", 8, "8-200", "state")
 	e.mu.Lock()
-	e.desired[still.UUID] = still
+	e.setDesiredLocked(still)
 	e.mu.Unlock()
 
 	e.ReleaseManagedDirGroups([]string{"7-100", "8-200", "../not-a-group", "not-a-group"})

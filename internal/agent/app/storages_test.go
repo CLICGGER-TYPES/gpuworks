@@ -100,6 +100,14 @@ func newStorageTestRuntimeLog(t *testing.T, log *slog.Logger) *storageTestRuntim
 	return r
 }
 
+func (r *storageTestRuntime) applyStorages(tasks []proto.StorageTask) {
+	r.storageWork().apply(tasks)
+}
+
+func (r *storageTestRuntime) checkStorages(ctx context.Context, force bool) {
+	r.storageWork().checkAndDispatch(ctx, force, func(t string, d any) { r.link.emit(r.log, r.logWork(), t, d) }, r.modelWork().retryParkedModelFile)
+}
+
 func (r *storageTestRuntime) lastFile(t *testing.T, key string) proto.ModelFileStatus {
 	t.Helper()
 	r.mu.Lock()
@@ -183,7 +191,7 @@ func TestStoragesBecomeReadyAndAreReportedOnlyWhenTheyChange(t *testing.T) {
 	if len(r.storages) != 1 {
 		t.Fatalf("an unchanged check was reported again: %d reports", len(r.storages))
 	}
-	usage := r.storagePathUsage()
+	usage := r.storageWork().pathUsage()
 	kinds := map[string]bool{}
 	for _, u := range usage {
 		kinds[u.Kind] = true
@@ -202,7 +210,7 @@ func TestStoragesBecomeReadyAndAreReportedOnlyWhenTheyChange(t *testing.T) {
 	if len(r.storages) != 2 {
 		t.Fatalf("a storage that went away was not reported: %d reports", len(r.storages))
 	}
-	roots := strings.Join(r.storageRoots(), ",")
+	roots := strings.Join(r.modelWork().storageRoots(), ",")
 	if !strings.Contains(roots, cache) || strings.Contains(roots, shared) {
 		t.Fatalf("writable roots = %s, want local roots and caches only", roots)
 	}
@@ -254,7 +262,7 @@ func TestModelFileTaskWaitsForItsStorage(t *testing.T) {
 		Source: "local", SourceID: "Qwen/Qwen3-8B"}
 	// The storage was never checked: the task waits rather than writing into
 	// what may be a bare mount point.
-	r.reconcileModelFile(context.Background(), task)
+	r.modelWork().reconcileModelFile(context.Background(), task)
 	if len(r.files) != 0 {
 		t.Fatalf("task ran before its storage was ready: %+v", r.files)
 	}
@@ -281,7 +289,7 @@ func TestModelFileTaskWaitsForItsStorage(t *testing.T) {
 		t.Fatalf("completion marker: %v", err)
 	}
 	// A task for a storage the node does not have fails with a reason.
-	r.reconcileModelFile(context.Background(), proto.ModelFileTask{Key: "f8", StorageID: 99, RelPath: "x", DesiredState: "present"})
+	r.modelWork().reconcileModelFile(context.Background(), proto.ModelFileTask{Key: "f8", StorageID: 99, RelPath: "x", DesiredState: "present"})
 	if got := r.lastFile(t, "f8"); got.State != proto.MFFailed || !strings.Contains(got.Message, "not configured") {
 		t.Fatalf("unknown storage task = %+v", got)
 	}
@@ -398,11 +406,11 @@ func TestEvictionIsLimitedToLocalStoragesAndCaches(t *testing.T) {
 	inShared := filepath.Join(shared, "m")
 	writeModel(t, inShared, "w")
 	raw, _ := json.Marshal(map[string]string{"path": cached})
-	if _, err := r.rpcModelEvict(context.Background(), raw); err != nil {
+	if _, err := r.modelWork().rpcModelEvict(context.Background(), raw); err != nil {
 		t.Fatalf("evict a cache entry: %v", err)
 	}
 	raw, _ = json.Marshal(map[string]string{"path": inShared})
-	if _, err := r.rpcModelEvict(context.Background(), raw); err == nil {
+	if _, err := r.modelWork().rpcModelEvict(context.Background(), raw); err == nil {
 		t.Fatal("evict reached into a shared storage")
 	}
 }

@@ -15,7 +15,7 @@ const cacheEvictionDirectory = ".gpuworks-evictions"
 
 // Cache eviction uses a separate RPC so an older agent cannot silently ignore
 // the operation identity and delete a later copy on a delayed retry.
-func (n *NodeRuntime) rpcCacheEvict(ctx context.Context, params json.RawMessage) (any, error) {
+func (m *nodeModels) rpcCacheEvict(ctx context.Context, params json.RawMessage) (any, error) {
 	var p struct {
 		Path       string `json:"path"`
 		EvictionID string `json:"eviction_id"`
@@ -26,15 +26,16 @@ func (n *NodeRuntime) rpcCacheEvict(ctx context.Context, params json.RawMessage)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if n.stateDir == "" {
+	stateDir := m.deps.stateDir()
+	if stateDir == "" {
 		return nil, fmt.Errorf("cache eviction requires durable agent state directory")
 	}
-	target := filepath.Clean(n.resolveModelPath(p.Path))
-	if pathWithin(target, filepath.Clean(n.stateDir)) {
+	target := filepath.Clean(m.resolveModelPath(p.Path))
+	if pathWithin(target, filepath.Clean(stateDir)) {
 		return nil, fmt.Errorf("cache eviction cannot remove agent state directory")
 	}
 	var storageRoot string
-	for _, candidate := range n.storageRoots() {
+	for _, candidate := range m.storageRoots() {
 		if pathWithin(candidate, target) && target != candidate && len(candidate) > len(storageRoot) {
 			storageRoot = candidate
 		}
@@ -56,7 +57,7 @@ func (n *NodeRuntime) rpcCacheEvict(ctx context.Context, params json.RawMessage)
 		return nil, err
 	}
 	defer root.Close()
-	state, err := os.OpenRoot(n.stateDir)
+	state, err := os.OpenRoot(stateDir)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +66,7 @@ func (n *NodeRuntime) rpcCacheEvict(ctx context.Context, params json.RawMessage)
 	remove := func() error {
 		return removeCacheWithReceipt(ctx, root, state, rel, receipt, root.RemoveAll)
 	}
-	err = n.removeModelPathWith(ctx, target, func() (bool, error) {
+	err = m.removeModelPathWith(ctx, target, func() (bool, error) {
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
@@ -79,7 +80,7 @@ func (n *NodeRuntime) rpcCacheEvict(ctx context.Context, params json.RawMessage)
 		if err := cacheEvictionNoSymlinks(root, rel); err != nil {
 			return false, err
 		}
-		n.dropWaitingUnder(target)
+		m.dropWaitingUnder(target)
 		return false, nil
 	}, remove)
 	if err != nil {

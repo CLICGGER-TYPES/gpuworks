@@ -85,8 +85,8 @@ func (e *Engine) sampleStartStall(ctx context.Context, spec proto.InstanceDesire
 func (e *Engine) otherInstanceInFlight(uuid string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for other, busy := range e.inFlight {
-		if busy && other != uuid {
+	for other, r := range e.instances {
+		if r.inFlight && other != uuid {
 			return true
 		}
 	}

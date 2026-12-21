@@ -119,7 +119,7 @@ func TestCollectorScrapesTheMetricsPortFromTheDesiredStateOnTheWire(t *testing.T
 		}
 		return nil
 	})
-	n.journal = NoNodeLogs
+	n.logs.journal = NoNodeLogs
 	// The test's context ends before its cleanups run; the state directory
 	// (the TempDir) is removed only once the background work has let go of it.
 	stopped := n.StartBackground(t.Context(), "node-metrics-port")
@@ -164,7 +164,7 @@ func TestMetricsPortSurvivesReconnectSyncAndObservationRefresh(t *testing.T) {
 	ports := func() [2]int {
 		t.Helper()
 		var found [2]int
-		for _, in := range n.runningInstances() {
+		for _, in := range runningInstances(n.engine) {
 			if in.UUID == "own-port" {
 				found = [2]int{in.APIPort, in.MetricsPort}
 			}
@@ -187,7 +187,7 @@ func TestMetricsPortSurvivesReconnectSyncAndObservationRefresh(t *testing.T) {
 	if got := ports(); got != [2]int{30000, 30001} {
 		t.Fatalf("after an observation refresh: %v", got)
 	}
-	for _, in := range n.runningInstances() {
+	for _, in := range runningInstances(n.engine) {
 		if in.UUID == "own-port" && in.MetricPath != "/m2" {
 			t.Fatalf("the refresh did not apply: %+v", in)
 		}

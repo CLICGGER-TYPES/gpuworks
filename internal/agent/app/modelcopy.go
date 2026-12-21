@@ -101,7 +101,7 @@ func sameSource(a, b []copyFile) bool {
 // it at finalTarget. Each file is written to <name>.part and renamed when
 // complete; an interrupted copy resumes from the bytes already there. When the
 // source changes while it is being read, the copy starts over.
-func (n *NodeRuntime) copyModelDir(ctx context.Context, mf proto.ModelFileTask, workDir, finalTarget string) {
+func (m *nodeModels) copyModelDir(ctx context.Context, mf proto.ModelFileTask, workDir, finalTarget string) {
 	// The progress monitor reports on its own goroutine while the paths below
 	// are resolved in place, so report reads the target through reportedTarget
 	// rather than finalTarget itself.
@@ -110,7 +110,7 @@ func (n *NodeRuntime) copyModelDir(ctx context.Context, mf proto.ModelFileTask, 
 	report := func(st proto.ModelFileStatus) {
 		st.Key, st.Path, st.Acquisition, st.TransferID = mf.Key, reportedTarget.Load().(string), proto.ModelAcquireCopy, mf.TransferID
 		if ctx.Err() == nil {
-			n.reportModelFileContext(ctx, st)
+			m.reportModelFileContext(ctx, st)
 		}
 	}
 	if ctx.Err() != nil {
@@ -191,12 +191,12 @@ func (n *NodeRuntime) copyModelDir(ctx context.Context, mf proto.ModelFileTask, 
 		if remaining < 0 {
 			remaining = 0
 		}
-		if err := n.checkDownloadSpace(mf.StorageID, workDir, remaining); err != nil {
+		if err := m.checkDownloadSpace(mf.StorageID, workDir, remaining); err != nil {
 			fail(err, 0, total)
 			return
 		}
 		p.phase(proto.ModelPhaseCopying, total)
-		if err := n.copyFiles(ctx, mf, source, workDir, finalTarget, files, total, p); err != nil {
+		if err := m.copyFiles(ctx, mf, source, workDir, finalTarget, files, total, p); err != nil {
 			if ctx.Err() != nil {
 				return
 			}
@@ -213,7 +213,7 @@ func (n *NodeRuntime) copyModelDir(ctx context.Context, mf proto.ModelFileTask, 
 			return
 		}
 		if !sameSource(files, after) {
-			n.log.Warn("model source changed while it was copied; starting over", "source", source)
+			m.deps.log().Warn("model source changed while it was copied; starting over", "source", source)
 			continue
 		}
 		manifest := make([]modelrepo.File, 0, len(files))
@@ -248,7 +248,7 @@ func (n *NodeRuntime) copyModelDir(ctx context.Context, mf proto.ModelFileTask, 
 	fail(errors.New("the source kept changing while it was copied"), 0, 0)
 }
 
-func (n *NodeRuntime) copyFiles(ctx context.Context, mf proto.ModelFileTask, source, workDir, finalTarget string, files []copyFile, total int64, p *copyProgress) error {
+func (*nodeModels) copyFiles(ctx context.Context, mf proto.ModelFileTask, source, workDir, finalTarget string, files []copyFile, total int64, p *copyProgress) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	limiter := newCopyLimiter(mf.RateLimitKBs)

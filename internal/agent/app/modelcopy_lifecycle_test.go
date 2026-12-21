@@ -42,7 +42,7 @@ func TestCopyValidationBarrierAndSourceChange(t *testing.T) {
 		}
 		return nil
 	})
-	r.copyModelDir(context.Background(), copyTask("mutating", source), target, target)
+	r.modelWork().copyModelDir(context.Background(), copyTask("mutating", source), target, target)
 	if len(attempts) != 2 {
 		t.Fatalf("attempt IDs=%v", attempts)
 	}
@@ -73,7 +73,7 @@ func TestCopyCanceledAtVerificationCannotInstall(t *testing.T) {
 		ready = ready || status.State == proto.MFPresent
 		return nil
 	})
-	r.copyModelDir(ctx, copyTask("cancel", source), work, final)
+	r.modelWork().copyModelDir(ctx, copyTask("cancel", source), work, final)
 	if ready {
 		t.Fatal("canceled verification reported ready")
 	}
@@ -107,7 +107,7 @@ func TestCopyReportsBeforeLargeFileCompletes(t *testing.T) {
 		}
 		return nil
 	})
-	r.copyModelDir(context.Background(), task, target, target)
+	r.modelWork().copyModelDir(context.Background(), task, target, target)
 	select {
 	case <-observed:
 	default:
@@ -118,30 +118,30 @@ func TestCopyReportsBeforeLargeFileCompletes(t *testing.T) {
 func TestCopyStopWaitsForWorkerAndFencesOldIntent(t *testing.T) {
 	r := newStorageTestRuntime(t)
 	entered, release := make(chan struct{}), make(chan struct{})
-	r.dlMu.Lock()
-	r.startTransferLocked(context.Background(), "copy", t.TempDir(), true, "old", func(ctx context.Context) { close(entered); <-release })
+	r.modelWork().dlMu.Lock()
+	r.modelWork().startTransferLocked(context.Background(), "copy", t.TempDir(), true, "old", func(ctx context.Context) { close(entered); <-release })
 	<-entered
 	raw, _ := json.Marshal(proto.ModelCopyStopParams{Key: "copy", TransferID: "old"})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := r.stopModelCopy(ctx, raw); !errors.Is(err, context.Canceled) {
+	if _, err := r.modelWork().rpcModelCopyStop(ctx, raw); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	r.dlMu.Lock()
-	active := r.downloading["copy"]
-	r.dlMu.Unlock()
+	r.modelWork().dlMu.Lock()
+	active := r.modelWork().downloading["copy"]
+	r.modelWork().dlMu.Unlock()
 	if active == nil {
 		t.Fatal("timeout released writer")
 	}
 	close(release)
 	<-active.done
-	if _, err := r.stopModelCopy(context.Background(), raw); err != nil {
+	if _, err := r.modelWork().rpcModelCopyStop(context.Background(), raw); err != nil {
 		t.Fatal(err)
 	}
-	if !r.copyTaskRunning(proto.ModelFileTask{Key: "copy", TransferID: "old"}, false) {
+	if !r.modelWork().copyTaskRunning(proto.ModelFileTask{Key: "copy", TransferID: "old"}, false) {
 		t.Fatal("old intent can restart")
 	}
-	if r.copyTaskRunning(proto.ModelFileTask{Key: "copy", TransferID: "new"}, false) {
+	if r.modelWork().copyTaskRunning(proto.ModelFileTask{Key: "copy", TransferID: "new"}, false) {
 		t.Fatal("new intent is fenced")
 	}
 }
@@ -151,14 +151,14 @@ func TestCopyWithdrawalRetainsSlotUntilWorkerReturns(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	active := &modelDownload{copy: true, transferID: "old", target: "/copy", cancel: cancel, done: make(chan struct{})}
-	n.downloading["copy"] = active
-	n.reconcileModelFile(context.Background(), proto.ModelFileTask{Key: "copy", DesiredState: "absent"})
-	if ctx.Err() != context.Canceled || n.downloading["copy"] != active {
+	n.modelWork().downloading["copy"] = active
+	n.modelWork().reconcileModelFile(context.Background(), proto.ModelFileTask{Key: "copy", DesiredState: "absent"})
+	if ctx.Err() != context.Canceled || n.modelWork().downloading["copy"] != active {
 		t.Fatal("withdrawal did not cancel or released a live writer")
 	}
-	n.stoppedCopies = map[string]string{"removed": "old", "kept": "kept"}
-	n.pruneWaiting([]proto.ModelFileTask{{Key: "kept", TransferID: "kept"}})
-	if len(n.stoppedCopies) != 1 || n.stoppedCopies["kept"] != "kept" {
+	n.modelWork().stoppedCopies = map[string]string{"removed": "old", "kept": "kept"}
+	n.modelWork().pruneWaiting([]proto.ModelFileTask{{Key: "kept", TransferID: "kept"}})
+	if len(n.modelWork().stoppedCopies) != 1 || n.modelWork().stoppedCopies["kept"] != "kept" {
 		t.Fatal("full-state pruning left stale fences")
 	}
 }

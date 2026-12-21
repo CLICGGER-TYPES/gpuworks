@@ -162,9 +162,9 @@ func TestSwitchDriverKeepsOldRuntimeUntilContainersAreConfirmedAbsent(t *testing
 			e := newHermeticEngine(old, nil, slog.Default(), t.TempDir())
 			spec := proto.InstanceDesiredState{UUID: "switch-owned", DesiredState: "running"}
 			e.mu.Lock()
-			e.desired[spec.UUID] = spec
+			e.setDesiredLocked(spec)
 			if tc.marker {
-				e.cleanupRequired[spec.UUID] = spec
+				e.requireCleanupLocked(spec)
 			}
 			e.mu.Unlock()
 			if err := e.SwitchDriver(context.Background(), next); err == nil {
@@ -720,8 +720,8 @@ func TestHeadlessWorkerReportsContainerExit(t *testing.T) {
 
 func TestMetricSpecsExcludeHeadlessWorkers(t *testing.T) {
 	e := newHermeticEngine(&headlessTestDriver{}, func(proto.InstanceStatus) {}, slog.Default(), t.TempDir())
-	e.desired["leader"] = proto.InstanceDesiredState{UUID: "leader", DesiredState: "running", APIPort: 30000}
-	e.desired["worker"] = proto.InstanceDesiredState{UUID: "worker", DesiredState: "running", Headless: true}
+	e.setDesiredLocked(proto.InstanceDesiredState{UUID: "leader", DesiredState: "running", APIPort: 30000})
+	e.setDesiredLocked(proto.InstanceDesiredState{UUID: "worker", DesiredState: "running", Headless: true})
 
 	logs := e.RunningSpecs()
 	metrics := e.MetricSpecs()
@@ -964,7 +964,7 @@ func TestReconcileSleepRefusedByTheEngineYetSleepingIsUncertain(t *testing.T) {
 	h.body["/is_sleeping"] = `{"is_sleeping":true}`
 	reported := make(chan proto.InstanceStatus, 1)
 	e := New(&headlessTestDriver{}, func(st proto.InstanceStatus) { reported <- st }, slog.Default(), t.TempDir())
-	e.servingEpoch["half-offloaded"] = 7
+	e.instanceLocked("half-offloaded").servingEpoch = 7
 	e.reconcileSleep(context.Background(), proto.InstanceDesiredState{UUID: "half-offloaded", Sleepable: true, DesiredSleep: 1, APIPort: h.port(t)})
 	st := <-reported
 	if f := st.RuntimeFailure; f == nil || f.Code != proto.ErrorSleepStateUncertain || f.Phase != proto.PhaseSleep || !strings.Contains(f.Detail, "http 500") {
@@ -976,7 +976,7 @@ func TestReconcileSleepRefusedByTheEngineYetSleepingIsUncertain(t *testing.T) {
 	if got := e.processOfLocked("half-offloaded").sleepLevel; got != 0 {
 		t.Fatalf("level = %d, want the level the agent last applied (0)", got)
 	}
-	if _, watched := e.servingEpoch["half-offloaded"]; watched {
+	if e.servingEpochLocked("half-offloaded") != 0 {
 		t.Fatal("the failed generation is still watched for its container's exit")
 	}
 	if st.L1HostBufferHeld {
@@ -1378,7 +1378,7 @@ func orphanTestEngine(t *testing.T, driver runtime.Driver, uuids ...string) *Eng
 	t.Helper()
 	e := newHermeticEngine(driver, func(proto.InstanceStatus) {}, slog.Default(), t.TempDir())
 	for _, uuid := range uuids {
-		e.desired[uuid] = proto.InstanceDesiredState{UUID: uuid, DesiredState: "running"}
+		e.setDesiredLocked(proto.InstanceDesiredState{UUID: uuid, DesiredState: "running"})
 	}
 	return e
 }

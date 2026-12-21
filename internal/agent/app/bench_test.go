@@ -71,7 +71,7 @@ func TestBenchDetailCapProducesTruncatedMarker(t *testing.T) {
 
 func TestBenchmarkStatusesBufferAcrossDisconnect(t *testing.T) {
 	n := &NodeRuntime{}
-	n.reportBenchmark(proto.BenchmarkStatus{ID: 9, State: "running"})
+	n.link.reportBenchmark(proto.BenchmarkStatus{ID: 9, State: "running"})
 	var got []proto.BenchmarkStatus
 	n.Bind(func(kind string, value any) error {
 		if kind != proto.TStatusBenchmark {
@@ -84,7 +84,7 @@ func TestBenchmarkStatusesBufferAcrossDisconnect(t *testing.T) {
 		t.Fatalf("replayed statuses=%+v", got)
 	}
 	n.Unbind()
-	n.reportBenchmark(proto.BenchmarkStatus{ID: 9, State: "done"})
+	n.link.reportBenchmark(proto.BenchmarkStatus{ID: 9, State: "done"})
 	n.Bind(func(kind string, value any) error { got = append(got, value.(proto.BenchmarkStatus)); return nil })
 	if len(got) != 2 || got[1].State != "done" {
 		t.Fatalf("replayed terminal status=%+v", got)
