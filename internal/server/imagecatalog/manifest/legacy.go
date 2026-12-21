@@ -15,7 +15,7 @@ var publishedCatalogVersion = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}\.[
 // IsLegacyProjection recognizes the marked, lossy catalogs published for older readers.
 func (m Manifest) IsLegacyProjection() bool {
 	switch m.SchemaVersion {
-	case 3, SelectionSchema, KVOffloadSchema, OmniSchema, CapabilitiesSchema:
+	case 3, SelectionSchema, KVOffloadSchema, OmniSchema, CapabilitiesSchema, MooncakeSchema:
 	default:
 		return false
 	}
@@ -30,6 +30,11 @@ func (m Manifest) IsLegacyProjection() bool {
 	}
 	_, err := hex.DecodeString(suffix)
 	return err == nil
+}
+
+// MooncakeCatalog preserves the fields understood by schema 8 readers.
+func MooncakeCatalog(body []byte) ([]byte, error) {
+	return projectCatalog(body, MooncakeSchema)
 }
 
 // CapabilitiesCatalog preserves the fields understood by schema 7 readers.
@@ -66,7 +71,10 @@ func projectCatalog(body []byte, schema int) ([]byte, error) {
 	for _, series := range m.Series {
 		for i := range series.Versions {
 			v := &series.Versions[i]
-			v.Capabilities.Mooncake = nil
+			v.Capabilities.PDIPC = nil
+			if schema < MooncakeSchema {
+				v.Capabilities.Mooncake = nil
+			}
 			if schema < CapabilitiesSchema {
 				v.Capabilities = ImageCapabilities{}
 			}

@@ -3,6 +3,7 @@ package messages
 // PD disaggregation product error and warning codes (ADR 0028). Placement
 // validation in package planning raises them; the api layer passes them on.
 const (
+	ErrorPDImageUnsupported         = "PD_IMAGE_UNSUPPORTED"
 	ErrorPDMooncakeImageUnsupported = "PD_MOONCAKE_IMAGE_UNSUPPORTED"
 	ErrorPDModeUnknown              = "PD_MODE_UNKNOWN"
 	ErrorPDModeEngineMismatch       = "PD_MODE_ENGINE_MISMATCH"

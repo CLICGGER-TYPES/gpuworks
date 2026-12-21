@@ -99,5 +99,11 @@ vLLM 原生 KV 卸载有内存层（`kv_offloading_size`）和磁盘层（`kv_di
 
 ## 2026-12-14 修订 Mooncake 传输引擎校验
 
-1. `capabilities.mooncake` 声明镜像是否包含 Mooncake 传输引擎。迁移 320 新增可空列 `images.mooncake_supported`。只有显式 `false` 才拦截使用该传输引擎的 PD 模式。评估和创建返回 `PD_MOONCAKE_IMAGE_UNSUPPORTED`，已有部署在调度时也能看到拒绝原因。未声明时保持原行为。
+1. `capabilities.mooncake` 声明镜像是否包含 Mooncake 传输引擎。迁移 323 新增可空列 `image_versions.mooncake_supported`。只有显式 `false` 才拦截使用该传输引擎的 PD 模式。评估和创建返回 `PD_MOONCAKE_IMAGE_UNSUPPORTED`，已有部署在调度时也能看到拒绝原因。未声明时保持原行为。
 2. 签名索引通过 `image_catalog_v8` 发布 schema 8。schema 7 投影只去掉 `mooncake`，保留 `dgpu`。各级投影分别计算完整性哈希。
+
+## 2026-12-15 修订：PPU 同机 PD 的 IPC 注册能力
+
+1. 普通 SGLang 部署只用到镜像的部分能力。同机 PPU 分离部署还要求镜像能按分配区注册 Mooncake IPC 内存。由镜像版本声明 `capabilities.pd_ipc`。仅在使用 IPC 传输且镜像明确声明 `false` 时拒绝，返回 `PD_IMAGE_UNSUPPORTED` 和 `{image, mode}`。不根据引擎版本推断自定义镜像的补丁，也不影响 RDMA 模式。
+2. 迁移 331 新增可空列 `image_versions.pd_ipc_supported`，NULL 表示未知。签名索引通过 `image_catalog_v9` 发布 schema 9。schema 8 投影只去掉 `pd_ipc`，schema 7 投影还去掉 `mooncake`，均保留 `dgpu` 并重算摘要。
+3. Schema 9 是最后一次为单项能力新增布尔列并升级目录版本。下一次扩展前，先将每个镜像版本的能力整合为类型明确的快照或独立表。厂商由 backend 标识，公开能力名不带厂商前缀。

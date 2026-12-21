@@ -13,6 +13,7 @@
   "apiError": {
     "GPU_MEMORY_UTILIZATION_TOO_LOW": "每卡 {{card_gib}} GiB，比例 {{gpu_memory_utilization}} 可用 {{available_gib}} GiB，权重需 {{weights_gib}} GiB，启动共需 {{required_gib}} GiB。$t(deploy:utilizationBudgetCause.{{weights_fit}})，请提高显存利用率。",
     "PD_MOONCAKE_IMAGE_UNSUPPORTED": "镜像 {{image}} 缺少 {{mode}} 所需的 Mooncake 传输引擎，请更换支持 Mooncake 的镜像或关闭 PD 分离。",
+    "PD_IMAGE_UNSUPPORTED": "镜像 {{image}} 缺少 {{mode}} 所需的 PPU Mooncake IPC 补丁。请切换到带有该补丁的镜像。",
     "DGPU_QUOTA_IMAGE_UNSUPPORTED": "镜像 {{image}} 不支持 dGPU 显存限额，请更换镜像或关闭限额。"
   },
   "noOperations": {
@@ -188,6 +189,7 @@
     "gpu_memory_utilization_too_low": "$t(deploy:apiError.GPU_MEMORY_UTILIZATION_TOO_LOW)",
     "dgpu_startup_budget_exceeded": "预计每卡启动需要 {{required_gib}} GiB，当前 {{quota_gib}} GiB 的 dGPU 切片提供 {{budget_gib}} GiB 启动预算。请增加有效显存预算或选择显存需求更低的模型。",
     "pd_mooncake_image_unsupported": "$t(deploy:apiError.PD_MOONCAKE_IMAGE_UNSUPPORTED)",
+    "pd_image_unsupported": "$t(deploy:apiError.PD_IMAGE_UNSUPPORTED)",
     "dgpu_quota_image_unsupported": "$t(deploy:apiError.DGPU_QUOTA_IMAGE_UNSUPPORTED)",
     "dgpu_startup_memory": "当时已拒绝部署：显存利用率为 {{utilization}} 时，{{quota_gib}} GiB 的 dGPU 配额可能不足以完成 Decode 计算图捕获。建议使用 {{max_utilization}} 或更低。",
     "runtime_unavailable": "节点没有可用的容器运行时；请安装并启动 Docker（NVIDIA GPU 还需 NVIDIA Container Toolkit），内置 runveil 只支持 x86_64 或 arm64 的 Linux 节点。",

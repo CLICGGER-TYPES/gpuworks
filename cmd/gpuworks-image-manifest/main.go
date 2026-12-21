@@ -163,12 +163,13 @@ type matrixItem struct {
 // matrixCapabilities is the one place an item declares what its image can
 // do. The generator copies each declaration to the field the catalog has
 // carried it in since its schema version: vllm_omni and kv_offload on the
-// version, dgpu and mooncake under the version's capabilities.
+// version, dgpu, mooncake and pd_ipc under the version's capabilities.
 type matrixCapabilities struct {
 	// DGPU false: the image cannot enforce a dGPU memory quota. Absent
 	// leaves admission to the node's capabilities.
 	DGPU     *bool `yaml:"dgpu"`
 	Mooncake *bool `yaml:"mooncake"`
+	PDIPC    *bool `yaml:"pd_ipc"`
 	// VLLMOmni says whether the finished image contains vLLM-Omni. Absent
 	// means unknown; an item that requires omni is declared true.
 	VLLMOmni *bool `yaml:"vllm_omni"`
@@ -254,7 +255,10 @@ func generate(data []byte, opt options) ([]byte, error) {
 		if requiresOmni && capabilities.VLLMOmni != nil && !*capabilities.VLLMOmni {
 			return nil, fmt.Errorf("%s declares capabilities.vllm_omni false but requires omni", item.ID)
 		}
-		version.Capabilities = manifest.ImageCapabilities{DGPU: capabilities.DGPU, Mooncake: capabilities.Mooncake}
+		if slices.Contains(item.Requires, "ppu_pd") && capabilities.PDIPC != nil && !*capabilities.PDIPC {
+			return nil, fmt.Errorf("%s declares capabilities.pd_ipc false but requires ppu_pd", item.ID)
+		}
+		version.Capabilities = manifest.ImageCapabilities{DGPU: capabilities.DGPU, Mooncake: capabilities.Mooncake, PDIPC: capabilities.PDIPC}
 		version.VLLMOmni = capabilities.VLLMOmni
 		if requiresOmni {
 			version.VLLMOmni = new(true)

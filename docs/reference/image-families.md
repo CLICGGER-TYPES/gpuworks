@@ -147,7 +147,7 @@ image catalog synced catalog_version=2026-10-09.f085e40b created=0 updated=25 de
   `UPDATE_SOURCES_UNAVAILABLE`，索引可用但没有源提供与索引一致的目录文件时返回 502 `UPDATE_DOWNLOAD_FAILED`
   （`detail` 都列出每个源的原因），渠道没有发布镜像目录时返回 404 `UPDATE_NOT_PUBLISHED`，库都不动。
 - **上传 manifest**：`POST /api/v1/images/import`，请求体就是 manifest JSON 本身。服务器不能访问公网时用它：
-  在能联网的机器上下载签名渠道索引中 `image_catalog_v8.path` 对应的文件；读 schema 7 的服务使用 `image_catalog_v7.path`，读 schema 6 的服务使用 `image_catalog_v6.path`，读 schema 5 的服务使用 `image_catalog_v5.path`，读 schema 4 的服务（v26.12.0 及之前）使用 `image_catalog_v4.path`，旧版 schema 3 服务使用 `<channel>/manifest.json`。
+  在能联网的机器上下载签名渠道索引中 `image_catalog_v9.path` 对应的文件；读 schema 8 的服务使用 `image_catalog_v8.path`，读 schema 7 的服务使用 `image_catalog_v7.path`，读 schema 6 的服务使用 `image_catalog_v6.path`，读 schema 5 的服务使用 `image_catalog_v5.path`，读 schema 4 的服务（v26.12.0 及之前）使用 `image_catalog_v4.path`，旧版 schema 3 服务使用 `<channel>/manifest.json`。
   正式发布的兼容目录版本形如 `2026-12-02.0123abcd-schema4`、`2026-12-02.0123abcd-schema3`。上传到新版服务时返回 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`，当前目录和更新来源保持原值。按响应中的 `params.path` 在签名索引中找到新版目录，再下载并上传。
 
 两条路径都把本次的 `catalog_version` 记为当前目录版本，设置页「版本与更新」据此显示是否有更新。
@@ -179,7 +179,7 @@ image catalog synced catalog_version=2026-10-09.f085e40b created=0 updated=25 de
 
 ### manifest 格式
 
-内嵌种子使用 schema 8，兼容导入 schema 2 至 7。`capabilities.mooncake: false` 会阻止使用 Mooncake 传输引擎的 PD 部署。省略此字段表示尚未验证。schema 7 加入镜像能力声明 `capabilities`，其中 `dgpu: false` 禁用该镜像的 dGPU 配额，省略 `dgpu` 时沿用节点能力判断。schema 6 的 `vllm_omni` 声明成品是否包含 vLLM-Omni，省略表示未知。schema 4 加入自动选用约束（`auto_select`、`registry_digest`），schema 5 加入每个版本的 KV 卸载声明 `kv_offload`（[ADR 0098](../adr/0098-kv-offload-capability-of-an-image.md)）。渠道同时发布去掉新字段的 schema 7、6、5、4、3 投影供旧版服务读取：旧版服务按它认识的字段重算 `sha256`，新字段会让校验失败。遇到不支持的 schema 返回 HTTP 400
+内嵌种子使用 schema 9，兼容导入 schema 2 至 8。`capabilities.pd_ipc: false` 只阻止 PPU 同机 IPC 模式。`capabilities.mooncake: false` 会阻止使用 Mooncake 传输引擎的 PD 部署。省略此字段表示尚未验证。schema 7 加入镜像能力声明 `capabilities`，其中 `dgpu: false` 禁用该镜像的 dGPU 配额，省略 `dgpu` 时沿用节点能力判断。schema 6 的 `vllm_omni` 声明成品是否包含 vLLM-Omni，省略表示未知。schema 4 加入自动选用约束（`auto_select`、`registry_digest`），schema 5 加入每个版本的 KV 卸载声明 `kv_offload`（[ADR 0098](../adr/0098-kv-offload-capability-of-an-image.md)）。渠道同时发布去掉新字段的 schema 8、7、6、5、4、3 投影供旧版服务读取：旧版服务按它认识的字段重算 `sha256`，新字段会让校验失败。遇到不支持的 schema 返回 HTTP 400
 `IMAGE_MANIFEST_INVALID`。`catalog_version` 必填，形如 `<日期>.<内容 hash 前 8 位>`，日期为 `YYYY-MM-DD`（生成器拒绝其他格式），用于展示、日志与更新时的等值比较；可选的 `sha256` 是正文完整性哈希（按 `sha256` 字段置空后的规范 JSON 计算），存在时不匹配即拒绝。
 
 ```json

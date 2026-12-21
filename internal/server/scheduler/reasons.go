@@ -20,6 +20,7 @@ const (
 	ReasonLaunchFeaturesUnknown              = "launch_features_unknown"
 	ReasonRuntimeUnreported                  = "runtime_unreported"
 	ReasonAcceleratorFeatureUnsupported      = "accelerator_feature_unsupported"
+	ReasonPDImageUnsupported                 = "pd_image_unsupported"
 	ReasonPDMooncakeImageUnsupported         = "pd_mooncake_image_unsupported"
 	ReasonDGPUQuotaImageUnsupported          = "dgpu_quota_image_unsupported"
 	ReasonAcceleratorDeviceSelectionRequired = "accelerator_device_selection_required"

@@ -980,7 +980,7 @@ Failures leave the catalog unchanged. Handle the following errors:
 - The channel has not published a catalog: 404 `UPDATE_NOT_PUBLISHED`.
 - The edition has no online channel: 409 `UPDATE_NO_CHANNEL`; upload the catalog file instead.
 - Invalid content: 400 `IMAGE_MANIFEST_INVALID`; a name or ref conflicts with a community/custom row: 400 `IMAGE_IMPORT_CONFLICT`.
-- Uploading the compatibility catalog for older servers returns 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`. The response parameter `params.path` names the signed index entry `image_catalog_v8.path`. Download the file it points to and upload that file.
+- Uploading the compatibility catalog for older servers returns 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`. The response parameter `params.path` names the signed index entry `image_catalog_v9.path`. Download the file it points to and upload that file.
 
 `POST /images/sync` over a catalog uploaded by hand, when the channel's catalog differs and `replace_uploaded=true` is absent, returns 409 `IMAGE_CATALOG_UPLOADED` (`params.current` and `params.latest` are the two catalog versions) and leaves the catalog unchanged.
 
@@ -2001,6 +2001,7 @@ Scripts and third-party clients cannot directly reuse vLLM parameters for SGLang
 - In `GET /api/v1/engines`, each engine's `pd_modes[]` provides these rules: `name`, `vendors`, `roles`, `scalable_to_zero` (roles that can scale to 0
   while running), `tp_rule`, `max_units_per_role`, `fallbacks`, `kv_load_failures` (the first entry is the default), and `unverified`.
 - Specifying it together with `nnodes`, `node_uuids`, or `replicas > 1` returns `PD_SHAPE_CONFLICT`. For automatic placement, use `placement_mode: "auto"` with units that omit `node_uuid` (see [Automatically Placed Multi-Node and PD Deployments](#自动放置多机与-pd-部署)).
+- When the image explicitly lacks support for the selected same-host IPC mode, evaluation returns `PD_IMAGE_UNSUPPORTED` on `errors[].field` = `image` with parameters `image` and `mode`. Creating a deployment or switching to an unsupported image during an edit returns the same HTTP 400 error. The saved deployment is unchanged.
 - In the evaluation response, `errors[].field` is `placement.pd.mode` for `PD_SPEC_MODE_MISMATCH`, `PD_MODE_UNKNOWN`, and `PD_MODE_ENGINE_MISMATCH`.
   The field for `PD_FALLBACK_INVALID` is `placement.pd.fallback`. Number and GPU validation errors use the path in `params.field`,
   for example `placement.pd.roles.prefill.units[0].gpus[0]`. Other PD validation errors without a specific field use `placement.pd`.
@@ -3451,7 +3452,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 2e4d8e829cd0c09e9e19024537779253106fec4bbb6e3a329b1b50dafa08d309 ### Storage File Operation Scope and Errors -->
 
-<!-- translation-source-sha256: c1e8628a856a28542fe0626819b0bb550b692b73e90d1000414acd223f1a5b5c ### Catalog Import Results -->
+<!-- translation-source-sha256: 51dd091855ba0accaf5db195800ea9243a36af63366ff4fd9985e60a03fd7812 ### Catalog Import Results -->
 
 <!-- translation-source-sha256: af4a0e45802819579673e22b4cfc6fa8ae963cc821783220d65f6d8268a31b8e ## Inference Templates (Inference Catalog/Templates) -->
 
@@ -3507,7 +3508,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 0b597135958103a251fbccfd14e37bf3ae08bb5838c9487eba4a3a1bd5851858 ### Evaluation Field Errors (`errors[]`) and `ok=false` Semantics -->
 
-<!-- translation-source-sha256: 900052d9e703b5c6e31e9b84652966f15b80382641217e592bd31a947c3bed71 ### PD Disaggregation Deployments (`placement.pd`) -->
+<!-- translation-source-sha256: 84997dd429729f4f7b5bb25280c83c46b9dd6c6404feed30fcbe7ddb70dbeb34 ### PD Disaggregation Deployments (`placement.pd`) -->
 
 <!-- translation-source-sha256: 924da5e895b7d434bad63537918953e1d7420935e606c30224072d592b47dd88 ## Benchmarks -->
 

@@ -256,6 +256,13 @@ items:
     platforms: [linux/amd64, linux/arm64]
   - id: hggc13.0-sglang0.5.23
     revision: r1
+    capabilities:
+      pd_ipc: false
+    note: >-
+      此预构建镜像不含 hggc/ppu-pd 补丁，不能用于 sglang-ppu-mooncake-ipc。
+      2026-12-14，PPU ZW810E，内核 4.19.90-89.20.v2401.ky10.x86_64，
+      hggc13.0-sglang0.5.23-r1 同机两卡运行 Qwen3-0.6B，Mooncake 注册内存失败，
+      两个角色重试后退出（GWKS-1171）。
     backend: hggc
     builder: prebuilt
     registry_sources: [quay.io/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r1]
@@ -263,6 +270,8 @@ items:
     platforms: [linux/amd64]
   - id: hggc13.0-sglang0.5.23
     revision: r6
+    capabilities:
+      pd_ipc: false
     backend: hggc
     engine: sglang
     # r5 已通过手工 overlay 发布至公网仓库（sha256:68d07007...），按 tag 不可变规约新配方升至 r6。
@@ -275,6 +284,10 @@ items:
       DIFFUSION_LABEL: "none"
     requires: [engine, overlays, hggc_sglang_fixes]
     note: >-
+      同机 PPU IPC 不受支持。ADR 0098 决策 9 的例外依据来自基础镜像，r6 未单独实测。
+      FROM hggc13.0-sglang0.5.23-r1，r6 配方同样跳过 ppu_pd 补丁。
+      2026-12-14 在 ZW810E（Linux 4.19.90-89.20.v2401.ky10.x86_64）上，
+      r1 同机两卡运行 Qwen3-0.6B 时 Mooncake 注册内存失败（GWKS-1171）。
       T-Head PPU（ZW810E / ZW-M890P）SGLang 0.5.23 稳定性与性能优化配方。r6 已于 2026-12-18 按
       Dockerfile.sglang 正式构建并通过 assert_requires 门禁与 8× PPU-ZW810E（宿主内核
       4.19.90-89.20.v2401.ky10.x86_64，PPU SDK 2.2.1）真机部署与服务验收：以默认 ENTRYPOINT
@@ -1523,11 +1536,16 @@ items:
       SGLANG_VERSION: "0.5.13"
     base_requires_clean_history: true
     requires: [engine, diffusion, overlays, ppu_pd]
+    capabilities:
+      pd_ipc: true
     note: >-
       PPU 的 sglang 档。与 vllm 档同一 vanilla、同一 rootfs，只有 label 与引擎标识
       不同，因此两档共享 base 的全部层（前提是 base 只压一次，见本线说明）。
       r3 加 PPU 同机 PD 补丁（hggc/ppu-pd，pdmode sglang-ppu-mooncake-ipc），只在 PD 的
-      环境变量打开时生效；r2 → r3 只多这一层，r2 的部署照常可用。
+      环境变量打开时生效，r2 的部署照常可用。
+      2026-11-04（北京时间），PPU ZW810E，内核 4.19.90-89.20.v2401.ky10.x86_64，
+      hggc13.0-sglang0.5.13-r3 同机两卡运行 Qwen3-0.6B，10 次对话全部成功，
+      完成 12 次 IPC KV 交接，实例未重启（bc54d0aa7）。
 
   - id: metal15.0-vllm0.31.0
     revision: r2

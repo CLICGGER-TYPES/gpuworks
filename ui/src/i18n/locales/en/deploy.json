@@ -13,6 +13,7 @@
   "apiError": {
     "GPU_MEMORY_UTILIZATION_TOO_LOW": "At utilization {{gpu_memory_utilization}}, a {{card_gib}} GiB GPU has a budget of {{available_gib}} GiB for {{weights_gib}} GiB of weights and {{required_gib}} GiB total startup. $t(deploy:utilizationBudgetCause.{{weights_fit}}). Increase utilization and re-evaluate.",
     "PD_MOONCAKE_IMAGE_UNSUPPORTED": "Image {{image}} lacks the Mooncake transfer engine required by {{mode}}. Choose an image with Mooncake or disable PD disaggregation.",
+    "PD_IMAGE_UNSUPPORTED": "Image {{image}} lacks the PPU Mooncake IPC patch required by {{mode}}. Select an image with the patch.",
     "DGPU_QUOTA_IMAGE_UNSUPPORTED": "Image {{image}} does not support dGPU memory quotas. Select another image or disable the quota."
   },
   "noOperations": {
@@ -188,6 +189,7 @@
     "gpu_memory_utilization_too_low": "$t(deploy:apiError.GPU_MEMORY_UTILIZATION_TOO_LOW)",
     "dgpu_startup_budget_exceeded": "Estimated startup needs {{required_gib}} GiB per GPU. The {{quota_gib}} GiB dGPU slice gives it a {{budget_gib}} GiB budget. Increase the available budget or choose a model that uses less memory.",
     "pd_mooncake_image_unsupported": "$t(deploy:apiError.PD_MOONCAKE_IMAGE_UNSUPPORTED)",
+    "pd_image_unsupported": "$t(deploy:apiError.PD_IMAGE_UNSUPPORTED)",
     "dgpu_quota_image_unsupported": "$t(deploy:apiError.DGPU_QUOTA_IMAGE_UNSUPPORTED)",
     "dgpu_startup_memory": "Deployment was refused at {{utilization}}: Decode graph capture needs more headroom in this {{quota_gib}} GiB dGPU slice. Use {{max_utilization}} or lower.",
     "runtime_unavailable": "The node has no available container runtime; install and start Docker (with NVIDIA Container Toolkit for NVIDIA GPUs). The built-in runveil needs a Linux node on x86_64 or arm64.",

@@ -140,6 +140,10 @@ API 形式：`POST /api/v1/deployments` 的 `placement.pd`，字段见 [API 参�
   上游已在 openucx/ucx #12182 修复，随后的 UCX 发布版带上它之后就不再需要。原因与取舍见
   [ADR 0028](../adr/0028-pd-disaggregated-deployment.md)。
 
+### PPU 同机 IPC
+
+`sglang-ppu-mooncake-ipc` 需要镜像里的 Mooncake IPC 补丁。镜像目录明确标为不支持时，预检查和创建都会返回 `PD_IMAGE_UNSUPPORTED`。例如，在 PPU 上部署 Qwen3-0.6B 时，选择带补丁的 `hggc13.0-sglang0.5.13-r3`。`hggc13.0-sglang0.5.23-r1` 和默认自动选择的 `hggc13.0-sglang0.5.23-r6` 均缺少此补丁。自定义镜像没有声明时，请先确认其支持同机 IPC。
+
 ### PPU 经 RDMA 传 KV
 
 `sglang-ppu-mooncake-rdma`、`vllm-ppu-mooncake-rdma` 用 Mooncake 经主机的 RoCE/IB 网卡直接读写卡的显存，所以：

@@ -144,6 +144,10 @@ The agent probes for this:
   It is fixed upstream in openucx/ucx #12182; once a UCX release that carries it ships in NIXL the workaround is no longer needed. The cause and the trade-off are in
   [ADR 0028](../adr/0028-pd-disaggregated-deployment.md).
 
+### Same-host PPU IPC
+
+`sglang-ppu-mooncake-ipc` requires the Mooncake IPC patch in the image. When the catalog explicitly marks the image as unsupported, both evaluation and creation return `PD_IMAGE_UNSUPPORTED`. For Qwen3-0.6B on PPU, select the patched `hggc13.0-sglang0.5.13-r3`. Both `hggc13.0-sglang0.5.23-r1` and the automatically selected `hggc13.0-sglang0.5.23-r6` lack this patch. For a custom image with no declaration, check its IPC support before deployment.
+
 ### PPU KV over RDMA
 
 `sglang-ppu-mooncake-rdma` and `vllm-ppu-mooncake-rdma` use Mooncake to read and write the cards' memory directly through the host's RoCE/IB NICs, so:
@@ -358,6 +362,8 @@ By default, evaluations measure end-to-end performance through the gateway. If y
 <!-- translation-source-sha256: affae1bb17b6c2f8f829a7d6991eda4e0415b16d4de8f53df6bbe2e37e1c6a04 ## Deploy -->
 
 <!-- translation-source-sha256: 798ccc979da3cc5e1f1b7a33c3ddce7c5ab86819a1df2b1388d9d05ae9e66f3a ### Kernels that hang UCX -->
+
+<!-- translation-source-sha256: afe2d63243c0ebe757b756105044339378c6d3a64ca3d9b2fa6528ab408612e1 ### Same-host PPU IPC -->
 
 <!-- translation-source-sha256: 26eac612232c2bf586fb666ad41efacc1137a6cf91c15aae20487dc934601c71 ### PPU KV over RDMA -->
 
