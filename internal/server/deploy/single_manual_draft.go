@@ -17,16 +17,20 @@ import (
 // API port variable instead, so the script keeps running on whatever port the
 // platform assigns. A port the request's own command states is not the
 // placeholder and stays as written: it is the port the deployment asks for
-// (RequestedAPIPort), and the script asks for it too.
+// (RequestedAPIPort), and the script asks for it too. A previewPort of 0
+// replaces nothing: the request states the placeholder's number itself.
 func SingleLaunchScript(env map[string]string, preStartScript string, preStartArgv, command []string, previewPort int) string {
 	placeholder := strconv.Itoa(previewPort)
+	if previewPort <= 0 {
+		placeholder = ""
+	}
 	variable := variableReference(placementeval.VarAPIPort)
 	words := make([]string, len(command))
 	for index, word := range command {
 		switch {
-		case index > 0 && command[index-1] == apiPortFlag && word == placeholder:
+		case placeholder != "" && index > 0 && command[index-1] == apiPortFlag && word == placeholder:
 			words[index] = variable
-		case word == apiPortFlag+"="+placeholder:
+		case placeholder != "" && word == apiPortFlag+"="+placeholder:
 			words[index] = apiPortFlag + "=" + variable
 		default:
 			words[index] = shellWord(word)

@@ -126,5 +126,11 @@ func setSingleManualCommandDraft(resp *dto.EvaluateResponse) {
 	if len(command) == 0 {
 		return
 	}
-	resp.ManualCommandDraft = deploy.SingleLaunchScript(resp.Env, resp.PreStartScript, resp.PreStartArgv, command, planning.PreviewAPIPort)
+	// The preview shows the port the request states where it states one;
+	// the placeholder is the variable's only where it is not that port too.
+	placeholder := planning.PreviewAPIPort
+	if resp.RequestedAPIPort == placeholder {
+		placeholder = 0
+	}
+	resp.ManualCommandDraft = deploy.SingleLaunchScript(resp.Env, resp.PreStartScript, resp.PreStartArgv, command, placeholder)
 }

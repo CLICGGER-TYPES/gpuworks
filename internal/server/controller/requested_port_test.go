@@ -83,8 +83,7 @@ func TestReconcileLaunchesOnTheRequestedAPIPort(t *testing.T) {
 				t.Fatal(err)
 			}
 			hub := &distributedTestHub{online: map[string]bool{node.UUID: true}, updates: map[string][]proto.StateUpdate{}}
-			c := New(st, hub, nil)
-			c.SetEnginePorts(30000, 30000)
+			c := New(st, hub, nil, WithEnginePorts(30000, 30000))
 			if err := c.reconcileDeployment(context.Background(), dep.ID); err != nil {
 				t.Fatal(err)
 			}

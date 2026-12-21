@@ -71,4 +71,8 @@ func TestSingleLaunchScript(t *testing.T) {
 	if got := SingleLaunchScript(nil, "", nil, []string{"sglang", "--port=30000", "--name", "it's"}, 30000); got != `set -eu`+"\n"+`exec sglang --port=${GPUWORKS_API_PORT} --name 'it'"'"'s'` {
 		t.Fatalf("equals form script = %q", got)
 	}
+	// A request stating the placeholder's own number keeps it.
+	if got := SingleLaunchScript(nil, "", nil, []string{"vllm", "serve", "--port", "30000"}, 0); got != "set -eu\nexec vllm serve --port 30000" {
+		t.Fatalf("stated placeholder port script = %q", got)
+	}
 }

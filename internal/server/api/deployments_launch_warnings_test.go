@@ -228,6 +228,39 @@ func TestRequestedAPIPortTakenOnTheNamedNodeIsRefused(t *testing.T) {
 // Replicas pinned to one node cannot share the one port their command
 // states: evaluate and create refuse the request instead of starting one and
 // leaving the others waiting for the port forever.
+// The preview of a draft stating its API port shows that port, the one every
+// instance listens on, and the manual draft keeps it; the placeholder's own
+// number stated by the request is kept too.
+func TestPreviewShowsTheRequestedAPIPort(t *testing.T) {
+	for name, test := range map[string]struct {
+		extra map[string]any
+		port  string
+	}{
+		"extra arguments":             {extra: map[string]any{"extra_args": "--port 8000"}, port: "8000"},
+		"manual":                      {extra: manualCommand("vllm serve /model --port 8000"), port: "8000"},
+		"extra arguments placeholder": {extra: map[string]any{"extra_args": "--port 30000"}, port: "30000"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _, modelID := launchWarningRig(t, "docker", "nvidia")
+			body := launchWarningBody(t, modelID, "private.example/vllm:custom", test.extra)
+			rec := httptest.NewRecorder()
+			h.evaluate(rec, httptest.NewRequest(http.MethodPost, "/api/v1/evaluate", strings.NewReader(body)))
+			var response dto.EvaluateResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || len(response.Errors) != 0 {
+				t.Fatalf("evaluate = %d %s", rec.Code, rec.Body.String())
+			}
+			command := strings.Join(append(append(append([]string(nil), response.Command...), response.Entrypoint...), response.Argv...), " ")
+			if strings.Contains(command, "--port 30000") && test.port != "30000" || !strings.Contains(command, "--port "+test.port) {
+				t.Fatalf("preview command = %q, want --port %s only", command, test.port)
+			}
+			if _, isManual := test.extra["container_overrides"]; !isManual &&
+				(!strings.Contains(response.ManualCommandDraft, "--port "+test.port) || strings.Contains(response.ManualCommandDraft, "GPUWORKS_API_PORT")) {
+				t.Fatalf("manual draft = %q, want --port %s kept", response.ManualCommandDraft, test.port)
+			}
+		})
+	}
+}
+
 func TestRequestedAPIPortWithSeveralPinnedReplicasIsRefused(t *testing.T) {
 	h, _, modelID := launchWarningRig(t, "docker", "nvidia")
 	body := launchWarningBody(t, modelID, "private.example/vllm:custom", map[string]any{"extra_args": "--port 8000", "replicas": 2})
