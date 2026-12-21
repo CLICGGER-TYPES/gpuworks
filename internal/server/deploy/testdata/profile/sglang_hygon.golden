@@ -1860,7 +1860,7 @@
   ],
   "pd_modes": [
     {
-      "name": "sglang-mooncake",
+      "name": "sglang-hygon-mooncake-rdma",
       "vendors": [
         "hygon"
       ],

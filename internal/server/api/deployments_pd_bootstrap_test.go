@@ -152,7 +152,7 @@ func TestCreatePPUIPCAcceptsUnmatchedAcceleratorCIDR(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.PD == nil || out.PD.Mode != "sglang-ppu-ipc" {
+	if out.PD == nil || out.PD.Mode != "sglang-ppu-mooncake-ipc" {
 		t.Fatalf("pd = %+v", out.PD)
 	}
 }

@@ -109,14 +109,14 @@ function pdCardButton(): HTMLElement {
   return screen.getByText(deployLocale.workbench.node.pd).closest("button") as HTMLElement;
 }
 
-test("an engine profile listing vllm-nixl enables the PD topology card", () => {
-  render(<Harness profile={{ name: "vllm", pd_modes: fixturePdModes("vllm").filter((mode) => mode.name === "vllm-nixl") } as EngineProfile} />);
+test("an engine profile listing vllm-nixl-ucx enables the PD topology card", () => {
+  render(<Harness profile={{ name: "vllm", pd_modes: fixturePdModes("vllm").filter((mode) => mode.name === "vllm-nixl-ucx") } as EngineProfile} />);
   const card = pdCardButton();
   assert.equal(card.hasAttribute("disabled"), false);
   assert.ok(screen.getByText(deployLocale.workbench.node.pdDescription));
 });
 
-test("an engine profile listing sglang-nixl also enables the PD topology card", () => {
+test("an engine profile listing sglang-nvidia-nixl-ucx also enables the PD topology card", () => {
   render(<Harness profile={{ name: "sglang", pd_modes: fixturePdModes("sglang") } as EngineProfile} />);
   const card = pdCardButton();
   assert.equal(card.hasAttribute("disabled"), false);
@@ -136,8 +136,8 @@ test("no engine profile at all (still loading) disables the PD topology card", (
   assert.equal(card.hasAttribute("disabled"), true);
 });
 
-// vllm's real profile lists two PD modes (vllm-ascend-mooncake and
-// vllm-nixl) - the deploy form must not collapse an engine with several
+// vllm's real profile lists two PD modes (vllm-ascend-mooncake-hccl and
+// vllm-nixl-ucx) - the deploy form must not collapse an engine with several
 // modes down to just the first one; it offers all of them as choices.
 test("an engine with several PD modes offers every one of them as a choice, not just the first", () => {
   render(
@@ -157,7 +157,7 @@ test("an engine with several PD modes offers every one of them as a choice, not 
   const options = [...document.querySelectorAll(".ant-select-dropdown .ant-select-item-option")].map(
     (el) => el.textContent,
   );
-  assert.deepEqual(options, ["vllm-ascend-mooncake", "vllm-mooncake", "vllm-nixl", "vllm-ppu-mooncake"]);
+  assert.deepEqual(options, ["vllm-ascend-mooncake-hccl", "vllm-mooncake", "vllm-nixl-ucx", "vllm-ppu-mooncake-rdma"]);
 });
 
 function modeOptions(): (string | null)[] {
@@ -179,7 +179,7 @@ test("the PD mode choice lists only the modes declared for the draft's vendor", 
       </Form>
     </I18nextProvider>,
   );
-  assert.deepEqual(modeOptions(), ["vllm-nixl"]);
+  assert.deepEqual(modeOptions(), ["vllm-nixl-ucx"]);
 });
 
 test("a PD mode picked for another vendor gives way to this vendor's default", async () => {
@@ -189,7 +189,7 @@ test("a PD mode picked for another vendor gives way to this vendor's default", a
     form = instance;
     return (
       <I18nextProvider i18n={i18n}>
-        <Form form={instance} initialValues={{ target_vendor: "nvidia", pd_mode: "vllm-ascend-mooncake" }}>
+        <Form form={instance} initialValues={{ target_vendor: "nvidia", pd_mode: "vllm-ascend-mooncake-hccl" }}>
           <DeployPdSection
             nodes={[]}
             eligibleNodes={[]}
@@ -201,7 +201,7 @@ test("a PD mode picked for another vendor gives way to this vendor's default", a
     );
   }
   render(<Host />);
-  await waitFor(() => assert.equal(form!.getFieldValue("pd_mode"), "vllm-nixl"));
+  await waitFor(() => assert.equal(form!.getFieldValue("pd_mode"), "vllm-nixl-ucx"));
 });
 
 test("an engine with PD modes, none for the draft's vendor, disables the PD card and names the vendor", () => {
@@ -226,19 +226,19 @@ function PdSectionFor({ engine, vendor, mode }: { engine: string; vendor: string
 }
 
 test("a PD mode whose first request compiles kernels says so, as the server declares it", async () => {
-  render(<PdSectionFor engine="sglang" vendor="ppu" mode="sglang-ppu-mooncake" />);
+  render(<PdSectionFor engine="sglang" vendor="ppu" mode="sglang-ppu-mooncake-rdma" />);
   await screen.findByText(deployLocale.pd.firstRequestCompiles);
   cleanup();
-  render(<PdSectionFor engine="sglang" vendor="ppu" mode="sglang-ppu-ipc" />);
+  render(<PdSectionFor engine="sglang" vendor="ppu" mode="sglang-ppu-mooncake-ipc" />);
   await screen.findByText(deployLocale.pd.firstRequestCompiles);
 });
 
 test("a PD mode without that declaration shows no compile notice", async () => {
-  render(<PdSectionFor engine="vllm" vendor="ppu" mode="vllm-ppu-mooncake" />);
-  await screen.findByText("vllm-ppu-mooncake");
+  render(<PdSectionFor engine="vllm" vendor="ppu" mode="vllm-ppu-mooncake-rdma" />);
+  await screen.findByText("vllm-ppu-mooncake-rdma");
   assert.equal(screen.queryByText(deployLocale.pd.firstRequestCompiles), null);
   cleanup();
-  render(<PdSectionFor engine="vllm" vendor="nvidia" mode="vllm-nixl" />);
-  await screen.findByText("vllm-nixl");
+  render(<PdSectionFor engine="vllm" vendor="nvidia" mode="vllm-nixl-ucx" />);
+  await screen.findByText("vllm-nixl-ucx");
   assert.equal(screen.queryByText(deployLocale.pd.firstRequestCompiles), null);
 });

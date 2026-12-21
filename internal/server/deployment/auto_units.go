@@ -182,6 +182,7 @@ func autoPlacePD(req *dto.DeployRequest, pd *planning.PDPlacement, facts plannin
 	}
 	// A mode over RDMA places only where the NICs can register the cards.
 	facts.PeerMemory = mode.PeerMemory
+	facts.RuntimeFeature = mode.RuntimeFeature
 	// A mode whose KV moves over UCX leaves out the nodes whose kernel hangs
 	// it, unless the network is host RDMA (planning.UCXNetlinkBlocks).
 	facts.UCXNetlinkAffects = mode.UCXNetlinkAffects()

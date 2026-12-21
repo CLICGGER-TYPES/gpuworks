@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -38,7 +39,7 @@ func FromFlatStoreModel(row store.InferenceModel) (InferenceModel, error) {
 			Name: stored.Name, DisplayNameZHCN: stored.DisplayNameZHCN, DisplayNameEN: stored.DisplayNameEN, Scenario: stored.Scenario,
 			Engine: stored.Engine, Image: stored.Image,
 			Weights: Weights{Quantization: stored.Quantization}, WeightBytes: stored.WeightBytes, RuntimeWeightBytes: stored.RuntimeWeightBytes,
-			PreStartScript: stored.PreStartScript, PDPolicy: stored.PDPolicy, MultiNode: stored.MultiNode, PDMode: stored.PDMode, ManualCommand: stored.ManualCommand, ShmBytes: stored.ShmBytes, MemlockUnlimited: stored.MemlockUnlimited, StartTimeoutSec: stored.StartTimeoutSec,
+			PreStartScript: stored.PreStartScript, PDPolicy: stored.PDPolicy, MultiNode: stored.MultiNode, PDMode: pdmode.CanonicalName(stored.PDMode), ManualCommand: stored.ManualCommand, ShmBytes: stored.ShmBytes, MemlockUnlimited: stored.MemlockUnlimited, StartTimeoutSec: stored.StartTimeoutSec,
 			CPULimitMillis: stored.CPULimitMillis, MemoryLimitBytes: stored.MemoryLimitBytes,
 		}
 		sources, err := DecodeWeightSources(stored.WeightSources)

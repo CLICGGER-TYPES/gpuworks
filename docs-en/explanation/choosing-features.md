@@ -223,27 +223,30 @@ the two groups in sequence. The greatest benefit appears with long prompts (thou
 
 **Vendor support boundaries** (based on `internal/server/pdmode` and [ADR 0028](../adr/0028-pd-disaggregated-deployment.md)):
 
+Mode IDs follow engine, vendor, connector, and transport order. A mode shared by multiple vendors omits the vendor. A mode whose transport is selected at launch omits the transport. Existing deployments and exported templates can still use their old IDs.
+
 | PD Mode | Engine / Vendor | KV Transfer | Validation Status |
 |---|---|---|---|
-| `vllm-nixl` | vLLM / NVIDIA, AMD | UCX (over the compute network) | Validated: NVIDIA same machine, cross-machine Ethernet, and multi-node within a role; AMD MI300X Ethernet UCX TCP (AMD RDMA path not validated on real hardware) |
-| `vllm-ascend-mooncake` | vLLM / Ascend | NPU's built-in RoCE ports (HCCL) | Validated: across two 910B4 machines; P and D NPUs must be mutually reachable on the NPU network |
-| `vllm-mooncake` | vLLM 0.21 / Hygon | Mooncake transfer engine (over the compute network, RDMA or TCP) | Verified: Hygon K100, two cards in one node, TP 1, including GDN hybrid models (r4 image required); cross-node and RDMA not verified |
-| `sglang-mooncake` | SGLang / Hygon | Mooncake RDMA (over a host RDMA compute network) | **Unverified** |
-| `sglang-nixl` | SGLang / NVIDIA | UCX (over the compute network) | Verified: SGLang 0.5.21 on two L20 hosts over cross-node Ethernet, prefill TP 2 spanning both hosts (multiple nodes within a role), decode TP 1 |
-| `sglang-ppu-ipc` | SGLang / PPU | Card-to-card IPC within one host (Mooncake NVLink transport) | Validated: two PPU ZW810E cards on one host, TP 1; P and D must be on the same node |
-| `sglang-ppu-mooncake` | SGLang / PPU | Mooncake RDMA (over a host RDMA compute network) | Validated: PPU ZW810E over RoCE NICs, TP 1; nodes need `alixpu_peermem` loaded |
-| `vllm-ppu-mooncake` | vLLM / PPU | Mooncake RDMA (over a host RDMA compute network) | Validated: PPU ZW810E over RoCE NICs, TP 1; nodes need `alixpu_peermem` loaded |
+| `vllm-nixl-ucx` | vLLM / NVIDIA, AMD | UCX (over the compute network) | Validated: NVIDIA same machine, cross-machine Ethernet, and multi-node within a role; AMD MI300X Ethernet UCX TCP (AMD RDMA path not validated on real hardware) |
+| `vllm-ascend-mooncake-hccl` | vLLM / Ascend | NPU's built-in RoCE ports (HCCL) | **Verified**: across two 910B4 machines; P and D NPUs must be mutually reachable on the NPU network |
+| `vllm-mooncake` | vLLM 0.21 / Hygon, vLLM 0.28.1 / Moore Threads | Mooncake transfer engine (over the compute network, RDMA or TCP) | **Verified**: Hygon K100, two cards in one node, TP 1, including GDN hybrid models (r4 image required); cross-node and RDMA not verified |
+| `sglang-hygon-mooncake-rdma` | SGLang / Hygon | Mooncake RDMA (over a host RDMA compute network) | **Unverified** |
+| `sglang-nvidia-nixl-ucx` | SGLang / NVIDIA | UCX (over the compute network) | **Verified**: SGLang 0.5.21 on two L20 hosts over cross-node Ethernet, prefill TP 2 spanning both hosts (multiple nodes within a role), decode TP 1 |
+| `sglang-nvidia-mooncake-rdma` | SGLang / NVIDIA | Mooncake RDMA (over a host RDMA compute network) | **Unverified**. Cross-host verification pending. Configure manually |
+| `sglang-ppu-mooncake-ipc` | SGLang / PPU | Mooncake IPC (between cards in one host) | **Verified**: two PPU ZW810E cards on one host, TP 1; P and D must be on the same node |
+| `sglang-ppu-mooncake-rdma` | SGLang / PPU | Mooncake RDMA (over a host RDMA compute network) | **Verified**: PPU ZW810E over RoCE NICs, TP 1; nodes need `alixpu_peermem` loaded |
+| `vllm-ppu-mooncake-rdma` | vLLM / PPU | Mooncake RDMA (over a host RDMA compute network) | **Verified**: PPU ZW810E over RoCE NICs, TP 1; nodes need `alixpu_peermem` loaded |
 
-`sglang-ppu-ipc` moves the KV only between cards of one host, so a placement across several nodes is rejected (`PD_SAME_NODE_REQUIRED`);
+`sglang-ppu-mooncake-ipc` moves the KV only between cards of one host, so a placement across several nodes is rejected (`PD_SAME_NODE_REQUIRED`);
 it needs the PPU SGLang image with the PD patches (`hggc13.0-sglang0.5.13-r3` and later) and turns off the overlap scheduler.
-`sglang-ppu-mooncake` and `vllm-ppu-mooncake` move the KV over RoCE NICs and can span nodes: the nodes must be on a host RDMA compute network (even a single host;
+`sglang-ppu-mooncake-rdma` and `vllm-ppu-mooncake-rdma` move the KV over RoCE NICs and can span nodes: the nodes must be on a host RDMA compute network (even a single host;
 otherwise `PD_NETWORK_RDMA_REQUIRED`) and load the PPU peer memory module `alixpu_peermem`, which lets the NIC register the cards' memory.
 A node without it shows a warning with the fix command in the **GPUDirect RDMA** column of its **Health checks**, and the Diagnose report lists it too;
 a manual placement on such a node is rejected (`PD_PEER_MEMORY_MISSING`), and automatic placement skips them, returning `PD_PEER_MEMORY_NONE` when none is left.
 On Hygon only the vLLM 0.21 image includes Mooncake; the 0.18.1 image cannot be used for PD.
-`sglang-mooncake` moves the KV over RDMA NICs on Hygon: the nodes must be on a host RDMA compute network (even a single host; otherwise `PD_NETWORK_RDMA_REQUIRED` is returned).
-TP rules differ by mode: `vllm-nixl` requires decode TP ≥ prefill TP, `vllm-ascend-mooncake` requires
-prefill TP ≥ decode TP; for the other modes the platform does not compare TP and the engine pairs the roles (SGLang pairs by attention TP); `sglang-mooncake` also requires decode PP to equal prefill PP or be 1.
+`sglang-hygon-mooncake-rdma` moves the KV over RDMA NICs on Hygon: the nodes must be on a host RDMA compute network (even a single host; otherwise `PD_NETWORK_RDMA_REQUIRED` is returned).
+TP rules differ by mode: `vllm-nixl-ucx` requires decode TP ≥ prefill TP, `vllm-ascend-mooncake-hccl` requires
+prefill TP ≥ decode TP; for the other modes the platform does not compare TP and the engine pairs the roles (SGLang pairs by attention TP); `sglang-hygon-mooncake-rdma` and `sglang-nvidia-mooncake-rdma` also require decode PP to equal prefill PP or be 1.
 
 **Costs and limitations**:
 
@@ -255,8 +258,8 @@ prefill TP ≥ decode TP; for the other modes the platform does not compare TP a
 - KV Offload applies only to prefill. You cannot put `--kv-transfer-config` or
   `--kv-offloading-size` in custom arguments.
 - Combining PD with sleep or dGPU produces an "unverified" evaluation warning (`PD_UNVERIFIED_COMBINATION`).
-- Decode in `sglang-nixl`, `sglang-mooncake`, `sglang-ppu-ipc`, and `sglang-ppu-mooncake` cannot perform prefill independently, so fallback is unavailable and prefill cannot scale down to 0;
-  `vllm-ppu-mooncake` also only returns 503 (fallback is unverified). Other modes default
+- Decode in `sglang-nvidia-nixl-ucx`, `sglang-hygon-mooncake-rdma`, `sglang-nvidia-mooncake-rdma`, `sglang-ppu-mooncake-ipc`, and `sglang-ppu-mooncake-rdma` cannot perform prefill independently, so fallback is unavailable and prefill cannot scale down to 0;
+  `vllm-ppu-mooncake-rdma` also only returns 503 (fallback is unverified). Other modes default
   to completing the request locally on decode when prefill is unavailable (`fallback: decode`); you can also configure them to return 503 directly.
 - Known defect: the platform currently does not detect an engine process exiting after an instance becomes ready. With PD, this appears as persistent gateway fallback.
 
@@ -369,7 +372,7 @@ For combinations not listed here, use the errors and warnings returned by evalua
 
 <!-- translation-source-sha256: 3f861ab1188d62b3a50b2220399276029f6ec59ab2a42b87eae51b68db17a42c ## Replica Count and Gateway Routing Policies -->
 
-<!-- translation-source-sha256: 34b96550d53ccc18377fb6a49b90ff74e6fc498c0e980b5d77bfa24fd529370d ## PD Disaggregation -->
+<!-- translation-source-sha256: 0efeb9b3a0619828e36159e6eca4c81aaaeeba3d22b7c2083fe760806bac59ff ## PD Disaggregation -->
 
 <!-- translation-source-sha256: 1775595ca0fd9fea22050fa684d2ab99514c3baa828c1f42987ac79028066cef ## Rented Cloud Machines and Your Own Nodes -->
 

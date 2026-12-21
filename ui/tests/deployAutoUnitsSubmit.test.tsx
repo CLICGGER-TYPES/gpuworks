@@ -50,7 +50,7 @@ function mount(values: Record<string, unknown>, result: EvaluateResponse) {
 }
 
 test("an automatic PD create states auto and the counts, with no node, card or primary node", async () => {
-  const run = mount({ node_selection_mode: "pd", nnodes: 1, pd_mode: "vllm-nixl", pd_fallback: "decode", pd_roles: pdRoles, placement_strategy: "binpack", node_uuid: "stale" }, evaluated());
+  const run = mount({ node_selection_mode: "pd", nnodes: 1, pd_mode: "vllm-nixl-ucx", pd_fallback: "decode", pd_roles: pdRoles, placement_strategy: "binpack", node_uuid: "stale" }, evaluated());
   await run.click();
   assert.equal(run.requests.length, 1);
   const body = run.requests[0] as Record<string, any>;
@@ -62,7 +62,7 @@ test("an automatic PD create states auto and the counts, with no node, card or p
 });
 
 test("a manual PD create names its units' nodes and says neither auto nor manual", async () => {
-  const run = mount({ node_selection_mode: "pd", nnodes: 1, units_placement: "manual", pd_mode: "vllm-nixl", pd_roles: { decode: { tp: 1, units: [{ node_uuid: "n1", gpus: [0] }] }, prefill: { tp: 1, units: [{ node_uuid: "n2" }] } } }, evaluated({ auto_placed: undefined }));
+  const run = mount({ node_selection_mode: "pd", nnodes: 1, units_placement: "manual", pd_mode: "vllm-nixl-ucx", pd_roles: { decode: { tp: 1, units: [{ node_uuid: "n1", gpus: [0] }] }, prefill: { tp: 1, units: [{ node_uuid: "n2" }] } } }, evaluated({ auto_placed: undefined }));
   await run.click();
   const body = run.requests[0] as Record<string, any>;
   assert.equal("placement_mode" in body, false);
@@ -97,7 +97,7 @@ test("a group the server found nothing to place on is reported as the server say
 });
 
 test("a create the server refuses for lack of nodes shows its reason", async () => {
-  const run = mount({ node_selection_mode: "pd", nnodes: 1, pd_mode: "vllm-nixl", pd_roles: pdRoles }, evaluated());
+  const run = mount({ node_selection_mode: "pd", nnodes: 1, pd_mode: "vllm-nixl-ucx", pd_roles: pdRoles }, evaluated());
   api.createDeployment = (async () => { throw new APIError("UNIT_PLACEMENT_NONE", { nodes: 2, unmet: 0, cordoned: 0, offline: 0, busy: 2, no_network: 0, largest: 0 }, "none", 409); }) as never;
   await run.click();
   await waitFor(() => assert.ok(document.body.textContent?.includes("No group of nodes can take this deployment (of 2 nodes): 2 lack free GPUs")));

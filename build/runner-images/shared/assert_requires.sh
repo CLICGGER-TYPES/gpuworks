@@ -431,7 +431,7 @@ PY
 }
 
 check_ppu_pd() {
-    # PPU 同机 PD（pdmode sglang-ppu-ipc）：hggc/ppu-pd 的补丁装进了 sglang，
+    # PPU 同机 PD（pdmode sglang-ppu-mooncake-ipc）：hggc/ppu-pd 的补丁装进了 sglang，
     # 且 mooncake 可用。补丁只在 SGLANG_PPU_PD_IPC=1 时生效。
     check_mooncake
     python3 - <<'PY' >/dev/null 2>&1 || FAILED+=("ppu_pd: SGLang lacks the PPU PD patches (hggc/ppu-pd/install_ppu_pd_ipc.py)")

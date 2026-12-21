@@ -711,7 +711,7 @@ macOS 忽略 `no_systemd`。
 
 `GET /api/v1/nodes/{uuid}` 对 NVIDIA 实例 Pod 只靠 `CUDA_VISIBLE_DEVICES` 限定到自己那张卡（软隔离：Pod 能看到节点的全部 GPU 设备）的 Kubernetes 节点带 `gpu_isolation`：`level`（`soft`）、`reason`（`cdi_names_missing`：工具包按 CDI 名解析 `NVIDIA_VISIBLE_DEVICES`，而没有 CDI spec 给卡命名）、`toolkit`（`gpu_operator` 或 `host`，agent 能判断时给出）、`cards`，以及 `fixes`：每项有 `code` 与按顺序原样执行的 `commands`，由 server 按 `toolkit` 选出适用的。它来自 agent 最近一次状态上报，不入库：节点离线、严格隔离或旧 agent 时没有这个字段；节点列表不带它。
 
-`GET /api/v1/nodes/{uuid}` 对内核会让 UCX（NIXL 自带，PD 的 `vllm-nixl`、`sglang-nixl` 经它传 KV）卡住的节点带 `ucx_netlink_hang`：`kernel`（内核版本，读不到时省略）与 `fixes`——每项有 `code`（`disable_ipv6_now`、`disable_ipv6_persist`）与按顺序原样执行的 `commands`（关闭整机 IPv6，前者到重启前有效，后者写入 `/etc/sysctl.d/90-gpuworks-ucx.conf` 持久化）。它来自 agent 最近一次状态上报（每 15 分钟复查），不入库：节点离线、不受影响或旧 agent 时没有这个字段；节点列表不带它。
+`GET /api/v1/nodes/{uuid}` 对内核会让 UCX（NIXL 自带，PD 的 `vllm-nixl-ucx`、`sglang-nvidia-nixl-ucx` 经它传 KV）卡住的节点带 `ucx_netlink_hang`：`kernel`（内核版本，读不到时省略）与 `fixes`——每项有 `code`（`disable_ipv6_now`、`disable_ipv6_persist`）与按顺序原样执行的 `commands`（关闭整机 IPv6，前者到重启前有效，后者写入 `/etc/sysctl.d/90-gpuworks-ucx.conf` 持久化）。它来自 agent 最近一次状态上报（每 15 分钟复查），不入库：节点离线、不受影响或旧 agent 时没有这个字段；节点列表不带它。
 
 `PATCH /api/v1/nodes/{uuid}/accelerator` 供一机多厂商选择管理哪家的卡。agent 接受后原地重启，选择才保存。
 返回节点的 `accelerator_preference` 表示选择；`accelerator_vendors` 列出主机各厂商的 `{vendor, cards, model}`。
@@ -1861,6 +1861,13 @@ PD 请求（`placement.pd`）：单元可以不写 `node_uuid`，写了的单元
 
 `PUT /deployments/{id}/placement-mode` 在自动与手动之间切换；已有部署都是手动。
 
+Mooncake RDMA 的节点约束
+
+| 错误码 | 参数 | 含义 |
+|---|---|---|
+| `PD_MOONCAKE_RUNTIME` | mode, node, runtimes | 节点运行时不支持该模式 |
+| `PD_RDMA_ENDPOINT` | node, network | 所有 Mooncake RDMA 模式都要求节点在所选网络上有可路由地址和 HCA |
+
 ### 评估请求与获取预估
 
 部署请求不选择镜像或模型从哪里来（[ADR 0048](../adr/0048-pull-settings.md)）：`model_source` 只有 `{storage_id, provider}`，前者是节点取模型时保存到的存储，后者是运行模板的哪家权重来源（`huggingface` / `modelscope`）。`acquisition.nodes[]` 对请求指定的节点（手动放置或多机，按 rank 顺序）给出预估，只是预估，节点启动时会重新判断：
@@ -1988,7 +1995,7 @@ extra_args 解析（`EXTRA_ARGS_INVALID`）、命令与 entrypoint 覆盖的文�
 
 ```json
 {"placement": {"pd": {
-  "mode": "vllm-nixl",
+  "mode": "vllm-nixl-ucx",
   "roles": {
     "prefill": {"tp": 1, "units": [{"node_uuid": "n1", "gpus": [0]}]},
     "decode":  {"tp": 2, "pp": 1, "units": [{"node_uuid": "n2", "followers": [{"node_uuid": "n3"}]}]}
@@ -1998,12 +2005,12 @@ extra_args 解析（`EXTRA_ARGS_INVALID`）、命令与 entrypoint 覆盖的文�
 }}}
 ```
 
-- `mode`：引擎档位 `pd_modes` 中的一个（`vllm-nixl`、`vllm-ascend-mooncake`、`vllm-mooncake`、`vllm-ppu-mooncake`、`sglang-nixl`、`sglang-mooncake`、`sglang-ppu-ipc`、`sglang-ppu-mooncake`）；未知字段一律拒绝。
+- `mode`：使用引擎档位 `pd_modes` 中的模式，模式清单见 [PD 分离部署](../how-to/pd-disaggregation.md)。已有客户端仍可提交旧模式名。未知字段一律拒绝。
 - 每个 `unit` 是一个副本；`gpus` 可省略。`followers` 使该副本跨多台节点（rank 1…N），此时角色必须写 `tp`，
   每个 rank 运行 `tp × pp ÷ rank 数` 张卡。
-- `fallback` 与 `kv_load_failure` 的可选值和默认值按模式定：`vllm-nixl`、`vllm-ascend-mooncake`、`vllm-mooncake` 的 `fallback`
-  为 `decode`（默认）或 `fail`，`kv_load_failure` 为 `fail`（默认）或 `recompute`；`sglang-nixl`、`sglang-mooncake`、`sglang-ppu-ipc`、`sglang-ppu-mooncake`、
-  `vllm-ppu-mooncake` 的 `fallback` 只有 `fail`，也没有 `kv_load_failure`。模式不允许的值返回 `PD_FALLBACK_INVALID` /
+- `fallback` 与 `kv_load_failure` 的可选值和默认值按模式定：`vllm-nixl-ucx`、`vllm-ascend-mooncake-hccl`、`vllm-mooncake` 的 `fallback`
+  为 `decode`（默认）或 `fail`，`kv_load_failure` 为 `fail`（默认）或 `recompute`；`sglang-nvidia-nixl-ucx`、`sglang-hygon-mooncake-rdma`、`sglang-nvidia-mooncake-rdma`、`sglang-ppu-mooncake-ipc`、`sglang-ppu-mooncake-rdma`、
+  `vllm-ppu-mooncake-rdma` 的 `fallback` 只有 `fail`，也没有 `kv_load_failure`。模式不允许的值返回 `PD_FALLBACK_INVALID` /
   `PD_KV_LOAD_FAILURE_INVALID`。`PD_FALLBACK_INVALID` 的 `params` 包含 `mode`、`value` 和 `allowed`（逗号分隔的可选值字符串）。
 - `GET /api/v1/engines` 每个引擎的 `pd_modes[]` 给出这些规则：`name`、`vendors`、`roles`、`scalable_to_zero`（运行中可缩到 0
   的角色）、`tp_rule`、`max_units_per_role`、`fallbacks`、`kv_load_failures`（首项为默认值）、`unverified`。
@@ -2512,7 +2519,7 @@ PD 部署另返回 `pd`：
 
 - `effectiveness_pct`、`fallback_rate_pct`、`fallbacks`（降级原因对应次数）、`prefill_waiting_avg`、`avg_prompt_tokens`。
 - `prefill_stage_avg_ms`、`prefill_stage_p95_ms`：网关等待 prefill 的平均时间与 P95，均取近 5 分钟；P95 来自请求分段直方图。
-- `kv_transfer.exposed`：引擎是否导出 KV 传输指标；`vllm-ascend-mooncake` 与 `vllm-mooncake` 为 `false`，其余传输字段均为 `null`。
+- `kv_transfer.exposed`：引擎是否导出 KV 传输指标；`vllm-ascend-mooncake-hccl` 与 `vllm-mooncake` 为 `false`，其余传输字段均为 `null`。
 - `kv_transfer` 的其他字段：每次传输的 `avg_ms`、`p95_ms`、`avg_mb`，传输速度 `mb_per_s`，窗口内的 `failed`（decode 拉取失败）和 `expired`（prefill KV 租约到期未被拉走）次数。没有数据为 `null`。
 
 ### 跨部署查找请求

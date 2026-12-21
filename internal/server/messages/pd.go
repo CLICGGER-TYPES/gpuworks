@@ -42,6 +42,10 @@ const (
 	ErrorPDNodeGPUsInsufficient = "PD_NODE_GPUS_INSUFFICIENT"
 	ErrorPDVendorUnsupported    = "PD_VENDOR_UNSUPPORTED"
 	ErrorPDVendorMixed          = "PD_VENDOR_MIXED"
+	// ErrorPDMooncakeRuntime rejects a runtime without the vendor's capability.
+	ErrorPDMooncakeRuntime = "PD_MOONCAKE_RUNTIME"
+	// ErrorPDRDMAEndpoint means a node lacks a routable address or HCA.
+	ErrorPDRDMAEndpoint = "PD_RDMA_ENDPOINT"
 	// ErrorPDSameNodeRequired: the mode's KV transport stays inside one host
 	// and the placement spreads the instances over several nodes.
 	ErrorPDSameNodeRequired = "PD_SAME_NODE_REQUIRED"

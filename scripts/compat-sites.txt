@@ -66,3 +66,5 @@ internal/server/store/material_incremental_reads.go Store.hasBatchResultSegments
 # into the replicated provider_ssh_host_keys table (ADR 0120 decision 9, GWKS-832).
 internal/server/provider/compshare/hostkey.go legacyHostKeysFile
 internal/server/provider/compshare/hostkey.go loadLegacyCompShareHostKeys
+# Older PD mode IDs on placements and catalog imports.
+internal/server/pdmode/pdmode.go legacyNames

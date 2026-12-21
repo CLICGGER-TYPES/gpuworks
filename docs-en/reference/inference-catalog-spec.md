@@ -152,7 +152,7 @@ models:                       # FlatCatalog: a single top-level models list
 | `gpus` | Required | See below |
 | `args` | String array | Included in the engine command line; supports `${VAR}` [variable expansion](#变量展开); split using the parameter dictionary at deployment time (see below) |
 | `env` | Nonempty keys | Container environment variables; values support `${VAR}` expansion |
-| `pd_mode` | Optional PD mode name (a name from `internal/server/pdmode`, such as `sglang-mooncake`); the mode's engine must equal `engine` | Once declared, the spec can only be deployed as PD disaggregation in that mode, and its `args` and `env` are what the model needs under PD. For the modes see [PD Disaggregation Deployment](../how-to/pd-disaggregation.md) |
+| `pd_mode` | Optional PD mode name (a name from `internal/server/pdmode`, such as `sglang-hygon-mooncake-rdma`); the mode's engine must equal `engine` | Once declared, the spec can only be deployed as PD disaggregation in that mode, and its `args` and `env` are what the model needs under PD. For the modes see [PD Disaggregation Deployment](../how-to/pd-disaggregation.md) Legacy mode IDs are accepted on import. |
 | `pd_roles` | Optional layout by role; requires `pd_mode`. Each role: `tp` (required, ≥ 1), `pp`, `nodes` (how many nodes one instance spans), `units` (initial instance count); the last three default to 1 | The PD deployment form is pre-filled with the roles and instances from it. See [PD Layout and Manual Command](#pd-版式与手工命令) |
 | `multi_node` | Optional object. `nodes` and `tp` are required. `pp` and `replicas` each default to 1. | Initial layout for an ordinary multi-node spec, such as `{nodes: 2, tp: 1, pp: 2, replicas: 1}`. Choose nodes and the rendezvous address at deployment time. |
 | `pd_policy` | Optional object with `fallback` and `kv_load_failure` | Initial failure policies supported by the selected PD mode. |
@@ -349,7 +349,7 @@ A PD recipe is often more than "one set of arguments for each of two roles": eac
 
 - One entry per role: `tp`, `pp` (pipeline parallel degree), `nodes` (how many nodes one instance occupies, leader plus followers) and `units` (initial instance count, ≤ 32).
 - Validation: every role of the mode must be present and no role the mode lacks may be written; `tp` ≥ 1; `tp × pp` must be divisible by `nodes`; and the mode's TP and PP rules must hold.
-  `sglang-mooncake` does not compare the two roles' TP (SGLang pairs by attention TP, which the platform cannot see, the engine handles unequal widths, and a pairing it cannot handle makes the decode instance fail at start),
+  `sglang-hygon-mooncake-rdma` does not compare the two roles' TP (SGLang pairs by attention TP, which the platform cannot see, the engine handles unequal widths, and a pairing it cannot handle makes the decode instance fail at start),
   and only requires decode PP to equal prefill PP or be 1 (`PD_PP_DECODE_MISMATCH`).
 - The inference template list API (`GET /api/v1/inference-templates`) returns `pd_roles` on the spec with defaults filled in: each role carries `tp`, `pp`, `nodes`, `gpus_per_node` and `units`.
 - The deployment form switches to PD disaggregation and selects the spec's mode, then fills each role's TP, PP and instance rows from the layout. Automatic placement does not take instances that span nodes, so the rows use manual placement with empty follower slots, and you pick the nodes.
@@ -372,7 +372,7 @@ A sketch follows (the other required fields such as `image`, `weights` and `gpus
 ```yaml
 - name: pd-mooncake
   engine: sglang
-  pd_mode: sglang-mooncake
+  pd_mode: sglang-hygon-mooncake-rdma
   pd_roles:
     prefill: {tp: 8, nodes: 2, units: 1}
     decode:  {tp: 16, nodes: 2, units: 2}
@@ -910,7 +910,7 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-source-sha256: d1cab9aa487c9a1159b67fd447e19bf5893c615e86468538eb50068dd1c9d3b7 ## Model-Level Fields -->
 
-<!-- translation-source-sha256: ad5f5a207d9977ebf4127634276c49c4968d57073a2c2bf90fca68e10046b27b ## Spec-Level Fields -->
+<!-- translation-source-sha256: 3f9065c8b6d1611fd415efc35fac59ad24d53f6589ccdc0b83160e6698e08bdf ## Spec-Level Fields -->
 
 <!-- translation-source-sha256: c7802809c3d1a55c04b154b72206569ba0d5115d1b54316d2d1078865922bf53 ### args: Decode Known Parameters Into Fields and Pass Unknown Tokens Through Verbatim -->
 
@@ -924,7 +924,7 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-source-sha256: e3430d7e59546f9f0e233c4f700ce07ec690a95a04bb7273d626354f5d919d1f ### assets[] -->
 
-<!-- translation-source-sha256: 83b305081ab8f015fcc842b0f7d0a0d03a0c7e75846702aff54692db07c1894d ### PD Layout and Manual Command -->
+<!-- translation-source-sha256: 2f7d6199025976ece964e221c68eeec192f38563cb10bea028cf993fd0b6c644 ### PD Layout and Manual Command -->
 
 <!-- translation-source-sha256: 176db8f4df2199f8502e798a84e1bb3533e61144f0f1fb94e41a3f8367d0e7dd ## What the Template Declares and What the Platform Provides -->
 
@@ -970,7 +970,7 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-localized-code-block: 06db934de28e923689ee3d7a5291cfb9c5c39413ce9a4c3a87dfc3b0d6dc051d 213afdd99d9dc95fee88560f64a09e012578484b424f46c160ffd92f44b8bd72 Translate YAML comments and illustrative user-facing reason text. -->
 
-<!-- translation-localized-code-block: 0db7a21f5d58dc3f0536ef0b3909ce67ba6415f6c0e158dbee9122f79b1f2209 8da5a4455c5d0ab53369e8e0b4455543b9acd70a2615f7faf4b34b620d9cd204 Translate the inline shell comment. -->
+<!-- translation-localized-code-block: 82c600712c7a98db0f737d1452a5d22e2ad2651e482a762f1165ac182c61b9a6 509bf83841f9a097fedc11214ee271c1dd2a25297e9cf9c2f0a85a17bd039b6a -->
 
 <!-- translation-localized-code-block: a611f2e8254725bdcf88ae19eb23c532ef8c679903131a8881bbd61f09aafdb2 33859cded67f664966175739bc36d429175e7fe4c8f3d71422f40719d24be6e6 Translate YAML comments and illustrative user-facing reason text. -->
 

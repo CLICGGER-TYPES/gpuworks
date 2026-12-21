@@ -228,8 +228,8 @@ const pdShape = {
 };
 const specBase = { id: 1, source: "upstream", engine: "vllm", image: "runner:vllm", weight_sources: [], gpus: { vendor: "nvidia" } };
 const specs = [
-  { ...specBase, id: 1, name: "pd-spec", pd_mode: "vllm-nixl", pd_policy: { fallback: "fail", kv_load_failure: "fail" }, pd_roles: pdShape, manual_command: script },
-  { ...specBase, id: 2, name: "pd-no-shape", pd_mode: "vllm-nixl" },
+  { ...specBase, id: 1, name: "pd-spec", pd_mode: "vllm-nixl-ucx", pd_policy: { fallback: "fail", kv_load_failure: "fail" }, pd_roles: pdShape, manual_command: script },
+  { ...specBase, id: 2, name: "pd-no-shape", pd_mode: "vllm-nixl-ucx" },
   { ...specBase, id: 3, name: "script-only", manual_command: script },
   { ...specBase, id: 4, name: "plain" },
   { ...specBase, id: 5, name: "multi", multi_node: { nodes: 2, tp: 2, pp: 2, replicas: 2 } },
@@ -327,7 +327,7 @@ test("selecting a PD spec with a layout opens the PD form with its roles, TP/PP,
     // Manual placement is the absence of placement_mode on the wire.
     assert.equal(last.placement_mode, undefined);
     assert.deepEqual(last.placement?.pd, {
-      mode: "vllm-nixl",
+      mode: "vllm-nixl-ucx",
       fallback: "fail",
       kv_load_failure: "fail",
       roles: {
@@ -362,7 +362,7 @@ test("a PD spec without a layout switches to PD with its mode and keeps the empt
   await waitFor(() => {
     const last = payloads.at(-1) as { placement_mode?: string; placement?: { pd?: { mode: string; roles: Record<string, { units: unknown[] }> } } };
     assert.equal(last.placement_mode, "auto");
-    assert.equal(last.placement?.pd?.mode, "vllm-nixl");
+    assert.equal(last.placement?.pd?.mode, "vllm-nixl-ucx");
     assert.equal(last.placement?.pd?.roles.decode.units.length, 1);
   });
   assert.equal(document.querySelector("textarea.deploy-command-editor"), null);

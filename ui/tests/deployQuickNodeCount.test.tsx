@@ -102,13 +102,13 @@ test("real PD topology keeps ordinary nnodes one and projects its separate role 
   const { form, payload } = renderQuick();
   const user = userEvent.setup({ document: dom.window.document });
   await user.click(topologyCard(w.node.pd));
-  await waitFor(() => assert.equal(form.getFieldValue("pd_mode"), "vllm-nixl"));
+  await waitFor(() => assert.equal(form.getFieldValue("pd_mode"), "vllm-nixl-ucx"));
   assert.equal(visibleNodeCounts().length, 0);
   assert.equal(form.getFieldValue("nnodes"), 1);
   assert.equal(payload().nnodes, 1);
   assert.equal(payload().replicas, 1);
   assert.deepEqual(payload().placement, { pd: {
-    mode: "vllm-nixl", fallback: "decode", kv_load_failure: "fail",
+    mode: "vllm-nixl-ucx", fallback: "decode", kv_load_failure: "fail",
     roles: { decode: { tp: 1, units: [{}] }, prefill: { tp: 1, units: [{}] } },
   } });
   for (const role of ["decode", "prefill"]) {

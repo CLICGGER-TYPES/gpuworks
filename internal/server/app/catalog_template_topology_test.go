@@ -164,8 +164,8 @@ func TestCatalogTemplateDistributedRoundTrip(t *testing.T) {
 				t.Fatalf("verified %+v, reimported API %+v", out.Checks, spec.API)
 			}
 			if pd {
-				if spec.PDMode != "vllm-nixl" || spec.PDPolicy == nil || spec.PDPolicy.Fallback != "fail" || len(spec.PDRoles) != 2 || spec.PDRoles["decode"].TP != 1 {
-					t.Fatalf("PD layout %+v", spec.PDRoles)
+				if spec.PDMode != "vllm-nixl-ucx" || spec.PDPolicy == nil || spec.PDPolicy.Fallback != "fail" || len(spec.PDRoles) != 2 || spec.PDRoles["decode"].TP != 1 {
+					t.Fatalf("PD mode %q, policy %+v, roles %+v", spec.PDMode, spec.PDPolicy, spec.PDRoles)
 				}
 				reply.PrefillUUID = ""
 				out, err := exporter.Export(context.Background(), dep.ID, nil)

@@ -699,7 +699,7 @@ func TestPDRouteForRefusesAPlacementItCannotRoute(t *testing.T) {
 		t.Fatalf("ordinary deployment = %+v, %v", route, err)
 	}
 	route, err := pdRouteFor(&store.Deployment{Placement: `{"pd":{"mode":"vllm-nixl","roles":{"decode":{"units":[{"node_uuid":"b"}]}}}}`})
-	if err != nil || route == nil || route.mode.Name != "vllm-nixl" {
+	if err != nil || route == nil || route.mode.Name != "vllm-nixl-ucx" {
 		t.Fatalf("PD deployment = %+v, %v", route, err)
 	}
 	// Either would otherwise be routed as ordinary replicas, prefill

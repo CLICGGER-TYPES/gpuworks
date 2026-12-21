@@ -24,7 +24,7 @@ func TestPDRankLaunchShapesEachRankOfAMultiNodeUnit(t *testing.T) {
 	if leader.TP != 2 || leader.PP != 1 || !reflect.DeepEqual(leader.GPUIndexes, []int{0}) {
 		t.Fatalf("leader parallelism tp=%d pp=%d gpus=%v", leader.TP, leader.PP, leader.GPUIndexes)
 	}
-	want := &deploy.PDLaunch{Mode: "vllm-nixl", Role: "decode", KVLoadFailure: "recompute", SideChannelHost: "10.0.0.2", SideChannelPort: 30001, LeaderSideChannelPort: 30001, RoleTP: map[string]int{"prefill": 1, "decode": 2}}
+	want := &deploy.PDLaunch{Mode: "vllm-nixl-ucx", Role: "decode", KVLoadFailure: "recompute", SideChannelHost: "10.0.0.2", SideChannelPort: 30001, LeaderSideChannelPort: 30001, RoleTP: map[string]int{"prefill": 1, "decode": 2}}
 	if !reflect.DeepEqual(leader.PD, want) {
 		t.Fatalf("leader PD launch = %+v, want %+v", leader.PD, want)
 	}

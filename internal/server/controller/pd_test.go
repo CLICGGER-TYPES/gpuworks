@@ -384,6 +384,22 @@ func TestPickPortsAllocatesDisjointBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := New(st, nil, nil)
+	mode, ok := pdmode.Lookup("sglang-nvidia-mooncake-rdma")
+	if !ok {
+		t.Fatal("missing Mooncake mode")
+	}
+	for _, multiNode := range []bool{false, true} {
+		// The first free block starts at 40004. Decode TP4 needs 40004 through 40014.
+		size := mode.MasterPorts(pdmode.RoleDecode, 4, multiNode)
+		c.SetEnginePorts(40000, 40013)
+		if _, rejected := c.pickPorts(node, 1, size); rejected == nil {
+			t.Fatal("overlapping decode rendezvous and ZMQ ports")
+		}
+		c.SetEnginePorts(40000, 40014)
+		if ports, rejected := c.pickPorts(node, 1, size); rejected != nil || ports[1] != 40004 {
+			t.Fatalf("ports=%v rejection=%v", ports, rejected)
+		}
+	}
 	c.SetEnginePorts(40000, 40010)
 	got, rejected := c.pickPorts(node, 1, 2, 3)
 	// 40000 is free; the 2-block cannot use 40001 or 40003, so it lands on

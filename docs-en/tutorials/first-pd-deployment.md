@@ -8,7 +8,7 @@ In this tutorial, you deploy `Qwen/Qwen3-14B` on two NVIDIA GPU nodes: Prefill (
 flowchart LR
   C["Client / Playground"] --> GW["GPUWorks Gateway"]
   GW -->|"1. Prompt processing"| P["Prefill Node (P · host2 GPU 0)"]
-  P <-->|"2. KV Handoff (vllm-nixl)"| D["Decode Node (D · host3 GPU 0)"]
+  P <-->|"2. KV Handoff (vllm-nixl-ucx)"| D["Decode Node (D · host3 GPU 0)"]
   GW -->|"3. Token generation & stream"| D
 ```
 
@@ -52,7 +52,7 @@ The example template uses BF16 and vLLM 0.30.0, with reasoning output disabled b
 
 ## 3. Configure P and D Roles and Resources
 
-1. In the **Nodes** section below, select **PD disaggregation** and set **PD Mode** to `vllm-nixl`.
+1. In the **Nodes** section below, select **PD disaggregation** and set **PD Mode** to `vllm-nixl-ucx`.
 2. Configure the two roles as follows. The page shows **Decode** first, then **Prefill**. Keep one instance per role and select only one node per instance.
 
 | Role | Node | GPU | TP | PP | Instances |
@@ -242,7 +242,7 @@ The self-test displays `113 MiB over TCP`. This transfer belongs to the deployme
 
 For more modes, scaling operations, and monitoring information, see the [PD Disaggregation Deployment Guide](../how-to/pd-disaggregation.md).
 
-<!-- translation-source-sha256: 68424c703da1f51f8b649eb1dfdf9aceec24e8e2c95eb48d016e450eec8eddff # Deploy a PD Service and Observe the Request Path -->
+<!-- translation-source-sha256: 11478e316df0a241ba5bbc22dadd0a51e593b8199599ad3d177deb4811609498 # Deploy a PD Service and Observe the Request Path -->
 
 <!-- translation-source-sha256: 4fc53d2275fb1f11ebad9a542bea4a7b35a176c966f03f7f18fa7dad0f874296 ## Before You Begin -->
 
@@ -250,7 +250,7 @@ For more modes, scaling operations, and monitoring information, see the [PD Disa
 
 <!-- translation-source-sha256: 3384d2b35cc115c27e296da56fa47cd2701582daddad2cc92d972972c65eb9ba ## 2. Select the Model and Inference Template -->
 
-<!-- translation-source-sha256: 79a3df3ae8b0a7af560e4e568ef993ef11a2a70597db4396fcfddbc07fa51abd ## 3. Configure P and D Roles and Resources -->
+<!-- translation-source-sha256: 598a7a9b07cee20689730ee899a0c0d06b7f24edc393c282513d7fd094a58179 ## 3. Configure P and D Roles and Resources -->
 
 <!-- translation-source-sha256: ae7fd8dadf3b593aff4eb9ef0d3636330850e9b46a4d6abe934a0a902789dfa3 ## 4. Submit the Deployment and Observe Both Roles -->
 
@@ -260,7 +260,7 @@ For more modes, scaling operations, and monitoring information, see the [PD Disa
 
 <!-- translation-source-sha256: 8e90f4a59648af23e78f7688c14a77b4a37519115b59a79b92a326f3603a2399 ## 7. Check the KV Handoff Self-Test and Logs -->
 
-<!-- translation-localized-code-block: af01de2153cdca9fb2d978f6d2138cf9273298493a1806330e4ec555146b88b5 957908e6b390788097c1d1b162d74fd7ecdf8ed031975d9a621c407ce7dc94f9 -->
+<!-- translation-localized-code-block: 918370cca6020afafa58d56954f90344e6016bb18fcff6e82129140fefe09453 ce88acddf23cc28f2475ee8be1c8b4ca8de3cadd9fd501fbe22d6d191190fd10 -->
 
 <!-- translation-localized-code-block: 72dc08a2a75174c6d9f0be1839d5b681b8b34748cf3a5e06a32101bea03ee597 bc4fd77bfda54157577282ab2c885f548d169abac94ecd1be6323357eefa7009 Translate the natural-language summarization question; the page distinguishes translated practice input from historical screenshot measurements. -->
 

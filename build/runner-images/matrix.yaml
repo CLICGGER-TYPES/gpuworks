@@ -866,7 +866,7 @@ items:
     requires: [engine, mooncake, overlays]
     note: >-
       910B，**驱动 26.0.rc1 可用**，也可在 26.1.1 上跑。驱动未升级到 26.1.1 的机队
-      选本档，不要选 0.27.1rc1。含 NPU 版 mooncake，PD 分离（vllm-ascend-mooncake
+      选本档，不要选 0.27.1rc1。含 NPU 版 mooncake，PD 分离（vllm-ascend-mooncake-hccl
       模式）用本线。
 
   - id: cann9.1-a3-vllm0.26.0rc1
@@ -1526,7 +1526,7 @@ items:
     note: >-
       PPU 的 sglang 档。与 vllm 档同一 vanilla、同一 rootfs，只有 label 与引擎标识
       不同，因此两档共享 base 的全部层（前提是 base 只压一次，见本线说明）。
-      r3 加 PPU 同机 PD 补丁（hggc/ppu-pd，pdmode sglang-ppu-ipc），只在 PD 的
+      r3 加 PPU 同机 PD 补丁（hggc/ppu-pd，pdmode sglang-ppu-mooncake-ipc），只在 PD 的
       环境变量打开时生效；r2 → r3 只多这一层，r2 的部署照常可用。
 
   - id: metal15.0-vllm0.31.0
