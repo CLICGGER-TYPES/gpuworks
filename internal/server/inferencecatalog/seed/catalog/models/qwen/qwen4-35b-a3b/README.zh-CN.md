@@ -25,7 +25,7 @@ N-gram 嵌入表只做查表，不参与矩阵运算。vLLM 默认把它放在�
 | `nvfp4-sglang-nvidia-rtx5090` | 单张 RTX 5090 32 GB（消费级 / 工作站 Blackwell，sm120） | SGLang cookbook 的 RTX 5090 配置：RadixArk 的 NVFP4 权重，N-gram 表卸载到主机内存（`--ple-offload-embedding`），32K token 池与上下文，不开 MTP；Mamba 状态缓存把并发上限压到 6。首次启动要编译 FlashInfer / TileLang 内核，udocker 节点上约 19 分钟，启动超时设为 1 小时 |
 | `nvfp4-sglang-nvidia-rtx5090-tp2` | 2 × RTX 5090，单机 | 同上，张量并行 2：每卡约 11.7 GB 权重，原生 1M 上下文，KV 池 1M token（按单卡实测推算） |
 | `fp8-sglang-ppu-m890p` | PPU M890P 128 GiB 及以上 × 1–2 | 按 [SGLang 上游配方](https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen4-35B-A3B#24-zhenwu-ppu-m890--810e)收录，TP1、128K，默认单卡，手动最多两卡，与两个 KV 头对应，本平台未实测。启动预算估算为 65 GiB，含 8 GiB 额外开销。 |
-| `fp8-vllm-ppu-m890p` | PPU M890P 128 GiB 及以上 × 1–2 | 按 [vLLM 上游配方](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B?hardware=m890&variant=default)收录，TP1、MTP 3，默认单卡，手动最多两卡，与两个 KV 头对应，本平台未实测。启动预算采用同一估算。 |
+| `fp8-vllm-ppu-m890p` | PPU M890P 128 GiB 及以上 × 1–2 | 按 [vLLM 上游配方](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B?hardware=m890&variant=default)收录，TP1、MTP 3，默认单卡，手动最多两卡，与两个 KV 头对应，本平台未实测。启动预算采用同一估算。单机 TP1 和 TP2 均将 NCCL 与 Gloo 的套接字接口设为 `lo`，让同一容器内的进程通过回环接口建连。 |
 | `bf16-sglang-ppu-810e` | 平头哥 PPU 810E 96 GB × 1 或 2（单机） | SGLang cookbook 的 PPU 配置与 PPU 专用镜像（SGLang 0.5.23+qwen4、PPU SDK 2.2.1）：BF16 权重、FA3 注意力、128K 上下文，张量并行度等于卡数；N-gram 表默认放在主机 pinned 内存；该镜像没有 `qwen4` 工具解析器，用 `auto`；首次启动约 9 分钟，启动超时设为 1 小时 |
 | `bf16-sglang-ppu-810e-mtp` | 同上 | 同上，加 MTP（NEXTN，3 步、4 个草稿 token）；单卡并发上限降到 9，首次启动约 12 分钟 |
 | `bf16-sglang-ppu-810e-tp2-1m` | 平头哥 PPU 810E 96 GB × 2（单机） | 同第一个 PPU 档位，固定两卡张量并行，原生 1M 上下文：实测 KV 池 243 万 token，两个 1M 请求可以同时跑 |
