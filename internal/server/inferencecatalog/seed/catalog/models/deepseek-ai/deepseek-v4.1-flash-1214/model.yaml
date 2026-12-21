@@ -2027,12 +2027,16 @@ specs:
     if [ -f /usr/local/Ascend/cann-9.3.0/share/info/ascendnpu-ir/bin/set_env.sh ]; then
       . /usr/local/Ascend/cann-9.3.0/share/info/ascendnpu-ir/bin/set_env.sh
     fi
-    for jemalloc in /usr/local/Ascend/ascend-toolkit/latest/*/lib64/libjemalloc.so; do
-      if [ -f "$jemalloc" ]; then
-        export LD_PRELOAD="${jemalloc}${LD_PRELOAD:+:$LD_PRELOAD}"
-        break
-      fi
-    done
+    # CANN's jemalloc is built for 4 KiB pages; preloading it on a host with
+    # larger pages aborts Python initialization ("Unsupported system page size").
+    if [ "$(getconf PAGESIZE 2>/dev/null || echo 4096)" = 4096 ]; then
+      for jemalloc in /usr/local/Ascend/ascend-toolkit/latest/*/lib64/libjemalloc.so; do
+        if [ -f "$jemalloc" ]; then
+          export LD_PRELOAD="${jemalloc}${LD_PRELOAD:+:$LD_PRELOAD}"
+          break
+        fi
+      done
+    fi
   args:
   - --api-server-count
   - '2'
