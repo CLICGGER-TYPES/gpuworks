@@ -653,6 +653,7 @@
       "incomplete": "Incomplete"
     },
     "segment": {
+      "catalog": "Template memory requirement",
       "weights": "Weights",
       "graph": "CUDA graph capture",
       "multimodal": "Multimodal Encoder",

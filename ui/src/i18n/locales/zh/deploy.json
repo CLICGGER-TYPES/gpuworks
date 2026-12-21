@@ -653,6 +653,7 @@
       "incomplete": "不完整"
     },
     "segment": {
+      "catalog": "模板显存需求",
       "weights": "权重",
       "graph": "CUDA 图捕获",
       "multimodal": "多模态编码器",

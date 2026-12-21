@@ -48,7 +48,11 @@ export default function VRAMBreakdown({
     not_applicable: { text: t("vram.grade.notApplicable"), color: "gray" },
   };
   const tp = breakdown.tensor_parallel > 0 ? breakdown.tensor_parallel : 1;
-  const fixedSegs: Seg[] = [
+  // A per-device contract includes runtime overhead. Its components cannot
+  // be reconstructed from the size of the checkpoint.
+  const fixedSegs: Seg[] = breakdown.source === "catalog" ? [
+    { key: "catalog", label: t("vram.segment.catalog"), color: COLORS.weights, gib: toGiB(breakdown.per_gpu_bytes) },
+  ] : [
     { key: "weights", label: t("vram.segment.weights"), color: COLORS.weights, gib: toGiB(breakdown.weight_bytes) / tp },
 		{ key: "mm", label: t("vram.segment.multimodal"), color: COLORS.mm, gib: toGiB(breakdown.mm_encoder_bytes || 0) / tp },
     { key: "reserve", label: t("vram.segment.reserve"), color: COLORS.reserve, gib: toGiB(breakdown.reserve_bytes || 0) },

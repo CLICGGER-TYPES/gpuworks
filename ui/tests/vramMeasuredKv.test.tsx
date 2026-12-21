@@ -169,3 +169,14 @@ test("a reason the client does not know falls back to its own words, not the ser
   assert.match(line.textContent ?? "", /reason not reported/);
   assert.doesNotMatch(line.textContent ?? "", /kv_something_new/);
 });
+
+test("a template's per-device budget replaces the weight and reserve segments", () => {
+  renderBreakdown({
+    ...breakdown, source: "catalog", tensor_parallel: 4, weight_bytes: 540 * GIB,
+    reserve_bytes: 4 * GIB, mm_encoder_bytes: GIB, per_gpu_bytes: 56 * GIB,
+    startup_fixed_bytes: 56 * GIB, capacity_bytes: 60 * GIB, kv_pool_bytes: 4 * GIB,
+  });
+  assert.ok(screen.getByText("Template memory requirement 56.0 GiB"));
+  assert.ok(screen.getByText("KV pool (estimated) 4.0 GiB"));
+  assert.equal(screen.queryByText(/^(Weights|Engine Reserve|Multimodal Encoder) /), null);
+});
