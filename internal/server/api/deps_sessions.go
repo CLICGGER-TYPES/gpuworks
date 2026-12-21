@@ -46,7 +46,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"AISecretbox.Decrypt":  memberNone,
 	"AISecretbox.Encrypt":  memberNone,
 	"AgentConnect":         memberCall, // hub.ServeWS: the agent's session itself
-	"AgentUpgrades.Errors": memberRead, // the hub's record of each node's last upgrade error
+	"AgentUpgrades.Errors": memberRead, // agentupgrade.Service's record of each node's last upgrade error
 	"AgentUpgrades.Service.BeginServerUpgrade": memberNone, // holds new agent upgrades while the server upgrades
 	"AgentUpgrades.Service.ContinuePreview":    memberRead,
 	"AgentUpgrades.Service.Create":             memberRead,
@@ -214,6 +214,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"Networks.Endpoints":                       memberNone,
 	"Networks.FreshState":                      memberNone,
 	"Networks.NodeNetworks":                    memberNone,
+	"Networks.PeerRelayAllowedByID":            memberNone,
 	"Networks.Resolve":                         memberNone,
 	"Networks.ServingEndpoints":                memberNone,
 	"Networks.ServingIP":                       memberNone,
@@ -239,7 +240,6 @@ var depsMemberGroups = map[string]memberGroup{
 	"NodeStreams.OpenLargeFileRead":            memberCall,
 	"NodeStreams.OpenLogtail":                  memberCall,
 	"NodeStreams.OpenStorageDownload":          memberCall,
-	"NodeStreams.UpgradeAgent":                 memberCall,
 	"NodeStreams.UploadStorageFile":            memberCall,
 	"NodeSync.PushKubeSettings":                memberCall,
 	"NodeSync.RequestNetworkSync":              memberCall,

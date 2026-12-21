@@ -291,6 +291,7 @@ var modes = map[string]Mode{
 		EngineArgs:           []string{"--disable-overlap-schedule"},
 		FirstRequestCompiles: true,
 		Transport:            TransportIPC,
+		RequiresPDIPC:        true,
 		RequiresMooncake:     true,
 	},
 }

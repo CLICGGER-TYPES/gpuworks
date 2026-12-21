@@ -12,3 +12,19 @@ func PeerRelayAllowed(source, target *store.Node) bool {
 		!Node(*source).RolesOff[netplan.RoleStorageSync] &&
 		!Node(*target).RolesOff[netplan.RoleStorageSync]
 }
+
+// PeerRelayAllowedByID evaluates PeerRelayAllowed for two persisted node IDs.
+func (s *Service) PeerRelayAllowedByID(sourceID, targetID uint) bool {
+	if s == nil || s.store == nil {
+		return false
+	}
+	source, err := s.store.NodeByID(sourceID)
+	if err != nil {
+		return false
+	}
+	target, err := s.store.NodeByID(targetID)
+	if err != nil {
+		return false
+	}
+	return PeerRelayAllowed(source, target)
+}

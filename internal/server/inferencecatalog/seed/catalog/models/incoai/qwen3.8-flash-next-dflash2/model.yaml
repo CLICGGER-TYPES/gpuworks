@@ -1,0 +1,6 @@
+model_id: incoai/qwen3.8-flash-next-dflash2
+source: upstream
+display_title: Qwen3.8-Flash-Next-DFlash2
+release_date: '2026-10-19'
+specs: []
+input_modalities: [text]

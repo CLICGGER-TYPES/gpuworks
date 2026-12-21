@@ -139,11 +139,11 @@ func (s *Store) UpsertImage(img *Image) (*Image, error) {
 		return nil, errors.New("source must be official, community, or custom")
 	}
 	if img.Source != "official" {
-		// Only the image catalog declares what an engine build does with
-		// KV offload (ADR 0098).
+		// Only the system catalog declares image capabilities (ADR 0098).
 		img.RegistryDigest, img.VLLMOmni = "", nil
 		img.DGPUSupported = nil
 		img.MooncakeSupported = nil
+		img.PDIPC = nil
 		img.KVMemoryTier, img.KVDiskTier, img.KVNeedsHMAOff, img.KVDiskMinKernel = "", "", false, ""
 	}
 	var existingSource Image
@@ -191,7 +191,7 @@ func (s *Store) UpsertImage(img *Image) (*Image, error) {
 		return nil, fmt.Errorf("image %q already belongs to source %q; cannot change it to %q", img.ImageRef, existing.Source, img.Source)
 	}
 	img.ID = existing.ID
-	columns := []any{"series_id", "name", "engine", "engine_version", "framework", "framework_version", "variant", "arch", "source", "deprecated", "deprecated_since", "size_bytes", "notes", "offline_blob_sha256", "registry_sources", "auto_select", "rolling_tag", "upstream_gone", "kv_memory_tier", "kv_disk_tier", "kv_needs_hma_off", "kv_disk_min_kernel", "registry_digest", "vllm_omni", "dgpu_supported", "mooncake_supported", "enabled"}
+	columns := []any{"series_id", "name", "engine", "engine_version", "framework", "framework_version", "variant", "arch", "source", "deprecated", "deprecated_since", "size_bytes", "notes", "offline_blob_sha256", "registry_sources", "auto_select", "rolling_tag", "upstream_gone", "kv_memory_tier", "kv_disk_tier", "kv_needs_hma_off", "kv_disk_min_kernel", "registry_digest", "vllm_omni", "dgpu_supported", "mooncake_supported", "pd_ipc_supported", "enabled"}
 	if existing.Source == "official" {
 		// The catalog owns a system row's description and registry
 		// references. Two things on it belong to this cluster and survive every

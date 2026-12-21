@@ -26,7 +26,7 @@
   新增或删除的键不算放宽；基线里已有的历史上调不追溯。收紧限额不需要记录。
 - **`warn` 是软预算**：实测超过限额只打印 WARNING（附该键的替代做法提示），实测低于限额提示可收紧，
   **从不失败**。用于不宜硬拦、但需要在评审里被看见的趋势（`ui_antd_icon_import_files`、
-  `ui_bundle_gzip_kb`、`app_prod_lines`）。上调 `warn` 限额同样要写上面的放宽记录。
+  `ui_bundle_gzip_kb`）。上调 `warn` 限额同样要写上面的放宽记录。
 - 需要额外前置条件才能测的键（如 `ui_bundle_gzip_kb` 需要先构建 UI），在 `measure()` 里返回
   `EXTERNAL`，预算循环只打印并跳过，由专门脚本测量。
 
@@ -289,6 +289,24 @@ grep -rlE "['\"]@ant-design/icons(/[^'\"]*)?['\"]" ui/src --include='*.ts' --inc
 ```
 
 排除：`*.test.*`；`ui/src/components/ui/`（Zeron 托管代码）；控制台覆盖层 `ui/src/extensions/<id>/`。
+
+### ui_test_ant_selectors（基线 439，2026-12-21）
+
+意图：前端单元测试与浏览器测试应按用户可见文本、ARIA 角色、无障碍名称、表单标签或 `data-testid` 编写，
+不耦合 Ant Design 内部 CSS 类名（[ADR 0158](../docs/adr/0158-frontend-ui-component-kit-isolation.md)）。
+本项锁定 `ui/tests/` 与 `ui/src/**/*.test.*` 中引用 `ant-` 类名的非注释行数，只降不升；迁移页面或改造测试去掉
+`ant-` 选择器后在同一 PR 里收紧限额。
+
+```sh
+{ grep -rnE '(^|[^A-Za-z0-9_@-])\.?ant-[a-z]' ui/tests \
+    --include='*.ts' --include='*.tsx' --include='*.mjs' --include='*.js' --include='*.py'
+  grep -rnE '(^|[^A-Za-z0-9_@-])\.?ant-[a-z]' ui/src \
+    --include='*.test.ts' --include='*.test.tsx' --include='*.test.js' --include='*.test.jsx' \
+    | drop_ui_overlays; } | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|\*|#)' | grep -c .
+```
+
+排除：整行注释（`//`、`*`、`#`）；`@ant-design/*` 包导入（`@` 被字符类排除）；以 `ant-` 结尾的普通单词
+（如 `assistant-`、`tenant-`、`quant-`）；控制台覆盖层 `ui/src/extensions/<id>/`。
 
 ### ui_bundle_gzip_kb（软预算 warn，初值 2450，2026-11-09）
 
@@ -915,7 +933,7 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 | `app_new_lines` | 300 | max | `app.New` 的行数 |
 | `app_run_lines` | 192 | max | `(*App).Run` 的行数 |
 | `app_run_goroutines` | 23 | max | `(*App).Run` 里直接起的协程 |
-| `app_prod_lines` | 10012 | warn | app 生产代码总行数 |
+| `app_prod_lines` | 10012（2026-12-21 转硬上限 69030） | max | app 生产代码总行数 |
 
 2026-11-14 合入后校正：GWKS-304（!1154）把 `Controller` 上的 4 组锁和 map 收进自带锁的类型，三项收紧为 34 / 1 / 1；
 预算 MR 的 CI 跑完到合入之间，r32-fleet-nodes、r32-list-states、r32-controller-nodes 先合入，`app.New` 增加共享的节点快照与
@@ -961,7 +979,7 @@ grep -rnE '\*store\.Store' internal/server/planning --include='*.go' | grep -v '
   | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | grep -c .
 grep -rlE '^[[:space:]]*"sync(/atomic)?"|^import "sync(/atomic)?"' internal/server/planning --include='*.go' \
   | grep -v '_test\.go' | grep -c .
-find internal/server/app -maxdepth 1 -type f -name '*.go' ! -name '*_test.go' -exec cat {} + | grep -c ''
+find internal/server/app -type f -name '*.go' ! -name '*_test.go' -exec cat {} + | grep -c ''
 ```
 
 - 声明在包内换文件仍照常测量；整个声明找不到（改名、搬出包）时 `decl_count` 输出 `NOTFOUND`，预算循环直接失败——
@@ -978,9 +996,11 @@ find internal/server/app -maxdepth 1 -type f -name '*.go' ! -name '*_test.go' -e
   `store_concrete_importers` 的 `# raised` 已否掉这条路；用 `*store.Store` 引用代替。包级可变变量（如 `placementHints`
   的 map）没有单独的计量，原有的两处由 `planning_sync_files` 覆盖；GWKS-305 把它们移进叶子包 `lifecycle` 后该项为 0。
 - 不量 `forgetDeployment` 的行数：缺陷正是它太短（漏清 5 份状态）。改用 `controller_struct_maps` 加 GWKS-303 的完整性测试。
-- `app_prod_lines` 是软预算：搬出功能服务会降它，新的装配代码合理地会涨它，只要在评审里被看见。
+- `app_prod_lines` 原为软预算 `warn`（限额 8973），在长期仅告警期间增长至 69030 行。2026-12-21 转为硬性 `max` 棘轮并钉住当前精确值 69030，确保后续拆分期间 `internal/server/app` 不再新增一行，只能随业务包抽离单向下降（见 [ADR 0157](../docs/adr/0157-single-server-binary-and-data-plane-separation.md)）。
 
 调整记录（原 `scripts/arch-constraints.txt` 行尾注释，原文照录；新的放宽按文首规则写 `- 放宽` 行）：
+
+- `app_prod_lines`（2026-12-21，8973 warn → 69030 max）：从软预算转为硬性 `max` 棘轮并锚定当日实测值 69030，冻结 `internal/server/app` 增长，随后续功能服务抽离只降不升。
 
 - `controller_struct_fields`（限额 34 时）：lowered by GWKS-306 (the transfer run table became one field, Controller.syncs); earlier raised: the server's sleep and wake order lock and the placement hints moved from package globals in planning (lifecycleMu, placementHints) into lifecycle.Orders, built by the controller and handed to the API and the automation (GWKS-305); the controller holds it (Controller.orders)
 - `controller_exported_methods`（限额 15 时）：lowered by GWKS-306 (the five model transfer methods became Controller.Transfers); earlier raised: the server's sleep and wake order lock and the placement hints moved from package globals in planning (lifecycleMu, placementHints) into lifecycle.Orders, built by the controller and handed to the API and the automation (GWKS-305); Controller.Orders hands it to the app
@@ -1280,8 +1300,9 @@ grep -rnE '(==|!=) *("(docker|nerdctl|udocker|kube|host)"|(agent)?runtime\.Drive
   internal/agent/gpu internal/agent/engine --include='*.go' | grep -v '_test\.go' | grep -c .
 ```
 
-排除：`*_test.go`。同时匹配字符串字面量与三组名字常量（`proto.RuntimeDriver*`、`runtime.Driver*`、`accelerator.Runtime*`），写法包括 `==`、`!=`（名字在哪一边都算）、`case`（一行里任何位置）、`EqualFold` 与 `Contains`。剩下的在 dGPU 注入器（`engine/partition_hygon.go`、
-`partition_ascend.go`）与 `engine/engine.go`、`engine/runtime_mounts.go`。
+排除：`*_test.go`。同时匹配字符串字面量与三组名字常量（`proto.RuntimeDriver*`、`runtime.Driver*`、`accelerator.Runtime*`），写法包括 `==`、`!=`（名字在哪一边都算）、`case`（一行里任何位置）、`EqualFold` 与 `Contains`。
+
+- 收紧 7→0（2026-12-21）：`engine.go` 的 `hostRootFor` 改读 `runtime.HostRootOf`（由 `DriverInfo.HostRoot` 与 `HostRooter` 提供），`runtime_mounts.go` 改读 `runtime.DriverInfoOf(driver).LegacyMountLayout`，`partition_ascend.go` 的 `canMountAscendUsageLedger` 改按 `runtime.TargetOf(driver).View` 判断，`partition_hygon.go` 的运行时准入改调 `accelerator.RuntimeConstraint`、主机视图/探针 tmpfs 分支改按 `runtime.TargetOf(driver).View` 判断。
 
 ### agent_container_option_literals（初值 1）
 
@@ -1294,7 +1315,9 @@ grep -rnE '"--(device|gpus|runtime|group-add|tmpfs)"' internal/agent/gpu interna
   | grep -v '_test\.go' | grep -c .
 ```
 
-排除：`*_test.go`。剩下的一处是海光 dGPU 后端的 `--tmpfs`（`engine/partition_hygon.go`）。
+排除：`*_test.go`。
+
+- 收紧 1→0（2026-12-21）：`runtime.WorkloadSpec` 新增类型化字段 `Tmpfs []TmpfsMount`（docker/nerdctl 渲染为 `--tmpfs`，kube 渲染为内存 `EmptyDir`），`engine/partition_hygon.go` 改写类型化 `TmpfsMount` 而不再拼接 `--tmpfs` 字面量。
 
 ### vendor_name_files_outside_definitions（初值 39）
 
@@ -1326,15 +1349,19 @@ grep -rhE '^func is[A-Z][A-Za-z0-9]*Spec\(' internal/agent/runtime/udocker --inc
 
 排除：`*_test.go`。
 
+- 收紧 6→0（2026-12-21）：旧版无 `DeviceGrant.Vendor` 落盘记录的环境变量/设备路径厂商推断统一收进 `internal/accelerator.InferLegacyWorkloadVendor`；`udocker` 删除全部六个 `is*Spec` 推断函数，只通过 `workloadVendor` 读取 `Grant.Vendor` 或委托给 `accelerator`。
+
 ### agent_direct_exec（初值 5）
 
-意图：agent 绕过 `runtime.Driver` 直接 `exec`（计划 B9）。目标 ≤ 1（doctor 的可注入 runner）。
+意图：agent 绕过 `runtime.Driver` 直接 `exec`（计划 B9）。`internal/agent/app` 不直接起子进程，宿主机与容器子进程统一委托给专门的适配包（`runtime/*`、`gpu`、`journald`）。目标 0。
 
 ```sh
 grep -rn 'exec\.Command' internal/agent/app --include='*.go' | grep -v '_test\.go' | grep -c .
 ```
 
 排除：`*_test.go`。注意匹配的是 `exec.Command` 前缀，`exec.CommandContext` 一并计入。
+
+- 收紧 3→0（2026-12-21）：`doctorDetectedRuntime` 的 nerdctl 探测改走 `nerdctl.New().Detect`，`doctor.go` 的 `checkDoctorCmdLookPath`/`checkDoctorCmdRun` 与 `doctor_nvidia.go` 的 `runDiagnostic` 统一改走 `gpu.LookHostCLI`/`gpu.HostCommand`，`nodelogs.go` 的 `journalctl` 进程适配器抽离至独立叶子包 `internal/agent/journald`。
 
 ### bare_time_now_ctrl_hub（初值 14）
 
@@ -2013,8 +2040,8 @@ grep -rnE 'context\.WithoutCancel\(' internal/server --include='*.go' \
 - `app/joined_material_lifecycle.go` `cancelAfter`：父 context 结束且 `first`（唯一调用处是只置内存标志的 `markServerStopping`）返回后取消，或调用方取消；只把取消顺延一个不做 I/O 的调用。
 - `leaderterm/leaderterm.go` `Current.RunTerm`：任期的调用 context，任期 context 结束后再过 `Grace`（最终写入期限）由 `AfterFunc` 结束，`RunTerm` 返回时 `defer end()`。
 - `controller/model_copy.go` `copyIntoLocal`、`copyIntoShared`（2 处），`controller/modelsync_operator.go` `syncModelToNode` 的接管与发起（2 处）：传给 `trySyncModelFromPeer`，拷贝的 run 登记在 `c.syncs`，任期结束时 `cancelAll` 取消；`ended` 为真时不再登记；否则由传输完成、目标的终态报告或操作员取消结束。脱离的只是发起它的请求。
-- `hub/image_sync.go` `startImageSync`、`trackImageTransfer`（2 处）：`AfterFunc(epoch, cancel)` 绑在 hub 的会话周期上（`StopSessions`：业务代际关闭或进程停止），另由 `imageSyncOwners` 里的取消（操作员取消、接管）与传输完成结束。
-- `hub/image_takeover.go` `awaitAdoptedImageReceiver` 停掉被接管后卡住的接收端：只做 `stopImageTransfer` 的两次 `CallNode`，每次受 `Session.Call` 的 30 s 期限约束。
+- `imagetransfer/image_sync.go` `trackImageTransfer`：`AfterFunc(epoch, cancel)` 绑在 hub 的会话周期上（`StopSessions`：业务代际关闭或进程停止），另由传输完成结束。
+- `imagetransfer/image_takeover.go` `awaitAdoptedImageReceiver` 停掉被接管后卡住的接收端：只做 `stopImageTransfer` 的两次 `CallNode`，每次受 `Session.Call` 的 30 s 期限约束。
 - `pluginbridge/upgrade.go` `Upgrade`、`Rollback`（2 处）：请求断开也要做完；阻塞的步骤各自有期限（停插件 `stopWait`，健康门 `upgradeGate + gateStartSlack`），同一 id 的停用或卸载等待超过 10 s 会结束健康门。
 - `pluginbridge/bridge.go` `Run`：推送状态的 writer 在插件全部停下后由 `defer stopState()` 结束，`Run` 随任期 context 结束返回；它经任期视图写库，受最终写入期限约束。
 

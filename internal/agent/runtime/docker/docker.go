@@ -381,6 +381,11 @@ func buildRunArgs(spec runtime.WorkloadSpec) []string {
 	for _, m := range spec.Mounts {
 		args = append(args, "-v", m.VolumeArg())
 	}
+	for _, t := range spec.Tmpfs {
+		if value := t.DockerValue(); value != "" {
+			args = append(args, "--tmpfs", value)
+		}
+	}
 	if len(spec.Entrypoint) > 0 {
 		args = append(args, "--entrypoint", spec.Entrypoint[0])
 	}

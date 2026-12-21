@@ -60,7 +60,7 @@ func (e sharedServiceEntry) expectTermStore() bool { return e.kind == sharedTerm
 //   - <func> / <type> when it receives one store handle.
 var sharedServiceStores = map[string]sharedServiceEntry{
 	// Shared infrastructure & dual-use services explicitly audited in GWKS-1022.
-	"newPolicyHub":                memberFact("agent sessions terminated on this member persist handshake/heartbeat/status reports and API image/transfer actions without a leadership term; leader-only server_dial_redial reads via a.termStore"),
+	"newPolicyHub":                memberFact("agent sessions terminated on this member persist handshake/heartbeat/status reports and image/peer transfer actions without a leadership term; leader-only server_dial_redial reads via a.termStore"),
 	"provider.NewService.api":     apiMemberStore("API half of provider service (CRUD, manual sync/install/precheck, Recovery.Trigger) writes on member store without a leadership term"),
 	"provider.NewService.worker":  sharedTermView(),
 	"storeplane.New":              memberFact("every member's inference gateway reads routing snapshots and records its own SetNodeServingForward reachability observation"),

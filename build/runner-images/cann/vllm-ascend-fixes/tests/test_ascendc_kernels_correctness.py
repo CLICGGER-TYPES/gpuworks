@@ -279,7 +279,7 @@ def _verify_qli_case(
     ref_sel, _, all_scores = _pytorch_fp32_reference(inp, mode)
     mm = _verify_scores(sel, ref_sel, all_scores, inp["topk"])
     assert mm == 0, f"{label} (G={g_size}, mode={mode}): {mm} score mismatches vs PyTorch FP32 reference"
-    print(f"[PASS] QLI v7 FP32 ref: {label} (G={g_size}, mode={mode})", flush=True)
+    print(f"[PASS] QLI v8 FP32 ref: {label} (G={g_size}, mode={mode})", flush=True)
 
 
 def run_qli_correctness(device: torch.device) -> None:
@@ -326,7 +326,7 @@ def run_fqlim_upstream_pytest(vllm_ascend_root: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="AscendC QLI v7 & FQLIM v1 correctness regression tests")
+    ap = argparse.ArgumentParser(description="AscendC QLI v8 & FQLIM v1 correctness regression tests")
     ap.add_argument("--device", default="npu:0", help="Target NPU device (default: npu:0)")
     ap.add_argument("--vllm-ascend-root", type=Path, default=Path("/vllm-workspace/vllm-ascend"))
     ap.add_argument("--skip-fqlim-pytest", action="store_true", help="Run QLI FP32 reference checks only")

@@ -35,7 +35,7 @@ const DefaultRegistry = "gpuworks/gpuworks-runner"
 // releases b<build> and is written llama.cpp-b<build>.
 var idGrammar = `(?P<backend>cuda|cann|dtk|hggc|maca|metal|musa|rocm|xre)(?P<fwver>[0-9]+(\.[0-9]+)*)(-(?P<model>910b|a3|310p|950|v100|gfx1151|s4000|s5000))?-(?:(?P<engine>` +
 	regexp.QuoteMeta(engines.VLLMOmni) + `|` + regexp.QuoteMeta(engines.VLLM) + `|` + regexp.QuoteMeta(engines.SGLang) +
-	`|mlx-vlm|mlx-audio|systemone|strata|flare|basalt|qwen4fast|maya)(?P<engver>[0-9][0-9A-Za-z.]*)|(?P<llamacpp>llama\.cpp)-(?P<llamabuild>b[0-9]+))`
+	`|mlx-vlm|mlx-audio|systemone|strata|flare|basalt|qwen4fast|maya|onecat)(?P<engver>[0-9][0-9A-Za-z.]*)|(?P<llamacpp>llama\.cpp)-(?P<llamabuild>b[0-9]+))`
 
 var (
 	tagPattern = regexp.MustCompile(`^` + idGrammar + `$`)
@@ -48,7 +48,7 @@ var (
 // callableServers are the runner tags whose engine is a server the inference
 // templates start through the callable engine (with the gpuworks adapter in
 // the package), named the way their projects write them.
-var callableServers = map[string]string{"mlx-vlm": "MLX-VLM", "mlx-audio": "MLX Audio", "llama.cpp": "llama.cpp", "systemone": "System One", "strata": "Strata", "flare": "Hyperflare", "basalt": "Basalt", "qwen4fast": "qwen4_fast", "maya": "Project Maya"}
+var callableServers = map[string]string{"mlx-vlm": "MLX-VLM", "mlx-audio": "MLX Audio", "llama.cpp": "llama.cpp", "systemone": "System One", "strata": "Strata", "flare": "Hyperflare", "basalt": "Basalt", "qwen4fast": "qwen4_fast", "maya": "Project Maya", "onecat": "1CatRT"}
 
 // catalogEngine is the image catalog's engine for a tag's engine.
 func catalogEngine(tagEngine string) string {
@@ -163,12 +163,13 @@ type matrixItem struct {
 // matrixCapabilities is the one place an item declares what its image can
 // do. The generator copies each declaration to the field the catalog has
 // carried it in since its schema version: vllm_omni and kv_offload on the
-// version, dgpu and mooncake under the version's capabilities.
+// version, dgpu, mooncake and pd_ipc under the version's capabilities.
 type matrixCapabilities struct {
 	// DGPU false: the image cannot enforce a dGPU memory quota. Absent
 	// leaves admission to the node's capabilities.
 	DGPU     *bool `yaml:"dgpu"`
 	Mooncake *bool `yaml:"mooncake"`
+	PDIPC    *bool `yaml:"pd_ipc"`
 	// VLLMOmni says whether the finished image contains vLLM-Omni. Absent
 	// means unknown; an item that requires omni is declared true.
 	VLLMOmni *bool `yaml:"vllm_omni"`
@@ -254,7 +255,10 @@ func generate(data []byte, opt options) ([]byte, error) {
 		if requiresOmni && capabilities.VLLMOmni != nil && !*capabilities.VLLMOmni {
 			return nil, fmt.Errorf("%s declares capabilities.vllm_omni false but requires omni", item.ID)
 		}
-		version.Capabilities = manifest.ImageCapabilities{DGPU: capabilities.DGPU, Mooncake: capabilities.Mooncake}
+		if slices.Contains(item.Requires, "ppu_pd") && capabilities.PDIPC != nil && !*capabilities.PDIPC {
+			return nil, fmt.Errorf("%s declares capabilities.pd_ipc false but requires ppu_pd", item.ID)
+		}
+		version.Capabilities = manifest.ImageCapabilities{DGPU: capabilities.DGPU, Mooncake: capabilities.Mooncake, PDIPC: capabilities.PDIPC}
 		version.VLLMOmni = capabilities.VLLMOmni
 		if requiresOmni {
 			version.VLLMOmni = new(true)

@@ -227,7 +227,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	if memberSettings != nil {
 		readPrivateHosts = memberSettings.PrivateHosts
 	}
-	h, err := newPolicyHub(st, log, cfg.PeerRelay, networks, readPrivateHosts)
+	h, imgTransfer, err := newPolicyHub(st, log, cfg.PeerRelay, networks, readPrivateHosts)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +260,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	if !generation {
 		deploy.SetDefaultImage(deploy.EngineVLLM, cfg.VLLMImage)
 	}
-	ctrl := controller.New(a.termStore, h, log)
+	ctrl := controller.New(a.termStore, imgTransfer.ControllerHub(h), log)
 	if ha != nil && ha.clusterMember() {
 		ctrl.Orders().RequireTerm()
 	}
@@ -376,7 +376,6 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	readAgent := func(name string) ([]byte, error) { return cfg.agents.Read(dlDir, name) }
 	provSvc.SetAgentBinaryReader(readAgent)
 	termProvSvc.SetAgentBinaryReader(readAgent)
-	h.SetAgentBinaryReader(readAgent)
 	a.agentUpgrades, err = newAgentUpgrades(st, a.termStore, h, px, cfg.DataDir, cfg.agents, ha != nil && ha.clusterMember(), log)
 	if err != nil {
 		return nil, err
@@ -416,7 +415,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		AgentConnect:   h.ServeWS,
 		InstallSh:      a.installHandler(),
 		RecentRejects:  func() []dto.AgentReject { return agentRejectDTOs(h.RecentRejects()) },
-		AgentUpgrades:  api.AgentUpgradeHooks{Service: agentUpgradeAPI{service: a.agentUpgrades}, Errors: h.UpgradeErrors},
+		AgentUpgrades:  api.AgentUpgradeHooks{Service: agentUpgradeAPI{service: a.agentUpgrades}, Errors: a.agentUpgrades.UpgradeErrors},
 		UIHandler:      withDL(cfg.agents.Handler(dlDir), offlinepkg.NewServer(filepath.Join(cfg.DataDir, "offline"), version.String(), readAgent), webui.HandlerFS(cfg.Extensions.ui()), a.agentUpgrades.DownloadBinary),
 		Online:         h.Online,
 		Orders:         ctrl.Orders(),
@@ -425,22 +424,22 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		CallNode:       h.CallNode,
 		ModelTransfers: ctrl.Transfers().WithAPI(st, networks),
 		PeerSync: api.PeerSyncHooks{
-			SyncImageWithRate: h.SyncImageFromRateForRequest,
-			ProbeImage:        h.ProbeImagePath,
-			ProbeImageResult:  h.ProbeImagePathResult,
-			RetryImage:        h.RetryImageSyncForRequest,
+			SyncImageWithRate: imgTransfer.SyncImageFromRateForRequest,
+			ProbeImage:        imgTransfer.ProbeImagePath,
+			ProbeImageResult:  imgTransfer.ProbeImagePathResult,
+			RetryImage:        imgTransfer.RetryImageSyncForRequest,
 		},
 		Preparation: modelPreparation{h, ctrl},
 		Lists:       lists,
 		NodeRuntime: h,
 		Outside:     outside,
 		ImageFetch: api.ImageFetchHooks{
-			Pull:   h.PullImageForRequest,
-			Cancel: h.CancelImageTransfer,
-			Remove: h.RemoveImageFromNode,
+			Pull:   imgTransfer.PullImageForRequest,
+			Cancel: imgTransfer.CancelImageTransfer,
+			Remove: imgTransfer.RemoveImageFromNode,
 		},
-		InspectImage:             h.InspectImage,
-		ImageExists:              h.ImageExists,
+		InspectImage:             imgTransfer.InspectImage,
+		ImageExists:              imgTransfer.ImageExists,
 		CatalogPackages:          catalogPackages,
 		ModelLogos:               modelLogoHooks(modelLogoDir, materials),
 		ForgetInitialCredentials: forgetInitialCredentials(cfg),

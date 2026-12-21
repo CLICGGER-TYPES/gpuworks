@@ -1,0 +1,6 @@
+model_id: incoai/inkling-2-mini-dflash2
+source: upstream
+display_title: Inkling-2-Mini-DFlash2
+release_date: '2026-11-24'
+specs: []
+input_modalities: [text]

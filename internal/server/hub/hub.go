@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/libp2p/go-yamux/v5"
@@ -32,16 +33,13 @@ import (
 
 // Hub manages all agent sessions.
 type Hub struct {
-	outboundAllowPrivateHosts []string
-	readPrivateHosts          func() []string
-	store                     *store.Store
-	networks                  Networks
-	log                       *slog.Logger
-	now                       func() time.Time
-	clusterClock              func() time.Time
-	agentBinary               func(name string) ([]byte, error) // /dl/ artifacts, for pushed upgrades
-	proxies                   *auth.ProxyTrust
-	runtimeAssetLoader        func(packageDigest, modelID, file string) ([]byte, error)
+	store              *store.Store
+	networks           Networks
+	log                *slog.Logger
+	now                func() time.Time
+	clusterClock       func() time.Time
+	proxies            *auth.ProxyTrust
+	runtimeAssetLoader func(packageDigest, modelID, file string) ([]byte, error)
 	// enginePorts reads the controller's engine port range; nil sends none.
 	enginePorts func() proto.PortRange
 	// joinRefusal says whether a node that has never joined may join now
@@ -62,6 +60,7 @@ type Hub struct {
 	onCardChecks  func(nodeUUID string, nodeID uint, at time.Time, gpus []proto.GPUInfo)
 	onNodeGone    func(nodeUUID string)
 	accessAddress *AccessAddressHooks
+	transferHooks atomic.Pointer[TransferHooks]
 
 	// The node queues persist per-node reports (status, heartbeats, image
 	// presence, storage) off the session read loops; see statusqueue.go for
@@ -81,17 +80,13 @@ type Hub struct {
 	mu               sync.RWMutex
 	peerRelayMu      sync.Mutex
 	peerRelayManager *peerRelayManager
-	imageSyncMu      sync.Mutex
-	imageSyncOwners  map[string]context.CancelFunc
-	sessions         map[string]*Session             // keyed by node UUID
-	duplicates       duplicateAgents                 // agent processes trading a node (duplicate_agents.go)
-	replaced         map[string][]string             // node UUID to recently replaced session identities (relay_replaced.go)
-	retiring         retiringLanes                   // data lanes retiring, by node (lane_retiring.go)
-	imageWatches     map[[2]uint]map[string]struct{} // active image/node watchers, owned by transfer id
+	sessions         map[string]*Session // keyed by node UUID
+	duplicates       duplicateAgents     // agent processes trading a node (duplicate_agents.go)
+	replaced         map[string][]string // node UUID to recently replaced session identities (relay_replaced.go)
+	retiring         retiringLanes       // data lanes retiring, by node (lane_retiring.go)
 	rejectMu         sync.Mutex
 	rejects          []RejectEvent
 	upgradeMu        sync.RWMutex
-	upgradeErrors    map[string]string
 	upgradeObserver  func(agentupgrade.Observation)
 	// reconnectMu guards reconnect and reconnectAttempts.
 	reconnectMu       sync.Mutex
@@ -170,17 +165,16 @@ func (h *Hub) SetSinks(onMetrics func(string, []proto.MetricSample), onLogs func
 // New builds a Hub.
 func New(st *store.Store, log *slog.Logger) *Hub {
 	h := &Hub{
-		store:         st,
-		networks:      network.New(st, network.StoreCatalog{Store: st}),
-		log:           log,
-		now:           time.Now,
-		sessions:      make(map[string]*Session),
-		upgradeErrors: make(map[string]string),
-		reconnect:     make(map[string]reconnectState),
-		touchQ:        newTouchQueue(log, st),
-		pushLimiter:   make(chan struct{}, initialPushConcurrency),
-		copies:        prepobs.NewCopies(),
-		retries:       prepobs.NewRetries(),
+		store:       st,
+		networks:    network.New(st, network.StoreCatalog{Store: st}),
+		log:         log,
+		now:         time.Now,
+		sessions:    make(map[string]*Session),
+		reconnect:   make(map[string]reconnectState),
+		touchQ:      newTouchQueue(log, st),
+		pushLimiter: make(chan struct{}, initialPushConcurrency),
+		copies:      prepobs.NewCopies(),
+		retries:     prepobs.NewRetries(),
 	}
 	h.statusQ = newStatusQueue(h)
 	h.storageQ = newStorageQueue(h)
@@ -202,27 +196,6 @@ func (h *Hub) RunNodeQueues(ctx context.Context) {
 	go func() { defer wg.Done(); h.storageQ.run(ctx) }()
 	go func() { defer wg.Done(); h.RunPeerTransferMetrics(ctx) }()
 	wg.Wait()
-}
-
-func (h *Hub) setUpgradeError(uuid, message string) {
-	h.upgradeMu.Lock()
-	defer h.upgradeMu.Unlock()
-	if strings.TrimSpace(message) == "" {
-		delete(h.upgradeErrors, uuid)
-	} else {
-		h.upgradeErrors[uuid] = message
-	}
-}
-
-// UpgradeErrors returns the latest asynchronous upgrade failure by node UUID.
-func (h *Hub) UpgradeErrors() map[string]string {
-	h.upgradeMu.RLock()
-	defer h.upgradeMu.RUnlock()
-	out := make(map[string]string, len(h.upgradeErrors))
-	for k, v := range h.upgradeErrors {
-		out[k] = v
-	}
-	return out
 }
 
 func (h *Hub) recordReject(token, reason, remote string) {
@@ -508,7 +481,9 @@ func (h *Hub) register(s *Session) {
 		return h.store.SetNodeStateAt(s.NodeUUID, store.NodeStateOnline, at)
 	})
 	_ = h.store.ClearNodeRecovery(s.NodeUUID)
-	h.trackSessionWork(func() { h.resumeDirectImageTransfers(s.NodeUUID) })
+	if hooks := h.transferHooks.Load(); hooks != nil && hooks.OnNodeConnected != nil {
+		h.trackSessionWork(func() { hooks.OnNodeConnected(s.NodeUUID) })
+	}
 }
 
 // SetClusterClock installs the leader-adjusted UTC clock used for persisted

@@ -1454,7 +1454,8 @@ var migrations = []migration{
 	{Version: 328, Name: "material_wanted_indexes", Apply: createMaterialWantedIndexes},
 	{Version: 329, Name: "instance_sleep_order_gen", Apply: addInstanceSleepOrderGen},
 	{Version: 330, Name: "provider_ssh_host_keys", Apply: createProviderSSHHostKeys},
-	{Version: 331, Name: "manual_command_port_variable", Apply: migrateManualCommandPortVariable},
+	{Version: 331, Name: "image_pd_ipc", Apply: migrateImagePDIPC},
+	{Version: 332, Name: "manual_command_port_variable", Apply: migrateManualCommandPortVariable},
 }
 
 // modelFileNetworkColumns are the columns migrations 76 and 77 added to

@@ -13,57 +13,29 @@ import (
 	"gpuworks.ai/gpuworks/internal/agent/runtime/procgroup"
 )
 
-// isAscendSpec and isNVIDIASpec say whether a workload needs this driver's
-// Ascend preparation (support paths, compatibility library) or its NVIDIA
-// one (driver library shim). The answer is the vendor the workload's grant
-// names. A workload that names none, such as one read back from a record on
-// disk that has no grant, is classified from the variables and devices it
-// carries; that inference knows only the vendors below and takes any other
-// whose images set CUDA_VISIBLE_DEVICES for NVIDIA.
-func isAscendSpec(spec runtime.WorkloadSpec) bool {
+// workloadVendor returns the canonical accelerator vendor of spec: the typed
+// grant's vendor when present, otherwise delegated to accelerator's legacy
+// env/device inference for persisted records written before typed grants.
+func workloadVendor(spec runtime.WorkloadSpec) string {
 	if spec.Grant.Vendor != "" {
-		return spec.Grant.Vendor == accelerator.VendorAscend
+		return spec.Grant.Vendor
 	}
-	return strings.TrimSpace(spec.Env["ASCEND_VISIBLE_DEVICES"]) != ""
+	return accelerator.InferLegacyWorkloadVendor(spec.Env, runtime.ParseOwnOptions(spec.OwnDockerArgs()).Devices)
 }
 
-func isPPUSpec(spec runtime.WorkloadSpec) bool {
-	for i, arg := range spec.DockerArgs {
-		if arg == "--device" && i+1 < len(spec.DockerArgs) && strings.Contains(spec.DockerArgs[i+1], "/dev/alixpu") {
-			return true
-		}
-	}
-	return false
+// needsNVIDIASetup reports whether spec should receive the NVIDIA PRoot driver
+// shim, environment defaults and nvidia-smi bind. Unnamed workloads with no
+// vendor markers default to NVIDIA setup.
+func needsNVIDIASetup(spec runtime.WorkloadSpec) bool {
+	vendor := workloadVendor(spec)
+	return vendor == "" || vendor == accelerator.VendorNVIDIA
 }
 
-func isHygonSpec(spec runtime.WorkloadSpec) bool {
-	return strings.TrimSpace(spec.Env["HYGON_VISIBLE_DEVICES"]) != ""
+// needsAscendSetup reports whether spec is an Ascend workload that requires
+// Ascend PRoot compatibility binds.
+func needsAscendSetup(spec runtime.WorkloadSpec) bool {
+	return workloadVendor(spec) == accelerator.VendorAscend
 }
-
-func isNVIDIASpec(spec runtime.WorkloadSpec) bool {
-	if spec.Grant.Vendor != "" {
-		return spec.Grant.Vendor == accelerator.VendorNVIDIA
-	}
-	return strings.TrimSpace(spec.Env["CUDA_VISIBLE_DEVICES"]) != ""
-}
-
-// isAMDSpec marks a ROCm workload: the AMD prober pins its cards through
-// ROCR_VISIBLE_DEVICES (GPU-<unique id>), which PRoot cannot do with device
-// cgroups the way Docker's --device does.
-func isAMDSpec(spec runtime.WorkloadSpec) bool {
-	return strings.HasPrefix(strings.TrimSpace(spec.Env["ROCR_VISIBLE_DEVICES"]), "GPU-") && !isHygonSpec(spec)
-}
-
-// isNonNVIDIASpec reports a workload whose accelerator needs none of the
-// NVIDIA shim setup (libraries, CUDA_VISIBLE_DEVICES, nvidia-smi).
-func isNonNVIDIASpec(spec runtime.WorkloadSpec) bool {
-	if spec.Grant.Vendor != "" {
-		return spec.Grant.Vendor != accelerator.VendorNVIDIA
-	}
-	return isAscendSpec(spec) || isPPUSpec(spec) || isHygonSpec(spec) || isAMDSpec(spec)
-}
-
-func needsNVIDIASetup(spec runtime.WorkloadSpec) bool { return !isNonNVIDIASpec(spec) }
 
 var ascendSupportPaths = []string{
 	"/dev/davinci_manager", "/dev/devmm_svm", "/dev/hisi_hdc", "/dev/ummu", "/dev/uburma",
@@ -88,7 +60,8 @@ func acceleratorMounts(spec runtime.WorkloadSpec) []runtime.Mount {
 		seen[path] = true
 		mounts = append(mounts, runtime.Mount{Source: path, Target: path})
 	}
-	if isAscendSpec(spec) {
+	vendor := workloadVendor(spec)
+	if vendor == accelerator.VendorAscend {
 		for _, raw := range strings.Split(spec.Env["ASCEND_VISIBLE_DEVICES"], ",") {
 			if index := strings.TrimSpace(raw); index != "" {
 				add("/dev/davinci" + index)
@@ -120,7 +93,7 @@ func acceleratorMounts(spec runtime.WorkloadSpec) []runtime.Mount {
 	for _, device := range spec.Grant.Devices {
 		add(device.Path)
 	}
-	if isNVIDIASpec(spec) {
+	if vendor == accelerator.VendorNVIDIA {
 		// The device node backing CUDA index N is named after the driver's
 		// minor number, not after N - see nvidia_devices.go.
 		nodes := nvidiaDeviceNodeMap()

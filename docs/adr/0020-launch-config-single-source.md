@@ -67,7 +67,7 @@ ADR 0007 决策 3 已经规定"导入时能映射参数字典的拆成 key-value
 - 端口可以在引擎端口段外。存在 Kubernetes 入口且端口不在其引擎端口段内时，评估提醒（`REQUESTED_API_PORT_OUTSIDE_KUBE_RANGE`），不拒绝。
 - 每个节点只能放一个用这个端口的副本，评估提醒扩容可能一直等端口（`REQUESTED_API_PORT_SCALING`）。
 - 多机与 PD 部署不能指定：各 rank 共用一段命令，端口由平台按 rank 分配。用户额外参数里写了 `--port`、或手工命令里写了端口号，评估与创建拒绝（`API_PORT_MULTI_RANK`）；已存部署的编辑不改命令时不拒绝，存量命令里写的端口照旧被改写。
-- 单机「编辑命令文本」的初稿由服务端给出，端口写成 `${GPUWORKS_API_PORT}`，不再是预览占位的 `30000`。迁移 331 把存量单机非 PD 部署与推理模板手工命令里写成数字的 `--port` 改写为 `${GPUWORKS_API_PORT}`，展开后与升级前逐字相同（决策 8）。
+- 单机「编辑命令文本」的初稿由服务端给出，端口写成 `${GPUWORKS_API_PORT}`，不再是预览占位的 `30000`。迁移 332 把存量单机非 PD 部署与推理模板手工命令里写成数字的 `--port` 改写为 `${GPUWORKS_API_PORT}`，展开后与升级前逐字相同（决策 8）。
 - `--host` 不在此列，平台不检查也不改写。
 
 **引擎 API key。** 用户给 vLLM 或 SGLang 的 `--api-key`（vLLM 另认 `VLLM_API_KEY`）由服务端从最终启动参数读出，写进启动快照（`ResolvedLaunch.EngineAPIKey`），平台访问引擎的每条路径都带 `Authorization: Bearer <key>`：网关（含健康检查、playground、批处理、PD 的 prefill 请求）、单实例评测，以及 agent 的健康检查、端口身份核对（`/v1/models`）、OpenAPI 读取、休眠状态与指标抓取。网关转发时客户端的平台 key 照旧去掉，不会传给引擎。引擎只保护 OpenAI API（vLLM 的 `/v1` 等前缀；SGLang 除 `/health*`、`/metrics` 外几乎全部），此前写了 key 的部署对网关全部 401。key 写成 shell 变量时平台读不到，评估提醒 `ENGINE_API_KEY_UNRESOLVED`。agent 不解析 shell，只读快照里的字段；旧 agent 不读这个字段，照旧不带 key。

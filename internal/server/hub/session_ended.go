@@ -29,6 +29,9 @@ func (e *sessionEndedError) Unwrap() error {
 	return e.product
 }
 
+// SessionEndedNodeUUID identifies the node whose session ended.
+func (e *sessionEndedError) SessionEndedNodeUUID() string { return e.nodeUUID }
+
 func sessionClosed(nodeUUID string) error {
 	return &sessionEndedError{
 		nodeUUID: nodeUUID,

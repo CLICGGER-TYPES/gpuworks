@@ -2,7 +2,7 @@
 
 [Official SGLang recipe](https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.8-Flash-Next). Native FP8 weights (~185.5 GB), single-node 4 H200/H20 or 8 MI350X/MI355X GPUs. Uses the dedicated recipe images. NVIDIA enables native MTP; AMD uses AITER.
 
-Existing Apple GGUF and NVIDIA Strata profiles remain separate. The NVIDIA 4× H200 profile was measured on this platform (below); the AMD profile is untested. The Ascend profile uses vLLM-Ascend's experimental W8A8-MTP recipe: immutable revision `c76aa96a…`, eight 64 GiB A3 logical devices, TP8. 910B (A2) has its own single-node 4-card profiles, below. The NVIDIA/AMD FP8 recipe is not a substitute. Hygon's single-node eight-card BF16 vLLM profiles follow the vendor recipes. End-to-end inference on those cards is pending. See the Hygon section below.
+Existing Apple GGUF and NVIDIA Strata profiles remain separate. The NVIDIA 4× H200 profile was measured on this platform (below); the AMD profile is untested. The Ascend profile uses vLLM-Ascend's experimental W8A8-MTP recipe: immutable revision `c76aa96a…`, eight 64 GiB A3 logical devices, TP8. 910B (A2) has its own single-node 4-card profiles, below. The NVIDIA/AMD FP8 recipe is not a substitute. The original four-card Hygon W4A8 settings were tested directly in an isolated root filesystem. GPUWorks Docker validation is pending. See the Hygon section below.
 
 The 96 GB and 141 GB H20 variants share the 4-GPU profile; admission uses the capacity reported by the node. This describes the SGLang profile; H20 inference with SGLang has not been validated on hardware.
 
@@ -221,3 +221,42 @@ proot, and the engine had not finished starting after 14 minutes; use Docker or 
 Nodes reporting only the BW family name do not match automatically. The driver must report the specific BW1000 or BW1100 model.
 
 All three profiles use Hygon vLLM 0.28.1 / DTK 26.10 with the original BF16 weights and TP8 on one node. K100_AI (64 GiB) uses Triton MoE and a 131072-token context. BW1000 (64 GiB) uses AITER MoE and FP8 E5M2 KV. Both profiles offload the PLE embedding table to the CPU and need sufficient host RAM for pinned allocations. BW1100 (96 GiB) uses AITER MoE and Triton QSA and keeps the embeddings on the DCUs. The host driver must support DTK 26.10.
+
+## Hygon K100_AI · vLLM · Four-GPU quantized profiles
+
+**Both original W4A8 profiles ran directly against the engine. GPUWorks Docker validation is pending for the current profiles.** Select a profile in the UI or set `template_spec_name` in the deployment API. Both W4A8 options use the same checkpoint, so precision alone cannot distinguish them. The four-DCU profiles require a single node with four 64 GiB-class K100_AI devices. Devices reporting only K100 do not match. The DP4 W4A8 and TP4 W8A8 options follow [Hygon’s recipes](https://github.com/HYGON-AI/inference-cookbook-das/blob/78b132370c998c7bc43f31e62ad2c9a41db79f68/docs/model-deployment/vllm/qwen3.8.md). The TP4 W4A8 option uses the same vendor image.
+
+| Profile | ModelScope checkpoint | Parallelism | GPU memory utilization setting |
+| --- | --- | --- | --- |
+| `w4a8-vllm-hygon-k100ai-dp4-ep4` | `hygon/Qwen3.8-Flash-Next-Mixed-w4a8` | TP1 + DP4 with experts sharded across four DCUs (EP4) | Engine default |
+| `w4a8-vllm-hygon-k100ai-tp4-ep4` | `hygon/Qwen3.8-Flash-Next-Mixed-w4a8` | TP4 + EP4 | 0.85 |
+| `int8-vllm-hygon-k100ai-tp4` | `hygon/Qwen3.8-Flash-Next-Channel-INT8-w8a8` | TP4 with `--dtype bfloat16` | 0.80 |
+
+The previous TP4 configuration peaked at 64,830 of 65,520 MiB on a single 100K request. TP4 now limits each sequence to 32,768 tokens, runs at most two at a time and requires 60 GiB available per GPU. The measurements below used the previous settings. Two concurrent requests and DP4 container shared memory still need validation.
+
+The host driver must support DTK 26.10. All three four-DCU profiles use Hygon vLLM 0.28.1, Triton MoE, MTP with three draft tokens and fine-grained Mamba prefix caching. Thinking is off by default. GPUWorks adds `--enable-auto-tool-choice`, `--tool-call-parser qwen3_coder` and `--reasoning-parser qwen3` to preserve tool calling and reasoning parsing.
+
+The TP4 W4A8 profile keeps PLE embeddings in device memory and disables CPU prefetch. The other two four-DCU profiles offload PLE embeddings to the CPU and set unlimited memlock in the container. Check that the NUMA nodes serving the DCUs have enough free host RAM for pinned allocations before startup.
+
+For the W4A8 DP4 + EP4 and W8A8 TP4 profiles, each engine schedules up to 16384 tokens and 64 sequences per step. These two recipes leave `--max-model-len` unset. The usable context depends on the model configuration and KV cache capacity.
+
+### Four-DCU W4A8 results
+
+Tested on 2026-12-18 with four K100 AI DCUs (gfx928, 64 GiB each), driver `6.3.30-V1.4.1a` and 409 GiB of host RAM. The benchmark sent requests directly to vLLM in an isolated root filesystem from the vendor image with the specified weights mounted read-only. The engine reported a context limit of 262,144 tokens. A short arithmetic request and a solid-color image recognition check both passed.
+
+| Profile | Input tokens | Output tokens | Concurrency | TTFT (ms) | TPOT (ms/token) | End-to-end (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `w4a8-vllm-hygon-k100ai-dp4-ep4` | 100,000 | 200 | 1 | 84,179.966 | 26.557 | 89,465.040 |
+| `w4a8-vllm-hygon-k100ai-tp4-ep4` | 100,000 | 200 | 1 | 117,353.000 | 24.165 | 122,162.062 |
+
+The test used different random prompts for one warm-up and one timed request. Prefix caching was enabled. The vLLM prefix hit counter increased by zero during the run. TPOT is the elapsed time from the first to the last output token divided by 199. These results cover single-request performance only.
+
+For a 100K prompt, DP4 returned the first token sooner and completed the 200-token response sooner. TP4 had a shorter interval per generated token, with a larger model footprint of 32.60 GiB per DCU versus 27.28 GiB for DP4. Peak observed allocation on one DCU after the TP4 long prompt was about 64,830 MiB. Check available memory before serving concurrent or mixed image and text workloads.
+
+## V100 (1CatRT 2.0)
+
+Measured on 2026-12-21 through GPUWorks on 4 × Tesla V100-SXM2-32GB (full NVLink mesh, driver 580.178.04) with `cuda12.8-v100-onecat2.0.0-r1` (1CatRT 2.0.0, formerly 1Cat-vLLM). Single-stream decode is the range over chat / code / math prompts with 512 output tokens at temperature 0; 32 requests is the aggregate output at 256 tokens each; cold prefill is input tok/s (prompt tokens / time to first token) for ~6.6K / 26K-token prompts; GSM8K is the first 100 test questions with thinking off.
+
+| Cards | Single-stream decode (tok/s) | 32 requests (tok/s) | Cold prefill 8K / 32K (tok/s) | GSM8K | Notes |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 4 | 215–546 | 1,203 | 9,294 / 9,666 | 97/100 | `nvfp4-onecat-v100-dflash2`; first start, packing 133 GB of weights included, about 2 minutes |

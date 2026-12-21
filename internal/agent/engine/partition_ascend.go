@@ -121,10 +121,11 @@ func (ascendPartitionInjector) applyWithUsageMount(e *Engine, ctx context.Contex
 
 // Linux may deny shm_open(O_CREAT) in sticky /dev/shm when the bind source
 // is owned by another UID, even when the file already exists and is writable.
-// A root agent can supply a file owned by the directory owner. PRoot shares
-// the host's /dev/shm directly, so it needs no bind.
+// A root agent can supply a file owned by the directory owner. A runtime with
+// ViewHost (PRoot) shares the host's /dev/shm directly, so it needs no bind.
 func canMountAscendUsageLedger(agentUID int, driver agentruntime.Driver) bool {
-	return agentUID == 0 && (driver == nil || driver.Name() != "udocker")
+	view := agentruntime.TargetOf(driver).View
+	return agentUID == 0 && view != agentruntime.ViewHost && view != agentruntime.ViewNone
 }
 
 // ascendLedgerTarget is where vcann-rt's shm_open finds its memory ledger

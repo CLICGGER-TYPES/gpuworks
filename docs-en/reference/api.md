@@ -488,7 +488,7 @@ A disabled tenant refuses every credential of its accounts and starts no new wor
 | GET | `/api/v1/nodes/{uuid}/replicas` | Instances still running on the node and how eviction handles them: `{"scheduling", "items": [{"instance", "deployment_id", "deployment", "state", "kind"}]}`. `kind` is `pool` (moves to another node), `pinned` (the deployment is pinned only to this node and waits), or `named` (a multi-node or PD rank: a drain starts a replacement on another node first and switches over once it runs, waiting if there is no node to go to; only forced eviction removes it immediately); stopped and failed instances are excluded. While draining, rows may also include `drain_reason` (latest structured scheduling feedback), `drain_reason_at`, `drain_message` (the English message of the latest failed attempt on another node), and `drain_failure` (that attempt's structured failure reason, shaped like an instance's `runtime_failure`; absent for older attempts). These are existing observations, not a new persisted drain state; use the timestamp to distinguish historical feedback. The optional top-level `drain_offline` indicates that the agent is currently disconnected, so retirement and container removal cannot be confirmed; it clears after reconnection. | JWT |
 | POST | `/api/v1/nodes/{uuid}/evict` | Force eviction: immediately remove every replica on the node without waiting for replacements (the replica's leader drains, followed by its followers). Replicas are recreated wherever placement is possible, without counting toward retries; returns `{"evicted": [leader UUID…]}` (202). Returns 409 `NODE_SCHEDULABLE` if the node is still schedulable | JWT |
 | PUT | `/api/v1/nodes/{uuid}/labels` | Replace node labels (key/value; an empty object clears them). Keys must not use the platform-reserved `gpuworks.ai/` namespace or its subdomains | JWT |
-| PATCH | `/api/v1/nodes/{uuid}/name` | Rename the node | JWT |
+| PATCH | `/api/v1/nodes/{uuid}/name` | Set the node display name with a string `name`. Send `{"name":""}` to clear it. A missing or `null` `name` returns 400 `FIELD_INVALID` and leaves the name unchanged | JWT |
 | PATCH | `/api/v1/nodes/{uuid}/accelerator` | Select the accelerator vendor managed on the node: `{"accelerator":"auto"}`; also accepts `nvidia`, `ascend`, `hygon`, `ppu`, or `amd`. On success, restarts the agent and returns the node; see [Node Scheduling and Accelerator Switching](#节点调度与加速卡切换) for restrictions | JWT |
 | GET | `/api/v1/nodes/{uuid}/pull-proxy` | The proxy used by the node: `proxy` (the first proxy entry that selects it, in the same form as an item in `/pull/proxies`; `null` when no entry selects it, in which case the node agent uses its own environment) and `runtime`: the runtime type. Docker nodes also include the proxy actually used by dockerd, whether it matches the entry (`applied`; when the node has no proxy, compares systemd's currently loaded `configured_*` configuration with actual values), live-restore, whether `daemon.json` also configures a proxy, and the agent's privileges (`root` / `sudo` / `none`) | JWT |
 | GET | `/api/v1/nodes/{uuid}/network` | Removed: 410 `SETTING_REMOVED` (`route` points to `/api/v1/pull/proxies`). Node proxies and site addresses are configured by node labels in pull settings (`/nodes/{uuid}/pull-proxy` identifies the entry used by the node) | JWT |
@@ -980,7 +980,7 @@ Failures leave the catalog unchanged. Handle the following errors:
 - The channel has not published a catalog: 404 `UPDATE_NOT_PUBLISHED`.
 - The edition has no online channel: 409 `UPDATE_NO_CHANNEL`; upload the catalog file instead.
 - Invalid content: 400 `IMAGE_MANIFEST_INVALID`; a name or ref conflicts with a community/custom row: 400 `IMAGE_IMPORT_CONFLICT`.
-- Uploading the compatibility catalog for older servers returns 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`. The response parameter `params.path` names the signed index entry `image_catalog_v8.path`. Download the file it points to and upload that file.
+- Uploading the compatibility catalog for older servers returns 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`. The response parameter `params.path` names the signed index entry `image_catalog_v9.path`. Download the file it points to and upload that file.
 
 `POST /images/sync` over a catalog uploaded by hand, when the channel's catalog differs and `replace_uploaded=true` is absent, returns 409 `IMAGE_CATALOG_UPLOADED` (`params.current` and `params.latest` are the two catalog versions) and leaves the catalog unchanged.
 
@@ -2001,6 +2001,7 @@ Scripts and third-party clients cannot directly reuse vLLM parameters for SGLang
 - In `GET /api/v1/engines`, each engine's `pd_modes[]` provides these rules: `name`, `vendors`, `roles`, `scalable_to_zero` (roles that can scale to 0
   while running), `tp_rule`, `max_units_per_role`, `fallbacks`, `kv_load_failures` (the first entry is the default), and `unverified`.
 - Specifying it together with `nnodes`, `node_uuids`, or `replicas > 1` returns `PD_SHAPE_CONFLICT`. For automatic placement, use `placement_mode: "auto"` with units that omit `node_uuid` (see [Automatically Placed Multi-Node and PD Deployments](#自动放置多机与-pd-部署)).
+- When the image explicitly lacks support for the selected same-host IPC mode, evaluation returns `PD_IMAGE_UNSUPPORTED` on `errors[].field` = `image` with parameters `image` and `mode`. Creating a deployment or switching to an unsupported image during an edit returns the same HTTP 400 error. The saved deployment is unchanged.
 - In the evaluation response, `errors[].field` is `placement.pd.mode` for `PD_SPEC_MODE_MISMATCH`, `PD_MODE_UNKNOWN`, and `PD_MODE_ENGINE_MISMATCH`.
   The field for `PD_FALLBACK_INVALID` is `placement.pd.fallback`. Number and GPU validation errors use the path in `params.field`,
   for example `placement.pd.roles.prefill.units[0].gpus[0]`. Other PD validation errors without a specific field use `placement.pd`.
@@ -3409,7 +3410,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 48a0c94b53207706c7017f75767e0bd759b2bcc47956e2c6b81c5e49f04bdabf ### Disabling and enabling a tenant -->
 
-<!-- translation-source-sha256: 3449932814c71cd7d5bb9c40d2c8db582568b34116e06daa84bb6fbd2820c136 ## Nodes (Node Connection) -->
+<!-- translation-source-sha256: 831e09ea6305544ed4888ae178054870ecdf25b12db762f9e25fa6c48057ef06 ## Nodes (Node Connection) -->
 
 <!-- translation-source-sha256: 361a459894c941a54fc504bbad1a5808c2ba6c7ea3855005b398451b894c5926 ### Bulk Agent Upgrades -->
 
@@ -3451,7 +3452,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 2e4d8e829cd0c09e9e19024537779253106fec4bbb6e3a329b1b50dafa08d309 ### Storage File Operation Scope and Errors -->
 
-<!-- translation-source-sha256: c1e8628a856a28542fe0626819b0bb550b692b73e90d1000414acd223f1a5b5c ### Catalog Import Results -->
+<!-- translation-source-sha256: 51dd091855ba0accaf5db195800ea9243a36af63366ff4fd9985e60a03fd7812 ### Catalog Import Results -->
 
 <!-- translation-source-sha256: af4a0e45802819579673e22b4cfc6fa8ae963cc821783220d65f6d8268a31b8e ## Inference Templates (Inference Catalog/Templates) -->
 
@@ -3507,7 +3508,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 0b597135958103a251fbccfd14e37bf3ae08bb5838c9487eba4a3a1bd5851858 ### Evaluation Field Errors (`errors[]`) and `ok=false` Semantics -->
 
-<!-- translation-source-sha256: 900052d9e703b5c6e31e9b84652966f15b80382641217e592bd31a947c3bed71 ### PD Disaggregation Deployments (`placement.pd`) -->
+<!-- translation-source-sha256: 84997dd429729f4f7b5bb25280c83c46b9dd6c6404feed30fcbe7ddb70dbeb34 ### PD Disaggregation Deployments (`placement.pd`) -->
 
 <!-- translation-source-sha256: 924da5e895b7d434bad63537918953e1d7420935e606c30224072d592b47dd88 ## Benchmarks -->
 

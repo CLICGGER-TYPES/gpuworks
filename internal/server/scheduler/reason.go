@@ -337,6 +337,9 @@ func TargetLaunchRefusal(err error) (*Reason, bool) {
 		reason := Reason{Code: ReasonAcceleratorDeviceSelectionRequired, Params: product.Params()}
 		return &reason, true
 	}
+	if product.Code() == messages.ErrorPDImageUnsupported {
+		return &Reason{Code: ReasonPDImageUnsupported, Params: product.Params()}, true
+	}
 	if product.Code() == messages.ErrorPDMooncakeImageUnsupported {
 		return &Reason{Code: ReasonPDMooncakeImageUnsupported, Params: product.Params()}, true
 	}

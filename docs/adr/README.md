@@ -1162,6 +1162,30 @@ callable 模板可在 `api.routes` 声明自带接口（`name`/`path`/`upstream`
 
 **状态** 已接受
 
+## ADR 0156
+
+控制面持久化采用单机 SQLite（`glebarez/sqlite` + GORM）与集群 dqlite（`gpuworks-dqlite` 辅助进程 + 纯 Go 客户端），观测与长期分析数据留在独立本地 SQLite 库；通过窄消费接口、零 `*gorm.DB` 泄漏（`store_db_accessor_callers = 0`）、类型化列与不透明 JSON 快照（0032）、租户句柄（0094）与显式迁移集合（0134）保持可替换性，并约定触发外部 RDBMS 后端设计的退出条件
+
+[决策原文](0156-sqlite-gorm-and-dqlite-persistence.md) · 2026-12-21
+
+**状态** 已接受
+
+## ADR 0157
+
+当前阶段维持单一 `server` 静态二进制承载控制面、推理网关与内嵌 Web 控制台；通过 `proxy/plane` 接口接缝（`proxy_store_handle_refs = 0`、`proxy_bus_hub_imports = 0`、`proxy_adapter_refs = 0`）、纯数据路由快照（`proxy_store_type_files` 归零）、双通道数据面隔离（0024、0064、0096）、凭据/观测隔离与薄组合根（`app_prod_lines` 硬上限）保持可拆分性，并约定拆出独立推理数据面进程的退出条件
+
+[决策原文](0157-single-server-binary-and-data-plane-separation.md) · 2026-12-21
+
+**状态** 已接受
+
+## ADR 0158
+
+前端 Web 控制台以 Zeron + `ui-kit/` 封装层逐步退场存量 `antd`；通过前端不做业务判断、`ui_antd_import_files` 与 `ui/antd-inventory.json` 逐文件硬棘轮、测试改用可见语义/角色/`data-testid` 并新增 `ui_test_ant_selectors` 硬棘轮、共享构件必测（`ui_untested_shared_files = 0`）与扩展 SDK 边界（`ee_ui_internal_imports = 0`）守住组件库隔离，并约定 `antd` 清零收尾及底层组件库替换的退出条件
+
+[决策原文](0158-frontend-ui-component-kit-isolation.md) · 2026-12-21
+
+**状态** 已接受
+
 ## 编号沿革
 
 说明：0012–0014 原分别与 0004、0004、0006 撞号，2026-09-03 整理时按创建顺序重新编号；历史提交信息与 MR 描述中的旧编号不再准确。原 0024（节点网络对象）同理，因与数据面 lane 的 0024 撞号，2026-09-30 改为 0030；此前引用「ADR 0024」指网络对象的文字已随之更新，`CLAUDE.md` 与 `todo.md` 中的「ADR 0024」指数据面 lane。2026-12-13 撤回了提议中的 0141（server 失守时节点守住自己的边界）与 0142（管理面的访问收紧），两份作为待办设计移出 ADR 目录，推进时另取新编号；0142 关于 TOTP 的决策 3 与 6 由 0143 取代。0141、0142 号不再使用。

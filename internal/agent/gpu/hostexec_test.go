@@ -73,6 +73,44 @@ func TestHostCommandRoutesThroughCliCommand(t *testing.T) {
 	}
 }
 
+// TestLookHostCLIAlignsWithHostCommand proves LookHostCLI searches the same
+// mount namespace HostCommand executes in, both in containerized (CLIsOnHost)
+// mode and in host mode.
+func TestLookHostCLIAlignsWithHostCommand(t *testing.T) {
+	withHostRoot(t, "/usr/bin/dcgmi")
+	emptyPATH := t.TempDir()
+	t.Setenv("PATH", emptyPATH)
+
+	gotPath, err := LookHostCLI("dcgmi")
+	if err != nil || gotPath != "/usr/bin/dcgmi" {
+		t.Fatalf("LookHostCLI(on host) = %q, %v; want /usr/bin/dcgmi", gotPath, err)
+	}
+	if got := strings.Join(HostCommand(context.Background(), "dcgmi", "--version").Args, " "); got != "nsenter -t 1 -m -- /usr/bin/dcgmi --version" {
+		t.Fatalf("HostCommand(on host) = %q, want nsenter using LookHostCLI path", got)
+	}
+	if _, err := LookHostCLI("missing-tool"); !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("LookHostCLI(missing on host) = %v, want ErrNotFound", err)
+	}
+
+	cliOnHost.Store(false)
+	if _, err := LookHostCLI("dcgmi"); !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("LookHostCLI(off host, absent from PATH) = %v, want ErrNotFound", err)
+	}
+	binDir := t.TempDir()
+	localBin := filepath.Join(binDir, "dcgmi")
+	if err := os.WriteFile(localBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	gotPath, err = LookHostCLI("dcgmi")
+	if err != nil || gotPath != localBin {
+		t.Fatalf("LookHostCLI(off host) = %q, %v; want %q", gotPath, err, localBin)
+	}
+	if got := strings.Join(HostCommand(context.Background(), "dcgmi", "--version").Args, " "); got != "dcgmi --version" {
+		t.Fatalf("HostCommand(off host) = %q, want dcgmi --version", got)
+	}
+}
+
 func TestCLIsOnHost(t *testing.T) {
 	root := t.TempDir()
 	for path, mode := range map[string]os.FileMode{

@@ -400,26 +400,6 @@ func (a *apiHandlers) upgradeNode(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusConflict, ErrorNodeOffline, "node is offline", nil)
 		return
 	}
-	if a.d.NodeStreams != nil && a.d.Store != nil {
-		node, err := a.d.Store.NodeByUUID(uuid)
-		if errors.Is(err, store.ErrNotFound) {
-			writeErr(w, http.StatusNotFound, err)
-			return
-		}
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-		pushed, err := a.d.NodeStreams.UpgradeAgent(uuid, node.OS, node.Arch)
-		if err != nil {
-			writeErr(w, http.StatusConflict, err)
-			return
-		}
-		if pushed {
-			writeJSON(w, http.StatusAccepted, map[string]string{"status": "upgrading"})
-			return
-		}
-	}
 	raw, err := a.d.CallNode(r.Context(), uuid, proto.RPCAgentUpgrade, map[string]any{})
 	if err != nil {
 		writeErr(w, http.StatusConflict, err)
@@ -443,12 +423,19 @@ func (a *apiHandlers) nodeSessionReconnecting(nodeUUID string) bool {
 
 func (a *apiHandlers) renameNode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"name"`
+		Name *string `json:"name"`
 	}
-	if !decodeJSONBody(w, r, &req) || !validateNodeName(w, req.Name) {
+	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	n, err := a.d.Store.RenameNode(chi.URLParam(r, "uuid"), req.Name)
+	if req.Name == nil {
+		writeFieldInvalid(w, "name", "is required")
+		return
+	}
+	if !validateNodeName(w, *req.Name) {
+		return
+	}
+	n, err := a.d.Store.RenameNode(chi.URLParam(r, "uuid"), *req.Name)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, http.StatusNotFound, err)

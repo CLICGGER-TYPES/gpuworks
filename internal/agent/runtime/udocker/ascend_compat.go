@@ -22,7 +22,7 @@ const affectedAscendTSD = "4f6648daad462247e23782946b1a10b3d224d42d99aa2f468bd6b
 const ascendCompatibilityTarget = "/opt/gpuworks/runveil/libascend-compat.so"
 
 func (d *Driver) ascendRunveilCompatibility(spec runtime.WorkloadSpec, env map[string]string, binds []runveil.Bind) ([]runveil.Bind, error) {
-	if !isAscendSpec(spec) {
+	if !needsAscendSetup(spec) {
 		return binds, nil
 	}
 	data, err := assets.AscendRunveilCompatibility()

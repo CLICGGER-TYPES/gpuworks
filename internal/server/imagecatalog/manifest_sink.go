@@ -51,6 +51,7 @@ func (s manifestSink) UpsertImage(in manifest.ImageInput) error {
 	row.VLLMOmni, row.RegistryDigest = in.VLLMOmni, in.RegistryDigest
 	row.DGPUSupported = in.DGPUSupported
 	row.MooncakeSupported = in.MooncakeSupported
+	row.PDIPC = in.PDIPC
 	if kv := in.KVOffload; kv != nil {
 		row.KVMemoryTier, row.KVDiskTier, row.KVNeedsHMAOff, row.KVDiskMinKernel = kv.MemoryTier, kv.DiskTier, kv.NeedsHMAOff, kv.DiskMinKernel
 	}

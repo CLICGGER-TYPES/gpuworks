@@ -102,8 +102,13 @@ func TestAssembleWritesASignedTree(t *testing.T) {
 	if index.ImageCatalogV5 == nil || index.ImageCatalogV4 == nil || index.ImageCatalogV5.Path == index.ImageCatalogV4.Path {
 		t.Fatalf("index catalogs = v5 %+v v4 %+v", index.ImageCatalogV5, index.ImageCatalogV4)
 	}
-	if index.ImageCatalogV8 == nil || index.CurrentImageCatalog() != index.ImageCatalogV8 || index.ImageCatalogV7 == nil || index.ImageCatalogV6 == nil {
-		t.Fatal("signed index must offer the full catalog and its schema 7 and 6 projections")
+	if index.ImageCatalogV9 == nil || index.CurrentImageCatalog() != index.ImageCatalogV9 || index.ImageCatalogV8 == nil || index.ImageCatalogV7 == nil || index.ImageCatalogV6 == nil {
+		t.Fatal("signed index must offer the full catalog and its schema 8, 7 and 6 projections")
+	}
+	v8 := readTree(t, in.OutDir, index.ImageCatalogV8.Path)
+	if old, err := manifest.Parse(v8); err != nil || old.SchemaVersion != manifest.MooncakeSchema || !old.IsLegacyProjection() ||
+		bytes.Contains(v8, []byte(`"pd_ipc"`)) || !bytes.Contains(v8, []byte(`"mooncake"`)) {
+		t.Fatalf("schema 8 projection lost compatibility: %v", err)
 	}
 	v7 := readTree(t, in.OutDir, index.ImageCatalogV7.Path)
 	if old, err := manifest.Parse(v7); err != nil || old.SchemaVersion != manifest.CapabilitiesSchema || !old.IsLegacyProjection() ||
@@ -186,6 +191,35 @@ func serveTree(t *testing.T, root string) *httptest.Server {
 	server := httptest.NewServer(http.FileServer(http.Dir(root)))
 	t.Cleanup(server.Close)
 	return server
+}
+
+func TestVerifyRejectsMissingOrCorruptSchema9Catalog(t *testing.T) {
+	in := realInput(t, distDir(t, "gpuworks-abc123-linux-amd64.tar.gz", "gpuworks-abc123-linux-arm64.tar.gz"))
+	index, err := assemble(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := serveTree(t, in.OutDir)
+	path := index.ImageCatalogV9.Path
+	target := filepath.Join(in.OutDir, filepath.FromSlash(path))
+	data := readTree(t, in.OutDir, path)
+	input := verifyInput{Channel: "nightly", Sources: []string{server.URL}, Keys: distribution.Keys{"test": testPublic}}
+	var out bytes.Buffer
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify(t.Context(), input, &out); err == nil || !strings.Contains(out.String(), path) {
+		t.Fatalf("missing catalog: %v\n%s", err, out.String())
+	}
+	data[0] ^= 0xff
+	if err := os.WriteFile(target, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	input.Full = true
+	if err := verify(t.Context(), input, &out); err == nil || !strings.Contains(out.String(), path) {
+		t.Fatalf("same-size corruption: %v\n%s", err, out.String())
+	}
 }
 
 func TestVerifyReadsTheTreeBackFromEachSource(t *testing.T) {

@@ -504,13 +504,10 @@ func (e *Engine) Driver() runtime.Driver {
 	return e.driver
 }
 
-// hostRootFor is "/proc/1/root" (kube.HostRoot) for the kube driver, else
-// "". See Engine.hostRoot.
+// hostRootFor returns the host filesystem root declared by driver's runtime
+// registration (e.g. "/proc/1/root" for kube), or "". See Engine.hostRoot.
 func hostRootFor(driver runtime.Driver) string {
-	if driver != nil && driver.Name() == "kube" {
-		return "/proc/1/root"
-	}
-	return ""
+	return runtime.HostRootOf(driver)
 }
 
 // RunningSpecs returns desired-running, awake instance specs for log shipping.

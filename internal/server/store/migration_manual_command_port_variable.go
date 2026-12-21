@@ -19,7 +19,7 @@ var manualPortPattern = regexp.MustCompile(`(?m)(^|[ \t])--port(?:[ \t]+|=)([^ \
 // port the platform assigned.
 const manualPortVariable = "${GPUWORKS_API_PORT}"
 
-// migrateManualCommandPortVariable is migration 331. A manual command's API
+// migrateManualCommandPortVariable is migration 332. A manual command's API
 // port used to be replaced by the port the platform assigned, whatever number
 // it wrote; the deploy form seeded every single-node script with the
 // preview's placeholder (--port 30000). A number a single-node manual command

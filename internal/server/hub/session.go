@@ -17,7 +17,6 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/store"
-	"gpuworks.ai/gpuworks/internal/version"
 )
 
 var (
@@ -270,11 +269,6 @@ func (s *Session) handshake() error {
 		_ = s.send(proto.TReject, 0, proto.Reject{Reason: proto.RejectStaleSession, Detail: "another connection took this node"})
 		return &handshakeRejectError{reason: proto.RejectStaleSession, err: errors.New("relayed session was replaced")}
 	}
-	// A diagnostic handshake must preserve an earlier upgrade failure. Only a
-	// formal connection running this version can clear that observation.
-	if strings.TrimSpace(hello.Version) == version.Version {
-		s.hub.setUpgradeError(n.UUID, "")
-	}
 	s.upgradeSessionID = s.sessionID
 	if s.upgradeSessionID == "" {
 		var err error
@@ -382,7 +376,6 @@ func (s *Session) handle(env proto.Envelope) {
 			return
 		}
 		if status.State == "failed" {
-			s.hub.setUpgradeError(s.NodeUUID, status.Error)
 			s.observeUpgradeFailure(status)
 			s.hub.log.Error("agent self-upgrade failed", "node", s.NodeUUID, "err", status.Error)
 		} else {

@@ -14,6 +14,7 @@ engine_literal_server	2	max
 engine_literal_ui	4	max
 ui_antd_import_files	267	max
 ui_antd_icon_import_files	86	warn
+ui_test_ant_selectors	439	max
 ui_bundle_gzip_kb	2450	warn
 ui_untested_shared_files	0	max
 ui_copy_long_strings	0	max
@@ -30,10 +31,10 @@ ee_ui_internal_imports	0	max
 setting_key_literal	0	max
 vendor_normalize_funcs	1	max
 infer_vendor_callers	0	max
-agent_runtime_name_comparisons	7	max
-agent_container_option_literals	1	max
+agent_runtime_name_comparisons	0	max
+agent_container_option_literals	0	max
 vendor_name_files_outside_definitions	39	max
-udocker_vendor_inference_funcs	6	max
+udocker_vendor_inference_funcs	0	max
 store_list_nodes_callers	9	max
 store_list_deployments_callers	6	max
 store_list_instances_callers	1	max
@@ -57,7 +58,7 @@ agent_onrpc_cases	35	max
 agent_image_deps_fields	9	max
 agent_engine_struct_maps	9	max
 controller_exported_methods	15	max
-planning_concrete_store_refs	73	max
+planning_concrete_store_refs	64	max
 planning_sync_files	0	max
 proxy_store_handle_refs	0	max
 proxy_bus_hub_imports	0	max
@@ -66,7 +67,7 @@ proxy_store_type_files	15	max
 app_new_lines	301	max
 app_run_lines	191	max
 app_run_goroutines	20	max
-app_prod_lines	8973	warn
+app_prod_lines	69029	max
 api_fanout	53	max
 api_opaque_response_fields	46	max
 api_deps_fields	64	max
@@ -78,8 +79,8 @@ api_routes_unclassified	0	max
 api_deps_members_unclassified	0	max
 api_routes_session	137	max
 store_domain_imports	7	max
-agent_direct_exec	3	max
-bare_time_now_ctrl_hub	12	max
+agent_direct_exec	0	max
+bare_time_now_ctrl_hub	9	max
 files_over_600	7	max
 milestone_named_files	0	max
 process_name_refs	0	max

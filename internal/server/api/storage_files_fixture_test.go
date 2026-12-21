@@ -68,10 +68,6 @@ func (f *fakeStorageStreams) OpenLargeFileRead(context.Context, string, string) 
 	return nil, errors.New("large file read not used")
 }
 
-func (f *fakeStorageStreams) UpgradeAgent(string, string, string) (bool, error) {
-	return false, errors.New("upgrade not used")
-}
-
 func (f *fakeStorageStreams) DataLaneAttached(uuid string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()

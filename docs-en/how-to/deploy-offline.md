@@ -38,6 +38,7 @@ offline-images/
 ├── vllm-omni-cuda/     # NVIDIA CUDA · vLLM-Omni multimodal archives
 ├── systemone-cuda/     # System One decision model image archive
 ├── maya-cuda/          # Project Maya (DeepSeek 1214 on consumer GPUs) image archive
+├── onecat-cuda/        # 1CatRT (V100 / SM70) image archive
 ├── vllm-cann/          # Ascend CANN · vLLM archives (910b / a3 / 310p / 950)
 ├── sglang-cann/        # Ascend CANN · SGLang archives
 ├── vllm-omni-cann/     # Ascend CANN · vLLM-Omni archives
@@ -227,7 +228,7 @@ On a computer with internet access, obtain the signed index `<channel>/index.jso
 
 Administrators can select **Upload package** under **Settings → Version and updates** to replace the built-in catalog while retaining user specs. For a model or spec exported separately by another cluster, choose **Import Templates → Local file** under Inference Templates.
 
-**System image catalog** Download the file listed in the signed index at `image_catalog_v8.path` (use `image_catalog_v7.path` for schema 7, `image_catalog_v6.path` for schema 6, `image_catalog_v5.path` for schema 5, `image_catalog_v4.path` for a server of v26.12.0 or earlier, and `<channel>/manifest.json` for an older one). Transfer the file to the offline system and select **Upload manifest** under **Settings → Version and updates**. See [Image Catalog](../reference/image-families.md#更新目录) for details.
+**System image catalog** Download the file listed in the signed index at `image_catalog_v9.path` (use `image_catalog_v8.path` for schema 8, `image_catalog_v7.path` for schema 7, `image_catalog_v6.path` for schema 6, `image_catalog_v5.path` for schema 5, `image_catalog_v4.path` for a server of v26.12.0 or earlier, and `<channel>/manifest.json` for an older one). Transfer the file to the offline system and select **Upload manifest** under **Settings → Version and updates**. See [Image Catalog](../reference/image-families.md#更新目录) for details.
 
 In an offline environment, “Check for updates” returns 502 `UPDATE_SOURCES_UNAVAILABLE` because release sources cannot be reached; the database is unchanged.
 
@@ -249,7 +250,7 @@ Configuring offline sources does not disconnect the operating system from the ne
 
 <!-- translation-source-sha256: 479cebd2adf6224f7b3ef765f14f5c36e50e01ec8142e85e196bea49078b19c0 ### 2. Add Compute Nodes -->
 
-<!-- translation-source-sha256: f55a5243d3e560f452edd810f19025c92cc4d6ed0b081c73f1c0a2a2020a5063 ### 3. Download Images on the Online Machine -->
+<!-- translation-source-sha256: f4ccb4a63a42075e34aa490eae6a6ebd45a4f87d79516d82a8107732dd1f8ccc ### 3. Download Images on the Online Machine -->
 
 <!-- translation-source-sha256: f5911ccb32c4812b04dce043ce7a574f4831e5dc771f26458f47a49fbb5dca82 ### 4. Download Models on the Online Machine -->
 
@@ -275,13 +276,13 @@ Configuring offline sources does not disconnect the operating system from the ne
 
 <!-- translation-source-sha256: 2b52ee21896a93065c94e0d039ec0f784fb9abc4ba4a9d37c828086bfd5e0aa9 ### Immediately Report Why an Image or Model Is Missing -->
 
-<!-- translation-source-sha256: 365e66ecf137a955b75dd261a3292f015323814249d76f1f9d91116aa76d7ad1 ### Update the Image Catalog and Inference Templates -->
+<!-- translation-source-sha256: 059d56320404857595100f415a55673ab74990793a9c8054b4c946063662013d ### Update the Image Catalog and Inference Templates -->
 
 <!-- translation-source-sha256: a3a925dcbbad8133b709314d36a4cc3ba4a8464bfa8cd5a3e7664bc959ffb4d4 ## Offline Boundaries -->
 
 <!-- translation-source-sha256: 98465786e340902f4386309b8d140a002538e2be6f7cd40ac285d8992d70a38d ## Related Guides -->
 
-<!-- translation-localized-code-block: 9443223128f93b9f8aa63eaa68855d540036371f0c04d8dd23b837e63c5dde56 48da344af9009c664c952095e197ad9e3102f9c34bb39284ff24ac3d9d549a51 -->
+<!-- translation-localized-code-block: df71f22b25150c554ce5daba2517d1ff9468f1b271fd4390389a3e0968a52a48 dc0e097c18e5895fa0168458b4a00a001e3aa205452f9d676a889a9954668454 -->
 
 <!-- translation-localized-code-block: c717c0459f55443287bf882bfa1df2c29a02f63e677ed105a6b9f0cfa648769b fb1f692b5059c1a518bf7610bc04b414fbac8c14c412eb611037ff1567010f7c Translate Chinese code comments, preserving executable statements, parameter values, and paths. -->
 

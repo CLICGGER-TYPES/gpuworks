@@ -60,9 +60,9 @@ The image carries the license at `/opt/gpuworks/licenses/Apache-2.0.txt`.
 AscendC kernel patches for vLLM-Ascend (`cann/vllm-ascend-fixes/`)
 -----------------------------------------------------------------
 
-The opt-in unified diffs in `cann/vllm-ascend-fixes/ascendc_qli_v7/` and
+The opt-in unified diffs in `cann/vllm-ascend-fixes/ascendc_qli_v8/` and
 `cann/vllm-ascend-fixes/ascendc_fqlim_v1/` patch upstream AscendC kernel
-headers already shipped inside the `vllm-ascend` (`v0.32.0rc1`) base image:
+headers already shipped inside the `vllm-ascend` (`v0.32.0rc1` / `v0.34.0rc1`) base images:
 
     vLLM-Ascend
     https://github.com/vllm-project/vllm-ascend

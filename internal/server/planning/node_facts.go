@@ -40,12 +40,30 @@ type KubeClusters map[uint]KubeClusterRef
 // StorageScope lists the storages that apply to each node, by node id.
 type StorageScope map[uint][]store.Storage
 
+// KubeClusterRefReader is the store read LoadKubeClusters needs.
+type KubeClusterRefReader interface {
+	KubeClusterRefs(ids []uint) (map[uint]store.KubeCluster, error)
+}
+
+// StorageScopeReader is the store read LoadStorageScope needs.
+type StorageScopeReader interface {
+	StorageScopes(nodes []*store.Node) (map[uint][]store.Storage, error)
+}
+
+// NodeFactsReader is the narrow store read surface LoadNodeFacts needs.
+type NodeFactsReader interface {
+	NodeProviders(ids []uint) (map[uint]store.NodeProvider, error)
+	KubeClusterRefReader
+	SlurmClusterRefReader
+	StorageScopeReader
+}
+
 // LoadNodeFacts loads what matching reqs against nodes reads beyond the node
 // rows: their networks (through resolve, the caller's network resolution) and
 // the storages that apply to them, each only when a requirement names one. A
 // part that cannot be loaded stays nil, which leaves its requirements unmet:
 // an unreadable fact is never a match.
-func LoadNodeFacts(st *store.Store, resolve func([]store.Node) (netplan.Resolution, error), nodes []store.Node, reqs nodelabel.Requirements) NodeFacts {
+func LoadNodeFacts(st NodeFactsReader, resolve func([]store.Node) (netplan.Resolution, error), nodes []store.Node, reqs nodelabel.Requirements) NodeFacts {
 	var facts NodeFacts
 	if RequirementsNeedNetworks(reqs) && resolve != nil {
 		if resolved, err := resolve(nodes); err == nil {
@@ -82,7 +100,7 @@ func LoadNodeFacts(st *store.Store, resolve func([]store.Node) (netplan.Resoluti
 // LoadKubeClusters reads the clusters nodes joined from with one query over
 // the distinct cluster ids; nil when no node joined from one or the read
 // fails (a node then carries no cluster label, never a wrong one).
-func LoadKubeClusters(st *store.Store, nodes []store.Node) KubeClusters {
+func LoadKubeClusters(st KubeClusterRefReader, nodes []store.Node) KubeClusters {
 	seen := map[uint]bool{}
 	var ids []uint
 	for i := range nodes {
@@ -134,7 +152,7 @@ func kubeLabels(node *store.Node, clusters KubeClusters) []SystemLabel {
 }
 
 // LoadStorageScope reads which storages apply to each of nodes.
-func LoadStorageScope(st *store.Store, nodes []*store.Node) (StorageScope, error) {
+func LoadStorageScope(st StorageScopeReader, nodes []*store.Node) (StorageScope, error) {
 	byNode, err := st.StorageScopes(nodes)
 	if err != nil {
 		return nil, err

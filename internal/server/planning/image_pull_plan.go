@@ -3,6 +3,7 @@ package planning
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -74,6 +75,26 @@ func ImagePullPlanFor(st *store.Store, resolve NodeResolver, source LaunchSource
 	return plan, nil
 }
 
+// PullProxyReader is the narrow store read ControlPlaneProxy/ControlPlaneNetwork need.
+type PullProxyReader interface {
+	PullProxies() ([]store.PullProxySpec, error)
+}
+
+// PullSettingsReader is the narrow store read PullSettingsFor/RulesFor/PullCandidatesFor need.
+type PullSettingsReader interface {
+	PullSourceRules() ([]store.PullSourceRuleSpec, error)
+	PullProxyReader
+	NodeFactsReader
+}
+
+func isNilReader(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	return rv.Kind() == reflect.Ptr && rv.IsNil()
+}
+
 // PullCandidatesFor plans where node pulls canonical from, given the
 // references that name the same image (store.ImageCopies), with the pull
 // source rules that apply to node. It is the one place a pull's candidates
@@ -82,7 +103,7 @@ func ImagePullPlanFor(st *store.Store, resolve NodeResolver, source LaunchSource
 // the node's rules are selected once for all its instances). A node the rules
 // leave nothing to pull from is an ErrorImageSourceForbidden product error
 // wrapping pullref.ErrNoAllowedSource.
-func PullCandidatesFor(st *store.Store, resolve NodeResolver, node *store.Node, canonical string, copies []string) ([]proto.ImagePullCandidate, error) {
+func PullCandidatesFor(st PullSettingsReader, resolve NodeResolver, node *store.Node, canonical string, copies []string) ([]proto.ImagePullCandidate, error) {
 	rules, err := RulesFor(st, resolve, node)
 	if err != nil {
 		return nil, err
@@ -124,7 +145,7 @@ func ImageSourceRefusal(err error, node *store.Node, image string) (scheduler.Re
 // requirements; a rule with none applies to every node. Image pulls and model
 // fetches each take their own kind (ImageRules, URLRules) from this one
 // selection, so a node's labels are read once for both.
-func RulesFor(st *store.Store, resolve NodeResolver, node *store.Node) ([]store.PullSourceRuleSpec, error) {
+func RulesFor(st PullSettingsReader, resolve NodeResolver, node *store.Node) ([]store.PullSourceRuleSpec, error) {
 	selection, err := PullSettingsFor(st, resolve, node)
 	return selection.Rules, err
 }
@@ -149,8 +170,8 @@ func (s NodePullSettings) Network() proto.NetworkConfig {
 // reading its labels once for both. A rule applies when node meets its
 // requirements; the proxy is the first entry, in their order, whose
 // requirements node meets - a node has one proxy, while rules add up.
-func PullSettingsFor(st *store.Store, resolve NodeResolver, node *store.Node) (NodePullSettings, error) {
-	if st == nil || node == nil {
+func PullSettingsFor(st PullSettingsReader, resolve NodeResolver, node *store.Node) (NodePullSettings, error) {
+	if isNilReader(st) || node == nil {
 		return NodePullSettings{}, nil
 	}
 	specs, err := st.PullSourceRules()
@@ -190,8 +211,8 @@ func PullSettingsFor(st *store.Store, resolve NodeResolver, node *store.Node) (N
 
 // ControlPlaneNetwork is ControlPlaneProxy as an outbound client applies it
 // (outbound.Transport): the entry's addresses and login, or nothing.
-func ControlPlaneNetwork(st *store.Store) (proto.NetworkConfig, error) {
-	if st == nil {
+func ControlPlaneNetwork(st PullProxyReader) (proto.NetworkConfig, error) {
+	if isNilReader(st) {
 		return proto.NetworkConfig{}, nil
 	}
 	proxy, err := ControlPlaneProxy(st)
@@ -204,7 +225,7 @@ func ControlPlaneNetwork(st *store.Store) (proto.NetworkConfig, error) {
 // ControlPlaneProxy is the proxy the management node's outbound requests go
 // through: the first entry chosen for it, if any. The management node is not
 // a node and no requirement selects it.
-func ControlPlaneProxy(st *store.Store) (*store.PullProxySpec, error) {
+func ControlPlaneProxy(st PullProxyReader) (*store.PullProxySpec, error) {
 	proxies, err := st.PullProxies()
 	if err != nil {
 		return nil, err
@@ -349,7 +370,7 @@ func SyncPeersFor(st *store.Store, resolve NodeResolver, target *store.Node, sou
 }
 
 // loadSelectorFacts loads the facts matching any of reqs against nodes reads.
-func loadSelectorFacts(st *store.Store, resolve NodeResolver, nodes []store.Node, reqs []nodelabel.Requirements) NodeFacts {
+func loadSelectorFacts(st NodeFactsReader, resolve NodeResolver, nodes []store.Node, reqs []nodelabel.Requirements) NodeFacts {
 	merged := nodelabel.Requirements{}
 	for _, req := range reqs {
 		for key, values := range req {

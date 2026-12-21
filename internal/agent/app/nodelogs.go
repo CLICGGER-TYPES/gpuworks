@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
+	agentjournald "gpuworks.ai/gpuworks/internal/agent/journald"
 	"gpuworks.ai/gpuworks/internal/agent/logline"
 	"gpuworks.ai/gpuworks/internal/logtext"
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -76,68 +76,21 @@ func (noNodeLogs) Stream(ctx context.Context, _ []string, _ NodeLogPosition) (io
 	return pr, nil
 }
 
-// journald tails systemd journal units via journalctl.
+// journald tails systemd journal units via internal/agent/journald.
 type journald struct{}
 
 // journalctlArgs is the journalctl command line of a stream from a position.
-// -f alone shows the last 10 entries before it follows, so every stream
-// after a follower's first names where the one before it ended.
 func journalctlArgs(units []string, from NodeLogPosition) []string {
-	args := []string{"-f", "-p", "warning", "--merge", "--show-cursor"}
-	switch {
-	case from.Cursor != "":
-		args = append(args, "--after-cursor", from.Cursor)
-	case !from.Since.IsZero():
-		// Seconds since the epoch, not a wall-clock time: a local time
-		// without a zone names two instants in the hour a clock is set back.
-		args = append(args, "--since", fmt.Sprintf("@%d.%06d", from.Since.Unix(), from.Since.Nanosecond()/1000))
-	}
-	for _, u := range units {
-		args = append(args, "-u", u)
-	}
-	return args
+	return agentjournald.Args(units, from.Cursor, from.Since)
 }
 
 func (journald) Stream(ctx context.Context, units []string, from NodeLogPosition) (io.ReadCloser, error) {
-	bin, err := exec.LookPath("journalctl")
-	if err != nil {
-		return nil, fmt.Errorf("%w: journalctl: %w", ErrNoNodeLogs, err)
+	stream, err := agentjournald.Open(ctx, units, from.Cursor, from.Since)
+	if errors.Is(err, agentjournald.ErrNotFound) {
+		return nil, fmt.Errorf("%w: %w", ErrNoNodeLogs, err)
 	}
-	cmd := exec.CommandContext(ctx, bin, journalctlArgs(units, from)...)
-	// The command's output is copied into the pipe and the pipe closed once
-	// the command has been waited for, so a reader gets every line it wrote,
-	// its last (the cursor) included.
-	pr, pw := io.Pipe()
-	stream := &journalStream{PipeReader: pr, waited: make(chan struct{})}
-	cmd.Stdout = pw
-	cmd.Stderr = &stream.stderr
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	go func() {
-		_ = pw.CloseWithError(cmd.Wait())
-		close(stream.waited)
-	}()
-	return stream, nil
+	return stream, err
 }
-
-// journalStream is one journalctl's output. Closing it waits for the
-// command to end.
-type journalStream struct {
-	*io.PipeReader
-	stderr endDetail
-	waited chan struct{}
-}
-
-func (s *journalStream) Close() error {
-	err := s.PipeReader.Close()
-	<-s.waited
-	return err
-}
-
-// EndDetail is what journalctl wrote to its standard error, for the record
-// of a stream that ended; valid after Close.
-func (s *journalStream) EndDetail() string { return s.stderr.String() }
 
 // nodeLogUnits lists the units whose warnings matter for the node's health,
 // extended by the vendor's driver units.
