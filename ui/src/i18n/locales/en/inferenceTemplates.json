@@ -280,7 +280,6 @@
     "close": "Close",
     "browse": "Online templates",
     "local": "Local file",
-    "importHint": "Choose an online template or import a local YAML file or a .gpuworks-catalog.tar.gz package.",
     "search": "Search models, specs or engines",
     "channel": "Template channel",
     "version": "Catalog version {{version}}",

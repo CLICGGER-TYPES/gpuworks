@@ -280,7 +280,6 @@
     "close": "关闭",
     "browse": "在线模板",
     "local": "本地文件",
-    "importHint": "选在线模板，或上传 YAML、.gpuworks-catalog.tar.gz",
     "search": "搜索模型、档位或引擎",
     "channel": "模板渠道",
     "version": "目录版本 {{version}}",

@@ -26,10 +26,8 @@ import { fetchAllPages } from "../pagedList";
 import PageHeader from "../components/PageHeader";
 import { TemplateCatalogTable } from "./inferenceTemplates/TemplateCatalogTable";
 import { TemplateHardwareFilters } from "./inferenceTemplates/TemplateHardwareFilters";
-import { Tooltip } from "../components/ui/tooltip";
 import { DropdownContent, DropdownMenu, DropdownTrigger } from "../components/ui/dropdown";
 import { MenuItem } from "../components/ui/menu-item";
-import OnlineTemplatePicker from "./inferenceTemplates/OnlineTemplatePicker";
 import { TemplateChipPicker } from "./inferenceTemplates/TemplateChipPicker";
 import { chipDisplayLabel, chipKey, normalizeCatalogChip, resolveChipURLParam } from "./inferenceTemplateFlat.ts";
 import { operationLabelKey, operationTypes } from "../modelInference";
@@ -78,7 +76,6 @@ export default function InferenceTemplatesPage() {
   const previous = useRef<Partial<Record<TemplateView, string>>>({});
   const fileRef = useRef<HTMLInputElement>(null);
   const [showLink, setShowLink] = useState(false);
-  const [showOnline, setShowOnline] = useState(false);
   const [addingChip, setAddingChip] = useState(false);
   const [importWarnings, setImportWarnings] = useState<InferenceTemplateIssue[]>([]);
   const [generation, setGeneration] = useState(0);
@@ -90,13 +87,12 @@ export default function InferenceTemplatesPage() {
     setSearch(previous.current[next] || { view: next });
   };
 
-  const imported = () => setGeneration(value => value + 1);
   const importCatalog = async (file: File, overwrite = false) => {
     try {
       const result = await api.importInferenceTemplates(file, overwrite);
       setImportWarnings(result?.warnings ?? []);
       message.success(overwrite ? t("flat.overwritten") : t("flat.imported"));
-      imported();
+      setGeneration(value => value + 1);
       if (view === "builtin") changeView("mine");
     } catch (reason) {
       if (reason instanceof APIError && reason.code === "COMMUNITY_PREVIEW_REQUIRED") {
@@ -128,14 +124,11 @@ export default function InferenceTemplatesPage() {
       <input ref={fileRef} aria-label={t("flat.importTemplates")} hidden type="file" accept={inferenceCatalogFileAccept}
         onChange={(event) => { const file = event.target.files?.[0]; if (file) void importCatalog(file); event.target.value = ""; }} />
       {admin && <DropdownMenu>
-        <Tooltip content={t("online.importHint")}>
-          <DropdownTrigger render={<Button variant="primary" leadingIcon={ConsoleIcon.add} trailingIcon={ConsoleIcon.chevronDown}>{t("flat.importTemplates")}</Button>} />
-        </Tooltip>
+        <DropdownTrigger render={<Button variant="primary" leadingIcon={ConsoleIcon.add} trailingIcon={ConsoleIcon.chevronDown}>{t("flat.importTemplates")}</Button>} />
         <DropdownContent align="end">
           <MenuItem index={0} label={t("views.custom")} title={t("flat.importHint")} onSelect={() => fileRef.current?.click()} />
           <MenuItem index={1} label={t("views.file")} onSelect={() => navigate("/community/import")} />
           {online && <MenuItem index={2} label={t("importLink.title")} onSelect={() => setShowLink(true)} />}
-          <MenuItem index={online ? 3 : 2} label={t("online.browse")} onSelect={() => setShowOnline(true)} />
         </DropdownContent>
       </DropdownMenu>}
     </> : admin && <CommunityImportMenu key={[session?.tenant?.id, session?.id, view].join("|")} />}
@@ -158,7 +151,6 @@ export default function InferenceTemplatesPage() {
         <TemplateMarket compact={compact} addingChip={addingChip} setAddingChip={setAddingChip} />}
     </TabPanel>
     {showLink && admin && online && <LinkDialog onClose={() => setShowLink(false)} />}
-    {showOnline && <OnlineTemplatePicker onClose={() => setShowOnline(false)} onImported={imported} />}
   </Tabs>;
 }
 

@@ -701,12 +701,9 @@ test("template import accepts a catalog package next to YAML and sends it as gzi
   await user.upload(input, new File(["x"], "notes.txt", { type: "text/plain" }));
   assert.equal(uploaded.length, 2, "a file outside the catalog formats is not offered");
   assert.ok((await screen.findAllByText("Templates imported")).length > 0);
-  await user.hover(button);
-  const hints = await screen.findAllByText(/online template.*YAML.*\.gpuworks-catalog\.tar\.gz package/i);
-  assert.equal(hints.length, 1, "import options missing on hover");
   await user.click(button);
-  assert.equal((await screen.findAllByRole("menuitem", { name: "Online templates" })).length, 1);
-  assert.equal(screen.getAllByRole("menuitem", { name: "Import local template" }).length, 1);
+  assert.ok(await screen.findByRole("menuitem", { name: "Import local template" }));
+  assert.equal(screen.queryByRole("menuitem", { name: "Online templates" }), null);
   assert.equal(screen.getAllByRole("menuitem", { name: "Import offline package" }).length, 1);
 
   const requests: Array<{ url: string; type: string | null }> = [];
