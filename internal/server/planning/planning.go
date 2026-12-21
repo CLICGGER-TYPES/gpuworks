@@ -396,6 +396,12 @@ func (in Input) Evaluate(st *store.Store) Output {
 		GPUCapacityBytes:         selectedGPUCapacity(in.Node, indexes),
 		RuntimeMemoryBytesPerGPU: runtimeMemoryBytesPerGPU,
 	})
+	if plan := out.Result.Plan; plan != nil && plan.EstimateOverBudget {
+		out.Warnings = append(out.Warnings, messages.NewWarning(messages.WarningPlanningManualGPUStartup, map[string]any{
+			"required_gib":  fmt.Sprintf("%.1f", float64(plan.PerGPUBytes)/(1<<30)),
+			"available_gib": fmt.Sprintf("%.1f", float64(out.Breakdown.CapacityBytes)/(1<<30)),
+		}))
+	}
 	if totalWeightBytes == 0 {
 		out.Warnings = append(out.Warnings, messages.NewWarning(messages.WarningPlanningModelWeightUnknown, nil))
 	}

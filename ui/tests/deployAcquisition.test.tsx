@@ -319,3 +319,31 @@ for (const language of ["en", "zh"] as const) {
     assert.equal(document.querySelector(".ant-alert-error"), null);
   });
 }
+
+for (const language of ["zh", "en"]) {
+  test(`manual GPU startup risk keeps the estimate and shows a single warning in ${language}`, async () => {
+    const locale = JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/${language}/deploy.json`, import.meta.url), "utf8"));
+    const localized = createInstance();
+    await localized.use(initReactI18next).init({
+      lng: language, fallbackLng: language, defaultNS: "deploy",
+      resources: { [language]: { deploy: locale } }, interpolation: { escapeValue: false },
+    });
+    render(<I18nextProvider i18n={localized}><Form><DeployStepSummary result={{
+      ok: true,
+      plan: { ok: true, plan: { tp: 1, gpus: [0] } },
+      warnings: [{ code: "PLANNING_MANUAL_GPU_STARTUP", params: { required_gib: "64.0", available_gib: "57.6" } }],
+      breakdown: {
+        weight_bytes: 60 * 1024 ** 3, reserve_bytes: 4 * 1024 ** 3, tensor_parallel: 1,
+        per_gpu_bytes: 64 * 1024 ** 3, total_bytes: 64 * 1024 ** 3, capacity_bytes: 57.6 * 1024 ** 3,
+        grade: "rough_upper", fits: false,
+      },
+    } as never} error={null} loading={false} /></Form></I18nextProvider>);
+    const warning = screen.getByRole("alert");
+    assert.equal(screen.queryByText(locale.summary.passed), null);
+    assert.match(warning.textContent ?? "", /64\.0 GiB.*57\.6 GiB/);
+    assert.match(warning.textContent ?? "", language === "en" ? /may run out of memory/ : /可能因显存不足而启动失败/);
+    assert.ok(screen.getByText(locale.vram.title));
+    assert.ok(screen.getByText(locale.summary.risk));
+    assert.equal(screen.queryByText(localized.t("vram.insufficient", { required: "64.0", capacity: "57.6" })), null);
+  });
+}

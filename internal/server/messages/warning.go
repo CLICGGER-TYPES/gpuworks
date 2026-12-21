@@ -84,7 +84,8 @@ const (
 	// placement groups by). Not refused: tensor parallelism across
 	// architectures is known to hang at initialization, pipeline parallelism
 	// may work. Params: rank, node, arch, expected_arch.
-	WarningDistributedArchMixed = "DISTRIBUTED_ARCH_MIXED"
+	WarningDistributedArchMixed     = "DISTRIBUTED_ARCH_MIXED"
+	WarningPlanningManualGPUStartup = "PLANNING_MANUAL_GPU_STARTUP"
 	// WarningPlanningKVBelowContext is an uncertain KV capacity prediction,
 	// not a startup/resource refusal. Params: kv_tokens, max_model_len.
 	WarningPlanningKVBelowContext = "PLANNING_KV_BELOW_CONTEXT"

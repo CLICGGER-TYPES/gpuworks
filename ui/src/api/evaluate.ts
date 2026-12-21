@@ -43,6 +43,7 @@ export interface EvictionSuggestion {
 }
 
 export interface EligibleNode {
+  manual_gpu_selection?: boolean;
   // Explicit node conditions, independently of vendor/chip/state checks.
   requirements_match?: boolean;
   uuid: string;

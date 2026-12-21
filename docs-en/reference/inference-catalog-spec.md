@@ -603,7 +603,7 @@ def resolve(gpu):
     return accept(gpu_memory_mib_per_device=22528)
 ```
 
-- Recheck the sizing evidence, host memory, shared memory and memory locking when the checkpoint, image, offload settings or parallel layout change. Keep the default estimate when the evidence is insufficient. Test preview, creation and rescheduling from the saved recipe on the target topology, including a refusal with too little memory.
+- Recheck the sizing evidence, host memory, shared memory and memory locking when the checkpoint, image, offload settings or parallel layout change. Keep the default estimate when the evidence is insufficient. Test preview, creation and rescheduling from the saved recipe on the target topology, including an estimated shortfall that blocks automatic placement and warns for manually selected whole cards.
 - Use the measured total peak (weights + activations + CUDA graphs, and so on), not the weight size; a value set too low lets a deployment onto a card that cannot hold it and the engine runs out of memory at startup.
 - When the estimate is what refused the request, the server adds the param `memory_contract_hint: true` to the reason (once on `DEPLOYMENT_NEVER_FITS` and once in its `reason_params`; the evaluation's node reason carries it too), and the UI appends a sentence to the reason. It is added only when all three hold: the reason is `no_fit`; the per-GPU requirement is the weight estimate (the template declares no memory through `placement`); and that estimate does not fit even an empty card. Too few cards, an unsupported data type, a resolver that itself `reject`s, and a card that is only temporarily busy never carry it.
 
@@ -940,7 +940,7 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-source-sha256: 326983de77aaf4bb52b0516a7cb8fe35122d37bffd501bf241bd514297f95ad7 ### How Thresholds Relate to Scheduling Admission -->
 
-<!-- translation-source-sha256: eb7f289bccfd24e82e1fe7d1e879b2584a67098176d7ce3f5f7b9c2c84b04e39 ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
+<!-- translation-source-sha256: 3b9bb87d2a9351e763430475dcaf821c72c1a124ba5af490085f5515edffda2c ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
 
 <!-- translation-source-sha256: 1e72298d021e805bb637a9104c27c7e5a3088de47cfc538580f0a748a073d93b ## api: External HTTP Contract -->
 

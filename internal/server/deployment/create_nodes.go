@@ -142,7 +142,7 @@ func (c *createState) resolveImage() error {
 		}
 	}
 	for _, warning := range warnings {
-		if warning.Code == messages.WarningDGPUStartupMemory {
+		if warning.Code == messages.WarningDGPUStartupMemory || warning.Code == messages.WarningPlanningManualGPUStartup {
 			c.warnings = append(c.warnings, warning)
 		}
 	}

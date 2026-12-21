@@ -39,9 +39,11 @@ flowchart LR
 没有一台的卡符合模板要求时才取第一台，原因是卡不符合模板，不论卡不符合的节点排在什么位置）；只是「现在」放不下（卡被占、卡暂时不健康、磁盘暂满、节点离线）的照常创建并等待。
 1000 台节点若只有三种规格，就只试算三次。扩容不再单独检查：形状与候选池在创建时已经检验过。
 
-整卡部署时，`gpu_memory_utilization` 设置的是每卡预算。以 32 GiB 卡和每卡 7.5 GiB 权重为例，设为 0.2 只有 6.4 GiB，权重已超预算；设为 0.3 有 9.6 GiB，权重放得下，但预计启动共需 11.9 GiB。对于这类整卡预算不足，评估会给出 `gpu_memory_utilization` 失败检查，创建时同一种硬件配置的节点池返回 `GPU_MEMORY_UTILIZATION_TOO_LOW`。`weights_fit` 表示预算能否容纳每卡权重。调高比例后重新评估即可查看新预算。
+**手动选定整卡。** 当用户通过 `placement.gpus` 明确选定一个副本使用的整组独占卡时，预计启动显存超过预算只触发 `PLANNING_MANUAL_GPU_STARTUP` 警告。评估、创建和重启沿用用户选择的卡和启动参数，引擎仍可能因显存不足而启动失败。只选节点、由调度器从卡池中挑选或回传 `gpu_indexes` 时仍按预算筛选。dGPU 配额、按显存共享、模板声明的每卡显存要求、设备健康、占用、休眠残留和并行拓扑仍须满足原有条件。
 
-每卡显存需求默认按已登记模型的磁盘权重大小估算，所以把权重卸载到主机内存、或加载时量化的引擎，会被估算误拒。拒绝原因是估算本身（`no_fit`，模板没有声明显存，且这个估算连一张空卡也放不下）时，`DEPLOYMENT_NEVER_FITS` 和评测的节点原因带 `memory_contract_hint: true`，界面提示：模板可以用 placement 解析器声明引擎的实际每卡显存。写法见[引擎实际显存低于估算时](../reference/inference-catalog-spec.md#引擎实际显存低于估算时offload加载时量化)。拒绝行为本身不变。
+整卡部署时，`gpu_memory_utilization` 设置的是每卡预算。以 32 GiB 卡和每卡 7.5 GiB 权重为例，设为 0.2 只有 6.4 GiB，权重已超预算；设为 0.3 有 9.6 GiB，权重放得下，但预计启动共需 11.9 GiB。由调度器选卡时，遇到这类整卡预算不足，评估会给出 `gpu_memory_utilization` 失败检查，创建时同一种硬件配置的节点池返回 `GPU_MEMORY_UTILIZATION_TOO_LOW`。`weights_fit` 表示预算能否容纳每卡权重。调高比例后重新评估即可查看新预算。
+
+每卡显存需求默认按已登记模型的磁盘权重大小估算，所以把权重卸载到主机内存、或加载时量化的引擎，会被估算误拒。拒绝原因是估算本身（`no_fit`，模板没有声明显存，且这个估算连一张空卡也放不下）时，`DEPLOYMENT_NEVER_FITS` 和评测的节点原因带 `memory_contract_hint: true`，界面提示：模板可以用 placement 解析器声明引擎的实际每卡显存。写法见[引擎实际显存低于估算时](../reference/inference-catalog-spec.md#引擎实际显存低于估算时offload加载时量化)。
 
 改节点条件（部署详情里「节点条件」旁的「编辑」，即 `PUT /deployments/{id}/requirements`）做同样的检查，
 试算用部署已保存的配置——与控制器试算候选是同一段代码（`planning.DeploymentLaunch`）；新条件下控制器

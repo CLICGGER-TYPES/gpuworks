@@ -204,7 +204,8 @@ type NodeSnapshot struct {
 type Consent struct {
 	// CardsChosen: an operator picked the cards (planning: the "gpus" key
 	// of a manual placement), which consents to sharing them with processes
-	// outside the platform.
+	// outside the platform. An exact selection of whole cards also makes
+	// the weight-derived startup estimate advisory.
 	CardsChosen bool
 }
 
@@ -333,6 +334,9 @@ type Plan struct {
 	// Concessions are the card preferences this plan gave up, in table
 	// order (planPreferring); its Reasons state them for the reader.
 	Concessions []Concession `json:"-"`
+	// EstimateOverBudget records admission on explicitly chosen whole cards
+	// despite the startup estimate. Planning reports it as a user warning.
+	EstimateOverBudget bool `json:"-"`
 }
 
 // Rejected records a considered-but-discarded option.

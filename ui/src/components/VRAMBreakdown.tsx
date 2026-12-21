@@ -35,8 +35,10 @@ export default function VRAMBreakdown({
   breakdown,
   measured,
   inDetailCard = false,
+  hideFitSummary = false,
 }: {
   inDetailCard?: boolean;
+  hideFitSummary?: boolean;
   breakdown: Breakdown;
   measured?: Measured;
 }) {
@@ -107,7 +109,7 @@ export default function VRAMBreakdown({
 
   const body = (
     <>
-      {showEstimated && <span className={`block mb-2 font-semibold ${textTone[fitSummary.tone]}`}>
+      {showEstimated && !hideFitSummary && <span className={`block mb-2 font-semibold ${textTone[fitSummary.tone]}`}>
 		  {fitSummary.text}
 		</span>}
       {showEstimated && typeof breakdown.max_concurrency === "number" && (

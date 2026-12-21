@@ -126,20 +126,23 @@ func checkAscendEngramLaunch(t *testing.T, r *autoRig, model *store.Model, templ
 				t.Fatalf("missing %q in %s", want, cmd)
 			}
 		}
+		// An estimate over the budget still rejects automatic placement.
+		// A manual selection can accept this risk, but never a missing card.
+		lower := strings.Replace(body, `"gpu_memory_utilization":0.9`, `"gpu_memory_utilization":0.65`, 1)
+		rec = r.do(r.session, http.MethodPost, "/api/v1/evaluate", lower)
+		var verdict struct{ OK *bool }
+		if err := json.Unmarshal(rec.Body.Bytes(), &verdict); err != nil || rec.Code != http.StatusOK ||
+			verdict.OK == nil || *verdict.OK != (tc.placement == manual) ||
+			strings.Contains(rec.Body.String(), "PLANNING_MANUAL_GPU_STARTUP") != (tc.placement == manual) {
+			t.Fatalf("lower budget = %d %s", rec.Code, rec.Body)
+		}
 		if tc.placement != manual {
 			continue
 		}
-		// Even with host offload, a smaller budget or only 15 devices
-		// must fail before the controller tries to start the engine.
-		for _, invalid := range []string{
-			strings.Replace(body, `"gpu_memory_utilization":0.9`, `"gpu_memory_utilization":0.65`, 1),
-			strings.Replace(body, `[0,15,1,`, `[0,1,`, 1),
-		} {
-			rec := r.do(r.session, http.MethodPost, "/api/v1/evaluate", invalid)
-			var rejected struct{ OK *bool }
-			if err := json.Unmarshal(rec.Body.Bytes(), &rejected); err != nil || rec.Code != http.StatusOK || rejected.OK == nil || *rejected.OK {
-				t.Fatalf("expected refusal, got %d %s", rec.Code, rec.Body)
-			}
+		rec = r.do(r.session, http.MethodPost, "/api/v1/evaluate", strings.Replace(body, `[0,15,1,`, `[0,1,`, 1))
+		verdict.OK = nil
+		if err := json.Unmarshal(rec.Body.Bytes(), &verdict); err != nil || rec.Code != http.StatusOK || verdict.OK == nil || *verdict.OK {
+			t.Fatalf("expected refusal for 15 cards, got %d %s", rec.Code, rec.Body)
 		}
 		dep := r.storedDeployment(t, r.mustCreate(t, body).ID)
 		req, layer, _, err := planning.DeploymentLaunch(dep, map[string][]string{nodelabel.KeyNode: {node.UUID}}, node, model, &planning.ModelPaths{Primary: path})

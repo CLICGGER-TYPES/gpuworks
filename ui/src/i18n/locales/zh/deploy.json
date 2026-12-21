@@ -142,6 +142,7 @@
     "PLANNING_ENGINE_UNAVAILABLE": "推理引擎 {{engine}} 的配置不可用：{{detail}}；请重新选择引擎。",
     "PLANNING_GPU_ARCH_CAUTION": "GPU 架构注意事项：{{detail}}；请核对所选精度与镜像版本。",
     "PLANNING_MODEL_WEIGHT_UNKNOWN": "模型权重大小未知，当前显存估算不完整；请刷新模型元数据后重试。",
+    "PLANNING_MANUAL_GPU_STARTUP": "预计每卡启动需要 {{required_gib}} GiB，超过 {{available_gib}} GiB 的预算。可按手动选卡继续部署，引擎可能因显存不足而启动失败。",
     "PLANNING_KV_BELOW_CONTEXT": "预计 KV 缓存可容纳 {{kv_tokens}} 个 token，少于最大上下文 {{max_model_len}}。实际容量受注意力结构和推理引擎实现影响，估算可能不准确。可以降低最大上下文，也可以按当前配置继续部署；引擎可能启动失败。",
     "PLANNING_GPUS_CROSS_CPU": "所选的 GPU {{pairs}} 之间跨 CPU（SYS），多卡并行会明显变慢。请指定同一 NUMA 节点上的卡，或换一台卡都在同一颗 CPU 下的节点。",
     "IMAGE_PARTITION_PROFILE_UNBUILT": "镜像 CANN {{framework_version}} × {{arch}} 不在内嵌 dGPU 资产的已构建组合内；探针验证的是节点执行路径，镜像仍可能不兼容。",
@@ -263,6 +264,7 @@
     "tenant_disabled": "等待中：租户已停用。平台管理员启用租户后副本才会启动，运行中的不会被停止。"
   },
   "placementReason": {
+    "manualGPUSelection": "预计显存不足，可手动选卡",
     "node_cordoned": "该节点已停止调度。请恢复它的调度或选择其他节点。",
     "ineligible": "该节点不满足本部署的节点要求。",
     "node_offline": "节点已离线。请让节点上线或选择其他节点。",

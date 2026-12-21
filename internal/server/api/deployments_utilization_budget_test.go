@@ -50,6 +50,12 @@ func TestWholeCardUtilizationBudgetAgreesOnEvaluateAndCreate(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := fmt.Sprintf(`{"name":%q,"served_name":%q,"model_id":%d,"engine":"vllm","image":"example/vllm:test","node_uuid":"npu","placement":{"gpus":[0],"tp":1},"quick_params":{"gpu_memory_utilization":%g,"max_model_len":2048}}`, tc.name, tc.name, model.ID, tc.util)
+			// Keep identical cards and utilization across both paths. An echoed
+			// index gives no operator consent to exceed the startup estimate.
+			manual := body
+			if !tc.wantOK {
+				body = strings.Replace(body, `"gpus":[0]`, `"gpu_indexes":[0]`, 1)
+			}
 			rec := httptest.NewRecorder()
 			h.evaluate(rec, httptest.NewRequest(http.MethodPost, "/api/v1/evaluate", strings.NewReader(body)))
 			var preview dto.EvaluateResponse
@@ -91,7 +97,7 @@ func TestWholeCardUtilizationBudgetAgreesOnEvaluateAndCreate(t *testing.T) {
 				t.Fatalf("preview diagnostic %+v disagrees with create %+v", check, refusal)
 			}
 			auto := strings.Replace(body, `"node_uuid":"npu"`, `"placement_mode":"auto","node_requirements":{"gpuworks.ai/node":["npu"]}`, 1)
-			auto = strings.Replace(auto, `"gpus":[0],`, "", 1)
+			auto = strings.Replace(auto, `"gpu_indexes":[0],`, "", 1)
 			rec = httptest.NewRecorder()
 			h.evaluate(rec, httptest.NewRequest(http.MethodPost, "/api/v1/evaluate", strings.NewReader(auto)))
 			var pool dto.EvaluateResponse
@@ -111,6 +117,45 @@ func TestWholeCardUtilizationBudgetAgreesOnEvaluateAndCreate(t *testing.T) {
 			if p["weights_fit"] != tc.weightsFit || p["weights_bytes"] != float64(weights) || p["available_bytes"] != float64(int64(tc.util*(32<<30))) {
 				t.Fatalf("incorrect per-card budget: %v", p)
 			}
+
+			// The same shortfall on the operator's own selection must agree
+			// with the refusal's numbers, without a failed diagnostic.
+			assertWarning := func(warnings []messages.Warning) {
+				t.Helper()
+				count := 0
+				for _, w := range warnings {
+					if w.Code == messages.WarningPlanningManualGPUStartup && w.Params["required_gib"] == p["required_gib"] && w.Params["available_gib"] == p["available_gib"] {
+						count++
+					}
+				}
+				if count != 1 {
+					t.Fatalf("manual warnings = %+v, expected the same budget as %v", warnings, p)
+				}
+			}
+			rec = httptest.NewRecorder()
+			h.evaluate(rec, httptest.NewRequest(http.MethodPost, "/api/v1/evaluate", strings.NewReader(manual)))
+			var selected dto.EvaluateResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &selected); err != nil || rec.Code != http.StatusOK || !selected.OK {
+				t.Fatalf("manual evaluate = %d %s", rec.Code, rec.Body)
+			}
+			if b, _ := selected.Breakdown.(map[string]any); b["fits"] != false {
+				t.Fatalf("manual estimate should still exceed the budget: %v", selected.Breakdown)
+			}
+			if selected.Diagnostics != nil {
+				for _, c := range selected.Diagnostics.Checks {
+					if c.ID == check.ID && c.Status == proto.CheckFail {
+						t.Fatalf("manual plan retained a failed diagnostic: %+v", c)
+					}
+				}
+			}
+			assertWarning(selected.Warnings)
+			rec = httptest.NewRecorder()
+			h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(manual))))
+			var created dto.Deployment
+			if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || rec.Code != http.StatusCreated {
+				t.Fatalf("manual create = %d %s", rec.Code, rec.Body)
+			}
+			assertWarning(created.Warnings)
 		})
 	}
 }

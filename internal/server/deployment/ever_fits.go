@@ -79,7 +79,7 @@ func (s *Service) poolLaunch(req *dto.DeployRequest, engine deploy.Engine, model
 // storages, at most planning.NeverFittingBudget of them; what is not judged
 // stays on offer. fits reports that some node judged could run the launch,
 // which is all the pool's own check (checkPoolCanEverFit) would establish.
-func (s *Service) markNeverFitting(ctx context.Context, eligible []dto.EligibleNode, fleet []*store.Node, build func(*store.Node) (planning.LaunchRequest, deploy.CatalogSelection, error)) (fits bool) {
+func (s *Service) markNeverFitting(ctx context.Context, manual bool, eligible []dto.EligibleNode, fleet []*store.Node, build func(*store.Node) (planning.LaunchRequest, deploy.CatalogSelection, error)) (fits bool) {
 	offered := make(map[string]bool, len(eligible))
 	for _, entry := range eligible {
 		offered[entry.UUID] = entry.Eligible
@@ -124,6 +124,7 @@ func (s *Service) markNeverFitting(ctx context.Context, eligible []dto.EligibleN
 	for i := range eligible {
 		if refusal, ok := never[eligible[i].UUID]; ok {
 			eligible[i].Eligible = false
+			eligible[i].ManualGPUSelection = manual && refusal.ManualGPUSelection
 			eligible[i].Reasons = append(eligible[i].Reasons, dto.ScheduleReason{Code: refusal.Code, Params: refusal.Params, Message: refusal.Message})
 		}
 	}

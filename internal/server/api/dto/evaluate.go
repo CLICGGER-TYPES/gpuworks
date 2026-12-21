@@ -304,6 +304,9 @@ type PreflightSummary struct {
 // same schedule-reason vocabulary the plan explains itself with. The node
 // dropdown renders this list instead of running predicates of its own.
 type EligibleNode struct {
+	// ManualGPUSelection lets the operator reach the card picker on a node
+	// that would refuse the draft without an explicit selection.
+	ManualGPUSelection bool `json:"manual_gpu_selection,omitempty"`
 	// RequirementsMatch is the independent result of explicit node conditions
 	// (labels, networks and node selections), before vendor/chip/state checks.
 	// Omitted when none were stated or the requirements could not be decoded.
