@@ -53,6 +53,13 @@
     "configHash": "配置摘要",
     "guide": "发布者使用说明",
     "noGuide": "暂无使用说明",
+    "copyFailed": "复制失败",
+    "wrap": "自动换行",
+    "scroll": "横向滚动",
+    "highlightLoading": "正在加载语法高亮",
+    "highlightFailed": "语法高亮不可用",
+    "footnotes": "脚注",
+    "backToText": "返回正文",
     "expired": "请重新预览方案",
     "reuse": "此版本已导入。确认后将复用已有副本，无需再次下载。",
     "acquire": "确认后，集群将自动获取并校验签名文件。导入不会下载权重或创建实例。"

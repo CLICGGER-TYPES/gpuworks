@@ -53,6 +53,13 @@
     "configHash": "Configuration digest",
     "guide": "Publisher guide",
     "noGuide": "No guide available",
+    "copyFailed": "Copy failed",
+    "wrap": "Wrap lines",
+    "scroll": "Scroll horizontally",
+    "highlightLoading": "Loading syntax highlighting",
+    "highlightFailed": "Syntax highlighting unavailable",
+    "footnotes": "Footnotes",
+    "backToText": "Back to text",
     "expired": "Preview the release again",
     "reuse": "This release is already imported. Confirmation reuses the existing copy without another download.",
     "acquire": "After confirmation, the cluster retrieves and verifies the signed file. Importing does not download weights or start an instance."

@@ -124,12 +124,12 @@ if (expectedSurfaces && sha(surfaces) !== expectedSurfaces)
   throw new Error("public/r/surfaces.json does not match registrySha256 in source.json");
 const cliVersion = JSON.parse(fs.readFileSync(path.join(src, "packages/cli/package.json"), "utf8")).version;
 // Apply GWKS-1210 backports (merged upstream in Carlosfengv/zeron-ui 6640941b)
-// to the pinned registry inputs, never to installed files. Remove this step
-// when updating the pin to 6640941b or later.
+// and preserve the existing dialog slots in the pinned registry inputs,
+// never in installed files. Review the slots separately on a pin update.
 if (commit !== "1e036c58957a752bbd3ed61866f4616118a7dc28")
   throw new Error("Review zeron-interactions.patch against the new Zeron revision");
 const items = new Map();
-for (const name of ["breadcrumb", "data-table", "tooltip"]) {
+for (const name of ["breadcrumb", "data-table", "dialog", "tooltip"]) {
   const item = JSON.parse(fs.readFileSync(path.join(dir, name + ".json")));
   const file = item.files.find((f) => f.path === "packages/ui/src/components/" + name + ".tsx");
   if (!file) throw new Error("Missing component source in " + name + ".json");
@@ -144,6 +144,16 @@ require("node:child_process").execFileSync("git", ["apply", patchFile], {
 const files = names.map((name) => {
   const raw = fs.readFileSync(path.join(dir, name));
   let content = raw.toString("utf8");
+  if (name === "code-engine.json") {
+    const item = JSON.parse(content);
+    for (const file of item.files) {
+      // In this revision the worker's trailing tabs are data inside
+      // template literals. Escape them instead of trimming them.
+      if (file.path.endsWith("/worker/worker.js")) file.content = file.content.replace(/\t$/gm, "\\t");
+      else if (/\.tsx?$/.test(file.path)) file.content = file.content.replace(/ +$/gm, "");
+    }
+    content = JSON.stringify(item, null, 2) + "\n";
+  }
   if (items.has(name)) {
     const entry = items.get(name);
     const source = path.join(out, entry.name + ".tsx");
@@ -164,7 +174,7 @@ fs.writeFileSync(path.join(out, "manifest.json"), JSON.stringify({
   cliVersion,
   baseUrl: base,
   patchSha256,
-  transformation: "Registry dependencies rebased to loopback and zeron-interactions.patch applied. Not an upstream public release.",
+  transformation: "Registry dependencies rebased to loopback, zeron-interactions.patch applied and code-engine trailing whitespace normalized. Not an upstream public release.",
   files,
 }, null, 2) + "\n");
 NODE

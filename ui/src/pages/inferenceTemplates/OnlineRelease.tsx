@@ -11,6 +11,7 @@ import { Notice } from "../../ui-kit/Notice";
 import { Spinner } from "../../ui-kit/Spinner";
 import { ResourceChecks } from "./ClusterFit";
 import { ReleaseContent } from "./ReleaseContent";
+import { ReleaseCode, ReleaseGuide } from "./ReleasePreview";
 import { LocalRelease } from "./LocalRelease";
 import { copiesPath, releaseQuery, sameRelease } from "./communityLinks";
 import { Fact } from "./SpecFacts";
@@ -146,13 +147,15 @@ function ReleaseSession({ release, expected, admin, setSaving }: Selection & { a
     </ReleaseContent>;
 }
 
+const codeRow = "max-sm:flex max-sm:flex-col max-sm:[&>[data-slot=detail-list-value]]:border-l-0";
+
 function ReleaseFacts({ detail: d }: { detail: CommunityResolvedDetail }) {
   const { t, i18n } = useTranslation("inferenceTemplates");
   const info = d.display;
   const guide = (i18n.language.startsWith("zh") ? info?.guide_zh : info?.guide_en) || info?.guide_zh || info?.guide_en;
   const instructions = <>
     {info && <div className="text-label text-fg-muted">{[info.publisher_name, info.license, info.evidence_summary].filter(Boolean).join(" · ")}</div>}
-    <div className="whitespace-pre-wrap">{guide || t("releaseReview.noGuide")}</div>
+    {guide ? <ReleaseGuide text={guide} /> : <div>{t("releaseReview.noGuide")}</div>}
   </>;
   return <>
     <section className="grid min-w-0 gap-3">
@@ -167,15 +170,17 @@ function ReleaseFacts({ detail: d }: { detail: CommunityResolvedDetail }) {
           <Fact label={t("market.fields.weights")}>{d.weights}</Fact>
         </>
         {d.resolution_source !== "release" && <Fact label={t("market.fields.gpus")}>{[d.gpus.vendor, d.gpus.name, d.gpus.arch_id, d.gpus.cc].filter(Boolean).join(" · ")}</Fact>}
-        <Fact label={t("market.fields.args")}><code>{JSON.stringify(d.args)}</code></Fact>
-        {d.pre_start_script && <Fact label={t("market.fields.pre_start_script")}>
-          <pre className="m-0 whitespace-pre-wrap">{d.pre_start_script}</pre>
+        <Fact label={t("market.fields.args")} className={codeRow}>
+          <ReleaseCode field="args" text={JSON.stringify(d.args ?? [])} />
+        </Fact>
+        {d.pre_start_script && <Fact label={t("market.fields.pre_start_script")} className={codeRow}>
+          <ReleaseCode field="pre_start_script" text={d.pre_start_script} />
         </Fact>}
         {!!d.min_client_capabilities?.length && <Fact label={t("releaseReview.capabilities")}>{d.min_client_capabilities.join(", ")}</Fact>}
         <Fact label={t("releaseReview.configHash")}><code className="break-all">{d.config_sha}</code></Fact>
       </DetailList>
     </section>
-    <section className="grid gap-2">
+    <section className="grid min-w-0 gap-2">
       <h2 className="text-base font-semibold">{t("releaseReview.guide")}</h2>
       {instructions}
     </section>
