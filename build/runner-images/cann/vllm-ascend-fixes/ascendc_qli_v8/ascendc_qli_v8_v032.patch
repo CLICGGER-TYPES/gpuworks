@@ -328,7 +328,7 @@
  
      TBuf<TPosition::A1> bufQL1_;
      LocalTensor<Q_T> queryL1_;
-@@ -124,11 +145,16 @@
+@@ -124,11 +145,17 @@
      TBuf<TPosition::CO1> bufL0C_;
      LocalTensor<int32_t> cL0_;
  
@@ -338,6 +338,7 @@
 -    uint64_t sL1BufIdx_ = 0;
 -    uint64_t l0BufIdx_ = 0;
 -    uint64_t l0cBufIdx_ = 0;
++    uint64_t wsCSlotIdx_ = 0;
 +
 +    bool mode2BitmapValid_ = false;
 +    bool mode2SkipEnable_[2] = {false, false};
@@ -348,7 +349,7 @@
  
      ConstInfo constInfo_;
  };
-@@ -137,19 +163,76 @@
+@@ -137,19 +164,76 @@
  __aicore__ inline void QLIV2Matmul<QLIV2T>::InitParams(const ConstInfo &constInfo)
  {
      constInfo_ = constInfo;
@@ -429,7 +430,7 @@
      sL1_ = bufSL1_.Get<half>();
  
      pipe->InitBuffer(bufL0A_, 64 * 1024);
-@@ -176,150 +259,498 @@
+@@ -176,150 +260,475 @@
  }
  
  template <typename QLIV2T>
@@ -658,6 +659,10 @@
  template <typename QLIV2T>
  __aicore__ inline void QLIV2Matmul<QLIV2T>::ComputeMm1(const QLIV2Common::RunInfo &runInfo)
  {
+-    if (runInfo.isFirstS2InnerLoop) {
+-        WaitFlag<HardEvent::MTE1_MTE2>(QW_MTE1_MTE2_EVENT + qwL1Mte2BufIdx_ % DOUBLE_BUF_NUM);
+-        QueryNd2Nz(runInfo.actMBaseSize, runInfo); // 256 * 128 // L1BasicBlock
+-        WeightDmaCopy(runInfo.actMBaseSize, runInfo);
 +    uint64_t s1L0LoopCnt = (runInfo.actMBaseSize + S1G_BASIC_BLOCK_L0 - 1) >> 6;
 +    if (s1L0LoopCnt > MAX_S1_L0_SLOTS) {
 +        s1L0LoopCnt = MAX_S1_L0_SLOTS;
@@ -668,15 +673,6 @@
 +        uint64_t sz = (rem > S1G_BASIC_BLOCK_L0) ? S1G_BASIC_BLOCK_L0 : rem;
 +        s1gL0RealSize[i] = static_cast<int64_t>(sz);
 +        rem -= sz;
-+    }
-+    uint64_t totalRows = CeilDiv(static_cast<uint64_t>(runInfo.actMBaseSize), constInfo_.gSize);
-+
-     if (runInfo.isFirstS2InnerLoop) {
--        WaitFlag<HardEvent::MTE1_MTE2>(QW_MTE1_MTE2_EVENT + qwL1Mte2BufIdx_ % DOUBLE_BUF_NUM);
--        QueryNd2Nz(runInfo.actMBaseSize, runInfo); // 256 * 128 // L1BasicBlock
--        WeightDmaCopy(runInfo.actMBaseSize, runInfo);
-+        SetFixpipePreQuantFlag(0x3a800000);
-+        PinQueryAndWeightToL0a(s1L0LoopCnt, s1gL0RealSize, runInfo);
      }
 -    int64_t loopIdx = 0;
 -    int64_t s2L0LoopCnt = CeilDiv(runInfo.actualSingleProcessSInnerSize, S2_BASIC_BLOCK_L0); // 2048取128
@@ -689,7 +685,14 @@
  
 -    ProcessQk(s1gL0RealSize[mmInfo[loopIdx & 1].s1gL0LoopId % s1L0LoopCnt],
 -              s1gL1Offset[mmInfo[loopIdx & 1].s1gL0LoopId % s1L0LoopCnt], s1L0LoopCnt, mmInfo[loopIdx & 1], runInfo);
-+    // 1-to-1 128-token sub-block list (2x finer skip granularity for mode=2!)
++    if (runInfo.isFirstS2InnerLoop) {
++        SetFixpipePreQuantFlag(0x3a800000);
++        PinQueryAndWeightToL0a(s1L0LoopCnt, s1gL0RealSize, runInfo);
++    }
+ 
+-    SetFlag<HardEvent::FIX_MTE1>(FIX_MTE1_EVENT + sL1BufIdx_ % DOUBLE_BUF_NUM);
+-    sL1BufIdx_++;
+-    loopIdx++;
 +    S2BlockDesc blks[MAX_S2_BLKS];
 +    int64_t blkCnt = 0;
 +    uint32_t actS2 = runInfo.actualSingleProcessSInnerSize;
@@ -716,17 +719,18 @@
 +        }
 +    }
  
--    SetFlag<HardEvent::FIX_MTE1>(FIX_MTE1_EVENT + sL1BufIdx_ % DOUBLE_BUF_NUM);
--    sL1BufIdx_++;
--    loopIdx++;
+-    while (loopIdx < s2L0LoopCnt * s1L0LoopCnt) {
+-        CalcMmInfo(mmInfo[loopIdx & 1], loopIdx, s1L0LoopCnt, mmInfo[(loopIdx + 1) & 1], runInfo);
 +    if (blkCnt == 0) {
 +        if (runInfo.isLastS2InnerLoop) {
 +            SetFlag<HardEvent::M_MTE1>(L0A_PIN_M_MTE1_EVENT);
 +        }
 +        return;
 +    }
-+
-+    // Prologue: load K(0) -> keyL1 -> l0bK[0], and prefetch K(1) -> keyL1!
+ 
+-        ProcessQk(s1gL0RealSize[mmInfo[loopIdx & 1].s1gL0LoopId % s1L0LoopCnt],
+-                  s1gL1Offset[mmInfo[loopIdx & 1].s1gL0LoopId % s1L0LoopCnt], s1L0LoopCnt, mmInfo[loopIdx & 1],
+-                  runInfo);
 +    IssueKeyLoad(keyL1LoadIdx_, blks[0].gmOff, blks[0].realSize, runInfo);
 +    keyL1LoadIdx_++;
 +    {
@@ -743,15 +747,14 @@
 +        keyL1LoadIdx_++;
 +    }
  
--    while (loopIdx < s2L0LoopCnt * s1L0LoopCnt) {
--        CalcMmInfo(mmInfo[loopIdx & 1], loopIdx, s1L0LoopCnt, mmInfo[(loopIdx + 1) & 1], runInfo);
+-        SetFlag<HardEvent::FIX_MTE1>(FIX_MTE1_EVENT + sL1BufIdx_ % DOUBLE_BUF_NUM);
+-        sL1BufIdx_++;
++    const uint64_t g = constInfo_.gSize;
 +    uint64_t prevOff = 0;
 +    uint64_t prevReal = 0;
- 
--        ProcessQk(s1gL0RealSize[mmInfo[loopIdx & 1].s1gL0LoopId % s1L0LoopCnt],
--                  s1gL1Offset[mmInfo[loopIdx & 1].s1gL0LoopId % s1L0LoopCnt], s1L0LoopCnt, mmInfo[loopIdx & 1],
--                  runInfo);
-+    // Steady-state loop: 100% 4-pipe overlap of QK(b) + FixpSToL1(b) + LoadKey(b+1) + LoadS(b-1) + WS(b-1) + FixpResToGm(b-1)
++
++    // QLI v8b: Double-buffered cQK[q & 1] + monotonic dual-slot cWS (wsCSlotIdx_ & 1)
++    // + overlapped l0bS[0/1] across sub-rows for BOTH G=64 (qSubCnt=1) and G=32 (qSubCnt=2)!
 +    for (int64_t b = 0; b < blkCnt; b++) {
 +        uint64_t curOff = blks[b].gmOff;
 +        uint64_t curReal = blks[b].realSize;
@@ -759,36 +762,34 @@
 +        uint64_t prevBank = curBank ^ 1ULL;
 +        uint64_t kSlot = curBank;
 +        uint64_t nextKSlot = curBank ^ 1ULL;
-+        uint64_t wsSlot = prevBank; // maps to L0C slot 2 + wsSlot
 +
 +        uint64_t wsBatchStartRow = 0ULL;
 +        uint64_t wsBatchLocalRow = 0ULL;
++        bool wsSlotAcquired = false;
++        uint64_t wsSlot = 0ULL;
 +
 +        WaitFlag<HardEvent::MTE1_M>(L0BK_MTE1_M_EVENT + kSlot);
-+        if (b > 0) {
-+            WaitFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
-+        }
- 
--        SetFlag<HardEvent::FIX_MTE1>(FIX_MTE1_EVENT + sL1BufIdx_ % DOUBLE_BUF_NUM);
--        sL1BufIdx_++;
++
 +        for (uint64_t q = 0; q < s1L0LoopCnt; q++) {
-+            // 1) PIPE_MTE1: Load S(b-1, q) into l0bS[q & 1] (overlaps ComputeQk(b, q)!)
-+            if (b > 0 && rowsPerQSlot_ == 1ULL) {
-+                uint64_t sSlot = q & 1ULL;
-+                WaitFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
++            uint64_t qSubCnt = (static_cast<uint64_t>(s1gL0RealSize[q]) + g - 1ULL) / g;
++
++            // 1) PIPE_MTE1: Pre-load sub-row 0 of S(b-1, q) into l0bS[s0Slot] (overlaps ComputeQk(b, q)!)
++            uint64_t s0Slot = (qSubCnt == 1ULL) ? (q & 1ULL) : 0ULL;
++            if (b > 0 && qSubCnt > 0ULL) {
 +                if (q == 0ULL) {
 +                    WaitFlag<HardEvent::FIX_MTE1>(SL1_FIRST_FIX_MTE1_EVENT + prevBank);
 +                } else if (q == 1ULL) {
 +                    WaitFlag<HardEvent::FIX_MTE1>(SL1_REST_FIX_MTE1_EVENT + prevBank);
 +                }
-+                LoadSToL0b(prevReal, prevBank * 4ULL + q, 0ULL, 2ULL + sSlot);
-+                if (q + 1ULL == s1L0LoopCnt) {
++                WaitFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + s0Slot);
++                LoadSToL0b(prevReal, prevBank * 4ULL + q, 0ULL, 2ULL + s0Slot);
++                if (qSubCnt == 1ULL && q + 1ULL == s1L0LoopCnt) {
 +                    SetFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + prevBank);
 +                }
-+                SetFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
++                SetFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + s0Slot);
 +            }
 +
-+            // 2) PIPE_M: ComputeQk(b, q) into cQK[q & 1]
++            // 2) PIPE_M: ComputeQk(b, q) into double-buffered cQK[q & 1]
 +            uint64_t qkCSlot = q & 1ULL;
 +            WaitFlag<HardEvent::FIX_M>(L0CQK_FIX_M_EVENT + qkCSlot);
 +            ComputeQk(static_cast<uint64_t>(s1gL0RealSize[q]), curReal, q, kSlot, qkCSlot);
@@ -811,7 +812,7 @@
 +                SetFlag<HardEvent::FIX_MTE1>(SL1_REST_FIX_MTE1_EVENT + curBank);
 +            }
 +
-+            // 4) PIPE_MTE1: Preload K(b+1) into l0bK[nextKSlot], then immediately prefetch K(b+2) on PIPE_MTE2!
++            // 4) PIPE_MTE1: Preload K(b+1) into l0bK[nextKSlot], prefetch K(b+2) on PIPE_MTE2
 +            if (q == 0ULL && b + 1 < blkCnt) {
 +                uint64_t nextKeyBuf = keyL1BufIdx_ & 1ULL;
 +                WaitFlag<HardEvent::MTE2_MTE1>(KEY_MTE2_MTE1_EVENT + nextKeyBuf);
@@ -826,64 +827,51 @@
 +                }
 +            }
 +
-+            // 5) PIPE_M: ComputeWsRow(b-1, q) into cWS[wsSlot] (batched <= MAX_WS_ROWS_PER_SLOT = 4 rows/flush)
-+            if (b > 0) {
-+                if (rowsPerQSlot_ == 1ULL) {
-+                    uint64_t sSlot = q & 1ULL;
-+                    WaitFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
-+                    ComputeWsRow(prevReal, q, q, 2ULL + sSlot, 2ULL + wsSlot);
-+                    SetFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
-+                } else {
-+                    if (q == 0ULL) {
-+                        WaitFlag<HardEvent::FIX_MTE1>(SL1_FIRST_FIX_MTE1_EVENT + prevBank);
-+                    } else if (q == 1ULL) {
-+                        WaitFlag<HardEvent::FIX_MTE1>(SL1_REST_FIX_MTE1_EVENT + prevBank);
-+                    }
-+                    uint64_t g = constInfo_.gSize;
-+                    uint64_t baseRow = q * rowsPerQSlot_;
-+                    uint64_t sub = 0;
-+                    for (uint64_t mOff = 0; mOff < static_cast<uint64_t>(s1gL0RealSize[q]); mOff += g) {
-+                        uint64_t sSlot = sub & 1ULL;
-+                        WaitFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
-+                        LoadSToL0b(prevReal, prevBank * 4ULL + q, mOff, 2ULL + sSlot);
-+                        SetFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
-+                        WaitFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
-+                        ComputeWsRow(prevReal, wsBatchLocalRow, baseRow + sub, 2ULL + sSlot, 2ULL + wsSlot);
-+                        SetFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
-+                        wsBatchLocalRow++;
-+                        if (wsBatchLocalRow == MAX_WS_ROWS_PER_SLOT) {
-+                            SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
-+                            WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
-+                            FixpResToGm(wsBatchLocalRow, wsBatchStartRow, prevReal, prevOff, 2ULL + wsSlot, runInfo);
-+                            SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
-+                            WaitFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
-+                            wsBatchStartRow += wsBatchLocalRow;
-+                            wsBatchLocalRow = 0ULL;
++            // 5) PIPE_M + PIPE_MTE1 overlapped WS for all sub-rows of (b-1, q)
++            if (b > 0 && qSubCnt > 0ULL) {
++                uint64_t baseRow = q * rowsPerQSlot_;
++                for (uint64_t sub = 0; sub < qSubCnt; sub++) {
++                    uint64_t sSlot = (qSubCnt == 1ULL) ? s0Slot : (sub & 1ULL);
++                    if (sub + 1ULL < qSubCnt) {
++                        uint64_t nextSSlot = (sub + 1ULL) & 1ULL;
++                        WaitFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + nextSSlot);
++                        LoadSToL0b(prevReal, prevBank * 4ULL + q, (sub + 1ULL) * g, 2ULL + nextSSlot);
++                        if (sub + 2ULL == qSubCnt && q + 1ULL == s1L0LoopCnt) {
++                            SetFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + prevBank);
 +                        }
-+                        sub++;
++                        SetFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + nextSSlot);
 +                    }
-+                    if (q + 1ULL == s1L0LoopCnt) {
-+                        SetFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + prevBank);
++                    if (!wsSlotAcquired) {
++                        wsSlot = wsCSlotIdx_ & 1ULL;
++                        WaitFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++                        wsSlotAcquired = true;
++                    }
++                    WaitFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
++                    ComputeWsRow(prevReal, wsBatchLocalRow, baseRow + sub, 2ULL + sSlot, 2ULL + wsSlot);
++                    SetFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
++                    wsBatchLocalRow++;
++                    if (wsBatchLocalRow == MAX_WS_ROWS_PER_SLOT) {
++                        SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                        WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                        FixpResToGm(wsBatchLocalRow, wsBatchStartRow, prevReal, prevOff, 2ULL + wsSlot, runInfo);
++                        SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++                        wsCSlotIdx_++;
++                        wsSlotAcquired = false;
++                        wsBatchStartRow += wsBatchLocalRow;
++                        wsBatchLocalRow = 0ULL;
 +                    }
 +                }
 +            }
 +        }
  
 -        WaitFlag<HardEvent::FIX_MTE1>(FIX_MTE1_EVENT + sL1BufIdx_ % DOUBLE_BUF_NUM);
-+        if (b > 0) {
-+            if (rowsPerQSlot_ == 1ULL) {
-+                SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
-+                WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
-+                FixpResToGm(totalRows, 0ULL, prevReal, prevOff, 2ULL + wsSlot, runInfo);
-+                SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
-+            } else if (wsBatchLocalRow > 0ULL) {
-+                SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
-+                WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
-+                FixpResToGm(wsBatchLocalRow, wsBatchStartRow, prevReal, prevOff, 2ULL + wsSlot, runInfo);
-+                SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
-+            } else {
-+                SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
-+            }
++        if (b > 0 && wsBatchLocalRow > 0ULL) {
++            SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++            WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++            FixpResToGm(wsBatchLocalRow, wsBatchStartRow, prevReal, prevOff, 2ULL + wsSlot, runInfo);
++            SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++            wsCSlotIdx_++;
++            wsSlotAcquired = false;
 +        }
  
 -        ProcessWs(s1gL0RealSize[mmInfo[(loopIdx + 1) & 1].s1gL0LoopId % s1L0LoopCnt],
@@ -902,74 +890,65 @@
 +    // Epilogue: drain WS for final block (blkCnt - 1)
 +    {
 +        uint64_t lastBank = static_cast<uint64_t>(blkCnt - 1) & 1ULL;
-+        uint64_t wsSlot = lastBank;
 +        uint64_t wsBatchStartRow = 0ULL;
 +        uint64_t wsBatchLocalRow = 0ULL;
-+        WaitFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
-+        if (rowsPerQSlot_ == 1ULL) {
-+            for (uint64_t q = 0; q < s1L0LoopCnt; q++) {
-+                uint64_t sSlot = q & 1ULL;
-+                WaitFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
-+                if (q == 0ULL) {
-+                    WaitFlag<HardEvent::FIX_MTE1>(SL1_FIRST_FIX_MTE1_EVENT + lastBank);
-+                } else if (q == 1ULL) {
-+                    WaitFlag<HardEvent::FIX_MTE1>(SL1_REST_FIX_MTE1_EVENT + lastBank);
-+                }
-+                LoadSToL0b(prevReal, lastBank * 4ULL + q, 0ULL, 2ULL + sSlot);
-+                if (q + 1ULL == s1L0LoopCnt) {
-+                    SetFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + lastBank);
-+                }
-+                SetFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
-+                WaitFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
-+                ComputeWsRow(prevReal, q, q, 2ULL + sSlot, 2ULL + wsSlot);
-+                SetFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
++        bool wsSlotAcquired = false;
++        uint64_t wsSlot = 0ULL;
++        for (uint64_t q = 0; q < s1L0LoopCnt; q++) {
++            uint64_t qSubCnt = (static_cast<uint64_t>(s1gL0RealSize[q]) + g - 1ULL) / g;
++            if (qSubCnt == 0ULL) continue;
++            if (q == 0ULL) {
++                WaitFlag<HardEvent::FIX_MTE1>(SL1_FIRST_FIX_MTE1_EVENT + lastBank);
++            } else if (q == 1ULL) {
++                WaitFlag<HardEvent::FIX_MTE1>(SL1_REST_FIX_MTE1_EVENT + lastBank);
 +            }
++            uint64_t s0Slot = (qSubCnt == 1ULL) ? (q & 1ULL) : 0ULL;
++            WaitFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + s0Slot);
++            LoadSToL0b(prevReal, lastBank * 4ULL + q, 0ULL, 2ULL + s0Slot);
++            if (qSubCnt == 1ULL && q + 1ULL == s1L0LoopCnt) {
++                SetFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + lastBank);
++            }
++            SetFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + s0Slot);
++            uint64_t baseRow = q * rowsPerQSlot_;
++            for (uint64_t sub = 0; sub < qSubCnt; sub++) {
++                uint64_t sSlot = (qSubCnt == 1ULL) ? s0Slot : (sub & 1ULL);
++                if (sub + 1ULL < qSubCnt) {
++                    uint64_t nextSSlot = (sub + 1ULL) & 1ULL;
++                    WaitFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + nextSSlot);
++                    LoadSToL0b(prevReal, lastBank * 4ULL + q, (sub + 1ULL) * g, 2ULL + nextSSlot);
++                    if (sub + 2ULL == qSubCnt && q + 1ULL == s1L0LoopCnt) {
++                        SetFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + lastBank);
++                    }
++                    SetFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + nextSSlot);
++                }
++                if (!wsSlotAcquired) {
++                    wsSlot = wsCSlotIdx_ & 1ULL;
++                    WaitFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++                    wsSlotAcquired = true;
++                }
++                WaitFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
++                ComputeWsRow(prevReal, wsBatchLocalRow, baseRow + sub, 2ULL + sSlot, 2ULL + wsSlot);
++                SetFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
++                wsBatchLocalRow++;
++                if (wsBatchLocalRow == MAX_WS_ROWS_PER_SLOT) {
++                    SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                    WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
++                    FixpResToGm(wsBatchLocalRow, wsBatchStartRow, prevReal, prevOff, 2ULL + wsSlot, runInfo);
++                    SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
++                    wsCSlotIdx_++;
++                    wsSlotAcquired = false;
++                    wsBatchStartRow += wsBatchLocalRow;
++                    wsBatchLocalRow = 0ULL;
++                }
++            }
++        }
++        if (wsBatchLocalRow > 0ULL) {
 +            SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
 +            WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
-+            FixpResToGm(totalRows, 0ULL, prevReal, prevOff, 2ULL + wsSlot, runInfo);
++            FixpResToGm(wsBatchLocalRow, wsBatchStartRow, prevReal, prevOff, 2ULL + wsSlot, runInfo);
 +            SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
-+        } else {
-+            uint64_t g = constInfo_.gSize;
-+            for (uint64_t q = 0; q < s1L0LoopCnt; q++) {
-+                if (q == 0ULL) {
-+                    WaitFlag<HardEvent::FIX_MTE1>(SL1_FIRST_FIX_MTE1_EVENT + lastBank);
-+                } else if (q == 1ULL) {
-+                    WaitFlag<HardEvent::FIX_MTE1>(SL1_REST_FIX_MTE1_EVENT + lastBank);
-+                }
-+                uint64_t baseRow = q * rowsPerQSlot_;
-+                uint64_t sub = 0;
-+                for (uint64_t mOff = 0; mOff < static_cast<uint64_t>(s1gL0RealSize[q]); mOff += g) {
-+                    uint64_t sSlot = sub & 1ULL;
-+                    WaitFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
-+                    LoadSToL0b(prevReal, lastBank * 4ULL + q, mOff, 2ULL + sSlot);
-+                    SetFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
-+                    WaitFlag<HardEvent::MTE1_M>(L0BS_MTE1_M_EVENT + sSlot);
-+                    ComputeWsRow(prevReal, wsBatchLocalRow, baseRow + sub, 2ULL + sSlot, 2ULL + wsSlot);
-+                    SetFlag<HardEvent::M_MTE1>(L0BS_M_MTE1_EVENT + sSlot);
-+                    wsBatchLocalRow++;
-+                    if (wsBatchLocalRow == MAX_WS_ROWS_PER_SLOT) {
-+                        SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
-+                        WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
-+                        FixpResToGm(wsBatchLocalRow, wsBatchStartRow, prevReal, prevOff, 2ULL + wsSlot, runInfo);
-+                        SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
-+                        WaitFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
-+                        wsBatchStartRow += wsBatchLocalRow;
-+                        wsBatchLocalRow = 0ULL;
-+                    }
-+                    sub++;
-+                }
-+                if (q + 1ULL == s1L0LoopCnt) {
-+                    SetFlag<HardEvent::MTE1_FIX>(SL1_BANK_MTE1_FIX_EVENT + lastBank);
-+                }
-+            }
-+            if (wsBatchLocalRow > 0ULL) {
-+                SetFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
-+                WaitFlag<HardEvent::M_FIX>(L0CWS_M_FIX_EVENT + wsSlot);
-+                FixpResToGm(wsBatchLocalRow, wsBatchStartRow, prevReal, prevOff, 2ULL + wsSlot, runInfo);
-+                SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
-+            } else {
-+                SetFlag<HardEvent::FIX_M>(L0CWS_FIX_M_EVENT + wsSlot);
-+            }
++            wsCSlotIdx_++;
++            wsSlotAcquired = false;
 +        }
 +    }
  
@@ -1022,7 +1001,7 @@
                                     blkStride +
                                 s2BlkOffset * constInfo_.headDim;
          uint64_t s2Mte2Size = s2L1RealSize - s2L1Offset;
-@@ -327,43 +758,39 @@
+@@ -327,43 +736,39 @@
                                                                                s2Mte2Size;
          Nd2NzParams nd2nzPara;
          nd2nzPara.ndNum = 1;
@@ -1075,7 +1054,7 @@
  template <typename QLIV2T>
  __aicore__ inline void QLIV2Matmul<QLIV2T>::WeightDmaCopy(uint64_t s1gL1RealSize, const QLIV2Common::RunInfo &runInfo)
  {
-@@ -372,230 +799,47 @@
+@@ -372,230 +777,47 @@
      copyInParams.blockLen = s1gL1RealSize;
      copyInParams.srcStride = 0;
      copyInParams.dstStride = 0;
@@ -1323,7 +1302,7 @@
  }
  
  template <typename QLIV2T>
-@@ -603,18 +847,22 @@
+@@ -603,18 +825,22 @@
  {
      WaitFlag<HardEvent::MTE1_MTE2>(KEY_MTE1_MTE2_EVENT + 0);
      WaitFlag<HardEvent::MTE1_MTE2>(KEY_MTE1_MTE2_EVENT + 1);
