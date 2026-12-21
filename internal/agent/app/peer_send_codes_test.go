@@ -31,15 +31,15 @@ import (
 var peerSendFunctions = map[string]map[string]bool{
 	"model_sync.go": {"modelSyncSend": true},
 	"image_sync.go": {"imageSyncSend": true, "relaySend": true},
-	"peer_relay.go": {"StreamPeerSend": true, "relayModelSend": true},
+	"peer_relay.go": {"streamPeerSend": true, "relayModelSend": true},
 }
 
 // peerSendDelegations are the returns that hand the answer to another
 // function: a send listed here, or a probe, which starts no copy and whose
 // refusal ends none.
 var peerSendDelegations = []string{
-	"i.imageSyncSend(", "relayModelSend(", "send(", "n.imageWork().relaySend(",
-	"n.imageWork().relayProbe(", "relayModelProbe(",
+	"i.imageSyncSend(", "relayModelSend(", "send(", "r.deps.sendImageRelay(",
+	"r.deps.probeImageRelay(", "relayModelProbe(",
 }
 
 // Every error the source of a peer copy answers a send with carries a code
@@ -69,12 +69,12 @@ func TestEveryPeerSendFailureCarriesACode(t *testing.T) {
 		// The relayed send is the send: its refusals are imageSyncSend's.
 		"image_sync.go relaySend i.imageSyncSend(ctx, params, raw)",
 		// The relay's entry: what it refuses itself, and what it hands on.
-		"peer_relay.go StreamPeerSend peerRefusal(proto.ErrorPeerTransferFailed, errors.New(\"peer relay connection is required\"))",
-		"peer_relay.go StreamPeerSend peerRefusal(proto.ErrorPeerTransferFailed, errors.New(\"unsupported peer relay method\"))",
-		"peer_relay.go StreamPeerSend relayModelSend(ctx, params, raw, n.modelSyncSend)",
-		"peer_relay.go StreamPeerSend n.imageWork().relaySend(ctx, params, raw)",
-		"peer_relay.go StreamPeerSend n.imageWork().relayProbe(ctx, params, raw)",
-		"peer_relay.go StreamPeerSend relayModelProbe(ctx, params, raw)",
+		"peer_relay.go streamPeerSend peerRefusal(proto.ErrorPeerTransferFailed, errors.New(\"peer relay connection is required\"))",
+		"peer_relay.go streamPeerSend peerRefusal(proto.ErrorPeerTransferFailed, errors.New(\"unsupported peer relay method\"))",
+		"peer_relay.go streamPeerSend relayModelSend(ctx, params, raw, r.deps.sendModelRelay)",
+		"peer_relay.go streamPeerSend r.deps.sendImageRelay(ctx, params, raw)",
+		"peer_relay.go streamPeerSend r.deps.probeImageRelay(ctx, params, raw)",
+		"peer_relay.go streamPeerSend relayModelProbe(ctx, params, raw)",
 		"peer_relay.go relayModelSend peerRefusal(proto.ErrorPeerTransferFailed, err)",
 		"peer_relay.go relayModelSend peerRefusal(proto.ErrorPeerTransferFailed, errors.New(\"model relay is not authorized\"))",
 		"peer_relay.go relayModelSend send(ctx, params, raw)",
@@ -213,7 +213,7 @@ func TestAModelSendSaysWhenItsOwnCopyFailedIt(t *testing.T) {
 	}
 	send := func(t *testing.T, node *NodeRuntime, source string, receiver *agentmodelsync.Receiver) error {
 		t.Helper()
-		_, err := node.rpcModelSyncSend(context.Background(), mustRaw(t, proto.ModelSyncSendParams{
+		_, err := node.modelWork().rpcModelSyncSend(context.Background(), mustRaw(t, proto.ModelSyncSendParams{
 			TransferID: "transfer", SourcePath: source, Token: "secret", Endpoints: receiver.Endpoints, Fingerprint: receiver.Fingerprint,
 		}))
 		return err
@@ -296,7 +296,7 @@ func TestAModelSendSaysWhenItsOwnCopyFailedIt(t *testing.T) {
 	})
 	t.Run("parameters are incomplete", func(t *testing.T) {
 		node, _ := newNode(t)
-		_, err := node.rpcModelSyncSend(context.Background(), mustRaw(t, proto.ModelSyncSendParams{TransferID: "transfer"}))
+		_, err := node.modelWork().rpcModelSyncSend(context.Background(), mustRaw(t, proto.ModelSyncSendParams{TransferID: "transfer"}))
 		if code, _ := sendRefusal(t, err); code != "PEER_TRANSFER_FAILED" {
 			t.Fatalf("code = %s, want the fallback", code)
 		}

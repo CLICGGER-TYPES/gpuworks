@@ -23,15 +23,17 @@ func (e *Engine) SwitchDriver(ctx context.Context, driver runtime.Driver) error 
 		e.mu.Unlock()
 		return nil
 	}
-	specs := make([]proto.InstanceDesiredState, 0, len(e.desired))
-	for _, spec := range e.desired {
-		specs = append(specs, spec)
+	specs := make([]proto.InstanceDesiredState, 0, len(e.instances))
+	for _, r := range e.instances {
+		if r.hasDesired {
+			specs = append(specs, r.desired)
+		}
 	}
-	if len(e.inFlight) > 0 {
+	if e.hasInFlightLocked() {
 		e.mu.Unlock()
 		return fmt.Errorf("runtime switch is busy while instances are starting")
 	}
-	if len(e.cleanupRequired) > 0 {
+	if e.hasCleanupRequiredLocked() {
 		e.mu.Unlock()
 		return fmt.Errorf("runtime switch is busy while instance cleanup is pending")
 	}
@@ -70,11 +72,15 @@ func (e *Engine) SwitchDriver(ctx context.Context, driver runtime.Driver) error 
 	}
 	e.driver = driver
 	e.runtimeMounts = newRuntimeMountManager(e.stateDir, driver)
-	// Every engine process went with the old runtime's containers.
-	e.processes = map[string]*processFacts{}
-	// The old runtime's containers are gone and the new runtime has none yet:
-	// nothing serves until reconcileAll adopts or starts each instance again.
-	e.servingEpoch = map[string]uint64{}
+	// Every engine process went with the old runtime's containers, and nothing
+	// serves until reconcileAll adopts or starts each instance again.
+	for uuid, r := range e.instances {
+		r.process = nil
+		r.servingEpoch = 0
+		if r.empty() {
+			delete(e.instances, uuid)
+		}
+	}
 	e.mu.Unlock()
 	e.reconcileAll(ctx)
 	return nil
@@ -87,11 +93,11 @@ func (e *Engine) SwitchDriver(ctx context.Context, driver runtime.Driver) error 
 func (e *Engine) Idle() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.desiredKnown || len(e.inFlight) > 0 || len(e.cleanupRequired) > 0 {
+	if !e.desiredKnown || e.hasInFlightLocked() || e.hasCleanupRequiredLocked() {
 		return false
 	}
-	for _, spec := range e.desired {
-		if spec.DesiredState != "stopped" {
+	for _, r := range e.instances {
+		if r.hasDesired && r.desired.DesiredState != "stopped" {
 			return false
 		}
 	}

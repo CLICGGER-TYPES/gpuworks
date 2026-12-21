@@ -26,22 +26,28 @@ func TestIdleOnlyWhenNothingRunsStartsOrAwaitsCleanup(t *testing.T) {
 		t.Fatal("not idle with nothing desired")
 	}
 	for _, state := range []string{"running", "sleeping"} {
-		set(func() { e.desired = map[string]proto.InstanceDesiredState{"a": {UUID: "a", DesiredState: state}} })
+		set(func() {
+			e.instances = map[string]*instanceRecord{}
+			e.setDesiredLocked(proto.InstanceDesiredState{UUID: "a", DesiredState: state})
+		})
 		if e.Idle() {
 			t.Fatalf("idle with a %s instance", state)
 		}
 	}
-	set(func() { e.desired = map[string]proto.InstanceDesiredState{"a": {UUID: "a", DesiredState: "stopped"}} })
+	set(func() {
+		e.instances = map[string]*instanceRecord{}
+		e.setDesiredLocked(proto.InstanceDesiredState{UUID: "a", DesiredState: "stopped"})
+	})
 	if !e.Idle() {
 		t.Fatal("a stopped instance whose cleanup is done kept the node busy")
 	}
-	set(func() { e.inFlight["a"] = true })
+	set(func() { e.instanceLocked("a").inFlight = true })
 	if e.Idle() {
 		t.Fatal("idle while an instance is starting or being torn down")
 	}
 	set(func() {
-		delete(e.inFlight, "a")
-		e.cleanupRequired["a"] = proto.InstanceDesiredState{UUID: "a"}
+		e.instanceLocked("a").inFlight = false
+		e.requireCleanupLocked(proto.InstanceDesiredState{UUID: "a"})
 	})
 	if e.Idle() {
 		t.Fatal("idle with a cleanup pending")

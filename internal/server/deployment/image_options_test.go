@@ -21,7 +21,7 @@ func TestDeploymentImageOptionsMarkAnotherEnginesImages(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	// The options come from the system catalog a started server has.
-	if _, err := imagecatalog.SyncSeed(st); err != nil {
+	if _, err := imagecatalog.SyncSeed(st.ImageCatalogRepo()); err != nil {
 		t.Fatal(err)
 	}
 	h := New(Deps{Store: st})

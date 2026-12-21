@@ -21,7 +21,7 @@ func (s *Service) rankImage(engine string, selection templateSelection, requeste
 	target := deploymentImageTarget(engine, "", node)
 	target.Override = requested
 	target.TrustedOverride = templateOwnsImage(selection, requested)
-	return imagecatalog.Resolve(s.d.Store, target)
+	return imagecatalog.Resolve(s.d.Store.ImageCatalogRepo(), target)
 }
 
 // admitImagePlatforms checks every concrete rank before downloads or model

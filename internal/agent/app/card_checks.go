@@ -96,8 +96,8 @@ func (r checkRound) put(ident, check string, result checkResult) {
 // problem it reported until the card has read clean vendorReleaseRounds times
 // in a row. It runs before this agent adds its own findings, while each card
 // still carries only the vendor tool's verdict.
-func (n *NodeRuntime) vendorChecks(gpus []proto.GPUInfo, cliAnswered bool, now time.Time, round checkRound) {
-	m := &n.checks
+func (c *nodeCards) vendorChecks(gpus []proto.GPUInfo, cliAnswered bool, now time.Time, round checkRound) {
+	m := &c.checks
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.init()
@@ -140,8 +140,8 @@ func (n *NodeRuntime) vendorChecks(gpus []proto.GPUInfo, cliAnswered bool, now t
 }
 
 // occupancyChecks records whether somebody outside the platform uses each card.
-func (n *NodeRuntime) occupancyChecks(gpus []proto.GPUInfo, now time.Time, round checkRound) {
-	if _, ok := n.prober.(gpu.ComputeProcessLister); !ok {
+func (c *nodeCards) occupancyChecks(gpus []proto.GPUInfo, now time.Time, round checkRound) {
+	if _, ok := c.deps.prober().(gpu.ComputeProcessLister); !ok {
 		return
 	}
 	for _, card := range gpus {
@@ -194,10 +194,10 @@ func putFinding(round checkRound, ident, check string, f finding, at, now time.T
 
 // runtimeChecks records each card's runtime check: its last answer, or why it
 // was left unasked since.
-func (n *NodeRuntime) runtimeChecks(gpus []proto.GPUInfo, now time.Time, round checkRound) {
-	smoke := n.cardSmoke.Load()
+func (c *nodeCards) runtimeChecks(gpus []proto.GPUInfo, now time.Time, round checkRound) {
+	smoke := c.smoke.Load()
 	if smoke == nil {
-		if gpu.IsSynthetic(n.prober) {
+		if gpu.IsSynthetic(c.deps.prober()) {
 			return
 		}
 		for _, card := range gpus {
@@ -246,13 +246,13 @@ func runtimeCheckResult(outcome cardsmoke.Outcome) checkResult {
 // finishChecks puts each card's check results on it and keeps their runs. A
 // check this round said nothing about is skipped as not run yet until it has
 // run once, and not applicable on a card it has nothing to look at.
-func (n *NodeRuntime) finishChecks(gpus []proto.GPUInfo, now time.Time, round checkRound, cliAnswered bool) {
-	m := &n.checks
+func (c *nodeCards) finishChecks(gpus []proto.GPUInfo, now time.Time, round checkRound, cliAnswered bool) {
+	m := &c.checks
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.init()
 	seen := map[string]bool{}
-	synthetic := gpu.IsSynthetic(n.prober)
+	synthetic := gpu.IsSynthetic(c.deps.prober())
 	for i := range gpus {
 		card := &gpus[i]
 		ident := accelerator.CardIdent(card.UUID, card.PCIeBDF)
@@ -260,7 +260,7 @@ func (n *NodeRuntime) finishChecks(gpus []proto.GPUInfo, now time.Time, round ch
 			continue
 		}
 		seen[ident] = true
-		vendor := accelerator.NormalizeVendor(card.Vendor, n.vendor())
+		vendor := accelerator.NormalizeVendor(card.Vendor, c.vendor())
 		m.cards[ident] = accelerator.HealthCard{Vendor: vendor, BDF: card.PCIeBDF, Index: card.Index, UUID: card.UUID}
 		runs := m.runs[ident]
 		if runs == nil {
@@ -342,8 +342,8 @@ func keepRun(runs map[string]*checkRuns, check string, card accelerator.HealthCa
 }
 
 // checkDetail is what this agent holds about one check on one card.
-func (n *NodeRuntime) checkDetail(ident, check string) proto.CardCheckDetail {
-	m := &n.checks
+func (c *nodeCards) checkDetail(ident, check string) proto.CardCheckDetail {
+	m := &c.checks
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.init()
@@ -379,40 +379,41 @@ func cardRecheckBudget(r *cardsmoke.Runner) time.Duration {
 
 // recheckCard runs the runtime check on one card now and keeps its answer as
 // the check's last run; the periodic runner records it like its own.
-func (n *NodeRuntime) recheckCard(ctx context.Context, ident string) (proto.CardCheckDetail, error) {
-	n.checks.mu.Lock()
-	n.checks.init()
-	card, known := n.checks.cards[ident]
-	n.checks.mu.Unlock()
+func (c *nodeCards) recheckCard(ctx context.Context, ident string) (proto.CardCheckDetail, error) {
+	c.checks.mu.Lock()
+	c.checks.init()
+	card, known := c.checks.cards[ident]
+	c.checks.mu.Unlock()
 	if !known {
 		return proto.CardCheckDetail{}, fmt.Errorf("no card %q on this node", ident)
 	}
 	var result checkResult
-	outcome, skip := n.cardSmoke.Load().runnerOrNil().CheckCard(ctx, ident)
+	outcome, skip := c.smoke.Load().runnerOrNil().CheckCard(ctx, ident)
 	switch {
 	case skip != "":
-		result = checkResult{status: proto.CheckSkip, code: runtimeSkipReason(skip), at: n.checks.clock()}
+		result = checkResult{status: proto.CheckSkip, code: runtimeSkipReason(skip), at: c.checks.clock()}
 	default:
 		result = runtimeCheckResult(outcome)
 		result.ownSchedule = false
 	}
-	n.checks.mu.Lock()
-	runs := n.checks.runs[ident]
+	c.checks.mu.Lock()
+	runs := c.checks.runs[ident]
 	if runs == nil {
 		runs = map[string]*checkRuns{}
-		n.checks.runs[ident] = runs
+		c.checks.runs[ident] = runs
 	}
 	keepRun(runs, accelerator.CheckRuntime, card, result)
-	n.checks.mu.Unlock()
-	return n.checkDetail(ident, accelerator.CheckRuntime), nil
+	c.checks.mu.Unlock()
+	return c.checkDetail(ident, accelerator.CheckRuntime), nil
 }
 
 // vendor is the vendor of this node's cards, for a card that does not say.
-func (n *NodeRuntime) vendor() string {
-	if n.prober == nil {
+func (c *nodeCards) vendor() string {
+	prober := c.deps.prober()
+	if prober == nil {
 		return ""
 	}
-	return n.prober.Vendor()
+	return prober.Vendor()
 }
 
 // runtimeSkipReason names the runner's reason for leaving a card unasked in

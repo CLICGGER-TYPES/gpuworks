@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/provider"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/recovery/recmodel"
 )
 
 // syncTTL is how long one provider listing serves every node of that
@@ -43,7 +43,8 @@ func (r *Recoverer) syncProviderOn(ctx context.Context, providers ProviderSyncer
 		return entry.instances, entry.err
 	}
 	instances, err := providers.Sync(ctx, providerID)
-	if !errors.Is(err, context.Canceled) && !errors.Is(err, store.ErrStaleSchedulingGeneration) {
+	stale := r.store != nil && r.store.IsStaleSchedulingGeneration(err)
+	if !errors.Is(err, context.Canceled) && !stale {
 		r.syncs.entries[providerID] = cachedSync{at: r.now(), instances: instances, err: err}
 	}
 	return instances, err
@@ -56,12 +57,12 @@ func (r *Recoverer) syncProviderOn(ctx context.Context, providers ProviderSyncer
 // logs in through and, for an agent the server dials, the address its
 // listen port is mapped to. It reports whether that address changed: the
 // server then dials it again before recovery logs in to the host.
-func (r *Recoverer) refreshProviderEndpointsOn(ctx context.Context, st *store.Store, providers ProviderSyncer, node *store.Node, bypassErrCache bool) (bool, error) {
+func (r *Recoverer) refreshProviderEndpointsOn(ctx context.Context, st Store, providers ProviderSyncer, node *recmodel.Node, bypassErrCache bool) (bool, error) {
 	if providers == nil {
 		return false, nil
 	}
 	linked, err := st.ProviderInstanceForNode(node.ID)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, recmodel.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
@@ -99,7 +100,7 @@ func (r *Recoverer) refreshProviderEndpointsOn(ctx context.Context, st *store.St
 // refreshSSHEndpointOn points the node's SSH credential at the instance's
 // current endpoint when the stored one is no longer among the instance's
 // SSH endpoints (a renumbered port); the user and secrets stay.
-func (r *Recoverer) refreshSSHEndpointOn(ctx context.Context, st *store.Store, providers ProviderSyncer, node *store.Node, linked *store.ProviderInstance, bypassErrCache bool) error {
+func (r *Recoverer) refreshSSHEndpointOn(ctx context.Context, st Store, providers ProviderSyncer, node *recmodel.Node, linked *recmodel.ProviderInstance, bypassErrCache bool) error {
 	instances, err := r.syncProviderOn(ctx, providers, linked.ProviderID, bypassErrCache)
 	if err != nil {
 		return err
@@ -141,7 +142,7 @@ func (r *Recoverer) refreshSSHEndpointOn(ctx context.Context, st *store.Store, p
 		if !provider.IsSSHConnection(connection) || strings.TrimSpace(connection.Host) == "" || connection.Port == 0 {
 			continue
 		}
-		if _, err := st.SetNodeSSHCredential(node.UUID, connection.Host, connection.Port, credential.User, secrets); err != nil {
+		if err := st.SetNodeSSHCredential(node.UUID, connection.Host, connection.Port, credential.User, secrets); err != nil {
 			return err
 		}
 		r.log.Info("provider renumbered a node's SSH endpoint", "node", node.UUID, "from", fmt.Sprintf("%s:%d", credential.Host, credential.Port), "to", fmt.Sprintf("%s:%d", connection.Host, connection.Port))

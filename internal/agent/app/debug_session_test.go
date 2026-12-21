@@ -24,7 +24,7 @@ func TestDebugSessionRPC(t *testing.T) {
 	tee := debuglog.New(slog.NewTextHandler(&main, nil))
 	log := slog.New(tee)
 	n := newNodeRuntime(log, nil, t.TempDir(), "none", nil, nil)
-	n.debugLog = tee
+	n.logs.debugLog = tee
 	ctx := context.Background()
 	call := func(method string, params any) (proto.DebugSessionResult, error) {
 		raw, _ := json.Marshal(params)
@@ -45,7 +45,7 @@ func TestDebugSessionRPC(t *testing.T) {
 		}
 	}
 	got, err := call(proto.RPCDebugStart, proto.DebugStartParams{SessionID: "s1", UntilMS: time.Now().Add(time.Minute).UnixMilli(), MaxBytes: 10 << 30})
-	if err != nil || !got.Open || got.Path != n.debugSessionDir()+"/s1.log" {
+	if err != nil || !got.Open || got.Path != n.logWork().debugSessionDir()+"/s1.log" {
 		t.Fatalf("start = %+v, %v", got, err)
 	}
 	if st, _ := tee.Status(); st.Limit != debugSessionMaxBytes {
@@ -64,7 +64,7 @@ func TestDebugSessionRPC(t *testing.T) {
 		t.Fatalf("the start is recorded in the agent's own log:\n%s", main.String())
 	}
 
-	n.debugLog = nil
+	n.logs.debugLog = nil
 	if _, err := call(proto.RPCDebugStart, proto.DebugStartParams{SessionID: "s2", UntilMS: time.Now().Add(time.Minute).UnixMilli(), MaxBytes: 1}); err == nil {
 		t.Fatal("a node without debug logging accepted a session")
 	}

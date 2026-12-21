@@ -23,7 +23,7 @@ type cardHolder interface {
 // (cardsmoke.SkipNotHeld) and Doctor lists as not checked, each with the
 // reason. The card is kept from being returned to Kubernetes until the answer
 // is in.
-func (n *NodeRuntime) holdCardsWhileAsking(check gpu.HostRuntimeCheck) gpu.HostRuntimeCheck {
+func (c *nodeCards) holdCardsWhileAsking(check gpu.HostRuntimeCheck) gpu.HostRuntimeCheck {
 	var mu sync.Mutex
 	cards := map[string]string{} // how the check names a card -> its UUID
 	held := check
@@ -37,7 +37,7 @@ func (n *NodeRuntime) holdCardsWhileAsking(check gpu.HostRuntimeCheck) gpu.HostR
 		return name, named
 	}
 	held.Try = func(ctx context.Context, visible string) error {
-		holder, ok := n.runtimeDriver().(cardHolder)
+		holder, ok := c.deps.driver().(cardHolder)
 		if !ok {
 			return cardsmoke.NotHeld("this node's runtime cannot say which cards the platform holds")
 		}

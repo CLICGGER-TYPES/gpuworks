@@ -186,7 +186,7 @@ func urlModelFiles() map[string]autoindexFile {
 
 func urlModelRuntime(t *testing.T, root string) (*NodeRuntime, *[]proto.ModelFileStatus) {
 	t.Helper()
-	runtime := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), modelsDir: root, downloading: map[string]*modelDownload{}}
+	runtime := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), shared: nodeShared{modelsDir: root}}
 	var mu sync.Mutex
 	reports := []proto.ModelFileStatus{}
 	runtime.Bind(func(kind string, value any) error {
@@ -216,7 +216,7 @@ func TestDownloadRepoFromDirectoryConvergesOnTheExactSize(t *testing.T) {
 	runtime, reports := urlModelRuntime(t, root)
 	task := urlTask(endpoint)
 
-	runtime.downloadRepo(context.Background(), task, target, target)
+	runtime.modelWork().downloadRepo(context.Background(), task, target, target)
 
 	exact := int64(len(files["config.json"].body) + len(files["model.safetensors"].body))
 	final := (*reports)[len(*reports)-1]
@@ -246,7 +246,7 @@ func TestDownloadRepoFromDirectoryRecordsMeasuredSizesInTheMarker(t *testing.T) 
 	runtime, _ := urlModelRuntime(t, root)
 	task := urlTask(endpoint)
 
-	runtime.downloadRepo(context.Background(), task, target, target)
+	runtime.modelWork().downloadRepo(context.Background(), task, target, target)
 
 	marker, ok := readCompletionMarker(target)
 	if !ok {
@@ -266,7 +266,7 @@ func TestDownloadRepoFromDirectoryRecordsMeasuredSizesInTheMarker(t *testing.T) 
 	}
 
 	before := fixture.requestCount()
-	runtime.reconcileModelFile(context.Background(), task)
+	runtime.modelWork().reconcileModelFile(context.Background(), task)
 	if after := fixture.requestCount(); after != before {
 		t.Fatalf("second reconcile issued %d more requests; the marker should have short-circuited it", after-before)
 	}
@@ -280,7 +280,7 @@ func TestDownloadRepoFromDirectoryResumesAfterAnInterruptedBody(t *testing.T) {
 	fixture.breakFile, fixture.breakAfter = "model.safetensors", 900
 	runtime, reports := urlModelRuntime(t, root)
 
-	runtime.downloadRepo(context.Background(), urlTask(endpoint), target, target)
+	runtime.modelWork().downloadRepo(context.Background(), urlTask(endpoint), target, target)
 
 	final := (*reports)[len(*reports)-1]
 	if final.State != proto.MFPresent {
@@ -309,7 +309,7 @@ func TestDownloadRepoFromDirectoryWithoutRangeSupportStillCompletes(t *testing.T
 	fixture.noRange = true
 	runtime, reports := urlModelRuntime(t, root)
 
-	runtime.downloadRepo(context.Background(), urlTask(endpoint), target, target)
+	runtime.modelWork().downloadRepo(context.Background(), urlTask(endpoint), target, target)
 
 	final := (*reports)[len(*reports)-1]
 	exact := int64(len(files["config.json"].body) + len(files["model.safetensors"].body))
@@ -330,7 +330,7 @@ func TestDownloadRepoFromDirectoryReportsAVanishedFileWithItsURL(t *testing.T) {
 	fixture.listedOnly = map[string]string{"model.safetensors": "2.9K"}
 	runtime, reports := urlModelRuntime(t, root)
 
-	runtime.downloadRepo(context.Background(), urlTask(endpoint), target, target)
+	runtime.modelWork().downloadRepo(context.Background(), urlTask(endpoint), target, target)
 
 	final := (*reports)[len(*reports)-1]
 	if final.State != proto.MFFailed {
@@ -352,7 +352,7 @@ func TestDownloadRepoFromDirectoryRefusesWhenTheDiskCannotHoldIt(t *testing.T) {
 	})
 	runtime, reports := urlModelRuntime(t, root)
 
-	runtime.downloadRepo(context.Background(), urlTask(endpoint), target, target)
+	runtime.modelWork().downloadRepo(context.Background(), urlTask(endpoint), target, target)
 
 	final := (*reports)[len(*reports)-1]
 	if final.State != proto.MFInsufficientDisk {
@@ -447,7 +447,7 @@ func TestDownloadRepoStillRefusesARepositoryFileOfTheWrongSize(t *testing.T) {
 	defer server.Close()
 	runtime, reports := urlModelRuntime(t, root)
 
-	runtime.downloadRepo(context.Background(), proto.ModelFileTask{
+	runtime.modelWork().downloadRepo(context.Background(), proto.ModelFileTask{
 		Key: "9-1", Source: modelrepo.SourceHF, SourceID: "org/model", Revision: "main",
 		Endpoint: server.URL, RelPath: "model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
 	}, target, target)

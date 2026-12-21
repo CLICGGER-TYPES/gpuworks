@@ -33,21 +33,21 @@ func peerMemoryState(root, vendor string) string {
 
 // PeerMemory is the node's peer-memory state, reported with its status.
 func (n *NodeRuntime) PeerMemory() string {
-	return peerMemoryState(peerMemoryRoot, n.vendor())
+	return peerMemoryState(peerMemoryRoot, n.cardWork().vendor())
 }
 
 // peerMemoryChecks puts the peer-memory check on every card of a vendor that
 // has a module for it, on a host with RDMA NICs: pass when the module is
 // loaded, warn with the command that loads it otherwise. The card stays
 // schedulable either way; only PD modes over RDMA need the module.
-func (n *NodeRuntime) peerMemoryChecks(gpus []proto.GPUInfo, now time.Time, round checkRound) {
+func (c *nodeCards) peerMemoryChecks(gpus []proto.GPUInfo, now time.Time, round checkRound) {
 	for i := range gpus {
 		card := &gpus[i]
 		ident := accelerator.CardIdent(card.UUID, card.PCIeBDF)
 		if ident == "" || !accelerator.CardUsable(card.Ownership) {
 			continue
 		}
-		vendor := accelerator.NormalizeVendor(card.Vendor, n.vendor())
+		vendor := accelerator.NormalizeVendor(card.Vendor, c.vendor())
 		switch peerMemoryState(peerMemoryRoot, vendor) {
 		case proto.PeerMemoryLoaded:
 			round.put(ident, accelerator.CheckPeerMemory, checkResult{status: proto.CheckPass, at: now})

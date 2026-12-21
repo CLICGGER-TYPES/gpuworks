@@ -14,11 +14,11 @@ import (
 func TestOnlyAnInjectedRuntimeSkipsRegistryProbing(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
 	detected := newNodeRuntime(log, nil, t.TempDir(), "docker", &gpu.FixedProber{VendorName: "nvidia"}, nil)
-	if detected.RuntimeDriverName() != "docker" || !detected.puller.ProbesRegistries() {
-		t.Fatalf("detected %q: probes registries = %v, want a probing puller", detected.RuntimeDriverName(), detected.puller.ProbesRegistries())
+	if detected.RuntimeDriverName() != "docker" || !detected.shared.puller.ProbesRegistries() {
+		t.Fatalf("detected %q: probes registries = %v, want a probing puller", detected.RuntimeDriverName(), detected.shared.puller.ProbesRegistries())
 	}
 	injected := newNodeRuntime(log, &imagePullTestDriver{}, t.TempDir(), "", &gpu.FixedProber{VendorName: "nvidia"}, nil)
-	if injected.puller.ProbesRegistries() {
+	if injected.shared.puller.ProbesRegistries() {
 		t.Fatal("an injected runtime must not reach the network")
 	}
 }

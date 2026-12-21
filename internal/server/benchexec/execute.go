@@ -103,7 +103,11 @@ func (e *Executor) writeSample(w store.BenchmarkExecutionWrites, runID uint, seq
 		return
 	}
 	now := time.Now().UTC()
-	if err := w.AppendCurveSample(runID, seq, now, sample); err != nil || e.d.MetricsIngest == nil {
+	curve := store.BenchmarkCurveSample{
+		OutputTput: sample.OutputTput, TotalTput: sample.TotalTput, RequestTput: sample.RequestTput,
+		TTFTP50: sample.TTFTP50, TPOTP50: sample.TPOTP50, LatencyP99: sample.LatencyP99,
+	}
+	if err := w.AppendCurveSample(runID, seq, now, curve); err != nil || e.d.MetricsIngest == nil {
 		// A sample the term could no longer record stays out of the TSDB
 		// too, so the curve and the metrics agree.
 		return

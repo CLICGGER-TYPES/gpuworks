@@ -10,10 +10,10 @@ const maxConcurrentModelCopies = 4
 
 // writerSlotAvailableLocked reports whether a writer for key may start at
 // target: no other writer owns an overlapping path and, for a copy, the node is
-// below the copy limit. n.dlMu is held.
-func (n *NodeRuntime) writerSlotAvailableLocked(key, target string, copyWriter bool) bool {
+// below the copy limit. m.dlMu is held.
+func (m *nodeModels) writerSlotAvailableLocked(key, target string, copyWriter bool) bool {
 	copies := 0
-	for otherKey, active := range n.downloading {
+	for otherKey, active := range m.downloading {
 		if otherKey == key || pathWithin(target, active.target) || pathWithin(active.target, target) {
 			return false
 		}
@@ -42,33 +42,34 @@ func supersedes(active *modelDownload, task proto.ModelFileTask) bool {
 // task: the task is then neither started nor reported here. A writer of
 // another transfer is canceled and the task waits for it to return; a copy
 // waits behind a download of the same key without canceling it.
-func (n *NodeRuntime) copyTaskRunning(task proto.ModelFileTask, retry bool) bool {
-	n.dlMu.Lock()
-	if n.stoppedDownloads[task.Key][task.TransferID] {
-		n.dlMu.Unlock()
-		n.settleParkedModelFile(task, retry)
+func (m *nodeModels) copyTaskRunning(task proto.ModelFileTask, retry bool) bool {
+	s := m.deps.storage()
+	m.dlMu.Lock()
+	if m.stoppedDownloads[task.Key][task.TransferID] {
+		m.dlMu.Unlock()
+		s.settle(task, retry)
 		return true
 	}
-	if stopped, ok := n.stoppedCopies[task.Key]; ok {
+	if stopped, ok := m.stoppedCopies[task.Key]; ok {
 		if stopped == task.TransferID {
-			n.dlMu.Unlock()
-			n.settleParkedModelFile(task, retry)
+			m.dlMu.Unlock()
+			s.settle(task, retry)
 			return true
 		}
-		delete(n.stoppedCopies, task.Key)
+		delete(m.stoppedCopies, task.Key)
 	}
-	active := n.downloading[task.Key]
+	active := m.downloading[task.Key]
 	if active != nil && (supersedes(active, task) || (!active.copy && task.Acquisition == proto.ModelAcquireCopy)) {
 		if supersedes(active, task) {
 			active.cancel()
 		}
-		parkWriterModelFileForTask(n, task, retry)
-		n.dlMu.Unlock()
+		parkWriterModelFileForTask(m, task, retry)
+		m.dlMu.Unlock()
 		return true
 	}
-	n.dlMu.Unlock()
+	m.dlMu.Unlock()
 	if active != nil {
-		n.settleParkedModelFile(task, retry)
+		s.settle(task, retry)
 	}
 	return active != nil
 }

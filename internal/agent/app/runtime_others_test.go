@@ -18,7 +18,7 @@ func TestOtherRuntimesOfferOnlyRuntimesThatAnswerBesidesTheActiveOne(t *testing.
 	n := &NodeRuntime{stateDir: t.TempDir()}
 	names := func(active string) []string {
 		var out []string
-		for _, source := range n.otherRuntimes(context.Background(), active) {
+		for _, source := range n.runtimeWork().otherRuntimes(context.Background(), active) {
 			out = append(out, source.Name())
 		}
 		return out

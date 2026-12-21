@@ -225,7 +225,7 @@ func (s *Store) ApplyBenchmarkStatus(nodeID uint, st proto.BenchmarkStatus) erro
 			if err := pointsOf(markTenant(tx, run.TenantID), st.ID).Order("seq asc").Find(&points).Error; err != nil {
 				return err
 			}
-			if verdict, ok := computeBenchmarkVerdict(run, points, st); ok {
+			if verdict, ok := s.computeBenchmarkVerdict(run, points, st); ok {
 				return acrossTenants(tx).db.Model(&BenchmarkRun{}).Where("id = ?", st.ID).
 					Update("verdict", string(mustJSON(verdict))).Error
 			}

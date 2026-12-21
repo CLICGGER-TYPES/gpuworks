@@ -17,10 +17,10 @@ func TestCandidatesCarryTheRunnerChipFamily(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	if _, err := imagecatalog.SyncSeed(st); err != nil {
+	if _, err := imagecatalog.SyncSeed(st.ImageCatalogRepo()); err != nil {
 		t.Fatal(err)
 	}
-	candidates, err := imagecatalog.Candidates(st)
+	candidates, err := imagecatalog.Candidates(st.ImageCatalogRepo())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -56,7 +56,7 @@ func TestGenerationResourceReservationsFollowPersistence(t *testing.T) {
 				hub.pushFails = map[string]error{nodes[0].UUID: errors.New("node not connected")}
 			}
 			c := New(st, hub, nil)
-			c.SetLaunchGates(LaunchGates{InferenceNode: handler})
+			c.Configure(WithLaunchGates(LaunchGates{InferenceNode: handler}))
 			err := c.reconcileDeployment(t.Context(), dep.ID)
 			// A refused reservation is a refusal the deployment records, not
 			// a failed pass (GWKS-507).

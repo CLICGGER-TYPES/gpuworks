@@ -18,7 +18,7 @@ func imageRemoveNode(t *testing.T) (*NodeRuntime, *recording.Driver, chan proto.
 	driver := recording.New(t.TempDir() + "/spec.json")
 	node := NewNodeRuntime(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError})), driver, t.TempDir()+"/models")
 	statuses := make(chan proto.ImageNodeStatus, 8)
-	node.send = func(kind string, data any) error {
+	node.link.send = func(kind string, data any) error {
 		if kind == proto.TStatusImageNode {
 			statuses <- data.(proto.ImageNodeStatus)
 		}

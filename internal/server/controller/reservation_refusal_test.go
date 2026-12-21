@@ -38,7 +38,7 @@ func TestARefusedExternalReservationIsRecordedAndBackedOff(t *testing.T) {
 	dep := poolDeployment(t, st, model, nodes[0].ID, 1, store.PlacementSpread, map[string][]string{"gpuworks.ai/node": {nodes[0].UUID}})
 	handler := &refusingInferenceNodeHandler{err: provider.ReservationRefused(errors.New("Cloud GPU gpu-1 no longer matches its resource leases"))}
 	c := New(st, hub, nil)
-	c.SetLaunchGates(LaunchGates{InferenceNode: handler})
+	c.Configure(WithLaunchGates(LaunchGates{InferenceNode: handler}))
 	now := time.Now()
 	c.now = func() time.Time { return now }
 	if err := c.reconcileDeployment(context.Background(), dep.ID); err != nil {
@@ -84,7 +84,7 @@ func TestACancelledReservationIsNotRecorded(t *testing.T) {
 	dep := poolDeployment(t, st, model, nodes[0].ID, 1, store.PlacementSpread, map[string][]string{"gpuworks.ai/node": {nodes[0].UUID}})
 	ctx, cancel := context.WithCancel(context.Background())
 	c := New(st, hub, nil)
-	c.SetLaunchGates(LaunchGates{InferenceNode: &cancellingInferenceNodeHandler{cancel: cancel}})
+	c.Configure(WithLaunchGates(LaunchGates{InferenceNode: &cancellingInferenceNodeHandler{cancel: cancel}}))
 	if err := c.reconcileDeployment(ctx, dep.ID); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want the cancellation", err)
 	}
@@ -116,7 +116,7 @@ func TestALocalReservationFailureFailsThePassInsteadOfBlamingThePlatform(t *test
 	local := errors.New("database is locked")
 	handler := &refusingInferenceNodeHandler{err: local}
 	c := New(st, hub, nil)
-	c.SetLaunchGates(LaunchGates{InferenceNode: handler})
+	c.Configure(WithLaunchGates(LaunchGates{InferenceNode: handler}))
 	if err := c.reconcileDeployment(context.Background(), dep.ID); !errors.Is(err, local) {
 		t.Fatalf("err = %v, want the local failure", err)
 	}

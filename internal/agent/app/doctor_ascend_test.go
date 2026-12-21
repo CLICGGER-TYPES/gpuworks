@@ -549,7 +549,7 @@ func TestDoctorRPCLeavesServingAscendDiesAlone(t *testing.T) {
 	dies := ascendDies(3)
 	n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, t.TempDir(), "none",
 		realAscendProber{&gpu.FixedProber{VendorName: "ascend", GPUs: dies}}, nil)
-	n.heldCards = func() engine.HeldCards {
+	n.cards.heldCards = func() engine.HeldCards {
 		return engine.HeldCards{Idents: []string{accelerator.CardIdent(dies[1].UUID, dies[1].PCIeBDF)}}
 	}
 
@@ -707,17 +707,17 @@ func TestOnlyOneDiagnosisRunsAtATime(t *testing.T) {
 	withNoTools(t)
 	n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, t.TempDir(), "none",
 		realAscendProber{&gpu.FixedProber{VendorName: "ascend", GPUs: ascendDies(1)}}, nil)
-	n.doctorRunning.Store(true)
+	n.doctor.running.Store(true)
 	if _, err := n.OnRPC(context.Background(), proto.RPCNodeDoctor, nil); err == nil || !strings.Contains(err.Error(), "already running") {
 		t.Fatalf("err = %v, want the second diagnosis refused", err)
 	}
-	n.doctorRunning.Store(false)
+	n.doctor.running.Store(false)
 	h := &ascendHost{timeout: time.Second, try: func(context.Context, string) error { return nil }}
 	h.install(t)
 	if _, err := n.OnRPC(context.Background(), proto.RPCNodeDoctor, nil); err != nil {
 		t.Fatal(err)
 	}
-	if n.doctorRunning.Load() {
+	if n.doctor.running.Load() {
 		t.Fatal("the diagnosis did not release its turn")
 	}
 }

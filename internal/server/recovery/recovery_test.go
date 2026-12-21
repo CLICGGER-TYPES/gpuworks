@@ -19,6 +19,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/provision"
+	"gpuworks.ai/gpuworks/internal/server/recovery/recmodel"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
@@ -158,7 +159,7 @@ func TestRecoveryGracePendingMissingCredentialAndServerDialLayering(t *testing.T
 	r, st, hub, fake := newRecoveryHarness(t)
 	node := newOfflineNode(t, st, true)
 	node.LastSeenAt = timePtr(r.now().Add(-time.Minute))
-	if outcome, err := r.recoverNode(context.Background(), node, false); err != nil || outcome.SkippedCode != messages.RecoverySkippedGracePeriod {
+	if outcome, err := r.recoverStoreNode(context.Background(), node, false); err != nil || outcome.SkippedCode != messages.RecoverySkippedGracePeriod {
 		t.Fatalf("grace outcome=%+v err=%v", outcome, err)
 	}
 	if fake.probes.Load() != 0 {
@@ -169,20 +170,20 @@ func TestRecoveryGracePendingMissingCredentialAndServerDialLayering(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if outcome, err := r.recoverNode(context.Background(), pending, true); err != nil || outcome.SkippedCode != messages.RecoverySkippedNeverConnected {
+	if outcome, err := r.recoverStoreNode(context.Background(), pending, true); err != nil || outcome.SkippedCode != messages.RecoverySkippedNeverConnected {
 		t.Fatalf("pending outcome=%+v err=%v", outcome, err)
 	}
 
 	withoutCredential := newOfflineNode(t, st, false)
 	withoutCredential.HasSSHCredential = false
-	if outcome, err := r.recoverNode(context.Background(), withoutCredential, true); err != nil || outcome.SkippedCode != messages.RecoverySkippedNoSSHCredential {
+	if outcome, err := r.recoverStoreNode(context.Background(), withoutCredential, true); err != nil || outcome.SkippedCode != messages.RecoverySkippedNoSSHCredential {
 		t.Fatalf("credential outcome=%+v err=%v", outcome, err)
 	}
 
 	serverDial := newOfflineNode(t, st, true)
 	serverDial.ConnectMode = "server_dial"
 	hub.serverReady = false
-	if outcome, err := r.recoverNode(context.Background(), serverDial, false); err != nil || outcome.SkippedCode != messages.RecoverySkippedServerDialBackoff {
+	if outcome, err := r.recoverStoreNode(context.Background(), serverDial, false); err != nil || outcome.SkippedCode != messages.RecoverySkippedServerDialBackoff {
 		t.Fatalf("server_dial outcome=%+v err=%v", outcome, err)
 	}
 	if fake.probes.Load() != 0 {
@@ -190,7 +191,7 @@ func TestRecoveryGracePendingMissingCredentialAndServerDialLayering(t *testing.T
 	}
 	hub.serverReady = true
 	fake.probeResult = provision.ProbeResult{Reachable: false, Detail: "dial failed", Err: context.DeadlineExceeded}
-	if outcome, err := r.recoverNode(context.Background(), serverDial, false); err != nil || outcome.Phase != store.RecoveryPhaseUnreachable {
+	if outcome, err := r.recoverStoreNode(context.Background(), serverDial, false); err != nil || outcome.Phase != store.RecoveryPhaseUnreachable {
 		t.Fatalf("server_dial ready outcome=%+v err=%v", outcome, err)
 	}
 	if fake.probes.Load() != 1 {
@@ -214,7 +215,7 @@ func TestUnreachableErrorsBackoffForeverWithoutStopping(t *testing.T) {
 			r, st, _, fake := newRecoveryHarness(t)
 			node := newOfflineNode(t, st, true)
 			fake.probeResult = provision.ProbeResult{Reachable: false, Detail: tc.err.Error(), Err: tc.err}
-			outcome, err := r.recoverNode(context.Background(), node, false)
+			outcome, err := r.recoverStoreNode(context.Background(), node, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -225,7 +226,7 @@ func TestUnreachableErrorsBackoffForeverWithoutStopping(t *testing.T) {
 			if updated.RecoveryAttempts != 1 || updated.RecoveryPhase != store.RecoveryPhaseUnreachable || updated.LastRecoveryCode != tc.code || updated.LastRecoveryError != tc.err.Error() {
 				t.Fatalf("updated node=%+v", updated)
 			}
-			if outcome, err := r.recoverNode(context.Background(), updated, false); err != nil || outcome.SkippedCode != messages.RecoverySkippedBackoff {
+			if outcome, err := r.recoverStoreNode(context.Background(), updated, false); err != nil || outcome.SkippedCode != messages.RecoverySkippedBackoff {
 				t.Fatalf("backoff outcome=%+v err=%v", outcome, err)
 			}
 			if updated.RecoveryPhase == store.RecoveryPhaseStopped {
@@ -240,7 +241,7 @@ func TestReachableStoppedAgentRestartsAndReconnectClearsRecovery(t *testing.T) {
 	node := newOfflineNode(t, st, true)
 	fake.probeResult = provision.ProbeResult{Reachable: true, AgentInstalled: true, Detail: "not-running"}
 	fake.onRestart = func() { hub.online[node.UUID] = true }
-	outcome, err := r.recoverNode(context.Background(), node, false)
+	outcome, err := r.recoverStoreNode(context.Background(), node, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +265,7 @@ func TestRestartWithoutReconnectEscalatesToIdentityPreservingReinstall(t *testin
 	node, _ = st.NodeByUUID(node.UUID)
 	fake.probeResult = provision.ProbeResult{Reachable: true, AgentInstalled: false, Detail: "not-running"}
 	fake.onInstall = func() { hub.online[node.UUID] = true }
-	outcome, err := r.recoverNode(context.Background(), node, false)
+	outcome, err := r.recoverStoreNode(context.Background(), node, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +338,7 @@ func TestSecondConsecutiveUnreachableFailureBlocksAutomaticRecovery(t *testing.T
 			delay := Backoff(node.RecoveryAttempts, r.cfg.InitialInterval, r.cfg.BackoffMultiplier, r.cfg.MaxInterval)
 			r.now = func() time.Time { return node.LastProbeAt.Add(delay + time.Nanosecond) }
 		}
-		outcome, err := r.recoverNode(context.Background(), node, false)
+		outcome, err := r.recoverStoreNode(context.Background(), node, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -360,7 +361,7 @@ func TestRunningAgentIsObservedWithoutRestart(t *testing.T) {
 	r, st, _, fake := newRecoveryHarness(t)
 	node := newOfflineNode(t, st, true)
 	fake.probeResult = provision.ProbeResult{Reachable: true, AgentRunning: true, AgentInstalled: true, Detail: "systemd"}
-	outcome, err := r.recoverNode(context.Background(), node, false)
+	outcome, err := r.recoverStoreNode(context.Background(), node, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +374,7 @@ func TestAnotherServersAgentUnitIsReportedWithoutTakingItOver(t *testing.T) {
 	r, st, _, fake := newRecoveryHarness(t)
 	node := newOfflineNode(t, st, true)
 	fake.probeResult = provision.ProbeResult{Reachable: true, AgentInstalled: true, ForeignServerURL: "http://192.0.2.156:8800", Detail: "foreign-systemd http://192.0.2.156:8800"}
-	outcome, err := r.recoverNode(context.Background(), node, false)
+	outcome, err := r.recoverStoreNode(context.Background(), node, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +392,7 @@ func TestReachableProbeErrorIsRecordedWithoutMutatingAgent(t *testing.T) {
 	r, st, _, fake := newRecoveryHarness(t)
 	node := newOfflineNode(t, st, true)
 	fake.probeResult = provision.ProbeResult{Reachable: true, AgentInstalled: true, Detail: "remote command failed", Err: fmt.Errorf("probe agent process: %w", &ssh.ExitError{Waitmsg: ssh.Waitmsg{}})}
-	outcome, err := r.recoverNode(context.Background(), node, false)
+	outcome, err := r.recoverStoreNode(context.Background(), node, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +411,7 @@ func TestRestartAndReinstallFailuresAreCombinedAndBackedOff(t *testing.T) {
 	fake.probeResult = provision.ProbeResult{Reachable: true, AgentInstalled: false, Detail: "not-running"}
 	fake.restartErr = errors.New("restart denied")
 	fake.installErr = errors.New("upload failed")
-	outcome, err := r.recoverNode(context.Background(), node, false)
+	outcome, err := r.recoverStoreNode(context.Background(), node, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +433,7 @@ func TestRecoveryPersistsInstallSubphasesAndBlocksRepeatedStage(t *testing.T) {
 	fake.installErr = &provision.Failure{Code: messages.ErrorAgentInstallUploadStalled, Err: errors.New("upload /opt/gpuworks/gpuworks-agent timed out after 10m")}
 	fake.installPhases = []string{store.RecoveryPhaseArtifactCheck, store.RecoveryPhaseUploading}
 
-	first, err := r.recoverNode(context.Background(), node, false)
+	first, err := r.recoverStoreNode(context.Background(), node, false)
 	if err != nil || first.Phase != store.RecoveryPhaseUploading || first.ErrorCode != messages.ErrorAgentInstallUploadStalled {
 		t.Fatalf("first outcome=%+v err=%v", first, err)
 	}
@@ -443,7 +444,7 @@ func TestRecoveryPersistsInstallSubphasesAndBlocksRepeatedStage(t *testing.T) {
 	r.now = func() time.Time {
 		return node.LastProbeAt.Add(Backoff(node.RecoveryAttempts, r.cfg.InitialInterval, r.cfg.BackoffMultiplier, r.cfg.MaxInterval) + time.Second)
 	}
-	second, err := r.recoverNode(context.Background(), node, false)
+	second, err := r.recoverStoreNode(context.Background(), node, false)
 	if err != nil || second.Phase != store.RecoveryPhaseBlocked {
 		t.Fatalf("second outcome=%+v err=%v", second, err)
 	}
@@ -528,7 +529,7 @@ func TestProviderInstanceDeletionStopsRecoveryAtMaximumBackoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	node, _ = st.NodeByUUID(node.UUID)
-	outcome, err := r.recoverNode(context.Background(), node, false)
+	outcome, err := r.recoverStoreNode(context.Background(), node, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -555,7 +556,7 @@ func TestStoppedProviderInstanceStillExistsUsesFailureBlockInsteadOfStopped(t *t
 	}
 	fake.probeResult = provision.ProbeResult{Reachable: false, Detail: "offline", Err: context.DeadlineExceeded}
 	node, _ = st.NodeByUUID(node.UUID)
-	outcome, err := r.recoverNode(context.Background(), node, false)
+	outcome, err := r.recoverStoreNode(context.Background(), node, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -594,12 +595,35 @@ func newRecoveryHarness(t *testing.T) (*Recoverer, *store.Store, *fakeHub, *fake
 	st.SetSecretbox(box)
 	hub := &fakeHub{online: map[string]bool{}, serverReady: true}
 	fake := &fakeProvisioner{}
-	r := New(st, hub, nil, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{
+	r := New(st.RecoveryRepo(), hub, nil, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{
 		Enabled: true, GracePeriod: 2 * time.Minute, InitialInterval: 30 * time.Second,
 		BackoffMultiplier: 2, MaxInterval: 10 * time.Minute, RestartWait: time.Millisecond,
 	})
 	r.now = func() time.Time { return time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC) }
 	return r, st, hub, fake
+}
+
+func (r *Recoverer) recoverStoreNode(ctx context.Context, n *store.Node, force bool) (Outcome, error) {
+	return r.recoverNode(ctx, &recmodel.Node{
+		ID:                  n.ID,
+		UUID:                n.UUID,
+		State:               n.State,
+		ServerURL:           n.ServerURL,
+		Token:               n.Token,
+		ConnectMode:         n.ConnectMode,
+		ServerDialListen:    n.ServerDialListen,
+		ServerDialAddress:   n.ServerDialAddress,
+		InstallDir:          n.InstallDir,
+		RuntimeDriver:       n.RuntimeDriver,
+		RuntimePreference:   n.RuntimePreference,
+		RuntimeFallbackFrom: n.RuntimeFallbackFrom,
+		RecoveryPhase:       n.RecoveryPhase,
+		RecoveryAttempts:    n.RecoveryAttempts,
+		LastRecoveryError:   n.LastRecoveryError,
+		HasSSHCredential:    n.HasSSHCredential,
+		LastSeenAt:          n.LastSeenAt,
+		LastProbeAt:         n.LastProbeAt,
+	}, force)
 }
 
 func newOfflineNode(t *testing.T, st *store.Store, withCredential bool) *store.Node {
@@ -662,7 +686,7 @@ func TestReinstallStartsTheAgentWithTheChosenRuntimeNotItsFallback(t *testing.T)
 			node, _ = st.NodeByUUID(node.UUID)
 			fake.probeResult = provision.ProbeResult{Reachable: true, AgentInstalled: false, Detail: "not-running"}
 			fake.onInstall = func() { hub.online[node.UUID] = true }
-			if _, err := r.recoverNode(context.Background(), node, false); err != nil {
+			if _, err := r.recoverStoreNode(context.Background(), node, false); err != nil {
 				t.Fatal(err)
 			}
 			if fake.installs != 1 || fake.installReq.RuntimeDriver != tc.want {

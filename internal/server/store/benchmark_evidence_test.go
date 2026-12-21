@@ -10,118 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
-	"gpuworks.ai/gpuworks/pkg/bench/metrics"
 )
-
-func TestBenchmarkEvidenceGridVerdictPersistsSharedEligibility(t *testing.T) {
-	// Literal stored JSON checks the real long_tail reader, rather than letting
-	// a producer and consumer share a misspelled JSON field in test fixtures.
-	const complete = `{"Evidence":{"version":1,"plan":{"planned_sessions":4,"planned_requests":52},"outcomes":{"completed_sessions":4},"all":{"attempted":52,"success":52,"ttft":{"count":52},"last_output_latency":{"count":52}}}}`
-	const incomplete = `{"Evidence":{"version":1,"plan":{"planned_sessions":4,"planned_requests":52},"outcomes":{"completed_sessions":3,"failed_sessions":1,"skipped":12},"all":{"attempted":40,"success":39,"failed":1,"ttft":{"count":39},"last_output_latency":{"count":39}}}}`
-	const noTTFT = `{"Evidence":{"version":1,"plan":{"planned_sessions":1,"planned_requests":1},"outcomes":{"completed_sessions":1},"all":{"attempted":1,"success":1,"ttft":{"count":0},"last_output_latency":{"count":1}}}}`
-	tests := []struct {
-		name   string
-		search string
-		points []BenchmarkPoint
-		best   int
-	}{
-		{
-			name: "session completion floor excludes faster incomplete point", search: `{"concurrency":[2,4],"min_session_completion":0.95}`,
-			points: []BenchmarkPoint{
-				{Seq: 1, Concurrency: 2, State: "done", Success: 52, OutputTput: 18, LongTail: complete},
-				{Seq: 2, Concurrency: 4, State: "done", Success: 39, Errors: 1, OutputTput: 30, LongTail: incomplete},
-			}, best: 1,
-		},
-		{
-			name: "repeated coordinates retain selected measurement identity", search: `{"concurrency":[1,1],"min_session_completion":0.95}`,
-			points: []BenchmarkPoint{
-				{Seq: 1, Concurrency: 1, State: "done", Success: 39, Errors: 1, OutputTput: 10, LongTail: incomplete},
-				{Seq: 2, Concurrency: 1, State: "done", Success: 52, OutputTput: 20, LongTail: complete},
-			}, best: 2,
-		},
-		{
-			name: "no recommendation if all completion evidence fails or is unknown", search: `{"concurrency":[2,4],"min_session_completion":0.95}`,
-			points: []BenchmarkPoint{
-				{Seq: 1, Concurrency: 2, State: "done", Success: 39, Errors: 1, OutputTput: 18, LongTail: incomplete},
-				{Seq: 2, Concurrency: 4, State: "done", Success: 52, OutputTput: 30},
-			}, best: 0,
-		},
-		{
-			name: "explicit no samples cannot satisfy TTFT by zero", search: `{"concurrency":[1],"max_p99_ttft":100}`,
-			points: []BenchmarkPoint{{Seq: 1, Concurrency: 1, State: "done", Success: 1, OutputTput: 30, LongTail: noTTFT}}, best: 0,
-		},
-		{
-			name: "explicit no samples override nonzero stale timing", search: `{"concurrency":[1],"max_p99_ttft":100}`,
-			points: []BenchmarkPoint{{Seq: 1, Concurrency: 1, State: "done", Success: 1, OutputTput: 30, P99TTFT: 80, LongTail: noTTFT}}, best: 0,
-		},
-		{
-			name: "old nonzero timing remains usable but old zero is unknown", search: `{"concurrency":[1,2],"max_p99_ttft":100}`,
-			points: []BenchmarkPoint{
-				{Seq: 1, Concurrency: 1, State: "done", Success: 1, OutputTput: 10, P99TTFT: 80},
-				{Seq: 2, Concurrency: 2, State: "done", Success: 1, OutputTput: 30},
-			}, best: 1,
-		},
-		{
-			name: "failed and canceled points are not recommendations", search: `{"concurrency":[1,2,4],"min_session_completion":0.95}`,
-			points: []BenchmarkPoint{
-				{Seq: 1, Concurrency: 1, State: "done", Success: 52, OutputTput: 10, LongTail: complete},
-				{Seq: 2, Concurrency: 2, State: "failed", Success: 52, OutputTput: 20, LongTail: complete},
-				{Seq: 3, Concurrency: 4, State: "canceled", Success: 52, OutputTput: 30, LongTail: complete},
-			}, best: 1,
-		},
-	}
-	for i, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			st, err := Open(memdb.DSN(t, fmt.Sprintf("benchmark_evidence_verdict_%d", i)), bus.New())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer st.Close()
-			run, err := st.InTenant(DefaultTenantID).CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", Mode: "grid", Search: tc.search}, BenchmarkConflictStart)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, point := range tc.points {
-				// The stable proto wire embeds long_tail as an object, not a
-				// string; this matches actual server/agent point reports.
-				wire, err := json.Marshal(proto.BenchmarkPointResult{
-					Seq: point.Seq, Concurrency: point.Concurrency, State: point.State,
-					Success: point.Success, Errors: point.Errors, OutputTput: point.OutputTput,
-					P99TTFT: point.P99TTFT, LongTail: json.RawMessage(point.LongTail),
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := st.ApplyBenchmarkStatus(0, proto.BenchmarkStatus{ID: run.ID, State: "running", Point: wire}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := st.ApplyBenchmarkStatus(0, proto.BenchmarkStatus{ID: run.ID, State: "done", StopReason: proto.BenchmarkStopGridExhausted}); err != nil {
-				t.Fatal(err)
-			}
-			got, err := st.GetBenchmarkRun(run.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var verdict BenchmarkVerdict
-			if err := json.Unmarshal([]byte(got.Verdict), &verdict); err != nil {
-				t.Fatalf("invalid stored verdict %q: %v", got.Verdict, err)
-			}
-			if verdict.Kind != "grid_done" || verdict.BestPointSeq != tc.best {
-				t.Fatalf("persisted verdict=%s; want best_point_seq=%d", got.Verdict, tc.best)
-			}
-			if tc.best == 0 {
-				var wire map[string]json.RawMessage
-				if err := json.Unmarshal([]byte(got.Verdict), &wire); err != nil {
-					t.Fatal(err)
-				}
-				if _, present := wire["best_point_seq"]; present {
-					t.Fatalf("no eligible point must omit a recommendation: %s", got.Verdict)
-				}
-			}
-		})
-	}
-}
 
 func TestBenchmarkEvidenceCanceledPointReplacesRunningCurvePlaceholder(t *testing.T) {
 	st, err := Open(memdb.DSN(t, "benchmark_canceled_curve_evidence"), bus.New())
@@ -135,7 +24,7 @@ func TestBenchmarkEvidenceCanceledPointReplacesRunningCurvePlaceholder(t *testin
 	}
 	start := time.Date(2026, 10, 20, 1, 0, 0, 0, time.UTC)
 	for i, throughput := range []float64{2, 4} {
-		if err := st.AppendBenchmarkCurveSample(run.ID, 4, start.Add(time.Duration(i)*time.Second), metrics.ProcessSample{OutputTput: throughput}); err != nil {
+		if err := st.AppendBenchmarkCurveSample(run.ID, 4, start.Add(time.Duration(i)*time.Second), BenchmarkCurveSample{OutputTput: throughput}); err != nil {
 			t.Fatal(err)
 		}
 	}

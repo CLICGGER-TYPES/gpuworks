@@ -25,7 +25,7 @@ func reclaimNode(t *testing.T, held engine.HeldCards) (*NodeRuntime, *occupiedPr
 		procs: []gpu.ComputeProcess{leavingWorker}}
 	n := occupancyNode(t, twoOwnedCards(), nil, nil)
 	n.prober = prober
-	n.heldCards = func() engine.HeldCards { return held }
+	n.cards.heldCards = func() engine.HeldCards { return held }
 	if got := readCards(n)[0].ForeignProcesses; len(got) != 0 {
 		t.Fatalf("our own serving card = %+v, want nothing foreign", got)
 	}
@@ -51,7 +51,7 @@ func ourFirstCard() engine.HeldCards {
 func TestACardIsLetGoAsSoonAsOurLeavingEngineIsGone(t *testing.T) {
 	n, prober := reclaimNode(t, ourFirstCard())
 
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
 	for round := 1; round <= 2; round++ {
 		got := readCards(n)[0].ForeignProcesses
 		if len(got) != 1 || got[0].PID != leavingWorker.PID || got[0].MemoryBytes != leavingWorker.MemoryBytes {
@@ -64,7 +64,7 @@ func TestACardIsLetGoAsSoonAsOurLeavingEngineIsGone(t *testing.T) {
 	if got := cards[0].ForeignProcesses; len(got) != 0 {
 		t.Fatalf("the reading that found our engine gone = %+v, want the card let go at once", got)
 	}
-	if n.occupancy.foreign(accelerator.CardIdent("GPU-3f", "0000:3f:00.0")) {
+	if n.cards.occupancy.foreign(accelerator.CardIdent("GPU-3f", "0000:3f:00.0")) {
 		t.Fatal("the card is still remembered as used outside the platform")
 	}
 	if got := cards[1].ForeignProcesses; len(got) != 0 {
@@ -86,7 +86,7 @@ func TestSomebodyElsesProcessOnALeftCardKeepsItsReleaseRounds(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, prober := reclaimNode(t, ourFirstCard())
-			n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
+			n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
 			prober.procs = tc.after
 			if got := readCards(n)[0].ForeignProcesses; len(got) != tc.want {
 				t.Fatalf("after our instance left = %+v, want %d processes reported", got, tc.want)
@@ -109,7 +109,7 @@ func TestSomebodyElsesProcessOnALeftCardKeepsItsReleaseRounds(t *testing.T) {
 // next reading that does ask and finds it gone lets the card go.
 func TestALeavingEngineStaysReportedWhileTheToolDoesNotAnswer(t *testing.T) {
 	n, prober := reclaimNode(t, ourFirstCard())
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
 	if got := readCards(n)[0].ForeignProcesses; len(got) != 1 {
 		t.Fatalf("after our instance left = %+v, want the engine reported", got)
 	}
@@ -151,7 +151,7 @@ func (p *listingProber) ComputeProcesses(ctx context.Context) ([]gpu.ComputeProc
 func TestAnInstanceTornDownWhileTheListIsReadIsNotSomebodyElses(t *testing.T) {
 	n, prober := reclaimNode(t, ourFirstCard())
 	held := ourFirstCard()
-	n.heldCards = func() engine.HeldCards { return held }
+	n.cards.heldCards = func() engine.HeldCards { return held }
 	n.prober = &listingProber{occupiedProber: prober, during: func() { held = engine.HeldCards{} }}
 
 	if got := readCards(n)[0].ForeignProcesses; len(got) != 0 {
@@ -167,7 +167,7 @@ func TestAnInstanceTornDownWhileTheListIsReadIsNotSomebodyElses(t *testing.T) {
 	// Had the engine in fact outlived its container, that reading says so.
 	n, prober = reclaimNode(t, ourFirstCard())
 	held = ourFirstCard()
-	n.heldCards = func() engine.HeldCards { return held }
+	n.cards.heldCards = func() engine.HeldCards { return held }
 	n.prober = &listingProber{occupiedProber: prober, during: func() { held = engine.HeldCards{} }}
 	readCards(n)
 	if got := readCards(n)[0].ForeignProcesses; len(got) != 1 || got[0].PID != leavingWorker.PID {
@@ -182,7 +182,7 @@ func TestALeavingPartitionOrSleeperIsOurEngineToo(t *testing.T) {
 	ident := accelerator.CardIdent("GPU-3f", "0000:3f:00.0")
 	t.Run("partition", func(t *testing.T) {
 		n, prober := reclaimNode(t, engine.HeldCards{Idents: []string{ident}, Partitions: []string{ident}})
-		n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
+		n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
 		if got := readCards(n)[0].ForeignProcesses; len(got) != 1 {
 			t.Fatalf("after the partition left = %+v, want its engine reported while listed", got)
 		}
@@ -193,14 +193,14 @@ func TestALeavingPartitionOrSleeperIsOurEngineToo(t *testing.T) {
 	})
 	t.Run("sleeper", func(t *testing.T) {
 		n, prober := reclaimNode(t, ourFirstCard())
-		n.sleepingCards = func() map[string]map[int]bool {
+		n.cards.sleepingCards = func() map[string]map[int]bool {
 			return map[string]map[int]bool{ident: {leavingWorker.PID: true}}
 		}
 		if got := readCards(n)[0].ForeignProcesses; len(got) != 0 {
 			t.Fatalf("the sleeper's card = %+v, want nothing foreign", got)
 		}
-		n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
-		n.sleepingCards = func() map[string]map[int]bool { return nil }
+		n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
+		n.cards.sleepingCards = func() map[string]map[int]bool { return nil }
 		if got := readCards(n)[0].ForeignProcesses; len(got) != 1 {
 			t.Fatalf("after the sleeper left = %+v, want its engine reported while listed", got)
 		}
@@ -216,14 +216,14 @@ func TestALeavingPartitionOrSleeperIsOurEngineToo(t *testing.T) {
 		n := occupancyNode(t, twoOwnedCards(), nil, nil)
 		n.prober = prober
 		readCards(n)
-		n.heldCards = func() engine.HeldCards {
+		n.cards.heldCards = func() engine.HeldCards {
 			return engine.HeldCards{Idents: []string{ident}, Partitions: []string{ident}}
 		}
 		prober.procs = []gpu.ComputeProcess{outside, leavingWorker}
 		if got := readCards(n)[0].ForeignProcesses; len(got) != 1 || got[0].PID != outside.PID {
 			t.Fatalf("with our partition beside it = %+v, want only the outside job", got)
 		}
-		n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
+		n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
 		prober.procs = nil
 		for i := 1; i < occupancyReleaseRounds; i++ {
 			if got := readCards(n)[0].ForeignProcesses; len(got) != 1 || got[0].PID != outside.PID {
@@ -260,7 +260,7 @@ func TestAListOlderThanTheTeardownDoesNotNameOurEngineAsSomebodyElses(t *testing
 	n, prober := reclaimNode(t, ourFirstCard())
 	stale := &datedProber{occupiedProber: prober, age: 40 * time.Second}
 	n.prober = stale
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
 	for round := 1; round <= 2; round++ {
 		if got := readCards(n)[0].ForeignProcesses; len(got) != 0 {
 			t.Fatalf("reading %d of a list older than the teardown = %+v, want nothing: the engine is gone", round, got)
@@ -305,8 +305,8 @@ func TestAnOldListStillShowingTheRuntimeChecksProcessIsNotForeign(t *testing.T) 
 	n := occupancyNode(t, twoOwnedCards(), nil, nil)
 	dated := &datedProber{occupiedProber: prober, age: time.Minute}
 	n.prober = dated
-	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{Now: func() time.Time { return now }})})
-	n.cardSmoke.Load().runner.Begin(accelerator.CardIdent("GPU-3f", "0000:3f:00.0"))()
+	n.cards.smoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{Now: func() time.Time { return now }})})
+	n.cards.smoke.Load().runner.Begin(accelerator.CardIdent("GPU-3f", "0000:3f:00.0"))()
 
 	now = now.Add(time.Minute)
 	if got := readCards(n)[0].ForeignProcesses; len(got) != 0 {
@@ -329,7 +329,7 @@ func TestAListWhoseRunStartedBeforeTheTeardownDoesNotNameOurEngine(t *testing.T)
 	n, prober := reclaimNode(t, ourFirstCard())
 	slow := &datedProber{occupiedProber: prober, took: 20 * time.Second}
 	n.prober = slow
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
 	// The first reading without our instance: a fresh-looking answer whose
 	// run started 20 s ago, while the engine was still there.
 	if got := readCards(n)[0].ForeignProcesses; len(got) != 0 {
@@ -349,7 +349,7 @@ func TestAListWhoseRunStartedBeforeTheTeardownDoesNotNameOurEngine(t *testing.T)
 	if got := cards[0].ForeignProcesses; len(got) != 0 {
 		t.Fatalf("the first list from a run started since = %+v, want the card free", got)
 	}
-	if n.occupancy.foreign(accelerator.CardIdent("GPU-3f", "0000:3f:00.0")) {
+	if n.cards.occupancy.foreign(accelerator.CardIdent("GPU-3f", "0000:3f:00.0")) {
 		t.Fatal("the card is remembered as used outside the platform")
 	}
 }

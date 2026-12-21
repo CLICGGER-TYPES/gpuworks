@@ -189,7 +189,7 @@ func engineReserveBase(engine string) int64 {
 }
 
 // Evaluate estimates and schedules a deployment onto a node.
-func (in Input) Evaluate(st *store.Store) Output {
+func (in Input) Evaluate(st EvaluateReader) Output {
 	var out Output
 	cfg := LoadConfig(in.Model)
 	out.Config = cfg
@@ -407,7 +407,7 @@ func (in Input) Evaluate(st *store.Store) Output {
 		// (ExplainHolders): anything else reads nothing more. One read of
 		// the node's instances serves every re-plan.
 		shares := in.YieldPolicy != "" && in.YieldPolicy != yieldpolicy.Never
-		if !in.Unloaded && st != nil && (shares || view.reserved != nil || in.ExplainHolders) {
+		if !in.Unloaded && !isNilReader(st) && (shares || view.reserved != nil || in.ExplainHolders) {
 			if insts, err := st.InstancesForNode(in.Node.ID); err == nil {
 				out.Yield = launchYield(st, in.Node, insts, in.DeploymentID, in.YieldPolicy, req, dtypeOK, dtypeReason, view)
 				if out.Yield != nil {

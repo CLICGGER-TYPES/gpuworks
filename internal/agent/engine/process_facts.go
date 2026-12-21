@@ -35,19 +35,18 @@ type processFacts struct {
 
 // processLocked is uuid's process record, made on first write. e.mu is held.
 func (e *Engine) processLocked(uuid string) *processFacts {
-	p := e.processes[uuid]
-	if p == nil {
-		p = &processFacts{}
-		e.processes[uuid] = p
+	r := e.instanceLocked(uuid)
+	if r.process == nil {
+		r.process = &processFacts{}
 	}
-	return p
+	return r.process
 }
 
 // processOfLocked is a copy of uuid's process record, the zero record when
 // the agent knows nothing of the process. e.mu is held.
 func (e *Engine) processOfLocked(uuid string) processFacts {
-	if p := e.processes[uuid]; p != nil {
-		return *p
+	if r := e.instances[uuid]; r != nil && r.process != nil {
+		return *r.process
 	}
 	return processFacts{}
 }
@@ -62,7 +61,10 @@ func (e *Engine) setSleepLevelLocked(uuid string, level int) {
 // once its container is confirmed gone.
 func (e *Engine) forgetProcess(uuid string) {
 	e.mu.Lock()
-	delete(e.processes, uuid)
+	if r := e.instances[uuid]; r != nil {
+		r.process = nil
+		e.pruneInstanceLocked(uuid)
+	}
 	e.mu.Unlock()
 }
 

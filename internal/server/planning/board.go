@@ -17,8 +17,8 @@ type GPUOccupant struct {
 // GPUOccupants are the instances on each GPU of a node, as GPUAllocations
 // charges them, by GPU index. ClaimBytes is the instance's own claim on that
 // GPU: its memory claim, its dGPU limit and reserve, or the whole card.
-func GPUOccupants(st *store.Store, node *store.Node) map[int][]GPUOccupant {
-	if st == nil || node == nil {
+func GPUOccupants(st GPUAllocationsReader, node *store.Node) map[int][]GPUOccupant {
+	if isNilReader(st) || node == nil {
 		return map[int][]GPUOccupant{}
 	}
 	insts, _ := st.InstancesForNode(node.ID)
@@ -27,7 +27,7 @@ func GPUOccupants(st *store.Store, node *store.Node) map[int][]GPUOccupant {
 
 // occupantsOf is GPUOccupants over instances the caller already holds,
 // with the same sleeper test as allocateInstances.
-func occupantsOf(st *store.Store, node *store.Node, insts []store.Instance, residue *residues, sleeper func(*store.Instance) bool) map[int][]GPUOccupant {
+func occupantsOf(st deploymentReader, node *store.Node, insts []store.Instance, residue *residues, sleeper func(*store.Instance) bool) map[int][]GPUOccupant {
 	out := map[int][]GPUOccupant{}
 	capacity := map[int]int64{}
 	for _, gpu := range node.OwnedGPUs() {

@@ -59,7 +59,7 @@ func TestShipperReportsABrokenFollowOncePerBreak(t *testing.T) {
 	d.add(time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC), "line")
 	d.setEndNext(logReaderQuickEnds + 4)
 	n, _ := newFollowTestNode(t, d)
-	n.instanceLogs.brokenWait = 20 * time.Millisecond
+	n.logs.instanceLogs.brokenWait = 20 * time.Millisecond
 	reports := &followReports{}
 	reports.bind(n)
 	runShipper(t, n, "inst-broken")
@@ -84,7 +84,7 @@ func TestShipperReportsABrokenFollowOnceTheServerCanBeTold(t *testing.T) {
 	d.add(time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC), "line")
 	d.setEndNext(logReaderQuickEnds + 2)
 	n, _ := newFollowTestNode(t, d)
-	n.instanceLogs.brokenWait = 20 * time.Millisecond
+	n.logs.instanceLogs.brokenWait = 20 * time.Millisecond
 	reports := &followReports{refuse: true}
 	reports.bind(n)
 	runShipper(t, n, "inst-broken")
@@ -106,8 +106,8 @@ func TestShipperReportsANewBreakAfterTheFollowRecovered(t *testing.T) {
 	d.add(time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC), "line")
 	d.setEndNext(logReaderQuickEnds)
 	n, _ := newFollowTestNode(t, d)
-	n.instanceLogs.brokenWait = 20 * time.Millisecond
-	n.instanceLogs.quickEnd = 150 * time.Millisecond
+	n.logs.instanceLogs.brokenWait = 20 * time.Millisecond
+	n.logs.instanceLogs.quickEnd = 150 * time.Millisecond
 	reports := &followReports{}
 	reports.bind(n)
 	runShipper(t, n, "inst-broken")

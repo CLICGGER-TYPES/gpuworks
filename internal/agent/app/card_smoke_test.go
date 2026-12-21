@@ -32,11 +32,11 @@ func smokeNode(t *testing.T, cards []proto.GPUInfo, fail map[string]error) *Node
 	check := hostCheck(t, "nvidia")
 	answering := check
 	answering.Try = func(_ context.Context, visible string) error { return fail[visible] }
-	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
-		Cards: func(ctx context.Context) []cardsmoke.Card { return n.smokeCards(ctx, check) },
+	n.cards.smoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
+		Cards: func(ctx context.Context) []cardsmoke.Card { return n.cardWork().smokeCards(ctx, check) },
 		Try:   cardSmokeAttempt(answering),
 	})})
-	n.cardSmoke.Load().runner.RunOnce(context.Background())
+	n.cards.smoke.Load().runner.RunOnce(context.Background())
 	return n
 }
 
@@ -81,12 +81,12 @@ func TestACardNeverCheckedKeepsItsVerdict(t *testing.T) {
 	n2 := newNodeRuntime(slog.New(slog.DiscardHandler), nil, t.TempDir(), "none",
 		&gpu.FixedProber{VendorName: "nvidia", GPUs: cardsOfOneHealthyNode()}, nil)
 	check := hostCheck(t, "nvidia")
-	n2.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
-		Cards:       func(ctx context.Context) []cardsmoke.Card { return n2.smokeCards(ctx, check) },
+	n2.cards.smoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
+		Cards:       func(ctx context.Context) []cardsmoke.Card { return n2.cardWork().smokeCards(ctx, check) },
 		Try:         func(context.Context, cardsmoke.Card) error { return nil },
 		Unavailable: func() string { return "python3 is not installed" },
 	})})
-	n2.cardSmoke.Load().runner.RunOnce(context.Background())
+	n2.cards.smoke.Load().runner.RunOnce(context.Background())
 	cards = cardsOfOneHealthyNode()
 	n2.CardHealthFindings(context.Background(), cards, true)
 	for _, card := range cards {
@@ -122,7 +122,7 @@ func TestOnlyTheNodesOwnNamedCardsAreAsked(t *testing.T) {
 			{Index: -1, Vendor: "nvidia", PCIeBDF: "0000:1a:00.0", Ownership: accelerator.CardWithoutDriver},
 			{Index: -1, Vendor: "nvidia", PCIeBDF: "0000:1c:00.0", HealthCode: accelerator.HealthDriverInitFailed},
 		}}, nil)
-	asked := n.smokeCards(context.Background(), hostCheck(t, "nvidia"))
+	asked := n.cardWork().smokeCards(context.Background(), hostCheck(t, "nvidia"))
 	if len(asked) != 1 || asked[0].Visible != "GPU-3f" || asked[0].Ident != "pci:0000:3f:00.0" {
 		t.Fatalf("cards to check = %+v, want only the node's own, named by UUID", asked)
 	}
@@ -131,7 +131,7 @@ func TestOnlyTheNodesOwnNamedCardsAreAsked(t *testing.T) {
 		&gpu.FixedProber{VendorName: "ascend", GPUs: []proto.GPUInfo{
 			{Index: 14, UUID: "ascend-14", Vendor: "ascend", PCIeBDF: "0000:95:00.0", Healthy: true},
 		}}, nil)
-	asked = ascend.smokeCards(context.Background(), hostCheck(t, "ascend"))
+	asked = ascend.cardWork().smokeCards(context.Background(), hostCheck(t, "ascend"))
 	if len(asked) != 1 || asked[0].Visible != "14" || asked[0].Ident != "pci:0000:95:00.0" {
 		t.Fatalf("Ascend cards to check = %+v, want the physical die identifier", asked)
 	}
@@ -144,8 +144,8 @@ func TestASyntheticProberIsNeverChecked(t *testing.T) {
 		&gpu.FixedProber{VendorName: "nvidia", GPUs: cardsOfOneHealthyNode()}, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	n.startCardSmoke(ctx)
-	if n.cardSmoke.Load() != nil {
+	n.cardWork().startCardSmoke(ctx)
+	if n.cards.smoke.Load() != nil {
 		t.Fatal("a synthetic prober started a real runtime check")
 	}
 }
@@ -155,28 +155,28 @@ func TestASyntheticProberIsNeverChecked(t *testing.T) {
 func TestACardServingAnInstanceIsNotChecked(t *testing.T) {
 	n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, t.TempDir(), "none",
 		&gpu.FixedProber{VendorName: "nvidia", GPUs: cardsOfOneHealthyNode()}, nil)
-	n.heldCards = func() engine.HeldCards {
+	n.cards.heldCards = func() engine.HeldCards {
 		return engine.HeldCards{Idents: []string{accelerator.CardIdent("GPU-40", "0000:40:00.0")}}
 	}
 
 	var asked []string
 	check := hostCheck(t, "nvidia")
-	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
-		Cards: func(ctx context.Context) []cardsmoke.Card { return n.smokeCards(ctx, check) },
+	n.cards.smoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
+		Cards: func(ctx context.Context) []cardsmoke.Card { return n.cardWork().smokeCards(ctx, check) },
 		Try: func(_ context.Context, card cardsmoke.Card) error {
 			asked = append(asked, card.Visible)
 			return nil
 		},
-		Busy: func(card cardsmoke.Card) bool { ours, _, _ := n.cardsInUse(); return ours[card.Ident] > 0 },
+		Busy: func(card cardsmoke.Card) bool { ours, _, _ := n.cardWork().cardsInUse(); return ours[card.Ident] > 0 },
 	})})
-	n.cardSmoke.Load().runner.RunOnce(context.Background())
+	n.cards.smoke.Load().runner.RunOnce(context.Background())
 	if len(asked) != 1 || asked[0] != "GPU-3f" {
 		t.Fatalf("checked %v, want only the idle card", asked)
 	}
 
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
 	asked = nil
-	n.cardSmoke.Load().runner.RunOnce(context.Background())
+	n.cards.smoke.Load().runner.RunOnce(context.Background())
 	if len(asked) != 2 {
 		t.Fatalf("checked %v, want both cards once nothing of ours runs", asked)
 	}
@@ -213,8 +213,8 @@ func TestCardSmokeNeverStartsForSyntheticHardware(t *testing.T) {
 		n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, t.TempDir(), "none",
 			&gpu.FixedProber{VendorName: tc.vendor, GPUs: cardsOfOneHealthyNode()}, nil)
 		ctx, cancel := context.WithCancel(context.Background())
-		n.startCardSmoke(ctx)
-		started := n.cardSmoke.Load() != nil
+		n.cardWork().startCardSmoke(ctx)
+		started := n.cards.smoke.Load() != nil
 		cancel()
 		if started != tc.want {
 			t.Errorf("%s: started = %v, want %v (%s)", tc.vendor, started, tc.want, tc.why)
@@ -235,11 +235,11 @@ func TestAscendHostRuntimeFailureDoesNotBlameTheFirstDie(t *testing.T) {
 		attempted = append(attempted, visible)
 		return &gpu.HostRuntimeUnavailableError{Reason: "the Ascend ACL runtime could not be used on this host: aclInit=100039"}
 	}
-	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
-		Cards: func(ctx context.Context) []cardsmoke.Card { return n.smokeCards(ctx, check) },
+	n.cards.smoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
+		Cards: func(ctx context.Context) []cardsmoke.Card { return n.cardWork().smokeCards(ctx, check) },
 		Try:   cardSmokeAttempt(check),
 	})})
-	n.cardSmoke.Load().runner.RunOnce(context.Background())
+	n.cards.smoke.Load().runner.RunOnce(context.Background())
 	reported := append([]proto.GPUInfo(nil), cards...)
 	n.CardHealthFindings(context.Background(), reported, true)
 
@@ -251,10 +251,10 @@ func TestAscendHostRuntimeFailureDoesNotBlameTheFirstDie(t *testing.T) {
 			t.Fatalf("card = %+v, want every die left to the vendor tool's verdict", card)
 		}
 	}
-	if got := n.cardSmoke.Load().runner.Skipped(); !strings.Contains(got, "aclInit=100039") {
+	if got := n.cards.smoke.Load().runner.Skipped(); !strings.Contains(got, "aclInit=100039") {
 		t.Fatalf("skipped = %q, want the reason no die could be checked", got)
 	}
-	if outcomes := n.cardSmoke.Load().runner.Outcomes(); len(outcomes) != 0 {
+	if outcomes := n.cards.smoke.Load().runner.Outcomes(); len(outcomes) != 0 {
 		t.Fatalf("outcomes = %+v, want nothing recorded against a die", outcomes)
 	}
 }
@@ -269,8 +269,8 @@ func TestAFailedInstanceMakesItsCardsAnswer(t *testing.T) {
 		&gpu.FixedProber{VendorName: "nvidia", GPUs: cards}, nil)
 	bad := accelerator.CardIdent("GPU-40", "0000:40:00.0")
 	// Held for the instance, as the agent holds a card it placed work on.
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{Idents: []string{bad}} }
-	n.instanceCardIdents = func(uuid string) ([]string, engine.HeldCards) {
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{Idents: []string{bad}} }
+	n.cards.instanceCardIdents = func(uuid string) ([]string, engine.HeldCards) {
 		if uuid == "inst-1" {
 			return []string{bad}, engine.HeldCards{}
 		}
@@ -284,28 +284,28 @@ func TestAFailedInstanceMakesItsCardsAnswer(t *testing.T) {
 		}
 		return nil
 	}
-	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
-		Cards:    func(ctx context.Context) []cardsmoke.Card { return n.smokeCards(ctx, check) },
+	n.cards.smoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
+		Cards:    func(ctx context.Context) []cardsmoke.Card { return n.cardWork().smokeCards(ctx, check) },
 		Try:      cardSmokeAttempt(answering),
-		Busy:     func(card cardsmoke.Card) bool { ours, _, _ := n.cardsInUse(); return ours[card.Ident] > 0 },
+		Busy:     func(card cardsmoke.Card) bool { ours, _, _ := n.cardWork().cardsInUse(); return ours[card.Ident] > 0 },
 		Interval: time.Hour,
 	}), ctx: context.Background()})
 
 	// The schedule leaves the held card alone, so nothing is known about it.
-	n.cardSmoke.Load().runner.RunOnce(context.Background())
-	if _, asked := n.cardSmoke.Load().runner.Outcomes()[bad]; asked {
+	n.cards.smoke.Load().runner.RunOnce(context.Background())
+	if _, asked := n.cards.smoke.Load().runner.Outcomes()[bad]; asked {
 		t.Fatal("a round asked a card an instance holds")
 	}
 
-	n.reportInstance(proto.InstanceStatus{UUID: "inst-1", State: proto.InstFailed, Message: "container exited (code 1)"})
+	n.link.reportInstance(n.log, n.logWork(), n.cardWork().recheckCardsAfterStartFailure, proto.InstanceStatus{UUID: "inst-1", State: proto.InstFailed, Message: "container exited (code 1)"})
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		outcome, ok := n.cardSmoke.Load().runner.Outcomes()[bad]
+		outcome, ok := n.cards.smoke.Load().runner.Outcomes()[bad]
 		if ok && !outcome.OK {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the card the instance failed on was never asked: %+v", n.cardSmoke.Load().runner.Outcomes())
+			t.Fatalf("the card the instance failed on was never asked: %+v", n.cards.smoke.Load().runner.Outcomes())
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

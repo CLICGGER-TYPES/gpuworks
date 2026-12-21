@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -18,8 +19,23 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/provision"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/recovery/recmodel"
 )
+
+// Store is the narrow persistence slice used by out-of-band SSH recovery.
+type Store interface {
+	NodesNeedingRecovery() ([]recmodel.Node, error)
+	NodeByUUID(uuid string) (*recmodel.Node, error)
+	ClearNodeRecovery(uuid string) error
+	ClaimNodeRecoveryRound(uuid string, attempts int, lastProbeAt *time.Time, now time.Time) (bool, error)
+	SetNodeRecoveryPhase(uuid, phase string, attempts int, lastProbeAt *time.Time, failure recmodel.RecoveryError) error
+	GetNodeSSHCredential(uuid string) (recmodel.SSHCredential, recmodel.SSHSecrets, error)
+	SetNodeSSHCredential(uuid, host string, port int, user string, secrets recmodel.SSHSecrets) error
+	SetNodeServerDialAddress(uuid, address string) error
+	ProviderInstanceForNode(nodeID uint) (*recmodel.ProviderInstance, error)
+	PlatformSSHKey() (recmodel.PlatformSSHKey, string, error)
+	IsStaleSchedulingGeneration(err error) bool
+}
 
 type Config struct {
 	Enabled           bool
@@ -80,8 +96,8 @@ func (o *Outcome) skip(code, reason string) {
 }
 
 type Recoverer struct {
-	store        *store.Store
-	apiStore     *store.Store
+	store        Store
+	apiStore     Store
 	hub          Hub
 	providers    ProviderSyncer
 	apiProviders ProviderSyncer
@@ -101,7 +117,7 @@ type Recoverer struct {
 	syncs syncCache
 }
 
-func New(st *store.Store, hub Hub, providers ProviderSyncer, provisioner Provisioner, log *slog.Logger, cfg Config) *Recoverer {
+func New(st Store, hub Hub, providers ProviderSyncer, provisioner Provisioner, log *slog.Logger, cfg Config) *Recoverer {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -121,20 +137,31 @@ func New(st *store.Store, hub Hub, providers ProviderSyncer, provisioner Provisi
 		cfg.MaxConcurrent = 4
 	}
 	return &Recoverer{
-		store: st, hub: hub, providers: providers, provisioner: provisioner,
+		store: normalizeStore(st), hub: hub, providers: providers, provisioner: provisioner,
 		log: log, cfg: cfg, inFlight: map[string]bool{}, sem: make(chan struct{}, cfg.MaxConcurrent), now: time.Now,
 	}
 }
 
+func normalizeStore(st Store) Store {
+	if st == nil {
+		return nil
+	}
+	v := reflect.ValueOf(st)
+	if v.Kind() == reflect.Ptr && v.IsNil() {
+		return nil
+	}
+	return st
+}
+
 // WithAPI binds operator-triggered manual recovery (Trigger) to the member's
 // own store and provider service rather than the leader worker's term view.
-func (r *Recoverer) WithAPI(st *store.Store, providers ProviderSyncer) *Recoverer {
-	r.apiStore = st
+func (r *Recoverer) WithAPI(st Store, providers ProviderSyncer) *Recoverer {
+	r.apiStore = normalizeStore(st)
 	r.apiProviders = providers
 	return r
 }
 
-func (r *Recoverer) operatorStore() *store.Store {
+func (r *Recoverer) operatorStore() Store {
 	if r.apiStore != nil {
 		return r.apiStore
 	}
@@ -236,13 +263,13 @@ func (r *Recoverer) end(uuid string) {
 	r.mu.Unlock()
 }
 
-func (r *Recoverer) recoverNode(ctx context.Context, node *store.Node, force bool) (Outcome, error) {
+func (r *Recoverer) recoverNode(ctx context.Context, node *recmodel.Node, force bool) (Outcome, error) {
 	return r.recoverNodeOn(ctx, r.store, r.providers, node, force)
 }
 
-func (r *Recoverer) recoverNodeOn(ctx context.Context, st *store.Store, providers ProviderSyncer, node *store.Node, force bool) (Outcome, error) {
+func (r *Recoverer) recoverNodeOn(ctx context.Context, st Store, providers ProviderSyncer, node *recmodel.Node, force bool) (Outcome, error) {
 	out := Outcome{NodeUUID: node.UUID}
-	if r.hub != nil && r.hub.Online(node.UUID) || node.State == store.NodeStateOnline {
+	if r.hub != nil && r.hub.Online(node.UUID) || node.State == recmodel.NodeStateOnline {
 		_ = st.ClearNodeRecovery(node.UUID)
 		out.skip(messages.RecoverySkippedOnline, "node is online")
 		out.Recovered = true
@@ -252,8 +279,8 @@ func (r *Recoverer) recoverNodeOn(ctx context.Context, st *store.Store, provider
 		out.skip(messages.RecoverySkippedNeverConnected, "node has never connected")
 		return out, nil
 	}
-	if node.RecoveryPhase == store.RecoveryPhaseStopped {
-		out.skip(messages.RecoverySkippedStopped, store.RecoveryStoppedProviderInstanceGone)
+	if node.RecoveryPhase == recmodel.PhaseStopped {
+		out.skip(messages.RecoverySkippedStopped, recmodel.StoppedProviderInstanceGone)
 		return out, nil
 	}
 	if !node.HasSSHCredential {
@@ -291,11 +318,11 @@ func (r *Recoverer) recoverNodeOn(ctx context.Context, st *store.Store, provider
 		if err != nil {
 			r.log.Warn("provider instance recovery check failed", "node", node.UUID, "err", err)
 		} else if stopped {
-			gone := store.RecoveryError{Code: messages.ErrorRecoveryProviderInstanceGone, Message: store.RecoveryStoppedProviderInstanceGone}
-			if err := st.SetNodeRecoveryPhase(node.UUID, store.RecoveryPhaseStopped, node.RecoveryAttempts, node.LastProbeAt, gone); err != nil {
+			gone := recmodel.RecoveryError{Code: messages.ErrorRecoveryProviderInstanceGone, Message: recmodel.StoppedProviderInstanceGone}
+			if err := st.SetNodeRecoveryPhase(node.UUID, recmodel.PhaseStopped, node.RecoveryAttempts, node.LastProbeAt, gone); err != nil {
 				return out, err
 			}
-			out.Action, out.Phase, out.SkippedCode, out.SkippedReason = "stopped", store.RecoveryPhaseStopped, messages.RecoverySkippedStopped, store.RecoveryStoppedProviderInstanceGone
+			out.Action, out.Phase, out.SkippedCode, out.SkippedReason = "stopped", recmodel.PhaseStopped, messages.RecoverySkippedStopped, recmodel.StoppedProviderInstanceGone
 			return out, nil
 		}
 	}
@@ -325,19 +352,19 @@ func (r *Recoverer) recoverNodeOn(ctx context.Context, st *store.Store, provider
 		out.skip(messages.RecoverySkippedInProgress, "another recovery round claimed the node")
 		return out, nil
 	}
-	out.Action, out.Phase = "probe", store.RecoveryPhaseProbing
+	out.Action, out.Phase = "probe", recmodel.PhaseProbing
 	out.Probe = r.provisioner.Probe(ctx, probeReq)
 	if !out.Probe.Reachable {
-		return r.failOn(st, &out, node, store.RecoveryPhaseUnreachable, errorFailure(out.Probe.Err, messages.ErrorSSHUnreachable, probeMessage(out.Probe, "SSH is unreachable")))
+		return r.failOn(st, &out, node, recmodel.PhaseUnreachable, errorFailure(out.Probe.Err, messages.ErrorSSHUnreachable, probeMessage(out.Probe, "SSH is unreachable")))
 	}
 	if out.Probe.Err != nil {
-		return r.failOn(st, &out, node, store.RecoveryPhaseProbing, errorFailure(out.Probe.Err, messages.ErrorRecoveryStepFailed, probeMessage(out.Probe, "SSH probe failed")))
+		return r.failOn(st, &out, node, recmodel.PhaseProbing, errorFailure(out.Probe.Err, messages.ErrorRecoveryStepFailed, probeMessage(out.Probe, "SSH probe failed")))
 	}
 	if out.Probe.ForeignServerURL != "" {
 		// Another server's install replaced the shared unit. Restarting it
 		// cannot bring this node back and reinstalling would take the host
 		// away from that server, so leave the choice to an operator.
-		return r.failOn(st, &out, node, store.RecoveryPhaseProbing, store.RecoveryError{
+		return r.failOn(st, &out, node, recmodel.PhaseProbing, recmodel.RecoveryError{
 			Code:    messages.ErrorAgentInstallForeignServer,
 			Message: "gpuworks-agent unit on the host is installed for another server (" + out.Probe.ForeignServerURL + "); stop that unit or reinstall the agent for this server",
 		})
@@ -357,19 +384,19 @@ func (r *Recoverer) recoverNodeOn(ctx context.Context, st *store.Store, provider
 			out.Recovered, out.Phase = true, ""
 			return out, st.ClearNodeRecovery(node.UUID)
 		}
-		return r.failOn(st, &out, node, store.RecoveryPhaseProbing, store.RecoveryError{Code: messages.ErrorRecoveryAgentNotConnected, Message: message})
+		return r.failOn(st, &out, node, recmodel.PhaseProbing, recmodel.RecoveryError{Code: messages.ErrorRecoveryAgentNotConnected, Message: message})
 	}
 
-	if err := st.SetNodeRecoveryPhase(node.UUID, store.RecoveryPhaseRestarting, node.RecoveryAttempts, &now, store.RecoveryError{}); err != nil {
+	if err := st.SetNodeRecoveryPhase(node.UUID, recmodel.PhaseRestarting, node.RecoveryAttempts, &now, recmodel.RecoveryError{}); err != nil {
 		return out, err
 	}
-	out.Action, out.Phase = "restart", store.RecoveryPhaseRestarting
+	out.Action, out.Phase = "restart", recmodel.PhaseRestarting
 	restartErr := r.provisioner.RestartAgent(ctx, probeReq)
 	if restartErr == nil {
-		if err := st.SetNodeRecoveryPhase(node.UUID, store.RecoveryPhaseReconnecting, node.RecoveryAttempts, &now, store.RecoveryError{}); err != nil {
+		if err := st.SetNodeRecoveryPhase(node.UUID, recmodel.PhaseReconnecting, node.RecoveryAttempts, &now, recmodel.RecoveryError{}); err != nil {
 			return out, err
 		}
-		out.Phase = store.RecoveryPhaseReconnecting
+		out.Phase = recmodel.PhaseReconnecting
 		if r.waitOnline(ctx, node.UUID) {
 			_ = st.ClearNodeRecovery(node.UUID)
 			out.Recovered = true
@@ -377,15 +404,15 @@ func (r *Recoverer) recoverNodeOn(ctx context.Context, st *store.Store, provider
 		}
 	}
 
-	var restartFailure store.RecoveryError
+	var restartFailure recmodel.RecoveryError
 	if restartErr != nil {
 		restartFailure = errorFailure(restartErr, messages.ErrorRecoveryStepFailed, restartErr.Error())
 	}
-	if err := st.SetNodeRecoveryPhase(node.UUID, store.RecoveryPhaseReinstalling, node.RecoveryAttempts, &now, restartFailure); err != nil {
+	if err := st.SetNodeRecoveryPhase(node.UUID, recmodel.PhaseReinstalling, node.RecoveryAttempts, &now, restartFailure); err != nil {
 		return out, err
 	}
-	out.Action, out.Phase = "reinstall", store.RecoveryPhaseReinstalling
-	installPhase := store.RecoveryPhaseReinstalling
+	out.Action, out.Phase = "reinstall", recmodel.PhaseReinstalling
+	installPhase := recmodel.PhaseReinstalling
 	installReq := provision.SSHInstallRequest{
 		Target: net.JoinHostPort(credential.Host, fmt.Sprint(credential.Port)), User: credential.User, Port: credential.Port,
 		ServerURL: node.ServerURL, Token: node.Token, ConnectMode: node.ConnectMode,
@@ -395,14 +422,14 @@ func (r *Recoverer) recoverNodeOn(ctx context.Context, st *store.Store, provider
 		OnPhase: func(phase string) error {
 			installPhase = phase
 			out.Phase = phase
-			return st.SetNodeRecoveryPhase(node.UUID, phase, node.RecoveryAttempts, &now, store.RecoveryError{})
+			return st.SetNodeRecoveryPhase(node.UUID, phase, node.RecoveryAttempts, &now, recmodel.RecoveryError{})
 		},
 		SSHAuth: sshAuth,
 	}
 	_, installErr := r.provisioner.InstallSSH(ctx, installReq)
 	if installErr == nil {
-		installPhase = store.RecoveryPhaseReconnecting
-		if err := st.SetNodeRecoveryPhase(node.UUID, installPhase, node.RecoveryAttempts, &now, store.RecoveryError{}); err != nil {
+		installPhase = recmodel.PhaseReconnecting
+		if err := st.SetNodeRecoveryPhase(node.UUID, installPhase, node.RecoveryAttempts, &now, recmodel.RecoveryError{}); err != nil {
 			return out, err
 		}
 		out.Phase = installPhase
@@ -412,7 +439,7 @@ func (r *Recoverer) recoverNodeOn(ctx context.Context, st *store.Store, provider
 			return out, nil
 		}
 	}
-	failure := store.RecoveryError{Code: messages.ErrorRecoveryNoReconnect, Message: "agent did not reconnect after reinstall"}
+	failure := recmodel.RecoveryError{Code: messages.ErrorRecoveryNoReconnect, Message: "agent did not reconnect after reinstall"}
 	if installErr != nil {
 		failure = errorFailure(installErr, messages.ErrorRecoveryStepFailed, installErr.Error())
 	}
@@ -423,7 +450,7 @@ func (r *Recoverer) recoverNodeOn(ctx context.Context, st *store.Store, provider
 }
 
 // failOn records a failed round on the node and in out.
-func (r *Recoverer) failOn(st *store.Store, out *Outcome, node *store.Node, phase string, failure store.RecoveryError) (Outcome, error) {
+func (r *Recoverer) failOn(st Store, out *Outcome, node *recmodel.Node, phase string, failure recmodel.RecoveryError) (Outcome, error) {
 	recorded, err := r.recordFailureOn(st, node, phase, r.now(), failure)
 	if err != nil {
 		return *out, err
@@ -432,17 +459,17 @@ func (r *Recoverer) failOn(st *store.Store, out *Outcome, node *store.Node, phas
 	return *out, nil
 }
 
-func (r *Recoverer) recordFailureOn(st *store.Store, node *store.Node, phase string, probeAt time.Time, failure store.RecoveryError) (string, error) {
+func (r *Recoverer) recordFailureOn(st Store, node *recmodel.Node, phase string, probeAt time.Time, failure recmodel.RecoveryError) (string, error) {
 	previousPhase := node.RecoveryPhase
-	if phase == store.RecoveryPhaseProbing {
-		phase = store.RecoveryPhaseProbeFailed
-		if previousPhase == store.RecoveryPhaseProbing && node.LastRecoveryError != "" {
-			previousPhase = store.RecoveryPhaseProbeFailed
+	if phase == recmodel.PhaseProbing {
+		phase = recmodel.PhaseProbeFailed
+		if previousPhase == recmodel.PhaseProbing && node.LastRecoveryError != "" {
+			previousPhase = recmodel.PhaseProbeFailed
 		}
 	}
 	if previousPhase == phase && node.RecoveryAttempts >= 1 {
-		blocked := store.RecoveryError{Code: failure.Code, Message: phase + ": " + failure.Message}
-		return store.RecoveryPhaseBlocked, st.SetNodeRecoveryPhase(node.UUID, store.RecoveryPhaseBlocked, node.RecoveryAttempts+1, &probeAt, blocked)
+		blocked := recmodel.RecoveryError{Code: failure.Code, Message: phase + ": " + failure.Message}
+		return recmodel.PhaseBlocked, st.SetNodeRecoveryPhase(node.UUID, recmodel.PhaseBlocked, node.RecoveryAttempts+1, &probeAt, blocked)
 	}
 	return phase, st.SetNodeRecoveryPhase(node.UUID, phase, node.RecoveryAttempts+1, &probeAt, failure)
 }
@@ -450,12 +477,12 @@ func (r *Recoverer) recordFailureOn(st *store.Store, node *store.Node, phase str
 // errorFailure is the recorded failure for err: the code the SSH or install
 // step that failed named (provision.FailureCode), or fallback when none did,
 // with message as its text.
-func errorFailure(err error, fallback, message string) store.RecoveryError {
+func errorFailure(err error, fallback, message string) recmodel.RecoveryError {
 	code, ok := provision.FailureCode(err)
 	if !ok {
 		code = fallback
 	}
-	return store.RecoveryError{Code: code, Message: message}
+	return recmodel.RecoveryError{Code: code, Message: message}
 }
 
 func (r *Recoverer) waitOnline(ctx context.Context, uuid string) bool {
@@ -483,12 +510,12 @@ func (r *Recoverer) waitOnline(ctx context.Context, uuid string) bool {
 	}
 }
 
-func (r *Recoverer) providerInstanceDestroyedOn(ctx context.Context, st *store.Store, providers ProviderSyncer, node *store.Node, bypassErrCache bool) (bool, error) {
+func (r *Recoverer) providerInstanceDestroyedOn(ctx context.Context, st Store, providers ProviderSyncer, node *recmodel.Node, bypassErrCache bool) (bool, error) {
 	if providers == nil {
 		return false, nil
 	}
 	linked, err := st.ProviderInstanceForNode(node.ID)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, recmodel.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
@@ -517,7 +544,7 @@ func probeMessage(result provision.ProbeResult, fallback string) string {
 }
 
 // platformKeyOn loads the server's SSH key, or nil when there is none.
-func (r *Recoverer) platformKeyOn(st *store.Store) *provision.PlatformKey {
+func (r *Recoverer) platformKeyOn(st Store) *provision.PlatformKey {
 	row, pem, err := st.PlatformSSHKey()
 	if err != nil {
 		return nil
@@ -531,7 +558,7 @@ func (r *Recoverer) platformKeyOn(st *store.Store) *provision.PlatformKey {
 // installed with is not recorded, and that is known to start — unless the
 // agent picked that runtime itself as a fallback: pinning it would keep the
 // node there after the runtime it passed over can serve again.
-func restartRuntimeDriver(node *store.Node) string {
+func restartRuntimeDriver(node *recmodel.Node) string {
 	switch preference := strings.ToLower(strings.TrimSpace(node.RuntimePreference)); {
 	case preference == proto.RuntimePreferenceAuto:
 		return ""

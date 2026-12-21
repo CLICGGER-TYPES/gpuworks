@@ -43,8 +43,8 @@ type HeldBy struct {
 // shares, and one that shares only when a holder does not yield to it (else
 // launchYield has it). Holders' policies come from the cached sharing
 // deployments; only the names of the ones that never yield are read, by id.
-func launchHeld(st *store.Store, node *store.Node, insts []store.Instance, launching uint, policy string, req scheduler.Request, dtypeOK bool, dtypeReason string, view ledgerView) *LaunchHeld {
-	if st == nil {
+func launchHeld(st launchHeldReader, node *store.Node, insts []store.Instance, launching uint, policy string, req scheduler.Request, dtypeOK bool, dtypeReason string, view ledgerView) *LaunchHeld {
+	if isNilReader(st) {
 		return nil
 	}
 	if policy == "" {

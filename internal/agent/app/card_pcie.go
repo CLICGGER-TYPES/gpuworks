@@ -78,9 +78,9 @@ type finding struct {
 // them by card identity. busy are the cards whose link speed may be judged;
 // passedSince reports whether a runtime check has passed on a card after the
 // given time.
-func (n *NodeRuntime) applyPCIeFindings(gpus []proto.GPUInfo, busy map[string]bool, passedSince func(ident string, t time.Time) bool) map[string]pcieCardFindings {
+func (c *nodeCards) applyPCIeFindings(gpus []proto.GPUInfo, busy map[string]bool, passedSince func(ident string, t time.Time) bool) map[string]pcieCardFindings {
 	found := map[string]pcieCardFindings{}
-	w := &n.pcie
+	w := &c.pcie
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.init()
@@ -219,12 +219,12 @@ func (w *pcieWatch) aerFinding(ident, bdf string, now time.Time, passedSince fun
 
 // cardsBusy are the cards one of this node's instances uses and that are not
 // asleep: the ones whose link speed means something.
-func (n *NodeRuntime) cardsBusy() map[string]bool {
-	ours, _, known := n.cardsInUse()
+func (c *nodeCards) cardsBusy() map[string]bool {
+	ours, _, known := c.cardsInUse()
 	if !known {
 		return nil
 	}
-	sleeping := n.sleepingCardPIDs()
+	sleeping := c.sleepingCardPIDs()
 	busy := make(map[string]bool, len(ours))
 	for ident := range ours {
 		if _, asleep := sleeping[ident]; !asleep {
@@ -236,8 +236,8 @@ func (n *NodeRuntime) cardsBusy() map[string]bool {
 
 // runtimeCheckPassedSince reports whether the runtime check passed on the
 // card after t.
-func (n *NodeRuntime) runtimeCheckPassedSince(ident string, t time.Time) bool {
-	smoke := n.cardSmoke.Load()
+func (c *nodeCards) runtimeCheckPassedSince(ident string, t time.Time) bool {
+	smoke := c.smoke.Load()
 	if smoke == nil {
 		return false
 	}
@@ -265,10 +265,10 @@ func (w *pcieWatch) held(ident string, now time.Time, passedSince func(string, t
 // applyHeldHardwareFindings adds to the cards what this agent's own hardware
 // watches (PCIe, NVLink, Xid) hold now, without a new reading. Doctor uses
 // it, so a card the reports call degraded is never shown healthy there.
-func (n *NodeRuntime) applyHeldHardwareFindings(gpus []proto.GPUInfo) {
+func (c *nodeCards) applyHeldHardwareFindings(gpus []proto.GPUInfo) {
 	now := time.Now()
-	if n.pcie.now != nil {
-		now = n.pcie.now()
+	if c.pcie.now != nil {
+		now = c.pcie.now()
 	}
 	for i := range gpus {
 		card := &gpus[i]
@@ -276,15 +276,15 @@ func (n *NodeRuntime) applyHeldHardwareFindings(gpus []proto.GPUInfo) {
 		if ident == "" || !accelerator.CardUsable(card.Ownership) {
 			continue
 		}
-		code, evidence := n.pcie.held(ident, now, n.runtimeCheckPassedSince)
-		n.nvlink.mu.Lock()
-		if ev, down := n.nvlink.down[ident]; down && accelerator.MostSevereHealth(code, accelerator.HealthNVLinkDown) == accelerator.HealthNVLinkDown {
+		code, evidence := c.pcie.held(ident, now, c.runtimeCheckPassedSince)
+		c.nvlink.mu.Lock()
+		if ev, down := c.nvlink.down[ident]; down && accelerator.MostSevereHealth(code, accelerator.HealthNVLinkDown) == accelerator.HealthNVLinkDown {
 			code, evidence = accelerator.HealthNVLinkDown, ev
 		}
-		n.nvlink.mu.Unlock()
+		c.nvlink.mu.Unlock()
 		if code != "" && accelerator.MostSevereHealth(card.HealthCode, code) == code {
 			gpu.SetCardFinding(card, code, evidence)
 		}
 	}
-	n.applyXidFindings(gpus, n.runtimeCheckPassedSince)
+	c.applyXidFindings(gpus, c.runtimeCheckPassedSince)
 }

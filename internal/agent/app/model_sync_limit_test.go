@@ -66,8 +66,7 @@ func TestModelArchiveFits(t *testing.T) {
 // go test ./internal/agent/app -run '^TestModelSyncListenRefusesModelAboveTransferLimit$' -count=1
 func TestModelSyncListenRefusesModelAboveTransferLimit(t *testing.T) {
 	node := &NodeRuntime{
-		log: slog.New(slog.NewTextHandler(io.Discard, nil)), modelsDir: t.TempDir(),
-		modelSyncs: map[string]*activeModelSync{}, progress: newProgressGate(),
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)), shared: nodeShared{modelsDir: t.TempDir()}, link: nodeLink{progress: newProgressGate()},
 	}
 	var statuses []proto.ModelFileStatus
 	node.Bind(func(kind string, data any) error {
@@ -76,7 +75,7 @@ func TestModelSyncListenRefusesModelAboveTransferLimit(t *testing.T) {
 		}
 		return nil
 	})
-	_, err := node.rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{
+	_, err := node.modelWork().rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{
 		Key: "1", TransferID: "too-large", TargetPath: "model", Token: "secret", BindIP: "127.0.0.1",
 		ExpectedFileBytes: modelArchiveHardLimit,
 	}))
@@ -85,7 +84,7 @@ func TestModelSyncListenRefusesModelAboveTransferLimit(t *testing.T) {
 	}
 	// Refused before listening: no receiver is registered and the model file
 	// never enters syncing.
-	if len(node.modelSyncs) != 0 || len(statuses) != 0 {
-		t.Fatalf("refused listen left syncs=%v statuses=%+v", node.modelSyncs, statuses)
+	if len(node.modelWork().modelSyncs) != 0 || len(statuses) != 0 {
+		t.Fatalf("refused listen left syncs=%v statuses=%+v", node.modelWork().modelSyncs, statuses)
 	}
 }

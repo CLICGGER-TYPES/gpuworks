@@ -30,8 +30,8 @@ type storageAdmission struct {
 // fill. A shared storage that lacks the model is not refused here - a create
 // that downloads into it is previewed before the download starts; the
 // controller reports it.
-func admitStorage(st *store.Store, in Input, primaryBytes, componentBytes int64) storageAdmission {
-	if st == nil || in.Node == nil {
+func admitStorage(st storageAdmissionReader, in Input, primaryBytes, componentBytes int64) storageAdmission {
+	if isNilReader(st) || in.Node == nil {
 		return storageAdmission{NeedBytes: modelDiskNeed(st, in.storageModel(), in.Node, 0, primaryBytes) + componentDiskNeed(st, in.Node, 0, componentBytes, in.ComponentArtifacts)}
 	}
 	type modelNeed struct {
@@ -139,7 +139,7 @@ func CacheRefusal(storage *store.Storage, node *store.Node, plan modelcache.Resu
 // CachePlan decides what an nfs_cache storage evicts on a node to make room
 // for needBytes more. The scheduler's admission and the controller's eviction
 // both call it, so what one admits the other can make room for.
-func CachePlan(st *store.Store, storage *store.Storage, eff store.EffectiveStorage, node *store.Node, needBytes int64) (modelcache.Result, error) {
+func CachePlan(st CachePlanReader, storage *store.Storage, eff store.EffectiveStorage, node *store.Node, needBytes int64) (modelcache.Result, error) {
 	entries, err := st.NodeCacheEntries(storage.ID, node.ID)
 	if err != nil {
 		return modelcache.Result{}, err

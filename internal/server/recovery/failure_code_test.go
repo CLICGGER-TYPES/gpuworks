@@ -88,7 +88,7 @@ func TestRecoveryRecordsTheCodeOfARealSSHFailure(t *testing.T) {
 			installer.Timeout = 300 * time.Millisecond
 			r.provisioner = realProbeProvisioner{fakeProvisioner: fake, installer: installer, port: tc.port(t)}
 			node := newOfflineNode(t, st, true)
-			outcome, err := r.recoverNode(context.Background(), node, false)
+			outcome, err := r.recoverStoreNode(context.Background(), node, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -121,7 +121,7 @@ func TestRecoveryErrorWithoutACodeFromAnOlderServer(t *testing.T) {
 		t.Fatalf("old row = %q / %q (%v)", old.LastRecoveryCode, old.LastRecoveryError, err)
 	}
 	r.provisioner = realProbeProvisioner{fakeProvisioner: fake, installer: provision.NewSSHInstaller(nil), port: closedPort(t)}
-	if _, err := r.recoverNode(context.Background(), old, true); err != nil {
+	if _, err := r.recoverStoreNode(context.Background(), old, true); err != nil {
 		t.Fatal(err)
 	}
 	blocked, _ := st.NodeByUUID(node.UUID)

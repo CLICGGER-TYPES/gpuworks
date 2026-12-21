@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/logstore"
 	"gpuworks.ai/gpuworks/internal/server/obsfan"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/pkg/topoparse"
 )
 
 // What an error diagnosis is seeded with: the newest lines, where a crash
@@ -219,11 +220,12 @@ func fastLinkCards(name string, nodes []uint, layouts map[uint]store.NodeCardLay
 	best, known := 0, false
 	for _, id := range nodes {
 		layout, ok := layouts[id]
-		if !ok || layout.Topology == nil {
+		topo := topoparse.ParseJSON(layout.TopoJSON)
+		if !ok || topo == nil {
 			continue
 		}
 		known = true
-		for _, clique := range layout.Topology.FastCliques {
+		for _, clique := range topo.FastCliques {
 			n := 0
 			for _, idx := range clique {
 				if layout.Names[idx] == name {
@@ -234,25 +236,22 @@ func fastLinkCards(name string, nodes []uint, layouts map[uint]store.NodeCardLay
 		}
 	}
 	if known && best < 1 {
-		best = 1
+		return 1
 	}
 	return best
 }
 
 // fitSample picks, per card model, the first layoutSample nodes that carry it.
 func fitSample(groups []store.OnlineGPUGroup) []uint {
-	perModel := map[string]int{}
-	seen := map[uint]bool{}
+	perModel, seen := map[string]int{}, map[uint]bool{}
 	var ids []uint
 	for _, g := range groups {
-		key := g.Vendor + "/" + g.Name
-		if perModel[key] >= layoutSample {
-			continue
-		}
-		perModel[key]++
-		if !seen[g.NodeID] {
-			seen[g.NodeID] = true
-			ids = append(ids, g.NodeID)
+		if key := g.Vendor + "/" + g.Name; perModel[key] < layoutSample {
+			perModel[key]++
+			if !seen[g.NodeID] {
+				seen[g.NodeID] = true
+				ids = append(ids, g.NodeID)
+			}
 		}
 	}
 	return ids

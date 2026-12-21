@@ -61,7 +61,7 @@ func SplitByCards(insts []store.Instance, cards map[Card]bool) (off, on []store.
 // those sleepers keep for a request's wake against the policy, by the
 // ledger's own rule (reservedAgainst). The sleepers are read only when a
 // deployment shares cards by yield policy.
-func HeldGPUs(st *store.Store, policy string) (map[uint]map[int]bool, error) {
+func HeldGPUs(st HeldGPUsReader, policy string) (map[uint]map[int]bool, error) {
 	held, err := st.AwakeGPUHolders()
 	if err != nil {
 		return nil, err
@@ -97,8 +97,8 @@ func HeldGPUs(st *store.Store, policy string) (map[uint]map[int]bool, error) {
 // (store.Deployment.WakesOnRequest, per instance): no request wakes it, and
 // the wake that does (an operator's, a schedule's) waits for room or makes
 // it. Nil when no deployment shares by yield policy.
-func reservedAgainst(st *store.Store, policy string) func(*store.Instance) bool {
-	if st == nil {
+func reservedAgainst(st SharingDeploymentsReader, policy string) func(*store.Instance) bool {
+	if isNilReader(st) {
 		return nil
 	}
 	sharing, err := st.SharingDeployments()

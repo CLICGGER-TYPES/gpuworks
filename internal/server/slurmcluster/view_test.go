@@ -7,16 +7,16 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/provider"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/slurmcluster/slurmmodel"
 )
 
 // fakeViewStore answers the grouped reads views make and counts them.
 type fakeViewStore struct {
-	counts    map[uint]store.SlurmNodeCounts
+	counts    map[uint]slurmmodel.NodeCounts
 	listed    map[uint]int
 	unlisted  map[uint]int
-	missing   []store.SlurmMissingNode
-	blockers  map[uint]store.SlurmDeleteBlockers
+	missing   []slurmmodel.MissingNode
+	blockers  map[uint]slurmmodel.DeleteBlockers
 	shared    map[uint]bool
 	lastSeen  map[uint]time.Time
 	calls     map[string]int
@@ -30,7 +30,7 @@ func (f *fakeViewStore) call(name string) {
 	f.calls[name]++
 }
 
-func (f *fakeViewStore) SlurmClusterNodeCounts() (map[uint]store.SlurmNodeCounts, error) {
+func (f *fakeViewStore) SlurmClusterNodeCounts() (map[uint]slurmmodel.NodeCounts, error) {
 	f.call("counts")
 	return f.counts, nil
 }
@@ -42,11 +42,11 @@ func (f *fakeViewStore) SlurmUnlistedNodeCounts(time.Time) (map[uint]int, error)
 	f.call("unlisted")
 	return f.unlisted, nil
 }
-func (f *fakeViewStore) SlurmMissingNodes(...uint) ([]store.SlurmMissingNode, error) {
+func (f *fakeViewStore) SlurmMissingNodes(...uint) ([]slurmmodel.MissingNode, error) {
 	f.call("missing")
 	return f.missing, nil
 }
-func (f *fakeViewStore) SlurmClusterDeleteBlockers(...uint) (map[uint]store.SlurmDeleteBlockers, error) {
+func (f *fakeViewStore) SlurmClusterDeleteBlockers(...uint) (map[uint]slurmmodel.DeleteBlockers, error) {
 	f.call("blockers")
 	return f.blockers, nil
 }
@@ -67,17 +67,17 @@ func TestViewsReadTheStoreOnceForAllEntries(t *testing.T) {
 	m, now := atClock(t)
 	seen := now.Add(-time.Hour)
 	st := &fakeViewStore{
-		counts:   map[uint]store.SlurmNodeCounts{},
+		counts:   map[uint]slurmmodel.NodeCounts{},
 		listed:   map[uint]int{},
 		lastSeen: map[uint]time.Time{3: seen},
 	}
-	var rows []store.SlurmCluster
+	var rows []slurmmodel.Cluster
 	for i := uint(1); i <= 200; i++ {
-		rows = append(rows, store.SlurmCluster{ID: i, Name: fmt.Sprint("e", i), SlurmClusterName: "c", CreatedAt: now.Add(-time.Hour)})
-		st.counts[i] = store.SlurmNodeCounts{Enrolled: 2, Online: 1}
+		rows = append(rows, slurmmodel.Cluster{ID: i, SlurmClusterName: "c", CreatedAt: now.Add(-time.Hour)})
+		st.counts[i] = slurmmodel.NodeCounts{Enrolled: 2, Online: 1}
 		st.listed[i] = 2
 	}
-	st.counts[3] = store.SlurmNodeCounts{Enrolled: 2, Online: 0}
+	st.counts[3] = slurmmodel.NodeCounts{Enrolled: 2, Online: 0}
 	views, err := m.Views(st, rows, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -104,26 +104,26 @@ func TestViewsReadTheStoreOnceForAllEntries(t *testing.T) {
 func TestViewOfAnEntry(t *testing.T) {
 	m, now := atClock(t)
 	st := &fakeViewStore{
-		counts:   map[uint]store.SlurmNodeCounts{1: {Enrolled: 1, Online: 1}, 3: {Enrolled: 1, Online: 1}},
+		counts:   map[uint]slurmmodel.NodeCounts{1: {Enrolled: 1, Online: 1}, 3: {Enrolled: 1, Online: 1}},
 		listed:   map[uint]int{1: 3},
 		unlisted: map[uint]int{1: 1},
-		blockers: map[uint]store.SlurmDeleteBlockers{1: {Online: 1}, 2: {Instances: 2}},
+		blockers: map[uint]slurmmodel.DeleteBlockers{1: {Online: 1}, 2: {Instances: 2}},
 		shared:   map[uint]bool{1: true},
-		missing: []store.SlurmMissingNode{
+		missing: []slurmmodel.MissingNode{
 			{ClusterID: 1, Name: "gpu1", State: "idle"},
 			{ClusterID: 1, Name: "gpu2", Enrolled: true, NodeUUID: "u2", State: "down", Reason: "not responding"},
 		},
 	}
 	for i := 0; i < MissingNodesLimit+5; i++ {
-		st.missing = append(st.missing, store.SlurmMissingNode{ClusterID: 3, Name: fmt.Sprint("n", i)})
+		st.missing = append(st.missing, slurmmodel.MissingNode{ClusterID: 3, Name: fmt.Sprint("n", i)})
 	}
-	rows := []store.SlurmCluster{
+	rows := []slurmmodel.Cluster{
 		{ID: 1, SlurmClusterName: "c", CreatedAt: *now},
 		{ID: 2, CreatedAt: now.Add(-time.Hour)},
 		{ID: 3, SlurmClusterName: "c", CreatedAt: *now},
 	}
 	var asked []uint
-	cloud := func(c store.SlurmCluster) *int { asked = append(asked, c.ID); return intp(0) }
+	cloud := func(c slurmmodel.Cluster) *int { asked = append(asked, c.ID); return intp(0) }
 	views, err := m.Views(st, rows, cloud)
 	if err != nil {
 		t.Fatal(err)
@@ -149,10 +149,10 @@ func TestViewOfAnEntry(t *testing.T) {
 func TestViewOfAnEntryANodeOfWhichADeploymentNames(t *testing.T) {
 	m, now := atClock(t)
 	st := &fakeViewStore{
-		counts:   map[uint]store.SlurmNodeCounts{1: {Enrolled: 2}},
-		blockers: map[uint]store.SlurmDeleteBlockers{1: {Deployments: 1}},
+		counts:   map[uint]slurmmodel.NodeCounts{1: {Enrolled: 2}},
+		blockers: map[uint]slurmmodel.DeleteBlockers{1: {Deployments: 1}},
 	}
-	views, err := m.Views(st, []store.SlurmCluster{{ID: 1, SlurmClusterName: "c", CreatedAt: *now}}, func(store.SlurmCluster) *int { return intp(0) })
+	views, err := m.Views(st, []slurmmodel.Cluster{{ID: 1, SlurmClusterName: "c", CreatedAt: *now}}, func(slurmmodel.Cluster) *int { return intp(0) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestStatesAreTheViewsStates(t *testing.T) {
 	m, now := atClock(t)
 	start := *now
 	revoked := start
-	rows := []store.SlurmCluster{
+	rows := []slurmmodel.Cluster{
 		{ID: 1, SlurmClusterName: "c", CreatedAt: start},
 		{ID: 2, RevokedAt: &revoked, CreatedAt: start},
 		{ID: 3, CreatedAt: start},
@@ -176,7 +176,7 @@ func TestStatesAreTheViewsStates(t *testing.T) {
 	*now = start.Add(provider.EnrollmentStalledAfter + 5*time.Minute)
 	m.SetupRan(4)
 	*now = now.Add(time.Minute)
-	st := &fakeViewStore{counts: map[uint]store.SlurmNodeCounts{1: {Enrolled: 1, Online: 1}}}
+	st := &fakeViewStore{counts: map[uint]slurmmodel.NodeCounts{1: {Enrolled: 1, Online: 1}}}
 	states, err := m.States(st, rows)
 	if err != nil {
 		t.Fatal(err)

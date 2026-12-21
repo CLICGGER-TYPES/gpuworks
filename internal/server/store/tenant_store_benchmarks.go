@@ -11,7 +11,6 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/rpccontext"
-	benchmeta "gpuworks.ai/gpuworks/pkg/bench"
 )
 
 // The tenant handle on benchmark runs and their points (ADR 0099 decisions
@@ -65,12 +64,6 @@ func (t *TenantStore) CreateBenchmarkRun(run *BenchmarkRun, policy BenchmarkConf
 func (t *TenantStore) CreateBenchmarkRunContext(ctx context.Context, run *BenchmarkRun, policy BenchmarkConflictPolicy) (*BenchmarkRun, error) {
 	if !policy.Valid() {
 		return nil, fmt.Errorf("unknown benchmark conflict policy %q", policy)
-	}
-	if run.DetailCapMB <= 0 {
-		run.DetailCapMB = benchmeta.DefaultDetailCapMB
-	}
-	if run.DetailCapMB > benchmeta.MaxDetailCapMB {
-		run.DetailCapMB = benchmeta.MaxDetailCapMB
 	}
 	run.TenantID = t.id
 	recorded := run.State != ""

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -33,44 +34,45 @@ func (l registryLogins) Format(f fmt.State, _ rune) { _, _ = fmt.Fprint(f, l.Str
 // setRegistryAuth replaces the registry logins. Every state sync carries the
 // whole set, so a login the server dropped stops being used at once. They live
 // in memory only.
-func (n *NodeRuntime) setRegistryAuth(auth []proto.SourceAuth) {
-	n.authMu.Lock()
-	n.registryAuth = append(registryLogins(nil), auth...)
-	n.authMu.Unlock()
+func (s *nodeShared) setRegistryAuth(auth []proto.SourceAuth) {
+	s.authMu.Lock()
+	s.registryAuth = append(registryLogins(nil), auth...)
+	s.authMu.Unlock()
 }
 
 // currentRegistryAuth is a copy for one pull or download to carry.
-func (n *NodeRuntime) currentRegistryAuth() []proto.SourceAuth {
-	n.authMu.RLock()
-	defer n.authMu.RUnlock()
-	return append([]proto.SourceAuth(nil), n.registryAuth...)
+func (s *nodeShared) currentRegistryAuth() []proto.SourceAuth {
+	s.authMu.RLock()
+	defer s.authMu.RUnlock()
+	return append([]proto.SourceAuth(nil), s.registryAuth...)
 }
 
-// newPuller builds the node's one image puller. registries is the prober its
+// initPuller builds the node's one image puller. registries is the prober its
 // pulls share; nil probes the real registries, except for an injected runtime
 // (a test), which probes none (registryprobe.Offline). The same prober is
-// the memory of failed addresses model downloads share (n.registries).
-func (n *NodeRuntime) newPuller(log *slog.Logger, injected bool, registries *registryprobe.Prober) *imagepull.Puller {
+// the memory of failed addresses model downloads share (s.registries).
+func (s *nodeShared) initPuller(log *slog.Logger, injected bool, registries *registryprobe.Prober, serverURL func() string, daemonProxy func(context.Context) (string, string, string, bool)) *imagepull.Puller {
 	switch {
 	case registries == nil && injected:
 		registries = registryprobe.Offline()
 	case registries == nil:
 		registries = registryprobe.New()
 	}
-	n.registries = registries
-	return imagepull.New(imagepull.Config{
+	s.registries = registries
+	s.puller = imagepull.New(imagepull.Config{
 		Prober:      registries,
 		Log:         log,
-		Network:     n.network,
-		Auth:        n.currentRegistryAuth,
-		DaemonProxy: n.daemonProxy,
+		Network:     func() proto.NetworkConfig { return s.network(serverURL()) },
+		Auth:        s.currentRegistryAuth,
+		DaemonProxy: daemonProxy,
 	})
+	return s.puller
 }
 
 // modelLogins are the node's logins as model requests apply them
 // (modelrepo.AuthorizationFor).
-func (n *NodeRuntime) modelLogins() []modelrepo.Login {
-	auths := n.currentRegistryAuth()
+func (s *nodeShared) modelLogins() []modelrepo.Login {
+	auths := s.currentRegistryAuth()
 	out := make([]modelrepo.Login, 0, len(auths))
 	for _, auth := range auths {
 		out = append(out, modelrepo.Login{Host: auth.Host, Username: auth.Username, Secret: auth.Secret})

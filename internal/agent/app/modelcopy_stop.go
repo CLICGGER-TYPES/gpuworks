@@ -8,13 +8,18 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 )
 
-// stopModelCopy confirms worker exit without removing resumable bytes. The
-// canceled intent stays fenced until the server supplies a new TransferID.
-func (n *NodeRuntime) stopModelCopy(ctx context.Context, raw json.RawMessage) (any, error) {
-	return n.stopModelTransfer(ctx, raw, true)
+// rpcModelDownloadStop cancels an active model download transfer.
+func (m *nodeModels) rpcModelDownloadStop(ctx context.Context, raw json.RawMessage) (any, error) {
+	return m.stopModelTransfer(ctx, raw, false)
 }
 
-func (n *NodeRuntime) stopModelTransfer(ctx context.Context, raw json.RawMessage, copyOnly bool) (any, error) {
+// rpcModelCopyStop confirms worker exit without removing resumable bytes. The
+// canceled intent stays fenced until the server supplies a new TransferID.
+func (m *nodeModels) rpcModelCopyStop(ctx context.Context, raw json.RawMessage) (any, error) {
+	return m.stopModelTransfer(ctx, raw, true)
+}
+
+func (m *nodeModels) stopModelTransfer(ctx context.Context, raw json.RawMessage, copyOnly bool) (any, error) {
 	var request proto.ModelCopyStopParams
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return nil, err
@@ -22,25 +27,25 @@ func (n *NodeRuntime) stopModelTransfer(ctx context.Context, raw json.RawMessage
 	if request.Key == "" || request.TransferID == "" {
 		return nil, errors.New("model task key and transfer ID are required")
 	}
-	n.dlMu.Lock()
-	active := n.downloading[request.Key]
+	m.dlMu.Lock()
+	active := m.downloading[request.Key]
 	if active != nil && ((copyOnly && !active.copy) || active.transferID != request.TransferID) {
-		n.dlMu.Unlock()
+		m.dlMu.Unlock()
 		return nil, errors.New("another model transfer owns this task")
 	}
 	if copyOnly {
-		if n.stoppedCopies == nil {
-			n.stoppedCopies = map[string]string{}
+		if m.stoppedCopies == nil {
+			m.stoppedCopies = map[string]string{}
 		}
-		n.stoppedCopies[request.Key] = request.TransferID
+		m.stoppedCopies[request.Key] = request.TransferID
 	} else {
-		n.fenceDownloadLocked(request.Key, request.TransferID)
+		m.fenceDownloadLocked(request.Key, request.TransferID)
 	}
 	if active != nil {
 		active.cancel()
 	}
-	n.dlMu.Unlock()
-	n.dropParkedTransfer(request.Key, request.TransferID)
+	m.dlMu.Unlock()
+	m.deps.storage().dropTransfer(request.Key, request.TransferID)
 	if active != nil {
 		select {
 		case <-active.done:
@@ -48,6 +53,6 @@ func (n *NodeRuntime) stopModelTransfer(ctx context.Context, raw json.RawMessage
 			return nil, ctx.Err()
 		}
 	}
-	n.progress.discard(modelFileProgressKey(request.Key))
+	m.deps.progress().discard(modelFileProgressKey(request.Key))
 	return proto.ModelCopyStopResult{Stopped: true}, nil
 }

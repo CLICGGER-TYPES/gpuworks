@@ -35,7 +35,7 @@ func TestConcurrentModelsRootReadsAndStateUpdatesAreRaceFree(t *testing.T) {
 				if root := n.ModelsRoot(); root == "" {
 					return
 				}
-				_ = n.resolveModelPath("model/config.json")
+				_ = n.modelWork().resolveModelPath("model/config.json")
 			}
 		}()
 	}

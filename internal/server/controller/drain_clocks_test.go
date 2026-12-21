@@ -105,7 +105,7 @@ func TestTermDrainIdleWindowHoldsDrainingInstancesUntilFullWindow(t *testing.T) 
 	c := New(nil, nil, nil)
 	c.now = func() time.Time { return now }
 	c.watchingSince = start
-	c.SetInstanceViews(WithTermDrainIdleWindow(staticDrainProbe{}, DefaultTermDrainIdleWindow), nil)
+	c.Configure(WithInstanceViews(WithTermDrainIdleWindow(staticDrainProbe{}, DefaultTermDrainIdleWindow), nil))
 
 	draining := []store.Instance{{UUID: "inst-1"}}
 	// First sight starts the clock.

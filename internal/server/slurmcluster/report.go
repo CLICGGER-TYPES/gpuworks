@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/slurmcluster/slurmmodel"
 )
 
 // An enrolled agent lists its cluster's nodes (sinfo) every report interval,
@@ -55,7 +55,7 @@ type listMemory struct {
 // ReportStore is the store as report ingestion uses it.
 type ReportStore interface {
 	SlurmListRowCount(clusterID uint) (int, error)
-	ReplaceSlurmGPUNodes(clusterID uint, nodes []store.SlurmGPUNode) (store.SlurmListChange, error)
+	ReplaceSlurmGPUNodes(clusterID uint, nodes []slurmmodel.GPUNode) (slurmmodel.ListChange, error)
 }
 
 // BadNodesError is a report whose nodes cannot be stored, and why.
@@ -130,8 +130,8 @@ func (m *Memory) Ingest(st ReportStore, cluster uint, rep proto.SlurmGPUNodeRepo
 // reportRows turns a report's entries into rows, truncating what Slurm
 // prints at the columns' sizes; a report that lists a node twice or none
 // names is refused, with why.
-func reportRows(entries []proto.SlurmGPUNodeEntry) ([]store.SlurmGPUNode, string) {
-	rows := make([]store.SlurmGPUNode, 0, len(entries))
+func reportRows(entries []proto.SlurmGPUNodeEntry) ([]slurmmodel.GPUNode, string) {
+	rows := make([]slurmmodel.GPUNode, 0, len(entries))
 	seen := make(map[string]bool, len(entries))
 	for _, e := range entries {
 		name := strings.TrimSpace(e.Name)
@@ -143,10 +143,10 @@ func reportRows(entries []proto.SlurmGPUNodeEntry) ([]store.SlurmGPUNode, string
 		}
 		seen[name] = true
 		if e.ListedOnly {
-			rows = append(rows, store.SlurmGPUNode{Name: name, ListedOnly: true})
+			rows = append(rows, slurmmodel.GPUNode{Name: name, ListedOnly: true})
 			continue
 		}
-		rows = append(rows, store.SlurmGPUNode{Name: name, State: truncateBytes(strings.ToLower(strings.TrimSpace(e.State)), 32),
+		rows = append(rows, slurmmodel.GPUNode{Name: name, State: truncateBytes(strings.ToLower(strings.TrimSpace(e.State)), 32),
 			Reason: truncateBytes(strings.TrimSpace(e.Reason), 256), GPUs: max(e.GPUs, 0)})
 	}
 	return rows, ""

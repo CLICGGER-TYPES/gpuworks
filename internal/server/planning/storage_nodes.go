@@ -8,7 +8,7 @@ import (
 // OnlineStorageNodes are the online nodes on which the storage is ready to
 // read, or to write when write is set. online reports a node's agent
 // connected; nil takes every node the store names.
-func OnlineStorageNodes(st *store.Store, online func(uuid string) bool, row *store.Storage, write bool) ([]*store.Node, error) {
+func OnlineStorageNodes(st StorageNodesReader, online func(uuid string) bool, row *store.Storage, write bool) ([]*store.Node, error) {
 	ids, err := st.ReadyStorageNodes(row.ID, write)
 	if err != nil {
 		return nil, err
@@ -26,7 +26,7 @@ func OnlineStorageNodes(st *store.Store, online func(uuid string) bool, row *sto
 
 // PickStorageNode is the first of OnlineStorageNodes that accept takes (nil
 // takes any), or the product error that says none can serve the storage.
-func PickStorageNode(st *store.Store, online func(uuid string) bool, row *store.Storage, write bool, accept func(*store.Node) bool) (*store.Node, error) {
+func PickStorageNode(st StorageNodesReader, online func(uuid string) bool, row *store.Storage, write bool, accept func(*store.Node) bool) (*store.Node, error) {
 	nodes, err := OnlineStorageNodes(st, online, row, write)
 	if err != nil {
 		return nil, err

@@ -96,7 +96,7 @@ func TestNoCauseWithoutAForcedRuntimeThatFailed(t *testing.T) {
 	}
 	withEngine := newNodeRuntime(slog.New(slog.DiscardHandler), recording.New(filepath.Join(t.TempDir(), "rec.jsonl")),
 		filepath.Join(t.TempDir(), "models"), "docker", &gpu.SMIProber{}, nil)
-	if withEngine.runtimeChoice.missingRuntime().code != "" {
+	if withEngine.runtimeCtl.choice.missingRuntime().code != "" {
 		t.Fatal("a node with a runtime records one as missing")
 	}
 }
@@ -433,7 +433,7 @@ func TestAKubeNodeWithoutItsRuntimeRestartsOnceTheAPIServerAnswers(t *testing.T)
 	restarted := fastForcedRetry(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if !n.runtimeChoice.watchForced(ctx, n.log, kube.DriverName, n.stateDir, &gpu.SMIProber{}) {
+	if !n.runtimeCtl.choice.watchForced(ctx, n.log, kube.DriverName, n.stateDir, &gpu.SMIProber{}) {
 		t.Fatal("no wait started for a kube node without its runtime")
 	}
 	select {
@@ -454,12 +454,12 @@ func TestAKubeNodeWithoutItsRuntimeRestartsOnceTheAPIServerAnswers(t *testing.T)
 	}
 
 	none := newForcedNode(t, "none")
-	if none.runtimeChoice.watchForced(ctx, none.log, "none", none.stateDir, &gpu.SMIProber{}) {
+	if none.runtimeCtl.choice.watchForced(ctx, none.log, "none", none.stateDir, &gpu.SMIProber{}) {
 		t.Fatal("a --driver=none node waits for a runtime")
 	}
 	withEngine := newNodeRuntime(slog.New(slog.DiscardHandler), runtime.Driver(recording.New(filepath.Join(t.TempDir(), "rec.jsonl"))),
 		filepath.Join(t.TempDir(), "models"), kube.DriverName, &gpu.SMIProber{}, nil)
-	if withEngine.runtimeChoice.watchForced(ctx, withEngine.log, kube.DriverName, withEngine.stateDir, &gpu.SMIProber{}) {
+	if withEngine.runtimeCtl.choice.watchForced(ctx, withEngine.log, kube.DriverName, withEngine.stateDir, &gpu.SMIProber{}) {
 		t.Fatal("a node with a runtime waits for one")
 	}
 }

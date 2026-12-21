@@ -28,7 +28,7 @@ func TestCandidatesBridgeVendorAndSeriesCompatibilityRules(t *testing.T) {
 			t.Fatalf("upsert %s: %v", entries[i].ImageRef, err)
 		}
 	}
-	candidates, err := Candidates(st)
+	candidates, err := Candidates(st.ImageCatalogRepo())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,15 +44,15 @@ func TestCandidatesBridgeVendorAndSeriesCompatibilityRules(t *testing.T) {
 			t.Fatalf("candidate %s missing", entry.ImageRef)
 		}
 	}
-	got := Resolve(st, deploy.ImageTarget{Engine: "vllm", Vendor: "nvidia", Framework: "cuda", FrameworkVersion: "12.5", DriverVersion: "550.54.15", PlatformArch: "amd64"})
+	got := Resolve(st.ImageCatalogRepo(), deploy.ImageTarget{Engine: "vllm", Vendor: "nvidia", Framework: "cuda", FrameworkVersion: "12.5", DriverVersion: "550.54.15", PlatformArch: "amd64"})
 	if got.Image != "catalog/cuda:12.4" || got.Source != "catalog" {
 		t.Fatalf("compatible resolution = %+v", got)
 	}
-	got = Resolve(st, deploy.ImageTarget{Engine: "vllm", Vendor: "nvidia", Framework: "cuda", FrameworkVersion: "13.1", DriverVersion: "580.00", PlatformArch: "amd64"})
+	got = Resolve(st.ImageCatalogRepo(), deploy.ImageTarget{Engine: "vllm", Vendor: "nvidia", Framework: "cuda", FrameworkVersion: "13.1", DriverVersion: "580.00", PlatformArch: "amd64"})
 	if got.Image != "catalog/cuda:13.0" {
 		t.Fatalf("major-version resolution = %+v", got)
 	}
-	got = Resolve(st, deploy.ImageTarget{Engine: "vllm", Vendor: "ascend", Framework: "cann", FrameworkVersion: "8.1", PlatformArch: "arm64", Override: "catalog/cuda:12.4"})
+	got = Resolve(st.ImageCatalogRepo(), deploy.ImageTarget{Engine: "vllm", Vendor: "ascend", Framework: "cann", FrameworkVersion: "8.1", PlatformArch: "arm64", Override: "catalog/cuda:12.4"})
 	if got.Image != "catalog/cuda:12.4" || len(got.Warnings) == 0 {
 		t.Fatalf("manual incompatible override = %+v", got)
 	}

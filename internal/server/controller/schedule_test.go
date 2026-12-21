@@ -31,7 +31,7 @@ func TestPickPortSkipsReportedHostTCPListeners(t *testing.T) {
 	}
 	node.NetworkInventory = `{"interfaces":[],"rdma_ports":[],"engine_port_listeners":[30000]}`
 	c := New(st, nil, nil)
-	c.SetEnginePorts(30000, 30001)
+	c.Configure(WithEnginePorts(30000, 30001))
 	got, rejected := c.pickPort(node)
 	if rejected != nil || got != 30001 {
 		t.Fatalf("pickPort = %d, %+v; want 30001 without rejection", got, rejected)
@@ -50,7 +50,7 @@ func TestPickPortReportsExhaustedRange(t *testing.T) {
 	}
 	node.NetworkInventory = `{"interfaces":[],"rdma_ports":[],"engine_port_listeners":[30000]}`
 	c := New(st, nil, nil)
-	c.SetEnginePorts(30000, 30000)
+	c.Configure(WithEnginePorts(30000, 30000))
 	got, rejected := c.pickPort(node)
 	if got != 0 || rejected == nil || rejected.Code != scheduler.ReasonEnginePortsExhausted ||
 		rejected.Params["start"] != 30000 || rejected.Params["end"] != 30000 || rejected.Params["node"] != "port-exhausted-node" {
@@ -99,7 +99,7 @@ func TestReconcileDeploymentReportsExhaustedEnginePorts(t *testing.T) {
 	}
 	hub := &distributedTestHub{online: map[string]bool{node.UUID: true}, updates: map[string][]proto.StateUpdate{}}
 	c := New(st, hub, nil)
-	c.SetEnginePorts(30000, 30000)
+	c.Configure(WithEnginePorts(30000, 30000))
 	if err := c.reconcileDeployment(context.Background(), dep.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -706,7 +706,7 @@ func TestPickPortUsesTheNodesOwnRange(t *testing.T) {
 	}
 	node.NetworkInventory = `{"interfaces":[],"rdma_ports":[],"engine_port_listeners":[40000],"engine_port_range":{"start":40000,"end":40001}}`
 	c := New(st, nil, nil)
-	c.SetEnginePorts(30000, 30010)
+	c.Configure(WithEnginePorts(30000, 30010))
 	got, rejected := c.pickPort(node)
 	if rejected != nil || got != 40001 {
 		t.Fatalf("pickPort = %d, %+v; want 40001 from the node's own range", got, rejected)

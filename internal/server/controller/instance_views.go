@@ -15,9 +15,3 @@ type instanceViews struct {
 type RankOutput interface {
 	LastOutput(instanceUUID string, lines int) []string
 }
-
-// SetInstanceViews wires the gateway's view of in-flight work and the
-// server's ingested instance output.
-func (c *Controller) SetInstanceViews(drain DrainProbe, output RankOutput) {
-	c.views = instanceViews{drain: drain, output: output}
-}

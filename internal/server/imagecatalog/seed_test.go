@@ -56,7 +56,7 @@ func TestSyncSeedReplacesGPUStackCatalog(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	// The pre-upgrade catalog: the old seed, and nothing from the new.
 	old := oldGPUStackSeed(t)
-	if _, err := manifest.ImportOfficial(old, manifestSink{store: st}, manifest.ImportOptions{}); err != nil {
+	if _, err := manifest.ImportOfficial(old, manifestSink{store: st.ImageCatalogRepo()}, manifest.ImportOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	var oldCount int64
@@ -116,7 +116,7 @@ func TestSyncSeedReplacesGPUStackCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := SyncSeed(st)
+	result, err := SyncSeed(st.ImageCatalogRepo())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestSyncSeedReplacesGPUStackCatalog(t *testing.T) {
 	}
 
 	// A second start changes nothing but rewriting the same 25 rows.
-	again, err := SyncSeed(st)
+	again, err := SyncSeed(st.ImageCatalogRepo())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestSyncSeedKeepsOperatorSwitches(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	if _, err := SyncSeed(st); err != nil {
+	if _, err := SyncSeed(st.ImageCatalogRepo()); err != nil {
 		t.Fatal(err)
 	}
 	version, err := st.ImageByRef("gpuworks/gpuworks-runner:cuda13.0-vllm0.34.0-r1")
@@ -222,7 +222,7 @@ func TestSyncSeedKeepsOperatorSwitches(t *testing.T) {
 	if _, err := st.SetImageSeriesEnabled(version.SeriesID, false); err != nil {
 		t.Fatal(err)
 	}
-	result, err := SyncSeed(st)
+	result, err := SyncSeed(st.ImageCatalogRepo())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestSyncSeedSkipsConflicts(t *testing.T) {
 	if _, err := st.UpsertImage(&store.Image{ImageRef: "gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2", Engine: "sglang", Framework: "cuda", Source: "community", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	result, err := SyncSeed(st)
+	result, err := SyncSeed(st.ImageCatalogRepo())
 	if err != nil {
 		t.Fatal(err)
 	}

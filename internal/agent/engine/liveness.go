@@ -63,7 +63,7 @@ func (e *Engine) probeAndWatchStartup(ctx context.Context, spec proto.InstanceDe
 	}
 	e.mu.Lock()
 	if e.runtimeEpoch[spec.UUID] == epoch {
-		e.servingEpoch[spec.UUID] = epoch
+		e.instanceLocked(spec.UUID).servingEpoch = epoch
 	}
 	e.mu.Unlock()
 }
@@ -120,10 +120,15 @@ func (e *Engine) runningContainers(ctx context.Context) map[string]bool {
 func (e *Engine) servingInstances() []servingInstance {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	out := make([]servingInstance, 0, len(e.servingEpoch))
-	for uuid, epoch := range e.servingEpoch {
-		if _, desired := e.desired[uuid]; !desired || e.runtimeEpoch[uuid] != epoch {
-			delete(e.servingEpoch, uuid)
+	var out []servingInstance
+	for uuid, r := range e.instances {
+		if r.servingEpoch == 0 {
+			continue
+		}
+		epoch := r.servingEpoch
+		if !r.hasDesired || e.runtimeEpoch[uuid] != epoch {
+			r.servingEpoch = 0
+			e.pruneInstanceLocked(uuid)
 			continue
 		}
 		if spec, ok := e.watchableLocked(uuid, epoch); ok {
@@ -137,11 +142,13 @@ func (e *Engine) servingInstances() []servingInstance {
 // attempt left behind: desired running, in the same epoch, with no cleanup
 // pending and no reconcile, removal or sleep change in flight.
 func (e *Engine) watchableLocked(uuid string, epoch uint64) (proto.InstanceDesiredState, bool) {
-	spec, desired := e.desired[uuid]
-	_, cleanup := e.cleanupRequired[uuid]
-	ok := desired && spec.DesiredState == "running" && !cleanup && !e.inFlight[uuid] &&
-		e.runtimeEpoch[uuid] == epoch && e.servingEpoch[uuid] == epoch
-	return spec, ok
+	r := e.instances[uuid]
+	if r == nil {
+		return proto.InstanceDesiredState{}, false
+	}
+	ok := r.hasDesired && r.desired.DesiredState == "running" && !r.hasCleanup && !r.inFlight &&
+		e.runtimeEpoch[uuid] == epoch && r.servingEpoch == epoch
+	return r.desired, ok
 }
 
 // checkServing inspects one watched container and retires the instance when
@@ -177,13 +184,14 @@ func (e *Engine) checkServing(ctx context.Context, spec proto.InstanceDesiredSta
 		e.mu.Unlock()
 		return
 	}
-	delete(e.servingEpoch, spec.UUID)
+	r := e.instanceLocked(spec.UUID)
+	r.servingEpoch = 0
 	// An HTTP probe may still be inside its failure window; the exit decides
 	// this generation, so the probe has nothing left to watch.
 	e.cancelHealthProbeLocked(spec.UUID)
-	e.inFlight[spec.UUID] = true
+	r.inFlight = true
 	attemptCtx, cancel := context.WithCancel(ctx)
-	e.inFlightCancel[spec.UUID] = cancel
+	r.inFlightCancel = cancel
 	e.mu.Unlock()
 	// finishEnsure releases the ownership; if a removal arrived meanwhile it
 	// also reclaims the instance and acknowledges the teardown, and a desired
@@ -219,9 +227,8 @@ func (e *Engine) retireStopped(ctx context.Context, spec proto.InstanceDesiredSt
 	ended := e.endedContainerID(spec.UUID)
 	err := e.reclaimInstance(ctx, spec.UUID)
 	e.mu.Lock()
-	current, desired := e.desired[spec.UUID]
-	_, cleanup := e.cleanupRequired[spec.UUID]
-	owned := desired && current.DesiredState == "running" && !cleanup && e.runtimeEpoch[spec.UUID] == epoch
+	r := e.instances[spec.UUID]
+	owned := r != nil && r.hasDesired && r.desired.DesiredState == "running" && !r.hasCleanup && e.runtimeEpoch[spec.UUID] == epoch
 	e.mu.Unlock()
 	if !owned {
 		return

@@ -24,8 +24,8 @@ func InstanceAsleep(in *store.Instance) bool {
 // wakes the whole generation, so a follower is at the level its generation's
 // leader reports, and at none while that leader is not running or cannot be
 // found (the ledger then keeps the follower's full claim).
-func ReportedSleepLevel(st *store.Store, in *store.Instance) int {
-	if !in.Headless || in.DistGroup == "" || st == nil {
+func ReportedSleepLevel(st DeploymentInstancesReader, in *store.Instance) int {
+	if !in.Headless || in.DistGroup == "" || isNilReader(st) {
 		return in.SleepLevel
 	}
 	insts, err := st.InstancesForDeployment(in.DeploymentID)
@@ -58,16 +58,11 @@ func reportedSleepAmong(insts []store.Instance, in *store.Instance) (level int, 
 	return 0, 0
 }
 
-// deploymentInstanceReader reads a deployment's instances for reportedSleep.
-type deploymentInstanceReader interface {
-	InstancesForDeployment(deploymentID uint) ([]store.Instance, error)
-}
-
 // reportedSleep reads the reported sleep level and observed sleep order
 // generation for in, reading its deployment's instances only for a headless
 // follower.
-func reportedSleep(st deploymentInstanceReader, in *store.Instance) (level int, observedGen uint64) {
-	if !in.Headless || in.DistGroup == "" || st == nil {
+func reportedSleep(st DeploymentInstancesReader, in *store.Instance) (level int, observedGen uint64) {
+	if !in.Headless || in.DistGroup == "" || isNilReader(st) {
 		return in.SleepLevel, in.ObservedSleepGen
 	}
 	insts, err := st.InstancesForDeployment(in.DeploymentID)

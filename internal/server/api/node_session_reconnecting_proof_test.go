@@ -73,7 +73,7 @@ func TestNodeSessionReconnectingIsARefusalBeforeWork(t *testing.T) {
 		d.OpenTerminal = func(nodeUUID, _, _ string, _, _ uint16, _ int) (net.Conn, error) {
 			return nil, messages.NodeSessionReconnectingRefusal(nodeUUID)
 		}
-		d.Terminal = webterm.New(d.Store)
+		d.Terminal = webterm.New(d.Store.WebTermRepo())
 	})
 
 	// Seed an instance, a local storage, and a shared NFS storage on an

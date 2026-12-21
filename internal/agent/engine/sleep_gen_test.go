@@ -178,8 +178,8 @@ func TestReconcileSleepDoesNotAckWhenUnknownOrCanceledOrNotServing(t *testing.T)
 		ModelPath: "/nonexistent/gwks-999-model-path",
 	}
 	e.mu.Lock()
-	e.desired[failSpec.UUID] = failSpec
-	e.inFlight[failSpec.UUID] = true
+	e.setDesiredLocked(failSpec)
+	e.instanceLocked(failSpec.UUID).inFlight = true
 	e.nextRuntimeEpoch++
 	epoch := e.nextRuntimeEpoch
 	e.runtimeEpoch[failSpec.UUID] = epoch
@@ -205,7 +205,7 @@ func TestReconcileSleepDoesNotAckWhenUnknownOrCanceledOrNotServing(t *testing.T)
 	waitDeadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(waitDeadline) {
 		e.mu.Lock()
-		busy := e.inFlight[failSpec.UUID]
+		busy := e.inFlightLocked(failSpec.UUID)
 		e.mu.Unlock()
 		if !busy {
 			break

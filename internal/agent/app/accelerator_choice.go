@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -146,9 +147,13 @@ func reexecAgent() error {
 // AcceleratorVendors is every vendor whose cards are in the host, for the
 // status report (SysInfo.AcceleratorVendors).
 func (n *NodeRuntime) AcceleratorVendors() []proto.AcceleratorPresence {
-	n.accelerator.mu.Lock()
-	census := n.accelerator.census
-	n.accelerator.mu.Unlock()
+	return n.cardWork().acceleratorVendors()
+}
+
+func (c *nodeCards) acceleratorVendors() []proto.AcceleratorPresence {
+	c.accelerator.mu.Lock()
+	census := c.accelerator.census
+	c.accelerator.mu.Unlock()
 	if census == nil {
 		return nil
 	}
@@ -159,44 +164,44 @@ func (n *NodeRuntime) AcceleratorVendors() []proto.AcceleratorPresence {
 // node runs anything, and otherwise stores the choice and restarts the
 // agent to manage that vendor's cards. The same choice again does nothing.
 func (n *NodeRuntime) SetAccelerator(preference string) (string, error) {
-	return n.switchAccelerator(preference, false)
+	return n.cardWork().switchAccelerator(preference, false)
 }
 
 // applyAcceleratorPreference brings a replayed choice into effect: one that
 // differs from what this process runs with switches only while nothing
 // runs on the node, and otherwise waits for a later sync.
-func (n *NodeRuntime) applyAcceleratorPreference(preference string) {
+func (c *nodeCards) applyAcceleratorPreference(preference string) {
 	if strings.TrimSpace(preference) == "" {
 		return
 	}
-	if _, err := n.switchAccelerator(preference, true); err != nil {
-		n.log.Warn("accelerator choice could not be applied", "preference", preference, "err", err)
+	if _, err := c.switchAccelerator(preference, true); err != nil {
+		c.deps.log().Warn("accelerator choice could not be applied", "preference", preference, "err", err)
 	}
 }
 
-func (n *NodeRuntime) switchAccelerator(requested string, replay bool) (string, error) {
+func (c *nodeCards) switchAccelerator(requested string, replay bool) (string, error) {
 	preference := normalizeAcceleratorPreference(requested)
 	if preference == "" {
 		return "", fmt.Errorf("accelerator must be %s or one of nvidia, ascend, hygon, ppu (got %q)", proto.AcceleratorPreferenceAuto, requested)
 	}
-	choice := &n.accelerator
+	choice := &c.accelerator
 	choice.mu.Lock()
 	defer choice.mu.Unlock()
 	if preference == choice.preference || choice.switching {
 		choice.deferred = ""
 		return preference, nil
 	}
-	if n.engine != nil && !n.engine.Idle() {
+	if eng := c.deps.engine(); eng != nil && !eng.Idle() {
 		if !replay {
 			return "", errAcceleratorBusy
 		}
 		if choice.deferred != preference {
 			choice.deferred = preference
-			n.log.Info("accelerator choice waits until nothing runs on the node", "current", choice.preference, "chosen", preference)
+			c.deps.log().Info("accelerator choice waits until nothing runs on the node", "current", choice.preference, "chosen", preference)
 		}
 		return preference, nil
 	}
-	if err := writeAcceleratorPreference(n.stateDir, preference); err != nil {
+	if err := writeAcceleratorPreference(c.deps.stateDir(), preference); err != nil {
 		return "", fmt.Errorf("store accelerator choice: %w", err)
 	}
 	restart := choice.restart
@@ -204,10 +209,11 @@ func (n *NodeRuntime) switchAccelerator(requested string, replay bool) (string, 
 		restart = reexecAgent
 	}
 	choice.switching = true
-	n.log.Info("restarting to manage another accelerator", "from", choice.preference, "to", preference)
+	log := c.deps.log()
+	log.Info("restarting to manage another accelerator", "from", choice.preference, "to", preference)
 	time.AfterFunc(acceleratorRestartDelay, func() {
 		if err := restart(); err != nil {
-			n.log.Error("agent restart for the accelerator choice failed; it applies on the next start", "preference", preference, "err", err)
+			log.Error("agent restart for the accelerator choice failed; it applies on the next start", "preference", preference, "err", err)
 			choice.mu.Lock()
 			choice.switching = false
 			choice.mu.Unlock()
@@ -216,15 +222,15 @@ func (n *NodeRuntime) switchAccelerator(requested string, replay bool) (string, 
 	return preference, nil
 }
 
-// handleSetAcceleratorRPC is the node.set_accelerator RPC.
-func (n *NodeRuntime) handleSetAcceleratorRPC(params []byte) (any, error) {
+// rpcSetAccelerator is the node.set_accelerator RPC.
+func (c *nodeCards) rpcSetAccelerator(_ context.Context, params json.RawMessage) (any, error) {
 	var req struct {
 		Accelerator string `json:"accelerator"`
 	}
 	if err := json.Unmarshal(params, &req); err != nil {
 		return nil, fmt.Errorf("decode accelerator request: %w", err)
 	}
-	preference, err := n.SetAccelerator(req.Accelerator)
+	preference, err := c.switchAccelerator(req.Accelerator, false)
 	if err != nil {
 		return nil, err
 	}

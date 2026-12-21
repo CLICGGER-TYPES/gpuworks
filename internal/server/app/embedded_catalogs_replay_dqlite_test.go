@@ -60,7 +60,7 @@ func TestNativeClusterEmbeddedCatalogReplayFollowsUniformBuilds(t *testing.T) {
 	if err := f.stores[0].RecordEmbeddedCatalogsApplied(oldBuild); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := imagecatalog.ImportManifest(f.stores[0], []byte(onlineImageCatalog)); err != nil {
+	if _, err := imagecatalog.ImportManifest(f.stores[0].ImageCatalogRepo(), []byte(onlineImageCatalog)); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.stores[0].RecordImageCatalogImport("2026-10-11.0nl1ne00", false); err != nil {
@@ -214,7 +214,7 @@ func TestNativeClusterEmbeddedCatalogReplayFollowsUniformBuilds(t *testing.T) {
 	}
 
 	// 5. Same-build leader handover preserves an online import without writing.
-	if _, err := imagecatalog.ImportManifest(f.stores[0], []byte(onlineImageCatalog)); err != nil {
+	if _, err := imagecatalog.ImportManifest(f.stores[0].ImageCatalogRepo(), []byte(onlineImageCatalog)); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.stores[0].RecordImageCatalogImport("2026-10-11.0nl1ne00", false); err != nil {

@@ -48,7 +48,8 @@ func TestStartupContainerDisappearance(t *testing.T) {
 				if _, err := driver.Run(t.Context(), runtime.WorkloadSpec{Name: name}); err != nil {
 					t.Fatal(err)
 				}
-				e.desired[spec.UUID], e.runtimeEpoch[spec.UUID] = spec, 1
+				e.setDesiredLocked(spec)
+				e.runtimeEpoch[spec.UUID] = 1
 				preStartDir := e.preStartDir(spec.UUID)
 				if err := os.MkdirAll(preStartDir, 0755); err != nil {
 					t.Fatal(err)
@@ -108,8 +109,10 @@ func TestStartupContainerDisappearance(t *testing.T) {
 				if requests.Load() != wantRequests {
 					t.Fatalf("HTTP probes = %d, want %d; an absent container must not reach HTTP readiness", requests.Load(), wantRequests)
 				}
-				if len(e.servingEpoch) != 0 {
-					t.Fatal("failed startup was handed to the liveness monitor")
+				for _, r := range e.instances {
+					if r.servingEpoch != 0 {
+						t.Fatal("failed startup was handed to the liveness monitor")
+					}
 				}
 				e.checkLiveness(t.Context())
 				if len(log.snapshot()) != 1 {

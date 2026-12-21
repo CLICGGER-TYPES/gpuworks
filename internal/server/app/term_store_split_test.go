@@ -274,7 +274,7 @@ func TestAPIModelTransfersSucceedAfterTermEnds(t *testing.T) {
 	fh := &fakeTransferHub{online: map[string]bool{src.UUID: true, dst.UUID: true}}
 	ctrl := controller.New(a.termStore, fh, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	termNetworks := network.New(a.termStore, network.StoreCatalog{Store: a.termStore})
-	ctrl.SetNetworks(termNetworks)
+	ctrl.Configure(controller.WithNetworks(termNetworks))
 	memberNetworks := network.New(st, network.StoreCatalog{Store: st})
 	transfers := ctrl.Transfers().WithAPI(st, memberNetworks)
 
@@ -380,9 +380,9 @@ func TestAPIRecoveryTriggerSucceedsAfterTermEnds(t *testing.T) {
 
 	apiProv := provider.NewService(st, nil)
 	termProv := provider.NewService(a.termStore, nil)
-	rec := recovery.New(a.termStore, nil, termProv, fakeSSHProvisioner{}, slog.New(slog.NewTextHandler(io.Discard, nil)), recovery.Config{
+	rec := recovery.New(a.termStore.RecoveryRepo(), nil, termProv, fakeSSHProvisioner{}, slog.New(slog.NewTextHandler(io.Discard, nil)), recovery.Config{
 		Enabled: true,
-	}).WithAPI(st, apiProv)
+	}).WithAPI(st.RecoveryRepo(), apiProv)
 
 	startDrainingEndedTerm(t, a)
 

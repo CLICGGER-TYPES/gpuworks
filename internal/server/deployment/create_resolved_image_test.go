@@ -54,7 +54,7 @@ func TestOmniImageFindingAllowsEvaluatedDeployment(t *testing.T) {
 	// Read the same manifest an installed server imports, including the
 	// compatible template version and the selected plain version.
 	seed := imagecatalog.SeedJSON()
-	if _, err := imagecatalog.ImportManifest(st, seed); err != nil {
+	if _, err := imagecatalog.ImportManifest(st.ImageCatalogRepo(), seed); err != nil {
 		t.Fatal(err)
 	}
 	catalog.Specs[0].Image, catalog.Specs[0].Args = compatible, `["--omni"]`
@@ -107,7 +107,7 @@ func TestOmniImageFindingAllowsEvaluatedDeployment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := imagecatalog.ImportManifest(st, body); err != nil {
+	if _, err := imagecatalog.ImportManifest(st.ImageCatalogRepo(), body); err != nil {
 		t.Fatal(err)
 	}
 	again, err := svc.Evaluate(t.Context(), store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: req})

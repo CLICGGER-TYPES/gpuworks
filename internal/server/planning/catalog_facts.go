@@ -16,8 +16,8 @@ import (
 //
 // Zero means the catalog measured nothing for this engine, and the breakdown
 // then reports no token capacity rather than a derived one.
-func CatalogKVBytesPerToken(st *store.Store, catalog *store.InferenceModel, model *store.Model, engine string) int64 {
-	if catalog == nil && st != nil && model != nil && strings.TrimSpace(model.SourceID) != "" {
+func CatalogKVBytesPerToken(st CatalogKVReader, catalog *store.InferenceModel, model *store.Model, engine string) int64 {
+	if catalog == nil && !isNilReader(st) && model != nil && strings.TrimSpace(model.SourceID) != "" {
 		// The model's own repository first - a catalog entry keyed by it is the
 		// most direct answer - then the repositories the catalog declares as its
 		// own, which is where every quantized release lives.
@@ -42,8 +42,8 @@ func CatalogKVBytesPerToken(st *store.Store, catalog *store.InferenceModel, mode
 // multiple catalog entries with different engine measurements, so its
 // SourceID is only the compatibility fallback when the snapshot identity is
 // absent, unreadable, or inconsistent.
-func catalogKVBytesPerTokenForSelection(st *store.Store, templateID uint, selectedModelID string, model *store.Model, engine string) int64 {
-	if st != nil && templateID > 0 && strings.TrimSpace(selectedModelID) != "" {
+func catalogKVBytesPerTokenForSelection(st catalogSelectionKVReader, templateID uint, selectedModelID string, model *store.Model, engine string) int64 {
+	if !isNilReader(st) && templateID > 0 && strings.TrimSpace(selectedModelID) != "" {
 		modelID, raw, err := st.InferenceModelKVBytesPerTokenByID(templateID)
 		if err == nil && strings.EqualFold(strings.TrimSpace(modelID), strings.TrimSpace(selectedModelID)) {
 			return catalogKVBytesPerToken(raw, engine)

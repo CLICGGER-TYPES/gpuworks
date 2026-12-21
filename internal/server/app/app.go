@@ -260,15 +260,13 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	if !generation {
 		deploy.SetDefaultImage(deploy.EngineVLLM, cfg.VLLMImage)
 	}
-	ctrl := controller.New(a.termStore, imgTransfer.ControllerHub(h), log)
-	if ha != nil && ha.clusterMember() {
-		ctrl.Orders().RequireTerm()
-	}
 	// The controller and the automation's scaling resolve networks in the
 	// leader's terms: through the term store, as the rest of their reads.
 	termNetworks := network.New(a.termStore, network.StoreCatalog{Store: a.termStore})
-	ctrl.SetNetworks(termNetworks)
-	ctrl.SetEnginePorts(cfg.EnginePorts.Start, cfg.EnginePorts.End)
+	ctrl := controller.New(a.termStore, imgTransfer.ControllerHub(h), log, controller.WithNetworks(termNetworks), controller.WithEnginePorts(cfg.EnginePorts.Start, cfg.EnginePorts.End))
+	if ha != nil && ha.clusterMember() {
+		ctrl.Orders().RequireTerm()
+	}
 	h.SetEnginePorts(ctrl.EnginePorts)
 	px := proxy.New(storeplane.New(st), networks, storeplane.Tunnels(h), log, cfg.ProxyMaxBodyBytes)
 	a.proxy = px
@@ -301,7 +299,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	provSvc.SetDataDir(cfg.DataDir)
 	termProvSvc := provSvc.WithStore(a.termStore)
 
-	ctrl.SetLaunchGates(controller.LaunchGates{InferenceNode: termProvSvc, Counts: a.countLimits()})
+	ctrl.Configure(controller.WithLaunchGates(controller.LaunchGates{InferenceNode: termProvSvc, Counts: a.countLimits()}))
 	// Metrics + logs stores, wired to the hub ingest sinks.
 	obs, err := openObservability(cfg.DataDir)
 	if err != nil {
@@ -309,7 +307,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	}
 	a.obs = obs
 	obs.reachMembers(a)
-	ctrl.SetInstanceViews(clusterDrainProbe(px, ha), obs)
+	ctrl.Configure(controller.WithInstanceViews(clusterDrainProbe(px, ha), obs))
 	diag := newDiagnostics(cfg, st, a.termStore, h, obs, px, a.memberBundles(), log)
 	if m, ok := diag.(*diagnostics.Manager); ok {
 		a.debugSessions = m
@@ -394,11 +392,11 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	provSvc.ConfigureDrivers(nodeInstaller)
 	termProvSvc.ConfigureDrivers(nodeInstaller)
 	a.setupLegacyProviderHostKeys(provSvc, termProvSvc, generation)
-	recoverer := recovery.New(a.termStore, h, termProvSvc, nodeInstaller, log, recovery.Config{
+	recoverer := recovery.New(a.termStore.RecoveryRepo(), h, termProvSvc, nodeInstaller, log, recovery.Config{
 		Enabled: cfg.RecoveryEnabled, GracePeriod: cfg.RecoveryGracePeriod,
 		InitialInterval: cfg.RecoveryInitialInterval, BackoffMultiplier: cfg.RecoveryBackoffMultiplier,
 		MaxInterval: cfg.RecoveryMaxInterval, RestartWait: cfg.RecoveryRestartWait,
-	}).WithAPI(st, provSvc)
+	}).WithAPI(st.RecoveryRepo(), provSvc)
 	a.recovery = recoverer
 
 	artifactDir := filepath.Join(cfg.DataDir, "benchmark-artifacts")
@@ -450,7 +448,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		NodeStreams:        peerTransferStreams{h},
 		OpenTerminal:       h.OpenTerminal,
 		NodeCaps:           h.NodeCaps,
-		Terminal:           webterm.New(st),
+		Terminal:           webterm.New(st.WebTermRepo()),
 		WakeHeld:           wakeHeldBy(px),
 		ProxyV1:            dataPlane(px.ModelsHandler(), px.KeyHandler(), batches.V1Handler(batchAuth(px, a.ActionRestrictions)), px.Handler()),
 		Batches:            batchConsole{batches},

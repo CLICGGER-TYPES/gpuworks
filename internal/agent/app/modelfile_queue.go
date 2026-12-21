@@ -35,10 +35,6 @@ func (s *storageRuntime) parkedLocked(key string) (proto.ModelFileTask, bool) {
 	return task, ok
 }
 
-func (n *NodeRuntime) parkedModelFile(key string) (proto.ModelFileTask, bool) {
-	return n.storageWork().parked(key)
-}
-
 func (s *storageRuntime) parked(key string) (proto.ModelFileTask, bool) {
 	if s == nil {
 		return proto.ModelFileTask{}, false
@@ -48,8 +44,9 @@ func (s *storageRuntime) parked(key string) (proto.ModelFileTask, bool) {
 	return s.parkedLocked(key)
 }
 
-func (n *NodeRuntime) parkedModelFiles() []proto.ModelFileTask {
-	return n.storageWork().allParked()
+func (s *storageRuntime) isParked(task proto.ModelFileTask) bool {
+	current, ok := s.parked(task.Key)
+	return ok && sameModelFileTask(current, task)
 }
 
 func (s *storageRuntime) allParked() []proto.ModelFileTask {
@@ -68,20 +65,10 @@ func (s *storageRuntime) allParked() []proto.ModelFileTask {
 	return tasks
 }
 
-// modelFileParked reports whether task is still the key's parked task.
-func (n *NodeRuntime) modelFileParked(task proto.ModelFileTask) bool {
-	current, ok := n.parkedModelFile(task.Key)
-	return ok && sameModelFileTask(current, task)
-}
-
-// parkModelFile makes task the key's parked task in the storage queue or the
-// writer queue. A retry (the task came from a queue snapshot) parks again only
-// while it is still the key's parked task, so it cannot put an outdated task
-// back over a newer one or over an eviction.
-func (n *NodeRuntime) parkModelFile(task proto.ModelFileTask, writer, retry bool) bool {
-	return n.storageWork().park(task, writer, retry)
-}
-
+// park makes task the key's parked task in the storage queue or the writer
+// queue. A retry (the task came from a queue snapshot) parks again only while
+// it is still the key's parked task, so it cannot put an outdated task back
+// over a newer one or over an eviction.
 func (s *storageRuntime) park(task proto.ModelFileTask, writer, retry bool) bool {
 	if s == nil {
 		return false
@@ -103,25 +90,17 @@ func (s *storageRuntime) park(task proto.ModelFileTask, writer, retry bool) bool
 	return true
 }
 
-func (n *NodeRuntime) parkStorageModelFile(task proto.ModelFileTask, retry bool) bool {
-	return n.parkModelFile(task, false, retry)
+func (m *nodeModels) parkWriterModelFile(task proto.ModelFileTask, retry bool) bool {
+	return m.deps.storage().park(task, true, retry)
 }
 
-func (n *NodeRuntime) parkWriterModelFile(task proto.ModelFileTask, retry bool) bool {
-	return n.parkModelFile(task, true, retry)
-}
+var parkWriterModelFileForTask = (*nodeModels).parkWriterModelFile
 
-var parkWriterModelFileForTask = (*NodeRuntime).parkWriterModelFile
-
-// settleParkedModelFile removes the task's queue entry once the task has been
-// dealt with (started, completed, failed or found running). A retry may only
-// act on its own parked task: false means it was evicted or replaced meanwhile
-// and the caller must do nothing. A fresh task is never refused; it removes only
-// an entry with its own TransferID.
-func (n *NodeRuntime) settleParkedModelFile(task proto.ModelFileTask, retry bool) bool {
-	return n.storageWork().settle(task, retry)
-}
-
+// settle removes the task's queue entry once the task has been dealt with
+// (started, completed, failed or found running). A retry may only act on its
+// own parked task: false means it was evicted or replaced meanwhile and the
+// caller must do nothing. A fresh task is never refused; it removes only an
+// entry with its own TransferID.
 func (s *storageRuntime) settle(task proto.ModelFileTask, retry bool) bool {
 	if s == nil {
 		return true
@@ -139,12 +118,8 @@ func (s *storageRuntime) settle(task proto.ModelFileTask, retry bool) bool {
 	return true
 }
 
-// dropWaiting forgets the task parked for key, so it does not run when its
-// storage recovers after the model was deleted meanwhile.
-func (n *NodeRuntime) dropWaiting(key string) {
-	n.storageWork().drop(key)
-}
-
+// drop forgets the task parked for key, so it does not run when its storage
+// recovers after the model was deleted meanwhile.
 func (s *storageRuntime) drop(key string) {
 	if s == nil {
 		return
@@ -155,11 +130,7 @@ func (s *storageRuntime) drop(key string) {
 	s.mu.Unlock()
 }
 
-// dropParkedModelFile forgets task if it is still the key's parked task.
-func (n *NodeRuntime) dropParkedModelFile(task proto.ModelFileTask) {
-	n.storageWork().dropTask(task)
-}
-
+// dropTask forgets task if it is still the key's parked task.
 func (s *storageRuntime) dropTask(task proto.ModelFileTask) {
 	if s == nil {
 		return
@@ -172,13 +143,9 @@ func (s *storageRuntime) dropTask(task proto.ModelFileTask) {
 	s.mu.Unlock()
 }
 
-// dropParkedTransfer forgets the task parked for key when it belongs to
-// transferID. A stop for an earlier transfer arrives late and must not remove
-// the task of the transfer that replaced it.
-func (n *NodeRuntime) dropParkedTransfer(key, transferID string) {
-	n.storageWork().dropTransfer(key, transferID)
-}
-
+// dropTransfer forgets the task parked for key when it belongs to transferID.
+// A stop for an earlier transfer arrives late and must not remove the task of
+// the transfer that replaced it.
 func (s *storageRuntime) dropTransfer(key, transferID string) {
 	if s == nil {
 		return
@@ -195,21 +162,21 @@ func (s *storageRuntime) dropTransfer(key, transferID string) {
 // latest task parked for the key, picking up a changed rate limit or address
 // list, and gives up when nothing is parked for the key any more or the parked
 // task belongs to another transfer.
-func (n *NodeRuntime) retryParkedModelFile(ctx context.Context, snapshot proto.ModelFileTask) {
-	latest, ok := n.parkedModelFile(snapshot.Key)
+func (m *nodeModels) retryParkedModelFile(ctx context.Context, snapshot proto.ModelFileTask) {
+	latest, ok := m.deps.storage().parked(snapshot.Key)
 	if !ok || latest.TransferID != snapshot.TransferID {
 		return
 	}
-	n.reconcileModelFileTask(ctx, latest, true)
+	m.reconcileModelFileTask(ctx, latest, true)
 }
 
 // wakeModelWriters retries the tasks waiting for a path owner or a copy slot
 // after a writer returned.
-func (n *NodeRuntime) wakeModelWriters(ctx context.Context) {
+func (m *nodeModels) wakeModelWriters(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	waiting := n.storageWork().writersParked()
+	waiting := m.deps.storage().writersParked()
 	if len(waiting) == 0 {
 		return
 	}
@@ -218,7 +185,7 @@ func (n *NodeRuntime) wakeModelWriters(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			n.retryParkedModelFile(ctx, task)
+			m.retryParkedModelFile(ctx, task)
 		}
 	}()
 }

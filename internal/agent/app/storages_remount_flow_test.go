@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/agent/engine"
 	"gpuworks.ai/gpuworks/internal/agent/storagemount"
 	"gpuworks.ai/gpuworks/internal/proto"
 )
@@ -126,7 +127,7 @@ func newRemountFlow(t *testing.T) *remountFlow {
 	r.storage.manager = storagemount.New(storagemount.Options{
 		Runner: host.run, MountinfoPath: host.infoPath, Statfs: host.statfs, IsRoot: func() bool { return true },
 		MountTimeout: 5 * time.Second, ProbeDir: filepath.Join(t.TempDir(), "probe"), Logger: log,
-		Busy: r.mountBusy, InUse: r.storage.inUse,
+		Busy: mountBusy(func() *engine.Engine { return r.engine }), InUse: r.storage.inUse,
 	})
 	root := filepath.Join(t.TempDir(), "share")
 	if err := os.MkdirAll(root, 0o755); err != nil {
@@ -201,13 +202,13 @@ func (f *remountFlow) copyArrivesDuringTheRemount(t *testing.T) proto.ModelFileT
 	if st := f.lastFile(t, task.Key); st.State != proto.MFPending || st.TransferErrorCode != proto.ErrorStorageRemounting || st.TransferID != task.TransferID {
 		t.Fatalf("the parked copy reports %+v, want pending with %s", st, proto.ErrorStorageRemounting)
 	}
-	if _, parked := f.parkedModelFile(task.Key); !parked {
+	if _, parked := f.storageWork().parked(task.Key); !parked {
 		t.Fatal("the copy is not parked")
 	}
-	f.dlMu.Lock()
-	defer f.dlMu.Unlock()
-	if len(f.downloading) != 0 {
-		t.Fatalf("a copy started under the remount: %+v", f.downloading)
+	f.modelWork().dlMu.Lock()
+	defer f.modelWork().dlMu.Unlock()
+	if len(f.modelWork().downloading) != 0 {
+		t.Fatalf("a copy started under the remount: %+v", f.modelWork().downloading)
 	}
 	return task
 }

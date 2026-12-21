@@ -34,7 +34,7 @@ func testImageDeclaration(t *testing.T, image, capability string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ImportManifest(st, SeedJSON()); err != nil {
+	if _, err := ImportManifest(st.ImageCatalogRepo(), SeedJSON()); err != nil {
 		t.Fatal(err)
 	}
 	check := func(ref string, want *bool) {
@@ -83,7 +83,7 @@ func testImageDeclaration(t *testing.T, image, capability string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ImportManifest(st, body); err != nil {
+		if _, err := ImportManifest(st.ImageCatalogRepo(), body); err != nil {
 			t.Fatal(err)
 		}
 		check(mirror, support)

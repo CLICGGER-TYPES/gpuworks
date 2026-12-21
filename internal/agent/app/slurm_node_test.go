@@ -44,7 +44,7 @@ func TestLeaserConfigTakesAnEnrolledNodesSettingsFromItsEntry(t *testing.T) {
 func TestSlurmEnrollmentTokenFollowsTheNodesToken(t *testing.T) {
 	n := &NodeRuntime{}
 	n.SetNodeToken("first")
-	e := bindSlurmEnrollment(SlurmEnrollment{Node: "gpu-1", Settings: slurm.Settings{SbatchArgs: "-A ai"}}, "http://gw:8800", n.currentNodeToken, "/state")
+	e := bindSlurmEnrollment(SlurmEnrollment{Node: "gpu-1", Settings: slurm.Settings{SbatchArgs: "-A ai"}}, "http://gw:8800", func() string { tok, _ := n.nodeToken.Load().(string); return tok }, "/state")
 	if e.Server != "http://gw:8800" || e.StateDir != "/state" || e.Node != "gpu-1" || e.Settings.SbatchArgs != "-A ai" || e.Token() != "first" {
 		t.Fatalf("enrollment = %+v", e)
 	}

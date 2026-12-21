@@ -49,19 +49,11 @@ func TestEveryEngineFieldIsClassified(t *testing.T) {
 // perInstanceEngineFields: true when the server removing the instance drops
 // the UUID's entry.
 var perInstanceEngineFields = map[string]bool{
-	// The engine process: starts empty where a container is created, dropped
-	// where it is confirmed gone and on a runtime switch.
-	"processes": true,
-	// The desired generation and its reconcile attempt.
-	"desired":         true,
-	"inFlight":        true,
-	"inFlightCancel":  true,
-	"pending":         true,
-	"cleanupRequired": true,
-	// The attempt that reported the instance running; a stopped instance
-	// keeps it, unread because only a desired-running instance is watched.
-	"servingEpoch": true,
-	"healthProbes": true,
+	// All active per-instance state (desired generation, reconcile/teardown
+	// attempt, pending follow-up, cleanup obligation, engine process facts,
+	// serving epoch, and active HTTP health probe): pruned atomically once
+	// removal and teardown complete.
+	"instances": true,
 	// Kept for the UUID's life in this agent on purpose: a removal moves it
 	// to a fresh global epoch, so a reused UUID never matches an old attempt.
 	"runtimeEpoch": false,
@@ -120,10 +112,17 @@ func TestRemovingAnInstanceLeavesNothingUnderItsUUID(t *testing.T) {
 		return out
 	}
 	before := held()
-	for _, name := range []string{"processes", "desired", "runtimeEpoch", "servingEpoch"} {
+	for _, name := range []string{"instances", "runtimeEpoch"} {
 		if !before[name] {
 			t.Fatalf("fixture: %s holds nothing for the instance before its removal (held: %v)", name, before)
 		}
+	}
+	e.mu.Lock()
+	rec := e.instances[spec.UUID]
+	populated := rec != nil && rec.hasDesired && rec.process != nil && rec.servingEpoch != 0
+	e.mu.Unlock()
+	if !populated {
+		t.Fatalf("fixture: instance record not populated before removal: %+v", rec)
 	}
 
 	e.ApplyUpdate(context.Background(), nil, []string{spec.UUID})

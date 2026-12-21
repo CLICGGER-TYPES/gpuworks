@@ -24,7 +24,11 @@ type BenchmarkExecutionWrites struct {
 
 // BenchmarkExecutionWrites binds the execution writes to ctx.
 func (s *Store) BenchmarkExecutionWrites(ctx context.Context) BenchmarkExecutionWrites {
-	return BenchmarkExecutionWrites{s: &Store{db: s.db.WithContext(ctx), Bus: s.Bus, storeState: &storeState{}}}
+	state := s.storeState
+	if state == nil {
+		state = &storeState{}
+	}
+	return BenchmarkExecutionWrites{s: &Store{db: s.db.WithContext(ctx), Bus: s.Bus, storeState: state}}
 }
 
 // PendingServerRuns lists the server-origin runs of every tenant admitted

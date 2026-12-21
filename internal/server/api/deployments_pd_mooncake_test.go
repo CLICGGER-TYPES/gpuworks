@@ -15,7 +15,7 @@ import (
 
 func TestHygonMooncakeImageAdmission(t *testing.T) {
 	r := newAutoRig(t, 1)
-	if _, err := imagecatalog.SyncSeed(r.st); err != nil {
+	if _, err := imagecatalog.SyncSeed(r.st.ImageCatalogRepo()); err != nil {
 		t.Fatal(err)
 	}
 	status := nodeStatusTwoGPUs("au-1", 1)

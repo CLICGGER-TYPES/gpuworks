@@ -74,7 +74,7 @@ func TestBuiltinTemplateRunnerImagesPullOnlyCatalogCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	if _, err := imagecatalog.SyncSeed(st); err != nil {
+	if _, err := imagecatalog.SyncSeed(st.ImageCatalogRepo()); err != nil {
 		t.Fatal(err)
 	}
 	mustCover := map[string]bool{

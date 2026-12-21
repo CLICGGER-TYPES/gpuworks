@@ -13,14 +13,14 @@ import (
 const testNetBenchToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 func TestNetBenchProbeMeasuresPeerReceivedBytes(t *testing.T) {
-	node := &NodeRuntime{netBench: newNetBenchManager()}
-	startedAny, err := node.rpcNetBenchStart(mustJSON(t, netBenchStartParams{Port: 0, Token: testNetBenchToken, TTLSeconds: 5}))
+	node := &NodeRuntime{}
+	startedAny, err := node.networkWork().rpcNetBenchStart(context.Background(), mustJSON(t, netBenchStartParams{Port: 0, Token: testNetBenchToken, TTLSeconds: 5}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	started := startedAny.(netBenchStartResult)
 	target := net.JoinHostPort("127.0.0.1", strconv.Itoa(started.Port))
-	resultAny, err := node.rpcNetProbe(context.Background(), mustJSON(t, netProbeParams{
+	resultAny, err := node.networkWork().rpcNetProbe(context.Background(), mustJSON(t, netProbeParams{
 		Target: target, Token: testNetBenchToken, Bandwidth: true, Seconds: 1,
 	}))
 	if err != nil {
@@ -30,7 +30,7 @@ func TestNetBenchProbeMeasuresPeerReceivedBytes(t *testing.T) {
 	if !result.Reachable || !result.BandwidthTested || result.Gbps <= 0 || result.BytesSent <= 0 || result.BytesReceived <= 0 || result.BytesReceived > result.BytesSent {
 		t.Fatalf("result = %+v", result)
 	}
-	if _, err := node.rpcNetBenchStop(mustJSON(t, netBenchStopParams{Token: testNetBenchToken})); err != nil {
+	if _, err := node.networkWork().rpcNetBenchStop(context.Background(), mustJSON(t, netBenchStopParams{Token: testNetBenchToken})); err != nil {
 		t.Fatal(err)
 	}
 	if conn, err := net.DialTimeout("tcp", target, 100*time.Millisecond); err == nil {
@@ -40,15 +40,15 @@ func TestNetBenchProbeMeasuresPeerReceivedBytes(t *testing.T) {
 }
 
 func TestNetBenchRejectsWrongToken(t *testing.T) {
-	node := &NodeRuntime{netBench: newNetBenchManager()}
-	startedAny, err := node.rpcNetBenchStart(mustJSON(t, netBenchStartParams{Port: 0, Token: testNetBenchToken, TTLSeconds: 5}))
+	node := &NodeRuntime{}
+	startedAny, err := node.networkWork().rpcNetBenchStart(context.Background(), mustJSON(t, netBenchStartParams{Port: 0, Token: testNetBenchToken, TTLSeconds: 5}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer node.netBench.stop(testNetBenchToken)
+	defer node.networkWork().benchManager().stop(testNetBenchToken)
 	started := startedAny.(netBenchStartResult)
 	wrong := strings.Repeat("a", 64)
-	resultAny, err := node.rpcNetProbe(context.Background(), mustJSON(t, netProbeParams{
+	resultAny, err := node.networkWork().rpcNetProbe(context.Background(), mustJSON(t, netProbeParams{
 		Target: net.JoinHostPort("127.0.0.1", strconv.Itoa(started.Port)), Token: wrong,
 	}))
 	if err != nil {
@@ -96,15 +96,15 @@ func mustJSON(t *testing.T, value any) json.RawMessage {
 }
 
 func TestNetBenchProbeBindsTheSourceIP(t *testing.T) {
-	node := &NodeRuntime{netBench: newNetBenchManager()}
-	startedAny, err := node.rpcNetBenchStart(mustJSON(t, netBenchStartParams{Port: 0, Token: testNetBenchToken, TTLSeconds: 5}))
+	node := &NodeRuntime{}
+	startedAny, err := node.networkWork().rpcNetBenchStart(context.Background(), mustJSON(t, netBenchStartParams{Port: 0, Token: testNetBenchToken, TTLSeconds: 5}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer node.netBench.stop(testNetBenchToken)
+	defer node.networkWork().benchManager().stop(testNetBenchToken)
 	target := net.JoinHostPort("127.0.0.1", strconv.Itoa(startedAny.(netBenchStartResult).Port))
 	probe := func(source string) (netProbeResult, error) {
-		res, err := node.rpcNetProbe(context.Background(), mustJSON(t, netProbeParams{Target: target, Token: testNetBenchToken, SourceIP: source}))
+		res, err := node.networkWork().rpcNetProbe(context.Background(), mustJSON(t, netProbeParams{Target: target, Token: testNetBenchToken, SourceIP: source}))
 		if err != nil {
 			return netProbeResult{}, err
 		}

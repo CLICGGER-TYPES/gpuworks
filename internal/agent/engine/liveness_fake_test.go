@@ -279,7 +279,7 @@ func waitWatched(t *testing.T, e *Engine, uuid string) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		e.mu.Lock()
-		_, watched := e.watchableLocked(uuid, e.servingEpoch[uuid])
+		_, watched := e.watchableLocked(uuid, e.servingEpochLocked(uuid))
 		e.mu.Unlock()
 		if watched {
 			return
@@ -294,7 +294,7 @@ func waitIdle(t *testing.T, e *Engine, uuid string) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		e.mu.Lock()
-		busy := e.inFlight[uuid]
+		busy := e.inFlightLocked(uuid)
 		e.mu.Unlock()
 		if !busy {
 			return

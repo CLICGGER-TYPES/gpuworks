@@ -7,7 +7,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/provider"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/slurmcluster/slurmmodel"
 )
 
 // atClock is a memory whose clock the test moves.
@@ -147,7 +147,7 @@ func TestWaitingReasons(t *testing.T) {
 		{"before the server watched, a setup is not guessed either", func(m *Memory, _ *time.Time) { m.SetupRan(1) }, true, intp(1), "", false},
 	} {
 		m, now := atClock(t)
-		c := store.SlurmCluster{ID: 1, CreatedAt: *now}
+		c := slurmmodel.Cluster{ID: 1, CreatedAt: *now}
 		if tc.before {
 			c.CreatedAt = now.Add(-time.Hour)
 		}
@@ -164,7 +164,7 @@ func TestWaitingReasons(t *testing.T) {
 	}
 	// A later run that reached the server clears the finding.
 	m, now := atClock(t)
-	c := store.SlurmCluster{ID: 1, CreatedAt: *now}
+	c := slurmmodel.Cluster{ID: 1, CreatedAt: *now}
 	m.Reached(1, down)
 	m.Reached(1, provider.SlurmReach{Hosts: []provider.SlurmReachHost{{Role: "node", Name: "gpu000", Status: "ok"}}})
 	if got := m.Waiting(c, nil); got.Reason != WaitingNotApplied {
@@ -179,15 +179,15 @@ func TestEntryStates(t *testing.T) {
 	old := now.Add(-2 * provider.EnrollmentStalledAfter)
 	for _, tc := range []struct {
 		name    string
-		c       store.SlurmCluster
+		c       slurmmodel.Cluster
 		joining bool
 		state   provider.EnrollmentState
 	}{
-		{"new", store.SlurmCluster{CreatedAt: now}, false, provider.EnrollmentPending},
-		{"waiting too long", store.SlurmCluster{CreatedAt: old}, false, provider.EnrollmentStalled},
-		{"waiting long, but joining", store.SlurmCluster{CreatedAt: old}, true, provider.EnrollmentPending},
-		{"enrolled", store.SlurmCluster{CreatedAt: old, SlurmClusterName: "demo"}, false, provider.EnrollmentActive},
-		{"revoked", store.SlurmCluster{CreatedAt: old, RevokedAt: &now}, false, provider.EnrollmentRevoked},
+		{"new", slurmmodel.Cluster{CreatedAt: now}, false, provider.EnrollmentPending},
+		{"waiting too long", slurmmodel.Cluster{CreatedAt: old}, false, provider.EnrollmentStalled},
+		{"waiting long, but joining", slurmmodel.Cluster{CreatedAt: old}, true, provider.EnrollmentPending},
+		{"enrolled", slurmmodel.Cluster{CreatedAt: old, SlurmClusterName: "demo"}, false, provider.EnrollmentActive},
+		{"revoked", slurmmodel.Cluster{CreatedAt: old, RevokedAt: &now}, false, provider.EnrollmentRevoked},
 	} {
 		if got := Enrollment(tc.c, tc.joining).State(now); got != tc.state {
 			t.Errorf("%s: state = %s, want %s", tc.name, got, tc.state)

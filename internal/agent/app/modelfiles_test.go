@@ -174,7 +174,7 @@ func TestDownloadRepoCompletesAGGUFOnlySubfolder(t *testing.T) {
 	}))
 	defer server.Close()
 
-	n := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), modelsDir: root, downloading: map[string]*modelDownload{}}
+	n := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), shared: nodeShared{modelsDir: root}}
 	var got proto.ModelFileStatus
 	n.Bind(func(kind string, value any) error {
 		if kind == proto.TStatusModelFile {
@@ -186,7 +186,7 @@ func TestDownloadRepoCompletesAGGUFOnlySubfolder(t *testing.T) {
 		Key: "gguf", Source: modelrepo.SourceHF, SourceID: "org/gguf", Revision: "main", Subfolder: "IQ2_XS",
 		Endpoint: server.URL, RelPath: "gguf", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
 	}
-	n.downloadRepo(context.Background(), task, target, target)
+	n.modelWork().downloadRepo(context.Background(), task, target, target)
 	want := int64(len(shards["IQ2_XS/model-00001-of-00002.gguf"]) + len(shards["IQ2_XS/model-00002-of-00002.gguf"]))
 	if got.State != proto.MFPresent || got.BytesTotal != want {
 		t.Fatalf("status=%+v", got)
@@ -211,7 +211,7 @@ func TestReconcilePresentPeerModelPreservesTransferIdentity(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(model, "model.safetensors"), []byte("weights"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	n := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), modelsDir: root, downloading: map[string]*modelDownload{}}
+	n := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), shared: nodeShared{modelsDir: root}}
 	var got proto.ModelFileStatus
 	n.Bind(func(kind string, value any) error {
 		if kind == proto.TStatusModelFile {
@@ -219,7 +219,7 @@ func TestReconcilePresentPeerModelPreservesTransferIdentity(t *testing.T) {
 		}
 		return nil
 	})
-	n.reconcileModelFile(context.Background(), proto.ModelFileTask{
+	n.modelWork().reconcileModelFile(context.Background(), proto.ModelFileTask{
 		Key: "1-2", RelPath: "model", DesiredState: "present",
 		Acquisition: proto.ModelAcquirePeer, TransferID: "persisted-transfer",
 	})
@@ -233,7 +233,7 @@ func TestReconcilePresentPeerModelPreservesTransferIdentity(t *testing.T) {
 
 func TestReconcileMissingRegisteredModelReportsAbsent(t *testing.T) {
 	root := t.TempDir()
-	n := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), modelsDir: root, downloading: map[string]*modelDownload{}}
+	n := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), shared: nodeShared{modelsDir: root}}
 	var got proto.ModelFileStatus
 	n.Bind(func(kind string, value any) error {
 		if kind == proto.TStatusModelFile {
@@ -241,7 +241,7 @@ func TestReconcileMissingRegisteredModelReportsAbsent(t *testing.T) {
 		}
 		return nil
 	})
-	n.reconcileModelFile(context.Background(), proto.ModelFileTask{
+	n.modelWork().reconcileModelFile(context.Background(), proto.ModelFileTask{
 		Key: "7-9", RelPath: "missing", DesiredState: "present", Acquisition: proto.ModelAcquireRegistered,
 	})
 	if got.State != proto.MFAbsent || got.Acquisition != proto.ModelAcquireRegistered || !strings.Contains(got.Message, "absent") {
@@ -270,7 +270,7 @@ func TestDownloadRepoBackfillsVerifiedLegacyCache(t *testing.T) {
 	}))
 	defer server.Close()
 
-	n := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), modelsDir: root, downloading: map[string]*modelDownload{}}
+	n := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), shared: nodeShared{modelsDir: root}}
 	var got proto.ModelFileStatus
 	n.Bind(func(kind string, value any) error {
 		if kind == proto.TStatusModelFile {
@@ -282,7 +282,7 @@ func TestDownloadRepoBackfillsVerifiedLegacyCache(t *testing.T) {
 		Key: "7-9", Source: "huggingface", SourceID: "org/model", Revision: "main",
 		Endpoint: server.URL, RelPath: "model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
 	}
-	n.downloadRepo(context.Background(), task, model, model)
+	n.modelWork().downloadRepo(context.Background(), task, model, model)
 	if got.State != proto.MFPresent || got.BytesTotal != int64(len(config)+len(weights)) || got.BytesDone != got.BytesTotal {
 		t.Fatalf("backfilled cache status = %+v", got)
 	}
@@ -313,7 +313,7 @@ func TestDownloadRepoSelectsSubfolderAndPreservesRepositoryLayout(t *testing.T) 
 	}))
 	defer server.Close()
 
-	n := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), modelsDir: root, downloading: map[string]*modelDownload{}}
+	n := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), shared: nodeShared{modelsDir: root}}
 	var got proto.ModelFileStatus
 	n.Bind(func(kind string, value any) error {
 		if kind == proto.TStatusModelFile {
@@ -325,7 +325,7 @@ func TestDownloadRepoSelectsSubfolderAndPreservesRepositoryLayout(t *testing.T) 
 		Key: "subset", Source: modelrepo.SourceHF, SourceID: "org/video", Revision: "main", Subfolder: "FL2VA",
 		Endpoint: server.URL, RelPath: "fl2va", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
 	}
-	n.downloadRepo(context.Background(), task, target, target)
+	n.modelWork().downloadRepo(context.Background(), task, target, target)
 	if got.State != proto.MFPresent || got.BytesTotal != int64(len(config)+len(weights)) {
 		t.Fatalf("status=%+v", got)
 	}
@@ -376,7 +376,7 @@ func TestReconcileDownloadRepairsPartialLegacyCache(t *testing.T) {
 	}))
 	defer server.Close()
 
-	n := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), modelsDir: root, downloading: map[string]*modelDownload{}}
+	n := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), shared: nodeShared{modelsDir: root}}
 	status := make(chan proto.ModelFileStatus, 16)
 	n.Bind(func(kind string, value any) error {
 		if kind == proto.TStatusModelFile {
@@ -388,7 +388,7 @@ func TestReconcileDownloadRepairsPartialLegacyCache(t *testing.T) {
 		Key: "8-10", Source: "huggingface", SourceID: "org/partial", Revision: "main",
 		Endpoint: server.URL, RelPath: "model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
 	}
-	n.reconcileModelFile(context.Background(), task)
+	n.modelWork().reconcileModelFile(context.Background(), task)
 	// The repair is a five-byte download from a local httptest server, so on an
 	// idle host this completes in milliseconds. The budget only matters under
 	// parallel-suite CPU starvation, where a tight wall-clock deadline turns a
@@ -499,8 +499,7 @@ func TestDownloadRepoUsesNodeProxyAndModelScopePinnedRevision(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "model")
 	n := &NodeRuntime{
-		log: slog.New(slog.NewTextHandler(io.Discard, nil)), modelsDir: root,
-		downloading: map[string]*modelDownload{}, netcfg: proto.NetworkConfig{HTTPProxy: proxy.URL},
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)), shared: nodeShared{modelsDir: root, netcfg: proto.NetworkConfig{HTTPProxy: proxy.URL}},
 	}
 	var got proto.ModelFileStatus
 	var downloading []string
@@ -517,7 +516,7 @@ func TestDownloadRepoUsesNodeProxyAndModelScopePinnedRevision(t *testing.T) {
 		Key: "11-12", Source: modelrepo.SourceMS, SourceID: "org/model", Revision: "",
 		Endpoint: "http://" + host, RelPath: "model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
 	}
-	n.downloadRepo(context.Background(), task, target, target)
+	n.modelWork().downloadRepo(context.Background(), task, target, target)
 	if got.State != proto.MFPresent || got.Revision != commit {
 		t.Fatalf("final status = %+v", got)
 	}
@@ -572,7 +571,7 @@ func TestDownloadRepoUsesProxyWithoutARuntime(t *testing.T) {
 	if n.engine != nil {
 		t.Fatal("this node was expected to have no runtime")
 	}
-	n.setNetwork(proto.NetworkConfig{HTTPProxy: proxy.URL})
+	n.shared.setNetwork(proto.NetworkConfig{HTTPProxy: proxy.URL})
 	var got proto.ModelFileStatus
 	n.Bind(func(kind string, value any) error {
 		if kind == proto.TStatusModelFile {
@@ -584,7 +583,7 @@ func TestDownloadRepoUsesProxyWithoutARuntime(t *testing.T) {
 		Key: "11-13", Source: modelrepo.SourceMS, SourceID: "org/model", Revision: "",
 		Endpoint: "http://" + host, RelPath: "model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
 	}
-	n.downloadRepo(context.Background(), task, filepath.Join(root, "model"), filepath.Join(root, "model"))
+	n.modelWork().downloadRepo(context.Background(), task, filepath.Join(root, "model"), filepath.Join(root, "model"))
 	if got.State != proto.MFPresent || got.Revision != commit {
 		t.Fatalf("final status = %+v", got)
 	}
@@ -759,8 +758,7 @@ func TestModelSyncRPCTransfersDirectlyBetweenNodeRuntimes(t *testing.T) {
 	targetRoot := t.TempDir()
 	newRuntime := func(root string) *NodeRuntime {
 		return &NodeRuntime{
-			log: slog.New(slog.NewTextHandler(io.Discard, nil)), modelsDir: root,
-			downloading: map[string]*modelDownload{}, modelSyncs: map[string]*activeModelSync{},
+			log: slog.New(slog.NewTextHandler(io.Discard, nil)), shared: nodeShared{modelsDir: root},
 		}
 	}
 	source, target := newRuntime(sourceRoot), newRuntime(targetRoot)
@@ -800,9 +798,9 @@ func TestModelSyncRPCTransfersDirectlyBetweenNodeRuntimes(t *testing.T) {
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		target.syncMu.Lock()
-		active := len(target.modelSyncs)
-		target.syncMu.Unlock()
+		target.modelWork().syncMu.Lock()
+		active := len(target.modelWork().modelSyncs)
+		target.modelWork().syncMu.Unlock()
 		if active == 0 {
 			break
 		}
@@ -845,8 +843,7 @@ func TestModelSyncSourceArchiveFailurePreservesTargetAndCleansStage(t *testing.T
 	}
 	newRuntime := func(root string) *NodeRuntime {
 		return &NodeRuntime{
-			log: slog.New(slog.NewTextHandler(io.Discard, nil)), modelsDir: root,
-			downloading: map[string]*modelDownload{}, modelSyncs: map[string]*activeModelSync{},
+			log: slog.New(slog.NewTextHandler(io.Discard, nil)), shared: nodeShared{modelsDir: root},
 		}
 	}
 	source, target := newRuntime(sourceRoot), newRuntime(targetRoot)
@@ -870,9 +867,9 @@ func TestModelSyncSourceArchiveFailurePreservesTargetAndCleansStage(t *testing.T
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		target.syncMu.Lock()
-		active := len(target.modelSyncs)
-		target.syncMu.Unlock()
+		target.modelWork().syncMu.Lock()
+		active := len(target.modelWork().modelSyncs)
+		target.modelWork().syncMu.Unlock()
 		if active == 0 {
 			break
 		}

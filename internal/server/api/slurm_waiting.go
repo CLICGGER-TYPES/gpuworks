@@ -6,7 +6,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/slurmcluster"
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // Why an entry has no node yet is slurmcluster.Waiting; the cloud's count of
@@ -21,7 +20,7 @@ type slurmCloudNodes struct {
 	lists map[uint]map[string]*int
 }
 
-func (n *slurmCloudNodes) of(c store.SlurmCluster) *int {
+func (n *slurmCloudNodes) of(c slurmcluster.Cluster) *int {
 	if c.ProviderID == nil || n.a.d.Providers == nil {
 		return nil
 	}

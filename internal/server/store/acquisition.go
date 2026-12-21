@@ -10,7 +10,6 @@ import (
 	"gorm.io/gorm/clause"
 
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog/pullref"
-	"gpuworks.ai/gpuworks/pkg/modelrepo"
 )
 
 // likeEscaper escapes the SQL LIKE wildcards (and the escape character) in a
@@ -82,7 +81,7 @@ func (s *Store) ResolveImageRef(ref string) (*Image, error) {
 // FindModelArtifactAnyRevision resolves an unspecified revision once, preferring
 // a complete target-node artifact, then the oldest identity deterministically.
 func (s *Store) FindModelArtifactAnyRevision(sourceID, source, subfolder string, nodeID uint) (*Model, error) {
-	subfolder, err := modelrepo.NormalizeSubfolder(subfolder)
+	subfolder, err := normalizeArtifactSubfolder(subfolder)
 	if err != nil {
 		return nil, err
 	}

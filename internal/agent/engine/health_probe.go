@@ -102,20 +102,24 @@ type healthProbeTask struct {
 func (e *Engine) startHealthProbe(ctx context.Context, serving servingInstance) {
 	e.mu.Lock()
 	current, ok := e.watchableLocked(serving.spec.UUID, serving.epoch)
+	r := e.instances[current.UUID]
 	if !ok || ctx.Err() != nil || current.Headless || current.APIPort <= 0 ||
-		current.DesiredSleep > 0 || e.processOfLocked(current.UUID).sleepLevel > 0 || e.healthProbes[current.UUID] != nil {
+		current.DesiredSleep > 0 || e.processOfLocked(current.UUID).sleepLevel > 0 || (r != nil && r.healthProbe != nil) {
 		e.mu.Unlock()
 		return
 	}
 	probeCtx, cancel := context.WithCancel(ctx)
 	task := &healthProbeTask{cancel: cancel, done: make(chan struct{})}
-	e.healthProbes[current.UUID] = task
+	e.instanceLocked(current.UUID).healthProbe = task
 	e.mu.Unlock()
 	go func() {
 		defer func() {
 			cancel()
 			e.mu.Lock()
-			delete(e.healthProbes, current.UUID)
+			if r := e.instances[current.UUID]; r != nil && r.healthProbe == task {
+				r.healthProbe = nil
+				e.pruneInstanceLocked(current.UUID)
+			}
 			close(task.done)
 			e.mu.Unlock()
 		}()
@@ -124,17 +128,19 @@ func (e *Engine) startHealthProbe(ctx context.Context, serving servingInstance) 
 }
 
 func (e *Engine) cancelHealthProbeLocked(uuid string) {
-	if task := e.healthProbes[uuid]; task != nil {
-		task.cancel()
+	if r := e.instances[uuid]; r != nil && r.healthProbe != nil {
+		r.healthProbe.cancel()
 	}
 }
 
 func (e *Engine) stopHealthProbes() {
 	e.mu.Lock()
-	tasks := make([]*healthProbeTask, 0, len(e.healthProbes))
-	for _, task := range e.healthProbes {
-		task.cancel()
-		tasks = append(tasks, task)
+	var tasks []*healthProbeTask
+	for _, r := range e.instances {
+		if r.healthProbe != nil {
+			r.healthProbe.cancel()
+			tasks = append(tasks, r.healthProbe)
+		}
 	}
 	e.mu.Unlock()
 	for _, task := range tasks {

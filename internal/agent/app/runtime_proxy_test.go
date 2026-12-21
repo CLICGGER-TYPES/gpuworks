@@ -67,7 +67,7 @@ func nodeWithRuntime(t *testing.T, name string, m runtimeProxyManager) *NodeRunt
 	t.Helper()
 	n := NewNodeRuntime(slog.Default(), namedPullDriver{newCandidateDriver(), name}, t.TempDir())
 	if m != nil {
-		n.runtimeProxy = m
+		n.runtimeCtl.proxy = m
 	}
 	n.serverURL = "https://gw.example.com:8800"
 	return n
@@ -111,7 +111,7 @@ func TestRuntimeProxyIsOnlyForDocker(t *testing.T) {
 		if st := n.RuntimeProxyStatus(context.Background()); st != nil {
 			t.Fatalf("%s: reported a daemon proxy: %+v", name, st)
 		}
-		if _, _, _, ok := n.daemonProxy(context.Background()); ok {
+		if _, _, _, ok := n.runtimeWork().daemonProxy(context.Background()); ok {
 			t.Fatalf("%s: has a daemon proxy", name)
 		}
 	}
@@ -130,7 +130,7 @@ func TestRuntimeProxyStatusComesFromTheManagerForDocker(t *testing.T) {
 	if st == nil || st.Privilege != "root" || !st.Systemd {
 		t.Fatalf("status = %+v", st)
 	}
-	if h, _, _, ok := n.daemonProxy(context.Background()); !ok || h != "http://d:1" {
+	if h, _, _, ok := n.runtimeWork().daemonProxy(context.Background()); !ok || h != "http://d:1" {
 		t.Fatalf("daemon proxy = %q %v", h, ok)
 	}
 }

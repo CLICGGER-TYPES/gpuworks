@@ -64,65 +64,30 @@ var owners = map[owner]string{
 
 // extraction is how an owner that has a type of its own is held and reached.
 type extraction struct {
-	field    string                   // its one NodeRuntime field
+	field    string                   // its one NodeRuntime field ("" when stateless)
 	accessor string                   // the only function that names that field
-	prefix   string                   // what the wire name of each of its RPCs starts with
+	prefixes []string                 // what the wire name of each of its RPCs starts with
 	serves   func(method string) bool // whether its handler table has an RPC
 }
 
 // extracted is the owners that have a type of their own.
 var extracted = map[owner]extraction{
-	ownImages:  {field: "images", accessor: "imageWork", prefix: "image.", serves: func(method string) bool { return (&nodeImages{}).handler(method) != nil }},
-	ownStorage: {field: "storage", accessor: "storageWork", prefix: "storage.", serves: func(method string) bool { return (&storageRuntime{}).handler(method) != nil }},
+	ownImages:   {field: "images", accessor: "imageWork", prefixes: []string{"image."}, serves: func(method string) bool { return (&nodeImages{}).handler(method) != nil }},
+	ownModels:   {field: "models", accessor: "modelWork", prefixes: []string{"model.", "cache.", "source."}, serves: func(method string) bool { return (&nodeModels{}).handler(method) != nil }},
+	ownStorage:  {field: "storage", accessor: "storageWork", prefixes: []string{"storage."}, serves: func(method string) bool { return (&storageRuntime{}).handler(method) != nil }},
+	ownPaths:    {prefixes: []string{"fs."}, serves: func(method string) bool { return (&nodePaths{}).handler(method) != nil }},
+	ownDoctor:   {field: "doctor", accessor: "doctorWork", prefixes: []string{"node.doctor"}, serves: func(method string) bool { return (&nodeDoctor{}).handler(method) != nil }},
+	ownPlatform: {field: "platform", accessor: "platformWork", prefixes: []string{"kube."}, serves: func(method string) bool { return (&nodePlatform{}).handler(method) != nil }},
+	ownNetwork:  {field: "networkOps", accessor: "networkWork", prefixes: []string{"net.", "rdma.", "accelerator.ping"}, serves: func(method string) bool { return (&nodeNetwork{}).handler(method) != nil }},
+	ownBench:    {field: "bench", accessor: "benchWork", prefixes: []string{"bench."}, serves: func(method string) bool { return (&benchEngine{}).handler(method) != nil }},
+	ownRelay:    {prefixes: []string{"peer.relay."}, serves: func(method string) bool { return (&nodeRelay{}).handler(method) != nil }},
+	ownRuntime:  {field: "runtimeCtl", accessor: "runtimeWork", prefixes: []string{"node.set_runtime", "runtime."}, serves: func(method string) bool { return (&nodeRuntimeControl{}).handler(method) != nil }},
+	ownLogs:     {field: "logs", accessor: "logWork", prefixes: []string{"debug."}, serves: func(method string) bool { return (&nodeLogs{}).handler(method) != nil }},
+	ownCards:    {field: "cards", accessor: "cardWork", prefixes: []string{"node.card_", "node.set_accelerator", "partition."}, serves: func(method string) bool { return (&nodeCards{}).handler(method) != nil }},
 }
 
 // rpcOwners is the owner of every RPC that no extracted owner's table serves.
 var rpcOwners = map[string]owner{
-	proto.RPCModelDownloadStop: ownModels,
-	proto.RPCModelCopyStop:     ownModels,
-	proto.RPCModelEvict:        ownModels,
-	proto.RPCCacheEvict:        ownModels,
-	proto.RPCModelInspectDir:   ownModels,
-	proto.RPCSourceProbe:       ownModels,
-	proto.RPCModelSyncListen:   ownModels,
-	proto.RPCModelSyncSend:     ownModels,
-	proto.RPCModelSyncStop:     ownModels,
-	proto.RPCModelSyncProbe:    ownModels,
-
-	// Any path on the node, for model registration, storage scans and
-	// benchmark tokenizers alike.
-	proto.RPCFSList:     ownPaths,
-	proto.RPCFSReadFile: ownPaths,
-	proto.RPCFSStat:     ownPaths,
-
-	proto.RPCNodeCardCheckDetail: ownCards,
-	proto.RPCNodeCardRecheck:     ownCards,
-	proto.RPCNodeSetAccelerator:  ownCards,
-	proto.RPCPartitionReprobe:    ownCards,
-
-	proto.RPCNodeDoctor: ownDoctor,
-
-	proto.RPCNodeSetRuntime: ownRuntime,
-	proto.RPCRuntimeRestart: ownRuntime,
-
-	proto.RPCNetProbe:        ownNetwork,
-	proto.RPCNetBenchStart:   ownNetwork,
-	proto.RPCNetBenchStop:    ownNetwork,
-	proto.RPCRDMABenchServe:  ownNetwork,
-	proto.RPCRDMABenchRun:    ownNetwork,
-	proto.RPCAcceleratorPing: ownNetwork, // from a card's network port
-
-	proto.RPCBenchProbe:  ownBench,
-	proto.RPCBenchCancel: ownBench,
-
-	proto.RPCDebugStart: ownLogs,
-	proto.RPCDebugStop:  ownLogs,
-
-	proto.RPCKubeNodeExists:    ownPlatform,
-	proto.RPCKubeNodesSelected: ownPlatform,
-
-	proto.RPCPeerRelayWaitClosed: ownRelay,
-
 	// Answered by package conn.
 	proto.RPCNodeConnectionDiagnostics: ownElsewhere,
 	proto.RPCAgentUpgrade:              ownElsewhere,
@@ -231,40 +196,31 @@ var methodOwners = map[string]owner{
 var fieldOwners = map[string]owner{
 	"images": ownImages,
 
-	"dlMu": ownModels, "downloading": ownModels, "stoppedCopies": ownModels, "stoppedDownloads": ownModels,
-	"syncMu": ownModels, "modelSyncs": ownModels,
+	"models": ownModels,
 
 	"storage": ownStorage,
 
 	"engine": ownInstances, "servingForward": ownInstances,
 
-	"cardSmoke": ownCards, "checks": ownCards, "pcie": ownCards, "nvlink": ownCards,
-	"xid": ownCards, "occupancy": ownCards, "accelerator": ownCards, "dcgmMode": ownCards,
-	"instanceCardIdents": ownCards, "heldCards": ownCards, "sleepingCards": ownCards,
-	"partitionProbe": ownCards, "partitionProbeStateMu": ownCards,
-	"partitionProbeInputsSeen": ownCards, "partitionProbeFingerprintSeen": ownCards,
+	"cards": ownCards,
 
-	"doctorRunning": ownDoctor,
+	"doctor": ownDoctor,
 
-	"switchMu": ownRuntime, "runtimeChoice": ownRuntime, "runtimeProxy": ownRuntime, "runtimeGPU": ownRuntime,
+	"runtimeCtl": ownRuntime,
 
-	"netBench": ownNetwork, "perftest": ownNetwork, "ucxNetlinkOnce": ownNetwork, "ucxNetlink": ownNetwork,
+	"networkOps": ownNetwork,
 
 	"bench": ownBench,
 
-	"instanceLogs": ownLogs, "logOutOnce": ownLogs, "logOut": ownLogs, "logFollowerRestarts": ownLogs,
-	"logNoiseDropped": ownLogs, "logNodeDropped": ownLogs, "journal": ownLogs, "selfLog": ownLogs,
-	"debugLog": ownLogs,
+	"logs": ownLogs,
 
-	"kubeCordon": ownPlatform,
+	"platform": ownPlatform,
 
-	"modelsDirMu": ownShared, "modelsDir": ownShared, "netMu": ownShared, "netcfg": ownShared,
-	"authMu": ownShared, "registryAuth": ownShared, "puller": ownShared, "registries": ownShared,
+	"shared": ownShared,
 
 	"log": ownWiring, "prober": ownWiring, "host": ownWiring, "kubeNode": ownWiring,
 	"stateDir": ownWiring, "logDir": ownWiring, "serverURL": ownWiring, "nodeToken": ownWiring,
-	"sendMu": ownWiring, "send": ownWiring, "observationConnectionEpoch": ownWiring, "benchPending": ownWiring,
-	"progress": ownWiring, "collectorRunner": ownWiring,
+	"link": ownWiring, "collectorRunner": ownWiring,
 }
 
 // checkOwner fails when o is not an owner, or is one of the kinds the table
@@ -296,8 +252,15 @@ func TestEveryRPCHasOneOwner(t *testing.T) {
 				continue
 			}
 			serving = append(serving, string(o))
-			if !strings.HasPrefix(method, x.prefix) {
-				t.Errorf("proto.%s (%q) is served by %s's table, whose RPCs start with %q", name, method, o, x.prefix)
+			matched := false
+			for _, prefix := range x.prefixes {
+				if strings.HasPrefix(method, prefix) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				t.Errorf("proto.%s (%q) is served by %s's table, whose RPCs start with %q", name, method, o, x.prefixes)
 			}
 		}
 		listed, isListed := rpcOwners[method]
@@ -389,7 +352,15 @@ func TestEveryNodeRuntimeFieldHasAnOwner(t *testing.T) {
 		checkOwner(t, "fieldOwners", name, o, ownElsewhere)
 	}
 	for o, x := range extracted {
-		if fields := perOwner[o]; len(fields) != 1 || fields[0] != x.field {
+		fields := perOwner[o]
+		if x.field == "" {
+			if len(fields) != 0 {
+				sort.Strings(fields)
+				t.Errorf("%s is stateless and has NodeRuntime fields %v, want none", o, fields)
+			}
+			continue
+		}
+		if len(fields) != 1 || fields[0] != x.field {
 			sort.Strings(fields)
 			t.Errorf("%s has NodeRuntime fields %v, want only %s", o, fields, x.field)
 		}
@@ -435,7 +406,9 @@ func mentions(expr ast.Expr, typ string) bool {
 func TestAnExtractedOwnerIsReachedOnlyThroughItsAccessor(t *testing.T) {
 	accessorOf := map[string]string{}
 	for _, x := range extracted {
-		accessorOf[x.field] = x.accessor
+		if x.field != "" {
+			accessorOf[x.field] = x.accessor
+		}
 	}
 	fset, files := appFiles(t)
 	accessors := 0
