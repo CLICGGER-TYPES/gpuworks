@@ -220,6 +220,13 @@ func EnginePortsExhausted(node string, start, end int) Reason {
 	return Reason{Code: ReasonEnginePortsExhausted, Params: map[string]any{"node": node, "start": start, "end": end}}
 }
 
+// EnginePortTaken rejects a node on which the API port the deployment's own
+// command states is held by an instance or a reported host listener: the
+// deployment runs on that port or not at all (deploy.RequestedAPIPort).
+func EnginePortTaken(node string, port int) Reason {
+	return Reason{Code: ReasonEnginePortTaken, Params: map[string]any{"node": node, "port": port}}
+}
+
 // ImageSourceForbidden is a node the pull source rules leave nothing to pull
 // the image from.
 func ImageSourceForbidden(node, image string) Reason {

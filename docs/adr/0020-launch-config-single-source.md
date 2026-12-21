@@ -56,3 +56,18 @@ ADR 0007 决策 3 已经规定"导入时能映射参数字典的拆成 key-value
 `container_overrides` 里非 `manual` 模式的命令与 entrypoint 文本是决策 8 的已知例外。它们不经归一化，按用户原文保存：此前按空白切词，反斜杠和引号原样进 argv；GWKS-627 改为按引号切词，本次再改反斜杠。两次改动之间没有发布版本，对已发布版本而言，文本里带引号或反斜杠的行只变化一次，写在下一个版本的升级须知里。这段文本只在渲染实例的启动配置时解析（`deploy.ResolveLaunch`），所以变化不在升级时发生，而在实例下次重新渲染（重建、重启或迁移）时生效。没有为它加一次性迁移（把原文按旧读法冻结成 JSON 数组）：发布前核查的两个测试环境（一个是有 94 个部署的发布验证环境）里这样的行都是 0 条，迁移带来的风险大于收益；以后若在其他站点发现存量行，再按升级须知处理。
 
 手工命令（`manual`）是 shell 脚本，不经过这个切词器启动；平台只为分析读它（`deploy.LaunchArgs`：端口、服务名、并行度、可同时服务的请求数），新规则与 `sh` 一致，读得更准，尤其是用 `\` 续行写的多行脚本。网关按运行中实例的 desired state 实时读这些事实，所以这项变化在升级后立即生效，不必重启实例。
+
+## 用户指定的 API 端口与引擎 API key（2026-12-21）
+
+决策 6 的「平台仍改写 `--port`」改为：**单机、非 PD 部署自己的命令写出的端口号就是它的 API 端口**。
+
+- 哪里算写了端口：`engine` 与 `image-entry` 模式看用户额外参数里的 `--port`，用户没写时看推理模板参数里的（模板的值不是端口时不算，也不拒绝，部署时可以改写），`manual` 模式看手工命令里写成数字的 `--port`（`deploy.RequestedAPIPort`）。写成变量（`${GPUWORKS_API_PORT}`、`$PORT`）或没写，仍由平台从引擎端口段分配。同一段手工命令写了两个不同的数字、或数字不是 TCP 端口，评估与创建拒绝（`REQUESTED_API_PORT_AMBIGUOUS`、`REQUESTED_API_PORT_INVALID`）。
+- **硬约束。** 节点上该端口被占（其他实例的引擎可能还在监听：停止与失败以外的状态，含同一部署排空中的副本；或 agent 上报的监听），该节点就放不了这个副本，调度原因 `engine_port_taken`：自动放置换一个端口空闲的节点，没有就等；钉了节点的部署在评估与创建时直接拒绝（`REQUESTED_API_PORT_TAKEN`）。不退回到平台分配的端口：退回等于又一次悄悄改写用户写的值。
+- 端口段外的端口没有监听上报，平台不预判；agent 启动前的端口检查照常以 `ENGINE_PORT_REFUSED` 报告实际冲突。
+- 端口可以在引擎端口段外。存在 Kubernetes 入口且端口不在其引擎端口段内时，评估提醒（`REQUESTED_API_PORT_OUTSIDE_KUBE_RANGE`），不拒绝。
+- 每个节点只能放一个用这个端口的副本，评估提醒扩容可能一直等端口（`REQUESTED_API_PORT_SCALING`）。
+- 多机与 PD 部署不能指定：各 rank 共用一段命令，端口由平台按 rank 分配。用户额外参数里写了 `--port`、或手工命令里写了端口号，评估与创建拒绝（`API_PORT_MULTI_RANK`）；已存部署的编辑不改命令时不拒绝，存量命令里写的端口照旧被改写。
+- 单机「编辑命令文本」的初稿由服务端给出，端口写成 `${GPUWORKS_API_PORT}`，不再是预览占位的 `30000`。迁移 332 把存量单机非 PD 部署与推理模板手工命令里写成数字的 `--port` 改写为 `${GPUWORKS_API_PORT}`，展开后与升级前逐字相同（决策 8）。
+- `--host` 不在此列，平台不检查也不改写。
+
+**引擎 API key。** 用户给 vLLM 或 SGLang 的 `--api-key`（vLLM 另认 `VLLM_API_KEY`）由服务端从最终启动参数读出，写进启动快照（`ResolvedLaunch.EngineAPIKey`），平台访问引擎的每条路径都带 `Authorization: Bearer <key>`：网关（含健康检查、playground、批处理、PD 的 prefill 请求）、单实例评测，以及 agent 的健康检查、端口身份核对（`/v1/models`）、OpenAPI 读取、休眠状态与指标抓取。网关转发时客户端的平台 key 照旧去掉，不会传给引擎。引擎只保护 OpenAI API（vLLM 的 `/v1` 等前缀；SGLang 除 `/health*`、`/metrics` 外几乎全部），此前写了 key 的部署对网关全部 401。key 写成 shell 变量时平台读不到，评估提醒 `ENGINE_API_KEY_UNRESOLVED`。agent 不解析 shell，只读快照里的字段；旧 agent 不读这个字段，照旧不带 key。

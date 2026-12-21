@@ -3,6 +3,7 @@ package deployment
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -120,11 +121,12 @@ func TestCheckManualCommandRanks(t *testing.T) {
 	}
 }
 
-// A port the manual command states is named when something else on the node
-// that serves the API already holds it: another deployment's instance that may
-// still run, or a listener the agent reported. A deployment being edited holds
-// its own port, and the listener on it is its own engine.
-func TestManualCommandPortTaken(t *testing.T) {
+// A port the deployment's command states is taken when something else on the
+// node that serves the API already holds it: another deployment's instance
+// whose engine may still run, or a listener the agent reported. A failed
+// attempt holds nothing. A deployment being edited holds its own port, and
+// the listener on it is its own engine.
+func TestRequestedPortTaken(t *testing.T) {
 	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
@@ -151,6 +153,8 @@ func TestManualCommandPortTaken(t *testing.T) {
 	for _, instance := range []store.Instance{
 		{UUID: "other-0", DeploymentID: other.ID, State: proto.InstRunning, Ports: "[30000]"},
 		{UUID: "other-1", DeploymentID: other.ID, State: proto.InstStopped, Ports: "[30001]"},
+		{UUID: "other-2", DeploymentID: other.ID, State: proto.InstFailed, Ports: "[30005]"},
+		{UUID: "other-3", DeploymentID: other.ID, State: proto.InstDraining, Ports: "[30006]"},
 		{UUID: "edited-0", DeploymentID: edited.ID, State: proto.InstRunning, Ports: "[30002]"},
 	} {
 		instance.NodeID, instance.Image, instance.GPUIndexes = node.ID, "example/engine:1", "[0]"
@@ -171,17 +175,19 @@ func TestManualCommandPortTaken(t *testing.T) {
 		{"the edited deployment's own port", "exec vllm serve /model --port 30002", edited.ID, nil},
 		{"that port for another deployment", "exec vllm serve /model --port 30002", other.ID, []int{30002}},
 		{"a free port", "exec vllm serve /model --port 30004", 0, nil},
+		{"a failed attempt", "exec vllm serve /model --port 30005", 0, nil},
+		{"a draining replica", "exec vllm serve /model --port 30006", 0, []int{30006}},
 		{"the port variable", "exec vllm serve /model --port ${GPUWORKS_API_PORT}", 0, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			overrides := deploy.ContainerOverrides{CommandMode: string(deploy.CommandManual), CmdDisplay: tc.command}
+			port, err := deploy.RequestedAPIPort(nil, nil, overrides)
+			if err != nil {
+				t.Fatal(err)
+			}
 			var taken []int
-			for _, warning := range s.manualCommandPortTaken(overrides, node, tc.editing) {
-				if warning.Code != messages.WarningManualCommandPortTaken || warning.Params["node"] != node.DisplayName() ||
-					warning.Params["flag"] != "--port" || warning.Params["variable"] != "${GPUWORKS_API_PORT}" {
-					t.Fatalf("warning = %+v", warning)
-				}
-				taken = append(taken, warning.Params["port"].(int))
+			if port > 0 && s.requestedPortTaken(node, port, tc.editing) {
+				taken = append(taken, port)
 			}
 			if fmt.Sprint(taken) != fmt.Sprint(tc.taken) {
 				t.Fatalf("taken = %v, want %v", taken, tc.taken)
@@ -208,6 +214,51 @@ func TestCheckCommandOverrideOfSeveralRanks(t *testing.T) {
 			var product *messages.ProductError
 			if err := checkManualCommandRanks(&tc.req); !errors.As(err, &product) || product.Code() != messages.ErrorCommandOverrideRankBlind {
 				t.Fatalf("err = %v, want %s", err, messages.ErrorCommandOverrideRankBlind)
+			}
+		})
+	}
+}
+
+// A multi-node deployment stored before ports in its command were refused
+// keeps its command through an edit of anything else; a new request, or an
+// edit that changes the command, is refused.
+func TestMultiRankAPIPortRefusalSparesAnUnchangedStoredCommand(t *testing.T) {
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	model, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "org/multi", Revision: "main", Name: "org/multi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const script = "case \"${GPUWORKS_HEADLESS}\" in\n  0) exec vllm serve --port 30000 ;;\nesac"
+	stored, err := createDeployment(st, &store.Deployment{Name: "multi", ModelID: model.ID, NNodes: 2, Replicas: 1, PlacementStrategy: store.PlacementSpread,
+		ContainerOverrides: `{"command_mode":"manual","cmd_display":` + fmt.Sprintf("%q", script) + `}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(Deps{Store: st})
+	request := func(command string) *dto.DeployRequest {
+		return &dto.DeployRequest{NNodes: 2, ContainerOverrides: map[string]any{"command_mode": "manual", "cmd_display": command}}
+	}
+	for _, tc := range []struct {
+		name    string
+		command string
+		editing uint
+		refused bool
+	}{
+		{"new request", script, 0, true},
+		{"edit keeping the command", script, stored.ID, false},
+		{"edit adding only blank space", script + "\n", stored.ID, false},
+		{"edit writing another port", strings.Replace(script, "30000", "30001", 1), stored.ID, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := s.requestedAPIPort(request(tc.command), nil, tc.editing)
+			var product *messages.ProductError
+			refused := errors.As(err, &product) && product.Code() == messages.ErrorAPIPortMultiRank
+			if refused != tc.refused {
+				t.Fatalf("err = %v, refused %t want %t", err, refused, tc.refused)
 			}
 		})
 	}

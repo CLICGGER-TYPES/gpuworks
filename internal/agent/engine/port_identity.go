@@ -108,6 +108,7 @@ func checkServesOwnModel(ctx context.Context, client *http.Client, spec proto.In
 	if err != nil {
 		return nil
 	}
+	authorizeEngineRequest(req, spec)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil

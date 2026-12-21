@@ -113,7 +113,7 @@ The Entrypoint override, and the Cmd override under `engine` and `image-entry`, 
 
 - Command text is the source of truth; **the parameter table no longer controls the manual command**. Estimation does not apply, and the page states this explicitly. Do not treat capacity calculations in the form as the manual command's actual capacity.
 - Resource placement remains editable: the form still determines nodes, GPUs, tensor parallelism, and the dGPU memory limit.
-- The platform still rewrites any existing `--port` in the command to the port actually allocated to this deployment. If an engine alias is configured, it also rewrites `--served-model-name`.
+- In a single-node, non-PD manual command, a `--port` written as a number is the port the deployment uses, and the platform does not rewrite it; see [Choosing the API Port](#指定-api-端口) below. The port in the command of a multi-node rank or PD instance is still rewritten to the port the platform allocates. If an engine alias is configured, the platform rewrites `--served-model-name`.
 - A manual script can choose whether to include preparation steps. See [SGLang Logging Injection · Take Control Yourself](sglang-logging.md#怎么自己接管).
 
 `engine` and `image-entry` are not exceptions: all their engine parameters come from the single launch configuration.
@@ -137,8 +137,8 @@ exec vllm serve ${GPUWORKS_MODEL_PATH} \
   --tensor-parallel-size ${GPUWORKS_TP_SIZE}
 ```
 
-- **Always state the port.** Without `--port`, the engine listens on its own default port (8000 for vLLM, 30000 for SGLang) while the health check and the gateway dial the port the platform assigned: the instance stays starting and the gateway answers `MODEL_NOT_READY`. Evaluate warns about such a command with `MANUAL_COMMAND_PORT_UNSTATED`; headless ranks serve no API and are not checked.
-- **A hard-coded port number is rewritten.** When the port number is already taken on the node that serves the API (another instance on the node that is not stopped holds it, or the agent reported a listener on it), evaluate warns with `MANUAL_COMMAND_PORT_TAKEN`; only ports inside the engine port range can be seen as taken. Both are warnings, not refusals: the create still succeeds, and the deploy page shows them under the command editor.
+- **Always state the port.** Without `--port`, the engine listens on its own default port (8000 for vLLM, 30000 for SGLang) while the health check and the gateway dial the port the platform assigned: the instance stays starting and the gateway answers `MODEL_NOT_READY`. Evaluate warns about such a command with `MANUAL_COMMAND_PORT_UNSTATED` without refusing it; headless ranks serve no API and are not checked.
+- **`${GPUWORKS_API_PORT}` lets the platform allocate; a number chooses the port.** The draft a single-node deployment gets from "edit command text" already says `--port ${GPUWORKS_API_PORT}`. Changing it to a number (such as `--port 8000`) asks for that port; the rules are in [Choosing the API Port](#指定-api-端口).
 
 ### Manual Commands for Multi-Node and PD Deployments
 
@@ -150,6 +150,30 @@ A deployment stores one manual command, and every rank of a multi-node group and
 - For a multi-node or PD deployment, **Edit Command Text** on the deployment page starts the editor from a script draft the server generates: one engine command per class of rank (PD role × headless or not), inside a `case` that branches on `${GPUWORKS_PD_ROLE}/${GPUWORKS_HEADLESS}` (only `${GPUWORKS_HEADLESS}` without PD). The draft contains no preparation script or environment variables; the platform still runs the preparation per rank. When ranks of one class differ in something no variable carries (for example the RDMA device names of two nodes), there is no draft, the evaluation reports a `MANUAL_DRAFT_UNAVAILABLE` warning, and the command cannot be edited from the form.
 - Evaluation and creation refuse a manual command that cannot tell ranks apart: a multi-node command must reference `${GPUWORKS_NODE_RANK}` or `${GPUWORKS_HEADLESS}`, and a PD command must reference `${GPUWORKS_PD_ROLE}` (both apply when a PD instance spans several nodes); otherwise they return `MANUAL_COMMAND_RANK_BLIND`. The rule does not apply to deployments already stored, which keep launching as before.
 - Only a manual command is expanded per rank in a multi-node or PD deployment. A Cmd override in `engine` or `image-entry` mode would reach every rank as written, so evaluation and creation refuse it with `COMMAND_OVERRIDE_RANK_BLIND`; deployments already stored are not affected either.
+
+## Choosing the API Port
+
+A single-node, non-PD deployment can choose its own API port:
+
+- `engine` and `image-entry` modes: write `--port 8000` in the custom arguments. It replaces the `--port` the platform would inject, so the engine listens on 8000. A `--port` written as a number in the inference template's arguments chooses the port too, and can be overridden in the custom arguments at deploy time; a template value that is not a port chooses nothing and is not refused.
+- `manual` mode: write `--port 8000` in the command. A variable such as `${GPUWORKS_API_PORT}` or `$PORT`, or no port at all, still leaves the port to the platform.
+
+The chosen port is the instance's port: the gateway, health checks and benchmarks use it, and `${GPUWORKS_API_PORT}` expands to it ([ADR 0020 amendment](../adr/0020-launch-config-single-source.md#用户指定的-api-端口与引擎-api-key2026-12-21)):
+
+- **Hard constraint.** When the port is already taken on a node (another instance's engine may still be listening, including a replica of the same deployment that is draining, or the agent reported a listener), the replica is not placed on that node, and the scheduling reason is `engine_port_taken`. Automatic placement picks a node where the port is free and waits while there is none; a deployment pinned to a node is refused at evaluate and create (`REQUESTED_API_PORT_TAKEN`). The platform never falls back to another port, so a node holds at most one replica on that port.
+- **Ports outside the engine port range work too.** The agent reports listeners only inside the engine port range, so the platform cannot see a conflict outside it in advance; the pre-launch port check reports the real conflict as `ENGINE_PORT_REFUSED`.
+- The launch preview on the deploy page shows this port and says it is fixed rather than bound per instance (`requested_api_port` in the evaluate response).
+- The port must be a number from 1 to 65535 (`REQUESTED_API_PORT_INVALID`), and one manual command may state only one port number (`REQUESTED_API_PORT_AMBIGUOUS`).
+- When a Kubernetes entry exists and the port is outside its engine port range, evaluate warns with `REQUESTED_API_PORT_OUTSIDE_KUBE_RANGE` without refusing.
+- Each node holds at most one replica on the port, and evaluate warns with `REQUESTED_API_PORT_SCALING`: when scaling up later, a new replica waits while no node has the port free.
+- Multi-node and PD deployments cannot choose a port: their ranks share one command and the platform assigns each rank its own port. A `--port` in the custom arguments, or a port number in the manual command, is refused at evaluate and create (`API_PORT_MULTI_RANK`); a manual command writes `${GPUWORKS_API_PORT}`. A deployment already stored keeps saving and starting as long as an edit leaves its command unchanged.
+- `--host` is the user's choice and is not checked. Engines bind only `127.0.0.1` by default and the gateway reaches them through the agent's tunnel; with `0.0.0.0` other interfaces of the node can reach the engine directly.
+
+## Engine API Key
+
+When the extra arguments or the manual command give vLLM or SGLang `--api-key <key>` (vLLM also reads the `VLLM_API_KEY` environment variable), the engine's OpenAI API accepts only requests carrying that key. The platform reads the key from the final launch arguments and sends `Authorization: Bearer <key>` whenever it calls the engine itself: gateway forwarding (including health checks, the playground and batches), single-instance benchmarks, and the agent's health check, port identity check and metrics scrape. Callers still use a platform API key with the gateway; the gateway strips it before forwarding, and it never reaches the engine.
+
+When the key is written as a shell variable (such as `--api-key $KEY`), the platform cannot read its value and evaluate warns with `ENGINE_API_KEY_UNRESOLVED`: the platform then calls the engine without a key, and the engine answers API requests with 401.
 
 ## Configured Environment and Image Environment
 
@@ -185,11 +209,15 @@ The deployment's launch configuration is determined by materializing and resolvi
 
 <!-- translation-source-sha256: c9c5c328f207473f70b5ea01ad9d825fa225881b11d9d4dfa4877845bab02e85 ## The Three Command Modes -->
 
-<!-- translation-source-sha256: 374ada004f44f962f0986cc7dd81c7a9627036a26ae654772e7d5e63dc36687d ### Manual Is the Only Way to Take Over the Complete Command -->
+<!-- translation-source-sha256: 576c3418957f76eae10278807ad9cbbf51c7f650e3a81729dba33ca7af0aee60 ### Manual Is the Only Way to Take Over the Complete Command -->
 
-<!-- translation-source-sha256: 625d97afe2584ee2fdf816cf302eb94e9b66e165cf71b922467875d115e625d2 ### Ports and Platform Variables in a Manual Command -->
+<!-- translation-source-sha256: e0154ff9a784fe9f6f2d44d242038dbc4b546d648d165acd6c3efc81e383fe0c ### Ports and Platform Variables in a Manual Command -->
 
 <!-- translation-source-sha256: 71995a467d55f734f2196e6946ed49953054a23909052a712bb62382067ff313 ### Manual Commands for Multi-Node and PD Deployments -->
+
+<!-- translation-source-sha256: c8cab326c877a514dcac69aa60c92de907482d5a8633cf42ec871378c2f3f3bb ## Choosing the API Port -->
+
+<!-- translation-source-sha256: ab342512414deee8d489d84158c54b9c5d1e52f00c6b920680407283f4bd5c79 ## Engine API Key -->
 
 <!-- translation-source-sha256: e15ec7f5155bb2bbd0be97c1c445d0daee9fe90c5001f80f8573d189fc0670b4 ## Configured Environment and Image Environment -->
 

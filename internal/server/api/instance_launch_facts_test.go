@@ -79,7 +79,7 @@ func TestInstanceLaunchFactsRedactsIntentResolvedAndObservation(t *testing.T) {
 	desired := proto.InstanceDesiredState{UUID: "redacted-facts", Image: "example.test/model:tag", ResolvedLaunch: proto.ResolvedLaunch{
 		Argv:           []string{"/bin/sh", "-c", "cat <<EOF\n{\"api_token\":\"argv-secret\"}\nEOF"},
 		PreStartScript: "export HF_TOKEN=prestart-secret\nrun", Env: map[string]string{"CONFIG": `{"password":"resolved-env-secret"}`},
-		DockerArgs: []string{"--api-key", "docker-secret"}, APIContract: contract,
+		DockerArgs: []string{"--api-key", "docker-secret"}, APIContract: contract, EngineAPIKey: "engine-key-secret",
 		PlacementVariables: map[string]any{"nested": map[string]any{"access_key": "placement-secret"}},
 		RuntimeAssets:      []proto.RuntimeAsset{{File: "serve.py", Content: []byte("asset-secret")}}, ModelMount: "/model",
 	}}
@@ -105,7 +105,7 @@ func TestInstanceLaunchFactsRedactsIntentResolvedAndObservation(t *testing.T) {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 	body := recorder.Body.String()
-	for _, secret := range []string{"image-secret", "intent-key-secret", "intent-json-secret", "contract-secret", "argv-secret", "prestart-secret", "resolved-env-secret", "docker-secret", "placement-secret", "asset-secret", "observation-argv-secret", "observation-env-secret", "image-env-secret"} {
+	for _, secret := range []string{"image-secret", "intent-key-secret", "intent-json-secret", "contract-secret", "argv-secret", "prestart-secret", "resolved-env-secret", "docker-secret", "placement-secret", "asset-secret", "observation-argv-secret", "observation-env-secret", "image-env-secret", "engine-key-secret"} {
 		if strings.Contains(body, secret) {
 			t.Fatalf("secret %q survived launch-facts wire: %s", secret, body)
 		}

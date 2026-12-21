@@ -21,34 +21,43 @@ import (
 // --served-model-name registers that host path as its name, whatever the
 // agent's version; hostEngineName applies the same rewrite.
 func instanceModelName(dep *store.Deployment, instance *store.Instance, hostProcess bool) string {
-	name, _ := instanceLaunchFacts(dep, instance, hostProcess)
-	return name
+	return instanceLaunchFacts(dep, instance, hostProcess).name
+}
+
+// launchFacts are what routing reads from an instance's launch.
+type launchFacts struct {
+	// name is the name the engine answers under (instanceModelName).
+	name string
+	// slots are its run slots (deploy.RunSlots, 0 when unknown).
+	slots int
+	// engineKey is the key its engine demands as a bearer token
+	// (deploy.EngineAPIKey), "" for none.
+	engineKey string
 }
 
 // instanceLaunchFacts reads what routing needs from the instance's launch in
-// one decode of its desired state: the name its engine answers under
-// (instanceModelName) and its run slots (deploy.RunSlots, 0 when unknown).
-func instanceLaunchFacts(dep *store.Deployment, instance *store.Instance, hostProcess bool) (string, int) {
+// one decode of its desired state.
+func instanceLaunchFacts(dep *store.Deployment, instance *store.Instance, hostProcess bool) launchFacts {
 	if dep.Engine != engines.SGLang && dep.Engine != engines.VLLM {
-		return "", 0
+		return launchFacts{}
 	}
 	var desired proto.InstanceDesiredState
 	if json.Unmarshal([]byte(instance.DesiredStateJSON), &desired) != nil {
-		return "", 0
+		return launchFacts{}
 	}
+	key := deploy.InstanceEngineAPIKey(dep.Engine, desired)
 	args, scriptArgs, ok := deploy.LaunchArgs(desired.ResolvedLaunch)
 	if !ok {
-		return "", 0
+		return launchFacts{engineKey: key}
 	}
 	slots, _ := deploy.RunSlots(dep.Engine, args)
-	return launchModelName(dep, desired, args, scriptArgs, hostProcess), slots
+	return launchFacts{name: launchModelName(dep, desired, args, scriptArgs, hostProcess), slots: slots, engineKey: key}
 }
 
 // instanceRunSlots is the instance's run slots alone (instanceLaunchFacts):
 // where its node runs does not change them.
 func instanceRunSlots(dep *store.Deployment, instance *store.Instance) int {
-	_, slots := instanceLaunchFacts(dep, instance, false)
-	return slots
+	return instanceLaunchFacts(dep, instance, false).slots
 }
 
 func launchModelName(dep *store.Deployment, desired proto.InstanceDesiredState, args, scriptArgs []string, hostProcess bool) string {

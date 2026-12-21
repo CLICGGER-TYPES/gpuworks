@@ -427,11 +427,14 @@ func (c *Controller) planRank(ctx context.Context, dep *store.Deployment, node *
 			// second port reserved with the API port; it is part of the
 			// instance's desired state from here on.
 			var picked []int
-			if picked, rejected = c.pickPorts(node, 1, 1); rejected == nil {
+			if picked, rejected = c.pickAPIPorts(node, dep, 1, 1); rejected == nil {
 				port, metricsPort = picked[0], picked[1]
 			}
 		} else {
-			port, rejected = c.pickPort(node)
+			var picked []int
+			if picked, rejected = c.pickAPIPorts(node, dep, 1); rejected == nil {
+				port = picked[0]
+			}
 		}
 		if rejected != nil {
 			return nil, rejected, nil, nil

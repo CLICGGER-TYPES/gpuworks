@@ -282,7 +282,7 @@ func PlanLaunch(ctx context.Context, st LaunchPlanReader, networks Networks, req
 
 	apiPort := req.APIPort
 	if req.Preview {
-		apiPort = PreviewAPIPort
+		apiPort = previewAPIPort(req)
 	}
 	if req.Topology.Headless {
 		apiPort = 0
@@ -320,6 +320,21 @@ func PlanLaunch(ctx context.Context, st LaunchPlanReader, networks Networks, req
 // launchParams is shared by the symbolic admission preview and final launch.
 // Only allocation and the API port differ; both use ResolveLaunch for command
 // precedence, image entrypoints, environment and engine hooks.
+// previewAPIPort is the API port a preview shows: the one a single-node,
+// non-PD launch's own command states (deploy.RequestedAPIPort), which every
+// instance of it listens on, or else PreviewAPIPort, the placeholder for the
+// port the platform assigns each instance.
+func previewAPIPort(req LaunchRequest) int {
+	if req.Topology.NNodes > 1 || req.PD != nil {
+		return PreviewAPIPort
+	}
+	port, err := deploy.RequestedAPIPort(req.ExtraArgs, req.Selection.ExtraArgs, req.Source.Overrides)
+	if err != nil || port <= 0 {
+		return PreviewAPIPort
+	}
+	return port
+}
+
 func launchParams(req LaunchRequest, gpu store.GPU, assigned int, parallel parallelism.Spec, apiPort int) deploy.Params {
 	vendor := req.Node.VendorOf(gpu)
 	modelType := ""
@@ -375,7 +390,7 @@ func previewRequestedFeatures(req LaunchRequest) (*proto.RequestedFeatures, erro
 	if req.NeedsMetricsPort() {
 		req.MetricsPort = PreviewMetricsPort
 	}
-	params := launchParams(req, gpu, assigned, parallel, PreviewAPIPort)
+	params := launchParams(req, gpu, assigned, parallel, previewAPIPort(req))
 	params.AssignedGPUs = 0
 	params.TensorParallel = 0
 	engine, err := deploy.SelectEngine(req.Engine)

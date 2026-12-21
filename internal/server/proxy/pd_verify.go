@@ -150,7 +150,7 @@ type transferCounters struct{ bytes, failed float64 }
 
 // scrapeTransfer reads a decoder's NIXL counters from its /metrics.
 func (p *Proxy) scrapeTransfer(ctx context.Context, c candidate) (transferCounters, error) {
-	ctx = context.WithValue(ctx, targetKey, target{nodeUUID: c.nodeUUID, port: c.port, instanceUUID: c.instanceUUID})
+	ctx = context.WithValue(ctx, targetKey, target{nodeUUID: c.nodeUUID, port: c.port, instanceUUID: c.instanceUUID, engineKey: c.engineKey})
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/metrics", c.port), nil)
 	if err != nil {
 		return transferCounters{}, err

@@ -42,6 +42,9 @@ func RedactResolvedLaunch(in proto.ResolvedLaunch) proto.ResolvedLaunch {
 	out.DockerArgs = commandlog.RedactArgv(in.DockerArgs)
 	out.ModelMount = commandlog.RedactScript(in.ModelMount)
 	out.HealthPath = commandlog.RedactScript(in.HealthPath)
+	if in.EngineAPIKey != "" {
+		out.EngineAPIKey = RedactedValue
+	}
 	out.RuntimeAssets = append([]proto.RuntimeAsset(nil), in.RuntimeAssets...)
 	for index := range out.RuntimeAssets {
 		out.RuntimeAssets[index].Content = nil

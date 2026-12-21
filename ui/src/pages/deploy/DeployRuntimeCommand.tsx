@@ -24,7 +24,8 @@ import { Notice } from "../../ui-kit/Notice";
 // under the editor where the port is written.
 const manualCommandPortWarnings = [
   "MANUAL_COMMAND_PORT_UNSTATED",
-  "MANUAL_COMMAND_PORT_TAKEN",
+  "REQUESTED_API_PORT_TAKEN",
+  "REQUESTED_API_PORT_OUTSIDE_KUBE_RANGE",
 ];
 
 // PdLaunch is one rank of a PD role unit, labelled by role, instance and
@@ -70,13 +71,15 @@ export default function DeployRuntimeCommand({
   const ready = !loading && !error;
   const multiRank = launches.length > 1;
   const singleLaunch = launches.length === 1 ? launches[0] : undefined;
-  // Several launches share one manual command: the server writes the script
-  // they start from, with the platform variables it fills in per rank, and
-  // says why when it cannot (MANUAL_DRAFT_UNAVAILABLE).
-  const draft = multiRank ? result?.manual_command_draft || "" : "";
-  const generated = singleLaunch ? launchCommand(singleLaunch).script : draft;
+  // The server writes the script a manual command starts from: for several
+  // launches one script with the platform variables it fills in per rank (and
+  // why when it cannot: MANUAL_DRAFT_UNAVAILABLE), for one launch that
+  // launch with the API port the platform assigns written as its variable.
+  const draft = result?.manual_command_draft || "";
+  const ownScript = singleLaunch ? launchCommand(singleLaunch).script : "";
+  const generated = multiRank ? draft : draft || ownScript;
   const generatedPreview = singleLaunch
-    ? [generated, mountClipboardText(singleLaunch.mounts || [])]
+    ? [ownScript, mountClipboardText(singleLaunch.mounts || [])]
         .filter(Boolean)
         .join("\n")
     : draft;
@@ -116,7 +119,9 @@ export default function DeployRuntimeCommand({
           </Typography.Text>
           {result && (
             <Typography.Text type="warning">
-              {t("runtimeCommand.dynamicBindings")}
+              {result.requested_api_port
+                ? t("runtimeCommand.dynamicBindingsFixedPort", { port: result.requested_api_port })
+                : t("runtimeCommand.dynamicBindings")}
             </Typography.Text>
           )}
         </div>

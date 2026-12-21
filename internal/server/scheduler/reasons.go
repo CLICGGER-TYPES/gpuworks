@@ -128,6 +128,10 @@ const (
 	ReasonDegradedGPUsUsed     = "degraded_gpus_used"
 	ReasonPlacementRejected    = "placement_rejected"
 	ReasonEnginePortsExhausted = "engine_ports_exhausted"
+	// ReasonEnginePortTaken: the API port the deployment's own command
+	// states ({port}) is held on the node ({node}) by another instance or a
+	// listener its agent reports.
+	ReasonEnginePortTaken = "engine_port_taken"
 	// ReasonImageDriverTooOld: the node's NVIDIA driver ({driver}) is below
 	// the floor ({minimum_driver}) of the platform's own CUDA image the
 	// deployment runs ({image}, {framework} {framework_version}); the image

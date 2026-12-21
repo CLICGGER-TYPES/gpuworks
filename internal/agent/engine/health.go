@@ -322,7 +322,7 @@ func (e *Engine) reportHealthy(ctx context.Context, client *http.Client, spec pr
 	if readLogs {
 		measured = e.collectMeasured(ctx, spec, id, startupSeconds)
 	}
-	paths := readOpenAPIPaths(ctx, client, spec.APIPort)
+	paths := readOpenAPIPaths(ctx, client, spec)
 	if ctx.Err() != nil {
 		return false
 	}

@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -186,31 +187,84 @@ func TestManualCommandWithoutPortWarns(t *testing.T) {
 	}
 }
 
-// The port numbers a manual script states are exactly what the platform
-// replaces: the values of its port flag. A value the shell expands is no
-// number yet, and neither a JSON argv nor an engine-mode command is a script.
-func TestManualCommandPorts(t *testing.T) {
+// The API port a deployment asks for is a number its own command states for
+// the port flag: in a manual script, or in the user's extra arguments in the
+// other modes. A value the shell expands is the platform's to give; a value
+// no TCP port is, or a script stating two, is refused.
+func TestRequestedAPIPort(t *testing.T) {
 	manual := func(command string) ContainerOverrides {
 		return ContainerOverrides{CommandMode: string(CommandManual), CmdDisplay: command}
 	}
 	for _, tc := range []struct {
 		name      string
+		extraArgs []string
+		template  []string
 		overrides ContainerOverrides
-		want      []int
+		want      int
+		code      string
 	}{
-		{"separate value", manual("exec vllm serve /model --port 30000"), []int{30000}},
-		{"equals value", manual("exec sglang serve --port=30001"), []int{30001}},
-		{"quoted value", manual(`exec vllm serve /model --port "30002"`), []int{30002}},
-		{"each port once", manual("case \"${GPUWORKS_HEADLESS}\" in\n  0) exec vllm serve --port 30000 ;;\n  *) exec vllm serve --port 30000 --x --port 30001 ;;\nesac"), []int{30000, 30001}},
-		{"port variable", manual("exec vllm serve /model --port ${GPUWORKS_API_PORT}"), nil},
-		{"shell variable", manual("exec vllm serve /model --port $PORT"), nil},
-		{"no port", manual("exec vllm serve /model --portal 1"), nil},
-		{"JSON argv", manual(`["vllm","serve","--port","30000"]`), nil},
-		{"engine mode", ContainerOverrides{CmdDisplay: "vllm serve --port 30000"}, nil},
+		{"separate value", nil, nil, manual("exec vllm serve /model --port 30000"), 30000, ""},
+		{"equals value", nil, nil, manual("exec sglang serve --port=30001"), 30001, ""},
+		{"quoted value", nil, nil, manual(`exec vllm serve /model --port "30002"`), 30002, ""},
+		{"same port twice", nil, nil, manual("exec vllm serve --port 8000 --x --port 8000"), 8000, ""},
+		{"two ports", nil, nil, manual("exec vllm serve --port 8000 --x --port 8001"), 0, messages.ErrorRequestedAPIPortAmbiguous},
+		{"port variable", nil, nil, manual("exec vllm serve /model --port ${GPUWORKS_API_PORT}"), 0, ""},
+		{"shell variable", nil, nil, manual("exec vllm serve /model --port $PORT"), 0, ""},
+		{"no port", nil, nil, manual("exec vllm serve /model --portal 1"), 0, ""},
+		{"out of range", nil, nil, manual("exec vllm serve /model --port 70000"), 0, messages.ErrorRequestedAPIPortInvalid},
+		{"JSON argv", nil, nil, manual(`["vllm","serve","--port","30000"]`), 30000, ""},
+		{"manual ignores extra arguments", []string{"--port", "9000"}, nil, manual("exec vllm serve /model"), 0, ""},
+		{"extra arguments", []string{"--max-num-seqs", "8", "--port", "8000"}, nil, ContainerOverrides{}, 8000, ""},
+		{"extra arguments equals", []string{"--port=8001"}, nil, ContainerOverrides{CommandMode: string(CommandImageEntry)}, 8001, ""},
+		{"extra arguments not a number", []string{"--port", "http"}, nil, ContainerOverrides{}, 0, messages.ErrorRequestedAPIPortInvalid},
+		{"engine mode command is no request", nil, nil, ContainerOverrides{CmdDisplay: "vllm serve --port 30000"}, 0, ""},
+		{"template argument", nil, []string{"--port", "8080"}, ContainerOverrides{}, 8080, ""},
+		{"user argument wins over the template", []string{"--port", "8000"}, []string{"--port", "8080"}, ContainerOverrides{}, 8000, ""},
+		{"user variable wins over the template", []string{"--port", "$PORT"}, []string{"--port", "8080"}, ContainerOverrides{}, 0, ""},
+		{"template variable", nil, []string{"--port", "${API_PORT}"}, ContainerOverrides{}, 0, ""},
+		{"template value no port is no request", nil, []string{"--port", "http"}, ContainerOverrides{}, 0, ""},
+		{"manual ignores the template", nil, []string{"--port", "8080"}, manual("exec vllm serve /model --port ${GPUWORKS_API_PORT}"), 0, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := ManualCommandPorts(tc.overrides); !slices.Equal(got, tc.want) {
-				t.Fatalf("ports = %v, want %v", got, tc.want)
+			got, err := RequestedAPIPort(tc.extraArgs, tc.template, tc.overrides)
+			var refusal *messages.ProductError
+			if tc.code != "" {
+				if !errors.As(err, &refusal) || refusal.Code() != tc.code {
+					t.Fatalf("err = %v, want %s", err, tc.code)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("port = %d, %v; want %d", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// A multi-node or PD deployment's own command states a port when its extra
+// arguments carry --port in any form, or its manual command writes a number
+// (or several) for it; the port variable is the platform's.
+func TestMultiRankAPIPortStated(t *testing.T) {
+	manual := func(command string) ContainerOverrides {
+		return ContainerOverrides{CommandMode: string(CommandManual), CmdDisplay: command}
+	}
+	for _, tc := range []struct {
+		name      string
+		extraArgs []string
+		overrides ContainerOverrides
+		want      bool
+	}{
+		{"extra arguments number", []string{"--port", "8000"}, ContainerOverrides{}, true},
+		{"extra arguments variable", []string{"--port=$PORT"}, ContainerOverrides{}, true},
+		{"no port", []string{"--max-num-seqs", "8"}, ContainerOverrides{}, false},
+		{"manual number", nil, manual("case x in\n 0) exec vllm serve --port 8000 ;;\nesac"), true},
+		{"manual two numbers", nil, manual("exec vllm serve --port 8000 --x --port 8001"), true},
+		{"manual variable", nil, manual("exec vllm serve --port ${GPUWORKS_API_PORT}"), false},
+		{"manual ignores extra arguments", []string{"--port", "8000"}, manual("exec vllm serve"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := MultiRankAPIPortStated(tc.extraArgs, tc.overrides); got != tc.want {
+				t.Fatalf("stated = %t, want %t", got, tc.want)
 			}
 		})
 	}

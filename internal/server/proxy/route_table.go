@@ -344,7 +344,8 @@ func (r *routeTable) build() (*routeSnapshot, error) {
 		}
 		// A single-node replica's launch is read once, for its run slots
 		// here and for its candidate below.
-		name, slots, launchRead := "", 0, false
+		var facts launchFacts
+		launchRead := false
 		if in.State == proto.InstRunning {
 			running[in.UUID] = true
 			if runsPriority(rd.dep, in) {
@@ -356,9 +357,9 @@ func (r *routeTable) build() (*routeSnapshot, error) {
 					rd.prioritizedReplicas++
 				}
 				if rd.nnodes <= 1 && rd.pd == nil {
-					name, slots = instanceLaunchFacts(rd.dep, in, planning.HostTranslatesModelPaths(drivers[in.NodeID]))
+					facts = instanceLaunchFacts(rd.dep, in, planning.HostTranslatesModelPaths(drivers[in.NodeID]))
 					launchRead = true
-					if slots > 0 {
+					if facts.slots > 0 {
 						rd.slottedReplicas++
 					}
 				}
@@ -392,9 +393,9 @@ func (r *routeTable) build() (*routeSnapshot, error) {
 			continue
 		}
 		if !launchRead {
-			name, slots = instanceLaunchFacts(rd.dep, in, planning.HostTranslatesModelPaths(drivers[in.NodeID]))
+			facts = instanceLaunchFacts(rd.dep, in, planning.HostTranslatesModelPaths(drivers[in.NodeID]))
 		}
-		c := candidate{instanceID: in.ID, instanceUUID: in.UUID, nodeUUID: nodeUUID, port: in.APIPort, modelName: name, uuidHash: fnv64([]byte(in.UUID)), routedAt: routedAt, slots: slots, prioritized: prioritized[in.UUID]}
+		c := candidate{instanceID: in.ID, instanceUUID: in.UUID, nodeUUID: nodeUUID, port: in.APIPort, modelName: facts.name, uuidHash: fnv64([]byte(in.UUID)), routedAt: routedAt, slots: facts.slots, prioritized: prioritized[in.UUID], engineKey: facts.engineKey}
 		if rd.pd != nil {
 			var ok bool
 			if c, ok = rd.pd.admit(in, c); !ok {
