@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { functionalUpdate, type ColumnDef, type HeaderContext, type PaginationState } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
+import { useLocation } from "react-router-dom";
+import type { LocalRow } from "./LocalRecordBar";
 import { DataTable, DataTableColumnHeader, useDataTable } from "../../components/ui/data-table";
 import { Button } from "../../components/ui/button";
 import ColumnSettingsDrawer from "../../components/resourceTable/ColumnSettingsDrawer";
@@ -64,7 +66,11 @@ export function TemplateDataTable<T>({ tableId, columns, data, getRowId, toolbar
     ({ key: id, label: header, role, width: size, minWidth: minSize })), [columns]);
   const [prefs, setPrefs] = useState(() => loadColumnPrefs(tableId, settings));
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [localPage, setLocalPage] = useState(0);
+  const { state } = useLocation();
+  const focusIndex = market || !state?.focusModel ? -1 : state.templateRows?.findIndex((row: LocalRow) =>
+    (row.copy ?? row.model) === state.focusModel) ?? -1;
+  const [localPage, setLocalPage] = useState(() => Math.floor(Math.max(0, focusIndex) / (prefs.pageSize ?? 20)));
+  const previous = useRef(data);
   const [width, setWidth] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -73,7 +79,10 @@ export function TemplateDataTable<T>({ tableId, columns, data, getRowId, toolbar
     return () => observer.disconnect();
   }, []);
   useEffect(() => { saveColumnPrefs(tableId, prefs); }, [tableId, prefs]);
-  useEffect(() => { setLocalPage(0); }, [data]);
+  useEffect(() => {
+    if (previous.current !== data) setLocalPage(0);
+    previous.current = data;
+  }, [data]);
   const pageSize = market?.pageSize ?? prefs.pageSize ?? 20;
   const lastPage = Math.max(0, Math.ceil(data.length / pageSize) - 1);
   const pageIndex = market?.pageIndex ?? Math.min(localPage, lastPage);
@@ -91,6 +100,7 @@ export function TemplateDataTable<T>({ tableId, columns, data, getRowId, toolbar
   const pinnedWidth = settings.reduce((n, c) => n + (c.role ? prefs.widths[c.key] ?? c.width : 0), 0);
   const { table } = useDataTable({
     data, columns: definitions, getRowId,
+    initialState: focusIndex >= 0 ? { sorting: state.sorting } : undefined,
     manualPagination: !!market, manualSorting: !!market, manualFiltering: true, rowCount: market?.total,
     enableMultiSort: false, autoResetPageIndex: false, columnResizeMode: "onChange",
     state: {

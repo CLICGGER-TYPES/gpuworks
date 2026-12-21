@@ -3,25 +3,28 @@ import { useTranslation } from "react-i18next";
 import type { CommunityPlan, CommunityReview, CommunityRisk } from "../../api";
 import { Badge } from "../../components/ui/badge";
 import { Checkbox } from "../../components/ui/checkbox";
-import { DetailList } from "../../components/ui/detail-list";
+import { DetailList, DetailListSection, DetailListSectionLabel } from "../../components/ui/detail-list";
 import { formatTimeSec } from "../../i18n/datetime";
 import { Notice } from "../../ui-kit/Notice";
-import { Fact } from "./SpecFacts";
+import { DetailField, Fact } from "./SpecFacts";
 import { ReleaseCode } from "./ReleasePreview";
 
 export function CopyIdentity({ plan }: { plan: CommunityPlan }) {
   const { t } = useTranslation("inferenceTemplates");
-  return <DetailList className="template-model-facts grid gap-0 p-0 sm:[--fact-columns:2]">
-    <Fact label={t("market.spec")}>{plan.spec_name}</Fact>
-    <Fact label={t("market.version")}>{plan.version}</Fact>
-    <Fact label={t("market.publisher")}>{plan.publisher_id}</Fact>
-    <Fact label={t("market.source")}>
-      <Badge size="sm">{t(plan.source === "official" ? "market.official" : "market.community")}</Badge>
-      {plan.hub}
-    </Fact>
-    <Fact label={t("detail.modelID")}>{plan.model_key}</Fact>
-    <Fact label={t("market.planID")}>{plan.plan_id}</Fact>
-    <Fact label={t("market.releaseID")} className="col-span-full"><bdi className="min-w-0 break-all">{plan.release_id}</bdi></Fact>
+  return <DetailList aria-label={t("record.basic")}>
+    <DetailListSection>
+      <DetailListSectionLabel>{t("record.basic")}</DetailListSectionLabel>
+      <DetailField label={t("market.spec")}>{plan.spec_name}</DetailField>
+      <DetailField label={t("market.version")}>{plan.version}</DetailField>
+      <DetailField label={t("market.publisher")}>{plan.publisher_id}</DetailField>
+      <DetailField label={t("market.source")}>
+        <Badge size="sm">{t(plan.source === "official" ? "market.official" : "market.community")}</Badge>{" "}
+        {plan.hub}
+      </DetailField>
+      <DetailField label={t("detail.modelID")}>{plan.model_key}</DetailField>
+      <DetailField label={t("market.planID")}>{plan.plan_id}</DetailField>
+      <DetailField label={t("market.releaseID")}><bdi className="min-w-0 break-all">{plan.release_id}</bdi></DetailField>
+    </DetailListSection>
   </DetailList>;
 }
 
@@ -99,26 +102,28 @@ export function Risks({ risks, accepted = [], onAccept, disabled }: {
 }) {
   const { t } = useTranslation("inferenceTemplates");
   if (!risks.length) return null;
-  return <section className="grid min-w-0 gap-3">
-    <h2 className="text-base font-semibold">{t(onAccept ? "market.risks" : "releaseReview.riskValues")}</h2>
-    <div className="divide-y divide-border-subtle rounded-xl border border-border-subtle">
+  const title = t(onAccept ? "market.risks" : "releaseReview.riskValues");
+  return <DetailList aria-label={title}>
+    <DetailListSection>
+      <DetailListSectionLabel>{title}</DetailListSectionLabel>
       {risks.map(risk => {
         const high = risk.level === "high";
         const name = t(`market.risk.${risk.code}`, { defaultValue: risk.code });
-        return <div key={risk.id} className="grid min-w-0 gap-2 p-4">
-          <div className="flex flex-wrap items-center gap-2">
+        return <DetailField key={risk.id} stacked label={
+          <div className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
             <Badge size="sm" status={high ? "danger" : "info"}>{t(high ? "market.high" : "market.notice")}</Badge>
-            <strong className="font-semibold">{name}</strong>
-            <code className="break-all text-fg-muted">{risk.field_path}</code>
+            {name}
+            <code className="text-fg-muted">{risk.field_path}</code>
           </div>
-          <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap rounded-lg bg-surface-raised p-3 [overflow-wrap:anywhere]">{risk.value}</pre>
-          {high && onAccept && <label className="flex cursor-pointer items-center gap-2">
+        }>
+          <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap">{risk.value}</pre>
+          {high && onAccept && <label className="mt-2 flex cursor-pointer items-center gap-2 text-fg-default">
             <Checkbox checked={accepted.includes(risk.id)} disabled={disabled} onCheckedChange={checked =>
               onAccept(checked ? [...accepted, risk.id] : accepted.filter(id => id !== risk.id))} />
             {t("market.acknowledge", { name })}
           </label>}
-        </div>;
+        </DetailField>;
       })}
-    </div>
-  </section>;
+    </DetailListSection>
+  </DetailList>;
 }

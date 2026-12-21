@@ -1,4 +1,5 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
+import { useCopy } from "../../components/CopyButton";
 import { useTranslation } from "react-i18next";
 import type { MarkdownComponents } from "../../components/ui/markdown";
 import { Spinner } from "../../ui-kit/Spinner";
@@ -19,6 +20,23 @@ function useCodeMessages() {
     highlightFailed: t("releaseReview.highlightFailed"),
     highlightRetry: t("flat.retry"),
   };
+}
+
+export function YamlPreview({ text }: { text: string }) {
+  const { t } = useTranslation("inferenceTemplates");
+  const messages = useCodeMessages();
+  const [copy, holder] = useCopy();
+  const [fallbackCopied, setFallbackCopied] = useState(false);
+  // The default toolbar only tries the Clipboard API. Keep the console's
+  // selection fallback for HTTP, including its manual-copy dialog.
+  return <>
+    {holder}
+    <Suspense fallback={<Spinner label={t("flow.loading")} />}>
+      <CodeBlock file={{ name: "model.yaml", contents: text }}
+        messages={fallbackCopied ? { ...messages, copyFailed: messages.copied } : messages}
+        onCopyError={() => void copy(text, { manualTitle: t("flow.copyError") }).then(setFallbackCopied)} />
+    </Suspense>
+  </>;
 }
 
 export function ReleaseCode({ field, text }: { field: "args" | "pre_start_script"; text: string }) {
@@ -46,7 +64,7 @@ export function ReleaseGuide({ text }: { text: string }) {
   const { t } = useTranslation("inferenceTemplates");
   const messages = useCodeMessages();
   return <Suspense fallback={<Spinner label={t("flow.loading")} />}>
-    <Markdown text={text} components={guideComponents} codeMessages={messages}
+    <Markdown className="min-w-0 [&_th]:whitespace-nowrap [&_td]:whitespace-nowrap" text={text} components={guideComponents} codeMessages={messages}
       footnoteLabel={t("releaseReview.footnotes")} footnoteBackLabel={t("releaseReview.backToText")} />
   </Suspense>;
 }

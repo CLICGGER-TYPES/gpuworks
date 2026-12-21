@@ -271,6 +271,9 @@ test("release details render publisher Markdown and headerless argument and scri
   assert.equal(markdown.querySelector("code")?.textContent, "--tp");
   assert.equal(markdown.querySelector("strong")?.textContent, "two");
   assert.equal(markdown.querySelector("tbody tr td")?.textContent, "M6");
+  assert.ok(markdown.classList.contains("[&_th]:whitespace-nowrap"));
+  assert.ok(markdown.classList.contains("[&_td]:whitespace-nowrap"));
+  assert.ok(markdown.querySelector('[data-slot="table-container"]')?.classList.contains("overflow-x-auto"));
   assert.equal(markdown.querySelector("a")?.getAttribute("href"), "https://example.org/guide");
   assert.equal(markdown.querySelectorAll("a").length, 1);
   assert.equal(markdown.querySelector("img, b"), null);
@@ -562,4 +565,19 @@ test("online configure identifies the saved release in the dialog without a depl
   assert.equal(metadata.intent, "configure");
   assert.equal(file, undefined);
   assert.equal(screen.getByTestId("destination").textContent, address);
+});
+
+test("a late marketplace preview preserves the open detail tab", async t => {
+  t.mock.method(api.community, "plans", async () => ({ items: [{ ...plan, title_zh: "Qwen 8B 方案" }], index_revision: 1, page: 1, total: 1 }));
+  t.mock.method(api.community, "detail", async () => details);
+  const pending = Promise.withResolvers<typeof preview>();
+  t.mock.method(api.community, "preview", () => pending.promise);
+  const user = mount(market);
+  await user.click(await screen.findByRole("button", { name: "Qwen 8B 方案" }));
+  await user.click(await screen.findByRole("tab", { name: /适配与风险/ }));
+  assert.ok(await screen.findByRole("tabpanel", { name: /适配与风险/ }));
+  await act(async () => pending.resolve(preview));
+  await screen.findByRole("button", { name: "仅导入模板" });
+  assert.equal(screen.getByRole("tab", { name: /适配与风险/ }).getAttribute("aria-selected"), "true");
+  assert.ok(screen.getByText("--trust-remote-code"));
 });

@@ -46,7 +46,9 @@ api.inferenceTemplateChips = async () => ({items:chips});
 api.inferenceTemplate = async id => {
   const model = models.find(item => item.model_id === id);
   const kunlun = model.specs.find(spec => spec.gpus.vendor === 'kunlunxin');
-  return {...model, specs:[...model.specs, {...kunlun, id:vendors.length, name:'MOCK-second-profile'}]};
+  const header = Array.from({length: 12}, (_, i) => 'Output tokens / request ' + i);
+  const table = [header, header.map(() => '---'), header.map(() => '104.94 ms')];
+  return {...model, readme_en_content:table.map(row => '| ' + row.join(' | ') + ' |').join('\n'), specs:[...model.specs, {...kunlun, id:vendors.length, name:'MOCK-second-profile'}]};
 };
 const drawer = new URLSearchParams(location.search).has('drawer');
 const monitor = new URLSearchParams(location.search).has('monitor');
@@ -97,7 +99,7 @@ class TemplateCatalogLayout(unittest.TestCase):
         def route(request):
             path = urlparse(request.request.url).path
             asset = UI / "public" / path.lstrip("/")
-            if path.startswith(("/assets/", "/model-org-icons/", "/vendor-logos/")) and asset.is_file():
+            if path.startswith(("/assets/", "/model-org-icons/", "/vendor-logos/", "/provider-logos/")) and asset.is_file():
                 request.fulfill(path=str(asset))
             elif path == "/":
                 request.fulfill(content_type="text/html", body='<!doctype html><div id="root"></div>')
@@ -298,33 +300,30 @@ class TemplateCatalogLayout(unittest.TestCase):
             page.wait_for_function("() => document.querySelector('img.template-organization-logo[src=\"/model-org-icons/deepseek-ai.webp\"]')?.naturalWidth === 96")
             self.capture(page, f'organization-colors-{dark}.png')
 
-    def test_detail_profile_list_uses_theme_surface_and_dividers(self):
+    def test_detail_spec_selection_and_wide_markdown_table(self):
         for dark in (False, True):
             with self.subTest(dark=dark):
                 page = self.render_page(1280, dark=dark)
                 page.locator('[data-slot="table-body"] a[href^="/inference-templates/"]').first.click()
-                group = page.locator('.template-spec-vendor-group').filter(has=page.locator('.vendor-logo-kunlunxin'))
-                header = group.locator('header')
-                profiles = group.locator('.template-spec-list')
-                rows = profiles.locator('article')
-                expect(rows).to_have_count(2)
-                # Resolve semantic colours in the page so palette changes do
-                # not require updating hard-coded RGB values in this test.
-                raised, surface, border = group.evaluate("""el => {
-                    const probe = document.createElement('span');
-                    probe.style.cssText = 'color:var(--surface-raised);background:var(--surface-floating);border-color:var(--border-subtle)';
-                    el.append(probe);
-                    const style = getComputedStyle(probe);
-                    const colors = [style.color, style.backgroundColor, style.borderLeftColor];
-                    probe.remove();
-                    return colors;
-                }""")
-                expect(header).to_have_css('background-color', raised)
-                self.assert_kunlun_mark(header.locator('.vendor-mark'), dark)
-                expect(profiles).to_have_css('background-color', surface)
-                expect(profiles).to_have_css('border-left-color', border)
-                expect(rows.first).to_have_css('border-bottom-color', border)
-                expect(rows.last).to_have_css('border-bottom-style', 'none')
+                picker = page.get_by_label('Selected spec', exact=True)
+                picker.click()
+                page.get_by_role('option').filter(has_text='MOCK-second-profile').click()
+                expect(picker).to_contain_text('MOCK-second-profile')
+                info = page.locator('[data-slot="detail-list"]')
+                self.assert_kunlun_mark(info.locator('.vendor-mark'), dark)
+                expect(info.get_by_text('MOCK-second-profile', exact=True).first).to_be_visible()
+
+                header = page.get_by_role('columnheader', name='Output tokens / request 11')
+                expect(header).to_be_visible()
+                container = page.locator('[data-slot="table-container"]').filter(has=header)
+                expect(container).to_have_css('overflow-x', 'auto')
+                cells = container.locator('th, td')
+                expect(cells).to_have_count(24)
+                self.assertTrue(cells.evaluate_all("cells => cells.every(c => getComputedStyle(c).whiteSpace === 'nowrap')"))
+                self.assertTrue(container.evaluate("el => el.scrollWidth > el.clientWidth"))
+                container.evaluate("el => el.scrollLeft = el.scrollWidth")
+                expect(header).to_be_in_viewport()
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
 
     def test_drawer_has_square_corners(self):
         page = self.render_page(1280, drawer=True)

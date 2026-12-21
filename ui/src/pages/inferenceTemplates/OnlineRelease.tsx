@@ -1,40 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { api, type CommunityCatalogItem, type CommunityCopy, type CommunityPlan, type CommunityResolvedDetail, type CommunityRelease, type CommunityReview } from "../../api";
+import { api, type CommunityCatalogItem, type CommunityCopy, type CommunityResolvedDetail, type CommunityRelease, type CommunityReview } from "../../api";
 import { APIError } from "../../apiError";
 import { useSessionUser } from "../../components/sessionUser";
 import { Button } from "../../components/ui/button";
-import { DetailList } from "../../components/ui/detail-list";
 import { Confirmation } from "./CommunityConfirmation";
 import { Notice } from "../../ui-kit/Notice";
 import { Spinner } from "../../ui-kit/Spinner";
-import { ResourceChecks } from "./ClusterFit";
+import { ResourceCheckNotes, ResourceChecks } from "./ClusterFit";
 import { ReleaseContent } from "./ReleaseContent";
-import { ReleaseCode, ReleaseGuide } from "./ReleasePreview";
+import { ReleaseRuntime, ReleaseInstructions } from "./ReleaseFacts";
 import { LocalRelease } from "./LocalRelease";
-import { copiesPath, releaseQuery, sameRelease } from "./communityLinks";
-import { Fact } from "./SpecFacts";
+import { copiesPath, releaseQuery, samePlan, sameRelease, validResolution } from "./communityLinks";
 
 type Selection = { release: CommunityRelease; expected?: CommunityCatalogItem; setSaving?: (value: boolean) => void };
-
-function samePlan(a: CommunityPlan, b: CommunityPlan) {
-  return sameRelease(a, b) && a.publisher_id === b.publisher_id && a.source === b.source &&
-    a.model_key === b.model_key && a.spec_name === b.spec_name && a.version === b.version &&
-    a.manifest_sha === b.manifest_sha && a.file_sha === b.file_sha;
-}
-
-function validResolution(detail: CommunityResolvedDetail) {
-  if (detail.resolution_source === "release") {
-    return Number.isFinite(Date.parse(detail.last_verified_at)) &&
-      !["index_revision", "title_zh", "title_en", "engine", "quantization", "gpus", "unsupported", "recommended"]
-        .some(key => key in detail);
-  }
-  return (detail.resolution_source === "catalog" || detail.resolution_source === undefined) &&
-    Number.isSafeInteger(detail.index_revision) && detail.index_revision > 0 &&
-    typeof detail.title_zh === "string" && typeof detail.title_en === "string" &&
-    !!detail.gpus?.vendor && !!detail.engine && !!detail.quantization && typeof detail.recommended === "boolean";
-}
 
 function sameReview(detail: CommunityResolvedDetail, review: CommunityReview) {
   if (review.resolution && review.resolution !== (detail.resolution_source ?? "catalog")) return false;
@@ -48,7 +28,7 @@ function sameReview(detail: CommunityResolvedDetail, review: CommunityReview) {
     JSON.stringify(detail.files) === JSON.stringify(review.files) && JSON.stringify(detail.diff) === JSON.stringify(review.diff);
 }
 
-// The catalog drawer and a public handoff share this boundary. Never carry
+// The catalog page and a public handoff share this boundary. Never carry
 // requests, review tickets or acknowledgments across sessions or selections.
 export function OnlineRelease({ release, expected, setSaving }: Selection) {
   const user = useSessionUser();
@@ -63,6 +43,8 @@ function ReleaseSession({ release, expected, admin, setSaving }: Selection & { a
   const [detail, setDetail] = useState<CommunityResolvedDetail>();
   const [error, setError] = useState<string>();
   const [retry, setRetry] = useState(0);
+  // The review form replaces the initial read-only view once its ticket arrives.
+  const sectionState = useState("overview");
   const [review, setReview] = useState<CommunityReview>();
   const [copy, setCopy] = useState<CommunityCopy>();
   const navigate = useNavigate();
@@ -129,60 +111,27 @@ function ReleaseSession({ release, expected, admin, setSaving }: Selection & { a
       {local}
     </div>
   </div>;
-  if (copy) return <LocalRelease copy={copy} setSaving={setSaving} onRemove={() => navigate(copiesPath,{ replace: true })} />;
+  if (copy) return <LocalRelease copy={copy} record={!!expected} setSaving={setSaving} onRemove={() => navigate(copiesPath,{ replace: true })} />;
   if (!detail) return <Spinner label={t("flow.loading")} />;
+  const record = expected ? { detail, sectionState } : undefined;
   const details = <>
     {detail.resolution_source === "release" && <Notice title={t("releaseReview.verified")} />}
-    <ReleaseFacts detail={detail} />
-    <section className="grid min-w-0 gap-3">
-      <h2 className="text-base font-semibold">{t("catalog.panel")}</h2>
-      <ResourceChecks detail={detail} />
-    </section>
+    {!expected && <>
+      <section className="grid min-w-0 gap-3">
+        <h2 className="text-base font-semibold">{t("releaseReview.configuration")}</h2>
+        <ReleaseRuntime detail={detail} />
+      </section>
+      <ReleaseInstructions detail={detail} />
+      <section className="grid min-w-0 gap-3">
+        <ResourceChecks detail={detail} />
+        <ResourceCheckNotes detail={detail} />
+      </section>
+    </>}
     {local}
   </>;
-  return review ? <Confirmation key={review.preview_token} review={review} yaml={detail.yaml} setSaving={setSaving}
+  return review ? <Confirmation record={record} key={review.preview_token} review={review} yaml={detail.yaml} setSaving={setSaving}
     recheck={reloadDetail}>{details}</Confirmation> :
-    <ReleaseContent plan={detail} actions={admin ? <Spinner label={t("flow.loading")} /> : <Notice title={t("market.permissions")} />}>
+    <ReleaseContent record={record} plan={detail} actions={admin ? <Spinner label={t("flow.loading")} /> : <Notice title={t("market.permissions")} />}>
       {details}
     </ReleaseContent>;
-}
-
-const codeRow = "max-sm:flex max-sm:flex-col max-sm:[&>[data-slot=detail-list-value]]:border-l-0";
-
-function ReleaseFacts({ detail: d }: { detail: CommunityResolvedDetail }) {
-  const { t, i18n } = useTranslation("inferenceTemplates");
-  const info = d.display;
-  const guide = (i18n.language.startsWith("zh") ? info?.guide_zh : info?.guide_en) || info?.guide_zh || info?.guide_en;
-  const instructions = <>
-    {info && <div className="text-label text-fg-muted">{[info.publisher_name, info.license, info.evidence_summary].filter(Boolean).join(" · ")}</div>}
-    {guide ? <ReleaseGuide text={guide} /> : <div>{t("releaseReview.noGuide")}</div>}
-  </>;
-  return <>
-    <section className="grid min-w-0 gap-3">
-      <h2 className="text-base font-semibold">{t("releaseReview.configuration")}</h2>
-      <DetailList className="template-model-facts grid gap-0 p-0">
-        {d.resolution_source !== "release" && <>
-          <Fact label={t("market.fields.engine")}>{d.engine}</Fact>
-          <Fact label={t("market.fields.quantization")}>{d.quantization || "—"}</Fact>
-        </>}
-        <>
-          <Fact label={t("market.fields.image")}>{d.image}</Fact>
-          <Fact label={t("market.fields.weights")}>{d.weights}</Fact>
-        </>
-        {d.resolution_source !== "release" && <Fact label={t("market.fields.gpus")}>{[d.gpus.vendor, d.gpus.name, d.gpus.arch_id, d.gpus.cc].filter(Boolean).join(" · ")}</Fact>}
-        <Fact label={t("market.fields.args")} className={codeRow}>
-          <ReleaseCode field="args" text={JSON.stringify(d.args ?? [])} />
-        </Fact>
-        {d.pre_start_script && <Fact label={t("market.fields.pre_start_script")} className={codeRow}>
-          <ReleaseCode field="pre_start_script" text={d.pre_start_script} />
-        </Fact>}
-        {!!d.min_client_capabilities?.length && <Fact label={t("releaseReview.capabilities")}>{d.min_client_capabilities.join(", ")}</Fact>}
-        <Fact label={t("releaseReview.configHash")}><code className="break-all">{d.config_sha}</code></Fact>
-      </DetailList>
-    </section>
-    <section className="grid min-w-0 gap-2">
-      <h2 className="text-base font-semibold">{t("releaseReview.guide")}</h2>
-      {instructions}
-    </section>
-  </>;
 }

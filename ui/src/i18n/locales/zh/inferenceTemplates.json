@@ -1,4 +1,26 @@
 {
+  "record": {
+    "navigation": "记录导航",
+    "previous": "上一条",
+    "next": "下一条",
+    "basic": "基本信息",
+    "resources": "资源要求",
+    "overview": "概览",
+    "files": "文件与 YAML",
+    "check": "适配与风险",
+    "api": "调用与监控",
+    "replicas": "就绪副本",
+    "noServices": "暂无关联服务",
+    "spec": "当前方案",
+    "guide": "使用说明",
+    "signed": "只读原版",
+    "builtin": "内置只读",
+    "unknownRisks": "没有可核验的风险信息",
+    "info": "{{model}} 使用 {{engine}} 引擎，当前方案为 {{spec}}。",
+    "originalInfo": "{{publisher}} 发布了 {{model}} 的 {{spec}} 方案，版本为 {{version}}。",
+    "size": "权重大小",
+    "specLabel": "{{engine}} · {{vendor}} · {{name}}"
+  },
   "flow": {
     "ready": "就绪 {{ready}}/{{total}}",
     "loading": "正在核验版本和本地副本",
@@ -407,6 +429,10 @@
     "CATALOG_ARG_PASSED_THROUGH": "{{model_id}} 的档位“{{spec}}”给 {{flag}} 写了 {{value}}，平台参数字典读不出这个值。它会原样传给引擎，但部署表单和显存估算看不到它。"
   },
   "runtime": {
+    "deploymentResources": "部署资源",
+    "image": "容器镜像",
+    "weights": "模型权重",
+    "startup": "启动参数、环境变量与脚本",
     "layout": "部署布局", "multiLayout": "{{replicas}} 个副本 · 每副本 {{nodes}} 个节点 · TP {{tp}} · PP {{pp}}", "pdLayout": "{{units}} 个实例 · 每实例 {{nodes}} 个节点 · TP {{tp}} · PP {{pp}}",
     "copy": "复制{{field}}",
     "previewLoading": "正在获取启动命令…"

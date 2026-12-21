@@ -1,23 +1,27 @@
-import { useCallback, useMemo, useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { createContext, useContext, useMemo, useRef, type ReactNode } from "react";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api, usePolling, type CommunityCopy, type Deployment, type InferenceTemplate } from "../../api";
 import { TemplateDataTable, type TemplateColumn } from "./TemplateDataTable";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "../../components/ui/popover";
-import { Notice } from "../../ui-kit/Notice";
-import { SideDrawer } from "../../ui-kit/SideDrawer";
+import type { LocalRow } from "./LocalRecordBar";
 import { modelsForView } from "./communityLinks";
-import { LocalRelease } from "./LocalRelease";
 import { templateDetailPath } from "./TemplateCatalogTable";
 import { TemplateName } from "./TemplateName";
 
 export type LibraryModel = InferenceTemplate & { original?: CommunityCopy };
 
-function RelatedServices({ services }: { services: Deployment[] | null }) {
+// Loading services must not replace the table rows or remount focused name cells.
+const TemplateServices = createContext<Map<number, Deployment[]> | null>(null);
+
+function RelatedServices({ model }: { model: LibraryModel }) {
   const { t } = useTranslation("inferenceTemplates");
-  if (!services) return <>—</>;
+  const byTemplate = useContext(TemplateServices);
+  if (!byTemplate) return <>—</>;
+  const services = (byTemplate.get(model.id) ?? []).filter(service =>
+    model.specs.some(spec => service.template_spec_name === spec.name && service.template_spec_source === spec.source));
   if (!services.length) return <>0</>;
   const link = (service: Deployment) => (
     <Link className="block min-w-0 truncate text-fg-brand hover:underline" title={service.name}
@@ -59,45 +63,47 @@ export function libraryModels(models: InferenceTemplate[], copies: CommunityCopy
   return [...imported, ...created];
 }
 
-export function LibraryTable({ models, copies, selected, catalogQuery, onRefresh, toolbar }: {
-  models: LibraryModel[]; copies: CommunityCopy[]; selected: string | null; catalogQuery: string; onRefresh: () => void;
-  toolbar: ReactNode;
+export function LibraryTable({ models, catalogQuery, onRefresh, toolbar }: {
+  models: LibraryModel[]; catalogQuery: string; onRefresh: () => void; toolbar: ReactNode;
 }) {
   const { t } = useTranslation("inferenceTemplates");
   const [, navigate] = useSearchParams();
-  const [saving, setSaving] = useState(false);
+  const focus = useRef(useLocation().state?.focusModel);
   const { data, refetch } = usePolling(() => api.deployments(), 0);
-  const copy = copies.find(c => c.copy_id === selected);
-  const open = useCallback((id?: string) => {
-    const next = new URLSearchParams(catalogQuery);
-    if (id) {
-      next.set("copy_id", id);
-      if (!next.has("origin")) next.set("origin", "all");
-    } else next.delete("copy_id");
-    navigate(next, { replace: true });
-  }, [catalogQuery, navigate]);
   const name = (row: LibraryModel) => row.original?.spec_name || row.display_title || row.model_id;
-  const rows = useMemo(() => {
+  const servicesByTemplate = useMemo(() => {
+    if (!data) return null;
     const byTemplate = new Map<number, Deployment[]>();
-    for (const service of data?.items ?? []) {
+    for (const service of data.items) {
       if (service.template_id == null) continue;
       const group = byTemplate.get(service.template_id);
       if (group) group.push(service);
       else byTemplate.set(service.template_id, [service]);
     }
-    return models.map(model => ({
-      ...model,
-      services: data && (byTemplate.get(model.id) ?? []).filter(d => model.specs.some(s =>
-        d.template_spec_name === s.name && d.template_spec_source === s.source)),
-    }));
-  }, [models, data]);
-  const columns = useMemo<TemplateColumn<typeof rows[number]>[]>(() => [
-    { id: "name", role: "name", header: t("market.spec"), size: 280, accessorFn: name, cell: ({ row: { original: row } }) =>
-      <TemplateName modelID={row.model_id}>
-        {row.original ? <Button variant="link" className="max-w-full" labelClassName="truncate"
-          title={name(row)} onClick={() => open(row.original?.copy_id)}>{name(row)}</Button> :
-          <Link className="text-fg-brand" title={name(row)} to={templateDetailPath(row.model_id, catalogQuery)}>{name(row)}</Link>}
-      </TemplateName> },
+    return byTemplate;
+  }, [data]);
+  const columns = useMemo<TemplateColumn<LibraryModel>[]>(() => [
+    { id: "name", role: "name", header: t("market.spec"), size: 280, accessorFn: name, cell: ({ row: { original: row }, table }) => {
+      const templateRows: LocalRow[] = table.getPrePaginationRowModel().rows.map(({ original: item }) =>
+        ({ model: item.model_id, copy: item.original?.copy_id }));
+      const state = { templateRows, sorting: table.getState().sorting };
+      const restore = focus.current === (row.original?.copy_id ?? row.model_id) ? (node: HTMLElement | null) => {
+        if (!node || !focus.current) return;
+        focus.current = undefined;
+        node.focus({ preventScroll: true });
+        node.scrollIntoView?.({ block: "nearest" });
+      } : undefined;
+      return <TemplateName modelID={row.model_id}>
+        {row.original ? <Button ref={restore} variant="link" className="max-w-full" labelClassName="truncate"
+          title={name(row)} onClick={() => {
+            const next = new URLSearchParams(catalogQuery);
+            next.set("copy_id", row.original!.copy_id);
+            if (!next.has("origin")) next.set("origin", "all");
+            navigate(next, { state });
+          }}>{name(row)}</Button> :
+          <Link ref={restore} className="text-fg-brand" title={name(row)} state={state} to={templateDetailPath(row.model_id, catalogQuery)}>{name(row)}</Link>}
+      </TemplateName>;
+    } },
     { id: "source", header: t("market.source"), size: 156, accessorFn: row => row.original?.source ?? "local",
       cell: ({ row: { original: { original } } }) => original ? <>
         <Badge size="sm" color={original.source === "official" ? "blue" : "gray"}>{t(original.source === "official" ? "market.official" : "market.community")}</Badge>
@@ -108,15 +114,11 @@ export function LibraryTable({ models, copies, selected, catalogQuery, onRefresh
         {original.revoked && <Badge size="sm" status="danger">{t("flow.revoked")}</Badge>}</> : "—" },
     { id: "access", header: t("flow.access"), size: 104, cell: ({ row: { original: row } }) => t(row.original ? "flow.readOnly" : "flow.editable") },
     { id: "engine", header: t("columns.engine"), size: 125, cell: ({ row: { original: row } }) => [...new Set(row.specs.map(s => s.engine))].join(", ") },
-    { id: "services", header: t("flow.services"), size: 176, cell: ({ row }) => <RelatedServices services={row.original.services} /> },
-  ], [t, open, catalogQuery]);
-  return <>
+    { id: "services", header: t("flow.services"), size: 176, cell: ({ row }) => <RelatedServices model={row.original} /> },
+  ], [t, navigate, catalogQuery]);
+  return <TemplateServices.Provider value={servicesByTemplate}>
     <TemplateDataTable tableId="template-library" getRowId={row => row.original ? "original:" + row.original.copy_id : "local:" + row.id}
-      toolbar={toolbar} columns={columns} data={rows} onRefresh={() => { onRefresh(); void refetch(); }}
+      toolbar={toolbar} columns={columns} data={models} onRefresh={() => { onRefresh(); void refetch(); }}
       emptyDescription={t("flat.empty")} />
-    {selected && !copy && <Notice tone="warning" title={t("market.missing")} action={<Button variant="ghost" onClick={() => open()}>{t("flat.cancel")}</Button>} />}
-    {copy && <SideDrawer busy={saving} open title={copy.spec_name} subtitle={t("market.readOnly")} onClose={() => open()}>
-      <LocalRelease key={copy.copy_id + ":" + copy.revision} copy={copy} setSaving={setSaving} onRemove={() => { open(); onRefresh(); }} />
-    </SideDrawer>}
-  </>;
+  </TemplateServices.Provider>;
 }

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api, type CommunityCatalogItem, type CommunityCatalogPage, type CommunityCatalogQuery } from "../../api";
 import { APIError } from "../../apiError";
@@ -13,7 +13,10 @@ import { FilterChips } from "../../ui-kit/FilterChips";
 import { Notice } from "../../ui-kit/Notice";
 import { formatTimeSec } from "../../i18n/datetime";
 import { ClusterFitBadge } from "./ClusterFit";
-import { ClusterFitDrawer } from "./ClusterFitDrawer";
+import { RecordBar } from "./TemplateDetail";
+import { OnlineRelease } from "./OnlineRelease";
+import { releaseQuery, requestedRelease } from "./communityLinks";
+import { Spinner } from "../../ui-kit/Spinner";
 import { chipDisplayLabel, chipKey, normalizeCatalogChip } from "../inferenceTemplateFlat";
 import { TemplateName } from "./TemplateName";
 import { TemplateFilterPanel } from "./TemplateFilterPanel";
@@ -69,7 +72,16 @@ export default function TemplateMarket({ compact, addingChip, setAddingChip }: {
 }) {
   const { t, i18n } = useTranslation("inferenceTemplates");
   const [search, setSearch] = useSearchParams();
-  const query = useMemo(() => readQuery(search), [search]);
+  const list = new URLSearchParams(search);
+  list.delete("market_release");
+  const listQuery = list.toString();
+  const query = useMemo(() => readQuery(new URLSearchParams(listQuery)), [listQuery]);
+  const selection = search.get("market_release");
+  const { state } = useLocation();
+  const [saving, setSaving] = useState(false);
+  const restoreFocus = useRef<string | null>(null);
+  const redirect = useRef(setSearch);
+  redirect.current = setSearch;
   const [filtersOpen, setFiltersOpen] = useState(true);
   const [draft, setDraft] = useState(query.q ?? "");
   const timer = useRef<number | undefined>(undefined);
@@ -95,14 +107,19 @@ export default function TemplateMarket({ compact, addingChip, setAddingChip }: {
   const visibleChips = active && !chips.includes(active) ? [...chips, active] : chips;
   const [retry, setRetry] = useState(0);
   const [changed, setChanged] = useState(false);
-  const [selected, setSelected] = useState<CommunityCatalogItem>();
+  const open = useCallback((plan: CommunityCatalogItem) => {
+    window.clearTimeout(timer.current);
+    const next = new URLSearchParams(listQuery);
+    restoreFocus.current = releaseQuery(plan).toString();
+    next.set("market_release", restoreFocus.current);
+    setSearch(next, { replace: selection !== null, state: { fromMarket: true } });
+  }, [listQuery, selection, setSearch]);
   const [result, setResult] = useState<{ key: string; data?: CommunityCatalogPage; error?: Error }>();
-  const key = search.toString() + "/" + retry;
+  const key = listQuery + "/" + retry;
   const current = result?.key === key ? result : undefined;
   const data = current?.data;
   const refresh = () => {
     if (chipError) retryChips();
-    setSelected(undefined);
     setRetry(count => count + 1);
   };
   const options = result?.data;
@@ -112,7 +129,6 @@ export default function TemplateMarket({ compact, addingChip, setAddingChip }: {
   const apply = (patch: Partial<CommunityCatalogQuery>) => {
     window.clearTimeout(timer.current);
     setChanged(false);
-    setSelected(undefined);
     const params = searchFor({ ...query, q: draft, ...patch, cursor: undefined, index_revision: undefined });
     if (params.toString() === search.toString()) refresh();
     else setSearch(params, { replace: true });
@@ -126,12 +142,19 @@ export default function TemplateMarket({ compact, addingChip, setAddingChip }: {
       if (controller.signal.aborted) return;
       if (request.cursor && error instanceof APIError && ["COMMUNITY_CATALOG_CHANGED", "LIST_PAGE_INVALID"].includes(error.code)) {
         setChanged(true);
-        setSearch(searchFor({ ...request, cursor: undefined, index_revision: undefined }), { replace: true });
+        redirect.current(searchFor({ ...request, cursor: undefined, index_revision: undefined }), { replace: true });
       } else setResult({ key, error });
     });
     return () => controller.abort();
-  }, [key, query, setSearch]);
+  }, [key, query]);
 
+  // A cursor page is not known until the server returns it. Resolve its
+  // boundary row before opening a new session or requesting a preview.
+  const boundary = selection === "" && state?.fromMarket && data?.items.length
+    ? data.items[state.previous ? data.items.length - 1 : 0] : undefined;
+  useEffect(() => {
+    if (boundary) open(boundary);
+  }, [boundary, open]);
   const expired = data?.expired;
   const columns = useMemo<TemplateColumn<CommunityCatalogItem>[]>(() => {
     const source = (plan: CommunityCatalogItem) => (
@@ -146,7 +169,14 @@ export default function TemplateMarket({ compact, addingChip, setAddingChip }: {
         return <div className="grid min-w-0 grid-cols-1 justify-items-start gap-1">
           <TemplateName modelID={plan.model_key}>
             <Button variant="link" className="max-w-full" labelClassName="truncate"
-              title={title} disabled={expired} onClick={() => setSelected(plan)}>{title}</Button>
+              ref={restoreFocus.current === releaseQuery(plan).toString() ? node => {
+                if (node && restoreFocus.current) {
+                  restoreFocus.current = null;
+                  node.focus({ preventScroll: true });
+                  node.scrollIntoView?.({ block: "nearest" });
+                }
+              } : undefined}
+              title={title} disabled={expired} onClick={() => open(plan)}>{title}</Button>
           </TemplateName>
           {plan.recommended && <Badge size="sm" color="blue">{t("catalog.recommended")}</Badge>}
           {compact && <>
@@ -164,7 +194,35 @@ export default function TemplateMarket({ compact, addingChip, setAddingChip }: {
       { id: "gpu_match", header: t("catalog.fit"), size: 135, cell: ({ row: { original: plan } }) => <ClusterFitBadge fit={plan.gpu_match} /> },
       { id: "install_state", header: t("catalog.version"), size: 155, cell: ({ row: { original: plan } }) => <PlanState plan={plan} /> },
     ];
-  }, [compact, expired, i18n.language, t]);
+  }, [compact, expired, i18n.language, t, open]);
+
+  if (selection !== null) {
+    const items = data?.items ?? [];
+    const index = items.findIndex(item => releaseQuery(item).toString() === selection);
+    const selected = items[index];
+    const release = selected && requestedRelease(releaseQuery(selected));
+    const offset = ((data?.page ?? 1) - 1) * query.limit;
+    const move = (target: number) => {
+      const row = items[target - offset];
+      if (row) return open(row);
+      if (!data) return;
+      const previous = target < offset;
+      const cursor = previous ? data.previous_cursor : data.next_cursor;
+      if (!cursor && !(previous && data.page === 2)) return;
+      const next = searchFor({ ...query, cursor: cursor || undefined, index_revision: cursor ? data.index_revision : undefined });
+      next.set("market_release", "");
+      setSearch(next, { replace: true, state: { fromMarket: true, previous } });
+    };
+    return <div className="template-record-page">
+      <RecordBar source="market" busy={saving} close={() => setSearch(listQuery, { replace: true })}
+        position={state?.fromMarket && index >= 0 ? { index: offset + index, count: data?.total ?? items.length, move } : undefined} />
+      {!current || boundary ? <Spinner label={t("flow.loading")} /> :
+        !expired && selected && release && release !== "invalid" ?
+          <OnlineRelease key={selection} release={release} expected={selected} setSaving={setSaving} /> :
+          <Notice tone="warning" title={current.error?.message || t(expired ? "catalog.expired" : "market.invalidLink")}
+            action={<Button variant="ghost" onClick={refresh}>{t("flat.retry")}</Button>} />}
+    </div>;
+  }
   return <section className="grid min-w-0 gap-3">
     <TemplateFilterPanel open={filtersOpen} onOpenChange={setFiltersOpen}
       summary={[active ? chipDisplayLabel(active) : query.gpu ?? ""]}
@@ -201,7 +259,6 @@ export default function TemplateMarket({ compact, addingChip, setAddingChip }: {
             pageIndex === data.page ? data.next_cursor : data.last_cursor;
           if (pageIndex > 0 && !cursor) return;
           setChanged(false);
-          setSelected(undefined);
           setSearch(searchFor({ ...query, cursor: cursor ?? undefined, index_revision: cursor ? data.index_revision : undefined }));
         } }}
       toolbar={<>
@@ -226,7 +283,5 @@ export default function TemplateMarket({ compact, addingChip, setAddingChip }: {
       </span>}
       data={data?.items ?? emptyRows} loading={!current} error={current?.error} onRefresh={refresh}
       emptyDescription={t(query.q || query.engine || query.gpu || query.compatible_only || query.source ? "catalog.filterEmpty" : "views.marketEmpty")} />
-    {selected && data?.items.includes(selected) &&
-      <ClusterFitDrawer key={[selected.hub, selected.plan_id, selected.release_id].join("|")} plan={selected} close={() => setSelected(undefined)} />}
   </section>;
 }

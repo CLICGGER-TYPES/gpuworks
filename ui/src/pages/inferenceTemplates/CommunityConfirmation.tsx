@@ -11,12 +11,13 @@ import { message } from "../../ui-kit/feedback";
 import { Changes, Requirements, Risks } from "./CommunityReview";
 import { copyPath } from "./communityLinks";
 import { ActionDialog, DeploymentStep } from "./DeploymentDialog";
-import { ReleaseContent } from "./ReleaseContent";
+import { ReleaseContent, type ReleaseRecord } from "./ReleaseContent";
 
 type Intent = CommunityImport["intent"];
 type Attempt = { key: string; metadata: CommunityImport };
 
-export function Confirmation({ file, review, setSaving, recheck, onCancel, children, yaml }: {
+export function Confirmation({ file, review, setSaving, recheck, onCancel, children, yaml, record }: {
+  record?: ReleaseRecord;
   file?: File; review: CommunityReview; setSaving?: (value: boolean) => void; recheck: () => void;
   onCancel?: () => void; children?: ReactNode; yaml?: string;
 }) {
@@ -144,7 +145,7 @@ export function Confirmation({ file, review, setSaving, recheck, onCancel, child
   const saving = !!busy || launching;
   const checkAgain = <Button variant="secondary" disabled={frozen} onClick={recheck}>{t("market.recheck")}</Button>;
   return <>
-    <ReleaseContent plan={{...review, yaml: yaml ?? review.yaml}} actions={retry ? <Button onClick={() => choose(retry.metadata.intent)}>{t("flat.retry")}</Button> :
+    <ReleaseContent record={record} plan={{...review, yaml: yaml ?? review.yaml}} actions={retry ? <Button onClick={() => choose(retry.metadata.intent)}>{t("flat.retry")}</Button> :
       invalid ? checkAgain : <>
         <Button variant={available ? "primary" : "secondary"} disabled={!available} onClick={() => choose("configure")}>{both}</Button>
         <Button variant="secondary" disabled={!available} onClick={() => choose("deploy_only")}>{deploy}</Button>

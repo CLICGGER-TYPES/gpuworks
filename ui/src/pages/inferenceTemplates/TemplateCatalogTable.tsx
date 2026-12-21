@@ -61,6 +61,7 @@ export function TemplateCatalogTable({ models, catalogQuery, onRefresh }: {
   // Rows arrive asynchronously. Restore the originating link once, without
   // taking focus again on subsequent refreshes or filter changes.
   const focusModel = useRef(useLocation().state?.focusModel);
+  const templateRows = models.map(model => ({ model: model.model_id }));
   const restoreFocus = (link: HTMLAnchorElement | null) => {
     if (!link || !focusModel.current) return;
     focusModel.current = undefined;
@@ -71,7 +72,7 @@ export function TemplateCatalogTable({ models, catalogQuery, onRefresh }: {
   const quantizations = [...new Set(models.flatMap(model => model.specs.map(specQuantization)))];
   const columns: ResourceColumn<InferenceTemplate>[] = [
     { key: "model", role: "name", title: t("columns.model"), width: 260, render: (_, model) => <>
-      <Link className="text-fg-brand font-normal" ref={focusModel.current === model.model_id ? restoreFocus : undefined} to={templateDetailPath(model.model_id, catalogQuery)} title={model.display_title || model.model_id}>{model.display_title || model.model_id.split("/").pop()}</Link>
+      <Link state={{ templateRows }} className="text-fg-brand font-normal" ref={focusModel.current === model.model_id ? restoreFocus : undefined} to={templateDetailPath(model.model_id, catalogQuery)} title={model.display_title || model.model_id}>{model.display_title || model.model_id.split("/").pop()}</Link>
       <TemplateMasterStateIcon state={model.master_state} />
       <span className="resource-table-sub" title={model.model_id}>{compactModelMetadata(model) || model.model_id}</span>
     </> },

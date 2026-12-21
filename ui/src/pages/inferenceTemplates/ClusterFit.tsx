@@ -1,6 +1,8 @@
 import { useTranslation } from "react-i18next";
 import type { CommunityFit, CommunityResolvedDetail } from "../../api";
 import { Badge } from "../../components/ui/badge";
+import { DetailList, DetailListSection, DetailListSectionLabel } from "../../components/ui/detail-list";
+import { DetailField } from "./SpecFacts";
 import { Notice } from "../../ui-kit/Notice";
 
 export function ClusterFitBadge({ fit }: { fit: CommunityFit }) {
@@ -27,30 +29,36 @@ export function ResourceChecks({ detail }: { detail: CommunityResolvedDetail }) 
     if (fit.code === "IMAGE_MISSING" || fit.code === "WEIGHTS_MISSING") return t("catalog.missing");
     return t("catalog.insufficient");
   }
-  return <div className="grid min-w-0 gap-4">
-    <div className="flex flex-wrap items-center gap-2">
-      <ClusterFitBadge fit={gpu} />
-      <span className="text-body text-fg-muted">{gpu.params?.model ||
-        (gpu.code === "GPU_INVENTORY_UNKNOWN" ? t("catalog.noNodes") : gpu.code === "GPU_FACTS_INCOMPLETE" ? t("catalog.missingFacts") : "")}</span>
-    </div>
-    {detail.resolution_source !== "release" && <p className="text-body text-fg-muted">{t("catalog.hint")}</p>}
-    <dl className="grid gap-3">
+  return <DetailList aria-label={t("catalog.panel")}>
+    <DetailListSection>
+      <DetailListSectionLabel>{t("catalog.panel")}</DetailListSectionLabel>
+      <DetailField label={t("catalog.fit")}>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {gpu.params?.model || (gpu.code === "GPU_INVENTORY_UNKNOWN" ? t("catalog.noNodes") : gpu.code === "GPU_FACTS_INCOMPLETE" ? t("catalog.missingFacts") : "")}
+          <ClusterFitBadge fit={gpu} />
+        </div>
+      </DetailField>
       {(Object.keys(labels) as (keyof typeof labels)[]).map(key => {
         const fit = checks[key];
-        return <div key={key} className="flex items-center justify-between gap-3">
-          <dt className="text-body">{labels[key]}</dt>
-          <dd><Badge status={fit.state === "match" ? "success" : fit.state === "unknown" ? "neutral" : "warning"}>
+        return <DetailField key={key} label={labels[key]}>
+          <Badge status={fit.state === "match" ? "success" : fit.state === "unknown" ? "neutral" : "warning"}>
             {outcome(fit)}
-          </Badge></dd>
-        </div>;
+          </Badge>
+        </DetailField>;
       })}
-    </dl>
-    {display && (display.gpu_count != null || display.min_vram_gb != null) && <div className="grid gap-1">
-      <span className="text-label text-fg-muted">{t("catalog.required")}</span>
-      <span>{display.gpu_count ? t("catalog.cardValue", { count: display.gpu_count }) : t("catalog.unknown")}
-        {" · "}{t("catalog.memory")} {display.min_vram_gb ? display.min_vram_gb + " GB" : t("catalog.unknown")}</span>
-    </div>}
-    {Object.values(checks).some(item => item.state === "unknown") && <Notice title={t("catalog.pending")} />}
+      {display && (display.gpu_count != null || display.min_vram_gb != null) && <DetailField label={t("catalog.required")}>
+        {display.gpu_count ? t("catalog.cardValue", { count: display.gpu_count }) : t("catalog.unknown")}
+        {" · "}{t("catalog.memory")} {display.min_vram_gb ? display.min_vram_gb + " GB" : t("catalog.unknown")}
+      </DetailField>}
+    </DetailListSection>
+  </DetailList>;
+}
+
+export function ResourceCheckNotes({ detail }: { detail: CommunityResolvedDetail }) {
+  const { t } = useTranslation("inferenceTemplates");
+  return <>
+    {detail.resolution_source !== "release" && <p className="text-body text-fg-muted">{t("catalog.hint")}</p>}
+    {Object.values(detail.checks).some(item => item.state === "unknown") && <Notice title={t("catalog.pending")} />}
     {detail.resolution_source !== "release" && <p className="text-body text-fg-muted">{t("catalog.save")}</p>}
-  </div>;
+  </>;
 }

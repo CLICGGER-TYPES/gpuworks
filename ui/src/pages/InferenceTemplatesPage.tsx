@@ -10,7 +10,10 @@ import { ConsoleIcon } from "../ui-kit/consoleIcons";
 import { useTemplateChips } from "./inferenceTemplates/useTemplateChips";
 import { FilterChips } from "../ui-kit/FilterChips";
 import { APIError } from "../apiError";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { LocalRelease } from "./inferenceTemplates/LocalRelease";
+import { LocalRecordBar } from "./inferenceTemplates/LocalRecordBar";
+import { Notice } from "../ui-kit/Notice";
 import { LibraryTable, libraryModels, type LibraryModel } from "./inferenceTemplates/LibraryTable";
 import { CommunityImportMenu, LinkDialog } from "./inferenceTemplates/CommunityImportMenu";
 import { catalogView, modelsForView, templateView, type TemplateView } from "./inferenceTemplates/communityLinks";
@@ -134,9 +137,10 @@ export default function InferenceTemplatesPage() {
     </> : admin && <CommunityImportMenu key={[session?.tenant?.id, session?.id, view].join("|")} />}
   </div>;
 
+  const detail = view === "mine" ? !!search.get("copy_id") : view === "market" && search.has("market_release");
   return <Tabs className="resource-page inference-template-page inference-templates-page" variant="underline"
     value={view} onValueChange={value => changeView(value as TemplateView)}>
-    <PageHeader title={t("page.title")} description={t(view === "mine" ? "views.mineHint" : view === "market" ? "views.marketHint"
+    {!detail && <><PageHeader title={t("page.title")} description={t(view === "mine" ? "views.mineHint" : view === "market" ? "views.marketHint"
       : "views.builtinHint")} extra={controls}
       toolbar={<div className="template-view-nav">
         <TabsList className="w-full" aria-label={t("views.navigation")} activationMode="manual">
@@ -145,7 +149,7 @@ export default function InferenceTemplatesPage() {
           <TabItem value="builtin" aria-label={t("views.builtin")} label={t(compact ? "views.builtinShort" : "views.builtin")} />
         </TabsList>
       </div>} />
-    <TemplateWarnings warnings={importWarnings} onClose={() => setImportWarnings([])} />
+    <TemplateWarnings warnings={importWarnings} onClose={() => setImportWarnings([])} /></>}
     <TabPanel key={[view, generation, session?.tenant?.id, session?.id, session?.role].join("|")} value={view} className="min-w-0">
       {local ? <TemplateCatalog view={view} addingChip={addingChip} setAddingChip={setAddingChip} /> :
         <TemplateMarket compact={compact} addingChip={addingChip} setAddingChip={setAddingChip} />}
@@ -161,6 +165,8 @@ function TemplateCatalog({ view, addingChip, setAddingChip }: {
 }) {
   const { t } = useTranslation("inferenceTemplates");
   const [urlSearch, setURLSearch] = useSearchParams();
+  const { state } = useLocation();
+  const [saving, setSaving] = useState(false);
   const [copies, setCopies] = useState<CommunityCopy[]>([]);
   const [offlineFallback] = useState(() => view === "mine" && urlSearch.get("view") === "market");
   const selected = view === "mine" ? urlSearch.get("copy_id") : null;
@@ -241,8 +247,8 @@ function TemplateCatalog({ view, addingChip, setAddingChip }: {
     return next.toString();
   }, [view, origin, selected, activeOrganization, filtersOpen, query, selectedChip, engine, operation]);
   useEffect(() => {
-    if (catalogQuery !== urlSearch.toString()) setURLSearch(catalogQuery, { replace: true });
-  }, [catalogQuery, urlSearch, setURLSearch]);
+    if (catalogQuery !== urlSearch.toString()) setURLSearch(catalogQuery, { replace: true, state });
+  }, [catalogQuery, urlSearch, setURLSearch, state]);
   const activeChip = useMemo(() => {
     const direct = chips.find((chip) => chipKey(chip) === selectedChip);
     if (direct) return direct;
@@ -330,6 +336,23 @@ function TemplateCatalog({ view, addingChip, setAddingChip }: {
     });
     setAddingChip(false);
   };
+  if (selected) {
+    const copy = copies.find(item => item.copy_id === selected);
+    const spec = copy && models.find(item => item.id === copy.template_id && item.model_id === copy.model_key)
+      ?.specs.find(item => item.source === "community" && item.name === copy.local_spec_name);
+    return <div className="template-record-page">
+      <LocalRecordBar source="mine" query={catalogQuery} copy={selected} busy={saving} />
+      {loading ? <Spinner label={t("flow.loading")} /> : error || !copy ?
+        <Notice tone="warning" title={error || t("market.missing")} action={<Button variant="ghost" onClick={() => void reload()}>{t("flat.retry")}</Button>} /> :
+        <LocalRelease record key={copy.copy_id + ":" + copy.revision} copy={copy} spec={spec} setSaving={setSaving} onRemove={() => {
+          const next = new URLSearchParams(catalogQuery);
+          next.delete("copy_id");
+          setURLSearch(next, { replace: true });
+          void reload();
+        }} />}
+    </div>;
+  }
+
   const searchInput = <Input className="template-search w-[280px] max-w-full" aria-label={t("flat.search")} value={query}
     onChange={(event) => setQuery(event.target.value)} placeholder={t("flat.search")} />;
   return <>
@@ -358,7 +381,7 @@ function TemplateCatalog({ view, addingChip, setAddingChip }: {
       {!catalogLoading && catalogError && <Alert status="danger"><AlertTitle>{t("page.loadFailed", { detail: catalogError })}</AlertTitle><AlertAction><Button onClick={() => void reload()}>{t("flat.retry")}</Button></AlertAction></Alert>}
       {!catalogLoading && !catalogError && view === "builtin" && !groups.length && <EmptyState description={t("flat.empty")} />}
       {!catalogLoading && !catalogError && view === "mine" &&
-        <LibraryTable models={visible} copies={copies} selected={selected} catalogQuery={catalogQuery} onRefresh={() => void reload()}
+        <LibraryTable models={visible} catalogQuery={catalogQuery} onRefresh={() => void reload()}
           toolbar={<>
             <FilterChips label={t("market.source")} value={origin} onChange={setOrigin} items={[
               { value: "all", label: t("filters.all") }, { value: "created", label: t("flow.created") }, { value: "imported", label: t("views.community") },

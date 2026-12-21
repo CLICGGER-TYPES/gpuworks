@@ -8,6 +8,8 @@ import ResourceTable, { type ResourceColumn } from "../../components/resourceTab
 import { Button } from "../../components/ui/button";
 import { Badge } from "../../components/ui/badge";
 import { useIsAdmin } from "../../components/useIsAdmin";
+import { MoreActions } from "./TemplateDetail";
+import { ConsoleIcon } from "../../ui-kit/consoleIcons";
 import { Notice } from "../../ui-kit/Notice";
 import { SideDrawer } from "../../ui-kit/SideDrawer";
 import { CopyIdentity, Fingerprints } from "./CommunityReview";
@@ -18,12 +20,11 @@ export function CommunityCopies({ modelKey }: { modelKey?: string }) {
   const [search] = useSearchParams();
   const navigate = useNavigate();
   const admin = useIsAdmin();
-  const [detail, setDetail] = useState<string>();
   const { data, loading, refetch, error } = usePolling(api.community.copies, 0);
   const copies = (data?.items ?? []).filter(item => !modelKey || item.model_key === modelKey);
-  const selected = modelKey ? detail : search.get("copy_id");
+  const selected = modelKey ? null : search.get("copy_id");
   const copy = copies.find(item => item.copy_id === selected);
-  const open = (id?: string) => modelKey ? setDetail(id) : navigate(id ? copyPath(id) : copiesPath, { replace: true });
+  const open = (id?: string) => navigate(id ? copyPath(id) : copiesPath, { replace: !modelKey });
   const columns: ResourceColumn<CommunityCopy>[] = [
     { key: "spec", role: "name", title: t("market.spec"), width: 220, render: (_, item) =>
       <Button variant="link" onClick={() => open(item.copy_id)}>{item.spec_name}</Button> },
@@ -56,7 +57,9 @@ export function CommunityCopies({ modelKey }: { modelKey?: string }) {
   </section>;
 }
 
-export function CopyActions({ copy, onRemove }: { copy: CommunityCopy; onRemove: () => void }) {
+export function CopyActions({ copy, onRemove, compact, inUse, setSaving }: {
+  copy: CommunityCopy; onRemove: () => void; compact?: boolean; inUse?: boolean; setSaving?: (value: boolean) => void;
+}) {
   const { t } = useTranslation("inferenceTemplates");
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
@@ -66,6 +69,7 @@ export function CopyActions({ copy, onRemove }: { copy: CommunityCopy; onRemove:
   async function run(action: "clone" | "remove" | "export") {
     if (busy) return;
     setBusy(true);
+    setSaving?.(true);
     setError("");
     try {
       if (action === "export") {
@@ -89,20 +93,22 @@ export function CopyActions({ copy, onRemove }: { copy: CommunityCopy; onRemove:
       setError(cause instanceof Error ? cause.message : t("market.changed"));
     } finally {
       setBusy(false);
+      setSaving?.(false);
     }
   }
 
-  return <>
-    <div className="flex flex-wrap items-center gap-2">
-      <Button variant="secondary" disabled={busy} onClick={() => void run("clone")}>{t("market.clone")}</Button>
+  const extras = <>
       <Button variant="secondary" disabled={busy} onClick={() => void run("export")}>{t("market.export")}</Button>
       <ConfirmPopover destructive
-        trigger={<Button variant="tertiary" className="text-fg-danger" disabled={busy}>{t("market.remove")}</Button>}
+        trigger={<Button variant="tertiary" className="text-fg-danger" disabled={busy || inUse}>{t("market.remove")}</Button>}
         title={t("market.removeTitle", { name: copy.spec_name })} confirmText={t("market.removeOk")}
         cancelText={t("flat.cancel")} onConfirm={() => run("remove")}>
         {t("market.removeBody")}
       </ConfirmPopover>
-    </div>
+  </>;
+  return <>
+    {compact ? <MoreActions>{extras}</MoreActions> : extras}
+    <Button variant="secondary" leadingIcon={ConsoleIcon.copy} disabled={busy} onClick={() => void run("clone")}>{t("market.clone")}</Button>
     {error && <Notice role="alert" tone="danger" title={error} />}
   </>;
 }

@@ -1,4 +1,4 @@
-import type { CommunityCopy, CommunityRelease, InferenceTemplate } from "../../api";
+import type { CommunityCopy, CommunityResolvedDetail, CommunityPlan, CommunityRelease, InferenceTemplate } from "../../api";
 
 export const copiesPath = "/inference-templates?view=mine&origin=imported";
 
@@ -54,6 +54,24 @@ export function requestedRelease(query: URLSearchParams): CommunityRelease | nul
 
 export function releaseQuery({ hub, plan_id, release_id }: CommunityRelease) {
   return new URLSearchParams({ hub, plan_id, release_id });
+}
+
+export function samePlan(a: CommunityPlan, b: CommunityPlan) {
+  return sameRelease(a, b) && a.publisher_id === b.publisher_id && a.source === b.source &&
+    a.model_key === b.model_key && a.spec_name === b.spec_name && a.version === b.version &&
+    a.manifest_sha === b.manifest_sha && a.file_sha === b.file_sha;
+}
+
+export function validResolution(detail: CommunityResolvedDetail) {
+  if (detail.resolution_source === "release") {
+    return Number.isFinite(Date.parse(detail.last_verified_at)) &&
+      !["index_revision", "title_zh", "title_en", "engine", "quantization", "gpus", "unsupported", "recommended"]
+        .some(key => key in detail);
+  }
+  return (detail.resolution_source === "catalog" || detail.resolution_source === undefined) &&
+    Number.isSafeInteger(detail.index_revision) && detail.index_revision > 0 &&
+    typeof detail.title_zh === "string" && typeof detail.title_en === "string" &&
+    !!detail.gpus?.vendor && !!detail.engine && !!detail.quantization && typeof detail.recommended === "boolean";
 }
 
 export function sameRelease(a: CommunityRelease, b: CommunityRelease) {

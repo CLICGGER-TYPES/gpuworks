@@ -168,8 +168,12 @@ test("selecting one of two same-name releases checks only that version and never
   const user = mount("", true);
   await screen.findByText(/marketplace is unreachable/);
   await user.click(within(screen.getByRole("table")).getAllByRole("button", { name: "H20" })[1]);
-  const panel = within(await screen.findByRole("dialog"));
-  assert.ok(await panel.findByText("No access"));
+  await user.click(await screen.findByRole("tab", { name: /Compatibility and risks/ }));
+  const panel = within(screen.getByRole("tabpanel", { name: /Compatibility and risks/ }));
+  const checks = within(panel.getByRole("list", { name: "Cluster compatibility" }));
+  const identity = within(panel.getByRole("list", { name: "Basic information" }));
+  assert.ok(identity.getByText("R20"));
+  assert.ok(await checks.findByText("No access"));
   assert.ok(panel.getByText("Missing"));
   assert.ok(panel.getByText("Resources split"));
   assert.ok(panel.getByText(/96 GB/));
@@ -177,7 +181,7 @@ test("selecting one of two same-name releases checks only that version and never
   assert.deepEqual(paths, ["/api/v1/community/plans?limit=20", "/api/v1/community/plans/P2?hub=flitai&release_id=R20"]);
 });
 
-test("the drawer aborts a closed request and rejects cross-version display on retry", async t => {
+test("the marketplace detail page aborts a closed request and rejects cross-version display on retry", async t => {
   t.mock.method(api.community, "plans", async () => ({ ...first, items: [plan, other] }));
   let signal: AbortSignal | undefined;
   let wrongRelease = true;
@@ -191,7 +195,7 @@ test("the drawer aborts a closed request and rejects cross-version display on re
   const user = mount();
   await screen.findByText("author-b");
   await user.click(within(screen.getByRole("table")).getAllByRole("button", { name: "H20" })[0]);
-  await screen.findByRole("dialog");
+  await screen.findByRole("group", { name: "Record navigation" });
   await user.keyboard("{Escape}");
   await waitFor(() => assert.ok(signal?.aborted));
   await user.click(within(screen.getByRole("table")).getAllByRole("button", { name: "H20" })[1]);
@@ -199,6 +203,61 @@ test("the drawer aborts a closed request and rejects cross-version display on re
   assert.equal(screen.queryByText(/96 GB/), null);
   wrongRelease = false;
   await user.click(screen.getByRole("button", { name: "Retry" }));
+  await user.click(await screen.findByRole("tab", { name: /Compatibility and risks/ }));
   await screen.findByText(/96 GB/);
   assert.equal(reads.mock.callCount(), 3);
+});
+
+test("crossing a cursor boundary resolves the adjacent release and restores the filtered page", async t => {
+  const items = Array.from({ length: 20 }, (_, i) => ({ ...plan, plan_id: "a" + i, title_en: "Plan " + i }));
+  const pages = t.mock.method(api.community, "plans", async query => query.cursor
+    ? { ...first, page: 2, items: [other], next_cursor: null } : { ...first, items });
+  t.mock.method(api.community, "copies", async () => ({ items: [], total: 0 }));
+  t.mock.method(api.community, "detail", async release => ({ ...details, ...(release.plan_id === "P2" ? other : items[19]) }));
+  const user = mount("&q=H20");
+  await user.click(await screen.findByRole("button", { name: "Plan 19" }));
+  await user.click(await screen.findByRole("button", { name: "Next record" }));
+  await screen.findByRole("heading", { name: "H20" });
+  assert.equal(pages.mock.calls[1].arguments[0].cursor, "next");
+  assert.equal(pages.mock.calls[1].arguments[0].q, "H20");
+  await user.click(screen.getByRole("button", { name: /Back to List/ }));
+  await screen.findByRole("table");
+  assert.equal(pages.mock.callCount(), 2);
+  assert.equal((screen.getByRole("textbox") as HTMLInputElement).value, "H20");
+});
+
+test("market runtime renders verified fields in an open group and only links known repositories", async t => {
+  t.mock.method(api.community, "plans", async () => first);
+  const yaml = `models:
+  - model_id: qwen/8b
+    specs:
+      - name: fp8-default-vllm-h20
+        env: {PORT: "8000", EMPTY: ""}
+        pre_start_argv: [prepare, "/a b"]
+`;
+  t.mock.method(api.community, "detail", async () => ({ ...details, ...plan, yaml, image: "demo/image", args: ["--tp-size", "${TP_SIZE}"],
+    weights: "modelscope:ZhipuAI/Glyph@123456 | huggingface:org/model@abc | other:unknown/data | huggingface:../invalid" }));
+  const user = mount();
+  await user.click(await within(await screen.findByRole("table")).findByRole("button", { name: "H20" }));
+  await user.click(await screen.findByRole("tab", { name: "Launch Configuration" }));
+  const args = await screen.findByLabelText("Launch arguments");
+  assert.equal(args.closest("details")?.open, true);
+  assert.equal(args.textContent, "--tp-size\n${TP_SIZE}");
+  assert.equal(screen.getByLabelText("Environment variables").textContent, "PORT=8000\nEMPTY=");
+  assert.equal(screen.getByLabelText("Pre-start command").textContent, "prepare\n/a b");
+  assert.equal(screen.getByRole("link", { name: "modelscope:ZhipuAI" }).getAttribute("href"), "https://modelscope.cn/models/ZhipuAI/Glyph");
+  assert.equal(screen.getByRole("link", { name: "huggingface:org" }).getAttribute("href"), "https://huggingface.co/org/model");
+  assert.equal(screen.getByText("other:unknown/data").closest("a"), null);
+  assert.equal(screen.getByText("huggingface:../invalid").closest("a"), null);
+});
+
+test("runtime never supplements the selected release with another model's environment", async t => {
+  t.mock.method(api.community, "plans", async () => first);
+  const yaml = "models: [{model_id: other/8b, specs: [{name: fp8-default-vllm-h20, env: {PORT: '1234'}}]}]";
+  t.mock.method(api.community, "detail", async () => ({ ...details, ...plan, yaml, args: ["--port", "8000"] }));
+  const user = mount();
+  await user.click(await within(await screen.findByRole("table")).findByRole("button", { name: "H20" }));
+  await user.click(await screen.findByRole("tab", { name: "Launch Configuration" }));
+  assert.equal((await screen.findByLabelText("Launch arguments")).textContent, "--port\n8000");
+  assert.equal(screen.getByLabelText("Environment variables").textContent, "—");
 });

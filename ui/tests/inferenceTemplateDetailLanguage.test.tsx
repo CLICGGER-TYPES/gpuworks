@@ -37,9 +37,15 @@ for (const locale of ["en", "zh"]) {
     }) as typeof api.evaluate;
     render(<I18nextProvider i18n={i18n}><MemoryRouter initialEntries={["/inference-templates/e2e/local"]}><Routes><Route path="/inference-templates/*" element={<Detail />} /></Routes></MemoryRouter></I18nextProvider>);
     await screen.findByRole("heading", { name: "Local fixture" });
-    fireEvent.click(screen.getByRole("button", { name: locale === "zh" ? /详\s*情/ : catalog.flat.details }));
-    await screen.findByText(locale === "en" ? "Registered local weights" : "已注册的本地权重");
-    assert.ok(screen.getByText("org/private-model"));
+    const expectLocalWeights = () => {
+      const label = screen.getByText(locale === "en" ? "Registered local weights" : "已注册的本地权重");
+      const row = label.closest('[role="listitem"]')!;
+      assert.ok(within(row).getByText("org/private-model"));
+      assert.equal(within(row).queryByRole("link"), null);
+    };
+    expectLocalWeights();
+    fireEvent.click(screen.getByRole("tab", { name: catalog.detail.configuration }));
+    expectLocalWeights();
   });
 
   test(`template detail metadata labels and source are localized in ${locale}`, async () => {
@@ -57,6 +63,7 @@ for (const locale of ["en", "zh"]) {
     const sourceRow = screen.getByText(catalog.detail.source, { exact: true }).closest('[role="listitem"]')!;
     assert.ok(within(sourceRow).getByText(catalog.flat.userSource, { exact: true }));
     assert.equal(screen.queryByText("user", { exact: true }), null);
+    fireEvent.click(screen.getByRole("tab", { name: catalog.detail.configuration }));
     const remove = screen.getByRole("button", { name: catalog.editor.deleteSpec.replace("{{name}}", "language-spec") });
     assert.ok(remove.querySelector("svg"), "the icon-only delete action needs a visible control");
     fireEvent.click(remove);
