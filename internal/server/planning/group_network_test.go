@@ -216,35 +216,35 @@ func TestCheckPDNetworkValidatesAcceleratorBootstrapInventory(t *testing.T) {
 				1: {NodeID: 1, Interface: "br0", IP: "127.0.0.1", HCAs: []string{"npu3"}},
 				2: {NodeID: 2, Interface: "br0", IP: "198.51.100.32", HCAs: []string{"npu3"}},
 			}}, messages.ErrorPDNetworkBootstrapMismatch,
-			map[string]any{"mode": "vllm-ascend-mooncake", "network": "npu-net", "node": "npu-a", "interface": "br0", "ip": "127.0.0.1"},
+			map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "npu-net", "node": "npu-a", "interface": "br0", "ip": "127.0.0.1"},
 		},
 		"two hosts pinned to the same reachable address": {
 			[]store.Node{matching, secondMatching}, netplan.Group{Network: accelerator.Network, Ranks: map[uint]netplan.Resolved{
 				1: {NodeID: 1, Interface: "br0", IP: "198.51.100.31", HCAs: []string{"npu3"}},
 				2: {NodeID: 2, Interface: "br0", IP: "198.51.100.31", HCAs: []string{"npu3"}},
 			}}, messages.ErrorPDNetworkBootstrapMismatch,
-			map[string]any{"mode": "vllm-ascend-mooncake", "network": "npu-net", "node": "npu-b", "interface": "br0", "ip": "198.51.100.31"},
+			map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "npu-net", "node": "npu-b", "interface": "br0", "ip": "198.51.100.31"},
 		},
 		"interface exists but bootstrap IP belongs to another interface": {
 			[]store.Node{wrongIPOnInterface}, accelerator, messages.ErrorPDNetworkBootstrapMismatch,
-			map[string]any{"mode": "vllm-ascend-mooncake", "network": "npu-net", "node": "npu-a", "interface": "br0", "ip": "198.51.100.31"},
+			map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "npu-net", "node": "npu-a", "interface": "br0", "ip": "198.51.100.31"},
 		},
 		"foreign address on the resolved interface": {
 			[]store.Node{foreignIPOnInterface}, accelerator, messages.ErrorPDNetworkBootstrapMismatch,
-			map[string]any{"mode": "vllm-ascend-mooncake", "network": "npu-net", "node": "npu-a", "interface": "br0", "ip": "198.51.100.31"},
+			map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "npu-net", "node": "npu-a", "interface": "br0", "ip": "198.51.100.31"},
 		},
 		"resolved interface missing from reported inventory": {
 			[]store.Node{missingInterface}, accelerator, messages.ErrorPDNetworkBootstrapMismatch,
-			map[string]any{"mode": "vllm-ascend-mooncake", "network": "npu-net", "node": "npu-a", "interface": "br0", "ip": "198.51.100.31"},
+			map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "npu-net", "node": "npu-a", "interface": "br0", "ip": "198.51.100.31"},
 		},
 		"resolved interface has no reported address": {
 			[]store.Node{missingAddress}, accelerator, messages.ErrorPDNetworkBootstrapMismatch,
-			map[string]any{"mode": "vllm-ascend-mooncake", "network": "npu-net", "node": "npu-a", "interface": "br0", "ip": "198.51.100.31"},
+			map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "npu-net", "node": "npu-a", "interface": "br0", "ip": "198.51.100.31"},
 		},
 		"multi-node group names the inconsistent rank": {
 			[]store.Node{secondMatching, {ID: 1, UUID: "bad-uuid", Name: "bad-rank", NetworkInventory: wrongIPOnInterface.NetworkInventory}},
 			accelerator, messages.ErrorPDNetworkBootstrapMismatch,
-			map[string]any{"mode": "vllm-ascend-mooncake", "network": "npu-net", "node": "bad-rank", "interface": "br0", "ip": "198.51.100.31"},
+			map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "npu-net", "node": "bad-rank", "interface": "br0", "ip": "198.51.100.31"},
 		},
 		"legacy node without inventory remains accepted": {
 			[]store.Node{legacy}, accelerator, "", nil,
