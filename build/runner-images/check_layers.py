@@ -12,7 +12,8 @@ class SkopeoRegistry:
     """Read raw manifests using the same registry access as push.sh."""
 
     def __init__(self, host, insecure=False):
-        self.host = host
+        # skopeo resolves credentials and mirrors by image name, not API endpoint.
+        self.host = "docker.io" if host == "registry-1.docker.io" else host
         self.command = [os.environ.get("SKOPEO", "skopeo"), "inspect", "--raw"]
         if insecure:
             self.command.append("--tls-verify=false")
@@ -22,7 +23,10 @@ class SkopeoRegistry:
         sep = "@" if ":" in ref else ":"
         image = "docker://%s/%s%s%s" % (self.host, repo, sep, ref)
         try:
-            body = subprocess.check_output(self.command + [image], stderr=subprocess.DEVNULL, timeout=20)
+            body = subprocess.check_output(self.command + [image], stderr=subprocess.PIPE, timeout=20)
+        except subprocess.CalledProcessError as exc:
+            detail = (exc.stderr or b"")[-1024:].decode("utf-8", "replace").strip()
+            raise publish.PublishError("cannot inspect %s (exit %d): %s" % (image, exc.returncode, detail))
         except (OSError, subprocess.SubprocessError) as exc:
             raise publish.PublishError("cannot inspect %s (%s)" % (image, type(exc).__name__))
         return "sha256:" + hashlib.sha256(body).hexdigest(), body, ""
@@ -40,7 +44,7 @@ def main():
     source = SkopeoRegistry(host, args.src_insecure)
     _, _, platforms = publish.load_platforms(source, repo, tag)
     base = args.base
-    if args.matrix:
+    if args.matrix and os.path.exists(args.matrix):
         base = (publish.matrix_entry(args.matrix, tag) or {}).get("base")
     inherited = publish.base_layer_sets(base, platforms, SkopeoRegistry)[2] if base else {}
     publish.warn_large_layers(args.image, platforms, inherited)

@@ -339,7 +339,8 @@ Built from the same upstream base as the official `vllm/vllm-omni:v0.34.0` image
 ## Publishing (internal registry -> public)
 
 `publish.py` reports large layers from its existing plan, including in `--dry-run`. Before each copy, `push.sh` runs
-`check_layers.py` with `skopeo inspect --raw`. Keep both Python files alongside `push.sh`. Its `--dry-run` still lists
+`check_layers.py` with `skopeo inspect --raw`. Keep `tag_check.py`, `check_layers.py`, `publish.py` and `tag-grammar.txt`
+alongside `push.sh`. Without `matrix.yaml` the check reports every oversized layer. Its `--dry-run` still lists
 the planned copies without inspecting manifests. Size warnings and failed advisory inspections do not block copying.
 The check skips layer digests matched to the base for that platform. If the base is unavailable, review the reported
 layers for inherited content. For an independently built image, check a staged tag directly with

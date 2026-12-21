@@ -5,10 +5,12 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+import check_layers
 import publish
 
 HERE = Path(__file__).resolve().parent
@@ -49,6 +51,55 @@ class LayerCheckTest(unittest.TestCase):
             self.assertIn(platform, msg)
             self.assertIn(layer["digest"], msg)
             self.assertIn(str(layer["size"]), msg)
+
+    def test_base_layers_follow_platform_and_digest(self):
+        # Same manifest and index shape as the SWR samples below. Vary
+        # only the platform descriptors and the base argument.
+        def manifest(platform):
+            if platform == "single":
+                return {"layers": [PICO]}
+            os_name, arch, *variant = platform.split("/")
+            return {"manifests": [{"digest": "sha256:" + "e" * 64, "platform": {
+                "os": os_name, "architecture": arch, "variant": variant[0] if variant else ""}}]}
+
+        for src, base, warn in [
+                ("single", "linux/arm64/v8", False), ("linux/arm64", "single", False),
+                ("linux/arm64/v8", "linux/arm64", False), ("linux/arm64", "linux/arm64/v8", False),
+                ("linux/arm", "linux/arm64", True), ("linux/arm/v6", "linux/arm/v7", True)]:
+            with self.subTest(src=src, base=base), tempfile.TemporaryDirectory() as tmp:
+                def inspect(cmd, **kw):
+                    image = cmd[-1]
+                    if "@" in image:
+                        return json.dumps({"layers": [PICO]}).encode()
+                    platform = src if image.startswith("docker://source.example/") else base
+                    return json.dumps(manifest(platform)).encode()
+
+                matrix = Path(tmp) / "matrix.yaml"
+                matrix.write_text("images:\n  - id: sample\n    base: docker.io/library/base:v1\n")
+                for options in (["--matrix", str(matrix)], ["--base", "docker.io/library/base:v1"]):
+                    log = io.StringIO()
+                    with patch.object(sys, "argv", ["check_layers.py", "source.example/image:sample"] + options), \
+                            patch.object(subprocess, "check_output", side_effect=inspect) as calls, \
+                            contextlib.redirect_stdout(log):
+                        check_layers.main()
+                    self.assertIn("docker://docker.io/library/base:v1", [c[0][0][-1] for c in calls.call_args_list])
+                    self.assertEqual("WARN" in log.getvalue(), warn, log.getvalue())
+
+    def test_missing_matrix_still_checks_large_layers(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(sys, "argv", ["check_layers.py", "a:b", "--matrix", tmp + "/missing"]), \
+                patch.object(subprocess, "check_output", return_value=json.dumps({"layers": [PICO]}).encode()), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            check_layers.main()
+            self.assertIn(PICO["digest"], output.getvalue())
+
+    def test_inspection_failure_keeps_the_diagnostic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tool = Path(tmp) / "skopeo"
+            tool.write_text("#!/bin/sh\necho 'manifest unknown' >&2\nexit 1\n")
+            tool.chmod(0o755)
+            with patch.dict(os.environ, SKOPEO=str(tool)), self.assertRaisesRegex(publish.PublishError, "manifest unknown"):
+                check_layers.SkopeoRegistry("source.example").get_manifest("runner", "missing")
 
     def test_push_checks_platforms_before_copy_without_blocking_it(self):
         # Index shape from SWR gpuworks-runner:cuda13.2-flare0.7.5-r1.

@@ -461,15 +461,15 @@ def base_layer_sets(base_ref, plats, registry=Registry):
         return host, repo, {}
     sets = {}
     for pk in plats:
-        # 平台名在两边一致（linux/amd64、linux/arm64）；base 可能多出 variant，容忍前缀
-        bm = bplats.get(pk)
-        if bm is None:
-            for k, v in bplats.items():
-                if k.startswith(pk):
-                    bm = v
-                    break
-        if bm is not None:
-            sets[pk] = set(d for d, _, _ in blobs_of(bm[1]))
+        # A single manifest has no platform descriptor. In that case
+        # only an identical content digest can establish inheritance.
+        if pk in bplats:
+            matches = [bplats[pk]]
+        else:
+            matches = [v for key, v in bplats.items()
+                       if "single" in (pk, key) or key.startswith(pk + "/") or pk.startswith(key + "/")]
+        if matches:
+            sets[pk] = {digest for _, manifest in matches for digest, _, _ in blobs_of(manifest)}
     return host, repo, sets
 
 
