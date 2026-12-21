@@ -78,6 +78,17 @@
              <SelectTrigger aria-label={labels.rowsPerPage} className="min-w-18 w-18 shrink-0 px-2 text-label" placeholder={`${pageSize}`}/>
              <SelectContent>
              {resolvedPageSizeOptions.map((option) => (<SelectItem key={option} value={`${option}`}>
+--- a/dialog.tsx
++++ b/dialog.tsx
+@@ -144,6 +144,6 @@
+ function DialogHeader({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+-    return (<div className={cn("flex flex-col gap-1.5 mb-4", className)} {...props}/>);
++    return (<div data-slot="dialog-header" className={cn("flex flex-col gap-1.5 mb-4", className)} {...props}/>);
+ }
+ function DialogFooter({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+-    return (<div className={cn("flex justify-end gap-2 mt-6", className)} {...props}/>);
++    return (<div data-slot="dialog-footer" className={cn("flex justify-end gap-2 mt-6", className)} {...props}/>);
+ }
 --- a/tooltip.tsx
 +++ b/tooltip.tsx
 @@ -1,5 +1,5 @@

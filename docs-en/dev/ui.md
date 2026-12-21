@@ -54,10 +54,13 @@ install-state records the Registry base URL.
 
 Before installation the local Registry applies `scripts/zeron-interactions.patch`
 to the pinned `breadcrumb`, `data-table`, and `tooltip` sources (backports of
-fixes merged upstream in `Carlosfengv/zeron-ui` `6640941b`). The manifest records
-the patch SHA-256 alongside upstream and local file hashes. When updating the pin
-to `6640941b` or later, verify all three interaction tests against the new
-upstream sources, remove the patch step and `scripts/zeron-interactions.patch`,
+fixes merged upstream in `Carlosfengv/zeron-ui` `6640941b`). The patch also
+preserves the console's `dialog-header` and `dialog-footer` slots. For the pinned
+code engine, the Registry removes trailing spaces from TypeScript and escapes
+literal trailing tabs in the worker's template strings to preserve their values.
+The manifest records the patch SHA-256 alongside upstream and local file hashes.
+When updating the pin to `6640941b` or later, verify the three interactions,
+dialog slots and worker output, remove the transforms already covered upstream,
 then reinstall through the CLI.
 
 1. Check out the approved revision separately and read its swap-to-zeronui and
@@ -425,7 +428,7 @@ Resource names that open a drawer use the native link button variant (`variant="
 
 <!-- translation-source-sha256: 13c5c07cffc3a9231089d41ecf45a179558c616141e1c57672f4acf10a11c2c6 ## Directories and public APIs -->
 
-<!-- translation-source-sha256: 84610d2da59b98073e2ecc9b86e77a5b920f609103acc3e03f9e7ce1bfb4627d ## Pinned source and synchronization -->
+<!-- translation-source-sha256: 1173e5694d784fd8fe07ca3ece45b8bcd59be69973cc10f4e36e1402fd156f42 ## Pinned source and synchronization -->
 
 <!-- translation-source-sha256: 4e6ecdfae8ebd5c05e8c7ff1dd34de61dc226b9b89faa8094a0d4a2c60f0c359 ## Verification -->
 

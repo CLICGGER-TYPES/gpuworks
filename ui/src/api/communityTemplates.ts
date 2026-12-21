@@ -74,7 +74,11 @@ export interface CommunityCatalogItem extends CommunityReleaseSummary {
 
 export interface CommunityCatalogPage {
   items: CommunityCatalogItem[];
+  engines?: string[];
   total: number;
+  page: number;
+  previous_cursor?: string;
+  last_cursor?: string;
   index_revision: number;
   next_cursor: string | null;
   last_verified_at: string | null;

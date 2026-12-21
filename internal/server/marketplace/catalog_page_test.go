@@ -3,6 +3,7 @@ package marketplace
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -56,6 +57,9 @@ func TestCommunityCatalogPage(t *testing.T) {
 	}
 	q := dto.CommunityCatalogQuery{Limit: 1, Source: "community", Q: "Qwen", Engine: "vLLM", GPU: "H20", CompatibleOnly: true}
 	first := read(q)
+	if !slices.Equal(first.Engines, []string{"callable", "vllm"}) {
+		t.Fatalf("engine choices must include other sources and pages: %v", first.Engines)
+	}
 	if first.Total != 2 || len(first.Items) != 1 || first.Items[0].PlanID != "P1" || first.Items[0].GPUMatch.State != "match" || first.Items[0].InstallState != "not_imported" || first.NextCursor == nil || !first.LastVerifiedAt.Equal(testNow) {
 		t.Fatalf("first: %+v", first)
 	}
@@ -106,7 +110,15 @@ func TestCommunityCatalogPage(t *testing.T) {
 	if read(q).Items[0].GPUMatch.State != "mismatch" {
 		t.Fatal("mismatch hidden")
 	}
+	inv.cards = []chipmatch.GPU{{Name: "Lab Accelerator", Vendor: "nvidia", CC: 9}}
+	detected := dto.CommunityCatalogQuery{Limit: 20, GPU: "Lab Accelerator"}
+	if got := read(detected); got.Total != 1 || got.Items[0].GPUMatch.State != "match" {
+		t.Fatalf("visible chip outside planning catalog: %+v", got)
+	}
 	access.Nodes = false
+	if got := read(detected); got.Total != 0 || !slices.Equal(got.Engines, first.Engines) {
+		t.Fatalf("hidden chip or missing engine choices on an empty page: %+v", got)
+	}
 	if read(q).Items[0].GPUMatch.State != "unknown" {
 		t.Fatal("inventory leaked")
 	}
@@ -126,6 +138,41 @@ func TestCommunityCatalogPage(t *testing.T) {
 	}
 	_, err = p.PlanDetail(ctx, b.CommunityRelease, access)
 	checkCatalogError(t, err, messages.ErrorCommunityExpired)
+}
+
+func TestCatalogPageNavigation(t *testing.T) {
+	ctx := t.Context()
+	db := testDB(t, ":memory:")
+	s := testService(t, db)
+	loadCatalog(t, s)
+	p := NewPreviews(s, db, nil)
+	q := dto.CommunityCatalogQuery{Limit: 1, Q: "qwen"}
+	read := func() dto.CommunityCatalogPage {
+		t.Helper()
+		page, err := p.CatalogPage(ctx, q, dto.CommunityCatalogAccess{})
+		check(t, err)
+		return page
+	}
+	first := read()
+	if first.Page != 1 || first.Total != 3 || first.PreviousCursor != nil || first.NextCursor == nil || first.LastCursor == nil {
+		t.Fatalf("first page: %+v", first)
+	}
+	q.IndexRevision, q.Cursor = first.IndexRevision, *first.LastCursor
+	last := read()
+	if last.Page != 3 || last.LastCursor != nil || last.NextCursor != nil || last.PreviousCursor == nil || *last.PreviousCursor != *first.NextCursor {
+		t.Fatalf("last page: %+v", last)
+	}
+	q.Cursor = *last.PreviousCursor
+	middle := read()
+	if middle.Page != 2 || middle.PreviousCursor != nil || middle.NextCursor == nil || *middle.NextCursor != *first.LastCursor {
+		t.Fatalf("second page: %+v", middle)
+	}
+	q = dto.CommunityCatalogQuery{Limit: 2, Q: "qwen"}
+	first = read()
+	q.IndexRevision, q.Cursor = first.IndexRevision, *first.LastCursor
+	if got := read(); got.Page != 2 || len(got.Items) != 1 || got.Items[0].PlanID != last.Items[0].PlanID {
+		t.Fatalf("partial final page: %+v", got)
+	}
 }
 
 func TestCatalogSearchAcrossFieldsAndDevices(t *testing.T) {

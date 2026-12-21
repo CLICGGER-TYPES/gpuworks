@@ -40,6 +40,23 @@ func TestCommunityCatalogWire(t *testing.T) {
 	}
 }
 
+func TestCommunityCatalogPaginationWire(t *testing.T) {
+	const raw = `{"items":[],"engines":["sglang","vllm"],"total":0,"page":1,"next_cursor":null,"index_revision":17,"last_verified_at":null,"expired":false}`
+	var empty CommunityCatalogPage
+	roundTripMarketJSON(t, raw, &empty)
+	if empty.Page != 1 || empty.PreviousCursor != nil || empty.LastCursor != nil || !reflect.DeepEqual(empty.Engines, []string{"sglang", "vllm"}) {
+		t.Fatalf("empty filtered page: %+v", empty)
+	}
+
+	const cursors = `{"items":[],"total":45,"page":3,"previous_cursor":"prev","next_cursor":"next","last_cursor":"last","index_revision":17,"last_verified_at":null,"expired":false}`
+	var page CommunityCatalogPage
+	roundTripMarketJSON(t, cursors, &page)
+	if page.Page != 3 || page.PreviousCursor == nil || *page.PreviousCursor != "prev" ||
+		page.NextCursor == nil || *page.NextCursor != "next" || page.LastCursor == nil || *page.LastCursor != "last" {
+		t.Fatalf("catalog cursors: %+v", page)
+	}
+}
+
 func TestCommunityReadOnlyDetailWire(t *testing.T) {
 	wire, err := json.Marshal(CommunityPlanDetail{})
 	if err != nil {

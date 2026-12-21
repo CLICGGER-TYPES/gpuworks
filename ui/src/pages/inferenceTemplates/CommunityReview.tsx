@@ -7,6 +7,7 @@ import { DetailList } from "../../components/ui/detail-list";
 import { formatTimeSec } from "../../i18n/datetime";
 import { Notice } from "../../ui-kit/Notice";
 import { Fact } from "./SpecFacts";
+import { ReleaseCode } from "./ReleasePreview";
 
 export function CopyIdentity({ plan }: { plan: CommunityPlan }) {
   const { t } = useTranslation("inferenceTemplates");
@@ -85,7 +86,8 @@ export function Changes({ review }: { review: Pick<CommunityReview, "expected_lo
           <strong className="font-medium">{t(`market.fields.${field}`, { defaultValue: field })}</strong>
           {[from, to].map((value, i) => <div key={i} className="min-w-0">
             <div className="mb-1 text-fg-muted">{t(i ? "market.incoming" : "market.installed")}</div>
-            <pre className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{value || "—"}</pre>
+            {(field === "args" || field === "pre_start_script") && value ? <ReleaseCode field={field} text={value} /> :
+              <pre className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{value || "—"}</pre>}
           </div>)}
         </div>)}
     </div>

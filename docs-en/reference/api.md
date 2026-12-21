@@ -1069,7 +1069,9 @@ For an online preview, send `POST /api/v1/community/imports/preview` with `Conte
 
 Pass `limit` (1–100) on the first page. Filters `hub, q, source, engine, gpu, compatible_only` run locally. `q` splits on whitespace and requires every term to match, ignoring case. Terms may span model, plan, publisher, engine and quantization fields. Recognized GPU names and aliases use the plan’s hardware requirements and exclusions. For example, `qwen 5090` finds Qwen plans that support the GeForce RTX 5090. Search terms and the `gpu` filter leave reported cluster hardware and `gpu_match` unchanged. Keep them and the page size unchanged, then send `next_cursor` as `cursor` with `index_revision` until `next_cursor` is null. On 409 `COMMUNITY_CATALOG_CHANGED`, restart from page one. Clients using only `hub, q` retain the unpaged response. Check `last_verified_at`, `expired` and optional `sync_failed` before relying on results. Expired data is for browsing only.
 
-The GPU filter accepts a model name. `compatible_only=true` requires a verified model match against visible schedulable GPUs. Only selecting a release checks memory, card count, images, weights, placement and deployment access. Missing permissions or incomplete requirements leave the affected checks unknown. Unsigned publisher estimates never authorize deployment.
+The response reports a one-based `page`. Pass `previous_cursor` or `last_cursor` as the `cursor` with the same `index_revision` to request the previous or last page. Omit both `cursor` and `index_revision` when returning to the first page or changing the page size.
+
+The paged response lists all engines used by non-revoked plans in `engines`, regardless of filters or pagination. The GPU filter accepts a model name. For models outside the hardware catalog, it also checks exact names of visible schedulable GPUs. `compatible_only=true` requires a verified model match against visible schedulable GPUs. Only selecting a release checks memory, card count, images, weights, placement and deployment access. Missing permissions or incomplete requirements leave the affected checks unknown. Unsigned publisher estimates never authorize deployment.
 
 Callers with `templates.manage` submit one original YAML or `.gpuworks-catalog.tar.gz` as the only `file` part in `multipart/form-data`, up to 16,000,000 bytes. Malformed requests return 400, oversized uploads 413, invalid contents or signatures 422, known revocations 410 and release identity conflicts 409. Success returns 200 and `Cache-Control: no-store`.
 
@@ -3523,7 +3525,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: af4a0e45802819579673e22b4cfc6fa8ae963cc821783220d65f6d8268a31b8e ## Inference Templates (Inference Catalog/Templates) -->
 
-<!-- translation-source-sha256: 1ae2ca34acd6ce9b84ce79d7be9d20a94eb46dd7df6875ccb05b83d2ad7dae09 ### Offline Preview of Signed Marketplace Templates -->
+<!-- translation-source-sha256: a80023682c96c4e46f080c64c800954d292aa8dda64d579f64fc4466f0c154d8 ### Offline Preview of Signed Marketplace Templates -->
 
 <!-- translation-source-sha256: 4b7e28c06adfbce76189556587fc94653baf4749acae30f34cec3772bf431f37 ### Pre-Import Checks -->
 

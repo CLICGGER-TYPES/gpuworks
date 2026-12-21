@@ -111,9 +111,13 @@ type CommunityCatalogItem struct {
 
 type CommunityCatalogPage struct {
 	Items          []CommunityCatalogItem `json:"items"`
+	Engines        []string               `json:"engines,omitempty"`
 	Total          int                    `json:"total"`
 	IndexRevision  int64                  `json:"index_revision"`
+	Page           int                    `json:"page,omitempty"`
+	PreviousCursor *string                `json:"previous_cursor,omitempty"`
 	NextCursor     *string                `json:"next_cursor"`
+	LastCursor     *string                `json:"last_cursor,omitempty"`
 	LastVerifiedAt *time.Time             `json:"last_verified_at"`
 	Expired        bool                   `json:"expired"`
 	SyncFailed     bool                   `json:"sync_failed,omitempty"`

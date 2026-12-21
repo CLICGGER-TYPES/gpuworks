@@ -232,6 +232,47 @@ test("a direct handoff shows verified fields only and checks the same version ag
   assert.equal(ticket.mock.callCount(), 2);
 });
 
+async function assertReleaseCode(expected: string[]) {
+  await waitFor(() => assert.equal(document.querySelectorAll("zeron-code-container").length, expected.length));
+  const blocks = document.querySelectorAll("zeron-code-container");
+  for (const [index, block] of blocks.entries()) {
+    assert.equal(block.querySelector('[data-slot="code-block-toolbar"]'), null);
+    assert.equal(block.shadowRoot?.querySelector("[data-diffs-header]"), null);
+    assert.ok(block.classList.contains("rounded-none"));
+    assert.ok(block.classList.contains("border-0"));
+    assert.ok(block.classList.contains("overflow-auto"));
+    assert.ok(block.classList.contains("max-h-[min(45dvh,360px)]"));
+    const lines = block.shadowRoot!.querySelectorAll("[data-code] [data-line]");
+    // The code engine inserts a single newline as a placeholder on each empty row.
+    const source = Array.from(lines, line => line.textContent === "\n" ? "" : line.textContent);
+    assert.deepEqual(source, expected[index].split("\n"));
+  }
+}
+
+test("release details render publisher Markdown and headerless argument and script blocks", async t => {
+  const script = "echo 'test'\n".repeat(100);
+  const guide = [
+    "# Model guide", "", "Use `--tp` with **two** GPUs.", "",
+    "| GPU | Memory |", "| --- | ---: |", "| M6 | 32 GB |", "",
+    "[Docs](https://example.org/guide) ![diagram](https://example.org/diagram.png)",
+    "[bad](javascript:alert) <b>literal</b>",
+  ].join("\n");
+  t.mock.method(api.community, "detail", async () => ({
+    ...details, pre_start_script: script, display: { guide_en: guide },
+  }));
+  mount(address, "reader");
+  const heading = await screen.findByRole("heading", { name: "Model guide", level: 1 });
+  const markdown = heading.closest('[data-slot="markdown"]')!;
+  assert.equal(markdown.querySelector("code")?.textContent, "--tp");
+  assert.equal(markdown.querySelector("strong")?.textContent, "two");
+  assert.equal(markdown.querySelector("tbody tr td")?.textContent, "M6");
+  assert.equal(markdown.querySelector("a")?.getAttribute("href"), "https://example.org/guide");
+  assert.equal(markdown.querySelectorAll("a").length, 1);
+  assert.equal(markdown.querySelector("img, b"), null);
+  assert.ok(markdown.textContent?.includes("<b>literal</b>"));
+  await assertReleaseCode([JSON.stringify(details.args), script]);
+});
+
 test("an explicit release preview reads the pinned version, cancels and rechecks without an import", async t => {
   const requests: string[] = [];
   const confirm = t.mock.method(api.community, "confirm", async () => assert.fail("unexpected import"));
@@ -247,7 +288,7 @@ test("an explicit release preview reads the pinned version, cancels and rechecks
   const user = mount();
   const start = await screen.findByRole("button", { name: "仅导入模板" });
   assert.equal(requests.length, 2);
-  assert.ok(screen.getByText("<b>原样显示</b>"));
+  assert.ok(await screen.findByText("<b>原样显示</b>"));
   assert.ok((screen.getByRole("button", { name: "导入并部署" }) as HTMLButtonElement).disabled);
   await user.click(start);
   assert.ok((screen.getByRole("button", { name: "确认导入" }) as HTMLButtonElement).disabled);
@@ -258,6 +299,20 @@ test("an explicit release preview reads the pinned version, cancels and rechecks
   assert.equal(screen.getByRole("checkbox").getAttribute("aria-checked"), "false");
   assert.deepEqual(requests, Array(2).fill(["/api/v1/community/plans/P2?hub=flitai&release_id=R20", "/api/v1/community/imports/preview"]).flat());
   assert.equal(confirm.mock.callCount(), 0);
+});
+
+test("upgrade preview shows both versions of arguments and scripts without headers", async t => {
+  const local = { copy_id: "old", release_id: "R19", revision: 3 };
+  const diff = [
+    { field: "args", from: '["--tp","1"]', to: '["--tp","2"]' },
+    { field: "pre_start_script", from: "echo old\n", to: "echo new\n" },
+  ];
+  t.mock.method(api.community, "detail", async () => ({ ...releaseDetail(), local, diff, display: {} }));
+  t.mock.method(api.community, "preview", async () => ({ ...releaseReview, diff, expected_local_release_id: "R19", etag: '"3"' }));
+  mount();
+  await screen.findByRole("button", { name: "仅更新模板" });
+  await assertReleaseCode([...diff.flatMap(row => [row.from, row.to]), JSON.stringify(details.args)]);
+  assert.ok(screen.getByText("暂无使用说明"));
 });
 
 test("a direct upgrade saves the pinned release after risk and replacement consent, then opens the returned copy", async t => {
@@ -332,7 +387,7 @@ test("public links and catalog selection use the same review and send only three
     const calls: string[] = [];
     const mock = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
       calls.push(url);
-      if (url.includes("?limit=")) return Response.json({ items: [plan], index_revision: 1, total: 1 });
+      if (url.includes("?limit=")) return Response.json({ items: [{ ...plan, title_zh: "Qwen 8B 方案" }], index_revision: 1, page: 1, total: 1 });
       if (url.includes("/plans/")) return Response.json(details);
       assert.equal(init.method, "POST");
       assert.equal(new Headers(init.headers).get("Content-Type"), "application/json");
@@ -340,9 +395,13 @@ test("public links and catalog selection use the same review and send only three
       return Response.json(preview);
     });
     const user = mount(path);
-    if (path === market) await user.click(await screen.findByRole("button", { name: "test-spec" }));
+    if (path === market) {
+      const title = await screen.findByRole("button", { name: "Qwen 8B 方案" });
+      assert.equal(screen.queryByText(plan.spec_name), null);
+      await user.click(title);
+    }
     await screen.findByRole("button", { name: "仅导入模板" });
-    assert.ok(screen.getByText("<b>原样显示</b>"));
+    assert.ok(await screen.findByText("<b>原样显示</b>"));
     await user.click(screen.getByRole("button", { name: "仅导入模板" }));
     assert.ok((await screen.findAllByText("兼容节点缺少权重")).some(el => el.closest("[role='dialog']")));
     const risk = screen.getAllByRole("checkbox").at(-1)!;
