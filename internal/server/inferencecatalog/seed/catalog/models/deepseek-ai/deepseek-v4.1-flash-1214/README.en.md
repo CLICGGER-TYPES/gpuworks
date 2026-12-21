@@ -25,6 +25,7 @@ The weights are the original mixed FP8/FP4 checkpoint, 48 shards, 510.3 GB. The 
 | `maya-xs-nvidia-rtx3090-x2` | RTX 3090 24G × 2 | Same engine and weights, layers split over both cards |
 | `maya-xs-nvidia-rtx5090-32g` | RTX 5090 32G × 1 | Same engine and weights; VRAM holds only about 19% of the experts, so decode is much slower than on the 96G card; see below |
 | `maya-xs-nvidia-rtx5090-96g` | RTX 5090 96G (modded) × 1 | Same engine and weights; about 79% of the experts fit in VRAM, single-stream decode about 150 tok/s; see below |
+| `w4a8-sglang-hygon-k100ai-tp8-dspark` | Hygon K100 AI (gfx928, 64 GiB) × 8, single node | SGLang 0.5.18, TP8, W4A8, Engram host offload, DSPARK block size 4. 1M context, image input. |
 | `w4a8-sglang-hygon-bw-dp8-dspark` | Hygon BW1000 (64 GiB) × 8, single node | SGLang 0.5.23 (`dtk26.04-sglang0.5.23-r4`): W4A8 weights (`gpuworks/DeepSeek-V4.1-Flash-1214-Channel-INT4-w4a8`), 189 GiB Engram host offload, DP8+EP8 DeepEP/DeepGEMM + DSPARK block 5, 4 zero-extra-VRAM fused Triton kernels + pure single-stream graph folding, Radix prefix cache; see measurements below |
 | `w4a8-sglang-ppu-810e-tp8-dspark` | T-Head PPU-ZW810E (96 GB) × 8 | SGLang 0.5.23 (`hggc13.0-sglang0.5.23-r1`): loads the official FP8/FP4 weights directly, uses the bundled SM 8.0 asset to dequantize `[32,32]` MXFP8 dense layers to BF16, convert routed experts at load time via MSE-optimal per-channel clipping to INT4 W4A8 (PPU DeepGEMM INT8×INT4), and optimize small-batch `wo_a` projections, Engram in host memory, DSpark (block 5) + graph-overlap & sparse-indexer tuning (`--chunked-prefill-size 8192`), 256K context, ~16.23M KV tokens |
 | `fp4-sglang-ppu-810e-tp8-1m` | T-Head PPU-ZW810E (96 GB) × 8 | Same image and official weights, keeps native MXFP4 W4A16 routed experts without speculative decoding, full 1M context, ~15.35M KV tokens |
@@ -129,6 +130,35 @@ Measured on 8 × PPU-ZW810E (96 GiB HBM3 each, single CPU socket ICN fabric, dri
 - This template only lists recipes measured on the 1214 weights. The 1017 template's 8-GPU H200 SGLang, DeepInfer, Hyperflare, pico, and Ascend 910C/A3 recipes depend on 1017-specific converted weights or have not been verified on 1214, so they are not copied here; the DGX Spark recipes use weights re-converted from 1214, see below.
 - On docker-less udocker nodes, eight ranks loading weights at once are slowed down by PRoot's system-call overhead (8-GPU TP did not finish loading within 30 minutes), so on those nodes H200 uses the 4-GPU recipe; on standard Docker nodes use the DP8 (throughput) or TP8 DSpark (low latency) recipe for eight GPUs.
 - vLLM 0.31 (`cuda12.9-vllm0.31.0-r2`) lacks the B300 (SM103) `cooperative_topk` kernel and fails on B300 with `no kernel image is available`; use the 0.34 image.
+
+## Hygon K100 AI (8 cards, W4A8, 1M context)
+
+Select `w4a8-sglang-hygon-k100ai-tp8-dspark` with image `dtk26.04-sglang0.5.18-r1` and weights `gpuworks/DeepSeek-V4.1-Flash-1214-Channel-INT4-w4a8` at revision `2b0b18fe1e5552b175925e17bfb13c477c9d1b4f`. The recipe accepts text and images. GPUWorks launches SGLang directly with prefix caching enabled. Attention and MoE both use TP8. The indexer uses LightOp FP4 paged scoring and small expert batches use Triton W4A8.
+
+- Input and output share a limit of 1,048,576 tokens per request. The server has a shared pool of 1,114,112 tokens, with up to 8 running requests and 16 queued. Long requests may take turns. A full queue can return HTTP 503.
+- The prefill chunk and per-batch prefill budget are both 8,192 tokens. The recipe sets `--prefill-decode-interval 160`, uses a DSPARK block size of 4 and captures decode graphs for batch sizes 1 through 8.
+- The 0.87 static fraction gives about 55.7 GiB per 64 GiB card. Placement estimates 55 GiB at startup. Allow additional space for work buffers. The Engram tables use about 189 GiB of host RAM. The test machine had 409 GiB of RAM and a 256 GiB shared memory limit for the container.
+- The ranks share Engram tables via HSA IPC. If container policy blocks `get_mempolicy`, the pre-start script verifies the allocator and prepares a compatible copy under `/opt/gpuworks/k100-engram-compat` inside the container. It uses the default memory policy and preserves the host security settings.
+
+### K100 AI measurements (2026-12-20)
+
+GPUWorks deployed a Docker container on one host with eight gfx928 cards, driver `6.3.30-V1.4.1a`, DTK 26.04.1 and SGLang 0.5.18. The client streamed directly from the engine's `/v1/chat/completions` endpoint. Each concurrency level had one warm-up and one measured batch. Each request used an independent random prompt of 100,000 tokens and generated exactly 200 tokens. TTFT includes queueing. TPOT is the time between the first and last output events divided by 199 for each request, averaged over the batch.
+
+| Concurrent clients | Mean TTFT (s) | Mean TPOT (ms/token) | Max TPOT (ms/token) | Batch duration (s) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 55.909 | 21.420 | 21.420 | 60.173 |
+| 2 | 86.550 | 14.360 | 14.838 | 117.161 |
+| 3 | 116.338 | 16.370 | 17.823 | 176.635 |
+| 4 | 145.906 | 16.803 | 18.520 | 236.398 |
+| 8 | 262.746 | 15.683 | 16.840 | 469.228 |
+
+The eight independent requests arrived together. Their first tokens arrived about 59 to 466 seconds later and the output streams did not overlap. A separate `/generate` test primed a 99,840-token prefix, then added a distinct 160-token suffix per request and generated 200 tokens each. All eight streams overlapped in each of three batches. Mean TTFT was 1.660 s, mean TPOT was 20.841 ms/token, and mean batch time was 6.292 s excluding the initial prefix fill.
+
+With independent 384-token prompts and 200 output tokens, mean TPOT across three batches was 18.232 ms/token for four clients and 30.850 ms/token for eight. One batch at 8,192 input and 512 output tokens gave 21.955 and 27.927 ms/token for four and eight clients respectively.
+
+Through the GPUWorks playground, 1,048,320 input tokens plus 200 output tokens completed successfully with a TTFT of about 1,083 s. A prompt of 1,048,577 tokens returned HTTP 400. Two requests submitted together directly to the engine, each with 1,048,320 input and 200 output tokens, completed in turn in about 36 minutes total. Peak sampled memory was 57,608 MiB on the busiest card out of 65,520 MiB. No OOM or container restart was observed. Follow-up text and image requests succeeded.
+
+Profiling was off for all timings above. In an earlier isolated run, the profiling request stalled after writing eight traces. Use a separate replica for profiling.
 
 ## Hygon BW1000 (8 cards · W4A8 · Engram offload · DSPARK)
 

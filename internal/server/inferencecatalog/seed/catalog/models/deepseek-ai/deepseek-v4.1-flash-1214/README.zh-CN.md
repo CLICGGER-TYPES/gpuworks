@@ -25,6 +25,7 @@ DeepSeek 2026-12-12 发布的 V4.1-Flash 升级版，权重结构与 [DeepSeek-V
 | `maya-xs-nvidia-rtx3090-x2` | RTX 3090 24G × 2 | 同上引擎与权重，层分到两张卡上 |
 | `maya-xs-nvidia-rtx5090-32g` | RTX 5090 32G × 1 | 同上引擎与权重；显存只放得下约 19% 的专家，decode 明显慢于 96G 卡，见下文 |
 | `maya-xs-nvidia-rtx5090-96g` | RTX 5090 96G（改装）× 1 | 同上引擎与权重；约 79% 的专家放进显存，单路 decode 约 150 tok/s，见下文 |
+| `w4a8-sglang-hygon-k100ai-tp8-dspark` | 海光 K100 AI（gfx928，64 GiB）× 8，单机 | SGLang 0.5.18，TP8，W4A8，Engram 主机卸载，DSPARK 块长 4。1M 上下文，支持图片。 |
 | `w4a8-sglang-hygon-bw-dp8-dspark` | 海光 BW1000（64 GiB）× 8，单机 | SGLang 0.5.23（`dtk26.04-sglang0.5.23-r4`）：W4A8 量化权重（`gpuworks/DeepSeek-V4.1-Flash-1214-Channel-INT4-w4a8`），189 GiB Engram 主机内存卸载，DP8+EP8 DeepEP/DeepGEMM + DSPARK 块 5，内置 4 个零额外显存融合 Triton 算子与纯单流图折叠，支持 Radix 前缀缓存，见下文实测 |
 | `w4a8-sglang-ppu-810e-tp8-dspark` | 平头哥 PPU-ZW810E（96 GB）× 8 | SGLang 0.5.23（`hggc13.0-sglang0.5.23-r1`）：直接加载官方原版 FP8/FP4 权重，启动期通过内置资产将 `[32,32]` MXFP8 稠密层转为 BF16、将路由专家按 MSE 最优截断转为对称 INT4 W4A8（直通 PPU DeepGEMM INT8×INT4 内核）并优化小批量 `wo_a` 投影，Engram 表放主机内存，开启 DSpark（block 5）与图级重叠、稀疏索引显存优化，`--chunked-prefill-size 8192`，256K 上下文，KV 池约 1,623 万 token |
 | `fp4-sglang-ppu-810e-tp8-1m` | 平头哥 PPU-ZW810E（96 GB）× 8 | 同上镜像与原版权重，保留原生 MXFP4 W4A16 专家精度，不开投机解码，原生 1M 上下文，KV 池约 1,535 万 token |
@@ -129,6 +130,35 @@ Vast 8 × H200 SXM（NVSwitch 全互联，2 × Xeon Platinum 8568Y+，2 TB 内�
 - 1214 模板只收录在 1214 权重上实测过的档位。1017 模板里的 H200 8 卡 SGLang、DeepInfer、Hyperflare、pico 及昇腾 910C/A3 档位依赖 1017 专用的转换权重或尚未在 1214 上验证，没有复制过来；DGX Spark 档位用 1214 重新转换的权重，见下文。
 - 在无 docker 的 udocker 节点上，8 个 rank 同时加载权重会被 PRoot 的系统调用开销拖慢（实测 8 卡 TP 30 分钟内加载不完），这类节点上 H200 用 4 卡档位；标准 Docker 节点上 8 卡用 DP8（高吞吐）或 TP8 DSpark（低延迟）档位。
 - vLLM 0.31（`cuda12.9-vllm0.31.0-r2`）不含 B300（SM103）的 `cooperative_topk` 内核，在 B300 上启动报 `no kernel image is available`，请用 0.34 镜像。
+
+## 海光 K100 AI（8 卡 W4A8，1M 上下文）
+
+选择 `w4a8-sglang-hygon-k100ai-tp8-dspark`，使用专用镜像 `dtk26.04-sglang0.5.18-r1` 和权重 `gpuworks/DeepSeek-V4.1-Flash-1214-Channel-INT4-w4a8`（版本 `2b0b18fe1e5552b175925e17bfb13c477c9d1b4f`）。支持文字和图片。GPUWorks 直接启动 SGLang，保留前缀缓存。Attention 和 MoE 都用 TP8，Indexer 使用 LightOp FP4 分页打分，小批量专家计算使用 Triton W4A8。
+
+- 单请求的输入和输出合计上限为 1,048,576 token。总 token 池为 1,114,112，最多运行 8 个请求、排队 16 个。长请求共用池容量，可能排队。队列满时可返回 HTTP 503。
+- 预填充分块与单批预填充预算均为 8,192 token，`--prefill-decode-interval 160`，DSPARK 块长 4，解码图覆盖批量 1 到 8。
+- 每卡物理显存 64 GiB，按 0.87 估算静态预算约 55.7 GiB。调度声明的 55 GiB 是启动估算值，运行时还需要工作区。Engram 表约占 189 GiB 主机内存，实测主机内存 409 GiB，容器共享内存上限 256 GiB。
+- 共享 Engram 表使用 HSA IPC。若容器策略禁止 `get_mempolicy`，启动前脚本校验分配器后，在容器的 `/opt/gpuworks/k100-engram-compat` 下准备使用默认内存策略的兼容版本。无需放宽宿主机安全策略。
+
+### K100 AI 实测（2026-12-20）
+
+GPUWorks 单机 Docker 部署，8 张 gfx928，驱动 `6.3.30-V1.4.1a`，DTK 26.04.1，SGLang 0.5.18。直连引擎流式接口 `/v1/chat/completions`。每档并发预热一轮，再测一轮。每条请求使用独立随机文本，输入 100,000 token，固定输出 200 token。TTFT 包含排队时间。TPOT 先逐请求计算首末输出事件的时间差除以 199，再取平均。
+
+| 客户端并发 | 平均 TTFT（秒） | 平均 TPOT（ms/token） | 最大 TPOT（ms/token） | 整批耗时（秒） |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 55.909 | 21.420 | 21.420 | 60.173 |
+| 2 | 86.550 | 14.360 | 14.838 | 117.161 |
+| 3 | 116.338 | 16.370 | 17.823 | 176.635 |
+| 4 | 145.906 | 16.803 | 18.520 | 236.398 |
+| 8 | 262.746 | 15.683 | 16.840 | 469.228 |
+
+8 路独立长输入同时提交，首字等待约 59 至 466 秒，输出时段没有重叠。另用 `/generate` 预填充 99,840 个公共 token，再为每个请求追加 160 个不同的 token，固定输出 200 token。连续 3 批都观察到 8 路同时输出，平均 TTFT 为 1.660 秒，平均 TPOT 为 20.841 ms/token，平均整批 6.292 秒，不计首次构建公共前缀的时间。
+
+短输入另测。独立的 384 输入、200 输出测了 3 批，4 路与 8 路的平均 TPOT 分别为 18.232 和 30.850 ms/token。8,192 输入、512 输出测了 1 批，4 路与 8 路分别为 21.955 和 27.927 ms/token。
+
+通过 GPUWorks 调试入口实测，1,048,320 个输入 token 加 200 个输出 token 成功，首字约 1,083 秒。输入 1,048,577 个 token 返回 HTTP 400。直连引擎同时提交两条各 1,048,320 输入、200 输出的请求，均成功，分时完成共约 36 分钟。单卡采样峰值 57,608 MiB（总量 65,520 MiB），未见 OOM 或容器重启。随后文字和图片问答均成功。
+
+上表未启用 profiler。此前一次独立采样写出 8 份 trace 后，采样请求没有结束，建议在隔离副本上抓取。
 
 ## 海光 BW1000（8 卡 W4A8 + Engram 卸载 + DSPARK）
 

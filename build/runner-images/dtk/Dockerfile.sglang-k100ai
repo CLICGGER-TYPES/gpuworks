@@ -1,0 +1,37 @@
+# syntax=docker/dockerfile:1
+# Hygon SGLang 0.5.18, 20261113-1751-dpskv4.1-int4.
+ARG BASE_IMAGE=harbor.sourcefind.cn:5443/hcu/admin/base/custom@sha256:89b82e692b1dbda6e42d0278b42ac405ee3996e37b37804026864cd47fe62b89
+FROM ${BASE_IMAGE}
+ARG IMAGE_ID=dtk26.04-sglang0.5.18
+ARG IMAGE_REVISION=r1
+ARG SGLANG_VERSION=0.5.18
+ARG REQUIRES=engine
+COPY shared/assert_requires.sh /opt/gpuworks/shared/assert_requires.sh
+COPY dtk/files/dsv41_k100ai.py /opt/gpuworks/dsv41_k100ai.py
+RUN python3 -B /opt/gpuworks/dsv41_k100ai.py && \
+    ENGINE=sglang bash /opt/gpuworks/shared/assert_requires.sh
+RUN python3 -B - <<'PY'
+import json, os
+from importlib.metadata import version
+from pathlib import Path
+
+if version("sglang").split("+")[0] != os.environ["SGLANG_VERSION"]:
+    raise RuntimeError("unexpected SGLang version in Hygon base")
+info = {
+    "id": os.environ["IMAGE_ID"],
+    "revision": os.environ["IMAGE_REVISION"],
+    "engine": "sglang",
+    "engine_version": os.environ["SGLANG_VERSION"],
+    "framework": "dtk",
+    "requires": os.environ["REQUIRES"].split(),
+}
+Path("/opt/gpuworks/image.json").write_text(json.dumps(info, indent=2, sort_keys=True))
+PY
+
+LABEL org.opencontainers.image.title="gpuworks-runner" \
+      org.opencontainers.image.vendor="gpuworks" \
+      org.opencontainers.image.revision="${IMAGE_REVISION}" \
+      io.gpuworks.image.id="${IMAGE_ID}" \
+      io.gpuworks.engine="sglang-dcu" \
+      io.gpuworks.framework="dtk" \
+      io.gpuworks.requires="${REQUIRES}"
