@@ -124,7 +124,7 @@ func (a *App) release() error {
 	if a.hub != nil {
 		a.hub.StopSessions()
 	}
-	a.ops.close()
+	a.ops.Close()
 	if a.telemetry != nil {
 		a.telemetry.exporter.Close()
 	}

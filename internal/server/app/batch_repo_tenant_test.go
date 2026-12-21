@@ -30,7 +30,7 @@ func TestBatchRepoHandsOnADisabledTenantsRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo := batchRepo{st: st}
+	repo := st.BatchRepo()
 	now := time.Now().UTC()
 	if err := repo.CreateFile(batch.File{ID: "file-in", TenantID: 2, UserID: tess.ID, Purpose: store.BatchFilePurposeInput, Filename: "in.jsonl", Lines: 1, CreatedAt: now}); err != nil {
 		t.Fatal(err)

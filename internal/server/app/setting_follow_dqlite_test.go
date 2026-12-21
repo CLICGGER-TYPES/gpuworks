@@ -10,6 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/opsstats"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -33,7 +34,7 @@ func TestSettingsSavedThroughOneMemberAreFollowedByTheOthers(t *testing.T) {
 	}
 	sink := newOTLPSink(t)
 	type member struct {
-		ops *opsStats
+		ops *opsstats.Service
 		obs *observability
 		tel *telemetryService
 	}
@@ -50,7 +51,7 @@ func TestSettingsSavedThroughOneMemberAreFollowedByTheOthers(t *testing.T) {
 		// Each member's own loops, at the production interval.
 		loopCtx, stop := context.WithCancel(ctx)
 		opsDone, telDone := make(chan struct{}), make(chan struct{})
-		go func() { defer close(opsDone); ops.run(loopCtx) }()
+		go func() { defer close(opsDone); ops.Run(loopCtx) }()
 		go func() { defer close(telDone); settings.Follow(loopCtx) }()
 		t.Cleanup(func() { stop(); <-opsDone; <-telDone })
 	}

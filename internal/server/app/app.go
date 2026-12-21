@@ -29,6 +29,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/batch"
+	"gpuworks.ai/gpuworks/internal/server/batch/consoleapi"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/controller"
@@ -43,6 +44,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/leaderterm"
 	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 	"gpuworks.ai/gpuworks/internal/server/network"
+	"gpuworks.ai/gpuworks/internal/server/opsstats"
 	"gpuworks.ai/gpuworks/internal/server/outbound"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	_ "gpuworks.ai/gpuworks/internal/server/provider/all" // register drivers
@@ -50,6 +52,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/proxy"
 	"gpuworks.ai/gpuworks/internal/server/recovery"
 	"gpuworks.ai/gpuworks/internal/server/replicated"
+	"gpuworks.ai/gpuworks/internal/server/schedactivity"
 	"gpuworks.ai/gpuworks/internal/server/slurmsweep"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/webterm"
@@ -67,7 +70,8 @@ type App struct {
 	ctrl          *controller.Controller
 	agentUpgrades *agentupgrade.Service
 	obs           *observability
-	ops           *opsStats // usage analytics' long-term statistics
+	ops           *opsstats.Service // usage analytics' long-term statistics
+	sched         *schedactivity.Service
 	// dataFileTenancy raises the tenancy records of this member's ux.db and
 	// stats.db (readyDataFiles); the server settings raise them for the
 	// tenant routes (ADR 0136 decision 11.6).
@@ -96,8 +100,8 @@ type App struct {
 	batches   *batch.Service       // the Batch API's executor and files
 	telemetry *telemetryService    // the request trace export
 	// bundles reaches the diagnostics collections the other members of a
-	// control-plane cluster keep (diagnostics_members.go).
-	bundles *memberBundles
+	// control-plane cluster keep (diagnostics.PeerRouter).
+	bundles *diagnostics.PeerRouter
 	// replicated is the replicated settings this process keeps in memory,
 	// followed together (package replicated).
 	replicated *replicated.Group
@@ -344,7 +348,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	// The deployment and instance lists, the dashboard, the monitor and the
 	// batches' model list share one snapshot of every deployment and instance.
 	lists := deployment.NewListsWithConnections(st, modelPreparation{h, ctrl}, nil, h.Online)
-	batches := batch.New(batchRepo{a.termStore}, batchSender{px}, batch.Config{Dir: filepath.Join(cfg.DataDir, "batch-files"), APIRepo: batchRepo{st}, Models: batchModels{st, modelPreparation{h, ctrl}, lists}, PriorityClasses: priorityClassExists(st), Log: log,
+	batches := batch.New(a.termStore.BatchRepo(), consoleapi.NewSender(px), batch.Config{Dir: filepath.Join(cfg.DataDir, "batch-files"), APIRepo: st.BatchRepo(), Models: deployment.NewBatchModels(st, modelPreparation{h, ctrl}, lists), PriorityClasses: st.BatchRepo().PriorityClassExists, Log: log,
 		// A cluster member holds a batch whose upload landed on another member.
 		FilesElsewhere: ha != nil, Materials: materials, FinalCheckpoint: termFinalWriteFor(cluster.ProcessStorageTier())})
 	monSvc := newMonitorAPIServiceOn(lists, st, nil, obs.fan, nil, newRequestSource(st, px.LiveRequests, obs.fan), health.Health, modelPreparation{h, ctrl}, h.Online)
@@ -450,8 +454,8 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		NodeCaps:           h.NodeCaps,
 		Terminal:           webterm.New(st.WebTermRepo()),
 		WakeHeld:           wakeHeldBy(px),
-		ProxyV1:            dataPlane(px.ModelsHandler(), px.KeyHandler(), batches.V1Handler(batchAuth(px, a.ActionRestrictions)), px.Handler()),
-		Batches:            batchConsole{batches},
+		ProxyV1:            dataPlane(px.ModelsHandler(), px.KeyHandler(), batches.V1Handler(consoleapi.GatewayAuth(px, store.ClassifyBatchAuthError, a.ActionRestrictions)), px.Handler()),
+		Batches:            consoleapi.New(batches),
 		PlaygroundV1:       px.PlaygroundHandler(box),
 		NodePrecheck:       nodePrechecker,
 		NodeInstaller:      connectionInstaller(nodeInstaller, cfg.DataDir),
@@ -467,7 +471,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		Monitor:            monitorService{monSvc},
 		Telemetry:          telemetry,
 		Analytics:          newAnalyticsAPI(ops, st, obs, cfg.DataDir),
-		SchedulingActivity: ops.sched,
+		SchedulingActivity: a.sched,
 		CardHealth:         a.cards,
 		Experience:         memberExperience(cfg, ha, log),
 		UsageReport:        a.usage,

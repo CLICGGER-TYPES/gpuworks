@@ -15,26 +15,28 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/batch"
+	"gpuworks.ai/gpuworks/internal/server/batch/consoleapi"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
-func modelStack(t *testing.T, send batch.Sender) (*store.Store, batchConsole) {
+func modelStack(t *testing.T, send batch.Sender) (*store.Store, consoleapi.Console) {
 	t.Helper()
 	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	svc := batch.New(batchRepo{st}, send, batch.Config{Dir: t.TempDir(), Models: batchModels{st: st}, RetryBase: 10 * time.Millisecond, RetryCap: 20 * time.Millisecond, CheckpointEvery: 20 * time.Millisecond})
+	svc := batch.New(st.BatchRepo(), send, batch.Config{Dir: t.TempDir(), Models: deployment.NewBatchModels(st, nil, nil), RetryBase: 10 * time.Millisecond, RetryCap: 20 * time.Millisecond, CheckpointEvery: 20 * time.Millisecond})
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := svc.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cancel(); svc.Wait() })
-	return st, batchConsole{svc}
+	return st, consoleapi.New(svc)
 }
 
 // chatModelOps is the API contract of a chat model: the operations a model
@@ -101,7 +103,7 @@ func TestBatchModelsLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	addDeployment(t, st, "stopped-one", store.DeployStopped, false)
-	m := batchModels{st: st}
+	m := deployment.NewBatchModels(st, nil, nil)
 	for name, want := range map[string]batch.ModelState{
 		"serving": batch.ModelRunning, "held-only": batch.ModelSleepHeld, "rolling": batch.ModelRunning,
 		"stopped-one": batch.ModelStopped, "ghost": batch.ModelUnknown,
@@ -374,7 +376,7 @@ func TestBatchModelsListAgreesWithLookup(t *testing.T) {
 	deploy("revived", true, chatModel, "0x", "0")   // a failed attempt beside a running replacement
 	addDeployment(t, st, "stopped-one", store.DeployStopped, false)
 
-	m := batchModels{st: st}
+	m := deployment.NewBatchModels(st, nil, nil)
 	list, err := m.List(1)
 	if err != nil {
 		t.Fatal(err)

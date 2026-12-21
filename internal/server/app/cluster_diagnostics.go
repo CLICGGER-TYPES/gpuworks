@@ -248,7 +248,7 @@ func fileSHA256(path string) string {
 }
 
 func (c *clusterDiagnostics) LogFiles() []string {
-	return diagnosticsSources{logFile: c.cfg.LogFile}.ServerLogFiles()
+	return diagnostics.ServerSources{LogFile: c.cfg.LogFile}.ServerLogFiles()
 }
 
 func (c *clusterDiagnostics) StallDir() string {

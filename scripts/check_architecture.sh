@@ -1676,6 +1676,16 @@ forbid_import ./internal/server/imagetransfer 'gpuworks/internal/server/api' 'im
 forbid_import ./internal/server/imagetransfer 'gpuworks/internal/server/controller' 'imagetransfer does not import controller'
 forbid_import ./internal/server/imagecatalog 'gpuworks/internal/server/imagetransfer' 'imagecatalog does not import imagetransfer'
 forbid_import ./internal/server/transferwire 'gpuworks/internal/server/store' 'transferwire does not import store'
+forbid_import ./internal/server/opsstats 'gpuworks/internal/server/store' 'opsstats does not import store'
+forbid_import ./internal/server/opsstats/opsmodel 'gpuworks/internal/server/store' 'opsstats/opsmodel does not import store'
+forbid_import ./internal/server/opsstats/opsmodel 'gpuworks/internal/server/replicated' 'opsstats/opsmodel does not import replicated'
+forbid_import ./internal/server/opsstats 'gpuworks/internal/server/api' 'opsstats does not import api'
+forbid_import ./internal/server/opsstats 'gpuworks/internal/server/controller' 'opsstats does not import controller'
+forbid_import ./internal/server/opsstats 'gpuworks/internal/server/hub' 'opsstats does not import hub'
+forbid_import ./internal/server/opsstats 'gpuworks/internal/server/app' 'opsstats does not import app'
+forbid_import ./internal/server/diagnostics 'gpuworks/internal/server/store' 'diagnostics does not import store'
+forbid_import ./internal/server/batch 'gpuworks/internal/server/store' 'batch does not import store'
+forbid_import ./internal/server/batch/consoleapi 'gpuworks/internal/server/store' 'batch/consoleapi does not import store'
 
 # --- agent sessions -----------------------------------------------------------
 # ADR 0126 decision 3: every route keeps its class toward agent sessions

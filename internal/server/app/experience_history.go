@@ -31,10 +31,10 @@ type History struct {
 // days it falls on. Each call adds: seeding the same history twice counts it
 // twice.
 func (a *App) SeedHistory(ctx context.Context, h History) error {
-	if a.ops == nil || a.ops.stats == nil || len(h.Requests) != len(h.Weights) {
+	if a.ops == nil || a.ops.Stats() == nil || len(h.Requests) != len(h.Weights) {
 		return errors.New("statistics are not available")
 	}
-	loc := a.ops.location()
+	loc := a.ops.Location()
 	today := rollup.DayOf(time.Now(), loc)
 	days := map[rollup.Day]bool{}
 	mark := func(ms int64) {
@@ -62,11 +62,11 @@ func (a *App) SeedHistory(ctx context.Context, h History) error {
 	if err := a.store.AddGPUs(ctx, h.GPUs, h.GPUModels); err != nil {
 		return err
 	}
-	if err := a.ops.stats.AddGPUTime(ctx, h.GPUTime, h.Capacity); err != nil {
+	if err := a.ops.Stats().AddGPUTime(ctx, h.GPUTime, h.Capacity); err != nil {
 		return err
 	}
 	for day := range days {
-		if err := a.ops.rollupDay(ctx, day, loc, true); err != nil {
+		if err := a.ops.RollupDay(ctx, day, loc, true); err != nil {
 			return err
 		}
 	}

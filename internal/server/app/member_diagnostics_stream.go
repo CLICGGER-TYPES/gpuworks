@@ -133,8 +133,8 @@ func (a *App) memberRouteForward() (*memberForward, error) {
 
 // ownBundle opens a ready collection this member keeps, for a peer.
 func (a *App) ownBundle(id string) (*os.File, diagnostics.Bundle, error) {
-	if a.bundles == nil || a.bundles.local == nil {
+	if a.bundles == nil || a.bundles.Local == nil {
 		return nil, diagnostics.Bundle{}, os.ErrNotExist
 	}
-	return a.bundles.local.OpenBundle(id)
+	return a.bundles.Local.OpenBundle(id)
 }

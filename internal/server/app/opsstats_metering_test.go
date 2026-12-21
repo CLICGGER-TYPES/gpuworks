@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/opsstats"
 	"gpuworks.ai/gpuworks/internal/server/rollup"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -18,11 +19,10 @@ import (
 
 // heldCardFixture is an online node with two cards, a deployment holding
 // one whole and one holding a quarter of the other, and metering anchored
-// at the hour of now, with live accumulation begun before it (newOpsStats
-// took the real clock's).
-func heldCardFixture(t *testing.T, ops *opsStats, st *store.Store, now time.Time) (whole, dgpu *store.Deployment) {
+// at the hour of now, with live accumulation begun before it.
+func heldCardFixture(t *testing.T, ops *opsstats.Service, st *store.Store, now time.Time) (whole, dgpu *store.Deployment) {
 	t.Helper()
-	ops.liveSinceMS = now.Truncate(time.Hour).Add(-time.Hour).UnixMilli()
+	ops.SetLiveSinceMS(now.Truncate(time.Hour).Add(-time.Hour).UnixMilli())
 	node, err := st.RegisterNode("n1", store.HashToken("n1"), "n1")
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func TestMeteringMinuteFeedsTheMeteredAndTheAnalyticsCardTime(t *testing.T) {
 	ops, st, _ := newTestOpsStats(t, &now)
 	whole, dgpu := heldCardFixture(t, ops, st, now)
 	ctx := context.Background()
-	ops.meteringMinute(ctx)
+	ops.MeteringMinute(ctx)
 	rows := meteredCardTime(t, st)
 	if w := rows[whole.ID]; w.TenantID != store.DefaultTenantID || w.OwnerAccountID != 1 || w.GPUModel != "H20" || w.CardMS != 60_000 || w.InstanceSeconds != 60 {
 		t.Fatalf("whole = %+v", w)
@@ -99,7 +99,7 @@ func TestMeteringMinuteFeedsTheMeteredAndTheAnalyticsCardTime(t *testing.T) {
 	if n := cardSamples(t, st, now); n != 1 {
 		t.Fatalf("samples = %d", n)
 	}
-	times, _ := ops.gpuTimes.Take()
+	times, _ := ops.TakeGPUTimes()
 	if w := times[rollup.GPUTimeKey{HourMS: rollup.HourMS(now), DeploymentID: whole.ID, GPUModel: "H20"}]; w.GPUSeconds != 60 {
 		t.Fatalf("analytics = %+v", times)
 	}
@@ -110,11 +110,11 @@ func TestMeteringMinuteFeedsTheMeteredAndTheAnalyticsCardTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	now = now.Add(time.Minute)
-	ops.meteringMinute(ctx)
+	ops.MeteringMinute(ctx)
 	if w := meteredCardTime(t, st)[whole.ID]; w.CardMS != 120_000 {
 		t.Fatalf("metered with the analytics off = %+v", w)
 	}
-	if tt, _ := ops.gpuTimes.Take(); len(tt) != 0 {
+	if tt, _ := ops.TakeGPUTimes(); len(tt) != 0 {
 		t.Fatal("the analytics counted while switched off")
 	}
 }
@@ -128,12 +128,12 @@ func TestMeteringMinuteDropsWhatItCouldNotReadOrWrite(t *testing.T) {
 	whole, _ := heldCardFixture(t, ops, st, now)
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	ops.meteringMinute(cancelled)
+	ops.MeteringMinute(cancelled)
 	if rows := meteredCardTime(t, st); len(rows) != 0 || cardSamples(t, st, now) != 0 {
 		t.Fatalf("a minute that failed to write left %+v", rows)
 	}
 	now = now.Add(time.Minute)
-	ops.meteringMinute(context.Background())
+	ops.MeteringMinute(context.Background())
 	if w := meteredCardTime(t, st)[whole.ID]; w.CardMS != 60_000 || cardSamples(t, st, now) != 1 {
 		t.Fatalf("after a dropped minute = %+v, want one minute", w)
 	}
@@ -142,7 +142,7 @@ func TestMeteringMinuteDropsWhatItCouldNotReadOrWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	now = now.Add(time.Minute)
-	ops.meteringMinute(context.Background())
+	ops.MeteringMinute(context.Background())
 	if w := meteredCardTime(t, st)[whole.ID]; w.CardMS != 60_000 || cardSamples(t, st, now) != 1 {
 		t.Fatalf("after a failed read = %+v, want still one minute and one sample", w)
 	}
@@ -156,11 +156,11 @@ func TestMeteringWorkerTakesTheSampleOnlyWhileItRuns(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		ops.runMetering(ctx)
+		ops.RunMetering(ctx)
 		close(done)
 	}()
 	deadline := time.Now().Add(5 * time.Second)
-	for ops.meteringSamples.Load() == 0 {
+	for ops.MeteringSamplesActive() == 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("the metering worker did not take the sample over")
 		}
@@ -172,7 +172,7 @@ func TestMeteringWorkerTakesTheSampleOnlyWhileItRuns(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the metering worker did not stop with its term")
 	}
-	if ops.meteringSamples.Load() != 0 {
+	if ops.MeteringSamplesActive() != 0 {
 		t.Fatal("the statistics loop still leaves the sample to a stopped worker")
 	}
 }
@@ -186,7 +186,7 @@ func TestMeteringWorkerKeepsTheSampleAcrossOverlappingTerms(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		go func() {
-			ops.runMetering(ctx)
+			ops.RunMetering(ctx)
 			close(done)
 		}()
 		return cancel, done
@@ -194,9 +194,9 @@ func TestMeteringWorkerKeepsTheSampleAcrossOverlappingTerms(t *testing.T) {
 	waitFor := func(n int32) {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
-		for ops.meteringSamples.Load() != n {
+		for ops.MeteringSamplesActive() != n {
 			if time.Now().After(deadline) {
-				t.Fatalf("metering workers = %d, want %d", ops.meteringSamples.Load(), n)
+				t.Fatalf("metering workers = %d, want %d", ops.MeteringSamplesActive(), n)
 			}
 			time.Sleep(time.Millisecond)
 		}
@@ -207,7 +207,7 @@ func TestMeteringWorkerKeepsTheSampleAcrossOverlappingTerms(t *testing.T) {
 	waitFor(2)
 	cancelOld()
 	<-oldDone
-	if ops.meteringSamples.Load() != 1 {
+	if ops.MeteringSamplesActive() != 1 {
 		t.Fatal("the ending term handed the sample back while the next one runs")
 	}
 	cancelNew()
@@ -225,10 +225,10 @@ func TestMeteringMinuteKeysRiseWhenTheClockStepsBack(t *testing.T) {
 	now := time.Date(2026, 6, 1, 10, 20, 0, 0, time.UTC)
 	ops, st, _ := newTestOpsStats(t, &now)
 	var logged bytes.Buffer
-	ops.log = slog.New(slog.NewTextHandler(&logged, nil))
+	ops.SetLogger(slog.New(slog.NewTextHandler(&logged, nil)))
 	whole, _ := heldCardFixture(t, ops, st, now)
 	ctx := context.Background()
-	ops.meteringMinute(ctx)
+	ops.MeteringMinute(ctx)
 	first, err := st.LastMeteringMinute(ctx)
 	if err != nil || first != now.UnixMilli() {
 		t.Fatalf("first key = %d, %v, want the clock's %d", first, err, now.UnixMilli())
@@ -237,9 +237,9 @@ func TestMeteringMinuteKeysRiseWhenTheClockStepsBack(t *testing.T) {
 		t.Fatalf("warned of a lead with keys on the clock: %s", logged.String())
 	}
 	// A new process: it knows no key of its own.
-	ops.minuteKeys = meteringMinuteKeys{}
+	ops.ResetMeteringMinuteKeys()
 	now = now.Add(-10 * time.Minute)
-	ops.meteringMinute(ctx)
+	ops.MeteringMinute(ctx)
 	if w := meteredCardTime(t, st)[whole.ID]; w.CardMS != 120_000 || w.LastMinuteMS != first+1 || cardSamples(t, st, now) != 2 {
 		t.Fatalf("a minute behind the last key = %+v, samples %d, want two minutes keyed above %d", w, cardSamples(t, st, now), first)
 	}
@@ -254,27 +254,27 @@ func TestMeteringMinuteDropsAMinuteWhoseKeyCannotBeRead(t *testing.T) {
 	now := time.Date(2026, 6, 1, 10, 20, 0, 0, time.UTC)
 	ops, st, _ := newTestOpsStats(t, &now)
 	var logged bytes.Buffer
-	ops.log = slog.New(slog.NewTextHandler(&logged, nil))
+	ops.SetLogger(slog.New(slog.NewTextHandler(&logged, nil)))
 	whole, _ := heldCardFixture(t, ops, st, now)
 	ctx := context.Background()
 	if err := st.DB().Exec(`ALTER TABLE metering_periods RENAME TO metering_periods_away`).Error; err != nil {
 		t.Fatal(err)
 	}
-	ops.meteringMinute(ctx)
+	ops.MeteringMinute(ctx)
 	if err := st.DB().Exec(`ALTER TABLE metering_periods_away RENAME TO metering_periods`).Error; err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(logged.String(), "the last minute key could not be read") {
 		t.Fatalf("log = %s, want the dropped minute warned", logged.String())
 	}
-	if times, _ := ops.gpuTimes.Take(); len(times) != 0 {
+	if times, _ := ops.TakeGPUTimes(); len(times) != 0 {
 		t.Fatalf("a minute without a key sampled the analytics: %+v", times)
 	}
 	if rows := meteredCardTime(t, st); len(rows) != 0 || cardSamples(t, st, now) != 0 {
 		t.Fatalf("a minute without a key wrote %+v", rows)
 	}
 	now = now.Add(time.Minute)
-	ops.meteringMinute(ctx)
+	ops.MeteringMinute(ctx)
 	if w := meteredCardTime(t, st)[whole.ID]; w.CardMS != 60_000 || cardSamples(t, st, now) != 1 {
 		t.Fatalf("the next minute = %+v, want one minute", w)
 	}

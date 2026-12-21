@@ -494,54 +494,78 @@ func inspectHelperConstructors(t *testing.T, files map[string]*ast.File, record 
 	hasTerm, text := findStoreInNode(cl.Body)
 	record("countLimits", hasTerm, text)
 
-	// newOpsStats(...) in opsstats.go + openRequestSinks in monitor_requests.go
+	// opsstats.New(...) and newSchedulingActivity(...) in openRequestSinks (monitor_requests.go)
+	// plus schedactivity.Service literal in schedactivity.go.
 	openSinks := findFunc(t, files, "App", "openRequestSinks")
 	ast.Inspect(openSinks.Body, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok || exprCallee(call.Fun) != "newOpsStats" {
-			return true
-		}
-		_, term4, txt4 := storeHandleKind(call.Args[4])
-		_, term5, txt5 := storeHandleKind(call.Args[5])
-		record("opsStats.member", term4, txt4)
-		record("opsStats.term", term5, txt5)
-		return false
-	})
-	newOps := findFunc(t, files, "", "newOpsStats")
-	ast.Inspect(newOps.Body, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok || exprCallee(call.Fun) != "newTokenWriter" {
-			return true
-		}
-		_, isTerm, txt := storeHandleKind(call.Args[0])
-		record("opsStats.tokens", isTerm, txt)
-		return false
-	})
-
-	// newSchedulingActivity() in schedactivity.go
-	sched := findFunc(t, files, "opsStats", "newSchedulingActivity")
-	ast.Inspect(sched.Body, func(n ast.Node) bool {
-		lit, ok := n.(*ast.CompositeLit)
-		if !ok || exprCallee(lit.Type) != "schedactivity.Service" {
-			return true
-		}
-		for _, el := range lit.Elts {
-			kv, ok := el.(*ast.KeyValueExpr)
-			if !ok {
-				continue
+		switch node := n.(type) {
+		case *ast.CallExpr:
+			if exprCallee(node.Fun) == "opsstats.New" && len(node.Args) == 1 {
+				if lit, ok := node.Args[0].(*ast.CompositeLit); ok {
+					for _, el := range lit.Elts {
+						kv, ok := el.(*ast.KeyValueExpr)
+						if !ok {
+							continue
+						}
+						k, ok := kv.Key.(*ast.Ident)
+						if !ok {
+							continue
+						}
+						switch k.Name {
+						case "Member":
+							_, isTerm, txt := storeHandleKind(kv.Value)
+							record("opsStats.member", isTerm, txt)
+						case "Term":
+							_, isTerm, txt := storeHandleKind(kv.Value)
+							record("opsStats.term", isTerm, txt)
+						case "Tokens":
+							_, isTerm, txt := storeHandleKind(kv.Value)
+							record("opsStats.tokens", isTerm, txt)
+						}
+					}
+				}
+				return false
 			}
-			k, ok := kv.Key.(*ast.Ident)
-			if !ok {
-				continue
-			}
-			switch k.Name {
-			case "Store":
-				record("schedactivity.Service.read", isSelector(kv.Value, "o", "term"), exprCallee(kv.Value))
-			case "WriteStore":
-				record("schedactivity.Service.write", isSelector(kv.Value, "o", "term"), exprCallee(kv.Value))
+			if exprCallee(node.Fun) == "newSchedulingActivity" && len(node.Args) >= 2 {
+				_, termRead, txtRead := storeHandleKind(node.Args[0])
+				_, termWrite, txtWrite := storeHandleKind(node.Args[1])
+				// Verify schedactivity.go maps arg 0 (st) -> Store and arg 1 (term) -> WriteStore.
+				sched := findFunc(t, files, "", "newSchedulingActivity")
+				ast.Inspect(sched.Body, func(sn ast.Node) bool {
+					lit, ok := sn.(*ast.CompositeLit)
+					if !ok || exprCallee(lit.Type) != "schedactivity.Service" {
+						return true
+					}
+					for _, el := range lit.Elts {
+						kv, ok := el.(*ast.KeyValueExpr)
+						if !ok {
+							continue
+						}
+						k, ok := kv.Key.(*ast.Ident)
+						if !ok {
+							continue
+						}
+						switch k.Name {
+						case "Store":
+							if isIdent(kv.Value, "st") {
+								record("schedactivity.Service.read", termRead, txtRead)
+							} else {
+								record("schedactivity.Service.read", isIdent(kv.Value, "term") && termWrite, exprCallee(kv.Value))
+							}
+						case "WriteStore":
+							if isIdent(kv.Value, "term") {
+								record("schedactivity.Service.write", termWrite, txtWrite)
+							} else {
+								record("schedactivity.Service.write", isIdent(kv.Value, "st") && termRead, exprCallee(kv.Value))
+							}
+						}
+					}
+					return false
+				})
+				return false
 			}
 		}
-		return false
+		return true
 	})
 
 	// configureServerSettings -> wireAccessAddressConverger in access_address.go

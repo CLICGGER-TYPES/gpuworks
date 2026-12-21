@@ -14,6 +14,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/batch"
+	"gpuworks.ai/gpuworks/internal/server/batch/consoleapi"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -40,7 +41,7 @@ func batchStack(t *testing.T, send batch.Sender) (*batch.Service, *store.Store) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	svc := batch.New(batchRepo{st}, send, batch.Config{Dir: t.TempDir(), RetryBase: 10 * time.Millisecond, RetryCap: 20 * time.Millisecond, CheckpointEvery: 20 * time.Millisecond})
+	svc := batch.New(st.BatchRepo(), send, batch.Config{Dir: t.TempDir(), RetryBase: 10 * time.Millisecond, RetryCap: 20 * time.Millisecond, CheckpointEvery: 20 * time.Millisecond})
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := svc.Start(ctx); err != nil {
 		t.Fatal(err)
@@ -125,7 +126,7 @@ func TestBatchServiceOverTheStore(t *testing.T) {
 
 func TestBatchRepoMapsStoreErrors(t *testing.T) {
 	_, st := batchStack(t, &scriptedSender{reply: func(string, []byte) batch.Reply { return batch.Reply{Status: 200} }})
-	repo := batchRepo{st}
+	repo := st.BatchRepo()
 	if _, err := repo.GetFile(1, "file-x"); err != batch.ErrNotFound {
 		t.Errorf("missing file = %v", err)
 	}
@@ -177,12 +178,12 @@ func TestConsoleBatchErrorsBecomeProductErrors(t *testing.T) {
 		{&batch.Error{Status: 400, Code: "too_many_requests", Line: 50001}, 400, api.ErrorBatchFileInvalid},
 		{&batch.Error{Status: 400, Code: "invalid_file_extension", Param: "file"}, 400, api.ErrorBatchFileInvalid},
 	} {
-		got, ok := consoleBatchError(tc.err).(*api.BatchError)
+		got, ok := consoleapi.MapError(tc.err).(*api.BatchError)
 		if !ok || got.Status != tc.status || got.Code != tc.code {
 			t.Errorf("%s: %+v", tc.err.Code, got)
 		}
 	}
-	if err := consoleBatchError(io.ErrUnexpectedEOF); err != io.ErrUnexpectedEOF {
+	if err := consoleapi.MapError(io.ErrUnexpectedEOF); err != io.ErrUnexpectedEOF {
 		t.Errorf("an unexpected error = %v", err)
 	}
 }
@@ -193,7 +194,7 @@ func TestBatchConsoleCreateGetAndDownload(t *testing.T) {
 	svc, _ := batchStack(t, &scriptedSender{reply: func(string, []byte) batch.Reply {
 		return batch.Reply{Status: 200, RequestID: "r", Body: []byte(`{"ok":1}`)}
 	}})
-	console := batchConsole{svc}
+	console := consoleapi.New(svc)
 	caller := api.BatchCaller{UserID: 2, All: true}
 	form := func(fields map[string]string) *multipart.Reader {
 		var buf bytes.Buffer

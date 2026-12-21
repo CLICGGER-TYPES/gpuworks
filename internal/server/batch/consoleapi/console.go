@@ -1,4 +1,7 @@
-package app
+// Package consoleapi adapts the batch service to the console API (api.BatchService,
+// api.BatchCounter) and to the in-process inference gateway (batch.Sender,
+// batch.Authenticate).
+package consoleapi
 
 import (
 	"context"
@@ -9,25 +12,48 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/batch"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/priority"
+	"gpuworks.ai/gpuworks/internal/server/proxy"
+	"gpuworks.ai/gpuworks/internal/server/uxrecord"
 )
 
-// batchConsole is the console's side of the Batch API (api.BatchService) over
-// the batch service.
-type batchConsole struct {
+func normalizeTenant(tenant uint) uint {
+	if tenant == 0 {
+		return auth.DefaultTenantID
+	}
+	return tenant
+}
+
+// Console is the console's side of the Batch API (api.BatchService) over the
+// batch service.
+type Console struct {
 	svc *batch.Service
 }
 
+// New wraps svc as an api.BatchService and api.BatchCounter.
+func New(svc *batch.Service) Console { return Console{svc: svc} }
+
+var (
+	_ api.BatchService = Console{}
+	_ api.BatchCounter = Console{}
+)
+
 func consoleOwner(c api.BatchCaller) batch.Owner {
-	return batch.Owner{TenantID: uint(batchTenant(uint(c.Tenant))), UserID: c.UserID, All: c.All, ChoosesPriorityClass: c.ChoosesPriorityClass}
+	return batch.Owner{
+		TenantID:             normalizeTenant(uint(c.Tenant)),
+		UserID:               c.UserID,
+		All:                  c.All,
+		ChoosesPriorityClass: c.ChoosesPriorityClass,
+	}
 }
 
-func (c batchConsole) List(caller api.BatchCaller, states []string, page, pageSize int) (dto.BatchPage, error) {
+func (c Console) List(caller api.BatchCaller, states []string, page, pageSize int) (dto.BatchPage, error) {
 	rows, total, err := c.svc.ListBatchesPage(consoleOwner(caller), states, (page-1)*pageSize, pageSize)
 	if err != nil {
-		return dto.BatchPage{}, consoleBatchError(err)
+		return dto.BatchPage{}, MapError(err)
 	}
 	items := make([]dto.Batch, 0, len(rows))
 	for _, b := range rows {
@@ -36,20 +62,18 @@ func (c batchConsole) List(caller api.BatchCaller, states []string, page, pageSi
 	return dto.BatchPage{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
 }
 
-var _ api.BatchCounter = batchConsole{}
-
-func (c batchConsole) CountByStatus(caller api.BatchCaller, states []string) (map[string]int, error) {
+func (c Console) CountByStatus(caller api.BatchCaller, states []string) (map[string]int, error) {
 	counts, err := c.svc.CountByStatus(consoleOwner(caller), states)
 	if err != nil {
-		return nil, consoleBatchError(err)
+		return nil, MapError(err)
 	}
 	return counts, nil
 }
 
-func (c batchConsole) Get(caller api.BatchCaller, id string) (dto.Batch, error) {
+func (c Console) Get(caller api.BatchCaller, id string) (dto.Batch, error) {
 	b, err := c.svc.Batch(consoleOwner(caller), id)
 	if err != nil {
-		return dto.Batch{}, consoleBatchError(err)
+		return dto.Batch{}, MapError(err)
 	}
 	out := c.detail(b)
 	out.Waiting = c.waiting(b.TenantID, b.ID)
@@ -58,7 +82,7 @@ func (c batchConsole) Get(caller api.BatchCaller, id string) (dto.Batch, error) 
 
 // waiting is why the requests of a running batch are being retried, each
 // model with its state now: a few models at most, each looked up once.
-func (c batchConsole) waiting(tenant uint, id string) []dto.BatchModelWait {
+func (c Console) waiting(tenant uint, id string) []dto.BatchModelWait {
 	waits := c.svc.Waits(id)
 	if len(waits) == 0 {
 		return nil
@@ -74,33 +98,33 @@ func (c batchConsole) waiting(tenant uint, id string) []dto.BatchModelWait {
 	return out
 }
 
-func (c batchConsole) Cancel(caller api.BatchCaller, id string) (dto.Batch, error) {
+func (c Console) Cancel(caller api.BatchCaller, id string) (dto.Batch, error) {
 	b, err := c.svc.Cancel(consoleOwner(caller), id)
 	if err != nil {
-		return dto.Batch{}, consoleBatchError(err)
+		return dto.Batch{}, MapError(err)
 	}
 	return c.detail(b), nil
 }
 
-func (c batchConsole) CreateFromUpload(ctx context.Context, caller api.BatchCaller, form *multipart.Reader) (dto.Batch, error) {
+func (c Console) CreateFromUpload(ctx context.Context, caller api.BatchCaller, form *multipart.Reader) (dto.Batch, error) {
 	b, err := c.svc.CreateFromUpload(ctx, consoleOwner(caller), form)
 	if err != nil {
-		return dto.Batch{}, consoleBatchError(err)
+		return dto.Batch{}, MapError(err)
 	}
 	return c.detail(b), nil
 }
 
-func (c batchConsole) Download(ctx context.Context, caller api.BatchCaller, id, kind string) (api.BatchDownload, error) {
+func (c Console) Download(ctx context.Context, caller api.BatchCaller, id, kind string) (api.BatchDownload, error) {
 	f, fh, err := c.svc.OpenBatchFile(ctx, consoleOwner(caller), id, kind)
 	if err != nil {
-		return api.BatchDownload{}, consoleBatchError(err)
+		return api.BatchDownload{}, MapError(err)
 	}
 	return api.BatchDownload{Filename: f.Filename, Size: f.Bytes, Body: fh}, nil
 }
 
 // Dictionary is the batch service's dictionary as the console reads it,
 // with the models of the caller's tenant.
-func (c batchConsole) Dictionary(caller api.BatchCaller) (dto.BatchDictionary, error) {
+func (c Console) Dictionary(caller api.BatchCaller) (dto.BatchDictionary, error) {
 	d, err := c.svc.Dictionary(consoleOwner(caller).TenantID)
 	if err != nil {
 		return dto.BatchDictionary{}, err
@@ -134,7 +158,7 @@ var batchModelStates = map[batch.ModelState]string{
 }
 
 // detail is a batch with the name of its input file, which a list row leaves out.
-func (c batchConsole) detail(b batch.Batch) dto.Batch {
+func (c Console) detail(b batch.Batch) dto.Batch {
 	name := ""
 	if f, err := c.svc.FileOf(b.TenantID, b.InputFileID); err == nil {
 		name = f.Filename
@@ -142,7 +166,7 @@ func (c batchConsole) detail(b batch.Batch) dto.Batch {
 	return c.batchDTO(b, name)
 }
 
-func (c batchConsole) batchDTO(b batch.Batch, inputName string) dto.Batch {
+func (c Console) batchDTO(b batch.Batch, inputName string) dto.Batch {
 	out := dto.Batch{
 		ID: b.ID, Endpoint: b.Endpoint, Status: b.Status, Cancellable: batch.Cancellable(b.Status),
 		InputFileID: b.InputFileID, InputFilename: inputName, OutputExpiresAt: c.svc.OutputExpiresAt(b),
@@ -187,10 +211,10 @@ func batchPriorityClass(b batch.Batch) string {
 	return priority.Batch
 }
 
-// consoleBatchError turns a batch refusal into the console's product error:
+// MapError turns a batch refusal into the console's product error:
 // not found, not cancellable, a bad file (with its line), a file over the
 // limit, or a bad request field.
-func consoleBatchError(err error) error {
+func MapError(err error) error {
 	var be *batch.Error
 	if !errors.As(err, &be) {
 		return err
@@ -239,4 +263,58 @@ func consoleBatchError(err error) error {
 func namedModelsParams(models []string) map[string]any {
 	named, more := batch.NamedModels(models)
 	return map[string]any{"models": named, "more": more}
+}
+
+// GatewaySender sends a batch's requests through the gateway in process, as
+// the batch owner's: routing, the wake hold and the accounting of a client's
+// request, so a batch is traffic of the deployment it reaches.
+type GatewaySender struct {
+	proxy *proxy.Proxy
+}
+
+// NewSender adapts px to batch.Sender.
+func NewSender(px *proxy.Proxy) GatewaySender { return GatewaySender{proxy: px} }
+
+func (s GatewaySender) Send(ctx context.Context, owner batch.Owner, path string, body []byte) batch.Reply {
+	// The request acts in the batch's tenant (ADR 0099 decision 4).
+	r := s.proxy.Do(ctx, uxrecord.Caller{
+		APIKeyID: owner.APIKeyID,
+		UserID:   owner.UserID,
+		TenantID: normalizeTenant(owner.TenantID),
+		Source:   uxrecord.SourceBatch,
+	}, path, body, proxy.WithPriorityClass(owner.PriorityClass))
+	return batch.Reply{
+		Status:     r.Status,
+		RequestID:  r.RequestID,
+		Body:       r.Body,
+		RetryAfter: r.RetryAfter,
+		TooLarge:   r.TooLarge,
+		Err:        r.Err,
+	}
+}
+
+// GatewayAuth names the caller of a batch or file request from its API key, as
+// the gateway does for a model request, and the claims of the key's account
+// that its route's action is checked against: the owner's role and tenant and
+// the action restrictions in force (ADR 0101 decision 2).
+// classify maps store-level auth refusal sentinels onto batch sentinels.
+// restrictions reads the restrictions once per request; it may answer nil.
+func GatewayAuth(px *proxy.Proxy, classify func(error) error, restrictions func() *auth.ActionRestrictions) batch.Authenticate {
+	return func(r *http.Request) (batch.Owner, auth.Claims, error) {
+		caller, key, err := px.IdentifyKey(r)
+		if err != nil {
+			if classify != nil {
+				err = classify(err)
+			}
+			return batch.Owner{}, auth.Claims{}, err
+		}
+		var activeRestrictions *auth.ActionRestrictions
+		if restrictions != nil {
+			activeRestrictions = restrictions()
+		}
+		claims := auth.Claims{UserID: key.UserID, Role: key.Role, TenantID: key.TenantID, Restrictions: activeRestrictions}
+		// The batch acts in the key's tenant; a request the gateway accepted
+		// without a key acts in the default tenant.
+		return batch.Owner{TenantID: normalizeTenant(key.TenantID), UserID: caller.UserID, APIKeyID: caller.APIKeyID}, claims, nil
+	}
 }

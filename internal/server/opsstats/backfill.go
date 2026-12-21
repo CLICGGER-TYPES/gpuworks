@@ -1,4 +1,4 @@
-package app
+package opsstats
 
 import (
 	"context"
@@ -8,38 +8,30 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
 )
 
-// The one-off fill of the token usage and service quality from before live
-// accumulation began, out of the request log (ux.db): the days it still
-// holds, newest first, each day in one transaction per kind together with
-// how far back the fill reaches, so a fill cut short resumes where it stopped
-// and adds nothing twice. Rows the request log sampled stand for their
-// weight; requests the gateway did not read the usage of then (/v1/messages,
-// /v1/responses before it learnt them) stay without tokens. GPU utilization
-// and card time are not filled: their raw samples go back only 72 hours and
-// reading them all once would cost a fleet more than it is worth.
-
 // backfillPause spaces the days of the fill, so it never competes with the
 // live writers for long.
 const backfillPause = 200 * time.Millisecond
 
-// backfill runs the fill until done or ctx ends.
-func (o *opsStats) backfill(ctx context.Context) {
-	if o.obs == nil || o.obs.UX() == nil {
+// Backfill runs the one-off fill of token usage and service quality from
+// before live accumulation began, out of the request log (ux.db), until done
+// or ctx ends.
+func (s *Service) Backfill(ctx context.Context) {
+	if s.obs == nil || !s.obs.HasRequestLog() {
 		return
 	}
 	// Ensure local stats.db quality import and its backfill-done state
 	// propagate before usage_backfill decides whether to scan ux.db for
 	// quality; otherwise an upgrade could import local backfilled quality
 	// AND re-backfill the same pre-liveSinceMS requests from ux.db.
-	qualityImportDone := o.importQualityFromLocal(ctx, o.location(), o.now().UnixMilli())
-	state, err := o.term.UsageRollupState(o.now())
+	qualityImportDone := s.importQualityFromLocal(ctx, s.Location(), s.now().UnixMilli())
+	state, err := s.term.UsageRollupState(s.now())
 	if err != nil {
-		o.log.Warn("usage fill: read state", "err", err)
+		s.log.Warn("usage fill: read state", "err", err)
 		return
 	}
-	statsState, err := o.term.StatsRollupState(ctx)
+	statsState, err := s.term.StatsRollupState(ctx)
 	if err != nil {
-		o.log.Warn("usage fill: read stats state", "err", err)
+		s.log.Warn("usage fill: read stats state", "err", err)
 		return
 	}
 	qualityThrough, qualityDone := statsState.QualityBackfillThroughMS, statsState.QualityBackfillDone
@@ -48,26 +40,26 @@ func (o *opsStats) backfill(ctx context.Context) {
 		qualityDone = true
 	}
 	if qualityThrough == 0 && !qualityDone {
-		qualityThrough = o.liveSinceMS
+		qualityThrough = s.liveSinceMS
 	}
 	usageThrough, usageDone := state.BackfillThroughMS, state.BackfillDone
 	if usageDone && qualityDone {
 		return
 	}
-	days, err := o.obs.UX().RequestDays()
+	days, err := s.obs.RequestDays()
 	if err != nil {
-		o.log.Warn("usage fill: list days", "err", err)
+		s.log.Warn("usage fill: list days", "err", err)
 		return
 	}
-	loc := o.location()
+	loc := s.Location()
 	filled := 0
 	for i := len(days) - 1; i >= 0; i-- {
 		day := days[i]
 		// A day past a store's hour retention would age out before it could
 		// roll up; the fill stops there.
-		r := o.Retention()
-		usageKept := day.StartMS >= o.now().Add(-time.Duration(r.UsageHourlyDays)*24*time.Hour).UnixMilli()
-		statsKept := day.StartMS >= o.now().Add(-time.Duration(r.StatsHourlyDays)*24*time.Hour).UnixMilli()
+		r := s.Retention()
+		usageKept := day.StartMS >= s.now().Add(-time.Duration(r.UsageHourlyDays)*24*time.Hour).UnixMilli()
+		statsKept := day.StartMS >= s.now().Add(-time.Duration(r.StatsHourlyDays)*24*time.Hour).UnixMilli()
 		needUsage := !usageDone && usageKept && day.StartMS < usageThrough
 		needQuality := !qualityDone && statsKept && day.StartMS < qualityThrough
 		if !needUsage && !needQuality {
@@ -75,40 +67,40 @@ func (o *opsStats) backfill(ctx context.Context) {
 		}
 		acc := rollup.NewRequests()
 		before := max(usageThrough, qualityThrough)
-		err := o.obs.UX().ScanDay(ctx, day.Name, before, func(r uxrecord.Request) error {
+		err := s.obs.ScanRequestDay(ctx, day.Name, before, func(r uxrecord.Request) error {
 			end := r.ReceivedMS + int64(max(r.EndMS, 0))
-			if end >= o.liveSinceMS {
+			if end >= s.liveSinceMS {
 				return nil // counted live
 			}
 			acc.ObserveWeighted(r, int64(r.Weight))
 			return nil
 		})
 		if err != nil {
-			o.log.Warn("usage fill: scan", "day", day.Name, "err", err)
+			s.log.Warn("usage fill: scan", "day", day.Name, "err", err)
 			return
 		}
 		last := i == 0
 		usage, qualityDelta := acc.TakeUsage(), acc.TakeQuality()
 		touched := touchedDays(usage, qualityDelta, loc)
 		if needUsage {
-			if err := o.term.AddUsageBackfill(ctx, usage, day.StartMS, last); err != nil {
-				o.log.Warn("usage fill: write", "day", day.Name, "err", err)
+			if err := s.term.AddUsageBackfill(ctx, usage, day.StartMS, last); err != nil {
+				s.log.Warn("usage fill: write", "day", day.Name, "err", err)
 				return
 			}
 			usageThrough, usageDone = day.StartMS, last
 		}
 		if needQuality {
-			if err := o.term.AddQualityBackfill(ctx, qualityDelta, day.StartMS, last); err != nil {
-				o.log.Warn("usage fill: write quality", "day", day.Name, "err", err)
+			if err := s.term.AddQualityBackfill(ctx, qualityDelta, day.StartMS, last); err != nil {
+				s.log.Warn("usage fill: write quality", "day", day.Name, "err", err)
 				return
 			}
 			qualityThrough, qualityDone = day.StartMS, last
 		}
-		today := rollup.DayOf(o.now(), loc)
+		today := rollup.DayOf(s.now(), loc)
 		for d := range touched {
 			if d < today {
-				if err := o.rollupDay(ctx, d, loc, true); err != nil {
-					o.log.Warn("usage fill: roll up", "day", d, "err", err)
+				if err := s.RollupDay(ctx, d, loc, true); err != nil {
+					s.log.Warn("usage fill: roll up", "day", d, "err", err)
 				}
 			}
 		}
@@ -120,13 +112,13 @@ func (o *opsStats) backfill(ctx context.Context) {
 		}
 	}
 	if !usageDone {
-		_ = o.term.AddUsageBackfill(ctx, nil, usageThrough, true)
+		_ = s.term.AddUsageBackfill(ctx, nil, usageThrough, true)
 	}
 	if !qualityDone {
-		_ = o.term.AddQualityBackfill(ctx, nil, qualityThrough, true)
+		_ = s.term.AddQualityBackfill(ctx, nil, qualityThrough, true)
 	}
 	if filled > 0 {
-		o.log.Info("filled token usage and service quality from the request log", "days", filled)
+		s.log.Info("filled token usage and service quality from the request log", "days", filled)
 	}
 }
 

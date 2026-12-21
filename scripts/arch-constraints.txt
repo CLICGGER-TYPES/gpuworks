@@ -64,10 +64,10 @@ proxy_store_handle_refs	0	max
 proxy_bus_hub_imports	0	max
 proxy_adapter_refs	0	max
 proxy_store_type_files	15	max
-app_new_lines	301	max
-app_run_lines	191	max
-app_run_goroutines	20	max
-app_prod_lines	69029	max
+app_new_lines	33	max
+app_run_lines	94	max
+app_run_goroutines	0	max
+app_prod_lines	66174	max
 api_fanout	53	max
 api_opaque_response_fields	46	max
 api_deps_fields	64	max

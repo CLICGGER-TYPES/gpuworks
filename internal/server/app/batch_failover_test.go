@@ -135,7 +135,7 @@ func TestBatchFailoverOverStoreResumesFromReplicatedSegments(t *testing.T) {
 	termCtxA, cancelTermA := context.WithCancel(context.Background())
 	termStoreA := st.WithTermContext(func() context.Context { return termCtxA })
 	sendA := &funcBatchSender{fn: handle("p3")}
-	svcA := batch.New(batchRepo{termStoreA}, sendA, batch.Config{
+	svcA := batch.New(termStoreA.BatchRepo(), sendA, batch.Config{
 		Dir:             t.TempDir(),
 		PerBatch:        1,
 		CheckpointEvery: 20 * time.Millisecond,
@@ -180,7 +180,7 @@ func TestBatchFailoverOverStoreResumesFromReplicatedSegments(t *testing.T) {
 	termStoreB := st.WithTermContext(func() context.Context { return termCtxB })
 	sendB := &funcBatchSender{fn: handle("")}
 	dirB := t.TempDir()
-	svcB := batch.New(batchRepo{termStoreB}, sendB, batch.Config{
+	svcB := batch.New(termStoreB.BatchRepo(), sendB, batch.Config{
 		Dir:             dirB,
 		PerBatch:        1,
 		CheckpointEvery: 20 * time.Millisecond,

@@ -132,8 +132,8 @@ func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
 	}
 	if a.obs != nil {
 		workers = append(workers,
-			leaderterm.Every("ops_statistics", "flushes this member's quality and GPU deltas to the replicated store, imports legacy local stats.db rows once, and maintains this member's local stats.db (analytics card time), metrics.db and logs.db (ADR 0120 decisions 4.3 and 4.4)", a.ops.run),
-			leaderterm.Every("usage_flush", "adds the token usage of the requests this member served each minute as one metering writer, each member its own increments, so an hour closes once every member has written it", a.ops.runTokenWrites),
+			leaderterm.Every("ops_statistics", "flushes this member's quality and GPU deltas to the replicated store, imports legacy local stats.db rows once, and maintains this member's local stats.db (analytics card time), metrics.db and logs.db (ADR 0120 decisions 4.3 and 4.4)", a.ops.Run),
+			leaderterm.Every("usage_flush", "adds the token usage of the requests this member served each minute as one metering writer, each member its own increments, so an hour closes once every member has written it", a.ops.RunTokenWrites),
 			// The server's own error-level slog records become searchable
 			// server-source logs instead of living only in the process's
 			// rotated file.
@@ -147,15 +147,15 @@ func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
 			// day roll-ups and retention (ADR 0120 decisions 4.3 and 4.4).
 			leaderterm.Leader("usage_rollup",
 				leaderterm.Resumes("the finished days not yet rolled up (usage_rolled_days, stats_rolled_days) looked for again from the retention's start, and scheduling activity replayed from the replicated event log clamped to the event retention cutoff on each term start"),
-				a.ops.runUsageMaintenance),
+				a.ops.RunUsageMaintenance),
 			// The minute's card time sample, metered and for stats.db, and
 			// the closing of metering hours (ADR 0103 decision 2).
 			leaderterm.Leader("metering",
 				leaderterm.Resumes("the periods' and writers' rows (metering_periods, metering_writers): each pass closes on from the last closed hour; a minute is written in transactions fenced by the scheduling generation; a minute the term cut is missing from its hour's card_samples, and stays counted in its partial_samples when it was cut part-way"),
-				a.ops.runMetering),
+				a.ops.RunMetering),
 			leaderterm.Leader("usage_backfill",
 				leaderterm.Resumes("the fill's progress (UsageRollupState); it reads the request log of the member that leads"),
-				a.ops.backfill),
+				a.ops.Backfill),
 		)
 	}
 	if a.replicated != nil {
@@ -229,7 +229,7 @@ func (a *App) startBusinessWorkers(ctx context.Context) *businessWorkers {
 	if a.obs != nil {
 		// This process's metering writer row, before the gateway takes a
 		// request: an hour stays open until this process has written it.
-		a.ops.startTokenWrites(ctx, a.localMemberID)
+		a.ops.StartTokenWrites(ctx, a.localMemberID)
 	}
 	for _, worker := range plan.EveryMember() {
 		w.bg.start(func() { worker.Run(ctx) })

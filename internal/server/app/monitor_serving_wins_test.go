@@ -107,7 +107,7 @@ func TestServingReplicaWinsOnEverySurface(t *testing.T) {
 			if len(overview.Services) != 1 || overview.Services[0].State != tc.wantMonitor {
 				t.Errorf("monitor services = %+v, want one in state %q", overview.Services, tc.wantMonitor)
 			}
-			entries, err := batchModels{st: st}.List(1)
+			entries, err := deployment.NewBatchModels(st, nil, nil).List(1)
 			if err != nil {
 				t.Fatal(err)
 			}

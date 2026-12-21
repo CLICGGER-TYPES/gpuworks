@@ -29,10 +29,10 @@ func TestOpsStatsCountsACardItsRuntimeDoesNotCarryAsUnschedulable(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	if err := ops.sampleGPUTime(t.Context(), now, time.Minute); err != nil {
+	if err := ops.SampleGPUTime(t.Context(), now, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	_, capacity := ops.gpuTimes.Take()
+	_, capacity := ops.TakeGPUTimes()
 	c := capacity[rollup.CapacityKey{HourMS: rollup.HourMS(now), GPUModel: "MXC550"}]
 	if c.TotalGPUSeconds != 120 || c.SchedulableGPUSeconds != 60 {
 		t.Fatalf("capacity = %+v, want both cards counted and only the docker node's schedulable", c)

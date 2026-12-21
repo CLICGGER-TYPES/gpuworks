@@ -2,18 +2,17 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"time"
 
 	"gpuworks.ai/gpuworks/internal/debuglog"
 	"gpuworks.ai/gpuworks/internal/server/api"
-
 	"gpuworks.ai/gpuworks/internal/server/diagnostics"
 	"gpuworks.ai/gpuworks/internal/server/hub"
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/proxy"
 	"gpuworks.ai/gpuworks/internal/server/selfinstall"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -31,46 +30,44 @@ import (
 // within the term that leads when it is asked for, reads its records through
 // it, so its reads end with the term (GWKS-1024). The checks of a request
 // made before anything starts read st.
-func newDiagnostics(cfg Config, st, term *store.Store, h *hub.Hub, obs *observability, px *proxy.Proxy, peers *memberBundles, log *slog.Logger) api.Diagnostics {
+func newDiagnostics(cfg Config, st, term *store.Store, h *hub.Hub, obs *observability, px *proxy.Proxy, peers *diagnostics.PeerRouter, log *slog.Logger) api.Diagnostics {
 	if cfg.DebugLog == nil {
 		return nil
 	}
-	m := diagnostics.NewManager(filepath.Join(cfg.DataDir, "diagnostics"), cfg.DebugLog, h, diagnosticsScope{st}, log)
-	m.SetRecords(debugSessionRecords{term})
+	m := diagnostics.NewManager(filepath.Join(cfg.DataDir, "diagnostics"), cfg.DebugLog, h, st.DiagnosticsRepo(), log)
+	m.SetRecords(term.DiagnosticsRepo())
 	px.SetRequestRecorder(m)
-	m.SetSources(diagnosticsSources{st: term, hub: h, logs: obs.Logs(), ux: obs.UX(), logFile: cfg.LogFile, dataDir: cfg.DataDir, backupsDir: installBackupsDir(cfg)})
+	m.SetSources(diagnostics.ServerSources{
+		Store: term.DiagnosticsRepo(),
+		OpenNode: func(ctx context.Context, uuid string, sessions []string) (io.ReadCloser, error) {
+			return h.OpenDiagnosticsRead(ctx, uuid, sessions)
+		},
+		Logs: obs.Logs(), UX: obs.UX(), LogFile: cfg.LogFile, DataDir: cfg.DataDir, BackupsDir: installBackupsDir(cfg),
+	})
 	if members := newClusterDiagnostics(cfg); members != nil {
 		// A control-plane cluster member's collection covers every member,
 		// and its list and downloads the collections every member keeps.
 		m.SetCluster(members)
-		peers.local = m
+		peers.Local = m
 		m.SetBundlePeers(peers)
 	}
 	return m
 }
 
-// debugSessionRecords keeps the debug sessions' records in the replicated
-// store (store.DebugSessionRecord).
-type debugSessionRecords struct{ st *store.Store }
-
-func (r debugSessionRecords) OpenDebugSession(ctx context.Context, rec diagnostics.SessionRecord) error {
-	return r.st.OpenDebugSession(ctx, store.DebugSessionRecord{ID: rec.ID, StartedBy: rec.StartedBy, StartedAt: rec.StartedAt, Until: rec.Until})
-}
-
-func (r debugSessionRecords) EndDebugSession(ctx context.Context, id string, reason diagnostics.EndReason, at time.Time) error {
-	return r.st.EndDebugSession(ctx, id, string(reason), at)
-}
-
-func (r debugSessionRecords) EndOpenDebugSessions(ctx context.Context, keep string, reason diagnostics.EndReason, at time.Time) ([]string, error) {
-	return r.st.EndOpenDebugSessions(ctx, keep, string(reason), at)
-}
-
-func (r debugSessionRecords) LastDebugSession(ctx context.Context) (diagnostics.SessionRecord, bool, error) {
-	rec, ok, err := r.st.LastDebugSession(ctx)
-	if !ok || err != nil {
-		return diagnostics.SessionRecord{}, ok, err
+// memberBundles is this generation's peer bundle router, made on first use.
+func (a *App) memberBundles() *diagnostics.PeerRouter {
+	if a.bundles == nil {
+		a.bundles = &diagnostics.PeerRouter{
+			ListMembers: a.routeMembers,
+			AskMember: func(ctx context.Context, member memberdata.Member, question []byte) ([]byte, error) {
+				return a.askMember(ctx, member.ID, diagnostics.PeerRouterModule, question)
+			},
+			OpenMember: func(ctx context.Context, member memberdata.Member, id string) (io.ReadCloser, int64, error) {
+				return a.streamMemberBundle(ctx, member.ID, id)
+			},
+		}
 	}
-	return diagnostics.SessionRecord{ID: rec.ID, StartedBy: rec.StartedBy, StartedAt: rec.StartedAt, Until: rec.Until, Ended: diagnostics.EndReason(rec.Ended), EndedAt: rec.EndedAt}, true, nil
+	return a.bundles
 }
 
 // installBackupsDir is the upgrade backups directory of the installation
@@ -84,50 +81,6 @@ func installBackupsDir(cfg Config) string {
 		return ""
 	}
 	return dir
-}
-
-// diagnosticsScope resolves a debug session's scope against the store.
-type diagnosticsScope struct{ st *store.Store }
-
-// DeploymentNodes are the nodes the deployments' instances are on: one read
-// per deployment, bounded by what an administrator picks.
-func (s diagnosticsScope) DeploymentNodes(ids []uint) ([]string, error) {
-	seen := map[uint]bool{}
-	var out []string
-	for _, id := range ids {
-		instances, err := s.st.InstancesForDeployment(id)
-		if err != nil {
-			return nil, err
-		}
-		for _, inst := range instances {
-			if inst.NodeID == 0 || seen[inst.NodeID] {
-				continue
-			}
-			seen[inst.NodeID] = true
-			if node, err := s.st.NodeByID(inst.NodeID); err == nil {
-				out = append(out, node.UUID)
-			}
-		}
-	}
-	return out, nil
-}
-
-func (s diagnosticsScope) UnknownDeployment(ids []uint) (uint, bool) {
-	for _, id := range ids {
-		if _, err := s.st.GetDeployment(id); err != nil {
-			return id, true
-		}
-	}
-	return 0, false
-}
-
-func (s diagnosticsScope) UnknownNode(uuids []string) (string, bool) {
-	for _, uuid := range uuids {
-		if _, err := s.st.NodeByUUID(uuid); err != nil {
-			return uuid, true
-		}
-	}
-	return "", false
 }
 
 // OfflineDiagnosticsRequest is a collection made without the server running
@@ -159,16 +112,17 @@ func CollectDiagnosticsOffline(ctx context.Context, in OfflineDiagnosticsRequest
 		if in.RecordsUnread == nil {
 			return diagnostics.Bundle{}, "", errors.New("an offline collection needs the main database or why it could not be opened")
 		}
-		m = diagnostics.NewManager(filepath.Join(in.DataDir, "diagnostics"), debuglog.New(slog.DiscardHandler), offlineNodes{}, noRecordsScope{}, log)
-		m.SetSources(recordlessSources{files: diagnosticsSources{logFile: in.LogFile, dataDir: in.DataDir}, why: in.RecordsUnread})
+		m = diagnostics.NewManager(filepath.Join(in.DataDir, "diagnostics"), debuglog.New(slog.DiscardHandler), diagnostics.OfflineNodes{}, diagnostics.NoRecordsScope{}, log)
+		m.SetSources(diagnostics.RecordlessSources{Files: diagnostics.ServerSources{LogFile: in.LogFile, DataDir: in.DataDir}, Why: in.RecordsUnread})
 	} else {
 		obs, err := openObservability(in.DataDir)
 		if err != nil {
 			return diagnostics.Bundle{}, "", err
 		}
 		defer obs.Close()
-		m = diagnostics.NewManager(filepath.Join(in.DataDir, "diagnostics"), debuglog.New(slog.DiscardHandler), offlineNodes{}, diagnosticsScope{in.Store}, log)
-		m.SetSources(diagnosticsSources{st: in.Store, logs: obs.Logs(), ux: obs.UX(), logFile: in.LogFile, dataDir: in.DataDir})
+		repo := in.Store.DiagnosticsRepo()
+		m = diagnostics.NewManager(filepath.Join(in.DataDir, "diagnostics"), debuglog.New(slog.DiscardHandler), diagnostics.OfflineNodes{}, repo, log)
+		m.SetSources(diagnostics.ServerSources{Store: repo, Logs: obs.Logs(), UX: obs.UX(), LogFile: in.LogFile, DataDir: in.DataDir})
 	}
 	if unclassified := unclassifiedCluster(Config{DataDir: in.DataDir, DBPath: in.DBPath, LogFile: in.LogFile}); unclassified != nil {
 		// The command said so on its way here; the archive says so too.
@@ -178,13 +132,4 @@ func CollectDiagnosticsOffline(ctx context.Context, in OfflineDiagnosticsRequest
 		m.SetBundleDir(in.WorkDir)
 	}
 	return m.CollectNow(ctx, in.Request)
-}
-
-// offlineNodes answers for a server that is not running: no node is reached.
-type offlineNodes struct{}
-
-func (offlineNodes) Online(string) bool { return false }
-
-func (offlineNodes) CallNode(context.Context, string, string, any) (json.RawMessage, error) {
-	return nil, errors.New("the server is not running")
 }

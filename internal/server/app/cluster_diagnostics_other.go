@@ -48,7 +48,7 @@ func (u unclassifiedFiles) Facts(context.Context) diagnostics.MemberFacts {
 	return diagnostics.MemberFacts{Version: version.String(), LogFile: u.cfg.LogFile}
 }
 func (u unclassifiedFiles) LogFiles() []string {
-	return diagnosticsSources{logFile: u.cfg.LogFile}.ServerLogFiles()
+	return diagnostics.ServerSources{LogFile: u.cfg.LogFile}.ServerLogFiles()
 }
 func (u unclassifiedFiles) StallDir() string              { return diagnostics.StallReportDir(u.cfg.DataDir) }
 func (u unclassifiedFiles) Status(context.Context) string { return "" }

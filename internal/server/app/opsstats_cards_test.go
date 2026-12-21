@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/server/opsstats"
 	"gpuworks.ai/gpuworks/internal/server/rollup"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -31,16 +32,16 @@ func TestReadHeldCardsMeasuresEachCardOnce(t *testing.T) {
 			{DeploymentID: 23, NodeID: 2, Idents: []string{"GPU-a"}, TenantID: 2},
 		},
 	}
-	got := readHeldCards(snap)
+	got := opsstats.ReadHeldCards(store.GPUTimeSnapshotToOpsStats(snap))
 	wantModels := map[rollup.GPUKey]string{
 		{NodeUUID: "node-1", GPUIndex: 0, GPUUUID: "GPU-a"}: "H20",
 		{NodeUUID: "node-1", GPUIndex: 1, GPUUUID: "GPU-b"}: "H20",
 	}
-	if !reflect.DeepEqual(got.models, wantModels) {
-		t.Fatalf("models = %v, want %v", got.models, wantModels)
+	if !reflect.DeepEqual(got.Models, wantModels) {
+		t.Fatalf("models = %v, want %v", got.Models, wantModels)
 	}
-	if want := []rollup.Card{{Model: "H20", Schedulable: true}}; !reflect.DeepEqual(got.cards, want) {
-		t.Fatalf("capacity = %+v, want the card owned here only", got.cards)
+	if want := []rollup.Card{{Model: "H20", Schedulable: true}}; !reflect.DeepEqual(got.Cards, want) {
+		t.Fatalf("capacity = %+v, want the card owned here only", got.Cards)
 	}
 	want := []rollup.CardHolding{
 		{TenantID: 1, OwnerAccountID: 4, DeploymentID: 17, Cards: []rollup.HeldCard{{Model: "H20", Share: 1}}},
@@ -48,7 +49,7 @@ func TestReadHeldCardsMeasuresEachCardOnce(t *testing.T) {
 		{TenantID: 2, DeploymentID: 22, Cards: []rollup.HeldCard{{Model: "H20", Share: 1}}},
 		{TenantID: 2, DeploymentID: 23},
 	}
-	if !reflect.DeepEqual(got.instances, want) {
-		t.Fatalf("instances = %+v\nwant %+v", got.instances, want)
+	if !reflect.DeepEqual(got.Instances, want) {
+		t.Fatalf("instances = %+v\nwant %+v", got.Instances, want)
 	}
 }

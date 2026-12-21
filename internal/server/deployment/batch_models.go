@@ -1,35 +1,46 @@
-package app
+package deployment
 
 import (
 	"errors"
-	"net/http"
 	"sort"
 
 	"gpuworks.ai/gpuworks/internal/server/batch"
-	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// batchModels tells the batch service which served names a tenant has and
+// BatchModels tells the batch service which served names a tenant has and
 // what each is to a batch of the tenant: another tenant's names are unknown
 // to it (ADR 0099 decision 4). The create check (Lookup) and the list a client
-// chooses from (List) both judge a name by nameEntry, so they cannot disagree.
-// A deployment's state is the one the deployment list shows
-// (deployment.EffectiveStates).
-type batchModels struct {
+// chooses from (List) both judge a name by the same rules, so they cannot
+// disagree. A deployment's state is the one the deployment list shows
+// (EffectiveStates).
+type BatchModels struct {
 	st *store.Store
 	// prep reads model preparation, which tells a deployment whose download
 	// failed from one still being prepared; nil reads none.
-	prep deployment.ModelPreparation
+	prep ModelPreparation
 	// lists is the server's list snapshot List reads; nil reads the rows
 	// per call.
-	lists *deployment.Lists
+	lists *Lists
 }
 
-func (m batchModels) Lookup(tenant uint, name string) (batch.ModelEntry, error) {
-	in := m.st.InTenant(batchTenant(tenant))
+// NewBatchModels builds a batch.Models reader over st, optional prep, and
+// optional shared list snapshot lists.
+func NewBatchModels(st *store.Store, prep ModelPreparation, lists *Lists) BatchModels {
+	return BatchModels{st: st, prep: prep, lists: lists}
+}
+
+func batchTenantID(tenant uint) store.TenantID {
+	if tenant == 0 {
+		return store.DefaultTenantID
+	}
+	return store.TenantID(tenant)
+}
+
+func (m BatchModels) Lookup(tenant uint, name string) (batch.ModelEntry, error) {
+	in := m.st.InTenant(batchTenantID(tenant))
 	rows, err := in.DeploymentsServingName(name)
 	if err != nil || len(rows) == 0 {
 		return batch.ModelEntry{Name: name}, err
@@ -56,13 +67,13 @@ func (m batchModels) Lookup(tenant uint, name string) (batch.ModelEntry, error) 
 // List is every served name of a deployment of tenant that is not being
 // deleted, with its state: the deployments, their instances and their models
 // are each read once, from the tenant's list snapshot.
-func (m batchModels) List(tenant uint) ([]batch.ModelEntry, error) {
-	var rows *deployment.ListRows
+func (m BatchModels) List(tenant uint) ([]batch.ModelEntry, error) {
+	var rows *ListRows
 	var err error
 	if m.lists != nil {
-		rows, err = m.lists.TenantRows(batchTenant(tenant))
+		rows, err = m.lists.TenantRows(batchTenantID(tenant))
 	} else {
-		rows, err = deployment.ReadTenantListRows(m.st, batchTenant(tenant), m.prep, nil)
+		rows, err = ReadTenantListRows(m.st, batchTenantID(tenant), m.prep, nil)
 	}
 	if err != nil {
 		return nil, err
@@ -88,7 +99,7 @@ func (m batchModels) List(tenant uint) ([]batch.ModelEntry, error) {
 }
 
 // modelsOf reads the models of rows, for their API contracts.
-func (m batchModels) modelsOf(rows []store.Deployment) (map[uint]*store.Model, error) {
+func (m BatchModels) modelsOf(rows []store.Deployment) (map[uint]*store.Model, error) {
 	out := map[uint]*store.Model{}
 	for _, d := range rows {
 		if d.ModelID == 0 || out[d.ModelID] != nil {
@@ -109,13 +120,13 @@ func (m batchModels) modelsOf(rows []store.Deployment) (map[uint]*store.Model, e
 // entries are the served names of deployments (none being deleted), one
 // entry per name: its best state and the endpoints any of its deployments
 // exposes, in no particular order.
-func (m batchModels) entries(deployments []store.Deployment, instances []store.Instance, models map[uint]*store.Model) ([]batch.ModelEntry, error) {
+func (m BatchModels) entries(deployments []store.Deployment, instances []store.Instance, models map[uint]*store.Model) ([]batch.ModelEntry, error) {
 	return m.entriesWith(deployments, instances, models, nil)
 }
 
 // entriesWith is entries with every deployment's state already worked out
 // (ListRows.States); nil works the kept deployments' states out.
-func (m batchModels) entriesWith(deployments []store.Deployment, instances []store.Instance, models map[uint]*store.Model, states map[uint]string) ([]batch.ModelEntry, error) {
+func (m BatchModels) entriesWith(deployments []store.Deployment, instances []store.Instance, models map[uint]*store.Model, states map[uint]string) ([]batch.ModelEntry, error) {
 	var kept []store.Deployment
 	for _, d := range deployments {
 		if d.ServedName != "" && (d.State == store.DeployActive || d.State == store.DeployStopped) {
@@ -134,7 +145,7 @@ func (m batchModels) entriesWith(deployments []store.Deployment, instances []sto
 			states = rows.States()
 		} else {
 			var err error
-			if states, err = deployment.EffectiveStates(m.st, m.prep, kept, instances); err != nil {
+			if states, err = EffectiveStates(m.st, m.prep, kept, instances); err != nil {
 				return nil, err
 			}
 		}
@@ -153,12 +164,12 @@ func (m batchModels) entriesWith(deployments []store.Deployment, instances []sto
 			byName[d.ServedName] = e
 			order = append(order, d.ServedName)
 		}
-		if state := deploymentState(d, states[d.ID], byDeployment[d.ID]); state.Better(e.State) {
+		if state := batchDeploymentState(d, states[d.ID], byDeployment[d.ID]); state.Better(e.State) {
 			e.State = state
 		}
 		contract := inferenceapi.ModelContract(models[d.ModelID])
 		for _, endpoint := range batch.Endpoints {
-			if !e.Serves(endpoint) && inferenceapi.AllowsContractRequest(contract, http.MethodPost, endpoint) {
+			if !e.Serves(endpoint) && inferenceapi.AllowsContractRequest(contract, "POST", endpoint) {
 				e.Endpoints = append(e.Endpoints, endpoint)
 			}
 		}
@@ -166,14 +177,14 @@ func (m batchModels) entriesWith(deployments []store.Deployment, instances []sto
 	out := make([]batch.ModelEntry, 0, len(order))
 	for _, name := range order {
 		e := byName[name]
-		sort.Slice(e.Endpoints, func(i, j int) bool { return endpointRank(e.Endpoints[i]) < endpointRank(e.Endpoints[j]) })
+		sort.Slice(e.Endpoints, func(i, j int) bool { return batchEndpointRank(e.Endpoints[i]) < batchEndpointRank(e.Endpoints[j]) })
 		out = append(out, *e)
 	}
 	return out, nil
 }
 
-// endpointRank orders endpoints as batch.Endpoints does.
-func endpointRank(endpoint string) int {
+// batchEndpointRank orders endpoints as batch.Endpoints does.
+func batchEndpointRank(endpoint string) int {
 	for i, e := range batch.Endpoints {
 		if e == endpoint {
 			return i
@@ -182,16 +193,16 @@ func endpointRank(endpoint string) int {
 	return len(batch.Endpoints)
 }
 
-// deploymentState is what one deployment is to a batch, from the state the
-// deployment list shows (deployment.EffectiveState): a running deployment
-// serves; one the gateway refuses for sleep is woken by a request when one of
-// its replicas wakes on request (planning.RequestWakes, the gateway's rule),
-// and otherwise every sleep is held.
-func deploymentState(d *store.Deployment, state string, insts []store.Instance) batch.ModelState {
+// batchDeploymentState is what one deployment is to a batch, from the state
+// the deployment list shows (EffectiveState): a running deployment serves; one
+// the gateway refuses for sleep is woken by a request when one of its replicas
+// wakes on request (planning.RequestWakes, the gateway's rule), and otherwise
+// every sleep is held.
+func batchDeploymentState(d *store.Deployment, state string, insts []store.Instance) batch.ModelState {
 	switch state {
 	case "running":
 		return batch.ModelRunning
-	case deployment.StateAsleep, deployment.StateSleeping:
+	case StateAsleep, StateSleeping:
 		if planning.RequestWakes(d, insts) {
 			return batch.ModelAsleep
 		}
@@ -200,7 +211,7 @@ func deploymentState(d *store.Deployment, state string, insts []store.Instance) 
 		return batch.ModelOffline
 	case "failed":
 		return batch.ModelFailed
-	case "stopped", deployment.StateDeleting:
+	case "stopped", StateDeleting:
 		return batch.ModelStopped
 	default: // pending, pulling, starting, or PD partial while a required role is unavailable
 		return batch.ModelStarting

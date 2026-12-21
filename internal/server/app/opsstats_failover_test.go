@@ -10,28 +10,47 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/analytics"
+	"gpuworks.ai/gpuworks/internal/server/opsstats"
 	"gpuworks.ai/gpuworks/internal/server/replicated"
 	"gpuworks.ai/gpuworks/internal/server/rollup"
+	"gpuworks.ai/gpuworks/internal/server/schedactivity"
 	"gpuworks.ai/gpuworks/internal/server/statsdb"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
 	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
 )
 
-func newMemberOpsStats(t *testing.T, st *store.Store, dir string, now *time.Time) *opsStats {
+type testMemberOps struct {
+	*opsstats.Service
+	sched *schedactivity.Service
+}
+
+func newMemberOpsStats(t *testing.T, st *store.Store, dir string, now *time.Time) *testMemberOps {
 	t.Helper()
 	obs, err := openObservability(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(obs.Close)
-	ops, err := newOpsStats(replicated.NewGroup(slog.New(slog.DiscardHandler)), dir, 72*time.Hour, time.Time{}, st, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	repo := st.OpsStatsRepo()
+	ops, err := opsstats.New(opsstats.Config{
+		Settings:         replicated.NewGroup(slog.New(slog.DiscardHandler)),
+		DataDir:          dir,
+		MetricsRetention: 72 * time.Hour,
+		Member:           repo,
+		Term:             repo,
+		Tokens:           repo,
+		Obs:              obs,
+		Log:              slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ops.now = func() time.Time { return *now }
-	t.Cleanup(func() { _ = ops.stats.Close() })
-	return ops
+	ops.SetClock(func() time.Time { return *now })
+	sched := newSchedulingActivity(st, st, ops)
+	ops.SetScheduling(sched)
+	t.Cleanup(func() { _ = ops.Stats().Close() })
+	return &testMemberOps{Service: ops, sched: sched}
 }
 
 // Leader A ingests and rolls up quality, GPU utilization, token usage and
@@ -74,11 +93,11 @@ func TestLeaderFailoverContinuityWithFreshLocalStatsDB(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	leaderA.replayScheduling(ctx)
+	leaderA.ReplayScheduling(ctx)
 	// T1 day 1 (Oct 21 22:00 hour): 2 requests, 2 GPU samples, 1 scheduling event.
-	leaderA.observeRequest(finished(dep.ID, 0, nowA, 1000, 200))
-	leaderA.observeRequest(finished(dep.ID, 0, nowA.Add(time.Minute), 1500, 300))
-	leaderA.observeSamples([]tsdb.Sample{
+	leaderA.ObserveRequest(finished(dep.ID, 0, nowA, 1000, 200))
+	leaderA.ObserveRequest(finished(dep.ID, 0, nowA.Add(time.Minute), 1500, 300))
+	leaderA.ObserveSamples([]tsdb.Sample{
 		{Metric: "gpuworks_gpu_utilization", Labels: map[string]string{"node": node.UUID, "gpu": "0", "gpu_uuid": "GPU-0"}, Value: 40, TimeMS: nowA.UnixMilli()},
 		{Metric: "gpuworks_gpu_utilization", Labels: map[string]string{"node": node.UUID, "gpu": "0", "gpu_uuid": "GPU-0"}, Value: 60, TimeMS: nowA.Add(time.Minute).UnixMilli()},
 	})
@@ -88,33 +107,33 @@ func TestLeaderFailoverContinuityWithFreshLocalStatsDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Also record local analytics card time on Leader A (stays local to stats.db A).
-	if err := leaderA.stats.AddGPUTime(ctx, map[rollup.GPUTimeKey]rollup.GPUTime{
+	if err := leaderA.Stats().AddGPUTime(ctx, map[rollup.GPUTimeKey]rollup.GPUTime{
 		{HourMS: rollup.HourMS(nowA), DeploymentID: dep.ID, GPUModel: "H100"}: {GPUSeconds: 3600, WholeGPUSeconds: 3600, InstanceSeconds: 3600, MaxInstances: 1},
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := leaderA.flushUsage(ctx, false); err != nil {
+	if err := leaderA.FlushUsage(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := leaderA.flushStats(ctx); err != nil {
+	if err := leaderA.FlushStats(ctx); err != nil {
 		t.Fatal(err)
 	}
 	// Advance to Oct 22 09:15 UTC: Leader A rolls up Oct 21 and ingests partial T1 in 09:00 hour.
 	nowA = time.Date(2026, 10, 22, 9, 15, 0, 0, time.UTC)
 	var usageThrough rollup.Day
-	leaderA.replayScheduling(ctx) // pick up the manually inserted Oct 21 event
+	leaderA.ReplayScheduling(ctx) // pick up the manually inserted Oct 21 event
 	if err := leaderA.sched.Flush(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	leaderA.rollupUsageDays(ctx, &usageThrough)
-	leaderA.rollupReplicatedStatsDays(ctx)
+	leaderA.RollupUsageDays(ctx, &usageThrough)
+	leaderA.RollupReplicatedStatsDays(ctx)
 	if rolled, _ := st.StatsDayRolled(ctx, 20261021); !rolled {
 		t.Fatal("Leader A did not roll up Oct 21")
 	}
 
-	// Partial hour 09:00 on Leader A before step-down (NOT yet flushed until termEndFlush!).
-	leaderA.observeRequest(finished(dep.ID, 0, nowA, 2000, 500))
-	leaderA.observeSamples([]tsdb.Sample{
+	// Partial hour 09:00 on Leader A before step-down (NOT yet flushed until TermEndFlush!).
+	leaderA.ObserveRequest(finished(dep.ID, 0, nowA, 2000, 500))
+	leaderA.ObserveSamples([]tsdb.Sample{
 		{Metric: "gpuworks_gpu_utilization", Labels: map[string]string{"node": node.UUID, "gpu": "0", "gpu_uuid": "GPU-0"}, Value: 80, TimeMS: nowA.UnixMilli()},
 	})
 	if err := st.DB().Create(&store.InstanceEvent{
@@ -124,20 +143,20 @@ func TestLeaderFailoverContinuityWithFreshLocalStatsDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Step down Leader A: final usage flush + term-end flush land the remaining delta.
-	if err := leaderA.flushUsage(ctx, true); err != nil {
+	if err := leaderA.FlushUsage(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	leaderA.termEndFlush()
+	leaderA.TermEndFlush()
 
 	// Leader B starts with a BRAND-NEW EMPTY dirB (fresh empty stats.db!) on the SAME store.
 	nowB := time.Date(2026, 10, 22, 9, 40, 0, 0, time.UTC)
 	dirB := t.TempDir()
 	leaderB := newMemberOpsStats(t, st, dirB, &nowB)
-	leaderB.replayScheduling(ctx)
+	leaderB.ReplayScheduling(ctx)
 
 	// Period T2 on Leader B: same 09:00 hour + 10:00 hour.
-	leaderB.observeRequest(finished(dep.ID, 0, nowB, 3000, 1000))
-	leaderB.observeSamples([]tsdb.Sample{
+	leaderB.ObserveRequest(finished(dep.ID, 0, nowB, 3000, 1000))
+	leaderB.ObserveSamples([]tsdb.Sample{
 		{Metric: "gpuworks_gpu_utilization", Labels: map[string]string{"node": node.UUID, "gpu": "0", "gpu_uuid": "GPU-0"}, Value: 20, TimeMS: nowB.UnixMilli()},
 	})
 	if err := st.DB().Create(&store.InstanceEvent{
@@ -146,32 +165,32 @@ func TestLeaderFailoverContinuityWithFreshLocalStatsDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	nowB = time.Date(2026, 10, 22, 10, 10, 0, 0, time.UTC)
-	leaderB.observeRequest(finished(dep.ID, 0, nowB, 4000, 0))
-	leaderB.observeSamples([]tsdb.Sample{
+	leaderB.ObserveRequest(finished(dep.ID, 0, nowB, 4000, 0))
+	leaderB.ObserveSamples([]tsdb.Sample{
 		{Metric: "gpuworks_gpu_utilization", Labels: map[string]string{"node": node.UUID, "gpu": "0", "gpu_uuid": "GPU-0"}, Value: 100, TimeMS: nowB.UnixMilli()},
 	})
-	if err := leaderB.flushUsage(ctx, false); err != nil {
+	if err := leaderB.FlushUsage(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := leaderB.flushStats(ctx); err != nil {
+	if err := leaderB.FlushStats(ctx); err != nil {
 		t.Fatal(err)
 	}
 	// Refresh scheduling tracker on B so the manually created DB event is observed.
-	leaderB.replayScheduling(ctx)
+	leaderB.ReplayScheduling(ctx)
 	if err := leaderB.sched.Flush(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 
 	// Verify Leader B's local stats.db holds ZERO quality, GPU, or scheduling rows.
 	for _, kind := range []statsdb.Kind{statsdb.KindQuality, statsdb.KindGPU, statsdb.KindScheduling} {
-		if h, d, err := leaderB.stats.RowCount(ctx, kind); err != nil || h != 0 || d != 0 {
+		if h, d, err := leaderB.Stats().RowCount(ctx, kind); err != nil || h != 0 || d != 0 {
 			t.Fatalf("Leader B local stats.db %s = %d/%d (%v), want 0/0", kind, h, d, err)
 		}
 	}
 
 	// Query analytics.Service on Leader B across T1 + T2 (Oct 21 00:00 .. Oct 23 00:00).
 	svcB := &analytics.Service{
-		Store: st, Stats: leaderB.stats, Retention: leaderB.Retention,
+		Store: st, Stats: leaderB.Stats(), Retention: func() store.DataRetention { return store.DataRetentionFromOpsStats(leaderB.Retention()) },
 		LiveSinceMS: time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC).UnixMilli(),
 		Now:         func() time.Time { return nowB },
 	}
@@ -261,7 +280,7 @@ func TestSchedulingHandoverRespectsEventRetentionCutoff(t *testing.T) {
 	}
 
 	leaderB := newMemberOpsStats(t, st, t.TempDir(), &now)
-	leaderB.replayScheduling(ctx)
+	leaderB.ReplayScheduling(ctx)
 	if err := leaderB.sched.Flush(ctx, true); err != nil {
 		t.Fatal(err)
 	}
@@ -287,26 +306,26 @@ func TestOpsStatsUnknownOutcomeStatsWriteNeverDoubleCounts(t *testing.T) {
 	ops, st, _ := newTestOpsStats(t, &now)
 
 	// 1) Transport error AFTER FlushStats actually committed.
-	realWrite := ops.tokens.statsWrite
-	ops.tokens.statsWrite = func(ctx context.Context, f store.StatsFlush) (store.StatsFlushResult, error) {
+	_, realWrite := ops.TokenWriters()
+	ops.SetTokenWriters(nil, func(ctx context.Context, f opsstats.StatsFlush) (opsstats.StatsFlushResult, error) {
 		res, err := realWrite(ctx, f)
 		if err != nil {
 			return res, err
 		}
 		return res, errors.New("connection reset after commit")
-	}
-	ops.observeRequest(finished(17, 0, now, 500, 0))
-	ops.observeSamples([]tsdb.Sample{{
+	})
+	ops.ObserveRequest(finished(17, 0, now, 500, 0))
+	ops.ObserveSamples([]tsdb.Sample{{
 		Metric: "gpuworks_gpu_utilization", Labels: map[string]string{"node": "n1", "gpu": "0", "gpu_uuid": "g0"}, Value: 50, TimeMS: now.UnixMilli(),
 	}})
-	if err := ops.flushStats(ctx); err == nil {
+	if err := ops.FlushStats(ctx); err == nil {
 		t.Fatal("expected injected post-commit error")
 	}
-	// Restore healthy transport; next 1-minute flushUsage resolves pendingStats
+	// Restore healthy transport; next 1-minute FlushUsage resolves pendingStats
 	// against last_flush_ms and MUST NOT double-count!
-	ops.tokens.statsWrite = realWrite
+	ops.SetTokenWriters(nil, realWrite)
 	now = now.Add(time.Minute)
-	if err := ops.flushUsage(ctx, false); err != nil {
+	if err := ops.FlushUsage(ctx, false); err != nil {
 		t.Fatal(err)
 	}
 	qRows, err := st.QualityAcrossTenants(ctx, store.StatsRange{From: rollup.HourMS(now), To: rollup.HourMS(now) + 3_600_000}, 17)
@@ -319,17 +338,17 @@ func TestOpsStatsUnknownOutcomeStatsWriteNeverDoubleCounts(t *testing.T) {
 	}
 
 	// 2) Pre-commit failure (ErrStatsWriteRolledBack): delta returns to accumulators
-	// and is written once on the next flushStats.
-	ops.tokens.statsWrite = func(context.Context, store.StatsFlush) (store.StatsFlushResult, error) {
-		return store.StatsFlushResult{}, store.ErrStatsWriteRolledBack
-	}
-	ops.observeRequest(finished(17, 0, now, 600, 0))
-	if err := ops.flushStats(ctx); err == nil {
+	// and is written once on the next FlushStats.
+	ops.SetTokenWriters(nil, func(context.Context, opsstats.StatsFlush) (opsstats.StatsFlushResult, error) {
+		return opsstats.StatsFlushResult{}, opsstats.ErrStatsWriteRolledBack
+	})
+	ops.ObserveRequest(finished(17, 0, now, 600, 0))
+	if err := ops.FlushStats(ctx); err == nil {
 		t.Fatal("expected rolled-back error")
 	}
-	ops.tokens.statsWrite = realWrite
+	ops.SetTokenWriters(nil, realWrite)
 	now = now.Add(time.Minute)
-	if err := ops.flushStats(ctx); err != nil {
+	if err := ops.FlushStats(ctx); err != nil {
 		t.Fatal(err)
 	}
 	qRows, err = st.QualityAcrossTenants(ctx, store.StatsRange{From: rollup.HourMS(now), To: rollup.HourMS(now) + 3_600_000}, 17)
@@ -416,13 +435,13 @@ func TestOneTimeLocalStatsImportAcrossMembersAndLeaderRecompute(t *testing.T) {
 	}
 
 	// Run one-time import on all 3 members.
-	var members []*opsStats
+	var members []*testMemberOps
 	for _, dir := range dirs {
 		m := newMemberOpsStats(t, st, dir, &now)
 		r := m.Retention()
 		r.TimeZone = "UTC"
 		_ = m.SetRetention(r)
-		m.importLocalStats(ctx)
+		m.ImportLocalStats(ctx)
 		members = append(members, m)
 	}
 
@@ -475,7 +494,7 @@ func TestOneTimeLocalStatsImportAcrossMembersAndLeaderRecompute(t *testing.T) {
 		t.Fatalf("pre-cutoff scheduling altered by recompute: %+v", preSched)
 	}
 	// Leader rolls up Oct 19 again; daily rows now reflect the full sum across all 3 members.
-	members[0].rollupReplicatedStatsDays(ctx)
+	members[0].RollupReplicatedStatsDays(ctx)
 	if rolled, _ := st.StatsDayRolled(ctx, 20261019); !rolled {
 		t.Fatal("Oct 19 was not re-rolled by leader")
 	}
@@ -484,8 +503,8 @@ func TestOneTimeLocalStatsImportAcrossMembersAndLeaderRecompute(t *testing.T) {
 		t.Fatalf("re-rolled Oct 19 daily quality = %+v", dailyQ)
 	}
 
-	// Restarting member 0 (calling importLocalStats again) is a no-op: no double-count!
-	members[0].importLocalStats(ctx)
+	// Restarting member 0 (calling ImportLocalStats again) is a no-op: no double-count!
+	members[0].ImportLocalStats(ctx)
 	qRows, _ = st.QualityAcrossTenants(ctx, store.StatsRange{From: preCutoffHour, To: preCutoffHour + 3_600_000}, dep.ID)
 	if len(qRows) != 1 || qRows[0].Requests != 6 {
 		t.Fatalf("second import double-counted quality: %+v", qRows)

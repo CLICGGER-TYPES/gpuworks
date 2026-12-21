@@ -28,17 +28,17 @@ func TestSteppedDownFollowerShutdownNeverOverwritesLeaderScheduling(t *testing.T
 	leaderB := newMemberOpsStats(t, st, t.TempDir(), &now)
 
 	// Leader A leads and observes 1 event in the current hour, then steps down.
-	leaderA.replayScheduling(ctx)
+	leaderA.ReplayScheduling(ctx)
 	st.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{})
-	// Simulate term end on Leader A (termEndFlush + Reset, as runUsageMaintenance does).
-	leaderA.termEndFlush()
+	// Simulate term end on Leader A (TermEndFlush + Reset, as RunUsageMaintenance does).
+	leaderA.TermEndFlush()
 	leaderA.sched.Reset()
 	if leaderA.sched.Tracker.IsReady() {
 		t.Fatal("Leader A tracker still ready after Reset")
 	}
 
 	// Leader B takes over in the same hour and records 3 more events (total 4).
-	leaderB.replayScheduling(ctx)
+	leaderB.ReplayScheduling(ctx)
 	for range 3 {
 		st.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{})
 	}
@@ -51,8 +51,8 @@ func TestSteppedDownFollowerShutdownNeverOverwritesLeaderScheduling(t *testing.T
 		t.Fatalf("scheduling reasons before follower shutdown = %+v, %v (want 4)", before, err)
 	}
 
-	// Leader A (now a follower) shuts down and calls finalFlush().
-	leaderA.finalFlush()
+	// Leader A (now a follower) shuts down and calls FinalFlush().
+	leaderA.FinalFlush()
 
 	rows, err := st.SchedulingReasons(ctx, store.StatsRange{From: hStart, To: hStart + 3_600_000})
 	if err != nil || len(rows) != 1 || rows[0].Events != 4 {
@@ -91,7 +91,7 @@ func TestLateFollowerImportInvalidatesAndLeaderReRollsDayWithoutDoubleCount(t *t
 	}); err != nil {
 		t.Fatal(err)
 	}
-	leaderA.rollupReplicatedStatsDays(ctx)
+	leaderA.RollupReplicatedStatsDays(ctx)
 	if rolled, _ := st.StatsDayRolled(ctx, 20261021); !rolled {
 		t.Fatal("Leader A did not roll up Oct 21")
 	}
@@ -112,12 +112,12 @@ func TestLateFollowerImportInvalidatesAndLeaderReRollsDayWithoutDoubleCount(t *t
 	_ = localB.Close()
 
 	followerB := newMemberOpsStats(t, st, dirB, &now)
-	if !followerB.importLocalStats(ctx) {
-		t.Fatal("followerB importLocalStats did not complete")
+	if !followerB.ImportLocalStats(ctx) {
+		t.Fatal("followerB ImportLocalStats did not complete")
 	}
 
 	svc := &analytics.Service{
-		Store: st, Stats: leaderA.stats, Retention: leaderA.Retention,
+		Store: st, Stats: leaderA.Stats(), Retention: func() store.DataRetention { return store.DataRetentionFromOpsStats(leaderA.Retention()) },
 		LiveSinceMS: dayStart.Add(-24 * time.Hour).UnixMilli(),
 		Now:         func() time.Time { return now },
 	}
@@ -131,7 +131,7 @@ func TestLateFollowerImportInvalidatesAndLeaderReRollsDayWithoutDoubleCount(t *t
 
 	// Leader A's next pass (same term, no restart) notices Oct 21 is missing from
 	// stats_rolled_days and re-rolls it cleanly.
-	leaderA.rollupReplicatedStatsDays(ctx)
+	leaderA.RollupReplicatedStatsDays(ctx)
 	if rolled, _ := st.StatsDayRolled(ctx, 20261021); !rolled {
 		t.Fatal("Leader A did not re-roll invalidated Oct 21")
 	}
@@ -190,10 +190,10 @@ func TestLocalStatsImportCrashRetryIsIdempotent(t *testing.T) {
 	// Member restarts and runs importLocalStats: replicated DB deduplicates by
 	// (importID, kind) so counts stay 7 and util_n=3, and local stats.db marks done.
 	member := newMemberOpsStats(t, st, dir, &now)
-	if !member.importLocalStats(ctx) {
-		t.Fatal("importLocalStats did not complete on retry")
+	if !member.ImportLocalStats(ctx) {
+		t.Fatal("ImportLocalStats did not complete on retry")
 	}
-	if done, err := member.stats.Imported(ctx, statsdb.KindQuality); err != nil || !done {
+	if done, err := member.Stats().Imported(ctx, statsdb.KindQuality); err != nil || !done {
 		t.Fatalf("local quality imported = %v, %v", done, err)
 	}
 	hRange := store.StatsRange{From: hourMS, To: hourMS + 3_600_000}
@@ -248,13 +248,13 @@ func TestBackfillDoesNotDoubleCountAlreadyBackfilledLocalQuality(t *testing.T) {
 	}
 	_ = local.Close()
 
-	// Create opsStats WITHOUT running ops_statistics.run() first, and run backfill(ctx) first!
+	// Create opsStats WITHOUT running ops_statistics.Run() first, and run Backfill(ctx) first!
 	ops := newMemberOpsStats(t, st, dir, &now)
-	ops.obs = obs
-	ops.liveSinceMS = now.UnixMilli()
-	ops.backfill(ctx)
-	// Running importLocalStats afterward is also a no-op for quality.
-	ops.importLocalStats(ctx)
+	ops.SetObservability(obs)
+	ops.SetLiveSinceMS(now.UnixMilli())
+	ops.Backfill(ctx)
+	// Running ImportLocalStats afterward is also a no-op for quality.
+	ops.ImportLocalStats(ctx)
 
 	hRange := store.StatsRange{From: rollup.HourMS(reqAt), To: rollup.HourMS(reqAt) + 3_600_000}
 	qRows, err := st.QualityAcrossTenants(ctx, hRange, dep.ID)
@@ -343,12 +343,12 @@ func TestCrossKindDailyInvalidationAndExpiredLocalHoursSkipped(t *testing.T) {
 	_ = localB.Close()
 
 	followerB := newMemberOpsStats(t, st, dirB, &now)
-	if !followerB.importLocalStats(ctx) {
-		t.Fatal("followerB importLocalStats did not complete")
+	if !followerB.ImportLocalStats(ctx) {
+		t.Fatal("followerB ImportLocalStats did not complete")
 	}
 
 	svc := &analytics.Service{
-		Store: st, Stats: leaderA.stats, Retention: leaderA.Retention,
+		Store: st, Stats: leaderA.Stats(), Retention: func() store.DataRetention { return store.DataRetentionFromOpsStats(leaderA.Retention()) },
 		LiveSinceMS: expiredStart,
 		Now:         func() time.Time { return now },
 	}

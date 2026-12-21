@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/opsstats"
 )
 
 // Once stop begins (ctx is canceled), opsStats.run does not start a card-time
@@ -16,21 +16,21 @@ import (
 func TestOpsStatsRunDoesNotSampleGPUTimeAfterStop(t *testing.T) {
 	now := time.Date(2026, 12, 16, 11, 30, 0, 0, time.UTC)
 	ops, st, _ := newTestOpsStats(t, &now)
-	ops.gpuSampleInterval = time.Millisecond
+	ops.SetGPUSampleInterval(time.Millisecond)
 
 	var canceledReads atomic.Int32
-	ops.snapshotGPUTime = func(ctx context.Context) (store.GPUTimeSnapshot, error) {
+	ops.SetSnapshotGPUTime(func(ctx context.Context) (opsstats.GPUTimeSnapshot, error) {
 		if ctx.Err() != nil {
 			canceledReads.Add(1)
 		}
-		return st.GPUTimeSnapshot(ctx)
-	}
+		return st.OpsStatsRepo().GPUTimeSnapshot(ctx)
+	})
 
 	// Already canceled before run starts: zero reads, finalFlush still runs.
-	ops.observeRequest(finished(17, 3, now, 100, 0))
+	ops.ObserveRequest(finished(17, 3, now, 100, 0))
 	preCanceled, cancelPre := context.WithCancel(t.Context())
 	cancelPre()
-	ops.run(preCanceled)
+	ops.Run(preCanceled)
 	if got := canceledReads.Load(); got != 0 {
 		t.Fatalf("pre-canceled run performed %d card-time reads", got)
 	}
@@ -45,7 +45,7 @@ func TestOpsStatsRunDoesNotSampleGPUTimeAfterStop(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			ops.run(ctx)
+			ops.Run(ctx)
 		}()
 		time.Sleep(time.Millisecond)
 		cancel()
@@ -65,11 +65,11 @@ func TestOpsStatsRunDoesNotSampleGPUTimeAfterStop(t *testing.T) {
 func TestOpsStatsRunCancelsInFlightGPUTimeSnapshotOnStop(t *testing.T) {
 	now := time.Date(2026, 12, 16, 11, 35, 0, 0, time.UTC)
 	ops, st, _ := newTestOpsStats(t, &now)
-	ops.gpuSampleInterval = time.Millisecond
+	ops.SetGPUSampleInterval(time.Millisecond)
 
 	entered := make(chan struct{})
 	var sawCancel atomic.Bool
-	ops.snapshotGPUTime = func(ctx context.Context) (store.GPUTimeSnapshot, error) {
+	ops.SetSnapshotGPUTime(func(ctx context.Context) (opsstats.GPUTimeSnapshot, error) {
 		select {
 		case <-entered:
 		default:
@@ -77,15 +77,15 @@ func TestOpsStatsRunCancelsInFlightGPUTimeSnapshotOnStop(t *testing.T) {
 		}
 		<-ctx.Done()
 		sawCancel.Store(true)
-		return store.GPUTimeSnapshot{}, ctx.Err()
-	}
+		return opsstats.GPUTimeSnapshot{}, ctx.Err()
+	})
 
-	ops.observeRequest(finished(17, 3, now, 250, 0))
+	ops.ObserveRequest(finished(17, 3, now, 250, 0))
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ops.run(ctx)
+		ops.Run(ctx)
 	}()
 
 	select {
@@ -118,13 +118,13 @@ func TestSampleGPUTimeRefusesCanceledContext(t *testing.T) {
 	now := time.Date(2026, 12, 16, 11, 40, 0, 0, time.UTC)
 	ops, _, _ := newTestOpsStats(t, &now)
 	var called atomic.Bool
-	ops.snapshotGPUTime = func(ctx context.Context) (store.GPUTimeSnapshot, error) {
+	ops.SetSnapshotGPUTime(func(ctx context.Context) (opsstats.GPUTimeSnapshot, error) {
 		called.Store(true)
-		return store.GPUTimeSnapshot{}, nil
-	}
+		return opsstats.GPUTimeSnapshot{}, nil
+	})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := ops.sampleGPUTime(ctx, now, time.Minute); !errors.Is(err, context.Canceled) {
+	if err := ops.SampleGPUTime(ctx, now, time.Minute); !errors.Is(err, context.Canceled) {
 		t.Fatalf("sampleGPUTime = %v, want context.Canceled", err)
 	}
 	if called.Load() {

@@ -11,6 +11,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/opsstats"
 	"gpuworks.ai/gpuworks/internal/server/replicated"
 	"gpuworks.ai/gpuworks/internal/server/rollup"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -18,7 +19,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
 )
 
-func newTestOpsStats(t *testing.T, now *time.Time) (*opsStats, *store.Store, *observability) {
+func newTestOpsStats(t *testing.T, now *time.Time) (*opsstats.Service, *store.Store, *observability) {
 	t.Helper()
 	dir := t.TempDir()
 	st := telemetryTestStore(t)
@@ -27,12 +28,22 @@ func newTestOpsStats(t *testing.T, now *time.Time) (*opsStats, *store.Store, *ob
 		t.Fatal(err)
 	}
 	t.Cleanup(obs.Close)
-	ops, err := newOpsStats(replicated.NewGroup(slog.New(slog.DiscardHandler)), dir, 72*time.Hour, time.Time{}, st, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	repo := st.OpsStatsRepo()
+	ops, err := opsstats.New(opsstats.Config{
+		Settings:         replicated.NewGroup(slog.New(slog.DiscardHandler)),
+		DataDir:          dir,
+		MetricsRetention: 72 * time.Hour,
+		Member:           repo,
+		Term:             repo,
+		Tokens:           repo,
+		Obs:              obs,
+		Log:              slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ops.now = func() time.Time { return *now }
-	t.Cleanup(func() { _ = ops.stats.Close() })
+	ops.SetClock(func() time.Time { return *now })
+	t.Cleanup(func() { _ = ops.Stats().Close() })
 	return ops, st, obs
 }
 
@@ -71,10 +82,10 @@ func TestOpsStatsAccumulatesFlushesRollsUpAndRetains(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ops.observeRequest(finished(17, 3, now, 1000, 800))
-	ops.observeRequest(finished(17, 3, now, 2000, -1))
-	ops.observeRequest(finished(17, 0, now, 10, 0))
-	if err := ops.flushUsage(ctx, false); err != nil {
+	ops.ObserveRequest(finished(17, 3, now, 1000, 800))
+	ops.ObserveRequest(finished(17, 3, now, 2000, -1))
+	ops.ObserveRequest(finished(17, 0, now, 10, 0))
+	if err := ops.FlushUsage(ctx, false); err != nil {
 		t.Fatal(err)
 	}
 	rows := usageRows(t, st)
@@ -93,21 +104,21 @@ func TestOpsStatsAccumulatesFlushesRollsUpAndRetains(t *testing.T) {
 	// Nothing new: no usage row, and the writer's row all the same, so
 	// an hour nobody served still closes.
 	now = now.Add(time.Minute)
-	if err := ops.flushUsage(ctx, false); err != nil || len(usageRows(t, st)) != 2 {
+	if err := ops.FlushUsage(ctx, false); err != nil || len(usageRows(t, st)) != 2 {
 		t.Fatal("an empty flush added usage")
 	}
-	if writers, err := st.MeteringWriters(ctx); err != nil || len(writers) != 1 || writers[0].ID != ops.tokens.id || writers[0].LastFlushMS != now.UnixMilli() {
+	if writers, err := st.MeteringWriters(ctx); err != nil || len(writers) != 1 || writers[0].ID != ops.WriterID() || writers[0].LastFlushMS != now.UnixMilli() {
 		t.Fatalf("writers after an empty flush = %+v, %v", writers, err)
 	}
 
 	// The card samples of an ingest batch, not the instance or other series.
-	ops.observeSamples([]tsdb.Sample{
+	ops.ObserveSamples([]tsdb.Sample{
 		{Metric: "gpuworks_gpu_utilization", Labels: map[string]string{"node": "n1", "gpu": "0", "gpu_uuid": "GPU-1"}, Value: 50, TimeMS: now.UnixMilli()},
 		{Metric: "gpuworks_gpu_utilization", Labels: map[string]string{"node": "n1", "gpu": "0", "gpu_uuid": "GPU-1", "instance": "i"}, Value: 99, TimeMS: now.UnixMilli()},
 		{Metric: "gpuworks_gpu_utilization", Labels: map[string]string{"node": "n1", "gpu": "x"}, Value: 99, TimeMS: now.UnixMilli()},
 		{Metric: "gpuworks_node_cpu_busy_percent", Labels: map[string]string{"node": "n1"}, Value: 99, TimeMS: now.UnixMilli()},
 	})
-	if err := ops.flushStats(ctx); err != nil {
+	if err := ops.FlushStats(ctx); err != nil {
 		t.Fatal(err)
 	}
 	// The card's hour, and its node's and its model's, in the replicated store.
@@ -122,8 +133,8 @@ func TestOpsStatsAccumulatesFlushesRollsUpAndRetains(t *testing.T) {
 	if err := ops.SetRetention(r); err != nil {
 		t.Fatal(err)
 	}
-	ops.observeSamples([]tsdb.Sample{{Metric: "gpuworks_gpu_power_watts", Labels: map[string]string{"node": "n2", "gpu": "0"}, Value: 300, TimeMS: now.UnixMilli()}})
-	if len(ops.gpus.Take()) != 0 {
+	ops.ObserveSamples([]tsdb.Sample{{Metric: "gpuworks_gpu_power_watts", Labels: map[string]string{"node": "n2", "gpu": "0"}, Value: 300, TimeMS: now.UnixMilli()}})
+	if len(ops.TakeGPUs()) != 0 {
 		t.Fatal("a switched-off statistic counted")
 	}
 
@@ -131,9 +142,9 @@ func TestOpsStatsAccumulatesFlushesRollsUpAndRetains(t *testing.T) {
 	// it does, once: this member's stats.db by every member's loop, the
 	// replicated token usage and statistics only by the leader's.
 	var usageThrough rollup.Day
-	ops.rollupDays(ctx)
-	ops.rollupUsageDays(ctx, &usageThrough)
-	ops.rollupReplicatedStatsDays(ctx)
+	ops.RollupDays(ctx)
+	ops.RollupUsageDays(ctx, &usageThrough)
+	ops.RollupReplicatedStatsDays(ctx)
 	if rolled, _ := st.UsageDayRolled(ctx, 20261022); rolled {
 		t.Fatal("rolled up an unfinished day")
 	}
@@ -141,30 +152,30 @@ func TestOpsStatsAccumulatesFlushesRollsUpAndRetains(t *testing.T) {
 		t.Fatal("rolled up an unfinished stats day")
 	}
 	now = time.Date(2026, 10, 23, 0, 6, 0, 0, shanghai)
-	ops.rollupDays(ctx)
+	ops.RollupDays(ctx)
 	if rolled, _ := st.UsageDayRolled(ctx, 20261022); rolled {
 		t.Fatal("a member's own loop rolled up the replicated token usage")
 	}
 	if rolled, _ := st.StatsDayRolled(ctx, 20261022); rolled {
 		t.Fatal("a member's own loop rolled up the replicated statistics")
 	}
-	ops.rollupUsageDays(ctx, &usageThrough)
-	ops.rollupReplicatedStatsDays(ctx)
+	ops.RollupUsageDays(ctx, &usageThrough)
+	ops.RollupReplicatedStatsDays(ctx)
 	if rolled, _ := st.UsageDayRolled(ctx, 20261022); !rolled || usageThrough != 20261022 {
 		t.Fatalf("yesterday's token usage did not roll up on the leader: through %d", usageThrough)
 	}
 	if rolled, _ := st.StatsDayRolled(ctx, 20261022); !rolled {
 		t.Fatal("yesterday's replicated statistics did not roll up on the leader")
 	}
-	if rolled, _ := ops.stats.RolledDay(ctx, 20261022); !rolled {
+	if rolled, _ := ops.Stats().RolledDay(ctx, 20261022); !rolled {
 		t.Fatal("yesterday's local statistics did not roll up")
 	}
 	var days []store.UsageDaily
 	if err := st.DB().Find(&days).Error; err != nil || len(days) != 2 {
 		t.Fatalf("day rows = %+v %v", days, err)
 	}
-	if ops.rolledThrough != 20261022 {
-		t.Fatalf("rolled through %d", ops.rolledThrough)
+	if ops.RolledThrough() != 20261022 {
+		t.Fatalf("rolled through %d", ops.RolledThrough())
 	}
 
 	// The request log's bounds follow the setting at once.
@@ -190,15 +201,15 @@ func TestOpsStatsAccumulatesFlushesRollsUpAndRetains(t *testing.T) {
 	}
 	now = now.AddDate(0, 0, 8)
 	// This member's own stores are retained by every member; the replicated
-	// token usage and statistics only by the leader's retainUsage.
-	ops.retain(ctx)
+	// token usage and statistics only by the leader's RetainUsage.
+	ops.Retain(ctx)
 	if left := usageRows(t, st); len(left) != 2 {
 		t.Fatalf("a member's own retention pruned the replicated token usage: %+v", left)
 	}
 	if h, _, _ := st.StatsRowCounts(ctx, store.StatsKindQuality); h != 1 {
 		t.Fatalf("a member's own retention pruned replicated quality: %d", h)
 	}
-	ops.retainUsage(ctx)
+	ops.RetainUsage(ctx)
 	if left := usageRows(t, st); len(left) != 0 {
 		t.Fatalf("hours left = %+v", left)
 	}
@@ -211,10 +222,8 @@ func TestOpsStatsAccumulatesFlushesRollsUpAndRetains(t *testing.T) {
 	if err := st.DB().Find(&days).Error; err != nil || len(days) != 2 {
 		t.Fatalf("days after retention = %d", len(days))
 	}
-	ops.mu.Lock()
-	last := ops.last
-	ops.mu.Unlock()
-	if last.retainAt.IsZero() || last.retainErr != "" || last.usageRetainErr != "" || last.flushAt.IsZero() || last.flushErr != "" {
+	last := ops.Passes()
+	if last.RetainAt.IsZero() || last.RetainErr != "" || last.UsageRetainErr != "" || last.FlushAt.IsZero() || last.FlushErr != "" {
 		t.Fatalf("passes = %+v", last)
 	}
 }
@@ -252,10 +261,10 @@ func TestOpsStatsSamplesCardTime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := ops.sampleGPUTime(t.Context(), now, time.Minute); err != nil {
+	if err := ops.SampleGPUTime(t.Context(), now, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	times, capacity := ops.gpuTimes.Take()
+	times, capacity := ops.TakeGPUTimes()
 	hour := rollup.HourMS(now)
 	if w := times[rollup.GPUTimeKey{HourMS: hour, DeploymentID: whole.ID, GPUModel: "RTX 6000D"}]; w.GPUSeconds != 60 || w.MaxInstances != 1 {
 		t.Fatalf("whole = %+v", w)
@@ -272,10 +281,10 @@ func TestOpsStatsSamplesCardTime(t *testing.T) {
 	if err := ops.SetRetention(r); err != nil {
 		t.Fatal(err)
 	}
-	if err := ops.sampleGPUTime(t.Context(), now, time.Minute); err != nil {
+	if err := ops.SampleGPUTime(t.Context(), now, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if tt, _ := ops.gpuTimes.Take(); len(tt) != 0 {
+	if tt, _ := ops.TakeGPUTimes(); len(tt) != 0 {
 		t.Fatal("a switched-off statistic sampled")
 	}
 }
@@ -301,19 +310,29 @@ func TestOpsStatsBackfillsFromTheRequestLogOnce(t *testing.T) {
 	if err := obs.UX().Sync(); err != nil {
 		t.Fatal(err)
 	}
-	ops, err := newOpsStats(replicated.NewGroup(slog.New(slog.DiscardHandler)), dir, 72*time.Hour, time.Time{}, st, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	repo := st.OpsStatsRepo()
+	ops, err := opsstats.New(opsstats.Config{
+		Settings:         replicated.NewGroup(slog.New(slog.DiscardHandler)),
+		DataDir:          dir,
+		MetricsRetention: 72 * time.Hour,
+		Member:           repo,
+		Term:             repo,
+		Tokens:           repo,
+		Obs:              obs,
+		Log:              slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = ops.stats.Close() })
-	ops.now = func() time.Time { return now }
+	t.Cleanup(func() { _ = ops.Stats().Close() })
+	ops.SetClock(func() time.Time { return now })
 	// A request the new release counts live, already in the log too.
 	later := finished(17, 3, now.Add(time.Minute), 7, 0)
 	obs.UX().Observe(later)
 	_ = obs.UX().Sync()
 	ctx := context.Background()
-	ops.liveSinceMS = now.UnixMilli()
-	ops.backfill(ctx)
+	ops.SetLiveSinceMS(now.UnixMilli())
+	ops.Backfill(ctx)
 	var total store.UsageCounts
 	for _, row := range usageRows(t, st) {
 		total.Requests += row.Requests
@@ -330,14 +349,14 @@ func TestOpsStatsBackfillsFromTheRequestLogOnce(t *testing.T) {
 		t.Fatalf("quality fill = %+v %v", qState, err)
 	}
 	// The finished days the fill touched are rolled up.
-	if rolled, _ := st.UsageDayRolled(ctx, rollup.DayOf(now.Add(-50*time.Hour), ops.location())); !rolled {
+	if rolled, _ := st.UsageDayRolled(ctx, rollup.DayOf(now.Add(-50*time.Hour), ops.Location())); !rolled {
 		t.Fatal("a filled usage day was not rolled up")
 	}
-	if rolled, _ := st.StatsDayRolled(ctx, rollup.DayOf(now.Add(-50*time.Hour), ops.location())); !rolled {
+	if rolled, _ := st.StatsDayRolled(ctx, rollup.DayOf(now.Add(-50*time.Hour), ops.Location())); !rolled {
 		t.Fatal("a filled stats day was not rolled up")
 	}
 	// Again: nothing more.
-	ops.backfill(ctx)
+	ops.Backfill(ctx)
 	var again int64
 	for _, row := range usageRows(t, st) {
 		again += row.Requests
@@ -394,10 +413,10 @@ func TestOpsStatsCountsAHeldCardAsSchedulableOnlyWhenAnOperatorEnabledIt(t *test
 					t.Fatal(err)
 				}
 			}
-			if err := ops.sampleGPUTime(t.Context(), now, time.Minute); err != nil {
+			if err := ops.SampleGPUTime(t.Context(), now, time.Minute); err != nil {
 				t.Fatal(err)
 			}
-			_, capacity := ops.gpuTimes.Take()
+			_, capacity := ops.TakeGPUTimes()
 			if c := capacity[rollup.CapacityKey{HourMS: rollup.HourMS(now), GPUModel: "H20"}]; c.TotalGPUSeconds != 60 || c.SchedulableGPUSeconds != tc.schedulable {
 				t.Fatalf("capacity = %+v, want %v schedulable seconds", c, tc.schedulable)
 			}
@@ -409,16 +428,25 @@ func TestOpsStatsCountsAHeldCardAsSchedulableOnlyWhenAnOperatorEnabledIt(t *test
 // term ends they are no longer this member's to report.
 func TestUsageMaintenanceErrorsEndWithTheTerm(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
-	ops, _, _ := newTestOpsStats(t, &now)
-	ops.mu.Lock()
-	ops.last.usageRollupErr, ops.last.usageRetainErr = "database is locked", "token usage: database is locked"
-	ops.mu.Unlock()
+	ops, st, _ := newTestOpsStats(t, &now)
+	// Force a leader-only retention error on a closed store, then verify
+	// RunUsageMaintenance clears leader errors when the term ends.
+	badCtx := context.Background()
+	if err := st.DB().Exec(`ALTER TABLE usage_hourly RENAME TO usage_hourly_away`).Error; err != nil {
+		t.Fatal(err)
+	}
+	ops.RetainUsage(badCtx)
+	if ops.Passes().UsageRetainErr == "" {
+		t.Fatal("expected usage retain error to be recorded")
+	}
+	if err := st.DB().Exec(`ALTER TABLE usage_hourly_away RENAME TO usage_hourly`).Error; err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	ops.runUsageMaintenance(ctx)
-	ops.mu.Lock()
-	defer ops.mu.Unlock()
-	if ops.last.usageRollupErr != "" || ops.last.usageRetainErr != "" {
-		t.Fatalf("after the term: rollup %q retain %q", ops.last.usageRollupErr, ops.last.usageRetainErr)
+	ops.RunUsageMaintenance(ctx)
+	last := ops.Passes()
+	if last.UsageRollupErr != "" || last.UsageRetainErr != "" {
+		t.Fatalf("after the term: rollup %q retain %q", last.UsageRollupErr, last.UsageRetainErr)
 	}
 }
