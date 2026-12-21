@@ -67,15 +67,18 @@ test("a manual single-node draft round-trips through the form into the same requ
   assert.equal(payload.partition_backend, "hami-core");
 });
 
-test("editing a legacy GPU pin preserves its source until the card selection changes", () => {
+const planSelection = { gpu_selection: { indexes: [0], editable: true, cloneable: false } };
+
+test("editing shows the server selection and cloning respects its permission", () => {
   const request = { ...manualDraft, placement: { tp: 1, pp: 1, gpu_indexes: [0] } };
   const base = { request, locked: identity };
-  const values = draftToFormValues(request, vllm);
+  const values = draftToFormValues(request, vllm, [], planSelection);
   assert.deepEqual(values.gpu_indexes, [0]);
+  assert.equal(draftToFormValues(request, vllm, [], planSelection, true).gpu_indexes, undefined);
   const save = (changes: Record<string, unknown>) => editPayload({ ...values, ...changes }, [], vllm, [], base);
   const timeoutOnly = save({ start_timeout_sec: 900 });
   assert.equal(timeoutOnly?.start_timeout_sec, 900);
-  assert.deepEqual(timeoutOnly?.placement, request.placement);
+  assert.deepEqual(timeoutOnly?.placement, { tp: 1, pp: 1, gpus: [0] });
   assert.deepEqual(save({ gpu_indexes: [2] })?.placement, { tp: 1, pp: 1, gpus: [2] });
   assert.deepEqual(save({ gpu_indexes: [] })?.placement, { tp: 1, pp: 1 });
   assert.deepEqual(save({ gpu_indexes: undefined })?.placement, { tp: 1, pp: 1 });
@@ -84,27 +87,14 @@ test("editing a legacy GPU pin preserves its source until the card selection cha
   assert.deepEqual(request.placement, { tp: 1, pp: 1, gpu_indexes: [0] }, "the original draft stays intact");
 });
 
-test("an explicit GPU list takes precedence even when empty; null falls back to the plan", () => {
-  for (const [gpus, expected, saved] of [
-    [[1], [1], { tp: 1, gpus: [1] }],
-    [[], undefined, { tp: 1 }],
-    [null, [0], { tp: 1, gpu_indexes: [0] }],
-  ] as const) {
-    const request = { ...manualDraft, placement: { tp: 1, gpus, gpu_indexes: [0] } };
-    const values = draftToFormValues(request);
-    assert.deepEqual(values.gpu_indexes, expected);
-    assert.deepEqual(editPayload(values, [], vllm, [], { request, locked: identity })?.placement, saved);
-  }
-});
-
 test("editing a multi-node deployment retains shared plan pins and every replica's nodes", () => {
   const units = [{ node_uuid: "a", followers: [{ node_uuid: "b" }] }];
   const request = { ...manualDraft, nnodes: 2, node_uuid: "a", node_uuids: ["a", "b"],
     placement: { tp: 2, pp: 1, gpu_indexes: [0], units } };
-  const values = draftToFormValues(request);
+  const values = draftToFormValues(request, undefined, [], planSelection);
   assert.deepEqual(values.gpu_indexes, [0]);
   const base = { request, locked: [...identity, ...perRank] };
-  assert.deepEqual(editPayload({ ...values, start_timeout_sec: 900 }, [], vllm, [], base)?.placement, request.placement);
+  assert.deepEqual(editPayload({ ...values, start_timeout_sec: 900 }, [], vllm, [], base)?.placement, { tp: 2, pp: 1, gpus: [0], units });
   assert.deepEqual(editPayload({ ...values, gpu_indexes: [1] }, [], vllm, [], base)?.placement,
     { tp: 2, pp: 1, gpus: [1], units });
 });

@@ -13,7 +13,8 @@
   "product_contracts": [
     "ui/src/pages/DeploymentGPUSelection.tsx",
     "ui/src/pages/deploy/deployDraftValues.ts",
-    "ui/src/pages/deploy/deployEditPayload.ts",
+    "internal/server/deployment/gpu_selection.go",
+    "internal/server/api/mappers.go",
     "internal/server/api/deployments_draft.go"
   ],
   "required_evidence": [
@@ -33,7 +34,7 @@
         "reopen after each save",
         "manual → auto after another session releases the fixed node, while the detail stays open"
       ],
-      "request": "GET /deployments/{id}/draft issued by the drawer",
+      "request": "GET /deployments/{id} returns gpu_selection without a second request for a draft",
       "persistence": "independent draft GET after each save"
     },
     {

@@ -5,6 +5,7 @@ and records launches; this configuration-only case uses the Save only action.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -106,18 +107,20 @@ def test_gpu_selection(page, context, server, artifacts, report, locale, fixture
 
     link = page.get_by_role("link", name=selection["edit"], exact=True)
     picker = page.get_by_role("combobox", name=deploy["resource"]["gpuSelection"], exact=True)
-    saved = []
+    saved, submitted = [], []
+    drafts = []
+    page.on("request", lambda r: drafts.append(r.url) if r.url.endswith("/draft") else None)
 
     def open_detail(ident, mode, placement):
-        path = f"{DEPLOYMENTS}/{ident}/draft"
+        path = f"{DEPLOYMENTS}/{ident}"
+        before = len(drafts)
         with page.expect_response(lambda r: r.url == server.base + path and r.request.method == "GET") as read:
             page.goto(f"{server.base}/deployments?deployment={ident}")
         checked(read.value.status == 200, f"browser read {path}: HTTP {read.value.status}")
-        draft = read.value.json()["deployment"]
-        checked(draft["placement_mode"] == mode, f"draft placement_mode is not {mode}")
-        if placement is not None:
-            checked(draft["placement"] == placement, "browser read a different stored placement")
+        cards = read.value.json()["gpu_selection"]
         indexes = (placement or {}).get("gpus") or (placement or {}).get("gpu_indexes")
+        checked(cards.get("indexes") == indexes and cards["editable"] == (mode == "manual"),
+                f"GET {path}: wanted {mode} {indexes}, received {cards}")
         text = selection["pinned"].replace("{{indexes}}", ", ".join(map(str, indexes))) if indexes else selection["auto"]
         # A newly starting service opens its instance tab. Return to the
         # scheduling section as a user would before inspecting the cards.
@@ -125,6 +128,7 @@ def test_gpu_selection(page, context, server, artifacts, report, locale, fixture
         scheduling = page.locator("section").filter(has=page.get_by_role("heading", name=detail["schedulingInformation"], exact=True))
         expect(scheduling.get_by_text(text, exact=True)).to_be_visible()
         expect(link).to_have_count(1 if mode == "manual" else 0)
+        checked(len(drafts) == before, "opening the detail fetched an edit draft")
 
     def open_editor():
         link.click()
@@ -132,15 +136,19 @@ def test_gpu_selection(page, context, server, artifacts, report, locale, fixture
         expect(page.get_by_role("tab", name=deploy["page"]["step"]["resource"], exact=True)).to_have_attribute("aria-selected", "true")
         expect(picker).to_be_visible()
 
-    def save(placement):
+    def save(placement, *, expected_request=None):
         url = f"{server.base}{DEPLOYMENTS}/{manual_id}"
         with page.expect_response(lambda r: r.request.method == "PUT" and r.url == url + "?dry_run=1") as preview:
             page.get_by_role("button", name=edit["review"], exact=True).click()
         checked(preview.value.status == 200, "edit preview failed")
         dialog = page.get_by_role("dialog", name=edit["confirm"]["title"])
         only = dialog.get_by_role("radio", name=edit["apply"]["none"]["label"], exact=False)
-        if only.count():
+        expect(dialog).to_be_visible()
+        options = preview.value.json()["apply_options"]
+        checked("none" in options or preview.value.json()["default_apply"] == "none", f"save-only missing from {options}")
+        if options:
             only.check()
+            expect(only).to_be_checked()
         with page.expect_response(lambda r: r.url == url and r.request.method == "PUT") as put:
             dialog.get_by_role("button", name=edit["ok"]["save"], exact=True).click()
         body = put.value.request.post_data_json
@@ -150,11 +158,14 @@ def test_gpu_selection(page, context, server, artifacts, report, locale, fixture
         checked(body["deployment"] == preview.value.request.post_data_json["deployment"],
                 "the saved deployment differs from its preview")
         checked(body["base_revision"] == preview.value.request.post_data_json["base_revision"], "revision changed")
-        checked(body["deployment"]["placement"] == placement and body["deployment"]["start_timeout_sec"] == 900,
+        checked(body["deployment"]["placement"] == (expected_request or placement) and body["deployment"]["start_timeout_sec"] == 900,
                 "the submitted edit changed the timeout or selection")
         code, readback = http(server.base, "GET", f"{DEPLOYMENTS}/{manual_id}/draft", token)
         checked(code == 200 and readback["deployment"]["placement"] == placement
-                and readback["deployment"]["start_timeout_sec"] == 900, "stored edit differs from the request")
+                and readback["deployment"]["start_timeout_sec"] == 900,
+                f"GET {DEPLOYMENTS}/{manual_id}/draft HTTP {code}: expected {placement}, got "
+                f"{readback.get('deployment', {}).get('placement')}")
+        submitted.append(body["deployment"]["placement"])
         saved.append(placement)
         open_detail(manual_id, "manual", placement)
 
@@ -162,16 +173,16 @@ def test_gpu_selection(page, context, server, artifacts, report, locale, fixture
     plan = {"tp": 1, "gpu_indexes": [0]}
     open_detail(manual_id, "manual", plan)
     open_editor()
-    expect(page.locator(".ant-select-selection-item").filter(has_text="GPU 0")).to_be_visible()
+    expect(page.get_by_role("tabpanel", name=deploy["page"]["step"]["resource"], exact=True).get_by_text(re.compile(r"^GPU 0 · "))).to_be_visible()
     page.get_by_role("tab", name=deploy["page"]["step"]["runtime"], exact=True).click()
     timeout = page.get_by_role("spinbutton", name=deploy["containerOverrides"]["startTimeout"])
     timeout.fill("900")
     timeout.press("Tab")
-    save(plan)
+    save(plan, expected_request={"tp": 1, "gpus": [0]})
     open_editor()
     picker.click()
     picker.press("Backspace")
-    page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter(has_text="GPU 2").click()
+    page.get_by_text(re.compile(r"^GPU 2 · ")).filter(visible=True).click()
     picker.press("Escape")
     save({"tp": 1, "gpus": [2]})
     open_editor()
@@ -182,14 +193,14 @@ def test_gpu_selection(page, context, server, artifacts, report, locale, fixture
 
     # Another session removes the fixed node while this detail stays open.
     path = f"{DEPLOYMENTS}/{manual_id}"
-    with page.expect_response(lambda r: r.url == server.base + path + "/draft" and r.request.method == "GET") as reread:
+    with page.expect_response(lambda r: r.url == server.base + path and r.request.method == "GET") as reread:
         code, _ = http(server.base, "PUT", path + "/requirements", token, {"node_requirements": {}})
         checked(code == 200, f"replace node requirements: HTTP {code}")
-    checked(reread.value.status == 200 and reread.value.json()["deployment"]["placement_mode"] == "auto",
+    checked(reread.value.status == 200 and reread.value.json()["gpu_selection"] == {"editable": False, "cloneable": False},
             "open detail did not reload the automatic placement mode")
     expect(link).to_have_count(0)
     report["evidence"].extend([{"layer": "ui", "modes": ["auto", "manual"], "reopened": len(saved), "mode_after_requirements_edit": "auto"},
-                               {"layer": "request", "preview_and_save_placements": saved},
+                               {"layer": "request", "preview_and_save_placements": submitted},
                                {"layer": "persistence", "draft_placements": saved, "start_timeout_sec": 900}])
 
 

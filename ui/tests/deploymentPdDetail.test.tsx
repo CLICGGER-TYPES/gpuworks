@@ -122,7 +122,7 @@ test("a running PD deployment shows its mode, state, role ratios and the role of
       mode: "vllm-nixl-ucx", fallback: "decode", kv_load_failure: "fail",
       state: "running", short: false,
       roles: [
-        { role: "decode", tp: 2, desired: 1, ready: 1, units: [{ node_uuid: "node-decode", gpus: [0, 1], followers: [{ node_uuid: "node-follower", node_name: "worker-b" }] }] },
+        { role: "decode", tp: 2, desired: 1, ready: 1, units: [{ node_uuid: "node-decode", gpus: [0, 1], selected_gpus: [0, 1], followers: [{ node_uuid: "node-follower", node_name: "worker-b", gpus: [2] }] }] },
         { role: "prefill", tp: 1, desired: 1, ready: 1, units: [{ node_uuid: "node-prefill", gpus: [0] }] },
       ],
     },

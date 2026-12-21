@@ -54,7 +54,7 @@ await i18n.use(initReactI18next).init({
   defaultNS: "common", interpolation: { escapeValue: false },
 });
 const { cleanup, render, screen, waitFor, within, act } = await import("@testing-library/react");
-const { MemoryRouter, Route, Routes, useLocation } = await import("react-router-dom");
+const { Link, MemoryRouter, Route, Routes, useLocation } = await import("react-router-dom");
 const { default: userEvent } = await import("@testing-library/user-event");
 const { ConfigProvider, message } = await import("antd");
 const { api } = await import("../src/api.ts");
@@ -184,7 +184,7 @@ async function open(url: string) {
         {/* jsdom fires no transitionend, so a leaving dialog would never leave */}
         <ConfigProvider theme={{ token: { motion: false } }}>
           <Routes>
-            <Route path="/deploy" element={<DeployPage />} />
+            <Route path="/deploy" element={<><Link to="/deploy?edit=5&focus=gpu_indexes">Focus cards</Link><DeployPage /></>} />
             <Route path="*" element={<Probe />} />
           </Routes>
         </ConfigProvider>
@@ -208,6 +208,16 @@ async function loaded(url = "/deploy?edit=5") {
 const prefixPosition = (label = "Prefix caching") =>
   (screen.getAllByLabelText(label)[0].closest(".ant-select") as HTMLElement).querySelector(".ant-select-selection-item")?.textContent;
 
+test("following the GPU link on the mounted editor keeps unsaved edits", async () => {
+  const user = await loaded();
+  await user.clear(replicasInput());
+  await user.type(replicasInput(), "3");
+  await user.click(screen.getByRole("link", { name: "Focus cards" }));
+  const tab = await screen.findByRole("tab", { name: deployLocale.page.step.resource });
+  assert.equal(tab.getAttribute("aria-selected"), "true");
+  assert.equal(replicasInput().value, "3");
+});
+
 test("the GPU selection link opens the existing editor on its resource tab", async () => {
   await loaded("/deploy?edit=5&focus=gpu_indexes");
   const tab = await screen.findByRole("tab", { name: deployLocale.page.step.resource });
@@ -217,10 +227,10 @@ test("the GPU selection link opens the existing editor on its resource tab", asy
   assert.equal(calls.saves.length, 0);
 });
 
-test("the resource editor shows a plan pin and the edit preview and save keep its original field", async () => {
+test("the resource editor shows a plan pin and submits the same cards for preview and save", async () => {
   const original = draft();
-  const placement = { tp: 1, gpu_indexes: [0] };
-  draftAnswer = async () => ({ ...original, deployment: { ...original.deployment, placement } });
+  const placement = { tp: 1, gpus: [0] };
+  draftAnswer = async () => ({ ...original, gpu_selection: { indexes: [0], editable: true, cloneable: false }, deployment: { ...original.deployment, placement: { tp: 1, gpu_indexes: [0] } } });
   const user = await loaded("/deploy?edit=5&focus=gpu_indexes");
   const resources = await screen.findByRole("tabpanel", { name: deployLocale.page.step.resource });
   await within(resources).findByRole("combobox", { name: deployLocale.resource.gpuSelection });
@@ -239,7 +249,7 @@ test("the resource editor shows a plan pin and the edit preview and save keep it
 
 test("clone and modify does not turn a source deployment's plan pin into manual consent", async () => {
   const source = draft();
-  draftAnswer = async () => ({ ...source, deployment: { ...source.deployment, placement: { tp: 1, gpu_indexes: [0] } } });
+  draftAnswer = async () => ({ ...source, gpu_selection: { indexes: [0], editable: true, cloneable: false }, deployment: { ...source.deployment, placement: { tp: 1, gpu_indexes: [0] } } });
   await loaded("/deploy?from=5");
   await waitFor(() => assert.ok(calls.evaluate.length > 0));
   assert.deepEqual(calls.evaluate.at(-1)?.placement, { tp: 1 });

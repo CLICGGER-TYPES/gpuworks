@@ -205,7 +205,8 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 		return dto.DeploymentDraft{}, err
 	}
 	draft := dto.DeploymentDraft{
-		Deployment: req, Revision: revision, Locked: lockedFields(shape), TemplateParamKeys: templateKeys,
+		GPUSelection: deployment.GPUSelection(dep, reqs),
+		Deployment:   req, Revision: revision, Locked: lockedFields(shape), TemplateParamKeys: templateKeys,
 	}
 	// These keys are a form hint. Historical argument text must still open
 	// for correction if it cannot be parsed or its engine has no dictionary.

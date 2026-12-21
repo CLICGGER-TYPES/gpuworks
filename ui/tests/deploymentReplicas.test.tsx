@@ -263,13 +263,11 @@ test("matching node records share the target links, with counts preserved regard
 test("scheduling shows the configured GPU pool even when only one card is running", async () => {
   const dep = deployment({
     node_requirements: { "gpuworks.ai/node": ["node-a"] },
+    gpu_selection: { indexes: [0, 2], editable: true, cloneable: true },
     instances: [instance("inst-a", { node_uuid: "node-a", gpu_indexes: [0] })],
   });
   stub("deploymentsPage", async () => listPage([dep]));
   stub("deployment", async () => dep);
-  stub("deploymentDraft", async () => ({
-    revision: "saved", locked: [], deployment: { placement_mode: "manual", placement: { gpus: [0, 2] } },
-  }));
   await openDetail();
   const scheduling = screen.getByRole("heading", { name: locale.detail.schedulingInformation }).closest("section")!;
   await within(scheduling).findByText("Pinned to GPU 0, 2");

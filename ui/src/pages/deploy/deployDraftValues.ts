@@ -16,15 +16,6 @@ type Obj = Record<string, unknown>;
 const isObject = (value: unknown): value is Obj =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-// A confirmed plan can pin the same cards as an operator, but only gpus
-// records an explicit choice. Drafts omit empty card lists.
-export function draftGPUSelection(placement: unknown) {
-  if (!isObject(placement)) return;
-  const field = placement.gpus == null ? "gpu_indexes" : "gpus";
-  const indexes = placement[field];
-  if (Array.isArray(indexes)) return { field, indexes: indexes as number[] };
-}
-
 // requirementsToControls is the inverse of the payload's node requirements:
 // system labels to the hardware conditions ("key=value" picks), a node label
 // with one value to the label control, the node key to the pool of an
@@ -124,7 +115,8 @@ export function draftToFormValues(
   request: Obj,
   profile?: EngineProfile,
   modalities: string[] = [],
-  sources: Pick<DeploymentDraft, "template_param_keys" | "extra_arg_param_keys"> = {},
+  sources: Pick<DeploymentDraft, "template_param_keys" | "extra_arg_param_keys" | "gpu_selection"> = {},
+  cloning = false,
 ): Obj {
   const placement = isObject(request.placement) ? request.placement : {};
   const pd = isObject(placement.pd) ? placement.pd : undefined;
@@ -190,9 +182,13 @@ export function draftToFormValues(
   if (!pd) {
     if (placement.tp != null) values.tp = placement.tp;
     if (placement.pp != null) values.pp = placement.pp;
-    // An automatic draft names no GPUs: the scheduler picks them again.
-    const selection = draftGPUSelection(placement);
-    if (selection?.indexes.length && (multi || manual)) values.gpu_indexes = selection.indexes;
+    const selection = sources.gpu_selection;
+    if (selection) {
+      if (selection.indexes?.length && (!cloning || selection.cloneable)) values.gpu_indexes = selection.indexes;
+    } else if ((multi || manual) && Array.isArray(placement.gpus) && placement.gpus.length) {
+      // Compatibility with drafts from servers predating gpu_selection.
+      values.gpu_indexes = placement.gpus;
+    }
   }
   Object.assign(
     values,

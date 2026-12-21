@@ -56,8 +56,8 @@ export default function DeploymentPdPanel({ dep, onChanged }: { dep: Deployment;
         </Space>
         {pd.roles.map(({ role, units }) => units.map((unit, unitIndex) => [unit, ...(unit.followers ?? [])].map((rank, rankIndex) => (
           <div key={`${role}/${unitIndex}/${rankIndex}/${rank.node_uuid}`} className="flex flex-wrap items-center gap-2">
-            <span>{t("detail.placement.gpuSelection.rank", { role: t(`detail.pd.roleLabel.${role}`), unit: unitIndex + 1, rank: rankIndex })} · {rank.node_name || rank.node_uuid}</span>
-            <GPUSelectionText indexes={dep.placement_mode === "auto" ? [] : rank.gpus ?? []} />
+            <span>{t("detail.placement.gpuSelection.rank", { role: t(`detail.pd.roleLabel.${role}`), unit: unitIndex + 1, rank: rankIndex })}{(rank.node_name || rank.node_uuid) && ` · ${rank.node_name || rank.node_uuid}`}</span>
+            <GPUSelectionText indexes={rank.selected_gpus ?? []} />
           </div>
         ))))}
         {pd.roles.map(({ role, units }) => units.map((unit, index) => unit.placement_wait && (
