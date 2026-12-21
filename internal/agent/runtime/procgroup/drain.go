@@ -29,10 +29,7 @@ func DrainProcess(ctx context.Context, pid int, grace, killWait time.Duration) e
 	return drain(ctx, drainTarget{
 		what: fmt.Sprintf("process %d", pid),
 		send: func(sig syscall.Signal) error {
-			if err := syscall.Kill(pid, sig); err != nil && err != syscall.ESRCH {
-				return err
-			}
-			return nil
+			return liveSignaller.send(pid, sig)
 		},
 		present: func() bool { return Alive(pid) },
 		working: func() bool { return processStillWorking(pid) },
@@ -109,10 +106,9 @@ func drainGroup(ctx context.Context, pgid int, what string, grace, killWait time
 			// leader exits they are reparented to this subreaper and can no
 			// longer be traced back to the leader by ppid or TracerPid.
 			_ = discover(0)
-			var firstErr error
-			if err := syscall.Kill(-pgid, sig); err != nil && err != syscall.ESRCH {
-				firstErr = err
-			}
+			// send counts a group that is already gone as delivered, and signals
+			// as the group's owner when the agent itself may not (see signaller).
+			firstErr := liveSignaller.send(-pgid, sig)
 			if probe.signalMember != nil {
 				for _, m := range escaped {
 					if err := probe.signalMember(m, pgid, sig); err != nil && firstErr == nil {
