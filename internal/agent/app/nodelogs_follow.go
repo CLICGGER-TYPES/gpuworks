@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -43,8 +42,6 @@ const (
 	// nodeLogCursorMax bounds a saved cursor: journald's are about 150
 	// bytes of printable ASCII.
 	nodeLogCursorMax = 512
-	// endDetailMax bounds what is kept of a stream's standard error.
-	endDetailMax = 400
 )
 
 // nodeLogStreamEnd is how one node-log stream ended: the entries it carried
@@ -269,28 +266,6 @@ func (f *nodeLogFollower) ended(quick bool, detail string) time.Duration {
 			"code", nodeLogFollowBrokenCode, "restarts", f.quick, "next_follow_in", wait, "detail", detail)
 	}
 	return wait
-}
-
-// endDetail keeps the first endDetailMax bytes a command wrote to its
-// standard error.
-type endDetail struct {
-	mu  sync.Mutex
-	buf []byte
-}
-
-func (d *endDetail) Write(p []byte) (int, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if room := endDetailMax - len(d.buf); room > 0 {
-		d.buf = append(d.buf, p[:min(room, len(p))]...)
-	}
-	return len(p), nil
-}
-
-func (d *endDetail) String() string {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return strings.TrimSpace(string(d.buf))
 }
 
 // shipped is called after each batch a stream hands on. A stream that goes

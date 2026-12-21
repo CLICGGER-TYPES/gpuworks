@@ -29,3 +29,22 @@ func TestBuildRunArgsMountsNamedVolumes(t *testing.T) {
 		t.Fatal("docker driver does not claim named volumes")
 	}
 }
+
+func TestBuildRunArgsRendersTmpfsMounts(t *testing.T) {
+	args := buildRunArgs(runtime.WorkloadSpec{Name: "gpuworks-test", Image: "fake", Tmpfs: []runtime.TmpfsMount{
+		{Target: ""},
+		{Target: "   ", Options: "ro"},
+		{Target: "/var/log/hylog", Options: "rw,nosuid,nodev,mode=1777"},
+		{Target: "/run/scratch"},
+	}})
+	var got []string
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--tmpfs" {
+			got = append(got, args[i+1])
+		}
+	}
+	want := []string{"/var/log/hylog:rw,nosuid,nodev,mode=1777", "/run/scratch"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("docker --tmpfs values = %q, want %q (args %q)", got, want, args)
+	}
+}

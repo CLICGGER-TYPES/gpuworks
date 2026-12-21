@@ -97,9 +97,11 @@ func hygonInstanceDir(e *Engine, uuid string) string {
 }
 
 func (h hygonPartitionInjector) apply(e *Engine, ctx context.Context, ws *agentruntime.WorkloadSpec, spec proto.InstanceDesiredState) (bool, string) {
-	if e.driver == nil || e.driver.Name() != "docker" && e.driver.Name() != "udocker" {
+	backend, _ := accelerator.Lookup(accelerator.BackendHygonLogical)
+	if e.driver == nil || len(accelerator.RuntimeConstraint(backend, e.driver.Name())) > 0 {
 		return false, "Hygon dGPU requires the Docker or udocker runtime"
 	}
+	target := agentruntime.TargetOf(e.driver)
 	if e.prober == nil || accelerator.NormalizeVendor(e.prober.Vendor()) != accelerator.VendorHygon || len(spec.GPUIndexes) != 1 {
 		return false, "Hygon dGPU requires exactly one supported Hygon GPU per instance"
 	}
@@ -117,7 +119,6 @@ func (h hygonPartitionInjector) apply(e *Engine, ctx context.Context, ws *agentr
 			break
 		}
 	}
-	backend, _ := accelerator.Lookup(accelerator.BackendHygonLogical)
 	if selected == nil || !backend.Matches(selected.Vendor, selected.ArchID) || selected.PCIeBDF == "" {
 		return false, "selected GPU is not a supported Hygon Z100, K100AI or BW with a PCI address"
 	}
@@ -164,7 +165,7 @@ func (h hygonPartitionInjector) apply(e *Engine, ctx context.Context, ws *agentr
 		return false, err.Error()
 	}
 	instanceDir := hygonInstanceDir(e, spec.UUID)
-	if e.driver.Name() == "udocker" {
+	if target.View == agentruntime.ViewHost {
 		if err := prepareHygonUdockerParents(e.stateDir); err != nil {
 			return false, "prepare Hygon udocker state: " + err.Error()
 		}
@@ -247,7 +248,7 @@ func (h hygonPartitionInjector) apply(e *Engine, ctx context.Context, ws *agentr
 	_ = e.seedImageLoaderEnv(ctx, ws, accelerator.EnvLDLibraryPath)
 	snapshot := filepath.Join(instanceDir, filepath.Base(hostConfig))
 	var mounts []agentruntime.Mount
-	if e.driver.Name() == "udocker" {
+	if target.View == agentruntime.ViewHost {
 		mounts, err = hygonUdockerMounts(instanceDir, snapshot, data)
 		if err != nil {
 			return false, "prepare Hygon udocker view: " + err.Error()
@@ -274,8 +275,8 @@ func (h hygonPartitionInjector) apply(e *Engine, ctx context.Context, ws *agentr
 		ws.Mounts = append(ws.Mounts, agentruntime.Mount{Source: dtkDir, Target: "/opt/dtk", ReadOnly: true})
 		// HYHAL opens its log directory during HIP initialization. Keep probe
 		// logs ephemeral and writable when the container runs as a non-root UID.
-		if e.driver.Name() == "docker" {
-			ws.DockerArgs = append(ws.DockerArgs, "--tmpfs", "/var/log/hylog:rw,nosuid,nodev,mode=1777")
+		if target.View == agentruntime.ViewGranted {
+			ws.Tmpfs = append(ws.Tmpfs, agentruntime.TmpfsMount{Target: "/var/log/hylog", Options: "rw,nosuid,nodev,mode=1777"})
 		}
 	}
 	if ws.Env == nil {

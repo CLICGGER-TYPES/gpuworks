@@ -51,6 +51,13 @@ type DriverInfo struct {
 	// (ADR 0121). A driver that can also says, through ResourceLimitProber,
 	// whether this host's cgroups let it.
 	ResourceLimits bool
+	// HostRoot is the host's filesystem root as seen by an agent running under
+	// this driver (e.g. "/proc/1/root" for a Kubernetes DaemonSet pod sharing
+	// the host PID namespace), or "" when the agent runs directly on the host.
+	HostRoot string
+	// LegacyMountLayout reports whether the driver keeps its historical
+	// stateDir/catalog-assets host bind-mount root instead of stateDir/runtime-mounts.
+	LegacyMountLayout bool
 	// Note is appended to the driver's name in the log line that says
 	// automatic detection chose it.
 	Note string
@@ -69,7 +76,7 @@ var drivers = []DriverInfo{
 			return ""
 		},
 	},
-	{Name: DriverDocker, View: ViewGranted, HoldsImages: true, ResourceLimits: true},
+	{Name: DriverDocker, View: ViewGranted, HoldsImages: true, ResourceLimits: true, LegacyMountLayout: true},
 	{Name: DriverNerdctl, View: ViewGranted, HoldsImages: true, ResourceLimits: true, Note: "no docker daemon"},
 	{
 		// runveil is PRoot on Linux ptrace, which macOS lacks.
@@ -83,7 +90,7 @@ var drivers = []DriverInfo{
 	},
 	// Never detected automatically: an agent is a Kubernetes node's because
 	// it was deployed as one.
-	{Name: DriverKube, View: ViewGranted, ResourceLimits: true},
+	{Name: DriverKube, View: ViewGranted, ResourceLimits: true, HostRoot: "/proc/1/root"},
 }
 
 // Drivers lists every runtime driver. Automatic detection tries them in
@@ -126,6 +133,38 @@ type DeviceViewer interface {
 // taken to own the store of the runtime whose name it reports.
 type ImageStoreRooter interface {
 	ImageStoreRoot() string
+}
+
+// HostRooter is a stand-in driver saying where it sees the host's root
+// filesystem, "" for the host itself. A registered driver's root is its
+// entry's.
+type HostRooter interface {
+	HostRoot() string
+}
+
+// DriverInfoOf returns the registered DriverInfo for d, or the zero value
+// when d is nil or unregistered.
+func DriverInfoOf(d Driver) DriverInfo {
+	if d == nil {
+		return DriverInfo{}
+	}
+	info, _ := DriverNamed(d.Name())
+	return info
+}
+
+// HostRootOf returns the host filesystem root as seen by an agent using d,
+// or "" when d is nil or runs directly on the host.
+func HostRootOf(d Driver) string {
+	if d == nil {
+		return ""
+	}
+	if root := DriverInfoOf(d).HostRoot; root != "" {
+		return root
+	}
+	if hr, ok := d.(HostRooter); ok {
+		return hr.HostRoot()
+	}
+	return ""
 }
 
 // TargetOf is the target a driver is; the zero Target for no driver.

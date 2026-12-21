@@ -49,7 +49,7 @@ func newRuntimeMountManager(stateDir string, driver agentruntime.Driver) *Runtim
 	manager := &RuntimeMountManager{stateDir: filepath.Clean(stateDir), driver: driver}
 	root := strings.TrimSpace(os.Getenv(runtimeMountRootEnv))
 	if root == "" {
-		if driver != nil && driver.Name() == "docker" {
+		if agentruntime.DriverInfoOf(driver).LegacyMountLayout {
 			manager.legacy = true
 			root = stateDir
 		} else {

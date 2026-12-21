@@ -126,6 +126,7 @@ func cloneWorkloadSpec(spec runtime.WorkloadSpec) runtime.WorkloadSpec {
 		clone.Env[k] = v
 	}
 	clone.Mounts = append([]runtime.Mount(nil), spec.Mounts...)
+	clone.Tmpfs = append([]runtime.TmpfsMount(nil), spec.Tmpfs...)
 	clone.Ports = append([]int(nil), spec.Ports...)
 	return clone
 }

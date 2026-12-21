@@ -274,6 +274,35 @@ func instancePod(spec runtime.WorkloadSpec, o podOptions) (kubeapi.Pod, error) {
 		volumes = append(volumes, kubeapi.Volume{Name: name, HostPath: &kubeapi.HostPath{Path: m.Source}})
 		c.VolumeMounts = append(c.VolumeMounts, kubeapi.VolumeMount{Name: name, MountPath: m.Target, ReadOnly: m.ReadOnly})
 	}
+	tmpfsIdx := 0
+	for _, tm := range spec.Tmpfs {
+		target := strings.TrimSpace(tm.Target)
+		if target == "" {
+			continue
+		}
+		name := fmt.Sprintf("tmpfs%d", tmpfsIdx)
+		tmpfsIdx++
+		emptyDir := &kubeapi.EmptyDir{Medium: "Memory"}
+		readOnly := false
+		for _, opt := range strings.Split(tm.Options, ",") {
+			opt = strings.TrimSpace(opt)
+			switch {
+			case opt == "ro":
+				readOnly = true
+			case opt == "rw":
+				readOnly = false
+			case strings.HasPrefix(opt, "size="):
+				sizeVal := strings.TrimSpace(strings.TrimPrefix(opt, "size="))
+				n, err := parseDockerBytes(sizeVal)
+				if err != nil {
+					return kubeapi.Pod{}, fmt.Errorf("tmpfs mount %s option %s: %w", target, opt, err)
+				}
+				emptyDir.SizeLimit = strconv.FormatInt(n, 10)
+			}
+		}
+		volumes = append(volumes, kubeapi.Volume{Name: name, EmptyDir: emptyDir})
+		c.VolumeMounts = append(c.VolumeMounts, kubeapi.VolumeMount{Name: name, MountPath: target, ReadOnly: readOnly})
+	}
 	shm := spec.ShmBytes
 	if tr.ShmBytes > 0 {
 		shm = tr.ShmBytes

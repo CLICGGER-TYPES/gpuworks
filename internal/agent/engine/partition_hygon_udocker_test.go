@@ -89,6 +89,9 @@ func assertHygonUdockerView(t *testing.T, ws *agentruntime.WorkloadSpec, instanc
 			t.Fatalf("udocker cannot prepare logs through Docker args: %v", ws.DockerArgs)
 		}
 	}
+	if len(ws.Tmpfs) != 0 {
+		t.Fatalf("udocker uses a bind-mounted sticky log directory, not tmpfs: %+v", ws.Tmpfs)
+	}
 }
 
 func TestHygonUdockerUsesIndependentViewsLogsAndOwnedCleanup(t *testing.T) {

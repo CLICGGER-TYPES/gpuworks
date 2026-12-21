@@ -1300,8 +1300,9 @@ grep -rnE '(==|!=) *("(docker|nerdctl|udocker|kube|host)"|(agent)?runtime\.Drive
   internal/agent/gpu internal/agent/engine --include='*.go' | grep -v '_test\.go' | grep -c .
 ```
 
-排除：`*_test.go`。同时匹配字符串字面量与三组名字常量（`proto.RuntimeDriver*`、`runtime.Driver*`、`accelerator.Runtime*`），写法包括 `==`、`!=`（名字在哪一边都算）、`case`（一行里任何位置）、`EqualFold` 与 `Contains`。剩下的在 dGPU 注入器（`engine/partition_hygon.go`、
-`partition_ascend.go`）与 `engine/engine.go`、`engine/runtime_mounts.go`。
+排除：`*_test.go`。同时匹配字符串字面量与三组名字常量（`proto.RuntimeDriver*`、`runtime.Driver*`、`accelerator.Runtime*`），写法包括 `==`、`!=`（名字在哪一边都算）、`case`（一行里任何位置）、`EqualFold` 与 `Contains`。
+
+- 收紧 7→0（2026-12-21）：`engine.go` 的 `hostRootFor` 改读 `runtime.HostRootOf`（由 `DriverInfo.HostRoot` 与 `HostRooter` 提供），`runtime_mounts.go` 改读 `runtime.DriverInfoOf(driver).LegacyMountLayout`，`partition_ascend.go` 的 `canMountAscendUsageLedger` 改按 `runtime.TargetOf(driver).View` 判断，`partition_hygon.go` 的运行时准入改调 `accelerator.RuntimeConstraint`、主机视图/探针 tmpfs 分支改按 `runtime.TargetOf(driver).View` 判断。
 
 ### agent_container_option_literals（初值 1）
 
@@ -1314,7 +1315,9 @@ grep -rnE '"--(device|gpus|runtime|group-add|tmpfs)"' internal/agent/gpu interna
   | grep -v '_test\.go' | grep -c .
 ```
 
-排除：`*_test.go`。剩下的一处是海光 dGPU 后端的 `--tmpfs`（`engine/partition_hygon.go`）。
+排除：`*_test.go`。
+
+- 收紧 1→0（2026-12-21）：`runtime.WorkloadSpec` 新增类型化字段 `Tmpfs []TmpfsMount`（docker/nerdctl 渲染为 `--tmpfs`，kube 渲染为内存 `EmptyDir`），`engine/partition_hygon.go` 改写类型化 `TmpfsMount` 而不再拼接 `--tmpfs` 字面量。
 
 ### vendor_name_files_outside_definitions（初值 39）
 
@@ -1346,15 +1349,19 @@ grep -rhE '^func is[A-Z][A-Za-z0-9]*Spec\(' internal/agent/runtime/udocker --inc
 
 排除：`*_test.go`。
 
+- 收紧 6→0（2026-12-21）：旧版无 `DeviceGrant.Vendor` 落盘记录的环境变量/设备路径厂商推断统一收进 `internal/accelerator.InferLegacyWorkloadVendor`；`udocker` 删除全部六个 `is*Spec` 推断函数，只通过 `workloadVendor` 读取 `Grant.Vendor` 或委托给 `accelerator`。
+
 ### agent_direct_exec（初值 5）
 
-意图：agent 绕过 `runtime.Driver` 直接 `exec`（计划 B9）。目标 ≤ 1（doctor 的可注入 runner）。
+意图：agent 绕过 `runtime.Driver` 直接 `exec`（计划 B9）。`internal/agent/app` 不直接起子进程，宿主机与容器子进程统一委托给专门的适配包（`runtime/*`、`gpu`、`journald`）。目标 0。
 
 ```sh
 grep -rn 'exec\.Command' internal/agent/app --include='*.go' | grep -v '_test\.go' | grep -c .
 ```
 
 排除：`*_test.go`。注意匹配的是 `exec.Command` 前缀，`exec.CommandContext` 一并计入。
+
+- 收紧 3→0（2026-12-21）：`doctorDetectedRuntime` 的 nerdctl 探测改走 `nerdctl.New().Detect`，`doctor.go` 的 `checkDoctorCmdLookPath`/`checkDoctorCmdRun` 与 `doctor_nvidia.go` 的 `runDiagnostic` 统一改走 `gpu.LookHostCLI`/`gpu.HostCommand`，`nodelogs.go` 的 `journalctl` 进程适配器抽离至独立叶子包 `internal/agent/journald`。
 
 ### bare_time_now_ctrl_hub（初值 14）
 

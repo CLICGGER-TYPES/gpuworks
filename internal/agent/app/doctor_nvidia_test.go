@@ -184,6 +184,25 @@ func TestRunPythonDiagnosticUsesTheHostCommandBuilder(t *testing.T) {
 	}
 }
 
+func TestRunDiagnosticUsesTheHostCommandBuilder(t *testing.T) {
+	var gotName string
+	var gotArgs []string
+	old := diagnosticCommand
+	diagnosticCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		gotName, gotArgs = name, args
+		return exec.CommandContext(ctx, "sh", "-c", "printf 'fabric_manager=active\\n'")
+	}
+	t.Cleanup(func() { diagnosticCommand = old })
+
+	got := runDiagnostic(context.Background(), "sh", "-lc", "echo hi")
+	if gotName != "sh" || len(gotArgs) != 2 || gotArgs[0] != "-lc" || gotArgs[1] != "echo hi" {
+		t.Fatalf("diagnosticCommand called with %q %v, want sh -lc <script>", gotName, gotArgs)
+	}
+	if got != "fabric_manager=active" {
+		t.Fatalf("runDiagnostic = %q, want fabric_manager=active", got)
+	}
+}
+
 // TestRunPythonFileDiagnosticChoosesItsDirectory: the NCCL check's script
 // file goes under the state directory when CLIs run on the host (the same
 // path there as in the agent's own container, which os.TempDir() is not),
