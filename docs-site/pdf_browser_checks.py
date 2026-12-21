@@ -134,6 +134,45 @@ class PDFBrowserTest(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "(decoded|decode|EncodingError)"):
             self.prepare()
 
+    def test_leaked_template_map_fails_prepare(self):
+        self.load(handbook("zh", 'map[book:&lt;p&gt;leaked&lt;/p&gt; plain:&lt;p&gt;leaked&lt;/p&gt;]'))
+        with self.assertRaisesRegex(Exception, "Unrendered template map"):
+            self.prepare()
+
+    def test_article_without_rendered_body_elements_fails_prepare(self):
+        broken = handbook("zh").replace(
+            '<article id="last" data-page-path="/docs/reference/end/">\n'
+            '<h1>末章完成 Final chapter</h1><h2 id="settings">More settings</h2><p id="fn:1">second footnote</p>\n'
+            f'<h2 id="{LONG_ANCHOR}" data-test="long-anchor-target">详细参数 Detailed parameters</h2>\n'
+            '<p>中文字符完整保留。This paragraph must be searchable in the generated PDF.</p></article>',
+            '<article id="last" data-page-path="/docs/reference/end/"><h1>末章完成 Final chapter</h1>Plain unrendered text</article>',
+        )
+        self.load(broken)
+        with self.assertRaisesRegex(Exception, "no rendered body elements"):
+            self.prepare()
+
+    def test_escaped_html_markup_in_article_text_fails_prepare(self):
+        self.load(handbook("zh", '<p>Escaped &lt;p&gt;body&lt;/p&gt; outside code</p>'))
+        with self.assertRaisesRegex(Exception, "Escaped HTML markup"):
+            self.prepare()
+
+    def test_html_markup_inside_code_block_is_allowed(self):
+        self.load(handbook("zh", '<pre><code>&lt;div class="example"&gt;&lt;p&gt;ok&lt;/p&gt;&lt;/div&gt;</code></pre>'))
+        result = self.prepare()
+        self.assertEqual(result["articles"], 2)
+
+    def test_validate_pdf_rejects_leaked_template_map_in_rendered_pdf(self):
+        source = handbook("zh", '<pre><code>map[book:&lt;p&gt;leaked&lt;/p&gt;]</code></pre>')
+        self.load(source)
+        self.page.evaluate(
+            "({v, c}) => { document.querySelector('[data-handbook-version]').textContent = v; document.querySelector('[data-handbook-commit]').textContent = c; }",
+            {"v": VERSION, "c": COMMIT},
+        )
+        pdf_path = self.root / "leaked.pdf"
+        self.page.pdf(path=str(pdf_path), format="A4")
+        with self.assertRaisesRegex(ValueError, "leaked template map output"):
+            export_pdf.validate_pdf(pdf_path, "zh", VERSION, COMMIT, "末章完成 Final chapter")
+
     def test_missing_diagram_renderer_fails_instead_of_leaving_source_code(self):
         self.load(handbook("zh", '<pre class="td-mermaid-source">graph LR; A --&gt; B</pre>'))
         with self.assertRaisesRegex(Exception, "Mermaid renderer is unavailable"):
