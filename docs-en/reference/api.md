@@ -1009,7 +1009,7 @@ For the format and import rules, see [Image Catalog and Inference Image Families
 | GET | `/api/v1/inference-templates/export` | Download a package for `model_id` with its documentation, assets and component metadata. Supply both `spec_source` and `spec_name` to select one spec. They are required if two specs share a name. | JWT(admin) |
 | GET | `/api/v1/inference-templates/export/{digest}` | Export an executable template package by content digest | JWT(admin) |
 | GET | `/api/v1/inference-templates/model/*` | Get template details by model path. `can_delete` indicates whether the caller may request whole-template deletion. References are checked at deletion time. | JWT |
-| GET | `/api/v1/inference-templates/yaml?model_id=…` | Get flat YAML for the template editor: the server writes it using the same catalog types as import. Add `spec_source=user` (or `upstream`) to retain only specs from that source; `readme_*` fields are written only when all specs are listed or the template itself belongs to the user. Saving it unchanged (`import?overwrite=true`) preserves all fields | JWT |
+| GET | `/api/v1/inference-templates/yaml?model_id=…` | Return flat YAML in the import format. The editor can pass `spec_source=user` or `upstream` to read all specs from one source and save them unchanged without losing fields. A detail preview passes both `spec_source` and `spec_name` to request just one spec. The response includes `readme_*` fields only when the source is omitted or the template belongs to the user. | JWT |
 | GET | `/api/v1/inference-templates/schema` | Get the dictionary for the flat YAML editor: field completion, hover descriptions, and constraints for initial client-side validation (authoritative validation still occurs at import); optional `spec.gpus.arch_id` must be nonblank and matches the reported architecture ID exactly, ignoring case (missing IDs do not match) | JWT |
 | POST | `/api/v1/inference-templates/clone` | Clone the template at `source_model_id` into editable user specs. Supply both `spec_source` and `spec_name` to copy a single spec. When built-in and user specs share a name, omitting the selection returns 409 | JWT(admin) |
 | POST | `/api/v1/inference-templates/evaluate` | Check flat YAML or a catalog package without writing data; accepts the same request as `import` and supports `?overwrite=true`. Returns 200 `{valid, errors, warnings}`; for check scope and results, see [Pre-Import Checks](#导入前检查) | JWT(admin) |
@@ -3523,7 +3523,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: c1e8628a856a28542fe0626819b0bb550b692b73e90d1000414acd223f1a5b5c ### Catalog Import Results -->
 
-<!-- translation-source-sha256: af4a0e45802819579673e22b4cfc6fa8ae963cc821783220d65f6d8268a31b8e ## Inference Templates (Inference Catalog/Templates) -->
+<!-- translation-source-sha256: b18ad2e68a24addd72a418d9fbbe19b2ef5ac31d66ef6739c2ba924848b9b706 ## Inference Templates (Inference Catalog/Templates) -->
 
 <!-- translation-source-sha256: a80023682c96c4e46f080c64c800954d292aa8dda64d579f64fc4466f0c154d8 ### Offline Preview of Signed Marketplace Templates -->
 

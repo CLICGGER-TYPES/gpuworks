@@ -55,10 +55,12 @@ export const inferenceTemplatesApi = {
     ),
   // The flat YAML the template editor shows. The server writes it from the
   // types the import endpoint reads, so saving it unchanged is lossless;
-  // specSource keeps only the specs of that source.
-  inferenceTemplateYAML: (modelID: string, specSource?: string) =>
+  // Only the preview selects one spec. Editing still reads the whole source.
+  inferenceTemplateYAML: (modelID: string, specSource?: string, specName?: string) =>
     getText(
-      `/api/v1/inference-templates/yaml?${new URLSearchParams({ model_id: modelID, ...(specSource ? { spec_source: specSource } : {}) })}`,
+      `/api/v1/inference-templates/yaml?${new URLSearchParams({
+        model_id: modelID, ...(specSource ? { spec_source: specSource } : {}), ...(specName ? { spec_name: specName } : {}),
+      })}`,
     ),
   inferenceTemplateChips: () =>
     getJSON<List<InferenceTemplateChip>>("/api/v1/inference-templates/chips"),

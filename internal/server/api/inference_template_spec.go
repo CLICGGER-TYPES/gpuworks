@@ -18,7 +18,8 @@ func (a *apiHandlers) inferenceTemplateSchema(w http.ResponseWriter, _ *http.Req
 }
 
 // inferenceTemplateYAML answers GET /inference-templates/yaml?model_id=…
-// [&spec_source=user|upstream]: the flat YAML the template editor shows. The
+// [&spec_source=user|upstream[&spec_name=…]]: a detail preview requests a
+// single spec. The editor omits spec_name to retain all editable specs. The
 // server writes it from the catalog types the import endpoint decodes
 // (inferencecatalog.EditableYAML), so saving it back unchanged is lossless.
 // model_id is a query parameter because its slashes do not fit a path segment.
@@ -45,6 +46,12 @@ func (a *apiHandlers) inferenceTemplateYAML(w http.ResponseWriter, r *http.Reque
 	if specSource == "" && includesCommunity(model) {
 		writeErr(w, http.StatusConflict, refusalManaged())
 		return
+	}
+	if name := strings.TrimSpace(r.URL.Query().Get("spec_name")); name != "" {
+		if status, err := selectPortableSpecs(model, specSource, name); err != nil {
+			writeErr(w, status, err)
+			return
+		}
 	}
 	data, err := inferencecatalog.EditableYAML(*model, specSource)
 	if err != nil {
