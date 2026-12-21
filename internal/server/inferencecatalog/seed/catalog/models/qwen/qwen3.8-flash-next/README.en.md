@@ -234,7 +234,7 @@ The host driver must support DTK 26.10. All three four-DCU profiles use Hygon vL
 
 The TP4 W4A8 profile keeps PLE embeddings in device memory and disables CPU prefetch. The other two four-DCU profiles offload PLE embeddings to the CPU and set unlimited memlock in the container. Check that the NUMA nodes serving the DCUs have enough free host RAM for pinned allocations before startup.
 
-Each engine schedules up to 16384 tokens and 64 sequences per step. The recipes leave `--max-model-len` unset. The usable context depends on the model configuration and KV cache capacity.
+For the W4A8 DP4 + EP4 and W8A8 TP4 profiles, each engine schedules up to 16384 tokens and 64 sequences per step. These two recipes leave `--max-model-len` unset. The usable context depends on the model configuration and KV cache capacity.
 
 ### Four-DCU W4A8 results
 

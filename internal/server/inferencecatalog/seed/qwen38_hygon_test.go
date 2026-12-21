@@ -66,6 +66,9 @@ func TestQwen38HygonProfilesRenderForTheirTarget(t *testing.T) {
 			if err != nil || resolved.Reason != "" || resolved.Variables["TP_SIZE"] != int64(tc.tp) || resolved.Variables["GPU_COUNT"] != int64(tc.cards) {
 				t.Fatalf("supported topology: %+v, %v", resolved, err)
 			}
+			if tc.name == "w4a8-vllm-hygon-k100ai-tp4-ep4" && resolved.GPUMemoryMiBPerDevice != 61440 {
+				t.Fatalf("W4A8 TP4 per-card admission = %d MiB, want 61440", resolved.GPUMemoryMiBPerDevice)
+			}
 			for _, unsupported := range []placement.GPU{
 				{Count: tc.cards / 2, NNodes: 1, MinMemoryGiB: tc.gib},
 				{Count: tc.cards * 2, NNodes: 1, MinMemoryGiB: tc.gib},
