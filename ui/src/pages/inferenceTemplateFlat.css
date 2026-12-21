@@ -178,7 +178,7 @@
 
 .template-yaml-editor {
   flex: 1;
-  min-height: 320px;
+  min-height: 120px;
   font: 12.5px/1.7 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   tab-size: 2;
   white-space: pre;
@@ -188,7 +188,7 @@
 
 .template-yaml-codemirror {
   flex: 1;
-  min-height: 320px;
+  min-height: 120px;
   display: flex;
   flex-direction: column;
   overflow: hidden;

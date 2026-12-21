@@ -9,6 +9,7 @@ import SaveIcon from "@hugeicons/core-free-icons/FloppyDiskIcon";
 import { createHugeIcon } from "../lib/huge-icon";
 import { useIcon } from "../lib/icon-context";
 import CopyButton from "../components/CopyButton";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { Textarea } from "../components/ui/textarea";
 import { Notice } from "../ui-kit/Notice";
 import { Segmented } from "../ui-kit/Segmented";
@@ -345,27 +346,36 @@ export default function InferenceTemplateDetailPage() {
       extra={model.can_export && drawerSpec && <TemplateExportButton model={model} spec={drawerSpec} />} onClose={() => { previewRequest.current += 1; setDrawerSpec(undefined); }}>
       {drawerSpec && <TemplateSpecDetails model={model} spec={drawerSpec} preview={preview} loading={previewLoading} />}
     </SideDrawer>
-    <SideDrawer open={editing} width={860} title={t("flat.editYAML")} onClose={closeEditor}
-      className="[&_.detail-body]:flex [&_.detail-body]:flex-col [&_.detail-body]:pb-4" extra={<>
-        <Button variant="secondary" leadingIcon={ConsoleIcon.refresh} disabled={yamlState !== "ready" || yaml === savedYAML} onClick={resetEditor}>{t("editor.reset")}</Button>
-        <Button variant="primary" leadingIcon={Save} loading={saving} disabled={yamlState !== "ready"} onClick={save}>{t("flat.save")}</Button>
-      </>}>
-      {yamlState === "loading" && <div className="template-detail-loading" role="status" aria-label={t("page.loading")}><Loading size={16} className="motion-safe:animate-spin text-fg-brand" /></div>}
-      {yamlState === "failed" && <Notice tone="danger" role="alert" title={t("editor.loadFailed", { detail: yamlFailure })} action={<Button variant="secondary" onClick={() => setYAMLState("idle")}>{t("flat.retry")}</Button>} />}
-      {yamlState === "ready" && <EditorBoundary fallback={<EditorTextArea ariaLabel={t("flat.editYAML")} value={yaml} onChange={setYAML} errorFocus={errorFocus} />}>
-        <Suspense fallback={<EditorTextArea ariaLabel={t("flat.editYAML")} value={yaml} onChange={setYAML} />}>
-          {codeMirrorSupported
-            ? <LazyYamlEditor value={yaml} onChange={setYAML} schema={editorSchema} ariaLabel={t("flat.editYAML")} errorFocus={errorFocus} />
-            : <EditorTextArea ariaLabel={t("flat.editYAML")} value={yaml} onChange={setYAML} errorFocus={errorFocus} />}
-        </Suspense>
-      </EditorBoundary>}
-      {editError && <Notice className="mt-3 shrink-0" tone="danger" role="alert" title={t("editor.saveFailed")}>
-        <div className="flex items-baseline gap-2">
-          {editError.line && <Button variant="link" onClick={() => focusErrorLine(editError.line!)}>{t("editor.line", { line: editError.line })}</Button>}
-          <span className="break-words">{editError.message}</span>
-        </div>
-      </Notice>}
-    </SideDrawer>
+    <Dialog open={editing} onOpenChange={(open, details) => {
+      if (open) return;
+      if (saving) { details.cancel(); return; }
+      closeEditor();
+    }}>
+      <DialogContent className="flex h-[min(82dvh,860px)] max-w-[960px] flex-col overflow-y-auto" closeButtonLabel={tCommon("actions.close")} closeButtonDisabled={saving}>
+        <DialogHeader className="shrink-0 pr-8">
+          <DialogTitle>{t("flat.editYAML")}</DialogTitle>
+        </DialogHeader>
+        {yamlState === "loading" && <div className="template-detail-loading" role="status" aria-label={t("page.loading")}><Loading size={16} className="motion-safe:animate-spin text-fg-brand" /></div>}
+        {yamlState === "failed" && <Notice tone="danger" role="alert" title={t("editor.loadFailed", { detail: yamlFailure })} action={<Button variant="secondary" onClick={() => setYAMLState("idle")}>{t("flat.retry")}</Button>} />}
+        {yamlState === "ready" && <EditorBoundary fallback={<EditorTextArea ariaLabel={t("flat.editYAML")} value={yaml} onChange={setYAML} errorFocus={errorFocus} />}>
+          <Suspense fallback={<EditorTextArea ariaLabel={t("flat.editYAML")} value={yaml} onChange={setYAML} />}>
+            {codeMirrorSupported
+              ? <LazyYamlEditor value={yaml} onChange={setYAML} schema={editorSchema} ariaLabel={t("flat.editYAML")} errorFocus={errorFocus} />
+              : <EditorTextArea ariaLabel={t("flat.editYAML")} value={yaml} onChange={setYAML} errorFocus={errorFocus} />}
+          </Suspense>
+        </EditorBoundary>}
+        {editError && <Notice className="mt-3 shrink-0" tone="danger" role="alert" title={t("editor.saveFailed")}>
+          <div className="flex items-baseline gap-2">
+            {editError.line && <Button variant="link" onClick={() => focusErrorLine(editError.line!)}>{t("editor.line", { line: editError.line })}</Button>}
+            <span className="break-words">{editError.message}</span>
+          </div>
+        </Notice>}
+        <DialogFooter className="mt-4 shrink-0 flex-wrap">
+          <Button variant="secondary" leadingIcon={ConsoleIcon.refresh} disabled={saving || yamlState !== "ready" || yaml === savedYAML} onClick={resetEditor}>{t("editor.reset")}</Button>
+          <Button variant="primary" leadingIcon={Save} loading={saving} disabled={yamlState !== "ready"} onClick={save}>{t("flat.save")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>;
 }
 

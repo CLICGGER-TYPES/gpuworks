@@ -292,6 +292,25 @@ test("members browse the cluster index without a preview or manage actions and u
   assert.equal(preview.mock.callCount(), 0);
 });
 
+test("switching tenants reloads the market and discards the previous chip inventory", async t => {
+  const plans = t.mock.method(api.community, "plans", async () => ({ ...list([]), last_verified_at: null }));
+  t.mock.method(api, "inferenceTemplateChips", async () => list([]));
+  const detected = t.mock.method(api, "detectedInferenceTemplateChips", async () => list([]));
+  detected.mock.mockImplementationOnce(async () => list([{ vendor: "nvidia", name: "NVIDIA H20", display_name: "H20" }]));
+  const page = (id: number) => <I18nextProvider i18n={i18n}>
+    <SessionUserContext.Provider value={{ id: 1, username: "test", role: "user", template_market_online: true,
+      tenant: { id, slug: `team-${id}`, name: `Team ${id}`, sign_in_path: `/team-${id}` } }}>
+      <MemoryRouter initialEntries={["/inference-templates?view=market"]}><InferenceTemplatesPage /></MemoryRouter>
+    </SessionUserContext.Provider>
+  </I18nextProvider>;
+  const { rerender } = render(page(1));
+  await screen.findByRole("button", { name: "H20" });
+  rerender(page(2));
+  await waitFor(() => assert.equal(detected.mock.callCount(), 2));
+  assert.equal(screen.queryByRole("button", { name: "H20" }), null);
+  assert.equal(plans.mock.callCount(), 2);
+});
+
 test("market loading and errors do not look like a verified empty index, and retry stays local", async t => {
   let reject!: (error: Error) => void;
   const pending = new Promise<never>((_, fail) => { reject = fail; });
@@ -323,6 +342,88 @@ test("a disabled market link opens local copies and offline import without loadi
   assert.equal(screen.queryByRole("tab", { name: "Marketplace" }), null);
   assert.equal(screen.getByRole("tab", { name: "My Templates" }).getAttribute("aria-selected"), "true");
   assert.equal(plans.mock.callCount(), 0);
+});
+
+test("personal templates show the model organization beside the title and recover from a missing logo", async () => {
+  const personal = { ...upstreamModel, source: "user", display_title: "My copy", specs: [{ ...h100Spec, source: "user" }] };
+  api.inferenceTemplates = (async () => list([personal])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([])) as never;
+  api.inferenceTemplateChips = (async () => list([])) as never;
+  renderList("mine");
+  const link = await screen.findByRole("link", { name: "My copy" });
+  const cell = link.closest("td")!;
+  assert.ok(cell.closest('[data-slot="data-table"]'));
+  assert.ok(screen.getByText("Page 1 of 1").closest('[data-slot="data-table-pagination"]'));
+  const logo = cell.querySelector("img")!;
+  assert.equal(logo.getAttribute("src"), "/model-org-icons/deepseek-ai.webp");
+  assert.equal(logo.alt, "");
+  fireEvent.error(logo);
+  assert.equal(cell.querySelector("img"), null);
+  assert.equal(cell.querySelector(".template-organization-fallback")?.textContent, "DE");
+  assert.equal(within(cell).getByRole("link", { name: "My copy" }), link);
+});
+
+test("My Templates keeps actions in details and opens only multiple related services in a popover", async t => {
+  const models = [1, 2, 3].map(id => ({
+    ...upstreamModel, id, model_id: "qwen/model-" + id, display_title: "Model " + id,
+    source: "user", can_export: true, specs: [{ ...h100Spec, source: "user" }],
+  }));
+  const service = { template_spec_name: h100Spec.name, template_spec_source: "user", replicas: 2, ready_replicas: 1 };
+  t.mock.method(api, "inferenceTemplates", async () => list(models));
+  t.mock.method(api, "detectedInferenceTemplateChips", async () => list([]));
+  t.mock.method(api, "inferenceTemplateChips", async () => list([]));
+  t.mock.method(api, "deployments", async () => list([
+    { ...service, template_id: 1, id: 10, name: "Different spec", template_spec_source: "community" },
+    { ...service, template_id: 2, id: 20, name: "Single service" },
+    { ...service, template_id: 3, id: 30, name: "Service A" },
+    { ...service, template_id: 3, id: 31, name: "Service B", ready_replicas: 2 },
+  ]));
+  renderList("mine");
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole("button", { name: "View 2 related services" });
+  const table = screen.getByRole("table");
+  assert.equal(table.querySelector("details"), null);
+  assert.equal(table.querySelectorAll("th").length, 6);
+  assert.equal(within(table).queryByRole("button", { name: "Export" }), null);
+  const empty = screen.getByRole("link", { name: "Model 1" }).closest("tr")!;
+  assert.equal(empty.lastElementChild?.textContent, "0");
+  assert.equal(screen.getByRole("link", { name: "Single service" }).getAttribute("href"), "/deployments?deployment=20");
+  assert.equal(screen.queryByText("Service A"), null);
+  await user.click(trigger);
+  const popup = within(await screen.findByRole("dialog", { name: "Services" }));
+  assert.equal(popup.getByRole("link", { name: "Service A" }).getAttribute("href"), "/deployments?deployment=30");
+  assert.equal(popup.getByRole("link", { name: "Service B" }).getAttribute("href"), "/deployments?deployment=31");
+  assert.ok(popup.getByText("2/2 ready"));
+  await user.keyboard("{Escape}");
+  await waitFor(() => assert.equal(screen.queryByText("Service A"), null));
+});
+
+test("My Templates opens filters and keeps source and search together in the table toolbar", async () => {
+  const personal = { ...upstreamModel, source: "user", specs: [{ ...h100Spec, source: "user" }] };
+  api.inferenceTemplates = (async () => list([personal])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([])) as never;
+  api.inferenceTemplateChips = (async () => list([])) as never;
+  renderList("mine", true);
+  const user = userEvent.setup();
+  await screen.findByRole("link", { name: "DeepSeek Model" });
+  const toggle = () => screen.getByRole("button", { name: "Filters", exact: true });
+  assert.equal(toggle().getAttribute("aria-expanded"), "true");
+  const source = screen.getByRole("group", { name: "Plan source" });
+  const search = screen.getByRole("textbox", { name: "Search models or weight repositories" });
+  assert.ok(source.closest(".resource-table-toolbar-left")?.contains(search));
+  assert.equal(screen.queryByText("Templates (1)"), null);
+  await user.click(within(source).getByRole("button", { name: "Imported" }));
+  assert.equal(screen.queryByRole("link", { name: "DeepSeek Model" }), null);
+  await user.click(within(source).getByRole("button", { name: "Created by me" }));
+  await user.type(search, "Deep");
+  await user.click(toggle());
+  await user.click(screen.getByRole("tab", { name: "Built-in Catalog" }));
+  assert.equal(toggle().getAttribute("aria-expanded"), "true");
+  await user.click(screen.getByRole("tab", { name: "My Templates" }));
+  await screen.findByRole("link", { name: "DeepSeek Model" });
+  assert.equal(toggle().getAttribute("aria-expanded"), "false");
+  assert.equal(screen.getByRole("button", { name: "Created by me" }).getAttribute("aria-pressed"), "true");
+  assert.ok(screen.getByDisplayValue("Deep"));
 });
 
 test("personal and built-in tabs isolate specs of a shared model and retain their own filters", async () => {
@@ -971,6 +1072,9 @@ test("editor confirms before discarding unsaved changes and reset restores the s
   api.detectedInferenceTemplateChips = (async () => list([])) as never;
   renderDetail("/inference-templates/custom/model?edit=1");
   const editor = (await screen.findByRole("textbox", { name: "Edit flat YAML" })) as HTMLTextAreaElement;
+  const dialog = screen.getByRole("dialog", { name: "Edit flat YAML" });
+  assert.equal(dialog.getAttribute("data-placement"), "center");
+  assert.ok(dialog.contains(editor));
   const baseline = editor.value;
   const user = userEvent.setup();
   await user.type(editor, "# draft");
