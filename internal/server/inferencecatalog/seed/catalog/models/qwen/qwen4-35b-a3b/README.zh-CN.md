@@ -58,6 +58,9 @@ N-gram 嵌入表只做查表，不参与矩阵运算。vLLM 默认把它放在�
 | `nvfp4-aldrise-nvidia-gb10` | 单台 NVIDIA DGX Spark / RTX Spark（GB10，128 GB 统一内存，arm64） | **有损加速**，单台 Spark 上最快的公开方案：[ALDRISE Engine V8.1](https://github.com/Aldrise/aldrise-qwen4-spark)（`c8e2537f`，Apache-2.0）C++/CUDA 引擎加上游的 Python HTTP 前端（OpenAI 与 Anthropic 接口、图像、工具调用），同一容器、经 Unix socket 通信（镜像 `gpuworks/aldrise-qwen4-spark:c8e2537f-r1`，Docker Hub / 华为 SWR）。预填用 `RadixArk/Qwen4-35B-A3B-NVFP4`；解码改用 ALDRISE 的侧车权重（挂在 `/cal`，ModelScope 镜像 `gpuworks/Qwen4-35B-A3B-ALDRISE-SM121` 只含本配方用到的 36 个文件、34.3 GiB）：OSAQ-295 QTIP 专家、K7 dense、4-bit PLE、PCA-32 lm-head 证书，思考阶段 Top-12 路由（预填与回答仍是 Top-8），FP8 KV，4 个 DSpark-24 草稿模型加 SAM/Spancast 投机。1M 上下文、8 路并发；启动约 100–220 秒，启动后常驻约 68 GB |
 | `nvfp4-atlas-amd-ryzen-ai-max-dflash2` | 单台 AMD Ryzen AI Max（Strix Halo，`gfx1151`，64 GB 或 128 GB 统一内存，x86-64） | Atlas 自己发布的原生 HIP 镜像（`ghcr.io/atlas-inf/atlas-strix-hip:sha-9952656@sha256:e6663ac07d21066478ff8d43d1f6b178068927b634e1992b7191f5253d5d6940`，压缩约 497 MB，零 Python 依赖）。按需分页读取 20B N-gram 表（`ATLAS_PLE_CACHE_GB=2`）并启用内存中性 MoE 布局，使 NVFP4 主干 + DFlash2 草稿（`/models/draft`）+ 40K BF16 KV cache 在 64 GB 与 128 GB 主机上均可运行；冷启动到 `/health` 约 19 秒 |
 | `nvfp4-atlas-amd-ryzen-ai-max` | 同上 | 同上原生 HIP 镜像，改用 Qwen4 原生 MTP 头（K=2，`--num-drafts 1`）、BF16 `lm_head`、FP8 GDN 解码并开启前缀缓存：最高精度档（BFCL ST-995 85.53），无需下载草稿模型；冷启动到 `/health` 约 18 秒 |
+| `nvfp4-onecat-v100-dflash2` | Tesla V100 32 GB × 4（单机，NVLink） | [1CatRT](https://github.com/1CatAI/1CatRT) 2.0.0（原 1Cat-vLLM，纯 Rust + 预编译 SM70 内核，镜像 `cuda12.8-v100-onecat2.0.0-r1`）：RadixArk NVFP4 权重在 V100 上软件解码，`incoai/Qwen4-35B-A3B-DFlash2` 草稿挂在 `/models/draft`，INT8 KV，1M 上下文；首次启动把权重打包成 `.1cw` 放进托管缓存目录（约 50 秒），之后重启约 15 秒就绪。见文末「V100（1CatRT 2.0）」实测 |
+| `nvfp4-onecat-v100` | Tesla V100 32 GB × 2 | 同上引擎与权重，用模型自带的 MTP-4，不需要草稿权重 |
+| `fp8-onecat-v100-dflash2` | Tesla V100 32 GB × 4 | 同上引擎，官方 FP8 权重（V100 没有 FP8 张量核，软件解码）+ DFlash2 草稿 |
 
 ## 实测（RTX PRO 6000 Blackwell Server 96 GB，FP8，vLLM）
 
@@ -391,3 +394,13 @@ N-gram 嵌入表只做查表，不参与矩阵运算。vLLM 默认把它放在�
 | `nvfp4-atlas-nvidia-gb10-dflash2` | 并发阶梯（ISL ~140，OSL 512，代码） | **117.0**（C1）/ **311.4**（C8）/ **475.1**（C32）tok/s | AA-AgentPerf-Local **89.09 tok/s** 解码（168/168 有效）；MLPerf BFCL ST-995 **84.72 / 84.42** |
 | `nvfp4-atlas-nvidia-gb10-dflash2` | 冷预填（16K / 32K / 64K / 116K） | 5.6K / 5.8K / 5.4K / 4.8K tok/s | 交错 C4 混跑（3 解码 + 冷 34K 预填）：最大可见解码停顿 0.264 s |
 | `nvfp4-atlas-nvidia-gb10`（MTP K=2） | 并发阶梯（ISL ~140，OSL 512，代码） | **77.1**（C1）/ **260.2**（C8）/ **478.1**（C32）tok/s | AA-AgentPerf-Local **61.0 tok/s** 解码（168/168 有效），无需外部草稿 |
+
+## V100（1CatRT 2.0）
+
+2026-12-21 在 4 × Tesla V100-SXM2-32GB（NVLink 全互联，驱动 580.178.04）上经 GPUWorks 部署与网关实测，镜像 `cuda12.8-v100-onecat2.0.0-r1`（1CatRT 2.0.0，原 1Cat-vLLM）。单路 decode 为闲聊 / 代码 / 数学三类提示词、512 token 输出、temperature 0 的范围；32 路为每请求 256 token 的合计输出；冷预填为约 6.6K / 26K token 提示词的输入 tok/s（提示词 token ÷ 首 token 时间）；GSM8K 为测试集前 100 题（关闭思考）。
+
+| 卡数 | 单路 decode（tok/s） | 32 路合计（tok/s） | 冷预填 8K / 32K（tok/s） | GSM8K | 说明 |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 4 | 302–831 | 1,771 | 16,636 / 15,854 | 99/100 | `nvfp4-onecat-v100-dflash2`；1M 上下文，INT8 KV 池约 299 万 token |
+| 4 | 305–645 | 1,722 | 17,138 / 17,700 | 96/100 | `fp8-onecat-v100-dflash2`；FP8 在 V100 上软件解码 |
+| 2 | 245–416 | 1,341 | 6,596 / 6,280 | 99/100 | `nvfp4-onecat-v100`；原生 MTP-4，不需要草稿权重 |
