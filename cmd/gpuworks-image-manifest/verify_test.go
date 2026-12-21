@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/imagecatalog/manifest"
 )
 
 const (
@@ -373,7 +375,7 @@ func TestVerifyRejectsChangedPinnedManifest(t *testing.T) {
 			t.Fatal(err)
 		}
 		pins, err := publicationPins([]byte(matrix), body)
-		if err != nil || pins[tag] != "quay.io/gpuworks/gpuworks-runner:"+tag {
+		if err != nil || pins.pinnedSources[tag] != "quay.io/gpuworks/gpuworks-runner:"+tag {
 			t.Fatalf("pins=%v err=%v", pins, err)
 		}
 		changed := strings.Replace(matrix, strings.Repeat("0", 64), strings.Repeat("1", 64), 1)
@@ -381,7 +383,7 @@ func TestVerifyRejectsChangedPinnedManifest(t *testing.T) {
 			t.Fatal("publication accepted a stale digest")
 		}
 		f.manifest = body
-		f.verifier.pinnedSources = pins
+		f.verifier.publicationPlan = pins
 		if _, err := verifyPublicationPins(context.Background(), body, f.verifier); err == nil || !strings.Contains(err.Error(), "matrix pins") {
 			t.Fatalf("publication accepted invalid digest: %v", err)
 		}
@@ -397,5 +399,39 @@ func TestVerifyRejectsChangedPinnedManifest(t *testing.T) {
 		if len(report.Problems) != 1 || !strings.Contains(report.Problems[0], "quay.io/gpuworks/gpuworks-runner:"+tag+": registry digest") {
 			t.Fatalf("wrong digest check: %+v", report)
 		}
+	}
+}
+
+// An unlisted runner still needs a complete, verifiable image in every mirror.
+func TestTemplatePrebuiltPublicationChecksMirrorsAndLayers(t *testing.T) {
+	f := newVerifyFixture(t)
+	const tag = "cuda13.0-vllm0.30.0-r2"
+	body, err := generate([]byte("items: [{id: dtk26.04-vllm0.18.1, revision: r2, platforms: [linux/amd64]}]"), options{Date: "2026-12-07"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped := manifest.ManifestVersion{Name: tag, ImageRef: DefaultRegistry + ":" + tag, RegistrySources: []string{"quay.io/gpuworks/gpuworks-runner:" + tag}}
+	origin := "quay.io/gpuworks/gpuworks-runner:" + tag
+	scoped.RegistryDigest = f.registries["quay.io"].tags["gpuworks/gpuworks-runner:"+tag]
+	f.verifier.publicationPlan = publicationPlan{pinnedSources: map[string]string{tag: origin}, templateVersions: []manifest.ManifestVersion{scoped}}
+	n, err := verifyPublicationPins(context.Background(), body, f.verifier)
+	if err != nil || n != 1 {
+		t.Fatalf("checked %d pins: %v", n, err)
+	}
+	f.manifest = body
+	report := f.run(t)
+	if len(report.Problems) != 0 {
+		t.Fatalf("invalid release: %v", report.Problems)
+	}
+	hub := f.registries["docker.io"]
+	hub.mu.Lock()
+	delete(hub.tags, scoped.ImageRef)
+	hub.mu.Unlock()
+	if _, err := verifyPublicationPins(context.Background(), body, f.verifier); err == nil ||
+		!strings.Contains(err.Error(), scoped.ImageRef) {
+		t.Fatalf("expected a missing mirror error, got %v", err)
+	}
+	if report := f.run(t); len(report.Problems) == 0 {
+		t.Fatal("full verifier skipped template release")
 	}
 }

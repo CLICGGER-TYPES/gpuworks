@@ -26,10 +26,10 @@ var mayaSpecs = []string{
 func TestMayaConsumerSpecsShareOneEngineAndWeightSet(t *testing.T) {
 	for _, name := range mayaSpecs {
 		_, spec := catalogSpec(t, mayaModel, name)
-		if spec.Engine != "callable" || spec.Image != "quay.io/gpuworks/gpuworks-runner:cuda13.0-maya1.2.19-r4" {
+		if spec.Engine != "callable" || spec.Image != "quay.io/gpuworks/gpuworks-runner:cuda13.0-maya1.2.19-r4@sha256:48d1d92b5e2a9eb2dc1e083374fe09ba6384bdd9919728cad8f3e0fbd81621bb" {
 			t.Errorf("%s: engine %q image %q", name, spec.Engine, spec.Image)
 		}
-		if want := []string{"swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-maya1.2.19-r4"}; !slices.Equal(spec.ImageSources, want) {
+		if want := []string{"swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-maya1.2.19-r4@sha256:48d1d92b5e2a9eb2dc1e083374fe09ba6384bdd9919728cad8f3e0fbd81621bb"}; !slices.Equal(spec.ImageSources, want) {
 			t.Errorf("%s: image_sources = %v, want %v", name, spec.ImageSources, want)
 		}
 		if !slices.Equal(spec.Entrypoint, []string{"/opt/maya/gpuworks-entrypoint.sh"}) {
