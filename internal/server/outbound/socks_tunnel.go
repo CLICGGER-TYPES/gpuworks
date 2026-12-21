@@ -12,6 +12,23 @@ import (
 	"time"
 )
 
+// dialSOCKSAddresses tries each checked address in turn. SOCKS only ever gets
+// numeric addresses: unlike HTTP CONNECT it has no hostname fallback.
+func dialSOCKSAddresses(ctx context.Context, proxy *url.URL, target pinnedTarget) (net.Conn, error) {
+	var last error
+	for _, ip := range target.addresses {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		conn, err := dialSOCKSTunnel(ctx, proxy, net.JoinHostPort(ip.Unmap().String(), target.port))
+		if err == nil {
+			return conn, nil
+		}
+		last = err
+	}
+	return nil, requestFailure{last}
+}
+
 // SOCKS receives a numeric address from the checked DNS snapshot. Keeping the
 // original request URL lets the shared HTTP transport retain Host, TLS SNI,
 // connection reuse, and fallback across all checked destination addresses.
