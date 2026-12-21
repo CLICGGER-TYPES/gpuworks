@@ -43,6 +43,7 @@
 - [接入 ZStack Cloud](how-to/onboard-zstack-cloud.md)
 - [接入 Kubernetes 集群](how-to/connect-kubernetes.md)
 - [接入公有云托管 Kubernetes（阿里云 ACK、DigitalOcean、Nebius）](how-to/connect-managed-kubernetes.md)
+- [在阿里云 ACS 上部署 GPUWorks 并接入平头哥 PPU](how-to/aliyun-acs-ppu.md)
 - [接入 Slurm 集群（含阿里云 E-HPC）](how-to/connect-slurm-nodes.md)
 
 **模型与镜像**

@@ -43,6 +43,7 @@ Complete documentation for the GPUWorks control plane, compute nodes, model depl
 - [Onboard ZStack Cloud](how-to/onboard-zstack-cloud.md)
 - [Connect a Kubernetes Cluster](how-to/connect-kubernetes.md)
 - [Connect Managed Kubernetes from a Public Cloud (Alibaba Cloud ACK, DigitalOcean, Nebius)](how-to/connect-managed-kubernetes.md)
+- [Deploy GPUWorks on Alibaba Cloud ACS with T-Head PPU](how-to/aliyun-acs-ppu.md)
 - [Connect a Slurm Cluster (Including Alibaba Cloud E-HPC)](how-to/connect-slurm-nodes.md)
 
 **Models and Images**
@@ -157,7 +158,7 @@ Complete documentation for the GPUWorks control plane, compute nodes, model depl
 
 <!-- translation-source-sha256: 63d7675f3ab06c05cadcdbc3b84a996ad9c408ea9701e3d669b06da46ff15040 ### Tutorials -->
 
-<!-- translation-source-sha256: 5643e219d9589254e4c2a18bad5cee112d91f52b89151771dc5a98e28a0d17fd ### How-To Guides -->
+<!-- translation-source-sha256: 5eae0d355f91af4cc91ba99b90e60d7bc4510131a485f6c77f22d5d904e433d6 ### How-To Guides -->
 
 <!-- translation-source-sha256: 8d3c224c2ec4f00a7edbbdad803facd684252fecf0567782d348880c2844fe4c ## Lookup Documentation -->
 
