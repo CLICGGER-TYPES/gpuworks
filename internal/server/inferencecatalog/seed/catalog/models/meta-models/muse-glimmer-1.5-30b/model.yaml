@@ -21,7 +21,7 @@ specs:
         revision: 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
     - modelscope:
         repo_id: meta-models/Muse-Glimmer-1.5-30B
-        revision: bf2a186c76ca66a27a6c7952109d2ba9a062dede
+        revision: 756e0962972550775cf5180e2cc2fe643945ec7e
   weight_bytes: 59581842047
   gpus:
     vendor: nvidia
@@ -60,7 +60,7 @@ specs:
         revision: 916bf4e6737f6e99751310a7d4c569f21da516aa
     - modelscope:
         repo_id: meta-models/Muse-Glimmer-1.5-30B-GGUF
-        revision: 317b04c6a8b502fa4ffb4614be9731da36948bf6
+        revision: 0bbb15e57d04ab2901f50abc9e98e920c99ce9e7
   weight_bytes: 19234157302
   gpus:
     vendor: nvidia
@@ -143,7 +143,7 @@ specs:
         revision: 10be8b0abc62ea899ac715f7d9ad29517b203604
     - modelscope:
         repo_id: meta-models/Muse-Glimmer-1.5-30B-NVFP4
-        revision: 661994a91f4f301f713efc4b50149004610686a9
+        revision: 6b92596b0c887d1377913b4f17f4d43718b14483
   weight_bytes: 17430148363
   gpus:
     vendor: nvidia
@@ -178,7 +178,7 @@ specs:
         revision: 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
     - modelscope:
         repo_id: meta-models/Muse-Glimmer-1.5-30B
-        revision: bf2a186c76ca66a27a6c7952109d2ba9a062dede
+        revision: 756e0962972550775cf5180e2cc2fe643945ec7e
   weight_bytes: 59581842047
   gpus:
     vendor: ascend
@@ -217,7 +217,7 @@ specs:
         revision: 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
     - modelscope:
         repo_id: meta-models/Muse-Glimmer-1.5-30B
-        revision: bf2a186c76ca66a27a6c7952109d2ba9a062dede
+        revision: 756e0962972550775cf5180e2cc2fe643945ec7e
   weight_bytes: 59581842047
   gpus:
     vendor: ascend
@@ -259,7 +259,7 @@ specs:
           revision: 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
       - modelscope:
           repo_id: meta-models/Muse-Glimmer-1.5-30B
-          revision: bf2a186c76ca66a27a6c7952109d2ba9a062dede
+          revision: 756e0962972550775cf5180e2cc2fe643945ec7e
     weight_bytes: 59581842047
     mount_path: /models/target
   - name: draft

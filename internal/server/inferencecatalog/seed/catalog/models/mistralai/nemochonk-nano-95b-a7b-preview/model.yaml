@@ -28,7 +28,7 @@ specs:
         revision: f3fb9c7ea5b4f026692ac12c81666e7692a6ed2b
     - modelscope:
         repo_id: ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF
-        revision: a115a1a4fa747bbe44ad3444ae29c318c822d17f
+        revision: b77e70a909ef84ece55f1ac263dcb70e41053968
   weight_bytes: 58740797938
   gpus:
     vendor: nvidia
