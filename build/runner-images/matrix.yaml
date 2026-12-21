@@ -820,6 +820,20 @@ items:
       V100 / V100S（sm_70）专用 vllm 档，引擎是 1Cat-vLLM 1.5.3。用途与限制同
       cuda12.8-v100-vllm1cat1.5.1；本档尚无真机记录。
 
+  # 1CatRT 2.0（原 1Cat-vLLM，v2.0.0 为 Apache-2.0）：纯 Rust 的 onecat 加预编译 SM70
+  # 内核库，不再有 Python / PyTorch / vLLM。镜像是官方便携发行包原样解在 ubuntu:22.04 上
+  # （build/onecat-runner），入口就是 onecat，模板以 callable 引擎传 serve 参数。只服务 V100，
+  # 推理模板按 image 引用它，不进系统镜像目录。
+  - id: cuda12.8-v100-onecat2.0.0
+    revision: r1
+    backend: cuda
+    builder: prebuilt
+    catalog: false
+    registry_sources: [quay.io/gpuworks/gpuworks-runner:cuda12.8-v100-onecat2.0.0-r1]
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:52c0048899e626c9bff480b053b7dec56f7af215a6bc4ad1cb07a5bb1a978383
+    platforms: [linux/amd64]
+    manual_only: true
+
   # -----------------------------------------------------------------------
   # NVIDIA：System One 决策模型（目录引擎 callable）
   # -----------------------------------------------------------------------

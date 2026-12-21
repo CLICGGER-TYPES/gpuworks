@@ -35,7 +35,7 @@ const DefaultRegistry = "gpuworks/gpuworks-runner"
 // releases b<build> and is written llama.cpp-b<build>.
 var idGrammar = `(?P<backend>cuda|cann|dtk|hggc|maca|metal|musa|rocm|xre)(?P<fwver>[0-9]+(\.[0-9]+)*)(-(?P<model>910b|a3|310p|950|v100|gfx1151|s4000|s5000))?-(?:(?P<engine>` +
 	regexp.QuoteMeta(engines.VLLMOmni) + `|` + regexp.QuoteMeta(engines.VLLM) + `|` + regexp.QuoteMeta(engines.SGLang) +
-	`|mlx-vlm|mlx-audio|systemone|strata|flare|basalt|qwen4fast|maya)(?P<engver>[0-9][0-9A-Za-z.]*)|(?P<llamacpp>llama\.cpp)-(?P<llamabuild>b[0-9]+))`
+	`|mlx-vlm|mlx-audio|systemone|strata|flare|basalt|qwen4fast|maya|onecat)(?P<engver>[0-9][0-9A-Za-z.]*)|(?P<llamacpp>llama\.cpp)-(?P<llamabuild>b[0-9]+))`
 
 var (
 	tagPattern = regexp.MustCompile(`^` + idGrammar + `$`)
@@ -48,7 +48,7 @@ var (
 // callableServers are the runner tags whose engine is a server the inference
 // templates start through the callable engine (with the gpuworks adapter in
 // the package), named the way their projects write them.
-var callableServers = map[string]string{"mlx-vlm": "MLX-VLM", "mlx-audio": "MLX Audio", "llama.cpp": "llama.cpp", "systemone": "System One", "strata": "Strata", "flare": "Hyperflare", "basalt": "Basalt", "qwen4fast": "qwen4_fast", "maya": "Project Maya"}
+var callableServers = map[string]string{"mlx-vlm": "MLX-VLM", "mlx-audio": "MLX Audio", "llama.cpp": "llama.cpp", "systemone": "System One", "strata": "Strata", "flare": "Hyperflare", "basalt": "Basalt", "qwen4fast": "qwen4_fast", "maya": "Project Maya", "onecat": "1CatRT"}
 
 // catalogEngine is the image catalog's engine for a tag's engine.
 func catalogEngine(tagEngine string) string {

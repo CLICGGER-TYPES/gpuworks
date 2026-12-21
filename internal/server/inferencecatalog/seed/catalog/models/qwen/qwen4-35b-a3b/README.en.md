@@ -58,6 +58,9 @@ Only 10 layers are full attention, with 2 KV heads each, and the KV cache is nat
 | `nvfp4-aldrise-nvidia-gb10` | One NVIDIA DGX Spark / RTX Spark (GB10, 128 GB unified memory, arm64) | **Lossy speed-up**, the fastest public single-Spark setup: [ALDRISE Engine V8.1](https://github.com/Aldrise/aldrise-qwen4-spark) (`c8e2537f`, Apache-2.0), a C++/CUDA engine plus the release's Python HTTP front end (OpenAI and Anthropic APIs, images, tool calls) in one container over a Unix socket (image `gpuworks/aldrise-qwen4-spark:c8e2537f-r1` on Docker Hub and Huawei SWR). Prefill uses `RadixArk/Qwen4-35B-A3B-NVFP4`; decode uses ALDRISE's sidecars (mounted at `/cal`; the ModelScope mirror `gpuworks/Qwen4-35B-A3B-ALDRISE-SM121` holds only the 36 files this recipe reads, 34.3 GiB): OSAQ-295 QTIP experts, K7 dense projections, a 4-bit PLE table, a PCA-32 lm-head certificate and Top-12 routing while reasoning (Top-8 for prefill and answers), FP8 KV, four DSpark-24 drafters plus SAM/Spancast proposals. 1M context, 8 concurrent sequences; starts in about 100–220 s and holds about 68 GB once up |
 | `nvfp4-atlas-amd-ryzen-ai-max-dflash2` | One AMD Ryzen AI Max (Strix Halo, `gfx1151`, 64 GB or 128 GB unified memory, x86-64) | Atlas's native HIP image as Atlas publishes it (`ghcr.io/atlas-inf/atlas-strix-hip:sha-9952656@sha256:e6663ac07d21066478ff8d43d1f6b178068927b634e1992b7191f5253d5d6940`, ~497 MB compressed, zero Python dependencies). Demand-pages the 20B n-gram table (`ATLAS_PLE_CACHE_GB=2`) and enables the unified MoE layout so NVFP4 backbone + DFlash2 drafter (`/models/draft`) + 40K BF16 KV cache fit on 64 GB and 128 GB nodes alike; cold start to `/health` in ~19 s |
 | `nvfp4-atlas-amd-ryzen-ai-max` | Same | Same native HIP image with Qwen4's native MTP head (K=2, `--num-drafts 1`), BF16 `lm_head`, FP8 GDN decode, and prefix caching enabled: highest-accuracy tier (BFCL ST-995 85.53) with no external drafter download; cold start to `/health` in ~18 s |
+| `nvfp4-onecat-v100-dflash2` | Tesla V100 32 GB × 4 (one node, NVLink) | [1CatRT](https://github.com/1CatAI/1CatRT) 2.0.0 (formerly 1Cat-vLLM; native Rust with ahead-of-time SM70 kernels, image `cuda12.8-v100-onecat2.0.0-r1`): RadixArk NVFP4 weights decoded in software on Volta, `incoai/Qwen4-35B-A3B-DFlash2` drafter mounted at `/models/draft`, INT8 KV, 1M context. The first start packs the weights into `.1cw` in a managed cache directory (about 50 s); later restarts are ready in about 15 s. Measurements under "V100 (1CatRT 2.0)" below |
+| `nvfp4-onecat-v100` | Tesla V100 32 GB × 2 | Same engine and weights with the model's own MTP-4 head, no draft repository |
+| `fp8-onecat-v100-dflash2` | Tesla V100 32 GB × 4 | Same engine with the official FP8 weights (Volta has no FP8 tensor cores; decoded in software) and the DFlash2 drafter |
 
 ## Measured (RTX PRO 6000 Blackwell Server 96 GB, FP8, vLLM)
 
@@ -390,3 +393,13 @@ Not through GPUWorks, and not the published image: on 2026-12-08, before the pub
 | `nvfp4-atlas-nvidia-gb10-dflash2` | Concurrency ladder (ISL ~140, OSL 512, code) | **117.0** (C1) / **311.4** (C8) / **475.1** (C32) tok/s | AA-AgentPerf-Local **89.09 tok/s** decode (168/168 valid); MLPerf BFCL ST-995 **84.72 / 84.42** |
 | `nvfp4-atlas-nvidia-gb10-dflash2` | Cold prefill (16K / 32K / 64K / 116K) | 5.6K / 5.8K / 5.4K / 4.8K tok/s | Staggered C4 mixed prefill+decode: 0.264 s max visible decode gap |
 | `nvfp4-atlas-nvidia-gb10` (MTP K=2) | Concurrency ladder (ISL ~140, OSL 512, code) | **77.1** (C1) / **260.2** (C8) / **478.1** (C32) tok/s | AA-AgentPerf-Local **61.0 tok/s** decode (168/168 valid), no external drafter |
+
+## V100 (1CatRT 2.0)
+
+Measured on 2026-12-21 through GPUWorks on 4 × Tesla V100-SXM2-32GB (full NVLink mesh, driver 580.178.04) with `cuda12.8-v100-onecat2.0.0-r1` (1CatRT 2.0.0, formerly 1Cat-vLLM). Single-stream decode is the range over chat / code / math prompts with 512 output tokens at temperature 0; 32 requests is the aggregate output at 256 tokens each; cold prefill is input tok/s (prompt tokens / time to first token) for ~6.6K / 26K-token prompts; GSM8K is the first 100 test questions with thinking off.
+
+| Cards | Single-stream decode (tok/s) | 32 requests (tok/s) | Cold prefill 8K / 32K (tok/s) | GSM8K | Notes |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 4 | 302–831 | 1,771 | 16,636 / 15,854 | 99/100 | `nvfp4-onecat-v100-dflash2`; 1M context, INT8 KV pool of about 2.99M tokens |
+| 4 | 305–645 | 1,722 | 17,138 / 17,700 | 96/100 | `fp8-onecat-v100-dflash2`; FP8 decoded in software on Volta |
+| 2 | 245–416 | 1,341 | 6,596 / 6,280 | 99/100 | `nvfp4-onecat-v100`; native MTP-4, no draft repository |
