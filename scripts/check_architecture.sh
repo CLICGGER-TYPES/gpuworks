@@ -367,6 +367,18 @@ measure() {
       --include='*.ts' --include='*.tsx' 2>/dev/null \
       | grep -v '\.test\.' | grep -v '^ui/src/components/ui/' | drop_ui_overlays | grep -c . || true
     ;;
+  ui_test_ant_selectors)
+    # Non-comment lines in UI unit and browser tests referencing ant- CSS class
+    # selectors/names (ADR 0158). Excludes @ant-design/* imports and words
+    # ending in "ant-" (assistant-, tenant-, quant-).
+    {
+      grep -rnE '(^|[^A-Za-z0-9_@-])\.?ant-[a-z]' ui/tests \
+        --include='*.ts' --include='*.tsx' --include='*.mjs' --include='*.js' --include='*.py' 2>/dev/null || true
+      grep -rnE '(^|[^A-Za-z0-9_@-])\.?ant-[a-z]' ui/src \
+        --include='*.test.ts' --include='*.test.tsx' --include='*.test.js' --include='*.test.jsx' 2>/dev/null \
+        | drop_ui_overlays || true
+    } | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|\*|#)' | grep -c . || true
+    ;;
   ui_untested_shared_files)
     untested_shared_ui | grep -c . || true
     ;;
@@ -1202,7 +1214,6 @@ process_name_hits() {
 soft_budget_hint() {
   case "$1" in
   ui_antd_icon_import_files) printf '%s' ": use ui/src/ui-kit/consoleIcons.ts instead of @ant-design/icons" ;;
-  app_prod_lines) printf '%s' ": put a feature's logic in its own package; app keeps construction and adapters" ;;
   esac
 }
 

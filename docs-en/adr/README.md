@@ -1162,6 +1162,30 @@ Durability, two-copy replication, and backup/restore for control-plane cluster o
 
 **Status** Accepted
 
+## ADR 0156
+
+Control-plane persistence uses standalone SQLite (`glebarez/sqlite` + GORM) and clustered dqlite (`gpuworks-dqlite` helper subprocess + pure-Go client), while observability and analytics stay in member-local SQLite databases; swappability is preserved via narrow consumer interfaces, zero `*gorm.DB` leakage (`store_db_accessor_callers = 0`), typed columns with opaque JSON snapshots (0032), tenant handles (0094), and explicit migration sets (0134), with concrete exit conditions for introducing an external RDBMS backend
+
+[Decision record](0156-sqlite-gorm-and-dqlite-persistence.md) · 2026-12-21
+
+**Status** Accepted
+
+## ADR 0157
+
+Keeps a single static `server` binary combining the control plane, inference gateway, and embedded Web console; separability is preserved via the `proxy/plane` seam (`proxy_store_handle_refs = 0`, `proxy_bus_hub_imports = 0`, `proxy_adapter_refs = 0`), plain-data route snapshots (`proxy_store_type_files` ratcheting to 0), dual-lane transport isolation (0024, 0064, 0096), credential/observability separation, and a thin composition root (hard `app_prod_lines` max), with concrete exit conditions for splitting out a standalone inference data plane
+
+[Decision record](0157-single-server-binary-and-data-plane-separation.md) · 2026-12-21
+
+**Status** Accepted
+
+## ADR 0158
+
+Isolates the frontend UI component kit (Zeron + `ui-kit/` wrappers retiring legacy `antd`) through zero business logic in UI, `ui_antd_import_files` and per-file `ui/antd-inventory.json` hard ratchets, semantic/role/`data-testid` test selectors enforced by the new `ui_test_ant_selectors` hard ratchet, direct unit tests for shared building blocks (`ui_untested_shared_files = 0`), and extension SDK isolation (`ee_ui_internal_imports = 0`), with concrete exit conditions for `antd` retirement and base kit replacement
+
+[Decision record](0158-frontend-ui-component-kit-isolation.md) · 2026-12-21
+
+**Status** Accepted
+
 ## Numbering history
 
 Note: 0012–0014 originally collided with 0004, 0004, and 0006, respectively, and were renumbered by creation order during cleanup on 2026-09-03. Old numbers in historical commit messages and MR descriptions are no longer accurate. Similarly, the original 0024 (node network objects) was renumbered to 0030 on 2026-09-30 because it collided with the data-plane lane's 0024. Earlier references to “ADR 0024” meaning network objects were updated accordingly; “ADR 0024” in `CLAUDE.md` and `todo.md` refers to the data-plane lane. On 2026-12-13 the proposed 0141 (the node holds its own boundary when the server is compromised) and 0142 (tighter management-plane access) were withdrawn and moved out of the ADR directory as pending designs, to take new numbers when taken up; decisions 3 and 6 of 0142, on TOTP, are superseded by 0143. Numbers 0141 and 0142 are no longer used.
@@ -1457,5 +1481,11 @@ Note: 0012–0014 originally collided with 0004, 0004, and 0006, respectively, a
 <!-- translation-source-sha256: 4527dea2b795fe4a1e0784bf3228d0e21ce923f9f43d064a55ac9a4350258276 ## ADR 0154 -->
 
 <!-- translation-source-sha256: 5f6e43dfadf4f4d5ddb04cf27be4f1045dc6535da6425a39779fa2eeef1e7fb6 ## ADR 0155 -->
+
+<!-- translation-source-sha256: ec6076eb4925883f0c4c13336284d15a0e4c112e71d9f97da7d55f2b5c3418cd ## ADR 0156 -->
+
+<!-- translation-source-sha256: ed5212c01963ac7331fb6d8698d505e480a3f6e2b439197dc776a14bea73a2f9 ## ADR 0157 -->
+
+<!-- translation-source-sha256: a131ae32ccdaa65253ed1cda31e648f793329f4278629ff8b6a55c729375ce31 ## ADR 0158 -->
 
 <!-- translation-source-sha256: c4ad26c5ab5a9456bd4fa33953382dcce795d9f0a26d1bcb1e33b2e027c736a0 ## Numbering history -->

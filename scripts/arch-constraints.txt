@@ -14,6 +14,7 @@ engine_literal_server	2	max
 engine_literal_ui	4	max
 ui_antd_import_files	267	max
 ui_antd_icon_import_files	86	warn
+ui_test_ant_selectors	439	max
 ui_bundle_gzip_kb	2450	warn
 ui_untested_shared_files	0	max
 ui_copy_long_strings	0	max
@@ -66,7 +67,7 @@ proxy_store_type_files	15	max
 app_new_lines	301	max
 app_run_lines	191	max
 app_run_goroutines	20	max
-app_prod_lines	8973	warn
+app_prod_lines	69030	max
 api_fanout	53	max
 api_opaque_response_fields	46	max
 api_deps_fields	64	max
