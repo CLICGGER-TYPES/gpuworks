@@ -67,7 +67,7 @@ func (a *apiHandlers) slurmReportGPUNodes(w http.ResponseWriter, r *http.Request
 		return
 	}
 	out := dto.SlurmGPUNodeReportResponse{Settings: slurmAgentSettings(*cluster)}
-	need, err := a.slurm.Ingest(a.d.Store, cluster.ID, req)
+	need, err := a.slurm.Ingest(a.d.Store.SlurmClusterRepo(), cluster.ID, req)
 	var bad *slurmcluster.BadNodesError
 	switch {
 	case errors.As(err, &bad):

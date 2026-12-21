@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/provider"
+	zstackcloud "gpuworks.ai/gpuworks/internal/server/provider/zstack/cloud"
 	"gpuworks.ai/gpuworks/internal/server/provider/zstack/cloud/resourceclaim"
 	"gpuworks.ai/gpuworks/internal/server/provision"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -108,7 +109,7 @@ func TestCloudInstallWaitsForSSHAndCleansUpFailure(t *testing.T) {
 			if len(nodes) != 1 || nodes[0].State != store.NodeStateConnecting {
 				t.Fatal("SSH success must still wait for agent registration")
 			}
-			if _, err := resourceclaim.New(st, service).CloudResourceMutations(result.NodeUUID, []int{0}); err == nil {
+			if _, err := resourceclaim.New(zstackcloud.NewNodeStore(st), st.CloudLedger(), service).CloudResourceMutations(result.NodeUUID, []int{0}); err == nil {
 				t.Fatal("resource reservation allowed before agent registration and reporting")
 			}
 			host, err := cloudstore.New(st.DB()).CloudHostByNodeUUID(result.NodeUUID)

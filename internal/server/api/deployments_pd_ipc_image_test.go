@@ -15,7 +15,7 @@ func TestPPUIPCRequiresPatchedImageBeforeCreationAndEdits(t *testing.T) {
 	r := newAutoRig(t, 1)
 	st, modelID := r.st, r.modelID
 	h := &apiHandlers{d: Deps{Store: st}}
-	if _, err := imagecatalog.SyncSeed(st); err != nil {
+	if _, err := imagecatalog.SyncSeed(st.ImageCatalogRepo()); err != nil {
 		t.Fatal(err)
 	}
 	status := nodeStatusTwoGPUs("au-1", 0)

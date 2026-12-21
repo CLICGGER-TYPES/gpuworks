@@ -11,7 +11,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/provider/zstack/cloud/apiclient"
 	"gpuworks.ai/gpuworks/internal/server/provider/zstack/cloud/inventory"
-	"gpuworks.ai/gpuworks/internal/server/store"
 	cloudstore "gpuworks.ai/gpuworks/internal/server/store/zstack/cloud"
 )
 
@@ -122,11 +121,11 @@ func (s *Service) CloudResourceMutations(nodeUUID string, gpuIndexes []int) ([]R
 	if err := json.Unmarshal([]byte(host.Snapshot), &resource); err != nil {
 		return nil, fmt.Errorf("invalid Cloud host snapshot: %w", err)
 	}
-	node, err := s.store.NodeWithGPUs(nodeUUID)
+	node, err := s.nodes.NodeWithGPUs(nodeUUID)
 	if err != nil {
 		return nil, err
 	}
-	if node.State != store.NodeStateOnline || node.GPUCount == 0 || node.MemTotalKB == 0 {
+	if node.State != NodeStateOnline || node.GPUCount == 0 || node.MemTotalKB == 0 {
 		return nil, fmt.Errorf("Cloud host is not ready for resource reservation")
 	}
 	mutations := make([]ResourceMutation, 0, len(gpuIndexes))
@@ -433,7 +432,7 @@ func (s *Service) releaseCloudResourceLeaseFor(ctx context.Context, leaseID uint
 		return err
 	}
 	ownership, err := s.gpuOwnershipDescription(lease.NodeUUID)
-	if errors.Is(err, store.ErrNotFound) && fallbackNodeUUID != "" {
+	if errors.Is(err, ErrNotFound) && fallbackNodeUUID != "" {
 		ownership, err = s.gpuOwnershipDescription(fallbackNodeUUID)
 	}
 	if err != nil {

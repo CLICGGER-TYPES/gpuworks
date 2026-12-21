@@ -380,9 +380,9 @@ func TestAPIRecoveryTriggerSucceedsAfterTermEnds(t *testing.T) {
 
 	apiProv := provider.NewService(st, nil)
 	termProv := provider.NewService(a.termStore, nil)
-	rec := recovery.New(a.termStore, nil, termProv, fakeSSHProvisioner{}, slog.New(slog.NewTextHandler(io.Discard, nil)), recovery.Config{
+	rec := recovery.New(a.termStore.RecoveryRepo(), nil, termProv, fakeSSHProvisioner{}, slog.New(slog.NewTextHandler(io.Discard, nil)), recovery.Config{
 		Enabled: true,
-	}).WithAPI(st, apiProv)
+	}).WithAPI(st.RecoveryRepo(), apiProv)
 
 	startDrainingEndedTerm(t, a)
 

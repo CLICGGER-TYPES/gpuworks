@@ -277,6 +277,14 @@ func storeHandleKind(e ast.Expr) (isHandle bool, isTerm bool, text string) {
 		if isSelector(x, "a", "termStore") {
 			return true, true, "a.termStore"
 		}
+	case *ast.CallExpr:
+		if len(x.Args) == 0 {
+			if sel, ok := x.Fun.(*ast.SelectorExpr); ok && strings.HasSuffix(sel.Sel.Name, "Repo") {
+				if isH, isT, txt := storeHandleKind(sel.X); isH {
+					return true, isT, txt + "." + sel.Sel.Name + "()"
+				}
+			}
+		}
 	}
 	return false, false, ""
 }
@@ -380,15 +388,15 @@ func inspectAssembleBusiness(t *testing.T, fn *ast.FuncDecl, record func(name st
 				recordPair(record, node.Args, 0, "newAgentUpgrades.api", 1, "newAgentUpgrades.worker")
 				return false
 			case "recovery.New.WithAPI":
-				// Outer call is .WithAPI(st, provSvc); inner is recovery.New(a.termStore, h, termProvSvc, ...).
+				// Outer call is .WithAPI(st.RecoveryRepo(), provSvc); inner is recovery.New(a.termStore.RecoveryRepo(), h, termProvSvc, ...).
 				if sel, ok := node.Fun.(*ast.SelectorExpr); ok {
 					if inner, ok := sel.X.(*ast.CallExpr); ok {
-						_, termSt, txtSt := storeHandleKind(inner.Args[0])
+						termSt, txtSt := findStoreInNode(inner.Args[0])
 						_, termProv, txtProv := storeHandleKind(inner.Args[2])
 						record("recovery.New", termSt && termProv, txtSt+","+txtProv)
 					}
 				}
-				_, termSt, txtSt := storeHandleKind(node.Args[0])
+				termSt, txtSt := findStoreInNode(node.Args[0])
 				_, termProv, txtProv := storeHandleKind(node.Args[1])
 				record("recovery.WithAPI", termSt || termProv, txtSt+","+txtProv)
 				return false

@@ -186,7 +186,7 @@ const imageImportMaxBytes = 8 << 20
 // import before anything is written. uploaded says the manifest was uploaded
 // by hand rather than fetched from the channel.
 func (a *apiHandlers) applyOfficialManifest(w http.ResponseWriter, body []byte, uploaded bool) {
-	result, err := imagecatalog.ImportManifest(a.d.Store, body)
+	result, err := imagecatalog.ImportManifest(a.d.Store.ImageCatalogRepo(), body)
 	switch {
 	case errors.Is(err, imagecatalog.ErrLegacyProjection):
 		writeProductError(w, http.StatusBadRequest, ErrorImageManifestLegacyProjection, "this catalog is for older servers; upload the file at image_catalog_v9.path in the signed channel index", map[string]any{"path": "image_catalog_v9.path"})

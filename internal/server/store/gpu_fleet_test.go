@@ -116,10 +116,10 @@ func TestNodeCardLayoutsReadsTopologyAndCardNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := layouts[n.ID]
-	if a.Topology == nil || len(a.Topology.FastCliques) != 1 || a.Names[0] != "H100" || a.Names[2] != "L4" {
+	if a.TopoJSON != topo || a.Names[0] != "H100" || a.Names[2] != "L4" {
 		t.Fatalf("layout a = %+v", a)
 	}
-	if b := layouts[bare.ID]; b.Topology != nil || b.Names[0] != "L4" {
+	if b := layouts[bare.ID]; b.TopoJSON != "" || b.Names[0] != "L4" {
 		t.Fatalf("layout b = %+v", b)
 	}
 	if empty, err := s.NodeCardLayouts(nil); err != nil || len(empty) != 0 {

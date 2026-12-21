@@ -28,11 +28,11 @@ type bridgeSessions struct {
 	closed []string
 }
 
-func (*bridgeSessions) TerminalSettings() store.TerminalSettings {
-	return store.TerminalSettings{Enabled: true, IdleTimeoutMin: 15, MaxPerNode: 4, MaxGlobal: 8}
+func (*bridgeSessions) TerminalSettings() webterm.Settings {
+	return webterm.Settings{Enabled: true, IdleTimeoutMin: 15, MaxPerNode: 4, MaxGlobal: 8}
 }
 
-func (*bridgeSessions) CreateTerminalSession(s *store.TerminalSession) (*store.TerminalSession, error) {
+func (*bridgeSessions) CreateTerminalSession(s *webterm.SessionRecord) (*webterm.SessionRecord, error) {
 	s.ID = 1
 	return s, nil
 }

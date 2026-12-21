@@ -49,6 +49,19 @@ type Topology struct {
 	NUMAGroups    map[int][]int // numa node -> gpu indexes
 }
 
+// ParseJSON decodes a stored Topology JSON document, returning nil when raw is
+// empty or malformed.
+func ParseJSON(raw string) *Topology {
+	if raw == "" {
+		return nil
+	}
+	var t Topology
+	if json.Unmarshal([]byte(raw), &t) != nil {
+		return nil
+	}
+	return &t
+}
+
 func (t *Topology) UnmarshalJSON(b []byte) error {
 	type alias Topology
 	var a alias

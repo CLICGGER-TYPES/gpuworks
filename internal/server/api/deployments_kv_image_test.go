@@ -24,7 +24,7 @@ func TestHygonVLLMImagesHoldKVOffloadToTheirCatalogDeclaration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	if _, err := imagecatalog.SyncSeed(st); err != nil {
+	if _, err := imagecatalog.SyncSeed(st.ImageCatalogRepo()); err != nil {
 		t.Fatal(err)
 	}
 	model, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "Qwen/Qwen3-0.6B", Revision: "main", Name: "qwen", WeightBytes: 1 << 30})

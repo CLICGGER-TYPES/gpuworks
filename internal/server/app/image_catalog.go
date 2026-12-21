@@ -102,7 +102,7 @@ func replayEmbeddedCatalogs(st *store.Store, log *slog.Logger) (applied bool, bu
 // what changed and records the catalog version. Callers run it when
 // EmbeddedCatalogsDue says so, before anything resolves an image.
 func SyncImageCatalog(st *store.Store, log *slog.Logger) error {
-	result, err := imagecatalog.SyncSeed(st)
+	result, err := imagecatalog.SyncSeed(st.ImageCatalogRepo())
 	if err != nil {
 		return err
 	}

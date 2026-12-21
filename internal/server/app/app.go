@@ -392,11 +392,11 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	provSvc.ConfigureDrivers(nodeInstaller)
 	termProvSvc.ConfigureDrivers(nodeInstaller)
 	a.setupLegacyProviderHostKeys(provSvc, termProvSvc, generation)
-	recoverer := recovery.New(a.termStore, h, termProvSvc, nodeInstaller, log, recovery.Config{
+	recoverer := recovery.New(a.termStore.RecoveryRepo(), h, termProvSvc, nodeInstaller, log, recovery.Config{
 		Enabled: cfg.RecoveryEnabled, GracePeriod: cfg.RecoveryGracePeriod,
 		InitialInterval: cfg.RecoveryInitialInterval, BackoffMultiplier: cfg.RecoveryBackoffMultiplier,
 		MaxInterval: cfg.RecoveryMaxInterval, RestartWait: cfg.RecoveryRestartWait,
-	}).WithAPI(st, provSvc)
+	}).WithAPI(st.RecoveryRepo(), provSvc)
 	a.recovery = recoverer
 
 	artifactDir := filepath.Join(cfg.DataDir, "benchmark-artifacts")
@@ -448,7 +448,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		NodeStreams:        peerTransferStreams{h},
 		OpenTerminal:       h.OpenTerminal,
 		NodeCaps:           h.NodeCaps,
-		Terminal:           webterm.New(st),
+		Terminal:           webterm.New(st.WebTermRepo()),
 		WakeHeld:           wakeHeldBy(px),
 		ProxyV1:            dataPlane(px.ModelsHandler(), px.KeyHandler(), batches.V1Handler(batchAuth(px, a.ActionRestrictions)), px.Handler()),
 		Batches:            batchConsole{batches},

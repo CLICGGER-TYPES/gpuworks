@@ -8,7 +8,6 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/benchqueue"
-	"gpuworks.ai/gpuworks/pkg/bench/metrics"
 )
 
 // Run with the tag that compiles the dynamic check in, as make test does:
@@ -95,7 +94,7 @@ func TestTenantBenchmarkRunsStayInTheirTenant(t *testing.T) {
 	if err := st.ApplyBenchmarkStatus(0, proto.BenchmarkStatus{ID: theirs.ID, State: "running", Point: point}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AppendBenchmarkCurveSample(theirs.ID, 3, time.Now().UTC(), metrics.ProcessSample{}); err != nil {
+	if err := st.AppendBenchmarkCurveSample(theirs.ID, 3, time.Now().UTC(), BenchmarkCurveSample{}); err != nil {
 		t.Fatal(err)
 	}
 	if points, err := second.ListBenchmarkPoints(theirs.ID); err != nil || len(points) != 3 {

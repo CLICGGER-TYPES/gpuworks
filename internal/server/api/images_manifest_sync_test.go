@@ -39,7 +39,7 @@ func newImageManifestRun(t *testing.T) *imageManifestRun {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	// A started server: the embedded system catalog is in place.
-	if _, err := imagecatalog.SyncSeed(st); err != nil {
+	if _, err := imagecatalog.SyncSeed(st.ImageCatalogRepo()); err != nil {
 		t.Fatal(err)
 	}
 	signer, admin := roleTestToken(t, st, "admin")

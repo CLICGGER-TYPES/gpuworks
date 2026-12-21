@@ -90,6 +90,9 @@ func New(d Deps) *Executor {
 	if d.Overlap == nil {
 		d.Overlap = func() time.Duration { return 0 }
 	}
+	if d.Store != nil {
+		d.Store.SetBenchmarkVerdictFunc(ComputeVerdict)
+	}
 	return &Executor{d: d}
 }
 

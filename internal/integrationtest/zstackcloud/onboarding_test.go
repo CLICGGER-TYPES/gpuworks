@@ -425,7 +425,7 @@ func TestZStackCloudOnboardingPreservesUsedGPUState(t *testing.T) {
 	if nodeView.GPUCount != 2 || len(nodeView.GPUs) != 2 {
 		t.Fatalf("registered node GPUs = %+v", nodeView)
 	}
-	mutations, err := resourceclaim.New(env.Store(), nil).CloudResourceMutations(nodeUUID, []int{1})
+	mutations, err := resourceclaim.New(zstackcloud.NewNodeStore(env.Store()), env.Store().CloudLedger(), nil).CloudResourceMutations(nodeUUID, []int{1})
 	if err != nil || len(mutations) != 1 || mutations[0].ResourceID != "gpu-free" {
 		t.Fatalf("registered Cloud node lost its resource mapping: %+v err=%v", mutations, err)
 	}

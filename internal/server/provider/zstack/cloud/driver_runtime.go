@@ -14,7 +14,7 @@ import (
 func (d *Driver) NewDriver(st *store.Store, providers *provider.Service, installer provision.Installer) provider.Driver {
 	return &Driver{
 		store: st, installer: installer,
-		resourceClaims: resourceclaim.New(st, providers),
+		resourceClaims: resourceclaim.New(NewNodeStore(st), st.CloudLedger(), providers),
 		clientOptions:  d.clientOptions,
 		diagnostics:    d.diagnostics,
 	}

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/pkg/bench/metrics"
 )
 
@@ -178,7 +179,10 @@ func (s *Session) handleBenchmarkStatus(raw json.RawMessage) {
 			if len(st.Sample) > 0 && st.PointIndex > 0 {
 				var sample metrics.ProcessSample
 				if json.Unmarshal(st.Sample, &sample) == nil {
-					_ = s.hub.store.AppendBenchmarkCurveSample(st.ID, st.PointIndex, time.Now().UTC(), sample)
+					_ = s.hub.store.AppendBenchmarkCurveSample(st.ID, st.PointIndex, time.Now().UTC(), store.BenchmarkCurveSample{
+						OutputTput: sample.OutputTput, TotalTput: sample.TotalTput, RequestTput: sample.RequestTput,
+						TTFTP50: sample.TTFTP50, TPOTP50: sample.TPOTP50, LatencyP99: sample.LatencyP99,
+					})
 				}
 			}
 			return nil

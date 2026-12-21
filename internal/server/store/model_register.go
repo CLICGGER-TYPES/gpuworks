@@ -2,23 +2,40 @@ package store
 
 import (
 	"fmt"
+	"path"
 	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-
-	"gpuworks.ai/gpuworks/pkg/modelrepo"
 )
 
 // A model's artifact identity is its source, source id (case insensitive),
 // revision and artifact subfolder: what the unique index
 // idx_model_source_id_casefold enforces.
 
+// normalizeArtifactSubfolder validates and canonicalizes the artifact_subfolder
+// key column so unsafe or non-canonical relative paths never enter the unique
+// model identity index.
+func normalizeArtifactSubfolder(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", nil
+	}
+	if strings.Contains(value, "\\") {
+		return "", fmt.Errorf("model repository subfolder %q must use forward slashes", value)
+	}
+	clean := path.Clean(value)
+	if clean == "." || clean == ".." || path.IsAbs(value) || clean != value || strings.HasPrefix(clean, "../") {
+		return "", fmt.Errorf("unsafe model repository subfolder %q", value)
+	}
+	return clean, nil
+}
+
 func normalizeModelIdentity(m *Model) {
 	m.Source = strings.ToLower(strings.TrimSpace(m.Source))
 	m.SourceID = strings.TrimSpace(m.SourceID)
 	m.Revision = strings.TrimSpace(m.Revision)
-	if subfolder, err := modelrepo.NormalizeSubfolder(m.ArtifactSubfolder); err == nil {
+	if subfolder, err := normalizeArtifactSubfolder(m.ArtifactSubfolder); err == nil {
 		m.ArtifactSubfolder = subfolder
 	}
 }
@@ -26,7 +43,7 @@ func normalizeModelIdentity(m *Model) {
 // checkModelSubfolder reports a model whose artifact subfolder is not a
 // valid path inside its repository.
 func checkModelSubfolder(m *Model) error {
-	_, err := modelrepo.NormalizeSubfolder(m.ArtifactSubfolder)
+	_, err := normalizeArtifactSubfolder(m.ArtifactSubfolder)
 	return err
 }
 

@@ -32,7 +32,7 @@ func TestKunlunQwenPackageImportsAndResolvesLaunches(t *testing.T) {
 	}
 	run := newOfficialCatalogRun(t)
 	st := run.store
-	if _, err := imagecatalog.SyncSeed(st); err != nil {
+	if _, err := imagecatalog.SyncSeed(st.ImageCatalogRepo()); err != nil {
 		t.Fatal(err)
 	}
 	var before []store.Image

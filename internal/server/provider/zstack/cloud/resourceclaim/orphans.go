@@ -2,14 +2,12 @@ package resourceclaim
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/provider/zstack/cloud/inventory"
-	"gpuworks.ai/gpuworks/internal/server/store"
 	cloudstore "gpuworks.ai/gpuworks/internal/server/store/zstack/cloud"
 )
 
@@ -110,9 +108,9 @@ func (s *Service) orphaned(lease cloudstore.CloudResourceLease, instanceUUID str
 	if lease.InstanceUUID == "" || lease.InstanceUUID == instanceUUID || lease.CreatedAt.After(cutoff) {
 		return false, nil
 	}
-	_, err := s.store.InstanceByUUID(lease.InstanceUUID)
-	if errors.Is(err, store.ErrNotFound) {
-		return true, nil
+	exists, err := s.nodes.InstanceExists(lease.InstanceUUID)
+	if err != nil {
+		return false, err
 	}
-	return false, err
+	return !exists, nil
 }

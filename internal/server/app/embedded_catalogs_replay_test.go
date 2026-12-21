@@ -90,7 +90,7 @@ func TestEmbeddedCatalogReplaySameBuildNoOp(t *testing.T) {
 	if err := st.RecordEmbeddedCatalogsApplied(version.String()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := imagecatalog.ImportManifest(st, []byte(onlineImageCatalog)); err != nil {
+	if _, err := imagecatalog.ImportManifest(st.ImageCatalogRepo(), []byte(onlineImageCatalog)); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.RecordImageCatalogImport("2026-10-11.0nl1ne00", false); err != nil {
@@ -137,7 +137,7 @@ func TestEmbeddedCatalogReplayWaitsOnMixedAndUnansweredThenReplays(t *testing.T)
 	if err := st.RecordEmbeddedCatalogsApplied(oldBuild); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := imagecatalog.ImportManifest(st, []byte(onlineImageCatalog)); err != nil {
+	if _, err := imagecatalog.ImportManifest(st.ImageCatalogRepo(), []byte(onlineImageCatalog)); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.RecordImageCatalogImport("2026-10-11.0nl1ne00", false); err != nil {
@@ -386,7 +386,7 @@ func TestEmbeddedCatalogReplayPreservesPriorityOrderAcrossHandoversAndUpgrades(t
 	}
 
 	// Admin imports an uploaded/online image catalog and inference catalog on rel-1.
-	if _, err := imagecatalog.ImportManifest(st, []byte(onlineImageCatalog)); err != nil {
+	if _, err := imagecatalog.ImportManifest(st.ImageCatalogRepo(), []byte(onlineImageCatalog)); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.RecordImageCatalogImport("2026-10-11.0nl1ne00", true); err != nil {

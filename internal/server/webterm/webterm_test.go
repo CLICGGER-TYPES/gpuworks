@@ -5,16 +5,14 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // fakeSessions records audit calls without a database.
 type fakeSessions struct {
 	mu        sync.Mutex
-	cfg       store.TerminalSettings
+	cfg       Settings
 	nextID    uint
-	created   []store.TerminalSession
+	created   []SessionRecord
 	closed    []closedRecord
 	createErr error
 }
@@ -26,23 +24,23 @@ type closedRecord struct {
 	Reason   string
 }
 
-func newFake(cfg store.TerminalSettings) *fakeSessions {
+func newFake(cfg Settings) *fakeSessions {
 	return &fakeSessions{cfg: cfg}
 }
 
-func (f *fakeSessions) TerminalSettings() store.TerminalSettings {
+func (f *fakeSessions) TerminalSettings() Settings {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.cfg
 }
 
-func (f *fakeSessions) setSettings(cfg store.TerminalSettings) {
+func (f *fakeSessions) setSettings(cfg Settings) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cfg = cfg
 }
 
-func (f *fakeSessions) CreateTerminalSession(s *store.TerminalSession) (*store.TerminalSession, error) {
+func (f *fakeSessions) CreateTerminalSession(s *SessionRecord) (*SessionRecord, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.createErr != nil {
@@ -74,7 +72,7 @@ func req(node string) Request {
 // The kill switch has to be absolute: this feature exposes a root shell on every
 // GPU node through a browser.
 func TestBeginRejectsWhenDisabled(t *testing.T) {
-	cfg := store.DefaultTerminalSettings()
+	cfg := DefaultSettings()
 	cfg.Enabled = false
 	f := newFake(cfg)
 	m := New(f)
@@ -88,7 +86,7 @@ func TestBeginRejectsWhenDisabled(t *testing.T) {
 }
 
 func TestBeginEnforcesPerNodeLimit(t *testing.T) {
-	cfg := store.DefaultTerminalSettings()
+	cfg := DefaultSettings()
 	cfg.MaxPerNode = 2
 	cfg.MaxGlobal = 10
 	m := New(newFake(cfg))
@@ -127,7 +125,7 @@ func TestBeginEnforcesPerNodeLimit(t *testing.T) {
 }
 
 func TestBeginEnforcesGlobalLimit(t *testing.T) {
-	cfg := store.DefaultTerminalSettings()
+	cfg := DefaultSettings()
 	cfg.MaxPerNode = 4
 	cfg.MaxGlobal = 3
 	m := New(newFake(cfg))
@@ -146,7 +144,7 @@ func TestBeginEnforcesGlobalLimit(t *testing.T) {
 // Limits are read per admission so an operator raising them does not have to
 // restart the server.
 func TestBeginReadsSettingsPerCall(t *testing.T) {
-	cfg := store.DefaultTerminalSettings()
+	cfg := DefaultSettings()
 	cfg.MaxPerNode = 1
 	cfg.MaxGlobal = 8
 	f := newFake(cfg)
@@ -169,7 +167,7 @@ func TestBeginReadsSettingsPerCall(t *testing.T) {
 // A failed audit write must not leak the reserved slot, or repeated failures
 // would wedge the node at its limit with nothing running.
 func TestBeginReleasesSlotWhenAuditWriteFails(t *testing.T) {
-	cfg := store.DefaultTerminalSettings()
+	cfg := DefaultSettings()
 	cfg.MaxPerNode = 1
 	f := newFake(cfg)
 	f.createErr = errors.New("disk full")
@@ -191,7 +189,7 @@ func TestBeginReleasesSlotWhenAuditWriteFails(t *testing.T) {
 }
 
 func TestBeginRecordsAuditMetadata(t *testing.T) {
-	f := newFake(store.DefaultTerminalSettings())
+	f := newFake(DefaultSettings())
 	m := New(f)
 
 	s, err := m.Begin(Request{
@@ -209,8 +207,8 @@ func TestBeginRecordsAuditMetadata(t *testing.T) {
 		rec.Target != "container" || rec.Ref != "abc123" || rec.ClientIP != "192.168.1.5" {
 		t.Errorf("audit record = %+v", rec)
 	}
-	if s.Grace != store.DefaultTerminalSettings().Grace() {
-		t.Errorf("grace = %v, want %v", s.Grace, store.DefaultTerminalSettings().Grace())
+	if s.Grace != DefaultSettings().Grace() {
+		t.Errorf("grace = %v, want %v", s.Grace, DefaultSettings().Grace())
 	}
 	_ = s.Close(ReasonShellExited)
 }
@@ -218,7 +216,7 @@ func TestBeginRecordsAuditMetadata(t *testing.T) {
 // Byte counters are the one thing this audit trail keeps about volume: they can
 // surface "someone moved 40 GB off a node" without recording any content.
 func TestSessionByteAccounting(t *testing.T) {
-	f := newFake(store.DefaultTerminalSettings())
+	f := newFake(DefaultSettings())
 	m := New(f)
 	s, err := m.Begin(req("node-a"))
 	if err != nil {
@@ -246,7 +244,7 @@ func TestSessionByteAccounting(t *testing.T) {
 }
 
 func TestSessionCloseIsIdempotent(t *testing.T) {
-	f := newFake(store.DefaultTerminalSettings())
+	f := newFake(DefaultSettings())
 	m := New(f)
 	s, err := m.Begin(req("node-a"))
 	if err != nil {
@@ -270,7 +268,7 @@ func TestSessionCloseIsIdempotent(t *testing.T) {
 
 // An unattended root shell must not stay open indefinitely.
 func TestSessionIdleTimeoutFires(t *testing.T) {
-	f := newFake(store.DefaultTerminalSettings())
+	f := newFake(DefaultSettings())
 	m := New(f, WithIdleTimeout(100*time.Millisecond))
 
 	s, err := m.Begin(req("node-a"))
@@ -288,7 +286,7 @@ func TestSessionIdleTimeoutFires(t *testing.T) {
 // Input must postpone the timeout; otherwise an operator typing steadily would
 // still be disconnected.
 func TestSessionTouchPostponesIdleTimeout(t *testing.T) {
-	f := newFake(store.DefaultTerminalSettings())
+	f := newFake(DefaultSettings())
 	m := New(f, WithIdleTimeout(300*time.Millisecond))
 	s, err := m.Begin(req("node-a"))
 	if err != nil {
@@ -319,7 +317,7 @@ func TestSessionTouchPostponesIdleTimeout(t *testing.T) {
 // Output alone must not keep a session alive: `watch nvidia-smi` would otherwise
 // hold a root shell open indefinitely.
 func TestSessionOutputDoesNotPostponeIdleTimeout(t *testing.T) {
-	f := newFake(store.DefaultTerminalSettings())
+	f := newFake(DefaultSettings())
 	m := New(f, WithIdleTimeout(200*time.Millisecond))
 	s, err := m.Begin(req("node-a"))
 	if err != nil {
@@ -350,7 +348,7 @@ func TestSessionOutputDoesNotPostponeIdleTimeout(t *testing.T) {
 
 // Closing must stop the watchdog rather than leaving a goroutine per session.
 func TestSessionCloseStopsIdleWatchdog(t *testing.T) {
-	f := newFake(store.DefaultTerminalSettings())
+	f := newFake(DefaultSettings())
 	m := New(f)
 	s, err := m.Begin(req("node-a"))
 	if err != nil {
@@ -369,7 +367,7 @@ func TestSessionCloseStopsIdleWatchdog(t *testing.T) {
 // Concurrent admissions must not exceed the limit: the reservation happens
 // before the audit write precisely so two racing requests cannot both pass.
 func TestBeginConcurrentAdmissionRespectsLimit(t *testing.T) {
-	cfg := store.DefaultTerminalSettings()
+	cfg := DefaultSettings()
 	cfg.MaxPerNode = 4
 	cfg.MaxGlobal = 4
 	f := newFake(cfg)
@@ -418,7 +416,7 @@ func TestBeginConcurrentAdmissionRespectsLimit(t *testing.T) {
 // Releasing must not leave a map entry per node seen, or a long-lived server
 // accumulates one for every node an operator ever opened a terminal on.
 func TestReleaseRemovesEmptyNodeEntries(t *testing.T) {
-	f := newFake(store.DefaultTerminalSettings())
+	f := newFake(DefaultSettings())
 	m := New(f)
 	s, err := m.Begin(req("node-a"))
 	if err != nil {

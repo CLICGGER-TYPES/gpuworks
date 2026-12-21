@@ -65,12 +65,12 @@ func (s *Service) deploymentImageOptions(target deploy.ImageTarget, selection te
 	if selection.Spec != nil && strings.TrimSpace(selection.Spec.Image) != "" {
 		values = append(values, candidate{image: selection.Spec.Image, reason: "template_image", trusted: true})
 	}
-	catalogCandidates, catalogErr := imagecatalog.Candidates(s.d.Store)
+	catalogCandidates, catalogErr := imagecatalog.Candidates(s.d.Store.ImageCatalogRepo())
 	var automatic deploy.ImageResolution
 	if catalogErr == nil {
 		automatic = deploy.ResolveImageCatalog(target, catalogCandidates)
 	} else {
-		automatic = imagecatalog.Resolve(s.d.Store, target)
+		automatic = imagecatalog.Resolve(s.d.Store.ImageCatalogRepo(), target)
 	}
 	if automatic.Image != "" {
 		reason := "catalog_match"
@@ -132,7 +132,7 @@ func (s *Service) deploymentImageOptions(target deploy.ImageTarget, selection te
 		if catalogErr == nil {
 			compatible = !deploy.ResolveImageCatalog(checkTarget, catalogCandidates).Blocking
 		} else {
-			compatible = !imagecatalog.Resolve(s.d.Store, checkTarget).Blocking
+			compatible = !imagecatalog.Resolve(s.d.Store.ImageCatalogRepo(), checkTarget).Blocking
 		}
 		option := dto.ImageOption{Image: value.image, Reason: value.reason, Compatible: compatible, SelectsEngine: value.selects}
 		if entry, ok := catalogByRef[key]; ok {

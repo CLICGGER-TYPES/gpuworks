@@ -112,7 +112,7 @@ func (a *apiHandlers) slurmViews(ctx context.Context, rows []store.SlurmCluster)
 	cloudCtx, cancelCloud := context.WithTimeout(ctx, slurmCloudListWait)
 	defer cancelCloud()
 	cloud := &slurmCloudNodes{a: a, ctx: cloudCtx}
-	views, err := a.slurm.Views(a.d.Store, rows, cloud.of)
+	views, err := a.slurm.Views(a.d.Store.SlurmClusterRepo(), store.SlurmClusterModels(rows), cloud.of)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +146,7 @@ func (a *apiHandlers) slurmClustersIn(rows []store.SlurmCluster, filter enrollme
 	if len(filter) == 0 {
 		return rows, nil
 	}
-	states, err := a.slurm.States(a.d.Store, rows)
+	states, err := a.slurm.States(a.d.Store.SlurmClusterRepo(), store.SlurmClusterModels(rows))
 	if err != nil {
 		return nil, err
 	}
