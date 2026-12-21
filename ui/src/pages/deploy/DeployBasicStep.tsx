@@ -14,7 +14,7 @@ import { compareVendors } from "../../vendors";
 import ModelPicker from "./ModelPicker";
 import DeployServedNameField from "./DeployServedNameField";
 import TemplateRecommendations from "./TemplateRecommendations";
-import { LockedGroup, useControlLocked } from "./DeployEditContext";
+import { LockedGroup, LockedHint, useControlLocked } from "./DeployEditContext";
 import { vendorName } from "../../vendorName";
 
 // The order the target picker offers vendors in, which is its own and not
@@ -156,11 +156,12 @@ export default function DeployBasicStep({
           </Form.Item>
         </div>
         <div className="min-w-0">
-          <LockedGroup controls={["served_name"]}>
+          <LockedGroup controls={["served_name"]} hint={false}>
             <DeployServedNameField model={selectedModel} />
           </LockedGroup>
         </div>
       </div>
+      <LockedHint controls={["model_id", "template", "target_vendor", "name", "served_name"]} />
     </div>
   );
 }

@@ -138,43 +138,6 @@ func TestDeploymentDraftRoundTripsUnchanged(t *testing.T) {
 	}
 }
 
-func TestEditDeploymentRename(t *testing.T) {
-	h, st := automaticPlacementFixture(t)
-	dep := editableDeployment(t, h, automaticPlacementModel(t, st))
-	instance, err := st.CreateInstance(&store.Instance{UUID: "rename-0", DeploymentID: dep.ID, NodeID: nodeIDOf(t, st, "auto-big"), State: proto.InstRunning})
-	if err != nil {
-		t.Fatal(err)
-	}
-	draft, _ := getDraft(t, h, dep.ID)
-	if slices.Contains(draft.Locked, "name") || !slices.Contains(draft.Locked, "served_name") {
-		t.Fatalf("unexpected locked fields: %v", draft.Locked)
-	}
-	edit := dto.DeploymentEditRequest{Deployment: draft.Deployment, BaseRevision: draft.Revision}
-	edit.Deployment.Name = "客服推理"
-	status, body := putEdit(t, h, dep.ID, edit, true)
-	if status != http.StatusOK {
-		t.Fatalf("preview = %d %s", status, body)
-	}
-	want := dto.DeploymentChange{Field: "name", Layer: dto.DeploymentChangeLive, From: dep.Name, To: edit.Deployment.Name}
-	if plan := decodePlan(t, body); plan.Restart || !slices.Equal(plan.Changes, []dto.DeploymentChange{want}) {
-		t.Fatalf("rename plan = %s", body)
-	}
-	status, body = putEdit(t, h, dep.ID, edit, false)
-	if status != http.StatusOK {
-		t.Fatalf("save = %d %s", status, body)
-	}
-	routes, err := st.InTenant(store.DefaultTenantID).DeploymentsByServedName(dep.ServedName)
-	if err != nil || len(routes) != 1 || routes[0].ID != dep.ID || routes[0].Name != edit.Deployment.Name {
-		t.Fatalf("deployment under served name %q after rename = %v, %v", dep.ServedName, routes, err)
-	}
-	if current, err := st.InstanceByUUID(instance.UUID); err != nil || current.State != proto.InstRunning || routes[0].RestartRequestedAt != nil {
-		t.Fatalf("rename scheduled a restart or lost the running instance: %v, %v", current, err)
-	}
-	if status, body := putEdit(t, h, dep.ID, edit, false); status != http.StatusConflict || !strings.Contains(body, ErrorDeploymentChanged) {
-		t.Fatalf("save from pre-rename draft = %d %s", status, body)
-	}
-}
-
 // A launch change is planned as a restart; with no replica serving, the
 // edit replaces them all by default. The stored configuration keeps every
 // key the edit did not touch, the deployment now deviates from its

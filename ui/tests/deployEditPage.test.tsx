@@ -317,6 +317,16 @@ test("the header names the deployment and its state; what it is stays locked", a
   assert.equal(replicasInput().disabled, false);
 });
 
+test("a locked model still explains cloning when both names are editable", async () => {
+  draftAnswer = async () => ({ ...draft(), locked: ["model_id"] });
+  await loaded();
+  assert.equal(nameInput().matches(":disabled"), false);
+  assert.equal(servedInput().matches(":disabled"), false);
+  const links = screen.queryAllByRole("link", { name: deployLocale.edit.lockedClone });
+  assert.equal(links.length, 1, "one hint for the locked controls");
+  assert.equal(links[0].getAttribute("href"), "/deploy?from=5");
+});
+
 test("a multi-node draft also locks its replicas and nodes, as the server lists", async () => {
   draftAnswer = async () => {
     const answer = draft();
