@@ -34,8 +34,8 @@ Updated: 2026-11-13. This document distinguishes three things that are easy to c
 
 Checks on 2026-10-22 confirmed that a runner image carries operators for only one chip family: running `cann9.0-910b-*` on a 910C die fails in `AclOpKernelInit`, while the corresponding `cann9.0-a3-*` build succeeds. A template's predicate and pinned image must therefore describe the same family. Generational inheritance ([ADR 0009](../adr/0009-flat-spec-catalog.md), item 10) still applies, but the successor has its own spec and image instead of merely broadening the original predicate.
 
-- The catalog currently contains **88 inherited A3 specs** and **111 specs whose predicates match 910C**. Contract tests check the arguments, weights and image relationship between each 910B original and its A3 successor, and verify that every 910C-claiming spec resolves to an A3 image. These are catalog contract counts, **not per-spec real-hardware pass counts**; hardware results are recorded only for the individual rows below.
-- The 950 family does not use this inheritance. The only current 950 spec is the single-card 950PR profile of `qwen/qwen3.8-27b`, using the corresponding 950 image and based on measurements from 2026-10-07. There is no tested 950DT profile.
+- The catalog currently contains **88 inherited A3 specs** and **113 specs whose predicates match 910C**. Contract tests check the arguments, weights and image relationship between each 910B original and its A3 successor, and verify that every 910C-claiming spec resolves to an A3 image. These are catalog contract counts, **not per-spec real-hardware pass counts**; hardware results are recorded only for the individual rows below.
+- The 950 family does not use this inheritance. The catalog currently contains **12 Ascend 950 specs** across 10 models (6 matching `950PR` and 9 matching `950DT`, including 3 MXFP4/MXFP8 specs whose predicate matches both `950DT` and `950PR`), all using dedicated 950 images. Real-hardware measurements on 950PR cover the single-card int8 profile of `qwen/qwen3.8-27b` (2026-10-07) and the single-card 128 GB FP8 / DFlash2 SGLang profiles of `qwen/qwen4-35b-a3b` (2026-12-18); the remaining 950DT / 950PR catalog specs use `cann9.2-950-vllm0.30.0rc2-r1` and are not claimed here as individually hardware-verified.
 - MiniMax-H3's SGLang diffusion path still requires CUDA full-loop denoise, so it declares only 910B4 and does not claim 910C. The Gemma-3-4B-IT and Gemma-3-27B-IT A3 SGLang profiles use `--disable-cuda-graph` to avoid an NPU graph-capture hang; the 4B model also has a working A3 vLLM profile. Both sizes have passed text and real-image chat.
 
 ### Frontier Model Catalog and Real-Hardware Status
@@ -205,7 +205,7 @@ For 910B, NPU ID equals Phy-ID, so single-chip cards continue to use NPU ID.
 
 <!-- translation-source-sha256: e18ba2883f619f142d11f897bacb8967c8e4591b6333e0f81c972fdb9b3d7f57 ## Current Tested Matrix -->
 
-<!-- translation-source-sha256: 83d1e244e13fbb288f180fc28f61a423e705e2fa051561081e6133ef42e938e2 ## 910C Catalog Contracts and Tested Boundaries -->
+<!-- translation-source-sha256: 0a53d2be9a7a96658b25210a97fa67d990a1f68b2740cf4a051d68dfb6607b37 ## 910C Catalog Contracts and Tested Boundaries -->
 
 <!-- translation-source-sha256: 1f41f0b04d1e8462b5e9a7d1ca5faa3fc3342f91148bc64ef93c7fda13694d6a ### Frontier Model Catalog and Real-Hardware Status -->
 

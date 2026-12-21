@@ -2,7 +2,7 @@
 
 | 厂商/框架 | 探测 | 整卡部署 | dGPU | 拓扑/备注 |
 |---|---|---|---|---|
-| NVIDIA / CUDA | nvidia-smi、sysfs | Docker、runveil、nerdctl | HAMi libvgpu.so（x86_64，glibc ≥ 2.17） | 支持 CUDA/NCCL 拓扑；驱动库由宿主机提供 |
+| NVIDIA / CUDA | nvidia-smi、sysfs | Docker、runveil、nerdctl、Kubernetes、Slurm | HAMi libvgpu.so（x86_64，glibc ≥ 2.17） | 支持 CUDA/NCCL 拓扑；驱动库由宿主机提供；SGLang Mooncake RDMA PD（`sglang-nvidia-mooncake-rdma`，未验证）限定 Docker/nerdctl |
 | 昇腾 / CANN | npu-smi、驱动和 CANN 事实 | Docker + Ascend runtime；部分环境 runveil | vcann-rt；能力取决于宿主机 device-share 权限 | 外层/内层 CANN 版本不能混为一个结论 |
 | AMD / ROCm | amdgpu sysfs、KFD | Linux amd64、Docker/nerdctl/runveil/Kubernetes 上的整卡部署；上游 vLLM ROCm 镜像已在 MI325X（gfx942）与 AMD395（gfx1151）单卡 BF16 文本推理实测，其余组合逐档待验 | amd-dgpu 显存配额（rocm-slicing-shim，用户态；已在 MI300X/gfx942 的 Docker 与 runveil、MI325X 的 Kubernetes 下实测；Docker/nerdctl/runveil/Kubernetes） | 多机与 PP 经 vLLM mp 后端运行（RCCL 读取 NCCL_* 网络变量，已在两台 MI325X 上实测 PP=2 与跨机 TP=2）；vLLM sleep/wake（L1/L2）与 PD（`vllm-nixl-ucx`，以太网 UCX TCP）已在 MI300X 上实测；这不是对所有 AMD 卡或 ROCm 组合的兼容性承诺 |
 | PPU / HGGC | ppu-smi | provider/runtime 依赖 | ppu-slicing-shim 显存配额与加权 QoS（Docker、Kubernetes） | 20/80 长负载已证明繁忙时吞吐权重，不是硬 SM 分区 |
@@ -123,6 +123,8 @@ agent 随节点状态（每 60 秒）上报厂商工具的拓扑输出，server 
 | 昆仑芯 | `xpu-smi topo -m` | 链路矩阵（XL 即 XPULink 为高速互联）与 CPU 亲和性 |
 | 海光 | `hy-smi --showtopo` 的 Link Type 表与各卡 NUMA 行 | 链路矩阵：XGMI 与 HSW（经 HSL 交换芯片，如 8 卡 BW）为高速互联；`PCIE` 不说明路径，按两卡 NUMA 归为同一 NUMA（NODE）或跨 CPU（SYS）。不支持 `--showtopo` 的 hy-smi 只有 NUMA 分组 |
 | 摩尔线程 | `mthreads-gmi topo -m` | 链路矩阵（MT# 与同卡双芯 INT 为高速互联，另有 SPB/MPB/HPB/NODE/SYS）与 CPU 亲和性；不支持 `topo -m` 时回退为各卡的 NUMA 分组 |
+| 沐曦 | `mx-smi topo -m` | 链路矩阵（解析失败时回退为各卡的 NUMA 分组） |
+| 天数智芯 | 无链路矩阵 | 只有各卡的 NUMA 分组 |
 | AMD | 无链路矩阵 | 只有各卡的 NUMA 分组 |
 | Apple | 不采集 | 一张统一内存卡，无卡间拓扑 |
 
@@ -131,7 +133,7 @@ agent 随节点状态（每 60 秒）上报厂商工具的拓扑输出，server 
 ## GPU 型号与架构
 
 server 收到节点上报时把型号名规范化后再存（`accelerator.NormalizeGPUName`）：去掉开头的厂商词
-（`NVIDIA`、`Ascend`、`Huawei`、`Hygon`、`AMD`、`Apple`、`Kunlunxin`，后面须跟空白），首尾空白去掉、中间空白合并。
+（`NVIDIA`、`Ascend`、`Huawei`、`Hygon`、`AMD`、`MetaX`、`Apple`、`Kunlunxin`、`Iluvatar`，后面须跟空白），首尾空白去掉、中间空白合并。
 `NVIDIA GeForce RTX 4090` 与 `GeForce RTX 4090` 都存为 `GeForce RTX 4090`，`Ascend 910B4` 存为 `910B4`。
 推理目录的名字谓词、PD 的同型号检查、GPU 列表读的都是这个值；原始名字只留在 agent 侧（`doctor`、日志）。
 已有的 benchmark 快照保留当时的名字。
@@ -143,13 +145,14 @@ server 收到节点上报时把型号名规范化后再存（`accelerator.Normal
 | 厂商 | `arch_id`（存储） | 代际（推导，小写） |
 |---|---|---|
 | NVIDIA | 不存（由 compute capability 得 `sm_XY`） | `maxwell` 5.x、`pascal` 6.x、`volta` 7.0/7.2、`turing` 7.5、`ampere` 8.0–8.7、`ada` 8.9、`hopper` 9.x、`blackwell` 10.x–12.x |
-| 昇腾 | 芯片型号：`910B4`、`910B2C`、`910C`、`310P3` | `910b`、`910c`、`310p`；初代 910 与认不出的为空 |
+| 昇腾 | 芯片型号：`910B4`、`910B2C`、`910C`、`310P3`、`950PR`、`950DT` | `910b`、`910c`、`310p`、`950`；初代 910 与认不出的为空 |
 | 海光 | SKU：`K100AI`、`BW`、`BW1000`；只报系列时存系列 `K100`；认不出为空 | `k100`、`z100`、`bw`、`bw1000`、`bw1100` |
-| PPU | `ZW810E`（取自名字） | `beethoven`（`ppu-smi` architecture 列） |
-| AMD | KFD `gfx_target_version`，如 `gfx90a`、`gfx942`、`gfx1151`；缺失时为空 | 暂不推导 |
+| PPU | 含 `ZW` 时取自名字（如 `ZW810E`），否则取 `ppu-smi` `architecture` 列 | `beethoven`（`ZW810E` 或 `Beethoven`），其余为空 |
+| AMD | KFD `gfx_target_version`，如 `gfx90a`、`gfx942`、`gfx1151`；缺失时为空 | 与 `arch_id` 一致（小写，如 `gfx90a`、`gfx942`、`gfx1151`） |
+| 沐曦 | `mx-smi` 上报的型号名，如 `MXC550`；缺失时为空 | `c550` 等（`MXC` 型号去掉 `MX` 前缀并转小写；认不出为空） |
 | Apple | SoC 名：`M1 Max`、`M4 Pro`（`ioreg` 的 model 去掉 `Apple`） | 芯片代际 `m1`…`m6` |
 | 昆仑芯 | `kl3`（原生探测的 product_architecture 转小写） | `kl3` |
-| 天数智芯 | 探针上报的原始架构标识（缺失时为空） | 暂不推导 |
+| 天数智芯 | `ixsmi` 上报的型号名，如 `MR-V100`（缺失时为空） | 暂不推导 |
 | 摩尔线程 | MUSA 架构标识，如 `mp_22`、`mp_31`；缺失时为空 | 与 `arch_id` 一致（`mp_22`、`mp_31` 等） |
 
 agent 探测不到任何加速卡（各厂商 CLI 都不应答、都没装、也没有厂商设备文件）时节点厂商为空，不再按 NVIDIA 上报。
@@ -159,7 +162,7 @@ agent 探测不到任何加速卡（各厂商 CLI 都不应答、都没装、也
 
 昆仑必须显式选择非空卡组；手写未知命令按 `LAUNCH_FEATURES_UNKNOWN` / `launch_features_unknown` fail closed。启动时先清理模板或用户参数中由后端接管的 XPU/XDR 设备映射与冲突 runtime 选项，再注入本次选卡，保留无关设备映射。单机多卡还需非 loopback 集合通信接口，启动装配使用节点管理网络上报的真实接口，agent 派生 `BKCL_SOCKET_IFNAME`；缺失时在容器创建前拒绝，单卡不受此限制。
 
-原生 XML 中单卡身份或 ECC 异常只使该卡不可调度，其他卡继续上报；缺失卡由 PCI 清单补充。设备注入重新查询并核对 UUID、PCI BDF、minor 与 sysfs 字符设备号，只自动注入所选 `/dev/xpuN` 和 `/dev/xpuctrl`。计算进程占用通过公共清单上报，显存为零不代表空闲。
+原生 XML 中单卡身份、传感器或 ECC 异常只使该卡不可调度，其他卡继续上报；缺失卡由 PCI 清单补充。设备注入重新查询并核对 UUID、PCI BDF、minor 与 sysfs 字符设备号，在授予设备前直接拒绝故障卡，只自动注入所选 `/dev/xpuN` 和 `/dev/xpuctrl`。计算进程占用通过公共清单上报，显存为零不代表空闲。
 
 单机设备接入不要求 XDR 或 RDMA。多机 TP 要求每个 rank 的宿主都有 XDR（`/dev/xdrdrv` 为真实字符设备），缺失则该 rank 在设备注入阶段失败；`/dev/infiniband`、无限 memlock、`IPC_LOCK` 与 `GLOO_SOCKET_IFNAME` 由主机 RDMA 计算网络提供；昆仑探针追加所选 XPU、控制设备与 XDR 字符设备，并派生 BKCL 开关和 `BKCL_SOCKET_IFNAME`，不枚举 HCA，也不重复添加网络已解析的参数。部署环境另需提供 `BKCL_RDMA_NICS`。已解析参数缺少这些资源或 netdev、或把 memlock 设成有限值时，多机启动直接拒绝而非补注入。平台不加载驱动或变更宿主网络。
 
