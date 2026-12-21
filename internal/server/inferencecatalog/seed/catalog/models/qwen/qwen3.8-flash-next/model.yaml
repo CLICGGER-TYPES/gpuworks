@@ -954,7 +954,7 @@ specs:
   start_timeout_sec: 3600
   weights: *q38_bf16_weights
   weight_bytes: 360000192888
-  gpus:
+  gpus: &q38_k100ai
     vendor: hygon
     name: (^|[^A-Za-z0-9_-])K100[ _-]?AI([^A-Za-z0-9_-]|$)
   args:
@@ -1006,6 +1006,181 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: w4a8-vllm-hygon-k100ai-dp4-ep4
+  display_name_zh_cn: K100_AI · W4A8 · 4 卡 · DP4 + EP4（待真机验证）
+  display_name_en: K100_AI · W4A8 · 4 GPUs · DP4 + EP4 (Unverified)
+  scenario: balanced
+  engine: vllm
+  image: *q38_hygon_vllm
+  start_timeout_sec: 3600
+  weights: &q38_k100ai_w4a8
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: hygon/Qwen3.8-Flash-Next-Mixed-w4a8
+        revision: 9982a7c5487ada6d50b7087855aedd44fe437e4c
+  weight_bytes: 123306544640
+  gpus: *q38_k100ai
+  args:
+  - --data-parallel-size
+  - '4'
+  - --enable-expert-parallel
+  - --moe-backend
+  - triton
+  - --trust-remote-code
+  - --engram-config.cpu_offload=true
+  - --engram-config.embedding_across_dp=true
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --default-chat-template-kwargs
+  - '{"enable_thinking":false}'
+  - --enable-prefix-caching
+  - --mamba-cache-mode
+  - align
+  - --enable-mamba-fine-grained-prefix-cache
+  - --speculative-config.method
+  - mtp
+  - --speculative-config.num_speculative_tokens
+  - '3'
+  - --max-num-batched-tokens
+  - '16384'
+  - --max-num-seqs
+  - '64'
+  env:
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+    VLLM_HCU_PLE_PREFETCH_STREAM: '1'
+    VLLM_HCU_USE_CUSTOM_OPS: '0'
+  memlock_unlimited: true
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 4:
+              return reject("requires 4 DCUs on one node")
+          if gpu.min_memory_gib < 63:
+              return reject("requires 64 GiB class DCUs")
+          return {"GPU_COUNT": 4, "TP_SIZE": 1, "SP_DEGREE": 1}
+  api: *q38_hygon_chat
+- name: w4a8-vllm-hygon-k100ai-tp4-ep4
+  display_name_zh_cn: K100_AI · W4A8 · 4 卡 · TP4 + EP4（解码优先）（待真机验证）
+  display_name_en: K100_AI · W4A8 · 4 GPUs · TP4 + EP4 (decode optimized) (Unverified)
+  scenario: latency
+  engine: vllm
+  image: *q38_hygon_vllm
+  start_timeout_sec: 3600
+  weights: *q38_k100ai_w4a8
+  weight_bytes: 123306544640
+  gpus: *q38_k100ai
+  args:
+  - --enable-expert-parallel
+  - --moe-backend
+  - triton
+  - --trust-remote-code
+  - --engram-config.cpu_offload=false
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --default-chat-template-kwargs
+  - '{"enable_thinking":false}'
+  - --enable-prefix-caching
+  - --mamba-cache-mode
+  - align
+  - --enable-mamba-fine-grained-prefix-cache
+  - --speculative-config.method
+  - mtp
+  - --speculative-config.num_speculative_tokens
+  - '3'
+  - --max-num-batched-tokens
+  - '16384'
+  - --max-num-seqs
+  - '2'
+  - --max-model-len
+  - '32768'
+  - --gpu-memory-utilization
+  - '0.85'
+  performance_tradeoffs:
+  - param: --max-num-seqs
+    reason: memory_fit
+    detail_zh: TP4 将 Engram 留在显存中，旧配置单个 100K 请求仅余 690 MiB。限制为两条运行序列以降低峰值显存压力，更多请求将排队。
+    detail_en: TP4 keeps Engram on the GPUs. One 100K request previously left only 690 MiB free. Limiting execution to two sequences reduces peak memory pressure and queues additional requests.
+  env:
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+    VLLM_HCU_PLE_PREFETCH_STREAM: '0'
+    VLLM_HCU_USE_CUSTOM_OPS: '0'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 4:
+              return reject("requires 4 DCUs on one node")
+          if gpu.min_memory_gib < 63:
+              return reject("requires 64 GiB class DCUs")
+          return accept(gpu_memory_mib_per_device=61440, variables={"GPU_COUNT": 4, "TP_SIZE": 4, "SP_DEGREE": 1})
+  api: *q38_hygon_chat
+- name: int8-vllm-hygon-k100ai-tp4
+  display_name_zh_cn: K100_AI · W8A8 · 4 卡（待真机验证）
+  display_name_en: K100_AI · W8A8 · 4 GPUs (Unverified)
+  scenario: balanced
+  engine: vllm
+  image: *q38_hygon_vllm
+  start_timeout_sec: 3600
+  weights:
+    quantization: int8
+    sources:
+    - modelscope:
+        repo_id: hygon/Qwen3.8-Flash-Next-Channel-INT8-w8a8
+        revision: 3842a8c9b11a56cacc4ab7522176e91b8b5a371e
+  weight_bytes: 183334988216
+  gpus: *q38_k100ai
+  args:
+  - --dtype
+  - bfloat16
+  - --moe-backend
+  - triton
+  - --trust-remote-code
+  - --engram-config.cpu_offload=true
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --default-chat-template-kwargs
+  - '{"enable_thinking":false}'
+  - --enable-prefix-caching
+  - --mamba-cache-mode
+  - align
+  - --enable-mamba-fine-grained-prefix-cache
+  - --speculative-config.method
+  - mtp
+  - --speculative-config.num_speculative_tokens
+  - '3'
+  - --max-num-batched-tokens
+  - '16384'
+  - --max-num-seqs
+  - '64'
+  - --gpu-memory-utilization
+  - '0.80'
+  env:
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+    VLLM_HCU_USE_AITER_MOE_SHUFFLE: '0'
+    VLLM_HCU_PLE_PREFETCH_STREAM: '1'
+    VLLM_HCU_USE_CUSTOM_OPS: '0'
+  memlock_unlimited: true
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 4:
+              return reject("requires 4 DCUs on one node")
+          if gpu.min_memory_gib < 63:
+              return reject("requires 64 GiB class DCUs")
+          return {"GPU_COUNT": 4, "TP_SIZE": 4, "SP_DEGREE": 1}
+  api: *q38_hygon_chat
 - name: bf16-vllm-hygon-bw1000-tp8
   display_name_zh_cn: BW1000 · BF16 · 8 卡（待真机验证）
   display_name_en: BW1000 · BF16 · 8 GPUs (Unverified)
