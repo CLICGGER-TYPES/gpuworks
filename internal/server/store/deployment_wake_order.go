@@ -46,7 +46,7 @@ func (s *Store) OrderWake(dep *Deployment, uuids []string, whole bool, rec WakeR
 		if whole {
 			err = orderDeploymentSleep(tx, dep.ID, 0, "")
 		} else {
-			err = orderInstancesSleep(tx, dep.ID, uuids, 0, "", false)
+			err = orderInstancesSleep(tx, dep.ID, uuids, 0, "", false, false)
 		}
 		if err != nil || rec.Code == "" {
 			return err

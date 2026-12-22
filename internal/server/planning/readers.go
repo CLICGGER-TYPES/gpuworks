@@ -155,6 +155,16 @@ type SleepOrderStore interface {
 	WriteSleepOrder(dep *store.Deployment, uuids []string, level int, mode string, held bool, rec store.EventRecord) error
 }
 
+// YieldSleepStore is the store surface OrderYieldGroup and YieldForWake need
+// to validate and atomically write a group of holder sleep orders.
+type YieldSleepStore interface {
+	SleepLevelReader
+	DeploymentInstancesReader
+	wakeOrderReads
+	eventWrites
+	OrderYieldSleeps(orders []store.YieldSleep) (int, error)
+}
+
 // WakeAdmissionReader reads the facts needed to admit waking sleepers onto their cards.
 type WakeAdmissionReader interface {
 	GPUAllocationsReader
