@@ -22,6 +22,7 @@
   "product_contracts": [
     "ui/src/pages/DeploymentHealthEditor.tsx",
     "internal/server/api/deployments_health.go",
+    "internal/server/deployment/settings.go",
     "internal/server/healthcheck/healthcheck.go",
     "internal/server/proxy/probe.go",
     "ui/src/components/DeploymentHealth.tsx"

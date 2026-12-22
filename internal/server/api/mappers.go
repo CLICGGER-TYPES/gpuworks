@@ -89,7 +89,7 @@ func (a *apiHandlers) deploymentDTOWithInstances(rows deployment.Rows, d *store.
 	out.YieldPolicyEligible = dto.EligibilityOf(planning.YieldPolicyRefusal(d))
 	out.ScheduleCapabilities = scheduleCapabilitiesDTO(planning.ScheduleCapabilitiesOf(d))
 	out.NodeReplacement = dto.NodeReplacement{AfterSec: d.NodeReplaceAfterSec}
-	out.PlacementMode = unitsPlacementMode(d)
+	out.PlacementMode = deployment.UnitsPlacementMode(d)
 	if strings.TrimSpace(d.QuickParams) != "" {
 		_ = json.Unmarshal([]byte(d.QuickParams), &out.QuickParams)
 	}

@@ -924,7 +924,7 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `wake_waiting.go` `InstancesWakeWaiting`（c）：自动化读所有等待唤醒的实例。
 - `wake_waiting.go` `MarkWakeWaiting`（c）：记下等待唤醒的实例。
 - `yield_policy.go` `SetDeploymentYieldPolicy`（c）：按 id 改部署的让出策略；调用方按 id 读出了部署。
-- `yield_policy.go` `SharingDeployments`（c）：规划与共卡读所有让出策略不是 never 的部署；卡由所有租户共用。设出让策略的回答（`api/deployments_yield_policy.go` 的 `idleNeighbours`）只点名其中与该部署同租户的。
+- `yield_policy.go` `SharingDeployments`（c）：规划与共卡读所有让出策略不是 never 的部署；卡由所有租户共用。设出让策略的回答（`deployment/yield_policy.go` 的 `idleNeighbours`）只点名其中与该部署同租户的。
 
 ### Controller、planning、app 三个枢纽（2026-11-14，初值取当日主线 0a0b5fa6c 实测）
 

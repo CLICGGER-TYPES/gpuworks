@@ -9,9 +9,11 @@
 // run - resolving the template and its weights, admitting the model, planning
 // placement, preparing the image and the shared download - the orders of a
 // deployment's schedule (Schedules), the change of its dGPU quota
-// (DGPUQuotas), and the deployment read model the list, the monitor and the
-// batches share (StoreRows, ListRows, and EffectiveState, the one state every
-// page shows for a deployment). The requests and previews
+// (DGPUQuotas), the changes of one setting that restart nothing
+// (SettingChanges: routing, health check, tokenize, node replacement, yield
+// policy and placement mode), and the deployment read model the list, the
+// monitor and the batches share (StoreRows, ListRows, and EffectiveState, the
+// one state every page shows for a deployment). The requests and previews
 // are the API's own types (api/dto): the use cases answer exactly what the
 // API sends.
 //
