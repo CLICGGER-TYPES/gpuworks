@@ -15,14 +15,14 @@ data
     - label v26.12.0
       desc Kubernetes & Slurm clusters, AMD & Kunlunxin, request priority, /v1 auth default
     - label v26.13.0
-      desc TOTP MFA, access-address convergence, effect-graded AI changes, Moore Threads/Iluvatar/MetaX & container limits
+      desc TOTP MFA, access-address convergence, AI management actions, Moore Threads/Iluvatar/MetaX & container limits
 ```
 
 ## Versions
 
 | Version | Release date | Type | Highlights |
 |---|---|---|---|
-| [v26.13.0](v26.13.0.md) | 2026-12-20 | First release of the line | Account two-step verification (TOTP MFA), verified platform access address with automatic agent convergence, effect-graded AI assistant and platform token changes, default host-access refusal, container CPU/memory limits, benchmark queueing, watched-chip & cross-channel template import, Moore Threads MTT S4000 / Iluvatar MR-V100 / MetaX MXC550 / Ascend 950DT, and DeepSeek-V4.1-Flash-1214 / Qwen4 / Muse Glimmer 1.5 templates |
+| [v26.13.0](v26.13.0.md) | 2026-12-20 | First release of the line | Account two-step verification (TOTP MFA), verified platform access address with automatic agent convergence, AI assistant and MCP management operations, default container host-access refusal, container CPU/memory limits, benchmark queueing, watched-chip & cross-channel template import, Moore Threads MTT S4000 / Iluvatar MR-V100 / MetaX MXC550 / NVIDIA Ampere FP8, and DeepSeek-V4.1-Flash-1214 / Qwen4 / Muse Glimmer 1.5 templates |
 | [v26.12.0](v26.12.0.md) | 2026-11-26 | First release of the line | Kubernetes and Slurm clusters connect as a whole, AMD and Kunlunxin accelerators, request priority, `/v1` requires an API key by default, save a deployment as an inference template |
 | [v26.11.4](v26.11.4.md) | 2026-11-18 | Patch release | SGLang instances no longer retired as unresponsive during long prefills (decode no longer loses its prefill under PD disaggregation), official inference template catalog read tolerantly, template platform variables accept the `GPUWORKS_` prefix |
 | [v26.11.3](v26.11.3.md) | 2026-11-12 | Patch release | Hygon cards reporting only `BW` match built-in templates, Hygon cards other than card 0 work under Docker/nerdctl, deployments no longer refused when the selected model and weight source disagree |
@@ -43,12 +43,12 @@ The one-line installer `get.sh` picks the fastest of `dl.gpuworks.ai`, Alibaba C
 upgrades from the console read the ed25519-signed release index. For a manual download, archives live under `https://dl.gpuworks.ai/releases/<version>/`,
 and `SHA256SUMS` in the same directory lists the checksum of each platform's archive. The download sources keep every release's archives permanently and the most recent 30 nightly builds.
 
-<!-- translation-source-sha256: e9d092719533d6ab170ce160269b658015d508b8231c1bef84a339f7223b5bb7 # Release Notes -->
+<!-- translation-source-sha256: 247b4fcb5b4cf6e759e3fb96b6659304c6242e9807d2083ecd2fa5d2cedcb715 # Release Notes -->
 
-<!-- translation-source-sha256: ba44412789026ed6c7963d716477810a8da466957406aff515a3696cced7b46e ## Versions -->
+<!-- translation-source-sha256: 472192349106d8b85c5c60ba61babe5666ba51b11335b62dff0f108578411186 ## Versions -->
 
 <!-- translation-source-sha256: aa7e3b044e7b8e647dbd381f34c26a845cfda4df594ed9941c686a6a5cd85436 ## Version Numbers -->
 
 <!-- translation-source-sha256: eb06c57bf2a46137de22dad65edbdb35256e954664e8a5bedd6944afa74b35b1 ## Downloading and Verifying -->
 
-<!-- translation-localized-code-block: 2a1c8eeecf059ac82709ae7590dc0a8e1508391959a6063f362581af1225aaf4 3571987ee5dae341386e62925345d32f7beb9da2837ade66d03c2d8d26363b7e -->
+<!-- translation-localized-code-block: 69428786e85558abf0253ca32f5de5a81a4b2850a32a6399668cfe1b02dd8188 acaafbeb897c100685f595870c8f27f738d4f0d8855e6981a313d41fd573ab07 -->
