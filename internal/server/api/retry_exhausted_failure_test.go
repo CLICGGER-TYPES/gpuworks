@@ -117,7 +117,7 @@ func TestPDUnitAttemptsCarryTheNewestCodedFailure(t *testing.T) {
 
 	unit := h.deploymentDTO(dep, true).PD.Roles[1].Units[1]
 	raw, _ := json.Marshal(unit)
-	if want := `{"node_uuid":"pd-a","node_name":"pd-a","gpus":[1],"failed_attempts":3,` +
+	if want := `{"selected_gpus":[1],"node_uuid":"pd-a","node_name":"pd-a","gpus":[1],"failed_attempts":3,` +
 		`"last_failure":"container exited (code 1): AssertionError 2","last_runtime_failure":` + codedFailureWire +
 		`,"retry_exhausted":true}`; string(raw) != want {
 		t.Fatalf("wire unit\n got %s\nwant %s", raw, want)
