@@ -35,18 +35,16 @@ type UnitSuggestionStore interface {
 	GetModel(id uint) (*store.Model, error)
 }
 
-// UnitNetworks resolves the networks of nodes and picks the one a group of
-// them shares; *network.Service is one.
+// UnitNetworks resolves the networks of nodes; *network.Service is one.
 type UnitNetworks interface {
 	Resolve(nodes []store.Node) (netplan.Resolution, error)
-	ComputeGroup(nodes []store.Node) (netplan.Group, error)
 }
 
-// RankTrials plans one rank of a replica on a node without launching it and
-// answers why it cannot be placed there now, nil when it can; LaunchTrials
-// is one.
-type RankTrials interface {
-	TrialRank(ctx context.Context, dep *store.Deployment, reqs nodelabel.Requirements, node *store.Node, model *store.Model, topology planning.DistTopology) (*scheduler.Reason, error)
+// UnitTrials plans a whole replica on nodes, the leader first, without
+// launching it. It answers the first node that refuses its rank and why, nil
+// for both when every rank fits; LaunchTrials is one.
+type UnitTrials interface {
+	TrialUnit(ctx context.Context, dep *store.Deployment, reqs nodelabel.Requirements, model *store.Model, nodes []*store.Node) (*store.Node, *scheduler.Reason, error)
 }
 
 // UnitSuggestionDeps is what a suggestion is read and tried through.
@@ -54,7 +52,7 @@ type UnitSuggestionDeps struct {
 	Read     UnitSuggestionReader
 	Store    UnitSuggestionStore
 	Networks UnitNetworks
-	Trials   RankTrials
+	Trials   UnitTrials
 	// Online reports whether a node's agent is connected; nil reads the
 	// nodes' stored state.
 	Online func(uuid string) bool
@@ -134,7 +132,7 @@ func (u *UnitSuggestion) Propose(ctx context.Context, listed []dto.UnitInput) (*
 			if !ok {
 				break
 			}
-			refused, reason, err := u.trial(ctx, facts.Requirements, model, nodes)
+			refused, reason, err := d.Trials.TrialUnit(ctx, dep, facts.Requirements, model, nodes)
 			if err != nil {
 				return nil, internal(err)
 			}
@@ -142,7 +140,7 @@ func (u *UnitSuggestion) Propose(ctx context.Context, listed []dto.UnitInput) (*
 				return &UnitProposal{Network: group.Network, Arch: group.Arch, Ranks: candidatesOn(group, nodes)}, nil
 			}
 			if firstRefusal == nil {
-				firstRefusal = map[string]any{"node": refused.DisplayName(), "first_reason": reason}
+				firstRefusal = map[string]any{"node": refused.DisplayName(), "first_reason": &dto.ScheduleReason{Code: reason.Code, Params: reason.Params}}
 			}
 			skip[refused.UUID] = true
 		}
@@ -200,31 +198,6 @@ func (u *UnitSuggestion) facts(listed []dto.UnitInput, perRank int) (planning.Un
 	return planning.LoadUnitSuggestFacts(d.Store, d.Networks.Resolve, u.dep, reqs, ranks, d.Online, d.UCXNetlinkHang, u.dep.NNodes, perRank)
 }
 
-// trial plans every rank of a proposed replica as the controller would
-// launch it: the group's shared network, the stored configuration, the
-// template's hardware contract. It returns the first node that refuses and
-// the scheduler's reason, or nil when every rank fits.
-func (u *UnitSuggestion) trial(ctx context.Context, reqs nodelabel.Requirements, model *store.Model, nodes []*store.Node) (*store.Node, *dto.ScheduleReason, error) {
-	rows := make([]store.Node, len(nodes))
-	for i, node := range nodes {
-		rows[i] = *node
-	}
-	group, err := u.s.d.Networks.ComputeGroup(rows)
-	if err != nil {
-		return nodes[0], &dto.ScheduleReason{Code: "placement_rejected", Params: map[string]any{"detail": err.Error()}}, nil //nolint:nilerr // Network rejection is returned as a ScheduleReason, not a failure of the use case.
-	}
-	for rank, node := range nodes {
-		refusal, err := u.s.d.Trials.TrialRank(ctx, u.dep, reqs, node, model, planning.PreviewRankTopology(u.dep.NNodes, rank, group.Ranks[node.ID]))
-		if err != nil {
-			return nil, nil, err
-		}
-		if refusal != nil {
-			return node, &dto.ScheduleReason{Code: refusal.Code, Params: refusal.Params}, nil
-		}
-	}
-	return nil, nil, nil
-}
-
 // candidatesOn is the group's candidate for each of nodes, in their order.
 func candidatesOn(group planning.UnitGroup, nodes []*store.Node) []planning.PoolCandidate {
 	byNode := make(map[uint]planning.PoolCandidate, len(group.Nodes))
@@ -238,21 +211,26 @@ func candidatesOn(group planning.UnitGroup, nodes []*store.Node) []planning.Pool
 	return out
 }
 
-// LaunchTrials plans launches as the controller does, over the store and the
-// networks alone: it reaches no agent.
+// LaunchTrials plans launches as the controller does (planning.UnitTrial),
+// over the store and the networks alone: it reaches no agent.
 type LaunchTrials struct {
 	Store    planning.LaunchPlanReader
-	Networks planning.Networks
+	Networks planning.GroupNetworks
 }
 
-// TrialRank plans the launch of dep's rank with topology on node. The plan
-// is a preview: no port is reserved and no card assigned.
-func (l LaunchTrials) TrialRank(ctx context.Context, dep *store.Deployment, reqs nodelabel.Requirements, node *store.Node, model *store.Model, topology planning.DistTopology) (*scheduler.Reason, error) {
-	launch, layer, _, err := planning.DeploymentLaunch(dep, reqs, node, model, nil)
-	if err != nil {
-		return nil, err
+// TrialUnit plans every rank of a replica of dep on nodes. The plans are
+// previews: no port is reserved and no card assigned.
+func (l LaunchTrials) TrialUnit(ctx context.Context, dep *store.Deployment, reqs nodelabel.Requirements, model *store.Model, nodes []*store.Node) (*store.Node, *scheduler.Reason, error) {
+	unit := planning.PDUnit{NodeUUID: nodes[0].UUID}
+	byUUID := map[string]*store.Node{nodes[0].UUID: nodes[0]}
+	for _, node := range nodes[1:] {
+		unit.Followers = append(unit.Followers, planning.PDRank{NodeUUID: node.UUID})
+		byUUID[node.UUID] = node
 	}
-	launch.Preview, launch.Topology = true, topology
-	_, refusal, err := planning.PlanTemplateLaunch(ctx, l.Store, l.Networks, node, launch, layer)
-	return refusal, err
+	trial := planning.UnitTrial{Store: l.Store, Networks: l.Networks, Deployment: dep, Requirements: reqs, Model: model}
+	refused, reason, err := trial.Unit(ctx, "", planning.PDUnit{}, unit, byUUID)
+	if err != nil || reason == nil {
+		return nil, nil, err
+	}
+	return byUUID[refused], reason, nil
 }

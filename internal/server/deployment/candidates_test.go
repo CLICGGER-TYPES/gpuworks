@@ -51,7 +51,7 @@ func entryNames(entries []planning.PoolEntry) []string {
 // Every node is counted once whatever page is asked for; the page is cut
 // from the entries that match, and the total counts those past it.
 func TestCandidatesPage(t *testing.T) {
-	all := []string{"n-1 room 1", "n-2 busy 2", "n-3 offline 0", "n-4 unmet 0", "n-5 cordoned 0"}
+	all := []string{"n-1 room 1", "n-2 busy 2", "n-5 cordoned 0", "n-4 unmet 0", "n-3 offline 0"}
 	for _, tc := range []struct {
 		name  string
 		query CandidateQuery

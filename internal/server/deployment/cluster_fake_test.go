@@ -3,6 +3,7 @@ package deployment
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -10,7 +11,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
-	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -21,11 +21,11 @@ var (
 	_ UnitSuggestionReader = (*store.TenantStore)(nil)
 	_ UnitSuggestionStore  = (*store.Store)(nil)
 	_ UnitNetworks         = (*network.Service)(nil)
-	_ RankTrials           = LaunchTrials{}
+	_ UnitTrials           = LaunchTrials{}
 )
 
 // clusterFake is deployment 7 of model 11 and the cluster it is placed on:
-// what choosing its nodes reads, and the trial plan of a rank. It answers
+// what choosing its nodes reads, and the trial plan of a unit. It answers
 // what it does not hold as the store does. calls is every step in order; a
 // step whose first word is in errs fails with that error.
 type clusterFake struct {
@@ -105,11 +105,14 @@ func (f *clusterFake) DeploymentRequirements(id uint) (nodelabel.Requirements, e
 	return f.reqs, nil
 }
 
+// listNodes answers newest first, as the store does.
 func (f *clusterFake) listNodes() ([]store.Node, error) {
 	if err := f.step("nodes"); err != nil {
 		return nil, err
 	}
-	return slices.Clone(f.nodes), nil
+	nodes := slices.Clone(f.nodes)
+	slices.Reverse(nodes)
+	return nodes, nil
 }
 
 func (f *clusterFake) FleetNodes() ([]store.Node, error) { return f.listNodes() }
@@ -204,28 +207,23 @@ func (f *clusterFake) Resolve(nodes []store.Node) (netplan.Resolution, error) {
 	return out, nil
 }
 
-func (f *clusterFake) ComputeGroup(nodes []store.Node) (netplan.Group, error) {
-	names := make([]string, len(nodes))
-	group := netplan.Group{Ranks: map[uint]netplan.Resolved{}}
-	for i, node := range nodes {
-		names[i] = node.UUID
-		group.Ranks[node.ID], _ = f.resolvedOn(node)
+// TrialUnit names the nodes it was asked to plan on; a context other than the
+// request's, or another deployment, requirements or model, says so.
+func (f *clusterFake) TrialUnit(ctx context.Context, dep *store.Deployment, reqs nodelabel.Requirements, model *store.Model, nodes []*store.Node) (*store.Node, *scheduler.Reason, error) {
+	name := "trial"
+	for _, node := range nodes {
+		name += " " + node.UUID
 	}
-	if err := f.step("group " + strings.Join(names, " ")); err != nil {
-		return netplan.Group{}, err
-	}
-	return group, nil
-}
-
-// TrialRank names what it was asked to plan; a context other than the
-// request's, or another deployment's or model's rank, says so.
-func (f *clusterFake) TrialRank(ctx context.Context, dep *store.Deployment, _ nodelabel.Requirements, node *store.Node, model *store.Model, topology planning.DistTopology) (*scheduler.Reason, error) {
-	name := fmt.Sprintf("trial %s rank %d of %d at %s", node.UUID, topology.NodeRank, topology.NNodes, topology.NodeAddress)
-	if ctx.Value(lifecycleRequestKey{}) == nil || dep.ID != f.dep.ID || model.ID != f.dep.ModelID {
+	if ctx.Value(lifecycleRequestKey{}) == nil || dep.ID != f.dep.ID || model.ID != f.dep.ModelID || !reflect.DeepEqual(reqs, f.reqs) {
 		name += " of something else"
 	}
 	if err := f.step(name); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return f.refusals[node.UUID], nil
+	for _, node := range nodes {
+		if refusal := f.refusals[node.UUID]; refusal != nil {
+			return node, refusal, nil
+		}
+	}
+	return nil, nil, nil
 }

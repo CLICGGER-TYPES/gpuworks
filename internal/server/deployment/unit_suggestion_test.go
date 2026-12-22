@@ -8,6 +8,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
 	"gpuworks.ai/gpuworks/internal/server/parallelism"
 	"gpuworks.ai/gpuworks/internal/server/planning"
@@ -65,10 +66,11 @@ func (p *UnitProposal) wantReason(t *testing.T, code string, params map[string]a
 	}
 }
 
-// The first group whose every rank fits is proposed, each rank planned on
-// the address its node has on the shared network.
+// The first group whose every rank fits is proposed, tried with the
+// deployment's own node requirements.
 func TestProposeUnit(t *testing.T) {
 	f := newSuggestionFake(3)
+	f.reqs = nodelabel.Requirements{nodelabel.KeyVendor: {"nvidia"}}
 	proposal, err := f.propose(t)
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +79,7 @@ func TestProposeUnit(t *testing.T) {
 	if proposal.Network.ID != 1 || proposal.Network.Name != "net-1" || proposal.Arch != "nvidia/ampere" || proposal.Ranks[0].FreeGPUs != 1 {
 		t.Fatalf("proposal = %+v", proposal)
 	}
-	f.wantCalls(t, append(slices.Clone(suggestionReads), "group n-1 n-2", "trial n-1 rank 0 of 2 at 10.0.0.1", "trial n-2 rank 1 of 2 at 10.0.0.2")...)
+	f.wantCalls(t, append(slices.Clone(suggestionReads), "trial n-1 n-2")...)
 }
 
 // A refused node is left out of the next trial, the others stay.
@@ -134,17 +136,6 @@ func TestProposeUnitReportsTheFirstRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	proposal.wantReason(t, "unit_no_fit", map[string]any{"node": "name-1", "first_reason": &dto.ScheduleReason{Code: "no_fit", Params: map[string]any{"need": 2}}})
-
-	// Nodes that share no network refuse as a group, in the leader's name.
-	f = newSuggestionFake(2)
-	f.errs["group"] = errLifecycleDisk
-	proposal, err = f.propose(t)
-	if err != nil {
-		t.Fatal(err)
-	}
-	proposal.wantReason(t, "unit_no_fit", map[string]any{"node": "name-1",
-		"first_reason": &dto.ScheduleReason{Code: "placement_rejected", Params: map[string]any{"detail": errLifecycleDisk.Error()}}})
-	f.wantCalls(t, append(slices.Clone(suggestionReads), "group n-1 n-2")...)
 }
 
 // A suggestion tries three groups at most, and three trials per rank in
@@ -155,9 +146,7 @@ func TestProposeUnitTriesAFew(t *testing.T) {
 			f.refusals[node.UUID] = &scheduler.Reason{Code: "no_fit"}
 		}
 	}
-	trial := func(leader, follower int) []string {
-		return []string{fmt.Sprintf("group n-%d n-%d", leader, follower), fmt.Sprintf("trial n-%d rank 0 of 2 at 10.0.0.%d", leader, leader)}
-	}
+	trial := func(leader int) string { return fmt.Sprintf("trial n-%d n-%d", leader, leader+1) }
 
 	f := newSuggestionFake(10)
 	refuseAll(f)
@@ -167,7 +156,7 @@ func TestProposeUnitTriesAFew(t *testing.T) {
 	}
 	want := slices.Clone(suggestionReads)
 	for leader := 1; leader <= 6; leader++ {
-		want = append(want, trial(leader, leader+1)...)
+		want = append(want, trial(leader))
 	}
 	f.wantCalls(t, want...)
 	proposal.wantReason(t, "unit_no_fit", map[string]any{"node": "name-1", "first_reason": &dto.ScheduleReason{Code: "no_fit"}})
@@ -182,11 +171,12 @@ func TestProposeUnitTriesAFew(t *testing.T) {
 		t.Fatal(err)
 	}
 	want = slices.Clone(suggestionReads)
-	for leader := 1; leader <= 5; leader += 2 {
-		want = append(want, trial(leader, leader+1)...)
+	// Equally good groups are tried in the order the nodes are read.
+	for leader := 7; leader >= 3; leader -= 2 {
+		want = append(want, trial(leader))
 	}
 	f.wantCalls(t, want...)
-	proposal.wantReason(t, "unit_no_fit", map[string]any{"node": "name-1", "first_reason": &dto.ScheduleReason{Code: "no_fit"}})
+	proposal.wantReason(t, "unit_no_fit", map[string]any{"node": "name-7", "first_reason": &dto.ScheduleReason{Code: "no_fit"}})
 }
 
 // With no group large enough, the reason counts the nodes each check left
@@ -274,8 +264,8 @@ func TestProposeUnitShape(t *testing.T) {
 // Each read that fails, and a trial that cannot be planned, is the server's
 // failure and ends the suggestion there.
 func TestProposeUnitUnreadable(t *testing.T) {
-	steps := append(slices.Clone(suggestionReads), "group n-1 n-2", "trial n-1 rank 0 of 2 at 10.0.0.1")
-	for failing, count := range map[string]int{"requirements": 2, "nodes": 3, "awake": 4, "files": 6, "resolve": 7, "image": 8, "instances": 9, "model": 10, "trial": 12} {
+	steps := append(slices.Clone(suggestionReads), "trial n-1 n-2")
+	for failing, count := range map[string]int{"requirements": 2, "nodes": 3, "awake": 4, "files": 6, "resolve": 7, "image": 8, "instances": 9, "model": 10, "trial": 11} {
 		t.Run(failing, func(t *testing.T) {
 			f := newSuggestionFake(2)
 			f.errs[failing] = errLifecycleDisk
@@ -289,13 +279,31 @@ func TestProposeUnitUnreadable(t *testing.T) {
 	}
 }
 
-// A stored configuration that cannot be launched is an error of the trial,
-// not a refusal of the node.
-func TestLaunchTrialOfAnUnreadableConfiguration(t *testing.T) {
-	f := newSuggestionFake(1)
+// sharedNetwork answers whether nodes share a network, and nothing else.
+type sharedNetwork struct {
+	planning.GroupNetworks
+	err error
+}
+
+func (n sharedNetwork) ComputeGroup([]store.Node) (netplan.Group, error) {
+	return netplan.Group{}, n.err
+}
+
+// Nodes that share no network refuse as a group, in the leader's name; a
+// stored configuration that cannot be launched is an error of the trial, not
+// a refusal of a node.
+func TestLaunchTrialsOfAUnit(t *testing.T) {
+	f := newSuggestionFake(2)
+	nodes := []*store.Node{&f.nodes[1], &f.nodes[0]}
+	refused, reason, err := LaunchTrials{Networks: sharedNetwork{err: errLifecycleDisk}}.TrialUnit(t.Context(), &f.dep, nil, &store.Model{ID: 11}, nodes)
+	want := &scheduler.Reason{Code: "placement_rejected", Params: map[string]any{"detail": errLifecycleDisk.Error()}}
+	if err != nil || refused != nodes[0] || !reflect.DeepEqual(reason, want) {
+		t.Fatalf("refused = %+v, reason = %+v, err = %v, want %+v of the leader", refused, reason, err, want)
+	}
+
 	f.dep.Placement = `{"tp":`
-	refusal, err := LaunchTrials{}.TrialRank(t.Context(), &f.dep, nil, &f.nodes[0], &store.Model{ID: 11}, planning.DistTopology{NNodes: 2})
-	if refusal != nil || err == nil {
-		t.Fatalf("refusal = %+v, err = %v, want an error", refusal, err)
+	refused, reason, err = LaunchTrials{Networks: sharedNetwork{}}.TrialUnit(t.Context(), &f.dep, nil, &store.Model{ID: 11}, nodes)
+	if refused != nil || reason != nil || err == nil {
+		t.Fatalf("refused = %+v, reason = %+v, err = %v, want an error", refused, reason, err)
 	}
 }
