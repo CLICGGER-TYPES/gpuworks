@@ -56,10 +56,16 @@ export function releaseQuery({ hub, plan_id, release_id }: CommunityRelease) {
   return new URLSearchParams({ hub, plan_id, release_id });
 }
 
-export function samePlan(a: CommunityPlan, b: CommunityPlan) {
+// A stored original may be a different packing of the same signed release.
+// Only use this comparison when choosing an already installed copy.
+export function sameSignedPlan(a: CommunityPlan, b: CommunityPlan) {
   return sameRelease(a, b) && a.publisher_id === b.publisher_id && a.source === b.source &&
     a.model_key === b.model_key && a.spec_name === b.spec_name && a.version === b.version &&
-    a.manifest_sha === b.manifest_sha && a.file_sha === b.file_sha;
+    !!a.manifest_sha && a.manifest_sha === b.manifest_sha;
+}
+
+export function samePlan(a: CommunityPlan, b: CommunityPlan) {
+  return sameSignedPlan(a, b) && a.file_sha === b.file_sha;
 }
 
 export function validResolution(detail: CommunityResolvedDetail) {

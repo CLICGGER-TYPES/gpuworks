@@ -64,6 +64,39 @@ const choose = (file = raw) => fireEvent.change(screen.getByLabelText("签名文
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const saved = () => screen.findByText("/inference-templates?view=mine&origin=imported&copy_id=B");
 
+test("a verified repack opens the installed copy without replacing its bytes", async t => {
+  const original = { ...copy, file_sha: "first-archive" };
+  const repack: CommunityReview = {
+    ...review, format: "tar.gz", file_sha: "second-archive", expected_local_release_id: original.release_id, etag: '"1"',
+  };
+  t.mock.method(api.community, "preview", async () => repack);
+  t.mock.method(api.community, "copies", async () => ({ items: [original], total: 1 }));
+  const read = t.mock.method(api.community, "original", async () => ({ items: [original], total: 1 }));
+  const confirm = t.mock.method(api.community, "confirm", async () => result);
+  page();
+  choose(new File(["repacked bytes"], "plan.gpuworks-catalog.tar.gz"));
+  await waitFor(() => assert.ok(screen.queryByText("只读副本") || screen.queryByRole("alert")));
+  assert.ok(screen.queryByText("只读副本"), screen.queryByRole("alert")?.textContent ?? "missing installed original");
+  assert.equal(read.mock.calls[0]?.arguments[0], original.copy_id);
+  assert.equal(confirm.mock.callCount(), 0);
+});
+
+test("an installed release must match the reviewed manifest and copy revision", async t => {
+  t.mock.method(api.community, "preview", async () => ({
+    ...review, expected_local_release_id: copy.release_id, etag: '"1"',
+  }));
+  const read = t.mock.method(api.community, "original", async () => ({ items: [copy], total: 1 }));
+  for (const change of [{ revision: 2 }, { manifest_sha: "other" }, { publisher_id: "other" }, { source: "official" }]) {
+    const copies = t.mock.method(api.community, "copies", async () => ({ items: [{ ...copy, ...change }], total: 1 }));
+    page();
+    choose();
+    assert.match((await screen.findByRole("alert")).textContent!, /副本或当前版本已变/);
+    assert.equal(read.mock.callCount(), 0);
+    copies.mock.restore();
+    cleanup();
+  }
+});
+
 test("offline client preserves both file bytes, ETag and explicit null on the wire", async t => {
   const calls: { url: string; body: FormData; headers: Headers }[] = [];
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {

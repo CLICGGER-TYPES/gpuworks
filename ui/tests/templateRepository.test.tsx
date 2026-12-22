@@ -31,7 +31,9 @@ function show(settings = initial, role = "admin", conflict = false, importing = 
     assert.equal(init.credentials, "include");
     calls.push(init);
     if (init.method !== "PUT") return Response.json(settings);
-    if (conflict) return Response.json({ code: "COMMUNITY_RELEASE_CONFLICT", error: "private backend text" }, { status: 409 });
+    if (conflict && calls.filter(c => c.method === "PUT").length === 1) {
+      return Response.json({ code: "COMMUNITY_RELEASE_CONFLICT", error: "private backend text" }, { status: 409 });
+    }
     const next = JSON.parse(String(init.body instanceof FormData ? init.body.get("config") : init.body));
     return Response.json({ ...settings, ...next, revision: "r2", trusted_hubs: ["flitai"],
       ...(next.mode === "offline" && init.body instanceof FormData ? { offline_hub: "flitai", offline_count: 4 } : {}) });
@@ -99,6 +101,29 @@ test("a ZIP uses the offline import screen and confirms before switching catalog
   assert.equal(body.get("catalog"), file);
   assert.deepEqual(JSON.parse(String(body.get("config"))), { mode: "offline", revision: "r1", enabled: false, trust: "independent keys" });
   assert.equal(users.at(-1)?.template_market_online, false);
+  assert.equal(users.at(-1)?.template_market_local, true);
+});
+
+test("an offline catalog conflict keeps the ZIP and requires reload and explicit confirmation", async () => {
+  const current = { ...initial };
+  const { user, calls, users } = show(current, "admin", true, true);
+  const file = new File(["signed-catalog"], "catalog.zip");
+  fireEvent.change(await screen.findByLabelText("Signed file"), { target: { files: [file] } });
+  const install = () => screen.getByRole("button", { name: "Install offline catalog" }) as HTMLButtonElement;
+  await user.click(install());
+  await screen.findByRole("alert");
+  assert.equal(install().disabled, true);
+  assert.equal(users.length, 0);
+  current.revision = "new-revision";
+  await user.click(screen.getByRole("button", { name: "Reload" }));
+  assert.equal(install().disabled, false);
+  assert.equal(calls.filter(c => c.method === "PUT").length, 1);
+  await user.click(install());
+  await screen.findByText("Catalog opened");
+  const body = calls.at(-1)?.body;
+  assert.ok(body instanceof FormData);
+  assert.equal(body.get("catalog"), file);
+  assert.equal(JSON.parse(String(body.get("config"))).revision, current.revision);
   assert.equal(users.at(-1)?.template_market_local, true);
 });
 

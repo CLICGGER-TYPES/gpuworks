@@ -435,6 +435,19 @@ test("public links and catalog selection use the same review and send only three
   }
 });
 
+test("a newly discovered installed repack opens its stored original without another preview", async t => {
+  const local = { copy_id: "B", release_id: plan.release_id, revision: 7, version: plan.version };
+  t.mock.method(api.community, "detail", async () => ({
+    ...details, format: "tar.gz", local, install_state: "imported",
+  }));
+  const original = { ...plan, ...local, file_sha: "stored-archive", template_id: 1, local_spec_name: "gwc-b", can_deploy: false };
+  t.mock.method(api.community, "original", async () => ({ items: [original], total: 1 }));
+  const ticket = t.mock.method(api.community, "preview", async () => preview);
+  mount(address);
+  await screen.findByText("只读副本");
+  assert.equal(ticket.mock.callCount(), 0);
+});
+
 test("readers get exact details, file hashes and a read-only view without a ticket", async t => {
   const load = t.mock.method(api.community, "detail", async () => ({
     ...details, local: { copy_id: "B", release_id: "R20", revision: 7 }, install_state: "imported",

@@ -12,7 +12,7 @@ import { ResourceCheckNotes, ResourceChecks } from "./ClusterFit";
 import { ReleaseContent } from "./ReleaseContent";
 import { ReleaseRuntime, ReleaseInstructions } from "./ReleaseFacts";
 import { LocalRelease } from "./LocalRelease";
-import { copiesPath, releaseQuery, samePlan, sameRelease, validResolution } from "./communityLinks";
+import { copiesPath, releaseQuery, samePlan, sameRelease, sameSignedPlan, validResolution } from "./communityLinks";
 
 type Selection = { release: CommunityRelease; expected?: CommunityCatalogItem; setSaving?: (value: boolean) => void };
 
@@ -65,7 +65,8 @@ function ReleaseSession({ release, expected, admin, setSaving }: Selection & { a
       const copies = await api.community.copies(controller.signal).catch(() => undefined);
       if (controller.signal.aborted) return;
       const installed = copies?.items.find(c => sameRelease(ref, c));
-      if (installed && (!expected || samePlan(installed, expected))) {
+      if (installed && (!expected || (sameSignedPlan(installed, expected) &&
+        (!expected.local || (expected.local.copy_id === installed.copy_id && expected.local.revision === installed.revision))))) {
         setCopy(installed);
         return;
       }
@@ -80,7 +81,8 @@ function ReleaseSession({ release, expected, admin, setSaving }: Selection & { a
       if (result.install_state === "imported" && result.local) {
         const rows = await api.community.original(result.local.copy_id, controller.signal);
         if (controller.signal.aborted) return;
-        const local = rows.items.find(c => sameRelease(c, ref) && samePlan(c, result));
+        const local = rows.items.find(c => sameSignedPlan(c, result) &&
+          c.copy_id === result.local?.copy_id && c.revision === result.local.revision);
         if (local) setCopy(local);
         else setError(t("releaseReview.changed"));
         return;

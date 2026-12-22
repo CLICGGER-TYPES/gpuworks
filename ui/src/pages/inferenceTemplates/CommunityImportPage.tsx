@@ -14,7 +14,7 @@ import { FileUpload } from "../../ui-kit/FileUpload";
 import { Notice } from "../../ui-kit/Notice";
 import { Spinner } from "../../ui-kit/Spinner";
 import { Confirmation } from "./CommunityConfirmation";
-import { copiesPath, requestedRelease, sameRelease } from "./communityLinks";
+import { copiesPath, requestedRelease, sameRelease, sameSignedPlan } from "./communityLinks";
 
 export default function CommunityImportPage() {
   const { t } = useTranslation("inferenceTemplates");
@@ -75,7 +75,7 @@ function ImportForm({ requested, online }: { requested: CommunityRelease | null;
         if (review.expected_local_release_id === review.release_id) {
           const copies = await api.community.copies(current.signal);
           if (current.signal.aborted) return;
-          const copy = copies.items.find(c => sameRelease(c,review) && c.publisher_id === review.publisher_id && c.manifest_sha === review.manifest_sha && c.file_sha === review.file_sha);
+          const copy = copies.items.find(c => sameSignedPlan(c, review) && review.etag === '"' + c.revision + '"');
           setSelection(copy ? { file, review, copy } : { file, error: t("market.changed") });
         } else setSelection({ file, review });
       }
