@@ -222,6 +222,7 @@ func (a *apiHandlers) providerInstances(w http.ResponseWriter, r *http.Request) 
 		GPUCount       int                      `json:"gpu_count"`
 		Power          string                   `json:"power"`
 		PricePerHr     float64                  `json:"price_per_hr"`
+		PriceCurrency  string                   `json:"price_currency,omitempty"`
 		Region         string                   `json:"region"`
 		PublicIP       string                   `json:"public_ip"`
 		SSHPort        int                      `json:"ssh_port"`
@@ -241,7 +242,7 @@ func (a *apiHandlers) providerInstances(w http.ResponseWriter, r *http.Request) 
 		}
 		out = append(out, instanceDTO{
 			ExternalID: p.ExternalID, Name: p.Name, GPUModel: p.GPUModel, GPUCount: p.GPUCount,
-			Power: p.Power, PricePerHr: p.PricePerHr, Region: p.Region, PublicIP: p.PublicIP,
+			Power: p.Power, PricePerHr: p.PricePerHr, PriceCurrency: caps.BillingCurrency, Region: p.Region, PublicIP: p.PublicIP,
 			SSHPort: p.SSHPort, SSHUser: p.SSHUser, SSHConnections: connections, Kind: p.Kind, NodeID: p.NodeID,
 			Actions: provider.InstanceActions(caps, p.Power, p.NodeID, p.ManagedCluster, p.HPCClusterID),
 		})

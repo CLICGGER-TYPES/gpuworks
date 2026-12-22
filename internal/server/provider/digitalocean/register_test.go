@@ -12,7 +12,7 @@ func TestDriverIsRegisteredWithItsCapabilities(t *testing.T) {
 	if !ok {
 		t.Fatal("digitalocean is not registered")
 	}
-	want := provider.Capabilities{CanListInstances: true, CanPowerControl: true, CanInstallAgent: true, CanCreate: true, CanDelete: true, HasPricing: true}
+	want := provider.Capabilities{CanListInstances: true, CanPowerControl: true, CanInstallAgent: true, CanCreate: true, CanDelete: true, HasPricing: true, BillingCurrency: "USD"}
 	if got := drv.Capabilities(); got != want {
 		t.Errorf("capabilities = %+v, want %+v", got, want)
 	}

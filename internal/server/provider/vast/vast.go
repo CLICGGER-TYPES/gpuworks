@@ -58,6 +58,7 @@ func (d *Driver) Capabilities() provider.Capabilities {
 		CanCreate:        true,
 		CanDelete:        true,
 		HasPricing:       true,
+		BillingCurrency:  "USD",
 	}
 }
 

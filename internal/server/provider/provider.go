@@ -36,6 +36,7 @@ type Instance struct {
 	GPUCount       int             `json:"gpu_count"`
 	Power          PowerState      `json:"power"`
 	PricePerHr     float64         `json:"price_per_hr"`
+	PriceCurrency  string          `json:"price_currency,omitempty"`
 	Region         string          `json:"region"`
 	Zone           string          `json:"zone,omitempty"`
 	PublicIP       string          `json:"public_ip,omitempty"`
@@ -80,6 +81,9 @@ type Capabilities struct {
 	CanDelete         bool `json:"can_delete"`           // delete/rent termination
 	CanInjectUserData bool `json:"can_inject_user_data"` // provider-native bootstrap data
 	HasPricing        bool `json:"has_pricing"`          // instance prices are populated
+	// BillingCurrency is the ISO 4217 currency of PricePerHr (for example CNY
+	// or USD), and empty when instance prices are not reported.
+	BillingCurrency string `json:"billing_currency,omitempty"`
 }
 
 // CredentialField describes one input needed to configure a provider kind.

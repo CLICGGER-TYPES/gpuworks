@@ -50,6 +50,8 @@ export interface ProviderCapabilities {
   can_delete: boolean;
   can_inject_user_data: boolean;
   has_pricing: boolean;
+  /** ISO 4217 code of the kind's hourly prices (CNY, USD); absent when prices are not reported. */
+  billing_currency?: string;
 }
 
 export interface ProviderCredentialField {
@@ -206,6 +208,8 @@ export interface ProviderInstance {
   gpu_count: number;
   power: string;
   price_per_hr: number;
+  /** ISO 4217 code of price_per_hr (CNY, USD); absent when the provider reports no price. */
+  price_currency?: string;
   region: string;
   public_ip: string;
   ssh_port: number;
