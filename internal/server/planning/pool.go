@@ -148,13 +148,13 @@ func freeHealthyGPUs(node *store.Node, held map[int]bool, allowed []int) int {
 // (nodeSnapshot reads the same partitioncap reports), decoded from the node
 // row in hand: no read beyond the node.
 func HardwareShape(node *store.Node, canServe bool) string {
-	reports := partitioncap.Decode(node)
+	reports := partitioncap.Decode(PartitionNode(node))
 	owned := node.OwnedGPUs()
 	cards := make([]string, 0, len(owned))
 	for i := range owned {
 		gpu := &owned[i]
 		var ready []string
-		for _, capability := range reports.ForGPU(gpu) {
+		for _, capability := range reports.ForGPU(PartitionGPU(gpu)) {
 			if capability.Status == partitioncap.StatusReady {
 				ready = append(ready, capability.Backend)
 			}

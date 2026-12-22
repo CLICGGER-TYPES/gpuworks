@@ -145,7 +145,7 @@ func TestRemoteMaterialBatchRefusalBeforeAnyFileIsNoVerdict(t *testing.T) {
 			f.beforeServe = func(w http.ResponseWriter, r *http.Request) bool {
 				switch mode {
 				case "busy":
-					errMaterialReadBusy.write(w)
+					errMaterialReadBusy.Write(w)
 				case "uncoded":
 					http.Error(w, "forbidden", http.StatusForbidden)
 				case "other_code":
@@ -175,7 +175,7 @@ func TestRemoteMaterialBatchRefusalBeforeAnyFileIsNoVerdict(t *testing.T) {
 				t.Fatalf("a holder's refusal voted %t or ended the proof: %v", vote, verdict)
 			}
 			var status *materialReceiverStatus
-			if mode == "forbidden" && (!errors.As(err, &status) || status.status != http.StatusForbidden || status.code != messages.ErrorMaterialReadForbidden) {
+			if mode == "forbidden" && (!errors.As(err, &status) || status.Status() != http.StatusForbidden || status.Code() != messages.ErrorMaterialReadForbidden) {
 				t.Fatalf("the holder gate's refusal: %+v, want its coded 403", status)
 			}
 		})

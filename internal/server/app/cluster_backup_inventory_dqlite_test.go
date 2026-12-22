@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/testport"
@@ -163,7 +164,7 @@ func TestClusterBackupMissingNamesAreBounded(t *testing.T) {
 	for i := range materialsMissingNamed + 3 {
 		files = append(files, MaterialFile{Class: MaterialBenchmarkDetail, Path: fmt.Sprintf("benchmark-artifacts/d%02d", i)})
 	}
-	missing := &materialsMissingError{files: files}
+	missing := materials.NewMissingError(files)
 	var product *messages.ProductError
 	if !errors.As(clusterBackupMaterialMissing(missing, missing), &product) {
 		t.Fatal("not a product error")

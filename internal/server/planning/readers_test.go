@@ -240,7 +240,13 @@ func (f fakeLedgerReader) NodeByID(id uint) (*store.Node, error) {
 }
 
 func (f fakeLedgerReader) DeploymentPolicy() store.DeploymentPolicy { return f.policy }
-func (f fakeLedgerReader) NodeTopology(uint) *topoparse.Topology    { return f.topo }
+func (f fakeLedgerReader) NodeTopologyJSON(uint) string {
+	if f.topo == nil {
+		return ""
+	}
+	b, _ := json.Marshal(f.topo)
+	return string(b)
+}
 
 func TestLedgerAndQuotaRoomDBFree(t *testing.T) {
 	const gib = int64(1 << 30)

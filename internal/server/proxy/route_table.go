@@ -15,14 +15,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // routeKey is what a request is routed by: its tenant and the served name
 // it asks for (ADR 0099 decision 4). A served name of another tenant does
 // not exist for the request.
 type routeKey struct {
-	tenant store.TenantID
+	tenant plane.TenantID
 	name   string
 }
 
@@ -45,7 +44,7 @@ type routeSnapshot struct {
 }
 
 type routeDeployment struct {
-	dep        *store.Deployment
+	dep        *plane.Deployment
 	id         uint
 	servedName string
 	nnodes     int
@@ -333,7 +332,7 @@ func (r *routeTable) build() (*routeSnapshot, error) {
 		key := routeKey{tenant: d.TenantID, name: d.ServedName}
 		byName[key] = append(byName[key], rd)
 	}
-	pdRunning := map[uint][]store.Instance{}
+	pdRunning := map[uint][]plane.Instance{}
 	running := map[string]bool{}
 	prioritized := map[string]bool{}
 	for i := range insts {
@@ -371,7 +370,7 @@ func (r *routeTable) build() (*routeSnapshot, error) {
 		if rd.nnodes > 1 {
 			continue
 		}
-		if !in.Headless && planning.InstanceAsleep(in) {
+		if !in.Headless && in.Asleep() {
 			// The router decides whether the deployment is asleep from the
 			// instances it reads per request (selectDeploymentInstances), so the
 			// snapshot only records a PD deployment's asleep prefill counts,
@@ -423,10 +422,10 @@ func (r *routeTable) build() (*routeSnapshot, error) {
 // reading every template spec they use in one query. A spec that cannot be
 // read falls back to the deployment's own snapshot of it.
 func (r *routeTable) resolveRequestStats(byDep map[uint]*routeDeployment) {
-	keys := make([]store.TemplateSpecKey, 0, len(byDep))
+	keys := make([]plane.TemplateSpecKey, 0, len(byDep))
 	for _, rd := range byDep {
 		if rd.dep.TemplateID != 0 {
-			keys = append(keys, store.TemplateSpecKey{TemplateID: rd.dep.TemplateID, Source: rd.dep.TemplateSpecSource, Name: rd.dep.TemplateSpecName})
+			keys = append(keys, plane.TemplateSpecKey{TemplateID: rd.dep.TemplateID, Source: rd.dep.TemplateSpecSource, Name: rd.dep.TemplateSpecName})
 		}
 	}
 	contracts, err := r.store.TemplateSpecAPIContracts(keys)
@@ -435,7 +434,7 @@ func (r *routeTable) resolveRequestStats(byDep map[uint]*routeDeployment) {
 		contracts = nil
 	}
 	for _, rd := range byDep {
-		raw, ok := contracts[store.TemplateSpecKey{TemplateID: rd.dep.TemplateID, Source: rd.dep.TemplateSpecSource, Name: rd.dep.TemplateSpecName}]
+		raw, ok := contracts[plane.TemplateSpecKey{TemplateID: rd.dep.TemplateID, Source: rd.dep.TemplateSpecSource, Name: rd.dep.TemplateSpecName}]
 		if !ok && rd.dep.CatalogSelectionSnapshot != "" {
 			if selection, err := deploy.DecodeCatalogSelection([]byte(rd.dep.CatalogSelectionSnapshot)); err == nil {
 				raw, ok = string(selection.APIContract), true
@@ -494,7 +493,7 @@ func (r *routeTable) deployment(id uint) *routeDeployment {
 // some deployment allow accepts routes under, each once, in name order. A
 // deployment the snapshot does not route (stopped, unreadable PD placement)
 // has none, and neither has another tenant's.
-func (r *routeTable) servedNames(tenant store.TenantID, allow func(deploymentID uint) bool) []string {
+func (r *routeTable) servedNames(tenant plane.TenantID, allow func(deploymentID uint) bool) []string {
 	if r == nil {
 		return nil
 	}
@@ -521,7 +520,7 @@ func (r *routeTable) servedNames(tenant store.TenantID, allow func(deploymentID 
 // snapshot is tenant's deployments of served name in the current snapshot:
 // one map lookup by (tenant, name), so the request path compares one more
 // integer than before tenants (ADR 0099 decision 4).
-func (r *routeTable) snapshot(tenant store.TenantID, name string) ([]*routeDeployment, bool) {
+func (r *routeTable) snapshot(tenant plane.TenantID, name string) ([]*routeDeployment, bool) {
 	s := r.current.Load()
 	if s == nil {
 		return nil, false
@@ -530,7 +529,7 @@ func (r *routeTable) snapshot(tenant store.TenantID, name string) ([]*routeDeplo
 	return deps, ok
 }
 
-func (r *routeTable) needsAffinity(tenant store.TenantID, name string) bool {
+func (r *routeTable) needsAffinity(tenant plane.TenantID, name string) bool {
 	s := r.current.Load()
 	if s == nil {
 		return false
@@ -554,7 +553,7 @@ func (r *routeTable) setOnInstanceChange(fn func(string)) {
 // the deployment with the same catalog selection snapshot, else compiled
 // from the row (a deployment the snapshot does not have yet, found by the
 // selection's store fallback).
-func (p *Proxy) routesOf(dep *store.Deployment) inferenceapi.RouteTable {
+func (p *Proxy) routesOf(dep *plane.Deployment) inferenceapi.RouteTable {
 	if dep == nil {
 		return inferenceapi.RouteTable{}
 	}
@@ -569,7 +568,7 @@ func (p *Proxy) routesOf(dep *store.Deployment) inferenceapi.RouteTable {
 // created with (its catalog selection snapshot). Routes are serving
 // behaviour, so a template edit reaches a deployment when the deployment
 // is updated, not before. A snapshot that names no routes is not decoded.
-func deploymentRoutes(dep *store.Deployment) inferenceapi.RouteTable {
+func deploymentRoutes(dep *plane.Deployment) inferenceapi.RouteTable {
 	if dep == nil {
 		return inferenceapi.RouteTable{}
 	}
@@ -579,7 +578,7 @@ func deploymentRoutes(dep *store.Deployment) inferenceapi.RouteTable {
 // routesFor is the compiled routes of d for a rebuild: the previous
 // snapshot's when its row carried the same catalog selection snapshot (a
 // comparison, not a search of the document), else compiled anew.
-func (s *routeSnapshot) routesFor(d *store.Deployment) inferenceapi.RouteTable {
+func (s *routeSnapshot) routesFor(d *plane.Deployment) inferenceapi.RouteTable {
 	if s != nil {
 		if rd := s.byID[d.ID]; rd != nil && rd.dep != nil && rd.dep.CatalogSelectionSnapshot == d.CatalogSelectionSnapshot {
 			return rd.routes

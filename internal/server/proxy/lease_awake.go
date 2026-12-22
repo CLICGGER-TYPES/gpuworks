@@ -6,7 +6,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 
 	"gpuworks.ai/gpuworks/internal/server/deploy"
-	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 )
 
@@ -53,7 +52,7 @@ func (p *Proxy) awake(l *lease) bool {
 	}
 	in, err := p.store.InstanceByUUID(l.c.instanceUUID)
 	return err == nil && in.State == proto.InstRunning && !in.Headless && in.APIPort > 0 &&
-		in.APIPort == l.c.port && !planning.InstanceAsleep(in)
+		in.APIPort == l.c.port && !in.Asleep()
 }
 
 // pickAwake leases an awake candidate by the routing policy. Candidates built

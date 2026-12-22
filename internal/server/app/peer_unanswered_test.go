@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -18,10 +19,10 @@ import (
 //
 //	GPUWORKS_DQLITE_BIN=<helper> go test -tags dqlite,nosqlite3 -count=1 -run TestAProofNoPeerAnsweredIsTypedAndUnanswered ./internal/server/app
 func TestAProofNoPeerAnsweredIsTypedAndUnanswered(t *testing.T) {
-	peer := &materialPeerUnanswered{reason: peerHoldsNoCopy, status: 404}
+	peer := materials.NewPeerUnanswered(peerHoldsNoCopy, 404)
 	for name, err := range map[string]error{
-		"bare":    &materialProofUnanswered{peer: peer},
-		"wrapped": fmt.Errorf("check: %w", &materialProofUnanswered{peer: peer}),
+		"bare":    materials.NewProofUnansweredError(peer),
+		"wrapped": fmt.Errorf("check: %w", materials.NewProofUnansweredError(peer)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if !errors.Is(err, errMaterialPeerUnanswered) || !errors.Is(err, context.DeadlineExceeded) {
@@ -39,13 +40,13 @@ func TestAProofNoPeerAnsweredIsTypedAndUnanswered(t *testing.T) {
 			}
 			recorder := &candidateProofRecorder{}
 			recordCandidateProofStage(context.WithValue(t.Context(), candidateProofMetricsKey{}, recorder), proofStageRemoteQuorum, err)
-			if m := recorder.snapshot(); m.FailureStage != string(proofStageRemoteQuorum) || m.FailureClass != string(peerHoldsNoCopy) {
+			if m := recorder.Snapshot(); m.FailureStage != string(proofStageRemoteQuorum) || m.FailureClass != string(peerHoldsNoCopy) {
 				t.Fatalf("diagnostic %q/%q", m.FailureStage, m.FailureClass)
 			}
 		})
 	}
 	// A verdict joined to it stays a verdict.
-	if store.ProofUnanswered.Unanswered(errors.Join(&materialProofUnanswered{peer: peer}, errors.New("digest differs"))) {
+	if store.ProofUnanswered.Unanswered(errors.Join(materials.NewProofUnansweredError(peer), errors.New("digest differs"))) {
 		t.Fatal("a joined verdict read as no answer")
 	}
 }
@@ -57,8 +58,8 @@ func TestAProofNoPeerAnsweredIsTypedAndUnanswered(t *testing.T) {
 //
 //	GPUWORKS_DQLITE_BIN=<helper> go test -tags dqlite,nosqlite3 -count=1 -run TestOnlyEveryNonVoterUnansweredEndsTheProofUnanswered ./internal/server/app
 func TestOnlyEveryNonVoterUnansweredEndsTheProofUnanswered(t *testing.T) {
-	noCopy := &materialPeerUnanswered{reason: peerHoldsNoCopy, status: 404}
-	noRoute := &materialPeerUnanswered{reason: peerServesNoRoute, status: 404}
+	noCopy := materials.NewPeerUnanswered(peerHoldsNoCopy, 404)
+	noRoute := materials.NewPeerUnanswered(peerServesNoRoute, 404)
 	for _, tc := range []struct {
 		name       string
 		unanswered []*materialPeerUnanswered

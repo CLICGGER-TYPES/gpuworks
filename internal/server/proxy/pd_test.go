@@ -19,6 +19,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
@@ -557,7 +558,7 @@ func (h *pdHarness) orderSleepUnseen(t *testing.T, uuid string, level int) {
 // route read before the order: the pick reads the chosen instance's intent.
 func TestPDPrefillPickPassesOverAnInstanceOrderedToSleepSinceTheRouteWasRead(t *testing.T) {
 	h := newPDHarness(t, 2, "fail")
-	route, err := pdRouteFor(h.dep)
+	route, err := pdRouteFor(testPlaneDeployment(h.dep))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -695,17 +696,17 @@ func TestPDConcurrentWireRefusesWithoutPrefill(t *testing.T) {
 }
 
 func TestPDRouteForRefusesAPlacementItCannotRoute(t *testing.T) {
-	if route, err := pdRouteFor(&store.Deployment{Placement: `{"node_uuid":"a"}`}); route != nil || err != nil {
+	if route, err := pdRouteFor(&plane.Deployment{Placement: `{"node_uuid":"a"}`}); route != nil || err != nil {
 		t.Fatalf("ordinary deployment = %+v, %v", route, err)
 	}
-	route, err := pdRouteFor(&store.Deployment{Placement: `{"pd":{"mode":"vllm-nixl","roles":{"decode":{"units":[{"node_uuid":"b"}]}}}}`})
+	route, err := pdRouteFor(&plane.Deployment{Placement: `{"pd":{"mode":"vllm-nixl","roles":{"decode":{"units":[{"node_uuid":"b"}]}}}}`})
 	if err != nil || route == nil || route.mode.Name != "vllm-nixl-ucx" {
 		t.Fatalf("PD deployment = %+v, %v", route, err)
 	}
 	// Either would otherwise be routed as ordinary replicas, prefill
 	// instances included.
 	for _, raw := range []string{`{"pd":{"mode":"no-such-mode","roles":{}}}`, `{"pd":{"mode":"vllm-nixl","bogus":1}}`} {
-		if route, err := pdRouteFor(&store.Deployment{Placement: raw}); err == nil {
+		if route, err := pdRouteFor(&plane.Deployment{Placement: raw}); err == nil {
 			t.Fatalf("pdRouteFor(%s) = %+v without an error", raw, route)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/priority"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -73,7 +74,7 @@ func TestBusyRejectFalseNeverRefusesWhicheverReplicasAreLeft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tgt, rejection, _ := rig.p.selectDeploymentInstances(dep, "mixed", "", declared(0))
+	tgt, rejection, _ := rig.p.selectDeploymentInstances(testPlaneDeployment(dep), "mixed", "", declared(0))
 	if rejection != nil || tgt.instanceUUID != "mixed-a" {
 		t.Fatalf("rows path = %v %v, want the full mixed-a leased", tgt.instanceUUID, rejection)
 	}
@@ -101,7 +102,7 @@ func TestFullReplicaOrderedToSleepIsAsleepNotBusy(t *testing.T) {
 	if err := rig.st.OrderInstancesSleep(rig.deployments["two"], []string{"two-a"}, 1, proto.SleepModeWait); err != nil {
 		t.Fatal(err)
 	}
-	if deps, ok := rig.p.routes.snapshot(store.DefaultTenantID, "two"); !ok || len(deps) != 1 || len(deps[0].candidates) != 1 {
+	if deps, ok := rig.p.routes.snapshot(plane.DefaultTenantID, "two"); !ok || len(deps) != 1 || len(deps[0].candidates) != 1 {
 		t.Fatal("the snapshot no longer routes two-a; the test needs it stale")
 	}
 	rec := rig.chat(key, "two", "", "reject")

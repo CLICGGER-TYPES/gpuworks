@@ -2,7 +2,8 @@ package store
 
 import (
 	"encoding/json"
-	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/schedactivity/activitymodel"
 )
 
 // Trigger the residency arbiter gives its preempting orders, as the
@@ -50,34 +51,10 @@ func EventForDeployment(data string) uint {
 
 // ResidencySwitches counts, over a window, how often a deployment changed
 // places with others on its cards.
-type ResidencySwitches struct {
-	// Yielded: it was put to sleep to make room for another deployment
-	// (IsYield).
-	Yielded int
-	// YieldedTo: another deployment was put to sleep for it.
-	YieldedTo int
-	// Wakes: the platform woke it (a request, a resume, a schedule).
-	Wakes int
-}
-
-// TookPartInYields says the deployment gave its cards up to another, or was
-// given another's, over the window: it shared cards then.
-func (c ResidencySwitches) TookPartInYields() bool { return c.Yielded > 0 || c.YieldedTo > 0 }
+type ResidencySwitches = activitymodel.ResidencySwitches
 
 // ResidencyDeployment is what the timeline names a deployment by.
-type ResidencyDeployment struct {
-	ID   uint
-	Name string
-	// Yield is its yield policy; empty for a deleted deployment, whose policy
-	// is not kept.
-	Yield string
-	// Deleted: it no longer exists, and Name is the one it left behind.
-	Deleted bool
-	// Since is when it was created (zero for a deleted one, whose creation is
-	// not kept); Until is when it was deleted (zero while it exists, and for a
-	// deployment deleted before deletions were recorded).
-	Since, Until time.Time
-}
+type ResidencyDeployment = activitymodel.ResidencyDeployment
 
 // ResidencyDeployments names the deployments by id, including ones deleted
 // since (their name is kept for the usage reports); a deployment that is

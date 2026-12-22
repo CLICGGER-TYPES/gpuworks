@@ -5,6 +5,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -19,7 +20,7 @@ import (
 // member's enrollment listener so cluster-status and ClusterObservation can
 // read each member's data directory headroom even while business is closed
 // (ADR 0109 decision 7).
-func clusterStorageHeadroomHandler(bundle *enrollmentBundle, requests *materialRequestTracker, local Config, live func() *enrollment.ClusterStorageHeadroom) (http.HandlerFunc, error) {
+func clusterStorageHeadroomHandler(bundle *enrollmentBundle, requests *materials.RequestTracker, local Config, live func() *enrollment.ClusterStorageHeadroom) (http.HandlerFunc, error) {
 	if requests == nil || bundle == nil || bundle.trust == nil || bundle.dataDir == "" {
 		return nil, errors.New("the storage headroom question requires an authenticated enrollment identity")
 	}
@@ -29,7 +30,7 @@ func clusterStorageHeadroomHandler(bundle *enrollmentBundle, requests *materialR
 		dbPath = filepath.Join(bundle.dataDir, "gpuworks.db")
 	}
 	raftDir := dbPath + ".dqlite"
-	return requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+	return requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 			http.Error(w, "member authentication rejected", http.StatusForbidden)
 			return

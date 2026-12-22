@@ -31,7 +31,7 @@ func TestAgentUpgradeRunFollowsTheSchedulingLeader(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	cfg := agentupgrade.Config{TargetVersion: "target", ArtifactDir: t.TempDir(), Transport: upgradeAdapterTransport{}, Gateway: upgradeAdapterGateway{}, ReadBinary: func(string) ([]byte, error) { return []byte("verified-fixture"), nil }, PollInterval: time.Millisecond}
-	svc, err := agentupgrade.New(st, cfg)
+	svc, err := agentupgrade.New(st.AgentUpgradeRepo(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestAgentUpgradeRunFollowsTheSchedulingLeader(t *testing.T) {
 
 	// A member's business re-activation builds a Service: nothing changes.
 	before, _ := st.AgentUpgradeItems(run.ID)
-	if _, err := agentupgrade.New(st, cfg); err != nil {
+	if _, err := agentupgrade.New(st.AgentUpgradeRepo(), cfg); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := st.AgentUpgradeItems(run.ID)

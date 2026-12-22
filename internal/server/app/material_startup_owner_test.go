@@ -16,6 +16,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -87,7 +88,7 @@ func TestOrdinaryEnrollmentRecoversMaterialStagesBeforeListenerStarts(t *testing
 		t.Fatal("prepared material routes started or replaced the closed listener")
 	}
 	wrongOwner := &enrollmentServer{
-		materialReceiver: &materialReceiver{root: server.materialReceiver.root, memberID: server.materialReceiver.memberID + 1},
+		materialReceiver: materials.NewRawReceiver(server.materialReceiver.Root(), server.materialReceiver.MemberID()+1),
 		materialRequests: server.materialRequests,
 	}
 	if candidate, err := prepareEnrollmentServerWithOwner(bundle, st, signer, log, nil, wrongOwner, nil); err == nil || candidate != nil {

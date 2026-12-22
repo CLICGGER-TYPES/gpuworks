@@ -241,7 +241,7 @@ func (a *aiService) nodeContext(uuid string) (aihelper.NodeContext, error) {
 			Schedulable: n.CardTakesWork(g), Ownership: g.Ownership, ForeignUse: foreign, Evidence: g.HealthMessage,
 		})
 	}
-	if t := a.store.NodeTopology(n.ID); t != nil {
+	if t := planning.NodeTopology(a.store, n.ID); t != nil {
 		c.FastCliques = t.FastCliques
 	}
 	insts, err := a.store.InstancesForNode(n.ID)

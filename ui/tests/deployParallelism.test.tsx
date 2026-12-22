@@ -165,13 +165,24 @@ test("a multi-node draft without an answer yet says where the default comes from
   assert.ok(screen.getByText(w.parallel.fromNodes));
 });
 
-test("a multi-node draft the platform places says it needs a TP until one is stated", () => {
-  renderQuick({ node_selection_mode: "multi", nnodes: 2 }, null);
-  assert.ok(screen.getByText(w.parallel.tpRequiredAuto));
-  assert.equal(screen.queryByText(w.parallel.fromNodes), null);
+test("an automatic multi-node draft takes its TP requirement from evaluate", () => {
+  const draft = { node_selection_mode: "multi", nnodes: 2 };
+  renderQuick(draft, null);
+  assert.ok(screen.getByText(w.parallel.fromNodes));
+  assert.equal(screen.queryAllByText(w.parallel.tpRequiredAuto).length, 0);
+
   cleanup();
-  renderQuick({ node_selection_mode: "multi", nnodes: 2, tp: 8 }, null);
-  assert.equal(screen.queryByText(w.parallel.tpRequiredAuto), null);
+  renderQuick(draft, {
+    ok: false,
+    auto_placed: true,
+    errors: [{ field: "placement_mode", code: "AUTO_PLACEMENT_TP_REQUIRED" }],
+  });
+  assert.ok(screen.getByText(w.parallel.tpRequiredAuto));
+  assert.equal(screen.queryAllByText(w.parallel.fromNodes).length, 0);
+
+  cleanup();
+  renderQuick({ ...draft, tp: 2 }, { ...multiNode, auto_placed: true });
+  assert.equal(screen.queryAllByText(w.parallel.tpRequiredAuto).length, 0);
 });
 
 test("a single-node draft keeps TP automatic in the resource row", () => {

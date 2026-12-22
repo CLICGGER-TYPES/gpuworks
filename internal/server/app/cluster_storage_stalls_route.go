@@ -5,6 +5,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"net/http"
 	"time"
@@ -53,12 +54,12 @@ func stallsAnswer(w *cluster.StorageStallsWarning) *enrollment.ClusterStorageSta
 // member's transport policy admits. It reads no database, so it answers
 // while business is closed. local is this member's own configuration: its
 // database path says where its transport policy is.
-func clusterStorageStallsHandler(bundle *enrollmentBundle, requests *materialRequestTracker, local Config) (http.HandlerFunc, error) {
+func clusterStorageStallsHandler(bundle *enrollmentBundle, requests *materials.RequestTracker, local Config) (http.HandlerFunc, error) {
 	if requests == nil || bundle == nil || bundle.trust == nil || bundle.dataDir == "" {
 		return nil, errors.New("the storage stall question requires an authenticated enrollment identity")
 	}
 	cfg := Config{DataDir: bundle.dataDir, DBPath: local.DBPath}
-	return requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+	return requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 			http.Error(w, "member authentication rejected", http.StatusForbidden)
 			return

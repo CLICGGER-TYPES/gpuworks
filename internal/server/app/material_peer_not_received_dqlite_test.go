@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -61,25 +62,21 @@ func newCapturedAllLevelJSONLogger(buf *bytes.Buffer) *slog.Logger {
 func TestMaterialPeerNotReceivedCountsThrottlesAndClears(t *testing.T) {
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 	var tracker materialPeerNotReceived
-	tracker.now = func() time.Time { return now }
+	tracker.SetNow(func() time.Time { return now })
 
 	var logBuf bytes.Buffer
 	log := newCapturedAllLevelJSONLogger(&logBuf)
 
 	digest := strings.Repeat("a", 64)
-	refusalErr := &materialReceiverStatus{
-		status: http.StatusServiceUnavailable,
-		text:   "material manifest has not been received",
-		code:   messages.ErrorMaterialManifestNotReceived,
-	}
+	refusalErr := materials.NewReceiverStatusFull(http.StatusServiceUnavailable, "material manifest has not been received", messages.ErrorMaterialManifestNotReceived, false)
 
 	// Passes 1..(N-1): counted per peer, not yet escalated to count() or Warn.
 	for pass := 1; pass < materialPeerNotReceivedPasses; pass++ {
-		tracker.observeRefusal(2, digest, refusalErr, log)
-		if got := tracker.peerPasses(2); got != pass {
+		tracker.ObserveRefusal(2, digest, refusalErr, log)
+		if got := tracker.PeerPasses(2); got != pass {
 			t.Fatalf("pass %d: peerPasses(2) = %d, want %d", pass, got, pass)
 		}
-		if got := tracker.count(); got != 0 {
+		if got := tracker.Count(); got != 0 {
 			t.Fatalf("pass %d: count() = %d, want 0 before threshold", pass, got)
 		}
 		now = now.Add(10 * time.Second)
@@ -92,20 +89,20 @@ func TestMaterialPeerNotReceivedCountsThrottlesAndClears(t *testing.T) {
 
 	// Pass N: reaches materialPeerNotReceivedPasses -> count()==1 and emits one WARN
 	// with member, digest, passes, stuck_peers, pending_for, and code.
-	tracker.observeRefusal(2, digest, refusalErr, log)
-	if got := tracker.count(); got != 1 {
+	tracker.ObserveRefusal(2, digest, refusalErr, log)
+	if got := tracker.Count(); got != 1 {
 		t.Fatalf("at threshold: count() = %d, want 1", got)
 	}
-	if got := tracker.peerPasses(2); got != materialPeerNotReceivedPasses {
+	if got := tracker.PeerPasses(2); got != materialPeerNotReceivedPasses {
 		t.Fatalf("at threshold: peerPasses(2) = %d, want %d", got, materialPeerNotReceivedPasses)
 	}
 
 	// Additional passes within materialPendingReportEvery stay counted and throttled.
 	for i := 0; i < 3; i++ {
 		now = now.Add(30 * time.Second)
-		tracker.observeRefusal(2, digest, refusalErr, log)
+		tracker.ObserveRefusal(2, digest, refusalErr, log)
 	}
-	if got := tracker.count(); got != 1 {
+	if got := tracker.Count(); got != 1 {
 		t.Fatalf("throttled passes: count() = %d, want 1", got)
 	}
 	var warns []capturedMaterialLogRecord
@@ -124,7 +121,7 @@ func TestMaterialPeerNotReceivedCountsThrottlesAndClears(t *testing.T) {
 
 	// Advancing past materialPendingReportEvery emits a second throttled WARN.
 	now = now.Add(materialPendingReportEvery)
-	tracker.observeRefusal(2, digest, refusalErr, log)
+	tracker.ObserveRefusal(2, digest, refusalErr, log)
 	warns = nil
 	for _, rec := range parseCapturedMaterialLogs(t, &logBuf) {
 		if rec.Level == "WARN" {
@@ -137,19 +134,19 @@ func TestMaterialPeerNotReceivedCountsThrottlesAndClears(t *testing.T) {
 
 	// Independent tracking for peer 3.
 	for range materialPeerNotReceivedPasses {
-		tracker.observeRefusal(3, digest, refusalErr, log)
+		tracker.ObserveRefusal(3, digest, refusalErr, log)
 	}
-	if got := tracker.count(); got != 2 {
+	if got := tracker.Count(); got != 2 {
 		t.Fatalf("two stuck peers: count() = %d, want 2", got)
 	}
 
 	// Peer 2 recovers -> cleared and logs Info; peer 3 remains counted.
 	now = now.Add(15 * time.Second)
-	tracker.observeConfirmed(2, digest, log)
-	if got := tracker.peerPasses(2); got != 0 {
+	tracker.ObserveConfirmed(2, digest, log)
+	if got := tracker.PeerPasses(2); got != 0 {
 		t.Fatalf("after recovery: peerPasses(2) = %d, want 0", got)
 	}
-	if got := tracker.count(); got != 1 {
+	if got := tracker.Count(); got != 1 {
 		t.Fatalf("after peer 2 recovery: count() = %d, want 1 (peer 3)", got)
 	}
 	var recovered []capturedMaterialLogRecord
@@ -163,15 +160,15 @@ func TestMaterialPeerNotReceivedCountsThrottlesAndClears(t *testing.T) {
 	}
 
 	// A new refusal for peer 2 starts over from pass 1.
-	tracker.observeRefusal(2, digest, refusalErr, log)
-	if got := tracker.peerPasses(2); got != 1 || tracker.count() != 1 {
-		t.Fatalf("after restart: peerPasses(2)=%d count()=%d, want 1 and 1", got, tracker.count())
+	tracker.ObserveRefusal(2, digest, refusalErr, log)
+	if got := tracker.PeerPasses(2); got != 1 || tracker.Count() != 1 {
+		t.Fatalf("after restart: peerPasses(2)=%d count()=%d, want 1 and 1", got, tracker.Count())
 	}
 
 	// Roster pruning drops members removed from the cluster.
-	tracker.pruneMembers([]store.ClusterTransportMember{{ID: 2}})
-	if got := tracker.peerPasses(3); got != 0 || tracker.count() != 0 {
-		t.Fatalf("after prune: peerPasses(3)=%d count()=%d, want 0 and 0", got, tracker.count())
+	tracker.PruneMembers([]store.ClusterTransportMember{{ID: 2}})
+	if got := tracker.PeerPasses(3); got != 0 || tracker.Count() != 0 {
+		t.Fatalf("after prune: peerPasses(3)=%d count()=%d, want 0 and 0", got, tracker.Count())
 	}
 }
 
@@ -182,41 +179,37 @@ func TestMaterialPeerNotReceivedClearedByProbeAndCleanRestart(t *testing.T) {
 	var logBuf bytes.Buffer
 	a := &App{log: newCapturedAllLevelJSONLogger(&logBuf)}
 	digest := strings.Repeat("b", 64)
-	refusalErr := &materialReceiverStatus{
-		status: http.StatusServiceUnavailable,
-		text:   "material manifest has not been received",
-		code:   messages.ErrorMaterialManifestNotReceived,
-	}
+	refusalErr := materials.NewReceiverStatusFull(http.StatusServiceUnavailable, "material manifest has not been received", messages.ErrorMaterialManifestNotReceived, false)
 	members := []store.ClusterTransportMember{{ID: 1}, {ID: 2}, {ID: 3}}
 	for range materialPeerNotReceivedPasses {
-		a.materialPeerNotReceived.observeRefusal(2, digest, refusalErr, a.log)
+		a.materials.PeerNotReceived.ObserveRefusal(2, digest, refusalErr, a.log)
 	}
-	if got := a.materialPeerNotReceived.count(); got != 1 {
+	if got := a.materials.PeerNotReceived.Count(); got != 1 {
 		t.Fatalf("before probe: count() = %d, want 1", got)
 	}
 
 	// Empty installed digest must not clear stuck peers.
 	a.observeMaterialProbeConfirmed(members, 1, "")
-	if got := a.materialPeerNotReceived.count(); got != 1 {
+	if got := a.materials.PeerNotReceived.Count(); got != 1 {
 		t.Fatalf("empty digest probe cleared count: got %d, want 1", got)
 	}
 
 	// Successful probe with non-empty digest clears peer 2 and logs recovery.
 	a.observeMaterialProbeConfirmed(members, 1, digest)
-	if got := a.materialPeerNotReceived.count(); got != 0 || a.materialPeerNotReceived.peerPasses(2) != 0 {
-		t.Fatalf("after probe confirm: count=%d peerPasses(2)=%d, want 0 and 0", got, a.materialPeerNotReceived.peerPasses(2))
+	if got := a.materials.PeerNotReceived.Count(); got != 0 || a.materials.PeerNotReceived.PeerPasses(2) != 0 {
+		t.Fatalf("after probe confirm: count=%d peerPasses(2)=%d, want 0 and 0", got, a.materials.PeerNotReceived.PeerPasses(2))
 	}
 
 	// Clean restart check clears peer 3 as well.
 	for range materialPeerNotReceivedPasses {
-		a.materialPeerNotReceived.observeRefusal(3, digest, refusalErr, a.log)
+		a.materials.PeerNotReceived.ObserveRefusal(3, digest, refusalErr, a.log)
 	}
-	if got := a.materialPeerNotReceived.count(); got != 1 {
+	if got := a.materials.PeerNotReceived.Count(); got != 1 {
 		t.Fatalf("before clean restart: count() = %d, want 1", got)
 	}
 	a.observeMaterialPeersConfirmed(members, 1, digest)
-	if got := a.materialPeerNotReceived.count(); got != 0 || a.materialPeerNotReceived.peerPasses(3) != 0 {
-		t.Fatalf("after clean restart confirm: count=%d peerPasses(3)=%d, want 0 and 0", got, a.materialPeerNotReceived.peerPasses(3))
+	if got := a.materials.PeerNotReceived.Count(); got != 0 || a.materials.PeerNotReceived.PeerPasses(3) != 0 {
+		t.Fatalf("after clean restart confirm: count=%d peerPasses(3)=%d, want 0 and 0", got, a.materials.PeerNotReceived.PeerPasses(3))
 	}
 }
 
@@ -256,7 +249,7 @@ func TestNativeAPeerRefusingEveryPushedManifestCountsThrottlesAndRecovers(t *tes
 			}
 			// Simulate the peer losing the pushed manifest after accepting POST.
 			_ = f.stores[1].ForgetLocalMaterialCopies(r.Context(), peer1ID, []string{digest})
-			_ = os.Remove(filepath.Join(f.receivers[1].root, digest[:2], digest))
+			_ = os.Remove(filepath.Join(f.receivers[1].Root(), digest[:2], digest))
 			refuseMaterialManifest(w, manifestNotCurrent, fmt.Errorf("%w: injected persistent NOT_RECEIVED after push", errMaterialNeverReceived))
 			return true
 		}
@@ -269,7 +262,7 @@ func TestNativeAPeerRefusingEveryPushedManifestCountsThrottlesAndRecovers(t *tes
 
 		now := time.Date(2026, 12, 19, 13, 0, 0, 0, time.UTC)
 		var tracker materialPeerNotReceived
-		tracker.now = func() time.Time { return now }
+		tracker.SetNow(func() time.Time { return now })
 		var logBuf bytes.Buffer
 		log := newCapturedAllLevelJSONLogger(&logBuf)
 		passCtx := withMaterialPeerNotReceived(ctx, &tracker)
@@ -285,8 +278,8 @@ func TestNativeAPeerRefusingEveryPushedManifestCountsThrottlesAndRecovers(t *tes
 			if pass >= materialPeerNotReceivedPasses {
 				wantCount = 1
 			}
-			if got := tracker.count(); got != wantCount {
-				t.Fatalf("pass %d: tracker.count()=%d, want %d (peerPasses=%d)", pass, got, wantCount, tracker.peerPasses(peer1ID))
+			if got := tracker.Count(); got != wantCount {
+				t.Fatalf("pass %d: tracker.count()=%d, want %d (peerPasses=%d)", pass, got, wantCount, tracker.PeerPasses(peer1ID))
 			}
 			now = now.Add(5 * time.Second)
 		}
@@ -310,10 +303,10 @@ func TestNativeAPeerRefusingEveryPushedManifestCountsThrottlesAndRecovers(t *tes
 		if err := replicateRequiredMaterials(passCtx, f.bundles[0].dataDir, f.stores[0], f.bundles[0], "", true, log); err != nil {
 			t.Fatalf("recovery pass failed: %v", err)
 		}
-		if got := tracker.count(); got != 0 || tracker.peerPasses(peer1ID) != 0 {
-			t.Fatalf("after recovery: count=%d peerPasses=%d, want 0 and 0", got, tracker.peerPasses(peer1ID))
+		if got := tracker.Count(); got != 0 || tracker.PeerPasses(peer1ID) != 0 {
+			t.Fatalf("after recovery: count=%d peerPasses=%d, want 0 and 0", got, tracker.PeerPasses(peer1ID))
 		}
-		if _, err := os.Lstat(filepath.Join(f.receivers[1].root, after[:2], after)); err != nil {
+		if _, err := os.Lstat(filepath.Join(f.receivers[1].Root(), after[:2], after)); err != nil {
 			t.Fatalf("member 1 still lacks manifest after recovery: %v", err)
 		}
 	})
@@ -343,8 +336,8 @@ func TestNativeAPeerRefusingEveryPushedManifestCountsThrottlesAndRecovers(t *tes
 				return false
 			}
 			_ = f.stores[1].ForgetLocalMaterialCopies(r.Context(), peer1ID, []string{digest})
-			_ = os.Remove(filepath.Join(f.receivers[1].root, digest[:2], digest))
-			errMaterialReadForbidden.write(w)
+			_ = os.Remove(filepath.Join(f.receivers[1].Root(), digest[:2], digest))
+			errMaterialReadForbidden.Write(w)
 			return true
 		}
 		f.mu.Unlock()
@@ -356,7 +349,7 @@ func TestNativeAPeerRefusingEveryPushedManifestCountsThrottlesAndRecovers(t *tes
 
 		now := time.Date(2026, 12, 19, 14, 0, 0, 0, time.UTC)
 		var tracker materialPeerNotReceived
-		tracker.now = func() time.Time { return now }
+		tracker.SetNow(func() time.Time { return now })
 		var logBuf bytes.Buffer
 		log := newCapturedAllLevelJSONLogger(&logBuf)
 		passCtx := withMaterialPeerNotReceived(ctx, &tracker)
@@ -369,8 +362,8 @@ func TestNativeAPeerRefusingEveryPushedManifestCountsThrottlesAndRecovers(t *tes
 			if pass >= materialPeerNotReceivedPasses {
 				wantCount = 1
 			}
-			if got := tracker.count(); got != wantCount {
-				t.Fatalf("pass %d: tracker.count()=%d, want %d (peerPasses=%d)", pass, got, wantCount, tracker.peerPasses(peer1ID))
+			if got := tracker.Count(); got != wantCount {
+				t.Fatalf("pass %d: tracker.count()=%d, want %d (peerPasses=%d)", pass, got, wantCount, tracker.PeerPasses(peer1ID))
 			}
 			now = now.Add(5 * time.Second)
 		}
@@ -394,10 +387,10 @@ func TestNativeAPeerRefusingEveryPushedManifestCountsThrottlesAndRecovers(t *tes
 		if err := replicateRequiredMaterials(passCtx, f.bundles[0].dataDir, f.stores[0], f.bundles[0], "", true, log); err != nil {
 			t.Fatalf("recovery pass failed: %v", err)
 		}
-		if got := tracker.count(); got != 0 || tracker.peerPasses(peer1ID) != 0 {
-			t.Fatalf("after readback recovery: count=%d peerPasses=%d, want 0 and 0", got, tracker.peerPasses(peer1ID))
+		if got := tracker.Count(); got != 0 || tracker.PeerPasses(peer1ID) != 0 {
+			t.Fatalf("after readback recovery: count=%d peerPasses=%d, want 0 and 0", got, tracker.PeerPasses(peer1ID))
 		}
-		if _, err := os.Lstat(filepath.Join(f.receivers[1].root, after[:2], after)); err != nil {
+		if _, err := os.Lstat(filepath.Join(f.receivers[1].Root(), after[:2], after)); err != nil {
 			t.Fatalf("member 1 still lacks manifest after readback recovery: %v", err)
 		}
 	})

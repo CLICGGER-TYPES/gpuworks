@@ -6,6 +6,7 @@ import { CLUSTER_UPGRADE_CODE, notifyClusterUpgrade } from "./clusterUpgrade";
 import { diagnosticReport, type DiagnosticReport } from "./diagnosticChecks";
 import type { TFunction } from "i18next";
 import { memoryContractHintNote, placementRefusalText } from "./pages/deploy/deploySchedule";
+import { startupRankLabel } from "./pages/deploy/startupRank";
 import { durationText } from "./pages/durationText";
 
 export interface APIErrorPayload {
@@ -166,6 +167,10 @@ export function apiErrorText(t: APIErrorTranslator, error: unknown): string {
   // gets its word.
   if (error.code === "LIMIT_EXCEEDED") params.dimension = countLimitDimensionText(t, params);
   if (error.code === "DISTRIBUTED_PARALLELISM_UNAVAILABLE") params.reason = distributedRefusal(t, params);
+  if (error.code === "DEPLOYMENT_RANK_NEVER_FITS") {
+    params.where = startupRankLabel(((key: string, options: Record<string, unknown> = {}) => t(key, { ns: "deploy", ...options })) as unknown as TFunction<"deploy">, params);
+    params.reason = distributedRefusal(t, params);
+  }
   if (error.code === "BENCHMARK_DATASET_TOO_LARGE") {
     // Sizes for a reader: the same formatter every byte count on the page uses.
     if (typeof params.bytes === "number") params.bytes = formatBytes(params.bytes, { maxUnit: "MiB" });

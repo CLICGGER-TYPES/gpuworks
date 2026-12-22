@@ -29,14 +29,14 @@ func TestNativeCandidateProofFailureDiagnosticsPreserveReadiness(t *testing.T) {
 			removeManifest := func(index int) {
 				t.Helper()
 				digest := f.pointers[0].Digest
-				if err := os.Remove(filepath.Join(f.receivers[index].root, digest[:2], digest)); err != nil {
+				if err := os.Remove(filepath.Join(f.receivers[index].Root(), digest[:2], digest)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			corruptManifest := func(index int) {
 				t.Helper()
 				digest := f.pointers[0].Digest
-				path := filepath.Join(f.receivers[index].root, digest[:2], digest)
+				path := filepath.Join(f.receivers[index].Root(), digest[:2], digest)
 				raw, err := os.ReadFile(path)
 				if err != nil {
 					t.Fatal(err)
@@ -65,7 +65,7 @@ func TestNativeCandidateProofFailureDiagnosticsPreserveReadiness(t *testing.T) {
 					defer f.mu.Unlock()
 					if !removed {
 						digest := f.pointers[0].Digest
-						onceErr = os.Remove(filepath.Join(f.receivers[0].root, digest[:2], digest))
+						onceErr = os.Remove(filepath.Join(f.receivers[0].Root(), digest[:2], digest))
 						removed = true
 					}
 				}
@@ -154,7 +154,7 @@ func TestNativeCandidateProofFailureDiagnosticsPreserveReadiness(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, private := range []string{f.receivers[0].root, f.keys[0], f.pointers[0].Digest, "shared tiny master", "tiny agent override", "missing or differs"} {
+			for _, private := range []string{f.receivers[0].Root(), f.keys[0], f.pointers[0].Digest, "shared tiny master", "tiny agent override", "missing or differs"} {
 				if strings.Contains(string(raw), private) {
 					t.Fatalf("failure diagnostic exposed private data: %s", raw)
 				}

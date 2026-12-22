@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"net/http"
 	"time"
 
@@ -23,12 +24,12 @@ import (
 // instead of retrying. Discovery authenticates this denial; it grants no
 // material or enrollment authority. A member that awaits a cluster upgrade
 // says so on material denials (hold).
-func registerClosedMaterialUnavailable(router chi.Router, bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker, hold *clusterUpgradeHold) {
+func registerClosedMaterialUnavailable(router chi.Router, bundle *enrollmentBundle, session joinedRaftSession, requests *materials.RequestTracker, hold *clusterUpgradeHold) {
 	reader, supported := session.(quorumDiscoveryReader)
 	expected := store.ClusterIdentity{ClusterID: bundle.info.ClusterID, CAFingerprint: bundle.info.CAFingerprint, Protocol: bundle.info.Protocol}
-	denyMaterial := requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+	denyMaterial := requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if digest := chi.URLParam(r, "digest"); digest != "" && !validMaterialDigest(digest) {
+		if digest := chi.URLParam(r, "digest"); digest != "" && !materials.ValidDigest(digest) {
 			http.NotFound(w, r)
 			return
 		}
@@ -40,25 +41,25 @@ func registerClosedMaterialUnavailable(router chi.Router, bundle *enrollmentBund
 		}
 		refuse(w)
 	})
-	denyPeer := requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+	denyPeer := requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if !authenticateClosedStartupPeer(w, r, bundle, reader, supported, expected, refuseUnstartedPeerEnrollment) {
 			return
 		}
-		if digest := chi.URLParam(r, "digest"); digest != "" && !validMaterialDigest(digest) {
+		if digest := chi.URLParam(r, "digest"); digest != "" && !materials.ValidDigest(digest) {
 			http.Error(w, "invalid catalog digest", http.StatusBadRequest)
 			return
 		}
 		refuseUnstartedPeerEnrollment(w)
 	})
 
-	router.Post(materialBatchPath, denyMaterial)
+	router.Post(materials.BatchPath, denyMaterial)
 	for _, method := range []string{http.MethodHead, http.MethodGet, http.MethodPost} {
-		router.Method(method, materialReplicaPath+"/{digest}", denyMaterial)
+		router.Method(method, materials.ReplicaPath+"/{digest}", denyMaterial)
 	}
-	router.Get(materialPackagePath+"/{digest}", denyMaterial)
+	router.Get(materials.PackagePath+"/{digest}", denyMaterial)
 	for _, action := range []string{"verify", "materialize", "installed"} {
-		router.Post(materialManifestPath+"/{digest}/"+action, denyMaterial)
+		router.Post(materials.ManifestPath+"/{digest}/"+action, denyMaterial)
 	}
 
 	for _, path := range []string{
@@ -150,8 +151,8 @@ func authenticateClosedStartupPeer(
 // verdict on its material. A member that awaits a cluster upgrade also says
 // that (ADR 0109 decision 13 rule 1), with the same label.
 func refuseUnstartedMaterialReceiver(w http.ResponseWriter, hold *clusterUpgradeHold) {
-	w.Header().Set(materialRefusalHeader, materialRefusalNotStarted)
-	markAwaitingUpgrade(w, hold)
+	w.Header().Set(materials.MaterialRefusalHeader, materials.MaterialRefusalNotStarted)
+	materials.MarkAwaitingUpgrade(w, hold)
 	http.Error(w, "material receiver unavailable", http.StatusServiceUnavailable)
 }
 

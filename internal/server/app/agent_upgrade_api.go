@@ -14,7 +14,7 @@ type agentUpgradeAPI struct{ service *agentupgrade.Service }
 var _ api.AgentUpgradeService = agentUpgradeAPI{}
 
 func (a agentUpgradeAPI) Fleet(ctx context.Context, nodes []store.Node) (api.AgentFleetStatus, error) {
-	f, err := a.service.Fleet(ctx, nodes)
+	f, err := a.service.Fleet(ctx, store.AgentUpgradeNodes(nodes))
 	return api.AgentFleetStatus(f), err
 }
 

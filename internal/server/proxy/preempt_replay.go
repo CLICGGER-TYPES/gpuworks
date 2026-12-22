@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 )
 
 // Bounds on replaying a request a preemption cut off.
@@ -21,7 +21,7 @@ const (
 // it off: the deployment is one the arbiter puts to sleep for others while it
 // is busy (a timeslice or anytime policy), and the request is not a stream — a stream's
 // first tokens have reached the client before it could be cut off.
-func replaysPreemption(dep *store.Deployment, r *http.Request) bool {
+func replaysPreemption(dep *plane.Deployment, r *http.Request) bool {
 	if dep == nil || !dep.Policy().Preemptible() || r.GetBody == nil {
 		return false
 	}
@@ -37,7 +37,7 @@ func replaysPreemption(dep *store.Deployment, r *http.Request) bool {
 // serveResolved serves a request whose deployment and target are chosen:
 // on a declared route as it came (serveCustomRoute), else replaying it if a
 // preemption cuts it off (replaysPreemption).
-func (p *Proxy) serveResolved(w http.ResponseWriter, r *http.Request, modelName, affinity string, dep *store.Deployment, tgt target) {
+func (p *Proxy) serveResolved(w http.ResponseWriter, r *http.Request, modelName, affinity string, dep *plane.Deployment, tgt target) {
 	if p.serveCustomRoute(w, r, modelName, dep.ID, p.routesOf(dep), tgt) {
 		return
 	}
@@ -54,7 +54,7 @@ func (p *Proxy) serveResolved(w http.ResponseWriter, r *http.Request, modelName,
 // explanation/service-levels.md) is dropped, and the request waits for the
 // deployment to serve again (holdForWake) and is sent once more. The client
 // sees one reply, the one that ran to its end.
-func (p *Proxy) serveReplayingPreemption(w http.ResponseWriter, r *http.Request, modelName, affinity string, dep *store.Deployment, tgt target) {
+func (p *Proxy) serveReplayingPreemption(w http.ResponseWriter, r *http.Request, modelName, affinity string, dep *plane.Deployment, tgt target) {
 	for replay := 0; ; replay++ {
 		held := newHeldReply(w)
 		p.serveSelectedTarget(held, r, modelName, tgt, dep.ID)

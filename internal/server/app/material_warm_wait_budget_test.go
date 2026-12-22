@@ -54,8 +54,7 @@ func TestMaterialWarmWaitBudgetRepeatedValidRenewalsAndNextGroup(t *testing.T) {
 	firstWait, secondWait, nextWait := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	secondCheck, nextCheck, drained := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var capture atomic.Int32
-	e.mu.Lock()
-	e.now = func() time.Time {
+	e.SetNow(func() time.Time {
 		switch capture.Swap(0) {
 		case 1:
 			close(firstWait)
@@ -65,8 +64,7 @@ func TestMaterialWarmWaitBudgetRepeatedValidRenewalsAndNextGroup(t *testing.T) {
 			close(nextWait)
 		}
 		return time.Now()
-	}
-	e.mu.Unlock()
+	})
 	var hooks, checks atomic.Int32
 	var exhausted atomic.Bool
 	var secondProof context.Context
@@ -103,7 +101,7 @@ func TestMaterialWarmWaitBudgetRepeatedValidRenewalsAndNextGroup(t *testing.T) {
 				if n <= 3 {
 					capture.Store(n)
 				}
-				err := e.waitForActiveProof(child, 5*time.Second)
+				err := e.WaitForActiveProof(child, 5*time.Second)
 				if n == 2 {
 					exhausted.Store(child.Err() == context.DeadlineExceeded)
 				}

@@ -1,0 +1,9 @@
+# Update the adapter on top of the published r4 runtime and model metadata.
+FROM quay.io/gpuworks/gpuworks-runner@sha256:e1baa913b829ac6187834c0963bed66bbf2bffdd0585a2c9eedf8a5588cc7408
+COPY entrypoint.py model-manifest.json source-manifest.json /opt/gpuworks/strata-deepseek/
+RUN chmod 0755 /opt/gpuworks/strata-deepseek/entrypoint.py
+COPY image.json /opt/gpuworks/image.json
+COPY LICENSE.DeepSeek /opt/gpuworks/licenses/DeepSeek.MIT.txt
+LABEL org.opencontainers.image.version="0.1.59-deepseek41-amd64-r5" \
+    org.opencontainers.image.source="https://github.com/Niko1221/Strata" \
+    ai.gpuworks.build.recipe="Dockerfile.r5"

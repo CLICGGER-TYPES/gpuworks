@@ -22,6 +22,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
 	"gpuworks.ai/gpuworks/internal/server/materialdigest"
+	"gpuworks.ai/gpuworks/internal/server/materials"
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
@@ -37,7 +39,7 @@ func TestSlowProofRenewalEmitsWarnLogAndHealthCounter(t *testing.T) {
 	a := &App{log: log}
 	// A business generation borrows the closed member's material pointers and
 	// must see the same live slow-renewal summary on /api/v1/healthz.
-	gen := &App{memberState: memberState{lentMaterial: a.materialPointers()}}
+	gen := &App{memberState: memberState{materials: materials.Service{Lent: a.materialPointers()}}}
 
 	var (
 		ready   bool
@@ -182,8 +184,8 @@ func TestSlowProofRenewalHealthConcurrentAccess(t *testing.T) {
 					InstalledPaths: CandidateProofStage{Calls: 1, Duration: 400 * time.Millisecond},
 					RemoteBatch:    CandidateProofStage{Calls: 1, Duration: 900 * time.Millisecond},
 				}
-				h.recordSlow(time.Unix(1000+int64(i), 0), "standard", 1500*time.Millisecond, true, metrics)
-				snap := h.snapshot()
+				h.RecordSlow(time.Unix(1000+int64(i), 0), "standard", 1500*time.Millisecond, true, metrics)
+				snap := h.Snapshot()
 				if snap == nil || snap.SlowCount == 0 || snap.Tier != "standard" {
 					t.Errorf("unexpected snapshot during concurrent writes: %+v", snap)
 				}
@@ -191,10 +193,10 @@ func TestSlowProofRenewalHealthConcurrentAccess(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
-	if got, want := h.slowCountValue(), uint64(workers*perWorker); got != want {
+	if got, want := h.SlowCountValue(), uint64(workers*perWorker); got != want {
 		t.Fatalf("slowCount = %d, want %d", got, want)
 	}
-	if snap := h.snapshot(); snap == nil || snap.SlowCount != uint64(workers*perWorker) {
+	if snap := h.Snapshot(); snap == nil || snap.SlowCount != uint64(workers*perWorker) {
 		t.Fatalf("final snapshot = %+v", snap)
 	}
 }
@@ -323,7 +325,7 @@ func TestInstalledPathsParentRootCachingAndIdentityCheck(t *testing.T) {
 			// "dl/nested/sub" are cached in installedParentRoots and subsequent
 			// files read through the cached parent fds; only verifyUnchanged at
 			// the end catches the swap.
-			ready: func() bool { return recorder.snapshot().LocalHash.Calls >= 5 },
+			ready: func() bool { return recorder.Snapshot().LocalHash.Calls >= 5 },
 			cancel: func() {
 				moved := filepath.Join(dir, "dl-moved")
 				if err := os.Rename(filepath.Join(dir, "dl"), moved); err != nil {
@@ -353,7 +355,7 @@ func TestInstalledPathsParentRootCachingAndIdentityCheck(t *testing.T) {
 		ctx := &observedMaterialContext{
 			Context: context.WithValue(t.Context(), candidateProofMetricsKey{}, recorder),
 			trigger: 1,
-			ready:   func() bool { return recorder.snapshot().LocalHash.Calls >= 5 },
+			ready:   func() bool { return recorder.Snapshot().LocalHash.Calls >= 5 },
 			cancel: func() {
 				moved := filepath.Join(dir, "nested-moved")
 				if err := os.Rename(filepath.Join(dir, "dl/nested"), moved); err != nil {
@@ -423,7 +425,7 @@ func TestMaterialProofFetchBatchLookupAndCrossSourceDedup(t *testing.T) {
 			nonCanonical[digest] = true
 			row := store.MaterialReplica{
 				Digest:     digest,
-				MemberID:   int64(receiver.memberID),
+				MemberID:   int64(receiver.MemberID()),
 				Path:       filepath.Join(replicas, "wrong", digest),
 				RecordedAt: time.Now().UTC(),
 			}
@@ -434,14 +436,14 @@ func TestMaterialProofFetchBatchLookupAndCrossSourceDedup(t *testing.T) {
 			unindexed[digest] = true
 		}
 	}
-	if err := st.RecordLocalMaterialReplicaReferences(t.Context(), receiver.memberID, canonicalRows); err != nil {
+	if err := st.RecordLocalMaterialReplicaReferences(t.Context(), receiver.MemberID(), canonicalRows); err != nil {
 		t.Fatal(err)
 	}
 	expected := store.ClusterIdentity{ClusterID: "cluster-1", CAFingerprint: "ca-1", Protocol: 1}
 	fetch, done := newMaterialProofFetch(t.Context(), st, nil, receiver, expected, nil)
 	defer done()
 
-	states, ok := fetch.lookupRowStates(digests)
+	states, ok := fetch.LookupRowStates(digests)
 	if !ok {
 		t.Fatal("lookupRowStates returned ok=false on healthy store")
 	}
@@ -467,9 +469,9 @@ func TestMaterialProofFetchBatchLookupAndCrossSourceDedup(t *testing.T) {
 	dupDigest := digests[0]
 	dupPath := canonicalRows[dupDigest]
 	dupStates := make(map[string]fetchRowState)
-	classifyFetchReplicaRows(replicas, []store.MaterialReplica{
-		{Digest: dupDigest, MemberID: int64(receiver.memberID), Path: dupPath},
-		{Digest: dupDigest, MemberID: int64(receiver.memberID), Path: dupPath},
+	classifyFetchReplicaRows(replicas, []materialmodel.MaterialReplica{
+		{Digest: dupDigest, MemberID: int64(receiver.MemberID()), Path: dupPath},
+		{Digest: dupDigest, MemberID: int64(receiver.MemberID()), Path: dupPath},
 	}, dupStates)
 	if dupStates[dupDigest] != fetchRowNonCanonical {
 		t.Fatalf("duplicate rows state = %d, want fetchRowNonCanonical", dupStates[dupDigest])
@@ -499,7 +501,7 @@ func TestMaterialProofFetchBatchLookupAndCrossSourceDedup(t *testing.T) {
 			t.Fatal(err)
 		}
 		md, mp := writeCopy(raw)
-		if err := st.RecordLocalMaterialReplicaReferences(t.Context(), receiver.memberID, map[string]string{md: mp}); err != nil {
+		if err := st.RecordLocalMaterialReplicaReferences(t.Context(), receiver.MemberID(), map[string]string{md: mp}); err != nil {
 			t.Fatal(err)
 		}
 		return store.MaterialManifestRecord{
@@ -510,31 +512,31 @@ func TestMaterialProofFetchBatchLookupAndCrossSourceDedup(t *testing.T) {
 			Bytes:          int64(len(raw)),
 		}
 	}
-	if err := st.RecordLocalMaterialReplicaReferences(t.Context(), receiver.memberID, map[string]string{sharedDigest: sharedPath}); err != nil {
+	if err := st.RecordLocalMaterialReplicaReferences(t.Context(), receiver.MemberID(), map[string]string{sharedDigest: sharedPath}); err != nil {
 		t.Fatal(err)
 	}
 	p1 := buildManifest(1, strings.Repeat("1", 64))
 	p3 := buildManifest(3, strings.Repeat("3", 64))
 
-	fetched, err := fetch.manifest(p1)
+	fetched, err := fetch.Manifest(store.ManifestRecordToModel(p1))
 	if fetched || err != nil {
 		t.Fatalf("source 1 fetch.manifest: fetched=%t err=%v", fetched, err)
 	}
-	if !fetch.verified[sharedDigest] {
+	if !fetch.IsVerified(sharedDigest) {
 		t.Fatalf("shared digest %s was not recorded in fetch.verified", sharedDigest)
 	}
 	// Remove the DB row for sharedDigest before source 3: if source 3 re-queried
 	// sharedDigest, it would mark it unindexed; because fetch.verified caches it,
 	// source 3 skips the redundant DB lookup and leaves fetch.unindexed empty.
-	if err := st.ForgetLocalMaterialCopies(t.Context(), receiver.memberID, []string{sharedDigest}); err != nil {
+	if err := st.ForgetLocalMaterialCopies(t.Context(), receiver.MemberID(), []string{sharedDigest}); err != nil {
 		t.Fatal(err)
 	}
-	fetched, err = fetch.manifest(p3)
+	fetched, err = fetch.Manifest(store.ManifestRecordToModel(p3))
 	if fetched || err != nil {
 		t.Fatalf("source 3 fetch.manifest: fetched=%t err=%v", fetched, err)
 	}
-	if len(fetch.unindexed) != 0 {
-		t.Fatalf("source 3 re-queried already-verified shared digest: unindexed=%v", fetch.unindexed)
+	if len(fetch.Unindexed()) != 0 {
+		t.Fatalf("source 3 re-queried already-verified shared digest: unindexed=%v", fetch.Unindexed())
 	}
 }
 
@@ -605,7 +607,7 @@ func TestVerifyReceivedMaterialManifestBytesDeduplicatesIdenticalCopiesAndReject
 		if err := os.WriteFile(manifestPath, raw, 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := st.RecordLocalMaterialReplicaReferences(t.Context(), receiver.memberID, map[string]string{
+		if err := st.RecordLocalMaterialReplicaReferences(t.Context(), receiver.MemberID(), map[string]string{
 			manifestDigest: manifestPath,
 			digest:         copyPath,
 		}); err != nil {
@@ -621,7 +623,7 @@ func TestVerifyReceivedMaterialManifestBytesDeduplicatesIdenticalCopiesAndReject
 		recorder := &candidateProofRecorder{}
 		ctx := context.WithValue(t.Context(), candidateProofMetricsKey{}, recorder)
 		_, verifyErr := verifyReceivedMaterialManifestBytes(ctx, st, receiver, expected, pointer)
-		return recorder.snapshot(), verifyErr
+		return recorder.Snapshot(), verifyErr
 	}
 
 	t.Run("identical digest and size verified once", func(t *testing.T) {
