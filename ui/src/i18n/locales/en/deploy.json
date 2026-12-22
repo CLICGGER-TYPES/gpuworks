@@ -675,6 +675,8 @@
     "measured": "Measured",
     "maxConcurrency": "Estimated maximum concurrency: {{value}}",
     "startupMinimum": "Minimum startup requirement: {{value}} GiB",
+    "cpuOffload": "CPU offload keeps {{value}} GiB of weights per GPU in host memory; the estimate excludes them.",
+    "offloadUncounted": "Some weights stay in host memory but are still counted here, so the estimate may be high.",
     "actualTotal": "Actual measured usage: {{value}} GiB",
     "utilization": "(utilization {{value}}%)",
     "kvBasis": "KV capacity basis: {{value}}",

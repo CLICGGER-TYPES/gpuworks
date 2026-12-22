@@ -675,6 +675,8 @@
     "measured": "实测",
     "maxConcurrency": "估算最大并发：{{value}}",
     "startupMinimum": "最小启动要求：{{value}} GiB",
+    "cpuOffload": "每卡有 {{value}} GiB 权重卸载到主机内存，估算已扣除。",
+    "offloadUncounted": "有权重放在主机内存，这里仍按显存计入，估算可能偏高。",
     "actualTotal": "实际测得占用：{{value}} GiB",
     "utilization": "（利用率 {{value}}%）",
     "kvBasis": "KV 容量依据：{{value}}",

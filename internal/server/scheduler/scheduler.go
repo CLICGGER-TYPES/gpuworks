@@ -220,6 +220,9 @@ type Request struct {
 	ReserveBase    int64
 	WeightBytes    int64
 	MMEncoderBytes int64
+	// CPUOffload is what a whole-card launch keeps of its weights in host
+	// memory.
+	CPUOffload serverestimate.CPUOffload
 	// ReserveBytes is the engine's non-weight, non-KV memory for this deployment
 	// (estimate.ReserveBytes). It is carried on the request because it depends on
 	// the target architecture and on whether the deployment captures CUDA graphs,
@@ -438,8 +441,9 @@ func reserveFor(req Request) int64 {
 // independent DP replicas each retain a complete copy.
 func perGPUNeed(req Request, tp int) int64 {
 	// DP duplicates a whole model; only TP × PP shards its weights.
-	shards := req.Parallel.Assigned(tp).World()
-	return serverestimate.RequiredPerGPUBytes(req.WeightBytes, req.MMEncoderBytes, reserveFor(req), shards)
+	spec := req.Parallel.Assigned(tp)
+	return req.CPUOffload.GPUWeightBytes(req.WeightBytes, spec.World(), spec.TP) +
+		serverestimate.RequiredPerGPUBytes(0, req.MMEncoderBytes, reserveFor(req), spec.World())
 }
 
 // headTP is the tensor-parallel degree the attention heads are split over for

@@ -47,8 +47,12 @@ type Breakdown struct {
 	// ReserveBytes is the engine's non-weight, non-KV memory: one figure, not a
 	// decomposition, because gpuworks deliberately does not model an engine's
 	// internals (see ReserveBytes).
-	ReserveBytes             int64   `json:"reserve_bytes"`
-	MMEncoderBytes           int64   `json:"mm_encoder_bytes"`
+	ReserveBytes   int64 `json:"reserve_bytes"`
+	MMEncoderBytes int64 `json:"mm_encoder_bytes"`
+	// CPUOffloadBytesPerGPU is how much of its weight shard each GPU keeps in
+	// host memory. It follows from the launch parameters, so an instance's
+	// schedule record does not repeat it.
+	CPUOffloadBytesPerGPU    int64   `json:"-"`
 	PerGPUBytes              int64   `json:"per_gpu_bytes"`
 	StartupFixedBytes        int64   `json:"startup_fixed_bytes"`
 	TotalBytes               int64   `json:"total_bytes"`
@@ -98,9 +102,13 @@ type Params struct {
 	// ReserveBytes is the engine's non-weight, non-KV memory for this
 	// deployment, from ReserveBytes. Planning computes it once and hands the same
 	// value to the scheduler, so what this renders is what admission enforced.
-	ReserveBytes             int64
-	MaxModelLen              int
+	ReserveBytes int64
+	MaxModelLen  int
+	// TP is the number of shards the weights are split into, TP x PP;
+	// CPUOffload also needs the tensor-parallel degree on its own.
 	TP                       int
+	CPUOffload               CPUOffload
+	CPUOffloadTP             int
 	GPUMemUtil               float64
 	VRAMLimitBytes           int64
 	GPUCapacityBytes         int64
@@ -138,6 +146,7 @@ func Compute(p Params) Breakdown {
 		VRAMLimitBytes:           p.VRAMLimitBytes,
 		RuntimeMemoryBytesPerGPU: p.RuntimeMemoryBytesPerGPU,
 	}
+	b.CPUOffloadBytesPerGPU = b.WeightBytes/int64(tp) - p.CPUOffload.GPUWeightBytes(b.WeightBytes, tp, p.CPUOffloadTP)
 	// A partition's VRAM limit is an explicit budget; a whole-GPU total is the
 	// platform's reading of the card. The slice a driver keeps for itself is
 	// covered by the reserve rather than by shrinking this number.
@@ -228,7 +237,8 @@ func Finalize(b *Breakdown) {
 		tp = 1
 		b.TensorParallel = tp
 	}
-	b.PerGPUBytes = RequiredPerGPUBytes(b.WeightBytes, b.MMEncoderBytes, b.ReserveBytes, tp)
+	estimated := RequiredPerGPUBytes(b.WeightBytes, b.MMEncoderBytes, b.ReserveBytes, tp) - b.CPUOffloadBytesPerGPU
+	b.PerGPUBytes = estimated
 	b.StartupFixedBytes = b.PerGPUBytes
 	if b.RuntimeMemoryBytesPerGPU > 0 {
 		b.PerGPUBytes = b.RuntimeMemoryBytesPerGPU
@@ -243,7 +253,7 @@ func Finalize(b *Breakdown) {
 	if b.CapacityBytes <= 0 {
 		return
 	}
-	fixed := RequiredPerGPUBytes(b.WeightBytes, b.MMEncoderBytes, b.ReserveBytes, tp)
+	fixed := estimated
 	if b.RuntimeMemoryBytesPerGPU > 0 {
 		// A catalog resource contract is an observed total peak, not a component
 		// decomposition. Treat it as fixed so the UI does not fabricate a KV pool

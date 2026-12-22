@@ -20,10 +20,12 @@ func evaluateBreakdown(plan *planning.LaunchPlan) *dto.EvaluateBreakdown {
 		parallel = parallel.Assigned(count)
 	}
 	return &dto.EvaluateBreakdown{
-		Breakdown:      plan.Output.Breakdown,
-		TP:             max(1, parallel.TP),
-		PP:             parallel.PP,
-		HideFitSummary: plan.Output.ManualStartupWarning() != nil,
+		Breakdown:             plan.Output.Breakdown,
+		TP:                    max(1, parallel.TP),
+		PP:                    parallel.PP,
+		HideFitSummary:        plan.Output.ManualStartupWarning() != nil,
+		CPUOffloadBytesPerGPU: plan.Output.Breakdown.CPUOffloadBytesPerGPU,
+		OffloadUncounted:      plan.OffloadUncounted(),
 	}
 }
 

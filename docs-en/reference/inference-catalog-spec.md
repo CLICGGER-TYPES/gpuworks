@@ -588,7 +588,7 @@ utilization in the deployment form (GPUMemUtil in planning, default 0.9) are two
 
 ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization)
 
-By default, the per-GPU admission requirement is estimated from the **on-disk weight size** of the registered model. Some engines use far less: they offload weights to host memory, or quantize at load time (for example a bf16 checkpoint with vLLM-Omni `--quantization fp8`, whose real peak is well below the weight size). A 35 GB checkpoint on a 24 GB card is estimated at about 37 GB, so creating the deployment is refused with 400 `DEPLOYMENT_NEVER_FITS` (reason `no_fit`) and the deploy form's node list marks the node ineligible, although the engine would run.
+By default, the per-GPU admission requirement is estimated from the **on-disk weight size** of the registered model. vLLM's `--cpu-offload-gb` is deducted automatically (see [memory estimation](../explanation/scheduling-and-estimation.md)), so a template need not declare it. Some engines use far less: they offload weights to host memory, or quantize at load time (for example a bf16 checkpoint with vLLM-Omni `--quantization fp8`, whose real peak is well below the weight size). A 35 GB checkpoint on a 24 GB card is estimated at about 37 GB, so creating the deployment is refused with 400 `DEPLOYMENT_NEVER_FITS` (reason `no_fit`) and the deploy form's node list marks the node ineligible, although the engine would run.
 
 **For weights known to stay on the host**, keep the full `weight_bytes` for storage planning. Set the spec's `runtime_weight_bytes` to the total device-resident weight bytes before parallel sharding. For a checkpoint published by rank, follow the per-rank convention above. The scheduler still accounts for parallel sharding, the encoder and runtime overhead.
 
@@ -940,7 +940,7 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-source-sha256: 326983de77aaf4bb52b0516a7cb8fe35122d37bffd501bf241bd514297f95ad7 ### How Thresholds Relate to Scheduling Admission -->
 
-<!-- translation-source-sha256: 3b9bb87d2a9351e763430475dcaf821c72c1a124ba5af490085f5515edffda2c ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
+<!-- translation-source-sha256: 5c604c30e13b3410b3f21a98c090674fb45e58976669967d66ee2aa7c93cc59a ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
 
 <!-- translation-source-sha256: 1e72298d021e805bb637a9104c27c7e5a3088de47cfc538580f0a748a073d93b ## api: External HTTP Contract -->
 

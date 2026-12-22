@@ -589,7 +589,7 @@ grammar/多模态 warmup，余量不足即 OOM。因此显存分档优先用 arg
 
 ### 引擎实际显存低于估算时（offload、加载时量化）
 
-每卡准入要求默认按已登记模型的**磁盘权重大小**估算。有些引擎实际用得远比这少：把权重卸载到主机内存（offload），或加载时量化（例如 bf16 检查点配 vLLM-Omni `--quantization fp8`，实际峰值明显低于权重大小）。35 GB 的检查点在 24 GB 的卡上，估算要 37 GB 左右，创建部署就会被 400 `DEPLOYMENT_NEVER_FITS`（原因 `no_fit`）拒绝，部署表单的节点列表也把节点标为不可用，而引擎其实跑得起来。
+每卡准入要求默认按已登记模型的**磁盘权重大小**估算，vLLM 的 `--cpu-offload-gb` 会自动扣除（见[显存估算](../explanation/scheduling-and-estimation.md)），不需要在模板里另行声明。有些引擎实际用得远比这少：把权重卸载到主机内存（offload），或加载时量化（例如 bf16 检查点配 vLLM-Omni `--quantization fp8`，实际峰值明显低于权重大小）。35 GB 的检查点在 24 GB 的卡上，估算要 37 GB 左右，创建部署就会被 400 `DEPLOYMENT_NEVER_FITS`（原因 `no_fit`）拒绝，部署表单的节点列表也把节点标为不可用，而引擎其实跑得起来。
 
 **能确定主机常驻的权重时**，保留完整的 `weight_bytes` 供存储规划使用，在档位里用 `runtime_weight_bytes` 声明设备侧权重总字节数。普通单份检查点填写并行切分前的数值，分 rank 发布的检查点遵循上文的单 rank 约定。调度器会继续计算并行分片、编码器和运行开销。
 

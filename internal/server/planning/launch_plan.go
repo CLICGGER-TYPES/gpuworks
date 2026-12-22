@@ -438,7 +438,7 @@ func launchInput(st LaunchPlanReader, req LaunchRequest) (Input, error) {
 		kvDiskMinKernel = req.ImageKV.DiskMinKernel
 	}
 	customCommand := false
-	if req.VRAMLimitBytes > 0 {
+	if req.VRAMLimitBytes > 0 || req.Quick.CPUOffloadGB > 0 {
 		overrides := req.Source.Overrides
 		command, err := deploy.ResolveEffectiveCommand(overrides, req.Selection.Entrypoint)
 		if err != nil {
