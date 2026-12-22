@@ -285,9 +285,9 @@ test("the shared worker's stream reopens at once after 4 s of silence that follo
     await flush();
     assert.equal(gateway.connections.length, beforeFailover + 1, "reconnected to the new leader within 3 s");
     const newLeader = gateway.latest();
-    newLeader.send('{"reason":"connected","since":"2026-12-18T10:15:00Z","since_reason":"leader_change"}', "node");
+    newLeader.send('{"reason":"connected","since":"2026-12-18T10:15:00Z","since_reason":"leader_change","leader_change":{"at":"2026-12-18T10:14:58Z","notice":true,"code":"CLUSTER_LEADER_CHANGE_UNKNOWN","params":{"to":"192.0.2.2"},"message":"x"}}', "node");
     await flush();
-    assert.deepEqual(origins().at(-1), { since: "2026-12-18T10:15:00Z", since_reason: "leader_change" });
+    assert.deepEqual(origins().at(-1), { since: "2026-12-18T10:15:00Z", since_reason: "leader_change", leader_change: { at: "2026-12-18T10:14:58Z", notice: true, code: "CLUSTER_LEADER_CHANGE_UNKNOWN", params: { to: "192.0.2.2" }, message: "x" } });
   } finally {
     if (original) Object.defineProperty(globalThis, "self", original);
     else Reflect.deleteProperty(globalThis, "self");
@@ -310,8 +310,8 @@ test("the native fallback forwards leader-change origin and reconnects within 3 
     assert.equal(EventSourceFixture.sources.length, 2, "native fallback reconnects within 3 s");
     const second = EventSourceFixture.sources.at(-1)!;
     second.opened();
-    second.emit("node", '{"reason":"connected","since":"2026-12-18T10:15:00Z","since_reason":"leader_change"}');
-    assert.deepEqual(origins.at(-1), { since: "2026-12-18T10:15:00Z", since_reason: "leader_change" });
+    second.emit("node", '{"reason":"connected","since":"2026-12-18T10:15:00Z","since_reason":"leader_change","leader_change":{"at":"2026-12-18T10:14:58Z","notice":true,"code":"CLUSTER_LEADER_CHANGE_UNKNOWN","params":{"to":"192.0.2.2"},"message":"x"}}');
+    assert.deepEqual(origins.at(-1), { since: "2026-12-18T10:15:00Z", since_reason: "leader_change", leader_change: { at: "2026-12-18T10:14:58Z", notice: true, code: "CLUSTER_LEADER_CHANGE_UNKNOWN", params: { to: "192.0.2.2" }, message: "x" } });
   } finally {
     stream.close();
   }

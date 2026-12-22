@@ -1,0 +1,35 @@
+{
+  "notice": "Control-plane leader changed at {{time}}: {{reason}}",
+  "meaning": "Saved data is not affected; live information has been collected again since the change.",
+  "seconds": "{{value}} s",
+  "reason": {
+    "CLUSTER_LEADERSHIP_HANDED_OVER_AFTER_STALL": {
+      "log_write": "the disk on member {{from}} stalled for {{stall}} (limit {{limit}}), so leadership moved to {{to}}.",
+      "loop_late": "the database on member {{from}} did not respond for {{stall}} (limit {{limit}}), so leadership moved to {{to}}.",
+      "process": "the server on member {{from}} got no CPU for {{stall}} (limit {{limit}}), so leadership moved to {{to}}."
+    },
+    "CLUSTER_LEADERSHIP_HANDED_OVER_FOR_STORAGE": "the data disk of member {{from}} is nearly full ({{available}} free, {{required}} needed), so leadership moved to {{to}}.",
+    "CLUSTER_LEADER_SILENT": "member {{to}} heard nothing from the leader {{from}} for {{silent}} (limit {{limit}}) and took over.",
+    "CLUSTER_LEADERSHIP_REGAINED": "member {{to}} lost the leadership for a moment and took it back; the reason is in its log.",
+    "CLUSTER_LEADER_CHANGE_UNKNOWN": {
+      "from": "leadership moved from {{from}} to {{to}}; the reason is not known.",
+      "to": "leadership moved to {{to}}; the reason is not known."
+    },
+    "CLUSTER_LEADERSHIP_HANDED_OVER": "member {{from}} stopped normally, so leadership moved to {{to}}.",
+    "CLUSTER_LEADERSHIP_HANDED_OVER_ON_REQUEST": "leadership was handed from {{from}} to {{to}} for an upgrade or a membership change."
+  },
+  "check": {
+    "CLUSTER_LEADERSHIP_HANDED_OVER_AFTER_STALL": {
+      "log_write": "Check the disk of {{from}}: other programs writing heavily, or storage that is too slow.",
+      "loop_late": "Check the CPU and memory load of {{from}}.",
+      "process": "Check the CPU and memory load of {{from}}."
+    },
+    "CLUSTER_LEADERSHIP_HANDED_OVER_FOR_STORAGE": "Free disk space on {{from}}.",
+    "CLUSTER_LEADER_SILENT": "Check that {{from}} is running and that the network between the members works.",
+    "CLUSTER_LEADERSHIP_REGAINED": "See the log of {{to}} around this time.",
+    "CLUSTER_LEADER_CHANGE_UNKNOWN": {
+      "from": "See the log of the previous leader {{from}} around this time.",
+      "to": "See the previous leader's log around this time."
+    }
+  }
+}
