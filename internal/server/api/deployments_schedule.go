@@ -28,7 +28,7 @@ const (
 // in the request's tenant; it writes the response when there is none. The
 // schedule use cases need the store alone, so they are built apart from
 // a.deployments, which reaches the agent sessions (ADR 0126 decision 3).
-func (a *apiHandlers) deploymentSchedule(w http.ResponseWriter, r *http.Request) (*deployment.DeploymentSchedule, bool) {
+func (a *apiHandlers) deploymentSchedule(w http.ResponseWriter, r *http.Request) (*deployment.Schedule, bool) {
 	schedule, err := deployment.NewSchedules(a.inTenant(r), a.d.Store).Of(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeUseCaseErr(w, err)

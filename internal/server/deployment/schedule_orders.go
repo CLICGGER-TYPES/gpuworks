@@ -45,24 +45,24 @@ func NewSchedules(read ScheduleReader, write ScheduleWriter) *Schedules {
 	return &Schedules{read: read, write: write}
 }
 
-// DeploymentSchedule is the schedule of one deployment that was found.
-type DeploymentSchedule struct {
+// Schedule is the schedule of one deployment that was found.
+type Schedule struct {
 	s   *Schedules
 	dep *store.Deployment
 }
 
 // Of finds the deployment whose schedule is read or written. Any failure to
 // read it is KindNotFound.
-func (s *Schedules) Of(deploymentID uint) (*DeploymentSchedule, error) {
+func (s *Schedules) Of(deploymentID uint) (*Schedule, error) {
 	dep, err := s.read.Deployment(deploymentID)
 	if err != nil {
 		return nil, notFound(err)
 	}
-	return &DeploymentSchedule{s: s, dep: dep}, nil
+	return &Schedule{s: s, dep: dep}, nil
 }
 
 // List is the deployment's orders in creation order.
-func (d *DeploymentSchedule) List() ([]store.LifecycleSchedule, error) {
+func (d *Schedule) List() ([]store.LifecycleSchedule, error) {
 	rows, err := d.s.read.LifecycleSchedules(d.dep.ID)
 	if err != nil {
 		return nil, internal(err)
@@ -71,7 +71,7 @@ func (d *DeploymentSchedule) List() ([]store.LifecycleSchedule, error) {
 }
 
 // Create validates req and adds it to the schedule as a new order.
-func (d *DeploymentSchedule) Create(req dto.LifecycleScheduleRequest) (*store.LifecycleSchedule, error) {
+func (d *Schedule) Create(req dto.LifecycleScheduleRequest) (*store.LifecycleSchedule, error) {
 	row, err := scheduleFromRequest(d.dep, req)
 	if err != nil {
 		return nil, err
@@ -84,14 +84,14 @@ func (d *DeploymentSchedule) Create(req dto.LifecycleScheduleRequest) (*store.Li
 
 // ScheduledOrder is one order of a schedule that was found.
 type ScheduledOrder struct {
-	schedule *DeploymentSchedule
+	schedule *Schedule
 	id       uint
 }
 
 // Order finds one order of the schedule, so a caller can answer that it does
 // not exist before it reads what would replace it. Any failure to read it is
 // KindNotFound.
-func (d *DeploymentSchedule) Order(id uint) (*ScheduledOrder, error) {
+func (d *Schedule) Order(id uint) (*ScheduledOrder, error) {
 	if _, err := d.s.read.LifecycleSchedule(d.dep.ID, id); err != nil {
 		return nil, notFound(err)
 	}
@@ -113,7 +113,7 @@ func (o *ScheduledOrder) Replace(req dto.LifecycleScheduleRequest) (*store.Lifec
 
 // Delete removes one order of the schedule; KindNotFound when it has none
 // with this id.
-func (d *DeploymentSchedule) Delete(id uint) error {
+func (d *Schedule) Delete(id uint) error {
 	if err := d.s.write.DeleteLifecycleSchedule(d.dep.ID, id); err != nil {
 		return scheduleWriteError(err)
 	}
