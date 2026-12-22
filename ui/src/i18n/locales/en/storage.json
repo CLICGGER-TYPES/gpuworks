@@ -115,6 +115,7 @@
     "noAnswer": "The server did not say how the remount went; refresh to see the node's state."
   },
   "files": {
+    "browseDisk": "Browse disk directories",
     "column": {
       "model": "Model",
       "place": "Where",
@@ -136,6 +137,8 @@
     "evictCache": "Remove the cache on this node"
   },
   "browse": {
+    "registerDirectory": "Register this model directory",
+    "manageFiles": "Manage model files",
     "nodeLabel": "Node",
     "chooseNode": "Choose a node",
     "chooseNodeHint": "A local storage is a directory on each node. Choose the node whose directory to browse.",

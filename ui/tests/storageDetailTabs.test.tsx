@@ -242,13 +242,28 @@ test("an admin deletes the shared copy through the confirmation dialog, then the
   await waitFor(() => assert.ok(calls.storageModelFiles.length > before));
 });
 
+test("a cache row without a node has no delete action", async () => {
+  const calls = stubDetail({ storage: cacheStorage, files: [
+    cacheFiles[0],
+    modelFile({ id: 5, model_id: 7, model_name: "Orphaned cache", cache: true }),
+  ] });
+  renderDetail("/storage/3?tab=files");
+  const cache = (await screen.findByRole("link", { name: "Orphaned cache" })).closest("tr") as HTMLElement;
+  const shared = (await screen.findByRole("link", { name: "Qwen3-8B" })).closest("tr") as HTMLElement;
+  assert.equal(within(cache).queryByRole("button", { name: models.action.deleteModelFiles }) === null, true);
+  assert.equal(within(cache).queryByRole("button", { name: s.files.evictCache }) === null, true);
+  assert.ok(within(shared).getByRole("button", { name: models.action.deleteModelFiles }));
+  assert.equal(calls.deleteModelInStorage?.length ?? 0, 0);
+  assert.equal(calls.deleteModelOnNode?.length ?? 0, 0);
+});
+
 test("a node's cache is removed from that node only, after a confirmation; a failure is reported", async () => {
   const calls = stubDetail({ storage: cacheStorage, files: cacheFiles });
   const { user } = renderDetail("/storage/3?tab=files");
   const cached = (await screen.findAllByRole("link", { name: "Qwen3-8B" }))[1].closest("tr") as HTMLElement;
   await user.click(within(cached).getByRole("button", { name: s.files.evictCache }));
   await confirm(user, models.action.delete);
-  await waitFor(() => assert.deepEqual(calls.deleteModelOnNode, [[7, "n1", 3]]));
+  await waitFor(() => assert.deepEqual(calls.deleteModelOnNode, [[7, "n1", 3, { id: 2, path: cacheFiles[1].path }]]));
 
   api.deleteModelOnNode = (async () => { throw new Error("node busy"); }) as never;
   const again = (await screen.findAllByRole("link", { name: "Qwen3-8B" }))[1].closest("tr") as HTMLElement;
@@ -275,7 +290,7 @@ test("a local storage unregisters the selected node's copy and warns when its fi
   await confirm(user, models.action.delete);
   const notice = await screen.findByText(models.files.filesKept);
   assert.ok(notice.closest('[role="status"]')?.querySelector('[aria-label="warning"]') != null, "warning toast");
-  assert.deepEqual(remove.mock.calls.map((call) => call.arguments), [[7, "n1", 1]]);
+  assert.deepEqual(remove.mock.calls.map((call) => call.arguments), [[7, "n1", 1, { id: 1, path: modelFile().path }]]);
 });
 
 test("a disabled NFS cache still lets an admin remove a node's cache, while its library stays protected", async () => {

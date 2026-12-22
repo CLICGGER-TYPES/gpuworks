@@ -33,7 +33,7 @@ For external endpoints, prepare the address, model name, and required API key. S
    Report lengths identify their source and prefer recorded point targets. Without point targets, they describe only the stored search or dataset configuration, which does not prove actual token counts.
    Random token-length and Agentic datasets require a loadable tokenizer. **Automatic** tries, in order: the inference service's own tokenize endpoints
    (`/v1/tokenize` and `/v1/detokenize` through the gateway, which a server-origin evaluation of a managed deployment reaches through the console playground's routes of the same names, under the same rules; for an instance reached directly or an external endpoint, under `/v1` first and then at the root, the only place vLLM serves them; served by vLLM and SGLang and on by default for a deployment; sampling uses the engine's tokenizer, so lengths match the engine's count whatever the tokenizer format),
-   the `tokenizer.json` or `tiktoken.model` already on the target machine, then the tokenizer repository explicitly declared by the template; without that declaration, it uses the weight repository.
+   the vocabulary on the target machine, trying the root `tokenizer.json`, root `tiktoken.model`, then `tokenizer/tokenizer.json`. Next it uses the tokenizer repository declared by the template, or the weight repository at the model revision. Repository lookup follows the same file order.
    A GGUF weight repository may lack independent tokenizer files. For example, the Strata template uses a commit-pinned `api.tokenizer_ref` to name the base model's tokenizer.
    The evaluation saves the resolved reference; a template never overrides a manually selected source. For an external endpoint, **Automatic** uses only the endpoint's own tokenize endpoints.
    When the inference service's tokenize endpoints are unavailable, **Automatic** uses the later sources; the evaluation then carries the `BENCHMARK_TOKENIZER_ENGINE_FALLBACK` warning and its local token counts come from the fallback tokenizer. Each point's evidence records the configured tokenizer (`tokenizer_source`) apart from the one that was loaded (`tokenizer_loaded`: `engine` is the inference service's own, `none` is no tokenizer and character estimates, anything else is the reference that was loaded); older evaluations did not record the latter and show it as unknown.
@@ -179,7 +179,7 @@ images, and startup arguments. Configuration values cannot substitute for logs o
 
 <!-- translation-source-sha256: f9739b38f9f61cd86aadbd5a826ad69c9d2be2d06af88ef48c6ce0da975faf06 # Run Evaluations and Interpret Reports -->
 
-<!-- translation-source-sha256: 2d0ee473bb7628f37bd6f461757acc087abeeb9d56a2ef33f5a8cc950ffcb504 ## Create and Complete an Evaluation Run -->
+<!-- translation-source-sha256: 3c3d34bebeedd5a4cfae457725ed768380e37eefb082adc095f7dd2f47eb74ba ## Create and Complete an Evaluation Run -->
 
 <!-- translation-source-sha256: 31e536c2a0ab236e8edb522663d6ea858d86f46947b21739891a061b81312a0e ## Metric Definitions -->
 

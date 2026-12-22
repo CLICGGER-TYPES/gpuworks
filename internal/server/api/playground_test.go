@@ -419,3 +419,57 @@ func TestPlaygroundCatalogResolvesReferenceImageLimits(t *testing.T) {
 		t.Fatalf("max_reference_images on the wire = %v, want %v", got, want)
 	}
 }
+
+func TestPlaygroundCatalogDeclaresUnsupportedStreamOptionsPerModel(t *testing.T) {
+	st, err := store.Open(memdb.DSN(t, "playground_stream_options"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := st.UpsertModel(&store.Model{
+		Source: "huggingface", SourceID: "acme/chat", Name: "Chat", Operations: `[{"type":"openai.chat"}]`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := st.RegisterNode("playground-node", store.HashToken("token"), "playground-node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range []struct{ name, engine, api string }{
+		{"legacy-callable", "callable", "{}"}, {"crucible", "callable", `{"chat_continuous_usage_stats":false}`},
+		{"ciru", "callable", `{"chat_continuous_usage_stats":true}`}, {"ciru-image-override", "callable", `{"chat_continuous_usage_stats":true}`}, {"vllm", "vllm", "{}"}, {"sglang", "sglang", "{}"},
+	} {
+		var diff []string
+		if tc.name == "ciru-image-override" {
+			diff = []string{"image"}
+		}
+		fields, _ := json.Marshal(diff)
+		snapshot := fmt.Sprintf(`{"template_id":1,"engine":%q,"image":"test-image","api":%s,"deviated_fields":%s}`, tc.engine, tc.api, fields)
+		dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: tc.name, State: store.DeployActive, Engine: tc.engine, Image: "test-image", CatalogSelectionSnapshot: snapshot})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.CreateInstance(&store.Instance{UUID: tc.name, DeploymentID: dep.ID, NodeID: node.ID, Image: "test-image", State: proto.InstRunning, APIPort: 30000 + i}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signer, _ := auth.NewTokenSigner("playground-stream-options-secret", time.Hour)
+	token, _ := managementSessionTestToken(t, st, signer, auth.Claims{UserID: 1, Username: "admin", Role: "admin"})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/playground/models", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	Router(Deps{Store: st, AuthSigner: signer}).ServeHTTP(rec, req)
+	var catalog dto.PlaygroundCatalog
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &catalog) != nil || len(catalog.Models) != 6 {
+		t.Fatalf("catalog status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	for _, view := range catalog.Models {
+		if view.ID == "crucible" {
+			if len(view.UnsupportedStreamOptions) != 1 || view.UnsupportedStreamOptions[0] != "continuous_usage_stats" {
+				t.Fatalf("callable options = %v", view.UnsupportedStreamOptions)
+			}
+		} else if len(view.UnsupportedStreamOptions) != 0 {
+			t.Fatalf("%s options = %v", view.ID, view.UnsupportedStreamOptions)
+		}
+	}
+}

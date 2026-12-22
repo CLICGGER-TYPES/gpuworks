@@ -811,8 +811,8 @@ macOS 忽略 `no_systemd`。
 | POST | `/api/v1/models` | 注册公共仓库模型（HF/ModelScope）。来源站点明确回答没有该仓库或该版本时返回 422 `MODEL_REPO_NOT_FOUND` / `MODEL_REVISION_NOT_FOUND`，不登记；请求体带 `force: true` 时仍登记。站点不可达、拒绝访问（401/403）或只有镜像站回答 404 时照常登记（201），原因写在 `metadata_notice`。同一来源、来源 ID（不区分大小写）、版本与子目录已登记过时返回 409 `MODEL_ALREADY_REGISTERED`，`params.id`、`params.name` 是已有模型，不改动它；未指定版本时按站点钉住的提交判断 | JWT |
 | POST | `/api/v1/models/preview-url` | 预览 HTTP 模型目录（`url`）；必须为带主机名的 http/https URL，不允许内嵌凭据。非法地址返回 400 `MODEL_SOURCE_URL_INVALID`，合法但不可读取的目录返回 502 `HTTP_DIRECTORY_UNREACHABLE` | JWT |
 | POST | `/api/v1/models/register-url` | 注册 HTTP 模型目录（`source_url`，可选 `source_id`、`name`）；地址校验与 preview-url 相同，注册成功返回 201。来源 ID 已登记在另一个地址时：新目录的权重字节数与已登记的相同，视为同一模型换了地址，记录的 `source_url` 改为新地址，各节点已有的文件保留；不同或无法比较则返回 409 `MODEL_SOURCE_ID_TAKEN`，不改已有记录 | JWT |
-| POST | `/api/v1/models/local/preview` | 预览节点本地目录是否可注册为模型 | JWT |
-| POST | `/api/v1/models/local` | 注册节点本地模型 | JWT |
+| POST | `/api/v1/models/local/preview` | 预览节点本地目录是否可注册为模型。传入 `storage_id` 时，以该节点上的存储根目录检查模型。目录位于共享挂载时返回 `MODEL_FILE_SHARED_MOUNT`。 | JWT |
+| POST | `/api/v1/models/local` | 注册节点本地模型。`create_only: true` 要求提供 `storage_id` 并重新验证目录归属。同一模型 ID 的架构冲突返回 409 `MODEL_SOURCE_ID_TAKEN`，已有副本返回 409 `MODEL_ALREADY_REGISTERED`。普通登记仍可刷新既有模型元数据。共享挂载返回 `MODEL_FILE_SHARED_MOUNT`，删除待确认时拒绝刷新。 | JWT |
 | GET | `/api/v1/models/{id}/logo` | 模型 logo 图片 | JWT |
 | GET | `/api/v1/models/{id}` | 模型详情 | JWT |
 | PATCH | `/api/v1/models/{id}` | 修改本地 / HTTP 目录模型的来源 ID（`{"source_id"}`，详情的 `source_id_editable` 表示可改）；公共仓库模型 400 `MODEL_SOURCE_ID_FIXED`，与已有模型重名 409 `MODEL_SOURCE_ID_TAKEN`，有进行中的复制、下载或删除 409 `MODEL_TRANSFER_ACTIVE`；已有副本路径不变 | JWT |
@@ -823,12 +823,12 @@ macOS 忽略 `no_systemd`。
 | POST | `/api/v1/models/{id}/download/cancel` | 取消指定存储的模型下载（`storage_id`，本地存储另带 `node_uuid`）；空体、纯空白与 `{}` 均选择默认存储，本地存储仍需 `node_uuid`；保留已下载数据以供重试 | JWT |
 | POST | `/api/v1/models/{id}/copy` | 在两个位置之间复制模型文件：`source`/`target` 各为 `{storage_id, node_uuid?}`；同一节点能读源写目标时本机复制，否则节点间直传；源与目标为同一位置返回 400，共享存储按存储 ID 判定（忽略节点）；离线或不可写等状态冲突仍返回 409 | JWT |
 | POST | `/api/v1/models/{id}/nodes/{uuid}/cache/retry` | 重试失败的 NFS Cache 复制（`preparation.retryable=true`），请求体 `{storage_id}`，接受返回 202。非失败任务、节点未连接、容量不足、旧任务未确认退出或并发变化返回 409 `MODEL_CACHE_RETRY_BLOCKED` | JWT |
-| DELETE | `/api/v1/models/{id}/storages/{storage_id}` | 从共享存储删除模型文件（及 NFS 加缓存的各节点缓存），返回 `{"deleted","size_bytes","files_kept"?}`；有活跃部署在读时 409 `MODEL_IN_USE`，`params.deployment_ids` 只列调用方租户的部署，别的租户的计数在 `other_tenants`，没有时不出现；别的 gpuworks 在用时 409 `STORAGE_SHARED_BY_OTHER_CONTROL_PLANES`，`?force=1` 强制。本安装的控制面身份读不出或存不进时不删除、不问节点：与数据库的连接断开回 503（可重试），其他数据库错误回 500。导入来的目录删除前经一个能检查的可写节点重新检查，已不是一个完整模型（如强制导入的上级目录）时只删记录、保留文件，`files_kept` 为 true；目录已不在时只删记录；可写节点都是老 agent 时返回 409 `AGENT_UPGRADE_REQUIRED`，检查失败时返回 409，都什么都不删 | JWT(admin) |
+| DELETE | `/api/v1/models/{id}/storages/{storage_id}` | 从共享存储删除模型文件（及 NFS 加缓存的各节点缓存），返回 `{"deleted","size_bytes","files_kept"?}`；有活跃部署在读时 409 `MODEL_IN_USE`，`params.deployment_ids` 只列调用方租户的部署，别的租户的计数在 `other_tenants`，没有时不出现；别的 gpuworks 在用时 409 `STORAGE_SHARED_BY_OTHER_CONTROL_PLANES`，`?force=1` 强制。本安装的控制面身份读不出或存不进时不删除、不问节点：与数据库的连接断开回 503（可重试），其他数据库错误回 500。导入来的目录删除前经一个能检查的可写节点重新检查，已不是一个完整模型（如强制导入的上级目录）时只删记录、保留文件，`files_kept` 为 true；目录已不在时只删记录；可写节点都是老 agent 时返回 409 `AGENT_UPGRADE_REQUIRED`，检查失败时返回 409，都什么都不删。原写入节点退役后，可按[存储恢复流程](../how-to/storages.md)核验待确认删除。 | JWT(admin) |
 | POST | `/api/v1/models/{id}/register-path` | 将节点已有路径登记为该模型的本地文件 | JWT |
 | POST | `/api/v1/models/{id}/nodes/{uuid}/sync` | 从显式选定的源节点做节点间直传同步（`source_node`、可选 `rate_limit_kib_s`；不带源节点时沿用失败记录的源节点重试） | JWT |
 | POST | `/api/v1/models/{id}/nodes/{uuid}/sync/probe` | 测试源节点到目标节点的直连握手，不传字节 | JWT |
 | POST | `/api/v1/models/{id}/nodes/{uuid}/sync/cancel` | 取消节点间同步 | JWT |
-| DELETE | `/api/v1/models/{id}/nodes/{uuid}` | 驱逐节点上的模型文件（本地存储或节点缓存，`?storage_id=` 指定存储）（有活跃部署占用时返回 409 `MODEL_IN_USE`，`params.deployment_ids` 只列调用方租户的部署，别的租户的计数在 `other_tenants`，没有时不出现），返回 `{"logical_bytes","physical_bytes","files_kept"?}`；该路径上进行中的下载先被取消并等其结束，返回后可立即重新下载。登记或导入来的目录删除前重新检查，已不是一个完整模型（如强制登记的上级目录）时只删记录、保留文件，`files_kept` 为 true；目录已不在时只删记录；节点是老 agent 时返回 409 `AGENT_UPGRADE_REQUIRED`，检查失败时返回 409，都什么都不删 | JWT(admin) |
+| DELETE | `/api/v1/models/{id}/nodes/{uuid}` | 驱逐节点上的模型文件（本地存储或节点缓存，`?storage_id=` 指定存储）（有活跃部署占用时返回 409 `MODEL_IN_USE`，`params.deployment_ids` 只列调用方租户的部署，别的租户的计数在 `other_tenants`，没有时不出现），返回 `{"logical_bytes","physical_bytes","files_kept"?}`；该路径上进行中的下载先被取消并等其结束，返回后可立即重新下载。登记或导入来的目录删除前重新检查，已不是一个完整模型（如强制登记的上级目录）时只删记录、保留文件，`files_kept` 为 true；目录已不在时只删记录；节点是老 agent 时返回 409 `AGENT_UPGRADE_REQUIRED`，检查失败时返回 409，都什么都不删。删除已有副本须传入 `file_id` 和 `expected_path`。相对路径还须提供 `expected_root`。目录或根变更时返回 409 `MODEL_FILE_CHANGED`。已有待确认操作的错误参数含 `removal_id`。在线只读确认须带原确认参数和 `verify_removal_id`，仅在 Agent 核对原盘标识且模型路径与暂存数据均已不存在时解除登记。普通重试同样核对原盘。旧操作没有盘标识时，只有仍存在且身份相符的暂存目录可重试清理，否则需离线核验原盘。Agent 缺少对应能力时返回 409 `AGENT_UPGRADE_REQUIRED`。 | JWT(admin) |
 
 自动下载、复制及部署获取在同一存储、同一节点上为不同模型保留独立目录。空 `revision` 仍表示来源的默认分支，与显式 `main` 是不同身份；若历史默认目录已被另一模型占用，新副本使用带 `-model-<模型ID>` 后缀的目录，重试保留该目录。节点回报绝对路径后仍检查占用；后缀目录也被占用时拒绝写入，下载、复制和同步接口返回 409 `MODEL_FILE_PATH_OCCUPIED`（`storage_id`、`path`、`model_id`）。既有副本不会自动搬迁，手动登记仍使用调用方指定的目录；该检查不识别不同存储定义或符号链接指向同一物理目录的情况。
 
@@ -864,7 +864,7 @@ macOS 忽略 `no_systemd`。
 目录可读、有非空文件且没有未完成下载，元数据识别出恰好一个完整模型入口时才登记；GGUF 等自带元数据的格式不要求 `config.json`。`registered` 表示调用方选定的模型目录已登记，
 不保证引擎可以加载该模型。不能用“路径在存储范围外”判断请求无效。
 
-请求加 `"force":true` 用于识别规则或识别代码误判的目录：除空目录（`empty_model_directory`）和未完成的下载（`unfinished_download`，确认是残留时删除 `.part` 文件即可）外，任何检查发现都不再阻止登记，包括未识别出或识别出多个模型、未知组件、缺失的文件和无法读取的文件；
+请求加 `"force":true` 用于识别规则或识别代码误判的目录。空目录（`empty_model_directory`）、未完成的下载（`unfinished_download`，确认是残留时删除 `.part` 文件即可）和已知属于另一模型的组件（`model_component`）仍会阻止登记。其余发现可越过，包括未识别出或识别出多个模型、未知组件、缺失的文件和无法读取的文件。
 成功响应带 `registration_findings` 列出这些发现（`status` 为 `warn`），server 日志记一条 warn（节点、路径、越过的检查）。越过发现的登记不改写模型已有的元数据；目录本身完整时，带不带 `force` 结果相同。`POST /api/v1/models/local` 与 `POST /api/v1/storages/{id}/import` 的每个导入项接受同样的 `force`，检查与判定相同；导入项的发现在 `imported[].registration_findings`，拒绝原因在 `failed[].error_detail`。
 
 空 `path` 返回 400；目标模型不存在返回 404；目录未通过检查返回 409 `MODEL_DIRECTORY_REJECTED`，`params.findings` 列出全部发现（`check`、`status`、`path`、`detail`，阻止登记的为 `fail`），`params.forceable` 为 true 表示带 `"force":true` 重试会登记（带 `force` 被拒时总是 false），已有登记不被替换。
@@ -910,7 +910,7 @@ macOS 忽略 `no_systemd`。
 | POST | `/api/v1/storages/{id}/scan` | 扫描共享存储里的模型目录，分页（`cursor`） | admin |
 | POST | `/api/v1/storages/{id}/import` | 导入扫描到的目录，只写数据库。**要点**：先 `POST /api/v1/storages/{id}/scan` 取候选，`items[]` 每项用候选的 `rel_path`、`source`、`source_id`、`revision` 原样提交 | admin |
 | DELETE | `/api/v1/storages/{id}/cache` | 淘汰 `nfs_cache` 存储所有可淘汰的节点缓存，`?node_uuid=` 限一台；返回 `removed`、`freed_bytes` 与 `failed`（每项 `node_uuid`、`node_name`、`message`）；有失败时 409 `STORAGE_CACHE_CLEAR_FAILED`（`params`：`failed` 节点数、`node` 首个节点名），离线且没有这份缓存的节点不算失败 | admin |
-| GET | `/api/v1/storages/{id}/files` | 浏览存储里的文件（[ADR 0053](../adr/0053-storage-files.md)）：`?path=`（相对存储根，空为根）`&cursor=&limit=`（每页至多 500，按名字字节序，`next_cursor` 为空即最后一页）；返回 `{path, node_uuid, writable, items[{name, path, dir, symlink, size, mtime, writable}], next_cursor}`。顶层 `writable` 表示当前目录能否新建子项，条目 `writable` 表示能否改名/删除；符号链接只列出、不跟随。共享存储可省略 `node_uuid`（自动选在线、ready、agent 支持且数据通道已连接的节点，优先可写节点），本地存储必填，否则 400 `STORAGE_FILE_NODE_REQUIRED`；`nfs_cache` 浏览的是 NFS 本身，不是节点缓存 | admin |
+| GET | `/api/v1/storages/{id}/files` | 浏览存储里的文件（[ADR 0053](../adr/0053-storage-files.md)）：`?path=`（相对存储根，空为根）`&cursor=&limit=`（每页至多 500，按名字字节序，`next_cursor` 为空即最后一页）；返回 `{path, node_uuid, writable, items[{name, path, dir, symlink, size, mtime, writable}], next_cursor}`。顶层 `writable` 表示当前目录能否新建子项，条目 `writable` 表示能否改名/删除；符号链接只列出、不跟随。共享存储可省略 `node_uuid`（自动选在线、ready、agent 支持且数据通道已连接的节点，优先可写节点），本地存储必填，否则 400 `STORAGE_FILE_NODE_REQUIRED`。当前本地目录和目录条目可带 `model_action`，含已登记副本的 `file_id` 或用于登记预览的 `register_path`；没有该字段时不提供模型动作。符号链接不会提供登记动作。`nfs_cache` 浏览的是 NFS 本身，不是节点缓存 | admin |
 | GET | `/api/v1/storages/{id}/files/download` | 下载文件或目录：`?node_uuid=&path=&format=zip\|tar.gz`。文件原样返回（`Content-Length`、`application/octet-stream`）；目录边打包边传（默认 zip，`application/zip` 或 `application/gzip`，无 `Content-Length`），符号链接跳过并在包内 `SKIPPED_SYMLINKS.txt` 列出；`Content-Disposition: attachment` 带文件名（目录加 `.zip`/`.tar.gz`）。开始传字节之前的错误返回 JSON，之后出错直接断开连接。存储停用时仍可下载 | admin |
 | PUT | `/api/v1/storages/{id}/files/upload` | 单请求流式上传：`?node_uuid=&path=&extract=tar\|tar.gz\|zip&overwrite=true\|false`，请求体为文件字节（`application/octet-stream`）。`path` 不解压时是目标文件，解压时是解压到的目标目录。server 不落盘、不缓存，`Content-Length` 作为预期大小（缺省为未知）；agent 先写入 `.gpuworks/incoming/` 暂存，完成（含解压）后原子改名到目标再回结果，返回 `{path, bytes, files}`。所有不需要 agent 的检查都在读请求体之前完成 | admin |
 | POST | `/api/v1/storages/{id}/files/mkdir` | `{node_uuid, path}` 新建目录（含缺失的上级），已存在的目录不报错；返回 `{path}` | admin |

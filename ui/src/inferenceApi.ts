@@ -89,6 +89,7 @@ export interface InputField {
 }
 
 export interface InferenceAPIContract {
+  chat_continuous_usage_stats?: boolean;
   health_endpoint?: string;
   operations: InferenceAPIOperation[];
   metrics?: InferenceAPIMetrics;

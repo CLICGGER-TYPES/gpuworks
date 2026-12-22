@@ -494,6 +494,7 @@ placement:
   `if gpu.count != 1 or gpu.nnodes != 1: return reject(...)`，只写 `gpu.count != 1` 拦不住跨节点的多卡。
   `gpu.automatic` 表示当前卡组由平台选择。仅运维手选的 `placement.gpus` 代表对该节点的选卡确认；回传预览的 `gpu_indexes` 和自动模式均按自动选卡处理。故障转移后，留在原节点的卡组保留确认，替换节点重新选卡。规则可读取 `gpu.tensor_parallel`、`gpu.pipeline_parallel` 和 `gpu.data_parallel`；使用这些属性时，平台按合并后的启动参数复核拓扑。`gpu.data_parallel` 表示独立占用卡组的数据并行倍数。SGLang 启用 DP attention 时，注意力副本共享 TP 卡组，该值为 1。目录仍使用格式 3，旧版服务端只能执行使用其已知属性的档位。
 - `placement.max_nodes` 是单次引擎启动允许使用的最大节点数。省略或设为 0 时由部署决定。
+- 可选的 `placement.docker_bridge: true` 仅用于单节点 Docker 部署。GPUWorks 使用 Docker 默认网桥，将分配的端口发布到宿主回环地址。容器须监听容器内可达地址（例如 `0.0.0.0`）。同网桥容器可以直接访问服务，须通过专用节点或适当的网络策略隔离。省略时使用原有网络模式。
 - 预声明内建只有两个：`accept(gpu_memory_mib_per_device, variables?, prefer?)` 与
   `reject(reason)`。`gpu_memory_mib_per_device` 是**准入要求**（1..16777216 MiB，
   上限只为防 int64 溢出），不是分配请求。
@@ -675,6 +676,8 @@ TranslateGemma 4B 和 27B 的 PPU 规格接受 `chat_template_kwargs.source_lang
 数组按请求中 `user` 消息的顺序排列，每项必须包含两个字符串，长度必须与用户消息数相同。省略数组时，请求级语言参数适用于各轮。升级前创建的部署需要用更新的规格重新部署，以加载启动时生成的模板。Playground 和部署调用示例使用部署时所选规格的逐轮声明及对应默认值。同一份权重可以由多个规格部署，模型上自定义的操作和其他默认值继续生效。`user_turn_kwargs` 只能在规格的 `api.operations` 上声明。
 
 `max_reference_images` 只能用在 `openai.image.edit` 上，声明一次编辑最多接受几张参考图（正整数，缺省为 1；平台不设上限，按引擎实际支持的张数填写）。每张参考图都是 multipart 请求里的一个 `image` 部分，按上传顺序排列；试验场据此允许多选、显示顺序并限制张数。
+
+可选的 `api.chat_continuous_usage_stats` 声明当前规格的聊天端点是否接受 `stream_options.continuous_usage_stats`。试验场按部署保存的规格决定是否逐块请求用量。未声明该字段或更换了镜像时，试验场沿用原有的流式请求选项。
 
 模板创建部署时，若部署所用的模型还没有自己的操作，模板声明的操作（以及模型级
 `input_modalities`）写入该模型。部署页、Playground 及其代理从模型读取操作定义。Playground 目录还会根据当前可用的副本限制附件输入，例如 vLLM 的纯文本模式或图像数量限制为零。多个可用部署共享服务名时，目录公布它们都支持的输入模态。模型已有的非空操作不会被后续部署覆盖，但登记模型时按仓库任务推断出的、只有类型的操作视为未配置，会被模板声明替换；空列表（包括在模型页显式清空成的 `[]`）会由下一次部署且声明了操作的模板补齐。

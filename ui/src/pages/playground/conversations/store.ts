@@ -292,7 +292,7 @@ export class ConversationStore {
    * It is refused as a whole when the columns would take the page past its
    * stream limit, or when another page is still generating here.
    */
-  send(text: string, attachments: Attachment[], streamOptions: StreamOptionDefinition[], models: PlaygroundModel[] = []): SendResult {
+  send(text: string, attachments: Attachment[], streamOptionsFor: (model: string) => StreamOptionDefinition[], models: PlaygroundModel[] = []): SendResult {
     const conversation = this.current();
     if (!conversation || (!text.trim() && !attachments.length)) return { status: "invalid", error: "" };
     if (streamingMessages(conversation).some((message) => message.owner !== this.opts.pageID)) return { status: "busy" };
@@ -305,7 +305,7 @@ export class ConversationStore {
       requests = new Map(conversation.columns.map((column) => {
         const operation = models.find((model) => model.id === column.model)?.operations.find((op) => op.type === "openai.chat");
         const user: ChatMessage = { id: newID("user"), role: "user", content: text, attachments };
-        const { body, turnKwargs } = prepareColumnChat(column, streamOptions, operation, user);
+        const { body, turnKwargs } = prepareColumnChat(column, streamOptionsFor(column.model), operation, user);
         if (turnKwargs) user.turnKwargs = turnKwargs;
         return [column.id, { user, body }] as const;
       }));

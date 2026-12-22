@@ -42,8 +42,8 @@ func operatorDirectory(file *store.ModelFile) bool {
 // kept, and one that is no longer there leaves only the record to drop. An
 // agent without the inspection answers AGENT_UPGRADE_REQUIRED (errors.Is
 // proto.ErrRPCUnknownMethod still holds), and nothing is removed.
-func (a *apiHandlers) operatorDirRemoval(ctx context.Context, nodeUUID, dir string, storageID uint) (dirRemoval, error) {
-	in, err := a.inspectModelDir(ctx, nodeUUID, dir, storageID)
+func (a *apiHandlers) operatorDirRemoval(ctx context.Context, nodeUUID, dir string, storageID uint, local bool) (dirRemoval, error) {
+	in, err := a.inspectDir(ctx, nodeUUID, dir, storageID, local)
 	if errors.Is(err, proto.ErrPathNotFound) {
 		return dirGone, nil
 	}
@@ -54,43 +54,4 @@ func (a *apiHandlers) operatorDirRemoval(ctx context.Context, nodeUUID, dir stri
 		return removeDir, nil
 	}
 	return keepDir, nil
-}
-
-// storageOperatorDirRemoval is operatorDirRemoval for row on a shared
-// storage, through the first online writer whose agent can inspect: the node
-// returned is the one to remove the directory through, so the check and the
-// removal see the same mount. With no such writer it returns the last refusal,
-// AGENT_UPGRADE_REQUIRED when every writer is older.
-func (a *apiHandlers) storageOperatorDirRemoval(ctx context.Context, storage *store.Storage, row *store.ModelFile) (*store.Node, dirRemoval, error) {
-	writers, err := a.onlineStorageNodes(storage, true)
-	if err != nil {
-		return nil, keepDir, err
-	}
-	if a.d.CallNode == nil {
-		return nil, keepDir, productError(ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
-	}
-	if len(writers) == 0 {
-		return nil, keepDir, productError(ErrorStorageNotWritable, "no online node can write to storage "+storage.Name, map[string]any{"storage": storage.Name})
-	}
-	var refusal error
-	for _, node := range writers {
-		state, err := a.d.Store.StorageNodeStateFor(storage.ID, node.ID)
-		if err != nil {
-			refusal = err
-			continue
-		}
-		host, ok := store.SharedHostPath(state.Path, row.Path)
-		if !ok {
-			refusal = productError(ErrorStorageUnavailableOnNode, "cannot resolve the model directory on the storage's write node",
-				map[string]any{"storage": storage.Name, "node": node.UUID})
-			continue
-		}
-		removal, err := a.operatorDirRemoval(ctx, node.UUID, host, storage.ID)
-		if errors.Is(err, proto.ErrRPCUnknownMethod) {
-			refusal = err
-			continue
-		}
-		return node, removal, err
-	}
-	return nil, keepDir, refusal
 }

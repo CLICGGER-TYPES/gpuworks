@@ -47,6 +47,10 @@ export default function ChatPage({ catalog, onCatalogChanged }: { catalog: Playg
   const queryModel = searchParams.get("model") || undefined;
   const streamOptions = useMemo(() => catalog.stream_options || [], [catalog.stream_options]);
   const chatModels = useMemo(() => catalog.models.filter((model) => model.operations.some((operation) => operation.type === "openai.chat")), [catalog.models]);
+  const streamOptionsFor = (modelID: string) => {
+    const unsupported = chatModels.find((model) => model.id === modelID)?.unsupported_stream_options;
+    return unsupported?.length ? streamOptions.filter((option) => !unsupported.includes(option.name)) : streamOptions;
+  };
   const current = state.conversations.find((conversation) => conversation.id === state.currentID);
   const firstModel = current?.columns[0]?.model;
   // An empty conversation starts from the text its model declares a request
@@ -106,7 +110,7 @@ export default function ChatPage({ catalog, onCatalogChanged }: { catalog: Playg
       ]);
       if (modality) { message.warning(inputWarning(column.model, modality)); return; }
     }
-    const result = store.send(prompt, attachments, streamOptions, chatModels);
+    const result = store.send(prompt, attachments, streamOptionsFor, chatModels);
     if (result.status === "limited") { setLimited(result); return; }
     if (result.status === "busy") { message.warning(t("chat.busyElsewhere")); return; }
     if (result.status === "invalid") { if (result.error) message.error(result.error); return; }
@@ -213,7 +217,7 @@ export default function ChatPage({ catalog, onCatalogChanged }: { catalog: Playg
                 column={column}
                 models={catalog.models}
                 definitions={catalog.parameters}
-                streamOptions={streamOptions}
+                streamOptions={streamOptionsFor(column.model)}
                 number={compare ? index + 1 : undefined}
                 onCatalogChanged={onCatalogChanged}
                 follow={follow}

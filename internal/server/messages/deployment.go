@@ -99,6 +99,8 @@ const (
 	ErrorComputeNetworkMixed                    = "COMPUTE_NETWORK_MIXED"
 	ErrorComputeNetworkMismatch                 = "COMPUTE_NETWORK_MISMATCH"
 	ErrorComputeNetworkNoAddress                = "COMPUTE_NETWORK_NO_ADDRESS"
+	ErrorModelFileChanged                       = proto.ErrorModelFileChanged
+	ErrorModelFileSharedMount                   = proto.ErrorModelFileSharedMount
 	ErrorModelFilePathOccupied                  = "MODEL_FILE_PATH_OCCUPIED"
 	ErrorModelSourceUnavailable                 = "MODEL_SOURCE_UNAVAILABLE"
 	ErrorPreflightMinimumNodes                  = "PREFLIGHT_MINIMUM_NODES"
@@ -112,6 +114,9 @@ const (
 	ErrorPreflightNodeOffline                   = "PREFLIGHT_NODE_OFFLINE"
 	ErrorPreflightNodesNotVisible               = "PREFLIGHT_NODES_NOT_VISIBLE"
 	ErrorStorageDisabled                        = "STORAGE_DISABLED"
+	ErrorCacheRemovalNotStarted                 = "CACHE_REMOVAL_NOT_STARTED"
+	ErrorRetiredCacheUnverified                 = "RETIRED_CACHE_UNVERIFIED"
+	ErrorStorageRemovalPending                  = "STORAGE_REMOVAL_PENDING"
 	ErrorStorageNotWritable                     = "STORAGE_NOT_WRITABLE"
 	ErrorStorageUnavailableOnNode               = "STORAGE_UNAVAILABLE_ON_NODE"
 	ErrorDeploymentNodeInvalid                  = "DEPLOYMENT_NODE_INVALID"

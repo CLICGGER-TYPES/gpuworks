@@ -144,6 +144,9 @@ function NodeFileActions({ model, row, isAdmin, onChanged }: { model: Model; row
       </Tooltip>
     </Popconfirm>}
     {isAdmin && <ModelNodeFileDelete
+      fileId={row.file_id}
+      deleteRoot={row.delete_root}
+      path={row.path}
       modelId={model.id}
       nodeUuid={row.node_uuid}
       nodeName={row.node_name}

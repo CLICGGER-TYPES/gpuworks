@@ -75,6 +75,22 @@ func (p *Pager) Scan(ctx context.Context, root string, o Options) (Result, error
 	s := p.take(root, resolved, maxDepth, cursor)
 	if s == nil {
 		s = newScanner(root, resolved, rootEntries, maxDepth, cursor)
+		parent, report, err := s.rootMetadata(ctx)
+		// A cancelled scan returns an incomplete page that can be retried.
+		select {
+		case <-ctx.Done():
+			return Result{}, nil
+		default:
+		}
+		if err != nil {
+			return Result{}, err
+		}
+		if report.Prune {
+			return Result{Complete: true}, nil
+		}
+		for i := range s.queue {
+			s.queue[i].scope, s.queue[i].context = parent.scope, parent.context
+		}
 		s.born = p.clock()
 	}
 	s.res, s.full, s.limit, s.trace, s.now = Result{}, false, limit, o.trace, o.now

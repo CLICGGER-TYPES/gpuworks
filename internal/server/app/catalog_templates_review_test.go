@@ -361,6 +361,52 @@ func TestTemplateExportResolvesLegacyAPIBeforeProbing(t *testing.T) {
 	}
 }
 
+func TestTemplateExportStreamOptionBelongsToDeclaredImage(t *testing.T) {
+	const repo = "localhost:5500/acme/adapter"
+	const digest = "@sha256:8010ebbf9540be29dcdf1021784a6dd5528c3619f8fb959f90e964d5509afcdc"
+	const declared = repo + ":r2" + digest
+	for _, tc := range []struct {
+		name, actual string
+		same         bool
+	}{
+		{"original", declared, true}, {"digest-only", repo + digest, true},
+		{"different-digest", repo + "@sha256:" + strings.Repeat("0", 64), false},
+		{"tag-only", repo + ":r2", false}, {"other-repository", repo + "-other" + digest, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTemplateFixture(t)
+			f.instance.Image = tc.actual
+			mustCreateRow(t, f.st.DB().Model(&f.instance).Update("image", tc.actual).Error)
+			f.update(t, "image", tc.actual)
+			selection := deploy.CatalogSelection{TemplateImage: declared, Engine: deploy.EngineCallable, Entrypoint: []string{"python3", "serve.py"}, ExtraArgs: []string{"--port", "${API_PORT}", "--model", "${MODEL_PATH}"}, APIContract: json.RawMessage(`{"chat_continuous_usage_stats":false,"operations":[{"type":"openai.chat"}]}`)}
+			if tc.actual != declared {
+				selection.DeviatedFields = []string{"image"}
+			}
+			f.installSnapshot(t, selection)
+			f.persistRuntimeLaunch(t)
+			exporter := catalogTemplates{store: f.st, probe: func(_ context.Context, _ uint, id, _ string, _ map[string]any) templateexport.ProbeReply {
+				return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: id}
+			}}
+			out, err := exporter.Export(context.Background(), f.deployment.ID, nil, false, true)
+			if err != nil || !out.Verified || !out.Saveable {
+				t.Fatalf("export verified=%t saveable=%t: %v", out.Verified, out.Saveable, err)
+			}
+			parsed, err := inferencecatalog.ParseYAML([]byte(out.YAML))
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec := parsed.Models[0].Specs[0]
+			if spec.Image != f.instance.Image || spec.API == nil || len(spec.API.Operations) != 1 || spec.API.Operations[0].Type != "openai.chat" {
+				t.Fatalf("reimported image %q API %+v", spec.Image, spec.API)
+			}
+			option := spec.API.ChatContinuousUsageStats
+			if !tc.same && option != nil || tc.same && (option == nil || *option) {
+				t.Fatalf("unexpected stream option after reimport: %s", out.YAML)
+			}
+		})
+	}
+}
+
 func TestTemplateExportRefusesUnreadableServingAPI(t *testing.T) {
 	f := newTemplateFixture(t)
 	desired, err := f.instance.DesiredState()

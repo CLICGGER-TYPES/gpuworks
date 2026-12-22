@@ -41,6 +41,9 @@ func TestStorageOutageIsOnTheTimelineOfDeploymentsReadingIt(t *testing.T) {
 	if err := st.DB().Save(onLocal).Error; err != nil {
 		t.Fatal(err)
 	}
+	for _, node := range []*Node{f.n1, f.n2} {
+		f.report(t, node, proto.StorageStatus{ID: f.nfs.ID, State: proto.StorageStateReady, Path: f.nfs.Path})
+	}
 	readsShared := []InstanceModelFile{{ModelID: 1, ModelFileID: shared.ID, HostPath: "/mnt/gpuworks/model-archive/Qwen/Qwen3-0.6B"}}
 	if err := st.CreateInstances(context.Background(), []*Instance{
 		{UUID: "q06-0", DeploymentID: onNFS.ID, NodeID: f.n1.ID, State: proto.InstStarting},

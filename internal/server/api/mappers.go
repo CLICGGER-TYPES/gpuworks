@@ -43,15 +43,18 @@ func (a *apiHandlers) modelDTO(m *store.Model, withNodes bool) dto.Model {
 
 // modelDTOs maps a list of models with where each one's files are, reading
 // the presence facts once for the whole list.
-func (a *apiHandlers) modelDTOs(models []store.Model) []dto.Model {
-	lookup := a.newPresenceLookup(nil)
+func (a *apiHandlers) modelDTOs(models []store.Model, includeDeleteRoots bool) ([]dto.Model, error) {
+	lookup, err := a.newPresenceLookup(nil, includeDeleteRoots)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]dto.Model, 0, len(models))
 	for i := range models {
 		d := a.modelDTO(&models[i], false)
 		lookup.fill(&d, models[i].ID)
 		out = append(out, d)
 	}
-	return out
+	return out, nil
 }
 
 func (a *apiHandlers) deploymentDTO(d *store.Deployment, withInstances bool) dto.Deployment {

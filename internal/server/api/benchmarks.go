@@ -486,19 +486,3 @@ func (a *apiHandlers) importBenchmarkTokenizer(w http.ResponseWriter, r *http.Re
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"tokenizer_ref": benchrun.ArtifactTokenizerRef(name), "name": name})
 }
-
-// tokenizerRefForModel names the repository a benchmark can download this
-// model's tokenizer from. Only the two repository APIs can serve one by
-// repository id; a plain HTTP directory and a node-local path have no such
-// reference, so they leave it empty and the caller falls back to an uploaded
-// tokenizer or to none.
-func tokenizerRefForModel(model *store.Model) string {
-	if model == nil {
-		return ""
-	}
-	scheme := map[string]string{"huggingface": "hf", "modelscope": "ms"}[model.Source]
-	if scheme == "" || strings.TrimSpace(model.SourceID) == "" {
-		return ""
-	}
-	return scheme + "://" + model.SourceID
-}

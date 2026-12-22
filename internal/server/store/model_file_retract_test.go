@@ -161,11 +161,22 @@ func TestALaunchRefusedForAMissingDirectoryTakesBackWhatItRead(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newRetractFixture(t)
-			nodeID := f.node.ID
-			if !tc.nodeLocal {
-				nodeID = 0
+			var row *ModelFile
+			if tc.nodeLocal {
+				row = f.row(t, f.node.ID, tc.state, tc.acquisition, "")
+			} else {
+				share, err := f.st.CreateStorage(&Storage{Name: "retract-share", Type: proto.StorageSharedDir, Path: "/models", AllNodes: true}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := f.st.ApplyStorageStatus(f.node.ID, proto.StorageStatusReport{Storages: []proto.StorageStatus{{ID: share.ID, State: proto.StorageStateReady, Path: share.Path}}}); err != nil {
+					t.Fatal(err)
+				}
+				row, err = f.st.UpsertModelFile(&ModelFile{ModelID: f.model.ID, StorageID: share.ID, Path: "org_retract", State: tc.state, Acquisition: tc.acquisition})
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
-			row := f.row(t, nodeID, tc.state, tc.acquisition, "")
 			inst := &Instance{UUID: "retract-instance", DeploymentID: fixtureDeploymentID(t, f.st), NodeID: f.node.ID, State: proto.InstStarting}
 			if err := f.st.CreateInstances(context.Background(), []*Instance{inst}, [][]InstanceModelFile{{{ModelID: f.model.ID, ModelFileID: row.ID, HostPath: mounted}}}); err != nil {
 				t.Fatal(err)

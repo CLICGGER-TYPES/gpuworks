@@ -417,7 +417,7 @@ func scheduledInstance(dep *store.Deployment, plan planning.LaunchPlan, port int
 		GPUIndexes:          gpus,
 		GPUIdents:           gpuIdents,
 		ServedModelName:     planning.ExpectedServedName(plan.Resolved, plan.Params.ImplicitServedName),
-		HostNetwork:         true,
+		HostNetwork:         !plan.LaunchInput.TemplateDockerBridge,
 		Ports:               ports,
 		ModelPath:           modelHostPath,
 		APIPort:             port,

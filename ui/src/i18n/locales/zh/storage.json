@@ -115,6 +115,7 @@
     "noAnswer": "服务器没有返回重新挂载的结果，刷新后查看节点状态。"
   },
   "files": {
+    "browseDisk": "查看磁盘目录",
     "column": {
       "model": "模型",
       "place": "位置",
@@ -136,6 +137,8 @@
     "evictCache": "清除这台节点上的缓存"
   },
   "browse": {
+    "registerDirectory": "登记此模型目录",
+    "manageFiles": "管理模型文件",
     "nodeLabel": "节点",
     "chooseNode": "选择节点",
     "chooseNodeHint": "本地存储是每台节点上各自的目录，请先选择要浏览哪台节点上的目录。",

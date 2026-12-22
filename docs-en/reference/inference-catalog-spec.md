@@ -493,6 +493,7 @@ placement:
   `if gpu.count != 1 or gpu.nnodes != 1: return reject(...)`, because `gpu.count != 1` alone lets a multi-GPU group across nodes through.
   `gpu.automatic` indicates platform-selected cards. Only a manual `placement.gpus` selection confirms cards on that node. Echoed `gpu_indexes` and automatic mode are platform selections. During failover, ranks on surviving nodes keep their card selections. Replacement nodes select cards again. Rules may read `gpu.tensor_parallel`, `gpu.pipeline_parallel` and `gpu.data_parallel`. The platform rechecks these rules against the merged launch arguments. `gpu.data_parallel` counts data replicas that occupy independent GPU groups. With SGLang DP attention, the attention replicas share the TP group and this value is 1. The catalog remains at schema 3. Older servers can execute profiles using attributes their interpreter supports.
 - `placement.max_nodes` limits the number of nodes in one engine launch. Omit it or set it to 0 to leave the node count to the deployment.
+- The optional `placement.docker_bridge: true` is for single-node Docker deployments. GPUWorks uses the default Docker bridge and publishes assigned ports on host loopback. The service must listen on an address reachable within its container (such as `0.0.0.0`). Other containers on the same bridge can reach the service directly. Use a dedicated node or an appropriate network policy to isolate it. Omitting the field keeps the existing networking mode.
 - There are only two predeclared built-ins: `accept(gpu_memory_mib_per_device, variables?, prefer?)` and
   `reject(reason)`. `gpu_memory_mib_per_device` is an **admission requirement** (1..16777216 MiB;
   the upper limit only prevents int64 overflow), not an allocation request.
@@ -674,6 +675,8 @@ The TranslateGemma 4B and 27B PPU specs accept `chat_template_kwargs.source_lang
 The array follows the order of the `user` messages in the request. Each entry must contain both strings, and its length must match the user message count. When the array is omitted, request-level languages apply across turns. Redeploy existing services with the updated spec to load the template generated at startup. Playground and deployment request examples use the per-turn declaration and its defaults from the selected spec at deployment time. Deployments can share weights across specs while retaining the model’s custom operations and other defaults. Declare `user_turn_kwargs` only in the spec’s `api.operations`.
 
 `max_reference_images` is valid only on `openai.image.edit` and declares how many reference images one edit accepts (a positive count, default 1; the platform sets no upper bound, so state what the engine actually accepts). Each reference image is one `image` part of the multipart request, in upload order; Playground uses it to allow selecting several images, show their order, and cap the count.
+
+Optional `api.chat_continuous_usage_stats` declares whether this spec’s chat endpoint accepts `stream_options.continuous_usage_stats`. The Playground uses the deployed spec to request per-chunk usage. An omitted capability or an overridden image keeps the existing Playground stream options.
 
 When a template creates a deployment, if the deployment's model does not yet have its own operations, the operations declared by the template (along with model-level
 `input_modalities`) are written to the model. The deployment page, Playground, and its proxy read operation definitions from the model. The Playground catalog also restricts attachments based on the available replicas, for example when vLLM runs in language-only mode or has a zero image limit. When multiple available deployments share a served name, the catalog advertises the input modalities they all support. Existing nonempty operations are not overwritten by subsequent deployments, except that type-only operations inferred from the repository's tasks at registration count as unconfigured and are replaced by the template's declaration. An empty list, including `[]` explicitly cleared on the model page, is populated from the next deployed template that declares operations.
@@ -948,7 +951,7 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-source-sha256: ca8ad9d228ec55ff4037230581f5a1230b2b5fed81b4a0103dfa73df72cd835d ## entrypoint: The Sole Declaration Point for Entrypoint Overrides -->
 
-<!-- translation-source-sha256: 5d29758dd33bfb3d5f69c507aa16ae76b3b3a70a3b23e5ab8c6b49334d3e8450 ## placement: Starlark Topology Derivation -->
+<!-- translation-source-sha256: 6402e56440b865c5a17e8b8174d196de3fcf3bd76d0f753d5b44a5a807334840 ## placement: Starlark Topology Derivation -->
 
 <!-- translation-source-sha256: 8e635cedc4ca0b840c00bee2c0a6dcbbfd2da6fd219f36439460ed47184cf8ef ### Variable Expansion -->
 
@@ -956,7 +959,7 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-source-sha256: abdf0ed39eaf2beeec655218c2847cba34e18684f586ba22dede01ea074aa52d ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
 
-<!-- translation-source-sha256: 6e9c35ac4a8d64e86ef47497510fe29def2e15b329105c0f671fa09a4d357deb ## api: External HTTP Contract -->
+<!-- translation-source-sha256: 0fcffcedf92598f2bc27c986871d66adc4b58df8665f8f30be95276d7855534a ## api: External HTTP Contract -->
 
 <!-- translation-source-sha256: 84231f16b4517156fcbf9445ca1870b6549f70bf8285d18ea1b5f52a99256f05 ### api.routes: A Callable Engine's Own Interfaces -->
 

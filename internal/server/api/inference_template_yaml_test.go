@@ -73,6 +73,7 @@ func fullTemplateCatalog(asset []byte) inferencecatalog.FlatCatalog {
 	gpus := inferencecatalog.GPUSelector{Vendor: "nvidia", CC: ">=8.0", Name: "H100", ArchID: "sm_90"}
 	primary := inferencecatalog.Component{Name: "main", Role: "primary", Weights: weights(fullTemplateID), WeightBytes: 4_000_000_000, MountPath: "/models/main"}
 	draft := inferencecatalog.Component{Name: "draft", Role: "speculative_draft", ModelID: fullDraftID, Weights: weights(fullDraftID), WeightBytes: 1_000_000_000, MountPath: fullDraftMount}
+	continuousUsage := true
 	prometheus := &inferenceapi.Metrics{Endpoint: "/stats", Port: inferenceapi.MetricsPortSeparate, Inherit: "sglang", Map: inferenceapi.MetricMap{
 		"adapter_ms_total":   {To: "prompt_tokens_total", Scale: 0.001},
 		"adapter_requests_x": {To: "requests_running"},
@@ -105,7 +106,7 @@ func fullTemplateCatalog(asset []byte) inferencecatalog.FlatCatalog {
 		Assets:       []inferencecatalog.Asset{{File: fullAssetPath, SHA256: hex.EncodeToString(digest[:]), SizeBytes: int64(len(asset)), UnpackTo: "/opt/gpuworks/serve.py"}},
 		Entrypoint:   []string{"python3", "-m", "vllm.entrypoints.openai.api_server"},
 		Placement:    &inferencecatalog.Placement{Language: "starlark", Resolver: fullPlacementFn, MaxNodes: 2, RequireSpecName: boolPtr(true)},
-		API:          &inferencecatalog.APIContract{HealthEndpoint: "/health", TokenizerRef: "ms://Acme/Tokenizer@0123456789abcdef0123456789abcdef01234567", Operations: []inferenceapi.Operation{chat, completion}, Metrics: prometheus},
+		API:          &inferencecatalog.APIContract{ChatContinuousUsageStats: &continuousUsage, HealthEndpoint: "/health", TokenizerRef: "ms://Acme/Tokenizer@0123456789abcdef0123456789abcdef01234567", Operations: []inferenceapi.Operation{chat, completion}, Metrics: prometheus},
 		Components:   []inferencecatalog.Component{primary, draft},
 		PDMode:       "vllm-nixl",
 		PDPolicy:     &pdmode.Policies{Fallback: "fail", KVLoadFailure: "fail"},
@@ -127,7 +128,7 @@ func fullTemplateCatalog(asset []byte) inferencecatalog.FlatCatalog {
 		GPUs:           inferencecatalog.GPUSelector{Vendor: "ascend"},
 		MultiNode:      &parallelism.MultiNodeShape{Nodes: 2, TP: 2, PP: 2, Replicas: 3},
 		PreStartScript: "set -e\necho preparing\n  indented line\n",
-		Placement:      &inferencecatalog.Placement{Language: "starlark", Resolver: fullPlacementFn, RequireSpecName: boolPtr(false)},
+		Placement:      &inferencecatalog.Placement{Language: "starlark", Resolver: fullPlacementFn, RequireSpecName: boolPtr(false), DockerBridge: true},
 		// -1 is "no limit", apart from 0 (the site default): the round trip
 		// must keep the sentinel.
 		CPULimitMillis: -1, MemoryLimitBytes: -1,

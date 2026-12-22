@@ -20,13 +20,18 @@ var ErrCacheDeletionPending error = messages.NewProductError(messages.ErrorCache
 // the idempotency key for this deletion and survives retries and restarts.
 func (s *Store) BeginCacheDeletion(row *ModelFile) (*ModelFile, error) {
 	if row.State == proto.MFDeleting {
-		if row.TransferID == "" {
+		if row.TransferID == "" || row.RemovalNodeID != 0 {
 			return nil, ErrCacheDeletionPending
 		}
 		return row, nil
 	}
+	release, err := s.modelFiles.acquire(modelFileRef(row), false)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	token := auth.NewUUID()
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		// Parent-resource/config changes use the same write transaction. A
 		// pre-transaction check would leave a gap where a new path could win.
 		snapshot := &Store{db: tx, storeState: &storeState{}}
@@ -54,7 +59,8 @@ func (s *Store) BeginCacheDeletion(row *ModelFile) (*ModelFile, error) {
 
 func (s *Store) PendingCacheDeletions(storageID, nodeID uint) ([]ModelFile, error) {
 	var rows []ModelFile
-	err := s.db.Where("storage_id = ? AND node_id = ? AND state = ?", storageID, nodeID, proto.MFDeleting).Order("id asc").Find(&rows).Error
+	// Whole-storage removals own their receipts. These rows still reserve cache capacity.
+	err := s.db.Where("storage_id = ? AND node_id = ? AND state = ? AND COALESCE(removal_node_id, 0) = 0", storageID, nodeID, proto.MFDeleting).Order("id asc").Find(&rows).Error
 	return rows, err
 }
 
@@ -62,6 +68,9 @@ func (s *Store) PendingCacheDeletions(storageID, nodeID uint) ([]ModelFile, erro
 // by the agent. Ordinary model registration cannot supersede an unresolved one.
 func (s *Store) CompleteCacheDeletion(row *ModelFile) error {
 	res := s.db.Where("id = ? AND state = ? AND transfer_id = ? AND path = ?", row.ID, proto.MFDeleting, row.TransferID, row.Path).Delete(&ModelFile{})
+	if row.RemovalNodeID != 0 && res.Error == nil && res.RowsAffected != 1 {
+		return ErrStateChanged
+	}
 	if res.Error == nil && res.RowsAffected > 0 {
 		s.publishModelFile(row.ID, "deleted")
 	}

@@ -78,6 +78,7 @@ func TestBenchmarkLeavesTheTokenizerReferenceEmptyForADirectoryModel(t *testing.
 		want  string
 	}{
 		{model: &store.Model{Source: "huggingface", SourceID: "Qwen/Qwen3-0.6B"}, want: "hf://Qwen/Qwen3-0.6B"},
+		{model: &store.Model{Source: "huggingface", SourceID: "peonist-ai/halogen-inkling-2-mini", Revision: "f9f58b0a1b9bf422bd644812f40b68d2379c7cdc"}, want: "hf://peonist-ai/halogen-inkling-2-mini@f9f58b0a1b9bf422bd644812f40b68d2379c7cdc"},
 		{model: &store.Model{Source: "modelscope", SourceID: "Qwen/Qwen3-0.6B"}, want: "ms://Qwen/Qwen3-0.6B"},
 		// A plain file server serves no tokenizer by repository id, so the
 		// reference stays empty and the run falls back rather than failing.

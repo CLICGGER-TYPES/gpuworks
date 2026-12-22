@@ -319,14 +319,16 @@ func specSchema(operationTypes, engineNames []any) map[string]any {
 					"max_nodes":         map[string]any{"type": "integer", "minimum": 0, "description": "Maximum nodes per engine launch; zero or omitted means no template limit."},
 					"resolver":          map[string]any{"type": "string", "minLength": 1, "description": "Starlark: def resolve(gpu) -> accept(...) or reject(reason)."},
 					"require_spec_name": map[string]any{"type": "boolean", "description": "When true, require template_spec_name to select this spec for deployment."},
+					"docker_bridge":     map[string]any{"type": "boolean", "description": "Use Docker bridge networking with platform ports published on loopback. Single-node only."},
 				},
 			},
 			"api": map[string]any{
 				"type":                 "object",
 				"additionalProperties": false,
 				"properties": map[string]any{
-					"health_endpoint": map[string]any{"type": "string", "description": "HTTP health path, e.g. /health."},
-					"health_probe":    map[string]any{"type": "string", "enum": []any{"responds"}, "description": "responds: any HTTP answer below 500 from the health path counts as ready, for a service without a health endpoint. Absent: 200 is required."},
+					"chat_continuous_usage_stats": map[string]any{"type": "boolean", "description": "Whether the chat endpoint accepts stream_options.continuous_usage_stats."},
+					"health_endpoint":             map[string]any{"type": "string", "description": "HTTP health path, e.g. /health."},
+					"health_probe":                map[string]any{"type": "string", "enum": []any{"responds"}, "description": "responds: any HTTP answer below 500 from the health path counts as ready, for a service without a health endpoint. Absent: 200 is required."},
 					"routes": map[string]any{
 						"type":        "array",
 						"description": "Callable engines only: the engine's own HTTP interfaces, forwarded unread. Reachable at /serve/<served name><path>, and under /v1 when path starts with /v1/.",

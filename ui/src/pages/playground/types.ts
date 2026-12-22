@@ -24,6 +24,7 @@ export interface PlaygroundModel {
   request_priority?: boolean;
   /** The engine orders requests by their class; without it the class is only recorded. */
   priority_scheduling?: boolean;
+  unsupported_stream_options?: string[];
   /**
    * The extra-parameter buttons for this deployment. Which chat-template field
    * stops thinking depends on the model family and the engine, so the server

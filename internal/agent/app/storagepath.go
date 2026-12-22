@@ -24,9 +24,9 @@ func taskTarget(task proto.ModelFileTask) storageTarget {
 	return storageTarget{Abs: task.Path, Rel: task.RelPath}
 }
 
-// headerTarget reads the one path the model.write stream header carries,
-// which holds either kind: the agent tells them apart by filepath.IsAbs.
-func headerTarget(target string) storageTarget {
+// singlePathTarget reads the absolute or relative path carried by a model
+// write stream header or a scoped eviction request.
+func singlePathTarget(target string) storageTarget {
 	if filepath.IsAbs(target) {
 		return storageTarget{Abs: target}
 	}

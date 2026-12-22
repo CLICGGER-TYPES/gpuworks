@@ -1,11 +1,14 @@
 package deployment
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -13,11 +16,12 @@ import (
 // PlaygroundRollout describes one served name. The newest eligible deployment
 // supplies the display and wake information for the group.
 type PlaygroundRollout struct {
-	Deployment      *store.Deployment
-	Model           *store.Model
-	Instances       []store.Instance
-	Sleeping        bool
-	InputModalities []string
+	Deployment           *store.Deployment
+	Model                *store.Model
+	Instances            []store.Instance
+	Sleeping             bool
+	InputModalities      []string
+	ContinuousUsageStats bool
 }
 
 // PlaygroundRollouts reads the caller's deployments and instances. Requests
@@ -78,6 +82,7 @@ func PlaygroundRollouts(tenant *store.TenantStore, eligibleInstances func(*store
 	rollouts := make([]PlaygroundRollout, 0, len(groups))
 	for _, group := range groups {
 		rollout := group[0].rollout
+		rollout.ContinuousUsageStats = true
 		for _, entry := range group {
 			r := entry.rollout
 			inputs := PlaygroundInputModalities(r.Deployment, r.Model.InputModalities, r.Instances, r.Sleeping)
@@ -88,10 +93,39 @@ func PlaygroundRollouts(tenant *store.TenantStore, eligibleInstances func(*store
 					return !slices.Contains(inputs, value)
 				})
 			}
+			if rollout.ContinuousUsageStats && !playgroundContinuousUsage(r.Deployment, r.Instances, r.Sleeping) {
+				rollout.ContinuousUsageStats = false
+			}
 		}
 		rollouts = append(rollouts, rollout)
 	}
 	return rollouts, nil
+}
+
+// playgroundContinuousUsage reports whether every serving (or wakeable, when
+// the rollout is sleeping) replica of dep supports stream_options.continuous_usage_stats.
+func playgroundContinuousUsage(dep *store.Deployment, instances []store.Instance, sleeping bool) bool {
+	selection, err := deploy.DecodeCatalogSelection([]byte(dep.CatalogSelectionSnapshot))
+	var contract inferenceapi.Contract
+	if err != nil || selection.Engine != dep.Engine || json.Unmarshal(selection.APIContract, &contract) != nil ||
+		contract.ChatContinuousUsageStats == nil || *contract.ChatContinuousUsageStats {
+		return true
+	}
+	// An edit may leave old replicas serving. Send only options accepted by
+	// every possible recipient, including replicas a wake would reactivate.
+	for i := range instances {
+		inst := &instances[i]
+		if inst.State != proto.InstRunning || inst.Headless || inst.APIPort <= 0 {
+			continue
+		}
+		if !sleeping && planning.InstanceAsleep(inst) {
+			continue
+		}
+		if selection.UsesValidatedImage(inst.Image) {
+			return false
+		}
+	}
+	return true
 }
 
 // playgroundDeploymentScore ranks the instances 2 when one can serve now, 1

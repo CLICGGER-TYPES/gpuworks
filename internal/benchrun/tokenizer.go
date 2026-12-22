@@ -81,8 +81,10 @@ func (e *execution) loadPlainRef(ctx context.Context, ref string) (*tokenizer.To
 // (tokenizer.EngineRef); what follows it is the fallback reference.
 const EngineTokenizerRef = tokenizer.EngineRef
 
-// TiktokenFile is the tiktoken vocabulary's file name in a model directory.
-const TiktokenFile = tokenizer.TiktokenFile
+// ModelTokenizerFiles lists the vocabulary paths in the order the loader uses.
+func ModelTokenizerFiles() [3]string {
+	return tokenizer.ModelFiles()
+}
 
 // IsTiktokenVocabulary reports whether raw is a tiktoken vocabulary a run
 // can load.
