@@ -39,7 +39,6 @@
     "scenario",
     "engine",
     "target_vendor",
-    "name",
     "served_name",
     "model_source",
     "nnodes"

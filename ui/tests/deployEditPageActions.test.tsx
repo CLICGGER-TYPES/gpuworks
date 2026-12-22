@@ -100,7 +100,7 @@ const draft = () => ({
   revision: "rev-1",
   locked: [
     "model_id", "template_id", "template_spec_source", "template_spec_name", "scenario", "engine",
-    "target_vendor", "name", "served_name", "model_source", "nnodes",
+    "target_vendor", "served_name", "model_source", "nnodes",
   ],
 });
 
@@ -278,12 +278,12 @@ test("the review button and the dialog work from the keyboard", async () => {
 
 test("a validation error of the dry run is reported and the form stays", async () => {
   const user = await loaded();
-  planAnswer = async () => { throw new APIError("DEPLOYMENT_FIELD_NOT_EDITABLE", { field: "name" }, "cannot change", 400); };
+  planAnswer = async () => { throw new APIError("DEPLOYMENT_FIELD_NOT_EDITABLE", { field: "served_name" }, "cannot change", 400); };
   await user.clear(replicasInput());
   await user.type(replicasInput(), "3");
   await waitFor(() => assert.equal(reviewButton().disabled, false));
   await user.click(reviewButton());
-  await screen.findByText(/name cannot change on an existing deployment/);
+  await screen.findByText(/served_name cannot change on an existing deployment/);
   assert.ok(screen.queryByRole("dialog") === null);
 });
 

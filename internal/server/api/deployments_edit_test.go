@@ -124,6 +124,7 @@ func TestDeploymentDraftRoundTripsUnchanged(t *testing.T) {
 	if plan := decodePlan(t, body); len(plan.Changes) != 0 || plan.Restart {
 		t.Fatalf("an unchanged draft planned changes: %s", body)
 	}
+	draft.Deployment.Name = "" // Older edit clients may leave the name unstated.
 	status, body = putEdit(t, h, dep.ID, dto.DeploymentEditRequest{Deployment: draft.Deployment, BaseRevision: draft.Revision}, false)
 	if status != http.StatusOK {
 		t.Fatalf("edit = %d %s", status, body)
@@ -324,6 +325,10 @@ func TestEditDeploymentRefusals(t *testing.T) {
 	engine.Engine = "sglang"
 	served := draft.Deployment
 	served.ServedName = "renamed"
+	invalidName := draft.Deployment
+	invalidName.Name = "bad\nname"
+	blankName := draft.Deployment
+	blankName.Name = "   "
 	big := draft.Deployment
 	eight := 8
 	big.Placement = &placement.Document{TP: &eight}
@@ -334,6 +339,8 @@ func TestEditDeploymentRefusals(t *testing.T) {
 	}{
 		"model":                     {dto.DeploymentEditRequest{Deployment: locked, BaseRevision: draft.Revision}, http.StatusBadRequest, `"field":"model_id"`},
 		"engine":                    {dto.DeploymentEditRequest{Deployment: engine, BaseRevision: draft.Revision}, http.StatusBadRequest, `"field":"engine"`},
+		"blank name":                {dto.DeploymentEditRequest{Deployment: blankName, BaseRevision: draft.Revision}, http.StatusBadRequest, `"field":"name"`},
+		"invalid name":              {dto.DeploymentEditRequest{Deployment: invalidName, BaseRevision: draft.Revision}, http.StatusBadRequest, `"field":"name"`},
 		"served name":               {dto.DeploymentEditRequest{Deployment: served, BaseRevision: draft.Revision}, http.StatusBadRequest, `"field":"served_name"`},
 		"stale revision":            {dto.DeploymentEditRequest{Deployment: draft.Deployment, BaseRevision: "0000"}, http.StatusConflict, ErrorDeploymentChanged},
 		"no revision":               {dto.DeploymentEditRequest{Deployment: draft.Deployment}, http.StatusBadRequest, `"field":"base_revision"`},

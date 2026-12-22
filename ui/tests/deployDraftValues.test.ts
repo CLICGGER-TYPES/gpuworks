@@ -24,7 +24,7 @@ const vllm = engineProfiles.find((profile) => profile.name === "vllm") as Engine
 // The locked lists the server sends (internal/server/api/deployments_draft.go).
 const identity = [
   "model_id", "template_id", "template_spec_source", "template_spec_name", "scenario",
-  "engine", "target_vendor", "name", "served_name", "model_source", "nnodes",
+  "engine", "target_vendor", "served_name", "model_source", "nnodes",
 ];
 const perRank = [
   "node_uuid", "node_uuids", "node_requirements", "placement_mode", "placement_strategy",
@@ -353,7 +353,7 @@ test("the deployer's edits are what differs from the draft they started from", (
 
 test("the locked request fields map to the controls the form draws", () => {
   const controls = lockedControls(identity);
-  for (const control of ["model_id", "template", "engine", "target_vendor", "name", "served_name", "model_source", "topology"])
+  for (const control of ["model_id", "template", "engine", "target_vendor", "served_name", "model_source", "topology"])
     assert.ok(controls.has(control), control);
   assert.ok(!controls.has("replicas"));
   assert.ok(lockedControls(perRank).has("replicas"));
