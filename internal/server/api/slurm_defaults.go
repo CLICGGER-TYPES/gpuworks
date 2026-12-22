@@ -8,27 +8,19 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/provider"
-	"gpuworks.ai/gpuworks/internal/server/slurmboot"
 	"gpuworks.ai/gpuworks/internal/server/slurmcluster"
-	"gpuworks.ai/gpuworks/internal/server/store"
-)
-
-// Bounds of the settings an entry hands its agents.
-const (
-	slurmIdleReturnMin     = 1
-	slurmIdleReturnMax     = 24 * 60 * 60
-	slurmPendingTimeoutMin = 30
-	slurmPendingTimeoutMax = 24 * 60 * 60
 )
 
 // slurmDefaults answers what a new Slurm entry takes for the fields its
 // request leaves empty, so the form can show them as hints without a copy.
 func (a *apiHandlers) slurmDefaults(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dto.SlurmDefaults{QuickTunnelURL: a.quickTunnelURL(),
-		RunAs: slurmboot.DefaultRunAs, InstallDir: slurmboot.DefaultInstallDir, ScriptDir: slurmboot.DefaultScriptDir,
-		IdleReturnSeconds: store.SlurmDefaultIdleReturnSeconds, IdleReturnMinSeconds: slurmIdleReturnMin, IdleReturnMaxSeconds: slurmIdleReturnMax,
-		PendingTimeoutSeconds: store.SlurmDefaultPendingTimeoutSeconds, PendingTimeoutMinSeconds: slurmPendingTimeoutMin, PendingTimeoutMaxSeconds: slurmPendingTimeoutMax,
-		HealthCheckIntervalSeconds: slurmboot.DefaultIntervalSeconds, StalledAfterSeconds: int(provider.EnrollmentStalledAfter / time.Second),
+		RunAs: slurmcluster.DefaultRunAs, InstallDir: slurmcluster.DefaultInstallDir, ScriptDir: slurmcluster.DefaultScriptDir,
+		IdleReturnSeconds:    slurmcluster.DefaultIdleReturnSeconds,
+		IdleReturnMinSeconds: slurmcluster.IdleReturnMinSeconds, IdleReturnMaxSeconds: slurmcluster.IdleReturnMaxSeconds,
+		PendingTimeoutSeconds:    slurmcluster.DefaultPendingTimeoutSeconds,
+		PendingTimeoutMinSeconds: slurmcluster.PendingTimeoutMinSeconds, PendingTimeoutMaxSeconds: slurmcluster.PendingTimeoutMaxSeconds,
+		HealthCheckIntervalSeconds: slurmcluster.DefaultIntervalSeconds, StalledAfterSeconds: int(provider.EnrollmentStalledAfter / time.Second),
 		ReportIntervalSeconds: int(slurmcluster.ReportInterval / time.Second), MissingNodesLimit: slurmcluster.MissingNodesLimit,
 	})
 }
