@@ -72,3 +72,7 @@ internal/server/pdmode/pdmode.go legacyNames
 # The gateway and benchmarks read the engine API key of instances launched
 # before the server resolved it into the launch.
 internal/server/deploy/engine_api_key.go legacyInstanceEngineAPIKey
+
+# Published image catalogs from before download measurements.
+internal/server/imagecatalog/manifest/legacy.go projectCatalog
+internal/server/store/images.go Store.UpsertLegacyCatalogImage
