@@ -154,6 +154,7 @@ download_sizes:
   cuda13.0-vllm0.30.0-r4: {linux/amd64: 9100237522, linux/arm64: 10055140754}
   cuda13.0-vllm0.33.0-r1: {linux/amd64: 10059978449}
   cuda13.0-vllm0.34.0-r1: {linux/amd64: 10358123871}
+  cuda13.2-vllm0.35.0-r1: {linux/amd64: 9998252547}
   dtk26.04-sglang0.5.12-r2: {linux/amd64: 9129075661}
   dtk26.04-vllm0.18.1-r2: {linux/amd64: 32486666812}
   dtk26.04-vllm0.21.0-r4: {linux/amd64: 8474247684}
@@ -720,6 +721,24 @@ items:
     note: >-
       CUDA 13 的 vllm 0.34.0 档，只有 amd64。base 是 vllm/vllm-openai:v0.34.0，含 decord2、moviepy，
       mooncake 由 base 预装；不含 vllm-omni（omni 负载用 cuda13.0-vllm-omni0.34.0）。
+
+  - id: cuda13.2-vllm0.35.0
+    revision: r1
+    capabilities:
+      vllm_omni: false  # 上游 vllm/vllm-openai:v0.35.0 原样发布，不含 vllm-omni。
+    backend: cuda
+    builder: prebuilt
+    engine: vllm
+    manual_only: true
+    platforms: [linux/amd64]
+    artifact: quay.io/gpuworks/gpuworks-runner@sha256:2bc6605febd23ee04e059289f098f85346c403fb43c674df16279ed1aeb7d9ff
+    args: {ENGINE_VERSION: "0.35.0", FRAMEWORK_VERSION: "13.2"}
+    note: >-
+      上游 vllm/vllm-openai:v0.35.0 的 amd64 平台清单原样发布（摘要相同）。CUDA 13.2，torch 2.14.0+cu132，
+      Python 3.14，驱动需 ≥ 580。0.35.0 是第一个带 DeepSeek-V4.1 A100（SM80）专用核的正式版。
+      只手动选用，由 DeepSeek-V4.1-Flash-1214 模板的 A100 配方固定引用。
+      真机证据：2026-12-22 在 8 × A100-SXM4-80GB（NV12 全互联，驱动 620.70.10）上原生运行同一镜像里的 vLLM，
+      TP8 + DSpark，GSM8K 全量 1277/1319，思考与并行工具调用正常。
 
   - id: cuda13.0-vllm-omni0.30.0
     revision: r4

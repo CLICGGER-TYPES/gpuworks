@@ -336,6 +336,13 @@
           "engine_version": "0.34.0"
         },
         {
+          "image": "gpuworks/gpuworks-runner:cuda13.2-vllm0.35.0-r1",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "vllm",
+          "engine_version": "0.35.0"
+        },
+        {
           "image": "gpuworks/gpuworks-runner:dtk26.04-vllm0.18.1-r2",
           "reason": "catalog_match",
           "compatible": true,
