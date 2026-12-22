@@ -76,7 +76,7 @@ func (a *apiHandlers) resolveBenchmarkTokenizer(ctx context.Context, req benchma
 	case benchmarkTokenizerSourceUpload:
 		reference := strings.TrimSpace(req.Reference)
 		if reference == "" {
-			return "", benchmarkParameterError("tokenizer_ref", "the selected tokenizer source requires a repository or uploaded tokenizer reference")
+			return "", benchexec.InvalidParameter("tokenizer_ref", "the selected tokenizer source requires a repository or uploaded tokenizer reference")
 		}
 		return reference, nil
 	case benchmarkTokenizerSourceEngine:
@@ -119,12 +119,12 @@ func repositoryTokenizerReference(source, reference string) (string, error) {
 	if rest, ok := strings.CutPrefix(reference, scheme); ok {
 		reference = rest
 	} else if strings.Contains(reference, "://") {
-		return "", benchmarkParameterError("tokenizer_ref", fmt.Sprintf("a %s tokenizer reference is a repository such as org/model or %sorg/model", source, scheme))
+		return "", benchexec.InvalidParameter("tokenizer_ref", fmt.Sprintf("a %s tokenizer reference is a repository such as org/model or %sorg/model", source, scheme))
 	}
 	reference = strings.Trim(reference, "/")
 	repo, _, _ := strings.Cut(reference, "@")
 	if repo == "" || strings.Count(repo, "/") != 1 || strings.Contains(repo, "..") {
-		return "", benchmarkParameterError("tokenizer_ref", fmt.Sprintf("a %s tokenizer reference is a repository such as org/model or %sorg/model", source, scheme))
+		return "", benchexec.InvalidParameter("tokenizer_ref", fmt.Sprintf("a %s tokenizer reference is a repository such as org/model or %sorg/model", source, scheme))
 	}
 	return scheme + reference, nil
 }

@@ -5,7 +5,10 @@
 //
 // It also holds the use cases of canceling and of deleting a run (Canceler,
 // Deleter), which run on whichever member answers the request, in its
-// tenant. A refusal carries a Kind, which the API maps onto an HTTP status.
+// tenant, and the rules a new run's request is checked by before anything is
+// asked of its endpoint or written (CheckDataset, CheckLoad, ConflictPolicy)
+// and, once its load node is known, against that node (CheckLoadSupport). A
+// refusal carries a Kind, which the API maps onto an HTTP status.
 package benchexec
 
 import (

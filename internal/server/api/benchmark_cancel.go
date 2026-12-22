@@ -13,6 +13,8 @@ import (
 func writeBenchmarkErr(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	switch benchexec.KindOf(err) {
+	case benchexec.KindInvalid:
+		status = http.StatusBadRequest
 	case benchexec.KindConflict:
 		status = http.StatusConflict
 	case benchexec.KindNotFound:
