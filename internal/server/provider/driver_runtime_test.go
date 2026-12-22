@@ -13,7 +13,8 @@ type runtimeFactoryDriver struct{ serviceTestDriver }
 
 func (*runtimeFactoryDriver) Name() string { return "runtime-factory-test" }
 
-func (d *runtimeFactoryDriver) NewDriver(st *store.Store, svc *Service, installer provision.Installer) Driver {
+func (d *runtimeFactoryDriver) NewDriver(host DriverHost, svc *Service, installer provision.Installer) Driver {
+	st, _ := host.(*store.Store)
 	return &runtimeBoundDriver{runtimeFactoryDriver: d, store: st, service: svc, installer: installer}
 }
 

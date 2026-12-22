@@ -159,8 +159,8 @@ func TestAJoinWaitsForAFileTheMaterialRouteHasNotIndexedYet(t *testing.T) {
 	final := filepath.Join(replicaRoot, overrideDigest[:2], overrideDigest)
 	linked, release := make(chan struct{}), make(chan struct{})
 	var held, released sync.Once
-	syncDir := receiver.syncDir
-	receiver.syncDir = func(dir string) error {
+	syncDir := receiver.SyncDir()
+	receiver.SetSyncDir(func(dir string) error {
 		if dir == filepath.Dir(final) {
 			if _, err := os.Lstat(final); err == nil {
 				held.Do(func() {
@@ -170,7 +170,7 @@ func TestAJoinWaitsForAFileTheMaterialRouteHasNotIndexedYet(t *testing.T) {
 			}
 		}
 		return syncDir(dir)
-	}
+	})
 	letGo := func() { released.Do(func() { close(release) }) }
 	openMaterialHoldersForTest(receiver, materialWanted{}, store.ClusterTransportMember{ID: 11, KeyFingerprint: senderKey})
 	bundle := &enrollmentBundle{info: EnrollmentInfo{ClusterID: clusterID, CAFingerprint: pin, Protocol: store.ClusterProtocolVersion}, tls: joinerTLS, trust: trust}

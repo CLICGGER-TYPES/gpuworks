@@ -26,12 +26,22 @@ func (r *evaluateState) resolveTemplate() bool {
 		r.errs.add("node_requirements", err)
 	}
 	// An automatic multi-node or PD request is previewed on the nodes the
-	// server would pick now; the create picks again.
+	// server would pick now; the create picks again. A placement refusal the
+	// form can fix keeps the preview: the template match, the node list and the
+	// form values still render, and the refusal rides beside its field.
 	autoPlaced, autoErr := r.s.autoPlaceRequest(r.req)
 	if autoErr != nil {
-		r.errs.add("placement_mode", autoErr)
-		r.out.fieldErrors(&dto.EvaluateResponse{SchemaVersion: evaluateSchemaVersion, Replicas: r.req.Replicas, AutoPlaced: true}, r.errs)
-		return false
+		var classified *kindError
+		if errors.As(autoErr, &classified) {
+			r.out.err = autoErr
+			return false
+		}
+		if !keepsEvaluationOnPlacementRefusal(r.req, autoErr) {
+			r.errs.add("placement_mode", autoErr)
+			r.out.fieldErrors(&dto.EvaluateResponse{SchemaVersion: evaluateSchemaVersion, Replicas: r.req.Replicas, AutoPlaced: true}, r.errs)
+			return false
+		}
+		r.placementErr = autoErr
 	}
 	edited, err := r.s.editedDeployment(r.excludeDeployment, r.req)
 	if err != nil {
@@ -57,9 +67,11 @@ func (r *evaluateState) resolveTemplate() bool {
 	if hardware.GPU.Vendor == "" && r.req.TemplateSpecName == "" {
 		hardware.GPU.Vendor = r.targetVendor
 	}
-	r.selection, err = r.s.applyTemplateDefaults(r.req, hardware)
+	// A placement the server refused still previews the template: an unnamed
+	// spec keeps its candidate predicates, a named one resolves without a pin.
+	r.selection, err = r.s.evaluateTemplateSelection(r.req, hardware, r.placementErr != nil)
 	if err != nil {
-		r.out.fail(err)
+		r.out.err = invalidUnlessClassified(err)
 		return false
 	}
 	if r.req.VRAMLimitGiB > 0 && r.req.Image != "" {
@@ -92,7 +104,7 @@ func (r *evaluateState) resolveTemplate() bool {
 	// multi-replica group, so the scope is always per-replica. The response
 	// exists from here on so every field-error exit carries the template facts
 	// it already resolved.
-	r.resp = dto.EvaluateResponse{SchemaVersion: evaluateSchemaVersion, OK: true, Replicas: r.req.Replicas, AutoPlaced: autoPlaced, PlanScope: "per_replica", TemplateMatch: r.selection.Match, MatchedBy: r.selection.MatchedBy, TemplateDeviated: r.selection.Deviated}
+	r.resp = dto.EvaluateResponse{SchemaVersion: evaluateSchemaVersion, OK: true, Replicas: r.req.Replicas, AutoPlaced: autoPlaced || r.placementErr != nil, PlanScope: "per_replica", TemplateMatch: r.selection.Match, MatchedBy: r.selection.MatchedBy, TemplateDeviated: r.selection.Deviated}
 	if r.selection.ManualCommandDefault {
 		// The spec owns its command: the editor starts from that script.
 		r.resp.ManualCommandDraft = r.selection.Spec.ManualCommand
@@ -122,7 +134,34 @@ func (r *evaluateState) resolveTemplate() bool {
 	// the rest of the answer renderable.
 	r.pool, r.poolErr = requestPool(r.req)
 	r.placement = evaluationPlacement(r.req)
+	if r.selection.CandidateSpecs != nil {
+		// Without a chosen spec there is no launch to materialize. Keep the
+		// stated image for driver eligibility and leave the form as entered.
+		r.resp.Image = r.req.Image
+		r.writeFieldErrors()
+		return false
+	}
 	return true
+}
+
+// keepsEvaluationOnPlacementRefusal reports whether a failed automatic
+// placement still leaves a preview worth answering: a non-PD request the form
+// can fix by stating degrees. A PD request and an unreadable placement answer
+// only their field error, as before.
+func keepsEvaluationOnPlacementRefusal(req *dto.DeployRequest, err error) bool {
+	if pd, pdErr := placementPD(req); pdErr != nil || pd != nil {
+		return false
+	}
+	for _, code := range []string{
+		messages.ErrorAutoPlacementTPRequired,
+		messages.ErrorUnitPlacementNone,
+		messages.ErrorDistributedParallelIndivisible,
+	} {
+		if containsProductCode(err, code) {
+			return true
+		}
+	}
+	return false
 }
 
 // settleImageVendor applies the image's vendor to the draft as a create or

@@ -117,7 +117,7 @@ func (a *App) proofRefusedAs() string {
 	a.materialEligibilityMu.Lock()
 	eligibility := a.materialEligibility
 	a.materialEligibilityMu.Unlock()
-	return eligibility.refusedAs()
+	return eligibility.RefusedAs()
 }
 
 // sessionsRoutable is true when this process serves its own sessions. A noted

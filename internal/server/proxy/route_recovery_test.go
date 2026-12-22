@@ -6,6 +6,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
@@ -63,7 +64,7 @@ func TestCachedRouteRejectsKnownNonRunningInstance(t *testing.T) {
 			} else if status != http.StatusServiceUnavailable || tgt.instanceUUID != "" {
 				t.Fatalf("known %s routed to %+v: status=%d message=%q", state, tgt, status, message)
 			}
-			rows, _ := p.routes.snapshot(store.DefaultTenantID, "model")
+			rows, _ := p.routes.snapshot(plane.DefaultTenantID, "model")
 			attempt := &routeAttempt{candidates: rows[0].candidates, tried: map[string]bool{}, modelName: "model"}
 			retry := &retryTransport{balancer: p.balancer, hub: p.hub, awake: p.awake}
 			if next := retry.pickNext(attempt, false); next != nil {

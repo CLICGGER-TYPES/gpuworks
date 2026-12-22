@@ -139,7 +139,7 @@ type cloudDriver struct {
 	installer provision.Installer
 }
 
-func (d *cloudDriver) NewDriver(st *store.Store, svc *provider.Service, _ provision.Installer) provider.Driver {
+func (d *cloudDriver) NewDriver(st provider.DriverHost, svc *provider.Service, _ provision.Installer) provider.Driver {
 	svc.SetSSHPrechecker(precheckPasses{})
 	return d.Driver.NewDriver(st, svc, d.installer)
 }

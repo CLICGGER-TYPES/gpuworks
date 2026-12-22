@@ -38,7 +38,7 @@ func TestReceivedMaterialIndexBatchesAndRejectsMissingOrRedirectedRows(t *testin
 	for i := range digests {
 		digests[i] = materialTestDigest([]byte(fmt.Sprintf("material-%d", i)))
 		rows[i] = store.MaterialReplica{
-			Digest: digests[i], MemberID: int64(receiver.memberID),
+			Digest: digests[i], MemberID: int64(receiver.MemberID()),
 			Path: filepath.Join(replicaRoot, digests[i][:2], digests[i]),
 		}
 	}
@@ -59,7 +59,7 @@ func TestReceivedMaterialIndexBatchesAndRejectsMissingOrRedirectedRows(t *testin
 	if queries != 3 {
 		t.Fatalf("material index lookup used %d queries for %d digests, want 3", queries, files)
 	}
-	if err := st.DB().Where("digest = ? AND member_id = ?", digests[files-1], int64(receiver.memberID)).Delete(&store.MaterialReplica{}).Error; err != nil {
+	if err := st.DB().Where("digest = ? AND member_id = ?", digests[files-1], int64(receiver.MemberID())).Delete(&store.MaterialReplica{}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := checkReceivedMaterialRows(t.Context(), st, receiver, digests); err == nil {
@@ -68,7 +68,7 @@ func TestReceivedMaterialIndexBatchesAndRejectsMissingOrRedirectedRows(t *testin
 	if err := st.DB().Create(&rows[files-1]).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB().Model(&store.MaterialReplica{}).Where("digest = ? AND member_id = ?", digests[64], int64(receiver.memberID)).Update("path", filepath.Join(root, "redirected")).Error; err != nil {
+	if err := st.DB().Model(&store.MaterialReplica{}).Where("digest = ? AND member_id = ?", digests[64], int64(receiver.MemberID())).Update("path", filepath.Join(root, "redirected")).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := checkReceivedMaterialRows(t.Context(), st, receiver, digests); err == nil {

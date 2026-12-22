@@ -4,13 +4,13 @@ import (
 	"context"
 	"strings"
 
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/agentupgrade/upgrademodel"
 )
 
 func activePhase(phase string) bool {
 	return phase == "draining" || phase == "transferring" || phase == "waiting_registration" || phase == "observing_recovery"
 }
-func countItems(items []store.AgentUpgradeItem) Counts {
+func countItems(items []upgrademodel.Item) Counts {
 	c := Counts{Total: len(items)}
 	for _, i := range items {
 		switch i.Phase {
@@ -37,7 +37,7 @@ func countItems(items []store.AgentUpgradeItem) Counts {
 	c.Processed = c.Total - c.Queued - c.Active
 	return c
 }
-func (s *Service) view(run store.AgentUpgradeRun) (RunView, error) {
+func (s *Service) view(run upgrademodel.Run) (RunView, error) {
 	items, err := s.apiSt.AgentUpgradeItems(run.ID)
 	if err != nil {
 		return RunView{}, err
@@ -47,7 +47,7 @@ func (s *Service) view(run store.AgentUpgradeRun) (RunView, error) {
 	v.Slots = Slots{Limit: s.cfg.Slots, InUse: len(holders)}
 	return v, err
 }
-func runView(run store.AgentUpgradeRun, items []store.AgentUpgradeItem) RunView {
+func runView(run upgrademodel.Run, items []upgrademodel.Item) RunView {
 	v := RunView{Record: run, Counts: countItems(items), State: "finished"}
 	switch {
 	case run.InterruptedReason != "":
@@ -97,7 +97,7 @@ func (s *Service) List(ctx context.Context, page, size int) (RunPage, error) {
 	if err != nil {
 		return RunPage{}, err
 	}
-	byRun := map[uint][]store.AgentUpgradeItem{}
+	byRun := map[uint][]upgrademodel.Item{}
 	for _, item := range all {
 		byRun[item.RunID] = append(byRun[item.RunID], item)
 	}
@@ -126,7 +126,7 @@ func (s *Service) Items(ctx context.Context, id uint, page, size int, state stri
 	if err != nil {
 		return ItemPage{}, err
 	}
-	selected := make([]store.AgentUpgradeItem, 0, len(items))
+	selected := make([]upgrademodel.Item, 0, len(items))
 	for _, i := range items {
 		if state == "" || i.Phase == state {
 			selected = append(selected, i)
@@ -154,7 +154,7 @@ func (s *Service) Items(ctx context.Context, id uint, page, size int, state stri
 
 // queueWaits is why the queued nodes among shown wait (waits), judged over
 // the platform's pending upgrades; nothing is read when none is queued.
-func (s *Service) queueWaits(shown []store.AgentUpgradeItem) (map[uint]*Wait, error) {
+func (s *Service) queueWaits(shown []upgrademodel.Item) (map[uint]*Wait, error) {
 	queued := false
 	for _, i := range shown {
 		queued = queued || i.Phase == "queued"

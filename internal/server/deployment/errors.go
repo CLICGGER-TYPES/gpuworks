@@ -55,6 +55,16 @@ func KindOf(err error) Kind {
 	return KindInternal
 }
 
+// invalidUnlessClassified keeps the status of a typed refusal, and treats
+// unclassified errors at request-validation boundaries as bad requests.
+func invalidUnlessClassified(err error) error {
+	var classified *kindError
+	if errors.As(err, &classified) {
+		return err
+	}
+	return invalid(err)
+}
+
 func withKind(kind Kind, err error) error {
 	if err == nil {
 		return nil

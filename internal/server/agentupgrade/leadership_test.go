@@ -41,7 +41,7 @@ func TestNewRewritesNoUpgrade(t *testing.T) {
 	cfg := f.cfg
 	cfg.TargetVersion = "another-target"
 	cfg.ReadBinary = func(string) ([]byte, error) { return []byte("another-agent-binary"), nil }
-	follower, err := New(f.st, cfg)
+	follower, err := New(f.st.AgentUpgradeRepo(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

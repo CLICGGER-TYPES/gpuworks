@@ -72,7 +72,7 @@ func templatePrebuiltVersions(matrix matrixFile, images [][]string) ([]manifest.
 		version, exists := versions[tag]
 		if !exists {
 			var err error
-			version, _, err = versionFromItem(item, matrix.Defaults.Platforms, DefaultRegistry)
+			version, _, err = matrix.versionFromItem(item, DefaultRegistry)
 			if err != nil {
 				return nil, err
 			}

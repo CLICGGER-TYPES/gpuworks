@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"log/slog"
 	"slices"
 	"strings"
@@ -329,7 +330,7 @@ func (a *App) resolveClosedPeerBuildAsker(ctx context.Context) (func(context.Con
 		}
 		askCtx, cancel := context.WithTimeout(ctx, clusterBuildAskTimeout)
 		defer cancel()
-		client, err := memberMaterialClient(bundle, peer.EnrollmentOrigin, peer.KeyFingerprint)
+		client, err := materials.MemberMaterialClient(bundle.materialBundle(), peer.EnrollmentOrigin, peer.KeyFingerprint)
 		if err != nil {
 			return enrollment.ClusterBuildResponse{}, err
 		}

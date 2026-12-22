@@ -122,8 +122,8 @@ func TestNativeCandidateProofConcurrentRingUsesDistributedRealGrants(t *testing.
 			<-start
 			recorder := &candidateProofRecorder{}
 			proofCtx := context.WithValue(ctx, candidateProofMetricsKey{}, recorder)
-			ready[i], errs[i] = checkJoinedStoreMaterialReadiness(proofCtx, f.stores[i], f.bundles[i], ids[i], Config{DataDir: filepath.Dir(f.receivers[i].root)})
-			metrics[i] = recorder.snapshot()
+			ready[i], errs[i] = checkJoinedStoreMaterialReadiness(proofCtx, f.stores[i], f.bundles[i], ids[i], Config{DataDir: filepath.Dir(f.receivers[i].Root())})
+			metrics[i] = recorder.Snapshot()
 		}()
 	}
 	close(start)
@@ -211,7 +211,7 @@ func TestNativeCandidateProofRingSlowPrimaryUsesRealHedgeAndJoins(t *testing.T) 
 	before := proofLoadSequences(t, ctx, f)
 	recorder := &candidateProofRecorder{}
 	proofCtx := context.WithValue(ctx, candidateProofMetricsKey{}, recorder)
-	ready, err := checkJoinedStoreMaterialReadiness(proofCtx, f.stores[0], f.bundles[0], self, Config{DataDir: filepath.Dir(f.receivers[0].root)})
+	ready, err := checkJoinedStoreMaterialReadiness(proofCtx, f.stores[0], f.bundles[0], self, Config{DataDir: filepath.Dir(f.receivers[0].Root())})
 	select {
 	case <-admitted:
 	case <-ctx.Done():
@@ -225,7 +225,7 @@ func TestNativeCandidateProofRingSlowPrimaryUsesRealHedgeAndJoins(t *testing.T) 
 	mu.Lock()
 	count := requests
 	mu.Unlock()
-	metrics := recorder.snapshot()
+	metrics := recorder.Snapshot()
 	completeBytes := f.pointers[1].Bytes + f.pointers[2].Bytes + int64(len("tiny agent override"))
 	if !ready || err != nil || count != 2 || metrics.MembershipGrant.Calls != 2 || metrics.RemoteBatch.Calls != 2 || metrics.RemoteBatch.VerifiedBytes != completeBytes {
 		t.Fatalf("real slow-primary hedge: ready=%t err=%v HTTP=%d metrics=%+v want fullbytes%d", ready, err, count, metrics, completeBytes)

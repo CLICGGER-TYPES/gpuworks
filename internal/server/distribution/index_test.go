@@ -314,6 +314,7 @@ func TestCurrentImageCatalogPrefersTheNewestSchema(t *testing.T) {
 	raw := `{"schema":1,"channel":"nightly","published_at":"2026-12-02T02:00:00Z",
 	  "server":{"release_id":"abc1234","commit":"abc1234def","built_at":"2026-12-02T01:00:00Z",
 	    "files":[{"os":"linux","arch":"amd64","path":"releases/abc1234/x.tar.gz","size":10,"sha256":"` + goodSHA + `"}]},
+	  "image_catalog_v10":{"version":"v10","path":"catalog/images/v10.json","size":1,"sha256":"` + goodSHA + `"},
 	  "image_catalog_v9":{"version":"v9","path":"catalog/images/v9.json","size":1,"sha256":"` + goodSHA + `"},
 	  "image_catalog_v8":{"version":"v8","path":"catalog/images/v8.json","size":1,"sha256":"` + goodSHA + `"},
 	  "image_catalog_v7":{"version":"v7","path":"catalog/images/v7.json","size":1,"sha256":"` + goodSHA + `"},
@@ -325,6 +326,10 @@ func TestCurrentImageCatalogPrefersTheNewestSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := index.CurrentImageCatalog(); got.Version != "v10" {
+		t.Fatalf("current = %+v", got)
+	}
+	index.ImageCatalogV10 = nil
 	if got := index.CurrentImageCatalog(); got.Version != "v9" {
 		t.Fatalf("current = %+v", got)
 	}
@@ -353,6 +358,12 @@ func TestCurrentImageCatalogPrefersTheNewestSchema(t *testing.T) {
 		t.Fatalf("without v4 = %+v", got)
 	}
 	bad := validIndex()
+	bad.ImageCatalogV10 = file("v10")
+	bad.ImageCatalogV10.Path = "../escape.json"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("an unsafe image_catalog_v10 path was accepted")
+	}
+	bad.ImageCatalogV10 = nil
 	bad.ImageCatalogV9 = file("v9")
 	bad.ImageCatalogV9.Path = "../escape.json"
 	if err := bad.Validate(); err == nil {
@@ -365,6 +376,12 @@ func TestCurrentImageCatalogPrefersTheNewestSchema(t *testing.T) {
 		t.Fatal("an unsafe image_catalog_v8 path was accepted")
 	}
 	bad.ImageCatalogV8 = nil
+	bad.ImageCatalogV7 = file("v7")
+	bad.ImageCatalogV7.Path = "../escape.json"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("an unsafe image_catalog_v7 path was accepted")
+	}
+	bad.ImageCatalogV7 = nil
 	bad.ImageCatalogV6 = file("v6")
 	bad.ImageCatalogV6.Path = "../escape.json"
 	if err := bad.Validate(); err == nil {

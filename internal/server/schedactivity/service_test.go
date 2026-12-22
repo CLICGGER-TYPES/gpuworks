@@ -27,7 +27,9 @@ func newRig(t *testing.T) *rig {
 	t.Cleanup(func() { _ = st.Close() })
 	r := &rig{st: st, now: time.Date(2026, 10, 31, 12, 30, 0, 0, time.UTC)}
 	retention := store.DefaultDataRetention(72*time.Hour, "UTC")
-	r.svc = &Service{Tracker: NewTracker(), Store: st, Retention: func() store.DataRetention { return retention }, Now: func() time.Time { return r.now }}
+	r.svc = &Service{Tracker: NewTracker(), Store: st.SchedActivityRepo(), Retention: func() Retention {
+		return Retention{StatsHourlyDays: retention.StatsHourlyDays, StatsDailyDays: retention.StatsDailyDays, TimeZone: retention.TimeZone}
+	}, Now: func() time.Time { return r.now }}
 	r.svc.Tracker.Ready(r.now.Add(-replayReach).UnixMilli(), 0)
 	return r
 }

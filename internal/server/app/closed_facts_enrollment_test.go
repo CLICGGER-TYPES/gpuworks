@@ -437,7 +437,7 @@ func TestClosedFactsEnrollmentWithdrawalJoinsActualHandler(t *testing.T) {
 	withdrawn := make(chan error, 1)
 	withdrawCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	go func() { withdrawn <- server.materialRequests.withdraw(withdrawCtx) }()
+	go func() { withdrawn <- server.materialRequests.Withdraw(withdrawCtx) }()
 	select {
 	case <-canceled:
 	case <-time.After(time.Second):
@@ -531,7 +531,7 @@ func TestClosedFactsEnrollmentAnswersWhileBusinessRoutesAreInstalled(t *testing.
 	// Withdrawing the listener's request owner still closes the route.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if err := server.materialRequests.withdraw(ctx); err != nil {
+	if err := server.materialRequests.Withdraw(ctx); err != nil {
 		t.Fatal(err)
 	}
 	response, data, err = closedFactsRouteRequest(t, client, server, http.MethodPost, enrollment.ClusterQuorumFactsPath, closedFactsRouteBody)

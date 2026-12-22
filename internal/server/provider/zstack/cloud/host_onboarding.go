@@ -6,11 +6,13 @@ import (
 	"fmt"
 
 	"gpuworks.ai/gpuworks/internal/server/provider"
-	"gpuworks.ai/gpuworks/internal/server/store"
 	cloudstore "gpuworks.ai/gpuworks/internal/server/store/zstack/cloud"
 )
 
 func (d *Driver) prepareHostForAgent(ctx context.Context, creds provider.Credentials, hostID, nodeToken string) error {
+	if d.store == nil {
+		return fmt.Errorf("Cloud resource store is not configured")
+	}
 	resources, err := d.DiscoverResources(ctx, creds)
 	if err != nil {
 		return err
@@ -22,11 +24,7 @@ func (d *Driver) prepareHostForAgent(ctx context.Context, creds provider.Credent
 		if err := checkHostOnboarding(resource); err != nil {
 			return err
 		}
-		node, err := d.store.NodeByTokenHash(store.HashToken(nodeToken))
-		if err != nil {
-			return err
-		}
-		instance, err := d.store.ProviderInstanceForNode(node.ID)
+		nodeUUID, providerID, err := d.store.HostNodeByToken(nodeToken)
 		if err != nil {
 			return err
 		}
@@ -35,7 +33,7 @@ func (d *Driver) prepareHostForAgent(ctx context.Context, creds provider.Credent
 			return err
 		}
 		return d.store.CloudLedger().SaveCloudHostSnapshot(cloudstore.CloudHost{
-			ProviderID: instance.ProviderID, ExternalID: resource.ExternalID, NodeUUID: node.UUID,
+			ProviderID: providerID, ExternalID: resource.ExternalID, NodeUUID: nodeUUID,
 			Snapshot: string(raw), InitialCPUReserved: resource.CPU.Reserved, InitialMemoryReserved: resource.Memory.Reserved,
 		})
 	}

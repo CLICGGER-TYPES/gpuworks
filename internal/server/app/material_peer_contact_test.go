@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -167,6 +168,6 @@ func TestPeersAnswerCancelsHangingPeerOnceMajorityAnswers(t *testing.T) {
 		t.Fatalf("askPeersForContact = false, want true (failures %q)", failures)
 	}
 	if took > 1500*time.Millisecond {
-		t.Fatalf("askPeersForContact waited %s on a hanging peer after majority answered, want prompt return near %s", took, peerContactQuorumGrace)
+		t.Fatalf("askPeersForContact waited %s on a hanging peer after majority answered, want prompt return near %s", took, materials.PeerContactQuorumGrace)
 	}
 }
