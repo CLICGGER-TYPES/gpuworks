@@ -40,6 +40,7 @@ func (d *Driver) Capabilities() provider.Capabilities {
 		CanListInstances: true,
 		CanPowerControl:  true,
 		CanInstallAgent:  true,
+		BillingCurrency:  "CNY",
 	}
 }
 

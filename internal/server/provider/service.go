@@ -277,7 +277,11 @@ func (s *Service) CreateInstance(ctx context.Context, providerID uint, req Creat
 		return Instance{}, err
 	}
 	authorizeBeforeCreate(ctx, s, drv, creds)
-	return drv.CreateInstance(ctx, creds, req)
+	inst, err := drv.CreateInstance(ctx, creds, req)
+	if err == nil {
+		inst.PriceCurrency = drv.Capabilities().BillingCurrency
+	}
+	return inst, err
 }
 
 // DeleteInstance asks a provider to remove one provider instance and, once the
@@ -339,6 +343,10 @@ func (s *Service) Sync(ctx context.Context, providerID uint) ([]Instance, error)
 	if err != nil {
 		_ = s.store.SetProviderState(providerID, AccountInvalid)
 		return nil, err
+	}
+	currency := drv.Capabilities().BillingCurrency
+	for i := range insts {
+		insts[i].PriceCurrency = currency
 	}
 	_ = s.store.SetProviderState(providerID, AccountValid)
 	rows, err := instanceRows(providerID, insts)
@@ -547,6 +555,7 @@ func (s *Service) installTarget(ctx context.Context, providerID uint, externalID
 			if getter, ok := drv.(InstanceGetter); ok && target.Power != PowerStopped {
 				target = s.detailUntilSSH(ctx, getter, creds, target)
 			}
+			target.PriceCurrency = drv.Capabilities().BillingCurrency
 			return p, drv, creds, &target, nil
 		}
 	}

@@ -166,6 +166,21 @@ test("the price reads per hour with two decimals, and the type column says what 
   assert.deepEqual(await cells("plain-01"), ["¥0.00/hr", "—"]);
 });
 
+for (const language of ["en", "zh"] as const) {
+  test(`in ${language} the price uses the currency the server reports, whichever currency that is`, async () => {
+    serve([
+      instance({ external_id: "usd-1", name: "usd-01", price_per_hr: 0.86, price_currency: "USD" }),
+      instance({ external_id: "cny-1", name: "cny-01", price_per_hr: 7.2, price_currency: "CNY" }),
+    ]);
+    cleanup();
+    mount({ language, kindInfo: { ...runpodKind, capabilities: { ...capabilities, has_pricing: true, billing_currency: "USD" } } });
+    const priceColumn = language === "en" ? "Price" : "费用";
+    const suffix = language === "en" ? "/hr" : "/时";
+    assert.equal((await cellUnder(await instanceRow("usd-01"), priceColumn)).textContent, `$0.86${suffix}`);
+    assert.equal((await cellUnder(await instanceRow("cny-01"), priceColumn)).textContent, `¥7.20${suffix}`);
+  });
+}
+
 test("each way to reach an instance is one line: what it is, user@host:port, and a button that copies the ssh command; one that cannot install says it is for the terminal only", async () => {
   serve([instance({
     ssh_connections: [
