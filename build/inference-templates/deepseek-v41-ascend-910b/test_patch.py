@@ -183,7 +183,7 @@ class EngramSysVShmPatchTest(unittest.TestCase):
         self.assertEqual(leader.madvise_calls, [1024])
         self.assertEqual(orig_madvise_calls, [])
 
-    def test_uses_posix_shm_when_dev_shm_is_large_enough(self):
+    def test_uses_posix_shm_when_dev_shm_is_large_enough_and_thp_capable(self):
         posix_calls = []
 
         class FakePosixShm:
@@ -198,7 +198,7 @@ class EngramSysVShmPatchTest(unittest.TestCase):
 
         class FailSysV:
             def __init__(self, **kwargs):
-                raise AssertionError("SysV fallback should not trigger when /dev/shm >= 256 GiB")
+                raise AssertionError("SysV fallback should not trigger when /dev/shm >= 256 GiB and supports THP")
 
         orig_madvise_calls = []
         mod = SimpleNamespace(
@@ -206,13 +206,132 @@ class EngramSysVShmPatchTest(unittest.TestCase):
             _madvise_hugepage=lambda shm, size: orig_madvise_calls.append((shm.name, size)),
         )
         big_shm = lambda _path="/dev/shm": (300 << 30, 290 << 30)
-        self.assertTrue(SC.patch_engram_npu_module(mod, sysv_cls=FailSysV, statvfs_fn=big_shm))
+        self.assertTrue(
+            SC.patch_engram_npu_module(
+                mod,
+                sysv_cls=FailSysV,
+                statvfs_fn=big_shm,
+                shmem_thp_fn=lambda: "advise",
+                dev_shm_huge_fn=lambda: True,
+                page_size_fn=lambda: 4096,
+            )
+        )
 
         shm = mod.shared_memory.SharedMemory(create=True, size=200 << 30)
         self.assertEqual(shm.name, "psm_test")
         mod._madvise_hugepage(shm, 200 << 30)
         self.assertEqual(orig_madvise_calls, [("psm_test", 200 << 30)])
         self.assertEqual(len(posix_calls), 1)
+
+    def test_falls_back_to_sysv_on_4k_host_when_dev_shm_lacks_huge_mount_opt(self):
+        created = []
+
+        class FakeSysV:
+            def __init__(self, *, name=None, create=False, size=0):
+                self.name = f"sysv:77:{size}" if create else name
+                self.size = size if create else int(name.split(":")[2])
+                created.append(self)
+
+        class FailPosix:
+            def SharedMemory(self, **kwargs):
+                raise AssertionError("POSIX /dev/shm without huge= should fall back to SysV SHM on 4 KiB hosts")
+
+        mod = SimpleNamespace(shared_memory=FailPosix(), _madvise_hugepage=lambda shm, size: None)
+        big_shm = lambda _path="/dev/shm": (512 << 30, 500 << 30)
+        self.assertTrue(
+            SC.patch_engram_npu_module(
+                mod,
+                sysv_cls=FakeSysV,
+                statvfs_fn=big_shm,
+                shmem_thp_fn=lambda: "advise",
+                dev_shm_huge_fn=lambda: False,
+                page_size_fn=lambda: 4096,
+            )
+        )
+
+        shm = mod.shared_memory.SharedMemory(create=True, size=98 << 30)
+        self.assertEqual(shm.name, f"sysv:77:{98 << 30}")
+        self.assertEqual(len(created), 1)
+
+    def test_uses_posix_shm_when_shmem_thp_is_force_or_64k_pages(self):
+        for shmem_mode, page_size in (("force", 4096), ("advise", 65536)):
+            with self.subTest(shmem_mode=shmem_mode, page_size=page_size):
+                posix_calls = []
+
+                class FakePosix:
+                    def SharedMemory(self, name=None, create=False, size=0):
+                        posix_calls.append((name, create, size))
+                        return SimpleNamespace(name="psm_ok", size=size)
+
+                class FailSysV:
+                    def __init__(self, **kwargs):
+                        raise AssertionError("SysV fallback should not trigger")
+
+                mod = SimpleNamespace(shared_memory=FakePosix(), _madvise_hugepage=lambda shm, size: None)
+                big_shm = lambda _path="/dev/shm": (512 << 30, 500 << 30)
+                self.assertTrue(
+                    SC.patch_engram_npu_module(
+                        mod,
+                        sysv_cls=FailSysV,
+                        statvfs_fn=big_shm,
+                        shmem_thp_fn=lambda m=shmem_mode: m,
+                        dev_shm_huge_fn=lambda: False,
+                        page_size_fn=lambda p=page_size: p,
+                    )
+                )
+                shm = mod.shared_memory.SharedMemory(create=True, size=98 << 30)
+                self.assertEqual(shm.name, "psm_ok")
+                self.assertEqual(len(posix_calls), 1)
+
+    def test_force_env_always_uses_sysv(self):
+        class FakeSysV:
+            def __init__(self, *, name=None, create=False, size=0):
+                self.name = f"sysv:99:{size}"
+                self.size = size
+
+        class FailPosix:
+            def SharedMemory(self, **kwargs):
+                raise AssertionError("POSIX should not be called when GPUWORKS_ASCEND_A2_SYSV_SHM=force")
+
+        mod = SimpleNamespace(shared_memory=FailPosix(), _madvise_hugepage=lambda shm, size: None)
+        big_shm = lambda _path="/dev/shm": (512 << 30, 500 << 30)
+        with patch.dict(os.environ, {"GPUWORKS_ASCEND_A2_SYSV_SHM": "force"}):
+            self.assertTrue(
+                SC.patch_engram_npu_module(
+                    mod,
+                    sysv_cls=FakeSysV,
+                    statvfs_fn=big_shm,
+                    shmem_thp_fn=lambda: "force",
+                    dev_shm_huge_fn=lambda: True,
+                    page_size_fn=lambda: 65536,
+                )
+            )
+            shm = mod.shared_memory.SharedMemory(create=True, size=4096)
+            self.assertEqual(shm.name, "sysv:99:4096")
+
+    def test_sysv_shm_attaches_with_2mib_alignment(self):
+        shm = SC._SysVSharedMemory(create=True, size=4 << 20)
+        try:
+            self.assertIsNotNone(shm._addr)
+            self.assertEqual(shm._addr % (2 << 20), 0)
+            shm.madvise_hugepage(4 << 20)
+        finally:
+            shm.unlink()
+            shm.close()
+
+    def test_parse_thp_and_mounts_helpers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            thp_file = Path(tmp) / "shmem_enabled"
+            thp_file.write_text("always within_size [advise] never deny force\n", encoding="utf-8")
+            self.assertEqual(SC._read_shmem_thp_mode(str(thp_file)), "advise")
+
+            mounts_plain = Path(tmp) / "mounts_plain"
+            mounts_plain.write_text("tmpfs /dev/shm tmpfs rw,nosuid,nodev,size=536870912k 0 0\n", encoding="utf-8")
+            self.assertFalse(SC._dev_shm_mount_has_huge("/dev/shm", str(mounts_plain)))
+
+            mounts_huge = Path(tmp) / "mounts_huge"
+            mounts_huge.write_text("tmpfs /dev/shm tmpfs rw,nosuid,nodev,huge=advise 0 0\n", encoding="utf-8")
+            self.assertTrue(SC._dev_shm_mount_has_huge("/dev/shm", str(mounts_huge)))
 
 
 class BuildDeterminismTest(unittest.TestCase):

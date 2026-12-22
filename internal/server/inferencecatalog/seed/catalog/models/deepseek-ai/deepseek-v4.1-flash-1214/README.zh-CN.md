@@ -31,6 +31,8 @@ DeepSeek 2026-12-12 发布的 V4.1-Flash 升级版，权重结构与 [DeepSeek-V
 | `fp4-sglang-ppu-810e-tp8-1m` | 平头哥 PPU-ZW810E（96 GB）× 8 | 同上镜像与原版权重，保留原生 MXFP4 W4A16 专家精度，不开投机解码，原生 1M 上下文，KV 池约 1,535 万 token |
 | `fp8-sglang-ppu-m890p-dp8-dspark-1m` | ZW-M890P（144 GiB，可用 126.7 GiB）× 8，单机 | SGLang 0.5.23（`hggc13.0-sglang0.5.23-r6`）：原版 1214 混合 FP8/FP4 权重，DP8 + EP8 + DP-LM-Head，W4A4 MXFP4 MegaMoE + FlashMLA Mega + DSPARK（block 5），189.1 GiB Engram 卸载主机内存，Track B `channelwise` 加载期 FP8 重打包（零额外显存），v4.1 无损 pre-`lm_head` 同步（`0/300` 乱码），DeepSelect 行分块防 1M OOM（`--mem-fraction-static 0.76`），PCCL 绑定 `lo` 且冷启动超时 7200 秒。已于 8× ZW-M890P 实测：`c=1` 196.9 tok/s、`c=64` 3,084.9、`c=256` 6,711.8（峰值 16,915）、`209.5K` Prefill 10.34 s（18.4K/卡）、`GSP c=2048` 24,641.5 tok/s、1M（1,027,066 token）4/4 0 OOM。默认不开 L2 HiCache 以兼容 < 1 TiB 内存主机（≥ 1 TiB 主机可按需开启） |
 | `fp8-sglang-ppu-m890p-tp8-cp8-dspark-1m` | ZW-M890P（144 GiB）× 8，单机（**TP8+CP8 变体尚未独立真机实测**） | 同上 `r6` 镜像与全部防乱码/防 OOM/PCCL `lo` 加固栈，以 TP8 + EP8 + CP8（`interleave`）替代 DP8，面向低并发超长输入单流低 TTFT 场景 |
+| `w4a8-vllm-ascend-910b-dp8-dspark` | 昇腾 910B（64 GiB）× 8，单机，≥ 384 GiB 主机内存 | vLLM-Ascend `v0.34.0rc1`（`cann9.3-910b-vllm0.34.0rc1-r1`），**均衡 / 高并发**：DP8 + EP8 + DSPARK（K=5）+ 混合 MoE 路由，8 路共享 189.42 GiB INT8 Engram 表，843 万 KV tokens；内置资产在 4 KiB 页主机自动回退 2 MiB 对齐 SysV SHM 以命中透明大页 |
+| `w4a8-vllm-ascend-910b-tp8-dspark` | 昇腾 910B（64 GiB）× 8，单机，≥ 384 GiB 主机内存 | 同上镜像与权重，**低延迟**：TP8 + EP8 + DSPARK（K=5），1M 上下文，Engram 按 TP8 切分至主机内存（每 rank 约 25.75 GiB，不依赖共享内存与宿主机透明大页），单路解码与长输入冷预填更快 |
 
 Engram 放主机内存的配方需要约 200–256 GiB 以上空闲主机内存（海光 8 卡建议 ≥ 384 GiB；PPU 档位另声明 256 GiB `/dev/shm` 与 `memlock_unlimited`）。vLLM 配方用 CUDA 13 镜像，主机驱动需 ≥ 580。
 
@@ -180,20 +182,27 @@ GPUWorks 单机 Docker 部署，8 张 gfx928，驱动 `6.3.30-V1.4.1a`，DTK 26.
 
 ## 昇腾 910B（8 卡 W4A8 + Engram 卸载 + DSPARK + 1M 上下文）
 
-`w4a8-vllm-ascend-910b-dp8-dspark` 面向单机 8 × 64 GiB 昇腾 910B（Atlas A2，全互联 HCCS，主机内存建议 ≥ 384 GiB），使用已发布至 ModelScope 的昇腾 W4A8 量化权重 `gpuworks/DeepSeek-V4.1-Flash-1214-w4a8-Ascend`（492.49 GiB / 528.81 GB，基于 `msmodelslim` QuaRot + FlexAWQ-SSZ + FlexSmoothQuant 量化，其中 189.42 GiB INT8 Engram 表仅加载一份到共享主机内存供 8 个 DP 副本复用，每卡驻留 51.23 GiB 主干与 DSpark 草稿权重）。镜像使用内置多架构公网镜像 `swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1`（与上游 `quay.io/ascend/vllm-ascend:v0.34.0rc1` 同摘要发布，CANN `9.3.0`、vLLM `0.34.0`，支持华为 SWR 与 `quay.io` 公网直拉），并通过可重现资产包 `assets/dsv41-ascend-910b.tar.gz`（源码见 `build/inference-templates/deepseek-v41-ascend-910b`）在启动时注入三项 A2 运行时优化：开启 A2 融合 Triton `ENGRAM_ROTATED_GATE` 算子、按阶段路由混合 MoE 通信（Prefill 走 `ALLTOALL`，Decode 走 `ALLGATHER` + `multistream_overlap_shared_expert`），以及在容器 `/dev/shm` 不足 256 GiB 时自动回退 SysV SHM。8 个 DP 副本共提供 843 万 HBM KV tokens（单副本 105 万，支持单请求满配 1M 上下文），配合 `--kv-cache-memory-bytes 4850000000`、`HCCL_BUFFSIZE=512`、`lmhead_tensor_parallel_size: 8`、`--no-swa-bounded-replay` 与 DSpark `K=5` ACL Graph（`FULL_DECODE_ONLY`）。
+面向单机 8 × 64 GiB 昇腾 910B（Atlas A2，全互联 HCCS，主机内存建议 ≥ 384 GiB），均使用已发布至 ModelScope 的昇腾 W4A8 量化权重 `gpuworks/DeepSeek-V4.1-Flash-1214-w4a8-Ascend`（492.49 GiB / 528.81 GB，基于 `msmodelslim` QuaRot + FlexAWQ-SSZ + FlexSmoothQuant 量化）、内置多架构公网镜像 `swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1`（CANN `9.3.0`、vLLM `0.34.0`，支持华为 SWR 与 `quay.io` 公网直拉）及可重现资产包 `assets/dsv41-ascend-910b.tar.gz`（源码见 `build/inference-templates/deepseek-v41-ascend-910b`），提供两个互补档位：
+
+- **`w4a8-vllm-ascend-910b-dp8-dspark`（默认均衡 / 高并发吞吐）**：采用 DP8 + TP1 + EP8 + DSpark `K=5`、`--kv-cache-memory-bytes 4850000000`、`HCCL_BUFFSIZE=512`、`lmhead_tensor_parallel_size: 8`、`--no-swa-bounded-replay` 及资产包中的融合 Triton `ENGRAM_ROTATED_GATE` 与混合 MoE 路由，8 个 DP 副本共提供 843 万 HBM KV tokens，共享一份约 189.42 GiB 的主机内存 INT8 Engram 表。
+  - **4 KiB 页内核与透明大页（THP）注意**：在 4 KiB 页大小的宿主机上，Docker 默认挂载的 `/dev/shm` tmpfs 不带 `huge=` 选项，不会继承宿主机 `shmem_enabled=advise`；若 206 GiB Engram 表退化为约 5,400 万个 4 KiB 小页，注册阶段会耗尽 NPU 设备侧 `devmm` 页表内存并报 `aclrtHostRegisterV2 failed: rc=207001`（`dmesg` 见 `devmm_shm_send_info_to_dev ... ret=-12`）。内置资产包在 4 KiB 页主机上若检测到 `/dev/shm` 未带 `huge=` 而宿主机 `/sys/kernel/mm/transparent_hugepage/shmem_enabled` 为 `advise`/`always`/`within_size`，会自动回退到 2 MiB 对齐的 SysV SHM 以命中透明大页；若宿主机 `shmem_enabled` 为 `never`/`deny`，需在宿主机开启 `echo advise > /sys/kernel/mm/transparent_hugepage/shmem_enabled`（或 `force`），或改选下方 `tp8-dspark` 档位。
+- **`w4a8-vllm-ascend-910b-tp8-dspark`（低延迟 / 单路与长输入预填最快）**：采用 TP8 + EP8 + DSpark `K=5`（`FULL_DECODE_ONLY` ACL Graph）、`HCCL_BUFFSIZE=1024`、`enable_fused_mc2: 2` 与 `enable_flashcomm1: true`。INT8 Engram 表按 TP8 切分卸载至主机内存，每 rank 仅锁页约 25.75 GiB、不依赖 `dp_shared_memory` 或宿主机 shmem 透明大页。单路解码、中低并发 Agent 与单路长输入 Prefill 速度显著优于 DP8，64 路以上高并发场景选 `dp8-dspark`。
 
 实测于 2026-12-15（8 × 昇腾 910B3 64 GiB，aarch64，CANN `9.3.0.P257`，vLLM `0.34.0`，vLLM-Ascend `v0.34.0rc1`）：
 
-| 场景 | 指标 | 实测结果 |
-| --- | --- | ---: |
-| 64 / 128 / 192 / 256 并发稳态（512 输出） | 聚合输出吞吐 / 单用户解码 P50 | **4,034.5 / 6,090.2 / 7,392.3 / 8,507.9 tok/s**（77.8 / 58.6 / 46.4 / 38.8 tok/s/user） |
-| 64 并发（256 输出 / 512 输出） | 聚合输出吞吐 / TTFT P99 | **3,666.4 / 4,034.5 tok/s**（934 ms / 1,159 ms） |
-| Agent 代码编辑热稳态（B=1 / B=8 / B=32 / B=64） | 单流 / 聚合流吞吐（E2E） | **141.3 / 1,196.9 / 3,190.0 / 5,555.0 tok/s**（B=64 E2E **3,858.2**） |
-| 冷启单路 Prefill（4K–285K） | 预填速率 | **4,177–4,655 tok/s**（285K TTFT 68.3 s） |
-| 冷启并发 Prefill（4K×8 / 16K×8） | 聚合预填速率 | **13,250 / 12,527 tok/s**（0 错误） |
-| 前缀缓存热命中（30K / 43K） | 命中率 / TTFT | **99.96% → 538 ms（12.4×）** / **99.89% → 582 ms（16.3×）** |
+| 场景 | 指标 | `tp8-dspark`（低延迟） | `dp8-dspark`（均衡 / 高并发） |
+| --- | --- | ---: | ---: |
+| 单路对话 / 代码 / 长数学 | 解码速度 | 60.3 / **109.5** / **105.9 tok/s** | **67.5** / 103.5 / 100.3 tok/s |
+| C=1 / C=4 / C=16（256 输出） | 聚合输出吞吐 | **91.9** / 341.6 / 1,010.1 tok/s | 84.8 / **348.3** / **1,388.1 tok/s** |
+| C=32 / C=64（512 输出） | 聚合输出吞吐 | 1,824.2 / 2,848.9 tok/s | **2,323.6 / 4,034.5 tok/s** |
+| C=64 单用户 P50（512 输出） | 单用户解码速度 | 51.7 tok/s/user | **77.8 tok/s/user** |
+| C=128 / C=192 / C=256（512 输出） | 聚合输出吞吐 | — | **6,090.2 / 7,392.3 / 8,507.9 tok/s** |
+| Agent 代码编辑热稳态（B=1 / B=8 / B=32 / B=64） | 聚合流吞吐 | **133.3 / 1,006** / 2,722 / — tok/s | 128.4 / 753 / **3,184 / 5,555 tok/s** |
+| 冷启单路 Prefill（32K / 64K） | 预填速率 | **7,513 / 7,331 tok/s** | 4,560 / 4,472 tok/s（4K–285K 稳态 4,177–4,655） |
+| 冷启并发 Prefill（4K×8 / 16K×8） | 聚合预填速率 | 8,133 / 7,834 tok/s | **13,250 / 12,527 tok/s**（0 错误） |
+| 前缀缓存热命中（30K / 43K） | 命中率 / TTFT | — | **99.96% → 538 ms（12.4×）** / **99.89% → 582 ms（16.3×）** |
 
-- 精度与功能全回归通过：GSM8K 前 100 题（32 并发，开思考，贪心）零报错、人工核对数学正确率 **98/100（98.0%）**；大海捞针冷启覆盖 **4K–285K 共 9 档长度 100% 精准召回**；1214 并行工具调用 3/3、思维链分离、可执行 Python 生成 3/3、原生多模态图像理解全部通过。
+- 精度与功能全回归通过（基于 `dp8-dspark` 同权重同镜像）：GSM8K 前 100 题（32 并发，开思考，贪心）零报错、人工核对数学正确率 **98/100（98.0%）**；大海捞针冷启覆盖 **4K–285K 共 9 档长度 100% 精准召回**；1214 并行工具调用 3/3、思维链分离、可执行 Python 生成 3/3、原生多模态图像理解全部通过。
 
 ## DGX Spark 单机实测（2026-12-15）
 
