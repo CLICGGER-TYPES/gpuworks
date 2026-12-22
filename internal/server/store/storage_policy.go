@@ -3,23 +3,16 @@ package store
 import (
 	"encoding/json"
 	"errors"
+
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
 // StoragePolicy holds the platform-wide storage settings.
-type StoragePolicy struct {
-	// ReserveFreeBytes is the free space a node cache disk keeps; zero uses
-	// the default (the smaller of 10% of the disk and 50 GiB).
-	ReserveFreeBytes int64 `json:"reserve_free_bytes"`
-}
+type StoragePolicy = materialmodel.StoragePolicy
 
 // DefaultReserveFreeBytes is the reserve when the policy does not set one.
 func DefaultReserveFreeBytes(diskTotal int64) int64 {
-	const cap = 50 << 30
-	tenth := diskTotal / 10
-	if tenth > 0 && tenth < cap {
-		return tenth
-	}
-	return cap
+	return materialmodel.DefaultReserveFreeBytes(diskTotal)
 }
 
 // StoragePolicy returns the current policy; a missing or corrupt value is the

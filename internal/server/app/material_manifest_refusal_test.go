@@ -121,7 +121,7 @@ func TestManifestReceiptLabelsAnInterruptedConfirmationOnly(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requests := newMaterialRequestTracker()
-			t.Cleanup(requests.closeAdmissions)
+			t.Cleanup(requests.CloseAdmissions)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			r := httptest.NewRequest(http.MethodPost, "/installed", nil).WithContext(ctx)
@@ -172,7 +172,7 @@ func TestRestartCheckDoesNotCloseOnAnInterruptedPeerCheck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			invalidated := 0
 			gate := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, materialReproofInterval)
-			gate.setOnInvalidated(func(admissionCloseCause) { invalidated++ })
+			gate.SetOnInvalidated(func(admissionCloseCause) { invalidated++ })
 			if ready, err := gate.Reprove(t.Context()); !ready || err != nil {
 				t.Fatal(ready, err)
 			}

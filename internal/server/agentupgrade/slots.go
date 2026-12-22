@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/agentupgrade/upgrademodel"
 )
 
 // DefaultSlots is how many upgrades hold a slot at once across the platform
@@ -177,9 +177,9 @@ func (s *Service) sharingOf(nodes []string) (*sharing, error) {
 // held — in which case the next node is looked at.
 type scheduler struct {
 	limit  int
-	held   []store.AgentUpgradeItem // slot holders, and those taken this pass
-	share  *sharing                 // nil: no conflicts are known
-	opened map[uint]bool            // batches with a node on the target
+	held   []upgrademodel.Item // slot holders, and those taken this pass
+	share  *sharing            // nil: no conflicts are known
+	opened map[uint]bool       // batches with a node on the target
 }
 
 func (sc *scheduler) full() bool { return len(sc.held) >= sc.limit }
@@ -195,8 +195,8 @@ func (sc *scheduler) runLimit(run uint) int {
 
 // firstInFlight is the batch's earliest upgrade in flight (an unknown
 // outcome is not), nil when it has none.
-func (sc *scheduler) firstInFlight(run uint) *store.AgentUpgradeItem {
-	var first *store.AgentUpgradeItem
+func (sc *scheduler) firstInFlight(run uint) *upgrademodel.Item {
+	var first *upgrademodel.Item
 	for index, h := range sc.held {
 		if h.RunID == run && h.InFlight() && (first == nil || startedBefore(h, *first)) {
 			first = &sc.held[index]
@@ -205,7 +205,7 @@ func (sc *scheduler) firstInFlight(run uint) *store.AgentUpgradeItem {
 	return first
 }
 
-func startedBefore(a, b store.AgentUpgradeItem) bool {
+func startedBefore(a, b upgrademodel.Item) bool {
 	switch {
 	case a.StartedAt == nil || b.StartedAt == nil:
 		return a.ID < b.ID
@@ -217,7 +217,7 @@ func startedBefore(a, b store.AgentUpgradeItem) bool {
 
 // wait is why the node cannot take a slot now, nil when it can. Precedence:
 // own upgrade, first node, conflict, full slots (decision 8).
-func (sc *scheduler) wait(i store.AgentUpgradeItem) *Wait {
+func (sc *scheduler) wait(i upgrademodel.Item) *Wait {
 	for _, h := range sc.held {
 		if h.NodeUUID == i.NodeUUID {
 			return &Wait{Code: WaitOwnAttempt, RunID: h.RunID, NodeUUID: h.NodeUUID, Name: h.Name}
@@ -229,7 +229,7 @@ func (sc *scheduler) wait(i store.AgentUpgradeItem) *Wait {
 		}
 	}
 	if sc.share != nil {
-		var conflict *store.AgentUpgradeItem
+		var conflict *upgrademodel.Item
 		for index, h := range sc.held {
 			if sc.share.shares(i.NodeUUID, h.NodeUUID) && (conflict == nil || startedBefore(h, *conflict)) {
 				conflict = &sc.held[index]
@@ -247,13 +247,13 @@ func (sc *scheduler) wait(i store.AgentUpgradeItem) *Wait {
 
 // take gives the node a slot for the rest of the pass, as in flight: later
 // nodes of its batch see it as the batch's first node.
-func (sc *scheduler) take(i store.AgentUpgradeItem, now time.Time) {
+func (sc *scheduler) take(i upgrademodel.Item, now time.Time) {
 	i.StartedAt, i.Phase = &now, "draining"
 	sc.held = append(sc.held, i)
 }
 
 // untake gives back the slot of a node that did not start after all.
-func (sc *scheduler) untake(i store.AgentUpgradeItem) {
+func (sc *scheduler) untake(i upgrademodel.Item) {
 	for index, h := range sc.held {
 		if h.ID == i.ID {
 			sc.held = append(sc.held[:index], sc.held[index+1:]...)
@@ -264,25 +264,25 @@ func (sc *scheduler) untake(i store.AgentUpgradeItem) {
 
 // claim is the store's rule for the node's claim: the same limits, and the
 // nodes it must not hold a slot beside.
-func (s *Service) claim(sc *scheduler, i store.AgentUpgradeItem) store.AgentUpgradeSlots {
+func (s *Service) claim(sc *scheduler, i upgrademodel.Item) upgrademodel.Slots {
 	var conflicts []string
 	if sc.share != nil {
 		conflicts = sc.share.conflicts(i.NodeUUID)
 	}
-	return store.AgentUpgradeSlots{Limit: sc.limit, RunLimit: sc.runLimit(i.RunID), HeldSince: s.heldSince(), Conflicts: conflicts}
+	return upgrademodel.Slots{Limit: sc.limit, RunLimit: sc.runLimit(i.RunID), HeldSince: s.heldSince(), Conflicts: conflicts}
 }
 
-func liveRun(r store.AgentUpgradeRun) bool {
+func liveRun(r upgrademodel.Run) bool {
 	return r.PauseReason == "" && r.InterruptedReason == "" && r.StopRequestedAt == nil
 }
 
 // dispatchable is the queued nodes of running batches, in the queue's order.
-func dispatchable(items []store.AgentUpgradeItem, runs []store.AgentUpgradeRun) []store.AgentUpgradeItem {
+func dispatchable(items []upgrademodel.Item, runs []upgrademodel.Run) []upgrademodel.Item {
 	live := map[uint]bool{}
 	for _, r := range runs {
 		live[r.ID] = liveRun(r)
 	}
-	var out []store.AgentUpgradeItem
+	var out []upgrademodel.Item
 	for _, i := range items {
 		if i.Phase == "queued" && live[i.RunID] {
 			out = append(out, i)
@@ -292,9 +292,9 @@ func dispatchable(items []store.AgentUpgradeItem, runs []store.AgentUpgradeRun) 
 }
 
 // holders are the pending items that hold a slot, in their order.
-func (s *Service) holders(items []store.AgentUpgradeItem) []store.AgentUpgradeItem {
+func (s *Service) holders(items []upgrademodel.Item) []upgrademodel.Item {
 	held := s.heldSince()
-	var out []store.AgentUpgradeItem
+	var out []upgrademodel.Item
 	for _, i := range items {
 		if i.HoldsSlot(held) {
 			out = append(out, i)
@@ -305,11 +305,11 @@ func (s *Service) holders(items []store.AgentUpgradeItem) []store.AgentUpgradeIt
 
 // newScheduler is a scheduler over the holders, for the queue's batches.
 // share is where deployments sit, nil when not known.
-func (s *Service) newScheduler(holders, queue []store.AgentUpgradeItem, share *sharing) (*scheduler, error) {
+func (s *Service) newScheduler(holders, queue []upgrademodel.Item, share *sharing) (*scheduler, error) {
 	return s.newSchedulerOn(s.st, holders, queue, share)
 }
 
-func (s *Service) newSchedulerOn(st *store.Store, holders, queue []store.AgentUpgradeItem, share *sharing) (*scheduler, error) {
+func (s *Service) newSchedulerOn(st upgrademodel.Store, holders, queue []upgrademodel.Item, share *sharing) (*scheduler, error) {
 	var runIDs []uint
 	seen := map[uint]bool{}
 	for _, i := range queue {
@@ -322,7 +322,7 @@ func (s *Service) newSchedulerOn(st *store.Store, holders, queue []store.AgentUp
 	if err != nil {
 		return nil, err
 	}
-	return &scheduler{limit: s.cfg.Slots, held: append([]store.AgentUpgradeItem(nil), holders...), share: share, opened: opened}, nil
+	return &scheduler{limit: s.cfg.Slots, held: append([]upgrademodel.Item(nil), holders...), share: share, opened: opened}, nil
 }
 
 // waits is why each queued node of a running batch waits, judged as the next
@@ -332,7 +332,7 @@ func (s *Service) newSchedulerOn(st *store.Store, holders, queue []store.AgentUp
 // without that read. It approximates the pass: the pass skips a node that
 // went offline or changed and gives its slot to the next one, which this
 // does not foresee.
-func (s *Service) waits(items []store.AgentUpgradeItem, runs []store.AgentUpgradeRun) (map[uint]*Wait, error) {
+func (s *Service) waits(items []upgrademodel.Item, runs []upgrademodel.Run) (map[uint]*Wait, error) {
 	queue := dispatchable(items, runs)
 	if len(queue) == 0 {
 		return nil, nil
@@ -342,7 +342,7 @@ func (s *Service) waits(items []store.AgentUpgradeItem, runs []store.AgentUpgrad
 		return nil, err
 	}
 	now := s.now()
-	var waiting []store.AgentUpgradeItem
+	var waiting []upgrademodel.Item
 	for _, i := range queue {
 		if sc.wait(i) != nil {
 			waiting = append(waiting, i)

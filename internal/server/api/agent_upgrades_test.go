@@ -62,7 +62,7 @@ func newAgentUpgradeAPIRigForTarget(t *testing.T, target string) (*imageManifest
 			tr.connections[uuid] = agentupgrade.Connection{SessionID: "old-" + uuid, Version: "old-build", Caps: []string{proto.CapUpgradePush}, Ready: true}
 		}
 	}
-	svc, err := agentupgrade.New(r.store, agentupgrade.Config{TargetVersion: target, ArtifactDir: t.TempDir(), Transport: tr, Gateway: upgradeAPIGateway{}, BinaryAvailable: func(name string) bool { return name == "gpuworks-agent-linux-amd64" }, ReadBinary: func(name string) ([]byte, error) {
+	svc, err := agentupgrade.New(r.store.AgentUpgradeRepo(), agentupgrade.Config{TargetVersion: target, ArtifactDir: t.TempDir(), Transport: tr, Gateway: upgradeAPIGateway{}, BinaryAvailable: func(name string) bool { return name == "gpuworks-agent-linux-amd64" }, ReadBinary: func(name string) ([]byte, error) {
 		if name != "gpuworks-agent-linux-amd64" {
 			return nil, fmt.Errorf("no artifact %s", name)
 		}

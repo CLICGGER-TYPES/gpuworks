@@ -20,6 +20,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"time"
 )
 
@@ -153,8 +155,8 @@ func TestEnrollmentServerReusesClosedListenerForPreparedRoutes(t *testing.T) {
 	if err := base.adoptPreparedHandler(other); err == nil {
 		t.Fatal("accepted routes prepared for a different TLS client policy")
 	}
-	base.materialReceiver = &materialReceiver{root: t.TempDir(), memberID: 7}
-	prepared.materialReceiver = &materialReceiver{root: base.materialReceiver.root, memberID: 7}
+	base.materialReceiver = materials.NewRawReceiver(t.TempDir(), 7)
+	prepared.materialReceiver = materials.NewRawReceiver(base.materialReceiver.Root(), 7)
 	if err := base.adoptPreparedHandler(prepared); err == nil {
 		t.Fatal("accepted routes with a different material receiver instance")
 	}

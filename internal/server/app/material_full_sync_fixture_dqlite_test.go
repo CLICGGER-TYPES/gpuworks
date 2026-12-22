@@ -26,7 +26,7 @@ func (f *candidateGrantFixture) memberApp(members *materialSyncMembers, i int) *
 	}
 	if members.apps[i] == nil {
 		a := &App{cfg: Config{DataDir: f.bundles[i].dataDir}, store: f.stores[i], log: enrollmentNativeLog()}
-		a.materialHolders.Store(f.receivers[i].holders)
+		a.materials.Holders.Store(f.receivers[i].Holders())
 		members.apps[i] = a
 	}
 	return members.apps[i]
@@ -46,7 +46,7 @@ func (f *candidateGrantFixture) fullSync(t *testing.T, ctx context.Context, memb
 	if err != nil {
 		return err
 	}
-	f.receivers[i].holders.observeMembers(current.Authorized())
+	f.receivers[i].Holders().ObserveMembers(current.Authorized())
 	f.memberApp(members, i).completeMaterialsLogged(ctx, f.bundles[i], f.databases[i].ID)
 	return replicateRequiredMaterials(ctx, f.bundles[i].dataDir, f.stores[i], f.bundles[i], "", true, enrollmentNativeLog())
 }

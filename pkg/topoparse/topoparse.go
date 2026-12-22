@@ -62,6 +62,32 @@ func ParseJSON(raw string) *Topology {
 	return &t
 }
 
+// ParseToJSON parses vendor topology output, overlays known per-GPU NUMA nodes
+// from reportedNUMA (ignoring unknown negative values), and returns the
+// JSON-encoded Topology (empty string if raw does not parse).
+func ParseToJSON(raw string, reportedNUMA map[int]int) string {
+	topo, err := ParseAuto(raw)
+	if err != nil || topo == nil {
+		return ""
+	}
+	if reportedNUMA != nil {
+		topo.NUMAGroups = map[int][]int{}
+		for i := range topo.GPUs {
+			if numa, ok := reportedNUMA[topo.GPUs[i].Index]; ok && numa >= 0 {
+				topo.GPUs[i].NUMANode = numa
+			}
+			if topo.GPUs[i].NUMANode >= 0 {
+				topo.NUMAGroups[topo.GPUs[i].NUMANode] = append(topo.NUMAGroups[topo.GPUs[i].NUMANode], topo.GPUs[i].Index)
+			}
+		}
+	}
+	b, err := json.Marshal(topo)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
 func (t *Topology) UnmarshalJSON(b []byte) error {
 	type alias Topology
 	var a alias

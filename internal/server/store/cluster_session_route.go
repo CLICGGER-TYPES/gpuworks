@@ -2,20 +2,13 @@ package store
 
 import (
 	"sync"
+
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
-type ClusterSessionPeer struct {
-	ID      uint64
-	Address string
-}
+type ClusterSessionPeer = materialmodel.ClusterSessionPeer
 
-type ClusterSessionRoute struct {
-	ID     uint64
-	Key    []byte
-	Secure bool // Native clusters require certificate-bound member transport.
-	Listen string
-	Peers  []ClusterSessionPeer
-}
+type ClusterSessionRoute = materialmodel.ClusterSessionRoute
 
 // clusterSessionRoutes is keyed by a store's state, which its views share.
 var clusterSessionRoutes sync.Map

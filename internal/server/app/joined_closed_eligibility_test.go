@@ -60,7 +60,7 @@ func TestCandidateMaterialInvalidationClosesRequestsBeforeBusinessStopWait(t *te
 	if err := a.retainClosedBusiness(owner); err != nil {
 		t.Fatal(err)
 	}
-	eligibility.setOnInvalidated(a.closeBusinessAdmission)
+	eligibility.SetOnInvalidated(a.closeBusinessAdmission)
 	initial := httptest.NewRecorder()
 	gate.ServeHTTP(initial, httptest.NewRequest(http.MethodGet, "/api/v1/nodes", nil))
 	if initial.Code != http.StatusNoContent {

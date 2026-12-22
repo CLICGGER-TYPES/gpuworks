@@ -98,12 +98,12 @@ func TestMaterialWarmBatchYieldRenewalStartingDuringBatchRead(t *testing.T) {
 	f.mu.Unlock()
 	grantYield, firstCheck, drained := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var capture atomic.Bool
-	e.now = func() time.Time {
+	e.SetNow(func() time.Time {
 		if capture.CompareAndSwap(true, false) {
 			close(grantYield)
 		}
 		return time.Now()
-	}
+	})
 	done := make(chan error, 1)
 	var yields, checks atomic.Int32
 	t.Cleanup(func() {
@@ -129,7 +129,7 @@ func TestMaterialWarmBatchYieldRenewalStartingDuringBatchRead(t *testing.T) {
 				if yields.Add(1) == 2 {
 					capture.Store(true)
 				}
-				return e.waitForActiveProof(ctx, 5*time.Second)
+				return e.WaitForActiveProof(ctx, 5*time.Second)
 			})
 			if err != nil {
 				done <- err
@@ -198,7 +198,7 @@ func TestMaterialWarmBatchYieldChecksBeforeEveryFreshGrant(t *testing.T) {
 				case entered <- struct{}{}:
 				default:
 				}
-				return e.waitForActiveProof(ctx, 5*time.Second)
+				return e.WaitForActiveProof(ctx, 5*time.Second)
 			})
 			if err != nil {
 				done <- err

@@ -76,7 +76,7 @@ func TestNativeMaterialBatchNegotiationNeedsNoGrant(t *testing.T) {
 		body := []byte(fmt.Sprintf("native complete negotiated replica %d", i))
 		digest := materialTestDigest(body)
 		for _, target := range []int{0, 1} {
-			if _, err := f.receivers[target].receive(ctx, digest, bytes.NewReader(body)); err != nil {
+			if _, err := f.receivers[target].Receive(ctx, digest, bytes.NewReader(body)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -123,7 +123,7 @@ func TestNativeMaterialBatchNegotiationNeedsNoGrant(t *testing.T) {
 			t.Fatalf("native complete batches=%v want%v", got, want)
 		}
 		after := readAdmission()
-		metrics := recorder.snapshot()
+		metrics := recorder.Snapshot()
 		if after.MaterialGrantSequence != before.MaterialGrantSequence || metrics.RemoteBatch.Calls != int64(len(want)) || metrics.RemoteBatch.VerifiedBytes != allBytes {
 			t.Fatalf("batch reads took material grants or lost bytes: delta%d metrics%+v", after.MaterialGrantSequence-before.MaterialGrantSequence, metrics.RemoteBatch)
 		}

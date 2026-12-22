@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -25,12 +26,12 @@ import (
 // stable file after the next pass.
 func TestMaterialScanStabilityJudgesBeforeTheFirstPass(t *testing.T) {
 	var s materialScanStability
-	facts := map[string]materialScanFacts{"dl/agent": {digest: "a", size: 1, modTime: time.Unix(1700000000, 0)}}
-	if stable, reached := s.judge(facts); len(stable) != 0 || len(reached) != 0 {
+	facts := map[string]materialScanFacts{"dl/agent": materials.NewMaterialScanFacts("a", 1, time.Unix(1700000000, 0), false)}
+	if stable, reached := s.Judge(facts); len(stable) != 0 || len(reached) != 0 {
 		t.Fatalf("judgment before any pass: stable=%v reached=%v, want neither", stable, reached)
 	}
-	s.begin()
-	if stable, _ := s.judge(facts); !slices.Equal(stable, []string{"dl/agent"}) {
+	s.Begin()
+	if stable, _ := s.Judge(facts); !slices.Equal(stable, []string{"dl/agent"}) {
 		t.Fatalf("the next pass: stable=%v, want dl/agent", stable)
 	}
 }
@@ -44,33 +45,33 @@ func TestMaterialScanStabilityNeedsTwoEqualSightings(t *testing.T) {
 	var s materialScanStability
 	at := time.Unix(1700000000, 0)
 	facts := func(digest string, mod int) materialScanFacts {
-		return materialScanFacts{digest: digest, size: 10, modTime: at.Add(time.Duration(mod) * time.Second)}
+		return materials.NewMaterialScanFacts(digest, 10, at.Add(time.Duration(mod)*time.Second), false)
 	}
-	s.begin()
-	if stable, reached := s.judge(map[string]materialScanFacts{"master.key": facts("a", 0)}); len(stable) != 0 || len(reached) != 0 {
+	s.Begin()
+	if stable, reached := s.Judge(map[string]materialScanFacts{"master.key": facts("a", 0)}); len(stable) != 0 || len(reached) != 0 {
 		t.Fatalf("first sighting: stable=%v reached=%v, want neither", stable, reached)
 	}
 	// The same pass judging again is not a second sighting.
-	if stable, _ := s.judge(map[string]materialScanFacts{"master.key": facts("a", 0)}); len(stable) != 0 {
+	if stable, _ := s.Judge(map[string]materialScanFacts{"master.key": facts("a", 0)}); len(stable) != 0 {
 		t.Fatalf("a second check within one pass: stable=%v, want none", stable)
 	}
-	s.begin()
-	if stable, _ := s.judge(map[string]materialScanFacts{"master.key": facts("a", 0)}); !slices.Equal(stable, []string{"master.key"}) {
+	s.Begin()
+	if stable, _ := s.Judge(map[string]materialScanFacts{"master.key": facts("a", 0)}); !slices.Equal(stable, []string{"master.key"}) {
 		t.Fatalf("second equal pass: stable=%v, want master.key", stable)
 	}
 	// Changing on every pass: unstable, reported once at the third, however
 	// often each pass judges.
 	var reports []string
 	for i := 1; i <= 5; i++ {
-		s.begin()
+		s.Begin()
 		for range 3 {
-			stable, reached := s.judge(map[string]materialScanFacts{"master.key": facts("b", i)})
+			stable, reached := s.Judge(map[string]materialScanFacts{"master.key": facts("b", i)})
 			if len(stable) != 0 {
 				t.Fatalf("pass %d: a changing file was stable", i)
 			}
 			reports = append(reports, reached...)
 		}
-		if got := s.unstableCount(); (i >= materialUnstablePasses) != (got == 1) {
+		if got := s.UnstableCount(); (i >= materialUnstablePasses) != (got == 1) {
 			t.Fatalf("pass %d: unstable count %d", i, got)
 		}
 	}
@@ -78,21 +79,21 @@ func TestMaterialScanStabilityNeedsTwoEqualSightings(t *testing.T) {
 		t.Fatalf("reports %v, want master.key once", reports)
 	}
 	// An absent file is a fact too.
-	s.begin()
-	s.judge(map[string]materialScanFacts{"dl/agent": {absent: true}})
-	s.begin()
-	if stable, _ := s.judge(map[string]materialScanFacts{"dl/agent": {absent: true}}); !slices.Equal(stable, []string{"dl/agent"}) {
+	s.Begin()
+	s.Judge(map[string]materialScanFacts{"dl/agent": materials.NewMaterialScanFacts("", 0, time.Time{}, true)})
+	s.Begin()
+	if stable, _ := s.Judge(map[string]materialScanFacts{"dl/agent": materials.NewMaterialScanFacts("", 0, time.Time{}, true)}); !slices.Equal(stable, []string{"dl/agent"}) {
 		t.Fatalf("an absent file seen absent in two passes: stable=%v", stable)
 	}
 	// Matching the publication again forgets the file: differing once more
 	// afterwards is a first sighting.
-	s.begin()
-	s.judge(nil)
-	if s.unstableCount() != 0 {
-		t.Fatalf("nothing differs, yet %d files stay unstable", s.unstableCount())
+	s.Begin()
+	s.Judge(nil)
+	if s.UnstableCount() != 0 {
+		t.Fatalf("nothing differs, yet %d files stay unstable", s.UnstableCount())
 	}
-	s.begin()
-	if stable, _ := s.judge(map[string]materialScanFacts{"dl/agent": {absent: true}}); len(stable) != 0 {
+	s.Begin()
+	if stable, _ := s.Judge(map[string]materialScanFacts{"dl/agent": materials.NewMaterialScanFacts("", 0, time.Time{}, true)}); len(stable) != 0 {
 		t.Fatalf("a file that matched its publication in between was stable at once: %v", stable)
 	}
 }
@@ -129,7 +130,7 @@ func TestOwnMaterialDifferenceClosesOnlyOnceStable(t *testing.T) {
 	judgeInPass := func(newPass bool) error {
 		t.Helper()
 		if newPass {
-			stability.begin()
+			stability.Begin()
 		}
 		scan, err := InspectRequiredMaterials(t.Context(), root, st)
 		if err != nil {
@@ -175,7 +176,7 @@ func TestOwnMaterialDifferenceClosesOnlyOnceStable(t *testing.T) {
 	if err := judge(); err != nil {
 		t.Fatalf("restored master key: %v", err)
 	}
-	if stability.unstableCount() != 0 {
+	if stability.UnstableCount() != 0 {
 		t.Fatal("a restored file stayed unstable")
 	}
 }
@@ -190,71 +191,71 @@ func TestMaterialScanStabilityRecordsLocalDigestMismatch(t *testing.T) {
 	const rel = "dl/tiny-agent"
 
 	for pass := 1; pass < materialUnstablePasses; pass++ {
-		s.begin()
+		s.Begin()
 		// Scan matched publication on this pass; judge(nil) must not clear
 		// an ongoing copy-mismatch streak.
-		s.judge(nil)
-		if reached := s.recordMismatch(rel); reached {
+		s.Judge(nil)
+		if reached := s.RecordMismatch(rel); reached {
 			t.Fatalf("pass %d: reached unstable too early", pass)
 		}
 		// Duplicate sighting within the same pass counts once.
-		if reached := s.recordMismatch(rel); reached {
+		if reached := s.RecordMismatch(rel); reached {
 			t.Fatalf("pass %d: duplicate sighting in same pass should not increment", pass)
 		}
-		if got := s.unstableCount(); got != 0 {
+		if got := s.UnstableCount(); got != 0 {
 			t.Fatalf("pass %d: unstableCount() = %d, want 0", pass, got)
 		}
 	}
 
-	s.begin()
-	s.judge(nil)
-	if reached := s.recordMismatch(rel); !reached {
+	s.Begin()
+	s.Judge(nil)
+	if reached := s.RecordMismatch(rel); !reached {
 		t.Fatalf("pass %d: expected recordMismatch to reach materialUnstablePasses", materialUnstablePasses)
 	}
-	if got := s.unstableCount(); got != 1 {
+	if got := s.UnstableCount(); got != 1 {
 		t.Fatalf("at threshold: unstableCount() = %d, want 1", got)
 	}
-	if byClass := s.unstableByClass(); byClass[MaterialAgentOverride] != 1 || len(byClass) != 1 {
+	if byClass := s.UnstableByClass(); byClass[MaterialAgentOverride] != 1 || len(byClass) != 1 {
 		t.Fatalf("at threshold: unstableByClass() = %+v, want {agent-override: 1}", byClass)
 	}
 
 	// Next pass still mismatching stays counted and does not re-trigger reached.
-	s.begin()
-	s.judge(nil)
-	if reached := s.recordMismatch(rel); reached {
+	s.Begin()
+	s.Judge(nil)
+	if reached := s.RecordMismatch(rel); reached {
 		t.Fatal("pass after threshold should not re-trigger reached")
 	}
-	if got := s.unstableCount(); got != 1 {
+	if got := s.UnstableCount(); got != 1 {
 		t.Fatalf("after threshold: unstableCount() = %d, want 1", got)
 	}
 
 	// A file counted by both judge and mismatch is counted once (no double count).
 	for i := 1; i <= materialUnstablePasses; i++ {
-		s.begin()
-		s.judge(map[string]materialScanFacts{
-			rel: {digest: strings.Repeat(string(rune('a'+i)), 64), size: int64(i)},
+		s.Begin()
+		s.Judge(map[string]materialScanFacts{
+			rel: materials.NewMaterialScanFacts(strings.Repeat(string(rune('a'+i)), 64), int64(i), time.Time{}, false),
 		})
 	}
-	if got := s.unstableCount(); got != 1 {
+	if got := s.UnstableCount(); got != 1 {
 		t.Fatalf("both unstable and mismatch for same file: unstableCount() = %d, want 1", got)
 	}
-	if byClass := s.unstableByClass(); byClass[MaterialAgentOverride] != 1 {
+	if byClass := s.UnstableByClass(); byClass[MaterialAgentOverride] != 1 {
 		t.Fatalf("both unstable and mismatch: unstableByClass() = %+v, want 1", byClass)
 	}
 
 	// Clear both -> count drops to 0 and restarts from 1 on next mismatch.
-	s.begin()
-	s.judge(nil)
-	s.clearMismatches()
-	if got := s.unstableCount(); got != 0 {
+	s.Begin()
+	s.Judge(nil)
+	s.ClearMismatches()
+	if got := s.UnstableCount(); got != 0 {
 		t.Fatalf("after clear: unstableCount() = %d, want 0", got)
 	}
-	if byClass := s.unstableByClass(); len(byClass) != 0 {
+	if byClass := s.UnstableByClass(); len(byClass) != 0 {
 		t.Fatalf("after clear: unstableByClass() = %+v, want empty", byClass)
 	}
-	s.begin()
-	if reached := s.recordMismatch(rel); reached || s.unstableCount() != 0 {
-		t.Fatalf("first mismatch after clear should restart at 1: reached=%t count=%d", reached, s.unstableCount())
+	s.Begin()
+	if reached := s.RecordMismatch(rel); reached || s.UnstableCount() != 0 {
+		t.Fatalf("first mismatch after clear should restart at 1: reached=%t count=%d", reached, s.UnstableCount())
 	}
 }
 
@@ -290,7 +291,7 @@ func TestMaterialCycleSameSizeMtimeDigestMismatchBecomesUnstable(t *testing.T) {
 	}
 
 	sameFactsMismatch := func() error {
-		return &materialLocalDigestMismatch{
+		return (&materialLocalDigestMismatch{
 			Class:          MaterialAgentOverride,
 			Path:           overridePath,
 			ScanSHA256:     strings.Repeat("1", 64),
@@ -299,13 +300,12 @@ func TestMaterialCycleSameSizeMtimeDigestMismatchBecomesUnstable(t *testing.T) {
 			CurrentSHA256:  strings.Repeat("2", 64),
 			CurrentSize:    18,
 			CurrentModTime: fixedTime,
-			err:            errMaterialTransferDigestMismatch,
-		}
+		}).SetErr(errMaterialTransferDigestMismatch)
 	}
 
 	runPass := func(fail bool) error {
 		t.Helper()
-		a.materialStability.begin()
+		a.materials.Stability.Begin()
 		return a.replicateMaterialCycleWith(t.Context(), nil, 1, "self", store.ClusterIdentity{}, store.ClusterMembershipGrant{}, "", false, true, materialVeto{},
 			func(context.Context, string, *store.Store, *enrollmentBundle, uint64, string, store.ClusterIdentity, store.ClusterMembershipGrant, *materialScanStability) (store.MaterialManifestRecord, error) {
 				return store.MaterialManifestRecord{}, nil
@@ -325,7 +325,7 @@ func TestMaterialCycleSameSizeMtimeDigestMismatchBecomesUnstable(t *testing.T) {
 		if materialPassOutcomeOf(err) != passPendingRewritten || materialReplicationFailureInvalidates(err) {
 			t.Fatalf("pass %d: outcome=%s closes=%t err=%v", i, materialPassOutcomeOf(err), materialReplicationFailureInvalidates(err), err)
 		}
-		if got := a.materialStability.unstableCount(); got != 0 {
+		if got := a.materials.Stability.UnstableCount(); got != 0 {
 			t.Fatalf("pass %d: unstableCount=%d, want 0", i, got)
 		}
 	}
@@ -334,7 +334,7 @@ func TestMaterialCycleSameSizeMtimeDigestMismatchBecomesUnstable(t *testing.T) {
 	if err := runPass(false); err != nil {
 		t.Fatalf("intermediate normal pass failed: %v", err)
 	}
-	if got := a.materialStability.unstableCount(); got != 0 {
+	if got := a.materials.Stability.UnstableCount(); got != 0 {
 		t.Fatalf("after intermediate normal pass: unstableCount=%d, want 0", got)
 	}
 
@@ -343,7 +343,7 @@ func TestMaterialCycleSameSizeMtimeDigestMismatchBecomesUnstable(t *testing.T) {
 		if err := runPass(true); materialPassOutcomeOf(err) != passPendingRewritten {
 			t.Fatalf("restarted pass %d: outcome=%s err=%v", i, materialPassOutcomeOf(err), err)
 		}
-		if got := a.materialStability.unstableCount(); got != 0 {
+		if got := a.materials.Stability.UnstableCount(); got != 0 {
 			t.Fatalf("restarted pass %d: unstableCount=%d, want 0", i, got)
 		}
 	}
@@ -357,7 +357,7 @@ func TestMaterialCycleSameSizeMtimeDigestMismatchBecomesUnstable(t *testing.T) {
 	if err := runPass(true); materialPassOutcomeOf(err) != passPendingRewritten || materialReplicationFailureInvalidates(err) {
 		t.Fatalf("threshold pass: outcome=%s closes=%t err=%v", materialPassOutcomeOf(err), materialReplicationFailureInvalidates(err), err)
 	}
-	if got := a.materialStability.unstableCount(); got != 1 {
+	if got := a.materials.Stability.UnstableCount(); got != 1 {
 		t.Fatalf("at threshold: unstableCount=%d, want 1", got)
 	}
 	obs := a.memberMaterialsObservation(time.Now().UTC())
@@ -383,7 +383,7 @@ func TestMaterialCycleSameSizeMtimeDigestMismatchBecomesUnstable(t *testing.T) {
 	if err := runPass(false); err != nil {
 		t.Fatalf("recovery pass failed: %v", err)
 	}
-	if got := a.materialStability.unstableCount(); got != 0 {
+	if got := a.materials.Stability.UnstableCount(); got != 0 {
 		t.Fatalf("after recovery: unstableCount=%d, want 0", got)
 	}
 	if obs := a.memberMaterialsObservation(time.Now().UTC()); obs != nil {
@@ -408,36 +408,36 @@ func TestMaterialScanStabilityMultiFileMismatchPreservesUnrelatedStreaks(t *test
 	const fileA = "dl/a-override"
 	const fileB = "dl/b-override"
 
-	s.begin()
-	if s.recordMismatch(fileA) {
+	s.Begin()
+	if s.RecordMismatch(fileA) {
 		t.Fatal("pass 1: fileA reached unstable too early")
 	}
-	s.begin()
+	s.Begin()
 	// fileB fails on pass 2; fileA's streak of 1 must survive untouched.
-	if s.recordMismatch(fileB) {
+	if s.RecordMismatch(fileB) {
 		t.Fatal("pass 2: fileB reached unstable too early")
 	}
-	s.begin()
-	if s.recordMismatch(fileA) {
+	s.Begin()
+	if s.RecordMismatch(fileA) {
 		t.Fatal("pass 3: fileA should be at 2, not reached")
 	}
-	s.begin()
+	s.Begin()
 	// Pass 4: fileA reaches 3 (materialUnstablePasses), while fileB stays at 1.
-	if !s.recordMismatch(fileA) || s.unstableCount() != 1 {
-		t.Fatalf("pass 4: fileA should reach unstable (count=%d)", s.unstableCount())
+	if !s.RecordMismatch(fileA) || s.UnstableCount() != 1 {
+		t.Fatalf("pass 4: fileA should reach unstable (count=%d)", s.UnstableCount())
 	}
 
 	// Pass 5: fileA copies cleanly (cleared individually), fileB mismatches -> 2.
-	s.begin()
-	s.clearMismatchPath(fileA)
-	if s.recordMismatch(fileB) || s.unstableCount() != 0 {
-		t.Fatalf("pass 5: fileA cleared and fileB at 2 should leave unstableCount=0, got %d", s.unstableCount())
+	s.Begin()
+	s.ClearMismatchPath(fileA)
+	if s.RecordMismatch(fileB) || s.UnstableCount() != 0 {
+		t.Fatalf("pass 5: fileA cleared and fileB at 2 should leave unstableCount=0, got %d", s.UnstableCount())
 	}
 
 	// Pass 6: fileB reaches 3 (proving its earlier passes were preserved).
-	s.begin()
-	if !s.recordMismatch(fileB) || s.unstableCount() != 1 {
-		t.Fatalf("pass 6: fileB should reach unstable (count=%d)", s.unstableCount())
+	s.Begin()
+	if !s.RecordMismatch(fileB) || s.UnstableCount() != 1 {
+		t.Fatalf("pass 6: fileB should reach unstable (count=%d)", s.UnstableCount())
 	}
 }
 
@@ -472,7 +472,7 @@ func TestMaterialCycleClearsMismatchOnCleanLocalCopyEvenWhenPeerFails(t *testing
 
 	run := func(fn func(context.Context) error) error {
 		t.Helper()
-		a.materialStability.begin()
+		a.materials.Stability.Begin()
 		return a.replicateMaterialCycleWith(t.Context(), nil, 1, "self", store.ClusterIdentity{}, store.ClusterMembershipGrant{}, "", false, true, materialVeto{},
 			func(context.Context, string, *store.Store, *enrollmentBundle, uint64, string, store.ClusterIdentity, store.ClusterMembershipGrant, *materialScanStability) (store.MaterialManifestRecord, error) {
 				return store.MaterialManifestRecord{}, nil
@@ -483,18 +483,17 @@ func TestMaterialCycleClearsMismatchOnCleanLocalCopyEvenWhenPeerFails(t *testing
 		)
 	}
 
-	mismatchErr := &materialLocalDigestMismatch{
+	mismatchErr := (&materialLocalDigestMismatch{
 		Class: MaterialAgentOverride, Path: overridePath,
 		ScanSHA256: strings.Repeat("1", 64), ScanSize: 18, ScanModTime: fixedTime,
 		CurrentSHA256: strings.Repeat("2", 64), CurrentSize: 18, CurrentModTime: fixedTime,
-		err: errMaterialTransferDigestMismatch,
-	}
+	}).SetErr(errMaterialTransferDigestMismatch)
 	for range materialUnstablePasses {
 		if err := run(func(context.Context) error { return mismatchErr }); materialPassOutcomeOf(err) != passPendingRewritten {
 			t.Fatalf("unexpected mismatch pass err: %v", err)
 		}
 	}
-	if got := a.materialStability.unstableCount(); got != 1 {
+	if got := a.materials.Stability.UnstableCount(); got != 1 {
 		t.Fatalf("at threshold: unstableCount=%d, want 1", got)
 	}
 
@@ -502,7 +501,7 @@ func TestMaterialCycleClearsMismatchOnCleanLocalCopyEvenWhenPeerFails(t *testing
 	if err := run(func(context.Context) error { return errors.New("leader temporarily unavailable") }); err == nil {
 		t.Fatal("expected pre-copy error")
 	}
-	if got := a.materialStability.unstableCount(); got != 1 {
+	if got := a.materials.Stability.UnstableCount(); got != 1 {
 		t.Fatalf("pre-copy abort cleared unstableCount: got %d, want 1", got)
 	}
 
@@ -514,7 +513,7 @@ func TestMaterialCycleClearsMismatchOnCleanLocalCopyEvenWhenPeerFails(t *testing
 	}); !errors.Is(err, store.ErrMaterialManifestNoMajority) {
 		t.Fatalf("expected peer majority error, got %v", err)
 	}
-	if got := a.materialStability.unstableCount(); got != 0 {
+	if got := a.materials.Stability.UnstableCount(); got != 0 {
 		t.Fatalf("after clean local copy + peer failure: unstableCount=%d, want 0", got)
 	}
 	var recovered int
@@ -534,26 +533,22 @@ func TestMaterialRestartConfirmedClearsMismatchAndPeerNotReceived(t *testing.T) 
 	var logBuf bytes.Buffer
 	a := &App{log: newCapturedAllLevelJSONLogger(&logBuf)}
 	digest := strings.Repeat("c", 64)
-	refusalErr := &materialReceiverStatus{
-		status: 503,
-		text:   "material manifest has not been received",
-		code:   messages.ErrorMaterialManifestNotReceived,
-	}
+	refusalErr := materials.NewReceiverStatusFull(503, "material manifest has not been received", messages.ErrorMaterialManifestNotReceived, false)
 	for range materialUnstablePasses {
-		a.materialStability.begin()
-		a.materialStability.recordMismatch("dl/tiny-agent")
-		a.materialPeerNotReceived.observeRefusal(2, digest, refusalErr, a.log)
+		a.materials.Stability.Begin()
+		a.materials.Stability.RecordMismatch("dl/tiny-agent")
+		a.materials.PeerNotReceived.ObserveRefusal(2, digest, refusalErr, a.log)
 	}
-	a.materialUnstableObserved(time.Now().UTC(), a.materialStability.unstableCount())
-	if a.materialStability.unstableCount() != 1 || a.materialPeerNotReceived.count() != 1 {
+	a.materialUnstableObserved(time.Now().UTC(), a.materials.Stability.UnstableCount())
+	if a.materials.Stability.UnstableCount() != 1 || a.materials.PeerNotReceived.Count() != 1 {
 		t.Fatalf("precondition: unstable=%d peerStuck=%d, want 1 and 1",
-			a.materialStability.unstableCount(), a.materialPeerNotReceived.count())
+			a.materials.Stability.UnstableCount(), a.materials.PeerNotReceived.Count())
 	}
 
 	a.materialRestartConfirmed([]store.ClusterTransportMember{{ID: 1}, {ID: 2}}, 1, digest)
-	if a.materialStability.unstableCount() != 0 || a.materialPeerNotReceived.count() != 0 {
+	if a.materials.Stability.UnstableCount() != 0 || a.materials.PeerNotReceived.Count() != 0 {
 		t.Fatalf("after materialRestartConfirmed: unstable=%d peerStuck=%d, want 0 and 0",
-			a.materialStability.unstableCount(), a.materialPeerNotReceived.count())
+			a.materials.Stability.UnstableCount(), a.materials.PeerNotReceived.Count())
 	}
 	var stableInfo, peerInfo int
 	for _, rec := range parseCapturedMaterialLogs(t, &logBuf) {

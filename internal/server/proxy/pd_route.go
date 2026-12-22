@@ -10,7 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/internal/server/planning"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 )
 
 // pdRoute is a PD deployment's routing state in one snapshot: its mode, its
@@ -30,7 +30,7 @@ type pdRoute struct {
 // deployment. A PD placement the gateway cannot read, or whose mode it does
 // not know, is an error: routing its instances as ordinary replicas would
 // send requests to prefill instances as if they could answer them.
-func pdRouteFor(dep *store.Deployment) (*pdRoute, error) {
+func pdRouteFor(dep *plane.Deployment) (*pdRoute, error) {
 	if dep == nil {
 		return nil, nil
 	}
@@ -61,31 +61,55 @@ func (r *pdRoute) wantsPrefill() bool {
 
 // noteAsleep records a running instance left out of routing because it
 // sleeps.
-func (r *pdRoute) noteAsleep(inst *store.Instance) {
+func (r *pdRoute) noteAsleep(inst *plane.Instance) {
 	if inst.Role == pdmode.RolePrefill {
 		r.asleepPrefill++
 	}
+}
+
+// toPlanningUnitViews hands the deployment's rows to the placement rules.
+func toPlanningUnitViews(insts []plane.Instance) []planning.UnitInstanceView {
+	out := make([]planning.UnitInstanceView, len(insts))
+	for i, in := range insts {
+		out[i] = planning.UnitInstanceView{
+			ID:               in.ID,
+			UUID:             in.UUID,
+			NodeID:           in.NodeID,
+			State:            in.State,
+			Headless:         in.Headless,
+			Role:             in.Role,
+			NNodes:           in.NNodes,
+			NodeRank:         in.NodeRank,
+			DistGroup:        in.DistGroup,
+			DistAttempt:      in.DistAttempt,
+			GPUIndexes:       in.GPUIndexes,
+			ScheduleExpl:     in.ScheduleExpl,
+			DesiredStateJSON: in.DesiredStateJSON,
+			Message:          in.Message,
+			RuntimeFailure:   in.RuntimeFailure,
+			FailedAt:         in.FailedAt,
+			CreatedAt:        in.CreatedAt,
+			UpdatedAt:        in.UpdatedAt,
+		}
+	}
+	return out
 }
 
 // draining returns the running instances no unit of the placement claims:
 // they finish what they hold and take nothing new while the controller
 // waits to remove them. The claim is planning.MatchUnits, the same one the
 // controller uses.
-func (r *pdRoute) draining(running []store.Instance, nodes map[uint]string) map[string]bool {
-	out := map[string]bool{}
-	for _, inst := range planning.MatchUnits(r.placement.UnitsOf(r.mode), running, nodes, "").Excess {
-		out[inst.UUID] = true
-	}
-	return out
+func (r *pdRoute) draining(running []plane.Instance, nodes map[uint]string) map[string]bool {
+	return planning.ExcessInstanceUUIDs(r.placement.UnitsOf(r.mode), toPlanningUnitViews(running), nodes)
 }
 
 // withoutUnroutable drops from the decode candidates and the prefill list
 // the draining instances and the multi-node leaders whose followers are not
 // all running, returning the decode candidates that may take new work.
 // instances holds the deployment's running instances, followers included.
-func (r *pdRoute) withoutUnroutable(decode []candidate, instances []store.Instance, nodes map[uint]string) []candidate {
+func (r *pdRoute) withoutUnroutable(decode []candidate, instances []plane.Instance, nodes map[uint]string) []candidate {
 	drop := r.draining(instances, nodes)
-	for uuid := range planning.GroupsIncomplete(instances) {
+	for uuid := range groupsIncomplete(instances) {
 		drop[uuid] = true
 	}
 	if len(drop) == 0 {
@@ -132,25 +156,14 @@ func (r *pdRoute) serving(draining map[string]bool) bool {
 // answers "not ready" for a unit the controller has already given up; under
 // one that raises it the gateway answers that the unit gave up at
 // UnitAttempts failures while the controller still retries.
-func (r *pdRoute) decodeGaveUp(instances []store.Instance, nodes map[uint]string) bool {
-	match, _ := planning.MatchUnits(r.placement.UnitsOf(r.mode), instances, nodes, "").KeptAttempts(instances)
-	units := 0
-	for _, slot := range match.Slots {
-		if slot.Unit.Role != pdmode.RoleDecode {
-			continue
-		}
-		units++
-		if slot.Inst != nil || !planning.AttemptsExhausted(match.Failed[slot.Key], planning.UnitAttempts) {
-			return false
-		}
-	}
-	return units > 0
+func (r *pdRoute) decodeGaveUp(instances []plane.Instance, nodes map[uint]string) bool {
+	return planning.RoleAttemptsExhausted(r.placement.UnitsOf(r.mode), pdmode.RoleDecode, toPlanningUnitViews(instances), nodes)
 }
 
 // admit files a ready instance under its role: decode instances are returned
 // for the ordinary candidate list, prefill ones kept here. An instance without
 // a role of this mode serves neither.
-func (r *pdRoute) admit(inst *store.Instance, c candidate) (candidate, bool) {
+func (r *pdRoute) admit(inst *plane.Instance, c candidate) (candidate, bool) {
 	switch inst.Role {
 	case pdmode.RoleDecode:
 		return c, true

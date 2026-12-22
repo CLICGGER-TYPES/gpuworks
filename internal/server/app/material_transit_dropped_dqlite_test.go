@@ -80,7 +80,7 @@ func TestNativeAMemberThatDroppedAPushedTransitDoesNotCloseItsSource(t *testing.
 		if err := f.stores[1].ForgetLocalMaterialCopies(r.Context(), f.databases[1].ID, []string{digest}); err != nil {
 			t.Errorf("forgetting member 1's index row of the pushed manifest: %v", err)
 		}
-		if err := os.Remove(filepath.Join(f.receivers[1].root, digest[:2], digest)); err != nil {
+		if err := os.Remove(filepath.Join(f.receivers[1].Root(), digest[:2], digest)); err != nil {
 			t.Errorf("removing member 1's copy of the pushed manifest: %v", err)
 		}
 		dropped.Store(true)
@@ -109,7 +109,7 @@ func TestNativeAMemberThatDroppedAPushedTransitDoesNotCloseItsSource(t *testing.
 	if pointer() == before {
 		t.Fatal("the new manifest was never published")
 	}
-	if _, err := os.Lstat(filepath.Join(f.receivers[1].root, pointer()[:2], pointer())); err != nil {
+	if _, err := os.Lstat(filepath.Join(f.receivers[1].Root(), pointer()[:2], pointer())); err != nil {
 		t.Fatalf("member 1 holds no copy of the new manifest after the next pass: %v", err)
 	}
 }
@@ -136,7 +136,7 @@ func TestNativeAPeerThatLostAnAcknowledgedManifestIsPendingAtBothTicks(t *testin
 	if ok, err := f.stores[0].HasMaterialRemoteReceipt(ctx, digest, f.databases[1].ID, bytes); err != nil || !ok {
 		t.Fatalf("member 0 holds no receipt of member 1 for its manifest: %v %v", ok, err)
 	}
-	copyOf := filepath.Join(f.receivers[1].root, digest[:2], digest)
+	copyOf := filepath.Join(f.receivers[1].Root(), digest[:2], digest)
 	drop := func() {
 		t.Helper()
 		if err := f.stores[1].ForgetLocalMaterialCopies(ctx, f.databases[1].ID, []string{digest}); err != nil {
@@ -222,14 +222,8 @@ func TestNativeAMemberThatRestartsMidPassRefusesAnEntryUploadAsPending(t *testin
 		if index != 1 || r.Method != http.MethodPost || r.URL.Path != materialReplicaPath+"/"+entry || restarted.Load() {
 			return false
 		}
-		holders := f.receivers[1].holders
-		holders.mu.Lock()
-		var manifests []string
-		for _, transit := range holders.transit {
-			manifests = append(manifests, transit.manifest)
-		}
-		holders.transit = nil
-		holders.mu.Unlock()
+		holders := f.receivers[1].Holders()
+		manifests := holders.ClearTransitManifests()
 		for _, digest := range manifests {
 			if digest == before {
 				continue
@@ -237,7 +231,7 @@ func TestNativeAMemberThatRestartsMidPassRefusesAnEntryUploadAsPending(t *testin
 			if err := f.stores[1].ForgetLocalMaterialCopies(r.Context(), f.databases[1].ID, []string{digest}); err != nil {
 				t.Errorf("forgetting member 1's index row of the pushed manifest: %v", err)
 			}
-			if err := os.Remove(filepath.Join(f.receivers[1].root, digest[:2], digest)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := os.Remove(filepath.Join(f.receivers[1].Root(), digest[:2], digest)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("removing member 1's copy of the pushed manifest: %v", err)
 			}
 		}
@@ -245,11 +239,7 @@ func TestNativeAMemberThatRestartsMidPassRefusesAnEntryUploadAsPending(t *testin
 		// before the restart; clearing them after removing the dropped copy
 		// prevents admitsPublishedEntry from serving a stale pre-restart
 		// parse when member 2 happened to publish the new manifest first.
-		holders.mu.Lock()
-		holders.manifests = nil
-		holders.misses = nil
-		holders.recent = nil
-		holders.mu.Unlock()
+		holders.ClearCaches()
 		restarted.Store(true)
 		return false
 	}
@@ -269,7 +259,7 @@ func TestNativeAMemberThatRestartsMidPassRefusesAnEntryUploadAsPending(t *testin
 	if err != nil {
 		t.Fatalf("the source's pass after member 1 restarted before the upload: %v (outcome %q, closes %v), want member 1 pending", err, materialPassOutcomeOf(err), materialReplicationFailureInvalidates(err))
 	}
-	if _, err := os.Lstat(filepath.Join(f.receivers[1].root, entry[:2], entry)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(filepath.Join(f.receivers[1].Root(), entry[:2], entry)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("member 1 after it refused the upload: %v, want no copy of the new agent override", err)
 	}
 
@@ -282,7 +272,7 @@ func TestNativeAMemberThatRestartsMidPassRefusesAnEntryUploadAsPending(t *testin
 		t.Fatal("the new manifest was never published")
 	}
 	for _, digest := range []string{after, entry} {
-		if _, err := os.Lstat(filepath.Join(f.receivers[1].root, digest[:2], digest)); err != nil {
+		if _, err := os.Lstat(filepath.Join(f.receivers[1].Root(), digest[:2], digest)); err != nil {
 			t.Fatalf("member 1 holds no copy of %s after the next pass: %v", digest, err)
 		}
 	}

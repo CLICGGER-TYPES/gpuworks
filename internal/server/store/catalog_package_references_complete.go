@@ -5,28 +5,18 @@ package store
 import (
 	"context"
 	"slices"
+
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
 // CatalogPackageReferences is every catalog package a cluster member must
 // hold, read from one bounded database snapshot, and the rows whose
 // reference cannot be read.
-type CatalogPackageReferences struct {
-	// Digests lists the packages, lowercase, sorted, without repeats.
-	Digests []string
-	// Unreadable lists the rows whose package reference is not valid JSON
-	// or not a SHA-256, in the order of the four tables, then by id. Such a
-	// row is the same on every member: the material code skips it and
-	// reports it, it closes no member (ADR 0095 decision 12). None of its
-	// digests is in Digests, not even a valid one beside the bad one.
-	Unreadable []CatalogPackageReferenceRow
-}
+type CatalogPackageReferences = materialmodel.CatalogPackageReferences
 
 // CatalogPackageReferenceRow names one row by its kind ("inference model",
 // "inference spec", "deployment" or "instance") and id; never by its value.
-type CatalogPackageReferenceRow struct {
-	Kind string
-	ID   uint
-}
+type CatalogPackageReferenceRow = materialmodel.CatalogPackageReferenceRow
 
 // CompleteCatalogPackageReferences reads the catalog packages a cluster
 // member must hold in bounded indexed keyset pages under ctx. Unlike

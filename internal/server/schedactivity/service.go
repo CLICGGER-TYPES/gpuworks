@@ -9,7 +9,12 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/rollup"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/schedactivity/activitymodel"
+)
+
+type (
+	Store     = activitymodel.Store
+	Retention = activitymodel.Retention
 )
 
 // MaxBuckets is about the most buckets a range is split into.
@@ -25,13 +30,13 @@ var steps = []time.Duration{
 // older, the replicated main database (api.SchedulingActivity).
 type Service struct {
 	Tracker *Tracker
-	Store   *store.Store
+	Store   Store
 	// WriteStore is the term-scoped store used for leader-only scheduling
 	// replay and writes; nil falls back to Store.
-	WriteStore *store.Store
+	WriteStore Store
 	// Retention is the data retention setting in effect; nil answers from
 	// memory alone.
-	Retention func() store.DataRetention
+	Retention func() Retention
 	Now       func() time.Time
 
 	// recomputingBefore is the exclusive upper bound (Unix ms) of hours
@@ -47,7 +52,7 @@ type Service struct {
 
 func (s *Service) hasStored() bool { return s.Store != nil && s.Retention != nil }
 
-func (s *Service) writeStore() *store.Store {
+func (s *Service) writeStore() Store {
 	if s.WriteStore != nil {
 		return s.WriteStore
 	}
@@ -161,12 +166,12 @@ func (s *Service) planRange(from, to time.Time, step time.Duration, c coverage) 
 func (s *Service) Activity(ctx context.Context, from, to time.Time, step time.Duration, topN int) (dto.SchedulingActivity, error) {
 	c := s.coverage(s.Now())
 	p := s.planRange(from, to, step, c)
-	reasons := store.ActivityReasons()
+	reasons := activitymodel.ActivityReasons()
 	counts := make([][]int64, p.n)
 	for i := range counts {
 		counts[i] = make([]int64, len(reasons))
 	}
-	cards := map[store.EventCard]int64{}
+	cards := map[activitymodel.EventCard]int64{}
 	s.Tracker.AddReasons(p.memFrom, p.to, p.align, p.step, counts)
 	s.Tracker.AddCards(p.memFrom, p.to, cards)
 	if err := s.addStored(ctx, p, c.loc, counts, cards); err != nil {
@@ -204,18 +209,18 @@ func (s *Service) Activity(ctx context.Context, from, to time.Time, step time.Du
 
 // addStored adds the hour and day rows of the part of the range before the
 // memory.
-func (s *Service) addStored(ctx context.Context, p plan, loc *time.Location, counts [][]int64, cards map[store.EventCard]int64) error {
+func (s *Service) addStored(ctx context.Context, p plan, loc *time.Location, counts [][]int64, cards map[activitymodel.EventCard]int64) error {
 	if !s.hasStored() {
 		return nil
 	}
 	add := func(at int64, reason string, n int64) {
-		r := store.ActivityReasonIndex(store.ActivityReason(reason))
+		r := activitymodel.ActivityReasonIndex(activitymodel.ActivityReason(reason))
 		if i := (at - p.align) / p.step; r >= 0 && i >= 0 && int(i) < len(counts) {
 			counts[i][r] += n
 		}
 	}
 	if p.hoursFrom < p.memFrom {
-		r := store.StatsRange{From: p.hoursFrom, To: p.memFrom}
+		r := activitymodel.StatsRange{From: p.hoursFrom, To: p.memFrom}
 		rows, err := s.Store.SchedulingReasons(ctx, r)
 		if err != nil {
 			return err
@@ -228,7 +233,7 @@ func (s *Service) addStored(ctx context.Context, p plan, loc *time.Location, cou
 		}
 	}
 	if p.daysFrom < p.hoursFrom {
-		r := store.StatsRange{Daily: true, From: int64(rollup.DayOf(time.UnixMilli(p.daysFrom), loc)), To: int64(rollup.DayOf(time.UnixMilli(p.hoursFrom), loc))}
+		r := activitymodel.StatsRange{Daily: true, From: int64(rollup.DayOf(time.UnixMilli(p.daysFrom), loc)), To: int64(rollup.DayOf(time.UnixMilli(p.hoursFrom), loc))}
 		rows, err := s.Store.SchedulingReasons(ctx, r)
 		if err != nil {
 			return err
@@ -244,19 +249,19 @@ func (s *Service) addStored(ctx context.Context, p plan, loc *time.Location, cou
 	return nil
 }
 
-func addCards(ctx context.Context, st *store.Store, r store.StatsRange, into map[store.EventCard]int64) error {
+func addCards(ctx context.Context, st Store, r activitymodel.StatsRange, into map[activitymodel.EventCard]int64) error {
 	rows, err := st.SchedulingCards(ctx, r)
 	if err != nil {
 		return err
 	}
 	for _, c := range rows {
-		into[store.EventCard{NodeUUID: c.NodeUUID, GPU: c.GPU}] += c.Switches
+		into[activitymodel.EventCard{NodeUUID: c.NodeUUID, GPU: c.GPU}] += c.Switches
 	}
 	return nil
 }
 
 // topCards are the n cards with the most switches, named.
-func (s *Service) topCards(cards map[store.EventCard]int64, n int) ([]dto.ActivityCard, error) {
+func (s *Service) topCards(cards map[activitymodel.EventCard]int64, n int) ([]dto.ActivityCard, error) {
 	list := make([]dto.ActivityCard, 0, len(cards))
 	for c, switches := range cards {
 		if switches > 0 {
@@ -282,25 +287,25 @@ func (s *Service) topCards(cards map[store.EventCard]int64, n int) ([]dto.Activi
 	for _, c := range list {
 		uuids = append(uuids, c.NodeUUID)
 	}
-	names, _, err := s.Store.EventNodeRefs(uuids, nil)
+	names, err := s.Store.NodeDisplayNames(uuids)
 	if err != nil {
 		return nil, err
 	}
 	for i := range list {
-		list[i].Node = names[list[i].NodeUUID].Name
+		list[i].Node = names[list[i].NodeUUID]
 	}
 	return list, nil
 }
 
-// Deployments is each deployment's figures over [from, to) from the memory
-// (store.DeploymentActivity); want, when not nil, limits it to some.
-func (s *Service) Deployments(from, to time.Time, want map[uint]bool) map[uint]store.DeploymentActivity {
+// Deployments is each deployment's figures over [from, to) from the memory;
+// want, when not nil, limits it to some.
+func (s *Service) Deployments(from, to time.Time, want map[uint]bool) map[uint]activitymodel.DeploymentActivity {
 	return s.Tracker.Deployments(from, to, want)
 }
 
 // DeploymentsOnNodes is each deployment's yields, yields to it and wakes over
 // [from, to) on the named nodes, from the memory; want, when not nil, limits
 // it to some.
-func (s *Service) DeploymentsOnNodes(nodes []string, from, to time.Time, want map[uint]bool) map[uint]store.ResidencySwitches {
+func (s *Service) DeploymentsOnNodes(nodes []string, from, to time.Time, want map[uint]bool) map[uint]activitymodel.ResidencySwitches {
 	return s.Tracker.DeploymentsOnNodes(nodes, from, to, want)
 }

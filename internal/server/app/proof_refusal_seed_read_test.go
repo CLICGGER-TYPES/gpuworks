@@ -74,12 +74,12 @@ func TestSeedAdmissionReadWithoutAnAnswerKeepsTheSeedOpen(t *testing.T) {
 		var answer error
 		eligibility := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return answer == nil, answer }, time.Second)
 		t.Cleanup(eligibility.Stop)
-		if _, reason, _ := eligibility.eligibleForResult(0); reason != "proof_missing" {
+		if _, reason, _ := eligibility.EligibleForResult(0); reason != "proof_missing" {
 			t.Fatalf("a member without a proof answers %q", reason)
 		}
 		answer = tc.refusal
 		eligibility.Reprove(t.Context())
-		if open, reason, _ := eligibility.eligibleForResult(0); open || reason != tc.code || refusalCodeOf(reason) != tc.code {
+		if open, reason, _ := eligibility.EligibleForResult(0); open || reason != tc.code || refusalCodeOf(reason) != tc.code {
 			t.Fatalf("after %v the member answers open=%t %q, want %q", tc.refusal, open, reason, tc.code)
 		}
 		answer = nil
@@ -87,7 +87,7 @@ func TestSeedAdmissionReadWithoutAnAnswerKeepsTheSeedOpen(t *testing.T) {
 			t.Fatalf("a proof after the refusal: %t %v", ready, err)
 		}
 		eligibility.Invalidate(closeMaterialPass)
-		if _, reason, _ := eligibility.eligibleForResult(0); reason != "proof_missing" {
+		if _, reason, _ := eligibility.EligibleForResult(0); reason != "proof_missing" {
 			t.Fatalf("after a successful proof and an invalidation the member answers %q", reason)
 		}
 	}

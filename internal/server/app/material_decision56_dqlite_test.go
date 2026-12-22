@@ -24,6 +24,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/benchexec"
 	"gpuworks.ai/gpuworks/internal/server/enrollment"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/materialsync"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -53,7 +54,7 @@ func TestNativePermanentlyMissingTokenizerFailsRunWithCodedErrorWhileClusterKeep
 	member1.log = slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	member1.enrollment = &enrollmentServer{materialReceiver: b.receivers[1]}
 	member1.ha = &memberRuntime{bundle: b.bundles[1]}
-	member1.currentMaterialCompletion().setInterval(20 * time.Millisecond)
+	member1.currentMaterialCompletion().SetInterval(20 * time.Millisecond)
 
 	// Follower member 2 writes and keeps a managed benchmark tokenizer, then
 	// creates a benchmark run row referencing it.
@@ -68,7 +69,7 @@ func TestNativePermanentlyMissingTokenizerFailsRunWithCodedErrorWhileClusterKeep
 	if err := os.WriteFile(tokPath2, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m2Materials := memberdata.NewMaterials(clusterMaterialHolder{a: member2, bundle: b.bundles[2]})
+	m2Materials := memberdata.NewMaterials(clusterMaterialHolder{S: (member2).matSvc(), Bundle: b.bundles[2].materialBundle()})
 	if _, err := m2Materials.Keep(ctx, memberdata.ClassBenchmarkInput, memberdata.Content{
 		Path: tokPath2, Name: file, SHA256: digest, Size: int64(len(raw)),
 	}); err != nil {
@@ -116,7 +117,7 @@ func TestNativePermanentlyMissingTokenizerFailsRunWithCodedErrorWhileClusterKeep
 		t.Fatalf("memberMaterialsObservation = %+v, want benchmark-input missing count 1", obs)
 	}
 	var prom bytes.Buffer
-	if err := member1.currentMaterialCompletion().gaps.WritePrometheusMetrics(&prom, time.Now()); err != nil {
+	if err := member1.currentMaterialCompletion().Gaps().WritePrometheusMetrics(&prom, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(prom.String(), `gpuworks_cluster_material_missing{class="benchmark-input"} 1`) ||
@@ -141,7 +142,7 @@ func TestNativePermanentlyMissingTokenizerFailsRunWithCodedErrorWhileClusterKeep
 		Fetch: func(fetchCtx context.Context, name string) ([]byte, error) {
 			fetchCalls.Add(1)
 			// Invalidate negative cache between sync intervals so each interval probes peers fresh.
-			member1.currentMaterialCompletion().fetchGuard.Invalidate(digest)
+			member1.currentMaterialCompletion().FetchGuard().Invalidate(digest)
 			return member1.fetchBenchmarkTokenizer(fetchCtx, name)
 		},
 		Sleep: func(context.Context, time.Duration) error { return nil },
@@ -191,7 +192,7 @@ func TestNativePermanentlyMissingTokenizerFailsRunWithCodedErrorWhileClusterKeep
 	if err := os.WriteFile(tokPath1, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m1Materials := memberdata.NewMaterials(clusterMaterialHolder{a: member1, bundle: b.bundles[1]})
+	m1Materials := memberdata.NewMaterials(clusterMaterialHolder{S: (member1).matSvc(), Bundle: b.bundles[1].materialBundle()})
 	if _, err := m1Materials.Keep(ctx, memberdata.ClassBenchmarkInput, memberdata.Content{
 		Path: tokPath1, Name: file, SHA256: digest, Size: int64(len(raw)),
 	}); err != nil {
@@ -232,7 +233,7 @@ func TestNativeOfflineImageStreamsDirectlyFromHolderWithoutFullDownload(t *testi
 	member1 := b.memberApp(&members, 1)
 	member1.enrollment = &enrollmentServer{materialReceiver: b.receivers[1]}
 	member1.ha = &memberRuntime{bundle: b.bundles[1]}
-	m1Materials := memberdata.NewMaterials(clusterMaterialHolder{a: member1, bundle: b.bundles[1]})
+	m1Materials := memberdata.NewMaterials(clusterMaterialHolder{S: (member1).matSvc(), Bundle: b.bundles[1].materialBundle()})
 
 	chunk1 := []byte("offline-image-chunk-one-")
 	chunk2 := []byte("offline-image-chunk-two")
@@ -246,7 +247,7 @@ func TestNativeOfflineImageStreamsDirectlyFromHolderWithoutFullDownload(t *testi
 	if err := os.WriteFile(srcPath, full, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m0Materials := memberdata.NewMaterials(clusterMaterialHolder{a: member0, bundle: b.bundles[0]})
+	m0Materials := memberdata.NewMaterials(clusterMaterialHolder{S: (member0).matSvc(), Bundle: b.bundles[0].materialBundle()})
 	if _, err := m0Materials.Keep(ctx, memberdata.ClassOfflineImage, memberdata.Content{
 		Path: srcPath, Name: digest + ".tar", SHA256: digest, Size: int64(len(full)),
 	}); err != nil {
@@ -394,14 +395,14 @@ func TestStatusMaterialsAndClusterObservationDoNotChangeVerdicts(t *testing.T) {
 	// Handler serves literal JSON wire format.
 	a := &App{}
 	now := time.Now()
-	a.currentMaterialCompletion().gaps.Observe(now.Add(-90*time.Second), []materialsync.GapObservation{
+	a.currentMaterialCompletion().Gaps().Observe(now.Add(-90*time.Second), []materialsync.GapObservation{
 		{Class: memberdata.ClassBenchmarkInput, Path: "tok.json", Key: "k1"},
 	})
 	stab := a.currentMaterialStability()
 	for i := 1; i <= materialUnstablePasses; i++ {
-		stab.begin()
-		stab.judge(map[string]materialScanFacts{
-			"master.key": {digest: strings.Repeat(string(rune('0'+i)), 64), size: int64(i)},
+		stab.Begin()
+		stab.Judge(map[string]materialScanFacts{
+			"master.key": materials.NewMaterialScanFacts(strings.Repeat(string(rune('0'+i)), 64), int64(i), time.Time{}, false),
 		})
 	}
 	report := a.memberMaterialsObservation(now)
@@ -555,7 +556,7 @@ func TestCompletionCoalescesThroughFetchGuardAndInvalidatesNegativeCache(t *test
 	if err := os.WriteFile(srcPath, logo, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m0Materials := memberdata.NewMaterials(clusterMaterialHolder{a: member0, bundle: b.bundles[0]})
+	m0Materials := memberdata.NewMaterials(clusterMaterialHolder{S: (member0).matSvc(), Bundle: b.bundles[0].materialBundle()})
 	if _, err := m0Materials.Keep(ctx, memberdata.ClassModelLogo, memberdata.Content{
 		Path: srcPath, Name: digest + ".png", SHA256: digest, Size: int64(len(logo)),
 	}); err != nil {
@@ -585,7 +586,7 @@ func TestCompletionCoalescesThroughFetchGuardAndInvalidatesNegativeCache(t *test
 
 	comp := member1.currentMaterialCompletion()
 	onDemandOut := filepath.Join(t.TempDir(), "logo.png")
-	m1Materials := memberdata.NewMaterials(clusterMaterialHolder{a: member1, bundle: b.bundles[1]})
+	m1Materials := memberdata.NewMaterials(clusterMaterialHolder{S: (member1).matSvc(), Bundle: b.bundles[1].materialBundle()})
 	errOnDemand := make(chan error, 1)
 	go func() {
 		errOnDemand <- m1Materials.Fetch(ctx, memberdata.Ref{Class: memberdata.ClassModelLogo, Name: digest + ".png", SHA256: digest}, onDemandOut)
@@ -615,9 +616,9 @@ func TestCompletionCoalescesThroughFetchGuardAndInvalidatesNegativeCache(t *test
 	}
 
 	// Verify Invalidate clears stale negative cache entries for this digest.
-	comp.fetchGuard.RecordFailure("file:"+digest, &memberdata.NotHeldError{Tried: 1})
-	comp.fetchGuard.Invalidate(digest)
-	if _, hit := comp.fetchGuard.CachedFailure("file:" + digest); hit {
+	comp.FetchGuard().RecordFailure("file:"+digest, &memberdata.NotHeldError{Tried: 1})
+	comp.FetchGuard().Invalidate(digest)
+	if _, hit := comp.FetchGuard().CachedFailure("file:" + digest); hit {
 		t.Fatal("expected Invalidate to clear negative cache entry")
 	}
 }

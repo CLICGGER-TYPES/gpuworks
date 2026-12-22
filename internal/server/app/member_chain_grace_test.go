@@ -38,8 +38,8 @@ func (m *chainMember) holdGrace(t *testing.T, st *store.Store, log *slog.Logger)
 	if err := closed.retainClosedBusiness(generation); err != nil {
 		t.Fatal(err)
 	}
-	m.proof.setOnInvalidated(closed.closeBusinessAdmission)
-	m.proof.setOnOutcome(closed.proofOutcome)
+	m.proof.SetOnInvalidated(closed.closeBusinessAdmission)
+	m.proof.SetOnOutcome(closed.proofOutcome)
 	m.gate.grace = &closed.proofGrace
 	m.runtime.grace = &closed.proofGrace
 	m.closed = closed

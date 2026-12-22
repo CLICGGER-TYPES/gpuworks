@@ -77,7 +77,7 @@ func TestRouteTableBuildKeepsOnlyReadyServingCandidates(t *testing.T) {
 	}
 	r := newRouteTable(storeplane.New(st), storeNetworks(st), readinessTestHub{online: map[string]bool{node.UUID: true}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	defer r.close()
-	rows, ok := r.snapshot(store.DefaultTenantID, "model")
+	rows, ok := r.snapshot(plane.DefaultTenantID, "model")
 	if !ok || len(rows) != 1 || len(rows[0].candidates) != 1 || rows[0].candidates[0].instanceUUID != "ready" {
 		t.Fatalf("route snapshot=%+v, want one ready candidate", rows)
 	}

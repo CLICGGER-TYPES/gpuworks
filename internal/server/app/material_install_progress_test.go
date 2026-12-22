@@ -39,14 +39,14 @@ func TestMaterialInstallationCompletedFileProgress(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			dataDir, receiver, manifest, files, digest := receivedTrustRootFixture(t)
 			requests := newMaterialRequestTracker()
-			t.Cleanup(requests.closeAdmissions)
+			t.Cleanup(requests.CloseAdmissions)
 			var completed, received atomic.Int32
 			var installErr error
 			done := make(chan struct{})
 			moved := dataDir + "-original"
 			t.Cleanup(func() { _ = os.RemoveAll(moved) })
 			const idle, deadline = 30 * time.Second, time.Minute
-			client, origin := materialManifestProgressPeerIdle(t, idle, requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+			client, origin := materialManifestProgressPeerIdle(t, idle, requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 				defer close(done)
 				ctx, cancel := context.WithCancel(r.Context())
 				defer cancel()
@@ -71,7 +71,7 @@ func TestMaterialInstallationCompletedFileProgress(t *testing.T) {
 						case "cancel":
 							cancel()
 						case "owner-close":
-							requests.closeAdmissions()
+							requests.CloseAdmissions()
 						case "write-failure":
 							return errors.New("progress write stopped")
 						case "data-root-replaced":
@@ -181,7 +181,7 @@ func TestMaterialInstalledProgressStillRechecksBytes(t *testing.T) {
 						// Alter a later consumer while the proof is in progress; no caching
 						// may replace the next byte read.
 						f := manifest.Files[len(manifest.Files)-1]
-						return os.WriteFile(filepath.Join(filepath.Dir(receiver.root), f.Path), []byte("bad consumer"), 0600)
+						return os.WriteFile(filepath.Join(filepath.Dir(receiver.Root()), f.Path), []byte("bad consumer"), 0600)
 					case "cancel":
 						cancel()
 					case "callback-error":
@@ -209,10 +209,10 @@ func TestMaterialManifestCompletedProgressSampling(t *testing.T) {
 				t.Fatal(err)
 			}
 			requests := newMaterialRequestTracker()
-			t.Cleanup(requests.closeAdmissions)
+			t.Cleanup(requests.CloseAdmissions)
 			var completed, frames atomic.Int32
 			done := make(chan struct{})
-			client, origin := materialManifestProgressPeer(t, requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+			client, origin := materialManifestProgressPeer(t, requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 				defer close(done)
 				ctx, cancel := context.WithCancel(r.Context())
 				defer cancel()
@@ -225,7 +225,7 @@ func TestMaterialManifestCompletedProgressSampling(t *testing.T) {
 						case "cancel-suppressed":
 							cancel()
 						case "owner-close-suppressed":
-							requests.closeAdmissions()
+							requests.CloseAdmissions()
 						case "stall":
 							<-ctx.Done()
 							return ctx.Err()
@@ -306,7 +306,7 @@ func receivedTrustRootFixture(t *testing.T) (string, *materialReceiver, material
 		if file.Class == MaterialMasterSecret {
 			body = master
 		}
-		if _, err := receiver.receive(t.Context(), file.SHA256, bytes.NewReader(body)); err != nil {
+		if _, err := receiver.Receive(t.Context(), file.SHA256, bytes.NewReader(body)); err != nil {
 			t.Fatal(err)
 		}
 	}

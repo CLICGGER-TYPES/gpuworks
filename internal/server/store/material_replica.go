@@ -16,6 +16,8 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
 // MaterialReplica is one member's durable copy of a required file digest.
@@ -208,13 +210,7 @@ func (s *Store) RecordLocalMaterialReplicaReference(ctx context.Context, digest 
 // LocalMaterialReferenceError is a file RecordLocalMaterialReplicaReferences
 // found missing or with other bytes than its digest; nothing of its batch
 // was written, and the caller may write the others without it.
-type LocalMaterialReferenceError struct {
-	Digest string
-}
-
-func (e *LocalMaterialReferenceError) Error() string {
-	return "local material reference is missing or differs"
-}
+type LocalMaterialReferenceError = materialmodel.LocalMaterialReferenceError
 
 // RecordLocalMaterialReplicaReferences indexes one member's already durable
 // content-addressed files in one serving-phase transaction. Every file is

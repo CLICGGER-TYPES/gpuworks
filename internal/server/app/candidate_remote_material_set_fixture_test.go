@@ -306,7 +306,7 @@ func pushMaterialManifestForTest(t *testing.T, client *http.Client, origin, clus
 // set it derived, and records members as the database members its
 // replication loop last observed (ADR 0148 decision 1).
 func openMaterialHoldersForTest(receiver *materialReceiver, wanted materialWanted, members ...store.ClusterTransportMember) {
-	receiver.holders.rememberWanted(wanted)
-	receiver.holders.open()
-	receiver.holders.observeMembers(members)
+	receiver.Holders().RememberWanted(wanted)
+	receiver.Holders().Open()
+	receiver.Holders().ObserveMembers(members)
 }

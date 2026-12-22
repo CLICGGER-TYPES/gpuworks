@@ -57,7 +57,7 @@
 
 ## 实施状态
 
-已实施：`platformReducingWrites` 与三个判断函数、`platformGuard` 的缩减类别与请求体读取、`scaleReplicas` 在受限时与存储比较、契约测试 `TestReducingWritesAreServedUnderAnyPlatformLimit` 与核心一侧的测试，以及[扩展点](../dev/extensions.md#整台-server-的可用性)与 [API 参考](../reference/api.md)的说明。
+已实施：`platformReducingWrites` 与三个判断函数、`platformGuard` 的缩减类别与请求体读取、`deployment.ReplicaChange` 在受限时与存储比较、契约测试 `TestReducingWritesAreServedUnderAnyPlatformLimit` 与核心一侧的测试，以及[扩展点](../dev/extensions.md#整台-server-的可用性)与 [API 参考](../reference/api.md)的说明。
 
 ## 修订（2026-12-04）：只读时另放行维护写入：设置、API key 与唤醒
 

@@ -6,10 +6,10 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/proto"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/agentupgrade/upgrademodel"
 )
 
-func (s *Service) candidate(n store.Node) Candidate {
+func (s *Service) candidate(n upgrademodel.Node) Candidate {
 	c := Candidate{NodeUUID: n.UUID, Name: n.Name, FromVersion: n.AgentVersion, OS: n.OS, Arch: n.Arch, Eligibility: "eligible"}
 	if c.Name == "" {
 		c.Name = n.Hostname
@@ -52,7 +52,7 @@ type Fleet struct {
 	Eligibility map[string]string
 }
 
-func (s *Service) Fleet(ctx context.Context, nodes []store.Node) (Fleet, error) {
+func (s *Service) Fleet(ctx context.Context, nodes []upgrademodel.Node) (Fleet, error) {
 	f := Fleet{Target: s.cfg.TargetVersion, Eligibility: make(map[string]string, len(nodes))}
 	pending, err := s.apiSt.AgentUpgradePendingItems()
 	if err != nil {

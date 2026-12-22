@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // A node the platform no longer has cannot confirm or fail its attempt, and
@@ -463,12 +464,12 @@ func TestUnknownOutcomePastItsHoldHoldsNothingAndSettlesByWhatTheNodeShows(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	fleet, err := f.s.Fleet(context.Background(), nodes)
+	fleet, err := f.s.Fleet(context.Background(), store.AgentUpgradeNodes(nodes))
 	if err != nil || fleet.RunID != r.Record.ID || fleet.Eligibility["n1"] != "busy" {
 		t.Fatalf("within the hold fleet = %+v, %v; want n1 busy in its batch", fleet, err)
 	}
 	f.now = f.now.Add(f.s.cfg.UnconfirmedHold + time.Second)
-	fleet, err = f.s.Fleet(context.Background(), nodes)
+	fleet, err = f.s.Fleet(context.Background(), store.AgentUpgradeNodes(nodes))
 	if err != nil || fleet.RunID != 0 || fleet.Eligibility["n1"] == "busy" {
 		t.Fatalf("past the hold fleet = %+v, %v; want nothing running and n1 free", fleet, err)
 	}

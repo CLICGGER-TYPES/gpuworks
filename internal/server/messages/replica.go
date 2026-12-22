@@ -1,7 +1,8 @@
 package messages
 
 // Replica product error codes: a deployment's replicas and the orders that
-// name one, decided in package planning and passed on by the api layer.
+// name one, decided in packages planning and deployment and passed on by the
+// api layer.
 const (
 	// ErrorReplicasTooMany: more replicas than a deployment may run
 	// ({maximum}).
@@ -49,6 +50,12 @@ const (
 	// ErrorReplicasPlaceOnTooMany: more nodes named than the new replicas
 	// have ranks ({count}, {maximum}).
 	ErrorReplicasPlaceOnTooMany = "REPLICAS_PLACE_ON_TOO_MANY"
+	// ErrorReplicasBodyShape: a scaling request states the replicas another
+	// way than the deployment takes them ({want}: replicas, units or pd).
+	ErrorReplicasBodyShape = "REPLICAS_BODY_SHAPE"
+	// ErrorReplicasChanged: the replicas changed since the request that
+	// changes them read them; it is to be read again and retried.
+	ErrorReplicasChanged = "REPLICAS_CHANGED"
 	// ErrorReplicasPlaceOnRefused: a node named for a new replica cannot
 	// carry it now ({node}, {reason}, {detail}).
 	ErrorReplicasPlaceOnRefused = "REPLICAS_PLACE_ON_REFUSED"
