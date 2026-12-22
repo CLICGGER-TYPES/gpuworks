@@ -354,7 +354,6 @@
     "noGpu": "No GPUs reported",
     "deployment": "Deployment",
     "emptyWindow": "No residency in this period",
-    "servingMemory": "Serving",
     "sleepingMemory": "Sleep residue",
     "unreported": "Not reported",
     "unreportedDeployment": "Deployment not reported",

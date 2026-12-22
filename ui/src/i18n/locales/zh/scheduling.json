@@ -354,7 +354,6 @@
     "noGpu": "节点未上报 GPU",
     "deployment": "部署",
     "emptyWindow": "时段内无驻留记录",
-    "servingMemory": "服务占用",
     "sleepingMemory": "休眠残留",
     "unreported": "未上报",
     "unreportedDeployment": "部署未上报",

@@ -222,7 +222,7 @@ func deploymentRef(d *store.Deployment, instances []store.Instance) monitor.Depl
 		}
 	}
 	// A stop preserves the saved configuration, but ends current replica demand.
-	if d.State == store.DeployStopped || d.State == store.DeployDeleting {
+	if d.State.StopsInstances() {
 		desired, ready = 0, 0
 	}
 	return monitor.DeploymentRef{
