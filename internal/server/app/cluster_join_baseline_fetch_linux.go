@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"net/http"
 	"os"
@@ -150,7 +151,7 @@ func cleanBaselineRelPath(rel string) (string, bool) {
 }
 
 func alreadyPresentBaselineItem(ctx context.Context, root, replicasRoot string, item dto.ClusterBaselineItem) bool {
-	if !validMaterialDigest(item.Key) {
+	if !materials.ValidDigest(item.Key) {
 		return false
 	}
 	clean, ok := cleanBaselineRelPath(item.ConsumerPath)
@@ -199,12 +200,12 @@ func fetchOneBaselineItem(
 	ctx context.Context,
 	root string,
 	bundle *enrollmentBundle,
-	receiver *materialReceiver,
+	receiver *materials.Receiver,
 	localID uint64,
 	members []store.ClusterTransportMember,
 	item dto.ClusterBaselineItem,
 ) ([]BaselineNoVerdictHolder, error) {
-	if !validMaterialDigest(item.Key) {
+	if !materials.ValidDigest(item.Key) {
 		return nil, fmt.Errorf("invalid baseline item digest %q for %s", item.Key, item.ConsumerPath)
 	}
 	itemCtx, cancel := context.WithCancel(ctx)
@@ -223,8 +224,8 @@ func fetchOneBaselineItem(
 			cancel()
 		}
 	}
-	recordNoVerdict := func(memberID uint64, ans materialHolderAnswer, err error) {
-		if ans != answerNoVerdict {
+	recordNoVerdict := func(memberID uint64, ans materials.HolderAnswer, err error) {
+		if ans != materials.AnswerNoVerdict {
 			return
 		}
 		mu.Lock()
@@ -237,9 +238,9 @@ func fetchOneBaselineItem(
 
 	var err error
 	if item.Class == string(memberdata.ClassCatalogPackage) || item.Class == string(memberdata.ClassRuntimeAsset) {
-		err = askMembersInTurn(itemCtx, localID, members, func(reqCtx context.Context, member store.ClusterTransportMember) (materialHolderAnswer, error) {
-			ans, askErr := askMaterialHolder(reqCtx, bundle, member, materialPackagePath, item.Key, catalogasset.MaxPackageBytes, func(body io.Reader, _ int64) error {
-				installErr := installFetchedMaterialPackage(reqCtx, root, item.Key, body)
+		err = materials.AskMembersInTurn(itemCtx, localID, members, func(reqCtx context.Context, member store.ClusterTransportMember) (materials.HolderAnswer, error) {
+			ans, askErr := materials.AskHolder(reqCtx, bundle.materialBundle(), member, materials.PackagePath, item.Key, catalogasset.MaxPackageBytes, func(body io.Reader, _ int64) error {
+				installErr := materials.InstallFetchedPackage(reqCtx, root, item.Key, body)
 				recordDiskFull(installErr)
 				return installErr
 			})
@@ -249,18 +250,18 @@ func fetchOneBaselineItem(
 	} else {
 		limit := item.Size
 		if limit <= 0 {
-			limit = maxMaterialReplicaBytes
+			limit = materials.MaxReplicaBytes
 		}
-		err = askMembersInTurn(itemCtx, localID, members, func(reqCtx context.Context, member store.ClusterTransportMember) (materialHolderAnswer, error) {
-			ans, askErr := askMaterialHolder(reqCtx, bundle, member, materialReplicaPath, item.Key, limit, func(body io.Reader, _ int64) error {
-				if _, recvErr := receiver.receive(reqCtx, item.Key, body); recvErr != nil {
+		err = materials.AskMembersInTurn(itemCtx, localID, members, func(reqCtx context.Context, member store.ClusterTransportMember) (materials.HolderAnswer, error) {
+			ans, askErr := materials.AskHolder(reqCtx, bundle.materialBundle(), member, materials.ReplicaPath, item.Key, limit, func(body io.Reader, _ int64) error {
+				if _, recvErr := receiver.Receive(reqCtx, item.Key, body); recvErr != nil {
 					recordDiskFull(recvErr)
 					return recvErr
 				}
 				if item.Class == baselineManifestClass {
 					return nil
 				}
-				installErr := installBaselineConsumerFile(root, filepath.Join(receiver.root, item.Key[:2], item.Key), item.ConsumerPath)
+				installErr := installBaselineConsumerFile(root, filepath.Join(receiver.Root(), item.Key[:2], item.Key), item.ConsumerPath)
 				recordDiskFull(installErr)
 				return installErr
 			})
@@ -280,13 +281,13 @@ func fetchOneBaselineItem(
 }
 
 func baselineHolderRefusalCode(err error) string {
-	var status *materialReceiverStatus
+	var status *materials.ReceiverStatus
 	if errors.As(err, &status) {
-		if status.code != "" {
-			return status.code
+		if status.Code() != "" {
+			return status.Code()
 		}
-		if status.status != 0 {
-			return fmt.Sprintf("HTTP_%d", status.status)
+		if status.Status() != 0 {
+			return fmt.Sprintf("HTTP_%d", status.Status())
 		}
 	}
 	return closedMemberErrorClass(err)
@@ -330,7 +331,7 @@ func installBaselineConsumerFile(root, replicaPath, consumerRel string) error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
-	return syncMaterialDir(destDir)
+	return materials.SyncDir(destDir)
 }
 
 // advanceJoinReplacement calls POST /_cluster/replacement on the database

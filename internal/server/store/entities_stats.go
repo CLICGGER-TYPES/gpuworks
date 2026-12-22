@@ -1,6 +1,9 @@
 package store
 
-import "gpuworks.ai/gpuworks/internal/server/rollup"
+import (
+	"gpuworks.ai/gpuworks/internal/server/rollup"
+	"gpuworks.ai/gpuworks/internal/server/schedactivity/activitymodel"
+)
 
 // Replicated long-term statistics tables (ADR 0120 decisions 4.3 and 4.4):
 // service quality, GPU utilization and scheduling activity live in the main
@@ -349,33 +352,13 @@ type GPUCell struct {
 }
 
 // SchedulingHour is one hour of scheduling activity, written whole.
-type SchedulingHour struct {
-	HourMS      int64
-	Reasons     map[string]int64
-	Cards       []SchedulingCard
-	Deployments []SchedulingDeployment
-}
+type SchedulingHour = activitymodel.SchedulingHour
 
 // SchedulingCard is a card's switches over a bucket or range.
-type SchedulingCard struct {
-	NodeUUID string
-	GPU      int
-	Switches int64
-}
+type SchedulingCard = activitymodel.SchedulingCard
 
 // SchedulingDeployment is a deployment's scheduling figures over a bucket or range.
-type SchedulingDeployment struct {
-	DeploymentID   uint
-	AwakeSeconds   int64
-	PresentSeconds int64
-	Yielded        int64
-	YieldedTo      int64
-	Wakes          int64
-}
+type SchedulingDeployment = activitymodel.SchedulingDeployment
 
 // SchedulingReasonRow is one bucket's events of one reason.
-type SchedulingReasonRow struct {
-	Bucket int64
-	Reason string
-	Events int64
-}
+type SchedulingReasonRow = activitymodel.SchedulingReasonRow

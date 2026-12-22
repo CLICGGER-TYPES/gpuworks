@@ -14,7 +14,7 @@ const (
 	ErrorAgentUpgradeRefused      = "AGENT_UPGRADE_REFUSED"
 	ErrorModelCacheRetryBlocked   = "MODEL_CACHE_RETRY_BLOCKED"
 	ErrorNodeLabelsInvalid        = "NODE_LABELS_INVALID"
-	ErrorNodeRPCUnavailable       = "NODE_RPC_UNAVAILABLE"
+	ErrorNodeRPCUnavailable       = messages.ErrorNodeRPCUnavailable
 	ErrorNodeOffline              = messages.ErrorNodeOffline
 	ErrorNodeSchedulable          = "NODE_SCHEDULABLE"
 	ErrorNodeRuntimeInvalid       = "NODE_RUNTIME_INVALID"
@@ -88,7 +88,7 @@ const (
 	ErrorNodeInstallExistingAgentUnknown        = "NODE_INSTALL_EXISTING_AGENT_UNKNOWN"
 	ErrorNodeInstallExistingAgentSelf           = "NODE_INSTALL_EXISTING_AGENT_SELF"
 	ErrorNodeInstallExistingAgentSameDir        = "NODE_INSTALL_EXISTING_AGENT_SAME_DIR"
-	ErrorNodeInstallDirUntraversable            = "NODE_INSTALL_DIR_UNTRAVERSABLE"
+	ErrorNodeInstallDirUntraversable            = messages.ErrorNodeInstallDirUntraversable
 	ErrorNodeStoreUnavailable                   = "NODE_STORE_UNAVAILABLE"
 	ErrorNodeConnectionDiagnosticsInput         = "NODE_CONNECTION_DIAGNOSTICS_INPUT"
 	ErrorNodeConnectionSettingsUnavailable      = "NODE_CONNECTION_SETTINGS_UNAVAILABLE"
@@ -132,9 +132,9 @@ const (
 	ErrorServedNameInUse                        = messages.ErrorServedNameInUse
 	ErrorRestartStrategyInvalid                 = messages.ErrorRestartStrategyInvalid
 	ErrorReplicasTooFew                         = messages.ErrorReplicasTooFew
-	ErrorReplicasBodyShape                      = "REPLICAS_BODY_SHAPE"
+	ErrorReplicasBodyShape                      = messages.ErrorReplicasBodyShape
 	ErrorReplicasRemoveInvalid                  = messages.ErrorReplicasRemoveInvalid
-	ErrorReplicasChanged                        = "REPLICAS_CHANGED"
+	ErrorReplicasChanged                        = messages.ErrorReplicasChanged
 	ErrorReplicasRemoveTooMany                  = messages.ErrorReplicasRemoveTooMany
 	ErrorUnitUnknown                            = "UNIT_UNKNOWN"
 	ErrorUnitNotFailed                          = "UNIT_NOT_FAILED"
@@ -147,8 +147,8 @@ const (
 	ErrorSleepInvalidLevel                      = "SLEEP_INVALID_LEVEL"
 	ErrorSleepInvalidMode                       = "SLEEP_INVALID_MODE"
 	ErrorSleepInvalidWakeOnRequest              = "SLEEP_INVALID_WAKE_ON_REQUEST"
-	ErrorWakeInsufficientGPUMemory              = "WAKE_INSUFFICIENT_GPU_MEMORY"
-	ErrorWakeGPUHeldOutside                     = "WAKE_GPU_HELD_OUTSIDE"
+	ErrorWakeInsufficientGPUMemory              = messages.ErrorWakeInsufficientGPUMemory
+	ErrorWakeGPUHeldOutside                     = messages.ErrorWakeGPUHeldOutside
 	ErrorSleepHostMemoryInsufficient            = messages.ErrorSleepHostMemoryInsufficient
 	ErrorSleepHostBackingInsufficient           = messages.ErrorSleepHostBackingInsufficient
 	ErrorNodeReplacementInvalid                 = messages.ErrorNodeReplacementInvalid
@@ -229,11 +229,11 @@ const (
 	ErrorNetworkHCANodeInvalid            = "NETWORK_HCA_NODE_INVALID"
 	ErrorNetworkHCAInvalid                = "NETWORK_HCA_INVALID"
 	ErrorBenchmarkServerOriginUnavailable = "BENCHMARK_SERVER_ORIGIN_UNAVAILABLE"
-	ErrorServerURLRequired                = "SERVER_URL_REQUIRED"
-	ErrorServerURLInvalid                 = "SERVER_URL_INVALID"
+	ErrorServerURLRequired                = messages.ErrorServerURLRequired
+	ErrorServerURLInvalid                 = messages.ErrorServerURLInvalid
 	ErrorServerURLNotApplicable           = "SERVER_URL_NOT_APPLICABLE"
-	ErrorServerDialListenInvalid          = "SERVER_DIAL_LISTEN_INVALID"
-	ErrorInstallDirInvalid                = "INSTALL_DIR_INVALID"
+	ErrorServerDialListenInvalid          = messages.ErrorServerDialListenInvalid
+	ErrorInstallDirInvalid                = messages.ErrorInstallDirInvalid
 	ErrorInstanceRestartRequired          = "INSTANCE_RESTART_REQUIRED"
 	ErrorManagementRolesNodesRequired     = "MANAGEMENT_ROLES_NODES_REQUIRED"
 	ErrorManagementRolesConflict          = "MANAGEMENT_ROLES_CONFLICT"
@@ -298,7 +298,7 @@ const (
 	ErrorStorageEnabledRequired            = "STORAGE_ENABLED_REQUIRED"
 	ErrorStorageConfigChanged              = "STORAGE_CONFIG_CHANGED"
 	ErrorStorageInUse                      = messages.ErrorStorageInUse
-	ErrorStorageIsDefault                  = "STORAGE_IS_DEFAULT"
+	ErrorStorageIsDefault                  = messages.ErrorStorageIsDefault
 	ErrorStorageExportTaken                = "STORAGE_EXPORT_ALREADY_REGISTERED"
 	ErrorStorageNameTaken                  = "STORAGE_NAME_TAKEN"
 	ErrorStorageDisabled                   = messages.ErrorStorageDisabled
@@ -335,7 +335,7 @@ const (
 	// and a conflict_policy {conflict_policy} other than start.
 	ErrorBenchmarkConflictPolicyAmbiguous = "BENCHMARK_CONFLICT_POLICY_AMBIGUOUS"
 	ErrorBenchmarkAgentRPCUnavailable     = "BENCHMARK_AGENT_RPC_UNAVAILABLE"
-	ErrorBenchmarkCancelUnconfirmed       = "BENCHMARK_CANCEL_UNCONFIRMED"
+	ErrorBenchmarkCancelUnconfirmed       = messages.ErrorBenchmarkCancelUnconfirmed
 	ErrorBenchmarkURLRequired             = "BENCHMARK_URL_REQUIRED"
 	ErrorBenchmarkModelsEmpty             = "BENCHMARK_MODELS_EMPTY"
 	ErrorBenchmarkDatasetEmpty            = "BENCHMARK_DATASET_EMPTY"
@@ -497,6 +497,7 @@ const (
 	ErrorNodeRequirementsUnmet       = messages.ErrorNodeRequirementsUnmet
 	ErrorPlacementStrategyInvalid    = messages.ErrorPlacementStrategyInvalid
 	ErrorDeploymentNeverFits         = messages.ErrorDeploymentNeverFits
+	ErrorDeploymentRankNeverFits     = messages.ErrorDeploymentRankNeverFits
 	ErrorGPUUtilizationTooLow        = messages.ErrorGPUUtilizationTooLow
 	ErrorNodeRequirementsNotEditable = messages.ErrorNodeRequirementsNotEditable
 )
@@ -540,12 +541,12 @@ const (
 const (
 	ErrorClusterTLSRequired        = "CLUSTER_TLS_REQUIRED"
 	ErrorClusterRequestInvalid     = "CLUSTER_REQUEST_INVALID"
-	ErrorClusterUnavailable        = "CLUSTER_UNAVAILABLE"
+	ErrorClusterUnavailable        = messages.ErrorClusterUnavailable
 	ErrorClusterInvitationRequired = "CLUSTER_INVITATION_REQUIRED"
 	ErrorClusterIdentityMismatch   = "CLUSTER_IDENTITY_MISMATCH"
 	ErrorClusterAdmissionRejected  = "CLUSTER_ADMISSION_REJECTED"
-	ErrorClusterUpgradeInProgress  = "CLUSTER_UPGRADE_IN_PROGRESS" // every business answer of a member during a cluster schema upgrade
-	ErrorClusterClockSkew          = "CLUSTER_CLOCK_SKEW"          // readiness and business of a member whose clock is {offset_ms} off the leader's (beyond {limit_ms})
+	ErrorClusterUpgradeInProgress  = "CLUSTER_UPGRADE_IN_PROGRESS"  // every business answer of a member during a cluster schema upgrade
+	ErrorClusterClockSkew          = messages.ErrorClusterClockSkew // readiness and business of a member whose clock is {offset_ms} off the leader's (beyond {limit_ms})
 )
 
 // ErrorServerSettingPerMember refuses, on a member of a control plane

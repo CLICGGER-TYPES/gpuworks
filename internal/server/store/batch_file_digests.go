@@ -3,14 +3,12 @@ package store
 import (
 	"context"
 	"errors"
+
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
 // BatchFileDigest names the bytes of one batch file by content.
-type BatchFileDigest struct {
-	ID     string
-	SHA256 string
-	Bytes  int64
-}
+type BatchFileDigest = materialmodel.BatchFileDigest
 
 // BatchFileDigestsAcrossTenants lists every batch file whose digest is
 // recorded, for a control-plane member's material pass: the batch files are

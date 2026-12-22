@@ -13,7 +13,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
 	"gpuworks.ai/gpuworks/pkg/bench/loadgen"
 )
@@ -101,7 +101,7 @@ func (p *Proxy) PlaygroundHandler(box *auth.Secretbox) http.HandlerFunc {
 // deploymentIDOrZero returns dep.ID, or 0 when dep is nil (a model that never
 // resolved to any deployment at all — accounting attributes that under
 // deployment 0, per the proxy metrics contract).
-func deploymentIDOrZero(dep *store.Deployment) uint {
+func deploymentIDOrZero(dep *plane.Deployment) uint {
 	if dep == nil {
 		return 0
 	}
@@ -129,7 +129,7 @@ func (p *Proxy) serveExternal(w http.ResponseWriter, r *http.Request, selected s
 		writeAPIError(w, r, ErrorGatewayInternal, map[string]any{"detail": err.Error()})
 		return
 	}
-	var config *store.AIConfig
+	var config *plane.AIConfig
 	for i := range configs {
 		if uint64(configs[i].ID) == id {
 			config = &configs[i]

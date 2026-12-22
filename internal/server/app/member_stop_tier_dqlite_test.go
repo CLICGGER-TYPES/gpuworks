@@ -79,11 +79,11 @@ func TestStoppingMemberOnASlowTierWaitsItsAccessListenersAdmittedRequest(t *test
 	}
 	// A peer's material request that the listener admitted and that does
 	// not return on cancellation (a file read or a commit under way).
-	if _, ok := requests.begin(); !ok {
+	if _, ok := requests.Begin(); !ok {
 		t.Fatal("the listener refused the material request")
 	}
 	var endOnce sync.Once
-	end := func() { endOnce.Do(requests.end) }
+	end := func() { endOnce.Do(requests.End) }
 	t.Cleanup(end)
 	cancelled := time.Now()
 	cancel()

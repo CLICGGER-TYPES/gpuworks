@@ -53,7 +53,7 @@ func TestNativeCandidateProofDeprioritizesRecentlyFailedPeer(t *testing.T) {
 		forgetMaterialPeerFailure(backupEndpoint)
 	})
 	prove := func() (bool, error) {
-		return checkJoinedStoreMaterialReadiness(ctx, f.stores[0], f.bundles[0], f.databases[0].ID, Config{DataDir: filepath.Dir(f.receivers[0].root)})
+		return checkJoinedStoreMaterialReadiness(ctx, f.stores[0], f.bundles[0], f.databases[0].ID, Config{DataDir: filepath.Dir(f.receivers[0].Root())})
 	}
 
 	// The primary peer accepts connections but rejects every batch with 503.

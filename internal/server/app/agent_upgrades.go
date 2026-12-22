@@ -18,12 +18,12 @@ func newAgentUpgrades(st, term *store.Store, h *hub.Hub, gw agentupgrade.Gateway
 		ArtifactDir:     filepath.Join(dataDir, "agent-upgrades", "artifacts"),
 		BinaryAvailable: func(name string) bool { return agents.Available(dir, name, version.Version) },
 		ReadBinary:      func(name string) ([]byte, error) { return agents.ReadVerified(dir, name, version.Version) },
-		Transport:       h, Gateway: gw, Logger: log, APIStore: st,
+		Transport:       h, Gateway: gw, Logger: log, APIStore: st.AgentUpgradeRepo(),
 	}
 	if clusterMember {
 		cfg.TermIdleWindow = agentupgrade.DefaultDrainTimeout
 	}
-	svc, err := agentupgrade.New(term, cfg)
+	svc, err := agentupgrade.New(term.AgentUpgradeRepo(), cfg)
 	if err != nil {
 		return nil, err
 	}

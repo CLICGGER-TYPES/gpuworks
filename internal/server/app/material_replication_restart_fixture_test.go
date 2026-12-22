@@ -249,7 +249,7 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 			// No member holds a canonical copy of the master key or the
 			// member identity (ADR 0148 decision 1).
 			if !memberdata.Secret(file.Class) {
-				canonical := filepath.Join(receiver.root, file.SHA256[:2], file.SHA256)
+				canonical := filepath.Join(receiver.Root(), file.SHA256[:2], file.SHA256)
 				write(canonical, body)
 				replicas[file.SHA256] = canonical
 			}
@@ -257,10 +257,10 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 				write(filepath.Join(root, file.Path), body)
 			}
 		}
-		canonical := filepath.Join(receiver.root, digest[:2], digest)
+		canonical := filepath.Join(receiver.Root(), digest[:2], digest)
 		write(canonical, raw)
 		replicas[digest] = canonical
-		if err := f.st.RecordLocalMaterialReplicaReferences(t.Context(), receiver.memberID, replicas); err != nil {
+		if err := f.st.RecordLocalMaterialReplicaReferences(t.Context(), receiver.MemberID(), replicas); err != nil {
 			t.Fatal(err)
 		}
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -287,7 +287,7 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 				http.Error(w, "grant denied", 503)
 				return
 			}
-			if f.fault == "first-interrupted" && receiver.memberID == f.members[1].ID {
+			if f.fault == "first-interrupted" && receiver.MemberID() == f.members[1].ID {
 				// Its check lost the database before a verdict.
 				refuseMaterialManifest(w, manifestInterrupted, nil)
 				return
@@ -317,7 +317,7 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 				f.afterHTTP()
 			}
 			w.Header().Set("X-Gpuworks-Material-Source", "11")
-			w.Header().Set("X-Gpuworks-Material-Member", fmt.Sprint(receiver.memberID))
+			w.Header().Set("X-Gpuworks-Material-Member", fmt.Sprint(receiver.MemberID()))
 			w.Header().Set("X-Gpuworks-Material-Digest", digest)
 			if f.fault == "peer-receipt" {
 				w.Header().Set("X-Gpuworks-Material-Member", "99")

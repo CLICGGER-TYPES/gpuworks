@@ -122,6 +122,13 @@ const (
 	// ErrorAutoPlacementTPRequired: an automatic multi-node request states no
 	// placement.tp, so how many free GPUs each node needs is unknown.
 	ErrorAutoPlacementTPRequired = "AUTO_PLACEMENT_TP_REQUIRED"
+	// ErrorInferenceTemplateNotFound names the missing template_id in a request.
+	ErrorInferenceTemplateNotFound = "INFERENCE_TEMPLATE_NOT_FOUND"
+	// ErrorInferenceSpecNotFound names the unavailable source and spec name.
+	ErrorInferenceSpecNotFound = "INFERENCE_SPEC_NOT_FOUND"
+	// ErrorInferenceSpecsNoMatch reports that a draft's catalog filters exclude
+	// all spec rows. Params: source, engine, scenario.
+	ErrorInferenceSpecsNoMatch = "INFERENCE_SPECS_NO_MATCH"
 	// ErrorTemplateModelMismatch: the request selects a model (model_id)
 	// whose repository id serves none of the template spec's weight sources
 	// (repo_id@revision is the source the spec resolved). The server refuses
@@ -176,3 +183,6 @@ const ErrorDeploymentNotActive = "DEPLOYMENT_NOT_ACTIVE"
 // ErrorRestartStrategyInvalid: a restart's strategy ({strategy}) is neither
 // rolling nor all.
 const ErrorRestartStrategyInvalid = "RESTART_STRATEGY_INVALID"
+
+// ErrorNodeRPCUnavailable: this server has no way to call its nodes' agents.
+const ErrorNodeRPCUnavailable = "NODE_RPC_UNAVAILABLE"

@@ -472,12 +472,12 @@ func TestFleetNoticeUsesPackageMetadataAndCountsUntilRealignment(t *testing.T) {
 	f.s.cfg.ReadBinary = func(string) ([]byte, error) { t.Fatal("listing nodes read an upgrade binary"); return nil, nil }
 	checks := 0
 	f.s.cfg.BinaryAvailable = func(name string) bool { checks++; return false }
-	result, err := f.s.Fleet(context.Background(), nodes)
+	result, err := f.s.Fleet(context.Background(), store.AgentUpgradeNodes(nodes))
 	if err != nil || checks != 1 || result.Eligibility[nodes[0].UUID] != "already_current" || result.Eligibility[nodes[1].UUID] != "artifact_missing" || result.Eligibility[nodes[2].UUID] != "artifact_missing" {
 		t.Fatalf("missing local package: %+v, checks %d error %v", result, checks, err)
 	}
 	f.s.cfg.TargetVersion = "dev"
-	result, err = f.s.Fleet(context.Background(), nodes)
+	result, err = f.s.Fleet(context.Background(), store.AgentUpgradeNodes(nodes))
 	if err != nil || len(result.Eligibility) != 0 || result.Target != "dev" || checks != 1 {
 		t.Fatalf("development target: %+v, checks %d error %v", result, checks, err)
 	}

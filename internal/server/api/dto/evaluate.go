@@ -41,10 +41,14 @@ type EvictionSuggestion struct {
 	FreesGiB     float64 `json:"frees_gib"`
 }
 
-// EvaluateBreakdown adds the deploy form's display hint to the estimate.
+// EvaluateBreakdown adds what only the deploy form shows to the estimate: the
+// parallelism it was sized for and a display hint. TP and PP are the degrees;
+// the estimate's tensor_parallel is the number of weight shards, TP x PP.
 // The instance's schedule record contains only the estimate.
 type EvaluateBreakdown struct {
 	estimate.Breakdown
+	TP             int  `json:"tp"`
+	PP             int  `json:"pp"`
 	HideFitSummary bool `json:"hide_fit_summary,omitempty"`
 }
 

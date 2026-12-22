@@ -93,6 +93,28 @@ Some vLLM patches under patches/ carry third-party attribution; see [NOTICE](NOT
    **Squash at the base layer, not on every final image**: measured, the two hggc tiers share all of the asllm layers
    (sum 50.4 GB / union 25.4 GB), and squashing each one would break that 50% deduplication into two independent single-layer copies.
 
+## Measuring a released tag
+
+Record each declared platform under the full immutable tag in `download_sizes`.
+Use the artifact repository named by the matrix item, or a verified publication
+mirror of the same digest. For example, measure the two Linux platforms of
+`cuda13.0-vllm0.30.0-r4` with a registry client that selects the child manifest:
+
+```bash
+set -euo pipefail
+ref=quay.io/gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
+digest=$(crane digest "$ref")
+for arch in amd64 arm64; do
+  bytes=$(crane manifest --platform "linux/$arch" "${ref%:*}@$digest" |
+    jq -er 'select(.layers | length > 0) | [.layers[].size] | add')
+  printf 'linux/%s %s\n' "$arch" "$bytes"
+done
+```
+
+Sum only the platform manifest's compressed layer descriptors. Exclude the
+config and index descriptors. A new revision needs a new measurement.
+Leave its size unknown until every declared platform has been measured.
+
 ## Build machine setup (one-time)
 
 ```bash

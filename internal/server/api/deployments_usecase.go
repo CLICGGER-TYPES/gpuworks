@@ -54,6 +54,8 @@ func useCaseStatus(err error) int {
 		return http.StatusConflict
 	case deployment.KindNotFound:
 		return http.StatusNotFound
+	case deployment.KindForbidden:
+		return http.StatusForbidden
 	default:
 		return http.StatusInternalServerError
 	}

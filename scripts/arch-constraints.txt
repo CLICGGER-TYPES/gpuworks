@@ -38,7 +38,7 @@ udocker_vendor_inference_funcs	0	max
 store_list_nodes_callers	9	max
 store_list_deployments_callers	6	max
 store_list_instances_callers	1	max
-store_concrete_importers	22	max
+store_concrete_importers	15	max
 store_db_accessor_callers	0	max
 store_global_unique_account_keys	0	max
 store_entities_without_ownership	0	max
@@ -63,15 +63,15 @@ planning_sync_files	0	max
 proxy_store_handle_refs	0	max
 proxy_bus_hub_imports	0	max
 proxy_adapter_refs	0	max
-proxy_store_type_files	15	max
+proxy_store_type_files	0	max
 app_new_lines	33	max
 app_run_lines	94	max
 app_run_goroutines	0	max
-app_prod_lines	66174	max
+app_prod_lines	48388	max
 api_fanout	53	max
 api_opaque_response_fields	46	max
 api_deps_fields	64	max
-api_deployment_store_calls	51	max
+api_deployment_store_calls	38	max
 api_goroutines	5	max
 api_handwritten_json_decoders	4	max
 api_raw_request_body_reads	18	max
@@ -79,7 +79,7 @@ api_route_session_violations	0	max
 api_routes_unclassified	0	max
 api_deps_members_unclassified	0	max
 api_routes_session	137	max
-store_domain_imports	1	max
+store_domain_imports	0	max
 agent_direct_exec	0	max
 bare_time_now_ctrl_hub	9	max
 files_over_600	7	max

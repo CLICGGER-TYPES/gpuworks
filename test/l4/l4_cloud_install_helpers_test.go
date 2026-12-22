@@ -484,8 +484,8 @@ func installCloudAgentViaAPI(ctx context.Context, t *testing.T, env *testenv.Env
 		return fmt.Errorf("one-click agent install status=%d body=%s; ssh diagnostic=%s", resp.StatusCode, data, strings.TrimSpace(diagnostic))
 	}
 	// An agent the server dials never contacts the server, so the installer
-	// records no server_url for it whatever the caller sent (installServerURL
-	// in internal/server/api); only a dial-out agent has one to verify.
+	// records no server_url for it whatever the caller sent (InstallServerURL
+	// in internal/server/provision); only a dial-out agent has one to verify.
 	wantServerURL := serverURL
 	if connectMode == "server_dial" {
 		wantServerURL = ""

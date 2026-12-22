@@ -215,7 +215,7 @@ func newAliasBootstrapMaterialFixture(t *testing.T, ctx context.Context, hosts [
 	}
 	master, override := []byte("shared tiny master"), []byte("tiny agent override")
 	for i, receiver := range f.receivers {
-		dataDir := filepath.Dir(receiver.root)
+		dataDir := filepath.Dir(receiver.Root())
 		if err := os.MkdirAll(filepath.Join(dataDir, "dl"), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -482,7 +482,7 @@ func TestNativeClusterMaterialBootstrapActualInstalledPeersAndClosedSnapshots(t 
 			}
 		})
 		digest := materialTestDigest(body)
-		canonical := filepath.Join(f.receivers[1].root, digest[:2], digest)
+		canonical := filepath.Join(f.receivers[1].Root(), digest[:2], digest)
 		if got, err := hashFile(canonical); err != nil || got != digest {
 			t.Fatal("receiver canonical bytes were not intact", err)
 		}

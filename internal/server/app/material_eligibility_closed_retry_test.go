@@ -50,7 +50,7 @@ func TestMaterialEligibilityClosedSlowFailureRestsWithReadinessGuard(t *testing.
 		}
 	}, interval)
 	var closed sync.Once
-	e.setOnInvalidated(func(admissionCloseCause) { closed.Do(func() { finished <- time.Now() }) })
+	e.SetOnInvalidated(func(admissionCloseCause) { closed.Do(func() { finished <- time.Now() }) })
 	gate, reads := closedRetryReadiness(t, e)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -71,9 +71,7 @@ func TestMaterialEligibilityClosedSlowFailureRestsWithReadinessGuard(t *testing.
 	<-time.After(2 * interval)
 	close(release)
 	completed := <-finished
-	e.mu.Lock()
-	deadline, epoch := e.deadline, e.epoch
-	e.mu.Unlock()
+	deadline, epoch := e.Deadline(), e.Epoch()
 	if !deadline.IsZero() || epoch != 0 || e.Eligible() {
 		t.Fatal("false,nil did not close original proof", deadline, epoch)
 	}
@@ -178,7 +176,7 @@ func TestMaterialEligibilityClosedFailureClassesRest(t *testing.T) {
 				return false, context.DeadlineExceeded
 			}, interval)
 			var once sync.Once
-			e.setOnInvalidated(func(admissionCloseCause) { once.Do(func() { completed <- time.Now() }) })
+			e.SetOnInvalidated(func(admissionCloseCause) { once.Do(func() { completed <- time.Now() }) })
 			gate, reads := closedRetryReadiness(t, e)
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan struct{})
@@ -204,9 +202,7 @@ func TestMaterialEligibilityClosedFailureClassesRest(t *testing.T) {
 			case <-time.After(materialEligibilityWindow + time.Second):
 				t.Fatal("original proof deadline did not close member")
 			}
-			e.mu.Lock()
-			deadline, epoch := e.deadline, e.epoch
-			e.mu.Unlock()
+			deadline, epoch := e.Deadline(), e.Epoch()
 			if !deadline.IsZero() || e.Eligible() {
 				t.Fatal("failed or expired proof retained authority", mode, deadline)
 			}
@@ -222,9 +218,7 @@ func TestMaterialEligibilityClosedFailureClassesRest(t *testing.T) {
 			case <-time.After(3 * interval):
 				t.Fatal("closed failure never retried", mode)
 			}
-			e.mu.Lock()
-			unchanged := e.deadline.IsZero() && e.epoch == epoch
-			e.mu.Unlock()
+			unchanged := e.Deadline().IsZero() && e.Epoch() == epoch
 			if !unchanged {
 				t.Fatal("scheduling changed closed deadline or epoch")
 			}
@@ -252,7 +246,7 @@ func TestMaterialEligibilityClosedRestCancellationJoinsWithoutExtraProof(t *test
 		return false, ctx.Err()
 	}, interval)
 	var once sync.Once
-	e.setOnInvalidated(func(admissionCloseCause) { once.Do(func() { completed <- struct{}{} }) })
+	e.SetOnInvalidated(func(admissionCloseCause) { once.Do(func() { completed <- struct{}{} }) })
 	gate, reads := closedRetryReadiness(t, e)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -314,9 +308,7 @@ func TestMaterialEligibilityLiveEarlierProofRetainsFastDeadlineRenewal(t *testin
 			if ready, err := e.Reprove(t.Context()); !ready || err != nil {
 				t.Fatal(ready, err)
 			}
-			e.mu.Lock()
-			deadline, epoch := e.deadline, e.epoch
-			e.mu.Unlock()
+			deadline, epoch := e.Deadline(), e.Epoch()
 			if thin {
 				clock.Advance(materialEligibilityWindow - store.ClusterMembershipGrantTimeout + time.Second)
 			} else {
@@ -375,9 +367,7 @@ func TestMaterialEligibilityLiveEarlierProofRetainsFastDeadlineRenewal(t *testin
 			if wantReads := map[bool]int32{false: 1, true: 0}[thin]; reads.Load() != wantReads {
 				t.Fatal("request SQL chain changed", reads.Load())
 			}
-			e.mu.Lock()
-			unchanged := e.deadline == deadline && e.epoch == epoch
-			e.mu.Unlock()
+			unchanged := e.Deadline() == deadline && e.Epoch() == epoch
 			if !unchanged || !e.Eligible() || proofCtx.Err() != nil || calls.Load() != 3 {
 				t.Fatal("deadline-only renewal changed old authority or proof context")
 			}

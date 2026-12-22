@@ -19,9 +19,9 @@ import (
 func newSchedulingActivity(st, term *store.Store, ops *opsstats.Service) *schedactivity.Service {
 	svc := &schedactivity.Service{
 		Tracker:    schedactivity.NewTracker(),
-		Store:      st,
-		WriteStore: term,
-		Retention:  func() store.DataRetention { return store.DataRetentionFromOpsStats(ops.Retention()) },
+		Store:      st.SchedActivityRepo(),
+		WriteStore: term.SchedActivityRepo(),
+		Retention:  func() schedactivity.Retention { return store.SchedActivityRetention(ops.Retention()) },
 		Now:        ops.Now,
 	}
 	st.SetEventObserver(svc.Tracker.Observe)

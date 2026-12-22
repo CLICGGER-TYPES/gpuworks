@@ -102,6 +102,6 @@ func testAgentUpgradeItem(v agentupgrade.ItemView, target string) dto.AgentUpgra
 }
 
 func (a upgradeAPITestAdapter) Fleet(ctx context.Context, nodes []store.Node) (AgentFleetStatus, error) {
-	f, err := a.service.Fleet(ctx, nodes)
+	f, err := a.service.Fleet(ctx, store.AgentUpgradeNodes(nodes))
 	return AgentFleetStatus(f), err
 }

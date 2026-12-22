@@ -55,6 +55,10 @@ func (s manifestSink) UpsertImage(in manifest.ImageInput) error {
 	if kv := in.KVOffload; kv != nil {
 		row.KVMemoryTier, row.KVDiskTier, row.KVNeedsHMAOff, row.KVDiskMinKernel = kv.MemoryTier, kv.DiskTier, kv.NeedsHMAOff, kv.DiskMinKernel
 	}
+	row.DownloadBytes = in.DownloadBytes
+	if in.LegacyCatalog {
+		return s.store.UpsertLegacyCatalogImage(row)
+	}
 	return s.store.UpsertImage(row)
 }
 

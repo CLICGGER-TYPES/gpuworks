@@ -44,7 +44,7 @@ func TestNativeABusyHolderIsSentTheCopyAgainAndCounts(t *testing.T) {
 			defer mu.Unlock()
 			if r.Method == http.MethodHead {
 				probes++
-				errMaterialReadBusy.write(w)
+				errMaterialReadBusy.Write(w)
 				return true
 			}
 			sends++

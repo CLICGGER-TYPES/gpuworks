@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/batch"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -42,8 +43,8 @@ func TestMaterialWantedRowidReuseOnBatchResultSegments(t *testing.T) {
 	}
 
 	var comp materialCompletion
-	comp.setInterval(30 * time.Second)
-	if _, err := comp.deriveWanted(ctx, f.st, nil); err != nil {
+	comp.SetInterval(30 * time.Second)
+	if _, err := comp.DeriveWanted(ctx, f.st.MaterialRepo(), nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -58,7 +59,7 @@ func TestMaterialWantedRowidReuseOnBatchResultSegments(t *testing.T) {
 	}
 
 	// 1. Incremental derivation must detect rowid=1 reuse and match full derivation.
-	wInc, err := comp.deriveWanted(ctx, f.st, nil)
+	wInc, err := comp.DeriveWanted(ctx, f.st.MaterialRepo(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,11 +80,11 @@ func TestMaterialWantedRowidReuseOnBatchResultSegments(t *testing.T) {
 		t.Fatal(err)
 	}
 	// First sighting of segC on disk.
-	if removed, err := comp.sweepMaterials(ctx, f.st, f.root, wInc, time.Now(), nil); err != nil || len(removed) != 0 {
+	if removed, err := comp.SweepMaterials(ctx, f.st.MaterialRepo(), f.root, wInc, time.Now(), nil); err != nil || len(removed) != 0 {
 		t.Fatalf("first sweep: removed=%v err=%v", removed, err)
 	}
 	// Second derivation (still only batch B at rowid=1).
-	w2, err := comp.deriveWanted(ctx, f.st, nil)
+	w2, err := comp.DeriveWanted(ctx, f.st.MaterialRepo(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ func TestMaterialWantedRowidReuseOnBatchResultSegments(t *testing.T) {
 	if err := f.st.AppendBatchResultSegment(ctx, batchC.ID, store.BatchResultSegment{SHA256: segC, Bytes: int64(len(segCBody))}, 0); err != nil {
 		t.Fatal(err)
 	}
-	removed, err := comp.sweepMaterials(ctx, f.st, f.root, w2, time.Now(), nil)
+	removed, err := comp.SweepMaterials(ctx, f.st.MaterialRepo(), f.root, w2, time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,17 +140,17 @@ func TestMaterialWantedInPlaceTakeOverBatchFileDigest(t *testing.T) {
 	}
 
 	var comp materialCompletion
-	comp.setInterval(30 * time.Second)
-	f.receiver.holders.setInterval(10 * time.Minute)
-	f.receiver.holders.recordHeld(legacy2Digest, time.Now().Add(-time.Hour))
-	copies := &materialCopySweep{holders: f.receiver.holders, clusterID: f.bundle.info.ClusterID, self: 1}
+	comp.SetInterval(30 * time.Second)
+	f.receiver.Holders().SetInterval(10 * time.Minute)
+	f.receiver.Holders().RecordHeld(legacy2Digest, time.Now().Add(-time.Hour))
+	copies := materials.NewCopySweep(f.receiver.Holders(), f.bundle.info.ClusterID, 1)
 
-	w1, err := comp.deriveWanted(ctx, f.st, nil)
+	w1, err := comp.DeriveWanted(ctx, f.st.MaterialRepo(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// First sighting of legacy2 canonical copy (marked data candidate via recordHeld).
-	if _, err := comp.sweepMaterials(ctx, f.st, f.data, w1, time.Now(), copies); err != nil {
+	if _, err := comp.SweepMaterials(ctx, f.st.MaterialRepo(), f.data, w1, time.Now(), copies); err != nil {
 		t.Fatal(err)
 	}
 
@@ -162,7 +163,7 @@ func TestMaterialWantedInPlaceTakeOverBatchFileDigest(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("TakeOverBatchFileDigest legacy1: won=%v err=%v", won, err)
 	}
-	w2, err := comp.deriveWanted(ctx, f.st, nil)
+	w2, err := comp.DeriveWanted(ctx, f.st.MaterialRepo(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +174,7 @@ func TestMaterialWantedInPlaceTakeOverBatchFileDigest(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("TakeOverBatchFileDigest legacy2: won=%v err=%v", won, err)
 	}
-	if _, err := comp.sweepMaterials(ctx, f.st, f.data, w2, time.Now().Add(time.Minute), copies); err != nil {
+	if _, err := comp.SweepMaterials(ctx, f.st.MaterialRepo(), f.data, w2, time.Now().Add(time.Minute), copies); err != nil {
 		t.Fatal(err)
 	}
 	if copied, indexed := f.has(legacy2Digest); !copied || !indexed {
@@ -201,8 +202,8 @@ func TestMaterialWantedSameTimestampAndClockSkewUpdates(t *testing.T) {
 	}
 
 	var comp materialCompletion
-	comp.setInterval(30 * time.Second)
-	if _, err := comp.deriveWanted(ctx, f.st, nil); err != nil {
+	comp.SetInterval(30 * time.Second)
+	if _, err := comp.DeriveWanted(ctx, f.st.MaterialRepo(), nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -214,7 +215,7 @@ func TestMaterialWantedSameTimestampAndClockSkewUpdates(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	wSame, err := comp.deriveWanted(ctx, f.st, nil)
+	wSame, err := comp.DeriveWanted(ctx, f.st.MaterialRepo(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +230,7 @@ func TestMaterialWantedSameTimestampAndClockSkewUpdates(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	wLag, err := comp.deriveWanted(ctx, f.st, nil)
+	wLag, err := comp.DeriveWanted(ctx, f.st.MaterialRepo(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,10 +257,10 @@ func TestMaterialWantedSameTimestampAndClockSkewUpdates(t *testing.T) {
 	lagFile := writeOld(d6)
 
 	// First sighting.
-	if removed, err := comp.sweepMaterials(ctx, f.st, f.root, wLag, time.Now(), nil); err != nil || len(removed) != 0 {
+	if removed, err := comp.SweepMaterials(ctx, f.st.MaterialRepo(), f.root, wLag, time.Now(), nil); err != nil || len(removed) != 0 {
 		t.Fatalf("first sweep: removed=%v err=%v", removed, err)
 	}
-	wBeforeSweep, err := comp.deriveWanted(ctx, f.st, nil)
+	wBeforeSweep, err := comp.DeriveWanted(ctx, f.st.MaterialRepo(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +279,7 @@ func TestMaterialWantedSameTimestampAndClockSkewUpdates(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	removed, err := comp.sweepMaterials(ctx, f.st, f.root, wBeforeSweep, time.Now(), nil)
+	removed, err := comp.SweepMaterials(ctx, f.st.MaterialRepo(), f.root, wBeforeSweep, time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,16 +335,16 @@ func TestMaterialWantedUntimestampedBackfillDuringSweep(t *testing.T) {
 	}
 
 	var comp materialCompletion
-	comp.setInterval(30 * time.Second)
-	w1, err := comp.deriveWanted(ctx, f.st, nil)
+	comp.SetInterval(30 * time.Second)
+	w1, err := comp.DeriveWanted(ctx, f.st.MaterialRepo(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// First sighting of backfillFile on disk.
-	if removed, err := comp.sweepMaterials(ctx, f.st, f.root, w1, time.Now(), nil); err != nil || len(removed) != 0 {
+	if removed, err := comp.SweepMaterials(ctx, f.st.MaterialRepo(), f.root, w1, time.Now(), nil); err != nil || len(removed) != 0 {
 		t.Fatalf("first sweep: removed=%v err=%v", removed, err)
 	}
-	w2, err := comp.deriveWanted(ctx, f.st, nil)
+	w2, err := comp.DeriveWanted(ctx, f.st.MaterialRepo(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +359,7 @@ func TestMaterialWantedUntimestampedBackfillDuringSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	removed, err := comp.sweepMaterials(ctx, f.st, f.root, w2, time.Now(), nil)
+	removed, err := comp.SweepMaterials(ctx, f.st.MaterialRepo(), f.root, w2, time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

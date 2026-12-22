@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -276,7 +277,7 @@ func TestJudgeOwnMaterialSSHHostKeysTOFU(t *testing.T) {
 		// Check with nil stability and with a fresh stability tracker (simulating restart).
 		for _, stab := range []*materialScanStability{nil, new(materialScanStability)} {
 			if stab != nil {
-				stab.begin()
+				stab.Begin()
 			}
 			err := judgeOwnMaterialAgainstPublication(dataDir, inv, manifest, raw, replicas, expected, memberID, key, stab)
 			if !errors.Is(err, errMaterialSSHHostKeysTOFUAppend) {
@@ -392,7 +393,7 @@ func TestInstalledAndMaterializedSSHHostKeysTOFU(t *testing.T) {
 	mutated := []byte(`{"10.0.0.1:22":"SHA256:evil","10.0.0.2:22":"SHA256:bbb"}`)
 	for _, body := range [][]byte{v1, v2, mutated} {
 		d := materialTestDigest(body)
-		if _, err := receiver.receive(ctx, d, bytes.NewReader(body)); err != nil {
+		if _, err := receiver.Receive(ctx, d, bytes.NewReader(body)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -495,7 +496,7 @@ func TestReplicateMaterialCycleDoesNotRepublishMalformedSSHHostKeys(t *testing.T
 		var invalidated atomic.Int32
 		var lastCause admissionCloseCause
 		eligibility := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, materialReproofInterval)
-		eligibility.setOnInvalidated(func(cause admissionCloseCause) {
+		eligibility.SetOnInvalidated(func(cause admissionCloseCause) {
 			invalidated.Add(1)
 			lastCause = cause
 		})
@@ -527,7 +528,7 @@ func TestReplicateMaterialCycleDoesNotRepublishMalformedSSHHostKeys(t *testing.T
 	t.Run("startup check carries malformed ssh-hostkeys.json veto", func(t *testing.T) {
 		a := &App{cfg: Config{DataDir: dataDir}, store: st}
 		replicateCalls := 0
-		carried := materialVeto{err: errMaterialSSHHostKeysMalformed, cause: closeMaterialStartup}
+		carried := materials.NewVeto(errMaterialSSHHostKeysMalformed, closeMaterialStartup)
 		err := a.replicateMaterialCycleWith(ctx, nil, 1, sourceKey, expected, store.ClusterMembershipGrant{}, "", false, false, carried,
 			func(context.Context, string, *store.Store, *enrollmentBundle, uint64, string, store.ClusterIdentity, store.ClusterMembershipGrant, *materialScanStability) (store.MaterialManifestRecord, error) {
 				t.Fatal("checkRestart should not run when selfChecked is false")

@@ -13,21 +13,28 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-func evaluateBreakdown(out *planning.Output) *dto.EvaluateBreakdown {
+func evaluateBreakdown(plan *planning.LaunchPlan) *dto.EvaluateBreakdown {
+	// An unstated TP is the one the breakdown was sized for.
+	parallel := plan.Input.Parallel.Normalized()
+	if count, _ := plan.Output.Result.SizingGroup(); count > 0 {
+		parallel = parallel.Assigned(count)
+	}
 	return &dto.EvaluateBreakdown{
-		Breakdown:      out.Breakdown,
-		HideFitSummary: out.ManualStartupWarning() != nil,
+		Breakdown:      plan.Output.Breakdown,
+		TP:             max(1, parallel.TP),
+		PP:             parallel.PP,
+		HideFitSummary: plan.Output.ManualStartupWarning() != nil,
 	}
 }
 
 // collectRankOutput keeps the first over-budget rank visible in the shared
 // VRAM panel even when the first command belongs to a rank that fits.
-func collectRankOutput(resp *dto.EvaluateResponse, out *planning.Output) {
-	resp.Warnings = append(resp.Warnings, out.Warnings...)
+func collectRankOutput(resp *dto.EvaluateResponse, plan *planning.LaunchPlan) {
+	resp.Warnings = append(resp.Warnings, plan.Output.Warnings...)
 	if resp.Breakdown != nil && resp.Breakdown.HideFitSummary {
 		return
 	}
-	if breakdown := evaluateBreakdown(out); breakdown.HideFitSummary {
+	if breakdown := evaluateBreakdown(plan); breakdown.HideFitSummary {
 		resp.Breakdown = breakdown
 	}
 }
@@ -123,7 +130,7 @@ func (s *Service) evaluateRanks(env evaluateRankEnv) bool {
 		resp.Warnings = append(resp.Warnings, deploy.PreviewImageWarnings(eng, res, rankImage, s.d.Store.ImageOmniSupport)...)
 		draftInputs = append(draftInputs, plan.LaunchInput)
 		resp.Warnings = append(resp.Warnings, plan.Warnings...)
-		collectRankOutput(resp, &plan.Output)
+		collectRankOutput(resp, &plan)
 		if dynamicTPPreview {
 			// No GPU has been chosen yet: the engine builder's single-GPU
 			// default is a placeholder, and the rank that validates the

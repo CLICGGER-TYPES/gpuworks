@@ -105,7 +105,7 @@ func TestNativePublicManifestVerifierRetainsFreshGrantsAndFinalPointerOrder(t *t
 	if err := db.Where("key_fingerprint = ?", source.SourceKey).First(&after).Error; err != nil {
 		t.Fatal(err)
 	}
-	if recorder.snapshot().MembershipGrant.Calls != 2 || after.MaterialGrantSequence-before.MaterialGrantSequence != 2 {
+	if recorder.Snapshot().MembershipGrant.Calls != 2 || after.MaterialGrantSequence-before.MaterialGrantSequence != 2 {
 		t.Fatal("public verifier no longer has two independent fresh source grants")
 	}
 	var injected atomic.Bool

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"net/http"
 	"strconv"
@@ -33,7 +34,7 @@ import (
 //
 // All five belong to the cluster_management class (ADR 0109 decision 19):
 // they stay mounted while business is closed and respect closure when set.
-func registerClusterMemberRoutes(router chi.Router, bundle *enrollmentBundle, st *store.Store, svc *clustermembers.Service, receiver *materialReceiver, closure func() *messages.Refusal) {
+func registerClusterMemberRoutes(router chi.Router, bundle *enrollmentBundle, st *store.Store, svc *clustermembers.Service, receiver *materials.Receiver, closure func() *messages.Refusal) {
 	if router == nil || bundle == nil || bundle.trust == nil || st == nil {
 		return
 	}
@@ -222,7 +223,7 @@ func writeInterMemberError(w http.ResponseWriter, err error) {
 	var pe *messages.ProductError
 	if errors.As(err, &pe) {
 		if pe.Code() == messages.ErrorMaterialReadForbidden {
-			w.Header().Set(materialManifestRefusalHeader, messages.ErrorMaterialReadForbidden)
+			w.Header().Set(materials.ManifestRefusalHeader, messages.ErrorMaterialReadForbidden)
 			writeMemberRouteProductError(w, http.StatusForbidden, pe.Code(), pe.Error(), pe.Params())
 			return
 		}

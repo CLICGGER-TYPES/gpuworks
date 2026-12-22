@@ -15,10 +15,10 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
-	"gpuworks.ai/gpuworks/internal/version"
 )
 
 // Storage operations that reach a node: probing a definition, the control
@@ -156,59 +156,14 @@ func (a *apiHandlers) pickStorageNode(row *store.Storage, write bool, accept fun
 	return planning.PickStorageNode(a.d.Store, a.d.Online, row, write, accept)
 }
 
-// storagePeers refreshes this control plane's heartbeat on a shared storage
-// and lists the other control planes using it. remove deletes the heartbeat.
-func (a *apiHandlers) storagePeers(ctx context.Context, row *store.Storage, remove bool) ([]dto.StorageControlPlane, error) {
-	writers, err := a.onlineStorageNodes(row, true)
-	if err != nil {
-		return nil, err
-	}
-	return a.storagePeersOn(ctx, row, remove, writers)
+// storagePeers is the control planes sharing a storage, over the store and
+// the connected agents.
+func (a *apiHandlers) storagePeers() *deployment.StoragePeers {
+	return deployment.NewStoragePeers(a.d.Store, a.d.Online, a.d.CallNode)
 }
 
-// storagePeersOn is storagePeers through the first of writers that answers,
-// for a caller that read them before the storage's node states went away.
-func (a *apiHandlers) storagePeersOn(ctx context.Context, row *store.Storage, remove bool, writers []*store.Node) ([]dto.StorageControlPlane, error) {
-	if a.d.CallNode == nil {
-		return nil, productError(ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
-	}
-	identity, err := a.d.Store.EnsureControlPlaneIdentity()
-	if err != nil {
-		return nil, storageIdentityError{err}
-	}
-	var removalErrors error
-	for _, node := range writers {
-		callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		raw, err := a.d.CallNode(callCtx, node.UUID, proto.RPCStoragePeers, proto.StoragePeersParams{
-			StorageID: row.ID, ControlPlaneID: identity.ID, ControlPlaneName: identity.Name, Version: version.Version,
-			FreshSeconds: int(store.StorageHeartbeatFresh.Seconds()), Remove: remove,
-		})
-		cancel()
-		if err != nil {
-			if remove {
-				removalErrors = errors.Join(removalErrors, fmt.Errorf("remove storage heartbeat through node %s: %w", node.UUID, err))
-			}
-			continue
-		}
-		var result proto.StoragePeersResult
-		if err := json.Unmarshal(raw, &result); err != nil {
-			if remove {
-				return nil, errors.Join(removalErrors, fmt.Errorf("decode storage heartbeat removal from node %s: %w", node.UUID, err))
-			}
-			return nil, err
-		}
-		out := make([]dto.StorageControlPlane, 0, len(result.Peers))
-		for _, peer := range result.Peers {
-			out = append(out, dto.StorageControlPlane{ID: peer.ID, Name: peer.Name, Version: peer.Version, LastSeenSeconds: peer.LastSeenSeconds, Fresh: peer.Fresh})
-		}
-		return out, nil
-	}
-	if removalErrors != nil {
-		return nil, removalErrors
-	}
-	return nil, productError(ErrorStorageNotWritable, "no online node can write to this storage", nil)
-}
-
+// storageControlPlanes answers GET /storages/{id}/control-planes
+// (deployment.StoragePeers); a storage that is not shared has none.
 func (a *apiHandlers) storageControlPlanes(w http.ResponseWriter, r *http.Request) {
 	row, err := a.d.Store.StorageByID(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
@@ -219,33 +174,12 @@ func (a *apiHandlers) storageControlPlanes(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusOK, dto.NewList([]dto.StorageControlPlane{}))
 		return
 	}
-	peers, err := a.storagePeers(r.Context(), row, false)
+	peers, err := a.storagePeers().Refresh(r.Context(), row)
 	if err != nil {
-		a.writeStoragePeersErr(w, err)
+		writeUseCaseErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, dto.NewList(peers))
-}
-
-// storageIdentityError is storagePeersOn's answer when this installation's
-// control plane identity could not be read or saved: no node was asked, since
-// a heartbeat needs the identity it is written under.
-type storageIdentityError struct{ err error }
-
-func (e storageIdentityError) Error() string { return e.err.Error() }
-func (e storageIdentityError) Unwrap() error { return e.err }
-
-// writeStoragePeersErr answers a storagePeers failure: a database failure
-// reading or saving the identity as a settings store error (503 when the
-// connection was lost, so the entry retries it on a member that can answer),
-// anything else - no node can write the storage, the nodes failed - as 409.
-func (a *apiHandlers) writeStoragePeersErr(w http.ResponseWriter, err error) {
-	var identity storageIdentityError
-	if errors.As(err, &identity) {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	writeErr(w, http.StatusConflict, err)
 }
 
 func (a *apiHandlers) getStorageSettings(w http.ResponseWriter, r *http.Request) {

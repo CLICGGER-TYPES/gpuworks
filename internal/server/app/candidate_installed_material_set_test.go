@@ -44,7 +44,7 @@ func TestCandidateInstalledMaterialSetsShareConsumerProof(t *testing.T) {
 			size += file.Bytes
 		}
 	}
-	if got := recorder.snapshot().LocalHash; got.Calls != count || got.VerifiedBytes != size {
+	if got := recorder.Snapshot().LocalHash; got.Calls != count || got.VerifiedBytes != size {
 		t.Fatalf("shared consumer bytes checked repeatedly: got=%+v want calls=%d bytes=%d", got, count, size)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "gpuworks.db.join/member.key")); !errors.Is(err, os.ErrNotExist) {
@@ -110,7 +110,7 @@ func TestCandidateInstalledMaterialSetsRejectConflictsBeforeConsumerRead(t *test
 			if err := checkCandidateInstalledMaterialSets(ctx, receiver, manifests); err == nil {
 				t.Fatal("source consumer path conflict was accepted")
 			}
-			if got := recorder.snapshot().LocalHash.Calls; got != 0 {
+			if got := recorder.Snapshot().LocalHash.Calls; got != 0 {
 				t.Fatalf("conflicting source union read %d consumer files before rejection", got)
 			}
 		})
@@ -174,7 +174,7 @@ func TestCandidateInstalledMaterialSetsFailClosedDuringRealConsumerProof(t *test
 						swapped = true
 					}
 				}
-				ctx = &observedMaterialContext{Context: ctx, cancel: mutate, trigger: 1, ready: func() bool { return recorder.snapshot().LocalHash.Calls > 0 }}
+				ctx = &observedMaterialContext{Context: ctx, cancel: mutate, trigger: 1, ready: func() bool { return recorder.Snapshot().LocalHash.Calls > 0 }}
 			}
 			err := checkCandidateInstalledMaterialSets(ctx, receiver, manifests)
 			if err == nil {
