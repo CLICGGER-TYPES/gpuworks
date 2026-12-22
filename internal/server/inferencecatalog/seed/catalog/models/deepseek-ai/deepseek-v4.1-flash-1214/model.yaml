@@ -297,6 +297,123 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: fp4-vllm-nvidia-a100-dp8-ep
+  display_name_zh_cn: A100 / A800 80GB · FP4 · 8 卡 · DP+EP 高吞吐
+  display_name_en: A100 / A800 80GB · FP4 · 8 GPUs · DP+EP throughput
+  scenario: throughput
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.2-vllm0.35.0-r1
+  weights:
+    quantization: fp4
+    sources:
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+  weight_bytes: 510296712944
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])(?:A100|A800)([^A-Za-z0-9]|$)
+  args:
+  - --data-parallel-size
+  - '8'
+  - --enable-expert-parallel
+  - --engram-config
+  - '{"cpu_offload":true}'
+  - --gpu-memory-utilization
+  - '0.95'
+  - --max-num-seqs
+  - '64'
+  - --max-num-batched-tokens
+  - '4096'
+  - --tokenizer-mode
+  - deepseek_v41
+  - --tool-call-parser
+  - deepseek_v41
+  - --enable-auto-tool-choice
+  - --reasoning-parser
+  - deepseek_v41
+  env:
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+  shm_bytes: 240518168576
+  placement:
+    language: starlark
+    resolver: |
+      # Same layout as the H200 DP+EP recipe, but each GPU holds 57.7 GiB of
+      # weights here. At a 0.9 memory share the KV pool cannot hold one 1M
+      # request, so this recipe takes 0.95 and prefills 4096 tokens a step.
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("this recipe requires exactly 8 GPUs per node")
+          if gpu.min_memory_gib < 78:
+              return reject("this recipe requires 80 GB A100 or A800 GPUs")
+          return accept(gpu_memory_mib_per_device=76000,
+                        variables={"TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp4-vllm-nvidia-a100-tp8-dspark
+  display_name_zh_cn: A100 / A800 80GB · FP4 · 8 卡 · DSpark 低延迟
+  display_name_en: A100 / A800 80GB · FP4 · 8 GPUs · DSpark low latency
+  scenario: latency
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.2-vllm0.35.0-r1
+  weights:
+    quantization: fp4
+    sources:
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+  weight_bytes: 510296712944
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])(?:A100|A800)([^A-Za-z0-9]|$)
+  args:
+  - --engram-config
+  - '{"cpu_offload":true}'
+  - --speculative-config
+  - '{"method":"dspark","num_speculative_tokens":5,"num_speculative_tokens_per_batch_size":[[1,4,5],[5,64,3]]}'
+  - --max-num-seqs
+  - '64'
+  - --max-num-batched-tokens
+  - '16384'
+  - --tokenizer-mode
+  - deepseek_v41
+  - --tool-call-parser
+  - deepseek_v41
+  - --enable-auto-tool-choice
+  - --reasoning-parser
+  - deepseek_v41
+  env:
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+  placement:
+    language: starlark
+    resolver: |
+      # Tensor parallel over eight NVLink-connected SXM4 GPUs, Engram tables in
+      # host memory: 43.6 GiB of weights per GPU. The draft width follows the
+      # batch, five tokens up to 4 running requests and three above. Leave
+      # vLLM's custom all-reduce on: the A100 two-shot all-reduce needs it.
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("this recipe requires exactly 8 GPUs per node")
+          if gpu.min_memory_gib < 78:
+              return reject("this recipe requires 80 GB A100 or A800 GPUs")
+          return accept(gpu_memory_mib_per_device=72000,
+                        variables={"TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: fp4-sglang-nvidia-rtx-pro-6000-tp4-engram-host
   display_name_zh_cn: RTX PRO 6000 · FP4 · 4 卡 · Engram 卸载
   display_name_en: RTX PRO 6000 · FP4 · 4 GPUs · Engram offload
