@@ -271,7 +271,7 @@ var routeDocs = map[string]string{
 
 	"/api/v1/platform-tokens": "当前用户的令牌：`{items:[{id,name,prefix,scope,created_at,expires_at,last_used_at}], total}`；`last_used_at` 每分钟最多更新一次",
 
-	"/api/v1/playground/models": "可在 Playground 调用的已部署模型列表，不包含全局设置中的 AI 助手外部模型；每项模型有 `request_priority`（为 true 时请求可带 `X-GPUWorks-Priority-Class` 指定任意请求优先级类，不带时用默认类，响应头写明实际使用的类）和 `priority_scheduling`（部署是否开启优先级调度；关闭时类只记录、不影响排队）；`html_preview.allow_network` 是 HTML 预览的网络策略（来自安全设置）；每项模型有 `sleeping`（布尔），休眠中且请求能唤醒它（部署可休眠、有一个休眠实例不是运维或定时计划下的保持休眠）时另有 `wakes_on_request: true`（否则省略）：这样的模型收到请求会由网关挂起、唤醒后放行，没有它的休眠模型请求回 503，须先唤醒；试验场据此提示",
+	"/api/v1/playground/models": "可在 Playground 调用的本租户已部署模型列表，不包含全局设置中的 AI 助手外部模型；同名档位按可服务的副本确定可用输入，处于 drain 的副本不参与，副本全处于 drain 的部署从列表隐藏；`input_modalities` 缺省表示输入模态未声明，`[]` 表示没有共同支持的输入模态；每项模型有 `request_priority`（为 true 时请求可带 `X-GPUWorks-Priority-Class` 指定任意请求优先级类，不带时用默认类，响应头写明实际使用的类）和 `priority_scheduling`（部署是否开启优先级调度；关闭时类只记录、不影响排队）；`html_preview.allow_network` 是 HTML 预览的网络策略（来自安全设置）；每项模型有 `sleeping`（布尔），休眠中且请求能唤醒它（部署可休眠、有一个休眠实例不是运维或定时计划下的保持休眠）时另有 `wakes_on_request: true`（否则省略）：这样的模型收到请求会由网关挂起、唤醒后放行，没有它的休眠模型请求回 503，须先唤醒；试验场据此提示",
 
 	"/api/v1/playground/openapi.json": "Playground 代理的 OpenAPI 描述",
 

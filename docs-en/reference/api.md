@@ -2680,7 +2680,7 @@ Deterministic estimator outputs remain fully available without an LLM configured
 
 | Method | Path | Description | Authentication |
 |---|---|---|---|
-| GET | `/api/v1/playground/models` | List deployed models callable in Playground, excluding external AI Helper models in global settings; each model has `request_priority` (when true, a request may name any request priority class with `X-GPUWorks-Priority-Class`, the default without one, and the answer names the class it ran at) and `priority_scheduling` (whether the deployment runs priority scheduling; without it the class is recorded but does not change queue order); `html_preview.allow_network` is the HTML preview network policy (from security settings); each model has `sleeping` (boolean), and a sleeping model whose sleep a request ends (the deployment is sleepable and one of its sleeping instances is not held by an operator or a schedule) also has `wakes_on_request: true` (omitted otherwise): a request to such a model is held by the gateway and let through once it wakes, while a request to any other sleeping model answers 503 until it is woken; the Playground shows its notice from this | JWT |
+| GET | `/api/v1/playground/models` | List the tenant’s deployed models callable in Playground, excluding external AI Helper models in global settings. The catalog uses eligible replicas of the same served name to determine supported inputs, excludes draining replicas, and hides a deployment when all its replicas are draining. An omitted `input_modalities` means modality support is undeclared, while `[]` means there is no supported modality in common. Each model has `request_priority` (when true, a request may name any request priority class with `X-GPUWorks-Priority-Class`, the default without one, and the answer names the class it ran at) and `priority_scheduling` (whether the deployment runs priority scheduling; without it the class is recorded but does not change queue order); `html_preview.allow_network` is the HTML preview network policy (from security settings); each model has `sleeping` (boolean), and a sleeping model whose sleep a request ends (the deployment is sleepable and one of its sleeping instances is not held by an operator or a schedule) also has `wakes_on_request: true` (omitted otherwise): a request to such a model is held by the gateway and let through once it wakes, while a request to any other sleeping model answers 503 until it is woken; the Playground shows its notice from this | JWT |
 | GET | `/api/v1/playground/openapi.json` | OpenAPI description of the Playground proxy | JWT |
 | ANY | `/api/v1/playground/v1/*` | Internal Playground proxy (protected by management JWT, not a `/v1` gateway key) | JWT |
 
@@ -3576,7 +3576,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: b2e5f0670c9a4caed02c24b8d1cdcc588ffba84c7e37ef5da460c9e5ae14d72c ### MCP -->
 
-<!-- translation-source-sha256: 8c9f7cff863992af234e27888ecb43b46f4a1937ccfc8bedc8d44ddca11d8aad ## Playground -->
+<!-- translation-source-sha256: ff5797a3d04482efa2c06acfc5a372983dec0f75e90a295a1747718070c98f3e ## Playground -->
 
 <!-- translation-source-sha256: 792b7c7e84d325c8be066e460eeb7dc836b7fcc46a1a22fdc8c308f227b40b16 ## Batches -->
 

@@ -27,6 +27,9 @@ specs:
     vendor: nvidia
     cc: '>=8.0'
   args:
+  # The checkpoint has top_k=0, which SGLang rejects.
+  - --sampling-defaults
+  - openai
   - --enable-metrics
   - --trust-remote-code
   - --dtype
