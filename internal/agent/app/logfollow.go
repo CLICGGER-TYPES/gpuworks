@@ -91,6 +91,9 @@ type logScanner struct {
 	stamped bool
 	atStart bool
 	at      time.Time
+	// holdBack, when set, is asked at a break inside a line how many of the
+	// last bytes belong to the next piece (instanceMask.holdBack).
+	holdBack func(piece []byte) int
 }
 
 func newLogScanner(r io.Reader, stamped bool) *logScanner {
@@ -126,6 +129,11 @@ func (s *logScanner) split(data []byte, atEOF bool) (int, []byte, error) {
 	// holds again, which would hold a followed line back until the next one.
 	rest := data[skip:]
 	advance, token, err := s.inner(rest, atEOF)
+	// No line end consumed and more to come: the line was broken at MaxLine.
+	if s.holdBack != nil && advance > 0 && advance == len(token) && !(atEOF && advance == len(rest)) {
+		advance -= s.holdBack(token)
+		token = token[:advance]
+	}
 	if advance > 0 && (rest[advance-1] == '\n' || atEOF && advance == len(rest)) {
 		s.atStart = true
 	}
@@ -162,6 +170,8 @@ func (s *logFollowState) endQuickEnds() { s.quickEnds, s.brokenReported = 0, fal
 type logFollow struct {
 	driver    runtime.Driver
 	container string
+	// mask masks the instance's secrets in the lines delivered.
+	mask *instanceMask
 	// tail is how many lines the first reader replays.
 	tail int
 	// waitForLog keeps trying to open a reader while the runtime has no log
@@ -178,7 +188,7 @@ type logFollow struct {
 	// must get before the drain gives up on a quiet stream.
 	wake <-chan struct{}
 	// deliver takes one line; an error ends the follow with it.
-	deliver func(line string) error
+	deliver func(line containerLine) error
 	// opened runs after each reader opens; ended after a reader ended by
 	// itself. Either may be nil.
 	opened, ended func()
@@ -269,6 +279,7 @@ func (f *logFollow) quickEndAfter() time.Duration {
 // open opens the next reader: the last tail lines first, then, on a runtime
 // that stamps its lines, from the position on.
 func (f *logFollow) open(ctx context.Context, stamped runtime.StampedLogReader) (io.ReadCloser, error) {
+	f.mask.renew()
 	switch {
 	case stamped == nil:
 		return f.driver.Logs(ctx, f.container, true, f.tail)
@@ -321,12 +332,13 @@ func (f *logFollow) read(ctx context.Context, rc io.ReadCloser, stamped bool) er
 		skip = &replaySkip{pos: f.state.pos}
 	}
 	sc := newLogScanner(rc, stamped)
+	sc.holdBack = f.mask.holdBack
 	for sc.Scan() {
 		at := sc.At()
 		if skip != nil && !skip.keep(at) {
 			continue
 		}
-		if err := f.deliver(sc.Text()); err != nil {
+		if err := f.deliver(f.mask.line(sc.Text())); err != nil {
 			return err
 		}
 		f.state.pos.delivered(at)
@@ -339,7 +351,8 @@ func (f *logFollow) read(ctx context.Context, rc io.ReadCloser, stamped bool) er
 // readLogFrom reads what a container's log holds after pos without following
 // (its last max lines), for a container no follower is reading. A runtime
 // that does not stamp its lines, or a zero pos, gives the last max lines.
-func readLogFrom(ctx context.Context, driver runtime.Driver, container string, pos logPosition, max int) ([]string, error) {
+func readLogFrom(ctx context.Context, driver runtime.Driver, container string, mask *instanceMask, pos logPosition, max int) ([]containerLine, error) {
+	mask.renew()
 	stamped, ok := driver.(runtime.StampedLogReader)
 	var rc io.ReadCloser
 	var err error
@@ -360,14 +373,15 @@ func readLogFrom(ctx context.Context, driver runtime.Driver, container string, p
 		skip = &replaySkip{pos: pos}
 	}
 	sc := newLogScanner(rc, ok)
+	sc.holdBack = mask.holdBack
 	// Drivers honor the tail; the window guards against one that does not
 	// and bounds a read from a position.
-	var lines []string
+	var lines []containerLine
 	for sc.Scan() {
 		if skip != nil && !skip.keep(sc.At()) {
 			continue
 		}
-		lines = append(lines, sc.Text())
+		lines = append(lines, mask.line(sc.Text()))
 		if len(lines) > 2*max {
 			lines = append(lines[:0], lines[len(lines)-max:]...)
 		}

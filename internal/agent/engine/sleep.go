@@ -286,7 +286,7 @@ func (e *Engine) prewarmSleepWake(ctx context.Context, spec proto.InstanceDesire
 	base := fmt.Sprintf("http://127.0.0.1:%d", spec.APIPort)
 	const sleepPath = "/sleep?level=1"
 	if err := postVLLM(ctx, base+sleepPath, nil, true); err != nil {
-		err = e.prewarmSleepFailure(ctx, id, sleepPath, err)
+		err = e.prewarmSleepFailure(ctx, spec, id, sleepPath, err)
 		e.log.Debug("prewarm sleep failed", "uuid", spec.UUID, "err", err)
 		return err
 	}
@@ -307,7 +307,7 @@ func (e *Engine) prewarmSleepWake(ctx context.Context, spec proto.InstanceDesire
 
 // prewarmSleepFailure falls back to this container's logs when the response
 // did not explain the failure, before the failed prewarm reclaims it.
-func (e *Engine) prewarmSleepFailure(ctx context.Context, id, uri string, err error) error {
+func (e *Engine) prewarmSleepFailure(ctx context.Context, spec proto.InstanceDesiredState, id, uri string, err error) error {
 	var status *engineStatusError
 	if !errors.As(err, &status) || status.status != http.StatusInternalServerError {
 		return err
@@ -319,7 +319,8 @@ func (e *Engine) prewarmSleepFailure(ctx context.Context, id, uri string, err er
 		if readErr != nil {
 			return err
 		}
-		detail, cause := enginelog.SleepFailureCause(logs, uri, status.status)
+		_, cause := enginelog.SleepFailureCause(logs, uri, status.status)
+		detail, _ := enginelog.SleepFailureCause(e.outputMask(spec).Values(logs), uri, status.status)
 		status.detail, status.cause = commandlog.Redact(detail), cause
 	}
 	if status.cause == nil {
