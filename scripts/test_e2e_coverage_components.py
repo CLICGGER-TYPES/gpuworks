@@ -191,6 +191,8 @@ class ComponentsTest(unittest.TestCase):
                 self.assertIn(old, original)
                 self.write(file, original.replace(old, new))
                 self.write(product, (root / product).read_text())
+                if manifest == "network-type-roles.json":
+                    self.write("internal/server/netplan/fabric.go", (root / "internal/server/netplan/fabric.go").read_text())
                 metrics = [row for row in components(self.root, data) if row["dimension"] in {"enum", "combination"}]
                 self.assertTrue(metrics)
                 self.assertTrue(all(row["percent"] is None or row["numerator"] == 0 for row in metrics))
@@ -213,7 +215,7 @@ class ComponentsTest(unittest.TestCase):
         metrics = {row["name"]: row for row in rows if row["dimension"] in {"enum", "combination"}}
         expected = {"image.architecture 可选值": 3, "image.framework 可选值": 7,
                     "host_ethernet 非空角色组合": 7, "host_rdma 非空角色组合": 7,
-                    "accelerator_rdma 非空角色组合": 1, "accelerator_hccs 非空角色组合": 1,
+                    "accelerator_rdma 非空角色组合": 1, "accelerator_hccs 非空角色组合": 1, "accelerator_ub 非空角色组合": 1,
                     "平台令牌 scope × expiry 组合": 12, "平台令牌 scope 可选值": 3, "平台令牌 expiry 可选值": 4}
         for name, count in expected.items():
             with self.subTest(name=name):
@@ -230,6 +232,20 @@ class ComponentsTest(unittest.TestCase):
         row = next(row for row in components(root, data) if row["name"] == "平台令牌 scope × expiry 组合")
         self.assertEqual((row["numerator"], row["denominator"], row["percent"]), (11, 12, 91.7))
         self.assertEqual(row["missing"], ["read × 0"])
+
+    def test_network_roles_require_matching_fabric_registration(self):
+        root = Path(__file__).resolve().parents[1]
+        data = {"contracts": [row for row in inventory(root)["contracts"] if row["manifest"].endswith("network-type-roles.json")]}
+        for path in ("test/e2e/network_type_roles.py", "internal/server/netplan/vocab.go"):
+            self.write(path, (root / path).read_text())
+        path = "internal/server/netplan/fabric.go"
+        registry = (root / path).read_text()
+        def ub():
+            return next(row for row in components(self.root, data) if row["name"] == "accelerator_ub 非空角色组合")
+        self.write(path, registry)
+        self.assertEqual(ub()["percent"], 100.0)
+        self.write(path, registry.replace("TypeAcceleratorUB:", "TypeHostRDMA:"))
+        self.assertIsNone(ub()["denominator"])
 
     def test_network_missing_leaf_retains_full_product_universe(self):
         root = Path(__file__).resolve().parents[1]

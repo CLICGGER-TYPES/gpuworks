@@ -93,6 +93,10 @@ type ModelFile struct {
 	// TransferSourceStorageID is the storage a copy reads from, with
 	// TransferSourceNodeID naming the node for a local source storage.
 	TransferSourceStorageID uint
-	CreatedAt               time.Time
-	UpdatedAt               time.Time
+	// The exact writer and mount of a pending shared removal. TransferID
+	// identifies the operation and is acknowledged by that writer.
+	RemovalNodeID uint   `gorm:"not null;default:0"`
+	RemovalMount  string `gorm:"size:64;not null;default:''"`
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }

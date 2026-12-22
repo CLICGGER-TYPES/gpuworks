@@ -9,7 +9,7 @@
 - 至少两个在线节点，已按[接入节点](connect-nodes.md)接入。
 - 所有节点需共用一个参数网络；没有共用参数网络时，只有全部节点都允许管理网承担参数同步，才能回退使用管理网。选网与 RDMA 设置见[配置节点网络](configure-networks.md)。
 - NVIDIA 使用主机 RDMA 参数网络时，通过 NCCL/UCX 通信；该网络不能用在 runveil（udocker driver）节点上。
-- 昇腾多机必须使用加速器 RDMA 或加速器 HCCS 网络。
+- 昇腾多机必须共用加速器 RDMA、HCCS 或 UB 网络。使用 UB 时，将两端节点加载到同一 SuperPod 内的 1DMESH 直连网络。
 - 已熟悉单机部署流程，见[部署模型、选卡与解释调度结果](deploy-models.md)。
 
 ## 部署一个多机副本

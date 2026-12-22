@@ -106,9 +106,18 @@ seed-manifest:
 		$(SEED_BUILD) manifest > "$$tmp"; mv "$$tmp" bin/seed-catalog/manifest.yaml
 
 .PHONY: test-seed-catalog-build
-test-seed-catalog-build:
+test-seed-catalog-build: test-translategemma-ppu-chat test-translategemma-chat
 	python3 -B -m unittest discover -s scripts -p test_seed_catalog.py
 	$(SEED_BUILD) test -count=1 -run '^TestPublishedSeedMatchesServerPackage$$' ./internal/server/inferencecatalog/seed
+
+CATALOG_PYTHON ?= python3
+.PHONY: test-translategemma-ppu-chat
+test-translategemma-ppu-chat:
+	$(CATALOG_PYTHON) -B -m unittest discover -v -s scripts -p test_translategemma_ppu_chat.py
+
+.PHONY: test-translategemma-chat
+test-translategemma-chat:
+	$(CATALOG_PYTHON) -B -m unittest discover -v -s scripts -p test_translategemma_chat.py
 
 .PHONY: server
 ## server: build the control-plane binary (embeds UI + cross-compiled agents)
@@ -297,6 +306,7 @@ test-runner-image-scripts:
 	python3 -B build/runner-images/test_prebuilt.py
 	python3 -B build/runner-images/test_tag_check.py
 	python3 -B build/runner-images/test_build_selection.py
+	python3 -B build/runner-images/test_layer_check.py
 	python3 -B build/runner-images/test_ascend_reload_patch.py
 	python3 -B build/runner-images/test_cann_vllm_ascend_fixes.py
 	python3 -B build/runner-images/test_hggc_sglang_fixes.py
@@ -313,6 +323,7 @@ test-inference-template-assets:
 	python3 -B build/inference-templates/muse-glimmer-1.5-ppu-810e/build.py --check
 	python3 -B -m unittest discover -s build/inference-templates/deepseek-v41-k100ai -p 'test_*.py'
 	python3 -B build/inference-templates/deepseek-v41-k100ai/build.py --check
+	python3 -B build/inference-templates/ovis2.5-tokenizer-overlay/build.py --check
 	python3 -B -m unittest discover -s test/runtime-wrapper-assets -p '*_test.py'
 
 .PHONY: test-strata-queue-assets

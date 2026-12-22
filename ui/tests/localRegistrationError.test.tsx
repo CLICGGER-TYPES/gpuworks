@@ -91,3 +91,9 @@ test("errors that are not the directory check's keep their own text", async () =
   assert.equal(localRegistrationErrorText(t, new APIError("SOME_OTHER_ERROR", {}, "other failure", 400)), "other failure");
   assert.equal(storageImportErrorText(t, undefined, "invalid relative path"), "invalid relative path");
 });
+
+test("local preview gives the shared-storage guidance in Chinese", async () => {
+  const { i18n } = await createI18n(["models", "common"], "zh");
+  const error = new APIError("MODEL_FILE_SHARED_MOUNT", undefined, "use the shared storage to manage this directory", 400);
+  assert.equal(localRegistrationErrorText(i18n.getFixedT("zh", "models"), error), "该目录涉及共享存储，请从共享存储管理。");
+});

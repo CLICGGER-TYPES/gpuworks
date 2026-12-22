@@ -43,8 +43,8 @@ func newOverviewRig(t *testing.T) *overviewRig {
 	rig := &overviewRig{scheduleRig: base, offline: map[string]bool{"gpu-b": true}, held: map[uint]int{}}
 	deps := Deps{
 		Store: base.st, Bus: base.st.Bus, AuthSigner: nil, SchedulingActivity: replayActivity{base.st},
-		Online:   func(uuid string) bool { return !rig.offline[uuid] },
-		WakeHeld: func() map[uint]int { return rig.held },
+		Online:  func(uuid string) bool { return !rig.offline[uuid] },
+		Gateway: GatewayState{WakeHeld: func() map[uint]int { return rig.held }},
 	}
 	signer, err := auth.NewTokenSigner("overview-test-secret", time.Hour)
 	if err != nil {

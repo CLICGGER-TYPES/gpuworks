@@ -51,6 +51,7 @@ type PDRankLaunch struct {
 // the given ports.
 func (p *PDPlacement) RankLaunch(mode pdmode.Mode, role string, unit PDUnit, rank int, topology DistTopology, ports PDRankPorts) PDRankLaunch {
 	spec := p.Parallelism(role, unit)
+	topology.PDCrossHost = len(p.NodeUUIDs(mode)) > 1
 	out := PDRankLaunch{
 		Role: role, Topology: topology, APIPort: ports.API, MetricsPort: ports.Metrics,
 		TP: spec.TP, PP: spec.PP,

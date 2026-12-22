@@ -14,6 +14,7 @@ DeepSeek 2026-12-12 发布的 V4.1-Flash 升级版，权重结构与 [DeepSeek-V
 | `fp4-vllm-nvidia-h200-dp8-ep` | H100 / H800 / H200 / H20 × 8 | vLLM 0.34，**高吞吐**：DP8 + EP8（注意力数据并行、每卡独立 KV，专家按 EP 分片），两张 Engram 表（188.8 GiB）在 `/dev/shm` 里只放一份、8 个副本共享（`shm_bytes` 224 GiB），每卡约 46 GiB 权重，每卡最多 128 个并发序列。H200 上 8 卡共约 2.6 亿 token 的 KV |
 | `fp4-vllm-nvidia-h200-tp8-dspark` | H200 / H20（141 GB）× 8 | vLLM 0.34，**低延迟**：TP8，Engram 表放 GPU，DSpark 投机解码（`--speculative-config {"method":"dspark"}`），每卡约 72 GiB 权重；单路最快，64 路以上请用 DP8 档位 |
 | `fp4-sglang-nvidia-rtx-pro-6000-tp4-engram-host` | RTX PRO 6000 Blackwell（96 GB）× 4 | SGLang 1.0 nightly（`nightly-dev-20261214-42783e2d`，镜像 `gpuworks/gpuworks-runner:cuda13.4-sglang1.0.0.dsv41.1214.20261214-r1`）：EP4，Engram 表放主机内存（`--engram-config {"placement":"cpu"}`），128K 上下文，最多 64 个并发请求 |
+| `fp4-flare-nvidia-rtx-pro-6000-tp4` | RTX PRO 6000 Blackwell（96 GB）× 4，单机 | NVIDIA Hyperflare 0.7.5（`cuda13.2-flare0.7.5-r1`）+ Local Inference Lab 的 1214 `gb202` 签名运行包：TP4，64 个请求槽，DSpark 投机解码（最多 7 个草稿 token），1M 上下文，文本与图片；Engram 表放主机内存（服务约占 260 GiB）。单路写代码约 747 tok/s，64 路约 4,300 tok/s，冷预填约 45,000 tok/s；速度取决于卡间通信，见下文 |
 | `vq-ds4-nvidia-gb10-single` | DGX Spark（GB10，128 GB 统一内存）× 1 | ds4-dfm-rs（`b9a630f0`，镜像 `gpuworks/ds4-dfm-rs-dsv41:b9a630f0-r1`）+ Baekpica 的 1214 VQ GGUF：路由专家 VQ 编码、其余 Q4_K，带原生 MTP 头，113.6 GB 常驻；Engram 表从 NVMe 读取；带视觉塔，可输入图片。单路服务。权重约 317.6 GB，Hugging Face 与 ModelScope（`gpuworks/DeepSeek-V4.1-Flash-1214-VQ-GGUF`）两个来源 |
 | `vq-ds4-nvidia-gb10-single-relaxed` | DGX Spark（GB10）× 1 | 同上，镜像 `b9a630f0-r2`，设置 `DS41_RELAX_P=0.05`：temperature 0 时，目标模型给出概率 ≥ 5% 的草稿 token 也接受。写代码快约 25%，HumanEval 低 1–2 个点（有损）；temperature > 0 的请求不受影响 |
 | `fp8-pico-nvidia-gb10-tp4` | DGX Spark（GB10）× 4，每节点 1 卡，**RoCE 交换机** | Pico v2 spark-max Wave 12 引擎（126 个会话槽、640 行宽步，本档输出逐位精确）+ Mia's AI Lab 1214 配方的前端（1214 编码、图像输入、Anthropic `/v1/messages`），1M 上下文；权重按 rank 预转换，见下文 |
@@ -129,7 +130,7 @@ Vast 8 × H200 SXM（NVSwitch 全互联，2 × Xeon Platinum 8568Y+，2 TB 内�
 
 ## 注意
 
-- 1214 模板只收录在 1214 权重上实测过的档位。1017 模板里的 H200 8 卡 SGLang、DeepInfer、Hyperflare、pico 及昇腾 910C/A3 档位依赖 1017 专用的转换权重或尚未在 1214 上验证，没有复制过来；DGX Spark 档位用 1214 重新转换的权重，见下文。
+- 1214 模板只收录在 1214 权重上实测过的档位。1017 模板里的 H200 8 卡 SGLang、DeepInfer、pico 及昇腾 910C/A3 档位依赖 1017 专用的转换权重或尚未在 1214 上验证，没有复制过来；DGX Spark 档位用 1214 重新转换的权重，见下文。
 - 在无 docker 的 udocker 节点上，8 个 rank 同时加载权重会被 PRoot 的系统调用开销拖慢（实测 8 卡 TP 30 分钟内加载不完），这类节点上 H200 用 4 卡档位；标准 Docker 节点上 8 卡用 DP8（高吞吐）或 TP8 DSpark（低延迟）档位。
 - vLLM 0.31（`cuda12.9-vllm0.31.0-r2`）不含 B300（SM103）的 `cooperative_topk` 内核，在 B300 上启动报 `no kernel image is available`，请用 0.34 镜像。
 
@@ -258,6 +259,64 @@ GPUWorks 单机 Docker 部署，8 张 gfx928，驱动 `6.3.30-V1.4.1a`，DTK 26.
 | 8 个 8K 同时 | 1.0–6.9 s | 合计 9,200 tok/s | 0.8–5.3 s | 合计 11,900 tok/s |
 
 部署刚启动后的头几个长请求明显更慢（128K 约 22 s），之后稳定在上表水平。
+
+## RTX PRO 6000 × 4 · Hyperflare
+
+档位 `fp4-flare-nvidia-rtx-pro-6000-tp4`：用 NVIDIA Hyperflare（`flare` 0.7.5）运行 Local Inference Lab 为 4 张 RTX PRO 6000 发布的 1214 签名运行包（Hugging Face `local-inference-lab/DeepSeek-V4.1-Flash-1214-FLARE` 的 `gb202` 分支，固定到提交 `9248bf34`，约 516.9 GB）。
+
+部署前提：
+
+- **显卡**：同一台机器上 4 张 RTX PRO 6000 Blackwell（96 GB，Workstation / Max-Q / Server Edition）。每张卡装载约 75.7 GiB，其余显存给 KV 池，4 卡合计约 2,232 万 token。
+- **主机内存**：建议 384 GB 以上。Engram 表（188.8 GiB）启动时读入内存，另有 64 GiB 前缀缓存。
+- **签名与许可**：模板只接受 Local Inference Lab 这一个发布者（公钥指纹 `937c0143…`），这同时表示接受模型的 MIT 许可。
+- **图片输入**：运行包的 `config.json` 不含视觉配置，登记模型时会被识别为仅文本，网关因此拒绝图片。在模型详情里把输入模态加上「图像」即可。
+- **采样**：temperature 与 top-p 固定为 1.0，请求里的值会被忽略。思考默认开启，`chat_template_kwargs: {"enable_thinking": false}` 关闭。
+
+**选机器先测四卡同时通信**：TP4 每生成一步都要在 4 张卡之间交换数据。下面两台都是 4 张 Workstation 卡、都在同一个 CPU 下，只测一对卡时带宽接近，四卡同时传时差一倍，服务吞吐差 2–4.6 倍：
+
+| | 主机 A | 主机 B |
+| --- | ---: | ---: |
+| CPU / 卡间拓扑 | Threadripper PRO 9985WX / PHB | EPYC 9654 / NODE |
+| 单卡功耗上限 | 325 W | 450 W |
+| Relaxed Ordering、强制 P2P | 已开 | 未开 |
+| 单对卡带宽（最快一对） | 44.7 GB/s | 44.0 GB/s |
+| 四卡环形同时传，每条链路 | **33.5 GB/s** | 15.8 GB/s |
+| 8 KiB 传输耗时 | 6.4 µs | 11.1 µs |
+| 单路 / 64 路输出 | 729 / 4,301 tok/s | 338 / 942 tok/s |
+
+两台机器的 CPU、拓扑和驱动参数都不同，不能把差距归到某一项上。自有机器可以先运行 `flare doctor`，按提示打开驱动参数。模板带 `--bypass-performance-check`，参数不满足时也能启动，只是更慢。
+
+**实测（2026-12-22，主机 A，经 GPUWorks 部署，runveil 运行时，不超频）**：从创建部署到就绪约 80 秒（镜像与权重已在本机）。
+
+写代码负载（约 1,100 token 输出，关思考，三轮的中位数）：
+
+| 并发 | 1 | 8 | 16 | 32 | 64 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 总输出 tok/s | 729 | 1,984 | 2,675 | 3,459 | 4,301 |
+
+- 单路连测 20 次（每次约 1,500 token）：中位数 747 tok/s，范围 654–842；开思考 567 tok/s（10 次）。
+- 64 路持续约 2 分钟（320 个请求，经网关）：4,192 tok/s，每路约 68 tok/s，首 token 中位数 0.16 秒。
+
+冷预填（单路，每次换新前缀，不命中缓存）：
+
+| 输入 token | 1K | 7.5K | 32K | 129K | 243K | 483K | 975K |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 首 token（秒） | 0.07 | 0.20 | 0.71 | 2.79 | 5.28 | 10.7 | 22.7 |
+| 预填 tok/s | 13,979 | 36,913 | 45,190 | 46,322 | 46,060 | 45,259 | 43,030 |
+
+多路同时预填共享这一总速度：16 路 32K 同时到达，合计 45,713 tok/s，最后一路 11.3 秒出首 token。命中前缀缓存时，975K 输入 0.12 秒出首 token。
+
+8K 输入 / 1K 输出（固定长度，`ignore_eos`，每个并发点 3 倍并发数的请求，单路 4 个）：
+
+| 并发 | 1 | 8 | 16 | 32 | 64 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 总输出 tok/s | 417 | 1,066 | 1,339 | 1,612 | 1,932 |
+| 首 token P50（秒） | 0.22 | 1.20 | 2.01 | 5.27 | 6.85 |
+| TPOT P50（ms） | 2.2 | 6.1 | 9.5 | 12.7 | 25.4 |
+
+- 准确率：GSM8K 前 200 题，关思考 196 题正确，开思考 197 题正确。
+- 功能：并行工具调用与结果回填、图片输入、JSON Schema 结构化输出、20.8 万 token 内查找指定内容均通过。
+- Flare 0.7.8 与 0.7.5 对比，单路和各并发点的差别在多次测试的波动范围内；0.7.8 去掉了 `--mtp-adaptive-verification-alpha` 等参数，本档沿用 0.7.5。
 
 ## DGX Spark（GB10）× 4 · Hyperflare
 

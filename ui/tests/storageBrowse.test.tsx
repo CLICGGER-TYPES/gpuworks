@@ -1,7 +1,7 @@
 // The storage detail page's browse tab (ADR 0053): choosing a node, walking the tree, what is offered where, and the dialogs.
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { api, confirm, emptyListing, findModal, modals, localStorage, nodeStatus, renderDetail, restoreApi, rtl, s, stubDetail, type BrowseQuery } from "./helpers/storageDetailHarness.tsx";
+import { api, confirm, emptyListing, findModal, locale, modals, localStorage, nodeStatus, renderDetail, restoreApi, rtl, s, stubDetail, type BrowseQuery } from "./helpers/storageDetailHarness.tsx";
 import { fileItem, nfsStorage } from "./helpers/storageFixtures.ts";
 import type { StorageFileList } from "../src/storageTypes";
 
@@ -327,4 +327,32 @@ test("a failed delete says why and keeps the entry", async () => {
   await confirm(user, b.deleteOk);
   assert.ok(await screen.findByText("node gpu-01 lost its data lane"));
   assert.equal(listed(calls).length, before);
+});
+
+test("recover an unregistered directory from disk on the selected node and storage", async () => {
+  const storage = localStorage({ id: 42, nodes: { total: 1, ready: 1, problems: [], all: [
+    nodeStatus("n2", "gpu-02", "ready", { path: "/inventory-path" }),
+  ] } });
+  stubDetail({ storage, browse: (query) => ({
+    ...tree(query),
+    model_action: query.path === "Qwen" ? { register_path: "/node-override/Qwen" } : undefined,
+  }) });
+  const requests: unknown[] = [];
+  api.previewLocalModel = (async (node, path, storage) => {
+    requests.push([node, path, storage]);
+    return { node_uuid: node, path, source_id: "Qwen", name: "Qwen", weight_bytes: 42, input_modalities: ["text"] };
+  }) as typeof api.previewLocalModel;
+  api.registerLocalModel = async (body) => { requests.push(body); return { id: 7 } as Awaited<ReturnType<typeof api.registerLocalModel>>; };
+  renderDetail("/storage/42?tab=files", false);
+  fireEvent.click(await screen.findByRole("button", { name: s.files.browseDisk }));
+  await open("Qwen");
+  fireEvent.click(await screen.findByRole("button", { name: b.registerDirectory }));
+  fireEvent.click(await screen.findByRole("button", { name: locale.models.register.parsePreview }));
+  fireEvent.click(await screen.findByRole("button", { name: locale.models.register.confirm }));
+  await waitFor(() => assert.equal(requests.length, 2));
+  assert.deepEqual(requests, [
+    ["n2", "/node-override/Qwen", 42],
+    { node_uuid: "n2", path: "/node-override/Qwen", source_id: "Qwen", name: "Qwen", storage_id: 42, create_only: true },
+  ]);
+  await waitFor(() => assert.equal(screen.getByRole("tab", { name: new RegExp(s.detail.tab.files) }).getAttribute("aria-selected"), "true"));
 });

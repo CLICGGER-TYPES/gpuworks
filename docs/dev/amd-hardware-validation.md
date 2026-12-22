@@ -17,7 +17,7 @@ AMD 使用公共 Prober、DriverAwareInjector 与目标约束接口，不依赖�
 
 当前代码实现的准入范围为 Linux amd64、Docker/nerdctl/runveil、整卡（单机或 vLLM 多机）；支持声明按镜像、模型和目标设备分别验收，不能从一组测试推广到所有 AMD GPU。数据并行与 NVIDIA 走同一路径，显存分区见 `amd-dgpu`；sleep 与 PD（`vllm-nixl-ucx`）需按镜像与网络分别验收；多机与流水线并行需按网络与 RCCL 版本分别验收。系统 RAM 不自动成为可调度 GPU 显存。
 
-容量探测对 AMD395 的 UMA 仅启用受严格事实约束的窄路径：PCI device `0x1586`、KFD `gfx1151`，且唯一 KFD 节点与 DRM render minor、PCI domain/location 一致；KFD 公共 bank 必须是单个 system-memory heap，且其容量与同一 DRM 设备的 GTT total 完全相等。满足时上报该 KFD/GTT pool 容量并用 GTT used 采集占用；它表示驱动公开给 GPU 的可分配 pool，不是板载 VRAM，也不是主机总 RAM 或 HIP 当前 free。AMD395 UMA 事实缺失或冲突时上报未知容量并降级，不能将较小的 dedicated carve-out 当作已验证的健康容量。其他 AMD/APU 不从 `local_mem_size=0` 推断 UMA。
+AMD395 的 UMA 容量来自唯一匹配 PCI 位置和 DRM render minor 的 KFD 节点。探测要求 PCI device `0x1586`、`gfx1151`、`local_mem_size=0` 和单个公共内存 bank。当 bank 容量等于 GTT total 且大于 VRAM total 时，agent 上报 GTT 容量及占用。在已测试的 64 GiB 预留配置下，HIP 可见 64 GiB，KFD bank 等于 VRAM total 且大于非零 GTT total，驱动的 `uma/carveout` 为非零档。此时 agent 上报 VRAM 容量及占用。两条路径都要求内核计数器与内存池匹配，容量缺失或冲突时标记为未知并降级。
 
 ROCm 镜像配方见 [build/runner-images/rocm](../../build/runner-images/rocm/README.md)。官方 runner 矩阵中 vLLM 档已发布并进入内置镜像目录，SGLang 档仍是 `catalog: false` 的未发布候选。组件检查和镜像拉取成功不代表 GPU 推理、模型质量或隔离通过；先核对镜像的 gfx 目标、摘要和模型版本。
 

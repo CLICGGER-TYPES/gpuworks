@@ -10,24 +10,33 @@ import "time"
 // the directory takes new entries here (a writable region, the storage
 // enabled, the node able to write); NextCursor is "" on the last page.
 type StorageFileList struct {
-	Path       string            `json:"path"`
-	NodeUUID   string            `json:"node_uuid"`
-	Writable   bool              `json:"writable"`
-	Items      []StorageFileItem `json:"items"`
-	NextCursor string            `json:"next_cursor"`
+	Path        string                       `json:"path"`
+	NodeUUID    string                       `json:"node_uuid"`
+	Writable    bool                         `json:"writable"`
+	Items       []StorageFileItem            `json:"items"`
+	NextCursor  string                       `json:"next_cursor"`
+	ModelAction *StorageDirectoryModelAction `json:"model_action,omitempty"`
+}
+
+// StorageDirectoryModelAction either identifies the registered file or
+// supplies the host path that can be used to preview registration.
+type StorageDirectoryModelAction struct {
+	FileID       uint   `json:"file_id,omitempty"`
+	RegisterPath string `json:"register_path,omitempty"`
 }
 
 // StorageFileItem is one directory entry, as lstat sees it: a symbolic link
 // is reported as one and never followed. Writable says whether it can be
 // renamed or deleted.
 type StorageFileItem struct {
-	Name     string    `json:"name"`
-	Path     string    `json:"path"`
-	Dir      bool      `json:"dir"`
-	Symlink  bool      `json:"symlink"`
-	Size     int64     `json:"size"`
-	ModTime  time.Time `json:"mtime"`
-	Writable bool      `json:"writable"`
+	Name        string                       `json:"name"`
+	Path        string                       `json:"path"`
+	Dir         bool                         `json:"dir"`
+	Symlink     bool                         `json:"symlink"`
+	Size        int64                        `json:"size"`
+	ModTime     time.Time                    `json:"mtime"`
+	Writable    bool                         `json:"writable"`
+	ModelAction *StorageDirectoryModelAction `json:"model_action,omitempty"`
 }
 
 // StorageFileMkdirRequest creates a directory (and missing parents) inside a

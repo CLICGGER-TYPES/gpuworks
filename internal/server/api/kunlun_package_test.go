@@ -27,7 +27,7 @@ func TestKunlunQwenPackageImportsAndResolvesLaunches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pkg.Manifest.Models != 2 || pkg.Manifest.Specs != 2 {
+	if pkg.Manifest.Models != 1 || pkg.Manifest.Specs != 1 || len(pkg.Catalog.Models) != 1 || pkg.Catalog.Models[0].ModelID != "qwen/qwen3-0.6b" {
 		t.Fatal(pkg.Manifest)
 	}
 	run := newOfficialCatalogRun(t)
@@ -91,9 +91,6 @@ func TestKunlunQwenPackageImportsAndResolvesLaunches(t *testing.T) {
 				t.Fatalf("model identity changed: %+v", spec.Weights)
 			}
 			wantRepo, wantRevision := "Qwen/Qwen3-0.6B", "c1899de289a04d12100db370d81485cdf75e47ca"
-			if model.ModelID == "qwen/qwen3.8-27b" {
-				wantRepo, wantRevision = "Qwen/Qwen3.8-27B", "1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0"
-			}
 			if source := spec.Weights.Sources[0]; source.RepoID != wantRepo || source.Revision != wantRevision {
 				t.Fatal(source)
 			}
@@ -137,7 +134,7 @@ func TestKunlunQwenPackageImportsAndResolvesLaunches(t *testing.T) {
 				if launch.RequestedFeatures == nil || !launch.RequestedFeatures.CommandKnown || launch.RequestedFeatures.MultiNode != (shape.nodes > 1) {
 					t.Fatalf("direct entrypoint features = %+v", launch.RequestedFeatures)
 				}
-				for flag, want := range map[string]string{"--dtype": "float16", "--tensor-parallel-size": strconv.Itoa(shape.tp), "--max-model-len": "2048"} {
+				for flag, want := range map[string]string{"--dtype": "float16", "--tensor-parallel-size": strconv.Itoa(shape.tp), "--max-model-len": "auto"} {
 					if got, ok := deploy.LaunchFlag(launch.Argv, flag); !ok || got != want {
 						t.Fatalf("%s=%q, want %q", flag, got, want)
 					}

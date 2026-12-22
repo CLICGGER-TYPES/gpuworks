@@ -121,6 +121,13 @@ function scheduleParams(t: TFunction<"deploy">, code: string, params: Record<str
 // itself, so the message never renders a placeholder for a value nobody wrote.
 function scheduleNote(t: TFunction<"deploy">, value: Exclude<ScheduleMessageLike, string>): string {
   switch (value.code) {
+    case "gpus_held_outside_platform": {
+      const node = typeof value.params?.node === "string" ? value.params.node.trim() : "";
+      const gpus = listText(value.params?.gpus);
+      return node && gpus
+        ? " " + t("scheduleNote.foreign_release_cards", { node, gpus })
+        : "";
+    }
     case "insufficient_disk":
     case "insufficient_runtime_disk":
     case "insufficient_managed_dir_disk":

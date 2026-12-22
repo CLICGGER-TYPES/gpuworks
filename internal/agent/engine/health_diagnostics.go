@@ -46,9 +46,23 @@ func healthDiagnosticDetail(target, result string) string {
 // answer healthy: what the last probe saw and, where it found nothing on the
 // API port of a manual command that states none, that possible cause.
 func healthWaitMessage(spec proto.InstanceDesiredState, target, result string) string {
+	return healthWaitMessageWithStage(spec, target, result, "")
+}
+
+// healthWaitMessageWithStage is healthWaitMessage plus the engine's own last
+// startup line. Nothing answering on the API port yet is the whole of what
+// the transport result says; a start that spends minutes fitting or
+// compiling before it binds the port (a model whose native context is far
+// larger than the card's KV pool, say) is otherwise indistinguishable from a
+// hung one. The stage is the engine's text, not the platform's, so it needs
+// no locale; the caller redacts it before it is placed here.
+func healthWaitMessageWithStage(spec proto.InstanceDesiredState, target, result, stage string) string {
 	message := "waiting for engine health: " + healthDiagnosticDetail(target, result)
 	if unstatedPortRefused(spec, result) {
 		message += "; " + unstatedPortNote(spec.APIPort)
+	}
+	if stage != "" {
+		message += "; engine log: " + stage
 	}
 	return message
 }

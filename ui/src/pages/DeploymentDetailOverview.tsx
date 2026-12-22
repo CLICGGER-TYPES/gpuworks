@@ -19,6 +19,7 @@ import DeploymentInfoField, { DeploymentInfoList } from "./DeploymentInfoField";
 import DeploymentPdPanel from "./DeploymentPdPanel";
 import { OutdatedConfigAlert, ReplicaRetryAlert } from "./DeploymentLifecycleActions";
 import { ImageSourcesOutdatedAlert } from "./DeploymentImageSourcesAlert";
+import DeploymentGPUSelection from "./DeploymentGPUSelection";
 import DeploymentSchedulingPolicy from "./DeploymentSchedulingPolicy";
 import SleepControls from "./DeploymentSleepControls";
 import PlacementModeControl from "./DeploymentPlacementMode";
@@ -67,6 +68,11 @@ export default function DeploymentDetailOverview(props: Props) {
                     </span>
                     {placementNotice}
                   </div>
+                </DeploymentInfoField>
+              )}
+              {!dep.pd && (
+                <DeploymentInfoField label={t("detail.placement.gpuSelection.label")}>
+                  <DeploymentGPUSelection dep={dep} />
                 </DeploymentInfoField>
               )}
             </DeploymentInfoList>

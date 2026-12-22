@@ -1,5 +1,9 @@
 # translategemma-4b-it
 
+## NVIDIA Chat
+
+NVIDIA 档支持标准 OpenAI Chat 字符串或单个文本、图像段。默认从英语译成西班牙语。可在请求的 `chat_template_kwargs` 中提供 `source_lang_code` 和 `target_lang_code`。
+
 ## GPUWorks 实测性能
 
 ### Ampere 及以上 · BF16（`bf16-small-4b-vllm-nvidia-general`） · GeForce RTX 3090 × 1（24.0 GiB/卡）

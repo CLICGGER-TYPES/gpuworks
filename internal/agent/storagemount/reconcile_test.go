@@ -264,7 +264,10 @@ func TestReconcileNFSNotRoot(t *testing.T) {
 	if len(e.h.calls) != 0 {
 		t.Errorf("no command may run without root: %v", e.h.calls)
 	}
-	// An administrator-provided mount works for a non-root agent.
+	// An administrator-provided mount has an existing mount point.
+	if err := os.Mkdir(e.path("m"), 0755); err != nil {
+		t.Fatal(err)
+	}
 	e.h.addForeign(e.path("m"), "nas:/m")
 	wantState(t, one(t, m, e.nfsSpec(1, "m", "nas:/m")), StateReady, "")
 }

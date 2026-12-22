@@ -8,11 +8,14 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
+	"gpuworks.ai/gpuworks/internal/commandlog"
 	"gpuworks.ai/gpuworks/internal/engines"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/pkg/enginelog"
@@ -42,10 +45,17 @@ func (e *Engine) probeAndReportStartup(ctx context.Context, spec proto.InstanceD
 	deadline := time.Now().Add(timeout)
 	client := &http.Client{Timeout: engineHealthTimeout}
 	healthStarted := time.Now()
+	const healthReportInterval = 10 * time.Second
 	if fresh {
 		e.reportStateProgress(spec, proto.InstStarting, id, "", "waiting for engine health", proto.PhaseHealthCheck, 0, 0, 0, 0)
 	}
-	nextHealthReport := 10 * time.Second
+	nextHealthReport := healthReportInterval
+	sampleCtx, cancelSamples := context.WithCancel(ctx)
+	defer cancelSamples()
+	var stageResult <-chan string
+	var stagePending bool
+	var stage string
+	var stageSampledWindow time.Duration
 	loadRequested := false
 	var loadResult <-chan string
 	var lastObservedAt time.Time
@@ -116,6 +126,7 @@ func (e *Engine) probeAndReportStartup(ctx context.Context, spec proto.InstanceD
 				}
 			}
 			if ready {
+				cancelSamples()
 				return e.reportHealthy(ctx, client, spec, id, fresh, readLogs, healthStarted)
 			}
 		}
@@ -143,22 +154,111 @@ func (e *Engine) probeAndReportStartup(ctx context.Context, spec proto.InstanceD
 			default:
 			}
 		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-time.After(engineHealthRetryInterval):
-			// The message stays identical for every heartbeat: a progress
-			// report is overwritable state, and an elapsed counter baked into
-			// the text would make each one look like a new milestone. The UI
-			// derives "how long" from the event and instance timestamps.
-			if elapsed := time.Since(healthStarted); elapsed >= nextHealthReport {
-				e.reportStateProgress(spec, proto.InstStarting, id, "", healthWaitMessage(spec, lastTarget, lastResult), proto.PhaseHealthCheck, 0, 0, 0, 0)
-				nextHealthReport += 10 * time.Second
+		// Read the stage off the readiness path: one reader at a time can wait
+		// for the runtime, while the health probe keeps running. Trigger
+		// sampling one retry interval before each heartbeat report so the
+		// reported stage reflects output printed during this window rather than
+		// a stale sample taken immediately after container start. Only callers
+		// that allow log reads get engine output; an adopted or recovered
+		// container may have served already and its tail has no start boundary.
+		if readLogs && lastResult == healthResultRefused && !stagePending &&
+			stageSampledWindow < nextHealthReport &&
+			time.Since(healthStarted) >= nextHealthReport-engineHealthRetryInterval {
+			result := make(chan string, 1)
+			stageResult = result
+			stagePending = true
+			stageSampledWindow = nextHealthReport
+			go func() { result <- e.startupOutputStage(sampleCtx, id) }()
+		}
+		retry := time.NewTimer(engineHealthRetryInterval)
+		for waiting := true; waiting; {
+			select {
+			case <-ctx.Done():
+				retry.Stop()
+				return false
+			case sampled := <-stageResult:
+				stage, stageResult, stagePending = sampled, nil, false
+			case <-retry.C:
+				waiting = false
 			}
 		}
+		if ctx.Err() != nil {
+			return false
+		}
+		// Pick up a stage sample that completed right as the retry timer fired.
+		select {
+		case sampled := <-stageResult:
+			stage, stageResult, stagePending = sampled, nil, false
+		default:
+		}
+		// The message carries no elapsed counter: a progress report is
+		// overwritable state, and a counter baked into the text would make
+		// each heartbeat look like a new milestone. The UI derives "how
+		// long" from the event and instance timestamps. The message does
+		// advance when the engine's own last line changes, because that is
+		// a real stage of the start.
+		if elapsed := time.Since(healthStarted); elapsed >= nextHealthReport {
+			nextHealthReport = elapsed + healthReportInterval
+			stageForMessage := ""
+			if readLogs && lastResult == healthResultRefused {
+				// Nothing listens yet: the engine has not bound its API
+				// port. What it last printed says whether it is still
+				// loading, fitting a context or capturing a graph, which
+				// the refused connection alone does not.
+				stageForMessage = stage
+			}
+			e.reportStateProgress(spec, proto.InstStarting, id, "", healthWaitMessageWithStage(spec, lastTarget, lastResult, stageForMessage), proto.PhaseHealthCheck, 0, 0, 0, 0)
+		}
 	}
+	cancelSamples()
 	e.failHealthTimeout(ctx, spec, id, fresh, healthStarted, lastObservedAt, lastTarget, lastResult, stall)
 	return false
+}
+
+// startupOutputStage is the last non-empty line the engine printed while it
+// is still starting, bounded and stripped of terminal control sequences by
+// enginelog.Tail, of credentials by commandlog.Redact and of characters that
+// could alter the line's display. Empty when the output cannot be read or
+// holds no line yet.
+func (e *Engine) startupOutputStage(ctx context.Context, id string) string {
+	ctx, cancel := context.WithTimeout(ctx, stallSampleTimeout)
+	defer cancel()
+	text, err := e.containerLogTail(ctx, id)
+	if err != nil {
+		return ""
+	}
+	lines := enginelog.Tail(text, 5)
+	for i := len(lines) - 1; i >= 0; i-- {
+		if line := stageText(commandlog.Redact(lines[i])); line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
+// terminalSequenceRE matches CSI sequences, OSC/DCS/APC/PM/SOS strings and
+// short ESC sequences. enginelog.Tail already removes common CSI forms, but
+// the status text also has to stay safe when sanitized directly and for
+// sequences Tail does not recognize.
+var terminalSequenceRE = regexp.MustCompile(`\x1b(?:[\]PX^_][^\x07]*?(?:\x07|\x1b\\|$)|\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])`)
+
+// stageText keeps one engine log line printable inside the status message:
+// terminal control sequences, control and bidi characters and line separators
+// are removed, and the result is bounded again because redaction can expand
+// the line.
+func stageText(line string) string {
+	line = terminalSequenceRE.ReplaceAllString(line, "")
+	line = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			return -1
+		}
+		return r
+	}, line)
+	line = strings.TrimSpace(line)
+	if r := []rune(line); len(r) > 300 {
+		line = string(r[:300]) + "…"
+	}
+	return line
 }
 
 // adoptedEngineLoading says whether the engine of an adopted container is

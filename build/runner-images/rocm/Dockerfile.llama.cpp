@@ -20,10 +20,13 @@ RUN set -eux; \
 # The SDK's hipcc expects clang from its own LLVM; gcc cannot link the static
 # HIP pieces (missing __truncsfbf2), so the whole tree is built with that clang.
 # The web UI is left out: its assets are downloaded at configure time.
+# GGML_NATIVE=OFF: the default compiles the CPU backend for the build machine, and
+# r1, built on an AVX-512 CPU, died with an illegal instruction on every host without
+# it. Off means AVX2/FMA/F16C/BMI2; the disassembly check keeps AVX-512 out.
 RUN set -eux; \
     LLVM="${SDK_DEV}/lib/llvm/bin"; \
     HIPCXX="${LLVM}/clang" cmake -S /src -B /build -G Ninja \
-      -DGGML_HIP=ON -DGPU_TARGETS="${GPU_TARGETS}" \
+      -DGGML_NATIVE=OFF -DGGML_HIP=ON -DGPU_TARGETS="${GPU_TARGETS}" \
       -DCMAKE_C_COMPILER="${LLVM}/clang" -DCMAKE_CXX_COMPILER="${LLVM}/clang++" \
       -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
       -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_UI=OFF \
@@ -31,6 +34,8 @@ RUN set -eux; \
       -DLLAMA_BUILD_NUMBER="${ENGINE_VERSION#b}" \
       -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib'; \
     cmake --build /build -j "$(nproc)" --target llama-server llama-bench llama-cli; \
+    "${LLVM}/llvm-objdump" -d /build/bin/libggml-cpu.so > /tmp/cpu.s; \
+    grep -q ymm /tmp/cpu.s; if grep -q zmm /tmp/cpu.s; then exit 1; fi; rm /tmp/cpu.s; \
     mkdir -p /out/usr/local/bin /out/usr/local/lib; \
     cp /build/bin/llama-server /build/bin/llama-bench /build/bin/llama-cli /out/usr/local/bin/; \
     find /build -path '*/CMakeFiles' -prune -o \( -name '*.so*' \( -type f -o -type l \) \) -print \

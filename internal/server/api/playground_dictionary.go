@@ -57,6 +57,8 @@ var playgroundParameterDefinitions = []dto.PlaygroundParameter{
 	{Name: "presence_penalty", Kind: "number", Minimum: -2, Maximum: 2, Step: 0.1, Default: 0},
 }
 
+const playgroundContinuousUsageOption = "continuous_usage_stats"
+
 // playgroundStreamOptionDefinitions are on by default. include_usage gives
 // the final token counts; continuous_usage_stats (vLLM, SGLang) puts the
 // running counts on every chunk, so speed metrics update while the reply
@@ -64,7 +66,7 @@ var playgroundParameterDefinitions = []dto.PlaygroundParameter{
 // include_usage on.
 var playgroundStreamOptionDefinitions = []dto.PlaygroundStreamOption{
 	{Name: "include_usage", Default: true},
-	{Name: "continuous_usage_stats", Default: true, Requires: "include_usage"},
+	{Name: playgroundContinuousUsageOption, Default: true, Requires: "include_usage"},
 }
 
 var playgroundPresetDefinitions = []playgroundPresetDefinition{

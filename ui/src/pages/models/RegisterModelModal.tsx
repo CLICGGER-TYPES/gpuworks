@@ -35,10 +35,11 @@ type RegisterModalProps = {
   open: boolean;
   onClose: () => void;
   onDone: () => void;
+  localDirectory?: { node: string; path: string; storageId: number };
   manualSeed?: { source: string; id: string; offline: boolean; revision?: string };
 };
 
-export function RegisterModal({ open, onClose, onDone, manualSeed }: RegisterModalProps) {
+export function RegisterModal({ open, onClose, onDone, manualSeed, localDirectory }: RegisterModalProps) {
   const { t, i18n } = useTranslation("models");
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
@@ -67,9 +68,9 @@ export function RegisterModal({ open, onClose, onDone, manualSeed }: RegisterMod
   const outbound = useOutboundHostAccess([directoryURL ?? ""], open && source === "url");
   // Which local storage a registered path belongs to is only asked when there
   // is more than one; otherwise the request carries no storage_id, as before.
-  const localStorages = useLocalStorageChoice(open && source === "local");
+  const localStorages = useLocalStorageChoice(open && source === "local" && !localDirectory);
   const [storageId, setStorageId] = useState<number>();
-  const effectiveStorageId = localStorages.choose ? storageId ?? localStorages.defaultId : undefined;
+  const effectiveStorageId = localDirectory?.storageId ?? (localStorages.choose ? storageId ?? localStorages.defaultId : undefined);
   const parsed = source === "url" ? urlPreview : preview;
   // The server names one catalog repository the directory may be; it is offered, never filled in,
   // and the offer stands until the model ID is changed.
@@ -82,7 +83,7 @@ export function RegisterModal({ open, onClose, onDone, manualSeed }: RegisterMod
     const request = ++previewRequest.current;
     setPreviewing(true);
     try {
-      const result = await api.previewLocalModel(values.node_uuid, values.path);
+      const result = await api.previewLocalModel(values.node_uuid, values.path, localDirectory?.storageId);
       if (request !== previewRequest.current) return;
       setProblem(null);
       setPreview(result);
@@ -130,7 +131,7 @@ export function RegisterModal({ open, onClose, onDone, manualSeed }: RegisterMod
     setSubmitting(true);
     try {
       let registered: RegisteredModel | undefined;
-      if (v.source === "local") registered = await api.registerLocalModel({ ...(force ? { force: true } : {}), node_uuid: v.node_uuid, path: v.path, source_id: v.source_id, name: v.name, ...(effectiveStorageId ? { storage_id: effectiveStorageId } : {}) });
+      if (v.source === "local") registered = await api.registerLocalModel({ ...(force ? { force: true } : {}), ...(localDirectory ? { create_only: true } : {}), node_uuid: v.node_uuid, path: v.path, source_id: v.source_id, name: v.name, ...(effectiveStorageId ? { storage_id: effectiveStorageId } : {}) });
       else if (v.source === "url") {
         await outbound.authorize();
         registered = await api.registerURLModel({ source_url: v.source_url, source_id: v.source_id, name: v.name });
@@ -169,7 +170,9 @@ export function RegisterModal({ open, onClose, onDone, manualSeed }: RegisterMod
       reset();
       onDone();
     } catch (e) {
-      if (e instanceof APIError && sourceLacksIt.has(e.code)) setRefusal(e);
+      if (e instanceof APIError && e.code === "MODEL_SOURCE_ID_TAKEN" && v.source === "local") {
+        form.setFields([{ name: "source_id", errors: [t("register.chooseAnotherID")] }]);
+      } else if (e instanceof APIError && sourceLacksIt.has(e.code)) setRefusal(e);
       else if (e instanceof APIError && e.code === "MODEL_ALREADY_REGISTERED" && typeof e.params?.id === "number") setTaken(e);
       else if (fromCatalog) setRegistrationError((e as Error).message || t("catalog.tryLater"));
       else if (v.source === "local") refuse(e);
@@ -180,7 +183,7 @@ export function RegisterModal({ open, onClose, onDone, manualSeed }: RegisterMod
   };
   const okText = source === "local" && force ? t("register.forceConfirm") : t(previewSources.has(source ?? "") && !parsed ? "register.parsePreview" : "register.confirm");
   return <Modal centered title={t("action.register")} open={open} onCancel={() => { if (!submitting) { reset(); onClose(); } }} onOk={() => submit()} confirmLoading={submitting || previewing} okText={okText} cancelText={t("action.cancel")} destroyOnHidden width={previewSources.has(source ?? "") ? 720 : 520}>
-    <Form form={form} layout="vertical" initialValues={{ revision: manualSeed?.revision || "", name: fromCatalog ? manualSeed?.id : undefined, source: manualSeed?.source || undefined, source_id: manualSeed?.id }} onValuesChange={(changed) => {
+    <Form form={form} layout="vertical" initialValues={{ revision: manualSeed?.revision || "", name: fromCatalog ? manualSeed?.id : undefined, source: localDirectory ? "local" : manualSeed?.source, source_id: manualSeed?.id, node_uuid: localDirectory?.node, path: localDirectory?.path }} onValuesChange={(changed) => {
       setRefusal(null);
       setTaken(null);
       if ("node_uuid" in changed || "path" in changed) { previewRequest.current++; setForce(false); setProblem(null); setPreview(null); }
@@ -194,7 +197,7 @@ export function RegisterModal({ open, onClose, onDone, manualSeed }: RegisterMod
       }
     }}>
       <Form.Item label={t("column.source")} name="source" rules={[{ required: true, message: t("register.sourceRequired") }]}>
-        <Select disabled={fromCatalog || previewing || submitting} placeholder={t("register.chooseSource")} options={[
+        <Select disabled={!!localDirectory || fromCatalog || previewing || submitting} placeholder={t("register.chooseSource")} options={[
           { value: "huggingface", label: "Hugging Face" },
           { value: "modelscope", label: "ModelScope" },
           { value: "url", label: t("source.url") },
@@ -202,9 +205,9 @@ export function RegisterModal({ open, onClose, onDone, manualSeed }: RegisterMod
         ]} />
       </Form.Item>
       {source === "local" ? <>
-        {localStorages.choose && <Form.Item label={t("register.storage")}><Select aria-label={t("register.storage")} value={effectiveStorageId} onChange={setStorageId} options={localStorages.options.map((s) => ({ value: s.id, label: s.name }))} /></Form.Item>}
-        <Form.Item label={t("detail.node")} name="node_uuid" rules={[{ required: true, whitespace: true, message: t("register.nodeRequired") }]}><NodePicker placeholder={t("register.selectOnlineNode")} aria-label={t("detail.node")} filter={{ state: ["online"] }} notFoundContent={t("download.noOnlineNodes")} /></Form.Item>
-        <Form.Item label={t("register.modelDirectory")} name="path" rules={[{ required: true, whitespace: true, message: t("register.modelDirectoryRequired") }]} extra={t("register.modelDirectoryHelp")}><Input placeholder="/models/Qwen/Qwen3-8B" /></Form.Item>
+        {localStorages.choose && <Form.Item label={t("register.storage")}><Select aria-label={t("register.storage")} value={effectiveStorageId} disabled={previewing || submitting} onChange={(id) => { setStorageId(id); setPreview(null); }} options={localStorages.options.map((s) => ({ value: s.id, label: s.name }))} /></Form.Item>}
+        <Form.Item label={t("detail.node")} name="node_uuid" rules={[{ required: true, whitespace: true, message: t("register.nodeRequired") }]}><NodePicker disabled={!!localDirectory} placeholder={t("register.selectOnlineNode")} aria-label={t("detail.node")} filter={{ state: ["online"] }} notFoundContent={t("download.noOnlineNodes")} /></Form.Item>
+        <Form.Item label={t("register.modelDirectory")} name="path" rules={[{ required: true, whitespace: true, message: t("register.modelDirectoryRequired") }]} extra={t("register.modelDirectoryHelp")}><Input readOnly={!!localDirectory} placeholder="/models/Qwen/Qwen3-8B" /></Form.Item>
       </> : source === "url" ? <>
         <Form.Item label={t("register.directoryURL")} name="source_url" rules={[{ required: true, whitespace: true, message: t("register.directoryURLRequired") }]} extra={t("register.directoryURLHelp")}>
           <Input placeholder="https://hf-mirror.example.com/Qwen/Qwen3-0.6B" onPressEnter={(event) => { event.preventDefault(); void previewURL(); }} />

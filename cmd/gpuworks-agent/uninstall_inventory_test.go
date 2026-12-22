@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -71,8 +73,9 @@ func TestAgentUninstallCLIInspectsActualLinuxOwnershipBeforeCleanup(t *testing.T
 	for _, otherBinary := range []bool{false, true} {
 		t.Run(map[bool]string{false: "matching_process", true: "foreign_service"}[otherBinary], func(t *testing.T) {
 			u, state := uninstallFixture(t)
-			addUninstallProcess(t, u, 101, u.binary, "run", "--state", state, "--token", "secret-argv-canary")
-			procDir := filepath.Join(u.procDir, "101")
+			agentPID := fakePID(1)
+			addUninstallProcess(t, u, agentPID, u.binary, "run", "--state", state, "--token", "secret-argv-canary")
+			procDir := filepath.Join(u.procDir, strconv.Itoa(agentPID))
 			for _, dir := range []string{"fd", "net"} {
 				if err := os.Mkdir(filepath.Join(procDir, dir), 0o700); err != nil {
 					t.Fatal(err)
@@ -103,10 +106,10 @@ func TestAgentUninstallCLIInspectsActualLinuxOwnershipBeforeCleanup(t *testing.T
 			if otherBinary && (err == nil || cleanupStarted) {
 				t.Fatal("foreign executable unit ownership did not block")
 			}
-			if !strings.Contains(out.String(), "PID 101") || !strings.Contains(out.String(), "TCP port 18800") || strings.Contains(out.String(), "secret-argv-canary") {
+			if !strings.Contains(out.String(), fmt.Sprintf("PID %d", agentPID)) || !strings.Contains(out.String(), "TCP port 18800") || strings.Contains(out.String(), "secret-argv-canary") {
 				t.Fatalf("unsafe/incomplete process evidence: %s", &out)
 			}
-			for _, path := range []string{u.unitPath, filepath.Join(state, "identity.json"), filepath.Join(u.procDir, "101")} {
+			for _, path := range []string{u.unitPath, filepath.Join(state, "identity.json"), procDir} {
 				if _, err := os.Stat(path); err != nil {
 					t.Fatalf("preview/blocked uninstall changed %s: %v", path, err)
 				}
@@ -121,8 +124,9 @@ func TestAgentUninstallCLIInspectsActualLinuxOwnershipBeforeCleanup(t *testing.T
 
 func TestAgentUninstallCLIPartialProcessInventoryCannotBeBypassed(t *testing.T) {
 	u, state := uninstallFixture(t)
-	addUninstallProcess(t, u, 101, u.binary, "run", "--state", state)
-	cmdline := filepath.Join(u.procDir, "101", "cmdline")
+	agentPID := fakePID(1)
+	addUninstallProcess(t, u, agentPID, u.binary, "run", "--state", state)
+	cmdline := filepath.Join(u.procDir, strconv.Itoa(agentPID), "cmdline")
 	if err := os.Remove(cmdline); err != nil {
 		t.Fatal(err)
 	}

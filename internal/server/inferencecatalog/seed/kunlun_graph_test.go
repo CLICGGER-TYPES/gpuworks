@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 )
 
 // Use the write boundary and real engine renderer: dropping the template flag
@@ -59,8 +60,8 @@ func TestBuiltinKunlunQwen38DefaultsToPiecewiseGraph(t *testing.T) {
 			if !found || json.Unmarshal([]byte(graph), &config) != nil || config.Mode != 3 || config.GraphMode != "PIECEWISE" || config.Backend != "eager" {
 				t.Fatalf("missing runner-specific piecewise graph configuration: %q", graph)
 			}
-			if !slices.Equal(config.Sizes, []int{1}) || materialized.Quick.MaxNumSeqs != 1 || materialized.Quick.MaxModelLen != 8192 || materialized.Quick.Dtype != "float16" {
-				t.Fatal("graph capture no longer matches the validated single-sequence FP16 recipe")
+			if !slices.Equal(config.Sizes, []int{1}) || materialized.Quick.MaxNumSeqs != 0 || slices.Contains(spec.Args, "--max-model-len") || slices.Contains(spec.Args, "--max-num-batched-tokens") || materialized.Quick.Dtype != "float16" {
+				t.Fatal("expected single-stream graph capture and engine-sized budgets on the FP16 general profile")
 			}
 			for _, pass := range []string{"fuse_norm_quant", "fuse_act_quant"} {
 				if enabled, present := config.PassConfig[pass]; !present || enabled {
@@ -80,6 +81,63 @@ func TestBuiltinKunlunQwen38DefaultsToPiecewiseGraph(t *testing.T) {
 			}
 			if len(config.SplittingOps) != 18 || commandFlagCount(launch.Argv, "--compilation-config") != 1 {
 				t.Fatal("runner graph boundary list or argument count changed")
+			}
+		})
+	}
+}
+
+func TestBuiltinKunlunSmallQwenLaunch(t *testing.T) {
+	_, spec := catalogSpec(t, "qwen/qwen3-0.6b", "bf16-vllm-kunlun-p800-xre502146")
+	checkKunlunSmallQwenLaunch(t, spec)
+}
+
+func checkKunlunSmallQwenLaunch(t *testing.T, spec inferencecatalog.InferenceSpec) {
+	t.Helper()
+	engine, err := deploy.SelectEngine(spec.Engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		raw     map[string]any
+		context string
+	}{
+		{name: "automatic", context: "auto"},
+		{name: "explicit context", raw: map[string]any{"max_model_len": 4096}, context: "4096"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mat, err := deploy.Materialize(deploy.MaterializeInput{
+				Engine: spec.Engine, TemplateArgs: spec.Args, Raw: tc.raw,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			launch, err := deploy.ResolveLaunch(deploy.ResolveLaunchInput{
+				Engine: engine, Image: spec.Image, Entrypoint: spec.Entrypoint, APIContract: spec.API,
+				Params: deploy.Params{Vendor: "kunlunxin", RuntimeDriver: "docker", ModelPath: "/model",
+					APIPort: 30000, AssignedGPUs: 1, TensorParallel: 1, NNodes: 1,
+					Quick: mat.Quick, TemplateArgs: mat.TemplateResidual},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := launch.Argv
+			ctx, _ := deploy.LaunchFlag(args, "--max-model-len")
+			if ctx != tc.context || !slices.Contains(args, "--enable-prefix-caching") {
+				t.Fatalf("unexpected context or prefix cache argument: %v", args)
+			}
+			for _, flag := range []string{"--max-num-seqs", "--max-num-batched-tokens", "--enforce-eager", "--no-enable-prefix-caching"} {
+				if slices.Contains(args, flag) {
+					t.Errorf("unexpected %s in %v", flag, args)
+				}
+			}
+			graph, _ := deploy.LaunchFlag(args, "--compilation-config")
+			var cfg struct {
+				GraphMode string `json:"cudagraph_mode"`
+				Sizes     []int  `json:"cudagraph_capture_sizes"`
+			}
+			if spec.Env["VLLM_USE_V2_MODEL_RUNNER"] != "0" || json.Unmarshal([]byte(graph), &cfg) != nil || cfg.GraphMode != "PIECEWISE" || !slices.Equal(cfg.Sizes, []int{1, 2, 4}) {
+				t.Fatalf("unexpected decode graph: %s", graph)
 			}
 		})
 	}

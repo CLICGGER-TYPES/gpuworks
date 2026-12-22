@@ -1,0 +1,189 @@
+models:
+- model_id: peonist-ai/halogen-qwen3.8-27b-ht4
+  source: user
+  display_title: Qwen3.8-27B (Halogen HT4)
+  parameter_count: 27B
+  architecture: Qwen3_5ForConditionalGeneration
+  input_modalities: [text]
+  context_length: 32768
+  specs:
+  - name: ht4-halogen-0.21.0-gfx1151-32k-throughput
+    display_name_zh_cn: gfx1151 · Halogen HT4 · 32K · 短请求吞吐
+    display_name_en: gfx1151 · Halogen HT4 · 32K · short-request throughput
+    scenario: throughput
+    engine: callable
+    image: ghcr.io/peonist-ai/halogen-flash-server@sha256:382e8296ff68fcd7deda7847a3bf4b55882d31041bec6bfb2dffe4ea9bb90de6
+    weights:
+      quantization: HT4
+      sources:
+      - huggingface:
+          repo_id: peonist-ai/halogen-qwen3.8-27b-ht4
+          revision: d58208ae914c5f73abafeb06231e12c02c19d9ef
+    weight_bytes: 14730913406
+    gpus: {vendor: amd, arch_id: gfx1151}
+    # Halogen takes the API port from its environment.
+    entrypoint: [/bin/sh, -c]
+    args:
+    - 'export HALOGEN_API_PORT="$1"; exec /usr/local/bin/entrypoint.sh all'
+    - halogen
+    - ${GPUWORKS_API_PORT}
+    env:
+      HALOGEN_MODEL_ID: ${GPUWORKS_SERVED_MODEL_NAME}
+      HALOGEN_CHECKPOINT: ${GPUWORKS_MODEL_PATH}/qwen38-27b-ht4.hgn
+      HALOGEN_CTX: "32768"
+      HALOGEN_PREFILL_CHUNK: "32"
+      HALOGEN_ATTN_FD_UNION: "0"
+      HALOGEN_KV_SLOTS: "8"
+      HALOGEN_KV_POOL_POSITIONS: "65536"
+      HALOGEN_CACHE_ENTRIES: "28"
+    docker_args: [--ipc=host]
+    memlock_unlimited: true
+    start_timeout_sec: 1200
+    placement:
+      language: starlark
+      docker_bridge: true
+      resolver: |
+        def resolve(gpu):
+            if gpu.count != 1 or gpu.nnodes != 1:
+                return reject("Halogen requires one AMD GPU on one node")
+            return accept(gpu_memory_mib_per_device=32768)
+    api:
+      health_endpoint: /health
+      operations:
+      - {type: openai.chat, endpoint: /v1/chat/completions, mode: stream}
+- model_id: peonist-ai/halogen-inkling-2-mini
+  source: user
+  display_title: Inkling-2-Mini (Halogen HGN)
+  parameter_count: 26B MoE
+  input_modalities: [text, image]
+  context_length: 32768
+  specs:
+  - name: hgn-halogen-0.20.7-inkling-preview-gfx1151
+    display_name_zh_cn: gfx1151 · Halogen Inkling 预览 · 32K 上下文 · 8 路并发
+    display_name_en: gfx1151 · Halogen Inkling preview · 32K context · 8 concurrent requests
+    scenario: throughput
+    engine: callable
+    image: ghcr.io/peonist-ai/halogen-flash-server@sha256:89fea1e250f06aea605850f8dec2d8673c15e89fb5dc1c2000a70487246c2ea1
+    weights:
+      quantization: Halogen HGN (NVFP4/MXFP8 experts)
+      sources:
+      - huggingface:
+          repo_id: peonist-ai/halogen-inkling-2-mini
+          revision: f9f58b0a1b9bf422bd644812f40b68d2379c7cdc
+    weight_bytes: 18671999856
+    # Trunk, draft head, vocabulary map and vision tower at the pinned revision.
+    runtime_weight_bytes: 18645538176
+    gpus: {vendor: amd, arch_id: gfx1151}
+    # Halogen takes the API port from its environment.
+    entrypoint: [/bin/sh, -c]
+    args:
+    - 'export HALOGEN_API_PORT="$1"; exec /usr/local/bin/entrypoint.sh all'
+    - halogen
+    - ${GPUWORKS_API_PORT}
+    env:
+      HALOGEN_MODEL_ID: ${GPUWORKS_SERVED_MODEL_NAME}
+      HALOGEN_CHECKPOINT: ${GPUWORKS_MODEL_PATH}/inkling2-mini.hgn
+      HALOGEN_TOKENIZER: ${GPUWORKS_MODEL_PATH}/tokenizer
+      HALOGEN_INK_VISION: ${GPUWORKS_MODEL_PATH}/inkling2-mini-vision.hgn
+      HALOGEN_CTX: "32768"
+      HALOGEN_KV_SLOTS: "8"
+      HALOGEN_INK_KV_POOL_POSITIONS: "262144"
+    # Text-only directories can be registered. This image-enabled spec requires
+    # the vision tower from the same revision as the checkpoint.
+    pre_start_script: |
+      vision="$HALOGEN_INK_VISION"
+      if [ ! -f "$vision" ] || ! printf '%s  %s\n' 80359e7b9c22fa0b06e136600fafbb335e5231778d78a99f3093c4959ba5b73e "$vision" | sha256sum -c >/dev/null; then
+        echo "Inkling image input requires inkling2-mini-vision.hgn from the pinned revision: $vision" >&2
+        exit 1
+      fi
+    # Match the preview image's published Docker run options. The agent
+    # supplies the selected KFD/render devices and their groups.
+    docker_args: [--ipc=host, --security-opt=seccomp=unconfined]
+    memlock_unlimited: true
+    start_timeout_sec: 1200
+    placement:
+      language: starlark
+      docker_bridge: true
+      resolver: |
+        def resolve(gpu):
+            if gpu.count != 1 or gpu.nnodes != 1:
+                return reject("Halogen Inkling requires one AMD GPU on one node")
+            return accept(gpu_memory_mib_per_device=49152)
+    api:
+      health_endpoint: /health
+      operations:
+      - {type: openai.chat, endpoint: /v1/chat/completions, mode: stream}
+- model_id: peonist-ai/halogen-qwen3.8-flash-next
+  source: user
+  display_title: Qwen3.8-Flash-Next (Halogen HGN)
+  parameter_count: 125B MoE
+  input_modalities: [text, image]
+  context_length: 32768
+  specs:
+  - name: hgn-halogen-0.21.0-flash-next-gfx1151
+    display_name_zh_cn: gfx1151 · Halogen · 32K 上下文 · 8 路并发
+    display_name_en: gfx1151 · Halogen · 32K context · 8 concurrent requests
+    scenario: throughput
+    engine: callable
+    image: ghcr.io/peonist-ai/halogen-flash-server@sha256:382e8296ff68fcd7deda7847a3bf4b55882d31041bec6bfb2dffe4ea9bb90de6
+    weights:
+      quantization: Halogen HGN v2
+      sources:
+      - huggingface:
+          repo_id: peonist-ai/halogen-qwen3.8-flash-next
+          revision: 3842e1096091b74d1e62c1651bc6cf88dd6e063b
+    # The download includes all quantizations and the host-mapped n-gram table.
+    weight_bytes: 310081328969
+    # The v2 trunk, r2 HT4 drafter and vision tower are the device weights.
+    runtime_weight_bytes: 69073871712
+    gpus: {vendor: amd, arch_id: gfx1151}
+    # Halogen takes the API port from its environment.
+    entrypoint: [/bin/sh, -c]
+    args:
+    - 'export HALOGEN_API_PORT="$1"; exec /usr/local/bin/entrypoint.sh all'
+    - halogen
+    - ${GPUWORKS_API_PORT}
+    env:
+      HALOGEN_MODEL_ID: ${GPUWORKS_SERVED_MODEL_NAME}
+      HALOGEN_CHECKPOINT: ${GPUWORKS_MODEL_PATH}/qwen38-flash-next-v2.hgn
+      HALOGEN_TOKENIZER: ${GPUWORKS_MODEL_PATH}/tokenizer
+      HALOGEN_VISION_TOWER: "1"
+      HALOGEN_CTX: "32768"
+      HALOGEN_KV_SLOTS: "8"
+      HALOGEN_KV_POOL_POSITIONS: "262144"
+    # Check the pinned vision weights before starting either Halogen process.
+    pre_start_script: |
+      case "$HALOGEN_VISION_TOWER" in
+        ""|0|no|false|off) vision="" ;;
+        1|auto|yes|true) vision="${HALOGEN_CHECKPOINT%/*}/qwen38-flash-next-vision.hgn" ;;
+        *) vision="$HALOGEN_VISION_TOWER" ;;
+      esac
+      if [ -n "$vision" ] && { [ ! -f "$vision" ] || [ ! -r "$vision" ] || [ "$(stat -c %s -- "$vision")" != 897916416 ]; }; then
+        echo "Flash-Next requires readable vision weights from the pinned revision: $vision (897916416 bytes)" >&2
+        exit 1
+      fi
+      if [ -n "$vision" ]; then
+        # HGN1 v2 stores type, model identity and length in the first 104 bytes.
+        header=$(head -c 104 -- "$vision" | sha256sum)
+        if [ "${header%% *}" != 7336a002419ee274cf4f1f0100a86a642a140a79038d46d02150b2e433a4335d ]; then
+          echo "Unexpected Flash-Next vision header: $vision" >&2
+          exit 1
+        fi
+      fi
+    docker_args: [--ipc=host]
+    memlock_unlimited: true
+    start_timeout_sec: 1800
+    placement:
+      language: starlark
+      docker_bridge: true
+      resolver: |
+        def resolve(gpu):
+            if gpu.count != 1 or gpu.nnodes != 1:
+                return reject("Halogen Flash-Next requires one AMD GPU on one node")
+            # The n-gram table is mmap'd on the host. Reserve UMA for
+            # the loaded checkpoint, cache and engine working memory.
+            return accept(gpu_memory_mib_per_device=98304)
+    api:
+      health_endpoint: /health
+      operations:
+      - {type: openai.chat, endpoint: /v1/chat/completions, mode: stream}

@@ -44,8 +44,15 @@ func TestDeviceNodeGrantsPinThePlainRuntime(t *testing.T) {
 	if got := (&AscendProber{}).RuntimeInjectionForDriver([]int{3}, runtime.TargetNamed("nerdctl")); got.Grant.RuntimeClass != "" {
 		t.Fatalf("Ascend on nerdctl: runtime class %q", got.Grant.RuntimeClass)
 	}
-	if got := (&AscendProber{}).RuntimeInjectionForDriver([]int{3}, runtime.TargetNamed("docker")); got.Grant.RuntimeClass != "ascend" {
-		t.Fatalf("Ascend on docker: runtime class %q", got.Grant.RuntimeClass)
+	// Ascend on Docker keeps the vendor runtime when Docker registers it, and
+	// pins the plain runtime when falling back to direct device passthrough.
+	withAscend := &AscendProber{dockerRuntimeFn: func(context.Context) (bool, error) { return true, nil }}
+	if got := withAscend.RuntimeInjectionForDriver([]int{3}, runtime.TargetNamed("docker")); got.Grant.RuntimeClass != "ascend" {
+		t.Fatalf("Ascend on docker with ascend runtime: runtime class %q", got.Grant.RuntimeClass)
+	}
+	withoutAscend := &AscendProber{dockerRuntimeFn: func(context.Context) (bool, error) { return false, nil }}
+	if got := withoutAscend.RuntimeInjectionForDriver([]int{3}, runtime.TargetNamed("docker")); got.Grant.RuntimeClass != runtime.PlainRuntimeClass {
+		t.Fatalf("Ascend on docker without ascend runtime: runtime class %q, want %q", got.Grant.RuntimeClass, runtime.PlainRuntimeClass)
 	}
 }
 

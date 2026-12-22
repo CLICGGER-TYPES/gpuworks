@@ -140,6 +140,8 @@ func promoteShape(dst, src *Config) {
 		{&dst.QKRopeHeadDim, &src.QKRopeHeadDim},
 		{&dst.QKNopeHeadDim, &src.QKNopeHeadDim},
 		{&dst.VHeadDim, &src.VHeadDim},
+		{&dst.EngramHeadDim, &src.EngramHeadDim},
+		{&dst.MoeIntermediateSize, &src.MoeIntermediateSize},
 	} {
 		if *field.dst == 0 {
 			*field.dst = *field.src
@@ -147,6 +149,9 @@ func promoteShape(dst, src *Config) {
 	}
 	if len(dst.LayerTypes) == 0 {
 		dst.LayerTypes = src.LayerTypes
+	}
+	if len(dst.EngramNumEmbeddings) == 0 {
+		dst.EngramNumEmbeddings = src.EngramNumEmbeddings
 	}
 	if dst.UseSlidingWindow == nil {
 		dst.UseSlidingWindow = src.UseSlidingWindow
@@ -214,6 +219,9 @@ func levelConfig(m map[string]any) *Config {
 		QKNopeHeadDim:         intOf(m, "qk_nope_head_dim"),
 		VHeadDim:              intOf(m, "v_head_dim"),
 		LayerTypes:            layerTypes(m),
+		EngramNumEmbeddings:   intListOf(m, "engram_num_embeddings"),
+		EngramHeadDim:         intOf(m, "engram_head_dim"),
+		MoeIntermediateSize:   intOf(m, "moe_intermediate_size"),
 		KVCache:               boolOf(m, "kv_cache"),
 		VisionConfig:          towerOf(m, "vision_config", "vit_config", "vision_encoder"),
 		AudioConfig:           towerOf(m, "audio_config"),

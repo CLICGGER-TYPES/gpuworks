@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -10,6 +11,70 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 )
+
+// A grouped yield write must not put its live recipients to sleep while a
+// named recipient has stopped holding a sleep intent (for example, a replica
+// now draining that still has its UUID and desired state). The whole group
+// rolls back, reports the stale index, and publishes no change event.
+func TestYieldSleepRejectsAStaleRecipientAndRollsBackTheGroup(t *testing.T) {
+	s := newTestStore(t)
+	dep := heldFixture(t, s, "live", "draining")
+	if err := s.OrderInstancesSleepHeld(dep.ID, []string{"live"}, 1, proto.SleepModeWait, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.OrderInstancesSleep(dep.ID, []string{"draining"}, proto.SleepLevelL1, proto.SleepModeWait); err != nil {
+		t.Fatal(err)
+	}
+	waiting := time.Now().UTC().Add(-time.Minute)
+	if err := s.MarkWakeWaiting(dep.ID, []string{"live", "draining"}, waiting); err != nil {
+		t.Fatal(err)
+	}
+	// The second replica leaves before the delayed yield writes. It retains
+	// its UUID and desired state, so only replica eligibility catches it.
+	if err := s.DB().Model(&Instance{}).Where("uuid = ?", "draining").Update("state", proto.InstDraining).Error; err != nil {
+		t.Fatal(err)
+	}
+	before := heldOf(t, s, "live", "draining")
+	beforeWaiting := map[string]time.Time{}
+	for _, uuid := range []string{"live", "draining"} {
+		in, err := s.InstanceByUUID(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if in.WakeWaitingSince != nil {
+			beforeWaiting[uuid] = *in.WakeWaitingSince
+		}
+	}
+	sub := s.Bus.Subscribe(8, "instance", "deployment")
+	defer sub.Close()
+
+	index, err := s.OrderYieldSleeps([]YieldSleep{
+		{DeploymentID: dep.ID, Instances: []string{"live"}, Level: 1, Mode: proto.SleepModeWait, Held: true},
+		{DeploymentID: dep.ID, Instances: []string{"draining"}, Level: 1, Mode: proto.SleepModeWait, Held: true},
+	})
+	if index != 1 || !errors.Is(err, ErrNotFound) {
+		t.Fatalf("stale yield index=%d err=%v, want index 1 and ErrNotFound", index, err)
+	}
+	if got := heldOf(t, s, "live", "draining"); !maps.Equal(got, before) {
+		t.Fatalf("grouped yield changed holds/intents: got %v want %v", got, before)
+	}
+	for _, uuid := range []string{"live", "draining"} {
+		in, err := s.InstanceByUUID(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, had := beforeWaiting[uuid]
+		if had != (in.WakeWaitingSince != nil) || had && !in.WakeWaitingSince.Equal(want) {
+			t.Fatalf("grouped yield changed %s wake waiting: got %v want %v", uuid, in.WakeWaitingSince, want)
+		}
+	}
+	// No success notification may reach a subscriber after a rejected group.
+	select {
+	case event := <-sub.C():
+		t.Fatalf("rejected yield published %+v", event)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
 
 // heldFixture is a sleepable deployment with running instances that take
 // sleep orders, named by uuid.

@@ -178,7 +178,7 @@ func (s *Store) WriteSleepOrder(dep *Deployment, uuids []string, level int, mode
 		if uuids == nil {
 			err = orderDeploymentSleep(tx, dep.ID, level, mode)
 		} else {
-			err = orderInstancesSleep(tx, dep.ID, uuids, level, mode, held)
+			err = orderInstancesSleep(tx, dep.ID, uuids, level, mode, held, false)
 		}
 		if err != nil {
 			return err

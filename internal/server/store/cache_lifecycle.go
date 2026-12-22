@@ -2,19 +2,18 @@ package store
 
 import "sync"
 
-// cacheLifecycleGuard protects the interval in which a launch has read a
-// ready cache file but has not persisted its instance references yet. Its
-// mutex protects only reservations; it is never held during database or RPC
-// work. Entries disappear when their last reservation ends.
+// cacheLifecycleGuard protects the interval before a launch writes its file
+// references or a model removal records its intent. An exclusive reservation
+// also fences agent uninstall. The mutex protects only reservations and is
+// never held during database or RPC work.
 type cacheLifecycleGuard struct {
 	mu    sync.Mutex
 	nodes map[uint]int // positive: readers; -1: eviction
 }
 
-// TryPinNodeCaches reserves all nodes for a launch, or none if an eviction
-// owns any of them. Hold the returned release through the transaction that
-// persists every instance's model-file references. Unrelated nodes remain
-// available, and a conflict never waits for a node RPC.
+// TryPinNodeCaches pins all the nodes unless an exclusive operation owns one.
+// Hold the pin until the instance references or the removal intent are
+// committed. A conflict never waits for an RPC.
 func (s *Store) TryPinNodeCaches(nodeIDs []uint) (release func(), ok bool) {
 	ids := make(map[uint]struct{}, len(nodeIDs))
 	for _, id := range nodeIDs {

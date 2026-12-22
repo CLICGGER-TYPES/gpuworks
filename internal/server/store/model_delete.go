@@ -118,7 +118,7 @@ func (s *Store) DeleteModels(ids []uint, withIdleDeployments bool, by Deleter) (
 		if err := tx.Model(&ModelFile{}).Distinct("model_id").Where("model_id IN ? AND state = ?", ids, proto.MFDeleting).Pluck("model_id", &pendingIDs).Error; err != nil {
 			return err
 		}
-		pending := make(map[uint]bool, len(pendingIDs))
+		pending := s.modelFiles.deletingModels(0)
 		for _, id := range pendingIDs {
 			pending[id] = true
 		}

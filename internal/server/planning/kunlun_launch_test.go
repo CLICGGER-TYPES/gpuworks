@@ -1,12 +1,15 @@
 package planning
 
 import (
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/seed"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
@@ -216,5 +219,82 @@ func TestKunlunSupportedParallelModesReachPlacement(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Both PCIe cards can serve the general profile as separate TP1
+// allocations. Plan the actual built-in spec instead of duplicating its argv.
+func TestKunlunQwenGeneralPlansSeparatePCIeReplicas(t *testing.T) {
+	catalog, err := seed.Catalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var selected *deploy.CatalogSelection
+	for _, model := range catalog.Models {
+		if model.ModelID != "qwen/qwen3.8-27b" {
+			continue
+		}
+		for _, spec := range model.Specs {
+			if spec.Name != "bf16-vllm-kunlun-p800-xre502146" {
+				continue
+			}
+			resolver, err := json.Marshal(spec.Placement)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hardware, err := json.Marshal(spec.GPUs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			selected = &deploy.CatalogSelection{
+				Image: spec.Image, Placement: resolver, GPUs: hardware,
+				Entrypoint: spec.Entrypoint, ExtraArgs: spec.Args, Env: spec.Env, WeightBytes: spec.WeightBytes,
+			}
+		}
+	}
+	if selected == nil {
+		t.Fatal("missing built-in PCIe general profile")
+	}
+	st, err := store.Open("file:kunlun-general-replicas?mode=memory&cache=shared", bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	for _, tc := range []struct {
+		indexes []int
+		tp      int
+	}{
+		{[]int{0}, 1},
+		{[]int{1}, 1},
+		{[]int{0, 1}, 2},
+	} {
+		t.Run(fmt.Sprint(tc.indexes), func(t *testing.T) {
+			req := kunlunReviewRequest(t)
+			second := req.Node.GPUs[0]
+			second.Index, second.UUID = 1, "k1"
+			req.Node.GPUs = append(req.Node.GPUs, second)
+			req.Selection = *selected
+			req.Source.Image = selected.Image
+			req.APIPort = 30000
+			req.Placement = Placement{GPUIndexes: tc.indexes, TP: tc.tp}
+			plan, refusal, err := PlanTemplateLaunch(t.Context(), st, storeNetworks(st), req.Node, req, req.Selection)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.tp == 2 {
+				if refusal == nil || plan.Output.Result.OK {
+					t.Fatalf("unsupported in-engine TP2 was accepted: %+v", plan.Output.Result)
+				}
+				return
+			}
+			if refusal != nil || plan.Output.Result.Plan == nil || !slices.Equal(plan.Output.Result.Plan.GPUIndexes, tc.indexes) {
+				t.Fatalf("incorrect per-replica allocation: %+v, refusal=%+v", plan.Output.Result, refusal)
+			}
+			tp, ok := deploy.TensorParallelFromArgv("vllm", plan.Resolved.Argv)
+			if !ok || tp != 1 || plan.Resolved.Env["CUDA_VISIBLE_DEVICES"] != "0" ||
+				!slices.Contains(plan.Resolved.Argv, "--enable-prefix-caching") {
+				t.Fatalf("wrong resolved launch: %+v", plan.Resolved)
+			}
+		})
 	}
 }

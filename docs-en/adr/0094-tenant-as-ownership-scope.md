@@ -93,7 +93,7 @@ No installation has a second tenant today, and no code can create one. Until one
    - **Platform-owned data**:
      - Nodes, hardware and access to nodes: `Node`, `GPU`, `CardHealthEpisode`, `DeletedNode`, `AgentUpgradeRun`, `AgentUpgradeItem`, `NodeSSHCredential`, `PlatformSSHKey`.
      - The clusters nodes live in and cloud provider onboarding: `KubeCluster`, `KubeClusterPool`, `SlurmCluster`, `SlurmGPUNode`, `Provider`, `ProviderInstance`, `ProviderBootstrapToken`, `ProviderSSHHostKey`, and `CloudHost` and `CloudResourceLease` of `store/zstack/cloud` (the discovered snapshot of a ZStack Cloud host and the reservations of resources on it, shared like nodes by deployments of several tenants).
-     - Storage and networks that nodes mount: `Storage`, `StorageNode`, `StorageNodeState`, `StorageCacheOperation`, `Network`, `NetworkAttachment`, `NetworkTestRun`. They describe what is attached to nodes (mount points, network interfaces, RDMA networks) and, like nodes, are shared by deployments of several tenants, so they stay with the platform and keep their global names; a tenant reaches them only through its deployments, and once deployments are owned by tenants (step 2), the storage and networks a tenant can see follow from its deployments.
+     - Storage and networks that nodes mount: `Storage`, `StorageNode`, `StorageNodeState`, `StorageCacheOperation`, `RetiredCacheDisposition`, `Network`, `NetworkAttachment`, `NetworkTestRun`. They describe what is attached to nodes (mount points, network interfaces, RDMA networks) and, like nodes, are shared by deployments of several tenants, so they stay with the platform and keep their global names; a tenant reaches them only through its deployments, and once deployments are owned by tenants (step 2), the storage and networks a tenant can see follow from its deployments.
      - The control-plane cluster and replication: `ClusterIdentity`, `ClusterInvitation`, `ClusterAdmission`, `ActionDrainBarrier`, `ActionGrantReservation`, `ActionGrantRosterRecord`, `ActionGrantRosterMemberRecord`, `ActionRosterDrainBarrier`, `MaterialManifestRecord`, `MaterialRemoteReceipt`, `MaterialReplica`, `OfflineBlobGCClaim`, `CommittedNotification`.
      - Scheduling policy and whole-installation settings: `PriorityClass`, `Setting`, `AIConfig`.
      - Plugin trust, version markers and pushed state: `PluginFloor`, `PluginMarker`, `PluginRevocation`, `PluginTrustRoot`, `PluginTrustSerial`, and every pushed-state table listed by `pstate.Models()` (the table kinds extensions push, such as `node_holds` and `availability`).
@@ -130,7 +130,7 @@ Not applicable: this ADR opens no extension contract. The two items of decision 
 
 <!-- translation-source-sha256: cab2f88e67f73e81232f135f85dbfa4c2c10975ce88c558dc50fdea4a1b0b750 ## Background -->
 
-<!-- translation-source-sha256: d59ce1befa04f46f210feddc9518bc9f4344fe569c644f1514de9891e7b1a26f ## Decision -->
+<!-- translation-source-sha256: 0a2de5fadacf4a5933b5e574845fde809872fdad8b51bd9811aa020e5ef4b834 ## Decision -->
 
 <!-- translation-source-sha256: ed449f82a8e05298faa42cedfe63d9ba3490e869c94883e02eba9f9ed34cef8c ## Extension level -->
 

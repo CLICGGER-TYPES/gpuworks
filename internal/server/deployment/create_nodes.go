@@ -135,7 +135,10 @@ func (c *createState) resolveImage() error {
 	// with: resources may have moved since, and the answer is the same
 	// conflict the client handles for stale labels - not a doomed row.
 	if IsAutomaticPlacement(c.req) && c.req.NNodes <= 1 && c.pdReq == nil {
-		requestOverrides, _ := RequestContainerOverrides(c.req.ContainerOverrides)
+		requestOverrides, err := RequestContainerOverrides(c.req.ContainerOverrides)
+		if err != nil {
+			return invalid(err)
+		}
 		warnings, err = c.s.revalidateAutomaticPlacement(c.ctx, c.req, c.eng, c.model, c.selection, c.placement, c.quick, c.launch.UserResidual, strings.TrimSpace(c.req.ServedName), c.node, c.modelMount, c.componentMounts, requestOverrides, c.saveTo)
 		if err != nil {
 			return conflict(err)

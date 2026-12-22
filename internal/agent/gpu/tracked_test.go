@@ -133,6 +133,9 @@ func TestARefusedRuntimeCheckIsNotTheCards(t *testing.T) {
 
 func TestHCCNKeyIsTheDie(t *testing.T) {
 	for args, want := range map[string]string{
+		"-g -dev_info -i 3":                      "hccn_tool -i 3",
+		"-t -ub_ping -i 4 -src_eid a -dst_eid b": "hccn_tool -i 4",
+
 		"-i 3 -ip -g":             "hccn_tool -i 3",
 		"-i 3 -ping -g address 1": "hccn_tool -i 3",
 		"-h":                      "hccn_tool",

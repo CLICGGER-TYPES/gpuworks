@@ -239,10 +239,9 @@ func testBenchmarkGGUFTokenizerViaAPI(t *testing.T, tc ggufTokenizerCase) {
 		case "/models/" + ggufTokenizerBaseRepo + "/resolve/master/tokenizer.json",
 			"/models/" + ggufTokenizerBaseRepo + "/resolve/" + ggufTokenizerRevision + "/tokenizer.json":
 			status, body = http.StatusOK, `{"model":{"vocab":{"hello":0,"world":1,"test":2}}}`
-		case "/models/" + ggufTokenizerWeightRepo + "/resolve/main/tokenizer.json",
-			"/models/" + ggufTokenizerWeightRepo + "/resolve/main/tiktoken.model",
-			"/models/" + ggufTokenizerWeightRepo + "/resolve/master/tokenizer.json",
-			"/models/" + ggufTokenizerWeightRepo + "/resolve/master/tiktoken.model":
+		case "/models/" + ggufTokenizerWeightRepo + "/resolve/" + model.Revision + "/tokenizer.json",
+			"/models/" + ggufTokenizerWeightRepo + "/resolve/" + model.Revision + "/tiktoken.model",
+			"/models/" + ggufTokenizerWeightRepo + "/resolve/" + model.Revision + "/tokenizer/tokenizer.json":
 		default:
 			return nil, fmt.Errorf("unexpected repository path %s", r.URL.Path)
 		}

@@ -11,7 +11,7 @@
 - NVIDIA Mooncake RDMA 选用 `sglang-nvidia-mooncake-rdma`，仅支持 `docker` 和 `nerdctl`。节点须加载 NVIDIA peer memory，在共用的 `host_rdma` 参数网络上有可路由地址和 HCA。该模式尚待跨机实测，可手动配置。验证时检查 Mooncake 日志和对应 HCA 的收发计数。
 - PPU Mooncake 模式：节点在主机 RDMA 参数网络上，并已加载 `alixpu_peermem`（见[PPU 经 RDMA 传 KV](#ppu-经-rdma-传-kv)）。
 - `sglang-hygon-mooncake-rdma`：P、D 的节点共用一个主机 RDMA 参数网络（单机也一样）。
-- NVIDIA 与海光模式的 P、D 跨机时 KV 走参数网络，可选 RDMA 或以太网；昇腾模式跨机时必须共用加速器 RDMA 或加速器 HCCS 网络，且 prefill 与 decode 所在 NPU 在对应加速器网络上互通。配置与验证见[配置节点网络](configure-networks.md)。
+- NVIDIA 与海光模式的 P、D 跨机时 KV 走参数网络，可选 RDMA 或以太网；昇腾模式跨机时必须共用加速器 RDMA、HCCS 或 UB 网络，且 prefill 与 decode 所在 NPU 在对应加速器网络上互通。配置与验证见[配置节点网络](configure-networks.md)。
 
 PD 分离把一个模型的推理拆成两组实例：prefill 实例只算提示，decode 实例从它那里取走 KV 后逐 token 生成。对外仍是
 一个部署、一个服务名，请求照常发给 `/v1`，由网关协调两组实例。设计与取舍见
@@ -84,9 +84,11 @@ sequenceDiagram
    模板可以声明 PD 版式：选中这样的模板时，表单自动切到 **PD 分离**、选上模板的模式，并按模板填好各角色的 TP、PP 和实例行。
    一个实例要跨多台节点时，实例行按手动放置留出空的 follower 槽位，你只需选节点；模板自带启动命令时，命令编辑框也已填好（手动模式，仍可改）。写法见[推理目录语法 · PD 版式与手工命令](../reference/inference-catalog-spec.md#pd-版式与手工命令)。
 
-5. 昇腾模式的 KV 走所选的加速器网络：910B/910 系列使用 NPU 自带的 RoCE 网口，A3/910C 灵衢网络使用 HCCS。跨机部署时这些节点必须共用一个加速器 RDMA 或加速器 HCCS 网络（见
+5. 昇腾模式的 KV 走所选的加速器网络：910B/910 系列使用 NPU 自带的 RoCE 网口，A3/910C 灵衢网络使用 HCCS，SuperPod 内的 1DMESH 直连可使用 UB。跨机部署时这些节点必须共用一个加速器 RDMA、HCCS 或 UB 网络（见
    [配置节点网络](configure-networks.md)），否则被拒绝；prefill 与 decode 所在的 NPU 还必须在对应网络上互通。RoCE 用
    `hccn_tool -i <卡号> -ping -g address <对端 IP>`，HCCS 用 `hccn_tool -i <卡号> -hccs_ping -g address <对端 IP>` 验证；`hccn_tool -i <卡号> -lldp -g` 可查看 RoCE 口的对端。
+
+   跨机使用 UB 时，预检会核对两端卡对的直连端点。固定卡必须接入所选网络，自动选卡时还会检查候选卡。单机 P/D 无需跨机 UB 链路。
 
    没有交换机、两台机器按卡号直连时，P、D 要选择实际互通的同号卡。
    在网络**内部测试**中运行**卡连通性 · 全卡矩阵**确认布线。

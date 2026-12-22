@@ -19,7 +19,7 @@ type NodeDeleteStore interface {
 	NodeDeploymentReferences(nodeIDs ...uint) ([]store.DeploymentReference, error)
 	InstancesForNode(nodeID uint) ([]store.Instance, error)
 	TryEvictNodeCache(nodeID uint) (release func(), ok bool)
-	ModelFilesForNode(nodeID uint) ([]store.ModelFile, error)
+	CheckNodeModelRemovalPending(nodeID uint) error
 	GetNodeSSHCredential(uuid string) (*store.NodeSSHCredential, store.NodeSSHSecrets, error)
 	DeleteNodeAndDeployments(uuid string, withIdleDeployments bool, by store.Deleter) ([]store.DeploymentReference, error)
 }
@@ -149,14 +149,8 @@ func (d *NodeDeleter) previewAllows(node *store.Node, how NodeDeletion) error {
 // no new cache deletion starts after the check for one. The agent must stay
 // to finish a deletion it has not confirmed yet.
 func (d *NodeDeleter) uninstallAgent(ctx context.Context, node *store.Node) error {
-	files, err := d.store.ModelFilesForNode(node.ID)
-	if err != nil {
+	if err := d.store.CheckNodeModelRemovalPending(node.ID); err != nil {
 		return missingOrConflict(err)
-	}
-	for _, file := range files {
-		if file.State == proto.MFDeleting {
-			return conflict(store.ErrCacheDeletionPending)
-		}
 	}
 	if !node.HasSSHCredential {
 		return conflict(productError(messages.ErrorNodeDeleteSSHRequired,

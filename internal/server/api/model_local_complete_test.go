@@ -74,7 +74,7 @@ func TestRegisterPathCompletesAnOfflineModelFromItsCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	registerPath(t, h, model.ID)
-	if len(asked) != 1 || asked["path"] != "/models/Qwen3" {
+	if len(asked) != 2 || asked["local_registration"] != true || asked["path"] != "/models/Qwen3" {
 		t.Fatalf("the node was not asked for the directory's metadata: %v", asked)
 	}
 	got, err := st.GetModel(model.ID)
@@ -102,7 +102,7 @@ func TestRegisterPathKeepsTheMetadataAModelHas(t *testing.T) {
 		t.Fatal(err)
 	}
 	registerPath(t, h, model.ID)
-	if len(asked) != 1 || asked["path"] != "/models/Qwen3" {
+	if len(asked) != 2 || asked["local_registration"] != true || asked["path"] != "/models/Qwen3" {
 		t.Fatalf("a model with metadata bypassed directory validation: %v", asked)
 	}
 	got, _ := st.GetModel(model.ID)
@@ -127,7 +127,7 @@ func TestRegisterPathRejectsInvalidDirectoryMetadataBeforePersisting(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, st := registerPathRig(t, "api_register_invalid_"+tc.name, func(params map[string]any) (json.RawMessage, error) {
-				if len(params) != 1 || params["path"] != "/models/parent" {
+				if len(params) != 2 || params["local_registration"] != true || params["path"] != "/models/parent" {
 					t.Fatalf("unexpected directory inspection: %v", params)
 				}
 				if tc.report == nil {

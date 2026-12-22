@@ -36,6 +36,8 @@ type RailResult struct {
 	SourceIP   string  `json:"source_ip,omitempty"`
 	TargetRail string  `json:"target_rail,omitempty"`
 	TargetIP   string  `json:"target_ip,omitempty"`
+	SourceEID  string  `json:"source_eid,omitempty"`
+	TargetEID  string  `json:"target_eid,omitempty"`
 	Gbps       float64 `json:"gbps"`
 	Reachable  bool    `json:"reachable,omitempty"`
 	RTTMS      float64 `json:"rtt_ms,omitempty"`

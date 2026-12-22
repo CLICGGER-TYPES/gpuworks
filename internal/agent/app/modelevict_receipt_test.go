@@ -13,6 +13,38 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 )
 
+func TestRejectedStagedRemovalRestoresOnlyAFreeLiveName(t *testing.T) {
+	cause := &proto.RPCError{Code: proto.ErrorModelFileChanged}
+	for _, occupied := range []bool{false, true} {
+		staged, live := "unexpected directory", ""
+		if occupied {
+			live = "third directory"
+		}
+		restore := func() error {
+			if live != "" {
+				return os.ErrExist
+			}
+			live, staged = staged, ""
+			return nil
+		}
+		err := rejectStagedRemoval("/models", "weights", "journal/data", cause, restore)
+		if !errors.Is(err, cause) {
+			t.Fatalf("rejection code: %v", err)
+		}
+		if occupied {
+			var rpc *proto.RPCError
+			if !errors.As(err, &rpc) || rpc.Params["recovery_path"] != "/models/journal/data" || live != "third directory" || staged != "unexpected directory" {
+				t.Fatalf("occupied target: live=%q staged=%q error=%+v", live, staged, err)
+			}
+			if again := rejectStagedRemoval("/models", "weights", "journal/data", cause, nil); !errors.As(again, &rpc) || rpc.Params["recovery_path"] != "/models/journal/data" {
+				t.Fatalf("retry lost recovery location: %+v", again)
+			}
+		} else if live != "unexpected directory" || staged != "" {
+			t.Fatalf("free target: live=%q staged=%q", live, staged)
+		}
+	}
+}
+
 func cacheEvictParams(path, token string) json.RawMessage {
 	raw, _ := json.Marshal(map[string]string{"path": path, "eviction_id": token})
 	return raw
@@ -312,4 +344,53 @@ func TestCacheEvictionJournalFailureBeforeRenamePreservesTarget(t *testing.T) {
 		t.Fatal("accepted removal of agent state")
 	}
 	assertCacheEvictionContent(t, target, "original")
+}
+
+func TestStageCacheWithReceiptSkipsRecheckOnceReceiptCommitted(t *testing.T) {
+	storageDir := t.TempDir()
+	stateDir := t.TempDir()
+	target := filepath.Join(storageDir, "model")
+	cacheEvictionModel(t, target, "original")
+	root, err := os.OpenRoot(storageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	state, err := os.OpenRoot(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+
+	receipt := cacheEvictionReceipt(target, "committed-retry")
+	var checks int
+	journal, data, err := stageCacheWithReceiptChecked(context.Background(), root, state, "model", receipt, func(string) error {
+		checks++
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("initial stage: %v", err)
+	}
+	if checks != 2 {
+		t.Fatalf("initial stage check count = %d, want 2 (pre-rename and post-rename)", checks)
+	}
+
+	// Simulate a retry arriving while the first attempt is already removing data
+	// outside dlMu: the durable receipt is already committed, so check must not
+	// be re-run against the disappearing staged directory.
+	if err := root.RemoveAll(data); err != nil {
+		t.Fatal(err)
+	}
+	retryJournal, retryData, err := stageCacheWithReceiptChecked(context.Background(), root, state, "model", receipt, func(string) error {
+		return errors.New("must not re-check after durable receipt is committed")
+	})
+	if err != nil {
+		t.Fatalf("retry after committed receipt failed: %v", err)
+	}
+	if retryJournal != journal || retryData != data {
+		t.Fatalf("retry returned (%q, %q), want (%q, %q)", retryJournal, retryData, journal, data)
+	}
+	if err := finishStagedCacheRemoval(context.Background(), root, retryJournal, retryData, root.RemoveAll); err != nil {
+		t.Fatalf("finishStagedCacheRemoval on already-unlinked data: %v", err)
+	}
 }

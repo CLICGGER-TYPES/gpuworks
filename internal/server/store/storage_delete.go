@@ -22,10 +22,19 @@ func (s *Store) DeleteStorage(id uint, modelIDs ...uint) error {
 		if row.IsDefault {
 			return ErrStorageIsDefault
 		}
+		if len(s.modelFiles.deletingModels(id)) > 0 {
+			return ErrCacheDeletionPending
+		}
 		if err := checkStorageIdle(tx, id, true); err != nil {
 			return err
 		}
 		if len(modelIDs) > 0 {
+			deleting := s.modelFiles.deletingModels(0)
+			for _, modelID := range modelIDs {
+				if deleting[modelID] {
+					return ErrCacheDeletionPending
+				}
+			}
 			var users []uint
 			if err := acrossTenants(tx).db.Model(&Deployment{}).Where("model_id IN ?", modelIDs).Order("id").Pluck("id", &users).Error; err != nil {
 				return err

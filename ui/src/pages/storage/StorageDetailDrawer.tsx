@@ -141,12 +141,13 @@ function OpenStorageDetail({ id, open, tab: requested, onTab, onClose, onDeleted
               onRefresh={() => void files.refetch()}
               onChanged={refresh}
               onScan={() => setScanning(true)}
+              onBrowse={() => onTab("browse")}
             />
           ),
         },
         // Browsing is admin-only on the server. It renders only while open:
         // leaving the tab unmounts it, which cancels a running upload.
-        ...(isAdmin ? [{ key: "browse", label: t("detail.tab.browse"), children: tab === "browse" ? <StorageBrowseTab key={current.id} storage={current} /> : null }] : []),
+        ...(isAdmin ? [{ key: "browse", label: t("detail.tab.browse"), children: tab === "browse" ? <StorageBrowseTab key={current.id} storage={current} files={currentFiles} onManage={() => { refresh(); onTab("files"); }} /> : null }] : []),
       ]}
     >
       <StorageFormModal open={editing} storage={current} nodes={nodes} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); refresh(); }} />

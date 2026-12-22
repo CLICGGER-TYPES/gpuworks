@@ -122,7 +122,7 @@ test("a running PD deployment shows its mode, state, role ratios and the role of
       mode: "vllm-nixl-ucx", fallback: "decode", kv_load_failure: "fail",
       state: "running", short: false,
       roles: [
-        { role: "decode", tp: 2, desired: 1, ready: 1, units: [{ node_uuid: "node-decode", gpus: [0, 1] }] },
+        { role: "decode", tp: 2, desired: 1, ready: 1, units: [{ node_uuid: "node-decode", gpus: [0, 1], selected_gpus: [0, 1], followers: [{ node_uuid: "node-follower", node_name: "worker-b", gpus: [2] }] }] },
         { role: "prefill", tp: 1, desired: 1, ready: 1, units: [{ node_uuid: "node-prefill", gpus: [0] }] },
       ],
     },
@@ -137,6 +137,13 @@ test("a running PD deployment shows its mode, state, role ratios and the role of
   assert.equal(screen.queryByText(deploymentsLocale.detail.pd.short), null, "not short: no short notice");
   assert.ok(screen.getByText("Decode · TP 2 · 1/1 ready"));
   assert.ok(screen.getByText("Prefill · TP 1 · 1/1 ready"));
+
+  const leader = screen.getByText(/rank 0 · node-decode/i).parentElement!;
+  const follower = screen.getByText(/rank 1 · worker-b/i).parentElement!;
+  assert.match(leader.textContent ?? "", /Pinned to GPU 0, 1/);
+  assert.match(follower.textContent ?? "", /Automatically selected/);
+  assert.equal(screen.getAllByRole("button", { name: deploymentsLocale.detail.pd.scale.action }).length, 1);
+  assert.equal(screen.queryAllByRole("link", { name: "Edit GPU selection" }).length, 0);
 
   selectInstance("inst-decode");
   assert.ok(document.getElementById("instance-inst-decode"));

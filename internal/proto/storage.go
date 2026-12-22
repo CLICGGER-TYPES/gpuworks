@@ -43,6 +43,15 @@ const (
 	RPCStorageScan   = "storage.scan"
 	RPCStoragePeers  = "storage.peers"
 	RPCStorageRemove = "storage.remove"
+	// Keep the older confirmation for read-only verification. A physical
+	// removal uses a distinct method so an older writer cannot ignore the
+	// prepared directory identity after reconnecting.
+	RPCStorageRemoveConfirmed = "storage.remove.bound"
+	RPCStorageRemoveTarget    = "storage.remove.target-bound"
+	RPCStorageRemovalPrepare  = "storage.remove.prepare-target"
+	RPCStorageRemovalVerify   = "storage.remove.verify"
+	CapStorageRemoveConfirmed = RPCStorageRemoveConfirmed
+	CapStorageRemovalTarget   = RPCStorageRemoveTarget
 )
 
 // StorageTask is one storage the server wants usable on this node, already

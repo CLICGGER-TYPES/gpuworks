@@ -1,5 +1,9 @@
 # translategemma-27b-it
 
+## NVIDIA Chat
+
+NVIDIA profiles accept standard OpenAI Chat strings or a single text part. Google weights also accept a single image part. Infomaniak weights accept text. The default translation is English to Spanish. Set `source_lang_code` and `target_lang_code` in `chat_template_kwargs` to select the languages.
+
 ## GPUWorks benchmark results
 
 ### Ampere+ · BF16 (Google) (`bf16-default-vllm-nvidia-general`) · GeForce RTX 3090 × 4 (24.0 GiB per device)
