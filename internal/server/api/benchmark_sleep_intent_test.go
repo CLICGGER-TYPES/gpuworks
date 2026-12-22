@@ -75,31 +75,31 @@ func TestBenchmarkTargetSkipsAReplicaOrderedAsleepBeforeTheEngineReports(t *test
 	handlers := a.handlers
 	// Naming the draining instance must be refused, not accepted: the gateway
 	// answers 503 for it, so a benchmark pointed at it measures nothing.
-	target, refusal := handlers.resolveManagedBenchmarkTarget(
+	target, refusal := handlers.benchmarkTarget(
 		a.request(t), dep.ID, "intent-draining", "auto")
 	if refusal == nil {
 		t.Fatalf("targeting a replica under a sleep order resolved to %+v, want a refusal", target)
 	}
-	if refusal.code != ErrorBenchmarkLeaderNotRunning || refusal.status != http.StatusConflict {
-		t.Fatalf("refusal = %d %q, want 409 %q", refusal.status, refusal.code, ErrorBenchmarkLeaderNotRunning)
+	if !containsProductCode(refusal, ErrorBenchmarkLeaderNotRunning) || benchexec.KindOf(refusal) != benchexec.KindConflict {
+		t.Fatalf("refusal = %v (kind %d), want a conflict with %q", refusal, benchexec.KindOf(refusal), ErrorBenchmarkLeaderNotRunning)
 	}
 
 	// Without naming one, the awake replica must be chosen, never the draining
 	// one. This asks for a node origin, which is the path the UI uses when it
 	// measures from the target's own node: both replicas sit on that node, so
 	// only the sleep judgement decides which one is picked.
-	target, refusal = handlers.resolveManagedBenchmarkTarget(a.request(t), dep.ID, "", node.UUID)
+	target, refusal = handlers.benchmarkTarget(a.request(t), dep.ID, "", node.UUID)
 	if refusal != nil {
 		t.Fatalf("resolving the deployment = %+v", refusal)
 	}
-	if target.instance == nil || target.instance.UUID != awake.UUID {
+	if target.Instance == nil || target.Instance.UUID != awake.UUID {
 		t.Fatalf("leader = %+v, want the awake replica %q: picking the draining one benchmarks a replica the gateway refuses",
-			target.instance, awake.UUID)
+			target.Instance, awake.UUID)
 	}
 	// The draining replica's card is not part of what a deployment-wide
 	// benchmark would measure.
-	if target.numGPUs != 1 {
-		t.Fatalf("numGPUs = %d, want 1: only the awake replica's card is measured", target.numGPUs)
+	if target.NumGPUs != 1 {
+		t.Fatalf("numGPUs = %d, want 1: only the awake replica's card is measured", target.NumGPUs)
 	}
 }
 

@@ -573,15 +573,6 @@ func TestBenchmarkPointDTOExposesPeakThroughputAndTiming(t *testing.T) {
 	}
 }
 
-func TestInstanceGPUCountUsesPersistedIndexesAndSpecFallback(t *testing.T) {
-	if got := instanceGPUCount(store.Instance{GPUIndexes: `[0,2]`}); got != 2 {
-		t.Fatalf("persisted GPU count=%d, want 2", got)
-	}
-	if got := instanceGPUCount(store.Instance{DesiredStateJSON: `{"gpu_indexes":[1,3,5]}`}); got != 3 {
-		t.Fatalf("spec GPU count=%d, want 3", got)
-	}
-}
-
 func TestBenchmarkModelsProbeServerEndpoint(t *testing.T) {
 	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" {
