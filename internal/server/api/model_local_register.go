@@ -245,7 +245,7 @@ func (a *apiHandlers) registerLocalModel(w http.ResponseWriter, r *http.Request)
 	}
 	var registered *store.ModelRegisteredError
 	if errors.As(err, &registered) {
-		writeModelAlreadyRegistered(w, registered.Model)
+		writeUseCaseErr(w, deployment.ModelAlreadyRegistered(registered.Model))
 		return
 	}
 	if errors.Is(err, store.ErrCacheDeletionPending) {

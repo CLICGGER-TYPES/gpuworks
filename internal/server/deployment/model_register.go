@@ -99,7 +99,7 @@ func (r *ModelRegistrar) Repository(ctx context.Context, req RepositoryModel) (*
 	// decides it, and RegisterModel below is the authoritative check.
 	if req.Revision != "" {
 		if existing, err := r.store.FindModelArtifact(req.SourceID, req.Source, req.Revision, ""); err == nil {
-			return nil, modelAlreadyRegistered(existing)
+			return nil, ModelAlreadyRegistered(existing)
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return nil, internal(err)
 		}
@@ -144,7 +144,7 @@ func (r *ModelRegistrar) Repository(ctx context.Context, req RepositoryModel) (*
 	model, err := r.store.RegisterModel(entity)
 	var registered *store.ModelRegisteredError
 	if errors.As(err, &registered) {
-		return nil, modelAlreadyRegistered(registered.Model)
+		return nil, ModelAlreadyRegistered(registered.Model)
 	}
 	if err != nil {
 		return nil, internal(err)
@@ -251,9 +251,10 @@ func modelNameRefusal(name string) error {
 	return invalid(TextFieldError("name", name, MaxNameRunes))
 }
 
-// modelAlreadyRegistered refuses a registration of an identity a model
-// already holds, naming that model so the caller can open it.
-func modelAlreadyRegistered(existing *store.Model) error {
+// ModelAlreadyRegistered refuses a registration of an identity a model
+// already holds, naming that model so the caller can open it. Registering a
+// directory of a node, which is still in api, refuses with it too.
+func ModelAlreadyRegistered(existing *store.Model) error {
 	return conflict(productError(messages.ErrorModelAlreadyRegistered,
 		"this model is already registered; open the existing model instead",
 		map[string]any{"id": existing.ID, "name": existing.Name}))
