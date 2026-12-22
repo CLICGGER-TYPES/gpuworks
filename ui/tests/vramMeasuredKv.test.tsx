@@ -205,6 +205,11 @@ test("the weights bar excludes what CPU offload keeps in host memory", () => {
   assert.ok(screen.getByText(/CPU offload keeps 6\.0 GiB of weights per GPU/));
   assert.equal(screen.queryByText(/estimate may be high/), null);
   cleanup();
+  // The engine's padding adds to the weights without shrinking what is offloaded.
+  renderBreakdown({ ...offloaded, cpu_offload_bytes_per_gpu: 6 * GIB, weight_padding_bytes_per_gpu: GIB });
+  assert.ok(screen.getByText("Weights 11.0 GiB"));
+  assert.ok(screen.getByText(/CPU offload keeps 6\.0 GiB of weights per GPU/));
+  cleanup();
   renderBreakdown({ ...offloaded, offload_uncounted: true });
   assert.ok(screen.getByText("Weights 16.0 GiB"));
   assert.ok(screen.getByText(/estimate may be high/));

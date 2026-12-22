@@ -14,6 +14,7 @@ export interface EvaluateBreakdown extends Breakdown {
   hide_fit_summary?: boolean;
   // What the estimate took off each GPU's weights for CPU weight offload.
   cpu_offload_bytes_per_gpu?: number;
+  weight_padding_bytes_per_gpu?: number;
   // The launch keeps weights in host memory that the estimate still counts.
   offload_uncounted?: boolean;
 }

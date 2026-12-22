@@ -73,7 +73,15 @@ type Input struct {
 	// every data-parallel replica (deploy.ExpertParallelAcrossReplicas): a
 	// replica's cards then hold only its share of the experts.
 	ExpertParallel bool
-	GPUIndexes     []int // optional manual GPU selection
+	// EngramInHostMemory is set when the launch arguments state that the
+	// Engram tables stay in host memory (deploy.EngramTablesStatedInHostMemory),
+	// and EngramPlacementUnstated when they do not mention Engram at all.
+	EngramInHostMemory      bool
+	EngramPlacementUnstated bool
+	// CPUOffloadBudgetReplaced is set when other arguments decide what
+	// cpu_offload_gb would (deploy.ReplacesCPUOffloadBudget).
+	CPUOffloadBudgetReplaced bool
+	GPUIndexes               []int // optional manual GPU selection
 	// Consent is what the request says about the cards beyond GPUIndexes:
 	// the operator chose them (Placement.OperatorPinned), which consents to
 	// sharing them with processes outside the platform. It is set in one
@@ -160,9 +168,12 @@ type Output struct {
 
 	Result    scheduler.Result
 	Breakdown estimate.Breakdown
-	Config    *modelconfig.Config
-	Warnings  []messages.Warning
-	Eviction  []EvictSuggestion // when no fit but sleeping these would free room
+	// CPUOffload is what Breakdown and Result deducted for weights kept in
+	// host memory.
+	CPUOffload estimate.CPUOffload
+	Config     *modelconfig.Config
+	Warnings   []messages.Warning
+	Eviction   []EvictSuggestion // when no fit but sleeping these would free room
 	// Yield is set when no fit but the deployments sharing the node's cards
 	// by yield policy would make room by giving them up (launchYield).
 	Yield *LaunchYield
@@ -255,9 +266,12 @@ func (in Input) Evaluate(st EvaluateReader) Output {
 	// tensor-parallel group. With the experts spread over every replica that
 	// is the non-expert part whole and only the replica's share of the
 	// experts; disk and the KV disk tier still count the whole checkpoint.
+	// Engram tables in host memory are on no card, so they are not spread
+	// either; the estimate deducts them whole.
+	cpuOffload := wholeCardCPUOffload(in, cfg, weightBytes)
 	residentWeightBytes := weightBytes
 	if in.ExpertParallel {
-		residentWeightBytes = estimate.ExpertParallelReplicaWeightBytes(weightBytes, in.Parallel.Normalized().DP)
+		residentWeightBytes = estimate.ExpertParallelReplicaWeightBytes(weightBytes-cpuOffload.HostTableBytes, in.Parallel.Normalized().DP) + cpuOffload.HostTableBytes
 	}
 	componentWeightBytes := in.ComponentWeightBytes
 	if componentWeightBytes < 0 {
@@ -343,7 +357,6 @@ func (in Input) Evaluate(st EvaluateReader) Output {
 	graphs := in.Quick.EnforceEager == nil || !*in.Quick.EnforceEager
 	residentBytes := residentWeightBytes + componentWeightBytes
 	dgpuStartupBudget, dgpuStartupOffload, reserve := dgpuStartupBudgetFor(in, residentBytes, util, reserveBase, arch, graphs)
-	cpuOffload := wholeCardCPUOffload(in, cfg)
 	maxUtil := deploy.MaxGPUMemUtil(in.Engine)
 	req := scheduler.Request{
 		MaxGPUMemUtil:           maxUtil,
@@ -427,6 +440,7 @@ func (in Input) Evaluate(st EvaluateReader) Output {
 		}
 		runtimeMemoryBytesPerGPU = refusedPlacementContract(in.PlacementResolver, in.Node, indexes, !in.Consent.CardsChosen, in.Parallel)
 	}
+	out.CPUOffload = cpuOffload
 	out.Breakdown = estimate.Compute(estimate.Params{
 		Config: cfg, ReserveBase: reserveBase, WeightBytes: residentWeightBytes, ComponentWeightBytes: componentWeightBytes, PerDtype: nil,
 		KVDtype: kvDtype, Dtype: in.Quick.Dtype, KVBytesPerToken: in.KVBytesPerToken,
