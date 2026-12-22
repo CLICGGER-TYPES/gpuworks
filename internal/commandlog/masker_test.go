@@ -161,3 +161,23 @@ func BenchmarkMaskLine(b *testing.B) {
 		})
 	}
 }
+
+// A manual launch is a shell and its script as one word. The name before the
+// script's first "=" ends in a credential's name, which made one value of
+// everything after it.
+func TestSecretValuesReadAScriptThatIsOneWord(t *testing.T) {
+	for name, argv := range map[string][]string{
+		"after blanks": {"-c", "set -a\nexport HF_TOKEN='quoted-value-1'\necho starting engine\nexec vllm serve /model --api-key script-value-2"},
+		"at its start": {"bash", "-lc", "HF_TOKEN=quoted-value-1 vllm serve /model --api-key script-value-2"},
+		"without -c":   {"env HF_TOKEN=quoted-value-1 vllm serve /model --api-key script-value-2"},
+	} {
+		if got, want := SecretValues(nil, nil, argv), []string{"quoted-value-1", "script-value-2"}; !slices.Equal(got, want) {
+			t.Errorf("%s: SecretValues = %q, want %q", name, got, want)
+		}
+	}
+	// One assignment keeps its whole value, and a flag after -c is a flag.
+	got := SecretValues(nil, nil, []string{"-e", "DB_PASSWORD=pass phrase value", "-c", "--api-key", "flag-value-3"})
+	if want := []string{"flag-value-3", "pass phrase value"}; !slices.Equal(got, want) {
+		t.Errorf("SecretValues = %q, want %q", got, want)
+	}
+}

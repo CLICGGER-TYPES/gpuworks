@@ -41,8 +41,14 @@ type secretCollector struct{ values []string }
 // word up to the next flag.
 func (c *secretCollector) addArgv(argv []string) {
 	for i := 0; i < len(argv); i++ {
+		if i > 0 && shellCommandFlag.MatchString(argv[i-1]) && !strings.HasPrefix(argv[i], "-") {
+			c.addText(argv[i]) // a script, also when it begins with NAME=value
+			continue
+		}
 		word := strings.TrimPrefix(argv[i], "--env=")
-		if name, value, ok := strings.Cut(word, "="); ok && sensitiveName(strings.TrimLeft(name, "-")) {
+		// A name with a blank or shell syntax in it is the start of a script
+		// or command line that is one word: its values are read one by one.
+		if name, value, ok := strings.Cut(word, "="); ok && !strings.ContainsAny(name, " \t\r\n;&|()<>{}$`'\"") && sensitiveName(strings.TrimLeft(name, "-")) {
 			c.values = append(c.values, value)
 			continue
 		}
@@ -57,6 +63,9 @@ func (c *secretCollector) addArgv(argv []string) {
 		}
 	}
 }
+
+// shellCommandFlag is the flag a shell takes its script after: -c, -lc, -euc.
+var shellCommandFlag = regexp.MustCompile(`^-[a-z]{0,5}c$`)
 
 // addText collects from a script, a command line or a printed configuration.
 func (c *secretCollector) addText(text string) {
