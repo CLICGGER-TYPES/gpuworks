@@ -1,9 +1,50 @@
 package deploy
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
+
+func TestDistributedLaunchChecksTemplateTPAgainstPlacementAndEngineFlags(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		tp, pp     int
+		args       []string
+		wantSource string
+		wantActual int
+	}{
+		{name: "injected TP", tp: 16, pp: 1},
+		{name: "stale placement", tp: 8, pp: 2, wantSource: "placement", wantActual: 8},
+		{name: "overriding flags", tp: 16, pp: 1, args: []string{"--tensor-parallel-size", "8", "--pipeline-parallel-size", "2"}, wantSource: "command", wantActual: 8},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := ResolveLaunch(ResolveLaunchInput{
+				Engine: vLLMEngine{},
+				Params: Params{ModelPath: "/model", NNodes: 2, AssignedGPUs: 8,
+					TensorParallel: test.tp, PipelineParallel: test.pp, TemplateArgs: test.args},
+				PlacementVariables: map[string]any{"TP_SIZE": int64(16)},
+				StoredLaunch:       true,
+			})
+			if test.wantSource == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var product *messages.ProductError
+			if !errors.As(err, &product) || product.Code() != messages.ErrorDistributedTemplateTPMismatch {
+				t.Fatalf("err = %v, want %s", err, messages.ErrorDistributedTemplateTPMismatch)
+			}
+			params := product.Params()
+			if params["required"] != 16 || params["actual"] != test.wantActual || params["source"] != test.wantSource {
+				t.Fatalf("params = %v, want required=16 actual=%d source=%s", params, test.wantActual, test.wantSource)
+			}
+		})
+	}
+}
 
 // TestValidateTopologyMeasuresAssignedGPUs pins the meaning of the two counts:
 // placement writes AssignedGPUs, and topology validation measures the effective

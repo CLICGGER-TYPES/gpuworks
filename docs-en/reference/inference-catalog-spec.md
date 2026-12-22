@@ -522,8 +522,8 @@ the vocabulary in `internal/server/placement/expand.go` and `internal/server/dep
 |---|---|---|
 | Any variable returned by the resolver | Placement result (a resolver returns `SP_DEGREE`; reference it as `${GPUWORKS_SP_DEGREE}`) | When a resolver exists |
 | `GPUWORKS_GPU_COUNT` | Number of GPUs allocated on this node (overrides a resolver-returned value with the same name) | Placement is determined |
-| `GPUWORKS_TP_SIZE` | Tensor parallelism for the entire deployment; a resolver-returned value takes precedence | Placement is determined |
-| `GPUWORKS_PP_SIZE` | **Intentionally has no default**: multi-node pipeline parallelism already has a single owner (the engine injects it based on node count); it can only be returned by the resolver | Only when returned by the resolver |
+| `GPUWORKS_TP_SIZE` | Resolver launch variable, defaulting to the deployment’s tensor-parallel degree | Placement is determined |
+| `GPUWORKS_PP_SIZE` | This template variable comes from the resolver. The engine's PP argument is injected from the solved deployment topology | Only when returned by the resolver |
 | `GPUWORKS_MODEL_PATH` | Mount path of the primary weights in the container (including a primary component or deployment override) | Always |
 | `GPUWORKS_SERVED_MODEL_NAME` | The deployment's served name, which the gateway and the health check send to the engine as `model` | Always |
 | `GPUWORKS_API_HOST` | Address the service binds to: `0.0.0.0` for callable, `127.0.0.1` for other engines | Always |
@@ -543,6 +543,9 @@ Rules:
 
 - **The resolver cannot return platform facts**: returning `MODEL_PATH`, `SERVED_MODEL_NAME`, `API_*`, `METRICS_PORT`, `NNODES`, `NODE_RANK`, `HEADLESS`, `NODE_ADDR`, `MASTER_*`, `PEERS_FILE`, or `PD_*`
   in resolver results causes an immediate error—the node, port, and rank are not yet available when the resolver runs.
+- **Multi-node tensor parallelism**. New templates for ordinary distributed vLLM and SGLang declare global TP by returning a positive integer `DISTRIBUTED_TP_SIZE` from the resolver. For compatibility with older recipes that return only `TP_SIZE`, the value specifies global TP only when it exceeds the rank's allocated card count. The same `TP_SIZE: 8` specifies global TP8 with four cards per rank and a rank-local variable with eight cards per rank.
+  Older values that fit on one node, including `TP_SIZE = gpu.count`, expand as before. The deployment can specify a cross-node TP and DP independently. Every rank must use all pinned cards.
+  Preview, create and multi-node edit validate each rank's expanded command. Edit preview, save, and restart read the deployment snapshot. Restart validates against the actual allocation. vLLM's `-tp` and `-pp` aliases participate in argument injection and validation.
 - **Missing variables cause failure**: unresolved names in args / env / entrypoint / `pre_start_argv` cause deployment errors. A spec without a resolver
   that references a name outside the vocabulary (such as the typo `${NODE_RNAK}` or `${PP_SIZE}` without a resolver) is rejected during import. A single-node deployment
   that references `${MASTER_ADDR}` also fails instead of receiving an empty string.
@@ -936,7 +939,7 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-source-sha256: 81b467c14cbfa0669673d0ef2f578f22f0cef8a1f86384c3a59c0751851363d0 ## placement: Starlark Topology Derivation -->
 
-<!-- translation-source-sha256: 8730a225b2be22fb1a6ce28a3795c8c6ef8697f0af90adfad1c78236c1eb3dd1 ### Variable Expansion -->
+<!-- translation-source-sha256: 8e635cedc4ca0b840c00bee2c0a6dcbbfd2da6fd219f36439460ed47184cf8ef ### Variable Expansion -->
 
 <!-- translation-source-sha256: 326983de77aaf4bb52b0516a7cb8fe35122d37bffd501bf241bd514297f95ad7 ### How Thresholds Relate to Scheduling Admission -->
 

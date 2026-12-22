@@ -1,6 +1,9 @@
 package deployment
 
 import (
+	"context"
+	"strings"
+
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
@@ -80,28 +83,45 @@ func (s *Service) prepareLaunchPreflight(eng deploy.Engine, req *dto.DeployReque
 		TemplateDirs:    selection.Dirs,
 		AllowUnresolved: true,
 	}
+	if nnodes > 1 {
+		out.input.Resources = deploy.ResourceLayers{
+			Deployment: RequestResourceLayer(req),
+			Template:   selection.resourceLayer(),
+			Site:       planning.SiteResourceDefault(s.d.Store.ContainerResourcePolicy()),
+		}
+	}
 	return out, nil
 }
 
 // run resolves the preflight on profileNode and every distributed or PD rank
 // node, each with the image imageFor resolves for it.
-func (p launchPreflight) run(req *dto.DeployRequest, selection templateSelection, profileNode *store.Node, distNodes []*store.Node, pdReq *pdRequest, imageFor rankImageResolver) error {
-	return preflightCreateRuntimes(p.input, req.ContainerOverrides, selection.Components, p.modelMount, profileNode, distNodes, pdReq, imageFor, p.imageCapabilities, deploy.CatalogSelection{Placement: selection.Placement})
+func (p launchPreflight) run(req *dto.DeployRequest, selection templateSelection, profileNode *store.Node, distNodes []*store.Node, pdReq *pdRequest, imageFor rankImageResolver, rankVariables []map[string]any) error {
+	return preflightCreateRuntimes(p.input, req.ContainerOverrides, selection.Components, p.modelMount, profileNode, distNodes, pdReq, imageFor, p.imageCapabilities, deploy.CatalogSelection{Placement: selection.Placement}, rankVariables)
+}
+
+func (p *launchPreflight) setServedName(req *dto.DeployRequest, servedName string) {
+	if p.input.Params.ServedName == "" && servedName != "" {
+		p.input.Params.ServedName = servedName
+		namedAfterModelMount(req, &p.input.Params.Quick)
+	}
 }
 
 // evaluateLaunchPreflight runs the create's launch preflight on an evaluated
 // draft: the create materialization of the same request, the same placement
 // data-parallel degree, and the same nodes - the draft's node, or its ranks
-// for a multi-node draft. selection is the template selection as the create
-// sees it at this step, before the model binds its components and API
-// contract. The rank images are the ones the evaluation already resolved
-// (resp.RankCommands), so this step reads no image catalog of its own. An edit
-// uses the same stored base as the earlier preview; otherwise unchanged form
-// fields would conflict with newly supplied extra_args in this final check.
-func (s *Service) evaluateLaunchPreflight(eng deploy.Engine, req *dto.DeployRequest, selection templateSelection, targetVendor string, profileNode *store.Node, rankNodes []*store.Node, resp *dto.EvaluateResponse, base *editLaunchBase) error {
+// for a multi-node draft. The rank images are the ones the evaluation already
+// resolved (resp.RankCommands). An edit uses its stored launch base so that
+// unchanged form fields stay below newly supplied extra_args.
+func (s *Service) evaluateLaunchPreflight(eng deploy.Engine, req *dto.DeployRequest, selection templateSelection, targetVendor string, profileNode *store.Node, rankNodes []*store.Node, resp *dto.EvaluateResponse, base *editLaunchBase, rankVariables []map[string]any, servedName string) error {
 	draft := cloneRequest(*req)
-	selection.APIContract = nil
-	launch, err := materializeDeployRequestWithBase(eng.Name(), &draft, selection, requestTargetCards(profileNode, &draft), s.requestEngineVersion(eng.Name(), &draft, selection, targetVendor, profileNode), base)
+	storedDistributed := base.stored() != nil && draft.NNodes > 1
+	materialization := selection
+	if !storedDistributed {
+		// Create defers contract-derived defaults until model resolution. The
+		// preflight still needs the template's own contract for its launch ports.
+		materialization.APIContract = nil
+	}
+	launch, err := materializeDeployRequestWithBase(eng.Name(), &draft, materialization, requestTargetCards(profileNode, &draft), s.requestEngineVersion(eng.Name(), &draft, selection, targetVendor, profileNode), base)
 	if err != nil {
 		return err
 	}
@@ -117,6 +137,7 @@ func (s *Service) evaluateLaunchPreflight(eng deploy.Engine, req *dto.DeployRequ
 	if err != nil {
 		return err
 	}
+	preflight.setServedName(req, servedName)
 	images := make(map[string]string, len(resp.RankCommands))
 	for _, rank := range resp.RankCommands {
 		images[rank.NodeUUID] = rank.Image
@@ -127,5 +148,37 @@ func (s *Service) evaluateLaunchPreflight(eng deploy.Engine, req *dto.DeployRequ
 		}
 		return s.rankImage(eng.Name(), selection, draft.Image, node).Image
 	}
-	return preflight.run(&draft, selection, profileNode, distNodes, nil, imageFor)
+	return preflight.run(&draft, selection, profileNode, distNodes, nil, imageFor, rankVariables)
+}
+
+// PreflightDistributedEdit validates the command the edited deployment would
+// use on every rank before the API plans or persists the change.
+func (s *Service) PreflightDistributedEdit(ctx context.Context, dep *store.Deployment, req *dto.DeployRequest, eng deploy.Engine, launch deploy.Materialized, snapshot deploy.CatalogSelection, model *store.Model) error {
+	dp, err := deploy.PlacementDataParallel(eng.Name(), launch.Quick.DP, launch.TemplateResidual, launch.UserResidual)
+	if err != nil {
+		return err
+	}
+	draft := cloneRequest(*req)
+	if strings.TrimSpace(draft.Image) == "" {
+		draft.Image = dep.Image
+	}
+	draft.ServedName = editServedName(draft.ServedName, dep.ServedName)
+	selection := restoreTemplateSelection(snapshot)
+	stored := distributedLaunch{engine: eng, launch: launch, selection: selection, model: model, editing: dep.ID}
+	nodes, variables, err := s.prepareDistributedTemplateRequest(ctx, &draft, dp, stored)
+	if err != nil {
+		return err
+	}
+	preflight, err := s.prepareLaunchPreflight(eng, &draft, selection, launch, dp, draft.TargetVendor, nodes[0], nil)
+	if err != nil {
+		return err
+	}
+	imageFor := func(node *store.Node) string {
+		return s.rankImage(eng.Name(), selection, draft.Image, node).Image
+	}
+	if err := preflight.run(&draft, selection, nodes[0], nodes, nil, imageFor, variables); err != nil {
+		return err
+	}
+	*req = draft
+	return nil
 }
