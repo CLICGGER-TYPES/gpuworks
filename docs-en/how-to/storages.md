@@ -193,7 +193,26 @@ To reclaim space manually, click **Clear cache** on the storage card to evict al
 
 Until confirmation, deleting the model, node, or storage, or changing related directories or scope, is rejected. Increasing the cache limit can still be saved. If an older agent does not support deletion confirmation, upgrade the agent first; pending records are retained.
 
-The `.gpuworks-evictions/` directory in the agent's state directory holds deletion receipts. They prevent disconnections, restarts, or delayed retries from deleting models cached later. Retain these receipts with the state directory; do not remove them as ordinary cache. Deletion fails if the file system does not support directory synchronization or the state directory is not writable.
+The `.gpuworks-evictions/` directory in the agent's state directory holds deletion receipts for local copies and NFS caches. They prevent disconnections, restarts, or delayed retries from deleting replacement models. Retain the receipts with the state directory. While a receipt is pending, the original copy is unavailable for inference. Upgrade the agents on all affected nodes before deleting files. Deletion fails if the file system does not support directory synchronization or the state directory is not writable.
+
+**Retired writer during shared model removal.** An ordinary retry resumes the same operation. HTTP 409 `STORAGE_REMOVAL_PENDING` identifies the original writer in `params.node` and the operation in `params.removal_id`. For a temporary outage, reconnect the original agent and retry. After remounting the same share, the original agent can verify the operation witness and confirm that the model and detached data are absent using read-only operations. Pre-upgrade operations require the matching journal on the original share. Pending copies still count against the node cache budget, and other models can use the remaining capacity.
+
+1. For permanent retirement, power off the original node and revoke its storage access so its agent cannot finish an outstanding command. On the storage backend, verify the original share and the relative path in the response. If weights or detached data remain, establish ownership and preserve them in a separate quarantine directory.
+2. Mount the original share on another ready node running the updated agent. New operations leave a witness under `.gpuworks/removals/` on that share. For pre-upgrade operations, `params.verification_directory` identifies the original operation’s journal. If the old operation never created its journal, a storage administrator must independently verify the original volume, target and quarantine on the authoritative export before creating the specified empty journal directory there as their attestation. Preserve existing journals and detached data.
+3. With administrator credentials, call `DELETE /api/v1/models/{id}/storages/{storage_id}?retired_node={node}&removal_id={removal_id}`. The server first retries pending cache removals on the cache nodes with their original operation IDs. A surviving agent then verifies the witness and the absence of both the model and detached data using read-only operations. After verification, the server clears the registration and normal node removal can proceed. A different share, a remaining target or a stale confirmation keeps the registration pending.
+
+The server rejects retirement requests while the agent is online. The administrator is responsible for fencing the node at the infrastructure layer before submitting the request. Access logs may include query parameters, so use a non-sensitive record ID for `cache_evidence` and retain evidence in the original record system.
+
+If the original node is online and has remounted the same share read-only, retry the original DELETE. The server requests read-only verification with the original operation ID. Remaining staged data keeps the registration pending.
+
+Retirement recovery may require a decision about a node cache first. After resolving it, retry with the original `retired_node` and `removal_id`.
+
+- HTTP 409 `CACHE_REMOVAL_NOT_STARTED` means eviction of this copy has not started. You may keep the copy and leave recovery pending. To continue, match the node, file ID and path in the model files list and explicitly confirm deletion of that copy.
+- HTTP 409 `RETIRED_CACHE_UNVERIFIED` identifies a cache on the fenced writer. On the original cache disk, verify that both `params.path` and the returned `params.staged_path` (if present) are absent, or establish that the media containing them has been destroyed. Retain evidence of this check. Leave the registration pending if the outcome is unknown. Once verified, append `cache_disposition=verified_absent`, `cache_file_id=<params.file_id>`, `cache_path=<params.path>`, `cache_removal_id=<params.cache_removal_id>` and `cache_evidence=<verification record ID>` to the retirement request. URL-encode the values and send `cache_removal_id=` for an empty cache operation ID. A suspended copy may retain resumable partial files in the target directory. Include them in the verification and echo the suspended copy record ID in `cache_removal_id`. The server stores the operator, disposition and evidence reference in `retired_cache_dispositions` in the same transaction that releases the cache registration. The share is verified separately. If that check fails, retry with just the original writer and shared removal ID.
+
+**Permanent retirement during removal of a single node copy**. If removal of a local copy or single NFS cache started before the node went offline, retrying the node copy DELETE returns `RETIRED_CACHE_UNVERIFIED` with the operation ID, original path and staged path. Fence the node at the infrastructure layer. Verify the original media for the original copy and staged data as described above, then call `DELETE /api/v1/models/{id}/nodes/{uuid}?storage_id={storage_id}&retired_node={uuid}` with the same `cache_*` parameters. This request acknowledges one copy and preserves the shared file and copies on other nodes.
+
+If the original directory was replaced before the removal request arrived, the agent reports that the path changed and preserves the data. Verify the paths and restore the confirmed directory before retrying the same operation.
 
 ## Switch Between NFS and NFS with Local Cache
 
@@ -219,6 +238,14 @@ and the storage card shows which other gpuworks installations use it. When delet
 Agree on one gpuworks installation to write to a library; configure the others as read-only or use **NFS with local cache**.
 
 ## Browse Files in Storage
+
+**Model files** lists registered copies. Removing a model from the repository removes its copy records and keeps its directories on disk. To clean up a previously unregistered local copy, select **Browse disk directories** under **Model files**, open the model directory on the correct node, select **Register this model directory**, review the preview and confirm. Back in **Model files**, check the node and path before deleting the files on that node. For a shared library, use the scan and import action to register an existing directory again.
+
+Preview and registration identify the model within the selected storage root. Pipeline components cannot be registered separately. On the same node, a registered directory, its parents and its children cannot be claimed again, even through another local storage. When registering directories with the same name on different nodes, choose another model ID if their known architectures differ. Upgrade the node agent before cleanup so it can resolve the directory in the selected storage.
+
+**Verify a pending local removal while the node is online**. Keep `params.removal_id` from `MODEL_FILE_CHANGED`. After checking that the original path and the staged directory are absent on the original volume, send DELETE for the same copy with its `file_id`, `expected_path` (`expected_root` for a relative path), and `verify_removal_id`. The agent matches the original volume identity recorded when the operation began, then reads the live and staged locations. An ordinary retry also checks the original volume. When rolling forward from a preview build, upgrade both the control plane and the agent before starting new node model removals. For older operations without volume identity, retry cleanup with the original DELETE only when the staged directory still exists and matches the recorded identity. Otherwise use the original-disk verification procedure below after taking the node offline. If the response contains `params.recovery_path`, inspect that staged directory on the node and move any files you need to retain to a separate location. The record stays pending while either location still exists or verification fails.
+
+The confirmation identifies the file row and path on screen. If registration changes, refresh and confirm the new path. Manage nested shared mounts through the shared storage. To correct an older absolute path filed under the wrong local storage, open the original model, register its existing path on the same node and select the local storage that contains it. GPUWorks verifies the directory and corrects that one registration in place.
 
 Administrators can browse the entire storage in its details, download any file or directory, and place files in two areas ([ADR 0053](../adr/0053-storage-files.md)):
 
@@ -283,13 +310,13 @@ Images are not stored in storage; they reside in each node's container runtime. 
 
 <!-- translation-source-sha256: 623e8a75be70bed0d5395b9ea522d403d4af276f1b06268b4d79a49668ec57f6 ### Check Cleanup Results and Clear Caches -->
 
-<!-- translation-source-sha256: 94c806eb85f89ec547337ae698db3966a0c99b019e86c9b390d39378cacf6578 ### Handle Blocked Cleanup and Pending Deletion Confirmation -->
+<!-- translation-source-sha256: c466da6f297b1f3c8c601e5a2c3f7a07392c8dbf29ba23ac9a9ab4578f9d6157 ### Handle Blocked Cleanup and Pending Deletion Confirmation -->
 
 <!-- translation-source-sha256: aa036bbcf4a4d1dd93dc3ea4bd6ea917ced3d932796d67410f256a41af72b0d8 ## Switch Between NFS and NFS with Local Cache -->
 
 <!-- translation-source-sha256: ea9a5e17e1cac6fc5224092e5b9f78aa66050ce9300e304f0b6063be4100f12d ## Share One NFS Across Multiple gpuworks Installations -->
 
-<!-- translation-source-sha256: 350e82793b2a15216d295619b822fb1245d1bf18a050355d613e4b0f3e0872f5 ## Browse Files in Storage -->
+<!-- translation-source-sha256: 2815c1d8488c609095a781e3b8f1cb0e4023859aa3d8c1f501544c037996f2d5 ## Browse Files in Storage -->
 
 <!-- translation-source-sha256: 5cc3b267c055b2cd86821fe0651951bff9386c5f779252a9ab45e69d652cb282 ## Disable Storage -->
 

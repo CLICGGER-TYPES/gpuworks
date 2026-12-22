@@ -53,7 +53,7 @@ func TestDirectoryModelOperationInference(t *testing.T) {
 				}
 				return inspectionAnswer(t, "/models/artifact", 123, report), nil
 			}}}
-			preview, _, err := h.buildLocalModelPreview(context.Background(), node.UUID, "/models/artifact", admitStrict)
+			preview, _, err := h.buildLocalModelPreview(context.Background(), node.UUID, "/models/artifact", admitStrict, 0)
 			if err != nil {
 				t.Fatal(err)
 			}

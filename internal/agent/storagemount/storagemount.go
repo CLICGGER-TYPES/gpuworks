@@ -117,6 +117,8 @@ type Status struct {
 	// storage's options then). Empty when the agent uses a mount it did not
 	// make, or one it made before it kept them.
 	MountOptions string
+	// MountIdentity identifies the configuration and opened filesystem root observed by Reconcile.
+	MountIdentity string
 	// fsMagic is the statfs magic number of the filesystem holding Path.
 	fsMagic uint64
 }
@@ -166,8 +168,9 @@ type Options struct {
 
 // Manager reconciles storages on this node. It is safe for concurrent use.
 type Manager struct {
-	o Options
-	g *guard
+	o          Options
+	g          *guard
+	statShared func(*os.Root, string) (Usage, error)
 
 	recMu   timedLock // serializes Reconcile and Remount
 	forceMu timedLock // serializes forced unmounts with the mount after them, and Remount
@@ -194,8 +197,11 @@ func New(o Options) *Manager {
 	if o.NodeRoot != "" && o.NodeMountinfoPath == "" {
 		o.NodeMountinfoPath = "/proc/1/mountinfo"
 	}
+	statShared := statOpenedShare
 	if o.Statfs == nil {
 		o.Statfs = defaultStatfs
+	} else {
+		statShared = func(_ *os.Root, path string) (Usage, error) { return o.Statfs(path) }
 	}
 	if o.IsRoot == nil {
 		o.IsRoot = func() bool { return os.Geteuid() == 0 }
@@ -228,7 +234,7 @@ func New(o Options) *Manager {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
-	m := &Manager{o: o, g: newGuard(o.Now), recMu: newTimedLock(), forceMu: newTimedLock(),
+	m := &Manager{o: o, statShared: statShared, g: newGuard(o.Now), recMu: newTimedLock(), forceMu: newTimedLock(),
 		mounted: map[string]mountRecord{}, stuck: map[uint]stuckSince{}, mounting: map[string]int{}}
 	m.loadState()
 	return m

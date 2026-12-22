@@ -68,10 +68,15 @@ func TestStorageUsersBoundsReplicaReads(t *testing.T) {
 	var instances []*Instance
 	var reads [][]InstanceModelFile
 	var bUsers []uint
+	var mounts []StorageNodeState
 	for i, dep := range deps[:100] {
+		mounts = append(mounts, StorageNodeState{StorageID: b.ID, NodeID: nodes[i].ID, State: proto.StorageStateReady, Path: b.Path})
 		instances = append(instances, &Instance{TenantID: DefaultTenantID, UUID: "reader-" + strconv.Itoa(i), DeploymentID: dep.ID, NodeID: nodes[i].ID, State: proto.InstStopped})
 		reads = append(reads, []InstanceModelFile{{ModelID: dep.ModelID, ModelFileID: shared[2*i+1].ID, HostPath: "/mnt/B/" + models[i].Name}})
 		bUsers = append(bUsers, dep.ID)
+	}
+	if err := st.db.Create(&mounts).Error; err != nil {
+		t.Fatal(err)
 	}
 	if err := st.CreateInstances(context.Background(), instances, reads); err != nil {
 		t.Fatal(err)

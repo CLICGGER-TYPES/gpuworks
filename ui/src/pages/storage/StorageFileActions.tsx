@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { canWriteStorage, type Storage, type StorageModelFile } from "../../storageTypes";
+import { canWriteStorage, storageTypeInfo, type Storage, type StorageModelFile } from "../../storageTypes";
 import { ModelNodeFileDelete } from "../models/ModelNodeFileDelete";
 import { ModelStorageFileDelete } from "../models/ModelStorageFileDelete";
 
@@ -18,6 +18,7 @@ export default function StorageFileActions({ storage, file, files, onChanged }: 
   const { t: tStorage } = useTranslation("storage");
   const writable = canWriteStorage(storage);
   if (!file.node_uuid) {
+    if (file.cache || !storageTypeInfo(storage.type).shared) return null;
     return (
       <ModelStorageFileDelete
         modelId={file.model_id}
@@ -32,6 +33,9 @@ export default function StorageFileActions({ storage, file, files, onChanged }: 
   }
   return (
     <ModelNodeFileDelete
+      fileId={file.id}
+      deleteRoot={file.delete_root}
+      path={file.path}
       modelId={file.model_id}
       nodeUuid={file.node_uuid}
       nodeName={file.node_name}

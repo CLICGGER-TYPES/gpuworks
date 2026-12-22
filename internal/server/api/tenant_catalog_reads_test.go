@@ -120,13 +120,20 @@ func TestTenantCatalogModelsAreReadWithoutTheirFleetPresence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []store.ModelFile{
+	localFileID := uint(0)
+	for i, file := range []store.ModelFile{
 		{ModelID: model.ID, NodeID: rig.node.ID, Path: "/data/models/fleet-model", State: proto.MFPresent, SizeBytes: 10, Downloaded: 10, TransferID: "transfer-1"},
 		{ModelID: model.ID, StorageID: nfs.ID, Path: store.SharedModelRelPath(model), State: proto.MFPresent, SizeBytes: 10},
 	} {
 		if _, err := rig.st.UpsertModelFile(&file); err != nil {
 			t.Fatal(err)
 		}
+		if i == 0 {
+			localFileID = file.ID
+		}
+	}
+	if localFileID == 0 {
+		t.Fatal("the local model file was not assigned an id by the store")
 	}
 	read := func(bearer, path string) string {
 		t.Helper()
@@ -145,7 +152,7 @@ func TestTenantCatalogModelsAreReadWithoutTheirFleetPresence(t *testing.T) {
 		t.Fatal(err)
 	}
 	head := `{"id":` + itoa(model.ID) + `,"source":"huggingface","source_id":"acme/fleet-model","revision":"main","name":"fleet-model","arch":"","quant_label":"","weight_gib":0,"operations":[],"input_modalities":[],"created_at":"` + created.CreatedAt + `"`
-	presence := `,"nodes":[{"node_uuid":"` + rig.node.UUID + `","node_name":"fleet-no","state":"present","path":"/data/models/fleet-model","progress":1,"size_bytes":10,"downloaded":10,"transferred_bytes":0,"rate_bps":0,"acquisition":"","transfer_id":"transfer-1","storage_id":1,"storage_name":"default","storage_type":"local","deletable":true}]` +
+	presence := `,"nodes":[{"file_id":` + itoa(localFileID) + `,"node_uuid":"` + rig.node.UUID + `","node_name":"fleet-no","state":"present","path":"/data/models/fleet-model","progress":1,"size_bytes":10,"downloaded":10,"transferred_bytes":0,"rate_bps":0,"acquisition":"","transfer_id":"transfer-1","storage_id":1,"storage_name":"default","storage_type":"local","deletable":true}]` +
 		`,"storages":[{"storage_id":` + itoa(nfs.ID) + `,"storage_name":"models-nfs","storage_type":"nfs","path":"acme/fleet-model","state":"present","acquisition":"","size_bytes":10,"downloaded":0,"progress":0,"rate_bps":0,"ready_nodes":0,"cached_nodes":0,"writable":false}]`
 	if want := head + presence + `}`; platform != want {
 		t.Errorf("the default tenant's model = %s, want %s", platform, want)
