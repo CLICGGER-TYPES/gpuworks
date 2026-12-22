@@ -36,10 +36,14 @@ on `POST /api/v1/providers/{id}/instances`. Sizes: `gpu-h100x1-80gb` and
 ## What it answers
 
 `GET /v2/account`, `GET|POST /v2/account/keys`, `GET|POST /v2/droplets`
-(`tag_name`), `GET|DELETE /v2/droplets/{id}`, `POST /v2/droplets/{id}/actions`
+(`tag_name` or `type`), `GET|DELETE /v2/droplets/{id}`, `POST /v2/droplets/{id}/actions`
 (`power_on`, `power_off`, `shutdown`), `GET /v2/sizes` and
 `GET /v2/kubernetes/clusters` (always empty), behind `Authorization: Bearer
 <token>`.
+
+`GET /v2/droplets` shows only non-GPU droplets unless `type=gpus` asks for the
+GPU ones, as the API documents; `type` together with `tag_name`, or an unknown
+type, is a 400.
 
 Lists page as the API does (`per_page` 20 by default, at most 200,
 `links.pages`, `meta.total`). A new droplet is `new`, without addresses,

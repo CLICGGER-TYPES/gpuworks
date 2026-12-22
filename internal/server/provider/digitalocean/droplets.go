@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -120,11 +121,43 @@ func (dr droplet) toInstance() provider.Instance {
 	return inst
 }
 
+// dropletListings are the queries of GET /v2/droplets that together show every
+// GPU droplet. The API documents that a listing without a type returns only
+// non-GPU droplets and type=gpus only GPU ones. An account read on 2026-10-22
+// did get a GPU worker of a DOKS cluster from the listing without a type, so
+// that one is still read: a droplet either listing shows is kept.
+var dropletListings = []url.Values{nil, {"type": {"gpus"}}}
+
 // ListInstances implements provider.Driver: the account's GPU droplets (the
-// account may also hold plain droplets, which gpuworks has no use for).
+// account may also hold plain droplets, which gpuworks has no use for). An
+// error in any listing fails the whole call: the instance sync removes what
+// the result does not show.
 func (d *Driver) ListInstances(ctx context.Context, creds provider.Credentials) ([]provider.Instance, error) {
 	var out []provider.Instance
-	err := d.listAll(ctx, creds, "/v2/droplets", nil, func(body []byte) (bool, int, int, error) {
+	added := map[int64]bool{}
+	for _, query := range dropletListings {
+		droplets, err := d.listDroplets(ctx, creds, query)
+		if err != nil {
+			return nil, err
+		}
+		for _, dr := range droplets {
+			if _, _, isGPU := dr.gpu(); isGPU && !added[dr.ID] {
+				added[dr.ID] = true
+				out = append(out, dr.toInstance())
+			}
+		}
+	}
+	return out, nil
+}
+
+// listDroplets reads every page of one droplet listing. A droplet that moved
+// to a later page while the pages were read is kept and counted once, so it
+// cannot stand in for one that was missed when listAll compares the count with
+// meta.total.
+func (d *Driver) listDroplets(ctx context.Context, creds provider.Credentials, query url.Values) ([]droplet, error) {
+	var out []droplet
+	seen := map[int64]bool{}
+	err := d.listAll(ctx, creds, "/v2/droplets", query, func(body []byte) (bool, int, int, error) {
 		var page struct {
 			pageLinks
 			Droplets []droplet `json:"droplets"`
@@ -132,12 +165,14 @@ func (d *Driver) ListInstances(ctx context.Context, creds provider.Credentials) 
 		if err := json.Unmarshal(body, &page); err != nil {
 			return false, 0, 0, err
 		}
+		before := len(out)
 		for _, dr := range page.Droplets {
-			if _, _, isGPU := dr.gpu(); isGPU {
-				out = append(out, dr.toInstance())
+			if !seen[dr.ID] {
+				seen[dr.ID] = true
+				out = append(out, dr)
 			}
 		}
-		return page.hasNext(), page.Meta.Total, len(page.Droplets), nil
+		return page.hasNext(), page.Meta.Total, len(out) - before, nil
 	})
 	if err != nil {
 		return nil, err
