@@ -219,7 +219,7 @@ func nodeSnapshot(st NodeSnapshotReader, node *store.Node, dtypeOK bool, dtypeRe
 	// claims its limit + context reserve, so several can share one GPU; a
 	// sleeping instance of either kind keeps only its residue.
 	allocations := gpuAllocations(st, node, view)
-	partitionReports := partitioncap.Decode(node)
+	partitionReports := partitioncap.Decode(PartitionNode(node))
 	var gpus []scheduler.GPU
 	// The deployment policy is read for the first card processes outside the
 	// platform hold, once per snapshot: most nodes have none.
@@ -227,7 +227,7 @@ func nodeSnapshot(st NodeSnapshotReader, node *store.Node, dtypeOK bool, dtypeRe
 	for _, g := range node.OwnedGPUs() {
 		a := allocations[g.Index]
 		var readyBackends []string
-		for _, capability := range partitionReports.ForGPU(&g) {
+		for _, capability := range partitionReports.ForGPU(PartitionGPU(&g)) {
 			if capability.Status == partitioncap.StatusReady {
 				readyBackends = append(readyBackends, capability.Backend)
 			}
@@ -261,7 +261,7 @@ func nodeSnapshot(st NodeSnapshotReader, node *store.Node, dtypeOK bool, dtypeRe
 	vendor, _, _, _ := nodeGPUProfile(node)
 	var topo *topoparse.Topology
 	if !isNilReader(st) {
-		topo = st.NodeTopology(node.ID)
+		topo = topoparse.ParseJSON(st.NodeTopologyJSON(node.ID))
 	}
 	return scheduler.NodeSnapshot{
 		UUID:     node.UUID,
@@ -425,4 +425,12 @@ func chargesResidue(st DeploymentInstancesReader, in *store.Instance) bool {
 	}
 	level, observedGen := reportedSleep(st, in)
 	return level > 0 && sleepOrderGenLanded(in.DesiredSleepGen, observedGen)
+}
+
+// NodeTopology parses the stored topology JSON for a node.
+func NodeTopology(st interface{ NodeTopologyJSON(uint) string }, nodeID uint) *topoparse.Topology {
+	if isNilReader(st) {
+		return nil
+	}
+	return topoparse.ParseJSON(st.NodeTopologyJSON(nodeID))
 }

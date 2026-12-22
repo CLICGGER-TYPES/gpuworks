@@ -154,7 +154,7 @@ func (s *Service) evaluateEligibleNodes(selection templateSelection, reqs map[st
 			}
 		}
 		if automatic && entry.Eligible && poolPartition == nil {
-			if capability, ok := partitioncap.Preferred(node); ok {
+			if capability, ok := partitioncap.Preferred(planning.PartitionNode(node)); ok {
 				poolPartition = &capability
 			}
 		}

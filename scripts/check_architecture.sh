@@ -1509,15 +1509,12 @@ forbid_import() {
   echo "  ok: $3"
 }
 
-# Leaf packages named by the plan (§2.3) must not depend on store. Two of them
-# do today and are scheduled to be cut in the store-boundary phase; they are
-# waived by name so the rule still catches a *new* leaf reaching for store. A
-# waiver that no longer applies is itself a failure — delete it when the phase
-# lands, and the check becomes unconditional again.
-#
+# Leaf packages named by the plan (§2.3) must not depend on store. A leaf can
+# be waived by name while its cut is pending; a waiver that no longer applies is
+# itself a failure. None is waived today.
 # Space-delimited on both ends so a `case` glob matches whole names only; `case`
 # avoids relying on unquoted word splitting, which zsh does not do.
-LEAF_STORE_WAIVED=' inferenceapi partitioncap '
+LEAF_STORE_WAIVED=' '
 
 leaf_is_waived() {
   case "$LEAF_STORE_WAIVED" in
@@ -1808,6 +1805,25 @@ forbid_import ./internal/server/opsstats 'gpuworks/internal/server/api' 'opsstat
 forbid_import ./internal/server/opsstats 'gpuworks/internal/server/controller' 'opsstats does not import controller'
 forbid_import ./internal/server/opsstats 'gpuworks/internal/server/hub' 'opsstats does not import hub'
 forbid_import ./internal/server/opsstats 'gpuworks/internal/server/app' 'opsstats does not import app'
+# Packages that reach the database through an interface of their own, which a
+# repository in store implements. Matched whole, so the provider driver may
+# still import its own tables in store/zstack/cloud. Test files are not
+# covered: they open a real store. The dqlite build is read too, so a tagged
+# file cannot bring the import back.
+for consumer in agentupgrade agentupgrade/upgrademodel schedactivity schedactivity/activitymodel \
+  provider/zstack/cloud proxy proxy/plane; do
+  consumer_imports=$({ pkg_imports "./internal/server/$consumer"
+    go list -e -tags dqlite -f '{{join .Imports "\n"}}' "./internal/server/$consumer" 2>/dev/null; } | sort -u)
+  if [ -z "$consumer_imports" ]; then
+    echo "  FAIL: $consumer has no imports to check (package missing or broken)" >&2
+    failures=$((failures + 1))
+  elif printf '%s\n' "$consumer_imports" | grep -qx 'gpuworks.ai/gpuworks/internal/server/store'; then
+    echo "  FAIL: $consumer imports store" >&2
+    failures=$((failures + 1))
+  else
+    echo "  ok: $consumer does not import store"
+  fi
+done
 forbid_import ./internal/server/diagnostics 'gpuworks/internal/server/store' 'diagnostics does not import store'
 forbid_import ./internal/server/batch 'gpuworks/internal/server/store' 'batch does not import store'
 forbid_import ./internal/server/batch/consoleapi 'gpuworks/internal/server/store' 'batch/consoleapi does not import store'

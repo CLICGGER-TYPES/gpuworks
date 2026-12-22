@@ -39,7 +39,7 @@ func TestInterruptedGPUReservationRequiresStateAndDescription(t *testing.T) {
 		t.Fatal("fixture must interrupt the reservation response")
 	}
 	ledger := cloudstore.New(st.DB())
-	service := resourceclaim.New(NewNodeStore(st), st.CloudLedger(), svc)
+	service := resourceclaim.New(NewNodeStore(st.CloudDriverRepo()), st.CloudLedger(), svc)
 	fixture.description.Store("")
 	if err := service.ReconcileCloudResourceLeases(t.Context()); err != nil {
 		t.Fatal(err)
