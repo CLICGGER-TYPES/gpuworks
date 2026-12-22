@@ -108,6 +108,8 @@
     "cloneSuccess": "模板已克隆",
     "cloneFailed": "克隆模板失败：{{detail}}"
   },
+  "startupRank": "{{node}} · Rank {{rank}}",
+  "startupUnit": "副本 {{unit}}",
   "warning": {
     "VLLM_OMNI_MISSING": "启动命令使用了 --omni，所选镜像 {{image}} 缺少 vLLM-Omni 扩展，预计启动失败。建议选择支持 Omni 的镜像。",
     "VLLM_OMNI_UNVERIFIED": "启动命令使用了 --omni，GPUWorks 暂时无法确认镜像 {{image}} 是否包含 vLLM-Omni 扩展。请核实镜像内容。",
@@ -264,7 +266,7 @@
     "tenant_disabled": "等待中：租户已停用。平台管理员启用租户后副本才会启动，运行中的不会被停止。"
   },
   "placementReason": {
-    "manualGPUSelection": "预计显存不足，可手动选卡",
+    "manualGPUSelection": "手选 {{gpus}} 张整卡 · 预计显存不足",
     "node_cordoned": "该节点已停止调度。请恢复它的调度或选择其他节点。",
     "ineligible": "该节点不满足本部署的节点要求。",
     "node_offline": "节点已离线。请让节点上线或选择其他节点。",

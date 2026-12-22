@@ -25,57 +25,8 @@ import (
 //
 //	go test -tags=multiproc -run TestProcessAnAutomaticPDDeploymentPicksAndRepicksItsNodes -timeout 10m ./test/l2/
 func TestProcessAnAutomaticPDDeploymentPicksAndRepicksItsNodes(t *testing.T) {
-	ensureEmbeddedAgentFor(t, runtime.GOARCH)
-	serverBin := buildBinary(t, "./cmd/gpuworks")
-	agentBin := buildBinary(t, "./cmd/gpuworks-agent")
-	port := freePort(t)
-	base := "http://127.0.0.1:" + port
-	server := serverCommand(t, "multiproc-password", serverBin, "serve", "--addr", "127.0.0.1:"+port, "--data", t.TempDir())
-	server.Stdout, server.Stderr = io.Discard, io.Discard
-	if err := server.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { stopProcess(server) })
-	waitHTTP(t, base+"/api/v1/healthz", serverHealthTimeout, func(r *http.Response) bool { return r.StatusCode == http.StatusUnauthorized })
-	token := login(t, base)
-
-	modelDir := filepath.Join(t.TempDir(), "model")
-	if err := os.MkdirAll(modelDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	_ = os.WriteFile(filepath.Join(modelDir, "config.json"),
-		[]byte(`{"model_type":"qwen3","architectures":["Qwen3ForCausalLM"],"max_position_embeddings":2048}`), 0o644)
-	_ = os.WriteFile(filepath.Join(modelDir, "model.safetensors"), []byte("fixture"), 0o644)
-
 	names := []string{"auto-a", "auto-b", "auto-c", "auto-d"}
-	nodes := map[string]processNode{}
-	byUUID := map[string]string{}
-	var modelID uint
-	for _, name := range names {
-		seed, nodeToken := createNode(t, base, token, name)
-		agent := exec.Command(agentBin, "run", "--server", base, "--token", nodeToken, "--state", filepath.Join(t.TempDir(), name))
-		agent.Env = append(os.Environ(),
-			"GPUWORKS_FAKE_GPU=A100x1,81920",
-			"GPUWORKS_FAKE_RUNTIME_RECORD="+filepath.Join(t.TempDir(), name+".json"),
-			"GPUWORKS_LOG_LEVEL=warn")
-		agent.Stdout, agent.Stderr = io.Discard, io.Discard
-		if err := agent.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { stopProcess(agent) })
-		nodes[name] = waitNode(t, base, token, func(n processNode) bool { return n.UUID == seed.UUID && n.State == "online" && n.GPUCount == 1 })
-		byUUID[seed.UUID] = name
-		body, _ := json.Marshal(map[string]any{"node_uuid": seed.UUID, "path": modelDir, "name": "auto-model", "source_id": "auto-model"})
-		resp, data := authedDo(t, http.MethodPost, base, token, "/api/v1/models/local", body)
-		if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-			t.Fatalf("register local model on %s status=%d body=%s", name, resp.StatusCode, data)
-		}
-		var model struct {
-			ID uint `json:"id"`
-		}
-		_ = json.Unmarshal(data, &model)
-		modelID = model.ID
-	}
+	base, token, modelID, nodes, byUUID := startPlacementFleet(t, names, func(string) int { return 81920 })
 
 	// Another deployment's replica takes auto-a's only card.
 	body, _ := json.Marshal(map[string]any{
@@ -85,7 +36,9 @@ func TestProcessAnAutomaticPDDeploymentPicksAndRepicksItsNodes(t *testing.T) {
 	if resp, data := authedDo(t, http.MethodPost, base, token, "/api/v1/deployments", body); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create occupier status=%d body=%s", resp.StatusCode, data)
 	}
-	waitInstance(t, base, token, func(inst processInstance) bool { return inst.NodeUUID == nodes["auto-a"].UUID && inst.ContainerID != "" })
+	waitInstance(t, base, token, func(inst processInstance) bool {
+		return inst.NodeUUID == nodes["auto-a"].UUID && inst.ContainerID != ""
+	})
 
 	body, _ = json.Marshal(map[string]any{
 		"model_id": modelID, "placement_mode": "auto", "served_name": "auto-pd", "engine": "vllm",
@@ -206,4 +159,62 @@ func pdRoleNodes(t *testing.T, base, token string, id uint) map[string][]string 
 		}
 	}
 	return out
+}
+
+// startPlacementFleet registers the same local fixture on one-card recording
+// agents. Per-node capacities let PD roles exercise different admission paths.
+func startPlacementFleet(t *testing.T, names []string, memoryMiB func(string) int) (string, string, uint, map[string]processNode, map[string]string) {
+	t.Helper()
+	ensureEmbeddedAgentFor(t, runtime.GOARCH)
+	serverBin := buildBinary(t, "./cmd/gpuworks")
+	agentBin := buildBinary(t, "./cmd/gpuworks-agent")
+	port := freePort(t)
+	base := "http://127.0.0.1:" + port
+	server := serverCommand(t, "multiproc-password", serverBin, "serve", "--addr", "127.0.0.1:"+port, "--data", t.TempDir())
+	server.Stdout, server.Stderr = io.Discard, io.Discard
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopProcess(server) })
+	waitHTTP(t, base+"/api/v1/healthz", serverHealthTimeout, func(r *http.Response) bool { return r.StatusCode == http.StatusUnauthorized })
+	token := login(t, base)
+
+	modelDir := filepath.Join(t.TempDir(), "model")
+	if err := os.MkdirAll(modelDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(modelDir, "config.json"),
+		[]byte(`{"model_type":"qwen3","architectures":["Qwen3ForCausalLM"],"max_position_embeddings":2048}`), 0o644)
+	_ = os.WriteFile(filepath.Join(modelDir, "model.safetensors"), []byte("fixture"), 0o644)
+
+	nodes := map[string]processNode{}
+	byUUID := map[string]string{}
+	var modelID uint
+	for _, name := range names {
+		seed, nodeToken := createNode(t, base, token, name)
+		agent := exec.Command(agentBin, "run", "--server", base, "--token", nodeToken, "--state", filepath.Join(t.TempDir(), name))
+		agent.Env = append(os.Environ(),
+			fmt.Sprintf("GPUWORKS_FAKE_GPU=A100x1,%d", memoryMiB(name)),
+			"GPUWORKS_FAKE_RUNTIME_RECORD="+filepath.Join(t.TempDir(), name+".json"),
+			"GPUWORKS_LOG_LEVEL=warn")
+		agent.Stdout, agent.Stderr = io.Discard, io.Discard
+		if err := agent.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { stopProcess(agent) })
+		nodes[name] = waitNode(t, base, token, func(n processNode) bool { return n.UUID == seed.UUID && n.State == "online" && n.GPUCount == 1 })
+		byUUID[seed.UUID] = name
+		body, _ := json.Marshal(map[string]any{"node_uuid": seed.UUID, "path": modelDir, "name": "auto-model", "source_id": "auto-model"})
+		resp, data := authedDo(t, http.MethodPost, base, token, "/api/v1/models/local", body)
+		if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+			t.Fatalf("register local model on %s status=%d body=%s", name, resp.StatusCode, data)
+		}
+		var model struct {
+			ID uint `json:"id"`
+		}
+		_ = json.Unmarshal(data, &model)
+		modelID = model.ID
+	}
+
+	return base, token, modelID, nodes, byUUID
 }

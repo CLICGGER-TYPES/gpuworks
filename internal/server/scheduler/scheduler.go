@@ -337,6 +337,9 @@ type Plan struct {
 	// EstimateOverBudget records admission on explicitly chosen whole cards
 	// despite the startup estimate. Planning reports it as a user warning.
 	EstimateOverBudget bool `json:"-"`
+	// EstimateBudgetBytes is the lowest CapacityFor among the selected
+	// cards when the operator accepted a startup estimate above budget.
+	EstimateBudgetBytes int64 `json:"-"`
 }
 
 // Rejected records a considered-but-discarded option.

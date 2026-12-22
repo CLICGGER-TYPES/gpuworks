@@ -108,6 +108,8 @@
     "cloneSuccess": "Template cloned",
     "cloneFailed": "Failed to clone template: {{detail}}"
   },
+  "startupRank": "{{node}} · Rank {{rank}}",
+  "startupUnit": "Replica {{unit}}",
   "warning": {
     "VLLM_OMNI_MISSING": "The launch command uses --omni, but {{image}} does not include vLLM-Omni. Startup is expected to fail. Select an Omni-capable image.",
     "VLLM_OMNI_UNVERIFIED": "The launch command uses --omni. GPUWorks cannot confirm whether {{image}} includes vLLM-Omni. Check the image contents.",
@@ -264,7 +266,7 @@
     "tenant_disabled": "Waiting: the tenant is disabled. Replicas start once a platform administrator enables it, and nothing running is stopped."
   },
   "placementReason": {
-    "manualGPUSelection": "Estimated VRAM shortfall. Select GPUs manually",
+    "manualGPUSelection": "Select {{gpus}} manually · Low VRAM",
     "node_cordoned": "The node is cordoned. Resume scheduling on it or choose another node.",
     "ineligible": "The node does not satisfy this deployment's node requirements.",
     "node_offline": "The node is offline. Bring it online or select another node.",

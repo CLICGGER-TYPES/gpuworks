@@ -130,10 +130,7 @@ export default function DeployStepSummary({
           />
         ) : (
           result?.breakdown &&
-          !result.skipped && <VRAMBreakdown
-            breakdown={result.breakdown}
-            hideFitSummary={warnings.some((warning) => warning.code === "PLANNING_MANUAL_GPU_STARTUP")}
-          />
+          !result.skipped && <VRAMBreakdown breakdown={result.breakdown} />
         )}
       </Space>
     </div>

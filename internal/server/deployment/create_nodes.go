@@ -127,7 +127,7 @@ func (c *createState) resolveImage() error {
 	}
 	c.req.Image = imageResolution.Image
 	c.reqs = planning.WithNodeVendor(c.reqs, c.node)
-	warnings, err := c.s.checkCreateCanEverFit(c.ctx, c.req, c.pdReq != nil, c.reqs, c.eng, c.model, c.selection, c.placement, c.quick, c.launch.UserResidual, c.modelMount, c.componentMounts)
+	warnings, err := c.checkCreateCanEverFit()
 	if err != nil {
 		return invalid(err)
 	}

@@ -8,10 +8,21 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/estimate"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+// collectRankOutput keeps the first over-budget rank visible in the shared
+// VRAM panel even when the first command belongs to a rank that fits.
+func collectRankOutput(resp *dto.EvaluateResponse, out *planning.Output) {
+	resp.Warnings = append(resp.Warnings, out.Warnings...)
+	current, _ := resp.Breakdown.(estimate.Breakdown)
+	if out.Breakdown.HideFitSummary && !current.HideFitSummary {
+		resp.Breakdown = out.Breakdown
+	}
+}
 
 // evaluateRankEnv is everything the per-rank preview needs that the evaluation
 // has already worked out. It exists so the rank loop reads as one step of the
@@ -104,7 +115,7 @@ func (s *Service) evaluateRanks(env evaluateRankEnv) bool {
 		resp.Warnings = append(resp.Warnings, deploy.PreviewImageWarnings(eng, res, rankImage, s.d.Store.ImageOmniSupport)...)
 		draftInputs = append(draftInputs, plan.LaunchInput)
 		resp.Warnings = append(resp.Warnings, plan.Warnings...)
-		resp.Warnings = append(resp.Warnings, plan.Output.Warnings...)
+		collectRankOutput(resp, &plan.Output)
 		if dynamicTPPreview {
 			// No GPU has been chosen yet: the engine builder's single-GPU
 			// default is a placeholder, and the rank that validates the

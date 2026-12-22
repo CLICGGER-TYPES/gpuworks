@@ -75,12 +75,12 @@ test("before the first evaluation every node is offered with no reason", async (
 
 test("manual card selection opens only the nodes the server offers for it", async () => {
   installFleet(api as never, fleet as never);
-  const choices = judged.map((node) => node.uuid === "small" ? { ...node, manual_gpu_selection: true } : node);
+  const choices = judged.map((node) => node.uuid === "small" ? { ...node, selectable: true, manual_gpu_selection: true, manual_gpu_count: 2 } : node);
   const picked: unknown[] = [];
   render(<I18nextProvider i18n={i18n}><EligibleNodePicker aria-label="Node" eligibleNodes={choices} onChange={(value) => picked.push(value)} /></I18nextProvider>);
   await openNodePicker(screen.getByRole("combobox", { name: "Node" }));
   await waitFor(() => assert.equal(nodeOptions().length, 4));
-  const manual = nodeOption(`rtx3090-8x24 · 8 GPU · ${deploy.placementReason.manualGPUSelection}`);
+  const manual = nodeOption(`rtx3090-8x24 · 8 GPU · ${deploy.placementReason.manualGPUSelection.replace("{{gpus}}", "2")}`);
   assert.equal(unavailable(manual), false);
   assert.equal(unavailable(nodeOption(/^amd-box/)), true);
   const { fireEvent } = await import("@testing-library/react");

@@ -168,6 +168,9 @@ func (s *Service) evaluateEligibleNodes(selection templateSelection, reqs map[st
 			out[below.index].Reasons = append(out[below.index].Reasons, dto.ScheduleReason{Code: below.refusal.Code, Params: below.refusal.Params})
 		}
 	}
+	for i := range out {
+		out[i].Selectable = out[i].Eligible
+	}
 	return out, poolPartition, all
 }
 

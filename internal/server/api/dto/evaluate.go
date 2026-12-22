@@ -304,6 +304,10 @@ type PreflightSummary struct {
 // same schedule-reason vocabulary the plan explains itself with. The node
 // dropdown renders this list instead of running predicates of its own.
 type EligibleNode struct {
+	// Selectable controls the picker and the count for this draft's mode.
+	Selectable bool `json:"selectable"`
+	// ManualGPUCount is the size of the group the operator must select.
+	ManualGPUCount int `json:"manual_gpu_count,omitempty"`
 	// ManualGPUSelection lets the operator reach the card picker on a node
 	// that would refuse the draft without an explicit selection.
 	ManualGPUSelection bool `json:"manual_gpu_selection,omitempty"`

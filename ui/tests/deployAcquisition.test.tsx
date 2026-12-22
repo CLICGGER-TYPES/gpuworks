@@ -333,7 +333,7 @@ for (const language of ["zh", "en"]) {
       plan: { ok: true, plan: { tp: 1, gpus: [0] } },
       warnings: [{ code: "PLANNING_MANUAL_GPU_STARTUP", params: { required_gib: "64.0", available_gib: "57.6" } }],
       breakdown: {
-        weight_bytes: 60 * 1024 ** 3, reserve_bytes: 4 * 1024 ** 3, tensor_parallel: 1,
+        hide_fit_summary: true, weight_bytes: 60 * 1024 ** 3, reserve_bytes: 4 * 1024 ** 3, tensor_parallel: 1,
         per_gpu_bytes: 64 * 1024 ** 3, total_bytes: 64 * 1024 ** 3, capacity_bytes: 57.6 * 1024 ** 3,
         grade: "rough_upper", fits: false,
       },
@@ -347,3 +347,54 @@ for (const language of ["zh", "en"]) {
     assert.equal(screen.queryByText(localized.t("vram.insufficient", { required: "64.0", capacity: "57.6" })), null);
   });
 }
+
+for (const language of ["en", "zh"]) {
+  test(`startup warnings distinguish ranks and the server controls the fit summary in ${language}`, async () => {
+    const locale = JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/${language}/deploy.json`, import.meta.url), "utf8"));
+    const localized = createInstance();
+    await localized.use(initReactI18next).init({
+      lng: language, fallbackLng: language, defaultNS: "deploy",
+      resources: { [language]: { deploy: locale } }, interpolation: { escapeValue: false },
+    });
+    const view = (hide: boolean, warnings: unknown[], budget = 57.6) => (
+      <I18nextProvider i18n={localized}><Form><DeployStepSummary result={{
+        ok: true, warnings, breakdown: {
+          weight_bytes: 60 * 1024 ** 3, reserve_bytes: 4 * 1024 ** 3, tensor_parallel: 1,
+          per_gpu_bytes: 64 * 1024 ** 3, total_bytes: 64 * 1024 ** 3, capacity_bytes: budget * 1024 ** 3,
+          grade: "rough_upper", fits: false, hide_fit_summary: hide, max_concurrency: 0,
+        },
+      } as never} error={null} loading={false} /></Form></I18nextProvider>
+    );
+    const warnings = [{ role: "prefill", unit: 0, rank: 0, node: "worker-a" }, { rank: 1, node: "worker-b" }].map((params) => ({
+      code: "PLANNING_MANUAL_GPU_STARTUP", params: { ...params, required_gib: "64.0", available_gib: "57.6" },
+    }));
+    const rendered = render(view(false, warnings));
+    const alerts = screen.getAllByRole("alert");
+    assert.equal(alerts.length, 2);
+    assert.ok(alerts[0].textContent?.includes(locale.pd.role.prefill));
+    assert.match(alerts[0].textContent ?? "", /worker-a · Rank 0/);
+    assert.match(alerts[1].textContent ?? "", /worker-b · Rank 1/);
+    const verdict = localized.t("vram.insufficient", { required: "64.0", capacity: "57.6" });
+    assert.ok(screen.getByText(verdict));
+    const concurrency = localized.t("vram.maxConcurrency", { value: 0 });
+    assert.ok(screen.getByText(concurrency));
+    rendered.rerender(view(true, [], 0.02));
+    assert.equal(screen.queryByText(concurrency), null);
+    assert.match(rendered.container.textContent ?? "", /64\.0 \/ 0\.02 GiB/);
+    assert.equal(screen.queryByText(verdict), null);
+    assert.ok(screen.getByText(locale.vram.title));
+  });
+}
+
+test("the summary distinguishes an empty draft, pending evaluation and a failed request", () => {
+  const view = (loading: boolean, error: string | null) => <I18nextProvider i18n={i18n}><Form>
+    <DeployStepSummary result={null} loading={loading} error={error} />
+  </Form></I18nextProvider>;
+  const state = render(view(false, null));
+  assert.ok(screen.getByText(i18n.t("summary.selectModelNode")));
+  state.rerender(view(true, null));
+  assert.ok(screen.getByText(i18n.t("summary.loading")));
+  state.rerender(view(false, "Evaluation unavailable"));
+  assert.ok(screen.getByText("Evaluation unavailable"));
+  assert.equal(screen.queryByText(i18n.t("summary.loading")), null);
+});

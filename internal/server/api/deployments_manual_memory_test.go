@@ -37,13 +37,16 @@ func TestManualGPUStartupWarningThroughRestart(t *testing.T) {
 		`{"model_id":%d,"engine":"vllm","image":"example/vllm:test","placement_mode":"manual","target_vendor":"nvidia","nnodes":1,"replicas":1}`, model.ID))
 	var list struct {
 		Nodes []struct {
-			UUID     string `json:"uuid"`
-			Eligible *bool  `json:"eligible"`
-			Manual   bool   `json:"manual_gpu_selection"`
+			UUID       string `json:"uuid"`
+			Eligible   *bool  `json:"eligible"`
+			Manual     bool   `json:"manual_gpu_selection"`
+			Selectable *bool  `json:"selectable"`
+			Count      int    `json:"manual_gpu_count"`
 		} `json:"eligible_nodes"`
 	}
 	if err := json.Unmarshal(picker.Body.Bytes(), &list); err != nil || picker.Code != http.StatusOK ||
-		len(list.Nodes) != 1 || list.Nodes[0].UUID != node.UUID || list.Nodes[0].Eligible == nil || *list.Nodes[0].Eligible || !list.Nodes[0].Manual {
+		len(list.Nodes) != 1 || list.Nodes[0].UUID != node.UUID || list.Nodes[0].Eligible == nil || *list.Nodes[0].Eligible || !list.Nodes[0].Manual ||
+		list.Nodes[0].Selectable == nil || !*list.Nodes[0].Selectable || list.Nodes[0].Count != 1 {
 		t.Fatalf("manual picker = %d %s", picker.Code, picker.Body)
 	}
 	const code = "PLANNING_MANUAL_GPU_STARTUP"
@@ -72,6 +75,7 @@ func TestManualGPUStartupWarningThroughRestart(t *testing.T) {
 			Warnings  []messages.Warning `json:"warnings"`
 			Breakdown struct {
 				Fits     *bool `json:"fits"`
+				Hide     *bool `json:"hide_fit_summary"`
 				Required int64 `json:"startup_fixed_bytes"`
 				Budget   int64 `json:"capacity_bytes"`
 			} `json:"breakdown"`
@@ -90,7 +94,7 @@ func TestManualGPUStartupWarningThroughRestart(t *testing.T) {
 			continue
 		}
 		b := preview.Breakdown
-		if b.Fits == nil || *b.Fits || b.Budget != 72<<30 || b.Required <= 200<<30 || created.Code != http.StatusCreated || !warned(out.Warnings) {
+		if b.Hide == nil || !*b.Hide || b.Fits == nil || *b.Fits || b.Budget != 72<<30 || b.Required <= 200<<30 || created.Code != http.StatusCreated || !warned(out.Warnings) {
 			t.Fatalf("estimate=%+v, create=%d %s", b, created.Code, created.Body)
 		}
 		for _, w := range preview.Warnings {

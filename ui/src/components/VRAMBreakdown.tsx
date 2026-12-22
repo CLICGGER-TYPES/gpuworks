@@ -35,10 +35,8 @@ export default function VRAMBreakdown({
   breakdown,
   measured,
   inDetailCard = false,
-  hideFitSummary = false,
 }: {
   inDetailCard?: boolean;
-  hideFitSummary?: boolean;
   breakdown: Breakdown;
   measured?: Measured;
 }) {
@@ -93,6 +91,7 @@ export default function VRAMBreakdown({
       ? <Badge size="sm" status={calibrated ? "success" : undefined}>{label}</Badge>
       : <Badge color={calibrated ? "green" : "gray"}>{label}</Badge>;
   }
+  const showFitSummary = showEstimated && !breakdown.hide_fit_summary;
   const metadata = (
     <>
       {breakdown.source === "measured" && allocationTag(t("vram.measuredCalibration"), true)}
@@ -109,10 +108,10 @@ export default function VRAMBreakdown({
 
   const body = (
     <>
-      {showEstimated && !hideFitSummary && <span className={`block mb-2 font-semibold ${textTone[fitSummary.tone]}`}>
+      {showFitSummary && <span className={`block mb-2 font-semibold ${textTone[fitSummary.tone]}`}>
 		  {fitSummary.text}
 		</span>}
-      {showEstimated && typeof breakdown.max_concurrency === "number" && (
+      {showFitSummary && typeof breakdown.max_concurrency === "number" && (
         <span className={`block mb-2 ${textTone[breakdown.max_concurrency < 1 ? "danger" : "secondary"]}`}>
           {t("vram.maxConcurrency", { value: breakdown.max_concurrency })}
         </span>
@@ -205,7 +204,8 @@ function Bar({
 }) {
   const { t } = useTranslation("deploy");
   const util = capacity ? (total / capacity) * 100 : undefined;
-  const amount = capacity ? `${total.toFixed(1)} / ${capacity.toFixed(1)}` : total.toFixed(1);
+  const budget = capacity && capacity < 0.1 ? Number(capacity.toPrecision(2)) : capacity?.toFixed(1);
+  const amount = capacity ? `${total.toFixed(1)} / ${budget}` : total.toFixed(1);
   return (
     <div style={{ marginBottom: compact ? 0 : 8 }}>
       {!compact && <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "2px 8px", marginBottom: 3 }}>

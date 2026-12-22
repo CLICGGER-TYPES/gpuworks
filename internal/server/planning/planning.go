@@ -176,6 +176,26 @@ type Output struct {
 	PlacementError error
 }
 
+// startupGiB keeps small, positive engine budgets distinguishable from zero.
+func startupGiB(bytes int64) string {
+	gib := float64(bytes) / (1 << 30)
+	if gib > 0 && gib < 0.1 {
+		return fmt.Sprintf("%.2g", gib)
+	}
+	return fmt.Sprintf("%.1f", gib)
+}
+
+// ManualStartupWarning identifies the admission decision carried to the
+// create response and the instance timeline.
+func (o *Output) ManualStartupWarning() *messages.Warning {
+	for i := range o.Warnings {
+		if o.Warnings[i].Code == messages.WarningPlanningManualGPUStartup {
+			return &o.Warnings[i]
+		}
+	}
+	return nil
+}
+
 // engineReserveBase is what the engine itself holds back besides weights and
 // KV. It is declared by the engine's own profile rather than by the estimator,
 // because only the adapter knows which engine it is; an engine that declares
@@ -397,9 +417,10 @@ func (in Input) Evaluate(st *store.Store) Output {
 		RuntimeMemoryBytesPerGPU: runtimeMemoryBytesPerGPU,
 	})
 	if plan := out.Result.Plan; plan != nil && plan.EstimateOverBudget {
+		out.Breakdown.HideFitSummary = true
 		out.Warnings = append(out.Warnings, messages.NewWarning(messages.WarningPlanningManualGPUStartup, map[string]any{
-			"required_gib":  fmt.Sprintf("%.1f", float64(plan.PerGPUBytes)/(1<<30)),
-			"available_gib": fmt.Sprintf("%.1f", float64(out.Breakdown.CapacityBytes)/(1<<30)),
+			"required_gib":  startupGiB(plan.PerGPUBytes),
+			"available_gib": startupGiB(plan.EstimateBudgetBytes),
 		}))
 	}
 	if totalWeightBytes == 0 {

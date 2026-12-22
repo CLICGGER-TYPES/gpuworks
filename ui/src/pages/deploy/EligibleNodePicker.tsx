@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { EligibleNode, Node } from "../../api";
 import { nodeDisplayName, nodeRankAddress } from "../../nodeDisplay";
 import NodePicker from "../../nodes/NodePicker";
+import { nodeSelectable } from "./deployPlacementRefusal";
 import { placementRefusalText } from "./deploySchedule";
 
 const ONLINE = { state: ["online"] };
@@ -16,10 +17,12 @@ function eligibility(t: TFunction<"deploy">, eligibleNodes: EligibleNode[] | und
   const texts = (judged?.reasons ?? [])
     .map((reason) => placementRefusalText(t, reason))
     .filter(Boolean);
-  const manual = judged?.manual_gpu_selection;
+  const selectable = judged ? nodeSelectable(judged) : true;
   return {
-    selectable: !judged || judged.eligible || manual,
-    hint: manual ? t("placementReason.manualGPUSelection") : judged?.eligible ? "" : texts[0],
+    selectable,
+    hint: judged?.manual_gpu_selection
+      ? t("placementReason.manualGPUSelection", { gpus: judged.manual_gpu_count })
+      : selectable ? "" : texts[0],
     reasons: texts.join(" · "),
   };
 }
@@ -68,8 +71,8 @@ const EligibleNodePicker = forwardRef<HTMLInputElement, Props>(function Eligible
       }}
       optionDisabled={(node) => !eligibility(t, eligibleNodes, node).selectable || !reachable(node)}
       optionTitle={(node) => {
-        const { reasons } = eligibility(t, eligibleNodes, node);
-        return reachable(node) ? reasons : [reasons, rankAddress!.hint].filter(Boolean).join(" · ");
+        const { hint, reasons, selectable } = eligibility(t, eligibleNodes, node);
+        return [selectable && hint, reasons, !reachable(node) && rankAddress?.hint].filter(Boolean).join(" · ");
       }}
     />
   );

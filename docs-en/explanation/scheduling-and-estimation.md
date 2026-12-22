@@ -39,7 +39,11 @@ specification count, and one node's rejection reason: the first node whose cards
 only when no node's cards meet the requirement is it the first node, refused because its cards do not, wherever the nodes whose cards do not meet it come in the list. Deployments that cannot fit only *right now* because GPUs are occupied, GPUs are temporarily unhealthy, disks are temporarily full, or nodes are offline are created normally and wait.
 If 1,000 nodes have only three specifications, only three trials are needed. Scaling up does not perform a separate check: the deployment shape and candidate pool were already validated at creation.
 
-**Manually selected whole GPUs.** When an operator names the exact group of dedicated GPUs for a replica in `placement.gpus`, an estimated startup shortfall produces a `PLANNING_MANUAL_GPU_STARTUP` warning. Evaluation, creation and restart preserve the selection and launch arguments. The engine may still run out of memory at startup. A node choice alone, a pool from which the scheduler selects GPUs or an echoed `gpu_indexes` list still requires the estimate to fit. Checks for dGPU quotas, memory sharing, explicit per-device memory contracts, health, allocation, sleeping residue and parallel topology still apply.
+**Manually selected whole GPUs.** When an operator selects every dedicated GPU needed for a candidate group, the only response to a startup estimate above budget is a `PLANNING_MANUAL_GPU_STARTUP` warning. **There is no upper limit, even when the estimate exceeds physical device memory.** The engine can keep weights in host memory in ways the server cannot estimate accurately. The operator decides whether to proceed. The engine may still run out of memory at startup. Evaluation and creation report the per-device estimate and the lowest admission budget in the group. The controller records one event per instance admitted this way. Restarts preserve the selection and launch arguments.
+
+Single-node and ordinary multi-node deployments use `placement.gpus`, with the same indexes on each node. PD deployments specify `gpus` separately for each role's units and their followers. Warnings identify the node and zero-based rank for distributed and PD launches and the role for PD. With explicit degrees, ordinary deployments need TP × PP × DP ÷ node count GPUs per node. PD uses each role's TP × PP divided by the number of nodes in the unit. EP adds no extra multiplier. SGLang DP attention partitions the TP group. When TP is unset, the scheduler checks the size of each candidate group it tries. Extra cards selected on one node form a pool. Subsets chosen by the scheduler must fit the budget. Selecting only a node or echoing `gpu_indexes` also keeps the estimate check in force.
+
+An explicit per-device memory requirement in a template placement contract is binding. Checks for dGPU quotas, memory sharing, health, allocation, sleeping residue and parallel topology still apply.
 
 For a whole GPU, `gpu_memory_utilization` sets the budget per card. On a 32 GiB card with 7.5 GiB of weights per GPU, 0.2 allows only 6.4 GiB. At 0.3 the weights fit within 9.6 GiB, but estimated startup still needs 11.9 GiB. When the scheduler chooses the GPUs, evaluation reports a failed `gpu_memory_utilization` check for this shortfall. Creating a deployment against a pool of one hardware shape returns `GPU_MEMORY_UTILIZATION_TOO_LOW`. The `weights_fit` parameter indicates whether the per-card weights fit the budget. Increase the fraction and evaluate again to see the new budget.
 
@@ -203,7 +207,7 @@ avoids duplicating tp/nodes in the catalog, where they could conflict with the a
 
 <!-- translation-source-sha256: bd38c0f0c20dc335237c3a9c317b65d7ba4e00f2131c6aae6b62379834184cd3 # Scheduling and GPU Memory Estimation -->
 
-<!-- translation-source-sha256: 8398af654cbbf078a10464f1c7184d9149eaeb73d164522ee40247c6f17d9c6e ## Node Placement for Single-Node Replicas -->
+<!-- translation-source-sha256: 9f7cb969ed8b312683cf365a025d419484b670c1189bca84dda2dba0dbff1834 ## Node Placement for Single-Node Replicas -->
 
 <!-- translation-localized-code-block: 02b5119f0236da3c89904ff851966758f1db088ae44f4688419b8bca88f2b37a a923ff9fe97705574232a3f73b9b7448af6b8adb6203e3cf258b25527b88f4f0 -->
 

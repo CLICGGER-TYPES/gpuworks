@@ -8,29 +8,28 @@ import (
 // placement is one admissible candidate: the GPU group, how well it is
 // connected, and the per-GPU memory the plan reports for it.
 type placement struct {
-	group              []int
-	conn               string
-	topoScore          int
-	need               int64
-	estimateOverBudget bool
-	claim              int64 // per-GPU claim on GPUs shared by memory (sharedClaim)
-	prefer             int64 // placement contract ordering key (CandidateEvaluation.Preference)
+	group          []int
+	conn           string
+	topoScore      int
+	need           int64
+	estimateBudget int64
+	claim          int64 // per-GPU claim on GPUs shared by memory (sharedClaim)
+	prefer         int64 // placement contract ordering key (CandidateEvaluation.Preference)
 }
 
-// plan enumerates tensor-parallel options and, for each, selects the best group
+// plan enumerates candidate group sizes on this node and, for each, selects the best group
 // of free GPUs by interconnect quality. It returns one candidate plan per viable
-// tp plus the rejected options, in the order they were considered, so the
+// group size plus the rejected options, in the order they were considered, so the
 // explanation can name the option that was actually binding.
 func plan(req Request, node NodeSnapshot) ([]Plan, []Rejected) {
 	var plans []Plan
 	var rejected []Rejected
 
 	// A dGPU memory-limited deployment shares a GPU; its per-GPU need is the
-	// limit + context reserve. tp>1 for shared deployments is out of scope, so
-	// limited requests only consider tp=1.
-	tps := allowedTPs(req, countSchedulable(node.GPUs))
+	// limit plus context reserve. Shared deployments use one card.
+	groupSizes := allowedTPs(req, countSchedulable(node.GPUs))
 	if req.PerGPULimitBytes > 0 {
-		tps = []int{1}
+		groupSizes = []int{1}
 	}
 
 	// GPUs whose live allocation mode is usable at all. Model memory is applied
@@ -38,110 +37,133 @@ func plan(req Request, node NodeSnapshot) ([]Plan, []Rejected) {
 	// weight-derived estimate once it sees the concrete group.
 	eligible := allowedGPUs(usableGPUs(node.GPUs, req, 0), req.AllowedGPUIndexes)
 
-	for _, tp := range tps {
-		// tp must divide the attention head count (when known) for valid sharding.
-		if heads := headTP(req, tp); req.HeadCount > 0 && req.HeadCount%heads != 0 {
-			rejected = append(rejected, Rejected{TP: tp, Reason: reasonTPNotDivisible(heads, req.HeadCount)})
+	for _, groupSize := range groupSizes {
+		// The tensor degree must divide the attention head count (when known) for valid sharding.
+		if heads := headTP(req, groupSize); req.HeadCount > 0 && req.HeadCount%heads != 0 {
+			rejected = append(rejected, Rejected{TP: groupSize, Reason: reasonTPNotDivisible(heads, req.HeadCount)})
 			continue
 		}
-		if len(eligible) < tp {
-			rejected = append(rejected, Rejected{TP: tp, Reason: reasonInsufficientGPUs(req, tp, reportNeed(req, tp, 0), len(eligible))})
+		if len(eligible) < groupSize {
+			rejected = append(rejected, Rejected{TP: groupSize, Reason: reasonInsufficientGPUs(req, groupSize, reportNeed(req, groupSize, 0), len(eligible))})
 			continue
 		}
-		placed, reason, ok := admit(req, node, eligible, tp)
+		placed, reason, ok := admit(req, node, eligible, groupSize)
 		if !ok {
-			rejected = append(rejected, Rejected{GPUIndexes: placed.group, TP: tp, Reason: reason})
+			rejected = append(rejected, Rejected{GPUIndexes: placed.group, TP: groupSize, Reason: reason})
 			continue
 		}
-		reasons := []Reason{{Code: topologyReasonCode(placed.conn), Params: groupParams(req, tp), Score: placed.topoScore}}
+		reasons := []Reason{{Code: topologyReasonCode(placed.conn), Params: groupParams(req, groupSize), Score: placed.topoScore}}
 		if placed.prefer != 0 {
 			reasons = append(reasons, Reason{Code: ReasonPlacementPreference,
 				Params: map[string]any{"preference": placed.prefer, "count": len(placed.group)}})
 		}
 		plans = append(plans, Plan{
-			GPUIndexes:         placed.group,
-			TP:                 tp,
-			PerGPUBytes:        placed.need,
-			EstimateOverBudget: placed.estimateOverBudget,
-			ClaimBytes:         placed.claim,
-			Preference:         placed.prefer,
-			Reasons:            reasons,
+			GPUIndexes:          placed.group,
+			TP:                  groupSize,
+			PerGPUBytes:         placed.need,
+			EstimateOverBudget:  placed.estimateBudget > 0,
+			EstimateBudgetBytes: placed.estimateBudget,
+			ClaimBytes:          placed.claim,
+			Preference:          placed.prefer,
+			Reasons:             reasons,
 		})
 	}
 	return plans, rejected
 }
 
-// admit decides whether one tp can be placed on this node. The chosen group is
+// admit decides whether one group size can be placed on this node. The chosen group is
 // the best-connected one that qualifies; when its memory is short the planner
-// retries the same tp across the whole pool before rejecting it, because another
+// retries the same size across the whole pool before rejecting it, because another
 // combination of the same size may fit.
-func admit(req Request, node NodeSnapshot, pool []GPU, tp int) (placement, Reason, bool) {
-	placed, evaluation, reason, ok := pick(req, node, pool, tp)
+func admit(req Request, node NodeSnapshot, pool []GPU, groupSize int) (placement, Reason, bool) {
+	placed, evaluation, reason, ok := pick(req, node, pool, groupSize)
 	if !ok {
 		return placement{}, reason, false
 	}
-	if reason := partitionStartupRefusal(req, pool, tp, evaluation.GPUMemoryBytesPerDevice); reason.Code != "" {
+	if reason := partitionStartupRefusal(req, pool, groupSize, evaluation.GPUMemoryBytesPerDevice); reason.Code != "" {
 		return placed, reason, false
 	}
 	cReq := candidateRequest(req, evaluation.GPUMemoryBytesPerDevice)
-	need := admitNeed(cReq, tp, evaluation.GPUMemoryBytesPerDevice)
+	need := admitNeed(cReq, groupSize, evaluation.GPUMemoryBytesPerDevice)
 	if fits(cReq, pool, placed.group, need) {
 		return placement{group: placed.group, conn: placed.conn, topoScore: placed.topoScore, prefer: evaluation.Preference,
-			need: reportNeed(cReq, tp, evaluation.GPUMemoryBytesPerDevice), claim: sharedClaim(cReq, pool, placed.group, need)}, Reason{}, true
+			need: reportNeed(cReq, groupSize, evaluation.GPUMemoryBytesPerDevice), claim: sharedClaim(cReq, pool, placed.group, need)}, Reason{}, true
 	}
 
 	memoryPool := usableGPUs(pool, cReq, need)
-	if len(memoryPool) < tp {
-		if reason, blocked := sleepResidueBlock(cReq, pool, tp, need); blocked {
+	if len(memoryPool) < groupSize {
+		if reason, blocked := sleepResidueBlock(cReq, pool, groupSize, need); blocked {
 			return placement{group: placed.group}, reason, false
 		}
 		// The rejection names the group that came closest, the one its
 		// figures describe, not the best-connected group tried first.
+		// An explicit per-device requirement is a hard placement contract.
+		// Only the weight-derived estimate can miss a host offload.
 		estimated := evaluation.GPUMemoryBytesPerDevice == 0
-		group := roomiestGroup(cReq, pool, tp)
-		selectable := estimated && wholeCardsReady(cReq, pool, group)
-		// If the operator named the entire group there is no alternative
-		// combination at this TP. Keep the original selection and estimate.
-		if selectable && req.Consent.CardsChosen && len(req.AllowedGPUIndexes) == tp {
+		group := roomiestGroup(cReq, pool, groupSize)
+		// Only an exact group fixes every card. A larger selection is a
+		// pool from which the scheduler still has to choose a fitting group.
+		chosen := req.Consent.CardsChosen && len(req.AllowedGPUIndexes) == groupSize
+		var budget int64
+		if estimated {
+			var blocked Reason
+			budget, blocked = wholeCardBudget(cReq, pool, group)
+			if chosen && blocked.Code != "" {
+				return placement{group: group}, blocked, false
+			}
+		}
+		// There is no upper bound on an estimate for a chosen group.
+		if budget > 0 && chosen {
 			placed.need, placed.prefer = need, evaluation.Preference
-			placed.estimateOverBudget = true
+			placed.estimateBudget = budget
 			return placed, Reason{}, true
 		}
-		shortfall := reasonMemoryShortfall(cReq, pool, tp, need, estimated)
-		shortfall.ManualGPUSelection = selectable
+		shortfall := reasonMemoryShortfall(cReq, pool, groupSize, need, estimated)
+		shortfall.ManualGPUSelection = budget > 0
 		return placement{group: group}, shortfall, false
 	}
-	retry, retryEvaluation, reason, ok := pick(req, node, memoryPool, tp)
+	retry, retryEvaluation, reason, ok := pick(req, node, memoryPool, groupSize)
 	if !ok {
 		return placement{group: retry.group}, reason, false
 	}
-	if reason := partitionStartupRefusal(req, memoryPool, tp, retryEvaluation.GPUMemoryBytesPerDevice); reason.Code != "" {
+	if reason := partitionStartupRefusal(req, memoryPool, groupSize, retryEvaluation.GPUMemoryBytesPerDevice); reason.Code != "" {
 		return retry, reason, false
 	}
 	retryReq := candidateRequest(req, retryEvaluation.GPUMemoryBytesPerDevice)
-	retryNeed := admitNeed(retryReq, tp, retryEvaluation.GPUMemoryBytesPerDevice)
+	retryNeed := admitNeed(retryReq, groupSize, retryEvaluation.GPUMemoryBytesPerDevice)
 	if !fits(retryReq, memoryPool, retry.group, retryNeed) {
-		return placement{group: retry.group}, reasonMemoryShortfall(retryReq, memoryPool, tp, retryNeed, retryEvaluation.GPUMemoryBytesPerDevice == 0), false
+		return placement{group: retry.group}, reasonMemoryShortfall(retryReq, memoryPool, groupSize, retryNeed, retryEvaluation.GPUMemoryBytesPerDevice == 0), false
 	}
 	return placement{group: retry.group, conn: retry.conn, topoScore: retry.topoScore, prefer: retryEvaluation.Preference,
-		need: reportNeed(retryReq, tp, retryEvaluation.GPUMemoryBytesPerDevice), claim: sharedClaim(retryReq, memoryPool, retry.group, retryNeed)}, Reason{}, true
+		need: reportNeed(retryReq, groupSize, retryEvaluation.GPUMemoryBytesPerDevice), claim: sharedClaim(retryReq, memoryPool, retry.group, retryNeed)}, Reason{}, true
 }
 
-// wholeCardsReady checks everything except the model estimate. A whole
-// card still has to support the engine's startup reservation beside sleepers.
-// A zero-need check would skip that gate.
-func wholeCardsReady(req Request, pool []GPU, group []int) bool {
+// wholeCardBudget returns the binding admission budget, or zero if any
+// selected GPU fails a gate other than the estimate. Checking the engine's
+// reservation at that budget keeps sleeping allocations protected.
+func wholeCardBudget(req Request, pool []GPU, group []int) (int64, Reason) {
 	if req.PerGPULimitBytes > 0 || len(group) == 0 {
-		return false
+		return 0, Reason{}
 	}
 	cards := selectGPUsByIndex(pool, group)
+	if len(cards) != len(group) {
+		return 0, Reason{}
+	}
+	limit := cards[0].CapacityFor(req)
 	for _, gpu := range cards {
 		budget := gpu.CapacityFor(req)
-		if gpu.SharedByMemory || gpu.HeldOutsidePlatform || budget <= 0 || !gpu.UsableFor(req, budget) {
-			return false
+		if gpu.SharedByMemory || gpu.HeldOutsidePlatform || budget <= 0 {
+			return 0, Reason{}
 		}
+		if !gpu.UsableFor(req, budget) {
+			// A sleeper may block the reservation even when the estimate
+			// itself would have been waived on this card.
+			reason, _ := sleepResidueBlock(req, []GPU{gpu}, 1, budget)
+			return 0, reason
+		}
+		limit = min(limit, budget)
 	}
-	return len(cards) == len(group)
+	return limit, Reason{}
 }
 
 // candidateRequest returns the request under which one candidate's memory

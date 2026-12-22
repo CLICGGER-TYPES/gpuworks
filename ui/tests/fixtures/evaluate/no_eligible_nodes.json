@@ -397,6 +397,7 @@
   ],
   "eligible_nodes": [
     {
+      "selectable": false,
       "uuid": "fixture-peer",
       "name": "fixture-peer",
       "eligible": false,
@@ -425,6 +426,7 @@
       ]
     },
     {
+      "selectable": false,
       "uuid": "fixture-chip-old",
       "name": "fixture-chip-old",
       "eligible": false,
@@ -448,6 +450,7 @@
       ]
     },
     {
+      "selectable": false,
       "uuid": "fixture-node",
       "name": "fixture-node",
       "eligible": false,

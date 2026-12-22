@@ -250,6 +250,15 @@ func PlanLaunch(ctx context.Context, st *store.Store, networks Networks, req Lau
 	}
 	input.ServingUnavailable = !networks.CanServe(*req.Node)
 	plan := LaunchPlan{Input: input, Output: input.Evaluate(st), Topology: req.Topology, Source: req.Source}
+	if req.PD != nil || req.Topology.NNodes > 1 {
+		if warning := plan.Output.ManualStartupWarning(); warning != nil {
+			warning.Params["rank"] = req.Topology.NodeRank
+			warning.Params["node"] = req.Node.DisplayName()
+			if req.PD != nil {
+				warning.Params["role"] = req.PD.Role
+			}
+		}
+	}
 	if plan.Output.PlacementError != nil && !req.Preview {
 		if req.Source.DeploymentID == 0 {
 			return plan, fmt.Errorf("placement: %w", plan.Output.PlacementError)

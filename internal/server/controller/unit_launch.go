@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/provider"
@@ -347,7 +348,16 @@ func (c *Controller) persistGeneration(ctx context.Context, dep *store.Deploymen
 	// The rows commit only while this term's scheduling generation is
 	// current; a term another member's has superseded gets
 	// store.ErrStaleSchedulingGeneration, and its reservations are released.
-	if err := c.store.CreateInstances(ctx, insts, reads); err != nil {
+	var warnings map[string]messages.Warning
+	for i := range launches {
+		if w := launches[i].plan.Output.ManualStartupWarning(); w != nil {
+			if warnings == nil {
+				warnings = make(map[string]messages.Warning)
+			}
+			warnings[insts[i].UUID] = *w
+		}
+	}
+	if err := c.store.CreateInstancesWithWarnings(ctx, insts, reads, warnings); err != nil {
 		owned = placementMayBeWritten(err)
 		return false, fmt.Errorf("deployment %d placement: %w", dep.ID, err)
 	}

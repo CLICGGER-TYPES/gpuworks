@@ -43,6 +43,8 @@ export interface EvictionSuggestion {
 }
 
 export interface EligibleNode {
+  selectable?: boolean;
+  manual_gpu_count?: number;
   manual_gpu_selection?: boolean;
   // Explicit node conditions, independently of vendor/chip/state checks.
   requirements_match?: boolean;

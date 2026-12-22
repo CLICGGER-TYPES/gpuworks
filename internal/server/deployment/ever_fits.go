@@ -14,15 +14,15 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// checkCreateCanEverFit applies checkPoolCanEverFit to a create: only a
-// single-node deployment is placed from a pool; a multi-node or PD one names
-// its nodes rank by rank and is checked where they are.
-func (s *Service) checkCreateCanEverFit(ctx context.Context, req *dto.DeployRequest, pd bool, reqs map[string][]string, engine deploy.Engine, model *store.Model, selection templateSelection, placement planning.Placement, quick deploy.LaunchConfig, userExtraArgs []string, modelMount string, componentMounts []proto.MountSpec) ([]messages.Warning, error) {
-	if pd || req.NNodes > 1 {
-		return nil, nil
+// checkCreateCanEverFit checks the pool for single-node launches. A PD
+// or distributed launch already names its nodes. Only plan the ranks with
+// explicit card selections for their startup warnings.
+func (c *createState) checkCreateCanEverFit() ([]messages.Warning, error) {
+	overrides, _ := RequestContainerOverrides(c.req.ContainerOverrides)
+	if c.pdReq != nil || c.req.NNodes > 1 {
+		return c.pinnedRankWarnings(overrides)
 	}
-	overrides, _ := RequestContainerOverrides(req.ContainerOverrides)
-	return s.checkPoolCanEverFit(ctx, req, reqs, engine, model, selection, placement, quick, userExtraArgs, strings.TrimSpace(req.ServedName), modelMount, componentMounts, overrides)
+	return c.s.checkPoolCanEverFit(c.ctx, c.req, c.reqs, c.eng, c.model, c.selection, c.placement, c.quick, c.launch.UserResidual, strings.TrimSpace(c.req.ServedName), c.modelMount, c.componentMounts, overrides)
 }
 
 // checkPoolCanEverFit refuses a single-node deployment that no node of its
@@ -125,6 +125,10 @@ func (s *Service) markNeverFitting(ctx context.Context, manual bool, eligible []
 		if refusal, ok := never[eligible[i].UUID]; ok {
 			eligible[i].Eligible = false
 			eligible[i].ManualGPUSelection = manual && refusal.ManualGPUSelection
+			eligible[i].Selectable = eligible[i].ManualGPUSelection
+			if eligible[i].ManualGPUSelection {
+				eligible[i].ManualGPUCount, _ = refusal.Params["gpus"].(int)
+			}
 			eligible[i].Reasons = append(eligible[i].Reasons, dto.ScheduleReason{Code: refusal.Code, Params: refusal.Params, Message: refusal.Message})
 		}
 	}

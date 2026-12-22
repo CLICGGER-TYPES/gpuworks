@@ -544,6 +544,7 @@
       "DEPLOYMENT_UNSCHEDULABLE": "Cannot be placed: {{reason}}",
       "DEPLOYMENT_PRIORITY_SCHEDULING_OFF": "Priority scheduling stored off: this deployment's launch never ran with it. {{priorityReason}}",
       "REPLICA_RESTARTED": "Restart requested for the replica of instance {{instance}}",
+      "PLANNING_MANUAL_GPU_STARTUP": "Scheduled on the selected GPUs. Estimated startup memory of {{required_gib}} GiB per GPU exceeded the {{available_gib}} GiB budget.",
       "UNIT_RETRY_EXHAUSTED": "Gave up after {{attempts}} failed attempts ({{reason}})",
       "UNIT_RETRY_EXHAUSTED_one": "Gave up after {{attempts}} failed attempt ({{reason}})",
       "UNIT_RETRIED": "Retry requested: {{attempts}} failed attempts cleared",
