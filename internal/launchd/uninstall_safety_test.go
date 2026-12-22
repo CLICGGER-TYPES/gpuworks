@@ -3,12 +3,17 @@ package launchd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+// fixtureJobPID is the PID of the fixture's loaded job. The process inventory
+// skips the test's own PID, so the job needs another one.
+var fixtureJobPID = os.Getpid() + 1
 
 func uninstallMacFixture(t *testing.T) (*testMac, Job, string) {
 	t.Helper()
@@ -22,7 +27,7 @@ func uninstallMacFixture(t *testing.T) (*testMac, Job, string) {
 	if err := os.WriteFile(plist, job.Plist(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m.launchd.loaded["system/"+AgentLabel] = 700
+	m.launchd.loaded["system/"+AgentLabel] = fixtureJobPID
 	m.launchd.programs["system/"+AgentLabel] = job.Binary
 	return m, job, plist
 }
@@ -115,7 +120,7 @@ func TestUninstallRetainsPlistWhenJobDisappearsButProcessRemains(t *testing.T) {
 	m.Wait = 5 * time.Millisecond
 	m.ProcessAlive = func(int) (bool, error) { return true, nil }
 	m.ProcessTable = func(context.Context) (string, error) {
-		return "1 /sbin/launchd\n700 " + job.Binary + " run --state " + job.StateDir + "\n", nil
+		return fmt.Sprintf("1 /sbin/launchd\n%d %s run --state %s\n", fixtureJobPID, job.Binary, job.StateDir), nil
 	}
 	if dirs, err := m.Uninstall(context.Background(), job.Binary, nil); err == nil || len(dirs) != 0 {
 		t.Fatalf("live former PID accepted: dirs=%v err=%v", dirs, err)
