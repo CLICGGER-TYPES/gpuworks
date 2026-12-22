@@ -107,6 +107,8 @@
     "waitStarted": "已开始等位：GPU 腾出空间后自动唤醒",
     "yieldStarted": "正在让 {{names}} 休眠，腾出空间后唤醒；有请求时它们会自动唤醒。",
     "yieldStartedHeld": "{{names}} 不自动出让，将保持休眠：请求不会唤醒，需手动唤醒。",
+    "otherTenantOccupants": "别的租户的 {{count}} 个部署",
+    "otherTenantOccupants_one": "别的租户的一个部署",
     "refused": {
       "title": "显存不足，无法唤醒",
       "wait": "等位唤醒",

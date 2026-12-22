@@ -107,6 +107,8 @@
     "waitStarted": "Waiting for room: the wake follows when the GPUs free up",
     "yieldStarted": "Putting {{names}} to sleep; the wake follows once there is room. A request wakes them again.",
     "yieldStartedHeld": "{{names}} never yield by policy and stay asleep: requests do not wake them, wake them by hand.",
+    "otherTenantOccupants": "{{count}} deployments of other tenants",
+    "otherTenantOccupants_one": "a deployment of another tenant",
     "refused": {
       "title": "Not enough GPU memory to wake",
       "wait": "Wait for room",

@@ -31,6 +31,9 @@ type processFacts struct {
 	// the process names it, so the server can tell it from a later attempt
 	// the same instance started meanwhile (ADR 0110 decision 9).
 	containerID string
+	// imageID identifies the image of this same process, including after
+	// an operator has retagged a known defective runner.
+	imageID string
 }
 
 // processLocked is uuid's process record, made on first write. e.mu is held.

@@ -15,6 +15,27 @@ import (
 // now and the total. ok is false when there is no recent observation.
 type HostMemory func(nodeUUID string) (availableBytes, totalBytes int64, ok bool)
 
+// SnapshotHostMemory reads a node at most once during a single decision,
+// including when it has no recent sample.
+func SnapshotHostMemory(host HostMemory) HostMemory {
+	if host == nil {
+		return nil
+	}
+	type sample struct {
+		available, total int64
+		ok               bool
+	}
+	samples := map[string]sample{}
+	return func(node string) (int64, int64, bool) {
+		point, found := samples[node]
+		if !found {
+			point.available, point.total, point.ok = host(node)
+			samples[node] = point
+		}
+		return point.available, point.total, point.ok
+	}
+}
+
 // HostMemoryFromMetrics reads a node's host memory from the host series its
 // agent reports: latest answers a node's newest recent sample of a metric.
 // Available is the total less what is in use.
@@ -64,6 +85,30 @@ func L1HostMemoryRefusal(st SleepLevelReader, dep *store.Deployment, named []sto
 	if host == nil || len(named) == 0 {
 		return nil
 	}
+	need, order := l1HostMemoryNeeds(st, dep, named)
+	for _, id := range order {
+		node, err := st.NodeByID(id)
+		if err != nil {
+			continue
+		}
+		available, total, ok := host(node.UUID)
+		if !ok {
+			continue
+		}
+		if need[id] > available-sleep.HostMemoryHeadroom(total) {
+			return &SleepRefusal{Code: sleep.CodeHostMemoryInsufficient, Params: map[string]any{
+				"node":          node.DisplayName(),
+				"need_gib":      fmt.Sprintf("%.1f", float64(need[id])/(1<<30)),
+				"available_gib": fmt.Sprintf("%.1f", float64(available)/(1<<30)),
+			}}
+		}
+	}
+	return nil
+}
+
+// l1HostMemoryNeeds reads the additional host memory an L1 order would take,
+// in the order of first use of each node.
+func l1HostMemoryNeeds(st SleepLevelReader, dep *store.Deployment, named []store.Instance) (map[uint]int64, []uint) {
 	var modelWeightBytes int64
 	if model, err := st.GetModel(dep.ModelID); err == nil {
 		modelWeightBytes = model.WeightBytes
@@ -88,24 +133,7 @@ func L1HostMemoryRefusal(st SleepLevelReader, dep *store.Deployment, named []sto
 		}
 		need[in.NodeID] += share
 	}
-	for _, id := range order {
-		node, err := st.NodeByID(id)
-		if err != nil {
-			continue
-		}
-		available, total, ok := host(node.UUID)
-		if !ok {
-			continue
-		}
-		if need[id] > available-sleep.HostMemoryHeadroom(total) {
-			return &SleepRefusal{Code: sleep.CodeHostMemoryInsufficient, Params: map[string]any{
-				"node":          node.DisplayName(),
-				"need_gib":      fmt.Sprintf("%.1f", float64(need[id])/(1<<30)),
-				"available_gib": fmt.Sprintf("%.1f", float64(available)/(1<<30)),
-			}}
-		}
-	}
-	return nil
+	return need, order
 }
 
 // SleepHostBackingRefusal is why a sleepable engine taking poolBytes of GPU
