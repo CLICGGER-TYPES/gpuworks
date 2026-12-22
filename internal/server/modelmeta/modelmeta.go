@@ -1,7 +1,9 @@
 // Package modelmeta fetches a model's config.json and weight size from its
 // source repo (HF/ModelScope or a plain HTTP directory index) so the estimator
 // can work before the model is downloaded (deploy-form live evaluation).
-// Server-side and proxy-aware.
+// Server-side and proxy-aware. LogoFiles keeps the models' logos as files
+// named by their content: it takes one from an upload or the model's source,
+// indexes it for the other control-plane members, and opens it to be served.
 package modelmeta
 
 import (

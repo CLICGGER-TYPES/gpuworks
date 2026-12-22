@@ -76,7 +76,7 @@ For complete definitions of domain terms such as nodes, deployments, and PD disa
   - The `imagecatalog` package itself: Embedded seed `catalog-seed.json`, startup sync `SyncSeed`, manual import `ImportManifest`, and database write adapters (`seed.go`, `manifest_sink.go`). Update checks read from release channels using the `distribution.Client` in `api.Deps.Outside`; see `api/updates.go` for the API side.
   - Boundary with store: Store only provides reference counts through `ImageReferenceCounts` and deletion/deprecation of missing system rows through `ReconcileMissingOfficialImages` (`store/image_references.go`); it does not depend on the manifest package. Store's upsert also ensures that imports do not overwrite operational switches on system rows.
   - API entry points: Catalog writes and update checks live in `api/images_catalog_import.go`; node distribution lives in `api/images_nodes.go`.
-- `modelmeta`: Model metadata.
+- `modelmeta`: Model metadata; the model logo files (`LogoFiles`: the accepted types and sizes, files named by their content, a name handed out only once the file is indexed among the cluster's material copies, a missing file fetched from another member; the outbound transport, the indexing and the fetch are passed in by the caller, which also reads and writes the model row).
 - `internal/server/sourceurl`: Pure leaf package (standard library only), and the sole implementation of site-rule syntax, matching, and `Plan` (combining rules, deduplication, origin fallback decisions). `store` dispatches validation by type; `planning` and `modelmeta` call it.
 - `nodeaddr`: Node address validation.
 - `modelcache`: Leaf package for eviction plans for `nfs_cache` storage-node caches (pure functions: limits, reserved free space, least-recently-used order, and eviction only of unreferenced caches backed by a shared copy); shared by scheduling admission (`planning.CachePlan`) and controller eviction. Storage and model-file data structures and location queries (`store.ModelLocation`, the single source of truth for host paths) live in `store/storage*.go`, `model_files.go`, and `model_location.go`; see ADR 0034.
@@ -257,7 +257,7 @@ React + Vite; build artifacts are output to `internal/server/webui/dist` and emb
 
 <!-- translation-source-sha256: 588f105fae27aee99bc97d2ac52f14f46b799973a21cad8eb22dd0a76d9b9965 # Code Map -->
 
-<!-- translation-source-sha256: 68bef30ae3bd7ff60e8703023236c99e2eff96b1174244d4e13076702cb2f27e ## Server Side (`internal/server/`) -->
+<!-- translation-source-sha256: da0ceab493ec2a975608a2c13612ce4687adb2bd4a963cd636e8ed526efa9eb3 ## Server Side (`internal/server/`) -->
 
 <!-- translation-source-sha256: e2dd63c55d526631ffcd1383481e1bd92717e12bac2d8806c2605d95e51ffcc2 ## Agent Side (`internal/agent/`) -->
 

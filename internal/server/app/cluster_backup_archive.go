@@ -18,10 +18,10 @@ import (
 	"strings"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/batch"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 )
 
 // ClusterBackupFormat is the archive layout this executable writes; formats
@@ -193,7 +193,7 @@ func clusterBackupMaterial(dataDir string) ([]clusterBackupEntry, error) {
 			if entry.IsDir() {
 				return nil
 			}
-			if directory == "model-logos" && api.IsModelLogoTemporary(entry.Name()) {
+			if directory == "model-logos" && modelmeta.IsLogoTemporary(entry.Name()) {
 				return nil // a crashed logo writer's leftover; no model refers to it
 			}
 			if directory == batchFileDirectory && !batch.IsFileID(entry.Name()) && !batch.IsSegmentFile(entry.Name()) {
