@@ -16,6 +16,20 @@ const (
 	// ErrorModelMetadataForbidden: the site rules chosen for the management
 	// node forbid every address of {source} ({route}).
 	ErrorModelMetadataForbidden = "MODEL_METADATA_FORBIDDEN"
+	// ErrorModelMetadataUnreachable: the management node reached none of
+	// {hosts} for {source}; {status} when one answered another error status.
+	ErrorModelMetadataUnreachable = "MODEL_METADATA_UNREACHABLE"
+)
+
+// A refresh of a registered model's metadata that is refused before its
+// source is read.
+const (
+	// ErrorLocalModelMetadataRefresh: a local model has no source to read; its
+	// metadata comes from registering its node path again.
+	ErrorLocalModelMetadataRefresh = "LOCAL_MODEL_METADATA_REFRESH"
+	// ErrorModelMetadataUnavailable: the browser that was to read the metadata
+	// sent nothing usable.
+	ErrorModelMetadataUnavailable = "MODEL_METADATA_UNAVAILABLE"
 )
 
 // What a model's own site answered to a read of its repository

@@ -12,6 +12,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -89,7 +90,7 @@ func (a *apiHandlers) buildLocalModelPreview(ctx context.Context, nodeUUID, path
 	if err != nil {
 		return localModelPreview{}, nil, err
 	}
-	return localModelPreview{NodeUUID: nodeUUID, Path: inspection.Path, SourceID: sourceID, Name: name, SourceIDHint: hint, Arch: archOfConfig(dir.config), Precision: modelmeta.Precision(dir.config, dir.configRaw), ContextLength: modelmeta.ContextLength(dir.config, dir.configRaw), WeightBytes: inspection.SizeBytes, Operations: inferenceapi.OperationsForTasks(dir.tasks), InputModalities: inferredModelModalities(dir.config), ConfigRaw: dir.configRaw, README: dir.readme, READMETruncated: dir.readmeTruncated}, findings, nil
+	return localModelPreview{NodeUUID: nodeUUID, Path: inspection.Path, SourceID: sourceID, Name: name, SourceIDHint: hint, Arch: modelmeta.Arch(dir.config), Precision: modelmeta.Precision(dir.config, dir.configRaw), ContextLength: modelmeta.ContextLength(dir.config, dir.configRaw), WeightBytes: inspection.SizeBytes, Operations: inferenceapi.OperationsForTasks(dir.tasks), InputModalities: deployment.InferredInputModalities(dir.config), ConfigRaw: dir.configRaw, README: dir.readme, READMETruncated: dir.readmeTruncated}, findings, nil
 }
 
 // localModelIdentity is the model ID and name a node's directory registers
@@ -161,24 +162,14 @@ func modelDirFromReport(report modelmetadata.Report) modelDir {
 // model is the model row a directory describes, under the identity given.
 func (d modelDir) model(source, sourceID, revision, name string, weightBytes int64) *store.Model {
 	operations, _ := json.Marshal(inferenceapi.OperationsForTasks(d.tasks))
-	modalities, _ := json.Marshal(inferredModelModalities(d.config))
+	modalities, _ := json.Marshal(deployment.InferredInputModalities(d.config))
 	precision := modelmeta.Precision(d.config, d.configRaw)
 	return &store.Model{
-		Source: source, SourceID: sourceID, Revision: revision, Name: name, Arch: archOfConfig(d.config),
+		Source: source, SourceID: sourceID, Revision: revision, Name: name, Arch: modelmeta.Arch(d.config),
 		WeightBytes: weightBytes, Dtype: precision, Meta: d.configRaw, Operations: string(operations),
 		InputModalities: string(modalities), README: d.readme, ContextLength: modelmeta.ContextLength(d.config, d.configRaw),
 		Precision: precision,
 	}
-}
-
-func archOfConfig(cfg *modelconfig.Config) string {
-	if cfg == nil {
-		return ""
-	}
-	if len(cfg.Architectures) > 0 {
-		return cfg.Architectures[0]
-	}
-	return cfg.ModelType
 }
 
 func (a *apiHandlers) registerLocalModel(w http.ResponseWriter, r *http.Request) {

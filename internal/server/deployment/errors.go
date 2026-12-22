@@ -93,6 +93,9 @@ func notFound(err error) error { return withKind(KindNotFound, err) }
 // forbidden marks err as the refusal of a limit on the whole server.
 func forbidden(err error) error { return withKind(KindForbidden, err) }
 
+// upstream marks err as a site outside the server giving no usable answer.
+func upstream(err error) error { return withKind(KindUpstream, err) }
+
 // internal marks err as the server's own failure, over any Kind a step
 // below gave it.
 func internal(err error) error { return withKind(KindInternal, err) }

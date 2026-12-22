@@ -19,13 +19,16 @@
 // more replica of a multi-node deployment (UnitSuggestions), deleting a
 // storage with the models that have no copy elsewhere (StorageDeleter), the
 // control planes sharing a storage (StoragePeers), clearing a storage's node
-// caches (StorageCacheClearer), matching the inference templates a deployment
-// is made from against accelerators (FilterTemplates, DetectedTemplateSupport,
-// OnlineCardsIn, ResolveChip), and the deployment read model the list, the
-// monitor and the batches share (StoreRows, ListRows, and EffectiveState, the
-// one state every page shows for a deployment). The requests and previews are
-// the API's own types (api/dto): the use cases answer exactly what the API
-// sends.
+// caches (StorageCacheClearer), reading a registered model's metadata again
+// (ModelRefresher), which facts a source or a browser gave replace a model's
+// (ApplyModelMeta, ApplyBrowserMeta) and why a source gave none
+// (ModelSourceNotice), both shared with registering a model, matching the
+// inference templates a deployment is made from against accelerators
+// (FilterTemplates, DetectedTemplateSupport, OnlineCardsIn, ResolveChip), and
+// the deployment read model the list, the monitor and the batches share
+// (StoreRows, ListRows, and EffectiveState, the one state every page shows for
+// a deployment). The requests and previews are the API's own types (api/dto):
+// the use cases answer exactly what the API sends.
 //
 // Some validators and helpers are exported only because handlers that still
 // live in api - editing a deployment, restarting one instance, the node and

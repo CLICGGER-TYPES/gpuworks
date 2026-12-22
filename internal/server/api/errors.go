@@ -253,11 +253,10 @@ const (
 	ErrorLocalModelFieldsRequired         = "LOCAL_MODEL_FIELDS_REQUIRED"
 	ErrorModelPathRequired                = "MODEL_PATH_REQUIRED"
 	ErrorModelFilePathOccupied            = messages.ErrorModelFilePathOccupied
-	ErrorLocalModelMetadataRefresh        = "LOCAL_MODEL_METADATA_REFRESH"
-	ErrorModelMetadataUnavailable         = "MODEL_METADATA_UNAVAILABLE"
-	// ErrorModelMetadataUnreachable: the management node reached none of
-	// {hosts} for {source}; {status} when one answered another error status.
-	ErrorModelMetadataUnreachable          = "MODEL_METADATA_UNREACHABLE"
+	ErrorLocalModelMetadataRefresh        = messages.ErrorLocalModelMetadataRefresh
+	ErrorModelMetadataUnavailable         = messages.ErrorModelMetadataUnavailable
+	// Why a model's source gave no metadata (deployment.ModelSourceNotice).
+	ErrorModelMetadataUnreachable          = messages.ErrorModelMetadataUnreachable
 	ErrorModelMetadataForbidden            = messages.ErrorModelMetadataForbidden
 	ErrorModelSourceUnavailable            = messages.ErrorModelSourceUnavailable
 	ErrorPreflightMinimumNodes             = messages.ErrorPreflightMinimumNodes
