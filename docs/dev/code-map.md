@@ -206,7 +206,7 @@
 - `debuglog`（限时限量的调试会话：会话期间把 debug 及以上的记录另写一个文件，进程本身的日志级别不变）、
 - `accelerator`（dGPU 后端注册表 + **vendor 身份唯一产地**：覆盖全部 10 家厂商常量与定义、`NormalizeVendor`/`VendorKey`/`FrameworkVendor`/`InferVendor`/`KnownVendors`/`RequiresVendorCatalogImage`/`IsDomestic`，以及加速卡自带网口的能力 `CardNetworkOf`（rail 命名、集合通信库要的环境变量、容器要的主机文件）、加速卡健康词汇（`health.go`：正常/告警/故障三级、稳定的发现码、取证行 `FormatHealthEvidence`/`ParseHealthEvidence`，`health_guide.go`：按厂商+码+BDF 派生取证/复核/处理命令 `HealthGuideFor`），server+agent 共享，新增后端必须显式改这里）、
 - `assets`（内嵌原生资产：libvgpu、partition probe、ib_write_bw 等）、
-- `commandlog`（外部命令脱敏日志）、
+- `commandlog`（外部命令脱敏日志；`Masker` 在文本里替换已知的密钥值，agent 用它遮盖实例日志）、
 - `templateprobe`（推理模板 L1/L2/L3 校验核心）、
 - `testenv` / `integrationtest`（进程内集成测试 harness；`testenv.NewWithExtensions` 带扩展模块启动，`testenv/extmodule` 是各扩展点对假模块的契约测试，`testenv/extsign` 生成测试用的根密钥、发布者证书、信任更新与签名插件包）、
 - `benchrun`（一次评测 Run 的执行：预热、按 search 文档逐点闭环/开环发压、把点位结果编成 `status.benchmark` 协议；server 发压、agent 发压与 `gpuworks-agent bench` 共用，两侧只提供状态、警告与逐请求明细的去处）、

@@ -105,6 +105,6 @@ AI 助手一直只读：模型经提问者身份读平台 API（`call_api`），
 3. **导出模板时点名环境变量按编辑判定**：`POST /deployments/{id}/catalog-template` 仍是 `read`，`include_env` 非空时由处理器拒绝；不点名的导出对 `read` 令牌开放，参数里的密钥与环境变量的值遮盖，只保留与推理模板目录中相同、调用方本来就读得到的值；有遮盖时结果不可保存。
 4. **AI 助手与 MCP 按不能编辑处理**：它们读到的内容会发给模型，与用户的角色和令牌作用域无关；点名环境变量的导出回 `ASSISTANT_LAUNCH_SECRETS_REFUSED`。
 5. **下载诊断信息收集按编辑判定**：`GET /diagnostics/bundles/{id}/download` 在 `credentialReads` 中登记为 `recoverable`。收集里的部署与实例记录写入时就遮盖密钥，但之前留下的收集没有。
-6. **日志不在此列**：引擎自己打印的内容按原样保存和返回，能读日志的调用方都看得到。
+6. **实例日志在节点上遮盖，不看调用方**：引擎启动时会打印自己的参数，所以 agent 在容器输出离开节点之前，把该实例启动配置里的密钥值写成 `<redacted>`；所有路径（实时查看、历史、入库、移除前的最后几行、失败原因引用的行）用同一份遮盖（`internal/agent/engine/log_mask.go`）。按值而不是按格式替换，普通日志和模型输出才不会被误改，每行也只需扫描一遍；只有引擎打印启动参数的那一行另按参数名遮盖。不在 server 读取时遮盖，因为那样原值仍会入库。不覆盖的情况列在 [API 参考](../reference/api.md#启动配置里的密钥)。
 
 验证：`TestNoGETHandsANarrowTokenACredential` 用环境变量（其中一个名字看不出是密钥）与 `--api-key` 的标记值询问每个 GET；`launch_secrets_test.go` 按路由核对 `read`、`recoverable`、`write` 令牌与登录会话的线上内容。
