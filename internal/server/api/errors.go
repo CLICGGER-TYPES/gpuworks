@@ -307,7 +307,7 @@ const (
 	ErrorStorageNameInvalid                = "STORAGE_NAME_INVALID"
 	ErrorStorageExportInvalid              = "STORAGE_EXPORT_INVALID"
 	ErrorStorageOptionsInvalid             = "STORAGE_OPTIONS_INVALID"
-	ErrorStorageTypeInvalid                = "STORAGE_TYPE_INVALID"
+	ErrorStorageTypeInvalid                = messages.ErrorStorageTypeInvalid
 	ErrorStoragePathInvalid                = "STORAGE_PATH_INVALID"
 	ErrorStoragePathDenied                 = "STORAGE_PATH_DENIED"
 	ErrorStoragePathRequired               = "STORAGE_PATH_REQUIRED"

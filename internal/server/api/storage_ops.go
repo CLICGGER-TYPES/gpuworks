@@ -3,10 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -222,132 +220,20 @@ func (a *apiHandlers) patchStorageSettings(w http.ResponseWriter, r *http.Reques
 	a.getStorageSettings(w, r)
 }
 
-// clearStorageCache evicts an nfs_cache storage's unused node caches, on one
-// node or on all; caches an instance or an active deployment reads stay.
+// clearStorageCache answers DELETE /storages/{id}/cache
+// (deployment.StorageCacheClearer).
 func (a *apiHandlers) clearStorageCache(w http.ResponseWriter, r *http.Request) {
-	row, err := a.d.Store.StorageByID(parseUint(chi.URLParam(r, "id")))
+	clearer := deployment.NewStorageCacheClearer(a.d.Store, a.d.Online, a.d.CallNode)
+	cleared, err := clearer.Clear(r.Context(), parseUint(chi.URLParam(r, "id")), strings.TrimSpace(r.URL.Query().Get("node_uuid")))
 	if err != nil {
-		writeStoreErr(w, r, err)
+		writeUseCaseErr(w, err)
 		return
 	}
-	if row.Type != proto.StorageNFSCache {
-		writeProductError(w, http.StatusBadRequest, ErrorStorageTypeInvalid, "only an nfs_cache storage has node caches", nil)
-		return
+	failures := make([]map[string]string, 0, len(cleared.Failures))
+	for _, f := range cleared.Failures {
+		failures = append(failures, map[string]string{"node_uuid": f.NodeUUID, "node_name": f.NodeName, "message": f.Message})
 	}
-	nodes, err := a.d.Store.NodesForStorage(row)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	only := strings.TrimSpace(r.URL.Query().Get("node_uuid"))
-	if a.d.CallNode == nil {
-		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
-		return
-	}
-	var freed int64
-	removed := 0
-	failures := []map[string]string{}
-	matched := only == ""
-	for i := range nodes {
-		node := &nodes[i]
-		if only != "" && node.UUID != only {
-			continue
-		}
-		matched = true
-		if a.d.Online != nil && !a.d.Online(node.UUID) {
-			// An offline node with nothing cached here has nothing to clear;
-			// failing on it would stop a switch the server would accept.
-			entries, err := a.d.Store.NodeCacheEntries(row.ID, node.ID)
-			if err == nil {
-				var pending []store.ModelFile
-				pending, err = a.d.Store.PendingCacheDeletions(row.ID, node.ID)
-				if err == nil && len(entries) == 0 && len(pending) == 0 {
-					continue
-				}
-			}
-			message := "node is offline"
-			if err != nil {
-				message = err.Error()
-			}
-			failures = append(failures, map[string]string{"node_uuid": node.UUID, "node_name": node.DisplayName(), "message": message})
-			continue
-		}
-		func() {
-			release, reserved := a.d.Store.TryEvictNodeCache(node.ID)
-			if !reserved {
-				failures = append(failures, map[string]string{"node_uuid": node.UUID, "node_name": node.DisplayName(), "message": "cache is being prepared for a launch; retry later"})
-				return
-			}
-			defer release()
-			entries, err := a.d.Store.NodeCacheEntries(row.ID, node.ID)
-			if err != nil {
-				failures = append(failures, map[string]string{"node_uuid": node.UUID, "node_name": node.DisplayName(), "message": err.Error()})
-				return
-			}
-			pending, err := a.d.Store.PendingCacheDeletions(row.ID, node.ID)
-			if err != nil {
-				failures = append(failures, map[string]string{"node_uuid": node.UUID, "node_name": node.DisplayName(), "message": err.Error()})
-				return
-			}
-			ids := make([]uint, 0, len(entries)+len(pending))
-			for _, entry := range entries {
-				if entry.Evictable() {
-					ids = append(ids, entry.ID)
-				}
-			}
-			for _, file := range pending {
-				ids = append(ids, file.ID)
-			}
-			for _, id := range ids {
-				file, err := a.d.Store.ModelFileByID(id)
-				if err != nil {
-					failures = append(failures, map[string]string{"node_uuid": node.UUID, "node_name": node.DisplayName(), "message": err.Error()})
-					continue
-				}
-				if err := a.d.Store.InvalidateCacheDisk(row.ID, node.ID); err != nil {
-					failures = append(failures, map[string]string{"node_uuid": node.UUID, "node_name": node.DisplayName(), "message": err.Error()})
-					continue
-				}
-				file, err = a.d.Store.BeginCacheDeletion(file)
-				if err != nil {
-					failures = append(failures, map[string]string{"node_uuid": node.UUID, "node_name": node.DisplayName(), "message": err.Error()})
-					continue
-				}
-				ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-				raw, err := a.d.CallNode(ctx, node.UUID, proto.RPCCacheEvict, map[string]string{"path": file.Path, "eviction_id": file.TransferID})
-				cancel()
-				if err == nil {
-					var result struct {
-						Removed    bool   `json:"removed"`
-						Path       string `json:"path"`
-						EvictionID string `json:"eviction_id"`
-					}
-					if decodeErr := json.Unmarshal(raw, &result); decodeErr != nil || !result.Removed || result.Path != filepath.Clean(file.Path) || result.EvictionID != file.TransferID {
-						err = errors.New("node did not confirm cache removal")
-					}
-				}
-				if err != nil {
-					failures = append(failures, map[string]string{"node_uuid": node.UUID, "node_name": node.DisplayName(), "message": err.Error()})
-					continue
-				}
-				if err := a.d.Store.InvalidateCacheDisk(row.ID, node.ID); err != nil {
-					failures = append(failures, map[string]string{"node_uuid": node.UUID, "node_name": node.DisplayName(), "message": err.Error()})
-					continue
-				}
-				if a.d.Store.CompleteCacheDeletion(file) == nil {
-					freed += max(file.SizeBytes, file.Downloaded)
-					removed++
-				} else {
-					failures = append(failures, map[string]string{"node_uuid": node.UUID, "node_name": node.DisplayName(), "message": "cache index deletion failed"})
-				}
-			}
-		}()
-	}
-	if !matched {
-		writeProductError(w, http.StatusBadRequest, ErrorFieldInvalid, "node is unknown or outside storage scope", nil)
-		return
-	}
-	body := map[string]any{"removed": removed, "freed_bytes": freed, "failed": failures}
+	body := map[string]any{"removed": cleared.Removed, "freed_bytes": cleared.FreedBytes, "failed": failures}
 	if len(failures) == 0 {
 		writeJSON(w, http.StatusOK, body)
 		return
@@ -355,14 +241,10 @@ func (a *apiHandlers) clearStorageCache(w http.ResponseWriter, r *http.Request) 
 	// A failed clear is a product error too, so a client shows why. The body
 	// keeps the counts and the per-file failures it always returned; the
 	// error counts nodes, since one node can fail on several files.
-	failedNodes := map[string]bool{}
-	for _, f := range failures {
-		failedNodes[f["node_uuid"]] = true
-	}
-	first := failures[0]
-	params := map[string]any{"failed": len(failedNodes), "node": first["node_name"]}
+	first, failedNodes := cleared.Failures[0], cleared.FailedNodes()
+	params := map[string]any{"failed": failedNodes, "node": first.NodeName}
 	body["code"] = messages.ErrorStorageCacheClearFailed
-	body["error"] = fmt.Sprintf("cache could not be cleared on %d node(s); first %s: %s", len(failedNodes), first["node_name"], first["message"])
+	body["error"] = fmt.Sprintf("cache could not be cleared on %d node(s); first %s: %s", failedNodes, first.NodeName, first.Message)
 	body["params"] = params
 	w.Header().Set(usageErrorHeader, messages.ErrorStorageCacheClearFailed)
 	noteProductError(w, messages.ErrorStorageCacheClearFailed, params)
