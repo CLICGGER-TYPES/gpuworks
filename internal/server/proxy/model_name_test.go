@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -38,7 +39,7 @@ func TestInstanceModelNameFollowsConcreteLaunch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := instanceModelName(&store.Deployment{Engine: test.engine, ServedName: "public"}, &store.Instance{DesiredStateJSON: string(desired)}, false)
+			got := instanceModelName(&plane.Deployment{Engine: test.engine, ServedName: "public"}, &plane.Instance{DesiredStateJSON: string(desired)}, false)
 			if got != test.want {
 				t.Fatalf("engine model=%q, want %q", got, test.want)
 			}

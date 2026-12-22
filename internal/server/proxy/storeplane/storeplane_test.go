@@ -38,13 +38,17 @@ func TestPlaneNamesAreTheStoresAndTheBuss(t *testing.T) {
 		{plane.ReasonNodeStatus, store.NodeChangeStatus},
 		{plane.ReasonNodeScheduling, store.NodeChangeScheduling},
 		{plane.TopicInferenceTemplate, store.InferenceTemplateTopic},
+		{plane.ServingForwardDirect, store.ServingForwardDirect},
+		{plane.ServingForwardUnreachable, store.ServingForwardUnreachable},
 	} {
 		if c.plane != c.own {
 			t.Errorf("plane has %q where the store or bus has %q", c.plane, c.own)
 		}
 	}
-	if !errors.Is(plane.ErrNotFound, store.ErrNotFound) {
-		t.Error("plane.ErrNotFound is not the store's")
+	if !errors.Is(plane.ErrInvalidAPIKey, store.ErrInvalidAPIKey) ||
+		!errors.Is(plane.ErrUserDisabled, store.ErrUserDisabled) ||
+		!errors.Is(plane.ErrTenantDisabled, store.ErrTenantDisabled) {
+		t.Error("plane auth sentinel errors must match store auth sentinel errors")
 	}
 }
 
@@ -94,7 +98,7 @@ func TestSnapshotIsTheStoresRoutingRows(t *testing.T) {
 	deps, _ := st.RoutingDeployments()
 	insts, _ := st.RoutingInstances()
 	uuids, drivers, _ := st.RoutingNodes()
-	if !reflect.DeepEqual(snap.Deployments, deps) || !reflect.DeepEqual(snap.Instances, insts) ||
+	if !reflect.DeepEqual(snap.Deployments, toPlaneDeployments(deps)) || !reflect.DeepEqual(snap.Instances, toPlaneInstances(insts)) ||
 		!reflect.DeepEqual(snap.NodeUUID, uuids) || !reflect.DeepEqual(snap.NodeDriver, drivers) {
 		t.Fatalf("snapshot differs from the store's routing reads: %+v", snap)
 	}
@@ -173,7 +177,7 @@ func TestLookupsOfMissingRowsAreNotFound(t *testing.T) {
 	if _, resolveErr := src.ResolveAPIKey("gw-no-such-key"); resolveErr == nil {
 		t.Error("ResolveAPIKey resolved a key nobody issued")
 	}
-	if deps, err := src.DeploymentsByServedName(store.DefaultTenantID, "no-such-name"); err != nil || len(deps) != 0 {
+	if deps, err := src.DeploymentsByServedName(plane.DefaultTenantID, "no-such-name"); err != nil || len(deps) != 0 {
 		t.Errorf("DeploymentsByServedName of an unknown name: %v, %v", deps, err)
 	}
 	if insts, err := src.InstancesForDeployment(404); err != nil || len(insts) != 0 {

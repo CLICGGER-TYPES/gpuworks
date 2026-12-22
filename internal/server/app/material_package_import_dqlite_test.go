@@ -39,8 +39,8 @@ func TestNativeAnImportedCatalogPackageReachesEveryMember(t *testing.T) {
 	apps := make([]*App, len(b.bundles))
 	for i := range b.bundles {
 		apps[i] = &App{cfg: Config{DataDir: b.bundles[i].dataDir}, store: b.stores[i]}
-		apps[i].materialHolders.Store(b.receivers[i].holders)
-		b.receivers[i].holders.observeMembers(members)
+		apps[i].materials.Holders.Store(b.receivers[i].Holders())
+		b.receivers[i].Holders().ObserveMembers(members)
 	}
 	installed := func(i int) bool {
 		catalog, err := os.OpenRoot(filepath.Join(b.bundles[i].dataDir, "catalog-packages"))
@@ -66,7 +66,7 @@ func TestNativeAnImportedCatalogPackageReachesEveryMember(t *testing.T) {
 		if !installed(i) {
 			t.Fatalf("member %d has no installed copy of the imported package after two full passes of every member", i)
 		}
-		if !b.receivers[i].holders.opened() {
+		if !b.receivers[i].Holders().Opened() {
 			t.Fatalf("member %d's holder routes are closed after its completions", i)
 		}
 	}

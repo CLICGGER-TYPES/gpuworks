@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 )
 
 // serveReadiness answers GET /api/v1/readyz on an installed business
@@ -32,7 +32,7 @@ func (g *businessHandlerGate) serveReadiness(w http.ResponseWriter, r *http.Requ
 	if g.materialRequired.Load() {
 		if ready, reason, remaining := g.readiness(eligibility); !ready {
 			g.refuse(w, r, reason)
-			g.logReadinessRejection(r, "margin", reason, started, remaining, eligibility.readinessMargin())
+			g.logReadinessRejection(r, "margin", reason, started, remaining, eligibility.ReadinessMargin())
 			return
 		}
 	}
@@ -40,7 +40,7 @@ func (g *businessHandlerGate) serveReadiness(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(response, r)
 	if stands, reason, remaining := g.readinessStands(active, eligibility); !stands {
 		g.refuse(w, r, reason)
-		g.logReadinessRejection(r, "publish", reason, started, remaining, eligibility.readinessMargin())
+		g.logReadinessRejection(r, "publish", reason, started, remaining, eligibility.ReadinessMargin())
 		return
 	}
 	response.replay(w)
@@ -49,7 +49,7 @@ func (g *businessHandlerGate) serveReadiness(w http.ResponseWriter, r *http.Requ
 // readinessStands reports whether the generation and the proof a readiness
 // answer was made on still stand: the same generation answers, the same
 // proof worker keeps it, and the proof still has its margin left.
-func (g *businessHandlerGate) readinessStands(active *businessHandler, eligibility *materialEligibility) (bool, string, time.Duration) {
+func (g *businessHandlerGate) readinessStands(active *businessHandler, eligibility *materials.Eligibility) (bool, string, time.Duration) {
 	g.mu.Lock()
 	current := g.active == active && !active.retired
 	g.mu.Unlock()
@@ -80,40 +80,10 @@ func (g *businessHandlerGate) proofReady() bool {
 // readiness is the readiness rule as the gate reads it: the proof's readiness
 // on the current result, refused with proof_expired while the closed member's
 // proof-expiry grace window holds, as admission is.
-func (g *businessHandlerGate) readiness(eligibility *materialEligibility) (bool, string, time.Duration) {
-	ready, reason, remaining := eligibility.readiness()
+func (g *businessHandlerGate) readiness(eligibility *materials.Eligibility) (bool, string, time.Duration) {
+	ready, reason, remaining := eligibility.Readiness()
 	if g.grace.Active() {
 		return false, refusalProofExpired, 0
 	}
 	return ready, reason, remaining
-}
-
-// readiness is the readiness rule on the current result: eligible, and with
-// at least the tier's margin of lifetime left. It never waits and never
-// starts a proof; ordinary admission is EligibleFor(0).
-func (e *materialEligibility) readiness() (bool, string, time.Duration) {
-	if e == nil {
-		return false, "proof_missing", 0
-	}
-	return e.eligibleForResult(e.readinessMargin())
-}
-
-// readinessMargin is the margin readiness requires; zero without a worker.
-func (e *materialEligibility) readinessMargin() time.Duration {
-	if e == nil {
-		return 0
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.timing.margin()
-}
-
-// proofWindow is the lifetime of one proof at the worker's timing.
-func (e *materialEligibility) proofWindow() time.Duration {
-	if e == nil {
-		return materialProofTimingFor(storagetier.Standard).window()
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.timing.window()
 }

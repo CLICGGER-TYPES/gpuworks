@@ -341,7 +341,7 @@ func TestFetchBaselineZeroWindowSetsDeadlineAndENOSPCSurfacesDirectly(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	receiver.syncFile = func(*os.File) error { return syscall.ENOSPC }
+	receiver.SetSyncFile(func(*os.File) error { return syscall.ENOSPC })
 
 	trust, err := identity.NewTrust(caCert, clusterID, caFP, now)
 	if err != nil {

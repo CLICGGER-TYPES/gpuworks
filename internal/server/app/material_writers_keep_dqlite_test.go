@@ -37,8 +37,8 @@ func TestNativeDataTierWritersKeepFilesForImmediateFetchByAnotherMember(t *testi
 	// Deliberately leave writerApp.enrollment nil — as on an assembled
 	// business generation that only borrows lentMaterial — to verify Keep works
 	// without owning the enrollment server.
-	m0 := memberdata.NewMaterials(clusterMaterialHolder{a: writerApp, bundle: b.bundles[0]})
-	m2 := memberdata.NewMaterials(clusterMaterialHolder{a: readerApp, bundle: b.bundles[2]})
+	m0 := memberdata.NewMaterials(clusterMaterialHolder{S: (writerApp).matSvc(), Bundle: b.bundles[0].materialBundle()})
+	m2 := memberdata.NewMaterials(clusterMaterialHolder{S: (readerApp).matSvc(), Bundle: b.bundles[2].materialBundle()})
 
 	assertHeldAndIndexed := func(t *testing.T, digest string, want []byte) {
 		t.Helper()
@@ -234,8 +234,8 @@ func TestNativeDataTierWritersKeepFilesForImmediateFetchByAnotherMember(t *testi
 			store: b.stores[0],
 			log:   enrollmentNativeLog(),
 		}
-		borrowedApp.lentMaterial = writerApp.materialPointers()
-		borrowedMaterials := memberdata.NewMaterials(clusterMaterialHolder{a: borrowedApp, bundle: b.bundles[0]})
+		borrowedApp.materials.Lent = writerApp.materialPointers()
+		borrowedMaterials := memberdata.NewMaterials(clusterMaterialHolder{S: (borrowedApp).matSvc(), Bundle: b.bundles[0].materialBundle()})
 		body := []byte("\x89PNG\r\n\x1a\nborrowed-generation-logo")
 		digest := tokenizerDigestOf(body)
 		name := digest + ".png"

@@ -86,7 +86,7 @@ func TestAMissingSealedCopyIsNotReplacedByDifferentBytes(t *testing.T) {
 			cfg := f.cfg
 			cfg.ArtifactDir = filepath.Join(t.TempDir(), "artifacts")
 			cfg.ReadBinary = read
-			other, err := New(f.st, cfg)
+			other, err := New(f.st.AgentUpgradeRepo(), cfg)
 			if err != nil {
 				t.Fatal(err)
 			}

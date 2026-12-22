@@ -114,7 +114,7 @@ func TestCatalogNamePredicatesMatchStoredNames(t *testing.T) {
 	for _, g := range reportedGPUNames {
 		want := true
 		switch g.raw {
-		case "Quadro RTX 8000", "NVIDIA GeForce RTX 2080 Ti", "NVIDIA A100-SXM4-80GB",
+		case "NVIDIA GeForce RTX 2080 Ti", "NVIDIA A100-SXM4-80GB",
 			"Ascend Ascend910", "Ascend 310P3", "Hygon DCU":
 			want = false
 		}

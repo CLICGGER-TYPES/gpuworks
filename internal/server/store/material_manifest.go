@@ -9,6 +9,8 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
 // MaterialManifestRecord identifies an immutable path-to-digest inventory.
@@ -31,14 +33,14 @@ type MaterialManifestRecord struct {
 // a peer that answered with a difference fails the attempt with its own
 // error before the count is taken. A majority without the database leader,
 // for a source that is not the leader, is too few as well.
-var ErrMaterialManifestNoMajority = errors.New("material manifest lacks a freshly verified majority")
+var ErrMaterialManifestNoMajority = materialmodel.ErrMaterialManifestNoMajority
 
 // ErrMaterialManifestMembershipChanged reports a publication attempt whose
 // live membership no longer matches the peers it verified: a verified peer
 // left, moved or changed role (a spare promoted), or too few members remain.
 // The source itself is still a live admitted member; the attempt says
 // nothing about its bytes, and the next pass starts from the new list.
-var ErrMaterialManifestMembershipChanged = errors.New("material manifest membership changed since its peers were verified")
+var ErrMaterialManifestMembershipChanged = materialmodel.ErrMaterialManifestMembershipChanged
 
 // publicationVerifiedPeers checks a publication's verified peers against the
 // live members its grant observed. The source's own absence comes first: a

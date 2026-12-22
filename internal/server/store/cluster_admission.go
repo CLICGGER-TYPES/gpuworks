@@ -17,16 +17,17 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
 const ClusterProtocolVersion = proto.ClusterProtocolVersion
 const MaxClusterInvitationTTL = time.Hour
 
 var (
-	ErrClusterNotInitialized        = errors.New("cluster identity has not been initialized")
-	ErrClusterIdentityConflict      = errors.New("cluster identity does not match")
+	ErrClusterNotInitialized        = materialmodel.ErrClusterNotInitialized
+	ErrClusterIdentityConflict      = materialmodel.ErrClusterIdentityConflict
 	ErrClusterInvitationRejected    = errors.New("cluster invitation is invalid, expired, or already consumed")
-	ErrClusterAdmissionRejected     = errors.New("cluster member identity or address is already bound or revoked")
+	ErrClusterAdmissionRejected     = materialmodel.ErrClusterAdmissionRejected
 	ErrClusterAdministratorRequired = errors.New("cluster invitation requires an existing administrator")
 )
 

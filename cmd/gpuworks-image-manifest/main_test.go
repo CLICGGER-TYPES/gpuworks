@@ -228,7 +228,7 @@ func checkTemplateRunnerSelection(t *testing.T, data []byte, versions map[string
 		if item.ManualOnly {
 			continue
 		}
-		version, _, err := versionFromItem(item, matrix.Defaults.Platforms, DefaultRegistry)
+		version, _, err := matrix.versionFromItem(item, DefaultRegistry)
 		if err != nil {
 			t.Fatal(err)
 		}

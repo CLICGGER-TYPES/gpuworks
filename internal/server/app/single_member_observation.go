@@ -3,6 +3,7 @@
 package app
 
 import (
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"net/http"
 	"time"
 
@@ -36,7 +37,7 @@ func (a *App) singleMemberObservation(r *memberRuntime) enrollmentObservation {
 		return a.hub.SessionCount(), true
 	}
 	bundle, cfg, log, generation := r.bundle, a.cfg, a.log, r.clusterGeneration
-	materials := func() *enrollment.ClusterMemberMaterials { return a.memberMaterialsObservation(time.Now()) }
+	memberMaterials := func() *enrollment.ClusterMemberMaterials { return a.memberMaterialsObservation(time.Now()) }
 	build := func() enrollment.ClusterBuildResponse {
 		return enrollment.ClusterBuildResponse{Build: a.clusterBuildString(), BusinessOpen: true}
 	}
@@ -44,9 +45,9 @@ func (a *App) singleMemberObservation(r *memberRuntime) enrollmentObservation {
 	if r.headroom != nil {
 		headroom = r.headroom.enrollmentAnswer
 	}
-	return func(prepared http.Handler, requests *materialRequestTracker) http.Handler {
+	return func(prepared http.Handler, requests *materials.RequestTracker) http.Handler {
 		router := chi.NewRouter()
-		if err := registerMemberObservation(router, bundle, observed, requests, agents, cfg, log, generation, materials, build, r.memberRouteObservation, headroom); err != nil {
+		if err := registerMemberObservation(router, bundle, observed, requests, agents, cfg, log, generation, memberMaterials, build, r.memberRouteObservation, headroom); err != nil {
 			// A single member starts without them rather than not at all.
 			log.Error("member observation routes are not served: other members and the cluster's commands cannot ask this member", "err", err)
 			return prepared

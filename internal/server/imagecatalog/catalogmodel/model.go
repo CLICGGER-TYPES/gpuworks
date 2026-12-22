@@ -43,6 +43,7 @@ type Image struct {
 	AutoSelect        string
 	RollingTag        bool
 	SizeBytes         int64
+	DownloadBytes     int64
 	Deprecated        bool
 	DeprecatedSince   string
 	Notes             string

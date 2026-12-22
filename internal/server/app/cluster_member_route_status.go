@@ -5,6 +5,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"net/http"
 	"time"
@@ -49,12 +50,12 @@ func (a *App) memberRouteObservation() func() *enrollment.ClusterMemberRoute {
 // member's enrollment listener so cluster-status and ClusterObservation on any
 // member can read this member's existing member-route reachability verdict
 // without issuing a separate probe (GWKS-932).
-func clusterMemberRouteHandler(bundle *enrollmentBundle, requests *materialRequestTracker, local Config, live func() *enrollment.ClusterMemberRoute) (http.HandlerFunc, error) {
+func clusterMemberRouteHandler(bundle *enrollmentBundle, requests *materials.RequestTracker, local Config, live func() *enrollment.ClusterMemberRoute) (http.HandlerFunc, error) {
 	if requests == nil || bundle == nil || bundle.trust == nil || bundle.dataDir == "" {
 		return nil, errors.New("the member route question requires an authenticated enrollment identity")
 	}
 	cfg := Config{DataDir: bundle.dataDir, DBPath: local.DBPath}
-	return requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+	return requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 			http.Error(w, "member authentication rejected", http.StatusForbidden)
 			return

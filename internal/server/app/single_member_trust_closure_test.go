@@ -219,9 +219,9 @@ func TestSingleMemberTrustClosureWithOwnMaterialCheckAndTOFU(t *testing.T) {
 	runCheck := func(republishOnAllowed bool) error {
 		t.Helper()
 		epoch := a.singleMemberTrustEpoch()
-		a.materialStability.begin()
+		a.materials.Stability.Begin()
 		inv := scanTOFUFixture(t, dataDir, true)
-		err := checkOwnPublishedMaterial(ctx, dataDir, st, memberID, key, expected, inv, &a.materialStability)
+		err := checkOwnPublishedMaterial(ctx, dataDir, st, memberID, key, expected, inv, &a.materials.Stability)
 		if err != nil && materialReplicationFailureInvalidates(err) {
 			a.invalidateCandidateMaterialEligibility(closeMaterialCheck)
 			return err

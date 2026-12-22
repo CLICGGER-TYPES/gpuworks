@@ -19,7 +19,7 @@ func journalledApp(t *testing.T, measure func(context.Context) (bool, CandidateP
 	a := &App{log: log}
 	clock := &materialTestClock{now: time.Unix(100, 0)}
 	eligibility := newJournalledMaterialEligibility(a, log, clock.Now, measure)
-	eligibility.setOnInvalidated(a.closeBusinessAdmission)
+	eligibility.SetOnInvalidated(a.closeBusinessAdmission)
 	a.materialEligibility = eligibility
 	return a, eligibility, clock, out
 }

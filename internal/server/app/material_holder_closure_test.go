@@ -39,7 +39,7 @@ func TestMaterialHoldersRefuseForTheirOwnClosingReason(t *testing.T) {
 		store.ClusterTransportMember{ID: 1, KeyFingerprint: f.seedKey})
 	handler := f.routes()
 	var reason materialHolderClosure
-	f.receiver.holders.setClosure(func() materialHolderClosure { return reason })
+	f.receiver.Holders().SetClosure(func() materialHolderClosure { return reason })
 
 	// No closing reason: the member gets the 404 of a wanted file this
 	// holder lacks, the joiner within its window the same.
@@ -51,7 +51,7 @@ func TestMaterialHoldersRefuseForTheirOwnClosingReason(t *testing.T) {
 		}
 	}
 
-	reason = materialHolderClosure{code: messages.ErrorClusterDataSuperseded}
+	reason = materialHolderClosure{Code: messages.ErrorClusterDataSuperseded}
 	for _, route := range holderRoutes {
 		for name, w := range map[string]*httptest.ResponseRecorder{
 			"member":  ask(handler, route, f.seed, logo, 10),
@@ -64,7 +64,7 @@ func TestMaterialHoldersRefuseForTheirOwnClosingReason(t *testing.T) {
 		}
 	}
 
-	reason = materialHolderClosure{code: api.ErrorClusterClockSkew, nonMembersOnly: true}
+	reason = materialHolderClosure{Code: api.ErrorClusterClockSkew, NonMembersOnly: true}
 	for _, route := range holderRoutes {
 		if w := ask(handler, route, f.invited, logo, 10); !closedHolderRefusal(w, api.ErrorClusterClockSkew) {
 			t.Fatalf("%s clock skew, joiner: %d %v, want 503 %s", route.name, w.Code, w.Header(), api.ErrorClusterClockSkew)
@@ -107,8 +107,8 @@ func TestMaterialHolderStatusKeepsOnlyTheAnsweredCode(t *testing.T) {
 		{"forbidden", answer(403, "", messages.ErrorMaterialReadForbidden), messages.ErrorMaterialReadForbidden, false},
 	} {
 		status := newMaterialHolderStatus(tc.response, "read")
-		if status.code != tc.code || status.unauthorized != tc.unauthorized {
-			t.Fatalf("%s: code %q unauthorized %v, want %q %v", tc.name, status.code, status.unauthorized, tc.code, tc.unauthorized)
+		if status.Code() != tc.code || status.Unauthorized() != tc.unauthorized {
+			t.Fatalf("%s: code %q unauthorized %v, want %q %v", tc.name, status.Code(), status.Unauthorized(), tc.code, tc.unauthorized)
 		}
 		if materialHolderAnswerOf(status) != map[bool]materialHolderAnswer{true: answerNoVerdict, false: answerForbidden}[tc.unauthorized] {
 			t.Fatalf("%s: answer %v", tc.name, materialHolderAnswerOf(status))

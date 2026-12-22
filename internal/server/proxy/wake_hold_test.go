@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
 )
@@ -178,7 +179,7 @@ func TestAWakeSignalReachesEveryHeldRequest(t *testing.T) {
 
 func TestAHeldRequestTimesOutWithRetryAfter(t *testing.T) {
 	p, _, key, depID, front := newSleepingProxy(t, false)
-	p.hold.holdMax = func(*store.Deployment) time.Duration { return 150 * time.Millisecond }
+	p.hold.holdMax = func(*plane.Deployment) time.Duration { return 150 * time.Millisecond }
 	p.SetWakeDemand(func(uint) {})
 	start := time.Now()
 	resp := postChat(t, front, key)
@@ -211,11 +212,11 @@ func TestAHeldRequestWaitsForTheDeploymentsHoldMaxSec(t *testing.T) {
 		t.Fatalf("held for %v, want the 1 s hold_max_sec", waited)
 	}
 	dep, _ := st.GetDeployment(depID)
-	if got := p.hold.holdMax(dep); got != time.Second {
+	if got := p.hold.holdMax(testPlaneDeployment(dep)); got != time.Second {
 		t.Fatalf("holdMax = %v", got)
 	}
 	// A deployment with no hold stated is held for the default.
-	if got := p.hold.holdMax(&store.Deployment{}); got != yieldpolicy.DefaultHoldMax {
+	if got := p.hold.holdMax(&plane.Deployment{}); got != yieldpolicy.DefaultHoldMax {
 		t.Fatalf("default holdMax = %v", got)
 	}
 }

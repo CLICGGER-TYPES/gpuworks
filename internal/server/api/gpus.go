@@ -160,7 +160,7 @@ func (a *apiHandlers) buildGPUInventory() (*gpuInventoryCache, error) {
 		if allocations == nil {
 			allocations = map[int]planning.GPUAllocation{}
 		}
-		partitionReports := partitioncap.Decode(node)
+		partitionReports := partitioncap.Decode(planning.PartitionNode(node))
 		gpuByIndex := map[int]store.GPU{}
 		// Every card the node has, not only the ones it may use. A card
 		// lent to a virtual machine or held by another driver is hardware
@@ -260,7 +260,7 @@ func physicalGPU(node *store.Node, partitionReports partitioncap.Reports, gpu *s
 		ArchFamily: arch.Family, ArchID: arch.ID, ComputeCapability: gpu.ComputeCapability,
 		MemoryCapacityKnown: gpuMemoryCapacityKnown(gpu.MemoryTotal),
 		MemoryTotalBytes:    gpu.MemoryTotal, PowerLimitWatts: gpu.PowerLimitWatts, PCIeBDF: gpu.PCIeBDF,
-		NUMANode: gpu.NUMANode, PartitionCapabilities: partitionReports.ForGPU(gpu),
+		NUMANode: gpu.NUMANode, PartitionCapabilities: partitionReports.ForGPU(planning.PartitionGPU(gpu)),
 		Ownership: gpu.Ownership, ForeignProcesses: gpu.ForeignUse(),
 		SchedulingStopped: gpu.SchedulingStopped, SchedulingAllowed: gpu.SchedulingAllowedAt != nil,
 		SchedulingActions: node.CardSchedulingActions(*gpu),

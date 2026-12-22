@@ -10,3 +10,8 @@ package messages
 // (docs/adr/0137-membership-and-cluster-generation.md). The generations are
 // decimal strings.
 const ErrorClusterDataSuperseded = "CLUSTER_DATA_SUPERSEDED"
+
+const (
+	ErrorClusterUnavailable = "CLUSTER_UNAVAILABLE"
+	ErrorClusterClockSkew   = "CLUSTER_CLOCK_SKEW"
+)

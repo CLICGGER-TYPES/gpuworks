@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"log/slog"
 	"net"
 	"net/http"
@@ -38,8 +39,8 @@ type enrollmentServer struct {
 	activeTLS        atomic.Pointer[tls.Config]
 	log              *slog.Logger
 	run              *enrollmentServerRun
-	materialReceiver *materialReceiver
-	materialRequests *materialRequestTracker
+	materialReceiver *materials.Receiver
+	materialRequests *materials.RequestTracker
 }
 
 type enrollmentServerRun struct {
@@ -105,7 +106,7 @@ func newEnrollmentServer(addr string, handler http.Handler, config *tls.Config, 
 // replaceClosedHandler swaps the base router, TLS configuration (via
 // GetConfigForClient), and material receiver onto this running listener
 // without closing or reopening the socket (ADR 0109 decision 19).
-func (s *enrollmentServer) replaceClosedHandler(prepared *enrollmentServer) (*materialReceiver, error) {
+func (s *enrollmentServer) replaceClosedHandler(prepared *enrollmentServer) (*materials.Receiver, error) {
 	if s == nil || prepared == nil || s == prepared {
 		return nil, errors.New("closed enrollment replacement requires distinct servers")
 	}
@@ -238,7 +239,7 @@ func (s *enrollmentServer) Start(ctx context.Context) error {
 		}
 	}
 	if s.materialRequests != nil {
-		if err := s.materialRequests.reopen(); err != nil {
+		if err := s.materialRequests.Reopen(); err != nil {
 			return err
 		}
 	}
@@ -321,19 +322,19 @@ func (s *enrollmentServer) Close(ctx context.Context) error {
 	run := s.run
 	requests := s.materialRequests
 	if requests != nil {
-		requests.closeAdmissions()
+		requests.CloseAdmissions()
 	}
 	s.mu.Unlock()
 	var err error
 	if run == nil {
 		if requests != nil {
-			return requests.wait(ctx)
+			return requests.Wait(ctx)
 		}
 		return nil
 	}
 	err = run.close(ctx)
 	if requests != nil {
-		waitErr := requests.wait(ctx)
+		waitErr := requests.Wait(ctx)
 		if waitErr == nil && ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
 			select {
 			case <-run.done:

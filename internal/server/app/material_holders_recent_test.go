@@ -28,8 +28,8 @@ import (
 //	go test -tags dqlite,linux -count=1 -run TestMaterialHoldersServeASupersededManifestUntilTheNextCleanup ./internal/server/app
 func TestMaterialHoldersServeASupersededManifestUntilTheNextCleanup(t *testing.T) {
 	f := newHolderGateFixture(t)
-	h := f.receiver.holders
-	h.rememberWanted(materialWanted{})
+	h := f.receiver.Holders()
+	h.RememberWanted(materialWanted{})
 	clusterID := f.bundle.info.ClusterID
 	serves := func(digests ...string) *materialReadRefusal {
 		t.Helper()
@@ -37,7 +37,7 @@ func TestMaterialHoldersServeASupersededManifestUntilTheNextCleanup(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		return h.servable(f.invitedKey, h.publishedOf(clusterID, f.receiver.root, reader.Publications), digests)
+		return h.Servable(f.invitedKey, h.PublishedOf(clusterID, f.receiver.Root(), store.ManifestRecordsToModel(reader.Publications)), digests)
 	}
 	want := func(what string, refusal, wanted *materialReadRefusal) {
 		t.Helper()
@@ -47,7 +47,7 @@ func TestMaterialHoldersServeASupersededManifestUntilTheNextCleanup(t *testing.T
 	}
 	cleanup := func() {
 		t.Helper()
-		if _, err := h.copiesKept(t.Context(), f.st, clusterID, f.receiver.root); err != nil {
+		if _, err := h.CopiesKept(t.Context(), f.st.MaterialRepo(), clusterID, f.receiver.Root()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -71,15 +71,15 @@ func TestMaterialHoldersServeASupersededManifestUntilTheNextCleanup(t *testing.T
 	raw3, m3, id3 := f.republish(t, MaterialMemberIdentity, enrollmentDirectory+"/next.pem")
 	f.keep(t, m3, raw3)
 	f.point(t, m3, raw3)
-	h.rememberWanted(materialWanted{Items: []materialsync.Item{{Class: MaterialModelLogo, Key: id3, Path: "model-logos/" + id3 + ".png"}}})
+	h.RememberWanted(materialWanted{Items: []materialsync.Item{{Class: MaterialModelLogo, Key: id3, Path: "model-logos/" + id3 + ".png"}}})
 	want("M3's new identity, wanted", serves(id3), errMaterialReadForbidden)
-	if h.admitPushedHold(id3, time.Now()) {
+	if h.AdmitPushedHold(id3, time.Now()) {
 		t.Fatal("a hold of M3's identity was taken after a request read M3")
 	}
-	if h.admitPushedHold(f.master, time.Now()) {
+	if h.AdmitPushedHold(f.master, time.Now()) {
 		t.Fatal("a hold of the master key was taken after the cleanup read it")
 	}
-	h.rememberWanted(materialWanted{})
+	h.RememberWanted(materialWanted{})
 
 	// M4's copy is bad when the first request reads M4: its override is
 	// not served, and the miss is not read again while the copy stays the
@@ -87,7 +87,7 @@ func TestMaterialHoldersServeASupersededManifestUntilTheNextCleanup(t *testing.T
 	// again.
 	raw4, m4, o4 := f.republish(t, MaterialAgentOverride, "dl/override-agent-4")
 	f.point(t, m4, raw4)
-	copy4 := filepath.Join(f.receiver.root, m4[:2], m4)
+	copy4 := filepath.Join(f.receiver.Root(), m4[:2], m4)
 	if err := os.MkdirAll(filepath.Dir(copy4), 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/engines"
 	"gpuworks.ai/gpuworks/internal/inferencemetrics"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/tracecontext"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
 )
@@ -33,7 +33,7 @@ func injectsUsage(engine string) bool {
 // prompt_tokens_details only when something was cached. vLLM with
 // --enable-prompt-tokens-details writes cached_tokens: 0, so it needs no
 // such reading.
-func cacheReportOmitsZero(dep *store.Deployment) bool {
+func cacheReportOmitsZero(dep *plane.Deployment) bool {
 	if dep == nil || !strings.EqualFold(strings.TrimSpace(dep.Engine), engines.SGLang) {
 		return false
 	}

@@ -217,7 +217,7 @@ func TestDigestAdmissionTakesTheRecentManifests(t *testing.T) {
 	old := d.publication(11, []materialBatchItem{item(v1)}, time.Now())
 	current := d.publication(11, []materialBatchItem{item(v2)}, time.Now())
 	holders := &materialHolders{}
-	holders.noteRecent([]store.MaterialManifestRecord{old})
+	holders.NoteRecent(store.ManifestRecordsToModel([]store.MaterialManifestRecord{old}))
 	reader := &scriptedReader{answers: [][]store.MaterialManifestRecord{{current}}}
 	if err := admitMaterialDigests(t.Context(), reader, holders, cache, d.clusterID); err != nil {
 		t.Fatal(err)
@@ -225,9 +225,7 @@ func TestDigestAdmissionTakesTheRecentManifests(t *testing.T) {
 	if !cache.Admitted(copyKey(item(v1).Digest)) || !cache.Admitted(copyKey(item(v2).Digest)) {
 		t.Fatal("the recent manifest's entries were not admitted")
 	}
-	holders.mu.Lock()
-	recent := len(holders.recent[11])
-	holders.mu.Unlock()
+	recent := holders.RecentCountFor(11)
 	if recent != 1 {
 		t.Fatalf("the admission read took %d manifests as recent, want the 1 a request did", recent)
 	}
