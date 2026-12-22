@@ -335,30 +335,6 @@ func (s *Service) selectTemplateComponents(selection *templateSelection, spec st
 	return nil
 }
 
-func EffectiveTemplateAPIContract(model store.InferenceModel, spec store.InferenceSpecRow) (json.RawMessage, error) {
-	_ = model
-	var explicit *inferenceapi.Contract
-	if raw := strings.TrimSpace(spec.APIContract); raw != "" && raw != "null" {
-		var contract inferenceapi.Contract
-		if err := json.Unmarshal([]byte(raw), &contract); err != nil {
-			return nil, err
-		}
-		explicit = &contract
-	}
-	// A spec with no declared operations intentionally
-	// has no Playground/API operation until the user edits the model config.
-	contract := inferenceapi.Contract{HealthEndpoint: "/health", Operations: []inferenceapi.Operation{}}
-	if explicit != nil {
-		var err error
-		contract, err = inferenceapi.NormalizeContract(*explicit)
-		if err != nil {
-			return nil, err
-		}
-	}
-	encoded, err := json.Marshal(contract)
-	return json.RawMessage(encoded), err
-}
-
 func (s *Service) selectWeightSource(spec store.InferenceSpecRow, nodeID uint, pinned []uint) (weightSource, error) {
 	sources, err := inferencecatalog.DecodeWeightSources(spec.WeightSources)
 	if err != nil {

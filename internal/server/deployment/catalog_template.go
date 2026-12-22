@@ -77,7 +77,7 @@ func (s *Service) TemplateSource(id uint, includeEnv []string) (templateexport.S
 			return templateexport.Source{}, err
 		}
 		if rank.instance.UUID == instance.UUID {
-			if err := captureServingLaunch(&in, desired.ResolvedLaunch, unset, model); err != nil {
+			if err := captureServingLaunch(&in, desired.ResolvedLaunch, unset, model, &selection); err != nil {
 				return templateexport.Source{}, err
 			}
 		}

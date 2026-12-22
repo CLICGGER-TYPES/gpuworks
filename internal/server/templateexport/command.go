@@ -220,13 +220,14 @@ func platformEnvSet(spec inferencecatalog.InferenceSpec, in Input) []string {
 // Any other answer is the source resolver's own, so the variables and memory
 // contract the deployment ran with stay what they were.
 func pinCards(source *inferencecatalog.Placement, count int) (*inferencecatalog.Placement, error) {
-	resolver := ""
+	placement := inferencecatalog.Placement{Language: "starlark"}
 	if source != nil {
-		resolver = source.Resolver
+		placement = *source
 	}
-	pinned, err := placementeval.PinCount(resolver, count, fmt.Sprintf("the manual command was tested on exactly %d card(s) of one node", count))
+	pinned, err := placementeval.PinCount(placement.Resolver, count, fmt.Sprintf("the manual command was tested on exactly %d card(s) of one node", count))
 	if err != nil {
 		return nil, Unavailable(ReasonCommandNotImportable, nil)
 	}
-	return &inferencecatalog.Placement{Language: "starlark", Resolver: pinned}, nil
+	placement.Resolver = pinned
+	return &placement, nil
 }

@@ -103,6 +103,8 @@ type ResolveLaunchInput struct {
 	// memlock_unlimited: the container starts with --ulimit memlock=-1:-1
 	// unless the deployment's own docker args state a memlock ulimit.
 	TemplateMemlockUnlimited bool
+	// TemplateDockerBridge keeps the workload off the host network.
+	TemplateDockerBridge bool
 	// TemplateDockerArgs is the selected template spec's own docker_args: a
 	// template layer applied before the deployment's own docker args and the
 	// platform's (compute network, memlock), the same position shm_bytes and
@@ -136,6 +138,9 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	if input.Engine == nil {
 		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: engine is required")
 	}
+	if err := validateLaunchNetwork(input); err != nil {
+		return ResolvedLaunch{}, nil, err
+	}
 	overrides := input.ContainerOverrides
 	command, err := ResolveEffectiveCommand(overrides, input.Entrypoint)
 	if err != nil {
@@ -160,6 +165,9 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 		if err := requireTemplateVariables(input.Engine, params.TemplateArgs, entrypoint, preStartArgv, []string{preStartScript}, envValues(params.TemplateEnv)); err != nil {
 			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
 		}
+	}
+	if input.TemplateDockerBridge && params.Host == "" {
+		params.Host = "0.0.0.0"
 	}
 	variables := launchVariables(input.Engine, params, modelMount, input.PlacementVariables, input.AllowUnresolved)
 	expand := func(values []string) ([]string, error) {

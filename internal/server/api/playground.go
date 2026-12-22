@@ -46,12 +46,17 @@ func (a *apiHandlers) playgroundModels(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
+		var unsupportedStreamOptions []string
+		if hasChat && !rollout.ContinuousUsageStats {
+			unsupportedStreamOptions = []string{playgroundContinuousUsageOption}
+		}
 		catalog.Models = append(catalog.Models, dto.PlaygroundModel{
 			ID: dep.ServedName, Label: dep.ServedName, Operations: playgroundOperations(contract, dep.ServedName),
 			InputModalities: rollout.InputModalities, ContextLength: model.ContextLength,
 			Sleeping: sleeping, WakesOnRequest: sleeping && planning.RequestWakes(dep, rollout.Instances), DeploymentID: dep.ID, TemplateID: dep.TemplateID, TemplateSpecSource: dep.TemplateSpecSource, TemplateSpecName: dep.TemplateSpecName, PublicDataPlane: true,
 			RequestPriority: true, PriorityScheduling: dep.PriorityScheduling,
-			ExtraParameterPresets: playgroundPresets(playgroundThinkingSwitchFor(dep.Engine, dep.ServedName, model, hasChat)),
+			UnsupportedStreamOptions: unsupportedStreamOptions,
+			ExtraParameterPresets:    playgroundPresets(playgroundThinkingSwitchFor(dep.Engine, dep.ServedName, model, hasChat)),
 		})
 	}
 

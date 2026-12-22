@@ -250,6 +250,7 @@
     "DOCKER_ARG_USE_MOUNT_FIELD": "{{arg}} cannot be set in Docker arguments. Add the directory in the Mounts rows instead.",
     "DOCKER_ARG_USE_ENTRYPOINT_FIELD": "{{arg}} cannot be set in Docker arguments. Use the entrypoint override instead.",
     "DOCKER_ARG_USE_RESOURCE_FIELD": "{{arg}} cannot be set in Docker arguments. CPU and memory limits are set in the deployment's or the template's limit fields.",
+    "TEMPLATE_DOCKER_BRIDGE_UNSUPPORTED": "This template requires single-node Docker bridge networking.",
     "SHM_SIZE_WITH_HOST_IPC": "A shared memory size has no effect with {{arg}}: the container uses the host's /dev/shm. Clear the size or remove {{arg}}.",
     "DATA_PARALLEL_GPU_COUNT": "Data parallel {{dp}} × tensor parallel {{tp}} × pipeline parallel {{pp}} needs {{required}} GPUs, but the deployment is assigned {{assigned}}. Set {{flag}} to 1, or make the product equal {{assigned}}.",
     "DATA_PARALLEL_ATTENTION_DIVISOR": "With --enable-dp-attention the data parallel replicas share the tensor parallel GPUs, so data parallel {{dp}} must divide tensor parallel {{tp}}. Set {{flag}} to a divisor of {{tp}}.",

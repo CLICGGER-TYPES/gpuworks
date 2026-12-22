@@ -54,7 +54,8 @@ type PlaygroundModel struct {
 	// deployment. Which chat-template field stops thinking depends on the
 	// model family and the engine, so the server resolves it here instead of
 	// letting the page hard-code a family.
-	ExtraParameterPresets []PlaygroundExtraPreset `json:"extra_parameter_presets"`
+	ExtraParameterPresets    []PlaygroundExtraPreset `json:"extra_parameter_presets"`
+	UnsupportedStreamOptions []string                `json:"unsupported_stream_options,omitempty"`
 }
 
 // PlaygroundOperation is the resolved catalog operation plus the code-owned

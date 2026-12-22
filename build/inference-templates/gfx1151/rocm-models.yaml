@@ -1,0 +1,142 @@
+models:
+- model_id: qwen/qwen3.8-27b
+  source: user
+  display_title: Qwen3.8-27B
+  specs:
+  - &bf16
+    name: bf16-vllm-034-gfx1151
+    display_name_en: gfx1151 · vLLM 0.34 · BF16 (experimental)
+    display_name_zh_cn: gfx1151 · vLLM 0.34 · BF16（实验）
+    engine: vllm
+    scenario: throughput
+    image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:rocm10.0-gfx1151-vllm0.34.0-r1@sha256:42bb6569fd669e386f7732d930137d2eb6136b26fa3d08fc7f38823f4116eac7
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: Qwen/Qwen3.8-27B
+          revision: 1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0
+    weight_bytes: 55586114863
+    runtime_weight_bytes: 55563006776
+    gpus: {vendor: amd, arch_id: gfx1151}
+    args: [--dtype, bfloat16, --reasoning-parser, qwen3]
+    start_timeout_sec: 1800
+    placement:
+      language: starlark
+      resolver: |
+        def resolve(gpu):
+            if gpu.nnodes != 1 or gpu.count != 1:
+                return reject("This profile requires one gfx1151 GPU on one node")
+            return accept(gpu_memory_mib_per_device=65536)
+    api:
+      health_endpoint: /health
+      operations:
+      - {type: openai.chat, endpoint: /v1/chat/completions, mode: stream}
+  - <<: *bf16
+    name: bf16-sglang-rocm724-gfx1151
+    display_name_en: gfx1151 · SGLang 0.5.24.dev2437 · BF16 (experimental)
+    display_name_zh_cn: gfx1151 · SGLang 0.5.24.dev2437 · BF16（实验）
+    engine: sglang
+    image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:rocm7.2.4-gfx1151-sglang0.5.24.dev2437-r2@sha256:e57a0dd0ed71f0f190e555f7f2ed28ae77f418569c52a900d2a5fd5cb4922106
+    args: [--dtype, bfloat16, --attention-backend, triton, --reasoning-parser, qwen3]
+    env: {SGLANG_USE_AITER: "0"}
+- model_id: jcbtc/inkling-2-mini-ciru-halo-agent-gfx1151
+  source: user
+  display_title: Inkling-2-Mini (CIRU vLLM)
+  input_modalities: [text, image]
+  specs:
+  - name: ciru-vllm-034-inkling-gfx1151
+    display_name_en: gfx1151 · CIRU vLLM · Inkling (experimental)
+    display_name_zh_cn: gfx1151 · CIRU vLLM · Inkling（实验）
+    scenario: throughput
+    engine: callable
+    image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:b1d64b3b09123209003661748d3940f82b3e3c5772403e8ebf35bd74c8adabf5
+    weights:
+      quantization: CIRU fitted experts
+      sources:
+      - huggingface:
+          repo_id: jcbtc/Inkling-2-Mini-CIRU-Halo-Agent-gfx1151
+          revision: b1a5c2d6502f819100c840731964ee66a7f1d4a4
+    weight_bytes: 22509033933
+    runtime_weight_bytes: 22460827112
+    gpus: {vendor: amd, arch_id: gfx1151}
+    entrypoint: [/opt/ciru/serve.sh]
+    args:
+    - --model
+    - ${GPUWORKS_MODEL_PATH}
+    - --served-model-name
+    - ${GPUWORKS_SERVED_MODEL_NAME}
+    - --host
+    - ${GPUWORKS_API_HOST}
+    - --port
+    - ${GPUWORKS_API_PORT}
+    - --tools
+    start_timeout_sec: 1800
+    placement:
+      language: starlark
+      resolver: |
+        def resolve(gpu):
+            if gpu.count != 1 or gpu.nnodes != 1:
+                return reject("The CIRU runtime requires a single gfx1151 GPU")
+            # Includes the launcher's default 52 GiB KV allocation.
+            return accept(gpu_memory_mib_per_device=90112)
+    api:
+      chat_continuous_usage_stats: true
+      health_endpoint: /health
+      operations:
+      - {type: openai.chat, endpoint: /v1/chat/completions, mode: stream}
+- model_id: turboderp/qwen3.8-flash-next-exl3
+  source: user
+  display_title: Qwen3.8-Flash-Next (Crucible EXL3)
+  parameter_count: 125B MoE
+  architecture: Qwen4ExpForConditionalGeneration
+  input_modalities: [text]
+  context_length: 262144
+  specs:
+  - name: exl3-crucible-0.39.0-gfx1151
+    display_name_zh_cn: gfx1151 · Crucible 0.39.0 · EXL3（实验）
+    display_name_en: gfx1151 · Crucible 0.39.0 · EXL3 (experimental)
+    scenario: balanced
+    engine: callable
+    image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:8010ebbf9540be29dcdf1021784a6dd5528c3619f8fb959f90e964d5509afcdc
+    weights:
+      quantization: EXL3 4.05 bpw h6 ng6
+      sources:
+      - huggingface:
+          repo_id: turboderp/Qwen3.8-Flash-Next-exl3
+          revision: 55a732e0c4c3d4614bc42b68493bb930d9b02c0a
+    weight_bytes: 107463600896
+    gpus: {vendor: amd, arch_id: gfx1151}
+    entrypoint: [/opt/crucible/.venv/bin/python, -m, server]
+    args:
+    - ${GPUWORKS_MODEL_PATH}
+    - --host
+    - ${GPUWORKS_API_HOST}
+    - --port
+    - ${GPUWORKS_API_PORT}
+    - --model-id
+    - ${GPUWORKS_SERVED_MODEL_NAME}
+    - --streams
+    - "2"
+    - --ctx
+    - "16384"
+    - --conversation-cache-mib
+    - "4096"
+    - --host-reserve-mib
+    - "11264"
+    env:
+      CRUCIBLE_PLE_HOST: "1"
+      CRUCIBLE_CONTAINER_OPEN_BIND: "0"
+    start_timeout_sec: 1800
+    placement:
+      language: starlark
+      resolver: |
+        def resolve(gpu):
+            if gpu.count != 1 or gpu.nnodes != 1:
+                return reject("Crucible requires one AMD GPU on one node")
+            return accept(gpu_memory_mib_per_device=98304)
+    api:
+      chat_continuous_usage_stats: false
+      health_endpoint: /health
+      operations:
+      - {type: openai.chat, endpoint: /v1/chat/completions, mode: stream}

@@ -223,7 +223,7 @@ func (s *Service) evaluateRankFallback(env evaluateRankEnv) bool {
 		PreStartArgv: selection.PreStartArgv, PreStartScript: selection.PreStartScript,
 		RuntimeAssets: selection.Assets, ComponentMounts: componentMounts, APIContract: selection.APIContract,
 		PlacementVariables: placementVariables, AllowUnresolved: allowUnresolvedPlacement,
-		ModelWeightBytes: modelWeightBytes, TemplateShmBytes: selection.shmBytes(), TemplateMemlockUnlimited: selection.memlockUnlimited(), TemplateDockerArgs: selection.dockerArgs(),
+		ModelWeightBytes: modelWeightBytes, TemplateShmBytes: selection.shmBytes(), TemplateMemlockUnlimited: selection.memlockUnlimited(), TemplateDockerArgs: selection.dockerArgs(), TemplateDockerBridge: selection.dockerBridge(),
 		TemplateDirs: selection.Dirs,
 	}, req.ContainerOverrides, selection.Components, modelMount)
 	if resolveErr != nil {

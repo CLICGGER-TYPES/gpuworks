@@ -17,7 +17,7 @@ AMD uses the shared Prober, DriverAwareInjector, and target-constraint interface
 
 The implementation admission scope is Linux amd64, Docker/nerdctl/runveil, and full-GPU deployment (single host or vLLM multi-node). Validate each image, model, and target device separately; passing one combination does not establish compatibility across AMD GPUs. Data parallelism takes the same path as on NVIDIA, and GPU-memory partitioning is the `amd-dgpu` backend; validate sleep and PD (`vllm-nixl-ucx`) per image and network; validate multi-node and pipeline parallelism per network and RCCL version. System RAM is not automatically schedulable GPU memory.
 
-UMA capacity probing is enabled only through the narrow AMD395 path constrained by explicit device facts: PCI device `0x1586`, KFD `gfx1151`, and a unique KFD node matching the DRM render minor and PCI domain/location. The single KFD public bank must be a system-memory heap whose capacity exactly matches the GTT total for the same DRM device. When these facts agree, GPUWorks reports that KFD/GTT pool capacity and uses GTT used for utilization; this is the pool the driver exposes to the GPU, not onboard VRAM, total host RAM, or current HIP free memory. Missing or conflicting AMD395 UMA facts report unknown capacity and degrade the card; a small dedicated carve-out is not treated as verified healthy capacity. Other AMD/APU devices are not classified as UMA from `local_mem_size=0` alone.
+For AMD395, GPUWorks reads UMA capacity from a unique KFD node matching the PCI location and DRM render minor. It requires PCI device `0x1586`, `gfx1151`, `local_mem_size=0`, and a single public memory bank. When the bank size equals the GTT total and exceeds the VRAM total, the agent reports GTT capacity and usage. With the tested 64 GiB carveout, HIP sees 64 GiB, the KFD bank matches the VRAM total and exceeds the positive GTT total, and the driver reports a nonzero `uma/carveout` level. The agent then reports VRAM capacity and usage. Missing or conflicting pool counters produce unknown capacity and degrade the card.
 
 The ROCm image recipes are in [build/runner-images/rocm](../../build/runner-images/rocm/README.md). The vLLM entry of the official runner matrix is published and listed in the built-in image catalog; the SGLang entry remains an unpublished `catalog: false` candidate. Component checks and a successful image pull do not prove GPU inference, model quality, or isolation; verify the image's gfx target, digest, and model revision first.
 
@@ -60,7 +60,7 @@ Software fixtures cover damaged fields, partial inventories, duplicate identitie
 
 <!-- translation-source-sha256: da6d180f2f6b57758a611b4e34b93c2a2f437129fbd32255bce5e3d014fc2116 # AMD Integration Structure and Hardware Validation -->
 
-<!-- translation-source-sha256: edff1c61bfc2d98ef6a3c26ab5faf0f74d5b3c7867733ce39a72c6d05d6b592b ## Responsibilities and support boundary -->
+<!-- translation-source-sha256: b9b47c8caff01b1187ff1f4aa766c54612371a184dd4df2e220f11f1862030f2 ## Responsibilities and support boundary -->
 
 <!-- translation-source-sha256: 52a0ae86c1c65e7a73af1e1623bea73c6f1466c271376c713afd5c625311d123 ## Host preparation and import -->
 

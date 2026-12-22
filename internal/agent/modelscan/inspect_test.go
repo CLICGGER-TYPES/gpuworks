@@ -2,6 +2,7 @@ package modelscan
 
 import (
 	"context"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"slices"
@@ -80,5 +81,36 @@ func TestInspectDirRefusesWhatItCannotInspect(t *testing.T) {
 	}
 	if _, err := InspectDir(context.Background(), dir, t.TempDir()); err == nil {
 		t.Fatal("a directory outside the storage root was inspected")
+	}
+}
+
+func TestInspectDirHalogenRequiresDownloadedTokenizer(t *testing.T) {
+	header := make([]byte, 128)
+	copy(header, "HGN1")
+	binary.LittleEndian.PutUint32(header[4:], 2)
+	binary.LittleEndian.PutUint64(header[32:], uint64(len(header)))
+	copy(header[40:], "inkling2-mini")
+	const tokenizer = "tokenizer/tokenizer.json"
+	const pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nsize 26178678\n"
+	dir := writeModelFiles(t, map[string]string{"inkling2-mini.hgn": string(header), tokenizer: pointer})
+	inspect := func() modelmetadata.DirInspection {
+		t.Helper()
+		result, err := InspectDir(context.Background(), "", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	result := inspect()
+	if result.Report.Recognized() || !slices.ContainsFunc(result.Findings, func(f modelmetadata.Finding) bool {
+		return f.Path == tokenizer && f.Check == "invalid_metadata"
+	}) {
+		t.Fatalf("pointer passed or lacked a tokenizer diagnostic: %+v", result)
+	}
+	if err := os.WriteFile(filepath.Join(dir, tokenizer), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := inspect(); !got.Report.Recognized() {
+		t.Fatalf("text-only directory after tokenizer download: %+v", got.Findings)
 	}
 }

@@ -352,6 +352,11 @@ func (s CatalogSelection) ValidatedImage() string {
 	return s.Image
 }
 
+// UsesValidatedImage reports whether image runs the adapter declared by the template.
+func (s CatalogSelection) UsesValidatedImage(image string) bool {
+	return pullref.SameAdapter(s.ValidatedImage(), image)
+}
+
 // PlacementResolver returns the placement resolver language the selection
 // declares, or an empty string when the row carries none.
 func (s CatalogSelection) PlacementResolver() string {
@@ -376,6 +381,14 @@ func (s CatalogSelection) ValidatePlacementNodes(nodes int) error {
 			map[string]any{"maximum": limit, "actual": nodes})
 	}
 	return nil
+}
+
+// DockerBridge reports whether the placement contract requests Docker bridge networking.
+func (s CatalogSelection) DockerBridge() bool {
+	var placement struct {
+		DockerBridge bool `json:"docker_bridge"`
+	}
+	return json.Unmarshal(s.Placement, &placement) == nil && placement.DockerBridge
 }
 
 // AcquisitionField returns one field of the acquisition record as it was

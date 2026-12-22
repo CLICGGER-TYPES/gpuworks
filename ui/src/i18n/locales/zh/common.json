@@ -250,6 +250,7 @@
     "DOCKER_ARG_USE_MOUNT_FIELD": "{{arg}} 不能写在 Docker 参数里，请在「挂载」中添加目录。",
     "DOCKER_ARG_USE_ENTRYPOINT_FIELD": "{{arg}} 不能写在 Docker 参数里，请使用入口覆盖。",
     "DOCKER_ARG_USE_RESOURCE_FIELD": "{{arg}} 不能写在 Docker 参数里。CPU 与内存上限在部署或模板的上限字段中设置。",
+    "TEMPLATE_DOCKER_BRIDGE_UNSUPPORTED": "此模板需要单节点 Docker 网桥网络。",
     "SHM_SIZE_WITH_HOST_IPC": "使用 {{arg}} 时容器共用宿主机的 /dev/shm，设置的共享内存大小不会生效。请清空大小或去掉 {{arg}}。",
     "DATA_PARALLEL_GPU_COUNT": "数据并行 {{dp}} × 张量并行 {{tp}} × 流水线并行 {{pp}} 共需 {{required}} 张 GPU，只分到 {{assigned}} 张。请把 {{flag}} 设为 1，或让乘积等于 {{assigned}}。",
     "DATA_PARALLEL_ATTENTION_DIVISOR": "开启 --enable-dp-attention 时各数据并行副本共用张量并行的 GPU，数据并行 {{dp}} 必须整除张量并行 {{tp}}。请把 {{flag}} 设为 {{tp}} 的约数。",

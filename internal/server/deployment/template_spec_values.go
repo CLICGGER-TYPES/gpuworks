@@ -1,5 +1,7 @@
 package deployment
 
+import "gpuworks.ai/gpuworks/internal/server/deploy"
+
 // The selected spec's own launch values, read where a launch input is built;
 // each is the zero value when the deployment has no template or the spec
 // states none.
@@ -33,4 +35,8 @@ func (s templateSelection) memlockUnlimited() bool {
 // or the spec states none.
 func (s templateSelection) dockerArgs() []string {
 	return s.DockerArgs
+}
+
+func (s templateSelection) dockerBridge() bool {
+	return (deploy.CatalogSelection{Placement: s.Placement}).DockerBridge()
 }

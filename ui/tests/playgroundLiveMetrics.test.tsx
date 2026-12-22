@@ -108,3 +108,19 @@ test("a conversation saved before stream options existed sends the defaults", as
   assert.deepEqual(bodies[0].messages, [{ role: "user", content: "earlier" }, { role: "assistant", content: "reply" }, { role: "user", content: "hi" }]);
   stream.end();
 });
+
+test("a callable deployment sends only its supported stream options", async () => {
+  const stream = controllableSSE();
+  const bodies = serveStreams([stream]);
+  const catalog = chatCatalog();
+  catalog.models[0].unsupported_stream_options = ["continuous_usage_stats"];
+  const user = await renderChat(catalog);
+  await user.click(screen.getByRole("button", { name: new RegExp(pane.parameters) }));
+  assert.equal(screen.queryByRole("checkbox", { name: /continuous_usage_stats/ }) === null, true);
+  await sendPrompt(user, "count");
+  await waitFor(() => assert.equal(bodies.length, 1));
+  assert.deepEqual(bodies[0].stream_options, { include_usage: true });
+  stream.push("ok");
+  stream.end();
+  await screen.findByRole("button", { name: pane.copyReply });
+});
