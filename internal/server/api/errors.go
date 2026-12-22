@@ -132,9 +132,9 @@ const (
 	ErrorServedNameInUse                        = messages.ErrorServedNameInUse
 	ErrorRestartStrategyInvalid                 = messages.ErrorRestartStrategyInvalid
 	ErrorReplicasTooFew                         = messages.ErrorReplicasTooFew
-	ErrorReplicasBodyShape                      = "REPLICAS_BODY_SHAPE"
+	ErrorReplicasBodyShape                      = messages.ErrorReplicasBodyShape
 	ErrorReplicasRemoveInvalid                  = messages.ErrorReplicasRemoveInvalid
-	ErrorReplicasChanged                        = "REPLICAS_CHANGED"
+	ErrorReplicasChanged                        = messages.ErrorReplicasChanged
 	ErrorReplicasRemoveTooMany                  = messages.ErrorReplicasRemoveTooMany
 	ErrorUnitUnknown                            = "UNIT_UNKNOWN"
 	ErrorUnitNotFailed                          = "UNIT_NOT_FAILED"
@@ -147,8 +147,8 @@ const (
 	ErrorSleepInvalidLevel                      = "SLEEP_INVALID_LEVEL"
 	ErrorSleepInvalidMode                       = "SLEEP_INVALID_MODE"
 	ErrorSleepInvalidWakeOnRequest              = "SLEEP_INVALID_WAKE_ON_REQUEST"
-	ErrorWakeInsufficientGPUMemory              = "WAKE_INSUFFICIENT_GPU_MEMORY"
-	ErrorWakeGPUHeldOutside                     = "WAKE_GPU_HELD_OUTSIDE"
+	ErrorWakeInsufficientGPUMemory              = messages.ErrorWakeInsufficientGPUMemory
+	ErrorWakeGPUHeldOutside                     = messages.ErrorWakeGPUHeldOutside
 	ErrorSleepHostMemoryInsufficient            = messages.ErrorSleepHostMemoryInsufficient
 	ErrorSleepHostBackingInsufficient           = messages.ErrorSleepHostBackingInsufficient
 	ErrorNodeReplacementInvalid                 = messages.ErrorNodeReplacementInvalid

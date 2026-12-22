@@ -14,7 +14,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
 	"gpuworks.ai/gpuworks/internal/server/messages"
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // The reducing writes are a closed list (ADR 0091): these routes and no
@@ -180,33 +179,6 @@ func TestServedAsReducingPutsTheBodyBack(t *testing.T) {
 	stop.Body = failingBody{strings.NewReader("")}
 	if _, ok := servedAsReducing(stop, "POST /api/v1/deployments/{id}/stop", refusal); !ok {
 		t.Fatal("a stop was refused")
-	}
-}
-
-// A single-node deployment shrinks only to a count below the one it wants
-// now and at least one; a multi-node deployment's scaling is never counted
-// as a shrink.
-func TestReplicasShrink(t *testing.T) {
-	count := func(n int) *int { return &n }
-	single := &store.Deployment{Replicas: 3, NNodes: 1}
-	for _, tc := range []struct {
-		dep    *store.Deployment
-		req    replicasRequest
-		shrink bool
-	}{
-		{single, replicasRequest{Replicas: count(2)}, true},
-		{single, replicasRequest{Replicas: count(1), Remove: []string{"a", "b"}}, true},
-		{single, replicasRequest{Replicas: count(3)}, false},
-		{single, replicasRequest{Replicas: count(4)}, false},
-		{single, replicasRequest{Replicas: count(0)}, false},
-		{single, replicasRequest{}, false},
-		{single, replicasRequest{Replicas: count(2), PlaceOn: []string{"n1"}}, false},
-		{&store.Deployment{Replicas: 0, NNodes: 1}, replicasRequest{Replicas: count(1)}, false},
-		{&store.Deployment{Replicas: 3, NNodes: 2}, replicasRequest{Replicas: count(1)}, false},
-	} {
-		if got := replicasShrink(tc.dep, tc.req); got != tc.shrink {
-			t.Errorf("%+v to %+v: shrink %t, want %t", *tc.dep, tc.req, got, tc.shrink)
-		}
 	}
 }
 

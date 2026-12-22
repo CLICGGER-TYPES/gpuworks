@@ -31,6 +31,14 @@ const (
 	// yet started its new leadership term and cleared wake sightings, so a
 	// sleep or yielding-wake order was refused before any write (503, retryable).
 	ErrorSleepTermNotReady = "SLEEP_TERM_NOT_READY"
+	// ErrorWakeInsufficientGPUMemory: the GPUs {gpu_indexes} on {node} cannot
+	// take a sleeping instance back, {shortfall_gib} GiB short; {held_by}
+	// says what keeps the memory and {refused} lists every refusal of the
+	// wake.
+	ErrorWakeInsufficientGPUMemory = "WAKE_INSUFFICIENT_GPU_MEMORY"
+	// ErrorWakeGPUHeldOutside: a process outside the platform holds the GPUs
+	// {gpu_indexes} on {node} a sleeping instance needs back.
+	ErrorWakeGPUHeldOutside = "WAKE_GPU_HELD_OUTSIDE"
 )
 
 // SleepRefusalFallback is the English wire text for a refused sleep order or
