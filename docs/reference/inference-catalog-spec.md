@@ -659,6 +659,16 @@ api:
 
 `request_defaults` 在试验场里按页面合并（[ADR 0015](../adr/0015-playground-request-composition.md)）：表单类页面把它固定合并进请求；对话页用它初始化参数面板，面板有的项勾选并填入，其余写进「额外参数」，用户可以改。它不改写直接调用 API 的请求，服务端默认采样写在引擎参数里（vLLM 用 `--override-generation-config`）。
 
+`openai.chat` 的 `user_turn_kwargs` 声明哪些 `chat_template_kwargs` 需要按用户轮次保留。`fields` 是具有字符串默认值的字段名，`list` 是请求中存放历史记录的参数名。Playground 从所选操作的默认值与本轮额外参数生成快照，每条实际发出的用户消息对应一条记录。旧会话缺少快照的轮次使用操作默认值。
+
+TranslateGemma 4B 和 27B 的 PPU 规格接受 `chat_template_kwargs.source_lang_code` 和 `target_lang_code`，缺省为英译西（`en`、`es`）。在 Playground 的额外参数 JSON 中修改这两个值即可切换本轮语言。直接调用聊天接口时，如需保留各轮语言，传入 `chat_template_kwargs.translation_languages`。例如先英译西、再英译法的两轮请求使用下列参数。
+
+```json
+{"chat_template_kwargs":{"translation_languages":[{"source_lang_code":"en","target_lang_code":"es"},{"source_lang_code":"en","target_lang_code":"fr"}]}}
+```
+
+数组按请求中 `user` 消息的顺序排列，每项必须包含两个字符串，长度必须与用户消息数相同。省略数组时，请求级语言参数适用于各轮。升级前创建的部署需要用更新的规格重新部署，以加载启动时生成的模板。Playground 和部署调用示例使用部署时所选规格的逐轮声明及对应默认值。同一份权重可以由多个规格部署，模型上自定义的操作和其他默认值继续生效。`user_turn_kwargs` 只能在规格的 `api.operations` 上声明。
+
 `max_reference_images` 只能用在 `openai.image.edit` 上，声明一次编辑最多接受几张参考图（正整数，缺省为 1；平台不设上限，按引擎实际支持的张数填写）。每张参考图都是 multipart 请求里的一个 `image` 部分，按上传顺序排列；试验场据此允许多选、显示顺序并限制张数。
 
 模板创建部署时，若部署所用的模型还没有自己的操作，模板声明的操作（以及模型级
