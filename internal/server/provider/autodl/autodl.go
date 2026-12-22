@@ -95,6 +95,16 @@ type apiInstance struct {
 	ReqGPUAmt   int    `json:"req_gpu_amount"`
 	RegionName  string `json:"region_name"`
 	RegionSign  string `json:"region_sign"`
+	ChargeType  string `json:"charge_type"` // billing method; "payg" is the only value the API reference shows
+}
+
+// chargeTypePayg is the charge_type of an instance billed by the hour.
+const chargeTypePayg = "payg"
+
+// paysHourlyRate reports whether the snapshot's payg_price is what the
+// instance pays. An answer that does not state charge_type counts as payg.
+func (in apiInstance) paysHourlyRate() bool {
+	return in.ChargeType == "" || in.ChargeType == chargeTypePayg
 }
 
 // listRequest is the list endpoint body.
@@ -126,6 +136,9 @@ func (d *Driver) ListInstances(ctx context.Context, creds provider.Credentials) 
 		if instance.Power == provider.PowerRunning {
 			if snapshot, snapshotErr := d.Snapshot(ctx, creds, in.UUID); snapshotErr == nil {
 				instance = mergeInstance(instance, snapshot.Instance)
+				if !in.paysHourlyRate() {
+					instance.PricePerHr = 0 // unknown: the API gives no subscription rate
+				}
 			}
 		}
 		out = append(out, instance)
