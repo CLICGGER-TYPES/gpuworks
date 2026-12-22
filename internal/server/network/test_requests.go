@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -146,7 +147,7 @@ func (t *Tests) Plan(req TestRequest) (TestPlan, error) {
 			map[string]any{"count": count, "minimum": minTestNodes, "maximum": maximum})
 	}
 	if CardTest(kind) {
-		card, err := PlanCardTest(kind, pattern, netplan.CardProtocol(tested.Type), st.rails(tested, plan.NodeUUIDs))
+		card, err := PlanCardTest(kind, pattern, netplan.CardProtocol(tested.Type), st.rails(tested, pattern, plan.NodeUUIDs))
 		var tooLong *CardTestTooLongError
 		if errors.As(err, &tooLong) {
 			return TestPlan{}, invalidTest(messages.ErrorNetworkTestTooLong, err.Error(),
@@ -291,12 +292,16 @@ func (t *Tests) selectNodes(plan *TestPlan, req TestRequest) error {
 	return nil
 }
 
-// rails lists, node by node in the given order, the rails each node uses on a
-// network.
-func (st State) rails(on netplan.Network, uuids []string) [][]netplan.Rail {
+// rails lists rails in execution order without changing the UUID order
+// stored for the selected scope.
+func (st State) rails(on netplan.Network, pattern string, uuids []string) [][]netplan.Rail {
 	byUUID := map[string]store.Node{}
 	for _, node := range st.Nodes {
 		byUUID[node.UUID] = node
+	}
+	if pattern == TestPatternRing {
+		uuids = slices.Clone(uuids)
+		OrderRing(uuids, byUUID)
 	}
 	hcas := map[uint][]string{}
 	for _, r := range st.Resolved {

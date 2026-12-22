@@ -290,6 +290,29 @@ func TestStartRecordsTheTest(t *testing.T) {
 	}
 }
 
+func TestPlanOrdersCardRingWithoutChangingStoredScope(t *testing.T) {
+	f := newTestsFake(4).withCards(t, 1)
+	for i, name := range []string{"a", "c", "b", "d"} {
+		f.state.Nodes[i].Name = name
+	}
+	// Only nodes 0 and 2 have rails. They are neighbours by name, not UUID.
+	f.state.Resolved = slices.DeleteFunc(f.state.Resolved, func(r netplan.Resolved) bool {
+		return r.Network.ID == cardNetwork && (r.NodeID == 2 || r.NodeID == 4)
+	})
+	tests := NewTests(f, f)
+	req := TestRequest{NetworkID: cardNetwork, Kind: TestCardMatrix, Pattern: TestPatternRing, Scope: TestScopeAll}
+	plan, err := tests.Plan(req)
+	if err != nil || plan.Card == nil || plan.Card.Probes != 1 {
+		t.Fatalf("ring plan = %+v %v, want one probe", plan.Card, err)
+	}
+	if _, err := tests.Start(req); err != nil {
+		t.Fatal(err)
+	}
+	if f.recorded == nil || f.recorded.Nodes != `["n0000","n0001","n0002","n0003"]` {
+		t.Fatalf("want scope in UUID order, recorded %+v", f.recorded)
+	}
+}
+
 func TestPlanBoundsTheNodes(t *testing.T) {
 	for _, tc := range []struct {
 		pattern string
@@ -342,7 +365,7 @@ func TestPlanSizesACardTestForItsProtocol(t *testing.T) {
 		}
 		// Rounds describe the schedule, not the number of usable targets.
 		on := netplan.Network{ID: cardNetwork, Type: networkType}
-		rails := f.state.rails(on, []string{testNode(0), testNode(1)})
+		rails := f.state.rails(on, TestPatternMesh, []string{testNode(0), testNode(1)})
 		card, err := PlanCardTest(TestCardMatrix, TestPatternMesh, netplan.CardProtocol(networkType), rails)
 		if err != nil || card.Rounds != rounds || card.Probes != 0 {
 			t.Fatalf("%s: size = %+v %v, want %d rounds and no probes", networkType, card, err, rounds)

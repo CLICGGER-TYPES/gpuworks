@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/netplan"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 func TestStoredTestRuns(t *testing.T) {
@@ -90,5 +91,18 @@ func TestUBMatrixMissingPins(t *testing.T) {
 		if err != nil || plan.Probes != 0 || plan.Rounds != 0 || plan.Seconds != 0 {
 			t.Errorf("%s: %+v, %v", kind, plan, err)
 		}
+	}
+}
+
+func TestOrderRingBreaksDisplayNameTiesByUUID(t *testing.T) {
+	nodes := map[string]store.Node{
+		"a": {UUID: "a", Name: "second"},
+		"b": {UUID: "b", Hostname: "first"},
+		"c": {UUID: "c", Name: "first"},
+	}
+	ids := []string{"a", "c", "b"}
+	OrderRing(ids, nodes)
+	if strings.Join(ids, ",") != "b,c,a" {
+		t.Fatalf("ring order = %v", ids)
 	}
 }

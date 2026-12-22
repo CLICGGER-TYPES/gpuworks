@@ -396,3 +396,43 @@ func TestDistributedDeployOnAscendNeedsAnAcceleratorNetwork(t *testing.T) {
 		t.Fatalf("a node without a usable card: %s %v", code, params)
 	}
 }
+
+// As in TestRingEndpointsRunInNameOrder, the controller runs a ring in
+// display-name order (0,2,1,3 here). Only nodes 0 and peer have any ports.
+func TestCardRingAdmissionFollowsDisplayName(t *testing.T) {
+	for _, kind := range []string{"card_ping", "card_matrix"} {
+		for _, peer := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/peer%d", kind, peer), func(t *testing.T) {
+				n := newNetworkAPI(t)
+				path := fillAcceleratorNetwork(t, n, 4, 1)
+				for i, name := range []string{"a", "c", "b", "d"} {
+					id := fmt.Sprintf("node-%03d", i)
+					if i != 0 && i != peer {
+						inv := &proto.NetInventory{Management: &proto.ManagementAddress{Interface: "br0", IP: fmt.Sprintf("10.9.0.%d", i+1)}}
+						if err := n.store.UpdateNodeStatus(id, proto.NodeStatus{Network: inv}); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if _, err := n.store.RenameNode(id, name); err != nil {
+						t.Fatal(err)
+					}
+				}
+				body := fmt.Sprintf(`{"kind":%q,"pattern":"ring","scope":"all"}`, kind)
+				if peer == 1 {
+					for _, endpoint := range []string{path + "/estimate", path} {
+						n.expectCode(http.MethodPost, endpoint, body, http.StatusBadRequest, "NETWORK_TEST_NO_PROBES")
+					}
+					if _, err := n.store.LatestNetworkTestRun(1); !errors.Is(err, store.ErrNotFound) {
+						t.Fatalf("empty ring wrote history: %v", err)
+					}
+					return
+				}
+				plan := n.expect(n.admin, http.MethodPost, path+"/estimate", body, http.StatusOK)
+				if got := plan["card"].(map[string]any)["probes"]; got != float64(1) {
+					t.Fatalf("probes = %v, want 1", got)
+				}
+				n.expect(n.admin, http.MethodPost, path, body, http.StatusAccepted)
+			})
+		}
+	}
+}
