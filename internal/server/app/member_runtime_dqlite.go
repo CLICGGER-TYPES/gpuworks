@@ -98,7 +98,7 @@ type memberRuntime struct {
 	// none.
 	gate *businessHandlerGate
 	// eligibility returns the closed member's current material eligibility
-	// owner, used by managementClosure and materials.HolderClosure (ADR 0109
+	// owner, used by managementClosure and materialHolderClosure (ADR 0109
 	// decision 19).
 	eligibility func() *materials.Eligibility
 	// stopping: the member's process stops (markServerStopping), so the

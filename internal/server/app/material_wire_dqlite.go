@@ -132,10 +132,6 @@ func (a *App) currentProofRenewals() *materials.ProofRenewalHealth {
 	return a.matSvc().CurrentProofRenewals()
 }
 
-func (a *App) currentMaterialReplicas() *materials.ReplicaHealth {
-	return a.matSvc().CurrentReplicas()
-}
-
 func (a *App) materialDigestsAnswer() *dto.MemberMaterialDigests {
 	return a.matSvc().DigestsAnswer()
 }
@@ -179,30 +175,6 @@ func (a *App) observeOwnCanonicalReplica(issue *materials.OwnCanonicalReplicaIss
 	a.matSvc().ObserveOwnCanonicalReplica(issue)
 }
 
-func (a *App) holdOwnMaterialCopy(digest string) {
-	a.matSvc().HoldOwnCopy(digest)
-}
-
 func (a *App) openMaterialHolders(ctx context.Context, bundle *enrollmentBundle, self uint64) error {
 	return a.matSvc().OpenHolders(ctx, bundle.materialBundle(), self)
-}
-
-func (a *App) completeMaterialsLogged(ctx context.Context, bundle *enrollmentBundle, self uint64) {
-	a.matSvc().CompleteMaterialsLogged(ctx, bundle.materialBundle(), self)
-}
-
-func (a *App) takeOverBatchFiles(ctx context.Context, bundle *enrollmentBundle) {
-	a.matSvc().TakeOverBatchFiles(ctx, bundle.materialBundle())
-}
-
-func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected materialmodel.ClusterIdentity, grant materialmodel.ClusterMembershipGrant, installedDigest string, sameMembers, forceInstall bool, carried materials.Veto) error {
-	return a.matSvc().ReplicateCycle(ctx, bundle.materialBundle(), sourceID, sourceKey, expected, grant, installedDigest, sameMembers, forceInstall, carried)
-}
-
-func (a *App) materialReplicationPassFailed(err error) {
-	a.matSvc().ReplicationPassFailed(err)
-}
-
-func (a *App) materialReplicationPassCompleted() {
-	a.matSvc().ReplicationPassCompleted()
 }

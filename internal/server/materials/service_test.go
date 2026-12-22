@@ -4,12 +4,14 @@ package materials
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
 	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
 )
@@ -58,7 +60,13 @@ func TestMaterialWorkWithoutAStoreIsRefused(t *testing.T) {
 		return Host{DataDir: t.TempDir(), Repo: func() materialmodel.Repo { return nil }}
 	})
 	ctx := context.Background()
-	h := ClusterMaterialHolder{S: &s, Bundle: &Bundle{}}
+	// The bundle has a certificate and a trust, so the missing store is the
+	// only reason to refuse.
+	bundle := &Bundle{
+		Trust:     &identity.Trust{},
+		Presented: func() (tls.Certificate, bool) { return tls.Certificate{}, true },
+	}
+	h := ClusterMaterialHolder{S: &s, Bundle: bundle}
 	for name, call := range map[string]func() error{
 		"hold":          func() error { return h.Hold(ctx, digest, "missing", 1) },
 		"fetch":         func() error { return h.Fetch(ctx, digest, 1, "missing") },
