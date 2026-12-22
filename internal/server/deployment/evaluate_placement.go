@@ -271,7 +271,7 @@ func (r *evaluateState) placeAutomatically() bool {
 		anyCards := r.placement
 		anyCards.GPUIndexes = nil // each node's scheduler picks its cards
 		mount, components := previewComponentMounts(r.s.d.Store, r.selection.Components, nil)
-		r.poolFits = r.s.markNeverFitting(r.ctx, r.resp.EligibleNodes, r.fleet, r.s.poolLaunch(&candidateReq, r.eng, r.model, admissionSelection, anyCards, r.quick, r.launch.UserResidual, r.servedName, mount, components, requestOverrides))
+		r.poolFits = r.s.markNeverFitting(r.ctx, !IsAutomaticPlacement(r.req) && r.placement.PD == nil, r.resp.EligibleNodes, r.fleet, r.s.poolLaunch(&candidateReq, r.eng, r.model, admissionSelection, anyCards, r.quick, r.launch.UserResidual, r.servedName, mount, components, requestOverrides))
 	}
 	return true
 }

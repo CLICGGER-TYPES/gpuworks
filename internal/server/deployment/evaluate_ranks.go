@@ -13,6 +13,25 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
+func evaluateBreakdown(out *planning.Output) *dto.EvaluateBreakdown {
+	return &dto.EvaluateBreakdown{
+		Breakdown:      out.Breakdown,
+		HideFitSummary: out.ManualStartupWarning() != nil,
+	}
+}
+
+// collectRankOutput keeps the first over-budget rank visible in the shared
+// VRAM panel even when the first command belongs to a rank that fits.
+func collectRankOutput(resp *dto.EvaluateResponse, out *planning.Output) {
+	resp.Warnings = append(resp.Warnings, out.Warnings...)
+	if resp.Breakdown != nil && resp.Breakdown.HideFitSummary {
+		return
+	}
+	if breakdown := evaluateBreakdown(out); breakdown.HideFitSummary {
+		resp.Breakdown = breakdown
+	}
+}
+
 // evaluateRankEnv is everything the per-rank preview needs that the evaluation
 // has already worked out. It exists so the rank loop reads as one step of the
 // evaluation rather than as the evaluation.
@@ -104,7 +123,7 @@ func (s *Service) evaluateRanks(env evaluateRankEnv) bool {
 		resp.Warnings = append(resp.Warnings, deploy.PreviewImageWarnings(eng, res, rankImage, s.d.Store.ImageOmniSupport)...)
 		draftInputs = append(draftInputs, plan.LaunchInput)
 		resp.Warnings = append(resp.Warnings, plan.Warnings...)
-		resp.Warnings = append(resp.Warnings, plan.Output.Warnings...)
+		collectRankOutput(resp, &plan.Output)
 		if dynamicTPPreview {
 			// No GPU has been chosen yet: the engine builder's single-GPU
 			// default is a placeholder, and the rank that validates the

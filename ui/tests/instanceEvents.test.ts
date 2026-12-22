@@ -336,3 +336,20 @@ test("a broken log collection on the timeline reads as the live log's reason doe
     assert.ok(text.includes("docker") && text.includes("3") && !text.includes("LOG_FOLLOW_BROKEN"), text);
   }
 });
+
+test("the manual admission event names both the estimate and the scheduler budget", async () => {
+  const code = "PLANNING_MANUAL_GPU_STARTUP";
+  assert.ok(lifecycleEventCodes.includes(code));
+  const event = {
+    kind: "schedule", code, params: { required_gib: "38.0", available_gib: "28.8", rank: 0, node: "worker-a" },
+    created_at: "2026-12-21T00:00:00Z",
+  };
+  for (const lang of ["en", "zh"]) {
+    const i18n = createInstance();
+    const deployments = JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/${lang}/deployments.json`, import.meta.url), "utf8"));
+    await i18n.init({ lng: lang, resources: { [lang]: { deployments } } });
+    const text = instanceEventText(i18n.getFixedT(lang, "deployments") as never, tCommon, event);
+    assert.match(text, /38\.0 GiB.*28\.8 GiB/);
+    assert.match(text, lang === "en" ? /selected GPUs/ : /手动选卡/);
+  }
+});

@@ -105,7 +105,7 @@ func TestTenantEvaluateViewWritesAddressesAsVariables(t *testing.T) {
 		`,"env":{"VLLM_HOST_IP":"${GPUWORKS_NODE_ADDR}"}}]` +
 		`,"pool_partition_capability":{"backend":"hami","display_name":"HAMi","vendor":"nvidia","maturity":"stable","status":"unavailable","reason_code":"PARTITION_RUNTIME_UNSUPPORTED"}` +
 		`,"candidates":[{"node_uuid":"n-1","node_name":"gpu-host-17","ok":true,"reason":{"code":"node_full","params":{"node":"gpu-host-17"}}},{"node_uuid":"n-2","node_name":"gpu-host-18","ok":false,"reason":{"code":"plan_failed","message":"the platform refused the request; its reason is not shown to this account"}},{"node_uuid":"n-3","node_name":"gpu-host-19","ok":false,"reason":{"code":"partition_unavailable","params":{"backend":"HAMi","node":"gpu-host-19","reason_code":"PARTITION_PROBE_FAILED"}}}]` +
-		`,"eligible_nodes":[{"uuid":"n-1","name":"gpu-host-17","eligible":false,"reasons":[{"code":"requirements_unmet","params":{"detail":"label pool=inference missing"}}]}]` +
+		`,"eligible_nodes":[{"selectable":false,"uuid":"n-1","name":"gpu-host-17","eligible":false,"reasons":[{"code":"requirements_unmet","params":{"detail":"label pool=inference missing"}}]}]` +
 		`,"gpu_candidates":{"node_uuid":"n-1","items":[{"index":0,"available":false,"reason":{"code":"gpu_busy","params":{"used_gib":12}}}]}` +
 		`,"preflight":{"ok":true,"checks":[{"id":"node_pair","status":"pass","code":"PREFLIGHT_PAIR_REACHABLE","params":{"source":"gpu-host-17","target":"gpu-host-18"}},{"id":"shared_network","status":"fail","code":"COMPUTE_NETWORK_MISMATCH","params":{"node":"gpu-host-18","other":"gpu-host-17"}}]}` +
 		`,"acquisition":{"providers":[{"key":"huggingface","label":"Hugging Face","reason":"","recommended":true}],"image":{"image":"example/vllm:test"}}` +

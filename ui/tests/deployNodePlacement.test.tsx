@@ -180,3 +180,24 @@ test("the listed nodes travel as the node requirement of an automatic draft only
   const multi = buildPayload({ model_id: 1, engine: "vllm", nnodes: 2, distributed_nodes: ["a", "b"], pool_nodes: ["a"] }).payload;
   assert.equal(multi.node_requirements, undefined);
 });
+
+test("manual node count and keyboard picker use the same selectable verdict", async () => {
+  const choices = [
+    { uuid: "a", eligible: false, selectable: true, manual_gpu_selection: true, manual_gpu_count: 4 },
+    { uuid: "b", eligible: false, selectable: false },
+    { uuid: "c", eligible: false, selectable: false },
+  ];
+  const form = await renderSection({ node_selection_mode: "manual", target_vendor: "nvidia" }, undefined, choices);
+  assert.ok(screen.getByText(i18n.t("workbench.node.poolMatches", { count: 1, total: 3 })));
+  const box = screen.getByPlaceholderText(node.placeholder);
+  const hint = i18n.t("placementReason.manualGPUSelection", { gpus: 4 });
+  const option = await findNodeOption(box, `a100-1 · 8 GPU · ${hint}`);
+  assert.notEqual(option.getAttribute("aria-disabled"), "true");
+  assert.equal(nodeOptions().filter((item) => item.getAttribute("aria-disabled") !== "true").length, 1);
+  const user = userEvent.setup({ document: dom.window.document });
+  box.focus();
+  if (!option.hasAttribute("data-highlighted")) await user.keyboard("{ArrowDown}");
+  await waitFor(() => assert.equal(box.getAttribute("aria-activedescendant"), option.id));
+  await user.keyboard("{Enter}");
+  await waitFor(() => assert.equal(form().getFieldValue("node_uuid"), "a"));
+});

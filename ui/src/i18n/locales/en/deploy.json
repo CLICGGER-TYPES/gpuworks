@@ -108,6 +108,8 @@
     "cloneSuccess": "Template cloned",
     "cloneFailed": "Failed to clone template: {{detail}}"
   },
+  "startupRank": "{{node}} · Rank {{rank}}",
+  "startupUnit": "Replica {{unit}}",
   "warning": {
     "VLLM_OMNI_MISSING": "The launch command uses --omni, but {{image}} does not include vLLM-Omni. Startup is expected to fail. Select an Omni-capable image.",
     "VLLM_OMNI_UNVERIFIED": "The launch command uses --omni. GPUWorks cannot confirm whether {{image}} includes vLLM-Omni. Check the image contents.",
@@ -142,6 +144,7 @@
     "PLANNING_ENGINE_UNAVAILABLE": "Configuration for inference engine {{engine}} is unavailable: {{detail}}. Select another engine.",
     "PLANNING_GPU_ARCH_CAUTION": "GPU architecture note: {{detail}}. Verify the selected precision and image version.",
     "PLANNING_MODEL_WEIGHT_UNKNOWN": "The model weight size is unknown, so the current VRAM estimate is incomplete. Refresh the model metadata and try again.",
+    "PLANNING_MANUAL_GPU_STARTUP": "Estimated startup memory is {{required_gib}} GiB per GPU, above the {{available_gib}} GiB budget. You can deploy on the selected GPUs, but the engine may run out of memory at startup.",
     "PLANNING_KV_BELOW_CONTEXT": "The estimated KV cache capacity is {{kv_tokens}} tokens, below the maximum context of {{max_model_len}}. Actual capacity depends on the attention architecture and inference engine, so the estimate may be inaccurate. You can lower the maximum context or continue with the current settings; the engine may fail to start.",
     "PLANNING_GPUS_CROSS_CPU": "GPUs {{pairs}} talk across CPUs (SYS), which slows multi-GPU parallelism. Pick cards on one NUMA node, or a node whose cards all sit under one CPU.",
     "IMAGE_PARTITION_PROFILE_UNBUILT": "Image CANN {{framework_version}} × {{arch}} is not in the built dGPU asset matrix; the probe only verifies the node execution path, the image itself may still be incompatible.",
@@ -267,6 +270,7 @@
     "tenant_disabled": "Waiting: the tenant is disabled. Replicas start once a platform administrator enables it, and nothing running is stopped."
   },
   "placementReason": {
+    "manualGPUSelection": "Select {{gpus}} manually · Low VRAM",
     "node_cordoned": "The node is cordoned. Resume scheduling on it or choose another node.",
     "ineligible": "The node does not satisfy this deployment's node requirements.",
     "node_offline": "The node is offline. Bring it online or select another node.",
@@ -657,6 +661,7 @@
       "incomplete": "Incomplete"
     },
     "segment": {
+      "catalog": "Template memory requirement",
       "weights": "Weights",
       "graph": "CUDA graph capture",
       "multimodal": "Multimodal Encoder",

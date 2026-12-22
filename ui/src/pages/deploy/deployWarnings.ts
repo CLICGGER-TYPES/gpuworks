@@ -24,10 +24,15 @@ export function warningText(
   if (warning.code === "PD_UNVERIFIED_COMBINATION" && typeof params.feature === "string") {
     params.feature = warningFeatureLabel(t, params.feature);
   }
-  return t(`warning.${warning.code}`, {
+  const text = t(`warning.${warning.code}`, {
     ...params,
     defaultValue: warning.code,
   });
+  if (warning.code !== "PLANNING_MANUAL_GPU_STARTUP" || params.rank == null) return text;
+  const rank = t("startupRank", { node: params.node, rank: params.rank });
+  const role = typeof params.role === "string" ? t(`pd.role.${params.role}`, { defaultValue: params.role }) : "";
+  const unit = typeof params.unit === "number" ? t("startupUnit", { unit: params.unit + 1 }) : "";
+  return [role, unit, rank, text].filter(Boolean).join(" · ");
 }
 
 // The warnings evaluate returns for a template run on another image than its

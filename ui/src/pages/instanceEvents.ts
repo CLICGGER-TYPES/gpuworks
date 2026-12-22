@@ -50,6 +50,7 @@ export const lifecycleEventCodes = [
   "DEPLOYMENT_COMPONENT_DOWNLOAD",
   "REPLICA_RESTARTED",
   "UNIT_RETRY_EXHAUSTED",
+  "PLANNING_MANUAL_GPU_STARTUP",
   "UNIT_RETRIED",
   "REPLICA_REBUILT",
   "STORAGE_UNAVAILABLE",
@@ -70,6 +71,8 @@ function lifecycleEventText(t: TFunction<"deployments">, tCommon: TFunction<"com
   // when the entry carries one, else the English message it recorded.
   const reason = attemptFailureText(tCommon, event.params?.failure, paramText(event, "reason"));
   const text = t(`instance.event.${code}`, {
+    required_gib: paramText(event, "required_gib"),
+    available_gib: paramText(event, "available_gib"),
     transport: transport ? t(`instance.pdTransport.${transport}`, { defaultValue: transport }) : "",
     bytes: bytes != null ? formatSize(bytes, { compact: true }) : "",
     rdmaBytes: rdmaBytes != null ? formatSize(rdmaBytes, { compact: true }) : "",

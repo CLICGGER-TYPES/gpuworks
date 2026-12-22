@@ -544,6 +544,7 @@
       "DEPLOYMENT_UNSCHEDULABLE": "无法放置：{{reason}}",
       "DEPLOYMENT_PRIORITY_SCHEDULING_OFF": "请求优先级调度已记为关闭：这个部署的启动从未开启它。{{priorityReason}}",
       "REPLICA_RESTARTED": "已请求重启实例 {{instance}} 所在的副本",
+      "PLANNING_MANUAL_GPU_STARTUP": "已按手动选卡调度。预计每卡启动需要 {{required_gib}} GiB，超过 {{available_gib}} GiB 的预算。",
       "UNIT_RETRY_EXHAUSTED": "已放弃重试：连续失败 {{attempts}} 次（{{reason}}）",
       "UNIT_RETRY_EXHAUSTED_one": "已放弃重试：连续失败 {{attempts}} 次（{{reason}}）",
       "UNIT_RETRIED": "已请求重试：清除了 {{attempts}} 次失败记录",

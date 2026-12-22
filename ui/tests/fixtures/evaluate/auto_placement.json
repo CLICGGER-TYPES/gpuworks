@@ -589,16 +589,19 @@
   },
   "eligible_nodes": [
     {
+      "selectable": true,
       "uuid": "fixture-peer",
       "name": "fixture-peer",
       "eligible": true
     },
     {
+      "selectable": true,
       "uuid": "fixture-chip-old",
       "name": "fixture-chip-old",
       "eligible": true
     },
     {
+      "selectable": true,
       "uuid": "fixture-node",
       "name": "fixture-node",
       "eligible": true

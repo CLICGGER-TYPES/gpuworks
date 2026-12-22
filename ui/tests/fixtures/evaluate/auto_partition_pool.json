@@ -126,6 +126,7 @@
   },
   "eligible_nodes": [
     {
+      "selectable": true,
       "uuid": "pool-busy",
       "name": "pool-busy",
       "eligible": true

@@ -29,7 +29,7 @@ export interface Breakdown {
   grade: string;
   tensor_parallel: number;
   max_model_len: number;
-  source?: "estimate" | "measured";
+  source?: "estimate" | "catalog" | "measured";
   gpu_memory_utilization?: number;
   capacity_bytes?: number;
   kv_pool_bytes?: number;

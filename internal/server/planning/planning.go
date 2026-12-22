@@ -176,6 +176,42 @@ type Output struct {
 	PlacementError error
 }
 
+// startupGiB keeps small, positive engine budgets distinguishable from zero.
+func startupGiB(bytes int64) string {
+	gib := float64(bytes) / (1 << 30)
+	if gib > 0 && gib < 0.1 {
+		return fmt.Sprintf("%.2g", gib)
+	}
+	return fmt.Sprintf("%.1f", gib)
+}
+
+// ManualStartupWarning identifies the admission decision carried to the
+// create response and the instance timeline.
+func (o *Output) ManualStartupWarning() *messages.Warning {
+	for i := range o.Warnings {
+		if o.Warnings[i].Code == messages.WarningPlanningManualGPUStartup {
+			return &o.Warnings[i]
+		}
+	}
+	return nil
+}
+
+// Preserve each rank's warning when evaluation and creation deduplicate them.
+func (o *Output) identifyStartupRank(req *LaunchRequest) {
+	if req.PD == nil && req.Topology.NNodes <= 1 {
+		return
+	}
+	warning := o.ManualStartupWarning()
+	if warning == nil {
+		return
+	}
+	warning.Params["rank"] = req.Topology.NodeRank
+	warning.Params["node"] = req.Node.DisplayName()
+	if req.PD != nil {
+		warning.Params["role"] = req.PD.Role
+	}
+}
+
 // engineReserveBase is what the engine itself holds back besides weights and
 // KV. It is declared by the engine's own profile rather than by the estimator,
 // because only the adapter knows which engine it is; an engine that declares
@@ -373,17 +409,19 @@ func (in Input) Evaluate(st EvaluateReader) Output {
 
 	// The breakdown is per GPU within one DP replica, using the same
 	// completed TP × PP topology as scheduling and launch assembly.
-	tp := 1
-	if in.Parallel.Stated() {
-		tp = in.Parallel.World()
-	} else if out.Result.OK && out.Result.Plan != nil {
-		tp = in.Parallel.Assigned(out.Result.Plan.TP).World()
+	count, indexes := out.Result.SizingGroup()
+	tp := max(1, in.Parallel.World())
+	if count > 0 {
+		tp = in.Parallel.Assigned(count).World()
 	}
 	runtimeMemoryBytesPerGPU := int64(0)
 	if out.Placement.GPUMemoryMiBPerDevice > 0 {
 		runtimeMemoryBytesPerGPU = out.Placement.GPUMemoryMiBPerDevice << 20
 	} else if !out.Result.OK {
-		runtimeMemoryBytesPerGPU = refusedPlacementContract(in.PlacementResolver, in.Node, in.GPUIndexes, in.Parallel.NNodes)
+		if len(indexes) == 0 {
+			indexes = in.GPUIndexes
+		}
+		runtimeMemoryBytesPerGPU = refusedPlacementContract(in.PlacementResolver, in.Node, indexes, len(in.GPUIndexes) == 0, in.Parallel.NNodes)
 	}
 	out.Breakdown = estimate.Compute(estimate.Params{
 		Config: cfg, ReserveBase: reserveBase, WeightBytes: residentWeightBytes, ComponentWeightBytes: componentWeightBytes, PerDtype: nil,
@@ -391,9 +429,15 @@ func (in Input) Evaluate(st EvaluateReader) Output {
 		ReserveBytes: reserve,
 		MaxModelLen:  maxLen, TP: tp,
 		GPUMemUtil: breakdownGPUMemUtil(util, runtimeMemoryBytesPerGPU, req.ContractUsesFullCard), VRAMLimitBytes: in.VRAMLimitBytes,
-		GPUCapacityBytes:         selectedGPUCapacity(in.Node, out.Result.Plan),
+		GPUCapacityBytes:         selectedGPUCapacity(in.Node, indexes),
 		RuntimeMemoryBytesPerGPU: runtimeMemoryBytesPerGPU,
 	})
+	if plan := out.Result.Plan; plan != nil && plan.EstimateOverBudget {
+		out.Warnings = append(out.Warnings, messages.NewWarning(messages.WarningPlanningManualGPUStartup, map[string]any{
+			"required_gib":  startupGiB(plan.PerGPUBytes),
+			"available_gib": startupGiB(plan.EstimateBudgetBytes),
+		}))
+	}
 	if totalWeightBytes == 0 {
 		out.Warnings = append(out.Warnings, messages.NewWarning(messages.WarningPlanningModelWeightUnknown, nil))
 	}

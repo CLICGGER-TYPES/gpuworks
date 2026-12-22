@@ -67,7 +67,7 @@ func (c *createState) checkRequest() error {
 	}
 	c.pdReq, err = c.s.preparePDDeployRequest(c.req, "")
 	if err == nil && c.pdReq != nil {
-		_, _, err = c.s.pdGroup(c.pdReq)
+		c.pdReq.group, _, err = c.s.pdGroup(c.pdReq)
 	}
 	if err != nil {
 		return invalid(err)

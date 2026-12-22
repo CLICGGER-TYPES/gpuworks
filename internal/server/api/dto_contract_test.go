@@ -57,11 +57,11 @@ func TestFrontendDTOContractUsesExactNodeWireKeys(t *testing.T) {
 }
 
 func TestEvaluateBreakdownWireIncludesStartupAndInformationalKVFields(t *testing.T) {
-	resp := dto.EvaluateResponse{OK: true, Breakdown: serverestimate.Breakdown{
+	resp := dto.EvaluateResponse{OK: true, Breakdown: &dto.EvaluateBreakdown{Breakdown: serverestimate.Breakdown{
 		WeightBytes: 8 << 30, StartupFixedBytes: 10 << 30, PerGPUBytes: 10 << 30,
 		VRAMLimitBytes: 16 << 30, CapacityBytes: 14 << 30, KVPoolBytes: 4 << 30, EstimatedKVTokens: 4096,
 		KVEstimateConfidence: "measured", KVEstimateReason: "", Fits: true,
-	}}
+	}}}
 	object := marshalJSONObject(t, resp)
 	breakdown, ok := object["breakdown"].(map[string]any)
 	if !ok {

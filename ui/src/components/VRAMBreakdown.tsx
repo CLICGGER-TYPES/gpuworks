@@ -1,5 +1,5 @@
 import DetailSection from "./detail/DetailSection";
-import type { Breakdown, Measured } from "../api";
+import type { EvaluateBreakdown, Measured } from "../api";
 import { Badge, type BadgeColor } from "./ui/badge";
 import { colors } from "../theme/tokens";
 import { formatVRAMFitSummary } from "../pages/deploy/vramDisplay";
@@ -37,7 +37,7 @@ export default function VRAMBreakdown({
   inDetailCard = false,
 }: {
   inDetailCard?: boolean;
-  breakdown: Breakdown;
+  breakdown: EvaluateBreakdown;
   measured?: Measured;
 }) {
   const { t } = useTranslation("deploy");
@@ -48,7 +48,11 @@ export default function VRAMBreakdown({
     not_applicable: { text: t("vram.grade.notApplicable"), color: "gray" },
   };
   const tp = breakdown.tensor_parallel > 0 ? breakdown.tensor_parallel : 1;
-  const fixedSegs: Seg[] = [
+  // A per-device contract includes runtime overhead. Its components cannot
+  // be reconstructed from the size of the checkpoint.
+  const fixedSegs: Seg[] = breakdown.source === "catalog" ? [
+    { key: "catalog", label: t("vram.segment.catalog"), color: COLORS.weights, gib: toGiB(breakdown.per_gpu_bytes) },
+  ] : [
     { key: "weights", label: t("vram.segment.weights"), color: COLORS.weights, gib: toGiB(breakdown.weight_bytes) / tp },
 		{ key: "mm", label: t("vram.segment.multimodal"), color: COLORS.mm, gib: toGiB(breakdown.mm_encoder_bytes || 0) / tp },
     { key: "reserve", label: t("vram.segment.reserve"), color: COLORS.reserve, gib: toGiB(breakdown.reserve_bytes || 0) },
@@ -87,6 +91,7 @@ export default function VRAMBreakdown({
       ? <Badge size="sm" status={calibrated ? "success" : undefined}>{label}</Badge>
       : <Badge color={calibrated ? "green" : "gray"}>{label}</Badge>;
   }
+  const showFitSummary = showEstimated && !breakdown.hide_fit_summary;
   const metadata = (
     <>
       {breakdown.source === "measured" && allocationTag(t("vram.measuredCalibration"), true)}
@@ -103,10 +108,10 @@ export default function VRAMBreakdown({
 
   const body = (
     <>
-      {showEstimated && <span className={`block mb-2 font-semibold ${textTone[fitSummary.tone]}`}>
+      {showFitSummary && <span className={`block mb-2 font-semibold ${textTone[fitSummary.tone]}`}>
 		  {fitSummary.text}
 		</span>}
-      {showEstimated && typeof breakdown.max_concurrency === "number" && (
+      {showFitSummary && typeof breakdown.max_concurrency === "number" && (
         <span className={`block mb-2 ${textTone[breakdown.max_concurrency < 1 ? "danger" : "secondary"]}`}>
           {t("vram.maxConcurrency", { value: breakdown.max_concurrency })}
         </span>
@@ -199,7 +204,8 @@ function Bar({
 }) {
   const { t } = useTranslation("deploy");
   const util = capacity ? (total / capacity) * 100 : undefined;
-  const amount = capacity ? `${total.toFixed(1)} / ${capacity.toFixed(1)}` : total.toFixed(1);
+  const budget = capacity && capacity < 0.1 ? Number(capacity.toPrecision(2)) : capacity?.toFixed(1);
+  const amount = capacity ? `${total.toFixed(1)} / ${budget}` : total.toFixed(1);
   return (
     <div style={{ marginBottom: compact ? 0 : 8 }}>
       {!compact && <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "2px 8px", marginBottom: 3 }}>
