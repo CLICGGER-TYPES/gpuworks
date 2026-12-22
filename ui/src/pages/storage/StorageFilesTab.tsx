@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Button, Input, Progress, Select, Space, Tag, Tooltip, Typography } from "antd";
 import { Link } from "react-router-dom";
+import { Button as ActionButton } from "../../components/ui/button";
 import { useTranslation } from "react-i18next";
 import { detailExpandable } from "../../components/detail/DetailDrawer";
 import ResourceTable, { type ResourceColumn } from "../../components/resourceTable/ResourceTable";
@@ -31,7 +32,7 @@ function FileState({ file }: { file: StorageModelFile }) {
  * The model files that are in this storage: the shared copy, node caches, or
  * each node's copy of a local storage. Filter by place, search by model name.
  */
-export default function StorageFilesTab({ storage, files, loading, error, isAdmin, onRefresh, onChanged, onScan }: {
+export default function StorageFilesTab({ storage, files, loading, error, isAdmin, onRefresh, onChanged, onScan, onBrowse }: {
   storage: Storage;
   files: StorageModelFile[] | null;
   loading: boolean;
@@ -40,6 +41,7 @@ export default function StorageFilesTab({ storage, files, loading, error, isAdmi
   onRefresh: () => void;
   onChanged: () => void;
   onScan: () => void;
+  onBrowse: () => void;
 }) {
   const { t } = useTranslation("storage");
   const { t: tModels } = useTranslation("models");
@@ -160,6 +162,7 @@ export default function StorageFilesTab({ storage, files, loading, error, isAdmi
       expandable={detailExpandable<StorageModelFile>(extra, { expand: t("detail.expand"), collapse: t("detail.collapse") })}
       toolbar={
         <>
+          {isAdmin && <ActionButton variant="secondary" size="sm" onClick={onBrowse}>{t("files.browseDisk")}</ActionButton>}
           <Select
             aria-label={t("files.filterPlace")}
             value={scope}

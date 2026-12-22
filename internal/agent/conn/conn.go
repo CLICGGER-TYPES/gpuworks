@@ -284,7 +284,7 @@ func helloCapabilitiesForRuntime(prober gpu.Prober, runtimeDriver string) []stri
 		// name; the handler must provide the concrete PTY implementation.
 	}
 	caps = append(caps, proto.CapNetworkUpdate, proto.CapBench, proto.CapBenchWarmup, proto.CapBenchArrival, proto.CapBenchInteractivity, proto.CapBenchEvidence, proto.CapBenchRequestTimeout, proto.CapImagePullCandidates,
-		proto.CapStorageFiles, proto.CapCardChecks, proto.CapLaunchNameVerbatim, proto.CapPeersFile, proto.CapStorageRemount, proto.CapHealthProbeResponds, proto.CapAccessAddress, proto.CapSleepOrderGen)
+		proto.CapStorageFiles, proto.CapStorageRemoveConfirmed, proto.CapStorageRemovalTarget, proto.CapNodeFileRemovalPrepare, proto.CapNodeFileRemovalMount, proto.CapNodeFileRemovalBoundRetry, proto.CapCardChecks, proto.CapLaunchNameVerbatim, proto.CapPeersFile, proto.CapStorageRemount, proto.CapHealthProbeResponds, proto.CapAccessAddress, proto.CapSleepOrderGen)
 	if upgradeSupported() {
 		caps = append(caps, proto.CapUpgradePush)
 		if kubeboot.Running() {

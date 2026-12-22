@@ -33,11 +33,17 @@ func (a *apiHandlers) listModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if !query.paged {
-		writeJSON(w, http.StatusOK, dto.NewList(modelsForTenant(requestTenant(r), modelsMatching(a.modelDTOs(models), query, filter, order)...)))
+	tenant := requestTenant(r)
+	rows, err := a.modelDTOs(models, !query.paged && tenant == store.DefaultTenantID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, modelPage(a.modelDTOs(models), query, filter, order))
+	if !query.paged {
+		writeJSON(w, http.StatusOK, dto.NewList(modelsForTenant(tenant, modelsMatching(rows, query, filter, order)...)))
+		return
+	}
+	writeJSON(w, http.StatusOK, modelPage(rows, query, filter, order))
 }
 
 func (a *apiHandlers) createModel(w http.ResponseWriter, r *http.Request) {
@@ -269,7 +275,16 @@ func (a *apiHandlers) getModel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, modelsForTenant(requestTenant(r), a.modelDTO(m, true))[0])
+	out := a.modelDTO(m, false)
+	if requestTenant(r) == store.DefaultTenantID {
+		lookup, err := a.newPresenceLookup(&id, true)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		lookup.fill(&out, id)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // modelsForTenant is models as a caller of tenant reads them. The models

@@ -231,3 +231,55 @@ type ModelCopyStopParams struct {
 type ModelCopyStopResult struct {
 	Stopped bool `json:"stopped"`
 }
+
+// StorageCacheEvictParams binds a journaled eviction to a specific node storage.
+type StorageCacheEvictParams struct {
+	ModelEvictParams
+	EvictionID string `json:"eviction_id"`
+}
+
+// The prepare method uses a different name from preview agents so a preview
+// server cannot create a fresh removal ID without a mount witness.
+const (
+	RPCNodeFileRemovalPrepare    = "storage.node-file-removal.observe-bound-root"
+	RPCNodeFileRemoveConfirmed   = "storage.node-file-removal.generation"
+	RPCNodeFileRemovalVerify     = "storage.node-file-removal.verify-bound-root"
+	CapNodeFileRemovalPrepare    = RPCNodeFileRemovalPrepare
+	CapNodeFileRemovalMount      = RPCNodeFileRemovalVerify
+	CapNodeFileRemovalBoundRetry = "storage.node-file-removal.retry-bound-root"
+)
+
+type NodeFileRemovalObservation struct {
+	Identity  string `json:"identity"`
+	Mount     string `json:"mount"`
+	Directory string `json:"directory,omitempty"`
+}
+
+const (
+	NodeRemovalMissing    = "missing"
+	NodeRemovalStandalone = "standalone"
+	NodeRemovalKeep       = "keep"
+)
+
+type ConfirmedNodeFileRemovalParams struct {
+	StorageCacheEvictParams
+	Identity          string `json:"identity,omitempty"`
+	RequireStandalone bool   `json:"require_standalone,omitempty"`
+	ReceiptOnly       bool   `json:"receipt_only,omitempty"`
+}
+
+// CacheEvictResult acknowledges the detached copy identified by EvictionID.
+type CacheEvictResult struct {
+	Path       string `json:"path"`
+	Removed    bool   `json:"removed"`
+	EvictionID string `json:"eviction_id"`
+}
+
+// ModelEvictParams identifies a node copy inside its own storage. Omitting the
+// legacy "path" field makes older agents reject the RPC before touching disk.
+type ModelEvictParams struct {
+	StorageID         uint   `json:"storage_id"`
+	StoragePath       string `json:"storage_path"`
+	ExpectedRoot      string `json:"expected_root,omitempty"`
+	ObserveStandalone bool   `json:"observe_standalone,omitempty"` // prepare only
+}

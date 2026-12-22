@@ -6,10 +6,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/pkg/model/modelmetadata"
 )
 
 // Every storage-files route is admin only, a read token cannot change files,
@@ -121,6 +126,122 @@ func TestListStorageFilesWireAndWritableFlags(t *testing.T) {
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"writable":`+map[bool]string{true: "true", false: "false"}[writable]+`,"items":[]`) {
 			t.Fatalf("%s = %d %s, want writable %v and items []", path, rec.Code, rec.Body, writable)
 		}
+	}
+}
+
+func TestLocalStorageFilesAdvertiseModelDirectoryActions(t *testing.T) {
+	rig := newStorageFilesRig(t)
+	m, err := rig.st.UpsertModel(&store.Model{Source: "local", SourceID: "installed", Name: "installed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := rig.st.UpsertModelFile(&store.ModelFile{
+		ModelID: m.ID, StorageID: rig.local.ID, NodeID: rig.n2.ID, Path: "installed", State: proto.MFRegistered,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rig.setAnswer(func(_ string, params json.RawMessage) (json.RawMessage, error) {
+		var p proto.StorageFilesListParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if p.Path != "" {
+			return json.RawMessage(`{"entries":[]}`), nil
+		}
+		return json.RawMessage(`{"entries":[{"name":"installed","dir":true},{"name":"fresh","dir":true},{"name":"files","dir":true},{"name":".gpuworks","dir":true},{"name":"linked","dir":true,"symlink":true}]}`), nil
+	})
+	list := func(s *store.Storage, rel string) dto.StorageFileList {
+		t.Helper()
+		res := rig.do(rig.admin, http.MethodGet, rig.url(s, "?node_uuid="+rig.n2.UUID+"&path="+rel), nil)
+		var out dto.StorageFileList
+		if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil || res.Code != http.StatusOK {
+			t.Fatalf("%q: %d %s (%v)", rel, res.Code, res.Body, err)
+		}
+		return out
+	}
+	root := list(rig.local, "")
+	if root.ModelAction != nil || len(root.Items) != 5 {
+		t.Fatalf("root: %+v", root)
+	}
+	for i, want := range []*dto.StorageDirectoryModelAction{
+		{FileID: row.ID}, {RegisterPath: rig.local.Path + "/fresh"}, nil, nil, nil,
+	} {
+		if got := root.Items[i].ModelAction; !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: %+v, want %+v", root.Items[i].Name, got, want)
+		}
+	}
+	if got := list(rig.local, "installed").ModelAction; got == nil || got.FileID != row.ID || got.RegisterPath != "" {
+		t.Fatalf("installed directory: %+v", got)
+	}
+	if got := list(rig.shared, "fresh").ModelAction; got != nil {
+		t.Fatalf("shared directory: %+v", got)
+	}
+}
+
+func TestStorageFilesAndRegistrationUseTheSameSharedMountBoundary(t *testing.T) {
+	rig := newStorageFilesRig(t)
+	if err := rig.st.ApplyStorageStatus(rig.n2.ID, proto.StorageStatusReport{Storages: []proto.StorageStatus{
+		{ID: rig.local.ID, State: proto.StorageStateReady, Path: rig.local.Path, Writable: true},
+		{ID: rig.shared.ID, State: proto.StorageStateReady, Path: filepath.Join(rig.local.Path, "nested/library"), Writable: true},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	rig.setAnswer(func(method string, raw json.RawMessage) (json.RawMessage, error) {
+		switch method {
+		case proto.RPCStorageFilesList:
+			var p proto.StorageFilesListParams
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return nil, err
+			}
+			if p.Path != "" {
+				return json.RawMessage(`{"entries":[]}`), nil
+			}
+			return json.RawMessage(`{"entries":[{"name":"nested","dir":true},{"name":"fresh","dir":true}]}`), nil
+		case proto.RPCModelInspectDir:
+			var p struct {
+				Path      string `json:"path"`
+				StorageID uint   `json:"storage_id"`
+			}
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return nil, err
+			}
+			return json.Marshal(modelmetadata.DirInspection{Path: p.Path, StorageID: p.StorageID, SizeBytes: 10,
+				Report: modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: ".", Format: "transformers"}}}})
+		default:
+			return nil, fmt.Errorf("unexpected RPC %s", method)
+		}
+	})
+	list := func(rel string) dto.StorageFileList {
+		t.Helper()
+		res := rig.do(rig.admin, http.MethodGet, rig.url(rig.local, "?node_uuid="+rig.n2.UUID+"&path="+rel), nil)
+		var out dto.StorageFileList
+		if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil || res.Code != http.StatusOK {
+			t.Fatalf("browse %q: %d %s (%v)", rel, res.Code, res.Body, err)
+		}
+		return out
+	}
+	root := list("")
+	if len(root.Items) != 2 || root.Items[0].ModelAction != nil || root.Items[1].ModelAction == nil ||
+		root.Items[1].ModelAction.RegisterPath != filepath.Join(rig.local.Path, "fresh") {
+		t.Fatalf("root directory actions: %+v", root.Items)
+	}
+	register := func(rel string) *httptest.ResponseRecorder {
+		t.Helper()
+		body := fmt.Sprintf(`{"node_uuid":%q,"storage_id":%d,"path":%q,"source_id":%q,"create_only":true}`,
+			rig.n2.UUID, rig.local.ID, filepath.Join(rig.local.Path, rel), rel)
+		return rig.do(rig.admin, http.MethodPost, "/api/v1/models/local", strings.NewReader(body))
+	}
+	for _, rel := range []string{"nested", "nested/library/weights"} {
+		t.Run(rel, func(t *testing.T) {
+			if got := list(rel).ModelAction; got != nil {
+				t.Fatalf("shared boundary advertised registration: %+v", got)
+			}
+			expectError(t, register(rel), http.StatusConflict, proto.ErrorModelFileSharedMount)
+		})
+	}
+	if got := register("fresh"); got.Code != http.StatusCreated {
+		t.Fatalf("unrelated local directory was rejected: %d %s", got.Code, got.Body)
 	}
 }
 

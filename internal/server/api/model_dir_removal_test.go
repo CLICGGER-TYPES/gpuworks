@@ -6,12 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/pkg/model/modelmetadata"
 )
 
 // agentRefusal is an agent's coded refusal as the hub hands it on: a product
@@ -33,6 +37,7 @@ func TestDirectoryRemovalRechecksOperatorFilesBeforeDeleting(t *testing.T) {
 			code string
 		}{
 			{name: "incomplete registered directory keeps files", acquisition: proto.ModelAcquireRegistered, state: proto.MFRegistered, inspect: true},
+			{name: "historical component keeps files", acquisition: proto.ModelAcquireRegistered, state: proto.MFRegistered, inspect: true},
 			{name: "incomplete imported directory keeps files", acquisition: proto.ModelAcquireImported, state: proto.MFPresent, inspect: true},
 			{name: "complete directory is removed", acquisition: proto.ModelAcquireRegistered, state: proto.MFRegistered, inspect: true, remove: true},
 			{name: "download skips inspection", acquisition: proto.ModelAcquireDownload, state: proto.MFPresent, remove: true},
@@ -41,6 +46,8 @@ func TestDirectoryRemovalRechecksOperatorFilesBeforeDeleting(t *testing.T) {
 			{name: "older agent removes nothing and asks for an upgrade", acquisition: proto.ModelAcquireImported, state: proto.MFPresent, inspect: true,
 				inspectErr: proto.UnknownRPCMethod(proto.RPCModelInspectDir), code: messages.ErrorAgentUpgradeRequired},
 			{name: "inspection error keeps record", acquisition: proto.ModelAcquireRegistered, state: proto.MFRegistered, inspect: true, inspectErr: errors.New("inspection unavailable")},
+			{name: "identity changed during inspection keeps record", acquisition: proto.ModelAcquireRegistered, state: proto.MFRegistered, inspect: true,
+				inspectErr: &proto.RPCError{Code: proto.ErrorModelFileChanged, Message: "directory changed while inspected"}, code: proto.ErrorModelFileChanged},
 			{name: "vanished registered directory drops the record", acquisition: proto.ModelAcquireRegistered, state: proto.MFRegistered, inspect: true,
 				inspectErr: agentRefusal(proto.ErrorPathNotFound, "stat /models/custom: no such file or directory"), gone: true},
 			{name: "missing imported directory drops the record", acquisition: proto.ModelAcquireImported, state: proto.MFMissing, inspect: true,
@@ -48,25 +55,32 @@ func TestDirectoryRemovalRechecksOperatorFilesBeforeDeleting(t *testing.T) {
 		} {
 			t.Run(target+"/"+tc.name, func(t *testing.T) {
 				r := newSaveToRig(t)
-				file := &store.ModelFile{ModelID: r.model.ID, NodeID: r.node.ID, StorageID: r.st.DefaultLocalStorageID(), Path: "/models/custom", State: tc.state, Acquisition: tc.acquisition}
+				local, err := r.st.StorageByID(r.st.DefaultLocalStorageID())
+				if err != nil {
+					t.Fatal(err)
+				}
+				file := &store.ModelFile{ModelID: r.model.ID, NodeID: r.node.ID, StorageID: local.ID, Path: filepath.Join(local.Path, "custom"), State: tc.state, Acquisition: tc.acquisition}
 				host := file.Path
-				inspectParams := map[string]any{"path": host}
-				removal := proto.RPCModelEvict
-				var removeParams any = map[string]string{"path": host}
-				url := fmt.Sprintf("/api/v1/models/%d/nodes/%s", r.model.ID, r.node.UUID)
+				inspectParams := map[string]any{"path": host, "storage_id": local.ID, "local_registration": true}
+				removal := proto.RPCNodeFileRemoveConfirmed
+				removeParams := proto.ModelEvictParams{StorageID: local.ID, StoragePath: host, ExpectedRoot: local.Path}
+				request := fmt.Sprintf("/api/v1/models/%d/nodes/%s", r.model.ID, r.node.UUID)
 				var wantCalls []string
 				if target == "storage" {
 					r.nfsState(t, proto.StorageStateReady, true)
 					file.NodeID, file.StorageID, file.Path = 0, r.nfs.ID, "custom"
 					host = r.nfs.Path + "/custom"
 					inspectParams = map[string]any{"storage_id": r.nfs.ID, "path": host}
-					removal = proto.RPCStorageRemove
-					removeParams = proto.StorageRemoveParams{StorageID: r.nfs.ID, RelPath: file.Path}
-					url = fmt.Sprintf("/api/v1/models/%d/storages/%d", r.model.ID, r.nfs.ID)
-					wantCalls = append(wantCalls, proto.RPCStoragePeers)
+					removal = proto.RPCStorageRemoveTarget
+					request = fmt.Sprintf("/api/v1/models/%d/storages/%d", r.model.ID, r.nfs.ID)
+					wantCalls = append(wantCalls, proto.RPCStoragePeers, proto.RPCStorageRemovalPrepare)
 				}
 				if tc.inspect {
-					wantCalls = append(wantCalls, proto.RPCModelInspectDir)
+					method := proto.RPCModelInspectDir
+					if target == "node" {
+						method = proto.RPCNodeFileRemovalPrepare
+					}
+					wantCalls = append(wantCalls, method)
 				}
 				if tc.remove {
 					wantCalls = append(wantCalls, removal)
@@ -74,6 +88,9 @@ func TestDirectoryRemovalRechecksOperatorFilesBeforeDeleting(t *testing.T) {
 				row, err := r.st.UpsertModelFile(file)
 				if err != nil {
 					t.Fatal(err)
+				}
+				if target == "node" {
+					request += fmt.Sprintf("?file_id=%d&expected_path=%s", row.ID, url.QueryEscape(row.Path))
 				}
 				var calls []string
 				router, token := modelEvictionRouter(t, r.st, func(_ context.Context, uuid, method string, params any) (json.RawMessage, error) {
@@ -87,6 +104,24 @@ func TestDirectoryRemovalRechecksOperatorFilesBeforeDeleting(t *testing.T) {
 							t.Fatalf("unexpected storage peers request: %+v", params)
 						}
 						return json.RawMessage(`{"peers":[]}`), nil
+					case proto.RPCStorageRemovalPrepare:
+						return observeSharedRemoval(params), nil
+					case proto.RPCNodeFileRemovalPrepare:
+						want := removeParams
+						want.ObserveStandalone = true
+						if target != "node" || !tc.inspect || params != want {
+							t.Fatalf("unexpected bound inspection: %+v", params)
+						}
+						out := proto.NodeFileRemovalObservation{Identity: strings.Repeat("b", 64), Mount: testNodeRemovalMount, Directory: proto.NodeRemovalKeep}
+						switch {
+						case tc.gone:
+							out.Directory = proto.NodeRemovalMissing
+						case tc.inspectErr != nil:
+							return nil, tc.inspectErr
+						case tc.remove:
+							out.Directory = proto.NodeRemovalStandalone
+						}
+						return json.Marshal(out)
 					case proto.RPCModelInspectDir:
 						if !tc.inspect || !reflect.DeepEqual(params, inspectParams) {
 							t.Fatalf("unexpected inspect request: %+v", params)
@@ -95,21 +130,40 @@ func TestDirectoryRemovalRechecksOperatorFilesBeforeDeleting(t *testing.T) {
 							return nil, tc.inspectErr
 						}
 						report := unverifiedReport
+						if tc.name == "historical component keeps files" {
+							report = modelmetadata.Report{Component: true}
+						}
 						if tc.remove {
 							report = recognizedReport
 						}
-						return inspectionAnswer(t, host, 4096, report), nil
+						answer := inspectionAnswer(t, host, 4096, report)
+						if target == "storage" {
+							return answer, nil
+						}
+						var in modelmetadata.DirInspection
+						if err := json.Unmarshal(answer, &in); err != nil {
+							t.Fatal(err)
+						}
+						in.StorageID = local.ID
+						return json.Marshal(in)
 					case removal:
-						if !tc.remove || !reflect.DeepEqual(params, removeParams) {
+						if method == proto.RPCStorageRemoveTarget && tc.remove {
+							return acknowledgeSharedRemoval(params), nil
+						}
+						call, ok := params.(proto.ConfirmedNodeFileRemovalParams)
+						if !tc.remove || !ok || call.EvictionID == "" || call.ModelEvictParams != removeParams {
 							t.Fatalf("unexpected %s request: %+v", method, params)
 						}
-						return json.RawMessage(`{}`), nil
+						if tc.inspect && call.Identity != strings.Repeat("b", 64) {
+							t.Fatal("removal lost the identity from its directory inspection")
+						}
+						return acknowledgeCacheRemoval(params), nil
 					default:
 						t.Fatalf("unexpected RPC %s", method)
 						return nil, proto.UnknownRPCMethod(method)
 					}
 				})
-				w := modelEvictionRequest(t, router, token, url)
+				w := modelEvictionRequest(t, router, token, request)
 				if !reflect.DeepEqual(calls, wantCalls) {
 					t.Fatalf("RPCs = %v, want %v (response %d %s)", calls, wantCalls, w.Code, w.Body)
 				}
@@ -223,9 +277,11 @@ func TestStorageDeletionInspectsThroughAWriterThatCan(t *testing.T) {
 						return nil, proto.UnknownRPCMethod(proto.RPCModelInspectDir)
 					}
 					return inspectionAnswer(t, "/mnt/gpuworks/team-nfs/custom", 4096, recognizedReport), nil
-				case proto.RPCStorageRemove:
+				case proto.RPCStorageRemovalPrepare:
+					return observeSharedRemoval(params), nil
+				case proto.RPCStorageRemoveTarget:
 					removedBy = append(removedBy, uuid)
-					return json.RawMessage(`{}`), nil
+					return acknowledgeSharedRemoval(params), nil
 				}
 				t.Fatalf("unexpected RPC %s to %s", method, uuid)
 				return nil, nil

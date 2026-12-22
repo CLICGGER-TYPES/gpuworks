@@ -206,7 +206,7 @@ func TestRestartIsRefusedWhileTheSharedStorageIsUnavailable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	report(proto.StorageStateUnresponsive)
+	report(proto.StorageStateReady)
 	model, err := st.UpsertModel(&store.Model{Source: "modelscope", SourceID: "Qwen/Qwen3-0.6B", Name: "q06"})
 	if err != nil {
 		t.Fatal(err)
@@ -239,6 +239,7 @@ func TestRestartIsRefusedWhileTheSharedStorageIsUnavailable(t *testing.T) {
 		[][]store.InstanceModelFile{{{ModelID: model.ID, ModelFileID: shared.ID, HostPath: "/mnt/gpuworks/team-nfs/Qwen/Qwen3-0.6B"}}, {{ModelID: nearModel.ID, ModelFileID: own.ID, HostPath: own.Path}}}); err != nil {
 		t.Fatal(err)
 	}
+	report(proto.StorageStateUnresponsive)
 	h := &apiHandlers{d: Deps{Store: st}}
 	if rec := pdOpsRequest(h.restartDeployment, http.MethodPost, nearby.ID, `{"strategy":"all"}`); rec.Code != http.StatusAccepted {
 		t.Fatalf("restart of a deployment reading a node copy = %d %s", rec.Code, rec.Body.String())

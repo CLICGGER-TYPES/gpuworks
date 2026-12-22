@@ -120,8 +120,8 @@
   },
   "delete": {
     "confirm": "Delete model “{{name}}”?",
-    "listDescription": "Node copy records will also be removed. If deployments use the model, you will see which ones.",
-    "tileDescription": "If deployments use the model, you will see which ones."
+    "listDescription": "Files stay on disk. To free space, delete the copies under Model files in the storage first.",
+    "tileDescription": "Files stay on disk. To free space, delete the copies under Model files in the storage first."
   },
   "view": {
     "aria": "Model display mode",
@@ -227,6 +227,7 @@
     "relativePath": "Model directory (relative to storage root)",
     "chooseSource": "Select a repository",
     "sourceRequired": "Select the repository to download from",
+    "chooseAnotherID": "Choose a different model ID for this architecture.",
     "parsePreview": "Parse preview",
     "confirm": "Confirm registration",
     "localPath": "Local path on node",
@@ -441,7 +442,7 @@
     "delete": "Delete {{count}} models",
     "confirmSelected": "Delete the {{count}} selected models?",
     "confirmFiltered": "Delete all {{count}} models in the current filter results?",
-    "confirmBody": "Their node copy records are cleaned up too; a model a deployment uses is kept, and the results say why.",
+    "confirmBody": "Files stay on disk. The results list models kept because a deployment uses them.",
     "confirmAction": "Delete {{count}} models",
     "summary": "{{deleted}} deleted, {{notFound}} already gone, {{failed}} not deleted",
     "resultTitle": "Batch delete results",

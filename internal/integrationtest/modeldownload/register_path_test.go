@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/testenv"
 )
 
@@ -69,6 +70,7 @@ func TestRegisterPathOutsideStorageThroughRealAgent(t *testing.T) {
 	if got := string(register(t, outside, http.StatusOK)); got != "{\"status\":\"registered\"}\n" {
 		t.Fatalf("registration response=%s", got)
 	}
+	var fileID uint
 	assertRegistered := func(t *testing.T) {
 		t.Helper()
 		resp, err := api.Get(fmt.Sprintf("/api/v1/models/%d", model.ID))
@@ -78,19 +80,32 @@ func TestRegisterPathOutsideStorageThroughRealAgent(t *testing.T) {
 		defer resp.Body.Close()
 		var detail struct {
 			Nodes []struct {
-				NodeUUID  string `json:"node_uuid"`
-				StorageID uint   `json:"storage_id"`
-				Path      string `json:"path"`
-				State     string `json:"state"`
-				SizeBytes int64  `json:"size_bytes"`
+				FileID      uint   `json:"file_id"`
+				NodeUUID    string `json:"node_uuid"`
+				StorageID   uint   `json:"storage_id"`
+				Path        string `json:"path"`
+				State       string `json:"state"`
+				Acquisition string `json:"acquisition"`
+				SizeBytes   int64  `json:"size_bytes"`
 			} `json:"nodes"`
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&detail); err != nil || resp.StatusCode != http.StatusOK {
 			t.Fatalf("model detail status=%d err=%v", resp.StatusCode, err)
 		}
-		if len(detail.Nodes) != 1 || detail.Nodes[0].NodeUUID != node.UUID || detail.Nodes[0].StorageID != storage.ID || detail.Nodes[0].Path != outside || detail.Nodes[0].State != "registered" || detail.Nodes[0].SizeBytes != int64(7+len(config)) {
-			t.Fatalf("registered location=%+v", detail.Nodes)
+		if len(detail.Nodes) != 1 {
+			t.Fatalf("registered locations=%+v", detail.Nodes)
 		}
+		copy := detail.Nodes[0]
+		// The agent can verify the bytes between HTTP requests and report present.
+		// Rejecting a new path must preserve the adopted file and its provenance.
+		if copy.FileID == 0 || copy.NodeUUID != node.UUID || copy.StorageID != storage.ID || copy.Path != outside ||
+			!proto.ModelFileStateReady(copy.State) || copy.Acquisition != proto.ModelAcquireRegistered || copy.SizeBytes != int64(7+len(config)) {
+			t.Fatalf("registered location=%+v", copy)
+		}
+		if fileID != 0 && copy.FileID != fileID {
+			t.Fatalf("registered file ID changed from %d to %d", fileID, copy.FileID)
+		}
+		fileID = copy.FileID
 	}
 	assertRegistered(t)
 	empty := t.TempDir()

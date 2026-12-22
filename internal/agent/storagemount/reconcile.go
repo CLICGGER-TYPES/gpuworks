@@ -86,11 +86,11 @@ func (m *Manager) reconcileShare(ctx context.Context, sp Spec) Status {
 		return failWith(st, ReasonOther, fmt.Sprintf("path %q must be absolute", sp.Path))
 	}
 	if err := m.call(ctx, storageKey(sp.ID), func() error {
-		if err := checkCanonicalStoragePath(sp.Path); err != nil {
+		if err := CheckCanonicalStoragePath(sp.Path); err != nil {
 			return err
 		}
 		if sp.CachePath != "" {
-			if err := checkCanonicalStoragePath(sp.CachePath); err != nil {
+			if err := CheckCanonicalStoragePath(sp.CachePath); err != nil {
 				return fmt.Errorf("cache directory: %w", err)
 			}
 		}
@@ -145,14 +145,7 @@ func (m *Manager) reconcileDir(ctx context.Context, sp Spec, st Status) Status {
 	if err != nil {
 		return failErr(st, err, "check directory")
 	}
-	reason, msg, err := m.checkBacking(ctx, sp, storageKey(sp.ID))
-	if err != nil {
-		return failErr(st, err, "check mount")
-	}
-	if reason != "" {
-		return failWith(st, reason, msg)
-	}
-	return m.finishReady(ctx, sp, st, filepath.Join(sp.Path, MetaDirName))
+	return m.finishSharedReady(ctx, sp, st)
 }
 
 func (m *Manager) reconcileNFS(ctx context.Context, sp Spec, st Status) Status {
@@ -167,7 +160,7 @@ func (m *Manager) reconcileNFS(ctx context.Context, sp Spec, st Status) Status {
 		if reason, msg := heldByAnother(e, sp); reason != "" {
 			return failWith(st, reason, msg)
 		}
-		st = m.finishReady(ctx, sp, st, filepath.Join(sp.Path, MetaDirName))
+		st = m.finishSharedReady(ctx, sp, st)
 		if st.State == StateReady {
 			st.MountOptions = reportableOptions(m.ownOptions(sp.Path, e.Source))
 		}
@@ -218,7 +211,7 @@ func (m *Manager) reconcileNFS(ctx context.Context, sp Spec, st Status) Status {
 		}
 	}
 	m.o.Logger.Info("storagemount: mounted", "storage", sp.Name, "export", sp.Export, "path", sp.Path, "options", opts)
-	st = m.finishReady(ctx, sp, st, filepath.Join(sp.Path, MetaDirName))
+	st = m.finishSharedReady(ctx, sp, st)
 	if st.State == StateReady {
 		st.MountOptions = reportableOptions(opts)
 	}

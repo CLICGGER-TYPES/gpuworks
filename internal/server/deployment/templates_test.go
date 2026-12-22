@@ -158,7 +158,7 @@ func TestDeploymentPrefersReadyEquivalentArtifactOnTargetNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := &store.InferenceModel{ModelID: "acme/target", Architecture: "qwen3", ContextLength: 32768}
-	_, err = st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "Acme/Target", Revision: "hf-rev", Arch: "qwen3", ContextLength: 32768, WeightBytes: 16 << 30})
+	huggingFace, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "Acme/Target", Revision: "hf-rev", Arch: "qwen3", ContextLength: 32768, WeightBytes: 16 << 30})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,6 +181,23 @@ func TestDeploymentPrefersReadyEquivalentArtifactOnTargetNode(t *testing.T) {
 	}
 	if got.ID != modelscope.ID || selection.Weight.Provider != "modelscope" || selection.Weight.Revision != "ms-rev" {
 		t.Fatalf("got=%+v selection weight=%+v, want ready ModelScope artifact", got, selection.Weight)
+	}
+	ref := store.FileRef{ModelID: huggingFace.ID, StorageID: st.DefaultLocalStorageID(), NodeID: node.ID}
+	if _, err := st.UpsertModelFile(&store.ModelFile{ModelID: ref.ModelID, StorageID: ref.StorageID, NodeID: ref.NodeID, State: proto.MFPresent, Path: "/models/hf-target"}); err != nil {
+		t.Fatal(err)
+	}
+	selection.Weight = weightSource{Provider: "huggingface", RepoID: "Acme/Target", Revision: "hf-rev"}
+	control := *selection
+	if got, err := h.resolveDeploymentModelFromTemplate(context.Background(), 0, &control, 1); err != nil || got.ID != huggingFace.ID {
+		t.Fatalf("ready preferred provider: %+v %v", got, err)
+	}
+	release, err := st.ReserveModelFileDeletion(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if got, err := h.resolveDeploymentModelFromTemplate(context.Background(), 0, selection, 1); err != nil || got.ID != modelscope.ID {
+		t.Fatalf("alternative while preferred file is deleting: %+v %v", got, err)
 	}
 }
 

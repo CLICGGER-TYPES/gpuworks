@@ -17,8 +17,9 @@ import (
 )
 
 type inspectModelDirParams struct {
-	Path      string `json:"path"`
-	StorageID uint   `json:"storage_id,omitempty"`
+	Path              string `json:"path"`
+	StorageID         uint   `json:"storage_id,omitempty"`
+	LocalRegistration bool   `json:"local_registration,omitempty"`
 }
 
 // rpcInspectModelDir answers what a directory on this node holds, without
@@ -32,17 +33,43 @@ func (m *nodeModels) rpcInspectModelDir(ctx context.Context, params json.RawMess
 	if p.Path == "." || p.Path == "" {
 		return nil, fmt.Errorf("path is required")
 	}
+	if p.LocalRegistration {
+		if err := m.deps.storage().checkSharedMounts(p.Path); err != nil {
+			return nil, err
+		}
+	}
 	if p.StorageID == 0 {
-		result, err := modelscan.InspectDir(ctx, "", p.Path)
+		var root string
+		if p.LocalRegistration && m.deps.storage() != nil {
+			for _, candidate := range m.storageRoots() {
+				if filepath.IsAbs(candidate) && pathWithin(candidate, p.Path) && (root == "" || pathWithin(candidate, root)) {
+					root = candidate
+				}
+			}
+		}
+		result, err := modelscan.InspectDir(ctx, root, p.Path)
 		if err != nil {
 			return nil, inspectDirError(p.Path, err)
 		}
 		return result, nil
 	}
 	s := m.deps.storage()
-	root, _, err := s.readyMount(p.StorageID)
-	if err != nil {
-		return nil, err
+	var root string
+	var err error
+	if p.LocalRegistration {
+		scope, scopeErr := s.filesRoot(p.StorageID)
+		if scopeErr != nil {
+			return nil, scopeErr
+		}
+		if !scope.Ready || !filepath.IsAbs(scope.Dir) {
+			return nil, fmt.Errorf("storage %d has no ready root", p.StorageID)
+		}
+		root = scope.Dir
+	} else {
+		root, _, err = s.readyMount(p.StorageID)
+		if err != nil {
+			return nil, err
+		}
 	}
 	// Only a path under this node's mount can be "not found" there: one the
 	// server built from a stale mount path is refused, not reported gone.
@@ -60,6 +87,7 @@ func (m *nodeModels) rpcInspectModelDir(ctx context.Context, params json.RawMess
 	if err != nil {
 		return nil, inspectDirError(p.Path, err)
 	}
+	result.StorageID = p.StorageID
 	return result, nil
 }
 
@@ -79,18 +107,37 @@ func validateModelDir(dir string) (int64, error) { return modelscan.ValidateMode
 
 func (m *nodeModels) rpcModelEvict(ctx context.Context, params json.RawMessage) (any, error) {
 	var p struct {
-		Path string `json:"path"`
+		proto.ModelEvictParams
+		Path string `json:"path"` // Requests from servers predating storage-scoped eviction.
 	}
-	if err := json.Unmarshal(params, &p); err != nil || strings.TrimSpace(p.Path) == "" {
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, err
+	}
+	if p.StorageID != 0 || p.StoragePath != "" {
+		eviction := storageModelEviction{
+			storage: m.deps.storage(), stateDir: m.deps.stateDir(), roots: m.storageRoots,
+			dropWaiting: m.dropWaitingUnder, remove: m.removeModelPathWith,
+		}
+		return eviction.evict(ctx, p.ModelEvictParams, "", nil)
+	}
+	if strings.TrimSpace(p.Path) == "" {
 		return nil, fmt.Errorf("model eviction requires path")
 	}
+	roots := m.storageRoots()
+	defaultRoot := roots[0]
 	target := filepath.Clean(m.resolveModelPath(p.Path))
+	if err := m.deps.storage().checkSharedMounts(target); err != nil {
+		return nil, err
+	}
 	inside := false
-	for _, root := range m.storageRoots() {
-		if pathWithin(root, target) && target != root {
-			inside = true
-			break
+	for _, root := range roots {
+		if !filepath.IsAbs(p.Path) && root != defaultRoot {
+			return nil, fmt.Errorf("relative eviction path requires a storage ID on a node with multiple model roots")
 		}
+		if pathWithin(target, root) {
+			return nil, fmt.Errorf("model eviction path is outside models root or contains a storage root")
+		}
+		inside = inside || pathWithin(root, target)
 	}
 	if !inside {
 		return nil, fmt.Errorf("model eviction path is outside models root")
@@ -116,6 +163,10 @@ func (m *nodeModels) removeModelPath(ctx context.Context, target string) error {
 
 // beforeStop runs under dlMu before touching writers. A completed eviction can
 // therefore acknowledge a retry without canceling a newer download at its path.
+// Storage eviction callbacks briefly take the storage mutex to recheck the
+// live root and drop exact parked tasks before a retry can start a writer.
+// Storage reconciliation releases its mutex before retrying tasks or calling
+// the mount manager, so those paths cannot take dlMu in the opposite order.
 func (m *nodeModels) removeModelPathWith(ctx context.Context, target string, beforeStop func() (bool, error), remove func() error) error {
 	for {
 		m.dlMu.Lock()

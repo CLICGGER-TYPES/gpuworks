@@ -33,8 +33,10 @@ var errStorageReadOnly = errors.New("storage is read-only on this node")
 // their last state. A storage is made usable in the background, so a slow or
 // hanging NFS mount never holds up the control connection.
 type storageRuntime struct {
-	log     *slog.Logger
-	manager *storagemount.Manager
+	log      *slog.Logger
+	stateDir string
+	manager  *storagemount.Manager
+	eviction storageModelEviction
 	// timeouts bound the calls into a share (storageDo); a test shortens its
 	// own runtime's.
 	timeouts storageTimeouts
@@ -79,13 +81,15 @@ type storageRuntime struct {
 
 // runner and nodeRoot are set together, for an agent that mounts on its node
 // from a pod (storagemount.Options.NodeRoot).
-func newStorageRuntime(log *slog.Logger, stateDir string, busy func(string) bool, users []func(dir string) bool, runner storagemount.Runner, nodeRoot string) *storageRuntime {
+func newStorageRuntime(log *slog.Logger, stateDir string, busy func(string) bool, users []func(dir string) bool, runner storagemount.Runner, nodeRoot string, eviction storageModelEviction) *storageRuntime {
 	s := &storageRuntime{
-		log: log, timeouts: defaultStorageTimeouts(), users: users,
+		log: log, stateDir: stateDir, timeouts: defaultStorageTimeouts(), users: users,
 		tasks: map[uint]proto.StorageTask{}, statuses: map[uint]storagemount.Status{},
 		heartbeat: map[uint]time.Time{}, hbInvalid: map[uint]bool{}, waiting: map[string]proto.ModelFileTask{},
 		writerWaiting: map[string]proto.ModelFileTask{}, incomingSwept: map[uint]bool{}, trigger: make(chan bool, 1),
 	}
+	eviction.storage, eviction.stateDir = s, stateDir
+	s.eviction = eviction
 	s.manager = storagemount.New(storagemount.Options{
 		StateFile: filepath.Join(stateDir, "storage-mounts.json"),
 		// A probe answers through a control RPC with a time limit of its

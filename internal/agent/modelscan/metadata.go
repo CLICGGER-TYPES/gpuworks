@@ -61,13 +61,20 @@ func ParseMetadataWithin(ctx context.Context, root, dir string) (modelmetadata.R
 	if rel == "." {
 		return ParseMetadata(ctx, dir)
 	}
+	// A deliberately selected Hub snapshot must use its repository's blob
+	// scope. The scan still prunes Hub caches while discovering models.
+	if _, snapshot := hubCacheRepository(dir); snapshot {
+		return ParseMetadata(ctx, dir)
+	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
 	if len(parts) > 64 {
 		return modelmetadata.Report{}, modelmetadata.ErrReadLimit
 	}
 	s := scanner{root: root}
-	n := node{}
-	var report modelmetadata.Report
+	n, report, err := s.rootMetadata(ctx)
+	if err != nil || report.Prune {
+		return report, err
+	}
 	for i, part := range parts {
 		if n.rel == "" {
 			n.rel = part
@@ -101,4 +108,16 @@ func (n *node) inheritMetadata(report modelmetadata.Report) {
 		n.context.Tasks = slices.Clone(report.Tasks)
 		n.context.TaskPriority = report.TaskPriority
 	}
+}
+
+// Keep "." as the repository scope when the storage root owns components.
+// Child paths remain relative to that scope, just as for a nested repository.
+func (s *scanner) rootMetadata(ctx context.Context) (node, modelmetadata.Report, error) {
+	n := node{rel: "."}
+	report, err := s.parseNode(ctx, n)
+	if err == nil {
+		n.inheritMetadata(report)
+	}
+	n.rel = ""
+	return n, report, err
 }

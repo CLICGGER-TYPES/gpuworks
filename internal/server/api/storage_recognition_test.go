@@ -167,17 +167,17 @@ func TestMetadataReportSeedsSingleModelPreview(t *testing.T) {
 	}
 	h := apiHandlers{d: Deps{Store: st, CallNode: func(_ context.Context, _, method string, params any) (json.RawMessage, error) {
 		p := params.(map[string]any)
-		if method != proto.RPCModelInspectDir || len(p) != 1 || p["path"] != "/model" {
-			t.Fatalf("unexpected metadata fetch: %s", method)
+		if method != proto.RPCModelInspectDir || len(p) != 2 || p["path"] != "/model" || p["local_registration"] != true {
+			t.Fatalf("unexpected metadata fetch: %s %v", method, p)
 		}
 		return inspectionAnswer(t, "/model", 123, report), nil
 	}}}
-	preview, _, err := h.buildLocalModelPreview(context.Background(), node.UUID, "/model", admitStrict)
+	preview, _, err := h.buildLocalModelPreview(context.Background(), node.UUID, "/model", admitStrict, 0)
 	if err != nil || len(preview.Operations) != 1 || preview.Operations[0].Type != "openai.embeddings" {
 		t.Fatalf("preview=%+v err=%v", preview, err)
 	}
 	report.Tasks = nil
-	preview, _, err = h.buildLocalModelPreview(context.Background(), node.UUID, "/model", admitStrict)
+	preview, _, err = h.buildLocalModelPreview(context.Background(), node.UUID, "/model", admitStrict, 0)
 	if err != nil || len(preview.Operations) != 0 {
 		t.Fatalf("unknown defaulted to chat: %+v %v", preview, err)
 	}

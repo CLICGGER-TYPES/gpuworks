@@ -46,9 +46,23 @@ func TestLiveReadersByNodeCountsOnlyLiveReadsThroughTheMount(t *testing.T) {
 	if _, err := st.CreateDeployment(&dep); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.db.Create(&[]StorageNodeState{
+		{StorageID: share.ID, NodeID: nodes[0].ID, State: proto.StorageStateReady, Path: share.Path},
+		{StorageID: other.ID, NodeID: nodes[1].ID, State: proto.StorageStateReady, Path: other.Path},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
 	reader := func(uuid string, node Node, state string, file ModelFile) (*Instance, []InstanceModelFile) {
+		hostPath := file.Path
+		if file.NodeID == 0 {
+			root := share.Path
+			if file.StorageID == other.ID {
+				root = other.Path
+			}
+			hostPath = root + "/" + file.Path
+		}
 		return &Instance{UUID: uuid, DeploymentID: dep.ID, NodeID: node.ID, State: state},
-			[]InstanceModelFile{{ModelID: model.ID, ModelFileID: file.ID, HostPath: "/x/" + uuid}}
+			[]InstanceModelFile{{ModelID: model.ID, ModelFileID: file.ID, HostPath: hostPath}}
 	}
 	var instances []*Instance
 	var reads [][]InstanceModelFile

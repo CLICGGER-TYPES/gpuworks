@@ -199,3 +199,30 @@ func TestModelCopyRateLimitBelongsToOneCopy(t *testing.T) {
 		t.Fatalf("stored limit after a new copy = %d", got.RateLimit)
 	}
 }
+
+func TestModelSourceSnapshotRefreshExcludesReservedRemoval(t *testing.T) {
+	f := newStorageFixture(t)
+	file, err := f.st.UpsertModelFile(&ModelFile{ModelID: f.model.ID, NodeID: f.n1.ID, Path: "/models/weights", State: proto.MFPresent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelIDs, nodeIDs := []uint{file.ModelID}, []uint{file.NodeID}
+	original, err := f.st.ModelSourcesFor(modelIDs, []*Node{f.n1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := original.Source(file.ModelID, file.NodeID, SourceRules{}); got.Action != SourceReady {
+		t.Fatalf("unreserved source: %+v", got)
+	}
+	release, err := f.st.ReserveModelFileDeletion(modelFileRef(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	refreshed := original.WithModelFiles(modelIDs, nodeIDs, []ModelFile{*file})
+	for _, snapshot := range []*ModelSourceSnapshot{original, refreshed} {
+		if got := snapshot.Source(file.ModelID, file.NodeID, SourceRules{}); got.Action == SourceReady {
+			t.Fatalf("snapshot offered a reserved file: %+v", got)
+		}
+	}
+}

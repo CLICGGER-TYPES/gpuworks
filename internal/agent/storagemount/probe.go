@@ -67,7 +67,7 @@ func (m *Manager) probeDir(ctx context.Context, spec Spec) ProbeResult {
 	err := m.call(ctx, key, func() error {
 		// Require a canonical directory so a permitted root cannot be a
 		// symlink to credentials or another root outside the server's policy.
-		if err := checkCanonicalStoragePath(spec.Path); err != nil {
+		if err := CheckCanonicalStoragePath(spec.Path); err != nil {
 			return err
 		}
 		return checkReadableDir(dir)
