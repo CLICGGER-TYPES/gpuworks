@@ -980,7 +980,7 @@ Failures leave the catalog unchanged. Handle the following errors:
 - The channel has not published a catalog: 404 `UPDATE_NOT_PUBLISHED`.
 - The edition has no online channel: 409 `UPDATE_NO_CHANNEL`; upload the catalog file instead.
 - Invalid content: 400 `IMAGE_MANIFEST_INVALID`; a name or ref conflicts with a community/custom row: 400 `IMAGE_IMPORT_CONFLICT`.
-- Uploading the compatibility catalog for older servers returns 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`. The response parameter `params.path` names the signed index entry `image_catalog_v9.path`. Download the file it points to and upload that file.
+- Uploading the compatibility catalog for older servers returns 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`. The response parameter `params.path` names the signed index entry `image_catalog_v10.path`. Download the file it points to and upload that file.
 
 `POST /images/sync` over a catalog uploaded by hand, when the channel's catalog differs and `replace_uploaded=true` is absent, returns 409 `IMAGE_CATALOG_UPLOADED` (`params.current` and `params.latest` are the two catalog versions) and leaves the catalog unchanged.
 
@@ -3452,7 +3452,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 2e4d8e829cd0c09e9e19024537779253106fec4bbb6e3a329b1b50dafa08d309 ### Storage File Operation Scope and Errors -->
 
-<!-- translation-source-sha256: 51dd091855ba0accaf5db195800ea9243a36af63366ff4fd9985e60a03fd7812 ### Catalog Import Results -->
+<!-- translation-source-sha256: 09957f6a1c9209f203b9220be6c96030a30849927f933178f29ee16833d2ad46 ### Catalog Import Results -->
 
 <!-- translation-source-sha256: af4a0e45802819579673e22b4cfc6fa8ae963cc821783220d65f6d8268a31b8e ## Inference Templates (Inference Catalog/Templates) -->
 
