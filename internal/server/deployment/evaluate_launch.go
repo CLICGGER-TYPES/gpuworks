@@ -1,12 +1,14 @@
 package deployment
 
 import (
+	"errors"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // resolveEngineAndModel settles the engine, the image default and the model.
@@ -52,6 +54,22 @@ func (r *evaluateState) resolveEngineAndModel() bool {
 	}
 	r.preflightSelection = r.selection
 	r.preflightSelection.Components = append([]deploy.ComponentBinding(nil), r.selection.Components...)
+	if r.placementErr != nil {
+		// Resolving a template model can register artifacts. A refused
+		// placement only needs the form and eligibility projections, so it
+		// reads the model identity without persisting weights.
+		r.model, err = r.s.featurePreviewModel(r.req.ModelID, r.selection)
+		switch {
+		case err == nil:
+			return true
+		case errors.Is(err, store.ErrNotFound):
+			r.errs.add("model_id", err)
+			r.writeFieldErrors()
+		default:
+			r.out.err = internal(err)
+		}
+		return false
+	}
 	r.model, err = r.s.resolveDeploymentModelFromTemplate(r.ctx, r.req.ModelID, &r.selection, r.req.TemplateID)
 	if r.errs.add("model_id", err) {
 		r.writeFieldErrors()

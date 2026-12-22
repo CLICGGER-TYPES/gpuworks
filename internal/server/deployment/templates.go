@@ -20,52 +20,6 @@ import (
 // local name.
 type weightSource = inferencecatalog.WeightSource
 
-type templateSelection struct {
-	previewWeights   bool
-	NodeID           uint
-	StoragePins      []uint
-	Model            *store.InferenceModel
-	Spec             *store.InferenceSpecRow
-	Weight           weightSource
-	SuggestedWeight  weightSource
-	ExplicitProvider bool
-	ExtraArgs        []string
-	// DockerArgs are the selected spec's own docker run options, decoded from
-	// InferenceSpecRow.DockerArgs; nil when the spec states none.
-	DockerArgs []string
-	// Dirs are the selected spec's writable directories, decoded from
-	// InferenceSpecRow.Dirs; nil when the spec declares none.
-	Dirs           []deploy.ManagedDir
-	Env            map[string]string
-	PreStartArgv   []string
-	PreStartScript string
-	Assets         []proto.RuntimeAsset
-	Entrypoint     []string
-	ImageSources   []string
-	Placement      json.RawMessage
-	// ManualCommandDefault reports that the request runs the spec's own
-	// manual command because it stated none (applySpecManualCommand).
-	ManualCommandDefault bool
-	APIContract          json.RawMessage
-	Components           []deploy.ComponentBinding
-	Match                string
-	MatchedBy            string
-	Warnings             []messages.Warning
-	Deviated             bool
-	Diff                 []string
-
-	// ExplicitComponents names the non-primary components the request's
-	// explicit provider moved, so resolving their model rows keeps that
-	// provider instead of falling back to a registered mirror of the repository.
-	ExplicitComponents map[string]bool
-
-	// WeightRanks is how many ranks the request runs, which is how many
-	// artifacts rank-scoped weights resolve to; RankWeights is what they
-	// resolved to (resolveRankWeights).
-	WeightRanks int
-	RankWeights []deploy.RankWeight
-}
-
 // A recommendation uses the same artifact identity and metadata as creation,
 // without registering a missing artifact while the operator is editing.
 func (s *Service) selectionWeightModel(selection *templateSelection, source weightSource, original *store.InferenceModel, engine, quant string, bytes int64, nodeID uint, pins []uint, exactRevision, explicit bool) (*store.Model, error) {
@@ -269,12 +223,12 @@ func (s *Service) applyTemplateDefaults(req *dto.DeployRequest, hardware templat
 	if req.TemplateID == 0 {
 		return selection, nil
 	}
-	model, err := s.d.Store.InferenceModelByID(req.TemplateID)
+	model, err := s.loadTemplateModel(req.TemplateID)
 	if err != nil {
 		return selection, err
 	}
 	if hardware.GPU.Vendor == "" && strings.TrimSpace(req.TemplateSpecName) == "" {
-		return selection, fmt.Errorf("target node did not report a GPU for inference spec matching")
+		return selection, templateHardwareMismatch("target node did not report a GPU for inference spec matching")
 	}
 	requestedEngine, requestedScenario := req.Engine, req.Scenario
 	requestedSpec := req.TemplateSpecName
@@ -456,7 +410,7 @@ func (s *Service) selectWeightSource(spec store.InferenceSpecRow, nodeID uint, p
 	if nodeID != 0 {
 		models, err := s.d.Store.ModelArtifactsBySourceIDs(WeightSourceRepoIDs(sources)...)
 		if err != nil {
-			return weightSource{}, err
+			return weightSource{}, internal(err)
 		}
 		candidates := make([]store.Model, 0, len(models))
 		for _, model := range models {
@@ -466,7 +420,7 @@ func (s *Service) selectWeightSource(spec store.InferenceSpecRow, nodeID uint, p
 		}
 		ready, err := s.readyModelArtifacts(candidates, nodeID, pinned)
 		if err != nil {
-			return weightSource{}, err
+			return weightSource{}, internal(err)
 		}
 		// A copy that the node can read is what makes a deployment start
 		// without a download, and the user's registered copy is rarely pinned to

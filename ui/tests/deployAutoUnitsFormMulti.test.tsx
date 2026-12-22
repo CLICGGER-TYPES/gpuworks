@@ -4,14 +4,22 @@ import { dom, deployLocale, fireEvent, screen, waitFor, within, userEvent, error
 // helpers/deployAutoUnitsForm.tsx.
 
 test("a multi-node draft opens on automatic: only the node count and TP are stated, the nodes are a preview", async () => {
-  const payloads = recordEvaluate();
+  const payloads = recordEvaluate((payload) => {
+    if (payload.nnodes === 2 && !(payload.placement as { tp?: number } | undefined)?.tp) {
+      return {
+        ...baseAnswer, ok: false, auto_placed: true,
+        errors: [{ field: "placement_mode", code: "AUTO_PLACEMENT_TP_REQUIRED" }],
+      };
+    }
+    return { ...baseAnswer };
+  });
   await openDeployPage();
   await chooseTopology("multi");
   await screen.findByText(node.multiAutoTitle);
   assert.ok(selected(node.auto));
   assert.ok(screen.getByText(node.autoUnitsDescription));
-  assert.equal(screen.queryByPlaceholderText(node.multiPlaceholder), null, "no per-rank node picker");
-  assert.ok(screen.getByText(deployLocale.workbench.parallel.tpRequiredAuto), "automatic placement asks for a TP");
+  assert.equal(screen.queryAllByPlaceholderText(node.multiPlaceholder).length, 0, "no per-rank node picker");
+  await screen.findByText(deployLocale.workbench.parallel.tpRequiredAuto);
   await userEvent.setup({ document: dom.window.document }).type(screen.getByLabelText(deployLocale.workbench.resource.tp), "4");
   await waitFor(() => {
     const body = lastOf(payloads);
@@ -22,7 +30,10 @@ test("a multi-node draft opens on automatic: only the node count and TP are stat
     assert.equal(body.node_uuid, undefined);
     assert.deepEqual(body.placement, { tp: 4 });
   });
-  assert.equal(screen.queryByText(deployLocale.workbench.parallel.tpRequiredAuto), null);
+  await waitFor(() => {
+    assert.equal(screen.queryAllByText(deployLocale.workbench.parallel.tpRequiredAuto).length, 0);
+    assert.equal(screen.getByLabelText(deployLocale.workbench.resource.tp).hasAttribute("aria-required"), false);
+  });
 });
 
 test("the automatic multi-node preview lists the server's ranks as a read-only preview", async () => {
@@ -63,6 +74,12 @@ test("a missing TP is the server's AUTO_PLACEMENT_TP_REQUIRED beside the switch"
   await openDeployPage();
   await chooseTopology("multi");
   await waitFor(() => assert.ok(pool().getByText(errorText("AUTO_PLACEMENT_TP_REQUIRED"))));
+  await screen.findByText(node.autoGroupRequiresTP);
+  assert.equal(screen.queryAllByText(node.autoGroupNoPreview).length, 0);
+  assert.equal(screen.queryAllByText(node.preflightFailed).length, 0);
+  const tp = screen.getByLabelText(deployLocale.workbench.resource.tp);
+  assert.equal(tp.getAttribute("aria-required"), "true");
+  assert.equal(tp.getAttribute("placeholder"), deployLocale.workbench.parallel.enterTP);
 });
 
 test("switching a multi-node draft to manual shows the node picker and states the nodes", async () => {

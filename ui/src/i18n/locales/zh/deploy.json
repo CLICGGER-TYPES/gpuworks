@@ -283,7 +283,8 @@
     "gpuCC": "CC {{value}}",
     "gpuNamePattern": "名称模式 {{value}}",
     "noReportedGPU": "未上报 GPU",
-    "hardwareDifference": "要求：{{required}}；实际：{{actual}}。没有 GPU 通过部署硬件检查。"
+    "hardwareDifference": "要求：{{required}}；实际：{{actual}}。没有 GPU 通过部署硬件检查。",
+    "candidateHardwareDifference": "没有 GPU 与候选模板规格（{{specs}}）匹配。实际：{{actual}}。"
   },
   "distributedRecommendationReason": {
     "no_layout": "没有符合已填并行度和这些节点 GPU 数量的 TP、PP 组合。"
@@ -814,6 +815,7 @@
       "previewTitle": "预览（以实际调度为准）",
       "multiAutoTitle": "自动挑选的节点",
       "autoGroupNoPreview": "目前凑不出可用的节点组，详见上方说明。",
+      "autoGroupRequiresTP": "填写 TP 后可预览节点组。",
       "systemConditions": "硬件与网络",
       "systemConditionsHelp": "只有带所选值的节点才是候选节点。同一类的多个值是「其中之一」，不同类必须同时满足。",
       "systemConditionsPlaceholder": "不限硬件与网络",
@@ -975,6 +977,7 @@
       "fromNodes": "留空的并行度将按模型和所有所选节点的可用资源推荐。",
       "tpAutomatic": "留空由显存估算与拓扑自动决定",
       "tpRequiredAuto": "自动放置需要先填写 TP：平台要知道每个节点给每个 rank 几张卡",
+      "enterTP": "填写 TP 并行度",
       "tensor": "张量并行",
       "expert": "专家并行",
       "moeOnly": "仅适用于 MoE",

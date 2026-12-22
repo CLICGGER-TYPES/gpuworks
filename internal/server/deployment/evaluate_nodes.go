@@ -3,8 +3,10 @@ package deployment
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/chipmatch"
@@ -59,6 +61,9 @@ func (s *Service) evaluateEligibleNodes(selection templateSelection, reqs map[st
 	}
 	var predicate *chipmatch.Predicate
 	var unsupported []chipmatch.Unsupported
+	if selection.Model != nil {
+		unsupported, _ = decodeUnsupported(*selection.Model)
+	}
 	if selection.Spec != nil {
 		decoded, err := DecodeSpecPredicate(*selection.Spec)
 		if err != nil {
@@ -66,10 +71,23 @@ func (s *Service) evaluateEligibleNodes(selection templateSelection, reqs map[st
 		} else {
 			predicate = &decoded
 		}
-		if selection.Model != nil {
-			unsupported, _ = decodeUnsupported(*selection.Model)
-		}
 	}
+	// matchesTemplate is the draft's own GPU rule: an unnamed-spec preview
+	// matches any candidate spec, since no leader has chosen one yet; a settled
+	// draft matches its single predicate.
+	matchesTemplate := func(gpu store.GPU) bool {
+		if selection.CandidateSpecs != nil {
+			reported := chipmatch.ReportedGPU(gpu.Name, gpu.Vendor, gpu.ArchID, gpu.ComputeCapability)
+			return chipmatch.Select(reported, selection.CandidateSpecs, unsupported).Matched
+		}
+		return predicate == nil || gpuMatchesChipPredicate(gpu, *predicate, unsupported)
+	}
+	var candidateNames []string
+	for _, candidate := range selection.CandidateSpecs {
+		candidateNames = append(candidateNames, candidate.Name)
+	}
+	slices.Sort(candidateNames)
+	candidateNames = slices.Compact(candidateNames)
 	all := make([]*store.Node, 0, len(nodes))
 	for index := range nodes {
 		all = append(all, &nodes[index])
@@ -118,7 +136,10 @@ func (s *Service) evaluateEligibleNodes(selection templateSelection, reqs map[st
 				reason(ReasonRequirementsUnmet, map[string]any{"detail": err.Error()})
 			}
 		}
-		if predicate != nil && !nodeMatchesChipPredicate(node, *predicate, unsupported) {
+		switch {
+		case selection.CandidateSpecs != nil && !slices.ContainsFunc(node.OwnedGPUs(), matchesTemplate):
+			reason(ReasonChipMismatch, map[string]any{"candidate_specs": candidateNames, "actual_gpus": reportedGPUFacts(node)})
+		case predicate != nil && !nodeMatchesChipPredicate(node, *predicate, unsupported):
 			var required struct {
 				ArchID string `json:"arch_id"`
 			}
@@ -133,14 +154,18 @@ func (s *Service) evaluateEligibleNodes(selection templateSelection, reqs map[st
 		// resolved launch capability preflight. Mixed nodes are checked by physical
 		// card below; offline, cordoned, mismatched and template-ineligible nodes
 		// do not trigger request parsing.
-		if entry.Eligible && planning.NeedsTargetPreflight(node) {
+		if entry.Eligible && selection.CandidateSpecs != nil {
+			// Hardware matching is known now. Command-dependent checks wait
+			// until a leader determines which spec provides the launch.
+			for _, refusal := range planning.TargetRefusals(node, []accelerator.Feature{accelerator.FeatureMultiNode}, matchesTemplate) {
+				reason(refusal.Code, refusal.Params)
+			}
+		} else if entry.Eligible && planning.NeedsTargetPreflight(node) {
 			requests := map[int]planning.TargetCardRequest{}
 			if loadTargetRequests != nil {
 				requests = loadTargetRequests(node)
 			}
-			for _, refusal := range planning.TargetRefusalsByCard(node, func(gpu store.GPU) bool {
-				return predicate == nil || gpuMatchesChipPredicate(gpu, *predicate, unsupported)
-			}, func(gpu store.GPU) planning.TargetCardRequest { return requests[gpu.Index] }) {
+			for _, refusal := range planning.TargetRefusalsByCard(node, matchesTemplate, func(gpu store.GPU) planning.TargetCardRequest { return requests[gpu.Index] }) {
 				reason(refusal.Code, refusal.Params)
 			}
 		}
