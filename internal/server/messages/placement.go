@@ -18,6 +18,12 @@ const (
 	// absent) says the refusal is the weight-derived memory estimate alone,
 	// which a template's placement contract could replace.
 	ErrorDeploymentNeverFits = "DEPLOYMENT_NEVER_FITS"
+	// ErrorDeploymentRankNeverFits: rank {rank} of a multi-node or PD
+	// deployment could not run on {node} even with nothing else on it, for
+	// {reason}, whose own params are {reason_params} and English text, when it
+	// has one, {detail}. A PD deployment also
+	// names the {role}, and the {unit} (from zero) when the role has several.
+	ErrorDeploymentRankNeverFits = "DEPLOYMENT_RANK_NEVER_FITS"
 	// ErrorGPUUtilizationTooLow: the engine share of a whole GPU is below its estimated startup requirement.
 	ErrorGPUUtilizationTooLow = "GPU_MEMORY_UTILIZATION_TOO_LOW"
 	// ErrorNodeRequirementsNotEditable: the deployment's replicas are not

@@ -1,6 +1,7 @@
 package deployment
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -38,19 +39,30 @@ func (s *Service) autoPlaceRequest(req *dto.DeployRequest) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var named []planning.ListedRank
+	var (
+		named     []planning.ListedRank
+		placement planning.Placement
+	)
 	if pd != nil {
 		named = planning.ListedPDRanks(pd, namedPDUnits(pd))
+	} else {
+		placement, err = planning.ParsePlacement(req.Placement)
+		if err != nil {
+			return false, err
+		}
+		if placement.TP <= 0 {
+			return false, productError(messages.ErrorAutoPlacementTPRequired, "automatic placement of a multi-node deployment needs placement.tp: how many GPUs each node gives a rank", nil)
+		}
 	}
 	facts, err := planning.LoadUnitSuggestFacts(s.d.Store, s.networks().Resolve, &store.Deployment{ModelID: req.ModelID, Image: s.placementImage(req)}, reqs, named, s.d.Online, s.d.UCXNetlinkHang, 1, 1)
 	if err != nil {
-		return false, err
+		return false, internal(err)
 	}
 	if pd != nil {
 		if err := autoPlacePD(req, pd, facts, strategy); err != nil {
 			return false, err
 		}
-	} else if err := s.autoPlaceReplica(req, facts, strategy); err != nil {
+	} else if err := s.autoPlaceReplica(req, placement, facts, strategy); err != nil {
 		return false, err
 	}
 	// The request now names every node: from here it is checked and stored
@@ -80,25 +92,19 @@ func (s *Service) placementImage(req *dto.DeployRequest) string {
 
 // autoPlaceReplica picks the ranks of a multi-node request it does not name;
 // the nodes it names take the first ranks.
-func (s *Service) autoPlaceReplica(req *dto.DeployRequest, facts planning.UnitSuggestFacts, strategy store.PlacementStrategy) error {
-	placement, err := planning.ParsePlacement(req.Placement)
-	if err != nil {
-		return err
-	}
-	if placement.TP <= 0 {
-		return productError(messages.ErrorAutoPlacementTPRequired, "automatic placement of a multi-node deployment needs placement.tp: how many GPUs each node gives a rank", nil)
-	}
+func (s *Service) autoPlaceReplica(req *dto.DeployRequest, placement planning.Placement, facts planning.UnitSuggestFacts, strategy store.PlacementStrategy) error {
 	parallel := placement.Parallelism(req.NNodes)
 	// Named specs have a known launch contract before a node is chosen.
 	// Unnamed specs depend on the proposed hardware and are checked below.
-	dynamicSpec := req.TemplateID != 0 && req.TemplateSpecName == ""
+	dynamicSpec := req.TemplateID != 0 && strings.TrimSpace(req.TemplateSpecName) == ""
 	perRank := 1 // a lower bound until a hardware-dependent spec is resolved
 	if !dynamicSpec {
+		var err error
 		parallel.DP, err = s.automaticReplicaDP(req, nil)
 		if err != nil {
 			return err
 		}
-		perRank, err = parallel.GPUsPerNode()
+		perRank, err = parallelGPUsPerNode(parallel)
 		if err != nil {
 			return err
 		}
@@ -107,22 +113,37 @@ func (s *Service) autoPlaceReplica(req *dto.DeployRequest, facts planning.UnitSu
 		return productError(messages.ErrorDistributedNodeCount, fmt.Sprintf("%d nodes named for %d ranks", len(req.NodeUUIDs), req.NNodes), map[string]any{"count": len(req.NodeUUIDs), "nnodes": req.NNodes})
 	}
 	facts.Ranks, facts.PerRank = req.NNodes, perRank
-	var candidateErr error
+	var trialErr, templateErr error
+	var validSplit bool
 	chosen, counts, ok := planning.ChooseReplicaNodes(facts, strategy, req.NodeUUIDs, func(nodes []*store.Node) int {
 		if !dynamicSpec {
 			return -1
 		}
-		candidateErr = nil
 		candidate := parallel
-		candidate.DP, candidateErr = s.automaticReplicaDP(req, nodes[0])
-		if candidateErr != nil {
-			return 0
-		}
-		need, err := candidate.GPUsPerNode()
+		dp, err := s.automaticReplicaDP(req, nodes[0])
 		if err != nil {
-			candidateErr = err
+			var mismatch templateHardwareMismatch
+			var classified *kindError
+			switch {
+			case errors.As(err, &mismatch):
+				// No spec runs on this leader. Try another one, or report
+				// that placement found no group and keep the node preview.
+			case errors.As(err, &classified):
+				// Another group's hardware mismatch must not hide this
+				// template error if no group can run the deployment.
+				templateErr = err
+			default:
+				trialErr = err
+			}
 			return 0
 		}
+		candidate.DP = dp
+		need, err := parallelGPUsPerNode(candidate)
+		if err != nil {
+			trialErr = err
+			return 0
+		}
+		validSplit = true
 		for rank, node := range nodes {
 			if planning.FreeHealthyGPUs(node, facts.Held[node.ID])-facts.Claimed[node.UUID] < need {
 				return rank
@@ -131,8 +152,13 @@ func (s *Service) autoPlaceReplica(req *dto.DeployRequest, facts planning.UnitSu
 		return -1
 	})
 	if !ok {
-		if candidateErr != nil {
-			return candidateErr
+		if templateErr != nil {
+			return templateErr
+		}
+		// A compatible group with a valid split got as far as capacity,
+		// even if a different group refused the stated degrees.
+		if !validSplit && trialErr != nil {
+			return trialErr
 		}
 		return planning.UnitPlacementNone(counts)
 	}
@@ -236,7 +262,7 @@ func unitPlacementKind(err error) error {
 	if containsProductCode(err, messages.ErrorUnitPlacementNone) {
 		return conflict(err)
 	}
-	return invalid(err)
+	return invalidUnlessClassified(err)
 }
 
 // defaultUnitStrategy is binpack for a multi-node or PD request that states

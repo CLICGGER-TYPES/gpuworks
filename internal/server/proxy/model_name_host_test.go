@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 )
 
 // A host-process engine launched without --served-model-name has its model
@@ -38,7 +38,7 @@ func TestFlaglessHostProcessLaunchIsAskedForByItsHostModelPath(t *testing.T) {
 		{"host without model path", "vllm", `{"launch":{"entrypoint":["vllm","serve","/model"],"model_mount":"/model"}}`, true, "/model"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got := instanceModelName(&store.Deployment{Engine: test.engine, ServedName: "public"}, &store.Instance{DesiredStateJSON: test.desired}, test.host)
+			got := instanceModelName(&plane.Deployment{Engine: test.engine, ServedName: "public"}, &plane.Instance{DesiredStateJSON: test.desired}, test.host)
 			if got != test.want {
 				t.Fatalf("engine model=%q, want %q", got, test.want)
 			}
@@ -70,7 +70,7 @@ func TestGatewayAsksHostEnginesForTheNameTheAgentGaveThem(t *testing.T) {
 	}
 	for _, c := range golden.Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			got := instanceModelName(&store.Deployment{Engine: c.Engine, ServedName: "public"}, &store.Instance{DesiredStateJSON: string(c.Desired)}, true)
+			got := instanceModelName(&plane.Deployment{Engine: c.Engine, ServedName: "public"}, &plane.Instance{DesiredStateJSON: string(c.Desired)}, true)
 			if got != c.EngineName {
 				t.Fatalf("gateway asks for %q, engine answers under %q", got, c.EngineName)
 			}

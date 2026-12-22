@@ -4,7 +4,12 @@ import (
 	"log/slog"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/agentupgrade/upgrademodel"
+)
+
+type (
+	Store = upgrademodel.Store
+	Node  = upgrademodel.Node
 )
 
 type Config struct {
@@ -41,7 +46,7 @@ type Config struct {
 	OldVersionSettle time.Duration
 	// APIStore serves operator API requests and /dl binary lookups without a
 	// leadership term; nil falls back to the service's worker store.
-	APIStore *store.Store
+	APIStore Store
 }
 
 type Candidate struct {
@@ -102,7 +107,7 @@ type Counts struct {
 }
 
 type RunView struct {
-	Record store.AgentUpgradeRun
+	Record upgrademodel.Run
 	State  string
 	Counts Counts
 	// Slots is the platform's slots: how many upgrades may hold one at
@@ -124,7 +129,7 @@ type RunPage struct {
 	BlockedByItem *Blocker
 }
 type ItemView struct {
-	Record         store.AgentUpgradeItem
+	Record         upgrademodel.Item
 	CurrentVersion string
 	// Wait is why a queued node of a running batch is not dispatched yet;
 	// nil for any other node, and for one the next pass would start.

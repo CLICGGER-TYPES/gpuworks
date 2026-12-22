@@ -10,10 +10,9 @@ import (
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-func testNode(t *testing.T, vendor string, reports []proto.AssetReport) *store.Node {
+func testNode(t *testing.T, vendor string, reports []proto.AssetReport) *Node {
 	t.Helper()
 	raw := ""
 	if reports != nil {
@@ -31,21 +30,21 @@ func testNode(t *testing.T, vendor string, reports []proto.AssetReport) *store.N
 		}
 		probes = string(probeData)
 	}
-	node := &store.Node{GPUVendor: vendor, Arch: "amd64", Framework: "cann", FrameworkVersion: "8.5.1", RuntimeDriver: "docker", PartitionAssets: raw, PartitionProbes: probes, PartitionSafetyProtocol: 1}
-	node.GPUs = []store.GPU{{Index: 0, Vendor: vendor, ArchID: "910B4"}}
+	node := &Node{GPUVendor: vendor, Arch: "amd64", Framework: "cann", FrameworkVersion: "8.5.1", RuntimeDriver: "docker", PartitionAssets: raw, PartitionProbes: probes, PartitionSafetyProtocol: 1}
+	node.OwnedGPUs = []GPU{{Index: 0, Vendor: vendor, ArchID: "910B4"}}
 	return node
 }
 
 func TestNVIDIADGPURequiresSafeTeardownProtocol(t *testing.T) {
 	node := testNode(t, "nvidia", []proto.AssetReport{{Backend: accelerator.BackendNVIDIALogical, Root: "/assets", Files: []string{"libvgpu.so"}}})
-	node.GPUs[0].ArchID = "sm_80"
+	node.OwnedGPUs[0].ArchID = "sm_80"
 	node.PartitionSafetyProtocol = 0
-	capabilities := ForGPU(node, &node.GPUs[0])
+	capabilities := ForGPU(node, &node.OwnedGPUs[0])
 	if len(capabilities) != 1 || capabilities[0].Status != StatusUnavailable || capabilities[0].ReasonCode != messages.ErrorPartitionAgentUpgradeRequired {
 		t.Fatalf("old agent capability = %+v", capabilities)
 	}
 	node.PartitionSafetyProtocol = 1
-	capabilities = ForGPU(node, &node.GPUs[0])
+	capabilities = ForGPU(node, &node.OwnedGPUs[0])
 	if len(capabilities) != 1 || capabilities[0].Status != StatusReady {
 		t.Fatalf("safe agent capability = %+v", capabilities)
 	}
@@ -54,7 +53,7 @@ func TestNVIDIADGPURequiresSafeTeardownProtocol(t *testing.T) {
 func TestCapabilityDerivationMatrix(t *testing.T) {
 	t.Run("probe passed is ready", func(t *testing.T) {
 		node := testNode(t, "ascend", []proto.AssetReport{{Backend: accelerator.BackendAscendLogical, Root: "/assets", Files: []string{"libvruntime.so"}}})
-		got := ForGPU(node, &node.GPUs[0])
+		got := ForGPU(node, &node.OwnedGPUs[0])
 		if len(got) != 1 || got[0].Status != StatusReady || got[0].Reason != "" {
 			t.Fatalf("capabilities = %+v", got)
 		}
@@ -62,7 +61,7 @@ func TestCapabilityDerivationMatrix(t *testing.T) {
 	t.Run("probe failed includes detail", func(t *testing.T) {
 		node := testNode(t, "ascend", []proto.AssetReport{{Backend: accelerator.BackendAscendLogical, Root: "/assets", Files: []string{"libvruntime.so"}}})
 		node.PartitionProbes = `[{"backend":"ascend-dgpu","gpu_index":0,"status":"failed","detail":"quota was 32768 MB"}]`
-		got := ForGPU(node, &node.GPUs[0])
+		got := ForGPU(node, &node.OwnedGPUs[0])
 		if len(got) != 1 || got[0].Status != StatusUnavailable || !hasReason(got[0], messages.ErrorPartitionProbeFailed, proto.PartitionReasonParams{ProbeDetail: "quota was 32768 MB"}) || got[0].ProbeStatus != proto.PartitionProbeFailed {
 			t.Fatalf("capabilities = %+v", got)
 		}
@@ -71,7 +70,7 @@ func TestCapabilityDerivationMatrix(t *testing.T) {
 		node := testNode(t, "ppu", []proto.AssetReport{{Backend: accelerator.BackendPPULogical, Root: "/assets", Files: []string{"hggc_quota.so"}}})
 		node.Framework, node.FrameworkVersion = "hggc", "13.0"
 		node.PartitionProbes = `[{"backend":"ppu-dgpu","gpu_index":0,"status":"passed"}]`
-		got := ForGPU(node, &node.GPUs[0])
+		got := ForGPU(node, &node.OwnedGPUs[0])
 		if len(got) != 1 || got[0].Status != StatusUnavailable || !hasReason(got[0], messages.ErrorPartitionAssetsMissing, proto.PartitionReasonParams{MissingAssets: []string{"hgml_dlsym_hook.so"}}) {
 			t.Fatalf("capabilities = %+v", got)
 		}
@@ -83,7 +82,7 @@ func TestCapabilityDerivationMatrix(t *testing.T) {
 		})
 		node.Framework, node.FrameworkVersion = "hggc", "13.0"
 		node.PartitionProbes = `[{"backend":"ppu-dgpu","gpu_index":0,"status":"passed"}]`
-		got := ForGPU(node, &node.GPUs[0])
+		got := ForGPU(node, &node.OwnedGPUs[0])
 		if len(got) != 1 || got[0].Status != StatusUnavailable || !hasReason(got[0], messages.ErrorPartitionAssetsMissing, proto.PartitionReasonParams{MissingAssets: []string{"hgml_dlsym_hook.so"}}) {
 			t.Fatalf("capabilities = %+v", got)
 		}
@@ -91,14 +90,14 @@ func TestCapabilityDerivationMatrix(t *testing.T) {
 	t.Run("version outside table stays ready with warning", func(t *testing.T) {
 		node := testNode(t, "ascend", []proto.AssetReport{{Backend: accelerator.BackendAscendLogical, Root: "/assets", Files: []string{"libvruntime.so"}}})
 		node.FrameworkVersion = "10.1"
-		got := ForGPU(node, &node.GPUs[0])
+		got := ForGPU(node, &node.OwnedGPUs[0])
 		if len(got) != 1 || got[0].Status != StatusReady || len(got[0].CompatibilityNotes) == 0 || !strings.Contains(strings.Join(got[0].CompatibilityNotes, " "), "outside the built matrix") {
 			t.Fatalf("capabilities = %+v", got)
 		}
 	})
 	t.Run("new agent empty report is missing assets", func(t *testing.T) {
 		node := testNode(t, "ascend", []proto.AssetReport{})
-		got := ForGPU(node, &node.GPUs[0])
+		got := ForGPU(node, &node.OwnedGPUs[0])
 		if len(got) != 1 || !hasReason(got[0], messages.ErrorPartitionAssetsMissing, proto.PartitionReasonParams{MissingAssets: []string{"libvruntime.so"}}) || got[0].ReasonCode == messages.ErrorPartitionAgentUpgradeRequired {
 			t.Fatalf("capabilities = %+v", got)
 		}
@@ -106,7 +105,7 @@ func TestCapabilityDerivationMatrix(t *testing.T) {
 	t.Run("old agent", func(t *testing.T) {
 		node := testNode(t, "ascend", nil)
 		node.PartitionSafetyProtocol = 0
-		got := ForGPU(node, &node.GPUs[0])
+		got := ForGPU(node, &node.OwnedGPUs[0])
 		if len(got) != 1 || got[0].ReasonCode != messages.ErrorPartitionAgentUpgradeRequired {
 			t.Fatalf("capabilities = %+v", got)
 		}
@@ -114,7 +113,7 @@ func TestCapabilityDerivationMatrix(t *testing.T) {
 	t.Run("old agent with a per-card probe report stays ready", func(t *testing.T) {
 		node := testNode(t, "ascend", []proto.AssetReport{{Backend: accelerator.BackendAscendLogical, Root: "/assets", Files: []string{"libvruntime.so"}}})
 		node.PartitionSafetyProtocol = 0
-		got := ForGPU(node, &node.GPUs[0])
+		got := ForGPU(node, &node.OwnedGPUs[0])
 		if len(got) != 1 || got[0].Status != StatusReady {
 			t.Fatalf("capabilities = %+v", got)
 		}
@@ -122,7 +121,7 @@ func TestCapabilityDerivationMatrix(t *testing.T) {
 	t.Run("node-wide probe report cannot establish per-card readiness", func(t *testing.T) {
 		node := testNode(t, "ascend", []proto.AssetReport{{Backend: accelerator.BackendAscendLogical, Root: "/assets", Files: []string{"libvruntime.so"}}})
 		node.PartitionProbes = `[{"backend":"ascend-dgpu","status":"passed"}]`
-		got := ForGPU(node, &node.GPUs[0])
+		got := ForGPU(node, &node.OwnedGPUs[0])
 		if len(got) != 1 || got[0].Status != StatusUnavailable || got[0].ReasonCode != messages.ErrorPartitionAgentUpgradeRequired {
 			t.Fatalf("capabilities = %+v", got)
 		}
@@ -132,7 +131,7 @@ func TestCapabilityDerivationMatrix(t *testing.T) {
 		// AMD, which now owns amd-dgpu), so it stays the case with zero
 		// matching backends rather than one unavailable for a wrong reason.
 		node := testNode(t, "apple", []proto.AssetReport{{Backend: accelerator.BackendAscendLogical, Files: []string{"libvruntime.so"}}})
-		if got := ForGPU(node, &node.GPUs[0]); len(got) != 0 {
+		if got := ForGPU(node, &node.OwnedGPUs[0]); len(got) != 0 {
 			t.Fatalf("capabilities = %+v", got)
 		}
 	})
@@ -170,7 +169,7 @@ func TestReasonFallbackKeepsTheEnglishWording(t *testing.T) {
 func TestUnavailableCapabilityWire(t *testing.T) {
 	node := testNode(t, "ascend", []proto.AssetReport{{Backend: accelerator.BackendAscendLogical, Root: "/assets", Files: []string{"libvruntime.so"}}})
 	node.PartitionProbes = `[{"backend":"ascend-dgpu","gpu_index":0,"status":"failed","detail":"quota was 32768 MB"}]`
-	got := ForGPU(node, &node.GPUs[0])
+	got := ForGPU(node, &node.OwnedGPUs[0])
 	if len(got) != 1 {
 		t.Fatalf("capabilities = %+v", got)
 	}
@@ -190,7 +189,7 @@ func TestUnavailableCapabilityWire(t *testing.T) {
 	}
 	pending := testNode(t, "ascend", []proto.AssetReport{{Backend: accelerator.BackendAscendLogical, Root: "/assets", Files: []string{"libvruntime.so"}}})
 	pending.PartitionProbes = `[]`
-	got = ForGPU(pending, &pending.GPUs[0])
+	got = ForGPU(pending, &pending.OwnedGPUs[0])
 	if len(got) != 1 {
 		t.Fatalf("capabilities = %+v", got)
 	}
@@ -199,7 +198,7 @@ func TestUnavailableCapabilityWire(t *testing.T) {
 		t.Fatalf("pending reason = %s %s", got[0].ReasonCode, wire)
 	}
 	ready := testNode(t, "ascend", []proto.AssetReport{{Backend: accelerator.BackendAscendLogical, Root: "/assets", Files: []string{"libvruntime.so"}}})
-	got = ForGPU(ready, &ready.GPUs[0])
+	got = ForGPU(ready, &ready.OwnedGPUs[0])
 	wire, _ = json.Marshal(got[0])
 	if strings.Contains(string(wire), "reason") {
 		t.Fatalf("ready wire = %s, want no reason keys", wire)
@@ -242,14 +241,14 @@ func hasReason(capability proto.PartitionCapability, code string, params proto.P
 
 func TestCapabilitiesAreDerivedFromMatchingGPUProbe(t *testing.T) {
 	node := testNode(t, "ascend", []proto.AssetReport{{Backend: accelerator.BackendAscendLogical, Root: "/assets", Files: []string{"libvruntime.so"}}})
-	node.GPUs = append(node.GPUs, store.GPU{Index: 3, Vendor: "ascend", ArchID: "910B4"})
+	node.OwnedGPUs = append(node.OwnedGPUs, GPU{Index: 3, Vendor: "ascend", ArchID: "910B4"})
 	node.PartitionProbes = `[{"backend":"ascend-dgpu","gpu_index":0,"status":"passed"},{"backend":"ascend-dgpu","gpu_index":3,"status":"failed","detail":"quota mismatch"}]`
-	first, second := ForGPU(node, &node.GPUs[0]), ForGPU(node, &node.GPUs[1])
+	first, second := ForGPU(node, &node.OwnedGPUs[0]), ForGPU(node, &node.OwnedGPUs[1])
 	if first[0].Status != StatusReady || second[0].Status != StatusUnavailable || !hasReason(second[0], messages.ErrorPartitionProbeFailed, proto.PartitionReasonParams{ProbeDetail: "quota mismatch"}) {
 		t.Fatalf("per-GPU capabilities = %+v / %+v", first, second)
 	}
 	node.PartitionProbes = `[{"backend":"ascend-dgpu","status":"passed"}]`
-	if got := ForGPU(node, &node.GPUs[0]); got[0].Status != StatusUnavailable || got[0].ReasonCode != messages.ErrorPartitionAgentUpgradeRequired {
+	if got := ForGPU(node, &node.OwnedGPUs[0]); got[0].Status != StatusUnavailable || got[0].ReasonCode != messages.ErrorPartitionAgentUpgradeRequired {
 		t.Fatalf("legacy backend-wide probe was accepted: %+v", got)
 	}
 }
@@ -257,12 +256,12 @@ func TestCapabilitiesAreDerivedFromMatchingGPUProbe(t *testing.T) {
 func TestPPUDockerDoesNotRequireHostHGGCRuntime(t *testing.T) {
 	for _, driver := range []string{"docker", "kube"} {
 		t.Run(driver, func(t *testing.T) {
-			node := &store.Node{
+			node := &Node{
 				Arch: "amd64", Framework: "hggc", RuntimeDriver: driver,
 				PartitionAssets: `[{"backend":"ppu-dgpu","root":"/assets","files":["hggc_quota.so","hgml_dlsym_hook.so"]}]`,
 				PartitionProbes: `[{"backend":"ppu-dgpu","gpu_index":0,"status":"passed"}]`,
 			}
-			gpu := &store.GPU{Vendor: "ppu", ArchID: "ZW810E"}
+			gpu := &GPU{Vendor: "ppu", ArchID: "ZW810E"}
 			got := ForGPU(node, gpu)
 			if len(got) != 1 || got[0].Status != StatusReady || got[0].Reason != "" {
 				t.Fatalf("PPU capability under %s = %+v, want ready", driver, got)
@@ -272,12 +271,12 @@ func TestPPUDockerDoesNotRequireHostHGGCRuntime(t *testing.T) {
 }
 
 func TestPPUUdockerRemainsUnavailableUntilValidated(t *testing.T) {
-	node := &store.Node{
+	node := &Node{
 		Arch: "amd64", Framework: "hggc", RuntimeDriver: "udocker",
 		PartitionAssets: `[{"backend":"ppu-dgpu","root":"/assets","files":["hggc_quota.so","hgml_dlsym_hook.so"]}]`,
 		PartitionProbes: `[{"backend":"ppu-dgpu","gpu_index":0,"status":"skipped","detail":"PPU is currently verified on the Docker or Kubernetes runtime only"}]`,
 	}
-	gpu := &store.GPU{Vendor: "ppu", ArchID: "ZW810E"}
+	gpu := &GPU{Vendor: "ppu", ArchID: "ZW810E"}
 	got := ForGPU(node, gpu)
 	if len(got) != 1 || got[0].Status != StatusUnavailable || !hasReason(got[0], messages.ErrorPartitionRuntimeUnsupported, proto.PartitionReasonParams{Runtime: "udocker", SupportedRuntimes: []string{"docker", "kube"}}) {
 		t.Fatalf("PPU capability = %+v, want Docker/Kubernetes-only reason", got)
@@ -293,7 +292,7 @@ func TestPreferredIsTheNodesReadyBackend(t *testing.T) {
 		t.Fatalf("ascend preferred = %+v ok=%v, want %s", got, ok, accelerator.BackendAscendLogical)
 	}
 	nvidia := testNode(t, "nvidia", []proto.AssetReport{{Backend: accelerator.BackendNVIDIALogical, Root: "/assets", Files: []string{"libvgpu.so"}}})
-	nvidia.GPUs[0].ArchID = "sm_80"
+	nvidia.OwnedGPUs[0].ArchID = "sm_80"
 	if got, ok := Preferred(nvidia); !ok || got.Backend != accelerator.BackendNVIDIALogical {
 		t.Fatalf("nvidia preferred = %+v ok=%v, want %s", got, ok, accelerator.BackendNVIDIALogical)
 	}
@@ -308,7 +307,7 @@ func TestPreferredIsTheNodesReadyBackend(t *testing.T) {
 	// No assets reported: nothing can be ready, answered without deriving a
 	// capability per card.
 	bare := testNode(t, "nvidia", nil)
-	bare.GPUs[0].ArchID = "sm_80"
+	bare.OwnedGPUs[0].ArchID = "sm_80"
 	if got, ok := Preferred(bare); ok {
 		t.Fatalf("a node without assets preferred %+v", got)
 	}
@@ -318,8 +317,8 @@ func TestPreferredIsTheNodesReadyBackend(t *testing.T) {
 // zero time rendered as "last checked 0001-01-01".
 func TestUnprobedCapabilityHasNoCheckTime(t *testing.T) {
 	node := testNode(t, "nvidia", []proto.AssetReport{{Backend: accelerator.BackendNVIDIALogical, Root: "/assets", Files: []string{"libvgpu.so"}}})
-	node.GPUs[0].ArchID = "sm_80"
-	capabilities := ForGPU(node, &node.GPUs[0])
+	node.OwnedGPUs[0].ArchID = "sm_80"
+	capabilities := ForGPU(node, &node.OwnedGPUs[0])
 	if len(capabilities) != 1 {
 		t.Fatalf("capabilities = %+v", capabilities)
 	}
@@ -331,7 +330,7 @@ func TestUnprobedCapabilityHasNoCheckTime(t *testing.T) {
 		t.Fatalf("wire = %s, want no probe_checked_at", wire)
 	}
 	ascend := testNode(t, "ascend", []proto.AssetReport{{Backend: accelerator.BackendAscendLogical, Root: "/assets", Files: []string{"libvruntime.so"}}})
-	if got := ForGPU(ascend, &ascend.GPUs[0]); len(got) != 1 || got[0].ProbeCheckedAt != nil {
+	if got := ForGPU(ascend, &ascend.OwnedGPUs[0]); len(got) != 1 || got[0].ProbeCheckedAt != nil {
 		t.Fatalf("a probe result without a time = %+v, want no check time", got)
 	}
 }
@@ -343,40 +342,40 @@ func TestHygonSupportedModelsRequireAssetsAndPerGPUProbe(t *testing.T) {
 }
 
 func testHygonCapabilityPrerequisites(t *testing.T, model string) {
-	node := &store.Node{
+	node := &Node{
 		PartitionSafetyProtocol: 1, GPUVendor: "hygon", Arch: "amd64", Framework: "dtk", FrameworkVersion: "26.04", RuntimeDriver: "docker",
 		PartitionAssets: `[ {"backend":"hygon-dgpu","root":"/opt","files":["libamdhip64.so","libhydmi.so","libhydmi_mig.so","librocm_smi64.so","gpuworks-hygon-vdev-helper"]} ]`,
 		PartitionProbes: `[ {"backend":"hygon-dgpu","gpu_index":0,"status":"passed"} ]`,
 	}
-	node.GPUs = []store.GPU{{Index: 0, Vendor: "hygon", ArchID: model}, {Index: 1, Vendor: "hygon", ArchID: "K100"}}
-	ready := ForGPU(node, &node.GPUs[0])
+	node.OwnedGPUs = []GPU{{Index: 0, Vendor: "hygon", ArchID: model}, {Index: 1, Vendor: "hygon", ArchID: "K100"}}
+	ready := ForGPU(node, &node.OwnedGPUs[0])
 	if len(ready) != 1 || ready[0].Backend != accelerator.BackendHygonLogical || ready[0].Status != StatusReady {
 		t.Fatalf("%s capability = %+v", model, ready)
 	}
-	if got := ForGPU(node, &node.GPUs[1]); len(got) != 0 {
+	if got := ForGPU(node, &node.OwnedGPUs[1]); len(got) != 0 {
 		t.Fatalf("unverified K100 capability = %+v", got)
 	}
 	node.RuntimeDriver = "udocker"
-	if got := ForGPU(node, &node.GPUs[0]); len(got) != 1 || got[0].Status != StatusReady {
+	if got := ForGPU(node, &node.OwnedGPUs[0]); len(got) != 1 || got[0].Status != StatusReady {
 		t.Fatalf("udocker with a passed native quota probe = %+v", got)
 	}
 	node.PartitionProbes = `[{"backend":"hygon-dgpu","gpu_index":0,"status":"failed","detail":"permission denied"}]`
-	if got := ForGPU(node, &node.GPUs[0]); len(got) != 1 || got[0].Status != StatusUnavailable || !hasReason(got[0], messages.ErrorPartitionProbeFailed, proto.PartitionReasonParams{ProbeDetail: "permission denied"}) {
+	if got := ForGPU(node, &node.OwnedGPUs[0]); len(got) != 1 || got[0].Status != StatusUnavailable || !hasReason(got[0], messages.ErrorPartitionProbeFailed, proto.PartitionReasonParams{ProbeDetail: "permission denied"}) {
 		t.Fatalf("udocker with a failed quota probe = %+v", got)
 	}
 	node.PartitionProbes = `[{"backend":"hygon-dgpu","gpu_index":0,"status":"passed"}]`
 	node.RuntimeDriver = "nerdctl"
-	if got := ForGPU(node, &node.GPUs[0]); len(got) != 1 || got[0].Status != StatusUnavailable || !hasReason(got[0], messages.ErrorPartitionRuntimeUnsupported, proto.PartitionReasonParams{Runtime: "nerdctl", SupportedRuntimes: []string{"docker", "udocker"}}) {
+	if got := ForGPU(node, &node.OwnedGPUs[0]); len(got) != 1 || got[0].Status != StatusUnavailable || !hasReason(got[0], messages.ErrorPartitionRuntimeUnsupported, proto.PartitionReasonParams{Runtime: "nerdctl", SupportedRuntimes: []string{"docker", "udocker"}}) {
 		t.Fatalf("nerdctl capability = %+v", got)
 	}
 	// Hygon native vdev stays unsupported on Kubernetes, unlike AMD and PPU.
 	node.RuntimeDriver = "kube"
-	if got := ForGPU(node, &node.GPUs[0]); len(got) != 1 || got[0].Status != StatusUnavailable || !hasReason(got[0], messages.ErrorPartitionRuntimeUnsupported, proto.PartitionReasonParams{Runtime: "kube", SupportedRuntimes: []string{"docker", "udocker"}}) {
+	if got := ForGPU(node, &node.OwnedGPUs[0]); len(got) != 1 || got[0].Status != StatusUnavailable || !hasReason(got[0], messages.ErrorPartitionRuntimeUnsupported, proto.PartitionReasonParams{Runtime: "kube", SupportedRuntimes: []string{"docker", "udocker"}}) {
 		t.Fatalf("kube capability = %+v, want unavailable", got)
 	}
 	node.RuntimeDriver = "docker"
 	node.PartitionProbes = `[]`
-	if got := ForGPU(node, &node.GPUs[0]); len(got) != 1 || got[0].Status != StatusUnavailable || got[0].ProbeStatus == proto.PartitionProbePassed {
+	if got := ForGPU(node, &node.OwnedGPUs[0]); len(got) != 1 || got[0].Status != StatusUnavailable || got[0].ProbeStatus == proto.PartitionProbePassed {
 		t.Fatalf("missing probe capability = %+v", got)
 	}
 }
@@ -385,34 +384,34 @@ func testHygonCapabilityPrerequisites(t *testing.T, model string) {
 // protocol and reported assets alone, under Docker or nerdctl; no probe
 // report is required or consulted.
 func TestAMDDGPUIsProbeExemptAndRuntimeConstrained(t *testing.T) {
-	node := &store.Node{
+	node := &Node{
 		PartitionSafetyProtocol: 1, GPUVendor: "amd", Arch: "amd64", Framework: "rocm", FrameworkVersion: "7.2.3", RuntimeDriver: "docker",
 		PartitionAssets: `[{"backend":"amd-dgpu","root":"/opt","files":["libvrocm.so"]}]`,
 	}
-	node.GPUs = []store.GPU{{Index: 0, Vendor: "amd", ArchID: "gfx942"}}
-	got := ForGPU(node, &node.GPUs[0])
+	node.OwnedGPUs = []GPU{{Index: 0, Vendor: "amd", ArchID: "gfx942"}}
+	got := ForGPU(node, &node.OwnedGPUs[0])
 	if len(got) != 1 || got[0].Backend != accelerator.BackendAMDLogical || got[0].Status != StatusReady || got[0].ProbeStatus != "" {
 		t.Fatalf("AMD docker capability = %+v, want ready with no probe status", got)
 	}
 	node.RuntimeDriver = "nerdctl"
-	if got := ForGPU(node, &node.GPUs[0]); len(got) != 1 || got[0].Status != StatusReady {
+	if got := ForGPU(node, &node.OwnedGPUs[0]); len(got) != 1 || got[0].Status != StatusReady {
 		t.Fatalf("AMD nerdctl capability = %+v", got)
 	}
 	node.RuntimeDriver = "udocker"
-	if got := ForGPU(node, &node.GPUs[0]); len(got) != 1 || got[0].Status != StatusReady {
+	if got := ForGPU(node, &node.OwnedGPUs[0]); len(got) != 1 || got[0].Status != StatusReady {
 		t.Fatalf("AMD runveil capability = %+v", got)
 	}
 	node.RuntimeDriver = "kube"
-	if got := ForGPU(node, &node.GPUs[0]); len(got) != 1 || got[0].Status != StatusReady {
+	if got := ForGPU(node, &node.OwnedGPUs[0]); len(got) != 1 || got[0].Status != StatusReady {
 		t.Fatalf("AMD kube capability = %+v", got)
 	}
 	node.RuntimeDriver = "host"
-	if got := ForGPU(node, &node.GPUs[0]); len(got) != 1 || got[0].Status != StatusUnavailable || !hasReason(got[0], messages.ErrorPartitionRuntimeUnsupported, proto.PartitionReasonParams{Runtime: "host", SupportedRuntimes: []string{"docker", "nerdctl", "udocker", "kube"}}) {
+	if got := ForGPU(node, &node.OwnedGPUs[0]); len(got) != 1 || got[0].Status != StatusUnavailable || !hasReason(got[0], messages.ErrorPartitionRuntimeUnsupported, proto.PartitionReasonParams{Runtime: "host", SupportedRuntimes: []string{"docker", "nerdctl", "udocker", "kube"}}) {
 		t.Fatalf("AMD host-process capability = %+v", got)
 	}
 	node.RuntimeDriver = "docker"
 	node.PartitionSafetyProtocol = 0
-	if got := ForGPU(node, &node.GPUs[0]); len(got) != 1 || got[0].Status != StatusUnavailable || got[0].ReasonCode != messages.ErrorPartitionAgentUpgradeRequired {
+	if got := ForGPU(node, &node.OwnedGPUs[0]); len(got) != 1 || got[0].Status != StatusUnavailable || got[0].ReasonCode != messages.ErrorPartitionAgentUpgradeRequired {
 		t.Fatalf("old agent AMD capability = %+v", got)
 	}
 }
@@ -450,12 +449,12 @@ func TestCurrentAgentWithoutProbeReportIsNotAskedToUpgrade(t *testing.T) {
 			proto.PartitionReasonParams{}, "agent has not reported current dGPU safety capability; upgrade the agent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			node := &store.Node{
+			node := &Node{
 				Name: "haiguang", PartitionSafetyProtocol: tc.protocol, GPUVendor: "hygon", Arch: "amd64", Framework: "dtk", FrameworkVersion: "26.04", RuntimeDriver: "docker",
 				PartitionAssets: tc.assets, PartitionProbes: tc.probes,
 			}
-			node.GPUs = []store.GPU{{Index: 0, Vendor: "hygon", ArchID: "K100_AI"}}
-			got := ForGPU(node, &node.GPUs[0])
+			node.OwnedGPUs = []GPU{{Index: 0, Vendor: "hygon", ArchID: "K100_AI"}}
+			got := ForGPU(node, &node.OwnedGPUs[0])
 			if len(got) != 1 || got[0].Backend != accelerator.BackendHygonLogical || got[0].Status != StatusUnavailable ||
 				got[0].ReasonCode != tc.wantCode || got[0].Reason != tc.wantReason || got[0].ProbeStatus != "" {
 				t.Fatalf("capabilities = %+v", got)

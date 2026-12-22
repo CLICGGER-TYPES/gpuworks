@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"log/slog"
 	"net/http"
@@ -32,14 +33,14 @@ var clusterDiagnosticsSource = func(cfg Config) diagnostics.MemberSource { retur
 // member that formed the cluster may have chosen) says where its raft
 // identity and transport policy are, its log file what the part is read
 // from.
-func clusterDiagnosticsHandler(bundle *enrollmentBundle, requests *materialRequestTracker, local Config, log *slog.Logger) (http.HandlerFunc, error) {
+func clusterDiagnosticsHandler(bundle *enrollmentBundle, requests *materials.RequestTracker, local Config, log *slog.Logger) (http.HandlerFunc, error) {
 	if requests == nil || bundle == nil || bundle.trust == nil || bundle.dataDir == "" {
 		return nil, errors.New("cluster diagnostics require an authenticated enrollment identity")
 	}
 	cfg := Config{DataDir: bundle.dataDir, DBPath: local.DBPath, LogFile: local.LogFile}
 	source := clusterDiagnosticsSource(cfg)
 	slot := make(chan struct{}, 1)
-	return requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+	return requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 			http.Error(w, "member authentication rejected", http.StatusForbidden)
 			return
@@ -110,7 +111,7 @@ func clusterDiagnosticsHandler(bundle *enrollmentBundle, requests *materialReque
 // registerClusterDiagnostics mounts the route. A member that cannot mount it
 // answers 404 there, which an asker reads as a release without the route:
 // the reason is logged here, so that is not its only trace.
-func registerClusterDiagnostics(router chi.Router, bundle *enrollmentBundle, requests *materialRequestTracker, local Config, log *slog.Logger) {
+func registerClusterDiagnostics(router chi.Router, bundle *enrollmentBundle, requests *materials.RequestTracker, local Config, log *slog.Logger) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}

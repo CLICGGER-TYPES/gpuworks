@@ -9,7 +9,9 @@ import (
 	"gpuworks.ai/gpuworks/internal/agent/gpu"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/hub"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/pkg/topoparse"
 )
 
 func TestAscend950DTAgentNUMADerivationFeedsStoreTopologyAndGPUs(t *testing.T) {
@@ -55,6 +57,7 @@ func TestAscend950DTAgentNUMADerivationFeedsStoreTopologyAndGPUs(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
+	s.SetTopologyParser(hub.ParseTopologyJSON)
 
 	node, err := s.RegisterNode("uuid-950dt", store.HashToken("tok"), "950dt-host")
 	if err != nil {
@@ -69,9 +72,9 @@ func TestAscend950DTAgentNUMADerivationFeedsStoreTopologyAndGPUs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	topo := s.NodeTopology(node.ID)
+	topo := topoparse.ParseJSON(s.NodeTopologyJSON(node.ID))
 	if topo == nil {
-		t.Fatal("NodeTopology returned nil")
+		t.Fatal("NodeTopologyJSON returned empty/unparsable")
 	}
 	wantGroups := map[int][]int{
 		1: {4, 5, 6, 7},

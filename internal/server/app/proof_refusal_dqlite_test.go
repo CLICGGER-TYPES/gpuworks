@@ -34,8 +34,8 @@ func (f *candidateGrantFixture) proveMember(index int) func(context.Context) (bo
 	return func(ctx context.Context) (bool, CandidateProofMetrics, error) {
 		recorder := &candidateProofRecorder{}
 		ctx = context.WithValue(ctx, candidateProofMetricsKey{}, recorder)
-		ready, err := checkJoinedStoreMaterialReadiness(ctx, f.stores[index], f.bundles[index], f.databases[index].ID, Config{DataDir: filepath.Dir(f.receivers[index].root)})
-		return ready, recorder.snapshot(), err
+		ready, err := checkJoinedStoreMaterialReadiness(ctx, f.stores[index], f.bundles[index], f.databases[index].ID, Config{DataDir: filepath.Dir(f.receivers[index].Root())})
+		return ready, recorder.Snapshot(), err
 	}
 }
 
@@ -48,7 +48,7 @@ func (f *candidateGrantFixture) refusalMember(t *testing.T, index int, now func(
 		prove = f.proveMember(index)
 	}
 	m.eligibility = newJournalledMaterialEligibility(m.app, log, now, prove)
-	m.eligibility.setOnInvalidated(m.app.closeBusinessAdmission)
+	m.eligibility.SetOnInvalidated(m.app.closeBusinessAdmission)
 	m.app.materialEligibility = m.eligibility
 	m.gate = newBusinessHandlerGate()
 	m.gate.refusals = m.refusals

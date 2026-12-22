@@ -647,7 +647,7 @@ and the CI `release-publish` job. rclone handles uploads; this tool does not hol
 
 | Subcommand | Description |
 |---|---|
-| `assemble -channel C -dist DIR -out DIR [-commit SHA] [-built-at TIME] [-release-id ID]` | Read `gpuworks-<id>-<os>-<arch>.tar.gz` from `DIR` (all packages must have the same release ID; do not read the separate `release.json` files from the two build jobs), and write a new directory tree containing these packages and the image catalog and inference template catalog packages embedded in the current checkout. Sign `<C>/index.json` with the ed25519 seed in the `GPUWORKS_DIST_SIGNING_KEY` environment variable (change the variable name with `-key-env`), and write `<C>/latest`, `<C>/manifest.json` (the same file as the image catalog), and `releases/<id>/SHA256SUMS`. Refuse to proceed if `-out` already exists |
+| `assemble -channel C -dist DIR -out DIR [-commit SHA] [-built-at TIME] [-release-id ID]` | Read `gpuworks-<id>-<os>-<arch>.tar.gz` from `DIR` (all packages must have the same release ID; do not read the separate `release.json` files from the two build jobs), and write a new directory tree containing these packages and the image catalog and inference template catalog packages embedded in the current checkout. Sign `<C>/index.json` with the ed25519 seed in the `GPUWORKS_DIST_SIGNING_KEY` environment variable (change the variable name with `-key-env`), and write `<C>/latest`, `<C>/manifest.json` (the same schema 3 projection referenced by `image_catalog` in the index), and `releases/<id>/SHA256SUMS`. Refuse to proceed if `-out` already exists |
 | `release-id -dist DIR` | Print the release ID of the release packages in `DIR` (the same rules as `assemble` apply) |
 | `adopt -dir DIR -release-id ID` | Verify `releases/<id>/` copied back from a source: each package must match `SHA256SUMS` and belong to `ID`. Print the build time recorded in the package's `INSTALL.txt`; exit with a nonzero status on a mismatch |
 | `verify -channel C -source URL … [-release-id ID] [-index FILE] [-full]` | Read the index from each source and verify its signature, check the release ID, and send a HEAD request for each file to check its size. With `-full`, download the files and check their sha256 instead. With `-index`, use a local, unpublished signed index to verify files on each source (without reading the source's own index), for checks before switching channels. Exit with a nonzero status if any source fails |
@@ -656,20 +656,20 @@ and the CI `release-publish` job. rclone handles uploads; this tool does not hol
 
 ### gpuworks-image-manifest
 
-Generate the system image catalog
-manifest (schema 3) from the gpuworks-runner build matrix (`build/runner-images/matrix.yaml`). The same output serves as the server's embedded seed, `internal/server/imagecatalog/catalog-seed.json`, and is included in every release through the
-[release channel](#gpuworks-dist). For the format and import rules, see [Image Catalog](image-families.md#manifest-格式).
+Generate the schema 10 system image catalog from `build/runner-images/matrix.yaml`. The server embeds it as `internal/server/imagecatalog/catalog-seed.json`.
+At release time, `image_catalog_v10.path` in the signed index points to this full catalog, including `download_size_bytes` for measured versions. Older servers read the projection for schema 3, 4, 5, 6, 7, 8 or 9 according to the schema they support. For the format and import rules, see [Image Catalog](image-families.md#manifest-格式).
 
 | Flag | Default | Description |
 |---|---|---|
 | `-in PATH` | None (required) | Build matrix `matrix.yaml` |
 | `-out PATH` | `-` (stdout) | Output manifest JSON |
-| `-registry REPO` | `gpuworks/gpuworks-runner` | Canonical repository written to `image_ref` |
+| `-registry REPO` | `gpuworks/gpuworks-runner` | Default repository for the primary reference. The public mirror check for the current matrix accepts only this default |
 | `-date YYYY-MM-DD` | Current date (UTC) | Date portion of `catalog_version`; `catalog_version` = `<date>.<first-8-characters-of-content-hash>` |
 | `-verify PATH` | None | Instead of generating a manifest, check that every reference in this manifest can be pulled in full; see below |
 
-Each matrix entry produces one version, `<registry>:<id>-<revision>`. Its `registry_sources` are the same tag in the three registries:
-quay.io, swr.cn-southwest-2.myhuaweicloud.com, and registry.zstack.ai. The engine, engine version, framework, and
+Each catalogued version has a fixed tag, `<id>-<revision>`. The default primary reference is `gpuworks/gpuworks-runner:<tag>`, with the same tag on Quay and Huawei SWR as alternate sources.
+When a `builder: prebuilt` entry explicitly sets `registry_sources`, its primary reference uses the repository before the digest in `artifact` together with the fixed tag.
+The list supplies its alternate sources. An empty list (`registry_sources: []`) leaves the primary reference as the only source. Omitting the field keeps the default primary reference and mirrors. The engine, engine version, framework, and
 framework version are parsed from the ID. Architectures come from the entry's `platforms` (or the matrix defaults if omitted). The tool exits with an error if an ID does not match the grammar,
 if `ENGINE_VERSION`/`FRAMEWORK_VERSION` declared in the matrix do not match the ID, or if a platform combination is unsupported. Output is sorted by family name and then by
 `image_ref` for reproducible diffs. Unit tests ensure that the embedded seed and the output generated from the matrix are byte-for-byte identical.
@@ -783,9 +783,9 @@ Maintain each model's `model_config` in the inference catalog package (the subse
 
 <!-- translation-source-sha256: a9d985c3ad4b30c8ba55f100bd0c05aed9ffe6938bcf955647daec83001aabf6 ## Other CLIs -->
 
-<!-- translation-source-sha256: 1aef641cd1b21706e2407379a8c7a698a092304e66f3b046047608156466ce3c ### gpuworks-dist -->
+<!-- translation-source-sha256: 01fb616b12ff6cfcb58afa0327de1f85ecf47769dd74679aadc960e01cb8aec9 ### gpuworks-dist -->
 
-<!-- translation-source-sha256: d7ac91dc2d516e46436bfc8c681d71ffda1fc25f77efaf669b999ef6604e6643 ### gpuworks-image-manifest -->
+<!-- translation-source-sha256: 82c736353186310bcfa28e7bd20098283d89102f2a3f19c5217713e73127c822 ### gpuworks-image-manifest -->
 
 <!-- translation-source-sha256: 08e8efd3ebc6584b3186f57ac2f417e31199000da630e50f46ae83751d306a8f ### template-probe -->
 

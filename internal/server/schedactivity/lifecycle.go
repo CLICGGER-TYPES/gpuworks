@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/rollup"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/schedactivity/activitymodel"
 )
 
 // replayReach is how far back the replay reads: the span and an hour, so
@@ -51,11 +51,11 @@ func (s *Service) ReplayContext(ctx context.Context, now time.Time) (read int, d
 	if !cutoff.IsZero() && cutoff.After(since) {
 		since = cutoff
 	}
-	count := func(evs []store.ObservedEvent) {
+	count := func(evs []activitymodel.ObservedEvent) {
 		read += len(evs)
 		s.Tracker.Replayed(evs)
 	}
-	err = st.ReplaySchedulingActivity(store.ActivityReplay{Since: since, ThroughID: through, Scheduling: count, Residency: count}, now)
+	err = st.ReplaySchedulingActivity(activitymodel.ActivityReplay{Since: since, ThroughID: through, Scheduling: count, Residency: count}, now)
 	if err != nil {
 		// What the replay counted stays; the memory counts from now on.
 		dropped = s.Tracker.Ready(since.UnixMilli(), through)
@@ -67,20 +67,20 @@ func (s *Service) ReplayContext(ctx context.Context, now time.Time) (read int, d
 // Hour is one hour of the memory as the replicated store keeps it, the
 // deployments' presence and names read from the store; now bounds an hour in
 // progress.
-func (s *Service) Hour(hourStart int64, now time.Time) (store.SchedulingHour, error) {
+func (s *Service) Hour(hourStart int64, now time.Time) (activitymodel.SchedulingHour, error) {
 	end := min(hourStart+hourMS, now.UnixMilli())
-	out := store.SchedulingHour{HourMS: hourStart, Reasons: map[string]int64{}}
+	out := activitymodel.SchedulingHour{HourMS: hourStart, Reasons: map[string]int64{}}
 	counts := [][]int64{make([]int64, reasonCount)}
 	s.Tracker.AddReasons(hourStart, hourStart+hourMS, hourStart, hourMS, counts)
-	for i, r := range store.ActivityReasons() {
+	for i, r := range activitymodel.ActivityReasons() {
 		if counts[0][i] > 0 {
 			out.Reasons[string(r)] = counts[0][i]
 		}
 	}
-	cards := map[store.EventCard]int64{}
+	cards := map[activitymodel.EventCard]int64{}
 	s.Tracker.AddCards(hourStart, hourStart+hourMS, cards)
 	for c, n := range cards {
-		out.Cards = append(out.Cards, store.SchedulingCard{NodeUUID: c.NodeUUID, GPU: c.GPU, Switches: n})
+		out.Cards = append(out.Cards, activitymodel.SchedulingCard{NodeUUID: c.NodeUUID, GPU: c.GPU, Switches: n})
 	}
 	from, to := time.UnixMilli(hourStart).UTC(), time.UnixMilli(end).UTC()
 	deps := s.Tracker.Deployments(from, to, nil)
@@ -94,11 +94,11 @@ func (s *Service) Hour(hourStart int64, now time.Time) (store.SchedulingHour, er
 	}
 	for id, d := range deps {
 		info, ok := infos[id]
-		if !ok || !store.ListedInSharing(info, d.ResidencySwitches) {
+		if !ok || !activitymodel.ListedInSharing(info, d.ResidencySwitches) {
 			continue
 		}
-		start, stop := store.Presence(info, d.HeldFrom, d.HeldTo, from, to)
-		out.Deployments = append(out.Deployments, store.SchedulingDeployment{
+		start, stop := activitymodel.Presence(info, d.HeldFrom, d.HeldTo, from, to)
+		out.Deployments = append(out.Deployments, activitymodel.SchedulingDeployment{
 			DeploymentID: id, AwakeSeconds: roundSeconds(d.AwakeMS), PresentSeconds: roundSeconds(stop.Sub(start).Milliseconds()),
 			Yielded: int64(d.Yielded), YieldedTo: int64(d.YieldedTo), Wakes: int64(d.Wakes),
 		})
@@ -131,7 +131,7 @@ func (s *Service) Flush(ctx context.Context, final bool) error {
 	if final {
 		end = current + hourMS
 	}
-	var hours []store.SchedulingHour
+	var hours []activitymodel.SchedulingHour
 	for h := first; h < end; h += hourMS {
 		hour, err := s.Hour(h, now)
 		if err != nil {
@@ -243,7 +243,7 @@ func prevDay(d rollup.Day, loc *time.Location) rollup.Day {
 	return rollup.DayOf(time.UnixMilli(start-1), loc)
 }
 
-func (s *Service) recomputeSegment(ctx context.Context, st *store.Store, segStart, segEnd int64, finishedDay rollup.Day, loc *time.Location) error {
+func (s *Service) recomputeSegment(ctx context.Context, st Store, segStart, segEnd int64, finishedDay rollup.Day, loc *time.Location) error {
 	endTime := time.UnixMilli(segEnd).UTC()
 	through, err := st.LastEventIDBefore(endTime)
 	if err != nil {
@@ -255,8 +255,8 @@ func (s *Service) recomputeSegment(ctx context.Context, st *store.Store, segStar
 	}
 	if through > 0 {
 		since := time.UnixMilli(segStart).UTC()
-		count := func(evs []store.ObservedEvent) { seg.Tracker.Replayed(evs) }
-		if err := st.ReplaySchedulingActivity(store.ActivityReplay{
+		count := func(evs []activitymodel.ObservedEvent) { seg.Tracker.Replayed(evs) }
+		if err := st.ReplaySchedulingActivity(activitymodel.ActivityReplay{
 			Since: since, Until: endTime, ThroughID: through, Scheduling: count, Residency: count,
 		}, endTime); err != nil {
 			return err
@@ -264,7 +264,7 @@ func (s *Service) recomputeSegment(ctx context.Context, st *store.Store, segStar
 	}
 	seg.Tracker.Ready(segStart, through)
 
-	hours := make([]store.SchedulingHour, 0, int((segEnd-segStart)/hourMS))
+	hours := make([]activitymodel.SchedulingHour, 0, int((segEnd-segStart)/hourMS))
 	for h := segStart; h < segEnd; h += hourMS {
 		hour, err := seg.Hour(h, endTime)
 		if err != nil {

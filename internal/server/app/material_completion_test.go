@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/materialsync"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -95,7 +96,7 @@ func (f *completionFixture) writeCopy(t *testing.T, key string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := receiver.receive(t.Context(), key, bytes.NewReader(f.content[key])); err != nil {
+	if _, err := receiver.Receive(t.Context(), key, bytes.NewReader(f.content[key])); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -105,27 +106,27 @@ func (f *completionFixture) writeCopy(t *testing.T, key string) {
 // through the receiver, which checks them against the key, and leaves the
 // index row to the caller.
 func (f *completionFixture) io() materialCompletionIO {
-	return materialCompletionIO{dataDir: f.root, st: f.st, self: completionSelf,
-		now: func() time.Time {
+	return materialCompletionIO{DataDir: f.root, St: f.st.MaterialRepo(), Self: completionSelf,
+		Now: func() time.Time {
 			if f.now != nil {
 				return f.now()
 			}
 			return time.Now()
 		},
-		fetch: func(ctx context.Context, item materialsync.Item) (string, error) {
+		Fetch: func(ctx context.Context, item materialsync.Item) (string, error) {
 			f.asked = append(f.asked, item.Key)
 			body, ok := f.fetched[item.Key]
 			if !ok {
-				return "", &materialNotHeldError{holders: 1, tried: []string{"2: HTTP 404"}}
+				return "", materials.NewNotHeldError(1, []string{"2: HTTP 404"})
 			}
 			receiver, err := localMaterialReceiver(f.root, completionSelf)
 			if err != nil {
 				return "", err
 			}
-			if _, err := receiver.receive(ctx, item.Key, bytes.NewReader(body)); err != nil {
+			if _, err := receiver.Receive(ctx, item.Key, bytes.NewReader(body)); err != nil {
 				return "", err
 			}
-			return filepath.Join(receiver.root, item.Key[:2], item.Key), nil
+			return filepath.Join(receiver.Root(), item.Key[:2], item.Key), nil
 		}}
 }
 
@@ -163,7 +164,7 @@ func TestMaterialCompletionFillsEveryWantedFile(t *testing.T) {
 	lost := f.image(t, "lost.tar", []byte("held by no member"))
 
 	var c materialCompletion
-	result, err := c.completeMaterials(ctx, f.io())
+	result, err := c.CompleteMaterials(ctx, f.io())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +192,7 @@ func TestMaterialCompletionFillsEveryWantedFile(t *testing.T) {
 	if result.Indexed != 3 || result.Writes != 1 {
 		t.Fatalf("indexed %d rows in %d writes, want 3 in one", result.Indexed, result.Writes)
 	}
-	if last, ok := c.last(); !ok || len(last.Items) != 4 {
+	if last, ok := c.Last(); !ok || len(last.Items) != 4 {
 		t.Fatalf("last wanted set %+v (%v), want the four images", last, ok)
 	}
 
@@ -201,7 +202,7 @@ func TestMaterialCompletionFillsEveryWantedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.asked = nil
-	result, err = c.completeMaterials(ctx, f.io())
+	result, err = c.CompleteMaterials(ctx, f.io())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +215,7 @@ func TestMaterialCompletionFillsEveryWantedFile(t *testing.T) {
 
 	// A restarted process reads the rows it would write and writes none.
 	var restarted materialCompletion
-	if result, err := restarted.completeMaterials(ctx, f.io()); err != nil || result.Writes != 0 {
+	if result, err := restarted.CompleteMaterials(ctx, f.io()); err != nil || result.Writes != 0 {
 		t.Fatalf("after a restart: %d writes, %v; want none", result.Writes, err)
 	}
 }
@@ -232,7 +233,7 @@ func TestMaterialCompletionDoesNotKeepBytesThatDifferFromTheRow(t *testing.T) {
 	// written.
 	f.settle(t, "x.tar", "y.tar")
 	var c materialCompletion
-	result, err := c.completeMaterials(t.Context(), f.io())
+	result, err := c.CompleteMaterials(t.Context(), f.io())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,15 +259,15 @@ func TestMaterialCompletionKeepsTheLastWantedSetWhenTheReadFails(t *testing.T) {
 	f := newCompletionFixture(t)
 	f.image(t, "x.tar", []byte("bytes"))
 	var c materialCompletion
-	if _, err := c.completeMaterials(t.Context(), f.io()); err != nil {
+	if _, err := c.CompleteMaterials(t.Context(), f.io()); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := c.completeMaterials(ctx, f.io()); err == nil {
+	if _, err := c.CompleteMaterials(ctx, f.io()); err == nil {
 		t.Fatal("a canceled read derived a wanted set")
 	}
-	if last, ok := c.last(); !ok || len(last.Items) != 1 {
+	if last, ok := c.Last(); !ok || len(last.Items) != 1 {
 		t.Fatalf("the last wanted set was replaced: %+v (%v)", last, ok)
 	}
 }
@@ -286,22 +287,20 @@ func TestMaterialCompletionForgetsIndexedKeysNoLongerWanted(t *testing.T) {
 	f.writeConsumer(t, "gone.tar", f.content[gone])
 	f.settle(t, "kept.tar", "gone.tar")
 	var c materialCompletion
-	if _, err := c.completeMaterials(t.Context(), f.io()); err != nil {
+	if _, err := c.CompleteMaterials(t.Context(), f.io()); err != nil {
 		t.Fatal(err)
 	}
-	if got := c.unindexed([]string{kept, gone}); len(got) != 0 {
+	if got := c.Unindexed([]string{kept, gone}); len(got) != 0 {
 		t.Fatalf("keys not known indexed after the first pass: %v", got)
 	}
 	if err := f.st.DB().Unscoped().Where("image_ref = ?", "completion:gone.tar").Delete(&store.Image{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.completeMaterials(t.Context(), f.io()); err != nil {
+	if _, err := c.CompleteMaterials(t.Context(), f.io()); err != nil {
 		t.Fatal(err)
 	}
-	c.mu.Lock()
-	known := len(c.indexed)
-	_, stale := c.indexed[gone]
-	c.mu.Unlock()
+	known := c.IndexedCount()
+	stale := c.HasIndexed(gone)
 	if stale || known != 1 {
 		t.Fatalf("known indexed keys after the row went: %d, the unwanted one among them: %v", known, stale)
 	}
@@ -310,7 +309,7 @@ func TestMaterialCompletionForgetsIndexedKeysNoLongerWanted(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.image(t, "gone.tar", f.content[gone])
-	result, err := c.completeMaterials(t.Context(), f.io())
+	result, err := c.CompleteMaterials(t.Context(), f.io())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +329,7 @@ func TestMaterialCompletionIndexesInBatches(t *testing.T) {
 		f.writeConsumer(t, name, f.content[key])
 	}
 	var c materialCompletion
-	result, err := c.completeMaterials(t.Context(), f.io())
+	result, err := c.CompleteMaterials(t.Context(), f.io())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +368,7 @@ func TestMaterialCompletionLeavesARottedCopyOutOfItsBatch(t *testing.T) {
 	}
 
 	var c materialCompletion
-	result, err := c.completeMaterials(t.Context(), f.io())
+	result, err := c.CompleteMaterials(t.Context(), f.io())
 	if err != nil || result.IndexErr != nil {
 		t.Fatalf("a completion with one rotted copy: err %v, index err %v, want neither", err, result.IndexErr)
 	}
@@ -389,7 +388,7 @@ func TestMaterialCompletionLeavesARottedCopyOutOfItsBatch(t *testing.T) {
 
 	// The cleanup runs after it, as after any derivation that succeeded.
 	a := &App{cfg: Config{DataDir: f.root}, store: f.st}
-	a.materialCompletion.setInterval(time.Minute)
+	a.materials.Completion.SetInterval(time.Minute)
 	for range 2 {
 		a.completeMaterialsLogged(t.Context(), nil, completionSelf)
 	}
@@ -417,7 +416,7 @@ func TestMaterialCompletionWaitsForAFileStillBeingWritten(t *testing.T) {
 	writing := func(result materialCompletionResult, key string, want error) bool {
 		return slices.ContainsFunc(result.Missing, func(m materialMissing) bool { return m.Item.Key == key && errors.Is(m.Err, want) })
 	}
-	result, err := c.completeMaterials(t.Context(), f.io())
+	result, err := c.CompleteMaterials(t.Context(), f.io())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +424,7 @@ func TestMaterialCompletionWaitsForAFileStillBeingWritten(t *testing.T) {
 		t.Fatalf("missing %+v, want both files as still being written, not as other bytes", result.Missing)
 	}
 	f.settle(t, "short.tar", "same.tar")
-	result, err = c.completeMaterials(t.Context(), f.io())
+	result, err = c.CompleteMaterials(t.Context(), f.io())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,15 +446,15 @@ func TestMaterialCompletionStopsAtItsBudget(t *testing.T) {
 	}
 	env := f.io()
 	started := 0
-	env.fetch = func(ctx context.Context, item materialsync.Item) (string, error) {
+	env.Fetch = func(ctx context.Context, item materialsync.Item) (string, error) {
 		started++
 		<-ctx.Done()
 		return "", ctx.Err()
 	}
-	env.budget = 200 * time.Millisecond
+	env.Budget = 200 * time.Millisecond
 	var c materialCompletion
 	begun := time.Now()
-	result, err := c.completeMaterials(t.Context(), env)
+	result, err := c.CompleteMaterials(t.Context(), env)
 	if took := time.Since(begun); took > 10*time.Second {
 		t.Fatalf("a completion with a fetch that does not end took %v, want about its budget", took)
 	}
@@ -480,8 +479,8 @@ func TestMaterialCompletionFinishesAnItemStartedWithinItsBudget(t *testing.T) {
 		f.fetched[keys[name]] = f.content[keys[name]]
 	}
 	env := f.io()
-	fetch := env.fetch
-	env.fetch = func(ctx context.Context, item materialsync.Item) (string, error) {
+	fetch := env.Fetch
+	env.Fetch = func(ctx context.Context, item materialsync.Item) (string, error) {
 		select {
 		case <-time.After(500 * time.Millisecond):
 		case <-ctx.Done():
@@ -489,9 +488,9 @@ func TestMaterialCompletionFinishesAnItemStartedWithinItsBudget(t *testing.T) {
 		}
 		return fetch(ctx, item)
 	}
-	env.budget = 800 * time.Millisecond
+	env.Budget = 800 * time.Millisecond
 	var c materialCompletion
-	result, err := c.completeMaterials(t.Context(), env)
+	result, err := c.CompleteMaterials(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -500,7 +499,7 @@ func TestMaterialCompletionFinishesAnItemStartedWithinItsBudget(t *testing.T) {
 		t.Fatalf("missing %v, left %d, asked %v; want a and b fetched past the budget and c left", result.Missing, result.Unfinished, f.asked)
 	}
 	f.asked = nil
-	if _, err := c.completeMaterials(t.Context(), env); err != nil {
+	if _, err := c.CompleteMaterials(t.Context(), env); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.asked) == 0 || f.asked[0] != keys["c.tar"] {
@@ -529,8 +528,8 @@ func TestMaterialCompletionPassesASlowFirstItem(t *testing.T) {
 		rest = append(rest, key)
 	}
 	env := f.io()
-	fetch := env.fetch
-	env.fetch = func(ctx context.Context, item materialsync.Item) (string, error) {
+	fetch := env.Fetch
+	env.Fetch = func(ctx context.Context, item materialsync.Item) (string, error) {
 		if item.Key == slow {
 			f.asked = append(f.asked, item.Key)
 			<-ctx.Done()
@@ -538,9 +537,9 @@ func TestMaterialCompletionPassesASlowFirstItem(t *testing.T) {
 		}
 		return fetch(ctx, item)
 	}
-	env.budget = 200 * time.Millisecond
+	env.Budget = 200 * time.Millisecond
 	var c materialCompletion
-	result, err := c.completeMaterials(t.Context(), env)
+	result, err := c.CompleteMaterials(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -548,7 +547,7 @@ func TestMaterialCompletionPassesASlowFirstItem(t *testing.T) {
 		t.Fatalf("the first pass asked %v and left %d, want only the slow item tried and two left", f.asked, result.Unfinished)
 	}
 	f.asked = nil
-	result, err = c.completeMaterials(t.Context(), env)
+	result, err = c.CompleteMaterials(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}

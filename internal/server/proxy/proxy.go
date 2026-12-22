@@ -23,7 +23,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
-	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/tracecontext"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
 	"gpuworks.ai/gpuworks/pkg/bench/loadgen"
@@ -235,7 +234,7 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 	p.balancer = newBalancer(p.load)
 	p.routes = newRouteTable(st, networks, hub, log)
 	p.priority = &priorityClasses{store: st}
-	p.serving = newServingDialer(log, func(nodeUUID string, status store.ServingForwardStatus) {
+	p.serving = newServingDialer(log, func(nodeUUID string, status plane.ServingForwardStatus) {
 		if st == nil {
 			return
 		}
@@ -545,20 +544,20 @@ func (p *Proxy) serveSelectedTarget(w http.ResponseWriter, r *http.Request, publ
 // caller is anonymous. A missing or invalid key is answered 401, the key of
 // a disabled tenant 403 TENANT_DISABLED, of a disabled account 403
 // USER_DISABLED, and a key the store could not check 503 with Retry-After.
-func (p *Proxy) authenticate(w http.ResponseWriter, r *http.Request) (uxrecord.Caller, store.APIKeyIdentity, bool) {
+func (p *Proxy) authenticate(w http.ResponseWriter, r *http.Request) (uxrecord.Caller, plane.APIKeyIdentity, bool) {
 	caller, identity, err := p.identifyKey(r)
 	switch {
 	case err == nil:
 		return caller, identity, true
-	case errors.Is(err, store.ErrTenantDisabled):
+	case errors.Is(err, plane.ErrTenantDisabled):
 		writeAPIError(w, r, ErrorTenantDisabled, nil)
-	case errors.Is(err, store.ErrUserDisabled):
+	case errors.Is(err, plane.ErrUserDisabled):
 		writeAPIError(w, r, ErrorUserDisabled, nil)
-	case errors.Is(err, store.ErrInvalidAPIKey):
+	case errors.Is(err, plane.ErrInvalidAPIKey):
 		writeAPIError(w, r, ErrorInvalidAPIKey, nil)
 	default:
 		w.Header().Set("Retry-After", strconv.Itoa(keyCheckRetryAfterSeconds))
 		writeAPIError(w, r, ErrorServiceUnavailable, nil)
 	}
-	return caller, store.APIKeyIdentity{}, false
+	return caller, plane.APIKeyIdentity{}, false
 }

@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -21,7 +22,7 @@ type businessHandlerGate struct {
 	mu                  sync.Mutex
 	active              *businessHandler
 	materialRequired    atomic.Bool
-	materialEligibility atomic.Pointer[materialEligibility]
+	materialEligibility atomic.Pointer[materials.Eligibility]
 	readinessLog        *slog.Logger
 	// refusals is the member's record of what it refused; nil counts nothing.
 	refusals *businessRefusals
@@ -205,7 +206,7 @@ func (g *businessHandlerGate) requireMaterialEligibility() {
 	g.materialRequired.Store(true)
 }
 
-func (g *businessHandlerGate) setMaterialEligibility(eligibility *materialEligibility) {
+func (g *businessHandlerGate) setMaterialEligibility(eligibility *materials.Eligibility) {
 	g.materialEligibility.Store(eligibility)
 }
 
@@ -282,7 +283,7 @@ func (g *businessHandlerGate) noteOpen() {
 // from the proof worker and from the forwarder's loops, none of which may
 // run a close. An expiry not yet recorded reads as closed here.
 func (g *businessHandlerGate) openUnrecorded() bool {
-	if g.materialRequired.Load() && (!g.materialEligibility.Load().admitsUnrecorded() || g.grace.Active()) {
+	if g.materialRequired.Load() && (!g.materialEligibility.Load().AdmitsUnrecorded() || g.grace.Active()) {
 		return false
 	}
 	g.mu.Lock()
@@ -307,7 +308,7 @@ func (g *businessHandlerGate) logReadinessRejection(r *http.Request, stage, reas
 		attrs = append(attrs, "elapsed_ms", float64(min(max(time.Since(started), 0), time.Minute))/float64(time.Millisecond))
 	}
 	if required > 0 {
-		window := g.materialEligibility.Load().proofWindow()
+		window := g.materialEligibility.Load().ProofWindow()
 		attrs = append(attrs, "remaining_ms", float64(min(max(remaining, 0), window))/float64(time.Millisecond), "required_ms", float64(required)/float64(time.Millisecond))
 	}
 	// No outer trusted request-ID source exists before the staged API pipeline.
@@ -322,7 +323,7 @@ func (g *businessHandlerGate) logReadinessRejection(r *http.Request, stage, reas
 // The proof is read first either way: its request-path check latches an
 // expiry and runs the close that may end the window.
 func (g *businessHandlerGate) admission(minRemaining time.Duration) (bool, string, time.Duration) {
-	ready, reason, remaining := g.materialEligibility.Load().eligibleForResult(minRemaining)
+	ready, reason, remaining := g.materialEligibility.Load().EligibleForResult(minRemaining)
 	if g.grace.Active() {
 		return false, refusalProofExpired, 0
 	}

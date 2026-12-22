@@ -241,7 +241,7 @@ func TestRequiredMaterialInventoryFindsProductReferencesAndMissingBytes(t *testi
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, receivedErr := receiver.receive(t.Context(), digest, file)
+		_, receivedErr := receiver.Receive(t.Context(), digest, file)
 		closeErr := file.Close()
 		if err := errors.Join(receivedErr, closeErr); err != nil {
 			t.Fatal(err)
@@ -317,7 +317,7 @@ func TestRequiredMaterialInventoryFindsProductReferencesAndMissingBytes(t *testi
 		t.Fatalf("absent referenced files = %v, want them named as missing", err)
 	}
 	want := []string{"benchmark-artifacts/tokenizer-inventory.json", "images/offline.tar"}
-	if got := missing.paths(); !slices.Equal(got, want) {
+	if got := missing.Paths(); !slices.Equal(got, want) {
 		t.Fatalf("missing material paths = %v, want %v", got, want)
 	}
 	// A dangling link where a referenced file was is not an absence.

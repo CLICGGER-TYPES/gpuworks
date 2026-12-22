@@ -44,17 +44,16 @@ export default function VRAMBreakdown({
   const gradeMap: Record<string, { text: string; color: BadgeColor }> = {
     measured: { text: t("vram.grade.measured"), color: "green" },
     rough_upper: { text: t("vram.grade.rough"), color: "orange" },
-    // A model that keeps no KV cache is answered, not unanswered.
-    not_applicable: { text: t("vram.grade.notApplicable"), color: "gray" },
   };
-  const tp = breakdown.tensor_parallel > 0 ? breakdown.tensor_parallel : 1;
+  const shards = breakdown.tensor_parallel > 0 ? breakdown.tensor_parallel : 1;
+  const { tp = 1, pp = 1 } = breakdown;
   // A per-device contract includes runtime overhead. Its components cannot
   // be reconstructed from the size of the checkpoint.
   const fixedSegs: Seg[] = breakdown.source === "catalog" ? [
     { key: "catalog", label: t("vram.segment.catalog"), color: COLORS.weights, gib: toGiB(breakdown.per_gpu_bytes) },
   ] : [
-    { key: "weights", label: t("vram.segment.weights"), color: COLORS.weights, gib: toGiB(breakdown.weight_bytes) / tp },
-		{ key: "mm", label: t("vram.segment.multimodal"), color: COLORS.mm, gib: toGiB(breakdown.mm_encoder_bytes || 0) / tp },
+    { key: "weights", label: t("vram.segment.weights"), color: COLORS.weights, gib: toGiB(breakdown.weight_bytes) / shards },
+		{ key: "mm", label: t("vram.segment.multimodal"), color: COLORS.mm, gib: toGiB(breakdown.mm_encoder_bytes || 0) / shards },
     { key: "reserve", label: t("vram.segment.reserve"), color: COLORS.reserve, gib: toGiB(breakdown.reserve_bytes || 0) },
   ];
 	const estSegs: Seg[] = [...fixedSegs,
@@ -68,8 +67,8 @@ export default function VRAMBreakdown({
   // Denominator (GiB) that maps to 100% bar width — capacity if known, else total.
   const denom = capacityGiB && capacityGiB > estTotal ? capacityGiB : estTotal || 1;
 
-	const confidenceKey = breakdown.kv_estimate_confidence || breakdown.grade;
-  const grade = gradeMap[confidenceKey] ?? { text: confidenceKey || "—", color: "gray" as BadgeColor };
+  const confidenceKey = breakdown.kv_estimate_confidence;
+  const grade = gradeMap[confidenceKey ?? ""] ?? { text: confidenceKey || "—", color: "gray" as BadgeColor };
 	const fitSummary = formatVRAMFitSummary(breakdown, t);
 	const showEstimated = breakdown.source !== "measured";
 
@@ -95,8 +94,7 @@ export default function VRAMBreakdown({
   const metadata = (
     <>
       {breakdown.source === "measured" && allocationTag(t("vram.measuredCalibration"), true)}
-      {showEstimated && <Badge color={grade.color}>{t("vram.confidence", { value: grade.text })}</Badge>}
-      {breakdown.tensor_parallel > 1 && allocationTag(`tp=${breakdown.tensor_parallel}`)}
+      {tp * pp > 1 && allocationTag(pp > 1 ? `TP ${tp} × PP ${pp}` : `TP ${tp}`)}
       {!!breakdown.vram_limit_bytes && breakdown.vram_limit_bytes > 0 && allocationTag(t("vram.partitionCapacity", { value: toGiB(breakdown.vram_limit_bytes).toFixed(1) }))}
       {breakdown.max_model_len > 0 && (
         <span className="text-fg-muted text-label">
@@ -167,6 +165,11 @@ export default function VRAMBreakdown({
                     defaultValue: t("vram.kvReason.unknown"),
                   }),
                 })}
+          {/* The grade is about the KV cost per token only, never about the
+              startup estimate, so it stays on the line it qualifies. */}
+          {breakdown.kv_estimate_confidence && breakdown.kv_estimate_confidence !== "not_applicable" && (
+            <Badge className="ml-2" color={grade.color}>{t("vram.kvBasis", { value: grade.text })}</Badge>
+          )}
         </span>
       )}
       {showEstimated && <span className="text-fg-muted block mt-1">{t("vram.startupMinimum", { value: startupMinimumGiB.toFixed(1) })}</span>}

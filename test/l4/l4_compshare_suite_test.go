@@ -22,6 +22,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/agent/engine"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/partitioncap"
+	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv"
 	"gpuworks.ai/gpuworks/internal/testenv/cloudprovider"
@@ -126,7 +127,7 @@ func testVMAndRuntime(t *testing.T, env *cloudTestEnv, wantGPUs int) {
 	if node.RuntimeDriver != "docker" && node.RuntimeDriver != "udocker" {
 		t.Fatalf("VM runtime=%q, want docker or udocker", node.RuntimeDriver)
 	}
-	ready := partitioncap.ReadyBackendIDs(node)
+	ready := partitioncap.ReadyBackendIDs(planning.PartitionNode(node))
 	if len(ready) != 1 || ready[0] != accelerator.BackendNVIDIALogical {
 		t.Fatalf("VM ready partition backends=%v, want %s", ready, accelerator.BackendNVIDIALogical)
 	}

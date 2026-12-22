@@ -28,20 +28,20 @@ func TestNativeAProofFetchesTheManifestItLacks(t *testing.T) {
 	prove := func() (bool, CandidateProofMetrics, error, error) {
 		recorder := &candidateProofRecorder{}
 		proofCtx := context.WithValue(ctx, candidateProofMetricsKey{}, recorder)
-		ready, err := checkJoinedStoreMaterialReadiness(proofCtx, f.stores[0], f.bundles[0], f.databases[0].ID, Config{DataDir: filepath.Dir(f.receivers[0].root)})
-		_, cause := recorder.failure()
-		return ready, recorder.snapshot(), cause, err
+		ready, err := checkJoinedStoreMaterialReadiness(proofCtx, f.stores[0], f.bundles[0], f.databases[0].ID, Config{DataDir: filepath.Dir(f.receivers[0].Root())})
+		_, cause := recorder.Failure()
+		return ready, recorder.Snapshot(), cause, err
 	}
 	if ready, metrics, _, err := prove(); !ready || err != nil {
 		t.Fatalf("baseline proof: ready=%t metrics=%+v err=%v", ready, metrics, err)
 	}
 	receiver := f.receivers[0]
 	copyOf := func(index int, digest string) string {
-		return filepath.Join(f.receivers[index].root, digest[:2], digest)
+		return filepath.Join(f.receivers[index].Root(), digest[:2], digest)
 	}
 	forget := func(digest string) {
 		t.Helper()
-		if err := f.stores[0].ForgetLocalMaterialCopies(ctx, receiver.memberID, []string{digest}); err != nil {
+		if err := f.stores[0].ForgetLocalMaterialCopies(ctx, receiver.MemberID(), []string{digest}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -100,7 +100,7 @@ func TestNativeAProofFetchesTheManifestItLacks(t *testing.T) {
 	// installed: fetched, indexed and installed in the same proof.
 	override := []byte("tiny agent override")
 	overrideDigest := materialTestDigest(override)
-	installed := filepath.Join(filepath.Dir(receiver.root), "dl", "tiny-agent")
+	installed := filepath.Join(filepath.Dir(receiver.Root()), "dl", "tiny-agent")
 	forget(overrideDigest)
 	remove(0, overrideDigest)
 	if err := os.Remove(installed); err != nil {
