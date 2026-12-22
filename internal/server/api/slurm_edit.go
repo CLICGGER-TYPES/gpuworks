@@ -8,7 +8,6 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/slurmcluster"
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // updateSlurmCluster edits an entry's settings. Agents take the settings
@@ -33,7 +32,7 @@ func (a *apiHandlers) updateSlurmCluster(w http.ResponseWriter, r *http.Request)
 	if a.d.Log != nil && len(changed) > 0 {
 		a.d.Log.Info("slurm cluster edited", "cluster", updated.Name, "changed", strings.Join(changed, ","))
 	}
-	view, err := a.slurmClusterView(r.Context(), store.SlurmClusterOf(updated), a.enrollmentOffered(r))
+	view, err := a.slurmClusterView(r.Context(), updated, a.enrollmentOffered(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

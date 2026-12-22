@@ -29,6 +29,8 @@ func writeSlurmErr(w http.ResponseWriter, err error) {
 		status = http.StatusConflict
 	case slurmcluster.KindNotFound:
 		status = http.StatusNotFound
+	case slurmcluster.KindUpstream:
+		status = statusProviderFailed
 	}
 	writeErr(w, status, err)
 }
