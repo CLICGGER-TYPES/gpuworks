@@ -107,7 +107,7 @@ peer_transfer_codeless_failure_writes	0	max
 download_status_classifiers_outside_download	0	max
 material_row_reads_outside_rows	0	max
 server_datadir_paths_undeclared	0	max
-api_os_file_writes	1	max
+api_os_file_writes	0	max
 material_holds_outside_materials	0	max
 member_data_paths_without_handover_cell	17	max
 member_local_reads_outside_fanout	2	max
