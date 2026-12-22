@@ -48,7 +48,7 @@ func (c *secretCollector) addArgv(argv []string) {
 		word := strings.TrimPrefix(argv[i], "--env=")
 		// A name with a blank or shell syntax in it is the start of a script
 		// or command line that is one word: its values are read one by one.
-		if name, value, ok := strings.Cut(word, "="); ok && !strings.ContainsAny(name, " \t\r\n;&|()<>{}$`'\"") && sensitiveName(strings.TrimLeft(name, "-")) {
+		if name, value, ok := strings.Cut(word, "="); ok && !strings.ContainsAny(name, shellSyntax) && sensitiveName(strings.TrimLeft(name, "-")) {
 			c.values = append(c.values, value)
 			continue
 		}
@@ -63,6 +63,10 @@ func (c *secretCollector) addArgv(argv []string) {
 		}
 	}
 }
+
+// shellSyntax are characters no variable or flag name holds: a word with one
+// before its first "=" is a script or a command line, not NAME=value.
+const shellSyntax = " \t\r\n;&|()<>{}$`'\""
 
 // shellCommandFlag is the flag a shell takes its script after: -c, -lc, -euc.
 var shellCommandFlag = regexp.MustCompile(`^-[a-z]{0,5}c$`)

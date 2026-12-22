@@ -154,6 +154,12 @@ func redactArgv(argv []string, flag *regexp.Regexp) []string {
 			}
 		}
 		if key, _, ok := strings.Cut(token, "="); ok && sensitiveName(strings.TrimLeft(key, "-")) {
+			if strings.ContainsAny(key, shellSyntax) {
+				// A script or command line that is one word: what stands before
+				// the first "=" may hold a secret of its own.
+				out[i] = redactScript(token, flag)
+				continue
+			}
 			out[i] = key + "=" + redactedValue
 			continue
 		}
