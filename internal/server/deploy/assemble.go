@@ -388,6 +388,9 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	// A create request with automatic placement has no GPU count yet. Validate
 	// the concrete topology after scheduling; applying the temporary builder TP
 	// of one here would reject a valid multi-GPU template before placement.
+	if err := checkDistributedTemplateTP(input, launch, mode); err != nil {
+		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+	}
 	if !(input.AllowUnresolved && params.AssignedGPUs <= 0 && params.TensorParallel <= 0) {
 		if err := validateEngineTopology(input.Engine, launch, params, !input.StoredLaunch); err != nil {
 			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)

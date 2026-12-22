@@ -6,16 +6,15 @@ import (
 	enginenames "gpuworks.ai/gpuworks/internal/engines"
 )
 
-// Tensor-parallel flag spellings. vLLM and SGLang accept the same three
-// spellings of the dimension and each engine injects its own primary, so the
-// spellings live here once and every engine list below only orders them.
+// Tensor-parallel aliases include vLLM's short spelling and the long
+// spellings recognized by GPUWorks for existing launch configurations.
 const (
 	tpFlagTensorParallelSize = "--tensor-parallel-size"
 	tpFlagTPSize             = "--tp-size"
 	tpFlagTP                 = "--tp"
 )
 
-var vllmTensorParallelFlags = []string{tpFlagTensorParallelSize, tpFlagTPSize, tpFlagTP}
+var vllmTensorParallelFlags = []string{tpFlagTensorParallelSize, tpFlagTPSize, tpFlagTP, "-tp"}
 
 // vllmDataParallelFlags is vLLM's data-parallel alias list, the injected
 // spelling first. --data-parallel-size-local is a per-node share of the same

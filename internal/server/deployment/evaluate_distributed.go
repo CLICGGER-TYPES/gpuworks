@@ -37,9 +37,10 @@ func (r *evaluateState) prepareDistributed() bool {
 		// An invalid rank command still needs the engine draft that corrects
 		// it. The command error is attached once those ranks are previewed.
 		if recommend && checkManualCommandRanks(r.req) == nil {
-			nodes, err = r.s.recommendDistributed(r.ctx, &normalized, dp, r.eng, r.launch, r.selection, r.model)
+			nodes, r.rankVariables, err = r.s.recommendDistributed(r.ctx, &normalized, dp, r.eng, r.launch, r.selection, r.model)
 		} else {
-			nodes, err = r.s.PrepareDistributedEdit(&normalized, dp, r.excludeDeployment)
+			draft := distributedLaunch{engine: r.eng, launch: r.launch, selection: r.selection, model: r.model, editing: r.excludeDeployment}
+			nodes, r.rankVariables, err = r.s.prepareDistributedTemplateRequest(r.ctx, &normalized, dp, draft)
 		}
 		if err != nil {
 			field := distributedErrorField(err, r.placement)

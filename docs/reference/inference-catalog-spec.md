@@ -523,8 +523,8 @@ placement:
 |---|---|---|
 | resolver 返回的任意变量 | placement 结果（resolver 返回 `SP_DEGREE`，引用写 `${GPUWORKS_SP_DEGREE}`） | 有 resolver 时 |
 | `GPUWORKS_GPU_COUNT` | 本节点分配到的 GPU 数（resolver 返回的同名值会被覆盖） | 放置已确定 |
-| `GPUWORKS_TP_SIZE` | 整个部署的张量并行度；resolver 返回则以它为准 | 放置已确定 |
-| `GPUWORKS_PP_SIZE` | **故意无默认**：多机流水线并行已有唯一 owner（引擎按节点数注入），只能由 resolver 返回 | 仅 resolver 返回时 |
+| `GPUWORKS_TP_SIZE` | resolver 返回的启动变量；未返回时使用部署的张量并行度 | 放置已确定 |
+| `GPUWORKS_PP_SIZE` | 此模板变量仅由 resolver 返回。引擎的 PP 参数按部署求解结果注入 | 仅 resolver 返回时 |
 | `GPUWORKS_MODEL_PATH` | 主权重在容器里的挂载路径（含 primary 组件或部署覆盖） | 总是 |
 | `GPUWORKS_SERVED_MODEL_NAME` | 部署的服务名，即网关与健康检查发给引擎的 `model` | 总是 |
 | `GPUWORKS_API_HOST` | 服务应绑定的地址：callable 为 `0.0.0.0`，其他引擎 `127.0.0.1` | 总是 |
@@ -544,6 +544,9 @@ placement:
 
 - **平台事实不能由 resolver 返回**：`MODEL_PATH`、`SERVED_MODEL_NAME`、`API_*`、`METRICS_PORT`、`NNODES`、`NODE_RANK`、`HEADLESS`、`NODE_ADDR`、`MASTER_*`、`PEERS_FILE`、`PD_*`
   出现在 resolver 结果里直接报错——resolver 运行时还没有节点、端口和 rank。
+- **多机张量并行**。新的普通多机 vLLM 和 SGLang 模板用 resolver 返回的正整数 `DISTRIBUTED_TP_SIZE` 声明全局 TP。为兼容旧配方，只返回 `TP_SIZE` 时，只有其值大于本 rank 分配的卡数才视为全局 TP。同样的 `TP_SIZE: 8` 在每 rank 四卡时指定全局 TP8，在每 rank 八卡时作为本地变量。
+  能在本节点容纳的旧变量（包括 `TP_SIZE = gpu.count`）按原值展开，部署可以另行指定跨机 TP 与 DP。指定卡号时每个节点必须恰好使用所有指定卡。
+  预览、创建和多机编辑校验各 rank 展开后的命令。编辑预览、保存和重新启动读取部署快照，重新启动按实际卡组校验。vLLM 的 `-tp` 与 `-pp` 也参与参数注入和校验。
 - **缺变量即失败**：args / env / entrypoint / `pre_start_argv` 里未解析的名字在部署时报错；没有 resolver 的
   spec 引用词表外的名字（如拼错的 `${NODE_RNAK}`、无 resolver 的 `${PP_SIZE}`）在导入时就被拒绝。单机部署
   引用 `${MASTER_ADDR}` 同样失败，而不是拿到空串。

@@ -8,7 +8,36 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/parallelism"
+	"gpuworks.ai/gpuworks/internal/server/placement"
 )
+
+// UsesDistributedTemplateTP reports whether the engine injects the
+// deployment's topology in an ordinary distributed launch.
+func UsesDistributedTemplateTP(engine string, mode CommandMode) bool {
+	return mode != CommandManual && (engine == EngineVLLM || engine == EngineSGLang)
+}
+
+func checkDistributedTemplateTP(input ResolveLaunchInput, launch ResolvedLaunch, mode CommandMode) error {
+	params := input.Params
+	if params.NNodes <= 1 || params.PD != nil || !UsesDistributedTemplateTP(input.Engine.Name(), mode) {
+		return nil
+	}
+	tp, err := placement.DistributedTensorParallel(input.PlacementVariables, params.AssignedGPUs)
+	if err != nil || tp == 0 {
+		return err
+	}
+	if params.TensorParallel > 0 && tp != params.TensorParallel {
+		return messages.TemplateTPMismatch(tp, params.TensorParallel, "placement")
+	}
+	actual, stated, symbolic, err := topologyInteger(launchArguments(launch), hooks(input.Engine).TPFlags()...)
+	if err != nil {
+		return err
+	}
+	if stated && !symbolic && actual != tp {
+		return messages.TemplateTPMismatch(tp, actual, "command")
+	}
+	return nil
+}
 
 // Data-parallel codes answer a stated data-parallel degree the assigned GPUs
 // cannot run. Placement assigns GPUs for tensor × pipeline × data parallelism,
