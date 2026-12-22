@@ -185,6 +185,34 @@ func NodeSnapshot(st NodeSnapshotReader, node *store.Node, dtypeOK bool, dtypeRe
 	return nodeSnapshot(st, node, dtypeOK, dtypeReason, ledgerView{})
 }
 
+// explainForeignRelease runs after live placement and its holder diagnoses.
+// A catalog resolver error from this hypothetical trial is not a live error.
+func explainForeignRelease(node *store.Node, req scheduler.Request, snap scheduler.NodeSnapshot, out *Output) {
+	if !canExplainForeignRelease(out.Result.Message) || out.PlacementError != nil ||
+		out.Yield != nil || out.Reserved != nil || out.Held != nil {
+		return
+	}
+	if reason := scheduler.ForeignReleaseRefusal(req, snap); reason != nil {
+		reason.Params["node"] = node.DisplayName()
+		out.Result.Message = *reason
+	}
+}
+
+func canExplainForeignRelease(reason scheduler.Reason) bool {
+	switch reason.Code {
+	case scheduler.ReasonNoFreeGPU, scheduler.ReasonInsufficientEmptyGPUs, scheduler.ReasonInsufficientSharedGPUs:
+		return true
+	case scheduler.ReasonNoFit:
+		// A no_fit that already accounts for foreign memory/headroom on a
+		// shareable card gives a more specific explanation than replacing it.
+		_, hasForeign := reason.Params["foreign_bytes"]
+		_, hasHeadroom := reason.Params["foreign_headroom_bytes"]
+		return !hasForeign && !hasHeadroom
+	default:
+		return false
+	}
+}
+
 // ledgerView adjusts how the ledger reads a node's instances for one preview.
 // The zero value reads them as they are.
 type ledgerView struct {
@@ -244,6 +272,10 @@ func nodeSnapshot(st NodeSnapshotReader, node *store.Node, dtypeOK bool, dtypeRe
 			}
 			foreignHeadroomBytes = foreignHeadroom(*policy, g.MemoryTotal)
 		}
+		schedulable, foreign := node.CardTakesWork(g), g.HeldOutsidePlatform()
+		// g is a copy of the stored card. Use the same admission policy to
+		// learn whether outside processes alone withhold it.
+		g.ForeignProcesses = ""
 		gpus = append(gpus, scheduler.GPU{
 			WholeGPUAllocated:    a.WholeGPUAllocated,
 			ForeignBytes:         foreignBytes,
@@ -251,11 +283,12 @@ func nodeSnapshot(st NodeSnapshotReader, node *store.Node, dtypeOK bool, dtypeRe
 			ForeignShareable:     foreignShareable,
 
 			Index: g.Index, MemoryTotal: g.MemoryTotal, AllocatedBytes: a.AllocatedBytes, SleepingBytes: a.SleepingBytes,
-			NUMANode: g.NUMANode, Schedulable: node.CardTakesWork(g), HeldOutsidePlatform: g.HeldOutsidePlatform(), HeldByHolder: g.HeldByHolder(),
-			RuntimeRefusal:    CardRuntimeRefusal(node, g),
-			Degraded:          accelerator.HealthDegraded(g.HealthStatus),
-			PartitionBackends: readyBackends,
-			SharedByMemory:    accelerator.SharedByMemory(node.VendorOf(g)),
+			NUMANode: g.NUMANode, Schedulable: schedulable, HeldOutsidePlatform: foreign, HeldByHolder: g.HeldByHolder(),
+			BlockedByForeignUse: foreign && !schedulable && node.CardTakesWork(g),
+			RuntimeRefusal:      CardRuntimeRefusal(node, g),
+			Degraded:            accelerator.HealthDegraded(g.HealthStatus),
+			PartitionBackends:   readyBackends,
+			SharedByMemory:      accelerator.SharedByMemory(node.VendorOf(g)),
 		})
 	}
 	vendor, _, _, _ := nodeGPUProfile(node)

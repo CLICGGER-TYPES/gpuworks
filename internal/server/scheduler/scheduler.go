@@ -47,6 +47,9 @@ type GPU struct {
 	// using — one reason it is not Schedulable that is not a fault, and
 	// that the refusal names so an operator looks at the right thing.
 	HeldOutsidePlatform bool
+	// BlockedByForeignUse means releasing the outside processes would make
+	// the card schedulable without changing health or scheduling policy.
+	BlockedByForeignUse bool
 	// HeldByHolder marks a card an extension holds out of scheduling
 	// (store.GPU.HeldByHolder): it is not Schedulable nor ForeignShareable,
 	// so it takes no work whatever the request consents to, and the

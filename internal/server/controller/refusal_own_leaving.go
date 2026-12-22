@@ -66,7 +66,7 @@ func leavesHoldingCards(state string) bool {
 // candidates that refused so.
 func cardsTakenOn(reason scheduler.Reason, at *rankPlace) map[string]bool {
 	nodes := map[string]bool{}
-	if at != nil && at.Node != nil && scheduler.CardsTaken(reason.Code) {
+	if at != nil && at.Node != nil && scheduler.CardsTaken(reason) {
 		nodes[at.Node.UUID] = true
 	}
 	if reason.Code == scheduler.ReasonPoolNoFit {
@@ -74,7 +74,7 @@ func cardsTakenOn(reason scheduler.Reason, at *rankPlace) map[string]bool {
 		for _, candidate := range closest {
 			uuid, _ := candidate["node"].(string)
 			refusal, _ := candidate["reason"].(scheduler.Reason)
-			if uuid != "" && scheduler.CardsTaken(refusal.Code) {
+			if uuid != "" && scheduler.CardsTaken(refusal) {
 				nodes[uuid] = true
 			}
 		}
