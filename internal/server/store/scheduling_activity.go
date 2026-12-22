@@ -3,7 +3,6 @@ package store
 import (
 	"encoding/json"
 	"sort"
-	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/schedactivity/activitymodel"
 	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
@@ -288,21 +287,6 @@ func (s *Store) observe(row InstanceEvent, cards []EventCard) {
 		(*fn)(ev)
 	}
 }
-
-// ListedInSharing says a deployment has a row in the stats of the
-// deployments that share cards.
-func ListedInSharing(info ResidencyDeployment, c ResidencySwitches) bool {
-	return activitymodel.ListedInSharing(info, c)
-}
-
-// Presence is the part of [from, now] a deployment existed in.
-func Presence(info ResidencyDeployment, seenFrom, seenTo, from, now time.Time) (start, end time.Time) {
-	return activitymodel.Presence(info, seenFrom, seenTo, from, now)
-}
-
-// DeploymentActivity is a deployment's figures over a window, as the
-// scheduling activity counted them.
-type DeploymentActivity = activitymodel.DeploymentActivity
 
 // LiveCardsOf is where the instances of some deployments hold cards now: one
 // read by the deployment index, with each instance's node and card indexes

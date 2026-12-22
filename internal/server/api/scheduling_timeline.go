@@ -91,12 +91,12 @@ func (a *apiHandlers) schedulingTimeline(w http.ResponseWriter, r *http.Request)
 			invalid("sharing", "is 1, and is asked for without node")
 			return
 		}
-		out, err := a.cachedSharingTimeline(ctx, now, rng.win)
+		rows, until, err := a.d.SchedulingActivity.SharingStats(ctx, now, rng.win.span, a.heldSeries())
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, out)
+		writeJSON(w, http.StatusOK, sharingTimeline(rows, rng.win, until))
 		return
 	}
 	if len(uuids) == 0 || len(uuids) > timelineMaxNodes {
@@ -247,10 +247,10 @@ func (a *apiHandlers) fillTimeline(ctx context.Context, out dto.SchedulingTimeli
 	if out.SwitchesAvailable {
 		switches = a.d.SchedulingActivity.DeploymentsOnNodes(nodeUUIDs, from, to, depIDs)
 	}
-	out.Deployments, err = a.sharingRows(ctx, ids, func(id uint, _ store.ResidencyDeployment) (sharingFigures, bool) {
+	out.Deployments, err = a.d.SchedulingActivity.SharingRows(ctx, ids, func(id uint, _ store.ResidencyDeployment) (store.SharingFigures, bool) {
 		awake, present := store.SegmentCoverage(segsOf[id])
-		return sharingFigures{ResidencySwitches: switches[id], awakeMS: awake, presentMS: present}, present > 0
-	}, from, to)
+		return store.SharingFigures{ResidencySwitches: switches[id], AwakeMS: awake, PresentMS: present}, present > 0
+	}, from, to, a.heldSeries())
 	return out, err
 }
 

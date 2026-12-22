@@ -2,12 +2,19 @@ package api
 
 import (
 	"context"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 )
+
+// The stats of the deployments that share GPUs, as the fleet's sharing stats
+// and a node page's timeline answer them (docs/reference/api.md, section
+// 驻留时间线), are SchedulingActivity's. The fleet's are each deployment's own
+// wherever it ran (SharingStats); a node page's count only its instances on
+// the named nodes: the awake and present time from the segments the page's
+// lanes are derived from (store.SegmentCoverage), the yields and wakes from
+// the activity's counts of those nodes (DeploymentsOnNodes), given to
+// SharingRows. The answer's scope says which.
 
 // sharingWindows are the windows of the fleet's sharing stats, in the order
 // the UI offers them; sharingDefault is the one when none is asked for.
@@ -18,72 +25,20 @@ var (
 	sharingDefault = sharingWindows[2]
 )
 
-// sharingTTL is how long the fleet's sharing stats are kept: a page polling
-// them and a few viewers share one read of the deployments and the
-// gateway's held requests.
-const sharingTTL = 30 * time.Second
-
-// sharingCache keeps the last sharing stats of each window.
-type sharingCache struct {
-	mu    sync.Mutex
-	byKey map[string]sharingEntry
-	reads atomic.Int64
+// timelineWindow is a window a timeline answers for.
+type timelineWindow struct {
+	key  string
+	span time.Duration
 }
 
-type sharingEntry struct {
-	out dto.SchedulingTimeline
-	at  time.Time
+// option is the window as the answer lists it.
+func (w timelineWindow) option() dto.TimelineWindowOption {
+	return dto.TimelineWindowOption{Key: w.key, Seconds: int64(w.span / time.Second)}
 }
 
-func (a *apiHandlers) cachedSharingTimeline(ctx context.Context, now time.Time, win timelineWindow) (dto.SchedulingTimeline, error) {
-	c := &a.overview.sharing
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if entry, ok := c.byKey[win.key]; ok && time.Since(entry.at) < sharingTTL {
-		return entry.out, nil
-	}
-	out, err := a.sharingTimeline(ctx, now, win)
-	if err != nil {
-		return out, err
-	}
-	if c.byKey == nil {
-		c.byKey = map[string]sharingEntry{}
-	}
-	c.byKey[win.key] = sharingEntry{out: out, at: time.Now().UTC()}
-	c.reads.Add(1)
-	return out, nil
-}
-
-// sharingTimeline is the stats of the deployments that share GPUs across the
-// fleet, with no node's lanes: what the scheduling center shows beside the
-// overview. The candidates are the deployments that share cards now
-// (store.SharedDeploymentIDs) and those that took part in a yield over the
-// window, deleted ones included; their figures come from the scheduling
-// activity, so nothing reads the event log.
-func (a *apiHandlers) sharingTimeline(ctx context.Context, now time.Time, win timelineWindow) (dto.SchedulingTimeline, error) {
-	out := dto.SchedulingTimeline{
-		Scope: dto.TimelineScopeFleet, Window: win.wire(now), Windows: timelineOptions(sharingWindows),
-		Nodes: []dto.TimelineNode{}, Deployments: []dto.TimelineDeployment{},
-	}
-	from := out.Window.From
-	acts := a.d.SchedulingActivity.Deployments(from, now, nil)
-	shared, err := a.d.Store.SharedDeploymentIDs()
-	if err != nil {
-		return out, err
-	}
-	seen := map[uint]bool{}
-	ids := make([]uint, 0, len(shared))
-	for _, id := range shared {
-		seen[id] = true
-		ids = append(ids, id)
-	}
-	for id, act := range acts {
-		if !seen[id] && act.TookPartInYields() {
-			ids = append(ids, id)
-		}
-	}
-	out.Deployments, err = a.sharingRows(ctx, ids, fleetFigures(acts, from, now), from, now)
-	return out, err
+// wire is the window ending at now as the answer names it.
+func (w timelineWindow) wire(now time.Time) dto.TimelineWindow {
+	return dto.TimelineWindow{From: now.Add(-w.span), To: now, Hours: int(w.span / time.Hour), Key: w.key, Seconds: int64(w.span / time.Second)}
 }
 
 func timelineOptions(windows []timelineWindow) []dto.TimelineWindowOption {
@@ -92,4 +47,38 @@ func timelineOptions(windows []timelineWindow) []dto.TimelineWindowOption {
 		out[i] = w.option()
 	}
 	return out
+}
+
+// sharingTimeline is the answer of the fleet's sharing stats over the window
+// win ending at until, with no node's lanes: what the scheduling center
+// shows beside the overview.
+func sharingTimeline(rows []dto.TimelineDeployment, win timelineWindow, until time.Time) dto.SchedulingTimeline {
+	return dto.SchedulingTimeline{
+		Scope: dto.TimelineScopeFleet, Window: win.wire(until), Windows: timelineOptions(sharingWindows),
+		Nodes: []dto.TimelineNode{}, Deployments: rows,
+	}
+}
+
+// seriesQuery reads a metric's series over a range (Unix ms) at a step, those
+// whose labels hold every matcher.
+type seriesQuery = func(ctx context.Context, metric string, matchers map[string]string, startMS, endMS, stepMS int64) ([]dto.MonitorSeries, error)
+
+// heldSeries is how the sharing stats read the gateway's series of the
+// requests it held; nil on a server that keeps no series.
+func (a *apiHandlers) heldSeries() seriesQuery {
+	if a.d.MetricsQuery == nil {
+		return nil
+	}
+	return func(ctx context.Context, metric string, matchers map[string]string, startMS, endMS, stepMS int64) ([]dto.MonitorSeries, error) {
+		answer, err := a.d.MetricsQuery(ctx, metric, matchers, startMS, endMS, stepMS)
+		return answer.Series, err
+	}
+}
+
+// roundedSeconds is a length in ms as whole seconds, 0 when not positive.
+func roundedSeconds(ms int64) int64 {
+	if ms <= 0 {
+		return 0
+	}
+	return (ms + 500) / 1000
 }

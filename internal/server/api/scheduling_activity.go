@@ -27,15 +27,20 @@ type SchedulingActivity interface {
 	// finer than the oldest part's figures), stacked by reason, with the
 	// topN cards that changed hands most.
 	Activity(ctx context.Context, from, to time.Time, step time.Duration, topN int) (dto.SchedulingActivity, error)
-	// Deployments is each deployment's yields, wakes, awake time and the
-	// span its instances held cards in over [from, to) (at most the last 24
-	// hours); want, when not nil, limits it to some deployments.
-	Deployments(from, to time.Time, want map[uint]bool) map[uint]store.DeploymentActivity
 	// DeploymentsOnNodes is each deployment's yields, yields to it and wakes
 	// over [from, to) (at most the last 24 hours) of the events whose cards
 	// are on the named nodes (by UUID), each event once; want, when not nil,
 	// limits it to some deployments.
 	DeploymentsOnNodes(nodes []string, from, to time.Time, want map[uint]bool) map[uint]store.ResidencySwitches
+	// SharingStats is the stats of the deployments that share GPUs across
+	// the fleet over the window of span ending at now, and the end of the
+	// window they are of: they are kept for about 30 seconds. query reads
+	// the requests the gateway held; nil leaves them out.
+	SharingStats(ctx context.Context, now time.Time, span time.Duration, query seriesQuery) (rows []dto.TimelineDeployment, until time.Time, err error)
+	// SharingRows is the rows of the deployments among ids that share cards
+	// over [from, to], with the figures figuresOf gives (ok false: none of
+	// their instances held cards then), by name.
+	SharingRows(ctx context.Context, ids []uint, figuresOf func(uint, store.ResidencyDeployment) (store.SharingFigures, bool), from, to time.Time, query seriesQuery) ([]dto.TimelineDeployment, error)
 }
 
 // activityWindow is a window the activity answers for and its bucket.

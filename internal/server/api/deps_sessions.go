@@ -337,8 +337,9 @@ var depsMemberGroups = map[string]memberGroup{
 	"RecentRejects":                            memberRead, // the hub's record of refused agent handshakes
 	"Recovery.Trigger":                         memberCall,
 	"SchedulingActivity.Activity":              memberNone,
-	"SchedulingActivity.Deployments":           memberNone,
 	"SchedulingActivity.DeploymentsOnNodes":    memberNone,
+	"SchedulingActivity.SharingRows":           memberNone, // reads the series through the query it is given: MetricsQuery's group
+	"SchedulingActivity.SharingStats":          memberNone,
 	"Server.AutoCheckUpdates":                  memberNone,
 	"Server.InstallDir":                        memberNone,
 	"Server.InstallID":                         memberNone,
