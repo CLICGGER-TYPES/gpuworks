@@ -152,7 +152,7 @@ func (a *apiHandlers) autoBenchmarkTokenizer(ctx context.Context, req benchmarkT
 		// node-local file is exactly what an isolated network makes unavailable.
 		dir := a.nodeModelDir(req.Deployment, req.Node)
 		if dir != "" && req.Node != nil {
-			for _, name := range nodeTokenizerFiles {
+			for _, name := range benchrun.ModelTokenizerFiles() {
 				if fetched, err := a.fetchBenchmarkTokenizer(ctx, req.Node.UUID, filepath.Join(dir, name)); err == nil {
 					return fetched
 				}
@@ -168,7 +168,7 @@ func (a *apiHandlers) autoBenchmarkTokenizer(ctx context.Context, req benchmarkT
 		return repository
 	}
 	if dir := a.nodeModelDir(req.Deployment, origin); dir != "" {
-		for _, name := range nodeTokenizerFiles {
+		for _, name := range benchrun.ModelTokenizerFiles() {
 			if local := filepath.Join(dir, name); a.nodeTokenizerFileExists(ctx, req.LoadOrigin, local) {
 				return local
 			}
@@ -176,10 +176,6 @@ func (a *apiHandlers) autoBenchmarkTokenizer(ctx context.Context, req benchmarkT
 	}
 	return repository
 }
-
-// nodeTokenizerFiles are the vocabulary files a model directory may hold, in
-// the order they are tried: tokenizer.json, then a tiktoken vocabulary.
-var nodeTokenizerFiles = []string{"tokenizer.json", benchrun.TiktokenFile}
 
 // nodeModelDir is the directory the target node already holds for the model
 // this run measures, or "" when there is no such copy. The directory

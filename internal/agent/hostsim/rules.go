@@ -28,9 +28,12 @@ var rpcRules = map[string]rule{
 	proto.RPCModelDownloadStop:         allow, // stops a task by key/attempt; no host filesystem or network access
 	// Eviction stays under the storage roots, which on a simulated node are
 	// its models directory alone (ConfineState drops the rest).
-	proto.RPCModelEvict:      allow,
-	proto.RPCCacheEvict:      allow,
-	proto.RPCAcceleratorPing: allow,
+	proto.RPCModelEvict:              allow,
+	proto.RPCCacheEvict:              allow,
+	proto.RPCNodeFileRemovalPrepare:  allow,
+	proto.RPCNodeFileRemovalVerify:   allow,
+	proto.RPCNodeFileRemoveConfirmed: allow,
+	proto.RPCAcceleratorPing:         allow,
 	// Answered from the agent's memory; a simulated node has no runtime
 	// check, so a recheck says the host cannot be asked.
 	proto.RPCNodeCardCheckDetail: allow,
@@ -89,6 +92,12 @@ var rpcRules = map[string]rule{
 	proto.RPCStorageRemove:       refuse,
 	proto.RPCStorageRemount:      refuse, // unmounts and mounts on the real host
 	proto.RPCSourceProbe:         refuse,
+
+	proto.RPCStorageRemoveConfirmed: refuse,
+	proto.RPCStorageRemoveTarget:    refuse,
+	proto.RPCStorageRemovalPrepare:  refuse,
+	proto.RPCStorageRemovalVerify:   refuse,
+
 	// A simulated node is never a Kubernetes node: these reach the
 	// cluster's API server.
 	proto.RPCKubeNodeExists:    refuse,

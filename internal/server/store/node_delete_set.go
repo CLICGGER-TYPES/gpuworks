@@ -11,7 +11,6 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/store/pstate"
 	"gpuworks.ai/gpuworks/pkg/extapi"
 )
@@ -183,8 +182,8 @@ func nodeRefusals(tx *gorm.DB, ids []uint, opt nodeDeleteOptions) (map[uint]erro
 	for _, r := range running {
 		instances[r.NodeID] = r.N
 	}
-	var pending []uint
-	if err := nodeRowsOf(tx.Model(&ModelFile{}), ids).Distinct("node_id").Where("state = ?", proto.MFDeleting).Pluck("node_id", &pending).Error; err != nil {
+	pending, err := pendingModelRemovalNodes(tx, ids)
+	if err != nil {
 		return nil, nil, err
 	}
 	for _, id := range ids {

@@ -25,28 +25,44 @@ func (r *evaluateState) resolveTemplate() bool {
 	default:
 		r.errs.add("node_requirements", err)
 	}
-	// An automatic multi-node or PD request is previewed on the nodes the
-	// server would pick now; the create picks again. A placement refusal the
-	// form can fix keeps the preview: the template match, the node list and the
-	// form values still render, and the refusal rides beside its field.
-	autoPlaced, autoErr := r.s.autoPlaceRequest(r.req)
-	if autoErr != nil {
-		var classified *kindError
-		if errors.As(autoErr, &classified) {
-			r.out.err = autoErr
-			return false
-		}
-		if !keepsEvaluationOnPlacementRefusal(r.req, autoErr) {
-			r.errs.add("placement_mode", autoErr)
-			r.out.fieldErrors(&dto.EvaluateResponse{SchemaVersion: evaluateSchemaVersion, Replicas: r.req.Replicas, AutoPlaced: true}, r.errs)
-			return false
-		}
-		r.placementErr = autoErr
-	}
 	edited, err := r.s.editedDeployment(r.excludeDeployment, r.req)
 	if err != nil {
 		r.out.err = internal(err)
 		return false
+	}
+	if edited != nil && edited.NNodes > 1 {
+		storedPD, pdErr := planning.PDOf(edited.Placement)
+		if pdErr != nil {
+			r.out.err = internal(pdErr)
+			return false
+		}
+		if storedPD == nil {
+			r.storedMultiEdit = edited
+		}
+	}
+	// An automatic multi-node or PD request is previewed on the nodes the
+	// server would pick now; the create picks again. An ordinary multi-node
+	// edit already names the ranks to validate, including deployments with
+	// auto scaling. A placement refusal the form can fix keeps the preview:
+	// the template match, the node list and the form values still render,
+	// and the refusal rides beside its field.
+	var autoPlaced bool
+	if r.storedMultiEdit == nil {
+		var autoErr error
+		autoPlaced, autoErr = r.s.autoPlaceRequest(r.req)
+		if autoErr != nil {
+			var classified *kindError
+			if errors.As(autoErr, &classified) {
+				r.out.err = autoErr
+				return false
+			}
+			if !keepsEvaluationOnPlacementRefusal(r.req, autoErr) {
+				r.errs.add("placement_mode", autoErr)
+				r.out.fieldErrors(&dto.EvaluateResponse{SchemaVersion: evaluateSchemaVersion, Replicas: r.req.Replicas, AutoPlaced: true}, r.errs)
+				return false
+			}
+			r.placementErr = autoErr
+		}
 	}
 	r.reqs = r.s.collectEvaluationRequestErrors(r.req, edited, r.errs)
 	r.profileNode, _ = r.s.d.Store.NodeWithGPUs(templateTargetNodeUUID(r.req.NodeUUID, r.req.NodeUUIDs))
@@ -67,12 +83,32 @@ func (r *evaluateState) resolveTemplate() bool {
 	if hardware.GPU.Vendor == "" && r.req.TemplateSpecName == "" {
 		hardware.GPU.Vendor = r.targetVendor
 	}
-	// A placement the server refused still previews the template: an unnamed
-	// spec keeps its candidate predicates, a named one resolves without a pin.
-	r.selection, err = r.s.evaluateTemplateSelection(r.req, hardware, r.placementErr != nil)
-	if err != nil {
-		r.out.err = invalidUnlessClassified(err)
-		return false
+	if r.storedMultiEdit != nil {
+		// PUT edits the stored recipe even when a catalog import changed or
+		// removed it. A preview of the same edit uses that recipe too.
+		snapshot, err := planning.DeploymentTemplate(edited)
+		if err != nil {
+			r.out.err = internal(err)
+			return false
+		}
+		r.selection = restoreTemplateSelection(snapshot)
+		if r.req.Engine == "" {
+			r.req.Engine = edited.Engine
+		}
+		if strings.TrimSpace(r.req.Image) == "" {
+			r.req.Image = edited.Image
+		}
+		if strings.TrimSpace(r.req.ServedName) == "" {
+			r.req.ServedName = edited.ServedName
+		}
+	} else {
+		// A placement the server refused still previews the template: an unnamed
+		// spec keeps its candidate predicates, a named one resolves without a pin.
+		r.selection, err = r.s.evaluateTemplateSelection(r.req, hardware, r.placementErr != nil)
+		if err != nil {
+			r.out.err = invalidUnlessClassified(err)
+			return false
+		}
 	}
 	if r.req.VRAMLimitGiB > 0 && r.req.Image != "" {
 		image := planning.ImageCapabilitiesOf(r.s.d.Store, r.req.Image)

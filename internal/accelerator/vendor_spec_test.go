@@ -50,6 +50,14 @@ func TestVendorDefinitionsAreConsistent(t *testing.T) {
 				t.Errorf("%s names a plugin for runtime %q, which it does not list", spec.id, driver)
 			}
 		}
+		for driver := range spec.optionalGPUPlugins {
+			if !spec.runsOn(driver) {
+				t.Errorf("%s names an optional plugin for runtime %q, which it does not list", spec.id, driver)
+			}
+			if _, required := spec.gpuPlugins[driver]; required {
+				t.Errorf("%s lists runtime %q in both gpuPlugins and optionalGPUPlugins", spec.id, driver)
+			}
+		}
 		seen := map[Feature]bool{}
 		for _, feature := range spec.supports {
 			known := false

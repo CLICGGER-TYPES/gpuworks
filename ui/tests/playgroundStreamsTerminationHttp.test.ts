@@ -5,7 +5,7 @@ import type { Socket } from 'node:net';
 import { once } from 'node:events';
 import test from 'node:test';
 import { Streams, type StreamHost } from '../src/pages/playground/conversations/streams';
-import { historyMessages } from '../src/pages/playground/conversations/history';
+import { historyMessages, prepareColumnChat } from '../src/pages/playground/conversations/history';
 import type { ConversationColumn } from '../src/pages/playground/conversations/model';
 import type { ChatMessage } from '../src/pages/playground/types';
 
@@ -109,7 +109,8 @@ for (const terminal of ['done', 'error-frame', 'premature-eof'] as const) {
         assert.equal(input, PATH);
         return nativeFetch(new URL(input as string, base), init);
       };
-      await streams.start('conversation-local', column, getReply(), []);
+      const { body } = prepareColumnChat(column, []);
+      await streams.start('conversation-local', body, column.parameters, getReply());
       await Promise.all(handlers);
       assert.deepEqual(serverErrors, []);
       assert.equal(requests.length, 1);

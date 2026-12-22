@@ -68,3 +68,25 @@ func (a *apiHandlers) declaredBenchmarkTokenizer(dep *store.Deployment, model *s
 func subfolderNamesModel(subfolder string, model *store.Model) bool {
 	return deploy.ExpandRankSubfolder(subfolder, 0) == model.ArtifactSubfolder
 }
+
+// tokenizerRefForModel names the repository a benchmark can download this
+// model's tokenizer from. Only the two repository APIs can serve one by
+// repository id; a plain HTTP directory and a node-local path have no such
+// reference, so they leave it empty and the caller falls back to an uploaded
+// tokenizer or to none.
+func tokenizerRefForModel(model *store.Model) string {
+	if model == nil {
+		return ""
+	}
+	scheme := map[string]string{"huggingface": "hf", "modelscope": "ms"}[model.Source]
+	if scheme == "" || strings.TrimSpace(model.SourceID) == "" {
+		return ""
+	}
+	ref := scheme + "://" + model.SourceID
+	// An unqualified tokenizer ref resolves to main. Fetch from the same
+	// revision as the weights when the model names another revision.
+	if rev := strings.TrimSpace(model.Revision); rev != "" && rev != "main" {
+		ref += "@" + rev
+	}
+	return ref
+}

@@ -15,7 +15,7 @@ func TestRuntimeNeedsGPUPluginPerVendorAndRuntime(t *testing.T) {
 		{VendorNVIDIA, "docker", true, "docker goes through the NVIDIA Container Toolkit"},
 		{VendorNVIDIA, "nerdctl", true, "nerdctl's --gpus needs the toolkit too"},
 		{VendorNVIDIA, "udocker", false, "udocker binds the device nodes itself"},
-		{VendorAscend, "docker", true, "docker needs the Ascend Docker Runtime"},
+		{VendorAscend, "docker", false, "docker falls back to direct device passthrough under runc when Ascend Docker Runtime is absent"},
 		{VendorAscend, "nerdctl", false, "nerdctl is given the devices and driver mounts directly"},
 		{VendorAscend, "udocker", false, "udocker binds the device nodes itself"},
 		{VendorHygon, "docker", false, "device passthrough the agent arranges"},
@@ -30,6 +30,12 @@ func TestRuntimeNeedsGPUPluginPerVendorAndRuntime(t *testing.T) {
 	// The vendor name is normalized like everywhere else.
 	if !RuntimeNeedsGPUPlugin("NVIDIA", "Docker") {
 		t.Error("vendor and runtime names must be matched case-insensitively")
+	}
+	if got := OptionalRuntimeGPUPlugin("Ascend", "Docker"); got != PluginAscendDockerRuntime {
+		t.Errorf("OptionalRuntimeGPUPlugin(Ascend, Docker) = %q, want %q", got, PluginAscendDockerRuntime)
+	}
+	if got := OptionalRuntimeGPUPlugin(VendorAscend, "nerdctl"); got != "" {
+		t.Errorf("OptionalRuntimeGPUPlugin(ascend, nerdctl) = %q, want empty", got)
 	}
 }
 

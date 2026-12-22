@@ -1,11 +1,44 @@
 package scheduler
 
 import (
+	"slices"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	serverestimate "gpuworks.ai/gpuworks/internal/server/estimate"
 )
+
+func TestForeignReleaseRefusalChecksTheSameP800Placement(t *testing.T) {
+	busy := GPU{Index: 0, MemoryTotal: 96 * giB, AllocatedBytes: 96 * giB, WholeGPUAllocated: true, Schedulable: true}
+	held := GPU{Index: 1, MemoryTotal: 96 * giB, HeldOutsidePlatform: true, BlockedByForeignUse: true, ForeignBytes: 16 * giB}
+	tooSmall := GPU{Index: 2, MemoryTotal: 16 * giB, HeldOutsidePlatform: true, BlockedByForeignUse: true}
+	node := NodeSnapshot{Vendor: accelerator.VendorKunlunxin, DtypeSupported: true, GPUs: []GPU{busy, held, tooSmall}}
+	req := Request{WeightBytes: 25 * giB, ReserveBytes: giB, GPUMemUtil: 0.9, AllowedTPs: []int{1}}
+	if res := Schedule(req, node); res.OK || res.Message.Code != ReasonNoFreeGPU {
+		t.Fatalf("live placement = %+v, want no free GPU", res)
+	}
+	reason := ForeignReleaseRefusal(req, node)
+	if reason == nil || reason.Code != ReasonGPUsHeldOutsidePlatform {
+		t.Fatalf("release refusal = %+v, want external occupancy", reason)
+	}
+	if got, ok := reason.Params["gpus"].([]int); !ok || !slices.Equal(got, []int{1}) {
+		t.Fatalf("release refusal names %v, want only GPU 1", reason.Params["gpus"])
+	}
+	if got := node.GPUs[1]; got.Schedulable || !got.HeldOutsidePlatform || got.ForeignBytes != held.ForeignBytes {
+		t.Fatalf("live GPU state changed during the trial: %+v", got)
+	}
+	req.AllowedGPUIndexes = []int{0, 2}
+	if reason := ForeignReleaseRefusal(req, node); reason != nil {
+		t.Fatalf("releasing the allowed 16 GiB card cannot fit the model: %+v", reason)
+	}
+	req.AllowedGPUIndexes = nil
+	req.EvaluateCandidate = func([]GPU) CandidateEvaluation {
+		return CandidateEvaluation{RejectionReason: "incompatible accelerator topology"}
+	}
+	if reason := ForeignReleaseRefusal(req, node); reason != nil {
+		t.Fatalf("releasing the cards cannot satisfy the placement contract: %+v", reason)
+	}
+}
 
 // The card from the report (flitai-io/gpuworks#20): an H20-3e of 143771 MiB
 // that a GPUStack container outside the platform holds 63982 MiB of

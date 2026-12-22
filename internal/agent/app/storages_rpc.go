@@ -21,15 +21,22 @@ var errStoragesUnavailable = errors.New("storages are not available on this agen
 
 // storageHandlers are the RPCs the storage owner answers (ADR 0066).
 var storageHandlers = map[string]func(*storageRuntime, context.Context, json.RawMessage) (any, error){
-	proto.RPCStorageProbe:       (*storageRuntime).rpcProbe,
-	proto.RPCStorageScan:        (*storageRuntime).rpcScan,
-	proto.RPCStoragePeers:       (*storageRuntime).rpcPeers,
-	proto.RPCStorageRemove:      (*storageRuntime).rpcRemove,
-	proto.RPCStorageFilesList:   (*storageRuntime).rpcFilesList,
-	proto.RPCStorageFilesMkdir:  (*storageRuntime).rpcFilesMkdir,
-	proto.RPCStorageFilesRename: (*storageRuntime).rpcFilesRename,
-	proto.RPCStorageFilesDelete: (*storageRuntime).rpcFilesDelete,
-	proto.RPCStorageRemount:     (*storageRuntime).rpcRemount,
+	proto.RPCStorageProbe:            (*storageRuntime).rpcProbe,
+	proto.RPCStorageScan:             (*storageRuntime).rpcScan,
+	proto.RPCStoragePeers:            (*storageRuntime).rpcPeers,
+	proto.RPCStorageRemove:           (*storageRuntime).rpcRemove,
+	proto.RPCStorageRemovalPrepare:   (*storageRuntime).rpcPrepareRemoval,
+	proto.RPCNodeFileRemovalPrepare:  (*storageRuntime).rpcPrepareNodeRemoval,
+	proto.RPCNodeFileRemovalVerify:   (*storageRuntime).rpcVerifyNodeRemoval,
+	proto.RPCNodeFileRemoveConfirmed: (*storageRuntime).rpcRemoveNodeFile,
+	proto.RPCStorageRemovalVerify:    (*storageRuntime).rpcVerifyRemoval,
+	proto.RPCStorageRemoveConfirmed:  (*storageRuntime).rpcRemoveConfirmed,
+	proto.RPCStorageRemoveTarget:     (*storageRuntime).rpcRemoveTarget,
+	proto.RPCStorageFilesList:        (*storageRuntime).rpcFilesList,
+	proto.RPCStorageFilesMkdir:       (*storageRuntime).rpcFilesMkdir,
+	proto.RPCStorageFilesRename:      (*storageRuntime).rpcFilesRename,
+	proto.RPCStorageFilesDelete:      (*storageRuntime).rpcFilesDelete,
+	proto.RPCStorageRemount:          (*storageRuntime).rpcRemount,
 }
 
 // handler is the storage owner's answer to method, nil when it does not

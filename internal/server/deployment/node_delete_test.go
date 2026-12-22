@@ -122,11 +122,16 @@ func (f *nodeDeleteFake) TryEvictNodeCache(nodeID uint) (func(), bool) {
 	}, true
 }
 
-func (f *nodeDeleteFake) ModelFilesForNode(nodeID uint) ([]store.ModelFile, error) {
+func (f *nodeDeleteFake) CheckNodeModelRemovalPending(nodeID uint) error {
 	if err := errors.Join(f.step("files"), f.mine(nodeID)); err != nil {
-		return nil, err
+		return err
 	}
-	return slices.Clone(f.files), nil
+	for _, file := range f.files {
+		if file.State == proto.MFDeleting {
+			return store.ErrCacheDeletionPending
+		}
+	}
+	return nil
 }
 
 func (f *nodeDeleteFake) GetNodeSSHCredential(uuid string) (*store.NodeSSHCredential, store.NodeSSHSecrets, error) {

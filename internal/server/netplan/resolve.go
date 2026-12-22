@@ -230,10 +230,8 @@ func portsLinkLayer(inv *proto.NetInventory, hcas []string, networkType string) 
 	for _, hca := range hcas {
 		for _, p := range inv.AcceleratorPorts {
 			if p.Name == hca {
-				if networkType == TypeAcceleratorHCCS {
-					layers[LinkLayerHCCS] = true
-				} else {
-					layers[LinkLayerRoCE] = true
+				if f, ok := cardFabrics[networkType]; ok {
+					layers[f.layer] = true
 				}
 			}
 		}

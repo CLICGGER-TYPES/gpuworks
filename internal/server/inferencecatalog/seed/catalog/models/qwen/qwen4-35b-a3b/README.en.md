@@ -59,6 +59,7 @@ Only 10 layers are full attention, with 2 KV heads each, and the KV cache is nat
 | `nvfp4-atlas-amd-ryzen-ai-max-dflash2` | One AMD Ryzen AI Max (Strix Halo, `gfx1151`, 64 GB or 128 GB unified memory, x86-64) | Atlas's native HIP image as Atlas publishes it (`ghcr.io/atlas-inf/atlas-strix-hip:sha-9952656@sha256:e6663ac07d21066478ff8d43d1f6b178068927b634e1992b7191f5253d5d6940`, ~497 MB compressed, zero Python dependencies). Demand-pages the 20B n-gram table (`ATLAS_PLE_CACHE_GB=2`) and enables the unified MoE layout so NVFP4 backbone + DFlash2 drafter (`/models/draft`) + 40K BF16 KV cache fit on 64 GB and 128 GB nodes alike; cold start to `/health` in ~19 s |
 | `nvfp4-atlas-amd-ryzen-ai-max` | Same | Same native HIP image with Qwen4's native MTP head (K=2, `--num-drafts 1`), BF16 `lm_head`, FP8 GDN decode, and prefix caching enabled: highest-accuracy tier (BFCL ST-995 85.53) with no external drafter download; cold start to `/health` in ~18 s |
 | `int4-vllm-amd-gfx1100-w7900` | One AMD Radeon PRO W7900 / W7900D (RDNA3 `gfx1100`, 48 GB, x86-64); about 25 GiB of free host memory | vLLM 0.33.0 (`gpuworks/gpuworks-runner:rocm10.0-vllm0.33.0-r2`): `Brian6145/Qwen4-35B-A3B-AWQ-INT4` (W4A16; RDNA3 has no FP8/FP4 matrix units) with the 20.5 GB n-gram table kept in host memory (`--engram-config cpu_offload`, transparent huge pages), about 23.5 GiB of weights on the card, MTP with one draft token, the checkpoint's fast tokenizer (`tokenizer-compat`), 32K context, up to 16 sequences. vLLM 0.33 has no `qwen4` parsers, so the recipe uses `qwen3_coder` and `qwen3` |
+| `int4-vllm-amd-gfx1201-r9700` | One AMD Radeon AI PRO R9700 (RDNA4 `gfx1201`, 32 GB, x86-64); about 25 GiB of free host memory | Engine, weights and n-gram table placement as in the W7900 spec; 32 GB leaves little room, so batches are 4096 tokens, up to 8 concurrent requests, at most 4096 tokens (about 4 megapixels) per image, memory utilization 0.97 |
 | `nvfp4-onecat-v100-dflash2` | Tesla V100 32 GB × 4 (one node, NVLink) | [1CatRT](https://github.com/1CatAI/1CatRT) 2.0.0 (formerly 1Cat-vLLM; native Rust with ahead-of-time SM70 kernels, image `cuda12.8-v100-onecat2.0.0-r1`): RadixArk NVFP4 weights decoded in software on Volta, `incoai/Qwen4-35B-A3B-DFlash2` drafter mounted at `/models/draft`, INT8 KV, 1M context. The first start packs the weights into `.1cw` in a managed cache directory (about 50 s); later restarts are ready in about 15 s. Measurements under "V100 (1CatRT 2.0)" below |
 | `nvfp4-onecat-v100` | Tesla V100 32 GB × 2 | Same engine and weights with the model's own MTP-4 head, no draft repository |
 | `fp8-onecat-v100-dflash2` | Tesla V100 32 GB × 4 | Same engine with the official FP8 weights (Volta has no FP8 tensor cores; decoded in software) and the DFlash2 drafter |
@@ -406,6 +407,18 @@ Measured on 2026-12-21 through GPUWorks on one Radeon PRO W7900D 48 GB (RDNA3, `
 | + 12 OpenMP threads, `--max-num-batched-tokens 8192` (shipped) | 60.5 / 15.0 ms | 93.3 | 138.3 | 196.1 / 1006.6 | 1.56 / 11.32 s |
 
 MTP acceptance on random text was about 55% (mean accepted length 1.55). On one real coding prompt the baseline measured TTFT 2.33 s, TPOT 16 ms, 61.6 tok/s and the shipped spec TTFT 0.68 s, TPOT 13 ms, 75.2 tok/s. Keeping the n-gram table on the card (`cpu_offload` off, GPU memory utilization 0.97, 8K context) did not start: no memory was left for the KV cache.
+
+## Radeon AI PRO R9700 (gfx1201, 32 GB)
+
+Measured on 2026-12-22 through GPUWorks on one Radeon AI PRO R9700 32 GB (RDNA4, `gfx1201`, 29.9 GiB usable with ECC on) with `rocm10.0-vllm0.33.0-r2`, spec `int4-vllm-amd-gfx1201-r9700`, same weights as the W7900 spec and the n-gram table in host memory as well. The weights take 24.5 GiB on the card; with the W7900 arguments the KV cache is 0.5 GiB short and the engine does not start. Smaller batches, fewer concurrent requests and a lower image limit leave a 1.4 GiB KV cache (about 44K tokens): one full 32K request, or eight of about 5K tokens. Single chat request: about 96 tok/s. Random fixed-length text, input 2048 / output 512 tokens, 3 rounds per concurrency, load generated from the target node:
+
+| Concurrency | Output (tok/s) | Total (tok/s) | TTFT P50 / P99 | TPOT P50 / P99 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 59.3 | 303.8 | 0.97 / 5.20 s | 12.4 / 13.3 ms |
+| 4 | 88.9 | 456.9 | 0.79 / 5.08 s | 36.9 / 44.0 ms |
+| 8 | 94.2 | 483.8 | 21.51 / 26.34 s | 39.1 / 51.1 ms |
+
+Under this load up to 4 requests run without queueing; at 8 they wait for KV cache and the time to first token grows sharply.
 
 ## V100 (1CatRT 2.0)
 

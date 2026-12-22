@@ -99,11 +99,7 @@ func computeNetworkEnv(p Params) map[string]string {
 				env[key] = p.NodeAddress
 			}
 		}
-		if n.AcceleratorHCCS() {
-			env["ASCEND_GLOBAL_RESOURCE_CONFIG"] = `{"comm_resource_config.protocol_desc":["hccs:device"]}`
-			env["ACL_OP_INIT_MODE"] = "1"
-			env["ASCEND_ENABLE_USE_FABRIC_MEM"] = "1"
-		}
+		cards.ApplyCardTransport(env, netplan.CardProtocol(n.Type))
 		return env
 	}
 	if n.Interface != "" {
@@ -169,7 +165,7 @@ func computeNetworkMounts(p Params) []Mount {
 	}
 	cards, _ := accelerator.CardNetworkOf(p.Vendor)
 	var out []Mount
-	for _, file := range cards.HostFiles {
+	for _, file := range cards.FilesFor(netplan.CardProtocol(p.ComputeNetwork.Type)) {
 		out = append(out, Mount{Source: file, Target: file, ReadOnly: true, Purpose: proto.MountPurposeComputeNetwork})
 	}
 	return out

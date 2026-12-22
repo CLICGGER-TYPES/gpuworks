@@ -54,7 +54,7 @@ test("a reply streams on without any page mounted and is saved with the model th
   const bodies = serveStreams([stream]);
   const { store, idb, hub } = testStore({ pageID: "page-a" });
   await ready(store);
-  assert.equal(store.send("hello", [], []).status, "sent");
+  assert.equal(store.send("hello", [], () => []).status, "sent");
   assert.equal(store.getState().running, 1);
   assert.equal(store.current()!.title, "hello");
   stream.push("hi ");
@@ -80,7 +80,7 @@ test("conversations are kept per account", async () => {
   serveStreams([stream]);
   const { store, idb } = testStore();
   await ready(store, 1);
-  store.send("mine", [], []);
+  store.send("mine", [], () => []);
   stream.end();
   await until(() => !reply(store).streaming, "the reply");
 
@@ -96,7 +96,7 @@ test("signing out stops every reply and forgets the account in the page", async 
   serveStreams([stream]);
   const { store } = testStore();
   await ready(store);
-  store.send("long", [], []);
+  store.send("long", [], () => []);
   assert.equal(store.getState().running, 1);
   store.signOut();
   assert.equal(store.getState().running, 0);
@@ -121,7 +121,7 @@ test("saving a new conversation drops the oldest beyond the limit", async () => 
   await db.put(record(2, 1));
   await store.start(1);
   store.newConversation();
-  assert.equal(store.send("one more", [], []).status, "sent");
+  assert.equal(store.send("one more", [], () => []).status, "sent");
   stream.end();
   await until(() => store.getState().conversations.length === MAX_CONVERSATIONS, "the oldest to drop");
   const left = await db.list(1);
@@ -149,7 +149,7 @@ test("a page still generating answers the probe, however long the prefill takes"
   serveStreams([stream]);
   const { store: generating, idb, hub } = testStore({ pageID: "page-a" });
   await ready(generating);
-  generating.send("think hard", [], []);
+  generating.send("think hard", [], () => []);
   // The reply is saved while no token has arrived yet.
   await until(() => hub.sent.some((message) => message.type === "put"), "the first save");
 
@@ -171,7 +171,7 @@ test("a page going away records its replies as interrupted", async () => {
   serveStreams([stream]);
   const { store, idb } = testStore({ pageID: "page-a" });
   await ready(store);
-  store.send("bye", [], []);
+  store.send("bye", [], () => []);
   stream.push("partial");
   await until(() => reply(store).content === "partial", "the partial reply");
   window.dispatchEvent(new dom.window.Event("pagehide"));
@@ -203,7 +203,7 @@ test("leaving the page while generating asks first, and only then", async () => 
     return event.defaultPrevented;
   };
   assert.equal(unload(), false);
-  store.send("hi", [], []);
+  store.send("hi", [], () => []);
   assert.equal(unload(), true);
   stream.end();
   await until(() => store.getState().running === 0, "the reply to end");
@@ -223,7 +223,7 @@ test("a reload keeps the partial text even when no IndexedDB write landed", asyn
     },
   });
   await ready(store);
-  store.send("hi", [], []);
+  store.send("hi", [], () => []);
   stream.push("partial text");
   await until(() => reply(store).content === "partial text", "the partial reply");
   dropWrites = true;
@@ -242,7 +242,7 @@ test("a page about to unload saves the partial reply before the throttle would",
   serveStreams([stream]);
   const { store, idb } = testStore({ saveIntervalMS: 60_000 });
   await ready(store);
-  store.send("hi", [], []);
+  store.send("hi", [], () => []);
   stream.push("partial text");
   await until(() => reply(store).content === "partial text", "the partial reply");
   window.dispatchEvent(new dom.window.Event("beforeunload", { cancelable: true }));
@@ -258,13 +258,13 @@ test("over HTTP/1.1 at most four replies stream at once; a send that does not fi
   await ready(store);
   store.setMode("compare");
   store.addColumn();
-  assert.equal(store.send("three at once", [], []).status, "sent");
+  assert.equal(store.send("three at once", [], () => []).status, "sent");
   store.newConversation();
   // The new conversation inherits three columns: 3 + 3 > 4.
-  assert.deepEqual(store.send("three more", [], []), { status: "limited", need: 3, running: 3, limit: 4 });
+  assert.deepEqual(store.send("three more", [], () => []), { status: "limited", need: 3, running: 3, limit: 4 });
   assert.equal(bodies.length, 3, "nothing of the refused send went out");
   store.setMode("single");
-  assert.equal(store.send("one more", [], []).status, "sent");
+  assert.equal(store.send("one more", [], () => []).status, "sent");
   assert.equal(store.getState().running, 4);
   for (const stream of streams.slice(0, 4)) stream.end();
   await until(() => store.getState().running === 0, "replies to end");
@@ -282,8 +282,8 @@ test("sending again in a conversation replaces its own replies instead of counti
   serveStreams(streams);
   const { store } = testStore({ limit: () => ({ limit: 1, multiplexed: false }) });
   await ready(store);
-  store.send("first", [], []);
-  assert.equal(store.send("second", [], []).status, "sent");
+  store.send("first", [], () => []);
+  assert.equal(store.send("second", [], () => []).status, "sent");
   await until(() => store.current()!.columns[0].messages[1].error !== undefined, "the first reply to stop");
   assert.equal(store.getState().running, 1);
   streams[1].end();
@@ -294,12 +294,12 @@ test("a conversation another page is generating in cannot be sent to", async () 
   serveStreams([stream]);
   const { store: a, idb, hub } = testStore({ pageID: "page-a" });
   await ready(a);
-  a.send("mine", [], []);
+  a.send("mine", [], () => []);
   await until(() => hub.sent.some((message) => message.type === "put"), "the first save");
   const { store: b } = testStore({ idb, hub, pageID: "page-b", probeWaitMS: LIVE_PEER_PROBE_WAIT_MS });
   await b.start(1);
   b.open(a.current()!.id);
-  assert.deepEqual(b.send("me too", [], []), { status: "busy" });
+  assert.deepEqual(b.send("me too", [], () => []), { status: "busy" });
   stream.end();
 });
 
@@ -308,7 +308,7 @@ test("deleting a conversation stops its replies and other pages drop it", async 
   serveStreams([stream]);
   const { store: a, idb, hub } = testStore({ pageID: "page-a" });
   await ready(a);
-  a.send("to delete", [], []);
+  a.send("to delete", [], () => []);
   await until(() => hub.sent.some((message) => message.type === "put"), "the first save");
   const { store: b } = testStore({ idb, hub, pageID: "page-b" });
   await b.start(1);
@@ -325,7 +325,7 @@ test("without IndexedDB conversations work in memory and say so", async () => {
   const { store } = testStore({ openDB: () => Promise.reject(new Error("blocked")) });
   await ready(store);
   assert.equal(store.getState().persistent, false);
-  assert.equal(store.send("hi", [], []).status, "sent");
+  assert.equal(store.send("hi", [], () => []).status, "sent");
   stream.push("ok");
   stream.end();
   await until(() => reply(store).content === "ok", "the reply");
@@ -336,12 +336,12 @@ test("switching the model keeps the history, and the next reply names the new mo
   const bodies = serveStreams(streams);
   const { store } = testStore();
   await ready(store);
-  store.send("one", [], []);
+  store.send("one", [], () => []);
   streams[0].push("from A");
   streams[0].end();
   await until(() => !reply(store).streaming, "the first reply");
   store.setModel(store.current()!.columns[0].id, "other-model");
-  store.send("two", [], []);
+  store.send("two", [], () => []);
   assert.equal(bodies[1].model, "other-model");
   assert.deepEqual(bodies[1].messages, [{ role: "user", content: "one" }, { role: "assistant", content: "from A" }, { role: "user", content: "two" }]);
   assert.equal(reply(store).model, "other-model");
@@ -361,7 +361,7 @@ test("an empty conversation switches mode in place; one with messages opens a ne
   store.addColumn();
   store.addColumn();
   assert.equal(store.current()!.columns.length, 3, "at most three columns");
-  store.send("compare", [], []);
+  store.send("compare", [], () => []);
   stream.end();
   store.setMode("single");
   assert.notEqual(store.current()!.id, first);
@@ -381,7 +381,7 @@ test("new conversations inherit the models and parameters of the open one", asyn
   const column = store.current()!.columns[0];
   store.setModel(column.id, "other-model");
   store.setParameters(column.id, { ...parameters, systemPrompt: "be brief" });
-  store.send("hi", [], []);
+  store.send("hi", [], () => []);
   stream.end();
   store.newConversation();
   assert.equal(store.current()!.columns[0].model, "other-model");

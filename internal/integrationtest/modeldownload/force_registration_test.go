@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,6 +74,39 @@ func TestForceRegistrationThroughRealAgent(t *testing.T) {
 		}
 	}
 
+	remove := func(t *testing.T, id float64, dir string, status int) map[string]any {
+		t.Helper()
+		modelURL := fmt.Sprintf("/api/v1/models/%.0f", id)
+		detailResponse, err := api.Get(modelURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var detail struct {
+			Nodes []struct {
+				FileID   uint   `json:"file_id"`
+				NodeUUID string `json:"node_uuid"`
+				Path     string `json:"path"`
+			} `json:"nodes"`
+		}
+		err = json.NewDecoder(detailResponse.Body).Decode(&detail)
+		detailResponse.Body.Close()
+		if err != nil || detailResponse.StatusCode != http.StatusOK || len(detail.Nodes) != 1 ||
+			detail.Nodes[0].FileID == 0 || detail.Nodes[0].NodeUUID != node.UUID || detail.Nodes[0].Path != dir {
+			t.Fatalf("registered parent: status=%d detail=%+v err=%v", detailResponse.StatusCode, detail, err)
+		}
+		file := detail.Nodes[0]
+		response, err := api.Delete(fmt.Sprintf("%s/nodes/%s?file_id=%d&expected_path=%s", modelURL, file.NodeUUID, file.FileID, url.QueryEscape(file.Path)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var body map[string]any
+		if err := json.NewDecoder(response.Body).Decode(&body); err != nil || response.StatusCode != status {
+			t.Fatalf("delete: status=%d want=%d body=%v err=%v", response.StatusCode, status, body, err)
+		}
+		return body
+	}
+
 	// GPUWorks has no contract for two component classes this pipeline uses.
 	pipeline := map[string]string{
 		"model_index.json":                                `{"_class_name":"QwenImagePipeline","scheduler":["diffusers","FlowMatchEulerDiscreteScheduler"],"transformer":["diffusers","QwenImageTransformer2DModel"],"vae":["diffusers","AutoencoderKLQwenImage"],"processor":["transformers","Qwen3VLProcessor"],"text_encoder":["transformers","Qwen3VLForConditionalGeneration"]}`,
@@ -136,19 +170,18 @@ func TestForceRegistrationThroughRealAgent(t *testing.T) {
 		if !ok || id <= 0 {
 			t.Fatalf("missing model id: %v", result)
 		}
-		response, err := api.Delete(fmt.Sprintf("/api/v1/models/%.0f/nodes/%s", id, node.UUID))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-		var body map[string]any
-		if err := json.NewDecoder(response.Body).Decode(&body); err != nil || response.StatusCode != http.StatusOK || body["files_kept"] != true {
-			t.Fatalf("delete: status=%d body=%v err=%v", response.StatusCode, body, err)
+		if body := remove(t, id, dir, http.StatusOK); body["files_kept"] != true {
+			t.Fatalf("expected files_kept for the parent: %v", body)
 		}
 		unchanged(t, dir, files)
 		for _, child := range []string{"qwen", "llama"} {
-			post(t, filepath.Join(dir, child), false, http.StatusCreated)
+			childDir := filepath.Join(dir, child)
+			registered := post(t, childDir, false, http.StatusCreated)
+			if body := remove(t, registered["id"].(float64), childDir, http.StatusConflict); body["code"] != "MODEL_FILE_CHANGED" {
+				t.Fatalf("expected deletion outside the storage to be refused: %v", body)
+			}
 		}
+		unchanged(t, dir, files)
 	})
 
 	for name, c := range map[string]struct {

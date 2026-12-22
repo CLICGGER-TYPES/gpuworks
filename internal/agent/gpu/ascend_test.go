@@ -431,13 +431,37 @@ func TestRuntimeInjectionForDriverNerdctl(t *testing.T) {
 		}
 	}
 
-	// Every other driver keeps the Ascend Docker Runtime plugin path.
-	dockerInj := (&AscendProber{}).RuntimeInjectionForDriver([]int{2, 4}, runtime.TargetNamed("docker"))
+	// Docker with the optional Ascend Docker Runtime registered keeps the plugin path.
+	withAscendDockerRuntime := &AscendProber{dockerRuntimeFn: func(context.Context) (bool, error) { return true, nil }}
+	dockerInj := withAscendDockerRuntime.RuntimeInjectionForDriver([]int{2, 4}, runtime.TargetNamed("docker"))
 	if len(dockerInj.Grant.DockerDeviceArgs()) != 2 || dockerInj.Grant.DockerDeviceArgs()[0] != "--runtime" || dockerInj.Grant.DockerDeviceArgs()[1] != "ascend" {
-		t.Fatalf("docker driver must be unaffected by the nerdctl branch: %+v", dockerInj.Grant.DockerDeviceArgs())
+		t.Fatalf("docker with ascend runtime must keep the plugin path: %+v", dockerInj.Grant.DockerDeviceArgs())
 	}
 	if len(dockerInj.Mounts) != 0 {
-		t.Fatalf("docker driver injection must not carry nerdctl-only mounts: %+v", dockerInj.Mounts)
+		t.Fatalf("docker with ascend runtime must not carry direct-passthrough mounts: %+v", dockerInj.Mounts)
+	}
+
+	// Docker without the Ascend Docker Runtime falls back to plain runc with
+	// direct device passthrough and read-only host driver/DCMI mounts.
+	withoutAscendDockerRuntime := &AscendProber{dockerRuntimeFn: func(context.Context) (bool, error) { return false, nil }}
+	dockerRuncInj := withoutAscendDockerRuntime.RuntimeInjectionForDriver([]int{2, 4}, runtime.TargetNamed("docker"))
+	if _, ok := dockerRuncInj.Env[accelerator.AscendEnvVisibleDevices]; ok {
+		t.Fatalf("docker runc fallback must not set %s: %+v", accelerator.AscendEnvVisibleDevices, dockerRuncInj.Env)
+	}
+	if dockerRuncInj.Env[accelerator.AscendEnvRTVisibleDevices] != "0,1" || dockerRuncInj.Env[accelerator.AscendEnvNPUVisible] != "0,1" {
+		t.Fatalf("docker runc fallback env = %+v", dockerRuncInj.Env)
+	}
+	wantDockerRuncArgs := append([]string{"--runtime", runtime.PlainRuntimeClass}, wantArgs...)
+	if strings.Join(dockerRuncInj.Grant.DockerDeviceArgs(), ",") != strings.Join(wantDockerRuncArgs, ",") {
+		t.Fatalf("docker runc device args = %+v, want %+v", dockerRuncInj.Grant.DockerDeviceArgs(), wantDockerRuncArgs)
+	}
+	if len(dockerRuncInj.Mounts) < 5 {
+		t.Fatalf("docker runc fallback must bind-mount host driver/DCMI paths: %+v", dockerRuncInj.Mounts)
+	}
+	for _, m := range dockerRuncInj.Mounts {
+		if !m.ReadOnly {
+			t.Fatalf("docker runc driver mount %q must be read-only", m.Source)
+		}
 	}
 }
 
@@ -578,10 +602,22 @@ func TestAscendInjectionExpandsDeviceDirsAndMountsOptionalURMA(t *testing.T) {
 		}
 	}
 
-	// Docker continues to rely on Ascend Docker Runtime and carries no extra mounts.
-	dockerInj := (&AscendProber{}).RuntimeInjectionForDriver([]int{0}, runtime.TargetNamed("docker"))
-	if len(dockerInj.Mounts) != 0 {
-		t.Fatalf("docker injection must not carry optional URMA mounts: %+v", dockerInj.Mounts)
+	// Docker with the registered Ascend Docker Runtime continues to delegate
+	// mounts to the plugin; Docker without it uses the same direct passthrough
+	// and optional URMA mount under plain runc.
+	dockerPlugin := (&AscendProber{dockerRuntimeFn: func(context.Context) (bool, error) { return true, nil }}).RuntimeInjectionForDriver([]int{0}, runtime.TargetNamed("docker"))
+	if len(dockerPlugin.Mounts) != 0 {
+		t.Fatalf("docker with ascend runtime must not carry optional URMA mounts: %+v", dockerPlugin.Mounts)
+	}
+	dockerRunc := (&AscendProber{dockerRuntimeFn: func(context.Context) (bool, error) { return false, nil }}).RuntimeInjectionForDriver([]int{0}, runtime.TargetNamed("docker"))
+	foundDockerURMA := false
+	for _, m := range dockerRunc.Mounts {
+		if m.Source == "/usr/lib64/urma" && m.Target == "/usr/lib64/urma" && m.ReadOnly {
+			foundDockerURMA = true
+		}
+	}
+	if !foundDockerURMA {
+		t.Fatalf("docker runc fallback missing read-only /usr/lib64/urma: %+v", dockerRunc.Mounts)
 	}
 
 	// Empty device directory and absent /usr/lib64/urma produce neither device args nor URMA mount.

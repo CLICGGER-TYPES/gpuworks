@@ -11,6 +11,13 @@ test("text-only model disables image and audio input before a file can be read",
     for (const title of [locale.playground.chat.addImage, locale.playground.chat.addAudio])
         assert.equal((screen.getByRole("button", { name: title }) as HTMLButtonElement).disabled, true);
 });
+test("an explicit empty input set disables image and audio attachments", async () => {
+    serveStreams([]);
+    const model = { ...chatCatalog().models[0], input_modalities: [] };
+    await renderChat(chatCatalog({ models: [model] }));
+    for (const title of [locale.playground.chat.addImage, locale.playground.chat.addAudio])
+        assert.equal((screen.getByRole("button", { name: title }) as HTMLButtonElement).disabled, true);
+});
 const { fireEvent, waitFor } = await import("@testing-library/react");
 const { controllableSSE, testStore } = await import("./helpers/playgroundChat.tsx");
 const { newColumn, newConversation } = await import("../src/pages/playground/conversations/model.ts");

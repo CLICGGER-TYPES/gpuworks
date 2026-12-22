@@ -260,6 +260,20 @@ test("matching node records share the target links, with counts preserved regard
   assert.equal(within(scheduling).queryByText(locale.detail.node), null);
 });
 
+test("scheduling shows the configured GPU pool even when only one card is running", async () => {
+  const dep = deployment({
+    node_requirements: { "gpuworks.ai/node": ["node-a"] },
+    gpu_selection: { indexes: [0, 2], editable: true, cloneable: true },
+    instances: [instance("inst-a", { node_uuid: "node-a", gpu_indexes: [0] })],
+  });
+  stub("deploymentsPage", async () => listPage([dep]));
+  stub("deployment", async () => dep);
+  await openDetail();
+  const scheduling = screen.getByRole("heading", { name: locale.detail.schedulingInformation }).closest("section")!;
+  await within(scheduling).findByText("Pinned to GPU 0, 2");
+  assert.equal(within(scheduling).getByRole("link", { name: "Edit GPU selection" }).getAttribute("href"), "/deploy?edit=1&focus=gpu_indexes");
+});
+
 test("a target without an instance stays distinguishable from a node with a recorded instance", async () => {
   const dep = deployment({
     nnodes: 2,
@@ -540,7 +554,7 @@ test("original transfer details and reported startup stages are separate from se
   assert.ok(!overview.contains(timeline));
   assert.ok(within(timeline.closest("details")!).getByText("model"));
   assert.equal(within(timeline.closest("details")!).queryByText("old-node-model"), null);
-  assert.ok(within(timeline).getByText("image verified on node"));
+  await within(timeline).findByText("image verified on node");
   assert.equal(within(timeline).queryByText("checking image"), null);
   await waitFor(() => assert.deepEqual(within(timeline).getAllByRole("listitem").map(row => row.dataset.status), ["done", "done", "active"]));
   assert.ok(within(timeline).getByText(new RegExp(locale.instance.phase.image_pull_retry)));

@@ -15,8 +15,8 @@ Some vLLM patches under patches/ carry third-party attribution; see [NOTICE](NOT
     - `kv_offload` — what the engine build does with the engine's native KV offload (`memory_tier`, `disk_tier`, `needs_hma_off`, `disk_min_kernel`).
 - `cuda/` `cann/` `dtk/` `hggc/` `maca/` — per-backend `Dockerfile.{vllm,sglang}` (ARG-driven; the base is injected by the matrix)
   There is also `cuda/Dockerfile.vllm-v100`: a dedicated line for V100 / V100S (sm_70) that installs the 1Cat-vLLM release wheel
-  and does not use the upstream vllm image as its base (the upstream prebuilt kernels do not include sm_70); its matrix entry is marked `catalog: false`, so it is only built, verified and published,
-  and never enters the system image catalog; L4 test cases reference it explicitly by card model.
+  and does not use the upstream vllm image as its base (the upstream prebuilt kernels do not include sm_70); its 1.5.1 matrix entry is marked `manual_only: true`, so it is available for manual selection in the system image catalog.
+  The 1.5.3 compatibility candidate is marked `catalog: false`. L4 test cases reference the applicable release explicitly by card model.
   If the build machine cannot reach GitHub, put the release wheel in a local HTTP directory (`<url>/v1.5.1/1cat_vllm-1.5.1-cp312-cp312-linux_x86_64.whl`),
   and use the build machine's local copy of the matrix to point that entry's `ONECAT_RELEASE_URL` at it; the SHA-256 check still applies as usual
 - `shared/` — scripts shared by build and verification
@@ -92,6 +92,11 @@ Some vLLM patches under patches/ carry third-party attribution; see [NOTICE](NOT
    effective base and rejects it outright if it is not clean, and `verify.sh` re-checks the finished image.
    **Squash at the base layer, not on every final image**: measured, the two hggc tiers share all of the asllm layers
    (sum 50.4 GB / union 25.4 GB), and squashing each one would break that 50% deduplication into two independent single-layer copies.
+8. **Aim for at most 1 GB per new layer** (1,000,000,000 bytes). A client retrying a whole layer on a weak connection
+   pays for every byte in that layer. Check `layers[].size` in each platform manifest, including layers already present
+   at the destination registry. Group large installs and copies by component. Keep small layers small and reuse upstream
+   layers unchanged. If a new layer needs to exceed the target, for example because it contains one large binary,
+   record the platform, layer size and reason in the PR verification section. This also applies to standalone builds.
 
 ## Measuring a released tag
 
@@ -354,6 +359,14 @@ Built from the same upstream base as the official `vllm/vllm-omni:v0.34.0` image
 4. Not carried over from the official omni image: the LMCache source rebuild and the private cuDNN 9.25.1 preload (added upstream for a Qwen-Image 2.1 pixel check).
 
 ## Publishing (internal registry -> public)
+
+`publish.py` reports large layers from its existing plan, including in `--dry-run`. Before each copy, `push.sh` runs
+`check_layers.py` with `skopeo inspect --raw`. Keep `tag_check.py`, `check_layers.py`, `publish.py` and `tag-grammar.txt`
+alongside `push.sh`. Without `matrix.yaml` the check reports every oversized layer. Its `--dry-run` still lists
+the planned copies without inspecting manifests. Size warnings and failed advisory inspections do not block copying.
+The check skips layer digests matched to the base for that platform. If the base is unavailable, review the reported
+layers for inherited content. For an independently built image, check a staged tag directly with
+`python3 check_layers.py <staged-image> --base <base-image>`. Omit `--base` to report all oversized layers.
 
 `publish.py` publishes `registry.zstack.ai/gpuworks/gpuworks-runner:<tag>` to Docker Hub / quay / Huawei SWR.
 Both `publish.py` and `push.sh` check the destination tag before any copy (`tag_check.py`): it must follow the release grammar,

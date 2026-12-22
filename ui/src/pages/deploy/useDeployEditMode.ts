@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo } from "react";
+import { useLocation } from "react-router-dom";
 import type { FormInstance } from "antd";
 import type { Deployment, DeploymentDraft, EngineProfile, Model, Node } from "../../api";
 import type { DeployEdit } from "./DeployEditContext";
@@ -23,11 +24,10 @@ const NO_REQUEST: Record<string, unknown> = {};
 // a control the id of its field name. A control that is not on screen (folded,
 // or in the other view) is skipped.
 function useFocusFields(fields: string[], ready: boolean) {
-  const done = useRef(false);
+  const location = useLocation();
   const key = fields.join(",");
   useEffect(() => {
-    if (!ready || done.current || !key) return;
-    done.current = true;
+    if (!ready || !key) return;
     for (const field of key.split(",")) {
       const element = document.getElementById(field);
       if (!element) continue;
@@ -36,7 +36,7 @@ function useFocusFields(fields: string[], ready: boolean) {
       holder.classList.add("deploy-edit-highlight");
       setTimeout(() => holder.classList.remove("deploy-edit-highlight"), 2600);
     }
-  }, [key, ready]);
+  }, [key, ready, location.key]);
 }
 
 // useDeployEditMode is everything the deploy page does differently when it

@@ -34,6 +34,8 @@ type ManagedPathUsage struct {
 
 // ModelNodePresence shows a model's state on one node.
 type ModelNodePresence struct {
+	DeleteRoot  string            `json:"delete_root,omitempty"`
+	FileID      uint              `json:"file_id,omitempty"`
 	ModelID     uint              `json:"model_id,omitempty"`
 	ModelName   string            `json:"model_name,omitempty"`
 	Preparation *ModelPreparation `json:"preparation,omitempty"`

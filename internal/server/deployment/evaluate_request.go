@@ -89,7 +89,7 @@ func (s *Service) evaluateTemplateSelection(req *dto.DeployRequest, hardware tem
 	if _, err := decodeUnsupported(*model); err != nil {
 		return templateSelection{}, err
 	}
-	_, candidates, err := matchingSpecCandidates(*model, req.TemplateSpecSource, "", req.Engine, req.Scenario)
+	_, candidates, _, err := matchingSpecCandidates(*model, req.TemplateSpecSource, "", req.Engine, req.Scenario)
 	if err != nil {
 		return templateSelection{}, err
 	}

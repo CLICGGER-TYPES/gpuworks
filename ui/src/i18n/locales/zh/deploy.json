@@ -14,7 +14,8 @@
     "GPU_MEMORY_UTILIZATION_TOO_LOW": "每卡 {{card_gib}} GiB，比例 {{gpu_memory_utilization}} 可用 {{available_gib}} GiB，权重需 {{weights_gib}} GiB，启动共需 {{required_gib}} GiB。$t(deploy:utilizationBudgetCause.{{weights_fit}})，请提高显存利用率。",
     "PD_MOONCAKE_IMAGE_UNSUPPORTED": "镜像 {{image}} 缺少 {{mode}} 所需的 Mooncake 传输引擎，请更换支持 Mooncake 的镜像或关闭 PD 分离。",
     "PD_IMAGE_UNSUPPORTED": "镜像 {{image}} 缺少 {{mode}} 所需的 PPU Mooncake IPC 补丁。请切换到带有该补丁的镜像。",
-    "DGPU_QUOTA_IMAGE_UNSUPPORTED": "镜像 {{image}} 不支持 dGPU 显存限额，请更换镜像或关闭限额。"
+    "DGPU_QUOTA_IMAGE_UNSUPPORTED": "镜像 {{image}} 不支持 dGPU 显存限额，请更换镜像或关闭限额。",
+    "TEMPLATE_SPEC_NAME_REQUIRED": "请为 GPU“{{gpu}}”选择部署档位并设置 {{field}}。"
   },
   "noOperations": {
     "title": "这个部署不会暴露任何推理 API",
@@ -293,6 +294,7 @@
     "sleeping_residue": "休眠实例需保留 {{sleeping_gib}} GiB 常驻显存。",
     "foreign_held": "平台外的进程占用此卡 {{foreign_gib}} GiB，另在其旁保留 {{foreign_headroom_gib}} GiB 余量。",
     "foreign_held_only": "平台外的进程占用此卡 {{foreign_gib}} GiB。",
+    "foreign_release_cards": "{{node}} 上受影响的 GPU 为 {{gpus}}。",
     "memory_contract_hint": "卸载权重或加载时量化的引擎，模板可用 placement 解析器声明每卡显存。",
     "image_delivery_detail": "失败原因：{{detail}}",
     "model_unavailable_detail": "失败原因：{{detail}}",
@@ -675,6 +677,8 @@
     "measured": "实测",
     "maxConcurrency": "估算最大并发：{{value}}",
     "startupMinimum": "最小启动要求：{{value}} GiB",
+    "cpuOffload": "每卡有 {{value}} GiB 权重卸载到主机内存，估算已扣除。",
+    "offloadUncounted": "有权重放在主机内存，这里仍按显存计入，估算可能偏高。",
     "actualTotal": "实际测得占用：{{value}} GiB",
     "utilization": "（利用率 {{value}}%）",
     "kvBasis": "KV 容量依据：{{value}}",
@@ -691,6 +695,8 @@
     "kvPoolNotApplicable": "KV pool {{value}} GiB · 该模型没有 KV cache"
   },
   "runtimeCommand": {
+    "rankGPUs": "GPU [{{indexes}}]",
+    "rankTopology": "TP{{tp}} / PP{{pp}}",
     "environment": "配置的环境变量",
     "launchCommand": "启动命令",
     "title": "启动配置预览",

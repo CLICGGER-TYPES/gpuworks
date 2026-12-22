@@ -1,5 +1,9 @@
 # Step3 Vl 10b
 
+## NVIDIA SGLang 采样参数
+
+NVIDIA BF16 和 FP8 档使用 OpenAI 采样默认值，省略 `top_k` 时使用 `-1`。请求可显式指定 `top_k`，取值为 `-1` 或正整数。
+
 ## GPUWorks 实测性能
 
 ### 910B (A2) · BF16（`bf16-sglang-ascend-d02b6a67`） · 910B4 × 1（32.0 GiB/卡）

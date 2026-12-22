@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/automation"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/planning"
@@ -79,28 +78,17 @@ func (t *OrderTurn) yieldTo(dep *store.Deployment, refused []planning.WakeRefusa
 	if err := t.yieldWhileWaking(dep, targets, result.Woken); err != nil {
 		return err
 	}
+	if _, blocked, refusal, err := planning.YieldForWake(t.d.Store, dep, targets, pref, t.d.Sightings, t.d.HostMemory); err != nil {
+		return replicaOrderFailed(err)
+	} else if refusal != nil {
+		return yieldSleepRefusal(dep, targets[blocked].Deployment, refusal, result.Woken)
+	}
 	var elsewhere []uint
 	for _, target := range targets {
 		// An occupant that shares its cards by yield policy gives them
 		// up as it would to the platform: a request wakes it again. One
 		// that never yields stays asleep until someone wakes it.
 		wakes := planning.OperatorSleepWakesOnRequest(target.Deployment)
-		members := InstanceUUIDs(target.Members)
-		if _, err := t.orderSleep(target.Deployment, planning.SleepOrder{
-			Pref: pref, Mode: proto.SleepModeWait, Held: !wakes, Instances: members, Whole: true,
-			Record: func(o planning.SleepOrdered) store.EventRecord {
-				return store.EventRecord{
-					Kind: store.EventKindAutomation,
-					Code: store.EventYieldedForWake,
-					Params: map[string]any{
-						"deployment": dep.Name, "for_deployment": dep.ID, "instances": members,
-						"level": o.Level, "wake_on_request": wakes,
-					},
-				}
-			},
-		}, replicaOrderFailed); err != nil {
-			return err
-		}
 		if !planning.SameTenant(target.Deployment.TenantID, dep.TenantID) {
 			elsewhere = appendMissing(elsewhere, target.Deployment.ID)
 			continue
@@ -112,6 +100,20 @@ func (t *OrderTurn) yieldTo(dep *store.Deployment, refused []planning.WakeRefusa
 	}
 	result.YieldedOtherTenants = len(elsewhere)
 	return nil
+}
+
+// A card can be held by another tenant. Its runner image belongs to that
+// tenant, so a refusal from that holder is reported as an anonymous blocker.
+func yieldSleepRefusal(waking, holding *store.Deployment, refusal *planning.SleepRefusal, woken []string) error {
+	if refusal.Code == messages.ErrorSleepL2ImageUnsupported {
+		if !planning.SameTenant(waking.TenantID, holding.TenantID) {
+			return conflict(productError(messages.ErrorWakeYieldBlocked,
+				"cannot make room: an occupant of another tenant cannot sleep at the requested level",
+				map[string]any{"occupants": []string{}, "other_tenants": 1, "woken": woken}))
+		}
+		refusal.Params["woken"] = woken
+	}
+	return conflict(sleepRefusalError(refusal))
 }
 
 // yieldBlocked refuses a yield to dep that blockers cannot sleep for.

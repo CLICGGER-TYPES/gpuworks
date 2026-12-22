@@ -168,15 +168,17 @@ type InferenceAsset struct {
 }
 
 type Placement struct {
-	Language string `json:"language"`
-	Resolver string `json:"resolver"`
-	MaxNodes int    `json:"max_nodes,omitempty"`
+	Language     string `json:"language"`
+	Resolver     string `json:"resolver"`
+	MaxNodes     int    `json:"max_nodes,omitempty"`
+	DockerBridge bool   `json:"docker_bridge,omitempty"`
 }
 
 type APIContract struct {
-	HealthEndpoint string         `json:"health_endpoint,omitempty"`
-	Operations     []APIOperation `json:"operations"`
-	Metrics        *APIMetrics    `json:"metrics,omitempty"`
+	ChatContinuousUsageStats *bool          `json:"chat_continuous_usage_stats,omitempty"`
+	HealthEndpoint           string         `json:"health_endpoint,omitempty"`
+	Operations               []APIOperation `json:"operations"`
+	Metrics                  *APIMetrics    `json:"metrics,omitempty"`
 	// RequestStats is api.request_stats: reply field path to request stat
 	// name, or {"to": name, "scale": factor} when it scales.
 	RequestStats inferenceapi.MetricMap `json:"request_stats,omitempty"`

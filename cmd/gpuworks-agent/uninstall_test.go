@@ -13,6 +13,10 @@ import (
 	"time"
 )
 
+// fakePID returns the n-th PID (n >= 1) of a fake process table. The process
+// inventory skips the test's own PID, so no fake process may have it.
+func fakePID(n int) int { return os.Getpid() + n }
+
 func uninstallFixture(t *testing.T) (linuxUninstaller, string) {
 	t.Helper()
 	root := t.TempDir()
@@ -52,20 +56,20 @@ func addUninstallProcess(t *testing.T, u linuxUninstaller, pid int, args ...stri
 
 func TestUninstallStopsOnlyThisInstallationsRunProcesses(t *testing.T) {
 	u, state := uninstallFixture(t)
-	addUninstallProcess(t, u, 101, u.binary, "run", "--state", state)
-	addUninstallProcess(t, u, 102, u.binary, "run", "--state="+state)
-	addUninstallProcess(t, u, 103, u.binary, "uninstall", "--state", state)
-	addUninstallProcess(t, u, 104, u.binary, "run", "--state", state+"-other")
-	addUninstallProcess(t, u, 105, "/another/gpuworks-agent", "run", "--state", state)
+	addUninstallProcess(t, u, fakePID(1), u.binary, "run", "--state", state)
+	addUninstallProcess(t, u, fakePID(2), u.binary, "run", "--state="+state)
+	addUninstallProcess(t, u, fakePID(3), u.binary, "uninstall", "--state", state)
+	addUninstallProcess(t, u, fakePID(4), u.binary, "run", "--state", state+"-other")
+	addUninstallProcess(t, u, fakePID(5), "/another/gpuworks-agent", "run", "--state", state)
 	if err := u.uninstall(t.Context(), state); err != nil {
 		t.Fatal(err)
 	}
-	for _, pid := range []int{101, 102} {
+	for _, pid := range []int{fakePID(1), fakePID(2)} {
 		if _, err := os.Stat(filepath.Join(u.procDir, strconv.Itoa(pid))); !os.IsNotExist(err) {
 			t.Errorf("agent process %d still exists", pid)
 		}
 	}
-	for _, pid := range []int{103, 104, 105} {
+	for _, pid := range []int{fakePID(3), fakePID(4), fakePID(5)} {
 		if _, err := os.Stat(filepath.Join(u.procDir, strconv.Itoa(pid))); err != nil {
 			t.Errorf("unrelated process %d was removed", pid)
 		}
@@ -137,15 +141,15 @@ func TestUninstallLeavesAnotherDirectorysServiceRunning(t *testing.T) {
 	if err := os.WriteFile(u.unitPath, []byte(unit), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	addUninstallProcess(t, u, 101, u.binary, "run", "--state", state)
-	addUninstallProcess(t, u, 102, u.binary, "run", "--state", "/another/state")
+	addUninstallProcess(t, u, fakePID(1), u.binary, "run", "--state", state)
+	addUninstallProcess(t, u, fakePID(2), u.binary, "run", "--state", "/another/state")
 	if err := u.uninstall(t.Context(), state); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(u.procDir, "101")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(u.procDir, strconv.Itoa(fakePID(1)))); !os.IsNotExist(err) {
 		t.Fatalf("this directory's agent still runs: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(u.procDir, "102")); err != nil {
+	if _, err := os.Stat(filepath.Join(u.procDir, strconv.Itoa(fakePID(2)))); err != nil {
 		t.Fatalf("the service's agent was stopped: %v", err)
 	}
 	if data, err := os.ReadFile(u.unitPath); err != nil || string(data) != unit {
@@ -175,10 +179,10 @@ func TestUninstallReturnsProcessAndCleanupErrors(t *testing.T) {
 			defer cancel()
 			switch scenario {
 			case "signal":
-				addUninstallProcess(t, u, 101, u.binary, "run", "--state", state)
+				addUninstallProcess(t, u, fakePID(1), u.binary, "run", "--state", state)
 				u.signal = func(int) error { return syscall.EPERM }
 			case "timeout":
-				addUninstallProcess(t, u, 101, u.binary, "run", "--state", state)
+				addUninstallProcess(t, u, fakePID(1), u.binary, "run", "--state", state)
 				u.signal = func(int) error { return nil }
 			case "identity":
 				file := filepath.Join(state, "identity.json")

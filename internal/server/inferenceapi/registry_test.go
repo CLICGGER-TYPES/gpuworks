@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"os/exec"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -550,5 +552,32 @@ func TestVectorExamplesCarryRequestDefaults(t *testing.T) {
 				t.Errorf("%s example body = %s, want %s", op.Type, example.Request.Body, key)
 			}
 		}
+	}
+}
+
+func TestPythonChatExampleSendsTheJSONBody(t *testing.T) {
+	op := Operation{Type: OperationChat, Mode: "stream", RequestDefaults: map[string]any{
+		"chat_template_kwargs": map[string]any{"optional": nil, "enable_thinking": false, "label": "true, null, '''quoted'''\n\\尾"},
+	}}
+	example, err := BuildExample(op, "example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Execute the complete snippet, replacing only its external HTTP transport.
+	const transport = `import json, os, sys, types
+os.environ.update(GPUWORKS_URL="http://example.test", GPUWORKS_API_KEY="test")
+encode = json.dumps
+def post(url, *, headers, json):
+    print(encode(json))
+    return types.SimpleNamespace(raise_for_status=lambda: None, iter_lines=lambda: [])
+sys.modules["requests"] = types.SimpleNamespace(post=post)
+`
+	out, err := exec.Command("python3", "-I", "-c", transport+example.Python).CombinedOutput()
+	if err != nil {
+		t.Fatalf("execute Python example: %v: %s", err, out)
+	}
+	var got, want map[string]any
+	if json.Unmarshal(out, &got) != nil || json.Unmarshal(example.Request.Body, &want) != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("Python sent %s, want %s", out, example.Request.Body)
 	}
 }
