@@ -18,6 +18,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/schedactivity"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
 )
@@ -143,7 +144,7 @@ func seedScaleFleet(t *testing.T) *scaleFleet {
 		t.Fatal(err)
 	}
 	deps := Deps{Store: rig.st, Bus: rig.st.Bus, AuthSigner: signer, SchedulingActivity: replayActivity{rig.st}.service(), AI: &fakeAI{available: true}, Online: func(uuid string) bool { return !offline[uuid] },
-		WakeHeld: func() map[uint]int { return map[uint]int{deployments[4].ID: 2, deployments[8].ID: 5} }}
+		Gateway: GatewayState{WakeHeld: func() map[uint]int { return map[uint]int{deployments[4].ID: 2, deployments[8].ID: 5} }}}
 	admin, ok := rig.st.VerifyUser("admin", "gpuworks-test-password-2026")
 	if !ok {
 		t.Fatal("scale fixture admin authentication failed")
@@ -354,13 +355,14 @@ func sharingAtFleetScale(t *testing.T, fleet *scaleFleet, statements *atomic.Int
 	t.Helper()
 	const path = "/api/v1/scheduling/timeline?sharing=1&window=24h"
 
-	// Cold: the stats built on the test's own handlers, nothing cached, as
-	// the best of three; every build runs a fixed set of statements.
+	// Cold: the stats built with nothing cached, as the best of three;
+	// every build runs a fixed set of statements.
+	activity := fleet.deps.SchedulingActivity.(*schedactivity.Service)
 	cold, most := time.Hour, int64(0)
 	for i := 0; i < 3; i++ {
 		statements.Store(0)
 		started := time.Now()
-		if _, err := fleet.a.sharingTimeline(t.Context(), time.Now().UTC(), sharingWindows[len(sharingWindows)-1]); err != nil {
+		if _, _, err := coldActivity(activity).SharingStats(t.Context(), time.Now().UTC(), 24*time.Hour, nil); err != nil {
 			t.Fatal(err)
 		}
 		cold, most = min(cold, time.Since(started)), max(most, statements.Load())
@@ -389,7 +391,7 @@ func sharingAtFleetScale(t *testing.T, fleet *scaleFleet, statements *atomic.Int
 		t.Errorf("%s took %v from the cache, budget %v", path, cached, requestBudget)
 	}
 	if got := statements.Load(); got > sessionStatements {
-		t.Errorf("a repeat within %v ran %d statements, want the session's %d at most", sharingTTL, got, sessionStatements)
+		t.Errorf("a repeat within the cache's lifetime ran %d statements, want the session's %d at most", got, sessionStatements)
 	}
 }
 

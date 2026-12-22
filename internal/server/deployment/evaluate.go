@@ -291,7 +291,7 @@ func (r *evaluateState) finish() bool {
 	// memory-limited draft can get fewer cards than it states. The same
 	// preflight here makes what the create would refuse a blocking error.
 	if r.errs.empty() {
-		if r.errs.add("", r.s.evaluateLaunchPreflight(r.eng, r.req, r.preflightSelection, r.targetVendor, r.profileNode, r.rankNodes, &r.resp, r.base, r.rankVariables, r.servedName)) {
+		if r.errs.add("", r.s.evaluateLaunchPreflight(r.ctx, r.eng, r.req, r.preflightSelection, r.targetVendor, r.profileNode, r.rankNodes, &r.resp, r.base, r.rankVariables, r.servedName)) {
 			r.writeFieldErrors()
 			return false
 		}

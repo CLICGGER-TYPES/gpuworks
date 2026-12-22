@@ -1,6 +1,10 @@
 package store
 
-import "sort"
+import (
+	"sort"
+
+	"gpuworks.ai/gpuworks/internal/server/schedactivity/activitymodel"
+)
 
 // EventParamNodeUUIDs is the param a scheduling history event names the
 // nodes it concerns by: a list of node UUIDs. The instances an event names
@@ -12,10 +16,7 @@ import "sort"
 const EventParamNodeUUIDs = "node_uuids"
 
 // NodeRef names a node: its UUID and display name (Node.DisplayName).
-type NodeRef struct {
-	UUID string
-	Name string
-}
+type NodeRef = activitymodel.NodeRef
 
 // NodeRefsByID is the UUID and display name of the nodes of ids, one query of
 // the columns they are made from; an unknown id is absent.

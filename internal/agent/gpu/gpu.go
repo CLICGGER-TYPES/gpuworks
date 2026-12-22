@@ -63,6 +63,14 @@ type TopologyAwareInjector interface {
 	RuntimeInjectionForLaunch(ctx context.Context, req InjectionRequest) RuntimeInjection
 }
 
+// LaunchFallbackInjector is an optional Prober extension for backends with a
+// preferred container runtime plugin (such as Ascend Docker Runtime) that can
+// fall back to direct device passthrough under the plain runtime when a launch
+// using that plugin fails at container creation.
+type LaunchFallbackInjector interface {
+	FallbackInjectionOnRunError(req InjectionRequest, failedGrant runtime.DeviceGrant, runErr error) (RuntimeInjection, bool)
+}
+
 // InjectionRequest is what the caller knows about the workload whose devices
 // it is asking for. Runtime is the container runtime that will start
 // it, NNodes its rank count, and DockerArgs the options already resolved for
@@ -124,6 +132,28 @@ func ResolveInjection(ctx context.Context, p Prober, req InjectionRequest) Runti
 	return inj
 }
 
+// ResolveLaunchFallback asks a prober whether a failed container launch can be
+// retried with a fallback device injection (for example Ascend Docker falling
+// back from --runtime ascend to plain runc direct device passthrough).
+func ResolveLaunchFallback(p Prober, req InjectionRequest, failedGrant runtime.DeviceGrant, runErr error) (RuntimeInjection, bool) {
+	if p == nil || runErr == nil || len(req.Indexes) == 0 {
+		return RuntimeInjection{}, false
+	}
+	fallback, ok := p.(LaunchFallbackInjector)
+	if !ok {
+		return RuntimeInjection{}, false
+	}
+	inj, ok := fallback.FallbackInjectionOnRunError(req, failedGrant, runErr)
+	if !ok {
+		return RuntimeInjection{}, false
+	}
+	if inj.UnsupportedReason == "" && inj.Failure == nil {
+		inj.Grant.Vendor = accelerator.NormalizeVendor(p.Vendor())
+		inj.Grant.OffEnv = offRuntimeEnv(inj.Grant.Vendor)
+	}
+	return inj, true
+}
+
 // UngrantedLaunch is what a launch granted no cards carries where the
 // vendor's cards reach this target through the NVIDIA Container Toolkit
 // (accelerator.RuntimeGPUPlugin): a grant that says so, so that the
@@ -159,6 +189,11 @@ func offRuntimeEnv(vendor string) map[string]string {
 		env[key.Key] = key.Off
 	}
 	return env
+}
+
+// CrossHostDeviceProber reports the presence of device paths needed for cross-host collectives.
+type CrossHostDeviceProber interface {
+	CrossHostDevices() map[string]bool
 }
 
 // AcceleratorPortProber is an optional Prober extension for accelerators

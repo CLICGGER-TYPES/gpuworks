@@ -52,7 +52,10 @@ type Breakdown struct {
 	// CPUOffloadBytesPerGPU is how much of its weight shard each GPU keeps in
 	// host memory. It follows from the launch parameters, so an instance's
 	// schedule record does not repeat it.
-	CPUOffloadBytesPerGPU    int64   `json:"-"`
+	CPUOffloadBytesPerGPU int64 `json:"-"`
+	// WeightPaddingBytesPerGPU is what the engine's padding adds to each GPU's
+	// weight shard (CPUOffload.PaddingBytes); it follows from the launch too.
+	WeightPaddingBytesPerGPU int64   `json:"-"`
 	PerGPUBytes              int64   `json:"per_gpu_bytes"`
 	StartupFixedBytes        int64   `json:"startup_fixed_bytes"`
 	TotalBytes               int64   `json:"total_bytes"`
@@ -146,7 +149,8 @@ func Compute(p Params) Breakdown {
 		VRAMLimitBytes:           p.VRAMLimitBytes,
 		RuntimeMemoryBytesPerGPU: p.RuntimeMemoryBytesPerGPU,
 	}
-	b.CPUOffloadBytesPerGPU = b.WeightBytes/int64(tp) - p.CPUOffload.GPUWeightBytes(b.WeightBytes, tp, p.CPUOffloadTP)
+	b.WeightPaddingBytesPerGPU = p.CPUOffload.PaddingBytes(b.WeightBytes, tp, p.CPUOffloadTP)
+	b.CPUOffloadBytesPerGPU = b.WeightBytes/int64(tp) + b.WeightPaddingBytesPerGPU - p.CPUOffload.GPUWeightBytes(b.WeightBytes, tp, p.CPUOffloadTP)
 	// A partition's VRAM limit is an explicit budget; a whole-GPU total is the
 	// platform's reading of the card. The slice a driver keeps for itself is
 	// covered by the reserve rather than by shrinking this number.
@@ -237,7 +241,7 @@ func Finalize(b *Breakdown) {
 		tp = 1
 		b.TensorParallel = tp
 	}
-	estimated := RequiredPerGPUBytes(b.WeightBytes, b.MMEncoderBytes, b.ReserveBytes, tp) - b.CPUOffloadBytesPerGPU
+	estimated := RequiredPerGPUBytes(b.WeightBytes, b.MMEncoderBytes, b.ReserveBytes, tp) + b.WeightPaddingBytesPerGPU - b.CPUOffloadBytesPerGPU
 	b.PerGPUBytes = estimated
 	b.StartupFixedBytes = b.PerGPUBytes
 	if b.RuntimeMemoryBytesPerGPU > 0 {

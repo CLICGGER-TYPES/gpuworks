@@ -15,6 +15,7 @@ import (
 
 const (
 	offloadModelMeta = `{"model_type":"qwen3","num_hidden_layers":40,"hidden_size":5120,"num_attention_heads":40,"num_key_value_heads":8,"head_dim":128,"vocab_size":151936,"max_position_embeddings":40960,"torch_dtype":"bfloat16"}`
+	engramModelMeta  = `{"model_type":"deepseek_v41","text_config":{"model_type":"deepseek_v41_text","num_hidden_layers":40,"hidden_size":5120,"num_attention_heads":64,"num_key_value_heads":1,"max_position_embeddings":1048576,"dtype":"bfloat16","engram_num_embeddings":[25165824,25165824],"engram_head_dim":256,"moe_intermediate_size":2304},"vision_config":{"hidden_size":1024}}`
 	offloadTowerMeta = `{"model_type":"qwen3_vl","vocab_size":151936,"hidden_size":5120,"num_hidden_layers":40,"num_attention_heads":40,"vision_config":{"hidden_size":1152,"depth":27}}`
 )
 
@@ -23,6 +24,7 @@ const (
 // and create must reach the same verdict on the same figure.
 func TestWholeCardEstimateDeductsCPUOffload(t *testing.T) {
 	const gib = int64(1) << 30
+	const engramTables = int64(2*25165824) * (256 + 8)
 	for _, tc := range []struct {
 		name      string
 		meta      string
@@ -39,6 +41,14 @@ func TestWholeCardEstimateDeductsCPUOffload(t *testing.T) {
 		{name: "model size of the fixed part unknown", quick: map[string]any{"cpu_offload_gb": 14}, uncounted: true},
 		{name: "vision tower is not offloaded", meta: offloadTowerMeta, quick: map[string]any{"cpu_offload_gb": 14}, uncounted: true},
 		{name: "engram tables in host memory", meta: offloadModelMeta, extra: `--engram-config '{"cpu_offload":true}'`, uncounted: true},
+		{name: "sized engram tables in host memory", meta: engramModelMeta, extra: `--engram-config '{"cpu_offload":true}'`, deducted: engramTables, fits: true},
+		{name: "sized engram tables and layer offload", meta: engramModelMeta, quick: map[string]any{"cpu_offload_gb": 14}, extra: "--engram-config.cpu_offload true", deducted: engramTables, fits: true, uncounted: true},
+		{name: "engram placement left to vLLM", meta: engramModelMeta, uncounted: true},
+		{name: "engram placement not stated", meta: engramModelMeta, extra: `--engram-config '{"use_thp":true}'`, uncounted: true},
+		{name: "sized engram tables on the GPU", meta: engramModelMeta, extra: `--engram-config '{"cpu_offload":false}'`},
+		{name: "offload limited to named parameters", meta: offloadModelMeta, quick: map[string]any{"cpu_offload_gb": 14}, extra: "--cpu-offload-params experts", uncounted: true},
+		{name: "prefetch backend ignores the budget", meta: offloadModelMeta, quick: map[string]any{"cpu_offload_gb": 14}, extra: "--offload-backend=prefetch --offload-group-size 8", uncounted: true},
+		{name: "explicit uva backend keeps the budget", meta: offloadModelMeta, quick: map[string]any{"cpu_offload_gb": 14}, extra: "--offload-backend uva", fits: true, deducted: 14 * gib},
 		{name: "engram tables on the GPU", meta: offloadModelMeta, extra: `--engram-config '{"cpu_offload":false}'`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

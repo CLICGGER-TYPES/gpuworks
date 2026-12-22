@@ -1603,6 +1603,20 @@ elif [ -n "$network_http" ]; then
 else
   echo "  ok: network imports none of net/http, api, hub, controller, proxy"
 fi
+# The template library's use cases refuse with a Kind that the HTTP handlers
+# map onto a status, and reach the package files through an interface.
+catalog_imports=$(pkg_imports ./internal/server/inferencecatalog)
+catalog_http=$(printf '%s\n' "$catalog_imports" | grep -xE 'net/http|gpuworks\.ai/gpuworks/internal/server/(api(/.*)?|hub|controller|proxy)' || true)
+if [ -z "$catalog_imports" ]; then
+  echo "  FAIL: inferencecatalog has no imports to check (package missing or broken)" >&2
+  failures=$((failures + 1))
+elif [ -n "$catalog_http" ]; then
+  echo "  FAIL: inferencecatalog imports none of net/http, api, hub, controller, proxy" >&2
+  echo "$catalog_http" | sed 's/^/    /' >&2
+  failures=$((failures + 1))
+else
+  echo "  ok: inferencecatalog imports none of net/http, api, hub, controller, proxy"
+fi
 netplan_deps=$(pkg_imports ./internal/server/netplan | grep 'gpuworks/' | grep -vx 'gpuworks.ai/gpuworks/internal/proto' || true)
 if ! guarded ./internal/server/netplan "netplan depends only on proto"; then
   :

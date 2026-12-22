@@ -112,7 +112,7 @@ material_holds_outside_materials	0	max
 member_data_paths_without_handover_cell	17	max
 member_local_reads_outside_fanout	2	max
 cluster_membership_mutations_outside_change	0	max
-api_detached_contexts	3	max
+api_detached_contexts	2	max
 leader_workers_without_handover_cell	16	max
 leader_workers_on_member_store	0	max
 server_unbounded_detached_contexts	13	max

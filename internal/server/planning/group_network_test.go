@@ -286,3 +286,49 @@ func TestCheckPDNetworkValidatesAcceleratorBootstrapInventory(t *testing.T) {
 		t.Fatalf("HCCL with no resolved bootstrap pair = %s %v, want %s", code, params, messages.ErrorPDNetworkBootstrapMismatch)
 	}
 }
+
+func TestKunlunTransportReportsTheAffectedRank(t *testing.T) {
+	nodes := []store.Node{{ID: 1, Name: "leader", GPUVendor: "kunlunxin"}, {ID: 2, Name: "worker", GPUVendor: "kunlunxin"}}
+	group := networkGroup(netplan.TypeHostRDMA, map[uint][]string{1: {"mlx5_0:1"}, 2: {"mlx5_1:1"}})
+	for id, rank := range group.Ranks {
+		rank.Interface = "rdma0"
+		group.Ranks[id] = rank
+	}
+	for _, tc := range []struct{ inventory, resource string }{
+		{"{}", ""}, {`{"cross_host_devices":{"/dev/xdrdrv":true}}`, ""}, {`{"cross_host_devices":{"/dev/xdrdrv":false}}`, "/dev/xdrdrv"},
+	} {
+		nodes[1].NetworkInventory = tc.inventory
+		err := CheckGroupNetwork(nodes, group)
+		if tc.resource == "" {
+			if err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		code, params := productCodeAndParams(t, err)
+		if code != messages.ErrorRankTransportDevice || params["node"] != "worker" || params["device"] != tc.resource {
+			t.Fatalf("wrong refusal: %v", err)
+		}
+	}
+	rank := group.Ranks[2]
+	rank.HCAs = nil
+	group.Ranks[2] = rank
+	code, params := productCodeAndParams(t, CheckGroupNetwork(nodes, group))
+	if code != messages.ErrorRankHostRDMA || params["node"] != "worker" {
+		t.Fatalf("missing rail: %v %v", code, params)
+	}
+	rank.HCAs = []string{"mlx5_1:1"}
+	for _, iface := range []string{"", "lo"} {
+		rank.Interface = iface
+		group.Ranks[2] = rank
+		code, params = productCodeAndParams(t, CheckGroupNetwork(nodes, group))
+		if code != messages.ErrorRankComputeInterface || params["node"] != "worker" {
+			t.Fatalf("interface %q: %v %v", iface, code, params)
+		}
+	}
+	rank.Interface = "rdma0"
+	group.Ranks[2] = rank
+	if err := CheckGroupNetwork(nodes[1:], group); err != nil {
+		t.Fatalf("single-node PP2: %v", err)
+	}
+}

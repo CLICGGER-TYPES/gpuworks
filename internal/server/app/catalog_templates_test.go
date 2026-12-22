@@ -104,7 +104,11 @@ func (f *templateFixture) persistAllocatedRuntimeLaunch(t *testing.T, port int, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, _, _, err := planning.DeploymentLaunch(dep, nil, node, model, nil)
+	requirements, err := f.st.DeploymentRequirements(dep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, _, _, err := planning.DeploymentLaunch(dep, requirements, node, model, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,5 +344,25 @@ func TestCatalogTemplatesKeepsTheRunningAPIAfterModelEdit(t *testing.T) {
 	api := catalog.Models[0].Specs[0].API
 	if !out.Saveable || len(out.Checks) != 1 || out.Checks[0].Status != proto.CheckPass || api == nil || len(api.Operations) != 1 || api.Operations[0].Type != inferenceapi.OperationChat || api.Operations[0].Endpoint != out.Checks[0].Params.Endpoint {
 		t.Fatalf("verified %+v, reimported API %+v", out.Checks, api)
+	}
+}
+
+func TestExportPinnedTP8Launch(t *testing.T) {
+	f := newTemplateFixture(t)
+	indexes := []int{0, 1, 2, 3, 4, 5, 6, 7}
+	for _, i := range indexes[2:] {
+		ident := fmt.Sprintf("GPU-x%d", i)
+		mustCreateRow(t, f.st.DB().Create(&store.GPU{NodeID: f.instance.NodeID, Index: i, Ident: ident, UUID: ident, Name: "NVIDIA H20", Vendor: "nvidia", MemoryTotal: 96 << 30, ComputeCapability: "9.0"}).Error)
+	}
+	f.update(t, "placement", `{"gpus":[0,1,2,3,4,5,6,7],"tp":8}`)
+	mustCreateRow(t, f.st.SetDeploymentRequirements(f.deployment.ID, map[string][]string{"gpuworks.ai/node": {"node-1"}}, store.PlacementSpread))
+	f.update(t, "template_snapshot", `{"placement":{"resolver":"def resolve(gpu):\n  if gpu.automatic or gpu.tensor_parallel != 8:\n    return reject('select eight cards')\n  return {}"}}`)
+	f.persistAllocatedRuntimeLaunch(t, 8000, indexes, parallelism.Spec{TP: 8, NNodes: 1})
+	source, err := deployment.New(deployment.Deps{Store: f.st}).TemplateSource(f.deployment.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source.Input.GPUCount != 8 {
+		t.Fatalf("exported %d GPUs", source.Input.GPUCount)
 	}
 }

@@ -17,9 +17,9 @@ const (
 	// now) does, slowly.
 	timelinePastTTL = 5 * time.Minute
 	// timelineQuickTTL is how long the answer of a quick window (15m, 1h,
-	// 6h, 24h) is kept, as sharingTTL keeps the fleet's stats: viewers
-	// polling every minute share one read of the event log. What in the
-	// answer is "now" - the window's end (a lane still open ends there, so
+	// 6h, 24h) is kept, as the scheduling activity keeps the fleet's
+	// stats: viewers polling every minute share one read of the event log.
+	// What in the answer is "now" - the window's end (a lane still open ends there, so
 	// it stops up to this much short of now), the cards where the
 	// deployments live, the yields and wakes counted so far, the nodes and
 	// their GPUs - is that much behind; none of it is read at a finer

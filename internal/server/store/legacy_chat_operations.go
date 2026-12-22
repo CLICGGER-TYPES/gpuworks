@@ -15,9 +15,9 @@ const legacyChatOperationType = "openai.chat"
 //
 // Two writers produce it. Migration 80 gave this value to every model that
 // predates template API declarations, and model registration still writes it
-// when the metadata infers a text-generation task (api's
-// initRegisteredModelContract and modelDir.model marshal the inferred
-// operations without normalizing them, and Operation.Inputs has no omitempty,
+// when the metadata infers a text-generation task (deployment's
+// SeedModelContract and api's modelDir.model marshal the inferred operations
+// without normalizing them, and Operation.Inputs has no omitempty,
 // so the chat case serializes as {"inputs":null,"type":"openai.chat"}).
 // Neither is a decision: an inference template that declares its own API
 // knows better than either, and may replace it.

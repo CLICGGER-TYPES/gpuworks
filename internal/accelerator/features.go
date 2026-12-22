@@ -66,6 +66,15 @@ func SleepPoolOnHostMemory(vendor string) bool {
 	return spec.sleepPoolOnHostMemory
 }
 
+// EngramInHostByDefault reports that vLLM keeps a model's Engram tables in host
+// memory on this vendor's cards when the launch does not say where they go: it
+// does so on the platforms it calls CUDA-alike, CUDA and ROCm
+// (vllm/config/vllm.py, _resolve_and_verify_engram_config).
+func EngramInHostByDefault(vendor string) bool {
+	spec, _ := vendorSpecOf(vendor)
+	return spec.engramInHostByDefault
+}
+
 // SharedByMemory is an admission policy, not a description of physical UMA.
 // AMD continues to allocate whole cards even on hosts with shared system RAM.
 func SharedByMemory(vendor string) bool {

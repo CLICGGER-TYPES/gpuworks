@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -201,7 +202,9 @@ func TestImportInferenceTemplatePackagePersistsContentAddressedAssets(t *testing
 	if err := database.DeleteDeployment(deployment.ID); err != nil {
 		t.Fatal(err)
 	}
-	handler.pruneUnreferencedCatalogPackages()
+	if err := handler.templateLibrary().Update(func(*inferencecatalog.Change) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	preservedArchive.Reset()
 	if err := packages.Pack(cloned.PackageDigest, &preservedArchive); err == nil {
 		t.Fatal("orphaned historical package survived garbage collection")
@@ -287,14 +290,14 @@ func TestSameNamedBuiltInAndUserSpecsReadAssetsFromTheirOwnPackages(t *testing.T
 		t.Fatalf("spec package ownership=%+v", bySource)
 	}
 	for source, want := range map[string][]byte{"upstream": upstreamAsset, "user": userAsset} {
-		got, err := handler.readInferenceTemplateSpecAsset(*stored, bySource[source], "assets/launch.py")
+		got, err := handler.templateLibrary().ReadSpecAsset(*stored, bySource[source], "assets/launch.py")
 		if err != nil || !bytes.Equal(got, want) {
 			t.Fatalf("%s asset=%q want=%q err=%v", source, got, want, err)
 		}
 	}
 	// Both owners use the same relative path for different bytes. A flat
 	// package cannot silently choose the file belonging to either owner.
-	if files, err := handler.inferenceTemplateFiles(*stored, modelID); err == nil || files != nil || !strings.Contains(err.Error(), "assets/launch.py") {
+	if files, err := handler.templateLibrary().TemplateFiles(*stored, modelID); err == nil || files != nil || !strings.Contains(err.Error(), "assets/launch.py") {
 		t.Fatalf("conflicting assets should require a narrower selection: %v", err)
 	}
 	// A deployment naming the user spec runs the user spec, whose assets are
@@ -332,7 +335,18 @@ func TestFailedCatalogImportCleanupNeverDeletesACommittedConcurrentReference(t *
 		t.Fatalf("first put digest=%s created=%v err=%v", digest, created, err)
 	}
 	handler := &apiHandlers{d: Deps{Store: database, CatalogPackages: packages}}
-	handler.removeCatalogPackageOnFailure(digest, true)
+	// The change that stored the package fails after storing it.
+	failed := errors.New("import failed")
+	failImport := func() {
+		t.Helper()
+		if err := handler.templateLibrary().Update(func(change *inferencecatalog.Change) error {
+			change.Digest, change.Created = digest, true
+			return failed
+		}); !errors.Is(err, failed) {
+			t.Fatalf("failed change answered %v", err)
+		}
+	}
+	failImport()
 	if err := packages.Pack(digest, io.Discard); err == nil {
 		t.Fatal("unreferenced failed-import package survived cleanup")
 	}
@@ -348,7 +362,7 @@ func TestFailedCatalogImportCleanupNeverDeletesACommittedConcurrentReference(t *
 	if err := database.ImportUserInferenceCatalog(rows, false); err != nil {
 		t.Fatal(err)
 	}
-	handler.removeCatalogPackageOnFailure(digest, true)
+	failImport()
 	if err := packages.Pack(digest, io.Discard); err != nil {
 		t.Fatalf("committed concurrent package reference was deleted: %v", err)
 	}

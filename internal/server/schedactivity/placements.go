@@ -1,23 +1,23 @@
-package api
+package schedactivity
 
 import (
 	"slices"
 	"sort"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/schedactivity/activitymodel"
 )
 
 // placements is where each deployment's live instances are now: deployment
 // id to node id to the GPU indexes its instances hold there.
 type placements map[uint]map[uint][]int
 
-// placementsOf gathers the live instances' cards from the instances the
-// timeline already read; removed instances have no place now.
-func placementsOf(insts []store.ResidencyInstance) placements {
+// placementsOf gathers the cards of the live instances by deployment and
+// node; an instance on no node has no place.
+func placementsOf(insts []activitymodel.LiveCards) placements {
 	out := placements{}
 	for _, inst := range insts {
-		if !inst.Live || inst.NodeID == 0 {
+		if inst.NodeID == 0 {
 			continue
 		}
 		byNode := out[inst.DeploymentID]
@@ -39,7 +39,7 @@ func placementsOf(insts []store.ResidencyInstance) placements {
 
 // cardsOf names where each of ids is now, one read of the names of the nodes
 // involved; a node no longer known keeps its id with no name.
-func (a *apiHandlers) cardsOf(placed placements, ids []uint) (map[uint][]dto.TimelineCards, error) {
+func cardsOf(st activitymodel.SharingReads, placed placements, ids []uint) (map[uint][]dto.TimelineCards, error) {
 	nodeIDs := map[uint]bool{}
 	for _, id := range ids {
 		for nodeID := range placed[id] {
@@ -54,7 +54,7 @@ func (a *apiHandlers) cardsOf(placed placements, ids []uint) (map[uint][]dto.Tim
 	for nodeID := range nodeIDs {
 		list = append(list, nodeID)
 	}
-	refs, err := a.d.Store.NodeRefsByID(list)
+	refs, err := st.NodeRefsByID(list)
 	if err != nil {
 		return nil, err
 	}

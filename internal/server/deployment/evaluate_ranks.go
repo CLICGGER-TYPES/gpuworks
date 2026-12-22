@@ -20,12 +20,13 @@ func evaluateBreakdown(plan *planning.LaunchPlan) *dto.EvaluateBreakdown {
 		parallel = parallel.Assigned(count)
 	}
 	return &dto.EvaluateBreakdown{
-		Breakdown:             plan.Output.Breakdown,
-		TP:                    max(1, parallel.TP),
-		PP:                    parallel.PP,
-		HideFitSummary:        plan.Output.ManualStartupWarning() != nil,
-		CPUOffloadBytesPerGPU: plan.Output.Breakdown.CPUOffloadBytesPerGPU,
-		OffloadUncounted:      plan.OffloadUncounted(),
+		Breakdown:                plan.Output.Breakdown,
+		TP:                       max(1, parallel.TP),
+		PP:                       parallel.PP,
+		HideFitSummary:           plan.Output.ManualStartupWarning() != nil,
+		CPUOffloadBytesPerGPU:    plan.Output.Breakdown.CPUOffloadBytesPerGPU,
+		WeightPaddingBytesPerGPU: plan.Output.Breakdown.WeightPaddingBytesPerGPU,
+		OffloadUncounted:         plan.OffloadUncounted(),
 	}
 }
 
@@ -150,6 +151,13 @@ func (s *Service) evaluateRanks(env evaluateRankEnv) bool {
 			Image:      resolution.Image,
 			Entrypoint: res.Entrypoint, Argv: res.Argv, Command: launchCommand(res), Env: res.Env,
 			CommandMode: res.CommandMode, ModelMount: res.ModelMount, DockerArgs: res.DockerArgs, ShmBytes: res.ShmBytes, Mounts: evaluateMounts(res.Mounts), EnvLayers: evaluateEnvLayers(res),
+		}
+		if req.NNodes > 1 {
+			if allocation := plan.Output.Result.Plan; allocation != nil {
+				rankCommand.GPUIndexes = allocation.GPUIndexes
+			}
+			rankCommand.NetworkInterface = topology.Network.Interface
+			rankCommand.RDMARails = topology.Network.HCAs
 		}
 		resp.RankCommands = append(resp.RankCommands, rankCommand)
 		if rank == 0 {

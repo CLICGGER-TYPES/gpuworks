@@ -103,7 +103,7 @@ func PreviewDirectoryWithClient(ctx context.Context, raw string, base *http.Clie
 		SourceURL:       normalized,
 		SourceID:        modelrepo.SuggestRepoID(normalized),
 		Name:            lastURLSegment(normalized),
-		Arch:            archOf(cfg),
+		Arch:            Arch(cfg),
 		Precision:       Precision(cfg, string(configRaw)),
 		ContextLength:   ContextLength(cfg, string(configRaw)),
 		FilesCount:      len(files),

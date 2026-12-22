@@ -53,7 +53,7 @@ export default function VRAMBreakdown({
   const fixedSegs: Seg[] = breakdown.source === "catalog" ? [
     { key: "catalog", label: t("vram.segment.catalog"), color: COLORS.weights, gib: toGiB(breakdown.per_gpu_bytes) },
   ] : [
-    { key: "weights", label: t("vram.segment.weights"), color: COLORS.weights, gib: toGiB(breakdown.weight_bytes) / shards - offloadGiB },
+    { key: "weights", label: t("vram.segment.weights"), color: COLORS.weights, gib: toGiB(breakdown.weight_bytes) / shards + toGiB(breakdown.weight_padding_bytes_per_gpu ?? 0) - offloadGiB },
 		{ key: "mm", label: t("vram.segment.multimodal"), color: COLORS.mm, gib: toGiB(breakdown.mm_encoder_bytes || 0) / shards },
     { key: "reserve", label: t("vram.segment.reserve"), color: COLORS.reserve, gib: toGiB(breakdown.reserve_bytes || 0) },
   ];

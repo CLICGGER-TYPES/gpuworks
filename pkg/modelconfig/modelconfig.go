@@ -49,6 +49,12 @@ type Config struct {
 	VHeadDim      int `json:"v_head_dim" yaml:"v_head_dim,omitempty"`
 	// Layer typing for hybrid/SWA models:
 	LayerTypes []string `json:"layer_types" yaml:"layer_types,omitempty"`
+	// Engram (DeepSeek V4.1) n-gram embedding tables: the rows of each Engram
+	// layer's table and the width of a row.
+	EngramNumEmbeddings []int `json:"engram_num_embeddings,omitempty" yaml:"engram_num_embeddings,omitempty"`
+	EngramHeadDim       int   `json:"engram_head_dim,omitempty" yaml:"engram_head_dim,omitempty"`
+	// MoeIntermediateSize is the feed-forward width of one routed expert.
+	MoeIntermediateSize int `json:"moe_intermediate_size,omitempty" yaml:"moe_intermediate_size,omitempty"`
 	// KVCache is deliberately not a config.json field. config.json's use_cache
 	// cannot carry this meaning: Mistral's native params.json sets use_cache
 	// false for training-time reasons on models that are served with a KV cache,
@@ -139,6 +145,29 @@ func (c *Config) EffectiveHeadDim() int {
 // IsMLA reports whether this is a DeepSeek-style MLA config (KVLoraRank>0).
 func (c *Config) IsMLA() bool {
 	return c.KVLoraRank > 0
+}
+
+// engramScaleBlock is how many FP8 values of an Engram row share one scale byte.
+const engramScaleBlock = 32
+
+// EngramTableBytes is the size of the model's Engram embedding tables: one FP8
+// byte per value and one scale byte per block of a row. Zero when the config
+// does not size them. The projection weights of an Engram layer are not part
+// of the tables. For DeepSeek-V4.1-Flash it equals the embed.weight and
+// embed.scale tensors of the checkpoint, 202,758,032,400 bytes.
+func (c *Config) EngramTableBytes() int64 {
+	if c == nil || c.EngramHeadDim <= 0 {
+		return 0
+	}
+	rowBytes := int64(c.EngramHeadDim + c.EngramHeadDim/engramScaleBlock)
+	var total int64
+	for _, rows := range c.EngramNumEmbeddings {
+		if rows <= 0 {
+			return 0
+		}
+		total += int64(rows) * rowBytes
+	}
+	return total
 }
 
 // HasMultimodalTower reports whether config.json declares a vision or audio

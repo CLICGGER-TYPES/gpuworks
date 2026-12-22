@@ -115,13 +115,13 @@ func (a *apiHandlers) createModel(w http.ResponseWriter, r *http.Request) {
 	// server-side network timeout expires.
 	var notice *dto.ProductMessage
 	if req.BrowserMetadata && strings.EqualFold(req.Source, "huggingface") {
-		a.applyClientModelMetadata(r.Context(), entity, req.ConfigRaw, req.WeightBytes, req.README, req.LogoData)
+		deployment.ApplyBrowserMeta(r.Context(), a.logoFiles(), entity, deployment.BrowserMeta{README: req.README, ConfigRaw: req.ConfigRaw, WeightBytes: req.WeightBytes, LogoData: req.LogoData})
 	} else {
 		// Best-effort metadata fetch (config.json + weight size) so the estimator
 		// works before download. Network failures leave fields unknown, and the
 		// answer says why.
 		if meta, err := a.storeDeployments().FetchModelMeta(r.Context(), req.Source, req.SourceID, req.Revision, "", ""); err == nil {
-			notice = a.metadataNotice(meta, entity)
+			notice = deployment.ModelSourceNotice(a.d.Store, meta, entity)
 			// A site that says it has no such repository or revision has
 			// nothing to register: the model would stay without metadata and
 			// without files to download. A site that gave no answer does not
@@ -131,7 +131,7 @@ func (a *apiHandlers) createModel(w http.ResponseWriter, r *http.Request) {
 				writeProductError(w, http.StatusUnprocessableEntity, notice.Code, notice.Message, notice.Params)
 				return
 			}
-			a.applyFetchedMetadata(r.Context(), entity, meta)
+			deployment.ApplyModelMeta(r.Context(), a.logoFiles(), entity, meta)
 			// A registration without a chosen ref would otherwise follow a moving
 			// default branch: every node could download different bytes under the
 			// same identity. Pin the commit the branch points at now when the
@@ -142,7 +142,7 @@ func (a *apiHandlers) createModel(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	initRegisteredModelContract(entity)
+	deployment.SeedModelContract(entity)
 	m, err := a.d.Store.RegisterModel(entity)
 	var registered *store.ModelRegisteredError
 	if errors.As(err, &registered) {

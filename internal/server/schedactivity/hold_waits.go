@@ -1,11 +1,18 @@
-package api
+package schedactivity
 
 import (
 	"context"
 	"sort"
 	"strconv"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 )
+
+// SeriesQuery reads a metric's series over a range (Unix ms) at a step, those
+// whose labels hold every matcher. On a control-plane cluster it asks every
+// member.
+type SeriesQuery = func(ctx context.Context, metric string, matchers map[string]string, startMS, endMS, stepMS int64) ([]dto.MonitorSeries, error)
 
 // The gateway counts the requests it holds for a sleeping deployment and how
 // long each waits (wake_hold_wait_ms, flushed as a count and as the quantiles
@@ -32,10 +39,11 @@ type holdWait struct {
 //
 // Three reads serve every deployment (the count and two quantiles, each
 // over all deployments): on a control-plane cluster each read asks every
-// member, and a read per deployment would ask them once per deployment.
-func (a *apiHandlers) holdWaits(ctx context.Context, ids []uint, from, to time.Time) map[uint]holdWait {
+// member, and a read per deployment would ask them once per deployment. Series
+// that cannot be read leave their figures out; a nil query leaves out all.
+func holdWaits(ctx context.Context, query SeriesQuery, ids []uint, from, to time.Time) map[uint]holdWait {
 	out := map[uint]holdWait{}
-	if a.d.MetricsQuery == nil || len(ids) == 0 {
+	if query == nil || len(ids) == 0 {
 		return out
 	}
 	wanted := make(map[string]uint, len(ids))
@@ -44,13 +52,13 @@ func (a *apiHandlers) holdWaits(ctx context.Context, ids []uint, from, to time.T
 	}
 	step := holdWaitStep.Milliseconds()
 	start, end := from.Add(-holdWaitStep).UnixMilli(), to.UnixMilli()
-	counts, err := a.d.MetricsQuery(ctx, holdWaitMetric+"_count", nil, start, end, step)
+	counts, err := query(ctx, holdWaitMetric+"_count", nil, start, end, step)
 	if err != nil {
 		return out
 	}
 	weights := map[uint]map[int64]float64{} // deployment -> bucket time -> requests held in it
 	held := map[uint]float64{}
-	for _, series := range counts.Series {
+	for _, series := range counts {
 		id, ok := wanted[series.Labels["deployment"]]
 		if !ok {
 			continue
@@ -78,12 +86,12 @@ func (a *apiHandlers) holdWaits(ctx context.Context, ids []uint, from, to time.T
 		results[id] = &holdWait{held: int(held[id] + 0.5)}
 	}
 	for _, quantile := range []string{"0.5", "0.95"} {
-		answer, err := a.d.MetricsQuery(ctx, holdWaitMetric, map[string]string{"quantile": quantile}, from.UnixMilli(), end, step)
+		answer, err := query(ctx, holdWaitMetric, map[string]string{"quantile": quantile}, from.UnixMilli(), end, step)
 		if err != nil {
 			continue
 		}
 		points := map[uint][]weighted{}
-		for _, s := range answer.Series {
+		for _, s := range answer {
 			id, ok := wanted[s.Labels["deployment"]]
 			if !ok || results[id] == nil {
 				continue

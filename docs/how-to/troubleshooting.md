@@ -569,11 +569,11 @@ socket 属于 root 组（不应让服务账号加入 root 组，应给 socket �
 账号所在的组里有一个与 socket 属组同名、gid 不同的组时（典型是 NIS / LDAP 等目录服务里也定义了 `docker` 组），提示会点明：
 socket 属于本机自己的组（如 gid 999），目录服务里的同名组（如 gid 1002）打不开它，仍要用 `gpasswd` 把账号加进本机的组。
 
-**指定运行时的节点，或昇腾节点**
+**指定运行时的节点**
 
-指定了运行时（或昇腾节点）而运行时给不了容器加速卡时（`gpu_plugin_missing` / `gpu_runtime_unconfigured`），
+指定了运行时而该运行时需要厂商容器插件、但给不了容器加速卡时（`gpu_plugin_missing` / `gpu_runtime_unconfigured`），
 平台会自动停止该节点的调度：节点列表里「已停止调度」标记悬停可看原因，节点详情的「运行时插件」一行标出缺失的插件并可复制安装命令；
-原因没解决就手动恢复调度时，界面会先警告该原因，下一次上报时平台还会再次停止调度；
+原因没解决就手动恢复调度时，界面会先警告该原因，下一次上报时平台还会再次停止调度。昇腾 Docker 节点在未安装或未注册 `ascend-docker-runtime` 时会自动回退到 `--runtime runc` 直接设备透传，不会因此停止调度。
 
 指定的运行时根本没起来时（如 Kubernetes 节点连不上 API server），agent 上报 `runtime_unreachable` 或 `runtime_setup_failed`，平台同样停止调度，处理见 [Kubernetes 节点不加入或不上线](#kubernetes-节点不加入或不上线)。
 

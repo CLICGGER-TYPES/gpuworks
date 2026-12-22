@@ -6,7 +6,10 @@
 // The last 24 hours are kept in memory, filled from the event log once when
 // the server starts (store.ReplaySchedulingActivity); every finished hour is
 // written whole to stats.db, which answers longer ranges. No read goes back
-// to the event log.
+// to the event log. The stats of the deployments that share GPUs
+// (docs/reference/api.md, section 驻留时间线) are answered from the same
+// counts: who is listed, how long each was awake of the time it existed, the
+// requests held for it and where its cards are.
 package schedactivity
 
 import (

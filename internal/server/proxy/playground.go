@@ -18,6 +18,53 @@ import (
 	"gpuworks.ai/gpuworks/pkg/bench/loadgen"
 )
 
+// PlaygroundFilter returns a per-request filter of replicas that can serve in
+// the Playground catalog. Node reachability lookups are cached across all
+// deployments inspected during that catalog request; distributed replicas need
+// every rank of the same generation reachable.
+func (p *Proxy) PlaygroundFilter() func(depID uint, nnodes int, instances []plane.Instance) []plane.Instance {
+	onlineByID := make(map[uint]bool)
+	online := func(id uint) bool {
+		if reachable, ok := onlineByID[id]; ok {
+			return reachable
+		}
+		if p.store == nil || p.hub == nil {
+			onlineByID[id] = false
+			return false
+		}
+		node, err := p.store.NodeByID(id)
+		reachable := err == nil && node != nil && node.UUID != "" && p.hub.Online(node.UUID)
+		onlineByID[id] = reachable
+		return reachable
+	}
+	return func(depID uint, nnodes int, instances []plane.Instance) []plane.Instance {
+		draining := p.hold.drainingOf(depID)
+		if nnodes > 1 {
+			if len(draining) != 0 {
+				return nil
+			}
+			ready := distributedLeaderReadiness(instances, nnodes, online)
+			var available []plane.Instance
+			for i := range instances {
+				if ready(&instances[i]) {
+					available = append(available, instances[i])
+				}
+			}
+			return available
+		}
+		if len(draining) == 0 {
+			return instances
+		}
+		available := make([]plane.Instance, 0, len(instances))
+		for _, in := range instances {
+			if !draining[in.UUID] {
+				available = append(available, in)
+			}
+		}
+		return available
+	}
+}
+
 // PlaygroundHandler routes deployed models through the normal internal data
 // plane and namespaced external models through encrypted AI endpoint configs.
 // Callers must mount it below management JWT authentication.

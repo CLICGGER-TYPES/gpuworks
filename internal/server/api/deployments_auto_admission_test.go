@@ -106,3 +106,32 @@ func TestAutomaticPlacementTemporaryUnavailabilityRemainsRetryable(t *testing.T)
 		})
 	}
 }
+
+func TestPinnedAndEchoedCardPreviewAgreesWithCreateAcrossVendors(t *testing.T) {
+	for _, tc := range []struct{ vendor, card, arch, framework, image string }{
+		{"nvidia", "NVIDIA H100", "sm_90", "cuda", "example/vllm:test"},
+		{"ascend", "Ascend 910C", "910C", "cann", "quay.io/ascend/vllm-ascend:v0.30.0rc2-a3"},
+	} {
+		for _, key := range []string{"gpus", "gpu_indexes"} {
+			t.Run(tc.vendor+"/"+key, func(t *testing.T) {
+				h, st := automaticPlacementFixture(t)
+				id := automaticPlacementModel(t, st)
+				if err := st.UpdateNodeStatus("auto-big", proto.NodeStatus{Sys: proto.SysInfo{Hostname: "auto-big", GPUVendor: tc.vendor, Arch: "amd64", Framework: tc.framework, RuntimeDriver: "docker"}, GPUs: []proto.GPUInfo{{Index: 0, UUID: "gpu-test", Name: tc.card, Vendor: tc.vendor, ArchID: tc.arch, MemoryTotalBytes: 96 << 30, Healthy: true}}}); err != nil {
+					t.Fatal(err)
+				}
+				body := fmt.Sprintf(`{"name":"single","model_id":%d,"node_uuid":"auto-big","engine":"vllm","image":%q,"target_vendor":%q,"placement":{"tp":1,"%s":[0]}}`, id, tc.image, tc.vendor, key)
+				rec := httptest.NewRecorder()
+				h.evaluate(rec, httptest.NewRequest(http.MethodPost, "/api/v1/evaluate", strings.NewReader(body)))
+				var preview dto.EvaluateResponse
+				if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &preview) != nil || !preview.OK || len(preview.RankCommands) != 1 {
+					t.Fatalf("preview: %d %+v", rec.Code, preview.Errors)
+				}
+				rec = httptest.NewRecorder()
+				h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
+				if rec.Code != 201 {
+					t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+				}
+			})
+		}
+	}
+}

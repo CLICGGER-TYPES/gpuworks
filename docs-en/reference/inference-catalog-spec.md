@@ -483,13 +483,15 @@ placement:
                       variables={"GPU_COUNT": gpu.count, "SP_DEGREE": 1})
 ```
 
+- With `require_spec_name: true`, deployment requests must select this spec with `template_spec_name`. The spec remains visible under the existing hardware rules. A named request still validates the chip and topology. Omit the field or set it to `false` to include the spec in automatic chip matching. The store and export preserve an explicit `false`. The catalog remains at schema 3. Older servers that do not recognize the field skip updates to marked specs during official catalog sync and retain any installed spec with the same name. Set the field explicitly to `false` when a spec should still match automatically but its updated resolver requires newer server support.
 - You must define `resolve(gpu)`. `gpu` is a struct with `count`, `vendor`, `names`,
-  `memories_gib`, `min_memory_gib`, `indexes`, `automatic`, and `nnodes`.
+  `memories_gib`, `min_memory_gib`, `indexes`, `automatic`, `nnodes`, `tensor_parallel`, `pipeline_parallel`, and `data_parallel`.
 - `gpu` describes the cards **one node** gives the instance. A multi-node instance calls the resolver
   once per rank, node by node, and each call sees only that node's cards: with two nodes contributing one card
   each, every rank's `gpu.count` is 1. `gpu.nnodes` is the number of nodes the whole instance spans (1 on a
   single node). A profile whose constraint covers the whole instance must check it too; a single-GPU profile writes
   `if gpu.count != 1 or gpu.nnodes != 1: return reject(...)`, because `gpu.count != 1` alone lets a multi-GPU group across nodes through.
+  `gpu.automatic` indicates platform-selected cards. Only a manual `placement.gpus` selection confirms cards on that node. Echoed `gpu_indexes` and automatic mode are platform selections. During failover, ranks on surviving nodes keep their card selections. Replacement nodes select cards again. Rules may read `gpu.tensor_parallel`, `gpu.pipeline_parallel` and `gpu.data_parallel`. The platform rechecks these rules against the merged launch arguments. `gpu.data_parallel` counts data replicas that occupy independent GPU groups. With SGLang DP attention, the attention replicas share the TP group and this value is 1. The catalog remains at schema 3. Older servers can execute profiles using attributes their interpreter supports.
 - `placement.max_nodes` limits the number of nodes in one engine launch. Omit it or set it to 0 to leave the node count to the deployment.
 - There are only two predeclared built-ins: `accept(gpu_memory_mib_per_device, variables?, prefer?)` and
   `reject(reason)`. `gpu_memory_mib_per_device` is an **admission requirement** (1..16777216 MiB;
@@ -591,11 +593,11 @@ utilization in the deployment form (GPUMemUtil in planning, default 0.9) are two
 
 ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization)
 
-By default, the per-GPU admission requirement is estimated from the **on-disk weight size** of the registered model. vLLM's `--cpu-offload-gb` is deducted automatically (see [memory estimation](../explanation/scheduling-and-estimation.md)), so a template need not declare it. Some engines use far less: they offload weights to host memory, or quantize at load time (for example a bf16 checkpoint with vLLM-Omni `--quantization fp8`, whose real peak is well below the weight size). A 35 GB checkpoint on a 24 GB card is estimated at about 37 GB, so creating the deployment is refused with 400 `DEPLOYMENT_NEVER_FITS` (reason `no_fit`) and the deploy form's node list marks the node ineligible, although the engine would run.
+By default, the per-GPU admission requirement is estimated from the **on-disk weight size** of the registered model. vLLM's `--cpu-offload-gb`, and the DeepSeek V4.1 Engram tables that the launch arguments state are kept in host memory, are deducted automatically (see [memory estimation](../explanation/scheduling-and-estimation.md)), so a template need not declare them. Some engines use far less: they offload weights to host memory, or quantize at load time (for example a bf16 checkpoint with vLLM-Omni `--quantization fp8`, whose real peak is well below the weight size). A 35 GB checkpoint on a 24 GB card is estimated at about 37 GB, so creating the deployment is refused with 400 `DEPLOYMENT_NEVER_FITS` (reason `no_fit`) and the deploy form's node list marks the node ineligible, although the engine would run.
 
 **For weights known to stay on the host**, keep the full `weight_bytes` for storage planning. Set the spec's `runtime_weight_bytes` to the total device-resident weight bytes before parallel sharding. For a checkpoint published by rank, follow the per-rank convention above. The scheduler still accounts for parallel sharding, the encoder and runtime overhead.
 
-For example, the DeepSeek V4.1 Flash 1017 W8A8 recipe for 910C keeps two Engram embedding tables and their scales on the host. The tensor index and file sizes at the pinned revision give `781477421602 - 101377628608 - 101380404312 = 578719388682` bytes on the device side. Both `engram-extra` shards contain projection weights and remain in the estimate. File names or launch flags alone cannot establish how many bytes to subtract.
+For example, the DeepSeek V4.1 Flash 1017 W8A8 recipe for 910C keeps two Engram embedding tables and their scales on the host. The tensor index and file sizes at the pinned revision give `781477421602 - 101377628608 - 101380404312 = 578719388682` bytes on the device side. Both `engram-extra` shards contain projection weights and remain in the estimate. For other weights kept on the host, file names or launch flags alone cannot establish how many bytes to subtract.
 
 **For dynamic offload, uneven sharding or transient loading peaks**, measure the busiest device for each engine version and hardware topology. Use `placement` to limit the recipe to verified combinations and declare the **measured per-device peak**. The scheduler compares the total returned by `accept(gpu_memory_mib_per_device=...)` in MiB directly with each device's available budget without sharding it again.
 
@@ -674,8 +676,7 @@ The array follows the order of the `user` messages in the request. Each entry mu
 `max_reference_images` is valid only on `openai.image.edit` and declares how many reference images one edit accepts (a positive count, default 1; the platform sets no upper bound, so state what the engine actually accepts). Each reference image is one `image` part of the multipart request, in upload order; Playground uses it to allow selecting several images, show their order, and cap the count.
 
 When a template creates a deployment, if the deployment's model does not yet have its own operations, the operations declared by the template (along with model-level
-`input_modalities`) are written to the model as its initial operations. The deployment page, Playground, and its proxy read only the operations
-on the model. Existing nonempty operations are not overwritten by subsequent deployments, except that type-only operations inferred from the repository's tasks at registration count as unconfigured and are replaced by the template's declaration. An empty list, including `[]` explicitly cleared on the model page, is populated from the next deployed template that declares operations.
+`input_modalities`) are written to the model. The deployment page, Playground, and its proxy read operation definitions from the model. The Playground catalog also restricts attachments based on the available replicas, for example when vLLM runs in language-only mode or has a zero image limit. When multiple available deployments share a served name, the catalog advertises the input modalities they all support. Existing nonempty operations are not overwritten by subsequent deployments, except that type-only operations inferred from the repository's tasks at registration count as unconfigured and are replaced by the template's declaration. An empty list, including `[]` explicitly cleared on the model page, is populated from the next deployed template that declares operations.
 Preview (evaluate) does not write to the model.
 
 ### api.routes: A Callable Engine's Own Interfaces
@@ -947,15 +948,15 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-source-sha256: ca8ad9d228ec55ff4037230581f5a1230b2b5fed81b4a0103dfa73df72cd835d ## entrypoint: The Sole Declaration Point for Entrypoint Overrides -->
 
-<!-- translation-source-sha256: 81b467c14cbfa0669673d0ef2f578f22f0cef8a1f86384c3a59c0751851363d0 ## placement: Starlark Topology Derivation -->
+<!-- translation-source-sha256: 5d29758dd33bfb3d5f69c507aa16ae76b3b3a70a3b23e5ab8c6b49334d3e8450 ## placement: Starlark Topology Derivation -->
 
 <!-- translation-source-sha256: 8e635cedc4ca0b840c00bee2c0a6dcbbfd2da6fd219f36439460ed47184cf8ef ### Variable Expansion -->
 
 <!-- translation-source-sha256: 326983de77aaf4bb52b0516a7cb8fe35122d37bffd501bf241bd514297f95ad7 ### How Thresholds Relate to Scheduling Admission -->
 
-<!-- translation-source-sha256: 5c604c30e13b3410b3f21a98c090674fb45e58976669967d66ee2aa7c93cc59a ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
+<!-- translation-source-sha256: abdf0ed39eaf2beeec655218c2847cba34e18684f586ba22dede01ea074aa52d ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
 
-<!-- translation-source-sha256: ce61c0622d4bde61f60e470302a63b563c8edfdb879e67cef0019aa3fcd26674 ## api: External HTTP Contract -->
+<!-- translation-source-sha256: 6e9c35ac4a8d64e86ef47497510fe29def2e15b329105c0f671fa09a4d357deb ## api: External HTTP Contract -->
 
 <!-- translation-source-sha256: 84231f16b4517156fcbf9445ca1870b6549f70bf8285d18ea1b5f52a99256f05 ### api.routes: A Callable Engine's Own Interfaces -->
 

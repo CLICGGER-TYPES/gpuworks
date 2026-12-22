@@ -18,6 +18,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -399,7 +400,7 @@ func TestCreateModelClampsBrowserREADME(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := apiHandlers{d: Deps{Store: st}}
-	readme := strings.Repeat("x", maxModelREADMEBytes+100)
+	readme := strings.Repeat("x", deployment.MaxModelREADMEBytes+100)
 	body := fmt.Sprintf(`{"source":"huggingface","source_id":"acme/large-readme","revision":"main","readme":%s,"browser_metadata":true}`, strconv.Quote(readme))
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/models", strings.NewReader(body))
 	rec := httptest.NewRecorder()
@@ -408,7 +409,7 @@ func TestCreateModelClampsBrowserREADME(t *testing.T) {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	models, err := st.ListModels()
-	if err != nil || len(models) != 1 || len(models[0].README) != maxModelREADMEBytes {
+	if err != nil || len(models) != 1 || len(models[0].README) != deployment.MaxModelREADMEBytes {
 		t.Fatalf("readme length=%d models=%+v err=%v", len(models[0].README), models, err)
 	}
 }

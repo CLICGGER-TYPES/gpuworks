@@ -119,3 +119,22 @@ test("argument text refusals word their reason in the reader's language", async 
     assert.ok(other.includes("placement mode is required"), `another field's reason was read as argument text: ${other}`);
   }
 });
+
+test("a deployment profile that requires an explicit name is localized", async () => {
+  const { createInstance } = await import("i18next");
+  const fs = await import("node:fs");
+  const error = await apiResponseError(new Response(JSON.stringify({
+    code: "TEMPLATE_SPEC_NAME_REQUIRED",
+    error: "English fallback",
+    params: { gpu: "P800 PCIe", field: "template_spec_name" },
+  }), { status: 400 }), "request failed");
+  for (const [lang, expected] of [
+    ["en", "Select a deployment profile for GPU “P800 PCIe” and set template_spec_name."],
+    ["zh", "请为 GPU“P800 PCIe”选择部署档位并设置 template_spec_name。"],
+  ]) {
+    const read = (ns: string) => JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/${lang}/${ns}.json`, import.meta.url), "utf8"));
+    const i18n = createInstance();
+    await i18n.init({ lng: lang, resources: { [lang]: { common: read("common"), deploy: read("deploy") } }, defaultNS: "common", interpolation: { escapeValue: false } });
+    assert.equal(apiErrorText((key, options) => i18n.t(key, options), error), expected);
+  }
+});

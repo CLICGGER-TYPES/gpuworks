@@ -4,7 +4,6 @@ import (
 	"context"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
@@ -521,54 +520,7 @@ func (e *Engine) startOrAdoptEpoch(ctx context.Context, spec proto.InstanceDesir
 	e.forgetProcess(spec.UUID)
 	e.renewLogMask(spec)
 	e.reportStateProgress(spec, proto.InstStarting, name, "", "preparing container", proto.PhaseContainerPrepare, 0, 0, 0, 0)
-	runDone := make(chan struct {
-		id  string
-		err error
-	}, 1)
-	var runProgressMu sync.Mutex
-	runPhase, runMessage := "container_start", "starting container"
-	go func() {
-		var id string
-		var err error
-		if progressDriver, ok := driver.(runtime.RunProgressDriver); ok {
-			id, err = progressDriver.RunWithProgress(ctx, ws, func(phase, message string) {
-				runProgressMu.Lock()
-				runPhase, runMessage = phase, message
-				runProgressMu.Unlock()
-				e.reportStateProgress(spec, proto.InstStarting, name, "", message, phase, 0, 0, 0, 0)
-			})
-		} else {
-			id, err = driver.Run(ctx, ws)
-		}
-		runDone <- struct {
-			id  string
-			err error
-		}{id: id, err: err}
-	}()
-	ticker := time.NewTicker(5 * time.Second)
-	var runResult struct {
-		id  string
-		err error
-	}
-	for {
-		select {
-		case runResult = <-runDone:
-			ticker.Stop()
-			goto runFinished
-		case <-ticker.C:
-			runProgressMu.Lock()
-			phase, message := runPhase, runMessage
-			runProgressMu.Unlock()
-			// The heartbeat repeats the current phase verbatim. Stamping the
-			// elapsed time into it would make every tick a different message,
-			// which is what turned a quiet container start into an event row
-			// per tick; how long a phase has lasted is derivable from the
-			// timestamps the control plane already stores.
-			e.reportStateProgress(spec, proto.InstStarting, name, "", message, phase, 0, 0, 0, 0)
-		}
-	}
-runFinished:
-	id, err := runResult.id, runResult.err
+	id, err := e.runContainerWithFallback(ctx, driver, spec, name, &ws)
 	if err != nil {
 		e.failRun(ctx, spec, err)
 		return

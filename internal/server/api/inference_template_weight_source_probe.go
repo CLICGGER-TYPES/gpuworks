@@ -78,9 +78,9 @@ func (a *apiHandlers) probeTemplateWeightSource(w http.ResponseWriter, r *http.R
 	}
 	out := dto.WeightSourceProbe{}
 	if meta != nil {
-		out.Host = hostOf(meta.Endpoint)
+		out.Host = deployment.SourceHost(meta.Endpoint)
 	}
-	out.Reason = a.metadataNotice(meta, &store.Model{Source: provider, SourceID: asked.RepoID, Revision: asked.Revision})
+	out.Reason = deployment.ModelSourceNotice(a.d.Store, meta, &store.Model{Source: provider, SourceID: asked.RepoID, Revision: asked.Revision})
 	out.Proceed = out.Reason == nil
 	writeJSON(w, http.StatusOK, out)
 }

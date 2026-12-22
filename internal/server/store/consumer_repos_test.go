@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -86,6 +87,32 @@ func TestCloudDriverRepoOfMissingRows(t *testing.T) {
 	}
 	if ok, err := repo.InstanceExists("nobody"); ok || err == nil {
 		t.Errorf("a failed read reads as a missing instance: %v, %v", ok, err)
+	}
+}
+
+// The scheduling activity's repository answers where live instances hold cards
+// as the model's rows, and a failed read as an error, not as none.
+func TestSchedActivityRepoOfLiveCards(t *testing.T) {
+	s := newTestStore(t)
+	repo := s.SchedActivityRepo()
+	for _, in := range []Instance{
+		{TenantID: DefaultTenantID, UUID: "a", DeploymentID: 7, NodeID: 5, GPUIndexes: "[3,2]"},
+		{TenantID: DefaultTenantID, UUID: "b", DeploymentID: 7, NodeID: 5},
+		{TenantID: DefaultTenantID, UUID: "c", DeploymentID: 8, NodeID: 5, GPUIndexes: "[1]"},
+	} {
+		if err := s.db.Create(&in).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := repo.LiveCardsOf([]uint{7})
+	if want := []activitymodel.LiveCards{{DeploymentID: 7, NodeID: 5, GPUs: []int{3, 2}}}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("live cards = %+v, %v, want %+v", got, err, want)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := repo.LiveCardsOf([]uint{7}); err == nil || got != nil {
+		t.Errorf("a failed read = %+v, %v", got, err)
 	}
 }
 
