@@ -13,10 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/diagnostics"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -224,6 +227,37 @@ func TestDeploymentDraftNeedsAScopeThatEdits(t *testing.T) {
 		if back := rig.do(c.bearer, http.MethodPut, path, string(edit)); back.Code != http.StatusOK {
 			t.Errorf("%s sending the draft back = %d %s", c.name, back.Code, back.Body)
 		}
+	}
+}
+
+// The draft writes nothing, so a store that refuses its read during a leader
+// change is answered as a refusal to send again, not as an edit whose outcome
+// is unknown.
+//
+//	go test ./internal/server/api -run '^TestDeploymentDraftRefusedByTheStoreStaysRetryable$' -count=1
+func TestDeploymentDraftRefusedByTheStoreStaysRetryable(t *testing.T) {
+	rig := newTokenRig(t)
+	t.Cleanup(func() { _ = rig.st.Close() })
+	w := addLaunchSecrets(t, rig)
+	refused := 0
+	name := "test:" + t.Name()
+	db := rig.st.ReadDB() // the pool the draft reads the deployment through
+	if err := db.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
+		if tx.Statement.Table == "deployments" {
+			refused++
+			_ = tx.AddError(storeLeaderChanging())
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Query().Remove(name) })
+	rec := rig.do(rig.session, http.MethodGet, fmt.Sprintf("/api/v1/deployments/%d/draft", w.deployment), "")
+	var answer refusalAnswerBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if refused == 0 || rec.Code != http.StatusServiceUnavailable || answer.Code != messages.ErrorClusterLeaderChanging || answer.Retry == nil || !*answer.Retry {
+		t.Fatalf("refused %d reads, draft = %d %s; want a retryable 503 %s", refused, rec.Code, rec.Body, messages.ErrorClusterLeaderChanging)
 	}
 }
 
