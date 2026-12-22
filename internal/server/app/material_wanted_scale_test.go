@@ -141,11 +141,11 @@ func TestMaterialWantedCacheLargeClusterScale(t *testing.T) {
 	}
 
 	var comp materialCompletion
-	comp.setInterval(30 * time.Second)
+	comp.SetInterval(30 * time.Second)
 
 	// 1. Initial full paginated derivation must complete well under the 10s snapshot budget.
 	t0 := time.Now()
-	w1, err := comp.deriveWanted(ctx, st, nil)
+	w1, err := comp.DeriveWanted(ctx, st.MaterialRepo(), nil)
 	fullDur := time.Since(t0)
 	if err != nil {
 		t.Fatalf("scale full derivation failed after %v: %v", fullDur, err)
@@ -158,7 +158,7 @@ func TestMaterialWantedCacheLargeClusterScale(t *testing.T) {
 		t.Fatalf("scale full derivation took %v, want < 5s", fullDur)
 	}
 	// First sighting of stale file.
-	if removed, err := comp.sweepMaterials(ctx, st, root, w1, time.Now(), nil); err != nil || len(removed) != 0 {
+	if removed, err := comp.SweepMaterials(ctx, st.MaterialRepo(), root, w1, time.Now(), nil); err != nil || len(removed) != 0 {
 		t.Fatalf("first scale sweep: removed=%v err=%v", removed, err)
 	}
 
@@ -178,7 +178,7 @@ func TestMaterialWantedCacheLargeClusterScale(t *testing.T) {
 		}
 	}
 	t1 := time.Now()
-	w2, err := comp.deriveWanted(ctx, st, nil)
+	w2, err := comp.DeriveWanted(ctx, st.MaterialRepo(), nil)
 	incDur := time.Since(t1)
 	if err != nil {
 		t.Fatalf("scale incremental derivation failed after %v: %v", incDur, err)
@@ -187,7 +187,7 @@ func TestMaterialWantedCacheLargeClusterScale(t *testing.T) {
 		t.Fatalf("scale incremental wanted items = %d, want %d", len(w2.Items), wantCount+5)
 	}
 	t2Sweep := time.Now()
-	removed, err := comp.sweepMaterials(ctx, st, root, w2, time.Now(), nil)
+	removed, err := comp.SweepMaterials(ctx, st.MaterialRepo(), root, w2, time.Now(), nil)
 	sweepDur := time.Since(t2Sweep)
 	if err != nil || len(removed) != 1 {
 		t.Fatalf("second scale sweep: removed=%v err=%v", removed, err)
@@ -195,7 +195,7 @@ func TestMaterialWantedCacheLargeClusterScale(t *testing.T) {
 	if incDur > 2*time.Second || sweepDur > 2*time.Second {
 		t.Fatalf("scale incremental=%v sweep=%v, want both well under 2s", incDur, sweepDur)
 	}
-	stats := comp.wantedCache.snapshotStats()
+	stats := comp.WantedCache().SnapshotStats()
 	if stats.FullReads != 1 || stats.IncrementalReads != 1 || stats.DeltaChecks != 1 {
 		t.Fatalf("scale stats = %+v, want FullReads=1 IncrementalReads=1 DeltaChecks=1", stats)
 	}

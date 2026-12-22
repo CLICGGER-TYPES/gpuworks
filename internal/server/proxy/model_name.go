@@ -8,7 +8,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/engines"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 )
 
 // instanceModelName is the name the instance's engine answers under. It reads
@@ -20,7 +20,7 @@ import (
 // to its host source before the engine sees it, so an engine launched without
 // --served-model-name registers that host path as its name, whatever the
 // agent's version; hostEngineName applies the same rewrite.
-func instanceModelName(dep *store.Deployment, instance *store.Instance, hostProcess bool) string {
+func instanceModelName(dep *plane.Deployment, instance *plane.Instance, hostProcess bool) string {
 	return instanceLaunchFacts(dep, instance, hostProcess).name
 }
 
@@ -37,7 +37,7 @@ type launchFacts struct {
 
 // instanceLaunchFacts reads what routing needs from the instance's launch in
 // one decode of its desired state.
-func instanceLaunchFacts(dep *store.Deployment, instance *store.Instance, hostProcess bool) launchFacts {
+func instanceLaunchFacts(dep *plane.Deployment, instance *plane.Instance, hostProcess bool) launchFacts {
 	if dep.Engine != engines.SGLang && dep.Engine != engines.VLLM {
 		return launchFacts{}
 	}
@@ -56,11 +56,11 @@ func instanceLaunchFacts(dep *store.Deployment, instance *store.Instance, hostPr
 
 // instanceRunSlots is the instance's run slots alone (instanceLaunchFacts):
 // where its node runs does not change them.
-func instanceRunSlots(dep *store.Deployment, instance *store.Instance) int {
+func instanceRunSlots(dep *plane.Deployment, instance *plane.Instance) int {
 	return instanceLaunchFacts(dep, instance, false).slots
 }
 
-func launchModelName(dep *store.Deployment, desired proto.InstanceDesiredState, args, scriptArgs []string, hostProcess bool) string {
+func launchModelName(dep *plane.Deployment, desired proto.InstanceDesiredState, args, scriptArgs []string, hostProcess bool) string {
 	engineName := func(name string) string {
 		if hostProcess {
 			return hostEngineName(desired, name)

@@ -126,7 +126,7 @@ func newSlotsFixture(t *testing.T, count int, push bool, slots int) *fixture {
 		f.tr.set(uuid, Connection{SessionID: "old-" + uuid, Version: "old", Ready: true, Caps: caps})
 	}
 	f.cfg = Config{TargetVersion: "target", ArtifactDir: filepath.Join(t.TempDir(), "artifacts"), Transport: f.tr, Gateway: f.gw, ReadBinary: func(string) ([]byte, error) { return []byte("verified-agent-binary"), nil }, Now: func() time.Time { return f.now }, TransferTimeout: time.Minute, ConfirmTimeout: time.Minute, PollInterval: time.Millisecond, DrainTimeout: time.Minute, DrainPoll: time.Millisecond, Slots: slots}
-	f.s, err = New(st, f.cfg)
+	f.s, err = New(st.AgentUpgradeRepo(), f.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func newSlotsFixture(t *testing.T, count int, push bool, slots int) *fixture {
 // restart is a server that starts again on the fixture's store and leads:
 // New, then the recovery Run does as it starts.
 func (f *fixture) restart(cfg Config) (*Service, error) {
-	s, err := New(f.st, cfg)
+	s, err := New(f.st.AgentUpgradeRepo(), cfg)
 	if err != nil {
 		return nil, err
 	}

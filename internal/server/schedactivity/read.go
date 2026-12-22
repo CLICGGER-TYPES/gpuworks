@@ -3,7 +3,7 @@ package schedactivity
 import (
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/schedactivity/activitymodel"
 )
 
 // Reading the memory. A range is of minutes: a minute is in [fromMS, toMS)
@@ -43,12 +43,12 @@ func (t *Tracker) AddReasons(fromMS, toMS, alignMS, stepMS int64, out [][]int64)
 }
 
 // AddCards adds each card's switches over [fromMS, toMS) into out.
-func (t *Tracker) AddCards(fromMS, toMS int64, out map[store.EventCard]int64) {
+func (t *Tracker) AddCards(fromMS, toMS int64, out map[activitymodel.EventCard]int64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.minutesOf(fromMS, toMS, func(_ int64, b *bucket) {
 		for _, c := range b.cards {
-			out[store.EventCard{NodeUUID: t.nodeNames[c.node], GPU: int(c.gpu)}]++
+			out[activitymodel.EventCard{NodeUUID: t.nodeNames[c.node], GPU: int(c.gpu)}]++
 		}
 	})
 }
@@ -58,11 +58,11 @@ func (t *Tracker) AddCards(fromMS, toMS int64, out map[store.EventCard]int64) {
 // was awake and the span its instances held cards in. want, when not nil,
 // limits it to some deployments. A deployment with nothing in the range is
 // absent.
-func (t *Tracker) Deployments(from, to time.Time, want map[uint]bool) map[uint]store.DeploymentActivity {
+func (t *Tracker) Deployments(from, to time.Time, want map[uint]bool) map[uint]activitymodel.DeploymentActivity {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	fromMS, toMS := from.UnixMilli(), to.UnixMilli()
-	out := map[uint]store.DeploymentActivity{}
+	out := map[uint]activitymodel.DeploymentActivity{}
 	t.minutesOf(fromMS-fromMS%minuteMS, toMS, func(_ int64, b *bucket) {
 		for _, h := range b.deps {
 			id := uint(h.dep)
@@ -94,7 +94,7 @@ func (t *Tracker) Deployments(from, to time.Time, want map[uint]bool) map[uint]s
 }
 
 // add counts the hit into c.
-func (h depHit) add(c store.ResidencySwitches) store.ResidencySwitches {
+func (h depHit) add(c activitymodel.ResidencySwitches) activitymodel.ResidencySwitches {
 	switch h.kind {
 	case hitYielded:
 		c.Yielded++
@@ -111,10 +111,10 @@ func (h depHit) add(c store.ResidencySwitches) store.ResidencySwitches {
 // UUID): those of events whose cards are on one of them, an event counted
 // once however many of them it concerns. want, when not nil, limits it to
 // some deployments. A deployment with none is absent.
-func (t *Tracker) DeploymentsOnNodes(nodes []string, from, to time.Time, want map[uint]bool) map[uint]store.ResidencySwitches {
+func (t *Tracker) DeploymentsOnNodes(nodes []string, from, to time.Time, want map[uint]bool) map[uint]activitymodel.ResidencySwitches {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := map[uint]store.ResidencySwitches{}
+	out := map[uint]activitymodel.ResidencySwitches{}
 	on := map[uint32]bool{}
 	for _, uuid := range nodes {
 		if id, ok := t.nodes[uuid]; ok {

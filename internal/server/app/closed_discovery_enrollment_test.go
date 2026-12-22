@@ -300,7 +300,7 @@ func TestClosedDiscoveryEnrollmentWithdrawalJoinsActualHandler(t *testing.T) {
 	withdrawn := make(chan error, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	go func() { withdrawn <- server.materialRequests.withdraw(ctx) }()
+	go func() { withdrawn <- server.materialRequests.Withdraw(ctx) }()
 	select {
 	case <-canceled:
 	case <-time.After(time.Second):

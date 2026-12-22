@@ -4,137 +4,36 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"time"
 
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/cluster"
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // ClusterMembershipGrant separates the members authorized to hold or answer
 // for cluster operations from the complete Raft configuration that forms the
 // material-majority denominator (ADR 0137 decisions 19 & 21).
-type ClusterMembershipGrant struct {
-	authorized []ClusterTransportMember
-	counted    []cluster.Member
-}
+type ClusterMembershipGrant = materialmodel.ClusterMembershipGrant
 
 // NewClusterMembershipGrant constructs a ClusterMembershipGrant from an
 // authorized bound member list and the complete live Raft configuration.
 func NewClusterMembershipGrant(authorized []ClusterTransportMember, counted []cluster.Member) ClusterMembershipGrant {
-	return ClusterMembershipGrant{
-		authorized: slices.Clone(authorized),
-		counted:    slices.Clone(counted),
-	}
-}
-
-// Authorized returns the bound active members whose keys are authorized.
-func (g ClusterMembershipGrant) Authorized() []ClusterTransportMember {
-	return slices.Clone(g.authorized)
-}
-
-// Counted returns the entire live Raft configuration observed at grant time,
-// including unbound members and revoked-admission members still in Raft.
-func (g ClusterMembershipGrant) Counted() []cluster.Member {
-	return slices.Clone(g.counted)
-}
-
-// Equal reports whether two grants observed the same authorized members and
-// the same live Raft configuration (including roles).
-func (g ClusterMembershipGrant) Equal(other ClusterMembershipGrant) bool {
-	return slices.Equal(g.authorized, other.authorized) && slices.Equal(g.counted, other.counted)
-}
-
-// MaterialCountingGate applies the Decision 21 counting gate before a member
-// decides whether peer replication or verification is needed.
-//   - singleMember=true, err=nil when Counted() has fewer than 2 members
-//     (single-member cluster: preserve single-member behavior).
-//   - err=*MaterialPeersUnboundError when Counted() has >= 2 members yet
-//     Authorized() has < 2 (no peers are bound — never treat as single-member).
-//   - singleMember=false, err=nil when peers exist and at least one peer is bound.
-func (g ClusterMembershipGrant) MaterialCountingGate() (singleMember bool, err error) {
-	if len(g.counted) < 2 {
-		return true, nil
-	}
-	if len(g.authorized) < 2 {
-		return false, &MaterialPeersUnboundError{
-			Configured: len(g.counted),
-			Bound:      len(g.authorized),
-		}
-	}
-	return false, nil
+	return materialmodel.NewClusterMembershipGrant(authorized, counted)
 }
 
 // MaterialPeersUnboundError is returned by the material counting gates when
 // Counted() has other members beside self, yet Authorized() has only self
 // (so none of the peers are bound — ADR 0137 decision 21).
-type MaterialPeersUnboundError struct {
-	Configured int
-	Bound      int
-}
-
-func (e *MaterialPeersUnboundError) Error() string {
-	return fmt.Sprintf("material peers unbound: %d configured members, only %d bound", e.Configured, e.Bound)
-}
-
-// ProductError returns the structured product error MATERIAL_PEERS_UNBOUND.
-func (e *MaterialPeersUnboundError) ProductError() *messages.ProductError {
-	return messages.NewProductError(messages.ErrorMaterialPeersUnbound, e.Error(), map[string]any{
-		"configured": e.Configured,
-		"bound":      e.Bound,
-	})
-}
+type MaterialPeersUnboundError = materialmodel.MaterialPeersUnboundError
 
 // MaterialMajority returns the authorized peers to ask and the number of
 // peer confirmations required for a material majority (ADR 0137 decision 21).
-//
-// The denominator always comes from grant.Counted() (the full Raft
-// configuration). Only members in grant.Authorized() are returned as peers
-// eligible to hold or answer:
-//   - When V >= 3 (voters in Counted()), only voters count: a voter self needs
-//     V/2 other voters; a non-voter self needs V/2+1 voters (self does not
-//     count).
-//   - When V < 3, all members in Counted() count (N/2, never 0).
 func MaterialMajority(grant ClusterMembershipGrant, self uint64) (peers []ClusterTransportMember, required int) {
-	counted := grant.counted
-	voters := 0
-	selfIsVoter := false
-	for _, m := range counted {
-		if m.Role == "voter" {
-			voters++
-			if m.ID == self {
-				selfIsVoter = true
-			}
-		}
-	}
-	if voters >= 3 {
-		peers = make([]ClusterTransportMember, 0, len(grant.authorized))
-		for _, m := range grant.authorized {
-			if m.ID != self && m.Role == "voter" {
-				peers = append(peers, m)
-			}
-		}
-		if selfIsVoter {
-			required = voters / 2
-		} else {
-			required = voters/2 + 1
-		}
-		return peers, required
-	}
-	peers = make([]ClusterTransportMember, 0, len(grant.authorized))
-	for _, m := range grant.authorized {
-		if m.ID != self {
-			peers = append(peers, m)
-		}
-	}
-	required = len(counted) / 2
-	if required < 1 {
-		required = 1
-	}
-	return peers, required
+	return materialmodel.MaterialMajority(grant, self)
 }
 
 // UnboundClusterMember describes one Raft member that could not be bound to

@@ -38,7 +38,7 @@ func TestNodeStoreNodeWithGPUsExcludesUnownedCards(t *testing.T) {
 		}
 	}
 
-	got, err := NewNodeStore(st).NodeWithGPUs(node.UUID)
+	got, err := NewNodeStore(st.CloudDriverRepo()).NodeWithGPUs(node.UUID)
 	if err != nil {
 		t.Fatalf("NodeWithGPUs: %v", err)
 	}

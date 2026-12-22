@@ -39,7 +39,7 @@ func TestLeaderMaterialProofSurvivesOneKilledFollower(t *testing.T) {
 
 	// Prove on the leader first while all three members are alive.
 	proveLeader := func(pctx context.Context) (bool, error) {
-		return checkJoinedStoreMaterialReadiness(pctx, f.stores[leaderIdx], f.bundles[leaderIdx], f.databases[leaderIdx].ID, Config{DataDir: filepath.Dir(f.receivers[leaderIdx].root)})
+		return checkJoinedStoreMaterialReadiness(pctx, f.stores[leaderIdx], f.bundles[leaderIdx], f.databases[leaderIdx].ID, Config{DataDir: filepath.Dir(f.receivers[leaderIdx].Root())})
 	}
 	if ready, err := proveLeader(ctx); !ready || err != nil {
 		t.Fatalf("initial leader proof: ready=%t err=%v", ready, err)
@@ -56,7 +56,7 @@ func TestLeaderMaterialProofSurvivesOneKilledFollower(t *testing.T) {
 	// Repeated renewals on the leader must keep succeeding well within the proof
 	// window with the remaining 2/3 majority, and leadership must not be lost.
 	for round := range 3 {
-		roundCtx, roundCancel := context.WithTimeout(ctx, timing.window())
+		roundCtx, roundCancel := context.WithTimeout(ctx, timing.Window())
 		started := time.Now()
 		ready, err := proveLeader(roundCtx)
 		took := time.Since(started)
@@ -64,8 +64,8 @@ func TestLeaderMaterialProofSurvivesOneKilledFollower(t *testing.T) {
 		if !ready || err != nil {
 			t.Fatalf("leader proof round %d after follower loss failed in %s: ready=%t err=%v", round+1, took, ready, err)
 		}
-		if took > timing.window()/2 {
-			t.Fatalf("leader proof round %d took %s (window=%s), stalled by dead follower", round+1, took, timing.window())
+		if took > timing.Window()/2 {
+			t.Fatalf("leader proof round %d took %s (window=%s), stalled by dead follower", round+1, took, timing.Window())
 		}
 	}
 

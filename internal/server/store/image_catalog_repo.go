@@ -94,7 +94,20 @@ func (r *ImageCatalogRepo) UpsertImage(in *catalogmodel.Image) error {
 	if r == nil || r.st == nil {
 		return errNilImageCatalogStore
 	}
-	row := &Image{
+	_, err := r.st.UpsertImage(imageFromCatalogModel(in))
+	return mapCatalogStoreErr(err)
+}
+
+func (r *ImageCatalogRepo) UpsertLegacyCatalogImage(in *catalogmodel.Image) error {
+	if r == nil || r.st == nil {
+		return errNilImageCatalogStore
+	}
+	_, err := r.st.UpsertLegacyCatalogImage(imageFromCatalogModel(in))
+	return mapCatalogStoreErr(err)
+}
+
+func imageFromCatalogModel(in *catalogmodel.Image) *Image {
+	return &Image{
 		SeriesID:          in.SeriesID,
 		Name:              in.Name,
 		Purpose:           in.Purpose,
@@ -110,6 +123,7 @@ func (r *ImageCatalogRepo) UpsertImage(in *catalogmodel.Image) error {
 		AutoSelect:        in.AutoSelect,
 		RollingTag:        in.RollingTag,
 		SizeBytes:         in.SizeBytes,
+		DownloadBytes:     in.DownloadBytes,
 		Deprecated:        in.Deprecated,
 		DeprecatedSince:   in.DeprecatedSince,
 		Notes:             in.Notes,
@@ -124,8 +138,6 @@ func (r *ImageCatalogRepo) UpsertImage(in *catalogmodel.Image) error {
 		KVNeedsHMAOff:     in.KVNeedsHMAOff,
 		KVDiskMinKernel:   in.KVDiskMinKernel,
 	}
-	_, err := r.st.UpsertImage(row)
-	return mapCatalogStoreErr(err)
 }
 
 func (r *ImageCatalogRepo) ReconcileMissingOfficialImages(seen map[string]struct{}, since string) (int, int, error) {
@@ -175,6 +187,7 @@ func imageToCatalogModel(r *Image) catalogmodel.Image {
 		AutoSelect:        r.AutoSelect,
 		RollingTag:        r.RollingTag,
 		SizeBytes:         r.SizeBytes,
+		DownloadBytes:     r.DownloadBytes,
 		Deprecated:        r.Deprecated,
 		DeprecatedSince:   r.DeprecatedSince,
 		Notes:             r.Notes,

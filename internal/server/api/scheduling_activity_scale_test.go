@@ -167,8 +167,8 @@ func TestSchedulingActivityAtFleetScale(t *testing.T) {
 	t.Logf("seeded %d raw events (25 h) and %d hour rows (6 days) in %v", raw, rollups, time.Since(seedStarted).Round(time.Millisecond))
 
 	retention := store.DefaultDataRetention(72*time.Hour, "UTC")
-	svc := &schedactivity.Service{Tracker: schedactivity.NewTracker(), Store: st,
-		Retention: func() store.DataRetention { return retention }, Now: func() time.Time { return end }}
+	svc := &schedactivity.Service{Tracker: schedactivity.NewTracker(), Store: st.SchedActivityRepo(),
+		Retention: func() schedactivity.Retention { return retention.SchedActivity() }, Now: func() time.Time { return end }}
 	replayBudget, uncachedBudget, cachedBudget := 60*time.Second, 2*time.Second, 200*time.Millisecond
 	if raceEnabled {
 		replayBudget, uncachedBudget, cachedBudget = 10*time.Minute, 20*time.Second, 2*time.Second

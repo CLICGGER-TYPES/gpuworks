@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"io/fs"
 	"os"
@@ -99,10 +100,10 @@ func clusterBackupPrepareDataMaterials(
 	}
 	defer func() { _ = dataRoot.Close() }()
 
-	var wanted materialWanted
+	var wanted materials.Wanted
 	if err := st.WithMaterialReadTx(ctx, func(tx *store.MaterialReadTx) error {
 		var deriveErr error
-		wanted, deriveErr = materialWantedAt(ctx, tx)
+		wanted, deriveErr = materials.WantedAt(ctx, store.WrapMaterialReadTx(tx))
 		return deriveErr
 	}); err != nil {
 		return plan, err
@@ -121,8 +122,8 @@ func clusterBackupPrepareDataMaterials(
 	defer cancelFetch()
 
 	fetchedRoot := filepath.Join(scratch, "fetched")
-	var fetchedReceiver *materialReceiver
-	ensureReceiver := func() (*materialReceiver, error) {
+	var fetchedReceiver *materials.Receiver
+	ensureReceiver := func() (*materials.Receiver, error) {
 		if fetchedReceiver != nil {
 			return fetchedReceiver, nil
 		}
@@ -130,7 +131,7 @@ func clusterBackupPrepareDataMaterials(
 		if err := os.MkdirAll(replicaRoot, 0o700); err != nil {
 			return nil, err
 		}
-		rec, err := newMaterialReceiverWithID(replicaRoot, selfID)
+		rec, err := materials.NewReceiverWithID(replicaRoot, selfID)
 		if err != nil {
 			return nil, err
 		}
@@ -166,7 +167,7 @@ func clusterBackupPrepareDataMaterials(
 				if mkErr := os.MkdirAll(fetchedRoot, 0o700); mkErr != nil {
 					return plan, mkErr
 				}
-				fetchErr := fetchMaterialPackageFrom(fetchCtx, fetchedRoot, bundle, selfID, remotePeers, item.Key)
+				fetchErr := materials.FetchPackageFrom(fetchCtx, fetchedRoot, bundle.materialBundle(), selfID, remotePeers, item.Key)
 				if err := ctx.Err(); err != nil {
 					return plan, err
 				}
@@ -184,7 +185,7 @@ func clusterBackupPrepareDataMaterials(
 			continue
 		}
 
-		if !validMaterialDigest(item.Key) {
+		if !materials.ValidDigest(item.Key) {
 			if err := ctx.Err(); err != nil {
 				return plan, err
 			}
@@ -222,7 +223,7 @@ func clusterBackupPrepareDataMaterials(
 				return plan, err
 			}
 			if fetchErr == nil {
-				fetchedPath := filepath.Join(rec.root, item.Key[:2], item.Key)
+				fetchedPath := filepath.Join(rec.Root(), item.Key[:2], item.Key)
 				plan.fetched[archiveName] = fetchedPath
 				plan.fetched["data/"+replicaRel] = fetchedPath
 				continue
@@ -317,24 +318,24 @@ func clusterBackupFetchSingleFile(
 	bundle *enrollmentBundle,
 	selfID uint64,
 	remotePeers []store.ClusterTransportMember,
-	rec *materialReceiver,
+	rec *materials.Receiver,
 	item materialsync.Item,
 ) error {
 	ordered := clusterBackupOrderPeers(ctx, st, remotePeers, item.Key)
 	limit := item.Bytes
 	if limit <= 0 {
-		limit = maxMaterialReplicaBytes
+		limit = materials.MaxReplicaBytes
 	}
-	return askMembersInTurn(ctx, selfID, ordered, func(reqCtx context.Context, member store.ClusterTransportMember) (materialHolderAnswer, error) {
-		return askMaterialHolder(reqCtx, bundle, member, materialReplicaPath, item.Key, limit, func(body io.Reader, length int64) error {
+	return materials.AskMembersInTurn(ctx, selfID, ordered, func(reqCtx context.Context, member store.ClusterTransportMember) (materials.HolderAnswer, error) {
+		return materials.AskHolder(reqCtx, bundle.materialBundle(), member, materials.ReplicaPath, item.Key, limit, func(body io.Reader, length int64) error {
 			if item.Bytes > 0 && length >= 0 && length != item.Bytes {
 				return errors.New("the member answered with other bytes")
 			}
-			receipt, err := rec.receive(reqCtx, item.Key, io.LimitReader(body, limit+1))
+			written, err := rec.Receive(reqCtx, item.Key, io.LimitReader(body, limit+1))
 			if err != nil {
 				return err
 			}
-			if receipt.Bytes > limit || (item.Bytes > 0 && receipt.Bytes != item.Bytes) {
+			if written > limit || (item.Bytes > 0 && written != item.Bytes) {
 				return errors.New("the member answered with other bytes")
 			}
 			return nil
@@ -371,15 +372,15 @@ func clusterBackupOrderPeers(ctx context.Context, st *store.Store, remotePeers [
 }
 
 func clusterBackupHasValidPackage(ctx context.Context, dataRoot *os.Root, digest string) bool {
-	if !validMaterialDigest(digest) {
+	if !materials.ValidDigest(digest) {
 		return false
 	}
-	catalog, err := openPlainMaterialDirectory(dataRoot, "catalog-packages")
+	catalog, err := materials.OpenPlainDirectory(dataRoot, "catalog-packages")
 	if err != nil {
 		return false
 	}
 	defer func() { _ = catalog.Close() }()
-	installed, err := openPlainMaterialDirectory(catalog, digest)
+	installed, err := materials.OpenPlainDirectory(catalog, digest)
 	if err != nil {
 		return false
 	}
@@ -389,7 +390,7 @@ func clusterBackupHasValidPackage(ctx context.Context, dataRoot *os.Root, digest
 }
 
 func clusterBackupHasValidFile(ctx context.Context, dataRoot *os.Root, rel, wantDigest string, wantBytes int64) bool {
-	if !validMaterialDigest(wantDigest) || rel == "" || rel == "." {
+	if !materials.ValidDigest(wantDigest) || rel == "" || rel == "." {
 		return false
 	}
 	info, err := dataRoot.Lstat(rel)

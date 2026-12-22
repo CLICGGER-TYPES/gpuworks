@@ -13,8 +13,30 @@ import (
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+// Node is the hardware and partition report facts a node supplies to capability
+// derivation, decoupled from store entities so partitioncap stays a pure leaf.
+type Node struct {
+	Name                    string
+	UUID                    string
+	GPUVendor               string
+	Arch                    string
+	Framework               string
+	FrameworkVersion        string
+	RuntimeDriver           string
+	PartitionAssets         string
+	PartitionProbes         string
+	PartitionSafetyProtocol int
+	OwnedGPUs               []GPU
+}
+
+// GPU is one physical card's facts used by capability derivation.
+type GPU struct {
+	Index  int
+	Vendor string
+	ArchID string
+}
 
 const (
 	StatusReady       = "ready"
@@ -70,7 +92,7 @@ func fallback(code string, params proto.PartitionReasonParams) string {
 // the scheduler's node snapshot and the GPU inventory walk every card of every
 // node.
 type Reports struct {
-	node          *store.Node
+	node          *Node
 	assets        map[string][]proto.AssetReport
 	assetsPresent bool
 	probes        map[probeKey]proto.PartitionProbeResult
@@ -79,7 +101,7 @@ type Reports struct {
 }
 
 // Decode reads node's partition reports once.
-func Decode(node *store.Node) Reports {
+func Decode(node *Node) Reports {
 	if node == nil {
 		return Reports{}
 	}
@@ -89,12 +111,12 @@ func Decode(node *store.Node) Reports {
 	return r
 }
 
-func ForGPU(node *store.Node, gpu *store.GPU) []proto.PartitionCapability {
+func ForGPU(node *Node, gpu *GPU) []proto.PartitionCapability {
 	return Decode(node).ForGPU(gpu)
 }
 
 // ForGPU derives the capabilities of one of the node's cards.
-func (r Reports) ForGPU(gpu *store.GPU) []proto.PartitionCapability {
+func (r Reports) ForGPU(gpu *GPU) []proto.PartitionCapability {
 	node := r.node
 	if node == nil || gpu == nil {
 		return nil
@@ -186,7 +208,7 @@ func (r Reports) ForGPU(gpu *store.GPU) []proto.PartitionCapability {
 	return out
 }
 
-func compatibilityNotes(backend accelerator.Backend, node *store.Node, gpu *store.GPU) []string {
+func compatibilityNotes(backend accelerator.Backend, node *Node, gpu *GPU) []string {
 	profile, profileWarning := accelerator.ProfileCompatibility(backend.ID(), node.Framework, node.FrameworkVersion, node.Arch)
 	var notes []string
 	if profileWarning != "" {
@@ -207,13 +229,13 @@ func compatibilityNotes(backend accelerator.Backend, node *store.Node, gpu *stor
 	return notes
 }
 
-func ForNode(node *store.Node) []proto.PartitionCapability {
+func ForNode(node *Node) []proto.PartitionCapability {
 	if node == nil {
 		return nil
 	}
 	byKey := map[string]proto.PartitionCapability{}
 	reports := Decode(node)
-	owned := node.OwnedGPUs()
+	owned := node.OwnedGPUs
 	for i := range owned {
 		for _, capability := range reports.ForGPU(&owned[i]) {
 			key := capabilityKey(capability)
@@ -232,7 +254,7 @@ func ForNode(node *store.Node) []proto.PartitionCapability {
 // this node: a ready one, the node's own accelerator vendor before NVIDIA's
 // (the order the deploy form shows them in). ok is false when no backend on the
 // node is ready.
-func Preferred(node *store.Node) (proto.PartitionCapability, bool) {
+func Preferred(node *Node) (proto.PartitionCapability, bool) {
 	if node == nil {
 		return proto.PartitionCapability{}, false
 	}
@@ -261,7 +283,7 @@ func Preferred(node *store.Node) (proto.PartitionCapability, bool) {
 	return *fallback, true
 }
 
-func ReadyBackendIDs(node *store.Node) []string {
+func ReadyBackendIDs(node *Node) []string {
 	seen := map[string]bool{}
 	for _, capability := range ForNode(node) {
 		if capability.Status == StatusReady {
@@ -380,7 +402,7 @@ func missingAssets(required []string, reports []proto.AssetReport) []string {
 // ValidateReady refuses a deployment that asks node for backendID unless
 // the backend is ready there. The refusal is a ProductError whose code is
 // the capability's reason code.
-func ValidateReady(node *store.Node, backendID string) error {
+func ValidateReady(node *Node, backendID string) error {
 	backend, ok := accelerator.Lookup(backendID)
 	if !ok {
 		return messages.NewProductError(messages.ErrorPartitionBackendUnknown, fmt.Sprintf("unknown partition backend %q", backendID),
@@ -427,7 +449,7 @@ func ReasonParams(capability proto.PartitionCapability, node string) map[string]
 	return params
 }
 
-func nodeName(node *store.Node) string {
+func nodeName(node *Node) string {
 	if node == nil {
 		return ""
 	}
