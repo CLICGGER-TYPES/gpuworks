@@ -58,7 +58,7 @@ RUN set -eux; \
     test -d "${ROCBLAS_TENSILE_LIBPATH}"; test -d "${HIPBLASLT_TENSILE_LIBPATH}"; \
     ! ldd /usr/local/bin/llama-server | grep 'not found'; \
     llama-server --version 2>&1 | tee /tmp/version; \
-    grep -q "version: ${ENGINE_VERSION#b} " /tmp/version; rm /tmp/version; \
+    grep -q "(build ${ENGINE_VERSION#b}," /tmp/version; rm /tmp/version; \
     ENGINE=llama.cpp python3 /opt/gpuworks/rocm/write_manifest.py
 ENTRYPOINT ["llama-server"]
 CMD []
