@@ -905,6 +905,8 @@
     "COMPUTE_NETWORK_MISMATCH": "Node “{{node}}” is on compute network {{network}}, but node “{{other}}” is on {{expected}}, and the management network may not carry compute traffic for both.",
     "COMPUTE_NETWORK_RUNTIME": "Node “{{node}}” uses {{runtime}}, which cannot expose the RDMA devices compute network {{network}} needs.",
     "COMPUTE_NETWORK_ACCELERATOR_REQUIRED": "For {{node}}, replace “{{network}}”: create and attach a network of type $t(networks:typeGroup.accelerator).",
+    "COMPUTE_NETWORK_CARD_UNAVAILABLE": "Card “{{card}}” on node “{{node}}” is unavailable on network “{{network}}”. Check the card selection and direct links.",
+    "COMPUTE_NETWORK_CARD_PAIR": "No matching direct endpoints for {{source}} and {{target}} on {{network}}. Check the fabric domain, ports and topology.",
     "COMPUTE_NETWORK_NO_CARDS": "Node “{{node}}” has no usable accelerator port on accelerator network “{{network}}” ($t(networks:typeGroup.accelerator)).",
     "PD_NETWORK_ACCELERATOR_REQUIRED": "PD mode {{mode}} moves KV on the accelerator cards' own ports, so a deployment across hosts needs an accelerator network ($t(networks:typeGroup.accelerator)); this group shares “{{network}}”.",
     "PD_CARD_NETWORK_BLOCKED": "The selected PD ports on {{network}} cannot reach each other: {{pairs}} (verified pairs: {{available}}; — means none). Select a reachable pair or run the card matrix test again.",

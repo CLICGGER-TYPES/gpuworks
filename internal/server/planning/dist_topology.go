@@ -32,6 +32,9 @@ type DistTopology struct {
 	// it; 0 with a NetworkName is the management network.
 	NetworkID   uint
 	NetworkName string
+	// PDCrossHost covers the entire PD placement. NNodes counts only the
+	// ranks of this unit, which may be one even when KV crosses hosts.
+	PDCrossHost bool
 	// Peers is every rank of the group (GroupPeers), which the launch writes
 	// to the rank's peers file; nil for a single rank. PlanLaunch drops it
 	// for an agent that does not write one (peersForAgent).

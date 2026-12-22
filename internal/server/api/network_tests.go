@@ -123,7 +123,7 @@ func (a *apiHandlers) planNetworkTest(w http.ResponseWriter, r *http.Request) (n
 	}
 	plan := networkTestPlan{state: st, networkID: tested.ID, kind: kind, pattern: pattern, scope: req.Scope, labelKey: labelKey, labelValue: labelValue, uuids: uuids}
 	if network.CardTest(kind) {
-		card, err := network.PlanCardTest(kind, pattern, st.networkRails(tested.ID, tested.Type, uuids))
+		card, err := network.PlanCardTest(kind, pattern, netplan.CardProtocol(tested.Type), st.networkRails(tested.ID, tested.Type, uuids))
 		var tooLong *network.CardTestTooLongError
 		if errors.As(err, &tooLong) {
 			writeProductError(w, http.StatusBadRequest, ErrorNetworkTestTooLong, err.Error(),

@@ -905,6 +905,8 @@
     "COMPUTE_NETWORK_MISMATCH": "节点“{{node}}”在参数网络 {{network}} 上，而节点“{{other}}”在 {{expected}} 上，且管理网不能同时为两者承担参数同步。",
     "COMPUTE_NETWORK_RUNTIME": "节点“{{node}}”使用 {{runtime}}，无法向容器暴露参数网络 {{network}} 需要的 RDMA 设备。",
     "COMPUTE_NETWORK_ACCELERATOR_REQUIRED": "节点“{{node}}”需要加速卡网络（$t(networks:typeGroup.accelerator)）；“{{network}}”不符合要求。请创建并加载相应网络。",
+    "COMPUTE_NETWORK_CARD_UNAVAILABLE": "节点“{{node}}”的加速卡“{{card}}”在网络“{{network}}”上不可用，请检查选卡和直连端口。",
+    "COMPUTE_NETWORK_CARD_PAIR": "网络“{{network}}”上 {{source}} 与 {{target}} 的直连端点不匹配，请检查通信域、端口和拓扑。",
     "COMPUTE_NETWORK_NO_CARDS": "节点“{{node}}”在加速器网络“{{network}}”（$t(networks:typeGroup.accelerator)）上没有可用的加速卡网口。",
     "PD_NETWORK_ACCELERATOR_REQUIRED": "PD 模式 {{mode}} 的 KV 走加速卡自带的网口，跨机部署需要加速器网络（$t(networks:typeGroup.accelerator)）；这组节点共用的是“{{network}}”。",
     "PD_CARD_NETWORK_BLOCKED": "网络 {{network}} 上所选 PD 卡口不互通：{{pairs}}（已验证卡对：{{available}}，— 表示暂无）。请改选互通卡对，或重新运行卡矩阵测试。",

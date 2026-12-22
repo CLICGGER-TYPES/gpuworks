@@ -11,7 +11,7 @@ After completing this guide, you can call the model through a single service nam
 - Select `sglang-nvidia-mooncake-rdma` for NVIDIA Mooncake RDMA. This mode supports only `docker` and `nerdctl`. Every node needs NVIDIA peer memory, a routable address and an HCA on the shared `host_rdma` compute network. Configure this unverified mode manually. Check Mooncake logs and the selected HCAs’ transmit and receive counters during validation.
 - PPU Mooncake modes: the nodes are on a host RDMA compute network and have `alixpu_peermem` loaded (see [PPU KV over RDMA](#ppu-经-rdma-传-kv)).
 - `sglang-hygon-mooncake-rdma`: the nodes of P and D share one host RDMA compute network (even on a single node).
-- In the NVIDIA and Hygon modes, KV travels over the compute network when P and D are on different machines; RDMA or Ethernet can be used. In Ascend mode, cross-machine deployments require a shared Accelerator RDMA or Accelerator HCCS network, and the NPUs hosting prefill and decode must be mutually reachable over that accelerator network. For configuration and validation, see [Configure Node Networks](configure-networks.md).
+- In the NVIDIA and Hygon modes, KV travels over the compute network when P and D are on different machines; RDMA or Ethernet can be used. In Ascend mode, cross-machine deployments require a shared Accelerator RDMA, HCCS or UB network, and the NPUs hosting prefill and decode must be mutually reachable over that accelerator network. For configuration and validation, see [Configure Node Networks](configure-networks.md).
 
 PD disaggregation splits inference for one model into two instance groups: prefill instances process only the prompt, and decode instances retrieve their KV and then generate tokens one by one. Externally, it remains
 one deployment with one service name. Send requests to `/v1` as usual; the gateway coordinates the two instance groups. For the design and tradeoffs, see
@@ -84,11 +84,13 @@ sequenceDiagram
    A template can declare the PD layout: when you select such a template, the form switches to **PD disaggregation**, selects the template's mode, and fills in each role's TP and PP and the instance rows.
    Where an instance spans several nodes, the rows use manual placement with empty follower slots, and you only pick the nodes; when the template ships its own launch command, the command editor is already filled in (manual mode, still editable). For how to write it, see [Inference Catalog Syntax · PD Layout and Manual Command](../reference/inference-catalog-spec.md#pd-版式与手工命令).
 
-5. In Ascend mode, KV uses the selected accelerator network: 910B/910 uses the NPUs' built-in RoCE ports, while A3/910C LingQu uses HCCS. For cross-machine deployment, these nodes must share an Accelerator RDMA or Accelerator HCCS network (see
+5. In Ascend mode, KV uses the selected accelerator network: 910B/910 uses the NPUs' built-in RoCE ports, A3/910C LingQu uses HCCS, and direct 1DMESH links within one SuperPod can use UB. For cross-machine deployment, these nodes must share an Accelerator RDMA, HCCS or UB network (see
    [Configure Node Networks](configure-networks.md)); otherwise, the deployment is rejected. The NPUs hosting prefill and decode must also be mutually reachable over that network. Use
    `hccn_tool -i <card-index> -ping -g address <peer-ip>` for RoCE or
    `hccn_tool -i <card-index> -hccs_ping -g address <peer-ip>` for HCCS. Use
    `hccn_tool -i <card-index> -lldp -g` to inspect the peer of a RoCE port.
+
+   Cross-host UB preflight matches direct endpoints for communicating card pairs. Every pinned card must belong to the selected network. Automatic placement also checks all candidate cards. P/D on a single host requires no cross-host UB links.
 
    If two machines are directly connected by card number without a switch, P and D must select matching card numbers that are actually connected.
    Run **Card reachability · full card matrix** under the network's **Internal test** to check cabling.
@@ -355,11 +357,11 @@ By default, evaluations measure end-to-end performance through the gateway. If y
   if a container exits or disappears, it is treated as failed and the controller recreates it according to the retry policy. Use **Retry** when the retry limit is reached.
   This check is not continuous HTTP health probing. If the container is still running but the engine does not respond, check logs and request errors, then restart or replace the instance through role adjustment if necessary.
 
-<!-- translation-source-sha256: f5a14afc048c174fb28743211fd9649e8a7b22d29b42daf3a0ae840152b5c2f8 # PD Disaggregation Deployment -->
+<!-- translation-source-sha256: f0d8ba51d3e96ddb7d7c08fb9aa5043b8062082d8681cbfee0b1e78e581cffaf # PD Disaggregation Deployment -->
 
 <!-- translation-source-sha256: b03f6bf81f3808d8b6642103e3de00052f5b11e134fe8f1626afd3e7717d98fd ## When to Use It -->
 
-<!-- translation-source-sha256: affae1bb17b6c2f8f829a7d6991eda4e0415b16d4de8f53df6bbe2e37e1c6a04 ## Deploy -->
+<!-- translation-source-sha256: 0b09c6810f9d298cf0b6e059b7a45517d83eb76a72731f467d06bc2d0d7d19b1 ## Deploy -->
 
 <!-- translation-source-sha256: 798ccc979da3cc5e1f1b7a33c3ddce7c5ab86819a1df2b1388d9d05ae9e66f3a ### Kernels that hang UCX -->
 

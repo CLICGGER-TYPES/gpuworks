@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
 	"regexp"
 	"sort"
@@ -34,6 +35,21 @@ var (
 	_ AcceleratorPortProtocolPinger = (*AscendProber)(nil)
 )
 
+// All callers serialize commands on a card. Remember an explicit rejection
+// of the legacy syntax only for the lifetime of the installed executable.
+type ascendCard struct {
+	sync.Mutex
+	tool           os.FileInfo
+	legacyRejected bool
+}
+
+func (c *ascendCard) updateTool(tool os.FileInfo) {
+	if c.tool != nil && (tool == nil || !os.SameFile(c.tool, tool) || c.tool.Size() != tool.Size() || !c.tool.ModTime().Equal(tool.ModTime())) {
+		c.legacyRejected = false
+	}
+	c.tool = tool
+}
+
 // ascendCardPorts is what the prober keeps about the cards' ports: the last
 // inventory it read, and one lock per card for the vendor tool.
 type ascendCardPorts struct {
@@ -45,11 +61,11 @@ type ascendCardPorts struct {
 	// the card answering "Command execute failed!" for a while (measured on
 	// 910B4), so every hccn_tool call on a card runs in turn, whoever asks.
 	cardMu sync.Mutex
-	cards  map[int]*sync.Mutex
+	cards  map[int]*ascendCard
 	// owned is the cards of the last inventory, nil until one was read. A
 	// ping checks a card against it without waiting for a refresh, which
 	// itself waits for the cards' locks.
-	owned map[int]bool
+	owned map[int]*proto.UBCard
 }
 
 // AcceleratorPorts implements AcceleratorPortProber: the accelerator ports
@@ -63,21 +79,25 @@ func (p *AscendProber) AcceleratorPorts(ctx context.Context) []proto.Accelerator
 		ttl = ascendPortsTTL
 	}
 	if !p.ports.at.IsZero() && time.Since(p.ports.at) < ttl {
-		return append([]proto.AcceleratorPort(nil), p.ports.ports...)
+		return clonePorts(p.ports.ports)
 	}
 	gpus, err := p.Probe(ctx)
 	if err != nil {
 		return nil
 	}
 	run := p.hccn
+	var tool os.FileInfo
 	if run == nil {
-		if _, err := lookCLI("hccn_tool"); err != nil {
+		path, err := lookCLI("hccn_tool")
+		if err != nil {
 			return nil
 		}
+		tool, _ = statTool(path)
 		run = runHCCN
 	}
-	// Cards are queried side by side, the three questions of one card in
+	// Cards are queried side by side, the queries for one card in
 	// turn: concurrent hccn_tool calls on one card are not reliable.
+	topology := p.readUBTopology()
 	found := make([]*proto.AcceleratorPort, len(gpus))
 	var wg sync.WaitGroup
 	for i, g := range gpus {
@@ -96,7 +116,8 @@ func (p *AscendProber) AcceleratorPorts(ctx context.Context) []proto.Accelerator
 			card := p.cardLock(g.Index)
 			card.Lock()
 			defer card.Unlock()
-			found[i] = ascendPort(ctx, run, g.Index)
+			card.updateTool(tool)
+			found[i] = card.probe(ctx, run, g.Index, topology)
 		}()
 	}
 	wg.Wait()
@@ -108,17 +129,17 @@ func (p *AscendProber) AcceleratorPorts(ctx context.Context) []proto.Accelerator
 	}
 	sort.Slice(ports, func(i, j int) bool { return ports[i].Index < ports[j].Index })
 	p.ports.ports, p.ports.at = ports, time.Now()
-	owned := map[int]bool{}
+	owned := map[int]*proto.UBCard{}
 	for _, port := range ports {
-		owned[port.Index] = true
+		owned[port.Index] = port.UB
 	}
 	p.ports.cardMu.Lock()
 	p.ports.owned = owned
 	p.ports.cardMu.Unlock()
-	return append([]proto.AcceleratorPort(nil), ports...)
+	return clonePorts(ports)
 }
 
-func ascendPort(ctx context.Context, run ascendCommandRunner, index int) *proto.AcceleratorPort {
+func legacyAscendPort(ctx context.Context, run ascendCommandRunner, index int, address string) *proto.AcceleratorPort {
 	ask := func(what string) string {
 		out, err := run(ctx, "-i", strconv.Itoa(index), what, "-g")
 		if err != nil {
@@ -127,7 +148,7 @@ func ascendPort(ctx context.Context, run ascendCommandRunner, index int) *proto.
 		return out
 	}
 	port := proto.AcceleratorPort{Name: accelerator.PortRailName(accelerator.VendorAscend, index), Index: index}
-	port.IP, port.Netmask = parseHCCNAddress(ask("-ip"))
+	port.IP, port.Netmask = parseHCCNAddress(address)
 	port.State = parseHCCNLink(ask("-link"))
 	vnic := ask("-vnic")
 	port.HCCSIP, port.HCCSNetmask = parseHCCNVNICAddress(vnic)
@@ -151,8 +172,10 @@ func runHCCN(ctx context.Context, args ...string) (string, error) {
 
 // hccnKey is the die a hccn_tool call addresses ("-i <die>").
 func hccnKey(args []string) string {
-	if len(args) >= 2 && args[0] == "-i" {
-		return "hccn_tool -i " + args[1]
+	for i, arg := range args {
+		if arg == "-i" && i+1 < len(args) {
+			return "hccn_tool -i " + args[i+1]
+		}
 	}
 	return "hccn_tool"
 }
@@ -217,23 +240,23 @@ func parseHCCNSpeed(out string) float64 {
 // PingAcceleratorPort implements AcceleratorPortPinger with the legacy RoCE
 // command "hccn_tool -i N -ping -g address IP".
 func (p *AscendProber) PingAcceleratorPort(ctx context.Context, card, target string, timeout time.Duration) (float64, error) {
-	return p.PingAcceleratorPortProtocol(ctx, card, target, proto.AcceleratorPingProtocolRoCE, timeout)
+	return p.PingAcceleratorPortProtocol(ctx, proto.AcceleratorPingProbe{Card: card, Target: target}, proto.AcceleratorPingProtocolRoCE, timeout)
 }
 
 // PingAcceleratorPortProtocol pings through the requested accelerator fabric.
-// RoCE uses hccn_tool -ping and HCCS uses hccn_tool -hccs_ping. Both commands
-// send three packets and
+// RoCE and HCCS use IPv4. A direct UB probe uses the two facing EIDs.
+// The classic tool sends three packets and
 // prints everything at once when done, about a second later; it has no
 // timeout of its own and never returns when the address does not answer, so
 // the limit is enforced here by ending the process.
-func (p *AscendProber) PingAcceleratorPortProtocol(ctx context.Context, card, target, protocol string, timeout time.Duration) (float64, error) {
-	index, ok := accelerator.PortRailIndex(accelerator.VendorAscend, card)
+func (p *AscendProber) PingAcceleratorPortProtocol(ctx context.Context, probe proto.AcceleratorPingProbe, protocol string, timeout time.Duration) (float64, error) {
+	index, ok := accelerator.PortRailIndex(accelerator.VendorAscend, probe.Card)
 	if !ok || !p.ownsCard(index) {
 		return 0, ErrAcceleratorNoCard
 	}
-	ip := net.ParseIP(target)
-	if ip == nil || ip.To4() == nil {
-		return 0, fmt.Errorf("ping target %q is not an IPv4 address", target)
+	args, err := p.pingArgs(index, probe, protocol)
+	if err != nil {
+		return 0, err
 	}
 	run := p.hccn
 	if run == nil {
@@ -247,11 +270,7 @@ func (p *AscendProber) PingAcceleratorPortProtocol(ctx context.Context, card, ta
 	defer lock.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	command := "-ping"
-	if protocol == proto.AcceleratorPingProtocolHCCS {
-		command = "-hccs_ping"
-	}
-	out, err := run(ctx, "-i", strconv.Itoa(index), command, "-g", "address", ip.String())
+	out, err := run(ctx, args...)
 	if rtt, ok := parseHCCNPing(out); ok {
 		return rtt, nil
 	}
@@ -267,22 +286,41 @@ func (p *AscendProber) PingAcceleratorPortProtocol(ctx context.Context, card, ta
 	return 0, errors.New("hccn_tool answered nothing")
 }
 
+func (p *AscendProber) pingArgs(index int, probe proto.AcceleratorPingProbe, protocol string) ([]string, error) {
+	if protocol == proto.AcceleratorPingProtocolUB {
+		p.ports.cardMu.Lock()
+		card := p.ports.owned[index]
+		p.ports.cardMu.Unlock()
+		return ubPingArgs(index, card, probe)
+	}
+	ip := net.ParseIP(probe.Target)
+	if ip == nil || ip.To4() == nil {
+		return nil, fmt.Errorf("ping target %q is not an IPv4 address", probe.Target)
+	}
+	command := "-ping"
+	if protocol == proto.AcceleratorPingProtocolHCCS {
+		command = "-hccs_ping"
+	}
+	return []string{"-i", strconv.Itoa(index), command, "-g", "address", ip.String()}, nil
+}
+
 // ownsCard checks a card against the last port inventory. Before any
 // inventory was read nothing is known, and the vendor tool is left to say.
 func (p *AscendProber) ownsCard(index int) bool {
 	p.ports.cardMu.Lock()
 	defer p.ports.cardMu.Unlock()
-	return p.ports.owned == nil || p.ports.owned[index]
+	_, ok := p.ports.owned[index]
+	return p.ports.owned == nil || ok
 }
 
-func (p *AscendProber) cardLock(index int) *sync.Mutex {
+func (p *AscendProber) cardLock(index int) *ascendCard {
 	p.ports.cardMu.Lock()
 	defer p.ports.cardMu.Unlock()
 	if p.ports.cards == nil {
-		p.ports.cards = map[int]*sync.Mutex{}
+		p.ports.cards = map[int]*ascendCard{}
 	}
 	if p.ports.cards[index] == nil {
-		p.ports.cards[index] = &sync.Mutex{}
+		p.ports.cards[index] = &ascendCard{}
 	}
 	return p.ports.cards[index]
 }
@@ -298,7 +336,7 @@ func runHCCNUnlimited(ctx context.Context, args ...string) (string, error) {
 
 var (
 	hccnPingSummaryRE = regexp.MustCompile(`(?m)^(\d+) packets transmitted, (\d+) received`)
-	hccnPingRecvRE    = regexp.MustCompile(`(?m)^recv seq=\d+,time=([0-9.]+)ms`)
+	hccnPingRecvRE    = regexp.MustCompile(`(?m)^recv seq[:=]\d+,time[:=]([0-9.]+)ms`)
 	hccsPingRecvRE    = regexp.MustCompile(`(?m)^recv seq\s+\d+,\s*time\s*=\s*([0-9.]+)us`)
 )
 
