@@ -81,11 +81,11 @@ var ascendVendor = vendorSpec{
 	// Every feature but CPU weight offload: vllm-ascend refuses
 	// --cpu-offload-gb when the weights load (GWKS-817, vllm-ascend in
 	// cann9.2-910b-vllm0.32.0rc1-r1).
-	supports:        []Feature{FeatureEngineSleep, FeatureMultiNode, FeaturePD, FeatureKVDiskTier, FeaturePipelineParallel, FeatureDataParallel, FeatureExternalKVCache},
-	partition:       ascendLogicalBackend{},
-	gpuPlugins:      map[string]string{RuntimeDocker: PluginAscendDockerRuntime},
-	assetBundles:    true,
-	ownCatalogImage: true,
+	supports:           []Feature{FeatureEngineSleep, FeatureMultiNode, FeaturePD, FeatureKVDiskTier, FeaturePipelineParallel, FeatureDataParallel, FeatureExternalKVCache},
+	partition:          ascendLogicalBackend{},
+	optionalGPUPlugins: map[string]string{RuntimeDocker: PluginAscendDockerRuntime},
+	assetBundles:       true,
+	ownCatalogImage:    true,
 
 	cardChecks:     true,
 	checks:         []string{CheckRuntime},

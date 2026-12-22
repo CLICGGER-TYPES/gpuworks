@@ -130,6 +130,12 @@ func nodeDTO(n *store.Node, includeToken bool, hold store.NodeHold) dto.Node {
 	}
 	d.RuntimeGPUBlocked = n.RuntimeGPUBlocked
 	d.RuntimeGPUPlugin = accelerator.RuntimeGPUPlugin(n.GPUVendor, n.RuntimeDriver)
+	if d.RuntimeGPUPlugin == "" && n.RuntimeGPUBlocked != "" {
+		// Rolling-upgrade compatibility: an older agent that still reports a
+		// missing-plugin block for a now-optional plugin still needs the
+		// plugin's display name populated in the cordon notice.
+		d.RuntimeGPUPlugin = accelerator.OptionalRuntimeGPUPlugin(n.GPUVendor, n.RuntimeDriver)
+	}
 	if n.RuntimeFallbackFrom != "" {
 		d.RuntimeFallbackFrom = n.RuntimeFallbackFrom
 		d.RuntimeFallbackReason = n.RuntimeFallbackReason
