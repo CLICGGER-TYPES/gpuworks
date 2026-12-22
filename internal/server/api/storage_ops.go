@@ -1,11 +1,9 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -23,123 +21,25 @@ import (
 // plane heartbeats on a shared storage, clearing node caches, and the per-node
 // disk usage view, plus the platform-wide storage settings.
 
+// probeStorage answers POST /storages/probe (deployment.StorageProber).
 func (a *apiHandlers) probeStorage(w http.ResponseWriter, r *http.Request) {
 	var req dto.StorageProbeRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	// Without a named node the probe runs on any online node: the form has
-	// not saved its targets yet. This trial does not establish access from
-	// any other node.
-	row := &store.Storage{Name: "probe", Type: strings.TrimSpace(req.Type), Path: strings.TrimSpace(req.Path),
-		Export: strings.TrimSpace(req.Export), MountOptions: strings.TrimSpace(req.MountOptions), AllNodes: true}
-	// A shared storage the form has not given a path yet is tried where a
-	// create would mount it.
-	if name := strings.TrimSpace(req.Name); row.Path == "" && proto.StorageShared(row.Type) && name != "" {
-		row.Path = store.DefaultMountPoint(name)
-	}
-	if err := validateStorage(row); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	if err := validateSubmittedMountOptions(row); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	if err := a.validateStoragePaths(row, nil); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	result, err := a.probeOnNode(r.Context(), req.NodeUUID, row, []store.StorageNode{{Existing: req.Existing}})
+	result, err := a.storageProber().Probe(r.Context(), req)
 	if err != nil {
-		writeErr(w, http.StatusConflict, err)
+		writeUseCaseErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
 }
 
-// probeOnNode runs storage.probe on the named node, or on the first online
-// node the storage would apply to.
-func (a *apiHandlers) probeOnNode(ctx context.Context, nodeUUID string, row *store.Storage, targets []store.StorageNode) (dto.StorageProbeResult, error) {
-	if a.d.CallNode == nil {
-		return dto.StorageProbeResult{}, productError(ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
-	}
-	node, err := a.probeNode(nodeUUID, row, targets)
-	if err != nil {
-		return dto.StorageProbeResult{}, err
-	}
-	existing := false
-	for _, target := range targets {
-		if target.NodeID == node.ID || target.NodeID == 0 {
-			existing = existing || target.Existing
-		}
-	}
-	params := proto.StorageProbeParams{Type: row.Type, Path: row.Path, Export: row.Export, MountOptions: row.MountOptions, Existing: existing}
-	callCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	raw, err := a.d.CallNode(callCtx, node.UUID, proto.RPCStorageProbe, params)
-	if err != nil {
-		return dto.StorageProbeResult{}, wrapProductError(ErrorStorageProbeFailed, "probe on "+nodeDisplayName(node)+" failed: "+err.Error(), map[string]any{"node": node.UUID}, err)
-	}
-	var result proto.StorageProbeResult
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return dto.StorageProbeResult{}, err
-	}
-	checkedAt := time.Now().UTC()
-	target := row.Path
-	// Only a new NFS mount probes the export; existing mounts and directory
-	// storage are checked through the configured node path.
-	if !existing && (row.Type == proto.StorageNFS || row.Type == proto.StorageNFSCache) {
-		target = row.Export
-	}
-	return dto.StorageProbeResult{
-		Target: target, CheckedAt: &checkedAt,
-		NodeUUID: node.UUID, NodeName: nodeDisplayName(node), OK: result.OK, Reason: result.Reason,
-		Message: result.Message, Output: result.Output, Version: result.Version, Options: result.Options,
-		Readable: result.Readable, Writable: result.Writable, TotalBytes: result.TotalBytes, AvailableBytes: result.AvailableBytes,
-	}, nil
-}
-
-func (a *apiHandlers) probeNode(nodeUUID string, row *store.Storage, targets []store.StorageNode) (*store.Node, error) {
-	if uuid := strings.TrimSpace(nodeUUID); uuid != "" {
-		node, err := a.d.Store.NodeByUUID(uuid)
-		if err != nil {
-			return nil, err
-		}
-		if a.d.Online != nil && !a.d.Online(node.UUID) {
-			if a.nodeSessionReconnecting(node.UUID) {
-				return nil, messages.NodeSessionReconnectingRefusal(node.UUID)
-			}
-			return nil, productError(ErrorStorageProbeFailed, "the probe node is offline", map[string]any{"node": uuid})
-		}
-		return node, nil
-	}
-	nodes, err := a.d.Store.FleetNodes()
-	if err != nil {
-		return nil, err
-	}
-	sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID < nodes[j].ID })
-	for i := range nodes {
-		node := &nodes[i]
-		if a.d.Online != nil && !a.d.Online(node.UUID) {
-			continue
-		}
-		if row.AllNodes || len(targets) == 0 {
-			return node, nil
-		}
-		labels, _ := store.NodeLabels(node.Labels)
-		for _, target := range targets {
-			if target.NodeID == node.ID {
-				return node, nil
-			}
-			if target.NodeID == 0 && target.LabelKey != "" {
-				if value, ok := labels[target.LabelKey]; ok && (target.LabelValue == "" || target.LabelValue == value) {
-					return node, nil
-				}
-			}
-		}
-	}
-	return nil, productError(ErrorStorageProbeFailed, "no online node to probe on", nil)
+// storageProber is the probe of a storage definition over the store, the
+// connected agents and the server's settings.
+func (a *apiHandlers) storageProber() *deployment.StorageProber {
+	agents := deployment.StorageAgents{Online: a.d.Online, Reconnecting: a.nodeSessionReconnecting, Call: a.d.CallNode}
+	return deployment.NewStorageProber(a.d.Store, agents, a.serverSettings().StorageDeniedPaths, time.Now)
 }
 
 // onlineStorageNodes are the connected nodes a storage is ready on - the ones
