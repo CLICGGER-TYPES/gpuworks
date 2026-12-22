@@ -19,6 +19,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -288,7 +289,7 @@ func TestInferenceTemplateImportAddsSameNamedUserSpecBesideBuiltIn(t *testing.T)
 		t.Fatalf("wire spec sources=%+v", view.Specs)
 	}
 	for _, source := range []string{"upstream", "user"} {
-		filtered, err := filterInferenceModels([]store.InferenceModel{*model}, httptest.NewRequest(http.MethodGet, "/?source="+source, nil))
+		filtered, err := deployment.FilterTemplates(st, deployment.TemplateFilter{Source: source})
 		if err != nil || len(filtered) != 1 || len(filtered[0].Specs) != 1 || filtered[0].Specs[0].Source != source {
 			t.Fatalf("source %s filter=%+v err=%v", source, filtered, err)
 		}
