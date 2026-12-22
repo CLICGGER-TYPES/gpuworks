@@ -58,6 +58,8 @@ func useCaseStatus(err error) int {
 		return http.StatusForbidden
 	case deployment.KindUpstream:
 		return http.StatusBadGateway
+	case deployment.KindUnprocessable:
+		return http.StatusUnprocessableEntity
 	default:
 		return http.StatusInternalServerError
 	}
