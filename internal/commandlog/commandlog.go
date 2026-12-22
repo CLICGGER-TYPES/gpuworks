@@ -15,7 +15,9 @@ import (
 const maxOutputTailBytes = 2048
 
 var (
-	sensitiveFlag = regexp.MustCompile(`(?i)(--(?:token|password|secret|api[-_]key|access[-_]key|private[-_]key(?:[-_]pem)?)(?:=|\s+))(?:'[^']*'|"[^"]*"|[^\s]+)`)
+	// Any prefix before the credential's name counts, as sensitiveName reads
+	// an argv: --hf-token and --admin-api-key are credentials too.
+	sensitiveFlag = regexp.MustCompile(`(?i)(--(?:[a-z0-9]+[-_.])*(?:token|password|secret|api[-_]key|access[-_]key|private[-_]key(?:[-_]pem)?)(?:=|\s+))(?:'[^']*'|"[^"]*"|[^\s]+)`)
 	sensitiveEnv  = regexp.MustCompile(`(?i)(\b[A-Z0-9_]*(?:TOKEN|PASSWORD|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY)=)(?:'[^']*'|"[^"]*"|[^\s]+)`)
 	sensitiveURL  = regexp.MustCompile(`(?i)([?&](?:token|password|secret|api[-_]key|access[-_]key)=)[^&\s'"]+`)
 	urlUserinfo   = regexp.MustCompile(`(?i)(https?://)[^/@\s]+@`)
@@ -68,6 +70,9 @@ func (e *Execution) Finish(output string, err error) {
 }
 
 func Redact(command string) string {
+	if plainWord(command) {
+		return command
+	}
 	command = redactNamed(quotedKeyValue, command)
 	command = redactNamed(namedListValue, command)
 	command = knownTokenShape.ReplaceAllString(command, redactedValue)
@@ -82,6 +87,14 @@ func Redact(command string) string {
 	command = sensitiveURL.ReplaceAllString(command, `${1}<redacted>`)
 	command = urlUserinfo.ReplaceAllString(command, `${1}<redacted>@`)
 	return authHeader.ReplaceAllString(command, `${1}<redacted>`)
+}
+
+// plainWord reports whether no pattern of this package can match text: each
+// needs an "=", a ":" or a blank, or a token recognisable by its own shape.
+// Most words of a launch command (a flag, a number, a path) are plain, and an
+// instance list redacts thousands of commands in one request.
+func plainWord(text string) bool {
+	return !strings.ContainsAny(text, "=: \t\n\f\r") && !strings.Contains(text, "hf_") && !strings.Contains(text, "sk-")
 }
 
 // redactNamed replaces the value of every "name value" pair pattern finds
@@ -174,6 +187,9 @@ func RedactEnv(env map[string]string) map[string]string {
 // RedactScript applies text redaction before a script is logged, persisted, or
 // returned through an API. Structured argv/env should use their own helpers.
 func RedactScript(script string) string {
+	if plainWord(script) {
+		return script
+	}
 	// Shell syntax is too broad to safely preserve around a secret assignment:
 	// quoted values may span lines, use heredocs, or expand indirectly. Once a
 	// sensitive assignment or private-key block is present, redact the script as
@@ -230,8 +246,11 @@ func isShellExecutable(value string) bool {
 	}
 }
 
+// nameSeparators writes the separators of a credential's name one way.
+var nameSeparators = strings.NewReplacer("-", "_", ".", "_")
+
 func sensitiveName(name string) bool {
-	normalized := strings.ToLower(strings.NewReplacer("-", "_", ".", "_").Replace(strings.TrimSpace(name)))
+	normalized := strings.ToLower(nameSeparators.Replace(strings.TrimSpace(name)))
 	switch normalized {
 	case "token", "password", "secret", "api_key", "access_key", "private_key", "private_key_pem", "authorization":
 		return true
