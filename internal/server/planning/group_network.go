@@ -3,6 +3,7 @@ package planning
 import (
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
@@ -19,11 +20,11 @@ import (
 // cards own network ports (accelerator.CardNetworkOf: Ascend) move data
 // between hosts only on those ports: there is no switch that sends it over a
 // host interface and no fallback, so a group that starts on any other network
-// fails at its first collective (docs/adr/0024-network-objects.md).
+// fails at its first collective (docs/adr/0030-network-objects.md).
 
 // CheckGroupNetwork reports why the network a multi-node group shares cannot
 // carry its collectives: nodes whose cards own network ports need an
-// accelerator network (RoCE or HCCS), a node on one must have a card on it, and a host
+// accelerator network, a node on one must have a card on it, and a host
 // RDMA network needs a runtime that can hand the verbs devices to a
 // container, which udocker cannot. A single node has no collective across
 // hosts and always passes.
@@ -47,7 +48,7 @@ func CheckGroupNetwork(nodes []store.Node, group netplan.Group) error {
 				map[string]any{"node": node.DisplayName(), "network": group.Network.Name, "runtime": node.RuntimeDriver})
 		}
 	}
-	return nil
+	return checkDirectNetwork(nodes, group, nil)
 }
 
 // CheckPDNetwork reports why the network a PD group shares cannot carry its
@@ -63,7 +64,7 @@ func CheckGroupNetwork(nodes []store.Node, group netplan.Group) error {
 // with dma-buf registration; collectives over the same NIC sleep fine, they
 // register buffers of their own). Mooncake registers the KV cache with the NIC
 // the same way, so it is refused alike.
-func CheckPDNetwork(mode pdmode.Mode, nodes []store.Node, group netplan.Group, sleepable bool) error {
+func CheckPDNetwork(mode pdmode.Mode, nodes []store.Node, group netplan.Group, sleepable bool, pd *PDPlacement) error {
 	onCards := netplan.IsAccelerator(group.Network.Type)
 	params := map[string]any{"mode": mode.Name, "network": group.Network.Name}
 	switch {
@@ -113,7 +114,7 @@ func CheckPDNetwork(mode pdmode.Mode, nodes []store.Node, group netplan.Group, s
 			}
 		}
 	}
-	return nil
+	return checkDirectNetwork(nodes, group, pd)
 }
 
 // checkBootstrap refuses an accelerator PD rank whose resolved bootstrap pair
@@ -175,4 +176,80 @@ func checkCards(node store.Node, group netplan.Group) error {
 	return messages.NewProductError(messages.ErrorComputeNetworkNoCards,
 		fmt.Sprintf("node %s has no accelerator card on compute network %s", node.DisplayName(), group.Network.Name),
 		map[string]any{"node": node.DisplayName(), "network": group.Network.Name})
+}
+
+// A pinned PD rank needs only the links on the cards it uses. When any
+// rank on that node is still unplaced, every candidate must be usable.
+func (pd *PDPlacement) directCards(node store.Node, candidates []string) ([]string, error) {
+	if pd == nil {
+		return candidates, nil
+	}
+	var selected []string
+	for _, role := range pd.Roles {
+		for _, unit := range role.Units {
+			for _, rank := range unit.Ranks() {
+				if rank.NodeUUID != node.UUID {
+					continue
+				}
+				if len(rank.GPUIndexes) == 0 {
+					return candidates, nil
+				}
+				for _, index := range rank.GPUIndexes {
+					card := accelerator.PortRailName(node.GPUVendor, index)
+					if !slices.Contains(candidates, card) {
+						return nil, fmt.Errorf("%s is not available", card)
+					}
+					selected = append(selected, card)
+				}
+			}
+		}
+	}
+	if len(selected) == 0 {
+		return candidates, nil
+	}
+	return selected, nil
+}
+
+func checkDirectNetwork(nodes []store.Node, group netplan.Group, pd *PDPlacement) error {
+	if len(nodes) < 2 || !netplan.Direct(group.Network.Type) {
+		return nil
+	}
+	rails := make([][]netplan.Rail, len(nodes))
+	for i, n := range nodes {
+		names, err := pd.directCards(n, group.Ranks[n.ID].HCAs)
+		if err != nil {
+			return messages.NewProductError(messages.ErrorComputeNetworkNoCards, err.Error(), map[string]any{"node": n.DisplayName(), "network": group.Network.Name})
+		}
+		rails[i] = netplan.Rails(network.Inventory(n), group.Network.Type, names)
+		for j := 0; j < i; j++ {
+			for _, a := range rails[j] {
+				for _, b := range rails[i] {
+					if _, _, ok := netplan.DirectEndpoints(a, b); !ok {
+						left, right := nodes[j].DisplayName()+"/"+a.Name, n.DisplayName()+"/"+b.Name
+						return messages.NewProductError(messages.ErrorComputeNetworkCardPair,
+							fmt.Sprintf("no matching direct endpoints for %s and %s on %s", left, right, group.Network.Name),
+							map[string]any{"source": left, "target": right, "network": group.Network.Name})
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// The scheduler may choose cards outside a pinned rail set.
+func checkDirectAllocation(req LaunchRequest, indexes []int) error {
+	n := req.Topology.Network
+	if !netplan.Direct(n.Type) || (req.Topology.NNodes <= 1 && req.PD == nil) {
+		return nil
+	}
+	for _, index := range indexes {
+		card := accelerator.PortRailName(req.Node.GPUVendor, index)
+		if !slices.Contains(n.HCAs, card) {
+			return messages.NewProductError(messages.ErrorComputeNetworkNoCards,
+				fmt.Sprintf("card %s on %s is outside the direct network", card, req.Node.DisplayName()),
+				map[string]any{"node": req.Node.DisplayName() + "/" + card, "network": req.Topology.NetworkName})
+		}
+	}
+	return nil
 }

@@ -36,18 +36,20 @@ const (
 	// accelerators. It uses the same card rails as accelerator_rdma, but a
 	// different transfer protocol and launch configuration.
 	TypeAcceleratorHCCS = "accelerator_hccs"
+	TypeAcceleratorUB   = "accelerator_ub"
 
 	// Link layers a resolved RDMA network reports per node.
 	LinkLayerInfiniBand = "infiniband"
 	LinkLayerRoCE       = "roce"
 	LinkLayerHCCS       = "hccs"
+	LinkLayerUB         = "ub"
 )
 
 // Roles lists every role in display order.
 var Roles = []string{RoleStorageSync, RoleCompute, RoleServing}
 
 // Types lists every link type in display order.
-var Types = []string{TypeHostEthernet, TypeHostRDMA, TypeAcceleratorRDMA, TypeAcceleratorHCCS}
+var Types = []string{TypeHostEthernet, TypeHostRDMA, TypeAcceleratorRDMA, TypeAcceleratorHCCS, TypeAcceleratorUB}
 
 // Attachment sources, from strongest to weakest. The management network is
 // weakest of all: it carries a role only where no network is attached for it.
@@ -102,7 +104,8 @@ func UsesRails(t string) bool {
 
 // IsAccelerator reports whether t uses accelerator-owned network rails.
 func IsAccelerator(t string) bool {
-	return t == TypeAcceleratorRDMA || t == TypeAcceleratorHCCS
+	_, ok := cardFabrics[t]
+	return ok
 }
 
 // TypeRoles lists the roles a network of type t may carry, in Roles order.

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/netplan"
 )
 
 // cardAgents answers accelerator.ping the way agents do: one answer per
@@ -482,5 +483,41 @@ func TestCardVerdictAndCounts(t *testing.T) {
 	lonely := Pair{Reachable: true, Rails: []RailResult{shapeRail("npu3", "npu3", true), {Rail: "npu7", Code: CodeNoPeerRail, Side: SideSource}}}
 	if probed, reachable := CardCounts([]Pair{diagonal, lonely, {Code: CodeOffline}}); probed != 5 || reachable != 3 {
 		t.Fatalf("counts = %d/%d, want 3/5", reachable, probed)
+	}
+}
+
+// A0 and B2 are at opposite ends of port 0/2 in the direct mesh.
+// B0 advertises another link. Never reuse A0's EID across these probes.
+func TestUBMatrixUsesOnlyMatchingEndpoints(t *testing.T) {
+	ep := []Endpoint{{NodeUUID: "a"}, {NodeUUID: "b"}}
+	for _, r := range []struct {
+		node       int
+		name       string
+		id, peer   int
+		port, addr string
+	}{
+		{0, "npu0", 0, 10, "0/2", "000000000000000000000000df000001"},
+		{1, "npu0", 8, 0, "0/1", "000000000000000000000000df000002"},
+		{1, "npu2", 10, 0, "0/2", "000000000000000000000000df000003"},
+	} {
+		card := &proto.UBCard{Domain: "pod", LocalID: r.id, Ports: []proto.UBPort{{State: "UP", Port: r.port, PeerPort: r.port, PeerID: r.peer, EID: r.addr}}}
+		inv := &proto.NetInventory{AcceleratorPorts: []proto.AcceleratorPort{{Name: r.name, UB: card}}}
+		ep[r.node].AddRail(netplan.AllRails(inv, netplan.TypeAcceleratorUB)[0])
+	}
+	opts := Options{Mode: ModeCardMatrix, Pattern: PatternMesh, Protocol: netplan.CardProtocol("accelerator_ub")}
+	if estimate := EstimateCards(ep, opts); estimate.Probes != 1 {
+		t.Fatalf("estimate=%+v", estimate)
+	}
+	calls := 0
+	result := Run(t.Context(), func(ctx context.Context, node, method string, params any) (json.RawMessage, error) {
+		calls++
+		p := params.(proto.AcceleratorPingParams)
+		if node != "a" || method != proto.RPCAcceleratorPing || p.Protocol != "ub" || len(p.Probes) != 1 || p.Probes[0] != (proto.AcceleratorPingProbe{Card: "npu0", SourceEID: "000000000000000000000000df000001", Target: "000000000000000000000000df000003"}) {
+			t.Errorf("unexpected probe: %+v", p)
+		}
+		return json.Marshal([]proto.AcceleratorPingResult{{Reachable: true, RTTMS: 0.406}})
+	}, ep, opts)
+	if calls != 1 || len(result) != 1 || len(result[0].Rails) != 2 || result[0].Rails[0].Reachable || !result[0].Rails[1].Reachable || result[0].Rails[1].TargetRail != "npu2" {
+		t.Fatalf("calls=%d result=%+v", calls, result)
 	}
 }

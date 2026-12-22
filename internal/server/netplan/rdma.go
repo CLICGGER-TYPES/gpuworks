@@ -30,6 +30,8 @@ type Rail struct {
 	LinkLayer string // LinkLayerInfiniBand | LinkLayerRoCE; "" when the port is not in the inventory
 	State     string // as reported: ACTIVE, DOWN, ... for an RDMA port; UP or DOWN for a card's port
 	SpeedGbps float64
+
+	direct *proto.UBCard
 }
 
 // IP is the rail's IPv4 address without its prefix.
@@ -89,10 +91,10 @@ func AllRails(inv *proto.NetInventory, networkType string) []Rail {
 	if inv == nil {
 		return []Rail{}
 	}
-	if IsAccelerator(networkType) {
+	if fabric, ok := cardFabrics[networkType]; ok {
 		out := make([]Rail, 0, len(inv.AcceleratorPorts))
 		for _, p := range inv.AcceleratorPorts {
-			out = append(out, describeAcceleratorRail(p, networkType == TypeAcceleratorHCCS))
+			out = append(out, fabric.describe(p))
 		}
 		return out
 	}

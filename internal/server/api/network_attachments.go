@@ -114,10 +114,15 @@ func (a *apiHandlers) getNodeNetworks(w http.ResponseWriter, r *http.Request) {
 		}
 		cards := netplan.AllRails(inv, netplan.TypeAcceleratorRDMA)
 		hccsCards := netplan.AllRails(inv, netplan.TypeAcceleratorHCCS)
+		ubCards := netplan.AllRails(inv, netplan.TypeAcceleratorUB)
 		for i, p := range inv.AcceleratorPorts {
 			port := dto.AcceleratorPort{Name: p.Name, Index: p.Index, IP: p.IP, Netmask: p.Netmask, State: p.State, SpeedGbps: p.SpeedGbps, HCCSIP: p.HCCSIP, HCCSNetmask: p.HCCSNetmask, HCCSState: p.HCCSState, Gap: cards[i].Gap()}
 			if p.HCCSIP != "" || p.HCCSNetmask != "" || p.HCCSState != "" {
 				port.HCCSGap = hccsCards[i].Gap()
+			}
+			if p.UB != nil {
+				rail := ubCards[i]
+				port.UBDomain, port.UBState, port.UBGap, port.UBSpeedGbps = p.UB.Domain, rail.State, rail.Gap(), rail.SpeedGbps
 			}
 			out.AcceleratorPorts = append(out.AcceleratorPorts, port)
 		}

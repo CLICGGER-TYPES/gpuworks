@@ -241,6 +241,13 @@ type AcceleratorPort struct {
 	Gap string `json:"gap,omitempty"`
 	// HCCSGap is the HCCS vNIC's gap when the agent reports an HCCS port.
 	HCCSGap string `json:"hccs_gap,omitempty"`
+
+	// Keep device EIDs on the agent/server wire; the UI needs only the
+	// fabric name and summary for this card.
+	UBDomain    string  `json:"ub_domain,omitempty"`
+	UBState     string  `json:"ub_state,omitempty"`
+	UBGap       string  `json:"ub_gap,omitempty"`
+	UBSpeedGbps float64 `json:"ub_speed_gbps,omitempty"`
 }
 
 // ServingForward is the gateway's direct path to a node over its serving

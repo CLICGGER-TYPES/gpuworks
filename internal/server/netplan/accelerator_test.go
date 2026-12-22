@@ -222,7 +222,7 @@ func TestAcceleratorRailsDescribeTheCard(t *testing.T) {
 }
 
 func TestTypeRoles(t *testing.T) {
-	if !reflect.DeepEqual(Types, []string{"host_ethernet", "host_rdma", "accelerator_rdma", "accelerator_hccs"}) {
+	if !reflect.DeepEqual(Types, []string{"host_ethernet", "host_rdma", "accelerator_rdma", "accelerator_hccs", "accelerator_ub"}) {
 		t.Fatalf("types = %v", Types)
 	}
 	for typ, want := range map[string][]string{
@@ -230,6 +230,7 @@ func TestTypeRoles(t *testing.T) {
 		TypeHostRDMA:        {RoleStorageSync, RoleCompute, RoleServing},
 		TypeAcceleratorRDMA: {RoleCompute},
 		TypeAcceleratorHCCS: {RoleCompute},
+		"accelerator_ub":    {RoleCompute},
 	} {
 		if got := TypeRoles(typ); !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s roles = %v, want %v", typ, got, want)

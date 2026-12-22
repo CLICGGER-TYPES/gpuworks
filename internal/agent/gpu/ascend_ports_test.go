@@ -279,7 +279,7 @@ func TestAscendPingAcceleratorPort(t *testing.T) {
 func TestAscendPingHCCS(t *testing.T) {
 	ping := &fakePing{reachable: map[string]bool{"3->203.0.113.82": true}, delay: time.Millisecond}
 	p := &AscendProber{hccn: ping.run}
-	rtt, err := p.PingAcceleratorPortProtocol(t.Context(), "npu3", "203.0.113.82", proto.AcceleratorPingProtocolHCCS, time.Second)
+	rtt, err := p.PingAcceleratorPortProtocol(t.Context(), proto.AcceleratorPingProbe{Card: "npu3", Target: "203.0.113.82"}, proto.AcceleratorPingProtocolHCCS, time.Second)
 	if err != nil || rtt < 0.27 || rtt > 0.28 {
 		t.Fatalf("HCCS ping = %v, %v; want microsecond output converted to milliseconds", rtt, err)
 	}

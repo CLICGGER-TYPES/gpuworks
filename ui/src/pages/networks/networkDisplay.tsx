@@ -28,17 +28,19 @@ export function isHostRDMA(type: NetworkType) {
 
 /** The accelerator cards' own ports carry the traffic. */
 export function isAcceleratorRDMA(type: NetworkType) {
-  return type === "accelerator_rdma" || type === "accelerator_hccs";
+  return acceleratorFabric(type) !== undefined;
 }
 
 /** Each accelerator network consumes only its own family of on-card addresses. */
 export function acceleratorFabric(type?: NetworkType) {
+  if (type === "accelerator_ub") return "UB";
   if (type === "accelerator_hccs") return "HCCS";
   if (type === "accelerator_rdma") return "RoCE";
 }
 
 export function railAddressTitle(t: (key: string, params?: Record<string, unknown>) => string, type: NetworkType) {
   const fabric = acceleratorFabric(type);
+  if (fabric === "UB") return t("nodeTable.ubCards");
   return fabric ? t("nodeTable.cardAddresses", { fabric }) : t("nodeTable.hcaIPs");
 }
 
@@ -75,6 +77,9 @@ export function warningText(t: (key: string, options?: Record<string, unknown>) 
     params.role = t(`role.${params.role}`, { defaultValue: params.role });
   }
   const fabric = acceleratorFabric(type);
+  if (fabric === "UB" && (warning.code === "rdma_no_hca" || warning.code === "hca_unusable")) {
+    return t(`ubWarning.${warning.code}`, params);
+  }
   if (fabric) {
     if (warning.code === "override_missing" && params.kind === "hca") params.kind = t("node.card.name");
     if (warning.code === "rdma_no_hca" || warning.code === "hca_unusable" || warning.code === "hca_mismatch") {

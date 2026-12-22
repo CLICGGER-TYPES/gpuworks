@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/netplan"
 )
 
 // An accelerator network's rails are the cards' own ports, which only
@@ -83,9 +84,21 @@ func CardPairCount(pattern string, n int) int {
 	return count
 }
 
+// AddRail keeps the per-peer endpoint map separate from IP rails.
+func (e *Endpoint) AddRail(r netplan.Rail) {
+	e.Rails = append(e.Rails, Rail{Name: r.Name, Addr: r.Addr})
+	if r.Direct() {
+		if e.direct == nil {
+			e.direct = map[string]netplan.Rail{}
+		}
+		e.direct[r.Name] = r
+	}
+}
+
 // cardProbe is one ping of a pair: the source rail and the target rail.
 type cardProbe struct {
 	source, target Rail
+	request        proto.AcceleratorPingProbe
 }
 
 // cardShift lists the pings of one shift between two nodes: every source
@@ -159,7 +172,15 @@ func cardPlan(endpoints []Endpoint, opts Options) (pairs []Pair, ends [][2]Endpo
 					continue
 				}
 				if probes := cardShift(opts.Mode, ends[p][0].Rails, ends[p][1].Rails, shift); len(probes) > 0 {
-					round = append(round, cardStep{pair: p, source: ends[p][0].NodeUUID, probes: probes})
+					src, dst := ends[p][0], ends[p][1]
+					for i := range probes {
+						probe := &probes[i]
+						probe.request = proto.AcceleratorPingProbe{Card: probe.source.Name, Target: probe.target.ip()}
+						if src.direct != nil || dst.direct != nil {
+							probe.request.SourceEID, probe.request.Target, _ = netplan.DirectEndpoints(src.direct[probe.source.Name], dst.direct[probe.target.Name])
+						}
+					}
+					round = append(round, cardStep{pair: p, source: src.NodeUUID, probes: probes})
 				}
 			}
 			if len(round) > 0 {
@@ -185,7 +206,7 @@ func EstimateCards(endpoints []Endpoint, opts Options) CardEstimate {
 	for _, round := range rounds {
 		for _, step := range round {
 			for _, probe := range step.probes {
-				if probe.target.ip() != "" {
+				if probe.request.Target != "" {
 					out.Probes++
 				}
 			}
@@ -234,12 +255,15 @@ func cardPing(ctx context.Context, call Caller, sourceUUID, protocol string, pro
 	var sent []int
 	for i, p := range probes {
 		results[i] = RailResult{Rail: p.source.Name, SourceIP: p.source.ip(), TargetRail: p.target.Name, TargetIP: p.target.ip()}
-		if p.target.ip() == "" {
+		if p.request.SourceEID != "" {
+			results[i].SourceEID, results[i].TargetEID = p.request.SourceEID, p.request.Target
+		}
+		if p.request.Target == "" {
 			results[i].Code, results[i].Side = CodeNoAddress, SideTarget
 			results[i].Error = fallback(CodeNoAddress, SideTarget, "")
 			continue
 		}
-		params.Probes = append(params.Probes, proto.AcceleratorPingProbe{Card: p.source.Name, Target: p.target.ip()})
+		params.Probes = append(params.Probes, p.request)
 		sent = append(sent, i)
 	}
 	if len(sent) == 0 {

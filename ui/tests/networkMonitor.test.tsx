@@ -197,6 +197,7 @@ test("the node networks card lists the ports its accelerator cards own", async (
     accelerator_ports: [
       { name: "npu3", index: 3, ip: "203.0.113.59", netmask: "255.255.0.0", state: "UP", speed_gbps: 200 },
       { name: "npu6", index: 6, ip: "", netmask: "", state: "DOWN", speed_gbps: 0 },
+      { name: "npu7", index: 7, ip: "", netmask: "", state: "", speed_gbps: 0, ub_domain: "pod-a", ub_state: "UP", ub_speed_gbps: 400 },
     ],
   }));
   const { unmount } = wrap(<NodeNetworksCard nodeUUID="uuid-npu" />);
@@ -204,6 +205,10 @@ test("the node networks card lists the ports its accelerator cards own", async (
   assert.ok(within(up).getByText("203.0.113.59 / 255.255.0.0"));
   assert.ok(within(up).getByText("UP"));
   assert.ok(within(up).getByText("200G"));
+  const direct = screen.getByText("npu7").closest("tr")?.textContent ?? "";
+  assert.match(direct, /UB · pod-a/);
+  assert.match(direct, /UP/);
+  assert.match(direct, /400G/);
   const down = screen.getByText("npu6").closest("tr") as HTMLElement;
   assert.ok(within(down).getByText("DOWN"));
   assert.equal(within(down).getAllByText("—").length, 2, "no address and no speed");

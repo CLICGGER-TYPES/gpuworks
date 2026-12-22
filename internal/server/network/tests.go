@@ -92,7 +92,7 @@ func PlanCardTest(kind, pattern string, nodes [][]netplan.Rail) (CardTestPlan, e
 	for i, rails := range nodes {
 		endpoints[i].NodeUUID = strconv.Itoa(i)
 		for _, rail := range rails {
-			endpoints[i].Rails = append(endpoints[i].Rails, nettest.Rail{Name: rail.Name, Addr: rail.Addr})
+			endpoints[i].AddRail(rail)
 		}
 	}
 	estimate := nettest.EstimateCards(endpoints, nettest.Options{Mode: kind, Pattern: pattern})

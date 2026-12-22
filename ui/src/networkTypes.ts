@@ -2,8 +2,8 @@
 // dictionary (role_options / type_options); the unions here only name them.
 
 export type NetworkRole = "storage_sync" | "compute" | "serving";
-export type NetworkType = "host_ethernet" | "host_rdma" | "accelerator_rdma" | "accelerator_hccs";
-export type LinkLayer = "infiniband" | "roce" | "hccs";
+export type NetworkType = "host_ethernet" | "host_rdma" | "accelerator_rdma" | "accelerator_hccs" | "accelerator_ub";
+export type LinkLayer = "infiniband" | "roce" | "hccs" | "ub";
 
 export interface NetworkNodeFilters {
   roles?: string[];
@@ -292,6 +292,10 @@ export interface AcceleratorPort {
   /** Why the card's port cannot carry traffic; absent when it can. */
   gap?: RailGap;
   hccs_gap?: RailGap;
+  ub_domain?: string;
+  ub_state?: string;
+  ub_gap?: RailGap;
+  ub_speed_gbps?: number;
 }
 
 export interface NodeLoadedNetwork {

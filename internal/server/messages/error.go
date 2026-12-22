@@ -184,6 +184,8 @@ const (
 	// ErrorComputeNetworkNoCards: a node is on an accelerator network
 	// without a usable card on it.
 	ErrorComputeNetworkNoCards = "COMPUTE_NETWORK_NO_CARDS"
+	// ErrorComputeNetworkCardPair identifies missing reciprocal device endpoints.
+	ErrorComputeNetworkCardPair = "COMPUTE_NETWORK_CARD_PAIR"
 	// ErrorComputeNetworkRuntime: a node's container runtime cannot give a
 	// container what the group's network needs.
 	ErrorComputeNetworkRuntime = "COMPUTE_NETWORK_RUNTIME"

@@ -150,9 +150,9 @@ export default function NodeNetworksCard({ nodeUUID }: { nodeUUID: string }) {
                 rows={data?.accelerator_ports ?? []}
                 columns={[
                   { key: "name", title: t("node.card.name"), render: (p) => <code className={CODE}>{p.name}</code> },
-                  { key: "ip", title: t("node.card.ip"), render: (p) => p.ip ? `${p.ip}${p.netmask ? ` / ${p.netmask}` : ""}` : "—" },
-                  { key: "state", title: t("node.card.state"), render: (p) => state(p.state, "UP") },
-                  { key: "speed", title: t("node.card.speed"), render: (p) => p.speed_gbps ? `${p.speed_gbps}G` : "—" },
+                  { key: "ip", title: t("node.card.ip"), render: (p) => p.ub_domain ? `UB · ${p.ub_domain}` : p.ip ? `${p.ip}${p.netmask ? ` / ${p.netmask}` : ""}` : "—" },
+                  { key: "state", title: t("node.card.state"), render: (p) => state(p.ub_state ?? p.state, "UP") },
+                  { key: "speed", title: t("node.card.speed"), render: (p) => p.ub_speed_gbps || p.speed_gbps ? `${p.ub_speed_gbps || p.speed_gbps}G` : "—" },
                 ]}
               />
             )}

@@ -109,7 +109,7 @@ func (s *Service) pdGroup(p *pdRequest) (netplan.Group, []messages.Warning, erro
 		}
 		return group, nil, err
 	}
-	if err := planning.CheckPDNetwork(p.mode, plain, group, p.sleepable); err != nil {
+	if err := planning.CheckPDNetwork(p.mode, plain, group, p.sleepable, p.pd); err != nil {
 		return group, nil, err
 	}
 	warnings, err := s.checkPDUCXNetlink(p, group)

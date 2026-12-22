@@ -133,8 +133,11 @@ export function RailsCell({ network, node, onChanged }: { network: NetworkDetail
   // An accelerator network's rails are the cards; a host RDMA network's, the host's RDMA ports.
   const accelerator = isAcceleratorRDMA(network.type);
   const hccs = network.type === "accelerator_hccs";
+  const ub = network.type === "accelerator_ub";
   const ports: { name: string; ip: string; gap?: string }[] = accelerator
-    ? (inventory?.accelerator_ports ?? []).map((p) => ({ name: p.name, ip: hccs ? (p.hccs_ip ?? "") : p.ip, gap: hccs ? p.hccs_gap : p.gap }))
+    ? (inventory?.accelerator_ports ?? []).map((p) => ub
+      ? { name: p.name, ip: p.ub_domain ?? "", gap: p.ub_gap ?? (p.ub_state ? undefined : "unknown") }
+      : { name: p.name, ip: hccs ? (p.hccs_ip ?? "") : p.ip, gap: hccs ? p.hccs_gap : p.gap })
     : (inventory?.rdma_ports ?? []).map((p) => ({ name: `${p.device}:${p.port}`, ip: p.ip, gap: p.gap }));
   const options = ports
     .filter((p) => !used.has(p.name))
@@ -176,7 +179,7 @@ export function RailLine({ rail, type, children }: { rail: NetworkRail; type?: N
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]">
       <Typography.Text code>{rail.name}</Typography.Text>
-      <Typography.Text type="secondary">{rail.ip || "—"}</Typography.Text>
+      <Typography.Text type="secondary">{rail.ip || (rail.link_layer === "ub" ? "UB" : "—")}</Typography.Text>
       {gap && (
         <Tooltip title={gap}>
           <ExclamationCircleFilled role="img" aria-label={gap} tabIndex={0} style={{ color: "var(--warning)" }} />

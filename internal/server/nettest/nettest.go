@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/netplan"
 )
 
 // Endpoint is one node under test. IP is its address on the network (the
@@ -32,6 +33,8 @@ type Endpoint struct {
 	Unavailable string
 	// Rails are the node's RDMA rails for ModeRDMATool.
 	Rails []Rail
+
+	direct map[string]netplan.Rail
 	// RDMAUnavailable, a Code*, says why the node cannot run ModeRDMATool
 	// (CodeNoHCA, CodeToolMissing).
 	RDMAUnavailable string
