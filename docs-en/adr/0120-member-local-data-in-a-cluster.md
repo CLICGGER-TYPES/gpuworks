@@ -306,7 +306,7 @@ Decided by the product owner on 2026-12-22: decision 8 item 3 had the console an
 
 **When the notice opens and closes (implementation choices, not part of the product owner's decision above):**
 
-- **Without a change to announce, the notice opens no event stream.** Every page already reads the console manifest, and reads it again every 60 seconds. Only while the manifest carries `leader_change_notice: true` does the notice subscribe to the event stream and show the change from its first frame. A single server never sends it and pays no connection for the notice. The cost: on a page that has no event stream open, a new change is announced up to about a minute late.
+- **Without a change to announce, the notice opens no event stream.** Every page already reads the console manifest, and reads it again every 60 seconds. Only while the manifest carries `leader_change_notice: true` does the notice subscribe to the event stream and show the change from its first frame. A single server never sends it and pays no connection for the notice. The cost: a new change is announced up to about a minute late, at the next read of the manifest, also on a page that already has the event stream open.
 - **A change more than 24 hours old is no longer announced.** The age is measured on the server's clock. The server then stops sending `leader_change_notice`, and `notice` in the first frame is false; a console left open drops the notice at its next read of the manifest, without a reload. Settings still show the latest change and its reason.
 
 **Not chosen:** having the new leader ask the old one, which fails exactly when the old one is down and would make the first frame wait; and writing the reason to the replicated database, which would add a persisted fact for one notice.
@@ -347,4 +347,4 @@ Decided by the product owner on 2026-12-22: decision 8 item 3 had the console an
 
 <!-- translation-source-sha256: e8d1b8facf2f977f9bc17e82ebc80a1ea6bfd54bf6214a82ba7bef88ece63e10 ## Amendment (2026-12-11): a console batch upload that cannot reach a majority answers 500 -->
 
-<!-- translation-source-sha256: 4b32b93a8309846124c580380f2d16b99528c4a0a4720e5df002aa52141a2ac8 ## Amendment (2026-12-22): the leader-change notice gives the reason, and a planned change shows none -->
+<!-- translation-source-sha256: 52264ab8f07ff5b6f28db070b875c7b24ccc952c522791135700ffdb82a8ffe3 ## Amendment (2026-12-22): the leader-change notice gives the reason, and a planned change shows none -->
