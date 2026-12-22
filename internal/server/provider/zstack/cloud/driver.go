@@ -12,14 +12,14 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/provider/zstack/cloud/inventory"
 	"gpuworks.ai/gpuworks/internal/server/provider/zstack/cloud/resourceclaim"
 	"gpuworks.ai/gpuworks/internal/server/provision"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	cloudstore "gpuworks.ai/gpuworks/internal/server/store/zstack/cloud"
 )
 
 func init() { provider.Register(New()) }
 
 // Driver is the ZStack Cloud provider driver.
 type Driver struct {
-	store          *store.Store
+	store          cloudstore.DriverStore
 	installer      provision.Installer
 	resourceClaims *resourceclaim.Service
 	clientOptions  []apiclient.ClientOption

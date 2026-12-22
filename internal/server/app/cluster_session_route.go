@@ -278,7 +278,7 @@ func (a *App) configureSecureSessionRoute(route store.ClusterSessionRoute, sessi
 // keeps this member's own business open on the cluster's storage tier, and
 // renewed by that proof.
 func memberRouteMembershipAge() time.Duration {
-	return processMaterialProofTiming().window()
+	return processMaterialProofTiming().Window()
 }
 
 // memberRouteUnansweredAge is how old that list may be when a fresh grant
@@ -289,7 +289,7 @@ func memberRouteMembershipAge() time.Duration {
 // peers for up to this long. The member that commits the revocation drops
 // its list at once, and so does a member whose own admission closes.
 func memberRouteUnansweredAge() time.Duration {
-	return processMaterialProofTiming().unconfirmedLimit()
+	return processMaterialProofTiming().UnconfirmedLimit()
 }
 
 func sessionMemberAddress(databaseAddress string) string {

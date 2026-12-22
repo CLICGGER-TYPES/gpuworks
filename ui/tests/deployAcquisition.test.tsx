@@ -86,7 +86,8 @@ test("deployment evaluation renders startup fixed memory and the informational K
   render(<I18nextProvider i18n={i18n}><Form><DeployStepSummary result={{ ok: true, breakdown } as never} error={null} loading={false} /></Form></I18nextProvider>);
   assert.ok(screen.getByText(deployLocale.summary.passed));
   assert.ok(screen.getByText(deployLocale.vram.title));
-  assert.ok(screen.getByText("Estimate confidence: Measured"));
+  const kvLine = screen.getByText(/KV pool 4\.0 GiB · estimated/);
+  assert.ok(kvLine.contains(screen.getByText("KV capacity basis: Measured")), "the grade qualifies the KV line, not the startup estimate");
   assert.ok(screen.getByText("dGPU limit 16.0 GiB"));
   assert.ok(screen.getByText(/Startup fixed memory is about/));
   assert.ok(screen.getByText("Minimum startup requirement: 10.0 GiB"));
@@ -189,7 +190,7 @@ test("a model without a KV cache is reported as such, not as an unavailable esti
     estimated_kv_tokens: 0, kv_estimate_confidence: "not_applicable",
     kv_estimate_reason: "kv_not_applicable", fits: true,
   } } as never} error={null} loading={false} /></Form></I18nextProvider>);
-  assert.ok(screen.getByText("Estimate confidence: Not applicable"));
+  assert.equal(screen.queryByText(/KV capacity basis/), null);
   assert.ok(screen.getByText(/this model keeps no KV cache/));
   assert.equal(screen.queryByText(/token capacity unavailable/), null);
 });

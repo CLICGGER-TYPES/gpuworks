@@ -292,7 +292,7 @@ func TestALeaderChangeMidBatchKeepsOccupancy(t *testing.T) {
 	r := f.create(t, "six", nil, 0)
 	f.firstNodeConfirmed(t, r.Record.ID, "n1")
 	b := newBlockingPush(f)
-	follower, err := New(f.st, f.cfg)
+	follower, err := New(f.st.AgentUpgradeRepo(), f.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

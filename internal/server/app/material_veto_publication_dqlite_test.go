@@ -166,7 +166,7 @@ func TestNativeMaterialVerdictClosesOnlyProofsBeforeItsRepublication(t *testing.
 		m.settle(t, ctx)
 		// A peer loses its installed copy; its canonical bytes stay, so the
 		// source's manifest, and its publication, do not change.
-		consumer := filepath.Join(filepath.Dir(f.receivers[1].root), "dl", "tiny-agent")
+		consumer := filepath.Join(filepath.Dir(f.receivers[1].Root()), "dl", "tiny-agent")
 		want, err := os.ReadFile(consumer)
 		if err != nil {
 			t.Fatal(err)
@@ -228,7 +228,7 @@ func startVetoMember(t *testing.T, ctx context.Context, f *candidateGrantFixture
 	m.gate = newMaterialEligibility(time.Now, func(ctx context.Context) (bool, error) {
 		return checkJoinedStoreMaterialReadiness(ctx, f.stores[0], f.bundles[0], f.databases[0].ID, Config{DataDir: dataDir})
 	}, materialReproofInterval)
-	m.gate.setOnInvalidated(func(cause admissionCloseCause) {
+	m.gate.SetOnInvalidated(func(cause admissionCloseCause) {
 		m.mu.Lock()
 		m.causes = append(m.causes, cause)
 		m.mu.Unlock()
@@ -286,9 +286,7 @@ func (m *vetoMember) passFailures() []error {
 }
 
 func (m *vetoMember) idle() chan struct{} {
-	m.tracker.mu.Lock()
-	defer m.tracker.mu.Unlock()
-	return m.tracker.idle
+	return m.tracker.IdleChan()
 }
 
 // nextPass waits until a pass other than the one whose idle channel is

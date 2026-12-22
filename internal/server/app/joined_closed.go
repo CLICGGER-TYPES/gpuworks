@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"log/slog"
 	"net/http"
 	"os"
@@ -181,20 +182,20 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 	if err := os.MkdirAll(replicaDir, 0700); err != nil {
 		return err
 	}
-	if err := syncMaterialDir(root); err != nil {
+	if err := materials.SyncDir(root); err != nil {
 		return err
 	}
-	receiver, err := newMaterialReceiver(replicaDir, route.ID)
+	receiver, err := materials.NewReceiver(replicaDir, route.ID)
 	if err != nil {
 		return err
 	}
-	receiver.log = log
-	receiver.digests = newMaterialDigestCache(receiver, log)
-	receiver.repairs = &a.materialReplicas
+	receiver.SetLog(log)
+	receiver.SetDigests(materials.NewDigestCache(receiver, log, processMaterialProofTiming()))
+	receiver.SetRepairs(&a.materials.Replicas)
 	if runtime, ok := a.ha.(*memberRuntime); ok {
-		receiver.holders.setClosure(runtime.materialHolderClosure)
+		receiver.Holders().SetClosure(runtime.materialHolderClosure)
 	}
-	if err := recoverOrphanedMaterialTransfers(ctx, receiver); err != nil {
+	if err := materials.RecoverOrphanedTransfers(ctx, receiver); err != nil {
 		return err
 	}
 	router := chi.NewRouter()
@@ -205,11 +206,11 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 			next.ServeHTTP(w, r)
 		})
 	})
-	var requests *materialRequestTracker
+	var requests *materials.RequestTracker
 	if a.enrollment != nil && a.enrollment.materialRequests != nil {
 		requests = a.enrollment.materialRequests
 	} else {
-		requests = newMaterialRequestTracker()
+		requests = materials.NewRequestTracker()
 	}
 	if a.joinedRaft != nil {
 		materials := func() *enrollment.ClusterMemberMaterials { return a.memberMaterialsObservation(time.Now()) }
@@ -229,7 +230,7 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 		registerClusterObservabilitySnapshot(router, bundle, requests, a.cfg, log, headroom)
 		registerClosedMemberExtensions(router, bundle, requests, a.cfg, log)
 	}
-	registerEnrollmentMaterialReceiver(router, bundle, st, receiver, requests)
+	materials.RegisterEnrollmentReceiver(router, bundle.materialBundle(), st.MaterialRepo(), receiver, requests)
 	registerEnrollmentOriginWithChange(router, bundle, st, func(reqCtx context.Context, key string) {
 		if isKeyLiveClusterMember(reqCtx, st, bundle.info.ClusterID, key) {
 			a.invalidateCandidateMaterialEligibility(closeOriginRegistered)
@@ -386,7 +387,7 @@ func (a *App) startClosedMaterialEligibility(ctx context.Context) error {
 		return nil
 	}
 	if a.store != nil {
-		eligibility.setOnInvalidatedVerdict(a.closeBusinessAdmissionVerdict)
+		eligibility.SetOnInvalidatedVerdict(a.closeBusinessAdmissionVerdict)
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -394,7 +395,7 @@ func (a *App) startClosedMaterialEligibility(ctx context.Context) error {
 	a.materialEligibilityCancel = cancel
 	a.materialEligibilityDone = done
 	if a.businessHTTP != nil {
-		eligibility.setUpgradeHold(a.businessHTTP.upgradeHold())
+		eligibility.SetUpgradeHold(a.businessHTTP.upgradeHold())
 		a.businessHTTP.setMaterialEligibility(eligibility)
 	}
 	go func() {
@@ -460,7 +461,7 @@ func (a *App) invalidateCandidateMaterialEligibilityOutcome(cause admissionClose
 	if eligibility != nil {
 		// Latch ineligibility before BeginStop can wait on an activation phase.
 		// Its callback closes Store admission and withdraws the old routes.
-		eligibility.invalidateWithVerdict(cause, isVerdict)
+		eligibility.InvalidateWithVerdict(cause, isVerdict)
 	}
 	a.closeBusinessAdmissionVerdict(cause, isVerdict)
 }
@@ -471,7 +472,7 @@ func (a *App) invalidateCandidateMaterialEligibilityOutcome(cause admissionClose
 func (a *App) installClosedBusinessWriteBarrier() error {
 	a.materialEligibilityMu.Lock()
 	if a.materialEligibility != nil {
-		a.materialEligibility.setOnInvalidatedVerdict(a.closeBusinessAdmissionVerdict)
+		a.materialEligibility.SetOnInvalidatedVerdict(a.closeBusinessAdmissionVerdict)
 	}
 	a.materialEligibilityMu.Unlock()
 	// A write the database refused because this member is no longer admitted

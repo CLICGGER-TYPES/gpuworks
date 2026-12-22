@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"net/http"
 	"time"
@@ -23,7 +24,7 @@ import (
 // agents reports the agent connections this member holds (nil when the
 // member has no business to hold any): the upgrade command replaces the
 // members that hold none first.
-func clusterUpgradeHandler(bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker, agents func() (int, bool)) (http.HandlerFunc, error) {
+func clusterUpgradeHandler(bundle *enrollmentBundle, session joinedRaftSession, requests *materials.RequestTracker, agents func() (int, bool)) (http.HandlerFunc, error) {
 	if requests == nil || bundle == nil || bundle.trust == nil {
 		return nil, errors.New("cluster upgrade requires an authenticated enrollment identity")
 	}
@@ -32,7 +33,7 @@ func clusterUpgradeHandler(bundle *enrollmentBundle, session joinedRaftSession, 
 		return nil, errors.New("native session does not support the cluster upgrade")
 	}
 	expected := store.ClusterIdentity{ClusterID: bundle.info.ClusterID, CAFingerprint: bundle.info.CAFingerprint, Protocol: bundle.info.Protocol}
-	return requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+	return requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 			http.Error(w, "member authentication rejected", http.StatusForbidden)
 			return

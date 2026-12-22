@@ -16,6 +16,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/hub"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -201,7 +202,7 @@ func TestAMemberStoppedByItsCallerMarksBeforeItsGenerationDrains(t *testing.T) {
 	f.hub.StartSessions()
 	enrollment, _ := enrollmentListener(t, "127.0.0.1:0", http.NotFoundHandler())
 	// Material already received: the member has nothing to assemble.
-	enrollment.materialReceiver = &materialReceiver{root: t.TempDir(), memberID: 7}
+	enrollment.materialReceiver = materials.NewRawReceiver(t.TempDir(), 7)
 	a := &App{
 		cfg:         Config{Addr: "127.0.0.1:0"},
 		log:         slog.New(slog.DiscardHandler),

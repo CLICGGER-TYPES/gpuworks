@@ -16,8 +16,8 @@ import (
 // failure; every other user of the two-second interval is unchanged.
 func TestCandidateEligibilityRestsLongerAfterSuccessThanItRetries(t *testing.T) {
 	e := newCandidateMaterialEligibility(&App{})
-	if e.interval != materialReproofInterval || e.idleRest != materialIdleReproofRest {
-		t.Fatalf("interval=%s idleRest=%s, want %s and %s", e.interval, e.idleRest, materialReproofInterval, materialIdleReproofRest)
+	if e.Interval() != materialReproofInterval || e.IdleRest() != materialIdleReproofRest {
+		t.Fatalf("interval=%s idleRest=%s, want %s and %s", e.Interval(), e.IdleRest(), materialReproofInterval, materialIdleReproofRest)
 	}
 	if materialIdleReproofRest <= materialReproofInterval {
 		t.Fatalf("idle rest %s does not exceed the retry interval %s", materialIdleReproofRest, materialReproofInterval)
@@ -25,8 +25,8 @@ func TestCandidateEligibilityRestsLongerAfterSuccessThanItRetries(t *testing.T) 
 	if limit := materialEligibilityWindow - 2*store.ClusterMembershipGrantTimeout; materialIdleReproofRest > limit {
 		t.Fatalf("idle rest %s exceeds %s, beyond which successRest caps it", materialIdleReproofRest, limit)
 	}
-	if other := newMaterialEligibility(nil, nil, 0); other.idleRest != materialReproofInterval {
-		t.Fatalf("a worker with no idle rest set rests %s, want its interval", other.idleRest)
+	if other := newMaterialEligibility(nil, nil, 0); other.IdleRest() != materialReproofInterval {
+		t.Fatalf("a worker with no idle rest set rests %s, want its interval", other.IdleRest())
 	}
 }
 
@@ -58,7 +58,7 @@ func runProofSchedule(t *testing.T, steps []proofStep, before func(step int, e *
 		}
 		return steps[current].ready, steps[current].err
 	}, materialReproofInterval)
-	e.setIdleRest(materialIdleReproofRest)
+	e.SetIdleRest(materialIdleReproofRest)
 	for i, scripted := range steps {
 		mu.Lock()
 		step = i
@@ -68,10 +68,10 @@ func runProofSchedule(t *testing.T, steps []proofStep, before func(step int, e *
 			t.Fatalf("attempt %d ready=%v err=%v, scripted %+v", i, ready, err, scripted)
 		}
 		if ready {
-			clock.Advance(e.successRest())
+			clock.Advance(e.SuccessRest())
 			continue
 		}
-		if wait := e.interval - scripted.takes; wait > 0 {
+		if wait := e.Interval() - scripted.takes; wait > 0 {
 			clock.Advance(wait)
 		}
 	}
@@ -98,7 +98,7 @@ func TestIdleRestKeepsReadinessHeadroomThroughOneBadAttempt(t *testing.T) {
 					if step == 0 {
 						return
 					}
-					if ready, reason, remaining := e.eligibleForResult(required); !ready {
+					if ready, reason, remaining := e.EligibleForResult(required); !ready {
 						t.Fatalf("attempt %d ends with %s of the earlier proof left (%s), want at least %s", step, remaining, reason, required)
 					}
 				})
@@ -161,7 +161,7 @@ func TestMaterialEligibilityRunRestsAfterSuccessAndRetriesAfterFailure(t *testin
 		// success, failure, success: the gaps are rest, then interval.
 		return n != 2, nil
 	}, interval)
-	e.setIdleRest(rest)
+	e.SetIdleRest(rest)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go e.Run(ctx)

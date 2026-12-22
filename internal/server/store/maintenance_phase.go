@@ -8,6 +8,8 @@ import (
 	"math"
 
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
 // Maintenance phases are a replicated singleton. The phase is deliberately
@@ -15,7 +17,7 @@ import (
 // Transitions and writer authorization are installed separately; the schema
 // starts existing clusters in their current serving state.
 const (
-	MaintenanceServing    = "serving"
+	MaintenanceServing    = materialmodel.MaintenanceServing
 	MaintenanceFreezing   = "freezing"
 	MaintenanceFrozen     = "frozen"
 	MaintenanceDrained    = "drained"
@@ -25,17 +27,14 @@ const (
 
 // MaintenancePhaseState is the durable phase observed at one revision. A read
 // alone is not a quorum barrier and must not authorize a later business write.
-type MaintenancePhaseState struct {
-	Phase    string
-	Revision int64
-}
+type MaintenancePhaseState = materialmodel.MaintenancePhaseState
 
 var (
 	ErrMaintenancePhaseUnavailable  = errors.New("maintenance phase is missing or invalid")
-	ErrMaintenancePhaseChanged      = errors.New("maintenance phase revision changed")
+	ErrMaintenancePhaseChanged      = materialmodel.ErrMaintenancePhaseChanged
 	ErrMaintenanceTransitionInvalid = errors.New("invalid maintenance phase transition")
 	ErrMaintenanceCommitUnconfirmed = errors.New("maintenance phase commit is unconfirmed")
-	ErrMaintenanceNotServing        = errors.New("maintenance phase does not permit startup")
+	ErrMaintenanceNotServing        = materialmodel.ErrMaintenanceNotServing
 )
 
 // ReadMaintenancePhase observes the replicated state without side effects.

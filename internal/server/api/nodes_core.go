@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -119,7 +118,7 @@ func (a *apiHandlers) createNode(w http.ResponseWriter, r *http.Request) {
 	}
 	var serverDialAddress string
 	if req.ConnectMode == "server_dial" {
-		if err := validServerDialListen(serverDialListen); err != nil {
+		if err := provision.CheckServerDialListen(serverDialListen); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
@@ -136,7 +135,7 @@ func (a *apiHandlers) createNode(w http.ResponseWriter, r *http.Request) {
 	// The address the agent will dial is the caller's to give (the console
 	// sends the one its browser uses); the server does not guess its own.
 	// An agent the server dials has none.
-	serverURL, serverURLErr := installServerURL(req.ServerURL, req.ConnectMode)
+	serverURL, serverURLErr := provision.InstallServerURL(req.ServerURL, req.ConnectMode)
 	if serverURLErr != nil {
 		writeErr(w, http.StatusBadRequest, serverURLErr)
 		return
@@ -171,69 +170,6 @@ func (a *apiHandlers) createNode(w http.ResponseWriter, r *http.Request) {
 		n.ServerDialAddress = serverDialAddress
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"node": a.nodeView(n), "token": token, "install_command": cmd, "server_url": serverURL, "server_dial_address": n.ServerDialAddress})
-}
-
-// installServerURL is the server address an install records for the agent
-// to dial: none for an agent the server dials (server_dial), which never
-// contacts the server, whatever the caller sent; otherwise the caller's,
-// required and validated (normalizeInstallServerURL).
-func installServerURL(raw, connectMode string) (string, error) {
-	if connectMode == "server_dial" {
-		return "", nil
-	}
-	return normalizeInstallServerURL(raw)
-}
-
-// validServerDialListen rejects a listen address a server_dial agent cannot
-// listen on before anything is created for it.
-func validServerDialListen(listen string) error {
-	if provision.ValidServerDialListen(listen) {
-		return nil
-	}
-	return productError(ErrorServerDialListenInvalid, fmt.Sprintf("invalid server_dial_listen %q: use host:port or :port", listen), map[string]any{"address": listen})
-}
-
-// validCloudInstallDir accepts the install directory of a cloud install: an
-// absolute path other than /, or "" for the default. Some providers hand it
-// to install.sh on the instance, where nobody expands "~" for the server to
-// record where the agent went.
-func validCloudInstallDir(dir string) error {
-	dir = strings.TrimSpace(dir)
-	if dir == "" {
-		return nil
-	}
-	if strings.HasPrefix(dir, "/") && strings.TrimRight(dir, "/") != "" && !strings.ContainsAny(dir, "\x00\n\r") {
-		return nil
-	}
-	return productError(ErrorInstallDirInvalid, fmt.Sprintf("invalid install_dir %q: use an absolute path other than /", dir), map[string]any{"dir": dir})
-}
-
-// normalizeInstallServerURL validates and canonicalizes the control-plane base
-// URL before it is persisted or embedded in a shell command. Query strings,
-// fragments, and userinfo are not meaningful for the bootstrap endpoint and
-// make accidental command/URL composition harder to reason about.
-func normalizeInstallServerURL(raw string) (string, error) {
-	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
-	if raw == "" {
-		return "", productError(ErrorServerURLRequired, "server_url is required: the address the agent dials", nil)
-	}
-	invalid := func(reason string) error {
-		return productError(ErrorServerURLInvalid, "server_url "+reason, map[string]any{"url": raw})
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return "", invalid("must be an absolute http(s) URL")
-	}
-	if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
-		return "", invalid("must use http:// or https://")
-	}
-	if u.User != nil {
-		return "", invalid("must not contain userinfo")
-	}
-	if u.RawQuery != "" || u.Fragment != "" {
-		return "", invalid("must not contain a query or fragment")
-	}
-	return raw, nil
 }
 
 func (a *apiHandlers) listRejects(w http.ResponseWriter, r *http.Request) {

@@ -20,7 +20,7 @@ On 2026-12-09 the user asked to make the access address a closed product loop: w
 1. **The access address is a replicated platform setting in the open-source core (product decision 1).** A new setting key `access_address` whose value is one named type, `store.AccessAddress{URL string}` (an opaque snapshot read and written whole; the key constant's comment names the type; it stores no derivable fact). Its absence means "not set", and behaviour is as today.
    - It is a cluster-wide fact that every member must see the same, so under the rule of [ADR 0120](0120-member-local-data-in-a-cluster.md) it is not member-local: neither `server.yaml` nor the cluster distribution's `cluster.yaml` stores it (`cluster.yaml` is only an input of the cluster tooling).
    - `// Ownership: platform.` ([ADR 0094](0094-tenant-as-ownership-scope.md) decision 9): it describes the control plane itself and belongs to no tenant.
-   - The saved value is normalized by the same function as a node's `server_url` (`normalizeInstallServerURL` in `internal/server/api/nodes_core.go`: `http` or `https`, a host, an optional reverse-proxy path prefix, no trailing `/`). When it is compared with the address an agent reports dialing, both sides go through `proto.NormalizeServerURL` (the hub already uses it when it keeps the hello's `server_url`).
+   - The saved value is normalized by the same function as a node's `server_url` (`NormalizeInstallServerURL` in `internal/server/provision/install_input.go`: `http` or `https`, a host, an optional reverse-proxy path prefix, no trailing `/`). When it is compared with the address an agent reports dialing, both sides go through `proto.NormalizeServerURL` (the hub already uses it when it keeps the hello's `server_url`).
    - The access address points at the listener function agents connect to (`serverconfig.FunctionAgent`): converging agents is its main use. Whether the console and the gateway use it too is decision 7.
    - Check results, the holder, the pin set and convergence progress are not stored: they are observations of the moment, kept in memory by the leader (decisions 3 and 8).
    - A single server can set it too: a single server behind a reverse proxy or a layer-4 load balancer, or one that moved, needs agents to converge on the new address as well.
@@ -295,7 +295,7 @@ After the review, the product owner decided one more item on 2026-12-09:
 
 <!-- translation-source-sha256: 7e725024b64dd4385cc4f17e41cea270b3a9334a6e6ce740312ec11c7ad15bc0 ## Background -->
 
-<!-- translation-source-sha256: 06a0b08db79dd3f9b4971125df32663078f545899a65805d4601823af2778e43 ## Decision -->
+<!-- translation-source-sha256: 6385afb44e37f6bca3ce35cfd6a5bbfe9f2b30486609ae57ff7bc3122f44dafd ## Decision -->
 
 <!-- translation-source-sha256: 0297806e6ee3913d0f4a6b8afb476e01d3ae89416ccab6361a3fe6d5d31212e2 ## Threat model -->
 

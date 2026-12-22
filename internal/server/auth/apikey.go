@@ -3,7 +3,18 @@ package auth
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"strings"
+
+	"gpuworks.ai/gpuworks/internal/server/messages"
+)
+
+// Shared credential and account-state sentinel errors so store, proxy/plane,
+// and callers match the same sentinels via errors.Is without importing store.
+var (
+	ErrInvalidAPIKey        = errors.New("invalid API key")
+	ErrUserDisabled         = errors.New("user is disabled")
+	ErrTenantDisabled error = messages.TenantDisabled()
 )
 
 // APIKeyPrefixLen is the clear-text prefix length stored for O(1) lookup.

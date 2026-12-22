@@ -15,16 +15,25 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
-	"gpuworks.ai/gpuworks/internal/server/chipmatch"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
-	"gpuworks.ai/gpuworks/internal/server/hardwarecatalog"
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+// templateFilter is the filter of a list of templates as the query states
+// it. The weight filter is the list's own (listInferenceTemplates): the
+// other lists do not take it.
+func templateFilter(r *http.Request) deployment.TemplateFilter {
+	query := r.URL.Query()
+	return deployment.TemplateFilter{
+		Query: query.Get("q"), Engine: query.Get("engine"), Source: query.Get("source"),
+		GPU: query.Get("gpu"), Vendor: query.Get("vendor"), CC: query.Get("cc"), ArchID: query.Get("arch_id"),
+	}
+}
 
 // listInferenceTemplates answers GET /inference-templates: always one page
 // (page and page_size as on every paged list, page 1 of 50 by default) of the
@@ -35,15 +44,11 @@ func (a *apiHandlers) listInferenceTemplates(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	models, err := a.d.Store.ListInferenceModels()
+	filter, params := templateFilter(r), r.URL.Query()
+	filter.Weight = deployment.TemplateWeight{Provider: params.Get("weight_provider"), Repo: params.Get("weight_repo"), Revision: params.Get("weight_revision")}
+	filtered, err := deployment.FilterTemplates(a.d.Store, filter)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	models = templatesWithWeight(models, r.URL.Query().Get("weight_provider"), r.URL.Query().Get("weight_repo"), r.URL.Query().Get("weight_revision"))
-	filtered, err := filterInferenceModels(models, r)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		writeUseCaseErr(w, err)
 		return
 	}
 	page, states, err := a.inferenceTemplatePage(filtered, query)
@@ -73,28 +78,26 @@ func (a *apiHandlers) listInferenceTemplateIndex(w http.ResponseWriter, r *http.
 	if strings.TrimSpace(r.URL.Query().Get("node_uuid")) != "" && !a.requireAction(w, r, auth.ActionNodesRead) {
 		return
 	}
-	models, err := a.d.Store.ListInferenceModels()
+	models, err := deployment.FilterTemplates(a.d.Store, templateFilter(r))
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		writeUseCaseErr(w, err)
 		return
 	}
-	models, err = filterInferenceModels(models, r)
+	query := r.URL.Query()
+	cards, err := deployment.OnlineCardsIn(deployment.CardScope{
+		Compatibility: query.Get("compatibility"), Vendor: query.Get("vendor"), NodeUUID: query.Get("node_uuid"),
+	}, a.d.Store, a.d.Online)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	hardware, projectCompatibility, status, err := a.templateCompatibilityGPUs(r)
-	if err != nil {
-		writeErr(w, status, err)
+		writeUseCaseErr(w, err)
 		return
 	}
 	items := make([]dto.InferenceTemplateIndexItem, 0, len(models))
 	for _, model := range models {
-		compatible := map[string]bool{}
-		if projectCompatibility {
-			compatible, err = compatibleTemplateProfiles(model, hardware)
+		var runs deployment.RunnableSpecs
+		if cards != nil {
+			runs, err = cards.Runs(model)
 			if err != nil {
-				writeErr(w, http.StatusInternalServerError, err)
+				writeUseCaseErr(w, err)
 				return
 			}
 		}
@@ -123,8 +126,8 @@ func (a *apiHandlers) listInferenceTemplateIndex(w http.ResponseWriter, r *http.
 				repoIDs = append(repoIDs, repoID)
 			}
 			var detectedCompatible *bool
-			if projectCompatibility {
-				value := compatible[spec.Source+"\x00"+spec.Name]
+			if cards != nil {
+				value := runs.Has(spec)
 				detectedCompatible = &value
 			}
 			profiles = append(profiles, dto.InferenceProfileSummary{
@@ -137,24 +140,16 @@ func (a *apiHandlers) listInferenceTemplateIndex(w http.ResponseWriter, r *http.
 		items = append(items, dto.InferenceTemplateIndexItem{ID: model.ID, ModelID: model.ModelID, DisplayTitle: model.DisplayTitle, Source: model.Source, Engines: sortedKeys(engines), Scenarios: sortedKeys(scenarios), Profiles: profiles})
 	}
 	answer := dto.InferenceTemplateIndex{Items: items}
-	if projectCompatibility {
-		answer.Hardware = []dto.DetectedTemplateChip{}
-		for _, gpu := range hardware {
-			answer.Hardware = append(answer.Hardware, detectedTemplateChipDTO(gpu.Vendor, gpu.Name, hardwarecatalog.FormatCC(gpu.CC), gpu.ArchID))
-		}
+	if cards != nil {
+		answer.Hardware = cards.Chips()
 	}
 	writeJSON(w, http.StatusOK, answer)
 }
 
 func (a *apiHandlers) listInferenceTemplateOrganizations(w http.ResponseWriter, r *http.Request) {
-	models, err := a.d.Store.ListInferenceModels()
+	models, err := deployment.FilterTemplates(a.d.Store, templateFilter(r))
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	models, err = filterInferenceModels(models, r)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		writeUseCaseErr(w, err)
 		return
 	}
 	counts := map[string]int64{}
@@ -188,18 +183,9 @@ func (a *apiHandlers) getInferenceTemplate(w http.ResponseWriter, r *http.Reques
 		InferenceTemplate: inferenceTemplateView(*model),
 		CanDelete:         model.Source == "user" && canRequest(r, auth.ActionTemplatesManage),
 	}
-	detected, err := a.d.Store.ListDistinctDetectedGPUs()
+	support, err := deployment.DetectedTemplateSupport(a.d.Store, *model)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	gpus := make([]chipmatch.GPU, 0, len(detected))
-	for _, gpu := range detected {
-		gpus = append(gpus, chipmatch.ReportedGPU(gpu.Name, gpu.Vendor, gpu.ArchID, gpu.CC))
-	}
-	support, err := detectedTemplateSupport(*model, gpus)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		writeUseCaseErr(w, err)
 		return
 	}
 	view.DetectedSupport = &support
@@ -212,14 +198,9 @@ func (a *apiHandlers) getInferenceTemplate(w http.ResponseWriter, r *http.Reques
 }
 
 func (a *apiHandlers) summarizeInferenceTemplates(w http.ResponseWriter, r *http.Request) {
-	models, err := a.d.Store.ListInferenceModels()
+	models, err := deployment.FilterTemplates(a.d.Store, templateFilter(r))
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	models, err = filterInferenceModels(models, r)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		writeUseCaseErr(w, err)
 		return
 	}
 	var specs int64
@@ -227,28 +208,6 @@ func (a *apiHandlers) summarizeInferenceTemplates(w http.ResponseWriter, r *http
 		specs += int64(len(model.Specs))
 	}
 	writeJSON(w, http.StatusOK, dto.InferenceTemplateSummary{Deployable: specs, Models: int64(len(models))})
-}
-
-func (a *apiHandlers) listTemplateChips(w http.ResponseWriter, _ *http.Request) {
-	rows := hardwarecatalog.List()
-	items := make([]dto.TemplateChip, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, templateChipDTO(row))
-	}
-	writeJSON(w, http.StatusOK, dto.NewList(items))
-}
-
-func (a *apiHandlers) listDetectedTemplateChips(w http.ResponseWriter, _ *http.Request) {
-	rows, err := a.d.Store.ListDistinctDetectedGPUs()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	items := make([]dto.DetectedTemplateChip, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, detectedTemplateChipDTO(row.Vendor, row.Name, row.CC, row.ArchID))
-	}
-	writeJSON(w, http.StatusOK, dto.NewList(items))
 }
 
 func (a *apiHandlers) importInferenceTemplates(w http.ResponseWriter, r *http.Request) {

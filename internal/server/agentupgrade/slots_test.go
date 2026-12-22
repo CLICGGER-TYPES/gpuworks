@@ -50,11 +50,11 @@ func (f *fixture) inFlight(t *testing.T, runID uint) string {
 // waitOf is why the batch's queued node waits, as the view says.
 func (f *fixture) waitOf(t *testing.T, runID uint, uuid string) *Wait {
 	t.Helper()
-	items, err := f.st.AgentUpgradePendingItems()
+	items, err := f.st.AgentUpgradeRepo().AgentUpgradePendingItems()
 	if err != nil {
 		t.Fatal(err)
 	}
-	runs, err := f.st.AgentUpgradeRuns()
+	runs, err := f.st.AgentUpgradeRepo().AgentUpgradeRuns()
 	if err != nil {
 		t.Fatal(err)
 	}

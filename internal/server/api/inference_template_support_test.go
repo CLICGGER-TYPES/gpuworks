@@ -15,7 +15,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/chipmatch"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/seed"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -307,11 +306,6 @@ func TestTemplateGPUFilterRejectsNonexistentGPUOnVendorOnlySpecsAndKeepsRealGPUs
 		t.Fatal(err)
 	}
 	h := &apiHandlers{d: Deps{Store: st}}
-
-	// Direct selector check: a vendorless unknown GPU must not match vendor-only or open-upper CC specs.
-	if matched, err := matchingTemplateSpecs(model, chipmatch.GPU{Name: "NoSuchChipXYZ"}); err != nil || len(matched) != 0 {
-		t.Fatalf("matchingTemplateSpecs(NoSuchChipXYZ) = (%+v, %v), want empty", matched, err)
-	}
 
 	// Nonexistent GPU must yield total=0 across list, summary, index, and organizations.
 	for _, endpoint := range []struct {

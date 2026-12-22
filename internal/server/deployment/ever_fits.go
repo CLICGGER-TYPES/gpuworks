@@ -14,13 +14,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// checkCreateCanEverFit checks the pool for single-node launches. A PD
-// or distributed launch already names its nodes. Only plan the ranks with
-// explicit card selections for their startup warnings.
+// checkCreateCanEverFit checks the pool for single-node launches. A PD or
+// distributed launch already names its nodes, so each rank is checked on its
+// own.
 func (c *createState) checkCreateCanEverFit() ([]messages.Warning, error) {
 	overrides, _ := RequestContainerOverrides(c.req.ContainerOverrides)
 	if c.pdReq != nil || c.req.NNodes > 1 {
-		return c.pinnedRankWarnings(overrides)
+		return c.checkRanksCanEverFit(overrides)
 	}
 	return c.s.checkPoolCanEverFit(c.ctx, c.req, c.reqs, c.eng, c.model, c.selection, c.placement, c.quick, c.launch.UserResidual, strings.TrimSpace(c.req.ServedName), c.modelMount, c.componentMounts, overrides)
 }

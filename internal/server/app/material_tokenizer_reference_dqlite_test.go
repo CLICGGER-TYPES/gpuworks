@@ -117,7 +117,7 @@ func TestNativeTokenizerReferencesThatAreNotServerFilesCloseNoMember(t *testing.
 	body := []byte(`{"model":{"vocab":{"uploaded":0}}}`)
 	files := benchexec.TokenizerFiles{
 		Dir:  filepath.Join(f.bundles[0].dataDir, "benchmark-artifacts"),
-		Keep: benchmarkTokenizerKeeper(memberdata.NewMaterials(clusterMaterialHolder{a: f.memberApp(&members, 0), bundle: f.bundles[0]})),
+		Keep: benchmarkTokenizerKeeper(memberdata.NewMaterials(clusterMaterialHolder{S: f.memberApp(&members, 0).matSvc(), Bundle: f.bundles[0].materialBundle()})),
 	}
 	name, err := files.Store(ctx, body, ".json")
 	if err != nil {

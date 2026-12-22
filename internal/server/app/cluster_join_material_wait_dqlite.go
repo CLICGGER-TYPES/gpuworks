@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"log/slog"
 	"time"
 
@@ -19,16 +20,7 @@ var joinMaterialRetry = 2 * time.Second
 
 // materialOfSource names the source member whose material a proof step was
 // checking when it failed.
-type materialOfSource struct {
-	source uint64
-	err    error
-}
-
-func (e *materialOfSource) Error() string {
-	return fmt.Sprintf("material of member %d: %v", e.source, e.err)
-}
-
-func (e *materialOfSource) Unwrap() error { return e.err }
+type materialOfSource = materials.MaterialOfSource
 
 // awaitJoinedMaterials checks a joined member's material until it is ready.
 // The join receives the material of the member that invited it; any other
@@ -69,12 +61,12 @@ func awaitJoinedMaterialsWith(ctx context.Context, check func(context.Context) (
 		return waitingFor.ranOut(waited, waitedOn, cause)
 	}
 	for {
-		recorder := &candidateProofRecorder{}
-		ready, err := check(context.WithValue(ctx, candidateProofMetricsKey{}, recorder))
+		recorder := &materials.CandidateProofRecorder{}
+		ready, err := check(context.WithValue(ctx, materials.CandidateProofMetricsKey{}, recorder))
 		if err == nil && ready {
 			return true, nil
 		}
-		stage, cause := recorder.failure()
+		stage, cause := recorder.Failure()
 		wait := joinMaterialWait{stage: stage, source: materialSourceOf(cause)}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			// The check the deadline cut short names no step of its own.
@@ -105,7 +97,7 @@ func awaitJoinedMaterialsWith(ctx context.Context, check func(context.Context) (
 // joinMaterialWait is the step a join's material check stopped at and the
 // source member it was checking, 0 when the step names none.
 type joinMaterialWait struct {
-	stage  candidateProofFailureStage
+	stage  materials.CandidateProofFailureStage
 	source uint64
 }
 
@@ -159,16 +151,16 @@ func (w joinMaterialWait) notReady(cause error) error {
 // member, or none of the members' pointers; or replicated consumer paths
 // that have not been materialized on disk yet. Everything else, including a
 // step nothing classifies, is an answer.
-func joinMaterialsPending(stage candidateProofFailureStage, cause, err error) bool {
+func joinMaterialsPending(stage materials.CandidateProofFailureStage, cause, err error) bool {
 	if err != nil {
 		return store.ProofUnanswered.Unanswered(err)
 	}
 	switch stage {
-	case proofStageReceivedManifest, proofStageRecheckReceivedManifest:
-		return errors.Is(cause, errMaterialNeverReceived) || errors.Is(cause, errMaterialIndexPending)
-	case proofStageMembershipTooSmall:
+	case materials.ProofStageReceivedManifest, materials.ProofStageRecheckReceivedManifest:
+		return errors.Is(cause, materials.ErrNeverReceived) || errors.Is(cause, materials.ErrIndexPending)
+	case materials.ProofStageMembershipTooSmall:
 		return true
-	case proofStageMembershipGrant, proofStageClosingGrant:
+	case materials.ProofStageMembershipGrant, materials.ProofStageClosingGrant:
 		// The grant's own answer policy: a leader that changed or could not
 		// be reached under it, or a failure response, which a statement
 		// interrupted by a leadership change arrives as, says nothing about
@@ -180,11 +172,11 @@ func joinMaterialsPending(stage candidateProofFailureStage, cause, err error) bo
 		// holds for it; it also stops with no cause when it succeeded and
 		// found a known member changed, which is that same list change.
 		return refusesOnlyAnotherMember(cause) || store.GrantUndecided.Unanswered(cause) ||
-			(stage == proofStageClosingGrant && cause == nil)
-	case proofStageManifestCount, proofStagePointers:
+			(stage == materials.ProofStageClosingGrant && cause == nil)
+	case materials.ProofStageManifestCount, materials.ProofStagePointers:
 		return cause == nil
-	case proofStageInstalledPaths:
-		return materialNotInstalled(cause)
+	case materials.ProofStageInstalledPaths:
+		return materials.NotInstalled(cause)
 	}
 	return false
 }
@@ -221,14 +213,14 @@ type joinPendingCause struct {
 // cause is named before
 // the check's error, which for no answer is only the signal
 // context.DeadlineExceeded.
-func joinPendingCauseOf(stage candidateProofFailureStage, cause, err error) joinPendingCause {
+func joinPendingCauseOf(stage materials.CandidateProofFailureStage, cause, err error) joinPendingCause {
 	if cause == nil && err == nil {
-		if stage == proofStageClosingGrant {
+		if stage == materials.ProofStageClosingGrant {
 			return joinPendingCause{class: "member_changed"}
 		}
 		return joinPendingCause{class: "none"}
 	}
-	if stage == proofStageInstalledPaths && materialNotInstalled(cause) {
+	if stage == materials.ProofStageInstalledPaths && materials.NotInstalled(cause) {
 		return joinPendingCause{class: "not_installed"}
 	}
 	named := joinPendingCause{class: closedMemberErrorClass(err)}
@@ -245,7 +237,7 @@ func joinPendingCauseOf(stage candidateProofFailureStage, cause, err error) join
 func materialSourceOf(err error) uint64 {
 	var of *materialOfSource
 	if errors.As(err, &of) {
-		return of.source
+		return of.Source
 	}
 	return 0
 }

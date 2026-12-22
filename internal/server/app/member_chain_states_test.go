@@ -79,7 +79,7 @@ const chainClockAhead = memberClockCloseAfter + 10*time.Second
 // half the margin of the proof's lifetime is left, so the proof still admits
 // business while readiness refuses.
 func chainInHeadroom(eligibility *materialEligibility) time.Duration {
-	return eligibility.proofWindow() - eligibility.readinessMargin()/2
+	return eligibility.ProofWindow() - eligibility.ReadinessMargin()/2
 }
 
 // expiredCertificate is a member certificate from the chain's authority that

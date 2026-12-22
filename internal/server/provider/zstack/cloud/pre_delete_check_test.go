@@ -25,7 +25,7 @@ func TestPreDeleteCheckRefusesWithTheReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	driver := &Driver{store: st}
+	driver := &Driver{store: st.CloudDriverRepo()}
 	const account = 7
 	refusal := func(want string) {
 		t.Helper()

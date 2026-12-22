@@ -177,7 +177,7 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 				local[digest] = source
 				old := shape != "mixed" || i != 1
 				if old {
-					if _, err := f.receivers[1].receive(ctx, digest, bytes.NewReader(body)); err != nil {
+					if _, err := f.receivers[1].Receive(ctx, digest, bytes.NewReader(body)); err != nil {
 						t.Fatal(err)
 					}
 					if err := f.stores[0].RecordMaterialRemoteReceipt(ctx, digest, target.ID, int64(len(body))); err != nil {
@@ -198,7 +198,7 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 			}
 			if shape == "missing" {
 				digest := files[2].SHA256
-				if err := os.Remove(filepath.Join(f.receivers[1].root, digest[:2], digest)); err != nil {
+				if err := os.Remove(filepath.Join(f.receivers[1].Root(), digest[:2], digest)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -208,7 +208,7 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(f.receivers[1].root, digest[:2], digest), bytes.Repeat([]byte("x"), int(info.Size())), 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(f.receivers[1].Root(), digest[:2], digest), bytes.Repeat([]byte("x"), int(info.Size())), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -293,7 +293,7 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 					if err != nil || !receipt {
 						t.Fatalf("receipt=%v err=%v", receipt, err)
 					}
-					remote, err := os.ReadFile(filepath.Join(f.receivers[1].root, file.SHA256[:2], file.SHA256))
+					remote, err := os.ReadFile(filepath.Join(f.receivers[1].Root(), file.SHA256[:2], file.SHA256))
 					if err != nil || materialTestDigest(remote) != file.SHA256 {
 						t.Fatalf("canonical receiver differs: %v", err)
 					}

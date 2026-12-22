@@ -789,7 +789,7 @@ measure() {
     # Calls of the store readers that list the replicated rows naming
     # cluster material (the Rows methods of store/material_consumer_reads.go,
     # CompleteCatalogPackageReferences, BatchFileDigestsAcrossTenants) in
-    # server production code outside internal/server/app/material_rows.go.
+    # server production code outside internal/server/materials/material_rows.go.
     # The rows enter the material code there, split into rows to check
     # against this member and faults of the row alone, which close no
     # member (ADR 0095 decision 12). The reader list is read from the store
@@ -797,7 +797,7 @@ measure() {
     readers=$( { grep -oE '^func \(s \*Store\) [A-Za-z]+Rows\(' internal/server/store/material_consumer_reads.go 2>/dev/null \
       | sed -E 's/^func \(s \*Store\) ([A-Za-z]+)\($/\1/'; echo CompleteCatalogPackageReferences; echo BatchFileDigestsAcrossTenants; } | paste -sd'|' -)
     grep -rnE "\.(${readers})\(" internal/server --include='*.go' 2>/dev/null \
-      | grep -v '_test\.go:' | grep -v '^internal/server/store/' | grep -v '^internal/server/app/material_rows\.go:' | grep -c . || true
+      | grep -v '_test\.go:' | grep -v '^internal/server/store/' | grep -v '^internal/server/materials/material_rows\.go:' | grep -c . || true
     ;;
   server_datadir_paths_undeclared)
     # Names directly under the server's data directory that server
@@ -826,11 +826,11 @@ measure() {
   material_holds_outside_materials)
     # Calls of the cluster material transport's hold and fetch
     # (holdMaterialOnMajority, fetchMaterialToPath) in server production code
-    # outside the transport itself (internal/server/app/material_majority.go)
-    # and its memberdata.Holder (internal/server/app/material_holder_dqlite.go):
+    # outside the transport itself (internal/server/materials/material_majority.go)
+    # and its memberdata.Holder (internal/server/materials/material_holder_dqlite.go):
     # business code reaches them through memberdata.Materials.
-    grep -rnE '\b(holdMaterialOnMajority|fetchMaterialToPath)\(' internal/server --include='*.go' 2>/dev/null \
-      | grep -v '_test\.go:' | grep -vE '^internal/server/app/(material_majority|material_holder_dqlite)\.go:' \
+    grep -rnE '\b(holdMaterialOnMajority|fetchMaterialToPath|HoldMaterialOnMajority|FetchMaterialToPath)\(' internal/server --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go:' | grep -vE '^internal/server/materials/(material_majority|material_holder_dqlite)\.go:' \
       | grep -c . || true
     ;;
   member_data_paths_without_handover_cell)
@@ -1509,15 +1509,12 @@ forbid_import() {
   echo "  ok: $3"
 }
 
-# Leaf packages named by the plan (§2.3) must not depend on store. Two of them
-# do today and are scheduled to be cut in the store-boundary phase; they are
-# waived by name so the rule still catches a *new* leaf reaching for store. A
-# waiver that no longer applies is itself a failure — delete it when the phase
-# lands, and the check becomes unconditional again.
-#
+# Leaf packages named by the plan (§2.3) must not depend on store. A leaf can
+# be waived by name while its cut is pending; a waiver that no longer applies is
+# itself a failure. None is waived today.
 # Space-delimited on both ends so a `case` glob matches whole names only; `case`
 # avoids relying on unquoted word splitting, which zsh does not do.
-LEAF_STORE_WAIVED=' inferenceapi partitioncap '
+LEAF_STORE_WAIVED=' '
 
 leaf_is_waived() {
   case "$LEAF_STORE_WAIVED" in
@@ -1808,9 +1805,53 @@ forbid_import ./internal/server/opsstats 'gpuworks/internal/server/api' 'opsstat
 forbid_import ./internal/server/opsstats 'gpuworks/internal/server/controller' 'opsstats does not import controller'
 forbid_import ./internal/server/opsstats 'gpuworks/internal/server/hub' 'opsstats does not import hub'
 forbid_import ./internal/server/opsstats 'gpuworks/internal/server/app' 'opsstats does not import app'
+# Packages that reach the database through an interface of their own, which a
+# repository in store implements. Matched whole, so the provider driver may
+# still import its own tables in store/zstack/cloud. Test files are not
+# covered: they open a real store. The dqlite build is read too, so a tagged
+# file cannot bring the import back.
+for consumer in agentupgrade agentupgrade/upgrademodel schedactivity schedactivity/activitymodel \
+  provider/zstack/cloud proxy proxy/plane; do
+  consumer_imports=$({ pkg_imports "./internal/server/$consumer"
+    go list -e -tags dqlite -f '{{join .Imports "\n"}}' "./internal/server/$consumer" 2>/dev/null; } | sort -u)
+  if [ -z "$consumer_imports" ]; then
+    echo "  FAIL: $consumer has no imports to check (package missing or broken)" >&2
+    failures=$((failures + 1))
+  elif printf '%s\n' "$consumer_imports" | grep -qx 'gpuworks.ai/gpuworks/internal/server/store'; then
+    echo "  FAIL: $consumer imports store" >&2
+    failures=$((failures + 1))
+  else
+    echo "  ok: $consumer does not import store"
+  fi
+done
 forbid_import ./internal/server/diagnostics 'gpuworks/internal/server/store' 'diagnostics does not import store'
 forbid_import ./internal/server/batch 'gpuworks/internal/server/store' 'batch does not import store'
 forbid_import ./internal/server/batch/consoleapi 'gpuworks/internal/server/store' 'batch/consoleapi does not import store'
+# Most of the material code carries the linux && dqlite build tags, so the
+# default file set alone would miss an import; each set is checked. Reading no
+# import of this module from the tagged set is a failure: the rule would be
+# checking no file.
+material_imports() {
+  # material_imports <package> <go build tags, empty for the default build>
+  GOOS=linux go list -e ${2:+-tags "$2"} -f '{{join .Imports "\n"}}' "$1" 2>/dev/null || true
+}
+for material_pkg in materials materials/materialmodel; do
+  for material_tags in '' 'dqlite,nosqlite3'; do
+    material_label="$material_pkg does not import store or app (${material_tags:-default} build)"
+    material_deps=$(material_imports "./internal/server/$material_pkg" "$material_tags")
+    material_hit=$(printf '%s\n' "$material_deps" | grep -E '^gpuworks\.ai/gpuworks/internal/server/(store|app)(/|$)' || true)
+    if [ -n "$material_hit" ]; then
+      echo "  FAIL: $material_label" >&2
+      echo "$material_hit" | sed 's/^/    /' >&2
+      failures=$((failures + 1))
+    elif [ -n "$material_tags" ] && ! printf '%s\n' "$material_deps" | grep -q '^gpuworks\.ai/gpuworks/'; then
+      echo "  FAIL: $material_label: no import read, so nothing was checked" >&2
+      failures=$((failures + 1))
+    else
+      echo "  ok: $material_label"
+    fi
+  done
+done
 
 # --- agent sessions -----------------------------------------------------------
 # ADR 0126 decision 3: every route keeps its class toward agent sessions

@@ -14,6 +14,7 @@ import { I18nextProvider } from "react-i18next";
 
 const { MemoryRouter } = await import("react-router-dom");
 const { cleanup, render, screen, waitFor, within } = await import("@testing-library/react");
+const { VersionExtra } = await import("../src/pages/images/ImageVersionColumns.tsx");
 const { default: ImagesPage } = await import("../src/pages/ImagesPage.tsx");
 
 let restoreFetch = () => {};
@@ -92,4 +93,17 @@ test("an unread or failed series list shows unknown counts, not zero", async () 
   resolve(json(500, { error: "catalog unavailable" }));
   await waitFor(() => assert.ok(screen.getAllByRole("alert").some((node) => node.textContent?.includes("catalog unavailable"))));
   assert.equal(within(summary("series")).getByTestId("image-summary-value").textContent, "—");
+});
+
+test("version details show the registry measurement independently of archive size", () => {
+  const t = i18n.getFixedT(null, "images");
+  for (const [download, archive, expected] of [
+    [4096, undefined, "4.0 KiB"], [4096, 8192, "4.0 KiB"],
+    [undefined, 8192, "—"], [undefined, undefined, "—"],
+  ] as const) {
+    const { unmount } = render(<VersionExtra row={{ ...systemVersion, size_bytes: archive, download_size_bytes: download }} t={t} />);
+    const label = screen.getByText(t("versionTable.column.downloadBytes"));
+    assert.equal(label.nextElementSibling?.textContent, expected);
+    unmount();
+  }
 });

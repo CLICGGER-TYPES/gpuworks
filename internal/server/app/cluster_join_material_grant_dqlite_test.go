@@ -70,8 +70,8 @@ func (f *candidateGrantFixture) joinThroughProofFaulting(t *testing.T, ctx conte
 				t.Fatalf("settle before check %d: %v", len(checks)+1, err)
 			}
 		}
-		ready, err := checkJoinedStoreMaterialReadiness(checkCtx, f.stores[index], f.bundles[index], f.databases[index].ID, Config{DataDir: filepath.Dir(f.receivers[index].root)})
-		stage, cause := checkCtx.Value(candidateProofMetricsKey{}).(*candidateProofRecorder).failure()
+		ready, err := checkJoinedStoreMaterialReadiness(checkCtx, f.stores[index], f.bundles[index], f.databases[index].ID, Config{DataDir: filepath.Dir(f.receivers[index].Root())})
+		stage, cause := checkCtx.Value(candidateProofMetricsKey{}).(*candidateProofRecorder).Failure()
 		checks = append(checks, joinCheck{stage: stage, cause: cause})
 		return ready, err
 	})

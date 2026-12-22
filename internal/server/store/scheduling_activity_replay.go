@@ -6,23 +6,14 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/server/schedactivity/activitymodel"
 )
 
 // ActivityReplay is how the scheduling activity is filled from the event log
 // once, when the server starts: every event it counts from Since up to
 // ThroughID, as the store would have handed it over (ObservedEvent).
-type ActivityReplay struct {
-	Since     time.Time
-	Until     time.Time // optional upper bound for residency queries; zero means now
-	ThroughID uint
-	// Scheduling takes a page of scheduling events, in id order.
-	Scheduling func([]ObservedEvent)
-	// Residency takes the state, sleep and removal events of a group of
-	// deployments' instances, in the order they happened: the newest before
-	// Since (dated Since) and those after it. An instance no event describes
-	// is given its row's state, dated when it began to count.
-	Residency func([]ObservedEvent)
-}
+type ActivityReplay = activitymodel.ActivityReplay
 
 // activityReplayPage bounds the scheduling events one read returns.
 const activityReplayPage = 5000

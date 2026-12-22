@@ -1,4 +1,6 @@
-// Package provision contains node onboarding helpers used by the access wizard.
+// Package provision contains node onboarding helpers used by the access wizard:
+// the prechecks and the install over SSH, the commands an operator runs
+// instead, and the rules for what a caller gives an install (install_input.go).
 package provision
 
 import (

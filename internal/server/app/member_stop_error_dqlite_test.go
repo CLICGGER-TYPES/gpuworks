@@ -110,10 +110,10 @@ func TestWithdrawMemberLogsStepAndCodeOnTimeout(t *testing.T) {
 	defer func() { _ = st.Close() }()
 
 	reqTracker := newMaterialRequestTracker()
-	if _, ok := reqTracker.begin(); !ok {
+	if _, ok := reqTracker.Begin(); !ok {
 		t.Fatal("failed to begin material request")
 	}
-	defer reqTracker.end()
+	defer reqTracker.End()
 
 	a := &App{
 		log:   log,

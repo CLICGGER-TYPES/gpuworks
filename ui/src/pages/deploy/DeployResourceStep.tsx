@@ -255,7 +255,7 @@ export default function DeployResourceStep({
             </Col>
             {groupAuto ? (
               <Col span={24}>
-                <AutoGroupPreview result={result} loading={false} ready />
+                <AutoGroupPreview result={result} loading={Boolean(evaluating)} ready />
               </Col>
             ) : (
               <>

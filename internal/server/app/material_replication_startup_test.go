@@ -10,6 +10,8 @@ import (
 	"slices"
 	"syscall"
 	"testing"
+
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"time"
 )
 
@@ -41,7 +43,7 @@ func TestMaterialStartupFailurePreservesErrorAndAuthority(t *testing.T) {
 			}
 			invalidated := 0
 			gate := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, materialReproofInterval)
-			gate.setOnInvalidated(func(admissionCloseCause) {
+			gate.SetOnInvalidated(func(admissionCloseCause) {
 				invalidated++
 				if mode == "callback-cancel" {
 					cancel()
@@ -149,12 +151,12 @@ func TestMaterialVerdictIsEnforcedAtPublicationOrByThePass(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			gate := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, materialReproofInterval)
 			var causes []admissionCloseCause
-			gate.setOnInvalidated(func(cause admissionCloseCause) { causes = append(causes, cause) })
+			gate.SetOnInvalidated(func(cause admissionCloseCause) { causes = append(causes, cause) })
 			if ready, err := gate.Reprove(t.Context()); !ready || err != nil {
 				t.Fatal(ready, err)
 			}
 			a := &App{memberState: memberState{materialEligibility: gate}}
-			veto := materialVeto{err: live, cause: closeMaterialStartup}
+			veto := materials.NewVeto(live, closeMaterialStartup)
 			if tc.published {
 				a.enforceAtPublication(&veto)
 				if !slices.Equal(causes, []admissionCloseCause{closeMaterialStartup}) || gate.Eligible() {
@@ -168,7 +170,7 @@ func TestMaterialVerdictIsEnforcedAtPublicationOrByThePass(t *testing.T) {
 			} else if len(causes) != 0 || !gate.Eligible() {
 				t.Fatalf("closes %v before the pass ended without a publication", causes)
 			}
-			result := veto.result(tc.result)
+			result := veto.Result(tc.result)
 			if tc.published {
 				if result != tc.result {
 					t.Fatalf("an enforced verdict changed the cycle's result: %v, want %v", result, tc.result)
@@ -183,7 +185,7 @@ func TestMaterialVerdictIsEnforcedAtPublicationOrByThePass(t *testing.T) {
 			}
 		})
 	}
-	if err := (materialVeto{}).result(context.Canceled); err != context.Canceled {
+	if err := (materialVeto{}).Result(context.Canceled); err != context.Canceled {
 		t.Fatal("no verdict changed the result's identity", err)
 	}
 }

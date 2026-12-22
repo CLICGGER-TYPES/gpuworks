@@ -256,3 +256,11 @@ func fitSample(groups []store.OnlineGPUGroup) []uint {
 	}
 	return ids
 }
+
+func (a *aiService) GPUTopology(nodeUUID string) (any, error) {
+	n, err := a.store.NodeByUUID(nodeUUID)
+	if err != nil {
+		return nil, err
+	}
+	return topoparse.ParseJSON(a.store.NodeTopologyJSON(n.ID)), nil
+}

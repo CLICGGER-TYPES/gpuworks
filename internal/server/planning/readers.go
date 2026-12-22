@@ -7,7 +7,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/modelcache"
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
 	"gpuworks.ai/gpuworks/internal/server/store"
-	"gpuworks.ai/gpuworks/pkg/topoparse"
 )
 
 // Narrow store read/write contracts for planning, grouped by theme.
@@ -103,7 +102,7 @@ type GPUAllocationsReader interface {
 type NodeSnapshotReader interface {
 	GPUAllocationsReader
 	DeploymentPolicy() store.DeploymentPolicy
-	NodeTopology(nodeID uint) *topoparse.Topology
+	NodeTopologyJSON(nodeID uint) string
 }
 
 // FleetAllocationsReader reads the facts needed to derive per-GPU allocations

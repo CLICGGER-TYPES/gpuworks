@@ -10,7 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 )
 
 // Tenant states (ADR 0100 decision 5): the snapshot every request check
@@ -23,7 +23,7 @@ var (
 	// product error itself, built once, so a caller that reports a refusal's
 	// code (the automation's failed orders) reports this one without a
 	// mapping of its own.
-	ErrTenantDisabled error = messages.TenantDisabled()
+	ErrTenantDisabled error = auth.ErrTenantDisabled
 	// ErrTenantDefaultProtected: the default tenant cannot be disabled
 	// (TENANT_DEFAULT_PROTECTED).
 	ErrTenantDefaultProtected = errors.New("the default tenant cannot be disabled")
