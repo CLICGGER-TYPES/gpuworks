@@ -10,10 +10,11 @@ const CARD_W = 120;
 const CARD_H = 66;
 // Wide enough for a link label (NV12, PIX) to sit between two cards.
 const CARD_GAP_X = 32;
-const CARD_GAP_Y = 12;
 const BAND_PAD_X = 18;
 const BAND_PAD_TOP = 26;
 const BAND_PAD_BOTTOM = 18;
+// A wrapped row needs the same label space as the first, plus the row above.
+const CARD_GAP_Y = BAND_PAD_TOP + BAND_PAD_BOTTOM;
 const BAND_GAP = 18;
 const HEADER_H = 24;
 const MAX_COLS = 4;

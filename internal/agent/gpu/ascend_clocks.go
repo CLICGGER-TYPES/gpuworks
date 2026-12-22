@@ -27,10 +27,15 @@ func (p *AscendProber) TelemetryMetrics(ctx context.Context) ([]Metric, error) {
 			byIndex[c.gpu.Index] = c.npu
 		}
 	}
+	if len(byIndex) == 0 || len(metrics) == 0 {
+		return metrics, nil
+	}
 	// Limit optional per-card reads to one second for the whole sample.
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	for _, m := range metrics {
+	start := int((p.clockStart.Add(1) - 1) % uint64(len(metrics)))
+	for i := range metrics {
+		m := metrics[(start+i)%len(metrics)]
 		if ctx.Err() != nil {
 			break
 		}
@@ -38,7 +43,7 @@ func (p *AscendProber) TelemetryMetrics(ctx context.Context) ([]Metric, error) {
 		if !ok || counts[id] != 1 {
 			continue
 		}
-		out, err := p.command(ctx, "info", "-t", "common", "-i", strconv.Itoa(id))
+		out, err := p.clockQuery(ctx, id)
 		if err == nil {
 			if mhz, ok := ascendCurrentClock(out, id); ok {
 				m.Values["gpuworks_gpu_sm_clock_mhz"] = float64(mhz)
@@ -46,6 +51,16 @@ func (p *AscendProber) TelemetryMetrics(ctx context.Context) ([]Metric, error) {
 		}
 	}
 	return metrics, nil
+}
+
+// Use a fresh, cancellable read. A cached common answer would also
+// backdate the table through the collector's shared ResultTime.
+func (p *AscendProber) clockQuery(ctx context.Context, id int) (string, error) {
+	args := []string{"info", "-t", "common", "-i", strconv.Itoa(id)}
+	if p.runner != nil {
+		return p.runner(ctx, args...)
+	}
+	return optionalVendorRead(ctx, "npu-smi", args...)
 }
 
 // Aicore Freq is not labelled as a maximum. Only publish the measured clock.

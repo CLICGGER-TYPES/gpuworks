@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
@@ -37,6 +38,9 @@ type AscendProber struct {
 	infoTTL        time.Duration
 	infoFailureTTL time.Duration
 	runner         ascendCommandRunner
+
+	// Rotate the first optional clock read when the sample budget is short.
+	clockStart atomic.Uint64
 
 	// hccn runs hccn_tool; nil runs the host's. ports is the state kept
 	// about the cards' network ports (ascend_ports.go).

@@ -121,3 +121,19 @@ test("a cross-NUMA clique leaves each NUMA heading clear", () => {
 		}), name + " stays outside clique shading");
 	}
 });
+
+test("the second clique label clears the preceding card row within one NUMA group", () => {
+	const ids = Array.from({ length: 8 }, (_, i) => i);
+	const topology = {
+		gpus: ids.map(index => ({ index, cpu_affinity: "", numa_node: 0 })),
+		matrix: ids.map(a => ids.map(b => a === b ? self : link("UB", 6, "fast"))),
+		fast_cliques: [ids.slice(0, 4), ids.slice(4)], nvlink_cliques: [], numa_groups: { 0: ids },
+	} as Topology;
+	render(<I18nextProvider i18n={i18n}><TopologyGraph topology={topology} /></I18nextProvider>);
+	const labels = screen.getAllByText("4-GPU clique");
+	assert.equal(labels.length, 2);
+	const first = screen.getByText("GPU0", { selector: "text" }).closest("g")?.querySelector("rect");
+	const bottom = Number(first?.getAttribute("y")) + Number(first?.getAttribute("height"));
+	const secondTop = Number(labels[1].getAttribute("y")) - Number(labels[1].getAttribute("font-size"));
+	assert.ok(bottom > 0 && secondTop > bottom, "reserve space above the second row");
+});
