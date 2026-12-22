@@ -101,6 +101,7 @@ func TestRouteEffectReadsPreviewQueriesAndFailsClosed(t *testing.T) {
 		want                   aihelper.Effect
 	}{
 		{"GET", "/api/v1/deployments/{id}", "", effectRead},
+		{"GET", "/api/v1/deployments/{id}/draft", "", effectRecoverable},
 		{"HEAD", "/api/v1/nodes", "", effectRead},
 		{"POST", "/api/v1/evaluate", "", effectRead},
 		{"PUT", "/api/v1/deployments/{id}", "", effectRecoverable},

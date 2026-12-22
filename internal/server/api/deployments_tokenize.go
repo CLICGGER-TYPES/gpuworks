@@ -37,5 +37,5 @@ func (a *apiHandlers) setTokenize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dep.TokenizeDisabled = !*body.Enabled
-	writeJSON(w, http.StatusOK, a.deploymentDTO(dep, true))
+	writeJSON(w, http.StatusOK, a.deploymentAnswer(r, dep))
 }

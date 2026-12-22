@@ -45,7 +45,7 @@ Playground 内部代理。它们的调用规则见 [OpenAI 兼容网关](openai-
 
 | 条件 | 行为或错误 |
 |---|---|
-| 使用 `read` 或 `recoverable` 令牌 | 按请求匹配到的路由（及其 query）的影响等级放行（[ADR 0133](../adr/0133-assistant-and-token-changes-by-effect.md)）：`read` 令牌允许 GET、HEAD、OPTIONS、`POST /api/v1/mcp`，以及不改状态的预演、探测与测试（如 `POST /api/v1/evaluate`、`PUT /api/v1/deployments/{id}?dry_run=1`），其他请求返回 `403 PLATFORM_TOKEN_READ_ONLY`；`recoverable` 令牌另外允许可恢复的修改，不可恢复的请求（删除、卸载、升级、租机、凭据与安全配置等）返回 `403 PLATFORM_TOKEN_RECOVERABLE_ONLY`，`params` 为 `{scope, effect}`；扩展路由的写请求按不可恢复处理。接口是否支持该 HTTP 方法仍按具体路由判断。交出接入令牌的 GET（`GET /api/v1/kube/clusters/{uuid}/manifest`、`GET /api/v1/slurm/clusters/{uuid}/setup`）按不可恢复处理：拿到令牌就能往平台接入机器，之后的请求撤不回，所以 `read` 与 `recoverable` 令牌都拿不到。列表与详情里带凭据的字段（Kubernetes 条目的 `apply_command`、`verify_command`，Slurm 条目的 `setup_command`、`check_command`、`remove_command`、`uninstall_agents_command`，节点详情的 `token` 与 `install_command`）同样只给 `write` 令牌与登录会话，其余字段不变 |
+| 使用 `read` 或 `recoverable` 令牌 | 按请求匹配到的路由（及其 query）的影响等级放行（[ADR 0133](../adr/0133-assistant-and-token-changes-by-effect.md)）：`read` 令牌允许 GET、HEAD、OPTIONS、`POST /api/v1/mcp`，以及不改状态的预演、探测与测试（如 `POST /api/v1/evaluate`、`PUT /api/v1/deployments/{id}?dry_run=1`），其他请求返回 `403 PLATFORM_TOKEN_READ_ONLY`；`recoverable` 令牌另外允许可恢复的修改，不可恢复的请求（删除、卸载、升级、租机、凭据与安全配置等）返回 `403 PLATFORM_TOKEN_RECOVERABLE_ONLY`，`params` 为 `{scope, effect}`；扩展路由的写请求按不可恢复处理。接口是否支持该 HTTP 方法仍按具体路由判断。交出接入令牌的 GET（`GET /api/v1/kube/clusters/{uuid}/manifest`、`GET /api/v1/slurm/clusters/{uuid}/setup`）按不可恢复处理：拿到令牌就能往平台接入机器，之后的请求撤不回，所以 `read` 与 `recoverable` 令牌都拿不到。列表与详情里带凭据的字段（Kubernetes 条目的 `apply_command`、`verify_command`，Slurm 条目的 `setup_command`、`check_command`、`remove_command`、`uninstall_agents_command`，节点详情的 `token` 与 `install_command`）同样只给 `write` 令牌与登录会话，其余字段不变。部署启动配置里的密钥只给能编辑部署的调用方，见[启动配置里的密钥](#启动配置里的密钥) |
 | 使用任何平台令牌访问 `/api/v1/platform-tokens`、`auth/activity` 或 Web 终端（`GET /api/v1/nodes/{uuid}/terminal`） | 返回 `403 PLATFORM_TOKEN_NOT_ALLOWED`；这些操作只能在登录会话中执行。终端对 `write` 令牌同样拒绝 |
 | 令牌未知、已过期，或所属用户已删除 | 返回 `401 AUTHENTICATION_REQUIRED` |
 | 带了平台令牌，但 server 此刻读不到令牌或所属用户的记录（例如控制面数据库正在换 leader） | 不能判断令牌是否有效，返回 `503 SERVICE_UNAVAILABLE`，带 `Retry-After: 2`；令牌不用换，稍后重发即可。原因记在 server 日志里（`api could not check the platform token`，同一段故障约 10 秒记一行） |
@@ -1043,7 +1043,7 @@ const importBody = {
 | POST | `/api/v1/deployments/preflight` | 多机推理部署前置检查（rank 分配、网络探测）。请求 `{node_uuids, port?, master_addr?, bandwidth?, seconds?}`；返回 `{ok, pairs}`，每个有向节点对是一项检查结果：`id` 为 `node_pair`，`status` 为 `pass` 或 `fail`，`code` 为 `PREFLIGHT_PAIR_REACHABLE`、`PREFLIGHT_PAIR_UNREACHABLE`、`PREFLIGHT_LISTENER_FAILED`、`PREFLIGHT_PROBE_FAILED` 或 `PREFLIGHT_BANDWIDTH_NOT_MEASURED`，`params` 含 `source`、`target`、`address`（监听失败另有 `port`），`message` 为英文 fallback；另有 `source_uuid`、`target_uuid`、`target`、`reachable`、`rtt_ms_p50`、`rtt_ms_p99`、`gbps`、`bandwidth_tested`、`bytes_sent`、`bytes_received`、`duration_seconds`。`evidence`、`bandwidth_evidence` 是 agent 或 RPC 的原话，只作证据。任一节点对 `fail` 时 `ok` 为 false。默认租户之外的调用方一律得到 `403 PREFLIGHT_NODES_NOT_VISIBLE`（无参数），在读请求、读节点和调用任何节点之前：节点是平台的，存在、不存在与离线的节点得到同一个回答 | JWT |
 | POST | `/api/v1/deployments` | 创建部署。**要点**：最少只需 `{"model_id": N}`，模板、档位、镜像、节点与并行度由服务端选（单机请求不写 `placement_mode`、也不指定节点时按自动放置）；要指定模板与档位时传 `template_id` 与 `template_spec_name`（不是 `spec_name`）。先用同一请求体调 `POST /api/v1/evaluate`：`ok` 为 true 就原样提交，为 false 时按 `errors[].field` 改对应字段（`model_source` 只有 `{storage_id, provider}`：保存模型的存储与运行哪家权重来源，不接受镜像获取方式；`placement.pd` 为 PD 分离部署，见下）。对外模型名被本租户内未在删除的部署占用时返回 409 `SERVED_NAME_IN_USE`，`params` 包含 `served_name`、`deployment`、`deployment_id`；不填写时取模型名，同样校验。响应可带 `warnings`（码加参数，不阻止创建）：与评估对相同节点给出的镜像提示一致，如节点驱动低于镜像要求的 `IMAGE_DRIVER_COMPATIBILITY`，以及 dGPU 启动显存提示 `DGPU_STARTUP_MEMORY`，不经评估直接创建的调用方也能看到。会超出租户的[计数上限](#计数上限)时 409 `LIMIT_EXCEEDED`，什么都不写。默认租户之外的调用方读到的拒绝与评估守同一条规则：状态、码与节点名不变，`params` 在任意层级去掉评估去掉的那些键，不带 `diagnostics`；英文原文写出了去掉的值或拒绝没有码时，`error` 换成不写出它们的英文；成功时 `warnings` 的参数同样处理。 | JWT |
 | GET | `/api/v1/deployments/{id}/candidates` | 查询下一个副本的候选池；`status` 为 `room/busy/unmet/cordoned/offline`，支持 `offset`、`limit`（1–200，默认 50）。返回全量 `counts`、`unmet_by_key` 与一页 `items`；`room` 不保证能放下模型，需结合部署的 `placement_status` 判断。见[候选池查询](#候选池查询) | JWT |
-| GET | `/api/v1/deployments/{id}/draft` | 把部署读回成创建它的请求（`deployment`），附 `revision` 与不可编辑字段 `locked`；部署页的编辑与「克隆并修改」由此回填。见[编辑部署](#编辑部署) | JWT |
+| GET | `/api/v1/deployments/{id}/draft` | 把部署读回成创建它的请求（`deployment`），附 `revision` 与不可编辑字段 `locked`；部署页的编辑与「克隆并修改」由此回填。内容含环境变量与启动参数的原值，只给能编辑部署的调用方：`read` 令牌返回 `403 PLATFORM_TOKEN_READ_ONLY`。见[编辑部署](#编辑部署) | JWT |
 | GET | `/api/v1/deployments/{id}/example` | 调用该部署的请求示例：取模型声明的第一个操作，按对外模型名生成，返回 `request`（方法、端点与请求体）、`curl` 与 `python`，与 Playground 的示例同一来源。`?base_url=` 给出示例发往的地址（`http`/`https` 协议加主机，可带端口，不能带用户、路径、查询或片段，最长 512 个字符，否则 400 `DEPLOYMENT_EXAMPLE_BASE_URL_INVALID`）；不填时示例读 `GPUWORKS_URL`、`GPUWORKS_WS_URL` 环境变量。API key 始终是 `$GPUWORKS_API_KEY` 占位。模型没有声明操作时 409 `DEPLOYMENT_OPERATIONS_UNDECLARED`。部署列表的「复制 curl」用它 | JWT |
 | PUT | `/api/v1/deployments/{id}` | 编辑部署。**要点**：请求体是完整的 draft（`GET /api/v1/deployments/{id}/draft`，含环境变量，AI 助手读不到），只改一项时用对应的子接口：副本数 `PUT .../replicas`，健康检查、路由、出让策略、调度需求等各有 `PUT .../<项>`。提交改过的 draft 与 `base_revision`，`?dry_run=1` 只返回变更计划。启动配置的变化按 `apply`（`rolling`/`all`/`none`）替换实例；省略 `apply` 时按计划的 `default_apply` 执行，先用 `?dry_run=1` 查看。见[编辑部署](#编辑部署)。随编辑启动或加副本会超出租户的[计数上限](#计数上限)时 409 `LIMIT_EXCEEDED`，什么都不写；租户已停用时，启动、唤醒、加副本或重启副本的编辑 409 `TENANT_DISABLED`。 | JWT |
 | PUT | `/api/v1/deployments/{id}/requirements` | 替换普通单机部署的节点条件与放置策略，返回详情；只影响之后启动的副本，运行中副本不迁移；见[修改节点条件](#修改节点条件) | JWT |
@@ -1096,7 +1096,7 @@ const importBody = {
 
 ### 另存为推理模板
 
-`POST /api/v1/deployments/{id}/catalog-template` 请求体可省略，或为 `{"include_env": ["KEY", ...]}`：部署自己的环境变量默认全部不导出（常含令牌与主机路径），只有列出的 key 写进档位。登录用户可以导出普通部署的 YAML。带附件的部署返回只读的 `yaml` 预览及 `package_base64`，导入时将后者解码成 gzip 文件。获取附件和调用 `POST /inference-templates/import` 需要 `templates.manage`。
+`POST /api/v1/deployments/{id}/catalog-template` 请求体可省略，或为 `{"include_env": ["KEY", ...]}`：部署自己的环境变量默认全部不导出（常含令牌与主机路径），只有列出的 key 写进档位。`include_env` 非空时要求调用方能编辑部署（`deployments.update`，令牌作用域允许 `PUT /api/v1/deployments/{id}`）：`read` 令牌返回 `403 PLATFORM_TOKEN_READ_ONLY`。不带 `include_env` 的导出对 `read` 令牌开放，启动参数里的密钥写成 `<redacted>`，此时 `saveable` 为 `false`。登录用户可以导出普通部署的 YAML。带附件的部署返回只读的 `yaml` 预览及 `package_base64`，导入时将后者解码成 gzip 文件。获取附件和调用 `POST /inference-templates/import` 需要 `templates.manage`。
 
 返回 200：
 
@@ -1293,6 +1293,17 @@ const importBody = {
 `items` 是一页明细（候选按副本尝试顺序带 `rank`，其后是不满足的与离线的），`?status=` 过滤，`?offset=`、`?limit=`（1–200，默认 50）分页，参数不合法 400 `FIELD_INVALID`。
 
 本接口不做放置试算：「看上去有空卡」的是否真放得下以控制器的试算为准，见部署详情的 `placement_status`。
+
+### 启动配置里的密钥
+
+部署的环境变量、启动参数和脚本里可能有部署者写入的密钥，例如 `HF_TOKEN` 或 `--api-key` 的值。能编辑部署的调用方读到原值：角色与动作限制允许 `deployments.update`，使用平台令牌时作用域还要允许 `PUT /api/v1/deployments/{id}`（`recoverable` 与 `write`）。其他调用方，包括 `read` 令牌与 AI 助手，读到的密钥是 `<redacted>`，键名、参数名与其余内容不变：
+
+- 实例（`GET /instances`、`GET /instances/{uuid}` 和部署对象的 `instances`）：`env`、`argv`、`entrypoint`、`pre_start_argv`、`pre_start_script`、`docker_args`、`model_mount_path`、`mounts`。
+- 部署对象：`extra_args`、`quick_params`、`catalog_selection_snapshot`。
+- 评测运行的 `target_snapshot`。
+- 编辑计划的 `changes[]`：`extra_args` 与 `quick_params.*` 的旧值或新值含密钥时，以及所有 `container_overrides.*`，`masked` 为 `true`，`from` 与 `to` 为空字符串。
+
+密钥按变量名、参数名（如以 `_TOKEN`、`_PASSWORD`、`_SECRET`、`_API_KEY` 结尾）和常见令牌的格式识别；名字看不出是密钥的变量按原值返回。脚本里给这类变量赋值时，整段脚本写成 `<redacted>`。
 
 ### 编辑部署
 
@@ -2945,7 +2956,7 @@ Playground 与 `/v1` 网关的边界、外部模型命名 `external:<config-id>:
 | POST | `/api/v1/deployments/{id}/catalog-template` | `deployments.read` | 租户 | 成员 |
 | POST | `/api/v1/deployments/{id}/clone` | `deployments.create` | 租户 | 成员 |
 | PUT | `/api/v1/deployments/{id}/dgpu` | `deployments.update` | 租户 | 成员 |
-| GET | `/api/v1/deployments/{id}/draft` | `deployments.read` | 租户 | 成员 |
+| GET | `/api/v1/deployments/{id}/draft` | `deployments.update` | 租户 | 成员 |
 | GET | `/api/v1/deployments/{id}/events` | `deployments.read` | 租户 | 成员 |
 | GET | `/api/v1/deployments/{id}/example` | `deployments.read` | 租户 | 成员 |
 | PUT | `/api/v1/deployments/{id}/health-check` | `deployments.update` | 租户 | 成员 |

@@ -173,7 +173,7 @@ func (a *apiHandlers) scaleReplicas(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.deploymentDTO(updated, true))
+	writeJSON(w, http.StatusOK, a.deploymentAnswer(r, updated))
 }
 
 // replicasShrink reports whether req asks a single-node deployment for fewer
@@ -203,7 +203,7 @@ func (a *apiHandlers) setReplicaUnits(w http.ResponseWriter, r *http.Request, de
 		return
 	}
 	a.recordReplicasChanged(r, dep, max(dep.Replicas, 1), max(updated.Replicas, 1))
-	writeJSON(w, http.StatusOK, a.deploymentDTO(updated, true))
+	writeJSON(w, http.StatusOK, a.deploymentAnswer(r, updated))
 }
 
 // recordReplicasChanged puts an operator's change of the replica count on the

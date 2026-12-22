@@ -35,7 +35,7 @@ func (a *apiHandlers) cloneDeployment(w http.ResponseWriter, r *http.Request) {
 		writeUseCaseErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, a.deploymentDTO(created, true))
+	writeJSON(w, http.StatusCreated, a.deploymentAnswer(r, created))
 }
 
 func (a *apiHandlers) getDeployment(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +56,11 @@ func (a *apiHandlers) getDeployment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.deploymentDTOWithInstances(rows, dep, true, insts))
+	out := a.deploymentDTOWithInstances(rows, dep, true, insts)
+	if !a.readsLaunchSecrets(r) {
+		maskDeployment(&out)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (a *apiHandlers) setRoutingPolicy(w http.ResponseWriter, r *http.Request) {
@@ -82,7 +86,7 @@ func (a *apiHandlers) setRoutingPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dep.RoutingPolicy = policy
-	writeJSON(w, http.StatusOK, a.deploymentDTO(dep, true))
+	writeJSON(w, http.StatusOK, a.deploymentAnswer(r, dep))
 }
 
 func (a *apiHandlers) stopDeployment(w http.ResponseWriter, r *http.Request) {

@@ -45,7 +45,7 @@ For example, a regular user's `write` token cannot perform administrator-only op
 
 | Condition | Behavior or error |
 |---|---|
-| Using a `read` or `recoverable` token | Requests are allowed by the effect of the route they match, query included ([ADR 0133](../adr/0133-assistant-and-token-changes-by-effect.md)): a `read` token may GET, HEAD, OPTIONS, `POST /api/v1/mcp`, and previews, probes and tests that change no state (such as `POST /api/v1/evaluate` and `PUT /api/v1/deployments/{id}?dry_run=1`); other requests return `403 PLATFORM_TOKEN_READ_ONLY`. A `recoverable` token may also make recoverable changes; an irreversible request (deleting, uninstalling, upgrading, renting machines, credentials and security settings and so on) returns `403 PLATFORM_TOKEN_RECOVERABLE_ONLY` with `params` `{scope, effect}`. An extension route's write is treated as irreversible. Whether the endpoint supports the HTTP method still depends on the specific route. A GET that hands out an enrollment token (`GET /api/v1/kube/clusters/{uuid}/manifest`, `GET /api/v1/slurm/clusters/{uuid}/setup`) counts as irreversible: whoever holds the token can bring machines into the platform, which no later request undoes, so neither a `read` nor a `recoverable` token gets it. The fields of a list or a detail that carry a credential (a Kubernetes entry's `apply_command` and `verify_command`, a Slurm entry's `setup_command`, `check_command`, `remove_command` and `uninstall_agents_command`, a node detail's `token` and `install_command`) likewise go only to a `write` token and a login session; the other fields are the same |
+| Using a `read` or `recoverable` token | Requests are allowed by the effect of the route they match, query included ([ADR 0133](../adr/0133-assistant-and-token-changes-by-effect.md)): a `read` token may GET, HEAD, OPTIONS, `POST /api/v1/mcp`, and previews, probes and tests that change no state (such as `POST /api/v1/evaluate` and `PUT /api/v1/deployments/{id}?dry_run=1`); other requests return `403 PLATFORM_TOKEN_READ_ONLY`. A `recoverable` token may also make recoverable changes; an irreversible request (deleting, uninstalling, upgrading, renting machines, credentials and security settings and so on) returns `403 PLATFORM_TOKEN_RECOVERABLE_ONLY` with `params` `{scope, effect}`. An extension route's write is treated as irreversible. Whether the endpoint supports the HTTP method still depends on the specific route. A GET that hands out an enrollment token (`GET /api/v1/kube/clusters/{uuid}/manifest`, `GET /api/v1/slurm/clusters/{uuid}/setup`) counts as irreversible: whoever holds the token can bring machines into the platform, which no later request undoes, so neither a `read` nor a `recoverable` token gets it. The fields of a list or a detail that carry a credential (a Kubernetes entry's `apply_command` and `verify_command`, a Slurm entry's `setup_command`, `check_command`, `remove_command` and `uninstall_agents_command`, a node detail's `token` and `install_command`) likewise go only to a `write` token and a login session; the other fields are the same. Secrets in a deployment's launch configuration go only to callers who may edit the deployment; see [Secrets in the Launch Configuration](#启动配置里的密钥) |
 | Using any platform token to access `/api/v1/platform-tokens`, `auth/activity` or the web terminal (`GET /api/v1/nodes/{uuid}/terminal`) | Returns `403 PLATFORM_TOKEN_NOT_ALLOWED`; these operations require a login session. The terminal refuses a `write` token too |
 | The token is unknown or expired, or its owner has been deleted | Returns `401 AUTHENTICATION_REQUIRED` |
 | A platform token is presented but the server cannot read the token's or its owner's record right now (for example while the control-plane database changes leader) | Whether the token is valid cannot be told, so the request gets `503 SERVICE_UNAVAILABLE` with `Retry-After: 2`; keep the token and send the request again shortly. The cause is in the server log (`api could not check the platform token`, about one line per 10 seconds of one outage) |
@@ -1041,7 +1041,7 @@ This endpoint does not check whether a user spec with the same name already exis
 | POST | `/api/v1/deployments/preflight` | Run preflight checks for multi-node inference deployment (rank assignment and network probing). Request `{node_uuids, port?, master_addr?, bandwidth?, seconds?}`; returns `{ok, pairs}`, where each directed node pair is a check result: `id` is `node_pair`, `status` is `pass` or `fail`, `code` is `PREFLIGHT_PAIR_REACHABLE`, `PREFLIGHT_PAIR_UNREACHABLE`, `PREFLIGHT_LISTENER_FAILED`, `PREFLIGHT_PROBE_FAILED`, or `PREFLIGHT_BANDWIDTH_NOT_MEASURED`, `params` holds `source`, `target`, and `address` (plus `port` for a listener failure), and `message` is the English fallback; also `source_uuid`, `target_uuid`, `target`, `reachable`, `rtt_ms_p50`, `rtt_ms_p99`, `gbps`, `bandwidth_tested`, `bytes_sent`, `bytes_received`, and `duration_seconds`. `evidence` and `bandwidth_evidence` are the agent's or RPC's own words, kept only as evidence. `ok` is false when any pair is `fail`. A caller outside the default tenant always gets `403 PREFLIGHT_NODES_NOT_VISIBLE` (no params), before the request, any node or any node call is read: the nodes are the platform's, and a node that exists, one that does not and one that is offline get the same answer | JWT |
 | POST | `/api/v1/deployments` | Create a deployment. **Key points**: the least a request needs is `{"model_id": N}`; the server picks the template, spec, image, nodes and parallelism (a single-node request that states no `placement_mode` and names no node is placed automatically). To name a template and spec, send `template_id` and `template_spec_name` (not `spec_name`). Send the same body to `POST /api/v1/evaluate` first: when `ok` is true submit it unchanged, when false fix the fields `errors[].field` names (`model_source` contains only `{storage_id, provider}`: where to store the model and which provider's weights to run; it does not accept an image acquisition method. `placement.pd` specifies a PD disaggregated deployment; see below). Returns 409 `SERVED_NAME_IN_USE` if the served model name is occupied by a deployment of the same tenant that is not being deleted; `params` includes `served_name`, `deployment`, and `deployment_id`. When omitted, the name defaults to the model name and undergoes the same validation. The response may carry `warnings` (code plus params; they do not block the create): the same image advisories evaluate gives for the same nodes, such as `IMAGE_DRIVER_COMPATIBILITY` when a node's driver is below what the image asks for, and the dGPU startup memory advisory `DGPU_STARTUP_MEMORY`, so a caller that creates without evaluating first sees them too. Returns 409 `LIMIT_EXCEEDED` and writes nothing when it would pass the tenant's [count limits](#计数上限). A caller outside the default tenant reads a refusal by the same rule as evaluate: the status, code and node names stay, `params` lose the keys evaluate drops at any depth, and there are no `diagnostics`; when the English text spells a removed value, or the refusal has no code, `error` is an English text that spells none of them; on success the `warnings` params are treated the same way. | JWT |
 | GET | `/api/v1/deployments/{id}/candidates` | Query the candidate pool for the next replica; `status` is `room/busy/unmet/cordoned/offline`. Supports `offset` and `limit` (1–200, default 50). Returns overall `counts`, `unmet_by_key`, and one page of `items`; `room` does not guarantee that the model fits. Check the deployment's `placement_status` as well. See [Query the Candidate Pool](#候选池查询) | JWT |
-| GET | `/api/v1/deployments/{id}/draft` | Read the deployment back as the request that creates it (`deployment`), with `revision` and the non-editable fields `locked`. The deploy page fills its edit and "Clone and modify" forms from it. See [Edit a Deployment](#编辑部署) | JWT |
+| GET | `/api/v1/deployments/{id}/draft` | Read the deployment back as the request that creates it (`deployment`), with `revision` and the non-editable fields `locked`. It holds environment values and launch arguments as they were typed, so only a caller who may edit the deployment gets it: a `read` token is answered `403 PLATFORM_TOKEN_READ_ONLY`. The deploy page fills its edit and "Clone and modify" forms from it. See [Edit a Deployment](#编辑部署) | JWT |
 | GET | `/api/v1/deployments/{id}/example` | An example request that calls the deployment: the first operation its model declares, built for its served model name. Returns `request` (method, endpoint and body), `curl` and `python`, from the same source as the Playground's examples. `?base_url=` names the address the example sends to (an `http`/`https` scheme and a host, optionally with a port; no user, path, query or fragment; at most 512 characters, otherwise 400 `DEPLOYMENT_EXAMPLE_BASE_URL_INVALID`). Without it the example reads the `GPUWORKS_URL` and `GPUWORKS_WS_URL` environment variables. The API key is always the `$GPUWORKS_API_KEY` placeholder. A model that declares no operation answers 409 `DEPLOYMENT_OPERATIONS_UNDECLARED`. The deployment list's "Copy curl" uses it | JWT |
 | PUT | `/api/v1/deployments/{id}` | Edit a deployment. **Key points**: the body is the whole draft (`GET /api/v1/deployments/{id}/draft`, which holds environment values and the AI assistant cannot read); to change one thing use its own route: replicas `PUT .../replicas`, and the health check, routing, yield policy, requirements and so on each have `PUT .../<item>`. Submit the modified draft with `base_revision`; `?dry_run=1` returns only the change plan. Launch configuration changes replace instances according to `apply` (`rolling`/`all`/`none`); an omitted `apply` runs the plan's `default_apply`, so check it first with `?dry_run=1`. See [Edit a Deployment](#编辑部署). Returns 409 `LIMIT_EXCEEDED` and writes nothing when an edit that starts the deployment or adds replicas would pass the tenant's [count limits](#计数上限); when the tenant is disabled, an edit that starts, wakes, adds replicas or restarts them returns 409 `TENANT_DISABLED`. | JWT |
 | PUT | `/api/v1/deployments/{id}/requirements` | Replace the node requirements and placement strategy of a regular single-node deployment and return its details. Affects only replicas started afterward; running replicas are not migrated. See [Modify Node Requirements](#修改节点条件) | JWT |
@@ -1094,7 +1094,7 @@ Missing or unavailable information remains unknown and is not replaced with info
 
 ### Save as an Inference Template
 
-The body of `POST /api/v1/deployments/{id}/catalog-template` may be omitted, or be `{"include_env": ["KEY", ...]}`: none of the deployment's own environment variables are exported by default (they often hold tokens and host paths); only the listed keys go into the spec. Signed-in users can export ordinary YAML. Deployments with assets return a read-only `yaml` preview and `package_base64`. Decode the latter into a gzip file before importing. Accessing packaged assets and calling `POST /inference-templates/import` require `templates.manage`.
+The body of `POST /api/v1/deployments/{id}/catalog-template` may be omitted, or be `{"include_env": ["KEY", ...]}`: none of the deployment's own environment variables are exported by default (they often hold tokens and host paths); only the listed keys go into the spec. A non-empty `include_env` requires a caller who may edit the deployment (`deployments.update`, and a token scope that allows `PUT /api/v1/deployments/{id}`): a `read` token is answered `403 PLATFORM_TOKEN_READ_ONLY`. An export without `include_env` is open to a `read` token; secrets in the launch arguments are then written as `<redacted>` and `saveable` is `false`. Signed-in users can export ordinary YAML. Deployments with assets return a read-only `yaml` preview and `package_base64`. Decode the latter into a gzip file before importing. Accessing packaged assets and calling `POST /inference-templates/import` require `templates.manage`.
 
 It returns 200:
 
@@ -1280,6 +1280,17 @@ Provides the deployment candidate pool's live state. From the perspective of the
 `items` contains one page of details (candidates include `rank` in replica attempt order, followed by nodes with unmet requirements and offline nodes). Filter with `?status=` and paginate with `?offset=` and `?limit=` (1–200, default 50). Invalid parameters return 400 `FIELD_INVALID`.
 
 This endpoint does not simulate placement. Whether nodes that "appear to have free GPUs" actually have enough capacity is determined by the controller's simulation; see `placement_status` in deployment details.
+
+### Secrets in the Launch Configuration
+
+A deployment's environment, launch arguments and scripts may hold secrets its deployer typed, such as `HF_TOKEN` or the value of `--api-key`. A caller who may edit the deployment reads them as stored: the role and the action restrictions allow `deployments.update`, and a platform token's scope also allows `PUT /api/v1/deployments/{id}` (`recoverable` and `write`). Every other caller, a `read` token and the AI assistant included, reads each secret as `<redacted>`; variable names, flag names and everything else are unchanged:
+
+- Instances (`GET /instances`, `GET /instances/{uuid}` and a deployment object's `instances`): `env`, `argv`, `entrypoint`, `pre_start_argv`, `pre_start_script`, `docker_args`, `model_mount_path`, `mounts`.
+- Deployment objects: `extra_args`, `quick_params`, `catalog_selection_snapshot`.
+- A benchmark run's `target_snapshot`.
+- An edit plan's `changes[]`: `extra_args` and `quick_params.*` when the old or the new value holds a secret, and every `container_overrides.*`, have `masked` `true` and empty `from` and `to`.
+
+A secret is recognised by the name of its variable or flag (such as one ending in `_TOKEN`, `_PASSWORD`, `_SECRET` or `_API_KEY`) and by the format of common tokens; a variable whose name does not suggest a secret is returned as stored. A script that assigns such a variable is returned as `<redacted>` whole.
 
 ### Edit a Deployment
 
@@ -2933,7 +2944,7 @@ The routes without an action are a closed list: routes outside management authen
 | POST | `/api/v1/deployments/{id}/catalog-template` | `deployments.read` | tenant | member |
 | POST | `/api/v1/deployments/{id}/clone` | `deployments.create` | tenant | member |
 | PUT | `/api/v1/deployments/{id}/dgpu` | `deployments.update` | tenant | member |
-| GET | `/api/v1/deployments/{id}/draft` | `deployments.read` | tenant | member |
+| GET | `/api/v1/deployments/{id}/draft` | `deployments.update` | tenant | member |
 | GET | `/api/v1/deployments/{id}/events` | `deployments.read` | tenant | member |
 | GET | `/api/v1/deployments/{id}/example` | `deployments.read` | tenant | member |
 | PUT | `/api/v1/deployments/{id}/health-check` | `deployments.update` | tenant | member |
@@ -3370,7 +3381,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 9b66bd3077814c3e6833d753b4069e12eff90a27ee4080980ac40d4fea1a91d3 ### The Authentication Column in Route Tables -->
 
-<!-- translation-source-sha256: fb8f8d540f72035a7e3b44e4eac9e6fb931886c0c97005d4a50b188c3216cd2f ### Additional Restrictions on Platform API Tokens -->
+<!-- translation-source-sha256: a57e64d5caa5fb360f1faddc8f93ef491273d7d06c3cfe858524cbdea8bbf21f ### Additional Restrictions on Platform API Tokens -->
 
 <!-- translation-source-sha256: 4de591bd514d5217e84278a38396f09c4b265fa40e4dafc8ee48c380d4294284 ### Public Installation and Health Check Endpoints -->
 
@@ -3458,9 +3469,9 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 4b7e28c06adfbce76189556587fc94653baf4749acae30f34cec3772bf431f37 ### Pre-Import Checks -->
 
-<!-- translation-source-sha256: 275167a86241ed156a60186c603e39f7c55d27eef528fe3d4f213ff46ed9fdaa ## Deployments / Instances (Deployments and Instances) -->
+<!-- translation-source-sha256: d3b08bc571128f2186607d4b3d3ee1c13c71a0e957d15f1c2a4c5b8ccd797708 ## Deployments / Instances (Deployments and Instances) -->
 
-<!-- translation-source-sha256: f297c8d5213f15108583fc195b0e0a6abce77cb2398474ae29fb5e9662e9467b ### Save as an Inference Template -->
+<!-- translation-source-sha256: fded179532fbc50324205f6d6bd7ca5692947f9faf3011ba17a5b838f2d46518 ### Save as an Inference Template -->
 
 <!-- translation-source-sha256: cf44b0c7d1806c14036ee867b2e88ecc1a344af016a91a106376982380ae0086 ### Deployment List Filters and Response Fields -->
 
@@ -3469,6 +3480,8 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 <!-- translation-source-sha256: e3ce46f0914b9b3c2d279244d804da397e2cb12f7ac1d7b06ef98ff210c47f52 ### Deployment Sleep State (`state`, `asleep_replicas`, `sleep_level`) -->
 
 <!-- translation-source-sha256: df36dcd2a36134ffcf559784263272ca22672ba639f387be636a64fd8aaff8bf ### Query the Candidate Pool -->
+
+<!-- translation-source-sha256: dba0b09c0c131b2c43442274130f24fc24f77ae436eef72559f8f6fbe0865a4c ### Secrets in the Launch Configuration -->
 
 <!-- translation-source-sha256: dfce7ace9b6e0eb7b013eff34c537a5813d0ab9ffea4f368480d8b027fa7ebef ### Edit a Deployment -->
 
@@ -3582,7 +3595,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 97f596d07a3431a2a65f3f83ccc0ab64ac789db14a30d97e9ed5aeb41cea05f6 ### OpenAI-Compatible Files and Batches Endpoints -->
 
-<!-- translation-source-sha256: 02df7e12dd6c0b345568f6445e514ab0410077546271c7fd651a5a8f356b5ef6 ## Route Actions -->
+<!-- translation-source-sha256: 597e7d13945c728075d63b6a70b568ca73a0522109aded3a03a1c6af2576463d ## Route Actions -->
 
 <!-- translation-source-sha256: a896a5dab1c99b94dd8ffc62b82650f6309812d3ef0bf90b28daeb38d7cc2c25 ## Out of Scope -->
 

@@ -60,7 +60,7 @@ func (a *apiHandlers) startDeployment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.deploymentDTO(updated, true))
+	writeJSON(w, http.StatusOK, a.deploymentAnswer(r, updated))
 }
 
 // restartRequest is POST /deployments/{id}/restart's optional body. The
@@ -129,7 +129,7 @@ func (a *apiHandlers) restartDeployment(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, a.deploymentDTO(updated, true))
+	writeJSON(w, http.StatusAccepted, a.deploymentAnswer(r, updated))
 }
 
 // restartRefused writes the response for a restart the store refused and

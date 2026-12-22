@@ -46,7 +46,7 @@ func (a *apiHandlers) setHealthCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dep.HealthCheck, dep.HealthCheckThresholdSec = body.Enabled, threshold
-	writeJSON(w, http.StatusOK, a.deploymentDTO(dep, true))
+	writeJSON(w, http.StatusOK, a.deploymentAnswer(r, dep))
 }
 
 // deploymentHealth is a deployment's health check on the wire; ready is

@@ -50,7 +50,7 @@ func (a *apiHandlers) getBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	writeJSON(w, 200, out)
+	writeJSON(w, 200, a.benchmarkAnswer(r, out))
 }
 
 func (a *apiHandlers) downloadBenchmarkDetail(w http.ResponseWriter, r *http.Request) {
@@ -323,7 +323,7 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	writeJSON(w, 202, out)
+	writeJSON(w, 202, a.benchmarkAnswer(r, out))
 }
 
 func (a *apiHandlers) probeExternalBenchmark(ctx context.Context, origin, baseURL, apiKey string) error {
@@ -374,7 +374,7 @@ func (a *apiHandlers) cancelBenchmark(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 500, err)
 			return
 		}
-		writeJSON(w, 200, out)
+		writeJSON(w, 200, a.benchmarkAnswer(r, out))
 		return
 	}
 	if err := tenant.CancelBenchmarkRun(id, "canceled by user"); err != nil {
@@ -421,7 +421,7 @@ func (a *apiHandlers) cancelBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	writeJSON(w, 200, out)
+	writeJSON(w, 200, a.benchmarkAnswer(r, out))
 }
 
 func (a *apiHandlers) cancelServerBenchmark(id uint) error {

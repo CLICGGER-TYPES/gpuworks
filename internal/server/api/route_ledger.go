@@ -46,7 +46,6 @@ var readRoutes = map[string]bool{
 	"GET /api/v1/deployments":                                 true,
 	"GET /api/v1/deployments/{id}":                            true,
 	"GET /api/v1/deployments/{id}/candidates":                 true,
-	"GET /api/v1/deployments/{id}/draft":                      true,
 	"GET /api/v1/deployments/{id}/events":                     true,
 	"GET /api/v1/deployments/{id}/example":                    true,
 	"GET /api/v1/deployments/{id}/schedule":                   true,

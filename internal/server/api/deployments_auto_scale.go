@@ -116,5 +116,5 @@ func (a *apiHandlers) setPlacementMode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.deploymentDTO(updated, true))
+	writeJSON(w, http.StatusOK, a.deploymentAnswer(r, updated))
 }

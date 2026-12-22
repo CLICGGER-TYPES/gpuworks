@@ -309,16 +309,24 @@ var routeEffects = map[string]aihelper.Effect{
 }
 
 // credentialReads are the GET routes that answer with a credential, and
-// what handing it out does. Every other GET is a read. The two below answer
+// what handing it out does. Every other GET is a read. Two of them answer
 // with a cluster's enrollment token (the Kubernetes manifest, the Slurm
 // setup commands): whoever holds it brings machines into the platform as
 // agents, which no later request undoes, so they are irreversible and only
 // a write token or a login session reaches them (docs/adr/0133 decision 1,
 // "when in doubt, irreversible"). The Slurm setup script is not listed: it
 // carries a placeholder in place of the token (slurm_script.go).
+//
+// The third is a deployment's edit draft, which holds the environment and
+// the engine arguments as the deployer typed them, tokens included. Reading
+// it does what the edit it is sent back with does (PUT /deployments/{id}), so
+// it is recoverable: a scope that may edit reads the draft, a read token does
+// not (launch_secrets.go masks the same values in every other answer).
+//
 // TestNoGETHandsANarrowTokenACredential asks every GET for the credentials,
 // so one that starts handing one out without a line here fails.
 var credentialReads = map[string]aihelper.Effect{
+	"GET /api/v1/deployments/{id}/draft":        effectRecoverable,
 	"GET /api/v1/kube/clusters/{uuid}/manifest": effectIrreversible,
 	"GET /api/v1/slurm/clusters/{uuid}/setup":   effectIrreversible,
 }

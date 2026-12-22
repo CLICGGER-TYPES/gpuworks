@@ -96,5 +96,5 @@ func (a *apiHandlers) restartInstance(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, a.deploymentDTO(updated, true))
+	writeJSON(w, http.StatusAccepted, a.deploymentAnswer(r, updated))
 }

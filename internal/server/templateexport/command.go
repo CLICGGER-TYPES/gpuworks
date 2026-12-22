@@ -2,6 +2,7 @@ package templateexport
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -143,6 +144,17 @@ func redactCommand(spec *inferencecatalog.InferenceSpec) bool {
 			spec.Entrypoint = redacted
 		}
 	}
+	return changed
+}
+
+// redactLaunch redacts the secrets of the spec's args, env and pre-start steps
+// as redactCommand does the command's, and reports whether there were any.
+func redactLaunch(spec *inferencecatalog.InferenceSpec) bool {
+	args, preStart := deploy.RedactLaunchArgv(spec.Args), deploy.RedactLaunchArgv(spec.PreStartArgv)
+	env, script := deploy.RedactLaunchEnv(spec.Env), deploy.RedactLaunchText(spec.PreStartScript)
+	changed := !slices.Equal(args, spec.Args) || !slices.Equal(preStart, spec.PreStartArgv) ||
+		!maps.Equal(env, spec.Env) || script != spec.PreStartScript
+	spec.Args, spec.PreStartArgv, spec.Env, spec.PreStartScript = args, preStart, env, script
 	return changed
 }
 

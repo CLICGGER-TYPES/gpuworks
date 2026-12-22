@@ -5,6 +5,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/aihelper"
+	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -52,7 +53,8 @@ func (a *aiService) GPUTopology(nodeUUID string) (any, error) {
 // instanceLaunchCommand reads the entrypoint and argv the instance was created
 // with out of its desired state snapshot. A snapshot that cannot be parsed
 // yields an empty command: the helper degrades to less context, never to
-// invented context.
+// invented context. The command goes to a model, so its secrets are redacted,
+// as in every answer the assistant reads.
 func instanceLaunchCommand(in store.Instance) ([]string, string) {
 	if in.DesiredStateJSON == "" {
 		return nil, ""
@@ -61,7 +63,7 @@ func instanceLaunchCommand(in store.Instance) ([]string, string) {
 	if err := json.Unmarshal([]byte(in.DesiredStateJSON), &spec); err != nil {
 		return nil, ""
 	}
-	command := append(append([]string{}, spec.Entrypoint...), spec.Argv...)
+	command := deploy.RedactLaunchArgv(append(append([]string{}, spec.Entrypoint...), spec.Argv...))
 	if len(command) == 0 {
 		return nil, spec.CommandMode
 	}

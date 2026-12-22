@@ -28,6 +28,8 @@ type Exporter struct {
 	Probe    Prober
 	Packages *packages.Store
 	Log      *slog.Logger
+	// RedactSecrets is Input.RedactSecrets of every export.
+	RedactSecrets bool
 }
 
 // FromDeployment checks the operations in the prepared document. A successful
@@ -37,7 +39,9 @@ func (e Exporter) FromDeployment(ctx context.Context, id uint, includeEnv []stri
 	if err != nil {
 		return Export{}, err
 	}
-	draft, err := prepare(source.Input)
+	input := source.Input
+	input.RedactSecrets = e.RedactSecrets
+	draft, err := prepare(input)
 	if err != nil {
 		return Export{}, err
 	}

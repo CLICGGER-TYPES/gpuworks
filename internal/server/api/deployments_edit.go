@@ -73,6 +73,11 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	changes := deploymentChanges(a.d.Store, dep, reqs, next, nextReqs)
+	if !a.readsLaunchSecrets(r) {
+		// A read token reaches the dry run, and a refused base_revision
+		// tells it the current one: the plan shows it no stored secret.
+		maskChanges(changes)
+	}
 	plan, err := a.deploymentEditPlan(tenant, dep, next, changes, draft.Revision)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -117,7 +122,7 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 	// write. With instances on an earlier configuration, an apply of rolling
 	// or all with no change replaces them (ADR 0128).
 	if len(changes) == 0 && !edit.Start && edit.Apply == store.EditApplyNone {
-		writeJSON(w, http.StatusOK, dto.DeploymentEditResult{Plan: plan, Deployment: a.deploymentDTO(dep, true)})
+		writeJSON(w, http.StatusOK, dto.DeploymentEditResult{Plan: plan, Deployment: a.deploymentAnswer(r, dep)})
 		return
 	}
 	if edit.Apply != store.EditApplyNone {
@@ -187,7 +192,7 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 			plan.Revision = fresh.Revision
 		}
 	}
-	writeJSON(w, http.StatusOK, dto.DeploymentEditResult{Plan: plan, Deployment: a.deploymentDTO(updated, true)})
+	writeJSON(w, http.StatusOK, dto.DeploymentEditResult{Plan: plan, Deployment: a.deploymentAnswer(r, updated)})
 }
 
 // lockedChange names the first locked field the request changes, empty when

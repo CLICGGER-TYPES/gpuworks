@@ -142,6 +142,31 @@ func TestBuildRedactsAManualScriptThatSetsASecret(t *testing.T) {
 	}
 }
 
+// The launch arguments are redacted only for a caller who may not read them,
+// and the export then says it is not the deployment's own command.
+func TestBuildRedactsArgumentsForACallerWhoMayNotReadThem(t *testing.T) {
+	for _, redact := range []bool{false, true} {
+		in := customInput()
+		in.UserArgs = []string{"--seed", "7", "--api-key", "canary-key"}
+		in.RedactSecrets = redact
+		out, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if leaked := strings.Contains(out.YAML+out.Evidence, "canary-key"); leaked == redact {
+			t.Errorf("redact %v: the key is in the export = %v\n%s", redact, leaked, out.YAML)
+		}
+		if out.Saveable == redact || hasNote(out.Notes, NoteCommandRedacted) != redact {
+			t.Errorf("redact %v: saveable %v notes %+v", redact, out.Saveable, out.Notes)
+		}
+	}
+	in := customInput()
+	in.RedactSecrets = true
+	if out, err := Build(in); err != nil || !out.Saveable {
+		t.Errorf("an export with nothing to redact is not saveable: %v", err)
+	}
+}
+
 func TestBuildKeepsTheSourceSpecsOwnManualCommandAndPlacement(t *testing.T) {
 	resolver := "def resolve(gpu):\n    if gpu.count != 4: return reject(\"needs 4\")\n    return {\"TP_SIZE\": 4, \"SP_DEGREE\": 1}\n"
 	template := inferencecatalog.InferenceModel{ModelID: "allenai/olmo-2-0425-1b-instruct", Source: "upstream", DisplayTitle: "OLMo"}

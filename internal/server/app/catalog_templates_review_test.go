@@ -76,7 +76,7 @@ func TestTemplateExportRequiresTheImmutableExecutableAndRechecksAfterProbing(t *
 			f.update(t, "extra_args", "--seed 999")
 			return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: f.instance.UUID}
 		}}
-		_, err := exporter.Export(context.Background(), f.deployment.ID, nil)
+		_, err := exporter.Export(context.Background(), f.deployment.ID, nil, false)
 		assertTemplateReason(t, err, templateexport.ReasonLaunchChanged)
 	})
 }
@@ -188,7 +188,7 @@ func TestTemplateExportSupportsAnExecutedCallableWithoutTopologyFlags(t *testing
 	exporter := catalogTemplates{store: f.st, probe: func(_ context.Context, _ uint, instance, _ string, _ map[string]any) templateexport.ProbeReply {
 		return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: instance}
 	}}
-	out, err := exporter.Export(context.Background(), f.deployment.ID, nil)
+	out, err := exporter.Export(context.Background(), f.deployment.ID, nil, false)
 	if err != nil || !out.Verified || !out.Saveable {
 		t.Fatalf("executed callable export: %+v %v", out, err)
 	}
@@ -273,7 +273,7 @@ func TestTemplateExportRejectsChecksFromAnotherReplica(t *testing.T) {
 	exporter := catalogTemplates{store: f.st, probe: func(context.Context, uint, string, string, map[string]any) templateexport.ProbeReply {
 		return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: "another-replica"}
 	}}
-	out, err := exporter.Export(context.Background(), f.deployment.ID, nil)
+	out, err := exporter.Export(context.Background(), f.deployment.ID, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +346,7 @@ func TestTemplateExportResolvesLegacyAPIBeforeProbing(t *testing.T) {
 				}
 				return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: id}
 			}}
-			out, err := exporter.Export(t.Context(), f.deployment.ID, nil)
+			out, err := exporter.Export(t.Context(), f.deployment.ID, nil, false)
 			mustCreateRow(t, err)
 			catalog, err := inferencecatalog.ParseYAML([]byte(out.YAML))
 			mustCreateRow(t, err)
@@ -373,7 +373,7 @@ func TestTemplateExportRefusesUnreadableServingAPI(t *testing.T) {
 		t.Fatal("probed a malformed launch contract")
 		return templateexport.ProbeReply{}
 	}}
-	if out, err := exporter.Export(t.Context(), f.deployment.ID, nil); err == nil || out.Saveable || len(out.YAML) != 0 {
+	if out, err := exporter.Export(t.Context(), f.deployment.ID, nil, false); err == nil || out.Saveable || len(out.YAML) != 0 {
 		t.Fatalf("malformed launch contract: saveable=%v, err=%v", out.Saveable, err)
 	}
 }
