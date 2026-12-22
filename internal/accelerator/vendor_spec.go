@@ -121,6 +121,8 @@ type vendorSpec struct {
 	// sleepPoolOnHostMemory and sharedByMemory: see the functions of the
 	// same names.
 	sleepPoolOnHostMemory bool
+	// engramInHostByDefault: see EngramInHostByDefault.
+	engramInHostByDefault bool
 	sharedByMemory        bool
 	// runtimeEnv are the environment keys its container runtime or runtime
 	// library reads to pick devices or change what it mounts (RuntimeEnvOf,

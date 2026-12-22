@@ -49,7 +49,11 @@ flowchart LR
 
 整卡部署时，`gpu_memory_utilization` 设置的是每卡预算。以 32 GiB 卡和每卡 7.5 GiB 权重为例，设为 0.2 只有 6.4 GiB，权重已超预算；设为 0.3 有 9.6 GiB，权重放得下，但预计启动共需 11.9 GiB。由调度器选卡时，遇到这类整卡预算不足，评估会给出 `gpu_memory_utilization` 失败检查，创建时同一种硬件配置的节点池返回 `GPU_MEMORY_UTILIZATION_TOO_LOW`。`weights_fit` 表示预算能否容纳每卡权重。调高比例后重新评估即可查看新预算。
 
-vLLM 的 `cpu_offload_gb`（或参数里的 `--cpu-offload-gb`）按卡从权重分片中扣除，调度和部署页用同一个结果。vLLM 只卸载解码层，词嵌入和输出头始终在显存里，因此扣除后不会低于这部分的大小，按词表和隐藏维度计算。以下情况不扣除：自定义引擎命令；模板已声明 `runtime_weight_bytes`；模型配置里没有这两个维度，或带视觉、音频塔。整卡部署有权重放在主机内存却没有扣除时，包括 Engram 表，部署页提示估算可能偏高。
+vLLM 的 `cpu_offload_gb`（或参数里的 `--cpu-offload-gb`）按卡从权重分片中扣除，调度和部署页用同一个结果。vLLM 只卸载解码层，词嵌入和输出头始终在显存里，因此扣除后不会低于这部分的大小，按词表和隐藏维度计算。以下情况不扣除：自定义引擎命令；模板已声明 `runtime_weight_bytes`；模型配置里没有这两个维度，或带视觉、音频塔；参数里还有 `--cpu-offload-params`（只卸载指定的参数）或 prefetch 后端（`--offload-backend prefetch`、`--offload-group-size`，此时 vLLM 不看 `--cpu-offload-gb`）。
+
+DeepSeek V4.1 的 Engram 表放在主机内存时，表的大小从权重里整块扣除，其余权重再按 TP × PP 切分。大小由模型配置的 `engram_num_embeddings`（各层行数）和 `engram_head_dim`（每行宽度）算出：每个值 1 字节，每 32 个值另有 1 字节缩放因子。DeepSeek-V4.1-Flash 的表共 188.8 GiB，约占权重的 40%。只有启动参数明确写了表放在主机内存才扣除：vLLM 的 `--engram-config` 写 `cpu_offload: true`，SGLang 的写 `placement: cpu`。自定义引擎命令、已声明 `runtime_weight_bytes` 的模板、配置里没有这两个字段的模型不扣除。vLLM 会把每个 TP rank 分到的专家维度（`moe_intermediate_size` ÷ TP）补齐到 128 的倍数，扣除 Engram 表时同时计入这部分：DeepSeek-V4.1-Flash 的专家维度是 2304，TP 2 不需要补齐，TP 4 每卡权重多约 11%。配置里没有 `moe_intermediate_size` 时，vLLM 部署也不扣除。
+
+整卡部署有权重放在主机内存却没有扣除时，部署页提示估算可能偏高；vLLM 在 NVIDIA 和 AMD 卡上默认把 Engram 表放在主机内存，参数没提 Engram 时也有这条提示。
 
 其余情况下，每卡显存需求按已登记模型的磁盘权重大小估算，所以用其他方式把权重放到主机内存、或加载时量化的引擎，会被估算误拒。拒绝原因是估算本身（`no_fit`，模板没有声明显存，且这个估算连一张空卡也放不下）时，`DEPLOYMENT_NEVER_FITS` 和评测的节点原因带 `memory_contract_hint: true`，界面提示：模板可以用 placement 解析器声明引擎的实际每卡显存。写法见[引擎实际显存低于估算时](../reference/inference-catalog-spec.md#引擎实际显存低于估算时offload加载时量化)。
 

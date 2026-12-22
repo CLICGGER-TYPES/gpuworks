@@ -53,6 +53,7 @@ func fullModelConfig() *modelconfig.Config {
 		NumAttentionHeads: 64, NumKeyValueHeads: 8, HeadDim: 128, MaxPositionEmbeddings: 40960, VocabSize: 151936,
 		TorchDtype: "bfloat16", RopeScaling: map[string]any{"rope_type": "yarn", "factor": 4.5}, SlidingWindow: 1024,
 		UseSlidingWindow: boolPtr(true), KVLoraRank: 512, QKRopeHeadDim: 64, QKNopeHeadDim: 128, VHeadDim: 128,
+		EngramNumEmbeddings: []int{384006168, 384016682}, EngramHeadDim: 256, MoeIntermediateSize: 2304,
 		LayerTypes: []string{"full_attention", "sliding_attention"}, KVCache: boolPtr(true),
 		TextConfig: inner, ThinkerConfig: inner, VisionConfig: tower, AudioConfig: tower,
 	}

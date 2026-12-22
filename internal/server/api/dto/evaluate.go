@@ -53,6 +53,9 @@ type EvaluateBreakdown struct {
 	// CPUOffloadBytesPerGPU is what the estimate deducted from each GPU's
 	// weights for the engine's CPU weight offload.
 	CPUOffloadBytesPerGPU int64 `json:"cpu_offload_bytes_per_gpu,omitempty"`
+	// WeightPaddingBytesPerGPU is what the engine's padding adds to each GPU's
+	// weights.
+	WeightPaddingBytesPerGPU int64 `json:"weight_padding_bytes_per_gpu,omitempty"`
 	// OffloadUncounted is set when the launch keeps weights in host memory
 	// that the estimate could not size and still counts on the GPU.
 	OffloadUncounted bool `json:"offload_uncounted,omitempty"`

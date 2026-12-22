@@ -74,3 +74,32 @@ func TestBreakdownDeductsCPUOffload(t *testing.T) {
 		t.Errorf("weight_bytes = %d, want the checkpoint's own size", offloaded.WeightBytes)
 	}
 }
+
+// Loaded sizes of DeepSeek-V4.1-Flash on vLLM 0.31 with the Engram tables in
+// host memory, "Model loading took" with weights of the real shapes.
+func TestGPUWeightBytesOfDeepSeekWithHostTables(t *testing.T) {
+	const g = float64(1 << 30)
+	offload := CPUOffload{HostTableBytes: 202_758_032_400, ExpertWidth: 2304}
+	for _, tc := range []struct {
+		shards, tp   int
+		loaded, most float64
+	}{
+		{4, 4, 78.84, 80},
+		{2, 2, 140.67, 144},
+	} {
+		got := float64(offload.GPUWeightBytes(510_296_708_312, tc.shards, tc.tp)) / g
+		if got < tc.loaded || got > tc.most {
+			t.Errorf("TP %d: %.2f GiB per GPU, want between the %.2f loaded and %.2f", tc.tp, got, tc.loaded, tc.most)
+		}
+	}
+	if got := offload.PaddingBytes(510_296_708_312, 2, 2); got != 0 {
+		t.Errorf("TP 2 pads %d, want none: 1152 is a multiple of 128", got)
+	}
+	// A pipeline split does not narrow the experts.
+	if got := offload.PaddingBytes(510_296_708_312, 4, 2); got != 0 {
+		t.Errorf("TP 2 x PP 2 pads %d, want none", got)
+	}
+	if got := (CPUOffload{HostTableBytes: gib}).PaddingBytes(8*gib, 4, 4); got != 0 {
+		t.Errorf("an engine that does not pad gets %d", got)
+	}
+}
