@@ -221,7 +221,7 @@ func TestDrainFeedbackOffTheTemplateImageNamesTheTemplateImage(t *testing.T) {
 		if err := st.SetInstanceFailed(name+"-replacement", failure, "container exited (code 2): "+evidence); err != nil {
 			t.Fatal(err)
 		}
-		out, err := h.nodeDrainFeedback(depID, source.ID, *draining)
+		out, err := h.nodeReplicaList().DrainFeedback(depID, source.ID, *draining)
 		if err != nil {
 			t.Fatal(err)
 		}
