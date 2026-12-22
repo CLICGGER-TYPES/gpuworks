@@ -32,12 +32,21 @@ func (r replayActivity) Activity(ctx context.Context, from, to time.Time, step t
 	return r.service().Activity(ctx, from, to, step, topN)
 }
 
-func (r replayActivity) Deployments(from, to time.Time, want map[uint]bool) map[uint]store.DeploymentActivity {
-	return r.service().Deployments(from, to, want)
-}
-
 func (r replayActivity) DeploymentsOnNodes(nodes []string, from, to time.Time, want map[uint]bool) map[uint]store.ResidencySwitches {
 	return r.service().DeploymentsOnNodes(nodes, from, to, want)
+}
+
+func (r replayActivity) SharingStats(ctx context.Context, now time.Time, span time.Duration, query seriesQuery) ([]dto.TimelineDeployment, time.Time, error) {
+	return r.service().SharingStats(ctx, now, span, query)
+}
+
+func (r replayActivity) SharingRows(ctx context.Context, ids []uint, figuresOf func(uint, store.ResidencyDeployment) (store.SharingFigures, bool), from, to time.Time, query seriesQuery) ([]dto.TimelineDeployment, error) {
+	return r.service().SharingRows(ctx, ids, figuresOf, from, to, query)
+}
+
+// coldActivity is svc with nothing kept: the same memory and store.
+func coldActivity(svc *schedactivity.Service) *schedactivity.Service {
+	return &schedactivity.Service{Tracker: svc.Tracker, Store: svc.Store, Retention: svc.Retention, Now: svc.Now}
 }
 
 // fixedActivity answers what it is given and records what it was asked.
@@ -51,12 +60,16 @@ func (f *fixedActivity) Activity(_ context.Context, from, to time.Time, step tim
 	return f.out, nil
 }
 
-func (f *fixedActivity) Deployments(time.Time, time.Time, map[uint]bool) map[uint]store.DeploymentActivity {
-	return map[uint]store.DeploymentActivity{}
-}
-
 func (f *fixedActivity) DeploymentsOnNodes([]string, time.Time, time.Time, map[uint]bool) map[uint]store.ResidencySwitches {
 	return map[uint]store.ResidencySwitches{}
+}
+
+func (f *fixedActivity) SharingStats(_ context.Context, now time.Time, _ time.Duration, _ seriesQuery) ([]dto.TimelineDeployment, time.Time, error) {
+	return []dto.TimelineDeployment{}, now, nil
+}
+
+func (f *fixedActivity) SharingRows(context.Context, []uint, func(uint, store.ResidencyDeployment) (store.SharingFigures, bool), time.Time, time.Time, seriesQuery) ([]dto.TimelineDeployment, error) {
+	return []dto.TimelineDeployment{}, nil
 }
 
 // The activity on the wire: buckets stacked by reason, the reasons in their

@@ -48,6 +48,10 @@ type Service struct {
 	// flushMu.
 	flushMu        sync.Mutex
 	flushedThrough int64
+
+	// sharing is the last stats of the deployments that share GPUs
+	// (SharingStats).
+	sharing sharingCache
 }
 
 func (s *Service) hasStored() bool { return s.Store != nil && s.Retention != nil }

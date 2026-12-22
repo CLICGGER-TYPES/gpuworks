@@ -437,32 +437,6 @@ func TestSchedulingTimelineSharingStats(t *testing.T) {
 	}
 }
 
-// The fleet's sharing stats are read once per window and kept for a while.
-func TestSharingStatsAreKeptPerWindow(t *testing.T) {
-	rig := newOverviewRig(t)
-	a := rig.handlers
-	now := time.Now().UTC()
-	six, _ := windowOf(sharingWindows, "6h")
-	quarter, _ := windowOf(sharingWindows, "15m")
-	for i := 0; i < 5; i++ {
-		if _, err := a.cachedSharingTimeline(t.Context(), now, six); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := a.cachedSharingTimeline(t.Context(), now, quarter); err != nil {
-		t.Fatal(err)
-	}
-	if got := a.overview.sharing.reads.Load(); got != 2 {
-		t.Fatalf("6 requests over two windows read %d times, want 2", got)
-	}
-	entry := a.overview.sharing.byKey["6h"]
-	entry.at = entry.at.Add(-sharingTTL)
-	a.overview.sharing.byKey["6h"] = entry
-	if _, err := a.cachedSharingTimeline(t.Context(), now, six); err != nil || a.overview.sharing.reads.Load() != 3 {
-		t.Fatalf("an old entry was not read again: %v", err)
-	}
-}
-
 // queues=1 answers the fleet-wide lists with no node in them.
 func TestSchedulingBoardQueuesOnly(t *testing.T) {
 	rig := newOverviewRig(t)

@@ -271,6 +271,27 @@ type DeploymentActivity struct {
 	HeldFrom, HeldTo time.Time
 }
 
+// SharingFigures is what a row of the stats of the deployments that share
+// cards counts for one, over the fleet or on some nodes: its switches, how
+// long at least one of its instances was awake and how long it was present.
+type SharingFigures struct {
+	ResidencySwitches
+	AwakeMS, PresentMS int64
+}
+
+// LiveCards is the GPUs one live instance of a deployment holds on its node.
+type LiveCards struct {
+	DeploymentID uint
+	NodeID       uint
+	GPUs         []int
+}
+
+// NodeRef names a node: its UUID and display name.
+type NodeRef struct {
+	UUID string
+	Name string
+}
+
 // ListedInSharing says a deployment has a row in the stats of the
 // deployments that share cards: one that exists and yields at all (any
 // policy but never), or a deleted one that gave its cards up or was given
@@ -338,9 +359,21 @@ type SchedulingReasonRow struct {
 	Events int64
 }
 
+// SharingReads is what the stats of the deployments that share cards read:
+// which deployments share now, what names them, and where the listed ones'
+// instances are.
+type SharingReads interface {
+	SharedDeploymentIDs() ([]uint, error)
+	ResidencyDeployments(ids []uint) (map[uint]ResidencyDeployment, error)
+	LiveCardsOf(deploymentIDs []uint) ([]LiveCards, error)
+	NodeRefsByID(ids []uint) (map[uint]NodeRef, error)
+}
+
 // Store is the persistence surface schedactivity needs for reads, replay,
 // hourly flush, and historical recomputation.
 type Store interface {
+	SharingReads
+
 	StatsRollupState(ctx context.Context) (RollupState, error)
 	SchedulingReasons(ctx context.Context, r StatsRange) ([]SchedulingReasonRow, error)
 	SchedulingCards(ctx context.Context, r StatsRange) ([]SchedulingCard, error)
@@ -351,7 +384,6 @@ type Store interface {
 	OldestEventTime() (time.Time, bool, error)
 	EventRetentionCutoffHour(ctx context.Context, now time.Time) (time.Time, error)
 	ReplaySchedulingActivity(r ActivityReplay, now time.Time) error
-	ResidencyDeployments(ids []uint) (map[uint]ResidencyDeployment, error)
 	ReplaceSchedulingHours(ctx context.Context, hours []SchedulingHour) error
 	InstanceUUIDs() (map[string]bool, error)
 	MarkSchedRecomputeDone(ctx context.Context) error

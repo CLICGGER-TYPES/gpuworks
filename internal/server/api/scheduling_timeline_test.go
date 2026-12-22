@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -283,57 +282,9 @@ func TestBoardOccupantsCarryTheYieldPolicy(t *testing.T) {
 	}
 }
 
-// The wait figures come from the gateway's series: the count is the rise of
-// the cumulative count (a restart counted from zero again), the quantiles
-// those of each interval weighted by the requests in it.
-func TestHoldWaitsReadTheGatewaysSeries(t *testing.T) {
-	now := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
-	from := now.Add(-6 * time.Hour)
-	ts := func(m int) float64 { return float64(from.Add(time.Duration(m) * time.Minute).UnixMilli()) }
-	series := map[string][]dto.MonitorSeries{
-		// before the window 10 had been held; 4 more at m=10, then a restart
-		// and 2 at m=60, 5 at m=120.
-		holdWaitMetric + "_count": {{Labels: map[string]string{"deployment": "5"}, Points: []dto.Point{{ts(-5), 10}, {ts(10), 14}, {ts(60), 2}, {ts(120), 7}}}},
-		holdWaitMetric + "|0.5": {{Labels: map[string]string{"deployment": "5", "quantile": "0.5"}, Points: []dto.Point{{ts(10), 1000}, {ts(60), 2000}, {ts(120), 3000}}},
-			// a deployment not asked about is left out
-			{Labels: map[string]string{"deployment": "7", "quantile": "0.5"}, Points: []dto.Point{{ts(10), 99}}}},
-		holdWaitMetric + "|0.95": {{Labels: map[string]string{"deployment": "5", "quantile": "0.95"}, Points: []dto.Point{{ts(10), 4000}, {ts(60), 8000}, {ts(120), 30000}}}},
-	}
-	h := &apiHandlers{d: Deps{MetricsQuery: func(_ context.Context, metric string, matchers map[string]string, startMS, endMS, stepMS int64) (MetricsAnswer, error) {
-		// The store answers the series whose labels hold every matcher.
-		key := metric
-		if q := matchers["quantile"]; q != "" {
-			key += "|" + q
-		}
-		var out []dto.MonitorSeries
-		for _, s := range series[key] {
-			if dep := matchers["deployment"]; dep != "" && s.Labels["deployment"] != dep {
-				continue
-			}
-			out = append(out, s)
-		}
-		return MetricsAnswer{Series: out}, nil
-	}}}
-	got := h.holdWaits(t.Context(), []uint{5, 9}, from, now)
-	w := got[5]
-	if w.held != 11 {
-		t.Fatalf("held = %d, want 4+2+5", w.held)
-	}
-	// Weights 4, 2, 5 of 11: the median is the interval that crosses 5.5.
-	if w.p50 == nil || *w.p50 != 2000 || w.p95 == nil || *w.p95 != 30000 {
-		t.Fatalf("p50 = %v p95 = %v, want 2000 and 30000", w.p50, w.p95)
-	}
-	if _, ok := got[9]; ok {
-		t.Fatal("a deployment with no series has figures")
-	}
-	if none := (&apiHandlers{}).holdWaits(t.Context(), []uint{5}, from, now); len(none) != 0 {
-		t.Fatalf("without metrics = %v", none)
-	}
-}
-
 // The sharing stats say where each deployment is now: its live instances'
-// cards by node, a TP replica's cards sorted, two replicas on one node merged,
-// a node no longer known kept by id, and a removed instance nowhere.
+// cards by node, a TP replica's cards sorted and two replicas on one node
+// merged.
 func TestSharingStatsSayWhereEachDeploymentIs(t *testing.T) {
 	r := newTimelineRig(t)
 	other, err := r.st.RegisterNode("tl-other", store.HashToken("token-2"), "tl-other")
@@ -357,20 +308,6 @@ func TestSharingStatsSayWhereEachDeploymentIs(t *testing.T) {
 	want := fmt.Sprintf(`"cards":[{"node_id":%d,"node_uuid":%q,"node":"tl-node","gpus":[0,1]},{"node_id":%d,"node_uuid":%q,"node":"tl-other","gpus":[2,3]}]`, r.node.ID, r.node.UUID, other.ID, other.UUID)
 	if !strings.Contains(body, want) {
 		t.Fatalf("sharing cards\n got  %s\n want %s", body, want)
-	}
-
-	placed := placementsOf([]store.ResidencyInstance{
-		{UUID: "gone", DeploymentID: 7, NodeID: 5, GPUs: []int{0}, Live: false},
-		{UUID: "here", DeploymentID: 7, NodeID: 999, GPUs: []int{1, 1}, Live: true},
-		{UUID: "cpu", DeploymentID: 8, NodeID: 5, Live: true},
-	})
-	cards, err := (&apiHandlers{d: Deps{Store: r.st}}).cardsOf(placed, []uint{7, 8, 9})
-	if err != nil {
-		t.Fatal(err)
-	}
-	line, _ := json.Marshal(cards)
-	if string(line) != `{"7":[{"node_id":999,"node":"","gpus":[1]}],"8":[{"node_id":5,"node":"","gpus":[]}]}` {
-		t.Fatalf("cards = %s", line)
 	}
 }
 
