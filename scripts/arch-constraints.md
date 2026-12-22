@@ -1913,7 +1913,7 @@ grep -rnE '\bos\.(WriteFile|Create|CreateTemp|OpenFile)\(' internal/server/api -
 
 排除：测试文件。初值：最新 master（`39ba1317d7`）上实测 3 处（`benchmarks.go` 导入分词器的 `os.WriteFile`、
 `benchmark_tokenizer.go` 从节点取回分词器的 `os.CreateTemp`、`model_logo_file.go` 写模型图标的 `os.CreateTemp`）；
-GWKS-796 把分词器的写入移进 `benchexec.TokenizerFiles` 后剩 1 处，限额取 1。剩下的模型图标写入搬出 api 后降到 0。
+GWKS-796 把分词器的写入移进 `benchexec.TokenizerFiles` 后剩 1 处，限额取 1。模型图标的写入移进 `modelmeta.LogoFiles` 后为 0，限额取 0。
 看不到的：经别的包的辅助函数写文件（`ioutil`、自写的 `writeFile`），在评审里拦。
 
 ### material_holds_outside_materials（初值 0，2026-12-09）
