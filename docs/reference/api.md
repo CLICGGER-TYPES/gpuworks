@@ -982,7 +982,7 @@ const importBody = {
 - 通道未发布目录：404 `UPDATE_NOT_PUBLISHED`。
 - 版本类型没有在线渠道：409 `UPDATE_NO_CHANNEL`，改为上传目录文件。
 - 内容非法：400 `IMAGE_MANIFEST_INVALID`；与社区/自定义行同名或同 ref 冲突：400 `IMAGE_IMPORT_CONFLICT`。
-- 上传旧版服务的兼容目录时返回 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`。响应中的 `params.path` 为 `image_catalog_v9.path`，请下载签名渠道索引中该字段指向的文件再上传。
+- 上传旧版服务的兼容目录时返回 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`。响应中的 `params.path` 为 `image_catalog_v10.path`，请下载签名渠道索引中该字段指向的文件再上传。
 
 `POST /images/sync` 遇到手工上传的目录且渠道目录与它不同、又没带 `replace_uploaded=true` 时返回 409 `IMAGE_CATALOG_UPLOADED`（`params.current`、`params.latest` 是两个目录版本），目录不变。
 
@@ -1932,7 +1932,7 @@ Mooncake RDMA 的节点约束
 错误显示在对应控件旁；`POST /api/v1/deployments`（create）保持 400/409 不变。无法归因到字段的
 失败（鉴权、模板解析失败、服务端错误）仍按原状态码。
 
-请求层的独立校验会合并报告；请求层有字段错误时不继续启动试算，响应仍提供已经确定的模板、可选节点，以及能够解析的健康检查信息。模型 ID 在模型解析阶段找不到时，归到 `model_id` 字段；尚未解析到模型时，健康检查能力可以缺省。自动多机放置失败会先返回 `placement_mode` 错误，不继续后续校验。字段路径约定：
+请求层的独立校验会合并报告；请求层有字段错误时不继续启动试算，响应仍提供已经确定的模板、可选节点，以及能够解析的健康检查信息。模型 ID 在模型解析阶段找不到时，归到 `model_id` 字段；尚未解析到模型时，健康检查能力可以缺省。自动多机放置缺少 TP、并行度无法均分或没有可用节点组时，返回已确定的模板匹配、节点资格和表单值。缺少 TP（`AUTO_PLACEMENT_TP_REQUIRED`）或没有可用节点组（`UNIT_PLACEMENT_NONE`）的错误归到 `placement_mode`，`DISTRIBUTED_PARALLEL_INDIVISIBLE` 归到待调整的并行度字段。未选出节点组时省略 `preflight` 与逐 rank 的启动预览。由硬件自动匹配规格时，节点资格根据节点条件、运行时、显式镜像的驱动要求及符合请求筛选条件的候选规格判定，`chip_mismatch` 的 `candidate_specs` 参数列出候选规格名。启动命令和模板表单值在选出节点组并确定规格后生成。无法解析的模板 ID、显式规格或规格筛选仍返回 HTTP 400，错误码为 `INFERENCE_TEMPLATE_NOT_FOUND`（`template_id`）、`INFERENCE_SPEC_NOT_FOUND`（`source`、`name`）或 `INFERENCE_SPECS_NO_MATCH`（`source`、`engine`、`scenario`）。读取模板失败返回服务端错误。自动 PD 放置失败仍在放置阶段返回字段错误。字段路径约定：
 
 - 快捷参数直接使用字典 key（即表单字段名），如 `max_model_len`、`gpu_memory_utilization`；
 - 请求级字段使用请求 JSON 中的名称：`replicas`、`nnodes`、`engine`、`target_vendor`、`extra_args`、
@@ -1967,6 +1967,7 @@ extra_args 解析（`EXTRA_ARGS_INVALID`）、命令与 entrypoint 覆盖的文�
 | `form_values` | 表单应显示的完整值：生效配置（含字典默认与模板投影）及已将可识别参数转入结构化字段后的 `extra_args` 文本 |
 | `composite_flag_params` | 由 `extra_args` 或模板参数里原样保留的复合命令行参数（如 `--speculative-config`、自定义 `--kv-transfer-config`）所控制的字典键列表，每项为 `{key, flag, value?, source}`（`extra_args` 与 `template_args` 同时给出同一 flag 时前者生效）；若请求同时在 `quick_params`（或编辑保留的已存配置）里声明了该 flag 关联的有效键，来自 `extra_args` 时返回 `LAUNCH_CONFIG_CONFLICT`、来自模板参数时返回 `LAUNCH_CONFIG_TEMPLATE_CONFLICT`。没有匹配项时省略 |
 | `defaults` | 表单默认值：`model_mount`（`/model`）、`master_port`（29500）、`engine`（默认引擎） |
+| `breakdown` | 每卡显存估算（PD 按实例放在 `pd.roles[].units[]`）。`tp`、`pp` 是估算所用的并行度，`tensor_parallel` 是权重分片数（TP × PP）。`cpu_offload_bytes_per_gpu` 是已从每卡权重中扣除的 CPU 卸载量，`weight_bytes` 仍是完整权重。`offload_uncounted: true` 表示有权重放在主机内存但没有扣除，估算可能偏高 |
 | `resources` | 这份草稿的启动解析出的容器上限 `{cpu_millis, memory_bytes, cpu_source, memory_source}`：值为 0 表示该项不限，来源是决定它的那一层（`deployment`、`template`、`site_default`，都没给时为 `none`）；来源为 `site_default` 时值已按这次草稿的卡数算好。两项都不限时不出现 |
 | `eligible_nodes` | 每个节点按本草稿的节点条件（含厂商；手动选的那台节点本身不算条件，下拉正是用来选它的）/模板 GPU 谓词/在线状态判定，`eligible=false` 时 `reasons[]` 给原因（`node_offline`、`node_requirements_unmet`、`vendor_mismatch`、`chip_mismatch`；节点条件本身无效时每个节点都是 `node_requirements_invalid`，不会全部显示为合格）；没有显存限制的单机草稿里，空载也放不下一个副本的节点同样 `eligible=false`：卡数或单卡显存放不下时原因是调度器的 `no_fit`（带需要与可用的显存），所给的卡上启动命令解析不出来时是 `placement_rejected`（`params.detail` 为创建选它时返回的错误文本），模型比该节点上存储的缓存上限还大时是 `model_exceeds_cache_limit`。这个判定与放置模式、草稿当前选了哪台节点无关，只看节点本身，不看当前占用（卡被占、离线、磁盘满都不会因此标为不合格）。同一硬件规格且适用存储与缓存上限相同的节点合并判定一次，每次评估最多判定 16 种，超出的种类不判定、保持合格；某一种判定出错时该种节点同样保持合格。带显存限制的草稿、多机与 PD 草稿不做这项判定，所以 `eligible=true` 不保证创建一定成功；节点下拉只渲染此列表。`selectable` 是当前模式下节点下拉和可选节点计数共用的判定。手动模式下，若仅因整卡启动显存估算超出预算而不合格，则返回 `manual_gpu_selection: true` 和建议选定的卡数 `manual_gpu_count`。手选整组独占卡时，评估和创建都可能成功并返回 `PLANNING_MANUAL_GPU_STARTUP` 警告，参数包含 `required_gib`、`available_gib`，多机和 PD 另有 `node`、`rank`，PD 另有 `role`，同一角色有多个副本时还带从 0 开始的 `unit`。`breakdown.fits` 仍反映估算结果，`breakdown.hide_fit_summary: true` 表示只显示该警告和显存明细 |
 | `gpu_candidates` | 仅手动单机评估返回 `{node_uuid, items}`；每张卡包含 `index`、`available`，不可用时含结构化 `reason`。表示当前资源可用性，不表示单卡能承载模型，也不禁止选择资源不可用的卡；UI 仍按节点卡片的 `schedulable` 控制新增选择。字段缺失表示未评估，模型/多卡/拓扑可行性继续由 `plan` 判断。 |
@@ -2324,8 +2325,8 @@ RunPod 需要开放端口或补平台公钥时，先返回 409 `INSTANCE_RESTART
 
 | Method | Path | 说明 | 鉴权 |
 |---|---|---|---|
-| GET | `/api/v1/networks` | 网络列表（含加载关系、解析节点数、有提示的节点数）与角色/类型字典（`types`：`host_ethernet` / `host_rdma` / `accelerator_rdma` / `accelerator_hccs`；`type_roles`：每种类型可承担的角色）；第一项是管理网（`id` 0、`builtin: true`） | JWT |
-| POST | `/api/v1/networks` | 新建网络（名称、角色、类型、CIDR、网卡名通配）。加速器 RDMA 和加速器 HCCS 只能承担参数角色，否则返回 `NETWORK_TYPE_ROLE_INVALID` | JWT(admin) |
+| GET | `/api/v1/networks` | 网络列表（含加载关系、解析节点数、有提示的节点数）与角色/类型字典（`types`：`host_ethernet` / `host_rdma` / `accelerator_rdma` / `accelerator_hccs` / `accelerator_ub`；`type_roles`：每种类型可承担的角色）；第一项是管理网（`id` 0、`builtin: true`） | JWT |
+| POST | `/api/v1/networks` | 新建网络（名称、角色、类型、CIDR、网卡名通配）。加速器 RDMA、HCCS 和 UB 只能承担参数角色，否则返回 `NETWORK_TYPE_ROLE_INVALID` | JWT(admin) |
 | GET | `/api/v1/networks/{id}` | 网络详情：加载关系、解析到的节点（网卡/IP/HCA/提示，以及节点的用户标签 `labels`）、最近一次内部测试；`id` 0 是管理网，节点带 `roles_off`；不能修改、删除、加载（返回 404），可以发起内部测试 | JWT |
 | GET | `/api/v1/networks/{id}/search` | 搜索当前网络解析到的节点（`kind=nodes`）或配置的加载对象（`kind=attachments`）。可选的 `q` 按子串匹配，忽略大小写。查询节点时，可重复传入 `role` 和 `source`。同类条件匹配任一值，角色、来源和关键词同时生效。返回 `{"ids":[...]}`，元素分别为节点 UUID 或字符串形式的加载项 ID。未设置关键词和筛选条件时返回所选范围内全部 ID。 | JWT |
 | PATCH | `/api/v1/nodes/management-roles` | 批量修改管理网角色：`{"node_uuids":[...],"allow":[...],"deny":[...]}`，只改列出的角色，所有节点同一事务，返回 `{"updated":N}`（实际有变化的节点数）；节点不存在返回 404 `MANAGEMENT_ROLES_NODE_NOT_FOUND` | JWT(admin) |
@@ -2337,7 +2338,7 @@ RunPod 需要开放端口或补平台公钥时，先返回 409 `INSTANCE_RESTART
 | PUT | `/api/v1/networks/{id}/attachments/{attachmentID}/label` | 修改标签加载项的 `label_key` 与 `label_value`，保留加载项 ID 和加载时间。更新直接节点加载项返回 400，加载项不存在或属于其他网络返回 404，同一网络已加载该标签选择器返回 409 | JWT(admin) |
 | DELETE | `/api/v1/networks/{id}/attachments/{attachmentID}` | 移除加载 | JWT(admin) |
 | POST | `/api/v1/networks/{id}/tests/estimate` | 同一个请求体，不发起测试：返回解析出的节点数与节点对数；卡测试另返回 `card`（`rounds`、`probes`、最长耗时 `seconds`、上限 `max_seconds`）。发起会被拒绝的请求在这里以同样的错误被拒绝 | JWT(admin) |
-| POST | `/api/v1/networks/{id}/tests` | 发起内部测试（`kind`：tcp / rdma_tool / card_ping / card_matrix；rdma_tool 需主机 RDMA 网络，card_ping（同号加速卡互 ping）与 card_matrix（全卡矩阵）需加速器 RDMA 或加速器 HCCS 网络；HCCS 网络使用 `hccn_tool -hccs_ping`，RoCE 网络使用 `-ping`；轮数 × 3 秒超过 10 分钟时返回 `NETWORK_TEST_TOO_LONG`；`scope`：all / nodes / label；`id` 0 测管理网，只支持 tcp），返回 202 与运行记录（`node_uuids` 是被测节点，发起时固定，运行中尚无 `pairs` 时已给出）；由 controller 执行 | JWT(admin) |
+| POST | `/api/v1/networks/{id}/tests` | 发起内部测试（`kind`：tcp / rdma_tool / card_ping / card_matrix；rdma_tool 需主机 RDMA 网络，card_ping（同号加速卡互 ping）与 card_matrix（全卡矩阵）需加速器网络。UB 通过两端 EID 使用 `-ub_ping`，HCCS 网络使用 `hccn_tool -hccs_ping`，RoCE 网络使用 `-ping`；轮数 × 3 秒超过 10 分钟时返回 `NETWORK_TEST_TOO_LONG`；`scope`：all / nodes / label；`id` 0 测管理网，只支持 tcp），返回 202 与运行记录（`node_uuids` 是被测节点，发起时固定，运行中尚无 `pairs` 时已给出）；由 controller 执行 | JWT(admin) |
 
 网络详情的 `attachments[].unresolved` 为 `true` 时，该直接加载项指定的节点未出现在本网络的有效节点中。
 

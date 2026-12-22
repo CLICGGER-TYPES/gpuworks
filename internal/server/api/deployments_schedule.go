@@ -7,7 +7,6 @@ package api
 import (
 	"fmt"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -141,34 +140,23 @@ func scheduleDTO(row store.LifecycleSchedule, now time.Time) dto.LifecycleSchedu
 }
 
 // endWakeWaiting withdraws every wake of the deployment that waits for room.
+// The deployment is looked up before the lock is taken, which is then held
+// until the answer.
 func (a *apiHandlers) endWakeWaiting(w http.ResponseWriter, r *http.Request) {
-	tenant := a.inTenant(r)
-	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
+	orders := a.sleepOrders(r, nil)
+	dep, err := orders.Find(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
+		writeUseCaseErr(w, err)
 		return
 	}
-	defer a.orders().Lock()()
-	insts, err := tenant.InstancesForDeployment(dep.ID)
+	turn := orders.Lock()
+	defer turn.Unlock()
+	ended, err := turn.EndWakeWaiting(dep)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		writeUseCaseErr(w, err)
 		return
 	}
-	var waiting []string
-	for _, in := range insts {
-		if in.WakeWaitingSince != nil {
-			waiting = append(waiting, in.UUID)
-		}
-	}
-	if err := a.d.Store.EndWakeWaiting(dep.ID, waiting); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	slices.Sort(waiting)
-	if waiting == nil {
-		waiting = []string{}
-	}
-	writeJSON(w, http.StatusOK, dto.List[string]{Items: waiting, Total: len(waiting)})
+	writeJSON(w, http.StatusOK, dto.List[string]{Items: ended, Total: len(ended)})
 }
 
 // scheduleCapabilitiesDTO is what a deployment's schedule may order, as the

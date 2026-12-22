@@ -222,7 +222,7 @@ func TestAcceleratorRailsDescribeTheCard(t *testing.T) {
 }
 
 func TestTypeRoles(t *testing.T) {
-	if !reflect.DeepEqual(Types, []string{"host_ethernet", "host_rdma", "accelerator_rdma", "accelerator_hccs"}) {
+	if !reflect.DeepEqual(Types, []string{"host_ethernet", "host_rdma", "accelerator_rdma", "accelerator_hccs", "accelerator_ub"}) {
 		t.Fatalf("types = %v", Types)
 	}
 	for typ, want := range map[string][]string{
@@ -230,6 +230,7 @@ func TestTypeRoles(t *testing.T) {
 		TypeHostRDMA:        {RoleStorageSync, RoleCompute, RoleServing},
 		TypeAcceleratorRDMA: {RoleCompute},
 		TypeAcceleratorHCCS: {RoleCompute},
+		"accelerator_ub":    {RoleCompute},
 	} {
 		if got := TypeRoles(typ); !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s roles = %v, want %v", typ, got, want)
@@ -248,5 +249,32 @@ func TestTypeRoles(t *testing.T) {
 	}
 	if Management().Type != TypeHostEthernet {
 		t.Fatalf("management type = %q", Management().Type)
+	}
+}
+
+// Missing topology, a physically down link and an unmapped live link must
+// all stay out of automatic placement. Preserve the physical observation.
+func TestAcceleratorUBNetworkState(t *testing.T) {
+	down := proto.UBPort{State: "DOWN", Port: "0/1", SpeedGbps: 400}
+	up := proto.UBPort{State: "UP", Port: "0/2", PeerPort: "0/3", EID: "000000000000000000000000df000001", SpeedGbps: 400}
+	for _, tc := range []struct {
+		name       string
+		card       *proto.UBCard
+		state, gap string
+	}{
+		{"absent", nil, "", RailUnknown},
+		{"no ports", &proto.UBCard{Domain: "pod"}, "", RailUnknown},
+		{"all down", &proto.UBCard{Domain: "pod", Ports: []proto.UBPort{down}}, "DOWN", RailInactive},
+		{"missing root", &proto.UBCard{Ports: []proto.UBPort{down, up}}, "UP", RailUnknown},
+		{"missing peer", &proto.UBCard{Domain: "pod", Ports: []proto.UBPort{{State: "UP", Port: "0/1"}, down}}, "UP", RailUnknown},
+		{"mapped", &proto.UBCard{Domain: "pod", Ports: []proto.UBPort{up, down}}, "UP", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inv := &proto.NetInventory{AcceleratorPorts: []proto.AcceleratorPort{{Name: "npu0", UB: tc.card}}}
+			r := AllRails(inv, TypeAcceleratorUB)[0]
+			if r.State != tc.state || r.Gap() != tc.gap || (len(inferRails(inv, TypeAcceleratorUB)) > 0) != (tc.gap == "") {
+				t.Fatalf("rail=%+v gap=%s", r, r.Gap())
+			}
+		})
 	}
 }

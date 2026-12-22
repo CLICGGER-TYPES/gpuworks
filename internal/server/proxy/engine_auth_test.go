@@ -84,7 +84,7 @@ func TestGatewaySendsTheEngineItsOwnAPIKey(t *testing.T) {
 			}
 			p := New(storeplane.New(st), storeNetworks(st), dialTestHub{addr: strings.TrimPrefix(upstream.URL, "http://")}, slog.New(slog.NewTextHandler(io.Discard, nil)), 0)
 			t.Cleanup(p.Close)
-			if tgt, rejection, _ := p.selectDeploymentInstances(dep, "qwen", "", admission{}); rejection != nil || tgt.engineKey != "sk-engine" {
+			if tgt, rejection, _ := p.selectDeploymentInstances(testPlaneDeployment(dep), "qwen", "", admission{}); rejection != nil || tgt.engineKey != "sk-engine" {
 				t.Fatalf("uncached route = %+v %v, want the engine key", tgt, rejection)
 			}
 			for _, entry := range []struct {

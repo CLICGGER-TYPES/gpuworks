@@ -7,7 +7,15 @@ import type { ProductWarning, ScheduleExplain, ScheduleMessageLike, SchedulePlan
 import type { Breakdown, RuntimeMount } from "./instances";
 
 export interface EvaluateBreakdown extends Breakdown {
+  // The parallelism the estimate is for; tensor_parallel is the number of
+  // weight shards, tp × pp.
+  tp?: number;
+  pp?: number;
   hide_fit_summary?: boolean;
+  // What the estimate took off each GPU's weights for CPU weight offload.
+  cpu_offload_bytes_per_gpu?: number;
+  // The launch keeps weights in host memory that the estimate still counts.
+  offload_uncounted?: boolean;
 }
 
 // One dictionary flag the server took out of extra_args and put in its field.

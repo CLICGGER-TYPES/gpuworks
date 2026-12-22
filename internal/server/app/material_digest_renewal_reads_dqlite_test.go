@@ -105,7 +105,7 @@ func TestNativeRenewalsOfUnchangedMaterialReadNoTrustRootContent(t *testing.T) {
 	}
 	t.Cleanup(cache.Close)
 	seed := &App{cfg: Config{DataDir: bundle.dataDir}, store: f.stores[0], memberState: memberState{joinedClosed: true}, log: enrollmentNativeLog()}
-	seed.materialDigests.Store(cache)
+	seed.materials.Digests.Store(cache)
 	if ready, err := seed.CandidateMemberReady(ctx); !ready || err != nil {
 		t.Fatalf("the first proof: ready=%t err=%v", ready, err)
 	}
@@ -146,7 +146,7 @@ func TestNativeRenewalsOfUnchangedMaterialReadNoTrustRootContent(t *testing.T) {
 		if len(reads) > 1 || reads[master] != enrollmentReads || enrollmentReads == 0 {
 			t.Fatalf("renewal %d of unchanged material read trust-root content beyond the enrollment's master.key: %v", i, reads)
 		}
-		if m := recorder.snapshot(); m.DigestAdmission.Calls != 1 {
+		if m := recorder.Snapshot(); m.DigestAdmission.Calls != 1 {
 			t.Fatalf("renewal %d: digest admission stage %+v, want one", i, m.DigestAdmission)
 		}
 	}
@@ -154,7 +154,7 @@ func TestNativeRenewalsOfUnchangedMaterialReadNoTrustRootContent(t *testing.T) {
 		t.Fatalf("the cache read during renewals: %+v, after the first %+v", s, first)
 	}
 
-	seed.materialDigests.Store(nil)
+	seed.materials.Digests.Store(nil)
 	if ready, err := seed.CandidateMemberReady(ctx); !ready || err != nil {
 		t.Fatalf("the proof without the cache: ready=%t err=%v", ready, err)
 	}

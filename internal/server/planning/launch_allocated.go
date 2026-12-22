@@ -19,6 +19,9 @@ func ResolveAllocatedLaunch(req LaunchRequest, indexes []int, assigned int, para
 	if err != nil {
 		return plan, err
 	}
+	if err := checkDirectAllocation(req, indexes); err != nil {
+		return plan, err
+	}
 	vendor := gpu.Vendor
 	if vendor == "" {
 		vendor = req.Node.GPUVendor

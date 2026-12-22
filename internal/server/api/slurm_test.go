@@ -604,7 +604,7 @@ func TestSlurmClusterScriptIsServedToAnAdministratorWithoutTheToken(t *testing.T
 	}
 	// What the controller is served differs from it by the token alone.
 	served := rig.do("", http.MethodGet, "/slurm/setup.sh?token="+url.QueryEscape(token), "").Body.String()
-	if strings.ReplaceAll(served, token, slurmScriptRedacted) != body {
+	if strings.ReplaceAll(served, token, slurmcluster.RedactedToken) != body {
 		t.Fatal("the script shown is not the script served, token aside")
 	}
 	// A revoked entry still has its script, which uninstalling needs.

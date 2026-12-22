@@ -1,6 +1,41 @@
 package messages
 
-import "gpuworks.ai/gpuworks/internal/proto"
+import (
+	"fmt"
+
+	"gpuworks.ai/gpuworks/internal/proto"
+)
+
+const (
+	ErrorDistributedTemplateTPMismatch = "DISTRIBUTED_TEMPLATE_TP_MISMATCH"
+	ErrorDistributedTemplateLayout     = "DISTRIBUTED_TEMPLATE_LAYOUT"
+	ErrorDistributedTemplateResolver   = "DISTRIBUTED_TEMPLATE_RESOLVER"
+	ErrorDistributedTemplateRejected   = "DISTRIBUTED_TEMPLATE_REJECTED"
+)
+
+// DistributedGPUCount reports the capacity of the rank that cannot fit the layout.
+func DistributedGPUCount(node string, available, required int) *ProductError {
+	return NewProductError(ErrorDistributedGPUCount, fmt.Sprintf("node %s has %d GPUs, the parallelism needs %d per node", node, available, required), map[string]any{"node": node, "available": available, "required": required})
+}
+
+// TemplateTPMismatch identifies the degree the placement or the final command
+// would use in place of the template's global tensor-parallel degree.
+func TemplateTPMismatch(required, actual int, source string) *ProductError {
+	return NewProductError(ErrorDistributedTemplateTPMismatch,
+		fmt.Sprintf("the template requires TP%d, but %s provides TP%d", required, source, actual),
+		map[string]any{"required": required, "actual": actual, "source": source})
+}
+
+// TemplateResolverFailure reports an error evaluating a rank's resolver or
+// interpreting its result.
+func TemplateResolverFailure(node string, err error) *ProductError {
+	return NewProductError(ErrorDistributedTemplateResolver, fmt.Sprintf("the template resolver failed on node %s: %s", node, err), map[string]any{"node": node, "reason": err.Error()})
+}
+
+// TemplateRankRejected reports a resolver's explicit refusal of a GPU set.
+func TemplateRankRejected(node, reason string) *ProductError {
+	return NewProductError(ErrorDistributedTemplateRejected, fmt.Sprintf("the template rejected the GPU set on node %s: %s", node, reason), map[string]any{"node": node, "reason": reason})
+}
 
 // Product error codes of the deployment use cases (internal/server/deployment):
 // creating and evaluating a deployment, and the placement, model, image and
@@ -122,6 +157,13 @@ const (
 	// ErrorAutoPlacementTPRequired: an automatic multi-node request states no
 	// placement.tp, so how many free GPUs each node needs is unknown.
 	ErrorAutoPlacementTPRequired = "AUTO_PLACEMENT_TP_REQUIRED"
+	// ErrorInferenceTemplateNotFound names the missing template_id in a request.
+	ErrorInferenceTemplateNotFound = "INFERENCE_TEMPLATE_NOT_FOUND"
+	// ErrorInferenceSpecNotFound names the unavailable source and spec name.
+	ErrorInferenceSpecNotFound = "INFERENCE_SPEC_NOT_FOUND"
+	// ErrorInferenceSpecsNoMatch reports that a draft's catalog filters exclude
+	// all spec rows. Params: source, engine, scenario.
+	ErrorInferenceSpecsNoMatch = "INFERENCE_SPECS_NO_MATCH"
 	// ErrorTemplateModelMismatch: the request selects a model (model_id)
 	// whose repository id serves none of the template spec's weight sources
 	// (repo_id@revision is the source the spec resolved). The server refuses
@@ -168,3 +210,14 @@ const ErrorDeploymentImageSourcesCurrent = "DEPLOYMENT_IMAGE_SOURCES_CURRENT"
 // ErrorDeploymentDeleting: the deployment is being deleted, so a change to
 // it is refused.
 const ErrorDeploymentDeleting = "DEPLOYMENT_DELETING"
+
+// ErrorDeploymentNotActive: a deployment that is not active ({state}), or
+// one of its instances, cannot be restarted.
+const ErrorDeploymentNotActive = "DEPLOYMENT_NOT_ACTIVE"
+
+// ErrorRestartStrategyInvalid: a restart's strategy ({strategy}) is neither
+// rolling nor all.
+const ErrorRestartStrategyInvalid = "RESTART_STRATEGY_INVALID"
+
+// ErrorNodeRPCUnavailable: this server has no way to call its nodes' agents.
+const ErrorNodeRPCUnavailable = "NODE_RPC_UNAVAILABLE"

@@ -141,9 +141,18 @@ export async function streamChat(
   signal: AbortSignal,
   options?: { idleMs?: number },
 ): Promise<StreamResult> {
+  return streamChatRequest(buildChatBody(model, messages, parameters, streamOptions), parameters, callbacks, signal, options);
+}
+
+export async function streamChatRequest(
+  requestBody: Record<string, unknown>,
+  parameters: ParameterState,
+  callbacks: StreamCallbacks,
+  signal: AbortSignal,
+  options?: { idleMs?: number },
+): Promise<StreamResult> {
   const idleMs = options?.idleMs ?? PLAYGROUND_STREAM_IDLE_MS;
   const linked = linkAbortSignal(signal);
-  const requestBody = buildChatBody(model, messages, parameters, streamOptions);
   let response: Response;
   try {
     response = await fetch(`${ROOT}/v1/chat/completions`, {

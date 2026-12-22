@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 )
 
 // materialTestIdleWindow is the idle window the fixture gives the client in
@@ -106,7 +107,7 @@ func materialManifestProgressPeerIdle(t *testing.T, idle time.Duration, handler 
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		conn, err := dial(ctx, network, address)
 		if err == nil {
-			conn.(*materialProgressConn).idle = idle
+			materials.SetProgressConnIdle(conn, idle)
 		}
 		return conn, err
 	}
@@ -117,9 +118,9 @@ func materialManifestProgressPeerIdle(t *testing.T, idle time.Duration, handler 
 func TestMaterialManifestProgressRenewsReceiverWriteDeadline(t *testing.T) {
 	digest := materialTestDigest([]byte("manifest"))
 	requests := newMaterialRequestTracker()
-	t.Cleanup(requests.closeAdmissions)
+	t.Cleanup(requests.CloseAdmissions)
 	var progress atomic.Int32
-	client, origin := materialManifestProgressPeer(t, requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+	client, origin := materialManifestProgressPeer(t, requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 		for i := range 6 {
 			select {
 			case <-r.Context().Done():
@@ -197,8 +198,8 @@ func TestMaterialManifestProgressOnlyCommitsFinalReceipt(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			digest := materialTestDigest([]byte("manifest"))
 			requests := newMaterialRequestTracker()
-			t.Cleanup(requests.closeAdmissions)
-			client, origin := materialManifestProgressPeer(t, requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+			t.Cleanup(requests.CloseAdmissions)
+			client, origin := materialManifestProgressPeer(t, requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 				ctx, cancel := context.WithCancel(r.Context())
 				defer cancel()
 				r = r.WithContext(ctx)
@@ -208,7 +209,7 @@ func TestMaterialManifestProgressOnlyCommitsFinalReceipt(t *testing.T) {
 						cancel()
 					}
 					if mode == "owner-close" {
-						requests.closeAdmissions()
+						requests.CloseAdmissions()
 					}
 					// Exercise progress while the receipt headers are staged.
 					writeMaterialManifestProgress(w, r, requests)

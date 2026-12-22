@@ -456,6 +456,11 @@ store 的实体，所以 `plane` 也导入 store：包级导入数 24→26，而
 
 - 放宽 `store_concrete_importers` 26→27（GWKS-473）：评测准入与 server 发压执行移进新包 `benchexec`（ADR 0124 决策 6），它读写评测运行、部署、实例与节点的 store 行；回落条件：评测运行的行类型与任期写接口移出 store（与转发面拆分第 2 步同类），`benchexec` 只经自己声明的窄接口读写后，降回 26
 
+2026-12-22：22→15。`inferenceapi`、`partitioncap` 改收自己声明的取值接口与值类型（两条叶子包豁免随之删除）；`proxy/plane` 有了自己的行类型，
+`proxy` 与它都不再导入 store；`agentupgrade`、`schedactivity` 经各自模型包（`upgrademodel`、`activitymodel`）声明的接口读写，
+由 `(*store.Store).AgentUpgradeRepo()`、`SchedActivityRepo()` 实现；`provider/zstack/cloud` 经 `CloudDriverRepo()`。
+这些包的导入由 `scripts/check_architecture.sh` 逐个禁止（默认与 dqlite 两种构建）。
+
 调整记录（原 `scripts/arch-constraints.txt` 行尾注释，原文照录；新的放宽按文首规则写 `- 放宽` 行）：
 
 - `store_concrete_importers`（限额 24 时）：raised: the Slurm entry use cases (internal/server/slurmcluster) moved out of the HTTP handlers: the entry views read the store in grouped queries and report ingestion replaces an entry's node list, over the store's own Slurm rows (SlurmCluster, SlurmGPUNode, the counts and blockers), behind narrow interfaces; earlier: the deployment use cases (internal/server/deployment) create and evaluate a deployment and keep its read model (row lookups, runtime state) over the store, moved out of the HTTP handlers so the automation, batches and MCP can call them; api still imports store for the handlers not yet moved; earlier: the scheduling activity (internal/server/schedactivity) counts the events the store hands over (store.ObservedEvent, store.ResidencyMachine) and reads the replay and the deployments it names from the store; earlier: Cloud resource ownership moved into provider/zstack/cloud/resourceclaim; cloud retains host onboarding, while resourceclaim owns node/GPU reads and lease lifecycle state; internal/server/analytics answers the usage analytics queries over the usage tables, whose rows are store's own typed entities (UsageCounts, UsageGroup, the deployment and user name lookups) - a narrow interface would need a parallel set of row types for the same tables
@@ -483,7 +488,8 @@ grep -nE '"gpuworks\.ai/gpuworks/internal/server/proxy/storeplane"|storeplane\.'
 ### proxy_store_type_files（初值 15，2026-11-24）
 
 意图：网关里还把 store 的实体当行类型用的文件数（`store.Deployment`、`store.Instance`、`store.APIKeyIdentity` 等；
-`planning` 与 `deploy` 的函数以这些类型为参数）。只降不升；第 2 步给快照定义自己的行类型后归零。
+`planning` 与 `deploy` 的函数以这些类型为参数）。2026-12-22 归零：行类型改在 `proxy/plane` 定义，由 `storeplane` 转换；
+网关要用的放置规则经 `planning` 的 `UnitInstanceView` 调用。
 
 ```sh
 grep -lE '"gpuworks\.ai/gpuworks/internal/server/store"' internal/server/proxy/*.go internal/server/proxy/plane/*.go \
@@ -924,7 +930,7 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `wake_waiting.go` `InstancesWakeWaiting`（c）：自动化读所有等待唤醒的实例。
 - `wake_waiting.go` `MarkWakeWaiting`（c）：记下等待唤醒的实例。
 - `yield_policy.go` `SetDeploymentYieldPolicy`（c）：按 id 改部署的让出策略；调用方按 id 读出了部署。
-- `yield_policy.go` `SharingDeployments`（c）：规划与共卡读所有让出策略不是 never 的部署；卡由所有租户共用。设出让策略的回答（`api/deployments_yield_policy.go` 的 `idleNeighbours`）只点名其中与该部署同租户的。
+- `yield_policy.go` `SharingDeployments`（c）：规划与共卡读所有让出策略不是 never 的部署；卡由所有租户共用。设出让策略的回答（`deployment/yield_policy.go` 的 `idleNeighbours`）只点名其中与该部署同租户的。
 
 ### Controller、planning、app 三个枢纽（2026-11-14，初值取当日主线 0a0b5fa6c 实测）
 
@@ -1313,6 +1319,8 @@ grep -rnE '"gpuworks\.ai/gpuworks/(pkg/bench|pkg/topoparse|pkg/modelrepo|interna
 `pkg/modelrepo` 2、`pkg/topoparse` 1、`imagecatalog/manifest` 3）。`internal/server/monitor`
 是监控中枢诊断阈值设置（`monitor.rules`）review 后新增的排除项，目标仍是 0——store 不得导入
 `internal/server/monitor`（该设置已随 ADR 0043 删除，排除项保留）。
+
+2026-12-22 归零：store 只存取拓扑 JSON（`NodeTopologyJSON`），厂商输出的解析由 hub 经 `SetTopologyParser` 交给它，读方自己用 `topoparse` 解析。
 
 ### agent_runtime_name_comparisons（初值 7）
 
@@ -1849,7 +1857,7 @@ grep -rnE '\*(download|modelrepo)\.StatusError\b|\bdownload\.StatusAnswer\b|\.HT
 
 ### material_row_reads_outside_rows（初值 0，2026-12-09，GWKS-792）
 
-意图：复制库里点名集群物料的行只经 `internal/server/app/material_rows.go` 进入物料代码。那里按
+意图：复制库里点名集群物料的行只经 `internal/server/materials/material_rows.go` 进入物料代码。那里按
 [ADR 0095](../docs/adr/0095-material-references-bind-through-publication.md) 决策 12 先把行分成两种：只看这一行就能得出的结论
 （形状、摘要不是摘要、名字不是纯文件名）在每个成员上都一样，记为 `MaterialRowFault`，略去并告警，不是错误，不关闭任何成员；
 其余的行交给清单、接收方与资格确认，与本成员的字节、数据目录或某个来源的已发布清单对照，仍是否定结论（决策 3）。
@@ -1863,7 +1871,7 @@ grep -rnE '\*(download|modelrepo)\.StatusError\b|\bdownload\.StatusAnswer\b|\.HT
 readers=$( { grep -oE '^func \(s \*Store\) [A-Za-z]+Rows\(' internal/server/store/material_consumer_reads.go \
   | sed -E 's/^func \(s \*Store\) ([A-Za-z]+)\($/\1/'; echo CompleteCatalogPackageReferences; echo BatchFileDigestsAcrossTenants; } | paste -sd'|' -)
 grep -rnE "\.(${readers})\(" internal/server --include='*.go' \
-  | grep -v '_test\.go:' | grep -v '^internal/server/store/' | grep -v '^internal/server/app/material_rows\.go:' | grep -c .
+  | grep -v '_test\.go:' | grep -v '^internal/server/store/' | grep -v '^internal/server/materials/material_rows\.go:' | grep -c .
 ```
 
 排除：测试文件；store 包自己；`material_rows.go`。初值 0：改动前 master 上实测 12 处（`material_inventory.go` 5 处、`material_install.go` 4 处、
@@ -1913,12 +1921,12 @@ GWKS-796 把分词器的写入移进 `benchexec.TokenizerFiles` 后剩 1 处，�
 意图：要让多数成员都持有的字节只经 `memberdata.Materials.Put` 进入集群，读不到时只经 `Materials.Fetch` 取回：
 `Put` 在多数成员持有之后才返回与位置无关的引用，调用方此后才提交点名它的行
 （[ADR 0120](../docs/adr/0120-member-local-data-in-a-cluster.md) 决策 1、7）。物料传输本身
-（`holdMaterialOnMajority`、`fetchMaterialToPath`）只由 `internal/server/app/material_majority.go` 与
+（`HoldMaterialOnMajority`、`FetchMaterialToPath`）只由 `internal/server/materials/material_majority.go` 与
 `memberdata.Holder` 的实现 `material_holder_dqlite.go` 调用。计数对象是 `internal/server` 生产代码里这两个函数在这两个文件之外的调用，单位是行。
 
 ```sh
-grep -rnE '\b(holdMaterialOnMajority|fetchMaterialToPath)\(' internal/server --include='*.go' \
-  | grep -v '_test\.go:' | grep -vE '^internal/server/app/(material_majority|material_holder_dqlite)\.go:' | grep -c .
+grep -rnE '\b(holdMaterialOnMajority|fetchMaterialToPath|HoldMaterialOnMajority|FetchMaterialToPath)\(' internal/server --include='*.go' \
+  | grep -v '_test\.go:' | grep -vE '^internal/server/materials/(material_majority|material_holder_dqlite)\.go:' | grep -c .
 ```
 
 排除：测试文件；上面两个文件。初值 0：最新 master（`39ba1317d7`）上这两个函数还不存在；GWKS-797 的两处调用
@@ -2195,7 +2203,7 @@ go run ./scripts/refusalwriters -tags dqlite ./internal/server/...
 - `api/dynamic_extension_response.go`：扩展插件的产品错误透传，`Retry-After` 是插件自己给的，码由插件声明。
 - `app/cluster_upgrade_progress.go`：升级窗口里给浏览器的 HTML 进度页，状态 503 是给入口层看的「未就绪」，不是 JSON 拒绝。
 - `app/member_forward_reach.go`：成员之间的 leader 探测答「不领导」，不是客户端的请求，也不计入拒绝统计。
-- `app/material_holders.go`：成员之间的物料读取太多时的 429，答的是另一个成员，不是客户端的请求。
+- `materials/material_holders.go`：成员之间的物料读取太多时的 429，答的是另一个成员，不是客户端的请求。
 - 待迁到 `WriteRefusal` 的集群拒绝：`hub/session_lifetime.go` 两处（hub 停止接 agent 会话时对 agent 接入的 503，agent 的
   `conn/retry_later.go` 读这两个头）；`proxy/proxy.go` 与 `batch/v1.go`（网关与 `/v1` 批处理接口的 API 密钥核对失败的 503，库不可用，按 OpenAI 错误体写出）；
   `app/generation_requests.go`（业务代际结束时被拒或被截断的请求，没有拒绝计数时自己把原因 `generation_changed` 写在头上，随后同样交给 `answerNotReady`）；`app/business_refusal.go` 的 `mark`

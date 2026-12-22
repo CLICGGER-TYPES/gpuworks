@@ -315,7 +315,7 @@ var routeEffects = map[string]aihelper.Effect{
 // agents, which no later request undoes, so they are irreversible and only
 // a write token or a login session reaches them (docs/adr/0133 decision 1,
 // "when in doubt, irreversible"). The Slurm setup script is not listed: it
-// carries a placeholder in place of the token (slurm_script.go).
+// carries a placeholder in place of the token (slurmcluster.RedactedToken).
 //
 // The third is a deployment's edit draft, which holds the environment and
 // the engine arguments as the deployer typed them, tokens included. Reading

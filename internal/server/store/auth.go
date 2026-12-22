@@ -222,7 +222,7 @@ type APIKeyIdentity struct {
 // key's hash, or the key's owner refuses it. Any other error from
 // ResolveAPIKey is the store's: the key could not be checked, which says
 // nothing about the credential.
-var ErrInvalidAPIKey = errors.New("invalid API key")
+var ErrInvalidAPIKey = auth.ErrInvalidAPIKey
 
 // errAPIKeyOwnerDisabled is ResolveAPIKey's answer for the whole secret of a
 // key whose owner is disabled: a refused key (ErrInvalidAPIKey, so a caller

@@ -522,8 +522,8 @@ the vocabulary in `internal/server/placement/expand.go` and `internal/server/dep
 |---|---|---|
 | Any variable returned by the resolver | Placement result (a resolver returns `SP_DEGREE`; reference it as `${GPUWORKS_SP_DEGREE}`) | When a resolver exists |
 | `GPUWORKS_GPU_COUNT` | Number of GPUs allocated on this node (overrides a resolver-returned value with the same name) | Placement is determined |
-| `GPUWORKS_TP_SIZE` | Tensor parallelism for the entire deployment; a resolver-returned value takes precedence | Placement is determined |
-| `GPUWORKS_PP_SIZE` | **Intentionally has no default**: multi-node pipeline parallelism already has a single owner (the engine injects it based on node count); it can only be returned by the resolver | Only when returned by the resolver |
+| `GPUWORKS_TP_SIZE` | Resolver launch variable, defaulting to the deployment’s tensor-parallel degree | Placement is determined |
+| `GPUWORKS_PP_SIZE` | This template variable comes from the resolver. The engine's PP argument is injected from the solved deployment topology | Only when returned by the resolver |
 | `GPUWORKS_MODEL_PATH` | Mount path of the primary weights in the container (including a primary component or deployment override) | Always |
 | `GPUWORKS_SERVED_MODEL_NAME` | The deployment's served name, which the gateway and the health check send to the engine as `model` | Always |
 | `GPUWORKS_API_HOST` | Address the service binds to: `0.0.0.0` for callable, `127.0.0.1` for other engines | Always |
@@ -543,6 +543,9 @@ Rules:
 
 - **The resolver cannot return platform facts**: returning `MODEL_PATH`, `SERVED_MODEL_NAME`, `API_*`, `METRICS_PORT`, `NNODES`, `NODE_RANK`, `HEADLESS`, `NODE_ADDR`, `MASTER_*`, `PEERS_FILE`, or `PD_*`
   in resolver results causes an immediate error—the node, port, and rank are not yet available when the resolver runs.
+- **Multi-node tensor parallelism**. New templates for ordinary distributed vLLM and SGLang declare global TP by returning a positive integer `DISTRIBUTED_TP_SIZE` from the resolver. For compatibility with older recipes that return only `TP_SIZE`, the value specifies global TP only when it exceeds the rank's allocated card count. The same `TP_SIZE: 8` specifies global TP8 with four cards per rank and a rank-local variable with eight cards per rank.
+  Older values that fit on one node, including `TP_SIZE = gpu.count`, expand as before. The deployment can specify a cross-node TP and DP independently. Every rank must use all pinned cards.
+  Preview, create and multi-node edit validate each rank's expanded command. Edit preview, save, and restart read the deployment snapshot. Restart validates against the actual allocation. vLLM's `-tp` and `-pp` aliases participate in argument injection and validation.
 - **Missing variables cause failure**: unresolved names in args / env / entrypoint / `pre_start_argv` cause deployment errors. A spec without a resolver
   that references a name outside the vocabulary (such as the typo `${NODE_RNAK}` or `${PP_SIZE}` without a resolver) is rejected during import. A single-node deployment
   that references `${MASTER_ADDR}` also fails instead of receiving an empty string.
@@ -588,7 +591,7 @@ utilization in the deployment form (GPUMemUtil in planning, default 0.9) are two
 
 ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization)
 
-By default, the per-GPU admission requirement is estimated from the **on-disk weight size** of the registered model. Some engines use far less: they offload weights to host memory, or quantize at load time (for example a bf16 checkpoint with vLLM-Omni `--quantization fp8`, whose real peak is well below the weight size). A 35 GB checkpoint on a 24 GB card is estimated at about 37 GB, so creating the deployment is refused with 400 `DEPLOYMENT_NEVER_FITS` (reason `no_fit`) and the deploy form's node list marks the node ineligible, although the engine would run.
+By default, the per-GPU admission requirement is estimated from the **on-disk weight size** of the registered model. vLLM's `--cpu-offload-gb` is deducted automatically (see [memory estimation](../explanation/scheduling-and-estimation.md)), so a template need not declare it. Some engines use far less: they offload weights to host memory, or quantize at load time (for example a bf16 checkpoint with vLLM-Omni `--quantization fp8`, whose real peak is well below the weight size). A 35 GB checkpoint on a 24 GB card is estimated at about 37 GB, so creating the deployment is refused with 400 `DEPLOYMENT_NEVER_FITS` (reason `no_fit`) and the deploy form's node list marks the node ineligible, although the engine would run.
 
 **For weights known to stay on the host**, keep the full `weight_bytes` for storage planning. Set the spec's `runtime_weight_bytes` to the total device-resident weight bytes before parallel sharding. For a checkpoint published by rank, follow the per-rank convention above. The scheduler still accounts for parallel sharding, the encoder and runtime overhead.
 
@@ -657,6 +660,16 @@ Local WAV filenames apply to single-valued audio inputs. Both snippets save synt
 These field values appear in the usage examples. Playground inputs and API request defaults are controlled by their own contract fields. Deployment and Playground speech examples can fill in a missing example voice from the selected template. Model-level examples and defaults take precedence.
 
 Playground merges `request_defaults` per page ([ADR 0015](../adr/0015-playground-request-composition.md)): form pages merge it into the request as fixed values; the chat page uses it to initialize the parameter panel, checking and filling the fields the panel has and putting the rest into "Extra parameters", where the user can change them. It does not rewrite requests that call the API directly; server-side default sampling belongs in the engine arguments (`--override-generation-config` for vLLM).
+
+On `openai.chat`, `user_turn_kwargs` declares which `chat_template_kwargs` to preserve per user turn. The `fields` have string defaults, and `list` names the request parameter that carries the history. Playground snapshots the selected operation defaults with the current overrides and sends one record per user message on the wire. A turn saved before snapshots uses the operation defaults.
+
+The TranslateGemma 4B and 27B PPU specs accept `chat_template_kwargs.source_lang_code` and `target_lang_code`, defaulting to English to Spanish (`en`, `es`). Edit these values in the Playground extra parameters JSON to change languages for the current turn. Direct chat clients can preserve each turn’s languages with `chat_template_kwargs.translation_languages`. For example, use the following parameters for English to Spanish followed by English to French.
+
+```json
+{"chat_template_kwargs":{"translation_languages":[{"source_lang_code":"en","target_lang_code":"es"},{"source_lang_code":"en","target_lang_code":"fr"}]}}
+```
+
+The array follows the order of the `user` messages in the request. Each entry must contain both strings, and its length must match the user message count. When the array is omitted, request-level languages apply across turns. Redeploy existing services with the updated spec to load the template generated at startup. Playground and deployment request examples use the per-turn declaration and its defaults from the selected spec at deployment time. Deployments can share weights across specs while retaining the model’s custom operations and other defaults. Declare `user_turn_kwargs` only in the spec’s `api.operations`.
 
 `max_reference_images` is valid only on `openai.image.edit` and declares how many reference images one edit accepts (a positive count, default 1; the platform sets no upper bound, so state what the engine actually accepts). Each reference image is one `image` part of the multipart request, in upload order; Playground uses it to allow selecting several images, show their order, and cap the count.
 
@@ -936,13 +949,13 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-source-sha256: 81b467c14cbfa0669673d0ef2f578f22f0cef8a1f86384c3a59c0751851363d0 ## placement: Starlark Topology Derivation -->
 
-<!-- translation-source-sha256: 8730a225b2be22fb1a6ce28a3795c8c6ef8697f0af90adfad1c78236c1eb3dd1 ### Variable Expansion -->
+<!-- translation-source-sha256: 8e635cedc4ca0b840c00bee2c0a6dcbbfd2da6fd219f36439460ed47184cf8ef ### Variable Expansion -->
 
 <!-- translation-source-sha256: 326983de77aaf4bb52b0516a7cb8fe35122d37bffd501bf241bd514297f95ad7 ### How Thresholds Relate to Scheduling Admission -->
 
-<!-- translation-source-sha256: 3b9bb87d2a9351e763430475dcaf821c72c1a124ba5af490085f5515edffda2c ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
+<!-- translation-source-sha256: 5c604c30e13b3410b3f21a98c090674fb45e58976669967d66ee2aa7c93cc59a ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
 
-<!-- translation-source-sha256: 1e72298d021e805bb637a9104c27c7e5a3088de47cfc538580f0a748a073d93b ## api: External HTTP Contract -->
+<!-- translation-source-sha256: ce61c0622d4bde61f60e470302a63b563c8edfdb879e67cef0019aa3fcd26674 ## api: External HTTP Contract -->
 
 <!-- translation-source-sha256: 84231f16b4517156fcbf9445ca1870b6549f70bf8285d18ea1b5f52a99256f05 ### api.routes: A Callable Engine's Own Interfaces -->
 

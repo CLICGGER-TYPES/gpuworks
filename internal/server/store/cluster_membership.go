@@ -8,19 +8,14 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/cluster"
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
-type ClusterTransportMember struct {
-	ID               uint64
-	Address          string
-	Role             string
-	KeyFingerprint   string
-	EnrollmentOrigin string
-}
+type ClusterTransportMember = materialmodel.ClusterTransportMember
 
 type clusterMembershipGrant func(context.Context, ClusterIdentity, string) (uint64, ClusterMembershipGrant, error)
 
-const ClusterMembershipGrantTimeout = 5 * time.Second
+const ClusterMembershipGrantTimeout = materialmodel.ClusterMembershipGrantTimeout
 
 // GrantClusterMembership observes the live configuration before and after a
 // majority-confirmed authorization grant. Matching observations are not an
@@ -64,11 +59,12 @@ type confirmedClusterMembership struct {
 }
 
 func (s *Store) rememberConfirmedMembership(grant ClusterMembershipGrant, err error) {
-	if err != nil || len(grant.authorized) == 0 {
+	authorized := grant.Authorized()
+	if err != nil || len(authorized) == 0 {
 		return
 	}
 	s.confirmedMembership.Store(&confirmedClusterMembership{
-		grant: NewClusterMembershipGrant(grant.authorized, grant.counted),
+		grant: NewClusterMembershipGrant(authorized, grant.Counted()),
 		at:    elapsedClock(),
 	})
 }
@@ -97,7 +93,7 @@ func (s *Store) ConfirmedClusterMembershipGrant(maxAge time.Duration) (ClusterMe
 	if confirmed == nil || maxAge <= 0 || time.Since(confirmed.at) > maxAge {
 		return ClusterMembershipGrant{}, false
 	}
-	return NewClusterMembershipGrant(confirmed.grant.authorized, confirmed.grant.counted), true
+	return NewClusterMembershipGrant(confirmed.grant.Authorized(), confirmed.grant.Counted()), true
 }
 
 func normalizeLiveClusterMembers(input []cluster.Member) ([]cluster.Member, error) {

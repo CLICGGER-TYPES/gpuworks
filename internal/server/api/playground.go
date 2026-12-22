@@ -6,6 +6,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -71,7 +72,7 @@ func (a *apiHandlers) playgroundModels(w http.ResponseWriter, r *http.Request) {
 		// deployment some of whose replicas are awake is served by them, so it
 		// needs no wake.
 		sleeping := candidate.score == 1
-		contract := inferenceapi.ResolveDeploymentContract(a.d.Store, dep)
+		contract := deployment.RequestCompositionContract(dep, model)
 		contract = inferenceapi.WithTemplateSpeechExamples(a.d.Store, dep, contract)
 		contract.Operations = omitUnservedTranscription(contract.Operations, candidate.instances)
 		if len(contract.Operations) == 0 {
@@ -126,6 +127,7 @@ func playgroundOperations(contract inferenceapi.Contract, model string) []dto.Pl
 			continue
 		}
 		operationView := dto.PlaygroundOperation{
+			UserTurnKwargs:  operation.UserTurnKwargs,
 			RequestDefaults: operation.RequestDefaults, Inputs: append([]inferenceapi.InputField{}, operation.Inputs...),
 			PrimaryInputs: definition.PrimaryInputs, Discovery: definition.Discovery,
 			Type: operation.Type, Endpoint: operation.Endpoint, Mode: operation.Mode,

@@ -41,11 +41,21 @@ type EvictionSuggestion struct {
 	FreesGiB     float64 `json:"frees_gib"`
 }
 
-// EvaluateBreakdown adds the deploy form's display hint to the estimate.
+// EvaluateBreakdown adds what only the deploy form shows to the estimate: the
+// parallelism it was sized for and a display hint. TP and PP are the degrees;
+// the estimate's tensor_parallel is the number of weight shards, TP x PP.
 // The instance's schedule record contains only the estimate.
 type EvaluateBreakdown struct {
 	estimate.Breakdown
+	TP             int  `json:"tp"`
+	PP             int  `json:"pp"`
 	HideFitSummary bool `json:"hide_fit_summary,omitempty"`
+	// CPUOffloadBytesPerGPU is what the estimate deducted from each GPU's
+	// weights for the engine's CPU weight offload.
+	CPUOffloadBytesPerGPU int64 `json:"cpu_offload_bytes_per_gpu,omitempty"`
+	// OffloadUncounted is set when the launch keeps weights in host memory
+	// that the estimate could not size and still counts on the GPU.
+	OffloadUncounted bool `json:"offload_uncounted,omitempty"`
 }
 
 // EvaluateResponse is the deploy-form feedback (argv preview + VRAM breakdown +

@@ -34,7 +34,7 @@ func assertLargeMaterialStreamProgress(t *testing.T, sender, target *enrollmentB
 	openMaterialHoldersForTest(receiver, materialWanted{}, store.ClusterTransportMember{ID: 11, KeyFingerprint: senderKey})
 	// This member's full sync interval, which the replication loop tells
 	// the holders, outlasts the paced push and readback of one file.
-	receiver.holders.setInterval(10 * time.Minute)
+	receiver.Holders().SetInterval(10 * time.Minute)
 	handler := enrollmentMaterialHandlerWithReceiver(target, st, http.NotFoundHandler(), nil, receiver)
 	var posts atomic.Int64
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

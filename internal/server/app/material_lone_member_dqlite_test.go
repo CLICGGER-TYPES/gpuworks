@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"gpuworks.ai/gpuworks/internal/server/store"
 	"time"
 )
 
@@ -60,8 +62,8 @@ func TestNativeALoneMemberJudgesItsOwnTrustRoots(t *testing.T) {
 		t.Helper()
 		var err error
 		for range 3 {
-			m.a.materialStability.begin()
-			if err = m.a.replicateMaterialCycle(ctx, f.bundles[0], sourceID, sourceKey, expected, grant, "", true, false, materialVeto{}); err == nil || materialReplicationFailureInvalidates(err) {
+			m.a.materials.Stability.Begin()
+			if err = m.a.replicateMaterialCycle(ctx, f.bundles[0], sourceID, sourceKey, store.ClusterIdentityToModel(expected), grant, "", true, false, materialVeto{}); err == nil || materialReplicationFailureInvalidates(err) {
 				return err
 			}
 		}
@@ -141,8 +143,8 @@ func TestNativeALoneMemberRepublishesAChangedTrustRootAndClosesInOnePass(t *test
 		t.Fatalf("member 0 is not alone in its configuration: %+v", members)
 	}
 	pass := func() error {
-		m.a.materialStability.begin()
-		return m.a.replicateMaterialCycle(ctx, f.bundles[0], sourceID, sourceKey, expected, grant, "", true, false, materialVeto{})
+		m.a.materials.Stability.Begin()
+		return m.a.replicateMaterialCycle(ctx, f.bundles[0], sourceID, sourceKey, store.ClusterIdentityToModel(expected), grant, "", true, false, materialVeto{})
 	}
 	pointer := func() string {
 		record, err := f.stores[0].MaterialManifestBySource(ctx, int64(sourceID))

@@ -13,6 +13,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
@@ -119,10 +120,10 @@ func TestGatewayReachesAFlaglessHostProcessEngine(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rds := snapshot.byName[routeKey{tenant: store.DefaultTenantID, name: "qwen"}]; len(rds) != 1 || len(rds[0].candidates) != 1 || rds[0].candidates[0].modelName != want {
+			if rds := snapshot.byName[routeKey{tenant: plane.DefaultTenantID, name: "qwen"}]; len(rds) != 1 || len(rds[0].candidates) != 1 || rds[0].candidates[0].modelName != want {
 				t.Fatalf("route table candidates = %+v, want model %q", rds, want)
 			}
-			if tgt, rejection, _ := p.selectDeploymentInstances(dep, "qwen", "", admission{}); rejection != nil || tgt.modelName != want {
+			if tgt, rejection, _ := p.selectDeploymentInstances(testPlaneDeployment(dep), "qwen", "", admission{}); rejection != nil || tgt.modelName != want {
 				t.Fatalf("uncached route = %+v %v, want model %q", tgt, rejection, want)
 			}
 			if driver != proto.RuntimeDriverHost {
@@ -175,7 +176,7 @@ func TestPDPrefillCandidateOnAHostProcessNodeCarriesItsHostModelPath(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	pd := snapshot.byName[routeKey{tenant: store.DefaultTenantID, name: "pd"}][0].pd
+	pd := snapshot.byName[routeKey{tenant: plane.DefaultTenantID, name: "pd"}][0].pd
 	if pd == nil || len(pd.prefill) != 1 || pd.prefill[0].modelName != hostModelPath {
 		t.Fatalf("prefill candidates = %+v, want model %q", pd, hostModelPath)
 	}

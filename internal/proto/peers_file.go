@@ -59,10 +59,10 @@ type PeersFile struct {
 // PeersNetwork is the compute network a group shares.
 type PeersNetwork struct {
 	// Type is the network's type: "host_rdma", "host_ethernet",
-	// "accelerator_rdma" or "accelerator_hccs".
+	// "accelerator_rdma", "accelerator_hccs" or "accelerator_ub".
 	Type string `json:"type"`
-	// LinkLayer is "infiniband", "roce" or "hccs" when the rails are RDMA or
-	// accelerator ports; empty for Ethernet.
+	// LinkLayer is "infiniband", "roce", "hccs" or "ub" for RDMA and
+	// accelerator rails. It is empty for Ethernet.
 	LinkLayer string `json:"link_layer,omitempty"`
 }
 

@@ -1,12 +1,14 @@
 package deployment
 
 import (
+	"errors"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // resolveEngineAndModel settles the engine, the image default and the model.
@@ -52,7 +54,27 @@ func (r *evaluateState) resolveEngineAndModel() bool {
 	}
 	r.preflightSelection = r.selection
 	r.preflightSelection.Components = append([]deploy.ComponentBinding(nil), r.selection.Components...)
-	r.model, err = r.s.resolveDeploymentModelFromTemplate(r.ctx, r.req.ModelID, &r.selection, r.req.TemplateID)
+	if r.placementErr != nil {
+		// Resolving a template model can register artifacts. A refused
+		// placement only needs the form and eligibility projections, so it
+		// reads the model identity without persisting weights.
+		r.model, err = r.s.featurePreviewModel(r.req.ModelID, r.selection)
+		switch {
+		case err == nil:
+			return true
+		case errors.Is(err, store.ErrNotFound):
+			r.errs.add("model_id", err)
+			r.writeFieldErrors()
+		default:
+			r.out.err = internal(err)
+		}
+		return false
+	}
+	if r.storedMultiEdit != nil {
+		r.model, err = r.s.d.Store.GetModel(r.storedMultiEdit.ModelID)
+	} else {
+		r.model, err = r.s.resolveDeploymentModelFromTemplate(r.ctx, r.req.ModelID, &r.selection, r.req.TemplateID)
+	}
 	if r.errs.add("model_id", err) {
 		r.writeFieldErrors()
 		return false
@@ -158,6 +180,11 @@ func (r *evaluateState) materializeLaunch() bool {
 	if fitErr, _ := checkEditPinnedParallelism(r.eng.Name(), r.req, r.launch, r.base.stored()); r.errs.add("placement.tp", fitErr) {
 		r.writeFieldErrors()
 		return false
+	}
+	// Settle the served-name marker for rank evaluation after copying form and
+	// effective params, so the internal empty-string marker never leaks to the UI.
+	if r.req.NNodes > 1 && templatePlacementResolver(r.selection.Placement) != "" {
+		r.servedName = distributedServedName(r.req, r.model, &r.quick)
 	}
 	return true
 }

@@ -56,12 +56,12 @@ func TestNativeReadyzAnswersWhileRealRenewalRuns(t *testing.T) {
 		}
 		ready, err := candidate.CandidateMemberReady(work)
 		// The storage latency: a renewal as slow as the tier allows.
-		age.Add(int64(timing.slowRenewal))
+		age.Add(int64(timing.SlowRenewal()))
 		return ready, err
 	}, materialReproofInterval)
-	e.setProofTiming(timing)
+	e.SetProofTiming(timing)
 	outcomes := make(chan bool, 4)
-	e.setOnOutcome(func(proved bool) { outcomes <- proved })
+	e.SetOnOutcome(func(proved bool) { outcomes <- proved })
 	if ready, err := e.Reprove(ctx); !ready || err != nil {
 		t.Fatalf("initial real candidate proof: %v %v", ready, err)
 	}
@@ -97,7 +97,7 @@ func TestNativeReadyzAnswersWhileRealRenewalRuns(t *testing.T) {
 	}
 
 	// The renewal is due one cadence after the proof started.
-	age.Store(int64(timing.cadence()))
+	age.Store(int64(timing.Cadence()))
 	work, stopWork := context.WithCancel(ctx)
 	runDone := make(chan struct{})
 	go func() { defer close(runDone); e.Run(work) }()
@@ -115,7 +115,7 @@ func TestNativeReadyzAnswersWhileRealRenewalRuns(t *testing.T) {
 	}
 	// Held in flight for as long as a slow renewal, a failure and a retry
 	// may take: ready, at once, with one real read.
-	age.Add(int64(2*timing.slowRenewal + timing.interval))
+	age.Add(int64(2*timing.SlowRenewal() + timing.Interval()))
 	before := reads.Load()
 	code, refusal, took := readyz()
 	if code != http.StatusOK || reads.Load() != before+1 || took > 2*time.Second {

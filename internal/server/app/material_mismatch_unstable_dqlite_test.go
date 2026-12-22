@@ -72,7 +72,7 @@ func TestNativeSameSizeMtimeDigestMismatchCountsAsMaterialUnstable(t *testing.T)
 	runCycle := func(flipBetweenScanAndCopy bool) error {
 		t.Helper()
 		writeFixed(bytesA)
-		a.materialStability.begin()
+		a.materials.Stability.Begin()
 		return a.replicateMaterialCycleWith(ctx, f.bundles[0], sourceID, sourceKey, expected, grant, "", true, false, materialVeto{},
 			checkMaterialReplicationRestart,
 			func(runCtx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, installedDigest string, forceInstall bool, log *slog.Logger, beforeWarmBatch func(context.Context) error, onScan func(MaterialInventory) error, onPublished func(store.MaterialManifestRecord)) error {
@@ -113,7 +113,7 @@ func TestNativeSameSizeMtimeDigestMismatchCountsAsMaterialUnstable(t *testing.T)
 	// pending_rewritten, unstableCount remains 0, no Warn yet.
 	for i := 1; i < materialUnstablePasses; i++ {
 		assertSameFactsMismatch(t, runCycle(true))
-		if got := a.materialStability.unstableCount(); got != 0 {
+		if got := a.materials.Stability.UnstableCount(); got != 0 {
 			t.Fatalf("pass %d: unstableCount=%d, want 0", i, got)
 		}
 	}
@@ -122,7 +122,7 @@ func TestNativeSameSizeMtimeDigestMismatchCountsAsMaterialUnstable(t *testing.T)
 	if err := runCycle(false); err != nil {
 		t.Fatalf("intermediate clean pass failed: %v", err)
 	}
-	if got := a.materialStability.unstableCount(); got != 0 {
+	if got := a.materials.Stability.UnstableCount(); got != 0 {
 		t.Fatalf("after intermediate clean pass: unstableCount=%d, want 0", got)
 	}
 
@@ -141,7 +141,7 @@ func TestNativeSameSizeMtimeDigestMismatchCountsAsMaterialUnstable(t *testing.T)
 	// Restarted streak: N-1 mismatches still have unstableCount=0 and 0 Warns.
 	for i := 1; i < materialUnstablePasses; i++ {
 		assertSameFactsMismatch(t, runCycle(true))
-		if got := a.materialStability.unstableCount(); got != 0 {
+		if got := a.materials.Stability.UnstableCount(); got != 0 {
 			t.Fatalf("restarted pass %d: unstableCount=%d, want 0", i, got)
 		}
 	}
@@ -153,7 +153,7 @@ func TestNativeSameSizeMtimeDigestMismatchCountsAsMaterialUnstable(t *testing.T)
 
 	// Pass N of the streak: reaches material_unstable=1 and emits 1 Warn.
 	assertSameFactsMismatch(t, runCycle(true))
-	if got := a.materialStability.unstableCount(); got != 1 {
+	if got := a.materials.Stability.UnstableCount(); got != 1 {
 		t.Fatalf("at threshold: unstableCount=%d, want 1", got)
 	}
 	obs := a.memberMaterialsObservation(time.Now().UTC())
@@ -177,7 +177,7 @@ func TestNativeSameSizeMtimeDigestMismatchCountsAsMaterialUnstable(t *testing.T)
 	if err := runCycle(false); err != nil {
 		t.Fatalf("recovery clean pass failed: %v", err)
 	}
-	if got := a.materialStability.unstableCount(); got != 0 {
+	if got := a.materials.Stability.UnstableCount(); got != 0 {
 		t.Fatalf("after recovery: unstableCount=%d, want 0", got)
 	}
 	if obs := a.memberMaterialsObservation(time.Now().UTC()); obs != nil {
@@ -227,7 +227,7 @@ func TestNativeLocalCopySuccessClearsUnstableEvenWhenPeerFails(t *testing.T) {
 	runCycle := func(flipBetweenScanAndCopy bool) error {
 		t.Helper()
 		writeFixed(bytesA)
-		a.materialStability.begin()
+		a.materials.Stability.Begin()
 		return a.replicateMaterialCycleWith(ctx, f.bundles[0], sourceID, sourceKey, expected, grant, "", false, true, materialVeto{},
 			checkMaterialReplicationRestart,
 			func(runCtx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, installedDigest string, forceInstall bool, log *slog.Logger, beforeWarmBatch func(context.Context) error, onScan func(MaterialInventory) error, onPublished func(store.MaterialManifestRecord)) error {
@@ -252,7 +252,7 @@ func TestNativeLocalCopySuccessClearsUnstableEvenWhenPeerFails(t *testing.T) {
 			t.Fatalf("expected pending_rewritten mismatch, got %v", err)
 		}
 	}
-	if got := a.materialStability.unstableCount(); got != 1 {
+	if got := a.materials.Stability.UnstableCount(); got != 1 {
 		t.Fatalf("before clean copy: unstableCount=%d, want 1", got)
 	}
 
@@ -279,7 +279,7 @@ func TestNativeLocalCopySuccessClearsUnstableEvenWhenPeerFails(t *testing.T) {
 	if !errors.Is(err, store.ErrMaterialManifestNoMajority) {
 		t.Fatalf("expected ErrMaterialManifestNoMajority when both peers are unavailable, got %v", err)
 	}
-	if got := a.materialStability.unstableCount(); got != 0 {
+	if got := a.materials.Stability.UnstableCount(); got != 0 {
 		t.Fatalf("after clean local copy with peer failure: unstableCount=%d, want 0", got)
 	}
 	if obs := a.memberMaterialsObservation(time.Now().UTC()); obs != nil {

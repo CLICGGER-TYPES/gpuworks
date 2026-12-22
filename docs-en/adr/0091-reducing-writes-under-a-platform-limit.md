@@ -57,7 +57,7 @@ The availability authority that sets the limit (outside this repository) has dec
 
 ## Implementation status
 
-Implemented: `platformReducingWrites` and its three judges, the reducing class and the body read in `platformGuard`, the comparison with the store in `scaleReplicas` while limited, the contract test `TestReducingWritesAreServedUnderAnyPlatformLimit` and the core-side tests, and the descriptions in [Extension Points](../dev/extensions.md#整台-server-的可用性) and the [API reference](../reference/api.md).
+Implemented: `platformReducingWrites` and its three judges, the reducing class and the body read in `platformGuard`, the comparison with the store in `deployment.ReplicaChange` while limited, the contract test `TestReducingWritesAreServedUnderAnyPlatformLimit` and the core-side tests, and the descriptions in [Extension Points](../dev/extensions.md#整台-server-的可用性) and the [API reference](../reference/api.md).
 
 ## Amendment (2026-12-04): While Read-Only, Upkeep Writes Are Served Too: Settings, API Keys and Waking
 
@@ -125,7 +125,7 @@ Implemented: `platformUpkeepWrites` and the `platformUpkeep` class, the classifi
 
 <!-- translation-source-sha256: a96cd2170675df7f9f878459915f2ea75805724e47293c91856d8c78e6c1f35a ## Consequences -->
 
-<!-- translation-source-sha256: f9d8f99dda5c356a76fb32e6baba7568a3fb0f01a43f45af1f0f8d05cc3585dc ## Implementation status -->
+<!-- translation-source-sha256: 7c0f3d3088596ba261cb91dc068cdaf86b569f05ddef58fd12bc1f822229f389 ## Implementation status -->
 
 <!-- translation-source-sha256: 681fd9d658fa6b4e9065c0eacc0177c982f5d2380007f33809ec581507a4b607 ## Amendment (2026-12-04): While Read-Only, Upkeep Writes Are Served Too: Settings, API Keys and Waking -->
 

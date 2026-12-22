@@ -20,9 +20,12 @@ type engramValues struct {
 }
 
 type engramArgumentState struct {
-	present   bool
-	shared    bool
-	uncertain bool
+	present bool
+	shared  bool
+	// hostMemory is a readable configuration that keeps the Engram tables in
+	// host memory, shared between ranks or not.
+	hostMemory bool
+	uncertain  bool
 }
 
 func defaultEngramValues() engramValues {
@@ -86,6 +89,7 @@ func inspectEngramArguments(args []string) engramArgumentState {
 		}
 	}
 	state.uncertain = invalid
+	state.hostMemory = !values.absent && values.cpuOffload && !invalid
 	state.shared = !values.absent && values.cpuOffload && values.dpSharedMemory && !invalid
 	return state
 }
@@ -115,7 +119,7 @@ func parseRawEngramValues(raw string) (engramValues, bool) {
 		return engramValues{}, false
 	}
 	values := defaultEngramValues()
-	for _, field := range []string{"cpu_offload", "dp_shared_memory"} {
+	for _, field := range []string{"cpu_offload", "dp_shared_memory", "placement"} {
 		rawValue, found := fields[field]
 		if !found {
 			continue
@@ -129,6 +133,10 @@ func parseRawEngramValues(raw string) (engramValues, bool) {
 }
 
 func applyEngramValue(values *engramValues, field string, value any) bool {
+	if field == "placement" { // SGLang's spelling of vLLM's cpu_offload
+		values.cpuOffload = value == "cpu"
+		return true
+	}
 	parsed, ok := engramBool(value)
 	if !ok {
 		return field != "cpu_offload" && field != "dp_shared_memory"

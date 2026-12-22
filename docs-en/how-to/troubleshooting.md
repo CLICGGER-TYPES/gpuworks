@@ -1116,7 +1116,7 @@ Manual pulling on the images page may return `digest image refs are not supporte
 ## Deployment Rejected, Insufficient Estimated GPU Memory, or No Suitable Node
 
 **Creation behavior**: At creation, `POST /api/v1/deployments` does not schedule GPU memory based on current occupancy and returns 201 on success (exceptions: single-node creation evaluates the candidate pool as if idle;
-if no hardware can accommodate the workload, it returns 400 `DEPLOYMENT_NEVER_FITS`. Single-node creation with `placement_mode: "auto"` also reruns the placement plan from evaluation;
+if no hardware can accommodate the workload, it returns 400 `DEPLOYMENT_NEVER_FITS`. Multi-node and PD creation evaluates each rank as if its node were idle and returns 400 `DEPLOYMENT_RANK_NEVER_FITS` if any rank cannot fit. Single-node creation with `placement_mode: "auto"` also reruns the placement plan from evaluation;
 if it no longer fits, it returns 409 `AUTOMATIC_PLACEMENT_STALE`). GPU memory and placement conclusions appear in
 the `POST /api/v1/evaluate` response and in `DEPLOYMENT_UNSCHEDULABLE` deployment events after creation (`params.scheduler` contains the scheduler's reason).
 
@@ -1135,6 +1135,7 @@ the `POST /api/v1/evaluate` response and in `DEPLOYMENT_UNSCHEDULABLE` deploymen
 | `PLACEMENT_MODE_SHAPE` | 400 | `PUT /deployments/{id}/placement-mode` was used on a single-node deployment; its placement is in its node requirements, so edit those |
 | `NODE_SCHEDULABLE` | 409 | Force drain applies only to cordoned or draining nodes; cordon or drain first, or removed replicas are placed back on the same node |
 | `DEPLOYMENT_NEVER_FITS` | 400 | When creating a deployment or editing node requirements, no node in the candidate pool can accommodate one replica even when idle (too few cards, insufficient memory per card, unsupported precision, or inability to carry serving traffic). `params` gives the number of candidate nodes, the number of hardware configurations, and one node's reason (`node`, `reason`, `reason_params`): a node whose cards meet the template's GPU requirement when there is one, otherwise the first node, refused because its cards do not. Adjust parallelism, quantization, or node requirements according to the specific reason; do not always reduce TP. See the `no_fit` guidance below |
+| `DEPLOYMENT_RANK_NEVER_FITS` | 400 | When creating a multi-node or PD deployment, a rank cannot fit its node even when idle. `params` gives `node`, `rank` (from zero), `reason` and `reason_params`, plus `role` for PD and `unit` (from zero) when the role has several instances. Adjust parallelism, quantization or GPU memory utilization according to the reason, or choose another node. If only the weight estimate exceeds the budget and you know the engine uses less, manually selecting that rank's whole GPUs lets you proceed |
 | `NODE_REQUIREMENTS_INVALID` | 400 | The node requirements themselves are invalid (a misspelled system label key, two vendors, a conflict with `target_vendor`, or `gpuworks.ai/node` specified for a multi-node/PD deployment), or under automatic placement the stated vendor is not the vendor of the image entered (`params.detail` names both; state no vendor, or choose the node manually) |
 | `LAUNCH_CONFIG_CONFLICT` | 400 | The same key has different values in a form field and custom arguments; keep only one (parameters are `key`, `field_value`, `flag`, and `extra_value`) |
 | `ACQUISITION_CANDIDATE_STALE` | 400 / 409 | The storage specified in the request no longer exists or no longer contains the model, or the selected weight source is no longer in the template; evaluate again. The server does not substitute another option |
@@ -1784,7 +1785,7 @@ When filing an issue or asking for help, attach a [diagnostics archive](#无法�
 
 <!-- translation-source-sha256: 28cfb7773daaae60e9e0285d967cb43b45bf53b7839887598260df0fb59f32ed ### Additional Checks for Digest References -->
 
-<!-- translation-source-sha256: 19dfa8c59710d814121ba227cd83524b972d556f4d385413192d1d9a8545f795 ## Deployment Rejected, Insufficient Estimated GPU Memory, or No Suitable Node -->
+<!-- translation-source-sha256: 47796ed6e6f8158399ce9792df252c37f0e3d68138d7045b8f0b6b1ccd120804 ## Deployment Rejected, Insufficient Estimated GPU Memory, or No Suitable Node -->
 
 <!-- translation-source-sha256: b6d85798c7347370b799710bd36ca3bd36fc4830973089961d74d506bc75980b ## Instance Startup Failure, Repeated Restarts, or OOM -->
 

@@ -60,6 +60,7 @@ type PlaygroundModel struct {
 // PlaygroundOperation is the resolved catalog operation plus the code-owned
 // protocol metadata needed to render and route it without frontend heuristics.
 type PlaygroundOperation struct {
+	UserTurnKwargs   *inferenceapi.UserTurnKwargs  `json:"user_turn_kwargs,omitempty"`
 	RequestDefaults  map[string]any                `json:"request_defaults,omitempty"`
 	Inputs           []inferenceapi.InputField     `json:"inputs"`
 	PrimaryInputs    []string                      `json:"primary_inputs"`

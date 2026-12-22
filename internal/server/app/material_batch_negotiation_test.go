@@ -53,7 +53,7 @@ func TestMaterialBatchNegotiationReadsEveryByteWithFewerRequests(t *testing.T) {
 				t.Fatalf("request%d count=%d want%d", i, len(requests[i]), want)
 			}
 		}
-		metrics := recorder.snapshot()
+		metrics := recorder.Snapshot()
 		if metrics.RemoteBatch.Calls != 4 || metrics.RemoteBatch.VerifiedBytes != allBytes {
 			t.Fatalf("complete proof accounting: %+v want bytes%d", metrics.RemoteBatch, allBytes)
 		}

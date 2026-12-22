@@ -1,8 +1,7 @@
-import { streamChat } from "../api";
+import { streamChatRequest } from "../api";
 import { newStreamTracker, recordDelta, recordUsage, streamMetrics, type StreamTracker } from "../streamMetrics";
-import type { ChatMessage, StreamOptionDefinition } from "../types";
+import type { ChatMessage, ParameterState } from "../types";
 import type { ConversationColumn } from "./model";
-import { historyMessages } from "./history";
 
 export const ABORTED_ERROR = "__playground_aborted__";
 
@@ -70,14 +69,14 @@ export class Streams {
   }
 
   /** start generates `reply` from the column's history (which ends with the new question). */
-  async start(conversationID: string, column: ConversationColumn, reply: ChatMessage, streamOptions: StreamOptionDefinition[]) {
+  async start(conversationID: string, body: Record<string, unknown>, parameters: ParameterState, reply: ChatMessage) {
     const stream: Stream = {
       conversationID, messageID: reply.id, controller: new AbortController(), tracker: newStreamTracker(this.host.clock()), content: "", reasoning: "",
     };
     this.streams.set(reply.id, stream);
     this.tick();
     try {
-      const result = await streamChat(column.model, historyMessages(column), column.parameters, streamOptions, {
+      const result = await streamChatRequest(body, parameters, {
         onContent: (delta) => { stream.content += delta; this.scheduleFrame(); },
         onReasoning: (delta) => { stream.reasoning += delta; this.scheduleFrame(); },
         onUsage: (usage) => recordUsage(stream.tracker, usage),

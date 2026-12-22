@@ -181,3 +181,28 @@ func TestAcceleratorPingOnANodeWithoutCardPorts(t *testing.T) {
 		t.Fatalf("results = %+v", got)
 	}
 }
+
+type directPingProber struct {
+	pingProber
+	probe    proto.AcceleratorPingProbe
+	protocol string
+}
+
+func (p *directPingProber) PingAcceleratorPortProtocol(_ context.Context, probe proto.AcceleratorPingProbe, protocol string, _ time.Duration) (float64, error) {
+	p.probe, p.protocol = probe, protocol
+	return .406, nil
+}
+
+func TestAcceleratorPingForwardsBothFabricEndpoints(t *testing.T) {
+	p := &directPingProber{}
+	request := `{"protocol":"ub","probes":[{"card":"npu0","source_eid":"000000000000000000000000df000002","target":"000000000000000000000000df000004"}]}`
+	result := acceleratorPing(t, &NodeRuntime{prober: p}, request)
+	if len(result) != 1 || !result[0].Reachable || result[0].RTTMS != .406 || p.protocol != "ub" || p.probe.SourceEID != "000000000000000000000000df000002" || p.probe.Target != "000000000000000000000000df000004" {
+		t.Fatalf("wrong endpoint dispatch: %v %v", result, p.probe)
+	}
+	legacy := &pingProber{}
+	result = acceleratorPing(t, &NodeRuntime{prober: legacy}, request)
+	if len(result) != 1 || result[0].Code != proto.AcceleratorPingToolFailed || len(legacy.order) != 0 {
+		t.Fatal("legacy driver must not issue an IP ping for EIDs")
+	}
+}

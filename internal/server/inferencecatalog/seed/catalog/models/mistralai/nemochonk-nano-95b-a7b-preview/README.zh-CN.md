@@ -8,6 +8,7 @@ Mistral 与 NVIDIA 联合预训练的 95.2B 总参数、6.7B 激活参数的混�
 |---|---|---|---|---|
 | `mxfp4-llamacpp-nvidia-4x24g` | Ampere 及以上 NVIDIA GPU（如 4 × RTX 3090） | llama.cpp b13499 | MXFP4 | 总显存 ≥88 GiB |
 | `iq3m-llamacpp-amd-gfx1100-w7900` | 单卡 Radeon PRO W7900 / W7900D（RDNA3，48 GB） | llama.cpp b13559（ROCm 10） | IQ3_M，仅文本 | 单张 48 GB 卡 |
+| `iq3m-llamacpp-amd-gfx1201-2x-r9700` | 两张 Radeon AI PRO R9700（RDNA4，32 GB） | llama.cpp b13559（ROCm 10） | IQ3_M，仅文本 | 两张 32 GB 卡 |
 
 NVIDIA 档位的权重使用 `ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF`（MXFP4 主模型 55.1 GiB + Q8_0 视觉投影），采用 `--split-mode layer`、`Q8_0` KV 缓存与 `-c 65536 -np 4`（每槽位 16K 上下文）。
 
@@ -22,12 +23,21 @@ NVIDIA 档位的权重使用 `ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF`（MX
 
 ## Radeon PRO W7900 / W7900D（gfx1100，48 GB）
 
-2026-12-21 经 GPUWorks 在单卡 Radeon PRO W7900D 48 GB（RDNA3，`gfx1100`）上实测，档位 `iq3m-llamacpp-amd-gfx1100-w7900`，镜像 `gpuworks/gpuworks-runner:rocm10.0-llama.cpp-b13559-r1`（llama.cpp b13559，用 ROCm 10 以 `GGML_HIP` 编译）。RDNA3 没有 FP8 / FP4 矩阵运算，档位使用社区的 IQ3_M GGUF（`grokked-it/Mistral-5-Nano-95B-A7B-Preview-GGUF`，文本权重 42 GiB），单张 48 GB 卡能整块放下（常驻 42.4 GB）。模型只有 8 层注意力、单 KV 头，16K 上下文分两个槽位的 KV 只占约 0.2 GB。3.3 GB 的视觉投影放不下，不加载，所以这个档位只支持文本。试验场单请求：TTFT 0.82 s，TPOT 19 ms（54.0 tok/s）。2026-12-22 又用 quay.io 上已发布的镜像重新部署并对话：单流 53-54 tok/s。平台评测，随机输入 2048 / 输出 512 token，每个并发 3 轮（tokenizer 取自词表相同的另一个仓库）：
+2026-12-21 经 GPUWorks 在单卡 Radeon PRO W7900D 48 GB（RDNA3，`gfx1100`）上实测，档位 `iq3m-llamacpp-amd-gfx1100-w7900`，镜像 `gpuworks/gpuworks-runner:rocm10.0-llama.cpp-b13559-r1`（llama.cpp b13559，用 ROCm 10 以 `GGML_HIP` 编译；档位现在用 r2，源码相同，CPU 部分改按 AVX2 编译，没有 AVX-512 的主机也能运行）。RDNA3 没有 FP8 / FP4 矩阵运算，档位使用社区的 IQ3_M GGUF（`grokked-it/Mistral-5-Nano-95B-A7B-Preview-GGUF`，文本权重 42 GiB），单张 48 GB 卡能整块放下（常驻 42.4 GB）。模型只有 8 层注意力、单 KV 头，16K 上下文分两个槽位的 KV 只占约 0.2 GB。3.3 GB 的视觉投影放不下，不加载，所以这个档位只支持文本。试验场单请求：TTFT 0.82 s，TPOT 19 ms（54.0 tok/s）。2026-12-22 又用 quay.io 上已发布的镜像重新部署并对话：单流 53-54 tok/s。平台评测，随机输入 2048 / 输出 512 token，每个并发 3 轮（tokenizer 取自词表相同的另一个仓库）：
 
 | 并发 | 输出吞吐（tok/s） | 总吞吐（tok/s） | TTFT P50 / P99 | TPOT P50 / P99 |
 | ---: | ---: | ---: | ---: | ---: |
 | 1 | 44.3 | 226.9 | 1.73 / 1.75 s | 19.2 / 19.3 ms |
 | 2 | 72.7 | 373.1 | 3.40 / 3.66 s | 20.7 / 21.2 ms |
+
+## Radeon AI PRO R9700 × 2（gfx1201，每卡 32 GB）
+
+2026-12-22 经 GPUWorks 在两张 Radeon AI PRO R9700 32 GB（RDNA4，`gfx1201`）上实测，档位 `iq3m-llamacpp-amd-gfx1201-2x-r9700`，镜像 `gpuworks/gpuworks-runner:rocm10.0-llama.cpp-b13559-r2`，权重同 W7900 档。45 GB 的权重放不进单张 32 GB 卡，llama.cpp 按层分到两张卡，两卡分别占用 22.3 与 19.7 GiB。单请求对话：TTFT 0.3 s，约 57 tok/s。评测负载与 W7900 相同：
+
+| 并发 | 输出吞吐（tok/s） | 总吞吐（tok/s） | TTFT P50 / P99 | TPOT P50 / P99 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 46.5 | 238.6 | 1.70 / 1.71 s | 18.2 / 18.3 ms |
+| 2 | 72.4 | 371.3 | 3.14 / 3.40 s | 21.4 / 21.9 ms |
 
 ## 参数与调优建议
 

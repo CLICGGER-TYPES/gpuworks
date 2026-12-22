@@ -34,7 +34,7 @@ func TestAJoinWaitsForMaterialStillOnItsWay(t *testing.T) {
 	joinMaterialRetry = time.Millisecond
 	t.Cleanup(func() { joinMaterialRetry = saved })
 
-	notReceived := &materialOfSource{source: 7, err: fmt.Errorf("%w: material abc has no index row", errMaterialNeverReceived)}
+	notReceived := &materialOfSource{Source: 7, Err: fmt.Errorf("%w: material abc has no index row", errMaterialNeverReceived)}
 	notInstalled := fmt.Errorf("%w: batch-files: no such file or directory", errMaterialNotInstalled)
 	stopAt := func(stage candidateProofFailureStage, cause error, result error) func(context.Context) (bool, error) {
 		return func(ctx context.Context) (bool, error) {
@@ -80,7 +80,7 @@ func TestAJoinWaitsForMaterialStillOnItsWay(t *testing.T) {
 			check func(context.Context) (bool, error)
 			stage string
 		}{
-			{"bytes that differ", stopAt(proofStageReceivedManifest, &materialOfSource{source: 7, err: errors.New("material differs from its record")}, nil), "received_manifest"},
+			{"bytes that differ", stopAt(proofStageReceivedManifest, &materialOfSource{Source: 7, Err: errors.New("material differs from its record")}, nil), "received_manifest"},
 			{"manifest count error", stopAt(proofStageManifestCount, errors.New("manifest count read failed"), nil), "manifest_count"},
 			{"installed paths", stopAt(proofStageInstalledPaths, errors.New("source material consumer paths disagree on bytes"), nil), "installed_paths"},
 			{"installed paths joined with conflict", stopAt(proofStageInstalledPaths, errors.Join(notInstalled, errors.New("installed material conflicts with the manifest")), nil), "installed_paths"},
@@ -352,14 +352,14 @@ func TestAJoinWaitsForAFileWhoseIndexRowIsStillOnItsWay(t *testing.T) {
 	}
 	// Both arrive; only the manifest's row is written so far.
 	for _, data := range [][]byte{override, raw} {
-		if _, err := receiver.receive(t.Context(), materialTestDigest(data), bytes.NewReader(data)); err != nil {
+		if _, err := receiver.Receive(t.Context(), materialTestDigest(data), bytes.NewReader(data)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	record := func(data []byte) {
 		t.Helper()
 		sum := materialTestDigest(data)
-		if err := st.RecordLocalMaterialReplicaReference(t.Context(), sum, receiver.memberID, filepath.Join(replicaRoot, sum[:2], sum)); err != nil {
+		if err := st.RecordLocalMaterialReplicaReference(t.Context(), sum, receiver.MemberID(), filepath.Join(replicaRoot, sum[:2], sum)); err != nil {
 			t.Fatal(err)
 		}
 	}

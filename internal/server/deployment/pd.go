@@ -109,7 +109,7 @@ func (s *Service) pdGroup(p *pdRequest) (netplan.Group, []messages.Warning, erro
 		}
 		return group, nil, err
 	}
-	if err := planning.CheckPDNetwork(p.mode, plain, group, p.sleepable); err != nil {
+	if err := planning.CheckPDNetwork(p.mode, plain, group, p.sleepable, p.pd); err != nil {
 		return group, nil, err
 	}
 	warnings, err := s.checkPDUCXNetlink(p, group)
@@ -263,7 +263,7 @@ func (s *Service) evaluatePD(env evaluatePDEnv) {
 				resp.Warnings = append(resp.Warnings, plan.Warnings...)
 				resp.Warnings = append(resp.Warnings, deploy.PreviewImageWarnings(env.engine, plan.Resolved, plan.LaunchInput.Image, s.d.Store.ImageOmniSupport)...)
 				identifyPDUnit(&plan.Output, unitIndex, len(units))
-				collectRankOutput(resp, &plan.Output)
+				collectRankOutput(resp, &plan)
 				if !preview.Fits {
 					resp.OK = false
 				}
@@ -331,7 +331,7 @@ func (s *Service) previewPDRank(env evaluatePDEnv, pd *planning.PDPlacement, mod
 	fits := plan.Output.Fits()
 	item := dto.EvaluatePDUnit{
 		NodeUUID: target.UUID, NodeName: nodeDisplayName(target), Address: topology.NodeAddress,
-		Fits: fits, Breakdown: evaluateBreakdown(&plan.Output),
+		Fits: fits, Breakdown: evaluateBreakdown(&plan),
 		Entrypoint: res.Entrypoint, Argv: res.Argv, Command: launchCommand(res),
 		Env: res.Env, DockerArgs: res.DockerArgs, ShmBytes: res.ShmBytes, Mounts: evaluateMounts(res.Mounts),
 	}

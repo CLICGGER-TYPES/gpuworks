@@ -203,6 +203,28 @@ func TestBenchmarkReportMasksEveryKeyOfAFlag(t *testing.T) {
 	}
 }
 
+// Canceling a run answers with the run, so who may not edit deployments gets
+// its recorded command masked there as in every read of it.
+//
+//	go test ./internal/server/api -run '^TestCanceledBenchmarkMasksItsCommand$' -count=1
+func TestCanceledBenchmarkMasksItsCommand(t *testing.T) {
+	f := newBenchmarkAnswers(t)
+	run, err := f.st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{
+		Name: "canceled", TargetKind: "external", Model: "m", LoadOrigin: "server", State: "done",
+		TargetSnapshot: `{"engine":"vllm","argv":["serve","--api-key","canary-canceled-key","--port","8123"]}`,
+	}, store.BenchmarkConflictStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := f.cancel(run.ID)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "8123") {
+		t.Fatalf("cancel = %d, without the command the run recorded\n%s", rec.Code, rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), "canary-canceled-key") {
+		t.Errorf("the canceled run hands out its key\n%s", rec.Body)
+	}
+}
+
 // The draft exists to be edited and sent back, so it is refused to a read
 // token rather than masked; a recoverable token, whose scope may send it
 // back, reads it whole.

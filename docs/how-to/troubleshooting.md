@@ -1118,7 +1118,7 @@ runveil（udocker）节点拉取镜像时，agent 日志（`<state>/agent.log`�
 ## 部署被拒、显存估算不足或无合适节点
 
 **前提**：`POST /api/v1/deployments` 创建时不按当前占用做显存调度，成功返回 201（例外：单机创建会按空载试算候选池，
-没有一种硬件放得下就返回 400 `DEPLOYMENT_NEVER_FITS`；`placement_mode: "auto"` 的单机创建还会把评估时的放置方案重跑一遍，
+没有一种硬件放得下就返回 400 `DEPLOYMENT_NEVER_FITS`；多机和 PD 创建按空载逐个 rank 试算，有 rank 放不下就返回 400 `DEPLOYMENT_RANK_NEVER_FITS`；`placement_mode: "auto"` 的单机创建还会把评估时的放置方案重跑一遍，
 不再容纳就返回 409 `AUTOMATIC_PLACEMENT_STALE`）；显存和放置结论出现在
 `POST /api/v1/evaluate` 的响应里，以及创建后部署事件的 `DEPLOYMENT_UNSCHEDULABLE`（`params.scheduler` 是调度器给出的原因）。
 
@@ -1137,6 +1137,7 @@ runveil（udocker）节点拉取镜像时，agent 日志（`<state>/agent.log`�
 | `PLACEMENT_MODE_SHAPE` | 400 | `PUT /deployments/{id}/placement-mode` 用在了单机部署上；它的放置写在节点条件里，改节点条件即可 |
 | `NODE_SCHEDULABLE` | 409 | 强制驱逐只用于已停止调度或驱逐中的节点；先停止调度或驱逐，否则撤下的副本会被放回原处 |
 | `DEPLOYMENT_NEVER_FITS` | 400 | 创建或编辑节点条件时，候选池里没有一台节点在空载时放得下一个副本（卡太少、单卡显存不够、精度不支持、不能承担服务流量）；`params` 给出候选节点数、硬件规格数与一台节点的原因（`node`、`reason`、`reason_params`）：优先取卡符合模板 GPU 要求的节点，没有这样的节点时取第一台，原因是卡不符合模板。按具体原因调整并行度、量化或节点条件；不要统一调小 TP，`no_fit` 的处理见下文 |
+| `DEPLOYMENT_RANK_NEVER_FITS` | 400 | 创建多机或 PD 部署时，某个 rank 在它的节点上空载也放不下；`params` 给出 `node`、`rank`（从 0 开始）、`reason`、`reason_params`，PD 还有 `role`，同一角色有多个实例时有 `unit`（从 0 开始）。按原因调整并行度、量化、显存利用率或换节点；只是权重估算超预算、确认引擎实际用得更少时，手选该 rank 的整卡可以继续部署 |
 | `NODE_REQUIREMENTS_INVALID` | 400 | 节点条件本身无效（拼错的系统标签键、两个厂商、与 `target_vendor` 冲突、多机/PD 部署写了 `gpuworks.ai/node`），或自动放置时写的厂商与所填镜像的厂商不同（`params.detail` 写明两个厂商；不写厂商，或改为手动选节点） |
 | `LAUNCH_CONFIG_CONFLICT` | 400 | 表单字段与自定义参数里同一个键取值不同；只保留一处（参数为 `key`、`field_value`、`flag`、`extra_value`） |
 | `ACQUISITION_CANDIDATE_STALE` | 400 / 409 | 请求指定的保存存储已不存在或不再存有模型，或所选权重来源已不在模板里；重新评估，服务端不会替换 |

@@ -131,8 +131,8 @@ func TestSupersededMemberRefusesWithItsCode(t *testing.T) {
 	if ready, err := eligibility.Reprove(t.Context()); ready || !errors.Is(err, clustergeneration.ErrSuperseded) {
 		t.Fatalf("proof after the verdict: %v %v", ready, err)
 	}
-	if eligibility.Eligible() || eligibility.refusedAs() != refusalDataSuperseded {
-		t.Fatalf("eligible %v refusal %q", eligibility.Eligible(), eligibility.refusedAs())
+	if eligibility.Eligible() || eligibility.RefusedAs() != refusalDataSuperseded {
+		t.Fatalf("eligible %v refusal %q", eligibility.Eligible(), eligibility.RefusedAs())
 	}
 	gate := newBusinessHandlerGate()
 	gate.refusals = newBusinessRefusals()

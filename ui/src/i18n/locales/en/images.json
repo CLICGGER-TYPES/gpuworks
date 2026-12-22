@@ -129,6 +129,7 @@
       "engineVersion": "Engine Version",
       "frameworkVersion": "Framework Version",
       "labels": "Labels",
+      "downloadBytes": "Registry download size",
       "arch": "Architecture",
       "distributed": "Distributed",
       "status": "Status",

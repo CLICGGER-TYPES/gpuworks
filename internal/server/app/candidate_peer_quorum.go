@@ -7,11 +7,13 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/materials"
 )
 
 // errCandidateMaterialNoMajority means no peer completed a vote and none
 // reported a changed manifest. It is not evidence that canonical bytes moved.
-var errCandidateMaterialNoMajority = errors.New("candidate material copies do not form a majority")
+var errCandidateMaterialNoMajority = materials.ErrCandidateMaterialNoMajority
 
 // runCandidateHedgedPeerQuorum avoids an unnecessary grant-bearing read when
 // one complete peer is enough, while retaining a second slot for a slow peer.

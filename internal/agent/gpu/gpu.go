@@ -183,7 +183,7 @@ type AcceleratorPortPinger interface {
 // accelerator fabrics that have a vendor-specific reachability command. The
 // legacy AcceleratorPortPinger remains the RoCE default for older probers.
 type AcceleratorPortProtocolPinger interface {
-	PingAcceleratorPortProtocol(ctx context.Context, card, target, protocol string, timeout time.Duration) (rttMS float64, err error)
+	PingAcceleratorPortProtocol(ctx context.Context, probe proto.AcceleratorPingProbe, protocol string, timeout time.Duration) (rttMS float64, err error)
 }
 
 var (

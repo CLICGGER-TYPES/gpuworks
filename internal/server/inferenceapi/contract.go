@@ -44,6 +44,8 @@ type Operation struct {
 	// each sent as one more "image" part of the multipart request. Only
 	// openai.image.edit takes it; unset means one (ReferenceImageLimit).
 	MaxReferenceImages int `yaml:"max_reference_images,omitempty" json:"max_reference_images,omitempty"`
+	// UserTurnKwargs describes arguments accepted per user turn by this spec.
+	UserTurnKwargs *UserTurnKwargs `yaml:"user_turn_kwargs,omitempty" json:"user_turn_kwargs,omitempty"`
 }
 
 // ReferenceImageLimit is how many reference images a request of this operation

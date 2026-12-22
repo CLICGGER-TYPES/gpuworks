@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/schedactivity/activitymodel"
 )
 
 const (
@@ -33,7 +33,7 @@ const (
 	forgetMargin = time.Minute
 )
 
-var reasonCount = len(store.ActivityReasons())
+var reasonCount = len(activitymodel.ActivityReasons())
 
 // cardHit is one switch on a card; depHit one yield, yield-to or wake of a
 // deployment.
@@ -142,7 +142,7 @@ func (s *spans) prune(cutoff int64) {
 // instance is what an instance is doing.
 type instance struct {
 	dep         uint
-	m           store.ResidencyMachine
+	m           activitymodel.ResidencyMachine
 	awake, held bool
 	// seen is when its last event happened (Unix ms).
 	seen int64
@@ -167,7 +167,7 @@ type Tracker struct {
 	// observer hands over again is not counted twice.
 	ready     bool
 	throughID uint
-	pending   []store.ObservedEvent
+	pending   []activitymodel.ObservedEvent
 	dropped   int
 	// startMS is when the memory begins: the replay's start.
 	startMS int64
@@ -198,7 +198,7 @@ func (t *Tracker) Reset() {
 }
 
 // Observe takes one event (store.EventObserver).
-func (t *Tracker) Observe(ev store.ObservedEvent) {
+func (t *Tracker) Observe(ev activitymodel.ObservedEvent) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if !t.ready {
@@ -216,7 +216,7 @@ func (t *Tracker) Observe(ev store.ObservedEvent) {
 }
 
 // Replayed is a replay's events, handed in before Ready.
-func (t *Tracker) Replayed(evs []store.ObservedEvent) {
+func (t *Tracker) Replayed(evs []activitymodel.ObservedEvent) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, ev := range evs {
@@ -284,7 +284,7 @@ func (t *Tracker) slot(minute int64) *bucket {
 	return b
 }
 
-func (t *Tracker) apply(ev store.ObservedEvent) {
+func (t *Tracker) apply(ev activitymodel.ObservedEvent) {
 	at := ev.At.UnixMilli()
 	if ev.Residency != nil {
 		t.applyResidency(ev, at)
@@ -295,7 +295,7 @@ func (t *Tracker) apply(ev store.ObservedEvent) {
 		return
 	}
 	if ev.Counted {
-		if i := store.ActivityReasonIndex(ev.Reason); i >= 0 {
+		if i := activitymodel.ActivityReasonIndex(ev.Reason); i >= 0 {
 			b.reasons[i]++
 		}
 	}
@@ -327,7 +327,7 @@ func (t *Tracker) apply(ev store.ObservedEvent) {
 	}
 }
 
-func (t *Tracker) applyResidency(ev store.ObservedEvent, at int64) {
+func (t *Tracker) applyResidency(ev activitymodel.ObservedEvent, at int64) {
 	inst := t.instances[ev.InstanceUUID]
 	if inst == nil {
 		inst = &instance{dep: ev.DeploymentID}
@@ -336,9 +336,9 @@ func (t *Tracker) applyResidency(ev store.ObservedEvent, at int64) {
 	inst.m.Apply(*ev.Residency)
 	inst.seen = max(inst.seen, at)
 	state, held := inst.m.Label()
-	awake := held && state == store.ResidencyAwake
+	awake := held && state == activitymodel.ResidencyAwake
 	if awake == inst.awake && held == inst.held {
-		if !held && ev.Residency.Code == store.EventInstanceRemoved {
+		if !held && ev.Residency.Code == activitymodel.EventInstanceRemoved {
 			delete(t.instances, ev.InstanceUUID)
 		}
 		return
@@ -355,7 +355,7 @@ func (t *Tracker) applyResidency(ev store.ObservedEvent, at int64) {
 		dep.held.change(delta(held), at)
 	}
 	inst.awake, inst.held = awake, held
-	if !held && ev.Residency.Code == store.EventInstanceRemoved {
+	if !held && ev.Residency.Code == activitymodel.EventInstanceRemoved {
 		delete(t.instances, ev.InstanceUUID)
 	}
 }
@@ -380,8 +380,8 @@ func (t *Tracker) Forget(live map[string]bool, readAt, at time.Time) int {
 			continue
 		}
 		gone++
-		t.applyResidency(store.ObservedEvent{At: at, DeploymentID: inst.dep, InstanceUUID: uuid,
-			Residency: &store.ResidencyEvent{Code: store.EventInstanceRemoved, At: at}}, at.UnixMilli())
+		t.applyResidency(activitymodel.ObservedEvent{At: at, DeploymentID: inst.dep, InstanceUUID: uuid,
+			Residency: &activitymodel.ResidencyEvent{Code: activitymodel.EventInstanceRemoved, At: at}}, at.UnixMilli())
 		delete(t.instances, uuid)
 	}
 	return gone

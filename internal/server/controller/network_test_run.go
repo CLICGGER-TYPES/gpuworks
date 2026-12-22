@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/nettest"
 	"gpuworks.ai/gpuworks/internal/server/network"
@@ -63,8 +62,8 @@ func (c *Controller) runNetworkTest(parent context.Context, id uint) {
 	ctx, cancel := context.WithTimeout(parent, time.Hour)
 	defer cancel()
 	protocol := ""
-	if tested, getErr := c.store.GetNetwork(run.NetworkID); getErr == nil && tested.Type == netplan.TypeAcceleratorHCCS {
-		protocol = proto.AcceleratorPingProtocolHCCS
+	if tested, getErr := c.store.GetNetwork(run.NetworkID); getErr == nil {
+		protocol = netplan.CardProtocol(tested.Type)
 	}
 	mode := nettest.ModeTCP
 	if run.Kind == nettest.ModeRDMATool || nettest.CardMode(run.Kind) {
@@ -133,7 +132,7 @@ func (c *Controller) networkTestEndpoints(run *store.NetworkTestRun) ([]nettest.
 			r := resolved[node.ID]
 			ep.IP = r.IP
 			for _, rail := range netplan.Rails(network.Inventory(node), r.Network.Type, r.HCAs) {
-				ep.Rails = append(ep.Rails, nettest.Rail{Name: rail.Name, Addr: rail.Addr})
+				ep.AddRail(rail)
 			}
 			if run.Kind == nettest.ModeRDMATool {
 				ep.RDMAUnavailable = rdmaToolGap(node, ep.Rails)

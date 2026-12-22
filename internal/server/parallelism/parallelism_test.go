@@ -2,6 +2,7 @@ package parallelism
 
 import (
 	"errors"
+	"math"
 	"testing"
 )
 
@@ -20,6 +21,7 @@ func TestGPUsPerNode(t *testing.T) {
 		{"TP and PP both span nodes", Spec{TP: 4, PP: 2, NNodes: 4}, 2, nil},
 		{"multi-node needs TP", Spec{PP: 2, NNodes: 2}, 0, ErrTPRequired},
 		{"ranks not shared equally", Spec{TP: 3, NNodes: 2}, 0, ErrIndivisible},
+		{"rank count exceeds integer range", Spec{TP: math.MaxInt, PP: 2, NNodes: 2}, 0, ErrIndivisible},
 		{"defaults below one", Spec{TP: 2, PP: -1, NNodes: 0}, 2, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

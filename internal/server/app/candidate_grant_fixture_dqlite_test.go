@@ -276,7 +276,7 @@ func newCandidateGrantFixtureWithSourceID(t *testing.T, sourceID uint64) *candid
 	}
 	master, override := []byte("shared tiny master"), []byte("tiny agent override")
 	for i, receiver := range f.receivers {
-		dataDir := filepath.Dir(receiver.root)
+		dataDir := filepath.Dir(receiver.Root())
 		if err := os.MkdirAll(filepath.Join(dataDir, "dl"), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -304,7 +304,7 @@ func (f *candidateGrantFixture) want(index int, digests ...string) {
 	for _, digest := range digests {
 		wanted.Items = append(wanted.Items, materialsync.Item{Class: MaterialModelLogo, Key: digest, Path: "model-logos/" + digest + ".png"})
 	}
-	f.receivers[index].holders.rememberWanted(wanted)
+	f.receivers[index].Holders().RememberWanted(wanted)
 }
 
 // openHolders opens every member's holder routes as its replication loop
@@ -369,7 +369,7 @@ func (f *candidateGrantFixture) readPublications(t *testing.T) {
 	clusterID := f.expected().ClusterID
 	for i, receiver := range f.receivers {
 		retryClusterSetup(t, t.Context(), fmt.Sprintf("read publications %d", i), func() error {
-			_, err := receiver.holders.copiesKept(t.Context(), f.stores[i], clusterID, receiver.root)
+			_, err := receiver.Holders().CopiesKept(t.Context(), f.stores[i].MaterialRepo(), clusterID, receiver.Root())
 			return err
 		})
 	}
@@ -379,11 +379,11 @@ func (f *candidateGrantFixture) put(t *testing.T, ctx context.Context, index int
 	t.Helper()
 	receiver := f.receivers[index]
 	digest := materialTestDigest(body)
-	if _, err := receiver.receive(ctx, digest, bytes.NewReader(body)); err != nil {
+	if _, err := receiver.Receive(ctx, digest, bytes.NewReader(body)); err != nil {
 		t.Fatal(err)
 	}
 	retryClusterSetup(t, ctx, fmt.Sprintf("record replica reference %d", index), func() error {
-		return f.stores[index].RecordLocalMaterialReplicaReference(ctx, digest, receiver.memberID, filepath.Join(receiver.root, digest[:2], digest))
+		return f.stores[index].RecordLocalMaterialReplicaReference(ctx, digest, receiver.MemberID(), filepath.Join(receiver.Root(), digest[:2], digest))
 	})
 }
 
@@ -408,7 +408,7 @@ func (p recordedProof) String() string {
 
 func (f *candidateGrantFixture) proveRecorded(ctx context.Context) recordedProof {
 	recorder := &candidateProofRecorder{}
-	ready, err := checkJoinedStoreMaterialReadiness(context.WithValue(ctx, candidateProofMetricsKey{}, recorder), f.stores[0], f.bundles[0], f.databases[0].ID, Config{DataDir: filepath.Dir(f.receivers[0].root)})
-	stage, cause := recorder.failure()
-	return recordedProof{ready: ready, metrics: recorder.snapshot(), stage: stage, cause: cause, err: err}
+	ready, err := checkJoinedStoreMaterialReadiness(context.WithValue(ctx, candidateProofMetricsKey{}, recorder), f.stores[0], f.bundles[0], f.databases[0].ID, Config{DataDir: filepath.Dir(f.receivers[0].Root())})
+	stage, cause := recorder.Failure()
+	return recordedProof{ready: ready, metrics: recorder.Snapshot(), stage: stage, cause: cause, err: err}
 }

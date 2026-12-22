@@ -11,6 +11,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/agentupgrade"
+	"gpuworks.ai/gpuworks/internal/server/agentupgrade/upgrademodel"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -54,7 +55,7 @@ func TestAgentUpgradeAPIAdapterPreservesScopeAuditAndWire(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	service, err := agentupgrade.New(st, agentupgrade.Config{TargetVersion: "target", ArtifactDir: t.TempDir(), Transport: upgradeAdapterTransport{}, Gateway: upgradeAdapterGateway{}, ReadBinary: func(string) ([]byte, error) { return []byte("verified-fixture"), nil }})
+	service, err := agentupgrade.New(st.AgentUpgradeRepo(), agentupgrade.Config{TargetVersion: "target", ArtifactDir: t.TempDir(), Transport: upgradeAdapterTransport{}, Gateway: upgradeAdapterGateway{}, ReadBinary: func(string) ([]byte, error) { return []byte("verified-fixture"), nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +132,7 @@ func TestUpgradePreviewFlagsOnlyKnownReleaseDowngrades(t *testing.T) {
 func TestAgentUpgradeItemWireCarriesTheDrainingStage(t *testing.T) {
 	started := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
 	deadline := started.Add(10 * time.Minute)
-	got := toAgentUpgradeItem(agentupgrade.ItemView{Record: store.AgentUpgradeItem{RunID: 3, NodeUUID: "n1", Phase: "draining", StartedAt: &started, DeadlineAt: &deadline}}, "v26.12.0")
+	got := toAgentUpgradeItem(agentupgrade.ItemView{Record: upgrademodel.Item{RunID: 3, NodeUUID: "n1", Phase: "draining", StartedAt: &started, DeadlineAt: &deadline}}, "v26.12.0")
 	body, err := json.Marshal(got)
 	if err != nil {
 		t.Fatal(err)

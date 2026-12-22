@@ -36,7 +36,7 @@ func TestAMemberReceivingNewMaterialStaysAdmitted(t *testing.T) {
 	}
 	// After assembly, which installs its own close callback: record every
 	// close the receiver could still cause.
-	eligibility.setOnInvalidated(func(cause admissionCloseCause) { closes = append(closes, cause) })
+	eligibility.SetOnInvalidated(func(cause admissionCloseCause) { closes = append(closes, cause) })
 	if ready, err := eligibility.Reprove(t.Context()); err != nil || !ready {
 		t.Fatalf("initial proof: ready=%v err=%v", ready, err)
 	}
@@ -45,7 +45,7 @@ func TestAMemberReceivingNewMaterialStaysAdmitted(t *testing.T) {
 		t.Fatal("the assembled member has no material receiver")
 	}
 	for i, body := range [][]byte{[]byte("a model logo another member registered"), []byte("a reformatted member configuration")} {
-		if _, err := receiver.receive(t.Context(), materialTestDigest(body), bytes.NewReader(body)); err != nil {
+		if _, err := receiver.Receive(t.Context(), materialTestDigest(body), bytes.NewReader(body)); err != nil {
 			t.Fatalf("receive %d: %v", i, err)
 		}
 		if !eligibility.Eligible() || len(closes) != 0 {
@@ -185,9 +185,7 @@ func TestNativeUnmanagedTokenizerRunsAndNewMaterialCloseNoSource(t *testing.T) {
 	m.settle(t, ctx)
 	closesBefore := len(m.causesSince(0))
 	unmanagedSince := func() time.Time {
-		m.a.unmanagedTokenizerRuns.mu.Lock()
-		defer m.a.unmanagedTokenizerRuns.mu.Unlock()
-		return m.a.unmanagedTokenizerRuns.since
+		return m.a.materials.UnmanagedTokenizers.Since()
 	}
 	// Full passes come every five intervals: wait for one to report the run,
 	// then for that pass to end.
@@ -305,11 +303,11 @@ func TestNativeAForcedPassStillJudgesItsOwnMaterial(t *testing.T) {
 		t.Helper()
 		var err error
 		for range 3 {
-			m.a.materialStability.begin()
+			m.a.materials.Stability.Begin()
 			if ready, proofErr := m.gate.Reprove(ctx); proofErr != nil || !ready {
 				t.Fatalf("%s: proof before the cycle: ready=%v err=%v", stage, ready, proofErr)
 			}
-			if err = m.a.replicateMaterialCycle(ctx, f.bundles[0], sourceID, sourceKey, expected, members, pointer(), sameMembers, forceInstall, materialVeto{}); err == nil || materialReplicationFailureInvalidates(err) {
+			if err = m.a.replicateMaterialCycle(ctx, f.bundles[0], sourceID, sourceKey, store.ClusterIdentityToModel(expected), members, pointer(), sameMembers, forceInstall, materialVeto{}); err == nil || materialReplicationFailureInvalidates(err) {
 				return err
 			}
 		}
