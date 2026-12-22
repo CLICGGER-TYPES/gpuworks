@@ -7,60 +7,19 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// startDeployment brings a stopped deployment back: the controller schedules
-// its replicas again from the configuration it kept. Stopping removed every
-// instance, failed attempts included, so each replica starts with its whole
-// retry budget. Starting an active deployment changes nothing. A stopped
-// sleepable deployment is judged for the host memory behind its sleep pool
-// as a create is (deployment.Service.CheckStartSleepHostBacking), and its
-// replicas against the tenant's count limits.
+// startDeployment answers POST /deployments/{id}/start with the deployment
+// as it is once started (deployment.Starter).
 func (a *apiHandlers) startDeployment(w http.ResponseWriter, r *http.Request) {
-	tenant := a.inTenant(r)
-	id := parseUint(chi.URLParam(r, "id"))
-	dep, err := tenant.Deployment(id)
-	if errors.Is(err, store.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, err)
-		return
-	}
+	started, err := deployment.NewStarter(a.inTenant(r), a.d.Store, a.deployments()).Start(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	if err := a.deployments().CheckStartSleepHostBacking(dep); err != nil {
 		writeUseCaseErr(w, err)
 		return
 	}
-	// Its replicas are judged against the tenant's count limits as a
-	// create's are (ADR 0102 decision 3.1).
-	if err := a.deployments().CheckStartCounts(dep); err != nil {
-		writeUseCaseErr(w, err)
-		return
-	}
-	state, err := a.d.Store.StartDeployment(id)
-	if writeTenantDisabled(w, err) {
-		return
-	}
-	if errors.Is(err, store.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, err)
-		return
-	}
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	if state == store.DeployDeleting {
-		writeProductError(w, http.StatusConflict, ErrorDeploymentDeleting, "the deployment is being deleted", nil)
-		return
-	}
-	updated, err := tenant.Deployment(id)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, a.deploymentDTO(updated, true))
+	writeJSON(w, http.StatusOK, a.deploymentDTO(started, true))
 }
 
 // restartRequest is POST /deployments/{id}/restart's optional body. The
