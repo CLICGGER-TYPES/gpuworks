@@ -334,7 +334,7 @@ type NetworkTestPair struct {
 	// Rails are per-rail results of an rdma_tool test; Gbps is their sum.
 	Rails []NetworkTestRail `json:"rails,omitempty"`
 	// CardShape is how the two nodes' cards reach each other in a card run:
-	// full | diagonal | mixed | none | untested.
+	// full | diagonal | mixed | incomplete | none | untested.
 	CardShape string `json:"card_shape,omitempty"`
 }
 
@@ -378,7 +378,7 @@ type NetworkTestRun struct {
 	RailCount       int `json:"rail_count"`
 	RailPassedCount int `json:"rail_passed_count"`
 	// CardShape is what a finished card run found as a whole: the shape most
-	// node pairs have (full | diagonal | mixed | none | untested). It is read
+	// node pairs have (full | diagonal | mixed | incomplete | none | untested). It is read
 	// from the results of that run, which measured one moment.
 	CardShape  string            `json:"card_shape,omitempty"`
 	NodeUUIDs  []string          `json:"node_uuids"` // the nodes under test, fixed when the run starts

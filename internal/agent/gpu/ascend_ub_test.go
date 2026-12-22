@@ -148,34 +148,118 @@ func TestAscendUBUnresolved(t *testing.T) {
 	}
 }
 
+// Keep the 910B4 IP and HCCS vNIC responses from ascend_ports_test.go
+// available independently of dev_info. Their coexistence with v2 rootinfo
+// is a compatibility scenario, not a claim about a particular driver.
 func TestAscendUBLegacyAndQueryErrors(t *testing.T) {
-	for _, mode := range []string{"legacy", "timeout", "garbled", "ethernet only"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, matrix string
+		err          error
+		wantUB       bool
+	}{
+		{"legacy", "Get invalid major cmd.", errors.New("unsupported"), false},
+		{"timeout", "", context.DeadlineExceeded, false},
+		{"garbled", "| 1 | a | 400 | UB | UP | Optical |", nil, false},
+		{"ethernet only", "| 1 | 9 | 200 | ETH | UP | Optical |", nil, false},
+		{"both", ubMatrix, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			p := ubFixture(t, ubRootSample, ubTopo)
-			f := &fakeHCCN{cards: map[string]map[string]string{"0": hccnCard("192.0.2.9", "UP", "200000 Mb/s")}}
+			card := hccnCard("192.0.2.9", "UP", "200000 Mb/s")
+			card["-vnic"] = "vnic link status: UP\nvnic ipaddr:192.0.2.10\nvnic netmask:255.0.0.0\n"
+			f := &fakeHCCN{cards: map[string]map[string]string{"0": card}}
 			p.hccn = func(ctx context.Context, args ...string) (string, error) {
+				if hccnKey(args) != "hccn_tool -i 0" {
+					return "", errors.New("unavailable")
+				}
 				if args[0] == "-g" {
-					switch mode {
-					case "legacy":
-						return "Get invalid major cmd.", errors.New("unsupported")
-					case "timeout":
-						return "", context.DeadlineExceeded
-					case "ethernet only":
-						return "| 1 | 9 | 200 | ETH | UP | Optical |", nil
-					default:
-						return "| 1 | a | 400 | UB | UP | Optical |", nil
-					}
+					return tc.matrix, tc.err
 				}
 				return f.run(ctx, args...)
 			}
 			ports := p.AcceleratorPorts(t.Context())
-			if mode == "legacy" {
-				if len(ports) != 1 || ports[0].IP != "192.0.2.9" || ports[0].UB != nil {
-					t.Fatal(ports)
-				}
-			} else if len(ports) != 0 || len(f.calls) != 0 {
-				t.Fatal("mistook failed query for legacy capability")
+			if len(ports) != 1 || ports[0].IP != "192.0.2.9" || ports[0].HCCSIP != "192.0.2.10" || ports[0].HCCSState != "UP" || len(f.calls) != 4 {
+				t.Fatalf("lost legacy inventory: %+v calls=%v", ports, f.calls)
+			}
+			if (ports[0].UB != nil) != tc.wantUB {
+				t.Fatal("unexpected UB inventory")
 			}
 		})
+	}
+}
+
+// The 950DT sample rejects -i as the first argument. Never retry an
+// unsupported syntax on each refresh or fabricate legacy ports on error.
+func TestAscendUBModeRejection(t *testing.T) {
+	p := ubFixture(t, ubRootSample, ubTopo)
+	run := p.hccn
+	var legacy, modern int
+	p.hccn = func(ctx context.Context, args ...string) (string, error) {
+		if hccnKey(args) != "hccn_tool -i 0" {
+			return run(ctx, args...)
+		}
+		if args[0] == "-i" {
+			legacy++
+		} else {
+			modern++
+		}
+		if modern == 2 {
+			return "", context.DeadlineExceeded
+		}
+		return run(ctx, args...)
+	}
+	p.portsTTL = time.Nanosecond
+	for i := range 3 {
+		ports := p.AcceleratorPorts(t.Context())
+		if i == 1 {
+			if len(ports) != 0 {
+				t.Fatal("fabricated ports after timeout")
+			}
+		} else if len(ports) != 1 || ports[0].UB == nil || ports[0].IP != "" {
+			t.Fatalf("refresh %d: %+v", i, ports)
+		}
+	}
+	if legacy != 1 || modern != 3 {
+		t.Fatalf("legacy=%d modern=%d", legacy, modern)
+	}
+}
+
+func TestAscendUBToolReplacement(t *testing.T) {
+	dir := t.TempDir()
+	tool := func(name string) os.FileInfo {
+		f, err := os.CreateTemp(dir, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	first := tool("original")
+	card := ascendCard{tool: first, legacyRejected: true}
+	card.updateTool(first)
+	if !card.legacyRejected {
+		t.Fatal("forgot rejection for unchanged command")
+	}
+	card.updateTool(tool("replacement"))
+	if card.legacyRejected {
+		t.Fatal("did not recheck syntax after replacement")
+	}
+}
+
+func TestAscendUBVNICWithoutRoCE(t *testing.T) {
+	p := ubFixture(t, ubRootSample, ubTopo)
+	p.hccn = func(_ context.Context, args ...string) (string, error) {
+		if strings.Join(args, " ") == "-i 0 -vnic -g" {
+			return "vnic link status: UP\nvnic ipaddr:192.0.2.10\nvnic netmask:255.0.0.0\n", nil
+		}
+		return "", context.DeadlineExceeded
+	}
+	ports := p.AcceleratorPorts(t.Context())
+	if len(ports) != 1 || ports[0].HCCSIP != "192.0.2.10" || ports[0].IP != "" || ports[0].UB != nil {
+		t.Fatalf("wrong HCCS-only inventory: %+v", ports)
 	}
 }

@@ -36,11 +36,12 @@ const (
 
 // Shapes a card test reads between two nodes.
 const (
-	CardShapeFull     = nettest.ShapeFull
-	CardShapeDiagonal = nettest.ShapeDiagonal
-	CardShapeMixed    = nettest.ShapeMixed
-	CardShapeNone     = nettest.ShapeNone
-	CardShapeUntested = nettest.ShapeUntested
+	CardShapeFull       = nettest.ShapeFull
+	CardShapeDiagonal   = nettest.ShapeDiagonal
+	CardShapeMixed      = nettest.ShapeMixed
+	CardShapeIncomplete = nettest.ShapeIncomplete
+	CardShapeNone       = nettest.ShapeNone
+	CardShapeUntested   = nettest.ShapeUntested
 )
 
 // CardTestMaxSeconds bounds a card test: its rounds times the time limit of

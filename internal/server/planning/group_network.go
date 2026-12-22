@@ -2,6 +2,7 @@ package planning
 
 import (
 	"fmt"
+	"maps"
 	"net"
 	"slices"
 	"strings"
@@ -185,14 +186,16 @@ func (pd *PDPlacement) directCards(node store.Node, candidates []string) ([]stri
 		return candidates, nil
 	}
 	var selected []string
-	for _, role := range pd.Roles {
-		for _, unit := range role.Units {
+	auto := false
+	for _, name := range slices.Sorted(maps.Keys(pd.Roles)) {
+		for _, unit := range pd.Roles[name].Units {
 			for _, rank := range unit.Ranks() {
 				if rank.NodeUUID != node.UUID {
 					continue
 				}
 				if len(rank.GPUIndexes) == 0 {
-					return candidates, nil
+					auto = true
+					continue
 				}
 				for _, index := range rank.GPUIndexes {
 					card := accelerator.PortRailName(node.GPUVendor, index)
@@ -204,7 +207,7 @@ func (pd *PDPlacement) directCards(node store.Node, candidates []string) ([]stri
 			}
 		}
 	}
-	if len(selected) == 0 {
+	if auto || len(selected) == 0 {
 		return candidates, nil
 	}
 	return selected, nil

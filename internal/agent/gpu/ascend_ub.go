@@ -93,28 +93,34 @@ func (p *AscendProber) readUBTopology() *ubTopology {
 	return t
 }
 
-// Avoid issuing a command a legacy driver does not know on every refresh.
-// An installed rootinfo is a hint, never proof that a card owns UB ports.
-func (t *ubTopology) probe(ctx context.Context, run ascendCommandRunner, index int) *proto.AcceleratorPort {
+// A v2 topology says nothing about the availability of IP and HCCS.
+// Query the two interfaces independently and merge by device index.
+func (c *ascendCard) probe(ctx context.Context, run ascendCommandRunner, index int, t *ubTopology) *proto.AcceleratorPort {
 	id := strconv.Itoa(index)
-	if t != nil {
-		out, err := run(ctx, "-g", "-dev_info", "-i", id)
-		if !strings.Contains(out, "Get invalid major cmd") && !strings.Contains(out, "Unsupported operation:") {
-			return t.devicePort(index, out, err)
+	var legacy *proto.AcceleratorPort
+	if !c.legacyRejected {
+		address, err := run(ctx, "-i", id, "-ip", "-g")
+		c.legacyRejected = strings.Contains(address, "Invalid operation mode")
+		if !c.legacyRejected {
+			if err != nil {
+				address = ""
+			}
+			legacy = legacyAscendPort(ctx, run, index, address)
 		}
 	}
-	// Even a host missing rootinfo can report the physical port states.
-	// Only the tool's explicit mode error switches syntax. A down link,
-	// timeout or missing address is not evidence of a different command set.
-	address, err := run(ctx, "-i", id, "-ip", "-g")
-	if t == nil && strings.Contains(address, "Invalid operation mode") {
-		out, err := run(ctx, "-g", "-dev_info", "-i", id)
-		return t.devicePort(index, out, err)
+	if t == nil && !c.legacyRejected {
+		return legacy
 	}
-	if err != nil {
-		address = ""
+	// Even without rootinfo a mode-first tool can report physical ports.
+	out, err := run(ctx, "-g", "-dev_info", "-i", id)
+	device := t.devicePort(index, out, err)
+	if legacy == nil {
+		return device
 	}
-	return legacyAscendPort(ctx, run, index, address)
+	if device != nil {
+		legacy.UB = device.UB
+	}
+	return legacy
 }
 
 func (t *ubTopology) devicePort(index int, out string, err error) *proto.AcceleratorPort {

@@ -234,6 +234,8 @@ func fallback(code, side, detail string) string {
 		msg = subject + " has no active RDMA ports on this network"
 	case CodeToolMissing:
 		msg = subject + " has no ib_write_bw (install perftest)"
+	case CodeNoDirectLink:
+		return "no matching direct endpoints in the two inventories"
 	case CodeUnreachable:
 		return "no answer within the time limit"
 	case CodeNoPeerRail:

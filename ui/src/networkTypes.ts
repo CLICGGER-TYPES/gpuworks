@@ -146,9 +146,9 @@ export type NetworkTestKind = "tcp" | "rdma_tool" | "card_ping" | "card_matrix";
 /**
  * How two nodes' cards reach each other in a card test, read by the server
  * from the run's results: every pair (full), exactly the same-named cards
- * (diagonal), some (mixed), none, or not probed at all (untested).
+ * (diagonal), some (mixed), partly probed (incomplete), none, or untested.
  */
-export type CardShape = "full" | "diagonal" | "mixed" | "none" | "untested";
+export type CardShape = "full" | "diagonal" | "mixed" | "incomplete" | "none" | "untested";
 
 /** The size of a test request, computed by the server without starting it. */
 export interface NetworkTestEstimate {

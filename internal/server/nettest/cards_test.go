@@ -517,7 +517,40 @@ func TestUBMatrixUsesOnlyMatchingEndpoints(t *testing.T) {
 		}
 		return json.Marshal([]proto.AcceleratorPingResult{{Reachable: true, RTTMS: 0.406}})
 	}, ep, opts)
+	if n, ok := CardCounts(result); n != 1 || ok != 1 || CardVerdict(result) != "incomplete" || PairStatus(opts.Mode, result[0], false) != StatusPartial {
+		t.Fatalf("got %d/%d with verdict %s", ok, n, CardVerdict(result))
+	}
 	if calls != 1 || len(result) != 1 || len(result[0].Rails) != 2 || result[0].Rails[0].Reachable || !result[0].Rails[1].Reachable || result[0].Rails[1].TargetRail != "npu2" {
 		t.Fatalf("calls=%d result=%+v", calls, result)
+	}
+}
+
+// Both cards have a live address but cannot form a direct pair across domains.
+func TestUBMatrixSkipsUnmatchedLinks(t *testing.T) {
+	ep := []Endpoint{{NodeUUID: "a"}, {NodeUUID: "b"}}
+	for i, domain := range []string{"one", "other"} {
+		card := &proto.UBCard{Domain: domain, LocalID: i, Ports: []proto.UBPort{{State: "UP", Port: "0/1", PeerPort: "0/1", PeerID: 1 - i, EID: fmt.Sprintf("%032x", i+1)}}}
+		inv := &proto.NetInventory{AcceleratorPorts: []proto.AcceleratorPort{{Name: "npu0", UB: card}}}
+		ep[i].AddRail(netplan.AllRails(inv, netplan.TypeAcceleratorUB)[0])
+	}
+	for _, mode := range []string{ModeCardPing, ModeCardMatrix} {
+		opts := Options{Mode: mode, Pattern: PatternMesh, Protocol: netplan.CardProtocol(netplan.TypeAcceleratorUB)}
+		if got := EstimateCards(ep, opts); got.Probes != 0 || got.Rounds != 0 {
+			t.Errorf("estimate: %+v", got)
+		}
+		result := Run(t.Context(), func(context.Context, string, string, any) (json.RawMessage, error) {
+			t.Error("sent an unmatched probe")
+			return nil, nil
+		}, ep, opts)
+		if got, ok := CardCounts(result); got != 0 || ok != 0 || CardVerdict(result) != "untested" {
+			t.Errorf("probed=%d ok=%d verdict=%s", got, ok, CardVerdict(result))
+		}
+		if len(result) != 1 || len(result[0].Rails) != 1 {
+			t.Fatal(result)
+		}
+		r := result[0].Rails[0]
+		if r.CardProbed() || r.Code != "no_direct_link" || r.Side != "" || r.Rail != "npu0" || r.TargetRail != "npu0" {
+			t.Errorf("mismatch: %+v", r)
+		}
 	}
 }

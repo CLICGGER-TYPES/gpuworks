@@ -38,7 +38,7 @@ func describeUB(p proto.AcceleratorPort) Rail {
 }
 
 // Direct reports whether this rail uses a different endpoint for each peer.
-func (r Rail) Direct() bool { return r.direct != nil }
+func (r Rail) Direct() bool { return r.LinkLayer == LinkLayerUB }
 
 // DirectEndpoints matches the two independent inventories. A local link
 // alone does not identify a usable remote endpoint.

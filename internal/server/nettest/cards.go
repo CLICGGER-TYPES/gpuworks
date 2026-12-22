@@ -42,8 +42,9 @@ const CardProbeTimeout = 3 * time.Second
 
 // Why a card pair failed, beside the codes pairs share.
 const (
-	CodeUnreachable = proto.AcceleratorPingUnreachable // nothing answered within the time limit
-	CodeNoCard      = proto.AcceleratorPingNoCard      // the source node does not have the card
+	CodeNoDirectLink = "no_direct_link"                 // inventories have no matching direct endpoints
+	CodeUnreachable  = proto.AcceleratorPingUnreachable // nothing answered within the time limit
+	CodeNoCard       = proto.AcceleratorPingNoCard      // the source node does not have the card
 )
 
 // CardMode reports whether mode is one of the card test modes.
@@ -171,16 +172,10 @@ func cardPlan(endpoints []Endpoint, opts Options) (pairs []Pair, ends [][2]Endpo
 				if pairs[p].Code != "" {
 					continue
 				}
-				if probes := cardShift(opts.Mode, ends[p][0].Rails, ends[p][1].Rails, shift); len(probes) > 0 {
-					src, dst := ends[p][0], ends[p][1]
-					for i := range probes {
-						probe := &probes[i]
-						probe.request = proto.AcceleratorPingProbe{Card: probe.source.Name, Target: probe.target.ip()}
-						if src.direct != nil || dst.direct != nil {
-							probe.request.SourceEID, probe.request.Target, _ = netplan.DirectEndpoints(src.direct[probe.source.Name], dst.direct[probe.target.Name])
-						}
-					}
-					round = append(round, cardStep{pair: p, source: src.NodeUUID, probes: probes})
+				src, dst := ends[p][0], ends[p][1]
+				probes := cardShift(opts.Mode, src.Rails, dst.Rails, shift)
+				if planned := pairs[p].planProbes(src, dst, probes); len(planned) > 0 {
+					round = append(round, cardStep{pair: p, source: src.NodeUUID, probes: planned})
 				}
 			}
 			if len(round) > 0 {
@@ -189,6 +184,28 @@ func cardPlan(endpoints []Endpoint, opts Options) (pairs []Pair, ends [][2]Endpo
 		}
 	}
 	return pairs, ends, rounds
+}
+
+// Keep both card names for the matrix, but never schedule a ping without
+// matching direct endpoints. A skipped cell consumes no time or probe.
+func (p *Pair) planProbes(src, dst Endpoint, probes []cardProbe) []cardProbe {
+	planned := probes[:0]
+	for _, probe := range probes {
+		probe.request = proto.AcceleratorPingProbe{Card: probe.source.Name, Target: probe.target.ip()}
+		if src.direct != nil || dst.direct != nil {
+			from, to, ok := netplan.DirectEndpoints(src.direct[probe.source.Name], dst.direct[probe.target.Name])
+			if !ok {
+				p.Rails = append(p.Rails, RailResult{
+					Rail: probe.source.Name, TargetRail: probe.target.Name,
+					Code: CodeNoDirectLink, Error: fallback(CodeNoDirectLink, "", ""),
+				})
+				continue
+			}
+			probe.request.SourceEID, probe.request.Target = from, to
+		}
+		planned = append(planned, probe)
+	}
+	return planned
 }
 
 // CardEstimate is the size of a card run before it starts. The run lasts

@@ -18,6 +18,18 @@ import { Tooltip } from "./ui/tooltip";
 
 const CODE = "rounded-sm bg-emphasis px-1 font-mono text-label";
 
+// A device may report both fabrics. Keep each address, state and speed together.
+function cardPorts(p: AcceleratorPort) {
+  const ports = [];
+  if (p.ip || p.state || !p.ub_domain) {
+    ports.push({ key: p.name, name: p.name, address: p.ip ? `${p.ip}${p.netmask ? ` / ${p.netmask}` : ""}` : "—", state: p.state, speed: p.speed_gbps });
+  }
+  if (p.ub_domain) {
+    ports.push({ key: `ub:${p.name}`, name: p.name, address: `UB · ${p.ub_domain}`, state: p.ub_state ?? "", speed: p.ub_speed_gbps });
+  }
+  return ports;
+}
+
 interface FactColumn<T> { key: string; title: string; render: (row: T) => ReactNode }
 
 /** A small fact table: every row shown, no paging or sorting, scrolling sideways when wide. */
@@ -144,15 +156,15 @@ export default function NodeNetworksCard({ nodeUUID }: { nodeUUID: string }) {
               />
             )}
             {(data?.accelerator_ports?.length ?? 0) > 0 && (
-              <FactTable<AcceleratorPort>
-                rowKey={(p) => p.name}
+              <FactTable
+                rowKey={(p) => p.key}
                 caption={<span>{t("node.accelerator")} <span className="font-normal text-fg-muted">{t("node.acceleratorHint")}</span></span>}
-                rows={data?.accelerator_ports ?? []}
+                rows={(data?.accelerator_ports ?? []).flatMap(cardPorts)}
                 columns={[
                   { key: "name", title: t("node.card.name"), render: (p) => <code className={CODE}>{p.name}</code> },
-                  { key: "ip", title: t("node.card.ip"), render: (p) => p.ub_domain ? `UB · ${p.ub_domain}` : p.ip ? `${p.ip}${p.netmask ? ` / ${p.netmask}` : ""}` : "—" },
-                  { key: "state", title: t("node.card.state"), render: (p) => state(p.ub_state ?? p.state, "UP") },
-                  { key: "speed", title: t("node.card.speed"), render: (p) => p.ub_speed_gbps || p.speed_gbps ? `${p.ub_speed_gbps || p.speed_gbps}G` : "—" },
+                  { key: "ip", title: t("node.card.ip"), render: (p) => p.address },
+                  { key: "state", title: t("node.card.state"), render: (p) => state(p.state, "UP") },
+                  { key: "speed", title: t("node.card.speed"), render: (p) => p.speed ? `${p.speed}G` : "—" },
                 ]}
               />
             )}

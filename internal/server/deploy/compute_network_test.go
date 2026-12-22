@@ -241,7 +241,7 @@ func TestDirectFabricLaunch(t *testing.T) {
 			if launch.Env["HCCL_IF_IP"] != "192.0.2.2" || launch.Env["HCCL_SOCKET_IFNAME"] != "eth0" || launch.Env["NCCL_IB_DISABLE"] != "" || launch.Env["ACL_OP_INIT_MODE"] != "" {
 				t.Errorf("bootstrap env %v", launch.Env)
 			}
-			if role != "tp" && launch.Env["ASCEND_GLOBAL_RESOURCE_CONFIG"] != `{"comm_resource_config.link_priority":"PEER2PEER"}` {
+			if launch.Env["ASCEND_GLOBAL_RESOURCE_CONFIG"] != `{"comm_resource_config.link_priority":"PEER2PEER"}` {
 				t.Errorf("wrong transport %v", launch.Env)
 			}
 		})

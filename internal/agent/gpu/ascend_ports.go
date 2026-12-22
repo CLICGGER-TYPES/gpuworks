@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
 	"regexp"
 	"sort"
@@ -34,6 +35,21 @@ var (
 	_ AcceleratorPortProtocolPinger = (*AscendProber)(nil)
 )
 
+// All callers serialize commands on a card. Remember an explicit rejection
+// of the legacy syntax only for the lifetime of the installed executable.
+type ascendCard struct {
+	sync.Mutex
+	tool           os.FileInfo
+	legacyRejected bool
+}
+
+func (c *ascendCard) updateTool(tool os.FileInfo) {
+	if c.tool != nil && (tool == nil || !os.SameFile(c.tool, tool) || c.tool.Size() != tool.Size() || !c.tool.ModTime().Equal(tool.ModTime())) {
+		c.legacyRejected = false
+	}
+	c.tool = tool
+}
+
 // ascendCardPorts is what the prober keeps about the cards' ports: the last
 // inventory it read, and one lock per card for the vendor tool.
 type ascendCardPorts struct {
@@ -45,7 +61,7 @@ type ascendCardPorts struct {
 	// the card answering "Command execute failed!" for a while (measured on
 	// 910B4), so every hccn_tool call on a card runs in turn, whoever asks.
 	cardMu sync.Mutex
-	cards  map[int]*sync.Mutex
+	cards  map[int]*ascendCard
 	// owned is the cards of the last inventory, nil until one was read. A
 	// ping checks a card against it without waiting for a refresh, which
 	// itself waits for the cards' locks.
@@ -70,13 +86,16 @@ func (p *AscendProber) AcceleratorPorts(ctx context.Context) []proto.Accelerator
 		return nil
 	}
 	run := p.hccn
+	var tool os.FileInfo
 	if run == nil {
-		if _, err := lookCLI("hccn_tool"); err != nil {
+		path, err := lookCLI("hccn_tool")
+		if err != nil {
 			return nil
 		}
+		tool, _ = statTool(path)
 		run = runHCCN
 	}
-	// Cards are queried side by side, the three questions of one card in
+	// Cards are queried side by side, the queries for one card in
 	// turn: concurrent hccn_tool calls on one card are not reliable.
 	topology := p.readUBTopology()
 	found := make([]*proto.AcceleratorPort, len(gpus))
@@ -97,7 +116,8 @@ func (p *AscendProber) AcceleratorPorts(ctx context.Context) []proto.Accelerator
 			card := p.cardLock(g.Index)
 			card.Lock()
 			defer card.Unlock()
-			found[i] = topology.probe(ctx, run, g.Index)
+			card.updateTool(tool)
+			found[i] = card.probe(ctx, run, g.Index, topology)
 		}()
 	}
 	wg.Wait()
@@ -293,14 +313,14 @@ func (p *AscendProber) ownsCard(index int) bool {
 	return p.ports.owned == nil || ok
 }
 
-func (p *AscendProber) cardLock(index int) *sync.Mutex {
+func (p *AscendProber) cardLock(index int) *ascendCard {
 	p.ports.cardMu.Lock()
 	defer p.ports.cardMu.Unlock()
 	if p.ports.cards == nil {
-		p.ports.cards = map[int]*sync.Mutex{}
+		p.ports.cards = map[int]*ascendCard{}
 	}
 	if p.ports.cards[index] == nil {
-		p.ports.cards[index] = &sync.Mutex{}
+		p.ports.cards[index] = &ascendCard{}
 	}
 	return p.ports.cards[index]
 }

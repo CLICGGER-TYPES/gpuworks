@@ -3,6 +3,7 @@ package planning
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -106,5 +107,29 @@ func TestDirectFabricFollowerCard(t *testing.T) {
 	got, err := pd.directCards(node, []string{"npu0", "npu2"})
 	if err != nil || len(got) != 1 || got[0] != "npu2" {
 		t.Fatalf("wrong follower cards %v: %v", got, err)
+	}
+}
+
+func TestDirectFabricMixedCards(t *testing.T) {
+	node := store.Node{UUID: "a", GPUVendor: "ascend"}
+	candidates := []string{"npu0", "npu2"}
+	auto := PDUnit{NodeUUID: "a"}
+	pin := PDUnit{NodeUUID: "a", GPUIndexes: []int{1}}
+	for _, units := range [][]PDUnit{{auto, pin}, {pin, auto}} {
+		pd := &PDPlacement{Roles: map[string]PDRole{pdmode.RolePrefill: {Units: units}}}
+		if _, err := pd.directCards(node, candidates); err == nil {
+			t.Fatal("an automatic rank hid an unavailable pin")
+		}
+	}
+	pd := &PDPlacement{Roles: map[string]PDRole{
+		pdmode.RolePrefill: {Units: []PDUnit{auto}},
+		pdmode.RoleDecode:  {Units: []PDUnit{{NodeUUID: "a", GPUIndexes: []int{2}}}},
+	}}
+	if got, err := pd.directCards(node, candidates); err != nil || !slices.Equal(got, candidates) {
+		t.Fatalf("automatic placement lost candidates: %v %v", got, err)
+	}
+	pd.Roles[pdmode.RoleDecode] = PDRole{Units: []PDUnit{pin}}
+	if _, err := pd.directCards(node, candidates); err == nil {
+		t.Fatal("an automatic rank hid a pin in another role")
 	}
 }

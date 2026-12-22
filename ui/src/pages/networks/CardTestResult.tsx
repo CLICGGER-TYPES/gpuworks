@@ -8,15 +8,15 @@ import { failureText } from "./testFailure";
 
 type T = (key: string, options?: Record<string, unknown>) => string;
 
-const shapeColor: Record<CardShape, string> = { full: "green", diagonal: "blue", mixed: "orange", none: "red", untested: "red" };
-const verdictType: Record<CardShape, "success" | "info" | "warning" | "error"> = { full: "success", diagonal: "info", mixed: "warning", none: "error", untested: "error" };
+const shapeColor: Record<CardShape, string> = { full: "green", diagonal: "blue", mixed: "orange", incomplete: "orange", none: "red", untested: "red" };
+const verdictType: Record<CardShape, "success" | "info" | "warning" | "error"> = { full: "success", diagonal: "info", mixed: "warning", incomplete: "warning", none: "error", untested: "error" };
 
 /** The shape the server read for a node pair; a run stored by an older server has none. */
 function shapeOf(pair: NetworkTestPair): CardShape {
   return pair.card_shape ?? "untested";
 }
 
-const knownCodes = new Set(["offline", "deleted", "no_address", "no_hca", "unreachable", "no_card", "tool_failed", "no_peer_rail", "rpc_failed"]);
+const knownCodes = new Set(["offline", "deleted", "no_address", "no_hca", "unreachable", "no_card", "tool_failed", "no_peer_rail", "no_direct_link", "rpc_failed"]);
 
 function cardFailure(t: T, f: { code?: string; side?: string; error?: string }, node?: string) {
   return failureText(t, "test.card.error", knownCodes, f, node);
@@ -58,7 +58,7 @@ export default function CardTestResult({ run }: { run: NetworkTestRun }) {
           : run.pattern === "ring"
             ? <ShapeList run={run} onOpen={setOpen} />
             : <ShapeOverview run={run} onOpen={setOpen} />}
-        {run.pairs.length > 1 && <ShapeLegend matrix={matrix} />}
+        {run.pairs.length > 1 && <ShapeLegend matrix={matrix} incomplete={run.pairs.some((p) => p.card_shape === "incomplete")} />}
         <p className="mt-2 text-label text-fg-muted">{t("test.card.measuredAt")}</p>
       </div>
       {open && (
@@ -74,7 +74,7 @@ export default function CardTestResult({ run }: { run: NetworkTestRun }) {
 function shapeLabel(t: T, matrix: boolean, pair: NetworkTestPair) {
   const shape = shapeOf(pair);
   const label = t(`test.card.shape.${matrix ? "matrix" : "ping"}.${shape}`);
-  return shape === "mixed" ? `${label} ${pair.rail_passed_count ?? 0}/${pair.rail_count ?? 0}` : label;
+  return shape === "mixed" || shape === "incomplete" ? `${label} ${pair.rail_passed_count ?? 0}/${pair.rail_count ?? 0}` : label;
 }
 
 function ShapeTag({ run, pair, onOpen }: { run: NetworkTestRun; pair: NetworkTestPair; onOpen: () => void }) {
@@ -98,9 +98,10 @@ function ShapeTag({ run, pair, onOpen }: { run: NetworkTestRun; pair: NetworkTes
   );
 }
 
-function ShapeLegend({ matrix }: { matrix: boolean }) {
+function ShapeLegend({ matrix, incomplete }: { matrix: boolean; incomplete: boolean }) {
   const { t } = useTranslation("networks");
   const shapes: CardShape[] = matrix ? ["full", "diagonal", "mixed", "none"] : ["full", "mixed", "none"];
+  if (incomplete) shapes.push("incomplete");
   return (
     <Space size={4} wrap style={{ marginTop: 12 }}>
       {shapes.map((shape) => <Tag key={shape} color={shapeColor[shape]}>{t(`test.card.shape.${matrix ? "matrix" : "ping"}.${shape}`)}</Tag>)}
@@ -177,12 +178,14 @@ function CardPairView({ run, pair }: { run: NetworkTestRun; pair: NetworkTestPai
 function CardCell({ pair, rail }: { pair: NetworkTestPair; rail?: NetworkTestRail }) {
   const { t } = useTranslation("networks");
   if (!rail) return <Typography.Text type="secondary">—</Typography.Text>;
+  const skipped = rail.code === "no_direct_link";
   const ok = cardOK(rail);
   const text = ok ? t("test.card.rtt", { value: (rail.rtt_ms ?? 0).toFixed(2) }) : cardFailure(t, rail, pairNode(pair, rail.side));
-  const label = `${rail.rail} → ${rail.target_rail}: ${ok ? t("test.reachable") : t("test.card.unreachable")}`;
+  const outcome = skipped ? t("test.card.shape.matrix.untested") : ok ? t("test.reachable") : t("test.card.unreachable");
+  const label = `${rail.rail} → ${rail.target_rail}: ${outcome}`;
   return (
-    <Tooltip trigger={["hover", "focus"]} title={`${rail.source_ip ?? ""} → ${rail.target_ip ?? ""} · ${text}`}>
-      <Tag tabIndex={0} color={ok ? "green" : "default"} aria-label={label} style={{ marginInlineEnd: 0 }}>{ok ? "✓" : "✗"}</Tag>
+    <Tooltip trigger={["hover", "focus"]} title={rail.source_ip || rail.target_ip ? `${rail.source_ip ?? ""} → ${rail.target_ip ?? ""} · ${text}` : text}>
+      <Tag tabIndex={0} color={ok ? "green" : "default"} aria-label={label} style={{ marginInlineEnd: 0 }}>{skipped ? outcome : ok ? "✓" : "✗"}</Tag>
     </Tooltip>
   );
 }
@@ -219,9 +222,16 @@ function CardList({ pair }: { pair: NetworkTestPair }) {
         {
           title: t("test.result"),
           key: "result",
-          render: (_, r) => (cardOK(r)
-            ? <Tag color="green">{t("test.card.rtt", { value: (r.rtt_ms ?? 0).toFixed(2) })}</Tag>
-            : <Space size={4} wrap><Tag color="red">{t("test.card.unreachable")}</Tag><Typography.Text>{cardFailure(t, r, pairNode(pair, r.side))}</Typography.Text></Space>),
+          render: (_, r) => {
+            if (cardOK(r)) return <Tag color="green">{t("test.card.rtt", { value: (r.rtt_ms ?? 0).toFixed(2) })}</Tag>;
+            const skipped = r.code === "no_direct_link";
+            return (
+              <Space size={4} wrap>
+                <Tag color={skipped ? "default" : "red"}>{skipped ? t("test.card.shape.ping.untested") : t("test.card.unreachable")}</Tag>
+                <Typography.Text>{cardFailure(t, r, pairNode(pair, r.side))}</Typography.Text>
+              </Space>
+            );
+          },
         },
       ]}
     />

@@ -400,6 +400,7 @@
         "matrix": {
           "full": "All cards",
           "diagonal": "Same-named only",
+          "incomplete": "Partly tested",
           "mixed": "Partly reachable",
           "none": "None",
           "untested": "Not tested"
@@ -407,6 +408,7 @@
         "ping": {
           "full": "All same-named",
           "diagonal": "All same-named",
+          "incomplete": "Partly tested",
           "mixed": "Partly reachable",
           "none": "None",
           "untested": "Not tested"
@@ -416,6 +418,7 @@
         "matrix": {
           "full": "Every card reaches every card: any combination of cards can be used.",
           "diagonal": "Cards reach their namesake only: a deployment must pick the same card numbers on both ends.",
+          "incomplete": "Some card pairs had no matching direct endpoints. The counts include only the pairs tested.",
           "mixed": "The wiring is irregular: open each node pair to see which cards reach which, and pick cards accordingly.",
           "none": "No pair of cards is reachable: check the links and addresses of the accelerator ports.",
           "untested": "No pair of cards was tested: see the reason on each node pair below."
@@ -423,6 +426,7 @@
         "ping": {
           "full": "All same-named cards reach each other.",
           "diagonal": "All same-named cards reach each other.",
+          "incomplete": "Some card pairs had no matching direct endpoints. The counts include only the pairs tested.",
           "mixed": "Some same-named cards do not reach each other: open each node pair to see which.",
           "none": "No same-named cards reach each other: check the links and addresses of the accelerator ports, or run a full card matrix to see whether they are cross-wired.",
           "untested": "No pair of cards was tested: see the reason on each node pair below."
@@ -436,6 +440,7 @@
         "unreachable": "No answer within the time limit",
         "no_card": "{{node}} does not have this card: {{detail}}",
         "tool_failed": "hccn_tool failed on {{node}}: {{detail}}",
+        "no_direct_link": "No matching direct endpoints were found in the two node inventories.",
         "no_peer_rail": "This card of {{node}} has no namesake on the other node",
         "rpc_failed": "The agent call on {{node}} failed: {{detail}}"
       },

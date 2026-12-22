@@ -102,7 +102,7 @@ For a 1DMESH fabric within one SuperPod, check that `hccn_tool -g -dev_info -i <
 
 Create an **Accelerator UB** network with the **Compute** role and attach both nodes in the same domain. The host handshake can still use the management address. Seeing UB in a single node's topology does not attach a multi-host network. Each participating agent must report UB endpoints.
 
-Cross-host preflight checks that the ports for each card pair match at both ends of the topology. If all P/D ranks on a node have pinned cards, preflight checks only those cards. Otherwise it checks all candidate cards on that node attached to the network. If an endpoint is missing or ports disagree, inspect the reported cards and topology on both hosts. When you pin network cards, use those cards for deployment. Matching topology alone cannot establish collective or KV transfer success. Transfers also depend on the container's communication libraries and endpoint configuration.
+Cross-host preflight checks that the ports for each card pair match at both ends of the topology. P/D preflight first verifies that every pinned card belongs to the selected network. If any rank on that node uses automatic placement, it checks links for all candidate cards. Otherwise it checks links only for pinned cards. If an endpoint is missing or ports disagree, inspect the reported cards and topology on both hosts. When you pin network cards, use those cards for deployment. Matching topology alone cannot establish collective or KV transfer success. Transfers also depend on the container's communication libraries and endpoint configuration.
 
 ### Attach to Nodes or Labels
 
@@ -249,6 +249,8 @@ reachability. UB probes use `hccn_tool -t -ub_ping` with the two facing EIDs. Th
 each pair of nodes is tested only once: N×(N−1)÷2 pairs for All pairs and N
 pairs for Ring.
 
+UB tests probe only card pairs with matching direct endpoints. Pairs without a match appear as “Not tested” and do not count toward the probe total. Empty rounds are skipped.
+
 Tests stagger nodes and cards across rounds, with each card sending only one ping at a time. An unreachable probe waits up to 3 seconds per round. Estimated duration is based on the number of rounds, not the sum of all individual probes. Use the following table to choose the scope:
 
 | 24 nodes × 8 cards | Probes | Rounds | Maximum duration |
@@ -288,11 +290,12 @@ The full card matrix helps you decide which cards to select for deployment. When
 |---|---|---|
 | All cards | Every card pair is reachable | Any combination of card numbers can be used |
 | Same-named only | Only cards with matching numbers are reachable (direct wiring by card number, or separate planes by card number) | Select the same card numbers at both ends |
-| Partly reachable | Any other case | Wiring is irregular; select cards based on each node pair's results |
+| Partly tested | Some UB card pairs lacked matching endpoints and others were tested | Check both inventories and the measured results |
+| Partly reachable | Only some pairs answered, without a same-name pattern | Wiring is irregular; select cards based on each node pair's results |
 | None | No card pair is reachable | Check accelerator port links and addresses |
-| Not tested | A node is offline, has no cards, or has no matching card numbers to test | Check the reason for that node pair |
+| Not tested | A node is offline, has no cards, has no matching card numbers, or has no matching UB endpoints | Check the reason for that node pair |
 
-Node-pair status is determined by shape: All cards and Same-named only both support deployment and count as **Passed**; Partly reachable counts as **Partial**; None and Not tested count as **Failed**.
+Node-pair status is determined by shape: All cards and Same-named only both support deployment and count as **Passed**; Partly reachable and Partly tested count as **Partial**; None and Not tested count as **Failed**.
 
 If most node pairs have the same shape, the results give the corresponding conclusion and identify pairs that differ to help locate wiring or configuration problems. In the node-pair overview, All pairs shows a node × node table, and Ring shows a list; each cell displays that pair's shape.
 
@@ -310,7 +313,7 @@ Click or press Enter to open a node pair: the full card matrix shows a source-ca
 
 <!-- translation-source-sha256: 0fb560905054db1c05783b855f3deccc5bbc6f01dde86d695b7f4cb8d682a258 ### Accelerator HCCS Networks: A3/910C LingQu Fabric -->
 
-<!-- translation-source-sha256: 5a9a0b5db5fab04ef6390605658ff02d9110f0c0f873895ec94ccaae29259a81 ### Direct Accelerator UB networks -->
+<!-- translation-source-sha256: 05b8371985930c6285a55e487018543241ea477ff15d2db9e8b5ec54e0017b9a ### Direct Accelerator UB networks -->
 
 <!-- translation-source-sha256: f68edbf2f301185dff62c96d90f43e534330ed9a2d512db6135bc599392ac7b8 ### Attach to Nodes or Labels -->
 
@@ -326,10 +329,10 @@ Click or press Enter to open a node pair: the full card matrix shows a source-ca
 
 <!-- translation-source-sha256: 2fc0ec62b4c6a3be0ed677ccb932ec77b792f2a7acd690bd1242bee457a2641f ### Prepare TCP or Host RDMA Tests -->
 
-<!-- translation-source-sha256: f43a789f912688cba07d42ac8b8da8b1a99b17aa21d12961656be65e04396032 ### Prepare Accelerator RDMA Tests -->
+<!-- translation-source-sha256: 85775a5c962731b7b8dacfce1dea5e1055cb2754f7ee9a859bdb4405a2ecf23c ### Prepare Accelerator RDMA Tests -->
 
 <!-- translation-source-sha256: 6e819baf37cc033ab44953d750e83cbb810249809470476402dae3eb094ec5b1 ### Start a Test -->
 
 <!-- translation-source-sha256: e3d1fe28d0b35e820330c39f628e2dc6ace0adcb28a2ea1c6383e929acf5e5dd ### View TCP and RDMA Bandwidth Results -->
 
-<!-- translation-source-sha256: afcd2fda5c505c0e13a02d0e06059aa97cf7e801f8a1a2033e0e31635766d6a4 ### View Accelerator Card Reachability Results -->
+<!-- translation-source-sha256: 554230ad77632761c7f10dd7ebbacaf96614f63dac2d68839cff881a8f084692 ### View Accelerator Card Reachability Results -->

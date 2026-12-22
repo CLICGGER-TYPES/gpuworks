@@ -121,3 +121,30 @@ func TestUBPDEvaluationAndCreate(t *testing.T) {
 		t.Fatalf("link down: %v", errs)
 	}
 }
+
+func TestUBNetworkProbeCounts(t *testing.T) {
+	const skipped = `{"rail":"npu0","target_rail":"npu0","code":"no_direct_link"}`
+	const measured = `{"rail":"npu0","target_rail":"npu1","reachable":true}`
+	for _, tc := range []struct {
+		rails, shape, status string
+		count                int
+	}{
+		{skipped, "untested", "failed", 0},
+		{skipped + "," + measured, "incomplete", "partial", 1},
+		{measured, "full", "passed", 1},
+	} {
+		run := &store.NetworkTestRun{Kind: "card_matrix", Status: store.NetworkTestDone,
+			Pairs: `[{"source_uuid":"a","target_uuid":"b","reachable":true,"rails":[` + tc.rails + `]}]`}
+		got := networkTestDTO(run, nil)
+		if got.CardShape != tc.shape || got.RailCount != tc.count || got.RailPassedCount != tc.count || len(got.Pairs) != 1 {
+			t.Fatalf("wrong run summary: %+v", got)
+		}
+		pair := got.Pairs[0]
+		if pair.Status != tc.status || pair.CardShape != tc.shape || pair.RailCount != tc.count || pair.RailPassedCount != tc.count {
+			t.Fatalf("wrong pair summary: %+v", pair)
+		}
+		if tc.shape != "full" && (pair.Rails[0].Code != "no_direct_link" || pair.Rails[0].Side != "" || pair.Rails[0].Passed) {
+			t.Fatalf("lost skipped card pair: %+v", pair.Rails)
+		}
+	}
+}
