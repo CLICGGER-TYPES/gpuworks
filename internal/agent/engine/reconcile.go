@@ -570,7 +570,7 @@ func (e *Engine) startOrAdoptEpoch(ctx context.Context, spec proto.InstanceDesir
 runFinished:
 	id, err := runResult.id, runResult.err
 	if err != nil {
-		e.failAfterContainer(ctx, spec, proto.RuntimeFailure{Code: proto.ErrorContainerRunFailed, Phase: proto.PhaseContainerLaunch, Detail: err.Error()}, "run failed: "+err.Error())
+		e.failRun(ctx, spec, err)
 		return
 	}
 	e.collectAndPublishRuntimeObservation(ctx, spec, id, id, epoch)

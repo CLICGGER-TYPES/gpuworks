@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/agent/logline"
+	"gpuworks.ai/gpuworks/internal/agent/runtime"
 	"gpuworks.ai/gpuworks/internal/logtext"
 	"gpuworks.ai/gpuworks/internal/proto"
 )
@@ -105,7 +107,7 @@ func TestRemovalForgetsTheValuesButNotForAnOpenReader(t *testing.T) {
 	n, _ := newFollowTestNode(t, d)
 	tellLaunch(n, hfSecret)
 	open := newInstanceMask(n.engine, maskedInstance)
-	open.renew()
+	open.renew(t.Context())
 	n.engine.ApplyUpdate(t.Context(), nil, []string{maskedInstance})
 	deadline := time.Now().Add(3 * time.Second)
 	for n.engine.LogMask(maskedInstance) != nil {
@@ -114,7 +116,7 @@ func TestRemovalForgetsTheValuesButNotForAnOpenReader(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	open.renew()
+	open.renew(t.Context())
 	if got := open.line("with " + hfSecret).masked; got != "with <redacted>" {
 		t.Fatalf("a line read after the removal: %q", got)
 	}
@@ -126,7 +128,7 @@ func TestRemovalForgetsTheValuesButNotForAnOpenReader(t *testing.T) {
 func TestAnUnknownInstanceIsMaskedByPatternUntilItsLaunchArrives(t *testing.T) {
 	n, _ := newDrainTestNode(t, &drainTestDriver{})
 	mask := newInstanceMask(n.engine, maskedInstance)
-	mask.renew()
+	mask.renew(t.Context())
 	if got := mask.line("env HF_TOKEN=" + hfSecret).masked; got != "env HF_TOKEN=<redacted>" {
 		t.Fatalf("unknown launch: %q", got)
 	}
@@ -171,5 +173,67 @@ func TestAValueSplitAcrossChunksIsMasked(t *testing.T) {
 	got := read(strings.NewReader(pad + hfSecret + " end\nnext\n"))
 	if !slices.Equal(got, []string{pad, "<redacted> end", "next"}) {
 		t.Fatalf("a line broken at MaxLine: %d pieces, the last %q", len(got), got[max(0, len(got)-2):])
+	}
+}
+
+type inspectedLogDriver struct {
+	drainTestDriver
+	inspectErr error
+}
+
+func (d *inspectedLogDriver) InspectWorkload(context.Context, string) (runtime.WorkloadInspection, error) {
+	if d.inspectErr != nil {
+		return runtime.WorkloadInspection{}, d.inspectErr
+	}
+	return runtime.WorkloadInspection{
+		Env:  map[string]string{"HF_TOKEN": "container-value-1"},
+		Path: "/bin/sh", Args: []string{"-c", "set -a\nexec vllm serve /model --api-key container-value-2"},
+	}, nil
+}
+
+// After an agent restart the server does not send a failed instance again,
+// and its container may still be there: the values come from the container.
+func TestAnInstanceTheServerDoesNotSendIsMaskedByItsContainer(t *testing.T) {
+	const output = "with container-value-1 and container-value-2, env OTHER_TOKEN=short\n"
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"inspected":           {nil, "with <redacted> and <redacted>, env OTHER_TOKEN=<redacted>\n"},
+		"runtime cannot tell": {errors.New("inspect timed out"), "with container-value-1 and container-value-2, env OTHER_TOKEN=<redacted>\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			driver := &inspectedLogDriver{drainTestDriver: drainTestDriver{final: output}, inspectErr: tc.err}
+			n := newNodeRuntime(slog.New(slog.NewTextHandler(io.Discard, nil)), driver, t.TempDir()+"/models", "", metricsOnlyProber{}, nil)
+			var out strings.Builder
+			if err := n.StreamLogs(t.Context(), maskedInstance, false, &out); err != nil || out.String() != tc.want {
+				t.Fatalf("read %q (%v), want %q", out.String(), err, tc.want)
+			}
+		})
+	}
+}
+
+// docker stores a line over 16 KiB as several records with one time, and
+// `docker logs --timestamps` writes it in front of each.
+func TestAValueAcrossTwoDockerRecordsIsMasked(t *testing.T) {
+	n, _ := newDrainTestNode(t, &drainTestDriver{})
+	tellLaunch(n, hfSecret)
+	const stamp = "2026-12-22T10:00:00.123456789Z "
+	pad := strings.Repeat("x", dockerRecord-2)
+	read := func(text string) []string {
+		c := &collected{}
+		f := &logFollow{mask: newInstanceMask(n.engine, maskedInstance), state: &logFollowState{}, deliver: c.deliver}
+		if err := f.read(t.Context(), io.NopCloser(strings.NewReader(text)), true); err != nil {
+			t.Fatal(err)
+		}
+		return c.get()
+	}
+	got := read(stamp + pad + hfSecret[:2] + stamp + hfSecret[2:] + " end\n" + stamp + "next\n")
+	if !slices.Equal(got, []string{pad + "<redacted> end", "next"}) {
+		t.Fatalf("%d lines, the first ends %q", len(got), got[0][max(0, len(got[0])-80):])
+	}
+	// In a line of one record the same text is the container's.
+	if got := read(stamp + "at " + stamp + "it began\n"); !slices.Equal(got, []string{"at " + stamp + "it began"}) {
+		t.Fatalf("a short line: %q", got)
 	}
 }

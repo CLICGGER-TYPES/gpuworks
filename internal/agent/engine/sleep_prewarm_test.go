@@ -190,7 +190,7 @@ func TestPrewarmStatusSurvivesStalledResponseBody(t *testing.T) {
 	defer cancel()
 	url := server.URL + "/sleep?level=1"
 	start := time.Now()
-	err := postVLLM(ctx, url, nil, true)
+	err := postVLLM(ctx, url, nil, &LogMask{})
 	elapsed := time.Since(start)
 	var status *engineStatusError
 	if !errors.As(err, &status) || status.Error() != url+": http 500" {

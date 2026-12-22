@@ -89,7 +89,7 @@ func (e *Engine) probeAndReportStartup(ctx context.Context, spec proto.InstanceD
 			lastResult = fmt.Sprintf("HTTP %d", resp.StatusCode)
 			readiness, decodeErr := readEngineReadiness(resp)
 			if spec.Engine == engines.Callable && decodeErr == nil {
-				if failure, message := callableStartupFailure(resp, readiness); message != "" {
+				if failure, message := callableStartupFailure(resp, readiness, e.outputMask(spec)); message != "" {
 					if ctx.Err() == nil {
 						e.failAfterContainer(ctx, spec, failure, message)
 					}

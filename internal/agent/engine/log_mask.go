@@ -1,9 +1,12 @@
 package engine
 
 import (
+	"context"
 	"slices"
 	"sync/atomic"
+	"time"
 
+	"gpuworks.ai/gpuworks/internal/agent/runtime"
 	"gpuworks.ai/gpuworks/internal/commandlog"
 	"gpuworks.ai/gpuworks/internal/proto"
 )
@@ -25,8 +28,10 @@ func newLogMask(spec proto.InstanceDesiredState) *LogMask {
 	return m
 }
 
-func (m *LogMask) add(spec proto.InstanceDesiredState) {
-	merged := append(slices.Clone(m.values), launchSecrets(spec)...)
+func (m *LogMask) add(spec proto.InstanceDesiredState) { m.addValues(launchSecrets(spec)) }
+
+func (m *LogMask) addValues(values []string) {
+	merged := append(slices.Clone(m.values), values...)
 	slices.Sort(merged)
 	merged = slices.Compact(merged)
 	if len(merged) == len(m.values) {
@@ -41,6 +46,10 @@ func (m *LogMask) Line(line string) string { return m.masker.Load().Line(line) }
 
 // Values masks the launch's values in text of any number of lines.
 func (m *LogMask) Values(text string) string { return m.masker.Load().Values(text) }
+
+// Text masks a message of the instance or its runtime that a failure reason
+// quotes: the launch's values, and what commandlog.Redact recognises.
+func (m *LogMask) Text(text string) string { return commandlog.Redact(m.Values(text)) }
 
 // HoldBack is commandlog.Masker.HoldBack.
 func (m *LogMask) HoldBack(chunk []byte) int { return m.masker.Load().HoldBack(chunk) }
@@ -65,6 +74,32 @@ func (e *Engine) LogMask(uuid string) *LogMask {
 		return r.logMask
 	}
 	return nil
+}
+
+// containerMaskTimeout bounds the inspection ContainerLogMask makes.
+const containerMaskTimeout = 5 * time.Second
+
+// ContainerLogMask is a mask of the values uuid's container was created with,
+// as its runtime reports them, for an instance whose launch the server has not
+// sent: before the first state sync, or a failed or stopped instance, which
+// the server leaves out of it. It is not kept; nil when the runtime cannot
+// tell.
+func (e *Engine) ContainerLogMask(ctx context.Context, uuid string) *LogMask {
+	inspector, ok := e.Driver().(runtime.WorkloadInspector)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, containerMaskTimeout)
+	defer cancel()
+	container, err := inspector.InspectWorkload(ctx, e.ContainerNameFor(uuid))
+	if err != nil {
+		return nil
+	}
+	m := &LogMask{}
+	m.addValues(commandlog.SecretValues(container.Env, nil,
+		append(slices.Clone(container.Entrypoint), container.Cmd...),
+		append([]string{container.Path}, container.Args...)))
+	return m
 }
 
 // outputMask is LogMask for a caller that holds the launch itself.

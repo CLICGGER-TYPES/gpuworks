@@ -27,6 +27,15 @@ const (
 	// maxStampLen bounds the runtime's time in front of a stamped line
 	// (RFC 3339 with nanoseconds and a zone offset is 35 bytes).
 	maxStampLen = 40
+	// dockerRecord is the longest line docker's log drivers store as one
+	// record. A longer line is several, all with the time of the first, and
+	// `docker logs --timestamps` writes that time in front of each: inside
+	// the line, and inside a secret that lies across two records.
+	dockerRecord = 16 * 1024
+	// fullStampLen is the length of docker's time with the blank after it.
+	// It always has nine fractional digits, so the same time within a line is
+	// a record's and not something the container printed.
+	fullStampLen = len("2006-01-02T15:04:05.000000000Z ")
 )
 
 // logPosition is how far a follow has delivered a container's log, by the
@@ -91,6 +100,8 @@ type logScanner struct {
 	stamped bool
 	atStart bool
 	at      time.Time
+	stamp   []byte // the time as it stands in front of the line, with its blank
+	length  int    // how much of the line was yielded or discarded so far
 	// holdBack, when set, is asked at a break inside a line how many of the
 	// last bytes belong to the next piece (instanceMask.holdBack).
 	holdBack func(piece []byte) int
@@ -111,11 +122,13 @@ func (s *logScanner) At() time.Time { return s.at }
 func (s *logScanner) split(data []byte, atEOF bool) (int, []byte, error) {
 	skip := 0
 	if s.stamped && s.atStart && len(data) > 0 {
+		s.stamp, s.length = s.stamp[:0], 0
 		head := data[:min(len(data), maxStampLen+1)]
 		if i := bytes.IndexByte(head, ' '); i >= 0 {
 			if at, err := time.Parse(time.RFC3339Nano, string(data[:i])); err == nil {
 				s.at, s.atStart = at, false
 				skip = i + 1
+				s.stamp = append(s.stamp, data[:skip]...)
 			}
 		} else if !atEOF && len(data) <= maxStampLen && bytes.IndexByte(data, '\n') < 0 {
 			return 0, nil, nil // the time may not have arrived whole
@@ -133,6 +146,10 @@ func (s *logScanner) split(data []byte, atEOF bool) (int, []byte, error) {
 	if s.holdBack != nil && advance > 0 && advance == len(token) && !(atEOF && advance == len(rest)) {
 		advance -= s.holdBack(token)
 		token = token[:advance]
+	}
+	s.length += advance
+	if s.length > dockerRecord && len(s.stamp) == fullStampLen && bytes.Contains(token, s.stamp) {
+		token = bytes.ReplaceAll(token, s.stamp, nil)
 	}
 	if advance > 0 && (rest[advance-1] == '\n' || atEOF && advance == len(rest)) {
 		s.atStart = true
@@ -279,7 +296,7 @@ func (f *logFollow) quickEndAfter() time.Duration {
 // open opens the next reader: the last tail lines first, then, on a runtime
 // that stamps its lines, from the position on.
 func (f *logFollow) open(ctx context.Context, stamped runtime.StampedLogReader) (io.ReadCloser, error) {
-	f.mask.renew()
+	f.mask.renew(ctx)
 	switch {
 	case stamped == nil:
 		return f.driver.Logs(ctx, f.container, true, f.tail)
@@ -352,7 +369,7 @@ func (f *logFollow) read(ctx context.Context, rc io.ReadCloser, stamped bool) er
 // (its last max lines), for a container no follower is reading. A runtime
 // that does not stamp its lines, or a zero pos, gives the last max lines.
 func readLogFrom(ctx context.Context, driver runtime.Driver, container string, mask *instanceMask, pos logPosition, max int) ([]containerLine, error) {
-	mask.renew()
+	mask.renew(ctx)
 	stamped, ok := driver.(runtime.StampedLogReader)
 	var rc io.ReadCloser
 	var err error

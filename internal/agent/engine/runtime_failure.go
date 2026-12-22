@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 
@@ -85,4 +86,11 @@ func (e *Engine) failLaunch(spec proto.InstanceDesiredState, err error, code, ph
 // manufactures a running state or a direct address.
 func (e *Engine) reportInjectionFailure(spec proto.InstanceDesiredState, err error) {
 	e.failLaunch(spec, err, proto.ErrorAcceleratorInjectionUnavailable, proto.PhaseContainerPrepare, err.Error())
+}
+
+// failRun fails a launch whose container the runtime could not create or
+// start. The runtime quotes the command it was given, so the text is masked.
+func (e *Engine) failRun(ctx context.Context, spec proto.InstanceDesiredState, err error) {
+	reason := e.outputMask(spec).Text(err.Error())
+	e.failAfterContainer(ctx, spec, proto.RuntimeFailure{Code: proto.ErrorContainerRunFailed, Phase: proto.PhaseContainerLaunch, Detail: reason}, "run failed: "+reason)
 }
