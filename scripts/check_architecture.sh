@@ -1428,12 +1428,56 @@ fi
 # Hard rules, never budgets: a violation here is an inverted layer, not debt.
 echo "dependency direction:"
 
+# list_imports prints "<import path>\t<space separated imports>" for every
+# package with a non-test Go file in the build the go flags in "$@" select.
+list_imports() {
+  go list -e "$@" -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}	{{join .Imports " "}}{{end}}' ./... 2>/dev/null
+}
+
+# The rules below read one table: the default build, then the build with the
+# cluster engine, whose files carry linux && dqlite and which the default
+# build never sees. A package in both has two lines and its imports are the
+# union.
+if ! import_table=$(list_imports); then
+  echo "  FAIL: go list ./... failed, so the import rules checked nothing" >&2
+  failures=$((failures + 1))
+fi
+if ! tagged_import_table=$(export GOOS=linux CGO_ENABLED=0; list_imports -tags 'dqlite,nosqlite3'); then
+  echo "  FAIL: go list -tags dqlite,nosqlite3 ./... failed, so the import rules did not read the files behind linux && dqlite" >&2
+  failures=$((failures + 1))
+fi
+import_table="$import_table
+$tagged_import_table"
+
+# import_rows prints the table's lines for ./<dir>, or for every package at or
+# under it when the argument ends in /... .
+import_rows() {
+  printf '%s\n' "$import_table" | awk -F'\t' -v arg="${1#./}" '
+    BEGIN { tree = sub(/\/\.\.\.$/, "", arg); want = "gpuworks.ai/gpuworks/" arg }
+    $1 == want || (tree && index($1, want "/") == 1)'
+}
+
+# pkg_imports prints the direct imports of one package, one per line.
 pkg_imports() {
-  go list -e -f '{{join .Imports "\n"}}' "$1" 2>/dev/null || true
+  import_rows "$1" | awk -F'\t' '{n = split($2, imports, " "); for (i = 1; i <= n; i++) print imports[i]}' | sort -u
+}
+
+# guarded fails the rule <label> when the package or tree it guards has no
+# non-test Go file: a rule on a package that moved would find no import and
+# pass. An empty import list is not the test, since a leaf may import nothing.
+guarded() {
+  # guarded <package or tree> <label>
+  if [ -n "$(import_rows "$1")" ]; then
+    return 0
+  fi
+  echo "  FAIL: $2: no non-test Go file in $1 (moved, removed or broken); move the rule with the package" >&2
+  failures=$((failures + 1))
+  return 1
 }
 
 forbid_import() {
-  # forbid_import <package pattern> <forbidden import substring> <label>
+  # forbid_import <package> <forbidden import substring> <label>
+  guarded "$1" "$3" || return 0
   hit=$(pkg_imports "$1" | grep -F "$2" || true)
   if [ -n "$hit" ]; then
     echo "  FAIL: $3" >&2
@@ -1462,6 +1506,7 @@ leaf_is_waived() {
 }
 
 for leaf in inferenceapi messages placement acquisition chipmatch partitioncap netplan pdmode kvbackend nodelabel uxrecord uxstore tracecontext traceexport usagereport yieldpolicy lifecycle metering; do
+  guarded "./internal/server/$leaf" "leaf package $leaf does not import store" || continue
   if pkg_imports "./internal/server/$leaf" | grep -qF 'gpuworks/internal/server/store'; then
     if leaf_is_waived "$leaf"; then
       echo "  WAIVED: leaf package $leaf still imports store (planned removal)"
@@ -1527,7 +1572,9 @@ forbid_import ./internal/server/store \
   'gpuworks/internal/server/network' \
   'store does not import network'
 netplan_deps=$(pkg_imports ./internal/server/netplan | grep 'gpuworks/' | grep -vx 'gpuworks.ai/gpuworks/internal/proto' || true)
-if [ -n "$netplan_deps" ]; then
+if ! guarded ./internal/server/netplan "netplan depends only on proto"; then
+  :
+elif [ -n "$netplan_deps" ]; then
   echo "  FAIL: netplan depends only on proto" >&2
   echo "$netplan_deps" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1566,7 +1613,9 @@ else
 fi
 # Site rule grammar is a pure leaf beside pullref: store and planning share it.
 sourceurl_deps=$(pkg_imports ./internal/server/sourceurl | grep 'gpuworks/' || true)
-if [ -n "$sourceurl_deps" ]; then
+if ! guarded ./internal/server/sourceurl "sourceurl imports nothing from this repository"; then
+  :
+elif [ -n "$sourceurl_deps" ]; then
   echo "  FAIL: sourceurl imports nothing from this repository" >&2
   echo "$sourceurl_deps" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1577,7 +1626,9 @@ fi
 # lifecycle and the registry prober stay outside it (the prober is reached
 # through modelfetch.Cooler).
 modelfetch_deps=$(pkg_imports ./internal/agent/modelfetch | grep -E 'gpuworks/internal/agent/(app|registryprobe)$' || true)
-if [ -n "$modelfetch_deps" ]; then
+if ! guarded ./internal/agent/modelfetch "modelfetch does not depend on agent/app or registryprobe"; then
+  :
+elif [ -n "$modelfetch_deps" ]; then
   echo "  FAIL: modelfetch does not depend on agent/app or registryprobe" >&2
   echo "$modelfetch_deps" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1587,12 +1638,40 @@ fi
 # The distribution client is shared by the install/upgrade CLI and the API;
 # selfinstall must not grow a dependency on the rest of the server through it.
 distribution_deps=$(pkg_imports ./internal/server/distribution | grep 'gpuworks/' || true)
-if [ -n "$distribution_deps" ]; then
+if ! guarded ./internal/server/distribution "distribution imports nothing from this repository"; then
+  :
+elif [ -n "$distribution_deps" ]; then
   echo "  FAIL: distribution imports nothing from this repository" >&2
   echo "$distribution_deps" | sed 's/^/    /' >&2
   failures=$((failures + 1))
 else
   echo "  ok: distribution imports nothing from this repository"
+fi
+# The install and upgrade CLI shares these two with the server, so neither may
+# bring the server in. installcred reads and writes one credentials file;
+# selfinstall takes the few server packages that are leaves themselves or
+# describe the installation.
+installcred_deps=$(pkg_imports ./internal/server/installcred | grep 'gpuworks/' \
+  | grep -vx 'gpuworks\.ai/gpuworks/internal/securefile' || true)
+if ! guarded ./internal/server/installcred "installcred depends only on securefile"; then
+  :
+elif [ -n "$installcred_deps" ]; then
+  echo "  FAIL: installcred depends only on securefile" >&2
+  echo "$installcred_deps" | sed 's/^/    /' >&2
+  failures=$((failures + 1))
+else
+  echo "  ok: installcred depends only on securefile"
+fi
+selfinstall_deps=$(pkg_imports ./internal/server/selfinstall | grep 'gpuworks/internal/server/' \
+  | grep -vxE 'gpuworks\.ai/gpuworks/internal/server/(auth|distribution|installcred|messages|nodeaddr|serverconfig)' || true)
+if ! guarded ./internal/server/selfinstall "selfinstall imports no server package but auth, distribution, installcred, messages, nodeaddr and serverconfig"; then
+  :
+elif [ -n "$selfinstall_deps" ]; then
+  echo "  FAIL: selfinstall imports no server package but auth, distribution, installcred, messages, nodeaddr and serverconfig" >&2
+  echo "$selfinstall_deps" | sed 's/^/    /' >&2
+  failures=$((failures + 1))
+else
+  echo "  ok: selfinstall imports no server package but auth, distribution, installcred, messages, nodeaddr and serverconfig"
 fi
 forbid_import ./internal/server/controller \
   'gpuworks/internal/server/api' \
@@ -1605,7 +1684,9 @@ forbid_import ./internal/server/controller \
 provider_driver_imports=$(pkg_imports ./internal/server/provider \
   | grep -F 'gpuworks/internal/server/provider/' \
   | grep -vx 'gpuworks.ai/gpuworks/internal/server/provider/testconn' || true)
-if [ -n "$provider_driver_imports" ]; then
+if ! guarded ./internal/server/provider "provider service does not import concrete drivers"; then
+  :
+elif [ -n "$provider_driver_imports" ]; then
   echo "  FAIL: provider service does not import concrete drivers" >&2
   echo "$provider_driver_imports" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1627,7 +1708,9 @@ forbid_import ./internal/server/controller \
 app_provider_deps=$(pkg_imports ./internal/server/app \
   | grep '^gpuworks.ai/gpuworks/internal/server/provider/' \
   | grep -vx 'gpuworks.ai/gpuworks/internal/server/provider/all' || true)
-if [ -n "$app_provider_deps" ]; then
+if ! guarded ./internal/server/app "app uses provider registration rather than concrete drivers"; then
+  :
+elif [ -n "$app_provider_deps" ]; then
   echo "  FAIL: app uses provider registration rather than concrete drivers" >&2
   echo "$app_provider_deps" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1639,7 +1722,8 @@ tree_forbids() {
   # tree_forbids <package tree> <forbidden import substring> <label>
   # Only the import list is matched, never the importing package's own path —
   # otherwise ./internal/proto trivially "matches" gpuworks/ via its own name.
-  hit=$(go list -e -f '{{.ImportPath}}	{{join .Imports " "}}' "$1" 2>/dev/null \
+  guarded "$1" "$3" || return 0
+  hit=$(import_rows "$1" \
     | awk -F'\t' -v needle="$2" 'index($2, needle) {print $1}' | sort -u)
   if [ -n "$hit" ]; then
     echo "  FAIL: $3" >&2
@@ -1655,10 +1739,12 @@ tree_forbids ./pkg/... 'gpuworks/internal' 'pkg does not import internal'
 # kvbackend is a pure data table (ADR 0069): its only in-repo imports are the
 # vendor, engine and PD role vocabularies it names. Rendering and gating live
 # in the engine adapter (internal/server/deploy).
-kvbackend_extra=$(go list -e -f '{{join .Imports "\n"}}' ./internal/server/kvbackend 2>/dev/null \
+kvbackend_extra=$(pkg_imports ./internal/server/kvbackend \
   | grep '^gpuworks\.ai/gpuworks/' \
   | grep -vxE 'gpuworks\.ai/gpuworks/internal/(accelerator|engines|server/pdmode)' || true)
-if [ -n "$kvbackend_extra" ]; then
+if ! guarded ./internal/server/kvbackend "kvbackend imports only accelerator, engines and pdmode"; then
+  :
+elif [ -n "$kvbackend_extra" ]; then
   echo "  FAIL: kvbackend imports only accelerator, engines and pdmode" >&2
   echo "$kvbackend_extra" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1670,6 +1756,8 @@ tree_forbids ./internal/proto 'gpuworks/' 'proto has no in-repo imports'
 tree_forbids ./internal/platformmetrics 'gpuworks/' 'platformmetrics has no in-repo imports (agent and server share it)'
 tree_forbids ./internal/launchd 'gpuworks/' 'launchd has no in-repo imports (agent and server share it)'
 tree_forbids ./internal/hwident 'gpuworks/' 'hwident has no in-repo imports (agent and server share it)'
+tree_forbids ./internal/engines 'gpuworks/' 'engines imports nothing from this repository (a leaf: the server and the agent share it)'
+tree_forbids ./internal/server/imagecatalog/pullref 'gpuworks/' 'pullref imports nothing from this repository (a leaf: store and imagecatalog share the pull order)'
 tree_forbids ./internal/agent/connbudget 'gpuworks/' 'connbudget imports nothing from this repository (a leaf: image pulls and model downloads share it)'
 tree_forbids ./internal/server/mcp 'gpuworks/' 'mcp speaks the protocol only: it knows neither callers nor tools'
 tree_forbids ./internal/agent/gpu/cardsmoke 'gpuworks/' 'cardsmoke schedules attempts and knows no vendor'

@@ -2186,7 +2186,10 @@ go run ./scripts/refusalwriters -tags dqlite ./internal/server/...
 ## 依赖方向检查
 
 `check_architecture.sh` 除预算外还执行计划 §5.3 的依赖方向检查。这些**不是预算**，
-是结构规则，违反即失败：
+是结构规则，违反即失败。直接 import 与目录树两类规则读同一张 import 表：默认构建，加上
+`-tags dqlite,nosqlite3` 的 linux 构建，两者取并集，所以 `linux && dqlite` 标签后的文件同样受约束
+（只在 darwin 等其他平台编译的文件不在表里，由评审看）。规则守护的包没有非测试 Go 文件时
+（改名、搬走或整包读不出来）算失败，不打印 `ok`：搬包时把规则一起搬。
 
 - 叶子包 `inferenceapi`、`messages`、`placement`、`acquisition`、`chipmatch`、`partitioncap`
   不得 import `internal/server/store`；
@@ -2202,7 +2205,12 @@ go run ./scripts/refusalwriters -tags dqlite ./internal/server/...
   免得 `selfinstall` 经由它依赖到 server 其余部分（ADR 0040）；
 - `internal/server/proxyproto`（PROXY protocol 的解析器、来源列表与监听器）不得 import 本仓库任何包：
   `serverconfig` 是叶子，要 import 它校验 `proxy_protocol_from`，它再依赖本仓库就会把 server 带进
-  `selfinstall`（ADR 0117）。
+  `selfinstall`（ADR 0117）；
+- `internal/engines`（server 与 agent 共用）与 `internal/server/imagecatalog/pullref`（拉取候选顺序，store 与
+  imagecatalog 共用）不得 import 本仓库任何包；
+- `internal/server/installcred` 在本仓库内只许 import `internal/securefile`；
+- `internal/server/selfinstall` 在 `internal/server/**` 里只许 import `auth`、`distribution`、`installcred`、
+  `messages`、`nodeaddr` 与 `serverconfig`。只看直接 import：这几个包自己再依赖别的 server 包，这条规则看不到。
 
 **公开线格式模块**：`pkg/extapi`（插件与 server 之间的线格式）是自带 `go.mod` 的嵌套模块，根目录的
 `go list ./...` 进不去，所以脚本的「public wire module」一节单独硬性检查（违反即失败，不是预算）：
