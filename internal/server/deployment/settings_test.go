@@ -19,8 +19,8 @@ var (
 
 // settingsFake is deployment 7 of tenant 3, the instances of every tenant
 // and what the store shares between tenants. It is both of the use cases'
-// interfaces: a read of the tenant's answers only tenant 3's rows, and what
-// it does not hold is answered as the store does, with store.ErrNotFound.
+// interfaces: a read of the tenant's answers only tenant 3's rows, and a row
+// it does not hold is store.ErrNotFound where the store reports that.
 // fail names the calls that fail; calls is every call after the lookup.
 type settingsFake struct {
 	dep     store.Deployment
@@ -96,14 +96,26 @@ func (f *settingsFake) SharingDeployments() ([]store.Deployment, error) {
 	return slices.Clone(f.sharing), nil
 }
 
+// write is a setter that does not report a missing deployment: like the
+// store's, it changes nothing and succeeds.
 func (f *settingsFake) write(id uint, set func(*store.Deployment)) error {
 	if err := f.step("write"); err != nil {
+		return err
+	}
+	if id == f.dep.ID {
+		set(&f.dep)
+	}
+	return nil
+}
+
+// writeFound is a setter that reports a missing deployment.
+func (f *settingsFake) writeFound(id uint, set func(*store.Deployment)) error {
+	if err := f.write(id, set); err != nil {
 		return err
 	}
 	if id != f.dep.ID {
 		return store.ErrNotFound
 	}
-	set(&f.dep)
 	return nil
 }
 
@@ -120,15 +132,15 @@ func (f *settingsFake) SetDeploymentTokenize(id uint, enabled bool) error {
 }
 
 func (f *settingsFake) SetDeploymentNodeReplaceAfter(id uint, afterSec int) error {
-	return f.write(id, func(d *store.Deployment) { d.NodeReplaceAfterSec = afterSec })
+	return f.writeFound(id, func(d *store.Deployment) { d.NodeReplaceAfterSec = afterSec })
 }
 
 func (f *settingsFake) SetDeploymentYieldPolicy(id uint, p yieldpolicy.Policy) error {
-	return f.write(id, func(d *store.Deployment) { d.SetPolicy(p) })
+	return f.writeFound(id, func(d *store.Deployment) { d.SetPolicy(p) })
 }
 
 func (f *settingsFake) SetDeploymentUnitsAuto(id uint, auto bool, placement string) error {
-	return f.write(id, func(d *store.Deployment) {
+	return f.writeFound(id, func(d *store.Deployment) {
 		d.UnitsAuto = auto
 		if placement != "" {
 			d.Placement = placement
@@ -287,7 +299,7 @@ func TestSettingsOfAMissingDeployment(t *testing.T) {
 }
 
 // A failure of a step is the server's own, a deployment deleted since the
-// lookup included, and ends the change there.
+// lookup included, where the store reports it, and ends the change there.
 func TestSettingStepFailures(t *testing.T) {
 	on := true
 	severalNodes := func(f *settingsFake) { f.dep.NNodes = 2 }
@@ -301,20 +313,25 @@ func TestSettingStepFailures(t *testing.T) {
 		change settingChange
 		fail   string
 		calls  []string
+		gone   bool // the store reports a deployment that is gone at this step
 	}{
-		{"routing", nil, routingChange("failover"), "write", []string{"write"}},
-		{"health check", nil, healthChange(true, 30), "write", []string{"model", "write"}},
-		{"tokenize", nil, tokenizeChange(&on), "write", []string{"write"}},
-		{"node replacement", nil, replacementChange(120), "write", []string{"write"}},
-		{"yield policy", nil, idle, "write", []string{"write"}},
-		{"its cards", onACard, idle, "instances", []string{"write", "instances"}},
-		{"who shares", onACard, idle, "sharing", []string{"write", "instances", "sharing"}},
-		{"their cards", onACard, idle, "neighbours", []string{"write", "instances", "sharing", "neighbours"}},
-		{"placement mode", severalNodes, modeChange("auto"), "write", []string{"write"}},
-		{"read after the placement mode", severalNodes, modeChange("auto"), "reread", []string{"write", "reread"}},
+		{"routing", nil, routingChange("failover"), "write", []string{"write"}, false},
+		{"health check", nil, healthChange(true, 30), "write", []string{"model", "write"}, false},
+		{"tokenize", nil, tokenizeChange(&on), "write", []string{"write"}, false},
+		{"node replacement", nil, replacementChange(120), "write", []string{"write"}, true},
+		{"yield policy", nil, idle, "write", []string{"write"}, true},
+		{"its cards", onACard, idle, "instances", []string{"write", "instances"}, false},
+		{"who shares", onACard, idle, "sharing", []string{"write", "instances", "sharing"}, false},
+		{"their cards", onACard, idle, "neighbours", []string{"write", "instances", "sharing", "neighbours"}, false},
+		{"placement mode", severalNodes, modeChange("auto"), "write", []string{"write"}, true},
+		{"read after the placement mode", severalNodes, modeChange("auto"), "reread", []string{"write", "reread"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, cause := range []error{errors.New("disk I/O error"), store.ErrNotFound} {
+			causes := []error{errors.New("disk I/O error")}
+			if tc.gone {
+				causes = append(causes, store.ErrNotFound)
+			}
+			for _, cause := range causes {
 				f := newSettingsFake()
 				if tc.edit != nil {
 					tc.edit(f)
