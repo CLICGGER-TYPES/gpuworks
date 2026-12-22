@@ -353,6 +353,124 @@ specs:
       mode: stream
   start_timeout_sec: 5400
   memlock_unlimited: true
+- name: fp4-flare-nvidia-rtx-pro-6000-tp4
+  display_name_zh_cn: RTX PRO 6000 · 4 卡 · Hyperflare · 投机解码
+  display_name_en: RTX PRO 6000 · 4 GPUs · Hyperflare · Speculative
+  scenario: latency
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:cuda13.2-flare0.7.5-r1
+  # Pulled in this order (ADR 0038): SWR first, reachable from the mainland
+  # without a proxy, then the image itself.
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.2-flare0.7.5-r1
+  weights:
+    quantization: fp4
+    sources:
+    - huggingface:
+        # The head of branch gb202 ("v3", core gb202-tp3+tp4-202612160309). The
+        # publisher squashes the branch history when it rewrites blobs, and a
+        # retired commit no longer resolves: re-pin to the new head after
+        # checking the file list.
+        repo_id: local-inference-lab/DeepSeek-V4.1-Flash-1214-FLARE
+        revision: 9248bf345088d0855741ce30da5bf848257ffff0
+  # The whole pinned commit (305 files): the signed core (model.safetensors),
+  # weight shards shared by its TP3 and TP4 deployments, the graphs of both, the
+  # 188.8 GiB Engram tables and publisher.json.
+  weight_bytes: 516890288639
+  # What the four ranks hold on the GPUs (Flare: "Allocate model memory.
+  # 300.8 GiB GPU", 2026-12-22); the Engram tables stay in host memory.
+  runtime_weight_bytes: 322981540659
+  gpus:
+    vendor: nvidia
+    cc: '>=12.0'
+    # RTX PRO 6000 Blackwell (Workstation / Max-Q / Server Edition). The core is
+    # sized for 96 GB cards; the 84 GB RTX 6000D is not matched.
+    name: (^|[^A-Za-z0-9])RTX[ _-]?PRO[ _-]?6000([^A-Za-z0-9]|$)
+  # Flare pins host buffers for transfers (the package's own docker run uses
+  # --ulimit memlock=-1:-1).
+  memlock_unlimited: true
+  start_timeout_sec: 1800
+  entrypoint:
+  - /usr/local/bin/flare
+  - run
+  # Flare checks the core's signatures on every start. The two "dangerously"
+  # flags are its unattended first-use approval: they accept exactly this
+  # publisher key (Local Inference Lab, Inc.) and namespace, and with them the
+  # model's MIT license; a core signed by any other key is refused.
+  # --bypass-performance-check: Flare refuses to start TP4 on PCIe hosts whose
+  # NVIDIA driver does not enable relaxed ordering and forced P2P
+  # (`flare doctor`). Such a host still serves, only slower (the README has both
+  # cases measured), and a rented machine rarely allows changing the driver.
+  # Without --gpus Flare takes the four GPUs the platform assigned.
+  args:
+  - ${GPUWORKS_MODEL_PATH}/model.safetensors
+  - --publisher-keys
+  - ${GPUWORKS_MODEL_PATH}/publisher.json
+  - --dangerously-approve-key
+  - 937c0143f6856d3ee8ad164f62e3d804bd825d7a8750d0accb9a5849f703a8c1
+  - --dangerously-accept-publisher
+  - local-inference-lab
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-model-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --bypass-performance-check
+  # The package's documented serving settings, written out.
+  - --max-concurrency
+  - '64'
+  - --mtp-draft-tokens
+  - '7'
+  - --mtp-adaptive-verification
+  - --mtp-max-verification-token-budget
+  - '256'
+  - --mtp-adaptive-verification-alpha
+  - '1.0'
+  - --scheduler-policy
+  - balanced
+  - --kv-cache-limit
+  - memory
+  # Engram tables (188.8 GiB) in host RAM, read once at start: faster than
+  # the disk tables and needs no io_uring. With the 64 GiB prefix cache the
+  # server uses about 260 GiB of host memory.
+  - --embedding-table-storage
+  - ram
+  - --prefix-cache-memory
+  - 64G
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          # The core is prepared for tensor parallel 4: one rank per GPU, one node.
+          if gpu.count != 4 or gpu.nnodes != 1:
+              return reject("this core runs on exactly 4 GPUs of one node")
+          # Each rank loads 75.7 GiB (weights, graphs, workspaces); the KV pool takes the rest.
+          if gpu.min_memory_gib < 90:
+              return reject("each GPU needs 96 GB (RTX PRO 6000 Blackwell)")
+          return accept(gpu_memory_mib_per_device=81920)
+  api:
+    # The core carries its tokenizer inside model.safetensors; benchmarks take
+    # the tokenizer from the model's own repository at the revision the recipe
+    # prepares from.
+    tokenizer_ref: hf://deepseek-ai/DeepSeek-V4.1-Flash-1214@8108c1f477ea07125394e8be834696f6f9b13cfe
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    # Helios' Prometheus text (helios/src/server/metrics.rs).
+    metrics:
+      map:
+        flare_active_requests: requests_running
+        flare_pending_requests: requests_waiting
+        flare_requests_completed_total: requests_success_total
+        flare_prefill_tokens_total: prompt_tokens_local_compute_total
+        flare_generated_tokens_total: generation_tokens_total
+        flare_total_kv_tokens: kv_capacity_tokens
+        flare_free_kv_tokens: kv_free_tokens
+        flare_verification_draft_tokens_total: spec_draft_tokens_total
+        flare_accepted_draft_tokens_total: spec_accepted_tokens_total
 # One DGX Spark (GB10, 128 GB unified memory) with ds4-dfm-rs (Rust host +
 # CUDA, b9a630f0) and the 1214 VQ GGUF: VQ-coded routed experts and Q4_K
 # non-experts (113.6 GB with the native MTP head) resident, the official
