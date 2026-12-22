@@ -224,7 +224,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           # check_architecture.sh compares scripts/arch-constraints.txt with
-          # its copy at the merge base with origin/master; the change-record
+          # its copy at the merge base with origin/master and fails without
+          # one (GPUWORKS_TEST_STRICT=1 below); the change-record
           # gate diffs the pull request against its base branch.
           fetch-depth: 0
       - uses: actions/setup-go@v6
@@ -246,7 +247,7 @@ jobs:
           name: seed-catalog-manifest
           path: bin/seed-catalog/manifest.yaml
       - run: ./scripts/check_time_policy.sh
-      - run: ./scripts/check_architecture.sh
+      - run: GPUWORKS_TEST_STRICT=1 ./scripts/check_architecture.sh
       # Compatibility markers inside the support window (ADR 0122). The
       # lists are compared with the merge base with origin/master, which the
       # full-history checkout above has; strict mode fails without it.

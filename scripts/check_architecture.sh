@@ -12,12 +12,14 @@ set -eu
 #   2. Budget regressions vs baseline — the ratchet in part 1 is a promise about
 #      this tree in isolation; this part makes it mechanical by diffing
 #      scripts/arch-constraints.txt against the copy at the merge base with
-#      origin/master. A "max" or "warn" key whose limit grew, or a "min" key
-#      whose limit shrank, fails unless scripts/arch-constraints.md records it
-#      in a `- 放宽` line naming a Jira ticket and the condition for bringing
-#      the limit back. New or removed keys are not a regression. When no
-#      baseline can be resolved (shallow clone, no origin remote, already on
-#      the default branch) this prints a NOTE and is skipped, never failed.
+#      the remote's master. A "max" or "warn" key whose limit grew, or a "min"
+#      key whose limit shrank, fails unless scripts/arch-constraints.md records
+#      it in a `- 放宽` line naming a Jira ticket and the condition for bringing
+#      the limit back. A key whose direction changed fails, record or not. New
+#      or removed keys are not a regression. When no baseline can be resolved
+#      (shallow clone, no remote master that shares history with HEAD) this
+#      prints a NOTE and is skipped, or fails with GPUWORKS_TEST_STRICT=1, as
+#      CI runs it. HEAD being the baseline itself passes either way.
 #      A third direction, "warn", is a soft budget: over the limit prints a
 #      WARNING and never fails.
 #      ui_bundle_gzip_kb is a warn key measured by scripts/check_ui_bundle_size.sh
@@ -1323,18 +1325,24 @@ done < "$BUDGET_FILE"
 # Part 1 above is a ratchet on THIS tree; it cannot by itself stop someone
 # from raising a limit in scripts/arch-constraints.txt without a record,
 # since a raised limit still "passes" its own new value. This section catches
-# that by comparing the file against the copy at the merge base with
-# origin/master (or, when CI names the merge request's base commit, against
-# $GPUWORKS_ARCH_BASELINE; the checkout must then hold that commit). A key
+# that by comparing the file against the copy at the baseline commit:
+# $GPUWORKS_ARCH_BASELINE when CI names the merge request's base commit and the
+# checkout holds it, else the merge base with a remote's master. A key
 # that loosened fails unless scripts/arch-constraints.md holds the line
 #   - 放宽 `<key>` <old>→<new>（GWKS-<n>）：<reason>；回落条件：<condition>
 # with the baseline limit as <old> and the current one as <new>. A raise that
 # is already in the baseline is not looked at; a key added or removed on this
-# branch is not a regression.
+# branch is not a regression. A changed direction always fails: max to warn
+# turns a hard limit off whatever the number says, so no record covers it.
 echo "budget regressions vs baseline (scripts/arch-constraints.txt):"
 
 # resolve_arch_baseline prints a commit sha on stdout and returns 0, or
-# returns 1 with nothing printed when no baseline is reachable. It never lets
+# returns 1 with nothing printed when no baseline is reachable. Which remote
+# holds the project's master differs per clone (origin may be a fork or another
+# host, with an older master or one that shares no history with HEAD), so it
+# takes the merge base with every remote's master and keeps the one nearest to
+# HEAD. With one remote that is the merge base with origin/master.
+# scripts/compatmarkers/baseline.go follows the same rule. It never lets
 # a failed git call escape under `set -e`: every risky command sits in an
 # `if`/`||` so this function's own failure path is the only way out.
 resolve_arch_baseline() {
@@ -1343,20 +1351,25 @@ resolve_arch_baseline() {
       printf '%s\n' "$GPUWORKS_ARCH_BASELINE"
       return 0
     fi
+    echo "  NOTE: GPUWORKS_ARCH_BASELINE names $GPUWORKS_ARCH_BASELINE, which this checkout does not hold; trying the remotes' master" >&2
   fi
-  if git rev-parse --verify -q origin/master >/dev/null 2>&1; then
-    base=$(git merge-base HEAD origin/master 2>/dev/null) || return 1
-    if [ -n "$base" ]; then
-      printf '%s\n' "$base"
-      return 0
+  nearest=""
+  for ref in $(git for-each-ref --format='%(refname)' 'refs/remotes/*/master' 2>/dev/null); do
+    base=$(git merge-base HEAD "$ref" 2>/dev/null) || continue
+    if [ -z "$nearest" ] || git merge-base --is-ancestor "$nearest" "$base" 2>/dev/null; then
+      nearest=$base
     fi
-  fi
-  return 1
+  done
+  [ -n "$nearest" ] || return 1
+  printf '%s\n' "$nearest"
 }
 
 baseline_sha=$(resolve_arch_baseline || true)
-if [ -z "$baseline_sha" ]; then
-  echo "  NOTE: no baseline commit for $BUDGET_FILE (shallow clone, no origin/master, or nothing to diff against); skipping"
+if [ -z "$baseline_sha" ] && [ "${GPUWORKS_TEST_STRICT:-}" = 1 ]; then
+  echo "  FAIL: no baseline commit for $BUDGET_FILE (shallow clone, or no remote master that shares history with HEAD), and GPUWORKS_TEST_STRICT=1; fetch the full history or set GPUWORKS_ARCH_BASELINE" >&2
+  failures=$((failures + 1))
+elif [ -z "$baseline_sha" ]; then
+  echo "  NOTE: no baseline commit for $BUDGET_FILE (shallow clone, or no remote master that shares history with HEAD); skipping. Set GPUWORKS_ARCH_BASELINE to compare"
 elif [ "$baseline_sha" = "$(git rev-parse HEAD)" ]; then
   echo "  NOTE: HEAD is the baseline commit; nothing to compare for $BUDGET_FILE"
 else
@@ -1383,7 +1396,10 @@ else
       climit=$(printf '%s\n' "$cline" | awk -F'\t' '{print $2}')
       cdirection=$(printf '%s\n' "$cline" | awk -F'\t' '{print $3}')
       if [ "$cdirection" != "$bdirection" ]; then
-        continue # a direction flip is caught by the per-key loop above.
+        echo "  FAIL: $bkey changed direction ($bdirection -> $cdirection); restore $bdirection" >&2
+        failures=$((failures + 1))
+        section_failures=$((section_failures + 1))
+        continue
       fi
       loosened=no
       case "$cdirection" in
@@ -1400,7 +1416,7 @@ else
       fi
     done <"$baseline_tmp"
     if [ "$section_failures" -eq 0 ]; then
-      echo "  ok: no budget loosened without a record in $BUDGET_DOC (baseline $baseline_sha)"
+      echo "  ok: no budget changed direction or loosened without a record in $BUDGET_DOC (baseline $baseline_sha)"
     fi
   else
     echo "  NOTE: $BUDGET_FILE not found at baseline $baseline_sha; skipping"

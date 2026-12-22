@@ -12,10 +12,12 @@
 - **预算行只有三个字段**：键、限额、方向。理由、历史一律写在本文该键的小节里，不写在
   `arch-constraints.txt` 行尾——行尾注释会让改同一条预算的两个 MR 必然冲突。带第 4 个字段的行直接 FAIL。
 - **放宽（`max`/`warn` 变大、`min` 变小）必须留记录**：`check_architecture.sh` 把预算文件与基线版本
-  比较——基线优先取 CI 给出的合并请求基线 `$GPUWORKS_ARCH_BASELINE`，否则取
-  `git merge-base HEAD origin/master`；解析不出基线（浅克隆、没有 `origin` remote、当前就在
-  default branch 上）时打印 NOTE 并跳过，不算失败。被判定为放宽的键，必须在本文该键小节的
-  "调整记录"里有一行（独占一行、从行首写起）：
+  比较——基线优先取 `$GPUWORKS_ARCH_BASELINE`（CI 给出的合并请求基线；设了但当前检出里没有这个提交时
+  打印 NOTE 说明，再往下找），否则对每个 remote 的 `master` 求与 `HEAD` 的 merge base，取离 `HEAD` 最近的
+  一个：`origin` 可能是 fork 或另一台主机，它的 `master` 可能较旧，也可能与 `HEAD` 没有共同历史。
+  解析不出基线（浅克隆、没有与 `HEAD` 共享历史的 remote `master`）时打印 NOTE 并跳过；
+  `GPUWORKS_TEST_STRICT=1` 下算失败，CI 都这样跑。`HEAD` 就是基线提交（在 `master` 上）时没有可比的，照常通过。
+  被判定为放宽的键，必须在本文该键小节的"调整记录"里有一行（独占一行、从行首写起）：
 
   ```text
   - 放宽 `<键>` <基线限额>→<新限额>（GWKS-<单号>）：<原因>；回落条件：<什么落地后把限额降回去>
@@ -24,6 +26,8 @@
   例如 ``- 放宽 `api_fanout` 52→53（GWKS-123）：api 新增对 foo 包的调用；回落条件：GWKS-124 把 foo 的入口并进 bar 后降回 52``。
   脚本按键名、基线限额、新限额、`GWKS-<数字>` 和非空的"回落条件"逐项匹配，缺一项就 FAIL，并打印要补的那一行。
   新增或删除的键不算放宽；基线里已有的历史上调不追溯。收紧限额不需要记录。
+- **方向不能改**：已有键的方向与基线不同就 FAIL，写了 `- 放宽` 记录也不行。`max` 改成 `warn` 等于关掉硬限额，
+  与数字大小无关。
 - **`warn` 是软预算**：实测超过限额只打印 WARNING（附该键的替代做法提示），实测低于限额提示可收紧，
   **从不失败**。用于不宜硬拦、但需要在评审里被看见的趋势（`ui_antd_icon_import_files`、
   `ui_bundle_gzip_kb`）。上调 `warn` 限额同样要写上面的放宽记录。
@@ -2207,7 +2211,7 @@ go run ./scripts/refusalwriters -tags dqlite ./internal/server/...
 - `pkg/extapi/go.mod` 没有 `require`/`replace`，`go` 行与根 `go.mod` 相同；
 - 根 `go.mod` 有 `replace gpuworks.ai/gpuworks/pkg/extapi => ./pkg/extapi`；
 - 黄金文件清单 `pkg/extapi/testdata/golden/SHA256SUMS` 只增不改：基线提交（与预算比较同一个基线）里的每一行
-  必须原样留在当前清单里；解析不出基线时打印 NOTE 跳过。已发布的黄金文件改了或删了，就是改了冻结的线格式，
+  必须原样留在当前清单里；解析不出基线时打印 NOTE 跳过（`GPUWORKS_TEST_STRICT=1` 下预算比较那一节已经失败）。已发布的黄金文件改了或删了，就是改了冻结的线格式，
   应当新增版本目录。
 
 `make test-extapi`（`make test-unit`、两条 CI 流水线都会调用）负责它的 gofmt、vet 与测试；`make vet` 也
