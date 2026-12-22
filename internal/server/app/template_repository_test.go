@@ -170,6 +170,22 @@ func TestTemplateRepositoryOfflineHTTP(t *testing.T) {
 	requireImport(t, err)
 	_, err = s.VerifyDeployment(ctx, deployment.ReviewRequest{Caller: deployment.Caller{Account: 1, Tenant: 1}, Template: local})
 	requireImport(t, err)
+	// The installed copy must be readable against its original hub, even after switching repositories.
+	var original dto.List[dto.CommunityCopy]
+	requireImport(t, json.Unmarshal(get("/api/v1/community/copies?copy_id="+res.CopyID), &original))
+	if len(original.Items) != 1 || original.Items[0].CommunityPlan != copies.Items[0].CommunityPlan || len(original.Items[0].Files) == 0 {
+		t.Fatal("installed original changed after switching repositories")
+	}
+	raw := importFixture(t, yamlFixture)
+	expectImport(t, r.send(r.request(t, raw, nil, "", "")), 422, messages.ErrorCommunityUntrusted)
+	stale := copies.Items[0]
+	stale.Revision++
+	if err := s.ReadOriginal(ctx, &stale, raw); err == nil || len(stale.Files) != 0 {
+		t.Fatal("stale revision exposed an original")
+	}
+	if err := s.ReadOriginal(ctx, &copies.Items[0], importFixture(t, packageFixture)); err == nil || len(copies.Items[0].Files) != 0 {
+		t.Fatal("a different signed original was accepted")
+	}
 	in.Revision = saved.Revision
 	in.HubID = "flitai"
 	_, err = s.SetRepository(ctx, in, nil)

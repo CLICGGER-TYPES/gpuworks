@@ -61,6 +61,9 @@ func (r *Repository) ResolveLink(raw []byte) (dto.CommunityRelease, error) {
 func (r *Repository) AnnotateCopies(ctx context.Context, items []dto.CommunityCopy) {
 	r.current.Load().preview.AnnotateCopies(ctx, items)
 }
+func (r *Repository) ReadOriginal(ctx context.Context, copy *dto.CommunityCopy, raw []byte) error {
+	return r.current.Load().preview.ReadOriginal(ctx, copy, raw)
+}
 func (r *Repository) VerifyDeployment(ctx context.Context, in deployment.ReviewRequest) (deployment.Review, error) {
 	return r.current.Load().preview.VerifyDeployment(ctx, in)
 }

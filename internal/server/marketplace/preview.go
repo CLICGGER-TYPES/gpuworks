@@ -87,6 +87,11 @@ func (p *Previews) Plans(ctx context.Context, hub, query string) (string, Catalo
 	return hub, result, err
 }
 
+func (v Verified) filePreview() Preview {
+	return Preview{YAML: v.YAML, Manifest: v.Manifest, ManifestSHA: v.ManifestSHA, FileSHA: v.ReceivedFileSHA, Format: v.Format,
+		Image: v.Catalog.Models[0].Specs[0].Image, Weights: v.Weights, Risks: v.Risks, Diff: []Difference{}}
+}
+
 func (p *Previews) Offline(ctx context.Context, viewer Viewer, raw []byte) (Preview, error) {
 	if viewer.Account == 0 || viewer.Tenant == 0 {
 		return Preview{}, ErrInvalid
@@ -101,9 +106,7 @@ func (p *Previews) Offline(ctx context.Context, viewer Viewer, raw []byte) (Prev
 		return Preview{}, err
 	}
 	model := v.Catalog.Models[0]
-	spec := model.Specs[0]
-	result := Preview{YAML: v.YAML, Manifest: m, ManifestSHA: v.ManifestSHA, FileSHA: v.ReceivedFileSHA, Format: v.Format,
-		Image: spec.Image, Weights: v.Weights, Risks: v.Risks, Diff: []Difference{}}
+	result := v.filePreview()
 	if current != nil {
 		if current.PublisherID != m.PublisherID || current.ModelKey != m.ModelKey ||
 			(current.PublisherKind == "official") != (m.Source == "official") ||
@@ -123,28 +126,36 @@ func (p *Previews) Offline(ctx context.Context, viewer Viewer, raw []byte) (Prev
 	if err != nil {
 		return Preview{}, err
 	}
-	// A concurrent rotation or revocation must not leave a new ticket
-	// authorized by an obsolete snapshot. Confirmation rechecks these as well.
-	rows, err := p.db.CommunityStreams(ctx, m.HubID)
+	now, err := p.recheckFile(ctx, x, v)
 	if err != nil {
 		return Preview{}, err
-	}
-	if !slices.EqualFunc(x.rows, rows, func(a, b marketstate.Stream) bool {
-		return a.Stream == b.Stream && a.Revision == b.Revision && a.Digest == b.Digest
-	}) {
-		return Preview{}, marketstate.ErrConflict
-	}
-	now := p.catalog.now()
-	if err = x.trusted(now); err != nil {
-		return Preview{}, err
-	}
-	if x.keys.active(releasePurpose, now)[v.KeyID] == nil {
-		return Preview{}, ErrUntrusted
 	}
 	result.Verification = x.status(now)
 	result.ExpiresAt = now.Truncate(time.Second).Add(5 * time.Minute)
 	result.Token = p.issue(bindOffline(viewer, v, current, result.Verification), result.ExpiresAt)
 	return result, nil
+}
+
+// Reading a large original or checking inventory can race a key rotation
+// or revocation. Recheck the signed heads before returning either result.
+func (p *Previews) recheckFile(ctx context.Context, x snapshot, v Verified) (time.Time, error) {
+	rows, err := p.db.CommunityStreams(ctx, v.Manifest.HubID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !slices.EqualFunc(x.rows, rows, func(a, b marketstate.Stream) bool {
+		return a.Stream == b.Stream && a.Revision == b.Revision && a.Digest == b.Digest
+	}) {
+		return time.Time{}, marketstate.ErrConflict
+	}
+	now := p.catalog.now()
+	if err = x.trusted(now); err != nil {
+		return time.Time{}, err
+	}
+	if x.keys.active(releasePurpose, now)[v.KeyID] == nil {
+		return time.Time{}, ErrUntrusted
+	}
+	return now, nil
 }
 
 func (p *Previews) blockers(ctx context.Context, model ic.InferenceModel, canDeploy bool) ([]string, error) {

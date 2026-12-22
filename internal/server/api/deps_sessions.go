@@ -115,6 +115,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"CatalogPackages.SetMaterials":             memberNone,
 	"CatalogTemplates.Export":                  memberCall, // probes the running instance through the gateway
 	"Outside.Marketplace.AnnotateCopies":       memberNone,
+	"Outside.Marketplace.ReadOriginal":         memberNone,
 	"Outside.Marketplace.VerifyDeployment":     memberNone,
 	"Outside.Marketplace.ConfirmOnline":        memberNone,
 	"Outside.Marketplace.ConfirmFile":          memberNone,

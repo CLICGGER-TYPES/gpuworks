@@ -103,18 +103,10 @@ func (a *apiHandlers) communityCopies(w http.ResponseWriter, r *http.Request) {
 				communityError(w, err)
 				return
 			}
-			caller := a.deploymentCaller(r)
-			review, _, err := a.d.Outside.Marketplace.PreviewFile(r.Context(), caller.Account, uint(caller.Tenant), items[len(items)-1].CanDeploy, raw)
-			if err != nil {
+			if err := a.d.Outside.Marketplace.ReadOriginal(r.Context(), &items[len(items)-1], raw); err != nil {
 				communityError(w, err)
 				return
 			}
-			item := &items[len(items)-1]
-			if review.CommunityPlan != item.CommunityPlan || review.ExpectedLocalReleaseID == nil || *review.ExpectedLocalReleaseID != c.ReleaseID {
-				writeProductError(w, http.StatusConflict, messages.ErrorCommunityChanged, "local version changed", nil)
-				return
-			}
-			item.Files, item.Risks, item.YAML, item.Image, item.Weights = review.Files, review.Risks, review.YAML, review.Image, review.Weights
 		}
 	}
 	if market := a.d.Outside.Marketplace; market != nil {

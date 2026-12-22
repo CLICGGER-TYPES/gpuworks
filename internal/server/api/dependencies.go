@@ -48,6 +48,7 @@ type ImageFetchHooks struct {
 type CommunityMarketplace interface {
 	deployment.Verifier
 	AnnotateCopies(context.Context, []dto.CommunityCopy)
+	ReadOriginal(ctx context.Context, copy *dto.CommunityCopy, raw []byte) error
 	OnlineEnabled() bool
 	ResolveLink(raw []byte) (dto.CommunityRelease, error)
 	CatalogPage(context.Context, dto.CommunityCatalogQuery, dto.CommunityCatalogAccess) (dto.CommunityCatalogPage, error)

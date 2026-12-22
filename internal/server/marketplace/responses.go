@@ -42,6 +42,35 @@ func (p *Previews) PreviewFile(ctx context.Context, account, tenant uint, canDep
 	return communityPreviewDTO(review), review.Revision, nil
 }
 
+// ReadOriginal uses the installed copy's pinned hub, even after switching
+// repositories. It never queries inventory or issues an import ticket.
+func (p *Previews) ReadOriginal(ctx context.Context, copy *dto.CommunityCopy, raw []byte) error {
+	if copy == nil || copy.Hub == "" {
+		return previewError(ErrInvalid)
+	}
+	x, v, err := p.catalog.inspectOffline(ctx, copy.Hub, raw)
+	if err != nil {
+		return previewError(err)
+	}
+	fields := communityPreviewDTO(v.filePreview())
+	if fields.CommunityPlan != copy.CommunityPlan {
+		return previewError(marketstate.ErrConflict)
+	}
+	current, err := p.db.CommunityComparison(ctx, copy.Hub, copy.PlanID, copy.ReleaseID, copy.ManifestSHA)
+	if err != nil {
+		return previewError(err)
+	}
+	if current == nil || current.CopyID != copy.CopyID || current.Revision != copy.Revision ||
+		current.ReleaseID != copy.ReleaseID || current.ManifestSHA != copy.ManifestSHA || current.ReceivedFileSHA != copy.FileSHA {
+		return previewError(marketstate.ErrConflict)
+	}
+	if _, err := p.recheckFile(ctx, x, v); err != nil {
+		return previewError(err)
+	}
+	copy.Files, copy.Risks, copy.YAML, copy.Image, copy.Weights = fields.Files, fields.Risks, fields.YAML, fields.Image, fields.Weights
+	return nil
+}
+
 func communityPreviewDTO(p Preview) dto.CommunityPreview {
 	m := p.Manifest
 	out := dto.CommunityPreview{
