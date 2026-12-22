@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -94,15 +95,15 @@ func (a *apiHandlers) refreshQuickRegisteredMetadata(modelID uint) {
 		a.quickRegisterLog("get model", modelID, err)
 		return
 	}
-	meta, err := a.refreshModelMetadataFor(ctx, entity)
-	if err != nil || !hasFetchedMetadata(meta) {
+	meta, err := a.storeDeployments().RegisteredModelMeta(ctx, entity)
+	if err != nil || !deployment.HasModelFacts(meta) {
 		if err == nil {
 			err = fmt.Errorf("metadata source returned no usable metadata")
 		}
 		a.quickRegisterLog("refresh metadata", modelID, err)
 		return
 	}
-	a.applyFetchedMetadata(ctx, entity, meta)
+	deployment.ApplyModelMeta(ctx, a.logoFiles(), entity, meta)
 	if _, err := a.d.Store.UpsertModel(entity); err != nil {
 		a.quickRegisterLog("save metadata", modelID, err)
 	}

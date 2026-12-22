@@ -190,7 +190,7 @@ func FetchFrom(ctx context.Context, source, repo, revision, subfolder string, ca
 		m.ConfigRaw = string(body)
 		if cfg, perr := modelconfig.Parse(strings.NewReader(string(body))); perr == nil {
 			m.Config = cfg
-			m.Arch = archOf(cfg)
+			m.Arch = Arch(cfg)
 			m.ContextLength = ContextLength(cfg, m.ConfigRaw)
 			m.Precision = Precision(cfg, m.ConfigRaw)
 		} else {
@@ -420,7 +420,9 @@ func quantization(object map[string]any) (string, int) {
 	return "", 0
 }
 
-func archOf(cfg *modelconfig.Config) string {
+// Arch is the architecture config.json names, or its model type when it names
+// none; empty for a nil config.
+func Arch(cfg *modelconfig.Config) string {
 	if cfg == nil {
 		return ""
 	}
