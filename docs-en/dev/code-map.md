@@ -121,7 +121,7 @@ For complete definitions of domain terms such as nodes, deployments, and PD disa
 - `agentupgrade`: Durable, serial agent upgrade request orchestration, drain holds, and fleet upgrade tracking.
 - `analytics`: Usage analytics query service ([ADR 0055](../adr/0055-long-term-statistics.md)), aggregating `stats.db` and main-database token usage by hour or day into API views.
 - `batch`: OpenAI-compatible async Batch API (`/v1/batches`, see [Batch API](../how-to/batch-api.md)), decoupled from store and gateway through `Repo` and `Sender` interfaces.
-- `cardhealth`: In-memory latest per-card health check views and persisted tracking of warning/fault stretches.
+- `cardhealth`: In-memory latest per-card health check views and persisted tracking of warning/fault stretches. The use cases of the card check routes are here too: a node's checks as a table, why there are none to show and whether a card can be re-checked now (`NodeTable`), the failure records with what memory holds taking precedence (`Records`), and the two requests to an agent, for a check's last run (`LastRun`) and for re-checking a card now (`Recheck`). It does not depend on store: nodes, their cards' ownership and the records are read through narrow interfaces in the package's own types (implemented in `api/card_health.go`), and the agent sessions and calls are passed in by the caller. Refusals carry a `Kind`, which api maps onto an HTTP status.
 - `clustergeneration` / `clustermembers` / `restorehold` / `memberdata` / `materialsync`: Control-plane cluster membership and data layout. `clustergeneration` compares cluster generations and latches business refusal when superseded by a restore ([ADR 0137](../adr/0137-membership-and-cluster-generation.md)); `clustermembers` lists, removes, and replaces members over the enrollment listener; `restorehold` (leaf) records the post-restore scheduling hold marker; `memberdata` ([ADR 0120](../adr/0120-member-local-data-in-a-cluster.md)) registers every data-directory path by kind (replicated material, member-local fan-out, member-local by design, derivable cache) and provides typed handles; `materialsync` ([ADR 0148](../adr/0148-data-materials-degrade-trust-roots-close.md)) computes missing and obsolete data-class files across cluster members.
 - `materials`: Replication, manifests, proof, eligibility, holder routes, completion on read and cleanup of cluster material, all behind the `dqlite` tag. A member's state belongs to `Service`, which `app` wires once through `Host`. It imports neither `store` nor `app` (guarded by `make check-architecture`): the value types, the errors and the `Repo` interface it declares are in the leaf package `materialmodel`, and `store`'s `MaterialRepo()` implements that interface.
 - `countlimit`: Per-tenant resource count limit dimension definitions, off-hot-path counters, and admission checks ([ADR 0102](../adr/0102-count-limits-and-resource-scope.md)).
@@ -258,7 +258,7 @@ React + Vite; build artifacts are output to `internal/server/webui/dist` and emb
 
 <!-- translation-source-sha256: 588f105fae27aee99bc97d2ac52f14f46b799973a21cad8eb22dd0a76d9b9965 # Code Map -->
 
-<!-- translation-source-sha256: 08707142c3589b8f8681b65997588e5e14662b61b2df9ebe7f53c72190a4ba7d ## Server Side (`internal/server/`) -->
+<!-- translation-source-sha256: f2cc4f50b6179ef9c5757c1a284467d800269307e9f5958d67e1da3e9e869359 ## Server Side (`internal/server/`) -->
 
 <!-- translation-source-sha256: e2dd63c55d526631ffcd1383481e1bd92717e12bac2d8806c2605d95e51ffcc2 ## Agent Side (`internal/agent/`) -->
 
