@@ -26,16 +26,16 @@
     "offline": "Offline",
     "noGpus": "This node reports no GPUs.",
     "gpuLabel": "GPU {{index}} · {{name}}",
-    "figures": "{{awake}} serving · {{sleeping}} asleep · {{free}} free of {{total}}",
-    "barAria": "{{node}} GPU {{index}}: {{awake}} serving, {{sleeping}} asleep, {{free}} free of {{total}}",
+    "figures": "{{awake}} in use · {{sleeping}} asleep · {{free}} free of {{total}}",
+    "barAria": "{{node}} GPU {{index}}: {{awake}} in use, {{sleeping}} asleep, {{free}} free of {{total}}",
     "legend": {
       "title": "Legend",
-      "awake": "Serving",
+      "awake": "In use",
       "sleeping": "Asleep",
       "free": "Free"
     },
     "occupant": {
-      "awake": "serving · {{claim}}",
+      "awake": "in use · {{claim}}",
       "asleep": "asleep L{{level}} · residue {{residue}}",
       "level": " ({{level}})"
     },
@@ -227,7 +227,7 @@
     "minutes": "{{minutes}} min"
   },
   "states": {
-    "awake": "Serving",
+    "awake": "In use",
     "asleep": "Asleep",
     "free": "Free",
     "held_outside": "Held outside the platform",
@@ -247,20 +247,20 @@
     "emptyFiltered": "No card matches the filters.",
     "cell": "{{node}} GPU {{index}}, {{model}} {{memory}}: {{state}}",
     "detail": {
-      "claimed": "{{pct}}% claimed by serving deployments",
+      "claimed": "{{pct}}% claimed by instances",
       "residue": "{{pct}}% kept by sleepers",
       "switching": "changing state",
       "holders": "Held by {{list}}"
     },
     "holder": "{{name}} ({{level}}, {{state}})",
     "holderState": {
-      "awake": "serving",
+      "awake": "in use",
       "asleep": "asleep"
     },
     "tipTitle": "{{node}} · GPU {{index}}",
     "tipModel": "{{model}} · {{memory}}",
-    "tipShares": "{{awake}}% serving · {{sleeping}}% asleep · {{free}}% free",
-    "legendShade": "Serving, deeper = more claimed",
+    "tipShares": "{{awake}}% in use · {{sleeping}}% asleep · {{free}}% free",
+    "legendShade": "In use, deeper = more claimed",
     "legendSwitching": "Changing state",
     "legendHit": "Held by the searched deployment"
   },

@@ -26,16 +26,16 @@
     "offline": "离线",
     "noGpus": "该节点没有上报 GPU。",
     "gpuLabel": "GPU {{index}} · {{name}}",
-    "figures": "提供服务 {{awake}} · 休眠 {{sleeping}} · 空闲 {{free}}，共 {{total}}",
-    "barAria": "{{node}} 的 GPU {{index}}：提供服务 {{awake}}，休眠 {{sleeping}}，空闲 {{free}}，共 {{total}}",
+    "figures": "使用中 {{awake}} · 休眠 {{sleeping}} · 空闲 {{free}}，共 {{total}}",
+    "barAria": "{{node}} 的 GPU {{index}}：使用中 {{awake}}，休眠 {{sleeping}}，空闲 {{free}}，共 {{total}}",
     "legend": {
       "title": "图例",
-      "awake": "提供服务",
+      "awake": "使用中",
       "sleeping": "休眠",
       "free": "空闲"
     },
     "occupant": {
-      "awake": "提供服务 · {{claim}}",
+      "awake": "使用中 · {{claim}}",
       "asleep": "休眠 L{{level}} · 残留 {{residue}}",
       "level": "（{{level}}）"
     },
@@ -227,7 +227,7 @@
     "minutes": "{{minutes}} 分钟"
   },
   "states": {
-    "awake": "提供服务",
+    "awake": "使用中",
     "asleep": "休眠",
     "free": "空闲",
     "held_outside": "被平台外进程占用",
@@ -247,20 +247,20 @@
     "emptyFiltered": "没有卡符合筛选条件。",
     "cell": "{{node}} 的 GPU {{index}}，{{model}} {{memory}}：{{state}}",
     "detail": {
-      "claimed": "提供服务的部署占用 {{pct}}%",
+      "claimed": "实例占用 {{pct}}%",
       "residue": "休眠的部署留着 {{pct}}%",
       "switching": "正在切换状态",
       "holders": "占用者：{{list}}"
     },
     "holder": "{{name}}（{{level}}，{{state}}）",
     "holderState": {
-      "awake": "提供服务",
+      "awake": "使用中",
       "asleep": "休眠"
     },
     "tipTitle": "{{node}} · GPU {{index}}",
     "tipModel": "{{model}} · {{memory}}",
-    "tipShares": "提供服务 {{awake}}% · 休眠 {{sleeping}}% · 空闲 {{free}}%",
-    "legendShade": "提供服务，越深占用越多",
+    "tipShares": "使用中 {{awake}}% · 休眠 {{sleeping}}% · 空闲 {{free}}%",
+    "legendShade": "使用中，越深占用越多",
     "legendSwitching": "正在切换状态",
     "legendHit": "被搜索的部署占用"
   },

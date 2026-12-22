@@ -222,6 +222,7 @@ test("the summary counts the cards by state and the contention, with the queues'
   mount();
   const summary = await screen.findByRole("group", { name: s.summary.cardsTitle });
   assert.equal(within(summary).getByText(s.summary.total).parentElement?.querySelector("strong")?.textContent, "6");
+  assert.equal(s.states.awake, "In use", "a claim includes starting instances");
   const distribution = within(summary).getByRole("img", { name: new RegExp(s.states.awake + " 2 / 6") });
   const shares = Array.from(distribution.children, (segment) => parseFloat((segment as HTMLElement).style.width));
   assert.equal(shares.length, 5, "only nonempty GPU states take up space");
