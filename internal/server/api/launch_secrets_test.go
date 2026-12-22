@@ -158,6 +158,34 @@ func TestLaunchSecretsAreMaskedForWhoMayNotEdit(t *testing.T) {
 	}
 }
 
+// The benchmark report prints the command its target ran with: a read token
+// gets no value of a flag that takes several keys.
+//
+//	go test ./internal/server/api -run '^TestBenchmarkReportMasksEveryKeyOfAFlag$' -count=1
+func TestBenchmarkReportMasksEveryKeyOfAFlag(t *testing.T) {
+	rig := newTokenRig(t)
+	t.Cleanup(func() { _ = rig.st.Close() })
+	run, err := rig.st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{
+		Name: "two keys", TargetKind: "external", Model: "m", LoadOrigin: "server", State: "done",
+		TargetSnapshot: `{"engine":"vllm","argv":["serve","--api-key","canary-first-key","canary-second-key","--port","8123"]}`,
+	}, store.BenchmarkConflictStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := rig.mint("read")
+	for _, format := range []string{"md", "html"} {
+		rec := rig.do(read, http.MethodGet, fmt.Sprintf("/api/v1/benchmarks/%d/report?format=%s", run.ID, format), "")
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "8123") {
+			t.Fatalf("%s report = %d, without the command it ran\n%s", format, rec.Code, rec.Body)
+		}
+		for _, key := range []string{"canary-first-key", "canary-second-key"} {
+			if strings.Contains(rec.Body.String(), key) {
+				t.Errorf("the %s report hands a read token %s", format, key)
+			}
+		}
+	}
+}
+
 // The draft exists to be edited and sent back, so it is refused to a read
 // token rather than masked; a recoverable token, whose scope may send it
 // back, reads it whole.
