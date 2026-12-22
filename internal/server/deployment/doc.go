@@ -12,11 +12,13 @@
 // (DGPUQuotas), the changes of one setting that restart nothing
 // (SettingChanges: routing, health check, tokenize, node replacement, yield
 // policy and placement mode), starting, stopping and deleting one (Starter,
-// Stopper, Deleter), restarting one (Restarts), and the deployment read model
-// the list, the monitor and the batches share (StoreRows, ListRows, and
-// EffectiveState, the one state every page shows for a deployment). The
-// requests and previews are the API's own types (api/dto): the use cases
-// answer exactly what the API sends.
+// Stopper, Deleter), restarting one (Restarts), deleting a storage with the
+// models that have no copy elsewhere (StorageDeleter), the control planes
+// sharing a storage (StoragePeers), and the deployment read model the list,
+// the monitor and the batches share (StoreRows, ListRows, and EffectiveState,
+// the one state every page shows for a deployment). The requests and previews
+// are the API's own types (api/dto): the use cases answer exactly what the
+// API sends.
 //
 // Some validators and helpers are exported only because handlers that still
 // live in api - editing a deployment, scaling, restarting one instance, the

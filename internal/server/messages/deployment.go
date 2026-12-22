@@ -176,3 +176,6 @@ const ErrorDeploymentNotActive = "DEPLOYMENT_NOT_ACTIVE"
 // ErrorRestartStrategyInvalid: a restart's strategy ({strategy}) is neither
 // rolling nor all.
 const ErrorRestartStrategyInvalid = "RESTART_STRATEGY_INVALID"
+
+// ErrorNodeRPCUnavailable: this server has no way to call its nodes' agents.
+const ErrorNodeRPCUnavailable = "NODE_RPC_UNAVAILABLE"
