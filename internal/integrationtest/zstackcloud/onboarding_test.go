@@ -38,7 +38,7 @@ type installationTestDriver struct {
 	precheck  provision.Prechecker // nil keeps the real SSH precheck
 }
 
-func (d *installationTestDriver) NewDriver(st *store.Store, svc *provider.Service, _ provision.Installer) provider.Driver {
+func (d *installationTestDriver) NewDriver(st provider.DriverHost, svc *provider.Service, _ provision.Installer) provider.Driver {
 	if d.precheck != nil {
 		svc.SetSSHPrechecker(d.precheck)
 	}
@@ -425,7 +425,7 @@ func TestZStackCloudOnboardingPreservesUsedGPUState(t *testing.T) {
 	if nodeView.GPUCount != 2 || len(nodeView.GPUs) != 2 {
 		t.Fatalf("registered node GPUs = %+v", nodeView)
 	}
-	mutations, err := resourceclaim.New(zstackcloud.NewNodeStore(env.Store()), env.Store().CloudLedger(), nil).CloudResourceMutations(nodeUUID, []int{1})
+	mutations, err := resourceclaim.New(zstackcloud.NewNodeStore(env.Store().CloudDriverRepo()), env.Store().CloudLedger(), nil).CloudResourceMutations(nodeUUID, []int{1})
 	if err != nil || len(mutations) != 1 || mutations[0].ResourceID != "gpu-free" {
 		t.Fatalf("registered Cloud node lost its resource mapping: %+v err=%v", mutations, err)
 	}

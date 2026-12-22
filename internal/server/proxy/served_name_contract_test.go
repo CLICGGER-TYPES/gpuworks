@@ -6,7 +6,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 )
 
 // The gateway sends an engine the name its launch tells the engine to answer
@@ -43,7 +43,7 @@ func TestGatewayModelNameIsTheLaunchServedName(t *testing.T) {
 			}
 			// The name is kept verbatim on a host-process node too.
 			for _, hostProcess := range []bool{false, true} {
-				got := instanceModelName(&store.Deployment{Engine: c.engine}, &store.Instance{DesiredStateJSON: string(desired)}, hostProcess)
+				got := instanceModelName(&plane.Deployment{Engine: c.engine}, &plane.Instance{DesiredStateJSON: string(desired)}, hostProcess)
 				if got != served {
 					t.Fatalf("host process %v: gateway sends %q, launch serves %q", hostProcess, got, served)
 				}

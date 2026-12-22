@@ -6,15 +6,23 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/provider/zstack/cloud/resourceclaim"
 	"gpuworks.ai/gpuworks/internal/server/provision"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	cloudstore "gpuworks.ai/gpuworks/internal/server/store/zstack/cloud"
 )
 
 // NewDriver owns the assembly of Cloud's installation and resource services.
 // The registry only holds a prototype; application state belongs to this copy.
-func (d *Driver) NewDriver(st *store.Store, providers *provider.Service, installer provision.Installer) provider.Driver {
+func (d *Driver) NewDriver(host provider.DriverHost, providers *provider.Service, installer provision.Installer) provider.Driver {
+	var ds cloudstore.DriverStore
+	if host != nil {
+		ds = host.CloudDriverRepo()
+	}
+	var ledger *cloudstore.Store
+	if ds != nil {
+		ledger = ds.CloudLedger()
+	}
 	return &Driver{
-		store: st, installer: installer,
-		resourceClaims: resourceclaim.New(NewNodeStore(st), st.CloudLedger(), providers),
+		store: ds, installer: installer,
+		resourceClaims: resourceclaim.New(NewNodeStore(ds), ledger, providers),
 		clientOptions:  d.clientOptions,
 		diagnostics:    d.diagnostics,
 	}

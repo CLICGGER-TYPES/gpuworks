@@ -6,8 +6,44 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/planning"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 )
+
+// sameGeneration, groupsIncomplete and requestWakes are planning's
+// SameGeneration, GroupsIncomplete and RequestWakes over the gateway's own
+// rows; TestRoutingRulesAnswerAsPlanning holds them to the same answers.
+func sameGeneration(a, b plane.Instance) bool {
+	return a.DistGroup != "" && a.DistGroup == b.DistGroup && a.DistAttempt == b.DistAttempt
+}
+
+func groupsIncomplete(instances []plane.Instance) map[string]bool {
+	out := map[string]bool{}
+	for _, leader := range instances {
+		if leader.Headless || leader.NNodes <= 1 {
+			continue
+		}
+		running := 0
+		for _, f := range instances {
+			if f.Headless && f.State == proto.InstRunning && sameGeneration(f, leader) {
+				running++
+			}
+		}
+		if running < leader.NNodes-1 {
+			out[leader.UUID] = true
+		}
+	}
+	return out
+}
+
+func requestWakes(dep *plane.Deployment, insts []plane.Instance) bool {
+	for i := range insts {
+		in := &insts[i]
+		if in.State == proto.InstRunning && !in.Headless && in.Asleep() && dep.WakesOnRequest(in) {
+			return true
+		}
+	}
+	return false
+}
 
 // selectDeploymentInstance keeps API-contract authorization and data-plane
 // routing on the same rollout. Multiple active deployments with one served
@@ -17,12 +53,12 @@ import (
 // The final bool return is asleep: it is true only when the returned 503 is
 // specifically a "model is asleep" rejection, so accounting can classify it as
 // asleep_503 by this explicit flag rather than by matching rejection text.
-func (p *Proxy) selectDeploymentInstance(modelName string) (*store.Deployment, target, *refusal, bool) {
+func (p *Proxy) selectDeploymentInstance(modelName string) (*plane.Deployment, target, *refusal, bool) {
 	return p.selectDeploymentInstanceWithKey(modelName, "")
 }
 
-func (p *Proxy) selectDeploymentInstanceWithKey(modelName, affinity string) (*store.Deployment, target, *refusal, bool) {
-	return p.selectScopedDeploymentInstance(store.DefaultTenantID, nil, modelName, affinity, admission{})
+func (p *Proxy) selectDeploymentInstanceWithKey(modelName, affinity string) (*plane.Deployment, target, *refusal, bool) {
+	return p.selectScopedDeploymentInstance(plane.DefaultTenantID, nil, modelName, affinity, admission{})
 }
 
 // selectScopedDeploymentInstance is selectDeploymentInstanceWithKey over the
@@ -35,12 +71,12 @@ func (p *Proxy) selectDeploymentInstanceWithKey(modelName, affinity string) (*st
 // for adm. A request that asked to be refused when busy is, with
 // MODEL_BUSY, when a deployment that would have served it has no free run
 // slot for it and no other deployment of the name takes it.
-func (p *Proxy) selectScopedDeploymentInstance(tenant store.TenantID, scope *store.APIKeyIdentity, modelName, affinity string, adm admission) (*store.Deployment, target, *refusal, bool) {
+func (p *Proxy) selectScopedDeploymentInstance(tenant plane.TenantID, scope *plane.APIKeyIdentity, modelName, affinity string, adm admission) (*plane.Deployment, target, *refusal, bool) {
 	allowed := func(id uint) bool { return scope == nil || scope.Allows(id) }
 	if p.routes != nil {
 		deployments, ok := p.routes.snapshot(tenant, modelName)
 		if ok {
-			var full *store.Deployment
+			var full *plane.Deployment
 			for _, rd := range deployments {
 				if !allowed(rd.dep.ID) {
 					continue
@@ -86,7 +122,7 @@ func (p *Proxy) selectScopedDeploymentInstance(tenant store.TenantID, scope *sto
 	// selection below exactly.
 	attempted := &deployments[0]
 	asleep := false
-	var full *store.Deployment
+	var full *plane.Deployment
 	for index := range deployments {
 		dep := &deployments[index]
 		tgt, candidate, candidateAsleep := p.selectDeploymentInstances(dep, modelName, affinity, adm)
@@ -150,7 +186,7 @@ func (p *Proxy) pickRouted(rd *routeDeployment, modelName, affinity string, drai
 	return target{nodeUUID: lease.c.nodeUUID, port: lease.c.port, modelName: lease.c.modelName, instanceUUID: lease.c.instanceUUID, engineKey: lease.c.engineKey, lease: lease, candidates: candidates, attempt: attempt, pd: rd.pd, affinity: affinity}, true, false
 }
 
-func (p *Proxy) selectDeploymentInstances(dep *store.Deployment, modelName, affinity string, adm admission) (target, *refusal, bool) {
+func (p *Proxy) selectDeploymentInstances(dep *plane.Deployment, modelName, affinity string, adm admission) (target, *refusal, bool) {
 	// Draining replicas take no new request; with none other left, the
 	// request is held as if the deployment slept (drain.go).
 	draining := p.hold.drainingOf(dep.ID)
@@ -192,7 +228,7 @@ func (p *Proxy) selectDeploymentInstances(dep *store.Deployment, modelName, affi
 		// An instance ordered to sleep, or still asleep, is "running" but cannot
 		// serve: the offloaded engine would hang the request. Only when no awake
 		// instance is left is the caller told to wake the model.
-		if in.State == proto.InstRunning && planning.InstanceAsleep(&in) {
+		if in.State == proto.InstRunning && in.Asleep() {
 			anyAsleep = true
 			if pd != nil {
 				pd.noteAsleep(&in)
@@ -275,7 +311,7 @@ func (p *Proxy) selectDeploymentInstances(dep *store.Deployment, modelName, affi
 	// Distinguish "sleeping" from "not ready" so the caller is told to wake
 	// the model rather than to retry.
 	if anyAsleep {
-		return p.refuseAsleep(dep, planning.RequestWakes(dep, insts))
+		return p.refuseAsleep(dep, requestWakes(dep, insts))
 	}
 	if instancesGaveUp(insts) {
 		return target{}, refuse(ErrorDeploymentStartFailed, map[string]any{"model": modelName}), false
@@ -337,7 +373,7 @@ func (p *Proxy) anyOnline(candidates []candidate) bool {
 // pulling, or starting replacement is still live, so an old failed row does
 // not by itself mean the launch is over. The same split is used when the API
 // derives a deployment's runtime state.
-func instancesGaveUp(insts []store.Instance) bool {
+func instancesGaveUp(insts []plane.Instance) bool {
 	if len(insts) == 0 {
 		return false
 	}
@@ -360,14 +396,14 @@ func instancesGaveUp(insts []store.Instance) bool {
 // the deployment's routing policy, as for single-node replicas. A deployment
 // may list several multi-node replicas; each generation is its own group.
 // The final bool return is asleep; see selectDeploymentInstance.
-func (p *Proxy) selectDistributedInstance(dep *store.Deployment, insts []store.Instance, modelName, affinity string, adm admission) (target, *refusal, bool) {
+func (p *Proxy) selectDistributedInstance(dep *plane.Deployment, insts []plane.Instance, modelName, affinity string, adm admission) (target, *refusal, bool) {
 	return p.selectDistributedInstanceWithNodes(dep, insts, modelName, affinity, nil, nil, adm)
 }
 
 // nodes and drivers are the route snapshot's node UUIDs and runtime drivers by
 // node ID; nil reads each node from the store. A multi-node replica is never
 // refused for being busy.
-func (p *Proxy) selectDistributedInstanceWithNodes(dep *store.Deployment, insts []store.Instance, modelName, affinity string, nodes, drivers map[uint]string, adm admission) (target, *refusal, bool) {
+func (p *Proxy) selectDistributedInstanceWithNodes(dep *plane.Deployment, insts []plane.Instance, modelName, affinity string, nodes, drivers map[uint]string, adm admission) (target, *refusal, bool) {
 	adm = adm.waiting()
 	nodeUUID := func(id uint) string {
 		if nodes != nil {
@@ -391,8 +427,8 @@ func (p *Proxy) selectDistributedInstanceWithNodes(dep *store.Deployment, insts 
 		uuid := nodeUUID(id)
 		return uuid != "" && p.hub.Online(uuid)
 	}
-	incomplete := planning.GroupsIncomplete(insts)
-	var followers []store.Instance
+	incomplete := groupsIncomplete(insts)
+	var followers []plane.Instance
 	for _, in := range insts {
 		if in.Headless && in.State == proto.InstRunning {
 			followers = append(followers, in)
@@ -412,13 +448,13 @@ func (p *Proxy) selectDistributedInstanceWithNodes(dep *store.Deployment, insts 
 		// was recorded carry no group; such a leader takes every running
 		// follower of the deployment as its own.
 		legacy := in.NNodes <= 1 && in.DistGroup == ""
-		ranks, asleep, reachable := 0, planning.InstanceAsleep(in), online(in.NodeID)
+		ranks, asleep, reachable := 0, in.Asleep(), online(in.NodeID)
 		var genOffline []string
 		if !reachable {
 			genOffline = append(genOffline, nodeUUID(in.NodeID))
 		}
 		for j := range followers {
-			if legacy || planning.SameGeneration(followers[j], *in) {
+			if legacy || sameGeneration(followers[j], *in) {
 				ranks++
 				if !online(followers[j].NodeID) {
 					reachable = false
@@ -442,7 +478,7 @@ func (p *Proxy) selectDistributedInstanceWithNodes(dep *store.Deployment, insts 
 	}
 	if len(candidates) == 0 {
 		if anySleeping {
-			return p.refuseAsleep(dep, planning.RequestWakes(dep, insts))
+			return p.refuseAsleep(dep, requestWakes(dep, insts))
 		}
 		if p.anyReconnecting(offlineDistNodes) {
 			return target{}, refuseRetryable(ErrorDistributedNotReady, map[string]any{"model": modelName}, dataLaneUnavailableRetryAfterSeconds*time.Second, "model_node_reconnecting"), false
@@ -463,7 +499,7 @@ func (p *Proxy) selectDistributedInstanceWithNodes(dep *store.Deployment, insts 
 // wakes it (wakes: a sleeper of it wakes on request, planning.RequestWakes,
 // or its replicas drain for a yield). wakes is worked out from the instance
 // rows the refusal was read from, so the request path reads nothing more.
-func (p *Proxy) refuseAsleep(dep *store.Deployment, wakes bool) (target, *refusal, bool) {
+func (p *Proxy) refuseAsleep(dep *plane.Deployment, wakes bool) (target, *refusal, bool) {
 	if p.hold != nil {
 		p.hold.noteAsleep(dep.ID, wakes)
 	}
@@ -472,6 +508,6 @@ func (p *Proxy) refuseAsleep(dep *store.Deployment, wakes bool) (target, *refusa
 
 // asleepRefusal tells a client of a sleeping model what to do: wake it from
 // the console or the API, or wait for its schedule or a waiting wake.
-func asleepRefusal(dep *store.Deployment) *refusal {
+func asleepRefusal(dep *plane.Deployment) *refusal {
 	return refuse(ErrorModelAsleep, map[string]any{"deployment_id": dep.ID})
 }

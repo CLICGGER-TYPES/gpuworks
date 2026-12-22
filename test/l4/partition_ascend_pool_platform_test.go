@@ -25,6 +25,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/agentbin"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/partitioncap"
+	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv"
 )
@@ -335,7 +336,7 @@ func waitAscendPoolCapability(t *testing.T, control *testenv.Env, uuid string) {
 	for time.Now().Before(deadline) {
 		node, err := control.Store().NodeWithGPUs(uuid)
 		if err == nil && len(node.GPUs) > 0 {
-			for _, capability := range partitioncap.ForGPU(node, &node.GPUs[0]) {
+			for _, capability := range partitioncap.ForGPU(planning.PartitionNode(node), planning.PartitionGPU(&node.GPUs[0])) {
 				if capability.Backend == accelerator.BackendAscendLogical && capability.Status == partitioncap.StatusReady {
 					return
 				}

@@ -456,6 +456,11 @@ store 的实体，所以 `plane` 也导入 store：包级导入数 24→26，而
 
 - 放宽 `store_concrete_importers` 26→27（GWKS-473）：评测准入与 server 发压执行移进新包 `benchexec`（ADR 0124 决策 6），它读写评测运行、部署、实例与节点的 store 行；回落条件：评测运行的行类型与任期写接口移出 store（与转发面拆分第 2 步同类），`benchexec` 只经自己声明的窄接口读写后，降回 26
 
+2026-12-22：22→15。`inferenceapi`、`partitioncap` 改收自己声明的取值接口与值类型（两条叶子包豁免随之删除）；`proxy/plane` 有了自己的行类型，
+`proxy` 与它都不再导入 store；`agentupgrade`、`schedactivity` 经各自模型包（`upgrademodel`、`activitymodel`）声明的接口读写，
+由 `(*store.Store).AgentUpgradeRepo()`、`SchedActivityRepo()` 实现；`provider/zstack/cloud` 经 `CloudDriverRepo()`。
+这些包的导入由 `scripts/check_architecture.sh` 逐个禁止（默认与 dqlite 两种构建）。
+
 调整记录（原 `scripts/arch-constraints.txt` 行尾注释，原文照录；新的放宽按文首规则写 `- 放宽` 行）：
 
 - `store_concrete_importers`（限额 24 时）：raised: the Slurm entry use cases (internal/server/slurmcluster) moved out of the HTTP handlers: the entry views read the store in grouped queries and report ingestion replaces an entry's node list, over the store's own Slurm rows (SlurmCluster, SlurmGPUNode, the counts and blockers), behind narrow interfaces; earlier: the deployment use cases (internal/server/deployment) create and evaluate a deployment and keep its read model (row lookups, runtime state) over the store, moved out of the HTTP handlers so the automation, batches and MCP can call them; api still imports store for the handlers not yet moved; earlier: the scheduling activity (internal/server/schedactivity) counts the events the store hands over (store.ObservedEvent, store.ResidencyMachine) and reads the replay and the deployments it names from the store; earlier: Cloud resource ownership moved into provider/zstack/cloud/resourceclaim; cloud retains host onboarding, while resourceclaim owns node/GPU reads and lease lifecycle state; internal/server/analytics answers the usage analytics queries over the usage tables, whose rows are store's own typed entities (UsageCounts, UsageGroup, the deployment and user name lookups) - a narrow interface would need a parallel set of row types for the same tables
@@ -483,7 +488,8 @@ grep -nE '"gpuworks\.ai/gpuworks/internal/server/proxy/storeplane"|storeplane\.'
 ### proxy_store_type_files（初值 15，2026-11-24）
 
 意图：网关里还把 store 的实体当行类型用的文件数（`store.Deployment`、`store.Instance`、`store.APIKeyIdentity` 等；
-`planning` 与 `deploy` 的函数以这些类型为参数）。只降不升；第 2 步给快照定义自己的行类型后归零。
+`planning` 与 `deploy` 的函数以这些类型为参数）。2026-12-22 归零：行类型改在 `proxy/plane` 定义，由 `storeplane` 转换；
+网关要用的放置规则经 `planning` 的 `UnitInstanceView` 调用。
 
 ```sh
 grep -lE '"gpuworks\.ai/gpuworks/internal/server/store"' internal/server/proxy/*.go internal/server/proxy/plane/*.go \
@@ -1313,6 +1319,8 @@ grep -rnE '"gpuworks\.ai/gpuworks/(pkg/bench|pkg/topoparse|pkg/modelrepo|interna
 `pkg/modelrepo` 2、`pkg/topoparse` 1、`imagecatalog/manifest` 3）。`internal/server/monitor`
 是监控中枢诊断阈值设置（`monitor.rules`）review 后新增的排除项，目标仍是 0——store 不得导入
 `internal/server/monitor`（该设置已随 ADR 0043 删除，排除项保留）。
+
+2026-12-22 归零：store 只存取拓扑 JSON（`NodeTopologyJSON`），厂商输出的解析由 hub 经 `SetTopologyParser` 交给它，读方自己用 `topoparse` 解析。
 
 ### agent_runtime_name_comparisons（初值 7）
 
