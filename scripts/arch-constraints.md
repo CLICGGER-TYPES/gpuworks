@@ -10,7 +10,8 @@
 - `max` 键实测**严格低于**限额时打印 WARNING（不失败），提示在同一个 MR 里把限额收紧到新实测值。
 - 误报以**修模式为先**，不以调预算为先。每条排除项都记录在本文；改脚本时必须同步本文。
 - **预算行只有三个字段**：键、限额、方向。理由、历史一律写在本文该键的小节里，不写在
-  `arch-constraints.txt` 行尾——行尾注释会让改同一条预算的两个 MR 必然冲突。带第 4 个字段的行直接 FAIL。
+  `arch-constraints.txt` 行尾——行尾注释会让改同一条预算的两个 MR 必然冲突。带第 4 个字段的行直接 FAIL，
+  限额不是非负整数的行也直接 FAIL（shell 比较遇到它只报错并当作不成立，预算就等于关掉了）。
 - **放宽（`max`/`warn` 变大、`min` 变小）必须留记录**：`check_architecture.sh` 把预算文件与基线版本
   比较——基线优先取 `$GPUWORKS_ARCH_BASELINE`（CI 给出的合并请求基线；设了但当前检出里没有这个提交时
   打印 NOTE 说明，再往下找），否则对每个 remote 的 `master` 求与 `HEAD` 的 merge base，取离 `HEAD` 最近的
@@ -511,12 +512,14 @@ grep -rnE '\.(Readiness)?DB\(\)' internal cmd pkg scripts test --include='*.go' 
 ### store_global_unique_account_keys（初值 3，2026-11-30；收紧到 0，2026-12-01）
 
 意图：账号实体上不新增全局唯一键（ADR 0094 决策 9.2）。账号按租户各自独立，用户名与外部身份将来只在租户内唯一；
-每多一个全局唯一键，引入租户时就多一处要改成复合键的地方。账号实体是这七个类型：`User`、`UserIdentity`、`SignInTicket`、
-`APIKey`、`APIKeyDeployment`、`ManagementSession`、`PlatformToken`。
+每多一个全局唯一键，引入租户时就多一处要改成复合键的地方。测量的类型是脚本里的 `ownership_tenant`（ADR 0099
+决策 1 的封闭清单，即全部存 `tenant_id` 的实体，`store_entities_without_ownership` 用同一份）加上子表
+`APIKeyDeployment`；新的租户实体进了那份清单，这里就一起测，不另写一份。
 
 ```sh
+ownership_tenant=$(sed -n 's/^ownership_tenant="\(.*\)"$/\1/p' scripts/check_architecture.sh)
 go run ./scripts/structcount -dir internal/server/store \
-  -type User,UserIdentity,SignInTicket,APIKey,APIKeyDeployment,ManagementSession,PlatformToken,Deployment,DeletedDeployment,Instance,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily \
+  -type "$ownership_tenant,APIKeyDeployment" \
   -measure uniquekeys \
   -exempt APIKey.Prefix,PlatformToken.Hash,ManagementSession.TokenHash,SignInTicket.TokenHash,Instance.UUID,Batch.ID,BatchFile.ID
 ```
@@ -527,21 +530,23 @@ go run ./scripts/structcount -dir internal/server/store \
 
 2026-12-07：批处理一组补上 `Batch`、`BatchFile`。它们的文本主键 `Batch.ID`、`BatchFile.ID` 是 server 生成的 id（批处理的随机 id、结果文件由批处理 id 派生的 id），不是账号选的名字，按 `Type.Field` 豁免；元数据 `BatchMetadata` 是子表，不存租户，不在清单里。
 
+2026-12-22：类型清单改为取自 `ownership_tenant`，补上手写清单漏掉的 `MFAFactor`、`TOTPFactor`、`MFAChallenge`、`CardTimeHourly`、`CardTimeDaily`、`QualityHourly`、`QualityDaily`、`SchedDeploymentHourly`、`SchedDeploymentDaily`。它们持有文本列的唯一键（`MFAChallenge.TokenHash`、`GPUModel`、`PriorityClass`）都带 `tenant_id`，不需要豁免，限额仍是 0。
+
 `structcount -measure uniquekeys` 读语法树，按 GORM v1.31 读标签的方式判断，表名与列名用 GORM 自己的默认 NamingStrategy（`scripts/structcount/uniquekeys.go`）：
 - 列：带 `-` 或 `-:all` 的字段不是列；`-:migration` 的字段 GORM 不建列（它的索引 GORM 仍会去建），测量照样把它当列、照算它的唯一键，是有意多算的方向。本包里嵌入的结构体（匿名、带 `embedded` 的具名字段、指针）的字段算作这个类型自己的，列名加上 `embeddedPrefix`；同一个结构体嵌入两次就是两组列。
 - 唯一键：主键（`primaryKey` 或 `primary_key` 的字段、`type:` 里带 `PRIMARY KEY` 的，都没有时是 `ID` 字段）；值为真的 `unique`（GORM 的 CheckTruth：除空与 `false` 外都算）；`type:` 里带 `UNIQUE` 的；以及有任一字段标成唯一的索引（`uniqueIndex`，或选项里带 `unique`、`class:UNIQUE`）。索引按名字合并，和 GORM 一样：同名索引持有所有点到它名字的字段，只要其中一个字段标了唯一，整个索引就唯一；没写名字的索引用 GORM 给它起的名字（`naming.IndexName(表名, 字段名)`，即 `idx_<表名>_<字段名的蛇形写法>`；有 `composite:` 时用它给的名字代替字段名），所以也和同名的具名索引合并。
-- 原始 DDL：本包里的字符串常量（字面量、常量与它们用 `+` 的编译期拼接，先按 Go 字符串解开，所以 `ON \"users\"` 能读到）对这七张表的 `CREATE UNIQUE INDEX`，以及 `CREATE TABLE` 里的 `UNIQUE` 约束、列级 `UNIQUE` 与主键。不分大小写、可以跨行、可以带 schema 前缀（`main.users`）。表名后接 `_` 加后缀的（重建用的临时表名）也算这张表，这可能把真正的另一张表（如 `users_backup`）算进来，是多算的方向。
+- 原始 DDL：本包里的字符串常量（字面量、常量与它们用 `+` 的编译期拼接，先按 Go 字符串解开，所以 `ON \"users\"` 能读到）对这些类型的表的 `CREATE UNIQUE INDEX`，以及 `CREATE TABLE` 里的 `UNIQUE` 约束、列级 `UNIQUE` 与主键。不分大小写、可以跨行、可以带 schema 前缀（`main.users`）。表名后接 `_` 加后缀的（重建用的临时表名）也算这张表，这可能把真正的另一张表（如 `users_backup`）算进来，是多算的方向。
 - 计数单位是列，标签与 DDL 合在一起：DDL 的键按列名对回类型的字段，一个两列的文本键算两列，整数列不算；标签里的索引再用 DDL 写一遍，还是那几列。DDL 里有而类型没有的列，用 `CREATE TABLE` 给的 SQL 类型判断是不是文本。
 - 一个键只有在它的列里有 `tenant_id` 列时才算带租户，索引叫什么名字不算数。
 - 只数文本列：`string`、`[]byte` 与字节数组、`sql.NullString`，以及本包里底层是它们的命名类型与别名（含指针）。整数、布尔、浮点与时间列不数。一列不管被几个键持有只算一次；一行声明的几个字段各算一个。
-- 测不了就拒绝，检查报 REFUSED 失败，并把原因打出来，而不是少算：七个类型里任一个找不到、嵌入别的包的结构体、唯一键落在分不出类型的列上、七个类型之一的 `TableName()` 返回的不是字符串常量（字面量、包内常量与它们的 `+` 拼接）、本包另一个导出类型的 `TableName()` 返回这七张表之一（它的标签在同一张表上声明键，要一起测；未导出的类型是迁移里冻结的旧表形状，不算）、DDL 的唯一键落在类型没有、DDL 也没给类型的列上，以及豁免清单里的 `Type.Field` 不存在或没有任何唯一键持有它（拼错、改名或已经失效）。
+- 测不了就拒绝，检查报 REFUSED 失败，并把原因打出来，而不是少算：清单里任一个类型找不到、嵌入别的包的结构体、唯一键落在分不出类型的列上、清单里某个类型的 `TableName()` 返回的不是字符串常量（字面量、包内常量与它们的 `+` 拼接）、本包另一个导出类型的 `TableName()` 返回这些表之一（它的标签在同一张表上声明键，要一起测；未导出的类型是迁移里冻结的旧表形状，不算）、DDL 的唯一键落在类型没有、DDL 也没给类型的列上，以及豁免清单里的 `Type.Field` 不存在或没有任何唯一键持有它（拼错、改名或已经失效）。
 - 豁免是显式的 `Type.Field` 清单，只给随机生成的凭证列（key 前缀、令牌哈希），不按字段名猜。新增豁免改这里的命令与 `check_architecture.sh`，在评审里写明它为什么是随机生成的。
 
 建立时实测 3：`User.Username` 与 `UserIdentity` 的 `(Source, Subject)` 两列。账号带租户（ADR 0094 第 1 步，迁移 257）后，这三列都进带 `tenant_id` 的复合键，收紧到 0。
 不加豁免时是 7（多出 `APIKey.Prefix`、`PlatformToken.Hash` 与两个 `TokenHash` 主键）。
 
-测不到的写法：账号实体放进上面七个之外的新类型（新增账号实体时把它加进 `-type`）、`db.Table("users")` 配别的结构体建表或建索引、整数列上的全局唯一键（如工号：它同样违反决策 9.2，但预算只数文本列）、代码里先计数再插入的唯一性检查（如 `external_accounts.go` 按 `username` 计数）、
-`internal/server/store` 之外的 SQL 与 `.sql` 文件、运行时拼出的语句（`fmt.Sprintf`、循环里拼接），以及先建成别的表名、再改名成这七张表之一的 DDL（临时名不以表名加 `_` 开头时）；这几种由评审看。
+测不到的写法：`APIKeyDeployment` 之外的租户子表、`db.Table("users")` 配别的结构体建表或建索引、整数列上的全局唯一键（如工号：它同样违反决策 9.2，但预算只数文本列）、代码里先计数再插入的唯一性检查（如 `external_accounts.go` 按 `username` 计数）、
+`internal/server/store` 之外的 SQL 与 `.sql` 文件、运行时拼出的语句（`fmt.Sprintf`、循环里拼接），以及先建成别的表名、再改名成这些表之一的 DDL（临时名不以表名加 `_` 开头时）；这几种由评审看。
 
 ### store_entities_without_ownership（初值 0，2026-12-01）
 
@@ -1747,11 +1752,11 @@ grep -rnoE 'countlimit\.(Cards|GPUMemoryMiB|Deployments)\b|\bDimension(:| ==| !=
 （[ADR 0120](../docs/adr/0120-member-local-data-in-a-cluster.md) 决策 6 的实施说明）：它每 5 秒重读、读失败时沿用正在生效的值、
 本进程保存后不被更早开始的读覆盖、从不把默认值写回复制库。业务不再自己读设置行、自己记一份、自己写跟随循环；
 事件总线只通知本进程，自己记的那份在集群里别的成员改了之后不会更新。计数对象是 `internal/server` 生产代码里，
-store 与 `replicated` 之外对设置行的原始读写（`LookupSetting`、`LookupSettingRow`、`GetSetting`、`SetSetting`、
+store 与 `replicated` 之外对设置行的原始读写（`LookupSetting`、`LookupSettingContext`、`LookupSettingRow`、`GetSetting`、`SetSetting`、
 `SetBusinessSetting`，以及 `replicated.Rows` 的 `SaveSettingRow`、`SeedSettingRow`、`ReplaceSettingRow`），以及手写的跟随周期（名字以 `followEvery`/`FollowEvery` 结尾的标识符），单位是**行**。
 
 ```sh
-grep -rnE '\.(LookupSetting|LookupSettingRow|GetSetting|SetSetting|SetBusinessSetting|SaveSettingRow|SeedSettingRow|ReplaceSettingRow)\(|\b[A-Za-z]*[Ff]ollowEvery\b' internal/server --include='*.go' \
+grep -rnE '\.(LookupSetting|LookupSettingContext|LookupSettingRow|GetSetting|SetSetting|SetBusinessSetting|SaveSettingRow|SeedSettingRow|ReplaceSettingRow)\(|\b[A-Za-z]*[Ff]ollowEvery\b' internal/server --include='*.go' \
   | grep -v '_test\.go:' | grep -vE '^internal/server/(store|replicated)/' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | grep -c .
 ```
 
@@ -1759,7 +1764,8 @@ grep -rnE '\.(LookupSetting|LookupSettingRow|GetSetting|SetSetting|SetBusinessSe
 （`images_community.go` 社区镜像目录、`mcp.go` 两处 MCP 开关、`settings_deployment.go` 部署策略、`provider.go` 通用设置路由的写入），
 每次请求都读库，不在内存里留副本；改成 store 的带类型访问器后逐处下调。同一命令在 2026-12-09 的 master 上是 14：
 另有 `app` 里 GWKS-712 手写的数据保留与遥测导出跟随 9 行，本改动把它们搬到 `Setting[T]` 上。
-看不到的：经 store 的带类型访问器（如 `DeploymentPolicy()`）读出后存进结构体字段长期使用，这种写法在评审里拦；
+2026-12-22：模式补上 `LookupSettingContext`。`mcp.go` 的一处读改用它之后实测掉到 4，读法没有变，只是名字不在模式里；补上后仍是 5。
+看不到的：`AllSettings` 与 `DeleteSetting`（整表读取与删除，不在模式里）；经 store 的带类型访问器（如 `DeploymentPolicy()`）读出后存进结构体字段长期使用，这种写法在评审里拦；
 另有 `serverconfig` 的 `TestEveryServerYAMLKeyHasAScope` 要求 `server.yaml` 的每个顶层键登记为 `PerMember` 或 `Replicated`，
 `app` 的 `TestEveryReplicatedServerYAMLKeyIsFollowedOnAClusterMember` 要求登记为 `Replicated` 的键在集群成员上经 `Setting[T]` 跟随。
 
@@ -1972,7 +1978,7 @@ grep -rnE 'context\.(Background|TODO)\(\)' internal/server/api --include='*.go' 
 ```
 
 排除：测试文件。`context.WithoutCancel(r.Context())` 加处理函数自己等待的期限不计：它在响应之前结束（`runtime_images.go` 的派发、`updates.go` 的下载），
-脱离的只是浏览器断开，不脱离处理函数。初值 3：`catalog_package_gc.go`（推理模板写入后同步清理不再引用的目录包）、
+脱离的只是浏览器断开，不脱离处理函数。没有加期限的 `context.WithoutCancel` 由 `server_unbounded_detached_contexts` 计数。初值 3：`catalog_package_gc.go`（推理模板写入后同步清理不再引用的目录包）、
 `preflight.go`（同步停掉预检打开的监听，请求已取消也要停）、`model_quick_register.go`（`go` 起的协程补模型元数据，
 不属于任何任期，成员中途丢失就再也补不上，也不重试）。前两处是处理函数里同步的收尾；第三处是要收回的那种，
 改成登记的工作者或随请求完成后降到 2。
@@ -2030,15 +2036,17 @@ grep -hE '^[[:space:]]+"[a-zA-Z0-9_.]+": +(sharedM|m)emberStore\(' \
 
 ```sh
 grep -rnE 'context\.WithoutCancel\(' internal/server --include='*.go' \
-  | grep -v '_test\.go:' | grep -vE '^internal/server/(api|selfinstall)/' \
+  | grep -v '_test\.go:' | grep -v '^internal/server/selfinstall/' \
   | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' \
   | grep -vE 'With(Timeout|Deadline)\(context\.WithoutCancel\(' | grep -c .
 ```
 
 排除：测试文件；注释行；同一行里被 `context.WithTimeout` / `WithDeadline` 包住的（期限就在那里，例如 `provision.boundedDetached`）；
-`api`（由 `api_detached_contexts` 计数）；`selfinstall`（安装与升级的步骤，一旦开始改主机就要做完，由安装命令与升级流程自己的期限约束）。
+`selfinstall`（安装与升级的步骤，一旦开始改主机就要做完，由安装命令与升级流程自己的期限约束）。
 初值 15（同口径下改动前的主线是 16，多出的是 GWKS-1024 去掉的 `diagnostics/bundle.go` 收集）；GWKS-1037 给 provision 安装结尾的两处清理加了 15 s 期限
-（`cleanUpRemote`，同其他清理一样经 `boundedDetached`），棘轮收紧到 13。现在每处由谁结束、为什么够：
+（`cleanUpRemote`，同其他清理一样经 `boundedDetached`），棘轮收紧到 13。2026-12-22 起 `api` 也计入：原来排除它的理由是
+`api_detached_contexts` 会数，而那一项只数 `Background` 与 `TODO`，api 里没有期限的 `WithoutCancel` 两边都不数。
+当时 api 之外是 12 处，加上 api 的 1 处正好 13，限额不变。现在每处由谁结束、为什么够：
 
 - `app/joined_material_lifecycle.go` `runJoinedMaterialLifecycle`：`run` 结束时 `AfterFunc` 先给成员 store 停止期限、再取消，函数返回时 `defer cancel`；脱离只为让期限先于取消落到 store。
 - `app/joined_material_lifecycle.go` `cancelAfter`：父 context 结束且 `first`（唯一调用处是只置内存标志的 `markServerStopping`）返回后取消，或调用方取消；只把取消顺延一个不做 I/O 的调用。
@@ -2047,6 +2055,8 @@ grep -rnE 'context\.WithoutCancel\(' internal/server --include='*.go' \
 - `imagetransfer/image_sync.go` `trackImageTransfer`：`AfterFunc(epoch, cancel)` 绑在 hub 的会话周期上（`StopSessions`：业务代际关闭或进程停止），另由传输完成结束。
 - `imagetransfer/image_takeover.go` `awaitAdoptedImageReceiver` 停掉被接管后卡住的接收端：只做 `stopImageTransfer` 的两次 `CallNode`，每次受 `Session.Call` 的 30 s 期限约束。
 - `pluginbridge/upgrade.go` `Upgrade`、`Rollback`（2 处）：请求断开也要做完；阻塞的步骤各自有期限（停插件 `stopWait`，健康门 `upgradeGate + gateStartSlack`），同一 id 的停用或卸载等待超过 10 s 会结束健康门。
+- `api/scheduling_timeline.go` `schedulingTimeline`：处理函数在响应前等它算完，同一范围的后来者等同一次计算；没有期限，读库卡住时
+  这些请求一起卡住，断开也不返回。这一处还不够，要加期限并让等待者同时等自己的请求 context，改完把限额降 1。
 - `pluginbridge/bridge.go` `Run`：推送状态的 writer 在插件全部停下后由 `defer stopState()` 结束，`Run` 随任期 context 结束返回；它经任期视图写库，受最终写入期限约束。
 
 看不到的：脱离和期限不在同一行（先 `ctx = context.WithoutCancel(ctx)`，几行后再 `WithTimeout`）会被计入，期限要写在同一行，或在上面清单里写明；

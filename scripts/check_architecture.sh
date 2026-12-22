@@ -552,8 +552,8 @@ measure() {
     rm -f "$di_err"
     ;;
   store_global_unique_account_keys)
-    # Text columns of the account entities that a unique key holds without
-    # the tenant, from their GORM tags and from raw DDL on their tables, read
+    # Text columns of the entities that store tenant_id (ownership_tenant)
+    # and of APIKeyDeployment that a unique key holds without the tenant, from their GORM tags and from raw DDL on their tables, read
     # from the syntax tree (ADR 0094 decision 9.2). When it refuses input it
     # cannot read, its reason goes to stderr and REFUSED fails the check.
     # Intent: scripts/arch-constraints.md.
@@ -565,7 +565,7 @@ measure() {
       sed 's/^/    /' "$uk_dir/err" >&2
       echo BROKEN
     elif ! "$uk_dir/structcount" -dir internal/server/store \
-      -type User,UserIdentity,SignInTicket,APIKey,APIKeyDeployment,ManagementSession,PlatformToken,Deployment,DeletedDeployment,Instance,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily \
+      -type "$ownership_tenant,APIKeyDeployment" \
       -measure uniquekeys \
       -exempt APIKey.Prefix,PlatformToken.Hash,ManagementSession.TokenHash,SignInTicket.TokenHash,Instance.UUID,Batch.ID,BatchFile.ID 2>"$uk_dir/err"; then
       sed 's/^/    /' "$uk_dir/err" >&2
@@ -839,7 +839,7 @@ measure() {
     # row, keeps the value in effect over a failed read and never writes a
     # default back. Counts, outside the store and that package, every raw
     # access to a settings row and every hand-written follow interval.
-    grep -rnE '\.(LookupSetting|LookupSettingRow|GetSetting|SetSetting|SetBusinessSetting|SaveSettingRow|SeedSettingRow|ReplaceSettingRow)\(|\b[A-Za-z]*[Ff]ollowEvery\b' internal/server --include='*.go' 2>/dev/null \
+    grep -rnE '\.(LookupSetting|LookupSettingContext|LookupSettingRow|GetSetting|SetSetting|SetBusinessSetting|SaveSettingRow|SeedSettingRow|ReplaceSettingRow)\(|\b[A-Za-z]*[Ff]ollowEvery\b' internal/server --include='*.go' 2>/dev/null \
       | grep -v '_test\.go:' | grep -vE '^internal/server/(store|replicated)/' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | grep -c . || true
     ;;
   member_local_reads_outside_fanout)
@@ -921,7 +921,8 @@ measure() {
     # handover amendment). Background work belongs in a leader-only worker
     # with a declared handover. context.WithoutCancel(r.Context()) under a
     # timeout the handler waits for is not counted: it ends before the
-    # response does.
+    # response does. Without a timeout it is counted by
+    # server_unbounded_detached_contexts.
     grep -rnE 'context\.(Background|TODO)\(\)' internal/server/api --include='*.go' 2>/dev/null \
       | grep -v '_test\.go:' | grep -c . || true
     ;;
@@ -944,15 +945,14 @@ measure() {
       internal/server/app/shared_service_store_test.go 2>/dev/null | grep -c . || true
     ;;
   server_unbounded_detached_contexts)
-    # Contexts in the server (outside api, which api_detached_contexts
-    # counts, and selfinstall's install and upgrade steps) detached from
-    # their parent with context.WithoutCancel and not bounded on the same
+    # Contexts in the server, api included (selfinstall's install and
+    # upgrade steps are not), detached from their parent with context.WithoutCancel and not bounded on the same
     # line by WithTimeout or WithDeadline: work on one ends only when
     # something else ends it, so each is listed in arch-constraints.md with
     # what does (GWKS-1024: a collection detached this way never ended).
     grep -rnE 'context\.WithoutCancel\(' internal/server --include='*.go' 2>/dev/null \
       | grep -v '_test\.go:' \
-      | grep -vE '^internal/server/(api|selfinstall)/' \
+      | grep -v '^internal/server/selfinstall/' \
       | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' \
       | grep -vE 'With(Timeout|Deadline)\(context\.WithoutCancel\(' \
       | grep -c . || true
@@ -1242,6 +1242,15 @@ while IFS= read -r line || [ -n "$line" ]; do
     echo "  FAIL: $key carries a fourth field; reasons belong in the key's section of $BUDGET_DOC" >&2
     failures=$((failures + 1))
   fi
+  # [ x -gt abc ] is an error that counts as false, so a typo in the limit
+  # would turn the budget off.
+  case "$limit" in
+  *[!0-9]*)
+    echo "  FAIL: $key limit must be a non-negative integer (got '$limit')" >&2
+    failures=$((failures + 1))
+    continue
+    ;;
+  esac
   if ! measured=$(measure "$key"); then
     echo "  FAIL: $key measurement failed" >&2
     exit 1
@@ -1401,6 +1410,10 @@ else
         section_failures=$((section_failures + 1))
         continue
       fi
+      # The budget loop has already failed a current limit that is no number.
+      case "$blimit$climit" in
+      *[!0-9]*) continue ;;
+      esac
       loosened=no
       case "$cdirection" in
       max | warn) [ "$climit" -gt "$blimit" ] && loosened=yes ;;
