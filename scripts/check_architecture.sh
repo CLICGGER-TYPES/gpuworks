@@ -1589,6 +1589,20 @@ forbid_import ./internal/server/store \
 forbid_import ./internal/server/store \
   'gpuworks/internal/server/network' \
   'store does not import network'
+# The network use cases, testing a network among them, answer with typed
+# errors that the HTTP handlers map onto a status, as deployment does.
+network_imports=$(pkg_imports ./internal/server/network)
+network_http=$(printf '%s\n' "$network_imports" | grep -xE 'net/http|gpuworks\.ai/gpuworks/internal/server/(api(/.*)?|hub|controller|proxy)' || true)
+if [ -z "$network_imports" ]; then
+  echo "  FAIL: network has no imports to check (package missing or broken)" >&2
+  failures=$((failures + 1))
+elif [ -n "$network_http" ]; then
+  echo "  FAIL: network imports none of net/http, api, hub, controller, proxy" >&2
+  echo "$network_http" | sed 's/^/    /' >&2
+  failures=$((failures + 1))
+else
+  echo "  ok: network imports none of net/http, api, hub, controller, proxy"
+fi
 netplan_deps=$(pkg_imports ./internal/server/netplan | grep 'gpuworks/' | grep -vx 'gpuworks.ai/gpuworks/internal/proto' || true)
 if ! guarded ./internal/server/netplan "netplan depends only on proto"; then
   :

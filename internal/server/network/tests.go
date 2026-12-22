@@ -11,9 +11,10 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/nettest"
 )
 
-// A network's internal test is run by nettest; these are the pieces the API
-// needs to accept a request and read a stored run, so it asks this service
-// alone about networks.
+// A network's internal test is run by nettest. Its vocabulary and sizes are
+// given here in this package's terms, for judging a request
+// (test_requests.go) and reading a stored run (test_results.go), so that the
+// API asks this package alone about networks.
 
 // Test patterns a request may name.
 const (
@@ -26,6 +27,12 @@ const (
 	TestPassed  = nettest.StatusPassed
 	TestPartial = nettest.StatusPartial
 	TestFailed  = nettest.StatusFailed
+)
+
+// Test kinds between the nodes' own addresses: TCP, and RDMA rail by rail.
+const (
+	TestTCP      = nettest.ModeTCP
+	TestRDMATool = nettest.ModeRDMATool
 )
 
 // Card test kinds: pings between the ports of accelerator cards.
