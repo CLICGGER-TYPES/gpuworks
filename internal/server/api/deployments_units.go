@@ -105,7 +105,7 @@ func (a *apiHandlers) retryUnit(w http.ResponseWriter, r *http.Request) {
 	}
 	params := map[string]any{"role": req.Role, "unit": req.Index, "attempts": len(attempts)}
 	// Where the attempts given up on ran: they are removed after this.
-	if nodes, err := a.d.Store.NodeUUIDsOfInstances(uuidsOf(attempts)); err == nil && len(nodes) > 0 {
+	if nodes, err := a.d.Store.NodeUUIDsOfInstances(deployment.InstanceUUIDs(attempts)); err == nil && len(nodes) > 0 {
 		params[store.EventParamNodeUUIDs] = nodes
 	}
 	a.operatorEvent(r, dep, store.EventUnitRetried, params)
