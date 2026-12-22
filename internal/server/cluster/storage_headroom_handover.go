@@ -516,7 +516,7 @@ func (c *HeadroomCoordinator) handleCriticalLeader(parent context.Context, cur S
 		}
 	}
 
-	if err := c.node.Transfer(ctx, target); err != nil {
+	if err := c.node.handOver(ctx, target, storageNote(cur)); err != nil {
 		c.storageFull.Store(true)
 		c.log().Warn("database leadership handover for critical storage refused",
 			"code", messages.ErrorClusterLeadershipStorageHandoverRefused,

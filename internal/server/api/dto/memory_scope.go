@@ -24,3 +24,15 @@ type AgentRejectList struct {
 	List[AgentReject]
 	MemoryScope
 }
+
+// LeaderChange says why the leadership moved to the member that answers
+// (ADR 0120 decision 8): a code with its parameters, when the member took
+// over, and whether the console raised it above its pages when it was read
+// (ConsoleManifest.LeaderChangeNotice says so now). Only the change
+// event stream's first frame carries it, and only for a platform
+// administrator: it names the members by address.
+type LeaderChange struct {
+	At     time.Time `json:"at"`
+	Notice bool      `json:"notice"`
+	ProductMessage
+}
