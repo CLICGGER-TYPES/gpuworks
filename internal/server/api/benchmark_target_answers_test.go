@@ -183,7 +183,7 @@ func TestCreateBenchmarkTargetEntries(t *testing.T) {
 // A target whose cards are not known leaves the request's own count.
 func TestCreateBenchmarkKeepsTheRequestsGPUCount(t *testing.T) {
 	f := newBenchmarkTargetAnswers(t)
-	if err := f.store.DB().Model(&store.Instance{}).Where("deployment_id = ?", f.dep.ID).Update("gpu_indexes", "").Error; err != nil {
+	if err := f.store.DB().Model(&store.Instance{}).Where("deployment_id = ?", f.dep.ID).Update("GPUIndexes", "").Error; err != nil {
 		t.Fatal(err)
 	}
 	for _, fields := range []string{`,"num_gpus":3`, `,"num_gpus":3,"instance_uuid":"decode"`} {
