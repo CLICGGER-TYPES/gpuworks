@@ -106,7 +106,7 @@ func TestFakeDigitalOceanRentalLifecycle(t *testing.T) {
 	if items := rows(); len(items) != 0 {
 		t.Fatalf("instances after release = %+v, want none", items)
 	}
-	status, raw := l2Call(t, http.MethodGet, fakeURL+"/v2/droplets", token, nil)
+	status, raw := l2Call(t, http.MethodGet, fakeURL+"/v2/droplets?type=gpus", token, nil)
 	var droplets struct {
 		Meta struct {
 			Total int `json:"total"`
