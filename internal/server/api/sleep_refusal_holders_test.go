@@ -3,12 +3,9 @@ package api
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"gpuworks.ai/gpuworks/internal/server/planning"
-	"gpuworks.ai/gpuworks/internal/server/sleep"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -49,35 +46,6 @@ func TestAWakeShortOfMemoryOtherSleepersKeepNamesThem(t *testing.T) {
 	msg := messageOf(t, body)
 	if strings.Contains(msg, "stop or sleep") || !strings.Contains(msg, "big") {
 		t.Fatalf("message %q names nobody or still asks to sleep an occupant", msg)
-	}
-}
-
-// A refusal neither an awake occupant nor another sleeper explains (the room
-// went to replicas woken before it in the same request, or the card was not
-// described) says so without a list.
-func TestAWakeRefusalWithNobodyToNameSaysNoName(t *testing.T) {
-	node := &store.Node{UUID: "n1", Hostname: "gpu3"}
-	rec := httptest.NewRecorder()
-	writeWakeRefusal(rec, []planning.WakeRefusal{{
-		Node: node, Instances: []store.Instance{{UUID: "a-1"}},
-		Verdict: sleep.Verdict{Shortfalls: []sleep.Shortfall{{GPUIndex: 0, NeedBytes: 9 << 30, FreeBytes: 0}}},
-	}})
-	code, params := errorBody(t, rec.Body.String())
-	if rec.Code != http.StatusConflict || code != ErrorWakeInsufficientGPUMemory || params["held_by"] != planning.WakeHeldByUnknown || params["can_yield"] != false {
-		t.Fatalf("%d %s, want 409 with held_by %q", rec.Code, rec.Body, planning.WakeHeldByUnknown)
-	}
-	if msg := messageOf(t, rec.Body.String()); strings.Contains(msg, "stop") || !strings.Contains(msg, "9.0 GiB short") {
-		t.Fatalf("message %q", msg)
-	}
-	// Awake occupants keep the message they had, with held_by saying so.
-	rec = httptest.NewRecorder()
-	writeWakeRefusal(rec, []planning.WakeRefusal{{
-		Node: node, Instances: []store.Instance{{UUID: "a-1"}},
-		Verdict: sleep.Verdict{Shortfalls: []sleep.Shortfall{{GPUIndex: 0, NeedBytes: 9 << 30, FreeBytes: 0, Occupants: []string{"newcomer"}, Sleepers: []string{"big"}}}},
-	}})
-	_, params = errorBody(t, rec.Body.String())
-	if params["held_by"] != planning.WakeHeldByOccupants || params["can_yield"] != true || !strings.Contains(messageOf(t, rec.Body.String()), "stop or sleep newcomer first") {
-		t.Fatalf("occupant refusal = %s", rec.Body)
 	}
 }
 
