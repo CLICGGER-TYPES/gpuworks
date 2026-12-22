@@ -442,6 +442,7 @@ func TestAccessAddressSwitchRevertStrandedConfigureYieldAndBackoff(t *testing.T)
 	}
 
 	// Configure yield right before writing config.
+	var operatorWriteErr error
 	mig4 := NewAccessAddressMigration(AccessAddressConfig{
 		StateDir:         stateDir,
 		ServerSource:     ServerSourceFile,
@@ -450,7 +451,7 @@ func TestAccessAddressSwitchRevertStrandedConfigureYieldAndBackoff(t *testing.T)
 		Jitter:           func(time.Duration) time.Duration { return 0 },
 		Probe: func(context.Context, accessAddressProbeOpts) accessAddressProbeResult {
 			// Simulate operator running `gpuworks-agent configure` while probe is in flight.
-			_ = agentconf.Write(stateDir, agentconf.Config{Server: "https://operator.example:8443", Token: "tok-1"})
+			operatorWriteErr = agentconf.Write(stateDir, agentconf.Config{Server: "https://operator.example:8443", Token: "tok-1"})
 			return accessAddressProbeResult{OK: true}
 		},
 	})
@@ -459,13 +460,25 @@ func TestAccessAddressSwitchRevertStrandedConfigureYieldAndBackoff(t *testing.T)
 		yielded <- struct{}{}
 	})
 	mig4.OnDesired(proto.AccessAddress{State: proto.AccessAddressStateSet, URL: "https://server-desired.example:8443"})
-	time.Sleep(100 * time.Millisecond)
+	// OnDesired sets workerCancel before it returns, and the worker clears it as
+	// its last step: after the probe, the config decision and any reconnect call.
+	waitFor(t, "the switch worker to finish", func() bool {
+		mig4.mu.Lock()
+		defer mig4.mu.Unlock()
+		return mig4.workerCancel == nil
+	})
+	if operatorWriteErr != nil {
+		t.Fatalf("operator config write: %v", operatorWriteErr)
+	}
 	select {
 	case <-yielded:
 		t.Fatal("must not reconnect when yielding to configure")
 	default:
 	}
-	conf, _ := agentconf.Load(stateDir)
+	conf, err := agentconf.Load(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if conf.Server != "https://operator.example:8443" {
 		t.Fatalf("configure change overwritten: %q", conf.Server)
 	}
