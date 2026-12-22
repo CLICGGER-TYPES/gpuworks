@@ -17,6 +17,9 @@ const (
 	// KV tier the engine already holds and the engine process's own memory),
 	// ADR 0121.
 	ErrorSleepMemoryLimitInsufficient = "SLEEP_MEMORY_LIMIT_INSUFFICIENT"
+	// ErrorSleepL2ImageUnsupported: runner {image} has a known L2 weight
+	// reload failure. The platform refuses the order before discarding weights.
+	ErrorSleepL2ImageUnsupported = "SLEEP_L2_IMAGE_UNSUPPORTED"
 	// ErrorSleepWakeInFlight: a sleep ordered for {instances} while their
 	// wake has not landed, their engines still reporting the sleep they are
 	// waking from; {waited_sec} is how long ago the wake was ordered, absent
@@ -57,6 +60,8 @@ func SleepRefusalFallback(code string) string {
 		return "the node's host memory cannot hold the weights an L1 sleep moves there; sleep at L2 instead"
 	case ErrorSleepMemoryLimitInsufficient:
 		return "the container's memory limit cannot hold the weights an L1 sleep moves into the engine's host memory; sleep at L2 instead, or raise the limit"
+	case ErrorSleepL2ImageUnsupported:
+		return "this runner image cannot reliably reload weights after L2 sleep; use L1 or an image verified for L2"
 	case ErrorSleepWakeInFlight:
 		return "the instances are still waking: their wake has not landed yet; try again once they are awake"
 	case ErrorSleepTermNotReady:

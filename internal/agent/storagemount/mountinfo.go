@@ -9,6 +9,7 @@ import (
 
 // MountEntry is one line of /proc/self/mountinfo, reduced to the fields this package uses.
 type MountEntry struct {
+	ID           string // mount ID in this mount namespace
 	MountPoint   string // mount point, octal escapes decoded
 	FSType       string // e.g. "nfs4", "ext4"
 	Source       string // e.g. "host:/export"
@@ -36,6 +37,7 @@ func ParseMountinfo(r io.Reader) ([]MountEntry, error) {
 			continue
 		}
 		e := MountEntry{
+			ID:         f[0],
 			MountPoint: unescapeOctal(f[4]),
 			Options:    f[5],
 			FSType:     f[sep+1],

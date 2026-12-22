@@ -1457,6 +1457,8 @@ var migrations = []migration{
 	{Version: 330, Name: "provider_ssh_host_keys", Apply: createProviderSSHHostKeys},
 	{Version: 331, Name: "image_pd_ipc", Apply: migrateImagePDIPC},
 	{Version: 332, Name: "manual_command_port_variable", Apply: migrateManualCommandPortVariable},
+	{Version: 333, Name: "retired_cache_dispositions", Apply: createRetiredCacheDispositions},
+	{Version: 334, Name: "shared_model_removal_target", Apply: addSharedModelRemovalTarget},
 }
 
 // modelFileNetworkColumns are the columns migrations 76 and 77 added to

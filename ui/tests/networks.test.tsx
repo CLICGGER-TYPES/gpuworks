@@ -74,6 +74,7 @@ const typeRoles = {
   host_rdma: ["storage_sync", "compute", "serving"],
   accelerator_rdma: ["compute"],
   accelerator_hccs: ["compute"],
+  accelerator_ub: ["compute"],
 };
 const n = networksLocale;
 
@@ -471,10 +472,10 @@ test("an RDMA network is created with nothing filled in", async () => {
   assert.deepEqual(bodies[0], { name: "weiw1", description: "", roles: ["compute"], type: "host_rdma", cidr: "", interface: "" });
 });
 
-for (const networkType of ["accelerator_rdma", "accelerator_hccs"] as const) {
+for (const networkType of ["accelerator_rdma", "accelerator_hccs", "accelerator_ub"] as const) {
   test(`an accelerator network carries compute traffic only and asks for a bootstrap subnet at most (${networkType})`, async () => {
     const bodies: unknown[] = [];
-    stub("networks", async () => ({ items: [], roles: ["storage_sync", "compute", "serving"], types: ["host_ethernet", "host_rdma", "accelerator_rdma", "accelerator_hccs"], type_roles: typeRoles }));
+    stub("networks", async () => ({ items: [], roles: ["storage_sync", "compute", "serving"], types: ["host_ethernet", "host_rdma", "accelerator_rdma", "accelerator_hccs", "accelerator_ub"], type_roles: typeRoles }));
     stub("createNetwork", async (body) => { bodies.push(body); return { ...detailFixture, id: 7 }; });
     const user = userEvent.setup();
     renderAt("/networks", <NetworksPage />);
@@ -493,11 +494,11 @@ for (const networkType of ["accelerator_rdma", "accelerator_hccs"] as const) {
     assert.equal((within(dialog).getByRole("checkbox", { name: n.role.serving }).getAttribute("aria-disabled") === "true"), true);
     assert.equal(within(dialog).getByRole("checkbox", { name: n.role.storage_sync }).getAttribute("aria-checked") == "true", false);
     assert.equal((within(dialog).getByRole("checkbox", { name: n.role.compute }).getAttribute("aria-checked") === "true"), true);
-    assert.ok(within(dialog).getByLabelText(`${n.role.serving}: ${i18n.t("networks:form.roleNotOnType")}`), "the reason is reachable by keyboard and screen reader");
-    assert.ok(within(dialog).getByText(n.form.acceleratorInferred));
-    assert.equal(within(dialog).queryByLabelText(n.form.interface), null);
+    assert.equal(Boolean(within(dialog).queryByLabelText(`${n.role.serving}: ${i18n.t("networks:form.roleNotOnType")}`)), true, "the reason is reachable by keyboard and screen reader");
+    assert.equal(Boolean(within(dialog).queryByText(n.form.acceleratorInferred)), true);
+    assert.equal(Boolean(within(dialog).queryByLabelText(n.form.interface)), false);
     await user.click(within(dialog).getByText(n.form.advanced));
-    assert.ok(within(dialog).getByText(n.form.acceleratorBootstrapCidrHint));
+    assert.equal(Boolean(within(dialog).queryByText(n.form.acceleratorBootstrapCidrHint)), true);
     await user.type(within(dialog).getByLabelText(n.form.bootstrapCidr), "198.51.100.0/24");
     await user.click(within(dialog).getByRole("button", { name: n.actions.save }));
     await waitFor(() => assert.equal(bodies.length, 1));

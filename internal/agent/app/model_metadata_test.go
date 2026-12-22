@@ -94,6 +94,36 @@ func TestStorageMetadataReconstructsComponentOwnership(t *testing.T) {
 	}
 }
 
+func TestSelectedHubSnapshotInspectsRepositoryBlobs(t *testing.T) {
+	r := newStorageTestRuntime(t)
+	root := t.TempDir()
+	r.fs.onLocalDisk(root)
+	r.applyStorages([]proto.StorageTask{{ID: 2, Name: "models", Type: proto.StorageLocal, Path: root}})
+	<-r.storage.trigger
+	r.checkStorages(context.Background(), true)
+	repo := filepath.Join(root, "hub", "models--owner--model")
+	writeModel(t, filepath.Join(repo, "blobs"), "linked weights")
+	snapshot := filepath.Join(repo, "snapshots", "abc")
+	if err := os.MkdirAll(snapshot, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"config.json", "model.safetensors"} {
+		if err := os.Symlink(filepath.Join("..", "..", "blobs", name), filepath.Join(snapshot, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, storageID := range []uint{0, 2} {
+		result, err := r.OnRPC(context.Background(), proto.RPCModelInspectDir, mustRaw(t, map[string]any{"path": snapshot, "storage_id": storageID, "local_registration": true}))
+		if err != nil {
+			t.Fatalf("storage %d: %v", storageID, err)
+		}
+		inspection := result.(modelmetadata.DirInspection)
+		if !inspection.Complete() || inspection.StorageID != storageID || inspection.SizeBytes == 0 {
+			t.Fatalf("storage %d did not recognize the selected snapshot: %+v", storageID, inspection)
+		}
+	}
+}
+
 // A directory that is gone is coded PATH_NOT_FOUND, locally and on a
 // storage, so the server drops a deleted model's record instead of refusing
 // for good; a directory that is there but escapes the mount is not.

@@ -9,6 +9,7 @@
     "ui/src/pages/networks/NetworkFormModal.tsx",
     "ui/src/pages/networks/networkDisplay.tsx",
     "internal/server/netplan/vocab.go",
+    "internal/server/netplan/fabric.go",
     "internal/server/api/networks.go"
   ],
   "dictionary": {
@@ -16,7 +17,8 @@
       "host_ethernet",
       "host_rdma",
       "accelerator_rdma",
-      "accelerator_hccs"
+      "accelerator_hccs",
+      "accelerator_ub"
     ],
     "roles": [
       "storage_sync",
@@ -38,6 +40,9 @@
         "compute"
       ],
       "accelerator_hccs": [
+        "compute"
+      ],
+      "accelerator_ub": [
         "compute"
       ]
     }
@@ -236,6 +241,18 @@
       ]
     },
     {
+      "case_id": "accelerator_ub--compute",
+      "contract_id": "gpuworks/network/type-role/accelerator_ub--compute",
+      "test_function": "test_type_role_combination",
+      "name": "网络 / accelerator_ub--compute / UI保存、刷新类型角色回填并删除",
+      "required_evidence": [
+        "ui",
+        "request",
+        "persistence",
+        "cleanup"
+      ]
+    },
+    {
       "case_id": "to-host_rdma-and-back",
       "contract_id": "gpuworks/network/type-role/to-host_rdma-and-back",
       "test_function": "test_type_transition",
@@ -264,6 +281,18 @@
       "contract_id": "gpuworks/network/type-role/to-accelerator_hccs-and-back",
       "test_function": "test_type_transition",
       "name": "网络 / to-accelerator_hccs-and-back / 隐藏接口清空且切回不复活角色",
+      "required_evidence": [
+        "ui",
+        "request",
+        "persistence",
+        "cleanup"
+      ]
+    },
+    {
+      "case_id": "to-accelerator_ub-and-back",
+      "contract_id": "gpuworks/network/type-role/to-accelerator_ub-and-back",
+      "test_function": "test_type_transition",
+      "name": "网络 / to-accelerator_ub-and-back / 隐藏接口清空且切回不复活角色",
       "required_evidence": [
         "ui",
         "request",
@@ -308,9 +337,10 @@
         "host_ethernet",
         "host_rdma",
         "accelerator_rdma",
-        "accelerator_hccs"
+        "accelerator_hccs",
+        "accelerator_ub"
       ],
-      "covered": "Every option and valid nonempty role subset; all three Ethernet/accelerator switch-back paths",
+      "covered": "Every option and valid nonempty role subset; all four switch-back paths to host Ethernet",
       "missing": [
         "direct switches between accelerator types",
         "full keyboard arrow navigation"
@@ -337,7 +367,7 @@
       "component": "Conditional Text",
       "request": "cidr",
       "persisted": "cidr",
-      "covered": "Empty default all types; IPv4 CIDR preserved across three accelerator switch/back paths and independent GET",
+      "covered": "Empty default all types; IPv4 CIDR preserved across four type switch/back paths and independent GET",
       "missing": [
         "IPv6",
         "invalid/boundary CIDR",
@@ -374,7 +404,7 @@
     "Delete": "UI delete/GET404/list restored for each owned unreferenced resource"
   },
   "checklist_items": {
-    "1.1": "On first open the new-network dialog shows four textboxes, three checkboxes, and four button radios. There is no spinbutton, no combobox, and no unit. Name is an empty required textbox with maximum length 64 and no placeholder. Description is an empty textbox with maximum length 256, is not required, and has no placeholder. Roles is one required checkbox group. Its three localized role checkboxes are enabled and unchecked. Type is one radio group and is not required. Its four localized type labels are visible button radios, and host_ethernet is checked. With that default the default CIDR and the default interface are visible empty textboxes, are not required, and have no maximum length. The CIDR placeholder is 10.20.0.0/16. The interface placeholder is the localized glob example. Bootstrap CIDR and the advanced section are absent. The create POST sends the typed name, an empty description, role compute, type host_ethernet, an empty cidr, and an empty interface. The independent GET stores those same fields.",
+    "1.1": "On first open the new-network dialog shows four textboxes, three checkboxes, and five type tabs. There is no spinbutton, no combobox, and no unit. Name is an empty required textbox with maximum length 64 and no placeholder. Description is an empty textbox with maximum length 256, is not required, and has no placeholder. Roles is one required checkbox group. Its three localized role checkboxes are enabled and unchecked. Type is one tab list and is not required. All five localized tabs are visible and host_ethernet is selected. With that default the default CIDR and the default interface are visible empty textboxes, are not required, and have no maximum length. The CIDR placeholder is 10.20.0.0/16. The interface placeholder is the localized glob example. Bootstrap CIDR and the advanced section are absent. The create POST sends the typed name, an empty description, role compute, type host_ethernet, an empty cidr, and an empty interface. The independent GET stores those same fields.",
     "1.2": "On first open the create dialog shows an empty name, host ethernet selected, and every role unchecked, and those fields are present immediately with no loading gate before Save. An empty name is rejected on the name field and sends no network create. The edit dialog has no password field. After the minimum create, the networks list row's edit control is one text button. Opening it backfills that name, an empty description, an empty CIDR, an empty interface, host ethernet, and the compute role, and the other roles stay unchecked. Cancel closes it and sends no further network write.",
     "1.3": "Name and roles are the required fields. Submitting an empty name and submitting a whitespace-only name each show the name-required error on the name field, mark that field invalid, and send no network create. With the name role-probe filled and no role selected, Save shows the role-required error, leaves the name valid, and sends no network create. The roles control is a checkbox group, so an empty string and whitespace are not role values.",
     "1.7": "The minimum create fills only the required name and the required compute role. Description, CIDR, and interface stay empty. Save sends POST /api/v1/networks with that name, an empty description, role compute, type host_ethernet, an empty cidr, and an empty interface, and the response is 201. The networks list row shows that name and the localized no-selector sentence. The detail page shows that name, an empty CIDR, an empty interface, and the localized not-attached sentence. The attach control on that page is one small button. After refresh the detail heading is still that name. The independent GET returns the same name, an empty description, role compute, type host_ethernet, an empty cidr, and an empty interface.",
@@ -385,7 +415,7 @@
     "1.13": "A role the Accelerator RDMA type cannot carry shows one tooltip with the localized reason. While the host Ethernet storage sync network's edit dialog is open on the empty description, another session's PUT sets that description to Other session and returns 200. The independent GET stores Other session. The dialog still shows the empty description, the same name, the same role, and the same type. There is no conflict status. Saving that dialog returns 200 with the empty description, and the independent GET returns the empty description with the same name, role, type, CIDR, and interface.",
     "1.14": "covered: After create, the independent detail GET matches the saved name, type, roles and empty address fields. Reload opens edit with that type and those roles. This definition attaches no agent or workload",
     "1.15": "Tab from the name field reaches the description. Enter in the empty name shows the name error and sends no network create. Enter on the filled minimum form sends no network create, and the dialog stays open on that name and the compute role. At 1440x900 the name, Save, and Cancel each stay inside the viewport, and the name does not overlap Save or Cancel. After the minimum create, the detail resolved-nodes table is one small table.",
-    "5.1/5.2/5.4/5.5": "covered for four network type options and declared switch paths",
+    "5.1/5.2/5.4/5.5": "covered for five network type options and declared switch paths",
     "6.1/6.4": "covered for role compatibility; full toggle matrix MISSING",
     "12.7": "Delete confirmation carries both the name and the consequence, proven on this case's own scoped network rather than borrowed from the sibling network case: the confirmation string is the product's own, with {{name}} replaced, and it must be visible inside the viewport before the delete proceeds, so the copy asserted is 'Delete network <name>? Running instances keep the network they started with'. Reference blocking has no object on this resource, and the evidence is the surrounding error vocabulary rather than an absence of tests: writeNetworkErr (internal/server/api/networks.go:245) maps invalid, dedicated-unavailable, attachment-not-found, not-found, name-taken and attachment-exists and nothing in the in-use family, while errors.go defines SERVED_NAME_IN_USE, MODEL_IN_USE, IMAGE_IN_USE and STORAGE_IN_USE on four other resources and never NETWORK_IN_USE; Store.DeleteNetwork (internal/server/store/network_objects.go:98) removes the row together with its attachments and test runs in one transaction, so an attached network is deleted rather than refused. That is measured here: a node and two networks are created over the API, both attached, resolved_node_count reads 1, and DELETE answers 200 {'status': 'deleted'} rather than 409. The allowed-cleanup half is the cascade, asserted with the node still present, the network answering 404, and its name immediately reused - which is what proves no attachment row outlived the network. The failed-delete half deletes a non-existent id, requires 404 NETWORK_NOT_FOUND, and re-reads the second network afterwards with its attachment count and its name, description, CIDR, interface, roles and type required to be unchanged; 404 alone would show that an error was reported, not that nothing else moved. The copy states the consequence for running instances and does not mention the released attachment, recorded as an observation about the copy rather than asserted as a defect.",
     "12.1": "covered: New network on the networks page opens the dialog named by the create title",

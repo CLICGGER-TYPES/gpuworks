@@ -11,6 +11,7 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 )
 
 // EnsureModelAcquisition creates the initial automatic acquisition only when
@@ -18,6 +19,11 @@ import (
 // deployment's earlier source snapshot reaches this transaction.
 func (s *Store) EnsureModelAcquisition(ref FileRef, path string, deploymentID uint) (*ModelFile, error) {
 	ref = s.resolveRef(ref)
+	release, guardErr := s.modelFiles.acquire(ref, false)
+	if guardErr != nil {
+		return nil, guardErr
+	}
+	defer release()
 	var row ModelFile
 	created := false
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -40,6 +46,11 @@ func (s *Store) EnsureModelAcquisition(ref FileRef, path string, deploymentID ui
 		}
 		if err := checkNodeRowAllowed(tx, ref); err != nil {
 			return err
+		}
+		if ref.NodeID != 0 && path != "" {
+			if err := checkNodeDirectoryOverlap(tx, ref, path, 0); err != nil {
+				return err
+			}
 		}
 		row = ModelFile{ModelID: ref.ModelID, StorageID: ref.StorageID, NodeID: ref.NodeID,
 			Path: path, State: proto.MFPending, Acquisition: proto.ModelAcquireAuto, DownloadDeploymentID: deploymentID}
@@ -124,7 +135,9 @@ func (e *ModelFilePathOccupiedError) Error() string {
 
 func sharedModelPathConflict(db *gorm.DB, ref FileRef, path string) error {
 	if ref.NodeID != 0 {
-		return nil
+		// A lost shared-removal acknowledgement also outlives the in-memory
+		// reservation. Do not repopulate this model's caches on a retry.
+		return checkNoCacheDeletion(db.Where("storage_id = ? AND model_id = ? AND node_id = 0", ref.StorageID, ref.ModelID))
 	}
 	var owner ModelFile
 	err := db.Select("model_id").Where("storage_id = ? AND node_id = 0 AND path = ? AND model_id <> ?", ref.StorageID, path, ref.ModelID).First(&owner).Error
@@ -146,4 +159,102 @@ func modelFilePathWriteError(db *gorm.DB, ref FileRef, path string, err error) e
 		}
 	}
 	return err
+}
+
+// PrepareModelDownload resets a row to a pending public download. Every
+// preparation is a new transfer: its TransferID travels in the task and comes
+// back on each status the agent reports, so UpdateModelFileStatus can drop the
+// reports of a download an earlier preparation left running. An agent that
+// predates download IDs reports none; those reports are still accepted.
+func (s *Store) PrepareModelDownload(ref FileRef, path string) (*ModelFile, error) {
+	return s.prepareModelFile(ref, path, transferReset(path, proto.MFPending, proto.ModelAcquireDownload, map[string]any{
+		"revision": "", "transfer_id": auth.NewUUID(), "download_deployment_id": 0,
+	}))
+}
+
+// PrepareModelPeerSync resets a row to a pending peer transfer.
+func (s *Store) PrepareModelPeerSync(ref FileRef, path string) (*ModelFile, error) {
+	return s.prepareModelFile(ref, path, transferReset(path, proto.MFPending, proto.ModelAcquireAuto, map[string]any{
+		"rate_limit": 0,
+	}))
+}
+
+// PrepareModelCopy resets a row to a pending same-node copy. A rate limit
+// belongs to the copy that asked for it, so a new copy starts unlimited and
+// the caller sets its own (SetModelCopyRate); a retry keeps the copy's limit.
+func (s *Store) PrepareModelCopy(ref FileRef, path string) (*ModelFile, error) {
+	return s.prepareModelFile(ref, path, transferReset(path, proto.MFPending, proto.ModelAcquireCopy, map[string]any{"transfer_id": auth.NewUUID(), "rate_limit": 0}))
+}
+
+// RegisterModelFile records files that are already on disk.
+func (s *Store) RegisterModelFile(ref FileRef, path string, sizeBytes int64) (*ModelFile, error) {
+	mf, err := s.prepareModelFile(ref, path, transferReset(path, proto.MFRegistered, proto.ModelAcquireRegistered, map[string]any{
+		"size_bytes": sizeBytes, "downloaded": sizeBytes,
+	}))
+	return mf, err
+}
+
+func (s *Store) prepareModelFile(ref FileRef, path string, updates map[string]any) (*ModelFile, error) {
+	ref = s.resolveRef(ref)
+	release, guardErr := s.modelFiles.acquire(ref, false)
+	if guardErr != nil {
+		return nil, guardErr
+	}
+	defer release()
+	var mf *ModelFile
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if updates["acquisition"] != proto.ModelAcquireRegistered {
+			var err error
+			path, err = localModelTransferPath(tx, ref, path)
+			if err != nil {
+				return err
+			}
+			updates["path"] = path
+		}
+		if err := sharedModelPathConflict(tx, ref, path); err != nil {
+			return err
+		}
+		if err := checkNodeRowAllowed(tx, ref); err != nil {
+			return err
+		}
+		var err error
+		mf, err = ensureModelFile(tx, ref, path)
+		if err != nil {
+			return modelFilePathWriteError(tx, ref, path, err)
+		}
+		if ref.NodeID != 0 && path != "" {
+			if err := checkNodeDirectoryOverlap(tx, ref, path, mf.ID); err != nil {
+				return err
+			}
+		}
+		res := tx.Model(&ModelFile{}).Where("id = ? AND state <> ?", mf.ID, proto.MFDeleting).Updates(updates)
+		if res.Error != nil {
+			return modelFilePathWriteError(tx, ref, path, res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return ErrCacheDeletionPending
+		}
+		return tx.First(mf, mf.ID).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.publishModelFile(mf.ID, mf.State)
+	return mf, nil
+}
+
+func ensureModelFile(db *gorm.DB, ref FileRef, path string) (*ModelFile, error) {
+	var mf ModelFile
+	err := refQuery(db, ref).First(&mf).Error
+	if err == nil {
+		return &mf, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	mf = ModelFile{ModelID: ref.ModelID, StorageID: ref.StorageID, NodeID: ref.NodeID, Path: path}
+	if err := db.Create(&mf).Error; err != nil {
+		return nil, err
+	}
+	return &mf, nil
 }

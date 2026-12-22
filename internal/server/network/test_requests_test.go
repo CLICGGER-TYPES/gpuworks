@@ -325,3 +325,24 @@ func TestPlanSizesACardTest(t *testing.T) {
 		t.Fatalf("a test over the limit was recorded: %+v", f.recorded)
 	}
 }
+
+// A test is sized for the protocol of the tested network: a direct UB link
+// needs an endpoint at both ends, so cards the nodes no longer report leave no
+// round to run, while a routed network keeps the rounds that report them.
+func TestPlanSizesACardTestForItsProtocol(t *testing.T) {
+	for networkType, rounds := range map[string]int{netplan.TypeAcceleratorRDMA: 2, netplan.TypeAcceleratorUB: 0} {
+		f := newTestsFake(2).withCards(t, 2)
+		for i := range f.state.Networks {
+			if f.state.Networks[i].ID == cardNetwork {
+				f.state.Networks[i].Type = networkType
+			}
+		}
+		for i := range f.state.Nodes {
+			f.state.Nodes[i].NetworkInventory = ""
+		}
+		plan, err := NewTests(f, f).Plan(TestRequest{NetworkID: cardNetwork, Kind: TestCardMatrix, Scope: TestScopeAll})
+		if err != nil || plan.Card == nil || plan.Card.Rounds != rounds {
+			t.Errorf("%s: plan = %+v %v, want %d rounds", networkType, plan.Card, err, rounds)
+		}
+	}
+}

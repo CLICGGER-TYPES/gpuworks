@@ -6,7 +6,7 @@ import re
 from platform_token_read_revoke import check
 from playwright.sync_api import expect
 
-TYPES = ["host_ethernet", "host_rdma", "accelerator_rdma", "accelerator_hccs"]
+TYPES = ["host_ethernet", "host_rdma", "accelerator_rdma", "accelerator_hccs", "accelerator_ub"]
 ROLES = ["storage_sync", "compute", "serving"]
 CIDR_PLACEHOLDER = "10.20.0.0/16"
 
@@ -15,7 +15,7 @@ def exercise_network_create_inventory(dialog, t):
     """Labels, control types, required flags, defaults, range, and ethernet condition."""
     type_group = dialog.get_by_role("tablist", name=t["form"]["type"], exact=True)
     expect(type_group).to_have_count(1)
-    expect(type_group.get_by_role("tab")).to_have_count(4)
+    expect(type_group.get_by_role("tab")).to_have_count(len(TYPES))
     for kind in TYPES:
         tab = type_group.get_by_role("tab", name=t["type"][kind], exact=True)
         expect(tab).to_have_count(1)
@@ -71,7 +71,7 @@ def exercise_network_create_inventory(dialog, t):
     expect(dialog.get_by_role("combobox")).to_have_count(0)
     expect(dialog.get_by_role("textbox")).to_have_count(4)
     return {
-        "type_tabs": 4,
+        "type_tabs": len(TYPES),
         "default_type": TYPES[0],
         "name_maxlength": 64,
         "description_maxlength": 256,

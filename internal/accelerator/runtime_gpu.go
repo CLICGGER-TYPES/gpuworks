@@ -52,9 +52,11 @@ const (
 // needs to expose accelerators, or "" when it needs none.
 //
 //   - NVIDIA: docker and nerdctl both go through the Container Toolkit.
-//   - Ascend: docker needs the Ascend Docker Runtime; nerdctl is given the
-//     device nodes and the driver mounts directly (see the agent's
-//     DriverAwareInjector), so it needs no plugin.
+//   - Ascend: docker uses the Ascend Docker Runtime when configured
+//     (OptionalRuntimeGPUPlugin) and otherwise receives the device nodes and
+//     driver mounts directly under runc; nerdctl and kube always receive them
+//     directly (see the agent's DriverAwareInjector), so none of them needs a
+//     plugin.
 //   - udocker binds the device nodes itself, whatever the vendor.
 //   - Hygon and PPU expose their cards by device passthrough, which the
 //     agent arranges itself.
@@ -62,6 +64,15 @@ const (
 func RuntimeGPUPlugin(vendor, runtimeDriver string) string {
 	spec, _ := vendorSpecOf(vendor)
 	return spec.gpuPlugins[strings.ToLower(strings.TrimSpace(runtimeDriver))]
+}
+
+// OptionalRuntimeGPUPlugin names the vendor container plugin this runtime
+// driver uses when configured on the host, or "" when there is none. Unlike
+// RuntimeGPUPlugin, its absence does not block the node because the agent
+// falls back to direct device passthrough.
+func OptionalRuntimeGPUPlugin(vendor, runtimeDriver string) string {
+	spec, _ := vendorSpecOf(vendor)
+	return spec.optionalGPUPlugins[strings.ToLower(strings.TrimSpace(runtimeDriver))]
 }
 
 // RuntimeNeedsGPUPlugin reports whether this runtime driver needs the

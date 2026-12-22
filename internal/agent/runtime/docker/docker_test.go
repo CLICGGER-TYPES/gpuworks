@@ -203,6 +203,12 @@ func TestBuildRunArgsMakesHostNetworkReachableOnDockerDesktop(t *testing.T) {
 	assertNotContains(t, args, "host")
 }
 
+func TestBuildRunArgsPublishesBridgeAPIPortOnLoopback(t *testing.T) {
+	args := buildRunArgs(runtime.WorkloadSpec{Name: "gpuworks-bridge", Image: "fake", Ports: []int{30000}})
+	assertContainsPair(t, args, "-p", "127.0.0.1:30000:30000")
+	assertNotContains(t, args, "--network")
+}
+
 func assertContainsPair(t *testing.T, args []string, wantKey, wantValue string) {
 	t.Helper()
 	for i := 0; i+1 < len(args); i++ {

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/agent/runtime"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -29,8 +30,19 @@ import (
 //
 //	go test -count=1 -run '^TestTemplateExportOfAManualCommandRedeploysTheSameScriptThroughHTTP$' ./internal/integrationtest/deploy/
 func TestTemplateExportOfAManualCommandRedeploysTheSameScriptThroughHTTP(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		bridge bool
+	}{{"custom", false}, {"bridge template", true}} {
+		t.Run(tc.name, func(t *testing.T) { testManualCommandRoundTrip(t, tc.bridge) })
+	}
+}
+
+func testManualCommandRoundTrip(t *testing.T, bridge bool) {
 	env := testenv.New(t)
 	node := env.AddNode("template-manual", testenv.WithGPUs(1, testenv.GPUSpec{Model: "A100", VRAMMB: 24576}), testenv.WithDriverName("docker"))
+	launches := make(chan runtime.WorkloadSpec, 4)
+	node.Driver.AfterRun(func(spec runtime.WorkloadSpec) { launches <- spec })
 	// A manual command reaches the runtime as one shell script, so the fake
 	// engine cannot read its --served-model-name as an argv word; it answers
 	// under the name the script serves, as the real engine would.
@@ -129,11 +141,41 @@ func TestTemplateExportOfAManualCommandRedeploysTheSameScriptThroughHTTP(t *test
 	var created struct {
 		ID uint `json:"id"`
 	}
-	if err := json.Unmarshal(call(http.MethodPost, "/api/v1/deployments", map[string]any{
+	create := map[string]any{
 		"name": "template-manual", "model_id": model.ID, "node_uuid": node.UUID,
 		"engine": "vllm", "image": "example/template-manual:v1", "served_name": "template-manual",
 		"container_overrides": map[string]any{"command_mode": "manual", "cmd_display": script},
-	}, "", http.StatusCreated), &created); err != nil || created.ID == 0 {
+	}
+	if bridge {
+		const source = `models:
+- model_id: fixture/template-manual
+  display_title: Manual bridge test
+  specs:
+  - name: bridge
+    scenario: throughput
+    engine: vllm
+    image: example/template-manual:v1
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface: {repo_id: fixture/template-manual, revision: "%s"}
+    weight_bytes: 1048576
+    gpus: {vendor: nvidia}
+    placement:
+      language: starlark
+      docker_bridge: true
+      resolver: |
+        def resolve(gpu):
+            return accept(gpu_memory_mib_per_device=1024)
+`
+		call(http.MethodPost, "/api/v1/inference-templates/import", fmt.Sprintf(source, commit), "application/yaml", http.StatusOK)
+		var sourceView struct{ ID uint }
+		if err := json.Unmarshal(call(http.MethodGet, "/api/v1/inference-templates/model/fixture/template-manual", nil, "", http.StatusOK), &sourceView); err != nil || sourceView.ID == 0 {
+			t.Fatalf("source template id: %v, %v", sourceView, err)
+		}
+		create["template_id"], create["template_spec_source"], create["template_spec_name"] = sourceView.ID, "user", "bridge"
+	}
+	if err := json.Unmarshal(call(http.MethodPost, "/api/v1/deployments", create, "", http.StatusCreated), &created); err != nil || created.ID == 0 {
 		t.Fatalf("created=%+v: %v", created, err)
 	}
 	deploymentPath := fmt.Sprintf("/api/v1/deployments/%d", created.ID)
@@ -191,6 +233,17 @@ func TestTemplateExportOfAManualCommandRedeploysTheSameScriptThroughHTTP(t *test
 		t.Fatalf("reused deployment=%+v: %v", reused, err)
 	}
 	again := running(fmt.Sprintf("/api/v1/deployments/%d", reused.ID))
+
+	for _, stage := range []string{"original", "reimported"} {
+		select {
+		case spec := <-launches:
+			if spec.HostNetwork == bridge || len(spec.Ports) != 1 || spec.Ports[0] <= 0 {
+				t.Fatalf("%s runtime network: host=%v ports=%v, want bridge=%v with one assigned API port", stage, spec.HostNetwork, spec.Ports, bridge)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("missing %s runtime launch", stage)
+		}
+	}
 
 	// The same script runs: the same executable and argv. The platform writes
 	// each launch's own port into the script's --port, so ports are compared

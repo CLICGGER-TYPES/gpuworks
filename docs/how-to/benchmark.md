@@ -33,7 +33,7 @@
    报告中的长度标明来源，优先显示已记录的点位目标；没有点位目标时仅说明保存的搜索或数据集配置，不能据此判断实际 token 数。
    使用随机定长或 Agentic 数据集必须提供可加载的 tokenizer。**自动**依次尝试：推理服务自己的分词接口
    （经网关是 `/v1/tokenize`、`/v1/detokenize`，由 server 发压的托管部署评测经控制台试验场的同名路由，规则相同；直连实例或外部端点时先找 `/v1` 下、再找根路径，vLLM 只在根路径提供；vLLM、SGLang 提供，部署默认开启；用引擎的分词器采样，长度与引擎计数一致，任何 tokenizer 格式都适用），
-   目标机上已有的 `tokenizer.json` 或 `tiktoken.model`，随后使用模板明确声明的 Tokenizer 仓库；未声明时使用权重仓库。
+   目标机上的词表，依次尝试根目录的 `tokenizer.json`、`tiktoken.model` 和子目录中的 `tokenizer/tokenizer.json`。随后使用模板明确声明的 Tokenizer 仓库；未声明时使用权重仓库及其 revision。仓库内也按同一文件顺序查找。
    GGUF 权重仓库可能不含独立 Tokenizer 文件；例如 Strata 模板通过固定版本的 `api.tokenizer_ref` 指向基础模型的 Tokenizer。
    评测保存解析后的引用；手动指定的来源不会被模板覆盖。外部端点的**自动**只用端点自己的分词接口。
    **自动**在推理服务的分词接口不可用时改用后面的来源，这时评测带 `BENCHMARK_TOKENIZER_ENGINE_FALLBACK` 提示，本地 token 计数来自后备 Tokenizer；每个测点的证据分开记配置的 Tokenizer（`tokenizer_source`）和实际加载的那个（`tokenizer_loaded`：`engine` 是推理服务自己的，`none` 是没有 Tokenizer、按字符估算，其余是加载的引用），旧评测没有记录后者，显示未知。
@@ -131,6 +131,8 @@ chunk 间隔不等于逐 token 间隔。
 
 长度对账保留输出预算/策略、实际分布和同一请求的输入加输出峰值，并分别列出服务端usage
 与本地估算。自然短输出与固定长度诊断都可保留，通过finish_reason及错误解释差异。
+`finish_reason` 为 `abort` 的应答是引擎中途截断的（被停止、休眠或让出加速卡），即使 HTTP 状态是 200
+也计为失败，错误阶段为 `aborted`，已收到的部分输出、计时和 usage 仍保留在明细里。
 
 缓存覆盖率列出已上报数/全部实际发起数和未知请求数；加权缓存比例只在同时明确上报
 服务端输入和缓存token的请求中计算。旧报告的覆盖率以成功请求为分母，导出中会标明旧口径。

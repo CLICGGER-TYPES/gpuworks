@@ -12,6 +12,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/netplan"
+	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
@@ -28,7 +30,7 @@ func TestKunlunMultiNodeEvaluateAndCreatePreserveGlobalTP(t *testing.T) {
 		}
 		if err := st.UpdateNodeStatus(uuid, proto.NodeStatus{
 			Sys:     proto.SysInfo{Hostname: uuid, OS: "linux", Arch: "amd64", RuntimeDriver: "docker", GPUVendor: "kunlunxin", Framework: "xre"},
-			Network: testManagement(fmt.Sprintf("192.0.2.%d", rank+10)),
+			Network: kunlunRankInventory(rank),
 			GPUs: []proto.GPUInfo{
 				{Index: 0, Name: "P800 PCIe", Vendor: "kunlunxin", ArchID: "kl3", MemoryTotalBytes: 96 << 30, Healthy: true},
 				{Index: 1, Name: "P800 PCIe", Vendor: "kunlunxin", ArchID: "kl3", MemoryTotalBytes: 96 << 30, Healthy: true},
@@ -37,13 +39,14 @@ func TestKunlunMultiNodeEvaluateAndCreatePreserveGlobalTP(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	attachKunlunTestNetwork(t, st, "p800-a", "p800-b")
 	model, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "Qwen/Qwen3-0.6B", Name: "Qwen3-0.6B", WeightBytes: 1519182438,
 		Meta: `{"model_type":"qwen3","num_hidden_layers":28,"hidden_size":1024,"num_attention_heads":16,"num_key_value_heads":8,"max_position_embeddings":40960}`})
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := &apiHandlers{d: Deps{Store: st}}
-	body := fmt.Sprintf(`{"name":"p800-multinode","model_id":%d,"engine":"sglang","target_vendor":"kunlunxin","image":"example/kunlun:sglang","nnodes":2,"node_uuids":["p800-a","p800-b"],"placement":{"tp":4,"pp":1}}`, model.ID)
+	body := fmt.Sprintf(`{"name":"p800-multinode","model_id":%d,"engine":"sglang","target_vendor":"kunlunxin","image":"example/kunlun:sglang","nnodes":2,"node_uuids":["p800-a","p800-b"],"container_overrides":{"env":{"BKCL_RDMA_NICS":"rdma0"}},"placement":{"tp":4,"pp":1}}`, model.ID)
 	evaluate := func(body string) dto.EvaluateResponse {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -60,7 +63,7 @@ func TestKunlunMultiNodeEvaluateAndCreatePreserveGlobalTP(t *testing.T) {
 	}
 	for rank, command := range result.RankCommands {
 		argv := strings.Join(command.Command, " ")
-		if command.NodeRank != rank || command.Headless != (rank == 1) || !strings.Contains(argv, "--tp-size 4") || !strings.Contains(argv, fmt.Sprintf("--nnodes 2 --node-rank %d", rank)) || !strings.Contains(argv, "--dist-init-addr 192.0.2.10:29500") {
+		if command.NodeRank != rank || command.Headless != (rank == 1) || !strings.Contains(argv, "--tp-size 4") || !strings.Contains(argv, fmt.Sprintf("--nnodes 2 --node-rank %d", rank)) || !strings.Contains(argv, "--dist-init-addr 198.51.100.10:29500") {
 			t.Fatalf("rank %d: %+v", rank, command)
 		}
 	}
@@ -73,7 +76,7 @@ func TestKunlunMultiNodeEvaluateAndCreatePreserveGlobalTP(t *testing.T) {
 	if err := json.Unmarshal(created.Body.Bytes(), &dep); err != nil {
 		t.Fatal(err)
 	}
-	if dep.NNodes != 2 || len(dep.NodeUUIDs) != 2 || dep.MasterAddr != "192.0.2.10" {
+	if dep.NNodes != 2 || len(dep.NodeUUIDs) != 2 || dep.MasterAddr != "198.51.100.10" {
 		t.Fatalf("created topology: %+v", dep)
 	}
 	pipelineBody := strings.NewReplacer(`"tp":4`, `"tp":2`, `"pp":1`, `"pp":2`).Replace(body)
@@ -118,7 +121,7 @@ func kunlunRankStore(t *testing.T, name string, nodes []struct{ uuid, vendor, ca
 		}
 		if err := st.UpdateNodeStatus(tc.uuid, proto.NodeStatus{
 			Sys:     proto.SysInfo{Hostname: tc.uuid, OS: "linux", Arch: "amd64", RuntimeDriver: "docker", GPUVendor: tc.vendor},
-			Network: testManagement(fmt.Sprintf("192.0.2.%d", rank+20)),
+			Network: kunlunRankInventory(rank + 10),
 			GPUs: []proto.GPUInfo{
 				{Index: 0, Name: tc.card, Vendor: tc.vendor, ArchID: tc.archID, MemoryTotalBytes: 96 << 30, Healthy: true},
 				{Index: 1, Name: tc.card, Vendor: tc.vendor, ArchID: tc.archID, MemoryTotalBytes: 96 << 30, Healthy: true},
@@ -127,6 +130,11 @@ func kunlunRankStore(t *testing.T, name string, nodes []struct{ uuid, vendor, ca
 			t.Fatal(err)
 		}
 	}
+	var uuids []string
+	for _, node := range nodes {
+		uuids = append(uuids, node.uuid)
+	}
+	attachKunlunTestNetwork(t, st, uuids...)
 	model, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "Qwen/Qwen3-0.6B", Name: "Qwen3-0.6B", WeightBytes: 1519182438,
 		Meta: `{"model_type":"qwen3","num_hidden_layers":28,"hidden_size":1024,"num_attention_heads":16,"num_key_value_heads":8,"max_position_embeddings":40960}`})
 	if err != nil {
@@ -174,7 +182,9 @@ func TestKunlunRanksReportTheirOwnSleepRefusal(t *testing.T) {
 		{uuid: "p800-a", vendor: "kunlunxin", card: "P800 PCIe", archID: "kl3"},
 		{uuid: "p800-b", vendor: "kunlunxin", card: "P800 PCIe", archID: "kl3"},
 	})
-	code, result, raw := evaluateKunlunRanks(t, st, fmt.Sprintf(`{"model_id":%d,"engine":"vllm","image":"example/generic:test","nnodes":2,"node_uuids":["p800-a","p800-b"],"placement":{"tp":2,"pp":1},"sleepable":true}`, model.ID))
+	body := fmt.Sprintf(`{"name":"test-kunlun-ranks","model_id":%d,"engine":"vllm","image":"example/generic:test","nnodes":2,"node_uuids":["p800-a","p800-b"],"placement":{"tp":2,"pp":1},"sleepable":true}`, model.ID)
+	withNIC := strings.Replace(body, `"sleepable":true`, `"sleepable":true,"container_overrides":{"env":{"BKCL_RDMA_NICS":"rdma0"}}`, 1)
+	code, result, raw := evaluateKunlunRanks(t, st, withNIC)
 	if code != http.StatusOK || result.OK || len(result.Errors) != 1 || result.Errors[0].Code != messages.ErrorAcceleratorFeatureUnsupported ||
 		result.Errors[0].Params["feature"] != "engine_sleep" || result.Errors[0].Params["vendor"] != "Kunlunxin" {
 		t.Fatalf("rank preview=%d %s", code, raw)
@@ -194,5 +204,52 @@ func TestKunlunRanksReportTheirOwnSleepRefusal(t *testing.T) {
 	}
 	if refused != 2 {
 		t.Fatalf("eligible nodes = %+v, want both ranks refused", result.EligibleNodes)
+	}
+
+	// For a homogeneous Kunlun group the first rank with a missing NIC is
+	// now the leader. Exercise both endpoints with the same launch.
+	h := &apiHandlers{d: Deps{Store: st}}
+	body = strings.Replace(body, `"sleepable":true`, `"sleepable":false`, 1)
+	for _, endpoint := range []string{"/api/v1/evaluate", "/api/v1/deployments"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(body))
+		if endpoint == "/api/v1/evaluate" {
+			h.evaluate(rec, req)
+			var result dto.EvaluateResponse
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.OK {
+				t.Fatalf("follower evaluate: %d %.500s", rec.Code, rec.Body)
+			}
+		} else {
+			h.createDeployment(rec, asDeploymentCaller(req))
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("follower create: %d %.500s", rec.Code, rec.Body)
+			}
+		}
+		if !strings.Contains(rec.Body.String(), `"node":"p800-a"`) || !strings.Contains(rec.Body.String(), `"env":"BKCL_RDMA_NICS"`) {
+			t.Fatalf("%s missing leader refusal: %.800s", endpoint, rec.Body)
+		}
+	}
+
+}
+
+func kunlunRankInventory(rank int) *proto.NetInventory {
+	inv := testManagement(fmt.Sprintf("192.0.2.%d", rank+10))
+	inv.CrossHostDevices = map[string]bool{"/dev/xdrdrv": true}
+	inv.Interfaces = append(inv.Interfaces, proto.NetInterface{Name: "rdma0", Addrs: []string{fmt.Sprintf("198.51.100.%d/24", rank+10)}})
+	inv.RDMAPorts = []proto.RDMAPort{{Device: "mlx5_0", Port: 1, State: "ACTIVE", LinkLayer: "Ethernet", NetDev: "rdma0"}}
+	return inv
+}
+
+func attachKunlunTestNetwork(t *testing.T, st *store.Store, nodes ...string) {
+	t.Helper()
+	svc := network.New(st, network.StoreCatalog{Store: st})
+	net, err := svc.CreateNetwork(network.NetworkSpec{Name: "pcie-rdma", Roles: []string{netplan.RoleCompute}, Type: netplan.TypeHostRDMA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, uuid := range nodes {
+		if _, err := svc.Attach(net.ID, network.AttachmentSpec{NodeUUID: uuid}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

@@ -1,6 +1,10 @@
 package runtime
 
-import "gpuworks.ai/gpuworks/internal/proto"
+import (
+	"errors"
+
+	"gpuworks.ai/gpuworks/internal/proto"
+)
 
 const (
 	DriverDocker  = proto.RuntimeDriverDocker
@@ -17,6 +21,12 @@ const (
 // kubelet's default runtime is already the plain one, so the kube driver
 // leaves it out.
 const PlainRuntimeClass = "runc"
+
+// ErrRuntimeClassLaunchFailed is what a runtime driver wraps when starting a
+// container with a non-plain OCI runtime class fails because that OCI runtime
+// is unknown, unavailable, or its prestart/createRuntime hook failed. Backends
+// with a direct plain-runtime fallback inspect it via errors.Is.
+var ErrRuntimeClassLaunchFailed = errors.New("requested OCI runtime class failed during container creation")
 
 // DeviceView is which accelerator devices a container of a runtime sees,
 // and so how the vendor's library inside it counts them. A device backend

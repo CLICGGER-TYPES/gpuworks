@@ -192,7 +192,7 @@ flowchart LR
 **Use cases**: Nodes have multiple network interfaces or RDMA adapters, and you want to separate traffic types: keep large model and image transfers from competing with application traffic,
 use RDMA for multi-node inference collective communication, and let the gateway connect directly to instances. Small clusters with a single network interface do not need this.
 
-**Concepts**: A network is a first-class object with **roles** (storage-sync, compute, and serving; multiple roles allowed) and a **type** (Host Ethernet, Host RDMA, Accelerator RDMA, or Accelerator HCCS). It attaches to nodes or
+**Concepts**: A network is a first-class object with **roles** (storage-sync, compute, and serving; multiple roles allowed) and a **type** (Host Ethernet, Host RDMA, Accelerator RDMA, Accelerator HCCS, or Accelerator UB). It attaches to nodes or
 node labels. Each node ultimately uses one network per role; connectivity is determined by whether nodes share the same network object. Every node also belongs to the built-in **management network**:
 its address is the local address the node uses to connect to the server, reported automatically and not editable or removable. The management network takes over any role without a dedicated network (serving uses the agent tunnel).
 For design tradeoffs, see [ADR 0030](../adr/0030-network-objects.md) (network objects), [ADR 0026](../adr/0026-network-module-boundary.md)
@@ -205,13 +205,13 @@ For design tradeoffs, see [ADR 0030](../adr/0030-network-objects.md) (network ob
 | Management network | Node → server | `listen.agent` address | Same as b; the management network address is the local address the agent uses to connect to the server |
 | Storage-sync network | Source node → destination node | Temporary port on the destination node | The destination listens only on the selected network's IP, and the source connects from its own IP on that network. If the endpoints share no network and the management network is not allowed to take over, automatic source selection skips that node; manual selection returns `NO_STORAGE_PATH` |
 | Serving network | server (gateway) → node | `19443/tcp` (TLS) on the serving IP | The agent starts forwarding on the serving IP, and the gateway connects using the instance token; before starting an instance, the server first verifies connectivity with a TLS handshake |
-| Compute network | Node ↔ node | Bidirectional TCP between nodes (bootstrap, NCCL / Gloo; master port defaults to `29500`); RDMA / HCCS networks also require fabric connectivity | See f for details |
+| Compute network | Node ↔ node | Bidirectional TCP between nodes (bootstrap, NCCL / Gloo; master port defaults to `29500`); RDMA / HCCS / UB networks also require fabric connectivity | See f for details |
 
 > [!WARNING]
 > **Nodes on a serving network use only that network and never fall back to the tunnel**: before starting an instance, the server dials `19443/tcp` on the node's serving IP and completes a TLS handshake; if unreachable, the instance fails immediately. Allow `19443/tcp` from the server to the nodes' serving IPs in the firewall. When the management network handles serving, it uses the agent tunnel and does not enable this forwarding.
 
 **RDMA and accelerator networks**: Each node's HCA (rail) and bootstrap address are inferred automatically from the network inventory reported by the agent; you can make manual additions or removals on the node.
-RDMA compute networks require IB transport. If the container has no verbs devices, startup fails immediately instead of silently falling back to TCP. Host RDMA compute networks target host-side RDMA NICs (such as NVIDIA, AMD, PPU, Hygon, and Kunlunxin) and cannot be used on runveil nodes. Communication between Ascend accelerators uses their built-in accelerator ports, represented by two accelerator network types—**Accelerator RDMA** (built-in RoCE ports on 910B/910) and **Accelerator HCCS** (LingQu HCCS/HIXL links on A3/910C): the network only declares that the accelerators' network ports on these nodes are connected, while the bootstrap address used for handshakes remains on a host network interface. Multi-node Ascend deployments must use one of these two types.
+RDMA compute networks require IB transport. If the container has no verbs devices, startup fails immediately instead of silently falling back to TCP. Host RDMA compute networks target host-side RDMA NICs (such as NVIDIA, AMD, PPU, Hygon, and Kunlunxin) and cannot be used on runveil nodes. Ascend nodes must share one accelerator network. Accelerator RDMA uses the built-in RoCE ports on 910B/910, Accelerator HCCS uses LingQu HCCS/HIXL links on A3/910C, and Accelerator UB uses direct 1DMESH endpoints within one SuperPod. Handshakes still use a host interface address. See [Configure Node Networks](../how-to/configure-networks.md).
 
 **How to configure**: [Configure Node Networks](../how-to/configure-networks.md) (networks and attachments, how each role takes effect, network monitoring, and internal tests).
 
@@ -245,7 +245,7 @@ can itself span multiple nodes, with a leader serving requests and the others ac
 - **Inference requests**: Clients use the same service name. For PD deployments, the gateway selects decode first (using the deployment's routing policy), then prefill, and handles
   the two-stage handoff. Engine ports are not exposed externally; gateway-to-instance traffic uses the serving network or agent tunnel described in e.
 - **KV transfer**: In NVIDIA mode, decode pulls KV from prefill over the **compute network**. RDMA is fastest; Ethernet works but requires an extra
-  KV copy per request. P and D on the same node use local TCP, suitable for verification. In Ascend mode, KV uses the selected accelerator fabric: RoCE ports on 910B/910 or HCCS on A3/910C. Cross-node transfer must use an accelerator RDMA or accelerator HCCS network
+  KV copy per request. P and D on the same node use local TCP, suitable for verification. In Ascend mode, KV uses the selected accelerator fabric: RoCE ports on 910B/910, HCCS on A3/910C, or direct UB links within one SuperPod. Cross-node transfer requires a shared Accelerator RDMA, HCCS or UB network
   (`PD_NETWORK_ACCELERATOR_REQUIRED`), and the NPUs hosting prefill and decode must be mutually reachable over the NPU network.
 - **Collective communication**: Communication between ranks of multi-node instances (NCCL / Gloo) also uses the compute network.
 
@@ -325,9 +325,9 @@ or ZStack) on the External Platforms page. List instances and confirm the model,
 
 <!-- translation-source-sha256: a665d106c474d16645b8160b092d329879dbecee5a7155d7053aec0e3f9931a7 ## d. Reverse Proxy / Public Exposure with a Gateway -->
 
-<!-- translation-source-sha256: 394e5710d73fb63109cb13023bafc18d7bd7c8fc9faf8fecc0388b409cedf9c5 ## e. Separate Networks: Management / Storage-Sync / Serving / Compute -->
+<!-- translation-source-sha256: 876883cf7a4b8ae3ff2b277e6b593fe09b01dc6f6eece20278272ed5c212e90a ## e. Separate Networks: Management / Storage-Sync / Serving / Compute -->
 
-<!-- translation-source-sha256: 0049446e955910e918581be99e4ea5a6e54f66611d441491083e9c559b1549f7 ## f. Multi-Node Inference and PD Disaggregation -->
+<!-- translation-source-sha256: 2e6c6c5a0ee1d80de3234d48667fc7be8df993b23becf41b6332d439579ac532 ## f. Multi-Node Inference and PD Disaggregation -->
 
 <!-- translation-source-sha256: 09ffedefc84ec7a0d4c2b59ee13631bfeb133473d1f643dd4e3d53482886cc72 ## g. Connect Rented Cloud Instances -->
 

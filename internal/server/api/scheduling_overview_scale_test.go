@@ -144,7 +144,7 @@ func seedScaleFleet(t *testing.T) *scaleFleet {
 		t.Fatal(err)
 	}
 	deps := Deps{Store: rig.st, Bus: rig.st.Bus, AuthSigner: signer, SchedulingActivity: replayActivity{rig.st}.service(), AI: &fakeAI{available: true}, Online: func(uuid string) bool { return !offline[uuid] },
-		WakeHeld: func() map[uint]int { return map[uint]int{deployments[4].ID: 2, deployments[8].ID: 5} }}
+		Gateway: GatewayState{WakeHeld: func() map[uint]int { return map[uint]int{deployments[4].ID: 2, deployments[8].ID: 5} }}}
 	admin, ok := rig.st.VerifyUser("admin", "gpuworks-test-password-2026")
 	if !ok {
 		t.Fatal("scale fixture admin authentication failed")

@@ -326,7 +326,7 @@ func (c *Controller) prepareUnits(dep *store.Deployment, pd *planning.PDPlacemen
 		resolved, groupErr := c.networks.ComputeGroup(out.members)
 		group, err := planning.PDGroup(out.members, resolved, groupErr)
 		if err == nil {
-			err = planning.CheckPDNetwork(out.pd.mode, out.members, group, dep.Sleepable)
+			err = planning.CheckPDNetwork(out.pd.mode, out.members, group, dep.Sleepable, pd)
 		}
 		if err != nil {
 			c.recordUnschedulable(dep, scheduler.Reason{Code: scheduler.ReasonPlacementRejected, Params: map[string]any{"detail": "PD compute network: " + err.Error()}})

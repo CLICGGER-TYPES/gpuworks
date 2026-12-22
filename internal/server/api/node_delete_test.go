@@ -364,6 +364,90 @@ func TestNodeDeleteKeepsAgentWhileCacheDeletionUnconfirmed(t *testing.T) {
 	assertNodeDeleteImageRows(t, st, node, 1)
 }
 
+func sharedNodeRemovalFixture(t *testing.T, st *store.Store, node *store.Node) (*store.Storage, *store.ModelFile) {
+	t.Helper()
+	storage := evictionStorage(t, st, proto.StorageNFS, node)
+	model, err := st.UpsertModel(&store.Model{Source: "local", SourceID: "shared-removal", Name: "shared-removal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := st.UpsertModelFile(&store.ModelFile{ModelID: model.ID, StorageID: storage.ID, State: proto.MFPresent, Path: "weights"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return storage, file
+}
+
+func TestNodeDeleteKeepsSharedRemovalWriter(t *testing.T) {
+	st, node := nodeDeleteFixture(t)
+	storage, file := sharedNodeRemovalFixture(t, st, node)
+	pending, err := st.BeginStorageFileRemoval(storage, file, node.ID, "original-mount", "pending-shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uninstalls := 0
+	h := apiHandlers{d: Deps{Store: st, NodeInstaller: nodeUninstallerStub{uninstall: func(context.Context, provision.SSHProbeRequest) error {
+		uninstalls++
+		return nil
+	}}}}
+	for _, query := range []string{"", "?force=true"} {
+		rec := deleteNodeRequest(&h, node.UUID, query)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"CACHE_DELETION_PENDING"`) {
+			t.Errorf("%s status=%d body=%s", query, rec.Code, rec.Body.String())
+		}
+	}
+	if uninstalls != 0 {
+		t.Errorf("uninstall called %d times for the pending shared writer", uninstalls)
+	}
+	got, err := st.ModelFileByID(file.ID)
+	if err != nil || got.State != proto.MFDeleting || got.TransferID != pending.TransferID || got.RemovalNodeID != node.ID {
+		t.Fatalf("pending shared operation was changed: %+v %v", got, err)
+	}
+	if _, _, err := st.GetNodeSSHCredential(node.UUID); err != nil {
+		t.Fatalf("pending writer lost its credentials: %v", err)
+	}
+}
+
+func TestNodeDeleteBlocksNewSharedRemovalWhileUninstalling(t *testing.T) {
+	st, node := nodeDeleteFixture(t)
+	storage, file := sharedNodeRemovalFixture(t, st, node)
+	uninstalls := 0
+	h := apiHandlers{d: Deps{Store: st, NodeInstaller: nodeUninstallerStub{uninstall: func(context.Context, provision.SSHProbeRequest) error {
+		uninstalls++
+		if _, err := st.BeginStorageFileRemoval(storage, file, node.ID, "original-mount", "during-uninstall"); !errors.Is(err, store.ErrCacheDeletionPending) {
+			t.Errorf("starting a shared removal during uninstall: %v", err)
+		}
+		return errors.New("uninstall interrupted")
+	}}}}
+	rec := deleteNodeRequest(&h, node.UUID, "")
+	if rec.Code != http.StatusConflict || uninstalls != 1 {
+		t.Fatalf("status=%d uninstalls=%d body=%s", rec.Code, uninstalls, rec.Body.String())
+	}
+	got, err := st.ModelFileByID(file.ID)
+	if err != nil || got.State != proto.MFPresent || got.TransferID != file.TransferID || got.RemovalNodeID != 0 {
+		t.Fatalf("uninstall overlap changed the shared copy: %+v %v", got, err)
+	}
+	if _, err := st.BeginStorageFileRemoval(storage, file, node.ID, "original-mount", "after-uninstall"); err != nil {
+		t.Fatalf("uninstall reservation leaked: %v", err)
+	}
+}
+
+func TestNodeDeletePreventsNewRemovalForTheDeletedWriter(t *testing.T) {
+	st, node := nodeDeleteFixture(t)
+	storage, file := sharedNodeRemovalFixture(t, st, node)
+	h := apiHandlers{d: Deps{Store: st}}
+	if rec := deleteNodeRequest(&h, node.UUID, "?force=true"); rec.Code != http.StatusOK {
+		t.Fatalf("node deletion status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if _, err := st.BeginStorageFileRemoval(storage, file, node.ID, "original-mount", "lost-writer"); !errors.Is(err, store.ErrStateChanged) {
+		t.Errorf("starting a shared removal after deleting its writer: %v", err)
+	}
+	got, err := st.ModelFileByID(file.ID)
+	if err != nil || got.State != proto.MFPresent || got.RemovalNodeID != 0 {
+		t.Fatalf("shared file was changed after node deletion: %+v %v", got, err)
+	}
+}
+
 func TestNodeDeleteReservesCacheBeforeUninstall(t *testing.T) {
 	st, node := nodeDeleteFixture(t)
 	h := apiHandlers{d: Deps{Store: st, NodeInstaller: nodeUninstallerStub{uninstall: func(context.Context, provision.SSHProbeRequest) error {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"sort"
 
@@ -33,22 +34,34 @@ func (a *apiHandlers) storageModelFiles(w http.ResponseWriter, r *http.Request) 
 	}
 	models := map[uint]*store.Model{}
 	nodes := map[uint]*store.Node{}
-	nodeOf := func(id uint) *store.Node {
-		if id == 0 {
-			return nil
+	for _, file := range files {
+		for _, id := range []uint{file.NodeID, file.WriterNodeID} {
+			if _, loaded := nodes[id]; id == 0 || loaded {
+				continue
+			}
+			node, err := a.d.Store.NodeByID(id)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				if a.d.Log != nil {
+					a.d.Log.Error("load node for storage model files", "storage_id", row.ID, "node_id", id, "error", err)
+				}
+				writeErr(w, http.StatusInternalServerError, err)
+				return
+			}
+			nodes[id] = node
 		}
-		if n, ok := nodes[id]; ok {
-			return n
-		}
-		n, err := a.d.Store.NodeByID(id)
-		if err != nil {
-			n = nil
-		}
-		nodes[id] = n
-		return n
+	}
+	roots, err := modelNodeDeleteRoots(a.d.Store, files, func(id uint) *store.Node { return nodes[id] })
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
 	}
 	out := make([]dto.StorageModelFile, 0, len(files))
 	for _, mf := range files {
+		node := nodes[mf.NodeID]
+		// An orphaned node copy has no safe target for a file action.
+		if mf.NodeID != 0 && (node == nil || node.UUID == "") {
+			continue
+		}
 		model, ok := models[mf.ModelID]
 		if !ok {
 			if m, err := a.d.Store.GetModel(mf.ModelID); err == nil {
@@ -57,7 +70,8 @@ func (a *apiHandlers) storageModelFiles(w http.ResponseWriter, r *http.Request) 
 			models[mf.ModelID] = model
 		}
 		item := dto.StorageModelFile{
-			ID: mf.ID, ModelID: mf.ModelID, Path: mf.Path, State: mf.State, Message: mf.Message,
+			DeleteRoot: modelNodeFileDeleteRoot(roots, mf),
+			ID:         mf.ID, ModelID: mf.ModelID, Path: mf.Path, State: mf.State, Message: mf.Message,
 			Acquisition: mf.Acquisition, SizeBytes: mf.SizeBytes, Downloaded: mf.Downloaded,
 			Progress: deployment.TransferProgress(mf.Downloaded, mf.SizeBytes), LastUsedAt: mf.LastUsedAt,
 			Cache:         mf.NodeID != 0 && row.Type == proto.StorageNFSCache,
@@ -69,10 +83,10 @@ func (a *apiHandlers) storageModelFiles(w http.ResponseWriter, r *http.Request) 
 				item.ModelName = model.SourceID
 			}
 		}
-		if n := nodeOf(mf.NodeID); n != nil {
-			item.NodeUUID, item.NodeName = n.UUID, nodeDisplayName(n)
+		if node != nil {
+			item.NodeUUID, item.NodeName = node.UUID, nodeDisplayName(node)
 		}
-		if n := nodeOf(mf.WriterNodeID); n != nil {
+		if n := nodes[mf.WriterNodeID]; n != nil {
 			item.WriterNode = nodeDisplayName(n)
 		}
 		out = append(out, item)

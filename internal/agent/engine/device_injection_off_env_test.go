@@ -29,19 +29,24 @@ func TestAGrantedLaunchCarriesTheOffValuesInTheGrant(t *testing.T) {
 	// itself stands.
 	var ascendOff map[string]string
 	for _, tc := range []struct {
-		name   string
-		prober gpu.Prober
-		driver string
-		off    map[string]string
-		absent []string
-		stated map[string]string
+		name           string
+		prober         func() gpu.Prober
+		driver         string
+		dockerRuntimes string
+		off            map[string]string
+		absent         []string
+		stated         map[string]string
 	}{
-		{"nvidia-docker", &gpu.SMIProber{}, "docker", nvidiaOff, nil, nil},
-		{"nvidia-nerdctl", &gpu.SMIProber{}, "nerdctl", nvidiaOff, nil, nil},
-		{"ascend-docker", &gpu.AscendProber{}, "docker", ascendOff, []string{"ASCEND_VNPU_SPECS"}, map[string]string{"ASCEND_RUNTIME_OPTIONS": "NODRV"}},
+		{"nvidia-docker", func() gpu.Prober { return &gpu.SMIProber{} }, "docker", "", nvidiaOff, nil, nil},
+		{"nvidia-nerdctl", func() gpu.Prober { return &gpu.SMIProber{} }, "nerdctl", "", nvidiaOff, nil, nil},
+		{"ascend-docker", func() gpu.Prober { return &gpu.AscendProber{} }, "docker", `{"runc":{},"ascend":{}}`, ascendOff, []string{"ASCEND_VNPU_SPECS"}, map[string]string{"ASCEND_RUNTIME_OPTIONS": "NODRV"}},
+		{"ascend-docker-runc", func() gpu.Prober { return &gpu.AscendProber{} }, "docker", `{"runc":{}}`, ascendOff, []string{"ASCEND_VNPU_SPECS"}, map[string]string{"ASCEND_RUNTIME_OPTIONS": "NODRV"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := NewWithProber(&headlessTestDriver{name: tc.driver}, nil, slog.Default(), t.TempDir(), tc.prober)
+			if tc.dockerRuntimes != "" {
+				withFakeDockerRuntimes(t, tc.dockerRuntimes)
+			}
+			e := NewWithProber(&headlessTestDriver{name: tc.driver}, nil, slog.Default(), t.TempDir(), tc.prober())
 			own := map[string]string{"USER_SETTING": "kept", "NVIDIA_MOFED": "enabled", "ASCEND_RUNTIME_OPTIONS": "NODRV"}
 			ws := runtime.WorkloadSpec{Env: maps.Clone(own)}
 			if err := e.applyDeviceInjectionForLaunch(t.Context(), &ws, []int{3, 7}, runtime.TargetNamed(tc.driver), 1); err != nil {
@@ -158,6 +163,7 @@ func TestAscendLaunchEnvReachesTheRuntimeWithoutEmptyPlatformKeys(t *testing.T) 
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			withFakeDockerRuntimes(t, `{"runc":{},"ascend":{}}`)
 			driver := &ascendFailDriver{imageToleranceDriver: imageToleranceDriver{headlessTestDriver: headlessTestDriver{name: "docker"}, exists: []bool{true}}}
 			var statuses []proto.InstanceStatus
 			e := NewWithProber(driver, func(st proto.InstanceStatus) { statuses = append(statuses, st) }, slog.Default(), t.TempDir(), &gpu.AscendProber{})
@@ -253,6 +259,7 @@ func TestReplayedLaunchDropsBlankAscendPlatformKeysBeforeDockerArgv(t *testing.T
 		t.Fatal(err)
 	}
 
+	withFakeDockerRuntimes(t, `{"runc":{},"ascend":{}}`)
 	driver := &ascendFailDriver{imageToleranceDriver: imageToleranceDriver{headlessTestDriver: headlessTestDriver{name: "docker"}, exists: []bool{true}}}
 	spec := proto.InstanceDesiredState{
 		UUID: "replayed-empty-platform", Image: "repo:v1", GPUIndexes: []int{3, 7}, StartTimeout: 1,
@@ -321,6 +328,7 @@ func TestReplayedLaunchKeepsExplicitAscendPlatformValues(t *testing.T) {
 		UUID: "replayed-explicit-platform", Image: "repo:v1", GPUIndexes: []int{3, 7}, StartTimeout: 1,
 		ResolvedLaunch: proto.ResolvedLaunch{Env: own},
 	}
+	withFakeDockerRuntimes(t, `{"runc":{},"ascend":{}}`)
 	driver := &ascendFailDriver{imageToleranceDriver: imageToleranceDriver{headlessTestDriver: headlessTestDriver{name: "docker"}, exists: []bool{true}}}
 	e := NewWithProber(driver, func(proto.InstanceStatus) {}, slog.Default(), t.TempDir(), &gpu.AscendProber{})
 	e.startOrAdopt(t.Context(), spec)
@@ -365,5 +373,87 @@ func TestDropEmptyPlatformOwnedEnvUsesVendorDeclarations(t *testing.T) {
 	}
 	if !maps.Equal(env, want) {
 		t.Fatalf("env after drop = %v, want %v", env, want)
+	}
+}
+
+type ascendFallbackDriver struct {
+	imageToleranceDriver
+	stopCalls   int
+	removeCalls int
+	failFirst   error
+}
+
+func (d *ascendFallbackDriver) Run(_ context.Context, ws runtime.WorkloadSpec) (string, error) {
+	d.runCalls++
+	d.runSpecs = append(d.runSpecs, ws)
+	if d.runCalls == 1 && d.failFirst != nil {
+		d.status = runtime.Status{Exists: true}
+		return "", d.failFirst
+	}
+	d.status = runtime.Status{Exists: true, Running: true}
+	return "cid-runc", nil
+}
+
+func (d *ascendFallbackDriver) Stop(context.Context, string) error {
+	d.stopCalls++
+	return nil
+}
+
+func (d *ascendFallbackDriver) Remove(context.Context, string) error {
+	d.removeCalls++
+	d.status = runtime.Status{}
+	return nil
+}
+
+// When Layer 1 (--runtime ascend) fails container creation due to an
+// ascend-docker-runtime or prestart hook error, the engine cleans up the
+// failed container and retries once with Layer 2 (--runtime runc direct device
+// passthrough). Subsequent launches on the same prober then go straight to
+// Layer 2 while the cooldown is active.
+func TestAscendDockerLaunchFallsBackToPlainRuncWhenAscendRuntimeFails(t *testing.T) {
+	withFakeDockerRuntimes(t, `{"runc":{},"ascend":{}}`)
+	driver := &ascendFallbackDriver{
+		imageToleranceDriver: imageToleranceDriver{headlessTestDriver: headlessTestDriver{name: "docker"}, exists: []bool{true, true}},
+		failFirst:            errors.Join(runtime.ErrRuntimeClassLaunchFailed, errors.New("Error response from daemon: OCI runtime create failed: error running hook: ascend-docker-hook exited with status 1")),
+	}
+	prober := &gpu.AscendProber{}
+	e := NewWithProber(driver, func(proto.InstanceStatus) {}, slog.Default(), t.TempDir(), prober)
+
+	ws := runtime.WorkloadSpec{Name: "gpuworks-ascend-fb", Image: "repo:v1", Env: map[string]string{"USER_SETTING": "kept"}}
+	if err := e.applyDeviceInjectionForLaunch(t.Context(), &ws, []int{3, 7}, runtime.TargetNamed("docker"), 1); err != nil {
+		t.Fatal(err)
+	}
+	spec := proto.InstanceDesiredState{UUID: "ascend-fb", Image: "repo:v1", GPUIndexes: []int{3, 7}, NNodes: 1}
+	id, err := e.runContainerWithFallback(t.Context(), driver, spec, ws.Name, &ws)
+	if err != nil || id != "cid-runc" {
+		t.Fatalf("runContainerWithFallback = (%q, %v), want (cid-runc, nil)", id, err)
+	}
+	if driver.runCalls != 2 || driver.stopCalls != 1 || driver.removeCalls != 1 {
+		t.Fatalf("calls: run=%d stop=%d remove=%d, want 2/1/1", driver.runCalls, driver.stopCalls, driver.removeCalls)
+	}
+	if got := driver.runSpecs[0].Grant.RuntimeClass; got != "ascend" {
+		t.Fatalf("attempt 1 runtime class = %q, want ascend", got)
+	}
+	second := driver.runSpecs[1]
+	if got := second.Grant.RuntimeClass; got != runtime.PlainRuntimeClass {
+		t.Fatalf("attempt 2 runtime class = %q, want %q", got, runtime.PlainRuntimeClass)
+	}
+	if _, ok := second.Env["ASCEND_VISIBLE_DEVICES"]; ok {
+		t.Fatalf("attempt 2 env retained ASCEND_VISIBLE_DEVICES: %v", second.Env)
+	}
+	if second.Env["ASCEND_RT_VISIBLE_DEVICES"] != "0,1" || second.Env["NPU_VISIBLE_DEVICES"] != "0,1" || second.Env["USER_SETTING"] != "kept" {
+		t.Fatalf("attempt 2 env = %v", second.Env)
+	}
+	if len(second.Mounts) < 5 {
+		t.Fatalf("attempt 2 mounts = %+v, want host driver mounts", second.Mounts)
+	}
+
+	// Next launch on the same prober goes straight to plain runc during cooldown.
+	wsNext := runtime.WorkloadSpec{Name: "gpuworks-ascend-fb-2", Image: "repo:v1"}
+	if err := e.applyDeviceInjectionForLaunch(t.Context(), &wsNext, []int{3}, runtime.TargetNamed("docker"), 1); err != nil {
+		t.Fatal(err)
+	}
+	if wsNext.Grant.RuntimeClass != runtime.PlainRuntimeClass {
+		t.Fatalf("next launch runtime class = %q, want %q during cooldown", wsNext.Grant.RuntimeClass, runtime.PlainRuntimeClass)
 	}
 }

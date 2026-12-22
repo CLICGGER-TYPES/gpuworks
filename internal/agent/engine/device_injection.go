@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/agent/gpu"
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
+	"gpuworks.ai/gpuworks/internal/proto"
 )
 
 func (e *Engine) applyDeviceInjection(ws *runtime.WorkloadSpec, indexes []int) error {
@@ -89,4 +92,76 @@ func compactDeviceIndexes(count int) string {
 		indexes[index] = strconv.Itoa(index)
 	}
 	return strings.Join(indexes, ",")
+}
+
+func (e *Engine) runContainerOnce(ctx context.Context, driver runtime.Driver, spec proto.InstanceDesiredState, name string, ws runtime.WorkloadSpec) (string, error) {
+	runDone := make(chan struct {
+		id  string
+		err error
+	}, 1)
+	var runProgressMu sync.Mutex
+	runPhase, runMessage := "container_start", "starting container"
+	go func() {
+		var id string
+		var err error
+		if progressDriver, ok := driver.(runtime.RunProgressDriver); ok {
+			id, err = progressDriver.RunWithProgress(ctx, ws, func(phase, message string) {
+				runProgressMu.Lock()
+				runPhase, runMessage = phase, message
+				runProgressMu.Unlock()
+				e.reportStateProgress(spec, proto.InstStarting, name, "", message, phase, 0, 0, 0, 0)
+			})
+		} else {
+			id, err = driver.Run(ctx, ws)
+		}
+		runDone <- struct {
+			id  string
+			err error
+		}{id: id, err: err}
+	}()
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case runResult := <-runDone:
+			return runResult.id, runResult.err
+		case <-ticker.C:
+			runProgressMu.Lock()
+			phase, message := runPhase, runMessage
+			runProgressMu.Unlock()
+			// The heartbeat repeats the current phase verbatim. Stamping the
+			// elapsed time into it would make every tick a different message,
+			// which is what turned a quiet container start into an event row
+			// per tick; how long a phase has lasted is derivable from the
+			// timestamps the control plane already stores.
+			e.reportStateProgress(spec, proto.InstStarting, name, "", message, phase, 0, 0, 0, 0)
+		}
+	}
+}
+
+func (e *Engine) runContainerWithFallback(ctx context.Context, driver runtime.Driver, spec proto.InstanceDesiredState, name string, ws *runtime.WorkloadSpec) (string, error) {
+	id, err := e.runContainerOnce(ctx, driver, spec, name, *ws)
+	if err == nil {
+		return id, nil
+	}
+	target := runtime.TargetOf(driver)
+	fallbackInj, ok := gpu.ResolveLaunchFallback(e.prober, gpu.InjectionRequest{
+		Indexes:    spec.GPUIndexes,
+		Runtime:    target,
+		NNodes:     spec.NNodes,
+		DockerArgs: ws.DockerArgs,
+		Env:        ws.Env,
+	}, ws.Grant, err)
+	if !ok {
+		return id, err
+	}
+	if e.log != nil {
+		e.log.Warn("preferred accelerator runtime failed; retrying with plain runtime device passthrough",
+			"uuid", spec.UUID, "failed_runtime", ws.Grant.RuntimeClass, "fallback_runtime", fallbackInj.Grant.RuntimeClass, "err", err)
+	}
+	e.reportStateProgress(spec, proto.InstStarting, name, "", "preferred accelerator runtime failed; falling back to plain runtime device passthrough", proto.PhaseContainerPrepare, 0, 0, 0, 0)
+	_ = driver.Stop(ctx, name)
+	_ = driver.Remove(ctx, name)
+	applyRuntimeInjection(ws, fallbackInj, spec.GPUIndexes, target)
+	return e.runContainerOnce(ctx, driver, spec, name, *ws)
 }

@@ -1,6 +1,41 @@
 package messages
 
-import "gpuworks.ai/gpuworks/internal/proto"
+import (
+	"fmt"
+
+	"gpuworks.ai/gpuworks/internal/proto"
+)
+
+const (
+	ErrorDistributedTemplateTPMismatch = "DISTRIBUTED_TEMPLATE_TP_MISMATCH"
+	ErrorDistributedTemplateLayout     = "DISTRIBUTED_TEMPLATE_LAYOUT"
+	ErrorDistributedTemplateResolver   = "DISTRIBUTED_TEMPLATE_RESOLVER"
+	ErrorDistributedTemplateRejected   = "DISTRIBUTED_TEMPLATE_REJECTED"
+)
+
+// DistributedGPUCount reports the capacity of the rank that cannot fit the layout.
+func DistributedGPUCount(node string, available, required int) *ProductError {
+	return NewProductError(ErrorDistributedGPUCount, fmt.Sprintf("node %s has %d GPUs, the parallelism needs %d per node", node, available, required), map[string]any{"node": node, "available": available, "required": required})
+}
+
+// TemplateTPMismatch identifies the degree the placement or the final command
+// would use in place of the template's global tensor-parallel degree.
+func TemplateTPMismatch(required, actual int, source string) *ProductError {
+	return NewProductError(ErrorDistributedTemplateTPMismatch,
+		fmt.Sprintf("the template requires TP%d, but %s provides TP%d", required, source, actual),
+		map[string]any{"required": required, "actual": actual, "source": source})
+}
+
+// TemplateResolverFailure reports an error evaluating a rank's resolver or
+// interpreting its result.
+func TemplateResolverFailure(node string, err error) *ProductError {
+	return NewProductError(ErrorDistributedTemplateResolver, fmt.Sprintf("the template resolver failed on node %s: %s", node, err), map[string]any{"node": node, "reason": err.Error()})
+}
+
+// TemplateRankRejected reports a resolver's explicit refusal of a GPU set.
+func TemplateRankRejected(node, reason string) *ProductError {
+	return NewProductError(ErrorDistributedTemplateRejected, fmt.Sprintf("the template rejected the GPU set on node %s: %s", node, reason), map[string]any{"node": node, "reason": reason})
+}
 
 // Product error codes of the deployment use cases (internal/server/deployment):
 // creating and evaluating a deployment, and the placement, model, image and
@@ -64,6 +99,8 @@ const (
 	ErrorComputeNetworkMixed                    = "COMPUTE_NETWORK_MIXED"
 	ErrorComputeNetworkMismatch                 = "COMPUTE_NETWORK_MISMATCH"
 	ErrorComputeNetworkNoAddress                = "COMPUTE_NETWORK_NO_ADDRESS"
+	ErrorModelFileChanged                       = proto.ErrorModelFileChanged
+	ErrorModelFileSharedMount                   = proto.ErrorModelFileSharedMount
 	ErrorModelFilePathOccupied                  = "MODEL_FILE_PATH_OCCUPIED"
 	ErrorModelSourceUnavailable                 = "MODEL_SOURCE_UNAVAILABLE"
 	ErrorPreflightMinimumNodes                  = "PREFLIGHT_MINIMUM_NODES"
@@ -77,6 +114,9 @@ const (
 	ErrorPreflightNodeOffline                   = "PREFLIGHT_NODE_OFFLINE"
 	ErrorPreflightNodesNotVisible               = "PREFLIGHT_NODES_NOT_VISIBLE"
 	ErrorStorageDisabled                        = "STORAGE_DISABLED"
+	ErrorCacheRemovalNotStarted                 = "CACHE_REMOVAL_NOT_STARTED"
+	ErrorRetiredCacheUnverified                 = "RETIRED_CACHE_UNVERIFIED"
+	ErrorStorageRemovalPending                  = "STORAGE_REMOVAL_PENDING"
 	ErrorStorageNotWritable                     = "STORAGE_NOT_WRITABLE"
 	ErrorStorageUnavailableOnNode               = "STORAGE_UNAVAILABLE_ON_NODE"
 	ErrorDeploymentNodeInvalid                  = "DEPLOYMENT_NODE_INVALID"

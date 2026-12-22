@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 
@@ -63,7 +64,8 @@ func TestNodeReadRPCReconnectingIsARefusalBeforeWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.RegisterModelFile(store.FileRef{ModelID: evictModel.ID, StorageID: storageID, NodeID: 1}, "/models/evict-check", 1<<20); err != nil {
+	evictFile, err := st.RegisterModelFile(store.FileRef{ModelID: evictModel.ID, StorageID: storageID, NodeID: 1}, "/models/evict-check", 1<<20)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -120,7 +122,7 @@ func TestNodeReadRPCReconnectingIsARefusalBeforeWork(t *testing.T) {
 		{
 			route:  "DELETE /api/v1/models/{id}/nodes/{uuid}",
 			method: http.MethodDelete,
-			path:   fmt.Sprintf("/api/v1/models/%d/nodes/1", evictModel.ID),
+			path:   fmt.Sprintf("/api/v1/models/%d/nodes/1?file_id=%d&expected_path=%s", evictModel.ID, evictFile.ID, url.QueryEscape(evictFile.Path)),
 		},
 	}
 
@@ -161,4 +163,48 @@ func TestNodeReadRPCReconnectingIsARefusalBeforeWork(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &unknown); err != nil || unknown.Code != messages.ErrorClusterWriteOutcomeUnknown {
 		t.Fatalf("mutating RPC refusal body = %s, want %s", rec.Body.String(), messages.ErrorClusterWriteOutcomeUnknown)
 	}
+}
+
+func TestNodeEvictWithoutNodeRPCIsARefusalBeforeWork(t *testing.T) {
+	var st *store.Store
+	rig := newRefusalRig(t, func(d *Deps) {
+		st = d.Store
+	})
+	storageID := st.DefaultLocalStorageID()
+	if err := st.ApplyStorageStatus(1, proto.StorageStatusReport{Storages: []proto.StorageStatus{{
+		ID:       storageID,
+		State:    proto.StorageStateReady,
+		Path:     "/var/lib/gpuworks",
+		Writable: true,
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	evictModel, err := st.UpsertModel(&store.Model{
+		Source:      "local",
+		SourceID:    "org/evict-no-rpc",
+		Revision:    "local",
+		Name:        "evict-no-rpc",
+		WeightBytes: 1 << 20,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evictFile, err := st.RegisterModelFile(store.FileRef{ModelID: evictModel.ID, StorageID: storageID, NodeID: 1}, "/models/evict-no-rpc", 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rig.watch.reset()
+	path := fmt.Sprintf("/api/v1/models/%d/nodes/1?file_id=%d&expected_path=%s", evictModel.ID, evictFile.ID, url.QueryEscape(evictFile.Path))
+	rec := rig.send(http.MethodDelete, path, "")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d %s, want 503", rec.Code, rec.Body.String())
+	}
+	var body refusalAnswerBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+	}
+	if body.Code != ErrorNodeRPCUnavailable || body.Retry == nil || *body.Retry {
+		t.Fatalf("body = %+v, want code=%s retry=false", body, ErrorNodeRPCUnavailable)
+	}
+	expectRefusalBeforeWork(t, rig.watch, "DELETE /api/v1/models/{id}/nodes/{uuid}", ErrorNodeRPCUnavailable)
 }

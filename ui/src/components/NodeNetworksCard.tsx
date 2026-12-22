@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "../api";
 import type { AcceleratorPort, NetInterface, NodeLoadedNetwork, NodeNetworks, RDMAPort, ServingForward } from "../networkTypes";
 import { formatTime } from "../i18n/datetime";
-import { Endpoint, HCAList, LinkRate, RoleTags, TypeTag, WarningMark, networkName, sourceText } from "../pages/networks/networkDisplay";
+import { Endpoint, hasUBPort, HCAList, railGapText, LinkRate, RoleTags, TypeTag, WarningMark, networkName, sourceText } from "../pages/networks/networkDisplay";
 import NodeManagementCard from "./NodeManagementCard";
 import EmptyState from "./EmptyState";
 import { Badge } from "./ui/badge";
@@ -17,6 +17,19 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { Tooltip } from "./ui/tooltip";
 
 const CODE = "rounded-sm bg-emphasis px-1 font-mono text-label";
+
+// A device may report both fabrics. Keep each address, state and speed together.
+function cardPorts(p: AcceleratorPort) {
+  const ports: { key: string; name: string; address: string; gap?: string; state: string; speed?: number }[] = [];
+  const ub = hasUBPort(p);
+  if (p.ip || p.state || !ub) {
+    ports.push({ key: p.name, name: p.name, address: p.ip ? `${p.ip}${p.netmask ? ` / ${p.netmask}` : ""}` : "—", state: p.state, speed: p.speed_gbps });
+  }
+  if (ub) {
+    ports.push({ key: `ub:${p.name}`, name: p.name, address: ["UB", p.ub_domain].filter(Boolean).join(" · "), gap: p.ub_gap, state: p.ub_state ?? "", speed: p.ub_speed_gbps });
+  }
+  return ports;
+}
 
 interface FactColumn<T> { key: string; title: string; render: (row: T) => ReactNode }
 
@@ -144,15 +157,15 @@ export default function NodeNetworksCard({ nodeUUID }: { nodeUUID: string }) {
               />
             )}
             {(data?.accelerator_ports?.length ?? 0) > 0 && (
-              <FactTable<AcceleratorPort>
-                rowKey={(p) => p.name}
+              <FactTable
+                rowKey={(p) => p.key}
                 caption={<span>{t("node.accelerator")} <span className="font-normal text-fg-muted">{t("node.acceleratorHint")}</span></span>}
-                rows={data?.accelerator_ports ?? []}
+                rows={(data?.accelerator_ports ?? []).flatMap(cardPorts)}
                 columns={[
                   { key: "name", title: t("node.card.name"), render: (p) => <code className={CODE}>{p.name}</code> },
-                  { key: "ip", title: t("node.card.ip"), render: (p) => p.ip ? `${p.ip}${p.netmask ? ` / ${p.netmask}` : ""}` : "—" },
+                  { key: "ip", title: t("node.card.ip"), render: (p) => [p.address, railGapText(t, p.gap, "accelerator_ub")].filter(Boolean).join(" · ") },
                   { key: "state", title: t("node.card.state"), render: (p) => state(p.state, "UP") },
-                  { key: "speed", title: t("node.card.speed"), render: (p) => p.speed_gbps ? `${p.speed_gbps}G` : "—" },
+                  { key: "speed", title: t("node.card.speed"), render: (p) => p.speed ? `${p.speed}G` : "—" },
                 ]}
               />
             )}

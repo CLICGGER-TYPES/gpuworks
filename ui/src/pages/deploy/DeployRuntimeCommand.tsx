@@ -240,6 +240,17 @@ export default function DeployRuntimeCommand({
               {launches.length > 1 && (
                 <Space>
                   <Typography.Text>rank {rank}</Typography.Text>
+                  {"node_rank" in launch && !("pd_label" in launch) && (
+                    <span>
+                      {[
+                        launch.node_name || launch.node_uuid,
+                        launch.gpu_indexes?.length ? t("runtimeCommand.rankGPUs", { indexes: launch.gpu_indexes.join(", ") }) : "",
+                        launch.network_interface,
+                        launch.rdma_rails?.join(", "),
+                        result?.parallelism && t("runtimeCommand.rankTopology", { tp: result.parallelism.tp, pp: result.parallelism.pp }),
+                      ].filter(Boolean).join(" · ")}
+                    </span>
+                  )}
                   <CopyButton
                     size="small"
                     type="default"

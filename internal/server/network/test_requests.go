@@ -146,7 +146,7 @@ func (t *Tests) Plan(req TestRequest) (TestPlan, error) {
 			map[string]any{"count": count, "minimum": minTestNodes, "maximum": maximum})
 	}
 	if CardTest(kind) {
-		card, err := PlanCardTest(kind, pattern, st.rails(tested, plan.NodeUUIDs))
+		card, err := PlanCardTest(kind, pattern, netplan.CardProtocol(tested.Type), st.rails(tested, plan.NodeUUIDs))
 		var tooLong *CardTestTooLongError
 		if errors.As(err, &tooLong) {
 			return TestPlan{}, invalidTest(messages.ErrorNetworkTestTooLong, err.Error(),

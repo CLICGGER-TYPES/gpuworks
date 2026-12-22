@@ -83,6 +83,7 @@ func (s *Store) modelLocationOn(modelID uint, storage *Storage, node *Node) (Mod
 // that apply to the node, the node's state for each, and the model's rows in
 // them - the shared copies (node 0) and the node's own.
 type nodeModelFacts struct {
+	guard    *modelFileGuard
 	storages []EffectiveStorage
 	states   map[uint]*StorageNodeState
 	shared   map[uint]*ModelFile
@@ -90,7 +91,7 @@ type nodeModelFacts struct {
 }
 
 func (s *Store) loadNodeModelFacts(modelID uint, node *Node) (nodeModelFacts, error) {
-	facts := nodeModelFacts{states: map[uint]*StorageNodeState{}, shared: map[uint]*ModelFile{}, own: map[uint]*ModelFile{}}
+	facts := nodeModelFacts{guard: &s.modelFiles, states: map[uint]*StorageNodeState{}, shared: map[uint]*ModelFile{}, own: map[uint]*ModelFile{}}
 	var err error
 	if facts.storages, err = s.StoragesForNode(node); err != nil {
 		return facts, err
@@ -125,13 +126,20 @@ func (f nodeModelFacts) applies(storageID uint) bool {
 	return false
 }
 
+func (f nodeModelFacts) available(file *ModelFile) *ModelFile {
+	if file != nil && f.guard != nil && f.guard.deleting(modelFileRef(file)) {
+		return nil
+	}
+	return file
+}
+
 // locate is where the model is readable from one storage that applies to the
 // node, and at which host path, or why it is not.
 func (f nodeModelFacts) locate(storage *Storage) ModelLocation {
 	loc := ModelLocation{Storage: *storage, NodeState: f.states[storage.ID]}
 	switch storage.Type {
 	case proto.StorageLocal:
-		mf := f.own[storage.ID]
+		mf := f.available(f.own[storage.ID])
 		loc.File = mf
 		if !mf.Ready() {
 			loc.Reason = LocationNotOnNode
@@ -140,7 +148,7 @@ func (f nodeModelFacts) locate(storage *Storage) ModelLocation {
 		loc.HostPath, loc.SizeBytes, loc.Ready = mf.Path, mf.SizeBytes, true
 		return loc
 	case proto.StorageNFS, proto.StorageSharedDir, proto.StorageNFSCache:
-		shared := f.shared[storage.ID]
+		shared := f.available(f.shared[storage.ID])
 		loc.Shared = shared
 		if shared != nil {
 			loc.SizeBytes = shared.SizeBytes
@@ -148,7 +156,7 @@ func (f nodeModelFacts) locate(storage *Storage) ModelLocation {
 		if storage.Type == proto.StorageNFSCache {
 			// The node's cache comes first: a cached copy stays readable when
 			// the authoritative one is missing (it is then the last copy).
-			cache := f.own[storage.ID]
+			cache := f.available(f.own[storage.ID])
 			loc.File = cache
 			if cache.Ready() {
 				loc.HostPath, loc.Ready = cache.Path, true

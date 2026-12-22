@@ -3,6 +3,7 @@ package store
 // ModelSourceSnapshot is a request-scoped, batch-loaded view of the exact
 // facts ModelSourceOn uses. Selection remains nodeModelFacts.source.
 type ModelSourceSnapshot struct {
+	guard    *modelFileGuard
 	scopes   map[uint][]EffectiveStorage
 	states   map[uint]map[uint]*StorageNodeState
 	files    map[uint]map[uint]map[uint]*ModelFile // model, node, storage
@@ -10,7 +11,7 @@ type ModelSourceSnapshot struct {
 }
 
 func (s *Store) ModelSourcesFor(modelIDs []uint, nodes []*Node) (*ModelSourceSnapshot, error) {
-	out := &ModelSourceSnapshot{scopes: map[uint][]EffectiveStorage{}, states: map[uint]map[uint]*StorageNodeState{}, files: map[uint]map[uint]map[uint]*ModelFile{}, storages: map[uint]Storage{}}
+	out := &ModelSourceSnapshot{guard: &s.modelFiles, scopes: map[uint][]EffectiveStorage{}, states: map[uint]map[uint]*StorageNodeState{}, files: map[uint]map[uint]map[uint]*ModelFile{}, storages: map[uint]Storage{}}
 	if len(modelIDs) == 0 || len(nodes) == 0 {
 		return out, nil
 	}
@@ -32,7 +33,7 @@ func (s *Store) ModelSourcesFor(modelIDs []uint, nodes []*Node) (*ModelSourceSna
 // ModelSourcesFrom reuses rows a list has already loaded; only node-scoped
 // targets and health need additional reads.
 func (s *Store) ModelSourcesFrom(nodes []*Node, files []ModelFile, storages []Storage) (*ModelSourceSnapshot, error) {
-	out := &ModelSourceSnapshot{scopes: map[uint][]EffectiveStorage{}, states: map[uint]map[uint]*StorageNodeState{}, files: map[uint]map[uint]map[uint]*ModelFile{}, storages: map[uint]Storage{}}
+	out := &ModelSourceSnapshot{guard: &s.modelFiles, scopes: map[uint][]EffectiveStorage{}, states: map[uint]map[uint]*StorageNodeState{}, files: map[uint]map[uint]map[uint]*ModelFile{}, storages: map[uint]Storage{}}
 	if len(nodes) == 0 {
 		return out, nil
 	}
@@ -100,7 +101,7 @@ func (s *Store) ModelSourcesFrom(nodes []*Node, files []ModelFile, storages []St
 }
 
 func (s *ModelSourceSnapshot) Source(modelID, nodeID uint, rules SourceRules) ModelSource {
-	facts := nodeModelFacts{storages: s.scopes[nodeID], states: s.states[nodeID], shared: s.files[modelID][0], own: s.files[modelID][nodeID]}
+	facts := nodeModelFacts{guard: s.guard, storages: s.scopes[nodeID], states: s.states[nodeID], shared: s.files[modelID][0], own: s.files[modelID][nodeID]}
 	result := facts.source(rules)
 	if result.Location.Storage.Name == "" {
 		result.Location.Storage = s.storages[result.Location.Storage.ID]

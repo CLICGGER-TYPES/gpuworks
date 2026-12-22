@@ -80,14 +80,45 @@ func TestUpdateModelInferenceConfigRejectsInvalidOperationAndModality(t *testing
 	signer, _ := auth.NewTokenSigner("model-inference-config-api-invalid", time.Hour)
 	token, _ := managementSessionTestToken(t, st, signer, auth.Claims{UserID: 1, Username: "admin", Role: "admin"})
 	router := Router(Deps{Store: st, AuthSigner: signer})
-	for _, body := range []string{`{"operations":[{"type":"openai.invalid"}],"input_modalities":["text"]}`, `{"operations":[{"type":"openai.chat"}],"input_modalities":["pdf"]}`} {
-		request := httptest.NewRequest(http.MethodPatch, "/api/v1/models/"+strconv.Itoa(int(model.ID))+"/inference-config", strings.NewReader(body))
+	for _, tc := range []struct {
+		body   string
+		detail string
+	}{
+		{
+			body:   `{"operations":[{"type":"openai.invalid"}],"input_modalities":["text"]}`,
+			detail: `API operation 0 has unsupported type "openai.invalid"`,
+		},
+		{
+			body:   `{"operations":[{"type":"openai.chat"}],"input_modalities":["pdf"]}`,
+			detail: `input_modalities[0] has unsupported value "pdf"`,
+		},
+		{
+			body:   `{"operations":[{"type":"openai.chat","user_turn_kwargs":{"list":"styles","fields":["style"]},"request_defaults":{"chat_template_kwargs":{"style":"formal"}}}]}`,
+			detail: "operations[0].user_turn_kwargs is only supported in template specs",
+		},
+	} {
+		request := httptest.NewRequest(http.MethodPatch, "/api/v1/models/"+strconv.Itoa(int(model.ID))+"/inference-config", strings.NewReader(tc.body))
 		request.Header.Set("Authorization", "Bearer "+token)
 		request.Header.Set("Content-Type", "application/json")
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, request)
-		if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), ErrorModelInferenceConfigInvalid) {
-			t.Fatalf("body=%s status=%d", recorder.Body.String(), recorder.Code)
+		var response struct {
+			Code   string            `json:"code"`
+			Params map[string]string `json:"params"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil ||
+			recorder.Code != http.StatusBadRequest || response.Code != ErrorModelInferenceConfigInvalid ||
+			response.Params["detail"] != tc.detail {
+			t.Fatalf("status=%d response=%s, want 400 %s with detail %q",
+				recorder.Code, recorder.Body, ErrorModelInferenceConfigInvalid, tc.detail)
+		}
+		stored, err := st.GetModel(model.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.Operations != model.Operations || stored.InputModalities != model.InputModalities {
+			t.Fatalf("rejected request changed the stored config to operations=%s input_modalities=%s",
+				stored.Operations, stored.InputModalities)
 		}
 	}
 }

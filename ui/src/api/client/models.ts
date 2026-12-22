@@ -56,13 +56,15 @@ export const modelsApi = {
       operations,
       input_modalities: inputModalities,
     }),
-  previewLocalModel: (nodeUuid: string, path: string) =>
+  previewLocalModel: (nodeUuid: string, path: string, storageId?: number) =>
     sendJSON<LocalModelPreview>("POST", "/api/v1/models/local/preview", {
       node_uuid: nodeUuid,
       path,
+      storage_id: storageId,
     }),
   registerLocalModel: (body: {
     force?: boolean;
+    create_only?: boolean;
     node_uuid: string;
     path: string;
     source_id?: string;
@@ -93,8 +95,12 @@ export const modelsApi = {
   deleteModelInStorage: (id: number, storageId: number, force = false) =>
     sendJSON<ModelFilesDeleted>("DELETE", `/api/v1/models/${id}/storages/${storageId}${force ? "?force=1" : ""}`),
   /** Delete a node's local model files or cache; storageId picks one when the node has several. */
-  deleteModelOnNode: (id: number, nodeUuid: string, storageId?: number) =>
-    sendJSON<ModelFilesDeleted>("DELETE", `/api/v1/models/${id}/nodes/${nodeUuid}${storageId ? `?storage_id=${storageId}` : ""}`),
+  deleteModelOnNode: (id: number, nodeUuid: string, storageId: number | undefined, file: { id: number; path: string; root?: string }) => {
+    const query = new URLSearchParams({ file_id: String(file.id), expected_path: file.path });
+    if (file.root) query.set("expected_root", file.root);
+    if (storageId) query.set("storage_id", String(storageId));
+    return sendJSON<ModelFilesDeleted>("DELETE", `/api/v1/models/${id}/nodes/${nodeUuid}?${query}`);
+  },
   syncModel: (id: number, nodeUuid: string, sourceNode?: string, rateLimitKiB?: number) =>
     sendJSON<{ state: string; transfer_id?: string; message?: string }>(
       "POST",
