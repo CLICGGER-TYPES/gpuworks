@@ -78,7 +78,7 @@
   - `imagecatalog` 本包：内嵌种子 `catalog-seed.json`、启动同步 `SyncSeed`、手动导入 `ImportManifest` 与写库适配（`seed.go`、`manifest_sink.go`）。检查更新从发布通道读取，使用 `api.Deps.Outside` 的 `distribution.Client`，API 侧见 `api/updates.go`。
   - 与 store 的边界：store 只提供引用计数 `ImageReferenceCounts` 与缺失系统行的删除/弃用 `ReconcileMissingOfficialImages`（`store/image_references.go`），不依赖 manifest 包；系统行上「运维开关不被导入覆盖」也由 store 的 upsert 保证。
   - API 入口：目录写入与检查更新在 `api/images_catalog_import.go`，节点分发在 `api/images_nodes.go`。
-- `modelmeta`：模型元数据。
+- `modelmeta`：模型元数据；模型图标文件（`LogoFiles`：接受的类型与大小、按内容命名落盘、登记到集群的材料副本后才交出文件名、缺文件时从其他成员取回；出站传输、登记与取回由调用方传入，模型行由调用方读写）。
 - `internal/server/sourceurl`：纯叶子包（仅标准库），站点规则的语法、匹配与 `Plan`（叠加、去重、回源判定）的唯一实现；`store` 按种类分派校验，`planning` 与 `modelmeta` 调用。
 - `nodeaddr`：节点地址校验。
 - `modelcache`：叶子包，`nfs_cache` 存储节点缓存的淘汰计划（纯函数：上限、保留空间、按最近使用从旧到新、只淘汰未被引用且有共享副本兜底的缓存）；调度准入（`planning.CachePlan`）与 controller 淘汰共用。存储与模型文件的数据结构、位置查询（`store.ModelLocation`，宿主机路径的唯一产地）在 `store/storage*.go`、`model_files.go`、`model_location.go`，见 ADR 0034。

@@ -2,17 +2,13 @@ package api
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -159,7 +155,7 @@ func (a *apiHandlers) applyFetchedMetadata(ctx context.Context, entity *store.Mo
 	if meta.OriginUpdatedAt != nil {
 		entity.OriginUpdatedAt = meta.OriginUpdatedAt
 	}
-	if cached := a.cacheModelLogo(ctx, meta.LogoURL); cached != "" {
+	if cached := a.logoFiles().Download(ctx, meta.LogoURL); cached != "" {
 		entity.LogoPath = cached
 	}
 }
@@ -212,7 +208,7 @@ func (a *apiHandlers) applyClientModelMetadata(ctx context.Context, entity *stor
 		}
 	}
 	a.applyFetchedMetadata(ctx, entity, meta)
-	if cached := a.cacheUploadedModelLogo(ctx, logoData); cached != "" {
+	if cached := a.logoFiles().SaveUpload(ctx, logoData); cached != "" {
 		entity.LogoPath = cached
 	}
 }
@@ -224,53 +220,6 @@ func clampModelREADME(readme string) string {
 		return readme
 	}
 	return readme[:maxModelREADMEBytes]
-}
-
-func (a *apiHandlers) cacheUploadedModelLogo(ctx context.Context, dataURL string) string {
-	if strings.TrimSpace(a.d.ModelLogos.Dir) == "" {
-		return ""
-	}
-	prefix, encoded, ok := strings.Cut(dataURL, ",")
-	if !ok || !strings.HasSuffix(strings.ToLower(prefix), ";base64") || len(encoded) > 3<<20 {
-		return ""
-	}
-	body, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil || len(body) == 0 || len(body) > 2<<20 {
-		return ""
-	}
-	contentType := http.DetectContentType(body)
-	ext := map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}[contentType]
-	if ext == "" {
-		return ""
-	}
-	name, err := storeModelLogo(a.d.ModelLogos.Dir, body, ext)
-	if err != nil {
-		return ""
-	}
-	if err := a.keepStoredModelLogo(ctx, name, int64(len(body))); err != nil {
-		return ""
-	}
-	return name
-}
-
-func (a *apiHandlers) keepStoredModelLogo(ctx context.Context, name string, size int64) error {
-	if a.d.ModelLogos.Keep == nil {
-		return nil
-	}
-	if size <= 0 {
-		return errors.New("model logo size must be positive")
-	}
-	digest, ok := store.ModelLogoDigest(name)
-	if !ok {
-		return fmt.Errorf("model logo name %q carries no digest", name)
-	}
-	if err := a.d.ModelLogos.Keep(ctx, digest, filepath.Join(a.d.ModelLogos.Dir, name), size); err != nil {
-		if a.d.Log != nil {
-			a.d.Log.WarnContext(ctx, "model logo could not be indexed in canonical material copies", "logo", name, "err", err)
-		}
-		return err
-	}
-	return nil
 }
 
 func hasFetchedMetadata(meta *modelmeta.Meta) bool {
@@ -336,98 +285,33 @@ func (a *apiHandlers) refreshModelMetadata(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, a.modelDTO(updated, true))
 }
 
-func (a *apiHandlers) cacheModelLogo(ctx context.Context, rawURL string) string {
-	if strings.TrimSpace(rawURL) == "" || strings.TrimSpace(a.d.ModelLogos.Dir) == "" {
-		return ""
+// logoFiles is the model logo files over the handlers' dependencies.
+func (a *apiHandlers) logoFiles() modelmeta.LogoFiles {
+	return modelmeta.LogoFiles{
+		Dir: a.d.ModelLogos.Dir, Keep: a.d.ModelLogos.Keep, Fetch: a.d.ModelLogos.Fetch,
+		Digest:    store.ModelLogoDigest,
+		Transport: func() http.RoundTripper { return a.outboundTransport() },
+		Log:       a.d.Log,
 	}
-	parsedURL, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
-		return ""
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
-	if err != nil {
-		return ""
-	}
-	client := &http.Client{Transport: a.outboundTransport(), Timeout: 10 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 10 {
-			return fmt.Errorf("too many logo redirects")
-		}
-		if req.URL.Scheme != "https" && req.URL.Scheme != "http" {
-			return fmt.Errorf("unsupported logo redirect scheme")
-		}
-		return nil
-	}}
-	defer client.CloseIdleConnections()
-	resp, err := client.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		if resp != nil {
-			resp.Body.Close()
-		}
-		return ""
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil || len(body) == 0 || len(body) >= 2<<20 {
-		return ""
-	}
-	contentType := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
-	if contentType == "" || contentType == "application/octet-stream" {
-		contentType = http.DetectContentType(body)
-	}
-	ext := map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}[contentType]
-	if ext == "" {
-		return ""
-	}
-	name, err := storeModelLogo(a.d.ModelLogos.Dir, body, ext)
-	if err != nil {
-		return ""
-	}
-	if err := a.keepStoredModelLogo(ctx, name, int64(len(body))); err != nil {
-		return ""
-	}
-	return name
 }
 
 func (a *apiHandlers) getModelLogo(w http.ResponseWriter, r *http.Request) {
-	if strings.TrimSpace(a.d.ModelLogos.Dir) == "" {
-		writeErr(w, http.StatusNotFound, store.ErrNotFound)
-		return
-	}
-	m, err := a.d.Store.GetModel(parseUint(chi.URLParam(r, "id")))
-	if err != nil || m.LogoPath == "" {
-		writeErr(w, http.StatusNotFound, store.ErrNotFound)
-		return
-	}
-	name := filepath.Base(m.LogoPath)
-	if name != m.LogoPath || name == "." || name == ".." {
-		writeErr(w, http.StatusNotFound, store.ErrNotFound)
-		return
-	}
-	target := filepath.Join(a.d.ModelLogos.Dir, name)
-	f, err := os.Open(target)
-	if err != nil && errors.Is(err, os.ErrNotExist) && a.d.ModelLogos.Fetch != nil {
-		if digest, ok := store.ModelLogoDigest(name); ok {
-			if fetchErr := a.d.ModelLogos.Fetch(r.Context(), digest, target); fetchErr != nil {
-				writeErr(w, http.StatusServiceUnavailable, fetchErr)
-				return
-			}
-			f, err = os.Open(target)
+	file, contentType, err := a.logoFiles().Open(r.Context(), func() (string, error) {
+		m, err := a.d.Store.GetModel(parseUint(chi.URLParam(r, "id")))
+		if err != nil {
+			return "", err
 		}
+		return m.LogoPath, nil
+	})
+	if errors.Is(err, modelmeta.ErrNoLogo) {
+		writeErr(w, http.StatusNotFound, store.ErrNotFound)
+		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusNotFound, store.ErrNotFound)
+		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	defer f.Close()
-	if stat, err := f.Stat(); err != nil || stat.Size() > 2<<20 {
-		writeErr(w, http.StatusNotFound, store.ErrNotFound)
-		return
-	}
-	contentType := map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}[strings.ToLower(filepath.Ext(name))]
-	if contentType == "" {
-		writeErr(w, http.StatusNotFound, store.ErrNotFound)
-		return
-	}
+	defer file.Close()
 	w.Header().Set("Content-Type", contentType)
-	_, _ = io.Copy(w, f)
+	_, _ = io.Copy(w, file)
 }

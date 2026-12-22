@@ -32,9 +32,9 @@ func TestModelLogoCacheAndEndpoint(t *testing.T) {
 	defer logoServer.Close()
 	logoDir := t.TempDir()
 	h := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, Store: st, ModelLogos: ModelLogoHooks{Dir: logoDir}}}
-	name := h.cacheModelLogo(context.Background(), logoServer.URL+"/avatar.png")
+	name := h.logoFiles().Download(context.Background(), logoServer.URL+"/avatar.png")
 	if name == "" {
-		t.Fatal("cacheModelLogo returned an empty path")
+		t.Fatal("Download returned an empty name")
 	}
 	if _, err := os.Stat(filepath.Join(logoDir, name)); err != nil {
 		t.Fatal(err)
@@ -63,9 +63,9 @@ func TestModelLogoCacheSniffsModelScopeOctetStream(t *testing.T) {
 	defer logoServer.Close()
 	logoDir := t.TempDir()
 	h := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, ModelLogos: ModelLogoHooks{Dir: logoDir}}}
-	name := h.cacheModelLogo(context.Background(), logoServer.URL+"/avatar.png")
+	name := h.logoFiles().Download(context.Background(), logoServer.URL+"/avatar.png")
 	if name == "" || filepath.Ext(name) != ".png" {
-		t.Fatalf("cacheModelLogo = %q", name)
+		t.Fatalf("Download = %q", name)
 	}
 }
 
@@ -140,12 +140,12 @@ func TestModelLogoCacheNamesBytesByContent(t *testing.T) {
 	logoDir := t.TempDir()
 	h := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, ModelLogos: ModelLogoHooks{Dir: logoDir}}}
 	digest := func(body string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(body))) }
-	first := h.cacheModelLogo(context.Background(), logoServer.URL+"/avatar")
+	first := h.logoFiles().Download(context.Background(), logoServer.URL+"/avatar")
 	if first != digest("first avatar")+".jpg" {
 		t.Fatalf("fetched logo name = %q, want the content digest", first)
 	}
 	served = "changed avatar"
-	second := h.cacheModelLogo(context.Background(), logoServer.URL+"/avatar")
+	second := h.logoFiles().Download(context.Background(), logoServer.URL+"/avatar")
 	if second != digest("changed avatar")+".jpg" {
 		t.Fatalf("refetched logo name = %q, want the new content digest", second)
 	}
@@ -156,7 +156,7 @@ func TestModelLogoCacheNamesBytesByContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again := h.cacheModelLogo(context.Background(), logoServer.URL+"/avatar"); again != second {
+	if again := h.logoFiles().Download(context.Background(), logoServer.URL+"/avatar"); again != second {
 		t.Fatalf("same bytes got another name: %q", again)
 	}
 	after, err := os.Lstat(filepath.Join(logoDir, second))
@@ -164,7 +164,7 @@ func TestModelLogoCacheNamesBytesByContent(t *testing.T) {
 		t.Fatalf("same bytes replaced the published file: %v", err)
 	}
 	png := "\x89PNG\r\n\x1a\n\x00\x00\x00\x00"
-	uploaded := h.cacheUploadedModelLogo(context.Background(), "data:image/png;base64,"+base64.StdEncoding.EncodeToString([]byte(png)))
+	uploaded := h.logoFiles().SaveUpload(context.Background(), "data:image/png;base64,"+base64.StdEncoding.EncodeToString([]byte(png)))
 	if uploaded != digest(png)+".png" {
 		t.Fatalf("uploaded logo name = %q", uploaded)
 	}
@@ -191,39 +191,11 @@ func TestModelLogoCacheReplacesWrongBytesAtItsName(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(logoDir, name), []byte("torn"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.cacheUploadedModelLogo(context.Background(), "data:image/png;base64,"+base64.StdEncoding.EncodeToString([]byte(png))); got != name {
+	if got := h.logoFiles().SaveUpload(context.Background(), "data:image/png;base64,"+base64.StdEncoding.EncodeToString([]byte(png))); got != name {
 		t.Fatalf("uploaded logo name = %q", got)
 	}
 	if got, err := os.ReadFile(filepath.Join(logoDir, name)); err != nil || string(got) != png {
 		t.Fatalf("logo bytes = %q %v", got, err)
-	}
-}
-
-// A writer that crashed between creating its temporary file and removing it
-// leaves a .logo-* file behind. Startup removes such files and nothing else.
-func TestRemoveStrayModelLogoTemporariesKeepsLogos(t *testing.T) {
-	dir := t.TempDir()
-	for name, body := range map[string]string{".logo-123456": "torn", "logo.png": "logo", ".logo-keep.png": "a name a writer never makes"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.Mkdir(filepath.Join(dir, ".logo-789"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := RemoveStrayModelLogoTemporaries(dir); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Lstat(filepath.Join(dir, ".logo-123456")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("stray temporary logo file survived: %v", err)
-	}
-	for _, kept := range []string{"logo.png", ".logo-keep.png", ".logo-789"} {
-		if _, err := os.Lstat(filepath.Join(dir, kept)); err != nil {
-			t.Fatalf("%s was removed: %v", kept, err)
-		}
-	}
-	if err := RemoveStrayModelLogoTemporaries(filepath.Join(dir, "absent")); err != nil {
-		t.Fatalf("a missing logo directory failed the cleanup: %v", err)
 	}
 }
 
