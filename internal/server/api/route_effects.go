@@ -323,12 +323,17 @@ var routeEffects = map[string]aihelper.Effect{
 // it is recoverable: a scope that may edit reads the draft, a read token does
 // not (launch_secrets.go masks the same values in every other answer).
 //
+// The fourth is a diagnostics collection: it holds the records of its
+// deployments and instances, and one made before those were redacted holds
+// their launch secrets as stored, so it is recoverable like the draft.
+//
 // TestNoGETHandsANarrowTokenACredential asks every GET for the credentials,
 // so one that starts handing one out without a line here fails.
 var credentialReads = map[string]aihelper.Effect{
-	"GET /api/v1/deployments/{id}/draft":        effectRecoverable,
-	"GET /api/v1/kube/clusters/{uuid}/manifest": effectIrreversible,
-	"GET /api/v1/slurm/clusters/{uuid}/setup":   effectIrreversible,
+	"GET /api/v1/deployments/{id}/draft":            effectRecoverable,
+	"GET /api/v1/diagnostics/bundles/{id}/download": effectRecoverable,
+	"GET /api/v1/kube/clusters/{uuid}/manifest":     effectIrreversible,
+	"GET /api/v1/slurm/clusters/{uuid}/setup":       effectIrreversible,
 }
 
 // previewQueries are routes whose query makes a request a preview: an

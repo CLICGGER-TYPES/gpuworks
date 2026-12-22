@@ -6,13 +6,17 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/diagnostics"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -292,6 +296,44 @@ func TestCatalogTemplateExportOfEnvValuesNeedsAScopeThatEdits(t *testing.T) {
 		}
 		if !slices.Equal(exporter.calls, want) {
 			t.Errorf("%s: exporter calls = %q, want %q", c.name, exporter.calls, want)
+		}
+	}
+}
+
+// bundleKept is a server that keeps one finished diagnostics collection, the
+// file at path.
+type bundleKept struct {
+	Diagnostics
+	path string
+}
+
+func (b bundleKept) OpenBundle(id string) (*os.File, diagnostics.Bundle, error) {
+	f, err := os.Open(b.path)
+	return f, diagnostics.Bundle{ID: id, State: "ready", CreatedAt: time.Now().UTC()}, err
+}
+
+// A kept diagnostics collection may hold a launch as it is stored, so a read
+// token does not download it; its state stays open to the token
+// (TestRouteEffectReadsPreviewQueriesAndFailsClosed).
+//
+//	go test ./internal/server/api -run '^TestDiagnosticsDownloadNeedsAScopeThatEdits$' -count=1
+func TestDiagnosticsDownloadNeedsAScopeThatEdits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kept.tar.gz")
+	if err := os.WriteFile(path, []byte(launchKeyCanary), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rig := newTokenRig(t, func(d *Deps) { d.Diagnostics = bundleKept{path: path} })
+	t.Cleanup(func() { _ = rig.st.Close() })
+	for _, c := range launchCallers(rig) {
+		rec := rig.do(c.bearer, http.MethodGet, "/api/v1/diagnostics/bundles/kept/download", "")
+		if c.edits {
+			if rec.Code != http.StatusOK || rec.Body.String() != launchKeyCanary {
+				t.Errorf("%s download = %d %s", c.name, rec.Code, rec.Body)
+			}
+			continue
+		}
+		if rec.Code != http.StatusForbidden || codeOfBody(rec) != ErrorPlatformTokenReadOnly {
+			t.Errorf("%s download = %d %s", c.name, rec.Code, rec.Body)
 		}
 	}
 }
