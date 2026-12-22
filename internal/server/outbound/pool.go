@@ -65,24 +65,10 @@ func (t *SafeTransport) requestTransport(proxy *url.URL, target pinnedTarget) *h
 			stop := context.AfterFunc(target.requestContext, cancel)
 			defer stop()
 			defer cancel()
-			var last error
-			for _, ip := range target.addresses {
-				if err := ctx.Err(); err != nil {
-					return nil, err
-				}
-				destination := net.JoinHostPort(ip.Unmap().String(), target.port)
-				var conn net.Conn
-				if proxy.Scheme == "socks5" || proxy.Scheme == "socks5h" {
-					conn, err = dialSOCKSTunnel(ctx, proxy, destination)
-				} else {
-					conn, err = dialProxyTunnel(ctx, proxy, destination, transport.TLSClientConfig)
-				}
-				if err == nil {
-					return conn, nil
-				}
-				last = err
+			if proxy.Scheme == "socks5" || proxy.Scheme == "socks5h" {
+				return dialSOCKSAddresses(ctx, proxy, target)
 			}
-			return nil, requestFailure{last}
+			return t.dialHTTPProxy(ctx, proxy, target, transport.TLSClientConfig)
 		}
 	}
 	if t.transports == nil {
