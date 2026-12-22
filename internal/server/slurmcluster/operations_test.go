@@ -77,12 +77,23 @@ type targetsFake struct {
 	listing func() (provider.HPCClusterList, error)
 }
 
+// For answers for "listed" as provider.SlurmApplyTargets does for a cluster
+// only the cloud's listing can tell about.
 func (f targetsFake) For(clusterID string) (provider.SlurmApplyTarget, error) {
+	err := f.refused[clusterID]
 	if clusterID == "listed" {
-		_, err := f.listing()
-		return provider.SlurmApplyTarget{ClusterID: clusterID}, err
+		list, listErr := f.listing()
+		switch {
+		case errors.Is(listErr, provider.ErrListingPending):
+			err = &provider.SlurmApplyNotApplicableError{Reason: messages.SlurmApplyReasonClusterListingPending}
+		case listErr != nil || list.Access == provider.HPCAccessPermissionMissing:
+			err = &provider.SlurmApplyNotApplicableError{Reason: messages.SlurmApplyReasonClusterListingFailed}
+		}
 	}
-	return provider.SlurmApplyTarget{ClusterID: clusterID}, f.refused[clusterID]
+	if err != nil {
+		return provider.SlurmApplyTarget{}, err
+	}
+	return provider.SlurmApplyTarget{ClusterID: clusterID}, nil
 }
 
 // madeFrom is an entry made from a cluster of a cloud account.
@@ -171,13 +182,12 @@ func TestEntryViewsAskEachAccountOnce(t *testing.T) {
 }
 
 // A listing that failed, or answered for an account that may not list, counts
-// no compute nodes; one still being read is the entry's reason.
+// no compute nodes, and is the entry's reason, as one still being read is.
 func TestEntryViewsWithoutACloudListing(t *testing.T) {
 	empty := []provider.HPCClusterListing{{HPCCluster: provider.HPCCluster{ID: "listed"}, ComputeNodes: intp(0)}}
-	pending := &provider.SlurmApplyNotApplicableError{Reason: messages.SlurmApplyReasonClusterListingPending}
 	for name, cloud := range map[string]*cloudFake{
 		"failed":     {list: provider.HPCClusterList{Clusters: empty}, listErr: errDisk},
-		"pending":    {list: provider.HPCClusterList{Clusters: empty}, listErr: pending},
+		"pending":    {list: provider.HPCClusterList{Clusters: empty}, listErr: provider.ErrListingPending},
 		"no listing": {list: provider.HPCClusterList{Clusters: empty, Access: provider.HPCAccessPermissionMissing}},
 	} {
 		m, _ := atClock(t)
@@ -185,7 +195,7 @@ func TestEntryViewsWithoutACloudListing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := Operations{CanApply: name == "no listing", CanRemove: name == "no listing"}
+		want := Operations{Blocked: messages.SlurmApplyReasonClusterListingFailed}
 		if name == "pending" {
 			want.Blocked = messages.SlurmApplyReasonClusterListingPending
 		}
