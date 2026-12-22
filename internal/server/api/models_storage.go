@@ -399,9 +399,9 @@ func (a *apiHandlers) deleteModelInStorage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	force := r.URL.Query().Get("force") == "1" || strings.EqualFold(r.URL.Query().Get("force"), "true")
-	peers, err := a.storagePeers(r.Context(), storage, false)
+	peers, err := a.storagePeers().Refresh(r.Context(), storage)
 	if err != nil {
-		a.writeStoragePeersErr(w, err)
+		writeUseCaseErr(w, err)
 		return
 	}
 	var inUse []map[string]any

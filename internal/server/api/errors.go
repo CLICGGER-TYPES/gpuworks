@@ -14,7 +14,7 @@ const (
 	ErrorAgentUpgradeRefused      = "AGENT_UPGRADE_REFUSED"
 	ErrorModelCacheRetryBlocked   = "MODEL_CACHE_RETRY_BLOCKED"
 	ErrorNodeLabelsInvalid        = "NODE_LABELS_INVALID"
-	ErrorNodeRPCUnavailable       = "NODE_RPC_UNAVAILABLE"
+	ErrorNodeRPCUnavailable       = messages.ErrorNodeRPCUnavailable
 	ErrorNodeOffline              = messages.ErrorNodeOffline
 	ErrorNodeSchedulable          = "NODE_SCHEDULABLE"
 	ErrorNodeRuntimeInvalid       = "NODE_RUNTIME_INVALID"
@@ -298,7 +298,7 @@ const (
 	ErrorStorageEnabledRequired            = "STORAGE_ENABLED_REQUIRED"
 	ErrorStorageConfigChanged              = "STORAGE_CONFIG_CHANGED"
 	ErrorStorageInUse                      = messages.ErrorStorageInUse
-	ErrorStorageIsDefault                  = "STORAGE_IS_DEFAULT"
+	ErrorStorageIsDefault                  = messages.ErrorStorageIsDefault
 	ErrorStorageExportTaken                = "STORAGE_EXPORT_ALREADY_REGISTERED"
 	ErrorStorageNameTaken                  = "STORAGE_NAME_TAKEN"
 	ErrorStorageDisabled                   = messages.ErrorStorageDisabled
