@@ -901,6 +901,7 @@
     "NETWORK_HCA_NODE_INVALID": "Node {{node}} is not on this network.",
     "NETWORK_HCA_INVALID": "HCA {{hca}} is not an RDMA port the node reported, or no node on this network uses it.",
     "NETWORK_TEST_PATTERN_INVALID": "Unknown test pattern {{pattern}}; use all pairs or ring.",
+    "NETWORK_TEST_NO_PROBES": "No card pairs can be probed between the selected nodes. Check the accelerator ports and network attachments, or change the scope or test mode.",
     "NETWORK_TEST_TOO_LONG": "This test takes {{rounds}} rounds, up to {{seconds}} seconds, over the {{maximum}}-second limit; narrow the scope, or use a ring or same-named cards.",
     "MANAGEMENT_ROLES_NODES_REQUIRED": "Select at least one node.",
     "MANAGEMENT_ROLES_CONFLICT": "A role cannot be both allowed and denied.",

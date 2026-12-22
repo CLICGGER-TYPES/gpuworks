@@ -26,6 +26,8 @@ const (
 	// ErrorNetworkTestTooLong: a card test's {rounds} rounds could take
 	// {seconds} seconds, over the {maximum} allowed.
 	ErrorNetworkTestTooLong = "NETWORK_TEST_TOO_LONG"
+	// ErrorNetworkTestNoProbes: no card pair in the selected scope can be probed.
+	ErrorNetworkTestNoProbes = "NETWORK_TEST_NO_PROBES"
 	// ErrorNetworkTestRunning: another test of the network is running.
 	ErrorNetworkTestRunning = "NETWORK_TEST_RUNNING"
 )

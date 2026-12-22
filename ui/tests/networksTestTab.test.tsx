@@ -472,6 +472,25 @@ test("an accelerator network offers card tests and shows the server's estimate",
   assert.equal(asked.length, before);
 });
 
+test("a card test waits for a usable estimate and cannot submit zero probes", async () => {
+  let starts = 0;
+  stub("network", async () => ({ ...cardNetwork(2, 0), type: "accelerator_hccs" }));
+  // Before the server-side guard, two nodes with no cards returned this estimate.
+  stub("estimateNetworkTest", async () => estimateOf(2, 1, 0, 0) as never);
+  stub("startNetworkTest", async () => { starts++; return {} as never; });
+  const user = userEvent.setup();
+  renderAt("/networks/1", <NetworkDetailPage />, "/networks/:id");
+  await user.click(await screen.findByRole("tab", { name: n.tabs.test }));
+  const start = (await screen.findByRole("button", { name: n.test.start })) as HTMLButtonElement;
+  assert.equal(start.disabled, true, "estimate pending");
+  await screen.findByText(/No card pairs can be probed/);
+  assert.equal(start.disabled, true, "empty estimate");
+  fireEvent.submit(start.form!);
+  await choose(user, n.test.kind, n.test.kindTcp);
+  assert.equal(starts, 0, "keyboard submission is also blocked");
+  assert.equal(start.disabled, false, "TCP does not need card probes");
+});
+
 test("a card test the server refuses cannot be started and says why", async () => {
   let resolveRing!: (value: ReturnType<typeof estimateOf>) => void;
   const ringEstimate = new Promise<ReturnType<typeof estimateOf>>((resolve) => { resolveRing = resolve; });

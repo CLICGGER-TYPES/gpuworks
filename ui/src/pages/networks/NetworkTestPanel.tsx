@@ -110,8 +110,11 @@ export default function NetworkTestPanel({ network, onStarted, onChanged }: { ne
 
   if (!network.test_supported) return <Notice title={t("test.unsupported")} />;
 
+  // Older servers return an empty estimate instead of a refusal.
+  const refusal = estimate.value?.card?.probes === 0 ? t("common:apiError.NETWORK_TEST_NO_PROBES") : estimate.error;
+  const blocked = running || starting || (card && (!estimate.value?.card || !!refusal));
   const start = form.handleSubmit(async (v) => {
-    if (running || starting || (card && estimate.error)) return;
+    if (blocked) return;
     const body = testBody(v);
     setStarting(true);
     try {
@@ -173,12 +176,12 @@ export default function NetworkTestPanel({ network, onStarted, onChanged }: { ne
         {kind === "rdma_tool" && (missingTool.length
           ? <NodeWarning nodes={missingTool} messageKey="test.toolMissing" />
           : <p className="text-label text-fg-muted">{t("test.toolReady")}</p>)}
-        {card && (estimate.error
-          ? <Notice tone="danger" title={t("test.cardEstimateFailed", { detail: estimate.error })} />
+        {card && (refusal
+          ? <Notice tone="danger" title={t("test.cardEstimateFailed", { detail: refusal })} />
           : <p className="text-label text-fg-muted" aria-live="polite">{estimate.value?.card
             ? t("test.cardEstimate", { nodes: estimate.value.node_count, pairs: estimate.value.pair_count, probes: estimate.value.card.probes, rounds: estimate.value.card.rounds, duration: duration(t, estimate.value.card.seconds) })
             : t("test.cardEstimating")}</p>)}
-        <div><Button type="submit" loading={starting} disabled={running || starting || (card && !!estimate.error)}>{t("test.start")}</Button></div>
+        <div><Button type="submit" loading={starting} disabled={blocked}>{t("test.start")}</Button></div>
       </form>
       <NetworkTestResult network={network} run={run} onChanged={onChanged} />
     </div>
