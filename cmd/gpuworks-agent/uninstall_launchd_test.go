@@ -22,6 +22,8 @@ func (e fixtureLaunchctlExit) Error() string { return fmt.Sprintf("exit status %
 func (e fixtureLaunchctlExit) ExitCode() int { return int(e) }
 
 func TestAgentUninstallCLIMacOwnershipAndShutdown(t *testing.T) {
+	// The process inventory skips the test's own PID, so the fake agent needs another one.
+	agentPID := os.Getpid() + 1
 	for _, behavior := range []string{"success", "bootout_failure", "foreign_binary", "foreign_label", "foreign_command", "foreign_program", "foreign_live_program", "process_table_failure", "process_table_partial", "job_absent_with_live_agent", "no_plist_live_agent", "no_plist_alias_live_agent", "no_plist_process_table_failure", "no_plist_empty"} {
 		t.Run(behavior, func(t *testing.T) {
 			state, root := t.TempDir(), t.TempDir()
@@ -73,7 +75,7 @@ func TestAgentUninstallCLIMacOwnershipAndShutdown(t *testing.T) {
 					return "1 /sbin/launchd\npartial-secret-row", nil
 				}
 				if loaded || behavior == "job_absent_with_live_agent" || behavior == "no_plist_live_agent" || behavior == "no_plist_alias_live_agent" {
-					return "1 /sbin/launchd\n4242 " + binary + " run --state " + processState + "\n", nil
+					return fmt.Sprintf("1 /sbin/launchd\n%d %s run --state %s\n", agentPID, binary, processState), nil
 				}
 				return "1 /sbin/launchd\n", nil
 			}
@@ -87,7 +89,7 @@ func TestAgentUninstallCLIMacOwnershipAndShutdown(t *testing.T) {
 					if behavior == "foreign_live_program" {
 						program = "/foreign/program"
 					}
-					return "system/ai.gpuworks.agent = {\n state = running\n program = " + program + "\n pid = 4242\n}", nil
+					return fmt.Sprintf("system/ai.gpuworks.agent = {\n state = running\n program = %s\n pid = %d\n}", program, agentPID), nil
 				case "bootout":
 					bootouts++
 					if behavior == "bootout_failure" {
@@ -166,12 +168,13 @@ func TestAgentUninstallCLIMacTwoJobsRemainDiscoverableAfterPartialStop(t *testin
 			}
 		}
 	}
-	h.ProcessAlive = func(pid int) (bool, error) { return loaded[pid-700], nil }
+	firstPID := os.Getpid() + 1 // The process inventory skips the test's own PID.
+	h.ProcessAlive = func(pid int) (bool, error) { return loaded[pid-firstPID], nil }
 	h.ProcessTable = func(context.Context) (string, error) {
 		out := "1 /sbin/launchd\n"
 		for i, running := range loaded {
 			if running {
-				out += fmt.Sprintf("%d %s run --state %s\n", 700+i, binary, states[i])
+				out += fmt.Sprintf("%d %s run --state %s\n", firstPID+i, binary, states[i])
 			}
 		}
 		return out, nil
@@ -185,7 +188,7 @@ func TestAgentUninstallCLIMacTwoJobsRemainDiscoverableAfterPartialStop(t *testin
 			if !loaded[i] {
 				return "Could not find service", fixtureLaunchctlExit(113)
 			}
-			return fmt.Sprintf("state = running\nprogram = %s\npid = %d\n", binary, 700+i), nil
+			return fmt.Sprintf("state = running\nprogram = %s\npid = %d\n", binary, firstPID+i), nil
 		}
 		if args[0] == "bootout" {
 			if i == 1 && failSecond {
