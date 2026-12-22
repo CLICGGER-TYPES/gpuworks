@@ -55,8 +55,12 @@ func (s *Service) TemplateSource(id uint, includeEnv []string) (templateexport.S
 		return templateexport.Source{}, err
 	}
 
+	requirements, err := st.DeploymentRequirements(dep.ID)
+	if err != nil {
+		return templateexport.Source{}, err
+	}
 	replay := templateReplay{
-		dep: dep, model: model, image: in.Image, command: in.Command, multiNode: in.MultiNode,
+		dep: dep, requirements: requirements, model: model, image: in.Image, command: in.Command, multiNode: in.MultiNode,
 		site: planning.SiteResourceDefault(st.ContainerResourcePolicy()),
 	}
 	members := make(map[string]string, len(ranks))

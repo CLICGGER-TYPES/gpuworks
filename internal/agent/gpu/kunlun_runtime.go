@@ -16,15 +16,22 @@ import (
 // rails and resource limits belong to the server's network resolution.
 // Reuse the native device inspector so tests and production both use Lstat.
 func (p *KunlunProber) verifyKunlunXDR() error {
-	info, err := p.inspect("/dev/xdrdrv")
+	info, err := p.inspect(accelerator.KunlunXDRDevice)
 	if err != nil {
 		return fmt.Errorf("Kunlun multi-node runtime requires XDR: %w", err)
 	}
 	mode := info.Mode()
 	if mode&os.ModeSymlink != 0 || mode&os.ModeDevice == 0 || mode&os.ModeCharDevice == 0 {
-		return fmt.Errorf("Kunlun multi-node runtime requires XDR: /dev/xdrdrv is not a real character device")
+		return fmt.Errorf("Kunlun multi-node runtime requires XDR: %s is not a real character device", accelerator.KunlunXDRDevice)
 	}
 	return nil
+}
+
+var _ CrossHostDeviceProber = (*KunlunProber)(nil)
+
+// CrossHostDevices reports the device check used again at launch.
+func (p *KunlunProber) CrossHostDevices() map[string]bool {
+	return map[string]bool{accelerator.KunlunXDRDevice: p.verifyKunlunXDR() == nil}
 }
 
 // Check the effective container resources, not the identity of the selected
@@ -78,8 +85,8 @@ func (p *KunlunProber) RuntimeInjectionForLaunch(ctx context.Context, req Inject
 		if err := resolvedKunlunRDMAArgs(req.DockerArgs); err != nil {
 			return rejectedInjection(err.Failure, err.Error())
 		}
-		if strings.TrimSpace(req.Env["BKCL_RDMA_NICS"]) == "" {
-			err := kunlunResourceError("BKCL_RDMA_NICS", "set BKCL_RDMA_NICS to the verified RDMA netdev list for this node")
+		if strings.TrimSpace(req.Env[accelerator.KunlunRDMANICsEnv]) == "" {
+			err := kunlunResourceError(accelerator.KunlunRDMANICsEnv, "set BKCL_RDMA_NICS to the verified RDMA netdev list for this node")
 			return rejectedInjection(err.Failure, err.Error())
 		}
 	}
@@ -94,10 +101,10 @@ func (p *KunlunProber) RuntimeInjectionForLaunch(ctx context.Context, req Inject
 	}
 	if req.NNodes > 1 {
 		if err := p.verifyKunlunXDR(); err != nil {
-			return rejectedInjection(proto.RuntimeFailure{Code: proto.ErrorAcceleratorResourceUnavailable, Vendor: p.Vendor(), Resource: "/dev/xdrdrv"}, err.Error())
+			return rejectedInjection(proto.RuntimeFailure{Code: proto.ErrorAcceleratorResourceUnavailable, Vendor: p.Vendor(), Resource: accelerator.KunlunXDRDevice}, err.Error())
 		}
-		inj.Grant.Devices = append(inj.Grant.Devices, runtime.Device{Path: "/dev/xdrdrv"})
-		inj.Grant.Replaces.Devices = append(inj.Grant.Replaces.Devices, "/dev/xdrdrv")
+		inj.Grant.Devices = append(inj.Grant.Devices, runtime.Device{Path: accelerator.KunlunXDRDevice})
+		inj.Grant.Replaces.Devices = append(inj.Grant.Replaces.Devices, accelerator.KunlunXDRDevice)
 	}
 	if err := ctx.Err(); err != nil {
 		return rejectedInjection(proto.RuntimeFailure{Code: proto.ErrorAcceleratorDeviceUnavailable, Vendor: p.Vendor()}, err.Error())

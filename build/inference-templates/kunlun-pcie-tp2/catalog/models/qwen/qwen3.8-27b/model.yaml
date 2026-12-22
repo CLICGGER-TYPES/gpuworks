@@ -1,0 +1,67 @@
+model_id: qwen/qwen3.8-27b
+source: user
+specs:
+- name: bf16-vllm-kunlun-pcie-tp2-interactive
+  scenario: latency
+  engine: vllm
+  image: registry.example.invalid/gpuworks/runner@sha256:47b3f487c3bfa2151116f30c518406aa107ba1c519a3a4624d815a2d571f723c
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.8-27B
+        revision: 1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0
+  weight_bytes: 55586114863
+  gpus:
+    vendor: kunlunxin
+    name: ^(Kunlunxin )?P800 PCIe$
+  entrypoint:
+  - /opt/vllm025-venv/bin/vllm
+  - serve
+  args:
+  - --tensor-parallel-size
+  - '2'
+  - --enable-prefix-caching
+  - --dtype
+  - float16
+  - --max-model-len
+  - '131072'
+  - --max-num-seqs
+  - '1'
+  - --max-num-batched-tokens
+  - '1024'
+  - --gpu-memory-utilization
+  - '0.7'
+  - --enable-chunked-prefill
+  - --language-model-only
+  - --reasoning-parser
+  - qwen3
+  - --tool-call-parser
+  - hermes
+  - --enable-auto-tool-choice
+  - --compilation-config
+  - '{"mode":3,"cudagraph_mode":"PIECEWISE","backend":"eager","cudagraph_capture_sizes":[1],"pass_config":{"fuse_norm_quant":false,"fuse_act_quant":false},"splitting_ops":["vllm::unified_attention_with_output","vllm::unified_mla_attention_with_output","vllm::mamba_mixer2","vllm::mamba_mixer","vllm::short_conv","vllm::linear_attention","vllm::plamo2_mamba_mixer","vllm::qwen_gdn_attention_core","vllm::gdn_attention_core_xpu","vllm::olmo_hybrid_gdn_full_forward","vllm::kda_attention","vllm::sparse_attn_indexer","vllm::rocm_aiter_sparse_attn_indexer","vllm::deepseek_v4_attention","vllm::hpc_rope_norm_forward","vllm::unified_kv_cache_update","vllm::unified_mla_kv_cache_update","vllm::gdn_attention_core"]}'
+  env:
+    BKCL_CHECK_AW: '0'
+  placement:
+    language: starlark
+    require_spec_name: true
+    resolver: |
+      def resolve(gpu):
+          if gpu.automatic:
+              return reject("Select a verified physical card pair explicitly, or use the single-card general profile")
+          if gpu.nnodes != 1 or gpu.pipeline_parallel != 1 or gpu.data_parallel != 1:
+              return reject("requires TP2 on one PCIe node")
+          if gpu.tensor_parallel not in (0, 2) or gpu.count != 2 or gpu.min_memory_gib < 90:
+              return reject("requires two whole 96 GiB P800 PCIe cards")
+          return {}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+  display_name_zh_cn: P800 PCIe · BF16 / FP16 · 单机双卡 TP2（手选卡对）
+  display_name_en: P800 PCIe · BF16 / FP16 · Single-node TP2, pinned pair
+  pre_start_script: |
+    unset BKCL_SOCKET_IFNAME

@@ -14,7 +14,8 @@
     "GPU_MEMORY_UTILIZATION_TOO_LOW": "每卡 {{card_gib}} GiB，比例 {{gpu_memory_utilization}} 可用 {{available_gib}} GiB，权重需 {{weights_gib}} GiB，启动共需 {{required_gib}} GiB。$t(deploy:utilizationBudgetCause.{{weights_fit}})，请提高显存利用率。",
     "PD_MOONCAKE_IMAGE_UNSUPPORTED": "镜像 {{image}} 缺少 {{mode}} 所需的 Mooncake 传输引擎，请更换支持 Mooncake 的镜像或关闭 PD 分离。",
     "PD_IMAGE_UNSUPPORTED": "镜像 {{image}} 缺少 {{mode}} 所需的 PPU Mooncake IPC 补丁。请切换到带有该补丁的镜像。",
-    "DGPU_QUOTA_IMAGE_UNSUPPORTED": "镜像 {{image}} 不支持 dGPU 显存限额，请更换镜像或关闭限额。"
+    "DGPU_QUOTA_IMAGE_UNSUPPORTED": "镜像 {{image}} 不支持 dGPU 显存限额，请更换镜像或关闭限额。",
+    "TEMPLATE_SPEC_NAME_REQUIRED": "请为 GPU“{{gpu}}”选择部署档位并设置 {{field}}。"
   },
   "noOperations": {
     "title": "这个部署不会暴露任何推理 API",
@@ -694,6 +695,8 @@
     "kvPoolNotApplicable": "KV pool {{value}} GiB · 该模型没有 KV cache"
   },
   "runtimeCommand": {
+    "rankGPUs": "GPU [{{indexes}}]",
+    "rankTopology": "TP{{tp}} / PP{{pp}}",
     "environment": "配置的环境变量",
     "launchCommand": "启动命令",
     "title": "启动配置预览",

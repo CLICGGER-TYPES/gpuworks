@@ -237,6 +237,10 @@ func PlacementDataParallel(engine string, quickDP int, templateArgs, userArgs []
 	if set {
 		dp = value
 	}
+	return placementDPMultiplier(engine, dp, args)
+}
+
+func placementDPMultiplier(engine string, dp int, args []string) (int, error) {
 	if engine == EngineSGLang {
 		attention, symbolic, err := topologySwitch(args, "--enable-dp-attention")
 		if err != nil {

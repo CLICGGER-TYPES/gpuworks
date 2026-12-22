@@ -513,6 +513,10 @@ type EvaluateMount struct {
 // EvaluateRankCommand is the exact engine launch contract for one ordered
 // node in a distributed deployment preview.
 type EvaluateRankCommand struct {
+	GPUIndexes       []int    `json:"gpu_indexes,omitempty"`
+	NetworkInterface string   `json:"network_interface,omitempty"`
+	RDMARails        []string `json:"rdma_rails,omitempty"`
+
 	PreStartArgv   []string          `json:"pre_start_argv,omitempty"`
 	PreStartScript string            `json:"pre_start_script,omitempty"`
 	NodeUUID       string            `json:"node_uuid"`

@@ -3,6 +3,12 @@ package accelerator
 // KunlunSDKBinDir is the XRE SDK's CLI directory on the host.
 const KunlunSDKBinDir = "/usr/local/xpu/bin"
 
+// KunlunXDRDevice is the host character device BKCL needs across nodes.
+const KunlunXDRDevice = "/dev/xdrdrv"
+
+// KunlunRDMANICsEnv names the per-rank netdev list used by BKCL across hosts.
+const KunlunRDMANICsEnv = "BKCL_RDMA_NICS"
+
 const kunlunControlDevice = "/dev/xpuctrl"
 
 // KunlunPrecheckCommand lists cards on an SSH target before agent installation.
@@ -42,6 +48,7 @@ var kunlunVendor = vendorSpec{
 	// Engine sleep, PD and CPU weight offload are not offered on the P800.
 	supports:            []Feature{FeatureMultiNode, FeatureKVDiskTier, FeaturePipelineParallel, FeatureDataParallel, FeatureExternalKVCache},
 	collectiveInterface: true,
+	crossHost:           &CrossHostTransport{Device: KunlunXDRDevice, NICsEnv: KunlunRDMANICsEnv, NeedsHostRDMA: true},
 	ownCatalogImage:     true,
 
 	cardChecks:  true,

@@ -161,6 +161,11 @@ func offRuntimeEnv(vendor string) map[string]string {
 	return env
 }
 
+// CrossHostDeviceProber reports the presence of device paths needed for cross-host collectives.
+type CrossHostDeviceProber interface {
+	CrossHostDevices() map[string]bool
+}
+
 // AcceleratorPortProber is an optional Prober extension for accelerators
 // whose cards carry their own network port (Ascend 910's RoCE port). The
 // ports never appear in the host's interfaces, so the network inventory takes

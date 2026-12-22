@@ -151,6 +151,13 @@ func (s *Service) evaluateRanks(env evaluateRankEnv) bool {
 			Entrypoint: res.Entrypoint, Argv: res.Argv, Command: launchCommand(res), Env: res.Env,
 			CommandMode: res.CommandMode, ModelMount: res.ModelMount, DockerArgs: res.DockerArgs, ShmBytes: res.ShmBytes, Mounts: evaluateMounts(res.Mounts), EnvLayers: evaluateEnvLayers(res),
 		}
+		if req.NNodes > 1 {
+			if allocation := plan.Output.Result.Plan; allocation != nil {
+				rankCommand.GPUIndexes = allocation.GPUIndexes
+			}
+			rankCommand.NetworkInterface = topology.Network.Interface
+			rankCommand.RDMARails = topology.Network.HCAs
+		}
 		resp.RankCommands = append(resp.RankCommands, rankCommand)
 		if rank == 0 {
 			setEvaluateLaunch(resp, res)

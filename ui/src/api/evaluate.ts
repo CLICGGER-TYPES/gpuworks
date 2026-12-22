@@ -280,6 +280,9 @@ export interface EvaluatePd {
 }
 
 export interface EvaluateRankCommand {
+  gpu_indexes?: number[];
+  network_interface?: string;
+  rdma_rails?: string[];
   pre_start_argv?: string[];
   pre_start_script?: string;
   node_uuid: string;
