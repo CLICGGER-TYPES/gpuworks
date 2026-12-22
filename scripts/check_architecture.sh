@@ -1811,8 +1811,31 @@ forbid_import ./internal/server/opsstats 'gpuworks/internal/server/app' 'opsstat
 forbid_import ./internal/server/diagnostics 'gpuworks/internal/server/store' 'diagnostics does not import store'
 forbid_import ./internal/server/batch 'gpuworks/internal/server/store' 'batch does not import store'
 forbid_import ./internal/server/batch/consoleapi 'gpuworks/internal/server/store' 'batch/consoleapi does not import store'
-forbid_import ./internal/server/materials 'gpuworks/internal/server/store' 'materials does not import store'
-forbid_import ./internal/server/materials/materialmodel 'gpuworks/internal/server/store' 'materialmodel does not import store'
+# Most of the material code carries the linux && dqlite build tags, so the
+# default file set alone would miss an import; each set is checked. Reading no
+# import of this module from the tagged set is a failure: the rule would be
+# checking no file.
+material_imports() {
+  # material_imports <package> <go build tags, empty for the default build>
+  GOOS=linux go list -e ${2:+-tags "$2"} -f '{{join .Imports "\n"}}' "$1" 2>/dev/null || true
+}
+for material_pkg in materials materials/materialmodel; do
+  for material_tags in '' 'dqlite,nosqlite3'; do
+    material_label="$material_pkg does not import store or app (${material_tags:-default} build)"
+    material_deps=$(material_imports "./internal/server/$material_pkg" "$material_tags")
+    material_hit=$(printf '%s\n' "$material_deps" | grep -E '^gpuworks\.ai/gpuworks/internal/server/(store|app)(/|$)' || true)
+    if [ -n "$material_hit" ]; then
+      echo "  FAIL: $material_label" >&2
+      echo "$material_hit" | sed 's/^/    /' >&2
+      failures=$((failures + 1))
+    elif [ -n "$material_tags" ] && ! printf '%s\n' "$material_deps" | grep -q '^gpuworks\.ai/gpuworks/'; then
+      echo "  FAIL: $material_label: no import read, so nothing was checked" >&2
+      failures=$((failures + 1))
+    else
+      echo "  ok: $material_label"
+    fi
+  done
+done
 
 # --- agent sessions -----------------------------------------------------------
 # ADR 0126 decision 3: every route keeps its class toward agent sessions
