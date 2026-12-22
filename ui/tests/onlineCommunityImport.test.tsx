@@ -429,7 +429,12 @@ test("public links and catalog selection use the same review and send only three
     assert.deepEqual(calls.slice(path === market ? 1 : 0), [
       "/api/v1/community/plans/P2?hub=flitai&release_id=R20", "/api/v1/community/imports/preview",
     ]);
-    assert.deepEqual(relatedReads, path === market ? [`GET ${relatedIndex}`, `GET ${relatedMarket}`] : []);
+    assert.deepEqual(relatedReads, []);
+    if (path === market) {
+      await user.click(screen.getByRole("tab", { name: "更多方案" }));
+      await screen.findByText("此模型暂无其他方案。");
+      assert.deepEqual(relatedReads, [`GET ${relatedIndex}`, `GET ${relatedMarket}`]);
+    }
     cleanup();
     mock.mock.restore();
   }

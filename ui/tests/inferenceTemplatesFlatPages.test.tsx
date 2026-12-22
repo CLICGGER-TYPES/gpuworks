@@ -821,6 +821,36 @@ test("detail prioritizes vLLM, shows vendor and engine and keyboard-opens runtim
   assert.equal(document.activeElement, await screen.findByRole("link", { name: /910B.*SGLang/ }));
 });
 
+test("only opening More Plans reads the market, with retry and reuse scoped to the current tenant", async t => {
+  const single = { ...upstreamModel, specs: [h100Spec] };
+  api.inferenceTemplate = (async () => single) as never;
+  const reads = t.mock.method(api.community, "plans", async () => ({ index_revision: 12, items: [] }));
+  reads.mock.mockImplementationOnce(async () => { throw new Error("unavailable"); });
+  const page = (id: number) => <I18nextProvider i18n={i18n}>
+    <SessionUserContext.Provider value={{ id: 1, username: "test", role: "user", template_market_online: true,
+      tenant: { id, slug: "team-" + id, name: "Team " + id, sign_in_path: "/team-" + id } }}>
+      <MemoryRouter initialEntries={["/inference-templates/" + single.model_id]}>
+        <Routes><Route path="/inference-templates/*" element={<InferenceTemplateDetailPage />} /></Routes>
+      </MemoryRouter>
+    </SessionUserContext.Provider>
+  </I18nextProvider>;
+  const user = userEvent.setup();
+  const { rerender } = render(page(1));
+  const open = () => user.click(screen.getByRole("tab", { name: "More Plans" }));
+  await screen.findByRole("tab", { name: "Overview", selected: true });
+  assert.equal(reads.mock.callCount(), 0);
+  await open();
+  await user.click(await screen.findByRole("button", { name: "Retry" }));
+  await screen.findByText("No other plans are available for this model.");
+  assert.equal(reads.mock.callCount(), 2);
+  await user.click(screen.getByRole("tab", { name: "Overview" }));
+  await open();
+  await screen.findByText("No other plans are available for this model.");
+  assert.equal(reads.mock.callCount(), 2);
+  rerender(page(2));
+  await waitFor(() => assert.equal(reads.mock.callCount(), 3));
+});
+
 test("a renamed clone finds the original and the second market page by the resolved model key", async t => {
   const clone = { ...upstreamModel, id: 9, source: "user", model_id: "private/custom", display_title: "My test",
     specs: [{ ...h100Spec, source: "user" }] };

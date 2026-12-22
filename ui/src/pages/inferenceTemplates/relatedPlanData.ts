@@ -5,7 +5,7 @@ import { useSessionUser } from "../../components/sessionUser";
 import { copyPath, releaseQuery, sameRelease } from "./communityLinks";
 
 export type Selection = { model: InferenceTemplate; spec?: InferenceSpec } |
-  { release: CommunityPlan; spec?: InferenceSpec; quantization?: string };
+  { release: CommunityPlan; spec?: InferenceSpec; quantization?: string; indexRevision?: number };
 
 type Published = { plan: CommunityCatalogItem; path: string };
 type Library = { index?: InferenceTemplateIndex; copies?: CommunityCopy[]; published?: Published[]; failed?: boolean };
@@ -157,20 +157,28 @@ export function relatedGroups(cards: PlanCard[], current: Pick<InferenceProfileS
     a.name.localeCompare(b.name, "en"));
 }
 
-export function useRelatedPlans(selection: Selection) {
+export function useRelatedPlans(selection: Selection, active: boolean) {
   const user = useSessionUser();
-  const online = !!(user?.template_market_online || user?.template_market_local);
+  const marketAvailable = !!(user?.template_market_online || user?.template_market_local);
   const model = "model" in selection ? selection.model : undefined;
   const hub = "release" in selection ? selection.release.hub : undefined;
+  const revision = "release" in selection ? selection.indexRevision : undefined;
   const id = "release" in selection ? selection.release.model_key : selection.model.model_id;
-  const key = JSON.stringify([user?.tenant?.id, user?.id, user?.role, online, id, hub]);
-  const [result, setResult] = useState<Library & { key: string; loading: boolean }>();
   const [attempt, retry] = useState(0);
+  const key = JSON.stringify([user?.tenant?.id, user?.id, user?.role, user?.template_market_online,
+    user?.template_market_local, id, hub, revision, attempt]);
+  // Keep only this detail's completed result while switching tabs. A newly
+  // loaded model, catalog revision or user must never inherit the old cards.
+  const [result, setResult] = useState<Library & { key: string; model?: InferenceTemplate; loading: boolean }>();
+  const cached = result?.key === key && result.model === model ? result : undefined;
+  const complete = cached?.loading === false;
   useEffect(() => {
+    // Without a market, the local index determines whether to offer this tab.
+    if (complete || (marketAvailable && !active)) return;
     const controller = new AbortController();
     const { signal } = controller;
     const data: Library = {};
-    const update = (loading: boolean) => { if (!signal.aborted) setResult({ key, ...data, loading }); };
+    const update = (loading: boolean) => { if (!signal.aborted) setResult({ key, model, ...data, loading }); };
     async function load() {
       update(true);
       try {
@@ -182,13 +190,12 @@ export function useRelatedPlans(selection: Selection) {
       const managed = data.index?.items?.some(item => item.profiles.some(profile => (profile.source ?? item.source) === "community"));
       await Promise.all([
         managed && api.community.copies(signal).then(res => { data.copies = res.items; update(true); }, () => { data.failed = true; }),
-        online && marketPlans(modelKey, hub, signal).then(rows => { data.published = rows; }, () => { data.failed = true; }),
+        marketAvailable && marketPlans(modelKey, hub, signal).then(rows => { data.published = rows; }, () => { data.failed = true; }),
       ]);
       update(false);
     }
     void load();
     return () => controller.abort();
-  }, [key, id, hub, online, model, attempt]);
-  const data = result?.key === key ? result : undefined;
-  return { ...relatedCards(selection, data ?? {}), loading: data?.loading ?? true, failed: data?.failed, retry: () => retry(n => n + 1) };
+  }, [active, complete, key, id, hub, marketAvailable, model]);
+  return { ...relatedCards(selection, cached ?? {}), marketAvailable, loading: !complete, failed: cached?.failed, retry: () => retry(n => n + 1) };
 }

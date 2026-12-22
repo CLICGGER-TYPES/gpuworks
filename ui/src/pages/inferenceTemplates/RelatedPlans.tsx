@@ -82,6 +82,7 @@ export function RelatedPlans({ result }: { result: ReturnType<typeof useRelatedP
   return <div className="grid min-w-0 grid-cols-1 gap-8">
     {result.failed && <Notice tone="warning" title={t("related.failed")}
       action={<Button variant="ghost" onClick={result.retry}>{t("flat.retry")}</Button>} />}
+    {!result.loading && !result.failed && !groups.length && <p className="text-body text-fg-muted">{t("related.empty")}</p>}
     {groups.map(group => {
       const { version, cards } = group;
       const label = group.precision || t("related.unknownPrecision");

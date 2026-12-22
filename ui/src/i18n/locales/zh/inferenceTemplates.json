@@ -27,6 +27,7 @@
     "sameWeights": "相同权重与精度",
     "unknownWeights": "权重待确认",
     "unknownPrecision": "精度待确认",
+    "empty": "此模型暂无其他方案。",
     "failed": "部分方案加载失败，请重试。",
     "missing": "找不到所选方案，请返回列表重新选择。"
   },

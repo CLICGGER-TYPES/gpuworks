@@ -27,6 +27,7 @@
     "sameWeights": "Same weights and precision",
     "unknownWeights": "Unconfirmed weights",
     "unknownPrecision": "Unconfirmed precision",
+    "empty": "No other plans are available for this model.",
     "failed": "Some plans could not be loaded. Try again.",
     "missing": "The selected plan is unavailable. Return to the list and choose another plan."
   },

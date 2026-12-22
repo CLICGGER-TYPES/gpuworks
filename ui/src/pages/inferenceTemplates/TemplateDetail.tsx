@@ -110,10 +110,10 @@ export function TemplateDetail({ title, modelID, description, status, actions, s
   const [selected, select] = sectionState ?? localSection;
   const location = useLocation();
   const navigate = useNavigate();
-  const related = useRelatedPlans(selection);
   const onRelated = location.hash === "#related-plans";
+  const related = useRelatedPlans(selection, onRelated);
   const items: DetailSection[] = [{ key: "overview", title: t("record.overview"), body: overview }, ...sections];
-  if (related.cards.length || related.failed || (onRelated && related.loading)) {
+  if (related.marketAvailable || related.cards.length || related.failed || (onRelated && related.loading)) {
     items.push({ key: "related", title: t("related.title"), count: related.cards.length || undefined,
       body: <RelatedPlans result={related} /> });
   }
