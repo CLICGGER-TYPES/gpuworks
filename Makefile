@@ -302,6 +302,7 @@ test-runner-image-scripts:
 	python3 -B build/runner-images/test_prebuilt.py
 	python3 -B build/runner-images/test_tag_check.py
 	python3 -B build/runner-images/test_build_selection.py
+	python3 -B build/runner-images/test_layer_check.py
 	python3 -B build/runner-images/test_ascend_reload_patch.py
 	python3 -B build/runner-images/test_cann_vllm_ascend_fixes.py
 	python3 -B build/runner-images/test_hggc_sglang_fixes.py

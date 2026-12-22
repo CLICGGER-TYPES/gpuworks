@@ -13,7 +13,7 @@ class PrebuiltMatrixTest(unittest.TestCase):
         here = Path(__file__).parent
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for name in ("push.sh", "verify.sh", "tag_check.py", "tag-grammar.txt"):
+            for name in ("push.sh", "verify.sh", "publish.py", "check_layers.py", "tag_check.py", "tag-grammar.txt"):
                 shutil.copyfile(here / name, root / name)
             # The fixture is JSON (a YAML subset). This narrow yaml adapter
             # keeps orchestration tests offline on CI images without PyYAML;
@@ -45,6 +45,8 @@ class PrebuiltMatrixTest(unittest.TestCase):
             self.assertEqual(sorted(calls.read_text().splitlines()), [
                 "copy --all --preserve-digests docker://source.example/runner:cuda13.0-vllm0.30.0-r2 docker://dest.example/runner:cuda13.0-vllm0.30.0-r2",
                 "copy --all --preserve-digests docker://source.example/runner:metal15.0-vllm0.31.0-r1 docker://dest.example/runner:metal15.0-vllm0.31.0-r1",
+                "inspect --raw docker://source.example/runner:cuda13.0-vllm0.30.0-r2",
+                "inspect --raw docker://source.example/runner:metal15.0-vllm0.31.0-r1",
             ])
             calls.unlink()
             result = subprocess.run(["bash", str(root / "verify.sh"), "--all"],
