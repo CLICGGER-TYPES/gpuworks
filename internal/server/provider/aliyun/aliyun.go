@@ -35,12 +35,13 @@ func (d *Driver) Name() string { return "aliyun" }
 // Capabilities implements provider.Driver. Creating and releasing instances
 // is left to the Alibaba Cloud console: the console's choices (VPC, security
 // group, image, billing) are the operator's, and releasing destroys data.
+// Prices are not read, so no billing currency is stated; it is not fixed for
+// the kind either: the China site prices in CNY, the international one in USD.
 func (d *Driver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		CanListInstances: true,
 		CanPowerControl:  true,
 		CanInstallAgent:  true,
-		BillingCurrency:  "CNY",
 	}
 }
 

@@ -7,17 +7,22 @@ import (
 	_ "gpuworks.ai/gpuworks/internal/server/provider/all"
 )
 
-// Priced instances state their billing currency with the price; the known
-// providers bill in CNY or USD, and the display formats from this, not locale.
+// A kind states a billing currency exactly when it reports instance prices: a
+// currency beside a price that was never read makes the 0 look like the price.
+// The known priced kinds bill in CNY or USD; the display formats from this,
+// not from the locale.
 func TestProviderBillingCurrencies(t *testing.T) {
 	want := map[string]string{
-		"aliyun": "CNY", "autodl": "CNY", "compshare": "CNY",
+		"autodl": "CNY", "compshare": "CNY",
 		"vast": "USD", "runpod": "USD", "digitalocean": "USD",
 	}
 	seen := map[string]bool{}
 	for _, info := range provider.KindInfos() {
 		if info.Capabilities.HasPricing && info.Capabilities.BillingCurrency == "" {
 			t.Errorf("%s reports pricing without a billing currency", info.Kind)
+		}
+		if !info.Capabilities.HasPricing && info.Capabilities.BillingCurrency != "" {
+			t.Errorf("%s states billing currency %q but reports no prices", info.Kind, info.Capabilities.BillingCurrency)
 		}
 		currency, ok := want[info.Kind]
 		if !ok {
