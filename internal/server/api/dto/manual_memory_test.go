@@ -3,8 +3,6 @@ package dto
 import (
 	"encoding/json"
 	"testing"
-
-	"gpuworks.ai/gpuworks/internal/server/estimate"
 )
 
 func TestEvaluateManualGPUStartupWire(t *testing.T) {
@@ -19,11 +17,9 @@ func TestEvaluateManualGPUStartupWire(t *testing.T) {
 		t.Fatalf("unexpected wire: %s", marshalString(t, back))
 	}
 	for _, hide := range []bool{false, true} {
-		var out struct {
-			Breakdown estimate.Breakdown `json:"breakdown"`
-		}
-		raw := marshalString(t, EvaluateResponse{Breakdown: estimate.Breakdown{HideFitSummary: hide}})
-		if err := json.Unmarshal([]byte(raw), &out); err != nil || out.Breakdown.HideFitSummary != hide {
+		var out EvaluateResponse
+		raw := marshalString(t, EvaluateResponse{Breakdown: &EvaluateBreakdown{HideFitSummary: hide}})
+		if err := json.Unmarshal([]byte(raw), &out); err != nil || out.Breakdown == nil || out.Breakdown.HideFitSummary != hide {
 			t.Fatalf("round trip: %v %s", err, raw)
 		}
 		var fields map[string]json.RawMessage
@@ -31,8 +27,8 @@ func TestEvaluateManualGPUStartupWire(t *testing.T) {
 			t.Fatal(err)
 		}
 		v, ok := fields["hide_fit_summary"]
-		if ok != hide || hide && string(v) != "true" {
-			t.Fatalf("hide_fit_summary=%s present=%v", v, ok)
+		if ok != hide || hide && string(v) != "true" || string(fields["fits"]) != "false" {
+			t.Fatalf("unexpected fit fields: %s", raw)
 		}
 	}
 }

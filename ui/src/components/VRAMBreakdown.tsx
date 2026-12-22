@@ -1,5 +1,5 @@
 import DetailSection from "./detail/DetailSection";
-import type { Breakdown, Measured } from "../api";
+import type { EvaluateBreakdown, Measured } from "../api";
 import { Badge, type BadgeColor } from "./ui/badge";
 import { colors } from "../theme/tokens";
 import { formatVRAMFitSummary } from "../pages/deploy/vramDisplay";
@@ -37,7 +37,7 @@ export default function VRAMBreakdown({
   inDetailCard = false,
 }: {
   inDetailCard?: boolean;
-  breakdown: Breakdown;
+  breakdown: EvaluateBreakdown;
   measured?: Measured;
 }) {
   const { t } = useTranslation("deploy");

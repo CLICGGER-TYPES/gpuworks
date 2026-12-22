@@ -72,6 +72,15 @@ func checkManualAdmission(t *testing.T, weightGiB int64) {
 	if err := json.Unmarshal([]byte(instances[0].GPUIndexes), &indexes); err != nil || len(indexes) != 1 || indexes[0] != 1 {
 		t.Fatalf("persisted GPU indexes=%v raw=%q err=%v", indexes, instances[0].GPUIndexes, err)
 	}
+	var record struct {
+		Breakdown map[string]json.RawMessage `json:"breakdown"`
+	}
+	if err := json.Unmarshal([]byte(instances[0].ScheduleExpl), &record); err != nil {
+		t.Fatal(err)
+	}
+	if record.Breakdown["hide_fit_summary"] != nil || string(record.Breakdown["fits"]) != strconv.FormatBool(weightGiB == 1) {
+		t.Fatalf("schedule must retain the estimate without evaluation display flags: %s", instances[0].ScheduleExpl)
+	}
 	updates := hub.updates[node.UUID]
 	if len(updates) != 1 || len(updates[0].Instances) != 1 || len(updates[0].Instances[0].GPUIndexes) != 1 || updates[0].Instances[0].GPUIndexes[0] != 1 {
 		t.Fatalf("pushed state update=%+v", updates)

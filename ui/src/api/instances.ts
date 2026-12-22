@@ -24,7 +24,6 @@ export interface Breakdown {
   mm_encoder_bytes: number;
   per_gpu_bytes: number;
   startup_fixed_bytes?: number;
-  hide_fit_summary?: boolean;
   total_bytes: number;
   actual_total_bytes?: number;
   grade: string;

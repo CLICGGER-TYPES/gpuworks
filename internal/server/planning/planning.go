@@ -196,6 +196,22 @@ func (o *Output) ManualStartupWarning() *messages.Warning {
 	return nil
 }
 
+// Preserve each rank's warning when evaluation and creation deduplicate them.
+func (o *Output) identifyStartupRank(req *LaunchRequest) {
+	if req.PD == nil && req.Topology.NNodes <= 1 {
+		return
+	}
+	warning := o.ManualStartupWarning()
+	if warning == nil {
+		return
+	}
+	warning.Params["rank"] = req.Topology.NodeRank
+	warning.Params["node"] = req.Node.DisplayName()
+	if req.PD != nil {
+		warning.Params["role"] = req.PD.Role
+	}
+}
+
 // engineReserveBase is what the engine itself holds back besides weights and
 // KV. It is declared by the engine's own profile rather than by the estimator,
 // because only the adapter knows which engine it is; an engine that declares
@@ -417,7 +433,6 @@ func (in Input) Evaluate(st *store.Store) Output {
 		RuntimeMemoryBytesPerGPU: runtimeMemoryBytesPerGPU,
 	})
 	if plan := out.Result.Plan; plan != nil && plan.EstimateOverBudget {
-		out.Breakdown.HideFitSummary = true
 		out.Warnings = append(out.Warnings, messages.NewWarning(messages.WarningPlanningManualGPUStartup, map[string]any{
 			"required_gib":  startupGiB(plan.PerGPUBytes),
 			"available_gib": startupGiB(plan.EstimateBudgetBytes),

@@ -39,9 +39,6 @@ const (
 
 // Breakdown is the UI-facing VRAM decomposition (bytes; UI converts to GiB).
 type Breakdown struct {
-	// HideFitSummary suppresses the generic fit verdict when a dedicated
-	// warning explains why this launch is allowed despite the estimate.
-	HideFitSummary       bool             `json:"hide_fit_summary,omitempty"`
 	WeightBytes          int64            `json:"weight_bytes"`
 	ComponentWeightBytes int64            `json:"component_weight_bytes,omitempty"`
 	PerDtype             map[string]int64 `json:"per_dtype,omitempty"`

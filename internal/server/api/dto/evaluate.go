@@ -3,6 +3,7 @@ package dto
 import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/estimate"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
@@ -38,6 +39,13 @@ type EvictionSuggestion struct {
 	Deployment   string  `json:"deployment"`
 	GPUIndexes   []int   `json:"gpu_indexes"`
 	FreesGiB     float64 `json:"frees_gib"`
+}
+
+// EvaluateBreakdown adds the deploy form's display hint to the estimate.
+// The instance's schedule record contains only the estimate.
+type EvaluateBreakdown struct {
+	estimate.Breakdown
+	HideFitSummary bool `json:"hide_fit_summary,omitempty"`
 }
 
 // EvaluateResponse is the deploy-form feedback (argv preview + VRAM breakdown +
@@ -97,7 +105,7 @@ type EvaluateResponse struct {
 	RankCommands []EvaluateRankCommand `json:"rank_commands,omitempty"`
 	Image        string                `json:"image"`
 	Warnings     []messages.Warning    `json:"warnings"`
-	Breakdown    any                   `json:"breakdown,omitempty"` // estimate.Breakdown
+	Breakdown    *EvaluateBreakdown    `json:"breakdown,omitempty"`
 	Eviction     []EvictionSuggestion  `json:"eviction,omitempty"`
 	Plan         any                   `json:"plan,omitempty"` // scheduler.Result (chosen GPUs + explain)
 	SelectedNode *PlacementNode        `json:"selected_node,omitempty"`
@@ -220,20 +228,20 @@ type EvaluatePDRole struct {
 // EvaluatePDUnit is one instance's preview: whether it fits its node, the
 // GPUs the schedule chose, the side channel address, and its command.
 type EvaluatePDUnit struct {
-	NodeUUID   string            `json:"node_uuid"`
-	NodeName   string            `json:"node_name,omitempty"`
-	Address    string            `json:"address,omitempty"`
-	GPUs       []int             `json:"gpus,omitempty"`
-	Fits       bool              `json:"fits"`
-	Reason     any               `json:"reason,omitempty"`
-	Breakdown  any               `json:"breakdown,omitempty"`
-	Entrypoint []string          `json:"entrypoint,omitempty"`
-	Argv       []string          `json:"argv"`
-	Command    []string          `json:"command,omitempty"`
-	Env        map[string]string `json:"env,omitempty"`
-	DockerArgs []string          `json:"docker_args,omitempty"`
-	ShmBytes   int64             `json:"shm_bytes,omitempty"`
-	Mounts     []EvaluateMount   `json:"mounts,omitempty"`
+	NodeUUID   string             `json:"node_uuid"`
+	NodeName   string             `json:"node_name,omitempty"`
+	Address    string             `json:"address,omitempty"`
+	GPUs       []int              `json:"gpus,omitempty"`
+	Fits       bool               `json:"fits"`
+	Reason     any                `json:"reason,omitempty"`
+	Breakdown  *EvaluateBreakdown `json:"breakdown,omitempty"`
+	Entrypoint []string           `json:"entrypoint,omitempty"`
+	Argv       []string           `json:"argv"`
+	Command    []string           `json:"command,omitempty"`
+	Env        map[string]string  `json:"env,omitempty"`
+	DockerArgs []string           `json:"docker_args,omitempty"`
+	ShmBytes   int64              `json:"shm_bytes,omitempty"`
+	Mounts     []EvaluateMount    `json:"mounts,omitempty"`
 	// Followers previews the follower ranks of a multi-node instance, in
 	// rank order; each is headless and has no followers of its own.
 	Followers []EvaluatePDUnit `json:"followers,omitempty"`

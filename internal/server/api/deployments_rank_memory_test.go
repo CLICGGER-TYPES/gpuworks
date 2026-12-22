@@ -41,7 +41,7 @@ func TestManualGPUStartupRankWarnings(t *testing.T) {
 			if err := json.Unmarshal(preview.Body.Bytes(), &response); err != nil || preview.Code != 200 || !response.OK {
 				t.Fatalf("evaluate = %d, errors=%+v plan=%+v err=%v", preview.Code, response.Errors, response.Plan, err)
 			}
-			if summary, ok := response.Breakdown.(map[string]any); !ok || summary["hide_fit_summary"] != true {
+			if response.Breakdown == nil || !response.Breakdown.HideFitSummary {
 				t.Fatalf("summary missed the over-budget rank: %+v", response.Breakdown)
 			}
 			if tc.placement != "" {
@@ -50,9 +50,7 @@ func TestManualGPUStartupRankWarnings(t *testing.T) {
 				}
 				for _, role := range response.PD.Roles {
 					for _, unit := range role.Units {
-						fields, _ := unit.Breakdown.(map[string]any)
-						hide, _ := fields["hide_fit_summary"].(bool)
-						if !unit.Fits || hide != (role.Role == "prefill") {
+						if !unit.Fits || unit.Breakdown == nil || unit.Breakdown.HideFitSummary != (role.Role == "prefill") {
 							t.Fatalf("unexpected %s unit %+v", role.Role, unit)
 						}
 					}

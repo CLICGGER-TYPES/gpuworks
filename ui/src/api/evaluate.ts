@@ -6,6 +6,10 @@ import type { AcquisitionResult } from "./acquisition";
 import type { ProductWarning, ScheduleExplain, ScheduleMessageLike, SchedulePlan, ScheduleReason } from "./scheduling";
 import type { Breakdown, RuntimeMount } from "./instances";
 
+export interface EvaluateBreakdown extends Breakdown {
+  hide_fit_summary?: boolean;
+}
+
 // One dictionary flag the server took out of extra_args and put in its field.
 // The form follows that move instead of parsing arguments of its own: the
 // launch configuration has a single typed representation (ADR 0020).
@@ -159,7 +163,7 @@ export interface EvaluateResponse {
   rank_commands?: EvaluateRankCommand[];
   image: string;
   warnings: ProductWarning[];
-  breakdown?: Breakdown;
+  breakdown?: EvaluateBreakdown;
   eviction?: EvictionSuggestion[];
   selected_node?: {
     uuid: string;
@@ -230,7 +234,7 @@ export interface EvaluatePdUnit {
   gpus?: number[];
   fits: boolean;
   reason?: ScheduleMessageLike;
-  breakdown?: Breakdown;
+  breakdown?: EvaluateBreakdown;
   entrypoint?: string[];
   argv?: string[];
   command?: string[];

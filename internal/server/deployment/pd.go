@@ -274,7 +274,7 @@ func (s *Service) evaluatePD(env evaluatePDEnv) {
 				item = preview
 				if resp.Command == nil {
 					setEvaluateLaunch(resp, plan.Resolved)
-					resp.Breakdown = plan.Output.Breakdown
+					resp.Breakdown = preview.Breakdown
 				}
 			}
 			row.Units = append(row.Units, item)
@@ -328,7 +328,7 @@ func (s *Service) previewPDRank(env evaluatePDEnv, pd *planning.PDPlacement, mod
 	fits := plan.Output.Fits()
 	item := dto.EvaluatePDUnit{
 		NodeUUID: target.UUID, NodeName: nodeDisplayName(target), Address: topology.NodeAddress,
-		Fits: fits, Breakdown: plan.Output.Breakdown,
+		Fits: fits, Breakdown: evaluateBreakdown(&plan.Output),
 		Entrypoint: res.Entrypoint, Argv: res.Argv, Command: launchCommand(res),
 		Env: res.Env, DockerArgs: res.DockerArgs, ShmBytes: res.ShmBytes, Mounts: evaluateMounts(res.Mounts),
 	}

@@ -138,7 +138,7 @@ func TestWholeCardUtilizationBudgetAgreesOnEvaluateAndCreate(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &selected); err != nil || rec.Code != http.StatusOK || !selected.OK {
 				t.Fatalf("manual evaluate = %d %s", rec.Code, rec.Body)
 			}
-			if b, _ := selected.Breakdown.(map[string]any); b["fits"] != false {
+			if b := selected.Breakdown; b == nil || b.Fits || !b.HideFitSummary {
 				t.Fatalf("manual estimate should still exceed the budget: %v", selected.Breakdown)
 			}
 			if selected.Diagnostics != nil {
