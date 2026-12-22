@@ -42,7 +42,7 @@ func (o HolderOpening) Open(ctx context.Context) error {
 
 // OpenHolders opens the Service's holder routes.
 func (s *Service) OpenHolders(ctx context.Context, bundle *Bundle, self uint64) error {
-	return HolderOpening{Store: s.Host.Repo, Completion: &s.Completion, DataDir: s.Host.DataDir,
+	return HolderOpening{Store: s.repo(), Completion: &s.Completion, DataDir: s.Host.DataDir,
 		Holders: s.CurrentHolders(), ClusterID: bundle.ClusterID, Self: self}.Open(ctx)
 }
 

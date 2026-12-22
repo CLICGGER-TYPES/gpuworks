@@ -4,7 +4,9 @@ package materials
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -16,9 +18,11 @@ import (
 // Host provides the narrow callbacks and dependencies that a member App supplies
 // to its material replication, holder, digest-cache, and gap-reporting Service.
 type Host struct {
-	DataDir            string
-	Log                *slog.Logger
-	Repo               materialmodel.Repo
+	DataDir string
+	Log     *slog.Logger
+	// Repo resolves the member's current store, which a joined member
+	// classifies after the service is wired; nil means no store yet.
+	Repo               func() materialmodel.Repo
 	IsGeneration       func() bool
 	ReadBundle         func(allowPending bool) (*Bundle, error)
 	ClusterBundle      func() (*Bundle, bool)
@@ -48,7 +52,10 @@ type MemberPointers struct {
 // Service owns a control-plane member's material replication, completion,
 // holder-route, digest-cache, replica-health, and gap-tracking state.
 type Service struct {
-	Host Host
+	// Host is written once, by WireHost, before any of the service's work
+	// reads it; it is not reassigned afterwards.
+	Host     Host
+	hostOnce sync.Once
 
 	Pending             PendingNotice
 	ReferencesPending   ReferencePendingNotice
@@ -66,6 +73,36 @@ type Service struct {
 	ProofRenewals       ProofRenewalHealth
 	Lent                MemberPointers
 	BatchTakenOver      atomic.Bool
+}
+
+// WireHost sets the service's Host from build on the first call only. Every
+// entry point calls it before reading Host, so later callers and the
+// goroutines they start observe the completed Host and never a write.
+func (s *Service) WireHost(build func() Host) {
+	s.hostOnce.Do(func() { s.Host = build() })
+}
+
+// errNoRepo is the answer of material work asked of a member that has no
+// store yet.
+var errNoRepo = errors.New("this member has no material store yet")
+
+// repo returns the member's current material repository, or nil when the
+// member has none (no store yet, or none wired). The member's store goes from
+// absent to present once, before the material work that needs it starts; an
+// operation still resolves it once and keeps that answer to its end.
+func (s *Service) repo() materialmodel.Repo {
+	if s.Host.Repo == nil {
+		return nil
+	}
+	return s.Host.Repo()
+}
+
+// sessionRoute is st's cluster route; a member without a store has none.
+func sessionRoute(st materialmodel.Repo) (materialmodel.ClusterSessionRoute, bool) {
+	if st == nil {
+		return materialmodel.ClusterSessionRoute{}, false
+	}
+	return st.ClusterSessionRoute()
 }
 
 // Pointers returns this service's own state pointers to lend to business generations.

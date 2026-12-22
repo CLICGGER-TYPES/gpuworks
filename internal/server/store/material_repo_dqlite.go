@@ -24,8 +24,9 @@ type MaterialRepo struct {
 var _ materialmodel.Repo = (*MaterialRepo)(nil)
 
 // MaterialRepo returns the store-backed repository for cluster material
-// replication, proof, holder and manifest operations.
-func (s *Store) MaterialRepo() *MaterialRepo {
+// replication, proof, holder and manifest operations. A nil store yields an
+// untyped nil interface so callers' nil checks see no repository.
+func (s *Store) MaterialRepo() materialmodel.Repo {
 	if s == nil {
 		return nil
 	}

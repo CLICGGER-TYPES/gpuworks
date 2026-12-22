@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/batch"
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
 )
 
@@ -21,8 +22,13 @@ func (s *Service) TakeOverBatchFiles(ctx context.Context, bundle *Bundle) {
 	}
 	dir := filepath.Join(s.Host.DataDir, BatchFileDirectory)
 	ids, err := batch.LocalFileIDs(dir)
+	repo := s.repo()
 	if err == nil && len(ids) > 0 {
-		ids, err = s.Host.Repo.BatchFilesWithoutDigest(ctx, ids)
+		if repo == nil {
+			err = errNoRepo
+		} else {
+			ids, err = repo.BatchFilesWithoutDigest(ctx, ids)
+		}
 	}
 	if err != nil {
 		if ctx.Err() == nil && s.Host.Log != nil {
@@ -40,7 +46,7 @@ func (s *Service) TakeOverBatchFiles(ctx context.Context, bundle *Bundle) {
 			left += len(ids) - i
 			break
 		}
-		if !s.takeOverBatchFile(ctx, bundle, dir, id) {
+		if !s.takeOverBatchFile(ctx, repo, bundle, dir, id) {
 			left++
 		}
 	}
@@ -55,7 +61,7 @@ func (s *Service) TakeOverBatchFiles(ctx context.Context, bundle *Bundle) {
 
 const batchTakeOverSlice = 20 * time.Second
 
-func (s *Service) takeOverBatchFile(ctx context.Context, bundle *Bundle, dir, id string) bool {
+func (s *Service) takeOverBatchFile(ctx context.Context, repo materialmodel.Repo, bundle *Bundle, dir, id string) bool {
 	digest, size, err := batch.LocalFileDigest(dir, id)
 	if err != nil {
 		if s.Host.Log != nil {
@@ -75,7 +81,7 @@ func (s *Service) takeOverBatchFile(ctx context.Context, bundle *Bundle, dir, id
 		}
 		return false
 	}
-	won, err := s.Host.Repo.TakeOverBatchFileDigest(ctx, id, digest)
+	won, err := repo.TakeOverBatchFileDigest(ctx, id, digest)
 	if err != nil {
 		if s.Host.Log != nil {
 			s.Host.Log.WarnContext(ctx, "batch file digest could not be recorded", "file", id, "err", err)

@@ -49,7 +49,7 @@ func OpenStreamFromHolders(ctx context.Context, dataDir string, st materialmodel
 	if !ValidDigest(digest) {
 		return nil, 0, errors.New("material stream requires a valid SHA-256 digest")
 	}
-	route, ok := st.ClusterSessionRoute()
+	route, ok := sessionRoute(st)
 	if !ok {
 		return nil, 0, errors.New("this member has no live cluster route")
 	}

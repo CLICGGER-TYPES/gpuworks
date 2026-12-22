@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/enrollment"
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 	"gpuworks.ai/gpuworks/internal/server/materialsync"
 )
 
@@ -89,11 +90,11 @@ func (s *Service) EmitGapMetrics(now time.Time, self uint64) {
 	s.Host.IngestMetrics("server", samples)
 }
 
-func (s *Service) completionFetchFile(comp *Completion, bundle *Bundle) func(context.Context, materialsync.Item) (string, error) {
+func (s *Service) completionFetchFile(comp *Completion, repo materialmodel.Repo, bundle *Bundle) func(context.Context, materialsync.Item) (string, error) {
 	return func(ctx context.Context, item materialsync.Item) (string, error) {
 		var canonical string
 		err := comp.fetchGuard.DoFresh(ctx, "file:"+item.Key, func(flightCtx context.Context) error {
-			path, fetchErr := FetchCopy(WithFetchGuard(flightCtx, &comp.fetchGuard), s.Host.DataDir, s.Host.Repo, bundle, item.Key, item.Bytes, false)
+			path, fetchErr := FetchCopy(WithFetchGuard(flightCtx, &comp.fetchGuard), s.Host.DataDir, repo, bundle, item.Key, item.Bytes, false)
 			if fetchErr != nil {
 				return FetchError(fetchErr)
 			}
@@ -104,7 +105,7 @@ func (s *Service) completionFetchFile(comp *Completion, bundle *Bundle) func(con
 			return "", err
 		}
 		if canonical == "" {
-			route, ok := s.Host.Repo.ClusterSessionRoute()
+			route, ok := sessionRoute(repo)
 			if !ok {
 				return "", errors.New("this member has no live cluster route")
 			}
@@ -118,10 +119,10 @@ func (s *Service) completionFetchFile(comp *Completion, bundle *Bundle) func(con
 	}
 }
 
-func (s *Service) completionFetchPackage(comp *Completion, bundle *Bundle) func(context.Context, materialsync.Item) error {
+func (s *Service) completionFetchPackage(comp *Completion, repo materialmodel.Repo, bundle *Bundle) func(context.Context, materialsync.Item) error {
 	return func(ctx context.Context, item materialsync.Item) error {
 		return comp.fetchGuard.DoFresh(ctx, "pkg:"+item.Key, func(flightCtx context.Context) error {
-			return FetchError(FetchPackage(WithFetchGuard(flightCtx, &comp.fetchGuard), s.Host.DataDir, s.Host.Repo, bundle, item.Key))
+			return FetchError(FetchPackage(WithFetchGuard(flightCtx, &comp.fetchGuard), s.Host.DataDir, repo, bundle, item.Key))
 		})
 	}
 }

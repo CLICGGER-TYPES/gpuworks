@@ -41,10 +41,18 @@ func (a *App) matSvc() *materials.Service {
 	if a == nil {
 		return nil
 	}
-	a.materials.Host = materials.Host{
+	a.materials.WireHost(func() materials.Host { return a.materialHost() })
+	return &a.materials
+}
+
+// materialHost builds the callbacks the material service reads. The service
+// wires it once; anything the member replaces later (its store after joined
+// classification, its enrollment server) is read through a callback.
+func (a *App) materialHost() materials.Host {
+	return materials.Host{
 		DataDir: a.cfg.DataDir,
 		Log:     a.log,
-		Repo:    a.store.MaterialRepo(),
+		Repo:    func() materialmodel.Repo { return a.store.MaterialRepo() },
 		IsGeneration: func() bool {
 			return a.ha != nil && a.ha.generation()
 		},
@@ -86,7 +94,6 @@ func (a *App) matSvc() *materials.Service {
 			return eligibility.WaitForWorkerProof(ctx, maxWait)
 		},
 	}
-	return &a.materials
 }
 
 func (a *App) activeObs() *observability {
@@ -114,39 +121,39 @@ func (a *App) materialHolder(clustered bool) memberdata.Holder {
 }
 
 func (a *App) currentMaterialHolders() *materials.Holders {
-	return a.materials.CurrentHolders()
+	return a.matSvc().CurrentHolders()
 }
 
 func (a *App) currentMaterialDigests() *materialdigest.Cache {
-	return a.materials.CurrentDigests()
+	return a.matSvc().CurrentDigests()
 }
 
 func (a *App) currentProofRenewals() *materials.ProofRenewalHealth {
-	return a.materials.CurrentProofRenewals()
+	return a.matSvc().CurrentProofRenewals()
 }
 
 func (a *App) currentMaterialReplicas() *materials.ReplicaHealth {
-	return a.materials.CurrentReplicas()
+	return a.matSvc().CurrentReplicas()
 }
 
 func (a *App) materialDigestsAnswer() *dto.MemberMaterialDigests {
-	return a.materials.DigestsAnswer()
+	return a.matSvc().DigestsAnswer()
 }
 
 func (a *App) memberMaterialsAnswer(now time.Time) *dto.MemberMaterials {
-	return a.materials.MemberMaterialsAnswer(now)
+	return a.matSvc().MemberMaterialsAnswer(now)
 }
 
 func (a *App) memberMaterialsObservation(now time.Time) *enrollment.ClusterMemberMaterials {
-	return a.materials.MemberMaterialsObservation(now)
+	return a.matSvc().MemberMaterialsObservation(now)
 }
 
 func (a *App) materialReplicasAnswer() *dto.MemberMaterialReplicas {
-	return a.materials.ReplicasAnswer()
+	return a.matSvc().ReplicasAnswer()
 }
 
 func (a *App) proofRenewalsAnswer() *dto.MemberProofRenewals {
-	return a.materials.ProofRenewalsAnswer()
+	return a.matSvc().ProofRenewalsAnswer()
 }
 
 func (a *App) installMaterialService(receiver *materials.Receiver) {
@@ -157,7 +164,7 @@ func (a *App) releaseMaterialDigests(server *enrollmentServer) {
 	if server == nil {
 		return
 	}
-	a.materials.ReleaseDigests(server.materialReceiver)
+	a.matSvc().ReleaseDigests(server.materialReceiver)
 }
 
 func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration) {
@@ -173,7 +180,7 @@ func (a *App) observeOwnCanonicalReplica(issue *materials.OwnCanonicalReplicaIss
 }
 
 func (a *App) holdOwnMaterialCopy(digest string) {
-	a.materials.HoldOwnCopy(digest)
+	a.matSvc().HoldOwnCopy(digest)
 }
 
 func (a *App) openMaterialHolders(ctx context.Context, bundle *enrollmentBundle, self uint64) error {

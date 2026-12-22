@@ -94,7 +94,8 @@ func (s *Service) AdoptDigests(receiver *Receiver) {
 		old.Close()
 	}
 	cache.Start(func(ctx context.Context) error {
-		if s.Host.Repo == nil {
+		repo := s.repo()
+		if repo == nil {
 			return errors.New("material digest admission requires a store")
 		}
 		if s.Host.ReadBundle == nil {
@@ -107,7 +108,7 @@ func (s *Service) AdoptDigests(receiver *Receiver) {
 		if bundle == nil {
 			return errors.New("material digest admission requires this member's enrollment")
 		}
-		return AdmitDigests(ctx, s.Host.Repo, s.CurrentHolders(), cache, bundle.ClusterID)
+		return AdmitDigests(ctx, repo, s.CurrentHolders(), cache, bundle.ClusterID)
 	})
 }
 

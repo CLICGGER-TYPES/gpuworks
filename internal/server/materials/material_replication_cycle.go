@@ -50,11 +50,12 @@ func (s *Service) ReplicateCycleWith(
 	}
 	s.TakeOverBatchFiles(ctx, bundle)
 	s.CompleteMaterialsLogged(ctx, bundle, sourceID)
+	repo := s.repo()
 	selfChecked := sameMembers && installedDigest != "" && !forceInstall
 	judgeOwn := false
 	checkCtx := WithOwnCanonicalReplicaObserver(WithDigests(ctx, s.CurrentDigests()), s.ObserveOwnCanonicalReplica)
 	if selfChecked {
-		pointer, err := checkRestart(checkCtx, s.Host.DataDir, s.Host.Repo, bundle, sourceID, sourceKey, expected, grant, &s.Stability)
+		pointer, err := checkRestart(checkCtx, s.Host.DataDir, repo, bundle, sourceID, sourceKey, expected, grant, &s.Stability)
 		judgeOwn = errors.Is(err, ErrOwnRewritten) || errors.Is(err, ErrRestartAlone)
 		s.LogMembersPending(err)
 		if canceled := ctx.Err(); canceled != nil {
@@ -100,11 +101,11 @@ func (s *Service) ReplicateCycleWith(
 			},
 		},
 	)
-	err := replicate(replicateCtx, s.Host.DataDir, s.Host.Repo, bundle, installedDigest, forceInstall, s.Host.Log, s.yieldWarmMaterialBatch,
+	err := replicate(replicateCtx, s.Host.DataDir, repo, bundle, installedDigest, forceInstall, s.Host.Log, s.yieldWarmMaterialBatch,
 		func(inventory MaterialInventory) error {
 			now := time.Now().UTC()
 			if (!selfChecked || judgeOwn) && veto.err == nil {
-				err := CheckOwnPublishedMaterial(checkCtx, s.Host.DataDir, s.Host.Repo, sourceID, sourceKey, expected, inventory, &s.Stability)
+				err := CheckOwnPublishedMaterial(checkCtx, s.Host.DataDir, repo, sourceID, sourceKey, expected, inventory, &s.Stability)
 				s.unstableObserved(now, s.Stability.unstableCount())
 				if errors.Is(err, ErrOwnRewritten) {
 					return err

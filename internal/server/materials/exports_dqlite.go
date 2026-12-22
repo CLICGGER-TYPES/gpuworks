@@ -273,7 +273,7 @@ func (s *Service) YieldWarmMaterialBatch(ctx context.Context) error {
 	return s.yieldWarmMaterialBatch(ctx)
 }
 func (s *Service) CompletionFetchFile(comp *Completion, bundle *Bundle) func(context.Context, materialsync.Item) (string, error) {
-	return s.completionFetchFile(comp, bundle)
+	return s.completionFetchFile(comp, s.repo(), bundle)
 }
 
 // MissingError helpers.

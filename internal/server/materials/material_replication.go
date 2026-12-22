@@ -424,8 +424,9 @@ func (s *Service) RunReplication(ctx context.Context, interval time.Duration) {
 			if err != nil {
 				return err
 			}
+			repo := s.repo()
 			var startupRejected error
-			sourceID, sourceKey, expected, grant, err := SenderMembers(workCtx, s.Host.Repo, bundle)
+			sourceID, sourceKey, expected, grant, err := SenderMembers(workCtx, repo, bundle)
 			var members []materialmodel.ClusterTransportMember
 			if err == nil {
 				members = grant.Authorized()
@@ -434,7 +435,7 @@ func (s *Service) RunReplication(ctx context.Context, interval time.Duration) {
 						s.invalidate(materialmodel.CloseOwnOriginChanged)
 						err = RegisterOwnOrigin(workCtx, bundle, sourceKey)
 						if err == nil {
-							sourceID, sourceKey, expected, grant, err = SenderMembers(workCtx, s.Host.Repo, bundle)
+							sourceID, sourceKey, expected, grant, err = SenderMembers(workCtx, repo, bundle)
 							if err == nil {
 								members = grant.Authorized()
 							}
@@ -456,7 +457,7 @@ func (s *Service) RunReplication(ctx context.Context, interval time.Duration) {
 				sameMembers := lastObservedGrant.Equal(grant)
 				s.Stability.begin()
 				if lastFull.IsZero() && lastInstalledDigest == "" {
-					pointer, restartErr := CheckReplicationRestart(workCtx, s.Host.DataDir, s.Host.Repo, bundle, sourceID, sourceKey, expected, grant, &s.Stability)
+					pointer, restartErr := CheckReplicationRestart(workCtx, s.Host.DataDir, repo, bundle, sourceID, sourceKey, expected, grant, &s.Stability)
 					s.LogMembersPending(restartErr)
 					var canceled bool
 					startupRejected, canceled = s.MaterialStartupFailure(workCtx, restartErr)
@@ -492,7 +493,7 @@ func (s *Service) RunReplication(ctx context.Context, interval time.Duration) {
 						lastInstall = time.Time{}
 						return err
 					}
-					_, current, err := s.Host.Repo.GrantClusterMembership(workCtx, expected, sourceKey)
+					_, current, err := repo.GrantClusterMembership(workCtx, expected, sourceKey)
 					if err != nil || !current.Equal(grant) {
 						lastFull = time.Time{}
 						lastInstall = time.Time{}
@@ -506,7 +507,7 @@ func (s *Service) RunReplication(ctx context.Context, interval time.Duration) {
 						lastInstall = time.Time{}
 						return gateErr
 					} else if !single {
-						pointer, err := s.Host.Repo.MaterialManifestBySource(workCtx, int64(sourceID))
+						pointer, err := repo.MaterialManifestBySource(workCtx, int64(sourceID))
 						if err != nil {
 							lastFull = time.Time{}
 							lastInstall = time.Time{}
@@ -520,8 +521,8 @@ func (s *Service) RunReplication(ctx context.Context, interval time.Duration) {
 						lastInstall = time.Time{}
 						lastInstalledDigest = ""
 					}
-					if s.singleMemberClosed() && s.Host.Repo.TransportAuthorizationEnabled() {
-						if err := s.Host.Repo.RefreshTransportAuthorization(workCtx); err != nil {
+					if s.singleMemberClosed() && repo.TransportAuthorizationEnabled() {
+						if err := repo.RefreshTransportAuthorization(workCtx); err != nil {
 							lastFull = time.Time{}
 							lastInstall = time.Time{}
 							return err
@@ -539,7 +540,7 @@ func (s *Service) RunReplication(ctx context.Context, interval time.Duration) {
 				case full:
 					err = fullRun()
 				case probe:
-					err = ProbePublishedManifest(workCtx, s.Host.Repo, bundle, sourceID, sourceKey, expected, grant)
+					err = ProbePublishedManifest(workCtx, repo, bundle, sourceID, sourceKey, expected, grant)
 					s.LogMembersPending(err)
 					if err != nil {
 						if ReplicationFailureInvalidates(err) {

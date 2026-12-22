@@ -197,7 +197,7 @@ func FetchMaterialToPath(ctx context.Context, dataDir string, st materialmodel.R
 // false leaves the index row of fetched bytes to the caller, which writes
 // many in one transaction (ADR 0148 decision 4).
 func FetchCopy(ctx context.Context, dataDir string, st materialmodel.Repo, bundle *Bundle, digest string, size int64, index bool) (string, error) {
-	route, ok := st.ClusterSessionRoute()
+	route, ok := sessionRoute(st)
 	if !ok {
 		return "", errors.New("this member has no live cluster route")
 	}

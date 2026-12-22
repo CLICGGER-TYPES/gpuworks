@@ -431,12 +431,13 @@ func (c *Completion) indexMaterialCopies(ctx context.Context, st materialmodel.R
 // (ADR 0148 decision 4).
 func (s *Service) CompleteMaterialsLogged(ctx context.Context, bundle *Bundle, self uint64) {
 	comp := s.CurrentCompletion()
+	repo := s.repo()
 	result, err := comp.completeMaterials(ctx, CompletionIO{
 		DataDir:      s.Host.DataDir,
-		St:           s.Host.Repo,
+		St:           repo,
 		Self:         self,
-		Fetch:        s.completionFetchFile(comp, bundle),
-		FetchPackage: s.completionFetchPackage(comp, bundle),
+		Fetch:        s.completionFetchFile(comp, repo, bundle),
+		FetchPackage: s.completionFetchPackage(comp, repo, bundle),
 		Budget:       comp.fullInterval(),
 	})
 	var removed []string
@@ -447,7 +448,7 @@ func (s *Service) CompleteMaterialsLogged(ctx context.Context, bundle *Bundle, s
 		if holders := s.CurrentHolders(); holders != nil {
 			copies = &CopySweep{holders: holders, clusterID: bundle.ClusterID, self: self}
 		}
-		removed, sweepErr = comp.sweepMaterials(ctx, s.Host.Repo, s.Host.DataDir, result.Wanted, now, copies)
+		removed, sweepErr = comp.sweepMaterials(ctx, repo, s.Host.DataDir, result.Wanted, now, copies)
 		s.ObserveGaps(ctx, now, self, result)
 		missing := make([]string, 0, len(result.Missing))
 		for _, m := range result.Missing {

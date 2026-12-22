@@ -543,6 +543,9 @@ func syncTableIncremental[T any](
 // read-only snapshot, records it as c's last derivation, and returns it.
 func (c *Completion) deriveWanted(ctx context.Context, st materialmodel.Repo, read func(context.Context, func(materialmodel.ReadTx) error) error) (Wanted, error) {
 	if read == nil {
+		if st == nil {
+			return Wanted{}, errNoRepo
+		}
 		read = st.WithMaterialReadTx
 	}
 	leaderID, leaderLost := c.wantedCache.observeLeader(ctx, st)

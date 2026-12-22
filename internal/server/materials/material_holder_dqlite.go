@@ -52,7 +52,7 @@ func (h ClusterMaterialHolder) Hold(ctx context.Context, digest, path string, si
 		return nil
 	}
 	h.S.HoldOwnCopy(digest)
-	err := HoldMaterialOnMajority(ctx, h.S.Host.DataDir, h.S.Host.Repo, bundle, digest, path, size, h.S.Host.Log)
+	err := HoldMaterialOnMajority(ctx, h.S.Host.DataDir, h.S.repo(), bundle, digest, path, size, h.S.Host.Log)
 	if err == nil {
 		h.S.CurrentCompletion().fetchGuard.Invalidate(digest)
 	}
@@ -70,9 +70,10 @@ func (h ClusterMaterialHolder) Fetch(ctx context.Context, digest string, size in
 	}
 	guard := &h.S.CurrentCompletion().fetchGuard
 	guard.Prioritize(digest)
+	repo := h.S.repo()
 	var canonical string
 	err := guard.Do(ctx, "file:"+digest, func(flightCtx context.Context) error {
-		c, fetchErr := FetchCopy(WithFetchGuard(flightCtx, guard), h.S.Host.DataDir, h.S.Host.Repo, bundle, digest, size, true)
+		c, fetchErr := FetchCopy(WithFetchGuard(flightCtx, guard), h.S.Host.DataDir, repo, bundle, digest, size, true)
 		if fetchErr != nil {
 			return FetchError(fetchErr)
 		}
@@ -86,7 +87,7 @@ func (h ClusterMaterialHolder) Fetch(ctx context.Context, digest string, size in
 		return err
 	}
 	if canonical == "" {
-		route, ok := h.S.Host.Repo.ClusterSessionRoute()
+		route, ok := sessionRoute(repo)
 		if !ok {
 			return errors.New("this member has no live cluster route")
 		}
@@ -108,7 +109,8 @@ func (h ClusterMaterialHolder) Keep(ctx context.Context, digest, path string, si
 	if _, ok := h.enrollment(); !ok {
 		return nil
 	}
-	route, ok := h.S.Host.Repo.ClusterSessionRoute()
+	repo := h.S.repo()
+	route, ok := sessionRoute(repo)
 	if !ok {
 		return errors.New("this member has no live cluster route")
 	}
@@ -136,7 +138,7 @@ func (h ClusterMaterialHolder) Keep(ctx context.Context, digest, path string, si
 	if _, err := receiver.receive(ctx, digest, file); err != nil {
 		return err
 	}
-	if err := h.S.Host.Repo.RecordLocalMaterialReplicaReference(ctx, digest, route.ID, filepath.Join(receiver.root, digest[:2], digest)); err != nil {
+	if err := repo.RecordLocalMaterialReplicaReference(ctx, digest, route.ID, filepath.Join(receiver.root, digest[:2], digest)); err != nil {
 		return err
 	}
 	h.S.CurrentCompletion().fetchGuard.Invalidate(digest)
@@ -153,7 +155,7 @@ func (h ClusterMaterialHolder) FetchPackage(ctx context.Context, digest string) 
 	guard := &h.S.CurrentCompletion().fetchGuard
 	guard.Prioritize(digest)
 	err := guard.Do(ctx, "pkg:"+digest, func(flightCtx context.Context) error {
-		return FetchError(FetchPackage(WithFetchGuard(flightCtx, guard), h.S.Host.DataDir, h.S.Host.Repo, bundle, digest))
+		return FetchError(FetchPackage(WithFetchGuard(flightCtx, guard), h.S.Host.DataDir, h.S.repo(), bundle, digest))
 	})
 	if h.S.Host.Log != nil && memberdata.FetchFailed(err) {
 		h.S.Host.Log.WarnContext(ctx, "material package could not be fetched from any member", "digest", digest, "err", err)
@@ -170,7 +172,7 @@ func (h ClusterMaterialHolder) OpenStream(ctx context.Context, digest string, si
 		return nil, 0, &memberdata.NotHeldError{}
 	}
 	guard := &h.S.CurrentCompletion().fetchGuard
-	body, length, err := OpenStreamFromHolders(ctx, h.S.Host.DataDir, h.S.Host.Repo, bundle, guard, digest, size, timeouts)
+	body, length, err := OpenStreamFromHolders(ctx, h.S.Host.DataDir, h.S.repo(), bundle, guard, digest, size, timeouts)
 	if err != nil {
 		err = FetchError(err)
 		if h.S.Host.Log != nil && memberdata.FetchFailed(err) {

@@ -38,7 +38,7 @@ func (s *Service) PeersAnswer(now func() time.Time, interval time.Duration) func
 	}
 	warn := warnAtMostEvery(now, interval, s.Host.Log)
 	return func(ctx context.Context) bool {
-		return PeersAnswerFor(ctx, s.Host.Repo, func() (*Bundle, error) {
+		return PeersAnswerFor(ctx, s.repo(), func() (*Bundle, error) {
 			if s.Host.ReadBundle == nil {
 				return nil, errors.New("enrollment bundle reader unavailable")
 			}
