@@ -108,6 +108,12 @@ Turning it off at the vendor level is wrong too. Removing Hygon from the native 
 2. Migration 331 adds the nullable `image_versions.pd_ipc_supported` column. NULL means unknown. The signed index publishes schema 9 at `image_catalog_v9`. The schema 8 projection omits `pd_ipc`. The schema 7 projection also omits `mooncake`. Both retain `dgpu` and recalculate the checksum.
 3. Schema 9 is the last catalog revision that adds one boolean column for a single capability. Before adding another capability, consolidate the capabilities of each image version into a typed snapshot or a dedicated table. The backend identifies the vendor, so the public capability name stays vendor-neutral.
 
+## 2026-12-15 amendment: resolving declarations for digest references
+
+1. Template packages often pin the same content as a system image through a private registry's `@sha256:` digest (the Kunlun P800 package, for example). The launch check of decision 5 finds the official image row through `registry_digest`: a digest is the content's identity, so the spelling of the registry does not change which tiers the image declares, and even when the same digest resolves a custom alias first the declaration still comes from the official digest row. Only `source = official` rows are read, and duplicate digests are broken by the lowest ID.
+2. `ResolveImageRef` still does not treat a digest reference as general image resolution; the digest is used only for declaration lookup (`ImageByRegistryDigest`), following the existing boundary of the Omni evidence. The behavior, product codes and parameters are unchanged; it only brings an image of the same content, pinned by digest, into the decision 5 check.
+3. That official digest row supplies capability declarations only. The image size estimate and node cache identity still come from the ordinary row `ResolveImageRef` resolves, matching the image version used by pull and delivery; when a custom alias resolves first, planning and delivery therefore agree on whether the node holds the image.
+
 ## 2026-12-22 amendment: measured registry download sizes (schema 10)
 
 1. Schema 10 adds the optional numeric measurement `download_size_bytes` (stored in `image_versions.download_bytes` via migration 248, separate from boolean capability flags), recording the sum of compressed registry layer bytes for one platform (or the largest platform sum for a multi-platform tag). The signed index points to the full catalog at `image_catalog_v10.path`.
@@ -128,5 +134,7 @@ Turning it off at the vendor level is wrong too. Removing Hygon from the native 
 <!-- translation-source-sha256: 69440a952c85c7a7eb517231dc1fe9a468445d5477134866c2f5569b38253ea4 ## 2026-12-14 amendment on Mooncake PD admission -->
 
 <!-- translation-source-sha256: 5e766421693154fcededc15d3fd365f3488b6b8e53cb3356b2a25c1adfdcbc33 ## 2026-12-15 amendment: IPC registration for same-host PPU disaggregation -->
+
+<!-- translation-source-sha256: bedd1209bba505995167fb12f1b131d493f14858fbd6215db1e07e26535b1936 ## 2026-12-15 amendment: resolving declarations for digest references -->
 
 <!-- translation-source-sha256: 2e3a95ed17181576e5f772f25619b2d431b84f09d6c7eb58bf5d4eb878dc7f36 ## 2026-12-22 amendment: measured registry download sizes (schema 10) -->

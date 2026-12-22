@@ -1,7 +1,7 @@
 {
   "schema_version": 10,
-  "catalog_version": "2026-12-22.6e06c5f8",
-  "sha256": "f91dd93ab62c5bef7caaa0c2b81f9057445d8908d2f172257e62ef0b6dd850b6",
+  "catalog_version": "2026-12-22.f581a5dc",
+  "sha256": "ba881bf31c7baa8bfbe7994dfa4fb2b946d8d8490e335403c3a776cecea30c63",
   "series": [
     {
       "name": "Basalt · CUDA",
@@ -1121,7 +1121,11 @@
           ],
           "download_size_bytes": 18544375312,
           "registry_digest": "sha256:33d94768ff9a895bdc8874cae09940aede1b0e88218e52ed52231b8f86a91beb",
-          "notes": "Kunlunxin P800 PCIe / KL3, Linux amd64; native XRE inference with RDMA userspace libraries. The runtime entrypoint is /opt/vllm025-venv/bin/vllm. Qwen profiles load original BF16 weights with FP16 computation. Single-node inference does not require XDR; cross-node inference requires the validated host XDR/RDMA stack."
+          "notes": "Kunlunxin P800 PCIe / KL3, Linux amd64; native XRE inference with RDMA userspace libraries. The runtime entrypoint is /opt/vllm025-venv/bin/vllm. Qwen profiles load original BF16 weights with FP16 computation. Single-node inference does not require XDR; cross-node inference requires the validated host XDR/RDMA stack. GWKS-1086: with this r1 image on P800 and Linux 6.8.0-147-generic, native CPU KV offload failed at startup on 2026-12-10 with \"CPU Offloading is currently only supported on CUDA-alike and XPU GPUs\". The native disk tier with OffloadingConnector and a filesystem secondary tier exited with status 1 on three attempts on 2026-12-11.",
+          "kv_offload": {
+            "memory_tier": "unsupported",
+            "disk_tier": "unsupported"
+          }
         }
       ]
     }
