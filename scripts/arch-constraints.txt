@@ -71,7 +71,7 @@ app_prod_lines	66174	max
 api_fanout	53	max
 api_opaque_response_fields	46	max
 api_deps_fields	64	max
-api_deployment_store_calls	56	max
+api_deployment_store_calls	54	max
 api_goroutines	5	max
 api_handwritten_json_decoders	4	max
 api_raw_request_body_reads	18	max
