@@ -207,6 +207,7 @@ var amdPresets = []ArchitecturePreset{
 	{ID: "cdna3", Architecture: "CDNA 3", Value: "gfx942", Examples: []string{"MI300X", "MI325X"}},
 	{ID: "cdna4", Architecture: "CDNA 4", Value: "gfx950", Examples: []string{"MI350X", "MI355X"}},
 	{ID: "rdna35", Architecture: "RDNA 3.5", Value: "gfx1151", Examples: []string{"Radeon 8060S"}},
+	{ID: "rdna4", Architecture: "RDNA 4", Value: "gfx1201", Examples: []string{"Radeon AI PRO R9700"}},
 }
 
 var presetsByMatchField = map[string][]ArchitecturePreset{
@@ -376,7 +377,7 @@ func apple(generation string, tiers ...string) []GPU {
 //     GeForce RTX 5090D (Blackwell CC 12.0) and GeForce RTX 4090D (Ada CC 8.9, NVIDIA China GeForce specs).
 //   - AMD: MI325X (gfx942), MI350X / MI355X (gfx950) from AMD ROCm LLVM target docs
 //     (https://rocm.docs.amd.com/projects/llvm-project/en/latest/reference/AMDGPUUsage.html, queried 2026-12-10)
-//     and built-in seed AMD specs.
+//     and built-in seed AMD specs; Radeon AI PRO R9700 (gfx1201) from a probe of two cards (2026-12-22).
 //   - Hygon: K100_AI (probe capture in seed/gpu_names_test.go:37), Z100 (accelerator/hygon.go:16),
 //     BW100 / BW105 / BW150 / BW200 (Hygon BW DCU series covered by ADR 0009 decision 10 & seed BW regex).
 //   - PPU: M890P from built-in M890P seed specs (seed/ppu_m890p_test.go).
@@ -436,6 +437,7 @@ var catalog = func() []GPU {
 		finalizeGPU(GPU{Vendor: accelerator.VendorAMD, Name: "AMD Instinct MI300X", Category: CategoryDataCenter, Architecture: "CDNA 3", ArchID: "gfx942", Aliases: []string{"MI300X"}}),
 		finalizeGPU(GPU{Vendor: accelerator.VendorAMD, Name: "AMD Radeon 8060S (AMD395)", Category: CategoryWorkstation, Architecture: "RDNA 3.5", ArchID: "gfx1151", Aliases: []string{"8060S", "Radeon 8060S", "AMD395"}}),
 		finalizeGPU(GPU{Vendor: accelerator.VendorAMD, Name: "AMD Radeon PRO W7900", Category: CategoryWorkstation, Architecture: "RDNA 3", ArchID: "gfx1100", Aliases: []string{"W7900"}}),
+		finalizeGPU(GPU{Vendor: accelerator.VendorAMD, Name: "AMD Radeon AI PRO R9700", Category: CategoryWorkstation, Architecture: "RDNA 4", ArchID: "gfx1201", Aliases: []string{"R9700"}}),
 	)
 	result = append(result, apple("M5", "", "Pro", "Max")...)
 	result = append(result, apple("M4", "", "Pro", "Max")...)
