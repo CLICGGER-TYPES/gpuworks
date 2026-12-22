@@ -154,6 +154,56 @@ func TestListInstancesTraversesAllPages(t *testing.T) {
 	}
 }
 
+// The snapshot states payg_price without saying how the instance is billed;
+// only the list's charge_type does. The API reference shows no value other than
+// "payg", so "other-billing" stands for any other one.
+func TestListInstancesPricesOnlyPaygInstances(t *testing.T) {
+	const listed = `{"code":"Success","data":{"list":[
+		{"uuid":"pro-payg","name":"a","status":"running","charge_type":"payg","req_gpu_amount":1,"region_sign":"neimeng-C","region_name":"内蒙C区","gpu_spec_uuid":"pro6000-p"},
+		{"uuid":"pro-other","name":"b","status":"running","charge_type":"other-billing","req_gpu_amount":1,"region_sign":"neimeng-C","region_name":"内蒙C区","gpu_spec_uuid":"pro6000-p"},
+		{"uuid":"pro-unstated","name":"c","status":"running","req_gpu_amount":1,"region_sign":"neimeng-C","region_name":"内蒙C区","gpu_spec_uuid":"pro6000-p"}
+	],"page_index":1,"page_size":100,"offset":0,"max_page":1,"result_total":3,"page":1},"msg":""}`
+	d := newMock(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case listPath:
+			_, _ = w.Write([]byte(listed))
+		case snapshotPath:
+			if r.Method != http.MethodGet || r.URL.Query().Get("instance_uuid") == "" {
+				t.Errorf("snapshot request = %s %s", r.Method, r.URL)
+			}
+			_, _ = w.Write([]byte(`{"code":"Success","data":{"region_sign":"neimeng-C","payg_price":1970,"origin_pay_price":3030,"snapshot_gpu_alias_name":"NVIDIA RTX PRO 6000","proxy_host":"connect.example","ssh_port":34222},"msg":""}`))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	got, err := d.ListInstances(t.Context(), provider.Credentials{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]float64{"pro-payg": 1.97, "pro-other": 0, "pro-unstated": 1.97}
+	if len(got) != len(want) {
+		t.Fatalf("instances = %+v", got)
+	}
+	for _, inst := range got {
+		price, known := want[inst.ExternalID]
+		if !known || inst.PricePerHr != price {
+			t.Errorf("%s price = %v, want %v", inst.ExternalID, inst.PricePerHr, price)
+		}
+		if inst.PublicIP != "connect.example" || inst.SSHPort != 34222 {
+			t.Errorf("%s lost its SSH endpoint: %+v", inst.ExternalID, inst)
+		}
+	}
+
+	snapshot, err := d.Snapshot(t.Context(), provider.Credentials{}, "pro-other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Instance.PricePerHr != 1.97 {
+		t.Errorf("snapshot price = %v, want the stated payg_price 1.97", snapshot.Instance.PricePerHr)
+	}
+}
+
 func TestValidateCredentialsOK(t *testing.T) {
 	d := newMock(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"code":"Success","data":{"list":[]}}`))
