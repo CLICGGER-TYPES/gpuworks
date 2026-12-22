@@ -203,12 +203,12 @@ func (a *apiHandlers) onlineSelection(w http.ResponseWriter, r *http.Request, re
 		return nil
 	}
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, catalogInvalid(err))
+		writeErr(w, http.StatusBadRequest, inferencecatalog.DocumentInvalid(err))
 		return nil
 	}
 	rows, err := inferencecatalog.ToFlatStoreModels(catalog)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, catalogInvalid(err))
+		writeErr(w, http.StatusBadRequest, inferencecatalog.DocumentInvalid(err))
 		return nil
 	}
 	return &onlineSpec{publication: &snapshot.publication, rows: rows, files: tree}
@@ -247,11 +247,11 @@ func (a *apiHandlers) importOnlineTemplate(w http.ResponseWriter, r *http.Reques
 	}
 	rows, publication := selected.rows, selected.publication
 	channel := chi.URLParam(r, "channel")
-	err := a.updateCatalog(func(change *catalogChange) error {
-		if err := change.put(selected.files); err != nil {
+	err := a.templateLibrary().Update(func(change *inferencecatalog.Change) error {
+		if err := change.Put(selected.files); err != nil {
 			return err
 		}
-		change.attach(rows)
+		change.Attach(rows)
 		return a.d.Store.ImportOnlineInferenceSpec(rows, req.Overwrite, channel, publication.Version)
 	})
 	if err != nil {

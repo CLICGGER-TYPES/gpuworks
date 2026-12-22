@@ -2004,7 +2004,8 @@ grep -rnE 'context\.(Background|TODO)\(\)' internal/server/api --include='*.go' 
 脱离的只是浏览器断开，不脱离处理函数。没有加期限的 `context.WithoutCancel` 由 `server_unbounded_detached_contexts` 计数。初值 3：`catalog_package_gc.go`（推理模板写入后同步清理不再引用的目录包）、
 `preflight.go`（同步停掉预检打开的监听，请求已取消也要停）、`model_quick_register.go`（`go` 起的协程补模型元数据，
 不属于任何任期，成员中途丢失就再也补不上，也不重试）。前两处是处理函数里同步的收尾；第三处是要收回的那种，
-改成登记的工作者或随请求完成后降到 2。
+改成登记的工作者或随请求完成后再降 1。2026-12-22，限额 3 → 2：目录包的清理随推理模板库的写入移进
+`inferencecatalog`（`Library.Update` 在同一把锁下写库之后同步清理），api 里剩后两处。
 
 ### leader_workers_without_handover_cell（初值 15，2026-12-10）
 
