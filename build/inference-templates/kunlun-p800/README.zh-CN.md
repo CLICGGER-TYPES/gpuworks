@@ -1,13 +1,13 @@
 # Kunlun P800 Qwen 模板包
 
-包内仅增加 Qwen3-0.6B、Qwen3.8-27B 的 `bf16-vllm-kunlun-p800` 用户档位，沿用已有模型 ID，不替换 NVIDIA/Huawei 档位，也不修改内置镜像矩阵。完整英文契约见 [README](README.md)。
+包内仅增加 Qwen3-0.6B 的 `bf16-vllm-kunlun-p800` 用户档位，沿用已有模型 ID，不替换 NVIDIA/Huawei 档位，也不修改内置镜像矩阵。完整英文契约见 [README](README.md)。
 
 ## 导入与单卡启动
 
 1. 在仓库根目录执行 `python3 build/inference-templates/kunlun-p800/build.py --output /tmp/kunlun-p800-qwen.tgz`。
 2. 将已审核的私有仓库镜像准备到所选 Docker/nerdctl 节点，按环境配置仓库登录。spec 直接锁定 manifest digest。无需另行导入镜像目录：模板直接使用锁定的镜像摘要。
 3. Web 的“推理模板 → 导入模板”上传 tgz；在模型中选择上述 P800 档位。已有档位不会被删除。
-4. 使用 Linux amd64、Docker/nerdctl 和 P800 PCIe/KL3 整卡，先保留包内默认参数做单卡验证。Qwen3.8 的此档位只开放文本。
+4. 使用 Linux amd64、Docker/nerdctl 和 P800 PCIe/KL3 整卡，先保留包内默认参数做单卡验证。Qwen3.8-27B 可在内置目录选择单卡通用档（单机八卡 TP8 与双机 TP/PP 见可选导入包 `build/inference-templates/kunlun-p800-qwen-parallel/`）。
 
 镜像引用对应已记录的 K26 vLLM 0.25.1 的 manifest `sha256:33d94768ff9a895bdc8874cae09940aede1b0e88218e52ed52231b8f86a91beb`，含 Qwen3.8 适配与 PP/DP worker rank、设备映射修正；spec 使用直接入口 `/opt/vllm025-venv/bin/vllm serve`，image-lock 记录实际解释器 `/opt/vllm025-venv/bin/python`。正式公开镜像发布后再接入 upstream 内置目录，当前不声明不存在的公共镜像源。
 
@@ -25,7 +25,7 @@ TP 全称 Tensor Parallelism（张量并行），PP 为 Pipeline Parallelism（�
 
 宿主需已有兼容驱动、XDR 和可工作的 RDMA。网络模块提供 verbs 设备和资源限制，agent 的 prober 扩展补充所选 XPU、XDR 设备与派生的 BKCL 环境；模板使用可直接检查的 vLLM 入口，不额外挂 GPU，不写现场物理卡号，不安装驱动。先检查业务占用与卡组互联，显存为零不能证明空闲。复用现有 Docker，禁止另起 daemon 或改动 docker0。
 
-默认 context 2048、单请求、批量 256 token、显存利用率 0.7、eager，面向先跑通。允许每节点 1/2/4/8 卡，仍须满足模型全局 TP 整除与运行时约束；不是吞吐最优参数承诺。
+0.6B 档开启前缀缓存，显存利用率为 0.7。0.6B 自动设置上下文、最大活跃序列及每批 token，并使用 V1 model runner 和分段图，捕获尺寸为 [1,2,4]。允许每节点 1/2/4/8 卡，仍须满足模型全局 TP 整除与运行时约束；不是吞吐最优参数承诺。
 
 ## 验证边界
 

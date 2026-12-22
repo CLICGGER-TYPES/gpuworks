@@ -33,7 +33,7 @@ func (d *Driver) Run(ctx context.Context, spec runtime.WorkloadSpec) (string, er
 	cidPath := filepath.Join(cidDir, "cid")
 	args := buildRunArgs(spec)
 	args = append(args[:2], append([]string{"--cidfile", cidPath}, args[2:]...)...)
-	return runtime.RunDetached(ctx, runtime.DetachedRun{
+	id, err := runtime.RunDetached(ctx, runtime.DetachedRun{
 		CLI: "docker", Args: args, Name: spec.Name, Remove: d.remove,
 		Timeout: runTimeout, AbandonGrace: abandonGrace,
 		OnComplete: func(id string, err error) { d.finishRun(spec.Name, id, err) },
@@ -55,6 +55,10 @@ func (d *Driver) Run(ctx context.Context, spec runtime.WorkloadSpec) (string, er
 			return id, nil
 		},
 	})
+	if err != nil && cliRuntimeClassLaunchFailed(spec.Grant.RuntimeClass, err) {
+		return id, fmt.Errorf("%w: %w", runtime.ErrRuntimeClassLaunchFailed, err)
+	}
+	return id, err
 }
 
 // Overridden by tests; zero selects the runtime package defaults.

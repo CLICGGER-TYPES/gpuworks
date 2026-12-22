@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"net"
 	"net/http"
@@ -258,7 +259,7 @@ func probeMaterialHTTPS(ctx context.Context, origin, host, clusterID, pin string
 	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	request, err := http.NewRequestWithContext(callCtx, http.MethodGet, origin+materialReplicaPath+"/"+strings.Repeat("0", 64), nil)
+	request, err := http.NewRequestWithContext(callCtx, http.MethodGet, origin+materials.ReplicaPath+"/"+strings.Repeat("0", 64), nil)
 	if err != nil {
 		return "reached process", "not observed"
 	}

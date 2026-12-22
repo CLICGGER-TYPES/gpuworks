@@ -128,6 +128,9 @@ test("each rank displays and copies only its own command, environment, preparati
   const ranks = [0, 1].map((rank) => ({
     ...launch,
     node_uuid: `n${rank}`,
+    gpu_indexes: [rank + 4],
+    network_interface: `rdma${rank}`,
+    rdma_rails: [`mlx5_${rank}:1`],
     node_rank: rank,
     role: rank ? "follower" : "leader",
     headless: Boolean(rank),
@@ -138,9 +141,11 @@ test("each rank displays and copies only its own command, environment, preparati
       ? [{ source: "/srv/looks-like-kv", target: "/runtime/r0", read_only: true, purpose: "data" }]
       : [{ volume: "worker-cache", target: "/runtime/r1", read_only: false, purpose: "kv-cache" }],
   }));
-  const { container } = show({ ...launch, rank_commands: ranks as never });
+  const { container } = show({ ...launch, parallelism: { tp: 2, pp: 1, nodes: 2, gpus_per_node: 1 }, rank_commands: ranks as never });
   const rankLaunches = Array.from(container.querySelectorAll(".deploy-rank-launch"));
   assert.equal(rankLaunches.length, 2);
+  assert.ok(rankLaunches[0].textContent?.includes("n0 · GPU [4] · rdma0 · mlx5_0:1 · TP2 / PP1"));
+  assert.ok(rankLaunches[1].textContent?.includes("n1 · GPU [5] · rdma1 · mlx5_1:1 · TP2 / PP1"));
   assert.ok(rankLaunches[0].textContent?.includes("RANK_0"));
   assert.ok(rankLaunches[0].textContent?.includes("prepare-0"));
   assert.ok(rankLaunches[0].textContent?.includes("/srv/looks-like-kv"));

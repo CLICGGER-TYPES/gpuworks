@@ -5,8 +5,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // A contract may consist of routes alone; routes are normalized (upstream
@@ -147,16 +145,20 @@ func TestSplitServePath(t *testing.T) {
 	}
 }
 
+type testDeploymentSnapshot string
+
+func (s testDeploymentSnapshot) DeploymentSelectionSnapshot() string { return string(s) }
+
 // A deployment's routes are those of the contract in its catalog selection
 // snapshot; a snapshot without routes, or an unreadable one, has none.
 func TestDeploymentRoutesReadTheSelectionSnapshot(t *testing.T) {
-	dep := &store.Deployment{CatalogSelectionSnapshot: `{"api":{"operations":[],"routes":[{"name":"inference","path":"/api/v4/x"}]}}`}
+	dep := testDeploymentSnapshot(`{"api":{"operations":[],"routes":[{"name":"inference","path":"/api/v4/x"}]}}`)
 	routes := DeploymentRoutes(dep)
 	if len(routes) != 1 || routes[0].Upstream != "/api/v4/x" || !reflect.DeepEqual(routes[0].Methods, []string{"POST"}) {
 		t.Fatalf("routes = %+v", routes)
 	}
 	for _, snapshot := range []string{"", `{"api":{"operations":[{"type":"openai.chat"}]}}`, `{"api":{"routes":"broken"}}`, `{"api":{"routes":[{"name":"Bad","path":"/x"}]}}`} {
-		if routes := DeploymentRoutes(&store.Deployment{CatalogSelectionSnapshot: snapshot}); routes != nil {
+		if routes := DeploymentRoutes(testDeploymentSnapshot(snapshot)); routes != nil {
 			t.Errorf("snapshot %q has routes %+v", snapshot, routes)
 		}
 	}

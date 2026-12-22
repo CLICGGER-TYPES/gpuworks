@@ -41,14 +41,6 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-func (a *aiService) GPUTopology(nodeUUID string) (any, error) {
-	n, err := a.store.NodeByUUID(nodeUUID)
-	if err != nil {
-		return nil, err
-	}
-	return a.store.NodeTopology(n.ID), nil
-}
-
 // instanceLaunchCommand reads the entrypoint and argv the instance was created
 // with out of its desired state snapshot. A snapshot that cannot be parsed
 // yields an empty command: the helper degrades to less context, never to

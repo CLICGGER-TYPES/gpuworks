@@ -105,7 +105,7 @@ func TestPDWithoutADecodeInstanceSaysSo(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			route, err := pdRouteFor(dep)
+			route, err := pdRouteFor(testPlaneDeployment(dep))
 			if err != nil {
 				t.Fatal(err)
 			}

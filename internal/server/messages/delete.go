@@ -15,6 +15,18 @@ const (
 	// ErrorNodeDeleteHasInstances: instances other than the ones only
 	// leaving the node still run on it. Param instance_count.
 	ErrorNodeDeleteHasInstances = "NODE_DELETE_HAS_INSTANCES"
+	// ErrorNodeDeleteCacheBusy: the node's cache is being prepared for a
+	// launch or cleaned; retry the deletion later.
+	ErrorNodeDeleteCacheBusy = "NODE_DELETE_CACHE_BUSY"
+	// ErrorNodeDeleteSSHRequired: the node has no saved SSH credential to
+	// uninstall its agent with.
+	ErrorNodeDeleteSSHRequired = "NODE_DELETE_SSH_REQUIRED"
+	// ErrorNodeUninstallUnconfirmed: uninstalling the agent over SSH was
+	// not confirmed; the node and its credential stay. Param detail.
+	ErrorNodeUninstallUnconfirmed = "NODE_UNINSTALL_UNCONFIRMED"
+	// ErrorNodeDeleteCleanupFailed: the agent was uninstalled, but the
+	// node's records could not be removed. Param detail.
+	ErrorNodeDeleteCleanupFailed = "NODE_DELETE_CLEANUP_FAILED"
 	// ErrorModelInUse: deployments name the model. Params as NODE_IN_USE.
 	ErrorModelInUse = "MODEL_IN_USE"
 	// ErrorStorageInUse: deployments read from the storage or are limited
@@ -22,6 +34,9 @@ const (
 	// [{id, name}], deployment_count, instances [{id, name}] (the instance's
 	// UUID and its deployment's name) and instance_count.
 	ErrorStorageInUse = "STORAGE_IN_USE"
+	// ErrorStorageIsDefault: the default storage cannot be deleted until
+	// another storage is set as the default.
+	ErrorStorageIsDefault = "STORAGE_IS_DEFAULT"
 	// ErrorProviderInUse: the cloud account still has linked nodes or
 	// resource leases not confirmed released. Param reason: linked_nodes or
 	// unreleased_leases.

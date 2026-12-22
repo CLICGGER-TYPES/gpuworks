@@ -106,7 +106,7 @@ Every new Ascend template must pin a complete immutable weight snapshot. A per-f
 
 The GLM-5.3-Flash Docker result applies only to the pinned rc2 A3 image under native Docker. Under runveil/PRoot, CANN Fill/Transpose tiling registration failures or thread starvation remain even after bypassing the Python operator and group-initialization issues, so this spec does not claim runveil support. Docker does not inject the PRoot compatibility script. The MiniMax-M3 Docker result likewise does not extend to runveil.
 
-Shared Ascend container device nodes (`davinci_manager`, `devmm_svm`, `hisi_hdc`, `ummu` and `uburma`) are passed through only when present on the host; directory-shaped device trees (such as `/dev/uburma/*` and `/dev/ummu/tid` on 950DT) are recursively expanded to concrete device paths (empty directories are skipped and directory read errors are logged as warnings). Every selected `/dev/davinciN` must be passed to the container. When `/usr/lib64/urma` exists on the host, `nerdctl`, `kube` and `udocker` also bind-mount it read-only; hosts without it skip the mount, and Docker continues to delegate to `ascend-docker-runtime`. Multi-node specs do not hardcode interface names. The agent discovers the interface from the node's advertised IP and fills the collective-communication variables, while explicit settings retain precedence.
+Shared Ascend container device nodes (`davinci_manager`, `devmm_svm`, `hisi_hdc`, `ummu` and `uburma`) are passed through only when present on the host; directory-shaped device trees (such as `/dev/uburma/*` and `/dev/ummu/tid` on 950DT) are recursively expanded to concrete device paths (empty directories are skipped and directory read errors are logged as warnings). Every selected `/dev/davinciN` must be passed to the container. Docker uses layered runtime selection: when the Docker daemon registers the `ascend` runtime and it launches cleanly, Docker uses `ascend-docker-runtime`; when that runtime is absent, unregistered, or fails container creation due to an Ascend runtime/hook error, Docker is not blocked and automatically falls back to `--runtime runc` with direct device passthrough and read-only host driver/DCMI mounts. When `/usr/lib64/urma` exists on the host, the direct-passthrough paths (Docker `runc` fallback, `nerdctl` and `kube`) and `udocker` also bind-mount it read-only; hosts without it skip the mount, and Docker running on the `ascend` runtime continues to delegate to `ascend-docker-runtime`. Multi-node specs do not hardcode interface names. The agent discovers the interface from the node's advertised IP and fills the collective-communication variables, while explicit settings retain precedence.
 
 Ascend does not offer vLLM's CPU weight offload (`cpu_offload_gb` / `--cpu-offload-gb` above 0): vllm-ascend exits while loading the weights with `get_accelerator_view_from_cpu_tensor is currently not supported in: npu`. Evaluate and create judge the effective command, whether the value comes from a quick parameter, template arguments, extra arguments or a hand-written JSON argv, and answer `ACCELERATOR_FEATURE_UNSUPPORTED` (`feature` is `cpu_weight_offload`); the scheduler refuses Ascend cards with the same reason, and the agent refuses a launch that carries the feature. A hand-written command the platform cannot read still runs, and the engine reports its weight offload itself. Kunlunxin and Apple do not offer this feature either.
 
@@ -191,7 +191,7 @@ The basis for using Phy-ID consistently as the device number is read-only verifi
 
 | Use | Numbering |
 |---|---|
-| `/dev/davinciN`, `ASCEND_VISIBLE_DEVICES` (Ascend Docker Runtime), nerdctl `--device` | Phy-ID |
+| `/dev/davinciN`, `ASCEND_VISIBLE_DEVICES` (Ascend Docker Runtime), Docker `runc` / nerdctl `--device` | Phy-ID |
 | `npu-smi info -t topo` matrix | `Phy-ID<n>` rows and columns (`SIO` between chips and `HCCS_SW` between cards; both treated as high-speed interconnects) |
 | `hccn_tool -i` | Phy-ID (zstack-utility `fedf490a2` also switches to physical IDs) |
 | `npu-smi info -t health/board/device-share -i <npu> -c <chip>` | NPU ID + Chip ID, converted from the table by the agent |
@@ -209,7 +209,7 @@ For 910B, NPU ID equals Phy-ID, so single-chip cards continue to use NPU ID.
 
 <!-- translation-source-sha256: 1f41f0b04d1e8462b5e9a7d1ca5faa3fc3342f91148bc64ef93c7fda13694d6a ### Frontier Model Catalog and Real-Hardware Status -->
 
-<!-- translation-source-sha256: b0a06fbcea9f23fababd12005d0b1598b006db8d56aa1855c7b6ae1d77b3227b ### Startup and Runtime Boundaries -->
+<!-- translation-source-sha256: 523da42eba041f238df74ce2cd39be447447ea2a3be5772f2aba6e8fe2b861d3 ### Startup and Runtime Boundaries -->
 
 <!-- translation-source-sha256: 80af016178533396533c80c1b86f6b843bd8223c2b71de645111efe1e8fb2f8c ## Coverage Levels -->
 
@@ -225,4 +225,4 @@ For 910B, NPU ID equals Phy-ID, so single-chip cards continue to use NPU ID.
 
 <!-- translation-source-sha256: f103b2b35128a56370424727e085e07f492c64c50b2d7f4380b6ac02d2740039 ### `libvruntime.so` Is Distinguished Only by CPU Architecture -->
 
-<!-- translation-source-sha256: 901b3e502aa4599a7553190bab14138227a95f50045751c355885dcedcbb3bc0 ## Cards and Chips: Identification and Numbering -->
+<!-- translation-source-sha256: 2b78148ba5ae8547c9750da298b6da6e6370a7962be8de818b4ae5e55fc3d192 ## Cards and Chips: Identification and Numbering -->

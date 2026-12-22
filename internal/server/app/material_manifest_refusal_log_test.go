@@ -75,7 +75,7 @@ func TestMaterialManifestRefusalsAreLoggedWithTheirCause(t *testing.T) {
 	// reads it.
 	f := newHolderGateFixture(t)
 	var out bytes.Buffer
-	f.receiver.log = slog.New(slog.NewJSONHandler(&out, nil))
+	f.receiver.SetLog(slog.New(slog.NewJSONHandler(&out, nil)))
 	router := chi.NewRouter()
 	registerEnrollmentMaterialReceiver(router, f.bundle, f.st, f.receiver, newMaterialRequestTracker())
 	w := httptest.NewRecorder()

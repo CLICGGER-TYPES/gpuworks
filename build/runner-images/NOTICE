@@ -57,6 +57,17 @@ and compatibility patches):
 
 The image carries the license at `/opt/gpuworks/licenses/Apache-2.0.txt`.
 
+The dedicated DeepSeek runner includes Strata v0.2.13 (MIT, copyright
+2026 Niko1221 and the Strata contributors). The license and upstream notices
+are retained under `/opt/strata`.
+https://github.com/Niko1221/Strata/tree/d2f096475817d4666c364c820b0ca830f751cfc5
+
+The bundled zero-tensor Engram metadata GGUF comes from Unsloth's
+DeepSeek-V4.1-Flash-1017-GGUF release at revision
+8a6ec9cf118e785a362ea94ee123c61c70553be6. The published model card declares MIT.
+The image carries DeepSeek's MIT license at `/opt/gpuworks/licenses/DeepSeek.MIT.txt`.
+https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1017-GGUF/tree/8a6ec9cf118e785a362ea94ee123c61c70553be6
+
 AscendC kernel patches for vLLM-Ascend (`cann/vllm-ascend-fixes/`)
 -----------------------------------------------------------------
 

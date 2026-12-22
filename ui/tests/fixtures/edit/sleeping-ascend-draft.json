@@ -1,4 +1,8 @@
 {
+  "gpu_selection": {
+    "editable": true,
+    "cloneable": false
+  },
   "deployment": {
     "model_id": 1,
     "placement_mode": "manual",

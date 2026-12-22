@@ -167,8 +167,8 @@ func TestSchedulingActivityAtFleetScale(t *testing.T) {
 	t.Logf("seeded %d raw events (25 h) and %d hour rows (6 days) in %v", raw, rollups, time.Since(seedStarted).Round(time.Millisecond))
 
 	retention := store.DefaultDataRetention(72*time.Hour, "UTC")
-	svc := &schedactivity.Service{Tracker: schedactivity.NewTracker(), Store: st,
-		Retention: func() store.DataRetention { return retention }, Now: func() time.Time { return end }}
+	svc := &schedactivity.Service{Tracker: schedactivity.NewTracker(), Store: st.SchedActivityRepo(),
+		Retention: func() schedactivity.Retention { return retention.SchedActivity() }, Now: func() time.Time { return end }}
 	replayBudget, uncachedBudget, cachedBudget := 60*time.Second, 2*time.Second, 200*time.Millisecond
 	if raceEnabled {
 		replayBudget, uncachedBudget, cachedBudget = 10*time.Minute, 20*time.Second, 2*time.Second
@@ -198,10 +198,12 @@ func TestSchedulingActivityAtFleetScale(t *testing.T) {
 		out := map[string]time.Duration{}
 		var h *apiHandlers
 		for _, path := range paths {
-			// Uncached: a fresh handler set, the best of three.
+			// Uncached: a fresh handler set and activity, the best of three.
 			best := time.Hour
 			for i := 0; i < 3; i++ {
-				h = &apiHandlers{d: fleet.deps}
+				deps := fleet.deps
+				deps.SchedulingActivity = coldActivity(svc)
+				h = &apiHandlers{d: deps}
 				started := time.Now()
 				rec := callAuthed(fleet, h, path)
 				if rec.Code != http.StatusOK {
@@ -259,7 +261,8 @@ func TestSchedulingActivityAtFleetScale(t *testing.T) {
 	if err := db.Exec(`DELETE FROM instance_events`).Error; err != nil {
 		t.Fatal(err)
 	}
-	fleet.rig.h = Router(fleet.deps) // a new router: nothing cached
+	fleet.deps.SchedulingActivity = coldActivity(svc)
+	fleet.rig.h = Router(fleet.deps) // a new router and activity: nothing cached
 	after := measure("with the event log emptied:")
 	for _, path := range paths {
 		if after[path] > 2*before[path]+100*time.Millisecond {

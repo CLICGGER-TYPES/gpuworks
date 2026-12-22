@@ -107,3 +107,14 @@ vLLM 原生 KV 卸载有内存层（`kv_offloading_size`）和磁盘层（`kv_di
 1. 普通 SGLang 部署只用到镜像的部分能力。同机 PPU 分离部署还要求镜像能按分配区注册 Mooncake IPC 内存。由镜像版本声明 `capabilities.pd_ipc`。仅在使用 IPC 传输且镜像明确声明 `false` 时拒绝，返回 `PD_IMAGE_UNSUPPORTED` 和 `{image, mode}`。不根据引擎版本推断自定义镜像的补丁，也不影响 RDMA 模式。
 2. 迁移 331 新增可空列 `image_versions.pd_ipc_supported`，NULL 表示未知。签名索引通过 `image_catalog_v9` 发布 schema 9。schema 8 投影只去掉 `pd_ipc`，schema 7 投影还去掉 `mooncake`，均保留 `dgpu` 并重算摘要。
 3. Schema 9 是最后一次为单项能力新增布尔列并升级目录版本。下一次扩展前，先将每个镜像版本的能力整合为类型明确的快照或独立表。厂商由 backend 标识，公开能力名不带厂商前缀。
+
+## 2026-12-15 修订：摘要引用的声明解析
+
+1. 模板包常用私有仓库的 `@sha256:` 摘要钉住与系统镜像同一内容的镜像（例如昆仑 P800 模板包）。决策 5 的启动检查按 `registry_digest` 找到对应的官方镜像行：摘要就是内容身份，跨仓库拼写不影响它声明的层，即使同一摘要先命中了一条自定义别名行，声明仍取官方摘要行；只查 `source = official` 的行，重复摘要按最低 ID 取值。
+2. `ResolveImageRef` 仍不把摘要引用当成一般镜像解析，仍只用于声明查询（`ImageByRegistryDigest`），沿用 Omni 证据的既有边界。行为、产品码与参数不变，只是让摘要钉住的同一镜像也进入决策 5 的检查。
+3. 这份官方摘要行只供能力声明使用。镜像大小估算与节点缓存身份仍取 `ResolveImageRef` 解析出的普通行，与镜像拉取和交付使用的版本一致；因此自定义别名先命中时，计划和交付对节点是否存在该镜像给出一致结论。
+
+## 2026-12-22 修订：仓库下载体积测量（schema 10）
+
+1. schema 10 新增可选数值字段 `download_size_bytes`（迁移 248 对应 `image_versions.download_bytes` 列，不属于镜像能力布尔列），记录单个固定发布标签在单平台下的仓库压缩层字节总和（多平台取最大值）。签名索引的 `image_catalog_v10.path` 指向完整目录。
+2. schema 9 投影保留 `pd_ipc`、`mooncake`、`dgpu` 声明并省略 `download_size_bytes`，schema 8 及更早版本继续按各自的格式投影。兼容目录的版本号由旧读者可见内容计算摘要，因此只修正下载量不会触发旧读者更新。导入原生 schema 2 至 9 目录时，为同一固定标签和架构保留已测值；schema 10 可以更正或撤回测量。

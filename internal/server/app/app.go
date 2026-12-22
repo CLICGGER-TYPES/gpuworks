@@ -254,7 +254,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	if !generation {
 		pruneCatalogPackages(st, catalogPackages, log)
 		// No logo writer runs before the first generation's handlers.
-		if err := api.RemoveStrayModelLogoTemporaries(modelLogoDir); err != nil {
+		if err := modelmeta.RemoveStrayLogoTemporaries(modelLogoDir); err != nil {
 			log.Warn("stray temporary model logo files were not removed", "err", err)
 		}
 	}
@@ -453,7 +453,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		OpenTerminal:       h.OpenTerminal,
 		NodeCaps:           h.NodeCaps,
 		Terminal:           webterm.New(st.WebTermRepo()),
-		WakeHeld:           wakeHeldBy(px),
+		Gateway:            api.GatewayState{WakeHeld: wakeHeldBy(px), PlaygroundFilter: storeplane.PlaygroundFilter(px.PlaygroundFilter)},
 		ProxyV1:            dataPlane(px.ModelsHandler(), px.KeyHandler(), batches.V1Handler(consoleapi.GatewayAuth(px, store.ClassifyBatchAuthError, a.ActionRestrictions)), px.Handler()),
 		Batches:            consoleapi.New(batches),
 		PlaygroundV1:       px.PlaygroundHandler(box),

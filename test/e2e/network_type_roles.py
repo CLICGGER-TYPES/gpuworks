@@ -27,8 +27,8 @@ from platform_token_read_revoke import button, check
 
 PREFIX = '/api/v1/networks'
 ROLES = ['storage_sync', 'compute', 'serving']
-TYPES = ['host_ethernet', 'host_rdma', 'accelerator_rdma', 'accelerator_hccs']
-TYPE_ROLES = {'host_ethernet': ROLES, 'host_rdma': ROLES, 'accelerator_rdma': ['compute'], 'accelerator_hccs': ['compute']}
+TYPES = ['host_ethernet', 'host_rdma', 'accelerator_rdma', 'accelerator_hccs', 'accelerator_ub']
+TYPE_ROLES = {'host_ethernet': ROLES, 'host_rdma': ROLES, 'accelerator_rdma': ['compute'], 'accelerator_hccs': ['compute'], 'accelerator_ub': ['compute']}
 # Fixed contract denominator: the API dictionary must match, never shrink it dynamically.
 COMBINATIONS = {
     kind + '--' + '-'.join(roles): (kind, list(roles))
@@ -419,7 +419,7 @@ def test_type_role_combination(page, server, result, locale, key, baseline, bad_
     result["create_inventory"] = exercise_network_create_inventory(dialog, t)
     evidence.append({"layer": "ui", "create_inventory": result["create_inventory"]})
     expect_type(type_control(dialog, t, TYPES[0]))
-    expect(dialog.get_by_role('tab')).to_have_count(4)
+    expect(dialog.get_by_role('tab')).to_have_count(len(TYPES))
     expect(dialog.get_by_role('checkbox')).to_have_count(3)
     for role in ROLES:
         expect(role_control(dialog, t, role)).not_to_be_checked()

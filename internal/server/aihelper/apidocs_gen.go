@@ -231,7 +231,7 @@ var routeDocs = map[string]string{
 
 	"/api/v1/monitor/series": "指标浏览器（`metric` 必填，`range` ∈ `15m|1h|6h|24h|168h`，默认 `1h`，或 `from`+`to`（`step` 默认约 240 个点、取 10 秒整数倍）；`by` ∈ `node|deployment|instance|gpu`，`fn` ∈ `avg|sum|max|rate`，默认 `avg`；`step` 默认按 `range` 推导，且不会低于该推导值；窗口内没有数据点的序列（如已删除或早已停报的部署、实例）不返回，也不计入上限；结果超过序列/点数上限时返回 400；成员全部应答时，没有数据且不在当前指标目录中的指标返回 400 `MONITOR_METRIC_INVALID`，`params.metric` 为请求值，`params.allowed` 为目录名排序去重后以逗号分隔的可选值；已登记但无数据返回空列表；实际存在的序列即使不在目录中也可查询）。带 `node` 标签的序列另带只用于显示的 `node_name`，带 `deployment` 标签的另带 `deployment_name`；节点或部署已删除时取删除时的名字，并带 `node_deleted` / `deployment_deleted` 为 `\"true\"`，两边都不认识的保持原样",
 
-	"/api/v1/networks": "网络列表（含加载关系、解析节点数、有提示的节点数）与角色/类型字典（`types`：`host_ethernet` / `host_rdma` / `accelerator_rdma` / `accelerator_hccs`；`type_roles`：每种类型可承担的角色）；第一项是管理网（`id` 0、`builtin: true`）",
+	"/api/v1/networks": "网络列表（含加载关系、解析节点数、有提示的节点数）与角色/类型字典（`types`：`host_ethernet` / `host_rdma` / `accelerator_rdma` / `accelerator_hccs` / `accelerator_ub`；`type_roles`：每种类型可承担的角色）；第一项是管理网（`id` 0、`builtin: true`）",
 
 	"/api/v1/networks/{}": "网络详情：加载关系、解析到的节点（网卡/IP/HCA/提示，以及节点的用户标签 `labels`）、最近一次内部测试；`id` 0 是管理网，节点带 `roles_off`；不能修改、删除、加载（返回 404），可以发起内部测试",
 
@@ -271,7 +271,7 @@ var routeDocs = map[string]string{
 
 	"/api/v1/platform-tokens": "当前用户的令牌：`{items:[{id,name,prefix,scope,created_at,expires_at,last_used_at}], total}`；`last_used_at` 每分钟最多更新一次",
 
-	"/api/v1/playground/models": "可在 Playground 调用的已部署模型列表，不包含全局设置中的 AI 助手外部模型；每项模型有 `request_priority`（为 true 时请求可带 `X-GPUWorks-Priority-Class` 指定任意请求优先级类，不带时用默认类，响应头写明实际使用的类）和 `priority_scheduling`（部署是否开启优先级调度；关闭时类只记录、不影响排队）；`html_preview.allow_network` 是 HTML 预览的网络策略（来自安全设置）；每项模型有 `sleeping`（布尔），休眠中且请求能唤醒它（部署可休眠、有一个休眠实例不是运维或定时计划下的保持休眠）时另有 `wakes_on_request: true`（否则省略）：这样的模型收到请求会由网关挂起、唤醒后放行，没有它的休眠模型请求回 503，须先唤醒；试验场据此提示",
+	"/api/v1/playground/models": "可在 Playground 调用的本租户已部署模型列表，不包含全局设置中的 AI 助手外部模型；同名档位按可服务的副本确定可用输入，处于 drain 的副本不参与，副本全处于 drain 的部署从列表隐藏；`input_modalities` 缺省表示输入模态未声明，`[]` 表示没有共同支持的输入模态；每项模型有 `request_priority`（为 true 时请求可带 `X-GPUWorks-Priority-Class` 指定任意请求优先级类，不带时用默认类，响应头写明实际使用的类）和 `priority_scheduling`（部署是否开启优先级调度；关闭时类只记录、不影响排队）；`html_preview.allow_network` 是 HTML 预览的网络策略（来自安全设置）；每项模型有 `sleeping`（布尔），休眠中且请求能唤醒它（部署可休眠、有一个休眠实例不是运维或定时计划下的保持休眠）时另有 `wakes_on_request: true`（否则省略）：这样的模型收到请求会由网关挂起、唤醒后放行，没有它的休眠模型请求回 503，须先唤醒；试验场据此提示",
 
 	"/api/v1/playground/openapi.json": "Playground 代理的 OpenAPI 描述",
 

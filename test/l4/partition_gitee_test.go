@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/partitioncap"
+	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/testenv"
 	"gpuworks.ai/gpuworks/internal/testenv/cloudprovider"
 )
@@ -178,7 +179,7 @@ func runGiteePartitionProfile(t *testing.T, entry giteePartitionMatrixEntry, pro
 	if len(node.GPUs) < 1 {
 		t.Fatal("rented Ascend node reported no GPUs")
 	}
-	capabilities := partitioncap.ForGPU(node, &node.GPUs[0])
+	capabilities := partitioncap.ForGPU(planning.PartitionNode(node), planning.PartitionGPU(&node.GPUs[0]))
 	var probeResults []proto.PartitionProbeResult
 	if err := json.Unmarshal([]byte(node.PartitionProbes), &probeResults); err != nil {
 		t.Fatalf("decode partition probes %q: %v", node.PartitionProbes, err)

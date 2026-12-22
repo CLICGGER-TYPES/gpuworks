@@ -3,7 +3,7 @@ import type { CompletionMessage, PlaygroundModel } from "./types";
 export function supportsChatInput(model: PlaygroundModel | undefined, modality: string): boolean {
   // Legacy/external models with no declaration retain compatibility. An
   // explicit declaration is authoritative; output modalities are irrelevant.
-  return !!model && (!model.input_modalities?.length || model.input_modalities.includes(modality));
+  return !!model && (!model.input_modalities || model.input_modalities.includes(modality));
 }
 
 export function unsupportedChatInput(model: PlaygroundModel | undefined, messages: CompletionMessage[]): string | undefined {

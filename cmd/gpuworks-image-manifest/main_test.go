@@ -90,8 +90,8 @@ func TestGenerateMapsMatrixItems(t *testing.T) {
 	if v, ok := versions["rocm10.0-vllm0.33.0-r2"]; !ok || v.AutoSelect != "manual" || v.RegistryDigest != "sha256:6445d0621ea84a3a3c205b2ded4cecf83f3cb68f320af35716326f16c03cdc11" {
 		t.Fatalf("rocm10.0-vllm0.33.0-r2 = %+v (ok=%v), want the pinned manual catalog entry", v, ok)
 	}
-	if _, ok := versions["rocm10.0-llama.cpp-b13559-r1"]; ok {
-		t.Fatal("rocm10.0-llama.cpp-b13559-r1 is catalog: false and must stay out of the seed")
+	if _, ok := versions["rocm10.0-llama.cpp-b13559-r2"]; ok {
+		t.Fatal("rocm10.0-llama.cpp-b13559-r2 is catalog: false and must stay out of the seed")
 	}
 	if v, ok := versions["cann9.3-910b-vllm0.34.0rc1-r1"]; !ok || v.AutoSelect != "manual" {
 		t.Fatalf("cann9.3-910b-vllm0.34.0rc1-r1 = %+v (ok=%v), want manual catalog entry", v, ok)
@@ -228,7 +228,7 @@ func checkTemplateRunnerSelection(t *testing.T, data []byte, versions map[string
 		if item.ManualOnly {
 			continue
 		}
-		version, _, err := versionFromItem(item, matrix.Defaults.Platforms, DefaultRegistry)
+		version, _, err := matrix.versionFromItem(item, DefaultRegistry)
 		if err != nil {
 			t.Fatal(err)
 		}

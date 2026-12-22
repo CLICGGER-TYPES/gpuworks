@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
+	enginenames "gpuworks.ai/gpuworks/internal/engines"
 	"gpuworks.ai/gpuworks/internal/proto"
 )
 
@@ -20,7 +21,7 @@ func (vLLMEngine) Name() string { return EngineVLLM }
 // vLLMParamDict is the key→flag map this adapter publishes to clients.
 func vLLMParamDict() map[string]string { return paramDictForEngine(EngineVLLM) }
 
-// TPFlags: vLLM accepts three spellings of the tensor-parallel dimension and
+// TPFlags lists the recognized spellings of the tensor-parallel dimension and
 // injects the first one.
 func (vLLMEngine) TPFlags() []string { return vllmTensorParallelFlags }
 
@@ -133,9 +134,9 @@ func BuildVLLM(p Params) ResolvedLaunch {
 	if p.APIKey != "" {
 		b.injectKV("--api-key", p.APIKey)
 	}
-	b.injectKV(tpFlagTensorParallelSize, strconv.Itoa(p.TensorParallel))
+	b.injectAliasedKV((vLLMEngine{}).TPFlags(), strconv.Itoa(p.TensorParallel))
 	if p.PipelineParallel > 1 {
-		b.injectKV("--pipeline-parallel-size", strconv.Itoa(p.PipelineParallel))
+		b.injectAliasedKV(enginenames.PipelineFlags(EngineVLLM), strconv.Itoa(p.PipelineParallel))
 	}
 	if p.Sleepable {
 		b.injectFlag("--enable-sleep-mode")

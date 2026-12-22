@@ -89,7 +89,7 @@ Turning it off at the vendor level is wrong too. Removing Hygon from the native 
 1. `capabilities.dgpu: false` means an identified image version failed to enforce a dGPU memory quota during inference on real hardware. The runner matrix carries the declaration into the system catalog. Migration 302 adds a nullable boolean image column. Existing rows default to no declaration. An absent field leaves admission to the node capabilities, and an explicit `true` still requires the node checks. Schema 6 Omni declarations are persisted in the image column added by migration 290. Record the image, hardware, kernel source, date, and outcome as in decision 9. The per-card probe establishes the behavior of the path it exercises. Worker logs or allocation evidence establish an inference quota failure.
 2. Evaluation, creation, and instance launch read the same catalog fact. A refused request with a memory quota receives `DGPU_QUOTA_IMAGE_UNSUPPORTED`, and scheduling records `dgpu_quota_image_unsupported`. Running instances continue serving. The check applies when restart, recovery, scale-out, or editing creates an instance. Automatic image selection still follows release ordering and hardware compatibility. If the selected version declares a quota failure, evaluation asks the operator to choose another image or disable the quota. Undeclared older images have unknown quota behavior.
 3. The generator retains a superseded version with the declaration as `manual`, so a deployment that references the old version or one of its declared mirrors still sees the quota restriction. Each other version requires its own evidence.
-4. Schema 6 is the catalog with `vllm_omni`. Schema 7 adds `capabilities` and publishes the full catalog at `image_catalog_v7` in the signed index. The `image_catalog_v6` projection drops `capabilities` and preserves the Omni and KV declarations. Schema 5 also removes Omni, schema 4 removes KV offload, and schema 3 retains its existing selection behavior. Every projection is resealed with its own integrity hash and marked with its target schema. Schema 7 servers reject uploads of marked older projections to preserve the full declarations.
+4. Schema 6 is the catalog with `vllm_omni`. Schema 7 adds `capabilities` and the entry at `image_catalog_v7` in the signed index retains those capabilities. The `image_catalog_v6` projection drops `capabilities` and preserves the Omni and KV declarations. Schema 5 also removes Omni, schema 4 removes KV offload, and schema 3 retains its existing selection behavior. Every projection is resealed with its own integrity hash and marked with its target schema. Schema 7 servers reject uploads of marked older projections to preserve the full declarations.
 
 ## 2026-12-10 amendment: image capabilities in the matrix live only under `capabilities`
 
@@ -108,6 +108,17 @@ Turning it off at the vendor level is wrong too. Removing Hygon from the native 
 2. Migration 331 adds the nullable `image_versions.pd_ipc_supported` column. NULL means unknown. The signed index publishes schema 9 at `image_catalog_v9`. The schema 8 projection omits `pd_ipc`. The schema 7 projection also omits `mooncake`. Both retain `dgpu` and recalculate the checksum.
 3. Schema 9 is the last catalog revision that adds one boolean column for a single capability. Before adding another capability, consolidate the capabilities of each image version into a typed snapshot or a dedicated table. The backend identifies the vendor, so the public capability name stays vendor-neutral.
 
+## 2026-12-15 amendment: resolving declarations for digest references
+
+1. Template packages often pin the same content as a system image through a private registry's `@sha256:` digest (the Kunlun P800 package, for example). The launch check of decision 5 finds the official image row through `registry_digest`: a digest is the content's identity, so the spelling of the registry does not change which tiers the image declares, and even when the same digest resolves a custom alias first the declaration still comes from the official digest row. Only `source = official` rows are read, and duplicate digests are broken by the lowest ID.
+2. `ResolveImageRef` still does not treat a digest reference as general image resolution; the digest is used only for declaration lookup (`ImageByRegistryDigest`), following the existing boundary of the Omni evidence. The behavior, product codes and parameters are unchanged; it only brings an image of the same content, pinned by digest, into the decision 5 check.
+3. That official digest row supplies capability declarations only. The image size estimate and node cache identity still come from the ordinary row `ResolveImageRef` resolves, matching the image version used by pull and delivery; when a custom alias resolves first, planning and delivery therefore agree on whether the node holds the image.
+
+## 2026-12-22 amendment: measured registry download sizes (schema 10)
+
+1. Schema 10 adds the optional numeric measurement `download_size_bytes` (stored in `image_versions.download_bytes` via migration 248, separate from boolean capability flags), recording the sum of compressed registry layer bytes for one platform (or the largest platform sum for a multi-platform tag). The signed index points to the full catalog at `image_catalog_v10.path`.
+2. Its schema 9 projection retains `pd_ipc`, `mooncake`, and `dgpu` declarations and omits `download_size_bytes`; projections for schema 8 and earlier retain their existing field contracts. A projection version depends on content visible to its reader, so a size-only correction does not trigger an update on an older server. Importing an original schema 2–9 catalog preserves a measurement for the same fixed release and architecture; a schema 10 import can correct or withdraw it.
+
 <!-- translation-source-sha256: 305986decaba31fa2c0b9456a0d3d815b50ceabcd6cb38ebd726ceab87225da8 # ADR 0098: How Far KV Offload Goes Is Declared by the Image -->
 
 <!-- translation-source-sha256: dd7a339445365b5d7bce308abccefb8ca5837c8483129a2b1214e0aa57216090 ## Background -->
@@ -122,4 +133,8 @@ Turning it off at the vendor level is wrong too. Removing Hygon from the native 
 
 <!-- translation-source-sha256: 69440a952c85c7a7eb517231dc1fe9a468445d5477134866c2f5569b38253ea4 ## 2026-12-14 amendment on Mooncake PD admission -->
 
-<!-- translation-source-sha256: 1ff99368ca4442142eca12b7e504a4d3628fe40c78d5cb2d48e80ccbc34f5c22 ## 2026-12-15 amendment: IPC registration for same-host PPU disaggregation -->
+<!-- translation-source-sha256: 5e766421693154fcededc15d3fd365f3488b6b8e53cb3356b2a25c1adfdcbc33 ## 2026-12-15 amendment: IPC registration for same-host PPU disaggregation -->
+
+<!-- translation-source-sha256: bedd1209bba505995167fb12f1b131d493f14858fbd6215db1e07e26535b1936 ## 2026-12-15 amendment: resolving declarations for digest references -->
+
+<!-- translation-source-sha256: 2e3a95ed17181576e5f772f25619b2d431b84f09d6c7eb58bf5d4eb878dc7f36 ## 2026-12-22 amendment: measured registry download sizes (schema 10) -->

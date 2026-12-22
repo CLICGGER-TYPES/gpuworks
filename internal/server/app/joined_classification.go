@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -313,7 +314,7 @@ func (a *App) prepareJoinedMaterialRuntime(ctx context.Context) error {
 		// end reopens: the refusals until business opens still say so.
 		a.markClusterUpgrade(phase.Phase != store.MaintenanceServing)
 		if a.businessHTTP != nil {
-			a.businessHTTP.hold.observePhase(phase.Phase, processMaterialProofTiming().window())
+			a.businessHTTP.hold.observePhase(phase.Phase, processMaterialProofTiming().Window())
 		}
 		if phase.Phase != store.MaintenanceServing {
 			// Keep the report fresh until the upgrade finishes.
@@ -379,7 +380,7 @@ func installVerifiedJoinedCatalogReading(ctx context.Context, cfg Config, st *st
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
-	if err := checkMaterialDataRoot(cfg.DataDir, root); err != nil {
+	if err := materials.CheckDataRoot(cfg.DataDir, root); err != nil {
 		return err
 	}
 	if _, err := root.Lstat("gpuworks.db.join"); errors.Is(err, os.ErrNotExist) {
@@ -387,7 +388,7 @@ func installVerifiedJoinedCatalogReading(ctx context.Context, cfg Config, st *st
 	} else if err != nil {
 		return err
 	}
-	join, err := openPlainMaterialDirectory(root, "gpuworks.db.join")
+	join, err := materials.OpenPlainDirectory(root, "gpuworks.db.join")
 	if err != nil {
 		return err
 	}
@@ -397,7 +398,7 @@ func installVerifiedJoinedCatalogReading(ctx context.Context, cfg Config, st *st
 	} else if err != nil {
 		return err
 	}
-	cache, err := openPlainMaterialDirectory(join, "catalog-packages")
+	cache, err := materials.OpenPlainDirectory(join, "catalog-packages")
 	if err != nil {
 		return err
 	}
@@ -407,14 +408,14 @@ func installVerifiedJoinedCatalogReading(ctx context.Context, cfg Config, st *st
 	}
 	var digests []string
 	if err := read(func() (err error) {
-		digests, _, err = catalogPackageMaterialDigests(ctx, st)
+		digests, _, err = materials.CatalogPackageDigests(ctx, st.MaterialRepo())
 		return err
 	}); err != nil {
 		return err
 	}
 	for _, digest := range digests {
 		if _, err := root.Lstat(filepath.Join("catalog-packages", digest)); err == nil {
-			consumer, err := openPlainMaterialDirectory(root, "catalog-packages")
+			consumer, err := materials.OpenPlainDirectory(root, "catalog-packages")
 			if err != nil {
 				return err
 			}
@@ -436,7 +437,7 @@ func installVerifiedJoinedCatalogReading(ctx context.Context, cfg Config, st *st
 		if _, err := packages.LoadRootContext(ctx, cache, digest); err != nil {
 			return err
 		}
-		if err := ensureMaterialParent(root, filepath.Join("catalog-packages", digest)); err != nil {
+		if err := materials.EnsureParent(root, filepath.Join("catalog-packages", digest)); err != nil {
 			return err
 		}
 		if err := publishJoinedCatalogPackage(ctx, root, cache, cfg.DataDir, digest); err != nil {
@@ -447,12 +448,12 @@ func installVerifiedJoinedCatalogReading(ctx context.Context, cfg Config, st *st
 }
 
 func publishJoinedCatalogPackage(ctx context.Context, root, cache *os.Root, dataDir, digest string) (resultErr error) {
-	consumer, err := openPlainMaterialDirectory(root, "catalog-packages")
+	consumer, err := materials.OpenPlainDirectory(root, "catalog-packages")
 	if err != nil {
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, consumer.Close()) }()
-	source, err := openPlainMaterialDirectory(cache, digest)
+	source, err := materials.OpenPlainDirectory(cache, digest)
 	if err != nil {
 		return err
 	}
@@ -472,7 +473,7 @@ func publishJoinedCatalogPackage(ctx context.Context, root, cache *os.Root, data
 	if actual != digest {
 		return errors.New("joined catalog package differs from its current reference")
 	}
-	return errors.Join(checkMaterialDataRoot(dataDir, root),
-		checkMaterialOwnedDirectory(root, "catalog-packages", consumerInfo),
-		checkMaterialOwnedDirectory(cache, digest, sourceInfo), ctx.Err())
+	return errors.Join(materials.CheckDataRoot(dataDir, root),
+		materials.CheckOwnedDirectory(root, "catalog-packages", consumerInfo),
+		materials.CheckOwnedDirectory(cache, digest, sourceInfo), ctx.Err())
 }

@@ -52,47 +52,26 @@ func (a *apiHandlers) inferenceTemplateYAML(w http.ResponseWriter, r *http.Reque
 	_, _ = w.Write(data)
 }
 
-// deleteInferenceTemplateSpec retires one user-authored spec. Imports are
-// additive, so this is the removal path. Query parameters keep model_id's
+// deleteInferenceTemplateSpec retires one user-authored spec
+// (inferencecatalog.Library.DeleteSpec). Query parameters keep model_id's
 // slashes out of the path segment: DELETE /inference-templates/spec?model_id=…&spec=…
 func (a *apiHandlers) deleteInferenceTemplateSpec(w http.ResponseWriter, r *http.Request) {
-	modelID := strings.TrimSpace(r.URL.Query().Get("model_id"))
-	specName := strings.TrimSpace(r.URL.Query().Get("spec"))
-	if modelID == "" || specName == "" {
-		writeProductError(w, http.StatusBadRequest, messages.ErrorInferenceSpecTargetRequired, "model_id and spec are required", nil)
-		return
-	}
-	var modelDeleted bool
-	err := a.updateCatalog(func(_ *catalogChange) error {
-		var err error
-		modelDeleted, err = a.d.Store.DeleteUserInferenceSpec(modelID, specName)
-		return err
-	})
-	a.finishInferenceTemplateDelete(w, r, modelDeleted, err)
+	query := r.URL.Query()
+	modelDeleted, err := a.templateLibrary().DeleteSpec(strings.TrimSpace(query.Get("model_id")), strings.TrimSpace(query.Get("spec")))
+	finishInferenceTemplateDelete(w, r, modelDeleted, err)
 }
 
+// deleteInferenceTemplate answers DELETE /inference-templates?model_id=…
+// (inferencecatalog.Library.DeleteTemplate).
 func (a *apiHandlers) deleteInferenceTemplate(w http.ResponseWriter, r *http.Request) {
-	modelID := strings.TrimSpace(r.URL.Query().Get("model_id"))
-	if modelID == "" {
-		writeProductError(w, http.StatusBadRequest, messages.ErrorInferenceTemplateModelRequired, "model_id is required", nil)
-		return
-	}
-	err := a.updateCatalog(func(_ *catalogChange) error {
-		return a.d.Store.DeleteUserInferenceTemplate(modelID)
-	})
-	a.finishInferenceTemplateDelete(w, r, true, err)
+	err := a.templateLibrary().DeleteTemplate(strings.TrimSpace(r.URL.Query().Get("model_id")))
+	finishInferenceTemplateDelete(w, r, true, err)
 }
 
-func (a *apiHandlers) finishInferenceTemplateDelete(w http.ResponseWriter, r *http.Request, modelDeleted bool, err error) {
+func finishInferenceTemplateDelete(w http.ResponseWriter, r *http.Request, modelDeleted bool, err error) {
 	if err != nil {
-		switch {
-		case writeInUse(w, r, err):
-		case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrInferenceSpecNotFound):
-			writeErr(w, http.StatusNotFound, err)
-		case errors.Is(err, store.ErrInferenceSpecInUse), errors.Is(err, store.ErrInferenceModelReferenced), errors.Is(err, store.ErrInferenceTemplateMixedSources):
-			writeErr(w, http.StatusConflict, err)
-		default:
-			writeErr(w, http.StatusInternalServerError, err)
+		if !writeInUse(w, r, err) {
+			writeTemplateLibraryErr(w, err)
 		}
 		return
 	}

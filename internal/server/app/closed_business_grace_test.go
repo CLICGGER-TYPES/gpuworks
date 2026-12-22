@@ -18,6 +18,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -66,8 +67,8 @@ func newGraceMember(t *testing.T) *graceMember {
 		return a.ready, a.err
 	}, time.Hour)
 	t.Cleanup(m.proof.Stop)
-	m.proof.setOnInvalidated(m.app.closeBusinessAdmission)
-	m.proof.setOnOutcome(m.app.proofOutcome)
+	m.proof.SetOnInvalidated(m.app.closeBusinessAdmission)
+	m.proof.SetOnOutcome(m.app.proofOutcome)
 	m.app.materialEligibility = m.proof
 	if err := st.InstallBusinessWriteBarrier(func(context.Context) error {
 		if !m.proof.Eligible() {
@@ -232,7 +233,7 @@ func TestGraceEndsOnAnyOtherClose(t *testing.T) {
 // An expiry after a verdict is not bare: the proof's owner has a refusal.
 func TestExpiryAfterAVerdictWithdrawsTheGeneration(t *testing.T) {
 	m := newGraceMember(t)
-	m.app.materialEligibility = &materialEligibility{refusal: refusalMemberRevoked}
+	m.app.materialEligibility = materials.NewEligibilityRefusal(refusalMemberRevoked, nil)
 	m.app.closeBusinessAdmission(closeProofExpired)
 	if !m.generation.Stopping() || m.app.proofGrace.Active() {
 		t.Fatal("an expiry after a verdict kept the generation")
@@ -423,7 +424,7 @@ func TestTheRenewalAfterABareExpiryDecidesTheGraceWindow(t *testing.T) {
 			if !m.generation.Stopping() {
 				t.Fatal("a verdict in the grace window kept the generation")
 			}
-			if got := m.proof.refusedAs(); got != tc.refusal {
+			if got := m.proof.RefusedAs(); got != tc.refusal {
 				t.Fatalf("the proof's refusal = %q, want %q", got, tc.refusal)
 			}
 			if !loggedClose(m.log.String(), closeProofFailed) {

@@ -67,6 +67,7 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	deployment.PreservePlanPin(dep, reqs, &body.Deployment)
 	next, nextReqs, status, err := a.editedDeployment(r.Context(), dep, reqs, shape, &body.Deployment)
 	if err != nil {
 		writeErr(w, status, err)
@@ -77,6 +78,18 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
+	}
+	// Changing a deployment under a standing L2 sleep order to an image that
+	// cannot reload weights after L2 fails in EditDeployment unless the edit
+	// wakes it. Refuse it before dry_run=1 whenever no wake choice can save it
+	// (!plan.CanWake) or the caller explicitly previewed a non-waking apply
+	// (body.Apply != "" && !body.Wake); an unspecified UI preview with
+	// plan.CanWake still receives the plan so the operator can pick wake.
+	if (!plan.CanWake || body.Apply != "") && !body.Wake {
+		if refusal := planning.CheckEditStandingL2Image(dep, next); refusal != nil {
+			writeSleepRefusal(w, http.StatusConflict, refusal)
+			return
+		}
 	}
 	if dryRun := r.URL.Query().Get("dry_run"); dryRun == "1" || dryRun == "true" {
 		writeJSON(w, http.StatusOK, plan)
@@ -121,8 +134,8 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if edit.Apply != store.EditApplyNone {
-		if err := a.checkRestartStorage(tenant, dep); err != nil {
-			writeErr(w, http.StatusConflict, err)
+		if err := deployment.CheckRestartStorage(tenant, a.d.Store, dep); err != nil {
+			writeUseCaseErr(w, err)
 			return
 		}
 	}
@@ -134,8 +147,8 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 	rollingReplicas := 0
 	if restartOnly && edit.Apply == store.EditApplyRolling {
 		var err error
-		if rollingReplicas, err = a.rollingRestartReplicas(tenant, dep); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
+		if rollingReplicas, err = deployment.RollingRestartReplicas(tenant, a.deploymentUnitMatch, dep); err != nil {
+			writeUseCaseErr(w, err)
 			return
 		}
 	}
@@ -143,15 +156,18 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 	if edit.Wake {
 		// The wake is an operator's order like POST /wake: a sleep's guard
 		// counts how long it has to land from this entry.
-		edit.WakeRecord = a.wakeOrdered(r)
+		edit.WakeRecord = deployment.WakeOrdered(a.operatorName(r))
 	}
 	if !sameRequirementSets(reqs, nextReqs) {
 		edit.Requirements = nextReqs
 	}
 	retired, err := a.d.Store.EditDeployment(dep, reqs, edit)
 	if err != nil {
+		var refusal *messages.ProductError
 		switch {
 		case writeTenantDisabled(w, err):
+		case errors.As(err, &refusal) && refusal.Code() == messages.ErrorSleepL2ImageUnsupported:
+			writeErr(w, http.StatusConflict, refusal)
 		case errors.Is(err, store.ErrStateChanged):
 			writeProductError(w, http.StatusConflict, ErrorDeploymentChanged, "the deployment changed while the edit was written; read the draft again", nil)
 		case errors.Is(err, store.ErrNotFound):
@@ -420,14 +436,13 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err := a.deployments().CheckRequestedAPIPort(req, snapshot.ExtraArgs, dep.ID); err != nil {
 		return bad(err)
 	}
+	// The create's rule on the pinned cards, judged as the edit preview
+	// judges it: only when the edit changes what the rule reads.
+	if err := deployment.CheckEditPinnedParallelism(engine.Name(), req, launch, dep); err != nil {
+		return bad(err)
+	}
 	if shape == deploymentShapeMulti {
-		// Count the effective DP after applying the stored base and edits,
-		// exactly as create does. An omitted field retains the stored value.
-		dp, err := deploy.PlacementDataParallel(engine.Name(), launch.Quick.DP, launch.TemplateResidual, launch.UserResidual)
-		if err != nil {
-			return bad(err)
-		}
-		if _, err := a.deployments().PrepareDistributedEdit(req, dp, dep.ID); err != nil {
+		if err := a.deployments().PreflightDistributedEdit(ctx, dep, req, engine, launch, snapshot, model); err != nil {
 			return bad(err)
 		}
 		withUnits, err := deployment.WithStoredUnits(dep.Placement, deployment.StoredPlacement(req.Placement, false))
@@ -447,11 +462,6 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	}
 	next.QuickParams = keepEquivalentJSON(dep.QuickParams, quickParams)
 	next.ExtraArgs = deploy.FormatArgsText(launch.UserResidual)
-	// The create's rule on the pinned cards, judged as the edit preview
-	// judges it: only when the edit changes what the rule reads.
-	if err := deployment.CheckEditPinnedParallelism(engine.Name(), req, launch, dep); err != nil {
-		return bad(err)
-	}
 	storedOverrides, err := storedObject(dep.ContainerOverrides)
 	if err != nil {
 		return internal(err)

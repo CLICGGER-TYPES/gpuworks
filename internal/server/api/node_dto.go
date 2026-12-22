@@ -7,6 +7,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/partitioncap"
+	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -56,6 +57,7 @@ func (a *apiHandlers) nodeHold(n *store.Node) store.NodeHold {
 }
 
 func nodeDTO(n *store.Node, includeToken bool, hold store.NodeHold) dto.Node {
+	pnode := planning.PartitionNode(n)
 	d := dto.Node{
 		UUID:                      n.UUID,
 		Scheduling:                nodeSchedulingName(n.Scheduling),
@@ -84,7 +86,7 @@ func nodeDTO(n *store.Node, includeToken bool, hold store.NodeHold) dto.Node {
 		RuntimeChoices:            nodeDTORuntimeChoices(n),
 		RuntimePlugin:             n.RuntimePlugin,
 		Runtimes:                  nodeDTORuntimes(n),
-		PartitionCapabilities:     partitioncap.ForNode(n),
+		PartitionCapabilities:     partitioncap.ForNode(pnode),
 		ManagementAddress:         managementIP(*n),
 		ServerURL:                 n.ServerURL,
 		ServerURLEditable:         nodeServerURLEditable(n),
@@ -128,6 +130,12 @@ func nodeDTO(n *store.Node, includeToken bool, hold store.NodeHold) dto.Node {
 	}
 	d.RuntimeGPUBlocked = n.RuntimeGPUBlocked
 	d.RuntimeGPUPlugin = accelerator.RuntimeGPUPlugin(n.GPUVendor, n.RuntimeDriver)
+	if d.RuntimeGPUPlugin == "" && n.RuntimeGPUBlocked != "" {
+		// Rolling-upgrade compatibility: an older agent that still reports a
+		// missing-plugin block for a now-optional plugin still needs the
+		// plugin's display name populated in the cordon notice.
+		d.RuntimeGPUPlugin = accelerator.OptionalRuntimeGPUPlugin(n.GPUVendor, n.RuntimeDriver)
+	}
 	if n.RuntimeFallbackFrom != "" {
 		d.RuntimeFallbackFrom = n.RuntimeFallbackFrom
 		d.RuntimeFallbackReason = n.RuntimeFallbackReason
@@ -143,7 +151,7 @@ func nodeDTO(n *store.Node, includeToken bool, hold store.NodeHold) dto.Node {
 	if n.TopoJSON != "" {
 		d.Topology = dto.ParseNodeTopology(n.TopoJSON)
 	}
-	partitionReports := partitioncap.Decode(n)
+	partitionReports := partitioncap.Decode(pnode)
 	for i := range n.GPUs {
 		g := &n.GPUs[i]
 		arch := n.ArchOf(*g)
@@ -161,7 +169,7 @@ func nodeDTO(n *store.Node, includeToken bool, hold store.NodeHold) dto.Node {
 			PowerLimitWatts:       g.PowerLimitWatts,
 			PCIeBDF:               g.PCIeBDF,
 			NUMANode:              g.NUMANode,
-			PartitionCapabilities: partitionReports.ForGPU(g),
+			PartitionCapabilities: partitionReports.ForGPU(planning.PartitionGPU(g)),
 			MIGEnabled:            g.MIGEnabled,
 			Ownership:             g.Ownership,
 			ForeignProcesses:      g.ForeignUse(),

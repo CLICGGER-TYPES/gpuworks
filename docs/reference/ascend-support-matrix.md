@@ -124,7 +124,7 @@ tiling 注册失败或线程饥饿，因此该档不把 runveil 写成支持路�
 PRoot 兼容脚本。MiniMax-M3 的 Docker 结果同样不外推到 runveil。
 
 昇腾容器的共享设备节点（`davinci_manager`、`devmm_svm`、`hisi_hdc`、`ummu`、`uburma`）
-按宿主实际存在与否下发，其中目录形态的设备树（如 950DT 上的 `/dev/uburma/*`、`/dev/ummu/tid`）会递归展开为具体设备节点（空目录跳过，读目录失败记录告警）；调度选中的 `/dev/davinciN` 必须交给容器。宿主机存在 `/usr/lib64/urma` 时，`nerdctl`、`kube` 与 `udocker` 会按只读方式一并挂载，不存在时跳过，Docker 继续交由 `ascend-docker-runtime` 处理。多机档不在模板里
+按宿主实际存在与否下发，其中目录形态的设备树（如 950DT 上的 `/dev/uburma/*`、`/dev/ummu/tid`）会递归展开为具体设备节点（空目录跳过，读目录失败记录告警）；调度选中的 `/dev/davinciN` 必须交给容器。Docker 采用分层运行策略：守护进程已注册 `ascend` 运行时且工作正常时沿用 `ascend-docker-runtime`；未安装、未注册或在容器创建阶段因该运行时/hook 失败时，不阻挡节点，自动回退到固定 `--runtime runc` 并直接下发设备节点与只读宿主驱动/DCMI 挂载。宿主机存在 `/usr/lib64/urma` 时，直接设备透传路径（回退到 `runc` 的 Docker、`nerdctl`、`kube`）与 `udocker` 会按只读方式一并挂载，不存在时跳过，使用 `ascend` 运行时的 Docker 继续交由 `ascend-docker-runtime` 处理。多机档不在模板里
 写死网卡名，agent 按节点广播 IP 反查网卡并填充集合通信变量，显式设置仍优先。
 
 昇腾不提供 vLLM 的 CPU 权重卸载（`cpu_offload_gb` / `--cpu-offload-gb` 大于 0）：vllm-ascend 在加载权重时报
@@ -219,7 +219,7 @@ agent 升级并成功安装标准路径下的资产后，会精确删除旧的 `
 
 | 用途 | 编号 |
 |---|---|
-| `/dev/davinciN`、`ASCEND_VISIBLE_DEVICES`（Ascend Docker Runtime）、nerdctl `--device` | Phy-ID |
+| `/dev/davinciN`、`ASCEND_VISIBLE_DEVICES`（Ascend Docker Runtime）、Docker `runc` / nerdctl `--device` | Phy-ID |
 | `npu-smi info -t topo` 矩阵 | `Phy-ID<n>` 行列（芯片间 `SIO`、卡间 `HCCS_SW`，都按高速互联） |
 | `hccn_tool -i` | Phy-ID（zstack-utility `fedf490a2` 同样改用物理 ID） |
 | `npu-smi info -t health/board/device-share -i <npu> -c <chip>` | NPU ID + Chip ID，由 agent 从表格换算 |

@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -168,7 +169,7 @@ func (st networkState) detailByID(id uint) (dto.NetworkDetail, error) {
 // test run, nil when it has none.
 func (st networkState) networkDetail(n store.Network, latest *store.NetworkTestRun) dto.NetworkDetail {
 	nodes := st.nodeByID()
-	out := dto.NetworkDetail{Network: st.networkDTO(n, nodes), Nodes: []dto.NetworkNode{}, Roles: netplan.Roles, Types: netplan.Types, TypeRoles: typeRoles(), TestSupported: networkTestable(n)}
+	out := dto.NetworkDetail{Network: st.networkDTO(n, nodes), Nodes: []dto.NetworkNode{}, Roles: netplan.Roles, Types: netplan.Types, TypeRoles: typeRoles(), TestSupported: network.Network(n).Testable()}
 	out.LatestTest = networkTestDTO(latest, nodes)
 	index := map[uint]int{}
 	for _, r := range st.Resolved {
@@ -296,7 +297,7 @@ func writeNetworkInvalid(w http.ResponseWriter, e *network.InvalidError) {
 	case network.InvalidRole:
 		writeProductError(w, http.StatusBadRequest, ErrorNetworkRoleInvalid, "network roles must be one or more of storage_sync, compute, serving", map[string]any{"role": e.Value})
 	case network.InvalidType:
-		writeProductError(w, http.StatusBadRequest, ErrorNetworkTypeInvalid, "network type must be host_ethernet, host_rdma, accelerator_rdma or accelerator_hccs", map[string]any{"type": e.Value})
+		writeProductError(w, http.StatusBadRequest, ErrorNetworkTypeInvalid, "network type must be one of "+strings.Join(netplan.Types, ", "), map[string]any{"type": e.Value})
 	case network.InvalidTypeRole:
 		writeProductError(w, http.StatusBadRequest, ErrorNetworkTypeRoleInvalid, "a network of type "+e.Field+" cannot carry role "+e.Value, map[string]any{"type": e.Field, "role": e.Value})
 	case network.InvalidSelector:

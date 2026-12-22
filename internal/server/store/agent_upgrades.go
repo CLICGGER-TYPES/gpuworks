@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/server/agentupgrade/upgrademodel"
 )
 
 var ErrAgentUpgradeConflict = errors.New("another agent upgrade batch still has nodes queued")
@@ -100,36 +102,24 @@ func (s *Store) AgentUpgradeItem(runID uint, uuid string) (*AgentUpgradeItem, er
 	return &item, err
 }
 
-// slotPhases are the stages of an attempt in flight: draining the node it is
-// about to upgrade, transferring, waiting for its registration, or observed
-// after a restart.
-var slotPhases = []string{"draining", "transferring", "waiting_registration", "observing_recovery"}
-
 // upgradeOutstanding selects the attempts that hold an upgrade slot
-// (platform occupancy, ADR 0090 decision 1): those in flight (slotPhases),
+// (platform occupancy, ADR 0090 decision 1): those in flight (upgrademodel.SlotPhases),
 // and those unconfirmed at heldSince or later and not verified since. An
 // unconfirmed attempt holds its slot only for a while (the caller's policy):
 // its agent has settled by then, confirmed or rolled back; the attempt itself
 // stays unverified until its node says how it ended. The zero heldSince holds
 // every unverified one. HoldsSlot is the same rule for an item already read.
 func upgradeOutstanding(q *gorm.DB, heldSince time.Time) *gorm.DB {
-	return q.Where("phase IN ? OR (phase = ? AND verified_at IS NULL AND finished_at >= ?)", slotPhases, "unconfirmed", heldSince)
+	return q.Where("phase IN ? OR (phase = ? AND verified_at IS NULL AND finished_at >= ?)", upgrademodel.SlotPhases(), "unconfirmed", heldSince)
 }
 
 // InFlight reports whether the attempt is in an in-flight stage.
-func (i AgentUpgradeItem) InFlight() bool {
-	for _, p := range slotPhases {
-		if i.Phase == p {
-			return true
-		}
-	}
-	return false
-}
+func (i AgentUpgradeItem) InFlight() bool { return upgrademodel.Item(i).InFlight() }
 
 // HoldsSlot reports whether the attempt holds an upgrade slot at heldSince,
 // by upgradeOutstanding's rule.
 func (i AgentUpgradeItem) HoldsSlot(heldSince time.Time) bool {
-	return i.InFlight() || (i.Phase == "unconfirmed" && i.VerifiedAt == nil && i.FinishedAt != nil && !i.FinishedAt.Before(heldSince))
+	return upgrademodel.Item(i).HoldsSlot(heldSince)
 }
 
 // AgentUpgradeSlotHolders are the attempts that hold a slot
@@ -262,7 +252,7 @@ func (s *Store) claimAgentUpgrade(itemID uint, slots AgentUpgradeSlots, values m
 		Where("stop_requested_at IS NULL AND COALESCE(pause_reason, '') = '' AND COALESCE(interrupted_reason, '') = ''")
 	held := upgradeOutstanding(s.db.Model(&AgentUpgradeItem{}).Select("COUNT(*)"), slots.HeldSince)
 	inRun := s.db.Table("agent_upgrade_items AS sibling").Select("COUNT(*)").
-		Where("sibling.run_id = agent_upgrade_items.run_id AND sibling.phase IN ?", slotPhases)
+		Where("sibling.run_id = agent_upgrade_items.run_id AND sibling.phase IN ?", upgrademodel.SlotPhases())
 	self := upgradeOutstanding(s.db.Table("agent_upgrade_items AS holder").Select("1"), slots.HeldSince).
 		Where("holder.node_uuid = agent_upgrade_items.node_uuid")
 	q := s.db.Model(&AgentUpgradeItem{}).

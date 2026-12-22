@@ -18,6 +18,9 @@ import (
 // no longer exists; the caller then falls back to the deployment's snapshot.
 // One indexed row read (idx_inference_spec_identity).
 func (s *Store) TemplateSpecAPIContract(templateID uint, source, name string) (string, error) {
+	if s == nil {
+		return "", ErrNotFound
+	}
 	var row InferenceSpecRow
 	err := s.db.Select("api_contract").
 		Where("model_id = ? AND source = ? AND name = ?", templateID, source, name).

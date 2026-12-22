@@ -11,9 +11,10 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/nettest"
 )
 
-// A network's internal test is run by nettest; these are the pieces the API
-// needs to accept a request and read a stored run, so it asks this service
-// alone about networks.
+// A network's internal test is run by nettest. Its vocabulary and sizes are
+// given here in this package's terms, for judging a request
+// (test_requests.go) and reading a stored run (test_results.go), so that the
+// API asks this package alone about networks.
 
 // Test patterns a request may name.
 const (
@@ -28,6 +29,12 @@ const (
 	TestFailed  = nettest.StatusFailed
 )
 
+// Test kinds between the nodes' own addresses: TCP, and RDMA rail by rail.
+const (
+	TestTCP      = nettest.ModeTCP
+	TestRDMATool = nettest.ModeRDMATool
+)
+
 // Card test kinds: pings between the ports of accelerator cards.
 const (
 	TestCardPing   = nettest.ModeCardPing
@@ -36,11 +43,12 @@ const (
 
 // Shapes a card test reads between two nodes.
 const (
-	CardShapeFull     = nettest.ShapeFull
-	CardShapeDiagonal = nettest.ShapeDiagonal
-	CardShapeMixed    = nettest.ShapeMixed
-	CardShapeNone     = nettest.ShapeNone
-	CardShapeUntested = nettest.ShapeUntested
+	CardShapeFull       = nettest.ShapeFull
+	CardShapeDiagonal   = nettest.ShapeDiagonal
+	CardShapeMixed      = nettest.ShapeMixed
+	CardShapeIncomplete = nettest.ShapeIncomplete
+	CardShapeNone       = nettest.ShapeNone
+	CardShapeUntested   = nettest.ShapeUntested
 )
 
 // CardTestMaxSeconds bounds a card test: its rounds times the time limit of
@@ -87,15 +95,15 @@ func (e *CardTestTooLongError) Error() string {
 // network, in test order, exactly as the run will lay it out. It returns the
 // plan together with a *CardTestTooLongError when the run would exceed
 // CardTestMaxSeconds.
-func PlanCardTest(kind, pattern string, nodes [][]netplan.Rail) (CardTestPlan, error) {
+func PlanCardTest(kind, pattern, protocol string, nodes [][]netplan.Rail) (CardTestPlan, error) {
 	endpoints := make([]nettest.Endpoint, len(nodes))
 	for i, rails := range nodes {
 		endpoints[i].NodeUUID = strconv.Itoa(i)
 		for _, rail := range rails {
-			endpoints[i].Rails = append(endpoints[i].Rails, nettest.Rail{Name: rail.Name, Addr: rail.Addr})
+			endpoints[i].AddRail(rail)
 		}
 	}
-	estimate := nettest.EstimateCards(endpoints, nettest.Options{Mode: kind, Pattern: pattern})
+	estimate := nettest.EstimateCards(endpoints, nettest.Options{Mode: kind, Pattern: pattern, Protocol: protocol})
 	plan := CardTestPlan{
 		Nodes: len(nodes), Pairs: estimate.Pairs, Rounds: estimate.Rounds, Probes: estimate.Probes,
 		Seconds: estimate.Rounds * int(nettest.CardProbeTimeout/time.Second), MaxSeconds: CardTestMaxSeconds,

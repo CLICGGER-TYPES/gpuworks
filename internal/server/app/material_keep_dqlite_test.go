@@ -30,7 +30,7 @@ func TestNativeAKeptFileIsFetchedByAnotherMemberAtOnce(t *testing.T) {
 	var members materialSyncMembers
 	writer := b.memberApp(&members, 0)
 	writer.enrollment = &enrollmentServer{materialReceiver: b.receivers[0]}
-	materials := memberdata.NewMaterials(clusterMaterialHolder{a: writer, bundle: b.bundles[0]})
+	materials := memberdata.NewMaterials(clusterMaterialHolder{S: (writer).matSvc(), Bundle: b.bundles[0].materialBundle()})
 
 	logo := []byte("\x89PNG a kept logo")
 	digest := tokenizerDigestOf(logo)

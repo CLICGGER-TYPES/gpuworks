@@ -3,8 +3,8 @@ package store
 import (
 	"encoding/json"
 	"sort"
-	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/schedactivity/activitymodel"
 	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
 )
 
@@ -15,55 +15,24 @@ import (
 // it concerns; the counting itself is internal/server/schedactivity.
 
 // ActivityReason is why the scheduling activity counts an event.
-type ActivityReason string
+type ActivityReason = activitymodel.ActivityReason
 
 const (
-	// ActivityIdleYield: the residency arbiter put an idle holder to sleep
-	// for a waiter (AUTO_SLEEP, trigger preempt, reason idle).
-	ActivityIdleYield ActivityReason = "idle_yield"
-	// ActivityRankPreemption: a waiter of a higher rank took a preemptible
-	// holder's cards (reason rank, or a preemption that names no reason).
-	ActivityRankPreemption ActivityReason = "rank_preemption"
-	// ActivityTimesliceTurn: equals took turns and the holder had served its
-	// time (reason turn).
-	ActivityTimesliceTurn ActivityReason = "timeslice_turn"
-	// ActivityOperatorYield: an operator's yielding wake put the holder to
-	// sleep (YIELDED_FOR_WAKE).
-	ActivityOperatorYield ActivityReason = "operator_yield"
-	// ActivityScheduled: a schedule slept, woke or scaled a deployment.
-	ActivityScheduled ActivityReason = "scheduled"
-	// ActivityPlacement: the platform placed a new replica on a node
-	// (UNIT_PLACED) or moved one off a node an operator drains
-	// (NODE_DRAIN_MOVED). A replica moved off a lost node is a failure.
-	ActivityPlacement ActivityReason = "placement"
-	// ActivityFailure: a replica rebuilt, a node replaced, a unit out of
-	// retries, a rolling update stalled, a wake that timed out waiting, an
-	// automatic order that failed.
-	ActivityFailure ActivityReason = "failure"
-	// ActivityQueued: a deployment could not be placed, or a wake waits for
-	// room.
-	ActivityQueued ActivityReason = "queued"
+	ActivityIdleYield      = activitymodel.ActivityIdleYield
+	ActivityRankPreemption = activitymodel.ActivityRankPreemption
+	ActivityTimesliceTurn  = activitymodel.ActivityTimesliceTurn
+	ActivityOperatorYield  = activitymodel.ActivityOperatorYield
+	ActivityScheduled      = activitymodel.ActivityScheduled
+	ActivityPlacement      = activitymodel.ActivityPlacement
+	ActivityFailure        = activitymodel.ActivityFailure
+	ActivityQueued         = activitymodel.ActivityQueued
 )
 
-// activityReasons is the order the reasons are listed and stacked in.
-var activityReasons = []ActivityReason{
-	ActivityIdleYield, ActivityRankPreemption, ActivityTimesliceTurn, ActivityOperatorYield,
-	ActivityScheduled, ActivityPlacement, ActivityFailure, ActivityQueued,
-}
-
 // ActivityReasons lists every reason, in the order they are shown.
-func ActivityReasons() []ActivityReason { return append([]ActivityReason(nil), activityReasons...) }
+func ActivityReasons() []ActivityReason { return activitymodel.ActivityReasons() }
 
-// ActivityReasonIndex is the reason's position in ActivityReasons, -1 for
-// none.
-func ActivityReasonIndex(r ActivityReason) int {
-	for i, have := range activityReasons {
-		if have == r {
-			return i
-		}
-	}
-	return -1
-}
+// ActivityReasonIndex is the reason's position in ActivityReasons, -1 for none.
+func ActivityReasonIndex(r ActivityReason) int { return activitymodel.ActivityReasonIndex(r) }
 
 // The codes of a replica placed or moved by a drain, as the controller writes
 // them (pinned by scheduling_catalogue_test.go in the app package).
@@ -126,10 +95,7 @@ func SchedulingActivityReason(code, data string) (ActivityReason, bool) {
 }
 
 // EventCard is one GPU an event concerns: its node's UUID and its index.
-type EventCard struct {
-	NodeUUID string
-	GPU      int
-}
+type EventCard = activitymodel.EventCard
 
 // instancePlacement is where an instance holds cards: its node's UUID and
 // the card indexes.
@@ -242,24 +208,7 @@ func (s *Store) schedulingPlacement(code, rowInstance string, params map[string]
 // ObservedEvent is an event the scheduling activity counts, as the store
 // hands it over once written (SetEventObserver) and as the backfill reads it
 // back (SchedulingActivitySince): one path for both.
-type ObservedEvent struct {
-	ID           uint
-	At           time.Time
-	DeploymentID uint
-	InstanceUUID string
-	// Reason and Counted: the reason the activity counts it under.
-	Reason  ActivityReason
-	Counted bool
-	// Yield: a deployment gave its cards up (IsYield), for ForDeployment
-	// when that names one; Wake: the platform woke it (IsAutoWake).
-	Yield, Wake   bool
-	ForDeployment uint
-	// Cards are the cards it concerns (eventCards).
-	Cards []EventCard
-	// Residency is a state, sleep or removal event of an instance, decoded:
-	// what says whether the instance is awake and holds cards.
-	Residency *ResidencyEvent
-}
+type ObservedEvent = activitymodel.ObservedEvent
 
 // observedEvent turns a written event into what the activity counts; ok is
 // false for an event it has no use for.
@@ -337,52 +286,6 @@ func (s *Store) observe(row InstanceEvent, cards []EventCard) {
 	if ev, ok := observedEvent(row, cards); ok {
 		(*fn)(ev)
 	}
-}
-
-// ListedInSharing says a deployment has a row in the stats of the
-// deployments that share cards: one that exists and yields at all (any
-// policy but never), or a deleted one that gave its cards up or was given
-// another's over the window (its policy is not kept, so what it did is what
-// says it shared).
-func ListedInSharing(info ResidencyDeployment, c ResidencySwitches) bool {
-	if info.Deleted {
-		return c.TookPartInYields()
-	}
-	return info.Yield != yieldpolicy.Never
-}
-
-// Presence is the part of [from, now] a deployment existed in: from its
-// creation, or from when its instances first held cards (seenFrom) when that
-// is earlier (a deleted deployment's creation is not kept), to its deletion,
-// or to when its instances last held cards (seenTo) when that is not known,
-// and to now while it exists. It is the one definition the sharing stats and
-// the activity's hour rows use.
-func Presence(info ResidencyDeployment, seenFrom, seenTo, from, now time.Time) (start, end time.Time) {
-	start, end = seenFrom, now
-	if !info.Since.IsZero() && info.Since.Before(start) {
-		start = info.Since
-	}
-	if start.Before(from) {
-		start = from
-	}
-	if info.Deleted {
-		end = seenTo
-		if !info.Until.IsZero() && info.Until.Before(now) {
-			end = info.Until
-		}
-	}
-	return start, end
-}
-
-// DeploymentActivity is a deployment's figures over a window, as the
-// scheduling activity counted them.
-type DeploymentActivity struct {
-	ResidencySwitches
-	// AwakeMS is how long at least one of its instances was awake.
-	AwakeMS int64
-	// HeldFrom and HeldTo span the time its instances held cards in the
-	// window, in any state; zero when they held none.
-	HeldFrom, HeldTo time.Time
 }
 
 // LiveCardsOf is where the instances of some deployments hold cards now: one

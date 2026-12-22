@@ -91,12 +91,13 @@ func sameResources(a, b *proto.ContainerResources) bool {
 // Replay has no access to the template being assembled. Each rank is
 // checked against its own allocation and the same deployment settings.
 type templateReplay struct {
-	dep       *store.Deployment
-	model     *store.Model
-	image     string
-	command   templateexport.Command
-	multiNode *parallelism.MultiNodeShape
-	site      deploy.SiteResourceDefault
+	dep          *store.Deployment
+	requirements map[string][]string
+	model        *store.Model
+	image        string
+	command      templateexport.Command
+	multiNode    *parallelism.MultiNodeShape
+	site         deploy.SiteResourceDefault
 }
 
 // A saved edit can intentionally leave old instances running (apply=none).
@@ -110,7 +111,7 @@ func (r templateReplay) verify(rank templateRank, allocation templateAllocation,
 	if desired.Image != r.image || (dep.Image != "" && dep.Image != desired.Image) || (desired.Engine != "" && desired.Engine != dep.Engine) || desired.VRAMLimitBytes != dep.VRAMLimitBytes {
 		return templateexport.Unavailable(templateexport.ReasonLaunchChanged, nil)
 	}
-	request, _, _, err := planning.DeploymentLaunch(dep, nil, allocation.node, r.model, nil)
+	request, _, _, err := planning.DeploymentLaunch(dep, r.requirements, allocation.node, r.model, nil)
 	if err != nil {
 		return err
 	}
@@ -213,20 +214,18 @@ func captureServingLaunch(in *templateexport.Input, actual proto.ResolvedLaunch,
 		}
 	}
 	// The serving launch owns the operations. Preserve the pinned spec's
-	// monitoring and routes when the launch only records the operations.
-	// Decode into a fresh operation list: json.Unmarshal can otherwise
-	// retain request defaults from an unrelated operation at the same index.
+	// monitoring, routes, and per-turn template kwargs when the launch only
+	// records the operations.
 	var api *inferenceapi.Contract
 	if in.TemplateSpec != nil {
 		api = in.TemplateSpec.API
 	}
 	if len(actual.APIContract) > 0 {
-		if api != nil {
-			api.Operations = nil
-		}
-		if err := json.Unmarshal(actual.APIContract, &api); err != nil {
+		launched, err := templateexport.LaunchedAPIContract(actual.APIContract, api)
+		if err != nil {
 			return err
 		}
+		api = launched
 	}
 	if api == nil {
 		// Older instances without an API record fall back to the selected

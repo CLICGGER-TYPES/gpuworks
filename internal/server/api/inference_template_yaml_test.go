@@ -53,6 +53,7 @@ func fullModelConfig() *modelconfig.Config {
 		NumAttentionHeads: 64, NumKeyValueHeads: 8, HeadDim: 128, MaxPositionEmbeddings: 40960, VocabSize: 151936,
 		TorchDtype: "bfloat16", RopeScaling: map[string]any{"rope_type": "yarn", "factor": 4.5}, SlidingWindow: 1024,
 		UseSlidingWindow: boolPtr(true), KVLoraRank: 512, QKRopeHeadDim: 64, QKNopeHeadDim: 128, VHeadDim: 128,
+		EngramNumEmbeddings: []int{384006168, 384016682}, EngramHeadDim: 256, MoeIntermediateSize: 2304,
 		LayerTypes: []string{"full_attention", "sliding_attention"}, KVCache: boolPtr(true),
 		TextConfig: inner, ThinkerConfig: inner, VisionConfig: tower, AudioConfig: tower,
 	}
@@ -78,7 +79,11 @@ func fullTemplateCatalog(asset []byte) inferencecatalog.FlatCatalog {
 	}}
 	chat := inferenceapi.Operation{
 		Type: inferenceapi.OperationChat, Endpoint: "/v1/chat/completions", Mode: "stream", RequestEncoding: "json",
-		RequestDefaults: map[string]any{"stream": true, "temperature": 0.25, "nested": map[string]any{"top_k": 20}},
+		UserTurnKwargs: &inferenceapi.UserTurnKwargs{List: "translation_languages", Fields: []string{"source_lang_code", "target_lang_code"}},
+		RequestDefaults: map[string]any{
+			"stream": true, "temperature": 0.25, "nested": map[string]any{"top_k": 20},
+			"chat_template_kwargs": map[string]any{"source_lang_code": "en", "target_lang_code": "fr"},
+		},
 		Inputs: []inferenceapi.InputField{
 			{Name: "reasoning_effort", Kind: "select", Options: []string{"low", "high"}, Default: "low", Required: true, Label: localization.Text{"en": "Reasoning", "zh-CN": "推理"}},
 			{Name: "reference", Kind: "image", Encoding: "data_url"},
@@ -99,7 +104,7 @@ func fullTemplateCatalog(asset []byte) inferencecatalog.FlatCatalog {
 		PreStartArgv: []string{"/opt/gpuworks/serve.py", "--prepare"},
 		Assets:       []inferencecatalog.Asset{{File: fullAssetPath, SHA256: hex.EncodeToString(digest[:]), SizeBytes: int64(len(asset)), UnpackTo: "/opt/gpuworks/serve.py"}},
 		Entrypoint:   []string{"python3", "-m", "vllm.entrypoints.openai.api_server"},
-		Placement:    &inferencecatalog.Placement{Language: "starlark", Resolver: fullPlacementFn, MaxNodes: 2},
+		Placement:    &inferencecatalog.Placement{Language: "starlark", Resolver: fullPlacementFn, MaxNodes: 2, RequireSpecName: boolPtr(true)},
 		API:          &inferencecatalog.APIContract{HealthEndpoint: "/health", TokenizerRef: "ms://Acme/Tokenizer@0123456789abcdef0123456789abcdef01234567", Operations: []inferenceapi.Operation{chat, completion}, Metrics: prometheus},
 		Components:   []inferencecatalog.Component{primary, draft},
 		PDMode:       "vllm-nixl",
@@ -122,6 +127,7 @@ func fullTemplateCatalog(asset []byte) inferencecatalog.FlatCatalog {
 		GPUs:           inferencecatalog.GPUSelector{Vendor: "ascend"},
 		MultiNode:      &parallelism.MultiNodeShape{Nodes: 2, TP: 2, PP: 2, Replicas: 3},
 		PreStartScript: "set -e\necho preparing\n  indented line\n",
+		Placement:      &inferencecatalog.Placement{Language: "starlark", Resolver: fullPlacementFn, RequireSpecName: boolPtr(false)},
 		// -1 is "no limit", apart from 0 (the site default): the round trip
 		// must keep the sentinel.
 		CPULimitMillis: -1, MemoryLimitBytes: -1,
@@ -338,6 +344,7 @@ func TestInferenceTemplateYAMLRoundTripsEveryFieldThroughImport(t *testing.T) {
 		"tokenizer_ref: ms://Acme/Tokenizer@0123456789abcdef0123456789abcdef01234567",
 		"runtime_weight_bytes: 70000000000", "pd_mode: vllm-nixl-ucx", "shm_bytes: 429496729600", "memlock_unlimited: true", "start_timeout_sec: 5400", "docker_args:", "--cap-add=SYS_PTRACE", "cpu_limit_millis: 16000", "memory_limit_bytes: 549755813888", "cpu_limit_millis: -1", "memory_limit_bytes: -1", "kv_bytes_per_token:", "model_config:", "unsupported:",
 		"arch_id: sm_90", "readme_zh_cn: README.zh-CN.md", "resolver: |", "max_nodes: 2", "pre_start_script: |", "request_defaults:", "format: json",
+		"user_turn_kwargs:", "list: translation_languages", "require_spec_name: true", "require_spec_name: false",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("editor YAML lacks %q:\n%s", want, text)

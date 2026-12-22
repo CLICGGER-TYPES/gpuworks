@@ -106,7 +106,7 @@ func secretMaterialFiles(t *testing.T) []string {
 //	go test -tags dqlite,linux -count=1 -run TestMaterialSecretsAreForbiddenOnEveryHolderRoute ./internal/server/app
 func TestMaterialSecretsAreForbiddenOnEveryHolderRoute(t *testing.T) {
 	f := newHolderGateFixture(t)
-	data := filepath.Dir(f.receiver.root)
+	data := filepath.Dir(f.receiver.Root())
 	openMaterialHoldersForTest(f.receiver, materialWanted{}, store.ClusterTransportMember{ID: 1, KeyFingerprint: f.seedKey})
 	handler := f.routes()
 	for _, name := range secretMaterialFiles(t) {
@@ -127,7 +127,7 @@ func TestMaterialSecretsAreForbiddenOnEveryHolderRoute(t *testing.T) {
 			if _, err := persistLocalMaterialInventory(t.Context(), data, f.st, 1, MaterialInventory{Files: []MaterialFile{{Class: class.Class, Path: full, SHA256: digest, Bytes: int64(len(body))}}}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := os.Lstat(filepath.Join(f.receiver.root, digest[:2], digest)); !os.IsNotExist(err) {
+			if _, err := os.Lstat(filepath.Join(f.receiver.Root(), digest[:2], digest)); !os.IsNotExist(err) {
 				t.Fatalf("the pass copied %s into the canonical copies: %v", name, err)
 			}
 			for _, route := range holderRoutes {
@@ -152,7 +152,7 @@ func TestMaterialSecretsAreForbiddenOnEveryHolderRoute(t *testing.T) {
 //	go test -tags dqlite,linux -count=1 -run TestMaterialUpgradeRemovesSecretCopiesBeforeServing ./internal/server/app
 func TestMaterialUpgradeRemovesSecretCopiesBeforeServing(t *testing.T) {
 	f := &copySweepFixture{holderGateFixture: newHolderGateFixture(t)}
-	f.data = filepath.Dir(f.receiver.root)
+	f.data = filepath.Dir(f.receiver.Root())
 	handler := f.routes()
 	var secrets []string
 	for _, name := range []string{"server.key", "ca.key", "master.key"} {
@@ -180,11 +180,11 @@ func TestMaterialUpgradeRemovesSecretCopiesBeforeServing(t *testing.T) {
 
 	// The first cleanup, run as the member's pass runs it, on a member whose
 	// gate is still closed.
-	f.receiver.holders = new(materialHolders)
+	f.receiver.SetHolders(new(materialHolders))
 	handler = f.routes()
 	a := &App{cfg: Config{DataDir: f.data}, store: f.st}
-	a.materialHolders.Store(f.receiver.holders)
-	f.receiver.holders.observeMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
+	a.materials.Holders.Store(f.receiver.Holders())
+	f.receiver.Holders().ObserveMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
 	a.completeMaterialsLogged(t.Context(), f.bundle, 1)
 	for _, digest := range secrets {
 		if copied, indexed := f.has(digest); copied || indexed {
@@ -223,7 +223,7 @@ func TestMaterialUpgradeRemovesSecretCopiesBeforeServing(t *testing.T) {
 //	go test -tags dqlite,linux -count=1 -run TestMaterialHoldersOpenBeforeTheFirstCompletion ./internal/server/app
 func TestMaterialHoldersOpenBeforeTheFirstCompletion(t *testing.T) {
 	f := &copySweepFixture{holderGateFixture: newHolderGateFixture(t)}
-	f.data = filepath.Dir(f.receiver.root)
+	f.data = filepath.Dir(f.receiver.Root())
 	secret := f.put(t, "another member's server.key")
 	size := int64(len("another member's server.key"))
 	dir, ok := memberdata.ClassDir(MaterialOfflineImage)
@@ -242,11 +242,11 @@ func TestMaterialHoldersOpenBeforeTheFirstCompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	f.receiver.holders = new(materialHolders)
+	f.receiver.SetHolders(new(materialHolders))
 	handler := f.routes()
 	a := &App{cfg: Config{DataDir: f.data}, store: f.st}
-	a.materialHolders.Store(f.receiver.holders)
-	f.receiver.holders.observeMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
+	a.materials.Holders.Store(f.receiver.Holders())
+	f.receiver.Holders().ObserveMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
 	overrideSize := int64(len("holder gate dl/override-agent"))
 	if w := ask(handler, holderRoutes[0], f.seed, f.override, overrideSize); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("before the first cleanup: %d, want 503", w.Code)
@@ -286,13 +286,13 @@ func TestMaterialHoldersOpenBeforeTheFirstCompletion(t *testing.T) {
 //	GPUWORKS_DQLITE_BIN=<helper> go test -tags dqlite,nosqlite3 -count=1 -run TestMaterialHoldersStayClosedWhileTheCleanupFails ./internal/server/app
 func TestMaterialHoldersStayClosedWhileTheCleanupFails(t *testing.T) {
 	f := &copySweepFixture{holderGateFixture: newHolderGateFixture(t)}
-	f.data = filepath.Dir(f.receiver.root)
+	f.data = filepath.Dir(f.receiver.Root())
 	secret := f.put(t, "another member's server.key")
-	f.receiver.holders = new(materialHolders)
+	f.receiver.SetHolders(new(materialHolders))
 	handler := f.routes()
 	a := &App{cfg: Config{DataDir: f.data}, store: f.st}
-	a.materialHolders.Store(f.receiver.holders)
-	f.receiver.holders.observeMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
+	a.materials.Holders.Store(f.receiver.Holders())
+	f.receiver.Holders().ObserveMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
 	overrideSize := int64(len("holder gate dl/override-agent"))
 
 	// The index rows of the copies to remove cannot be forgotten outside

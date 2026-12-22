@@ -14,7 +14,8 @@
     "GPU_MEMORY_UTILIZATION_TOO_LOW": "At utilization {{gpu_memory_utilization}}, a {{card_gib}} GiB GPU has a budget of {{available_gib}} GiB for {{weights_gib}} GiB of weights and {{required_gib}} GiB total startup. $t(deploy:utilizationBudgetCause.{{weights_fit}}). Increase utilization and re-evaluate.",
     "PD_MOONCAKE_IMAGE_UNSUPPORTED": "Image {{image}} lacks the Mooncake transfer engine required by {{mode}}. Choose an image with Mooncake or disable PD disaggregation.",
     "PD_IMAGE_UNSUPPORTED": "Image {{image}} lacks the PPU Mooncake IPC patch required by {{mode}}. Select an image with the patch.",
-    "DGPU_QUOTA_IMAGE_UNSUPPORTED": "Image {{image}} does not support dGPU memory quotas. Select another image or disable the quota."
+    "DGPU_QUOTA_IMAGE_UNSUPPORTED": "Image {{image}} does not support dGPU memory quotas. Select another image or disable the quota.",
+    "TEMPLATE_SPEC_NAME_REQUIRED": "Select a deployment profile for GPU “{{gpu}}” and set {{field}}."
   },
   "noOperations": {
     "title": "This deployment will expose no inference API",
@@ -283,7 +284,8 @@
     "gpuCC": "CC {{value}}",
     "gpuNamePattern": "name pattern {{value}}",
     "noReportedGPU": "no reported GPUs",
-    "hardwareDifference": "Required: {{required}}. Reported: {{actual}}. No GPU passed the deployment hardware checks."
+    "hardwareDifference": "Required: {{required}}. Reported: {{actual}}. No GPU passed the deployment hardware checks.",
+    "candidateHardwareDifference": "No GPU matches the candidate template specs ({{specs}}). Reported: {{actual}}."
   },
   "distributedRecommendationReason": {
     "no_layout": "No TP and PP combination fits the stated degrees and these nodes' GPU counts."
@@ -292,6 +294,7 @@
     "sleeping_residue": "keep {{sleeping_gib}} GiB resident for sleeping instances.",
     "foreign_held": "Processes outside the platform use {{foreign_gib}} GiB of the card, and {{foreign_headroom_gib}} GiB is kept free beside them.",
     "foreign_held_only": "Processes outside the platform use {{foreign_gib}} GiB of the card.",
+    "foreign_release_cards": "The affected GPUs on {{node}} are {{gpus}}.",
     "memory_contract_hint": "If the engine offloads weights or quantizes at load time, its template can declare the real per-GPU memory with a placement resolver.",
     "image_delivery_detail": "Reported failure: {{detail}}",
     "model_unavailable_detail": "Reported failure: {{detail}}",
@@ -656,7 +659,6 @@
     "contextExceeds": "One request of the maximum context does not fit in the KV cache. Startup memory is about {{required}} / {{capacity}} GiB per GPU.",
     "grade": {
       "rough": "Rough Estimate",
-      "notApplicable": "Not applicable",
       "measured": "Measured",
       "incomplete": "Incomplete"
     },
@@ -675,9 +677,11 @@
     "measured": "Measured",
     "maxConcurrency": "Estimated maximum concurrency: {{value}}",
     "startupMinimum": "Minimum startup requirement: {{value}} GiB",
+    "cpuOffload": "CPU offload keeps {{value}} GiB of weights per GPU in host memory; the estimate excludes them.",
+    "offloadUncounted": "Some weights stay in host memory but are still counted here, so the estimate may be high.",
     "actualTotal": "Actual measured usage: {{value}} GiB",
     "utilization": "(utilization {{value}}%)",
-    "confidence": "Estimate confidence: {{value}}",
+    "kvBasis": "KV capacity basis: {{value}}",
     "partitionCapacity": "dGPU limit {{value}} GiB",
     "kvPoolSummary": "KV pool {{value}} GiB · estimated {{tokens}} tokens",
     "measuredKvSummary": "KV pool {{value}} GiB · {{tokens}} tokens reported by the engine at startup",
@@ -691,6 +695,8 @@
     "kvPoolNotApplicable": "KV pool {{value}} GiB · this model keeps no KV cache"
   },
   "runtimeCommand": {
+    "rankGPUs": "GPU [{{indexes}}]",
+    "rankTopology": "TP{{tp}} / PP{{pp}}",
     "environment": "Configured Environment Variables",
     "launchCommand": "Launch Command",
     "title": "Configured Launch Preview",
@@ -814,6 +820,7 @@
       "previewTitle": "Preview (the actual scheduling decides)",
       "multiAutoTitle": "Nodes picked automatically",
       "autoGroupNoPreview": "No group of nodes fits yet; see the message above.",
+      "autoGroupRequiresTP": "Enter TP to preview the node group.",
       "systemConditions": "Hardware and network",
       "systemConditionsHelp": "Only nodes carrying one of the chosen values for each kind are candidates. Values of one kind are alternatives; different kinds must all hold.",
       "systemConditionsPlaceholder": "Any hardware, any network",
@@ -975,6 +982,7 @@
       "fromNodes": "Leave a degree empty to recommend a layout that fits all selected nodes.",
       "tpAutomatic": "Leave empty to size from the memory estimate and topology",
       "tpRequiredAuto": "Automatic placement needs a TP: the platform has to know how many GPUs each node gives a rank",
+      "enterTP": "Enter a TP degree",
       "tensor": "Tensor Parallel",
       "expert": "Expert Parallel",
       "moeOnly": "MoE only",

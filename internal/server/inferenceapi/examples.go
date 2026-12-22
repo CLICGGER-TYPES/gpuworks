@@ -450,6 +450,9 @@ func renderPython(example Example, model string, definition Definition, at examp
 	if bytes.Contains(request.Body, []byte(exampleWAVDataURL)) {
 		lines = append(lines, strings.TrimSuffix(placeholderWAVComment, "\n"))
 	}
+	if request.ContentType == "application/json" {
+		lines = append(lines, "import json")
+	}
 	if len(audioFiles) > 0 {
 		lines = append(lines, "import base64")
 	}
@@ -467,7 +470,10 @@ func renderPython(example Example, model string, definition Definition, at examp
 		if err := json.Indent(&pretty, request.Body, "", "    "); err != nil {
 			pretty.Write(request.Body)
 		}
-		lines = append(lines, "payload = "+pretty.String())
+		// Keep the JSON readable and preserve the declared order of object keys.
+		// Escape the raw Python string delimiter using equivalent JSON escapes.
+		payload := strings.ReplaceAll(pretty.String(), "'''", `\u0027\u0027\u0027`)
+		lines = append(lines, "payload = json.loads(r'''\n"+payload+"\n''')")
 		if len(audioFiles) > 0 {
 			lines = append(lines, "audio_files = "+string(audioFiles), exampleAudioEncoding, "", "import requests")
 		}

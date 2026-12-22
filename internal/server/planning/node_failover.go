@@ -184,9 +184,10 @@ func NodeArch(node *store.Node) string { return nodeArch(node) }
 // are dropped: they name cards of the node it leaves, and the scheduler picks
 // the new node's.
 func WithRankOn(unit PDUnit, rank int, node string) PDUnit {
-	out := PDUnit{NodeUUID: unit.NodeUUID, GPUIndexes: unit.GPUIndexes, Followers: append([]PDRank(nil), unit.Followers...)}
+	out := unit
+	out.Followers = append([]PDRank(nil), unit.Followers...)
 	if rank == 0 {
-		out.NodeUUID, out.GPUIndexes = node, nil
+		out.NodeUUID, out.GPUIndexes, out.EchoedGPUIndexes = node, nil, nil
 		return out
 	}
 	if rank-1 < len(out.Followers) {

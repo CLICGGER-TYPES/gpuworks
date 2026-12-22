@@ -14,7 +14,8 @@
     "GPU_MEMORY_UTILIZATION_TOO_LOW": "每卡 {{card_gib}} GiB，比例 {{gpu_memory_utilization}} 可用 {{available_gib}} GiB，权重需 {{weights_gib}} GiB，启动共需 {{required_gib}} GiB。$t(deploy:utilizationBudgetCause.{{weights_fit}})，请提高显存利用率。",
     "PD_MOONCAKE_IMAGE_UNSUPPORTED": "镜像 {{image}} 缺少 {{mode}} 所需的 Mooncake 传输引擎，请更换支持 Mooncake 的镜像或关闭 PD 分离。",
     "PD_IMAGE_UNSUPPORTED": "镜像 {{image}} 缺少 {{mode}} 所需的 PPU Mooncake IPC 补丁。请切换到带有该补丁的镜像。",
-    "DGPU_QUOTA_IMAGE_UNSUPPORTED": "镜像 {{image}} 不支持 dGPU 显存限额，请更换镜像或关闭限额。"
+    "DGPU_QUOTA_IMAGE_UNSUPPORTED": "镜像 {{image}} 不支持 dGPU 显存限额，请更换镜像或关闭限额。",
+    "TEMPLATE_SPEC_NAME_REQUIRED": "请为 GPU“{{gpu}}”选择部署档位并设置 {{field}}。"
   },
   "noOperations": {
     "title": "这个部署不会暴露任何推理 API",
@@ -283,7 +284,8 @@
     "gpuCC": "CC {{value}}",
     "gpuNamePattern": "名称模式 {{value}}",
     "noReportedGPU": "未上报 GPU",
-    "hardwareDifference": "要求：{{required}}；实际：{{actual}}。没有 GPU 通过部署硬件检查。"
+    "hardwareDifference": "要求：{{required}}；实际：{{actual}}。没有 GPU 通过部署硬件检查。",
+    "candidateHardwareDifference": "没有 GPU 与候选模板规格（{{specs}}）匹配。实际：{{actual}}。"
   },
   "distributedRecommendationReason": {
     "no_layout": "没有符合已填并行度和这些节点 GPU 数量的 TP、PP 组合。"
@@ -292,6 +294,7 @@
     "sleeping_residue": "休眠实例需保留 {{sleeping_gib}} GiB 常驻显存。",
     "foreign_held": "平台外的进程占用此卡 {{foreign_gib}} GiB，另在其旁保留 {{foreign_headroom_gib}} GiB 余量。",
     "foreign_held_only": "平台外的进程占用此卡 {{foreign_gib}} GiB。",
+    "foreign_release_cards": "{{node}} 上受影响的 GPU 为 {{gpus}}。",
     "memory_contract_hint": "卸载权重或加载时量化的引擎，模板可用 placement 解析器声明每卡显存。",
     "image_delivery_detail": "失败原因：{{detail}}",
     "model_unavailable_detail": "失败原因：{{detail}}",
@@ -656,7 +659,6 @@
     "contextExceeds": "按最大上下文，一次请求放不进 KV 缓存。启动固定需求每卡约 {{required}} / {{capacity}} GiB。",
     "grade": {
       "rough": "粗估",
-      "notApplicable": "不适用",
       "measured": "实测",
       "incomplete": "不完整"
     },
@@ -675,9 +677,11 @@
     "measured": "实测",
     "maxConcurrency": "估算最大并发：{{value}}",
     "startupMinimum": "最小启动要求：{{value}} GiB",
+    "cpuOffload": "每卡有 {{value}} GiB 权重卸载到主机内存，估算已扣除。",
+    "offloadUncounted": "有权重放在主机内存，这里仍按显存计入，估算可能偏高。",
     "actualTotal": "实际测得占用：{{value}} GiB",
     "utilization": "（利用率 {{value}}%）",
-    "confidence": "估算置信度：{{value}}",
+    "kvBasis": "KV 容量依据：{{value}}",
     "partitionCapacity": "dGPU 上限 {{value}} GiB",
     "kvPoolSummary": "KV pool {{value}} GiB · 预计 {{tokens}} tokens",
     "measuredKvSummary": "KV pool {{value}} GiB · 引擎启动时报告 {{tokens}} tokens",
@@ -691,6 +695,8 @@
     "kvPoolNotApplicable": "KV pool {{value}} GiB · 该模型没有 KV cache"
   },
   "runtimeCommand": {
+    "rankGPUs": "GPU [{{indexes}}]",
+    "rankTopology": "TP{{tp}} / PP{{pp}}",
     "environment": "配置的环境变量",
     "launchCommand": "启动命令",
     "title": "启动配置预览",
@@ -814,6 +820,7 @@
       "previewTitle": "预览（以实际调度为准）",
       "multiAutoTitle": "自动挑选的节点",
       "autoGroupNoPreview": "目前凑不出可用的节点组，详见上方说明。",
+      "autoGroupRequiresTP": "填写 TP 后可预览节点组。",
       "systemConditions": "硬件与网络",
       "systemConditionsHelp": "只有带所选值的节点才是候选节点。同一类的多个值是「其中之一」，不同类必须同时满足。",
       "systemConditionsPlaceholder": "不限硬件与网络",
@@ -975,6 +982,7 @@
       "fromNodes": "留空的并行度将按模型和所有所选节点的可用资源推荐。",
       "tpAutomatic": "留空由显存估算与拓扑自动决定",
       "tpRequiredAuto": "自动放置需要先填写 TP：平台要知道每个节点给每个 rank 几张卡",
+      "enterTP": "填写 TP 并行度",
       "tensor": "张量并行",
       "expert": "专家并行",
       "moeOnly": "仅适用于 MoE",

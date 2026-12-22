@@ -108,10 +108,14 @@ func (w *world) rotate(t *testing.T) rotation {
 // watch keeps asking what any client of the platform asks while the
 // credentials rotate, and records every answer that was not a success.
 type watch struct {
-	w    *world
-	stop chan struct{}
-	done sync.WaitGroup
-	mu   sync.Mutex
+	w        *world
+	stop     chan struct{}
+	stopOnce sync.Once
+	// rotated is closed once the rotation is over; until then the probes ask
+	// without a pause.
+	rotated chan struct{}
+	done    sync.WaitGroup
+	mu      sync.Mutex
 	// asked holds when each request of each probe was sent and answered,
 	// in order.
 	asked  map[string][]asked
@@ -128,6 +132,11 @@ type asked struct{ sent, answered time.Time }
 // while it watches.
 const maxProbeGap = time.Second
 
+// probePause is the time a probe waits between two requests once the rotation
+// is over. A rotation can be shorter than this and fall between two requests,
+// so there is no pause before.
+const probePause = 50 * time.Millisecond
+
 // streamEnd is how and when a streamed answer ended.
 type streamEnd struct {
 	err error
@@ -136,7 +145,7 @@ type streamEnd struct {
 
 func (w *world) startWatch(t *testing.T) *watch {
 	t.Helper()
-	wt := &watch{w: w, stop: make(chan struct{}), asked: map[string][]asked{}}
+	wt := &watch{w: w, stop: make(chan struct{}), rotated: make(chan struct{}), asked: map[string][]asked{}}
 	probes := map[string]func() (int, string){
 		"readyz": func() (int, string) {
 			status, body := probe(w.as(""), http.MethodGet, "/api/v1/readyz", nil)
@@ -159,15 +168,23 @@ func (w *world) startWatch(t *testing.T) *watch {
 			return status, body
 		},
 	}
+	// A test that ends early stops the probes too, before the server goes.
+	t.Cleanup(wt.end)
 	for name, ask := range probes {
 		wt.done.Add(1)
 		go func() {
 			defer wt.done.Done()
 			for {
+				var pause time.Duration
+				select {
+				case <-wt.rotated:
+					pause = probePause
+				default:
+				}
 				select {
 				case <-wt.stop:
 					return
-				case <-time.After(50 * time.Millisecond):
+				case <-time.After(pause):
 				}
 				sent := time.Now()
 				status, body := ask()
@@ -248,6 +265,12 @@ func (w *world) openStream(t *testing.T, served string) chan streamEnd {
 	return result
 }
 
+// end stops the probes and waits for their last answers.
+func (wt *watch) end() {
+	wt.stopOnce.Do(func() { close(wt.stop) })
+	wt.done.Wait()
+}
+
 // finish stops the probes and holds that every probe ran while the
 // credentials rotated, none failed, and every stream opened before the
 // rotation ended whole once it was over.
@@ -265,8 +288,7 @@ func (wt *watch) finish(t *testing.T, r rotation) {
 			t.Errorf("streamed answer %d across the rotation did not end", i)
 		}
 	}
-	close(wt.stop)
-	wt.done.Wait()
+	wt.end()
 	wt.mu.Lock()
 	defer wt.mu.Unlock()
 	// Each probe was answered before the rotation started and asked again

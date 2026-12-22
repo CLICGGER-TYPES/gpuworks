@@ -74,6 +74,9 @@ export function placementRefusalText(
       const facts = value.params.actual_gpus as GPUPredicate[];
       const actual = [...new Set(facts.map((gpu) => [gpu.name || t("placementReason.gpuUnknown"), gpu.vendor, gpu.arch_id,
         (gpu.vendor === "nvidia" || gpu.cc) ? t("placementReason.gpuCC", { value: gpu.cc || t("placementReason.gpuUnknown") }) : ""].filter(Boolean).join(" · ")))].join("; ") || t("placementReason.noReportedGPU");
+      if (Array.isArray(value.params.candidate_specs)) {
+        return t("placementReason.candidateHardwareDifference", { specs: value.params.candidate_specs.join(", "), actual });
+      }
       const required = [value.params.required_vendor || value.params.vendor, value.params.required_arch_id,
         value.params.required_cc ? t("placementReason.gpuCC", { value: value.params.required_cc }) : "",
         value.params.required_name ? t("placementReason.gpuNamePattern", { value: value.params.required_name }) : ""].filter(Boolean).join(" · ");
@@ -118,6 +121,13 @@ function scheduleParams(t: TFunction<"deploy">, code: string, params: Record<str
 // itself, so the message never renders a placeholder for a value nobody wrote.
 function scheduleNote(t: TFunction<"deploy">, value: Exclude<ScheduleMessageLike, string>): string {
   switch (value.code) {
+    case "gpus_held_outside_platform": {
+      const node = typeof value.params?.node === "string" ? value.params.node.trim() : "";
+      const gpus = listText(value.params?.gpus);
+      return node && gpus
+        ? " " + t("scheduleNote.foreign_release_cards", { node, gpus })
+        : "";
+    }
     case "insufficient_disk":
     case "insufficient_runtime_disk":
     case "insufficient_managed_dir_disk":

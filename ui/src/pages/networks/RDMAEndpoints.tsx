@@ -4,17 +4,8 @@ import { Button, Checkbox, Popconfirm, Select, Space, Tag, Tooltip, Typography, 
 import { CloseOutlined, ExclamationCircleFilled, PlusOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api";
-import type { NetworkDetail, NetworkNode, NetworkRail, NetworkType, NodeNetworks, RailGap } from "../../networkTypes";
-import { acceleratorFabric, isAcceleratorRDMA, railAddressTitle } from "./networkDisplay";
-
-type T = (key: string, options?: Record<string, unknown>) => string;
-
-/** Why a port cannot carry RDMA traffic, in the viewer's language. */
-export function railGapText(t: T, gap?: RailGap | string, type?: NetworkType) {
-  const fabric = acceleratorFabric(type);
-  if (gap === "no_ipv4" && fabric) return t("rail.cardMissingIP", { fabric });
-  return gap ? t(`rail.gap.${gap}`, { defaultValue: gap }) : "";
-}
+import type { NetworkDetail, NetworkNode, NetworkRail, NetworkType, NodeNetworks } from "../../networkTypes";
+import { hasUBPort, isAcceleratorRDMA, railAddress, railAddressTitle, railGapText } from "./networkDisplay";
 
 /** "auto" or "manual", with a way back to auto when manual. */
 function SourceTag({ source, onReset, busy }: { source?: string; onReset?: () => void; busy?: boolean }) {
@@ -133,8 +124,11 @@ export function RailsCell({ network, node, onChanged }: { network: NetworkDetail
   // An accelerator network's rails are the cards; a host RDMA network's, the host's RDMA ports.
   const accelerator = isAcceleratorRDMA(network.type);
   const hccs = network.type === "accelerator_hccs";
+  const ub = network.type === "accelerator_ub";
   const ports: { name: string; ip: string; gap?: string }[] = accelerator
-    ? (inventory?.accelerator_ports ?? []).map((p) => ({ name: p.name, ip: hccs ? (p.hccs_ip ?? "") : p.ip, gap: hccs ? p.hccs_gap : p.gap }))
+    ? (inventory?.accelerator_ports ?? []).filter((p) => !ub || hasUBPort(p)).map((p) => ub
+      ? { name: p.name, ip: p.ub_domain ?? "", gap: p.ub_gap }
+      : { name: p.name, ip: hccs ? (p.hccs_ip ?? "") : p.ip, gap: hccs ? p.hccs_gap : p.gap })
     : (inventory?.rdma_ports ?? []).map((p) => ({ name: `${p.device}:${p.port}`, ip: p.ip, gap: p.gap }));
   const options = ports
     .filter((p) => !used.has(p.name))
@@ -176,7 +170,7 @@ export function RailLine({ rail, type, children }: { rail: NetworkRail; type?: N
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]">
       <Typography.Text code>{rail.name}</Typography.Text>
-      <Typography.Text type="secondary">{rail.ip || "—"}</Typography.Text>
+      <Typography.Text type="secondary">{railAddress(rail)}</Typography.Text>
       {gap && (
         <Tooltip title={gap}>
           <ExclamationCircleFilled role="img" aria-label={gap} tabIndex={0} style={{ color: "var(--warning)" }} />

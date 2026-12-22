@@ -5,6 +5,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"net/http"
 	"sort"
@@ -16,13 +17,13 @@ import (
 
 // Discovery returns dial hints from the original runtime. It does not establish
 // fresh quorum, process closure, or authorization to start another member.
-func closedQuorumDiscoveryHandler(bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker) (http.HandlerFunc, error) {
+func closedQuorumDiscoveryHandler(bundle *enrollmentBundle, session joinedRaftSession, requests *materials.RequestTracker) (http.HandlerFunc, error) {
 	if requests == nil || bundle == nil || bundle.trust == nil || !bundle.hasCertificate() {
 		return nil, errors.New("quorum discovery requires an authenticated enrollment identity")
 	}
 	reader, supported := session.(quorumDiscoveryReader)
 	expected := store.ClusterIdentity{ClusterID: bundle.info.ClusterID, CAFingerprint: bundle.info.CAFingerprint, Protocol: bundle.info.Protocol}
-	return requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+	return requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 			http.Error(w, "member authentication rejected", http.StatusForbidden)
 			return

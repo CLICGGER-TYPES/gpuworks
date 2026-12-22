@@ -485,12 +485,14 @@ placement:
                       variables={"GPU_COUNT": gpu.count, "SP_DEGREE": 1})
 ```
 
+- `require_spec_name: true` 表示部署请求须用 `template_spec_name` 指定该档位。档位仍按原有硬件规则出现在模板列表中，具名请求照常校验芯片和拓扑。省略此字段或设为 `false` 时，档位参与自动芯片匹配。显式 `false` 会保留在存储和导出中。目录格式仍为 3，尚不识别该字段的服务端同步官方目录时会跳过带该字段的更新，并保留已安装的同名档位。升级一个仍应参与自动匹配的档位时，可显式写 `false`，让旧服务端继续运行此前兼容的 resolver。
 - 必须定义 `resolve(gpu)`。`gpu` 是结构体：`count`、`vendor`、`names`、
-  `memories_gib`、`min_memory_gib`、`indexes`、`automatic`、`nnodes`。
+  `memories_gib`、`min_memory_gib`、`indexes`、`automatic`、`nnodes`、`tensor_parallel`、`pipeline_parallel`、`data_parallel`。
 - `gpu` 描述的是**一个节点**分给本实例的卡。多机实例按 rank 逐节点调用 resolver，每次只看到
   该节点的卡：两个节点各出一张卡时，每个 rank 的 `gpu.count` 都是 1。`gpu.nnodes` 是整个实例
   跨的节点数（单机为 1）。约束针对整个实例的档位要一并判断它，例如只能单卡运行的档位写
   `if gpu.count != 1 or gpu.nnodes != 1: return reject(...)`，只写 `gpu.count != 1` 拦不住跨节点的多卡。
+  `gpu.automatic` 表示当前卡组由平台选择。仅运维手选的 `placement.gpus` 代表对该节点的选卡确认；回传预览的 `gpu_indexes` 和自动模式均按自动选卡处理。故障转移后，留在原节点的卡组保留确认，替换节点重新选卡。规则可读取 `gpu.tensor_parallel`、`gpu.pipeline_parallel` 和 `gpu.data_parallel`；使用这些属性时，平台按合并后的启动参数复核拓扑。`gpu.data_parallel` 表示独立占用卡组的数据并行倍数。SGLang 启用 DP attention 时，注意力副本共享 TP 卡组，该值为 1。目录仍使用格式 3，旧版服务端只能执行使用其已知属性的档位。
 - `placement.max_nodes` 是单次引擎启动允许使用的最大节点数。省略或设为 0 时由部署决定。
 - 预声明内建只有两个：`accept(gpu_memory_mib_per_device, variables?, prefer?)` 与
   `reject(reason)`。`gpu_memory_mib_per_device` 是**准入要求**（1..16777216 MiB，
@@ -523,8 +525,8 @@ placement:
 |---|---|---|
 | resolver 返回的任意变量 | placement 结果（resolver 返回 `SP_DEGREE`，引用写 `${GPUWORKS_SP_DEGREE}`） | 有 resolver 时 |
 | `GPUWORKS_GPU_COUNT` | 本节点分配到的 GPU 数（resolver 返回的同名值会被覆盖） | 放置已确定 |
-| `GPUWORKS_TP_SIZE` | 整个部署的张量并行度；resolver 返回则以它为准 | 放置已确定 |
-| `GPUWORKS_PP_SIZE` | **故意无默认**：多机流水线并行已有唯一 owner（引擎按节点数注入），只能由 resolver 返回 | 仅 resolver 返回时 |
+| `GPUWORKS_TP_SIZE` | resolver 返回的启动变量；未返回时使用部署的张量并行度 | 放置已确定 |
+| `GPUWORKS_PP_SIZE` | 此模板变量仅由 resolver 返回。引擎的 PP 参数按部署求解结果注入 | 仅 resolver 返回时 |
 | `GPUWORKS_MODEL_PATH` | 主权重在容器里的挂载路径（含 primary 组件或部署覆盖） | 总是 |
 | `GPUWORKS_SERVED_MODEL_NAME` | 部署的服务名，即网关与健康检查发给引擎的 `model` | 总是 |
 | `GPUWORKS_API_HOST` | 服务应绑定的地址：callable 为 `0.0.0.0`，其他引擎 `127.0.0.1` | 总是 |
@@ -544,6 +546,9 @@ placement:
 
 - **平台事实不能由 resolver 返回**：`MODEL_PATH`、`SERVED_MODEL_NAME`、`API_*`、`METRICS_PORT`、`NNODES`、`NODE_RANK`、`HEADLESS`、`NODE_ADDR`、`MASTER_*`、`PEERS_FILE`、`PD_*`
   出现在 resolver 结果里直接报错——resolver 运行时还没有节点、端口和 rank。
+- **多机张量并行**。新的普通多机 vLLM 和 SGLang 模板用 resolver 返回的正整数 `DISTRIBUTED_TP_SIZE` 声明全局 TP。为兼容旧配方，只返回 `TP_SIZE` 时，只有其值大于本 rank 分配的卡数才视为全局 TP。同样的 `TP_SIZE: 8` 在每 rank 四卡时指定全局 TP8，在每 rank 八卡时作为本地变量。
+  能在本节点容纳的旧变量（包括 `TP_SIZE = gpu.count`）按原值展开，部署可以另行指定跨机 TP 与 DP。指定卡号时每个节点必须恰好使用所有指定卡。
+  预览、创建和多机编辑校验各 rank 展开后的命令。编辑预览、保存和重新启动读取部署快照，重新启动按实际卡组校验。vLLM 的 `-tp` 与 `-pp` 也参与参数注入和校验。
 - **缺变量即失败**：args / env / entrypoint / `pre_start_argv` 里未解析的名字在部署时报错；没有 resolver 的
   spec 引用词表外的名字（如拼错的 `${NODE_RNAK}`、无 resolver 的 `${PP_SIZE}`）在导入时就被拒绝。单机部署
   引用 `${MASTER_ADDR}` 同样失败，而不是拿到空串。
@@ -589,11 +594,11 @@ grammar/多模态 warmup，余量不足即 OOM。因此显存分档优先用 arg
 
 ### 引擎实际显存低于估算时（offload、加载时量化）
 
-每卡准入要求默认按已登记模型的**磁盘权重大小**估算。有些引擎实际用得远比这少：把权重卸载到主机内存（offload），或加载时量化（例如 bf16 检查点配 vLLM-Omni `--quantization fp8`，实际峰值明显低于权重大小）。35 GB 的检查点在 24 GB 的卡上，估算要 37 GB 左右，创建部署就会被 400 `DEPLOYMENT_NEVER_FITS`（原因 `no_fit`）拒绝，部署表单的节点列表也把节点标为不可用，而引擎其实跑得起来。
+每卡准入要求默认按已登记模型的**磁盘权重大小**估算，vLLM 的 `--cpu-offload-gb`，以及启动参数写明放在主机内存的 DeepSeek V4.1 Engram 表，会自动扣除（见[显存估算](../explanation/scheduling-and-estimation.md)），不需要在模板里另行声明。有些引擎实际用得远比这少：把权重卸载到主机内存（offload），或加载时量化（例如 bf16 检查点配 vLLM-Omni `--quantization fp8`，实际峰值明显低于权重大小）。35 GB 的检查点在 24 GB 的卡上，估算要 37 GB 左右，创建部署就会被 400 `DEPLOYMENT_NEVER_FITS`（原因 `no_fit`）拒绝，部署表单的节点列表也把节点标为不可用，而引擎其实跑得起来。
 
 **能确定主机常驻的权重时**，保留完整的 `weight_bytes` 供存储规划使用，在档位里用 `runtime_weight_bytes` 声明设备侧权重总字节数。普通单份检查点填写并行切分前的数值，分 rank 发布的检查点遵循上文的单 rank 约定。调度器会继续计算并行分片、编码器和运行开销。
 
-例如 DeepSeek V4.1 Flash 1017 的 910C W8A8 档位将两层 Engram 嵌入表及其缩放因子放在主机。按固定版本的张量索引和文件清单，设备侧计入 `781477421602 - 101377628608 - 101380404312 = 578719388682` 字节。两个 `engram-extra` 分片包含投影权重，仍计入设备侧。仅凭文件名或启动参数无法确定可扣除的字节数。
+例如 DeepSeek V4.1 Flash 1017 的 910C W8A8 档位将两层 Engram 嵌入表及其缩放因子放在主机。按固定版本的张量索引和文件清单，设备侧计入 `781477421602 - 101377628608 - 101380404312 = 578719388682` 字节。两个 `engram-extra` 分片包含投影权重，仍计入设备侧。其他放在主机的权重，仅凭文件名或启动参数无法确定可扣除的字节数。
 
 **卸载比例动态变化、分片不均匀或存在临时加载峰值时**，按引擎版本和硬件拓扑验证最吃显存的设备。用 `placement` 限定验证过的组合并声明**实测每卡峰值**。`accept(gpu_memory_mib_per_device=...)` 给出调度直接比较的每设备总需求，单位为 MiB。调度器不再对它做并行切分，仍会检查每个设备的可用预算。
 
@@ -659,11 +664,20 @@ api:
 
 `request_defaults` 在试验场里按页面合并（[ADR 0015](../adr/0015-playground-request-composition.md)）：表单类页面把它固定合并进请求；对话页用它初始化参数面板，面板有的项勾选并填入，其余写进「额外参数」，用户可以改。它不改写直接调用 API 的请求，服务端默认采样写在引擎参数里（vLLM 用 `--override-generation-config`）。
 
+`openai.chat` 的 `user_turn_kwargs` 声明哪些 `chat_template_kwargs` 需要按用户轮次保留。`fields` 是具有字符串默认值的字段名，`list` 是请求中存放历史记录的参数名。Playground 从所选操作的默认值与本轮额外参数生成快照，每条实际发出的用户消息对应一条记录。旧会话缺少快照的轮次使用操作默认值。
+
+TranslateGemma 4B 和 27B 的 PPU 规格接受 `chat_template_kwargs.source_lang_code` 和 `target_lang_code`，缺省为英译西（`en`、`es`）。在 Playground 的额外参数 JSON 中修改这两个值即可切换本轮语言。直接调用聊天接口时，如需保留各轮语言，传入 `chat_template_kwargs.translation_languages`。例如先英译西、再英译法的两轮请求使用下列参数。
+
+```json
+{"chat_template_kwargs":{"translation_languages":[{"source_lang_code":"en","target_lang_code":"es"},{"source_lang_code":"en","target_lang_code":"fr"}]}}
+```
+
+数组按请求中 `user` 消息的顺序排列，每项必须包含两个字符串，长度必须与用户消息数相同。省略数组时，请求级语言参数适用于各轮。升级前创建的部署需要用更新的规格重新部署，以加载启动时生成的模板。Playground 和部署调用示例使用部署时所选规格的逐轮声明及对应默认值。同一份权重可以由多个规格部署，模型上自定义的操作和其他默认值继续生效。`user_turn_kwargs` 只能在规格的 `api.operations` 上声明。
+
 `max_reference_images` 只能用在 `openai.image.edit` 上，声明一次编辑最多接受几张参考图（正整数，缺省为 1；平台不设上限，按引擎实际支持的张数填写）。每张参考图都是 multipart 请求里的一个 `image` 部分，按上传顺序排列；试验场据此允许多选、显示顺序并限制张数。
 
 模板创建部署时，若部署所用的模型还没有自己的操作，模板声明的操作（以及模型级
-`input_modalities`）写入该模型，作为它的初始操作；部署页、Playground 及其代理只读模型上的
-操作。模型已有的非空操作不会被后续部署覆盖，但登记模型时按仓库任务推断出的、只有类型的操作视为未配置，会被模板声明替换；空列表（包括在模型页显式清空成的 `[]`）会由下一次部署且声明了操作的模板补齐。
+`input_modalities`）写入该模型。部署页、Playground 及其代理从模型读取操作定义。Playground 目录还会根据当前可用的副本限制附件输入，例如 vLLM 的纯文本模式或图像数量限制为零。多个可用部署共享服务名时，目录公布它们都支持的输入模态。模型已有的非空操作不会被后续部署覆盖，但登记模型时按仓库任务推断出的、只有类型的操作视为未配置，会被模板声明替换；空列表（包括在模型页显式清空成的 `[]`）会由下一次部署且声明了操作的模板补齐。
 预览（evaluate）不写模型。
 
 ### api.routes：callable 引擎的自带接口

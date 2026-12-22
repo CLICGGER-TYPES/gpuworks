@@ -165,10 +165,10 @@ func DeploymentLaunch(dep *store.Deployment, reqs map[string][]string, node *sto
 	if err != nil {
 		return LaunchRequest{}, templateLayer, "", fmt.Errorf("deployment %d placement: %w", dep.ID, err)
 	}
-	if len(placement.GPUIndexes) > 0 && placement.PD == nil && dep.NNodes <= 1 {
-		if _, pinned := PinnedNode(reqs); !pinned {
-			placement.GPUIndexes = nil
-		}
+	// A fleet admission scan supplies its node later, after reading this shared launch once.
+	if node != nil {
+		pinned, _ := PinnedNode(reqs)
+		placement = placement.onLaunchNode(node, pinned, dep.NNodes, dep.NodeIDList())
 	}
 	modelMount, modelHostPath, componentMounts := deploy.DefaultModelMount, "", []proto.MountSpec(nil)
 	if paths != nil {

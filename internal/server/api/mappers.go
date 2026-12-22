@@ -89,7 +89,7 @@ func (a *apiHandlers) deploymentDTOWithInstances(rows deployment.Rows, d *store.
 	out.YieldPolicyEligible = dto.EligibilityOf(planning.YieldPolicyRefusal(d))
 	out.ScheduleCapabilities = scheduleCapabilitiesDTO(planning.ScheduleCapabilitiesOf(d))
 	out.NodeReplacement = dto.NodeReplacement{AfterSec: d.NodeReplaceAfterSec}
-	out.PlacementMode = unitsPlacementMode(d)
+	out.PlacementMode = deployment.UnitsPlacementMode(d)
 	if strings.TrimSpace(d.QuickParams) != "" {
 		_ = json.Unmarshal([]byte(d.QuickParams), &out.QuickParams)
 	}
@@ -206,6 +206,7 @@ func (a *apiHandlers) deploymentDTOWithInstances(rows deployment.Rows, d *store.
 	out.SleepWakesOnRequest = planning.OperatorSleepWakesOnRequest(d)
 	out.State = deployment.EffectiveState(d, out.RuntimeState, facts)
 	if withInstances {
+		out.GPUSelection = deployment.GPUSelection(d, out.NodeRequirements)
 		out.NodeRequirementLabels = a.requirementLabels(out.NodeRequirements)
 		quick, quickErr := storedLaunchConfig(d)
 		notes := deployment.InstanceNotes(rows, insts)

@@ -388,6 +388,9 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	// A create request with automatic placement has no GPU count yet. Validate
 	// the concrete topology after scheduling; applying the temporary builder TP
 	// of one here would reject a valid multi-GPU template before placement.
+	if err := checkDistributedTemplateTP(input, launch, mode); err != nil {
+		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+	}
 	if !(input.AllowUnresolved && params.AssignedGPUs <= 0 && params.TensorParallel <= 0) {
 		if err := validateEngineTopology(input.Engine, launch, params, !input.StoredLaunch); err != nil {
 			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
@@ -406,7 +409,11 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	var targetErr error
 	if input.TargetValidation == CollectTargetCapabilities {
 		targetErr = nil
-	} else if input.TargetValidation == ValidateTargetCapabilities {
+	} else if input.TargetValidation == ValidateTargetCapabilities ||
+		(input.AllowUnresolved && params.AssignedGPUs <= 0 && params.TensorParallel <= 0) {
+		// A preview the scheduler has not placed has no cards to state yet.
+		// Asking for them here would answer with "select devices" in place of
+		// the schedule's own reason; a placed launch is still checked below.
 		targetErr = ValidateTargetFeatures(input.Engine.Name(), launch, params)
 	} else {
 		targetErr = ValidateTargetLaunch(input.Engine.Name(), launch, params)

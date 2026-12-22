@@ -21,7 +21,7 @@ func TestBusinessGenerationSharesTheClosedMembersState(t *testing.T) {
 	grace := &proofGrace{}
 	gate := newBusinessHandlerGate()
 	requests := newGenerationRequests(closed.refusals)
-	material := memberMaterialPointers{holders: new(atomic.Pointer[materialHolders]), digests: new(atomic.Pointer[materialdigest.Cache])}
+	material := memberMaterialPointers{Holders: new(atomic.Pointer[materialHolders]), Digests: new(atomic.Pointer[materialdigest.Cache])}
 	closed.material = material
 	generation := closed.generationRuntime(nil, nil, true, grace, gate, func() *requestdrain.Set { return requests })
 	switch {

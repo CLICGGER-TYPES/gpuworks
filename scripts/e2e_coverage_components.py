@@ -451,10 +451,14 @@ def _network_enums(root, group):
     roles, types = go_array("Roles"), go_array("Types")
     # This adapter intentionally recognizes only the current pure dictionary shape.
     restriction = re.search(r"if IsAccelerator\(t\) \{\s*return \[\]string\{(\w+)\}\s*\}\s*return append\(\[\]string\(nil\), Roles\.\.\.\)", product)
-    accelerator = re.search(r"func IsAccelerator\(t string\) bool \{\s*return ([^\n]+)\n\}", product)
-    restricted = {constants.get(name) for name in re.findall(r"\b(Type\w+)\b", accelerator[1])} if accelerator else set()
-    product_roles = {kind: ([constants.get(restriction[1])] if kind in restricted else roles)
-                     for kind in types} if restriction and accelerator else {}
+    fabrics_file = "internal/server/netplan/fabric.go"
+    lookup = re.search(r"func IsAccelerator\(t string\) bool \{\s*_, ok := cardFabrics\[t\]\s*return ok\s*\}", product)
+    registry = re.search(r"var cardFabrics = map\[string\]cardFabric\{(.*?)\n\}", _text(root, fabrics_file), re.S)
+    keys = re.findall(r"^\s*(\w+):\s*\{", registry[1], re.M) if registry else []
+    restricted = {constants.get(key) for key in keys}
+    product_roles = {}
+    if restriction and lookup and restricted and None not in restricted and restricted <= set(types):
+        product_roles = {kind: ([constants.get(restriction[1])] if kind in restricted else roles) for kind in types}
     literals = _literal_assignments(test)
     role_assignment = _assignment(_parse(test), "TYPE_ROLES")
     test_roles = {}
@@ -469,7 +473,7 @@ def _network_enums(root, group):
              product_roles == dictionary.get("type_roles") == test_roles and literals.get("ROLES") == roles and literals.get("TYPES") == types)
     markers = ["COMBINATIONS[key]", "created = mutate(", "actual = persisted(", "to_be_checked(checked=role in roles)"]
     valid = valid and all(marker in test for marker in markers) and _source_flow(test, "network")
-    basis = f"分母来自 {product_file} Roles/Types/TypeRoles 的全部合法非空子集；manifest dictionary 与产品/测试字典须一致，分子绑定实际叶合同及精确 POST、GET、刷新选中态断言。仅网络定义覆盖，不代表流量。"
+    basis = f"分母来自 {product_file} Roles/Types/TypeRoles 和 {fabrics_file} 注册的卡网络类型的全部合法非空角色子集；manifest dictionary 与产品/测试字典须一致，分子绑定实际叶合同及精确 POST、GET、刷新选中态断言。仅网络定义覆盖，不代表流量。"
     rows = []
     for kind, allowed in dictionary.get("type_roles", {}).items():
         if not isinstance(allowed, list):

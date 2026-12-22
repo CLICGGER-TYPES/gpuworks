@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/network"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/servingdial"
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // servingDialer opens the direct path to an instance through its node's
@@ -21,13 +21,13 @@ type servingDialer struct {
 	log    *slog.Logger
 	dial   servingdial.DialFunc
 	now    func() time.Time
-	record func(nodeUUID string, st store.ServingForwardStatus)
+	record func(nodeUUID string, st plane.ServingForwardStatus)
 
 	mu   sync.Mutex
 	last map[string]string // node -> mode+reason last recorded
 }
 
-func newServingDialer(log *slog.Logger, record func(string, store.ServingForwardStatus)) *servingDialer {
+func newServingDialer(log *slog.Logger, record func(string, plane.ServingForwardStatus)) *servingDialer {
 	return &servingDialer{log: log, dial: servingdial.Dialer(), now: time.Now, record: record, last: map[string]string{}}
 }
 
@@ -36,10 +36,10 @@ func (d *servingDialer) open(ctx context.Context, ep network.ServingEndpoint, no
 	conn, err := servingdial.Connect(ctx, d.dial, ep.IP, ep.NodeToken, instanceUUID)
 	if err != nil {
 		d.log.Warn("serving network unreachable", "node", nodeUUID, "addr", ep.IP, "err", err)
-		d.report(nodeUUID, store.ServingForwardUnreachable, err.Error())
+		d.report(nodeUUID, plane.ServingForwardUnreachable, err.Error())
 		return nil, fmt.Errorf("serving network %s unreachable: %w", ep.IP, err)
 	}
-	d.report(nodeUUID, store.ServingForwardDirect, "")
+	d.report(nodeUUID, plane.ServingForwardDirect, "")
 	return conn, nil
 }
 
@@ -53,6 +53,6 @@ func (d *servingDialer) report(nodeUUID, mode, reason string) {
 	d.last[nodeUUID] = key
 	d.mu.Unlock()
 	if !unchanged {
-		d.record(nodeUUID, store.ServingForwardStatus{Mode: mode, Reason: reason, At: d.now().UTC()})
+		d.record(nodeUUID, plane.ServingForwardStatus{Mode: mode, Reason: reason, At: d.now().UTC()})
 	}
 }

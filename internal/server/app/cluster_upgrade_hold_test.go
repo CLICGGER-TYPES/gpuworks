@@ -19,6 +19,7 @@ import (
 	dqlitedriver "github.com/canonical/go-dqlite/v3/driver"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -28,7 +29,7 @@ import (
 // their votes would have made the majority. A backup read that never
 // started was not asked.
 func TestRenewalBlockedByAnUpgradeOnlyWhenEveryOtherPeerVoted(t *testing.T) {
-	awaiting := &materialPeerAwaitsUpgrade{err: errRemoteMaterialBatchUnavailable}
+	awaiting := materials.NewMaterialPeerAwaitsUpgrade(errRemoteMaterialBatchUnavailable)
 	refused := fmt.Errorf("dial: %w", errors.New("connection refused"))
 	bare := errRemoteMaterialBatchUnavailable
 	for _, tc := range []struct {
@@ -56,7 +57,7 @@ func TestRenewalBlockedByAnUpgradeOnlyWhenEveryOtherPeerVoted(t *testing.T) {
 				renewalPeerAnswered(ctx, uint64(i+2), err)
 			}
 			renewalPeerStepEnded(ctx, tc.required, tc.ended)
-			if got, peers := record.blockedByUpgrade(); got != tc.want || len(peers) != len(tc.peers) {
+			if got, peers := record.BlockedByUpgrade(); got != tc.want || len(peers) != len(tc.peers) {
 				t.Fatalf("blocked=%t peers=%v, want %t", got, peers, tc.want)
 			}
 		})
@@ -100,8 +101,8 @@ func TestAwaitingHeaderComesBackAsNoAnswer(t *testing.T) {
 	}
 	record := &renewalPeers{}
 	renewalPeerAnswered(withRenewalPeers(t.Context(), record), 2, both)
-	if len(record.peers) != 1 || record.peers[0].outcome != renewalPeerAwaiting {
-		t.Fatalf("the renewal recorded %+v, want peer 2 awaiting the upgrade", record.peers)
+	if len(record.Peers()) != 1 || record.Peers()[0].Outcome() != renewalPeerAwaiting {
+		t.Fatalf("the renewal recorded %+v, want peer 2 awaiting the upgrade", record.Peers())
 	}
 	for _, tc := range []struct {
 		status        int
@@ -149,7 +150,7 @@ func TestBlockedProofAnswersOnlyItsStallAsTheUpgrade(t *testing.T) {
 			t.Fatalf("not blocked, %s: refusal %q", reason, rec.Header().Get(businessRefusalHeader))
 		}
 	}
-	hold.renewed(true, false, []renewalPeerOutcome{{2, renewalPeerAwaiting}, {3, renewalPeerAwaiting}})
+	hold.renewed(true, false, []renewalPeerOutcome{materials.NewRenewalPeerOutcome(2, renewalPeerAwaiting), materials.NewRenewalPeerOutcome(3, renewalPeerAwaiting)})
 	for _, reason := range stall {
 		assertUpgradeAnswer(t, "blocked, "+reason, answer(reason))
 	}
@@ -171,7 +172,7 @@ func TestBlockedProofAnswersOnlyItsStallAsTheUpgrade(t *testing.T) {
 	}
 	// A renewal that does not meet the condition ends it as well.
 	hold.renewed(true, false, nil)
-	hold.renewed(false, false, []renewalPeerOutcome{{2, renewalPeerAwaiting}, {3, renewalPeerOther}})
+	hold.renewed(false, false, []renewalPeerOutcome{materials.NewRenewalPeerOutcome(2, renewalPeerAwaiting), materials.NewRenewalPeerOutcome(3, renewalPeerOther)})
 	if hold.isBlocked() {
 		t.Fatal("a renewal with another cause left the proof blocked")
 	}
@@ -471,8 +472,8 @@ func TestReopeningHoldSurvivesPostMigrationContentionUntilBusinessOpens(t *testi
 		elig := newMaterialEligibility(nil, func(context.Context) (bool, error) {
 			return materialReadinessFailure(t.Context(), tc.err)
 		}, time.Hour)
-		elig.setOnInvalidatedVerdict(a.closeBusinessAdmissionVerdict)
-		elig.setUpgradeHold(hold)
+		elig.SetOnInvalidatedVerdict(a.closeBusinessAdmissionVerdict)
+		elig.SetUpgradeHold(hold)
 		gate.setMaterialEligibility(elig)
 		a.materialEligibility = elig
 		_, _ = elig.Reprove(t.Context())
@@ -488,7 +489,7 @@ func TestReopeningHoldSurvivesPostMigrationContentionUntilBusinessOpens(t *testi
 	if !materialReplicationFailureInvalidates(busyErr) {
 		t.Fatal("expected SQLITE_BUSY to keep invalidating admission as safe default")
 	}
-	if materialPassOutcomeOf(busyErr).verdict() {
+	if materialPassOutcomeOf(busyErr).Verdict() {
 		t.Fatal("expected unclassified SQLITE_BUSY not to be classified as a positive verdict")
 	}
 	_, _ = a.materialStartupFailure(t.Context(), busyErr)
@@ -544,8 +545,8 @@ func TestReopeningHoldSurvivesPostMigrationContentionUntilBusinessOpens(t *testi
 	// 6. Once a proof succeeds and the business generation is installed, the
 	// reopening hold clears cleanly on business_open.
 	okElig := newMaterialEligibility(nil, func(context.Context) (bool, error) { return true, nil }, time.Hour)
-	okElig.setOnInvalidatedVerdict(a.closeBusinessAdmissionVerdict)
-	okElig.setUpgradeHold(hold)
+	okElig.SetOnInvalidatedVerdict(a.closeBusinessAdmissionVerdict)
+	okElig.SetUpgradeHold(hold)
 	gate.setMaterialEligibility(okElig)
 	if ready, err := okElig.Reprove(t.Context()); !ready || err != nil {
 		t.Fatalf("final proof failed: ready=%t err=%v", ready, err)

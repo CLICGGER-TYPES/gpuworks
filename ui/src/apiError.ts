@@ -6,6 +6,7 @@ import { CLUSTER_UPGRADE_CODE, notifyClusterUpgrade } from "./clusterUpgrade";
 import { diagnosticReport, type DiagnosticReport } from "./diagnosticChecks";
 import type { TFunction } from "i18next";
 import { memoryContractHintNote, placementRefusalText } from "./pages/deploy/deploySchedule";
+import { startupRankLabel } from "./pages/deploy/startupRank";
 import { durationText } from "./pages/durationText";
 
 export interface APIErrorPayload {
@@ -85,6 +86,16 @@ export function apiErrorText(t: APIErrorTranslator, error: unknown): string {
     return t(`deployments:wakeRefusalError.${String(params.held_by)}`, {
       ...params, sleepers: sleepers.join(t("deployments:wakeRefusalError.listSeparator", { defaultValue: ", " })), defaultValue: error.fallback || error.code,
     });
+  }
+  if (error.code === "WAKE_YIELD_BLOCKED") {
+    const names = Array.isArray(params.occupants) ? params.occupants.map(String).filter(Boolean) : [];
+    const otherTenants = typeof params.other_tenants === "number" && params.other_tenants > 0 ? params.other_tenants : 0;
+    if (otherTenants > 0) {
+      names.push(t("deployments:sleep.otherTenantOccupants", { count: otherTenants, defaultValue: `${otherTenants} deployments of other tenants` }));
+    }
+    if (names.length > 0) {
+      params.occupants = names.join(t("deployments:wakeRefusalError.listSeparator", { defaultValue: ", " }));
+    }
   }
   if (error.code === "IMAGE_ARCHIVE_LOAD_FAILED") {
     const reason = String(params.reason ?? "load_failed");
@@ -166,6 +177,10 @@ export function apiErrorText(t: APIErrorTranslator, error: unknown): string {
   // gets its word.
   if (error.code === "LIMIT_EXCEEDED") params.dimension = countLimitDimensionText(t, params);
   if (error.code === "DISTRIBUTED_PARALLELISM_UNAVAILABLE") params.reason = distributedRefusal(t, params);
+  if (error.code === "DEPLOYMENT_RANK_NEVER_FITS") {
+    params.where = startupRankLabel(((key: string, options: Record<string, unknown> = {}) => t(key, { ns: "deploy", ...options })) as unknown as TFunction<"deploy">, params);
+    params.reason = distributedRefusal(t, params);
+  }
   if (error.code === "BENCHMARK_DATASET_TOO_LARGE") {
     // Sizes for a reader: the same formatter every byte count on the page uses.
     if (typeof params.bytes === "number") params.bytes = formatBytes(params.bytes, { maxUnit: "MiB" });

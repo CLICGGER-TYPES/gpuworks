@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/agentupgrade/upgrademodel"
 )
 
 // Observe is called from the Hub's control reader. It never waits on SQLite
@@ -134,13 +134,13 @@ drained:
 	return s.dispatch(ctx, items)
 }
 
-func (s *Service) artifactFailure(i store.AgentUpgradeItem, err error) error {
+func (s *Service) artifactFailure(i upgrademodel.Item, err error) error {
 	if saveErr := s.finish(i, "failed", "artifact_unavailable", err.Error()); saveErr != nil {
 		return saveErr
 	}
 	return s.st.PauseAgentUpgrade(i.RunID, "artifact_unavailable")
 }
-func (s *Service) finish(i store.AgentUpgradeItem, phase, reason, detail string) error {
+func (s *Service) finish(i upgrademodel.Item, phase, reason, detail string) error {
 	now := s.now()
 	s.attempts.cancel(i.ID)
 	s.holds.release(i.ID)
@@ -160,7 +160,7 @@ func (s *Service) finish(i store.AgentUpgradeItem, phase, reason, detail string)
 // longer counts toward its batch's own limit, so a batch still on its first
 // node goes on with the next one at once (ADR 0090 decision 9). Nothing waits
 // for an administrator.
-func (s *Service) unconfirmed(i store.AgentUpgradeItem, reason, detail string) error {
+func (s *Service) unconfirmed(i upgrademodel.Item, reason, detail string) error {
 	if err := s.finish(i, "unconfirmed", reason, detail); err != nil {
 		return err
 	}
@@ -185,7 +185,7 @@ func (s *Service) pauseOnRepeatedUnknownOutcome(runID uint) error {
 	}
 	// Settled: started and no longer in flight, in the order they settled
 	// (ADR 0090 decision 9). With one slot that is the order they started.
-	attempted := make([]store.AgentUpgradeItem, 0, len(items))
+	attempted := make([]upgrademodel.Item, 0, len(items))
 	for _, i := range items {
 		if i.StartedAt != nil && i.FinishedAt != nil && !activePhase(i.Phase) {
 			attempted = append(attempted, i)
@@ -203,7 +203,7 @@ func (s *Service) pauseOnRepeatedUnknownOutcome(runID uint) error {
 	return s.st.PauseAgentUpgrade(runID, PauseRepeatedUnknownOutcome)
 }
 
-func (s *Service) observeConnection(i store.AgentUpgradeItem) error {
+func (s *Service) observeConnection(i upgrademodel.Item) error {
 	conn, ok := s.cfg.Transport.AgentUpgradeConnection(i.NodeUUID)
 	if !ok || !conn.Ready || conn.SessionID == "" || conn.SessionID == i.BaselineSessionID {
 		return nil
@@ -305,7 +305,7 @@ func (s *Service) observeEvent(o Observation) error {
 // may still be applying; the deadline bounds that, as it does for any
 // attempt. The sweeps remove a node only after it has been gone longer than
 // the deadline, so their attempts are always unconfirmed by then.
-func (s *Service) settleRemovedNodes(items []store.AgentUpgradeItem) error {
+func (s *Service) settleRemovedNodes(items []upgrademodel.Item) error {
 	seen := make(map[string]struct{})
 	var uuids []string
 	addUUID := func(uuid string) {
@@ -383,7 +383,7 @@ type oldVersionSession struct {
 // agent's own words (observeEvent), so the node is watched for
 // OldVersionSettle before it is settled here, as reconnected_old_version. An
 // attempt still in flight is left to its deadline.
-func (s *Service) backOnOldVersion(i store.AgentUpgradeItem) error {
+func (s *Service) backOnOldVersion(i upgrademodel.Item) error {
 	if i.Phase != "unconfirmed" || i.VerifiedAt != nil {
 		return nil
 	}
@@ -438,7 +438,7 @@ func (s *Service) backOnOldVersion(i store.AgentUpgradeItem) error {
 
 // forgetSettled drops what backOnOldVersion watched of attempts no longer
 // unconfirmed and unverified (settled since, by any path).
-func (s *Service) forgetSettled(items []store.AgentUpgradeItem) {
+func (s *Service) forgetSettled(items []upgrademodel.Item) {
 	open := map[uint]bool{}
 	for _, i := range items {
 		if i.Phase == "unconfirmed" && i.VerifiedAt == nil {

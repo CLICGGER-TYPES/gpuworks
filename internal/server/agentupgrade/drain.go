@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/agentupgrade/upgrademodel"
 )
 
 // Gateway is the inference gateway as an upgrade uses it. An upgrade restarts
@@ -57,7 +57,7 @@ type drainSet map[uint][]string
 // planDrain is what the node's upgrade waits for: its routable instances of
 // deployments the gateway serves elsewhere. It only reads, so a failure leaves
 // the attempt queued.
-func (s *Service) planDrain(node *store.Node) (drainSet, error) {
+func (s *Service) planDrain(node *upgrademodel.Node) (drainSet, error) {
 	instances, err := s.st.InstancesForNode(node.ID)
 	if err != nil {
 		return nil, err
@@ -81,7 +81,7 @@ func (s *Service) planDrain(node *store.Node) (drainSet, error) {
 // the attempt may be dispatched; when it may not, the attempt has already been
 // moved to where it belongs (cancelled) or is left in the stage for the next
 // pass to requeue.
-func (s *Service) drain(ctx context.Context, item *store.AgentUpgradeItem, set drainSet) (bool, error) {
+func (s *Service) drain(ctx context.Context, item *upgrademodel.Item, set drainSet) (bool, error) {
 	cut, err := s.waitDrain(ctx, item.ID, item.RunID, set)
 	if err != nil {
 		// A Run that is ending leaves the stage for the next leader's
@@ -158,7 +158,7 @@ func (s *Service) waitDrain(ctx context.Context, itemID, runID uint, set drainSe
 // goroutine, so one in that stage with no hold dispatched nothing; leaving it
 // there would hold its slot — and the nodes it conflicts with, and a server
 // upgrade — until the next leader's recovery.
-func (s *Service) requeueAbandonedDrains(items []store.AgentUpgradeItem) error {
+func (s *Service) requeueAbandonedDrains(items []upgrademodel.Item) error {
 	for index := range items {
 		i := &items[index]
 		if i.Phase != "draining" || s.holds.held(i.ID) {
@@ -184,7 +184,7 @@ const maxDrainRequeues = 2
 
 // requeueDrain returns a drained attempt that cannot be dispatched to the
 // queue, ending its preference; the next pass judges it again.
-func (s *Service) requeueDrain(item store.AgentUpgradeItem) error {
+func (s *Service) requeueDrain(item upgrademodel.Item) error {
 	s.holds.release(item.ID)
 	s.holds.noteRequeue(item.ID)
 	_, err := s.st.RequeueAgentUpgradeDrain(item.ID)
@@ -195,7 +195,7 @@ func (s *Service) requeueDrain(item store.AgentUpgradeItem) error {
 // dispatchDrained moves a drained attempt to transferring, with the session,
 // start and deadline its dispatch is judged by: an agent's report from before
 // now (observeEvent) is not about this dispatch.
-func (s *Service) dispatchDrained(item *store.AgentUpgradeItem, session string, now, deadline time.Time) (bool, error) {
+func (s *Service) dispatchDrained(item *upgrademodel.Item, session string, now, deadline time.Time) (bool, error) {
 	values := map[string]any{"phase": "transferring", "baseline_session_id": session, "started_at": now, "deadline_at": deadline}
 	if item.Reason != "" {
 		values["reason"] = item.Reason

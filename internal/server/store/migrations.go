@@ -1386,7 +1386,8 @@ var migrations = []migration{
 	{Version: 245, Name: "catalog_gc_barrier", Apply: migrateCatalogGCBarrier},
 	{Version: 246, Name: "drop_node_placement_policy", Apply: dropNodePlacementPolicy},
 	{Version: 247, Name: "canceled_downloads_without_owner", Apply: clearCanceledDownloadOwners},
-	// 248 is allocated to the image size migration. Keep 249 reserved for
+	{Version: 248, Name: "image_registry_download_size", Apply: addImageDownloadBytes},
+	// Keep 249 reserved for
 	// review builds that recorded image_manual_selection: migrateDB skips
 	// recorded versions even when the migration name changes.
 	{Version: 250, Name: "image_auto_selection", Apply: migrateImageAutoSelection},

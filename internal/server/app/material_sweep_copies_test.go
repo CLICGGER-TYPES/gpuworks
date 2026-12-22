@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/materialsync"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -26,7 +27,7 @@ type copySweepFixture struct {
 func newCopySweepFixture(t *testing.T) *copySweepFixture {
 	t.Helper()
 	gate := newHolderGateFixture(t)
-	return &copySweepFixture{holderGateFixture: gate, data: filepath.Dir(gate.receiver.root)}
+	return &copySweepFixture{holderGateFixture: gate, data: filepath.Dir(gate.receiver.Root())}
 }
 
 // put writes body as a canonical copy of this member and indexes it, as an
@@ -34,7 +35,7 @@ func newCopySweepFixture(t *testing.T) *copySweepFixture {
 func (f *copySweepFixture) put(t *testing.T, body string) string {
 	t.Helper()
 	digest := materialTestDigest([]byte(body))
-	if _, err := f.receiver.receive(t.Context(), digest, bytes.NewReader([]byte(body))); err != nil {
+	if _, err := f.receiver.Receive(t.Context(), digest, bytes.NewReader([]byte(body))); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.st.RecordLocalMaterialReplicaReference(t.Context(), digest, 1, f.copyPath(digest)); err != nil {
@@ -48,7 +49,7 @@ func (f *copySweepFixture) put(t *testing.T, body string) string {
 }
 
 func (f *copySweepFixture) copyPath(digest string) string {
-	return filepath.Join(f.receiver.root, digest[:2], digest)
+	return filepath.Join(f.receiver.Root(), digest[:2], digest)
 }
 
 func (f *copySweepFixture) has(digest string) (copied, indexed bool) {
@@ -72,9 +73,9 @@ func (f *copySweepFixture) has(digest string) (copied, indexed bool) {
 func TestMaterialCleanupRemovesCopiesNothingKeeps(t *testing.T) {
 	f := newCopySweepFixture(t)
 	ctx := t.Context()
-	h := f.receiver.holders
+	h := f.receiver.Holders()
 	// The cleanups below run a minute apart, within one sync interval.
-	h.setInterval(10 * time.Minute)
+	h.SetInterval(10 * time.Minute)
 
 	// What an earlier version left: the seed's master key and identity, a
 	// peer's private key, an agent override no manifest lists any more.
@@ -87,9 +88,9 @@ func TestMaterialCleanupRemovesCopiesNothingKeeps(t *testing.T) {
 	}
 	wanted := materialWanted{Items: []materialsync.Item{{Class: MaterialOfflineImage, Key: wantedKey, Path: "images/" + wantedKey + ".tar"}}}
 	held := f.put(t, "a batch file whose write never committed")
-	h.recordHeld(held, time.Now())
+	h.RecordHeld(held, time.Now())
 	transitManifest, transitEntry := f.put(t, "a manifest in transit"), f.put(t, "its agent override")
-	h.recordTransit(strings.Repeat("9", 64), transitManifest, materialManifest{Files: []materialManifestFile{{Class: MaterialAgentOverride, SHA256: transitEntry}}}, time.Now())
+	h.RecordTransit(strings.Repeat("9", 64), transitManifest, materialManifest{Files: []materialManifestFile{{Class: MaterialAgentOverride, SHA256: transitEntry}}}, time.Now())
 	own := f.put(t, "this member's own new agent override")
 	// A copy a derivation wanted that no row names any longer.
 	formerly := f.put(t, "an image whose row was deleted")
@@ -98,13 +99,13 @@ func TestMaterialCleanupRemovesCopiesNothingKeeps(t *testing.T) {
 	// put dates every copy an hour back, so each is past this grace at
 	// every cleanup below whatever the clock does: which cleanup removes a
 	// formerly wanted copy is decided by its derivations alone.
-	c.setInterval(30 * time.Second)
-	c.remember(materialWanted{Items: []materialsync.Item{
+	c.SetInterval(30 * time.Second)
+	c.Remember(materialWanted{Items: []materialsync.Item{
 		{Class: MaterialOfflineImage, Key: formerly, Path: "images/" + formerly + ".tar"},
 		{Class: MaterialOfflineImage, Key: racing, Path: "images/" + racing + ".tar"},
 	}})
-	stage := filepath.Join(f.receiver.root, "ab", ".receiving-123")
-	other := filepath.Join(f.receiver.root, "zz", "not-a-digest")
+	stage := filepath.Join(f.receiver.Root(), "ab", ".receiving-123")
+	other := filepath.Join(f.receiver.Root(), "zz", "not-a-digest")
 	for _, path := range []string{stage, other} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
@@ -113,7 +114,7 @@ func TestMaterialCleanupRemovesCopiesNothingKeeps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	copies := &materialCopySweep{holders: h, clusterID: f.bundle.info.ClusterID, self: 1}
+	copies := materials.NewCopySweep(h, f.bundle.info.ClusterID, 1)
 	kept := []string{f.manifest, f.override, wantedKey, transitManifest, transitEntry}
 	removedAtOnce := append(append([]string{}, secrets...), staleOverride, own)
 
@@ -123,7 +124,7 @@ func TestMaterialCleanupRemovesCopiesNothingKeeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	t0 := time.Now()
-	if removed, err := c.sweepMaterials(ctx, f.st, f.data, wanted, t0, copies); err == nil || len(removed) != 0 {
+	if removed, err := c.SweepMaterials(ctx, f.st.MaterialRepo(), f.data, wanted, t0, copies); err == nil || len(removed) != 0 {
 		t.Fatalf("a cleanup that could not forget the index rows: removed %v err %v, want nothing and an error", removed, err)
 	}
 	for _, digest := range append(removedAtOnce, formerly, held) {
@@ -136,18 +137,18 @@ func TestMaterialCleanupRemovesCopiesNothingKeeps(t *testing.T) {
 	}
 	// A push holds the racing copy for a majority write after the next
 	// cleanup began: that writer counts this member as holding it.
-	h.recordHeld(racing, t0.Add(time.Minute+time.Second))
+	h.RecordHeld(racing, t0.Add(time.Minute+time.Second))
 	// Another copy a derivation wanted and another held one, first seen by
 	// the next cleanup.
 	later := f.put(t, "an image whose row was deleted later")
-	c.remember(materialWanted{Items: []materialsync.Item{{Class: MaterialOfflineImage, Key: later, Path: "images/" + later + ".tar"}}})
+	c.Remember(materialWanted{Items: []materialsync.Item{{Class: MaterialOfflineImage, Key: later, Path: "images/" + later + ".tar"}}})
 	heldLater := f.put(t, "a batch file whose write never committed either")
-	h.recordHeld(heldLater, time.Now())
+	h.RecordHeld(heldLater, time.Now())
 
 	// The first cleanup that can removes the secrets, the stale override and
 	// this member's unpublished own copy with their rows, and the formerly
 	// wanted and the held copy, whose grace began at the cleanup before.
-	if _, err := c.sweepMaterials(ctx, f.st, f.data, wanted, t0.Add(time.Minute), copies); err != nil {
+	if _, err := c.SweepMaterials(ctx, f.st.MaterialRepo(), f.data, wanted, t0.Add(time.Minute), copies); err != nil {
 		t.Fatal(err)
 	}
 	for _, digest := range append(removedAtOnce, formerly, held) {
@@ -161,7 +162,7 @@ func TestMaterialCleanupRemovesCopiesNothingKeeps(t *testing.T) {
 		}
 	}
 	// The next cleanup removes that one after its grace and keeps the rest.
-	if _, err := c.sweepMaterials(ctx, f.st, f.data, wanted, t0.Add(2*time.Minute), copies); err != nil {
+	if _, err := c.SweepMaterials(ctx, f.st.MaterialRepo(), f.data, wanted, t0.Add(2*time.Minute), copies); err != nil {
 		t.Fatal(err)
 	}
 	for _, digest := range []string{later, heldLater, racing} {
@@ -206,13 +207,13 @@ func TestMaterialCleanupKeepsTheCopyOfAConsumerFileItRemoves(t *testing.T) {
 		t.Fatal(err)
 	}
 	var c materialCompletion
-	c.setInterval(30 * time.Second)
+	c.SetInterval(30 * time.Second)
 	// A derivation wanted it; its row was deleted since.
-	c.remember(materialWanted{Items: []materialsync.Item{{Class: MaterialOfflineImage, Key: key, Path: name}}})
-	copies := &materialCopySweep{holders: f.receiver.holders, clusterID: f.bundle.info.ClusterID, self: 1}
+	c.Remember(materialWanted{Items: []materialsync.Item{{Class: MaterialOfflineImage, Key: key, Path: name}}})
+	copies := materials.NewCopySweep(f.receiver.Holders(), f.bundle.info.ClusterID, 1)
 	t0 := time.Now()
 	for i, now := range []time.Time{t0, t0.Add(time.Minute)} {
-		if _, err := c.sweepMaterials(ctx, f.st, f.data, materialWanted{}, now, copies); err != nil {
+		if _, err := c.SweepMaterials(ctx, f.st.MaterialRepo(), f.data, materialWanted{}, now, copies); err != nil {
 			t.Fatalf("cleanup %d: %v", i+1, err)
 		}
 	}
@@ -227,10 +228,10 @@ func TestMaterialCleanupKeepsTheCopyOfAConsumerFileItRemoves(t *testing.T) {
 		t.Fatal(err)
 	}
 	var asked []string
-	result, err := c.completeMaterials(ctx, materialCompletionIO{dataDir: f.data, st: f.st, self: 1,
-		fetch: func(_ context.Context, item materialsync.Item) (string, error) {
+	result, err := c.CompleteMaterials(ctx, materialCompletionIO{DataDir: f.data, St: f.st.MaterialRepo(), Self: 1,
+		Fetch: func(_ context.Context, item materialsync.Item) (string, error) {
 			asked = append(asked, item.Key)
-			return "", &materialNotHeldError{holders: 1, tried: []string{"2: HTTP 404"}}
+			return "", materials.NewNotHeldError(1, []string{"2: HTTP 404"})
 		}})
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +239,7 @@ func TestMaterialCleanupKeepsTheCopyOfAConsumerFileItRemoves(t *testing.T) {
 	if got, err := os.ReadFile(consumer); err != nil || string(got) != body || len(asked) != 0 || len(result.Missing) != 0 {
 		t.Fatalf("the reused file after the next completion: %q, %v; asked %v, missing %+v; want it installed from the copy without asking", got, err, asked, result.Missing)
 	}
-	if _, err := c.sweepMaterials(ctx, f.st, f.data, result.Wanted, t0.Add(2*time.Minute), copies); err != nil {
+	if _, err := c.SweepMaterials(ctx, f.st.MaterialRepo(), f.data, result.Wanted, t0.Add(2*time.Minute), copies); err != nil {
 		t.Fatal(err)
 	}
 	if copied, indexed := f.has(key); !copied || !indexed {
@@ -250,7 +251,7 @@ func TestMaterialCleanupKeepsTheCopyOfAConsumerFileItRemoves(t *testing.T) {
 // fails and removes nothing.
 func TestMaterialCleanupKeepsEveryCopyWithoutThePublications(t *testing.T) {
 	h := new(materialHolders)
-	if _, err := h.copiesKept(t.Context(), failingMaterialReaders{errors.New("database stalled")}, strings.Repeat("a", 32), t.TempDir()); err == nil {
+	if _, err := h.CopiesKept(t.Context(), failingMaterialReaders{errors.New("database stalled")}, strings.Repeat("a", 32), t.TempDir()); err == nil {
 		t.Fatal("the copies to keep were answered without the publications")
 	}
 }
@@ -264,8 +265,8 @@ func TestMaterialCleanupKeepsEveryCopyWithoutThePublications(t *testing.T) {
 func TestMaterialCleanupRemovesASecretABatchRowNames(t *testing.T) {
 	f := newCopySweepFixture(t)
 	ctx := t.Context()
-	h := f.receiver.holders
-	h.setInterval(10 * time.Minute)
+	h := f.receiver.Holders()
+	h.SetInterval(10 * time.Minute)
 	body := "holder gate " + enrollmentDirectory + "/server.pem"
 	identity := f.put(t, body)
 	if identity != f.id {
@@ -274,15 +275,15 @@ func TestMaterialCleanupRemovesASecretABatchRowNames(t *testing.T) {
 	if err := os.Chtimes(f.copyPath(identity), time.Now(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	h.recordPushedHold(f.invitedKey, identity, time.Now())
+	h.RecordPushedHold(f.invitedKey, identity, time.Now())
 	if err := f.st.InTenant(store.DefaultTenantID).CreateBatchFile(&store.BatchFile{ID: "file-000000000000000000001107", Purpose: store.BatchFilePurposeInput, Filename: "in.jsonl", Bytes: int64(len(body)), Lines: 1, SHA256: identity}); err != nil {
 		t.Fatal(err)
 	}
 	wanted := materialWanted{Items: []materialsync.Item{{Class: MaterialBatchFile, Key: identity, Path: "batch/file-000000000000000000001107"}}}
 	var c materialCompletion
-	c.remember(wanted)
-	copies := &materialCopySweep{holders: h, clusterID: f.bundle.info.ClusterID, self: 1}
-	if _, err := c.sweepMaterials(ctx, f.st, f.data, wanted, time.Now(), copies); err != nil {
+	c.Remember(wanted)
+	copies := materials.NewCopySweep(h, f.bundle.info.ClusterID, 1)
+	if _, err := c.SweepMaterials(ctx, f.st.MaterialRepo(), f.data, wanted, time.Now(), copies); err != nil {
 		t.Fatal(err)
 	}
 	if copied, indexed := f.has(identity); copied || indexed {

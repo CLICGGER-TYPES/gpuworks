@@ -68,6 +68,9 @@ func (s Spec) GPUsPerNode() (int, error) {
 		}
 		return 0, nil
 	}
+	if s.TP > math.MaxInt/s.PP/s.DP {
+		return 0, fmt.Errorf("%w: parallel ranks exceed the supported integer range", ErrIndivisible)
+	}
 	world := s.TP * s.PP * s.DP
 	if world%s.NNodes != 0 {
 		return 0, fmt.Errorf("%w: %d×%d×%d ranks over %d nodes", ErrIndivisible, s.TP, s.PP, s.DP, s.NNodes)
@@ -111,12 +114,12 @@ func (s Spec) DefaultedChecked(nodeGPUs []int) (Spec, error) {
 		pp = nodes
 	}
 	dp := s.Normalized().DP
-	if s.PP < 1 && world%(pp*dp) != 0 && world%dp == 0 {
+	if s.PP < 1 && (pp > world/dp || world%(pp*dp) != 0) && world%dp == 0 {
 		// With DP replicas consuming the available cards, the default
 		// stage-per-node split may no longer fit; keep a single stage.
 		pp = 1
 	}
-	if world%(pp*dp) != 0 || world/(pp*dp) < 1 {
+	if pp > world/dp || world%(pp*dp) != 0 {
 		return s.Normalized(), fmt.Errorf("%w: %d GPUs over %d nodes cannot form pipeline parallel %d × data parallel %d", ErrIndivisible, world, nodes, pp, dp)
 	}
 	return Spec{TP: world / (pp * dp), PP: pp, DP: dp, NNodes: nodes}, nil

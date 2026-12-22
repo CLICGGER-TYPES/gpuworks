@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"net"
 	"net/http"
@@ -29,7 +30,7 @@ func handleClusterBaseline(
 	r *http.Request,
 	bundle *enrollmentBundle,
 	st *store.Store,
-	receiver *materialReceiver,
+	receiver *materials.Receiver,
 	sessions *baselineSessionStore,
 	closure func() *messages.Refusal,
 ) {
@@ -61,7 +62,7 @@ func handleClusterBaseline(
 		return
 	}
 	if err != nil {
-		w.Header().Set(materialRefusalHeader, materialRefusalAuthorization)
+		w.Header().Set(materials.MaterialRefusalHeader, materials.MaterialRefusalAuthorization)
 		messages.WriteRefusal(w, messages.Retryable(api.ErrorClusterUnavailable, proto.ConnectRetryAfterSeconds*time.Second, nil, "cluster database is unavailable"))
 		return
 	}
@@ -70,30 +71,25 @@ func handleClusterBaseline(
 		writeBaselineForbidden(w, "revoked")
 		return
 	}
-	var holders *materialHolders
+	var holders *materials.Holders
 	if receiver != nil {
-		holders = receiver.holders
+		holders = receiver.Holders()
 	}
 	if holders != nil {
-		if !holders.opened() {
-			errMaterialReadNotReady.write(w)
+		if !holders.Opened() {
+			materials.ErrReadNotReady.Write(w)
 			return
 		}
-		if ref := holders.closedFor(""); ref != nil {
-			ref.write(w)
+		if ref := holders.ClosedFor(""); ref != nil {
+			ref.Write(w)
 			return
 		}
-		if ref := holders.closedFor(key); ref != nil {
-			ref.write(w)
+		if ref := holders.ClosedFor(key); ref != nil {
+			ref.Write(w)
 			return
 		}
 	}
-	isMember := false
-	if holders != nil {
-		holders.mu.Lock()
-		isMember = holders.members[key]
-		holders.mu.Unlock()
-	}
+	isMember := holders != nil && holders.IsMember(key)
 	windowRemainingSec := int64(store.MaxClusterInvitationTTL / time.Second)
 	if !isMember {
 		end := reader.Admission.AdmittedAt.Add(reader.JoinWindow)
@@ -116,7 +112,7 @@ func handleClusterBaseline(
 	}
 	release, acquired := sessions.acquire(key)
 	if !acquired {
-		(&materialReadRefusal{status: http.StatusTooManyRequests, reason: "too many in-flight baseline requests"}).write(w)
+		materials.NewReadRefusal(http.StatusTooManyRequests, "too many in-flight baseline requests").Write(w)
 		return
 	}
 	defer release()
@@ -133,7 +129,7 @@ func handleClusterBaseline(
 		if sess == nil {
 			items, err := deriveBaselineItems(r.Context(), st, bundle, receiver)
 			if err != nil {
-				w.Header().Set(materialRefusalHeader, materialRefusalAuthorization)
+				w.Header().Set(materials.MaterialRefusalHeader, materials.MaterialRefusalAuthorization)
 				messages.WriteRefusal(w, messages.Retryable(api.ErrorClusterUnavailable, proto.ConnectRetryAfterSeconds*time.Second, nil, "failed to derive cluster baseline"))
 				return
 			}
@@ -175,7 +171,7 @@ func handleClusterBaseline(
 }
 
 func writeBaselineForbidden(w http.ResponseWriter, reason string) {
-	w.Header().Set(materialManifestRefusalHeader, messages.ErrorMaterialReadForbidden)
+	w.Header().Set(materials.ManifestRefusalHeader, messages.ErrorMaterialReadForbidden)
 	var params map[string]any
 	if reason != "" {
 		params = map[string]any{"reason": reason}
@@ -214,20 +210,20 @@ func decodeOptionalMemberRouteJSON(w http.ResponseWriter, r *http.Request, targe
 // deriveBaselineItems derives the join baseline in two phases per ADR 0137
 // decision 19:
 //  1. One read-only transaction reads trust-root manifest pointers and runs
-//     materialWantedAt (no disk or network I/O inside the transaction).
+//     materials.WantedAt (no disk or network I/O inside the transaction).
 //  2. Outside the transaction, reads each manifest (locally or via verified
 //     holder fetch) and lists non-secret trust-root entries FIRST, followed by
 //     data-tier items, excluding master-secret and member-identity.
-func deriveBaselineItems(ctx context.Context, st *store.Store, bundle *enrollmentBundle, receiver *materialReceiver) ([]dto.ClusterBaselineItem, error) {
+func deriveBaselineItems(ctx context.Context, st *store.Store, bundle *enrollmentBundle, receiver *materials.Receiver) ([]dto.ClusterBaselineItem, error) {
 	var pointers []store.MaterialManifestRecord
-	var wanted materialWanted
+	var wanted materials.Wanted
 	if err := st.WithMaterialReadTx(ctx, func(tx *store.MaterialReadTx) error {
 		var err error
 		pointers, err = tx.AdmittedMaterialManifests(ctx, bundle.info.ClusterID)
 		if err != nil {
 			return err
 		}
-		wanted, err = materialWantedAt(ctx, tx)
+		wanted, err = materials.WantedAt(ctx, store.WrapMaterialReadTx(tx))
 		return err
 	}); err != nil {
 		return nil, err
@@ -240,7 +236,7 @@ func deriveBaselineItems(ctx context.Context, st *store.Store, bundle *enrollmen
 	}
 	replicasRoot := ""
 	if receiver != nil {
-		replicasRoot = receiver.root
+		replicasRoot = receiver.Root()
 	} else if bundle.dataDir != "" {
 		replicasRoot = filepath.Join(bundle.dataDir, "material-replicas")
 	}
@@ -248,7 +244,7 @@ func deriveBaselineItems(ctx context.Context, st *store.Store, bundle *enrollmen
 	seenPath := make(map[string]bool)
 	trustItems := make([]dto.ClusterBaselineItem, 0, len(pointers)*4)
 	for _, ptr := range pointers {
-		if !validMaterialDigest(ptr.Digest) || ptr.Bytes <= 0 {
+		if !materials.ValidDigest(ptr.Digest) || ptr.Bytes <= 0 {
 			return nil, fmt.Errorf("invalid admitted material manifest pointer for member %d", ptr.SourceMemberID)
 		}
 		manifestConsumerPath := filepath.ToSlash(filepath.Join("material-replicas", ptr.Digest[:2], ptr.Digest))
@@ -265,7 +261,7 @@ func deriveBaselineItems(ctx context.Context, st *store.Store, bundle *enrollmen
 		if err != nil {
 			return nil, fmt.Errorf("read current material manifest %s: %w", ptr.Digest, err)
 		}
-		manifest, err := parseMaterialManifest(raw, expected, uint64(ptr.SourceMemberID), ptr.SourceKey)
+		manifest, err := materials.ParseManifest(raw, store.ClusterIdentityToModel(expected), uint64(ptr.SourceMemberID), ptr.SourceKey)
 		if err != nil {
 			return nil, fmt.Errorf("parse current material manifest %s: %w", ptr.Digest, err)
 		}
@@ -330,7 +326,7 @@ func deriveBaselineItems(ctx context.Context, st *store.Store, bundle *enrollmen
 func readOrFetchBaselineManifest(ctx context.Context, st *store.Store, bundle *enrollmentBundle, replicasRoot string, ptr store.MaterialManifestRecord) ([]byte, error) {
 	if replicasRoot != "" {
 		localPath := filepath.Join(replicasRoot, ptr.Digest[:2], ptr.Digest)
-		if raw, err := readReceivedMaterial(ctx, localPath, ptr.Digest, ptr.Bytes); err == nil {
+		if raw, err := materials.ReadReceived(ctx, localPath, ptr.Digest, ptr.Bytes); err == nil {
 			return raw, nil
 		}
 	}
@@ -346,7 +342,7 @@ func readOrFetchBaselineManifest(ctx context.Context, st *store.Store, bundle *e
 	if len(holders) == 0 {
 		return nil, errors.New("no material holder recorded for manifest")
 	}
-	raw, _, _, err := fetchMaterialFromHolders(fetchCtx, st, bundle, holders, ptr.Bytes)
+	raw, _, _, err := materials.FetchFromHolders(fetchCtx, st.MaterialRepo(), bundle.materialBundle(), holders, ptr.Bytes)
 	if err != nil {
 		return nil, err
 	}

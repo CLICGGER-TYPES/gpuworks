@@ -159,7 +159,7 @@ func TestClosedMaterialStartupDrainsCanceledLookup(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("HTTP request did not finish")
 	}
-	if err := server.materialRequests.wait(ctx); err != nil {
+	if err := server.materialRequests.Wait(ctx); err != nil {
 		t.Fatal(err)
 	}
 }

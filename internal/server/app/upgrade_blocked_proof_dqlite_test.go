@@ -70,10 +70,10 @@ func TestNativeRenewalBlockedByAnUpgradeAnswersAsTheUpgrade(t *testing.T) {
 	member := f.refusalMember(t, 0, clock.now, nil)
 	hold := newClusterUpgradeHold(member.app.log)
 	member.gate.hold = hold
-	member.eligibility.setUpgradeHold(hold)
+	member.eligibility.SetUpgradeHold(hold)
 	member.mustProve(t, ctx, "initial proof")
 	provedAt := clock.now()
-	margin, window := member.eligibility.readinessMargin(), member.eligibility.proofWindow()
+	margin, window := member.eligibility.ReadinessMargin(), member.eligibility.ProofWindow()
 
 	// A peer that awaits the upgrade: its closed material listener's
 	// refusal, as rule 1 has it.

@@ -112,7 +112,7 @@ func TestTheReportedPinnedPartitionReplicaStartsBesideTheForeignProcess(t *testi
 		{"automatic, the other card taken, card enabled", proto.PartitionSafetyForeignTracked, true, true, true, ""},
 		{"automatic, the other card taken, card not enabled", proto.PartitionSafetyForeignTracked, true, false, false, scheduler.ReasonHeldOutsidePlatformNotAllowed},
 		{"pinned, agent before that", proto.PartitionSafetyOwnership, false, false, false, scheduler.ReasonGPUsHeldOutsidePlatform},
-		{"automatic, agent before that", proto.PartitionSafetyOwnership, true, false, false, ""},
+		{"automatic, agent before that", proto.PartitionSafetyOwnership, true, false, false, scheduler.ReasonGPUsHeldOutsidePlatform},
 		{"automatic, agent before that, card enabled", proto.PartitionSafetyOwnership, true, true, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -177,6 +177,10 @@ func TestTheReportedPinnedPartitionReplicaStartsBesideTheForeignProcess(t *testi
 				}
 				if tc.refusal == scheduler.ReasonHeldOutsidePlatformNotAllowed && (!strings.Contains(data, `"gpus":[0]`) || !strings.Contains(data, `"node":"h20-3e"`) || strings.Contains(data, "setting")) {
 					t.Fatalf("refusal = %s, want it to name card 0 of the node and no setting", data)
+				}
+				if tc.automatic && tc.refusal == scheduler.ReasonGPUsHeldOutsidePlatform &&
+					(!strings.Contains(data, `"gpus":[0]`) || !strings.Contains(data, `"node":"h20-3e"`)) {
+					t.Fatalf("refusal = %s, want it to name the externally occupied card 0", data)
 				}
 				return
 			}

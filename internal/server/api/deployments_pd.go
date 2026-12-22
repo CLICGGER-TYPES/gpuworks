@@ -39,7 +39,8 @@ func deploymentPDDTO(rows deployment.Rows, d *store.Deployment, insts []store.In
 			out.Short = true
 		}
 		for index, unit := range pd.Units(role) {
-			item := dto.DeploymentPDUnit{NodeUUID: unit.NodeUUID, NodeName: names[unit.NodeUUID], GPUs: unit.GPUIndexes}
+			item := dto.DeploymentPDUnit{NodeUUID: unit.NodeUUID, NodeName: names[unit.NodeUUID], GPUs: unit.GPUIndexes,
+				SelectedGPUs: deployment.SelectedRankGPUs(d, unit.GPUIndexes)}
 			if slot, ok := slots[fmt.Sprintf("%s/%d", role, index)]; ok {
 				unitAttempts(rows, &item, slot, match.Failed[slot.Key])
 			}
@@ -47,7 +48,8 @@ func deploymentPDDTO(rows deployment.Rows, d *store.Deployment, insts []store.In
 				item.PlacementWait = waitReason
 			}
 			for _, rank := range unit.Followers {
-				item.Followers = append(item.Followers, dto.DeploymentPDRank{NodeUUID: rank.NodeUUID, NodeName: names[rank.NodeUUID], GPUs: rank.GPUIndexes})
+				item.Followers = append(item.Followers, dto.DeploymentPDRank{NodeUUID: rank.NodeUUID, NodeName: names[rank.NodeUUID], GPUs: rank.GPUIndexes,
+					SelectedGPUs: deployment.SelectedRankGPUs(d, rank.GPUIndexes)})
 			}
 			row.Units = append(row.Units, item)
 		}

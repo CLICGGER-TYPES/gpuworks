@@ -45,6 +45,7 @@ export interface DiscoveryRoute {
 }
 
 export interface InferenceAPIOperation {
+  user_turn_kwargs?: { list: string; fields: string[] };
 	request_defaults?: Record<string, unknown>;
 	inputs?: InputField[];
   primary_inputs?: string[];

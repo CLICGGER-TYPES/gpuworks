@@ -184,9 +184,23 @@ const (
 	// ErrorComputeNetworkNoCards: a node is on an accelerator network
 	// without a usable card on it.
 	ErrorComputeNetworkNoCards = "COMPUTE_NETWORK_NO_CARDS"
+	// ErrorComputeNetworkCardUnavailable identifies the specific card that
+	// falls outside the node's usable set on a direct network.
+	ErrorComputeNetworkCardUnavailable = "COMPUTE_NETWORK_CARD_UNAVAILABLE"
+	// ErrorComputeNetworkCardPair identifies missing reciprocal device endpoints.
+	ErrorComputeNetworkCardPair = "COMPUTE_NETWORK_CARD_PAIR"
 	// ErrorComputeNetworkRuntime: a node's container runtime cannot give a
 	// container what the group's network needs.
-	ErrorComputeNetworkRuntime = "COMPUTE_NETWORK_RUNTIME"
+	ErrorComputeNetworkRuntime      = "COMPUTE_NETWORK_RUNTIME"
+	ErrorRankHostRDMA               = "RANK_HOST_RDMA_REQUIRED"
+	ErrorRankComputeInterface       = "RANK_COMPUTE_INTERFACE_REQUIRED"
+	ErrorRankTransportDevice        = "RANK_TRANSPORT_DEVICE_REQUIRED"
+	ErrorRankTransportEnv           = "RANK_TRANSPORT_ENV_REQUIRED"
+	ErrorLaunchTopologyMismatch     = "LAUNCH_TOPOLOGY_MISMATCH"
+	ErrorLaunchTopologyUnverifiable = "LAUNCH_TOPOLOGY_UNVERIFIABLE"
+	// ErrorTemplateSpecNameRequired asks a deployment to name the only kind
+	// of profile that matches its hardware: one that requires explicit selection.
+	ErrorTemplateSpecNameRequired = "TEMPLATE_SPEC_NAME_REQUIRED"
 )
 
 // Catalog warning codes: a template that imports, yet will not behave as its

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -27,7 +28,7 @@ import (
 //	go test -tags dqlite,linux -count=1 -run TestJoinMaterialHoldersRetryAFailedDerivationUntilTheyOpen ./internal/server/app
 func TestJoinMaterialHoldersRetryAFailedDerivationUntilTheyOpen(t *testing.T) {
 	f := newHolderGateFixture(t)
-	f.receiver.holders = new(materialHolders)
+	f.receiver.SetHolders(new(materialHolders))
 	handler := f.routes()
 	overrideSize := int64(len("holder gate dl/override-agent"))
 	closed := func(when string) {
@@ -43,26 +44,26 @@ func TestJoinMaterialHoldersRetryAFailedDerivationUntilTheyOpen(t *testing.T) {
 	var logged bytes.Buffer
 	var logMu sync.Mutex
 	j := joinMaterialHolders{
-		opening: materialHolderOpening{store: f.st, completion: new(materialCompletion), dataDir: f.data, holders: f.receiver.holders,
-			clusterID: f.bundle.info.ClusterID, self: 1,
-			read: func(ctx context.Context, fn func(*store.MaterialReadTx) error) error {
+		Opening: materialHolderOpening{Store: f.st.MaterialRepo(), Completion: new(materialCompletion), DataDir: f.data, Holders: f.receiver.Holders(),
+			ClusterID: f.bundle.info.ClusterID, Self: 1,
+			Read: func(ctx context.Context, fn func(materialmodel.ReadTx) error) error {
 				reads++
 				if reads <= 2 {
 					// The routes are still closed while the derivation fails.
 					closed(fmt.Sprintf("during failed attempt %d", reads))
 					return injected
 				}
-				return f.st.WithMaterialReadTx(ctx, fn)
+				return f.st.MaterialRepo().WithMaterialReadTx(ctx, fn)
 			}},
-		members: func(context.Context) ([]store.ClusterTransportMember, error) {
+		Members: func(context.Context) ([]store.ClusterTransportMember, error) {
 			return []store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}}, nil
 		},
-		log:   slog.New(slog.NewTextHandler(&lockedWriter{mu: &logMu, w: &logged}, nil)),
-		first: time.Millisecond, longest: 2 * time.Millisecond,
+		Log:   slog.New(slog.NewTextHandler(&lockedWriter{mu: &logMu, w: &logged}, nil)),
+		First: time.Millisecond, Longest: 2 * time.Millisecond,
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	if !j.run(ctx) {
+	if !j.Run(ctx) {
 		t.Fatal("the join session's holder routes did not open")
 	}
 	if reads != 3 {
@@ -89,23 +90,23 @@ func TestJoinMaterialHoldersRetryAFailedDerivationUntilTheyOpen(t *testing.T) {
 //	go test -tags dqlite,linux -count=1 -run TestJoinMaterialHoldersStopWithTheSession ./internal/server/app
 func TestJoinMaterialHoldersStopWithTheSession(t *testing.T) {
 	f := newHolderGateFixture(t)
-	f.receiver.holders = new(materialHolders)
+	f.receiver.SetHolders(new(materialHolders))
 	ctx, cancel := context.WithCancel(t.Context())
 	var attempts int
 	j := joinMaterialHolders{
-		opening: materialHolderOpening{store: f.st, completion: new(materialCompletion), dataDir: f.data, holders: f.receiver.holders,
-			clusterID: f.bundle.info.ClusterID, self: 1},
-		members: func(context.Context) ([]store.ClusterTransportMember, error) {
+		Opening: materialHolderOpening{Store: f.st.MaterialRepo(), Completion: new(materialCompletion), DataDir: f.data, Holders: f.receiver.Holders(),
+			ClusterID: f.bundle.info.ClusterID, Self: 1},
+		Members: func(context.Context) ([]store.ClusterTransportMember, error) {
 			if attempts++; attempts == 3 {
 				cancel()
 			}
 			return nil, errors.New("injected membership failure")
 		},
-		log:   slog.New(slog.DiscardHandler),
-		first: time.Millisecond, longest: time.Millisecond,
+		Log:   slog.New(slog.DiscardHandler),
+		First: time.Millisecond, Longest: time.Millisecond,
 	}
 	done := make(chan bool, 1)
-	go func() { done <- j.run(ctx) }()
+	go func() { done <- j.Run(ctx) }()
 	select {
 	case opened := <-done:
 		if opened {
@@ -114,7 +115,7 @@ func TestJoinMaterialHoldersStopWithTheSession(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the attempts did not end with the session's context")
 	}
-	if attempts != 3 || f.receiver.holders.opened() {
-		t.Fatalf("after the session ended: %d attempts, open %v", attempts, f.receiver.holders.opened())
+	if attempts != 3 || f.receiver.Holders().Opened() {
+		t.Fatalf("after the session ended: %d attempts, open %v", attempts, f.receiver.Holders().Opened())
 	}
 }

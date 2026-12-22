@@ -135,11 +135,11 @@ _Avoid_: 镜像（不区分层级的笼统叫法，需说清指系列还是版�
 _Avoid_: 三种镜像表、在界面或文档正文里把系统镜像叫「官方镜像」
 
 **镜像体积 — Image Size**:
-目录版本的 `size_bytes` 是旧 manifest 声明的归档体积；节点的 `SizeBytes` 仍承载传输归档的预期/完成字节。两者都不能推导本地运行时体积。`ImageNode.RuntimeSizeBytes` 是可空的独立原始观测，目前来自 Docker inspect 的 `Size`：包含镜像所有层，containerd image store 下包含本地内容和解包快照。页面汇总仅累加 present 副本最近上报的已知值，同时列出未知副本数；共享层按镜像重复计入，不代表唯一磁盘占用或可回收空间。nil 为未知，0 为实测零；旧 agent、不支持的运行时、成功但无体积的上报均为未知，完整探测失败保留上一次观测。
+目录版本的 `download_size_bytes` 是仓库单平台压缩层字节之和，多平台取最大值。版本详情只展示这个测量，缺失显示「—」。目录版本的 `size_bytes` 是旧 manifest 声明的归档体积；节点的 `SizeBytes` 仍承载传输归档的预期/完成字节。两者都不能推导本地运行时体积。`ImageNode.RuntimeSizeBytes` 是可空的独立原始观测，目前来自 Docker inspect 的 `Size`：包含镜像所有层，containerd image store 下包含本地内容和解包快照。页面汇总仅累加 present 副本最近上报的已知值，同时列出未知副本数；共享层按镜像重复计入，不代表唯一磁盘占用或可回收空间。nil 为未知，0 为实测零；旧 agent、不支持的运行时、成功但无体积的上报均为未知，完整探测失败保留上一次观测。
 _Avoid_: 用归档体积乘副本数冒充本地体积、用未知值填零、把逐镜像体积之和称为磁盘使用量
 
 **镜像目录 — Image Catalog**:
-定义系统镜像全集的 manifest 文件（schema 5，兼容导入 2、3、4；渠道另发 schema 4、3 投影供旧版服务），由 gpuworks-runner 构建矩阵生成。内嵌种子（server 换了构建后的首次启动重放）、「检查更新」（从[[发布通道]]取）、「上传 manifest」三条入口走同一导入规则；导入即对系统行全量对账，最后一次导入生效（ADR 0040）。`catalog_version` 只作展示与等值比较，不做新旧比较。目录中的 `arch` 表示实际支持的架构，`auto_select` 只限制自动选用范围（省略表示全部支持架构，`manual` 表示仅手选）。`registry_digest` 是发布校验时预期的 registry 顶层 manifest 摘要。`kv_offload` 是该镜像引擎构建对原生 KV 卸载的声明（ADR 0098）。
+定义系统镜像全集的 manifest 文件（schema 10，兼容导入原生 schema 2 至 9；渠道另发 schema 9、8、7、6、5、4、3 投影供旧版服务），由 gpuworks-runner 构建矩阵生成。内嵌种子（server 换了构建后的首次启动重放）、「检查更新」（从[[发布通道]]取）、「上传 manifest」三条入口走同一导入规则；导入即对系统行全量对账，最后一次导入生效（ADR 0040）。`catalog_version` 只作展示与等值比较，不做新旧比较。目录中的 `arch` 表示实际支持的架构，`auto_select` 只限制自动选用范围（省略表示全部支持架构，`manual` 表示仅手选）。`registry_digest` 是发布校验时预期的 registry 顶层 manifest 摘要。`kv_offload` 是该镜像引擎构建对原生 KV 卸载的声明（ADR 0098）。
 _Avoid_: 镜像列表(那是查询结果,不是权威定义)、离线镜像包（已删除，目录只是一个 JSON）
 
 **推理模板目录 — Inference Catalog**:

@@ -9,6 +9,11 @@ import (
 // modality arrays. An empty operation list is valid and intentionally means
 // that the model has no Playground entry.
 func NormalizeModelConfig(operations []Operation, inputModalities []string) ([]Operation, []string, error) {
+	for i, op := range operations {
+		if op.UserTurnKwargs != nil {
+			return nil, nil, fmt.Errorf("operations[%d].user_turn_kwargs is only supported in template specs", i)
+		}
+	}
 	var normalized []Operation
 	if len(operations) > 0 {
 		contract, err := NormalizeContract(Contract{Operations: operations})

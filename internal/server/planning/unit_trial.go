@@ -85,5 +85,5 @@ func (t UnitTrial) PDNetwork(members []store.Node) error {
 	if err != nil {
 		return err
 	}
-	return CheckPDNetwork(t.Mode, members, group, t.Deployment.Sleepable)
+	return CheckPDNetwork(t.Mode, members, group, t.Deployment.Sleepable, t.PD)
 }
