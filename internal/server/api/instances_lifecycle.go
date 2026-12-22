@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -42,8 +43,8 @@ func (a *apiHandlers) restartInstance(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusConflict, ErrorDeploymentNotActive, "only an active deployment's instances can be restarted", map[string]any{"state": string(dep.State)})
 		return
 	}
-	if err := a.checkRestartStorage(tenant, dep); err != nil {
-		writeErr(w, http.StatusConflict, err)
+	if err := deployment.CheckRestartStorage(tenant, a.d.Store, dep); err != nil {
+		writeUseCaseErr(w, err)
 		return
 	}
 	insts, err := tenant.InstancesForDeployment(dep.ID)

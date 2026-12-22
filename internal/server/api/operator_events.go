@@ -30,10 +30,18 @@ func (a *apiHandlers) withActor(r *http.Request, params map[string]any) map[stri
 	if params == nil {
 		params = map[string]any{}
 	}
-	if claims, ok := a.claimsFromRequest(r); ok && claims.Username != "" {
-		params["actor"] = claims.Username
+	if name := a.operatorName(r); name != "" {
+		params["actor"] = name
 	}
 	return params
+}
+
+// operatorName is the user the request names, "" when it names none.
+func (a *apiHandlers) operatorName(r *http.Request) string {
+	if claims, ok := a.claimsFromRequest(r); ok {
+		return claims.Username
+	}
+	return ""
 }
 
 // operatorEventKind is the kind the scheduling history's catalogue writes an

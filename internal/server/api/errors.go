@@ -127,10 +127,10 @@ const (
 	ErrorTerminalTargetUnsupported              = "TERMINAL_TARGET_UNSUPPORTED"
 	ErrorProviderActionInvalid                  = "PROVIDER_ACTION_INVALID"
 	ErrorDigestImageUnsupported                 = "DIGEST_IMAGE_UNSUPPORTED"
-	ErrorDeploymentNotActive                    = "DEPLOYMENT_NOT_ACTIVE"
+	ErrorDeploymentNotActive                    = messages.ErrorDeploymentNotActive
 	ErrorDeploymentDeleting                     = messages.ErrorDeploymentDeleting
 	ErrorServedNameInUse                        = messages.ErrorServedNameInUse
-	ErrorRestartStrategyInvalid                 = "RESTART_STRATEGY_INVALID"
+	ErrorRestartStrategyInvalid                 = messages.ErrorRestartStrategyInvalid
 	ErrorReplicasTooFew                         = messages.ErrorReplicasTooFew
 	ErrorReplicasBodyShape                      = "REPLICAS_BODY_SHAPE"
 	ErrorReplicasRemoveInvalid                  = messages.ErrorReplicasRemoveInvalid

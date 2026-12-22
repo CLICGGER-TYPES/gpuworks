@@ -168,3 +168,11 @@ const ErrorDeploymentImageSourcesCurrent = "DEPLOYMENT_IMAGE_SOURCES_CURRENT"
 // ErrorDeploymentDeleting: the deployment is being deleted, so a change to
 // it is refused.
 const ErrorDeploymentDeleting = "DEPLOYMENT_DELETING"
+
+// ErrorDeploymentNotActive: a deployment that is not active ({state}), or
+// one of its instances, cannot be restarted.
+const ErrorDeploymentNotActive = "DEPLOYMENT_NOT_ACTIVE"
+
+// ErrorRestartStrategyInvalid: a restart's strategy ({strategy}) is neither
+// rolling nor all.
+const ErrorRestartStrategyInvalid = "RESTART_STRATEGY_INVALID"

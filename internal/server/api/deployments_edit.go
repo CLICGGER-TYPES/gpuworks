@@ -121,8 +121,8 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if edit.Apply != store.EditApplyNone {
-		if err := a.checkRestartStorage(tenant, dep); err != nil {
-			writeErr(w, http.StatusConflict, err)
+		if err := deployment.CheckRestartStorage(tenant, a.d.Store, dep); err != nil {
+			writeUseCaseErr(w, err)
 			return
 		}
 	}
@@ -134,8 +134,8 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 	rollingReplicas := 0
 	if restartOnly && edit.Apply == store.EditApplyRolling {
 		var err error
-		if rollingReplicas, err = a.rollingRestartReplicas(tenant, dep); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
+		if rollingReplicas, err = deployment.RollingRestartReplicas(tenant, a.deploymentUnitMatch, dep); err != nil {
+			writeUseCaseErr(w, err)
 			return
 		}
 	}
