@@ -16,3 +16,7 @@ const (
 	// schedulable. What already runs on it keeps running.
 	ErrorCardSchedulingHeld = "CARD_SCHEDULING_HELD"
 )
+
+// ErrorNodeSchedulable: a node that still takes replicas is not evicted; it
+// would only get them back. It is cordoned or drained first.
+const ErrorNodeSchedulable = "NODE_SCHEDULABLE"

@@ -11,9 +11,7 @@ import (
 // platform's own actions (the controller, the automation) are recorded without
 // an actor: nobody ordered them.
 //
-// The event goes on dep's timeline in dep's tenant (ADR 0099 decision 2),
-// which is not always the caller's: a node's eviction, a platform action,
-// writes on every deployment the node serves, whatever its tenant.
+// The event goes on dep's timeline in dep's tenant (ADR 0099 decision 2).
 func (a *apiHandlers) operatorEvent(r *http.Request, dep *store.Deployment, code string, params map[string]any) {
 	a.operatorEventOfKind(r, dep, operatorEventKind(code), code, params)
 }

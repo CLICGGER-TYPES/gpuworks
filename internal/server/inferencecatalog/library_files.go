@@ -3,7 +3,6 @@ package inferencecatalog
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -59,7 +58,7 @@ func (l *Library) ReadSpecAsset(source store.InferenceModel, spec store.Inferenc
 		packageDigest = strings.TrimSpace(source.PackageDigest)
 	}
 	if l.packages == nil || packageDigest == "" {
-		return nil, errors.New("catalog package storage is unavailable")
+		return nil, errPackageStorageUnavailable
 	}
 	data, err := l.packages.ReadAsset(packageDigest, source.ModelID, file)
 	if err != nil {
@@ -76,7 +75,7 @@ func (l *Library) ReadSpecAsset(source store.InferenceModel, spec store.Inferenc
 // use ReadSpecAsset.
 func (l *Library) ReadDocumentation(source store.InferenceModel, file string) ([]byte, error) {
 	if l.packages == nil || source.PackageDigest == "" {
-		return nil, errors.New("catalog package storage is unavailable")
+		return nil, errPackageStorageUnavailable
 	}
 	data, err := l.packages.ReadDocumentation(source.PackageDigest, source.ModelID, file)
 	if err != nil {
