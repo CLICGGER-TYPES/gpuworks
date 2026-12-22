@@ -9,6 +9,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/estimate"
+	"gpuworks.ai/gpuworks/internal/server/parallelism"
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -232,5 +233,35 @@ func TestForeignHeadroomFollowsTheDeploymentPolicy(t *testing.T) {
 	}
 	if got := card(); got.ForeignHeadroomBytes != 8<<30 {
 		t.Fatalf("floor only: headroom %d, want 8 GiB", got.ForeignHeadroomBytes)
+	}
+}
+
+func TestPartiallyOccupiedNodeNamesForeignCardBlockingTP2(t *testing.T) {
+	st := foreignStore(t)
+	node := foreignHeldNode(t, st, "h20-tp2", proto.PartitionSafetyOwnership, reporterForeign)
+	in := Input{
+		Model: &store.Model{WeightBytes: 15 << 30}, Node: node, Engine: "vllm",
+		Quick: deploy.LaunchConfig{GPUMemUtil: 0.9}, Parallel: parallelism.Spec{TP: 2},
+	}
+	out := in.Evaluate(st)
+	if out.Result.OK || out.Result.Message.Code != scheduler.ReasonGPUsHeldOutsidePlatform {
+		t.Fatalf("TP2 with GPU 0 held and GPU 1 free = ok %v %+v, want %s", out.Result.OK, out.Result.Message, scheduler.ReasonGPUsHeldOutsidePlatform)
+	}
+	if got, ok := out.Result.Message.Params["gpus"].([]int); !ok || len(got) != 1 || got[0] != 0 {
+		t.Fatalf("gpus = %v, want [0]", out.Result.Message.Params["gpus"])
+	}
+	if !scheduler.CardsTaken(out.Result.Message) {
+		t.Fatal("expected foreign-release refusal to preserve CardsTaken for controller retry decisions")
+	}
+
+	// An unloaded capacity check must never report transient outside occupancy.
+	unloaded := Input{
+		Model: &store.Model{WeightBytes: 150 << 30}, Node: node, Engine: "vllm",
+		Quick: deploy.LaunchConfig{GPUMemUtil: 0.9}, GPUIndexes: []int{0},
+		Consent: scheduler.Consent{CardsChosen: true}, Unloaded: true,
+	}
+	unloadedOut := unloaded.Evaluate(st)
+	if unloadedOut.Result.OK || unloadedOut.Result.Message.Code == scheduler.ReasonGPUsHeldOutsidePlatform {
+		t.Fatalf("unloaded evaluation leaked transient outside occupancy: %+v", unloadedOut.Result.Message)
 	}
 }

@@ -292,6 +292,7 @@ func (in Input) Evaluate(st EvaluateReader) Output {
 		for i := range snap.GPUs {
 			snap.GPUs[i].AllocatedBytes, snap.GPUs[i].SleepingBytes = 0, 0
 			snap.GPUs[i].WholeGPUAllocated, snap.GPUs[i].ForeignBytes = false, 0
+			snap.GPUs[i].BlockedByForeignUse = false
 			// A node whose runtime does not carry the card is not a
 			// reason to wait: the card stays refused.
 			if snap.GPUs[i].RuntimeRefusal == nil {
@@ -469,6 +470,9 @@ func (in Input) Evaluate(st EvaluateReader) Output {
 					}
 				}
 			}
+		}
+		if !in.Unloaded {
+			explainForeignRelease(in.Node, req, snap, &out)
 		}
 	}
 	if out.Result.OK && !(in.Engine == deploy.EngineVLLM && in.Quick.MaxModelLen == -1) && out.Breakdown.ContextExceedsKVPool() {
