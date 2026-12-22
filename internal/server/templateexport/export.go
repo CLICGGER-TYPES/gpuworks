@@ -288,7 +288,7 @@ func prepare(in Input) (draft, error) {
 	// would carry it into the catalog anyway: the value is redacted and the
 	// result is not saveable, as for a secret.
 	withheld := withholdEnv(&model.Specs[0], in.UserEnv, excluded)
-	redacted := redactCommand(&model.Specs[0]) || len(withheld) > 0
+	redacted := redactCommand(&model.Specs[0], in.RedactSecrets) || len(withheld) > 0
 	if in.RedactSecrets && redactLaunch(&model.Specs[0]) {
 		redacted = true
 	}

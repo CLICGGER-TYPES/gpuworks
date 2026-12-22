@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/commandlog"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	placementeval "gpuworks.ai/gpuworks/internal/server/placement"
@@ -129,16 +130,22 @@ func applyCommand(spec *inferencecatalog.InferenceSpec, c Command, sourceManual 
 
 // redactCommand replaces the spec's manual command and entrypoint by the
 // redacted form a logged launch takes and reports whether that changed them:
-// the result then holds no secret, and no longer runs as it is.
-func redactCommand(spec *inferencecatalog.InferenceSpec) bool {
+// the result then no longer runs as it is. For a caller who may read the
+// deployment's secrets (redactSecrets unset) a prefixed credential flag such
+// as --hf-token "$HF_TOKEN" stays as written (commandlog.RedactOwnScript).
+func redactCommand(spec *inferencecatalog.InferenceSpec, redactSecrets bool) bool {
+	script, argv := commandlog.RedactOwnScript, commandlog.RedactOwnArgv
+	if redactSecrets {
+		script, argv = deploy.RedactLaunchText, deploy.RedactLaunchArgv
+	}
 	changed := false
 	if spec.ManualCommand != "" {
-		redacted := deploy.RedactLaunchText(spec.ManualCommand)
+		redacted := script(spec.ManualCommand)
 		changed = redacted != spec.ManualCommand
 		spec.ManualCommand = redacted
 	}
 	if len(spec.Entrypoint) > 0 {
-		redacted := deploy.RedactLaunchArgv(spec.Entrypoint)
+		redacted := argv(spec.Entrypoint)
 		if !slices.Equal(redacted, spec.Entrypoint) {
 			changed = true
 			spec.Entrypoint = redacted

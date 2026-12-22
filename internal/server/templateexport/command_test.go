@@ -167,6 +167,35 @@ func TestBuildRedactsArgumentsForACallerWhoMayNotReadThem(t *testing.T) {
 	}
 }
 
+// A prefixed credential flag in the deployer's own command stays as written
+// for a caller who may read it, so the export still runs and can be saved; a
+// caller who may not gets it redacted.
+//
+//	go test ./internal/server/templateexport -run '^TestBuildKeepsAPrefixedCredentialFlagForACallerWhoMayReadIt$' -count=1
+func TestBuildKeepsAPrefixedCredentialFlagForACallerWhoMayReadIt(t *testing.T) {
+	const flag = ` --hf-token "$HF_TOKEN"`
+	for _, redact := range []bool{false, true} {
+		in := customInput()
+		in.IncludeEnv = []string{"VLLM_LOGGING_LEVEL"} // the script exports it
+		in.Command = Command{ManualCommand: editorScript + flag}
+		in.RedactSecrets = redact
+		out, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := editorScript + flag
+		if redact {
+			want = editorScript + " --hf-token " + deploy.RedactedValue
+		}
+		if got := out.Model.Specs[0].ManualCommand; got != want {
+			t.Errorf("redact %v: manual_command = %q, want %q", redact, got, want)
+		}
+		if out.Saveable == redact || hasNote(out.Notes, NoteCommandRedacted) != redact {
+			t.Errorf("redact %v: saveable %v notes %+v", redact, out.Saveable, out.Notes)
+		}
+	}
+}
+
 func TestBuildKeepsTheSourceSpecsOwnManualCommandAndPlacement(t *testing.T) {
 	resolver := "def resolve(gpu):\n    if gpu.count != 4: return reject(\"needs 4\")\n    return {\"TP_SIZE\": 4, \"SP_DEGREE\": 1}\n"
 	template := inferencecatalog.InferenceModel{ModelID: "allenai/olmo-2-0425-1b-instruct", Source: "upstream", DisplayTitle: "OLMo"}

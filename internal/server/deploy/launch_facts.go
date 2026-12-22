@@ -3,7 +3,6 @@ package deploy
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 
 	"gpuworks.ai/gpuworks/internal/commandlog"
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -16,21 +15,9 @@ func RedactLaunchText(value string) string {
 }
 
 // RedactLaunchArgv is RedactLaunchText for an argv: secret-bearing flags and
-// assignments are redacted word by word. A flag may take several values (vLLM
-// reads --api-key KEY KEY), so every word up to the next flag is the secret's.
+// assignments are redacted word by word, every value of a flag included.
 func RedactLaunchArgv(argv []string) []string {
-	out := commandlog.RedactArgv(argv)
-	for i := 0; i+1 < len(argv); i++ {
-		// A script after -c is redacted whole too, and is one word.
-		if !strings.HasPrefix(argv[i], "-") || argv[i] == "-c" || out[i] != argv[i] || out[i+1] != RedactedValue {
-			continue
-		}
-		for i += 2; i < len(argv) && !strings.HasPrefix(argv[i], "-"); i++ {
-			out[i] = RedactedValue
-		}
-		i-- // the next flag, read by the loop
-	}
-	return out
+	return commandlog.RedactLaunchArgv(argv)
 }
 
 // RedactLaunchArgsText is RedactLaunchArgv for arguments kept as text

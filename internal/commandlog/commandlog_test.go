@@ -78,3 +78,18 @@ func TestRedactPlainWords(t *testing.T) {
 		}
 	}
 }
+
+// A reader's own command keeps a prefixed credential flag, in a script and in
+// the script of an argv; a bare one is redacted as everywhere.
+func TestRedactOwnCommandKeepsPrefixedFlags(t *testing.T) {
+	const in, want = `serve --hf-token "$T" --api-key "$K"`, `serve --hf-token "$T" --api-key <redacted>`
+	if got := RedactOwnScript(in); got != want {
+		t.Errorf("RedactOwnScript = %q, want %q", got, want)
+	}
+	if got := RedactOwnArgv([]string{"sh", "-c", in}); len(got) != 3 || got[2] != want {
+		t.Errorf("RedactOwnArgv = %q, want %q", got, want)
+	}
+	if got, all := RedactArgv([]string{"sh", "-c", in}), `serve --hf-token <redacted> --api-key <redacted>`; got[2] != all {
+		t.Errorf("RedactArgv = %q, want %q", got, all)
+	}
+}
