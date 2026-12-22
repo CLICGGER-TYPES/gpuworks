@@ -916,6 +916,61 @@ specs:
   - qwen3_coder
   - --reasoning-parser
   - qwen3
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.min_memory_gib < 44:
+              return reject("one gfx1100 GPU with 48 GB is required")
+          return accept(gpu_memory_mib_per_device=40960)
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Radeon AI PRO R9700 (RDNA4 gfx1201, 32 GB, one card; 29.9 GiB usable with ECC on),
+# measured 2026-12-22 through GPUWorks. Same W4A16 weights as the W7900 spec, but vLLM runs
+# them on RDNAHybridW4A16LinearKernel. 5.5 GiB KV cache (138K tokens); random 2048/512
+# sweep: 16.6 output tok/s at C=1 (TPOT P99 58 ms), 100.0 tok/s at C=16 (TTFT P99 26 s).
+- name: int4-vllm-amd-gfx1201-r9700
+  display_name_zh_cn: R9700 · INT4 W4A16 · 单卡 32 GB · 32K
+  display_name_en: R9700 · INT4 W4A16 · 1x 32 GB · 32K
+  scenario: balanced
+  engine: vllm
+  image: quay.io/gpuworks/gpuworks-runner:rocm10.0-vllm0.33.0-r2
+  weights:
+    quantization: int4
+    sources:
+    - modelscope:
+        repo_id: RedHatAI/Qwen3.8-27B-INT4
+        revision: 0b8083a0cd2d2506af72929839908813157229dd
+    - huggingface:
+        repo_id: RedHatAI/Qwen3.8-27B-INT4
+        revision: 23af0959d2c3a48290e57392f450dfcdce98246f
+  weight_bytes: 19475895517
+  gpus:
+    vendor: amd
+    arch_id: gfx1201
+  args:
+  - --max-model-len
+  - '32768'
+  # vLLM sizes the KV cache it allocates to profile graph memory by this limit: at the
+  # default 256 it asks for 12.25 GiB, which does not fit beside the weights on 32 GB.
+  - --max-num-seqs
+  - '16'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.min_memory_gib < 29:
+              return reject("one gfx1201 GPU with 32 GB is required")
+          return accept(gpu_memory_mib_per_device=27648)
   api:
     health_endpoint: /health
     operations:

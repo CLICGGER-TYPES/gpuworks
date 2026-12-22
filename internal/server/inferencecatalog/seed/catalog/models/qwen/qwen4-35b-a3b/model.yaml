@@ -5666,6 +5666,71 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+# Radeon AI PRO R9700 (RDNA4 gfx1201, 32 GB, one card; 29.9 GiB usable with ECC on),
+# measured 2026-12-22 through GPUWorks. Same checkpoint and n-gram table in host memory as
+# the W7900 spec. 24.5 GiB of weights leave little room: with the W7900 arguments the KV
+# cache comes out 0.5 GiB short, so batches (4096 tokens, 8 requests) and images are
+# smaller and utilization is 0.97, for a 1.4 GiB KV cache (43.7K tokens). Random 2048/512
+# sweep: 59.3 output tok/s at C=1 (TPOT P50 12.4 ms), 88.9 at C=4; at C=8 requests queue
+# for KV cache (94.2 tok/s, TTFT P50 22 s).
+- name: int4-vllm-amd-gfx1201-r9700
+  display_name_zh_cn: R9700 · INT4 W4A16 · N-gram 表放内存 · 32K
+  display_name_en: R9700 · INT4 W4A16 · n-gram table in host RAM · 32K
+  scenario: balanced
+  engine: vllm
+  image: quay.io/gpuworks/gpuworks-runner:rocm10.0-vllm0.33.0-r2
+  weights:
+    quantization: int4
+    sources:
+    - huggingface:
+        repo_id: Brian6145/Qwen4-35B-A3B-AWQ-INT4
+        revision: 0263a46e68b020fc4b6f2ebe6699a3ff3c9571e0
+  weight_bytes: 45786457907
+  gpus:
+    vendor: amd
+    arch_id: gfx1201
+  env:
+    OMP_NUM_THREADS: '12'
+  args:
+  - --trust-remote-code
+  - --tokenizer
+  - ${GPUWORKS_MODEL_PATH}/tokenizer-compat
+  - --chat-template
+  - ${GPUWORKS_MODEL_PATH}/tokenizer-compat/chat_template.jinja
+  - --speculative-config
+  - '{"method":"mtp","num_speculative_tokens":1}'
+  - --engram-config
+  - '{"cpu_offload":true,"use_thp":true}'
+  - --max-num-batched-tokens
+  - '4096'
+  - --max-model-len
+  - '32768'
+  - --max-num-seqs
+  - '8'
+  - --gpu-memory-utilization
+  - '0.97'
+  # At most 4096 tokens (about 4 megapixels) per image, a quarter of the model's default.
+  - --mm-processor-kwargs
+  - '{"size":{"shortest_edge":65536,"longest_edge":4194304}}'
+  - --enable-auto-tool-choice
+  # vLLM 0.33 has no qwen4 parsers; Qwen4's tool calls use the qwen3_coder XML format.
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.min_memory_gib < 29:
+              return reject("one gfx1201 GPU with 32 GB is required")
+          return accept(gpu_memory_mib_per_device=29696)
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: fp8-vllm-mthreads-s4000-tp2
   display_name_zh_cn: MTT S4000 · FP8 · 2 卡
   display_name_en: MTT S4000 · FP8 · 2 GPUs
