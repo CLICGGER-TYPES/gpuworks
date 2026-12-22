@@ -147,8 +147,8 @@ const (
 	ErrorSleepInvalidLevel                      = "SLEEP_INVALID_LEVEL"
 	ErrorSleepInvalidMode                       = "SLEEP_INVALID_MODE"
 	ErrorSleepInvalidWakeOnRequest              = "SLEEP_INVALID_WAKE_ON_REQUEST"
-	ErrorWakeInsufficientGPUMemory              = "WAKE_INSUFFICIENT_GPU_MEMORY"
-	ErrorWakeGPUHeldOutside                     = "WAKE_GPU_HELD_OUTSIDE"
+	ErrorWakeInsufficientGPUMemory              = messages.ErrorWakeInsufficientGPUMemory
+	ErrorWakeGPUHeldOutside                     = messages.ErrorWakeGPUHeldOutside
 	ErrorSleepHostMemoryInsufficient            = messages.ErrorSleepHostMemoryInsufficient
 	ErrorSleepHostBackingInsufficient           = messages.ErrorSleepHostBackingInsufficient
 	ErrorNodeReplacementInvalid                 = messages.ErrorNodeReplacementInvalid
@@ -335,7 +335,7 @@ const (
 	// and a conflict_policy {conflict_policy} other than start.
 	ErrorBenchmarkConflictPolicyAmbiguous = "BENCHMARK_CONFLICT_POLICY_AMBIGUOUS"
 	ErrorBenchmarkAgentRPCUnavailable     = "BENCHMARK_AGENT_RPC_UNAVAILABLE"
-	ErrorBenchmarkCancelUnconfirmed       = "BENCHMARK_CANCEL_UNCONFIRMED"
+	ErrorBenchmarkCancelUnconfirmed       = messages.ErrorBenchmarkCancelUnconfirmed
 	ErrorBenchmarkURLRequired             = "BENCHMARK_URL_REQUIRED"
 	ErrorBenchmarkModelsEmpty             = "BENCHMARK_MODELS_EMPTY"
 	ErrorBenchmarkDatasetEmpty            = "BENCHMARK_DATASET_EMPTY"
