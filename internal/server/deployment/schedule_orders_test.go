@@ -117,7 +117,7 @@ func newScheduleFake(dep store.Deployment) *scheduleFake {
 	}}
 }
 
-func scheduleOf(t *testing.T, f *scheduleFake) *DeploymentSchedule {
+func scheduleOf(t *testing.T, f *scheduleFake) *Schedule {
 	t.Helper()
 	schedule, err := NewSchedules(f, f).Of(f.dep.ID)
 	if err != nil {
