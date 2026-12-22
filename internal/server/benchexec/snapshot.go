@@ -2,6 +2,10 @@
 // server-origin ones, only on the leader and only within its term (ADR 0124
 // decision 6). It owns the target snapshot both a create and an admission
 // take.
+//
+// It also holds the use cases of canceling and of deleting a run (Canceler,
+// Deleter), which run on whichever member answers the request, in its
+// tenant. A refusal carries a Kind, which the API maps onto an HTTP status.
 package benchexec
 
 import (

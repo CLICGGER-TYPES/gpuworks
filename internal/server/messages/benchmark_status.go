@@ -9,3 +9,8 @@ const (
 	// was refused and changed nothing. Param run: the evaluation id.
 	ErrorBenchmarkStatusNodeMismatch = "BENCHMARK_STATUS_NODE_MISMATCH"
 )
+
+// ErrorBenchmarkCancelUnconfirmed: the evaluation is marked canceled, but
+// whatever executes it did not confirm that it stopped. Params run_id and
+// detail, what went wrong.
+const ErrorBenchmarkCancelUnconfirmed = "BENCHMARK_CANCEL_UNCONFIRMED"
