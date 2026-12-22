@@ -399,6 +399,10 @@ items:
   # These artifacts use the publication and verification contract in xre/README.md.
   - id: xre5.0.21.46-vllm0.25.1
     revision: r1
+    capabilities:
+      kv_offload:
+        memory_tier: unsupported
+        disk_tier: unsupported
     backend: xre
     builder: prebuilt
     engine: vllm
@@ -410,6 +414,11 @@ items:
       The runtime entrypoint is /opt/vllm025-venv/bin/vllm. Qwen profiles load original BF16 weights
       with FP16 computation. Single-node inference does not require XDR;
       cross-node inference requires the validated host XDR/RDMA stack.
+      GWKS-1086: with this r1 image on P800 and Linux 6.8.0-147-generic,
+      native CPU KV offload failed at startup on 2026-12-10 with
+      "CPU Offloading is currently only supported on CUDA-alike and XPU GPUs".
+      The native disk tier with OffloadingConnector and a filesystem secondary tier
+      exited with status 1 on three attempts on 2026-12-11.
 
   # =======================================================================
   # AMD ROCm
