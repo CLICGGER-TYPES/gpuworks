@@ -73,7 +73,7 @@ func TestRegisterURLModelNamesTheModelAndTellsAboutItsSource(t *testing.T) {
 			address := newURLDirectoryFixture(t, tc.root, files, nil)
 			rec := postJSON(t, f.h.registerURLModel, "/", fmt.Sprintf(tc.body, address+"/"), nil)
 			host := strings.TrimPrefix(strings.TrimSuffix(address, tc.root), "http://")
-			notice := fmt.Sprintf(`"metadata_notice":{"code":"MODEL_METADATA_UNREACHABLE","message":"the management node reached none of %s","params":{"hosts":%q,"route":"/api/v1/pull/source-rules","source":"url"}}`, host, host)
+			notice := fmt.Sprintf(`"metadata_notice":{"code":"MODEL_METADATA_UNREACHABLE","params":{"hosts":%q,"route":"/api/v1/pull/source-rules","source":"url"},"message":"the management node reached none of %s"}`, host, host)
 			if rec.Code != http.StatusCreated || strings.Contains(rec.Body.String(), notice) != (tc.err == nil) || strings.Contains(rec.Body.String(), "metadata_notice") != (tc.err == nil) {
 				t.Fatalf("registration = %d %s\nwant the notice %s: %v", rec.Code, rec.Body, notice, tc.err == nil)
 			}
