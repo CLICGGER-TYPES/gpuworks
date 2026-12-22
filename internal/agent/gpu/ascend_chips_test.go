@@ -461,3 +461,113 @@ esac
 		t.Fatalf("health detail not enriched after -c fallback: %q", chips[0].gpu.HealthMessage)
 	}
 }
+
+// Field names and units from npu-smi 25.6.rc3.1 on two 950DT nodes.
+// The reference frequency is not the instantaneous reading or a stated limit.
+func TestAscendCollectorClock(t *testing.T) {
+	table := readNPUFixture(t, "npu-smi-info-950dt.txt")
+	mapping := readNPUFixture(t, "npu-smi-info-m-950dt.txt")
+	var common []string
+	p := &AscendProber{runner: func(_ context.Context, args ...string) (string, error) {
+		switch strings.Join(args, " ") {
+		case "info":
+			return table, nil
+		case "info -m":
+			return mapping, nil
+		}
+		if len(args) != 5 || strings.Join(args[:4], " ") != "info -t common -i" {
+			t.Fatalf("unexpected command %v", args)
+		}
+		id := args[4]
+		common = append(common, id)
+		switch id {
+		case "0":
+			return `NPU ID : 0
+Aicore Freq(MHZ) : 1650
+Aicore curFreq(MHZ) : 100
+NPU Real-time Power(W) : 401.1`, nil
+		case "1":
+			return "Aicore curFreq(MHZ) : NA", nil
+		case "2":
+			return "Aicore curFreq(MHZ) : 800", context.DeadlineExceeded
+		case "3":
+			return "NPU ID : 4\nAicore curFreq(MHZ) : 900", nil
+		case "7":
+			return "NPU ID : 7\nAicore curFreq(MHZ) : 0", nil
+		}
+		return "Aicore Freq(MHZ) : 1650", nil
+	}}
+	if _, err := p.Metrics(t.Context()); err != nil || len(common) != 0 {
+		t.Fatalf("engine snapshot made extra queries: %v %v", common, err)
+	}
+	metrics, err := CollectMetrics(t.Context(), p)
+	if err != nil || len(metrics) != 8 || strings.Join(common, ",") != "0,1,2,3,4,5,6,7" {
+		t.Fatalf("metrics=%d queries=%v err=%v", len(metrics), common, err)
+	}
+	for i, m := range metrics {
+		v, ok := m.Values["gpuworks_gpu_sm_clock_mhz"]
+		if ok != (i == 0 || i == 7) || i == 0 && v != 100 || i == 7 && v != 0 {
+			t.Fatalf("card %d clock=%v present=%v", i, v, ok)
+		}
+		if _, ok := m.Values["gpuworks_gpu_sm_clock_max_mhz"]; ok || m.Values["gpuworks_gpu_memory_total_bytes"] != 98304<<20 || m.Values["gpuworks_gpu_power_watts"] <= 0 {
+			t.Fatalf("unexpected metric change on card %d: %v", i, m.Values)
+		}
+	}
+}
+
+func TestAscendCollectorPreservesPCIInventory(t *testing.T) {
+	for _, table := range []string{ascendInfo26Sample, readNPUFixture(t, "npu-smi-info-950pr-passthrough.txt")} {
+		p := &AscendProber{runner: func(_ context.Context, args ...string) (string, error) {
+			switch strings.Join(args, " ") {
+			case "info":
+				return table, nil
+			case "info -m":
+				return readNPUFixture(t, "npu-smi-info-m-950pr-passthrough.txt"), nil
+			default:
+				t.Fatalf("extra command on a PCI card: %v", args)
+				return "", nil
+			}
+		}}
+		want, err := p.Metrics(t.Context())
+		if err != nil || len(want) == 0 {
+			t.Fatalf("base metrics = %v, %v", want, err)
+		}
+		if got, err := CollectMetrics(t.Context(), p); err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("PCI telemetry changed: %v, %v", got, err)
+		}
+	}
+}
+
+func TestAscendCollectorRemapAndCancellation(t *testing.T) {
+	table := readNPUFixture(t, "npu-smi-info-950dt.txt")
+	// Simulate the physical remap seen in the passthrough mapping format.
+	// The CLI still takes NPU ID 0 while the sample belongs to device 9.
+	lines := strings.Split(readNPUFixture(t, "npu-smi-info-m-950dt.txt"), "\n")
+	fields := strings.Fields(lines[1])
+	fields[3] = "9"
+	lines[1] = strings.Join(fields, "    ")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	p := &AscendProber{runner: func(_ context.Context, args ...string) (string, error) {
+		switch strings.Join(args, " ") {
+		case "info":
+			return table, nil
+		case "info -m":
+			return strings.Join(lines, "\n"), nil
+		case "info -t common -i 0":
+			calls++
+			cancel()
+			return "NPU ID : 0\nAicore curFreq(MHZ) : 100", nil
+		}
+		t.Fatalf("unexpected query: %v", args)
+		return "", nil
+	}}
+	got, err := CollectMetrics(ctx, p)
+	if err != nil || len(got) != 8 || calls != 1 {
+		t.Fatalf("optional query cancellation lost samples: %d calls, %d samples, %v", calls, len(got), err)
+	}
+	if got[0].Index != 9 || got[0].UUID != "ascend-9" || got[0].Values["gpuworks_gpu_sm_clock_mhz"] != 100 {
+		t.Fatalf("clock attributed to the wrong device: %+v", got[0])
+	}
+}

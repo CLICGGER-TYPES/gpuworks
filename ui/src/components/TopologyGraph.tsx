@@ -12,7 +12,7 @@ const CARD_H = 66;
 const CARD_GAP_X = 32;
 const CARD_GAP_Y = 12;
 const BAND_PAD_X = 18;
-const BAND_PAD_TOP = 18;
+const BAND_PAD_TOP = 26;
 const BAND_PAD_BOTTOM = 18;
 const BAND_GAP = 18;
 const HEADER_H = 24;
@@ -296,52 +296,59 @@ export default function TopologyGraph({
                 strokeDasharray={isHl ? undefined : "4 3"}
               />
               <rect x={x} y={y} width={4} height={h} rx={2} fill={isHl ? colors.chartPrimary : colors.controlBorder} />
-              {/* The count follows the title in the same line of text: at a fixed
-                  offset, a longer title ("NUMA unknown") ran into it. */}
-              <text x={x + 14} y={y + 17}>
-                <tspan fontSize={12} fontWeight={700} fill={colors.ink}>
-                  {laneTitle(group, t)}
-                </tspan>
-                <tspan dx={10} fontSize={11} fill={colors.muted}>
-                  {laneSubtitle(group, t)}
-                </tspan>
-              </text>
             </g>
           );
         })}
 
-        {cliques.map((clique, idx) => {
-          const bounds = cliqueBounds(clique, positions);
-          if (!bounds || clique.length < 2) return null;
+        {/* A clique can span NUMA bands. Shade only the cards in each band,
+            retaining the full clique size and all the cross-band links. */}
+        {cliques.flatMap((clique, idx) => {
+          if (clique.length < 2) return [];
           const anyHl = clique.some((gpu) => hlGpus.has(gpu));
-          return (
-            <g key={`clique-${idx}`}>
-              <rect
-                x={bounds.x}
-                y={bounds.y}
-                width={bounds.w}
-                height={bounds.h}
-                rx={3}
-                fill={anyHl ? colors.primarySoft : colors.successSoft}
-                stroke={anyHl ? colors.chartPrimary : colors.success}
-                strokeWidth={1}
-                strokeDasharray="4 4"
-              />
-              <text
-                x={bounds.x + 12}
-                y={bounds.y + 15}
-                fontSize={10}
-                fontWeight={600}
-                fill={anyHl ? colors.chartPrimary : colors.successText}
-              >
-                {clique.length}-GPU clique
-              </text>
-            </g>
-          );
+          return groups.map((group) => {
+            const bounds = cliqueBounds(clique.filter(i => positions[i]?.groupKey === group.key), positions);
+            if (!bounds) return null;
+            return (
+              <g key={`clique-${idx}-${group.key}`}>
+                <rect
+                  x={bounds.x}
+                  y={bounds.y}
+                  width={bounds.w}
+                  height={bounds.h}
+                  rx={3}
+                  fill={anyHl ? colors.primarySoft : colors.successSoft}
+                  stroke={anyHl ? colors.chartPrimary : colors.success}
+                  strokeWidth={1}
+                  strokeDasharray="4 4"
+                />
+                <text
+                  x={bounds.x + 12}
+                  y={bounds.y - 4}
+                  fontSize={10}
+                  fontWeight={600}
+                  fill={anyHl ? colors.chartPrimary : colors.successText}
+                >
+                  {t("topology.clique", { count: clique.length })}
+                </text>
+              </g>
+            );
+          });
         })}
 
         {edges}
         {labels}
+
+        {/* Cross-band links run behind the heading, including its count. */}
+        {layouts.map(({ group, x, y }) => (
+          <text key={group.key} x={x + 14} y={y + 17} style={{ paintOrder: "stroke", stroke: hlNuma.has(group.numa) ? colors.primarySoft : colors.canvas, strokeWidth: 4 }}>
+            <tspan fontSize={12} fontWeight={700} fill={colors.ink}>
+              {laneTitle(group, t)}
+            </tspan>
+            <tspan dx={10} fontSize={11} fill={colors.muted}>
+              {laneSubtitle(group, t)}
+            </tspan>
+          </text>
+        ))}
 
         {idxs.map((idx) => {
           const p = positions[idx];

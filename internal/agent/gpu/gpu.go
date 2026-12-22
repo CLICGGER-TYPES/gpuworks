@@ -227,6 +227,17 @@ type Prober interface {
 	RuntimeInjection(indexes []int) RuntimeInjection
 }
 
+// CollectMetrics lets a prober add telemetry-only queries without delaying
+// the engine's memory checks during startup and sleep.
+func CollectMetrics(ctx context.Context, p Prober) ([]Metric, error) {
+	if collector, ok := p.(interface {
+		TelemetryMetrics(context.Context) ([]Metric, error)
+	}); ok {
+		return collector.TelemetryMetrics(ctx)
+	}
+	return p.Metrics(ctx)
+}
+
 // New returns the first accelerator backend whose CLI can actually query the
 // driver. Looking up the binary is not sufficient: mixed-purpose hosts often
 // retain a stale nvidia-smi while their accelerators use another vendor stack.

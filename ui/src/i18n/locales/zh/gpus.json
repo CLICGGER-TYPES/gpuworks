@@ -39,8 +39,9 @@
     "fanSpeed": "风扇转速",
     "smReferenceAvg": "SM 利用率（参考，1 分钟均值）",
     "sliceVRAM": "实际显存（上限 {{limit}}）",
-    "smClock": "SM 时钟",
-    "smClockHelp": "当前 SM 时钟 / 最大时钟。出现「温度降频」「硬件降速」说明卡在降级运行，请检查散热和供电；「功耗封顶」是满载时的正常现象。"
+    "notReported": "未上报",
+    "smClock": "核心频率",
+    "smClockHelp": "当前核心频率（SM 或 AI Core）和设备上报的最大值。出现「温度降频」「硬件降速」说明卡在降级运行，请检查散热和供电；「功耗封顶」是满载时的正常现象。"
   },
   "filter": {
     "searchAria": "搜索 GPU",
@@ -74,6 +75,8 @@
     "hardwareInfo": "硬件信息",
     "architecture": "架构",
     "driver": "驱动",
+    "copyDeviceKey": "复制设备标识",
+    "deviceKey": "设备标识",
     "maxPower": "最大功耗",
     "liveLoad": "实时负载",
     "monitoringData": "监控数据",

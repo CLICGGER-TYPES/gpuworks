@@ -13,7 +13,7 @@ export default function GPUClockState({ clocks }: { clocks?: GPUClocks }) {
   return (
     <span className="inline-flex flex-wrap items-center justify-start gap-1">
       <span className="tabular-nums">
-        {mhz(clocks.sm_mhz)} / {mhz(clocks.sm_max_mhz)} MHz
+        {mhz(clocks.sm_mhz)}{clocks.sm_max_mhz != null && ` / ${mhz(clocks.sm_max_mhz)}`} MHz
       </span>
       {(clocks.limits ?? []).map((limit) => (
         <Badge key={limit.code} status={limit.level === "warning" ? "warning" : "info"}>
