@@ -172,11 +172,11 @@ flowchart TD
   （`PUT /api/v1/deployments/{id}/replicas`）按副本列出各自的节点，扩到多个多机副本。可以休眠。
 - RDMA 参数网络强制走 IB 传输：容器看不到 verbs 设备时启动直接失败，而不是静默退回 TCP（退回 TCP
   会让吞吐腰斩，这是设计成"大声失败"的原因，见 [ADR 0030](../adr/0030-network-objects.md)）。
-- **厂商边界**：参数网络分四种类型——主机以太网、主机 RDMA（NVIDIA、AMD、PPU、海光与昆仑芯，NCCL/RCCL/UCX/BKCL）、加速器 RDMA（昇腾 RoCE）和加速器 HCCS（昇腾 A3/910C 灵衢）。
+- **厂商边界**：参数网络分五种类型——主机以太网、主机 RDMA（NVIDIA、AMD、PPU、海光与昆仑芯，NCCL/RCCL/UCX/BKCL）、加速器 RDMA（昇腾 RoCE）、加速器 HCCS（昇腾 A3/910C 灵衢）和加速器 UB（同一 SuperPod 内的 1DMESH 直连）。
   - **NVIDIA**：主机以太网或主机 RDMA 参数网络均已验证。
   - **AMD（ROCm）**：支持 vLLM 多机与 PP（走 vLLM `mp` 后端，RCCL 沿用 `NCCL_*` 网络变量）；已在两台 MI325X 上实测 `PP=2` 与跨机 `TP=2`，其余卡型与 RDMA 组合以[支持矩阵](../reference/support-matrix.md)为准。
   - **PPU / 海光**：平台已开放多机推理能力并走主机以太网或主机 RDMA 参数网络；实际组合与镜像要求以[支持矩阵](../reference/support-matrix.md)和部署评估为准。
-  - **昇腾**：多机必须共用一个加速器 RDMA 或加速器 HCCS 网络（`COMPUTE_NETWORK_ACCELERATOR_REQUIRED`）。
+  - **昇腾**：多机必须共用一个加速器 RDMA、HCCS 或 UB 网络（`COMPUTE_NETWORK_ACCELERATOR_REQUIRED`）。
   - **昆仑芯**：支持整卡多机，跨机 TP 需主机 RDMA 参数网络与宿主机 XDR 设备（见[昆仑 P800 部署](../how-to/kunlun-p800.md)）。
   - 主机 RDMA 参数网络不能用在 runveil（`udocker` driver）节点上（`COMPUTE_NETWORK_RUNTIME`）；Apple、沐曦、天数智芯、摩尔线程暂不开放多机推理。
 - 一个 rank 所在节点离线会让整组失败并重建，跨机越多故障面越大。节点离线超过部署的重调度等待时间（默认 10 分钟）后，平台会只换掉失联的 rank、不消耗重试次数，见[节点失联重调度](../how-to/node-failover.md)。

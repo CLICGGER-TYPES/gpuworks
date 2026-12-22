@@ -2,10 +2,20 @@ package dto
 
 import "gpuworks.ai/gpuworks/internal/server/deploy"
 
+// GPUSelection describes configured cards independently of running instances.
+// Editable allows opening the card picker. Only explicit choices can be cloned.
+type GPUSelection struct {
+	Indexes   []int `json:"indexes,omitempty"`
+	Editable  bool  `json:"editable"`
+	Cloneable bool  `json:"cloneable"`
+}
+
 // DeploymentDraft is GET /deployments/{id}/draft: the deployment read back
 // as the create request that would make it, which the deploy form fills
 // itself from to edit the deployment or to clone it.
 type DeploymentDraft struct {
+	GPUSelection *GPUSelection `json:"gpu_selection,omitempty"`
+
 	Deployment DeployRequest `json:"deployment"`
 	// Revision identifies the configuration the draft was read from. An edit
 	// sends it back as base_revision; the edit is refused when the

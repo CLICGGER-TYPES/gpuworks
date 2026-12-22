@@ -113,6 +113,37 @@ func toPlaneInstances(rows []store.Instance) []plane.Instance {
 	return out
 }
 
+// PlaygroundFilter adapts a per-request gateway plane filter factory to the
+// store rows that deployment.PlaygroundRollouts inspects.
+func PlaygroundFilter(newFilter func() func(depID uint, nnodes int, instances []plane.Instance) []plane.Instance) func() func(*store.Deployment, []store.Instance) []store.Instance {
+	if newFilter == nil {
+		return nil
+	}
+	return func() func(*store.Deployment, []store.Instance) []store.Instance {
+		filter := newFilter()
+		if filter == nil {
+			return nil
+		}
+		return func(dep *store.Deployment, instances []store.Instance) []store.Instance {
+			kept := filter(dep.ID, dep.NNodes, toPlaneInstances(instances))
+			if len(kept) == 0 {
+				return nil
+			}
+			allowed := make(map[string]struct{}, len(kept))
+			for _, in := range kept {
+				allowed[in.UUID] = struct{}{}
+			}
+			out := make([]store.Instance, 0, len(kept))
+			for _, in := range instances {
+				if _, ok := allowed[in.UUID]; ok {
+					out = append(out, in)
+				}
+			}
+			return out
+		}
+	}
+}
+
 func toPlaneAPIKeyIdentity(id store.APIKeyIdentity) plane.APIKeyIdentity {
 	return plane.APIKeyIdentity{
 		KeyID:       id.KeyID,

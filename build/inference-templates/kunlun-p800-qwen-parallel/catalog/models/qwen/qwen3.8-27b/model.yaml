@@ -1,0 +1,253 @@
+model_id: qwen/qwen3.8-27b
+source: user
+specs:
+- name: bf16-vllm-kunlun-pcie-two-node-tp8
+  display_name_zh_cn: P800 PCIe · BF16 / FP16 · 双机 TP8（两机同编号，每机四卡）
+  display_name_en: P800 PCIe · BF16 / FP16 · TP8, two nodes × four GPUs, identical indexes
+  scenario: balanced
+  engine: vllm
+  image: registry.example.invalid/gpuworks/qwen-tp8:20261026
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.8-27B
+        revision: 1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0
+    - modelscope:
+        repo_id: Qwen/Qwen3.8-27B
+        revision: e823e888ae179eb3be02c1a48899c4f828371376
+  weight_bytes: 55586114863
+  gpus:
+    vendor: kunlunxin
+    name: ^(Kunlunxin )?P800 PCIe$
+  entrypoint:
+  - /opt/vllm025-venv/bin/python
+  - -m
+  - vllm.entrypoints.cli.main
+  - serve
+  pre_start_script: unset XPU_VISIBLE_DEVICES
+  args:
+  - --tensor-parallel-size
+  - '8'
+  - --dtype
+  - float16
+  - --language-model-only
+  - --max-model-len
+  - auto
+  - --gpu-memory-utilization
+  - '0.7'
+  - --enable-chunked-prefill
+  - --enable-prefix-caching
+  - --enable-prompt-tokens-details
+  - --enable-per-request-metrics
+  - --enforce-eager
+  env:
+    BKCL_CHECK_AW: '0'
+    CUDA_VISIBLE_DEVICES: ${LOCAL_VISIBLE_DEVICES}
+  cpu_limit_millis: 16000
+  memory_limit_bytes: 137438953472
+  docker_args:
+  - --pids-limit=1024
+  placement:
+    language: starlark
+    require_spec_name: true
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 2 or gpu.tensor_parallel != 8 or gpu.pipeline_parallel != 1 or gpu.data_parallel != 1:
+              return reject("requires two nodes with TP8, PP1 and engine DP1")
+          if gpu.count != 4 or gpu.min_memory_gib < 90:
+              return reject("requires 4 whole 96 GiB PCIe GPU(s) per node")
+          if gpu.automatic: return reject("explicitly select four GPU indexes verified on both nodes")
+          return {"LOCAL_VISIBLE_DEVICES": "0,1,2,3"}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: bf16-vllm-kunlun-pcie-two-node-tp2
+  display_name_zh_cn: P800 PCIe · BF16 / FP16 · 双机 TP2（每机一卡）
+  display_name_en: P800 PCIe · BF16 / FP16 · TP2, two nodes × one GPU
+  scenario: throughput
+  engine: vllm
+  image: registry.example.invalid/gpuworks/qwen-rdma-tp2:20261018
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.8-27B
+        revision: 1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0
+    - modelscope:
+        repo_id: Qwen/Qwen3.8-27B
+        revision: e823e888ae179eb3be02c1a48899c4f828371376
+  weight_bytes: 55586114863
+  gpus:
+    vendor: kunlunxin
+    name: ^(Kunlunxin )?P800 PCIe$
+  entrypoint:
+  - /opt/vllm025-venv/bin/python
+  - -m
+  - vllm.entrypoints.cli.main
+  - serve
+  pre_start_script: unset XPU_VISIBLE_DEVICES
+  args:
+  - --tensor-parallel-size
+  - '2'
+  - --dtype
+  - float16
+  - --language-model-only
+  - --max-model-len
+  - auto
+  - --gpu-memory-utilization
+  - '0.7'
+  - --enable-chunked-prefill
+  - --enable-prefix-caching
+  - --enable-prompt-tokens-details
+  - --enable-per-request-metrics
+  - --kv-cache-memory-bytes
+  - '17179869184'
+  - --compilation-config
+  - '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[1,2,4,8,16,32,64]}'
+  env:
+    BKCL_CHECK_AW: '0'
+    CUDA_VISIBLE_DEVICES: ${LOCAL_VISIBLE_DEVICES}
+    XMLIR_FORCE_USE_XPU_GRAPH: '1'
+    VLLM_USE_BREAKABLE_CUDAGRAPH: '1'
+    P800_BREAK_GRAPH_COLLECTIVES: '1'
+    OMP_NUM_THREADS: '8'
+    MKL_NUM_THREADS: '8'
+    OPENBLAS_NUM_THREADS: '8'
+    TOKENIZERS_PARALLELISM: 'false'
+  cpu_limit_millis: 16000
+  memory_limit_bytes: 137438953472
+  docker_args:
+  - --pids-limit=1024
+  - --no-healthcheck
+  assets:
+  - file: assets/kunlun_communicator.py
+    sha256: b820b4b11a3f65fbe644f63f8a652d82d5f9249b88296f9c6f558dc168367ef8
+    size_bytes: 3448
+    unpack_to: /opt/vllm025-venv/lib/python3.10/site-packages/vllm_kunlun/distributed/kunlun_communicator.py
+  placement:
+    language: starlark
+    require_spec_name: true
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 2 or gpu.tensor_parallel != 2 or gpu.pipeline_parallel != 1 or gpu.data_parallel != 1:
+              return reject("requires two nodes with TP2, PP1 and engine DP1")
+          if gpu.count != 1 or gpu.min_memory_gib < 90:
+              return reject("requires 1 whole 96 GiB PCIe GPU(s) per node")
+          return {"LOCAL_VISIBLE_DEVICES": "0"}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- &kunlun_pcie_parallel
+  name: bf16-vllm-kunlun-p800-xre502146-two-node
+  display_name_zh_cn: P800 PCIe · BF16 / FP16 · 双机 TP / PP（每机一或两卡）
+  display_name_en: P800 PCIe · BF16 / FP16 · Two-node TP / PP, one or two GPUs per node
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:xre5.0.21.46-vllm0.25.1-r1
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.8-27B
+        revision: 1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0
+    - modelscope:
+        repo_id: Qwen/Qwen3.8-27B
+        revision: e823e888ae179eb3be02c1a48899c4f828371376
+  weight_bytes: 55586114863
+  gpus:
+    vendor: kunlunxin
+    name: ^(Kunlunxin )?P800 PCIe$
+  entrypoint:
+  - /opt/vllm025-venv/bin/vllm
+  - serve
+  args:
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --dtype
+  - float16
+  - --gpu-memory-utilization
+  - '0.7'
+  - --enable-chunked-prefill
+  - --enable-prefix-caching
+  - --language-model-only
+  - --compilation-config
+  - |-
+    {
+      "mode": 3,
+      "cudagraph_mode": "PIECEWISE",
+      "backend": "eager",
+      "cudagraph_capture_sizes": [
+        1
+      ],
+      "pass_config": {
+        "fuse_norm_quant": false,
+        "fuse_act_quant": false
+      },
+      "splitting_ops": [
+        "vllm::unified_attention_with_output",
+        "vllm::unified_mla_attention_with_output",
+        "vllm::mamba_mixer2",
+        "vllm::mamba_mixer",
+        "vllm::short_conv",
+        "vllm::linear_attention",
+        "vllm::plamo2_mamba_mixer",
+        "vllm::qwen_gdn_attention_core",
+        "vllm::gdn_attention_core_xpu",
+        "vllm::olmo_hybrid_gdn_full_forward",
+        "vllm::kda_attention",
+        "vllm::sparse_attn_indexer",
+        "vllm::rocm_aiter_sparse_attn_indexer",
+        "vllm::deepseek_v4_attention",
+        "vllm::hpc_rope_norm_forward",
+        "vllm::unified_kv_cache_update",
+        "vllm::unified_mla_kv_cache_update",
+        "vllm::gdn_attention_core"
+      ]
+    }
+  env:
+    BKCL_CHECK_AW: '0'
+    CUDA_VISIBLE_DEVICES: ${LOCAL_VISIBLE_DEVICES}
+  placement:
+    language: starlark
+    require_spec_name: true
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 2 or gpu.data_parallel != 1:
+              return reject("requires two nodes and engine DP1")
+          if gpu.min_memory_gib < 90: return reject("requires 96 GiB P800 cards")
+          shape = (gpu.tensor_parallel, gpu.pipeline_parallel)
+          if gpu.count == 1 and shape in [(2, 1), (1, 2)]: return {"LOCAL_VISIBLE_DEVICES": "0"}
+          if gpu.count == 2 and shape in [(4, 1), (2, 2)]: return {"LOCAL_VISIBLE_DEVICES": "0,1"}
+          return reject("select TP2 or PP2 for one card per node, TP4 or TP2/PP2 for two")
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- <<: *kunlun_pcie_parallel
+  name: bf16-vllm-kunlun-p800-single-node-tp8
+  display_name_zh_cn: P800 PCIe · BF16 / FP16 · 单机八卡 TP8
+  display_name_en: P800 PCIe · BF16 / FP16 · Single-node TP8, eight GPUs
+  placement:
+    language: starlark
+    require_spec_name: true
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.pipeline_parallel != 1 or gpu.data_parallel != 1 or gpu.tensor_parallel not in (0, 8):
+              return reject("requires single-node TP8 with PP1 and engine DP1")
+          if gpu.count != 8 or gpu.min_memory_gib < 90:
+              return reject("requires eight whole 96 GiB P800 PCIe GPUs on one node")
+          if gpu.automatic:
+              return reject("explicitly select eight GPUs with a verified intra-node interconnect")
+          return {"LOCAL_VISIBLE_DEVICES": "0,1,2,3,4,5,6,7"}

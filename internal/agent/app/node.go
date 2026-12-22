@@ -165,7 +165,13 @@ func newNodeRuntime(log *slog.Logger, driver runtime.Driver, modelsDir, forceDri
 	// The log shipper reports a broken follow over the node's connection.
 	n.logs.instanceLogs.report = logFollowReporter(log, func() func(string, any) error { return n.link.sender() })
 	engRef := func() *engine.Engine { return n.engine }
-	n.storage = newStorageRuntime(log, stateDir, mountBusy(engRef), storageUsers(engRef, n.modelWork), mountRunner, nodeRoot)
+	n.storage = newStorageRuntime(log, stateDir, mountBusy(engRef), storageUsers(engRef, n.modelWork), mountRunner, nodeRoot, storageModelEviction{
+		roots:       func() []string { return n.modelWork().storageRoots() },
+		dropWaiting: func(target string) { n.modelWork().dropWaitingUnder(target) },
+		remove: func(ctx context.Context, target string, beforeStop func() (bool, error), remove func() error) error {
+			return n.modelWork().removeModelPathWith(ctx, target, beforeStop, remove)
+		},
+	})
 	tokenRef := func() string { token, _ := n.nodeToken.Load().(string); return token }
 	n.servingForward = newServingForwarder(log, tokenRef, instanceAPIPort(engRef))
 	if accelerator.HasRuntimeAssetBundles(prober.Vendor()) {

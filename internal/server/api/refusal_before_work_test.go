@@ -196,6 +196,7 @@ var refusalsProvenElsewhere = map[refusalPair]string{
 	{"POST /api/v1/models/local", "NODE_RECONNECTING"}:                                         "TestNodeReadRPCReconnectingIsARefusalBeforeWork",
 	{"POST /api/v1/models/{id}/register-path", "NODE_RECONNECTING"}:                            "TestNodeReadRPCReconnectingIsARefusalBeforeWork",
 	{"DELETE /api/v1/models/{id}/nodes/{uuid}", "NODE_RECONNECTING"}:                           "TestNodeReadRPCReconnectingIsARefusalBeforeWork",
+	{"DELETE /api/v1/models/{id}/nodes/{uuid}", "NODE_RPC_UNAVAILABLE"}:                        "TestNodeEvictWithoutNodeRPCIsARefusalBeforeWork",
 }
 
 // refusalProofDeps are the routes whose registered refusal comes from a

@@ -102,3 +102,21 @@ func boolOf(m map[string]any, keys ...string) *bool {
 	}
 	return nil
 }
+
+// intListOf reads a list of whole numbers, nil when the key is absent or any
+// element is not a number.
+func intListOf(m map[string]any, key string) []int {
+	list, ok := m[key].([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]int, 0, len(list))
+	for _, value := range list {
+		number, ok := value.(float64)
+		if !ok {
+			return nil
+		}
+		out = append(out, int(number))
+	}
+	return out
+}

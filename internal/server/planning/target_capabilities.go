@@ -404,11 +404,16 @@ func targetRefusalFor(dep *store.Deployment, reqs map[string][]string, model *st
 	// hardware shape, so a fleet of identical nodes is judged once per scan
 	// instead of validating every card of every node.
 	byShape := map[string]*scheduler.Reason{}
-	pinned := len(req.Placement.GPUIndexes) > 0
+	pinnedUUID, _ := PinnedNode(reqs)
+	originalNodes := dep.NodeIDList()
 	return func(node *store.Node) *scheduler.Reason {
 		if !targetNodeParticipates(node, online) {
 			return nil
 		}
+		candidate := req
+		candidate.Node = node
+		candidate.Placement = req.Placement.onLaunchNode(node, pinnedUUID, dep.NNodes, originalNodes)
+		pinned := len(candidate.Placement.GPUIndexes) > 0
 		shape := ""
 		if !pinned {
 			shape = HardwareShape(node, true)
@@ -416,10 +421,8 @@ func targetRefusalFor(dep *store.Deployment, reqs map[string][]string, model *st
 				return verdict
 			}
 		}
-		candidate := req
-		candidate.Node = node
 		requests, _ := targetRequestsFor(candidate, validator, cache, resolve)
-		refusal, e := targetCandidateRefusal(node, req.Placement.GPUIndexes, validator, requests)
+		refusal, e := targetCandidateRefusal(node, candidate.Placement.GPUIndexes, validator, requests)
 		if e != nil {
 			refusal = &scheduler.Reason{Code: scheduler.ReasonPlacementRejected, Params: map[string]any{"detail": e.Error()}}
 		}

@@ -172,11 +172,11 @@ GPU interconnect bandwidth depends on hardware (such as NVLink), which is the ma
   (`PUT /api/v1/deployments/{id}/replicas`), listing the nodes for each replica, to scale to multiple multi-node replicas. Sleep is supported.
 - RDMA compute networks enforce IB transport. If the container cannot see verbs devices, startup fails immediately instead of silently falling back to TCP (a TCP fallback
   can halve throughput, which is why this is designed to fail loudly; see [ADR 0030](../adr/0030-network-objects.md)).
-- **Vendor boundaries**: Compute networks come in four types: host Ethernet, host RDMA (NVIDIA, AMD, PPU, Hygon, and Kunlunxin; NCCL/RCCL/UCX/BKCL), accelerator RDMA (Ascend RoCE), and accelerator HCCS (Ascend A3/910C LingQu).
+- **Vendor boundaries**: Compute networks come in five types: host Ethernet, host RDMA (NVIDIA, AMD, PPU, Hygon, and Kunlunxin; NCCL/RCCL/UCX/BKCL), accelerator RDMA (Ascend RoCE), accelerator HCCS (Ascend A3/910C LingQu), and accelerator UB (direct 1DMESH links within one SuperPod).
   - **NVIDIA**: Both host Ethernet and host RDMA compute networks are validated.
   - **AMD (ROCm)**: Supports vLLM multi-node inference and PP (via the vLLM `mp` backend; RCCL reads `NCCL_*` network variables). `PP=2` and cross-node `TP=2` are validated across two MI325X hosts; refer to the [Support Matrix](../reference/support-matrix.md) for other GPU models and RDMA combinations.
   - **PPU / Hygon**: Multi-node inference is enabled on the platform over host Ethernet or host RDMA compute networks; verify actual combinations and image requirements against the [Support Matrix](../reference/support-matrix.md) and deployment evaluation.
-  - **Ascend**: Multi-node deployments must share one accelerator RDMA or accelerator HCCS network (`COMPUTE_NETWORK_ACCELERATOR_REQUIRED`).
+  - **Ascend**: Multi-node deployments must share one Accelerator RDMA, HCCS or UB network (`COMPUTE_NETWORK_ACCELERATOR_REQUIRED`).
   - **Kunlunxin**: Supports full-GPU multi-node deployments; cross-node TP requires a host RDMA compute network and host XDR devices (see [Kunlun P800 Deployment](../how-to/kunlun-p800.md)).
   - Host RDMA compute networks cannot be used on runveil (`udocker` driver) nodes (`COMPUTE_NETWORK_RUNTIME`). Apple, MetaX, Iluvatar, and Moore Threads do not support multi-node inference.
 - If a node hosting one rank goes offline, the whole group fails and is rebuilt. Spanning more machines adds failure points. Once the node has been offline longer than the deployment's node-loss rescheduling wait (default 10 minutes), the platform replaces only the lost rank without spending retries; see [Reschedule Replicas on Node Loss](../how-to/node-failover.md).
@@ -368,7 +368,7 @@ For combinations not listed here, use the errors and warnings returned by evalua
 
 <!-- translation-source-sha256: 1eb6deec180000db8db1031043fcaeb958807b0b810b35f8e70eb05b9c03b73e ## Sleep/Wake: Models Take Turns on One GPU -->
 
-<!-- translation-source-sha256: 82e2eaa845df01b7d141d17170b0484279fe6e98757187c63b261acbaff60085 ## Single-Node Multi-GPU TP and Multi-Node Inference -->
+<!-- translation-source-sha256: f71630aaea6a450449395419fcf5e367e4403da7e118fdd655299e4f040723d7 ## Single-Node Multi-GPU TP and Multi-Node Inference -->
 
 <!-- translation-source-sha256: 3f861ab1188d62b3a50b2220399276029f6ec59ab2a42b87eae51b68db17a42c ## Replica Count and Gateway Routing Policies -->
 

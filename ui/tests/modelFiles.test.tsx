@@ -23,7 +23,7 @@ const fill = (template: string, values: Record<string, string | number>) => temp
 const GiB = 1024 ** 3;
 
 function row(over: Record<string, unknown>) {
-  return { node_uuid: "n1", node_name: "gpu3", state: "present", path: "/data/models/qwen", progress: 1, size_bytes: 15 * GiB, downloaded: 15 * GiB, transferred_bytes: 0, rate_bps: 0, acquisition: "download", deletable: true, ...over };
+  return { file_id: 13, node_uuid: "n1", node_name: "gpu3", state: "present", path: "/data/models/qwen", progress: 1, size_bytes: 15 * GiB, downloaded: 15 * GiB, transferred_bytes: 0, rate_bps: 0, acquisition: "download", deletable: true, ...over };
 }
 function shared(over: Record<string, unknown>) {
   return { storage_id: 3, storage_name: "archive", storage_type: "nfs", path: "Qwen/Qwen3-8B", state: "present", acquisition: "registered", size_bytes: 15 * GiB, downloaded: 15 * GiB, progress: 1, rate_bps: 0, ready_nodes: 128, cached_nodes: 0, writable: true, ...over };
@@ -147,12 +147,27 @@ test("deleting a node's files asks first and passes the storage; legacy rows pas
   assert.equal(calls.length, 0, "nothing is deleted before confirming");
   fireEvent.click(screen.getByRole("button", { name: models.action.delete }));
   await waitFor(() => assert.equal(calls.length, 1));
-  assert.deepEqual(calls[0], [9, "n1", 1]);
+  assert.deepEqual(calls[0], [9, "n1", 1, { id: 13, path: "/data/models/qwen" }]);
   await waitFor(() => assert.equal(changed, 1));
   fireEvent.click(second);
   fireEvent.click(await screen.findByText(fill(models.files.deleteOnNodeConfirm, { node: "node-01" })).then(() => screen.getAllByRole("button", { name: models.action.delete }).at(-1)!));
   await waitFor(() => assert.equal(calls.length, 2));
-  assert.deepEqual(calls[1], [9, "n2", undefined]);
+  assert.deepEqual(calls[1], [9, "n2", undefined, { id: 13, path: "/data/models/qwen" }]);
+});
+
+test("confirmation keeps the directory that was displayed when it opened", async () => {
+  stubMe("admin");
+  const calls: unknown[][] = [];
+  api.deleteModelOnNode = (async (...args: unknown[]) => { calls.push(args); }) as never;
+  const section = (root: string) => <I18nextProvider i18n={i18n}><ModelFilesSection
+    model={modelWith({ nodes: [row({ storage_id: 1, path: "org/weights", delete_root: root })] })} onChanged={() => {}} /></I18nextProvider>;
+  const view = render(section("/local/old"));
+  fireEvent.click(await screen.findByRole("button", { name: models.files.deleteOnNode }));
+  await screen.findByRole("button", { name: models.action.delete });
+  view.rerender(section("/local/new"));
+  assert.equal(screen.getByText("/local/old/org/weights").textContent, "/local/old/org/weights");
+  fireEvent.click(screen.getByRole("button", { name: models.action.delete }));
+  await waitFor(() => assert.deepEqual(calls, [[9, "n1", 1, { id: 13, path: "org/weights", root: "/local/old" }]]));
 });
 
 test("a failed delete reports the server's message and a failed row keeps its retry", async () => {

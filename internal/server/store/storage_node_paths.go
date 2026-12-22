@@ -42,7 +42,7 @@ func (s *Store) setStorageNodePath(storageID, nodeID uint, dir string, overrideO
 			currentPath = row.Path
 		}
 		if currentPath != dir {
-			if err := checkNoCacheDeletion(tx.Where("storage_id = ? AND node_id = ?", storageID, nodeID)); err != nil {
+			if err := checkNoCacheDeletion(tx.Where("storage_id = ? AND (node_id = ? OR removal_node_id = ?)", storageID, nodeID, nodeID)); err != nil {
 				return err
 			}
 		}

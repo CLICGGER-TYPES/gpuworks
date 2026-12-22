@@ -278,6 +278,16 @@ func (f *sleepFake) WriteSleepOrder(dep *store.Deployment, uuids []string, level
 	return nil
 }
 
+func (f *sleepFake) OrderYieldSleeps(sleeps []store.YieldSleep) (int, error) {
+	for i, s := range sleeps {
+		if err := f.step(fmt.Sprintf("sleep %d", s.DeploymentID)); err != nil {
+			return i, err
+		}
+		f.sleeps = append(f.sleeps, sleepWrite{s.DeploymentID, s.Instances, s.Level, s.Mode, s.Held, s.Event})
+	}
+	return -1, nil
+}
+
 func (f *sleepFake) OrderWake(dep *store.Deployment, uuids []string, whole bool, rec store.WakeRecord) error {
 	if err := f.step(fmt.Sprintf("wake %d", dep.ID)); err != nil {
 		return err

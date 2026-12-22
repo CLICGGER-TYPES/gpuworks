@@ -48,7 +48,13 @@ func TestLocalModelTransferRetryRejectsOccupiedAllocatedDirectory(t *testing.T) 
 				if err != nil {
 					t.Fatal(err)
 				}
-				owner, err := f.st.RegisterModelFile(FileRef{ModelID: third.ID, StorageID: f.local.ID, NodeID: f.n1.ID}, filepath.Join(f.local.Path, allocated.Path), 41)
+				// Databases predating the registration overlap check can contain a
+				// manual owner at a failed transfer's previously allocated path.
+				owner, err := f.st.UpsertModelFile(&ModelFile{
+					ModelID: third.ID, StorageID: f.local.ID, NodeID: f.n1.ID,
+					Path: filepath.Join(f.local.Path, allocated.Path), State: proto.MFRegistered,
+					Acquisition: proto.ModelAcquireRegistered, SizeBytes: 41, Downloaded: 41,
+				})
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -14,8 +14,13 @@ import (
 // writer's stop acknowledgement; a concurrent start must not replace its winner.
 func (s *Store) PrepareSharedModelDownload(ref FileRef, path string, writerID, deploymentID uint, observed *ModelFile) (*ModelFile, error) {
 	ref = s.resolveRef(ref)
+	release, err := s.modelFiles.acquire(ref, false)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	var row ModelFile
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		err := refQuery(tx, ref).First(&row).Error
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):

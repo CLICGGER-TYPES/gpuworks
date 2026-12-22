@@ -135,6 +135,7 @@ specs:
   - qwen3_coder
   - --reasoning-parser
   - qwen3
+  - --default-chat-template-kwargs.enable_thinking=false
   env: null
   api:
     health_endpoint: /health

@@ -92,7 +92,7 @@ func (n *NodeRuntime) ReceiveModelArchive(ctx context.Context, path string, r io
 }
 
 func (m *nodeModels) receiveModelArchive(ctx context.Context, path string, r io.Reader) error {
-	root, err := resolveStorageTarget(m.deps.modelsRoot(), headerTarget(path))
+	root, err := resolveStorageTarget(m.deps.modelsRoot(), singlePathTarget(path))
 	if err != nil {
 		return err
 	}

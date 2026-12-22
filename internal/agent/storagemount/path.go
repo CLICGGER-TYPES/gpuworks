@@ -8,10 +8,10 @@ import (
 	"gpuworks.ai/gpuworks/internal/storagerules"
 )
 
-// checkCanonicalStoragePath also handles directories not created yet by
+// CheckCanonicalStoragePath also handles directories not created yet by
 // resolving their nearest existing ancestor. Run inside the mount guard: a
 // path on an unresponsive filesystem must not stall the reconcile loop.
-func checkCanonicalStoragePath(p string) error {
+func CheckCanonicalStoragePath(p string) error {
 	if err := storagerules.CheckPathForm(p); err != nil {
 		return err
 	}

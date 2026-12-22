@@ -210,3 +210,40 @@ func TestResolveLaunchOnAcceleratorNetwork(t *testing.T) {
 		t.Fatalf("host Ethernet env = %v", launch.Env)
 	}
 }
+
+// The observed direct mesh uses HCCL rootinfo v2 plus the referenced
+// topology, and the working HIXL launch selected PEER2PEER.
+func TestDirectFabricLaunch(t *testing.T) {
+	eng, _ := SelectEngine(EngineVLLM)
+	net := ComputeNetwork{Type: netplan.TypeAcceleratorUB, Interface: "eth0", LinkLayer: "ub", HCAs: []string{"npu0"}}
+	for _, role := range []string{"tp", "prefill", "decode"} {
+		t.Run(role, func(t *testing.T) {
+			p := Params{ModelPath: "/model", TensorParallel: 2, NNodes: 2, NodeRank: 1, Headless: true, MasterAddr: "192.0.2.1", MasterPort: 29500, NodeAddress: "192.0.2.2", Quick: materializedConfig(t, EngineVLLM), ComputeNetwork: net}
+			if role != "tp" {
+				p = pdParams(role, materializedConfig(t, EngineVLLM), net)
+				p.PD.Mode = "vllm-ascend-mooncake-hccl"
+				p.PD.SideChannelHost = "192.0.2.2"
+			}
+			p.Vendor = "ascend"
+			launch, err := ResolveLaunch(ResolveLaunchInput{Engine: eng, Params: p})
+			if err != nil {
+				t.Fatal(err)
+			}
+			files := map[string]int{}
+			for _, m := range launch.Mounts {
+				if m.Purpose == "compute_network" && m.Source == m.Target && m.ReadOnly {
+					files[m.Source]++
+				}
+			}
+			if !reflect.DeepEqual(files, map[string]int{"/etc/hccl_rootinfo.json": 1, "/usr/local/Ascend/driver/topo": 1}) {
+				t.Errorf("network files %v", files)
+			}
+			if launch.Env["HCCL_IF_IP"] != "192.0.2.2" || launch.Env["HCCL_SOCKET_IFNAME"] != "eth0" || launch.Env["NCCL_IB_DISABLE"] != "" || launch.Env["ACL_OP_INIT_MODE"] != "" {
+				t.Errorf("bootstrap env %v", launch.Env)
+			}
+			if launch.Env["ASCEND_GLOBAL_RESOURCE_CONFIG"] != `{"comm_resource_config.link_priority":"PEER2PEER"}` {
+				t.Errorf("wrong transport %v", launch.Env)
+			}
+		})
+	}
+}

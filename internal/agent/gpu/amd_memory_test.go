@@ -3,6 +3,7 @@ package gpu
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -63,6 +64,59 @@ func TestAMD395UsesMatchedKFDGTTCapacityAndUsage(t *testing.T) {
 	}
 	if got := metrics[0].Values["gpuworks_gpu_memory_used_bytes"]; got != 4194304 {
 		t.Fatalf("metric used = %v, want KFD/GTT usage", got)
+	}
+}
+
+// The node and bank were captured on a gfx1151 host with the High (64 GiB)
+// UMA carveout. HIP reported exactly the public bank size on this boot.
+func TestAMD395VRAMBackedPublicBank(t *testing.T) {
+	const bankBytes = 64 << 30
+	for _, tc := range []struct {
+		name, carveout, gtt string
+		verified            bool
+	}{
+		{"observed carveout", "7", "51539607552", true},
+		{"missing carveout", "", "51539607552", false},
+		{"minimum carveout", "0", "51539607552", false},
+		{"ambiguous counters", "7", "68719476736", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, files := amd395UMAFixture()
+			for file, path := range map[string]string{
+				"kfd-node": "/sys/class/kfd/kfd/topology/nodes/1/properties",
+				"kfd-bank": "/sys/class/kfd/kfd/topology/nodes/1/mem_banks/0/properties",
+			} {
+				data, err := os.ReadFile("testdata/amd395-carveout/" + file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				files[path] = string(data)
+			}
+			files[umaDevicePath+"/mem_info_vram_total"] = fmt.Sprint(bankBytes)
+			files[umaDevicePath+"/mem_info_gtt_total"] = tc.gtt
+			if tc.carveout != "" {
+				files[umaDevicePath+"/uma/carveout"] = tc.carveout
+			}
+			ctx := context.Background()
+			cards, err := p.Probe(ctx)
+			if err != nil || len(cards) != 1 || cards[0].Healthy != tc.verified {
+				t.Fatalf("Probe = %+v, err = %v", cards, err)
+			}
+			if !tc.verified {
+				if cards[0].MemoryTotalBytes != 0 {
+					t.Fatalf("unverified capacity = %d", cards[0].MemoryTotalBytes)
+				}
+				return
+			}
+			metrics, err := p.Metrics(ctx)
+			if cards[0].MemoryTotalBytes != bankBytes || err != nil || len(metrics) != 1 {
+				t.Fatalf("inventory = %+v, metrics = %+v, err = %v", cards[0], metrics, err)
+			}
+			m := metrics[0].Values
+			if m["gpuworks_gpu_memory_total_bytes"] != bankBytes || m["gpuworks_gpu_memory_used_bytes"] != 1048576 {
+				t.Fatalf("expected VRAM total and usage for the public bank, got %v", m)
+			}
+		})
 	}
 }
 

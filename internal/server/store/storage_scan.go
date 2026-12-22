@@ -85,7 +85,7 @@ func (s *Store) setScannedModelFile(id uint, state string, size int64) error {
 	if size > 0 {
 		updates["size_bytes"], updates["downloaded"] = size, size
 	}
-	res := s.db.Model(&ModelFile{}).Where("id = ?", id).Updates(updates)
+	res := s.db.Model(&ModelFile{}).Where("id = ? AND state IN ?", id, []string{proto.MFPresent, proto.MFMissing}).Updates(updates)
 	if res.Error == nil && res.RowsAffected > 0 {
 		s.publishModelFile(id, state)
 	}

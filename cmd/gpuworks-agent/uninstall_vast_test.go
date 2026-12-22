@@ -63,20 +63,22 @@ func TestAgentUninstallSucceedsOnRestrictedContainerWithActiveLock(t *testing.T)
 	for _, keep := range []bool{false, true} {
 		t.Run("keep_resources="+strconv.FormatBool(keep), func(t *testing.T) {
 			u, state := uninstallFixture(t)
-			const agentPID = 101
+			agentPID := fakePID(1)
+			// The other fake processes must be visible to the inventory too.
+			sshdPID, zombiePID, exitingPID := fakePID(2), fakePID(3), fakePID(4)
 			addUninstallProcess(t, u, agentPID, u.binary, "run", "--state", state)
 			writeFakeProcStatus(t, u.procDir, agentPID, "gpuworks-agent", "S (sleeping)")
 			// Unrelated system process whose cmdline returns EACCES, while status
 			// shows it is sshd (not gpuworks-agent).
-			writeFakeProcStatus(t, u.procDir, 200, "sshd", "S (sleeping)")
+			writeFakeProcStatus(t, u.procDir, sshdPID, "sshd", "S (sleeping)")
 			// Zombie process whose exe returns ENOENT while its /proc dir remains.
-			addUninstallProcess(t, u, 201, u.binary, "run", "--state", state)
-			writeFakeProcStatus(t, u.procDir, 201, "gpuworks-agent", "Z (zombie)")
-			if err := os.Remove(filepath.Join(u.procDir, "201", "exe")); err != nil {
+			addUninstallProcess(t, u, zombiePID, u.binary, "run", "--state", state)
+			writeFakeProcStatus(t, u.procDir, zombiePID, "gpuworks-agent", "Z (zombie)")
+			if err := os.Remove(filepath.Join(u.procDir, strconv.Itoa(zombiePID), "exe")); err != nil {
 				t.Fatal(err)
 			}
 			// Process that exits mid-read (ESRCH on cmdline).
-			writeFakeProcStatus(t, u.procDir, 202, "shortlived", "S (sleeping)")
+			writeFakeProcStatus(t, u.procDir, exitingPID, "shortlived", "S (sleeping)")
 
 			lockFile := holdStateLockForPID(t, state, agentPID)
 			u.readlink = func(path string) (string, error) {
@@ -86,10 +88,10 @@ func TestAgentUninstallSucceedsOnRestrictedContainerWithActiveLock(t *testing.T)
 				return os.Readlink(path)
 			}
 			u.readFile = func(path string) ([]byte, error) {
-				if path == filepath.Join(u.procDir, "200", "cmdline") {
+				if path == filepath.Join(u.procDir, strconv.Itoa(sshdPID), "cmdline") {
 					return nil, &os.PathError{Op: "open", Path: path, Err: syscall.EACCES}
 				}
-				if path == filepath.Join(u.procDir, "202", "cmdline") {
+				if path == filepath.Join(u.procDir, strconv.Itoa(exitingPID), "cmdline") {
 					return nil, &os.PathError{Op: "read", Path: path, Err: syscall.ESRCH}
 				}
 				return os.ReadFile(path)
@@ -162,7 +164,7 @@ func TestAgentUninstallSucceedsOnRestrictedContainerWithActiveLock(t *testing.T)
 // error detail, and manual remediation steps — even with --keep-resources.
 func TestAgentUninstallReportsCodedReasonWhenRestrictedExeCannotBeVerified(t *testing.T) {
 	u, state := uninstallFixture(t)
-	const agentPID = 101
+	agentPID := fakePID(1)
 	addUninstallProcess(t, u, agentPID, u.binary, "run", "--state", state)
 	writeFakeProcStatus(t, u.procDir, agentPID, "gpuworks-agent", "S (sleeping)")
 	// Stale PID written into agent.lock without an active flock must NOT suffice.
@@ -219,9 +221,10 @@ func TestAgentUninstallReportsCodedReasonWhenRestrictedExeCannotBeVerified(t *te
 func TestAgentUninstallReportsCodedReasonsForCmdlineAndProcDirErrors(t *testing.T) {
 	t.Run("cmdline_eacces_matching_comm", func(t *testing.T) {
 		u, state := uninstallFixture(t)
-		writeFakeProcStatus(t, u.procDir, 303, "gpuworks-agent", "S (sleeping)")
+		pid := fakePID(1)
+		writeFakeProcStatus(t, u.procDir, pid, "gpuworks-agent", "S (sleeping)")
 		u.readFile = func(path string) ([]byte, error) {
-			if path == filepath.Join(u.procDir, "303", "cmdline") {
+			if path == filepath.Join(u.procDir, strconv.Itoa(pid), "cmdline") {
 				return nil, &os.PathError{Op: "open", Path: path, Err: syscall.EACCES}
 			}
 			return os.ReadFile(path)
@@ -236,8 +239,8 @@ func TestAgentUninstallReportsCodedReasonsForCmdlineAndProcDirErrors(t *testing.
 		if item.Status != uninstallcheck.Unknown || item.Code != proto.ErrorUninstallAgentProcessCmdlineUnreadable {
 			t.Fatalf("item = %+v, want %s", item, proto.ErrorUninstallAgentProcessCmdlineUnreadable)
 		}
-		if item.Params["pid"] != 303 {
-			t.Fatalf("params = %#v, want pid=303", item.Params)
+		if item.Params["pid"] != pid {
+			t.Fatalf("params = %#v, want pid=%d", item.Params, pid)
 		}
 	})
 

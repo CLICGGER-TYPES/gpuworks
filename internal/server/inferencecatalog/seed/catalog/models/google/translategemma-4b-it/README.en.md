@@ -1,5 +1,9 @@
 # translategemma-4b-it
 
+## NVIDIA Chat
+
+The NVIDIA profile accepts standard OpenAI Chat strings or one text or image part. It translates English to Spanish by default. Set `source_lang_code` and `target_lang_code` in `chat_template_kwargs` to select the languages.
+
 ## GPUWorks benchmark results
 
 ### Ampere+ · BF16 (`bf16-small-4b-vllm-nvidia-general`) · GeForce RTX 3090 × 1 (24.0 GiB per device)

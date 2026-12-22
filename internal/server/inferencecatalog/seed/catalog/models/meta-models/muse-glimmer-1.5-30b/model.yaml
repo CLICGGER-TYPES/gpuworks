@@ -474,6 +474,62 @@ specs:
   - muse_glimmer
   - --reasoning-parser
   - muse_glimmer
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.min_memory_gib < 44:
+              return reject("one gfx1100 GPU with 48 GB is required")
+          return accept(gpu_memory_mib_per_device=40960)
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Radeon AI PRO R9700 (RDNA4 gfx1201, 32 GB, one card; 29.9 GiB usable with ECC on),
+# measured 2026-12-22 through GPUWorks. Same W4A16 AWQ weights as the W7900 spec; 3.2 GiB
+# KV cache (167K tokens). Random 2048/512 sweep: 24.8 output tok/s at C=1 (TPOT P99 37 ms),
+# 135.5 tok/s at C=16 (TTFT P99 23 s).
+- name: int4-vllm-amd-gfx1201-r9700
+  display_name_zh_cn: R9700 · INT4 W4A16 AWQ · 单卡 32 GB · 32K
+  display_name_en: R9700 · INT4 W4A16 AWQ · 1x 32 GB · 32K
+  scenario: balanced
+  engine: vllm
+  image: quay.io/gpuworks/gpuworks-runner:rocm10.0-vllm0.33.0-r2
+  weights:
+    quantization: int4
+    sources:
+    - huggingface:
+        repo_id: stelterlab/Muse-Glimmer-1.5-30B-W4A16-AWQ
+        revision: 9a570906a4bbaa71d0e5dcb601dd640444cee2e1
+  weight_bytes: 22328191488
+  gpus:
+    vendor: amd
+    arch_id: gfx1201
+  args:
+  - --max-model-len
+  - '32768'
+  - --max-num-seqs
+  - '16'
+  # Video off: vLLM reserves memory for the largest item it accepts, and one full-size
+  # video (32768 tokens) leaves no KV cache on 32 GB. Images are unaffected.
+  - --limit-mm-per-prompt
+  - '{"video":0}'
+  - --generation-config
+  - auto
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - muse_glimmer
+  - --reasoning-parser
+  - muse_glimmer
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.min_memory_gib < 29:
+              return reject("one gfx1201 GPU with 32 GB is required")
+          return accept(gpu_memory_mib_per_device=27648)
   api:
     health_endpoint: /health
     operations:
