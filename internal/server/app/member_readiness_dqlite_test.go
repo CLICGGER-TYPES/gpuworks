@@ -326,7 +326,7 @@ func TestFullMemberReadyzChainNeverBlocksOnSlowStorageOrNetwork(t *testing.T) {
 		}
 		return true, nil
 	}, materialReproofInterval)
-	e.setProofTiming(timing)
+	e.SetProofTiming(timing)
 	if ready, err := e.Reprove(t.Context()); !ready || err != nil {
 		t.Fatalf("initial proof: ready=%t err=%v", ready, err)
 	}
@@ -347,7 +347,7 @@ func TestFullMemberReadyzChainNeverBlocksOnSlowStorageOrNetwork(t *testing.T) {
 			<-releaseRead
 		}
 		return nil
-	}, timing.readBound())
+	}, timing.ReadBound())
 	reads.now = clock
 
 	// Block observeLeader in-flight on a slow leader query.
@@ -441,7 +441,7 @@ func TestFullMemberReadyzChainNeverBlocksOnSlowStorageOrNetwork(t *testing.T) {
 
 	// Advance past readBound (5 s) while the background read is still hung:
 	// readyz must immediately answer 503 request_deadline from memory.
-	offset.Store(int64(timing.readBound() + 100*time.Millisecond))
+	offset.Store(int64(timing.ReadBound() + 100*time.Millisecond))
 	rec := httptest.NewRecorder()
 	started := time.Now()
 	gate.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil))

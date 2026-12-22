@@ -1,12 +1,13 @@
 package store
 
 import (
+	"errors"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/slurmcluster/slurmmodel"
 )
 
-// SlurmClusterRepo adapts *Store's Slurm cluster queries and report writes to
+// SlurmClusterRepo adapts *Store's Slurm cluster queries and writes to
 // slurmmodel value projections without leaking GORM entities.
 type SlurmClusterRepo struct {
 	st *Store
@@ -20,12 +21,47 @@ func (s *Store) SlurmClusterRepo() *SlurmClusterRepo {
 // SlurmClusterModel projects a store SlurmCluster row into a slurmmodel.Cluster.
 func SlurmClusterModel(c SlurmCluster) slurmmodel.Cluster {
 	return slurmmodel.Cluster{
-		ID:                c.ID,
-		CreatedAt:         c.CreatedAt,
-		SlurmClusterName:  c.SlurmClusterName,
-		RevokedAt:         c.RevokedAt,
-		ProviderID:        c.ProviderID,
-		ProviderClusterID: c.ProviderClusterID,
+		ID:                    c.ID,
+		UUID:                  c.UUID,
+		Name:                  c.Name,
+		Token:                 c.Token,
+		CreatedAt:             c.CreatedAt,
+		SlurmClusterName:      c.SlurmClusterName,
+		ServerURL:             c.ServerURL,
+		RunAs:                 c.RunAs,
+		AccountUser:           c.AccountUser,
+		InstallDir:            c.InstallDir,
+		ScriptDir:             c.ScriptDir,
+		SbatchArgs:            c.SbatchArgs,
+		IdleReturnSeconds:     c.IdleReturnSeconds,
+		PendingTimeoutSeconds: c.PendingTimeoutSeconds,
+		RevokedAt:             c.RevokedAt,
+		ProviderID:            c.ProviderID,
+		ProviderClusterID:     c.ProviderClusterID,
+	}
+}
+
+// SlurmClusterOf is the row a slurmmodel.Cluster was projected from, without
+// what the projection leaves out: TokenHash and UpdatedAt.
+func SlurmClusterOf(c slurmmodel.Cluster) SlurmCluster {
+	return SlurmCluster{
+		ID:                    c.ID,
+		UUID:                  c.UUID,
+		Name:                  c.Name,
+		Token:                 c.Token,
+		CreatedAt:             c.CreatedAt,
+		SlurmClusterName:      c.SlurmClusterName,
+		ServerURL:             c.ServerURL,
+		RunAs:                 c.RunAs,
+		AccountUser:           c.AccountUser,
+		InstallDir:            c.InstallDir,
+		ScriptDir:             c.ScriptDir,
+		SbatchArgs:            c.SbatchArgs,
+		IdleReturnSeconds:     c.IdleReturnSeconds,
+		PendingTimeoutSeconds: c.PendingTimeoutSeconds,
+		RevokedAt:             c.RevokedAt,
+		ProviderID:            c.ProviderID,
+		ProviderClusterID:     c.ProviderClusterID,
 	}
 }
 
@@ -36,6 +72,47 @@ func SlurmClusterModels(rows []SlurmCluster) []slurmmodel.Cluster {
 		out[i] = SlurmClusterModel(c)
 	}
 	return out
+}
+
+// slurmEntry projects one row read or written, with ErrNotFound as the
+// projection's own.
+func slurmEntry(c *SlurmCluster, err error) (slurmmodel.Cluster, error) {
+	if errors.Is(err, ErrNotFound) {
+		return slurmmodel.Cluster{}, slurmmodel.ErrNotFound
+	}
+	if err != nil {
+		return slurmmodel.Cluster{}, err
+	}
+	return SlurmClusterModel(*c), nil
+}
+
+func (r *SlurmClusterRepo) SlurmClusterByUUID(uuid string) (slurmmodel.Cluster, error) {
+	return slurmEntry(r.st.SlurmClusterByUUID(uuid))
+}
+
+func (r *SlurmClusterRepo) SlurmClusterByID(id uint) (slurmmodel.Cluster, error) {
+	return slurmEntry(r.st.SlurmClusterByID(id))
+}
+
+func (r *SlurmClusterRepo) SlurmClusterByAnyToken(token string) (slurmmodel.Cluster, error) {
+	return slurmEntry(r.st.SlurmClusterByAnyToken(token))
+}
+
+func (r *SlurmClusterRepo) CreateSlurmCluster(c slurmmodel.Cluster) (slurmmodel.Cluster, error) {
+	return slurmEntry(r.st.CreateSlurmCluster(SlurmClusterOf(c)))
+}
+
+func (r *SlurmClusterRepo) UpdateSlurmCluster(c slurmmodel.Cluster) (slurmmodel.Cluster, error) {
+	return slurmEntry(r.st.UpdateSlurmCluster(SlurmClusterOf(c)))
+}
+
+// HasProvider says whether the cloud account id exists.
+func (r *SlurmClusterRepo) HasProvider(id uint) (bool, error) {
+	_, err := r.st.GetProvider(id)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (r *SlurmClusterRepo) SlurmListRowCount(clusterID uint) (int, error) {

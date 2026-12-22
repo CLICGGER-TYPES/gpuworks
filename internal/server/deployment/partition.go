@@ -9,6 +9,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/partitioncap"
+	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -25,17 +26,18 @@ func ResolvePartitionBackend(node *store.Node, limitGiB float64, requested strin
 	// has no node to name a backend for until a candidate is planned, so a
 	// default of NVIDIA's refused every Ascend and PPU node in that mode. A
 	// named backend is still held to exactly that one.
+	pnode := planning.PartitionNode(node)
 	if requested == "" {
-		if preferred, ok := partitioncap.Preferred(node); ok {
+		if preferred, ok := partitioncap.Preferred(pnode); ok {
 			return preferred.Backend, nil
 		}
 		// Nothing is ready: refuse with the node's own backend's reason.
 		requested = accelerator.BackendNVIDIALogical
-		if capabilities := partitioncap.ForNode(node); len(capabilities) > 0 {
+		if capabilities := partitioncap.ForNode(pnode); len(capabilities) > 0 {
 			requested = capabilities[0].Backend
 		}
 	}
-	if err := partitioncap.ValidateReady(node, requested); err != nil {
+	if err := partitioncap.ValidateReady(pnode, requested); err != nil {
 		return "", err
 	}
 	return requested, nil

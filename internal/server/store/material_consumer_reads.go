@@ -6,6 +6,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
 // The readers below list the rows whose files a cluster member must hold.
@@ -161,10 +163,7 @@ func (s *Store) AnyMaterialReplicasForDigests(ctx context.Context, digests []str
 }
 
 // MaterialHolder is one member that may hold the bytes of one digest.
-type MaterialHolder struct {
-	Digest   string
-	MemberID uint64
-}
+type MaterialHolder = materialmodel.MaterialHolder
 
 // MaterialHoldersWithPrefix lists, for every digest that starts with
 // prefix, the members that may hold its bytes: those with a receipt for it

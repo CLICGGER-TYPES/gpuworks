@@ -265,9 +265,9 @@ func enterReadinessMargin(t *testing.T, c *chainCluster) {
 	if ready, err := proof.Reprove(t.Context()); !ready || err != nil {
 		t.Fatalf("member 1's proof: %t %v", ready, err)
 	}
-	_, _, remaining := proof.eligibleForResult(0)
-	offset.Store(int64(remaining - proof.readinessMargin()/2))
-	if ready, reason, _ := proof.readiness(); ready || reason != "headroom" || !proof.Eligible() {
+	_, _, remaining := proof.EligibleForResult(0)
+	offset.Store(int64(remaining - proof.ReadinessMargin()/2))
+	if ready, reason, _ := proof.Readiness(); ready || reason != "headroom" || !proof.Eligible() {
 		t.Fatalf("member 1's proof is not in its readiness margin: ready %t (%s), eligible %t", ready, reason, proof.Eligible())
 	}
 	m.proof = proof

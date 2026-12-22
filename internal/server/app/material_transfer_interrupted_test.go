@@ -87,8 +87,8 @@ func TestMaterialPushTheReceiverWithdrawsIsNoVerdict(t *testing.T) {
 		if want == "" {
 			want = messages.ErrorMaterialManifestInterrupted
 		}
-		if status.code != want {
-			t.Fatalf("%s: sender code %q, want %q", name, status.code, want)
+		if status.Code() != want {
+			t.Fatalf("%s: sender code %q, want %q", name, status.Code(), want)
 		}
 	}
 
@@ -101,7 +101,7 @@ func TestMaterialPushTheReceiverWithdrawsIsNoVerdict(t *testing.T) {
 		router.ServeHTTP(w, push(stall))
 	}()
 	<-stall.reached
-	requests.closeAdmissions()
+	requests.CloseAdmissions()
 	close(stall.release)
 	<-done
 	interrupted("withdrawn mid-transfer", w, messages.ErrorMaterialTransferInterrupted)
@@ -121,7 +121,7 @@ func TestMaterialPushTheReceiverWithdrawsIsNoVerdict(t *testing.T) {
 
 	// A receive failure while the member still takes requests stays a
 	// refusal of the bytes, unlabelled.
-	if err := requests.reopen(); err != nil {
+	if err := requests.Reopen(); err != nil {
 		t.Fatal(err)
 	}
 	// A request whose context already ended is answered the same way, not
@@ -145,10 +145,8 @@ func TestMaterialPushTheReceiverWithdrawsIsNoVerdict(t *testing.T) {
 	// A majority hold is served back to its pusher only once its bytes are
 	// verified: none of the pushes above left one, a whole push does.
 	heldForSender := func() bool {
-		holders := f.receiver.holders
-		holders.mu.Lock()
-		defer holders.mu.Unlock()
-		return holders.heldForLocked(f.seedKey, digest, time.Now())
+		holders := f.receiver.Holders()
+		return holders.HeldFor(f.seedKey, digest, time.Now())
 	}
 	if heldForSender() {
 		t.Fatal("pushes that did not complete left a hold served to their pusher")
@@ -163,7 +161,7 @@ func TestMaterialPushTheReceiverWithdrawsIsNoVerdict(t *testing.T) {
 	// newer manifest the sender pushed while it was in flight stands.
 	olderBody := []byte("an entry of the sender's older manifest")
 	older := materialTestDigest(olderBody)
-	f.receiver.holders.recordTransit(f.seedKey, materialTestDigest([]byte("the sender's older manifest")),
+	f.receiver.Holders().RecordTransit(f.seedKey, materialTestDigest([]byte("the sender's older manifest")),
 		materialManifest{Files: []materialManifestFile{{Class: MaterialAgentOverride, SHA256: older}}}, time.Now())
 	torn := &stallingMaterialBody{first: olderBody[:4], reached: make(chan struct{}), release: make(chan struct{})}
 	stale := holderRouteRequest(f.seed, http.MethodPost, materialReplicaPath+"/"+older, nil)
@@ -178,14 +176,14 @@ func TestMaterialPushTheReceiverWithdrawsIsNoVerdict(t *testing.T) {
 	}()
 	<-torn.reached
 	newer := materialTestDigest([]byte("an entry of the sender's newer manifest"))
-	f.receiver.holders.recordTransit(f.seedKey, materialTestDigest([]byte("the sender's newer manifest")),
+	f.receiver.Holders().RecordTransit(f.seedKey, materialTestDigest([]byte("the sender's newer manifest")),
 		materialManifest{Files: []materialManifestFile{{Class: MaterialAgentOverride, SHA256: newer}}}, time.Now())
 	close(torn.release)
 	<-done
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("a torn push of the older transit: HTTP %d %q, want 422", w.Code, w.Body)
 	}
-	if !f.receiver.holders.transitFrom(f.seedKey, newer, time.Now()) {
+	if !f.receiver.Holders().TransitFrom(f.seedKey, newer, time.Now()) {
 		t.Fatal("a push of the sender's older transit that failed ended its newer one")
 	}
 
@@ -195,7 +193,7 @@ func TestMaterialPushTheReceiverWithdrawsIsNoVerdict(t *testing.T) {
 	// acknowledged (ADR 0148 decision 4).
 	entryBody := []byte("an entry of the sender's manifest")
 	entry := materialTestDigest(entryBody)
-	f.receiver.holders.recordTransit(f.seedKey, materialTestDigest([]byte("the sender's manifest")),
+	f.receiver.Holders().RecordTransit(f.seedKey, materialTestDigest([]byte("the sender's manifest")),
 		materialManifest{Files: []materialManifestFile{{Class: MaterialAgentOverride, SHA256: entry}}}, time.Now())
 	// The cluster leaves the serving phase while the bytes arrive, after
 	// the push was admitted: the index row cannot be written.
@@ -213,7 +211,7 @@ func TestMaterialPushTheReceiverWithdrawsIsNoVerdict(t *testing.T) {
 	if !freeze.hooked || w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("a push this member could not index: HTTP %d %q (body read: %v), want 503", w.Code, w.Body, freeze.hooked)
 	}
-	if !f.receiver.holders.transitFrom(f.seedKey, entry, time.Now()) {
+	if !f.receiver.Holders().TransitFrom(f.seedKey, entry, time.Now()) {
 		t.Fatal("a push this member could not index ended its transit")
 	}
 	if err := f.st.DB().Exec("UPDATE maintenance_phase SET phase='serving',revision=revision+1").Error; err != nil {
@@ -227,7 +225,7 @@ func TestMaterialPushTheReceiverWithdrawsIsNoVerdict(t *testing.T) {
 	if w.Code != http.StatusCreated {
 		t.Fatalf("the sender's retry of the push this member could not index: HTTP %d %q, want 201", w.Code, w.Body)
 	}
-	rows, err := f.st.MaterialReplicasByDigests(t.Context(), int64(f.receiver.memberID), []string{entry})
+	rows, err := f.st.MaterialReplicasByDigests(t.Context(), int64(f.receiver.MemberID()), []string{entry})
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("the retry's index row: %+v, %v; want one", rows, err)
 	}

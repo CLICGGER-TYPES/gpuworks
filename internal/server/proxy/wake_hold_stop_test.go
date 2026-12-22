@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 )
 
 // stoppingBody is the literal wire body of a request refused because the
@@ -47,7 +47,7 @@ func assertStoppingRefusal(t *testing.T, resp *http.Response) {
 // regression ends the request (and the test) within seconds.
 func TestAHeldRequestIsRefusedForRetryWhenTheServerStops(t *testing.T) {
 	p, _, key, depID, front := newSleepingProxy(t, false)
-	p.hold.holdMax = func(*store.Deployment) time.Duration { return 5 * time.Second }
+	p.hold.holdMax = func(*plane.Deployment) time.Duration { return 5 * time.Second }
 	p.SetWakeDemand(func(uint) {})
 	got := make(chan *http.Response, 1)
 	go func() { got <- postChat(t, front, key) }()
@@ -74,7 +74,7 @@ func TestARequestAfterTheStopIsNotHeld(t *testing.T) {
 	p, _, key, depID, front := newSleepingProxy(t, false)
 	// A hold that outlives the test's patience shows a regression as a
 	// timeout refusal within seconds, not as a hung test.
-	p.hold.holdMax = func(*store.Deployment) time.Duration { return 2 * time.Second }
+	p.hold.holdMax = func(*plane.Deployment) time.Duration { return 2 * time.Second }
 	var asked atomic.Int32
 	p.SetWakeDemand(func(uint) { asked.Add(1) })
 	p.StopHolding()

@@ -24,6 +24,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
 	"gpuworks.ai/gpuworks/internal/server/materialdigest"
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -86,27 +87,27 @@ func TestCorruptCanonicalReplicaAtomicReplaceAndSymlinkSafety(t *testing.T) {
 	}
 	var logBuf bytes.Buffer
 	health := &materialReplicaHealth{}
-	receiver.log = newCapturedJSONLogger(&logBuf)
-	receiver.repairs = health
+	receiver.SetLog(newCapturedJSONLogger(&logBuf))
+	receiver.SetRepairs(health)
 
 	body := []byte("verified canonical material replica bytes for atomic repair")
 	digest := materialTestDigest(body)
 	final := filepath.Join(root, digest[:2], digest)
 
 	// Initial valid delivery.
-	if _, err := receiver.receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
+	if _, err := receiver.Receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
 		t.Fatal(err)
 	}
 	initialInfo, err := os.Lstat(final)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap := health.snapshot(); snap != nil {
+	if snap := health.Snapshot(); snap != nil {
 		t.Fatalf("healthy delivery recorded repair: %+v", snap)
 	}
 
 	// Idempotent delivery preserves the existing inode and records no repair.
-	if _, err := receiver.receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
+	if _, err := receiver.Receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
 		t.Fatal(err)
 	}
 	sameInfo, err := os.Lstat(final)
@@ -116,12 +117,12 @@ func TestCorruptCanonicalReplicaAtomicReplaceAndSymlinkSafety(t *testing.T) {
 	if !os.SameFile(initialInfo, sameInfo) {
 		t.Fatal("idempotent delivery replaced a valid canonical inode")
 	}
-	if snap := health.snapshot(); snap != nil {
+	if snap := health.Snapshot(); snap != nil {
 		t.Fatalf("idempotent delivery recorded repair: %+v", snap)
 	}
 
 	// Corrupt incoming bytes must never overwrite a valid canonical replica.
-	if _, err := receiver.receive(t.Context(), digest, strings.NewReader("bad incoming bytes")); err == nil {
+	if _, err := receiver.Receive(t.Context(), digest, strings.NewReader("bad incoming bytes")); err == nil {
 		t.Fatal("corrupt incoming bytes were accepted")
 	}
 	if got, err := os.ReadFile(final); err != nil || !bytes.Equal(got, body) {
@@ -138,7 +139,7 @@ func TestCorruptCanonicalReplicaAtomicReplaceAndSymlinkSafety(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := receiver.receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
+	if _, err := receiver.Receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
 		t.Fatalf("same-length corrupt canonical copy was not repaired: %v", err)
 	}
 	repairedInfo, err := os.Lstat(final)
@@ -151,7 +152,7 @@ func TestCorruptCanonicalReplicaAtomicReplaceAndSymlinkSafety(t *testing.T) {
 	if got, err := os.ReadFile(final); err != nil || !bytes.Equal(got, body) {
 		t.Fatalf("repaired bytes differ: %q %v", got, err)
 	}
-	snap := health.snapshot()
+	snap := health.Snapshot()
 	if snap == nil || snap.LastRepaired == nil ||
 		snap.LastRepaired.Code != messages.ErrorClusterMaterialReplicaRepaired ||
 		snap.LastRepaired.Digest != digest ||
@@ -169,10 +170,10 @@ func TestCorruptCanonicalReplicaAtomicReplaceAndSymlinkSafety(t *testing.T) {
 	if err := os.WriteFile(final, body[:10], 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := receiver.receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
+	if _, err := receiver.Receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
 		t.Fatalf("size-mismatch corrupt canonical copy was not repaired: %v", err)
 	}
-	snap = health.snapshot()
+	snap = health.Snapshot()
 	if snap == nil || snap.LastRepaired == nil ||
 		snap.LastRepaired.Reason != materialReplicaReasonSizeMismatch ||
 		snap.LastRepaired.ObservedBytes != 10 ||
@@ -193,7 +194,7 @@ func TestCorruptCanonicalReplicaAtomicReplaceAndSymlinkSafety(t *testing.T) {
 	if err := os.Symlink(outsideFile, final); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := receiver.receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
+	if _, err := receiver.Receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
 		t.Fatalf("symlink at canonical path was not safely replaced: %v", err)
 	}
 	afterLink, err := os.Lstat(final)
@@ -206,7 +207,7 @@ func TestCorruptCanonicalReplicaAtomicReplaceAndSymlinkSafety(t *testing.T) {
 	if got, err := os.ReadFile(outsideFile); err != nil || !bytes.Equal(got, outsideContent) {
 		t.Fatalf("outside symlink target was modified: %q %v", got, err)
 	}
-	snap = health.snapshot()
+	snap = health.Snapshot()
 	if snap == nil || snap.LastRepaired == nil ||
 		snap.LastRepaired.Reason != materialReplicaReasonNotRegular ||
 		snap.LastRepaired.ObservedBytes != 0 ||
@@ -222,13 +223,13 @@ func TestCorruptCanonicalReplicaAtomicReplaceAndSymlinkSafety(t *testing.T) {
 	if err := os.Symlink(danglingTarget, final); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := receiver.receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
+	if _, err := receiver.Receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
 		t.Fatalf("dangling symlink at canonical path was not safely replaced: %v", err)
 	}
 	if _, err := os.Lstat(danglingTarget); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("dangling symlink target was created: %v", err)
 	}
-	if snap := health.snapshot(); snap == nil || snap.LastRepaired == nil || snap.LastRepaired.Count != 4 {
+	if snap := health.Snapshot(); snap == nil || snap.LastRepaired == nil || snap.LastRepaired.Count != 4 {
 		t.Fatalf("unexpected repair count after dangling symlink: %+v", snap)
 	}
 }
@@ -286,7 +287,7 @@ func TestNonSourceCorruptCanonicalReplicaHealedBySingleFileAndBatchReplication(t
 		f.put(t, ctx, i, largeBody)
 		f.put(t, ctx, i, smallBody)
 		f.put(t, ctx, i, rawManifest)
-		dataDir := filepath.Dir(f.receivers[i].root)
+		dataDir := filepath.Dir(f.receivers[i].Root())
 		for name, body := range map[string][]byte{"dl/large-override": largeBody, "dl/small-override": smallBody} {
 			p := filepath.Join(dataDir, filepath.FromSlash(name))
 			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
@@ -312,15 +313,15 @@ func TestNonSourceCorruptCanonicalReplicaHealedBySingleFileAndBatchReplication(t
 
 	// Wire member 1 (non-source) with a real digest cache, repair health, and App.
 	var member1Log bytes.Buffer
-	member1DataDir := filepath.Dir(f.receivers[1].root)
+	member1DataDir := filepath.Dir(f.receivers[1].Root())
 	member1App := &App{
 		cfg:   Config{DataDir: member1DataDir},
 		store: f.stores[1],
 		log:   newCapturedJSONLogger(&member1Log),
 	}
 	member1App.ha = &memberRuntime{business: member1App, refusals: newBusinessRefusals(), forward: &memberForward{}, gate: newBusinessHandlerGate()}
-	f.receivers[1].log = member1App.log
-	f.receivers[1].repairs = &member1App.materialReplicas
+	f.receivers[1].SetLog(member1App.log)
+	f.receivers[1].SetRepairs(&member1App.materials.Replicas)
 	cache1, err := materialdigest.New(member1DataDir, materialdigest.Options{
 		Window: 15 * time.Second, Renewal: 5 * time.Second, MaxBytes: maxMaterialReplicaBytes,
 	})
@@ -328,10 +329,10 @@ func TestNonSourceCorruptCanonicalReplicaHealedBySingleFileAndBatchReplication(t
 		t.Fatal(err)
 	}
 	t.Cleanup(cache1.Close)
-	if err := admitMaterialDigests(ctx, f.stores[1], f.receivers[1].holders, cache1, expected.ClusterID); err != nil {
+	if err := admitMaterialDigests(ctx, f.stores[1], f.receivers[1].Holders(), cache1, expected.ClusterID); err != nil {
 		t.Fatal(err)
 	}
-	f.receivers[1].digests = cache1
+	f.receivers[1].SetDigests(cache1)
 
 	// Record remote receipts for member 1 so replication takes the warm probe /
 	// batch-hint paths.
@@ -351,7 +352,7 @@ func TestNonSourceCorruptCanonicalReplicaHealedBySingleFileAndBatchReplication(t
 		recorder := &candidateProofRecorder{}
 		proofCtx := withMaterialDigests(context.WithValue(ctx, candidateProofMetricsKey{}, recorder), cache1)
 		ready, err := checkJoinedStoreMaterialReadiness(proofCtx, f.stores[1], f.bundles[1], f.databases[1].ID, Config{DataDir: member1DataDir}, member1App.log)
-		stage, _ := recorder.failure()
+		stage, _ := recorder.Failure()
 		return ready, stage, err
 	}
 
@@ -362,7 +363,7 @@ func TestNonSourceCorruptCanonicalReplicaHealedBySingleFileAndBatchReplication(t
 
 	// Ensure no transit stands on member 1 (simulating steady state after
 	// transit expiry so admitsPublishedEntry is exercised for repair pushes).
-	f.receivers[1].holders.cleanedUp([]store.MaterialManifestRecord{pointer}, time.Now().Add(time.Hour))
+	f.receivers[1].Holders().CleanedUp(store.ManifestRecordsToModel([]store.MaterialManifestRecord{pointer}), time.Now().Add(time.Hour))
 
 	// Build replication client & member descriptor from source 0 -> member 1.
 	member1 := store.ClusterTransportMember{
@@ -378,16 +379,16 @@ func TestNonSourceCorruptCanonicalReplicaHealedBySingleFileAndBatchReplication(t
 	defer client.CloseIdleConnections()
 
 	sourceLocal := map[string]string{
-		largeDigest: filepath.Join(f.receivers[0].root, largeDigest[:2], largeDigest),
-		smallDigest: filepath.Join(f.receivers[0].root, smallDigest[:2], smallDigest),
+		largeDigest: filepath.Join(f.receivers[0].Root(), largeDigest[:2], largeDigest),
+		smallDigest: filepath.Join(f.receivers[0].Root(), smallDigest[:2], smallDigest),
 	}
 	invFiles := []MaterialFile{
-		{Class: MaterialAgentOverride, Path: filepath.Join(filepath.Dir(f.receivers[0].root), "dl/large-override"), SHA256: largeDigest, Bytes: int64(len(largeBody))},
-		{Class: MaterialAgentOverride, Path: filepath.Join(filepath.Dir(f.receivers[0].root), "dl/small-override"), SHA256: smallDigest, Bytes: int64(len(smallBody))},
+		{Class: MaterialAgentOverride, Path: filepath.Join(filepath.Dir(f.receivers[0].Root()), "dl/large-override"), SHA256: largeDigest, Bytes: int64(len(largeBody))},
+		{Class: MaterialAgentOverride, Path: filepath.Join(filepath.Dir(f.receivers[0].Root()), "dl/small-override"), SHA256: smallDigest, Bytes: int64(len(smallBody))},
 	}
 
 	// --- Part A: Single-file transport repair (> maxMaterialBatchBytes) ---
-	member1LargePath := filepath.Join(f.receivers[1].root, largeDigest[:2], largeDigest)
+	member1LargePath := filepath.Join(f.receivers[1].Root(), largeDigest[:2], largeDigest)
 	corruptLarge := bytes.Clone(largeBody)
 	corruptLarge[4096] ^= 0x55
 	awaitLaterFileTick(t, member1LargePath)
@@ -421,7 +422,7 @@ func TestNonSourceCorruptCanonicalReplicaHealedBySingleFileAndBatchReplication(t
 	}
 
 	// --- Part B: Batch transport recheck repair (<= maxMaterialBatchBytes) ---
-	member1SmallPath := filepath.Join(f.receivers[1].root, smallDigest[:2], smallDigest)
+	member1SmallPath := filepath.Join(f.receivers[1].Root(), smallDigest[:2], smallDigest)
 	corruptSmall := bytes.Clone(smallBody)
 	corruptSmall[0] ^= 0xff
 	awaitLaterFileTick(t, member1SmallPath)
@@ -500,7 +501,7 @@ func TestSourceMemberRuntimeCheckCatchesCorruptOwnCanonicalReplica(t *testing.T)
 	for i := range f.receivers {
 		f.put(t, ctx, i, sourceOnly)
 		f.put(t, ctx, i, rawManifest)
-		dataDir := filepath.Dir(f.receivers[i].root)
+		dataDir := filepath.Dir(f.receivers[i].Root())
 		p := filepath.Join(dataDir, "dl", "source-only-override")
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
@@ -522,7 +523,7 @@ func TestSourceMemberRuntimeCheckCatchesCorruptOwnCanonicalReplica(t *testing.T)
 	}
 	f.openHolders(t)
 
-	sourceDataDir := filepath.Dir(f.receivers[0].root)
+	sourceDataDir := filepath.Dir(f.receivers[0].Root())
 	var sourceLog bytes.Buffer
 	clock := &materialTestClock{now: time.Now().Add(time.Minute)}
 	cache0, err := materialdigest.New(sourceDataDir, materialdigest.Options{
@@ -532,7 +533,7 @@ func TestSourceMemberRuntimeCheckCatchesCorruptOwnCanonicalReplica(t *testing.T)
 		t.Fatal(err)
 	}
 	t.Cleanup(cache0.Close)
-	if err := admitMaterialDigests(ctx, f.stores[0], f.receivers[0].holders, cache0, expected.ClusterID); err != nil {
+	if err := admitMaterialDigests(ctx, f.stores[0], f.receivers[0].Holders(), cache0, expected.ClusterID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -549,7 +550,7 @@ func TestSourceMemberRuntimeCheckCatchesCorruptOwnCanonicalReplica(t *testing.T)
 			sourceApp.observeOwnCanonicalReplica,
 		)
 		ready, err := checkJoinedStoreMaterialReadiness(pCtx, f.stores[0], f.bundles[0], f.databases[0].ID, Config{DataDir: sourceDataDir}, sourceApp.log)
-		lastStage, _ = recorder.failure()
+		lastStage, _ = recorder.Failure()
 		return ready, err
 	}
 	eligibility := newMaterialEligibility(clock.Now, proveSource, time.Second)
@@ -587,7 +588,7 @@ func TestSourceMemberRuntimeCheckCatchesCorruptOwnCanonicalReplica(t *testing.T)
 
 	// Corrupt source member 0's own canonical replica in-place (same length,
 	// different bytes) while leaving its consumer path intact. No restart.
-	ownCanonicalPath := filepath.Join(f.receivers[0].root, sourceOnlyDigest[:2], sourceOnlyDigest)
+	ownCanonicalPath := filepath.Join(f.receivers[0].Root(), sourceOnlyDigest[:2], sourceOnlyDigest)
 	corruptOwn := bytes.Clone(sourceOnly)
 	corruptOwn[0] ^= 0xff
 	awaitLaterFileTick(t, ownCanonicalPath)
@@ -641,7 +642,7 @@ func TestSourceMemberRuntimeCheckCatchesCorruptOwnCanonicalReplica(t *testing.T)
 
 	// Restore own canonical replica via atomic receive -> next runtime proof
 	// recovers readiness and clears own_corrupt.
-	if _, err := f.receivers[0].receive(ctx, sourceOnlyDigest, bytes.NewReader(sourceOnly)); err != nil {
+	if _, err := f.receivers[0].Receive(ctx, sourceOnlyDigest, bytes.NewReader(sourceOnly)); err != nil {
 		t.Fatalf("restore own canonical replica: %v", err)
 	}
 	clock.Advance(time.Minute)
@@ -662,15 +663,15 @@ type stubPublishedManifestSource struct {
 	err      error
 }
 
-func (s stubPublishedManifestSource) ClusterMaterialReaderForVerifiedKey(context.Context, string, string) (store.ClusterMaterialReader, error) {
-	return store.ClusterMaterialReader{}, errors.New("unused")
+func (s stubPublishedManifestSource) ClusterMaterialReaderForVerifiedKey(context.Context, string, string) (materialmodel.ClusterMaterialReader, error) {
+	return materialmodel.ClusterMaterialReader{}, errors.New("unused")
 }
 
-func (s stubPublishedManifestSource) AdmittedMaterialManifests(context.Context, string) ([]store.MaterialManifestRecord, error) {
+func (s stubPublishedManifestSource) AdmittedMaterialManifests(context.Context, string) ([]materialmodel.MaterialManifestRecord, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
-	return s.pointers, nil
+	return store.ManifestRecordsToModel(s.pointers), nil
 }
 
 // TestAdmitsPublishedEntryChecksAllManifestSecretsAndMapsDBErrorTo503 verifies:
@@ -752,29 +753,29 @@ func TestAdmitsPublishedEntryChecksAllManifestSecretsAndMapsDBErrorTo503(t *test
 
 	// Cold holder: empty recent/manifests maps.
 	cold := new(materialHolders)
-	if ok, err := cold.admitsPublishedEntry(ctx, src, clusterID, replicas, sourceA, entryA, now); err != nil || !ok {
+	if ok, err := cold.AdmitsPublishedEntry(ctx, src, clusterID, replicas, sourceA, entryA, now); err != nil || !ok {
 		t.Fatalf("authorized source repair: ok=%t err=%v, want true nil", ok, err)
 	}
-	if ok, err := cold.admitsPublishedEntry(ctx, src, clusterID, replicas, sourceB, entryA, now); err != nil || ok {
+	if ok, err := cold.AdmitsPublishedEntry(ctx, src, clusterID, replicas, sourceB, entryA, now); err != nil || ok {
 		t.Fatalf("non-source peer repair: ok=%t err=%v, want false nil", ok, err)
 	}
-	if ok, err := cold.admitsPublishedEntry(ctx, src, clusterID, replicas, revoked, entryA, now); err != nil || ok {
+	if ok, err := cold.AdmitsPublishedEntry(ctx, src, clusterID, replicas, revoked, entryA, now); err != nil || ok {
 		t.Fatalf("revoked source repair: ok=%t err=%v, want false nil", ok, err)
 	}
-	if ok, err := cold.admitsPublishedEntry(ctx, src, clusterID, replicas, sourceA, secretA, now); err != nil || ok {
+	if ok, err := cold.AdmitsPublishedEntry(ctx, src, clusterID, replicas, sourceA, secretA, now); err != nil || ok {
 		t.Fatalf("own secret digest: ok=%t err=%v, want false nil", ok, err)
 	}
 	// Cross-manifest secret check on a brand-new cold holder: ptrA lists secretB
 	// as an override entry, but ptrB lists secretB as a member-identity secret;
 	// cold holder must reject it!
 	coldCross := new(materialHolders)
-	if ok, err := coldCross.admitsPublishedEntry(ctx, src, clusterID, replicas, sourceA, sharedSecretListedAsEntry, now); err != nil || ok {
+	if ok, err := coldCross.AdmitsPublishedEntry(ctx, src, clusterID, replicas, sourceA, sharedSecretListedAsEntry, now); err != nil || ok {
 		t.Fatalf("another member's secret on cold holder: ok=%t err=%v, want false nil", ok, err)
 	}
 
 	// Transient DB error returns an error from admitsPublishedEntry.
 	dbErr := errors.New("dqlite leader unavailable")
-	if ok, err := cold.admitsPublishedEntry(ctx, stubPublishedManifestSource{err: dbErr}, clusterID, replicas, sourceA, entryA, now); ok || !errors.Is(err, dbErr) {
+	if ok, err := cold.AdmitsPublishedEntry(ctx, stubPublishedManifestSource{err: dbErr}, clusterID, replicas, sourceA, entryA, now); ok || !errors.Is(err, dbErr) {
 		t.Fatalf("transient DB error: ok=%t err=%v, want false %v", ok, err, dbErr)
 	}
 
@@ -952,7 +953,7 @@ func TestOwnCanonicalIndexIssuePinpointsBrokenFile(t *testing.T) {
 		{digestA, fileA},
 		{digestB, fileB},
 	} {
-		if _, err := receiver.receive(ctx, entry.digest, bytes.NewReader(entry.body)); err != nil {
+		if _, err := receiver.Receive(ctx, entry.digest, bytes.NewReader(entry.body)); err != nil {
 			t.Fatal(err)
 		}
 		if err := st.RecordLocalMaterialReplicaReference(ctx, entry.digest, 7, filepath.Join(replicas, entry.digest[:2], entry.digest)); err != nil {

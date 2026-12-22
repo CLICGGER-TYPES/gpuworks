@@ -125,10 +125,7 @@ func TestWarmHintBudgetAndFailureContracts(t *testing.T) {
 					t.Fatalf("failed prehint scheduling committed grant%d err%v", row.MaterialGrantSequence, e)
 				}
 			case "shared-budget":
-				active.mu.Lock()
-				stillPending := active.proofCtx != nil && active.proofCtx.Err() == nil
-				active.mu.Unlock()
-				if !stillPending || len(active.proofSlot) != 0 {
+				if !active.ProofPending() {
 					t.Fatal("scheduling budget canceled active proof or changed its slot")
 				}
 				if err != nil || checks.Load() != 2 || repairs.Load() != 0 || yields.Load() != 2 {

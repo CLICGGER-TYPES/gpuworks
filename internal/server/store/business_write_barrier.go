@@ -8,9 +8,11 @@ import (
 	"sync"
 
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
-var ErrBusinessWritesClosed = errors.New("business writes are closed")
+var ErrBusinessWritesClosed = materialmodel.ErrBusinessWritesClosed
 
 // businessWriteBarrier guards ordinary replicated business writes. The
 // eligibility callback must read cheap, local cached state: it runs inside a

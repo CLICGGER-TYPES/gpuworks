@@ -43,7 +43,7 @@ func newMemberReadiness(st *store.Store, log *slog.Logger) *memberReadiness {
 	return &memberReadiness{
 		node:  st.DatabaseNodeLeader,
 		hold:  cluster.NodeLeaderHold(tier),
-		reads: newBusinessReadsProbe(st.CheckBusinessReads, materialProofTimingFor(tier).readBound()),
+		reads: newBusinessReadsProbe(st.CheckBusinessReads, materialProofTimingFor(tier).ReadBound()),
 		now:   time.Now,
 		log:   log,
 	}

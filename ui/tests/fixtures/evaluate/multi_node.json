@@ -416,7 +416,9 @@
     "capacity_bytes": 77309411328,
     "kv_pool_bytes": 63485824205,
     "kv_estimate_reason": "kv_no_measurement",
-    "fits": true
+    "fits": true,
+    "tp": 2,
+    "pp": 1
   },
   "plan": {
     "plan": {

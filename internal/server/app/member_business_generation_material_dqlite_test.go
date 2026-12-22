@@ -39,7 +39,7 @@ func TestAssembledBusinessGenerationReadsTheClosedMembersMaterialPointers(t *tes
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if cache := closed.materialDigests.Load(); cache != nil {
+		if cache := closed.materials.Digests.Load(); cache != nil {
 			cache.Close()
 		}
 	})
@@ -49,18 +49,18 @@ func TestAssembledBusinessGenerationReadsTheClosedMembersMaterialPointers(t *tes
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = closed.discardBusinessGeneration(staged) })
-	if staged.lentMaterial != closed.materialPointers() {
+	if staged.materials.Lent != closed.materialPointers() {
 		t.Fatal("the assembled generation does not read the closed member's material service pointers")
 	}
 	// The replication loop's install, run on the generation, takes nothing.
 	staged.installMaterialService(owner.materialReceiver)
-	if staged.materialDigests.Load() != nil || staged.materialHolders.Load() != nil {
+	if staged.materials.Digests.Load() != nil || staged.materials.Holders.Load() != nil {
 		t.Fatal("the assembled generation keeps material service state of its own")
 	}
-	if staged.currentMaterialDigests() == nil || staged.currentMaterialDigests() != closed.materialDigests.Load() {
+	if staged.currentMaterialDigests() == nil || staged.currentMaterialDigests() != closed.materials.Digests.Load() {
 		t.Fatal("the assembled generation does not answer from the closed member's digest cache")
 	}
-	if staged.currentMaterialHolders() == nil || staged.currentMaterialHolders() != closed.materialHolders.Load() {
+	if staged.currentMaterialHolders() == nil || staged.currentMaterialHolders() != closed.materials.Holders.Load() {
 		t.Fatal("the assembled generation does not hold copies in the closed member's holder state")
 	}
 }

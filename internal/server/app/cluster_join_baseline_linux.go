@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -106,7 +107,7 @@ func importClusterJoinBaseline(ctx context.Context, dataDir string, hold *cluste
 	if err := os.MkdirAll(replicasRoot, 0o700); err != nil {
 		return err
 	}
-	receiver, err := newPreJoinMaterialReceiver(replicasRoot)
+	receiver, err := materials.NewPreJoinReceiver(replicasRoot)
 	if err != nil {
 		return err
 	}
@@ -172,7 +173,7 @@ func importClusterJoinBaseline(ctx context.Context, dataDir string, hold *cluste
 					return messages.WrapProductError(messages.ErrorMaterialReadForbidden, "material read forbidden during baseline import", nil, fetchErr)
 				}
 				var notHeld *memberdata.NotHeldError
-				if errors.As(fetchErr, &notHeld) || errors.Is(fetchErr, errMaterialNotHeld) {
+				if errors.As(fetchErr, &notHeld) || errors.Is(fetchErr, materials.ErrNotHeld) {
 					// Data-tier items not held by any reachable unrevoked member
 					// are cluster-wide degradation gaps and do not block join;
 					// trust-root items cannot be skipped (ADR 0137 decision 19).

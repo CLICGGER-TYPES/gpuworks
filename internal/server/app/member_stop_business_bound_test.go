@@ -20,6 +20,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -315,7 +316,7 @@ func TestStoppingMemberClosesBusinessAdmissionBeforeControlWait(t *testing.T) {
 	if ready, err := elig.Reprove(t.Context()); !ready || err != nil {
 		t.Fatalf("initial proof = %t, %v", ready, err)
 	}
-	elig.running = true
+	elig.SetRunning(true)
 
 	var logBuf syncLogBuffer
 	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
@@ -324,7 +325,7 @@ func TestStoppingMemberClosesBusinessAdmissionBeforeControlWait(t *testing.T) {
 	var stopOnce sync.Once
 	gen := &beginSignalGeneration{onBegin: func() { stopOnce.Do(func() { close(beganStop) }) }}
 	enrollment, _ := enrollmentListener(t, "127.0.0.1:0", http.NotFoundHandler())
-	enrollment.materialReceiver = &materialReceiver{root: dataDir, memberID: 9}
+	enrollment.materialReceiver = materials.NewRawReceiver(dataDir, 9)
 	a := &App{
 		cfg:         Config{Addr: "127.0.0.1:0", DataDir: dataDir},
 		log:         logger,

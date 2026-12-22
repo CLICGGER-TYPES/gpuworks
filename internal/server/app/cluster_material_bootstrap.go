@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"net"
 	"slices"
 	"strconv"
@@ -75,7 +76,7 @@ func checkClusterMaterialBootstrap(ctx context.Context, bundle *enrollmentBundle
 			if uint64(pointer.SourceMemberID) != member.ID {
 				continue
 			}
-			if found || pointer.ClusterID != expected.ClusterID || pointer.SourceKey != member.KeyFingerprint || !validMaterialDigest(pointer.Digest) || pointer.Bytes <= 0 || pointer.Bytes > maxMaterialManifestBytes {
+			if found || pointer.ClusterID != expected.ClusterID || pointer.SourceKey != member.KeyFingerprint || !materials.ValidDigest(pointer.Digest) || pointer.Bytes <= 0 || pointer.Bytes > materials.MaxManifestBytes {
 				return errors.New("bootstrap material pointer differs from its live source")
 			}
 			found = true
@@ -94,11 +95,11 @@ func checkClusterMaterialBootstrap(ctx context.Context, bundle *enrollmentBundle
 		if member.ID == ownID {
 			continue
 		}
-		client, err := memberMaterialClient(bundle, member.EnrollmentOrigin, member.KeyFingerprint)
+		client, err := materials.MemberMaterialClient(bundle.materialBundle(), member.EnrollmentOrigin, member.KeyFingerprint)
 		if err != nil {
 			return err
 		}
-		err = checkRemoteInstalledMaterialManifest(ctx, client, member.EnrollmentOrigin, ownPointer.Digest, ownID, member.ID)
+		err = materials.CheckRemoteInstalledManifest(ctx, client, member.EnrollmentOrigin, ownPointer.Digest, ownID, member.ID)
 		client.CloseIdleConnections()
 		if err != nil {
 			return err

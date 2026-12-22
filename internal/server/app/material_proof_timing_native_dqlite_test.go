@@ -81,8 +81,8 @@ func TestNativeStandardTierTrustRootRenewalStaysWithinSlowRenewalBudget(t *testi
 	}
 	timing := materialProofTimingFor(storagetier.Standard)
 	cache, err := materialdigest.New(root, materialdigest.Options{
-		Window:   timing.window(),
-		Renewal:  timing.cadence(),
+		Window:   timing.Window(),
+		Renewal:  timing.Cadence(),
 		MaxBytes: maxMaterialReplicaBytes,
 		Now:      func() time.Time { return time.Now().Add(time.Minute) },
 	})
@@ -99,7 +99,7 @@ func TestNativeStandardTierTrustRootRenewalStaysWithinSlowRenewalBudget(t *testi
 		log:         warnLog,
 		memberState: memberState{joinedClosed: true},
 	}
-	seed.materialDigests.Store(cache)
+	seed.materials.Digests.Store(cache)
 
 	// Warm the digest cache with the initial proof.
 	if ready, _, err := seed.CandidateMemberReadyMeasured(ctx); !ready || err != nil {
@@ -130,7 +130,7 @@ func TestNativeStandardTierTrustRootRenewalStaysWithinSlowRenewalBudget(t *testi
 		if m.InstalledPaths.Duration > 250*time.Millisecond {
 			t.Fatalf("renewal %d installed_paths took %s, want <= 250ms (metrics=%+v)", i, m.InstalledPaths.Duration, m)
 		}
-		if m.Total.Duration <= timing.slowRenewal {
+		if m.Total.Duration <= timing.SlowRenewal() {
 			withinBudget++
 		} else {
 			slowObserved++
@@ -138,8 +138,8 @@ func TestNativeStandardTierTrustRootRenewalStaysWithinSlowRenewalBudget(t *testi
 	}
 	slices.Sort(totals)
 	median := totals[len(totals)/2]
-	if median > timing.slowRenewal || withinBudget < rounds-1 {
-		t.Fatalf("standard-tier trust-root renewals exceeded budget %s: median=%s within=%d/%d totals=%v", timing.slowRenewal, median, withinBudget, rounds, totals)
+	if median > timing.SlowRenewal() || withinBudget < rounds-1 {
+		t.Fatalf("standard-tier trust-root renewals exceeded budget %s: median=%s within=%d/%d totals=%v", timing.SlowRenewal(), median, withinBudget, rounds, totals)
 	}
 	// Verify Warn log and healthz counter stay strictly consistent with observed
 	// slow rounds (zero on a normal host; matching count if a loaded runner spiked once).

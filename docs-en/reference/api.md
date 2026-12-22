@@ -980,7 +980,7 @@ Failures leave the catalog unchanged. Handle the following errors:
 - The channel has not published a catalog: 404 `UPDATE_NOT_PUBLISHED`.
 - The edition has no online channel: 409 `UPDATE_NO_CHANNEL`; upload the catalog file instead.
 - Invalid content: 400 `IMAGE_MANIFEST_INVALID`; a name or ref conflicts with a community/custom row: 400 `IMAGE_IMPORT_CONFLICT`.
-- Uploading the compatibility catalog for older servers returns 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`. The response parameter `params.path` names the signed index entry `image_catalog_v9.path`. Download the file it points to and upload that file.
+- Uploading the compatibility catalog for older servers returns 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`. The response parameter `params.path` names the signed index entry `image_catalog_v10.path`. Download the file it points to and upload that file.
 
 `POST /images/sync` over a catalog uploaded by hand, when the channel's catalog differs and `replace_uploaded=true` is absent, returns 409 `IMAGE_CATALOG_UPLOADED` (`params.current` and `params.latest` are the two catalog versions) and leaves the catalog unchanged.
 
@@ -1890,7 +1890,7 @@ validation failures attributable to request fields return HTTP 200 with `ok=fals
 errors beside the corresponding controls; `POST /api/v1/deployments` (create) continues to return 400/409. Failures that cannot be attributed to a field
 (authentication, template resolution failures, server errors) retain their original status codes.
 
-Independent request-level checks report their errors together. Request-level field errors stop later launch planning while retaining template and eligible-node facts, together with health-check facts that can be resolved. A missing model ID at the model-resolution stage is attributed to `model_id`; health-check eligibility may be absent before a model is resolved. Automatic multi-node placement failures return a `placement_mode` error before later checks run. Field path conventions:
+Independent request-level checks report their errors together. Request-level field errors stop later launch planning while retaining template and eligible-node facts, together with health-check facts that can be resolved. A missing model ID at the model-resolution stage is attributed to `model_id`; health-check eligibility may be absent before a model is resolved. When automatic multi-node placement needs TP, cannot divide parallelism evenly, or finds no usable group, the response retains the template match, node eligibility, and form values that can be determined. A missing TP (`AUTO_PLACEMENT_TP_REQUIRED`) or an unavailable group (`UNIT_PLACEMENT_NONE`) is attributed to `placement_mode`. `DISTRIBUTED_PARALLEL_INDIVISIBLE` is attributed to the parallelism field to adjust. Until a group is selected, the response omits `preflight` and per-rank launch previews. For hardware-selected specs, preliminary node eligibility checks node requirements, runtime, the explicit image's driver floor, and the candidate specs that match the request filters. The `candidate_specs` parameter on `chip_mismatch` lists their names. Launch commands and template form values follow once a group and its spec have been selected. A missing template ID, unavailable named spec, or empty spec filter result returns HTTP 400 with `INFERENCE_TEMPLATE_NOT_FOUND` (`template_id`), `INFERENCE_SPEC_NOT_FOUND` (`source`, `name`), or `INFERENCE_SPECS_NO_MATCH` (`source`, `engine`, `scenario`). A template read failure returns a server error. Automatic PD placement refusals continue to return a field error at the placement step. Field path conventions:
 
 - Quick parameters use the dictionary key directly (the form field name), such as `max_model_len` and `gpu_memory_utilization`.
 - Request-level fields use their names in the request JSON: `replicas`, `nnodes`, `engine`, `target_vendor`, `extra_args`,
@@ -3452,7 +3452,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 2e4d8e829cd0c09e9e19024537779253106fec4bbb6e3a329b1b50dafa08d309 ### Storage File Operation Scope and Errors -->
 
-<!-- translation-source-sha256: 51dd091855ba0accaf5db195800ea9243a36af63366ff4fd9985e60a03fd7812 ### Catalog Import Results -->
+<!-- translation-source-sha256: 09957f6a1c9209f203b9220be6c96030a30849927f933178f29ee16833d2ad46 ### Catalog Import Results -->
 
 <!-- translation-source-sha256: af4a0e45802819579673e22b4cfc6fa8ae963cc821783220d65f6d8268a31b8e ## Inference Templates (Inference Catalog/Templates) -->
 
@@ -3506,7 +3506,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 4746449fc90f7cb2d9e16e5561c9f3741478453fa0b9ef38fbeb11182ab55bf9 ### Evaluation Requests and Acquisition Estimates -->
 
-<!-- translation-source-sha256: 35a429b15e80794d5041303cdd599627d7ec41c34e48550ce59f3da3d4ca56b2 ### Evaluation Field Errors (`errors[]`) and `ok=false` Semantics -->
+<!-- translation-source-sha256: 8f62f054044a47d6f2819e81741b1add78bc029547822384e893fa8975e95de0 ### Evaluation Field Errors (`errors[]`) and `ok=false` Semantics -->
 
 <!-- translation-source-sha256: 84997dd429729f4f7b5bb25280c83c46b9dd6c6404feed30fcbe7ddb70dbeb34 ### PD Disaggregation Deployments (`placement.pd`) -->
 

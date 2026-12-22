@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/agentupgrade/upgrademodel"
 )
 
 type artifact struct {
@@ -108,7 +108,7 @@ func (s *Service) loadManifest(runID uint) (manifest, error) {
 	return loadManifestOn(s.st, runID)
 }
 
-func loadManifestOn(st *store.Store, runID uint) (manifest, error) {
+func loadManifestOn(st upgrademodel.Store, runID uint) (manifest, error) {
 	items, err := st.AgentUpgradeItems(runID)
 	if err != nil {
 		return nil, err

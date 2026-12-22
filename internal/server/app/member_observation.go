@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"log/slog"
 
 	"github.com/go-chi/chi/v5"
@@ -47,7 +48,7 @@ var (
 // The quorum routes are required; an upgrade, storage stall or diagnostics
 // route that cannot be built is left out and the reason logged, and the
 // member still starts.
-func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker, agents func() (int, bool), local Config, log *slog.Logger, generation *clustergeneration.Watch, materials func() *enrollment.ClusterMemberMaterials, build func() enrollment.ClusterBuildResponse, memberRoute func() *enrollment.ClusterMemberRoute, headroom ...func() *enrollment.ClusterStorageHeadroom) error {
+func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, session joinedRaftSession, requests *materials.RequestTracker, agents func() (int, bool), local Config, log *slog.Logger, generation *clustergeneration.Watch, materials func() *enrollment.ClusterMemberMaterials, build func() enrollment.ClusterBuildResponse, memberRoute func() *enrollment.ClusterMemberRoute, headroom ...func() *enrollment.ClusterStorageHeadroom) error {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}

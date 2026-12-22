@@ -439,7 +439,7 @@ func TestNativeAnOfflineImageAddedAndRemovedWhileAMemberIsDownClosesNoMember(t *
 		if i == c.down {
 			continue
 		}
-		if last, ok := c.members.apps[i].materialCompletion.last(); !ok || len(last.Items) != 0 {
+		if last, ok := c.members.apps[i].materials.Completion.Last(); !ok || len(last.Items) != 0 {
 			t.Errorf("member %d still wants material after the row went: %+v (%v)", i, last.Items, ok)
 		}
 	}
@@ -462,7 +462,7 @@ func TestNativeAnUploadedTokenizerReachesTheMembersThatAreUpWhileOneIsDown(t *te
 	body := []byte(`{"model":{"vocab":{"uploaded while a member is down":0}}}`)
 	files := benchexec.TokenizerFiles{
 		Dir:  filepath.Join(f.bundles[uploader].dataDir, "benchmark-artifacts"),
-		Keep: benchmarkTokenizerKeeper(memberdata.NewMaterials(clusterMaterialHolder{a: f.memberApp(&c.members, uploader), bundle: f.bundles[uploader]})),
+		Keep: benchmarkTokenizerKeeper(memberdata.NewMaterials(clusterMaterialHolder{S: f.memberApp(&c.members, uploader).matSvc(), Bundle: f.bundles[uploader].materialBundle()})),
 	}
 	name, err := files.Store(ctx, body, ".json")
 	if err != nil {

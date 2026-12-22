@@ -5,14 +5,21 @@ import (
 	"sort"
 
 	"gpuworks.ai/gpuworks/internal/server/provision"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	cloudstore "gpuworks.ai/gpuworks/internal/server/store/zstack/cloud"
 )
+
+// DriverHost is what the application's store offers a driver being bound: the
+// store a driver keeps its own rows and node lookups in. *store.Store is one,
+// and a nil one offers no store.
+type DriverHost interface {
+	CloudDriverRepo() cloudstore.DriverStore
+}
 
 // DriverFactory optionally constructs a driver with application-owned
 // dependencies. The registered prototype must not retain these dependencies:
 // multiple servers in one process must have independent driver state.
 type DriverFactory interface {
-	NewDriver(*store.Store, *Service, provision.Installer) Driver
+	NewDriver(DriverHost, *Service, provision.Installer) Driver
 }
 
 // ConfigureDrivers binds registered drivers to this service before serving

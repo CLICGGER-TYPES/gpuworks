@@ -66,7 +66,7 @@ func TestInstallAgentRejectsDisconnectedCloudHostBeforeSSH(t *testing.T) {
 	}
 	defer st.Close()
 	installer := &cloudHostInstaller{}
-	driver := &Driver{store: st, installer: installer}
+	driver := &Driver{store: st.CloudDriverRepo(), installer: installer}
 	_, err = driver.InstallAgentWithReport(t.Context(), provider.Credentials{
 		Endpoint: server.URL, PublicKey: "test-access-key", PrivateKey: "test-access-secret",
 	}, provider.InstallRequest{Instance: provider.Instance{ExternalID: "host-empty"}, Password: "pw"})
@@ -112,7 +112,7 @@ func TestInstallAgentOnHostWithoutGPUs(t *testing.T) {
 				t.Fatal(err)
 			}
 			installer := &cloudHostInstaller{err: tc.err}
-			driver := &Driver{store: st, installer: installer}
+			driver := &Driver{store: st.CloudDriverRepo(), installer: installer}
 			report, err := driver.InstallAgentWithReport(t.Context(), provider.Credentials{
 				Endpoint: server.URL, PublicKey: "test-access-key", PrivateKey: "test-access-secret",
 			}, provider.InstallRequest{

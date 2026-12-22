@@ -51,12 +51,7 @@ func (r *evaluateState) prepareDistributed() bool {
 			r.parallelInvalid = true
 			// The form keeps what the deployer typed: form_values echoes the
 			// stated degrees, since a key missing from it clears the field.
-			if r.placement.TP > 0 {
-				r.resp.FormValues["tp"] = r.placement.TP
-			}
-			if r.placement.PP > 0 {
-				r.resp.FormValues["pp"] = r.placement.PP
-			}
+			keepEvaluationParallelism(r.resp.FormValues, r.placement)
 			// Rank zero is the node the acquisition facts describe.
 			if len(r.req.NodeUUIDs) > 0 {
 				r.req.NodeUUID = r.req.NodeUUIDs[0]
