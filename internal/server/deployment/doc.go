@@ -13,11 +13,14 @@
 // (SettingChanges: routing, health check, tokenize, node replacement, yield
 // policy and placement mode), changing its replicas (ReplicaChanges) and a PD
 // deployment's roles (PDChanges), starting, stopping and deleting one
-// (Starter, Stopper, Deleter), restarting one (Restarts), and the deployment
-// read model the list, the monitor and the batches share (StoreRows,
-// ListRows, and EffectiveState, the one state every page shows for a
-// deployment). The requests and previews are the API's own types (api/dto):
-// the use cases answer exactly what the API sends.
+// (Starter, Stopper, Deleter), restarting one (Restarts), the nodes a
+// deployment's next replica could land on and why not the others
+// (Candidates), the nodes suggested for one more replica of a multi-node
+// deployment (UnitSuggestions), and the deployment read model the list, the
+// monitor and the batches share (StoreRows, ListRows, and EffectiveState, the
+// one state every page shows for a deployment). The requests and previews are
+// the API's own types (api/dto): the use cases answer exactly what the API
+// sends.
 //
 // Some validators and helpers are exported only because handlers that still
 // live in api - editing a deployment, restarting one instance, the node and
