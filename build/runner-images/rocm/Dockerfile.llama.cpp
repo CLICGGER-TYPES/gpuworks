@@ -56,7 +56,7 @@ ENV LD_LIBRARY_PATH=/usr/local/lib:${LD_LIBRARY_PATH} \
 # reports the pinned build. No GPU is needed for --version.
 RUN set -eux; \
     test -d "${ROCBLAS_TENSILE_LIBPATH}"; test -d "${HIPBLASLT_TENSILE_LIBPATH}"; \
-    ! ldd /usr/local/bin/llama-server | grep 'not found'; \
+    if ldd /usr/local/bin/llama-server | grep 'not found'; then exit 1; fi; \
     llama-server --version 2>&1 | tee /tmp/version; \
     grep -q "(build ${ENGINE_VERSION#b}," /tmp/version; rm /tmp/version; \
     ENGINE=llama.cpp python3 /opt/gpuworks/rocm/write_manifest.py
