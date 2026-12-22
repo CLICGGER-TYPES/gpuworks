@@ -1631,7 +1631,7 @@ When you cannot log in to the customer's servers, have an administrator work in 
 | `debug/<session>/`, `nodes/<uuid>/debug/` | Debug collections that overlap the time range |
 | `db/*.json` | All nodes, the chosen deployments and instances, events in the time range, the chosen nodes' image states, the image catalog, storages, settings, and the chosen deployments' request records |
 
-Credentials (tokens, passwords, keys, hashes) keep only their first 8 characters, which match the API key prefixes the console shows. Archives are kept for 7 days under `diagnostics/bundles/` in the server's data directory.
+Credentials (tokens, passwords, keys, hashes) keep only their first 8 characters, which match the API key prefixes the console shows; in deployment and instance records a secret among the launch arguments, scripts or environment is written as `<redacted>` whole. Archives are kept for 7 days under `diagnostics/bundles/` in the server's data directory.
 When the server does not start, run [`gpuworks support-bundle`](../reference/cli.md#gpuworks-support-bundle) on the server host; it reads the database and log files directly (the nodes' part cannot be collected, and the manifest says so).
 
 ### Control-Plane Cluster: the Archive Holds All Three Members' Records
@@ -1822,7 +1822,7 @@ When filing an issue or asking for help, attach a [diagnostics archive](#无法�
 
 <!-- translation-source-sha256: 9666d90fa163370158e0f17f81f95d815c9d6cfc3f8d193d81cd91e32dcdeda0 ## When the Server Hangs or Is Slow Now and Then: Stall Reports and Live Stacks -->
 
-<!-- translation-source-sha256: a2e6617ef4ac80efceb4203cc78644c71e21c9a9e19c2fa1d9073ab3cd2e864f ## When You Cannot Log In On Site: Debug Collection and Collecting Diagnostics -->
+<!-- translation-source-sha256: 78a9355aa76d862894a3e6b19ef59825fd99d679f97dbfe71cf47ea73aca2e74 ## When You Cannot Log In On Site: Debug Collection and Collecting Diagnostics -->
 
 <!-- translation-source-sha256: 97464b0cc0487dd092db58965cef5481789d52481daa8dd57eadb81ab61e0d42 ### Control-Plane Cluster: the Archive Holds All Three Members' Records -->
 

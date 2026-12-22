@@ -434,6 +434,7 @@
     "PLATFORM_TOKEN_EXPIRY_INVALID": "A token lasts 0 (never expires) to {{max}} days.",
     "PLATFORM_TOKEN_ID_INVALID": "That is not a token id.",
     "MCP_DISABLED": "The MCP service is turned off.",
+    "ASSISTANT_LAUNCH_SECRETS_REFUSED": "The AI assistant and MCP do not read a deployment's environment values. Export without include_env, or export from the console.",
     "METRIC_REQUIRED": "Select a metric.",
     "METRIC_UNKNOWN": "No metric is named \"{{metric}}\". Similar: {{similar}}.",
     "LOGS_FILTER_INVALID": "Unknown level or source in the log filter.",

@@ -1096,7 +1096,7 @@ const importBody = {
 
 ### 另存为推理模板
 
-`POST /api/v1/deployments/{id}/catalog-template` 请求体可省略，或为 `{"include_env": ["KEY", ...]}`：部署自己的环境变量默认全部不导出（常含令牌与主机路径），只有列出的 key 写进档位。`include_env` 非空时要求调用方能编辑部署（`deployments.update`，令牌作用域允许 `PUT /api/v1/deployments/{id}`）：`read` 令牌返回 `403 PLATFORM_TOKEN_READ_ONLY`。不带 `include_env` 的导出对 `read` 令牌开放，启动参数里的密钥写成 `<redacted>`，此时 `saveable` 为 `false`。登录用户可以导出普通部署的 YAML。带附件的部署返回只读的 `yaml` 预览及 `package_base64`，导入时将后者解码成 gzip 文件。获取附件和调用 `POST /inference-templates/import` 需要 `templates.manage`。
+`POST /api/v1/deployments/{id}/catalog-template` 请求体可省略，或为 `{"include_env": ["KEY", ...]}`：部署自己的环境变量默认全部不导出（常含令牌与主机路径），只有列出的 key 写进档位。`include_env` 非空时要求调用方能编辑部署（`deployments.update`，令牌作用域允许 `PUT /api/v1/deployments/{id}`）：`read` 令牌返回 `403 PLATFORM_TOKEN_READ_ONLY`；经 AI 助手或 MCP 发出时，不论令牌作用域都返回 `403 ASSISTANT_LAUNCH_SECRETS_REFUSED`。不带 `include_env` 的导出对 `read` 令牌开放，启动参数里的密钥写成 `<redacted>`，此时 `saveable` 为 `false`。登录用户可以导出普通部署的 YAML。带附件的部署返回只读的 `yaml` 预览及 `package_base64`，导入时将后者解码成 gzip 文件。获取附件和调用 `POST /inference-templates/import` 需要 `templates.manage`。
 
 返回 200：
 
@@ -1296,14 +1296,18 @@ const importBody = {
 
 ### 启动配置里的密钥
 
-部署的环境变量、启动参数和脚本里可能有部署者写入的密钥，例如 `HF_TOKEN` 或 `--api-key` 的值。能编辑部署的调用方读到原值：角色与动作限制允许 `deployments.update`，使用平台令牌时作用域还要允许 `PUT /api/v1/deployments/{id}`（`recoverable` 与 `write`）。其他调用方，包括 `read` 令牌与 AI 助手，读到的密钥是 `<redacted>`，键名、参数名与其余内容不变：
+部署的环境变量、启动参数和脚本里可能有部署者写入的密钥，例如 `HF_TOKEN` 或 `--api-key` 的值。能编辑部署的调用方读到原值：角色与动作限制允许 `deployments.update`，使用平台令牌时作用域还要允许 `PUT /api/v1/deployments/{id}`（`recoverable` 与 `write`）。其他调用方，包括 `read` 令牌、AI 助手与 MCP 工具（不论令牌作用域），读到的密钥是 `<redacted>`，键名、参数名与其余内容不变：
 
 - 实例（`GET /instances`、`GET /instances/{uuid}` 和部署对象的 `instances`）：`env`、`argv`、`entrypoint`、`pre_start_argv`、`pre_start_script`、`docker_args`、`model_mount_path`、`mounts`。
 - 部署对象：`extra_args`、`quick_params`、`catalog_selection_snapshot`。
-- 评测运行的 `target_snapshot`。
+- 评测运行的 `target_snapshot`，以及评测报告里的启动命令。
 - 编辑计划的 `changes[]`：`extra_args` 与 `quick_params.*` 的旧值或新值含密钥时，以及所有 `container_overrides.*`，`masked` 为 `true`，`from` 与 `to` 为空字符串。
 
 密钥按变量名、参数名（如以 `_TOKEN`、`_PASSWORD`、`_SECRET`、`_API_KEY` 结尾）和常见令牌的格式识别；名字看不出是密钥的变量按原值返回。脚本里给这类变量赋值时，整段脚本写成 `<redacted>`。
+
+诊断信息收集里的部署与实例记录对所有人都按同样的规则遮盖；之前的版本留下的收集可能仍有原值，所以下载要求令牌作用域达到 `recoverable`。
+
+实例日志（`GET /instances/{uuid}/logs`、`GET /logs/search`、`GET /logs/context`）不遮盖：引擎启动时可能打印自己的参数，其中的密钥对能读日志的调用方可见，包括 `read` 令牌。
 
 ### 编辑部署
 
@@ -2342,7 +2346,7 @@ RunPod 需要开放端口或补平台公钥时，先返回 409 `INSTANCE_RESTART
 | GET | `/api/v1/diagnostics/bundles` | 保留中的诊断信息收集 `{bundles, limits}`，新的在前；每项为 `{id, requested_by, created_at, finished_at?, from, to, deployment_ids, instance_uuids, node_uuids, doctor, state, code?, error?, size_bytes, items: [{id, path, status, code?, params?, message?, evidence?, bytes}]}`，`state` 为 `running`、`ready` 或 `failed`。失败的收集在已知原因时带 `code`，`error` 是它的英文原文：`DIAGNOSTICS_COLLECTION_TERM_ENDED`（收集所在的领导任期结束了，换主或服务器停止，收集被停下，需重新发起），`DIAGNOSTICS_COLLECTION_INTERRUPTED`（运行它的服务器进程在完成前停止了）；没有 `code` 的失败只有 `error` 原文。每个 item 是一项检查：`path` 是它在压缩包里的位置，`id` 是内容类别（`server_log`、`server_host_identity`、`node_agent_log`、`node`、`records`，控制面集群上还有 `member`、`member_file`、`member_index`、`members`，以及成员表读不出来时放在 `server/` 下的 `server_member`、`server_role_events`、`server_leader_changes`、`server_cluster_status` 等）；`status` 为 `pass`（完整收集）、`warn`（达到大小上限只保留部分，`DIAGNOSTICS_ITEM_TRUNCATED`）、`skip`（未读取：节点离线 `DIAGNOSTICS_NODE_OFFLINE`，或 agent 版本不支持 `DIAGNOSTICS_AGENT_UNSUPPORTED`）或 `fail`（`DIAGNOSTICS_ITEM_READ_FAILED`、`DIAGNOSTICS_ITEM_STAGE_FAILED`，读取的错误原文在 `evidence`；控制面集群的某个成员没交出它的部分为 `DIAGNOSTICS_MEMBER_UNAVAILABLE`，`path` 是 `members/<成员>`，`evidence` 以 `unreachable`、`timeout`、`refused`、`unsupported`、`busy` 或 `failed` 开头，收集本身仍为 `ready`：有这样一项的收集缺了那个成员的部分；`path` 为 `members` 的 `DIAGNOSTICS_ITEM_READ_FAILED` 表示本成员的集群成员表读不出来，其他成员都没有被询问）；旧版 server 写下的收集照常列出。控制面集群上每个成员保存自己发起的收集，不复制给其他成员（ADR 0120 决策 3）：列表经成员通道询问每个成员后合并，每项多一个 `member`（保存它的成员，以数据库地址命名）；没有应答的成员列在 `unavailable_members` 并带 `partial: true`，它上面的收集不在列表里（每个成员都应答时、以及单机上没有这两个字段）；成员的应答放不下全部内容清单时，最早的收集带 `items_omitted: true`、`items` 为空，压缩包里内容齐全 | JWT(admin) |
 | POST | `/api/v1/diagnostics/bundles` | 开始收集 `{from?, to?, deployment_ids?, instance_uuids?, node_uuids?, doctor?}`（RFC 3339；都省略为最近 1 小时；`doctor` 默认 `true`），返回 202 与 `state: "running"` 的收集。时间范围无效或超过 7 天、节点或实例超过 64 个时 400 `DIAGNOSTICS_BUNDLE_INVALID`，部署或节点不存在 400 `DIAGNOSTICS_SCOPE_UNKNOWN`，已有收集在进行 409 `DIAGNOSTICS_BUNDLE_RUNNING`，本服务器此刻不在领导任期内（换主进行中或正在停止）503 `DIAGNOSTICS_COLLECTION_TERM_ENDED`。收集在发起时的领导任期内运行，不随请求结束 | JWT(admin) |
 | GET | `/api/v1/diagnostics/bundles/{id}` | 一次收集的状态（控制面集群上带 `member`，可以是其他成员保存的）；不存在时 404 `DIAGNOSTICS_BUNDLE_NOT_FOUND`；本成员没有、且有成员没有应答时 503 `DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE`（`params.member` 为没有应答的成员，多个时以 `, ` 连接），可以等它恢复后重试 | JWT(admin) |
-| GET | `/api/v1/diagnostics/bundles/{id}/download` | 下载已完成的收集（`application/gzip`，`gpuworks-diagnostics-<id>.tar.gz`）；控制面集群上其他成员保存的收集经成员通道从它那里流式转发；不存在或未完成时 404 `DIAGNOSTICS_BUNDLE_NOT_FOUND`；保存它的成员（或可能保存它的成员）不可达时 503 `DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE`，参数同上 | JWT(admin) |
+| GET | `/api/v1/diagnostics/bundles/{id}/download` | 下载已完成的收集（`application/gzip`，`gpuworks-diagnostics-<id>.tar.gz`）；控制面集群上其他成员保存的收集经成员通道从它那里流式转发；`read` 令牌返回 `403 PLATFORM_TOKEN_READ_ONLY`（见[启动配置里的密钥](#启动配置里的密钥)）；不存在或未完成时 404 `DIAGNOSTICS_BUNDLE_NOT_FOUND`；保存它的成员（或可能保存它的成员）不可达时 503 `DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE`，参数同上 | JWT(admin) |
 | GET | `/api/v1/experience` | 功能体验模式状态 `{enabled, ready, port, user, password?, error?}`：体验环境是否在运行、控制台是否已应答、端口（控制台端口 +10）、账号，运行时附密码；自行退出时 `error` 为原因。体验环境是独立进程与数据目录，只含模拟数据；体验环境自身的控制台与无数据目录的服务端 404 `EXPERIENCE_UNAVAILABLE`；控制面集群上本行与下面三个体验接口都回 409 `EXPERIENCE_CLUSTER_MEMBER`（`params.reason` 为 `cluster_member`），集群上不提供体验环境 | JWT(admin) |
 | PUT | `/api/v1/experience/enabled` | 开关体验环境 `{"enabled":true\|false}`：开启时清空上次数据、生成新密码并启动，已在运行则不变；关闭时停止进程。返回状态；缺少、为 null 或请求体不是合法 JSON 时 400 `EXPERIENCE_INVALID`，不是布尔值时 400 `REQUEST_FIELD_TYPE`（`params.field` 为 `enabled`），端口被其他程序占用时 409 `EXPERIENCE_PORT_IN_USE`（`params.port`），其他启动失败 409 `EXPERIENCE_FAILED`（`params.reason`）；集群上 409 `EXPERIENCE_CLUSTER_MEMBER` | JWT(admin) |
 | POST | `/api/v1/experience/reset` | 清空运行中体验环境的数据并重新启动，密码不变；未运行时 409 `EXPERIENCE_FAILED`，集群上 409 `EXPERIENCE_CLUSTER_MEMBER` | JWT(admin) |

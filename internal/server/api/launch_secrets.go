@@ -11,7 +11,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
-	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -50,7 +49,8 @@ func (a *apiHandlers) readsLaunchSecrets(r *http.Request) bool {
 
 // requireLaunchSecrets is readsLaunchSecrets for an answer that is refused
 // rather than masked, writing the refusal itself: the token's, the action's,
-// or the one the assistant gets for what it does not read.
+// or the assistant's, which MCP tools get too: their requests go through the
+// same reader.
 func (a *apiHandlers) requireLaunchSecrets(w http.ResponseWriter, r *http.Request) bool {
 	id, ok := a.requestIdentity(w, r)
 	if !ok {
@@ -64,7 +64,7 @@ func (a *apiHandlers) requireLaunchSecrets(w http.ResponseWriter, r *http.Reques
 		return false
 	}
 	if isAssistantRead(r) {
-		writeProductError(w, http.StatusNotFound, messages.ErrorNotFound, "the assistant does not read a deployment's environment values", nil)
+		writeProductError(w, http.StatusForbidden, ErrorAssistantLaunchSecretsRefused, "the AI assistant and MCP do not read a deployment's environment values; an export without include_env works", nil)
 		return false
 	}
 	return true

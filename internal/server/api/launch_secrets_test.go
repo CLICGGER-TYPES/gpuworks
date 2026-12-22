@@ -13,9 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/aihelper"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/diagnostics"
@@ -359,6 +361,44 @@ func TestCatalogTemplateExportOfEnvValuesNeedsAScopeThatEdits(t *testing.T) {
 		if !slices.Equal(exporter.calls, want) {
 			t.Errorf("%s: exporter calls = %q, want %q", c.name, exporter.calls, want)
 		}
+	}
+}
+
+// An MCP tool's request is the assistant's read, so naming environment values
+// is refused with a code that says so even to a write token, which reads them
+// over the REST API; the export without them works through MCP too.
+//
+//	go test ./internal/server/api -run '^TestCatalogTemplateExportThroughTheAssistantRefusesEnvValues$' -count=1
+func TestCatalogTemplateExportThroughTheAssistantRefusesEnvValues(t *testing.T) {
+	exporter := &fakeCatalogTemplates{}
+	rig := newTokenRig(t, func(d *Deps) { d.CatalogTemplates = exporter })
+	t.Cleanup(func() { _ = rig.st.Close() })
+	w := addLaunchSecrets(t, rig)
+	a := &apiHandlers{mux: rig.h.(*chi.Mux), d: rig.deps}
+	ask := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", nil)
+	ask.Header.Set("Authorization", "Bearer "+rig.mint("write"))
+	writer := a.apiReaderFor(ask).(aihelper.APIWriter)
+	path := fmt.Sprintf("/api/v1/deployments/%d/catalog-template", w.deployment)
+
+	named, err := writer.Send(context.Background(), http.MethodPost, path, nil, []byte(`{"include_env":["LOG_LEVEL"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refusal struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(named.Body, &refusal); err != nil {
+		t.Fatal(err)
+	}
+	if named.Status != http.StatusForbidden || refusal.Code != ErrorAssistantLaunchSecretsRefused || len(exporter.calls) != 0 {
+		t.Errorf("export with env = %d %s, exporter calls %q", named.Status, named.Body, exporter.calls)
+	}
+	plain, err := writer.Send(context.Background(), http.MethodPost, path, nil, []byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{fmt.Sprintf("%d [] redacted", w.deployment)}; plain.Status != http.StatusOK || !slices.Equal(exporter.calls, want) {
+		t.Errorf("export without env = %d %s, exporter calls %q, want %q", plain.Status, plain.Body, exporter.calls, want)
 	}
 }
 

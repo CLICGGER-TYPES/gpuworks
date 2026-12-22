@@ -1633,7 +1633,7 @@ curl -s 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=2' > goroutines.txt
 | `debug/<会话>/`、`nodes/<uuid>/debug/` | 时间重叠的调试采集 |
 | `db/*.json` | 全部节点、所选部署与实例、时间范围内的事件、所选节点的镜像状态、镜像目录、存储、设置、所选部署的请求记录 |
 
-凭据（token、密码、密钥、哈希）只保留前 8 个字符，和界面上的 API key 前缀对得上。压缩包在 server 数据目录的 `diagnostics/bundles/` 下保留 7 天。
+凭据（token、密码、密钥、哈希）只保留前 8 个字符，和界面上的 API key 前缀对得上；部署与实例记录里，启动参数、脚本与环境变量中的密钥整个写成 `<redacted>`。压缩包在 server 数据目录的 `diagnostics/bundles/` 下保留 7 天。
 server 起不来时，在 server 主机上执行 [`gpuworks support-bundle`](../reference/cli.md#gpuworks-support-bundle)，直接读数据库和日志文件（节点那部分收不到，manifest 会注明）。
 
 ### 控制面集群：诊断包里有三个成员的记录

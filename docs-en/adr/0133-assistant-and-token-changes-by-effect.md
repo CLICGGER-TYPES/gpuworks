@@ -103,7 +103,9 @@ Decisions:
 1. **A caller who may edit the deployment reads the stored values, every other caller reads them masked**: the test is the action `deployments.update` plus a token scope that reaches the effect of `PUT /deployments/{id}`, asked once per request (`internal/server/api/launch_secrets.go`). It is not `Claims.Offers`: `deployments.update` is declared `irreversible` (it also deletes schedule entries), and judged by that a `recoverable` token, which may submit an edit, could not read the draft it sends back.
 2. **The edit draft is refused, not masked**: `GET /deployments/{id}/draft` is registered in `credentialReads` as `recoverable`, and its action becomes `deployments.update`. The two `irreversible` routes of the 2026-12-09 supplement are therefore no longer the whole table: a row's effect is what its holder can do with the answer, and the draft has the effect of the edit that sends it back.
 3. **Naming environment variables in a template export is judged as an edit**: `POST /deployments/{id}/catalog-template` stays `read`, and its handler refuses a non-empty `include_env`; an export that names none is open to a `read` token, with the secrets among the arguments masked and the result not saveable.
-4. **The AI assistant counts as a caller who may not edit**: what it reads goes to a model, whatever the user's role.
+4. **The AI assistant and MCP count as callers who may not edit**: what they read goes to a model, whatever the user's role or the token's scope; an export that names environment variables is answered `ASSISTANT_LAUNCH_SECRETS_REFUSED`.
+5. **Downloading a diagnostics collection is judged as an edit**: `GET /diagnostics/bundles/{id}/download` is registered in `credentialReads` as `recoverable`. The deployment and instance records of a collection are masked when it is written, but those of one made earlier are not.
+6. **Logs are not covered**: what an engine prints is kept and returned as it is, to every caller who may read logs.
 
 Verification: `TestNoGETHandsANarrowTokenACredential` asks every GET with a canary in the environment and one after `--api-key`; `launch_secrets_test.go` checks the wire content per route for `read`, `recoverable` and `write` tokens and a login session.
 
@@ -121,4 +123,4 @@ Verification: `TestNoGETHandsANarrowTokenACredential` asks every GET with a cana
 
 <!-- translation-source-sha256: 10fc7499fc99a29669b8b3f782956e68e7b04b4234de88c392ba1d398684fcf7 ## Supplement (2026-12-10): Each Action's Effect Is Declared, No Longer Derived from Its Routes (GWKS-1021) -->
 
-<!-- translation-source-sha256: ebed56582d8833ac5a27286398d1f4cfa609ff99e49c19a33469ec1841d776b9 ## Supplement (2026-12-22): Secrets in a Deployment's Launch Configuration Follow the Right to Edit -->
+<!-- translation-source-sha256: 7cd6185306a51f5019759904834c825e3a7e0d862e27a92ddb3acbd2f23de385 ## Supplement (2026-12-22): Secrets in a Deployment's Launch Configuration Follow the Right to Edit -->
