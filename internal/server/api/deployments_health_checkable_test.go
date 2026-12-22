@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -57,7 +58,7 @@ func TestEvaluateHealthCheckableFollowsTheTemplateContract(t *testing.T) {
 				t.Fatal(err)
 			}
 			entity := &store.Model{Source: "modelscope", SourceID: "Acme/Embed", Revision: "0123456789abcdef0123456789abcdef01234567", Name: "Acme/Embed"}
-			initRegisteredModelContract(entity)
+			deployment.SeedModelContract(entity)
 			if entity.Operations != `[]` {
 				t.Fatalf("precondition: registration stored %q, not empty operations", entity.Operations)
 			}

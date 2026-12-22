@@ -45,10 +45,10 @@ const (
 	ErrorNodeAcceleratorHasInstances            = "NODE_ACCELERATOR_HAS_INSTANCES"
 	ErrorNodeDeleteHasInstances                 = messages.ErrorNodeDeleteHasInstances
 	ErrorNodeInUse                              = messages.ErrorNodeInUse
-	ErrorNodeDeleteCacheBusy                    = "NODE_DELETE_CACHE_BUSY"
-	ErrorNodeDeleteSSHRequired                  = "NODE_DELETE_SSH_REQUIRED"
-	ErrorNodeUninstallUnconfirmed               = "NODE_UNINSTALL_UNCONFIRMED"
-	ErrorNodeDeleteCleanupFailed                = "NODE_DELETE_CLEANUP_FAILED"
+	ErrorNodeDeleteCacheBusy                    = messages.ErrorNodeDeleteCacheBusy
+	ErrorNodeDeleteSSHRequired                  = messages.ErrorNodeDeleteSSHRequired
+	ErrorNodeUninstallUnconfirmed               = messages.ErrorNodeUninstallUnconfirmed
+	ErrorNodeDeleteCleanupFailed                = messages.ErrorNodeDeleteCleanupFailed
 	ErrorAuthNotConfigured                      = "AUTH_NOT_CONFIGURED"
 	ErrorInvalidCredentials                     = "INVALID_CREDENTIALS"
 	ErrorLoginThrottled                         = "LOGIN_THROTTLED"
@@ -253,11 +253,10 @@ const (
 	ErrorLocalModelFieldsRequired         = "LOCAL_MODEL_FIELDS_REQUIRED"
 	ErrorModelPathRequired                = "MODEL_PATH_REQUIRED"
 	ErrorModelFilePathOccupied            = messages.ErrorModelFilePathOccupied
-	ErrorLocalModelMetadataRefresh        = "LOCAL_MODEL_METADATA_REFRESH"
-	ErrorModelMetadataUnavailable         = "MODEL_METADATA_UNAVAILABLE"
-	// ErrorModelMetadataUnreachable: the management node reached none of
-	// {hosts} for {source}; {status} when one answered another error status.
-	ErrorModelMetadataUnreachable          = "MODEL_METADATA_UNREACHABLE"
+	ErrorLocalModelMetadataRefresh        = messages.ErrorLocalModelMetadataRefresh
+	ErrorModelMetadataUnavailable         = messages.ErrorModelMetadataUnavailable
+	// Why a model's source gave no metadata (deployment.ModelSourceNotice).
+	ErrorModelMetadataUnreachable          = messages.ErrorModelMetadataUnreachable
 	ErrorModelMetadataForbidden            = messages.ErrorModelMetadataForbidden
 	ErrorModelSourceUnavailable            = messages.ErrorModelSourceUnavailable
 	ErrorPreflightMinimumNodes             = messages.ErrorPreflightMinimumNodes

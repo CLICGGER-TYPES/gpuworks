@@ -12,6 +12,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -182,7 +183,7 @@ func TestTemplateDeploymentKeepsOperationsSetOnTheModel(t *testing.T) {
 func TestTemplateDeploymentMakesRegisteredModelWithoutTaskUsable(t *testing.T) {
 	st, h, templateID := templateOperationsFixture(t, "template_ops_registered")
 	entity := &store.Model{Source: "modelscope", SourceID: "Acme/Embed", Revision: "0123456789abcdef0123456789abcdef01234567", Name: "Acme/Embed"}
-	initRegisteredModelContract(entity)
+	deployment.SeedModelContract(entity)
 	if entity.Operations != `[]` {
 		t.Fatalf("registration without a task stored %q", entity.Operations)
 	}
