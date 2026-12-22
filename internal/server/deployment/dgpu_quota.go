@@ -94,8 +94,8 @@ func NewDGPUQuotas(read DGPUQuotaReader, st DGPUQuotaStore, memory DGPUMemory, e
 	return &DGPUQuotas{read: read, store: st, memory: memory, everFits: everFits}
 }
 
-// DeploymentDGPUQuota is the quota of one deployment that was found.
-type DeploymentDGPUQuota struct {
+// DGPUQuota is the quota of one deployment that was found.
+type DGPUQuota struct {
 	q   *DGPUQuotas
 	dep *store.Deployment
 }
@@ -103,12 +103,12 @@ type DeploymentDGPUQuota struct {
 // Of finds the deployment whose quota is changed, so a caller can answer
 // that it does not exist before it reads the change. Any failure to read it
 // is KindNotFound.
-func (q *DGPUQuotas) Of(deploymentID uint) (*DeploymentDGPUQuota, error) {
+func (q *DGPUQuotas) Of(deploymentID uint) (*DGPUQuota, error) {
 	dep, err := q.read.Deployment(deploymentID)
 	if err != nil {
 		return nil, notFound(err)
 	}
-	return &DeploymentDGPUQuota{q: q, dep: dep}, nil
+	return &DGPUQuota{q: q, dep: dep}, nil
 }
 
 // DGPUQuotaChange is a change's answer: the deployment under its new limit,
@@ -123,7 +123,7 @@ type DGPUQuotaChange struct {
 // Change validates req, writes the new limit and records it on the
 // deployment's timeline. A limit the deployment and every instance that
 // could take it already have writes nothing.
-func (d *DeploymentDGPUQuota) Change(ctx context.Context, req dto.DeploymentDGPUQuotaRequest) (*DGPUQuotaChange, error) {
+func (d *DGPUQuota) Change(ctx context.Context, req dto.DeploymentDGPUQuotaRequest) (*DGPUQuotaChange, error) {
 	dep := d.dep
 	limit, err := quotaLimit(dep, req)
 	if err != nil {
@@ -187,7 +187,7 @@ func quotaLimit(dep *store.Deployment, req dto.DeploymentDGPUQuotaRequest) (int6
 
 // checkRoom refuses a limit no node could run the deployment under, and one
 // a card cannot keep the live instances at.
-func (d *DeploymentDGPUQuota) checkRoom(ctx context.Context, limit int64, live []string) error {
+func (d *DGPUQuota) checkRoom(ctx context.Context, limit int64, live []string) error {
 	reqs, err := d.q.read.DeploymentRequirements(d.dep.ID)
 	if err != nil {
 		return internal(err)
