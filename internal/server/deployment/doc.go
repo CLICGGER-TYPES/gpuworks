@@ -11,15 +11,15 @@
 // deployment's schedule (Schedules), the change of its dGPU quota
 // (DGPUQuotas), the changes of one setting that restart nothing
 // (SettingChanges: routing, health check, tokenize, node replacement, yield
-// policy and placement mode), starting, stopping and deleting one (Starter,
-// Stopper, Deleter), restarting one (Restarts), and the deployment read model
-// the list, the monitor and the batches share (StoreRows, ListRows, and
-// EffectiveState, the one state every page shows for a deployment). The
-// requests and previews are the API's own types (api/dto): the use cases
-// answer exactly what the API sends.
+// policy and placement mode), changing its replicas (ReplicaChanges) and a PD
+// deployment's roles (PDChanges), starting, stopping and deleting one
+// (Starter, Stopper, Deleter), restarting one (Restarts), and the deployment
+// read model the list, the monitor and the batches share (StoreRows,
+// ListRows, and EffectiveState, the one state every page shows for a
+// deployment). The requests and previews are the API's own types (api/dto):
+// the use cases answer exactly what the API sends.
 //
 // Some validators and helpers are exported only because handlers that still
-// live in api - editing a deployment, scaling, restarting one instance, the
-// node and storage actions - run the same checks. They move here with those
-// handlers.
+// live in api - editing a deployment, restarting one instance, the node and
+// storage actions - run the same checks. They move here with those handlers.
 package deployment
