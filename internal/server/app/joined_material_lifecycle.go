@@ -183,7 +183,7 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 	initial := a.enrollment
 	if initial != nil {
 		if err := initial.Start(ctx); err != nil {
-			if cancellation := ctx.Err(); cancellation != nil && materialsync.OnlyCancellation(err, cancellation) {
+			if materialsync.OnlyCancellation(err, ctx.Err()) {
 				return nil
 			}
 			return err
@@ -193,18 +193,17 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 		}()
 	}
 	err := a.prepareJoinedMaterialRuntime(ctx)
-	// Classification hands the store over even when the stop interrupts
-	// what follows it.
+	// Classification hands the store over even when the stop interrupts what follows it.
 	stop.bind(a.store)
 	if err != nil {
-		if cancellation := ctx.Err(); cancellation != nil && materialsync.OnlyCancellation(err, cancellation) {
+		if materialsync.OnlyCancellation(err, ctx.Err()) {
 			return nil
 		}
 		return err
 	}
 	if prepared := a.enrollment; prepared != nil && prepared != initial {
 		if err := prepared.Start(ctx); err != nil {
-			if cancellation := ctx.Err(); cancellation != nil && materialsync.OnlyCancellation(err, cancellation) {
+			if materialsync.OnlyCancellation(err, ctx.Err()) {
 				return nil
 			}
 			return err
