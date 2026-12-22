@@ -342,6 +342,7 @@ func (in Input) Evaluate(st EvaluateReader) Output {
 	graphs := in.Quick.EnforceEager == nil || !*in.Quick.EnforceEager
 	residentBytes := residentWeightBytes + componentWeightBytes
 	dgpuStartupBudget, dgpuStartupOffload, reserve := dgpuStartupBudgetFor(in, residentBytes, util, reserveBase, arch, graphs)
+	cpuOffload := wholeCardCPUOffload(in, cfg)
 	maxUtil := deploy.MaxGPUMemUtil(in.Engine)
 	req := scheduler.Request{
 		MaxGPUMemUtil:           maxUtil,
@@ -350,6 +351,7 @@ func (in Input) Evaluate(st EvaluateReader) Output {
 		ReserveBase:             reserveBase,
 		WeightBytes:             residentBytes,
 		MMEncoderBytes:          mmEncoder,
+		CPUOffload:              cpuOffload,
 		DiskNeedBytes:           diskNeedBytes,
 		RuntimeDiskNeedBytes:    runtimeImageBytes,
 		ManagedDirNeedBytes:     managedDirs.NeedBytes,
@@ -410,10 +412,11 @@ func (in Input) Evaluate(st EvaluateReader) Output {
 	// The breakdown is per GPU within one DP replica, using the same
 	// completed TP × PP topology as scheduling and launch assembly.
 	count, indexes := out.Result.SizingGroup()
-	tp := max(1, in.Parallel.World())
+	parallel := in.Parallel
 	if count > 0 {
-		tp = in.Parallel.Assigned(count).World()
+		parallel = parallel.Assigned(count)
 	}
+	tp := max(1, parallel.World())
 	runtimeMemoryBytesPerGPU := int64(0)
 	if out.Placement.GPUMemoryMiBPerDevice > 0 {
 		runtimeMemoryBytesPerGPU = out.Placement.GPUMemoryMiBPerDevice << 20
@@ -427,7 +430,7 @@ func (in Input) Evaluate(st EvaluateReader) Output {
 		Config: cfg, ReserveBase: reserveBase, WeightBytes: residentWeightBytes, ComponentWeightBytes: componentWeightBytes, PerDtype: nil,
 		KVDtype: kvDtype, Dtype: in.Quick.Dtype, KVBytesPerToken: in.KVBytesPerToken,
 		ReserveBytes: reserve,
-		MaxModelLen:  maxLen, TP: tp,
+		MaxModelLen:  maxLen, TP: tp, CPUOffload: cpuOffload, CPUOffloadTP: parallel.TP,
 		GPUMemUtil: breakdownGPUMemUtil(util, runtimeMemoryBytesPerGPU, req.ContractUsesFullCard), VRAMLimitBytes: in.VRAMLimitBytes,
 		GPUCapacityBytes:         selectedGPUCapacity(in.Node, indexes),
 		RuntimeMemoryBytesPerGPU: runtimeMemoryBytesPerGPU,
