@@ -1,6 +1,8 @@
 package deployment
 
 import (
+	"errors"
+
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -32,7 +34,13 @@ func (s *Service) automaticReplicaDP(req *dto.DeployRequest, node *store.Node) (
 	draft := *req
 	selection, err := s.applyTemplateDefaults(&draft, nodeTemplateHardware(node))
 	if err != nil {
-		return 0, err
+		var mismatch templateHardwareMismatch
+		if node != nil && errors.As(err, &mismatch) {
+			return 0, err
+		}
+		// Only a hardware mismatch is a placement refusal. A broken template
+		// keeps the HTTP status it has during normal template resolution.
+		return 0, invalidUnlessClassified(err)
 	}
 	if err := (deploy.CatalogSelection{Placement: selection.Placement}).ValidatePlacementNodes(draft.NNodes); err != nil {
 		return 0, err

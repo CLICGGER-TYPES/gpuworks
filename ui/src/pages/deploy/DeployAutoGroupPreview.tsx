@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Alert, Tag, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import type { EvaluateResponse, Node } from "../../api";
+import { productMessageText } from "../../apiError";
 import { nodeDisplayName } from "../../nodeDisplay";
 
 // AutoGroupPreview lists the nodes evaluate would put an automatic multi-node
@@ -19,7 +20,9 @@ export default function AutoGroupPreview({
   knownNodes?: Map<string, Node>;
 }) {
   const { t } = useTranslation("deploy");
+  const { t: tCommon } = useTranslation("common");
   const ranks = result?.rank_commands ?? [];
+  const placementError = result?.errors?.find((error) => error.field === "placement_mode" || error.field.startsWith("placement."));
   let body: ReactNode;
   if (loading) {
     body = <Typography.Text type="secondary">{t("workbench.node.evaluating")}</Typography.Text>;
@@ -41,13 +44,17 @@ export default function AutoGroupPreview({
       </div>
     );
   } else {
-    body = (
-      <Alert
-        type="info"
-        showIcon
-        message={ready ? t("workbench.node.autoGroupNoPreview") : t("workbench.node.chooseModelFirst")}
-      />
-    );
+    let message: string;
+    if (!ready) {
+      message = t("workbench.node.chooseModelFirst");
+    } else if (placementError?.code === "AUTO_PLACEMENT_TP_REQUIRED") {
+      message = t("workbench.node.autoGroupRequiresTP");
+    } else if (placementError && placementError.code !== "UNIT_PLACEMENT_NONE") {
+      message = productMessageText(tCommon, { ...placementError, message: placementError.code });
+    } else {
+      message = t("workbench.node.autoGroupNoPreview");
+    }
+    body = <Alert type="info" showIcon message={message} />;
   }
   return (
     <>

@@ -283,7 +283,8 @@
     "gpuCC": "CC {{value}}",
     "gpuNamePattern": "name pattern {{value}}",
     "noReportedGPU": "no reported GPUs",
-    "hardwareDifference": "Required: {{required}}. Reported: {{actual}}. No GPU passed the deployment hardware checks."
+    "hardwareDifference": "Required: {{required}}. Reported: {{actual}}. No GPU passed the deployment hardware checks.",
+    "candidateHardwareDifference": "No GPU matches the candidate template specs ({{specs}}). Reported: {{actual}}."
   },
   "distributedRecommendationReason": {
     "no_layout": "No TP and PP combination fits the stated degrees and these nodes' GPU counts."
@@ -813,6 +814,7 @@
       "previewTitle": "Preview (the actual scheduling decides)",
       "multiAutoTitle": "Nodes picked automatically",
       "autoGroupNoPreview": "No group of nodes fits yet; see the message above.",
+      "autoGroupRequiresTP": "Enter TP to preview the node group.",
       "systemConditions": "Hardware and network",
       "systemConditionsHelp": "Only nodes carrying one of the chosen values for each kind are candidates. Values of one kind are alternatives; different kinds must all hold.",
       "systemConditionsPlaceholder": "Any hardware, any network",
@@ -974,6 +976,7 @@
       "fromNodes": "Leave a degree empty to recommend a layout that fits all selected nodes.",
       "tpAutomatic": "Leave empty to size from the memory estimate and topology",
       "tpRequiredAuto": "Automatic placement needs a TP: the platform has to know how many GPUs each node gives a rank",
+      "enterTP": "Enter a TP degree",
       "tensor": "Tensor Parallel",
       "expert": "Expert Parallel",
       "moeOnly": "MoE only",
