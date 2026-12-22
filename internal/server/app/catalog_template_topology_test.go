@@ -141,7 +141,7 @@ func TestCatalogTemplateDistributedRoundTrip(t *testing.T) {
 				}
 				return reply
 			}}
-			out, err := exporter.Export(context.Background(), dep.ID, nil, false)
+			out, err := exporter.Export(context.Background(), dep.ID, nil, false, true)
 			if tc.omitHCAs {
 				assertTemplateReason(t, err, templateexport.ReasonLaunchChanged)
 				return
@@ -168,7 +168,7 @@ func TestCatalogTemplateDistributedRoundTrip(t *testing.T) {
 					t.Fatalf("PD mode %q, policy %+v, roles %+v", spec.PDMode, spec.PDPolicy, spec.PDRoles)
 				}
 				reply.PrefillUUID = ""
-				out, err := exporter.Export(context.Background(), dep.ID, nil, false)
+				out, err := exporter.Export(context.Background(), dep.ID, nil, false, true)
 				mustCreateRow(t, err)
 				if out.Saveable {
 					t.Fatal("decode-only fallback verified a PD layout")
@@ -177,7 +177,7 @@ func TestCatalogTemplateDistributedRoundTrip(t *testing.T) {
 				t.Fatalf("multi-node layout %+v", spec.MultiNode)
 			}
 			mustCreateRow(t, db.Model(&store.Instance{}).Where("uuid = ?", "inst-2").Update("state", proto.InstStarting).Error)
-			if _, err := exporter.Export(context.Background(), dep.ID, nil, false); err == nil {
+			if _, err := exporter.Export(context.Background(), dep.ID, nil, false, true); err == nil {
 				t.Fatal("saved an incomplete layout")
 			}
 		})

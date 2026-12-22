@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -377,6 +378,44 @@ func TestCatalogTemplateExportOfEnvValuesNeedsAScopeThatEdits(t *testing.T) {
 		}
 		if !slices.Equal(exporter.calls, want) {
 			t.Errorf("%s: exporter calls = %q, want %q", c.name, exporter.calls, want)
+		}
+	}
+}
+
+// A member the action restrictions keep from both editing and the template
+// catalog can still export, and the exporter is told that it reads no template,
+// so that no value stays for being in the catalog.
+//
+//	go test ./internal/server/api -run '^TestCatalogTemplateExportAsksWhetherTheCallerReadsTemplates$' -count=1
+func TestCatalogTemplateExportAsksWhetherTheCallerReadsTemplates(t *testing.T) {
+	exporter := &fakeCatalogTemplates{}
+	var restrictions atomic.Pointer[auth.ActionRestrictions]
+	rig := newTokenRig(t, func(d *Deps) {
+		d.CatalogTemplates = exporter
+		d.Extensions.Restrictions = restrictions.Load
+	})
+	t.Cleanup(func() { _ = rig.st.Close() })
+	w := addLaunchSecrets(t, rig)
+	member, err := managementSessionTestToken(t, rig.st, rig.signer, auth.Claims{Username: "member", Role: "user"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		allow  []string
+		status int
+		want   string
+	}{
+		{[]string{"deployments.read", "templates.read"}, http.StatusOK, "%d [] redacted"},
+		{[]string{"deployments.read"}, http.StatusForbidden, "%d [] redacted without templates"},
+	} {
+		restrictions.Store(auth.NewActionRestrictions([]auth.RestrictionRow{{TenantID: store.DefaultTenantID, Allow: c.allow}}))
+		exporter.calls = nil
+		if rec := rig.do(member, http.MethodGet, "/api/v1/inference-templates", ""); rec.Code != c.status {
+			t.Errorf("allowed %q: templates = %d %s, want %d", c.allow, rec.Code, rec.Body, c.status)
+		}
+		rec := rig.do(member, http.MethodPost, fmt.Sprintf("/api/v1/deployments/%d/catalog-template", w.deployment), `{}`)
+		if want := []string{fmt.Sprintf(c.want, w.deployment)}; rec.Code != http.StatusOK || !slices.Equal(exporter.calls, want) {
+			t.Errorf("allowed %q: export = %d %s, exporter calls %q, want %q", c.allow, rec.Code, rec.Body, exporter.calls, want)
 		}
 	}
 }

@@ -52,8 +52,8 @@ type Input struct {
 	// from, nil for a deployment made without a template.
 	Template     *inferencecatalog.InferenceModel
 	TemplateSpec *inferencecatalog.InferenceSpec
-	// CatalogSpec is that spec as the catalog holds it now, which every
-	// caller can read; nil when the catalog no longer has it.
+	// CatalogSpec is that spec as the catalog holds it now; nil when the
+	// catalog no longer has it or the caller may not read the catalog.
 	CatalogSpec *inferencecatalog.InferenceSpec
 
 	// RuntimeAssets reference the original package that supplied the launch.

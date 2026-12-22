@@ -50,7 +50,7 @@ func TestCatalogTemplateIncludesPinnedAsset(t *testing.T) {
 	exporter := catalogTemplates{store: f.st, packages: storage, log: slog.New(slog.NewTextHandler(&log, nil)), probe: func(_ context.Context, _ uint, instance, _ string, _ map[string]any) templateexport.ProbeReply {
 		return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: instance}
 	}}
-	out, err := exporter.Export(context.Background(), f.deployment.ID, nil, false)
+	out, err := exporter.Export(context.Background(), f.deployment.ID, nil, false, true)
 	mustCreateRow(t, err)
 	if !out.Saveable || !out.Verified || len(out.Package) == 0 {
 		t.Fatal("running asset deployment did not produce a verified package")
@@ -88,15 +88,15 @@ func TestCatalogTemplateIncludesPinnedAsset(t *testing.T) {
 	}
 	withoutStorage := exporter
 	withoutStorage.packages = nil
-	_, err = withoutStorage.Export(t.Context(), f.deployment.ID, nil, false)
+	_, err = withoutStorage.Export(t.Context(), f.deployment.ID, nil, false, true)
 	assertTemplateReason(t, err, templateexport.ReasonTemplateAssets)
 	log.Reset()
 	selection.RuntimeAssets[0].SHA256 = strings.Repeat("0", 64)
 	f.installSnapshot(t, selection)
 	f.persistRuntimeLaunch(t)
-	_, err = exporter.Export(t.Context(), f.deployment.ID, nil, false)
+	_, err = exporter.Export(t.Context(), f.deployment.ID, nil, false, true)
 	assertFailure("archive", err)
 	mustCreateRow(t, storage.Remove(digest))
-	_, err = exporter.Export(context.Background(), f.deployment.ID, nil, false)
+	_, err = exporter.Export(context.Background(), f.deployment.ID, nil, false, true)
 	assertFailure("read", err)
 }

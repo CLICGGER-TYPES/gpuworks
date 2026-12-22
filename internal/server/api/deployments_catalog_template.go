@@ -22,8 +22,10 @@ type CatalogTemplates interface {
 	// Export answers store.ErrNotFound for an unknown deployment and a
 	// messages.ErrorTemplateExportUnavailable or deploy.ErrorLaunchNotExportable
 	// product error for one a spec cannot describe. redactSecrets redacts
-	// the secrets of the launch arguments, for a caller who may not read them.
-	Export(ctx context.Context, deploymentID uint, includeEnv []string, redactSecrets bool) (dto.CatalogTemplateExport, error)
+	// the secrets of the launch arguments, for a caller who may not read
+	// them, and readsTemplates says whether the caller may read the template
+	// catalog: only then does a redacted export keep a value it shows.
+	Export(ctx context.Context, deploymentID uint, includeEnv []string, redactSecrets, readsTemplates bool) (dto.CatalogTemplateExport, error)
 }
 
 // exportCatalogTemplate answers POST /deployments/{id}/catalog-template. Anyone
@@ -64,7 +66,10 @@ func (a *apiHandlers) exportCatalogTemplate(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	out, err := a.d.CatalogTemplates.Export(r.Context(), id, body.IncludeEnv, !a.readsLaunchSecrets(r))
+	// Not canRequest: the assistant reads the template catalog as well.
+	claims, ok := a.claimsFromRequest(r)
+	readsTemplates := ok && claims.Offers(auth.ActionTemplatesRead)
+	out, err := a.d.CatalogTemplates.Export(r.Context(), id, body.IncludeEnv, !a.readsLaunchSecrets(r), readsTemplates)
 	if err != nil {
 		writeCatalogTemplateError(w, err)
 		return

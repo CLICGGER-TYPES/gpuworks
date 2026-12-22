@@ -30,6 +30,9 @@ type Exporter struct {
 	Log      *slog.Logger
 	// RedactSecrets is Input.RedactSecrets of every export.
 	RedactSecrets bool
+	// ReadsTemplates is set for a caller who may read the template catalog.
+	// Without it a redacted export keeps no value for being in the catalog.
+	ReadsTemplates bool
 }
 
 // FromDeployment checks the operations in the prepared document. A successful
@@ -41,6 +44,9 @@ func (e Exporter) FromDeployment(ctx context.Context, id uint, includeEnv []stri
 	}
 	input := source.Input
 	input.RedactSecrets = e.RedactSecrets
+	if !e.ReadsTemplates {
+		input.CatalogSpec = nil
+	}
 	draft, err := prepare(input)
 	if err != nil {
 		return Export{}, err

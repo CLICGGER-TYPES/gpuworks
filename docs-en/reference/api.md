@@ -1094,7 +1094,7 @@ Missing or unavailable information remains unknown and is not replaced with info
 
 ### Save as an Inference Template
 
-The body of `POST /api/v1/deployments/{id}/catalog-template` may be omitted, or be `{"include_env": ["KEY", ...]}`: none of the deployment's own environment variables are exported by default (they often hold tokens and host paths); only the listed keys go into the spec. A non-empty `include_env` requires a caller who may edit the deployment (`deployments.update`, and a token scope that allows `PUT /api/v1/deployments/{id}`): a `read` token is answered `403 PLATFORM_TOKEN_READ_ONLY`, and a request made through the AI assistant or MCP `403 ASSISTANT_LAUNCH_SECRETS_REFUSED` whatever the token's scope. An export without `include_env` is open to a caller who may not edit the deployment, such as a `read` token: secrets in the launch arguments and environment values are written as `<redacted>`, a value inherited from the inference template is kept only when the catalog's spec has the same value now, and `saveable` is `false` when anything was masked. Signed-in users can export ordinary YAML. Deployments with assets return a read-only `yaml` preview and `package_base64`. Decode the latter into a gzip file before importing. Accessing packaged assets and calling `POST /inference-templates/import` require `templates.manage`.
+The body of `POST /api/v1/deployments/{id}/catalog-template` may be omitted, or be `{"include_env": ["KEY", ...]}`: none of the deployment's own environment variables are exported by default (they often hold tokens and host paths); only the listed keys go into the spec. A non-empty `include_env` requires a caller who may edit the deployment (`deployments.update`, and a token scope that allows `PUT /api/v1/deployments/{id}`): a `read` token is answered `403 PLATFORM_TOKEN_READ_ONLY`, and a request made through the AI assistant or MCP `403 ASSISTANT_LAUNCH_SECRETS_REFUSED` whatever the token's scope. An export without `include_env` is open to a caller who may not edit the deployment, such as a `read` token: secrets in the launch arguments and environment values are written as `<redacted>`, a value inherited from the inference template is kept only when the catalog's spec has the same value now and the caller may read inference templates (`templates.read`), and `saveable` is `false` when anything was masked. Signed-in users can export ordinary YAML. Deployments with assets return a read-only `yaml` preview and `package_base64`. Decode the latter into a gzip file before importing. Accessing packaged assets and calling `POST /inference-templates/import` require `templates.manage`.
 
 It returns 200:
 
@@ -3478,7 +3478,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: d3b08bc571128f2186607d4b3d3ee1c13c71a0e957d15f1c2a4c5b8ccd797708 ## Deployments / Instances (Deployments and Instances) -->
 
-<!-- translation-source-sha256: 8c9d67b9bed6a789fa76224be789ab687443d773f8887303d88f0fe2332c6a3c ### Save as an Inference Template -->
+<!-- translation-source-sha256: 906ec49b3ae3f6e4cb3ca04dc185cd3c92c39bbcb464d9d45533de65edc3f867 ### Save as an Inference Template -->
 
 <!-- translation-source-sha256: cf44b0c7d1806c14036ee867b2e88ecc1a344af016a91a106376982380ae0086 ### Deployment List Filters and Response Fields -->
 

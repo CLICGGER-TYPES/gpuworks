@@ -29,10 +29,13 @@ type fakeCatalogTemplates struct {
 	calls []string
 }
 
-func (f *fakeCatalogTemplates) Export(_ context.Context, id uint, includeEnv []string, redactSecrets bool) (dto.CatalogTemplateExport, error) {
+func (f *fakeCatalogTemplates) Export(_ context.Context, id uint, includeEnv []string, redactSecrets, readsTemplates bool) (dto.CatalogTemplateExport, error) {
 	call := fmt.Sprintf("%d %v", id, includeEnv)
 	if redactSecrets {
 		call += " redacted"
+	}
+	if !readsTemplates {
+		call += " without templates"
 	}
 	f.calls = append(f.calls, call)
 	return f.out, f.err
