@@ -335,7 +335,7 @@ const (
 	// and a conflict_policy {conflict_policy} other than start.
 	ErrorBenchmarkConflictPolicyAmbiguous = "BENCHMARK_CONFLICT_POLICY_AMBIGUOUS"
 	ErrorBenchmarkAgentRPCUnavailable     = "BENCHMARK_AGENT_RPC_UNAVAILABLE"
-	ErrorBenchmarkCancelUnconfirmed       = "BENCHMARK_CANCEL_UNCONFIRMED"
+	ErrorBenchmarkCancelUnconfirmed       = messages.ErrorBenchmarkCancelUnconfirmed
 	ErrorBenchmarkURLRequired             = "BENCHMARK_URL_REQUIRED"
 	ErrorBenchmarkModelsEmpty             = "BENCHMARK_MODELS_EMPTY"
 	ErrorBenchmarkDatasetEmpty            = "BENCHMARK_DATASET_EMPTY"
