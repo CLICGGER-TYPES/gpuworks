@@ -17,7 +17,8 @@ const (
 	KindInternal Kind = iota
 	// KindInvalid: the request itself is wrong; sending it again fails again.
 	KindInvalid
-	// KindConflict: another entry has what the request asks for.
+	// KindConflict: another entry has what the request asks for, or what the
+	// entry or its nodes are used for keeps them.
 	KindConflict
 	// KindNotFound: there is no such entry, token or code.
 	KindNotFound
