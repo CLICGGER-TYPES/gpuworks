@@ -151,7 +151,7 @@ const (
 	ErrorWakeGPUHeldOutside                     = "WAKE_GPU_HELD_OUTSIDE"
 	ErrorSleepHostMemoryInsufficient            = messages.ErrorSleepHostMemoryInsufficient
 	ErrorSleepHostBackingInsufficient           = messages.ErrorSleepHostBackingInsufficient
-	ErrorNodeReplacementInvalid                 = "NODE_REPLACEMENT_INVALID"
+	ErrorNodeReplacementInvalid                 = messages.ErrorNodeReplacementInvalid
 	ErrorReplicasPlaceOnTooMany                 = messages.ErrorReplicasPlaceOnTooMany
 	ErrorReplicasPlaceOnRefused                 = messages.ErrorReplicasPlaceOnRefused
 	ErrorDistributedNodeCount                   = messages.ErrorDistributedNodeCount
@@ -464,10 +464,7 @@ const (
 	ErrorPlacementNumberInvalid         = messages.ErrorPlacementNumberInvalid
 	ErrorPlacementGPUDuplicate          = messages.ErrorPlacementGPUDuplicate
 	ErrorPlacementParallelCardsMismatch = messages.ErrorPlacementParallelCardsMismatch
-	// ErrorPlacementModeShape: PUT /deployments/{id}/placement-mode on a
-	// single-node deployment, which states its placement in its node
-	// requirements.
-	ErrorPlacementModeShape = "PLACEMENT_MODE_SHAPE"
+	ErrorPlacementModeShape             = messages.ErrorPlacementModeShape
 )
 
 // Deployment edit codes (GET /deployments/{id}/draft, PUT /deployments/{id}).

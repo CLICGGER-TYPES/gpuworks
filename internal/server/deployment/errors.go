@@ -108,8 +108,8 @@ func SleepDeclarationError(err error) error {
 	return err
 }
 
-// YieldPolicyViolation is a malformed yield policy as a product error.
-func YieldPolicyViolation(v *yieldpolicy.Violation) error {
+// yieldPolicyViolation is a malformed yield policy as a product error.
+func yieldPolicyViolation(v *yieldpolicy.Violation) error {
 	params := map[string]any{"field": v.Field, "reason": v.Reason}
 	text := fmt.Sprintf("%s is not a valid value", v.Field)
 	switch v.Reason {

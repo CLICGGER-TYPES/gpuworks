@@ -24,6 +24,12 @@ const (
 	// placed from a pool ({shape}: multi_node or pd), so it has no node
 	// requirements to edit.
 	ErrorNodeRequirementsNotEditable = "NODE_REQUIREMENTS_NOT_EDITABLE"
+	// ErrorPlacementModeShape: the placement mode of a single-node
+	// deployment, which states its placement in its node requirements.
+	ErrorPlacementModeShape = "PLACEMENT_MODE_SHAPE"
+	// ErrorNodeReplacementInvalid: the node replacement wait is neither 0
+	// (never) nor {minimum} to {maximum} seconds.
+	ErrorNodeReplacementInvalid = "NODE_REPLACEMENT_INVALID"
 	// ErrorUnitPlacementNone: no group of nodes can take the deployment now;
 	// how many nodes there are ({nodes}) and how many each check left out
 	// ({unmet}, {cordoned}, {offline}, {busy}, {no_network}), and the largest

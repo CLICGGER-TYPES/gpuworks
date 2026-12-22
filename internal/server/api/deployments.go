@@ -59,11 +59,23 @@ func (a *apiHandlers) getDeployment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.deploymentDTOWithInstances(rows, dep, true, insts))
 }
 
-func (a *apiHandlers) setRoutingPolicy(w http.ResponseWriter, r *http.Request) {
-	id := parseUint(chi.URLParam(r, "id"))
-	dep, err := a.inTenant(r).Deployment(id)
+// settingsOf finds the deployment whose setting the request changes
+// (deployment.SettingChanges); when there is none it answers the request
+// and returns false, before the body is read.
+func (a *apiHandlers) settingsOf(w http.ResponseWriter, r *http.Request) (*deployment.Settings, bool) {
+	settings, err := deployment.NewSettingChanges(a.inTenant(r), a.d.Store).Of(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
+		writeUseCaseErr(w, err)
+		return nil, false
+	}
+	return settings, true
+}
+
+// setRoutingPolicy answers PUT /deployments/{id}/routing
+// (deployment.Settings.SetRoutingPolicy).
+func (a *apiHandlers) setRoutingPolicy(w http.ResponseWriter, r *http.Request) {
+	settings, ok := a.settingsOf(w, r)
+	if !ok {
 		return
 	}
 	var body struct {
@@ -72,16 +84,11 @@ func (a *apiHandlers) setRoutingPolicy(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &body) {
 		return
 	}
-	policy := deploy.NormalizeRoutingPolicy(body.RoutingPolicy)
-	if !deploy.ValidRoutingPolicy(policy) {
-		writeProductError(w, http.StatusBadRequest, ErrorRoutingPolicyInvalid, "routing_policy is invalid", map[string]any{"routing_policy": policy})
+	dep, err := settings.SetRoutingPolicy(body.RoutingPolicy)
+	if err != nil {
+		writeUseCaseErr(w, err)
 		return
 	}
-	if err := a.d.Store.SetDeploymentRoutingPolicy(dep.ID, policy); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	dep.RoutingPolicy = policy
 	writeJSON(w, http.StatusOK, a.deploymentDTO(dep, true))
 }
 

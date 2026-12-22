@@ -169,7 +169,7 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 		}
 	} else {
 		// A multi-node or PD deployment says whether the platform places it.
-		req.PlacementMode = unitsPlacementMode(dep)
+		req.PlacementMode = deployment.UnitsPlacementMode(dep)
 	}
 	if shape == deploymentShapeMulti {
 		ids, err := dep.StoredNodeIDs()
