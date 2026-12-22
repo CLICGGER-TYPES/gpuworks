@@ -3,6 +3,7 @@ package deployment
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -28,6 +29,18 @@ func deploymentFlatFixture() store.InferenceModel {
 			GPUs:          `{"vendor":"nvidia","cc":">=8.9"}`, Args: `["--max-model-len","32768"]`, Env: `{"CATALOG":"yes"}`,
 			PreStartArgv: `["prepare-tool","--safe"]`,
 		}},
+	}
+}
+
+func TestSnapshotChatExtensionBelongsToTheSelectedSpec(t *testing.T) {
+	model := &store.Model{Operations: `[{"type":"openai.chat","mode":"stream","endpoint":"/v1/chat/completions"}]`}
+	for _, enabled := range []bool{true, false} {
+		api := fmt.Sprintf(`{"operations":[{"type":"openai.chat"}],"chat_continuous_usage_stats":%t}`, enabled)
+		snapshot := SpecCatalogSelection(&store.InferenceModel{}, &store.InferenceSpecRow{APIContract: api}, model)
+		var frozen inferenceapi.Contract
+		if err := json.Unmarshal(snapshot.APIContract, &frozen); err != nil || frozen.ChatContinuousUsageStats == nil || *frozen.ChatContinuousUsageStats != enabled {
+			t.Fatalf("snapshot with extension %t: %s, %v", enabled, snapshot.APIContract, err)
+		}
 	}
 }
 

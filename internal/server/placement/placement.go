@@ -62,6 +62,7 @@ type Contract struct {
 	// older official catalog readers keep the last compatible spec when the
 	// revised resolver uses fields those readers do not provide.
 	RequireSpecName *bool `yaml:"require_spec_name,omitempty" json:"require_spec_name,omitempty"`
+	DockerBridge    bool  `yaml:"docker_bridge,omitempty" json:"docker_bridge,omitempty"`
 }
 
 func (c *Contract) RequiresSpecName() bool {

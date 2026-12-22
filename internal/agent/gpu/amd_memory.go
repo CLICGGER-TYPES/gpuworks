@@ -14,6 +14,7 @@ type amdMemorySource string
 const (
 	amdMemoryDedicatedVRAM amdMemorySource = "dedicated_vram"
 	amdMemoryUMAPool       amdMemorySource = "uma_pool"
+	amdMemoryUMACarveout   amdMemorySource = "uma_vram_carveout"
 )
 
 type amdMemoryFacts struct {
@@ -63,11 +64,21 @@ func (p *AMDProber) memoryFacts(devicePath, bdf, archID string, vramTotal int64)
 	node := properties["__node"]
 	bankProps := filepath.Join("/sys/class/kfd/kfd/topology/nodes", strconv.FormatInt(node, 10), "mem_banks", "0", "properties")
 	bank, err := parseAMDProperties(p.text(bankProps))
-	if err != nil || !hasAMDProperties(bank, "heap_type", "size_in_bytes") || bank["heap_type"] != 1 || bank["size_in_bytes"] <= vramTotal {
+	if err != nil || !hasAMDProperties(bank, "heap_type", "size_in_bytes") || bank["heap_type"] != 1 || bank["size_in_bytes"] <= 0 {
 		facts.diagnostic = "uma_pool_rejected=invalid_public_bank"
 		return facts
 	}
 	gttTotal, err := p.number(filepath.Join(devicePath, "mem_info_gtt_total"))
+	// With a large firmware carveout, HIP exposes the VRAM-backed public
+	// bank instead of the GTT pool. Require the driver's non-minimum UMA
+	// setting and distinguish the two counters before reporting VRAM usage.
+	if err == nil && gttTotal > 0 && gttTotal < vramTotal && bank["size_in_bytes"] == vramTotal {
+		if level, err := p.number(filepath.Join(devicePath, "uma", "carveout")); err == nil && level > 0 {
+			facts.source = amdMemoryUMACarveout
+			facts.diagnostic = "uma_pool=validated_kfd_public_vram_carveout"
+			return facts
+		}
+	}
 	if err != nil || gttTotal <= vramTotal || gttTotal != bank["size_in_bytes"] {
 		facts.diagnostic = "uma_pool_rejected=gtt_bank_capacity_mismatch"
 		return facts

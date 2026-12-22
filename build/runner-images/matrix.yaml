@@ -503,6 +503,34 @@ items:
       R9700 32GB (gfx1201), EPYC 7742 host, 2026-12-22: r2 served Inkling-2-Mini IQ4_NL at 63
       single-stream tok/s and, over two cards, Mistral-5-Nano-95B IQ3_M at 57.
 
+  # Prebuilt gfx1151 opt-in ROCm profiles (build/inference-templates/gfx1151/rocm-models.yaml).
+  # Stay out of the system image catalog until end-to-end hardware validation of the pinned digests completes.
+  - id: rocm10.0-gfx1151-vllm0.34.0
+    revision: r1
+    backend: rocm
+    builder: prebuilt
+    engine: vllm
+    catalog: false
+    registry_sources: []
+    platforms: [linux/amd64]
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:42bb6569fd669e386f7732d930137d2eb6136b26fa3d08fc7f38823f4116eac7
+    note: >-
+      Prebuilt gfx1151 vLLM 0.34.0 on ROCm 10.0, digest-pinned in build/inference-templates/gfx1151/rocm-models.yaml.
+      Manifest verified anonymously on SWR on 2026-12-09; end-to-end hardware validation with default args pending.
+
+  - id: rocm7.2.4-gfx1151-sglang0.5.24.dev2437
+    revision: r2
+    backend: rocm
+    builder: prebuilt
+    engine: sglang
+    catalog: false
+    registry_sources: []
+    platforms: [linux/amd64]
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:e57a0dd0ed71f0f190e555f7f2ed28ae77f418569c52a900d2a5fd5cb4922106
+    note: >-
+      Prebuilt gfx1151 SGLang 0.5.24.dev2437 on ROCm 7.2.4, digest-pinned in build/inference-templates/gfx1151/rocm-models.yaml.
+      Manifest verified anonymously on SWR on 2026-12-09; end-to-end hardware validation with default args pending.
+
   # =======================================================================
   # MetaX MACA
   # =======================================================================

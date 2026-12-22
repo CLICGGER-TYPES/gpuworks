@@ -70,7 +70,7 @@ AMD 注入比较已发布身份、当前 PCI/UUID、该 PCI 设备的 `drm/rende
 
 ## 内存、镜像与模型合同
 
-AMD395 UMA 仅在 PCI 0x1586、gfx1151、唯一 KFD/PCI/render 关系与 KFD system-memory bank 和 GTT total 一致时报告驱动公开池。事实缺失或冲突时容量未知并降级，不把 dedicated carve-out 当作健康容量。GTT used 不含全部宿主占用，total−used 不能当作 HIP 当前 free；真实内存压力和 OOM 仍须专项验证。
+AMD395 UMA 通过 PCI、DRM 和 KFD 唯一匹配内存池。在 GTT 池配置下采集 GTT 容量及占用，在经过验证的 VRAM 预留配置下采集 VRAM 容量及占用。匹配条件见[硬件验收](amd-hardware-validation.md)。事实冲突时标记容量未知并降级。内核使用量与 HIP 当前可分配内存需要分别测量。
 
 AMD 规格与其他厂商的规格同在种子目录，模型配置、来源与权重与同模型其他规格一致，镜像引用官方 ROCm runner。
 

@@ -197,7 +197,7 @@ func (r templateReplay) verify(rank templateRank, allocation templateAllocation,
 	return nil
 }
 
-func captureServingLaunch(in *templateexport.Input, actual proto.ResolvedLaunch, unset []string, model *store.Model) error {
+func captureServingLaunch(in *templateexport.Input, actual proto.ResolvedLaunch, unset []string, model *store.Model, selection *deploy.CatalogSelection) error {
 	in.PlatformEnv = actual.EnvLayers.System
 	// Keep raw snapshot variables portable. The comparison above proves their
 	// expansion for this allocation; concrete EnvLayers would bake its port or
@@ -235,6 +235,11 @@ func captureServingLaunch(in *templateexport.Input, actual proto.ResolvedLaunch,
 			return nil
 		}
 		api = &fallback
+	}
+	// An export becomes a new template with independent image provenance.
+	// Keep the operations but drop promises made by the replaced adapter.
+	if selection != nil && !selection.UsesValidatedImage(in.Image) {
+		api.ChatContinuousUsageStats = nil
 	}
 	if in.TemplateSpec != nil {
 		in.TemplateSpec.API = api

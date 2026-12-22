@@ -275,9 +275,9 @@ func (p *AMDProber) inventoryScan(ctx context.Context) ([]proto.GPUInfo, map[str
 			facts := p.memoryFacts(path, bdf, archID, total)
 			capacityFacts = &facts
 			gpu.MemoryTotalBytes = facts.totalBytes
-			if p.text(filepath.Join(path, "device")) == accelerator.AMDStrixHaloDeviceHex && archID == accelerator.AMDStrixHaloArch && facts.source != amdMemoryUMAPool {
+			if p.text(filepath.Join(path, "device")) == accelerator.AMDStrixHaloDeviceHex && archID == accelerator.AMDStrixHaloArch && facts.source == amdMemoryDedicatedVRAM {
 				gpu.MemoryTotalBytes = 0
-				findings = append(findings, accelerator.HealthField{Name: "UMA capacity", Value: "KFD/GTT public pool unverified: " + facts.diagnostic})
+				findings = append(findings, accelerator.HealthField{Name: "UMA capacity", Value: "KFD public pool unverified: " + facts.diagnostic})
 			}
 		}
 		if len(findings) != 0 {

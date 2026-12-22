@@ -44,7 +44,7 @@ test("duplicate-model requests start together and keep observed waiting in each 
   await store.start(1);
   store.ensureConversation({ model: "chat-model", parameters });
   store.setMode("compare");
-  assert.equal(store.send("compare", [], []).status, "sent");
+  assert.equal(store.send("compare", [], () => []).status, "sent");
   // Neither stream has delivered any headers/body data or ended. A serial
   // dispatcher would only have reached fetch for the first column here.
   assert.equal(bodies.length, 2);
