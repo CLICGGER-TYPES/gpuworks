@@ -35,7 +35,8 @@ test("a template chosen in the create form leaves expanded device env to the ser
   const profileImages: (string | undefined)[] = [];
   api.engines = async (_vendor, image) => {
     profileImages.push(image);
-    return list([{ name: "vllm", sleep: { supported: false }, quick_form_keys: [], param_specs: [] }]) as never;
+    // Model a dictionary opted in by the backend registry for this target.
+    return list([{ name: "vllm", image_dependent: true, sleep: { supported: false }, quick_form_keys: [], param_specs: [] }]) as never;
   };
   api.inferenceTemplateIndex = async () => ({ items: [{ id: 7, model_id: "org/model", source: "user", engines: ["vllm"], scenarios: ["balanced"], profiles: [{ ...spec }] }] }) as never;
   api.inferenceTemplate = async () => template as never;
@@ -67,7 +68,8 @@ test("a template chosen in the create form leaves expanded device env to the ser
   await waitFor(() => assert.equal(profileImages.includes(spec.image), true, "profile must follow the resolved image"));
   const current = () => evaluated.filter(item => item.model_id === 3 && item.template_id === 7).at(-1)!;
   assert.deepEqual(current().container_overrides?.env ?? {}, {}, "selecting a template must not copy its env into user overrides");
-  await waitFor(() => assert.ok(screen.getByText(locale.deploy.workbench.node.schedulerSelected)));
+  await waitFor(() => assert.equal(!!screen.queryByText(locale.deploy.workbench.node.schedulerSelected), true));
+  await waitFor(() => assert.equal((screen.getByRole("button", { name: locale.deploy.page.deploy }) as HTMLButtonElement).disabled, false));
   await user.click(screen.getByRole("button", { name: locale.deploy.page.deploy }));
   await waitFor(() => assert.equal(created.length, 1));
   assert.deepEqual(created[0].container_overrides?.env ?? {}, {});

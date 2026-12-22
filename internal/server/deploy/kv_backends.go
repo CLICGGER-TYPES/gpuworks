@@ -100,12 +100,31 @@ func kvBackendRunsOn(row kvbackend.Backend, vendor string) bool {
 	return strings.TrimSpace(vendor) == "" || row.Supports(vendor)
 }
 
-// imageAllowsNativeMemory is the narrow addition to kvBackendRunsOn shared
-// by the form and the launch gate. A declaration belongs to one engine and
-// accelerator family, even when the operator supplies an image by hand.
-func imageAllowsNativeMemory(row kvbackend.Backend, vendor string, image ImageKVOffload) bool {
-	return image.MemoryTier == enginenames.KVTierSupported && image.Engine == row.Engine &&
-		image.Vendor == accelerator.NormalizeVendor(vendor) && slices.Contains(row.ImageMemoryVendors, image.Vendor)
+// A target's native memory tier can depend on the image only for a
+// standalone launch on a vendor opted in by the default row.
+func memoryDependsOnImage(row kvbackend.Backend, vendor string, pd bool) bool {
+	return !pd && slices.Contains(row.ImageMemoryVendors, accelerator.NormalizeVendor(vendor))
+}
+
+// ProfilesDependOnImage lets the dictionary endpoint skip catalog access
+// when none of the engine profiles can change with the image.
+func ProfilesDependOnImage(vendor string, pd bool) bool {
+	for _, engine := range EngineNames() {
+		if row, ok := kvBackends.registry.Resolve(engine, ""); ok && memoryDependsOnImage(row, vendor, pd) {
+			return true
+		}
+	}
+	return false
+}
+
+// A declaration belongs to one engine and accelerator family. An explicit
+// refusal must reach the image validator, which names the tier (ADR 0098).
+func nativeMemoryTier(row kvbackend.Backend, vendor string, pd bool, image ImageKVOffload) enginenames.KVTierSupport {
+	if !memoryDependsOnImage(row, vendor, pd) || image.Engine != row.Engine ||
+		image.Vendor != accelerator.NormalizeVendor(vendor) || !image.MemoryTier.Valid() {
+		return enginenames.KVTierUndeclared
+	}
+	return image.MemoryTier
 }
 
 // kvBackendProfiles lists the engine's selectable rows that run on vendor
@@ -140,7 +159,8 @@ func kvParamsForTarget(p Profile, vendor string, image ImageKVOffload, pd bool) 
 	drop := map[string]struct{}{}
 	if native, ok := kvBackends.registry.Resolve(p.Name, ""); ok && !kvBackendRunsOn(native, vendor) {
 		root := paramKVOffloadingSize
-		if !pd && imageAllowsNativeMemory(native, vendor, image) {
+		p.ImageDependent = memoryDependsOnImage(native, vendor, pd)
+		if nativeMemoryTier(native, vendor, pd, image) == enginenames.KVTierSupported {
 			root = "kv_disk_offload"
 		}
 		drop[root] = struct{}{}

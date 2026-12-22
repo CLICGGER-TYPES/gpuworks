@@ -37,12 +37,12 @@ A row holds only the data decisions are made on. There is no `init()` registrati
   The last two are checked in `ValidateTargetFeatures`, which both validating modes reach; collecting capabilities alone does not check them.
 - **PD**: `PDRoleLaunchConfig` clears the selection and the native fields when the role is not in `PDRoles`. `KVOffloadPDRoles` gives the roles that keep offload; when decode is not among them, evaluate returns the warning `PD_KV_OFFLOAD_PREFILL_ONLY`.
 - **Reverse parsing**: the engine hook `RecognizeKVBackend` reads a backend's non-PD rendering back into the selection. `ReverseArgs` and `CanUnsetTemplateFlag` share it, so saving as a template round-trips. A backend whose object carries its own values provides a reader (`vllmOffloadBackend.recognize`); the values it returns read back as dictionary values beside the selection. A backend without a reader is recognized only by its rendering with nothing else stated.
-- **Frontend**: the engine profile's `kv_backends` lists the selectable backends (`ProfileForTarget` filters them by vendor). The deploy form shows one card per entry, and when one is selected `projectDraft` unsets the keys in its `replaces`; a selected backend the profile no longer lists (the target changed) is not sent and is unset. The form passes `target_vendor`, the resolved image reference `image`, and PD status `pd` to `GET /api/v1/engines`. The server applies the launch policy to omit unsupported tiers and their dependent keys. Omitting the image preserves the vendor profile. The selector `kv_offload_backend` lists the same backends as `kv_backends` and is not published when there is none. In a deployment's read, each instance carries `kv_offload_backend` (`{id, label}`, scoped by the server to the instance's PD role), which the instance panel shows. `ui/src` names no backend id.
+- **Frontend**: the engine profile's `kv_backends` lists the selectable backends (`ProfileForTarget` filters them by vendor). The deploy form shows one card per entry, and when one is selected `projectDraft` unsets the keys in its `replaces`; a selected backend the profile no longer lists (the target changed) is not sent and is unset. The form first calls `GET /api/v1/engines` with `target_vendor`. It includes the resolved `image` and PD status `pd` in a follow-up request only if the selected engine returns `image_dependent: true` and the caller can read images. Catalog reads require `images.read`. Submission waits for the dictionary and a preview using that dictionary, and stays disabled if the lookup fails. The server applies the launch policy to omit unsupported tiers and their dependent keys. Omitting the image preserves the vendor profile. The selector `kv_offload_backend` lists the same backends as `kv_backends` and is not published when there is none. In a deployment's read, each instance carries `kv_offload_backend` (`{id, label}`, scoped by the server to the instance's PD role), which the instance panel shows. `ui/src` names no backend id.
 
 ## What an image declares about the native tiers
 
 Native tiers also depend on the engine build in the image ([ADR 0098](../adr/0098-kv-offload-capability-of-an-image.md)).
-The `vllm/native` row lists Ascend in `ImageMemoryVendors`. Standalone CPU offload outside PD requires a system image matching the target engine and framework with `memory_tier` explicitly set to `supported`.
+The `vllm/native` row lists Ascend in `ImageMemoryVendors`. Standalone CPU offload outside PD requires a system image matching the target engine and framework with `memory_tier` explicitly set to `supported`. An explicit `unsupported` on a matching image produces `KV_OFFLOAD_TIER_UNSUPPORTED_BY_IMAGE` on `kv_offloading_size`. An undeclared tier keeps the vendor refusal.
 This declaration excludes disk, combined connectors and custom offload implementations.
 Each version in the image catalog can declare four facts. Their source is `capabilities.kv_offload` of each item in `build/runner-images/matrix.yaml`; the image manifest carries them into
 the `images` table (`kv_memory_tier`, `kv_disk_tier`, `kv_needs_hma_off`, `kv_disk_min_kernel`). Only system image rows carry a declaration, and every catalog sync overwrites it from the manifest.
@@ -82,9 +82,9 @@ A new declaration needs evidence from real hardware: the item's `note` states th
 
 <!-- translation-source-sha256: 5a659543c5512d6665690fbdcac1158fccc4c09947b63a439ec25de1bc2ed7a4 ## Backend model -->
 
-<!-- translation-source-sha256: 99fff2954277eb52e75c5fef3afedb7b90916e37032c1ee3e2a46bb50181fc11 ## Where each part lives -->
+<!-- translation-source-sha256: 44a89e08eb5db6a44c88a1e0f83e287d8ad1d6086d03f6f43e580136042573f7 ## Where each part lives -->
 
-<!-- translation-source-sha256: 7172f45c8ec8e7170de1688ad6c4d22d0e8b523461e19daed6cef9c598060b95 ## What an image declares about the native tiers -->
+<!-- translation-source-sha256: f8030219c60a892f504d42c76b9d2d32ae3a04857a7bbf1f26e2e10e2e490434 ## What an image declares about the native tiers -->
 
 <!-- translation-source-sha256: 689c687cf253e1c603096cb12b8fba44c9f011f358f64c44d34b5825d767b056 ## Adding a backend -->
 

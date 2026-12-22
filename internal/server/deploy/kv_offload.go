@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
+	enginenames "gpuworks.ai/gpuworks/internal/engines"
 	"gpuworks.ai/gpuworks/internal/server/kvbackend"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
@@ -135,9 +136,11 @@ func validateKVBackendTarget(engine string, f requestedTopology, p Params) error
 	if !ok {
 		return nil // validateKVBackend refuses an unknown id
 	}
-	// The profile's backend list and parameters read the same predicate.
-	memoryOnly := f.commandKnown && !f.pd && f.native.memory && !f.native.disk && !f.native.other
-	if !kvBackendRunsOn(row, p.Vendor) && !(memoryOnly && imageAllowsNativeMemory(row, p.Vendor, p.ImageKV)) {
+	// Only an isolated native memory request can be decided by the image.
+	// A declared negative reaches validateImageKVOffload for its field error.
+	decidedByImage := f.commandKnown && f.native.memory && !f.native.disk && !f.native.other &&
+		nativeMemoryTier(row, p.Vendor, f.pd, p.ImageKV) != enginenames.KVTierUndeclared
+	if !kvBackendRunsOn(row, p.Vendor) && !decidedByImage {
 		// A vendor the platform does not recognise has no brand: the refusal
 		// names it as it was stated.
 		vendor := accelerator.VendorBrand(p.Vendor)

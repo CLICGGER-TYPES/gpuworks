@@ -171,10 +171,12 @@ test("engine profile requests carry the image and PD mode and keep the vendor-on
   });
   const image = "registry.example:5000/team/runner:verified";
   await api.engines("vendor-x");
+  await api.engines("vendor-x", undefined, true);
   await api.engines("vendor-x", image);
   await api.engines("vendor-x", image, true);
   assert.deepEqual(paths, [
     "/api/v1/engines?target_vendor=vendor-x",
+    "/api/v1/engines?target_vendor=vendor-x&pd=true",
     `/api/v1/engines?target_vendor=vendor-x&image=${encodeURIComponent(image)}`,
     `/api/v1/engines?target_vendor=vendor-x&image=${encodeURIComponent(image)}&pd=true`,
   ]);

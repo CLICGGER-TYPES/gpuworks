@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -129,8 +130,16 @@ func TestAscendNativeKVOffloadNeedsACatalogMemoryDeclaration(t *testing.T) {
 					t.Fatalf("preview=%s create status=%d body=%s", raw["argv"], rec.Code, rec.Body.String())
 				}
 			} else {
-				const code = "KV_OFFLOAD_BACKEND_UNSUPPORTED_ON_TARGET"
-				if !strings.Contains(string(raw["errors"]), code) || rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), code) {
+				code, field := "KV_OFFLOAD_BACKEND_UNSUPPORTED_ON_TARGET", ""
+				params := map[string]any{"backend": "native", "vendor": "Ascend"}
+				if tc.tier == "unsupported" {
+					code, field = "KV_OFFLOAD_TIER_UNSUPPORTED_BY_IMAGE", "kv_offloading_size"
+					params = map[string]any{"image": ref, "tier": "memory", "key": field}
+				}
+				errs := fieldErrorsOf(t, raw)
+				createCode, createParams := refusalOf(t, rec)
+				if len(errs) != 1 || errs[0].Code != code || errs[0].Field != field || !maps.Equal(errs[0].Params, params) ||
+					rec.Code != http.StatusBadRequest || createCode != code || !maps.Equal(createParams, params) {
 					t.Fatalf("evaluate=%s create status=%d body=%s", raw["errors"], rec.Code, rec.Body.String())
 				}
 			}
@@ -144,7 +153,7 @@ func checkKVMemoryProfile(t *testing.T, h *apiHandlers, image string, allow bool
 	for _, pd := range []bool{false, true} {
 		rec := httptest.NewRecorder()
 		path := fmt.Sprintf("/api/v1/engines?target_vendor=ascend&image=%s&pd=%t", url.QueryEscape(image), pd)
-		h.engines(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		h.engines(rec, asDeploymentCaller(httptest.NewRequest(http.MethodGet, path, nil)))
 		var list struct {
 			Items []deploy.Profile `json:"items"`
 		}

@@ -51,7 +51,8 @@ KV 卸载后端决定实例的 KV 缓存在 GPU 之外由谁保存：引擎自�
   未设置其他值时的渲染结果。
 - **前端**：引擎画像的 `kv_backends` 列出可选后端（`ProfileForTarget` 按厂商过滤），部署表单每项一张卡片，
   选中时 `projectDraft` 取消该项 `replaces` 中的键；画像不再列出的已选后端（换了目标）不发送并被取消。
-  表单向 `GET /api/v1/engines` 传入 `target_vendor`、解析出的镜像引用 `image` 和 PD 状态 `pd`。服务端按启动校验的同一规则裁剪参数，
+  表单先向 `GET /api/v1/engines` 传入 `target_vendor`。只有当前引擎返回 `image_dependent: true` 且用户可读镜像时，才带上已解析的 `image` 和 PD 状态 `pd` 查询。读取镜像目录需要 `images.read`。
+  参数表尚未返回、查询失败或新参数表尚未完成评估时禁止提交。服务端按启动校验的同一规则裁剪参数，
   移除不支持的层及依赖它的键。省略镜像时保留原来的厂商画像。选择器 `kv_offload_backend` 的选项与 `kv_backends` 一致，没有可选后端时不发布。
   部署详情里每个实例带 `kv_offload_backend`（`{id, label}`，服务端按实例的 PD 角色裁剪），实例面板据此显示。
   `ui/src` 不写后端 id。
@@ -60,7 +61,7 @@ KV 卸载后端决定实例的 KV 缓存在 GPU 之外由谁保存：引擎自�
 
 原生层还受镜像里的引擎构建限制（[ADR 0098](../adr/0098-kv-offload-capability-of-an-image.md)）。
 `vllm/native` 在 `ImageMemoryVendors` 中列出昇腾。系统镜像的引擎和框架必须匹配目标，且 `memory_tier` 明确为 `supported`，
-才可在非 PD 部署中单独启用 CPU 层。磁盘层、组合 connector 和自定义卸载实现不在该声明的范围内。
+才可在非 PD 部署中单独启用 CPU 层。匹配的镜像明确声明 `unsupported` 时，评估在 `kv_offloading_size` 上报告 `KV_OFFLOAD_TIER_UNSUPPORTED_BY_IMAGE`。未声明时保留厂商拒绝。磁盘层、组合 connector 和自定义卸载实现不在该声明的范围内。
 镜像目录里每个版本可以声明四个事实，来源是 `build/runner-images/matrix.yaml` 各档的 `capabilities.kv_offload`，经镜像清单写进
 `images` 表（`kv_memory_tier`、`kv_disk_tier`、`kv_needs_hma_off`、`kv_disk_min_kernel`）。只有系统镜像行带声明，每次目录同步按清单整体覆盖；
 社区与自定义镜像、目录里查不到的镜像都不声明，行为不变。

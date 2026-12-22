@@ -20,7 +20,7 @@ register(pathToFileURL(new URL("./deploySleepableCssHook.mjs", import.meta.url).
 // already left displayed values out of its requests; a draft under a manual
 // command serializes the whole form, and that is where the -1 leaked.
 
-const { act, cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
+const { act, cleanup, fireEvent, render, renderHook, screen, waitFor } = await import("@testing-library/react");
 const { MemoryRouter } = await import("react-router-dom");
 const { Form, Input, InputNumber } = await import("antd");
 const { api } = await import("../src/api.ts");
@@ -380,4 +380,127 @@ test("only untouched dictionary values are stale for another engine, and only on
   assert.deepEqual(params.takeStaleFor("", draft), [], "an engine not yet known decides nothing");
   assert.deepEqual(params.takeStaleFor("sglang", draft).sort(), ["dtype", "max_model_len"]);
   assert.deepEqual(params.takeStaleFor("sglang", draft), [], "the display is forgotten once taken");
+});
+
+// Change just the image on a draft with a user-authored context. The wire
+// dictionary is the GET /engines fixture. Marking its vLLM row image-dependent
+// simulates the registry opting this vendor in without any vendor logic here.
+for (const conditional of [false, true]) {
+  test(`image switch preserves the evaluated context (image-dependent profile: ${conditional})`, async () => {
+    const image = "registry.example/vllm:other";
+    const created: Record<string, any>[] = [];
+    const queries: string[] = [];
+    const dictionary = structuredClone(profiles);
+    if (conditional) {
+      const profile = dictionary.find(p => p.name === "vllm")!;
+      profile.image_dependent = true;
+      profile.kv_backends = [];
+      profile.param_specs = profile.param_specs!.filter(spec => !spec.key.startsWith("kv_offload") &&
+        spec.key !== "kv_disk_offload" && spec.depends_on !== "kv_disk_offload");
+      profile.quick_form_keys = profile.quick_form_keys!.filter(key => profile.param_specs!.some(spec => spec.key === key));
+    }
+    const lookup = Promise.withResolvers<void>();
+    const preview = Promise.withResolvers<void>();
+    stub("engines", async (_vendor: string, ref?: string) => {
+      if (ref) queries.push(ref);
+      const result = structuredClone(dictionary);
+      if (ref === image) {
+        if (queries.filter(item => item === image).length === 1) await lookup.promise;
+        const target = result.find(p => p.name === "vllm")!;
+        const memory = profileOf("vllm").param_specs!.find(spec => spec.key === "kv_offloading_size")!;
+        target.param_specs!.push(memory);
+        target.quick_form_keys!.push(memory.key);
+      }
+      return list(result);
+    });
+    stub("evaluate", async (payload: Record<string, unknown>) => {
+      const request = structuredClone(payload) as Record<string, any>;
+      requests.push(request);
+      if (request.image === image && changed().length > 1) await preview.promise;
+      const result = answer(request);
+      return { ...result, acquisition: { image: { image: result.image, cached: true } },
+        plan: { ok: true, message: { code: "selected" }, plan: { gpus: [0], tp: 1, per_gpu_bytes: 1, score: 1, reasons: [] }, explain: {} },
+        yield_policy_eligible: { ok: false, reason: "SLEEP_NOT_ENABLED" } };
+    });
+    stub("createDeployment", async (body: Record<string, unknown>) => {
+      created.push(structuredClone(body));
+      return { id: 99 };
+    });
+    const changed = () => requests.filter(item => item.image === image);
+    const submit = () => screen.getByRole("button", { name: locale.deploy.page.deploy }) as HTMLButtonElement;
+    await openOnVLLM();
+    fireEvent.change(screen.getByPlaceholderText("my-qwen"), { target: { value: "example-model" } });
+    fireEvent.change(contextInput(), { target: { value: "8192" } });
+    fireEvent.blur(contextInput());
+    await waitFor(() => assert.equal(requests.at(-1)?.quick_params?.max_model_len, 8192));
+    await waitFor(() => assert.equal(submit().disabled, false));
+    const picker = screen.getByRole("combobox", { name: deployLocale.workbench.acquisition.imageOptions });
+    fireEvent.change(picker, { target: { value: image } });
+    await waitFor(() => assert.equal(changed().length, 1));
+    if (conditional) {
+      await waitFor(() => assert.equal(queries.includes(image), true));
+      assert.equal(submit().disabled, true, "waiting for the new dictionary");
+      fireEvent.click(submit());
+      assert.equal(created.length, 0);
+      lookup.reject(new Error("Image dictionary unavailable"));
+      await waitFor(() => assert.equal(screen.queryAllByText("Image dictionary unavailable").length > 0, true));
+      assert.equal(submit().disabled, true, "a failed lookup cannot reuse the old dictionary");
+      assert.equal(changed().length, 1);
+      // usePolling retries when the tab becomes visible.
+      Object.defineProperty(document, "hidden", { value: false, configurable: true });
+      try {
+        await act(async () => { document.dispatchEvent(new dom.window.Event("visibilitychange")); });
+      } finally {
+        Reflect.deleteProperty(document, "hidden");
+      }
+      await waitFor(() => assert.equal(changed().length, 2));
+      assert.equal(submit().disabled, true, "waiting for the new preview");
+      preview.resolve();
+    }
+    await waitFor(() => assert.equal(submit().disabled, false));
+    fireEvent.click(submit());
+    await waitFor(() => assert.equal(created.length, 1));
+    assert.equal(changed().at(-1)?.quick_params?.max_model_len, 8192);
+    assert.equal(created[0].quick_params?.max_model_len, 8192);
+    assert.equal(created[0].image, image);
+    if (!conditional) {
+      assert.equal(queries.length, 0, "independent profiles need no image query");
+      assert.equal(changed().length, 1, "one preview for the new image");
+    }
+  });
+}
+
+test("a late image lookup cannot replace the current PD or vendor profile", async () => {
+  const { default: useDeployProfiles } = await import("../src/pages/deploy/useDeployProfiles.ts");
+  const pending = Promise.withResolvers<void>();
+  const refs: string[] = [];
+  const initial = { target_vendor: "ascend", engine: "vllm", image: "registry.example/vllm:test" };
+  stub("engines", async (vendor: string, image?: string, pd?: boolean) => {
+    if (image) {
+      refs.push(image);
+      if (!pd) await pending.promise;
+    }
+    return list([{ name: "vllm", image_dependent: vendor === "ascend" && !pd,
+      quick_form_keys: vendor === "nvidia" || image && !pd ? ["kv_offloading_size"] : [] }]);
+  });
+  const { result, rerender } = renderHook(
+    ({ vendor, pd, canRead }) => useDeployProfiles(vendor, "vllm", pd, initial, canRead),
+    { initialProps: { vendor: "ascend", pd: false, canRead: false as boolean | undefined } },
+  );
+  const hasMemory = () => result.current.items?.[0]?.quick_form_keys?.includes("kv_offloading_size");
+  await waitFor(() => assert.equal(hasMemory(), false));
+  assert.equal(refs.length, 0, "no catalog query without images.read");
+  rerender({ vendor: "ascend", pd: false, canRead: undefined });
+  assert.equal(result.current.loading, true, "a pending permission check cannot settle an image-dependent draft");
+  assert.equal(hasMemory(), undefined);
+  rerender({ vendor: "ascend", pd: false, canRead: true });
+  await waitFor(() => assert.equal(refs.length, 1));
+  assert.equal(result.current.loading, true);
+  rerender({ vendor: "ascend", pd: true, canRead: true });
+  await act(async () => { pending.resolve(); });
+  await waitFor(() => assert.equal(hasMemory(), false, "PD excludes the late standalone result"));
+  assert.equal(refs.length, 1, "the PD dictionary does not depend on an image");
+  rerender({ vendor: "nvidia", pd: false, canRead: true });
+  await waitFor(() => assert.equal(hasMemory(), true));
+  assert.equal(refs.length, 1, "no image lookup for the next vendor");
 });

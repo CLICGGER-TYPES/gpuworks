@@ -104,7 +104,7 @@ func TestNativeKVOffloadImageOptInIsOnlyForStandaloneMemory(t *testing.T) {
 		{"wrong framework", func(p *Params) { p.ImageKV.Vendor = "hygon" }},
 		{"wrong engine", func(p *Params) { p.ImageKV.Engine = EngineSGLang }},
 		{"disk only", func(p *Params) { p.ImageKV.MemoryTier = "" }},
-		{"unsupported", func(p *Params) { p.ImageKV.MemoryTier = "unsupported" }},
+		{"unknown declaration", func(p *Params) { p.ImageKV.MemoryTier = "unknown" }},
 		{"prefill", func(p *Params) {
 			p.PD = &PDLaunch{Mode: "vllm-ascend-mooncake", Role: "prefill", SideChannelHost: "192.0.2.1", SideChannelPort: 30001}
 		}},
@@ -116,6 +116,16 @@ func TestNativeKVOffloadImageOptInIsOnlyForStandaloneMemory(t *testing.T) {
 			_, err := resolveKVTest(p, ValidateAssignedTarget)
 			wantCode(t, err, messages.ErrorKVOffloadBackendUnsupportedOnTarget)
 		})
+	}
+	for _, mode := range []TargetValidationMode{ValidateTargetCapabilities, ValidateAssignedTarget} {
+		p := kvTestParams(memory, "ascend")
+		p.ImageKV = declared
+		p.ImageKV.MemoryTier = "unsupported"
+		_, err := resolveKVTest(p, mode)
+		wantCode(t, err, messages.ErrorKVOffloadTierUnsupportedByImage)
+		p.ImageKV.Vendor = "hygon"
+		_, err = resolveKVTest(p, mode)
+		wantCode(t, err, messages.ErrorKVOffloadBackendUnsupportedOnTarget)
 	}
 	p := kvTestParams(memory, "ascend")
 	p.ImageKV = declared
@@ -147,6 +157,9 @@ func TestNativeKVOffloadImagePolicyFollowsTheRegistry(t *testing.T) {
 		}
 		_, err = resolveKVTest(p, ValidateAssignedTarget)
 		want := vendor == "nvidia"
+		if profile.ImageDependent != want || ProfilesDependOnImage(vendor, false) != want || ProfilesDependOnImage(vendor, true) {
+			t.Errorf("%s: image lookup must follow the native row outside PD", vendor)
+		}
 		if (err == nil) != want || slices.Contains(profile.QuickFormKeys, paramKVOffloadingSize) != want {
 			t.Errorf("%s: want memory=%v, launch=%v, keys=%v", vendor, want, err, profile.QuickFormKeys)
 		}
