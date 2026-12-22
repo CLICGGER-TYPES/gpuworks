@@ -195,9 +195,10 @@ func loadTemplateSpec(st *store.Store, dep *store.Deployment, selection deploy.C
 	in.TemplateEnv = selection.Env
 	// The snapshot records no manual command: the deployment's own command
 	// override holds the script it started on (applySpecManualCommand).
-	for _, stored := range row.Specs {
+	for i, stored := range row.Specs {
 		if stored.Name == selection.SpecName && (selection.SpecSource == "" || stored.Source == selection.SpecSource) {
 			in.SourceManualCommand = stored.ManualCommand
+			in.CatalogSpec = &template.Specs[i]
 		}
 	}
 	return nil

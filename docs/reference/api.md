@@ -1096,7 +1096,7 @@ const importBody = {
 
 ### 另存为推理模板
 
-`POST /api/v1/deployments/{id}/catalog-template` 请求体可省略，或为 `{"include_env": ["KEY", ...]}`：部署自己的环境变量默认全部不导出（常含令牌与主机路径），只有列出的 key 写进档位。`include_env` 非空时要求调用方能编辑部署（`deployments.update`，令牌作用域允许 `PUT /api/v1/deployments/{id}`）：`read` 令牌返回 `403 PLATFORM_TOKEN_READ_ONLY`；经 AI 助手或 MCP 发出时，不论令牌作用域都返回 `403 ASSISTANT_LAUNCH_SECRETS_REFUSED`。不带 `include_env` 的导出对 `read` 令牌开放，启动参数里的密钥写成 `<redacted>`，此时 `saveable` 为 `false`。登录用户可以导出普通部署的 YAML。带附件的部署返回只读的 `yaml` 预览及 `package_base64`，导入时将后者解码成 gzip 文件。获取附件和调用 `POST /inference-templates/import` 需要 `templates.manage`。
+`POST /api/v1/deployments/{id}/catalog-template` 请求体可省略，或为 `{"include_env": ["KEY", ...]}`：部署自己的环境变量默认全部不导出（常含令牌与主机路径），只有列出的 key 写进档位。`include_env` 非空时要求调用方能编辑部署（`deployments.update`，令牌作用域允许 `PUT /api/v1/deployments/{id}`）：`read` 令牌返回 `403 PLATFORM_TOKEN_READ_ONLY`；经 AI 助手或 MCP 发出时，不论令牌作用域都返回 `403 ASSISTANT_LAUNCH_SECRETS_REFUSED`。不带 `include_env` 的导出对不能编辑部署的调用方（如 `read` 令牌）开放：启动参数里的密钥和环境变量的值写成 `<redacted>`，继承自推理模板的值只有与目录里该档位当前的值相同才保留；有内容被遮盖时 `saveable` 为 `false`。登录用户可以导出普通部署的 YAML。带附件的部署返回只读的 `yaml` 预览及 `package_base64`，导入时将后者解码成 gzip 文件。获取附件和调用 `POST /inference-templates/import` 需要 `templates.manage`。
 
 返回 200：
 
@@ -1296,16 +1296,19 @@ const importBody = {
 
 ### 启动配置里的密钥
 
-部署的环境变量、启动参数和脚本里可能有部署者写入的密钥，例如 `HF_TOKEN` 或 `--api-key` 的值。能编辑部署的调用方读到原值：角色与动作限制允许 `deployments.update`，使用平台令牌时作用域还要允许 `PUT /api/v1/deployments/{id}`（`recoverable` 与 `write`）。其他调用方，包括 `read` 令牌、AI 助手与 MCP 工具（不论令牌作用域），读到的密钥是 `<redacted>`，键名、参数名与其余内容不变：
+部署的环境变量、启动参数和脚本里可能有部署者写入的密钥，例如 `HF_TOKEN` 或 `--api-key` 的值。能编辑部署的调用方读到原值：角色与动作限制允许 `deployments.update`，使用平台令牌时作用域还要允许 `PUT /api/v1/deployments/{id}`（`recoverable` 与 `write`）。其他调用方，包括 `read` 令牌、AI 助手与 MCP 工具（不论令牌作用域），读到的每个环境变量值和密钥都是 `<redacted>`，变量名、参数名与其余内容不变：
 
 - 实例（`GET /instances`、`GET /instances/{uuid}` 和部署对象的 `instances`）：`env`、`argv`、`entrypoint`、`pre_start_argv`、`pre_start_script`、`docker_args`、`model_mount_path`、`mounts`。
 - 部署对象：`extra_args`、`quick_params`、`catalog_selection_snapshot`。
+- 启动事实（`GET /instances/{uuid}/launch-facts`）：`intent`、`resolved` 与 `runtime_observation` 各层的环境变量、命令、脚本与 `docker_args`。密钥在这里对所有人都遮盖；不能编辑的调用方另外读不到任何环境变量值。
 - 评测运行的 `target_snapshot`，以及评测报告里的启动命令。
-- 编辑计划的 `changes[]`：`extra_args` 与 `quick_params.*` 的旧值或新值含密钥时，以及所有 `container_overrides.*`，`masked` 为 `true`，`from` 与 `to` 为空字符串。
+- 编辑计划的 `changes[]`：`extra_args` 与 `quick_params.*` 的旧值或新值含密钥或环境变量值时，以及所有 `container_overrides.*`，`masked` 为 `true`，`from` 与 `to` 为空字符串。
 
-密钥按变量名、参数名（如以 `_TOKEN`、`_PASSWORD`、`_SECRET`、`_API_KEY` 结尾）和常见令牌的格式识别；名字看不出是密钥的变量按原值返回。脚本里给这类变量赋值时，整段脚本写成 `<redacted>`。
+环境变量的值不论名字与内容一律遮盖，只有空值保持为空。写在别处的值同样遮盖：`docker_args` 里的 `-e NAME=value`、`--env NAME=value`、`--env=NAME=value`、`-eNAME=value`，以及命令和脚本里给部署自己的环境变量的赋值（`export NAME=value`、`NAME=value cmd`），返回 `NAME=<redacted>`。脚本以其他方式提到这个变量（`$NAME`、`${NAME}` 引用除外），或看不出值在哪里结束时，整段脚本写成 `<redacted>`。命令和脚本给不属于该部署的变量赋值时，只按下面的密钥规则处理。
 
-诊断信息收集里的部署与实例记录对所有人都按同样的规则遮盖；之前的版本留下的收集可能仍有原值，所以下载要求令牌作用域达到 `recoverable`。
+其他密钥按参数名、变量名（如以 `_TOKEN`、`_PASSWORD`、`_SECRET`、`_API_KEY` 结尾）和常见令牌的格式识别。脚本里给这样命名的变量赋值时，整段脚本写成 `<redacted>`。
+
+诊断信息收集里的部署与实例记录对所有人都按这条密钥规则遮盖，名字看不出是密钥的环境变量保留原值；之前的版本留下的收集可能仍有原值，所以下载要求令牌作用域达到 `recoverable`。
 
 实例日志（`GET /instances/{uuid}/logs`、`GET /logs/search`、`GET /logs/context`）不遮盖：引擎启动时可能打印自己的参数，其中的密钥对能读日志的调用方可见，包括 `read` 令牌。
 

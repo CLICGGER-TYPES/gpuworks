@@ -76,7 +76,7 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 	if !a.readsLaunchSecrets(r) {
 		// A read token reaches the dry run, and a refused base_revision
 		// tells it the current one: the plan shows it no stored secret.
-		maskChanges(changes)
+		maskChanges(changes, deploymentEnvHider(dep, next))
 	}
 	plan, err := a.deploymentEditPlan(tenant, dep, next, changes, draft.Revision)
 	if err != nil {

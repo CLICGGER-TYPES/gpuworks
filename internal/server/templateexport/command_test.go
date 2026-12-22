@@ -185,13 +185,49 @@ func TestBuildKeepsAPrefixedCredentialFlagForACallerWhoMayReadIt(t *testing.T) {
 		}
 		want := editorScript + flag
 		if redact {
-			want = editorScript + " --hf-token " + deploy.RedactedValue
+			// The value of the deployment's own variable is hidden as well.
+			want = strings.Replace(editorScript, "'DEBUG'", deploy.RedactedValue, 1) + " --hf-token " + deploy.RedactedValue
 		}
 		if got := out.Model.Specs[0].ManualCommand; got != want {
 			t.Errorf("redact %v: manual_command = %q, want %q", redact, got, want)
 		}
 		if out.Saveable == redact || hasNote(out.Notes, NoteCommandRedacted) != redact {
 			t.Errorf("redact %v: saveable %v notes %+v", redact, out.Saveable, out.Notes)
+		}
+	}
+}
+
+// A caller who may not edit the deployment gets an environment value only when
+// the catalog's own spec says the same; any other is hidden, whatever its
+// name, and the export is then not saveable. An editor's export is as before.
+//
+//	go test ./internal/server/templateexport -run '^TestBuildHidesEnvValuesTheCatalogDoesNotShow$' -count=1
+func TestBuildHidesEnvValuesTheCatalogDoesNotShow(t *testing.T) {
+	stored := map[string]string{"PUBLIC": "readable", "MY_CRED": "s3cret", "EMPTY": ""}
+	for _, tc := range []struct {
+		name     string
+		redact   bool
+		catalog  *inferencecatalog.InferenceSpec
+		want     map[string]string
+		saveable bool
+	}{
+		{"an editor", false, nil, stored, true},
+		{"the catalog says the same", true, &inferencecatalog.InferenceSpec{Env: stored}, stored, true},
+		{"the catalog says another value", true, &inferencecatalog.InferenceSpec{Env: map[string]string{"PUBLIC": "readable", "MY_CRED": "new"}},
+			map[string]string{"PUBLIC": "readable", "MY_CRED": deploy.RedactedValue, "EMPTY": ""}, false},
+		{"the template is gone", true, nil, map[string]string{"PUBLIC": deploy.RedactedValue, "MY_CRED": deploy.RedactedValue, "EMPTY": ""}, false},
+	} {
+		in := customInput()
+		in.TemplateEnv, in.CatalogSpec, in.RedactSecrets = stored, tc.catalog, tc.redact
+		out, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := out.Model.Specs[0].Env; !reflect.DeepEqual(got, tc.want) || out.Saveable != tc.saveable {
+			t.Errorf("%s: env = %v saveable %v, want %v %v", tc.name, got, out.Saveable, tc.want, tc.saveable)
+		}
+		if shown := strings.Contains(out.YAML+out.Evidence, "s3cret"); shown != (tc.want["MY_CRED"] == "s3cret") {
+			t.Errorf("%s: the value is in the document = %v\n%s", tc.name, shown, out.YAML)
 		}
 	}
 }

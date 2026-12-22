@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -17,9 +18,10 @@ import (
 // A deployment's launch configuration holds what its deployer typed: a
 // registry token in its environment, an engine key after --api-key. Who may
 // edit the deployment reads it as it is stored, because the edit sends it
-// back; every other caller reads it with the secrets masked (deploy.Redact*)
-// and is refused the answers that exist to carry it, the draft and an export
-// of named environment values (ADR 0133, 2026-12-22 supplement).
+// back; every other caller reads it with every environment value hidden
+// (deploy.EnvHider) and the other secrets masked (deploy.Redact*), and is
+// refused the answers that exist to carry it, the draft and an export of named
+// environment values (ADR 0133, 2026-12-22 supplement).
 
 // launchSecretsEffect is what a token's scope has to reach to read launch
 // secrets: the effect of the edit itself, PUT /deployments/{id}.
@@ -74,25 +76,62 @@ func (a *apiHandlers) requireLaunchSecrets(w http.ResponseWriter, r *http.Reques
 func (a *apiHandlers) deploymentAnswer(r *http.Request, d *store.Deployment) dto.Deployment {
 	out := a.deploymentDTO(d, true)
 	if !a.readsLaunchSecrets(r) {
-		maskDeployment(&out)
+		maskDeployment(&out, d)
 	}
 	return out
 }
 
-// maskDeployment masks the launch secrets of a deployment and its instances.
-// It changes the DTO in place: the mapper decoded every value it holds from
-// the row's text, so nothing else reads them.
-func maskDeployment(d *dto.Deployment) {
-	d.ExtraArgs = deploy.RedactLaunchArgsText(d.ExtraArgs)
-	d.QuickParams = deploy.RedactLaunchValues(d.QuickParams)
+// deploymentEnvHider knows the environment variables of the stored
+// deployments: their own, their template's and those docker args state.
+func deploymentEnvHider(rows ...*store.Deployment) *deploy.EnvHider {
+	hider := deploy.NewEnvHider()
+	for _, row := range rows {
+		// Only the names are read, so a row that cannot be typed keeps them.
+		for _, text := range []string{row.ContainerOverrides, row.CatalogSelectionSnapshot} {
+			var layer struct {
+				Env        map[string]any `json:"env"`
+				DockerArgs []string       `json:"docker_args"`
+			}
+			_ = json.Unmarshal([]byte(text), &layer)
+			hider.AddNames(maps.Keys(layer.Env))
+			hider.AddDockerArgs(layer.DockerArgs)
+		}
+		var env map[string]any
+		_ = json.Unmarshal([]byte(row.Env), &env)
+		hider.AddNames(maps.Keys(env))
+	}
+	return hider
+}
+
+// maskDeployment masks the launch secrets of a deployment and its instances,
+// row being the deployment as stored. It changes the DTO in place: the mapper
+// decoded every value it holds from the row's text, so nothing else reads them.
+func maskDeployment(d *dto.Deployment, row *store.Deployment) {
+	hider := deploymentEnvHider(row)
+	for i := range d.Instances {
+		addInstanceEnv(hider, &d.Instances[i])
+	}
+	d.ExtraArgs = deploy.RedactLaunchArgsText(hider.ArgsText(d.ExtraArgs))
+	if d.QuickParams != nil {
+		hidden, _ := hider.Value("quick_params", d.QuickParams).(map[string]any)
+		d.QuickParams = deploy.RedactLaunchValues(hidden)
+	}
 	if snapshot, ok := d.CatalogSelectionSnapshot.(map[string]any); ok {
 		for _, key := range []string{"extra_args", "entrypoint", "pre_start_argv", "docker_args", "env", "pre_start_script"} {
 			if value, stated := snapshot[key]; stated {
-				snapshot[key] = maskDecoded(value)
+				snapshot[key] = maskDecoded(hider.Value(key, value))
 			}
 		}
 	}
-	maskInstances(d.Instances)
+	for i := range d.Instances {
+		maskInstance(&d.Instances[i], hider)
+	}
+}
+
+// addInstanceEnv makes the variables in was launched with known to hider.
+func addInstanceEnv(hider *deploy.EnvHider, in *dto.Instance) {
+	hider.AddNames(maps.Keys(in.Env))
+	hider.AddDockerArgs(in.DockerArgs)
 }
 
 // maskDecoded masks a decoded JSON value of a launch: a list of words as an
@@ -116,38 +155,47 @@ func maskDecoded(value any) any {
 // maskInstances masks the launch secrets of instances, in place.
 func maskInstances(items []dto.Instance) {
 	for i := range items {
-		in := &items[i]
-		in.Env = deploy.RedactLaunchEnv(in.Env)
-		in.Entrypoint = deploy.RedactLaunchArgv(in.Entrypoint)
-		in.Argv = deploy.RedactLaunchArgv(in.Argv)
-		in.PreStartArgv = deploy.RedactLaunchArgv(in.PreStartArgv)
-		in.PreStartScript = deploy.RedactLaunchText(in.PreStartScript)
-		in.DockerArgs = deploy.RedactLaunchArgv(in.DockerArgs)
-		in.ModelMount = deploy.RedactLaunchText(in.ModelMount)
-		for j := range in.Mounts {
-			mount := &in.Mounts[j]
-			mount.Source = deploy.RedactLaunchText(mount.Source)
-			mount.Volume = deploy.RedactLaunchText(mount.Volume)
-			mount.Target = deploy.RedactLaunchText(mount.Target)
-		}
+		hider := deploy.NewEnvHider()
+		addInstanceEnv(hider, &items[i])
+		maskInstance(&items[i], hider)
+	}
+}
+
+func maskInstance(in *dto.Instance, hider *deploy.EnvHider) {
+	in.Env = deploy.RedactLaunchEnv(deploy.HideEnv(in.Env))
+	in.Entrypoint = deploy.RedactLaunchArgv(hider.Argv(in.Entrypoint))
+	in.Argv = deploy.RedactLaunchArgv(hider.Argv(in.Argv))
+	in.PreStartArgv = deploy.RedactLaunchArgv(hider.Argv(in.PreStartArgv))
+	in.PreStartScript = deploy.RedactLaunchText(hider.Script(in.PreStartScript))
+	in.DockerArgs = deploy.RedactLaunchArgv(hider.DockerArgs(in.DockerArgs))
+	in.ModelMount = deploy.RedactLaunchText(in.ModelMount)
+	for j := range in.Mounts {
+		mount := &in.Mounts[j]
+		mount.Source = deploy.RedactLaunchText(mount.Source)
+		mount.Volume = deploy.RedactLaunchText(mount.Volume)
+		mount.Target = deploy.RedactLaunchText(mount.Target)
 	}
 }
 
 // maskChanges hides, in an edit's plan, the values of the launch fields that
-// hold a secret, the way an environment variable's are hidden for everyone:
-// masked, with no value on either side. A container override (a command, an
+// hold a secret or an environment value, the way an environment variable's are
+// hidden for everyone: masked, with no value on either side. A container override (a command, an
 // entrypoint, docker arguments) is hidden whatever it holds.
-func maskChanges(changes []dto.DeploymentChange) {
+func maskChanges(changes []dto.DeploymentChange, hider *deploy.EnvHider) {
+	argsHidden := func(text string) bool { return deploy.RedactLaunchArgsText(hider.ArgsText(text)) != text }
+	paramHidden := func(key, text string) bool {
+		hidden := hider.Value("quick_params", map[string]any{key: text})
+		return !reflect.DeepEqual(hidden, map[string]any{key: text}) || deploy.RedactLaunchEnv(map[string]string{key: text})[key] != text
+	}
 	for i := range changes {
 		c := &changes[i]
 		hidden := false
 		switch {
 		case c.Field == "extra_args":
-			hidden = deploy.RedactLaunchArgsText(c.From) != c.From || deploy.RedactLaunchArgsText(c.To) != c.To
+			hidden = argsHidden(c.From) || argsHidden(c.To)
 		case strings.HasPrefix(c.Field, "quick_params."):
 			key := strings.TrimPrefix(c.Field, "quick_params.")
-			hidden = deploy.RedactLaunchEnv(map[string]string{key: c.From})[key] != c.From ||
-				deploy.RedactLaunchEnv(map[string]string{key: c.To})[key] != c.To
+			hidden = key == "env" || paramHidden(key, c.From) || paramHidden(key, c.To)
 		case strings.HasPrefix(c.Field, "container_overrides."):
 			hidden = true
 		}
@@ -174,14 +222,22 @@ func (a *apiHandlers) benchmarkAnswer(r *http.Request, run benchmarkDTO) benchma
 	return a.benchmarkAnswers(r, []benchmarkDTO{run})[0]
 }
 
-// maskTargetSnapshot masks the launch secrets of a benchexec.Snapshot. One
-// that holds none keeps its bytes, and so does text that is not JSON, which
-// no answer can encode.
+// maskTargetSnapshot masks the launch secrets of a benchexec.Snapshot, whose
+// env names the variables of the launch it recorded. One that holds none keeps
+// its bytes, and so does text that is not JSON, which no answer can encode.
 func maskTargetSnapshot(raw json.RawMessage) json.RawMessage {
 	var document map[string]json.RawMessage
 	if len(raw) == 0 || json.Unmarshal(raw, &document) != nil {
 		return raw
 	}
+	var known struct {
+		Env        map[string]any `json:"env"`
+		DockerArgs []string       `json:"docker_args"`
+	}
+	_ = json.Unmarshal(raw, &known)
+	hider := deploy.NewEnvHider()
+	hider.AddNames(maps.Keys(known.Env))
+	hider.AddDockerArgs(known.DockerArgs)
 	changed := false
 	for _, key := range []string{"entrypoint", "argv", "docker_args"} {
 		value, stated := document[key]
@@ -194,7 +250,11 @@ func maskTargetSnapshot(raw json.RawMessage) json.RawMessage {
 			changed = true
 			continue
 		}
-		masked := deploy.RedactLaunchArgv(words)
+		hide := hider.Argv
+		if key == "docker_args" {
+			hide = hider.DockerArgs
+		}
+		masked := deploy.RedactLaunchArgv(hide(words))
 		if slices.Equal(masked, words) {
 			continue
 		}
@@ -205,7 +265,7 @@ func maskTargetSnapshot(raw json.RawMessage) json.RawMessage {
 		if json.Unmarshal(value, &env) != nil {
 			delete(document, "env")
 			changed = true
-		} else if masked := deploy.RedactLaunchEnv(env); !maps.Equal(masked, env) {
+		} else if masked := deploy.RedactLaunchEnv(deploy.HideEnv(env)); !maps.Equal(masked, env) {
 			document["env"], changed = json.RawMessage(jsonStr(masked)), true
 		}
 	}

@@ -1094,7 +1094,7 @@ Missing or unavailable information remains unknown and is not replaced with info
 
 ### Save as an Inference Template
 
-The body of `POST /api/v1/deployments/{id}/catalog-template` may be omitted, or be `{"include_env": ["KEY", ...]}`: none of the deployment's own environment variables are exported by default (they often hold tokens and host paths); only the listed keys go into the spec. A non-empty `include_env` requires a caller who may edit the deployment (`deployments.update`, and a token scope that allows `PUT /api/v1/deployments/{id}`): a `read` token is answered `403 PLATFORM_TOKEN_READ_ONLY`, and a request made through the AI assistant or MCP `403 ASSISTANT_LAUNCH_SECRETS_REFUSED` whatever the token's scope. An export without `include_env` is open to a `read` token; secrets in the launch arguments are then written as `<redacted>` and `saveable` is `false`. Signed-in users can export ordinary YAML. Deployments with assets return a read-only `yaml` preview and `package_base64`. Decode the latter into a gzip file before importing. Accessing packaged assets and calling `POST /inference-templates/import` require `templates.manage`.
+The body of `POST /api/v1/deployments/{id}/catalog-template` may be omitted, or be `{"include_env": ["KEY", ...]}`: none of the deployment's own environment variables are exported by default (they often hold tokens and host paths); only the listed keys go into the spec. A non-empty `include_env` requires a caller who may edit the deployment (`deployments.update`, and a token scope that allows `PUT /api/v1/deployments/{id}`): a `read` token is answered `403 PLATFORM_TOKEN_READ_ONLY`, and a request made through the AI assistant or MCP `403 ASSISTANT_LAUNCH_SECRETS_REFUSED` whatever the token's scope. An export without `include_env` is open to a caller who may not edit the deployment, such as a `read` token: secrets in the launch arguments and environment values are written as `<redacted>`, a value inherited from the inference template is kept only when the catalog's spec has the same value now, and `saveable` is `false` when anything was masked. Signed-in users can export ordinary YAML. Deployments with assets return a read-only `yaml` preview and `package_base64`. Decode the latter into a gzip file before importing. Accessing packaged assets and calling `POST /inference-templates/import` require `templates.manage`.
 
 It returns 200:
 
@@ -1283,16 +1283,19 @@ This endpoint does not simulate placement. Whether nodes that "appear to have fr
 
 ### Secrets in the Launch Configuration
 
-A deployment's environment, launch arguments and scripts may hold secrets its deployer typed, such as `HF_TOKEN` or the value of `--api-key`. A caller who may edit the deployment reads them as stored: the role and the action restrictions allow `deployments.update`, and a platform token's scope also allows `PUT /api/v1/deployments/{id}` (`recoverable` and `write`). Every other caller, including a `read` token, the AI assistant and MCP tools (whatever the token's scope), reads each secret as `<redacted>`; variable names, flag names and everything else are unchanged:
+A deployment's environment, launch arguments and scripts may hold secrets its deployer typed, such as `HF_TOKEN` or the value of `--api-key`. A caller who may edit the deployment reads them as stored: the role and the action restrictions allow `deployments.update`, and a platform token's scope also allows `PUT /api/v1/deployments/{id}` (`recoverable` and `write`). Every other caller, including a `read` token, the AI assistant and MCP tools (whatever the token's scope), reads every environment value and every secret as `<redacted>`; variable names, flag names and everything else are unchanged:
 
 - Instances (`GET /instances`, `GET /instances/{uuid}` and a deployment object's `instances`): `env`, `argv`, `entrypoint`, `pre_start_argv`, `pre_start_script`, `docker_args`, `model_mount_path`, `mounts`.
 - Deployment objects: `extra_args`, `quick_params`, `catalog_selection_snapshot`.
+- Launch facts (`GET /instances/{uuid}/launch-facts`): the environment, commands, scripts and `docker_args` of every layer (`intent`, `resolved` and `runtime_observation`). Secrets are masked here for everyone; a caller who may not edit reads no environment value either.
 - A benchmark run's `target_snapshot`, and the launch command in its report.
-- An edit plan's `changes[]`: `extra_args` and `quick_params.*` when the old or the new value holds a secret, and every `container_overrides.*`, have `masked` `true` and empty `from` and `to`.
+- An edit plan's `changes[]`: `extra_args` and `quick_params.*` when the old or the new value holds a secret or an environment value, and every `container_overrides.*`, have `masked` `true` and empty `from` and `to`.
 
-A secret is recognised by the name of its variable or flag (such as one ending in `_TOKEN`, `_PASSWORD`, `_SECRET` or `_API_KEY`) and by the format of common tokens; a variable whose name does not suggest a secret is returned as stored. A script that assigns such a variable is returned as `<redacted>` whole.
+The value of an environment variable is masked whatever its name or content; only an empty value stays empty. A value written elsewhere is masked too: `-e NAME=value`, `--env NAME=value`, `--env=NAME=value` and `-eNAME=value` in `docker_args`, and an assignment of one of the deployment's own variables in a command or a script (`export NAME=value`, `NAME=value cmd`), which reads `NAME=<redacted>`. A script that mentions such a variable in any other way (a `$NAME` or `${NAME}` reference aside), or in which the end of the value is not plain, is returned as `<redacted>` whole. An assignment of a variable that is not the deployment's own is subject only to the secret rule below.
 
-The deployment and instance records of a diagnostics collection are masked by the same rules for everyone. A collection kept from an earlier version may still hold the stored values, so downloading one needs a token scope of at least `recoverable`.
+Other secrets are recognised by the name of the flag or variable (such as one ending in `_TOKEN`, `_PASSWORD`, `_SECRET` or `_API_KEY`) and by the format of common tokens. A script that assigns a variable so named is returned as `<redacted>` whole.
+
+The deployment and instance records of a diagnostics collection are masked by this secret rule for everyone; an environment variable whose name does not suggest a secret keeps its value there. A collection kept from an earlier version may still hold the stored values, so downloading one needs a token scope of at least `recoverable`.
 
 Instance logs (`GET /instances/{uuid}/logs`, `GET /logs/search`, `GET /logs/context`) are not masked: an engine may print its own arguments when it starts, and a secret among them is visible to every caller who may read logs, a `read` token included.
 
@@ -3475,7 +3478,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: d3b08bc571128f2186607d4b3d3ee1c13c71a0e957d15f1c2a4c5b8ccd797708 ## Deployments / Instances (Deployments and Instances) -->
 
-<!-- translation-source-sha256: 53dfdc721ffd3b862d084a90e671e0bb7fd8c7dfa52780fd69519c38fcdc2186 ### Save as an Inference Template -->
+<!-- translation-source-sha256: 8c9d67b9bed6a789fa76224be789ab687443d773f8887303d88f0fe2332c6a3c ### Save as an Inference Template -->
 
 <!-- translation-source-sha256: cf44b0c7d1806c14036ee867b2e88ecc1a344af016a91a106376982380ae0086 ### Deployment List Filters and Response Fields -->
 
@@ -3485,7 +3488,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: df36dcd2a36134ffcf559784263272ca22672ba639f387be636a64fd8aaff8bf ### Query the Candidate Pool -->
 
-<!-- translation-source-sha256: 879ff370c983085d52a43bc5ae96cffcced4f3d562a24d1d99e7973868e0744e ### Secrets in the Launch Configuration -->
+<!-- translation-source-sha256: 1df4509538350145f3479b1a6055ed554085fcb5a72ece0cee7025a6022e35bf ### Secrets in the Launch Configuration -->
 
 <!-- translation-source-sha256: dfce7ace9b6e0eb7b013eff34c537a5813d0ab9ffea4f368480d8b027fa7ebef ### Edit a Deployment -->
 

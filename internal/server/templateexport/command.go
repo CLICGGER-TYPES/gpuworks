@@ -154,14 +154,60 @@ func redactCommand(spec *inferencecatalog.InferenceSpec, redactSecrets bool) boo
 	return changed
 }
 
-// redactLaunch redacts the secrets of the spec's args, env and pre-start steps
-// as redactCommand does the command's, and reports whether there were any.
+// hideEnvValues hides every value of the deployment's environment the spec
+// carries, in its env and wherever its commands and docker args state one, and
+// reports whether there were any. What the catalog's own spec says in the same
+// words stays: the caller reads it there.
+func hideEnvValues(spec *inferencecatalog.InferenceSpec, in Input) bool {
+	catalog := in.CatalogSpec
+	if catalog == nil {
+		catalog = &inferencecatalog.InferenceSpec{}
+	}
+	hider := deploy.NewEnvHider(in.PlatformEnv, in.TemplateEnv, in.UserEnv, spec.Env)
+	hider.AddDockerArgs(spec.DockerArgs)
+	env := deploy.HideEnv(spec.Env)
+	for name, value := range spec.Env {
+		if readable, stated := catalog.Env[name]; stated && readable == value {
+			env[name] = value
+		}
+	}
+	changed := !maps.Equal(env, spec.Env)
+	spec.Env = env
+	for _, list := range []struct {
+		words   *[]string
+		catalog []string
+		hide    func([]string) []string
+	}{
+		{&spec.Args, catalog.Args, hider.Argv},
+		{&spec.Entrypoint, catalog.Entrypoint, hider.Argv},
+		{&spec.PreStartArgv, catalog.PreStartArgv, hider.Argv},
+		{&spec.DockerArgs, catalog.DockerArgs, hider.DockerArgs},
+	} {
+		if hidden := list.hide(*list.words); !slices.Equal(*list.words, list.catalog) && !slices.Equal(hidden, *list.words) {
+			*list.words, changed = hidden, true
+		}
+	}
+	for _, text := range []struct {
+		script  *string
+		catalog string
+	}{{&spec.PreStartScript, catalog.PreStartScript}, {&spec.ManualCommand, strings.TrimSpace(catalog.ManualCommand)}} {
+		if hidden := hider.Script(*text.script); *text.script != text.catalog && hidden != *text.script {
+			*text.script, changed = hidden, true
+		}
+	}
+	return changed
+}
+
+// redactLaunch redacts the secrets of the spec's args, docker args, env and
+// pre-start steps as redactCommand does the command's, and reports whether
+// there were any.
 func redactLaunch(spec *inferencecatalog.InferenceSpec) bool {
 	args, preStart := deploy.RedactLaunchArgv(spec.Args), deploy.RedactLaunchArgv(spec.PreStartArgv)
 	env, script := deploy.RedactLaunchEnv(spec.Env), deploy.RedactLaunchText(spec.PreStartScript)
-	changed := !slices.Equal(args, spec.Args) || !slices.Equal(preStart, spec.PreStartArgv) ||
+	dockerArgs := deploy.RedactLaunchArgv(spec.DockerArgs)
+	changed := !slices.Equal(args, spec.Args) || !slices.Equal(dockerArgs, spec.DockerArgs) || !slices.Equal(preStart, spec.PreStartArgv) ||
 		!maps.Equal(env, spec.Env) || script != spec.PreStartScript
-	spec.Args, spec.PreStartArgv, spec.Env, spec.PreStartScript = args, preStart, env, script
+	spec.Args, spec.PreStartArgv, spec.Env, spec.PreStartScript, spec.DockerArgs = args, preStart, env, script, dockerArgs
 	return changed
 }
 

@@ -42,6 +42,14 @@ func TestInstanceLaunchCommandRedactsSecrets(t *testing.T) {
 	}
 }
 
+// Nor does it carry a value of the deployment's environment, whatever its name.
+func TestInstanceLaunchCommandHidesEnvironmentValues(t *testing.T) {
+	command, _ := instanceLaunchCommand(store.Instance{DesiredStateJSON: `{"launch":{"entrypoint":["env","MY_CRED=canary"],"argv":["vllm","serve"],"env":{"MY_CRED":"canary"}}}`})
+	if want := []string{"env", "MY_CRED=" + deploy.RedactedValue, "vllm", "serve"}; !reflect.DeepEqual(command, want) {
+		t.Fatalf("command = %q, want %q", command, want)
+	}
+}
+
 // A desired state that cannot be parsed degrades to no command rather than to
 // invented context.
 func TestInstanceLaunchCommandUnreadableSnapshotYieldsNoCommand(t *testing.T) {

@@ -53,17 +53,14 @@ func (a *aiService) GPUTopology(nodeUUID string) (any, error) {
 // instanceLaunchCommand reads the entrypoint and argv the instance was created
 // with out of its desired state snapshot. A snapshot that cannot be parsed
 // yields an empty command: the helper degrades to less context, never to
-// invented context. The command goes to a model, so its secrets are redacted,
-// as in every answer the assistant reads.
+// invented context. The command goes to a model, so it holds no secret and no
+// environment value, as in every answer the assistant reads.
 func instanceLaunchCommand(in store.Instance) ([]string, string) {
-	if in.DesiredStateJSON == "" {
-		return nil, ""
-	}
 	var spec proto.InstanceDesiredState
 	if err := json.Unmarshal([]byte(in.DesiredStateJSON), &spec); err != nil {
 		return nil, ""
 	}
-	command := deploy.RedactLaunchArgv(append(append([]string{}, spec.Entrypoint...), spec.Argv...))
+	command := deploy.HiddenLaunchCommand(spec.ResolvedLaunch)
 	if len(command) == 0 {
 		return nil, spec.CommandMode
 	}

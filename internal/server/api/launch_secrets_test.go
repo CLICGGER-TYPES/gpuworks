@@ -20,19 +20,23 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/aihelper"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/diagnostics"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // The secrets a deployer puts into a deployment: a variable of its
-// environment and the engine's key among its arguments.
+// environment, one whose name does not suggest a secret (MY_CRED), and the
+// engine's key among its arguments.
 const (
 	launchEnvCanary = "canary-launch-env-5f1c"
 	launchKeyCanary = "canary-launch-key-8a2e"
+
+	launchPlainCanary = "canary-launch-plain-3b70"
 )
 
-// launchWorld is a deployment that holds the two canaries wherever a
+// launchWorld is a deployment that holds the canaries wherever a
 // deployment can: its row, its instance's launch, a benchmark run's record
 // of that launch.
 type launchWorld struct {
@@ -61,8 +65,8 @@ func addLaunchSecrets(t *testing.T, rig *tokenRig) launchWorld {
 	must(err)
 	rec := rig.do(rig.session, http.MethodPost, "/api/v1/deployments", fmt.Sprintf(
 		`{"name":"launch","model_id":%d,"engine":"vllm","image":"example/vllm:test","node_uuid":"launch-node","replicas":1,"quick_params":{},`+
-			`"extra_args":"--custom-flag x --api-key %s","container_overrides":{"env":{"HF_TOKEN":"%s","LOG_LEVEL":"debug"}}}`,
-		model.ID, launchKeyCanary, launchEnvCanary))
+			`"extra_args":"--custom-flag x --api-key %s","container_overrides":{"env":{"HF_TOKEN":"%s","MY_CRED":"%s","LOG_LEVEL":"debug"}}}`,
+		model.ID, launchKeyCanary, launchEnvCanary, launchPlainCanary))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d %s", rec.Code, rec.Body)
 	}
@@ -71,13 +75,15 @@ func addLaunchSecrets(t *testing.T, rig *tokenRig) launchWorld {
 	w := launchWorld{deployment: dep.ID, instance: "launch-instance"}
 	_, err = rig.st.CreateInstance(&store.Instance{UUID: w.instance, DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning,
 		Image: "example/vllm:test", GPUIndexes: "[0]", Ports: "[8000]", DesiredStateJSON: fmt.Sprintf(
-			`{"launch":{"command_mode":"engine","entrypoint":["vllm"],"argv":["serve","/model","--api-key","%s"],"env":{"HF_TOKEN":"%s","LOG_LEVEL":"debug"},`+
-				`"pre_start_argv":["prepare","--hf-token=%s"],"pre_start_script":"export HF_TOKEN=%s","docker_args":["--env","HF_TOKEN=%s"]}}`,
-			launchKeyCanary, launchEnvCanary, launchEnvCanary, launchEnvCanary, launchEnvCanary)})
+			`{"uuid":"launch-instance","image":"example/vllm:test","launch":{"command_mode":"engine","entrypoint":["vllm"],"argv":["serve","/model","--api-key","%s"],"env":{"HF_TOKEN":"%s","MY_CRED":"%s","LOG_LEVEL":"debug"},`+
+				`"pre_start_argv":["prepare","--hf-token=%s"],"pre_start_script":"export HF_TOKEN=%s","docker_args":["--env","HF_TOKEN=%s","-e","MY_CRED=%s"]}}`,
+			launchKeyCanary, launchEnvCanary, launchPlainCanary, launchEnvCanary, launchEnvCanary, launchEnvCanary, launchPlainCanary),
+		RuntimeObservation: fmt.Sprintf(`{"container":{"status":"observed","env":{"MY_CRED":"%[1]s"},"args":["--env=MY_CRED=%[1]s"]},"image":{"status":"observed","env":{"MY_CRED":"%[1]s"}},`+
+			`"process":{"status":"observed","argv":["sh","-c","MY_CRED=%[1]s serve"],"env":{"MY_CRED":"%[1]s"}}}`, launchPlainCanary)})
 	must(err)
 	run, err := rig.st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{
 		Name: "launch run", TargetKind: "instance", DeploymentID: dep.ID, InstanceUUID: w.instance, Model: "launch", LoadOrigin: "launch-node", State: "done",
-		TargetSnapshot: fmt.Sprintf(`{"engine":"vllm","entrypoint":["vllm"],"argv":["serve","--api-key","%s"]}`, launchKeyCanary),
+		TargetSnapshot: fmt.Sprintf(`{"engine":"vllm","entrypoint":["vllm"],"argv":["serve","--api-key","%s"],"env":{"MY_CRED":"%s"}}`, launchKeyCanary, launchPlainCanary),
 	}, store.BenchmarkConflictStart)
 	must(err)
 	w.benchmark = run.ID
@@ -113,21 +119,26 @@ func TestLaunchSecretsAreMaskedForWhoMayNotEdit(t *testing.T) {
 	// As the wire writes it: encoding/json escapes the angle brackets.
 	const masked = `\u003credacted\u003e`
 	instance := func(env, key string) []string {
-		script := "export HF_TOKEN=" + env
+		script, plain, level := "export HF_TOKEN="+env, launchPlainCanary, "debug"
 		if env == masked {
-			script = masked // a script that sets a secret is masked whole
+			plain, level = masked, masked // every value of the environment
+			script = masked               // a script that sets a secret is masked whole
 		}
 		return []string{
-			`"env":{"HF_TOKEN":"` + env + `","LOG_LEVEL":"debug"}`,
+			`"env":{"HF_TOKEN":"` + env + `","LOG_LEVEL":"` + level + `","MY_CRED":"` + plain + `"}`,
 			`"argv":["serve","/model","--api-key","` + key + `"]`,
 			`"pre_start_argv":["prepare","--hf-token=` + env + `"]`,
 			`"pre_start_script":"` + script + `"`,
-			`"docker_args":["--env","HF_TOKEN=` + env + `"]`,
+			`"docker_args":["--env","HF_TOKEN=` + env + `","-e","MY_CRED=` + plain + `"]`,
 		}
 	}
 	args := func(_, key string) []string { return []string{`"extra_args":"--custom-flag x --api-key ` + key + `"`} }
-	run := func(_, key string) []string {
-		return []string{`"argv":["serve","--api-key","` + key + `"]`}
+	run := func(env, key string) []string {
+		plain := launchPlainCanary
+		if env == masked {
+			plain = masked
+		}
+		return []string{`"argv":["serve","--api-key","` + key + `"]`, `"env":{"MY_CRED":"` + plain + `"}`}
 	}
 	for _, route := range []struct {
 		path string
@@ -156,7 +167,7 @@ func TestLaunchSecretsAreMaskedForWhoMayNotEdit(t *testing.T) {
 					t.Errorf("%s %s lacks %s\n%s", c.name, route.path, want, body)
 				}
 			}
-			if !c.edits && (strings.Contains(body, launchEnvCanary) || strings.Contains(body, launchKeyCanary)) {
+			if !c.edits && (strings.Contains(body, launchEnvCanary) || strings.Contains(body, launchKeyCanary) || strings.Contains(body, launchPlainCanary)) {
 				t.Errorf("%s %s hands out a secret\n%s", c.name, route.path, body)
 			}
 		}
@@ -315,14 +326,20 @@ func TestMaskChangesHidesOnlyWhatMayHoldASecret(t *testing.T) {
 		{Field: "quick_params.api_key", From: "", To: "k"},
 		{Field: "container_overrides.cmd_display", From: "a", To: "b"},
 		{Field: "replicas", From: "1", To: "2"},
+		{Field: "extra_args", From: "--set MY_CRED=a", To: ""},
+		{Field: "quick_params.MY_CRED", From: "", To: "a"},
+		{Field: "quick_params.env", From: "", To: `{"OTHER":"a"}`},
 	}
-	maskChanges(changes)
+	maskChanges(changes, deploy.NewEnvHider(map[string]string{"MY_CRED": "a"}))
 	want := []dto.DeploymentChange{
 		{Field: "extra_args", From: "--seed 1", To: "--seed 2"},
 		{Field: "quick_params.max_model_len", From: "1", To: "2"},
 		{Field: "quick_params.api_key", Masked: true},
 		{Field: "container_overrides.cmd_display", Masked: true},
 		{Field: "replicas", From: "1", To: "2"},
+		{Field: "extra_args", Masked: true},
+		{Field: "quick_params.MY_CRED", Masked: true},
+		{Field: "quick_params.env", Masked: true},
 	}
 	if !slices.Equal(changes, want) {
 		t.Fatalf("changes = %+v\nwant %+v", changes, want)
@@ -474,10 +491,90 @@ func TestMaskTargetSnapshot(t *testing.T) {
 		{``, ``},
 		{`{"argv": ["serve"], "later": 1}`, `{"argv": ["serve"], "later": 1}`},
 		{`{"later":1,"argv":["--api-key","a","b","--port","1"]}`, `{"argv":["--api-key","\u003credacted\u003e","\u003credacted\u003e","--port","1"],"later":1}`},
-		{`{"env":{"HF_TOKEN":"a","K":"v"}}`, `{"env":{"HF_TOKEN":"\u003credacted\u003e","K":"v"}}`},
+		{`{"env":{"HF_TOKEN":"a","K":"v"}}`, `{"env":{"HF_TOKEN":"\u003credacted\u003e","K":"\u003credacted\u003e"}}`},
+		{`{"argv":["sh","-c","K=v serve"],"docker_args":["-e","OTHER=w"],"env":{"K":"","EMPTY":""}}`,
+			`{"argv":["sh","-c","K=\u003credacted\u003e"],"docker_args":["-e","OTHER=\u003credacted\u003e"],"env":{"K":"","EMPTY":""}}`},
 	} {
 		if got := string(maskTargetSnapshot(json.RawMessage(c.in))); got != c.want {
 			t.Errorf("mask %s = %s, want %s", c.in, got, c.want)
 		}
+	}
+}
+
+// The launch facts are redacted by name for everyone. Who may not edit the
+// deployment gets no value of its environment in any layer, only the names;
+// who may edit reads what the by-name redaction leaves, as before.
+//
+//	go test ./internal/server/api -run '^TestLaunchFactsHideEveryEnvironmentValue$' -count=1
+func TestLaunchFactsHideEveryEnvironmentValue(t *testing.T) {
+	rig := newTokenRig(t)
+	t.Cleanup(func() { _ = rig.st.Close() })
+	w := addLaunchSecrets(t, rig)
+	if err := rig.st.DB().Model(&store.Deployment{}).Where("id = ?", w.deployment).Update("env", `{"MY_CRED":"`+launchPlainCanary+`","EMPTY":""}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	instance, err := rig.st.InstanceByUUID(w.instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := instance.DesiredState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := json.Marshal(deploy.RedactResolvedLaunch(stored.ResolvedLaunch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const masked = `\u003credacted\u003e`
+	for _, c := range launchCallers(rig) {
+		rec := rig.do(c.bearer, http.MethodGet, "/api/v1/instances/"+w.instance+"/launch-facts", "")
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s launch facts = %d %s", c.name, rec.Code, body)
+		}
+		plain, argv := masked, `"argv":["sh","-c","MY_CRED=`+masked+`"]`
+		if c.edits {
+			plain, argv = launchPlainCanary, `"argv":["sh","-c","MY_CRED=`+launchPlainCanary+` serve"]`
+			if !strings.Contains(body, `"resolved":{"status":"available","value":`+string(resolved)+`}`) {
+				t.Errorf("%s: the resolved layer is not the stored one redacted by name\n%s", c.name, body)
+			}
+		} else if strings.Contains(body, launchPlainCanary) || strings.Contains(body, `"debug"`) {
+			t.Errorf("%s: the launch facts hand out an environment value\n%s", c.name, body)
+		}
+		for _, want := range []string{
+			`"env":{"EMPTY":"","MY_CRED":"` + plain + `"}`,   // intent
+			`"-e","MY_CRED=` + plain + `"`,                   // resolved docker args
+			`"args":["--env=MY_CRED=` + plain + `"]`,         // container
+			`"env":{"MY_CRED":"` + plain + `"},"volumes":[]`, // image
+			argv + `,"env":{"MY_CRED":"` + plain + `"}`,      // process
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: the launch facts lack %s\n%s", c.name, want, body)
+			}
+		}
+	}
+}
+
+// A deployment's own variables are known from its row, so they are hidden in
+// its arguments and its template's snapshot even where no instance is shown.
+func TestMaskDeploymentHidesItsOwnVariablesEverywhere(t *testing.T) {
+	const snapshot = `{"env":{"FROM_TEMPLATE":"canary-1","EMPTY":""},"extra_args":["--opt","FROM_TEMPLATE=canary-2"],"docker_args":["-e","OTHER=canary-3"],` +
+		`"pre_start_script":"export MY_CRED='canary 4'\nprepare","entrypoint":["env","MY_CRED=canary 5","serve"],"spec_name":"kept"}`
+	row := &store.Deployment{ContainerOverrides: `{"env":{"MY_CRED":"canary-0"}}`, CatalogSelectionSnapshot: snapshot}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(snapshot), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	d := dto.Deployment{ExtraArgs: "--opt MY_CRED=canary-6 --seed 7", QuickParams: map[string]any{"MY_CRED": "canary-7", "max_model_len": float64(4096)}, CatalogSelectionSnapshot: decoded}
+	maskDeployment(&d, row)
+	got, err := json.Marshal(map[string]any{"args": d.ExtraArgs, "quick": d.QuickParams, "snapshot": d.CatalogSelectionSnapshot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.ReplaceAll(`{"args":"--opt MY_CRED=<> --seed 7","quick":{"MY_CRED":"<>","max_model_len":4096},"snapshot":{"docker_args":["-e","OTHER=<>"],`+
+		`"entrypoint":["env","MY_CRED=<>","serve"],"env":{"EMPTY":"","FROM_TEMPLATE":"<>"},"extra_args":["--opt","FROM_TEMPLATE=<>"],`+
+		`"pre_start_script":"export MY_CRED=<>\nprepare","spec_name":"kept"}}`, "<>", `\u003credacted\u003e`)
+	if string(got) != want {
+		t.Fatalf("masked deployment\n got %s\nwant %s", got, want)
 	}
 }

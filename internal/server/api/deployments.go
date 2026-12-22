@@ -58,7 +58,7 @@ func (a *apiHandlers) getDeployment(w http.ResponseWriter, r *http.Request) {
 	}
 	out := a.deploymentDTOWithInstances(rows, dep, true, insts)
 	if !a.readsLaunchSecrets(r) {
-		maskDeployment(&out)
+		maskDeployment(&out, dep)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

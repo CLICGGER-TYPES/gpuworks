@@ -100,11 +100,11 @@ AI 助手一直只读：模型经提问者身份读平台 API（`call_api`），
 
 决策：
 
-1. **能编辑部署的调用方读到原值，其他调用方读到遮盖后的值**：判定是动作 `deployments.update` 加令牌作用域达到 `PUT /deployments/{id}` 的等级，每个请求只判一次（`internal/server/api/launch_secrets.go`）。不用 `Claims.Offers`：`deployments.update` 登记为 `irreversible`（它还包含删除定时计划），按它判定，能提交编辑的 `recoverable` 令牌反而读不到要送回的草稿。
+1. **能编辑部署的调用方读到原值，其他调用方读到遮盖后的值**：环境变量只给名字，值一律遮盖，不看名字或内容像不像密钥（部署者给变量起的名字不可靠，如 `MY_CRED`）；写在 `docker_args`、命令与脚本里的环境变量值同样遮盖，判断不了的脚本整段遮盖（`internal/server/deploy/env_hide.go`）；启动参数等其他内容按名字与格式识别密钥。命令日志、诊断信息收集仍只按名字识别。判定是动作 `deployments.update` 加令牌作用域达到 `PUT /deployments/{id}` 的等级，每个请求只判一次（`internal/server/api/launch_secrets.go`）。不用 `Claims.Offers`：`deployments.update` 登记为 `irreversible`（它还包含删除定时计划），按它判定，能提交编辑的 `recoverable` 令牌反而读不到要送回的草稿。
 2. **编辑草稿不遮盖，直接拒绝**：`GET /deployments/{id}/draft` 在 `credentialReads` 中登记为 `recoverable`，动作改为 `deployments.update`。因此补充（2026-12-09）里「登记的两条都是 `irreversible`」不再是全部：表里的等级由拿到内容能做什么决定，草稿与送回它的编辑同级。
-3. **导出模板时点名环境变量按编辑判定**：`POST /deployments/{id}/catalog-template` 仍是 `read`，`include_env` 非空时由处理器拒绝；不点名的导出对 `read` 令牌开放，参数里的密钥遮盖，结果不可保存。
+3. **导出模板时点名环境变量按编辑判定**：`POST /deployments/{id}/catalog-template` 仍是 `read`，`include_env` 非空时由处理器拒绝；不点名的导出对 `read` 令牌开放，参数里的密钥与环境变量的值遮盖，只保留与推理模板目录中相同、调用方本来就读得到的值；有遮盖时结果不可保存。
 4. **AI 助手与 MCP 按不能编辑处理**：它们读到的内容会发给模型，与用户的角色和令牌作用域无关；点名环境变量的导出回 `ASSISTANT_LAUNCH_SECRETS_REFUSED`。
 5. **下载诊断信息收集按编辑判定**：`GET /diagnostics/bundles/{id}/download` 在 `credentialReads` 中登记为 `recoverable`。收集里的部署与实例记录写入时就遮盖密钥，但之前留下的收集没有。
 6. **日志不在此列**：引擎自己打印的内容按原样保存和返回，能读日志的调用方都看得到。
 
-验证：`TestNoGETHandsANarrowTokenACredential` 用环境变量与 `--api-key` 两个标记值询问每个 GET；`launch_secrets_test.go` 按路由核对 `read`、`recoverable`、`write` 令牌与登录会话的线上内容。
+验证：`TestNoGETHandsANarrowTokenACredential` 用环境变量（其中一个名字看不出是密钥）与 `--api-key` 的标记值询问每个 GET；`launch_secrets_test.go` 按路由核对 `read`、`recoverable`、`write` 令牌与登录会话的线上内容。

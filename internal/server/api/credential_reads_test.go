@@ -19,7 +19,7 @@ import (
 // could hand out: a node's token (the agent's identity), a Kubernetes and
 // a Slurm cluster's enrollment tokens, and two nodes' SSH password and
 // private key, and a deployment whose environment and engine arguments hold
-// a secret each. The tokens are the ones the store generated, so a response
+// secrets, one under a name that does not suggest it. The tokens are the ones the store generated, so a response
 // that carries one carries the real thing; the SSH secrets are canaries.
 type credentialWorld struct {
 	rig                          *tokenRig
@@ -256,7 +256,7 @@ func TestNoGETHandsANarrowTokenACredential(t *testing.T) {
 	w := newCredentialWorld(t)
 	tokens := map[string]string{"node token": w.nodeToken, "kube enrollment token": w.kubeToken, "slurm enrollment token": w.slurmToken}
 	ssh := map[string]string{"SSH password": w.sshPassword, "SSH private key": w.sshKey}
-	launch := map[string]string{"launch environment value": launchEnvCanary, "engine key of --api-key": launchKeyCanary}
+	launch := map[string]string{"launch environment value": launchEnvCanary, "launch environment value of an innocent name": launchPlainCanary, "engine key of --api-key": launchKeyCanary}
 	uuids := []string{w.node, w.kube, w.slurm, w.passwordNode, w.privateKeyNode, w.launch.instance}
 	ids := []string{fmt.Sprint(w.launch.deployment)}
 	if w.launch.benchmark != w.launch.deployment {
