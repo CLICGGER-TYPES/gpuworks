@@ -507,9 +507,15 @@ core-vet:
   stage: core
   # vet is a whole-tree compile of its own; the repository checks ride along so
   # core-test only runs tests, and neither job waits for the other.
+  variables:
+    # check_architecture.sh compares the budgets with the MR diff base, or with
+    # the merge base with origin/master in the other pipelines, and fails when
+    # it finds neither. The base can precede the runner's default 50-commit
+    # history, and only a full clone fetches origin/master.
+    GIT_DEPTH: "0"
   script:
     - ./scripts/check_time_policy.sh
-    - ./scripts/check_architecture.sh
+    - GPUWORKS_TEST_STRICT=1 ./scripts/check_architecture.sh
     - ./scripts/check_ci_yaml.sh
     - CGO_ENABLED=0 go run ./scripts/artifactsindex
     - make test-e2e-coverage-check

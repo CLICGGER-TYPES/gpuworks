@@ -3,9 +3,9 @@
 #   max = measured must stay <= limit (ratchet down only)
 #   min = measured must stay >= limit (ratchet up only)
 #   warn = soft budget: over the limit only warns, never fails
-#   A loosened limit (max or warn grew, min shrank) vs the origin/master
-#   baseline fails unless scripts/arch-constraints.md records it in a
-#   "- 放宽" line (format in that file's rules).
+#   A loosened limit (max or warn grew, min shrank) vs the baseline commit
+#   fails unless scripts/arch-constraints.md records it in a "- 放宽" line
+#   (format in that file's rules). A changed direction always fails.
 # Rationale, exact measurement command, exclusion list and the history of
 # every limit per key: scripts/arch-constraints.md
 pending_removal_literal	0	max
@@ -71,6 +71,7 @@ app_prod_lines	66174	max
 api_fanout	53	max
 api_opaque_response_fields	46	max
 api_deps_fields	64	max
+api_deployment_store_calls	69	max
 api_goroutines	5	max
 api_handwritten_json_decoders	4	max
 api_raw_request_body_reads	18	max

@@ -12,12 +12,14 @@ set -eu
 #   2. Budget regressions vs baseline — the ratchet in part 1 is a promise about
 #      this tree in isolation; this part makes it mechanical by diffing
 #      scripts/arch-constraints.txt against the copy at the merge base with
-#      origin/master. A "max" or "warn" key whose limit grew, or a "min" key
-#      whose limit shrank, fails unless scripts/arch-constraints.md records it
-#      in a `- 放宽` line naming a Jira ticket and the condition for bringing
-#      the limit back. New or removed keys are not a regression. When no
-#      baseline can be resolved (shallow clone, no origin remote, already on
-#      the default branch) this prints a NOTE and is skipped, never failed.
+#      the remote's master. A "max" or "warn" key whose limit grew, or a "min"
+#      key whose limit shrank, fails unless scripts/arch-constraints.md records
+#      it in a `- 放宽` line naming a Jira ticket and the condition for bringing
+#      the limit back. A key whose direction changed fails, record or not. New
+#      or removed keys are not a regression. When no baseline can be resolved
+#      (shallow clone, no remote master that shares history with HEAD) this
+#      prints a NOTE and is skipped, or fails with GPUWORKS_TEST_STRICT=1, as
+#      CI runs it. HEAD being the baseline itself passes either way.
 #      A third direction, "warn", is a soft budget: over the limit prints a
 #      WARNING and never fails.
 #      ui_bundle_gzip_kb is a warn key measured by scripts/check_ui_bundle_size.sh
@@ -550,8 +552,8 @@ measure() {
     rm -f "$di_err"
     ;;
   store_global_unique_account_keys)
-    # Text columns of the account entities that a unique key holds without
-    # the tenant, from their GORM tags and from raw DDL on their tables, read
+    # Text columns of the entities that store tenant_id (ownership_tenant)
+    # and of APIKeyDeployment that a unique key holds without the tenant, from their GORM tags and from raw DDL on their tables, read
     # from the syntax tree (ADR 0094 decision 9.2). When it refuses input it
     # cannot read, its reason goes to stderr and REFUSED fails the check.
     # Intent: scripts/arch-constraints.md.
@@ -563,7 +565,7 @@ measure() {
       sed 's/^/    /' "$uk_dir/err" >&2
       echo BROKEN
     elif ! "$uk_dir/structcount" -dir internal/server/store \
-      -type User,UserIdentity,SignInTicket,APIKey,APIKeyDeployment,ManagementSession,PlatformToken,Deployment,DeletedDeployment,Instance,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily \
+      -type "$ownership_tenant,APIKeyDeployment" \
       -measure uniquekeys \
       -exempt APIKey.Prefix,PlatformToken.Hash,ManagementSession.TokenHash,SignInTicket.TokenHash,Instance.UUID,Batch.ID,BatchFile.ID 2>"$uk_dir/err"; then
       sed 's/^/    /' "$uk_dir/err" >&2
@@ -651,6 +653,14 @@ measure() {
          inside && /^}/ {exit}
          inside && /^\t[A-Z]/ {n++}
          END {print n+0}' internal/server/api/dependencies.go
+    ;;
+  api_deployment_store_calls)
+    # Lines of the deployment handlers (internal/server/api/deployments*.go)
+    # that use the store directly (a.d.Store). The deployment use cases
+    # belong in internal/server/deployment; a handler decodes, calls and maps
+    # the answer.
+    grep -nE 'a\.d\.Store' internal/server/api/deployments*.go 2>/dev/null \
+      | grep -v '_test\.go:' | grep -c . || true
     ;;
   api_opaque_response_fields)
     CGO_ENABLED=0 go run ./scripts/apiconv -opaque 2>/dev/null || echo 999
@@ -837,7 +847,7 @@ measure() {
     # row, keeps the value in effect over a failed read and never writes a
     # default back. Counts, outside the store and that package, every raw
     # access to a settings row and every hand-written follow interval.
-    grep -rnE '\.(LookupSetting|LookupSettingRow|GetSetting|SetSetting|SetBusinessSetting|SaveSettingRow|SeedSettingRow|ReplaceSettingRow)\(|\b[A-Za-z]*[Ff]ollowEvery\b' internal/server --include='*.go' 2>/dev/null \
+    grep -rnE '\.(LookupSetting|LookupSettingContext|LookupSettingRow|GetSetting|SetSetting|SetBusinessSetting|SaveSettingRow|SeedSettingRow|ReplaceSettingRow)\(|\b[A-Za-z]*[Ff]ollowEvery\b' internal/server --include='*.go' 2>/dev/null \
       | grep -v '_test\.go:' | grep -vE '^internal/server/(store|replicated)/' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | grep -c . || true
     ;;
   member_local_reads_outside_fanout)
@@ -919,7 +929,8 @@ measure() {
     # handover amendment). Background work belongs in a leader-only worker
     # with a declared handover. context.WithoutCancel(r.Context()) under a
     # timeout the handler waits for is not counted: it ends before the
-    # response does.
+    # response does. Without a timeout it is counted by
+    # server_unbounded_detached_contexts.
     grep -rnE 'context\.(Background|TODO)\(\)' internal/server/api --include='*.go' 2>/dev/null \
       | grep -v '_test\.go:' | grep -c . || true
     ;;
@@ -942,15 +953,14 @@ measure() {
       internal/server/app/shared_service_store_test.go 2>/dev/null | grep -c . || true
     ;;
   server_unbounded_detached_contexts)
-    # Contexts in the server (outside api, which api_detached_contexts
-    # counts, and selfinstall's install and upgrade steps) detached from
-    # their parent with context.WithoutCancel and not bounded on the same
+    # Contexts in the server, api included (selfinstall's install and
+    # upgrade steps are not), detached from their parent with context.WithoutCancel and not bounded on the same
     # line by WithTimeout or WithDeadline: work on one ends only when
     # something else ends it, so each is listed in arch-constraints.md with
     # what does (GWKS-1024: a collection detached this way never ended).
     grep -rnE 'context\.WithoutCancel\(' internal/server --include='*.go' 2>/dev/null \
       | grep -v '_test\.go:' \
-      | grep -vE '^internal/server/(api|selfinstall)/' \
+      | grep -v '^internal/server/selfinstall/' \
       | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' \
       | grep -vE 'With(Timeout|Deadline)\(context\.WithoutCancel\(' \
       | grep -c . || true
@@ -1240,6 +1250,15 @@ while IFS= read -r line || [ -n "$line" ]; do
     echo "  FAIL: $key carries a fourth field; reasons belong in the key's section of $BUDGET_DOC" >&2
     failures=$((failures + 1))
   fi
+  # [ x -gt abc ] is an error that counts as false, so a typo in the limit
+  # would turn the budget off.
+  case "$limit" in
+  *[!0-9]*)
+    echo "  FAIL: $key limit must be a non-negative integer (got '$limit')" >&2
+    failures=$((failures + 1))
+    continue
+    ;;
+  esac
   if ! measured=$(measure "$key"); then
     echo "  FAIL: $key measurement failed" >&2
     exit 1
@@ -1323,18 +1342,24 @@ done < "$BUDGET_FILE"
 # Part 1 above is a ratchet on THIS tree; it cannot by itself stop someone
 # from raising a limit in scripts/arch-constraints.txt without a record,
 # since a raised limit still "passes" its own new value. This section catches
-# that by comparing the file against the copy at the merge base with
-# origin/master (or, when CI names the merge request's base commit, against
-# $GPUWORKS_ARCH_BASELINE; the checkout must then hold that commit). A key
+# that by comparing the file against the copy at the baseline commit:
+# $GPUWORKS_ARCH_BASELINE when CI names the merge request's base commit and the
+# checkout holds it, else the merge base with a remote's master. A key
 # that loosened fails unless scripts/arch-constraints.md holds the line
 #   - 放宽 `<key>` <old>→<new>（GWKS-<n>）：<reason>；回落条件：<condition>
 # with the baseline limit as <old> and the current one as <new>. A raise that
 # is already in the baseline is not looked at; a key added or removed on this
-# branch is not a regression.
+# branch is not a regression. A changed direction always fails: max to warn
+# turns a hard limit off whatever the number says, so no record covers it.
 echo "budget regressions vs baseline (scripts/arch-constraints.txt):"
 
 # resolve_arch_baseline prints a commit sha on stdout and returns 0, or
-# returns 1 with nothing printed when no baseline is reachable. It never lets
+# returns 1 with nothing printed when no baseline is reachable. Which remote
+# holds the project's master differs per clone (origin may be a fork or another
+# host, with an older master or one that shares no history with HEAD), so it
+# takes the merge base with every remote's master and keeps the one nearest to
+# HEAD. With one remote that is the merge base with origin/master.
+# scripts/compatmarkers/baseline.go follows the same rule. It never lets
 # a failed git call escape under `set -e`: every risky command sits in an
 # `if`/`||` so this function's own failure path is the only way out.
 resolve_arch_baseline() {
@@ -1343,20 +1368,25 @@ resolve_arch_baseline() {
       printf '%s\n' "$GPUWORKS_ARCH_BASELINE"
       return 0
     fi
+    echo "  NOTE: GPUWORKS_ARCH_BASELINE names $GPUWORKS_ARCH_BASELINE, which this checkout does not hold; trying the remotes' master" >&2
   fi
-  if git rev-parse --verify -q origin/master >/dev/null 2>&1; then
-    base=$(git merge-base HEAD origin/master 2>/dev/null) || return 1
-    if [ -n "$base" ]; then
-      printf '%s\n' "$base"
-      return 0
+  nearest=""
+  for ref in $(git for-each-ref --format='%(refname)' 'refs/remotes/*/master' 2>/dev/null); do
+    base=$(git merge-base HEAD "$ref" 2>/dev/null) || continue
+    if [ -z "$nearest" ] || git merge-base --is-ancestor "$nearest" "$base" 2>/dev/null; then
+      nearest=$base
     fi
-  fi
-  return 1
+  done
+  [ -n "$nearest" ] || return 1
+  printf '%s\n' "$nearest"
 }
 
 baseline_sha=$(resolve_arch_baseline || true)
-if [ -z "$baseline_sha" ]; then
-  echo "  NOTE: no baseline commit for $BUDGET_FILE (shallow clone, no origin/master, or nothing to diff against); skipping"
+if [ -z "$baseline_sha" ] && [ "${GPUWORKS_TEST_STRICT:-}" = 1 ]; then
+  echo "  FAIL: no baseline commit for $BUDGET_FILE (shallow clone, or no remote master that shares history with HEAD), and GPUWORKS_TEST_STRICT=1; fetch the full history or set GPUWORKS_ARCH_BASELINE" >&2
+  failures=$((failures + 1))
+elif [ -z "$baseline_sha" ]; then
+  echo "  NOTE: no baseline commit for $BUDGET_FILE (shallow clone, or no remote master that shares history with HEAD); skipping. Set GPUWORKS_ARCH_BASELINE to compare"
 elif [ "$baseline_sha" = "$(git rev-parse HEAD)" ]; then
   echo "  NOTE: HEAD is the baseline commit; nothing to compare for $BUDGET_FILE"
 else
@@ -1383,8 +1413,15 @@ else
       climit=$(printf '%s\n' "$cline" | awk -F'\t' '{print $2}')
       cdirection=$(printf '%s\n' "$cline" | awk -F'\t' '{print $3}')
       if [ "$cdirection" != "$bdirection" ]; then
-        continue # a direction flip is caught by the per-key loop above.
+        echo "  FAIL: $bkey changed direction ($bdirection -> $cdirection); restore $bdirection" >&2
+        failures=$((failures + 1))
+        section_failures=$((section_failures + 1))
+        continue
       fi
+      # The budget loop has already failed a current limit that is no number.
+      case "$blimit$climit" in
+      *[!0-9]*) continue ;;
+      esac
       loosened=no
       case "$cdirection" in
       max | warn) [ "$climit" -gt "$blimit" ] && loosened=yes ;;
@@ -1400,7 +1437,7 @@ else
       fi
     done <"$baseline_tmp"
     if [ "$section_failures" -eq 0 ]; then
-      echo "  ok: no budget loosened without a record in $BUDGET_DOC (baseline $baseline_sha)"
+      echo "  ok: no budget changed direction or loosened without a record in $BUDGET_DOC (baseline $baseline_sha)"
     fi
   else
     echo "  NOTE: $BUDGET_FILE not found at baseline $baseline_sha; skipping"
@@ -1412,12 +1449,56 @@ fi
 # Hard rules, never budgets: a violation here is an inverted layer, not debt.
 echo "dependency direction:"
 
+# list_imports prints "<import path>\t<space separated imports>" for every
+# package with a non-test Go file in the build the go flags in "$@" select.
+list_imports() {
+  go list -e "$@" -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}	{{join .Imports " "}}{{end}}' ./... 2>/dev/null
+}
+
+# The rules below read one table: the default build, then the build with the
+# cluster engine, whose files carry linux && dqlite and which the default
+# build never sees. A package in both has two lines and its imports are the
+# union.
+if ! import_table=$(list_imports); then
+  echo "  FAIL: go list ./... failed, so the import rules checked nothing" >&2
+  failures=$((failures + 1))
+fi
+if ! tagged_import_table=$(export GOOS=linux CGO_ENABLED=0; list_imports -tags 'dqlite,nosqlite3'); then
+  echo "  FAIL: go list -tags dqlite,nosqlite3 ./... failed, so the import rules did not read the files behind linux && dqlite" >&2
+  failures=$((failures + 1))
+fi
+import_table="$import_table
+$tagged_import_table"
+
+# import_rows prints the table's lines for ./<dir>, or for every package at or
+# under it when the argument ends in /... .
+import_rows() {
+  printf '%s\n' "$import_table" | awk -F'\t' -v arg="${1#./}" '
+    BEGIN { tree = sub(/\/\.\.\.$/, "", arg); want = "gpuworks.ai/gpuworks/" arg }
+    $1 == want || (tree && index($1, want "/") == 1)'
+}
+
+# pkg_imports prints the direct imports of one package, one per line.
 pkg_imports() {
-  go list -e -f '{{join .Imports "\n"}}' "$1" 2>/dev/null || true
+  import_rows "$1" | awk -F'\t' '{n = split($2, imports, " "); for (i = 1; i <= n; i++) print imports[i]}' | sort -u
+}
+
+# guarded fails the rule <label> when the package or tree it guards has no
+# non-test Go file: a rule on a package that moved would find no import and
+# pass. An empty import list is not the test, since a leaf may import nothing.
+guarded() {
+  # guarded <package or tree> <label>
+  if [ -n "$(import_rows "$1")" ]; then
+    return 0
+  fi
+  echo "  FAIL: $2: no non-test Go file in $1 (moved, removed or broken); move the rule with the package" >&2
+  failures=$((failures + 1))
+  return 1
 }
 
 forbid_import() {
-  # forbid_import <package pattern> <forbidden import substring> <label>
+  # forbid_import <package> <forbidden import substring> <label>
+  guarded "$1" "$3" || return 0
   hit=$(pkg_imports "$1" | grep -F "$2" || true)
   if [ -n "$hit" ]; then
     echo "  FAIL: $3" >&2
@@ -1446,6 +1527,7 @@ leaf_is_waived() {
 }
 
 for leaf in inferenceapi messages placement acquisition chipmatch partitioncap netplan pdmode kvbackend nodelabel uxrecord uxstore tracecontext traceexport usagereport yieldpolicy lifecycle metering; do
+  guarded "./internal/server/$leaf" "leaf package $leaf does not import store" || continue
   if pkg_imports "./internal/server/$leaf" | grep -qF 'gpuworks/internal/server/store'; then
     if leaf_is_waived "$leaf"; then
       echo "  WAIVED: leaf package $leaf still imports store (planned removal)"
@@ -1511,7 +1593,9 @@ forbid_import ./internal/server/store \
   'gpuworks/internal/server/network' \
   'store does not import network'
 netplan_deps=$(pkg_imports ./internal/server/netplan | grep 'gpuworks/' | grep -vx 'gpuworks.ai/gpuworks/internal/proto' || true)
-if [ -n "$netplan_deps" ]; then
+if ! guarded ./internal/server/netplan "netplan depends only on proto"; then
+  :
+elif [ -n "$netplan_deps" ]; then
   echo "  FAIL: netplan depends only on proto" >&2
   echo "$netplan_deps" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1550,7 +1634,9 @@ else
 fi
 # Site rule grammar is a pure leaf beside pullref: store and planning share it.
 sourceurl_deps=$(pkg_imports ./internal/server/sourceurl | grep 'gpuworks/' || true)
-if [ -n "$sourceurl_deps" ]; then
+if ! guarded ./internal/server/sourceurl "sourceurl imports nothing from this repository"; then
+  :
+elif [ -n "$sourceurl_deps" ]; then
   echo "  FAIL: sourceurl imports nothing from this repository" >&2
   echo "$sourceurl_deps" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1561,7 +1647,9 @@ fi
 # lifecycle and the registry prober stay outside it (the prober is reached
 # through modelfetch.Cooler).
 modelfetch_deps=$(pkg_imports ./internal/agent/modelfetch | grep -E 'gpuworks/internal/agent/(app|registryprobe)$' || true)
-if [ -n "$modelfetch_deps" ]; then
+if ! guarded ./internal/agent/modelfetch "modelfetch does not depend on agent/app or registryprobe"; then
+  :
+elif [ -n "$modelfetch_deps" ]; then
   echo "  FAIL: modelfetch does not depend on agent/app or registryprobe" >&2
   echo "$modelfetch_deps" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1571,12 +1659,40 @@ fi
 # The distribution client is shared by the install/upgrade CLI and the API;
 # selfinstall must not grow a dependency on the rest of the server through it.
 distribution_deps=$(pkg_imports ./internal/server/distribution | grep 'gpuworks/' || true)
-if [ -n "$distribution_deps" ]; then
+if ! guarded ./internal/server/distribution "distribution imports nothing from this repository"; then
+  :
+elif [ -n "$distribution_deps" ]; then
   echo "  FAIL: distribution imports nothing from this repository" >&2
   echo "$distribution_deps" | sed 's/^/    /' >&2
   failures=$((failures + 1))
 else
   echo "  ok: distribution imports nothing from this repository"
+fi
+# The install and upgrade CLI shares these two with the server, so neither may
+# bring the server in. installcred reads and writes one credentials file;
+# selfinstall takes the few server packages that are leaves themselves or
+# describe the installation.
+installcred_deps=$(pkg_imports ./internal/server/installcred | grep 'gpuworks/' \
+  | grep -vx 'gpuworks\.ai/gpuworks/internal/securefile' || true)
+if ! guarded ./internal/server/installcred "installcred depends only on securefile"; then
+  :
+elif [ -n "$installcred_deps" ]; then
+  echo "  FAIL: installcred depends only on securefile" >&2
+  echo "$installcred_deps" | sed 's/^/    /' >&2
+  failures=$((failures + 1))
+else
+  echo "  ok: installcred depends only on securefile"
+fi
+selfinstall_deps=$(pkg_imports ./internal/server/selfinstall | grep 'gpuworks/internal/server/' \
+  | grep -vxE 'gpuworks\.ai/gpuworks/internal/server/(auth|distribution|installcred|messages|nodeaddr|serverconfig)' || true)
+if ! guarded ./internal/server/selfinstall "selfinstall imports no server package but auth, distribution, installcred, messages, nodeaddr and serverconfig"; then
+  :
+elif [ -n "$selfinstall_deps" ]; then
+  echo "  FAIL: selfinstall imports no server package but auth, distribution, installcred, messages, nodeaddr and serverconfig" >&2
+  echo "$selfinstall_deps" | sed 's/^/    /' >&2
+  failures=$((failures + 1))
+else
+  echo "  ok: selfinstall imports no server package but auth, distribution, installcred, messages, nodeaddr and serverconfig"
 fi
 forbid_import ./internal/server/controller \
   'gpuworks/internal/server/api' \
@@ -1589,7 +1705,9 @@ forbid_import ./internal/server/controller \
 provider_driver_imports=$(pkg_imports ./internal/server/provider \
   | grep -F 'gpuworks/internal/server/provider/' \
   | grep -vx 'gpuworks.ai/gpuworks/internal/server/provider/testconn' || true)
-if [ -n "$provider_driver_imports" ]; then
+if ! guarded ./internal/server/provider "provider service does not import concrete drivers"; then
+  :
+elif [ -n "$provider_driver_imports" ]; then
   echo "  FAIL: provider service does not import concrete drivers" >&2
   echo "$provider_driver_imports" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1611,7 +1729,9 @@ forbid_import ./internal/server/controller \
 app_provider_deps=$(pkg_imports ./internal/server/app \
   | grep '^gpuworks.ai/gpuworks/internal/server/provider/' \
   | grep -vx 'gpuworks.ai/gpuworks/internal/server/provider/all' || true)
-if [ -n "$app_provider_deps" ]; then
+if ! guarded ./internal/server/app "app uses provider registration rather than concrete drivers"; then
+  :
+elif [ -n "$app_provider_deps" ]; then
   echo "  FAIL: app uses provider registration rather than concrete drivers" >&2
   echo "$app_provider_deps" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1623,7 +1743,8 @@ tree_forbids() {
   # tree_forbids <package tree> <forbidden import substring> <label>
   # Only the import list is matched, never the importing package's own path —
   # otherwise ./internal/proto trivially "matches" gpuworks/ via its own name.
-  hit=$(go list -e -f '{{.ImportPath}}	{{join .Imports " "}}' "$1" 2>/dev/null \
+  guarded "$1" "$3" || return 0
+  hit=$(import_rows "$1" \
     | awk -F'\t' -v needle="$2" 'index($2, needle) {print $1}' | sort -u)
   if [ -n "$hit" ]; then
     echo "  FAIL: $3" >&2
@@ -1639,10 +1760,12 @@ tree_forbids ./pkg/... 'gpuworks/internal' 'pkg does not import internal'
 # kvbackend is a pure data table (ADR 0069): its only in-repo imports are the
 # vendor, engine and PD role vocabularies it names. Rendering and gating live
 # in the engine adapter (internal/server/deploy).
-kvbackend_extra=$(go list -e -f '{{join .Imports "\n"}}' ./internal/server/kvbackend 2>/dev/null \
+kvbackend_extra=$(pkg_imports ./internal/server/kvbackend \
   | grep '^gpuworks\.ai/gpuworks/' \
   | grep -vxE 'gpuworks\.ai/gpuworks/internal/(accelerator|engines|server/pdmode)' || true)
-if [ -n "$kvbackend_extra" ]; then
+if ! guarded ./internal/server/kvbackend "kvbackend imports only accelerator, engines and pdmode"; then
+  :
+elif [ -n "$kvbackend_extra" ]; then
   echo "  FAIL: kvbackend imports only accelerator, engines and pdmode" >&2
   echo "$kvbackend_extra" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1654,6 +1777,8 @@ tree_forbids ./internal/proto 'gpuworks/' 'proto has no in-repo imports'
 tree_forbids ./internal/platformmetrics 'gpuworks/' 'platformmetrics has no in-repo imports (agent and server share it)'
 tree_forbids ./internal/launchd 'gpuworks/' 'launchd has no in-repo imports (agent and server share it)'
 tree_forbids ./internal/hwident 'gpuworks/' 'hwident has no in-repo imports (agent and server share it)'
+tree_forbids ./internal/engines 'gpuworks/' 'engines imports nothing from this repository (a leaf: the server and the agent share it)'
+tree_forbids ./internal/server/imagecatalog/pullref 'gpuworks/' 'pullref imports nothing from this repository (a leaf: store and imagecatalog share the pull order)'
 tree_forbids ./internal/agent/connbudget 'gpuworks/' 'connbudget imports nothing from this repository (a leaf: image pulls and model downloads share it)'
 tree_forbids ./internal/server/mcp 'gpuworks/' 'mcp speaks the protocol only: it knows neither callers nor tools'
 tree_forbids ./internal/agent/gpu/cardsmoke 'gpuworks/' 'cardsmoke schedules attempts and knows no vendor'

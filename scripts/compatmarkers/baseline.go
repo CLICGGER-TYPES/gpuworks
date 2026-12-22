@@ -21,24 +21,35 @@ func git(root string, args ...string) ([]byte, error) {
 
 // resolveBaseline is the commit the lists are compared with, as
 // scripts/check_architecture.sh finds it: GPUWORKS_ARCH_BASELINE when CI
-// names the merge request's base commit and the checkout holds it, else the
-// merge base with origin/master. ok is false when neither is reachable
-// (a shallow clone, no origin/master).
+// names the merge request's base commit and the checkout holds it, else, of
+// the merge bases with every remote's master, the one nearest to HEAD (origin
+// may be a fork or another host). ok is false when neither is reachable
+// (a shallow clone, no remote master that shares history with HEAD).
 func resolveBaseline(root, named string) (string, bool) {
 	if named != "" {
 		if _, err := git(root, "cat-file", "-e", named+"^{commit}"); err == nil {
 			return named, true
 		}
 	}
-	if _, err := git(root, "rev-parse", "--verify", "-q", "origin/master"); err != nil {
-		return "", false
-	}
-	out, err := git(root, "merge-base", "HEAD", "origin/master")
+	refs, err := git(root, "for-each-ref", "--format=%(refname)", "refs/remotes/*/master")
 	if err != nil {
 		return "", false
 	}
-	base := strings.TrimSpace(string(out))
-	return base, base != ""
+	nearest := ""
+	for _, ref := range strings.Fields(string(refs)) {
+		out, err := git(root, "merge-base", "HEAD", ref)
+		if err != nil {
+			continue
+		}
+		base := strings.TrimSpace(string(out))
+		if nearest != "" {
+			if _, err := git(root, "merge-base", "--is-ancestor", nearest, base); err != nil {
+				continue
+			}
+		}
+		nearest = base
+	}
+	return nearest, nearest != ""
 }
 
 // fileAt is a file's content at a commit; ok is false when the commit does
