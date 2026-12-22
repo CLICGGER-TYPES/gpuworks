@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,7 +18,7 @@ import (
 // material gate input. The business assembly owner must run it with the App
 // lifetime and call Invalidate on observed membership or material changes.
 // Constructing it does not open any business route by itself.
-func newCandidateMaterialEligibility(a *App) *materialEligibility {
+func newCandidateMaterialEligibility(a *App) *materials.Eligibility {
 	log := slog.Default()
 	if a != nil && a.log != nil {
 		log = a.log
@@ -25,9 +26,9 @@ func newCandidateMaterialEligibility(a *App) *materialEligibility {
 	eligibility := newJournalledMaterialEligibility(a, log, time.Now, a.CandidateMemberReadyMeasured)
 	// An unanswered renewal carries admission over only while the peers
 	// still answer this member (ADR 0109 decision 11).
-	eligibility.setPeerContact(a.peersAnswer(time.Now, processMaterialProofTiming().interval))
+	eligibility.SetPeerContact(a.peersAnswer(time.Now, processMaterialProofTiming().Interval()))
 	if a != nil && a.store != nil {
-		eligibility.setLeaderWatch(a.store.WatchDatabaseNodeLeader)
+		eligibility.SetLeaderWatch(a.store.WatchDatabaseNodeLeader)
 	}
 	return eligibility
 }
@@ -35,7 +36,7 @@ func newCandidateMaterialEligibility(a *App) *materialEligibility {
 // newJournalledMaterialEligibility builds the proof worker around measure and
 // has the member's journal told what each attempt ended on and what the
 // worker made of it.
-func newJournalledMaterialEligibility(a *App, log *slog.Logger, now func() time.Time, measure func(context.Context) (bool, CandidateProofMetrics, error)) *materialEligibility {
+func newJournalledMaterialEligibility(a *App, log *slog.Logger, now func() time.Time, measure func(context.Context) (bool, materials.CandidateProofMetrics, error)) *materials.Eligibility {
 	if now == nil {
 		now = time.Now
 	}
@@ -43,23 +44,23 @@ func newJournalledMaterialEligibility(a *App, log *slog.Logger, now func() time.
 	timing := materialProofTimingFor(tier)
 	prove := func(ctx context.Context) (bool, error) {
 		ready, metrics, err := measure(ctx)
-		if metrics.Total.Duration > timing.slowRenewal {
+		if metrics.Total.Duration > timing.SlowRenewal() {
 			// S is an assumption of the proof timing; a renewal slower
 			// than it is warned on and counted with its stage breakdown so
 			// operators can diagnose proof_headroom proactively (ADR 0109
 			// decision 10, amendment of 2026-12-12).
 			slowCount := uint64(1)
 			if a != nil {
-				slowCount = a.currentProofRenewals().recordSlow(now(), string(tier), timing.slowRenewal, ready, metrics)
+				slowCount = a.currentProofRenewals().RecordSlow(now(), string(tier), timing.SlowRenewal(), ready, metrics)
 			}
-			stages := proofRenewalStagesFromMetrics(metrics)
+			stages := materials.ProofRenewalStagesFromMetrics(metrics)
 			log.Log(ctx, slog.LevelWarn, "candidate material proof completed",
 				"ready", ready,
 				"err_class", closedMemberErrorClass(err),
 				"failure_stage", metrics.FailureStage,
 				"failure_class", metrics.FailureClass,
 				"tier", string(tier),
-				"slow_renewal_ms", timing.slowRenewal.Milliseconds(),
+				"slow_renewal_ms", timing.SlowRenewal().Milliseconds(),
 				"total_ms", float64(metrics.Total.Duration)/float64(time.Millisecond),
 				"slow_renewals", slowCount,
 				"enrollment_ms", stages.EnrollmentMS,
@@ -87,10 +88,10 @@ func newJournalledMaterialEligibility(a *App, log *slog.Logger, now func() time.
 		}
 		return ready, err
 	}
-	eligibility := newMaterialEligibility(now, prove, materialReproofInterval)
-	eligibility.setProofTiming(timing)
+	eligibility := materials.NewEligibility(now, prove, materialReproofInterval)
+	eligibility.SetProofTiming(timing)
 	if a != nil {
-		eligibility.setOnOutcome(func(proved bool) {
+		eligibility.SetOnOutcome(func(proved bool) {
 			a.admissionJournal.outcome(log, proved)
 			a.proofOutcome(proved)
 		})
@@ -114,7 +115,7 @@ func (a *App) CandidateMemberReady(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if a == nil || !a.joinedClosed || a.legacyClosed || a.store == nil {
-		recordCandidateProofStage(ctx, proofStageMemberNotClosed, nil)
+		materials.RecordCandidateProofStage(ctx, materials.ProofStageMemberNotClosed, nil)
 		return false, nil
 	}
 	bundle, memberID, key, cause := a.candidateEnrollmentWithCause(ctx)
@@ -126,7 +127,7 @@ func (a *App) CandidateMemberReady(ctx context.Context) (bool, error) {
 	// (docs/adr/0137-membership-and-cluster-generation.md).
 	if watch := a.generationWatch(); watch != nil {
 		if err := watch.Err(); err != nil {
-			recordCandidateProofStage(ctx, proofStageDataSuperseded, err)
+			materials.RecordCandidateProofStage(ctx, materials.ProofStageDataSuperseded, err)
 			return false, err
 		}
 		ctx = withClusterGenerationRound(ctx, func(ctx context.Context, members []store.ClusterTransportMember, self uint64) error {
@@ -146,15 +147,15 @@ func (a *App) CandidateMemberReady(ctx context.Context) (bool, error) {
 	// manifests' copies are checked through the cache), while the set also
 	// holds this member's own publication and the holder's recent manifests.
 	if cache := a.currentMaterialDigests(); cache != nil {
-		admissionStarted := candidateProofStart(ctx)
-		err := admitMaterialDigests(ctx, a.store, a.currentMaterialHolders(), cache, bundle.info.ClusterID)
-		candidateProofObserve(ctx, proofDigestAdmission, admissionStarted, 0)
+		admissionStarted := materials.CandidateProofStart(ctx)
+		err := materials.AdmitDigests(ctx, a.store.MaterialRepo(), a.currentMaterialHolders(), cache, bundle.info.ClusterID)
+		materials.CandidateProofObserve(ctx, materials.ProofDigestAdmission, admissionStarted, 0)
 		if err != nil {
 			a.log.Debug("material digest admission read failed", "err", err)
 		}
-		ctx = withMaterialDigests(ctx, cache)
+		ctx = materials.WithDigests(ctx, cache)
 	}
-	ctx = withOwnCanonicalReplicaObserver(ctx, a.observeOwnCanonicalReplica)
+	ctx = materials.WithOwnCanonicalReplicaObserver(ctx, a.observeOwnCanonicalReplica)
 	// Membership is established by the material checker against a fresh live
 	// snapshot. The route supplies only the local member ID, never authority.
 	ready, err := checkJoinedStoreMaterialReadiness(ctx, a.store, bundle, memberID, a.cfg, a.log)
@@ -166,7 +167,7 @@ func (a *App) CandidateMemberReady(ctx context.Context) (bool, error) {
 		return ownEnrollmentVerdict(ctx, currentKey, cause)
 	}
 	if currentID != memberID || currentKey != key || current.info != bundle.info {
-		recordCandidateProofStage(ctx, proofStageEnrollmentChangedDuringProof, nil)
+		materials.RecordCandidateProofStage(ctx, materials.ProofStageEnrollmentChangedDuringProof, nil)
 		return materialReadinessFailure(ctx)
 	}
 	return true, nil
@@ -200,13 +201,13 @@ func ownEnrollmentVerdict(ctx context.Context, key string, cause error) (bool, e
 
 // CandidateMemberReadyMeasured runs the same on-demand proof and returns its
 // aggregate cost even when readiness fails, without retaining metrics.
-func (a *App) CandidateMemberReadyMeasured(ctx context.Context) (bool, CandidateProofMetrics, error) {
-	recorder := &candidateProofRecorder{}
-	ctx = context.WithValue(ctx, candidateProofMetricsKey{}, recorder)
+func (a *App) CandidateMemberReadyMeasured(ctx context.Context) (bool, materials.CandidateProofMetrics, error) {
+	recorder := &materials.CandidateProofRecorder{}
+	ctx = context.WithValue(ctx, materials.CandidateProofMetricsKey{}, recorder)
 	started := time.Now()
 	ready, err := a.CandidateMemberReady(ctx)
-	metrics := recorder.snapshot()
-	metrics.Total = CandidateProofStage{Calls: 1, Duration: time.Since(started)}
+	metrics := recorder.Snapshot()
+	metrics.Total = materials.CandidateProofStage{Calls: 1, Duration: time.Since(started)}
 	return ready, metrics, err
 }
 
@@ -223,26 +224,26 @@ func (a *App) candidateEnrollment(ctx context.Context) (*enrollmentBundle, uint6
 // the database refuses this member's own admission, the cause is that
 // refusal and the key is the member's.
 func (a *App) candidateEnrollmentWithCause(ctx context.Context) (*enrollmentBundle, uint64, string, error) {
-	started := candidateProofStart(ctx)
-	defer candidateProofObserve(ctx, proofEnrollment, started, 0)
+	started := materials.CandidateProofStart(ctx)
+	defer materials.CandidateProofObserve(ctx, materials.ProofEnrollment, started, 0)
 	begin, ok := a.store.ClusterSessionRoute()
 	if !ok || begin.ID == 0 || ctx.Err() != nil {
 		if ctx.Err() == nil {
-			recordCandidateProofStage(ctx, proofStageEnrollmentNoSessionRoute, nil)
+			materials.RecordCandidateProofStage(ctx, materials.ProofStageEnrollmentNoSessionRoute, nil)
 		}
 		return nil, 0, "", nil
 	}
 	bundle, err := readEnrollmentBundle(a.cfg.DataDir, false)
 	if err != nil {
-		recordCandidateProofStage(ctx, proofStageEnrollmentBundleUnreadable, err)
+		materials.RecordCandidateProofStage(ctx, materials.ProofStageEnrollmentBundleUnreadable, err)
 		return nil, 0, "", nil
 	}
 	if bundle == nil || bundle.trust == nil || bundle.tls == nil || !bundle.hasCertificate() {
-		recordCandidateProofStage(ctx, proofStageEnrollmentBundleIncomplete, nil)
+		materials.RecordCandidateProofStage(ctx, materials.ProofStageEnrollmentBundleIncomplete, nil)
 		return nil, 0, "", nil
 	}
 	if err := verifyEnrollmentState(ctx, a.store, bundle); err != nil {
-		recordCandidateProofStage(ctx, proofStageEnrollmentState, err)
+		materials.RecordCandidateProofStage(ctx, materials.ProofStageEnrollmentState, err)
 		// Never the database's refusal: this check compares the files on
 		// this member's disk with an identity row that is written once, so
 		// a difference is a finding about the local files. It carries no
@@ -251,38 +252,38 @@ func (a *App) candidateEnrollmentWithCause(ctx context.Context) (*enrollmentBund
 	}
 	key, err := bundle.trust.VerifyMember(bundle.leaf(), time.Now().UTC())
 	if err != nil {
-		recordCandidateProofStage(ctx, proofStageEnrollmentCertificate, err)
+		materials.RecordCandidateProofStage(ctx, materials.ProofStageEnrollmentCertificate, err)
 		return nil, 0, "", nil
 	}
 	root, err := filepath.EvalSymlinks(a.cfg.DataDir)
 	if err != nil {
-		recordCandidateProofStage(ctx, proofStageEnrollmentDataDir, err)
+		materials.RecordCandidateProofStage(ctx, materials.ProofStageEnrollmentDataDir, err)
 		return nil, 0, "", nil
 	}
 	_, err = os.Lstat(filepath.Join(root, "gpuworks.db.join"))
 	switch {
 	case err == nil:
 		if err := verifyPersistedJoinedEnrollment(a.cfg, bundle); err != nil {
-			recordCandidateProofStage(ctx, proofStageEnrollmentJoinProvenance, err)
+			materials.RecordCandidateProofStage(ctx, materials.ProofStageEnrollmentJoinProvenance, err)
 			return nil, 0, "", nil
 		}
 	case os.IsNotExist(err):
 		admission, err := a.store.ClusterAdmissionForVerifiedKey(ctx, bundle.info.ClusterID, key)
 		if refusedKey, cause, failed := seedAdmissionFailure(admission, err, key); failed {
 			if cause == nil {
-				recordCandidateProofStage(ctx, proofStageEnrollmentInvitationUnclaimed, nil)
+				materials.RecordCandidateProofStage(ctx, materials.ProofStageEnrollmentInvitationUnclaimed, nil)
 			} else {
-				recordCandidateProofStage(ctx, proofStageEnrollmentAdmission, cause)
+				materials.RecordCandidateProofStage(ctx, materials.ProofStageEnrollmentAdmission, cause)
 			}
 			return nil, 0, refusedKey, cause
 		}
 	default:
-		recordCandidateProofStage(ctx, proofStageEnrollmentJoinRecord, err)
+		materials.RecordCandidateProofStage(ctx, materials.ProofStageEnrollmentJoinRecord, err)
 		return nil, 0, "", nil
 	}
 	end, ok := a.store.ClusterSessionRoute()
 	if !ok || end.ID != begin.ID {
-		recordCandidateProofStage(ctx, proofStageEnrollmentRouteChanged, nil)
+		materials.RecordCandidateProofStage(ctx, materials.ProofStageEnrollmentRouteChanged, nil)
 		return nil, 0, "", nil
 	}
 	return bundle, begin.ID, key, nil

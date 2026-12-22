@@ -40,7 +40,7 @@ func TestNativeAnImportedTiktokenReachesEveryMember(t *testing.T) {
 	var members materialSyncMembers
 	imported := benchexec.TokenizerFiles{
 		Dir:  filepath.Join(f.bundles[0].dataDir, "benchmark-artifacts"),
-		Keep: benchmarkTokenizerKeeper(memberdata.NewMaterials(clusterMaterialHolder{a: f.memberApp(&members, 0), bundle: f.bundles[0]})),
+		Keep: benchmarkTokenizerKeeper(memberdata.NewMaterials(clusterMaterialHolder{S: f.memberApp(&members, 0).matSvc(), Bundle: f.bundles[0].materialBundle()})),
 	}
 	name, err := imported.Store(ctx, tiktokenVocabulary, ".tiktoken")
 	if err != nil {
@@ -88,7 +88,7 @@ func TestNativeAMemberFetchesATokenizerItHasNotReceived(t *testing.T) {
 	files := func(i int) benchexec.TokenizerFiles {
 		return benchexec.TokenizerFiles{
 			Dir:  filepath.Join(f.bundles[i].dataDir, "benchmark-artifacts"),
-			Keep: benchmarkTokenizerKeeper(memberdata.NewMaterials(clusterMaterialHolder{a: f.memberApp(&members, i), bundle: f.bundles[i]})),
+			Keep: benchmarkTokenizerKeeper(memberdata.NewMaterials(clusterMaterialHolder{S: f.memberApp(&members, i).matSvc(), Bundle: f.bundles[i].materialBundle()})),
 			Fetch: func(ctx context.Context, name string) ([]byte, error) {
 				return fetchClusterBenchmarkTokenizer(ctx, f.stores[i], f.bundles[i], name, enrollmentNativeLog())
 			},

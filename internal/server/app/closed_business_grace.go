@@ -117,7 +117,7 @@ func (a *App) enterProofGrace() bool {
 		return false
 	}
 	eligibility := a.currentClosedMaterialEligibility()
-	if eligibility.refusedAs() != "" || eligibility.hadNegativeVerdict() {
+	if eligibility.RefusedAs() != "" || eligibility.HadNegativeVerdict() {
 		return false
 	}
 	g := &a.proofGrace
@@ -132,7 +132,7 @@ func (a *App) enterProofGrace() bool {
 	g.suspension = a.store.SuspendBusinessWritesForReopen()
 	window := g.window
 	if window <= 0 {
-		window = eligibility.proofWindow()
+		window = eligibility.ProofWindow()
 	}
 	g.timer = time.AfterFunc(window, func() { a.proofGraceRanOut(seq) })
 	g.mu.Unlock()

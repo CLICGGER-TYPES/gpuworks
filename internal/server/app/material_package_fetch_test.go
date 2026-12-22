@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/materialsync"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -219,7 +220,7 @@ func TestAskMembersForPackageAsksEachOtherMemberInTurn(t *testing.T) {
 		return answerNotHeld, errors.New("HTTP 404")
 	})
 	var notHeld *materialNotHeldError
-	if !errors.Is(err, errMaterialNotHeld) || !memberdata.FetchFailed(materialFetchError(err)) || !errors.As(err, &notHeld) || notHeld.holders != 4 || len(notHeld.tried) != 4 || !slices.Equal(asked, []uint64{3, 4, 5}) {
+	if !errors.Is(err, errMaterialNotHeld) || !memberdata.FetchFailed(materialFetchError(err)) || !errors.As(err, &notHeld) || notHeld.Holders() != 4 || len(notHeld.Tried()) != 4 || !slices.Equal(asked, []uint64{3, 4, 5}) {
 		t.Fatalf("no member holds it: %v (asked %v), want not held after asking 3, 4 and 5", err, asked)
 	}
 	var noVerdict *memberdata.NoVerdictError
@@ -274,15 +275,15 @@ func TestMaterialCompletionFetchesMissingCatalogPackages(t *testing.T) {
 	}
 	var asked []string
 	env := f.io()
-	env.fetchPackage = func(_ context.Context, item materialsync.Item) error {
+	env.FetchPackage = func(_ context.Context, item materialsync.Item) error {
 		asked = append(asked, item.Key)
 		if item.Key == lost {
-			return &materialNotHeldError{holders: 2}
+			return materials.NewNotHeldError(2, nil)
 		}
 		return nil
 	}
 	var c materialCompletion
-	result, err := c.completeMaterials(ctx, env)
+	result, err := c.CompleteMaterials(ctx, env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,8 +304,8 @@ func TestMaterialCompletionFetchesMissingCatalogPackages(t *testing.T) {
 	}
 
 	// A member that cannot fetch packages reports them missing.
-	env.fetchPackage = nil
-	result, err = c.completeMaterials(ctx, env)
+	env.FetchPackage = nil
+	result, err = c.CompleteMaterials(ctx, env)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -59,8 +60,8 @@ func newClusterUpgradeHold(log *slog.Logger) *clusterUpgradeHold {
 // an older sender reads only the label, and a new label would be a verdict
 // to it.
 const (
-	materialAwaitingHeader         = "X-Gpuworks-Material-Awaiting"
-	materialAwaitingClusterUpgrade = "cluster-upgrade"
+	materialAwaitingHeader         = materials.MaterialAwaitingHeader
+	materialAwaitingClusterUpgrade = materials.MaterialAwaitingClusterUpgrade
 )
 
 // proofRefusalsOfAnUpgrade are the refusals a stalled proof gives: rule 2
@@ -153,6 +154,8 @@ func (h *clusterUpgradeHold) awaitsUpgrade() bool {
 	return h.awaiting
 }
 
+func (h *clusterUpgradeHold) AwaitsUpgrade() bool { return h.awaitsUpgrade() }
+
 // reopening reports rule 3's state; a reopening past its window ends here.
 func (h *clusterUpgradeHold) reopening() bool {
 	if h == nil {
@@ -241,7 +244,7 @@ func (h *clusterUpgradeHold) isBlocked() bool {
 // renewed records what the proof worker made of a renewal: blocked when only
 // peers awaiting the upgrade held it up, and a verdict, which also ends a
 // reopening. peers is each asked peer's outcome, for the log.
-func (h *clusterUpgradeHold) renewed(blocked, verdict bool, peers []renewalPeerOutcome) {
+func (h *clusterUpgradeHold) renewed(blocked, verdict bool, peers []materials.RenewalPeerOutcome) {
 	if h == nil {
 		return
 	}
@@ -254,10 +257,18 @@ func (h *clusterUpgradeHold) renewed(blocked, verdict bool, peers []renewalPeerO
 	h.mu.Unlock()
 	switch {
 	case blocked && !was:
-		h.log.Warn("material proof is blocked by a cluster upgrade: the peers that did not vote await it; business answers as upgrading", "peers", renewalPeersAttr(peers))
+		h.log.Warn("material proof is blocked by a cluster upgrade: the peers that did not vote await it; business answers as upgrading", "peers", materials.RenewalPeersAttr(peers))
 	case !blocked && was:
-		h.log.Info("material proof is no longer blocked by a cluster upgrade", "verdict", verdict, "peers", renewalPeersAttr(peers))
+		h.log.Info("material proof is no longer blocked by a cluster upgrade", "verdict", verdict, "peers", materials.RenewalPeersAttr(peers))
 	}
+}
+
+func (h *clusterUpgradeHold) Renewed(blocked, verdict bool, peers []materials.RenewalPeerOutcome) {
+	h.renewed(blocked, verdict, peers)
+}
+
+func (h *clusterUpgradeHold) Verdict(cause admissionCloseCause) {
+	h.verdict(cause)
 }
 
 // verdictCloseCauses are the closes that are verdicts on this member: a

@@ -73,7 +73,7 @@ func TestMaterialEligibilityRetriesPromptlyOnLeaderChange(t *testing.T) {
 				return false, ctx.Err()
 			}
 		}, longInterval)
-		e.setLeaderWatch(watch.watch)
+		e.SetLeaderWatch(watch.watch)
 
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
@@ -120,7 +120,7 @@ func TestMaterialEligibilityRetriesPromptlyOnLeaderChange(t *testing.T) {
 				return false, ctx.Err()
 			}
 		}, longInterval)
-		e.setLeaderWatch(watch.watch)
+		e.SetLeaderWatch(watch.watch)
 
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
@@ -167,7 +167,7 @@ func TestMaterialEligibilityRetriesPromptlyOnLeaderChange(t *testing.T) {
 				return false, ctx.Err()
 			}
 		}, interval)
-		e.setLeaderWatch(watch.watch)
+		e.SetLeaderWatch(watch.watch)
 
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
@@ -209,7 +209,7 @@ func TestMaterialEligibilityRetriesPromptlyOnLeaderChange(t *testing.T) {
 				return false, ctx.Err()
 			}
 		}, interval)
-		e.setLeaderWatch(watch.watch)
+		e.SetLeaderWatch(watch.watch)
 
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})

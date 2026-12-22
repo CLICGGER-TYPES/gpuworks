@@ -1849,7 +1849,7 @@ grep -rnE '\*(download|modelrepo)\.StatusError\b|\bdownload\.StatusAnswer\b|\.HT
 
 ### material_row_reads_outside_rows（初值 0，2026-12-09，GWKS-792）
 
-意图：复制库里点名集群物料的行只经 `internal/server/app/material_rows.go` 进入物料代码。那里按
+意图：复制库里点名集群物料的行只经 `internal/server/materials/material_rows.go` 进入物料代码。那里按
 [ADR 0095](../docs/adr/0095-material-references-bind-through-publication.md) 决策 12 先把行分成两种：只看这一行就能得出的结论
 （形状、摘要不是摘要、名字不是纯文件名）在每个成员上都一样，记为 `MaterialRowFault`，略去并告警，不是错误，不关闭任何成员；
 其余的行交给清单、接收方与资格确认，与本成员的字节、数据目录或某个来源的已发布清单对照，仍是否定结论（决策 3）。
@@ -1863,7 +1863,7 @@ grep -rnE '\*(download|modelrepo)\.StatusError\b|\bdownload\.StatusAnswer\b|\.HT
 readers=$( { grep -oE '^func \(s \*Store\) [A-Za-z]+Rows\(' internal/server/store/material_consumer_reads.go \
   | sed -E 's/^func \(s \*Store\) ([A-Za-z]+)\($/\1/'; echo CompleteCatalogPackageReferences; echo BatchFileDigestsAcrossTenants; } | paste -sd'|' -)
 grep -rnE "\.(${readers})\(" internal/server --include='*.go' \
-  | grep -v '_test\.go:' | grep -v '^internal/server/store/' | grep -v '^internal/server/app/material_rows\.go:' | grep -c .
+  | grep -v '_test\.go:' | grep -v '^internal/server/store/' | grep -v '^internal/server/materials/material_rows\.go:' | grep -c .
 ```
 
 排除：测试文件；store 包自己；`material_rows.go`。初值 0：改动前 master 上实测 12 处（`material_inventory.go` 5 处、`material_install.go` 4 处、
@@ -1913,12 +1913,12 @@ GWKS-796 把分词器的写入移进 `benchexec.TokenizerFiles` 后剩 1 处，�
 意图：要让多数成员都持有的字节只经 `memberdata.Materials.Put` 进入集群，读不到时只经 `Materials.Fetch` 取回：
 `Put` 在多数成员持有之后才返回与位置无关的引用，调用方此后才提交点名它的行
 （[ADR 0120](../docs/adr/0120-member-local-data-in-a-cluster.md) 决策 1、7）。物料传输本身
-（`holdMaterialOnMajority`、`fetchMaterialToPath`）只由 `internal/server/app/material_majority.go` 与
+（`HoldMaterialOnMajority`、`FetchMaterialToPath`）只由 `internal/server/materials/material_majority.go` 与
 `memberdata.Holder` 的实现 `material_holder_dqlite.go` 调用。计数对象是 `internal/server` 生产代码里这两个函数在这两个文件之外的调用，单位是行。
 
 ```sh
-grep -rnE '\b(holdMaterialOnMajority|fetchMaterialToPath)\(' internal/server --include='*.go' \
-  | grep -v '_test\.go:' | grep -vE '^internal/server/app/(material_majority|material_holder_dqlite)\.go:' | grep -c .
+grep -rnE '\b(holdMaterialOnMajority|fetchMaterialToPath|HoldMaterialOnMajority|FetchMaterialToPath)\(' internal/server --include='*.go' \
+  | grep -v '_test\.go:' | grep -vE '^internal/server/materials/(material_majority|material_holder_dqlite)\.go:' | grep -c .
 ```
 
 排除：测试文件；上面两个文件。初值 0：最新 master（`39ba1317d7`）上这两个函数还不存在；GWKS-797 的两处调用
@@ -2195,7 +2195,7 @@ go run ./scripts/refusalwriters -tags dqlite ./internal/server/...
 - `api/dynamic_extension_response.go`：扩展插件的产品错误透传，`Retry-After` 是插件自己给的，码由插件声明。
 - `app/cluster_upgrade_progress.go`：升级窗口里给浏览器的 HTML 进度页，状态 503 是给入口层看的「未就绪」，不是 JSON 拒绝。
 - `app/member_forward_reach.go`：成员之间的 leader 探测答「不领导」，不是客户端的请求，也不计入拒绝统计。
-- `app/material_holders.go`：成员之间的物料读取太多时的 429，答的是另一个成员，不是客户端的请求。
+- `materials/material_holders.go`：成员之间的物料读取太多时的 429，答的是另一个成员，不是客户端的请求。
 - 待迁到 `WriteRefusal` 的集群拒绝：`hub/session_lifetime.go` 两处（hub 停止接 agent 会话时对 agent 接入的 503，agent 的
   `conn/retry_later.go` 读这两个头）；`proxy/proxy.go` 与 `batch/v1.go`（网关与 `/v1` 批处理接口的 API 密钥核对失败的 503，库不可用，按 OpenAI 错误体写出）；
   `app/generation_requests.go`（业务代际结束时被拒或被截断的请求，没有拒绝计数时自己把原因 `generation_changed` 写在头上，随后同样交给 `answerNotReady`）；`app/business_refusal.go` 的 `mark`

@@ -67,7 +67,7 @@ proxy_store_type_files	15	max
 app_new_lines	33	max
 app_run_lines	94	max
 app_run_goroutines	0	max
-app_prod_lines	66174	max
+app_prod_lines	48388	max
 api_fanout	53	max
 api_opaque_response_fields	46	max
 api_deps_fields	64	max

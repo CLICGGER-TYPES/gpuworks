@@ -114,7 +114,7 @@ func TestNativeReadyzOfAMemberLeftAloneAnswersNoKnownLeaderInTime(t *testing.T) 
 				}
 			}
 			e := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, materialReproofInterval)
-			e.setProofTiming(materialProofTimingFor(tier))
+			e.SetProofTiming(materialProofTimingFor(tier))
 			gate := memberReadinessGate(t, ctx, st, e)
 			readyz := func() (*httptest.ResponseRecorder, time.Duration) {
 				rec := httptest.NewRecorder()
@@ -316,7 +316,7 @@ func TestNativeReadyzOfASurvivingFollowerWithoutHandoverNeverFlapsBackTo200(t *t
 		}
 	}
 	e := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, materialReproofInterval)
-	e.setProofTiming(materialProofTimingFor(tier))
+	e.SetProofTiming(materialProofTimingFor(tier))
 	gate := memberReadinessGate(t, ctx, st, e)
 	if ready, err := e.Reprove(ctx); !ready || err != nil {
 		t.Fatal(ready, err)

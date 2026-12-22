@@ -127,17 +127,22 @@ func TestEnrollmentHandlerGateRoutesClusterBuildToBaseWithActivePreparedHandler(
 // GWKS-1193 (ADR 0151 decision 6) on a real three-member dqlite cluster:
 // when stored deployment launch configurations require normalization under the
 // new build and no schema window ran:
+//
 //  1. Every member refuses to assemble a business generation (read-only check).
+//
 //  2. Followers do not rewrite.
+//
 //  3. The database leader holds off while any member predates /_cluster/build
 //     (404), reports a different build, still has business open, or is down.
+//
 //  4. Once every confirmed member answers over mTLS /_cluster/build with the
 //     leader's build and business closed, the leader atomically normalizes
 //     the rows on its local leader connection and all members pass the check.
+//
 //  5. An unreadable/corrupt row still fails and is never skipped or rewritten.
 //
-//	GPUWORKS_DQLITE_BIN=<helper> GPUWORKS_DQLITE_CLIENT=upstream \
-//	  go test -tags dqlite -count=1 -run TestNativeClusterPreBusinessLaunchConfigNormalizationBreaksDeadlock ./internal/server/app/
+//     GPUWORKS_DQLITE_BIN=<helper> GPUWORKS_DQLITE_CLIENT=upstream \
+//     go test -tags dqlite -count=1 -run TestNativeClusterPreBusinessLaunchConfigNormalizationBreaksDeadlock ./internal/server/app/
 func TestNativeClusterPreBusinessLaunchConfigNormalizationBreaksDeadlock(t *testing.T) {
 	requireChainDatabaseHelper(t)
 	f := newCandidateGrantFixture(t)
@@ -194,7 +199,7 @@ func TestNativeClusterPreBusinessLaunchConfigNormalizationBreaksDeadlock(t *test
 		logs         [3]syncBuffer
 	)
 	for i := range f.databases {
-		dataDir := filepath.Dir(f.receivers[i].root)
+		dataDir := filepath.Dir(f.receivers[i].Root())
 		dbPath := filepath.Join(dataDir, "gpuworks.db")
 		transportDir := filepath.Join(dbPath+".dqlite", ".transport")
 		if err := os.MkdirAll(transportDir, 0700); err != nil {

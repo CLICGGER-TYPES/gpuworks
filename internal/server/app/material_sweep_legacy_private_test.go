@@ -116,13 +116,13 @@ func TestMaterialStartupSweepPurgesLegacyPeerPrivateReplicasBeforeServing(t *tes
 		t.Helper()
 		var comp materialCompletion
 		opening := materialHolderOpening{
-			store: f.st, completion: &comp, dataDir: f.data,
-			holders: f.receiver.holders, clusterID: f.bundle.info.ClusterID, self: 1,
+			Store: f.st.MaterialRepo(), Completion: &comp, DataDir: f.data,
+			Holders: f.receiver.Holders(), ClusterID: f.bundle.info.ClusterID, Self: 1,
 		}
-		if err := opening.open(ctx); err != nil {
+		if err := opening.Open(ctx); err != nil {
 			t.Fatalf("%s: opening.open: %v", label, err)
 		}
-		f.receiver.holders.observeMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
+		f.receiver.Holders().ObserveMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
 		for name, digest := range map[string]string{"peer key": legacyPeerKey, "ca key": legacyCAKey, "master key": legacyMaster} {
 			if copied, indexed := f.has(digest); copied || indexed {
 				t.Fatalf("%s: legacy %s stayed: copied=%v indexed=%v", label, name, copied, indexed)
@@ -145,7 +145,7 @@ func TestMaterialStartupSweepPurgesLegacyPeerPrivateReplicasBeforeServing(t *tes
 	runOpening("after first sweep")
 
 	// Simulate process restart with fresh holders state.
-	restarted, err := newMaterialReceiver(f.receiver.root, 1)
+	restarted, err := newMaterialReceiver(f.receiver.Root(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,13 +233,13 @@ func TestMaterialStartupSweepPurgesRevokedMemberSecretSharedWithBusinessDataRow(
 
 	var comp materialCompletion
 	opening := materialHolderOpening{
-		store: f.st, completion: &comp, dataDir: f.data,
-		holders: f.receiver.holders, clusterID: f.bundle.info.ClusterID, self: 1,
+		Store: f.st.MaterialRepo(), Completion: &comp, DataDir: f.data,
+		Holders: f.receiver.Holders(), ClusterID: f.bundle.info.ClusterID, Self: 1,
 	}
-	if err := opening.open(ctx); err != nil {
+	if err := opening.Open(ctx); err != nil {
 		t.Fatalf("first startup sweep: %v", err)
 	}
-	f.receiver.holders.observeMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
+	f.receiver.Holders().ObserveMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
 
 	// After first sweep: revoked member's secret replicas, manifest, and index rows are ALL gone.
 	for name, digest := range map[string]string{
@@ -270,20 +270,20 @@ func TestMaterialStartupSweepPurgesRevokedMemberSecretSharedWithBusinessDataRow(
 
 	// Simulate restart: replica and index counts stay 0, business data stays intact,
 	// and ca.key (identified locally even without manifest) still returns 403 MATERIAL_READ_FORBIDDEN.
-	restarted, err := newMaterialReceiver(f.receiver.root, 1)
+	restarted, err := newMaterialReceiver(f.receiver.Root(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.receiver = restarted
 	var comp2 materialCompletion
 	opening2 := materialHolderOpening{
-		store: f.st, completion: &comp2, dataDir: f.data,
-		holders: f.receiver.holders, clusterID: f.bundle.info.ClusterID, self: 1,
+		Store: f.st.MaterialRepo(), Completion: &comp2, DataDir: f.data,
+		Holders: f.receiver.Holders(), ClusterID: f.bundle.info.ClusterID, Self: 1,
 	}
-	if err := opening2.open(ctx); err != nil {
+	if err := opening2.Open(ctx); err != nil {
 		t.Fatalf("restart startup sweep: %v", err)
 	}
-	f.receiver.holders.observeMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
+	f.receiver.Holders().ObserveMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
 	for _, digest := range []string{revokedKeyDigest, caKeyDigest, revokedManifestDigest} {
 		if copied, indexed := f.has(digest); copied || indexed {
 			t.Fatalf("after restart: %s reappeared: copied=%v indexed=%v", digest, copied, indexed)
@@ -342,9 +342,9 @@ func TestMaterialStartupSweepPurgesUnlabeledAndPeerPrivatePathReplicas(t *testin
 	// Case B: Legacy files placed directly under peer-private paths inside material-replicas/
 	// and a legacy peer-private path index row (referenced by a business-data row too).
 	peerPrivateFiles := []string{
-		filepath.Join(f.receiver.root, "master.key"),
-		filepath.Join(f.receiver.root, "cluster-enrollment", "server.key"),
-		filepath.Join(f.receiver.root, "gpuworks.db.join", "member.key"),
+		filepath.Join(f.receiver.Root(), "master.key"),
+		filepath.Join(f.receiver.Root(), "cluster-enrollment", "server.key"),
+		filepath.Join(f.receiver.Root(), "gpuworks.db.join", "member.key"),
 	}
 	for _, p := range peerPrivateFiles {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
@@ -379,13 +379,13 @@ func TestMaterialStartupSweepPurgesUnlabeledAndPeerPrivatePathReplicas(t *testin
 
 	var comp materialCompletion
 	opening := materialHolderOpening{
-		store: f.st, completion: &comp, dataDir: f.data,
-		holders: f.receiver.holders, clusterID: f.bundle.info.ClusterID, self: 1,
+		Store: f.st.MaterialRepo(), Completion: &comp, DataDir: f.data,
+		Holders: f.receiver.Holders(), ClusterID: f.bundle.info.ClusterID, Self: 1,
 	}
-	if err := opening.open(ctx); err != nil {
+	if err := opening.Open(ctx); err != nil {
 		t.Fatalf("startup sweep: %v", err)
 	}
-	f.receiver.holders.observeMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
+	f.receiver.Holders().ObserveMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
 
 	for name, digest := range map[string]string{
 		"unlabeled PEM private key":    pemKeyDigest,

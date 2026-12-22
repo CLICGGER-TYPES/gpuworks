@@ -540,12 +540,12 @@ const (
 const (
 	ErrorClusterTLSRequired        = "CLUSTER_TLS_REQUIRED"
 	ErrorClusterRequestInvalid     = "CLUSTER_REQUEST_INVALID"
-	ErrorClusterUnavailable        = "CLUSTER_UNAVAILABLE"
+	ErrorClusterUnavailable        = messages.ErrorClusterUnavailable
 	ErrorClusterInvitationRequired = "CLUSTER_INVITATION_REQUIRED"
 	ErrorClusterIdentityMismatch   = "CLUSTER_IDENTITY_MISMATCH"
 	ErrorClusterAdmissionRejected  = "CLUSTER_ADMISSION_REJECTED"
-	ErrorClusterUpgradeInProgress  = "CLUSTER_UPGRADE_IN_PROGRESS" // every business answer of a member during a cluster schema upgrade
-	ErrorClusterClockSkew          = "CLUSTER_CLOCK_SKEW"          // readiness and business of a member whose clock is {offset_ms} off the leader's (beyond {limit_ms})
+	ErrorClusterUpgradeInProgress  = "CLUSTER_UPGRADE_IN_PROGRESS"  // every business answer of a member during a cluster schema upgrade
+	ErrorClusterClockSkew          = messages.ErrorClusterClockSkew // readiness and business of a member whose clock is {offset_ms} off the leader's (beyond {limit_ms})
 )
 
 // ErrorServerSettingPerMember refuses, on a member of a control plane
