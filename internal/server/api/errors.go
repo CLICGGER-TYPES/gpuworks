@@ -497,6 +497,7 @@ const (
 	ErrorNodeRequirementsUnmet       = messages.ErrorNodeRequirementsUnmet
 	ErrorPlacementStrategyInvalid    = messages.ErrorPlacementStrategyInvalid
 	ErrorDeploymentNeverFits         = messages.ErrorDeploymentNeverFits
+	ErrorDeploymentRankNeverFits     = messages.ErrorDeploymentRankNeverFits
 	ErrorGPUUtilizationTooLow        = messages.ErrorGPUUtilizationTooLow
 	ErrorNodeRequirementsNotEditable = messages.ErrorNodeRequirementsNotEditable
 )

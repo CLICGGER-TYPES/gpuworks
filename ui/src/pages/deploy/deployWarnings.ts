@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 
 import type { ProductWarning } from "../../api";
 import { deployScenarioLabel } from "./deployScenario.ts";
+import { startupRankLabel } from "./startupRank.ts";
 
 // PD_UNVERIFIED_COMBINATION's params.feature names a flag/feature by its
 // wire identifier (dgpu, mode, ...), not prose - the
@@ -29,10 +30,7 @@ export function warningText(
     defaultValue: warning.code,
   });
   if (warning.code !== "PLANNING_MANUAL_GPU_STARTUP" || params.rank == null) return text;
-  const rank = t("startupRank", { node: params.node, rank: params.rank });
-  const role = typeof params.role === "string" ? t(`pd.role.${params.role}`, { defaultValue: params.role }) : "";
-  const unit = typeof params.unit === "number" ? t("startupUnit", { unit: params.unit + 1 }) : "";
-  return [role, unit, rank, text].filter(Boolean).join(" · ");
+  return `${startupRankLabel(t, params)} · ${text}`;
 }
 
 // The warnings evaluate returns for a template run on another image than its

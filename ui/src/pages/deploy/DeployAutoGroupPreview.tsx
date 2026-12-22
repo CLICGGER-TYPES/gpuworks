@@ -34,7 +34,7 @@ export default function AutoGroupPreview({
                 {rank.role === "follower" ? "Worker" : "Master"}
               </Tag>
               <strong>{rank.node_name || (node ? nodeDisplayName(node) : rank.node_uuid.slice(0, 8))}</strong>
-              <span>{result?.parallelism?.gpus_per_node ?? node?.gpu_count ?? 0} GPU</span>
+              <span>{result?.parallelism?.gpus_per_node ?? node?.gpu_count ?? "—"} GPU</span>
             </div>
           );
         })}

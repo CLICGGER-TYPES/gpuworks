@@ -656,7 +656,6 @@
     "contextExceeds": "One request of the maximum context does not fit in the KV cache. Startup memory is about {{required}} / {{capacity}} GiB per GPU.",
     "grade": {
       "rough": "Rough Estimate",
-      "notApplicable": "Not applicable",
       "measured": "Measured",
       "incomplete": "Incomplete"
     },
@@ -677,7 +676,7 @@
     "startupMinimum": "Minimum startup requirement: {{value}} GiB",
     "actualTotal": "Actual measured usage: {{value}} GiB",
     "utilization": "(utilization {{value}}%)",
-    "confidence": "Estimate confidence: {{value}}",
+    "kvBasis": "KV capacity basis: {{value}}",
     "partitionCapacity": "dGPU limit {{value}} GiB",
     "kvPoolSummary": "KV pool {{value}} GiB · estimated {{tokens}} tokens",
     "measuredKvSummary": "KV pool {{value}} GiB · {{tokens}} tokens reported by the engine at startup",

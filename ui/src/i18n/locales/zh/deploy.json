@@ -656,7 +656,6 @@
     "contextExceeds": "按最大上下文，一次请求放不进 KV 缓存。启动固定需求每卡约 {{required}} / {{capacity}} GiB。",
     "grade": {
       "rough": "粗估",
-      "notApplicable": "不适用",
       "measured": "实测",
       "incomplete": "不完整"
     },
@@ -677,7 +676,7 @@
     "startupMinimum": "最小启动要求：{{value}} GiB",
     "actualTotal": "实际测得占用：{{value}} GiB",
     "utilization": "（利用率 {{value}}%）",
-    "confidence": "估算置信度：{{value}}",
+    "kvBasis": "KV 容量依据：{{value}}",
     "partitionCapacity": "dGPU 上限 {{value}} GiB",
     "kvPoolSummary": "KV pool {{value}} GiB · 预计 {{tokens}} tokens",
     "measuredKvSummary": "KV pool {{value}} GiB · 引擎启动时报告 {{tokens}} tokens",

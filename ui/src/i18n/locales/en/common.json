@@ -315,6 +315,7 @@
     "NODE_REQUIREMENTS_UNMET": "The node does not satisfy the deployment's node requirements: {{detail}}",
     "PLACEMENT_STRATEGY_INVALID": "Unsupported placement strategy: {{strategy}}",
     "DEPLOYMENT_NEVER_FITS": "No node this deployment may run on could fit a replica, even with nothing else running: {{pool}} candidate nodes, {{shapes}} hardware shapes; {{node}} refused ({{reason}}). Choose a smaller configuration or other nodes.",
+    "DEPLOYMENT_RANK_NEVER_FITS": "{{where}} could not fit even with nothing else running on the node: {{reason}} Choose a smaller configuration or another node.",
     "NODE_REQUIREMENTS_NOT_EDITABLE": "This deployment lists its nodes rank by rank ({{shape}}); it has no node requirements to edit.",
     "DGPU_QUOTA_INVALID": "Invalid dGPU quota: {{field}} = {{value}}",
     "DGPU_QUOTA_NOT_PARTITIONED": "This deployment runs on whole cards; it has no dGPU quota to change.",
