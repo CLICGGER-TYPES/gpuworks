@@ -19,22 +19,6 @@ func (a *apiHandlers) scaling() planning.Scaling {
 	return planning.Scaling{Store: a.d.Store, Resolve: a.networks().Resolve, Online: a.d.Online, UCXNetlinkHang: a.ucxNetlinkHangOf()}
 }
 
-// writeScaleErr answers a scaling failure with the HTTP status of its kind
-// (planning.ScaleErrorKindOf).
-func writeScaleErr(w http.ResponseWriter, err error) {
-	kind, inner := planning.ScaleErrorKindOf(err)
-	status := http.StatusInternalServerError
-	switch kind {
-	case planning.ScaleInvalid:
-		status = http.StatusBadRequest
-	case planning.ScaleConflict:
-		status = http.StatusConflict
-	case planning.ScaleGone:
-		status = http.StatusNotFound
-	}
-	writeErr(w, status, inner)
-}
-
 // setPlacementMode answers PUT /deployments/{id}/placement-mode
 // (deployment.Settings.SetPlacementMode).
 func (a *apiHandlers) setPlacementMode(w http.ResponseWriter, r *http.Request) {

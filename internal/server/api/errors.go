@@ -132,9 +132,9 @@ const (
 	ErrorServedNameInUse                        = messages.ErrorServedNameInUse
 	ErrorRestartStrategyInvalid                 = messages.ErrorRestartStrategyInvalid
 	ErrorReplicasTooFew                         = messages.ErrorReplicasTooFew
-	ErrorReplicasBodyShape                      = "REPLICAS_BODY_SHAPE"
+	ErrorReplicasBodyShape                      = messages.ErrorReplicasBodyShape
 	ErrorReplicasRemoveInvalid                  = messages.ErrorReplicasRemoveInvalid
-	ErrorReplicasChanged                        = "REPLICAS_CHANGED"
+	ErrorReplicasChanged                        = messages.ErrorReplicasChanged
 	ErrorReplicasRemoveTooMany                  = messages.ErrorReplicasRemoveTooMany
 	ErrorUnitUnknown                            = "UNIT_UNKNOWN"
 	ErrorUnitNotFailed                          = "UNIT_NOT_FAILED"
