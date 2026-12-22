@@ -136,7 +136,7 @@ func TestCheckPDNetwork(t *testing.T) {
 		"sleepable Mooncake RDMA on host RDMA": {rdma, two, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDSleepRDMAUnsupported, map[string]any{"mode": "vllm-ppu-mooncake-rdma", "network": "shared"}},
 	} {
 		sleepable := strings.HasPrefix(name, "sleepable ")
-		code, params := productCodeAndParams(t, CheckPDNetwork(tc.mode, tc.nodes, tc.group, sleepable))
+		code, params := productCodeAndParams(t, CheckPDNetwork(tc.mode, tc.nodes, tc.group, sleepable, nil))
 		if code != tc.code || !reflect.DeepEqual(params, tc.params) {
 			t.Errorf("%s: %s %v, want %s %v", name, code, params, tc.code, tc.params)
 		}
@@ -253,7 +253,7 @@ func TestCheckPDNetworkValidatesAcceleratorBootstrapInventory(t *testing.T) {
 			[]store.Node{matching}, netplan.Group{Ranks: map[uint]netplan.Resolved{1: {NodeID: 1, IP: "127.0.0.1"}}}, "", nil,
 		},
 	} {
-		code, params := productCodeAndParams(t, CheckPDNetwork(mode, tc.nodes, tc.group, false))
+		code, params := productCodeAndParams(t, CheckPDNetwork(mode, tc.nodes, tc.group, false, nil))
 		if code != tc.code || !reflect.DeepEqual(params, tc.params) {
 			t.Errorf("%s: %s %v, want %s %v", name, code, params, tc.code, tc.params)
 		}
@@ -275,13 +275,13 @@ func TestCheckPDNetworkValidatesAcceleratorBootstrapInventory(t *testing.T) {
 			1: {NodeID: 1, HCAs: []string{"ppu0"}},
 		},
 	}
-	if err := CheckPDNetwork(ipc, []store.Node{ppu}, ipcGroup, false); err != nil {
+	if err := CheckPDNetwork(ipc, []store.Node{ppu}, ipcGroup, false, nil); err != nil {
 		t.Fatalf("local PPU IPC on an accelerator network = %v, want accepted", err)
 	}
 	// The equivalent HCCL placement still needs a reported bootstrap pair:
 	// an accelerator network whose CIDR matched no host interface leaves it
 	// empty, which HCCL cannot use for its handshake.
-	code, params := productCodeAndParams(t, CheckPDNetwork(mode, []store.Node{ppu}, ipcGroup, false))
+	code, params := productCodeAndParams(t, CheckPDNetwork(mode, []store.Node{ppu}, ipcGroup, false, nil))
 	if code != messages.ErrorPDNetworkBootstrapMismatch || params["ip"] != "" || params["network"] != "ppu-net" {
 		t.Fatalf("HCCL with no resolved bootstrap pair = %s %v, want %s", code, params, messages.ErrorPDNetworkBootstrapMismatch)
 	}

@@ -62,6 +62,9 @@ type pdCardPort struct {
 }
 
 func (p pdCardPort) label() string {
+	if p.rail.Direct() {
+		return p.node.DisplayName() + "/" + p.rail.Name
+	}
 	return fmt.Sprintf("%s/%s (%s)", p.node.DisplayName(), p.rail.Name, p.rail.IP())
 }
 
@@ -129,12 +132,19 @@ func pdCardNetworkWarnings(p *pdRequest, group netplan.Group, runs []store.Netwo
 }
 
 // An UP port or matching card numbers does not prove peer reachability.
-// Match both measured endpoint IPs; tool errors remain unknown.
+// Match both measured endpoint addresses; tool errors remain unknown.
 func pdCardProbe(probes map[pdCardProbeKey]int, source, target pdCardPort) int {
 	if source.rail.Gap() != "" || target.rail.Gap() != "" {
 		return 0
 	}
-	return probes[pdCardProbeKey{source.node.UUID, source.rail.Name, source.rail.IP(), target.node.UUID, target.rail.Name, target.rail.IP()}]
+	src, dst := source.rail.IP(), target.rail.IP()
+	if source.rail.Direct() || target.rail.Direct() {
+		var ok bool
+		if src, dst, ok = netplan.DirectEndpoints(source.rail, target.rail); !ok {
+			return 0
+		}
+	}
+	return probes[pdCardProbeKey{source.node.UUID, source.rail.Name, src, target.node.UUID, target.rail.Name, dst}]
 }
 
 type pdCardProbeKey struct {
@@ -159,7 +169,11 @@ func pdCardProbes(runs []store.NetworkTestRun, nodes map[string]*store.Node, now
 				continue
 			}
 			for _, rail := range pair.Rails {
-				key := pdCardProbeKey{pair.SourceUUID, rail.Rail, rail.SourceIP, pair.TargetUUID, rail.TargetRail, rail.TargetIP}
+				src, dst := rail.SourceIP, rail.TargetIP
+				if rail.SourceEID != "" {
+					src, dst = rail.SourceEID, rail.TargetEID
+				}
+				key := pdCardProbeKey{pair.SourceUUID, rail.Rail, src, pair.TargetUUID, rail.TargetRail, dst}
 				if probes[key] != 0 {
 					continue
 				}
@@ -173,7 +187,7 @@ func pdCardProbes(runs []store.NetworkTestRun, nodes map[string]*store.Node, now
 					continue
 				}
 				probes[key] = status
-				probes[pdCardProbeKey{pair.TargetUUID, rail.TargetRail, rail.TargetIP, pair.SourceUUID, rail.Rail, rail.SourceIP}] = status
+				probes[pdCardProbeKey{pair.TargetUUID, rail.TargetRail, dst, pair.SourceUUID, rail.Rail, src}] = status
 			}
 		}
 	}

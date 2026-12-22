@@ -70,7 +70,11 @@ func (r *evaluateState) resolveEngineAndModel() bool {
 		}
 		return false
 	}
-	r.model, err = r.s.resolveDeploymentModelFromTemplate(r.ctx, r.req.ModelID, &r.selection, r.req.TemplateID)
+	if r.storedMultiEdit != nil {
+		r.model, err = r.s.d.Store.GetModel(r.storedMultiEdit.ModelID)
+	} else {
+		r.model, err = r.s.resolveDeploymentModelFromTemplate(r.ctx, r.req.ModelID, &r.selection, r.req.TemplateID)
+	}
 	if r.errs.add("model_id", err) {
 		r.writeFieldErrors()
 		return false
@@ -176,6 +180,11 @@ func (r *evaluateState) materializeLaunch() bool {
 	if fitErr, _ := checkEditPinnedParallelism(r.eng.Name(), r.req, r.launch, r.base.stored()); r.errs.add("placement.tp", fitErr) {
 		r.writeFieldErrors()
 		return false
+	}
+	// Settle the served-name marker for rank evaluation after copying form and
+	// effective params, so the internal empty-string marker never leaks to the UI.
+	if r.req.NNodes > 1 && templatePlacementResolver(r.selection.Placement) != "" {
+		r.servedName = distributedServedName(r.req, r.model, &r.quick)
 	}
 	return true
 }

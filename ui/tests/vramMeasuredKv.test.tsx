@@ -45,6 +45,8 @@ await i18n.use(initReactI18next).init({
     fitFits: "fits",
     fitNoFit: "does not fit",
     segment: JSON.parse(readFileSync(new URL("../src/i18n/locales/en/deploy.json", import.meta.url), "utf8")).vram.segment,
+    cpuOffload: JSON.parse(readFileSync(new URL("../src/i18n/locales/en/deploy.json", import.meta.url), "utf8")).vram.cpuOffload,
+    offloadUncounted: JSON.parse(readFileSync(new URL("../src/i18n/locales/en/deploy.json", import.meta.url), "utf8")).vram.offloadUncounted,
     kvReason: {
       kv_no_measurement: "no measured KV cost for this model",
       kv_startup_exceeds_capacity: "it does not fit even before the KV cache",
@@ -194,4 +196,17 @@ test("the parallelism badge states the degrees, not the number of weight shards"
   // An instance's schedule record has only the shard count, which is no TP.
   renderBreakdown({ ...sharded, source: "measured" }, measured);
   assert.equal(screen.queryByText(/^TP /), null);
+});
+
+test("the weights bar excludes what CPU offload keeps in host memory", () => {
+  const offloaded = { ...(breakdown as Record<string, unknown>), weight_bytes: 16 * GIB, per_gpu_bytes: 11 * GIB, startup_fixed_bytes: 11 * GIB };
+  renderBreakdown({ ...offloaded, cpu_offload_bytes_per_gpu: 6 * GIB });
+  assert.ok(screen.getByText("Weights 10.0 GiB"));
+  assert.ok(screen.getByText(/CPU offload keeps 6\.0 GiB of weights per GPU/));
+  assert.equal(screen.queryByText(/estimate may be high/), null);
+  cleanup();
+  renderBreakdown({ ...offloaded, offload_uncounted: true });
+  assert.ok(screen.getByText("Weights 16.0 GiB"));
+  assert.ok(screen.getByText(/estimate may be high/));
+  assert.equal(screen.queryByText(/CPU offload keeps/), null);
 });

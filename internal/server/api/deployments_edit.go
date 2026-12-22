@@ -420,14 +420,13 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err := a.deployments().CheckRequestedAPIPort(req, snapshot.ExtraArgs, dep.ID); err != nil {
 		return bad(err)
 	}
+	// The create's rule on the pinned cards, judged as the edit preview
+	// judges it: only when the edit changes what the rule reads.
+	if err := deployment.CheckEditPinnedParallelism(engine.Name(), req, launch, dep); err != nil {
+		return bad(err)
+	}
 	if shape == deploymentShapeMulti {
-		// Count the effective DP after applying the stored base and edits,
-		// exactly as create does. An omitted field retains the stored value.
-		dp, err := deploy.PlacementDataParallel(engine.Name(), launch.Quick.DP, launch.TemplateResidual, launch.UserResidual)
-		if err != nil {
-			return bad(err)
-		}
-		if _, err := a.deployments().PrepareDistributedEdit(req, dp, dep.ID); err != nil {
+		if err := a.deployments().PreflightDistributedEdit(ctx, dep, req, engine, launch, snapshot, model); err != nil {
 			return bad(err)
 		}
 		withUnits, err := deployment.WithStoredUnits(dep.Placement, deployment.StoredPlacement(req.Placement, false))
@@ -447,11 +446,6 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	}
 	next.QuickParams = keepEquivalentJSON(dep.QuickParams, quickParams)
 	next.ExtraArgs = deploy.FormatArgsText(launch.UserResidual)
-	// The create's rule on the pinned cards, judged as the edit preview
-	// judges it: only when the edit changes what the rule reads.
-	if err := deployment.CheckEditPinnedParallelism(engine.Name(), req, launch, dep); err != nil {
-		return bad(err)
-	}
 	storedOverrides, err := storedObject(dep.ContainerOverrides)
 	if err != nil {
 		return internal(err)

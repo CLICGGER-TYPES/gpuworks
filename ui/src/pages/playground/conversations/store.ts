@@ -1,8 +1,7 @@
-import { buildChatBody } from "../api";
 import { streamLimit, type StreamLimit } from "../streamLimit";
-import type { Attachment, ChatMessage, ParameterState, StreamOptionDefinition } from "../types";
+import type { Attachment, ChatMessage, ParameterState, PlaygroundModel, StreamOptionDefinition } from "../types";
 import { openConversationDB, type ConversationDB } from "./db";
-import { historyMessages } from "./history";
+import { prepareColumnChat } from "./history";
 import {
   inherit, isEmpty, markInterrupted, MAX_COLUMNS, newColumn, newConversation, newestFirst, newID, overflow, streamingMessages, titleFrom,
   type Conversation, type ConversationColumn, type ConversationMode,
@@ -293,7 +292,7 @@ export class ConversationStore {
    * It is refused as a whole when the columns would take the page past its
    * stream limit, or when another page is still generating here.
    */
-  send(text: string, attachments: Attachment[], streamOptions: StreamOptionDefinition[]): SendResult {
+  send(text: string, attachments: Attachment[], streamOptions: StreamOptionDefinition[], models: PlaygroundModel[] = []): SendResult {
     const conversation = this.current();
     if (!conversation || (!text.trim() && !attachments.length)) return { status: "invalid", error: "" };
     if (streamingMessages(conversation).some((message) => message.owner !== this.opts.pageID)) return { status: "busy" };
@@ -301,26 +300,33 @@ export class ConversationStore {
     const need = conversation.columns.length;
     const { limit } = this.state.limit;
     if (this.streams.size - own + need > limit) return { status: "limited", need, running: this.streams.size, limit };
+    let requests;
     try {
-      for (const column of conversation.columns) buildChatBody(column.model, historyMessages(column), column.parameters, streamOptions);
+      requests = new Map(conversation.columns.map((column) => {
+        const operation = models.find((model) => model.id === column.model)?.operations.find((op) => op.type === "openai.chat");
+        const user: ChatMessage = { id: newID("user"), role: "user", content: text, attachments };
+        const { body, turnKwargs } = prepareColumnChat(column, streamOptions, operation, user);
+        if (turnKwargs) user.turnKwargs = turnKwargs;
+        return [column.id, { user, body }] as const;
+      }));
     } catch (error) {
       return { status: "invalid", error: (error as Error).message };
     }
     for (const column of conversation.columns) this.abortColumn(conversation.id, column);
     const now = this.opts.now();
-    const started: { column: ConversationColumn; message: ChatMessage }[] = [];
+    const started: { parameters: ParameterState; body: Record<string, unknown>; message: ChatMessage }[] = [];
     this.update(conversation.id, (current) => ({
       ...current,
       title: current.titleEdited || current.title ? current.title : titleFrom(text, attachments[0]?.name),
       updatedAt: now,
       columns: current.columns.map((column) => {
-        const user: ChatMessage = { id: newID("user"), role: "user", content: text, attachments };
+        const { user, body } = requests.get(column.id)!;
         const reply: ChatMessage = { id: newID("assistant"), role: "assistant", content: "", streaming: true, model: column.model, owner: this.opts.pageID };
-        started.push({ column: { ...column, messages: [...column.messages, user] }, message: reply });
+        started.push({ parameters: column.parameters, body, message: reply });
         return { ...column, messages: [...column.messages, user, reply] };
       }),
     }), "now");
-    for (const { column, message } of started) void this.streams.start(conversation.id, column, message, streamOptions);
+    for (const { parameters, body, message } of started) void this.streams.start(conversation.id, body, parameters, message);
     return { status: "sent" };
   }
 

@@ -53,24 +53,46 @@ func (r *rankRefusal) productError() error {
 
 // Only drafts with an unstated degree come here. Fixed placements and edits
 // keep their existing admission and may wait for cards at launch time.
-func (s *Service) recommendDistributed(ctx context.Context, req *dto.DeployRequest, dp int, eng deploy.Engine, launch deploy.Materialized, selection templateSelection, model *store.Model) ([]*store.Node, error) {
+func (s *Service) recommendDistributed(ctx context.Context, req *dto.DeployRequest, dp int, eng deploy.Engine, launch deploy.Materialized, selection templateSelection, model *store.Model) ([]*store.Node, []map[string]any, error) {
 	// The trials judge the placement as planning does (requestPlacement below),
 	// not as parsed here.
 	nodes, _, err := s.distributedNodes(req, 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	p, err := requestPlacement(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	resolver := templatePlacementResolver(selection.Placement)
+	fallback := func() ([]*store.Node, []map[string]any, error) {
+		overrides, _ := RequestContainerOverrides(req.ContainerOverrides)
+		source := resolver
+		if !deploy.UsesDistributedTemplateTP(eng.Name(), deploy.CommandMode(overrides.CommandMode)) {
+			source = ""
+		}
+		if source != "" {
+			for i, node := range nodes {
+				if node.GPUs == nil {
+					withGPUs, err := s.d.Store.NodeWithGPUs(node.UUID)
+					if err != nil {
+						return nodes, nil, err
+					}
+					nodes[i] = withGPUs
+				}
+			}
+		}
+		variables, err := setTemplateParallelism(ctx, req, nodes, p, dp, source)
+		return nodes, variables, err
+	}
+
 	group, err := s.prepareRankNetwork(req, nodes)
 	if err != nil {
 		// A fixed layout reports its parallelism before the rank network.
 		if _, cause := nodeParallelism(nodes, p, dp); cause != nil {
-			return nil, cause
+			return nil, nil, cause
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	// A draft the trials cannot plan for a reason another check owns keeps
 	// the node-derived default, and that check reports the input as it does
@@ -78,32 +100,37 @@ func (s *Service) recommendDistributed(ctx context.Context, req *dto.DeployReque
 	// image a node cannot run, or a partition backend a node cannot use.
 	overrides, overrideErr := RequestContainerOverrides(req.ContainerOverrides)
 	if overrideErr != nil || model.WeightBytes <= 0 && (selection.Spec == nil || max(selection.Spec.WeightBytes, selection.Spec.RuntimeWeightBytes) <= 0) {
-		return nodes, setNodeParallelism(req, nodes, p, dp)
+		return fallback()
 	}
 	ranks := make([]planning.LaunchRequest, 0, len(nodes))
 	capacity := math.MaxInt
+	peers := planning.GroupPeers(nodes, group)
+	quick := launch.Quick
+	servedName := distributedServedName(req, model, &quick)
 	for i, n := range nodes {
 		if err := ctx.Err(); err != nil {
-			return nodes, err
+			return nodes, nil, err
 		}
 		node, err := s.d.Store.NodeWithGPUs(n.UUID)
 		if err != nil {
-			return nodes, err
+			return nodes, nil, err
 		}
+		nodes[i] = node
 		image := s.rankImage(eng.Name(), selection, req.Image, node)
 		backend, backendErr := ResolvePartitionBackend(node, req.VRAMLimitGiB, req.PartitionBackend)
 		if image.Blocking || backendErr != nil {
-			return nodes, setNodeParallelism(req, nodes, p, dp)
+			return fallback()
 		}
 		capacity = min(capacity, len(node.OwnedGPUs()))
 		mount, components := previewComponentMounts(s.d.Store, selection.Components, node)
 		rank := evaluationLaunchRequest(evaluatePlanEnv{
 			request: req, response: &dto.EvaluateResponse{Image: image.Image}, engine: eng, model: model,
-			selection: selection, placement: p, quick: launch.Quick, userExtraArgs: launch.UserResidual,
-			templateResidual: launch.TemplateResidual, servedName: req.ServedName, requestOverrides: overrides,
+			selection: selection, placement: p, quick: quick, userExtraArgs: launch.UserResidual,
+			templateResidual: launch.TemplateResidual, servedName: servedName, requestOverrides: overrides,
 			modelMount: mount, componentMounts: components,
 		}, node)
 		rank.Topology = planning.PreviewRankTopology(req.NNodes, i, group.Ranks[node.ID])
+		rank.Topology.Peers = peers
 		rank.ModelRules.SaveTo = s.previewSaveToStorageID(req.ModelSource, model, node)
 		rank.PartitionBackend = backend
 		rank.ImplicitServedName = s.implicitServedName(node)
@@ -121,11 +148,24 @@ func (s *Service) recommendDistributed(ctx context.Context, req *dto.DeployReque
 	// came in the search.
 	var refused *rankRefusal
 	var failed error
+	var commandConflict error
+	var accepted map[planning.ParallelismSpec][]map[string]any
+	if resolver != "" {
+		accepted = make(map[planning.ParallelismSpec][]map[string]any)
+	}
 	spec, err := planning.PlanDistributedParallelism(ctx, hint, capacity, layers, ranks[0].Selection.PlacementResolver() != "", func(candidate planning.ParallelismSpec) (planning.DistributedTrial, error) {
-		trial, err := s.trialDistributedRanks(ctx, ranks, candidate)
+		trial, variables, err := s.trialDistributedRanks(ctx, ranks, candidate, accepted != nil)
+		if err == nil && accepted != nil {
+			accepted[candidate] = variables
+		}
 		var refusal *rankRefusal
 		var unresolved *planning.LaunchResolveError
+		var product *messages.ProductError
 		switch {
+		case errors.As(err, &product) && product.Code() == messages.ErrorDistributedTemplateTPMismatch:
+			if product.Params()["source"] == "command" {
+				commandConflict = err
+			}
 		case errors.As(err, &refusal):
 			refused = refusal
 		case err != nil && !errors.As(err, &unresolved):
@@ -136,55 +176,67 @@ func (s *Service) recommendDistributed(ctx context.Context, req *dto.DeployReque
 	switch {
 	case err == nil:
 		setDistributedDegrees(req, spec.TP, spec.PP)
-		return nodes, nil
+		return nodes, accepted[spec], nil
 	case ctx.Err() != nil:
-		return nodes, ctx.Err()
+		return nodes, nil, ctx.Err()
 	case failed != nil:
-		return nodes, failed
+		return nodes, nil, failed
+	case commandConflict != nil:
+		return nodes, nil, commandConflict
 	case refused != nil:
-		return nodes, refused.productError()
+		return nodes, nil, refused.productError()
 	case errors.Is(err, planning.ErrNoDistributedLayout):
 		// Keep the original capacity and divisibility errors on their fields.
 		if _, cause := nodeParallelism(nodes, p, dp); cause != nil {
-			return nodes, cause
+			return nodes, nil, cause
 		}
-		return nodes, (&rankRefusal{node: nodeNames(nodes), reason: messages.RecommendationReasonNoLayout}).productError()
+		return nodes, nil, (&rankRefusal{node: nodeNames(nodes), reason: messages.RecommendationReasonNoLayout}).productError()
 	}
 	// Every candidate failed a launch check the platform runs for any layout
 	// - a hand-written command whose degrees match none of them, say. The
 	// draft keeps the node-derived default and that check reports it as it
 	// does for a fixed layout.
-	return nodes, setNodeParallelism(req, nodes, p, dp)
+	return fallback()
 }
 
 // trialDistributedRanks plans candidate on every rank. A rank that refuses
 // moves to the front of ranks: a node short of cards for one layout is the
 // likeliest to refuse the next, larger one, so later trials stop at it first.
-func (s *Service) trialDistributedRanks(ctx context.Context, ranks []planning.LaunchRequest, candidate planning.ParallelismSpec) (planning.DistributedTrial, error) {
+func (s *Service) trialDistributedRanks(ctx context.Context, ranks []planning.LaunchRequest, candidate planning.ParallelismSpec, collectVariables bool) (planning.DistributedTrial, []map[string]any, error) {
 	result := planning.DistributedTrial{Preference: math.MaxInt64}
+	var variables []map[string]any
+	if collectVariables {
+		variables = make([]map[string]any, len(ranks))
+	}
 	for i, rank := range ranks {
 		if err := ctx.Err(); err != nil {
-			return planning.DistributedTrial{}, err
+			return planning.DistributedTrial{}, nil, err
 		}
 		rank.Placement.TP, rank.Placement.PP = candidate.TP, candidate.PP
 		node := rank.Node.DisplayName()
 		plan, refusal, err := planning.PlanTemplateLaunch(ctx, s.d.Store, s.networks(), rank.Node, rank, rank.Selection)
+		if failure := plan.Output.PlacementError; failure != nil && plan.Output.Placement.Reason == "" {
+			return planning.DistributedTrial{}, nil, messages.TemplateResolverFailure(rank.Node.UUID, failure)
+		}
 		if err != nil {
-			return planning.DistributedTrial{}, err
+			return planning.DistributedTrial{}, nil, err
 		}
 		if refusal != nil {
 			promoteRank(ranks, i)
-			return planning.DistributedTrial{}, &rankRefusal{node: node, reason: refusal.Code, params: refusal.Params}
+			return planning.DistributedTrial{}, nil, &rankRefusal{node: node, reason: refusal.Code, params: refusal.Params}
 		}
 		// A catalog placement can still reject the GPU set the scheduler chose.
 		if plan.Output.PlacementError != nil {
 			promoteRank(ranks, i)
-			return planning.DistributedTrial{}, &rankRefusal{node: node, reason: scheduler.ReasonPlacementRejected, cause: plan.Output.PlacementError}
+			return planning.DistributedTrial{}, nil, &rankRefusal{node: node, reason: scheduler.ReasonPlacementRejected, cause: plan.Output.PlacementError}
+		}
+		if collectVariables {
+			variables[rank.Topology.NodeRank] = plan.LaunchInput.PlacementVariables
 		}
 		result.Preference = min(result.Preference, plan.Output.Result.Plan.Preference)
 		result.ContextShort = result.ContextShort || plan.Output.ContextShort()
 	}
-	return result, nil
+	return result, variables, nil
 }
 
 func promoteRank(ranks []planning.LaunchRequest, i int) {

@@ -47,12 +47,13 @@ export default function VRAMBreakdown({
   };
   const shards = breakdown.tensor_parallel > 0 ? breakdown.tensor_parallel : 1;
   const { tp = 1, pp = 1 } = breakdown;
+  const offloadGiB = toGiB(breakdown.cpu_offload_bytes_per_gpu ?? 0);
   // A per-device contract includes runtime overhead. Its components cannot
   // be reconstructed from the size of the checkpoint.
   const fixedSegs: Seg[] = breakdown.source === "catalog" ? [
     { key: "catalog", label: t("vram.segment.catalog"), color: COLORS.weights, gib: toGiB(breakdown.per_gpu_bytes) },
   ] : [
-    { key: "weights", label: t("vram.segment.weights"), color: COLORS.weights, gib: toGiB(breakdown.weight_bytes) / shards },
+    { key: "weights", label: t("vram.segment.weights"), color: COLORS.weights, gib: toGiB(breakdown.weight_bytes) / shards - offloadGiB },
 		{ key: "mm", label: t("vram.segment.multimodal"), color: COLORS.mm, gib: toGiB(breakdown.mm_encoder_bytes || 0) / shards },
     { key: "reserve", label: t("vram.segment.reserve"), color: COLORS.reserve, gib: toGiB(breakdown.reserve_bytes || 0) },
   ];
@@ -173,6 +174,8 @@ export default function VRAMBreakdown({
         </span>
       )}
       {showEstimated && <span className="text-fg-muted block mt-1">{t("vram.startupMinimum", { value: startupMinimumGiB.toFixed(1) })}</span>}
+      {showEstimated && offloadGiB > 0 && <span className="text-fg-muted block mt-1">{t("vram.cpuOffload", { value: offloadGiB.toFixed(1) })}</span>}
+      {showEstimated && breakdown.offload_uncounted && <span className="text-fg-muted block mt-1">{t("vram.offloadUncounted")}</span>}
     </>
   );
   if (inDetailCard) return (

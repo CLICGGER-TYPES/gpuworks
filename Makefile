@@ -106,9 +106,14 @@ seed-manifest:
 		$(SEED_BUILD) manifest > "$$tmp"; mv "$$tmp" bin/seed-catalog/manifest.yaml
 
 .PHONY: test-seed-catalog-build
-test-seed-catalog-build:
+test-seed-catalog-build: test-translategemma-ppu-chat
 	python3 -B -m unittest discover -s scripts -p test_seed_catalog.py
 	$(SEED_BUILD) test -count=1 -run '^TestPublishedSeedMatchesServerPackage$$' ./internal/server/inferencecatalog/seed
+
+CATALOG_PYTHON ?= python3
+.PHONY: test-translategemma-ppu-chat
+test-translategemma-ppu-chat:
+	$(CATALOG_PYTHON) -B -m unittest discover -v -s scripts -p test_translategemma_ppu_chat.py
 
 .PHONY: server
 ## server: build the control-plane binary (embeds UI + cross-compiled agents)

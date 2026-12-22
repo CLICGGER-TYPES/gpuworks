@@ -523,8 +523,8 @@ placement:
 |---|---|---|
 | resolver 返回的任意变量 | placement 结果（resolver 返回 `SP_DEGREE`，引用写 `${GPUWORKS_SP_DEGREE}`） | 有 resolver 时 |
 | `GPUWORKS_GPU_COUNT` | 本节点分配到的 GPU 数（resolver 返回的同名值会被覆盖） | 放置已确定 |
-| `GPUWORKS_TP_SIZE` | 整个部署的张量并行度；resolver 返回则以它为准 | 放置已确定 |
-| `GPUWORKS_PP_SIZE` | **故意无默认**：多机流水线并行已有唯一 owner（引擎按节点数注入），只能由 resolver 返回 | 仅 resolver 返回时 |
+| `GPUWORKS_TP_SIZE` | resolver 返回的启动变量；未返回时使用部署的张量并行度 | 放置已确定 |
+| `GPUWORKS_PP_SIZE` | 此模板变量仅由 resolver 返回。引擎的 PP 参数按部署求解结果注入 | 仅 resolver 返回时 |
 | `GPUWORKS_MODEL_PATH` | 主权重在容器里的挂载路径（含 primary 组件或部署覆盖） | 总是 |
 | `GPUWORKS_SERVED_MODEL_NAME` | 部署的服务名，即网关与健康检查发给引擎的 `model` | 总是 |
 | `GPUWORKS_API_HOST` | 服务应绑定的地址：callable 为 `0.0.0.0`，其他引擎 `127.0.0.1` | 总是 |
@@ -544,6 +544,9 @@ placement:
 
 - **平台事实不能由 resolver 返回**：`MODEL_PATH`、`SERVED_MODEL_NAME`、`API_*`、`METRICS_PORT`、`NNODES`、`NODE_RANK`、`HEADLESS`、`NODE_ADDR`、`MASTER_*`、`PEERS_FILE`、`PD_*`
   出现在 resolver 结果里直接报错——resolver 运行时还没有节点、端口和 rank。
+- **多机张量并行**。新的普通多机 vLLM 和 SGLang 模板用 resolver 返回的正整数 `DISTRIBUTED_TP_SIZE` 声明全局 TP。为兼容旧配方，只返回 `TP_SIZE` 时，只有其值大于本 rank 分配的卡数才视为全局 TP。同样的 `TP_SIZE: 8` 在每 rank 四卡时指定全局 TP8，在每 rank 八卡时作为本地变量。
+  能在本节点容纳的旧变量（包括 `TP_SIZE = gpu.count`）按原值展开，部署可以另行指定跨机 TP 与 DP。指定卡号时每个节点必须恰好使用所有指定卡。
+  预览、创建和多机编辑校验各 rank 展开后的命令。编辑预览、保存和重新启动读取部署快照，重新启动按实际卡组校验。vLLM 的 `-tp` 与 `-pp` 也参与参数注入和校验。
 - **缺变量即失败**：args / env / entrypoint / `pre_start_argv` 里未解析的名字在部署时报错；没有 resolver 的
   spec 引用词表外的名字（如拼错的 `${NODE_RNAK}`、无 resolver 的 `${PP_SIZE}`）在导入时就被拒绝。单机部署
   引用 `${MASTER_ADDR}` 同样失败，而不是拿到空串。
@@ -589,7 +592,7 @@ grammar/多模态 warmup，余量不足即 OOM。因此显存分档优先用 arg
 
 ### 引擎实际显存低于估算时（offload、加载时量化）
 
-每卡准入要求默认按已登记模型的**磁盘权重大小**估算。有些引擎实际用得远比这少：把权重卸载到主机内存（offload），或加载时量化（例如 bf16 检查点配 vLLM-Omni `--quantization fp8`，实际峰值明显低于权重大小）。35 GB 的检查点在 24 GB 的卡上，估算要 37 GB 左右，创建部署就会被 400 `DEPLOYMENT_NEVER_FITS`（原因 `no_fit`）拒绝，部署表单的节点列表也把节点标为不可用，而引擎其实跑得起来。
+每卡准入要求默认按已登记模型的**磁盘权重大小**估算，vLLM 的 `--cpu-offload-gb` 会自动扣除（见[显存估算](../explanation/scheduling-and-estimation.md)），不需要在模板里另行声明。有些引擎实际用得远比这少：把权重卸载到主机内存（offload），或加载时量化（例如 bf16 检查点配 vLLM-Omni `--quantization fp8`，实际峰值明显低于权重大小）。35 GB 的检查点在 24 GB 的卡上，估算要 37 GB 左右，创建部署就会被 400 `DEPLOYMENT_NEVER_FITS`（原因 `no_fit`）拒绝，部署表单的节点列表也把节点标为不可用，而引擎其实跑得起来。
 
 **能确定主机常驻的权重时**，保留完整的 `weight_bytes` 供存储规划使用，在档位里用 `runtime_weight_bytes` 声明设备侧权重总字节数。普通单份检查点填写并行切分前的数值，分 rank 发布的检查点遵循上文的单 rank 约定。调度器会继续计算并行分片、编码器和运行开销。
 
@@ -658,6 +661,16 @@ api:
 这些字段的示例值只写入调用示例，试验场输入与 API 请求默认值由各自的契约字段决定。部署和试验场的语音示例可以从所选模板补齐缺失的音色示例，模型已有的音色示例和默认值优先。
 
 `request_defaults` 在试验场里按页面合并（[ADR 0015](../adr/0015-playground-request-composition.md)）：表单类页面把它固定合并进请求；对话页用它初始化参数面板，面板有的项勾选并填入，其余写进「额外参数」，用户可以改。它不改写直接调用 API 的请求，服务端默认采样写在引擎参数里（vLLM 用 `--override-generation-config`）。
+
+`openai.chat` 的 `user_turn_kwargs` 声明哪些 `chat_template_kwargs` 需要按用户轮次保留。`fields` 是具有字符串默认值的字段名，`list` 是请求中存放历史记录的参数名。Playground 从所选操作的默认值与本轮额外参数生成快照，每条实际发出的用户消息对应一条记录。旧会话缺少快照的轮次使用操作默认值。
+
+TranslateGemma 4B 和 27B 的 PPU 规格接受 `chat_template_kwargs.source_lang_code` 和 `target_lang_code`，缺省为英译西（`en`、`es`）。在 Playground 的额外参数 JSON 中修改这两个值即可切换本轮语言。直接调用聊天接口时，如需保留各轮语言，传入 `chat_template_kwargs.translation_languages`。例如先英译西、再英译法的两轮请求使用下列参数。
+
+```json
+{"chat_template_kwargs":{"translation_languages":[{"source_lang_code":"en","target_lang_code":"es"},{"source_lang_code":"en","target_lang_code":"fr"}]}}
+```
+
+数组按请求中 `user` 消息的顺序排列，每项必须包含两个字符串，长度必须与用户消息数相同。省略数组时，请求级语言参数适用于各轮。升级前创建的部署需要用更新的规格重新部署，以加载启动时生成的模板。Playground 和部署调用示例使用部署时所选规格的逐轮声明及对应默认值。同一份权重可以由多个规格部署，模型上自定义的操作和其他默认值继续生效。`user_turn_kwargs` 只能在规格的 `api.operations` 上声明。
 
 `max_reference_images` 只能用在 `openai.image.edit` 上，声明一次编辑最多接受几张参考图（正整数，缺省为 1；平台不设上限，按引擎实际支持的张数填写）。每张参考图都是 multipart 请求里的一个 `image` 部分，按上传顺序排列；试验场据此允许多选、显示顺序并限制张数。
 

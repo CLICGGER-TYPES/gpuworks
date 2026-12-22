@@ -22,7 +22,7 @@ type imageCapabilitiesResolver func(image string) deploy.ImageCapabilities
 // avoid fail the create atomically. Warnings are for evaluate and are dropped
 // here. An unpinned node (automatic placement) has no runtime yet, so the
 // checks that depend on one wait for the controller.
-func preflightCreateRuntimes(base deploy.ResolveLaunchInput, rawOverrides map[string]any, components []deploy.ComponentBinding, modelMount string, pinned *store.Node, distNodes []*store.Node, pdReq *pdRequest, imageFor rankImageResolver, capabilities imageCapabilitiesResolver, selection deploy.CatalogSelection) error {
+func preflightCreateRuntimes(base deploy.ResolveLaunchInput, rawOverrides map[string]any, components []deploy.ComponentBinding, modelMount string, pinned *store.Node, distNodes []*store.Node, pdReq *pdRequest, imageFor rankImageResolver, capabilities imageCapabilitiesResolver, selection deploy.CatalogSelection, rankVariables []map[string]any) error {
 	resolve := func(input deploy.ResolveLaunchInput, node *store.Node, context string) error {
 		if err := selection.ValidatePlacementNodes(input.Params.NNodes); err != nil {
 			return err
@@ -59,6 +59,10 @@ func preflightCreateRuntimes(base deploy.ResolveLaunchInput, rawOverrides map[st
 		input := base
 		input.Params.NNodes = len(distNodes)
 		input.Params.NodeRank = rank
+		if rank < len(rankVariables) && rankVariables[rank] != nil {
+			input.PlacementVariables = rankVariables[rank]
+			input.AllowUnresolved = false
+		}
 		input.Params.Headless = rank > 0
 		input.Params.NodeAddress = planning.RoutableHost(node)
 		if input.Params.Headless {

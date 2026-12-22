@@ -106,7 +106,7 @@ export default function ChatPage({ catalog, onCatalogChanged }: { catalog: Playg
       ]);
       if (modality) { message.warning(inputWarning(column.model, modality)); return; }
     }
-    const result = store.send(prompt, attachments, streamOptions);
+    const result = store.send(prompt, attachments, streamOptions, chatModels);
     if (result.status === "limited") { setLimited(result); return; }
     if (result.status === "busy") { message.warning(t("chat.busyElsewhere")); return; }
     if (result.status === "invalid") { if (result.error) message.error(result.error); return; }

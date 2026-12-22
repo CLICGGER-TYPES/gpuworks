@@ -3,6 +3,8 @@ package accelerator
 import (
 	"reflect"
 	"testing"
+
+	"gpuworks.ai/gpuworks/internal/proto"
 )
 
 func TestCardNetworkOf(t *testing.T) {
@@ -38,5 +40,22 @@ func TestPortRailNames(t *testing.T) {
 	}
 	if _, ok := PortRailIndex(VendorNVIDIA, "npu3"); ok {
 		t.Fatal("a vendor without card ports has a card")
+	}
+}
+
+func TestCardNetworkOfTransportScope(t *testing.T) {
+	for _, vendor := range []string{VendorAscend, VendorNVIDIA, ""} {
+		for _, protocol := range []string{"", proto.AcceleratorPingProtocolHCCS, proto.AcceleratorPingProtocolUB} {
+			cards, _ := CardNetworkOf(vendor)
+			env := map[string]string{"keep": "value"}
+			cards.ApplyCardTransport(env, protocol)
+			if vendor != VendorAscend || protocol == "" {
+				if len(env) != 1 || env["keep"] != "value" {
+					t.Errorf("%s/%s leaked settings: %v", vendor, protocol, env)
+				}
+			} else if env["ASCEND_GLOBAL_RESOURCE_CONFIG"] == "" || env["keep"] != "value" {
+				t.Errorf("missing transport settings for %s", protocol)
+			}
+		}
 	}
 }

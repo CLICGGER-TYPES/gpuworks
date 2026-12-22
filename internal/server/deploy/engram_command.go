@@ -47,3 +47,10 @@ func inspectEngramLaunch(entrypoint, argv []string) engramLaunch {
 		unchecked: !state.present && engramConfigText.MatchString(shell.script),
 	}
 }
+
+// KeepsEngramInHostMemory reports whether the resolved command leaves the
+// Engram tables in host memory. Their size is not known from the command, so a
+// memory estimate that starts from the checkpoint counts them on the GPU.
+func KeepsEngramInHostMemory(launch ResolvedLaunch) bool {
+	return inspectEngramLaunch(launch.Entrypoint, launch.Argv).state.hostMemory
+}

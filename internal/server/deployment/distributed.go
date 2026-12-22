@@ -1,6 +1,7 @@
 package deployment
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -17,20 +18,7 @@ import (
 // per rank, distinct, online - and its parallelism and master port, and
 // points the request's leader fields at its first node.
 func (s *Service) PrepareDistributedDeployRequest(req *dto.DeployRequest, dp int) ([]*store.Node, error) {
-	return s.prepareDistributed(req, dp, 0)
-}
-
-// PrepareDistributedEdit is PrepareDistributedDeployRequest for an edit of
-// the stored deployment editing: a node list the edit keeps is not checked
-// again for GPU vendors, so a deployment stored across vendors before that
-// rule existed can still be edited (ADR 0057, 2026-12-02 revision). Zero
-// editing is a create.
-func (s *Service) PrepareDistributedEdit(req *dto.DeployRequest, dp int, editing uint) ([]*store.Node, error) {
-	return s.prepareDistributed(req, dp, editing)
-}
-
-func (s *Service) prepareDistributed(req *dto.DeployRequest, dp int, editing uint) ([]*store.Node, error) {
-	nodes, placement, err := s.distributedNodes(req, editing)
+	nodes, placement, err := s.distributedNodes(req, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -41,6 +29,84 @@ func (s *Service) prepareDistributed(req *dto.DeployRequest, dp int, editing uin
 		return nil, err
 	}
 	return nodes, nil
+}
+
+type distributedLaunch struct {
+	engine    deploy.Engine
+	launch    deploy.Materialized
+	selection templateSelection
+	model     *store.Model
+	editing   uint
+}
+
+// prepareDistributedTemplateRequest also checks a fixed layout against the
+// template's TP declaration. Fixed layouts can wait for cards.
+func (s *Service) prepareDistributedTemplateRequest(ctx context.Context, req *dto.DeployRequest, dp int, draft distributedLaunch) ([]*store.Node, []map[string]any, error) {
+	nodes, placement, err := s.distributedNodes(req, draft.editing)
+	if err != nil {
+		return nil, nil, err
+	}
+	overrides, err := RequestContainerOverrides(req.ContainerOverrides)
+	if err != nil {
+		return nil, nil, err
+	}
+	resolver := templatePlacementResolver(draft.selection.Placement)
+	if placement.PD != nil || !deploy.UsesDistributedTemplateTP(draft.engine.Name(), deploy.CommandMode(overrides.CommandMode)) {
+		resolver = ""
+	}
+	if resolver != "" {
+		for i, node := range nodes {
+			withGPUs, err := s.d.Store.NodeWithGPUs(node.UUID)
+			if err != nil {
+				return nil, nil, err
+			}
+			nodes[i] = withGPUs
+		}
+	}
+	if resolver != "" && placement.TP > 0 && len(placement.GPUIndexes) == 0 {
+		// The degree is already fixed; run the resolver on the actual group
+		// the scheduler chooses for it, including topology and memory fallback.
+		parallel, err := nodeParallelism(nodes, placement, dp)
+		if err != nil {
+			return nil, nil, err
+		}
+		perNode, err := parallelGPUsPerNode(parallel)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, node := range nodes {
+			if owned := len(node.OwnedGPUs()); owned < perNode {
+				return nil, nil, messages.DistributedGPUCount(node.UUID, owned, perNode)
+			}
+		}
+		setDistributedDegrees(req, parallel.TP, parallel.PP)
+		group, err := s.prepareRankNetwork(req, nodes)
+		if err != nil {
+			return nil, nil, err
+		}
+		variables, err := s.fixedDistributedRankVariables(ctx, req, draft, overrides, nodes, group, parallel, perNode)
+		return nodes, variables, err
+	}
+	variables, err := setTemplateParallelism(ctx, req, nodes, placement, dp, resolver)
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := s.prepareRankNetwork(req, nodes); err != nil {
+		return nil, nil, err
+	}
+	return nodes, variables, nil
+}
+
+func setTemplateParallelism(ctx context.Context, req *dto.DeployRequest, nodes []*store.Node, placement planning.Placement, dp int, resolver string) ([]map[string]any, error) {
+	parallel, variables, err := planning.DistributedParallelism(ctx, placement, dp, nodes, resolver)
+	if err != nil {
+		return nil, distributedParallelismError(parallel, err)
+	}
+	if err := checkNodeParallelism(nodes, parallel); err != nil {
+		return nil, err
+	}
+	setDistributedDegrees(req, parallel.TP, parallel.PP)
+	return variables, nil
 }
 
 // setNodeParallelism writes the node-derived default of an unstated TP or PP.
@@ -83,16 +149,20 @@ func nodeParallelism(nodes []*store.Node, placement planning.Placement, dp int) 
 	if err != nil {
 		return planning.ParallelismSpec{}, distributedParallelismError(parallel, err)
 	}
+	return parallel, checkNodeParallelism(nodes, parallel)
+}
+
+func checkNodeParallelism(nodes []*store.Node, parallel planning.ParallelismSpec) error {
 	perNode, err := parallelGPUsPerNode(parallel)
 	if err != nil {
-		return planning.ParallelismSpec{}, err
+		return err
 	}
 	for _, n := range nodes {
 		if n.GPUCount < perNode {
-			return planning.ParallelismSpec{}, distributedNodeCapacityError(n, perNode)
+			return distributedNodeCapacityError(n, perNode)
 		}
 	}
-	return parallel, nil
+	return nil
 }
 
 // distributedNodes checks a multi-node request's node count, placement,
@@ -240,5 +310,5 @@ func MasterHost(addr string) (string, error) {
 }
 
 func distributedNodeCapacityError(n *store.Node, perNode int) error {
-	return productError(messages.ErrorDistributedGPUCount, fmt.Sprintf("node %s has %d GPUs, the parallelism needs %d per node", n.UUID, n.GPUCount, perNode), map[string]any{"node": n.UUID, "available": n.GPUCount, "required": perNode})
+	return messages.DistributedGPUCount(n.UUID, n.GPUCount, perNode)
 }

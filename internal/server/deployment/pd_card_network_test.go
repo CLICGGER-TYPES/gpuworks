@@ -108,3 +108,41 @@ func pdCardTestFixture(t *testing.T) (*pdRequest, netplan.Group, []nettest.Pair)
 		{SourceUUID: "a", TargetUUID: "b", Rails: []nettest.RailResult{{Rail: "npu0", TargetRail: "npu1", SourceIP: "10.1.0.1", TargetIP: "10.2.0.2", Reachable: true}}},
 	}
 }
+
+// Matching card names are insufficient after a recable. The persisted
+// source and target EIDs must still identify the two facing ports.
+func TestPDCardNetworkMatchesBothUBEndpoints(t *testing.T) {
+	p, g, pairs := pdCardTestFixture(t)
+	g.Network.Type = netplan.TypeAcceleratorUB
+	ids := [2]string{"000000000000000000000000df000002", "000000000000000000000000df000004"}
+	for i, n := range p.nodes {
+		card := &proto.UBCard{LocalID: i, Domain: "pod", Ports: []proto.UBPort{{State: "UP", Port: "0/2", PeerID: 1 - i, PeerPort: "0/2", EID: ids[i]}}}
+		name := []string{"npu0", "npu1"}[i]
+		raw, err := json.Marshal(proto.NetInventory{AcceleratorPorts: []proto.AcceleratorPort{{Name: name, Index: i, UB: card}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.NetworkInventory = string(raw)
+		g.Ranks[n.ID] = netplan.Resolved{HCAs: []string{name}}
+	}
+	r := &pairs[0].Rails[0]
+	r.SourceIP, r.TargetIP = "", ""
+	now := time.Now()
+	for _, tc := range []struct {
+		src, dst string
+		valid    bool
+	}{
+		{ids[0], ids[1], true}, {"", "", false}, {ids[1], ids[1], false}, {ids[0], ids[0], false},
+	} {
+		r.SourceEID, r.TargetEID = tc.src, tc.dst
+		b, err := json.Marshal(pairs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runs := []store.NetworkTestRun{{Kind: nettest.ModeCardMatrix, Status: store.NetworkTestDone, Pairs: string(b), StartedAt: now.Add(-time.Minute), FinishedAt: &now}}
+		warnings := pdCardNetworkWarnings(p, g, runs, now)
+		if tc.valid && len(warnings) != 0 || !tc.valid && (len(warnings) != 1 || warnings[0].Code != messages.WarningPDCardNetworkUntested) {
+			t.Errorf("valid=%v warnings=%v", tc.valid, warnings)
+		}
+	}
+}

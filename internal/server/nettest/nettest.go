@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/netplan"
 )
 
 // Endpoint is one node under test. IP is its address on the network (the
@@ -32,6 +33,8 @@ type Endpoint struct {
 	Unavailable string
 	// Rails are the node's RDMA rails for ModeRDMATool.
 	Rails []Rail
+
+	direct map[string]netplan.Rail
 	// RDMAUnavailable, a Code*, says why the node cannot run ModeRDMATool
 	// (CodeNoHCA, CodeToolMissing).
 	RDMAUnavailable string
@@ -231,6 +234,8 @@ func fallback(code, side, detail string) string {
 		msg = subject + " has no active RDMA ports on this network"
 	case CodeToolMissing:
 		msg = subject + " has no ib_write_bw (install perftest)"
+	case CodeNoDirectLink:
+		return "no matching direct endpoints in the two inventories"
 	case CodeUnreachable:
 		return "no answer within the time limit"
 	case CodeNoPeerRail:
