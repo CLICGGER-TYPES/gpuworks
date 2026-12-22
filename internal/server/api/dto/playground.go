@@ -29,7 +29,7 @@ type PlaygroundModel struct {
 	ID              string                `json:"id"`
 	Label           string                `json:"label"`
 	Operations      []PlaygroundOperation `json:"operations"`
-	InputModalities []string              `json:"input_modalities,omitempty"`
+	InputModalities []string              `json:"input_modalities,omitzero"`
 	ContextLength   int64                 `json:"context_length,omitempty"`
 	Sleeping        bool                  `json:"sleeping"`
 	// WakesOnRequest is set on a sleeping model whose sleep a request ends:

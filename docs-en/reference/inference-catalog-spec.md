@@ -674,8 +674,7 @@ The array follows the order of the `user` messages in the request. Each entry mu
 `max_reference_images` is valid only on `openai.image.edit` and declares how many reference images one edit accepts (a positive count, default 1; the platform sets no upper bound, so state what the engine actually accepts). Each reference image is one `image` part of the multipart request, in upload order; Playground uses it to allow selecting several images, show their order, and cap the count.
 
 When a template creates a deployment, if the deployment's model does not yet have its own operations, the operations declared by the template (along with model-level
-`input_modalities`) are written to the model as its initial operations. The deployment page, Playground, and its proxy read only the operations
-on the model. Existing nonempty operations are not overwritten by subsequent deployments, except that type-only operations inferred from the repository's tasks at registration count as unconfigured and are replaced by the template's declaration. An empty list, including `[]` explicitly cleared on the model page, is populated from the next deployed template that declares operations.
+`input_modalities`) are written to the model. The deployment page, Playground, and its proxy read operation definitions from the model. The Playground catalog also restricts attachments based on the available replicas, for example when vLLM runs in language-only mode or has a zero image limit. When multiple available deployments share a served name, the catalog advertises the input modalities they all support. Existing nonempty operations are not overwritten by subsequent deployments, except that type-only operations inferred from the repository's tasks at registration count as unconfigured and are replaced by the template's declaration. An empty list, including `[]` explicitly cleared on the model page, is populated from the next deployed template that declares operations.
 Preview (evaluate) does not write to the model.
 
 ### api.routes: A Callable Engine's Own Interfaces
@@ -955,7 +954,7 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-source-sha256: 5c604c30e13b3410b3f21a98c090674fb45e58976669967d66ee2aa7c93cc59a ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
 
-<!-- translation-source-sha256: ce61c0622d4bde61f60e470302a63b563c8edfdb879e67cef0019aa3fcd26674 ## api: External HTTP Contract -->
+<!-- translation-source-sha256: 6e9c35ac4a8d64e86ef47497510fe29def2e15b329105c0f671fa09a4d357deb ## api: External HTTP Contract -->
 
 <!-- translation-source-sha256: 84231f16b4517156fcbf9445ca1870b6549f70bf8285d18ea1b5f52a99256f05 ### api.routes: A Callable Engine's Own Interfaces -->
 

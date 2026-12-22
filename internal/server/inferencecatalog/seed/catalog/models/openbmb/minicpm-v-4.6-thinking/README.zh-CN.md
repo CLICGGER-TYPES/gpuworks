@@ -1,5 +1,9 @@
 # Minicpm V 4.6 Thinking
 
+## NVIDIA SGLang 采样参数
+
+MiniCPM-V 4.6 Thinking 的 NVIDIA SGLang 档使用 OpenAI 采样默认值。省略 `top_k` 时使用 `-1`，缺省温度为 `1.0`。可显式传入 `temperature: 0.7` 使用权重配置的温度。下方测量记录早于此次默认值调整。
+
 ## GPUWorks 实测性能
 
 ### Ampere 及以上 · BF16（`bf16-sglang-nvidia-general`） · GeForce RTX 3090 × 1（24.0 GiB/卡）

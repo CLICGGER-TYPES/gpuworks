@@ -28,3 +28,22 @@ func TestStep3AscendProfilesIgnoreInvalidTopKFromModelGenerationConfig(t *testin
 		}
 	}
 }
+
+func TestNvidiaSGLangProfilesIgnoreInvalidTopKFromModelGenerationConfig(t *testing.T) {
+	cases := []struct {
+		model, spec string
+	}{
+		{"stepfun-ai/step3-vl-10b", "bf16-sglang-nvidia-general"},
+		{"stepfun-ai/step3-vl-10b", "fp8-sglang-nvidia-general"},
+		{"openbmb/minicpm-v-4.6", "bf16-sglang-nvidia-general"},
+		{"openbmb/minicpm-v-4.6-thinking", "bf16-sglang-nvidia-general"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.model+"/"+tc.spec, func(t *testing.T) {
+			_, spec := catalogSpec(t, tc.model, tc.spec)
+			if !containsArgumentPair(spec.Args, "--sampling-defaults", "openai") {
+				t.Errorf("%s must use OpenAI sampling defaults because SGLang rejects top_k=0", spec.Name)
+			}
+		})
+	}
+}
