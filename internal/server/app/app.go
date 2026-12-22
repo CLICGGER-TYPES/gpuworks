@@ -253,7 +253,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	if !generation {
 		catalogPackages.PruneUnreferenced(context.Background(), st, log)
 		// No logo writer runs before the first generation's handlers.
-		if err := api.RemoveStrayModelLogoTemporaries(modelLogoDir); err != nil {
+		if err := modelmeta.RemoveStrayLogoTemporaries(modelLogoDir); err != nil {
 			log.Warn("stray temporary model logo files were not removed", "err", err)
 		}
 	}

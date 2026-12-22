@@ -213,20 +213,18 @@ func captureServingLaunch(in *templateexport.Input, actual proto.ResolvedLaunch,
 		}
 	}
 	// The serving launch owns the operations. Preserve the pinned spec's
-	// monitoring and routes when the launch only records the operations.
-	// Decode into a fresh operation list: json.Unmarshal can otherwise
-	// retain request defaults from an unrelated operation at the same index.
+	// monitoring, routes, and per-turn template kwargs when the launch only
+	// records the operations.
 	var api *inferenceapi.Contract
 	if in.TemplateSpec != nil {
 		api = in.TemplateSpec.API
 	}
 	if len(actual.APIContract) > 0 {
-		if api != nil {
-			api.Operations = nil
-		}
-		if err := json.Unmarshal(actual.APIContract, &api); err != nil {
+		launched, err := templateexport.LaunchedAPIContract(actual.APIContract, api)
+		if err != nil {
 			return err
 		}
+		api = launched
 	}
 	if api == nil {
 		// Older instances without an API record fall back to the selected

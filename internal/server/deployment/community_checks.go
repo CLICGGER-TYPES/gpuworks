@@ -40,6 +40,16 @@ func (p CommunityInventory) CatalogGPUs(ctx context.Context) ([]chipmatch.GPU, e
 	return out, ctx.Err()
 }
 
+// CatalogCards applies native template matching to the marketplace inventory.
+// With no eligible cards, compatibility is unknown for related plans.
+func (p CommunityInventory) CatalogCards(ctx context.Context) (*OnlineCards, error) {
+	gpus, err := p.CatalogGPUs(ctx)
+	if err != nil || len(gpus) == 0 {
+		return nil, err
+	}
+	return &OnlineCards{gpus: gpus}, nil
+}
+
 // The signed summary deliberately abbreviates revisions and omits subfolders.
 // It can establish that a repository is missing, never that the exact artifact
 // is ready. Only a verified local spec supplies the full source declarations.

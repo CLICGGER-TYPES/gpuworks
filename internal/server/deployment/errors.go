@@ -31,8 +31,8 @@ const (
 	// KindConflict: the cluster cannot take the request as it stands now
 	// (a stale evaluation, a node gone, a storage that refuses writes).
 	KindConflict
-	// KindNotFound: the deployment, or the part of it the request acts on,
-	// does not exist for the caller.
+	// KindNotFound: the deployment, the part of it or the storage the request
+	// acts on does not exist for the caller.
 	KindNotFound
 	// KindForbidden: a limit on the whole server refuses the request; the
 	// caller passed the limit's refusal in.

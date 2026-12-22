@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"gorm.io/gorm"
@@ -19,6 +20,11 @@ type DeploymentTemplate struct {
 }
 
 func (d *DeploymentTemplate) Managed() bool { return d != nil && d.Release.ID != 0 }
+
+// ErrTemplateSelectionUnavailable distinguishes an invalid managed selection
+// on a visible template. Missing and private-to-someone-else IDs both keep
+// returning ErrNotFound, without a second, unscoped catalog read.
+var ErrTemplateSelectionUnavailable = fmt.Errorf("template selection: %w", ErrNotFound)
 
 // DeploymentTemplate resolves private ownership before returning any launch
 // values. A shared parent may also have ordinary upstream and user specs.
@@ -49,10 +55,19 @@ func (t *TenantStore) deploymentTemplate(db *gorm.DB, account, id uint, source, 
 		return nil, err
 	}
 
+	selected, err := t.selectDeploymentTemplate(db, owner, &target, source, name, stageID)
+	if stageID != nil && errors.Is(err, ErrNotFound) {
+		return nil, ErrTemplateSelectionUnavailable
+	}
+	return selected, err
+}
+
+func (t *TenantStore) selectDeploymentTemplate(db *gorm.DB, owner CatalogOwner, target *DeploymentTemplate, source, name string, stageID *string) (*DeploymentTemplate, error) {
+	id, account := target.Model.ID, owner.Account
 	// A private parent is dedicated to one derivative. Even a request that
 	// leaves out both selectors must not fall through to automatic selection.
 	var origins []PrivateOrigin
-	if err = owner.modelOrigins(db, id).Limit(2).Find(&origins).Error; err != nil {
+	if err := owner.modelOrigins(db, id).Limit(2).Find(&origins).Error; err != nil {
 		return nil, err
 	}
 	if len(origins) == 0 && source != CommunitySpecSource {
@@ -63,14 +78,14 @@ func (t *TenantStore) deploymentTemplate(db *gorm.DB, account, id uint, source, 
 		}
 		if name != "" {
 			var n int64
-			if err = db.Model(&CommunityRelease{}).Where("template_id = ? AND local_spec_name = ?", id, name).Count(&n).Error; err != nil {
+			if err := db.Model(&CommunityRelease{}).Where("template_id = ? AND local_spec_name = ?", id, name).Count(&n).Error; err != nil {
 				return nil, err
 			}
 			if n != 0 {
 				return nil, ErrNotFound
 			}
 		}
-		return &target, nil
+		return target, nil
 	}
 	if account == 0 || t.id == 0 || name == "" || source == "" {
 		return nil, ErrNotFound
@@ -116,7 +131,7 @@ func (t *TenantStore) deploymentTemplate(db *gorm.DB, account, id uint, source, 
 	} else if stageID != nil && *stageID != "" {
 		return nil, ErrNotFound
 	}
-	return &target, nil
+	return target, nil
 }
 
 func uniqueDeploymentSpec(specs []InferenceSpecRow, source, name string) (InferenceSpecRow, error) {

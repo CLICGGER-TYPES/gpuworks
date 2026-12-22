@@ -7,10 +7,79 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
+
+func TestTemplateMatchingScopesPrivatePlansToTheCaller(t *testing.T) {
+	h, st, _ := templateAnswersFixture(t, flatAPIFixture("acme/public", "fp8"))
+	const key = "mine/private"
+	if err := st.ImportUserInferenceCatalog([]store.InferenceModel{flatAPIFixture(key, "fp8")}, false); err != nil {
+		t.Fatal(err)
+	}
+	model, err := st.InferenceModelByModelID(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := store.PrivateOrigin{TenantID: 1, OwnerAccountID: 7, PrivateID: model.Specs[0].ID}
+	if err := st.DB().Create(&origin).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		tenant, account uint
+		want            int64
+	}{
+		{1, 7, 2}, // the public template and the caller's own copy
+		{1, 8, 1},
+		{2, 7, 1},
+	} {
+		claims := auth.Claims{TenantID: tc.tenant, UserID: tc.account, Role: "user"}
+		rec := templateGet(h.resolveTemplateChip, "name=H20&vendor=nvidia", claims)
+		var chip dto.TemplateChipResolution
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &chip) != nil || chip.MatchPreview == nil ||
+			chip.MatchPreview.Models != tc.want || chip.MatchPreview.Deployable != tc.want {
+			t.Fatalf("chip preview %+v: %d %s", tc, rec.Code, rec.Body)
+		}
+		rec = templateGet(h.summarizeInferenceTemplates, "gpu=H20&vendor=nvidia&cc=9.0", claims)
+		var summary dto.InferenceTemplateSummary
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &summary) != nil ||
+			summary.Models != tc.want || summary.Deployable != tc.want {
+			t.Fatalf("summary %+v: %d %s", tc, rec.Code, rec.Body)
+		}
+		rec = templateGet(h.listInferenceTemplateIndex, "related_to="+key+"&engine=vllm", claims)
+		var index dto.InferenceTemplateIndex
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &index) != nil || int64(len(index.Items)) != tc.want-1 {
+			t.Fatalf("related plans %+v: %d %s", tc, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestRelatedTemplateIndexUsesOnlyVisibleEligibleCards(t *testing.T) {
+	h, st, _ := templateAnswersFixture(t, flatAPIFixture("acme/base", "fp8"))
+	check := func(claims auth.Claims, wantKnown bool) {
+		t.Helper()
+		rec := templateGet(h.listInferenceTemplateIndex, "related_to=acme/base&engine=vllm", claims)
+		var index dto.InferenceTemplateIndex
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &index) != nil || len(index.Items) != 1 ||
+			len(index.Items[0].Profiles) != 1 || len(index.Hardware) != 0 {
+			t.Fatalf("related index: %d %s", rec.Code, rec.Body)
+		}
+		match := index.Items[0].Profiles[0].DetectedCompatible
+		if (match != nil) != wantKnown || (match != nil && !*match) {
+			t.Fatalf("want known match %t: %s", wantKnown, rec.Body)
+		}
+	}
+	card := store.GPU{Name: "NVIDIA H100", Vendor: "nvidia", ComputeCapability: "9.0"}
+	templateNode(t, st, "offline", store.NodeStateOffline, card)
+	check(templateMember, false)
+	templateNode(t, st, "online", store.NodeStateOnline, card)
+	check(templateMember, true)
+	outsider := templateMember
+	outsider.TenantID++
+	check(outsider, false)
+}
 
 func TestRelatedTemplateIndexFollowsNativeClones(t *testing.T) {
 	st, err := store.Open(memdb.DSN(t, "related-index"), bus.New())

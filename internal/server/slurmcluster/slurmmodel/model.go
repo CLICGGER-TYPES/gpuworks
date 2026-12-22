@@ -3,17 +3,55 @@
 // this repository.
 package slurmmodel
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
-// Cluster is the Slurm cluster entry projection needed by enrollment state,
-// waiting diagnosis, and list views.
+// Defaults of the settings an entry hands its agents.
+const (
+	// DefaultIdleReturnSeconds returns a card a minute after the last
+	// instance on it stopped (the leaser's own default).
+	DefaultIdleReturnSeconds = 60
+	// DefaultPendingTimeoutSeconds is how long a placeholder job may wait for
+	// Slurm to start it before the instance fails (the leaser's default).
+	DefaultPendingTimeoutSeconds = 600
+)
+
+// What the store answers instead of an entry.
+var (
+	// ErrNotFound: no entry has this UUID or id.
+	ErrNotFound = errors.New("not found")
+	// ErrTokenUnknown: no entry has this enrollment token.
+	ErrTokenUnknown = errors.New("unknown or revoked enrollment token")
+	// ErrNameTaken refuses naming an entry after another one.
+	ErrNameTaken = errors.New("another Slurm cluster entry has this name")
+	// ErrSourceTaken: another entry was already made from the same cloud
+	// account's HPC cluster.
+	ErrSourceTaken = errors.New("an entry for this cluster already exists")
+)
+
+// Cluster is a Slurm cluster entry: its identity, its settings, and what its
+// enrollment, waiting reason and views are derived from. Token is the
+// enrollment token in plain text, so a Cluster is not to be logged.
 type Cluster struct {
-	ID                uint
-	CreatedAt         time.Time
-	SlurmClusterName  string
-	RevokedAt         *time.Time
-	ProviderID        *uint
-	ProviderClusterID string
+	ID                    uint
+	UUID                  string
+	Name                  string
+	Token                 string
+	CreatedAt             time.Time
+	SlurmClusterName      string
+	ServerURL             string
+	RunAs                 string
+	AccountUser           string
+	InstallDir            string
+	ScriptDir             string
+	SbatchArgs            string
+	IdleReturnSeconds     int
+	PendingTimeoutSeconds int
+	RevokedAt             *time.Time
+	ProviderID            *uint
+	ProviderClusterID     string
 }
 
 // GPUNode is one node entry reported by a Slurm agent.

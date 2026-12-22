@@ -3,6 +3,7 @@ package deployment
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -18,6 +19,10 @@ func (s *Service) forTemplate(ctx context.Context, caller Caller, req *dto.Deplo
 		if errors.Is(err, store.ErrNotFound) {
 			refusal := invalid(productError(messages.ErrorCommunityNotFound, "template selection unavailable", nil))
 			if req.TemplateID != 0 {
+				if !errors.Is(err, store.ErrTemplateSelectionUnavailable) && req.StageID == "" && req.CommunityConfirmation == nil &&
+					!strings.EqualFold(strings.TrimSpace(req.TemplateSpecSource), store.CommunitySpecSource) {
+					refusal = missingTemplate(req.TemplateID)
+				}
 				// Automatic placement can reject an invalid strategy before resolving a
 				// template. Keep that ordering without ever reading an unscoped row.
 				return &Service{d: s.d, targetErr: refusal}, nil

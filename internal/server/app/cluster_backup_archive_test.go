@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/server/api"
+	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 )
 
 // backupFixture is a member's data directory with every file an archive
@@ -430,7 +430,7 @@ func TestClusterBackupDiskFullChild(t *testing.T) {
 // it, so the backup leaves it out.
 func TestClusterBackupSkipsStrayModelLogoTemporaries(t *testing.T) {
 	dataDir := t.TempDir()
-	for name, body := range map[string]string{"model-logos/logo.png": "logo", "model-logos/" + api.ModelLogoTemporaryPrefix + "123456": "torn"} {
+	for name, body := range map[string]string{"model-logos/logo.png": "logo", "model-logos/" + modelmeta.LogoTemporaryPrefix + "123456": "torn"} {
 		path := filepath.Join(dataDir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)

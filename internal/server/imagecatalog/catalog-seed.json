@@ -1,7 +1,7 @@
 {
   "schema_version": 10,
-  "catalog_version": "2026-12-22.a4d32239",
-  "sha256": "947ab567eb0000216a615369c729ff1b1c442e5a53ee78cc746eb2b0b24d1ae1",
+  "catalog_version": "2026-12-22.6e06c5f8",
+  "sha256": "f91dd93ab62c5bef7caaa0c2b81f9057445d8908d2f172257e62ef0b6dd850b6",
   "series": [
     {
       "name": "Basalt · CUDA",
@@ -1099,7 +1099,7 @@
           ],
           "registry_digest": "sha256:6445d0621ea84a3a3c205b2ded4cecf83f3cb68f320af35716326f16c03cdc11",
           "auto_select": "manual",
-          "notes": "Radeon PRO W7900D 48GB (gfx1100), host driver amdgpu 7.1.3, Kubernetes notebook pod with one card granted, udocker runtime, 2026-12-21: Qwen3.8-27B INT4, Muse-Glimmer-1.5-30B W4A16 AWQ and Qwen4-35B-A3B AWQ INT4 (engram table offloaded to host memory, MTP 1) served and benchmarked; dense W4A16 runs on RDNA3W4A16LinearKernel, MoE on the Triton WNA16 backend."
+          "notes": "Radeon PRO W7900D 48GB (gfx1100), host driver amdgpu 7.1.3, Kubernetes notebook pod with one card granted, udocker runtime, 2026-12-21: Qwen3.8-27B INT4, Muse-Glimmer-1.5-30B W4A16 AWQ and Qwen4-35B-A3B AWQ INT4 (engram table offloaded to host memory, MTP 1) served and benchmarked; dense W4A16 runs on RDNA3W4A16LinearKernel, MoE on the Triton WNA16 backend. Two Radeon AI PRO R9700 32GB (gfx1201), udocker runtime, 2026-12-22: the same three checkpoints served and benchmarked on one card, dense W4A16 on RDNAHybridW4A16LinearKernel."
         }
       ]
     },

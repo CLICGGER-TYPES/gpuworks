@@ -117,6 +117,7 @@ export interface ChatMessage {
   content: string;
   reasoning?: string;
   attachments?: Attachment[];
+  turnKwargs?: Record<string, string>;
   usage?: Usage;
   metrics?: PerformanceMetrics;
   error?: string;

@@ -22,6 +22,9 @@ const (
 	// [{id, name}], deployment_count, instances [{id, name}] (the instance's
 	// UUID and its deployment's name) and instance_count.
 	ErrorStorageInUse = "STORAGE_IN_USE"
+	// ErrorStorageIsDefault: the default storage cannot be deleted until
+	// another storage is set as the default.
+	ErrorStorageIsDefault = "STORAGE_IS_DEFAULT"
 	// ErrorProviderInUse: the cloud account still has linked nodes or
 	// resource leases not confirmed released. Param reason: linked_nodes or
 	// unreleased_leases.

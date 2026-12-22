@@ -661,6 +661,16 @@ These field values appear in the usage examples. Playground inputs and API reque
 
 Playground merges `request_defaults` per page ([ADR 0015](../adr/0015-playground-request-composition.md)): form pages merge it into the request as fixed values; the chat page uses it to initialize the parameter panel, checking and filling the fields the panel has and putting the rest into "Extra parameters", where the user can change them. It does not rewrite requests that call the API directly; server-side default sampling belongs in the engine arguments (`--override-generation-config` for vLLM).
 
+On `openai.chat`, `user_turn_kwargs` declares which `chat_template_kwargs` to preserve per user turn. The `fields` have string defaults, and `list` names the request parameter that carries the history. Playground snapshots the selected operation defaults with the current overrides and sends one record per user message on the wire. A turn saved before snapshots uses the operation defaults.
+
+The TranslateGemma 4B and 27B PPU specs accept `chat_template_kwargs.source_lang_code` and `target_lang_code`, defaulting to English to Spanish (`en`, `es`). Edit these values in the Playground extra parameters JSON to change languages for the current turn. Direct chat clients can preserve each turn’s languages with `chat_template_kwargs.translation_languages`. For example, use the following parameters for English to Spanish followed by English to French.
+
+```json
+{"chat_template_kwargs":{"translation_languages":[{"source_lang_code":"en","target_lang_code":"es"},{"source_lang_code":"en","target_lang_code":"fr"}]}}
+```
+
+The array follows the order of the `user` messages in the request. Each entry must contain both strings, and its length must match the user message count. When the array is omitted, request-level languages apply across turns. Redeploy existing services with the updated spec to load the template generated at startup. Playground and deployment request examples use the per-turn declaration and its defaults from the selected spec at deployment time. Deployments can share weights across specs while retaining the model’s custom operations and other defaults. Declare `user_turn_kwargs` only in the spec’s `api.operations`.
+
 `max_reference_images` is valid only on `openai.image.edit` and declares how many reference images one edit accepts (a positive count, default 1; the platform sets no upper bound, so state what the engine actually accepts). Each reference image is one `image` part of the multipart request, in upload order; Playground uses it to allow selecting several images, show their order, and cap the count.
 
 When a template creates a deployment, if the deployment's model does not yet have its own operations, the operations declared by the template (along with model-level
@@ -945,7 +955,7 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-source-sha256: 5c604c30e13b3410b3f21a98c090674fb45e58976669967d66ee2aa7c93cc59a ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
 
-<!-- translation-source-sha256: 1e72298d021e805bb637a9104c27c7e5a3088de47cfc538580f0a748a073d93b ## api: External HTTP Contract -->
+<!-- translation-source-sha256: ce61c0622d4bde61f60e470302a63b563c8edfdb879e67cef0019aa3fcd26674 ## api: External HTTP Contract -->
 
 <!-- translation-source-sha256: 84231f16b4517156fcbf9445ca1870b6549f70bf8285d18ea1b5f52a99256f05 ### api.routes: A Callable Engine's Own Interfaces -->
 

@@ -14,7 +14,7 @@ const (
 	ErrorAgentUpgradeRefused      = "AGENT_UPGRADE_REFUSED"
 	ErrorModelCacheRetryBlocked   = "MODEL_CACHE_RETRY_BLOCKED"
 	ErrorNodeLabelsInvalid        = "NODE_LABELS_INVALID"
-	ErrorNodeRPCUnavailable       = "NODE_RPC_UNAVAILABLE"
+	ErrorNodeRPCUnavailable       = messages.ErrorNodeRPCUnavailable
 	ErrorNodeOffline              = messages.ErrorNodeOffline
 	ErrorNodeSchedulable          = "NODE_SCHEDULABLE"
 	ErrorNodeRuntimeInvalid       = "NODE_RUNTIME_INVALID"
@@ -88,7 +88,7 @@ const (
 	ErrorNodeInstallExistingAgentUnknown        = "NODE_INSTALL_EXISTING_AGENT_UNKNOWN"
 	ErrorNodeInstallExistingAgentSelf           = "NODE_INSTALL_EXISTING_AGENT_SELF"
 	ErrorNodeInstallExistingAgentSameDir        = "NODE_INSTALL_EXISTING_AGENT_SAME_DIR"
-	ErrorNodeInstallDirUntraversable            = "NODE_INSTALL_DIR_UNTRAVERSABLE"
+	ErrorNodeInstallDirUntraversable            = messages.ErrorNodeInstallDirUntraversable
 	ErrorNodeStoreUnavailable                   = "NODE_STORE_UNAVAILABLE"
 	ErrorNodeConnectionDiagnosticsInput         = "NODE_CONNECTION_DIAGNOSTICS_INPUT"
 	ErrorNodeConnectionSettingsUnavailable      = "NODE_CONNECTION_SETTINGS_UNAVAILABLE"
@@ -229,11 +229,11 @@ const (
 	ErrorNetworkHCANodeInvalid            = "NETWORK_HCA_NODE_INVALID"
 	ErrorNetworkHCAInvalid                = "NETWORK_HCA_INVALID"
 	ErrorBenchmarkServerOriginUnavailable = "BENCHMARK_SERVER_ORIGIN_UNAVAILABLE"
-	ErrorServerURLRequired                = "SERVER_URL_REQUIRED"
-	ErrorServerURLInvalid                 = "SERVER_URL_INVALID"
+	ErrorServerURLRequired                = messages.ErrorServerURLRequired
+	ErrorServerURLInvalid                 = messages.ErrorServerURLInvalid
 	ErrorServerURLNotApplicable           = "SERVER_URL_NOT_APPLICABLE"
-	ErrorServerDialListenInvalid          = "SERVER_DIAL_LISTEN_INVALID"
-	ErrorInstallDirInvalid                = "INSTALL_DIR_INVALID"
+	ErrorServerDialListenInvalid          = messages.ErrorServerDialListenInvalid
+	ErrorInstallDirInvalid                = messages.ErrorInstallDirInvalid
 	ErrorInstanceRestartRequired          = "INSTANCE_RESTART_REQUIRED"
 	ErrorManagementRolesNodesRequired     = "MANAGEMENT_ROLES_NODES_REQUIRED"
 	ErrorManagementRolesConflict          = "MANAGEMENT_ROLES_CONFLICT"
@@ -298,7 +298,7 @@ const (
 	ErrorStorageEnabledRequired            = "STORAGE_ENABLED_REQUIRED"
 	ErrorStorageConfigChanged              = "STORAGE_CONFIG_CHANGED"
 	ErrorStorageInUse                      = messages.ErrorStorageInUse
-	ErrorStorageIsDefault                  = "STORAGE_IS_DEFAULT"
+	ErrorStorageIsDefault                  = messages.ErrorStorageIsDefault
 	ErrorStorageExportTaken                = "STORAGE_EXPORT_ALREADY_REGISTERED"
 	ErrorStorageNameTaken                  = "STORAGE_NAME_TAKEN"
 	ErrorStorageDisabled                   = messages.ErrorStorageDisabled
