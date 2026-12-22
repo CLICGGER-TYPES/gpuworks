@@ -16,7 +16,9 @@
 // (Starter, Stopper, Deleter), restarting one (Restarts), an operator's sleep
 // and wake orders (SleepOrders), the nodes a deployment's next replica could
 // land on and why not the others (Candidates), the nodes suggested for one
-// more replica of a multi-node deployment (UnitSuggestions), deleting a
+// more replica of a multi-node deployment (UnitSuggestions), testing a
+// storage's definition on a node (StorageProber) and adding a storage
+// (StorageCreator), with the rules of a definition, deleting a
 // storage with the models that have no copy elsewhere (StorageDeleter), the
 // control planes sharing a storage (StoragePeers), clearing a storage's node
 // caches (StorageCacheClearer), deleting a node with its agent and the idle
