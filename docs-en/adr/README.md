@@ -812,7 +812,7 @@ Metering facts: token usage and a new `card_time_hourly` (per tenant, owning acc
 
 ## ADR 0104
 
-Audit events are appended in the same transaction as each core management write (actor, tenant, action, object, result, code, request_id), with a contract test for every write route; refusals and effects outside the database are recorded on a best-effort basis; inference requests are not audited; retained 180 days by default and bounded by a size limit to be set from measurements, with longer history archived outside the database; events are linked in one hash chain per installation that can be verified and exported (ADR 0071 decision 19); read per tenant, across tenants by platform administrators, and extensions record only their own actions
+Audit events are appended in the same transaction as each core management write (actor, tenant, action, object, result, code, request_id), with a contract test for every write route; refusals and effects outside the database are recorded on a best-effort basis; inference requests are not audited; retained 180 days by default and bounded by a size limit to be set from measurements, with a warning near it and deletion from the oldest row, with anchors, once it is reached, so the history can be shorter than the configured days, and longer history archived outside the database; events are linked in one hash chain per installation that can be verified and exported (ADR 0071 decision 19); read per tenant, across tenants by platform administrators, and extensions record only their own actions
 
 [Decision record](0104-audit-events.md) · 2026-12-02
 
@@ -1370,7 +1370,7 @@ Note: 0012–0014 originally collided with 0004, 0004, and 0006, respectively, a
 
 <!-- translation-source-sha256: fe430e86d18a74d187828126fa8df9ef6ecc9926984e2eeaee9b8fd0d415d47f ## ADR 0103 -->
 
-<!-- translation-source-sha256: 31feaeeb06bd337f91858ead2447c9b2bd1824ee9910976a55df6921693aea8a ## ADR 0104 -->
+<!-- translation-source-sha256: 0d03ae9de363a33491cfd718bf52a2c1314d6c9755173d0ef7c922026d2bfe92 ## ADR 0104 -->
 
 <!-- translation-source-sha256: c646392d83f1377841232a823a54e37db43d7e1ffbf02faed39dc505fd4a3719 ## ADR 0105 -->
 
