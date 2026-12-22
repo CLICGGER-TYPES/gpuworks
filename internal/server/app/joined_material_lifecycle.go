@@ -182,7 +182,7 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 	initial := a.enrollment
 	if initial != nil {
 		if err := initial.Start(ctx); err != nil {
-			if ctx.Err() != nil && err == ctx.Err() {
+			if cancellation := ctx.Err(); cancellation != nil && !materialCycleHasLiveCause(err, cancellation) {
 				return nil
 			}
 			return err
@@ -196,14 +196,14 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 	// what follows it.
 	stop.bind(a.store)
 	if err != nil {
-		if ctx.Err() != nil && err == ctx.Err() {
+		if cancellation := ctx.Err(); cancellation != nil && !materialCycleHasLiveCause(err, cancellation) {
 			return nil
 		}
 		return err
 	}
 	if prepared := a.enrollment; prepared != nil && prepared != initial {
 		if err := prepared.Start(ctx); err != nil {
-			if ctx.Err() != nil && err == ctx.Err() {
+			if cancellation := ctx.Err(); cancellation != nil && !materialCycleHasLiveCause(err, cancellation) {
 				return nil
 			}
 			return err

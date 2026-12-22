@@ -200,20 +200,23 @@ func publishLoneMaterialManifest(ctx context.Context, st *store.Store, expected 
 
 // Context cancellation may coincide with an independently observed live failure.
 // Only an error tree containing exclusively context leaves is pure cancellation.
-func materialCycleHasLiveCause(err error) bool {
+func materialCycleHasLiveCause(err error, cancellation ...error) bool {
 	if err == nil {
 		return false
 	}
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		for _, cause := range joined.Unwrap() {
-			if materialCycleHasLiveCause(cause) {
+			if materialCycleHasLiveCause(cause, cancellation...) {
 				return true
 			}
 		}
 		return false
 	}
 	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
-		return materialCycleHasLiveCause(wrapped.Unwrap())
+		return materialCycleHasLiveCause(wrapped.Unwrap(), cancellation...)
+	}
+	if len(cancellation) > 0 {
+		return err != cancellation[0]
 	}
 	return err != context.Canceled && err != context.DeadlineExceeded
 }
