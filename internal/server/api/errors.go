@@ -327,13 +327,11 @@ const (
 	// ErrorBenchmarkPriorityClassGateway: a run names a request priority
 	// class but its requests do not go through the gateway (an external
 	// target, a node origin or a single instance), so no class applies.
-	ErrorBenchmarkPriorityClassGateway = "BENCHMARK_PRIORITY_CLASS_GATEWAY"
-	ErrorBenchmarkExternalURLRequired  = "BENCHMARK_EXTERNAL_URL_REQUIRED"
-	ErrorBenchmarkServerActive         = "BENCHMARK_SERVER_ACTIVE"
-	ErrorBenchmarkRunConflict          = "BENCHMARK_RUN_CONFLICT"
-	// ErrorBenchmarkConflictPolicyAmbiguous: a create sent allow_conflict
-	// and a conflict_policy {conflict_policy} other than start.
-	ErrorBenchmarkConflictPolicyAmbiguous = "BENCHMARK_CONFLICT_POLICY_AMBIGUOUS"
+	ErrorBenchmarkPriorityClassGateway    = "BENCHMARK_PRIORITY_CLASS_GATEWAY"
+	ErrorBenchmarkExternalURLRequired     = "BENCHMARK_EXTERNAL_URL_REQUIRED"
+	ErrorBenchmarkServerActive            = "BENCHMARK_SERVER_ACTIVE"
+	ErrorBenchmarkRunConflict             = "BENCHMARK_RUN_CONFLICT"
+	ErrorBenchmarkConflictPolicyAmbiguous = messages.ErrorBenchmarkConflictPolicyAmbiguous
 	ErrorBenchmarkAgentRPCUnavailable     = "BENCHMARK_AGENT_RPC_UNAVAILABLE"
 	ErrorBenchmarkCancelUnconfirmed       = messages.ErrorBenchmarkCancelUnconfirmed
 	ErrorBenchmarkURLRequired             = "BENCHMARK_URL_REQUIRED"
@@ -351,15 +349,15 @@ const (
 	ErrorBenchmarkTokenizerNotOnNode            = "BENCHMARK_TOKENIZER_NOT_ON_NODE" // {tokenizer_ref}: a tokenizer the server keeps, for a load a node sends
 	ErrorBenchmarkTargetSnapshotFailed          = "BENCHMARK_TARGET_SNAPSHOT_FAILED"
 	ErrorBenchmarkDatasetRetired                = "BENCHMARK_DATASET_RETIRED"
-	ErrorBenchmarkAgenticInvalid                = "BENCHMARK_AGENTIC_CONFIG_INVALID"
+	ErrorBenchmarkAgenticInvalid                = messages.ErrorBenchmarkAgenticInvalid
 	ErrorBenchmarkAgenticTokenizer              = "BENCHMARK_AGENTIC_TOKENIZER_REQUIRED"
-	ErrorBenchmarkParameterInvalid              = "BENCHMARK_PARAMETER_INVALID"
-	ErrorBenchmarkLoadValueInvalid              = "BENCHMARK_LOAD_VALUE_INVALID"
-	ErrorBenchmarkOpenLoopMode                  = "BENCHMARK_OPEN_LOOP_MODE"
-	ErrorBenchmarkLoadFieldNotApplicable        = "BENCHMARK_LOAD_FIELD_NOT_APPLICABLE"
-	ErrorBenchmarkAgentArrivalUnsupported       = "BENCHMARK_AGENT_ARRIVAL_UNSUPPORTED"
-	ErrorBenchmarkAgentInteractivityUnsupported = "BENCHMARK_AGENT_INTERACTIVITY_UNSUPPORTED"
-	ErrorBenchmarkAgentEvidenceUnsupported      = "BENCHMARK_AGENT_EVIDENCE_UNSUPPORTED"
+	ErrorBenchmarkParameterInvalid              = messages.ErrorBenchmarkParameterInvalid
+	ErrorBenchmarkLoadValueInvalid              = messages.ErrorBenchmarkLoadValueInvalid
+	ErrorBenchmarkOpenLoopMode                  = messages.ErrorBenchmarkOpenLoopMode
+	ErrorBenchmarkLoadFieldNotApplicable        = messages.ErrorBenchmarkLoadFieldNotApplicable
+	ErrorBenchmarkAgentArrivalUnsupported       = messages.ErrorBenchmarkAgentArrivalUnsupported
+	ErrorBenchmarkAgentInteractivityUnsupported = messages.ErrorBenchmarkAgentInteractivityUnsupported
+	ErrorBenchmarkAgentEvidenceUnsupported      = messages.ErrorBenchmarkAgentEvidenceUnsupported
 	ErrorSettingJSONInvalid                     = messages.ErrorSettingJSONInvalid
 	ErrorCommunityCatalogSchemaInvalid          = "COMMUNITY_CATALOG_SCHEMA_INVALID"
 	ErrorNetworkRewriteInvalid                  = "NETWORK_REWRITE_INVALID"

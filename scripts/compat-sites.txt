@@ -24,7 +24,7 @@ internal/server/hub/rpc_remote_error.go legacyUpgradeStatusCode
 internal/server/store/peer_transfer_owner.go uncodedPeerFailureReportCode
 
 # Benchmarks on agents without a configurable request timeout.
-internal/server/api/benchmark_load.go legacyAgentRequestTimeout
+internal/server/benchexec/create_load.go legacyAgentRequestTimeout
 
 # Benchmark tokenizers stored and referenced before they were content-named
 # and referenced as artifact:// (ADR 0120).

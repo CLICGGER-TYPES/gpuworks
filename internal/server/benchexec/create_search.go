@@ -1,7 +1,6 @@
-package api
+package benchexec
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -12,46 +11,33 @@ import (
 	"gpuworks.ai/gpuworks/pkg/bench/search"
 )
 
-func benchmarkParameterError(field, reason string) error {
-	return productError(ErrorBenchmarkParameterInvalid, reason, map[string]any{"field": field})
-}
-
-// Admission validates client input before endpoint probes or conflict checks.
-// Stored documents remain backward compatible in the execution readers.
-func decodeBenchmarkConfig(raw json.RawMessage, dst any) error {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || raw[0] != '{' {
-		return fmt.Errorf("benchmark configuration must be an object")
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	return decoder.Decode(dst)
-}
-
-func validateBenchmarkSearch(mode string, raw json.RawMessage, dc dataset.Config) (search.Document, error) {
+// checkSearch reads a new run's search document strictly and checks its mode,
+// its ranges and the request counts it leads to. It answers the document with
+// the dataset's lengths where it names none.
+func checkSearch(mode string, raw json.RawMessage, dc dataset.Config) (search.Document, error) {
 	var doc search.Document
-	if err := decodeBenchmarkConfig(raw, &doc); err != nil {
-		return doc, benchmarkParameterError("search", err.Error())
+	if err := decodeConfig(raw, &doc); err != nil {
+		return doc, InvalidParameter("search", err.Error())
 	}
 	switch search.Mode(mode) {
 	case "", search.Grid, search.Saturation, search.SLA:
 	default:
-		return doc, benchmarkParameterError("mode", fmt.Sprintf("unknown benchmark mode %q", mode))
+		return doc, InvalidParameter("mode", fmt.Sprintf("unknown benchmark mode %q", mode))
 	}
 	positive := func(field string, values []int) error {
 		for _, value := range values {
 			if value <= 0 {
-				return benchmarkParameterError("search."+field, field+" values must be positive")
+				return InvalidParameter("search."+field, field+" values must be positive")
 			}
 		}
 		return nil
 	}
 	conc, err := doc.Concurrencies()
 	if err != nil {
-		return doc, benchmarkParameterError("search.concurrency", "invalid concurrency: "+err.Error())
+		return doc, InvalidParameter("search.concurrency", "invalid concurrency: "+err.Error())
 	}
 	if len(doc.Concurrency) > 0 && len(conc) == 0 {
-		return doc, benchmarkParameterError("search.concurrency", "concurrency must be a positive integer or a non-empty list of positive integers")
+		return doc, InvalidParameter("search.concurrency", "concurrency must be a positive integer or a non-empty list of positive integers")
 	}
 	for _, field := range []struct {
 		name   string
@@ -62,11 +48,11 @@ func validateBenchmarkSearch(mode string, raw json.RawMessage, dc dataset.Config
 		}
 	}
 	if doc.MaxConcurrency < 0 {
-		return doc, benchmarkParameterError("search.max_concurrency", "max_concurrency cannot be negative")
+		return doc, InvalidParameter("search.max_concurrency", "max_concurrency cannot be negative")
 	}
 	adaptive := mode == string(search.Saturation) || mode == string(search.SLA)
 	if adaptive && len(doc.FixedConcurrency) == 0 && doc.MaxConcurrency > 0 && len(conc) > 0 && conc[0] > doc.MaxConcurrency {
-		return doc, benchmarkParameterError("search.max_concurrency", "starting concurrency cannot exceed max_concurrency")
+		return doc, InvalidParameter("search.max_concurrency", "starting concurrency cannot exceed max_concurrency")
 	}
 
 	for _, field := range []struct {
@@ -79,35 +65,36 @@ func validateBenchmarkSearch(mode string, raw json.RawMessage, dc dataset.Config
 		{"max_per_user_total_tps", doc.LegacyMaxPerUserTotalTPS}, {"min_per_user_total_tps", doc.LegacyMinPerUserTotalTPS}, {"max_per_user_output_tps", doc.LegacyMaxPerUserOutputTPS}, {"min_per_user_output_tps", doc.LegacyMinPerUserOutputTPS},
 	} {
 		if field.value < 0 {
-			return doc, benchmarkParameterError("search."+field.name, field.name+" cannot be negative")
+			return doc, InvalidParameter("search."+field.name, field.name+" cannot be negative")
 		}
 	}
 	if (doc.MaxRPS > 0 && doc.MinRPS > doc.MaxRPS) || (doc.MaxTPS > 0 && doc.MinTPS > doc.MaxTPS) {
-		return doc, benchmarkParameterError("search", "minimum throughput cannot exceed maximum throughput")
+		return doc, InvalidParameter("search", "minimum throughput cannot exceed maximum throughput")
 	}
 	for key, count := range doc.SessionsPerPoint {
 		concurrency, err := strconv.Atoi(key)
 		if err != nil || concurrency <= 0 || strconv.Itoa(concurrency) != key || count <= 0 {
-			return doc, benchmarkParameterError("search.sessions_per_point", "sessions_per_point requires positive concurrency keys and positive session counts")
+			return doc, InvalidParameter("search.sessions_per_point", "sessions_per_point requires positive concurrency keys and positive session counts")
 		}
 	}
 	switch doc.Objective {
 	case "", "rps", "request_tps", "tps", "output_tps", "output_tok_s", "total_tps", "total_tok_s":
 	default:
-		return doc, benchmarkParameterError("search.objective", fmt.Sprintf("unknown benchmark objective %q", doc.Objective))
+		return doc, InvalidParameter("search.objective", fmt.Sprintf("unknown benchmark objective %q", doc.Objective))
 	}
 	if dc.Kind != "agentic" {
 		doc = doc.WithLengthDefaults(dc.InputTokens, dc.OutputTokens)
 	}
-	if err := validateBenchmarkRequestCounts(mode, doc, conc, dc); err != nil {
+	if err := checkRequestCounts(mode, doc, conc, dc); err != nil {
 		return doc, err
 	}
 	return doc, nil
 }
 
-// Validate the request counts of the points the selected runner can execute.
+// checkRequestCounts checks the request counts of the points the selected
+// runner can execute.
 // Adaptive bisection may visit any integer between its first point and maximum.
-func validateBenchmarkRequestCounts(mode string, doc search.Document, conc []int, dc dataset.Config) error {
+func checkRequestCounts(mode string, doc search.Document, conc []int, dc dataset.Config) error {
 	adaptive := mode == string(search.Saturation) || mode == string(search.SLA)
 	if dc.Kind != "agentic" {
 		dc.InputTokens = benchmeta.DefaultInputTokens
@@ -116,19 +103,19 @@ func validateBenchmarkRequestCounts(mode string, doc search.Document, conc []int
 		}
 	}
 	if err := benchrun.ValidateAllocation(dc, 1); err != nil {
-		return benchmarkParameterError("search.isl", err.Error())
+		return InvalidParameter("search.isl", err.Error())
 	}
 	// Warmup only uses the first point. A free adaptive search also uses only
 	// its first ISL; grid and fixed-point strategies visit every length.
 	if err := benchrun.ValidateAllocation(dc, max(0, doc.WarmupRequests)); err != nil {
-		return benchmarkParameterError("search.warmup_requests", err.Error())
+		return InvalidParameter("search.warmup_requests", err.Error())
 	}
 	if dc.Kind != "agentic" && (!adaptive || len(doc.FixedConcurrency) > 0) {
 		for _, tokens := range doc.ISL {
 			dc.InputTokens = max(dc.InputTokens, tokens)
 		}
 		if err := benchrun.ValidateAllocation(dc, 1); err != nil {
-			return benchmarkParameterError("search.isl", err.Error())
+			return InvalidParameter("search.isl", err.Error())
 		}
 	}
 	check := func(point search.Point) error {
@@ -143,7 +130,7 @@ func validateBenchmarkRequestCounts(mode string, doc search.Document, conc []int
 			err = benchrun.ValidateAllocation(dc, count)
 		}
 		if err != nil {
-			return benchmarkParameterError(field, err.Error())
+			return InvalidParameter(field, err.Error())
 		}
 		return nil
 	}
@@ -191,46 +178,29 @@ func validateBenchmarkRequestCounts(mode string, doc search.Document, conc []int
 	return nil
 }
 
-func validateBenchmarkDataset(raw json.RawMessage) (dataset.Config, error) {
-	var config dataset.Config
-	if err := decodeBenchmarkConfig(raw, &config); err != nil {
-		return config, err
-	}
-	switch config.Kind {
-	case "", "random", "multiturn", "imported", "agentic", "agenttrace":
-	default:
-		return config, fmt.Errorf("unknown dataset kind %q", config.Kind)
-	}
-	for _, field := range []struct {
-		name  string
-		value int
-	}{{"input_tokens", config.InputTokens}, {"output_tokens", config.OutputTokens}, {"turns", config.Turns}, {"mean_input_tokens", config.MeanInputTokens}} {
-		if field.value < 0 {
-			return config, fmt.Errorf("dataset.%s cannot be negative", field.name)
-		}
-	}
+// SearchWithLengths is the search document a new run stores: raw as it was
+// sent, with the dataset's lengths written into the dimensions it leaves out.
+func SearchWithLengths(raw json.RawMessage, config dataset.Config) json.RawMessage {
 	if config.Kind == "agentic" {
-		return dataset.ExpandAgenticConfig(config)
+		return raw
 	}
-	if config.Kind == "imported" {
-		if len(config.Samples) == 0 {
-			return config, fmt.Errorf("imported dataset has no samples")
-		}
-		for i, sample := range config.Samples {
-			if len(sample.Messages) == 0 {
-				return config, fmt.Errorf("dataset.samples[%d] has no messages", i)
-			}
-			for _, messages := range [][]dataset.Message{sample.Messages, sample.FollowUps} {
-				for _, message := range messages {
-					if message.Role == "" || message.Content == "" {
-						return config, fmt.Errorf("dataset.samples[%d] message requires role and content", i)
-					}
-				}
-			}
-			if sample.InputTokens < 0 || sample.OutputTokens < 0 || sample.WaitMillis < 0 {
-				return config, fmt.Errorf("dataset.samples[%d] lengths and wait_millis cannot be negative", i)
-			}
-		}
+	doc, _ := search.ParseDocument(raw)
+	resolved := doc.WithLengthDefaults(config.InputTokens, config.OutputTokens)
+	if len(doc.ISL) == len(resolved.ISL) && len(doc.OSL) == len(resolved.OSL) {
+		return raw
 	}
-	return config, nil
+	// Persist dimensions for older agents while retaining all other explicit
+	// settings, including zero-valued choices such as disabled warmup.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return raw
+	}
+	if len(doc.ISL) == 0 && len(resolved.ISL) > 0 {
+		fields["isl"], _ = json.Marshal(resolved.ISL)
+	}
+	if len(doc.OSL) == 0 && len(resolved.OSL) > 0 {
+		fields["osl"], _ = json.Marshal(resolved.OSL)
+	}
+	normalized, _ := json.Marshal(fields)
+	return normalized
 }
