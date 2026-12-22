@@ -12,6 +12,11 @@ const (
 	ErrorLaunchNotExportable = "LAUNCH_NOT_EXPORTABLE"
 )
 
+// ErrorTemplateExportSelection: a template's export or clone takes one spec
+// and its source together, and has to when a built-in and a user spec share a
+// name.
+const ErrorTemplateExportSelection = "TEMPLATE_EXPORT_SELECTION_REQUIRED"
+
 // Operation checks of a template export (ADR 0067). Each names the operation
 // ({operation}) and, when the request was answered, {http_status}; the
 // gateway's own error text travels as the check's evidence.

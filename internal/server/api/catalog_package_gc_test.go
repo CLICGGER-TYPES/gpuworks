@@ -11,7 +11,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// An empty, readable reference list is not permission to delete: the prune
+// Every write of the template library ends by pruning, so one that changes
+// nothing prunes alone. An empty, readable reference list is not permission to delete: the prune
 // removes a package only after its barrier write committed.
 func TestCatalogPackagePruneNeedsACommittedBarrier(t *testing.T) {
 	database, err := store.Open(filepath.Join(t.TempDir(), "catalog-gc.db"), bus.New())
@@ -40,14 +41,18 @@ func TestCatalogPackagePruneNeedsACommittedBarrier(t *testing.T) {
 	if err := database.DB().Exec(`CREATE TRIGGER reject_gc BEFORE UPDATE ON catalog_gc_barriers BEGIN SELECT RAISE(ABORT, 'barrier unavailable'); END`).Error; err != nil {
 		t.Fatal(err)
 	}
-	handler.pruneUnreferencedCatalogPackages()
+	if err := handler.templateLibrary().Update(func(*inferencecatalog.Change) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	if err := catalogPackages.Pack(digest, io.Discard); err != nil {
 		t.Fatalf("a prune without a committed barrier deleted the package: %v", err)
 	}
 	if err := database.DB().Exec("DROP TRIGGER reject_gc").Error; err != nil {
 		t.Fatal(err)
 	}
-	handler.pruneUnreferencedCatalogPackages()
+	if err := handler.templateLibrary().Update(func(*inferencecatalog.Change) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	if err := catalogPackages.Pack(digest, io.Discard); err == nil {
 		t.Fatal("the unreferenced package survived a prune whose barrier committed")
 	}

@@ -1,10 +1,9 @@
-package api
+package inferencecatalog
 
 import (
 	"errors"
 	"strings"
 
-	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -21,7 +20,7 @@ import (
 // built with them gains no files, and they mirror rows nobody rewrites. A
 // component model the server does not know stays missing, and validation
 // reports it.
-func (a *apiHandlers) withComponentModels(catalog inferencecatalog.FlatCatalog) (inferencecatalog.FlatCatalog, error) {
+func (l *Library) withComponentModels(catalog FlatCatalog) (FlatCatalog, error) {
 	// Identities are compared as validation normalizes them, so an unvalidated
 	// YAML document can be augmented before it is checked.
 	normalize := func(modelID string) string { return strings.ToLower(strings.TrimSpace(modelID)) }
@@ -29,7 +28,7 @@ func (a *apiHandlers) withComponentModels(catalog inferencecatalog.FlatCatalog) 
 	for _, model := range catalog.Models {
 		carried[normalize(model.ModelID)] = struct{}{}
 	}
-	models := append([]inferencecatalog.InferenceModel(nil), catalog.Models...)
+	models := append([]InferenceModel(nil), catalog.Models...)
 	for _, model := range catalog.Models {
 		for _, spec := range model.Specs {
 			for _, component := range spec.Components {
@@ -41,18 +40,18 @@ func (a *apiHandlers) withComponentModels(catalog inferencecatalog.FlatCatalog) 
 					continue
 				}
 				carried[componentID] = struct{}{}
-				row, err := a.d.Store.InferenceModelByModelID(componentID)
+				row, err := l.store.InferenceModelByModelID(componentID)
 				if errors.Is(err, store.ErrNotFound) {
 					continue
 				}
 				if err != nil {
-					return inferencecatalog.FlatCatalog{}, err
+					return FlatCatalog{}, err
 				}
 				referenced := *row
 				referenced.Specs = nil
-				entry, err := inferencecatalog.FromFlatStoreModel(referenced)
+				entry, err := FromFlatStoreModel(referenced)
 				if err != nil {
-					return inferencecatalog.FlatCatalog{}, err
+					return FlatCatalog{}, err
 				}
 				entry.ReadmeZHCN, entry.ReadmeEN = "", ""
 				models = append(models, entry)
@@ -63,43 +62,43 @@ func (a *apiHandlers) withComponentModels(catalog inferencecatalog.FlatCatalog) 
 	return catalog, nil
 }
 
-// validateWithComponentModels validates a decoded YAML document together with
+// ValidateDocument validates a decoded YAML document together with
 // the component models the server already has; the document keeps only its
 // own models.
-func (a *apiHandlers) validateWithComponentModels(catalog *inferencecatalog.FlatCatalog) error {
-	augmented, err := a.withComponentModels(*catalog)
+func (l *Library) ValidateDocument(catalog *FlatCatalog) error {
+	augmented, err := l.withComponentModels(*catalog)
 	if err != nil {
 		return err
 	}
-	if err := inferencecatalog.ValidateFlatCatalog(&augmented); err != nil {
+	if err := ValidateFlatCatalog(&augmented); err != nil {
 		return err
 	}
 	catalog.Models = augmented.Models[:len(catalog.Models)]
 	return nil
 }
 
-// importedStoreModels converts an imported catalog into rows, validated with
+// StoreModels converts an imported catalog into rows, validated with
 // the component models the server already has (withComponentModels); the rows
 // are the catalog's own models only.
-func (a *apiHandlers) importedStoreModels(catalog inferencecatalog.FlatCatalog) ([]store.InferenceModel, error) {
-	augmented, err := a.withComponentModels(catalog)
+func (l *Library) StoreModels(catalog FlatCatalog) ([]store.InferenceModel, error) {
+	augmented, err := l.withComponentModels(catalog)
 	if err != nil {
 		return nil, err
 	}
-	models, err := inferencecatalog.ToFlatStoreModels(augmented)
+	models, err := ToFlatStoreModels(augmented)
 	if err != nil {
 		return nil, err
 	}
 	return models[:len(catalog.Models)], nil
 }
 
-// modelsNamedIn keeps the models of from that names also carries.
-func modelsNamedIn(from, names inferencecatalog.FlatCatalog) inferencecatalog.FlatCatalog {
+// ModelsNamedIn keeps the models of from that names also carries.
+func ModelsNamedIn(from, names FlatCatalog) FlatCatalog {
 	wanted := make(map[string]struct{}, len(names.Models))
 	for _, model := range names.Models {
 		wanted[strings.ToLower(strings.TrimSpace(model.ModelID))] = struct{}{}
 	}
-	var kept inferencecatalog.FlatCatalog
+	var kept FlatCatalog
 	for _, model := range from.Models {
 		if _, ok := wanted[strings.ToLower(strings.TrimSpace(model.ModelID))]; ok {
 			kept.Models = append(kept.Models, model)
