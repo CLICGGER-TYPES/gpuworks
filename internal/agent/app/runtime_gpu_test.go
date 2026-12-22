@@ -105,6 +105,7 @@ func TestRuntimeGPUBlockedIsSilentWhenNothingIsMissing(t *testing.T) {
 	}{
 		{"nvidia", "docker", runtime.PluginInfo{Name: "NVIDIA Container Toolkit", Installed: true}, "the plugin is installed"},
 		{"nvidia", "udocker", runtime.PluginInfo{Name: "NVIDIA Container Toolkit"}, "udocker binds the device nodes itself"},
+		{"ascend", "docker", runtime.PluginInfo{Name: "Ascend Docker Runtime"}, "docker falls back to runc direct device passthrough when Ascend Docker Runtime is absent"},
 		{"ascend", "nerdctl", runtime.PluginInfo{Name: "Ascend Docker Runtime"}, "nerdctl is given the devices directly"},
 		{"ppu", "docker", runtime.PluginInfo{}, "PPU exposes its cards by device passthrough"},
 		{"", "docker", runtime.PluginInfo{}, "a node with no accelerator has nothing to expose"},

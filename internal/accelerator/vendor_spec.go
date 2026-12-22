@@ -104,11 +104,16 @@ type vendorSpec struct {
 	// workloads; nil for a vendor whose cards are given out whole.
 	partition Backend
 	// gpuPlugins names, per runtime driver, the plugin that driver needs to
-	// give a container this vendor's cards (RuntimeGPUPlugin). gpuFallback:
-	// a node may fall back to a runtime that needs none (RuntimeGPUFallback).
-	gpuPlugins      map[string]string
-	gpuFallback     bool
-	runtimeFeatures map[RuntimeFeature][]string
+	// give a container this vendor's cards (RuntimeGPUPlugin).
+	// optionalGPUPlugins names a plugin the agent prefers when configured on
+	// the host while falling back to direct device passthrough when absent
+	// (OptionalRuntimeGPUPlugin), so the runtime is not blocked without it.
+	// gpuFallback: a node may fall back to a runtime that needs none
+	// (RuntimeGPUFallback).
+	gpuPlugins         map[string]string
+	optionalGPUPlugins map[string]string
+	gpuFallback        bool
+	runtimeFeatures    map[RuntimeFeature][]string
 	// collectiveInterface: its collective runtime needs a real host
 	// interface once more than one device or node takes part.
 	collectiveInterface bool
