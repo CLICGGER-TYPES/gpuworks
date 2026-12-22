@@ -139,8 +139,11 @@ PRoot 兼容脚本。MiniMax-M3 的 Docker 结果同样不外推到 runveil。
 
 昇腾不提供 LMCache KV 卸载后端：它的 connector 要从推理镜像里的 lmcache 包导入，昇腾 runner 镜像都不带这个包，
 选了它的实例启动即报 `ModuleNotFoundError`。部署表单在昇腾卡上不列 LMCache，评估、创建与启动返回
-`KV_OFFLOAD_BACKEND_UNSUPPORTED_ON_TARGET`（`backend` 为 `lmcache`）。vLLM 原生的内存层与磁盘层同样不在昇腾上提供，
-所以昇腾目前没有可选的 KV 卸载（[ADR 0069](../adr/0069-kv-offload-backends.md)「修订（2026-12-07）」）。
+`KV_OFFLOAD_BACKEND_UNSUPPORTED_ON_TARGET`（`backend` 为 `lmcache`，见 [ADR 0069](../adr/0069-kv-offload-backends.md)）。
+
+vLLM 原生 CPU KV 卸载仅对系统镜像目录中明确声明 `memory_tier: supported` 的 CANN vLLM 镜像开放。
+当前随附目录尚无这类昇腾声明。未声明的镜像、自定义镜像、磁盘层和 P/D 与卸载的组合仍会被拒绝。
+镜像版本号本身不能证明支持。声明要求见[原生层的镜像声明](../dev/kv-offload-backends.md#镜像对原生层的声明)。
 
 ## 覆盖层级
 

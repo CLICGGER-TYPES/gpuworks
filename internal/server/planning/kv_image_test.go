@@ -319,3 +319,50 @@ func TestMooncakeImageAdmissionOnStoredLaunch(t *testing.T) {
 		t.Fatalf("expected an actionable refusal for an existing deployment, got %+v", reason)
 	}
 }
+
+func TestPlanLaunchAdmitsDeclaredNativeMemoryOnAscend(t *testing.T) {
+	const ref = "registry.example/vllm:declared-memory"
+	st, model, node := kvImageFixture(t, "ascend", store.Image{
+		ImageRef: ref, Framework: "cann", KVMemoryTier: "supported", KVDiskTier: "unsupported",
+	}, "6.8.0")
+	node.GPUs = []store.GPU{{Index: 0, MemoryTotal: 64 << 30, Vendor: "ascend", ArchID: "910B4"}}
+	req := kvImageRequest(model, node, ref, deploy.LaunchConfig{KVOffloadingSize: 8})
+	plan, err := PlanLaunch(context.Background(), st, storeNetworks(st), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(plan.Profile.QuickFormKeys, "kv_offloading_size") || slices.Contains(plan.Profile.QuickFormKeys, "kv_disk_offload") {
+		t.Fatalf("unexpected tier keys in %v", plan.Profile.QuickFormKeys)
+	}
+	if !slices.Contains(plan.Resolved.Argv, "--kv-offloading-size") || !slices.Contains(plan.Resolved.Argv, "native") {
+		t.Fatalf("missing native memory offload in %v", plan.Resolved.Argv)
+	}
+}
+
+// The engine and vendor must come from the same declaration as the tier,
+// even when a private mirror resolves to a different local catalog row.
+func TestImageKVOffloadUsesOfficialIdentityForPinnedAliases(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	pin := "mirror.example/team/vllm@" + digest
+	st, _, _ := kvImageFixture(t, "ascend-pin", store.Image{
+		ImageRef: "registry.example/vllm:ascend", RegistryDigest: digest, Framework: "cann", KVMemoryTier: "supported",
+	}, "6.8.0")
+	check := func() {
+		t.Helper()
+		got := ImageKVOffloadOf(st, pin)
+		if got.Image != pin || got.Engine != "vllm" || got.Vendor != "ascend" || got.MemoryTier != "supported" {
+			t.Fatalf("pinned KV declaration = %+v, want official Ascend vLLM memory support", got)
+		}
+	}
+	check()
+	if _, err := st.UpsertImage(&store.Image{
+		ImageRef: "mirror.example/team/vllm:r1", Source: "custom", Engine: "sglang", Framework: "cuda", Enabled: true,
+		RegistrySources: fmt.Sprintf(`[%q]`, pin),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := st.ResolveImageRef(pin); err != nil || row.Source != "custom" {
+		t.Fatalf("expected a custom alias for the pin, got %+v, %v", row, err)
+	}
+	check()
+}

@@ -124,7 +124,11 @@ func normalizeFlagSpelling(flag string) string {
 // reach it; CollectTargetCapabilities does not, because planning validates
 // the assigned target afterwards.
 func validateKVBackendTarget(engine string, f requestedTopology, p Params) error {
-	if p.Quick.KVOffloadBackend == "" && p.Quick.KVOffloadingSize <= 0 && !p.Quick.KVDiskOffload {
+	active := f.native.memory || f.native.disk
+	if !f.commandKnown {
+		active = active || p.Quick.KVOffloadingSize > 0 || p.Quick.KVDiskOffload
+	}
+	if p.Quick.KVOffloadBackend == "" && !active {
 		return nil
 	}
 	row, ok := selectedKVBackend(engine, p.Quick)
@@ -132,7 +136,8 @@ func validateKVBackendTarget(engine string, f requestedTopology, p Params) error
 		return nil // validateKVBackend refuses an unknown id
 	}
 	// The profile's backend list and parameters read the same predicate.
-	if !kvBackendRunsOn(row, p.Vendor) {
+	memoryOnly := f.commandKnown && !f.pd && f.native.memory && !f.native.disk && !f.native.other
+	if !kvBackendRunsOn(row, p.Vendor) && !(memoryOnly && imageAllowsNativeMemory(row, p.Vendor, p.ImageKV)) {
 		// A vendor the platform does not recognise has no brand: the refusal
 		// names it as it was stated.
 		vendor := accelerator.VendorBrand(p.Vendor)
@@ -151,11 +156,14 @@ func validateKVBackendTarget(engine string, f requestedTopology, p Params) error
 	return nil
 }
 
-// requestedTopology is what a resolved launch asks for in the terms a backend
-// bounds: how many nodes, and whether pipeline or data parallelism runs.
+// requestedTopology holds the placement and effective KV configuration
+// checked against a backend. Only a known command can opt in by image.
 type requestedTopology struct {
 	nodes  int
 	pp, dp bool
+
+	commandKnown, pd bool
+	native           nativeKVRequest
 }
 
 // kvBackendRequestsExternalCache reports whether the launch's selection keeps

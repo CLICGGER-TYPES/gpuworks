@@ -182,3 +182,28 @@ func TestPackageHasNoInitAndNoPackageVars(t *testing.T) {
 		}
 	}
 }
+
+func TestImageMemoryVendorsAreConditionalAndIsolated(t *testing.T) {
+	registry := Builtin()
+	native, _ := registry.Resolve(engines.VLLM, Native)
+	if native.Supports(accelerator.VendorAscend) || !slices.Contains(native.ImageMemoryVendors, accelerator.VendorAscend) {
+		t.Fatal("native memory on Ascend must require an image declaration")
+	}
+	native.ImageMemoryVendors[0] = accelerator.VendorNVIDIA
+	if _, err := New(native); err == nil {
+		t.Fatal("accepted overlapping vendor policies")
+	}
+	native.ImageMemoryVendors[0] = "unregistered"
+	if _, err := New(native); err == nil {
+		t.Fatal("accepted unknown vendor")
+	}
+	external := externalRow()
+	external.ImageMemoryVendors = []string{accelerator.VendorAscend}
+	if _, err := New(external); err == nil {
+		t.Fatal("external backend inherited native memory support")
+	}
+	again, _ := registry.Resolve(engines.VLLM, Native)
+	if !slices.Contains(again.ImageMemoryVendors, accelerator.VendorAscend) {
+		t.Fatal("Resolve handed out the registry's own slice")
+	}
+}

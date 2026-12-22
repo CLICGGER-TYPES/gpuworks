@@ -111,7 +111,7 @@ var routeDocs = map[string]string{
 
 	"/api/v1/diagnostics/debug-session": "当前调试采集（或上一次）`{session, limits}`：`session` 为 `{id, started_by, started_at, until, max_bytes, deployment_ids, nodes: [{uuid, name, state, reason?}], open, ended?, ended_at?, server_log_bytes, request_bytes, requests}`，从未开过时为 `null`；`limits` 是时长与大小的默认值和上限。节点 `state` 为 `collecting`、`skipped`（`reason` 为 `offline` 或 `unsupported`）或 `failed`；`ended` 为 `deadline`、`size_limit`、`stopped`、`leader_change`（随它所在的 leader 任期结束，集群换主时）或 `server_stopped`（单机服务停止）；集群上换主后，新 leader 显示上一次采集的记录，采集的文件留在原成员",
 
-	"/api/v1/engines": "面向指定厂商的引擎参数字典（省略 `target_vendor` 时使用通用 profile，未知厂商返回 400）。指定厂商时只发布该厂商上能用的 KV 卸载参数：引擎自带的内存层、磁盘层在不支持它们的厂商上（如昇腾上的 vLLM）不出现在 `param_specs`、`quick_form_keys` 与 `param_dict` 里，`kv_offload_backend` 的选项与 `kv_backends` 一致、没有可选后端时不发布；AMD profile 只表示实现准入范围，不证明特定 GPU/ROCm 版本已通过真机验收",
+	"/api/v1/engines": "面向指定厂商的引擎参数字典。省略 `target_vendor` 时使用通用画像，未知厂商返回 400。可传 `image` 镜像引用和 `pd=true` 表示的 P/D 状态。昇腾仅在非 P/D 且系统目录中的 CANN vLLM 镜像明确支持内存层时发布 `kv_offloading_size`。不支持的层及其依赖键从 `param_specs`、`quick_form_keys` 与 `param_dict` 移除。`kv_offload_backend` 的选项与 `kv_backends` 一致，没有可选后端时不发布。AMD 画像只表示实现准入范围，不证明特定 GPU/ROCm 版本已通过真机验收",
 
 	"/api/v1/entry-proof": "入口证明（无需登录，每个监听器均回答，成员业务关闭时亦回答）：校验 `nonce`（16–64 位十六进制，非法回 400 `ENTRY_PROOF_NONCE_INVALID`）；集群成员返回 ed25519 公钥 SPKI、集群代际、就绪状态与签名（不含证书），单机返回本进程启动随机密钥的 HMAC；按来源 50 次/秒（突发 100）与进程 500 次/秒限速，超限回 429 与 `Retry-After: 1`，经成员通道预登记的核对随机数免限速",
 

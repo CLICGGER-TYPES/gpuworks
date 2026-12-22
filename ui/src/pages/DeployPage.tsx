@@ -174,10 +174,16 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
   const fleet = useNodeFacets(ONLINE, 15000);
   const knownNodesRef = useRef<Node[]>([]);
   const targetVendor = Form.useWatch("target_vendor", watchOptions) as string | undefined;
+  const nodeSelectionMode =
+    Form.useWatch("node_selection_mode", watchOptions) || "manual";
+  // The draft supplies the initial image. Evaluation resolves automatic
+  // selections and templates, and avoids querying on each keystroke.
+  const [profileImage, setProfileImage] = useState(() => String(initialValues.image ?? ""));
+  const profilePD = Boolean(profileImage) && nodeSelectionMode === "pd";
   const engines = usePolling<List<EngineProfile>>(
-    () => api.engines(targetVendor),
+    () => api.engines(targetVendor, profileImage, profilePD),
     60000,
-    [targetVendor],
+    [targetVendor, profileImage, profilePD],
   );
   const routingPolicies = usePolling(api.routingPolicies, 0);
   // The timeout an empty start timeout field follows is its placeholder: the
@@ -219,8 +225,6 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
       form.setFieldValue("sleepable", false);
     }
   }, [engines.loading, engineProfile, form]);
-  const nodeSelectionMode =
-    Form.useWatch("node_selection_mode", watchOptions) || "manual";
   const formValues = (Form.useWatch([], watchOptions) || {}) as Record<
     string,
     unknown
@@ -280,6 +284,9 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
     applyFormValues: () => !opened || (opened.mode === "from" && touchedRef.current),
   });
   const { result: evalResult, error: evalErr, evaluating } = evaluation;
+  useEffect(() => {
+    if (evalResult) setProfileImage(evalResult.image ?? "");
+  }, [evalResult]);
   const startTimeoutDefaultSec =
     evalResult?.start_timeout_source && evalResult.start_timeout_source !== "deployment" && Number(evalResult.start_timeout_sec) > 0
       ? Number(evalResult.start_timeout_sec)

@@ -32,7 +32,11 @@ test("a template chosen in the create form leaves expanded device env to the ser
   api.models = models.models_all;
   api.modelsPage = models.modelsPage;
   api.model = models.model;
-  api.engines = async () => list([{ name: "vllm", sleep: { supported: false }, quick_form_keys: [], param_specs: [] }]) as never;
+  const profileImages: (string | undefined)[] = [];
+  api.engines = async (_vendor, image) => {
+    profileImages.push(image);
+    return list([{ name: "vllm", sleep: { supported: false }, quick_form_keys: [], param_specs: [] }]) as never;
+  };
   api.inferenceTemplateIndex = async () => ({ items: [{ id: 7, model_id: "org/model", source: "user", engines: ["vllm"], scenarios: ["balanced"], profiles: [{ ...spec }] }] }) as never;
   api.inferenceTemplate = async () => template as never;
   api.templateWeightModels = async () => ({ models: [model], sources: [{ ...spec.weight_sources[0], reuse_model_id: 3 }] }) as never;
@@ -60,6 +64,7 @@ test("a template chosen in the create form leaves expanded device env to the ser
   await user.click(screen.getByRole("button", { name: locale.deploy.weightSourceModal.useModel }));
   await user.type(await screen.findByPlaceholderText("my-qwen"), "template-env-form");
   await waitFor(() => assert.ok(evaluated.some(item => item.model_id === 3 && item.template_id === 7)));
+  await waitFor(() => assert.equal(profileImages.includes(spec.image), true, "profile must follow the resolved image"));
   const current = () => evaluated.filter(item => item.model_id === 3 && item.template_id === 7).at(-1)!;
   assert.deepEqual(current().container_overrides?.env ?? {}, {}, "selecting a template must not copy its env into user overrides");
   await waitFor(() => assert.ok(screen.getByText(locale.deploy.workbench.node.schedulerSelected)));

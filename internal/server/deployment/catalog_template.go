@@ -62,6 +62,8 @@ func (s *Service) TemplateSource(id uint, includeEnv []string) (templateexport.S
 	replay := templateReplay{
 		dep: dep, requirements: requirements, model: model, image: in.Image, command: in.Command, multiNode: in.MultiNode,
 		site: planning.SiteResourceDefault(st.ContainerResourcePolicy()),
+
+		imageKV: planning.ImageKVOffloadOf(st, in.Image),
 	}
 	members := make(map[string]string, len(ranks))
 	for _, rank := range ranks {

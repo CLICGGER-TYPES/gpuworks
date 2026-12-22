@@ -13,6 +13,7 @@ A backend is one descriptor row in `internal/server/kvbackend`, unique per (engi
 | `Default` | The engine's own offload; an empty `kv_offload_backend` resolves to it, at most one per engine |
 | `External` | A component outside the engine keeps the KV cache; the requested-feature snapshot records `external_kv_cache` |
 | `Vendors` | Accelerator vendor allow-list; empty means every vendor |
+| `ImageMemoryVendors` | Default row only. These vendors require explicit image support for standalone native memory offload outside PD and must be disjoint from `Vendors` |
 | `Replaces` | Native parameter keys that cannot be set while the backend is selected; every selectable row must list every key of the engine's own offload, including `kv_offload_block_size`, which has no dictionary row |
 | `PDRoles` | PD roles that keep the backend, always including prefill; other roles launch without offload |
 | `Topology` | The node-count cap and whether PP and DP are allowed |
@@ -30,17 +31,19 @@ A row holds only the data decisions are made on. There is no `init()` registrati
   | `KV_OFFLOAD_BACKEND_UNKNOWN` | The engine has no selectable backend with that id; checked on evaluate, edit and launch |
   | `KV_OFFLOAD_BACKEND_CONFLICTS_NATIVE_TIER` | A native key in `Replaces` has an effective value; values the platform writes by default do not count |
   | `KV_OFFLOAD_BACKEND_CONFLICTS_ARG` | An argument layer of an external backend states a flag that would replace its configuration (`KVConflictFlags`, matched across spellings); checked under PD too |
-  | `KV_OFFLOAD_BACKEND_UNSUPPORTED_ON_TARGET` | The target vendor is not in `Vendors`; an unknown vendor (not placed yet) is allowed and checked after placement |
+  | `KV_OFFLOAD_BACKEND_UNSUPPORTED_ON_TARGET` | The target vendor is outside `Vendors` and does not qualify for image-based admission. An unplaced target is checked after placement |
   | `KV_OFFLOAD_BACKEND_TOPOLOGY_UNSUPPORTED` | The node count, PP or DP is outside `Topology` |
 
   The last two are checked in `ValidateTargetFeatures`, which both validating modes reach; collecting capabilities alone does not check them.
 - **PD**: `PDRoleLaunchConfig` clears the selection and the native fields when the role is not in `PDRoles`. `KVOffloadPDRoles` gives the roles that keep offload; when decode is not among them, evaluate returns the warning `PD_KV_OFFLOAD_PREFILL_ONLY`.
 - **Reverse parsing**: the engine hook `RecognizeKVBackend` reads a backend's non-PD rendering back into the selection. `ReverseArgs` and `CanUnsetTemplateFlag` share it, so saving as a template round-trips. A backend whose object carries its own values provides a reader (`vllmOffloadBackend.recognize`); the values it returns read back as dictionary values beside the selection. A backend without a reader is recognized only by its rendering with nothing else stated.
-- **Frontend**: the engine profile's `kv_backends` lists the selectable backends (`ProfileForTarget` filters them by vendor). The deploy form shows one card per entry, and when one is selected `projectDraft` unsets the keys in its `replaces`; a selected backend the profile no longer lists (the target changed) is not sent and is unset. The same predicate decides which KV offload parameters a target's profile publishes (`kvParamsForTarget`): the engine's own tiers belong to its default row, so on a vendor that row does not run on (vLLM on Ascend) the profile has no memory-tier key or any key that depends on it, and the form shows "Not provided by the current engine"; the selector `kv_offload_backend` lists the same backends as `kv_backends` and is not published when there is none. In a deployment's read, each instance carries `kv_offload_backend` (`{id, label}`, scoped by the server to the instance's PD role), which the instance panel shows. `ui/src` names no backend id.
+- **Frontend**: the engine profile's `kv_backends` lists the selectable backends (`ProfileForTarget` filters them by vendor). The deploy form shows one card per entry, and when one is selected `projectDraft` unsets the keys in its `replaces`; a selected backend the profile no longer lists (the target changed) is not sent and is unset. The form passes `target_vendor`, the resolved image reference `image`, and PD status `pd` to `GET /api/v1/engines`. The server applies the launch policy to omit unsupported tiers and their dependent keys. Omitting the image preserves the vendor profile. The selector `kv_offload_backend` lists the same backends as `kv_backends` and is not published when there is none. In a deployment's read, each instance carries `kv_offload_backend` (`{id, label}`, scoped by the server to the instance's PD role), which the instance panel shows. `ui/src` names no backend id.
 
 ## What an image declares about the native tiers
 
-Whether the native backend (vLLM's own memory and disk tiers) runs depends on the engine build in the image, not on the vendor ([ADR 0098](../adr/0098-kv-offload-capability-of-an-image.md)).
+Native tiers also depend on the engine build in the image ([ADR 0098](../adr/0098-kv-offload-capability-of-an-image.md)).
+The `vllm/native` row lists Ascend in `ImageMemoryVendors`. Standalone CPU offload outside PD requires a system image matching the target engine and framework with `memory_tier` explicitly set to `supported`.
+This declaration excludes disk, combined connectors and custom offload implementations.
 Each version in the image catalog can declare four facts. Their source is `capabilities.kv_offload` of each item in `build/runner-images/matrix.yaml`; the image manifest carries them into
 the `images` table (`kv_memory_tier`, `kv_disk_tier`, `kv_needs_hma_off`, `kv_disk_min_kernel`). Only system image rows carry a declaration, and every catalog sync overwrites it from the manifest.
 Community and custom images, and images the catalog does not have, declare nothing and behave as before.
@@ -77,11 +80,11 @@ A new declaration needs evidence from real hardware: the item's `note` states th
 
 <!-- translation-source-sha256: ae122e25f6fbc24143739cc9c7fb1fbf8c37dfaeaaca33252774d1fa27bd2a9f # Adding a KV offload backend -->
 
-<!-- translation-source-sha256: 1e303586638afa7c6565697fdbc25a7851de81c064cf2a0100a003df4d076624 ## Backend model -->
+<!-- translation-source-sha256: 5a659543c5512d6665690fbdcac1158fccc4c09947b63a439ec25de1bc2ed7a4 ## Backend model -->
 
-<!-- translation-source-sha256: 2ccc8000c8120bc4347df671351d7f818cbb7e9b90b6808f12121686d0bd9921 ## Where each part lives -->
+<!-- translation-source-sha256: 99fff2954277eb52e75c5fef3afedb7b90916e37032c1ee3e2a46bb50181fc11 ## Where each part lives -->
 
-<!-- translation-source-sha256: e203ff1ede2cf0ed24f5ababa5f9c0bf53047b0aad51f35a11b50740e1ad0232 ## What an image declares about the native tiers -->
+<!-- translation-source-sha256: 7172f45c8ec8e7170de1688ad6c4d22d0e8b523461e19daed6cef9c598060b95 ## What an image declares about the native tiers -->
 
 <!-- translation-source-sha256: 689c687cf253e1c603096cb12b8fba44c9f011f358f64c44d34b5825d767b056 ## Adding a backend -->
 
