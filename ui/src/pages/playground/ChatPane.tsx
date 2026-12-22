@@ -11,8 +11,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { api as platformAPI } from "../../api";
 import { knownClass, type PlaygroundPriorityClasses } from "./priorityClasses";
 import { useFollowScroll } from "../../hooks/useFollowScroll";
-import { buildChatBody } from "./api";
-import { historyMessages } from "./conversations/history";
+import { historyMessages, prepareColumnChat } from "./conversations/history";
 import type { ConversationColumn } from "./conversations/model";
 import type { ConversationStore } from "./conversations/store";
 import { modelSwitchParameters } from "./catalogParameters";
@@ -99,13 +98,12 @@ const ChatPane = memo(function ChatPane({
     ? [{ value: column.model, label: t(models.some((model) => model.id === column.model) ? "pane.unsupportedSelection" : "pane.unavailableSelection", { model: column.model }), disabled: true }]
     : [];
   const codeBody = useMemo(() => {
-    const history = historyMessages(column);
     try {
-      return buildChatBody(column.model, history, column.parameters, streamOptions);
+      return prepareColumnChat(column, streamOptions, selectedModel?.operations.find((op) => op.type === "openai.chat")).body;
     } catch {
-      return { model: column.model, messages: history, stream: true };
+      return { model: column.model, messages: historyMessages(column), stream: true };
     }
-  }, [column, streamOptions]);
+  }, [column, selectedModel, streamOptions]);
   const wake = async () => {
     if (!selectedModel?.deployment_id) return;
     setWaking(true);

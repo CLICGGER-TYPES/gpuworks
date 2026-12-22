@@ -26,12 +26,60 @@ specs:
   - --trust-remote-code
   - --chat-template-content-format
   - openai
+  - --chat-template
+  - /tmp/gpuworks-translategemma.jinja
+  # vLLM strips extra fields from content parts. Feed language codes to the
+  # model's original template through request-level chat_template_kwargs.
+  # translation_languages supplies one language pair per user message in order.
+  pre_start_argv:
+  - python3
+  - -c
+  - |-
+    from pathlib import Path
+    import sys
+
+    original = Path(sys.argv[1], "chat_template.jinja")
+    preamble = '''
+    {%- set adapted = namespace(messages=[], turn=0) -%}
+    {%- if translation_languages is defined and (translation_languages is not sequence or
+          translation_languages is string or translation_languages is mapping or
+          translation_languages | length != messages | selectattr('role', 'equalto', 'user') | list | length) -%}
+      {{- raise_exception('translation_languages must provide one language pair per user message.') -}}
+    {%- endif -%}
+    {%- for message in messages -%}
+      {%- set content = message.content -%}
+      {%- if message.role == 'user' -%}
+        {%- set pair = translation_languages[adapted.turn] if translation_languages is defined else {} -%}
+        {%- set adapted.turn = adapted.turn + 1 -%}
+        {%- if translation_languages is defined and (pair is not mapping or
+              pair.source_lang_code is not string or pair.target_lang_code is not string) -%}
+          {{- raise_exception('Each translation_languages entry needs source_lang_code and target_lang_code.') -}}
+        {%- endif -%}
+        {%- if content is sequence and content is not string and content | length == 1 -%}
+          {%- set part = content[0] -%}
+          {%- set content = [dict(part,
+            source_lang_code=pair.source_lang_code | default(part.source_lang_code | default(source_lang_code | default('en'))),
+            target_lang_code=pair.target_lang_code | default(part.target_lang_code | default(target_lang_code | default('es'))))] -%}
+        {%- endif -%}
+      {%- elif message.role == 'assistant' and content is sequence and content is not string -%}
+        {%- set content = content | selectattr('type', 'equalto', 'text') | map(attribute='text') | join -%}
+      {%- endif -%}
+      {%- set adapted.messages = adapted.messages + [dict(message, content=content)] -%}
+    {%- endfor -%}
+    {%- set messages = adapted.messages -%}
+    '''
+    Path(sys.argv[2]).write_text(preamble + original.read_text(encoding="utf-8"), encoding="utf-8")
+  - ${MODEL_PATH}
+  - /tmp/gpuworks-translategemma.jinja
   api:
     health_endpoint: /health
     operations:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+      user_turn_kwargs: {list: translation_languages, fields: [source_lang_code, target_lang_code]}
+      request_defaults:
+        chat_template_kwargs: {source_lang_code: en, target_lang_code: es}
 - name: bf16-small-4b-vllm-nvidia-general
   display_name_zh_cn: Ampere 及以上 · BF16
   display_name_en: Ampere+ · BF16

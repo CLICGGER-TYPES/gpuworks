@@ -37,6 +37,77 @@ async function chooseModel(label: string, column: string) {
   fireEvent.click(option!);
 }
 
+test("translation chat sends the selected operation defaults and keeps each turn's languages", async () => {
+  const french = { source_lang_code: "en", target_lang_code: "fr" };
+  const spanish = { source_lang_code: "en", target_lang_code: "es" };
+  const catalog = chatCatalog({ models: [{
+    ...base,
+    operations: [{ ...base.operations[0], request_defaults: { chat_template_kwargs: french },
+      user_turn_kwargs: { list: "translation_languages", fields: ["source_lang_code", "target_lang_code"] } }],
+  }] });
+  const replies = [controllableSSE(), controllableSSE()];
+  const bodies = serveStreams(replies);
+  const { store } = testStore();
+  const user = await renderChat(catalog, { store });
+
+  await sendPrompt(user, "Hello");
+  assert.equal((bodies[0]?.chat_template_kwargs as typeof french | undefined)?.target_lang_code, "fr");
+  replies[0].push("Bonjour");
+  replies[0].end();
+  await screen.findByText("Bonjour");
+
+  const column = store.current()!.columns[0];
+  store.setParameters(column.id, {
+    ...column.parameters, extraJSON: JSON.stringify({ chat_template_kwargs: { target_lang_code: "es" } }),
+  });
+  await sendPrompt(user, "Good morning");
+  assert.deepEqual(bodies[1].chat_template_kwargs, { ...spanish, translation_languages: [french, spanish] });
+  assert.deepEqual(bodies[1].messages, [
+    { role: "user", content: "Hello" },
+    { role: "assistant", content: "Bonjour" },
+    { role: "user", content: "Good morning" },
+  ]);
+  replies[1].end();
+});
+
+test("language defaults alone do not opt a chat operation into per-turn kwargs", async () => {
+  const defaults = { source_lang_code: "en", target_lang_code: "fr" };
+  const catalog = chatCatalog({ models: [{ ...base, operations: [
+    { ...base.operations[0], request_defaults: { chat_template_kwargs: defaults } },
+  ] }] });
+  const reply = controllableSSE();
+  const bodies = serveStreams([reply]);
+  const page = await renderChat(catalog);
+  await sendPrompt(page, "Hello");
+  assert.deepEqual(bodies[0].chat_template_kwargs, defaults);
+  reply.end();
+});
+
+test("reopened history supplies one declared kwargs entry for each user message sent", async () => {
+  const { store, idb } = testStore();
+  const operation = { ...base.operations[0], request_defaults: { chat_template_kwargs: { style: "formal" } },
+    user_turn_kwargs: { list: "styles", fields: ["style"] } };
+  const column = newColumn(base.id, { ...parameters, extraJSON: '{"chat_template_kwargs":{"style":"brief"}}' });
+  column.messages = [
+    { id: "old", role: "user", content: "Before snapshots" },
+    { id: "answer", role: "assistant", content: "Saved answer" },
+    { id: "failed", role: "user", content: "Discarded", error: "failed" },
+    { id: "partial", role: "assistant", content: "Partial", interrupted: true },
+  ];
+  await (await openConversationDB(idb)).put(newConversation(1, "single", [column], Date.now()));
+  const reply = controllableSSE();
+  const bodies = serveStreams([reply]);
+  const page = await renderChat(chatCatalog({ models: [{ ...base, operations: [operation] }] }), { store });
+  await screen.findByText("Saved answer");
+  await sendPrompt(page, "New turn");
+  assert.deepEqual(bodies[0].messages, [
+    { role: "user", content: "Before snapshots" }, { role: "assistant", content: "Saved answer" },
+    { role: "user", content: "New turn" },
+  ]);
+  assert.deepEqual(bodies[0].chat_template_kwargs, { style: "brief", styles: [{ style: "formal" }, { style: "brief" }] });
+  reply.end();
+});
+
 test("leaving the chat page and coming back finds the reply still streaming", async () => {
   const stream = controllableSSE();
   serveStreams([stream]);

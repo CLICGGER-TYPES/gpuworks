@@ -140,3 +140,22 @@ func TestRequestDeclarationNormalizationPreservesOrderAndOwnsCopies(t *testing.T
 		t.Fatalf("legacy Jev contract failed normalization: ok=%v contract=%+v", ok, legacyJev)
 	}
 }
+
+func TestUserTurnKwargsContract(t *testing.T) {
+	const raw = `{"operations":[{"type":"openai.chat","request_defaults":{"chat_template_kwargs":{"tone":"plain"}},"user_turn_kwargs":{"list":"tones","fields":["tone"]}}]}`
+	got, ok := contractFromJSON(json.RawMessage(raw))
+	if !ok || got.Operations[0].UserTurnKwargs == nil || !reflect.DeepEqual(*got.Operations[0].UserTurnKwargs, UserTurnKwargs{List: "tones", Fields: []string{"tone"}}) {
+		t.Fatalf("missing turn declaration: %+v", got)
+	}
+	for _, invalid := range []string{
+		strings.Replace(raw, "openai.chat", "openai.embeddings", 1),
+		strings.Replace(raw, `"list":"tones"`, `"list":"tone"`, 1),
+		strings.Replace(raw, `["tone"]`, `["tone","tone"]`, 1),
+		strings.Replace(raw, `["tone"]`, `["undeclared"]`, 1),
+		strings.Replace(raw, `"plain"`, `true`, 1),
+	} {
+		if _, ok := contractFromJSON(json.RawMessage(invalid)); ok {
+			t.Errorf("accepted %s", invalid)
+		}
+	}
+}
