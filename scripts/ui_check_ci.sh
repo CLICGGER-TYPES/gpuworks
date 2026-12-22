@@ -40,7 +40,7 @@ for p in "$port" "$compare_port"; do
 done
 test -f internal/server/webui/dist/index.html || { echo "ui-check: build the UI first (make ui, or the core-ui artifact)" >&2; exit 2; }
 
-echo "ui-check: checking vendor marks and template detail colours"
+echo "ui-check: checking vendor marks, template detail colours and profile selection"
 # Use one executable for both runners. Chrome can also be installed outside
 # PATH (for example on macOS), where Playwright resolves the stable channel.
 if [ -z "${CHROME_PATH:-}" ]; then
@@ -51,7 +51,10 @@ if [ -z "${CHROME_PATH:-}" ]; then
     fi
   done
 fi
-UI_BROWSER_CHANNEL=chrome make test-ui-template-catalog-layout UI_TEMPLATE_CATALOG_TESTS="TemplateCatalogLayout.test_vendor_marks_follow_the_theme TemplateCatalogLayout.test_detail_profile_list_uses_theme_surface_and_dividers"
+UI_BROWSER_CHANNEL=chrome make test-ui-template-catalog-layout UI_TEMPLATE_CATALOG_TESTS="\
+TemplateCatalogLayout.test_vendor_marks_follow_the_theme \
+TemplateCatalogLayout.test_detail_profile_list_uses_theme_surface_and_dividers \
+TemplateCatalogLayout.test_detail_spec_selection_and_wide_markdown_table"
 
 routes_arg=()
 if [ -n "${UI_CHECK_BASE_REF:-}" ]; then

@@ -4,8 +4,8 @@
 Build UI first, then run make test-ui-template-catalog-layout. Fixture counts
 and hardware names are synthetic stress data, not product support claims.
 """
-import re
 import os
+import re
 from itertools import product
 from pathlib import Path
 import subprocess
@@ -302,12 +302,42 @@ class TemplateCatalogLayout(unittest.TestCase):
             page.wait_for_function("() => document.querySelector('img.template-organization-logo[src=\"/model-org-icons/deepseek-ai.webp\"]')?.naturalWidth === 96")
             self.capture(page, f'organization-colors-{dark}.png')
 
+    def open_related_plans(self, dark):
+        page = self.render_page(1280, dark=dark)
+        page.locator('[data-slot="table-body"] a[href^="/inference-templates/"]').first.click()
+        page.get_by_role('tab', name=re.compile('More Plans')).click()
+        return page
+
+    def test_detail_profile_list_uses_theme_surface_and_dividers(self):
+        for dark in (False, True):
+            with self.subTest(dark=dark):
+                page = self.open_related_plans(dark)
+                # The two Kunlun profiles now have separate cards. Each uses
+                # the theme's outer border and a subtler footer divider.
+                cards = page.get_by_role('link', name=re.compile('MOCK-kunlunxin-0')).locator('[data-slot="card"]')
+                expect(cards).to_have_count(2)
+                surface, border, divider = cards.first.evaluate("""el => {
+                    const probe = document.createElement('span');
+                    probe.style.cssText = 'background:var(--surface-floating);border-left-color:var(--border);border-top-color:var(--border-subtle)';
+                    el.append(probe);
+                    const style = getComputedStyle(probe);
+                    const colors = [style.backgroundColor, style.borderLeftColor, style.borderTopColor];
+                    probe.remove();
+                    return colors;
+                }""")
+                for card in (cards.first, cards.last):
+                    expect(card).to_have_css('background-color', surface)
+                    expect(card).to_have_css('border-left-color', border)
+                    expect(card).to_have_css('border-left-style', 'solid')
+                    footer = card.locator('[data-slot="card-footer"]')
+                    expect(footer).to_have_css('border-top-color', divider)
+                    expect(footer).to_have_css('border-top-style', 'solid')
+                    expect(footer).to_have_css('border-bottom-width', '0px')
+
     def test_detail_spec_selection_and_wide_markdown_table(self):
         for dark in (False, True):
             with self.subTest(dark=dark):
-                page = self.render_page(1280, dark=dark)
-                page.locator('[data-slot="table-body"] a[href^="/inference-templates/"]').first.click()
-                page.get_by_role('tab', name=re.compile('More Plans')).click()
+                page = self.open_related_plans(dark)
                 page.get_by_role('link', name=re.compile('MOCK-second-profile')).click()
                 expect(page.get_by_role('tab', name='Overview')).to_have_attribute('aria-selected', 'true')
                 info = page.locator('[data-slot="detail-list"]')
