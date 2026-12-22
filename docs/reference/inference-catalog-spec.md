@@ -485,12 +485,14 @@ placement:
                       variables={"GPU_COUNT": gpu.count, "SP_DEGREE": 1})
 ```
 
+- `require_spec_name: true` 表示部署请求须用 `template_spec_name` 指定该档位。档位仍按原有硬件规则出现在模板列表中，具名请求照常校验芯片和拓扑。省略此字段或设为 `false` 时，档位参与自动芯片匹配。显式 `false` 会保留在存储和导出中。目录格式仍为 3，尚不识别该字段的服务端同步官方目录时会跳过带该字段的更新，并保留已安装的同名档位。升级一个仍应参与自动匹配的档位时，可显式写 `false`，让旧服务端继续运行此前兼容的 resolver。
 - 必须定义 `resolve(gpu)`。`gpu` 是结构体：`count`、`vendor`、`names`、
-  `memories_gib`、`min_memory_gib`、`indexes`、`automatic`、`nnodes`。
+  `memories_gib`、`min_memory_gib`、`indexes`、`automatic`、`nnodes`、`tensor_parallel`、`pipeline_parallel`、`data_parallel`。
 - `gpu` 描述的是**一个节点**分给本实例的卡。多机实例按 rank 逐节点调用 resolver，每次只看到
   该节点的卡：两个节点各出一张卡时，每个 rank 的 `gpu.count` 都是 1。`gpu.nnodes` 是整个实例
   跨的节点数（单机为 1）。约束针对整个实例的档位要一并判断它，例如只能单卡运行的档位写
   `if gpu.count != 1 or gpu.nnodes != 1: return reject(...)`，只写 `gpu.count != 1` 拦不住跨节点的多卡。
+  `gpu.automatic` 表示当前卡组由平台选择。仅运维手选的 `placement.gpus` 代表对该节点的选卡确认；回传预览的 `gpu_indexes` 和自动模式均按自动选卡处理。故障转移后，留在原节点的卡组保留确认，替换节点重新选卡。规则可读取 `gpu.tensor_parallel`、`gpu.pipeline_parallel` 和 `gpu.data_parallel`；使用这些属性时，平台按合并后的启动参数复核拓扑。`gpu.data_parallel` 表示独立占用卡组的数据并行倍数。SGLang 启用 DP attention 时，注意力副本共享 TP 卡组，该值为 1。目录仍使用格式 3，旧版服务端只能执行使用其已知属性的档位。
 - `placement.max_nodes` 是单次引擎启动允许使用的最大节点数。省略或设为 0 时由部署决定。
 - 预声明内建只有两个：`accept(gpu_memory_mib_per_device, variables?, prefer?)` 与
   `reject(reason)`。`gpu_memory_mib_per_device` 是**准入要求**（1..16777216 MiB，

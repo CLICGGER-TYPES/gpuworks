@@ -15,6 +15,7 @@ import (
 // Each vendor's definition is in the file of its name (nvidia.go, ...) and
 // is listed once in vendorSpecs.
 type vendorSpec struct {
+	crossHost *CrossHostTransport
 	// Identity.
 
 	// id is the canonical name used on the wire.
@@ -283,4 +284,20 @@ func PCIModels() []PCIModel {
 		}
 	}
 	return models
+}
+
+// CrossHostTransport declares host resources used by a distributed collective.
+type CrossHostTransport struct {
+	Device        string
+	NICsEnv       string
+	NeedsHostRDMA bool
+}
+
+// CrossHostTransportOf returns the vendor's additional cross-host requirements.
+func CrossHostTransportOf(vendor string) (CrossHostTransport, bool) {
+	spec, ok := vendorSpecOf(vendor)
+	if !ok || spec.crossHost == nil {
+		return CrossHostTransport{}, false
+	}
+	return *spec.crossHost, true
 }

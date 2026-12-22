@@ -294,6 +294,64 @@ func TestADisabledTenantsEditsStartNoNewWork(t *testing.T) {
 	}
 }
 
+// A tenant-disabled ordinary multi-node edit treats the two card-index
+// spellings as the same placement when they pin the same physical card.
+func TestADisabledTenantsRankEditsUseEffectiveCards(t *testing.T) {
+	r := newNewWorkRig(t)
+	st, tenant := r.st, r.tenant
+	if _, err := st.DisableTenant(t.Context(), 2, LockReasonAdmin); err != nil {
+		t.Fatal(err)
+	}
+	placementWith := func(pins string) string {
+		return `{"tp":2,"units":[{"node_uuid":"leader","followers":[{"node_uuid":"follower",` + pins + `}]}]}`
+	}
+	for _, tc := range []struct {
+		name, before, after string
+		wantRefused         bool
+	}{
+		{"same card through the other spelling", `"gpus":[0]`, `"gpu_indexes":[0]`, false},
+		{"move the echoed card", `"gpu_indexes":[0]`, `"gpu_indexes":[1]`, true},
+		{"move the manual card", `"gpus":[0]`, `"gpus":[1]`, true},
+		{"the same echoed pin listed twice", `"gpu_indexes":[0,0]`, `"gpu_indexes":[0]`, false},
+		{"the same manual pin listed twice", `"gpus":[0,0]`, `"gpus":[0]`, false},
+		{"unusable manual pins leave the echoed pin", `"gpus":[-1],"gpu_indexes":[1]`, `"gpu_indexes":[1]`, false},
+		{"manual card takes precedence over the echo", `"gpus":[0],"gpu_indexes":[1]`, `"gpus":[0],"gpu_indexes":[2]`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before, after := placementWith(tc.before), placementWith(tc.after)
+			if err := st.DB().Model(&Deployment{}).Where("id = ?", r.active.ID).Update("placement", before).Error; err != nil {
+				t.Fatal(err)
+			}
+			read, err := tenant.Deployment(r.active.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := *read
+			next.Placement = after
+			retired, err := st.EditDeployment(read, readReqs(t, st, read.ID), DeploymentEdit{Next: &next, Apply: EditApplyNone})
+			wantPlacement := after
+			if tc.wantRefused {
+				wantPlacement = before
+				if !errors.Is(err, ErrTenantDisabled) {
+					t.Errorf("edit error = %v, want ErrTenantDisabled", err)
+				}
+			} else if err != nil {
+				t.Errorf("edit error = %v, want success", err)
+			}
+			if retired != 0 {
+				t.Errorf("edit retired %d instances, want 0", retired)
+			}
+			got, err := tenant.Deployment(read.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Placement != wantPlacement {
+				t.Errorf("stored placement = %s, want %s", got.Placement, wantPlacement)
+			}
+		})
+	}
+}
+
 // pdUnits is a PD placement with prefill and decode units on node n1.
 func pdUnits(prefill, decode int) string {
 	units := func(n int) string {

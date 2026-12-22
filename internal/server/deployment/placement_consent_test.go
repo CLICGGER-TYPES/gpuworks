@@ -53,7 +53,7 @@ func TestCreatePreflightPlacementConsentsOnlyForManualCards(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := dto.DeployRequest{PlacementMode: tc.mode, ServedName: "consent", Placement: &placement.Document{TP: degree(1), GPUs: []int{0}}}
-			preflight, err := s.prepareLaunchPreflight(nil, &req, templateSelection{}, deploy.Materialized{}, 1, "nvidia", nil, nil)
+			preflight, err := s.prepareLaunchPreflight(t.Context(), nil, &req, templateSelection{}, deploy.Materialized{}, 1, "nvidia", nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

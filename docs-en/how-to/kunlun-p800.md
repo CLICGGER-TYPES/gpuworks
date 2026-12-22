@@ -18,13 +18,17 @@ The **Images → System** catalog provides **vLLM · XRE**, with XRE `5.0.21.46`
 
 The built-in catalog includes P800 profiles for Qwen3-0.6B and Qwen3.8-27B. Search for the model and select Qwen to see **Kunlun P800 single GPU · BF16 weights / FP16 compute**. These profiles retain original BF16 weights and load them for FP16 computation. This is not weight quantization and does not claim that every operator supports BF16. Validate the model/image combination before changing precision. The 27B profile is marked **Text** and uses `--language-model-only`; it does not claim a verified vision path.
 
-Both built-in profiles accept exactly one 96 GiB `P800 PCIe`; general TP/PP/DP support is not acceptance for these model recipes. P800 OAM is unverified; changing the card name or widening the predicate does not establish compatibility.
+The single-card profiles use one 96 GiB `P800 PCIe`. For multi-card deployments, follow the node count, card count and transport requirements of the selected profile. P800 OAM is unverified; changing the card name or widening the predicate does not establish compatibility.
 
-The recipe sets `--max-num-batched-tokens` to 256. Long inputs require multiple chunked-prefill iterations, so time to the first token grows with input length. An 8192-token context limit does not mean that a long prompt is processed in one iteration; revalidate memory and graph settings before increasing the batch budget.
+For a first deployment, choose the single-card General profile. Leave context length, maximum active sequences and batched tokens unset, or override each independently. The public r1 image uses vLLM’s automatic context sizing based on model limits and available device memory.
 
-For new deployments, the Qwen3.8-27B r1 profile defaults to `enforce_eager` Off and uses the PIECEWISE configuration below, including 18 `splitting_ops`. This default targets one 96 GiB P800 PCIe, an 8192-token context, at most one sequence, and capture size `[1]`. The compilation backend named `eager` does not mean that `enforce_eager` is On.
+The P800 Qwen3-0.6B and Qwen3.8-27B profiles enable prefix caching by default. Leave the batch token budget unset for the general 27B profile. On public XRE r1 a manual budget must fit at least one 784-token Mamba alignment block.
 
-Qwen3-0.6B retains its existing eager default; this is not a global default for Kunlun deployments. Updating the catalog does not change existing deployments automatically. To revert to eager mode, restore the complete previous eager configuration and evaluate it again. Setting `enforce_eager` to On alone does not establish validation of its combination with the Graph configuration below.
+Qwen3-0.6B requests automatic context sizing and lets the engine set the sequence and batch token limits. It enables prefix caching and uses the V1 model runner with `PIECEWISE` graph replay (single-GPU capture sizes `[1,2,4]`). On the tested PCIe node, the public r1 image with the V2 runner and `FULL_DECODE_ONLY` failed in the Kunlun attention operator during warmup.
+
+Updating the catalog does not change existing deployments automatically. To revert to eager mode, restore the complete previous eager configuration and evaluate it again. Setting `enforce_eager` to On alone does not establish validation of its combination with the Graph configuration below.
+
+For new deployments, the Qwen3.8-27B r1 profile defaults to `enforce_eager` Off and uses the PIECEWISE configuration below, including 18 `splitting_ops`. This default targets one 96 GiB P800 PCIe, with single-stream decode capture size `[1]`. The compilation backend named `eager` does not mean that `enforce_eager` is On.
 
 ```json
 {
@@ -63,7 +67,7 @@ Qwen3-0.6B retains its existing eager default; this is not a global default for 
 
 Register the model directory containing `config.json` and weight shards, using the profile's repository identity: `Qwen/Qwen3-0.6B` or `Qwen/Qwen3.8-27B`. Registration does not extract archives or copy weights. In Deploy, select that model and Kunlunxin, confirm the profile, image and precision, then evaluate and create. The catalog does not bundle image layers or weights; offline nodes must prepare both.
 
-Existing private environments can still use the [importable package](../../build/inference-templates/kunlun-p800/README.md) through **Inference Templates → Import Templates**. Do not upload a Docker image archive there. The package adds user profiles pinned to a private image digest; it neither replaces built-in profiles nor registers an image series. To register another validated image, use **Images → Custom → Add Custom Image** and select vLLM, XRE, its actual framework version, and amd64. System and custom catalogs have separate tabs.
+For Qwen3-0.6B with the private image, use the [importable package](../../build/inference-templates/kunlun-p800/README.md) through **Inference Templates → Import Templates**. Do not upload a Docker image archive there. The package adds a user profile pinned to a private image digest; it neither replaces built-in profiles nor registers an image series. To register another validated image, use **Images → Custom → Add Custom Image** and select vLLM, XRE, its actual framework version, and amd64. System and custom catalogs have separate tabs.
 
 1. Prepare the same verified image on both nodes. Record immutable digests, engine version and the actual Python/entrypoint paths. CUDA-compatible fields do not establish native runtime support.
 2. Register local weights with their full repository identity, such as `deepseek-ai/DeepSeek-R1-Distill-Qwen-7B`. A short directory name is not a repository identity. Existing files can be registered correctly without copying or downloading them.
@@ -88,6 +92,10 @@ The DP image must handle rank-sharded device mappings correctly: when `assigned_
 
 Images must supply the corresponding RDMA userspace libraries and verified communication parameters. The platform does not introduce global defaults that bypass driver checks or modify kernel boot arguments. Check the supplier’s supported kernel, driver and image combinations before use.
 
+The public XRE r1 single-node Qwen3.8-27B TP8 profile and two-node General TP/PP profile live in the opt-in test catalog package `build/inference-templates/kunlun-p800-qwen-parallel/` while hardware generation is pending (they are not shipped in the built-in catalog). After importing the package, the single-node TP8 profile accepts one host with eight explicitly selected 96 GiB P800 PCIe cards (TP8, PP1, engine DP1; verify eight-rank all-reduce first), and the two-node General profile accepts TP2 or PP2 with one GPU per node, or TP4 or TP2×PP2 with two per node. Creation and rank command checks cover these configurations, and context, active sequences, and batched tokens may be left unset. Evaluation displays each rank’s allocated physical GPUs, compute interface, RDMA rails and global degrees. It identifies the node when host RDMA or a usable port is missing, or a current agent reports XDR unavailable. Older agents still check XDR at launch.
+
+The 27B two-node site-image TP8 (four GPUs per node) and TP2 (one per node) profiles use automatic context sizing and leave the active sequence and batch token limits to vLLM. Each setting can be overridden in Web. Verify the four-card group on each host with the target image and network. Select the same validated indexes on both nodes.
+
 ## Validation and Boundaries
 
 The built-in single-GPU configuration does not establish validation of multi-GPU or cross-node model and communication combinations. PP and engine DP are enabled capabilities, but the selected topology still requires validation. PD, sleep/wake and runveil are currently outside this image's supported scope.
@@ -98,16 +106,16 @@ See the [vendor support matrix](../reference/support-matrix.md) for related boun
 
 The hardware catalog displays `Kunlunxin P800 PCIe` and stores vendor `kunlunxin`; `NormalizeGPUName` removes the brand before spec matching, so the reviewed `^P800 PCIe$` predicate still matches. Hardware identity feeds capability selection as runtime and model combinations are validated. Partition availability comes from the dynamic partition capability check; there is no static Partition feature axis. The engine Profile still defines engine PD modes. Vendor restrictions are defined only in the accelerator capability table; `ProfileForTarget` derives the modes available on that target from it.
 
-The 27B profile defaults to an 8192-token input/output budget and one concurrent sequence. Longer contexts require memory evaluation and validation. Both Hugging Face and ModelScope sources pin original, unquantized weights to a revision. The built-in Qwen3.8-27B model declares `input_modalities: [text, image]`. The Playground image upload button therefore stays enabled even when you select a P800 deployment launched with `--language-model-only`. This deployment accepts only text, so send your message without attaching images.
+Both Hugging Face and ModelScope sources pin original, unquantized weights to a revision. The built-in Qwen3.8-27B model declares `input_modalities: [text, image]`. The Playground image upload button therefore stays enabled even when you select a P800 deployment launched with `--language-model-only`. This deployment accepts only text, so send your message without attaching images.
 
 <!-- translation-source-sha256: 7086d2fdebb1ac9fdf605e47cfe21bfc1899c159a23d00276789151f152be7ba # Kunlun P800 Deployment -->
 
 <!-- translation-source-sha256: 7c94217e7c58d84cddbba35cd1d81faa3b0d15f6a20b5e528329a94d0b48f731 ## Current Capabilities -->
 
-<!-- translation-source-sha256: 9a84d94b8006309f8220bc9facb2018879aaa851281a051836fed19612e7a22b ## Images and Model Profiles -->
+<!-- translation-source-sha256: 15a0e2d455a6bb730bd92d9598326582de7ccc3123a48a0cef096bff015e6df3 ## Images and Model Profiles -->
 
 <!-- translation-source-sha256: a241e31c521891471db7a989f7852f23a75fe0b0da56263727aa66459467d28c ## Single-Node PP and DP -->
 
-<!-- translation-source-sha256: ef1df9f88bf7eeb78e881146831659eb1cec0ef279ac448f16f7db01da788b26 ## Two-Node Communication Prerequisites -->
+<!-- translation-source-sha256: 1de821ad627024c804b345d0e13fa841a009b4e49eb6388f577dc4a3f39283b5 ## Two-Node Communication Prerequisites -->
 
 <!-- translation-source-sha256: b000f4fa3987250dee88ca82522d16e7bbe73e1888d2c687c8f67e252c150ac3 ## Validation and Boundaries -->

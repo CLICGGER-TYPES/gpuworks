@@ -70,7 +70,7 @@ func DistributedParallelism(ctx context.Context, hint Placement, dp int, nodes [
 		if cards > common {
 			return fallback, nil, messages.DistributedGPUCount(limitingNode, common, cards)
 		}
-		tp, variables, err := distributedTemplateTP(ctx, resolver, nodes, pools, len(hint.GPUIndexes) == 0, cards)
+		tp, variables, err := distributedTemplateTP(ctx, resolver, nodes, pools, !hint.OperatorPinned(), cards, fallback)
 		if err == nil && tp > 0 && hint.TP != tp {
 			err = messages.TemplateTPMismatch(tp, hint.TP, "placement")
 		}
@@ -85,7 +85,15 @@ func DistributedParallelism(ctx context.Context, hint Placement, dp int, nodes [
 		if err := ctx.Err(); err != nil {
 			return fallback, nil, err
 		}
-		tp, variables, err := distributedTemplateTP(ctx, resolver, nodes, pools, len(hint.GPUIndexes) == 0, cards)
+		counts := make([]int, len(nodes))
+		for i := range counts {
+			counts[i] = cards
+		}
+		candidate, candErr := hint.ParallelismOnDP(counts, dp)
+		if candErr != nil {
+			candidate = ParallelismSpec{PP: hint.PP, DP: dp, NNodes: len(nodes)}.Normalized()
+		}
+		tp, variables, err := distributedTemplateTP(ctx, resolver, nodes, pools, !hint.OperatorPinned(), cards, candidate)
 		var refusal *rankPlacementRejection
 		if errors.As(err, &refusal) {
 			if rejected == nil {
@@ -145,7 +153,7 @@ func DistributedTemplateOnAllCards(ctx context.Context, resolver string, node *s
 	for i, card := range cards {
 		indexes[i] = card.Index
 	}
-	tp, variables, err := distributedRankTemplate(ctx, resolver, node, indexes, true, parallel.NNodes)
+	tp, variables, err := distributedRankTemplate(ctx, resolver, node, indexes, true, parallel)
 	if err == nil && tp > 0 && tp != parallel.TP {
 		return nil, messages.TemplateTPMismatch(tp, parallel.TP, "placement")
 	}
@@ -155,7 +163,7 @@ func DistributedTemplateOnAllCards(ctx context.Context, resolver string, node *s
 // Use rank-local inventory to evaluate this topology before resource
 // admission. Live scheduling can choose different cards, so launch assembly
 // checks TP again using the resolver result for the actual allocation.
-func distributedTemplateTP(ctx context.Context, resolver string, nodes []*store.Node, pools [][]store.GPU, automatic bool, cards int) (int, []map[string]any, error) {
+func distributedTemplateTP(ctx context.Context, resolver string, nodes []*store.Node, pools [][]store.GPU, automatic bool, cards int, parallel ParallelismSpec) (int, []map[string]any, error) {
 	tp := 0
 	variables := make([]map[string]any, len(nodes))
 	for i, node := range nodes {
@@ -163,7 +171,7 @@ func distributedTemplateTP(ctx context.Context, resolver string, nodes []*store.
 		for j, card := range pools[i][:cards] {
 			indexes[j] = card.Index
 		}
-		rankTP, rankVariables, err := distributedRankTemplate(ctx, resolver, node, indexes, automatic, len(nodes))
+		rankTP, rankVariables, err := distributedRankTemplate(ctx, resolver, node, indexes, automatic, parallel)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -179,9 +187,9 @@ func distributedTemplateTP(ctx context.Context, resolver string, nodes []*store.
 	return tp, variables, nil
 }
 
-func distributedRankTemplate(ctx context.Context, resolver string, node *store.Node, indexes []int, automatic bool, nnodes int) (int, map[string]any, error) {
+func distributedRankTemplate(ctx context.Context, resolver string, node *store.Node, indexes []int, automatic bool, parallel ParallelismSpec) (int, map[string]any, error) {
 	slices.Sort(indexes)
-	result, err := placement.Resolve(ctx, resolver, placementGPU(node, indexes, automatic, nnodes))
+	result, err := placement.Resolve(ctx, resolver, placementGPU(node, indexes, automatic, parallel))
 	if err != nil {
 		if ctx.Err() != nil {
 			return 0, nil, ctx.Err()

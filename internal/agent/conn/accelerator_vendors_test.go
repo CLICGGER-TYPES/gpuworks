@@ -56,3 +56,33 @@ func TestNodeStatusWireCarriesTheVendorsOnTheBus(t *testing.T) {
 		}
 	}
 }
+
+type crossHostTestProber struct{ gpu.FixedProber }
+
+func (*crossHostTestProber) CrossHostDevices() map[string]bool {
+	return map[string]bool{"/dev/collective": false}
+}
+func TestCrossHostDeviceObservationsOnStatusWire(t *testing.T) {
+	for _, tc := range []struct {
+		p    gpu.Prober
+		want string
+	}{{&crossHostTestProber{}, `{"/dev/collective":false}`}, {&gpu.FixedProber{}, ""}} {
+		c := New(Credentials{NodeUUID: "node"}, nil, &inboundHandlers{}, tc.p, slog.Default())
+		ctrl := &nopRWC{}
+		c.ctrl = ctrl
+		c.reportStatus(t.Context())
+		var env proto.Envelope
+		if err := json.Unmarshal(ctrl.BytesCopy(), &env); err != nil {
+			t.Fatal(err)
+		}
+		var wire struct {
+			Network map[string]json.RawMessage `json:"network"`
+		}
+		if err := json.Unmarshal(env.D, &wire); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(wire.Network["cross_host_devices"]); got != tc.want {
+			t.Fatalf("cross_host_devices=%s, want %s", got, tc.want)
+		}
+	}
+}

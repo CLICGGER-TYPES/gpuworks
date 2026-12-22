@@ -2,8 +2,11 @@ package deployment
 
 import (
 	"fmt"
+	"strings"
 
+	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -15,6 +18,12 @@ type rankImageResolver func(*store.Node) string
 // imageCapabilitiesResolver applies the selected image's own declarations to each rank.
 type imageCapabilitiesResolver func(image string) deploy.ImageCapabilities
 
+type rankPreflightChecks struct {
+	variables            map[string]map[string]any
+	verify               func(*store.Node, deploy.ResolvedLaunch) error
+	keepMissingTransport func(envKey string) bool
+}
+
 // preflightCreateRuntimes replays the launch of every rank on its own node
 // before any model, image or deployment write, with the image that rank
 // resolves to. The controller still performs its own authoritative per-rank
@@ -22,12 +31,17 @@ type imageCapabilitiesResolver func(image string) deploy.ImageCapabilities
 // avoid fail the create atomically. Warnings are for evaluate and are dropped
 // here. An unpinned node (automatic placement) has no runtime yet, so the
 // checks that depend on one wait for the controller.
-func preflightCreateRuntimes(base deploy.ResolveLaunchInput, rawOverrides map[string]any, components []deploy.ComponentBinding, modelMount string, pinned *store.Node, distNodes []*store.Node, pdReq *pdRequest, imageFor rankImageResolver, capabilities imageCapabilitiesResolver, selection deploy.CatalogSelection, rankVariables []map[string]any) error {
+func preflightCreateRuntimes(base deploy.ResolveLaunchInput, rawOverrides map[string]any, components []deploy.ComponentBinding, modelMount string, pinned *store.Node, distNodes []*store.Node, pdReq *pdRequest, imageFor rankImageResolver, capabilities imageCapabilitiesResolver, selection deploy.CatalogSelection, rankVariables []map[string]any, checks *rankPreflightChecks) error {
 	resolve := func(input deploy.ResolveLaunchInput, node *store.Node, context string) error {
 		if err := selection.ValidatePlacementNodes(input.Params.NNodes); err != nil {
 			return err
 		}
 		if node != nil {
+			if checks != nil {
+				if vars, ok := checks.variables[node.UUID]; ok {
+					input.PlacementVariables = vars
+				}
+			}
 			input.Params.RuntimeDriver = node.RuntimeDriver
 			input.Params.Host = deploy.RuntimeBindHost(node.RuntimeDriver)
 			if node.GPUVendor != "" {
@@ -41,11 +55,23 @@ func preflightCreateRuntimes(base deploy.ResolveLaunchInput, rawOverrides map[st
 			input.Params.ImageCapabilities = capabilities(input.Image)
 			input.Params.ImageKV = input.Params.ImageCapabilities.KVOffload
 		}
-		if _, _, err := resolveRequestLaunch(input, rawOverrides, components, modelMount); err != nil {
+		launch, _, err := resolveRequestLaunch(input, rawOverrides, components, modelMount)
+		if err != nil {
 			if context == "" {
 				return err
 			}
 			return fmt.Errorf("%s: %w", context, err)
+		}
+		if node != nil && input.Params.NNodes > 1 {
+			transport, ok := accelerator.CrossHostTransportOf(input.Params.Vendor)
+			if ok && transport.NICsEnv != "" && strings.TrimSpace(launch.Env[transport.NICsEnv]) == "" {
+				if checks == nil || checks.keepMissingTransport == nil || !checks.keepMissingTransport(transport.NICsEnv) {
+					return productError(messages.ErrorRankTransportEnv, "the rank requires a network environment variable", map[string]any{"node": node.DisplayName(), "env": transport.NICsEnv})
+				}
+			}
+		}
+		if node != nil && checks != nil && checks.verify != nil {
+			return checks.verify(node, launch)
 		}
 		return nil
 	}

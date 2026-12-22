@@ -1,10 +1,12 @@
 package deployment
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/chipmatch"
+	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -65,7 +67,7 @@ func selectInferenceSpec(model store.InferenceModel, requestedSource, requestedN
 	if err != nil {
 		return nil, chipmatch.Selection{}, err
 	}
-	candidates, rows, err := matchingSpecCandidates(model, requestedSource, requestedName, engine, scenario)
+	candidates, rows, namedOnly, err := matchingSpecCandidates(model, requestedSource, requestedName, engine, scenario)
 	if err != nil {
 		return nil, chipmatch.Selection{}, err
 	}
@@ -82,6 +84,11 @@ func selectInferenceSpec(model store.InferenceModel, requestedSource, requestedN
 	}
 	selection := chipmatch.Select(gpu, rows, unsupported)
 	if !selection.Matched {
+		if len(namedOnly) > 0 && chipmatch.Select(gpu, namedOnly, unsupported).Matched {
+			return nil, selection, productError(messages.ErrorTemplateSpecNameRequired,
+				fmt.Sprintf("%s matches a spec that requires an explicit name; request template_spec_name explicitly", gpu.Name),
+				map[string]any{"gpu": gpu.Name, "field": "template_spec_name"})
+		}
 		if selection.Reason == "" {
 			selection.Reason = "no matching inference spec"
 		}
@@ -95,13 +102,15 @@ func selectInferenceSpec(model store.InferenceModel, requestedSource, requestedN
 }
 
 // matchingSpecCandidates applies the request's catalog filters before any GPU is
-// selected. It returns the selected indexes into model.Specs and the candidate
-// predicates the evaluate preview can match nodes against.
-func matchingSpecCandidates(model store.InferenceModel, source, name, engine, scenario string) ([]int, []chipmatch.Spec, error) {
+// selected. It returns the selected indexes into model.Specs, the candidate
+// predicates the evaluate preview can match nodes against, and any specs
+// excluded from implicit selection because they require template_spec_name.
+func matchingSpecCandidates(model store.InferenceModel, source, name, engine, scenario string) ([]int, []chipmatch.Spec, []chipmatch.Spec, error) {
 	source = strings.ToLower(strings.TrimSpace(source))
 	name, engine, scenario = strings.TrimSpace(name), strings.TrimSpace(engine), strings.TrimSpace(scenario)
 	indexes := make([]int, 0, len(model.Specs))
 	rows := make([]chipmatch.Spec, 0, len(model.Specs))
+	var namedOnly []chipmatch.Spec
 	for index := range model.Specs {
 		spec := &model.Specs[index]
 		if (source != "" && spec.Source != source) || (name != "" && spec.Name != name) ||
@@ -110,20 +119,33 @@ func matchingSpecCandidates(model store.InferenceModel, source, name, engine, sc
 		}
 		predicate, err := DecodeSpecPredicate(*spec)
 		if err != nil {
-			return nil, nil, internal(err)
+			return nil, nil, nil, internal(err)
+		}
+		row := chipmatch.Spec{Name: spec.Name, GPUs: predicate, Quantization: spec.Quantization}
+		if name == "" && requiresSpecName(spec.Placement) {
+			namedOnly = append(namedOnly, row)
+			continue
 		}
 		indexes = append(indexes, index)
-		rows = append(rows, chipmatch.Spec{Name: spec.Name, GPUs: predicate, Quantization: spec.Quantization})
+		rows = append(rows, row)
 	}
 	if name != "" && len(rows) == 0 {
-		return nil, nil, invalid(productError(messages.ErrorInferenceSpecNotFound,
+		return nil, nil, nil, invalid(productError(messages.ErrorInferenceSpecNotFound,
 			fmt.Sprintf("inference spec %s/%q does not exist for the selected engine and scenario", source, name),
 			map[string]any{"source": source, "name": name}))
 	}
-	if len(rows) == 0 {
-		return nil, nil, invalid(productError(messages.ErrorInferenceSpecsNoMatch,
+	if len(rows) == 0 && len(namedOnly) == 0 {
+		return nil, nil, nil, invalid(productError(messages.ErrorInferenceSpecsNoMatch,
 			"no inference specs match the selected source, engine and scenario",
 			map[string]any{"source": source, "engine": engine, "scenario": scenario}))
 	}
-	return indexes, rows, nil
+	return indexes, rows, namedOnly, nil
+}
+
+func requiresSpecName(raw string) bool {
+	if raw == "" || raw == "null" {
+		return false
+	}
+	var placement inferencecatalog.Placement
+	return json.Unmarshal([]byte(raw), &placement) == nil && placement.RequiresSpecName()
 }

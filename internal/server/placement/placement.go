@@ -57,6 +57,15 @@ type Contract struct {
 	Language string    `yaml:"language" json:"language"`
 	Resolver string    `yaml:"resolver" json:"resolver"`
 	MaxNodes NodeLimit `yaml:"max_nodes,omitempty" json:"max_nodes,omitempty"`
+	// RequireSpecName excludes the placement from implicit spec selection
+	// when true. An explicit false survives projection and export: it lets
+	// older official catalog readers keep the last compatible spec when the
+	// revised resolver uses fields those readers do not provide.
+	RequireSpecName *bool `yaml:"require_spec_name,omitempty" json:"require_spec_name,omitempty"`
+}
+
+func (c *Contract) RequiresSpecName() bool {
+	return c != nil && c.RequireSpecName != nil && *c.RequireSpecName
 }
 
 // GPU is what a resolver judges: the cards one node gives the instance. A
@@ -73,6 +82,9 @@ type GPU struct {
 	Automatic    bool
 	// NNodes is how many nodes the instance spans. Below one reads as one.
 	NNodes int
+
+	// Requested topology. A zero tensor degree lets placement choose it.
+	TensorParallel, PipelineParallel, DataParallel int
 }
 
 type Result struct {
@@ -197,6 +209,13 @@ func validateProgram(source string) error {
 			return false
 		}
 		switch typed := node.(type) {
+		case *syntax.Ident:
+			// GPU field dependencies must remain visible to the planner,
+			// including when a builtin is assigned to a local name.
+			if typed.Name == "getattr" {
+				validationErr = errors.New("placement resolver requires direct attribute access")
+				return false
+			}
 		case *syntax.Comprehension:
 			validationErr = errors.New("placement resolver comprehensions are disabled by the memory limit")
 			return false
@@ -353,6 +372,10 @@ func gpuValue(gpu GPU) starlark.Value {
 		"names": starlark.NewList(names), "memories_gib": starlark.NewList(memories),
 		"min_memory_gib": starlark.Float(gpu.MinMemoryGiB), "indexes": starlark.NewList(indexes),
 		"automatic": starlark.Bool(gpu.Automatic), "nnodes": starlark.MakeInt(max(gpu.NNodes, 1)),
+
+		"tensor_parallel":   starlark.MakeInt(gpu.TensorParallel),
+		"pipeline_parallel": starlark.MakeInt(max(1, gpu.PipelineParallel)),
+		"data_parallel":     starlark.MakeInt(max(1, gpu.DataParallel)),
 	})
 }
 

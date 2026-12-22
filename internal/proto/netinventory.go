@@ -76,6 +76,9 @@ type UBPort struct {
 
 // NetInventory is the node's network inventory reported with NodeStatus.
 type NetInventory struct {
+	// CrossHostDevices records checked device paths. An absent key is unobserved.
+	CrossHostDevices map[string]bool `json:"cross_host_devices,omitempty"`
+
 	Interfaces []NetInterface `json:"interfaces"`
 	RDMAPorts  []RDMAPort     `json:"rdma_ports"`
 	// AcceleratorPorts are the ports the node's accelerator cards own; empty

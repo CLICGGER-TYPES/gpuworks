@@ -200,6 +200,10 @@
   "shm_bytes": 17179869184,
   "rank_commands": [
     {
+      "gpu_indexes": [
+        0
+      ],
+      "network_interface": "eth0",
       "node_uuid": "fixture-node",
       "node_name": "fixture-node",
       "rank_address": "10.0.0.1",
@@ -298,6 +302,10 @@
       }
     },
     {
+      "gpu_indexes": [
+        0
+      ],
+      "network_interface": "eth0",
       "node_uuid": "fixture-peer",
       "node_name": "fixture-peer",
       "rank_address": "10.0.0.2",

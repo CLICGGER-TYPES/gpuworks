@@ -72,9 +72,9 @@ func supportedLaunchOptions(engine, vendor string) []launchOption {
 // vLLM template was refused once sleep was on.
 //
 // Left out: PD specs (a PD launch needs the PD group's ranks, which only a
-// placed deployment has) and multi-node launches (master address and node
-// ranks are placement output; a spec is multi-node when its own text names a
-// variable only a distributed launch states). The dGPU memory limit is not a dimension:
+// placed deployment has) and specs requiring distributed variables (master address and node
+// ranks are placement output; other multi-node profiles are swept). These specs name a
+// variable only a distributed launch states. The dGPU memory limit is not a dimension:
 // deploy.ResolveLaunch does not read Params.VRAMLimitBytes or Partitioned.
 func TestBuiltinSpecsLaunchUnderEverySupportedOption(t *testing.T) {
 	catalog, err := Catalog()
@@ -181,27 +181,51 @@ var errNoPlacement = errors.New("no offered GPU count is accepted by the placeme
 // tensor-parallel degree the set gives each data-parallel replica. It answers
 // nil when one of them launches, else the first refusal.
 func resolveOnSomePlacement(engine deploy.Engine, vendor string, spec inferencecatalog.InferenceSpec, option launchOption) error {
+	for _, nodes := range releasePlacementNodeCounts(spec) {
+		err := resolveOnNodeCount(engine, vendor, spec, option, nodes)
+		if !errors.Is(err, errNoPlacement) {
+			return err
+		}
+	}
+	return errNoPlacement
+}
+
+// Try a real two-node topology for resolvers that inspect the engine degrees.
+// The launch must use the same global degree that the placement rule accepted.
+func releasePlacementNodeCounts(spec inferencecatalog.InferenceSpec) []int {
+	if spec.Placement != nil && placement.UsesLaunchParallelism(spec.Placement.Resolver) {
+		return []int{1, 2}
+	}
+	return []int{1}
+}
+
+func resolveOnNodeCount(engine deploy.Engine, vendor string, spec inferencecatalog.InferenceSpec, option launchOption, nodes int) error {
 	dp, err := deploy.PlacementDataParallel(engine.Name(), 0, spec.Args, nil)
 	if err != nil {
 		return err
 	}
 	var first error
 	for _, gpus := range placementGPUCounts {
-		if gpus%dp != 0 {
+		if (gpus*nodes)%dp != 0 {
 			continue
 		}
-		tp := gpus / dp
+		tp := gpus * nodes / dp
 		var variables map[string]any
 		if spec.Placement != nil && strings.TrimSpace(spec.Placement.Resolver) != "" {
 			accepted := false
 			for _, memory := range sweepCardMemoriesGiB {
-				card := placement.GPU{Count: gpus, Vendor: vendor, Automatic: true, MinMemoryGiB: memory}
+				card := placement.GPU{Count: gpus, NNodes: nodes, TensorParallel: tp, PipelineParallel: 1, DataParallel: dp, Vendor: vendor, Automatic: true, MinMemoryGiB: memory}
 				for index := 0; index < gpus; index++ {
 					card.Indexes = append(card.Indexes, index)
 					card.Names = append(card.Names, spec.GPUs.Name)
 					card.MemoriesGiB = append(card.MemoriesGiB, memory)
 				}
 				result, err := placement.Resolve(context.Background(), spec.Placement.Resolver, card)
+				// The operator may explicitly pin this same physical group in the form.
+				if err == nil && result.Reason != "" && placement.UsesAutomaticSelection(spec.Placement.Resolver) {
+					card.Automatic = false
+					result, err = placement.Resolve(context.Background(), spec.Placement.Resolver, card)
+				}
 				if err != nil {
 					return err
 				}
@@ -218,7 +242,11 @@ func resolveOnSomePlacement(engine deploy.Engine, vendor string, spec inferencec
 				continue
 			}
 		}
-		_, _, err := deploy.ResolveLaunchWithWarnings(builtinLaunchInput(engine, vendor, spec, option, gpus, tp, variables))
+		input := builtinLaunchInput(engine, vendor, spec, option, gpus, tp, variables)
+		if nodes > 1 {
+			input.Params.NNodes, input.Params.MasterAddr, input.Params.MasterPort = nodes, "192.0.2.1", 29500
+		}
+		_, _, err := deploy.ResolveLaunchWithWarnings(input)
 		if err == nil {
 			return nil
 		}
