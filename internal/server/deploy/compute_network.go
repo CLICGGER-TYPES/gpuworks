@@ -99,7 +99,7 @@ func computeNetworkEnv(p Params) map[string]string {
 				env[key] = p.NodeAddress
 			}
 		}
-		accelerator.ApplyCardTransport(env, netplan.CardProtocol(n.Type))
+		cards.ApplyCardTransport(env, netplan.CardProtocol(n.Type))
 		return env
 	}
 	if n.Interface != "" {

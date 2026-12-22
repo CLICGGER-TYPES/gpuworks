@@ -169,7 +169,8 @@ func (t *ubTopology) bind(index int, card *proto.UBCard) {
 			}
 			card.Domain, card.LocalID = level.Domain, *r.Local
 			for _, a := range level.Addresses {
-				if a.Type != "EID" || len(a.Ports) != 1 || !validEID(a.EID) {
+				eid := normalizeEID(a.EID)
+				if a.Type != "EID" || len(a.Ports) != 1 || eid == "" {
 					continue
 				}
 				port := a.Ports[0]
@@ -177,7 +178,7 @@ func (t *ubTopology) bind(index int, card *proto.UBCard) {
 					card.Domain = ""
 					return
 				}
-				byPort[port] = strings.ToLower(strings.TrimPrefix(a.EID, "0x"))
+				byPort[port] = eid
 			}
 		}
 	}
@@ -189,9 +190,17 @@ func (t *ubTopology) bind(index int, card *proto.UBCard) {
 	}
 }
 
-func validEID(eid string) bool {
-	b, err := hex.DecodeString(strings.TrimPrefix(eid, "0x"))
-	return err == nil && len(b) == 16 && strings.Trim(strings.TrimPrefix(eid, "0x"), "0") != ""
+// normalizeEID returns the canonical 16-byte address, or "" for an
+// invalid or unspecified endpoint. Compare the same form we pass to the CLI.
+func normalizeEID(eid string) string {
+	raw := strings.TrimPrefix(strings.ToLower(eid), "0x")
+	if len(raw) != 32 || strings.Trim(raw, "0") == "" {
+		return ""
+	}
+	if _, err := hex.DecodeString(raw); err != nil {
+		return ""
+	}
+	return raw
 }
 
 func clonePorts(ports []proto.AcceleratorPort) []proto.AcceleratorPort {
@@ -209,11 +218,11 @@ func clonePorts(ports []proto.AcceleratorPort) []proto.AcceleratorPort {
 // rootinfo has compact hexadecimal EIDs. hccn_tool -h -ub_ping specifies
 // eight colon-separated groups, including leading zeroes.
 func ubPingArgs(index int, card *proto.UBCard, probe proto.AcceleratorPingProbe) ([]string, error) {
-	if card == nil || card.Domain == "" || !validEID(probe.SourceEID) || !validEID(probe.Target) || probe.SourceEID == probe.Target {
+	src, dst := normalizeEID(probe.SourceEID), normalizeEID(probe.Target)
+	if card == nil || card.Domain == "" || src == "" || dst == "" || src == dst {
 		return nil, errors.New("invalid UB endpoints")
 	}
-	format := func(eid string) string {
-		raw := strings.TrimPrefix(eid, "0x")
+	format := func(raw string) string {
 		var parts []string
 		for i := 0; i < len(raw); i += 4 {
 			parts = append(parts, raw[i:i+4])
@@ -221,8 +230,8 @@ func ubPingArgs(index int, card *proto.UBCard, probe proto.AcceleratorPingProbe)
 		return strings.Join(parts, ":")
 	}
 	for _, link := range card.Ports {
-		if link.State == "UP" && link.EID == probe.SourceEID && link.PeerPort != "" {
-			return []string{"-t", "-ub_ping", "-i", strconv.Itoa(index), "-src_eid", format(link.EID), "-dst_eid", format(probe.Target), "-cnt", "1", "-pkt", "64"}, nil
+		if link.State == "UP" && normalizeEID(link.EID) == src && link.PeerPort != "" {
+			return []string{"-t", "-ub_ping", "-i", strconv.Itoa(index), "-src_eid", format(src), "-dst_eid", format(dst), "-cnt", "1", "-pkt", "64"}, nil
 		}
 	}
 	return nil, ErrAcceleratorNoCard

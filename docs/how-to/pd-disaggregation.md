@@ -88,7 +88,7 @@ sequenceDiagram
    [配置节点网络](configure-networks.md)），否则被拒绝；prefill 与 decode 所在的 NPU 还必须在对应网络上互通。RoCE 用
    `hccn_tool -i <卡号> -ping -g address <对端 IP>`，HCCS 用 `hccn_tool -i <卡号> -hccs_ping -g address <对端 IP>` 验证；`hccn_tool -i <卡号> -lldp -g` 可查看 RoCE 口的对端。
 
-   使用 UB 时，预检会核对两端卡对的直连端点。固定卡必须接入所选网络，自动选卡时还会检查候选卡。
+   跨机使用 UB 时，预检会核对两端卡对的直连端点。固定卡必须接入所选网络，自动选卡时还会检查候选卡。单机 P/D 无需跨机 UB 链路。
 
    没有交换机、两台机器按卡号直连时，P、D 要选择实际互通的同号卡。
    在网络**内部测试**中运行**卡连通性 · 全卡矩阵**确认布线。

@@ -263,3 +263,24 @@ func TestAscendUBVNICWithoutRoCE(t *testing.T) {
 		t.Fatalf("wrong HCCS-only inventory: %+v", ports)
 	}
 }
+
+func TestAscendUBEIDSpelling(t *testing.T) {
+	const a = "000000000000000000000000df000001"
+	const b = "000000000000000000000000df000002"
+	c := &proto.UBCard{Domain: "pod", Ports: []proto.UBPort{{State: "UP", EID: a, PeerPort: "0/1"}}}
+	probe := proto.AcceleratorPingProbe{SourceEID: "0x" + strings.ToUpper(a), Target: strings.ToUpper(b)}
+	args, err := ubPingArgs(0, c, probe)
+	if err != nil || !strings.Contains(strings.Join(args, " "), "df00:0001 -dst_eid 0000:0000:0000:0000:0000:0000:df00:0002") {
+		t.Fatalf("%v %v", args, err)
+	}
+	probe.SourceEID = a
+	probe.Target = "0x" + strings.ToUpper(a)
+	if _, err := ubPingArgs(0, c, probe); err == nil {
+		t.Fatal("accepted a self ping with different spelling")
+	}
+	c.Ports[0].EID = "0x" + strings.ToUpper(a)
+	probe.Target = b
+	if _, err := ubPingArgs(0, c, probe); err != nil {
+		t.Fatalf("link lookup: %v", err)
+	}
+}

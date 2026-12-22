@@ -1,6 +1,7 @@
 package accelerator
 
 import (
+	"maps"
 	"strconv"
 	"strings"
 
@@ -26,7 +27,8 @@ type CardNetwork struct {
 	// of each card it was given.
 	HostFiles []string
 
-	directFiles []string
+	directFiles  []string
+	transportEnv map[string]map[string]string
 }
 
 // Rootinfo may only select topology files within the driver tree mounted
@@ -46,15 +48,8 @@ func (c CardNetwork) FilesFor(protocol string) []string {
 
 // ApplyCardTransport selects the transfer protocol without changing the
 // address used by the host for the collective handshake.
-func ApplyCardTransport(env map[string]string, protocol string) {
-	switch protocol {
-	case proto.AcceleratorPingProtocolHCCS:
-		env["ASCEND_GLOBAL_RESOURCE_CONFIG"] = `{"comm_resource_config.protocol_desc":["hccs:device"]}`
-		env["ACL_OP_INIT_MODE"] = "1"
-		env["ASCEND_ENABLE_USE_FABRIC_MEM"] = "1"
-	case proto.AcceleratorPingProtocolUB:
-		env["ASCEND_GLOBAL_RESOURCE_CONFIG"] = `{"comm_resource_config.link_priority":"PEER2PEER"}`
-	}
+func (c CardNetwork) ApplyCardTransport(env map[string]string, protocol string) {
+	maps.Copy(env, c.transportEnv[protocol])
 }
 
 // Ascend 910 cards each own a RoCE port, configured by hccn_tool and recorded
@@ -67,6 +62,16 @@ var ascendCardNetwork = CardNetwork{
 	HostFiles:    []string{"/etc/hccn.conf"},
 
 	directFiles: []string{AscendRootInfo, AscendTopologyDir},
+	transportEnv: map[string]map[string]string{
+		proto.AcceleratorPingProtocolHCCS: {
+			"ASCEND_GLOBAL_RESOURCE_CONFIG": `{"comm_resource_config.protocol_desc":["hccs:device"]}`,
+			"ACL_OP_INIT_MODE":              "1",
+			"ASCEND_ENABLE_USE_FABRIC_MEM":  "1",
+		},
+		proto.AcceleratorPingProtocolUB: {
+			"ASCEND_GLOBAL_RESOURCE_CONFIG": `{"comm_resource_config.link_priority":"PEER2PEER"}`,
+		},
+	},
 }
 
 // CardNetworkOf reports the card network of a vendor's accelerators, false

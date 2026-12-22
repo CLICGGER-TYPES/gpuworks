@@ -2,7 +2,7 @@ import { Badge, type BadgeColor } from "../../components/ui/badge";
 import { Tooltip } from "../../components/ui/tooltip";
 import { ExclamationCircleFilled } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
-import type { Network, NetworkRail, NetworkRole, NetworkTestRun, NetworkType, NetworkWarning } from "../../networkTypes";
+import type { AcceleratorPort, Network, NetworkRail, NetworkRole, NetworkTestRun, NetworkType, NetworkWarning } from "../../networkTypes";
 
 const roleColors: Record<string, BadgeColor> = { storage_sync: "blue", compute: "purple", serving: "cyan" };
 
@@ -147,11 +147,30 @@ export function LinkLayerTag({ layer }: { layer?: string }) {
   return layer ? <Badge size="sm" className="ml-1.5">{t(`linkLayer.${layer}`, { defaultValue: layer })}</Badge> : null;
 }
 
+type T = (key: string, options?: Record<string, unknown>) => string;
+
+/** Why a port cannot carry RDMA traffic, in the viewer's language. */
+export function railGapText(t: T, gap?: string, type?: NetworkType) {
+  const fabric = acceleratorFabric(type);
+  if (gap === "unknown" && fabric === "UB") return t("rail.gap.ubUnknown");
+  if (gap === "no_ipv4" && fabric) return t("rail.cardMissingIP", { fabric });
+  return gap ? t(`rail.gap.${gap}`, { defaultValue: gap }) : "";
+}
+
+/** Even when the domain is unknown, the agent can report the physical link. */
+export function hasUBPort(p: AcceleratorPort) {
+  return Boolean(p.ub_domain || p.ub_state || p.ub_gap);
+}
+
+export function railAddress(rail: NetworkRail) {
+  return rail.ip || (rail.link_layer === "ub" ? "UB" : "—");
+}
+
 /** A compact read-only list of rails ("mlx5_0:1, … mlx5_7:1 (8)") with each address in the tooltip. */
 export function HCAList({ hcas, linkLayer }: { hcas: NetworkRail[]; linkLayer?: string }) {
   if (hcas.length === 0) return <span className="text-fg-muted">—</span>;
   const names = hcas.map((h) => h.name);
   const shown = names.length > 3 ? `${names.slice(0, 2).join(", ")} … ${names[names.length - 1]} (${names.length})` : names.join(", ");
-  const detail = hcas.map((h) => `${h.name} ${h.ip || "—"}`).join("\n");
+  const detail = hcas.map((h) => `${h.name} ${railAddress(h)}`).join("\n");
   return <span><Tooltip content={<span style={{ whiteSpace: "pre-line" }}>{detail}</span>}><code className="font-mono">{shown}</code></Tooltip><LinkLayerTag layer={linkLayer} /></span>;
 }

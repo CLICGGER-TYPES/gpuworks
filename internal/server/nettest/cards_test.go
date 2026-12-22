@@ -554,3 +554,31 @@ func TestUBMatrixSkipsUnmatchedLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestUBMatrixSkippedAndFailed(t *testing.T) {
+	skipped := RailResult{Rail: "npu0", TargetRail: "npu0", Code: CodeNoDirectLink}
+	failed := RailResult{Rail: "npu0", TargetRail: "npu1", Code: CodeUnreachable}
+	for _, rails := range [][]RailResult{{skipped, failed}, {failed, skipped}} {
+		p := Pair{Reachable: true, Rails: rails}
+		if n, ok := CardCounts([]Pair{p}); n != 1 || ok != 0 || CardShape(p) != ShapeNone || PairStatus(ModeCardMatrix, p, false) != StatusFailed {
+			t.Fatalf("answered %d/%d, shape=%s, status=%s", ok, n, CardShape(p), PairStatus(ModeCardMatrix, p, false))
+		}
+	}
+}
+
+func TestUBMatrixMissingPins(t *testing.T) {
+	ep := []Endpoint{{NodeUUID: "a"}, {NodeUUID: "b"}}
+	for i := range ep {
+		ep[i].AddRail(netplan.Rails(nil, netplan.TypeAcceleratorUB, []string{"npu0"})[0])
+	}
+	for _, mode := range []string{ModeCardPing, ModeCardMatrix} {
+		opts := Options{Mode: mode, Pattern: PatternMesh, Protocol: netplan.CardProtocol(netplan.TypeAcceleratorUB)}
+		pairs := Run(t.Context(), func(context.Context, string, string, any) (json.RawMessage, error) {
+			t.Error("attempted a probe without inventory")
+			return nil, nil
+		}, ep, opts)
+		if n, _ := CardCounts(pairs); n != 0 || CardVerdict(pairs) != ShapeUntested || len(pairs) != 1 || len(pairs[0].Rails) != 1 || pairs[0].Rails[0].Code != CodeNoDirectLink {
+			t.Fatalf("%s: %d probes, %+v", mode, n, pairs)
+		}
+	}
+}

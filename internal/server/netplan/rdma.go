@@ -31,7 +31,8 @@ type Rail struct {
 	State     string // as reported: ACTIVE, DOWN, ... for an RDMA port; UP or DOWN for a card's port
 	SpeedGbps float64
 
-	direct *proto.UBCard
+	// Endpoints are populated only when a direct rail has a usable mapping.
+	endpoints *proto.UBCard
 }
 
 // IP is the rail's IPv4 address without its prefix.
@@ -56,7 +57,7 @@ func (r Rail) linkUp() bool {
 // Gap says why the rail cannot carry RDMA traffic, "" when it can.
 func (r Rail) Gap() string {
 	switch {
-	case r.LinkLayer == "":
+	case r.LinkLayer == "" || (r.Direct() && r.endpoints == nil && r.State != "DOWN"):
 		return RailUnknown
 	case !r.linkUp():
 		return RailInactive

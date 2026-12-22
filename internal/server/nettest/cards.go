@@ -143,6 +143,7 @@ type cardStep struct {
 // the form promises is what runs.
 func cardPlan(endpoints []Endpoint, opts Options) (pairs []Pair, ends [][2]Endpoint, rounds [][]cardStep) {
 	n := len(endpoints)
+	direct := netplan.DirectProtocol(opts.Protocol)
 	for k := 1; k <= cardNodeRounds(opts.Pattern, n); k++ {
 		first := len(pairs)
 		shifts := 0
@@ -174,7 +175,7 @@ func cardPlan(endpoints []Endpoint, opts Options) (pairs []Pair, ends [][2]Endpo
 				}
 				src, dst := ends[p][0], ends[p][1]
 				probes := cardShift(opts.Mode, src.Rails, dst.Rails, shift)
-				if planned := pairs[p].planProbes(src, dst, probes); len(planned) > 0 {
+				if planned := pairs[p].planProbes(src, dst, probes, direct); len(planned) > 0 {
 					round = append(round, cardStep{pair: p, source: src.NodeUUID, probes: planned})
 				}
 			}
@@ -188,11 +189,11 @@ func cardPlan(endpoints []Endpoint, opts Options) (pairs []Pair, ends [][2]Endpo
 
 // Keep both card names for the matrix, but never schedule a ping without
 // matching direct endpoints. A skipped cell consumes no time or probe.
-func (p *Pair) planProbes(src, dst Endpoint, probes []cardProbe) []cardProbe {
+func (p *Pair) planProbes(src, dst Endpoint, probes []cardProbe, direct bool) []cardProbe {
 	planned := probes[:0]
 	for _, probe := range probes {
 		probe.request = proto.AcceleratorPingProbe{Card: probe.source.Name, Target: probe.target.ip()}
-		if src.direct != nil || dst.direct != nil {
+		if direct || src.direct != nil || dst.direct != nil {
 			from, to, ok := netplan.DirectEndpoints(src.direct[probe.source.Name], dst.direct[probe.target.Name])
 			if !ok {
 				p.Rails = append(p.Rails, RailResult{

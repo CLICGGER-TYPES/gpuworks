@@ -102,7 +102,9 @@ For a 1DMESH fabric within one SuperPod, check that `hccn_tool -g -dev_info -i <
 
 Create an **Accelerator UB** network with the **Compute** role and attach both nodes in the same domain. The host handshake can still use the management address. Seeing UB in a single node's topology does not attach a multi-host network. Each participating agent must report UB endpoints.
 
-Cross-host preflight checks that the ports for each card pair match at both ends of the topology. P/D preflight first verifies that every pinned card belongs to the selected network. If any rank on that node uses automatic placement, it checks links for all candidate cards. Otherwise it checks links only for pinned cards. If an endpoint is missing or ports disagree, inspect the reported cards and topology on both hosts. When you pin network cards, use those cards for deployment. Matching topology alone cannot establish collective or KV transfer success. Transfers also depend on the container's communication libraries and endpoint configuration.
+Cross-host preflight matches endpoints for card pairs that communicate. Multi-host TP requires links between all participating nodes. Cross-host P/D requires links between prefill and decode and between ranks of each multi-host instance. Independent instances of the same role need no direct links to each other. P/D on a single host requires no cross-host UB links.
+
+Cross-host P/D preflight verifies that every pinned card belongs to the selected network. For a rank with automatic card selection, it checks all candidate cards against the rank's peers. If an endpoint is missing or ports disagree, inspect the reported cards and topology on both hosts. When you pin network cards, use those cards for deployment. Matching topology alone cannot establish collective or KV transfer success. Transfers also depend on the container's communication libraries and endpoint configuration.
 
 ### Attach to Nodes or Labels
 
@@ -290,9 +292,9 @@ The full card matrix helps you decide which cards to select for deployment. When
 |---|---|---|
 | All cards | Every card pair is reachable | Any combination of card numbers can be used |
 | Same-named only | Only cards with matching numbers are reachable (direct wiring by card number, or separate planes by card number) | Select the same card numbers at both ends |
-| Partly tested | Some UB card pairs lacked matching endpoints and others were tested | Check both inventories and the measured results |
+| Partly tested | Some UB card pairs lacked matching endpoints and at least one tested pair answered | Check both inventories and the measured results |
 | Partly reachable | Only some pairs answered, without a same-name pattern | Wiring is irregular; select cards based on each node pair's results |
-| None | No card pair is reachable | Check accelerator port links and addresses |
+| None | No tested card pair answered. Skipped pairs remain untested | Check accelerator port links and addresses |
 | Not tested | A node is offline, has no cards, has no matching card numbers, or has no matching UB endpoints | Check the reason for that node pair |
 
 Node-pair status is determined by shape: All cards and Same-named only both support deployment and count as **Passed**; Partly reachable and Partly tested count as **Partial**; None and Not tested count as **Failed**.
@@ -313,7 +315,7 @@ Click or press Enter to open a node pair: the full card matrix shows a source-ca
 
 <!-- translation-source-sha256: 0fb560905054db1c05783b855f3deccc5bbc6f01dde86d695b7f4cb8d682a258 ### Accelerator HCCS Networks: A3/910C LingQu Fabric -->
 
-<!-- translation-source-sha256: 05b8371985930c6285a55e487018543241ea477ff15d2db9e8b5ec54e0017b9a ### Direct Accelerator UB networks -->
+<!-- translation-source-sha256: 9dfcfc987fdac30603a8991644a005c42c863787c297351bdb6131b0a33a5854 ### Direct Accelerator UB networks -->
 
 <!-- translation-source-sha256: f68edbf2f301185dff62c96d90f43e534330ed9a2d512db6135bc599392ac7b8 ### Attach to Nodes or Labels -->
 
@@ -335,4 +337,4 @@ Click or press Enter to open a node pair: the full card matrix shows a source-ca
 
 <!-- translation-source-sha256: e3d1fe28d0b35e820330c39f628e2dc6ace0adcb28a2ea1c6383e929acf5e5dd ### View TCP and RDMA Bandwidth Results -->
 
-<!-- translation-source-sha256: 554230ad77632761c7f10dd7ebbacaf96614f63dac2d68839cff881a8f084692 ### View Accelerator Card Reachability Results -->
+<!-- translation-source-sha256: 4af56421dadd370bc5a29bf5161ea4951e2fb49d8bb27c1ee3f1fe8631cbf6e5 ### View Accelerator Card Reachability Results -->

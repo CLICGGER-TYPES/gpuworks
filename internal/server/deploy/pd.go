@@ -162,10 +162,15 @@ func vllmPDEnv(p Params, env map[string]string) {
 	if p.PD == nil {
 		return
 	}
-	if p.PD.mode().Transport == pdmode.TransportHCCL {
-		accelerator.ApplyCardTransport(env, netplan.CardProtocol(p.ComputeNetwork.Type))
-	}
 	mode := p.PD.mode()
+	if mode.Transport == pdmode.TransportHCCL {
+		vendor := p.Vendor
+		if vendor == "" && len(mode.Vendors) == 1 {
+			vendor = mode.Vendors[0]
+		}
+		cards, _ := accelerator.CardNetworkOf(vendor)
+		cards.ApplyCardTransport(env, netplan.CardProtocol(p.ComputeNetwork.Type))
+	}
 	for key, value := range mode.Env {
 		env[key] = value
 	}

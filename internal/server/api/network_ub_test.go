@@ -148,3 +148,87 @@ func TestUBNetworkProbeCounts(t *testing.T) {
 		}
 	}
 }
+
+// Each unit is one rank. Only placement of the two roles determines whether
+// this request needs a cross-host link. Exercise create as well as preview:
+// create plans pinned cards but leaves automatic allocation to the controller.
+func TestUBPDLocality(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		local, automatic bool
+		wantCode         string
+	}{
+		{"one host pinned", true, false, ""},
+		{"one host automatic", true, true, ""},
+		{"two hosts pinned", false, false, "COMPUTE_NETWORK_NO_CARDS"},
+		{"two hosts automatic", false, true, "COMPUTE_NETWORK_NO_CARDS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, modelID, _, _ := pdBootstrapFixture(t, "accelerator_ub", "", func(st *store.Store, id uint, nodes map[string]*store.Node) {
+				for i, name := range []string{"pd-a", "pd-b"} {
+					status := directNode(name, i)
+					for _, card := range status.Network.AcceleratorPorts {
+						for j := range card.UB.Ports {
+							card.UB.Ports[j].State = "DOWN"
+						}
+					}
+					if err := st.UpdateNodeStatus(name, status); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := st.CreateNetworkAttachment(&store.NetworkAttachment{NetworkID: id, NodeID: nodes[name].ID}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+			body := ascendPDBody(modelID)
+			if tc.local {
+				body = strings.Replace(body, "pd-b", "pd-a", 1)
+			}
+			if tc.automatic {
+				body = strings.NewReplacer(`,"gpus":[0]`, "", `,"gpus":[1]`, "").Replace(body)
+			}
+			status, raw := evaluateForFieldErrors(t, h, body)
+			fields := fieldErrorsOf(t, raw)
+			if status != http.StatusOK || string(raw["ok"]) != fmt.Sprint(tc.wantCode == "") ||
+				tc.wantCode != "" && (len(fields) != 1 || fields[0].Code != tc.wantCode) {
+				t.Errorf("evaluate: %d ok=%s fields=%v", status, raw["ok"], fields)
+			}
+			rec := httptest.NewRecorder()
+			h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
+			want := http.StatusCreated
+			if tc.wantCode != "" {
+				want = http.StatusBadRequest
+			}
+			if rec.Code != want || (tc.wantCode != "" && !strings.Contains(rec.Body.String(), tc.wantCode)) {
+				t.Errorf("create: %d, want %d %s", rec.Code, want, tc.wantCode)
+			}
+		})
+	}
+}
+
+func TestUBNetworkInventoryState(t *testing.T) {
+	n := newNetworkAPI(t)
+	const id = "asc-a"
+	if _, err := n.store.RegisterNode(id, store.HashToken(id), id); err != nil {
+		t.Fatal(err)
+	}
+	st := directNode(id, 0)
+	down := st.Network.AcceleratorPorts[0].UB
+	for i := range down.Ports {
+		down.Ports[i].State = "DOWN"
+	}
+	st.Network.AcceleratorPorts[1].UB = &proto.UBCard{Ports: []proto.UBPort{{State: "UP", Port: "0/1", SpeedGbps: 400}}}
+	st.Network.AcceleratorPorts = append(st.Network.AcceleratorPorts, proto.AcceleratorPort{Name: "npu2", Index: 2, IP: "192.0.2.10", State: "UP"})
+	if err := n.store.UpdateNodeStatus(id, st); err != nil {
+		t.Fatal(err)
+	}
+	inv := n.expect(n.admin, http.MethodGet, "/api/v1/nodes/asc-a/networks", "", http.StatusOK)
+	ports := inv["accelerator_ports"].([]any)
+	if len(ports) != 3 {
+		t.Fatalf("ports: %v", ports)
+	}
+	first, second, third := ports[0].(map[string]any), ports[1].(map[string]any), ports[2].(map[string]any)
+	if first["ub_state"] != "DOWN" || first["ub_gap"] != "inactive" || second["ub_state"] != "UP" || second["ub_gap"] != "unknown" || second["ub_domain"] != nil || third["ub_gap"] != nil || third["ub_state"] != nil {
+		t.Fatalf("unexpected fabric state: %v", ports)
+	}
+}

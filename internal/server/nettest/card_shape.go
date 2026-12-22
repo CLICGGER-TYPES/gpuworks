@@ -13,7 +13,7 @@ const (
 	ShapeDiagonal = "diagonal"
 	// ShapeMixed: some pairs answered, in no such pattern.
 	ShapeMixed = "mixed"
-	// ShapeIncomplete: only some card pairs had matching direct endpoints.
+	// ShapeIncomplete: some pairs were skipped and at least one answered.
 	ShapeIncomplete = "incomplete"
 	// ShapeNone: no pair answered.
 	ShapeNone = "none"
@@ -45,11 +45,6 @@ func CardShape(p Pair) string {
 	if p.Code != "" || len(probed) == 0 {
 		return ShapeUntested
 	}
-	for _, r := range p.Rails {
-		if r.Code == CodeNoDirectLink {
-			return ShapeIncomplete
-		}
-	}
 	ok, sameName, sameNameOK := 0, 0, 0
 	for _, r := range probed {
 		if r.OK() {
@@ -62,11 +57,18 @@ func CardShape(p Pair) string {
 			}
 		}
 	}
+	// A skipped pair cannot turn zero answers into a partial success.
+	if ok == 0 {
+		return ShapeNone
+	}
+	for _, r := range p.Rails {
+		if r.Code == CodeNoDirectLink {
+			return ShapeIncomplete
+		}
+	}
 	switch {
 	case ok == len(probed):
 		return ShapeFull
-	case ok == 0:
-		return ShapeNone
 	case sameName > 0 && sameNameOK == sameName && ok == sameName:
 		return ShapeDiagonal
 	}

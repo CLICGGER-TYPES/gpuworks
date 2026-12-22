@@ -179,61 +179,93 @@ func checkCards(node store.Node, group netplan.Group) error {
 		map[string]any{"node": node.DisplayName(), "network": group.Network.Name})
 }
 
-// A pinned PD rank needs only the links on the cards it uses. When any
-// rank on that node is still unplaced, every candidate must be usable.
-func (pd *PDPlacement) directCards(node store.Node, candidates []string) ([]string, error) {
-	if pd == nil {
+// A rank talks to the other ranks of its unit for collectives, and to
+// the opposite PD role for KV. Ordinary TP ranks all belong to one unit.
+type directRank struct {
+	node  string
+	role  string
+	unit  int
+	rails []netplan.Rail
+}
+
+// Pinned and allocated cards must belong to the same network selection.
+// Before allocation an automatic rank can use any candidate on its node.
+func directCards(node *store.Node, networkName string, candidates []string, indexes []int) ([]string, error) {
+	if len(indexes) == 0 {
 		return candidates, nil
 	}
-	var selected []string
-	auto := false
-	for _, name := range slices.Sorted(maps.Keys(pd.Roles)) {
-		for _, unit := range pd.Roles[name].Units {
+	names := make([]string, 0, len(indexes))
+	for _, index := range indexes {
+		card := accelerator.PortRailName(node.GPUVendor, index)
+		if !slices.Contains(candidates, card) {
+			return nil, messages.NewProductError(messages.ErrorComputeNetworkCardUnavailable,
+				fmt.Sprintf("card %s on %s is unavailable on network %s", card, node.DisplayName(), networkName),
+				map[string]any{"node": node.DisplayName(), "card": card, "network": networkName})
+		}
+		names = append(names, card)
+	}
+	return names, nil
+}
+
+// Keep the cards of different ranks on a shared host separate. A pin on
+// one unit must neither restrict another unit nor escape validation.
+func (pd *PDPlacement) directRanks(node *store.Node, group netplan.Group) ([]directRank, error) {
+	inv := network.Inventory(*node)
+	candidates := group.Ranks[node.ID].HCAs
+	if pd == nil {
+		return []directRank{{node: node.DisplayName(), rails: netplan.Rails(inv, group.Network.Type, candidates)}}, nil
+	}
+	var out []directRank
+	for _, role := range slices.Sorted(maps.Keys(pd.Roles)) {
+		for u, unit := range pd.Units(role) {
 			for _, rank := range unit.Ranks() {
 				if rank.NodeUUID != node.UUID {
 					continue
 				}
-				if len(rank.GPUIndexes) == 0 {
-					auto = true
-					continue
+				names, err := directCards(node, group.Network.Name, candidates, rank.GPUIndexes)
+				if err != nil {
+					return nil, err
 				}
-				for _, index := range rank.GPUIndexes {
-					card := accelerator.PortRailName(node.GPUVendor, index)
-					if !slices.Contains(candidates, card) {
-						return nil, fmt.Errorf("%s is not available", card)
-					}
-					selected = append(selected, card)
-				}
+				out = append(out, directRank{node: node.DisplayName(), role: role, unit: u, rails: netplan.Rails(inv, group.Network.Type, names)})
 			}
 		}
 	}
-	if auto || len(selected) == 0 {
-		return candidates, nil
-	}
-	return selected, nil
+	return out, nil
 }
 
 func checkDirectNetwork(nodes []store.Node, group netplan.Group, pd *PDPlacement) error {
 	if len(nodes) < 2 || !netplan.Direct(group.Network.Type) {
 		return nil
 	}
-	rails := make([][]netplan.Rail, len(nodes))
-	for i, n := range nodes {
-		names, err := pd.directCards(n, group.Ranks[n.ID].HCAs)
+	var previous []directRank
+	for i := range nodes {
+		ranks, err := pd.directRanks(&nodes[i], group)
 		if err != nil {
-			return messages.NewProductError(messages.ErrorComputeNetworkNoCards, err.Error(), map[string]any{"node": n.DisplayName(), "network": group.Network.Name})
+			return err
 		}
-		rails[i] = netplan.Rails(network.Inventory(n), group.Network.Type, names)
-		for j := 0; j < i; j++ {
-			for _, a := range rails[j] {
-				for _, b := range rails[i] {
-					if _, _, ok := netplan.DirectEndpoints(a, b); !ok {
-						left, right := nodes[j].DisplayName()+"/"+a.Name, n.DisplayName()+"/"+b.Name
-						return messages.NewProductError(messages.ErrorComputeNetworkCardPair,
-							fmt.Sprintf("no matching direct endpoints for %s and %s on %s", left, right, group.Network.Name),
-							map[string]any{"source": left, "target": right, "network": group.Network.Name})
-					}
+		for _, a := range previous {
+			for _, b := range ranks {
+				if a.role == b.role && a.unit != b.unit {
+					continue
 				}
+				if err := checkDirectPair(a, b, group.Network.Name); err != nil {
+					return err
+				}
+			}
+		}
+		previous = append(previous, ranks...)
+	}
+	return nil
+}
+
+func checkDirectPair(a, b directRank, networkName string) error {
+	for _, src := range a.rails {
+		for _, dst := range b.rails {
+			if _, _, ok := netplan.DirectEndpoints(src, dst); !ok {
+				left, right := a.node+"/"+src.Name, b.node+"/"+dst.Name
+				return messages.NewProductError(messages.ErrorComputeNetworkCardPair,
+					fmt.Sprintf("no matching direct endpoints for %s and %s on %s", left, right, networkName),
+					map[string]any{"source": left, "target": right, "network": networkName})
 			}
 		}
 	}
@@ -243,16 +275,9 @@ func checkDirectNetwork(nodes []store.Node, group netplan.Group, pd *PDPlacement
 // The scheduler may choose cards outside a pinned rail set.
 func checkDirectAllocation(req LaunchRequest, indexes []int) error {
 	n := req.Topology.Network
-	if !netplan.Direct(n.Type) || (req.Topology.NNodes <= 1 && req.PD == nil) {
+	if !netplan.Direct(n.Type) || (req.Topology.NNodes <= 1 && !req.Topology.PDCrossHost) {
 		return nil
 	}
-	for _, index := range indexes {
-		card := accelerator.PortRailName(req.Node.GPUVendor, index)
-		if !slices.Contains(n.HCAs, card) {
-			return messages.NewProductError(messages.ErrorComputeNetworkNoCards,
-				fmt.Sprintf("card %s on %s is outside the direct network", card, req.Node.DisplayName()),
-				map[string]any{"node": req.Node.DisplayName() + "/" + card, "network": req.Topology.NetworkName})
-		}
-	}
-	return nil
+	_, err := directCards(req.Node, req.Topology.NetworkName, n.HCAs, indexes)
+	return err
 }

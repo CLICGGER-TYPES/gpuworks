@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "../api";
 import type { AcceleratorPort, NetInterface, NodeLoadedNetwork, NodeNetworks, RDMAPort, ServingForward } from "../networkTypes";
 import { formatTime } from "../i18n/datetime";
-import { Endpoint, HCAList, LinkRate, RoleTags, TypeTag, WarningMark, networkName, sourceText } from "../pages/networks/networkDisplay";
+import { Endpoint, hasUBPort, HCAList, railGapText, LinkRate, RoleTags, TypeTag, WarningMark, networkName, sourceText } from "../pages/networks/networkDisplay";
 import NodeManagementCard from "./NodeManagementCard";
 import EmptyState from "./EmptyState";
 import { Badge } from "./ui/badge";
@@ -20,12 +20,13 @@ const CODE = "rounded-sm bg-emphasis px-1 font-mono text-label";
 
 // A device may report both fabrics. Keep each address, state and speed together.
 function cardPorts(p: AcceleratorPort) {
-  const ports = [];
-  if (p.ip || p.state || !p.ub_domain) {
+  const ports: { key: string; name: string; address: string; gap?: string; state: string; speed?: number }[] = [];
+  const ub = hasUBPort(p);
+  if (p.ip || p.state || !ub) {
     ports.push({ key: p.name, name: p.name, address: p.ip ? `${p.ip}${p.netmask ? ` / ${p.netmask}` : ""}` : "—", state: p.state, speed: p.speed_gbps });
   }
-  if (p.ub_domain) {
-    ports.push({ key: `ub:${p.name}`, name: p.name, address: `UB · ${p.ub_domain}`, state: p.ub_state ?? "", speed: p.ub_speed_gbps });
+  if (ub) {
+    ports.push({ key: `ub:${p.name}`, name: p.name, address: ["UB", p.ub_domain].filter(Boolean).join(" · "), gap: p.ub_gap, state: p.ub_state ?? "", speed: p.ub_speed_gbps });
   }
   return ports;
 }
@@ -162,7 +163,7 @@ export default function NodeNetworksCard({ nodeUUID }: { nodeUUID: string }) {
                 rows={(data?.accelerator_ports ?? []).flatMap(cardPorts)}
                 columns={[
                   { key: "name", title: t("node.card.name"), render: (p) => <code className={CODE}>{p.name}</code> },
-                  { key: "ip", title: t("node.card.ip"), render: (p) => p.address },
+                  { key: "ip", title: t("node.card.ip"), render: (p) => [p.address, railGapText(t, p.gap, "accelerator_ub")].filter(Boolean).join(" · ") },
                   { key: "state", title: t("node.card.state"), render: (p) => state(p.state, "UP") },
                   { key: "speed", title: t("node.card.speed"), render: (p) => p.speed ? `${p.speed}G` : "—" },
                 ]}

@@ -90,7 +90,7 @@ sequenceDiagram
    `hccn_tool -i <card-index> -hccs_ping -g address <peer-ip>` for HCCS. Use
    `hccn_tool -i <card-index> -lldp -g` to inspect the peer of a RoCE port.
 
-   UB preflight matches direct endpoints for each card pair. Every pinned card must belong to the selected network. Automatic placement also checks all candidate cards.
+   Cross-host UB preflight matches direct endpoints for communicating card pairs. Every pinned card must belong to the selected network. Automatic placement also checks all candidate cards. P/D on a single host requires no cross-host UB links.
 
    If two machines are directly connected by card number without a switch, P and D must select matching card numbers that are actually connected.
    Run **Card reachability · full card matrix** under the network's **Internal test** to check cabling.
@@ -361,7 +361,7 @@ By default, evaluations measure end-to-end performance through the gateway. If y
 
 <!-- translation-source-sha256: b03f6bf81f3808d8b6642103e3de00052f5b11e134fe8f1626afd3e7717d98fd ## When to Use It -->
 
-<!-- translation-source-sha256: f84a5b87c87b1ebaf1131e24b209e67927651c0bd3e0c18f09953ad8f73f0251 ## Deploy -->
+<!-- translation-source-sha256: 0b09c6810f9d298cf0b6e059b7a45517d83eb76a72731f467d06bc2d0d7d19b1 ## Deploy -->
 
 <!-- translation-source-sha256: 798ccc979da3cc5e1f1b7a33c3ddce7c5ab86819a1df2b1388d9d05ae9e66f3a ### Kernels that hang UCX -->
 

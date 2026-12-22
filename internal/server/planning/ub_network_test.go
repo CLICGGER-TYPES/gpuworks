@@ -3,7 +3,7 @@ package planning
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
+	"maps"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -73,24 +73,33 @@ func TestDirectFabricAdmission(t *testing.T) {
 
 func TestDirectFabricAllocation(t *testing.T) {
 	req := LaunchRequest{
-		Node: &store.Node{UUID: "node-a", GPUVendor: "ascend"},
+		Node: &store.Node{Name: "node-a", UUID: "node-a", GPUVendor: "ascend"},
 		Topology: DistTopology{NNodes: 2, NetworkName: "mesh", Network: deploy.ComputeNetwork{
 			Type: netplan.TypeAcceleratorUB, HCAs: []string{"npu0", "npu2"},
 		}},
 	}
 	check := func(indexes []int, want string) {
 		t.Helper()
-		code, _ := productCodeAndParams(t, checkDirectAllocation(req, indexes))
+		code, params := productCodeAndParams(t, checkDirectAllocation(req, indexes))
+		if want != "" && !maps.Equal(params, map[string]any{"node": "node-a", "card": "npu1", "network": "mesh"}) {
+			t.Errorf("wrong card parameters %v", params)
+		}
 		if code != want {
 			t.Errorf("allocated %v on %s: got %s, want %s", indexes, req.Topology.Network.Type, code, want)
 		}
 	}
 	check([]int{2, 0}, "")
-	check([]int{0, 1}, "COMPUTE_NETWORK_NO_CARDS")
+	check([]int{0, 1}, "COMPUTE_NETWORK_CARD_UNAVAILABLE")
 	req.Topology.NNodes = 1
 	check([]int{1}, "")
-	req.PD = &deploy.PDLaunch{}
-	check([]int{1}, "COMPUTE_NETWORK_NO_CARDS")
+	mode, _ := pdmode.Lookup("vllm-ascend-mooncake-hccl")
+	unit := PDUnit{NodeUUID: "node-a"}
+	pd := &PDPlacement{Roles: map[string]PDRole{pdmode.RolePrefill: {TP: 1, Units: []PDUnit{unit}}, pdmode.RoleDecode: {TP: 1, Units: []PDUnit{unit}}}}
+	pd.RankLaunch(mode, pdmode.RolePrefill, unit, 0, req.Topology, PDRankPorts{}).Apply(&req)
+	check([]int{1}, "")
+	pd.Roles[pdmode.RoleDecode].Units[0].NodeUUID = "node-b"
+	pd.RankLaunch(mode, pdmode.RolePrefill, unit, 0, req.Topology, PDRankPorts{}).Apply(&req)
+	check([]int{1}, "COMPUTE_NETWORK_CARD_UNAVAILABLE")
 	for _, typ := range []string{netplan.TypeAcceleratorHCCS, netplan.TypeAcceleratorRDMA, netplan.TypeHostRDMA} {
 		req.Topology.Network.Type = typ
 		check([]int{1}, "")
@@ -98,26 +107,30 @@ func TestDirectFabricAllocation(t *testing.T) {
 }
 
 func TestDirectFabricFollowerCard(t *testing.T) {
-	node := store.Node{UUID: "b", GPUVendor: "ascend"}
+	node := store.Node{Name: "b", UUID: "b", GPUVendor: "ascend"}
 	unit := PDUnit{NodeUUID: "a", GPUIndexes: []int{0}, Followers: []PDRank{{NodeUUID: "b", GPUIndexes: []int{2}}}}
 	pd := &PDPlacement{Roles: map[string]PDRole{pdmode.RolePrefill: {Units: []PDUnit{unit}}}}
-	if _, err := pd.directCards(node, []string{"npu0"}); err == nil {
-		t.Fatal("accepted an unattached follower card")
+	group := networkGroup(netplan.TypeAcceleratorUB, map[uint][]string{node.ID: {"npu0"}})
+	_, err := pd.directRanks(&node, group)
+	code, params := productCodeAndParams(t, err)
+	if code != "COMPUTE_NETWORK_CARD_UNAVAILABLE" || !maps.Equal(params, map[string]any{"node": "b", "network": "shared", "card": "npu2"}) {
+		t.Fatalf("unattached follower: %s %v", code, params)
 	}
-	got, err := pd.directCards(node, []string{"npu0", "npu2"})
-	if err != nil || len(got) != 1 || got[0] != "npu2" {
+	group.Ranks[node.ID] = netplan.Resolved{HCAs: []string{"npu0", "npu2"}}
+	got, err := pd.directRanks(&node, group)
+	if err != nil || len(got) != 1 || len(got[0].rails) != 1 || got[0].rails[0].Name != "npu2" {
 		t.Fatalf("wrong follower cards %v: %v", got, err)
 	}
 }
 
 func TestDirectFabricMixedCards(t *testing.T) {
 	node := store.Node{UUID: "a", GPUVendor: "ascend"}
-	candidates := []string{"npu0", "npu2"}
+	group := networkGroup(netplan.TypeAcceleratorUB, map[uint][]string{node.ID: {"npu0", "npu2"}})
 	auto := PDUnit{NodeUUID: "a"}
 	pin := PDUnit{NodeUUID: "a", GPUIndexes: []int{1}}
 	for _, units := range [][]PDUnit{{auto, pin}, {pin, auto}} {
 		pd := &PDPlacement{Roles: map[string]PDRole{pdmode.RolePrefill: {Units: units}}}
-		if _, err := pd.directCards(node, candidates); err == nil {
+		if _, err := pd.directRanks(&node, group); err == nil {
 			t.Fatal("an automatic rank hid an unavailable pin")
 		}
 	}
@@ -125,11 +138,66 @@ func TestDirectFabricMixedCards(t *testing.T) {
 		pdmode.RolePrefill: {Units: []PDUnit{auto}},
 		pdmode.RoleDecode:  {Units: []PDUnit{{NodeUUID: "a", GPUIndexes: []int{2}}}},
 	}}
-	if got, err := pd.directCards(node, candidates); err != nil || !slices.Equal(got, candidates) {
-		t.Fatalf("automatic placement lost candidates: %v %v", got, err)
+	got, err := pd.directRanks(&node, group)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("ranks: %v %v", got, err)
+	}
+	for _, rank := range got {
+		if rank.role == pdmode.RolePrefill && (len(rank.rails) != 2 || rank.rails[0].Name != "npu0" || rank.rails[1].Name != "npu2") {
+			t.Fatalf("lost candidates: %v", rank)
+		}
+		if rank.role == pdmode.RoleDecode && (len(rank.rails) != 1 || rank.rails[0].Name != "npu2") {
+			t.Fatalf("lost pin: %v", rank)
+		}
 	}
 	pd.Roles[pdmode.RoleDecode] = PDRole{Units: []PDUnit{pin}}
-	if _, err := pd.directCards(node, candidates); err == nil {
+	if _, err := pd.directRanks(&node, group); err == nil {
 		t.Fatal("an automatic rank hid a pin in another role")
+	}
+}
+
+// A has a link to both B and C. Only a collective or KV transfer
+// between B and C needs the missing third link.
+func TestDirectFabricRequiredPairs(t *testing.T) {
+	group := networkGroup(netplan.TypeAcceleratorUB, map[uint][]string{1: {"npu0"}, 2: {"npu0"}, 3: {"npu0"}})
+	var nodes []store.Node
+	for i, name := range []string{"a", "b", "c"} {
+		card := &proto.UBCard{Domain: "mesh", LocalID: i}
+		for j := range 3 {
+			if i == j || i != 0 && j != 0 {
+				continue
+			}
+			card.Ports = append(card.Ports, proto.UBPort{State: "UP", Port: fmt.Sprintf("0/%d", j), PeerPort: fmt.Sprintf("0/%d", i), PeerID: j, EID: fmt.Sprintf("%032x", i*3+j+1)})
+		}
+		raw, err := json.Marshal(proto.NetInventory{AcceleratorPorts: []proto.AcceleratorPort{{Name: "npu0", UB: card}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		nodes = append(nodes, store.Node{ID: uint(i + 1), UUID: name, Name: name, GPUVendor: "ascend", NetworkInventory: string(raw)})
+	}
+	a, b, c := PDUnit{NodeUUID: "a"}, PDUnit{NodeUUID: "b"}, PDUnit{NodeUUID: "c"}
+	multi := PDUnit{NodeUUID: "b", Followers: []PDRank{{NodeUUID: "c"}}}
+	for _, tc := range []struct {
+		name    string
+		p, d    []PDUnit
+		blocked bool
+	}{
+		{"1P2D", []PDUnit{a}, []PDUnit{b, c}, false},
+		{"2P1D", []PDUnit{b, c}, []PDUnit{a}, false},
+		{"missing KV", []PDUnit{b}, []PDUnit{a, c}, true},
+		{"decode collective", []PDUnit{a}, []PDUnit{multi}, true},
+		{"prefill collective", []PDUnit{multi}, []PDUnit{a}, true},
+		{"ordinary TP", nil, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var pd *PDPlacement
+			if tc.p != nil {
+				pd = &PDPlacement{Roles: map[string]PDRole{pdmode.RolePrefill: {Units: tc.p}, pdmode.RoleDecode: {Units: tc.d}}}
+			}
+			code, _ := productCodeAndParams(t, checkDirectNetwork(nodes, group, pd))
+			if tc.blocked && code != "COMPUTE_NETWORK_CARD_PAIR" || !tc.blocked && code != "" {
+				t.Errorf("code %q", code)
+			}
+		})
 	}
 }

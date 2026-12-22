@@ -10,6 +10,8 @@ for (const language of ["en", "zh"]) {
     const i18n = createInstance();
     await i18n.init({ lng: language, resources: { [language]: { common: load("common"), networks: load("networks") } }, defaultNS: "common", interpolation: { escapeValue: false } });
     const t = i18n.getFixedT(language, "common");
+    const unavailable = apiErrorText(t, new APIError("COMPUTE_NETWORK_CARD_UNAVAILABLE", { node: "node-a", card: "npu1", network: "mesh" }, "fallback", 400));
+    for (const value of ["node-a", "npu1", "mesh"]) assert.ok(unavailable.includes(value), value);
     for (const code of ["COMPUTE_NETWORK_ACCELERATOR_REQUIRED", "COMPUTE_NETWORK_NO_CARDS", "PD_NETWORK_ACCELERATOR_REQUIRED", "PD_NETWORK_HOST_REQUIRED", "NETWORK_TYPE_INVALID"]) {
       const shown = apiErrorText(t, new APIError(code, { node: "node-a", network: "fabric-a", mode: "vllm-ascend-mooncake-hccl" }, "fallback", 400));
       assert.match(shown, /RDMA/, code);

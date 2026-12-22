@@ -420,7 +420,7 @@
           "diagonal": "Cards reach their namesake only: a deployment must pick the same card numbers on both ends.",
           "incomplete": "Some card pairs had no matching direct endpoints. The counts include only the pairs tested.",
           "mixed": "The wiring is irregular: open each node pair to see which cards reach which, and pick cards accordingly.",
-          "none": "No pair of cards is reachable: check the links and addresses of the accelerator ports.",
+          "none": "No tested card pair answered. Check the links and addresses of the accelerator ports.",
           "untested": "No pair of cards was tested: see the reason on each node pair below."
         },
         "ping": {
@@ -428,7 +428,7 @@
           "diagonal": "All same-named cards reach each other.",
           "incomplete": "Some card pairs had no matching direct endpoints. The counts include only the pairs tested.",
           "mixed": "Some same-named cards do not reach each other: open each node pair to see which.",
-          "none": "No same-named cards reach each other: check the links and addresses of the accelerator ports, or run a full card matrix to see whether they are cross-wired.",
+          "none": "No tested pair of same-named cards answered. Check the links and addresses of the accelerator ports, or run a full card matrix to see whether they are cross-wired.",
           "untested": "No pair of cards was tested: see the reason on each node pair below."
         }
       },
@@ -662,6 +662,7 @@
   },
   "rail": {
     "gap": {
+      "ubUnknown": "No direct UB endpoint resolved",
       "inactive": "Port is not active",
       "no_ipv4": "Its interface has no IPv4 address, so no RoCE v2",
       "unknown": "The node did not report this port"

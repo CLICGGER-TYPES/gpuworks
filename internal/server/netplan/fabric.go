@@ -23,15 +23,36 @@ func CardProtocol(t string) string { return cardFabrics[t].protocol }
 // for each pair of cards, as opposed to a routable per-card address.
 func Direct(t string) bool { return cardFabrics[t].direct }
 
+// DirectProtocol also identifies the transport when neither inventory
+// contains the manually selected rails.
+func DirectProtocol(protocol string) bool {
+	for _, fabric := range cardFabrics {
+		if fabric.protocol == protocol && fabric.direct {
+			return true
+		}
+	}
+	return false
+}
+
+// The physical state remains observable without a topology. Only a
+// mapped, live endpoint makes a direct rail usable for placement.
 func describeUB(p proto.AcceleratorPort) Rail {
-	r := Rail{Name: p.Name, LinkLayer: LinkLayerUB, direct: p.UB}
-	if p.UB == nil || p.UB.Domain == "" {
+	r := Rail{Name: p.Name, LinkLayer: LinkLayerUB}
+	if p.UB == nil {
 		return r
 	}
 	for _, link := range p.UB.Ports {
-		if link.State == "UP" && link.EID != "" && link.Port != "" && link.PeerPort != "" {
+		switch link.State {
+		case "UP":
 			r.State = "UP"
-			r.SpeedGbps = max(r.SpeedGbps, link.SpeedGbps)
+			if p.UB.Domain != "" && link.EID != "" && link.Port != "" && link.PeerPort != "" {
+				r.endpoints = p.UB
+				r.SpeedGbps = max(r.SpeedGbps, link.SpeedGbps)
+			}
+		case "DOWN":
+			if r.State == "" {
+				r.State = "DOWN"
+			}
 		}
 	}
 	return r
@@ -43,7 +64,7 @@ func (r Rail) Direct() bool { return r.LinkLayer == LinkLayerUB }
 // DirectEndpoints matches the two independent inventories. A local link
 // alone does not identify a usable remote endpoint.
 func DirectEndpoints(left, right Rail) (string, string, bool) {
-	a, b := left.direct, right.direct
+	a, b := left.endpoints, right.endpoints
 	if a == nil || b == nil || a.Domain == "" || a.Domain != b.Domain || a.LocalID == b.LocalID {
 		return "", "", false
 	}
