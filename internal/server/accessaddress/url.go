@@ -9,7 +9,7 @@ import (
 )
 
 // NormalizeURL validates and canonicalizes an access address using the exact
-// same rules as normalizeInstallServerURL (ADR 0153 decision 1), lowercasing
+// same rules as provision.NormalizeInstallServerURL (ADR 0153 decision 1), lowercasing
 // scheme and host so mixed-case hostnames match consistently.
 func NormalizeURL(raw string) (normalized string, parsed *url.URL, reason string, ok bool) {
 	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")

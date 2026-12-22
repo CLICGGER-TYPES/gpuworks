@@ -20,7 +20,7 @@
 1. **访问地址是一条复制的平台设置，放在开源核心（产品决定 1）。** 新设置键 `access_address`，值是唯一的具名类型 `store.AccessAddress{URL string}`（整体读写的不透明快照，键常量的注释写明类型；不存任何能推导的事实）。没有这一项表示「未设置」，行为与今天相同。
    - 它是集群范围的事实，所有成员必须看到同一个值，按 [ADR 0120](0120-member-local-data-in-a-cluster.md) 的规则不放在成员本地：`server.yaml`、企业版的 `cluster.yaml` 都不是它的存放处（`cluster.yaml` 只是集群工具的输入）。
    - `// Ownership: platform.`（[ADR 0094](0094-tenant-as-ownership-scope.md) 决策 9）：它描述的是控制面本身，不属于任何租户。
-   - 保存的值用节点 `server_url` 的同一个函数规整（`internal/server/api/nodes_core.go` 的 `normalizeInstallServerURL`：`http` 或 `https`、有主机、可带反向代理的路径前缀、去掉末尾的 `/`）。与 agent 报告的拨号地址比较时，两边都经 `proto.NormalizeServerURL`（hub 保存 hello 的 `server_url` 时用的就是它）。
+   - 保存的值用节点 `server_url` 的同一个函数规整（`internal/server/provision/install_input.go` 的 `NormalizeInstallServerURL`：`http` 或 `https`、有主机、可带反向代理的路径前缀、去掉末尾的 `/`）。与 agent 报告的拨号地址比较时，两边都经 `proto.NormalizeServerURL`（hub 保存 hello 的 `server_url` 时用的就是它）。
    - 访问地址指向 agent 接入的那个监听功能（`serverconfig.FunctionAgent`）：它的主要用途是 agent 收敛。控制台与网关是否也用它，见决策 7。
    - 核对结果、持有者、钉扎集合、收敛进度都不入库：它们是此刻的观察，由 leader 在内存里维护（决策 3、8）。
    - 单机同样可以设置：放在反向代理或四层负载均衡后面的单机、换了地址的单机，同样需要 agent 收敛到新地址。
