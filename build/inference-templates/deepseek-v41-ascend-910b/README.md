@@ -7,7 +7,7 @@
 ## Target Model & Specs
 
 - Model: `deepseek-ai/deepseek-v4.1-flash-1214`
-- Spec: `w4a8-vllm-ascend-910b-dp8-dspark`
+- Specs: `w4a8-vllm-ascend-910b-tp8-dspark`, `w4a8-vllm-ascend-910b-dp8-dspark`
 
 The archive contains a single `sitecustomize.py` unpacked to
 `/opt/gpuworks/dsv41-ascend-910b` and prepended to `PYTHONPATH` in the spec's
@@ -21,11 +21,15 @@ lazy import hooks for `vllm-ascend v0.34.0rc1` on Atlas A2 (Ascend 910B):
    prefill steps (`num_tokens > 256`, `ep_world_size > 1`) from `ALLGATHER` to
    `ALLTOALL` while keeping decode steps on `ALLGATHER` (compatible with
    `multistream_overlap_shared_expert: true`).
-3. `GPUWORKS_ASCEND_A2_SYSV_SHM` (default `1`): falls back from POSIX
-   `/dev/shm` to SysV shared memory (`shmget(IPC_PRIVATE)` + `shmat` +
-   `madvise(MADV_HUGEPAGE)` + `shmctl(IPC_RMID)`) when `/dev/shm` is smaller
-   than 256 GiB, so `dp_shared_memory: true` works even in containers with
-   constrained `/dev/shm`.
+3. `GPUWORKS_ASCEND_A2_SYSV_SHM` (default `1`; set `force` to always use SysV
+   SHM): falls back from POSIX `/dev/shm` to 2 MiB-aligned SysV shared memory
+   (`shmget(IPC_PRIVATE)` + 2 MiB-aligned `shmat` + `madvise(MADV_HUGEPAGE)` +
+   `shmctl(IPC_RMID)`) whenever `/dev/shm` is smaller than 256 GiB **or** when a
+   4 KiB-page host mounts Docker `/dev/shm` without `huge=` while
+   `/sys/kernel/mm/transparent_hugepage/shmem_enabled` allows THP (`advise` /
+   `always` / `within_size`) on internal shmem. This keeps `dp_shared_memory: true`
+   backed by 2 MiB THP instead of 4 KiB pages that otherwise exhaust Ascend
+   device-side `devmm` page tables (`rc=207001`).
 
 ## Rebuild & Check
 

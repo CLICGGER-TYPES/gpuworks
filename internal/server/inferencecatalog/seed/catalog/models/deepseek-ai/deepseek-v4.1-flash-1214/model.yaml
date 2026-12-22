@@ -2126,16 +2126,138 @@ specs:
       endpoint: /v1/chat/completions
       mode: stream
 # Eight Ascend 910B (Atlas A2, 64 GiB HBM2e each, full HCCS interconnect)
-# running DP8 + TP1 + EP8 with DSpark speculative decoding (K=5), 1M context
-# (8.43M total KV cache tokens across 8 DP ranks), host-offloaded shared INT8
-# Engram tables (~189.4 GiB in host RAM), lm_head TP8 sharding, and the
-# reproducible dsv41-ascend-910b runtime hook asset (unlocks the A2 fused
-# Triton ENGRAM_ROTATED_GATE kernel, phase-aware ALLTOALL prefill / ALLGATHER
-# decode hybrid MoE with multistream_overlap_shared_expert, and automatic SysV
-# SHM fallback for containers with /dev/shm < 256 GiB). Verified on 8x 910B3:
-# 8,507.9 tok/s at C=256 (512 out), 4,034.5 tok/s at C=64 (dec_p50 77.8),
-# 5,555.0 tok/s Agent code-edit hot steady-state (B=64), 98/100 GSM8K-100,
-# and 100% NIAH recall from 4K to 285K tokens.
+# Ascend 910B (Atlas A2, 8 × 64 GiB HBM2e, full HCCS interconnect) recipes
+# using the published Ascend W4A8 ModelScope weights
+# (gpuworks/DeepSeek-V4.1-Flash-1214-w4a8-Ascend, 492.49 GiB total).
+#
+# 1. w4a8-vllm-ascend-910b-tp8-dspark (latency / single-stream & long prefill):
+#    TP8 + EP8 + DSpark (K=5), 1M context, host-offloaded INT8 Engram tables
+#    sharded across TP8 (~25.75 GiB per rank, ~206 GiB total host registration
+#    without dp_shared_memory). Verified on 8x 910B3: single-stream code
+#    109.5 tok/s, C=1 91.9 tok/s, Agent B=1/B=8/B=32 133.3/1,006/2,722 tok/s,
+#    C=64 2,848.9 tok/s (dec_p50 51.7), cold single prefill 32K/64K 7,513/7,331 tok/s.
+- name: w4a8-vllm-ascend-910b-tp8-dspark
+  display_name_zh_cn: 昇腾 910B · W4A8 · 8 卡 TP8 · 低延迟 · DSPARK · 1M
+  display_name_en: Ascend 910B · W4A8 · 8 cards TP8 · DSPARK · 1M
+  scenario: latency
+  engine: vllm
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1
+  - quay.io/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-w4a8-Ascend
+        revision: db4bc0fe208363a504b3bb7c4e3cd48ccdf54c7b
+  weight_bytes: 528805410396
+  # Backbone + DSpark shards total ~325.28 GB across 8 TP ranks (~40.66 GB /
+  # ~37.87 GiB per NPU); the ~189.42 GiB INT8 Engram tables live in host memory
+  # sharded 8 ways by TP (~25.75 GiB registered per rank, ~206 GiB total).
+  runtime_weight_bytes: 325280000000
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  assets:
+  - file: assets/dsv41-ascend-910b.tar.gz
+    sha256: 6d4eb4955843c362c45a440959b8e4871369c86f1c1466e3d4e810783a98516c
+    size_bytes: 5444
+    unpack_to: /opt/gpuworks/dsv41-ascend-910b
+  pre_start_script: |-
+    export PYTHONPATH="/opt/gpuworks/dsv41-ascend-910b${PYTHONPATH:+:$PYTHONPATH}"
+    if [ -f /usr/local/Ascend/cann-9.3.0/share/info/ascendnpu-ir/bin/set_env.sh ]; then
+      . /usr/local/Ascend/cann-9.3.0/share/info/ascendnpu-ir/bin/set_env.sh
+    fi
+    for jemalloc in /usr/local/Ascend/ascend-toolkit/latest/*/lib64/libjemalloc.so; do
+      if [ -f "$jemalloc" ]; then
+        export LD_PRELOAD="${jemalloc}${LD_PRELOAD:+:$LD_PRELOAD}"
+        break
+      fi
+    done
+  args:
+  - --trust-remote-code
+  - --quantization
+  - ascend
+  - --enable-expert-parallel
+  - --max-model-len
+  - '1048576'
+  - --max-num-batched-tokens
+  - '8192'
+  - --max-num-seqs
+  - '64'
+  - --gpu-memory-utilization
+  - '0.94'
+  - --enable-prefix-caching
+  - --enable-prompt-tokens-details
+  - --block-size
+  - '128'
+  - --async-scheduling
+  - --swa-bounded-replay
+  - --safetensors-load-strategy
+  - lazy
+  - --tokenizer-mode
+  - deepseek_v41
+  - --reasoning-parser
+  - deepseek_v41
+  - --tool-call-parser
+  - deepseek_v41
+  - --enable-auto-tool-choice
+  - --speculative-config
+  - '{"method":"dspark","num_speculative_tokens":5}'
+  - --compilation-config
+  - '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
+  - --engram-config
+  - '{"cpu_offload":true,"use_thp":true}'
+  - --additional-config
+  - '{"ascend_compilation_config":{"enable_npugraph_ex":true,"enable_static_kernel":false},"enable_cpu_binding":true,"enable_fused_mc2":2,"enable_flashcomm1":true,"multistream_engram_overlap":true}'
+  env:
+    VLLM_USE_FASTOKENS: '1'
+    VLLM_ENGINE_READY_TIMEOUT_S: '36000'
+    HCCL_BUFFSIZE: '1024'
+    HCCL_CONNECT_TIMEOUT: '1200'
+    HCCL_EXEC_TIMEOUT: '3600'
+    HCCL_OP_EXPANSION_MODE: AIV
+    HCCL_INTRA_ROCE_ENABLE: '1'
+    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+    OMP_NUM_THREADS: '1'
+    TASK_QUEUE_ENABLE: '1'
+  placement:
+    language: starlark
+    resolver: |
+      # Each Ascend 910B holds 1/8 of the W4A8 backbone + DSpark weights while
+      # the ~189.42 GiB INT8 Engram tables are sharded across TP8 in host RAM
+      # (~25.75 GiB pinned per rank, ~206 GiB total; compatible with 512 GiB /
+      # 1 TiB host memory). Reserve 58,982 MiB (57.6 GiB) per card for weights,
+      # FULL_DECODE_ONLY ACL graphs, HCCL buffers, and 1M KV cache.
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 8:
+              return reject("this recipe requires exactly 8 Ascend 910B devices on one node")
+          if gpu.min_memory_gib < 60:
+              return reject("each NPU requires at least 64 GiB HBM")
+          return accept(gpu_memory_mib_per_device=58982,
+                        variables={"TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# 2. w4a8-vllm-ascend-910b-dp8-dspark (balanced / high concurrency):
+#    DP8 + TP1 + EP8 with DSpark speculative decoding (K=5), 1M context
+#    (8.43M total KV cache tokens across 8 DP ranks), host-offloaded shared INT8
+#    Engram tables (~189.4 GiB in host RAM), lm_head TP8 sharding, and the
+#    reproducible dsv41-ascend-910b runtime hook asset (unlocks the A2 fused
+#    Triton ENGRAM_ROTATED_GATE kernel, phase-aware ALLTOALL prefill / ALLGATHER
+#    decode hybrid MoE with multistream_overlap_shared_expert, and automatic
+#    2 MiB-aligned SysV SHM fallback whenever /dev/shm is below 256 GiB or on
+#    4 KiB-page hosts whose Docker /dev/shm lacks huge= while shmem_enabled
+#    allows THP on internal shmem, preventing device-side devmm page-table OOM
+#    rc=207001). Verified on 8x 910B3: 8,507.9 tok/s at C=256 (512 out),
+#    4,034.5 tok/s at C=64 (dec_p50 77.8), 5,555.0 tok/s Agent code-edit hot
+#    steady-state (B=64), 98/100 GSM8K-100, and 100% NIAH recall 4K–285K.
 - name: w4a8-vllm-ascend-910b-dp8-dspark
   display_name_zh_cn: 昇腾 910B · W4A8 · 8 卡 · Engram 卸载 · DSPARK · 1M 上下文
   display_name_en: Ascend 910B · W4A8 · 8 cards · Engram offload · DSPARK · 1M context
@@ -2163,8 +2285,8 @@ specs:
   start_timeout_sec: 3600
   assets:
   - file: assets/dsv41-ascend-910b.tar.gz
-    sha256: da1dcd1727d897ae02425635fb1208fd9b31f0c0e82d719b7e28fc0af15e1b94
-    size_bytes: 4100
+    sha256: 6d4eb4955843c362c45a440959b8e4871369c86f1c1466e3d4e810783a98516c
+    size_bytes: 5444
     unpack_to: /opt/gpuworks/dsv41-ascend-910b
   pre_start_script: |-
     export PYTHONPATH="/opt/gpuworks/dsv41-ascend-910b${PYTHONPATH:+:$PYTHONPATH}"
