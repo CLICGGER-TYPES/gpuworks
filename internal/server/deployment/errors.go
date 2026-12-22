@@ -14,8 +14,9 @@ import (
 
 // Kind is what a use case's refusal is to its caller: the request is wrong,
 // the cluster's present state refuses it, what it acts on does not exist, a
-// limit on the whole server refuses it, or the server failed. The API maps it
-// onto an HTTP status; other callers read the ProductError inside.
+// limit on the whole server refuses it, a site outside the server gave no
+// usable answer, or the server failed. The API maps it onto an HTTP status;
+// other callers read the ProductError inside.
 //
 // Create and evaluate never answer KindNotFound: a model or node the request
 // names that does not exist is a wrong request. planning.ScaleErrorKind is the
@@ -31,12 +32,17 @@ const (
 	// KindConflict: the cluster cannot take the request as it stands now
 	// (a stale evaluation, a node gone, a storage that refuses writes).
 	KindConflict
-	// KindNotFound: the deployment, the part of it or the storage the request
-	// acts on does not exist for the caller.
+	// KindNotFound: the deployment, the part of it, the storage or the model
+	// the request acts on does not exist for the caller, or a model's own
+	// site says it has no such repository or revision.
 	KindNotFound
-	// KindForbidden: a limit on the whole server refuses the request; the
-	// caller passed the limit's refusal in.
+	// KindForbidden: a limit on the whole server refuses the request (the
+	// caller passed the limit's refusal in), or a model's own site refuses
+	// the server access to its repository.
 	KindForbidden
+	// KindUpstream: a site outside the server that the request needs read gave
+	// no usable answer, or the server may read it at no address.
+	KindUpstream
 )
 
 // kindError is an error with the Kind its caller should read it as.
