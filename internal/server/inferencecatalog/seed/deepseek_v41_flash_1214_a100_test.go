@@ -22,8 +22,8 @@ func TestDeepSeekV41Flash1214A100KeepsTheMeasuredRecipes(t *testing.T) {
 			name: "fp4-vllm-nvidia-a100-tp8-dspark", tp: 8,
 			args: [][2]string{
 				{"--engram-config", `{"cpu_offload":true}`},
-				{"--speculative-config", `{"method":"dspark","num_speculative_tokens":5,"num_speculative_tokens_per_batch_size":[[1,4,5],[5,64,3]]}`},
-				{"--max-num-seqs", "64"},
+				{"--speculative-config", `{"method":"dspark","num_speculative_tokens":5,"num_speculative_tokens_per_batch_size":[[1,4,5],[5,64,3],[65,128,2],[129,256,1]]}`},
+				{"--max-num-seqs", "256"},
 				{"--max-num-batched-tokens", "16384"},
 			},
 			absent: []string{"--data-parallel-size", "--enable-expert-parallel"},

@@ -380,9 +380,9 @@ specs:
   - --engram-config
   - '{"cpu_offload":true}'
   - --speculative-config
-  - '{"method":"dspark","num_speculative_tokens":5,"num_speculative_tokens_per_batch_size":[[1,4,5],[5,64,3]]}'
+  - '{"method":"dspark","num_speculative_tokens":5,"num_speculative_tokens_per_batch_size":[[1,4,5],[5,64,3],[65,128,2],[129,256,1]]}'
   - --max-num-seqs
-  - '64'
+  - '256'
   - --max-num-batched-tokens
   - '16384'
   - --tokenizer-mode
@@ -399,8 +399,9 @@ specs:
     resolver: |
       # Tensor parallel over eight NVLink-connected SXM4 GPUs, Engram tables in
       # host memory: 43.6 GiB of weights per GPU. The draft width follows the
-      # batch, five tokens up to 4 running requests and three above. Leave
-      # vLLM's custom all-reduce on: the A100 two-shot all-reduce needs it.
+      # batch, from five tokens at up to 4 running requests to one above 128.
+      # 512 sequences do not fit: verification buffers leave no room for KV.
+      # Leave vLLM's custom all-reduce on: the A100 two-shot all-reduce needs it.
       def resolve(gpu):
           if gpu.count != 8:
               return reject("this recipe requires exactly 8 GPUs per node")

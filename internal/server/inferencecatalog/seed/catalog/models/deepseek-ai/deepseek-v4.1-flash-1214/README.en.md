@@ -13,6 +13,8 @@ The weights are the original mixed FP8/FP4 checkpoint, 48 shards, 510.3 GB. The 
 | `fp4-vllm-nvidia-h200-tp4-engram-host` | H200 / H20 (141 GB) × 4 | vLLM 0.34: TP4, Engram tables in host memory, 1M context; about 79 GiB of weights per GPU. An 8-GPU machine can run two replicas |
 | `fp4-vllm-nvidia-h200-dp8-ep` | H100 / H800 / H200 / H20 × 8 | vLLM 0.34, **throughput**: DP8 + EP8 (data-parallel attention with a KV cache per GPU, experts sharded by expert parallelism); the two Engram tables (188.8 GiB) are kept once in `/dev/shm` and shared by the eight replicas (`shm_bytes` 224 GiB); about 46 GiB of weights per GPU, up to 128 concurrent sequences per GPU. On H200 the eight GPUs hold about 260 million tokens of KV |
 | `fp4-vllm-nvidia-h200-tp8-dspark` | H200 / H20 (141 GB) × 8 | vLLM 0.34, **low latency**: TP8, Engram tables on the GPUs, DSpark speculative decoding (`--speculative-config {"method":"dspark"}`), about 72 GiB of weights per GPU; fastest single stream, use the DP8 recipe above 64 concurrent requests |
+| `fp4-vllm-nvidia-a100-tp8-dspark` | A100 / A800 80 GB × 8 | vLLM 0.35 (`cuda13.2-vllm0.35.0-r1`), **low latency**: TP8, Engram tables in host memory, DSpark speculative decoding whose draft width falls from 5 to 1 as concurrency grows; about 44 GiB of weights per GPU, up to 256 concurrent sequences. Use it up to 256 concurrent requests |
+| `fp4-vllm-nvidia-a100-dp8-ep` | A100 / A800 80 GB × 8 | vLLM 0.35, **throughput**: DP8 + EP8, one copy of the Engram tables in `/dev/shm` (`shm_bytes` 224 GiB), about 58 GiB of weights per GPU, memory share 0.95, about 76.7 million tokens of KV over the eight GPUs; for more than 256 concurrent requests where time to first token matters less |
 | `fp4-sglang-nvidia-rtx-pro-6000-tp4-engram-host` | RTX PRO 6000 Blackwell (96 GB) × 4 | SGLang 1.0 nightly (`nightly-dev-20261214-42783e2d`, image `gpuworks/gpuworks-runner:cuda13.4-sglang1.0.0.dsv41.1214.20261214-r1`): EP4, Engram tables in host memory (`--engram-config {"placement":"cpu"}`), 128K context, up to 64 concurrent requests |
 | `fp4-flare-nvidia-rtx-pro-6000-tp4` | RTX PRO 6000 Blackwell (96 GB) × 4, one node | NVIDIA Hyperflare 0.7.5 (`cuda13.2-flare0.7.5-r1`) + Local Inference Lab's signed 1214 `gb202` runtime core: TP4, 64 request slots, DSpark speculative decoding (up to 7 draft tokens), 1M context, text and images; Engram tables in host memory (the server uses about 260 GiB). About 747 tok/s for one coding request, 4,300 tok/s at 64, and 45,000 tok/s cold prefill; speed depends on GPU-to-GPU communication, see below |
 | `vq-ds4-nvidia-gb10-single` | DGX Spark (GB10, 128 GB unified memory) × 1 | ds4-dfm-rs (`b9a630f0`, image `gpuworks/ds4-dfm-rs-dsv41:b9a630f0-r1`) with Baekpica's 1214 VQ GGUF: VQ-coded routed experts, Q4_K elsewhere, native MTP head, 113.6 GB resident; Engram tables read from NVMe; vision tower included for image input. Serves one sequence at a time. About 317.6 GB of weights from Hugging Face or ModelScope (`gpuworks/DeepSeek-V4.1-Flash-1214-VQ-GGUF`) |
@@ -91,6 +93,37 @@ Vast 8 × H200 SXM (all-to-all NVSwitch, 2 × Xeon Platinum 8568Y+, 2 TB memory)
 - DSpark is faster up to 64 concurrent requests; from 256 the draft verification costs compute (DP8 + DSpark reaches only 11,155 at 512).
 - The MoE kernel stays at the default (humming): `--moe-backend marlin` is about 25% slower, the triton kernel does not support this model's activation, and `--all2all-backend deepep_low_latency` overflows its buffer at startup.
 - The 8-GPU recipes need Docker nodes: on docker-less udocker nodes a single PRoot tracer handles the system calls of all eight ranks and startup takes well over an hour; `embedding_across_dp` also passes file descriptors between processes, which does not work under PRoot.
+
+## Measurements: 8 × A100 (2026-12-22)
+
+8 × A100-SXM4-80GB (all-to-all NVLink, 2 × EPYC 7532, 1.9 TB memory), running vLLM 0.35.0 directly, with the same load tool and workloads as the H200 section above and three times the concurrency in requests per point. The 1K/1K figures are medians of three passes for the low-latency recipe and two for the throughput recipe; the rest are single passes. A800 has not been measured.
+
+**1K input / 1K output: output throughput (tok/s)**
+
+| Recipe | 1 | 16 | 64 | 128 | 256 | 512 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fp4-vllm-nvidia-a100-tp8-dspark` | **232** | **1,339** | **2,273** | **3,199** | 4,250 | — |
+| `fp4-vllm-nvidia-a100-dp8-ep` | — | 763 | 2,148 | — | **4,440** | **6,157** (TPOT 73.6 ms) |
+| H200 TP8 DSpark (reference) | 318 | 1,628 | 3,039 | — | 3,258 | — |
+| H200 DP8 EP (reference) | — | 1,233 | 3,939 | — | 9,926 | 15,891 |
+
+**Time to first token, P50 (1K / 1K)**: low latency 125 ms at 1, 268 ms at 64, 747 ms at 256; throughput 2.0 s at 64, 3.7 s at 256, 4.0 s at 512.
+
+**8K input / 1K output: output / total throughput (tok/s)**
+
+| Recipe | 16 | 64 | 256 |
+| --- | ---: | ---: | ---: |
+| `fp4-vllm-nvidia-a100-tp8-dspark` | 1,058 / 9,750 | 1,422 / 13,099 | — |
+| `fp4-vllm-nvidia-a100-dp8-ep` | 624 / 5,747 | 1,470 / 13,548 | 2,304 / 21,218 |
+| H200 DP8 EP (reference) | 1,110 / 10,224 | 3,256 / 29,999 | 6,615 / 60,940 |
+
+- Low-latency long input, single stream: first token in 1.42 s at 32K, 5.58 s at 128K, 8.81 s at 200K, about 1.8 times the H200 figures. OASST conversations: 282 tok/s/user at 1, 1,434 tok/s at 16.
+- Single-stream speed follows draft acceptance: 183–233 tok/s over three passes, at the same step rate.
+- The draft width follows concurrency: `[[1,4,5],[5,64,3],[65,128,2],[129,256,1]]`. A fixed 5 is about 10% slower at 64, a fixed 3 about 9% slower at 1. Drafting nothing above 128 gains only 4% throughput at 256 and moves the first token from 0.75 s to 2.0 s.
+- Do not add `--disable-custom-all-reduce`: the A100 two-shot all-reduce kernels need it on. With a fixed width of 3, turning it off and compiling graphs for decode only took a single stream from 267 to 183 tok/s.
+- A100 supports neither `--moe-backend humming` (it needs FP8 activations) nor DSpark adaptive verification; both fail at startup. Adding `--enable-expert-parallel` to TP8 is 8–13% slower.
+- Engram tables on the GPUs take 67 GiB of weights per GPU and leave too little KV for a 1M context. A limit of 512 sequences in the low-latency recipe also starves KV, through the draft-verification buffers.
+- Accuracy: all 1,319 GSM8K questions, 96.5% on the low-latency recipe and 96.6% on the throughput recipe.
 
 ## Features
 
