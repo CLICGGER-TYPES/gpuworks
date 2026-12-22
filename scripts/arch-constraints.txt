@@ -73,7 +73,7 @@ api_opaque_response_fields	46	max
 api_deps_fields	64	max
 api_deployment_store_calls	38	max
 api_goroutines	5	max
-api_handwritten_json_decoders	4	max
+api_handwritten_json_decoders	3	max
 api_raw_request_body_reads	18	max
 api_route_session_violations	0	max
 api_routes_unclassified	0	max
