@@ -20,13 +20,13 @@ const original = { ...api };
 afterEach(() => { cleanup(); Object.assign(api, original); });
 after(() => dom.window.close());
 
-function mount(values: Record<string, unknown>, result: Record<string, unknown> | null = null) {
+function mount(values: Record<string, unknown>, result: Record<string, unknown> | null = null, evaluating = false) {
   installFleet(api as unknown as Record<string, unknown>, [{ uuid: "n1", name: "node-1", state: "online", gpu_count: 2, management_address: "10.0.0.1:9443" }]);
   let instance: import("antd").FormInstance;
   function Host() {
     [instance] = Form.useForm();
     return <Form form={instance} initialValues={{ node_selection_mode: "auto", ...values }}>
-      <Resource profile={profile} result={result as never} />
+      <Resource profile={profile} result={result as never} evaluating={evaluating} />
     </Form>;
   }
   render(<I18nextProvider i18n={i18n}><Host /></I18nextProvider>);
@@ -64,4 +64,25 @@ test("switching the group to manual brings back the node list and the leader add
 test("a single node has no group placement", () => {
   mount({ nnodes: 1 });
   assert.equal(screen.queryByText(r.groupPlacement), null);
+});
+
+test("the expert preview renders a pending evaluation without guessing that TP is required", () => {
+  mount({ nnodes: 2 }, null, true);
+  screen.getByText(locale.deploy.workbench.node.evaluating);
+  const tp = screen.getByLabelText(r.tensorParallel);
+  assert.equal(tp.hasAttribute("aria-required"), false);
+  assert.equal(screen.queryAllByText(locale.deploy.workbench.node.autoGroupNoPreview).length, 0);
+});
+
+test("the expert preview shows the server's missing TP and no group preflight", () => {
+  mount({ nnodes: 2 }, {
+    ok: false, auto_placed: true,
+    errors: [{ field: "placement_mode", code: "AUTO_PLACEMENT_TP_REQUIRED" }],
+  });
+  screen.getByText(locale.deploy.workbench.node.autoGroupRequiresTP);
+  assert.equal(screen.queryAllByText(locale.deploy.workbench.node.autoGroupNoPreview).length, 0);
+  assert.equal(screen.queryAllByText(r.preflightFailed).length, 0);
+  const tp = screen.getByLabelText(r.tensorParallel);
+  assert.equal(tp.getAttribute("aria-required"), "true");
+  assert.equal(tp.getAttribute("placeholder"), locale.deploy.workbench.parallel.enterTP);
 });

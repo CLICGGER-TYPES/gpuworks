@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/priority"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
@@ -85,7 +86,7 @@ func TestCandidatesCarryTheirRunSlots(t *testing.T) {
 	want := map[string]int{"seq": 64, "run": 32, "bare": 0}
 	// From the route snapshot.
 	for name, slots := range want {
-		deps, ok := rig.p.routes.snapshot(store.DefaultTenantID, name)
+		deps, ok := rig.p.routes.snapshot(plane.DefaultTenantID, name)
 		if !ok || len(deps) != 1 || len(deps[0].candidates) != 1 {
 			t.Fatalf("%s is not routed with one candidate: %v", name, deps)
 		}
@@ -99,7 +100,7 @@ func TestCandidatesCarryTheirRunSlots(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tgt, rejection, _ := rig.p.selectDeploymentInstances(dep, name, "", admission{})
+		tgt, rejection, _ := rig.p.selectDeploymentInstances(testPlaneDeployment(dep), name, "", admission{})
 		if rejection != nil {
 			t.Fatalf("%s refused: %+v", name, rejection)
 		}

@@ -39,6 +39,8 @@ specification count, and one node's rejection reason: the first node whose cards
 only when no node's cards meet the requirement is it the first node, refused because its cards do not, wherever the nodes whose cards do not meet it come in the list. Deployments that cannot fit only *right now* because GPUs are occupied, GPUs are temporarily unhealthy, disks are temporarily full, or nodes are offline are created normally and wait.
 If 1,000 nodes have only three specifications, only three trials are needed. Scaling up does not perform a separate check: the deployment shape and candidate pool were already validated at creation.
 
+Multi-node and PD deployments already name the node of every rank. Creation reads only those nodes and runs the same unloaded trial for each rank. If any rank cannot fit, it returns 400 `DEPLOYMENT_RANK_NEVER_FITS` with the node, rank and reason, plus the role for PD. Otherwise the group could never start in full while the roles that did start kept holding their GPUs. Here too, a deployment that cannot fit only right now is created and waits.
+
 **Manually selected whole GPUs.** Only single-replica deployments currently allow startup above the estimated memory budget. When an operator selects every dedicated GPU needed for a candidate group, the only response to a startup estimate above budget is a `PLANNING_MANUAL_GPU_STARTUP` warning. **There is no upper limit, even when the estimate exceeds physical device memory.** The engine can keep weights in host memory in ways the server cannot estimate accurately. The operator decides whether to proceed. The engine may still run out of memory at startup. Evaluation and creation report the per-device estimate and the lowest admission budget in the group. The controller records one event per instance admitted this way. Restarts preserve the selection and launch arguments.
 
 Single-node and ordinary multi-node deployments use `placement.gpus`, with the same indexes on each node. PD deployments specify `gpus` separately for each role's units and their followers. Warnings identify the node and zero-based rank for distributed and PD launches and the role for PD. With explicit degrees, ordinary deployments need TP × PP × DP ÷ node count GPUs per node. PD uses each role's TP × PP divided by the number of nodes in the unit. EP adds no extra multiplier. SGLang DP attention partitions the TP group. When TP is unset, the scheduler checks the size of each candidate group it tries. Extra cards selected on one node form a pool. Subsets chosen by the scheduler must fit the budget. Selecting only a node or echoing `gpu_indexes` also keeps the estimate check in force.
@@ -207,7 +209,7 @@ avoids duplicating tp/nodes in the catalog, where they could conflict with the a
 
 <!-- translation-source-sha256: bd38c0f0c20dc335237c3a9c317b65d7ba4e00f2131c6aae6b62379834184cd3 # Scheduling and GPU Memory Estimation -->
 
-<!-- translation-source-sha256: fe0af3e214f14c2a228732727b523de2f504e93287867415edee0276600867f3 ## Node Placement for Single-Node Replicas -->
+<!-- translation-source-sha256: 3dcb7eefef0876aa6a955fc4f23864e7f7c504702a4c5d459bddd9e9c33f5d6a ## Node Placement for Single-Node Replicas -->
 
 <!-- translation-localized-code-block: 02b5119f0236da3c89904ff851966758f1db088ae44f4688419b8bca88f2b37a a923ff9fe97705574232a3f73b9b7448af6b8adb6203e3cf258b25527b88f4f0 -->
 

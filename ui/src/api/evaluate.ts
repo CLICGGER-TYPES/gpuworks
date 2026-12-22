@@ -7,6 +7,10 @@ import type { ProductWarning, ScheduleExplain, ScheduleMessageLike, SchedulePlan
 import type { Breakdown, RuntimeMount } from "./instances";
 
 export interface EvaluateBreakdown extends Breakdown {
+  // The parallelism the estimate is for; tensor_parallel is the number of
+  // weight shards, tp × pp.
+  tp?: number;
+  pp?: number;
   hide_fit_summary?: boolean;
 }
 

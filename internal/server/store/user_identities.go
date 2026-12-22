@@ -8,13 +8,15 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/server/auth"
 )
 
 // Errors of the account and external-identity operations (ADR 0085).
 var (
 	// ErrUserDisabled: the account is disabled; sign-in, platform tokens and
 	// inference API keys of this user are refused (USER_DISABLED).
-	ErrUserDisabled = errors.New("user is disabled")
+	ErrUserDisabled = auth.ErrUserDisabled
 	// ErrLastLocalAdmin: disabling or locking this account would leave no
 	// local administrator who can sign in (enabled and not locked), the
 	// floor of ADR 0071 decision 11 as ADR 0100 decision 4 counts it.

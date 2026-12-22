@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
 )
 
@@ -17,16 +17,16 @@ import (
 // deployment stored before the dictionary described it.
 func TestCacheReportOmitsZero(t *testing.T) {
 	for _, tc := range []struct {
-		dep  store.Deployment
+		dep  plane.Deployment
 		want bool
 	}{
-		{store.Deployment{Engine: "sglang", QuickParams: `{"enable_cache_report":true}`}, true},
-		{store.Deployment{Engine: "SGLang ", QuickParams: `{"enable_cache_report":true,"dtype":"auto"}`}, true},
-		{store.Deployment{Engine: "sglang", QuickParams: `{"enable_cache_report":false}`, ExtraArgs: "--enable-cache-report"}, false},
-		{store.Deployment{Engine: "sglang", ExtraArgs: "--enable-cache-report --log-level info"}, true},
-		{store.Deployment{Engine: "sglang", QuickParams: `{}`}, false},
-		{store.Deployment{Engine: "vllm", QuickParams: `{"enable_cache_report":true}`}, false},
-		{store.Deployment{Engine: "callable", ExtraArgs: "--enable-cache-report"}, false},
+		{plane.Deployment{Engine: "sglang", QuickParams: `{"enable_cache_report":true}`}, true},
+		{plane.Deployment{Engine: "SGLang ", QuickParams: `{"enable_cache_report":true,"dtype":"auto"}`}, true},
+		{plane.Deployment{Engine: "sglang", QuickParams: `{"enable_cache_report":false}`, ExtraArgs: "--enable-cache-report"}, false},
+		{plane.Deployment{Engine: "sglang", ExtraArgs: "--enable-cache-report --log-level info"}, true},
+		{plane.Deployment{Engine: "sglang", QuickParams: `{}`}, false},
+		{plane.Deployment{Engine: "vllm", QuickParams: `{"enable_cache_report":true}`}, false},
+		{plane.Deployment{Engine: "callable", ExtraArgs: "--enable-cache-report"}, false},
 	} {
 		if got := cacheReportOmitsZero(&tc.dep); got != tc.want {
 			t.Errorf("%+v: got %v, want %v", tc.dep, got, tc.want)

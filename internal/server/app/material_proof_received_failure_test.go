@@ -63,10 +63,10 @@ func TestCandidateReceivedFailurePreservesVerifierResult(t *testing.T) {
 			}
 			for _, data := range [][]byte{override, raw} {
 				sum := materialTestDigest(data)
-				if _, err := receiver.receive(t.Context(), sum, bytes.NewReader(data)); err != nil {
+				if _, err := receiver.Receive(t.Context(), sum, bytes.NewReader(data)); err != nil {
 					t.Fatal(err)
 				}
-				if err := st.RecordLocalMaterialReplicaReference(t.Context(), sum, receiver.memberID, filepath.Join(replicaRoot, sum[:2], sum)); err != nil {
+				if err := st.RecordLocalMaterialReplicaReference(t.Context(), sum, receiver.MemberID(), filepath.Join(replicaRoot, sum[:2], sum)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -95,7 +95,7 @@ func TestCandidateReceivedFailurePreservesVerifierResult(t *testing.T) {
 			if !reflect.DeepEqual(got, want) || (gotErr == nil) != (wantErr == nil) || (gotErr != nil && gotErr.Error() != wantErr.Error()) {
 				t.Fatalf("verifier result changed: got=%+v/%v want=%+v/%v", got, gotErr, want, wantErr)
 			}
-			metrics := recorder.snapshot()
+			metrics := recorder.Snapshot()
 			stage, class := "received_manifest", "other"
 			if name == "success" {
 				stage, class = "", ""
@@ -114,11 +114,11 @@ func TestCandidateReceivedFailurePreservesVerifierResult(t *testing.T) {
 			if gotErr != nil {
 				// A later failure must retain the first verifier failure.
 				recordCandidateProofFailure(context.WithValue(t.Context(), candidateProofMetricsKey{}, recorder), proofStageInstalledPaths, errors.New("a later installed-path failure"))
-				if after := recorder.snapshot(); after.FailureStage != stage || after.FailureClass != class {
+				if after := recorder.Snapshot(); after.FailureStage != stage || after.FailureClass != class {
 					t.Fatalf("later failure replaced first: %+v", after)
 				}
 			}
-			encoded, err := json.Marshal(recorder.snapshot())
+			encoded, err := json.Marshal(recorder.Snapshot())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -138,14 +138,14 @@ func TestCandidateProofFailureRecorderIgnoresNilAndAbsentRecorder(t *testing.T) 
 	recorder := &candidateProofRecorder{}
 	ctx := context.WithValue(t.Context(), candidateProofMetricsKey{}, recorder)
 	recordCandidateProofFailure(ctx, "received_manifest", nil)
-	if got := recorder.snapshot(); got != (CandidateProofMetrics{}) {
+	if got := recorder.Snapshot(); got != (CandidateProofMetrics{}) {
 		t.Fatalf("nil failure changed metrics: %+v", got)
 	}
 	recordCandidateProofFailure(ctx, "received_manifest", context.Canceled)
-	before := recorder.snapshot()
+	before := recorder.Snapshot()
 	recordCandidateProofFailure(ctx, "remote_quorum", nil)
 	recordCandidateProofFailure(ctx, "remote_quorum", context.DeadlineExceeded)
-	if got := recorder.snapshot(); got != before || got.FailureStage != "received_manifest" || got.FailureClass != "canceled" {
+	if got := recorder.Snapshot(); got != before || got.FailureStage != "received_manifest" || got.FailureClass != "canceled" {
 		t.Fatalf("first failure changed: %+v", got)
 	}
 }

@@ -180,3 +180,18 @@ test("a template's per-device budget replaces the weight and reserve segments", 
   assert.ok(screen.getByText("KV pool (estimated) 4.0 GiB"));
   assert.equal(screen.queryByText(/^(Weights|Engine Reserve|Multimodal Encoder) /), null);
 });
+
+test("the parallelism badge states the degrees, not the number of weight shards", () => {
+  const sharded = { ...(breakdown as Record<string, unknown>), weight_bytes: 8 * GIB, tensor_parallel: 4 };
+  renderBreakdown({ ...sharded, tp: 2, pp: 2 });
+  assert.ok(screen.getByText("TP 2 × PP 2"));
+  assert.equal(screen.queryByText(/tp=4|TP 4/), null);
+  assert.ok(screen.getByText("Weights 2.0 GiB"), "the weights are still split over TP × PP shards");
+  cleanup();
+  renderBreakdown({ ...sharded, tp: 4, pp: 1 });
+  assert.ok(screen.getByText("TP 4"));
+  cleanup();
+  // An instance's schedule record has only the shard count, which is no TP.
+  renderBreakdown({ ...sharded, source: "measured" }, measured);
+  assert.equal(screen.queryByText(/^TP /), null);
+});

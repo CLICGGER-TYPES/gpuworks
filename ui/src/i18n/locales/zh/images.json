@@ -129,6 +129,7 @@
       "engineVersion": "引擎版本",
       "frameworkVersion": "框架版本",
       "labels": "标签",
+      "downloadBytes": "仓库下载量",
       "arch": "架构",
       "distributed": "已分发",
       "status": "状态",

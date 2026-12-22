@@ -5,10 +5,11 @@ package app
 import (
 	"context"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"time"
 )
 
-func (a *App) currentClosedMaterialEligibility() *materialEligibility {
+func (a *App) currentClosedMaterialEligibility() *materials.Eligibility {
 	a.materialEligibilityMu.Lock()
 	defer a.materialEligibilityMu.Unlock()
 	return a.materialEligibility

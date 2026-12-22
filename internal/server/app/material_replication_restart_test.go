@@ -38,7 +38,7 @@ func TestMaterialRestartInstalledProofRestoresOnlyScheduling(t *testing.T) {
 	if full || probe || materialInstallationDue(now, now, time.Minute, true) {
 		t.Fatal("restored observations unnecessarily scheduled first transfer")
 	}
-	if gate.Eligible() || !gate.deadline.IsZero() {
+	if gate.Eligible() || !gate.Deadline().IsZero() {
 		t.Fatal("planning observation opened business eligibility")
 	}
 	var after store.MaterialManifestRecord
@@ -66,7 +66,7 @@ func TestMaterialRestartIncompleteOrChangedStateRequiresOriginalFullRun(t *testi
 					t.Fatal(err)
 				}
 				digest := materialTestDigest(body)
-				return filepath.Join(receiver.root, digest[:2], digest)
+				return filepath.Join(receiver.Root(), digest[:2], digest)
 			}
 			own, err := newMaterialReceiver(filepath.Join(f.root, "material-replicas"), 11)
 			if err != nil {
@@ -105,9 +105,9 @@ func TestMaterialRestartIncompleteOrChangedStateRequiresOriginalFullRun(t *testi
 			case "peer-missing":
 				remove(canonical(f.receivers[0], "dl/tiny-agent"))
 			case "peer-consumer":
-				remove(filepath.Join(filepath.Dir(f.receivers[0].root), "dl/tiny-agent"))
+				remove(filepath.Join(filepath.Dir(f.receivers[0].Root()), "dl/tiny-agent"))
 			case "peer-index":
-				deleteIndex(f.receivers[0].memberID)
+				deleteIndex(f.receivers[0].MemberID())
 			case "phase":
 				state, err := f.st.ReadMaintenancePhase(t.Context())
 				if err != nil {

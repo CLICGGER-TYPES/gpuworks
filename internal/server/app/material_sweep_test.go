@@ -158,14 +158,14 @@ func TestMaterialSweepKeepsAFileARowNamesAfterTheDecision(t *testing.T) {
 		t.Fatal(err)
 	}
 	var c materialCompletion
-	if removed, err := c.sweepMaterials(ctx, f.st, f.root, stale, time.Now(), nil); err != nil || len(removed) != 0 {
+	if removed, err := c.SweepMaterials(ctx, f.st.MaterialRepo(), f.root, stale, time.Now(), nil); err != nil || len(removed) != 0 {
 		t.Fatalf("the first sighting: removed %v err %v, want nothing", removed, err)
 	}
 	row := store.Image{ImageRef: "sweep:after-decision", OfflineBlobPath: name + ".tar", OfflineBlobSHA256: name, OfflineBlobBytes: int64(len(body))}
 	if err := f.st.DB().Create(&row).Error; err != nil {
 		t.Fatal(err)
 	}
-	removed, err := c.sweepMaterials(ctx, f.st, f.root, stale, time.Now(), nil)
+	removed, err := c.SweepMaterials(ctx, f.st.MaterialRepo(), f.root, stale, time.Now(), nil)
 	if err != nil || len(removed) != 1 || removed[0] != "images/"+filepath.Base(twin) {
 		t.Fatalf("a sweep after the row committed: removed %v err %v, want only the twin no row names", removed, err)
 	}

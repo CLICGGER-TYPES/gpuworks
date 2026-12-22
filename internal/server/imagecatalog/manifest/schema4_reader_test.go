@@ -114,8 +114,16 @@ func TestPublishedProjectionsVerifyOnASchema4Server(t *testing.T) {
 		t.Fatal(err)
 	}
 	projected := readAsSchema4Server(t, v4)
-	if projected.SchemaVersion != 4 || projected.CatalogVersion != current.CatalogVersion+"-schema4" {
-		t.Fatalf("v4 projection = schema %d version %q", projected.SchemaVersion, projected.CatalogVersion)
+	view := projected // readAsSchema4Server already cleared the wire checksum.
+	view.CatalogVersion = ""
+	visible, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	versionHash := sha256.Sum256(visible)
+	wantVersion := "schema4." + hex.EncodeToString(versionHash[:])
+	if projected.SchemaVersion != 4 || projected.CatalogVersion != wantVersion {
+		t.Fatalf("v4 projection = schema %d version %q, want 4 and %q", projected.SchemaVersion, projected.CatalogVersion, wantVersion)
 	}
 	if strings.Contains(string(v4), "kv_offload") {
 		t.Fatal("the schema 4 projection carries kv_offload")

@@ -251,7 +251,7 @@ func TestANodeGoneLongerThanTheWaitIsStillRefusedAsOffline(t *testing.T) {
 func TestRowsReadForTheRequestAlsoRouteToAReconnectingNode(t *testing.T) {
 	hub := &reconnectingHub{budget: 5 * time.Second, online: map[string]bool{}, reconnecting: map[string]bool{"solo": true}, registered: make(chan struct{})}
 	p, _, dep := reconnectFixtureStore(t, hub, "solo")
-	tgt, rejection, _ := p.selectDeploymentInstances(dep, "reconnect", "", admission{})
+	tgt, rejection, _ := p.selectDeploymentInstances(testPlaneDeployment(dep), "reconnect", "", admission{})
 	if rejection != nil {
 		t.Fatalf("refused %d %q, want the reconnecting node as the target", rejection.status(), rejection.message())
 	}
@@ -267,7 +267,7 @@ func TestRowsReadForTheRequestAlsoRouteToAReconnectingNode(t *testing.T) {
 func TestRowsReadForTheRequestNeverAskWhileAConnectedReplicaServes(t *testing.T) {
 	hub := &reconnectingHub{budget: 5 * time.Second, online: map[string]bool{"live": true}, reconnecting: map[string]bool{"back": true}, registered: make(chan struct{})}
 	p, _, dep := reconnectFixtureStore(t, hub, "back", "live")
-	tgt, rejection, _ := p.selectDeploymentInstances(dep, "reconnect", "", admission{})
+	tgt, rejection, _ := p.selectDeploymentInstances(testPlaneDeployment(dep), "reconnect", "", admission{})
 	if rejection != nil {
 		t.Fatalf("refused %d %q", rejection.status(), rejection.message())
 	}
@@ -358,7 +358,7 @@ func TestReconnectingIsNeverAskedUnderTheBalancerLock(t *testing.T) {
 	probe := &lockProbeHub{reconnectingHub: inner}
 	q, _, dep := reconnectFixtureVia(t, inner, probe, "solo")
 	probe.p = q
-	tgt, rejection, _ := q.selectDeploymentInstances(dep, "reconnect", "", admission{})
+	tgt, rejection, _ := q.selectDeploymentInstances(testPlaneDeployment(dep), "reconnect", "", admission{})
 	if rejection != nil {
 		t.Fatalf("refused %d %q, want the reconnecting node", rejection.status(), rejection.message())
 	}
@@ -380,7 +380,7 @@ func TestADrainingReplicaOnAReconnectingNodeIsAnsweredAsDraining(t *testing.T) {
 		hub := &reconnectingHub{budget: 5 * time.Second, online: online, reconnecting: reconnecting, registered: make(chan struct{})}
 		p, _, dep := reconnectFixtureStore(t, hub, "solo")
 		p.SetDraining(dep.ID, []string{"solo-replica"}, true)
-		_, rejection, _ := p.selectDeploymentInstances(dep, "reconnect", "", admission{})
+		_, rejection, _ := p.selectDeploymentInstances(testPlaneDeployment(dep), "reconnect", "", admission{})
 		opens, _ := hub.seen()
 		if rejection == nil {
 			return 0, "", len(opens)

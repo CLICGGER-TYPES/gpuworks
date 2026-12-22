@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"log/slog"
 	"net/http"
@@ -35,7 +36,7 @@ var clusterObsSnapshotOptions func() sqliteutil.SnapshotOptions
 // (working while business is closed and without a leader), enforces a single
 // concurrency slot, checks disk headroom, runs online VACUUM INTO into a
 // private scratch directory, streams the compacted SQLite file, and cleans up.
-func clusterObservabilitySnapshotHandler(bundle *enrollmentBundle, requests *materialRequestTracker, local Config, log *slog.Logger, headroom ...func() *enrollment.ClusterStorageHeadroom) (http.HandlerFunc, error) {
+func clusterObservabilitySnapshotHandler(bundle *enrollmentBundle, requests *materials.RequestTracker, local Config, log *slog.Logger, headroom ...func() *enrollment.ClusterStorageHeadroom) (http.HandlerFunc, error) {
 	if requests == nil || bundle == nil || bundle.trust == nil || bundle.dataDir == "" {
 		return nil, errors.New("cluster observability snapshot requires an authenticated enrollment identity")
 	}
@@ -45,7 +46,7 @@ func clusterObservabilitySnapshotHandler(bundle *enrollmentBundle, requests *mat
 	}
 	cfg := Config{DataDir: bundle.dataDir, DBPath: local.DBPath, LogFile: local.LogFile}
 	slot := make(chan struct{}, 1)
-	return requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+	return requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 			http.Error(w, "member authentication rejected", http.StatusForbidden)
 			return
@@ -161,7 +162,7 @@ func clusterObservabilitySnapshotHandler(bundle *enrollmentBundle, requests *mat
 
 // registerClusterObservabilitySnapshot mounts the observability snapshot route
 // on the member's enrollment listener.
-func registerClusterObservabilitySnapshot(router chi.Router, bundle *enrollmentBundle, requests *materialRequestTracker, local Config, log *slog.Logger, headroom ...func() *enrollment.ClusterStorageHeadroom) {
+func registerClusterObservabilitySnapshot(router chi.Router, bundle *enrollmentBundle, requests *materials.RequestTracker, local Config, log *slog.Logger, headroom ...func() *enrollment.ClusterStorageHeadroom) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}

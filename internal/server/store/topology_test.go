@@ -12,11 +12,22 @@ import (
 	"gpuworks.ai/gpuworks/pkg/topoparse"
 )
 
+func parseTopoJSONForTest(raw string, reported ...[]proto.GPUInfo) string {
+	var numa map[int]int
+	if len(reported) > 0 {
+		numa = make(map[int]int, len(reported[0]))
+		for _, g := range reported[0] {
+			numa[g.Index] = g.NUMANode
+		}
+	}
+	return topoparse.ParseToJSON(raw, numa)
+}
+
 func TestParseTopoJSONAcceptsAscendHCCS(t *testing.T) {
 	raw := "\tNPU2\tNPU4\tCPU Affinity\tNUMA Affinity\n" +
 		"NPU2\t X \tHCCS\t0-31\t0\n" +
 		"NPU4\tHCCS\t X \t0-31\t0\n"
-	js := parseTopoJSON(raw)
+	js := parseTopoJSONForTest(raw)
 	if js == "" {
 		t.Fatal("parseTopoJSON returned empty")
 	}
@@ -38,7 +49,7 @@ func storedTopology(t *testing.T, s *Store, uuid string) *topoparse.Topology {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s.NodeTopology(n.ID)
+	return topoparse.ParseJSON(s.NodeTopologyJSON(n.ID))
 }
 
 // A vendor whose topology output does not parse (AMD's PCI/NUMA table) still
@@ -46,6 +57,9 @@ func storedTopology(t *testing.T, s *Store, uuid string) *topoparse.Topology {
 // them, and a matrix that parses replaces them.
 func TestTopologyFallsBackToReportedNUMAWithoutErasingAMatrix(t *testing.T) {
 	s := newTestStore(t)
+	s.SetTopologyParser(func(raw string, reported []proto.GPUInfo) string {
+		return parseTopoJSONForTest(raw, reported)
+	})
 	if _, err := s.RegisterNode("uuid-topo", HashToken("t"), "topo-host"); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +111,7 @@ func TestParseTopoJSONDoesNotEraseParsedNUMAWithUnknownReportedNUMA(t *testing.T
 	raw := "\tNPU0\tNPU1\tCPU Affinity\tNUMA Affinity\n" +
 		"NPU0\t X \tUB\t0-31\t0\n" +
 		"NPU1\tUB\t X \t32-63\t1\n"
-	js := parseTopoJSON(raw, []proto.GPUInfo{
+	js := parseTopoJSONForTest(raw, []proto.GPUInfo{
 		{Index: 0, NUMANode: -1},
 		{Index: 1, NUMANode: -1},
 	})
@@ -134,7 +148,7 @@ func TestParseTopoJSON950DTWithReportedNUMAProducesTwoGroupsAndNoCrossCPUWarning
 		{Index: 6, NUMANode: 1},
 		{Index: 7, NUMANode: 1},
 	}
-	js := parseTopoJSON(string(raw), reported)
+	js := parseTopoJSONForTest(string(raw), reported)
 	if js == "" {
 		t.Fatal("parseTopoJSON returned empty")
 	}

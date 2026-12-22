@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 )
 
 // Bounds on the requests the gateway holds while their deployments wake.
@@ -41,7 +41,7 @@ type wakeHold struct {
 	now    func() time.Time
 	// holdMax is how long a request for the deployment waits: its policy's
 	// hold_max_sec.
-	holdMax func(dep *store.Deployment) time.Duration
+	holdMax func(dep *plane.Deployment) time.Duration
 	// wakes says, of each deployment last refused for sleep, whether a
 	// request wakes it (refuseAsleep), as read from its instance rows on that
 	// refusal; holdForWake reads it right after. One entry per deployment
@@ -63,7 +63,7 @@ type heldRequest struct{ since time.Time }
 func newWakeHold() *wakeHold {
 	return &wakeHold{
 		held: map[uint]map[*heldRequest]struct{}{}, changed: make(chan struct{}), now: time.Now, draining: map[uint]map[string]bool{}, wakes: map[uint]bool{},
-		holdMax:  func(dep *store.Deployment) time.Duration { return dep.Policy().HoldMax() },
+		holdMax:  func(dep *plane.Deployment) time.Duration { return dep.Policy().HoldMax() },
 		stopping: make(chan struct{}),
 	}
 }
@@ -210,7 +210,7 @@ func (h *wakeHold) noteAsleep(deploymentID uint, wakes bool) {
 // wakesOnRequest says a request for dep, just refused for sleep, is held for
 // a wake: a sleeper of it wakes on request (store.Deployment.WakesOnRequest,
 // per instance), as that refusal read its instances (refuseAsleep).
-func (p *Proxy) wakesOnRequest(dep *store.Deployment) bool {
+func (p *Proxy) wakesOnRequest(dep *plane.Deployment) bool {
 	if p.hold == nil || dep == nil {
 		return false
 	}
@@ -225,9 +225,9 @@ func (p *Proxy) wakesOnRequest(dep *store.Deployment) bool {
 // a Retry-After. A request held for a wake is never refused for being busy:
 // the declaration does not apply to a sleeping deployment, which would
 // otherwise not get the requests that wake it.
-func (p *Proxy) holdForWake(ctx context.Context, w http.ResponseWriter, modelName, affinity string, dep *store.Deployment) (*store.Deployment, target, *refusal, bool) {
+func (p *Proxy) holdForWake(ctx context.Context, w http.ResponseWriter, modelName, affinity string, dep *plane.Deployment) (*plane.Deployment, target, *refusal, bool) {
 	ctx = withBusyDeclaration(ctx, false)
-	asleep := func() (*store.Deployment, target, *refusal, bool) {
+	asleep := func() (*plane.Deployment, target, *refusal, bool) {
 		return dep, target{}, asleepRefusal(dep), true
 	}
 	if p.hold == nil {
@@ -239,7 +239,7 @@ func (p *Proxy) holdForWake(ctx context.Context, w http.ResponseWriter, modelNam
 	if demand == nil || !p.wakesOnRequest(dep) {
 		return asleep()
 	}
-	stopping := func() (*store.Deployment, target, *refusal, bool) {
+	stopping := func() (*plane.Deployment, target, *refusal, bool) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(restartRetryAfter.Seconds())))
 		return dep, target{}, refuse(ErrorServerRestarting, nil), true
 	}

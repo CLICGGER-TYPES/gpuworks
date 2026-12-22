@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
 )
@@ -239,13 +240,13 @@ func TestCallableOwnProtocolKeepsFieldsTheGatewayOwnsElsewhere(t *testing.T) {
 // them anew once the snapshot changes (an updated deployment).
 func TestRebuildReusesTheRoutesOfAnUnchangedSnapshot(t *testing.T) {
 	sentinel := inferenceapi.CompileRoutes([]inferenceapi.Route{{Name: "sentinel", Path: "/sentinel", Upstream: "/sentinel", Methods: []string{"POST"}}})
-	previous := &routeSnapshot{byID: map[uint]*routeDeployment{7: {dep: &store.Deployment{ID: 7, CatalogSelectionSnapshot: bianqueSnapshot}, routes: sentinel}}}
+	previous := &routeSnapshot{byID: map[uint]*routeDeployment{7: {dep: &plane.Deployment{ID: 7, CatalogSelectionSnapshot: bianqueSnapshot}, routes: sentinel}}}
 
-	same := &store.Deployment{ID: 7, CatalogSelectionSnapshot: strings.Clone(bianqueSnapshot)}
+	same := &plane.Deployment{ID: 7, CatalogSelectionSnapshot: strings.Clone(bianqueSnapshot)}
 	if _, ok := previous.routesFor(same).Match("/sentinel", "/sentinel"); !ok {
 		t.Error("an unchanged snapshot was compiled again")
 	}
-	changed := &store.Deployment{ID: 7, CatalogSelectionSnapshot: `{"api":{"operations":[],"routes":[{"name":"score","path":"/score"}]}}`}
+	changed := &plane.Deployment{ID: 7, CatalogSelectionSnapshot: `{"api":{"operations":[],"routes":[{"name":"score","path":"/score"}]}}`}
 	routes := previous.routesFor(changed)
 	if _, ok := routes.Match("/score", "/score"); !ok {
 		t.Error("a changed snapshot's route is missing")

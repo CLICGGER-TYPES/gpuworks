@@ -108,11 +108,11 @@ func TestMaterialWantedCacheReusesDerivationAcrossCompletionAndSweep(t *testing.
 
 	a := &App{cfg: Config{DataDir: f.root}, store: f.st}
 	comp := a.currentMaterialCompletion()
-	comp.setInterval(30 * time.Second)
+	comp.SetInterval(30 * time.Second)
 
 	// Pass 1: full read + first sighting (no deletions, no delta check needed).
 	a.completeMaterialsLogged(ctx, nil, completionSelf)
-	st1 := comp.wantedCache.snapshotStats()
+	st1 := comp.WantedCache().SnapshotStats()
 	if st1.FullReads != 1 || st1.IncrementalReads != 0 || st1.DeltaChecks != 0 {
 		t.Fatalf("after pass 1: stats = %+v, want FullReads=1 IncrementalReads=0 DeltaChecks=0", st1)
 	}
@@ -122,7 +122,7 @@ func TestMaterialWantedCacheReusesDerivationAcrossCompletionAndSweep(t *testing.
 
 	// Pass 2: incremental read (NOT a second full read!) + sweep removes staleFile
 	// using a delta check (NOT a full re-derivation!).
-	res2, err := comp.completeMaterials(ctx, materialCompletionIO{dataDir: f.root, st: f.st, self: completionSelf})
+	res2, err := comp.CompleteMaterials(ctx, materialCompletionIO{DataDir: f.root, St: f.st.MaterialRepo(), Self: completionSelf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestMaterialWantedCacheReusesDerivationAcrossCompletionAndSweep(t *testing.
 	if err := f.st.AppendBatchResultSegment(ctx, racedBatch.ID, store.BatchResultSegment{SHA256: racedSegDigest, Bytes: 26}, 0); err != nil {
 		t.Fatal(err)
 	}
-	removed, err := comp.sweepMaterials(ctx, f.st, f.root, res2.Wanted, time.Now(), nil)
+	removed, err := comp.SweepMaterials(ctx, f.st.MaterialRepo(), f.root, res2.Wanted, time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestMaterialWantedCacheReusesDerivationAcrossCompletionAndSweep(t *testing.
 	if _, err := os.Lstat(racedSegFile); err != nil {
 		t.Fatalf("batch result segment committed between completion and sweep was removed: %v", err)
 	}
-	st2 := comp.wantedCache.snapshotStats()
+	st2 := comp.WantedCache().SnapshotStats()
 	if st2.FullReads != 1 || st2.IncrementalReads != 1 || st2.DeltaChecks != 1 {
 		t.Fatalf("after pass 2 + sweep: stats = %+v, want FullReads=1 IncrementalReads=1 DeltaChecks=1", st2)
 	}
@@ -179,7 +179,7 @@ func TestMaterialWantedCacheMatchesFullDerivationAcrossMutations(t *testing.T) {
 	var comp materialCompletion
 	check := func(label string) materialWanted {
 		t.Helper()
-		got, err := comp.deriveWanted(ctx, st, nil)
+		got, err := comp.DeriveWanted(ctx, st.MaterialRepo(), nil)
 		if err != nil {
 			t.Fatalf("%s: deriveWanted: %v", label, err)
 		}
@@ -317,7 +317,7 @@ func TestMaterialWantedCacheMatchesFullDerivationAcrossMutations(t *testing.T) {
 	}
 	check("empty images table")
 
-	stats := comp.wantedCache.snapshotStats()
+	stats := comp.WantedCache().SnapshotStats()
 	if stats.FullReads != 1 || stats.IncrementalReads != 4 {
 		t.Fatalf("stats = %+v, want FullReads=1 IncrementalReads=4", stats)
 	}
@@ -341,41 +341,41 @@ func TestMaterialWantedCachePeriodicFullReadLeaderChangeAndTransientFailure(t *t
 	var leader atomic.Uint64
 	leader.Store(1)
 	var comp materialCompletion
-	comp.setInterval(30 * time.Second)
-	comp.wantedCache.leaderHook = func(context.Context) (uint64, bool) {
+	comp.SetInterval(30 * time.Second)
+	comp.WantedCache().SetLeaderHook(func(context.Context) (uint64, bool) {
 		return leader.Load(), false
-	}
+	})
 
 	// Pass 1: initial full read.
-	if _, err := comp.deriveWanted(ctx, f.st, nil); err != nil {
+	if _, err := comp.DeriveWanted(ctx, f.st.MaterialRepo(), nil); err != nil {
 		t.Fatal(err)
 	}
 	// Passes 2..13: 12 incremental reads (no second full read yet).
 	for i := range materialWantedFullReadEvery {
-		if _, err := comp.deriveWanted(ctx, f.st, nil); err != nil {
+		if _, err := comp.DeriveWanted(ctx, f.st.MaterialRepo(), nil); err != nil {
 			t.Fatalf("incremental pass %d: %v", i+1, err)
 		}
 	}
-	st := comp.wantedCache.snapshotStats()
+	st := comp.WantedCache().SnapshotStats()
 	if st.FullReads != 1 || st.IncrementalReads != materialWantedFullReadEvery {
 		t.Fatalf("before periodic full read: stats = %+v, want FullReads=1 IncrementalReads=%d", st, materialWantedFullReadEvery)
 	}
 
 	// Pass 14: periodic full read triggers automatically.
-	if _, err := comp.deriveWanted(ctx, f.st, nil); err != nil {
+	if _, err := comp.DeriveWanted(ctx, f.st.MaterialRepo(), nil); err != nil {
 		t.Fatal(err)
 	}
-	st = comp.wantedCache.snapshotStats()
+	st = comp.WantedCache().SnapshotStats()
 	if st.FullReads != 2 {
 		t.Fatalf("after 12 incremental passes: stats = %+v, want FullReads=2", st)
 	}
 
 	// Leader change forces a full read on the very next pass.
 	leader.Store(2)
-	if _, err := comp.deriveWanted(ctx, f.st, nil); err != nil {
+	if _, err := comp.DeriveWanted(ctx, f.st.MaterialRepo(), nil); err != nil {
 		t.Fatal(err)
 	}
-	st = comp.wantedCache.snapshotStats()
+	st = comp.WantedCache().SnapshotStats()
 	if st.FullReads != 3 {
 		t.Fatalf("after leader change: stats = %+v, want FullReads=3", st)
 	}
@@ -385,13 +385,13 @@ func TestMaterialWantedCachePeriodicFullReadLeaderChangeAndTransientFailure(t *t
 	expiredCtx, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
 	defer cancel()
 	a := &App{cfg: Config{DataDir: f.root}, store: f.st}
-	a.materialCompletion.setInterval(30 * time.Second)
-	a.materialCompletion.wantedCache.leaderHook = func(context.Context) (uint64, bool) {
+	a.materials.Completion.SetInterval(30 * time.Second)
+	a.materials.Completion.WantedCache().SetLeaderHook(func(context.Context) (uint64, bool) {
 		return leader.Load(), false
-	}
+	})
 	// Seed App's completion with a valid derivation first.
 	a.completeMaterialsLogged(ctx, nil, completionSelf)
-	beforeFail, ok := a.materialCompletion.last()
+	beforeFail, ok := a.materials.Completion.Last()
 	if !ok || len(beforeFail.Items) != 1 {
 		t.Fatalf("initial last wanted = %+v (%v), want 1 item", beforeFail, ok)
 	}
@@ -399,7 +399,7 @@ func TestMaterialWantedCachePeriodicFullReadLeaderChangeAndTransientFailure(t *t
 	for range 3 {
 		a.completeMaterialsLogged(expiredCtx, nil, completionSelf)
 	}
-	afterFail, ok := a.materialCompletion.last()
+	afterFail, ok := a.materials.Completion.Last()
 	if !ok || !slices.Equal(afterFail.Items, beforeFail.Items) {
 		t.Fatalf("last wanted corrupted after timeout: %+v (%v)", afterFail, ok)
 	}
@@ -408,7 +408,7 @@ func TestMaterialWantedCachePeriodicFullReadLeaderChangeAndTransientFailure(t *t
 	}
 	// Once transient timeout clears, next pass recovers via full read cleanly.
 	a.completeMaterialsLogged(ctx, nil, completionSelf)
-	recoveredStats := a.materialCompletion.wantedCache.snapshotStats()
+	recoveredStats := a.materials.Completion.WantedCache().SnapshotStats()
 	if recoveredStats.FullReads != 2 {
 		t.Fatalf("after recovery from transient failure: stats = %+v, want FullReads=2", recoveredStats)
 	}
@@ -453,7 +453,7 @@ func TestMaterialWantedCachePartialMidDerivationFailureRecoversCleanly(t *testin
 	var initial materialWanted
 	if err := st.WithMaterialReadTx(ctx, func(tx *store.MaterialReadTx) error {
 		var err error
-		initial, err = cache.derive(ctx, tx, 1, false)
+		initial, err = cache.Derive(ctx, store.WrapMaterialReadTx(tx), 1, false)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -470,7 +470,7 @@ func TestMaterialWantedCachePartialMidDerivationFailureRecoversCleanly(t *testin
 	}
 	broken := errors.New("chunk read timeout")
 	err := st.WithMaterialReadTx(ctx, func(tx *store.MaterialReadTx) error {
-		_, err := cache.derive(ctx, partialFailingIncrementalSource{materialIncrementalWantedSource: tx, failBatch: true, err: broken}, 1, false)
+		_, err := cache.Derive(ctx, partialFailingIncrementalSource{materialIncrementalWantedSource: store.WrapMaterialReadTx(tx), failBatch: true, err: broken}, 1, false)
 		return err
 	})
 	if !errors.Is(err, broken) {
@@ -481,7 +481,7 @@ func TestMaterialWantedCachePartialMidDerivationFailureRecoversCleanly(t *testin
 	var recovered materialWanted
 	if err := st.WithMaterialReadTx(ctx, func(tx *store.MaterialReadTx) error {
 		var err error
-		recovered, err = cache.derive(ctx, tx, 1, false)
+		recovered, err = cache.Derive(ctx, store.WrapMaterialReadTx(tx), 1, false)
 		return err
 	}); err != nil {
 		t.Fatalf("recovery derive failed: %v", err)
@@ -489,7 +489,7 @@ func TestMaterialWantedCachePartialMidDerivationFailureRecoversCleanly(t *testin
 	if len(recovered.Items) != 3 {
 		t.Fatalf("recovered items = %d, want 3", len(recovered.Items))
 	}
-	stats := cache.snapshotStats()
+	stats := cache.SnapshotStats()
 	if stats.FullReads != 2 {
 		t.Fatalf("after partial failure recovery: stats = %+v, want FullReads=2", stats)
 	}
@@ -502,21 +502,21 @@ func TestMaterialWantedCachePartialMidDerivationFailureRecoversCleanly(t *testin
 func TestMaterialHoldersOpenSharesWantedCacheWithCompletion(t *testing.T) {
 	f := newCopySweepFixture(t)
 	ctx := t.Context()
-	f.receiver.holders = new(materialHolders)
+	f.receiver.SetHolders(new(materialHolders))
 	a := &App{cfg: Config{DataDir: f.data}, store: f.st}
-	a.materialHolders.Store(f.receiver.holders)
-	f.receiver.holders.observeMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
+	a.materials.Holders.Store(f.receiver.Holders())
+	f.receiver.Holders().ObserveMembers([]store.ClusterTransportMember{{ID: 1, KeyFingerprint: f.seedKey}})
 
 	if err := a.openMaterialHolders(ctx, f.bundle, 1); err != nil {
 		t.Fatalf("openMaterialHolders: %v", err)
 	}
-	st1 := a.materialCompletion.wantedCache.snapshotStats()
+	st1 := a.materials.Completion.WantedCache().SnapshotStats()
 	if st1.FullReads != 1 || st1.IncrementalReads != 0 {
 		t.Fatalf("after openMaterialHolders: stats = %+v, want FullReads=1 IncrementalReads=0", st1)
 	}
 
 	a.completeMaterialsLogged(ctx, f.bundle, 1)
-	st2 := a.materialCompletion.wantedCache.snapshotStats()
+	st2 := a.materials.Completion.WantedCache().SnapshotStats()
 	if st2.FullReads != 1 || st2.IncrementalReads != 1 {
 		t.Fatalf("after first completion following open: stats = %+v, want FullReads=1 IncrementalReads=1", st2)
 	}

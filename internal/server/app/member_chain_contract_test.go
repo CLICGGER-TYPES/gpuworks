@@ -24,6 +24,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/hub"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/version"
 )
@@ -334,12 +335,12 @@ func newChainClusterOf(t *testing.T, st *store.Store, signer *auth.TokenSigner, 
 				lapsed.Store(true)
 			case stateProofHeadroom:
 				ahead.Store(int64(chainInHeadroom(eligibility)))
-				if ready, reason, _ := eligibility.readiness(); ready || reason != "headroom" || !eligibility.Eligible() {
+				if ready, reason, _ := eligibility.Readiness(); ready || reason != "headroom" || !eligibility.Eligible() {
 					t.Fatalf("member 1's proof is not in its readiness margin: ready %t, %q, eligible %t", ready, reason, eligibility.Eligible())
 				}
 			case stateUpgradeBlocked:
 				lapsed.Store(true)
-				hold.renewed(true, false, []renewalPeerOutcome{{2, renewalPeerAwaiting}})
+				hold.renewed(true, false, []renewalPeerOutcome{materials.NewRenewalPeerOutcome(2, renewalPeerAwaiting)})
 			case stateUpgradeReopening:
 				install = false
 				hold.awaitSchema()

@@ -356,7 +356,8 @@ export default function NodeSection({
                       {index === 0 ? "Master" : "Worker"}
                     </Tag>
                     <strong>{node ? nodeDisplayName(node) : uuid.slice(0, 8)}</strong>
-                    <span>{node?.gpu_count || 0} GPU</span>
+                    {/* A node not read yet, or not readable, has no known count. */}
+                    <span>{node?.gpu_count ?? "—"} GPU</span>
                   </div>
                 );
               })}

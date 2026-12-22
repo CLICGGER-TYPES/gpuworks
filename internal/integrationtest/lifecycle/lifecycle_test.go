@@ -6,6 +6,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/server/partitioncap"
+	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv"
 )
@@ -26,7 +27,7 @@ func TestRegisterAndHeartbeatThroughRealAppWiring(t *testing.T) {
 			return false
 		}
 		for _, node := range got {
-			caps := partitioncap.ForNode(&node)
+			caps := partitioncap.ForNode(planning.PartitionNode(&node))
 			if node.GPUCount != 1 || node.GPUVendor != "nvidia" || node.Hostname == "" || node.CPUCores <= 0 || len(caps) != 1 || caps[0].Backend != accelerator.BackendNVIDIALogical || caps[0].Status != partitioncap.StatusReady {
 				return false
 			}
@@ -35,7 +36,7 @@ func TestRegisterAndHeartbeatThroughRealAppWiring(t *testing.T) {
 		return true
 	})
 	for _, node := range nodes {
-		caps := partitioncap.ForNode(&node)
+		caps := partitioncap.ForNode(planning.PartitionNode(&node))
 		if len(caps) != 1 || caps[0].Status != partitioncap.StatusReady {
 			t.Fatalf("wire-reported partition capabilities for runtime %q=%+v, want nvidia-dgpu ready", node.RuntimeDriver, caps)
 		}

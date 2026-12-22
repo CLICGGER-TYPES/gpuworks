@@ -35,7 +35,7 @@ func holderDigestCache(t *testing.T, f *candidateRemoteSetFixture, now func() ti
 	if err := admitMaterialDigests(t.Context(), f.store, nil, cache, f.clusterID); err != nil {
 		t.Fatal(err)
 	}
-	f.receiver.digests = cache
+	f.receiver.SetDigests(cache)
 	return cache
 }
 
@@ -94,20 +94,20 @@ func TestHolderProbeAnswersFromTheDigestCache(t *testing.T) {
 	}
 
 	// Closed holder routes answer the same with and without a cache.
-	f.receiver.holders.setClosure(func() materialHolderClosure {
-		return materialHolderClosure{code: messages.ErrorClusterDataSuperseded}
+	f.receiver.Holders().SetClosure(func() materialHolderClosure {
+		return materialHolderClosure{Code: messages.ErrorClusterDataSuperseded}
 	})
 	cachedCode, cachedHeader := headStatus(t, f, large)
-	f.receiver.digests = nil
+	f.receiver.SetDigests(nil)
 	plainCode, plainHeader := headStatus(t, f, large)
-	f.receiver.digests = restarted
+	f.receiver.SetDigests(restarted)
 	if cachedCode != plainCode || cachedHeader.Get(materialManifestRefusalHeader) != plainHeader.Get(materialManifestRefusalHeader) || cachedHeader.Get(materialRefusalHeader) != plainHeader.Get(materialRefusalHeader) {
 		t.Fatalf("closed holder: cached %d %v, without a cache %d %v", cachedCode, cachedHeader, plainCode, plainHeader)
 	}
 	if cachedCode == http.StatusOK {
 		t.Fatal("a closed holder confirmed its copy")
 	}
-	f.receiver.holders.setClosure(func() materialHolderClosure { return materialHolderClosure{} })
+	f.receiver.Holders().SetClosure(func() materialHolderClosure { return materialHolderClosure{} })
 
 	// A rewritten copy (same length, other bytes) and a deleted one answer
 	// 404 on the next probe.
@@ -142,7 +142,7 @@ func TestHolderProbeAnswersFromTheDigestCache(t *testing.T) {
 		t.Fatal("a stopped cache read the file")
 	}
 
-	f.receiver.digests = nil
+	f.receiver.SetDigests(nil)
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestProofLocalChecksUseTheDigestCache(t *testing.T) {
 	if _, perr := materialReadinessFailure(t.Context(), err); !errors.Is(perr, context.DeadlineExceeded) {
 		t.Fatalf("a stale digest: %v (%v), want no answer", err, perr)
 	}
-	stage, cause := recorder.failure()
+	stage, cause := recorder.Failure()
 	var stale *materialdigest.StaleError
 	if stage != proofStageLocalDigestStale || !errors.As(cause, &stale) || stale.Path != "master.key" || stale.Limit != 45*time.Second {
 		t.Fatalf("stage %q cause %v, want %s with the entry", stage, cause, proofStageLocalDigestStale)
@@ -362,11 +362,11 @@ func TestDigestCacheBelongsToTheMaterialService(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r.digests = newMaterialDigestCache(r, nil)
-		if r.digests == nil {
+		r.SetDigests(newMaterialDigestCache(r, nil, materialProofTimingFor(storagetier.Standard)))
+		if r.Digests() == nil {
 			t.Fatal("no cache for the member's receiver")
 		}
-		t.Cleanup(r.digests.Close)
+		t.Cleanup(r.Digests().Close)
 		return r
 	}
 	first := receiver()
@@ -374,32 +374,32 @@ func TestDigestCacheBelongsToTheMaterialService(t *testing.T) {
 	a.adoptMaterialDigests(first)
 	e := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, materialReproofInterval)
 	a.materialEligibility = e
-	cache := a.materialDigests.Load()
+	cache := a.materials.Digests.Load()
 	cache.Admit(cache.BeginAdmission(), map[string]int64{"master.key": int64(len(body))})
 	if _, err := cache.Digest(t.Context(), "master.key", int64(len(body))); err != nil {
 		t.Fatal(err)
 	}
 	a.invalidateCandidateMaterialEligibility(closeOriginRegistered)
-	if a.materialDigests.Load() != cache || cache.Stats().Entries != 1 {
+	if a.materials.Digests.Load() != cache || cache.Stats().Entries != 1 {
 		t.Fatalf("invalidation touched the cache: %+v", cache.Stats())
 	}
 	second := receiver()
 	a.adoptMaterialDigests(second)
-	if a.materialDigests.Load() != second.digests || cache.Stats().Entries != 0 {
+	if a.materials.Digests.Load() != second.Digests() || cache.Stats().Entries != 0 {
 		t.Fatalf("a new material service did not replace and close the old cache: %+v", cache.Stats())
 	}
 	if _, err := cache.Digest(t.Context(), "master.key", int64(len(body))); !errors.Is(err, materialdigest.ErrClosed) {
 		t.Fatalf("the old cache answered: %v", err)
 	}
 	a.releaseMaterialDigests(&enrollmentServer{materialReceiver: first})
-	if a.materialDigests.Load() != second.digests {
+	if a.materials.Digests.Load() != second.Digests() {
 		t.Fatal("the old service's stop cleared the new session's cache")
 	}
 	a.releaseMaterialDigests(&enrollmentServer{materialReceiver: second})
-	if a.materialDigests.Load() != nil {
+	if a.materials.Digests.Load() != nil {
 		t.Fatal("the current service's stop left its cache in place")
 	}
-	if _, err := second.digests.Digest(t.Context(), "master.key", int64(len(body))); !errors.Is(err, materialdigest.ErrClosed) {
+	if _, err := second.Digests().Digest(t.Context(), "master.key", int64(len(body))); !errors.Is(err, materialdigest.ErrClosed) {
 		t.Fatalf("the stopped cache answered: %v", err)
 	}
 }
@@ -435,7 +435,7 @@ func cachedRenewals(t *testing.T, timing materialProofTiming, cycles int, uncach
 	perByte := float64(uncached-grants) / float64(readPasses*total)
 	clock := &materialTestClock{now: time.Now().Add(time.Minute)}
 	cache, err := materialdigest.New(dataDir, materialdigest.Options{
-		Window: timing.window(), Renewal: timing.cadence(), Now: clock.Now,
+		Window: timing.Window(), Renewal: timing.Cadence(), Now: clock.Now,
 		StaleAfter: 1 << 62, WarnAfter: 1 << 62,
 	})
 	if err != nil {
@@ -466,19 +466,19 @@ func cachedRenewals(t *testing.T, timing materialProofTiming, cycles int, uncach
 		defer mu.Unlock()
 		if checked > 0 {
 			laterRead += read
-			if ready, _, _ := e.readiness(); !ready {
+			if ready, _, _ := e.Readiness(); !ready {
 				dropped++
 			}
 		}
 		checked++
 		return true, nil
 	}, materialReproofInterval)
-	e.setProofTiming(timing)
+	e.SetProofTiming(timing)
 	for range cycles {
 		if ready, _ := e.Reprove(t.Context()); ready {
-			clock.Advance(e.successRest())
+			clock.Advance(e.SuccessRest())
 		} else {
-			clock.Advance(e.interval)
+			clock.Advance(e.Interval())
 		}
 	}
 	return dropped, laterRead
@@ -525,7 +525,7 @@ func TestMemberHealthCarriesTheMaterialDigestWarning(t *testing.T) {
 	clock := &materialTestClock{now: time.Now().Add(time.Minute)}
 	cache, _, body, digest := newProofDigestCache(t, clock)
 	cache.Admit(cache.BeginAdmission(), map[string]int64{"master.key": int64(len(body))})
-	a.materialDigests.Store(cache)
+	a.materials.Digests.Store(cache)
 	if r, err := cache.Digest(t.Context(), "master.key", int64(len(body))); err != nil || r.Digest != digest {
 		t.Fatalf("digest: %+v %v", r, err)
 	}
