@@ -2,12 +2,9 @@ package api
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"strconv"
-
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 
 	"github.com/go-chi/chi/v5"
 
@@ -26,48 +23,40 @@ var modelLocalityNames = map[planning.ModelLocality]string{
 	planning.ModelPresent: "present", planning.ModelFetching: "fetching", planning.ModelAbsent: "absent",
 }
 
-// deploymentCandidates answers why a deployment's replicas land where they
-// do, or nowhere: the cluster classified for its next replica exactly as the
-// controller classifies it (planning.BuildPool), read live from the same bulk
-// reads, and paged - a thousand nodes are never one response. It plans
-// nothing: whether a candidate that looks like it has room really has is the
-// controller's trial, and its latest answer is in the deployment's status.
+// deploymentCandidates answers GET /deployments/{id}/candidates with a page
+// of the cluster as the deployment's next replica sees it
+// (deployment.Candidates): a thousand nodes are never one response. The
+// controller's latest answer is in the deployment's status.
 func (a *apiHandlers) deploymentCandidates(w http.ResponseWriter, r *http.Request) {
-	tenant := a.inTenant(r)
-	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
+	candidates, err := deployment.NewCandidates(deployment.CandidateDeps{
+		Read: a.inTenant(r), Store: a.d.Store, Online: a.d.Online, Resolve: a.networks().Resolve,
+	}).Of(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, store.ErrNotFound) {
-			status = http.StatusNotFound
-		}
-		writeErr(w, status, err)
+		writeUseCaseErr(w, err)
 		return
 	}
-	offset, limit, filter, err := candidatesPage(r)
+	query, err := candidatesPage(r)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	pool, nodes, err := a.deploymentPool(tenant, dep)
+	page, err := candidates.Page(query)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		writeUseCaseErr(w, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, candidatesDTO(query, page))
+}
+
+func candidatesDTO(query deployment.CandidateQuery, page *deployment.CandidatePage) dto.DeploymentCandidates {
 	out := dto.DeploymentCandidates{
-		Nodes: nodes, Counts: map[string]int{}, UnmetByKey: pool.UnmetByKey,
-		Strategy: string(dep.PlacementStrategy), Offset: offset, Limit: limit, Items: []dto.DeploymentCandidate{},
+		Nodes: page.Nodes, Counts: make(map[string]int, len(page.Counts)), UnmetByKey: page.UnmetByKey, Strategy: string(page.Strategy),
+		Total: page.Total, Offset: query.Offset, Limit: query.Limit, Items: make([]dto.DeploymentCandidate, 0, len(page.Entries)),
 	}
-	for _, status := range planning.PoolStatuses() {
-		out.Counts[string(status)] = pool.Counts[status]
+	for status, count := range page.Counts {
+		out.Counts[string(status)] = count
 	}
-	for _, entry := range pool.Entries {
-		if filter != "" && string(entry.Status) != filter {
-			continue
-		}
-		out.Total++
-		if out.Total <= offset || len(out.Items) == limit {
-			continue
-		}
+	for _, entry := range page.Entries {
 		var reason *dto.ScheduleReason
 		if entry.Reason != nil {
 			reason = &dto.ScheduleReason{Code: entry.Reason.Code, Params: entry.Reason.Params}
@@ -78,88 +67,28 @@ func (a *apiHandlers) deploymentCandidates(w http.ResponseWriter, r *http.Reques
 			Model: modelLocalityNames[entry.Model], Reason: reason,
 		})
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out
 }
 
-// deploymentPool builds a deployment's pool from the reads the controller
-// makes: nodes, held GPUs, the model's files, its own instances, and the
-// networks when a requirement names one.
-func (a *apiHandlers) deploymentPool(tenant *store.TenantStore, dep *store.Deployment) (*planning.Pool, int, error) {
-	nodes, err := a.d.Store.FleetNodes()
-	if err != nil {
-		return nil, 0, err
-	}
-	held, err := planning.HeldGPUs(a.d.Store, dep.YieldPolicy)
-	if err != nil {
-		return nil, 0, err
-	}
-	files, err := a.d.Store.ModelFilesForModel(dep.ModelID)
-	if err != nil {
-		return nil, 0, err
-	}
-	instances, err := tenant.InstancesForDeployment(dep.ID)
-	if err != nil {
-		return nil, 0, err
-	}
-	reqs, err := tenant.DeploymentRequirements(dep.ID)
-	if err != nil {
-		return nil, 0, err
-	}
-	facts := planning.LoadNodeFacts(a.d.Store, a.networks().Resolve, nodes, reqs)
-	online := a.d.Online
-	if online == nil {
-		online = func(uuid string) bool {
-			for i := range nodes {
-				if nodes[i].UUID == uuid {
-					return nodes[i].State == store.NodeStateOnline
-				}
-			}
-			return false
+// candidatesPage reads which page of the candidates the request asks for.
+func candidatesPage(r *http.Request) (deployment.CandidateQuery, error) {
+	values := r.URL.Query()
+	query := deployment.CandidateQuery{Limit: candidatesDefaultLimit, Status: planning.PoolStatus(values.Get("status"))}
+	var err error
+	if raw := values.Get("limit"); raw != "" {
+		if query.Limit, err = strconv.Atoi(raw); err != nil || query.Limit < 1 || query.Limit > candidatesMaxLimit {
+			return deployment.CandidateQuery{}, productError(ErrorFieldInvalid, "limit must be between 1 and 200", map[string]any{"field": "limit", "detail": "1..200"})
 		}
 	}
-	placement, err := planning.ParsePlacement(dep.Placement)
-	if err != nil {
-		return nil, 0, err
-	}
-	admission := planning.TargetRefusalFor(dep, reqs, func() (*store.Model, error) { return a.d.Store.GetModel(dep.ModelID) }, online)
-	var floorErr error
-	pool := planning.BuildPool(planning.PoolFacts{
-		Nodes: nodes, Held: held, Files: files, Facts: facts, Instances: instances,
-		Online: online, Requirements: reqs, Strategy: dep.PlacementStrategy, Need: planning.ReplicaGPUNeed(dep), Placement: placement,
-		TargetRefusal: admission.Refusal,
-		DriverFloor: func() *deploy.DriverFloor {
-			floor, err := planning.LoadImageDriverFloor(a.d.Store, dep.Image)
-			floorErr = err
-			return floor
-		},
-	})
-	if err := admission.Err(); err != nil {
-		return nil, 0, err
-	}
-	if floorErr != nil {
-		return nil, 0, floorErr
-	}
-	return pool, len(nodes), nil
-}
-
-func candidatesPage(r *http.Request) (offset, limit int, status string, err error) {
-	query := r.URL.Query()
-	limit = candidatesDefaultLimit
-	if raw := query.Get("limit"); raw != "" {
-		if limit, err = strconv.Atoi(raw); err != nil || limit < 1 || limit > candidatesMaxLimit {
-			return 0, 0, "", productError(ErrorFieldInvalid, "limit must be between 1 and 200", map[string]any{"field": "limit", "detail": "1..200"})
+	if raw := values.Get("offset"); raw != "" {
+		if query.Offset, err = strconv.Atoi(raw); err != nil || query.Offset < 0 {
+			return deployment.CandidateQuery{}, productError(ErrorFieldInvalid, "offset must not be negative", map[string]any{"field": "offset", "detail": ">=0"})
 		}
 	}
-	if raw := query.Get("offset"); raw != "" {
-		if offset, err = strconv.Atoi(raw); err != nil || offset < 0 {
-			return 0, 0, "", productError(ErrorFieldInvalid, "offset must not be negative", map[string]any{"field": "offset", "detail": ">=0"})
-		}
+	if query.Status == "" || slices.Contains(planning.PoolStatuses(), query.Status) {
+		return query, nil
 	}
-	status = query.Get("status")
-	if status == "" || slices.Contains(planning.PoolStatuses(), planning.PoolStatus(status)) {
-		return offset, limit, status, nil
-	}
-	return 0, 0, "", productError(ErrorFieldInvalid, "status must be room, busy, unmet, cordoned or offline", map[string]any{"field": "status", "detail": status})
+	return deployment.CandidateQuery{}, productError(ErrorFieldInvalid, "status must be room, busy, unmet, cordoned or offline", map[string]any{"field": "status", "detail": string(query.Status)})
 }
 
 // placementStatus counts the pool replicas no instance fills and attaches
