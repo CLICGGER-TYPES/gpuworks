@@ -654,6 +654,14 @@ measure() {
          inside && /^\t[A-Z]/ {n++}
          END {print n+0}' internal/server/api/dependencies.go
     ;;
+  api_deployment_store_calls)
+    # Lines of the deployment handlers (internal/server/api/deployments*.go)
+    # that use the store directly (a.d.Store). The deployment use cases
+    # belong in internal/server/deployment; a handler decodes, calls and maps
+    # the answer.
+    grep -nE 'a\.d\.Store' internal/server/api/deployments*.go 2>/dev/null \
+      | grep -v '_test\.go:' | grep -c . || true
+    ;;
   api_opaque_response_fields)
     CGO_ENABLED=0 go run ./scripts/apiconv -opaque 2>/dev/null || echo 999
     ;;
