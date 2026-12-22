@@ -130,6 +130,8 @@ Intervals between chunks are not intervals between individual tokens.
 
 Length reconciliation retains the output budget / policy, actual distributions, and peak combined input and output for the same request, listing server-reported usage
 and local estimates separately. Naturally short outputs and fixed-length diagnostics can both be retained, with finish_reason and errors explaining differences.
+An answer whose `finish_reason` is `abort` was cut short by the engine (it was stopped, put to sleep, or gave up its accelerators). It counts as failed even when the HTTP status is 200,
+with failure stage `aborted`; the partial output, timing, and usage that arrived stay in the per-request details.
 
 Cache report coverage lists the number of requests with reports out of all actually initiated requests, plus the number of requests with unknown cache information. The weighted cache ratio is calculated only for requests that explicitly report
 both server-side input tokens and cached tokens. Coverage in older reports uses successful requests as its denominator; exports identify this legacy definition.
@@ -187,7 +189,7 @@ images, and startup arguments. Configuration values cannot substitute for logs o
 
 <!-- translation-source-sha256: c5b36f04f4e5e599581d9aab784a1b91ed28bd76d637cf34e519a5fcbbb50973 ### Set Experience Thresholds -->
 
-<!-- translation-source-sha256: c3b231348f08f97ababe242abec0e4617299abc20e50ce15ffeb73d2ea31f888 ## Request and Session Evidence -->
+<!-- translation-source-sha256: c2ae6a549f6c9488d059492b91b3de2ebcaba69e114e18c07c35a4dc74ffa637 ## Request and Session Evidence -->
 
 <!-- translation-source-sha256: bf8205bb60e59f34d9b5606ead5d639917299324a16464051faba4898933ccc2 ## Export and Compare -->
 
