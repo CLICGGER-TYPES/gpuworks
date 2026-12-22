@@ -116,6 +116,17 @@ items:
     artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:19216f47d43e59068266bb4d6d0150f3dea74f202a97e2e3142eeca8240bde9d
     platforms: [linux/amd64]
     manual_only: true
+  # This adapter needs the DeepSeek template and its six pinned mounts.
+  - id: cuda13.0-strata0.1.59
+    revision: r5
+    backend: cuda
+    builder: prebuilt
+    artifact: quay.io/gpuworks/gpuworks-runner@sha256:d4b3454c31294edd3db35883ac77d380915c43173557bce084442afde6fac1e9
+    # The template declares the canonical Docker Hub ref and this Quay mirror.
+    registry_sources: []
+    platforms: [linux/amd64]
+    catalog: false
+    note: DeepSeek-V4.1-Flash-1017 GGUF with the Strata v0.2.13 adapter and native 0.1.59 engine.
   # Strata 0.2: the official image (ghcr.io/niko1221/strata:0.2.24-cuda13, MIT)
   # with the GPUWorks callable adapter appended (build/strata-runner), published
   # with crane from that image's layers; batch slots (--parallel) and
