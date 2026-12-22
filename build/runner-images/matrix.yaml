@@ -407,8 +407,10 @@ items:
       b13559 runs Inkling 2 Mini (inkling2_loop) and Mistral 5 Nano GGUF. Radeon PRO W7900D 48GB
       (gfx1100), host driver amdgpu 7.1.3, 2026-12-21: the same build for gfx1100 alone served
       Inkling-2-Mini IQ4_NL (-np 4, 64K) and Mistral-5-Nano-95B-A7B IQ3_M (-np 2, 16K) through the
-      callable engine. rocBLAS/hipBLASLt need ROCBLAS_TENSILE_LIBPATH/HIPBLASLT_TENSILE_LIBPATH,
-      which the image sets.
+      callable engine. 2026-12-22, same card and host: the published r1 image
+      (sha256:428a084c…, all nine targets) served both again through their templates, Inkling at
+      48.7 and Mistral 5 Nano at 53-54 single-stream tok/s. rocBLAS/hipBLASLt need
+      ROCBLAS_TENSILE_LIBPATH/HIPBLASLT_TENSILE_LIBPATH, which the image sets.
 
   # =======================================================================
   # MetaX MACA
