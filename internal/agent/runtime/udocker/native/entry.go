@@ -41,13 +41,9 @@ func (u *Unpacker) writeEntry(header *tar.Header, reader io.Reader, root, name s
 	case tar.TypeSymlink:
 		return u.replace(target, func(tmp string) error { return os.Symlink(header.Linkname, tmp) })
 	case tar.TypeLink:
-		source := filepath.Join(root, filepath.FromSlash(filepath.Clean(header.Linkname)))
-		if err := u.replace(target, func(tmp string) error { return os.Link(source, tmp) }); err != nil {
-			// The target may belong to a layer still being unpacked; the
-			// caller retries these once every layer has finished.
-			return &pendingLinkError{source: source, target: target, err: err}
-		}
-		return u.chown(target)
+		// Hard links never get here: handleHardLink makes them against the
+		// content their own layer gave the source (unpack_links.go).
+		return errSkipEntry
 	case tar.TypeChar, tar.TypeBlock, tar.TypeFifo:
 		// Device nodes need privileges udocker deliberately never has, and its
 		// own create excludes them. Recording them would only fail later.
@@ -101,6 +97,12 @@ func (u *Unpacker) replace(target string, create func(tmp string) error) error {
 	if err := create(tmp); err != nil {
 		return err
 	}
+	return u.install(tmp, target)
+}
+
+// install moves a fully built tmp entry onto target, replacing whatever is
+// there, and removes tmp when it cannot.
+func (u *Unpacker) install(tmp, target string) error {
 	// rename() cannot replace a directory with a non-directory, and images do
 	// relocate whole trees this way (a layer turning /lib into a symlink to
 	// /usr/lib). tar --overwrite removes the directory first.
@@ -201,19 +203,14 @@ func removeExisting(target string) error {
 		return err
 	}
 	if info.Mode().IsRegular() {
-		return nil // O_TRUNC handles it without an extra unlink
+		// O_TRUNC handles it without an extra unlink -- unless other names
+		// share the inode: truncating in place would rewrite every hard link
+		// to the file the lower layer made, which must keep its content.
+		if st, ok := info.Sys().(*syscall.Stat_t); !ok || st.Nlink <= 1 {
+			return nil
+		}
 	}
 	return os.RemoveAll(target)
-}
-
-type pendingLinkError struct {
-	source string
-	target string
-	err    error
-}
-
-func (e *pendingLinkError) Error() string {
-	return fmt.Sprintf("link %s -> %s: %v", e.target, e.source, e.err)
 }
 
 // dirMeta is a directory's final mode and timestamp, applied once every layer
