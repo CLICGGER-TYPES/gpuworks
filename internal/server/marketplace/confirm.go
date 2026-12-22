@@ -86,6 +86,9 @@ func (p *Previews) ConfirmFile(ctx context.Context, account, tenant uint, canDep
 	if err != nil {
 		return zero, previewError(err)
 	}
+	if p.activeHub != "" && hub != p.activeHub {
+		return zero, previewError(ErrHub)
+	}
 	who := Viewer{Account: account, Tenant: tenant, CanDeploy: canDeploy}
 	attempt := newAttempt(who, hub, plan, key, etag, in, raw)
 	saved, err := p.imports.Lookup(ctx, attempt, p.catalog.now().UTC())

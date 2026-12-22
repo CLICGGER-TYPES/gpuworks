@@ -313,6 +313,7 @@ served PUT /api/v1/pull/source-rules/{id}
 served PUT /api/v1/pull/sync-groups/{id}
 served PUT /api/v1/server/listen
 served PUT /api/v1/server/outbound-policy
+served PUT /api/v1/server/template-repository
 served PUT /api/v1/settings/{key}
 served PUT /api/v1/slurm/clusters/{uuid}
 served PUT /api/v1/ssh-key

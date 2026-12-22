@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"time"
-
-	"gpuworks.ai/gpuworks/internal/server/distribution"
 )
 
 type publicRoot struct {
@@ -34,23 +32,14 @@ func OpenOffline(ctx context.Context, db PreviewStore, inventory Inventory, opts
 	if err != nil {
 		return nil, err
 	}
-	var cfg struct {
-		Hub      string     `json:"hub_id"`
-		Root     publicRoot `json:"root"`
-		Official publicRoot `json:"official"`
-	}
+	var cfg repositoryTrust
 	if strictJSON(raw, &cfg) != nil {
 		return nil, ErrHub
 	}
-	root, err := decode64(cfg.Root.Public)
+	hub, err := cfg.hub()
 	if err != nil {
-		return nil, ErrHub
+		return nil, err
 	}
-	official, err := decode64(cfg.Official.Public)
-	if err != nil {
-		return nil, ErrHub
-	}
-	hub := Hub{ID: cfg.Hub, Roots: distribution.Keys{cfg.Root.ID: root}, Official: distribution.Keys{cfg.Official.ID: official}}
 	catalog, err := New(db, []Hub{hub}, nil, nil)
 	if err != nil {
 		return nil, err

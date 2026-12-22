@@ -68,14 +68,19 @@ func (r *onlineImportRig) connectWithOrigin(t *testing.T, origin string) {
 	data, err := json.Marshal(config)
 	requireImport(t, err)
 	requireImport(t, os.WriteFile(filepath.Join(r.trust, "online.json"), data, 0600))
+	p, err := marketplace.OpenConfigured(t.Context(), r.db, deployment.CommunityInventory{Store: r.db}, cfg, r.marketTransport(t))
+	requireImport(t, err)
+	r.handler = api.Router(api.Deps{Store: r.db, AuthSigner: r.signer, CatalogPackages: r.files, Outside: api.OutsideSources{Marketplace: p}})
+}
+
+func (r *onlineImportRig) marketTransport(t *testing.T) *outbound.SafeTransport {
+	t.Helper()
 	tr := outbound.TransportWithRoute(func() (outbound.Route, error) { return outbound.Route{Direct: true}, nil }, func() []string { return []string{"127.0.0.1"} })
 	roots := x509.NewCertPool()
 	roots.AddCert(r.server.Certificate())
 	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 	t.Cleanup(tr.CloseIdleConnections)
-	p, err := marketplace.OpenConfigured(t.Context(), r.db, deployment.CommunityInventory{Store: r.db}, cfg, tr)
-	requireImport(t, err)
-	r.handler = api.Router(api.Deps{Store: r.db, AuthSigner: r.signer, CatalogPackages: r.files, Outside: api.OutsideSources{Marketplace: p}})
+	return tr
 }
 
 func (r *onlineImportRig) respond(t *testing.T, w http.ResponseWriter, req *http.Request) {

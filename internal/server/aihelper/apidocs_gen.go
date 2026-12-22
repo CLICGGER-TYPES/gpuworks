@@ -161,7 +161,7 @@ var routeDocs = map[string]string{
 
 	"/api/v1/inference-templates/index": "模板索引（轻量列表，用于选择器）",
 
-	"/api/v1/inference-templates/model/{}": "按模型路径获取模板详情。`can_delete` 表示当前调用方有权请求删除整个模板，引用检查在删除时执行。",
+	"/api/v1/inference-templates/model/{}": "按模型路径获取模板详情。`can_delete` 表示当前调用方有权请求删除整个模板。多方案模板中，`can_delete_spec` 为真表示允许删除其中的自定义方案。引用检查在删除时执行。",
 
 	"/api/v1/inference-templates/my-chips": "当前集群实际探测到的加速卡列表，含 `key`、`vendor`、`name`、`display_name`、可选 `cc` 和已报告的 `arch_id`；未报告架构时省略 `arch_id`",
 
@@ -237,7 +237,7 @@ var routeDocs = map[string]string{
 
 	"/api/v1/monitor/series": "指标浏览器（`metric` 必填，`range` ∈ `15m|1h|6h|24h|168h`，默认 `1h`，或 `from`+`to`（`step` 默认约 240 个点、取 10 秒整数倍）；`by` ∈ `node|deployment|instance|gpu`，`fn` ∈ `avg|sum|max|rate`，默认 `avg`；`step` 默认按 `range` 推导，且不会低于该推导值；窗口内没有数据点的序列（如已删除或早已停报的部署、实例）不返回，也不计入上限；结果超过序列/点数上限时返回 400；成员全部应答时，没有数据且不在当前指标目录中的指标返回 400 `MONITOR_METRIC_INVALID`，`params.metric` 为请求值，`params.allowed` 为目录名排序去重后以逗号分隔的可选值；已登记但无数据返回空列表；实际存在的序列即使不在目录中也可查询）。带 `node` 标签的序列另带只用于显示的 `node_name`，带 `deployment` 标签的另带 `deployment_name`；节点或部署已删除时取删除时的名字，并带 `node_deleted` / `deployment_deleted` 为 `\"true\"`，两边都不认识的保持原样",
 
-	"/api/v1/networks": "网络列表（含加载关系、解析节点数、有提示的节点数）与角色/类型字典（`types`：`host_ethernet` / `host_rdma` / `accelerator_rdma` / `accelerator_hccs`；`type_roles`：每种类型可承担的角色）；第一项是管理网（`id` 0、`builtin: true`）",
+	"/api/v1/networks": "网络列表（含加载关系、解析节点数、有提示的节点数）与角色/类型字典（`types`：`host_ethernet` / `host_rdma` / `accelerator_rdma` / `accelerator_hccs` / `accelerator_ub`；`type_roles`：每种类型可承担的角色）；第一项是管理网（`id` 0、`builtin: true`）",
 
 	"/api/v1/networks/{}": "网络详情：加载关系、解析到的节点（网卡/IP/HCA/提示，以及节点的用户标签 `labels`）、最近一次内部测试；`id` 0 是管理网，节点带 `roles_off`；不能修改、删除、加载（返回 404），可以发起内部测试",
 
@@ -340,6 +340,8 @@ var routeDocs = map[string]string{
 	"/api/v1/server/listen": "server 的监听地址：已保存的 `console`/`agent`/`gateway` 地址、当前实际打开的 `running` 套接字、`restart_pending`（保存的地址要重启才生效）、`config_path`，以及 `editable`/`overridden`（未用 server.yaml 启动或被 `--addr` 覆盖时不可编辑）",
 
 	"/api/v1/server/outbound-policy": "出站私网访问策略：原始 `restrict_private_hosts`（默认 false）、`allow_private_hosts`、`editable` 与仅基于策略值的 `revision`；不返回配置文件其他字段",
+
+	"/api/v1/server/template-repository": "读取模板市场来源、受信 Hub 标识、离线目录和设置版本。仅返回配置摘要",
 
 	"/api/v1/settings": "全部设置项当前值（不含 `telemetry_export` 与 `branding`，它们只经各自的专用接口读写；也不含调度围栏的三个内部键）。某项存的值读不出（不是 JSON，或不是该键的类型、超出该键的取值范围；来自旧版本、恢复的备份或直接改库）时，该键的值换成 `{\"error\":{\"code\":\"SETTING_JSON_INVALID\",\"params\":{\"setting\":\"<键>\"},\"message\":\"…\"}}`，其余设置照常列出；经 `PUT` 写入合法值即修复（`security` 经 `PATCH /api/v1/security/settings`）",
 

@@ -69,7 +69,7 @@ func wireSweepMarket(t *testing.T, d *Deps, clock *atomic.Int64) {
 	now := func() time.Time {
 		return time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC).Add(time.Duration(clock.Load()) * time.Second)
 	}
-	p, err := marketplace.OpenConfigured(t.Context(), d.Store, deployment.CommunityInventory{Store: d.Store}, marketplace.OfflineConfig{Directory: dir, Now: now}, tr)
+	p, err := marketplace.OpenRepository(t.Context(), d.Store, deployment.CommunityInventory{Store: d.Store}, marketplace.OfflineConfig{Directory: dir, Now: now}, tr)
 	if err != nil || !p.OnlineEnabled() {
 		t.Fatalf("open sweep marketplace: %v", err)
 	}

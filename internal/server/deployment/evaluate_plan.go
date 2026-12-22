@@ -110,7 +110,7 @@ func (s *Service) evaluatePlan(env evaluatePlanEnv) (evaluatePlanResult, bool) {
 		// launch would use: one input, one breakdown, one schedule.
 		out.placement = previewPlan.Output.Placement
 		out.modelWeightBytes = previewPlan.Output.Breakdown.WeightBytes
-		resp.Breakdown = previewPlan.Output.Breakdown
+		resp.Breakdown = evaluateBreakdown(&previewPlan)
 		result := previewPlan.Output.Result
 		if !result.OK {
 			if count := planning.CardCountOf(previewPlan.Input, &result.Message); count != nil {

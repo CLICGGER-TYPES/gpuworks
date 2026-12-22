@@ -223,9 +223,9 @@ def exercise_network_type_matrix(page, dialog, t, events):
     Nothing is submitted here: the point is that picking a type really changes the
     form (not just the checked radio) and that switching away puts the fields back.
     """
-    kinds = ['host_ethernet', 'host_rdma', 'accelerator_rdma', 'accelerator_hccs']
-    rails = {'host_rdma', 'accelerator_rdma', 'accelerator_hccs'}
-    accelerator = {'accelerator_rdma', 'accelerator_hccs'}
+    from network_create_inventory import TYPES as kinds
+    accelerator = {'accelerator_rdma', 'accelerator_hccs', 'accelerator_ub'}
+    rails = {'host_rdma', *accelerator}
     name = dialog.get_by_role('textbox', name=t['form']['name'], exact=True)
     # A value in interface must not survive a move to a rails type, and the
     # bootstrap CIDR must be the field that remains.
@@ -389,11 +389,12 @@ def test_network_lifecycle(page, server, report, locale, bad_http, console_error
     # to a per-network page; the row itself is the stable proof the record exists.
     expect(page.get_by_role('dialog')).to_be_visible()
     expect(page.locator('tr').filter(has_text=name)).to_have_count(1)
-    persisted(page, server.base, path, draft, evidence)
+    actual = persisted(page, server.base, path, draft, evidence)
+    check(actual['attachments'] == [] and actual['resolved_node_count'] == 0, 'new network already attached')
     page.reload()
     expect(page.get_by_text(draft['description'], exact=True)).to_be_visible()
     expect(page.get_by_text(draft['cidr'], exact=True)).to_be_visible()
-    expect(page.get_by_text(t['detail']['noAttachments'], exact=True)).to_be_visible()
+    expect(page.get_by_role('dialog').get_by_text(t['detail']['noNodes'], exact=True)).to_be_visible()
     # The list row and the detail drawer each offer Edit; take the drawer's.
     header = page.get_by_role('dialog').filter(has=page.get_by_role('heading', name=name, exact=True)).first
     expect(header).to_be_visible()

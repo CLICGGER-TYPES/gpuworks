@@ -11,6 +11,7 @@
 | 档位 | 适用 | 准入门槛（Metal 可用内存） |
 |---|---|---|
 | `iq4nl-llamacpp-apple` | 36 GB 及以上内存的 Mac | 24 GiB |
+| `iq4nl-llamacpp-amd-gfx1100-w7900` | 单卡 Radeon PRO W7900 / W7900D（48 GB） | 单卡，至少 24 GiB |
 
 实测（M4 Max Mac Studio，128 GB，模板默认的 64K 上下文）：常驻约 21 GB（18 GB 权重以内存映射方式载入，另有约 3.9 GB 进程内存：KV 缓存与计算缓冲）；约 5 秒加载完成；短提示解码约 35 tok/s，10K token 上下文时约 32 tok/s；10K token 提示的预填充约 300 tok/s。32 GB 的 Mac（默认工作集约 21 GiB）放不下。
 
@@ -21,6 +22,16 @@ callable 档位没有参数字典，调整都在部署表单的「自定义参�
 ## 思考内容
 
 回复里模型的思考内容在 `reasoning_content`，与 `content` 分开。对话模板接受 `reasoning_effort`（`none`、`minimal`、`low`、`medium`、`high`（默认）、`xhigh`、`max`，或 0.0–0.99 的数），可以作为请求字段，也可以放在 `chat_template_kwargs` 里。它只是提示、不是开关：设为 `none` 时模型仍会写一段简短的思考。
+
+## Radeon PRO W7900 / W7900D（gfx1100，48 GB）
+
+2026-12-21 经 GPUWorks 在单卡 Radeon PRO W7900D 48 GB（RDNA3，`gfx1100`）上实测，档位 `iq4nl-llamacpp-amd-gfx1100-w7900`，镜像 `gpuworks/gpuworks-runner:rocm10.0-llama.cpp-b13559-r1`（llama.cpp b13559，用 ROCm 10 以 `GGML_HIP` 编译）。IQ4_NL 文本模型（17.6 GB）与 Q8_0 视觉投影整块放进显存，上下文 64K，四个槽位共用。试验场单请求：TTFT 0.85 s，TPOT 21 ms（48.6 tok/s）。2026-12-22 又用 quay.io 上已发布的镜像重新部署并对话：单流 48.7 tok/s。平台评测，随机输入 2048 / 输出 512 token，每个并发 3 轮（tokenizer 取自词表相同的另一个仓库）：
+
+| 并发 | 输出吞吐（tok/s） | 总吞吐（tok/s） | TTFT P50 / P99 | TPOT P50 / P99 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 40.2 | 214.2 | 2.04 / 2.06 s | 20.9 / 21.1 ms |
+| 2 | 33.1 | 175.2 | 3.96 / 4.13 s | 45.0 / 53.0 ms |
+| 4 | 98.1 | 519.4 | 6.80 / 7.80 s | 26.1 / 35.5 ms |
 
 ## 已知限制
 

@@ -8,6 +8,7 @@ import type { NetworkDetail, NodeNetworks } from "../src/networkTypes";
 
 const { cleanup, fireEvent, render, screen, within } = await import("@testing-library/react");
 const { RailsCell, BootstrapCell } = await import("../src/pages/networks/RDMAEndpoints.tsx");
+const { railAddress } = await import("../src/pages/networks/networkDisplay.tsx");
 const { api } = await import("../src/api.ts");
 const { i18n } = await createI18n(["networks"]);
 afterEach(cleanup);
@@ -65,3 +66,27 @@ for (const bootstrap of [true, false]) {
     }
   });
 }
+
+test("UB endpoints use the server's gap and never borrow a RoCE address", async () => {
+  const detail: NetworkDetail = JSON.parse(readFileSync(new URL("./fixtures/network-detail.json", import.meta.url), "utf8"));
+  const base = { name: "npu0", index: 0, ip: "192.0.2.11", state: "UP", netmask: "", speed_gbps: 200 };
+  const original = api.nodeNetworks;
+  api.nodeNetworks = async () => ({ ...inventory, accelerator_ports: [
+    { ...base, ub_state: "UP", ub_gap: "unknown" },
+    { ...base, name: "npu1", index: 1, ub_domain: "pod-a", ub_state: "DOWN", ub_gap: "inactive" },
+    { ...base, name: "npu2", index: 2 },
+  ] });
+  try {
+    const rail = { ...detail.nodes[0].hcas[0], name: "npu3", ip: "", link_layer: "ub" as const };
+    assert.equal(railAddress(rail), "UB");
+    assert.equal(railAddress({ ...rail, link_layer: "" }), "—");
+    render(<I18nextProvider i18n={i18n}><RailsCell network={{ ...detail, type: "accelerator_ub" }} node={{ ...detail.nodes[0], hcas: [rail] }} onChanged={() => {}} /></I18nextProvider>);
+    assert.equal(screen.queryAllByText("UB").length, 1);
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(i18n.t("rail.addCard")) }));
+    await screen.findByText("npu0 · — · " + i18n.t("rail.gap.ubUnknown"));
+    assert.ok(!!screen.queryByText("npu1 · pod-a · " + i18n.t("rail.gap.inactive")), "down endpoint");
+    assert.equal(screen.queryAllByText(/npu2|192\.0\.2\.11/).length, 0);
+  } finally {
+    api.nodeNetworks = original;
+  }
+});

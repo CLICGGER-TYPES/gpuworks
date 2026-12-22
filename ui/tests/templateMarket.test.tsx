@@ -160,8 +160,13 @@ test("changed catalog restarts the same filtered search and expired pages disabl
 
 test("selecting one of two same-name releases checks only that version and never creates an import", async t => {
   const paths: string[] = [];
+  const relatedIndex = "/api/v1/inference-templates/index?related_to=qwen%2F8b";
   t.mock.method(api.community, "copies", async () => ({items:[], total:0}));
-  t.mock.method(globalThis, "fetch", async (url: string) => {
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (url === relatedIndex) {
+      paths.push(`${init?.method ?? "GET"} ${url}`);
+      return Response.json({ items: [], model_key: other.model_key });
+    }
     paths.push(String(url));
     return Response.json(paths.length === 1 ? { ...first, items: [plan, other], next_cursor: null, sync_failed: true } : details);
   });
@@ -178,7 +183,9 @@ test("selecting one of two same-name releases checks only that version and never
   assert.ok(panel.getByText("Resources split"));
   assert.ok(panel.getByText(/96 GB/));
   assert.ok(panel.getByText(/Administrators can still save/));
-  assert.deepEqual(paths, ["/api/v1/community/plans?limit=20", "/api/v1/community/plans/P2?hub=flitai&release_id=R20"]);
+  assert.deepEqual(paths, [
+    "/api/v1/community/plans?limit=20", "/api/v1/community/plans/P2?hub=flitai&release_id=R20", `GET ${relatedIndex}`,
+  ]);
 });
 
 test("the marketplace detail page aborts a closed request and rejects cross-version display on retry", async t => {

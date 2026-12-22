@@ -33,6 +33,7 @@ function readQuery(params: URLSearchParams): CommunityCatalogQuery {
     limit: !cursor && !params.has("limit") ? loadColumnPrefs("template-market", []).pageSize ?? 20
       : PAGE_SIZE_OPTIONS.find(size => String(size) === params.get("limit")) ?? 20,
     hub: params.get("hub") || undefined,
+    model_key: params.get("model_key") || undefined,
     q: params.get("q") || undefined,
     source: source === "community" || source === "official" ? source : undefined,
     engine: params.get("engine") || undefined,
@@ -46,7 +47,7 @@ function readQuery(params: URLSearchParams): CommunityCatalogQuery {
 function searchFor(query: CommunityCatalogQuery) {
   const params = new URLSearchParams({ view: "market" });
   params.set("limit", String(query.limit));
-  for (const key of ["hub", "q", "source", "engine", "gpu", "compatible_only", "cursor", "index_revision"] as const) {
+  for (const key of ["hub", "model_key", "q", "source", "engine", "gpu", "compatible_only", "cursor", "index_revision"] as const) {
     if (query[key]) params.set(key, String(query[key]));
   }
   return params;

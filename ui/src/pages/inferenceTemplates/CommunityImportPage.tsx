@@ -8,6 +8,7 @@ import { Button } from "../../components/ui/button";
 import { useSessionUser } from "../../components/sessionUser";
 import { LocalRelease } from "./LocalRelease";
 import { OnlineRelease } from "./OnlineRelease";
+import OfflineCatalogImport from "./OfflineCatalogImport";
 import { useIsAdmin } from "../../components/useIsAdmin";
 import { FileUpload } from "../../ui-kit/FileUpload";
 import { Notice } from "../../ui-kit/Notice";
@@ -21,7 +22,7 @@ export default function CommunityImportPage() {
   const admin = useIsAdmin();
   const session = useSessionUser();
   const requested = hash ? "invalid" : requestedRelease(new URLSearchParams(search));
-  const online = session?.template_market_online === true;
+  const online = session?.template_market_online === true || session?.template_market_local === true;
   const key = [session?.tenant?.id, session?.id, session?.role, search].join("|");
   if (requested && !session) return <Spinner label={t("catalog.running")} />;
   const showRelease = requested && requested !== "invalid" && online && !(admin && state?.localFile);
@@ -43,12 +44,19 @@ function ImportForm({ requested, online }: { requested: CommunityRelease | null;
   const { t } = useTranslation("inferenceTemplates");
   const navigate = useNavigate();
   const [selection, setSelection] = useState<Selection>();
+  const [catalog, setCatalog] = useState<File>();
   const request = useRef<AbortController | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   useEffect(() => () => request.current?.abort(), []);
 
   async function choose(file: File | null) {
     request.current?.abort();
+    if (!requested && file?.name.toLowerCase().endsWith(".zip")) {
+      setSelection(undefined);
+      setCatalog(file);
+      return;
+    }
+    setCatalog(undefined);
     if (!file) {
       setSelection(undefined);
       return;
@@ -83,11 +91,12 @@ function ImportForm({ requested, online }: { requested: CommunityRelease | null;
     <section className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-xl border border-border-subtle p-5">
       <div className="grid gap-1">
         <h2 className="text-base font-semibold">{t("market.file")}</h2>
-        <p className="text-body text-fg-muted">{t("market.hint")}</p>
+        <p className="text-body text-fg-muted">{t(requested ? "market.hint" : "market.fileTypes")}</p>
       </div>
-      <FileUpload value={selection?.file ?? null} onChange={file => void choose(file)} disabled={saving}
-        aria-label={t("market.file")} accept=".yaml,.yml,.gpuworks-catalog.tar.gz,.tar.gz" />
+      <FileUpload value={catalog ?? selection?.file ?? null} onChange={file => void choose(file)} disabled={saving}
+        aria-label={t("market.file")} accept={".yaml,.yml,.gpuworks-catalog.tar.gz,.tar.gz" + (requested ? "" : ",.zip")} />
     </section>
+    {catalog && <OfflineCatalogImport file={catalog} saving={saving} setSaving={setSaving} />}
     {selection?.error && <Notice role="alert" tone="danger" title={selection.error}
       action={<Button variant="secondary" onClick={() => void choose(selection.file)}>{t("market.recheck")}</Button>} />}
     {selection && !selection.error && !selection.review && <Spinner label={t("market.reading")} />}

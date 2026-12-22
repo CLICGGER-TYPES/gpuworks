@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { EligibleNode, Node } from "../../api";
 import { nodeDisplayName, nodeRankAddress } from "../../nodeDisplay";
 import NodePicker from "../../nodes/NodePicker";
+import { nodeSelectable } from "./deployPlacementRefusal";
 import { placementRefusalText } from "./deploySchedule";
 
 const ONLINE = { state: ["online"] };
@@ -16,9 +17,14 @@ function eligibility(t: TFunction<"deploy">, eligibleNodes: EligibleNode[] | und
   const texts = (judged?.reasons ?? [])
     .map((reason) => placementRefusalText(t, reason))
     .filter(Boolean);
-  // first is why the node is turned down, as the option itself says it: the
-  // reason the server gave, not a guess at its kind.
-  return { eligible: judged ? judged.eligible : true, reasons: texts.join(" · "), first: texts[0] ?? "" };
+  const selectable = judged ? nodeSelectable(judged) : true;
+  return {
+    selectable,
+    hint: judged?.manual_gpu_selection
+      ? t("placementReason.manualGPUSelection", { gpus: judged.manual_gpu_count })
+      : selectable ? "" : texts[0],
+    reasons: texts.join(" · "),
+  };
 }
 
 type Props = {
@@ -37,9 +43,9 @@ type Props = {
 
 /**
  * EligibleNodePicker picks online nodes for a deployment draft, searched on
- * the server, rendering evaluate's eligibility answer: an ineligible node is
- * listed but disabled, with the first reason it was turned down for beside
- * its name and all of them in the option's title. A multi-node rank
+ * the server. An estimate-only refusal may still offer the card picker.
+ * Disabled nodes show their first refusal beside the name and all reasons
+ * in the option's title. A multi-node rank
  * (rankAddress) must also advertise an address the group can reach - its
  * compute network's IP, else its direct address.
  *
@@ -59,14 +65,14 @@ const EligibleNodePicker = forwardRef<HTMLInputElement, Props>(function Eligible
       onChange={(value) => control.onChange?.(value)}
       filter={ONLINE}
       optionLabel={(node) => {
-        const { eligible, first } = eligibility(t, eligibleNodes, node);
-        const label = `${nodeDisplayName(node)} · ${node.gpu_count} GPU${eligible || !first ? "" : ` · ${first}`}`;
+        const { hint } = eligibility(t, eligibleNodes, node);
+        const label = `${nodeDisplayName(node)} · ${node.gpu_count} GPU${hint ? ` · ${hint}` : ""}`;
         return reachable(node) ? label : `${label} · ${rankAddress!.suffix}`;
       }}
-      optionDisabled={(node) => !eligibility(t, eligibleNodes, node).eligible || !reachable(node)}
+      optionDisabled={(node) => !eligibility(t, eligibleNodes, node).selectable || !reachable(node)}
       optionTitle={(node) => {
-        const { reasons } = eligibility(t, eligibleNodes, node);
-        return reachable(node) ? reasons : [reasons, rankAddress!.hint].filter(Boolean).join(" · ");
+        const { hint, reasons, selectable } = eligibility(t, eligibleNodes, node);
+        return [selectable && hint, reasons, !reachable(node) && rankAddress?.hint].filter(Boolean).join(" · ");
       }}
     />
   );

@@ -18,8 +18,17 @@
     "unknownRisks": "没有可核验的风险信息",
     "info": "{{model}} 使用 {{engine}} 引擎，当前方案为 {{spec}}。",
     "originalInfo": "{{publisher}} 发布了 {{model}} 的 {{spec}} 方案，版本为 {{version}}。",
-    "size": "权重大小",
-    "specLabel": "{{engine}} · {{vendor}} · {{name}}"
+    "size": "权重大小"
+  },
+  "related": {
+    "title": "更多方案",
+    "count_one": "{{count}} 个方案",
+    "count_other": "{{count}} 个方案",
+    "sameWeights": "相同权重与精度",
+    "unknownWeights": "权重待确认",
+    "unknownPrecision": "精度待确认",
+    "failed": "部分方案加载失败，请重试。",
+    "missing": "找不到所选方案，请返回列表重新选择。"
   },
   "flow": {
     "ready": "就绪 {{ready}}/{{total}}",
@@ -192,6 +201,14 @@
     "noRevision": "未收到副本版本号，请重新预览",
     "readError": "无法读取方案，请重试",
     "file": "签名文件",
+    "fileTypes": "选择签名模板（.yaml、.tar.gz）或离线目录（.zip）",
+    "archiveHint": "安装后将切换到离线目录并停止联网同步，已导入的模板会保留。",
+    "archiveTrust": "首次导入请提供从发布方独立获取的 trust.json。",
+    "archiveTooLarge": "信任文件不能超过 8 KiB，目录包不能超过 128 MiB。",
+    "archiveInstall": "安装离线目录",
+    "archiveFailed": "安装失败，请重新选择目录包。",
+    "archiveUntrusted": "无法核验签名，请检查目录包和信任文件。",
+    "archiveReadOnly": "当前部署不支持安装离线目录。",
     "hint": "选择 .yaml 或 .gpuworks-catalog.tar.gz 原件",
     "reading": "正在核对签名和集群资源",
     "files": "文件清单与摘要（{{total}}）",
@@ -302,12 +319,12 @@
     "close": "关闭",
     "browse": "在线模板",
     "local": "本地文件",
-    "search": "搜索模型、档位或引擎",
+    "search": "搜索模型、方案或引擎",
     "channel": "模板渠道",
     "version": "目录版本 {{version}}",
     "import": "导入",
     "imported": "已导入",
-    "conflict": "用户档位 {{model}} / {{spec}} 已存在。覆盖后，新部署将使用所选版本。",
+    "conflict": "用户方案 {{model}} / {{spec}} 已存在。覆盖后，新部署将使用所选版本。",
     "replace": "覆盖导入",
     "success": "已导入 {{model}} / {{spec}}",
     "image": "运行镜像",
@@ -326,11 +343,11 @@
     "actions": "操作",
     "title": "导出模板",
     "action": "导出",
-    "select": "选择导出档位",
-    "all": "全部档位（{{count}} 个）",
+    "select": "选择导出方案",
+    "all": "全部方案（{{count}} 个）",
     "download": "下载模板包",
     "contents": "模板包包含所选配置、说明文件和附件。模型权重和运行镜像需单独获取。",
-    "duplicate": "存在同名档位，请按来源选择其中一个导出。"
+    "duplicate": "存在同名方案，请按来源选择其中一个导出。"
   },
   "breadcrumb": { "services": "推理服务", "templates": "推理模板" },
   "page": { "loading": "正在加载推理模板…", "title": "推理模板", "loadFailed": "推理模板加载失败：{{detail}}" },
@@ -370,11 +387,11 @@
     "manualArchIDPlaceholder": "如 gfx942、gfx950",
     "useCatalog": "直接选用目录项",
     "switchAndUse": "切换并选用 {{name}}",
-    "catalogMatch": "目录已收录 {{name}}，匹配 {{models}} 个模型 / {{specs}} 个档位",
+    "catalogMatch": "目录已收录 {{name}}，匹配 {{models}} 个模型 / {{specs}} 个方案",
     "vendorConflict": "「{{name}}」属于{{vendor}}目录型号 {{suggested}}",
     "detectedDuplicate": "该芯片已在环境中接入",
-    "previewMatched": "全平台匹配 {{models}} 个模型 / {{specs}} 个档位",
-    "previewEmpty": "当前目录暂无匹配档位，仍可加入关注",
+    "previewMatched": "全平台匹配 {{models}} 个模型 / {{specs}} 个方案",
+    "previewEmpty": "当前目录暂无匹配方案，仍可加入关注",
     "previewUnavailable": "暂无法校验该芯片，请检查网络连接后重试",
     "discardTitle": "放弃未保存的修改？",
     "discardBody": "关闭后将丢失本次关注芯片修改。",
@@ -395,7 +412,7 @@
   "masterState": { "present": "模型文件已就位", "absent": "模型已登记，文件未就位" },
   "scenario": { "general": "通用" },
   "weightSources": { "title": "权重来源", "huggingface": "Hugging Face", "modelscope": "ModelScope", "local": "已注册的本地权重" },
-  "flat": { "description": "浏览扁平目录中的可部署模型档位", "hypotheticalPrompt": "GPU 型号名称", "vendorPrompt": "GPU 厂商", "importTemplates": "导入模板", "importHint": "支持扁平 YAML，或带适配器资产与说明文档的 .gpuworks-catalog.tar.gz 模板包", "imported": "模板已导入", "overwritePrompt": "同名用户档位已存在，是否覆盖？{{detail}}", "overwritten": "同名用户档位已覆盖", "overwriteTitle": "覆盖同名用户档位？", "overwriteOk": "覆盖", "cancel": "取消", "search": "搜索模板、发布者、模型或权重", "modelCount": "{{count}} 个原始模型", "deployableCount": "{{count}} 个可部署档位", "selectedChip": "已选芯片：{{chip}}", "retry": "重试", "empty": "没有符合筛选条件的模型", "myTemplates": "我的模板", "saved": "模板已保存", "edit": "编辑", "context": "上下文", "specCount": "档位数", "specID": "档位标识", "builtInSource": "内置", "userSource": "用户", "details": "详情", "emptySpecs": "该引擎没有档位", "gpus": "适用 GPU", "sources": "下载源", "imageSources": "镜像来源", "commandPreview": "服务端命令预览", "editYAML": "编辑扁平 YAML", "save": "保存", "addHypothetical": "添加芯片", "chooseChip": "从静态硬件目录选择芯片", "add": "添加", "alternativeAvailable": "当前集群还有其他量化的可部署档位。" },
+  "flat": { "description": "浏览扁平目录中的可部署模型方案", "hypotheticalPrompt": "GPU 型号名称", "vendorPrompt": "GPU 厂商", "importTemplates": "导入模板", "importHint": "支持扁平 YAML，或带适配器资产与说明文档的 .gpuworks-catalog.tar.gz 模板包", "imported": "模板已导入", "overwritePrompt": "同名用户方案已存在，是否覆盖？{{detail}}", "overwritten": "同名用户方案已覆盖", "overwriteTitle": "覆盖同名用户方案？", "overwriteOk": "覆盖", "cancel": "取消", "search": "搜索模板、发布者、模型或权重", "modelCount": "{{count}} 个原始模型", "deployableCount": "{{count}} 个可部署方案", "selectedChip": "已选芯片：{{chip}}", "retry": "重试", "empty": "没有符合筛选条件的模型", "myTemplates": "我的模板", "saved": "模板已保存", "edit": "编辑", "context": "上下文", "specID": "方案标识", "builtInSource": "内置", "userSource": "用户", "details": "详情", "emptySpecs": "该引擎没有方案", "gpus": "适用 GPU", "sources": "下载源", "imageSources": "镜像来源", "commandPreview": "服务端命令预览", "editYAML": "编辑扁平 YAML", "save": "保存", "addHypothetical": "添加芯片", "chooseChip": "从静态硬件目录选择芯片", "add": "添加", "alternativeAvailable": "当前集群还有其他量化的可部署方案。" },
   "editor": {
     "reset": "重置",
     "saveFailed": "保存失败",
@@ -406,27 +423,25 @@
     "discard": "放弃修改",
     "keepEditing": "继续编辑",
     "modelChangedTitle": "model_id 已变更",
-    "modelChangedBody": "YAML 的目标模型从「{{from}}」改成了「{{to}}」。保存将替换「{{to}}」的同名用户档位并覆盖其模型级字段，确定继续吗？",
+    "modelChangedBody": "YAML 的目标模型从「{{from}}」改成了「{{to}}」。保存将替换「{{to}}」的同名用户方案并覆盖其模型级字段，确定继续吗？",
     "overwriteSave": "保存并覆盖",
-    "deleteSpec": "删除用户档位 {{name}}",
-    "templateDeleted": "模板 {{name}} 及其所有档位已删除",
+    "deleteSpec": "删除当前方案",
+    "templateDeleted": "模板「{{name}}」已删除",
     "deleteTemplate": "删除模板",
-    "deleteTemplateBody": "删除「{{name}}」将同时删除该模板下的所有档位。此操作无法撤销。",
-    "deleteSpecTitle": "删除该用户档位？",
-    "deleteSpecBody": "将从模板中移除「{{name}}」，内置档位不受影响；删除最后一个用户档位会移除整个模板。",
-    "deleteSpecOk": "删除",
-    "specDeleted": "用户档位 {{name}} 已删除",
-    "modelDeleted": "最后一个用户档位已删除，模板 {{name}} 已移除"
+    "deleteTemplateBody": "确定删除模板「{{name}}」吗？此操作无法撤销。",
+    "deleteTemplateAll": "将删除模板「{{name}}」及其中的全部 {{count}} 个方案。此操作无法撤销。",
+    "deleteSpecBody": "确定删除方案「{{name}}」吗？模板和其他方案将保留。",
+    "specDeleted": "方案「{{name}}」已删除"
   },
   "warnings": {
     "title_one": "已导入，有 {{count}} 项需要确认",
     "title_other": "已导入，有 {{count}} 项需要确认",
-    "CATALOG_CALLABLE_METRICS_UNDECLARED": "{{model_id}} 的档位“{{spec}}”使用 callable 引擎但没有声明 api.metrics：除非引擎的 /metrics 恰好使用 vLLM 或 SGLang 的指标名，监控中心不会有它的引擎指标。",
-    "CATALOG_HEALTH_ENDPOINT_UNDECLARED": "{{model_id}} 的档位“{{spec}}”使用 callable 引擎但没有声明 api.health_endpoint：就绪探测会使用默认的 /health。",
-    "CATALOG_CALLABLE_SERVED_NAME_FIXED": "{{model_id}} 的档位“{{spec}}”使用 callable 引擎，但 --served-model-name 写死为 {{name}}，会校验模型名的引擎会拒绝网关请求；请改用 ${SERVED_MODEL_NAME}。",
-    "CATALOG_DISPLAY_PROFILE_RETIRED": "{{model_id}} 的档位“{{spec}}”用了已停用的 display_profile 或 gpus.display_target，导入时已忽略；请改用 display_name_zh_cn 和 display_name_en。",
-    "CATALOG_PERFORMANCE_TRADEOFFS_NOT_KEPT": "{{model_id}} 的档位“{{spec}}”写了 performance_tradeoffs：已校验，但平台只读取内置模板里的理由，导入的档位不保留它们。",
-    "CATALOG_ARG_PASSED_THROUGH": "{{model_id}} 的档位“{{spec}}”给 {{flag}} 写了 {{value}}，平台参数字典读不出这个值。它会原样传给引擎，但部署表单和显存估算看不到它。"
+    "CATALOG_CALLABLE_METRICS_UNDECLARED": "{{model_id}} 的方案“{{spec}}”使用 callable 引擎但没有声明 api.metrics：除非引擎的 /metrics 恰好使用 vLLM 或 SGLang 的指标名，监控中心不会有它的引擎指标。",
+    "CATALOG_HEALTH_ENDPOINT_UNDECLARED": "{{model_id}} 的方案“{{spec}}”使用 callable 引擎但没有声明 api.health_endpoint：就绪探测会使用默认的 /health。",
+    "CATALOG_CALLABLE_SERVED_NAME_FIXED": "{{model_id}} 的方案“{{spec}}”使用 callable 引擎，但 --served-model-name 写死为 {{name}}，会校验模型名的引擎会拒绝网关请求；请改用 ${SERVED_MODEL_NAME}。",
+    "CATALOG_DISPLAY_PROFILE_RETIRED": "{{model_id}} 的方案“{{spec}}”用了已停用的 display_profile 或 gpus.display_target，导入时已忽略；请改用 display_name_zh_cn 和 display_name_en。",
+    "CATALOG_PERFORMANCE_TRADEOFFS_NOT_KEPT": "{{model_id}} 的方案“{{spec}}”写了 performance_tradeoffs：已校验，但平台只读取内置模板里的理由，导入的方案不保留它们。",
+    "CATALOG_ARG_PASSED_THROUGH": "{{model_id}} 的方案“{{spec}}”给 {{flag}} 写了 {{value}}，平台参数字典读不出这个值。它会原样传给引擎，但部署表单和显存估算看不到它。"
   },
   "runtime": {
     "deploymentResources": "部署资源",
@@ -479,7 +494,7 @@
       "scaleHelp": "原始耗时乘以换算系数得到平台记录的耗时，默认系数为 1。例如，引擎按毫秒上报耗时 250，乘以 0.001 后，平台按秒记录为 0.25。"
     },
     "requestStats": "逐请求统计映射",
-    "noMonitoring": "此档位未自定义监控配置。部署时，平台会按推理引擎的默认规则采集指标。",
+    "noMonitoring": "此方案未自定义监控配置。部署时，平台会按推理引擎的默认规则采集指标。",
     "showDetails": "查看明细",
     "hideDetails": "收起明细",
     "assets": "随包附件",
@@ -495,6 +510,6 @@
   },
   "detail": {
     "operations": "推理能力", "inputModalities": "输入模态",
-    "sizePending": "体积待补充", "loadFailed": "推理模板详情加载失败：{{detail}}", "cloneFailed": "克隆失败：{{detail}}", "notFound": "没有找到该推理模板", "back": "返回列表", "clone": "克隆", "deploy": "部署", "modelID": "模型 ID", "engine": "引擎", "source": "模型信息来源", "vendorGroup": "{{vendor}} · {{count}} 个档位", "configuration": "运行配置", "usage": "使用说明", "instructions": "模型说明", "noInstructions": "该模型没有附带本地化使用说明", "noOperations": "该档位没有可用于试验场的接口", "openPlayground": "在试验场中打开"
+    "sizePending": "体积待补充", "loadFailed": "推理模板详情加载失败：{{detail}}", "cloneFailed": "克隆失败：{{detail}}", "notFound": "没有找到该推理模板", "back": "返回列表", "clone": "克隆", "deploy": "部署", "modelID": "模型 ID", "engine": "引擎", "source": "模型信息来源", "vendorGroup": "{{vendor}} · {{count}} 个方案", "configuration": "运行配置", "usage": "使用说明", "instructions": "模型说明", "noInstructions": "该模型没有附带本地化使用说明", "noOperations": "该方案没有可用于试验场的接口", "openPlayground": "在试验场中打开"
   }
 }

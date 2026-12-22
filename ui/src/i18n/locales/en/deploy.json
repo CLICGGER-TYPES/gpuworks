@@ -108,6 +108,8 @@
     "cloneSuccess": "Template cloned",
     "cloneFailed": "Failed to clone template: {{detail}}"
   },
+  "startupRank": "{{node}} · Rank {{rank}}",
+  "startupUnit": "Replica {{unit}}",
   "warning": {
     "VLLM_OMNI_MISSING": "The launch command uses --omni, but {{image}} does not include vLLM-Omni. Startup is expected to fail. Select an Omni-capable image.",
     "VLLM_OMNI_UNVERIFIED": "The launch command uses --omni. GPUWorks cannot confirm whether {{image}} includes vLLM-Omni. Check the image contents.",
@@ -142,6 +144,7 @@
     "PLANNING_ENGINE_UNAVAILABLE": "Configuration for inference engine {{engine}} is unavailable: {{detail}}. Select another engine.",
     "PLANNING_GPU_ARCH_CAUTION": "GPU architecture note: {{detail}}. Verify the selected precision and image version.",
     "PLANNING_MODEL_WEIGHT_UNKNOWN": "The model weight size is unknown, so the current VRAM estimate is incomplete. Refresh the model metadata and try again.",
+    "PLANNING_MANUAL_GPU_STARTUP": "Estimated startup memory is {{required_gib}} GiB per GPU, above the {{available_gib}} GiB budget. You can deploy on the selected GPUs, but the engine may run out of memory at startup.",
     "PLANNING_KV_BELOW_CONTEXT": "The estimated KV cache capacity is {{kv_tokens}} tokens, below the maximum context of {{max_model_len}}. Actual capacity depends on the attention architecture and inference engine, so the estimate may be inaccurate. You can lower the maximum context or continue with the current settings; the engine may fail to start.",
     "PLANNING_GPUS_CROSS_CPU": "GPUs {{pairs}} talk across CPUs (SYS), which slows multi-GPU parallelism. Pick cards on one NUMA node, or a node whose cards all sit under one CPU.",
     "IMAGE_PARTITION_PROFILE_UNBUILT": "Image CANN {{framework_version}} × {{arch}} is not in the built dGPU asset matrix; the probe only verifies the node execution path, the image itself may still be incompatible.",
@@ -267,6 +270,7 @@
     "tenant_disabled": "Waiting: the tenant is disabled. Replicas start once a platform administrator enables it, and nothing running is stopped."
   },
   "placementReason": {
+    "manualGPUSelection": "Select {{gpus}} manually · Low VRAM",
     "node_cordoned": "The node is cordoned. Resume scheduling on it or choose another node.",
     "ineligible": "The node does not satisfy this deployment's node requirements.",
     "node_offline": "The node is offline. Bring it online or select another node.",
@@ -279,7 +283,8 @@
     "gpuCC": "CC {{value}}",
     "gpuNamePattern": "name pattern {{value}}",
     "noReportedGPU": "no reported GPUs",
-    "hardwareDifference": "Required: {{required}}. Reported: {{actual}}. No GPU passed the deployment hardware checks."
+    "hardwareDifference": "Required: {{required}}. Reported: {{actual}}. No GPU passed the deployment hardware checks.",
+    "candidateHardwareDifference": "No GPU matches the candidate template specs ({{specs}}). Reported: {{actual}}."
   },
   "distributedRecommendationReason": {
     "no_layout": "No TP and PP combination fits the stated degrees and these nodes' GPU counts."
@@ -652,11 +657,11 @@
     "contextExceeds": "One request of the maximum context does not fit in the KV cache. Startup memory is about {{required}} / {{capacity}} GiB per GPU.",
     "grade": {
       "rough": "Rough Estimate",
-      "notApplicable": "Not applicable",
       "measured": "Measured",
       "incomplete": "Incomplete"
     },
     "segment": {
+      "catalog": "Template memory requirement",
       "weights": "Weights",
       "graph": "CUDA graph capture",
       "multimodal": "Multimodal Encoder",
@@ -670,9 +675,11 @@
     "measured": "Measured",
     "maxConcurrency": "Estimated maximum concurrency: {{value}}",
     "startupMinimum": "Minimum startup requirement: {{value}} GiB",
+    "cpuOffload": "CPU offload keeps {{value}} GiB of weights per GPU in host memory; the estimate excludes them.",
+    "offloadUncounted": "Some weights stay in host memory but are still counted here, so the estimate may be high.",
     "actualTotal": "Actual measured usage: {{value}} GiB",
     "utilization": "(utilization {{value}}%)",
-    "confidence": "Estimate confidence: {{value}}",
+    "kvBasis": "KV capacity basis: {{value}}",
     "partitionCapacity": "dGPU limit {{value}} GiB",
     "kvPoolSummary": "KV pool {{value}} GiB · estimated {{tokens}} tokens",
     "measuredKvSummary": "KV pool {{value}} GiB · {{tokens}} tokens reported by the engine at startup",
@@ -809,6 +816,7 @@
       "previewTitle": "Preview (the actual scheduling decides)",
       "multiAutoTitle": "Nodes picked automatically",
       "autoGroupNoPreview": "No group of nodes fits yet; see the message above.",
+      "autoGroupRequiresTP": "Enter TP to preview the node group.",
       "systemConditions": "Hardware and network",
       "systemConditionsHelp": "Only nodes carrying one of the chosen values for each kind are candidates. Values of one kind are alternatives; different kinds must all hold.",
       "systemConditionsPlaceholder": "Any hardware, any network",
@@ -970,6 +978,7 @@
       "fromNodes": "Leave a degree empty to recommend a layout that fits all selected nodes.",
       "tpAutomatic": "Leave empty to size from the memory estimate and topology",
       "tpRequiredAuto": "Automatic placement needs a TP: the platform has to know how many GPUs each node gives a rank",
+      "enterTP": "Enter a TP degree",
       "tensor": "Tensor Parallel",
       "expert": "Expert Parallel",
       "moeOnly": "MoE only",

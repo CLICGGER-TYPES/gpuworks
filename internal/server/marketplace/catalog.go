@@ -74,6 +74,9 @@ func (x snapshot) decodeIndex(raw []byte, now time.Time) (planIndex, error) {
 	}
 	plans, ids := map[string]bool{}, map[string]bool{}
 	for _, p := range index.Plans {
+		if p.Source == "official" && len(x.hub.Official) == 0 {
+			return index, ErrUntrusted
+		}
 		if plans[p.PlanID] || ids[p.ReleaseID] || !validIdentity(x.hub.ID, p.identity(x.hub.ID)) || !validDigest(p.ManifestSHA) ||
 			!validFile(p.FileSHA, p.Format, p.Size) ||
 			p.GPUs.Vendor == "" || p.Engine == "" || p.Quantization == "" || p.HighRiskCount < 0 || p.RiskCount < p.HighRiskCount {

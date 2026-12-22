@@ -12,10 +12,11 @@ import { Textarea } from "../../components/ui/textarea";
 import { ConsoleIcon } from "../../ui-kit/consoleIcons";
 import { releaseQuery } from "./communityLinks";
 
-export function CommunityImportMenu() {
+export function CommunityImportMenu({ allowLinks = true }: { allowLinks?: boolean }) {
   const { t } = useTranslation("inferenceTemplates");
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  if (!allowLinks) return <Button variant="primary" leadingIcon={ConsoleIcon.add} onClick={() => navigate("/community/import")}>{t("views.file")}</Button>;
   return <>
     <DropdownMenu>
       <DropdownTrigger render={<Button variant="primary" leadingIcon={ConsoleIcon.add} trailingIcon={ConsoleIcon.chevronDown}>{t("flat.importTemplates")}</Button>} />

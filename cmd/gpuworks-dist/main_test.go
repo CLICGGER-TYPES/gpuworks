@@ -102,22 +102,27 @@ func TestAssembleWritesASignedTree(t *testing.T) {
 	if index.ImageCatalogV5 == nil || index.ImageCatalogV4 == nil || index.ImageCatalogV5.Path == index.ImageCatalogV4.Path {
 		t.Fatalf("index catalogs = v5 %+v v4 %+v", index.ImageCatalogV5, index.ImageCatalogV4)
 	}
-	if index.ImageCatalogV9 == nil || index.CurrentImageCatalog() != index.ImageCatalogV9 || index.ImageCatalogV8 == nil || index.ImageCatalogV7 == nil || index.ImageCatalogV6 == nil {
-		t.Fatal("signed index must offer the full catalog and its schema 8, 7 and 6 projections")
+	if index.ImageCatalogV10 == nil || index.CurrentImageCatalog() != index.ImageCatalogV10 || index.ImageCatalogV9 == nil || index.ImageCatalogV8 == nil || index.ImageCatalogV7 == nil || index.ImageCatalogV6 == nil {
+		t.Fatal("signed index must offer the full catalog and its schema 9, 8, 7 and 6 projections")
+	}
+	v9 := readTree(t, in.OutDir, index.ImageCatalogV9.Path)
+	if old, err := manifest.Parse(v9); err != nil || old.SchemaVersion != manifest.PDIPCSchema || old.CatalogVersion != index.ImageCatalogV9.Version || !old.IsLegacyProjection() ||
+		bytes.Contains(v9, []byte(`"download_size_bytes"`)) || !bytes.Contains(v9, []byte(`"pd_ipc"`)) {
+		t.Fatalf("schema 9 projection lost compatibility: %v", err)
 	}
 	v8 := readTree(t, in.OutDir, index.ImageCatalogV8.Path)
-	if old, err := manifest.Parse(v8); err != nil || old.SchemaVersion != manifest.MooncakeSchema || !old.IsLegacyProjection() ||
-		bytes.Contains(v8, []byte(`"pd_ipc"`)) || !bytes.Contains(v8, []byte(`"mooncake"`)) {
+	if old, err := manifest.Parse(v8); err != nil || old.SchemaVersion != manifest.MooncakeSchema || old.CatalogVersion != index.ImageCatalogV8.Version || !old.IsLegacyProjection() ||
+		bytes.Contains(v8, []byte(`"download_size_bytes"`)) || bytes.Contains(v8, []byte(`"pd_ipc"`)) || !bytes.Contains(v8, []byte(`"mooncake"`)) {
 		t.Fatalf("schema 8 projection lost compatibility: %v", err)
 	}
 	v7 := readTree(t, in.OutDir, index.ImageCatalogV7.Path)
-	if old, err := manifest.Parse(v7); err != nil || old.SchemaVersion != manifest.CapabilitiesSchema || !old.IsLegacyProjection() ||
-		bytes.Contains(v7, []byte("\"mooncake\"")) || !bytes.Contains(v7, []byte("\"dgpu\"")) {
+	if old, err := manifest.Parse(v7); err != nil || old.SchemaVersion != manifest.CapabilitiesSchema || old.CatalogVersion != index.ImageCatalogV7.Version || !old.IsLegacyProjection() ||
+		bytes.Contains(v7, []byte(`"download_size_bytes"`)) || bytes.Contains(v7, []byte(`"mooncake"`)) || !bytes.Contains(v7, []byte(`"dgpu": false`)) {
 		t.Fatalf("schema 7 projection lost compatibility: %v", err)
 	}
 	v6 := readTree(t, in.OutDir, index.ImageCatalogV6.Path)
 	if old, err := manifest.Parse(v6); err != nil || old.SchemaVersion != manifest.OmniSchema || !old.IsLegacyProjection() ||
-		bytes.Contains(v6, []byte("\"capabilities\"")) || !bytes.Contains(v6, []byte("\"vllm_omni\"")) {
+		bytes.Contains(v6, []byte("\"capabilities\"")) || bytes.Contains(v6, []byte("\"download_size_bytes\"")) || !bytes.Contains(v6, []byte("\"vllm_omni\"")) {
 		t.Fatalf("schema 6 projection lost compatibility: %v", err)
 	}
 	v5 := readTree(t, in.OutDir, index.ImageCatalogV5.Path)
@@ -193,32 +198,42 @@ func serveTree(t *testing.T, root string) *httptest.Server {
 	return server
 }
 
-func TestVerifyRejectsMissingOrCorruptSchema9Catalog(t *testing.T) {
-	in := realInput(t, distDir(t, "gpuworks-abc123-linux-amd64.tar.gz", "gpuworks-abc123-linux-arm64.tar.gz"))
-	index, err := assemble(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := serveTree(t, in.OutDir)
-	path := index.ImageCatalogV9.Path
-	target := filepath.Join(in.OutDir, filepath.FromSlash(path))
-	data := readTree(t, in.OutDir, path)
-	input := verifyInput{Channel: "nightly", Sources: []string{server.URL}, Keys: distribution.Keys{"test": testPublic}}
-	var out bytes.Buffer
-	if err := os.Remove(target); err != nil {
-		t.Fatal(err)
-	}
-	if err := verify(t.Context(), input, &out); err == nil || !strings.Contains(out.String(), path) {
-		t.Fatalf("missing catalog: %v\n%s", err, out.String())
-	}
-	data[0] ^= 0xff
-	if err := os.WriteFile(target, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out.Reset()
-	input.Full = true
-	if err := verify(t.Context(), input, &out); err == nil || !strings.Contains(out.String(), path) {
-		t.Fatalf("same-size corruption: %v\n%s", err, out.String())
+func TestVerifyRejectsMissingOrCorruptCatalogSchemas(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		pick func(distribution.Index) *distribution.CatalogFile
+	}{
+		{"schema 10", func(idx distribution.Index) *distribution.CatalogFile { return idx.ImageCatalogV10 }},
+		{"schema 9", func(idx distribution.Index) *distribution.CatalogFile { return idx.ImageCatalogV9 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := realInput(t, distDir(t, "gpuworks-abc123-linux-amd64.tar.gz", "gpuworks-abc123-linux-arm64.tar.gz"))
+			index, err := assemble(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := serveTree(t, in.OutDir)
+			path := tc.pick(index).Path
+			target := filepath.Join(in.OutDir, filepath.FromSlash(path))
+			data := readTree(t, in.OutDir, path)
+			input := verifyInput{Channel: "nightly", Sources: []string{server.URL}, Keys: distribution.Keys{"test": testPublic}}
+			var out bytes.Buffer
+			if err := os.Remove(target); err != nil {
+				t.Fatal(err)
+			}
+			if err := verify(t.Context(), input, &out); err == nil || !strings.Contains(out.String(), path) {
+				t.Fatalf("missing catalog: %v\n%s", err, out.String())
+			}
+			data[0] ^= 0xff
+			if err := os.WriteFile(target, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			out.Reset()
+			input.Full = true
+			if err := verify(t.Context(), input, &out); err == nil || !strings.Contains(out.String(), path) {
+				t.Fatalf("same-size corruption: %v\n%s", err, out.String())
+			}
+		})
 	}
 }
 

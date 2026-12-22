@@ -48,6 +48,7 @@ type DisplayNameRequest struct {
 // may set its own display name now: a login session of an account linked to
 // no external identity (ADR 0135 decision 3).
 type Me struct {
+	TemplateMarketLocal  bool           `json:"template_market_local,omitempty"`
 	TemplateMarketOnline bool           `json:"template_market_online,omitempty"`
 	ID                   uint           `json:"id"`
 	Username             string         `json:"username"`

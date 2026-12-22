@@ -4,23 +4,18 @@ import (
 	"sort"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/schedactivity/activitymodel"
 )
 
 // ResidencyState is what an instance was doing with its cards during a
 // stretch of the residency timeline.
-type ResidencyState string
+type ResidencyState = activitymodel.ResidencyState
 
 const (
-	// ResidencyAwake: running, serving.
-	ResidencyAwake ResidencyState = "awake"
-	// ResidencyAsleep: its engine slept; it keeps only the residue (Level 1
-	// or 2 says how deep).
-	ResidencyAsleep ResidencyState = "asleep"
-	// ResidencySwitching: between a sleep or wake order and its result.
-	ResidencySwitching ResidencyState = "switching"
-	// ResidencyStarting: pulled, created or loading, not yet serving.
-	ResidencyStarting ResidencyState = "starting"
+	ResidencyAwake     = activitymodel.ResidencyAwake
+	ResidencyAsleep    = activitymodel.ResidencyAsleep
+	ResidencySwitching = activitymodel.ResidencySwitching
+	ResidencyStarting  = activitymodel.ResidencyStarting
 )
 
 // ResidencyInstance is one instance that held cards in the window: a live row,
@@ -44,17 +39,7 @@ type ResidencyInstance struct {
 }
 
 // ResidencyEvent is one state or sleep event, decoded.
-type ResidencyEvent struct {
-	ID     uint
-	Code   string
-	At     time.Time
-	State  string
-	Phase  string
-	Level  int
-	Result string
-	NodeID uint
-	GPUs   []int
-}
+type ResidencyEvent = activitymodel.ResidencyEvent
 
 // ResidencySegment is one stretch of an instance holding a card in one state.
 type ResidencySegment struct {
@@ -66,55 +51,6 @@ type ResidencySegment struct {
 	From, To time.Time
 }
 
-// residencyMachine is the instance's state as the events leave it.
-type residencyMachine struct {
-	alive        bool
-	state, phase string
-	level        int
-}
-
-func (m *residencyMachine) apply(ev ResidencyEvent) {
-	switch ev.Code {
-	case instanceEventCreated:
-		*m = residencyMachine{alive: true, state: ev.State}
-	case instanceEventStatusUpdated, instanceEventStateChanged:
-		m.alive, m.state, m.phase = true, ev.State, ev.Phase
-	case instanceEventSleepResult:
-		// A rolled-back order leaves the level where it was.
-		if ev.Result == "applied" {
-			m.level = ev.Level
-		}
-	case EventInstanceRemoved:
-		m.alive = false
-	}
-}
-
-// label is what the instance is doing, ok false while it holds no card.
-func (m *residencyMachine) label() (ResidencyState, int, bool) {
-	if !m.alive {
-		return "", 0, false
-	}
-	switch m.state {
-	case proto.InstPending, proto.InstPulling, proto.InstStarting, proto.InstOptimizing:
-		return ResidencyStarting, 0, true
-	case proto.InstRunning, proto.InstDraining:
-		if m.phase == proto.PhaseSleep {
-			return ResidencySwitching, 0, true
-		}
-		if m.level > 0 {
-			return ResidencyAsleep, m.level, true
-		}
-		return ResidencyAwake, 0, true
-	case proto.InstFailed:
-		// A failed sleep keeps its full claim until the agent confirms the
-		// engine is gone.
-		if m.phase == proto.PhaseSleep {
-			return ResidencySwitching, 0, true
-		}
-	}
-	return "", 0, false
-}
-
 // DeriveResidency is the instance's segments inside [from, to], clipped to the
 // window. events are the instance's state and sleep events in id order: the
 // latest ones before the window (their times are read as the window's start,
@@ -124,14 +60,14 @@ func DeriveResidency(inst ResidencyInstance, events []ResidencyEvent, from, to t
 	if !to.After(from) {
 		return nil
 	}
-	var m residencyMachine
+	var m ResidencyMachine
 	if len(events) == 0 {
 		// Nothing was ever recorded (its events aged out): the row is all
 		// there is, and it says what the instance is now.
 		if !inst.Live {
 			return nil
 		}
-		m = residencyMachine{alive: true, state: inst.State, phase: inst.Phase, level: inst.SleepLevel}
+		m.InitFromRow(inst.State, inst.Phase, inst.SleepLevel)
 	}
 	var out []ResidencySegment
 	eff := normalizeResidencyTimes(events)
@@ -152,7 +88,7 @@ func DeriveResidency(inst ResidencyInstance, events []ResidencyEvent, from, to t
 		if !until.After(start) {
 			return
 		}
-		state, level, ok := m.label()
+		state, level, ok := m.LabelDetail()
 		if !ok {
 			return
 		}
@@ -174,7 +110,7 @@ func DeriveResidency(inst ResidencyInstance, events []ResidencyEvent, from, to t
 		if at.After(start) {
 			start = at
 		}
-		m.apply(ev)
+		m.Apply(ev)
 	}
 	emit(to)
 	return out
@@ -275,20 +211,8 @@ func SortResidencyEvents(events []ResidencyEvent) {
 	sort.Slice(events, func(i, j int) bool { return events[i].ID < events[j].ID })
 }
 
-// ResidencyMachine is an instance's state as its events leave it, for a
-// reader that follows the events as they come (the scheduling activity)
-// rather than deriving a window's segments: the same rules as
-// DeriveResidency.
-type ResidencyMachine struct{ m residencyMachine }
-
-// Apply moves the machine by one event.
-func (r *ResidencyMachine) Apply(ev ResidencyEvent) { r.m.apply(ev) }
-
-// Label is what the instance is doing, ok false while it holds no card.
-func (r *ResidencyMachine) Label() (ResidencyState, bool) {
-	state, _, ok := r.m.label()
-	return state, ok
-}
+// ResidencyMachine is an instance's state as its events leave it.
+type ResidencyMachine = activitymodel.ResidencyMachine
 
 // SegmentCoverage is how much of the time some segments cover - a
 // deployment's instances on some nodes, as DeriveResidency gives them -

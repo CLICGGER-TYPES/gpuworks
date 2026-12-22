@@ -58,6 +58,7 @@ N-gram 嵌入表只做查表，不参与矩阵运算。vLLM 默认把它放在�
 | `nvfp4-aldrise-nvidia-gb10` | 单台 NVIDIA DGX Spark / RTX Spark（GB10，128 GB 统一内存，arm64） | **有损加速**，单台 Spark 上最快的公开方案：[ALDRISE Engine V8.1](https://github.com/Aldrise/aldrise-qwen4-spark)（`c8e2537f`，Apache-2.0）C++/CUDA 引擎加上游的 Python HTTP 前端（OpenAI 与 Anthropic 接口、图像、工具调用），同一容器、经 Unix socket 通信（镜像 `gpuworks/aldrise-qwen4-spark:c8e2537f-r1`，Docker Hub / 华为 SWR）。预填用 `RadixArk/Qwen4-35B-A3B-NVFP4`；解码改用 ALDRISE 的侧车权重（挂在 `/cal`，ModelScope 镜像 `gpuworks/Qwen4-35B-A3B-ALDRISE-SM121` 只含本配方用到的 36 个文件、34.3 GiB）：OSAQ-295 QTIP 专家、K7 dense、4-bit PLE、PCA-32 lm-head 证书，思考阶段 Top-12 路由（预填与回答仍是 Top-8），FP8 KV，4 个 DSpark-24 草稿模型加 SAM/Spancast 投机。1M 上下文、8 路并发；启动约 100–220 秒，启动后常驻约 68 GB |
 | `nvfp4-atlas-amd-ryzen-ai-max-dflash2` | 单台 AMD Ryzen AI Max（Strix Halo，`gfx1151`，64 GB 或 128 GB 统一内存，x86-64） | Atlas 自己发布的原生 HIP 镜像（`ghcr.io/atlas-inf/atlas-strix-hip:sha-9952656@sha256:e6663ac07d21066478ff8d43d1f6b178068927b634e1992b7191f5253d5d6940`，压缩约 497 MB，零 Python 依赖）。按需分页读取 20B N-gram 表（`ATLAS_PLE_CACHE_GB=2`）并启用内存中性 MoE 布局，使 NVFP4 主干 + DFlash2 草稿（`/models/draft`）+ 40K BF16 KV cache 在 64 GB 与 128 GB 主机上均可运行；冷启动到 `/health` 约 19 秒 |
 | `nvfp4-atlas-amd-ryzen-ai-max` | 同上 | 同上原生 HIP 镜像，改用 Qwen4 原生 MTP 头（K=2，`--num-drafts 1`）、BF16 `lm_head`、FP8 GDN 解码并开启前缀缓存：最高精度档（BFCL ST-995 85.53），无需下载草稿模型；冷启动到 `/health` 约 18 秒 |
+| `int4-vllm-amd-gfx1100-w7900` | 单卡 AMD Radeon PRO W7900 / W7900D（RDNA3 `gfx1100`，48 GB，x86-64）；主机约需 25 GiB 可用内存 | vLLM 0.33.0（`gpuworks/gpuworks-runner:rocm10.0-vllm0.33.0-r2`）：`Brian6145/Qwen4-35B-A3B-AWQ-INT4`（W4A16；RDNA3 没有 FP8/FP4 矩阵运算），20.5 GB 的 n-gram 表放在主机内存（`--engram-config cpu_offload`，透明大页），卡上约 23.5 GiB 权重，MTP 投机 1 个 token，使用检查点自带的 fast tokenizer（`tokenizer-compat`），32K 上下文，最多 16 路并发。vLLM 0.33 没有 `qwen4` 解析器，档位用 `qwen3_coder` 与 `qwen3` |
 | `nvfp4-onecat-v100-dflash2` | Tesla V100 32 GB × 4（单机，NVLink） | [1CatRT](https://github.com/1CatAI/1CatRT) 2.0.0（原 1Cat-vLLM，纯 Rust + 预编译 SM70 内核，镜像 `cuda12.8-v100-onecat2.0.0-r1`）：RadixArk NVFP4 权重在 V100 上软件解码，`incoai/Qwen4-35B-A3B-DFlash2` 草稿挂在 `/models/draft`，INT8 KV，1M 上下文；首次启动把权重打包成 `.1cw` 放进托管缓存目录（约 50 秒），之后重启约 15 秒就绪。见文末「V100（1CatRT 2.0）」实测 |
 | `nvfp4-onecat-v100` | Tesla V100 32 GB × 2 | 同上引擎与权重，用模型自带的 MTP-4，不需要草稿权重 |
 | `fp8-onecat-v100-dflash2` | Tesla V100 32 GB × 4 | 同上引擎，官方 FP8 权重（V100 没有 FP8 张量核，软件解码）+ DFlash2 草稿 |
@@ -394,6 +395,18 @@ N-gram 嵌入表只做查表，不参与矩阵运算。vLLM 默认把它放在�
 | `nvfp4-atlas-nvidia-gb10-dflash2` | 并发阶梯（ISL ~140，OSL 512，代码） | **117.0**（C1）/ **311.4**（C8）/ **475.1**（C32）tok/s | AA-AgentPerf-Local **89.09 tok/s** 解码（168/168 有效）；MLPerf BFCL ST-995 **84.72 / 84.42** |
 | `nvfp4-atlas-nvidia-gb10-dflash2` | 冷预填（16K / 32K / 64K / 116K） | 5.6K / 5.8K / 5.4K / 4.8K tok/s | 交错 C4 混跑（3 解码 + 冷 34K 预填）：最大可见解码停顿 0.264 s |
 | `nvfp4-atlas-nvidia-gb10`（MTP K=2） | 并发阶梯（ISL ~140，OSL 512，代码） | **77.1**（C1）/ **260.2**（C8）/ **478.1**（C32）tok/s | AA-AgentPerf-Local **61.0 tok/s** 解码（168/168 有效），无需外部草稿 |
+
+## Radeon PRO W7900 / W7900D（gfx1100，48 GB）
+
+2026-12-21 经 GPUWorks 在单卡 Radeon PRO W7900D 48 GB（RDNA3，`gfx1100`）上实测，镜像 `rocm10.0-vllm0.33.0-r2`（ROCm 10，vLLM 0.33.0），档位 `int4-vllm-amd-gfx1100-w7900`。42.6 GiB 的检查点里有 20.5 GB 的 FP8 n-gram 表，vLLM 把它放在主机内存（约 19 GiB），卡上只有 23.46 GiB；平台按磁盘大小估算会判「永远放不下」，所以档位用 `gpu_memory_mib_per_device=40960` 声明实测的每卡峰值。MoE 层走 Triton WNA16 后端，稠密层走 `RDNAHybridW4A16LinearKernel`。随机定长文本，输入 2048 / 输出 512 token，每个并发 3 轮，发压点为目标节点。每一行在上一行的基础上多加一项改动，最后一行是随档位发布的配置。
+
+| 配置 | C=1 输出（tok/s）/ TPOT P50 | C=4 输出 | C=8 输出 | C=16 输出 / 总吞吐 | C=16 TTFT P50 / P99 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 基线 | 57.0 / 16.0 ms | 88.7 | 128.0 | 169.1 / 869.1 | 2.28 / 15.07 s |
+| + MTP 投机 1 个 token、fast tokenizer、透明大页 | 56.0 / 15.9 ms | 95.5 | 137.0 | 195.1 / 1002.7 | 1.73 / 14.18 s |
+| + OMP 线程 12、`--max-num-batched-tokens 8192`（发布配置） | 60.5 / 15.0 ms | 93.3 | 138.3 | 196.1 / 1006.6 | 1.56 / 11.32 s |
+
+随机文本上 MTP 接受率约 55%（平均接受长度 1.55）。同一道真实代码题：基线 TTFT 2.33 s、TPOT 16 ms、61.6 tok/s，发布配置 TTFT 0.68 s、TPOT 13 ms、75.2 tok/s。把 n-gram 表留在卡上（关闭 `cpu_offload`、显存利用率 0.97、8K 上下文）无法启动：KV cache 没有剩余空间。
 
 ## V100（1CatRT 2.0）
 

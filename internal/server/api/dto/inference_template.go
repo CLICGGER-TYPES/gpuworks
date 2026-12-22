@@ -26,7 +26,8 @@ type InferenceDetectedWarning struct {
 // The delete transaction still checks live references when the action runs.
 type InferenceTemplateDetail struct {
 	InferenceTemplate
-	CanDelete bool `json:"can_delete"`
+	CanDelete     bool `json:"can_delete"`
+	CanDeleteSpec bool `json:"can_delete_spec,omitempty"`
 }
 
 type InferenceTemplate struct {
@@ -242,6 +243,8 @@ type InferenceUnsupported struct {
 }
 
 type InferenceTemplateIndex struct {
+	// Only a related_to lookup carries the resolved original key.
+	ModelKey string                       `json:"model_key,omitempty"`
 	Hardware []DetectedTemplateChip       `json:"hardware,omitempty"`
 	Items    []InferenceTemplateIndexItem `json:"items"`
 }
@@ -259,18 +262,20 @@ type InferenceTemplateIndexItem struct {
 // InferenceProfileSummary is the compact, hardware-filterable representation
 // used by the deployment wizard before a full template detail is selected.
 type InferenceProfileSummary struct {
-	DetectedCompatible *bool        `json:"detected_compatible,omitempty"`
-	Source             string       `json:"source"`
-	Name               string       `json:"name"`
-	DisplayNameZHCN    string       `json:"display_name_zh_cn,omitempty"`
-	DisplayNameEN      string       `json:"display_name_en,omitempty"`
-	Scenario           string       `json:"scenario,omitempty"`
-	Engine             string       `json:"engine"`
-	Image              string       `json:"image,omitempty"`
-	Quantization       string       `json:"quantization,omitempty"`
-	WeightBytes        int64        `json:"weight_bytes,omitempty"`
-	WeightRepoIDs      []string     `json:"weight_repo_ids,omitempty"`
-	GPUs               GPUPredicate `json:"gpus"`
+	ContextLength      int64          `json:"context_length,omitempty"`
+	WeightSources      []WeightSource `json:"weight_sources,omitempty"`
+	DetectedCompatible *bool          `json:"detected_compatible,omitempty"`
+	Source             string         `json:"source"`
+	Name               string         `json:"name"`
+	DisplayNameZHCN    string         `json:"display_name_zh_cn,omitempty"`
+	DisplayNameEN      string         `json:"display_name_en,omitempty"`
+	Scenario           string         `json:"scenario,omitempty"`
+	Engine             string         `json:"engine"`
+	Image              string         `json:"image,omitempty"`
+	Quantization       string         `json:"quantization,omitempty"`
+	WeightBytes        int64          `json:"weight_bytes,omitempty"`
+	WeightRepoIDs      []string       `json:"weight_repo_ids,omitempty"`
+	GPUs               GPUPredicate   `json:"gpus"`
 }
 
 type InferenceTemplateOrganizations struct {

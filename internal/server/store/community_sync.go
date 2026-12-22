@@ -126,37 +126,41 @@ func (s *Store) AcceptCommunityMaterial(ctx context.Context, hub string, seen []
 		if err != nil {
 			return err
 		}
-		bindings := make([]CommunityReleaseDigest, len(pins))
-		for i, p := range pins {
-			bindings[i] = CommunityReleaseDigest(p)
+		return acceptMaterial(tx, hub, current, next, pins)
+	})
+}
+
+func acceptMaterial(tx *gorm.DB, hub string, current []marketstate.Stream, next *marketstate.Stream, pins []marketstate.Binding) error {
+	bindings := make([]CommunityReleaseDigest, len(pins))
+	for i, p := range pins {
+		bindings[i] = CommunityReleaseDigest(p)
+	}
+	if err := rememberDigests(tx, hub, bindings); err != nil {
+		return err
+	}
+	if next == nil {
+		return nil
+	}
+	if next.HubID != hub || next.Revision <= 0 || next.Digest == "" || len(next.SignedBytes) == 0 || !next.ExpiresAt.After(next.VerifiedAt) {
+		return ErrCommunityConflict
+	}
+	for _, row := range current {
+		if next.Stream != row.Stream {
+			continue
 		}
-		if err := rememberDigests(tx, hub, bindings); err != nil {
-			return err
-		}
-		if next == nil {
-			return nil
-		}
-		if next.HubID != hub || next.Revision <= 0 || next.Digest == "" || len(next.SignedBytes) == 0 || !next.ExpiresAt.After(next.VerifiedAt) {
+		if next.Revision < row.Revision || next.Revision == row.Revision && (next.Digest != row.Digest || !next.ExpiresAt.Equal(row.ExpiresAt)) {
 			return ErrCommunityConflict
 		}
-		for _, row := range current {
-			if next.Stream != row.Stream {
-				continue
+		if next.Revision == row.Revision {
+			if !next.VerifiedAt.After(row.VerifiedAt) {
+				return nil
 			}
-			if next.Revision < row.Revision || next.Revision == row.Revision && (next.Digest != row.Digest || !next.ExpiresAt.Equal(row.ExpiresAt)) {
-				return ErrCommunityConflict
-			}
-			if next.Revision == row.Revision {
-				if !next.VerifiedAt.After(row.VerifiedAt) {
-					return nil
-				}
-				return tx.Model(&CommunitySync{}).Where("hub_id = ? AND stream = ?", hub, row.Stream).
-					UpdateColumn("verified_at", next.VerifiedAt).Error
-			}
+			return tx.Model(&CommunitySync{}).Where("hub_id = ? AND stream = ?", hub, row.Stream).
+				UpdateColumn("verified_at", next.VerifiedAt).Error
 		}
-		record := CommunitySync(*next)
-		return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "hub_id"}, {Name: "stream"}}, DoUpdates: clause.AssignmentColumns([]string{"revision", "digest", "signed_bytes", "verified_at", "expires_at"})}).Create(&record).Error
-	})
+	}
+	record := CommunitySync(*next)
+	return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "hub_id"}, {Name: "stream"}}, DoUpdates: clause.AssignmentColumns([]string{"revision", "digest", "signed_bytes", "verified_at", "expires_at"})}).Create(&record).Error
 }
 
 func rememberDigests(tx *gorm.DB, hub string, pins []CommunityReleaseDigest) error {

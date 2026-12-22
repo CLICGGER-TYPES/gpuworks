@@ -42,7 +42,7 @@ function plans(query?: CommunityCatalogQuery | AbortSignal, signal?: AbortSignal
     return getJSON<List<CommunityPlan> & { last_verified_at: string | null }>(plansPath, query);
   }
   const search = new URLSearchParams();
-  for (const key of ["hub", "q", "source", "engine", "gpu", "compatible_only", "limit", "cursor", "index_revision"] as const) {
+  for (const key of ["hub", "model_key", "q", "source", "engine", "gpu", "compatible_only", "limit", "cursor", "index_revision"] as const) {
     const value = query[key];
     if (value !== undefined && value !== "") search.set(key, String(value));
   }

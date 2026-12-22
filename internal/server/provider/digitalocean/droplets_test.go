@@ -52,63 +52,123 @@ func TestListInstancesKeepsGPUDropletsOnly(t *testing.T) {
 	}
 }
 
-func TestListInstancesFollowsEveryPage(t *testing.T) {
+// manyDroplets are n droplets of one size with ids from first.
+func manyDroplets(first int64, n int, size map[string]any) []map[string]any {
+	out := make([]map[string]any, 0, n)
+	for i := range int64(n) {
+		out = append(out, dropletJSON(first+i, "d"+strconv.FormatInt(first+i, 10), "active", size, "nyc2", "203.0.113.1", ""))
+	}
+	return out
+}
+
+func TestListInstancesFollowsEveryPageOfBothListings(t *testing.T) {
 	d, f := newFake(t)
-	for i := 0; i < 450; i++ {
-		size := gpuSize()
-		if i%3 == 0 {
-			size = cpuSize()
-		}
-		f.droplets = append(f.droplets, dropletJSON(int64(1000+i), "d"+strconv.Itoa(i), "active", size, "nyc2", "203.0.113.1", ""))
+	f.droplets = append(manyDroplets(1000, 250, cpuSize()), manyDroplets(2000, 450, gpuSize())...)
+	got, err := d.ListInstances(t.Context(), testCreds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, inst := range got {
+		ids[inst.ExternalID] = true
+	}
+	if len(got) != 450 || len(ids) != 450 {
+		t.Fatalf("listed %d instances with %d ids, want the 450 GPU droplets", len(got), len(ids))
+	}
+	var pages []string
+	for _, r := range f.calls(http.MethodGet, "/v2/droplets") {
+		pages = append(pages, r.Query.Get("type")+":"+r.Query.Get("page"))
+	}
+	if !slices.Equal(pages, []string{":1", ":2", "gpus:1", "gpus:2", "gpus:3"}) {
+		t.Errorf("pages requested = %v", pages)
+	}
+}
+
+// A GPU droplet both listings show is one instance.
+func TestListInstancesListsADropletOnce(t *testing.T) {
+	d, f := newFake(t)
+	f.workersInDefault = true
+	f.droplets = []map[string]any{
+		dropletJSON(411, "pool-gpu-abc", "active", gpuSize(), "nyc2", "203.0.113.10", "", "k8s", "k8s:worker", "k8s:c-1"),
+		dropletJSON(412, "standalone", "active", gpuSize(), "nyc2", "203.0.113.11", ""),
 	}
 	got, err := d.ListInstances(t.Context(), testCreds)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 300 {
-		t.Fatalf("listed %d GPU droplets, want 300", len(got))
-	}
-	var pages []string
-	for _, r := range f.calls(http.MethodGet, "/v2/droplets") {
-		pages = append(pages, r.Query.Get("page"))
-	}
-	if !slices.Equal(pages, []string{"1", "2", "3"}) {
-		t.Errorf("pages requested = %v", pages)
+	if len(got) != 2 || got[0].ExternalID != "411" || got[0].Cluster != "c-1" || got[1].ExternalID != "412" {
+		t.Errorf("listed %+v, want 411 and 412 once each", got)
 	}
 }
 
-// The sync removes rows the listing does not show, so a listing that stops
-// early must fail.
+// The sync removes rows the result does not show, so either listing stopping
+// early must fail the call, with nothing returned from the other one.
 func TestListInstancesFailsRatherThanReturnPartial(t *testing.T) {
-	t.Run("a failing page", func(t *testing.T) {
-		d, f := newFake(t)
-		for i := 0; i < 250; i++ {
-			f.droplets = append(f.droplets, dropletJSON(int64(1000+i), "d", "active", gpuSize(), "nyc2", "203.0.113.1", ""))
+	for _, kind := range []string{"", "gpus"} {
+		for _, tc := range []struct {
+			name     string
+			sabotage func(f *fakeDO)
+		}{
+			{"the first page fails", func(f *fakeDO) { f.failPage("1", http.StatusForbidden) }},
+			{"a later page fails", func(f *fakeDO) { f.failPage("2", http.StatusForbidden) }},
+			{"fewer items than meta.total", func(f *fakeDO) { f.metaTotal = 300 }},
+			{"an empty page names a next page", func(f *fakeDO) { f.emptyNext = true }},
+		} {
+			t.Run("type="+kind+"/"+tc.name, func(t *testing.T) {
+				d, f := newFake(t)
+				f.droplets = append(manyDroplets(1000, 250, cpuSize()), manyDroplets(2000, 250, gpuSize())...)
+				f.faultyType = &kind
+				tc.sabotage(f)
+				got, err := d.ListInstances(t.Context(), testCreds)
+				if err == nil || got != nil {
+					t.Fatalf("got %d instances, err %v; want an error and no instances", len(got), err)
+				}
+			})
 		}
-		// Page 1 is served, page 2 fails with a non-retryable error.
-		f.failPage("2", http.StatusForbidden)
-		got, err := d.ListInstances(t.Context(), testCreds)
-		if err == nil || got != nil {
-			t.Fatalf("got %d instances, err %v; want an error and no instances", len(got), err)
-		}
-	})
-	t.Run("fewer items than meta.total", func(t *testing.T) {
-		d, f := newFake(t)
-		for i := 0; i < 10; i++ {
-			f.droplets = append(f.droplets, dropletJSON(int64(1000+i), "d", "active", gpuSize(), "nyc2", "203.0.113.1", ""))
-		}
-		f.metaTotal = 25
-		if _, err := d.ListInstances(t.Context(), testCreds); err == nil {
-			t.Fatal("a listing of 10 items against meta.total 25 was accepted")
-		}
-	})
-	t.Run("a next page that is empty", func(t *testing.T) {
-		d, f := newFake(t)
-		f.emptyNext = true
-		if _, err := d.ListInstances(t.Context(), testCreds); err == nil {
-			t.Fatal("an empty page that names a next page was accepted")
-		}
-	})
+	}
+}
+
+// Droplets created or destroyed while the pages are read move others across
+// the page border, so one can be missed: the call must fail.
+func TestListInstancesFailsWhenPagesShift(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(droplets []map[string]any) []map[string]any
+		after  int // GPU droplets once the change is made
+	}{
+		// 3000 is missed; the last one of page 1 is repeated on page 2.
+		{"one created", func(ds []map[string]any) []map[string]any {
+			return append(manyDroplets(3000, 1, gpuSize()), ds...)
+		}, 251},
+		// The first one of page 2 moves to page 1 and is missed.
+		{"one of page 1 destroyed", func(ds []map[string]any) []map[string]any {
+			return ds[1:]
+		}, 249},
+		// 3000 is missed and meta.total stays the same: only not counting the
+		// repeated droplet shows it.
+		{"one created and one of page 2 destroyed", func(ds []map[string]any) []map[string]any {
+			return append(manyDroplets(3000, 1, gpuSize()), ds[:len(ds)-1]...)
+		}, 250},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, f := newFake(t)
+			f.droplets = manyDroplets(2000, 250, gpuSize())
+			f.afterDropletPage = func(kind, page string) {
+				if kind == "gpus" && page == "1" {
+					f.droplets = tc.change(f.droplets)
+				}
+			}
+			got, err := d.ListInstances(t.Context(), testCreds)
+			if err == nil || got != nil {
+				t.Fatalf("got %d instances, err %v; want an error, as a droplet was not read", len(got), err)
+			}
+			// Listed again with nothing moving, all of them are read.
+			f.afterDropletPage = nil
+			if got, err = d.ListInstances(t.Context(), testCreds); err != nil || len(got) != tc.after {
+				t.Fatalf("second listing: %d instances, err %v; want %d", len(got), err, tc.after)
+			}
+		})
+	}
 }
 
 func TestDOKSWorkerDropletsCarryTheirCluster(t *testing.T) {

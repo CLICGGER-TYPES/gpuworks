@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"net"
 	"os"
 	"path/filepath"
@@ -76,8 +77,8 @@ func clusterBackupLeader(ctx context.Context, addresses []string, dial func(cont
 // It answers the archive names of the inventory's trust-root files, which the
 // written archive must hold.
 func clusterBackupTrustRootInventory(ctx context.Context, dataDir string, st *store.Store) (required []string, resultErr error) {
-	inventory, err := inspectTrustRootMaterials(ctx, dataDir, st)
-	var missing *materialsMissingError
+	inventory, err := materials.InspectTrustRootMaterials(ctx, dataDir, st.MaterialRepo())
+	var missing *materials.MissingError
 	switch {
 	case err == nil:
 	case errors.As(err, &missing):
@@ -143,13 +144,13 @@ func clusterBackupPrepareMaterials(
 	return required, plan, obsPlan, nil
 }
 
-func clusterBackupMaterialMissing(missing *materialsMissingError, cause error) error {
-	paths, more := missing.named()
+func clusterBackupMaterialMissing(missing *materials.MissingError, cause error) error {
+	paths, more := missing.Named()
 	if more > 0 {
 		paths = fmt.Sprintf("%s (+%d)", paths, more)
 	}
 	return messages.WrapProductError(messages.ErrorClusterBackupMaterialMissing, "cluster backup refused: "+cause.Error(),
-		map[string]any{"count": len(missing.files), "paths": paths}, cause)
+		map[string]any{"count": len(missing.Files()), "paths": paths}, cause)
 }
 
 // clusterBackupHoldsRequired removes a written archive that lost a file the
@@ -161,16 +162,16 @@ func clusterBackupHoldsRequired(dest string, written ClusterBackupManifest, requ
 	for _, file := range written.Files {
 		held[file.Name] = true
 	}
-	var gone []MaterialFile
+	var gone []materials.MaterialFile
 	for _, name := range required {
 		if !held[name] {
-			gone = append(gone, MaterialFile{Path: strings.TrimPrefix(name, "data/")})
+			gone = append(gone, materials.MaterialFile{Path: strings.TrimPrefix(name, "data/")})
 		}
 	}
 	if len(gone) == 0 {
 		return nil
 	}
-	missing := &materialsMissingError{files: gone}
+	missing := materials.NewMissingError(gone)
 	return errors.Join(clusterBackupMaterialMissing(missing, missing), os.Remove(dest))
 }
 

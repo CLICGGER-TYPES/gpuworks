@@ -164,6 +164,22 @@ func TestInferenceTemplateDeleteUserSpecScenarios(t *testing.T) {
 	if err := st.SetDeploymentState(legacy.ID, store.DeployDeleting); err != nil {
 		t.Fatal(err)
 	}
+	// A stale plan-only confirmation must never turn into a whole-template delete.
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{
+		{"keep_template=true", http.StatusConflict},
+		{"keep_template=unknown", http.StatusBadRequest},
+		{"keep_template=true&keep_template=false", http.StatusBadRequest},
+	} {
+		req := httptest.NewRequest(http.MethodDelete, "/api/v1/inference-templates/spec?model_id=acme%2Fuseronly&spec=solo&"+tc.query, nil)
+		rec := httptest.NewRecorder()
+		h.deleteInferenceTemplateSpec(rec, req)
+		if rec.Code != tc.want || (tc.want == http.StatusConflict && !strings.Contains(rec.Body.String(), `"code":"STATE_CHANGED"`)) {
+			t.Fatalf("%s: status=%d body=%s", tc.query, rec.Code, rec.Body.String())
+		}
+	}
 	// deleting the last user spec drops the whole user model
 	if rec := call("acme/useronly", "solo"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"model_deleted":true`) {
 		t.Fatalf("last spec delete status=%d body=%s", rec.Code, rec.Body.String())

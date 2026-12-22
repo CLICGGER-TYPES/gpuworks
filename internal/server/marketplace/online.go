@@ -48,8 +48,7 @@ func OpenConfigured(ctx context.Context, db PreviewStore, inventory Inventory, o
 	if cfg.MarketOrigin != nil {
 		origin = *cfg.MarketOrigin
 	}
-	market, path := splitMarketURL(origin)
-	if market == "" || (path != "" && path != "/") {
+	if !validOrigin(origin) {
 		return p, ErrHub
 	}
 	hub.Endpoint = cfg.Endpoint
@@ -58,7 +57,7 @@ func OpenConfigured(ctx context.Context, db PreviewStore, inventory Inventory, o
 		return p, err
 	}
 	online.now = p.catalog.now
-	p.marketOrigin = market
+	p.marketOrigin, _ = splitMarketURL(origin)
 	p.catalog = online
 	p.receipts = cfg.Receipts
 	return p, nil
@@ -208,6 +207,12 @@ func (p *Previews) invalidateCatalog(hub string) {
 func (p *Previews) resolveHub(alias string) (string, error) {
 	if !p.OnlineEnabled() {
 		return "", ErrOffline
+	}
+	if p.activeHub != "" {
+		if alias != "" && alias != p.activeHub {
+			return "", ErrHub
+		}
+		return p.activeHub, nil
 	}
 	if alias == "" && len(p.catalog.hubs) == 1 {
 		for id := range p.catalog.hubs {

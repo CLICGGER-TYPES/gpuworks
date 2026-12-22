@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -15,8 +14,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store/marketstate"
 )
 
-// Hub is trusted startup configuration, never decoded from an import or URL.
-// Roots signs only the platform key list. Official is a separate authority.
+// Hub holds the pinned keys for one publisher. Roots signs only the platform
+// key list. An empty Official key set cannot verify any official releases.
 type Hub struct {
 	ID, Endpoint    string
 	Roots, Official distribution.Keys
@@ -33,6 +32,7 @@ type CatalogStore interface {
 }
 
 type Service struct {
+	bundle  offlineBundle
 	db      CatalogStore
 	hubs    map[string]Hub
 	enabled func() bool
@@ -40,6 +40,10 @@ type Service struct {
 	now     func() time.Time
 	checks  sync.Map // configured hub ID -> catalogCheck, no signed bytes
 	reads   releaseReads
+}
+
+func catalogClient(transport *outbound.SafeTransport) *http.Client {
+	return &http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 // New copies the provisioned trust roots. An offline installation needs no
@@ -50,18 +54,17 @@ func New(db CatalogStore, presets []Hub, enabled func() bool, transport *outboun
 	}
 	s := &Service{db: db, hubs: map[string]Hub{}, enabled: enabled, now: func() time.Time { return time.Now().UTC() }}
 	if transport != nil {
-		s.client = &http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		s.client = catalogClient(transport)
 	}
 	for _, h := range presets {
-		if !idPattern.MatchString(h.ID) || s.hubs[h.ID].ID != "" || len(h.Roots) == 0 || len(h.Official) == 0 {
+		if !idPattern.MatchString(h.ID) || s.hubs[h.ID].ID != "" || len(h.Roots) == 0 || h.Official == nil {
 			return nil, ErrHub
 		}
 		if h.Endpoint != "" {
-			u, err := url.Parse(h.Endpoint)
-			if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") || u.RawPath != "" {
+			if !validOrigin(h.Endpoint) {
 				return nil, ErrHub
 			}
-			h.Endpoint = "https://" + u.Host
+			h.Endpoint = marketAPIOrigin(h.Endpoint)
 		}
 		known := distribution.TrustedKeys()
 		for _, group := range []*distribution.Keys{&h.Roots, &h.Official} {

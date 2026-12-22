@@ -222,6 +222,7 @@ func (a *apiHandlers) providerInstances(w http.ResponseWriter, r *http.Request) 
 		GPUCount       int                      `json:"gpu_count"`
 		Power          string                   `json:"power"`
 		PricePerHr     float64                  `json:"price_per_hr"`
+		PriceCurrency  string                   `json:"price_currency,omitempty"`
 		Region         string                   `json:"region"`
 		PublicIP       string                   `json:"public_ip"`
 		SSHPort        int                      `json:"ssh_port"`
@@ -241,7 +242,7 @@ func (a *apiHandlers) providerInstances(w http.ResponseWriter, r *http.Request) 
 		}
 		out = append(out, instanceDTO{
 			ExternalID: p.ExternalID, Name: p.Name, GPUModel: p.GPUModel, GPUCount: p.GPUCount,
-			Power: p.Power, PricePerHr: p.PricePerHr, Region: p.Region, PublicIP: p.PublicIP,
+			Power: p.Power, PricePerHr: p.PricePerHr, PriceCurrency: caps.BillingCurrency, Region: p.Region, PublicIP: p.PublicIP,
 			SSHPort: p.SSHPort, SSHUser: p.SSHUser, SSHConnections: connections, Kind: p.Kind, NodeID: p.NodeID,
 			Actions: provider.InstanceActions(caps, p.Power, p.NodeID, p.ManagedCluster, p.HPCClusterID),
 		})
@@ -383,6 +384,7 @@ func (a *apiHandlers) getSettings(w http.ResponseWriter, r *http.Request) {
 	// The telemetry export setting holds encrypted header values; it is read
 	// through its own route only.
 	delete(out, store.SettingTelemetryExport.String())
+	delete(out, store.SettingTemplateRepository.String())
 	// Branding carries an inline logo; it is read through /branding only.
 	delete(out, store.SettingBranding.String())
 	// Data retention has its bounds and status beside it on its own route.
@@ -412,6 +414,10 @@ var serverFileSettingRoutes = map[store.SettingKey]string{
 
 func (a *apiHandlers) putSetting(w http.ResponseWriter, r *http.Request) {
 	key := chi.URLParam(r, "key")
+	if key == store.SettingTemplateRepository.String() {
+		writeProductError(w, http.StatusBadRequest, ErrorSettingHasOwnRoute, "use the template repository settings endpoint", map[string]any{"setting": key, "route": "/api/v1/server/template-repository"})
+		return
+	}
 	if store.IsInternalSchedulingSetting(store.SettingKey(key)) {
 		writeErr(w, http.StatusForbidden, store.ErrInternalSchedulingSetting)
 		return

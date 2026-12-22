@@ -153,12 +153,12 @@ func TestPreserveDeclaredSizes(t *testing.T) {
 		}
 		asset.SizeBytes = 44 // reader fills this from actual bytes
 		fs := fstest.MapFS{"models/" + req.Model + "/model.yaml": {Data: raw}}
-		err = preserveDeclaredSizes(doc, fs)
+		wire, err := declaredModel(doc.Models[0], fs)
 		if size == 45 && err == nil {
 			t.Fatal("accepted a false declared size")
 		}
-		if size != 45 && (err != nil || asset.SizeBytes != size) {
-			t.Fatalf("size %d: got %d, %v", size, asset.SizeBytes, err)
+		if size != 45 && (err != nil || wire.Specs[0].Assets[0].SizeBytes != size || asset.SizeBytes != 44) {
+			t.Fatalf("size %d: declaration or runtime size changed, %v", size, err)
 		}
 	}
 }

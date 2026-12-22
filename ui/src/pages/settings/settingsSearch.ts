@@ -17,6 +17,9 @@ export interface SettingsCard {
   termKeys: string[];
 }
 
+// Keep navigation, deep links and search in sync while the console uses FlitAI.
+export const SHOW_TEMPLATE_REPOSITORY_SETTINGS = false;
+
 export const SETTINGS_CARDS: readonly SettingsCard[] = [
   { anchor: "branding", category: "general", titleKey: "branding.title", termKeys: ["branding.logo", "branding.productName", "branding.consoleTitle", "branding.loginDescription"] },
   { anchor: "experience", category: "general", titleKey: "experience.title", termKeys: ["experience.reset", "experience.changePassword"] },
@@ -35,6 +38,9 @@ export const SETTINGS_CARDS: readonly SettingsCard[] = [
   { anchor: "pull-rules", category: "pull", tab: "pull-rules", titleKey: "pull.tabs.rules", termKeys: ["pull.fields.match", "pull.fields.endpoints"] },
   { anchor: "pull-proxies", category: "pull", tab: "pull-proxies", titleKey: "pull.tabs.proxies", termKeys: ["pull.fields.http_proxy", "pull.fields.https_proxy", "pull.fields.no_proxy"] },
   { anchor: "pull-credentials", category: "pull", tab: "pull-credentials", titleKey: "pull.tabs.credentials", termKeys: ["pull.fields.host", "pull.fields.username"] },
+  ...(SHOW_TEMPLATE_REPOSITORY_SETTINGS ? [
+    { anchor: "template-repository", category: "marketplace", titleKey: "repository.title", termKeys: ["repository.flitai", "repository.custom", "repository.endpoint"] },
+  ] : []),
   { anchor: "sync-groups", category: "sync", titleKey: "pull.tabs.groups", termKeys: ["pull.fields.name", "pull.fields.rate_limit"] },
   { anchor: "updates", category: "updates", titleKey: "updates.title", termKeys: ["updates.check", "updates.server", "updates.images", "updates.templates", "usageReport.title"] },
   { anchor: "data-retention", category: "data", titleKey: "dataRetention.title", termKeys: ["dataRetention.groups.metrics.title", "dataRetention.groups.logs.title", "dataRetention.groups.requests.title", "dataRetention.groups.usage.title"] },

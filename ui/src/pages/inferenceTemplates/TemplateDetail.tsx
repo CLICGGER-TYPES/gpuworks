@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api, usePolling, type InferenceSpec } from "../../api";
 import { useIcon } from "../../lib/icon-context";
 import { ConsoleIcon } from "../../ui-kit/consoleIcons";
@@ -18,14 +18,19 @@ import { DeploymentResources, type Resources } from "./DeploymentResources";
 import { OrganizationAvatar } from "./TemplateName";
 import { predicateLabel } from "../inferenceTemplateFlat";
 import type { TemplateView } from "./communityLinks";
+import { useRelatedPlans, type Selection } from "./relatedPlanData";
+import { RelatedPlans } from "./RelatedPlans";
 
 type Position = { index: number; count: number; move: (index: number) => void };
 
-export function RecordBar({ source, close, position, busy }: {
+export function RecordBar({ source, close: closeList, position, busy }: {
   source: TemplateView; close: () => void; position?: Position; busy?: boolean;
 }) {
   const { t } = useTranslation("inferenceTemplates");
   const Back = useIcon("arrow-left");
+  const navigate = useNavigate();
+  const { state } = useLocation();
+  const close = state?.fromRelated ? () => navigate(-1) : closeList;
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (busy || event.defaultPrevented || event.key !== "Escape" ||
@@ -96,15 +101,42 @@ export function Properties({ basic, resources = [], deployment }: { basic: Prope
 
 export type DetailSection = { key: string; title: string; count?: number; body: ReactNode };
 export type DetailSectionState = [string, (key: string) => void];
-export function TemplateDetail({ title, modelID, description, status, actions, selector, properties, overview, sections, sectionState }: {
-  title: string; modelID: string; description: ReactNode; status: ReactNode; actions: ReactNode; selector?: ReactNode;
+export function TemplateDetail({ title, modelID, description, status, actions, selection, properties, overview, sections, sectionState }: {
+  title: string; modelID: string; description: ReactNode; status: ReactNode; actions: ReactNode; selection: Selection;
   properties: ReactNode; overview: ReactNode; sections: DetailSection[]; sectionState?: DetailSectionState;
 }) {
   const { t } = useTranslation("inferenceTemplates");
   const localSection = useState("overview");
   const [selected, select] = sectionState ?? localSection;
+  const location = useLocation();
+  const navigate = useNavigate();
+  const related = useRelatedPlans(selection);
+  const onRelated = location.hash === "#related-plans";
   const items: DetailSection[] = [{ key: "overview", title: t("record.overview"), body: overview }, ...sections];
-  const current = items.find(item => item.key === selected) ?? items[0];
+  if (related.cards.length || related.failed || (onRelated && related.loading)) {
+    items.push({ key: "related", title: t("related.title"), count: related.cards.length || undefined,
+      body: <RelatedPlans result={related} /> });
+  }
+  const current = items.find(item => item.key === (onRelated ? "related" : selected)) ?? items[0];
+  const activeTab = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const tab = activeTab.current;
+    if (!tab) return;
+    const reveal = () => tab.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    reveal();
+    if (typeof ResizeObserver === "undefined" || !tab.parentElement) return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(tab.parentElement);
+    observer.observe(tab);
+    return () => observer.disconnect();
+  }, [current.key]);
+  const changeSection = (key: string) => {
+    select(key === "related" ? "overview" : key);
+    if (onRelated !== (key === "related")) {
+      navigate({ ...location, hash: key === "related" ? "#related-plans" : "" },
+        { replace: true, state: { ...location.state, focusPlan: undefined } });
+    }
+  };
   const split = current.key === "overview";
   return <PageLayout size="full" gutter="none" className="min-h-0 flex-1 gap-0">
     <section data-slot="resource-detail-summary" aria-label={t("record.basic")} className="shrink-0">
@@ -120,12 +152,12 @@ export function TemplateDetail({ title, modelID, description, status, actions, s
         </PageHeaderContent>
         <PageActions className="max-w-full">{actions}</PageActions>
       </PageHeader>
-      {selector}
     </section>
-    <Tabs value={current.key} onValueChange={select} variant="underline" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div data-slot="resource-detail-tabs" className="min-w-0 shrink-0">
+    <Tabs value={current.key} onValueChange={changeSection} variant="underline" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div data-slot="resource-detail-tabs" className="min-w-0 shrink-0 overflow-x-auto">
         <TabsList aria-label={t("flat.details")} className="m-0 px-0">
-          {items.map(item => <TabItem key={item.key} value={item.key} label={item.title} className="shrink-0" badge={item.count?.toString()} />)}
+          {items.map(item => <TabItem key={item.key} value={item.key} label={item.title} ref={item === current ? activeTab : null}
+            className="shrink-0" badge={item.count?.toString()} />)}
         </TabsList>
       </div>
       <PageBody key={current.key} className={"max-w-none pt-4 " + (split ? "xl:overflow-hidden" : "")}>

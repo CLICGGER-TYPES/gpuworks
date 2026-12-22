@@ -85,6 +85,7 @@ function RecordContent({ record: { detail, original, spec, services, publication
   if (services) sections.push(services);
   return <>
     <TemplateDetail sectionState={sectionState} modelID={plan.model_key} title={title} actions={actions} sections={sections}
+      selection={{ release: plan, spec, quantization: catalog?.quantization }}
       description={[plan.model_key, info?.display?.publisher_name || plan.publisher_id, plan.version].join(" · ")}
       status={<>
         {original && <Badge size="sm">{t("record.signed")}</Badge>}

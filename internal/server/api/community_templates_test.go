@@ -152,11 +152,15 @@ func TestCommunityCatalogQuery(t *testing.T) {
 	if err != nil || paged || q.Q != "qwen" || q.Hub != "flitai" {
 		t.Fatal("changed legacy list contract")
 	}
+	q, paged, err = parseCatalogQuery("model_key=qwen%2F8b")
+	if err != nil || !paged || q.ModelKey != "qwen/8b" {
+		t.Fatal("missing exact model filter")
+	}
 	q, paged, err = parseCatalogQuery("limit=1&source=community&gpu=H20&engine=vllm&compatible_only=true&cursor=x&index_revision=42")
 	if err != nil || !paged || !q.CompatibleOnly || q.Limit != 1 || q.IndexRevision != 42 || q.Source != "community" || q.GPU != "H20" || q.Engine != "vllm" {
 		t.Fatal("lost filters")
 	}
-	for _, raw := range []string{"limit=0", "limit=101", "cursor=x", "cursor=&index_revision=1", "index_revision=1", "limit=bad", "index_revision=-1&cursor=x", "compatible_only=1", "q=x&q=y", "source=all", "hub=f&hub=g", "gpu=%ff%", "endpoint=https://example.com", "release_id=x", "nodes=1"} {
+	for _, raw := range []string{"model_key=", "model_key=../x", "model_key=a&model_key=b", "limit=0", "limit=101", "cursor=x", "cursor=&index_revision=1", "index_revision=1", "limit=bad", "index_revision=-1&cursor=x", "compatible_only=1", "q=x&q=y", "source=all", "hub=f&hub=g", "gpu=%ff%", "endpoint=https://example.com", "release_id=x", "nodes=1"} {
 		if _, _, err := parseCatalogQuery(raw); err == nil {
 			t.Errorf("accepted %s", raw)
 		}

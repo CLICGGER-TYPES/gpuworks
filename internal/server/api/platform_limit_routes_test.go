@@ -167,6 +167,7 @@ read GET /api/v1/scheduling/yield-policies
 read GET /api/v1/security/settings
 read GET /api/v1/server/listen
 read GET /api/v1/server/outbound-policy
+read GET /api/v1/server/template-repository
 read GET /api/v1/settings
 read GET /api/v1/slurm/clusters
 read GET /api/v1/slurm/defaults

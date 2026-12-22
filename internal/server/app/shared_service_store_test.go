@@ -548,16 +548,16 @@ func inspectHelperConstructors(t *testing.T, files map[string]*ast.File, record 
 						}
 						switch k.Name {
 						case "Store":
-							if isIdent(kv.Value, "st") {
+							if isIdent(repoReceiver(kv.Value), "st") {
 								record("schedactivity.Service.read", termRead, txtRead)
 							} else {
-								record("schedactivity.Service.read", isIdent(kv.Value, "term") && termWrite, exprCallee(kv.Value))
+								record("schedactivity.Service.read", isIdent(repoReceiver(kv.Value), "term") && termWrite, exprCallee(kv.Value))
 							}
 						case "WriteStore":
-							if isIdent(kv.Value, "term") {
+							if isIdent(repoReceiver(kv.Value), "term") {
 								record("schedactivity.Service.write", termWrite, txtWrite)
 							} else {
-								record("schedactivity.Service.write", isIdent(kv.Value, "st") && termRead, exprCallee(kv.Value))
+								record("schedactivity.Service.write", isIdent(repoReceiver(kv.Value), "st") && termRead, exprCallee(kv.Value))
 							}
 						}
 					}
@@ -614,6 +614,17 @@ func inspectHelperConstructors(t *testing.T, files map[string]*ast.File, record 
 		}
 		return true
 	})
+}
+
+// repoReceiver strips a trailing .XxxRepo() adapter call, so st.FooRepo()
+// is inspected as the store handle st it is built from.
+func repoReceiver(e ast.Expr) ast.Expr {
+	if call, ok := e.(*ast.CallExpr); ok && len(call.Args) == 0 {
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && strings.HasSuffix(sel.Sel.Name, "Repo") {
+			return sel.X
+		}
+	}
+	return e
 }
 
 func findStoreInNode(node ast.Node) (isTerm bool, text string) {

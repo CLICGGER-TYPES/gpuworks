@@ -982,7 +982,7 @@ const importBody = {
 - 通道未发布目录：404 `UPDATE_NOT_PUBLISHED`。
 - 版本类型没有在线渠道：409 `UPDATE_NO_CHANNEL`，改为上传目录文件。
 - 内容非法：400 `IMAGE_MANIFEST_INVALID`；与社区/自定义行同名或同 ref 冲突：400 `IMAGE_IMPORT_CONFLICT`。
-- 上传旧版服务的兼容目录时返回 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`。响应中的 `params.path` 为 `image_catalog_v9.path`，请下载签名渠道索引中该字段指向的文件再上传。
+- 上传旧版服务的兼容目录时返回 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`。响应中的 `params.path` 为 `image_catalog_v10.path`，请下载签名渠道索引中该字段指向的文件再上传。
 
 `POST /images/sync` 遇到手工上传的目录且渠道目录与它不同、又没带 `replace_uploaded=true` 时返回 409 `IMAGE_CATALOG_UPLOADED`（`params.current`、`params.latest` 是两个目录版本），目录不变。
 
@@ -995,7 +995,7 @@ const importBody = {
 | Method | Path | 说明 | 鉴权 |
 |---|---|---|---|
 | GET | `/api/v1/inference-templates` | 推理模板列表。在线目录可同时传 `weight_provider`、`weight_repo`、`weight_revision`，仅返回权重来源、仓库 ID 和提交版本均匹配仓库根目录的规格。每行的 `master_state`（`present`/`absent`/`unregistered`）说明对应的已登记模型是否有就位文件，规则见上文「节点与部署：页码、筛选和排序」 | JWT |
-| DELETE | `/api/v1/inference-templates?model_id=…` | 按 model_id 删除自定义模板及全部档位。存在部署引用时返回 409 `INFERENCE_TEMPLATE_DEPLOYMENT_REFERENCE`（`deployments` 列出 `{id, name}`，`deployment_count`），其他模板引用时返回 409，都保留全部档位。删除单个档位（`DELETE /api/v1/inference-templates/spec`）被部署钉住时回 409 `INFERENCE_SPEC_DEPLOYMENT_REFERENCE`（`spec` 加同样的 `deployments`、`deployment_count`）。 | JWT(admin) |
+| DELETE | `/api/v1/inference-templates?model_id=…` | 按 model_id 删除自定义模板及全部档位。存在部署引用时返回 409 `INFERENCE_TEMPLATE_DEPLOYMENT_REFERENCE`（`deployments` 列出 `{id, name}`，`deployment_count`），其他模板引用时返回 409，都保留全部档位。删除单个档位（`DELETE /api/v1/inference-templates/spec`）被部署钉住时回 409 `INFERENCE_SPEC_DEPLOYMENT_REFERENCE`（`spec` 加同样的 `deployments`、`deployment_count`）。删除单个方案时传入 `keep_template=true`，若只剩最后一个方案则拒绝删除并返回 409 `STATE_CHANGED`。省略此参数时，删除最后一个自定义方案会一并删除其自定义模板。 | JWT(admin) |
 | GET | `/api/v1/inference-templates/index` | 模板索引（轻量列表，用于选择器） | JWT |
 | GET | `/api/v1/inference-templates/organizations` | 模板涉及的组织/发布方列表 | JWT |
 | GET | `/api/v1/inference-templates/chips` | 模板声明支持的静态加速卡目录（含规范 `key`、`display_name`、可选 `aliases`、`arch_id`） | JWT |
@@ -1010,7 +1010,7 @@ const importBody = {
 | POST | `/api/v1/inference-templates/channels/{channel}` | 用同样的三个字段导入指定档位及其依赖，保留渠道和版本。目录更新时返回 409，覆盖同名用户档位需明确传 `overwrite: true`。 | JWT(admin) |
 | GET | `/api/v1/inference-templates/export` | 传入 `model_id` 下载当前模型的模板包，包含说明、附件和引用的组件模型信息。可同时指定 `spec_source` 和 `spec_name` 导出单个档位，存在同名档位时必须指定。 | JWT(admin) |
 | GET | `/api/v1/inference-templates/export/{digest}` | 按内容摘要导出可执行模板包 | JWT(admin) |
-| GET | `/api/v1/inference-templates/model/*` | 按模型路径获取模板详情。`can_delete` 表示当前调用方有权请求删除整个模板，引用检查在删除时执行。 | JWT |
+| GET | `/api/v1/inference-templates/model/*` | 按模型路径获取模板详情。`can_delete` 表示当前调用方有权请求删除整个模板。多方案模板中，`can_delete_spec` 为真表示允许删除其中的自定义方案。引用检查在删除时执行。 | JWT |
 | GET | `/api/v1/inference-templates/yaml?model_id=…` | 按导入格式返回平铺 YAML。编辑器可传 `spec_source=user` 或 `upstream` 读取指定来源的全部方案，原样保存时保留所有字段。详情预览同时传 `spec_source` 和 `spec_name`，仅返回所选方案。仅在未指定来源或模板归用户时写出 `readme_*` 字段。 | JWT |
 | GET | `/api/v1/inference-templates/schema` | 平铺 YAML 编辑器的字典：字段的补全、悬停说明与客户端首轮校验所需的约束（权威校验仍在导入时）；可选 `spec.gpus.arch_id` 必须非空且与已报告架构 ID 精确匹配（忽略大小写，缺失时不匹配） | JWT |
 | POST | `/api/v1/inference-templates/clone` | 克隆模板为可编辑的用户档位。传入 `source_model_id`，可同时指定 `spec_source` 和 `spec_name` 克隆单个档位。内置与用户档位同名时必须指定，否则返回 409 | JWT(admin) |
@@ -1023,11 +1023,15 @@ const importBody = {
 
 `GET /api/v1/inference-templates/index` 默认保留完整索引。带 `compatibility=detected&vendor=<已知厂商>` 时，服务端按在线节点实际报告的卡计算每个 profile 的 `detected_compatible`，并返回参与计算的 `hardware`；可加 `node_uuid` 限定手工选择的节点；它要读这个节点，所以还需要 `nodes.read`，没有的调用方（默认租户之外的调用方都没有）不论节点存不存在都得到 `403 ACTION_NOT_ALLOWED`，`params.action` 为 `nodes.read`。无效 mode/vendor 返回 400，未知节点返回 404；离线节点没有兼容卡。该字段仅表示芯片规则匹配，不保证显存、具体选卡或完整启动可准入，这些仍由部署 evaluate 判断。
 
+传入 `related_to=org/model` 可仅查询当前用户可见的同模型模板。响应的 `model_key` 指向解析出的原模型。各方案按可用数据返回 `weight_sources` 和 `context_length`，优先采用方案声明的上下文上限。有节点读取权限且检测到显卡时，响应还包含 `detected_compatible`。同模型查询不返回 `hardware`。
+
 模板详情的 `detected_support` 提供服务端选择的 `preferred_engine` 与 `warnings`（含 `alternative_available`）。前端只展示这些事实；列表硬件过滤、详情与推荐共用服务端 chipmatch 的 unsupported 否决和特异性规则，不在浏览器重新编译名称正则或推导架构资格。
 
 ### 市场签名方案的离线预览
 
-集群允许在线浏览时，`GET /api/v1/auth/me` 返回 `template_market_online: true`。省略或为 false 时隐藏「模板市场」，仍可查看「已导入」，管理员仍可导入离线包。此字段仅决定入口可见性。服务端每次读取目录均检查联动策略。浏览需要 `templates.read`，导入需要 `templates.manage`，进入部署配置还要检查 `deployments.create`。
+集群允许在线浏览时，`GET /api/v1/auth/me` 返回 `template_market_online: true`。激活离线目录后返回 `template_market_local: true`，允许浏览、预览和导入目录中的精确版本。只有在线来源可解析粘贴的市场链接。两者均未开启时隐藏「模板市场」，仍可查看已导入副本及上传单个签名文件。这些字段仅决定入口可见性。服务端每次读取目录均检查联动策略。浏览需要 `templates.read`，导入需要 `templates.manage`，进入部署配置还要检查 `deployments.create`。
+
+管理员先通过 `GET /api/v1/server/template-repository` 读取 `revision`，再向同一路径提交 `PUT`。内网市场的请求体为 `{"revision":"<revision>","mode":"private","enabled":true,"endpoint":"https://market.internal"}`。服务端通过 HTTPS 获取并固定仓库标识和公钥，验证三份签名流后一起保存，无需传入 `hub_id` 或 `trust`。使用 FlitAI 时传入 `mode=flitai` 和 `enabled=true`，省略地址。版本过时返回 409。完全离线时设置 `mode=offline`、`enabled=false`，省略地址。使用 `multipart/form-data` 上传时，`config` 是同一 JSON 文本，`catalog` 是签名 ZIP。首次离线导入且没有可信公钥时，另在 `config.trust` 传入独立获取的 `trust.json` 文本。详见[配置模板市场仓库](../how-to/deploy-offline.md#配置模板市场仓库)。保存后由数据库决定来源，旧 `online.json` 不再生效。
 
 | Method | Path | 说明 | 鉴权 |
 |---|---|---|---|
@@ -1055,21 +1059,21 @@ const importBody = {
 
 从受管部署另存时，先调用 `POST /api/v1/deployments/{id}/catalog-template`。当 `managed=true` 且 `saveable=true` 时，将原始附件包的解码字节或 YAML 原文提交至 `POST /api/v1/inference-templates/import?from_deployment={id}`，用 `X-Template-Save-Token` 携带 `save_token`。凭证有效五分钟，绑定操作者、租户、运行配置、来源和文件。参数变化后需重新预览。响应中的 `model_id` 指向新的私有模板。
 
-管理员在数据目录的 `marketplace/` 下预置 `trust.json`，其中 `hub_id` 为预设别名，`root` 和 `official` 各含独立的 `key_id` 与无填充 Base64url 编码的 Ed25519 `public_key`。同目录放根签名的 `keys.json` 和可选的 `revocations.json`。单机重启时校验并接受更新，删除文件不会清空已知撤回。高可用成员启动时只读已复制的签名流，本地输入与库内记录不一致时停用预览。未配置时预览返回 500 `COMMUNITY_UNAVAILABLE`。离线模式不访问外部服务，在线 JSON 引用返回 403。
+采用离线文件预置时，管理员在数据目录的 `marketplace/` 下预置 `trust.json`，其中 `hub_id` 为预设别名，`root` 和可选的 `official` 各含独立的 `key_id` 与无填充 Base64url 编码的 Ed25519 `public_key`。同目录放根签名的 `keys.json` 和可选的 `revocations.json`。单机重启时校验并接受更新，删除文件不会清空已知撤回。高可用成员启动时只读已复制的签名流，本地输入与库内记录不一致时停用预览。缺少受信材料时不能核验签名。完全离线且未安装目录时，JSON 版本引用返回 403。
 
-单机如需开启在线浏览与导入，在 `marketplace/online.json` 写入 `{"enabled":true,"hub_id":"flitai","endpoint":"https://hub.example.org"}` 后重启。请用 `trust.json` 中的别名和对应的可信 HTTPS 源替换示例。服务启动后按出站策略同步密钥、撤回清单和签名索引，验签后保存在本地。正常情况下每轮结束后等 55 至 65 秒再检查，连续失败时逐步延长至最多 15 分钟。若 Hub 支持合并核对，三条签名流均未变化时只需一次请求。版本变化时立即保存，内容不变时仅定期保存核验时间。重启后首次成功核验前，页面显示上次写入数据库的时间。浏览最多复用五分钟的成功结果，签名材料到期时提前失效。后台同步不下载原件，不更新已导入副本。如需在新副本保存后发送匿名回执，在同一文件显式设置 `"import_receipts":true`，默认关闭。
+单机也可在首次保存仓库设置前通过文件启用，方法是在 `marketplace/online.json` 写入 `{"enabled":true,"hub_id":"flitai","endpoint":"https://hub.example.org"}` 后重启。请用 `trust.json` 中的别名和对应的可信 HTTPS 源替换示例。服务启动后按出站策略同步密钥、撤回清单和签名索引，验签后保存在本地。正常情况下每轮结束后等 55 至 65 秒再检查，连续失败时逐步延长至最多 15 分钟。若 Hub 支持合并核对，三条签名流均未变化时只需一次请求。版本变化时立即保存，内容不变时仅定期保存核验时间。重启后首次成功核验前，页面显示上次写入数据库的时间。浏览最多复用五分钟的成功结果，签名材料到期时提前失效。后台同步不下载原件，不更新已导入副本。如需在新副本保存后发送匿名回执，在同一文件显式设置 `"import_receipts":true`，默认关闭。
 
-公开市场与 Hub 不同源时，在 `marketplace/online.json` 增加 `"market_origin":"https://market.example.org"` 并重启。该值仅用于比对粘贴链接，配置后取代默认的 `endpoint` 源。填写单个 HTTPS 源，不附加用户信息、路径、查询或片段。主机名忽略大小写，省略端口等价于 443。后续核验只访问已配置的 Hub。
+首次保存设置前，公开市场与 Hub 不同源时，可在 `marketplace/online.json` 增加 `"market_origin":"https://market.example.org"` 并重启。该值仅用于比对粘贴链接，配置后取代默认的 `endpoint` 源。填写单个 HTTPS 源，不附加用户信息、路径、查询或片段。主机名忽略大小写，省略端口等价于 443。后续核验只访问已配置的 Hub。
 
-开启联动后，`POST /api/v1/community/imports/resolve-link` 要求 `templates.read`。请求无查询参数，`application/json` 正文只接受 `{"link":"https://market.example.org/import/P2/R20"}`。两个标识均以 ASCII 字母或数字开头，最多 128 个字符，另可用 `._+-`。路径中的 `+` 保留原义，转成查询参数时编码为 `%2B`。附加字段、用户信息、转义、查询或片段返回 400 `COMMUNITY_LINK_INVALID`，未受信的市场源返回 422 `COMMUNITY_UNTRUSTED`，联动关闭返回 403 `COMMUNITY_OFFLINE`。解析只返回 `{"hub":"flitai","plan_id":"P2","release_id":"R20"}` 供后续查询，不联网、不读写目录、不签发预览票据。
+开启联动后，`POST /api/v1/community/imports/resolve-link` 要求 `templates.read`。请求无查询参数，`application/json` 正文只接受 `{"link":"https://market.example.org/import/P2/R20"}`。两个标识均以 ASCII 字母或数字开头，最多 128 个字符，另可用 `._+-`。路径中的 `+` 保留原义，转成查询参数时编码为 `%2B`。附加字段、用户信息、转义、查询或片段返回 400 `COMMUNITY_LINK_INVALID`，未受信的市场源返回 422 `COMMUNITY_UNTRUSTED`，没有可用目录时返回 403 `COMMUNITY_OFFLINE`。解析只返回 `{"hub":"flitai","plan_id":"P2","release_id":"R20"}` 供后续查询，不联网、不读写目录、不签发预览票据。
 
 查看指定版本时，`GET /api/v1/community/plans/{plan_id}?hub=flitai&release_id=…` 返回核验来源 `resolution_source`。有效目录精确命中时，`catalog` 响应提供目录修订号 `index_revision` 和目录核验时间。目录尚未建立、正常到期或缺少该版时，集群独立复核密钥、完整撤回清单和实时签名详情，无需等待索引同步。`release` 响应中的 `last_verified_at` 为本次单版核验时间，省略目录修订号、标题、引擎、量化、显卡选择条件和推荐标记。缺少依据的适配项显示待核验。
 
 同一 Hub、方案和发布版本的并发读取共用公开资料，权限与本地差异按请求核对。每个 Hub 的单版读取每分钟最多发起 60 次，每个账号在同一 Hub 最多 12 次，超过限制返回 429 `TOO_MANY_REQUESTS`。暂时无法核验返回 500 `COMMUNITY_UNAVAILABLE`。冲突或撤回会阻止继续，集群不会改选其他版本。详情和预览分别合并并发读取。确认按方案串行核验，取件前后的检查均使用新的请求。各阶段共享单版读取限额。
 
-在线预览使用 `POST /api/v1/community/imports/preview` 和 `Content-Type: application/json`。请求仅含 `{"hub":"flitai","plan_id":"P2","release_id":"R20"}`，请使用指定版本的精确值。联动关闭返回 403，换版返回 409，下架或撤回返回 410，未知别名、过期或不可信材料返回 422。成功响应头 `X-Community-Resolution` 标明本次核验路径。`catalog` 核验三条签名流、详情和本地副本。`release` 在目录缺版时独立复验密钥、撤回清单、指定版本签名详情和本地副本，无需索引。缺少可信依据时，硬件和放置条件显示待核验。按版票据可用 `intent=import_only` 确认，保存后立即可通过 `GET /api/v1/community/copies` 查看。只读详情不发票据。预览不申请取件凭证、下载原件或写入副本。在线票据无法用于离线确认。
+在线或离线目录预览使用 `POST /api/v1/community/imports/preview` 和 `Content-Type: application/json`。请求仅含 `{"hub":"flitai","plan_id":"P2","release_id":"R20"}`，请使用指定版本的精确值。没有可用目录时返回 403，换版返回 409，下架或撤回返回 410，未知别名、过期或不可信材料返回 422。成功响应头 `X-Community-Resolution` 标明本次核验路径。`catalog` 核验三条签名流、详情和本地副本。`release` 在目录缺版时独立复验密钥、撤回清单、指定版本签名详情和本地副本，无需索引。缺少可信依据时，硬件和放置条件显示待核验。按版票据可用 `intent=import_only` 确认，保存后立即可通过 `GET /api/v1/community/copies` 查看。只读详情不发票据。预览不申请取件凭证、下载原件或写入副本。在线票据无法用于离线确认。
 
-首页传 `limit`（1–100），可选 `hub, q, source, engine, gpu, compatible_only` 在集群内筛选。`q` 按空白分词，忽略大小写，支持跨模型、方案、发布者、引擎和量化等字段组合查询，所有词都须命中。已识别的显卡型号和别名按方案的适配和排除规则筛选。例如 `qwen 5090` 查找支持 GeForce RTX 5090 的 Qwen 方案。搜索词与 `gpu` 筛选都不改变集群上报的显卡和 `gpu_match`。续页保持条件与页大小不变，把 `next_cursor` 作为 `cursor`，连同 `index_revision` 传回，直至 `next_cursor` 为 null。遇 409 `COMMUNITY_CATALOG_CHANGED` 时从首页重查。只传旧参数 `hub, q` 保留非分页响应。查看 `last_verified_at`、`expired` 和可选 `sync_failed` 判断时效，过期数据仅供浏览。
+首页传 `limit`（1–100），可选 `hub, model_key, q, source, engine, gpu, compatible_only` 在集群内筛选。`model_key` 在分页前精确匹配模型 ID。`q` 按空白分词，忽略大小写，支持跨模型、方案、发布者、引擎和量化等字段组合查询，所有词都须命中。已识别的显卡型号和别名按方案的适配和排除规则筛选。例如 `qwen 5090` 查找支持 GeForce RTX 5090 的 Qwen 方案。搜索词与 `gpu` 筛选都不改变集群上报的显卡和 `gpu_match`。续页保持条件与页大小不变，把 `next_cursor` 作为 `cursor`，连同 `index_revision` 传回，直至 `next_cursor` 为 null。遇 409 `COMMUNITY_CATALOG_CHANGED` 时从首页重查。只传旧参数 `hub, q` 保留非分页响应。查看 `last_verified_at`、`expired` 和可选 `sync_failed` 判断时效，过期数据仅供浏览。
 
 分页响应的 `page` 从 1 开始。请求上一页或末页时，将 `previous_cursor` 或 `last_cursor` 作为 `cursor` 传入，并携带相同的 `index_revision`。返回首页或更改每页条数时，省略 `cursor` 和 `index_revision`。
 
@@ -1366,10 +1370,10 @@ const importBody = {
 
 `GET /api/v1/deployments/{id}/draft` 返回 `{"deployment": {...}, "revision": "...", "locked": [...], "template_param_keys": [...], "extra_arg_param_keys": [...], "composite_flag_params": [...]}`：
 
-- `deployment` 与 `POST /api/v1/deployments` 的请求同形。`quick_params` 是部署保存的完整启动配置，只是不含请求里另有字段的键：未填对外模型名的部署记下的引擎名标记不写进 draft，编辑时保持；单机部署的手动放置写成 `placement_mode: "manual"` 加 `node_uuid`，厂商写在 `target_vendor`，二者不出现在 `node_requirements` 里。
+- `deployment` 与 `POST /api/v1/deployments` 的请求同形。编辑时，`name` 修改部署的显示名称，省略或传空字符串会保留原名。`quick_params` 是部署保存的完整启动配置，只是不含请求里另有字段的键：未填对外模型名的部署记下的引擎名标记不写进 draft，编辑时保持；单机部署的手动放置写成 `placement_mode: "manual"` 加 `node_uuid`，厂商写在 `target_vendor`，二者不出现在 `node_requirements` 里。
 - 模板部署的 `model_source.provider` 是部署挂载的权重来源，前提是模板规格声明了它。规格可以由任何就绪的同仓库副本满足，导入到存储里的模型来源是 `local`，这不是规格提供的选择：这时 draft 不写 `provider`，评估重新选出就绪副本（写了会被评估以 `ACQUISITION_CANDIDATE_STALE` 拒绝，而这个字段在编辑里不能改）。
 - `revision` 标识读出 draft 时的配置，编辑时作为 `base_revision` 送回。它是 draft 内容的指纹，不是版本号：配置改回读出时的样子，旧的 revision 又与当前一致。
-- `locked` 是该部署不能编辑的请求字段：模型、模板、引擎、厂商、名称与对外模型名、权重来源、节点数；多机与 PD 部署另有按 rank 给出的节点、副本数、各副本所在的节点（`placement.units`）、dGPU 配额等（用[普通部署的副本调整](#普通部署的副本调整)与 PD 接口修改，它们与部署的节点列表一起改写），PD 部署的 `placement` 也不可编辑。要改这些字段，克隆部署。
+- `locked` 是该部署不能编辑的请求字段：模型、模板、引擎、厂商、对外模型名、权重来源、节点数；多机与 PD 部署另有按 rank 给出的节点、副本数、各副本所在的节点（`placement.units`）、dGPU 配额等（用[普通部署的副本调整](#普通部署的副本调整)与 PD 接口修改，它们与部署的节点列表一起改写），PD 部署的 `placement` 也不可编辑。要改这些字段，克隆部署。
 - `template_param_keys` 是部署的模板副本里整体保留的参数所关联的字典键。几个键共用的参数（如 vLLM 的 `--speculative-config`）不拆进 `quick_params`，原样留在模板副本里，部署带着它运行；这里列出它关联的每个键，参数值没有设置的键也在内（未配置草稿模型的 dspark 仍列出 `speculative_draft_model`）。部署页据此初始化表单，不把这些键当作要删除；请求仍可在 `quick_params_unset` 里写它们，由服务端按删除规则判断。一个键独占的参数不在其中。模板副本没有这样的参数时省略。
 - `extra_arg_param_keys` 列出部署的 `extra_args` 中由同一个命令行参数承载的多个字典键。编辑或克隆时，表单保留自定义参数中的原始值。例如，手填 MTP 且未指定草稿模型时，`--speculative-config` 仍关联算法、草稿模型和 Token 数这三个键。没有匹配项时省略该字段。
 - `composite_flag_params` 给出当前由自定义参数或模板参数里原样保留的复合命令行参数（如 vLLM 的 `--speculative-config` 或自定义 `--kv-transfer-config`）所控制的每个字典键，每项为 `{key, flag, value?, source}`（`source` 为 `extra_args` 或 `template_args`，同时存在时 `extra_args` 优先），供表单直接展示归属与生效值，无须在前端解析参数文本。没有匹配项时省略。
@@ -1395,7 +1399,7 @@ const importBody = {
 | 字段 | 说明 |
 |---|---|
 | `changes[]` | 逐字段的变化 `{field, layer, from, to}`，字段名同请求（启动参数为 `quick_params.<key>`，容器参数为 `container_overrides.<key>`）。环境变量逐个列出为 `container_overrides.env.<NAME>`，只带 `masked: true`，不带取值 |
-| `changes[].layer` | `live`：立即生效（副本数、路由、健康检查、分词、启动超时、节点条件与放置策略）；`restart`：实例启动时读取（启动参数、额外参数、镜像、容器参数、并行度、休眠能力、dGPU 配额），运行中的实例在被替换前保持旧值 |
+| `changes[].layer` | `live`：立即生效（部署名称、副本数、路由、健康检查、分词、启动超时、节点条件与放置策略）；`restart`：实例启动时读取（启动参数、额外参数、镜像、容器参数、并行度、休眠能力、dGPU 配额），运行中的实例在被替换前保持旧值 |
 | `restart` | 是否有 `restart` 层的变化 |
 | `outdated_instances` | 编辑之前仍在运行更早配置的实例数（同部署详情的同名字段），0 时省略 |
 | `apply_options`、`default_apply` | 当前状态下可选的生效方式与默认值，见下表 |
@@ -1971,7 +1975,7 @@ Mooncake RDMA 的节点约束
 错误显示在对应控件旁；`POST /api/v1/deployments`（create）保持 400/409 不变。无法归因到字段的
 失败（鉴权、模板解析失败、服务端错误）仍按原状态码。
 
-请求层的独立校验会合并报告；请求层有字段错误时不继续启动试算，响应仍提供已经确定的模板、可选节点，以及能够解析的健康检查信息。模型 ID 在模型解析阶段找不到时，归到 `model_id` 字段；尚未解析到模型时，健康检查能力可以缺省。自动多机放置失败会先返回 `placement_mode` 错误，不继续后续校验。字段路径约定：
+请求层的独立校验会合并报告；请求层有字段错误时不继续启动试算，响应仍提供已经确定的模板、可选节点，以及能够解析的健康检查信息。模型 ID 在模型解析阶段找不到时，归到 `model_id` 字段；尚未解析到模型时，健康检查能力可以缺省。自动多机放置缺少 TP、并行度无法均分或没有可用节点组时，返回已确定的模板匹配、节点资格和表单值。缺少 TP（`AUTO_PLACEMENT_TP_REQUIRED`）或没有可用节点组（`UNIT_PLACEMENT_NONE`）的错误归到 `placement_mode`，`DISTRIBUTED_PARALLEL_INDIVISIBLE` 归到待调整的并行度字段。未选出节点组时省略 `preflight` 与逐 rank 的启动预览。由硬件自动匹配规格时，节点资格根据节点条件、运行时、显式镜像的驱动要求及符合请求筛选条件的候选规格判定，`chip_mismatch` 的 `candidate_specs` 参数列出候选规格名。启动命令和模板表单值在选出节点组并确定规格后生成。无法解析的模板 ID、显式规格或规格筛选仍返回 HTTP 400，错误码为 `INFERENCE_TEMPLATE_NOT_FOUND`（`template_id`）、`INFERENCE_SPEC_NOT_FOUND`（`source`、`name`）或 `INFERENCE_SPECS_NO_MATCH`（`source`、`engine`、`scenario`）。读取模板失败返回服务端错误。自动 PD 放置失败仍在放置阶段返回字段错误。字段路径约定：
 
 - 快捷参数直接使用字典 key（即表单字段名），如 `max_model_len`、`gpu_memory_utilization`；
 - 请求级字段使用请求 JSON 中的名称：`replicas`、`nnodes`、`engine`、`target_vendor`、`extra_args`、
@@ -2006,8 +2010,9 @@ extra_args 解析（`EXTRA_ARGS_INVALID`）、命令与 entrypoint 覆盖的文�
 | `form_values` | 表单应显示的完整值：生效配置（含字典默认与模板投影）及已将可识别参数转入结构化字段后的 `extra_args` 文本 |
 | `composite_flag_params` | 由 `extra_args` 或模板参数里原样保留的复合命令行参数（如 `--speculative-config`、自定义 `--kv-transfer-config`）所控制的字典键列表，每项为 `{key, flag, value?, source}`（`extra_args` 与 `template_args` 同时给出同一 flag 时前者生效）；若请求同时在 `quick_params`（或编辑保留的已存配置）里声明了该 flag 关联的有效键，来自 `extra_args` 时返回 `LAUNCH_CONFIG_CONFLICT`、来自模板参数时返回 `LAUNCH_CONFIG_TEMPLATE_CONFLICT`。没有匹配项时省略 |
 | `defaults` | 表单默认值：`model_mount`（`/model`）、`master_port`（29500）、`engine`（默认引擎） |
+| `breakdown` | 每卡显存估算（PD 按实例放在 `pd.roles[].units[]`）。`tp`、`pp` 是估算所用的并行度，`tensor_parallel` 是权重分片数（TP × PP）。`cpu_offload_bytes_per_gpu` 是已从每卡权重中扣除的 CPU 卸载量，`weight_bytes` 仍是完整权重。`offload_uncounted: true` 表示有权重放在主机内存但没有扣除，估算可能偏高 |
 | `resources` | 这份草稿的启动解析出的容器上限 `{cpu_millis, memory_bytes, cpu_source, memory_source}`：值为 0 表示该项不限，来源是决定它的那一层（`deployment`、`template`、`site_default`，都没给时为 `none`）；来源为 `site_default` 时值已按这次草稿的卡数算好。两项都不限时不出现 |
-| `eligible_nodes` | 每个节点按本草稿的节点条件（含厂商；手动选的那台节点本身不算条件，下拉正是用来选它的）/模板 GPU 谓词/在线状态判定，`eligible=false` 时 `reasons[]` 给原因（`node_offline`、`node_requirements_unmet`、`vendor_mismatch`、`chip_mismatch`；节点条件本身无效时每个节点都是 `node_requirements_invalid`，不会全部显示为合格）；没有显存限制的单机草稿里，空载也放不下一个副本的节点同样 `eligible=false`：卡数或单卡显存放不下时原因是调度器的 `no_fit`（带需要与可用的显存），所给的卡上启动命令解析不出来时是 `placement_rejected`（`params.detail` 为创建选它时返回的错误文本），模型比该节点上存储的缓存上限还大时是 `model_exceeds_cache_limit`。这个判定与放置模式、草稿当前选了哪台节点无关，只看节点本身，不看当前占用（卡被占、离线、磁盘满都不会因此标为不合格）。同一硬件规格且适用存储与缓存上限相同的节点合并判定一次，每次评估最多判定 16 种，超出的种类不判定、保持合格；某一种判定出错时该种节点同样保持合格。带显存限制的草稿、多机与 PD 草稿不做这项判定，所以 `eligible=true` 不保证创建一定成功；节点下拉只渲染此列表 |
+| `eligible_nodes` | 每个节点按本草稿的节点条件（含厂商；手动选的那台节点本身不算条件，下拉正是用来选它的）/模板 GPU 谓词/在线状态判定，`eligible=false` 时 `reasons[]` 给原因（`node_offline`、`node_requirements_unmet`、`vendor_mismatch`、`chip_mismatch`；节点条件本身无效时每个节点都是 `node_requirements_invalid`，不会全部显示为合格）；没有显存限制的单机草稿里，空载也放不下一个副本的节点同样 `eligible=false`：卡数或单卡显存放不下时原因是调度器的 `no_fit`（带需要与可用的显存），所给的卡上启动命令解析不出来时是 `placement_rejected`（`params.detail` 为创建选它时返回的错误文本），模型比该节点上存储的缓存上限还大时是 `model_exceeds_cache_limit`。这个判定与放置模式、草稿当前选了哪台节点无关，只看节点本身，不看当前占用（卡被占、离线、磁盘满都不会因此标为不合格）。同一硬件规格且适用存储与缓存上限相同的节点合并判定一次，每次评估最多判定 16 种，超出的种类不判定、保持合格；某一种判定出错时该种节点同样保持合格。带显存限制的草稿、多机与 PD 草稿不做这项判定，所以 `eligible=true` 不保证创建一定成功；节点下拉只渲染此列表。`selectable` 是当前模式下节点下拉和可选节点计数共用的判定。手动模式下，若仅因整卡启动显存估算超出预算而不合格，则返回 `manual_gpu_selection: true` 和建议选定的卡数 `manual_gpu_count`。手选整组独占卡时，评估和创建都可能成功并返回 `PLANNING_MANUAL_GPU_STARTUP` 警告，参数包含 `required_gib`、`available_gib`，多机和 PD 另有 `node`、`rank`，PD 另有 `role`，同一角色有多个副本时还带从 0 开始的 `unit`。`breakdown.fits` 仍反映估算结果，`breakdown.hide_fit_summary: true` 表示只显示该警告和显存明细 |
 | `gpu_candidates` | 仅手动单机评估返回 `{node_uuid, items}`；每张卡包含 `index`、`available`，不可用时含结构化 `reason`。表示当前资源可用性，不表示单卡能承载模型，也不禁止选择资源不可用的卡；UI 仍按节点卡片的 `schedulable` 控制新增选择。字段缺失表示未评估，模型/多卡/拓扑可行性继续由 `plan` 判断。 |
 | `weight_sources` | 模板 spec 声明的权重来源（`provider`/`repo_id`/`revision`/`subfolder`）+ `suggested`（服务端建议）与 `registered`（本集群已有登记行，按 repo id 身份判定）；选定后仍由客户端调注册 API |
 | `preflight` | 仅 `nnodes>1`：请求级预检 `{ok, checks}`。`checks` 列出查过的每一项（通过的也列出）：`id` 为 `node_count`、`node_list`、`port_range`、`node_online`（每个节点一项，`params.node` 为节点）或 `shared_network`；`status` 只取 `pass`/`warn`/`fail`/`skip`/`na`；`code` 与 `params` 给出结果，`message` 为英文 fallback；因前面的检查失败而未执行的项为 `skip`、`code` 为 `PREFLIGHT_BLOCKED`，`blocked_by` 给出挡住它的检查 id；`evidence` 只在没有码能说明原因时带原始错误。没有 `fail` 时 `ok` 为 true。深度网络探测仍在独立预检 RPC（CLI 保留），前端不再编排 |
@@ -2363,8 +2368,8 @@ RunPod 需要开放端口或补平台公钥时，先返回 409 `INSTANCE_RESTART
 
 | Method | Path | 说明 | 鉴权 |
 |---|---|---|---|
-| GET | `/api/v1/networks` | 网络列表（含加载关系、解析节点数、有提示的节点数）与角色/类型字典（`types`：`host_ethernet` / `host_rdma` / `accelerator_rdma` / `accelerator_hccs`；`type_roles`：每种类型可承担的角色）；第一项是管理网（`id` 0、`builtin: true`） | JWT |
-| POST | `/api/v1/networks` | 新建网络（名称、角色、类型、CIDR、网卡名通配）。加速器 RDMA 和加速器 HCCS 只能承担参数角色，否则返回 `NETWORK_TYPE_ROLE_INVALID` | JWT(admin) |
+| GET | `/api/v1/networks` | 网络列表（含加载关系、解析节点数、有提示的节点数）与角色/类型字典（`types`：`host_ethernet` / `host_rdma` / `accelerator_rdma` / `accelerator_hccs` / `accelerator_ub`；`type_roles`：每种类型可承担的角色）；第一项是管理网（`id` 0、`builtin: true`） | JWT |
+| POST | `/api/v1/networks` | 新建网络（名称、角色、类型、CIDR、网卡名通配）。加速器 RDMA、HCCS 和 UB 只能承担参数角色，否则返回 `NETWORK_TYPE_ROLE_INVALID` | JWT(admin) |
 | GET | `/api/v1/networks/{id}` | 网络详情：加载关系、解析到的节点（网卡/IP/HCA/提示，以及节点的用户标签 `labels`）、最近一次内部测试；`id` 0 是管理网，节点带 `roles_off`；不能修改、删除、加载（返回 404），可以发起内部测试 | JWT |
 | GET | `/api/v1/networks/{id}/search` | 搜索当前网络解析到的节点（`kind=nodes`）或配置的加载对象（`kind=attachments`）。可选的 `q` 按子串匹配，忽略大小写。查询节点时，可重复传入 `role` 和 `source`。同类条件匹配任一值，角色、来源和关键词同时生效。返回 `{"ids":[...]}`，元素分别为节点 UUID 或字符串形式的加载项 ID。未设置关键词和筛选条件时返回所选范围内全部 ID。 | JWT |
 | PATCH | `/api/v1/nodes/management-roles` | 批量修改管理网角色：`{"node_uuids":[...],"allow":[...],"deny":[...]}`，只改列出的角色，所有节点同一事务，返回 `{"updated":N}`（实际有变化的节点数）；节点不存在返回 404 `MANAGEMENT_ROLES_NODE_NOT_FOUND` | JWT(admin) |
@@ -2376,7 +2381,7 @@ RunPod 需要开放端口或补平台公钥时，先返回 409 `INSTANCE_RESTART
 | PUT | `/api/v1/networks/{id}/attachments/{attachmentID}/label` | 修改标签加载项的 `label_key` 与 `label_value`，保留加载项 ID 和加载时间。更新直接节点加载项返回 400，加载项不存在或属于其他网络返回 404，同一网络已加载该标签选择器返回 409 | JWT(admin) |
 | DELETE | `/api/v1/networks/{id}/attachments/{attachmentID}` | 移除加载 | JWT(admin) |
 | POST | `/api/v1/networks/{id}/tests/estimate` | 同一个请求体，不发起测试：返回解析出的节点数与节点对数；卡测试另返回 `card`（`rounds`、`probes`、最长耗时 `seconds`、上限 `max_seconds`）。发起会被拒绝的请求在这里以同样的错误被拒绝 | JWT(admin) |
-| POST | `/api/v1/networks/{id}/tests` | 发起内部测试（`kind`：tcp / rdma_tool / card_ping / card_matrix；rdma_tool 需主机 RDMA 网络，card_ping（同号加速卡互 ping）与 card_matrix（全卡矩阵）需加速器 RDMA 或加速器 HCCS 网络；HCCS 网络使用 `hccn_tool -hccs_ping`，RoCE 网络使用 `-ping`；轮数 × 3 秒超过 10 分钟时返回 `NETWORK_TEST_TOO_LONG`；`scope`：all / nodes / label；`id` 0 测管理网，只支持 tcp），返回 202 与运行记录（`node_uuids` 是被测节点，发起时固定，运行中尚无 `pairs` 时已给出）；由 controller 执行 | JWT(admin) |
+| POST | `/api/v1/networks/{id}/tests` | 发起内部测试（`kind`：tcp / rdma_tool / card_ping / card_matrix；rdma_tool 需主机 RDMA 网络，card_ping（同号加速卡互 ping）与 card_matrix（全卡矩阵）需加速器网络。UB 通过两端 EID 使用 `-ub_ping`，HCCS 网络使用 `hccn_tool -hccs_ping`，RoCE 网络使用 `-ping`；轮数 × 3 秒超过 10 分钟时返回 `NETWORK_TEST_TOO_LONG`；`scope`：all / nodes / label；`id` 0 测管理网，只支持 tcp），返回 202 与运行记录（`node_uuids` 是被测节点，发起时固定，运行中尚无 `pairs` 时已给出）；由 controller 执行 | JWT(admin) |
 
 网络详情的 `attachments[].unresolved` 为 `true` 时，该直接加载项指定的节点未出现在本网络的有效节点中。
 
@@ -2445,6 +2450,8 @@ RunPod 需要开放端口或补平台公钥时，先返回 409 `INSTANCE_RESTART
 | GET | `/api/v1/server/listen` | server 的监听地址：已保存的 `console`/`agent`/`gateway` 地址、当前实际打开的 `running` 套接字、`restart_pending`（保存的地址要重启才生效）、`config_path`，以及 `editable`/`overridden`（未用 server.yaml 启动或被 `--addr` 覆盖时不可编辑） | JWT(admin) |
 | PUT | `/api/v1/server/listen` | 保存监听地址 `{console, agent, gateway}` 到 server.yaml，重启后生效，返回同 GET。不合法 400 `SERVER_LISTEN_INVALID`，不是本机地址 400 `SERVER_LISTEN_NOT_LOCAL`，保存后本次请求所用的地址不再提供控制台 400 `SERVER_LISTEN_LOCKOUT`，没有 server.yaml 或被 `--addr` 覆盖 409 `SERVER_LISTEN_READ_ONLY`。控制面集群的成员上 409 `SERVER_SETTING_PER_MEMBER`（`setting` 为 `listen`，`config_path` 为本成员的 server.yaml）：监听地址是每个成员自己的，请求落在哪个成员由集群决定，所以在该成员主机上改它的 server.yaml，再逐台重启成员；什么都不改 | JWT(admin) |
 | POST | `/api/v1/server/restart` | 让服务管理器重启 server，202 `{"status":"restarting"}`；没有服务管理器时 409 `SERVER_RESTART_MANUAL`（`command`）。控制面集群的成员上 409 `SERVER_SETTING_PER_MEMBER`（`setting` 为 `restart`，`config_path`）：成员经自己的服务单元逐台重启，不重启任何成员 | JWT(admin) |
+| GET | `/api/v1/server/template-repository` | 读取模板市场来源、受信 Hub 标识、离线目录和设置版本。仅返回配置摘要 | JWT(admin) |
+| PUT | `/api/v1/server/template-repository` | 按 `revision` 选择 `flitai`、`private` 或 `offline`。使用 JSON 保存设置，或使用 multipart 的 `config` 和 `catalog` 上传签名离线目录 ZIP。私有源只允许内网直连，禁止公网回退 | JWT(admin) |
 | GET | `/api/v1/server/outbound-policy` | 出站私网访问策略：原始 `restrict_private_hosts`（默认 false）、`allow_private_hosts`、`editable` 与仅基于策略值的 `revision`；不返回配置文件其他字段 | JWT(admin) |
 | PUT | `/api/v1/server/outbound-policy` | 原子保存全部必填的 `restrict_private_hosts`、`allow_private_hosts` 与 `revision`，返回更新后的策略；写入 server.yaml 后立即生效。400 `SERVER_OUTBOUND_POLICY_INVALID`，409 `SERVER_OUTBOUND_POLICY_CONFLICT` / `SERVER_OUTBOUND_POLICY_READ_ONLY`，500 `SERVER_OUTBOUND_POLICY_UNAVAILABLE`；保留其他配置及注释，不支持安全编辑的文件保持原样 | JWT(admin) |
 | POST | `/api/v1/server/outbound-policy/check` | 只读检查 `{hosts:[]}` 中的纯主机名或 IP，返回 `{items:[{host,status}],total}`，状态为 `allowed` / `needs_allow` / `blocked` / `unresolved`。最多 32 项、每项 253 字节、请求体 16 KiB，总超时 10 秒；拒绝 URL、端口、CIDR 和嵌入凭据。只做 DNS 与当前出站策略检查，不连接上游、不写白名单，也不证明来源可达。非法请求返回 400 `SERVER_OUTBOUND_POLICY_INVALID`；不返回 DNS 地址或解析细节 | JWT(admin) |
@@ -3311,6 +3318,8 @@ Playground 与 `/v1` 网关的边界、外部模型命名 `external:<config-id>:
 | PUT | `/api/v1/server/outbound-policy` | `server.configure` | 平台 | 管理员 |
 | POST | `/api/v1/server/outbound-policy/check` | `server.configure` | 平台 | 管理员 |
 | POST | `/api/v1/server/restart` | `server.configure` | 平台 | 管理员 |
+| GET | `/api/v1/server/template-repository` | `server.configure` | 平台 | 管理员 |
+| PUT | `/api/v1/server/template-repository` | `server.configure` | 平台 | 管理员 |
 | GET | `/api/v1/settings` | `settings.read` | 平台 | 成员 |
 | PUT | `/api/v1/settings/{key}` | `settings.manage` | 平台 | 管理员 |
 | GET | `/api/v1/slurm/clusters` | `clusters.read` | 平台 | 成员 |

@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -34,6 +33,7 @@ type Inventory interface {
 // Previews owns the short-lived ticket key. Restarting invalidates pending
 // reviews. Neither the uploaded archive nor the authorization is persisted.
 type Previews struct {
+	activeHub     string // historical roots are only used to verify installed copies
 	catalog       *Service
 	marketOrigin  string // local comparison only, never an outbound request target
 	db            PreviewStore
@@ -91,7 +91,7 @@ func (p *Previews) Offline(ctx context.Context, viewer Viewer, raw []byte) (Prev
 	if viewer.Account == 0 || viewer.Tenant == 0 {
 		return Preview{}, ErrInvalid
 	}
-	x, v, err := p.catalog.inspectOffline(ctx, "", raw)
+	x, v, err := p.catalog.inspectOffline(ctx, p.activeHub, raw)
 	if err != nil {
 		return Preview{}, err
 	}
@@ -174,7 +174,7 @@ func changes(old *marketstate.CommunityComparison, v Verified) ([]Difference, er
 	add("weights", old.WeightSources, next.WeightSources)
 	add("gpus", old.GPUs, next.GPUs)
 	add("placement", old.Placement, next.Placement)
-	add("context_length", contextLimit(old.Args), contextLimit(next.Args))
+	add("context_length", ic.ContextLimit(old.Args), ic.ContextLimit(next.Args))
 	add("args", old.Args, next.Args)
 	add("env", old.Env, next.Env)
 	add("entrypoint", old.Entrypoint, next.Entrypoint)
@@ -184,28 +184,6 @@ func changes(old *marketstate.CommunityComparison, v Verified) ([]Difference, er
 	add("manual_command", old.ManualCommand, next.ManualCommand)
 	add("assets", old.Assets, next.Assets)
 	return diff, nil
-}
-
-// A model's shared context length may belong to a different publisher.
-// Only compare limits actually declared by the two specs.
-func contextLimit(raw string) string {
-	var args []string
-	if json.Unmarshal([]byte(raw), &args) != nil {
-		return ""
-	}
-	for i, arg := range args {
-		flag, value, inline := strings.Cut(arg, "=")
-		switch flag {
-		case "--max-model-len", "--context-length":
-			if inline {
-				return value
-			}
-			if i+1 < len(args) {
-				return args[i+1]
-			}
-		}
-	}
-	return ""
 }
 
 // Bind the independently projected risk list as well as the signed

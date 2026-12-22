@@ -53,16 +53,34 @@ func PlanDistributedParallelism(ctx context.Context, hint ParallelismSpec, cards
 	var best ParallelismSpec
 	var chosen DistributedTrial
 	var last error
-	next := func(cards int) int {
-		switch {
-		case hint.TP > 0:
-			return cards + 1
-		case cards < cardsPerNode && cards > cardsPerNode/2:
-			return cardsPerNode
+	// Ordinary catalog resolvers accept the same geometric sizes as the
+	// scheduler. Only probe the skipped sizes if none of those layouts work.
+	counts := func(yield func(int) bool) {
+		if hint.TP > 0 {
+			for cards := 1; cards <= cardsPerNode; cards++ {
+				if !yield(cards) {
+					return
+				}
+			}
+			return
 		}
-		return cards * 2
+		for cards := 1; ; cards = min(cards*2, cardsPerNode) {
+			if !yield(cards) {
+				return
+			}
+			if cards == cardsPerNode {
+				break
+			}
+		}
+		if catalogPreference && !best.Stated() {
+			for cards := 3; cards < cardsPerNode; cards++ {
+				if cards&(cards-1) != 0 && !yield(cards) {
+					return
+				}
+			}
+		}
 	}
-	for cards := 1; cards > 0 && cards <= cardsPerNode; cards = next(cards) {
+	for cards := range counts {
 		if err := ctx.Err(); err != nil {
 			return ParallelismSpec{}, err
 		}

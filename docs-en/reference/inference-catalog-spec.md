@@ -522,8 +522,8 @@ the vocabulary in `internal/server/placement/expand.go` and `internal/server/dep
 |---|---|---|
 | Any variable returned by the resolver | Placement result (a resolver returns `SP_DEGREE`; reference it as `${GPUWORKS_SP_DEGREE}`) | When a resolver exists |
 | `GPUWORKS_GPU_COUNT` | Number of GPUs allocated on this node (overrides a resolver-returned value with the same name) | Placement is determined |
-| `GPUWORKS_TP_SIZE` | Tensor parallelism for the entire deployment; a resolver-returned value takes precedence | Placement is determined |
-| `GPUWORKS_PP_SIZE` | **Intentionally has no default**: multi-node pipeline parallelism already has a single owner (the engine injects it based on node count); it can only be returned by the resolver | Only when returned by the resolver |
+| `GPUWORKS_TP_SIZE` | Resolver launch variable, defaulting to the deployment’s tensor-parallel degree | Placement is determined |
+| `GPUWORKS_PP_SIZE` | This template variable comes from the resolver. The engine's PP argument is injected from the solved deployment topology | Only when returned by the resolver |
 | `GPUWORKS_MODEL_PATH` | Mount path of the primary weights in the container (including a primary component or deployment override) | Always |
 | `GPUWORKS_SERVED_MODEL_NAME` | The deployment's served name, which the gateway and the health check send to the engine as `model` | Always |
 | `GPUWORKS_API_HOST` | Address the service binds to: `0.0.0.0` for callable, `127.0.0.1` for other engines | Always |
@@ -543,6 +543,9 @@ Rules:
 
 - **The resolver cannot return platform facts**: returning `MODEL_PATH`, `SERVED_MODEL_NAME`, `API_*`, `METRICS_PORT`, `NNODES`, `NODE_RANK`, `HEADLESS`, `NODE_ADDR`, `MASTER_*`, `PEERS_FILE`, or `PD_*`
   in resolver results causes an immediate error—the node, port, and rank are not yet available when the resolver runs.
+- **Multi-node tensor parallelism**. New templates for ordinary distributed vLLM and SGLang declare global TP by returning a positive integer `DISTRIBUTED_TP_SIZE` from the resolver. For compatibility with older recipes that return only `TP_SIZE`, the value specifies global TP only when it exceeds the rank's allocated card count. The same `TP_SIZE: 8` specifies global TP8 with four cards per rank and a rank-local variable with eight cards per rank.
+  Older values that fit on one node, including `TP_SIZE = gpu.count`, expand as before. The deployment can specify a cross-node TP and DP independently. Every rank must use all pinned cards.
+  Preview, create and multi-node edit validate each rank's expanded command. Edit preview, save, and restart read the deployment snapshot. Restart validates against the actual allocation. vLLM's `-tp` and `-pp` aliases participate in argument injection and validation.
 - **Missing variables cause failure**: unresolved names in args / env / entrypoint / `pre_start_argv` cause deployment errors. A spec without a resolver
   that references a name outside the vocabulary (such as the typo `${NODE_RNAK}` or `${PP_SIZE}` without a resolver) is rejected during import. A single-node deployment
   that references `${MASTER_ADDR}` also fails instead of receiving an empty string.
@@ -588,9 +591,13 @@ utilization in the deployment form (GPUMemUtil in planning, default 0.9) are two
 
 ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization)
 
-By default, the per-GPU admission requirement is estimated from the **on-disk weight size** of the registered model. Some engines use far less: they offload weights to host memory, or quantize at load time (for example a bf16 checkpoint with vLLM-Omni `--quantization fp8`, whose real peak is well below the weight size). A 35 GB checkpoint on a 24 GB card is estimated at about 37 GB, so creating the deployment is refused with 400 `DEPLOYMENT_NEVER_FITS` (reason `no_fit`) and the deploy form's node list marks the node ineligible, although the engine would run.
+By default, the per-GPU admission requirement is estimated from the **on-disk weight size** of the registered model. vLLM's `--cpu-offload-gb` is deducted automatically (see [memory estimation](../explanation/scheduling-and-estimation.md)), so a template need not declare it. Some engines use far less: they offload weights to host memory, or quantize at load time (for example a bf16 checkpoint with vLLM-Omni `--quantization fp8`, whose real peak is well below the weight size). A 35 GB checkpoint on a 24 GB card is estimated at about 37 GB, so creating the deployment is refused with 400 `DEPLOYMENT_NEVER_FITS` (reason `no_fit`) and the deploy form's node list marks the node ineligible, although the engine would run.
 
-A template can then declare the engine's **measured per-GPU peak** in `placement`. The value `accept(gpu_memory_mib_per_device=...)` returns replaces the weight-derived estimate as the scheduling admission requirement; cards that cannot hold it are still turned down by `reject`:
+**For weights known to stay on the host**, keep the full `weight_bytes` for storage planning. Set the spec's `runtime_weight_bytes` to the total device-resident weight bytes before parallel sharding. For a checkpoint published by rank, follow the per-rank convention above. The scheduler still accounts for parallel sharding, the encoder and runtime overhead.
+
+For example, the DeepSeek V4.1 Flash 1017 W8A8 recipe for 910C keeps two Engram embedding tables and their scales on the host. The tensor index and file sizes at the pinned revision give `781477421602 - 101377628608 - 101380404312 = 578719388682` bytes on the device side. Both `engram-extra` shards contain projection weights and remain in the estimate. File names or launch flags alone cannot establish how many bytes to subtract.
+
+**For dynamic offload, uneven sharding or transient loading peaks**, measure the busiest device for each engine version and hardware topology. Use `placement` to limit the recipe to verified combinations and declare the **measured per-device peak**. The scheduler compares the total returned by `accept(gpu_memory_mib_per_device=...)` in MiB directly with each device's available budget without sharding it again.
 
 ```python
 def resolve(gpu):
@@ -599,7 +606,7 @@ def resolve(gpu):
     return accept(gpu_memory_mib_per_device=22528)
 ```
 
-- Editing `weight_bytes` in the spec does not help: the registered model's weight size takes precedence, so per-GPU memory can only be declared through `placement`.
+- Recheck the sizing evidence, host memory, shared memory and memory locking when the checkpoint, image, offload settings or parallel layout change. Keep the default estimate when the evidence is insufficient. Test preview, creation and rescheduling from the saved recipe on the target topology, including an estimated shortfall that blocks automatic placement and warns for manually selected whole cards.
 - Use the measured total peak (weights + activations + CUDA graphs, and so on), not the weight size; a value set too low lets a deployment onto a card that cannot hold it and the engine runs out of memory at startup.
 - When the estimate is what refused the request, the server adds the param `memory_contract_hint: true` to the reason (once on `DEPLOYMENT_NEVER_FITS` and once in its `reason_params`; the evaluation's node reason carries it too), and the UI appends a sentence to the reason. It is added only when all three hold: the reason is `no_fit`; the per-GPU requirement is the weight estimate (the template declares no memory through `placement`); and that estimate does not fit even an empty card. Too few cards, an unsupported data type, a resolver that itself `reject`s, and a card that is only temporarily busy never carry it.
 
@@ -932,11 +939,11 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-source-sha256: 81b467c14cbfa0669673d0ef2f578f22f0cef8a1f86384c3a59c0751851363d0 ## placement: Starlark Topology Derivation -->
 
-<!-- translation-source-sha256: 8730a225b2be22fb1a6ce28a3795c8c6ef8697f0af90adfad1c78236c1eb3dd1 ### Variable Expansion -->
+<!-- translation-source-sha256: 8e635cedc4ca0b840c00bee2c0a6dcbbfd2da6fd219f36439460ed47184cf8ef ### Variable Expansion -->
 
 <!-- translation-source-sha256: 326983de77aaf4bb52b0516a7cb8fe35122d37bffd501bf241bd514297f95ad7 ### How Thresholds Relate to Scheduling Admission -->
 
-<!-- translation-source-sha256: cb98dec344064c257aaf84b6c93df2d9329bb8760be072aea372759f1f3d666f ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
+<!-- translation-source-sha256: 5c604c30e13b3410b3f21a98c090674fb45e58976669967d66ee2aa7c93cc59a ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
 
 <!-- translation-source-sha256: 1e72298d021e805bb637a9104c27c7e5a3088de47cfc538580f0a748a073d93b ## api: External HTTP Contract -->
 

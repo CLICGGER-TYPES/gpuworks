@@ -83,6 +83,28 @@ func TestTheBaselineIsTheMergeBaseWithOriginMaster(t *testing.T) {
 	wantFail(t, check(t, options{root: dir}), "removed from the list while the declaration still exists")
 }
 
+// origin may be another host whose master shares no history with HEAD, or a
+// fork whose master is behind: the nearest merge base is the baseline.
+func TestTheBaselineIsTheNearestMergeBaseOfTheRemotes(t *testing.T) {
+	dir, base := baseRepo(t)
+	unrelated := gitIn(t, dir, "commit-tree", "-m", "unrelated", base+"^{tree}")
+	gitIn(t, dir, "update-ref", "refs/remotes/origin/master", unrelated)
+	if got, ok := resolveBaseline(dir, ""); ok {
+		t.Fatalf("a master with no shared history is no baseline, got %s", got)
+	}
+
+	near := commit(t, dir, nil)
+	commit(t, dir, nil)
+	// Each order of the remotes' names, so neither the first nor the last wins.
+	for _, remotes := range [][2]string{{"a", "z"}, {"z", "a"}} {
+		gitIn(t, dir, "update-ref", "refs/remotes/"+remotes[0]+"/master", base)
+		gitIn(t, dir, "update-ref", "refs/remotes/"+remotes[1]+"/master", near)
+		if got, ok := resolveBaseline(dir, ""); !ok || got != near {
+			t.Fatalf("baseline with %v: got %s %v, want the nearest merge base %s", remotes, got, ok, near)
+		}
+	}
+}
+
 func TestNoBaselineIsSkippedUnlessStrict(t *testing.T) {
 	dir, _ := baseRepo(t)
 	commit(t, dir, map[string]string{sitesFile: noSites, "a/old.go": "package a\n"})
@@ -91,7 +113,7 @@ func TestNoBaselineIsSkippedUnlessStrict(t *testing.T) {
 	if !strings.Contains(r.stdout, "NOTE: no baseline commit") {
 		t.Fatalf("a skipped comparison must say so: %s", r)
 	}
-	wantFail(t, check(t, options{root: dir, strict: true}), "no baseline commit (shallow clone or no origin/master) to compare the lists with, and GPUWORKS_TEST_STRICT=1")
+	wantFail(t, check(t, options{root: dir, strict: true}), "no baseline commit (shallow clone, or no remote master that shares history with HEAD) to compare the lists with, and GPUWORKS_TEST_STRICT=1")
 }
 
 func TestPreviewListsWhatANewLineExpires(t *testing.T) {

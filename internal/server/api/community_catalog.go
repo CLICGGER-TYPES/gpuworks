@@ -10,6 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
@@ -45,6 +46,11 @@ func parseCatalogQuery(raw string) (dto.CommunityCatalogQuery, bool, error) {
 			q.Hub = v
 		case "q":
 			q.Q = v
+		case "model_key":
+			if inferencecatalog.ValidateModelID(v) != nil {
+				return q, false, listFilterError(name, v)
+			}
+			q.ModelKey = v
 		case "source":
 			if v != "community" && v != "official" {
 				return q, false, listFilterError(name, v)
@@ -87,7 +93,7 @@ func parseCatalogQuery(raw string) (dto.CommunityCatalogQuery, bool, error) {
 func (a *apiHandlers) communityPlanDetail(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	market := a.d.Outside.Marketplace
-	if market == nil || !market.OnlineEnabled() {
+	if !catalogAvailable(market) {
 		writeProductError(w, http.StatusForbidden, messages.ErrorCommunityOffline, "online marketplace access disabled", nil)
 		return
 	}

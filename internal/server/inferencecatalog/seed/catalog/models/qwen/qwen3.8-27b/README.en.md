@@ -29,3 +29,14 @@ Measured on 2026-12-21 through GPUWorks on 4 × Tesla V100-SXM2-32GB (full NVLin
 | ---: | ---: | ---: | ---: | ---: | --- |
 | 4 | 256–432 | 1,309 | 5,411 / 5,083 | 95/100 | `nvfp4-onecat-v100`; QUASAR QAT NVFP4, 256K context, KV of about 1.59M tokens |
 | 1 | 93–153 | 219 | 1,467 / 1,392 | 95/100 | `nvfp4-onecat-v100`; same, one card; aggregate output levels off at about 220 tok/s from 4 requests |
+
+## Radeon PRO W7900 / W7900D (gfx1100, 48 GB)
+
+Measured on 2026-12-21 through GPUWorks on one Radeon PRO W7900D 48 GB (RDNA3, `gfx1100`) with `gpuworks/gpuworks-runner:rocm10.0-vllm0.33.0-r2` (ROCm 10, vLLM 0.33.0), spec `int4-vllm-amd-gfx1100-w7900`. RDNA3 has no FP8 or FP4 matrix units, so the spec runs `RedHatAI/Qwen3.8-27B-INT4` (W4A16, 18.1 GiB) on the `RDNA3W4A16LinearKernel` with a 32K context. Playground, single request: TTFT 0.99 s, TPOT 54-55 ms (18.3 tok/s). The platform benchmark sweep used random fixed-length text (input 2048 / output 512 tokens, 3 rounds per concurrency, load generated from the target node); all 87 requests succeeded.
+
+| Concurrency | Output (tok/s) | Total (tok/s) | Per user (tok/s) | TTFT P99 | TPOT P99 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 12.2 | 63.8 | 12.9 | 2.23 s | 77.9 ms |
+| 4 | 36.7 | 191 | 10.0 | 9.21 s | 104.3 ms |
+| 8 | 50.1 | 261.4 | 6.7 | 18.8 s | 154.3 ms |
+| 16 | 75.7 | 394.9 | 5.0 | 38.38 s | 204.8 ms |

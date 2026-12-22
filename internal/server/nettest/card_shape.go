@@ -13,6 +13,8 @@ const (
 	ShapeDiagonal = "diagonal"
 	// ShapeMixed: some pairs answered, in no such pattern.
 	ShapeMixed = "mixed"
+	// ShapeIncomplete: some pairs were skipped and at least one answered.
+	ShapeIncomplete = "incomplete"
 	// ShapeNone: no pair answered.
 	ShapeNone = "none"
 	// ShapeUntested: the node pair was not probed at all (a node offline or
@@ -21,7 +23,9 @@ const (
 )
 
 // CardProbed reports whether this row represents a ping between two actual card ports.
-func (r RailResult) CardProbed() bool { return r.Rail != "" && r.TargetRail != "" }
+func (r RailResult) CardProbed() bool {
+	return r.Rail != "" && r.TargetRail != "" && r.Code != CodeNoDirectLink
+}
 
 // cardProbed lists the card pairs of a node pair that were pinged; a card
 // without a namesake on the other node has a result but was never pinged.
@@ -53,11 +57,18 @@ func CardShape(p Pair) string {
 			}
 		}
 	}
+	// A skipped pair cannot turn zero answers into a partial success.
+	if ok == 0 {
+		return ShapeNone
+	}
+	for _, r := range p.Rails {
+		if r.Code == CodeNoDirectLink {
+			return ShapeIncomplete
+		}
+	}
 	switch {
 	case ok == len(probed):
 		return ShapeFull
-	case ok == 0:
-		return ShapeNone
 	case sameName > 0 && sameNameOK == sameName && ok == sameName:
 		return ShapeDiagonal
 	}
@@ -73,7 +84,7 @@ func CardVerdict(pairs []Pair) string {
 		counts[CardShape(p)]++
 	}
 	verdict, most := "", 0
-	for _, shape := range []string{ShapeFull, ShapeDiagonal, ShapeMixed, ShapeNone, ShapeUntested} {
+	for _, shape := range []string{ShapeFull, ShapeDiagonal, ShapeMixed, ShapeIncomplete, ShapeNone, ShapeUntested} {
 		if counts[shape] > most {
 			verdict, most = shape, counts[shape]
 		}
@@ -105,7 +116,7 @@ func PairStatus(mode string, p Pair, bandwidth bool) string {
 	switch CardShape(p) {
 	case ShapeFull, ShapeDiagonal:
 		return StatusPassed
-	case ShapeMixed:
+	case ShapeMixed, ShapeIncomplete:
 		return StatusPartial
 	}
 	return StatusFailed

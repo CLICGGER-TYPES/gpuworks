@@ -3,6 +3,7 @@ package dto
 import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/estimate"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
@@ -40,16 +41,28 @@ type EvictionSuggestion struct {
 	FreesGiB     float64 `json:"frees_gib"`
 }
 
-// EvaluateRequest previews an assembled command line for the deploy form. It
-// is the create body itself: embedding keeps the two requests one field list,
-// so an input that reaches the create (sleepable)
-// can never go missing from the preview.
+// EvaluateRequest previews the create body, optionally replacing a deployment.
 type EvaluateRequest struct {
 	DeployRequest
-	// DeploymentID previews the draft as an edit of that deployment: the GPU
-	// memory its own instances hold now is left out of the plan, since the
-	// edit replaces them. Zero previews a new deployment.
+	// The edit releases the GPU memory held by its existing instances.
 	DeploymentID uint `json:"deployment_id,omitempty"`
+}
+
+// EvaluateBreakdown adds what only the deploy form shows to the estimate: the
+// parallelism it was sized for and a display hint. TP and PP are the degrees;
+// the estimate's tensor_parallel is the number of weight shards, TP x PP.
+// The instance's schedule record contains only the estimate.
+type EvaluateBreakdown struct {
+	estimate.Breakdown
+	TP             int  `json:"tp"`
+	PP             int  `json:"pp"`
+	HideFitSummary bool `json:"hide_fit_summary,omitempty"`
+	// CPUOffloadBytesPerGPU is what the estimate deducted from each GPU's
+	// weights for the engine's CPU weight offload.
+	CPUOffloadBytesPerGPU int64 `json:"cpu_offload_bytes_per_gpu,omitempty"`
+	// OffloadUncounted is set when the launch keeps weights in host memory
+	// that the estimate could not size and still counts on the GPU.
+	OffloadUncounted bool `json:"offload_uncounted,omitempty"`
 }
 
 // EvaluateResponse is the deploy-form feedback (argv preview + VRAM breakdown +
@@ -111,7 +124,7 @@ type EvaluateResponse struct {
 	RankCommands []EvaluateRankCommand `json:"rank_commands,omitempty"`
 	Image        string                `json:"image"`
 	Warnings     []messages.Warning    `json:"warnings"`
-	Breakdown    any                   `json:"breakdown,omitempty"` // estimate.Breakdown
+	Breakdown    *EvaluateBreakdown    `json:"breakdown,omitempty"`
 	Eviction     []EvictionSuggestion  `json:"eviction,omitempty"`
 	Plan         any                   `json:"plan,omitempty"` // scheduler.Result (chosen GPUs + explain)
 	SelectedNode *PlacementNode        `json:"selected_node,omitempty"`
@@ -242,20 +255,20 @@ type EvaluatePDRole struct {
 // EvaluatePDUnit is one instance's preview: whether it fits its node, the
 // GPUs the schedule chose, the side channel address, and its command.
 type EvaluatePDUnit struct {
-	NodeUUID   string            `json:"node_uuid"`
-	NodeName   string            `json:"node_name,omitempty"`
-	Address    string            `json:"address,omitempty"`
-	GPUs       []int             `json:"gpus,omitempty"`
-	Fits       bool              `json:"fits"`
-	Reason     any               `json:"reason,omitempty"`
-	Breakdown  any               `json:"breakdown,omitempty"`
-	Entrypoint []string          `json:"entrypoint,omitempty"`
-	Argv       []string          `json:"argv"`
-	Command    []string          `json:"command,omitempty"`
-	Env        map[string]string `json:"env,omitempty"`
-	DockerArgs []string          `json:"docker_args,omitempty"`
-	ShmBytes   int64             `json:"shm_bytes,omitempty"`
-	Mounts     []EvaluateMount   `json:"mounts,omitempty"`
+	NodeUUID   string             `json:"node_uuid"`
+	NodeName   string             `json:"node_name,omitempty"`
+	Address    string             `json:"address,omitempty"`
+	GPUs       []int              `json:"gpus,omitempty"`
+	Fits       bool               `json:"fits"`
+	Reason     any                `json:"reason,omitempty"`
+	Breakdown  *EvaluateBreakdown `json:"breakdown,omitempty"`
+	Entrypoint []string           `json:"entrypoint,omitempty"`
+	Argv       []string           `json:"argv"`
+	Command    []string           `json:"command,omitempty"`
+	Env        map[string]string  `json:"env,omitempty"`
+	DockerArgs []string           `json:"docker_args,omitempty"`
+	ShmBytes   int64              `json:"shm_bytes,omitempty"`
+	Mounts     []EvaluateMount    `json:"mounts,omitempty"`
 	// Followers previews the follower ranks of a multi-node instance, in
 	// rank order; each is headless and has no followers of its own.
 	Followers []EvaluatePDUnit `json:"followers,omitempty"`
@@ -326,6 +339,13 @@ type PreflightSummary struct {
 // same schedule-reason vocabulary the plan explains itself with. The node
 // dropdown renders this list instead of running predicates of its own.
 type EligibleNode struct {
+	// Selectable controls the picker and the count for this draft's mode.
+	Selectable bool `json:"selectable"`
+	// ManualGPUCount is the size of the group the operator must select.
+	ManualGPUCount int `json:"manual_gpu_count,omitempty"`
+	// ManualGPUSelection lets the operator reach the card picker on a node
+	// that would refuse the draft without an explicit selection.
+	ManualGPUSelection bool `json:"manual_gpu_selection,omitempty"`
 	// RequirementsMatch is the independent result of explicit node conditions
 	// (labels, networks and node selections), before vendor/chip/state checks.
 	// Omitted when none were stated or the requirements could not be decoded.

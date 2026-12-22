@@ -16,6 +16,7 @@ type CatalogStore interface {
 	ImageByRef(ref string) (catalogmodel.Image, error)
 	UpsertImageSeries(*catalogmodel.ImageSeries) error
 	UpsertImage(*catalogmodel.Image) error
+	UpsertLegacyCatalogImage(*catalogmodel.Image) error
 	ReconcileMissingOfficialImages(seen map[string]struct{}, since string) (int, int, error)
 }
 

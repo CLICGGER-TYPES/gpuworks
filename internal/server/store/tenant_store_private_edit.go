@@ -10,8 +10,8 @@ func (t *TenantStore) ImportUserCatalog(owner uint, models []InferenceModel, ove
 	return t.s.importUserInferenceCatalog(models, overwrite, "", "", t.CatalogOwner(owner))
 }
 
-func (t *TenantStore) DeleteUserSpec(owner uint, model, name string) (bool, error) {
-	return t.s.deleteUserSpec(model, name, t.CatalogOwner(owner))
+func (t *TenantStore) DeleteUserSpec(owner uint, model, name string, keepTemplate bool) (bool, error) {
+	return t.s.deleteUserSpec(model, name, t.CatalogOwner(owner), keepTemplate)
 }
 
 func (t *TenantStore) DeleteUserTemplate(owner uint, model string) error {

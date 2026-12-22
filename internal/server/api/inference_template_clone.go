@@ -162,6 +162,9 @@ func (a *apiHandlers) nextTemplateCopyID(sourceID string) (string, error) {
 func templateCopy(source *store.InferenceModel, modelID, title string) store.InferenceModel {
 	clone := *source
 	clone.ID, clone.ModelID, clone.Source = 0, modelID, "user"
+	if source.Source != "user" || clone.CloneModelKey == "" {
+		clone.CloneModelKey = source.ModelID
+	}
 	clone.PackageDigest = ""
 	clone.Specs = append([]store.InferenceSpecRow(nil), source.Specs...)
 	title = strings.TrimSpace(title)

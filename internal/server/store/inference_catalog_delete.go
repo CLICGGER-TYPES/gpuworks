@@ -22,10 +22,10 @@ var ErrInferenceTemplateMixedSources = errors.New("template contains non-user sp
 // "deleting" still pins the spec, or while another model mounts a
 // to-be-dropped model as a component.
 func (s *Store) DeleteUserInferenceSpec(modelID, specName string) (modelDeleted bool, err error) {
-	return s.deleteUserSpec(modelID, specName, CatalogOwner{})
+	return s.deleteUserSpec(modelID, specName, CatalogOwner{}, false)
 }
 
-func (s *Store) deleteUserSpec(modelID, specName string, owner CatalogOwner) (modelDeleted bool, err error) {
+func (s *Store) deleteUserSpec(modelID, specName string, owner CatalogOwner, keepTemplate bool) (modelDeleted bool, err error) {
 	modelID = strings.ToLower(strings.TrimSpace(modelID))
 	specName = strings.TrimSpace(specName)
 	if modelID == "" || specName == "" {
@@ -54,6 +54,11 @@ func (s *Store) deleteUserSpec(modelID, specName string, owner CatalogOwner) (mo
 		}
 		if target < 0 {
 			return ErrInferenceSpecNotFound
+		}
+		// Another editor may have removed the other plans since the user
+		// confirmed a plan-only deletion. Never widen that confirmation.
+		if keepTemplate && len(model.Specs) == 1 {
+			return ErrStateChanged
 		}
 		if err := refusePinnedInferenceTemplate(tx, model.ID, specName); err != nil {
 			return err

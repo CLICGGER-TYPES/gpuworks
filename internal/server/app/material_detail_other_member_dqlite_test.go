@@ -161,7 +161,7 @@ func TestNativeWriterDetailKeepsMembersWithOtherDataDirectoriesReady(t *testing.
 		proofCtx := context.WithValue(ctx, candidateProofMetricsKey{}, recorder)
 		ok, err := checkJoinedStoreMaterialReadiness(proofCtx, f.stores[i], f.bundles[i], f.databases[i].ID, Config{DataDir: f.bundles[i].dataDir})
 		if err != nil || !ok {
-			stage, cause := recorder.failure()
+			stage, cause := recorder.Failure()
 			t.Fatalf("member %d lost its readiness proof %s: ready=%v err=%v stage=%s cause=%v", i, when, ok, err, stage, cause)
 		}
 	}

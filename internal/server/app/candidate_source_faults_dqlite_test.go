@@ -97,7 +97,7 @@ func TestNativeCandidateProofRejectsChangesDuringRemoteReads(t *testing.T) {
 	}
 	asset := []byte("tiny agent override")
 	digest := materialTestDigest(asset)
-	path := filepath.Join(f.receivers[0].root, digest[:2], digest)
+	path := filepath.Join(f.receivers[0].Root(), digest[:2], digest)
 	for _, name := range []string{"revoked-source", "replaced-key", "changed-origin", "changed-source-id", "changed-pointer-time", "corrupt-bytes", "redirected-index", "failed-final-source-grant"} {
 		t.Run(name, func(t *testing.T) {
 			var once sync.Once
@@ -120,7 +120,7 @@ func TestNativeCandidateProofRejectsChangesDuringRemoteReads(t *testing.T) {
 					case "corrupt-bytes":
 						err = os.WriteFile(path, []byte("tiny agent overridX"), 0600)
 					case "redirected-index":
-						err = db.Model(&store.MaterialReplica{}).Where("digest = ? AND member_id = ?", digest, f.receivers[0].memberID).UpdateColumn("path", path+".redirected").Error
+						err = db.Model(&store.MaterialReplica{}).Where("digest = ? AND member_id = ?", digest, f.receivers[0].MemberID()).UpdateColumn("path", path+".redirected").Error
 					case "failed-final-source-grant":
 						err = db.Exec(fmt.Sprintf("CREATE TRIGGER candidate_source_grant_failure BEFORE UPDATE OF material_grant_sequence ON cluster_admissions WHEN NEW.key_fingerprint='%s' BEGIN SELECT RAISE(ABORT, 'injected final source grant failure'); END", f.keys[1])).Error
 					}
@@ -147,7 +147,7 @@ func TestNativeCandidateProofRejectsChangesDuringRemoteReads(t *testing.T) {
 					db.Model(&store.ClusterAdmission{}).Where("address = ?", admission.Address).Updates(map[string]any{"key_fingerprint": admission.KeyFingerprint, "revoked_at": nil, "enrollment_origin": admission.EnrollmentOrigin}).Error,
 					db.Model(&store.MaterialManifestRecord{}).Where("source_key = ?", f.keys[1]).Updates(map[string]any{"source_member_id": f.pointers[0].SourceMemberID, "recorded_at": f.pointers[0].RecordedAt}).Error,
 					os.WriteFile(path, asset, 0600),
-					db.Model(&store.MaterialReplica{}).Where("digest = ? AND member_id = ?", digest, f.receivers[0].memberID).UpdateColumn("path", path).Error,
+					db.Model(&store.MaterialReplica{}).Where("digest = ? AND member_id = ?", digest, f.receivers[0].MemberID()).UpdateColumn("path", path).Error,
 				} {
 					if err != nil {
 						t.Error(err)
@@ -182,13 +182,11 @@ func TestNativeCandidateProofRejectsChangesDuringRemoteReads(t *testing.T) {
 			}
 			// Both peers were asked and neither voted: each holder refused
 			// the changed source's manifest with a coded 403.
-			first.mu.Lock()
-			firstPeers, noMajority := slices.Clone(first.peers), first.noMajority
-			first.mu.Unlock()
+			firstPeers, noMajority := first.SnapshotState()
 			askedPeers := map[uint64]bool{}
 			for _, peer := range firstPeers {
-				askedPeers[peer.id] = true
-				if peer.outcome == renewalPeerVoted {
+				askedPeers[peer.ID()] = true
+				if peer.Outcome() == renewalPeerVoted {
 					t.Fatalf("a peer voted on the changed source: %+v", firstPeers)
 				}
 			}
@@ -216,15 +214,15 @@ func TestNativeCandidateProofRejectsChangesDuringRemoteReads(t *testing.T) {
 				if !next.ready || next.err != nil || next.metrics.MembershipGrant.Calls != 2 || asked[0] != 0 || asked[1] != 0 || asked[2] < 1 {
 					t.Fatalf("next proof with the source revoked: %s asked=%v", next, asked)
 				}
-				if len(peers.peers) != 1 || peers.peers[0].id != voter || peers.peers[0].outcome != renewalPeerVoted {
-					t.Fatalf("next proof with the source revoked asked %+v, want only member %d voting", peers.peers, voter)
+				if len(peers.Peers()) != 1 || peers.Peers()[0].ID() != voter || peers.Peers()[0].Outcome() != renewalPeerVoted {
+					t.Fatalf("next proof with the source revoked asked %+v, want only member %d voting", peers.Peers(), voter)
 				}
 				return
 			}
 			// The replaced key no longer matches the source's published
 			// pointer, so the proof stops at the pointers and asks no one.
-			if next.ready || next.err != nil || next.metrics.MembershipGrant.Calls != 1 || next.stage != proofStagePointers || next.cause == nil || asked != [3]int64{} || len(peers.peers) != 0 {
-				t.Fatalf("next proof with the key replaced: %s asked=%v peers=%+v", next, asked, peers.peers)
+			if next.ready || next.err != nil || next.metrics.MembershipGrant.Calls != 1 || next.stage != proofStagePointers || next.cause == nil || asked != [3]int64{} || len(peers.Peers()) != 0 {
+				t.Fatalf("next proof with the key replaced: %s asked=%v peers=%+v", next, asked, peers.Peers())
 			}
 		})
 	}

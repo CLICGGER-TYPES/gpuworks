@@ -23,10 +23,12 @@ func TestInferenceTemplateDetailDeleteCapability(t *testing.T) {
 	builtin := flatAPIFixture("acme/builtin", "base")
 	custom := flatAPIFixture("acme/custom", "tuned")
 	custom.Source = "user"
+	multi := flatAPIFixture("acme/multi", "base")
+	multi.Specs = append(multi.Specs, flatAPIFixture(multi.ModelID, "tuned").Specs[0])
 	if err := st.ReconcileInferenceCatalog([]store.InferenceModel{builtin}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.ImportUserInferenceCatalog([]store.InferenceModel{custom}, true); err != nil {
+	if err := st.ImportUserInferenceCatalog([]store.InferenceModel{custom, multi}, true); err != nil {
 		t.Fatal(err)
 	}
 	signer, err := auth.NewTokenSigner("template-permission-test-secret", time.Hour)
@@ -62,6 +64,8 @@ func TestInferenceTemplateDetailDeleteCapability(t *testing.T) {
 	}{
 		{"custom admin", custom.ModelID, admin, false, true},
 		{"custom member", custom.ModelID, member, false, false},
+		{"multi admin", multi.ModelID, admin, false, true},
+		{"multi member", multi.ModelID, member, false, false},
 		{"upstream admin", builtin.ModelID, admin, false, false},
 		{"admin write token", custom.ModelID, platformToken(store.PlatformTokenWrite), false, true},
 		{"admin read token", custom.ModelID, platformToken(store.PlatformTokenRead), false, false},
@@ -76,10 +80,14 @@ func TestInferenceTemplateDetailDeleteCapability(t *testing.T) {
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)
 			var detail struct {
-				CanDelete *bool `json:"can_delete"`
+				CanDelete     *bool `json:"can_delete"`
+				CanDeleteSpec bool  `json:"can_delete_spec"`
 			}
 			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &detail) != nil || detail.CanDelete == nil || *detail.CanDelete != tc.want {
 				t.Fatalf("status=%d body=%s want can_delete=%t", rec.Code, rec.Body, tc.want)
+			}
+			if detail.CanDeleteSpec != (tc.want && tc.modelID == multi.ModelID) {
+				t.Fatalf("unexpected can_delete_spec=%t", detail.CanDeleteSpec)
 			}
 		})
 	}

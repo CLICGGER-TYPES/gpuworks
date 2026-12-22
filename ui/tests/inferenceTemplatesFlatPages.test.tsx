@@ -124,6 +124,7 @@ function renderCatalogFlow(initialEntry = "/inference-templates?view=builtin") {
 const { FeedbackHost } = await import("../src/ui-kit/feedback/index.tsx");
 
 beforeEach(t => {
+  t.mock.method(api, "relatedInferenceTemplates", async (id: string) => ({ model_key: id, items: [] }));
   t.mock.method(api.community, "copies", async () => list([]));
   t.mock.method(api, "deployments", async () => list([]));
   render(<I18nextProvider i18n={i18n}><FeedbackHost /></I18nextProvider>);
@@ -799,17 +800,74 @@ test("detail prioritizes vLLM, shows vendor and engine and keyboard-opens runtim
   api.evaluate = (async () => ({ ok: true, command: ["vllm", "serve", "/model"], argv: [], image: "vllm/image" })) as never;
   renderDetail();
   assert.equal((await screen.findByText("H100 · FP8 spec")).textContent, "H100 · FP8 spec");
-  assert.match(screen.getByLabelText("Selected spec").textContent!, /NVIDIA/);
+  assert.equal(screen.queryByRole("combobox"), null);
+  assert.match(screen.getByRole("tab", { name: /More Plans/ }).textContent!, /1/);
   assert.equal(screen.queryByText("910B (A2) · INT8 W8A8 spec") === null, true);
   const details = screen.getByRole("tab", { name: "Launch Configuration" });
   details.focus();
   await userEvent.setup().keyboard("{Enter}");
   await waitFor(() => assert.match(document.querySelector(".template-command-preview")?.textContent || "", /vllm/));
-  await userEvent.setup().click(screen.getByLabelText("Selected spec"));
-  await userEvent.setup().click(await screen.findByRole("option", { name: /SGLang.*Ascend/ }));
-  await userEvent.setup().click(screen.getByRole("tab", { name: "Overview" }));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("tab", { name: /More Plans/ }));
+  assert.equal(screen.queryByRole("link", { name: /H100/ }), null);
+  const other = await screen.findByRole("link", { name: /910B.*SGLang/ });
+  assert.match(other.getAttribute("href")!, /spec_source=upstream&spec=ascend-w8a8/);
+  other.focus();
+  await user.keyboard("{Enter}");
+  assert.equal(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected"), "true");
   assert.equal((await screen.findByText("910B (A2) · INT8 W8A8 spec")).textContent, "910B (A2) · INT8 W8A8 spec");
-  assert.match(screen.getByLabelText("Selected spec").textContent!, /Ascend/);
+  await user.click(screen.getByRole("button", { name: "Back to List" }));
+  assert.equal((await screen.findByRole("tab", { name: /More Plans/ })).getAttribute("aria-selected"), "true");
+  assert.equal(document.activeElement, await screen.findByRole("link", { name: /910B.*SGLang/ }));
+});
+
+test("a renamed clone finds the original and the second market page by the resolved model key", async t => {
+  const clone = { ...upstreamModel, id: 9, source: "user", model_id: "private/custom", display_title: "My test",
+    specs: [{ ...h100Spec, source: "user" }] };
+  api.inferenceTemplate = (async (id: string) => id === clone.model_id ? clone : upstreamModel) as never;
+  t.mock.method(api, "relatedInferenceTemplates", async () => ({
+    model_key: upstreamModel.model_id,
+    items: [clone, upstreamModel].map(model => ({ ...model, profiles: model.specs })),
+  }));
+  const market = { hub: "flitai", plan_id: "published", release_id: "R2", source: "community", publisher_id: "beta",
+    model_key: upstreamModel.model_id, spec_name: "another", title_en: "Market plan", engine: "vllm",
+    gpus: { vendor: "nvidia" }, gpu_match: { state: "match" }, version: "v2", quantization: "fp8" };
+  const reads = t.mock.method(api.community, "plans", async query => ({
+    index_revision: 12, next_cursor: query.cursor ? null : "next",
+    items: query.cursor ? [market] : [{ ...market, model_key: "deepseek-ai/model-xl", title_en: "Wrong model" }],
+  }));
+  const user = userEvent.setup();
+  render(<I18nextProvider i18n={i18n}>
+    <SessionUserContext.Provider value={{ id: 1, username: "test", role: "admin", template_market_online: true }}>
+      <MemoryRouter initialEntries={["/inference-templates/private/custom?from=view%3Dmine#related-plans"]}>
+        <Routes><Route path="/inference-templates/*" element={<InferenceTemplateDetailPage />} /></Routes>
+      </MemoryRouter>
+    </SessionUserContext.Provider>
+  </I18nextProvider>);
+  const panel = await screen.findByRole("tabpanel", { name: /More Plans.*3/ });
+  assert.equal(within(panel).getAllByRole("link").length, 3);
+  assert.ok(within(panel).getByText("Same weights and precision"));
+  assert.equal(within(panel).queryByText("Wrong model"), null);
+  assert.deepEqual(reads.mock.calls.map(({ arguments: [query] }) => [query.model_key, query.cursor, query.index_revision]),
+    [[upstreamModel.model_id, undefined, undefined], [upstreamModel.model_id, "next", 12]]);
+  const href = within(panel).getByRole("link", { name: /Market plan/ }).getAttribute("href")!;
+  const query = new URL(href, "http://localhost").searchParams;
+  assert.equal(query.get("model_key"), upstreamModel.model_id);
+  assert.equal(query.get("cursor"), "next");
+  assert.equal(query.get("index_revision"), "12");
+  assert.equal(query.get("market_release"), "hub=flitai&plan_id=published&release_id=R2");
+  await user.click(within(panel).getByRole("link", { name: /910B/ }));
+  await screen.findByText("910B (A2) · INT8 W8A8 spec");
+  await user.click(screen.getByRole("button", { name: "Back to List" }));
+  await screen.findByRole("heading", { name: "My test" });
+  assert.ok(await screen.findByRole("tabpanel", { name: /More Plans.*3/ }));
+});
+
+test("a missing related plan never silently selects a different deployment", async () => {
+  api.inferenceTemplate = (async () => upstreamModel) as never;
+  renderDetail("/inference-templates/deepseek-ai/model?spec_source=user&spec=h100-fp8");
+  assert.ok(await screen.findByText(/selected plan is unavailable/));
+  assert.equal(screen.queryByRole("button", { name: "Deploy" }), null);
 });
 
 test("a template the server does not know says so and leads back to the list it was opened from", async () => {
@@ -879,7 +937,7 @@ test("runtime configuration uses DetailList and preserves argument boundaries", 
   const list = runtime.getByRole("list", { name: "Launch Configuration" });
   assert.equal((await runtime.findByLabelText("Server command preview")).textContent, JSON.stringify(["serve", "--model", "/a b"], null, 2));
   assert.deepEqual(Array.from(list.querySelectorAll('[data-slot="detail-list-label"]'), header => header.textContent),
-    ["Engine", "Spec ID", "Applicable GPU", "Health endpoint", "Image sources", "Container image", "Model weights"]);
+    ["Engine", "Plan ID", "Applicable GPU", "Health endpoint", "Image sources", "Container image", "Model weights"]);
   assert.ok(list.closest('[data-slot="page-aside"]'));
   const args = runtime.getByLabelText("Launch arguments");
   const group = args.closest("details")!;
@@ -961,7 +1019,7 @@ test("detail usage opens the declared operation in Playground with template and 
   assert.ok(within(usage).getByText("requests.post('video')"));
   await userEvent.setup().click(screen.getByRole("tab", { name: "Usage and monitoring" }));
   const monitoring = screen.getByRole("tabpanel", { name: "Usage and monitoring" });
-  assert.ok(within(monitoring).getByText("This spec has no monitoring overrides. At deployment, the platform collects metrics using the inference engine’s default rules."));
+  assert.ok(within(monitoring).getByText("This plan has no monitoring overrides. At deployment, the platform collects metrics using the inference engine’s default rules."));
   assert.equal(within(monitoring).queryByText("/health"), null);
   assert.equal(screen.queryByText("/metrics"), null, "a health probe alone does not declare metric collection");
   assert.equal(screen.queryByRole("button", { name: "About engine metric mappings" }), null);
@@ -979,7 +1037,7 @@ test("mixed original model editor exposes only user-owned specs", async () => {
     requests.push([modelID, specSource]);
     return serverYAML(modelID).replace("name: h100-fp8", "name: my-tuned");
   }) as never;
-  renderDetail();
+  renderDetail("/inference-templates/deepseek-ai/model?from=view%3Dmine");
   await screen.findAllByText("H100 · FP8 spec");
   assert.deepEqual(requests, [], "the detail page does not fetch the editor text until the editor opens");
   await userEvent.setup().click(screen.getByRole("button", { name: /Edit$/ }));
@@ -1121,40 +1179,27 @@ test("editor saves an unchanged model_id without any overwrite confirmation", as
   assert.equal(screen.queryAllByText("model_id changed").length, 0, "no confirm for the loaded identity");
 });
 
-test("user specs expose an in-place delete that removes the spec or the whole template", async () => {
-  const userSpec = { ...h100Spec, id: 3, source: "user", name: "my-tuned" };
-  let serving = { ...upstreamModel, specs: [h100Spec, userSpec] };
-  api.inferenceTemplate = (async () => serving) as never;
-  api.detectedInferenceTemplateChips = (async () => list([])) as never;
-  const deleted: Array<[string, string]> = [];
-  api.deleteInferenceTemplateSpec = (async (modelID, spec) => {
-    deleted.push([modelID, spec]);
-    serving = { ...upstreamModel, specs: [h100Spec] };
+test("only the More menu exposes deletion of a user plan alongside built-ins", async () => {
+  const userSpec = { ...h100Spec, id: 3, source: "user", name: "my-tuned", display_name_en: "My tuning" };
+  api.inferenceTemplate = (async () => ({ ...upstreamModel, can_delete_spec: true, specs: [h100Spec, userSpec] })) as never;
+  const deleted: string[][] = [];
+  api.deleteInferenceTemplateSpec = async (model, name) => {
+    deleted.push([model, name]);
     return { deleted: true, model_deleted: false };
-  }) as never;
-  const firstPage = renderDetail("/inference-templates/deepseek-ai/model?from=view%3Dmine");
-  await screen.findAllByText("H100 · FP8 spec");
-  await userEvent.setup().click(screen.getByRole("tab", { name: "Launch Configuration" }));
-  await userEvent.setup().click(await screen.findByRole("button", { name: "Delete user spec my-tuned" }));
-  await userEvent.setup().click(await screen.findByRole("button", { name: "Delete", exact: true }));
-  await waitFor(() => assert.deepEqual(deleted, [["deepseek-ai/model", "my-tuned"]]));
-  await waitFor(() => assert.equal(screen.queryByRole("button", { name: "Delete user spec my-tuned" }) === null, true), "the row disappears after the catalog reloads");
-
-  // deleting the last user spec of a user-only template removes the template and returns to the list.
-  // The first page must be gone before the second renders: left mounted, its
-  // "H100 · FP8 spec" text satisfies the wait below while the second page
-  // is still loading, and the delete button is looked up before it exists.
-  firstPage.unmount();
-  let modelOnly = { ...upstreamModel, source: "user", model_id: "custom/model", specs: [userSpec] };
-  api.inferenceTemplate = (async () => modelOnly) as never;
-  api.deleteInferenceTemplateSpec = (async () => { modelOnly = { ...modelOnly, specs: [] }; return { deleted: true, model_deleted: true }; }) as never;
-  api.inferenceTemplates = (async () => ({ items: [], page: 1, page_size: 200, total: 0 })) as never;
-  renderDetail("/inference-templates/custom/model");
-  await screen.findAllByText("H100 · FP8 spec");
-  await userEvent.setup().click(screen.getByRole("tab", { name: "Launch Configuration" }));
-  await userEvent.setup().click(await screen.findByRole("button", { name: "Delete user spec my-tuned" }));
-  await userEvent.setup().click(await screen.findByRole("button", { name: "Delete", exact: true }));
-  await waitFor(() => assert.ok(screen.getByText("Last user spec deleted; template custom/model removed")));
+  };
+  const user = userEvent.setup();
+  renderDetail("/inference-templates/deepseek-ai/model?from=view%3Dmine");
+  await user.click(await screen.findByRole("tab", { name: "Launch Configuration" }));
+  assert.equal(screen.queryByRole("button", { name: /Delete/ }), null);
+  await user.click(screen.getByRole("button", { name: "More" }));
+  assert.equal(screen.queryByRole("button", { name: "Delete template" }), null);
+  await user.click(await screen.findByRole("button", { name: "Delete current plan" }));
+  const dialog = await screen.findByRole("dialog", { name: "Delete current plan" });
+  assert.match(dialog.textContent!, /My tuning/);
+  assert.deepEqual(deleted, []);
+  await user.click(within(dialog).getByRole("button", { name: "Delete current plan" }));
+  await screen.findByText("/inference-templates?view=mine");
+  assert.deepEqual(deleted, [["deepseek-ai/model", "my-tuned"]]);
 });
 
 test("whole custom template deletion requires confirmation", async () => {
@@ -1176,7 +1221,9 @@ test("whole custom template deletion requires confirmation", async () => {
   };
   await remove();
   let dialog = await screen.findByRole("dialog", { name: "Delete template" });
-  assert.match(dialog.textContent || "", /custom\/model.*all its specs/);
+  assert.match(dialog.textContent || "", /DeepSeek Model.*cannot be undone/);
+  assert.doesNotMatch(dialog.textContent || "", /specs|plans/);
+  assert.equal(screen.queryByRole("button", { name: "Delete current plan" }), null);
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await waitFor(() => assert.equal(screen.queryByRole("dialog", { name: "Delete template" }) === null, true));
   assert.deepEqual(deleted, []);
@@ -1195,10 +1242,11 @@ test("whole-template deletion is hidden unless the detail response grants it", a
     api.inferenceTemplate = (async () => ({ ...upstreamModel, source: "user", specs: [userSpec], ...permission })) as never;
     renderDetail();
     await userEvent.setup().click(await screen.findByRole("tab", { name: "Launch Configuration" }));
-    await screen.findByRole("button", { name: "Delete user spec tuned" });
+    assert.equal(screen.queryByRole("button", { name: /Delete/ }), null);
+    assert.equal(screen.queryByRole("tab", { name: /More Plans/ }), null);
     await userEvent.setup().click(screen.getByRole("button", { name: "More" }));
     await screen.findByRole("button", { name: "Clone" });
-    assert.equal(screen.queryByRole("button", { name: "Delete template" }), null);
+    assert.equal(screen.queryByRole("button", { name: /Delete/ }), null);
     cleanup();
   }
 });
@@ -1284,7 +1332,7 @@ test("template warnings read in Chinese with the same params", async () => {
   const alert = screen.getByRole("alert");
   assert.match(alert.textContent || "", /已导入，有 2 项需要确认/);
   const items = within(alert).getAllByRole("listitem").map((item) => item.textContent || "");
-  assert.match(items[0], /acme\/adapter 的档位“serve”使用 callable 引擎但没有声明 api\.metrics/);
+  assert.match(items[0], /acme\/adapter 的方案“serve”使用 callable 引擎但没有声明 api\.metrics/);
   assert.match(items[1], /没有声明 api\.health_endpoint/);
 });
 
@@ -1537,7 +1585,7 @@ test("empty detail tabs keep the same compact illustration and explain what each
   await user.click(await screen.findByRole("tab", { name: "Launch Configuration" }));
   for (const [tab, message] of [
     ["Usage and monitoring", "This spec has no Playground operation"],
-    ["Usage and monitoring", "This spec has no monitoring overrides. At deployment, the platform collects metrics using the inference engine’s default rules."],
+    ["Usage and monitoring", "This plan has no monitoring overrides. At deployment, the platform collects metrics using the inference engine’s default rules."],
     ["Overview", "This model does not include a localized guide"],
   ]) {
     await user.click(screen.getByRole("tab", { name: tab, exact: true }));
@@ -1601,12 +1649,11 @@ test("spec details keep declared monitoring, packaged files and component weight
   assert.ok(screen.getByText("2026-08-10"));
   const user = userEvent.setup();
   const open = async (name: string) => {
-    await user.click(screen.getByLabelText("Selected spec"));
-    const options = await screen.findAllByRole("option");
-    await user.click(options.find(option => option.textContent?.includes(name))!);
+    await user.click(screen.getByRole("tab", { name: /More Plans/ }));
+    await user.click(await screen.findByRole("link", { name: new RegExp(name) }));
     await user.click(screen.getByRole("tab", { name: "Launch Configuration" }));
   };
-  await open("H100 · FP8 spec");
+  await user.click(screen.getByRole("tab", { name: "Launch Configuration" }));
   assert.ok(within(screen.getByRole("tabpanel", { name: "Launch Configuration" })).getByText("/ready"));
   await user.click(screen.getByRole("tab", { name: "Usage and monitoring" }));
   assert.ok(await screen.findByRole("heading", { name: "Chat", exact: true }));
@@ -1698,7 +1745,7 @@ test("spec details keep declared monitoring, packaged files and component weight
   await user.click(screen.getByRole("tab", { name: "Launch Configuration" }));
   assert.equal(within(screen.getByRole("tabpanel", { name: "Launch Configuration" })).queryByText("Health endpoint"), null);
   await user.click(screen.getByRole("tab", { name: "Usage and monitoring" }));
-  assert.ok(await screen.findByText("This spec has no monitoring overrides. At deployment, the platform collects metrics using the inference engine’s default rules."));
+  assert.ok(await screen.findByText("This plan has no monitoring overrides. At deployment, the platform collects metrics using the inference engine’s default rules."));
   assert.equal(within(screen.getByRole("tabpanel")).queryByText("/ready"), null);
   assert.equal(within(screen.getByRole("tabpanel")).queryByText("/internal/metrics"), null);
   await user.click(screen.getByRole("tab", { name: "Launch Configuration" }));
@@ -1754,9 +1801,13 @@ test("YAML previews follow the exact source and spec while the editor keeps the 
     assert.equal(document.querySelectorAll('[data-slot="code-block-toolbar"]').length, 1);
   };
   await expectDefaultYaml();
-  await user.click(screen.getByLabelText("Selected spec"));
-  await user.click(await screen.findByRole("option", { name: /h100-fp8/ }));
+  await user.click(screen.getByRole("tab", { name: /More Plans/ }));
+  await user.click(await screen.findByRole("link", { name: /h100-fp8/ }));
+  await user.click(screen.getByRole("tab", { name: "Files and YAML" }));
   await expectDefaultYaml();
+  assert.equal(screen.queryByRole("button", { name: "Edit" }), null);
+  await user.click(screen.getByRole("tab", { name: /More Plans/ }));
+  await user.click(await screen.findByRole("link", { name: /my-tuned/ }));
   await user.click(screen.getByRole("button", { name: /Edit$/ }));
   await screen.findByRole("textbox", { name: "Edit flat YAML" });
   assert.deepEqual(requests, [

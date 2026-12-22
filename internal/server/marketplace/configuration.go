@@ -9,6 +9,17 @@ import (
 // This is the human-readable model document, not the distribution archive.
 // The configured Hub owns the URL. Never display unbound display metadata as YAML.
 func (s *Service) configuration(ctx context.Context, h Hub, d Detail) (string, error) {
+	if s.bundle != nil {
+		raw := s.bundle.artifact(d.ReleaseID, d.Format)
+		if digest(raw) != d.FileSHA {
+			return "", ErrMismatch
+		}
+		a, err := splitArtifact(raw)
+		if err != nil {
+			return "", err
+		}
+		return string(a.body), nil
+	}
 	path := "model.yaml"
 	if d.Format == "tar.gz" {
 		path = "models/" + d.ModelKey + "/model.yaml"

@@ -110,6 +110,7 @@ func (s *Service) evaluate(ctx context.Context, out *evaluation, evaluateReq dto
 		r.resolveEngineAndModel,
 		r.materializeLaunch,
 		r.listEligibleNodes,
+		r.stopOnPlacementRefusal,
 		r.prepareDistributed,
 		r.placeAutomatically,
 		r.resolveAcquisition,
@@ -162,6 +163,7 @@ type evaluateState struct {
 	editing           bool
 	excludeDeployment uint
 	statedVendor      string
+	storedMultiEdit   *store.Deployment
 
 	reqs         map[string][]string
 	profileNode  *store.Node
@@ -174,8 +176,12 @@ type evaluateState struct {
 	pool               map[string][]string
 	poolErr            error
 	placement          planning.Placement
-	eligibleLoaded     bool
-	fleet              []*store.Node // the nodes the eligibility was read from
+	// placementErr is a placement refusal the preview keeps: when automatic
+	// placement cannot pick nodes, the form still previews the template match,
+	// node eligibility and form values instead of answering only a field error.
+	placementErr   error
+	eligibleLoaded bool
+	fleet          []*store.Node // the nodes the eligibility was read from
 
 	eng        deploy.Engine
 	model      *store.Model
@@ -184,7 +190,8 @@ type evaluateState struct {
 	launch     deploy.Materialized
 	quick      deploy.LaunchConfig
 
-	rankNodes []*store.Node
+	rankNodes     []*store.Node
+	rankVariables []map[string]any
 	// parallelInvalid: a parallelism the nodes cannot hold is reported on
 	// its field, but the image and weight acquisition still resolves: they
 	// depend only on the nodes and the model, and the form shows them above
@@ -202,6 +209,17 @@ type evaluateState struct {
 	requestOverrides deploy.ContainerOverrides
 	modelMount       string
 	componentMounts  []proto.MountSpec
+}
+
+// stopOnPlacementRefusal ends the preview after the node list when automatic
+// placement was refused: the template match, the eligible nodes and the form
+// values are answered, but there is no group to schedule or rank.
+func (r *evaluateState) stopOnPlacementRefusal() bool {
+	if r.placementErr == nil {
+		return true
+	}
+	r.writeFieldErrors()
+	return false
 }
 
 // loadEligible answers the node list once; the first call decides it. The
@@ -224,9 +242,20 @@ func (r *evaluateState) loadEligible(requests func(*store.Node) map[int]planning
 // writeFieldErrors answers with the field errors collected so far.
 func (r *evaluateState) writeFieldErrors() {
 	r.loadEligible(nil)
+	if r.placementErr != nil {
+		// A refusal that could still preview carries its code beside the field
+		// that fixes it, and echoes the degrees the deployer stated.
+		field := "placement_mode"
+		if containsProductCode(r.placementErr, messages.ErrorDistributedParallelIndivisible) {
+			field = distributedErrorField(r.placementErr, r.placement)
+		}
+		r.errs.add(field, r.placementErr)
+		keepEvaluationParallelism(r.resp.FormValues, r.placement)
+	}
 	// A draft with a field error still answers whether it can be checked,
-	// so the switch does not flicker while the deployer fixes the field.
-	if r.resp.HealthCheckable == nil {
+	// so the switch does not flicker while the deployer fixes the field. A
+	// refused placement has no node to check, so it is not asked.
+	if r.resp.HealthCheckable == nil && r.placementErr == nil {
 		r.s.noteHealthCheckable(r.ctx, &r.resp, r.req, r.selection)
 	}
 	r.out.fieldErrors(&r.resp, r.errs)
@@ -264,7 +293,7 @@ func (r *evaluateState) finish() bool {
 	// memory-limited draft can get fewer cards than it states. The same
 	// preflight here makes what the create would refuse a blocking error.
 	if r.errs.empty() {
-		if r.errs.add("", r.s.evaluateLaunchPreflight(r.eng, r.req, r.preflightSelection, r.targetVendor, r.profileNode, r.rankNodes, &r.resp, r.base)) {
+		if r.errs.add("", r.s.evaluateLaunchPreflight(r.eng, r.req, r.preflightSelection, r.targetVendor, r.profileNode, r.rankNodes, &r.resp, r.base, r.rankVariables, r.servedName)) {
 			r.writeFieldErrors()
 			return false
 		}
@@ -304,6 +333,20 @@ func (r *evaluateState) finish() bool {
 	return true
 }
 
+// keepEvaluationParallelism echoes the degrees the deployer entered into the
+// form values, since a key missing from form_values clears the field.
+func keepEvaluationParallelism(formValues map[string]any, placement planning.Placement) {
+	if formValues == nil {
+		return
+	}
+	if placement.TP > 0 {
+		formValues["tp"] = placement.TP
+	}
+	if placement.PP > 0 {
+		formValues["pp"] = placement.PP
+	}
+}
+
 // distributedErrorField maps the distributed request errors onto the form
 // fields that state them; placement is the degrees the request stated.
 func distributedErrorField(err error, placement planning.Placement) string {
@@ -320,6 +363,9 @@ func distributedErrorField(err error, placement planning.Placement) string {
 				return "placement.pp"
 			}
 			return "placement.tp"
+		case messages.ErrorDistributedTemplateTPMismatch, messages.ErrorDistributedTemplateLayout,
+			messages.ErrorDistributedTemplateResolver, messages.ErrorDistributedTemplateRejected:
+			return launchErrorField("placement.tp", productErr)
 		case messages.ErrorDistributedParallelIndivisible:
 			return "placement.pp"
 		}

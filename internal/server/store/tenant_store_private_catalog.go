@@ -139,6 +139,7 @@ func (t *TenantStore) insertDerived(tx *gorm.DB, owner uint, model InferenceMode
 		return result, ErrInferenceCatalogConflict
 	}
 	model.Source = "user"
+	model.CloneModelKey = ""
 	spec := model.Specs[0]
 	spec.Source, spec.CatalogChannel, spec.CatalogVersion = "user", "", ""
 	model.Specs = []InferenceSpecRow{spec}

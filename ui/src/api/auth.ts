@@ -3,6 +3,7 @@ import type { ProductMessage } from "../apiError";
 export interface AuthUser {
   /** /auth/me display hint. Absence means offline. Every action is authorized on the server. */
   template_market_online?: boolean;
+  template_market_local?: boolean;
   id: number;
   username: string;
   /** The account's display name, "" when it has none; /auth/me only. Not unique: show the username with it. */

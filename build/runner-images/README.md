@@ -15,8 +15,8 @@ Some vLLM patches under patches/ carry third-party attribution; see [NOTICE](NOT
     - `kv_offload` — what the engine build does with the engine's native KV offload (`memory_tier`, `disk_tier`, `needs_hma_off`, `disk_min_kernel`).
 - `cuda/` `cann/` `dtk/` `hggc/` `maca/` — per-backend `Dockerfile.{vllm,sglang}` (ARG-driven; the base is injected by the matrix)
   There is also `cuda/Dockerfile.vllm-v100`: a dedicated line for V100 / V100S (sm_70) that installs the 1Cat-vLLM release wheel
-  and does not use the upstream vllm image as its base (the upstream prebuilt kernels do not include sm_70); its matrix entry is marked `catalog: false`, so it is only built, verified and published,
-  and never enters the system image catalog; L4 test cases reference it explicitly by card model.
+  and does not use the upstream vllm image as its base (the upstream prebuilt kernels do not include sm_70); its 1.5.1 matrix entry is marked `manual_only: true`, so it is available for manual selection in the system image catalog.
+  The 1.5.3 compatibility candidate is marked `catalog: false`. L4 test cases reference the applicable release explicitly by card model.
   If the build machine cannot reach GitHub, put the release wheel in a local HTTP directory (`<url>/v1.5.1/1cat_vllm-1.5.1-cp312-cp312-linux_x86_64.whl`),
   and use the build machine's local copy of the matrix to point that entry's `ONECAT_RELEASE_URL` at it; the SHA-256 check still applies as usual
 - `shared/` — scripts shared by build and verification
@@ -92,6 +92,28 @@ Some vLLM patches under patches/ carry third-party attribution; see [NOTICE](NOT
    effective base and rejects it outright if it is not clean, and `verify.sh` re-checks the finished image.
    **Squash at the base layer, not on every final image**: measured, the two hggc tiers share all of the asllm layers
    (sum 50.4 GB / union 25.4 GB), and squashing each one would break that 50% deduplication into two independent single-layer copies.
+
+## Measuring a released tag
+
+Record each declared platform under the full immutable tag in `download_sizes`.
+Use the artifact repository named by the matrix item, or a verified publication
+mirror of the same digest. For example, measure the two Linux platforms of
+`cuda13.0-vllm0.30.0-r4` with a registry client that selects the child manifest:
+
+```bash
+set -euo pipefail
+ref=quay.io/gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
+digest=$(crane digest "$ref")
+for arch in amd64 arm64; do
+  bytes=$(crane manifest --platform "linux/$arch" "${ref%:*}@$digest" |
+    jq -er 'select(.layers | length > 0) | [.layers[].size] | add')
+  printf 'linux/%s %s\n' "$arch" "$bytes"
+done
+```
+
+Sum only the platform manifest's compressed layer descriptors. Exclude the
+config and index descriptors. A new revision needs a new measurement.
+Leave its size unknown until every declared platform has been measured.
 
 ## Build machine setup (one-time)
 

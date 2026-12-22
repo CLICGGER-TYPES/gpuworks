@@ -26,14 +26,13 @@ interface Props {
  */
 export default function DeployParallelFields({ result, multi, tpLabel, ppLabel, wrap = (field) => field, disabled, autoPlaced, profile }: Props) {
   const { t } = useTranslation("deploy");
-  const form = Form.useFormInstance();
-  const tp = Form.useWatch("tp", { form, preserve: true });
+  const tpRequired = autoPlaced && result?.errors?.some(({ code }) => code === "AUTO_PLACEMENT_TP_REQUIRED");
   const split = result?.parallelism;
   const hint = split
     ? multi
       ? t("workbench.parallel.split", { tp: split.tp, pp: split.pp, perNode: split.gpus_per_node })
       : t("workbench.parallel.total", { gpus: split.gpus_per_node })
-    : autoPlaced && (tp == null || tp === "")
+    : tpRequired
       ? t("workbench.parallel.tpRequiredAuto")
       : multi
         ? t("workbench.parallel.fromNodes")
@@ -41,8 +40,14 @@ export default function DeployParallelFields({ result, multi, tpLabel, ppLabel, 
   return (
     <>
       {wrap(
-        <Form.Item label={tpLabel} name="tp" extra={<Typography.Text type="secondary">{hint}</Typography.Text>}>
-          <InputNumber {...degreeInputProps(profile, "tp")} disabled={disabled} placeholder={t("workbench.automatic")} style={{ width: "100%" }} />
+        <Form.Item label={tpLabel} name="tp" required={tpRequired} extra={<Typography.Text type="secondary">{hint}</Typography.Text>}>
+          <InputNumber
+            {...degreeInputProps(profile, "tp")}
+            aria-required={tpRequired || undefined}
+            disabled={disabled}
+            placeholder={t(tpRequired ? "workbench.parallel.enterTP" : "workbench.automatic")}
+            style={{ width: "100%" }}
+          />
         </Form.Item>,
         "tp",
       )}

@@ -20,7 +20,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-func TestCatalogWorkerOnlyOnOptedInStandalone(t *testing.T) {
+func TestCatalogWorkerOnlyOnStandalone(t *testing.T) {
 	a, _ := newTestApp(t, "gpuworks-test-password-2026")
 	hasWorker := func() bool {
 		t.Helper()
@@ -31,8 +31,12 @@ func TestCatalogWorkerOnlyOnOptedInStandalone(t *testing.T) {
 		return slices.Contains(workerNames(plan.EveryMember()), "marketplace_catalog") ||
 			slices.Contains(workerNames(plan.LeaderOnly()), "marketplace_catalog")
 	}
+	if !hasWorker() {
+		t.Fatal("standalone controller cannot react to repository settings changes")
+	}
+	a.syncMarketplace = nil
 	if hasWorker() {
-		t.Fatal("unconfigured marketplace attempted to sync")
+		t.Fatal("registered worker without a repository")
 	}
 	a.syncMarketplace = func(ctx context.Context) { <-ctx.Done() }
 	if !hasWorker() {

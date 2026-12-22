@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"log/slog"
 	"net/http"
@@ -62,7 +63,7 @@ func (s *closedStreamResponseWriter) Unwrap() http.ResponseWriter { return s.w }
 // ClosedMemberStreamer. Authentication checks the cluster authority and this
 // member's local transport policy (transport_policy.json), requiring neither
 // open business nor a database leader.
-func closedMemberExtensionsHandler(bundle *enrollmentBundle, requests *materialRequestTracker, local Config, log *slog.Logger) (http.HandlerFunc, error) {
+func closedMemberExtensionsHandler(bundle *enrollmentBundle, requests *materials.RequestTracker, local Config, log *slog.Logger) (http.HandlerFunc, error) {
 	if requests == nil || bundle == nil || bundle.trust == nil || bundle.dataDir == "" {
 		return nil, errors.New("closed member extension routes require an authenticated enrollment identity")
 	}
@@ -91,7 +92,7 @@ func closedMemberExtensionsHandler(bundle *enrollmentBundle, requests *materialR
 		}
 	}
 	streamSlot := make(chan struct{}, 1)
-	return requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+	return requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || !r.TLS.HandshakeComplete || len(r.TLS.PeerCertificates) == 0 {
 			http.Error(w, "member authentication rejected", http.StatusForbidden)
 			return
@@ -230,7 +231,7 @@ func serveClosedMemberStream(w http.ResponseWriter, r *http.Request, cfg Config,
 // registerClosedMemberExtensions mounts POST /_cluster/x/<module> and
 // POST /_cluster/x/<module>/stream on router. A member that cannot mount them
 // logs the reason and still starts.
-func registerClosedMemberExtensions(router chi.Router, bundle *enrollmentBundle, requests *materialRequestTracker, local Config, log *slog.Logger) {
+func registerClosedMemberExtensions(router chi.Router, bundle *enrollmentBundle, requests *materials.RequestTracker, local Config, log *slog.Logger) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}

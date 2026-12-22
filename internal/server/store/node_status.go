@@ -112,7 +112,7 @@ func (s *Store) UpdateNodeStatusAt(uuid string, st proto.NodeStatus, observedAt 
 			}
 		}
 		adopt := adoptCards(st)
-		acceleratorReportUpdates(updates, st, now, adopt, n.GPUProbeFailedAt, n.TopoJSON)
+		acceleratorReportUpdates(updates, st, now, adopt, n.GPUProbeFailedAt, n.TopoJSON, s.parseTopoJSON)
 		if st.Sys.RuntimeDriver != "" {
 			updates["runtime_driver"] = st.Sys.RuntimeDriver
 		}

@@ -52,6 +52,26 @@ type AcceleratorPort struct {
 	HCCSIP      string  `json:"hccs_ip,omitempty"`
 	HCCSNetmask string  `json:"hccs_netmask,omitempty"`
 	HCCSState   string  `json:"hccs_state,omitempty"` // UP | DOWN (HCCS vNIC)
+
+	UB *UBCard `json:"ub,omitempty"`
+}
+
+// UBCard describes a direct fabric. LocalID is scoped to the domain,
+// distinct from the physical device index (which restarts on each host).
+type UBCard struct {
+	Domain  string   `json:"domain"`
+	LocalID int      `json:"local_id"`
+	Ports   []UBPort `json:"ports"`
+}
+
+// UBPort is an observed UDie/port. Only a mapped link has an EID and peer.
+type UBPort struct {
+	Port      string  `json:"port"`
+	State     string  `json:"state"`
+	SpeedGbps float64 `json:"speed_gbps"`
+	EID       string  `json:"eid,omitempty"`
+	PeerID    int     `json:"peer_id"`
+	PeerPort  string  `json:"peer_port,omitempty"`
 }
 
 // NetInventory is the node's network inventory reported with NodeStatus.
@@ -135,15 +155,18 @@ type AcceleratorPingParams struct {
 	TimeoutMS int                    `json:"timeout_ms"`
 	// Protocol selects the accelerator fabric command. Empty and "roce"
 	// preserve the original hccn_tool -ping behavior; "hccs" uses
-	// hccn_tool -hccs_ping.
+	// hccn_tool -hccs_ping. UB probes require a source and a destination EID.
 	Protocol string `json:"protocol,omitempty"`
 }
 
 // AcceleratorPingProbe is one ping: from the port of Card (an
-// AcceleratorPort name, "npu3") to Target, an IPv4 address.
+// AcceleratorPort name, "npu3") to Target, an IPv4 address
+// or (with SourceEID) the EID of the facing remote port.
 type AcceleratorPingProbe struct {
 	Card   string `json:"card"`
 	Target string `json:"target"`
+
+	SourceEID string `json:"source_eid,omitempty"`
 }
 
 // AcceleratorPingResult answers one probe, in request order. Code, when set,
@@ -163,6 +186,8 @@ const (
 	AcceleratorPingProtocolRoCE = "roce"
 	// AcceleratorPingProtocolHCCS selects the Ascend HCCS/HIXL fabric.
 	AcceleratorPingProtocolHCCS = "hccs"
+	// AcceleratorPingProtocolUB uses two device EIDs.
+	AcceleratorPingProtocolUB = "ub"
 
 	// AcceleratorPingUnreachable: nothing answered within the time limit.
 	AcceleratorPingUnreachable = "unreachable"

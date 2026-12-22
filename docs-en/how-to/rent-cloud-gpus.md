@@ -53,7 +53,7 @@ in the list: **fields left blank retain their existing values**. You cannot chan
    | Instance | Name at the cloud provider, with the instance ID on the line below |
    | GPU | Model and GPU count returned by the provider (for example, `L20 ×1`); **Not returned** if the model is unavailable |
    | Status | Running / Stopped / Unknown |
-   | Price | Hourly price (for example, `¥1.98/hr`); if the provider returns no price, this may display `¥0.00/hr`, which does not mean it is free. The column appears only for providers that supply prices |
+   | Price | Hourly price (for example, `¥1.98/hr`); if the provider returns no price, this may display `¥0.00/hr`, which does not mean it is free; the same applies to AutoDL subscription instances, because the API gives only the pay-as-you-go rate. The column appears only for providers that supply prices |
    | Region, Type | Region (no such column for a private cloud); type is **Container** or **Virtual machine**, and the column appears only when the provider has more than one kind of instance |
    | Connection | Endpoints offered by the provider: **Direct** or **External platform proxy** (SSH, with a copyable `ssh` command; endpoints marked **Terminal only** support connections but cannot install the agent). Alibaba Cloud also offers **Cloud Assistant** (no SSH needed) |
    | Actions | **Power on** or **Power off** (where the provider supports power control) and **Install Agent**; an instance that has already joined shows **Onboarded** |
@@ -342,7 +342,7 @@ For GPUWORKS to apply the manifest, the cluster's API Server needs a public addr
 
 <!-- translation-source-sha256: 6583ac0df142c31ef57202d3d234d27cd2448e8bd0fa6492415183dbc8328561 ## Add a Cloud Account -->
 
-<!-- translation-source-sha256: 1f588c5aad3b7b6e89a3765584fc5cf0da8d16532e42bed4f18389c5fbd85a47 ## Sync Instances and Check Types, Regions, and Prices -->
+<!-- translation-source-sha256: 9ae47dba3feb27b5789c68543803c1a1967245cbd02be61b7fea938006c7c958 ## Sync Instances and Check Types, Regions, and Prices -->
 
 <!-- translation-source-sha256: 43e0cce09166291c6a4e7ecf3aee6f07c62b6ff5e80c5f045aacb9653bbfc82a ## Install the Agent to Add the Instance to Compute Nodes -->
 

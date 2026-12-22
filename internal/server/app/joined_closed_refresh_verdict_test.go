@@ -21,7 +21,7 @@ import (
 func TestClosedTransportRefreshLoopKeepsBusinessOpenThroughUndecidedFailures(t *testing.T) {
 	eligibility := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, time.Hour)
 	var closures atomic.Int64
-	eligibility.setOnInvalidated(func(admissionCloseCause) { closures.Add(1) })
+	eligibility.SetOnInvalidated(func(admissionCloseCause) { closures.Add(1) })
 	a := &App{ha: &memberRuntime{}, memberState: memberState{joinedClosed: true, materialEligibility: eligibility}}
 	if ready, err := eligibility.Reprove(t.Context()); err != nil || !ready {
 		t.Fatalf("initial proof: ready=%v err=%v", ready, err)
@@ -69,7 +69,7 @@ func TestClosedTransportRefreshLoopKeepsBusinessOpenThroughUndecidedFailures(t *
 func TestClosedTransportRefreshRefusalClosesAtOnce(t *testing.T) {
 	eligibility := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, time.Hour)
 	var closures atomic.Int64
-	eligibility.setOnInvalidated(func(admissionCloseCause) { closures.Add(1) })
+	eligibility.SetOnInvalidated(func(admissionCloseCause) { closures.Add(1) })
 	a := &App{ha: &memberRuntime{}, memberState: memberState{joinedClosed: true, materialEligibility: eligibility}}
 	if ready, err := eligibility.Reprove(t.Context()); err != nil || !ready {
 		t.Fatalf("initial proof: ready=%v err=%v", ready, err)
@@ -90,7 +90,7 @@ func TestClosedTransportRefreshUndecidedFailuresDoNotOutliveTheProofWindow(t *te
 	now := func() time.Time { return base.Add(time.Duration(clock.Load())) }
 	eligibility := newMaterialEligibility(now, func(context.Context) (bool, error) { return true, nil }, time.Hour)
 	var closures atomic.Int64
-	eligibility.setOnInvalidated(func(admissionCloseCause) { closures.Add(1) })
+	eligibility.SetOnInvalidated(func(admissionCloseCause) { closures.Add(1) })
 	a := &App{ha: &memberRuntime{}, memberState: memberState{joinedClosed: true, materialEligibility: eligibility}}
 	if ready, err := eligibility.Reprove(t.Context()); err != nil || !ready {
 		t.Fatalf("initial proof: ready=%v err=%v", ready, err)

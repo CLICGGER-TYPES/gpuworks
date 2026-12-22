@@ -67,16 +67,22 @@ func (a *apiHandlers) inferenceTemplateYAML(w http.ResponseWriter, r *http.Reque
 // additive, so this is the removal path. Query parameters keep model_id's
 // slashes out of the path segment: DELETE /inference-templates/spec?model_id=…&spec=…
 func (a *apiHandlers) deleteInferenceTemplateSpec(w http.ResponseWriter, r *http.Request) {
-	modelID := strings.TrimSpace(r.URL.Query().Get("model_id"))
-	specName := strings.TrimSpace(r.URL.Query().Get("spec"))
+	query := r.URL.Query()
+	modelID := strings.TrimSpace(query.Get("model_id"))
+	specName := strings.TrimSpace(query.Get("spec"))
 	if modelID == "" || specName == "" {
 		writeProductError(w, http.StatusBadRequest, messages.ErrorInferenceSpecTargetRequired, "model_id and spec are required", nil)
+		return
+	}
+	keep := query.Get("keep_template")
+	if query.Has("keep_template") && (len(query["keep_template"]) != 1 || (keep != "true" && keep != "false")) {
+		writeErr(w, http.StatusBadRequest, listFilterError("keep_template", keep))
 		return
 	}
 	var modelDeleted bool
 	err := a.updateCatalog(func(_ *catalogChange) error {
 		var err error
-		modelDeleted, err = a.inTenant(r).DeleteUserSpec(a.deploymentCaller(r).Account, modelID, specName)
+		modelDeleted, err = a.inTenant(r).DeleteUserSpec(a.deploymentCaller(r).Account, modelID, specName, keep == "true")
 		return err
 	})
 	a.finishInferenceTemplateDelete(w, r, modelDeleted, err)
@@ -99,6 +105,8 @@ func (a *apiHandlers) finishInferenceTemplateDelete(w http.ResponseWriter, r *ht
 		switch {
 		case errors.Is(err, store.ErrCommunityReadOnly):
 			writeErr(w, http.StatusConflict, refusalManaged())
+		case errors.Is(err, store.ErrStateChanged):
+			writeProductError(w, http.StatusConflict, messages.ErrorStateChanged, "the selected plan is now the last plan in this template", nil)
 		case writeInUse(w, r, err):
 		case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrInferenceSpecNotFound):
 			writeErr(w, http.StatusNotFound, err)

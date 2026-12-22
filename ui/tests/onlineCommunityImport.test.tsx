@@ -393,7 +393,16 @@ test("mixed and unknown resolution evidence fails closed", async t => {
 test("public links and catalog selection use the same review and send only three identifiers", async t => {
   for (const path of [address, market]) {
     const calls: string[] = [];
+    const relatedReads: string[] = [];
+    const relatedIndex = "/api/v1/inference-templates/index?related_to=qwen%2F8b";
+    const relatedMarket = "/api/v1/community/plans?hub=flitai&model_key=qwen%2F8b&limit=100";
     const mock = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+      if (url === relatedIndex || url === relatedMarket) {
+        relatedReads.push(`${init?.method ?? "GET"} ${url}`);
+        return Response.json(url === relatedIndex
+          ? { items: [], model_key: plan.model_key }
+          : { items: [], index_revision: 1, page: 1, total: 0 });
+      }
       calls.push(url);
       if (url.includes("?limit=")) return Response.json({ items: [{ ...plan, title_zh: "Qwen 8B 方案" }], index_revision: 1, page: 1, total: 1 });
       if (url.includes("/plans/")) return Response.json(details);
@@ -420,6 +429,7 @@ test("public links and catalog selection use the same review and send only three
     assert.deepEqual(calls.slice(path === market ? 1 : 0), [
       "/api/v1/community/plans/P2?hub=flitai&release_id=R20", "/api/v1/community/imports/preview",
     ]);
+    assert.deepEqual(relatedReads, path === market ? [`GET ${relatedIndex}`, `GET ${relatedMarket}`] : []);
     cleanup();
     mock.mock.restore();
   }

@@ -140,7 +140,12 @@ func (s *Service) resolveRelease(ctx context.Context, ref dto.CommunityRelease, 
 		if err != nil {
 			return zero, err
 		}
-		raw, err := s.get(ctx, x.hub, "releases/"+ref.ReleaseID+"/manifest.json")
+		var raw []byte
+		if s.bundle != nil {
+			raw = s.bundle.manifest(ref.ReleaseID)
+		} else {
+			raw, err = s.get(ctx, x.hub, "releases/"+ref.ReleaseID+"/manifest.json")
+		}
 		if err != nil {
 			return zero, err
 		}

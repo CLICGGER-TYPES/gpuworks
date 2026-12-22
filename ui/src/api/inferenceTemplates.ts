@@ -4,6 +4,7 @@ import type { ProductWarning } from "./scheduling";
 
 export type InferenceTemplatePage = ListPage<InferenceTemplate>;
 export interface InferenceTemplateIndex {
+  model_key?: string;
   hardware?: DetectedTemplateChip[];
   items: InferenceTemplateIndexItem[];
 }
@@ -20,6 +21,8 @@ export interface InferenceTemplateIndexItem {
   profiles: InferenceProfileSummary[];
 }
 export interface InferenceProfileSummary {
+  context_length?: number;
+  weight_sources?: WeightSource[];
   detected_compatible?: boolean;
   source?: "upstream" | "user" | string;
   name: string;
@@ -35,6 +38,7 @@ export interface InferenceProfileSummary {
 }
 export interface InferenceTemplateDetail extends InferenceTemplate {
   can_delete: boolean;
+  can_delete_spec?: boolean;
 }
 export interface InferenceTemplate {
   can_export?: boolean;

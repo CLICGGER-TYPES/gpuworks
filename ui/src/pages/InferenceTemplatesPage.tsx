@@ -67,7 +67,8 @@ export default function InferenceTemplatesPage() {
   const session = useSessionUser();
   const online = session?.template_market_online === true;
   const admin = useIsAdmin();
-  const view = templateView(search, online);
+  const available = online || session?.template_market_local === true;
+  const view = templateView(search, available);
   const [compact, setCompact] = useState(false);
   useEffect(() => {
     const media = window.matchMedia("(max-width: 520px)");
@@ -85,7 +86,7 @@ export default function InferenceTemplatesPage() {
   const local = view === "mine" || view === "builtin";
 
   const changeView = (next: TemplateView) => {
-    if (next === view || (next === "market" && !online)) return;
+    if (next === view || (next === "market" && !available)) return;
     if (local || view === "market") previous.current[view] = search.toString();
     setSearch(previous.current[next] || { view: next });
   };
@@ -134,7 +135,7 @@ export default function InferenceTemplatesPage() {
           {online && <MenuItem index={2} label={t("importLink.title")} onSelect={() => setShowLink(true)} />}
         </DropdownContent>
       </DropdownMenu>}
-    </> : admin && <CommunityImportMenu key={[session?.tenant?.id, session?.id, view].join("|")} />}
+    </> : admin && <CommunityImportMenu allowLinks={online} key={[session?.tenant?.id, session?.id, view].join("|")} />}
   </div>;
 
   const detail = view === "mine" ? !!search.get("copy_id") : view === "market" && search.has("market_release");
@@ -145,7 +146,7 @@ export default function InferenceTemplatesPage() {
       toolbar={<div className="template-view-nav">
         <TabsList className="w-full" aria-label={t("views.navigation")} activationMode="manual">
           <TabItem value="mine" aria-label={t("flat.myTemplates")} label={t(compact ? "views.mineShort" : "flat.myTemplates")} />
-          {online && <TabItem value="market" aria-label={t("views.market")} label={t(compact ? "views.marketShort" : "views.market")} />}
+          {available && <TabItem value="market" aria-label={t("views.market")} label={t(compact ? "views.marketShort" : "views.market")} />}
           <TabItem value="builtin" aria-label={t("views.builtin")} label={t(compact ? "views.builtinShort" : "views.builtin")} />
         </TabsList>
       </div>} />

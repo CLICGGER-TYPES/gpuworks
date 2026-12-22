@@ -103,6 +103,9 @@ func deploymentChanges(st *store.Store, dep *store.Deployment, reqs map[string][
 	if dep.PartitionBackend != next.PartitionBackend {
 		add("partition_backend", restart, dep.PartitionBackend, next.PartitionBackend)
 	}
+	if dep.Name != next.Name {
+		add("name", live, dep.Name, next.Name)
+	}
 	if max(dep.Replicas, 1) != max(next.Replicas, 1) {
 		add("replicas", live, max(dep.Replicas, 1), max(next.Replicas, 1))
 	}

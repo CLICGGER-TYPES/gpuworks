@@ -41,7 +41,7 @@ func (w *nodeNetwork) rpcAcceleratorPing(ctx context.Context, params json.RawMes
 	if p.Protocol == "" {
 		p.Protocol = proto.AcceleratorPingProtocolRoCE
 	}
-	if p.Protocol != proto.AcceleratorPingProtocolRoCE && p.Protocol != proto.AcceleratorPingProtocolHCCS {
+	if p.Protocol != proto.AcceleratorPingProtocolRoCE && p.Protocol != proto.AcceleratorPingProtocolHCCS && p.Protocol != proto.AcceleratorPingProtocolUB {
 		return nil, fmt.Errorf("accelerator ping protocol %q is unsupported", p.Protocol)
 	}
 	results := make([]proto.AcceleratorPingResult, len(p.Probes))
@@ -72,12 +72,12 @@ func (w *nodeNetwork) rpcAcceleratorPing(ctx context.Context, params json.RawMes
 			for _, i := range byCard[card] {
 				var rtt float64
 				var err error
-				if p.Protocol == proto.AcceleratorPingProtocolHCCS {
+				if p.Protocol != proto.AcceleratorPingProtocolRoCE {
 					protocolPinger, supported := prober.(gpu.AcceleratorPortProtocolPinger)
 					if !supported {
-						err = errors.New("the accelerator prober does not support HCCS ping")
+						err = fmt.Errorf("the accelerator prober does not support %s ping", p.Protocol)
 					} else {
-						rtt, err = protocolPinger.PingAcceleratorPortProtocol(ctx, card, p.Probes[i].Target, p.Protocol, timeout)
+						rtt, err = protocolPinger.PingAcceleratorPortProtocol(ctx, p.Probes[i], p.Protocol, timeout)
 					}
 				} else {
 					rtt, err = pinger.PingAcceleratorPort(ctx, card, p.Probes[i].Target, timeout)

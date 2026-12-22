@@ -20,7 +20,7 @@ func (a *apiHandlers) confirmCommunityImport(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	market := a.d.Outside.Marketplace
-	if kind == "application/json" && (market == nil || !market.OnlineEnabled()) {
+	if kind == "application/json" && !catalogAvailable(market) {
 		writeProductError(w, http.StatusForbidden, messages.ErrorCommunityOffline, "online marketplace access disabled", nil)
 		return
 	}

@@ -12,7 +12,7 @@ type DeploymentDraft struct {
 	// deployment's configuration has changed since.
 	Revision string `json:"revision"`
 	// Locked are the request fields an edit cannot change, for this
-	// deployment's shape: what it is (model, template, engine, name) and, for
+	// deployment's shape: what it is (model, template, engine, served name) and, for
 	// a multi-node or PD deployment, the nodes it names rank by rank. Cloning
 	// changes them.
 	Locked []string `json:"locked"`

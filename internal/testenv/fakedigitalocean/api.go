@@ -237,11 +237,24 @@ func list(w http.ResponseWriter, r *http.Request, key string, items []map[string
 	reply(w, http.StatusOK, map[string]any{key: pageItems, "links": links, "meta": map[string]any{"total": len(items)}})
 }
 
+// listDroplets answers GET /v2/droplets: only non-GPU droplets by default or
+// with type=droplets, only GPU ones with type=gpus. type can not be combined
+// with tag_name; the API does not document how it refuses that or an unknown
+// type, the fake answers 400.
 func (a *api) listDroplets(w http.ResponseWriter, r *http.Request) {
-	tag := r.URL.Query().Get("tag_name")
+	q := r.URL.Query()
+	tag, kind := q.Get("tag_name"), q.Get("type")
+	if q.Has("type") && kind != "droplets" && kind != "gpus" {
+		apiError(w, http.StatusBadRequest, "bad_request", "type must be droplets or gpus")
+		return
+	}
+	if q.Has("type") && q.Has("tag_name") {
+		apiError(w, http.StatusBadRequest, "bad_request", "type can not be combined with tag_name")
+		return
+	}
 	items := []map[string]any{}
 	for _, d := range a.droplets {
-		if tag == "" || contains(d.Tags, tag) {
+		if (d.Size.GPU != nil) == (kind == "gpus") && (tag == "" || contains(d.Tags, tag)) {
 			items = append(items, d.json())
 		}
 	}

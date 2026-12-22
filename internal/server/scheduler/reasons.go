@@ -6,6 +6,9 @@ type Reason struct {
 	Params  map[string]any `json:"params,omitempty"`
 	Message string         `json:"message,omitempty"` // legacy persisted fallback
 	Score   int            `json:"score,omitempty"`
+	// ManualGPUSelection means choosing this group of whole cards explicitly
+	// would turn the estimated shortfall into a warning.
+	ManualGPUSelection bool `json:"-"`
 }
 
 // Stable reason codes are part of the server/frontend wire contract. Product

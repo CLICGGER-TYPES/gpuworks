@@ -114,7 +114,7 @@ func (p *Previews) AnnotateCopies(ctx context.Context, items []dto.CommunityCopy
 			continue
 		}
 		plans := map[string]Plan{}
-		if p.OnlineEnabled() {
+		if p.OnlineEnabled() && (p.activeHub == "" || p.activeHub == hub) {
 			if index, err := x.current(p.catalog.now()); err == nil {
 				for _, plan := range index.Plans {
 					plans[plan.PlanID] = plan

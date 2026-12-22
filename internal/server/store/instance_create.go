@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 
+	"gpuworks.ai/gpuworks/internal/server/messages"
+
 	"gorm.io/gorm"
 )
 
@@ -22,6 +24,13 @@ import (
 // A commit that failed with its outcome unknown is ErrPlacementOutcomeUnknown
 // (commitPlacement): the rows may stand, and the cards stay reserved for them.
 func (s *Store) CreateInstances(ctx context.Context, insts []*Instance, reads [][]InstanceModelFile) error {
+	return s.CreateInstancesWithWarnings(ctx, insts, reads, nil)
+}
+
+// CreateInstancesWithWarnings records the admission warning for each affected
+// instance in the placement transaction. Reconciliation of a committed rank
+// cannot repeat it and a rolled-back generation leaves no event behind.
+func (s *Store) CreateInstancesWithWarnings(ctx context.Context, insts []*Instance, reads [][]InstanceModelFile, warnings map[string]messages.Warning) error {
 	var created []InstanceEvent
 	if err := s.commitPlacement(ctx, func(tx *gorm.DB) error {
 		created = created[:0]
@@ -31,6 +40,13 @@ func (s *Store) CreateInstances(ctx context.Context, insts []*Instance, reads []
 				return err
 			}
 			created = append(created, ev)
+			if warning, ok := warnings[inst.UUID]; ok {
+				admission := InstanceEvent{InstanceID: inst.ID, InstanceUUID: inst.UUID, DeploymentID: inst.DeploymentID, NodeUUID: ev.NodeUUID}
+				if err := addEventTo(tx, inst.TenantID, &admission, EventKindSchedule, warning.Code, warning.Params); err != nil {
+					return err
+				}
+				created = append(created, admission)
+			}
 			if i >= len(reads) {
 				continue
 			}

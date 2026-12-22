@@ -174,9 +174,7 @@ func TestClosedFactsListenerLifecycleStartsBeforeClassificationAndCleansEachRun(
 		if err := original.Wait(); err != nil {
 			t.Fatal(err)
 		}
-		original.materialRequests.mu.Lock()
-		closed, active := original.materialRequests.closed, original.materialRequests.active
-		original.materialRequests.mu.Unlock()
+		closed, active := original.materialRequests.ClosedAndActive()
 		if !closed || active != 0 {
 			t.Fatalf("Run cleanup left tracked work: closed=%v active=%d", closed, active)
 		}
@@ -201,9 +199,7 @@ func TestClosedFactsListenerLifecycleCleansClassificationFailure(t *testing.T) {
 	if err := original.Wait(); err != nil {
 		t.Fatal(err)
 	}
-	original.materialRequests.mu.Lock()
-	closed := original.materialRequests.closed
-	original.materialRequests.mu.Unlock()
+	closed := original.materialRequests.IsClosed()
 	if !closed || a.enrollment != original {
 		t.Fatal("failure cleanup lost original tracker")
 	}

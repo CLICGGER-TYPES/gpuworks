@@ -104,7 +104,7 @@ func (p *Previews) planDetail(ctx context.Context, ref dto.CommunityRelease, acc
 	result, err := s.resolveRelease(ctx, ref, opts)
 	plan, d, x := result.indexed, result.detail, result.trust
 	display := result.display
-	if err == nil && plan != nil {
+	if err == nil && plan != nil && s.bundle == nil {
 		display, err = s.display(ctx, x.hub, d)
 	}
 	if err != nil {
@@ -214,7 +214,7 @@ func readDifferences(c *marketstate.CommunityComparison, p *Plan, d Detail) []dt
 		{Field: "version", From: c.Version, To: d.Version}, {Field: "spec_name", From: c.OriginalSpecName, To: d.SpecName},
 		{Field: "engine", From: c.Engine, To: engine}, {Field: "quantization", From: c.Quantization, To: quantization},
 		{Field: "image", From: c.Image, To: d.Image},
-		{Field: "context_length", From: contextLimit(oldArgs), To: contextLimit(string(nextArgs))},
+		{Field: "context_length", From: ic.ContextLimit(oldArgs), To: ic.ContextLimit(string(nextArgs))},
 		{Field: "args", From: oldArgs, To: string(nextArgs)},
 		{Field: "pre_start_script", From: c.PreStartScript, To: d.PreStartScript},
 	} {

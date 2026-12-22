@@ -6,6 +6,18 @@ import type { AcquisitionResult } from "./acquisition";
 import type { ProductWarning, ScheduleExplain, ScheduleMessageLike, SchedulePlan, ScheduleReason } from "./scheduling";
 import type { Breakdown, RuntimeMount } from "./instances";
 
+export interface EvaluateBreakdown extends Breakdown {
+  // The parallelism the estimate is for; tensor_parallel is the number of
+  // weight shards, tp × pp.
+  tp?: number;
+  pp?: number;
+  hide_fit_summary?: boolean;
+  // What the estimate took off each GPU's weights for CPU weight offload.
+  cpu_offload_bytes_per_gpu?: number;
+  // The launch keeps weights in host memory that the estimate still counts.
+  offload_uncounted?: boolean;
+}
+
 // One dictionary flag the server took out of extra_args and put in its field.
 // The form follows that move instead of parsing arguments of its own: the
 // launch configuration has a single typed representation (ADR 0020).
@@ -43,6 +55,9 @@ export interface EvictionSuggestion {
 }
 
 export interface EligibleNode {
+  selectable?: boolean;
+  manual_gpu_count?: number;
+  manual_gpu_selection?: boolean;
   // Explicit node conditions, independently of vendor/chip/state checks.
   requirements_match?: boolean;
   uuid: string;
@@ -156,7 +171,7 @@ export interface EvaluateResponse {
   rank_commands?: EvaluateRankCommand[];
   image: string;
   warnings: ProductWarning[];
-  breakdown?: Breakdown;
+  breakdown?: EvaluateBreakdown;
   eviction?: EvictionSuggestion[];
   selected_node?: {
     uuid: string;
@@ -233,7 +248,7 @@ export interface EvaluatePdUnit {
   gpus?: number[];
   fits: boolean;
   reason?: ScheduleMessageLike;
-  breakdown?: Breakdown;
+  breakdown?: EvaluateBreakdown;
   entrypoint?: string[];
   argv?: string[];
   command?: string[];

@@ -123,7 +123,7 @@ export function cloudEntry(overrides: Partial<KubeCluster> = {}): KubeCluster {
  */
 export function instance(overrides: Partial<ProviderInstance> = {}): ProviderInstance {
   return {
-    external_id: "i-uf6train01", name: "train-01", gpu_model: "NVIDIA A10", gpu_count: 1, power: "running", price_per_hr: 0, region: "cn-shanghai",
+    external_id: "i-uf6train01", name: "train-01", gpu_model: "NVIDIA A10", gpu_count: 1, power: "running", price_per_hr: 0, price_currency: "CNY", region: "cn-shanghai",
     public_ip: "203.0.113.5", ssh_port: 22, ssh_user: "root",
     ssh_connections: [{ id: "direct", type: "direct", label: { en: "Direct", zh: "直连" }, host: "203.0.113.5", port: 22, user: "root", install_supported: true }],
     kind: "vm", node_id: 0, actions: ["power_off", "install"], ...overrides,

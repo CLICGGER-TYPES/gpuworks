@@ -67,6 +67,12 @@ func TestCommunityCatalogPage(t *testing.T) {
 	next.Cursor, next.IndexRevision = *first.NextCursor, first.IndexRevision
 	last := read(next)
 	a, b := first.Items[0], last.Items[0]
+	if got := read(dto.CommunityCatalogQuery{Limit: 100, ModelKey: a.ModelKey, Source: "community"}); got.Total != 2 {
+		t.Fatalf("related plans lost a publisher: %+v", got)
+	}
+	if got := read(dto.CommunityCatalogQuery{Limit: 100, ModelKey: "qwen"}); got.Total != 0 {
+		t.Fatalf("partial key matched: %+v", got)
+	}
 	if last.NextCursor != nil || b.PlanID != "P2" || b.PublisherID == a.PublisherID || b.SpecName != a.SpecName || b.ModelKey != a.ModelKey {
 		t.Fatalf("second: %+v", last)
 	}
@@ -83,6 +89,7 @@ func TestCommunityCatalogPage(t *testing.T) {
 	}
 	for _, change := range []func(*dto.CommunityCatalogQuery){
 		func(x *dto.CommunityCatalogQuery) { x.Q = "another" },
+		func(x *dto.CommunityCatalogQuery) { x.ModelKey = a.ModelKey },
 		func(x *dto.CommunityCatalogQuery) { x.Cursor = "garbage" },
 		func(x *dto.CommunityCatalogQuery) { x.Limit = 0 },
 		func(x *dto.CommunityCatalogQuery) { x.IndexRevision = 0 },

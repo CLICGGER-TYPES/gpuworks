@@ -19,7 +19,10 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
+	"gpuworks.ai/gpuworks/internal/server/marketplace"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store/marketstate"
 )
@@ -50,6 +53,18 @@ type linkLab struct {
 
 func newLinkLab(t *testing.T, overlap bool) *linkLab {
 	t.Helper()
+	r := newLinkEndpoint(t, overlap)
+	for _, name := range []string{"trust.json", "keys.json", "revocations.json"} {
+		data, err := os.ReadFile(filepath.Join(os.Getenv("MARKET_LINK_FIXTURE"), name))
+		requireImport(t, err)
+		requireImport(t, os.WriteFile(filepath.Join(r.trust, name), data, 0600))
+	}
+	r.connectWithOrigin(t, linkMarket)
+	return r
+}
+
+func newLinkEndpoint(t *testing.T, overlap bool) *linkLab {
+	t.Helper()
 	dir := os.Getenv("MARKET_LINK_FIXTURE")
 	if dir == "" {
 		t.Skip("requires isolated distribution fixture")
@@ -70,9 +85,6 @@ func newLinkLab(t *testing.T, overlap bool) *linkLab {
 	if overlap {
 		r.downloading = make(chan struct{})
 		r.resume = make(chan struct{})
-	}
-	for _, name := range []string{"trust.json", "keys.json", "revocations.json"} {
-		requireImport(t, os.WriteFile(filepath.Join(r.trust, name), read(name), 0600))
 	}
 	old, revoked := read("old.json"), read("revoked.json")
 	proxy := httputil.ReverseProxy{Rewrite: func(p *httputil.ProxyRequest) { p.SetURL(upstream) }}
@@ -123,7 +135,6 @@ func newLinkLab(t *testing.T, overlap bool) *linkLab {
 		proxy.ServeHTTP(w, req)
 	}))
 	t.Cleanup(r.server.Close)
-	r.connectWithOrigin(t, linkMarket)
 	return r
 }
 
@@ -227,6 +238,40 @@ func (r *linkLab) saved(t *testing.T, result dto.CommunityImportResult, p dto.Co
 }
 
 func TestCommunityMarketLinkDistribution(t *testing.T) {
+	t.Run("discovery", func(t *testing.T) {
+		r := newLinkEndpoint(t, false)
+		cfg := marketplace.OfflineConfig{Directory: t.TempDir(), Now: func() time.Time { return r.now }, Imports: marketplace.NewLocalImports(r.db, r.files, nil)}
+		tr := r.marketTransport(t)
+		start := func() {
+			repo, err := marketplace.OpenRepository(t.Context(), r.db, deployment.CommunityInventory{Store: r.db}, cfg, tr)
+			requireImport(t, err)
+			r.handler = api.Router(api.Deps{Store: r.db, AuthSigner: r.signer, CatalogPackages: r.files, Outside: api.OutsideSources{Marketplace: repo}})
+		}
+		start()
+		request := func(method, body string) dto.TemplateRepository {
+			req := httptest.NewRequest(method, "/api/v1/server/template-repository", strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+r.token)
+			req.Header.Set("Content-Type", "application/json")
+			w := r.send(req)
+			expectImport(t, w, 200, "")
+			var out dto.TemplateRepository
+			requireImport(t, json.Unmarshal(w.Body.Bytes(), &out))
+			return out
+		}
+		initial := request("GET", "")
+		if len(initial.TrustedHubs) != 0 || initial.Endpoint != "https://flitai.io/marketplace" || r.requests.Load() != 0 {
+			t.Fatal("unexpected first-run settings", initial)
+		}
+		v := request("PUT", fmt.Sprintf(`{"mode":"private","enabled":true,"revision":%q,"endpoint":%q}`, initial.Revision, r.server.URL+"/marketplace"))
+		if v.Mode != "private" || !v.Enabled || v.HubID != "flitai" || r.requests.Load() != 4 {
+			t.Fatal("failed to verify the distribution from the address", v)
+		}
+		start()
+		r.catalog(t, 2, r.pair.P2.Release)
+		if request("GET", "").Revision != v.Revision || r.issued.Load() != 0 || r.reported.Load() != 0 {
+			t.Fatal("discovery changed after restart or triggered a transfer")
+		}
+	})
 	for _, state := range []string{"empty", "old", "expired", "attachment"} {
 		t.Run(state, func(t *testing.T) {
 			r := newLinkLab(t, false)

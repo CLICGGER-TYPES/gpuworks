@@ -2,6 +2,7 @@ package deployment
 
 import (
 	"strconv"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -27,6 +28,20 @@ func validateNames(name, servedName string) error {
 		return err
 	}
 	return TextFieldError("served_name", servedName, MaxNameRunes)
+}
+
+// EditedName returns the display name to store. An empty edit keeps the current name.
+func EditedName(current, requested string) (string, error) {
+	if requested == "" || requested == current {
+		return current, nil
+	}
+	if err := TextFieldError("name", requested, MaxNameRunes); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(requested) == "" {
+		return "", productError(messages.ErrorFieldInvalid, "name is required", map[string]any{"field": "name", "detail": "required"})
+	}
+	return requested, nil
 }
 
 func containsControl(value string) bool {

@@ -49,19 +49,6 @@ func (s *Service) forTemplate(ctx context.Context, caller Caller, req *dto.Deplo
 	return scoped, nil
 }
 
-func (s *Service) templateModel(id uint) (*store.InferenceModel, error) {
-	if s.targetErr != nil {
-		return nil, s.targetErr
-	}
-	if s.target != nil {
-		if s.target.Model.ID != id {
-			return nil, store.ErrNotFound
-		}
-		return &s.target.Model, nil
-	}
-	return s.d.Store.InferenceModelByID(id)
-}
-
 func (s *Service) verifiedSpecID() uint {
 	if s.review == nil {
 		return 0

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/materialsync"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -38,7 +39,7 @@ func TestMaterialCompletionMemoizesSameLengthMismatchAcrossPasses(t *testing.T) 
 
 	var hashes atomic.Int64
 	env := f.io()
-	env.onConsumerHash = func(relPath string) {
+	env.OnConsumerHash = func(relPath string) {
 		if relPath == "images/big.tar" {
 			hashes.Add(1)
 		}
@@ -46,7 +47,7 @@ func TestMaterialCompletionMemoizesSameLengthMismatchAcrossPasses(t *testing.T) 
 
 	var c materialCompletion
 	// Pass 1: hashes consumer once, sees mismatch, no holder online -> leaves file untouched.
-	res1, err := c.completeMaterials(t.Context(), env)
+	res1, err := c.CompleteMaterials(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,7 @@ func TestMaterialCompletionMemoizesSameLengthMismatchAcrossPasses(t *testing.T) 
 
 	// Pass 2 and Pass 3: 0 re-hashes while metadata is unchanged.
 	for pass := 2; pass <= 3; pass++ {
-		res, err := c.completeMaterials(t.Context(), env)
+		res, err := c.CompleteMaterials(t.Context(), env)
 		if err != nil {
 			t.Fatalf("pass %d: %v", pass, err)
 		}
@@ -82,7 +83,7 @@ func TestMaterialCompletionMemoizesSameLengthMismatchAcrossPasses(t *testing.T) 
 	if err := os.Chtimes(f.consumer("big.tar"), older, older); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.completeMaterials(t.Context(), env); err != nil {
+	if _, err := c.CompleteMaterials(t.Context(), env); err != nil {
 		t.Fatal(err)
 	}
 	if hashes.Load() != 2 {
@@ -98,7 +99,7 @@ func TestMaterialCompletionMemoizesSameLengthMismatchAcrossPasses(t *testing.T) 
 		t.Fatal(err)
 	}
 	f.settle(t, "big.tar")
-	resFixed, err := c.completeMaterials(t.Context(), env)
+	resFixed, err := c.CompleteMaterials(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestMaterialCompletionMemoizesSameLengthMismatchAcrossPasses(t *testing.T) 
 	}
 
 	// Subsequent pass with matching file also does 0 re-hashes.
-	if _, err := c.completeMaterials(t.Context(), env); err != nil {
+	if _, err := c.CompleteMaterials(t.Context(), env); err != nil {
 		t.Fatal(err)
 	}
 	if hashes.Load() != 3 {
@@ -124,11 +125,11 @@ func TestMaterialCompletionMemoizesSameLengthMismatchAcrossPasses(t *testing.T) 
 	if err := f.st.DB().Unscoped().Where("image_ref = ?", "completion:big.tar").Delete(&store.Image{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.completeMaterials(t.Context(), env); err != nil {
+	if _, err := c.CompleteMaterials(t.Context(), env); err != nil {
 		t.Fatal(err)
 	}
-	if c.consumerCache.Len() != 0 {
-		t.Fatalf("consumerCache len after row deletion = %d, want 0", c.consumerCache.Len())
+	if c.ConsumerCache().Len() != 0 {
+		t.Fatalf("consumerCache len after row deletion = %d, want 0", c.ConsumerCache().Len())
 	}
 }
 
@@ -146,7 +147,7 @@ func TestMaterialCompletionQuarantinesAndRepairsOnceHolderProvidesVerifiedBytes(
 
 	var hashes atomic.Int64
 	env := f.io()
-	env.onConsumerHash = func(relPath string) {
+	env.OnConsumerHash = func(relPath string) {
 		if relPath == "images/repair.tar" {
 			hashes.Add(1)
 		}
@@ -154,7 +155,7 @@ func TestMaterialCompletionQuarantinesAndRepairsOnceHolderProvidesVerifiedBytes(
 
 	var c materialCompletion
 	// Pass 1: holder offline -> hash once, do not quarantine.
-	res1, err := c.completeMaterials(t.Context(), env)
+	res1, err := c.CompleteMaterials(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +168,7 @@ func TestMaterialCompletionQuarantinesAndRepairsOnceHolderProvidesVerifiedBytes(
 
 	// Pass 2: holder comes online with verified bytes -> 0 consumer re-hashes, quarantine & repair!
 	f.fetched[key] = valid
-	res2, err := c.completeMaterials(t.Context(), env)
+	res2, err := c.CompleteMaterials(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +204,7 @@ func TestMaterialCompletionQuarantinesAndRepairsOnceHolderProvidesVerifiedBytes(
 	// the next settled pass verifies the installed consumer file once and
 	// memoizes ConsumerMatches.
 	f.asked = nil
-	res3, err := c.completeMaterials(t.Context(), env)
+	res3, err := c.CompleteMaterials(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +213,7 @@ func TestMaterialCompletionQuarantinesAndRepairsOnceHolderProvidesVerifiedBytes(
 	}
 
 	// Pass 4: steady state hits ConsumerMatches -> 0 consumer hashes and 0 holder fetches.
-	res4, err := c.completeMaterials(t.Context(), env)
+	res4, err := c.CompleteMaterials(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +242,7 @@ func TestMaterialCompletionRepairsFromVerifiedLocalCanonicalCopy(t *testing.T) {
 	f.settle(t, "same.tar", "diff.tar")
 
 	var c materialCompletion
-	res, err := c.completeMaterials(t.Context(), f.io())
+	res, err := c.CompleteMaterials(t.Context(), f.io())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +288,7 @@ func TestMaterialCompletionDoesNotQuarantineWhenLocalCanonicalCopyIsCorrupt(t *t
 
 	var c materialCompletion
 	// Pass 1: no holder online -> corrupt canonical copy removed, consumer file NOT quarantined.
-	res1, err := c.completeMaterials(t.Context(), f.io())
+	res1, err := c.CompleteMaterials(t.Context(), f.io())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +301,7 @@ func TestMaterialCompletionDoesNotQuarantineWhenLocalCanonicalCopyIsCorrupt(t *t
 
 	// Pass 2: holder provides verified bytes -> quarantined and repaired.
 	f.fetched[key] = valid
-	res2, err := c.completeMaterials(t.Context(), f.io())
+	res2, err := c.CompleteMaterials(t.Context(), f.io())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +333,7 @@ func TestMaterialCompletionNeverQuarantinesOrCachesRecentWritingFiles(t *testing
 
 	var hashes atomic.Int64
 	env := f.io()
-	env.onConsumerHash = func(relPath string) {
+	env.OnConsumerHash = func(relPath string) {
 		if relPath == "images/writing-same.tar" {
 			hashes.Add(1)
 		}
@@ -340,7 +341,7 @@ func TestMaterialCompletionNeverQuarantinesOrCachesRecentWritingFiles(t *testing
 
 	var c materialCompletion
 	for pass := 1; pass <= 2; pass++ {
-		res, err := c.completeMaterials(t.Context(), env)
+		res, err := c.CompleteMaterials(t.Context(), env)
 		if err != nil {
 			t.Fatalf("pass %d: %v", pass, err)
 		}
@@ -360,14 +361,14 @@ func TestMaterialCompletionNeverQuarantinesOrCachesRecentWritingFiles(t *testing
 	if hashes.Load() != 2 {
 		t.Fatalf("recent same-length file hashes = %d, want 2 (must not be cached while writing)", hashes.Load())
 	}
-	if c.consumerCache.Len() != 0 {
-		t.Fatalf("consumerCache len for writing files = %d, want 0", c.consumerCache.Len())
+	if c.ConsumerCache().Len() != 0 {
+		t.Fatalf("consumerCache len for writing files = %d, want 0", c.ConsumerCache().Len())
 	}
 
 	// Once settled, both are quarantined and repaired cleanly.
 	f.settle(t, "writing-same.tar", "writing-diff.tar")
-	env.now = f.now
-	res3, err := c.completeMaterials(t.Context(), env)
+	env.Now = f.now
+	res3, err := c.CompleteMaterials(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,29 +396,29 @@ func TestMaterialCompletionRejectsRacyCtimeWithBackdatedMtime(t *testing.T) {
 
 	var hashes atomic.Int64
 	env := f.io()
-	env.now = time.Now // Within ConsumerRacyGranularity of ctime!
-	env.onConsumerHash = func(relPath string) {
+	env.Now = time.Now // Within ConsumerRacyGranularity of ctime!
+	env.OnConsumerHash = func(relPath string) {
 		if relPath == "images/racy.tar" {
 			hashes.Add(1)
 		}
 	}
 
 	var c materialCompletion
-	res1, err := c.completeMaterials(t.Context(), env)
+	res1, err := c.CompleteMaterials(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(res1.Quarantined) != 0 || len(res1.Missing) != 1 || !errors.Is(res1.Missing[0].Err, errMaterialConsumerWriting) {
 		t.Fatalf("racy pass: quarantined=%+v missing=%+v, want 0 quarantined and errMaterialConsumerWriting", res1.Quarantined, res1.Missing)
 	}
-	if c.consumerCache.Len() != 0 {
-		t.Fatalf("racy pass cached entry: len=%d, want 0", c.consumerCache.Len())
+	if c.ConsumerCache().Len() != 0 {
+		t.Fatalf("racy pass cached entry: len=%d, want 0", c.ConsumerCache().Len())
 	}
 
 	// Once the clock advances past ConsumerRacyGranularity, the file is settled,
 	// quarantined, and repaired cleanly.
-	env.now = func() time.Time { return time.Now().Add(materialsync.ConsumerRacyGranularity + time.Second) }
-	res2, err := c.completeMaterials(t.Context(), env)
+	env.Now = func() time.Time { return time.Now().Add(materialsync.ConsumerRacyGranularity + time.Second) }
+	res2, err := c.CompleteMaterials(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,8 +442,8 @@ func TestMaterialCompletionInstallInvalidatesCacheBeforeMemoizing(t *testing.T) 
 
 	var hashes atomic.Int64
 	env := f.io()
-	env.now = func() time.Time { return time.Now().Add(materialsync.ConsumerRacyGranularity + time.Second) }
-	env.onConsumerHash = func(relPath string) {
+	env.Now = func() time.Time { return time.Now().Add(materialsync.ConsumerRacyGranularity + time.Second) }
+	env.OnConsumerHash = func(relPath string) {
 		if relPath == "images/installed.tar" {
 			hashes.Add(1)
 		}
@@ -450,24 +451,24 @@ func TestMaterialCompletionInstallInvalidatesCacheBeforeMemoizing(t *testing.T) 
 
 	var c materialCompletion
 	// Pass 1: StepInstall installs consumer file and leaves cache invalidated (no TOCTOU record).
-	res1, err := c.completeMaterials(t.Context(), env)
+	res1, err := c.CompleteMaterials(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res1.Steps[materialsync.StepInstall] != 1 || c.consumerCache.Len() != 0 {
-		t.Fatalf("pass 1: steps=%v cacheLen=%d, want StepInstall=1 and cacheLen=0", res1.Steps, c.consumerCache.Len())
+	if res1.Steps[materialsync.StepInstall] != 1 || c.ConsumerCache().Len() != 0 {
+		t.Fatalf("pass 1: steps=%v cacheLen=%d, want StepInstall=1 and cacheLen=0", res1.Steps, c.ConsumerCache().Len())
 	}
 
 	// Pass 2: settled check hashes once and memoizes ConsumerMatches.
-	if _, err := c.completeMaterials(t.Context(), env); err != nil {
+	if _, err := c.CompleteMaterials(t.Context(), env); err != nil {
 		t.Fatal(err)
 	}
-	if hashes.Load() != 1 || c.consumerCache.Len() != 1 {
-		t.Fatalf("pass 2: hashes=%d cacheLen=%d, want 1 and 1", hashes.Load(), c.consumerCache.Len())
+	if hashes.Load() != 1 || c.ConsumerCache().Len() != 1 {
+		t.Fatalf("pass 2: hashes=%d cacheLen=%d, want 1 and 1", hashes.Load(), c.ConsumerCache().Len())
 	}
 
 	// Pass 3: steady state hits cache -> 0 re-hashes.
-	if _, err := c.completeMaterials(t.Context(), env); err != nil {
+	if _, err := c.CompleteMaterials(t.Context(), env); err != nil {
 		t.Fatal(err)
 	}
 	if hashes.Load() != 1 {
@@ -613,10 +614,10 @@ func TestMaterialCompletionNeverFollowsOrQuarantinesSymlinks(t *testing.T) {
 
 	var hashes atomic.Int64
 	env := f.io()
-	env.onConsumerHash = func(string) { hashes.Add(1) }
+	env.OnConsumerHash = func(string) { hashes.Add(1) }
 
 	var c materialCompletion
-	res, err := c.completeMaterials(t.Context(), env)
+	res, err := c.CompleteMaterials(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -650,7 +651,7 @@ func TestMaterialCompletionNeverFollowsOrQuarantinesSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cParent materialCompletion
-	resParent, err := cParent.completeMaterials(t.Context(), fParent.io())
+	resParent, err := cParent.CompleteMaterials(t.Context(), fParent.io())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -669,7 +670,7 @@ func TestMaterialQuarantinePruningEnforcesCountAndByteCaps(t *testing.T) {
 	f := newCompletionFixture(t)
 	var c materialCompletion
 	env := f.io()
-	env.quarantineLimits = materialQuarantineLimits{maxFiles: 2, maxBytes: 80}
+	env.QuarantineLimits = materials.NewMaterialQuarantineLimits(2, 80)
 
 	var quarantinedPaths []string
 	for i := range 4 {
@@ -680,7 +681,7 @@ func TestMaterialQuarantinePruningEnforcesCountAndByteCaps(t *testing.T) {
 		f.writeCopy(t, key)
 		f.writeConsumer(t, name, bad)
 		f.settle(t, name)
-		res, err := c.completeMaterials(t.Context(), env)
+		res, err := c.CompleteMaterials(t.Context(), env)
 		if err != nil {
 			t.Fatalf("iter %d: %v", i, err)
 		}
@@ -717,7 +718,7 @@ func TestMaterialQuarantinePruningEnforcesCountAndByteCaps(t *testing.T) {
 	f.writeCopy(t, bigKey)
 	f.writeConsumer(t, "huge.tar", bigBad)
 	f.settle(t, "huge.tar")
-	res, err := c.completeMaterials(t.Context(), env)
+	res, err := c.CompleteMaterials(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -751,7 +752,7 @@ func TestMaterialCompletionLoggedEmitsCodedQuarantineWarning(t *testing.T) {
 		store: f.st,
 		log:   slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelInfo})),
 	}
-	a.materialCompletion.now = f.now
+	a.materials.Completion.SetNow(f.now)
 	a.completeMaterialsLogged(t.Context(), nil, completionSelf)
 
 	logged := out.String()
@@ -771,7 +772,7 @@ func TestMaterialCompletionLoggedEmitsCodedQuarantineWarning(t *testing.T) {
 		t.Fatalf("consumer after completeMaterialsLogged = %q, %v; want valid bytes", got, err)
 	}
 	// Ensure no leftover missing gaps remain.
-	snap := a.currentMaterialCompletion().gaps.Snapshot(time.Now())
+	snap := a.currentMaterialCompletion().Gaps().Snapshot(time.Now())
 	if len(snap.Missing) != 0 {
 		t.Fatalf("gaps after repair = %+v, want empty", snap.Missing)
 	}

@@ -125,6 +125,9 @@ func (p *Previews) CatalogPage(ctx context.Context, q dto.CommunityCatalogQuery,
 			continue
 		}
 		engines[strings.ToLower(plan.Engine)] = struct{}{}
+		if q.ModelKey != "" && q.ModelKey != plan.ModelKey {
+			continue
+		}
 		if q.Source != "" && q.Source != plan.Source || q.Engine != "" && !strings.EqualFold(q.Engine, plan.Engine) {
 			continue
 		}

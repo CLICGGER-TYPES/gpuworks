@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	ic "gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 )
@@ -47,9 +49,6 @@ type previewFile struct {
 // as the channel signer from an already validated single-spec catalog.
 // Only the platform can attest to the identity of a community publisher.
 func Reconstruct(doc ic.FlatCatalog, tree fs.FS, declared Manifest) (Manifest, []Exposure, string, error) {
-	if err := preserveDeclaredSizes(doc, tree); err != nil {
-		return Manifest{}, nil, "", err
-	}
 	req := Request{Model: declared.ModelKey, Spec: declared.SpecName, Hub: declared.HubID,
 		ReleaseID: declared.ReleaseID, Version: declared.Version}
 	m, err := project(req, doc, tree)
@@ -88,7 +87,14 @@ func project(req Request, doc ic.FlatCatalog, tree fs.FS) (Manifest, error) {
 			return m, errors.New("cross-model dependency")
 		}
 	}
-	flat, err := ic.MarshalYAML(doc)
+	if err := ic.ValidateFlatCatalog(&doc); err != nil {
+		return m, err
+	}
+	wire, err := declaredModel(*model, tree)
+	if err != nil {
+		return m, err
+	}
+	flat, err := yaml.Marshal(ic.FlatCatalog{Models: []ic.InferenceModel{wire}})
 	if err != nil {
 		return m, err
 	}
@@ -125,6 +131,12 @@ func project(req Request, doc ic.FlatCatalog, tree fs.FS) (Manifest, error) {
 			data, err := fs.ReadFile(pkg, name)
 			if err != nil {
 				return err
+			}
+			if name == "models/"+req.Model+"/model.yaml" {
+				data, err = yaml.Marshal(wire)
+				if err != nil {
+					return err
+				}
 			}
 			m.Files = append(m.Files, File{name, int64(len(data)), hash(data)})
 			return nil

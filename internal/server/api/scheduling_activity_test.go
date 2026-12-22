@@ -21,7 +21,7 @@ import (
 type replayActivity struct{ st *store.Store }
 
 func (r replayActivity) service() *schedactivity.Service {
-	svc := &schedactivity.Service{Tracker: schedactivity.NewTracker(), Store: r.st, Now: time.Now}
+	svc := &schedactivity.Service{Tracker: schedactivity.NewTracker(), Store: r.st.SchedActivityRepo(), Now: time.Now}
 	if _, _, err := svc.Replay(time.Now()); err != nil {
 		panic(err)
 	}

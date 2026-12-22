@@ -5601,6 +5601,71 @@ specs:
         atlas_time_to_first_token_seconds: ttft_seconds
         atlas_prefix_cache_hit_rate: kv_hit_rate_instant
         atlas_prefix_cache_hit_tokens_total: prompt_tokens_cache_hit_total
+# Radeon PRO W7900 / W7900D (RDNA3 gfx1100, 48 GB, one card), measured 2026-12-21 on a
+# W7900D through GPUWorks. 20.5 GB of the 42.6 GiB checkpoint is the FP8 n-gram (PLE)
+# lookup table, which the vLLM Qwen4-Exp loader pins in host memory (about 19 GiB; keep
+# about 25 GiB of host memory free) so only about 22 GB of weights sit on the card
+# (23.5 GiB measured). Sizing by disk bytes would wrongly report "never fits", so
+# placement declares the measured per-card peak. MoE runs on the Triton WNA16 backend.
+# Tuning: the fast tokenizer in tokenizer-compat cuts short-prompt TTFT from 2.3 s to
+# 0.7 s; MTP with one draft token raises single-stream decode from 61.6 to 75.2 tok/s on
+# real text (random 2048/512: 169 -> 196 output tok/s at C=16); transparent huge pages
+# for the n-gram table; --max-num-batched-tokens 8192 cuts C=16 TTFT P50 from 2.28 to
+# 1.56 s; 12 OpenMP threads (the container default is 4). Final sweep: 60.5 output tok/s
+# at C=1 (TPOT P50 15.0 ms), 196 tok/s at C=16.
+- name: int4-vllm-amd-gfx1100-w7900
+  display_name_zh_cn: W7900 系列 · INT4 W4A16 · N-gram 表放内存 · 32K
+  display_name_en: W7900 series · INT4 W4A16 · n-gram table in host RAM · 32K
+  scenario: balanced
+  engine: vllm
+  image: quay.io/gpuworks/gpuworks-runner:rocm10.0-vllm0.33.0-r2
+  weights:
+    quantization: int4
+    sources:
+    - huggingface:
+        repo_id: Brian6145/Qwen4-35B-A3B-AWQ-INT4
+        revision: 0263a46e68b020fc4b6f2ebe6699a3ff3c9571e0
+  weight_bytes: 45786457907
+  gpus:
+    vendor: amd
+    arch_id: gfx1100
+  env:
+    OMP_NUM_THREADS: '12'
+  args:
+  - --trust-remote-code
+  - --tokenizer
+  - ${GPUWORKS_MODEL_PATH}/tokenizer-compat
+  - --chat-template
+  - ${GPUWORKS_MODEL_PATH}/tokenizer-compat/chat_template.jinja
+  - --speculative-config
+  - '{"method":"mtp","num_speculative_tokens":1}'
+  - --engram-config
+  - '{"cpu_offload":true,"use_thp":true}'
+  - --max-num-batched-tokens
+  - '8192'
+  - --max-model-len
+  - '32768'
+  - --max-num-seqs
+  - '16'
+  - --enable-auto-tool-choice
+  # vLLM 0.33 has no qwen4 parsers; Qwen4's tool calls use the qwen3_coder XML format.
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.min_memory_gib < 44:
+              return reject("one gfx1100 GPU with 48 GB is required")
+          return accept(gpu_memory_mib_per_device=40960)
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: fp8-vllm-mthreads-s4000-tp2
   display_name_zh_cn: MTT S4000 · FP8 · 2 卡
   display_name_en: MTT S4000 · FP8 · 2 GPUs

@@ -20,11 +20,11 @@ func TestMaterialPeriodicCycleCanceledBeforeWorkKeepsAuthoritySeparate(t *testin
 				proofs.Add(1)
 				return true, nil
 			}, materialReproofInterval)
-			eligibility.setOnInvalidated(func(admissionCloseCause) { invalidated.Add(1) })
+			eligibility.SetOnInvalidated(func(admissionCloseCause) { invalidated.Add(1) })
 			if ready, err := eligibility.Reprove(t.Context()); !ready || err != nil {
 				t.Fatal(ready, err)
 			}
-			deadline, epoch := eligibility.deadline, eligibility.epoch
+			deadline, epoch := eligibility.Deadline(), eligibility.Epoch()
 			a := &App{memberState: memberState{materialEligibility: eligibility}}
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
@@ -34,8 +34,8 @@ func TestMaterialPeriodicCycleCanceledBeforeWorkKeepsAuthoritySeparate(t *testin
 			}
 			// No Store or enrollment exists: cancellation must return before
 			// either the installed checker or the original repair can touch I/O.
-			err := a.replicateMaterialCycle(ctx, nil, 1, "self", store.ClusterIdentity{}, store.ClusterMembershipGrant{}, digest, mode != "new-members", mode == "force", materialVeto{})
-			if !errors.Is(err, context.Canceled) || proofs.Load() != 1 || invalidated.Load() != 0 || !eligibility.Eligible() || eligibility.deadline != deadline || eligibility.epoch != epoch {
+			err := a.replicateMaterialCycle(ctx, nil, 1, "self", store.ClusterIdentityToModel(store.ClusterIdentity{}), store.ClusterMembershipGrant{}, digest, mode != "new-members", mode == "force", materialVeto{})
+			if !errors.Is(err, context.Canceled) || proofs.Load() != 1 || invalidated.Load() != 0 || !eligibility.Eligible() || eligibility.Deadline() != deadline || eligibility.Epoch() != epoch {
 				t.Fatalf("canceled planning changed authority or started work: err=%v proofs=%d invalidated=%d", err, proofs.Load(), invalidated.Load())
 			}
 		})

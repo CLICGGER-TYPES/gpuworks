@@ -13,8 +13,11 @@ import (
 //
 // Ownership: platform.
 type InferenceModel struct {
-	ID              uint   `gorm:"primaryKey"`
-	ModelID         string `gorm:"size:255;not null;uniqueIndex"`
+	ID      uint   `gorm:"primaryKey"`
+	ModelID string `gorm:"size:255;not null;uniqueIndex"`
+	// CloneModelKey keeps the original catalog key across native clones and
+	// YAML edits. Private market copies resolve it from PrivateOrigin instead.
+	CloneModelKey   string `gorm:"size:255;index" json:"-"`
 	Source          string `gorm:"size:16;not null;index"` // owner of canonical model metadata/readme
 	DisplayTitle    string `gorm:"size:255"`
 	ParameterCount  string `gorm:"size:64"`

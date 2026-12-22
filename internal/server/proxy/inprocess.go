@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
 )
 
@@ -56,7 +56,7 @@ func (p *Proxy) Identify(r *http.Request) (uxrecord.Caller, error) {
 
 // IdentifyKey is Identify that also returns the key's identity: its owner's
 // role and tenant, which the /v1 batch routes check their actions with.
-func (p *Proxy) IdentifyKey(r *http.Request) (uxrecord.Caller, store.APIKeyIdentity, error) {
+func (p *Proxy) IdentifyKey(r *http.Request) (uxrecord.Caller, plane.APIKeyIdentity, error) {
 	return p.identifyKey(r)
 }
 
@@ -69,21 +69,21 @@ func (p *Proxy) IdentifyKey(r *http.Request) (uxrecord.Caller, store.APIKeyIdent
 // the gateway, and an unreadable setting counts as closed. A key the store
 // could not check is logged here, rate-limited, since the client is only told
 // to retry.
-func (p *Proxy) identifyKey(r *http.Request) (uxrecord.Caller, store.APIKeyIdentity, error) {
+func (p *Proxy) identifyKey(r *http.Request) (uxrecord.Caller, plane.APIKeyIdentity, error) {
 	caller := uxrecord.Caller{Source: uxrecord.SourceAPI, ReceivedMS: time.Now().UnixMilli()}
 	key := auth.BearerToken(r.Header.Get("Authorization"))
 	if key == "" {
 		if !p.inferenceOpenAccess() {
-			return caller, store.APIKeyIdentity{}, store.ErrInvalidAPIKey
+			return caller, plane.APIKeyIdentity{}, plane.ErrInvalidAPIKey
 		}
-		return caller, store.APIKeyIdentity{}, nil
+		return caller, plane.APIKeyIdentity{}, nil
 	}
 	identity, err := p.store.ResolveAPIKey(key)
 	if err != nil {
-		if !errors.Is(err, store.ErrInvalidAPIKey) {
+		if !errors.Is(err, plane.ErrInvalidAPIKey) {
 			p.keyCheckLog.failed(p.log, r, err)
 		}
-		return caller, store.APIKeyIdentity{}, err
+		return caller, plane.APIKeyIdentity{}, err
 	}
 	caller.APIKeyID, caller.UserID, caller.TenantID = identity.KeyID, identity.UserID, identity.TenantID
 	return caller, identity, nil

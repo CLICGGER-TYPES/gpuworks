@@ -108,6 +108,8 @@
     "cloneSuccess": "模板已克隆",
     "cloneFailed": "克隆模板失败：{{detail}}"
   },
+  "startupRank": "{{node}} · Rank {{rank}}",
+  "startupUnit": "副本 {{unit}}",
   "warning": {
     "VLLM_OMNI_MISSING": "启动命令使用了 --omni，所选镜像 {{image}} 缺少 vLLM-Omni 扩展，预计启动失败。建议选择支持 Omni 的镜像。",
     "VLLM_OMNI_UNVERIFIED": "启动命令使用了 --omni，GPUWorks 暂时无法确认镜像 {{image}} 是否包含 vLLM-Omni 扩展。请核实镜像内容。",
@@ -142,6 +144,7 @@
     "PLANNING_ENGINE_UNAVAILABLE": "推理引擎 {{engine}} 的配置不可用：{{detail}}；请重新选择引擎。",
     "PLANNING_GPU_ARCH_CAUTION": "GPU 架构注意事项：{{detail}}；请核对所选精度与镜像版本。",
     "PLANNING_MODEL_WEIGHT_UNKNOWN": "模型权重大小未知，当前显存估算不完整；请刷新模型元数据后重试。",
+    "PLANNING_MANUAL_GPU_STARTUP": "预计每卡启动需要 {{required_gib}} GiB，超过 {{available_gib}} GiB 的预算。可按手动选卡继续部署，引擎可能因显存不足而启动失败。",
     "PLANNING_KV_BELOW_CONTEXT": "预计 KV 缓存可容纳 {{kv_tokens}} 个 token，少于最大上下文 {{max_model_len}}。实际容量受注意力结构和推理引擎实现影响，估算可能不准确。可以降低最大上下文，也可以按当前配置继续部署；引擎可能启动失败。",
     "PLANNING_GPUS_CROSS_CPU": "所选的 GPU {{pairs}} 之间跨 CPU（SYS），多卡并行会明显变慢。请指定同一 NUMA 节点上的卡，或换一台卡都在同一颗 CPU 下的节点。",
     "IMAGE_PARTITION_PROFILE_UNBUILT": "镜像 CANN {{framework_version}} × {{arch}} 不在内嵌 dGPU 资产的已构建组合内；探针验证的是节点执行路径，镜像仍可能不兼容。",
@@ -267,6 +270,7 @@
     "tenant_disabled": "等待中：租户已停用。平台管理员启用租户后副本才会启动，运行中的不会被停止。"
   },
   "placementReason": {
+    "manualGPUSelection": "手选 {{gpus}} 张整卡 · 预计显存不足",
     "node_cordoned": "该节点已停止调度。请恢复它的调度或选择其他节点。",
     "ineligible": "该节点不满足本部署的节点要求。",
     "node_offline": "节点已离线。请让节点上线或选择其他节点。",
@@ -279,7 +283,8 @@
     "gpuCC": "CC {{value}}",
     "gpuNamePattern": "名称模式 {{value}}",
     "noReportedGPU": "未上报 GPU",
-    "hardwareDifference": "要求：{{required}}；实际：{{actual}}。没有 GPU 通过部署硬件检查。"
+    "hardwareDifference": "要求：{{required}}；实际：{{actual}}。没有 GPU 通过部署硬件检查。",
+    "candidateHardwareDifference": "没有 GPU 与候选模板规格（{{specs}}）匹配。实际：{{actual}}。"
   },
   "distributedRecommendationReason": {
     "no_layout": "没有符合已填并行度和这些节点 GPU 数量的 TP、PP 组合。"
@@ -652,11 +657,11 @@
     "contextExceeds": "按最大上下文，一次请求放不进 KV 缓存。启动固定需求每卡约 {{required}} / {{capacity}} GiB。",
     "grade": {
       "rough": "粗估",
-      "notApplicable": "不适用",
       "measured": "实测",
       "incomplete": "不完整"
     },
     "segment": {
+      "catalog": "模板显存需求",
       "weights": "权重",
       "graph": "CUDA 图捕获",
       "multimodal": "多模态编码器",
@@ -670,9 +675,11 @@
     "measured": "实测",
     "maxConcurrency": "估算最大并发：{{value}}",
     "startupMinimum": "最小启动要求：{{value}} GiB",
+    "cpuOffload": "每卡有 {{value}} GiB 权重卸载到主机内存，估算已扣除。",
+    "offloadUncounted": "有权重放在主机内存，这里仍按显存计入，估算可能偏高。",
     "actualTotal": "实际测得占用：{{value}} GiB",
     "utilization": "（利用率 {{value}}%）",
-    "confidence": "估算置信度：{{value}}",
+    "kvBasis": "KV 容量依据：{{value}}",
     "partitionCapacity": "dGPU 上限 {{value}} GiB",
     "kvPoolSummary": "KV pool {{value}} GiB · 预计 {{tokens}} tokens",
     "measuredKvSummary": "KV pool {{value}} GiB · 引擎启动时报告 {{tokens}} tokens",
@@ -809,6 +816,7 @@
       "previewTitle": "预览（以实际调度为准）",
       "multiAutoTitle": "自动挑选的节点",
       "autoGroupNoPreview": "目前凑不出可用的节点组，详见上方说明。",
+      "autoGroupRequiresTP": "填写 TP 后可预览节点组。",
       "systemConditions": "硬件与网络",
       "systemConditionsHelp": "只有带所选值的节点才是候选节点。同一类的多个值是「其中之一」，不同类必须同时满足。",
       "systemConditionsPlaceholder": "不限硬件与网络",
@@ -970,6 +978,7 @@
       "fromNodes": "留空的并行度将按模型和所有所选节点的可用资源推荐。",
       "tpAutomatic": "留空由显存估算与拓扑自动决定",
       "tpRequiredAuto": "自动放置需要先填写 TP：平台要知道每个节点给每个 rank 几张卡",
+      "enterTP": "填写 TP 并行度",
       "tensor": "张量并行",
       "expert": "专家并行",
       "moeOnly": "仅适用于 MoE",

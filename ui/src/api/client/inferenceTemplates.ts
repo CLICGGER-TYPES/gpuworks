@@ -45,6 +45,8 @@ export const inferenceTemplatesApi = {
     getJSON<InferenceTemplatePage>(`/api/v1/inference-templates?${listQueryString(query)}`),
   inferenceTemplateIndex: (scope?: { vendor: string; node_uuid?: string }) =>
     getJSON<InferenceTemplateIndex>(`/api/v1/inference-templates/index${scope ? `?${new URLSearchParams({ compatibility: "detected", vendor: scope.vendor, ...(scope.node_uuid ? { node_uuid: scope.node_uuid } : {}) })}` : ""}`),
+  relatedInferenceTemplates: (modelID: string, signal?: AbortSignal) =>
+    getJSON<InferenceTemplateIndex>(`/api/v1/inference-templates/index?${new URLSearchParams({ related_to: modelID })}`, signal),
   inferenceTemplateOrganizations: (query = "") =>
     getJSON<InferenceTemplateOrganizations>(
       `/api/v1/inference-templates/organizations${query}`,
@@ -114,6 +116,6 @@ export const inferenceTemplatesApi = {
   deleteInferenceTemplateSpec: (modelID: string, spec: string) =>
     sendJSON<{ deleted: boolean; model_deleted: boolean }>(
       "DELETE",
-      `/api/v1/inference-templates/spec?model_id=${encodeURIComponent(modelID)}&spec=${encodeURIComponent(spec)}`,
+      `/api/v1/inference-templates/spec?model_id=${encodeURIComponent(modelID)}&spec=${encodeURIComponent(spec)}&keep_template=true`,
     ),
 };

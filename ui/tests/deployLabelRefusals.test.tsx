@@ -93,6 +93,12 @@ test("server GPU facts retain unknown, mixed-card and non-CC predicate differenc
   } });
   assert.match(noCC, /910B/); assert.match(noCC, /310P/); assert.doesNotMatch(noCC, /CC/);
   assert.match(placementRefusalText(t, { code: "vendor_mismatch", params: { vendor: "nvidia", actual_gpus: [] } }), /no reported GPUs/);
+  const candidates = placementRefusalText(t, { code: "chip_mismatch", params: {
+    candidate_specs: ["A100-balanced", "H100-balanced"],
+    actual_gpus: [{ name: "Tesla V100", vendor: "nvidia", cc: "7.0" }],
+  } });
+  assert.match(candidates, /candidate template specs \(A100-balanced, H100-balanced\)/);
+  assert.match(candidates, /Tesla V100/);
 });
 
 test("resource planning failures show their zero without counting untried nodes as rejected", async () => {

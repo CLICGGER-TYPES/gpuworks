@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"log/slog"
 	"net"
@@ -41,16 +42,16 @@ func enrollmentMaterialHandler(bundle *enrollmentBundle, st *store.Store, public
 	return enrollmentMaterialHandlerWithReceiver(bundle, st, public, catalog, nil)
 }
 
-func enrollmentMaterialHandlerWithReceiver(bundle *enrollmentBundle, st *store.Store, public http.Handler, catalog *packages.Store, receiver *materialReceiver) http.Handler {
+func enrollmentMaterialHandlerWithReceiver(bundle *enrollmentBundle, st *store.Store, public http.Handler, catalog *packages.Store, receiver *materials.Receiver) http.Handler {
 	return enrollmentMaterialHandlerWithTrackedReceiver(bundle, st, public, catalog, receiver, nil, nil)
 }
 
 // log receives the routes' own lines; nil logs through slog.Default.
-func enrollmentMaterialHandlerWithTrackedReceiver(bundle *enrollmentBundle, st *store.Store, public http.Handler, catalog *packages.Store, receiver *materialReceiver, requests *materialRequestTracker, log *slog.Logger) http.Handler {
+func enrollmentMaterialHandlerWithTrackedReceiver(bundle *enrollmentBundle, st *store.Store, public http.Handler, catalog *packages.Store, receiver *materials.Receiver, requests *materials.RequestTracker, log *slog.Logger) http.Handler {
 	return enrollmentMaterialHandlerWithMemberRoutes(bundle, st, public, catalog, receiver, requests, clusterMembershipService(st, bundle), nil, log)
 }
 
-func enrollmentMaterialHandlerWithMemberRoutes(bundle *enrollmentBundle, st *store.Store, public http.Handler, catalog *packages.Store, receiver *materialReceiver, requests *materialRequestTracker, memberSvc *clustermembers.Service, closure func() *messages.Refusal, log *slog.Logger) http.Handler {
+func enrollmentMaterialHandlerWithMemberRoutes(bundle *enrollmentBundle, st *store.Store, public http.Handler, catalog *packages.Store, receiver *materials.Receiver, requests *materials.RequestTracker, memberSvc *clustermembers.Service, closure func() *messages.Refusal, log *slog.Logger) http.Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -74,9 +75,9 @@ func enrollmentMaterialHandlerWithMemberRoutes(bundle *enrollmentBundle, st *sto
 	registerEnrollmentCatalog(router, bundle, st, catalog)
 	if receiver != nil {
 		if requests == nil {
-			requests = newMaterialRequestTracker()
+			requests = materials.NewRequestTracker()
 		}
-		registerEnrollmentMaterialReceiver(router, bundle, st, receiver, requests)
+		materials.RegisterEnrollmentReceiver(router, bundle.materialBundle(), st.MaterialRepo(), receiver, requests)
 	}
 	registerEnrollmentTransportPolicyWithGuard(router, bundle, st, func() bool {
 		if closure == nil {
@@ -160,7 +161,7 @@ func authorizeEnrollmentMember(bundle *enrollmentBundle, st *store.Store, emptyB
 				status = http.StatusForbidden
 			} else {
 				// No bytes were read: the sender must not take this as a verdict.
-				w.Header().Set(materialRefusalHeader, materialRefusalAuthorization)
+				w.Header().Set(materials.MaterialRefusalHeader, materials.MaterialRefusalAuthorization)
 			}
 			http.Error(w, "material authorization unavailable", status)
 			return

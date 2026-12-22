@@ -296,11 +296,13 @@ test-host-env-adapters:
 test-runner-image-scripts:
 	python3 -B build/runner-images/test_prebuilt.py
 	python3 -B build/runner-images/test_tag_check.py
+	python3 -B build/runner-images/test_build_selection.py
 	python3 -B build/runner-images/test_ascend_reload_patch.py
 	python3 -B build/runner-images/test_cann_vllm_ascend_fixes.py
 	python3 -B build/runner-images/test_hggc_sglang_fixes.py
 	python3 -B build/runner-images/test_assert_requires.py
 	python3 -B build/maya-runner/test_adapter.py
+	python3 -B -m unittest discover -s build/runner-images/strata-deepseek -p 'test_*.py'
 
 .PHONY: test-inference-template-assets
 test-inference-template-assets:

@@ -175,7 +175,11 @@ func (s *Service) fetch(ctx context.Context, h Hub, path string, opts fetchOptio
 			return nil, false, errDelisted
 		}
 	}
-	if resp.StatusCode != http.StatusOK || resp.ContentLength > maxDocument {
+	limit := int64(maxDocument)
+	if path == "catalog/trust.json" {
+		limit = 8192
+	}
+	if resp.StatusCode != http.StatusOK || resp.ContentLength > limit {
 		return nil, false, ErrUnavailable
 	}
 	if strings.HasPrefix(path, "releases/") {
@@ -185,8 +189,8 @@ func (s *Service) fetch(ctx context.Context, h Hub, path string, opts fetchOptio
 			}
 		}
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxDocument+1))
-	if err != nil || len(raw) > maxDocument || len(raw) == 0 {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || int64(len(raw)) > limit || len(raw) == 0 {
 		return nil, false, ErrUnavailable
 	}
 	return raw, false, nil

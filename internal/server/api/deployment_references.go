@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -14,7 +15,7 @@ import (
 // delete's go: they ran nothing, so only those directories are left
 // (ADR 0077).
 func (a *apiHandlers) releaseDeletedDeploymentDirs(ctx context.Context, deleted []store.DeploymentReference) {
-	releaser, ok := a.d.NodeSync.(deploymentDirReleaser)
+	releaser, ok := a.d.NodeSync.(deployment.ManagedDirReleaser)
 	if !ok {
 		return
 	}
@@ -23,13 +24,6 @@ func (a *apiHandlers) releaseDeletedDeploymentDirs(ctx context.Context, deleted 
 			releaser.ReleaseDeploymentDirsContext(ctx, dep.ID)
 		}
 	}
-}
-
-// deploymentDirReleaser is the hub's release of a deleted deployment's
-// managed directories, marked on the request's write ledger before each
-// update is sent (ADR 0147 decision 3 B).
-type deploymentDirReleaser interface {
-	ReleaseDeploymentDirsContext(ctx context.Context, deploymentID uint) int
 }
 
 // singleBoolQuery reads an optional boolean query parameter given at most

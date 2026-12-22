@@ -163,6 +163,9 @@ func (p *Previews) onlineOriginal(ctx context.Context, account uint, d checkedRe
 		raw, err := files.Received(d.previous.ReceivedFileSHA)
 		return raw, "", err
 	}
+	if p.catalog.bundle != nil {
+		return p.catalog.bundle.artifact(d.ReleaseID, d.Format), "", nil
+	}
 	raw, receipt, err := p.catalog.acquire(ctx, d, accepted, expires, importing && p.receipts && d.previous == nil)
 	if err != nil {
 		return nil, "", err

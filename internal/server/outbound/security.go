@@ -29,6 +29,7 @@ var ErrTargetNeedsAllow = fmt.Errorf("%w: private host is not allowed", ErrTarge
 // policy applies only to user-configurable HTTP sources, never node RPC/SSH.
 // Exceptions are administrator configuration, not fields accepted by the API.
 type policy struct {
+	privateOnly bool
 	allowed     []string
 	readAllowed func() []string
 	lookup      func(context.Context, string, string) ([]netip.Addr, error)
@@ -70,7 +71,7 @@ func (p policy) addresses(ctx context.Context, host string) ([]netip.Addr, error
 	// answers must not allow a public first address to hide a private fallback.
 	for _, address := range addresses {
 		address = address.Unmap()
-		if addressUnallowable(address) {
+		if addressUnallowable(address) || p.privateOnly && !address.IsPrivate() && !address.IsLoopback() {
 			return nil, ErrTargetDenied
 		}
 	}
@@ -153,6 +154,17 @@ type SafeTransport struct {
 	transportOrder []string
 	// proxyNames remembers the HTTP proxies that refuse CONNECT to an IP.
 	proxyNames hostnameProxies
+}
+
+// PrivateOnly returns a direct transport for isolated repositories. Every
+// answer is checked at dial time, including after DNS changes. A machine's
+// public proxy must never resolve the repository on the controller's behalf.
+func (t *SafeTransport) PrivateOnly() *SafeTransport {
+	tr := t.Transport.Clone()
+	tr.Proxy = nil
+	p := t.policy
+	p.privateOnly = true
+	return &SafeTransport{Transport: tr, policy: p}
 }
 
 // requestFailure preserves retry/cancellation classification without exposing

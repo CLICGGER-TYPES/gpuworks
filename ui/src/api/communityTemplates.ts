@@ -26,6 +26,7 @@ export interface CommunityPlan extends CommunityRelease {
 // Online read contract. Neither catalog rows nor a read-only detail carry
 // authority to import. Only the separate review can mint a preview ticket.
 export interface CommunityCatalogQuery {
+  model_key?: string;
   hub?: string;
   q?: string;
   source?: CommunityPlan["source"];

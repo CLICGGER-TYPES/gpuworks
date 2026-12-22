@@ -155,14 +155,14 @@ func (a *App) configuredMarketplace(st *store.Store, files *packages.Store, gene
 	cfg := marketplace.OfflineConfig{Directory: filepath.Join(a.cfg.DataDir, "marketplace"), ReadOnly: generation,
 		Imports: marketplace.NewLocalImports(st, files, a.log)}
 	transport := outbound.TransportWithPrivateHosts(func() (proto.NetworkConfig, error) { return planning.ControlPlaneNetwork(st) }, readPrivateHosts)
-	previews, err := marketplace.OpenConfigured(context.Background(), st, deployment.CommunityInventory{Store: st}, cfg, transport)
+	previews, err := marketplace.OpenRepository(context.Background(), st, deployment.CommunityInventory{Store: st}, cfg, transport)
 	if err != nil {
 		a.log.Warn("marketplace configuration unavailable", "err", err)
 	}
 	if previews == nil {
 		return nil
 	}
-	if previews.OnlineEnabled() {
+	if !generation {
 		a.syncMarketplace = previews.RunCatalogSync
 	}
 	return previews

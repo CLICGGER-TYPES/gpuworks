@@ -134,7 +134,7 @@ func pageMaterialByIDAndUpdated[T any](
 	keyOf func(T) (uint, string),
 ) ([]T, MaterialTableWatermark, error) {
 	nextWM := wm
-	if wm.zero() {
+	if wm.Zero() {
 		var out []T
 		var afterID uint
 		q := "SELECT " + selectCols + ", COALESCE(CAST(updated_at AS TEXT), '') AS updated_text FROM " + table +
@@ -149,7 +149,7 @@ func pageMaterialByIDAndUpdated[T any](
 			}
 			for _, row := range page {
 				id, updated := keyOf(row)
-				nextWM.observe(id, updated)
+				nextWM.Observe(id, updated)
 				afterID = id
 			}
 			out = append(out, page...)
@@ -166,7 +166,7 @@ func pageMaterialByIDAndUpdated[T any](
 	var order []uint
 	record := func(row T) (uint, string) {
 		id, updated := keyOf(row)
-		nextWM.observe(id, updated)
+		nextWM.Observe(id, updated)
 		if _, exists := byID[id]; !exists {
 			order = append(order, id)
 		}

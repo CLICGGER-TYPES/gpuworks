@@ -1,5 +1,4 @@
 import { useSessionUser } from "../components/sessionUser";
-import { OptionSelect } from "../ui-kit/OptionSelect";
 import { LocalRecordBar } from "./inferenceTemplates/LocalRecordBar";
 import { TemplateDetail, MoreActions, Preparation, Properties, useTemplateServices, type DetailSection } from "./inferenceTemplates/TemplateDetail";
 import { CatalogRuntime, CatalogFiles } from "./inferenceTemplates/CatalogPanels";
@@ -23,7 +22,6 @@ import { useTranslation } from "react-i18next";
 import { api, type InferenceSpec, type InferenceTemplate, type InferenceTemplateDetail, type InferenceTemplateIssue } from "../api";
 import { APIError, apiErrorText } from "../apiError";
 import { Badge } from "../components/ui/badge";
-import { ConfirmPopover } from "../ui-kit/ConfirmPopover";
 import { Button } from "../components/ui/button";
 import { DropdownContent, DropdownMenu, DropdownTrigger } from "../components/ui/dropdown";
 import { MenuItem } from "../components/ui/menu-item";
@@ -35,9 +33,8 @@ import TemplateWarnings from "../components/TemplateWarnings";
 import VendorLogo from "../components/VendorLogo";
 import { useVendorDictionary } from "../hooks/useVendorDictionary";
 import { compareVendors } from "../vendors";
-import { vendorName } from "../vendorName";
 import { predicateLabel, editErrorOf, specChoiceLabel, specDisplayName, yamlModelID } from "./inferenceTemplateFlat.ts";
-import { engineDisplayName, engineOptionLabel } from "../engineLabels";
+import { engineDisplayName } from "../engineLabels";
 import { inputModalityLabelKey, inputModalitiesOf, operationLabelKey, operationTypesOf } from "../modelInference";
 
 // CodeMirror needs requestAnimationFrame; environments without it (test
@@ -93,10 +90,8 @@ function CatalogDetail() {
   const [hasCopies, setHasCopies] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [choice, select] = useState("");
   const source = new URLSearchParams(fromList ?? "").get("view");
   const mine = source === "mine" || (source !== "builtin" && model?.source === "user");
-  const services = useTemplateServices(mine ? model?.id ?? 0 : 0, model?.specs.filter(item => item.source === "user") ?? []);
   const [editRequested, setEditing] = useState(search.get("edit") === "1");
   const canEdit = model?.specs.some(spec => spec.source === "user") ?? false;
   const editing = editRequested && modelFor === modelID && (canEdit || (!hasCopies && model?.source === "user"));
@@ -164,12 +159,19 @@ function CatalogDetail() {
       a.engine.localeCompare(b.engine) || compareVendors(a.gpus.vendor, b.gpus.vendor, order));
   }, [model, vendorOrder, mine]);
 
+  const requestedSpec = search.get("spec");
+  const requestedSource = search.get("spec_source");
+  const explicit = requestedSpec != null || requestedSource != null;
+  const spec = explicit ? specs.find(item => item.source === requestedSource && item.name === requestedSpec) : specs[0];
+  const editable = spec?.source === "user";
+  const services = useTemplateServices(editable ? model?.id ?? 0 : 0, editable ? [spec] : []);
+
   const clone = async (spec?: InferenceSpec) => {
     if (!model) return;
     try {
       const copy = await api.cloneInferenceTemplate(model.model_id, undefined, undefined, spec);
       const next = new URLSearchParams({ edit: "1" });
-      if (search.get("from")) next.set("from", search.get("from")!);
+      next.set("from", source === "mine" && fromList ? fromList : "view=mine");
       navigate(`/inference-templates/${copy.model_id}?${next}`);
     }
     catch (reason) { message.error(t("detail.cloneFailed", { detail: (reason as Error).message })); }
@@ -230,7 +232,8 @@ function CatalogDetail() {
   const resetEditor = () => { setYAML(savedYAML); setEditError(undefined); };
   const confirmTemplateDeletion = (target: InferenceTemplate) => confirm({
     title: t("editor.deleteTemplate"),
-    content: <p className="m-0 text-fg-muted">{t("editor.deleteTemplateBody", { name: target.model_id })}</p>,
+    content: <p className="m-0 text-fg-muted">{t(target.specs.length > 1 ? "editor.deleteTemplateAll" : "editor.deleteTemplateBody",
+      { name: target.display_title || target.model_id, count: target.specs.length })}</p>,
     okText: t("editor.deleteTemplate"),
     cancelText: t("flat.cancel"),
     okButtonProps: { danger: true },
@@ -244,55 +247,63 @@ function CatalogDetail() {
       navigate(listURL);
     },
   });
-  const deleteSpec = async (spec: InferenceSpec) => {
-    if (!model) return;
-    try {
-      const result = await api.deleteInferenceTemplateSpec(model.model_id, spec.name);
-      message.success(t(result.model_deleted ? "editor.modelDeleted" : "editor.specDeleted", { name: result.model_deleted ? model.model_id : spec.name }));
-      if (result.model_deleted) {
-        navigate(listURL);
-        return;
+  const confirmPlanDeletion = (target: InferenceTemplate, item: InferenceSpec) => confirm({
+    title: t("editor.deleteSpec"),
+    content: t("editor.deleteSpecBody", { name: specDisplayName(item, i18n.language) }),
+    okText: t("editor.deleteSpec"),
+    cancelText: t("flat.cancel"),
+    okButtonProps: { danger: true },
+    onOk: async () => {
+      try {
+        const result = await api.deleteInferenceTemplateSpec(target.model_id, item.name);
+        message.success(t(result.model_deleted ? "editor.templateDeleted" : "editor.specDeleted",
+          { name: result.model_deleted ? target.model_id : specDisplayName(item, i18n.language) }));
+        if (result.model_deleted || !target.specs.some(other => other.source === "user" && other.name !== item.name)) {
+          navigate(listURL);
+          return;
+        }
+        const next = new URLSearchParams(search);
+        next.delete("spec");
+        next.delete("spec_source");
+        setSearch(next, { replace: true, state });
+        await load();
+      } catch (reason) {
+        throw new Error(apiErrorText(tCommon, reason));
       }
-      await load();
-    } catch (reason) { message.error((reason as Error).message); }
-  };
+    },
+  });
 
   if (loading) return <div className="template-detail-loading" role="status" aria-label={t("page.loading")}><Loading size={32} className="motion-safe:animate-spin text-fg-brand" /></div>;
   if (error) return <Notice tone="danger" role="alert" title={t("detail.loadFailed", { detail: error })} action={<Button variant="secondary" onClick={() => void load()}>{t("flat.retry")}</Button>} />;
   if (!model) return <Result title={t("detail.notFound")} actions={<Button variant="secondary" onClick={() => navigate(listURL)}>{t("detail.back")}</Button>} />;
 
-  const operations = operationTypesOf(model.specs.flatMap((spec) => spec.api?.operations ?? []));
+  if (!spec && explicit) {
+    return <Result title={t("related.missing")} actions={<Button variant="secondary" onClick={() => navigate(listURL)}>{t("detail.back")}</Button>} />;
+  }
+  const operations = operationTypesOf(spec?.api?.operations ?? []);
   const modalities = inputModalitiesOf(model.input_modalities);
   const key = (item: InferenceSpec) => item.source + ":" + item.name;
-  const spec = specs.find(item => key(item) === choice) ?? specs[0];
-  const editable = spec?.source === "user";
   const readme = (i18n.language.startsWith("zh") ? model.readme_zh_cn_content : model.readme_en_content)
     || model.readme_en_content || model.readme_zh_cn_content;
   const sections: DetailSection[] = [];
   if (spec) {
-    sections.push({ key: "runtime", title: t("detail.configuration"), body: <>
-      <CatalogRuntime key={key(spec)} id={model.id} spec={spec} />
-      {spec.source === "user" && <ConfirmPopover destructive
-        trigger={<Button variant="tertiary" iconOnly className="text-fg-danger [&_[data-slot=button-background]]:border-danger-border"
-          aria-label={t("editor.deleteSpec", { name: spec.name })} title={t("editor.deleteSpec", { name: spec.name })}><ConsoleIcon.delete aria-hidden /></Button>}
-        title={t("editor.deleteSpecTitle")} confirmText={t("editor.deleteSpecOk")} cancelText={t("flat.cancel")} onConfirm={() => deleteSpec(spec)}>
-        {t("editor.deleteSpecBody", { name: spec.name })}
-      </ConfirmPopover>}
-    </> }, { key: "files", title: t("record.files"), body: <CatalogFiles key={key(spec)} model={model} spec={spec} /> },
+    sections.push({ key: "runtime", title: t("detail.configuration"), body: <CatalogRuntime key={key(spec)} id={model.id} spec={spec} /> },
+    { key: "files", title: t("record.files"), body: <CatalogFiles key={key(spec)} model={model} spec={spec} /> },
     { key: "api", title: t("record.api"), body: <div key={key(spec)} className="grid min-w-0 gap-4">
       <SpecUsage spec={spec} templateID={model.id} />
       <SpecMonitoring spec={spec} />
     </div> });
   }
-  if (mine) sections.push(services);
+  if (editable) sections.push(services);
   return <div className="template-record-page">
     <LocalRecordBar query={fromList ?? ""} model={modelID} source={mine ? "mine" : "builtin"} busy={editing || saving} />
     <TemplateWarnings warnings={saveWarnings} onClose={() => setSaveWarnings([])} />
-    <TemplateDetail modelID={model.model_id} title={model.display_title || model.model_id}
-      description={<>{model.model_id}<CopyButton size="xs" className="-my-1 ml-1 align-middle text-fg-brand" text={model.model_id} label={t("runtime.copy", { field: t("detail.modelID") })} /></>}
+    <TemplateDetail modelID={model.model_id} selection={{ model, spec }} title={model.display_title || model.model_id}
+      description={<>{model.model_id}<CopyButton size="xs" className="-my-1 ml-1 align-middle text-fg-brand" text={model.model_id} label={t("runtime.copy", { field: t("detail.modelID") })} />
+        {spec && specs.length > 1 && <span className="ml-2">{specDisplayName(spec, i18n.language)} · {engineDisplayName(spec.engine)}</span>}</>}
       status={spec && <Badge size="sm" color={editable ? "purple" : "blue"}>{t(editable ? "flow.editable" : "record.builtin")}</Badge>}
       actions={<>
-        <CatalogActions compact={mine && !!(model.can_export || model.can_delete || specs.length)}>
+        <CatalogActions compact={(mine || editable) && !!(model.can_export || model.can_delete || specs.length)}>
           {model.can_export && <TemplateExportButton model={model} />}
           {model.specs.length > 0 && (model.export_single_only ? <DropdownMenu>
             <DropdownTrigger render={<Button variant="secondary" leadingIcon={ConsoleIcon.copy} trailingIcon={ConsoleIcon.chevronDown}>{t("detail.clone")}</Button>} />
@@ -301,29 +312,21 @@ function CatalogDetail() {
                 label={specChoiceLabel(item, t)}
                 onSelect={() => void clone(item)} />)}
             </DropdownContent>
-          </DropdownMenu> : <Button variant="secondary" leadingIcon={ConsoleIcon.copy} onClick={() => void clone()}>{t("detail.clone")}</Button>)}
+          </DropdownMenu> : <Button variant="secondary" leadingIcon={ConsoleIcon.copy} onClick={() => void clone(spec)}>{t("detail.clone")}</Button>)}
+          {editable && model.can_delete_spec && <Button variant="tertiary" className="text-fg-danger" leadingIcon={ConsoleIcon.delete}
+            onClick={() => confirmPlanDeletion(model, spec)}>{t("editor.deleteSpec")}</Button>}
           {model.can_delete && (
             <Button variant="tertiary" className="text-fg-danger" leadingIcon={ConsoleIcon.delete} onClick={() => confirmTemplateDeletion(model)}>
               {t("editor.deleteTemplate")}
             </Button>
           )}
         </CatalogActions>
-        {canEdit && <Button variant="secondary" leadingIcon={ConsoleIcon.edit} onClick={() => setEditing(true)}>{t("flat.edit")}</Button>}
+        {editable && <Button variant="secondary" leadingIcon={ConsoleIcon.edit} onClick={() => setEditing(true)}>{t("flat.edit")}</Button>}
         {spec && <Button variant="primary" leadingIcon={ConsoleIcon.deployments}
           onClick={() => navigate(`/deploy?template=${model.id}&spec_source=${encodeURIComponent(spec.source)}&spec=${encodeURIComponent(spec.name)}`)}>{t("detail.deploy")}</Button>}
       </>}
-      selector={specs.length > 1 && <div className="mb-3 flex min-w-0 items-center gap-3">
-        <span className="shrink-0 text-body text-fg-muted">{t("record.spec")}</span>
-        <div className="min-w-0 w-full max-w-xl">
-          <OptionSelect aria-label={t("record.spec")} value={key(spec)} onChange={select} options={specs.map(item => ({
-            value: key(item), label: t("record.specLabel", { engine: engineOptionLabel(item.engine), vendor: vendorName(item.gpus.vendor, t),
-              name: specDisplayName(item, i18n.language) }) + " · " + specChoiceLabel(item, t),
-          }))} />
-        </div>
-      </div>}
       properties={<Properties basic={[
         [t("detail.source"), t(editable ? "flat.userSource" : spec ? "flat.builtInSource" : "market.readOnly")],
-        [t("flat.specCount"), specs.length],
         [t("detail.operations"), operations.length ? operations.map(value => t(operationLabelKey[value])).join(" / ") : "—"],
         [t("detail.inputModalities"), modalities.length ? modalities.map(value => t(inputModalityLabelKey[value])).join(" / ") : "—"],
         [t("flat.context"), model.context_length?.toLocaleString(i18n.language) || "—"],

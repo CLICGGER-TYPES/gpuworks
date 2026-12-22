@@ -25,7 +25,8 @@ export function LocalRelease({ copy, setSaving, onRemove, record, spec }: {
   const { data, loading, error, refetch } = usePolling(() => api.community.original(copy.copy_id), 0);
   const current = data?.items.find(c => samePlan(c, copy) && c.copy_id === copy.copy_id && c.revision === copy.revision);
   const services = useTemplateServices(record ? copy.template_id : 0, [{ source: "community", name: copy.local_spec_name }]);
-  const online = useSessionUser()?.template_market_online;
+  const session = useSessionUser();
+  const online = session?.template_market_online || session?.template_market_local;
   const [publication, setPublication] = useState<CommunityResolvedDetail>();
   useEffect(() => {
     if (!record || !online || !current || current.revoked || error) return;

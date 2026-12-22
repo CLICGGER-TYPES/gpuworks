@@ -4,6 +4,7 @@
 Build UI first, then run make test-ui-template-catalog-layout. Fixture counts
 and hardware names are synthetic stress data, not product support claims.
 """
+import re
 import os
 from itertools import product
 from pathlib import Path
@@ -36,13 +37,14 @@ const chips = vendors.flatMap(vendor => Array.from({length:8}, (_,i) => ({vendor
 // Include organizations with no shipped artwork to exercise initials on both themes.
 const models = ['black-forest-labs', 'thinkingmachines', 'deepseek-ai', 'fixture-org-a', 'fixture-org-b', 'fixture-org-c'].flatMap(org => Array.from({length:12}, (_,i) => ({
  id:`${org}-${i}`, model_id:`${org}/MOCK-long-model-name-${i}`, source:'upstream',
- specs:vendors.map((vendor,j)=>({id:j,name:`MOCK-spec-${j}`,engine:'vllm',quantization:'fp8',
+ specs:vendors.map((vendor,j)=>({id:j,source:'upstream',name:`MOCK-spec-${j}`,engine:'vllm',quantization:'fp8',
  gpus:{vendor,name:`MOCK-${vendor}-0`},weight_sources:[{provider:'huggingface',repo_id:`${org}/MOCK-weights-${i}`}],
  api:{operations:[{type:'openai.chat'}]}}))
 })));
 api.inferenceTemplates = async () => ({items:models,total:models.length,page:1,page_size:200});
 api.detectedInferenceTemplateChips = async () => ({items:chips});
 api.inferenceTemplateChips = async () => ({items:chips});
+api.relatedInferenceTemplates = async id => ({model_key:id,items:[]});
 api.inferenceTemplate = async id => {
   const model = models.find(item => item.model_id === id);
   const kunlun = model.specs.find(spec => spec.gpus.vendor === 'kunlunxin');
@@ -305,10 +307,9 @@ class TemplateCatalogLayout(unittest.TestCase):
             with self.subTest(dark=dark):
                 page = self.render_page(1280, dark=dark)
                 page.locator('[data-slot="table-body"] a[href^="/inference-templates/"]').first.click()
-                picker = page.get_by_label('Selected spec', exact=True)
-                picker.click()
-                page.get_by_role('option').filter(has_text='MOCK-second-profile').click()
-                expect(picker).to_contain_text('MOCK-second-profile')
+                page.get_by_role('tab', name=re.compile('More Plans')).click()
+                page.get_by_role('link', name=re.compile('MOCK-second-profile')).click()
+                expect(page.get_by_role('tab', name='Overview')).to_have_attribute('aria-selected', 'true')
                 info = page.locator('[data-slot="detail-list"]')
                 self.assert_kunlun_mark(info.locator('.vendor-mark'), dark)
                 expect(info.get_by_text('MOCK-second-profile', exact=True).first).to_be_visible()

@@ -41,12 +41,13 @@ func TestGenerationHealthFollowsTheClosedMembersCurrentDigestCache(t *testing.T)
 		}
 		// R is an hour: after its first round (the prefetch) the
 		// refresher sleeps, so only the fake clock ages the entries.
-		r.digests, err = materialdigest.New(dataDir, materialdigest.Options{Window: 15 * time.Second, Renewal: time.Hour, Now: clock.Now})
+		cache, err := materialdigest.New(dataDir, materialdigest.Options{Window: 15 * time.Second, Renewal: time.Hour, Now: clock.Now})
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(r.digests.Close)
-		r.digests.Admit(r.digests.BeginAdmission(), admitted)
+		r.SetDigests(cache)
+		t.Cleanup(r.Digests().Close)
+		r.Digests().Admit(r.Digests().BeginAdmission(), admitted)
 		return r
 	}
 	// The first service's cache keeps up (nothing admitted); the second's
@@ -75,13 +76,13 @@ func TestGenerationHealthFollowsTheClosedMembersCurrentDigestCache(t *testing.T)
 	// assemble's owner branch: the generation's enrollment serves the
 	// closed member's receiver.
 	generation.takeMaterialReceiver(staged, closed.enrollment.materialReceiver)
-	if staged.materialDigests.Load() != nil || staged.materialHolders.Load() != nil {
+	if staged.materials.Digests.Load() != nil || staged.materials.Holders.Load() != nil {
 		t.Fatal("the generation keeps a material service pointer of its own")
 	}
-	if staged.currentMaterialHolders() != first.holders {
+	if staged.currentMaterialHolders() != first.Holders() {
 		t.Fatal("the generation does not read the closed member's holder state")
 	}
-	if staged.currentMaterialDigests() != first.digests || staged.materialDigestsAnswer() != nil {
+	if staged.currentMaterialDigests() != first.Digests() || staged.materialDigestsAnswer() != nil {
 		t.Fatalf("before the replacement the generation answers %+v", staged.materialDigestsAnswer())
 	}
 
@@ -90,7 +91,7 @@ func TestGenerationHealthFollowsTheClosedMembersCurrentDigestCache(t *testing.T)
 	if err := closed.replaceClosedEnrollment(t.Context(), prepared); err != nil {
 		t.Fatal(err)
 	}
-	if closed.materialHolders.Load() != second.holders || closed.materialDigests.Load() != second.digests {
+	if closed.materials.Holders.Load() != second.Holders() || closed.materials.Digests.Load() != second.Digests() {
 		t.Fatal("the replacement left the closed member's holder state and digest cache on different services")
 	}
 	// A majority write on the generation holds its copy in the service the
@@ -98,32 +99,32 @@ func TestGenerationHealthFollowsTheClosedMembersCurrentDigestCache(t *testing.T)
 	before := time.Now().Add(-time.Second)
 	const held = "1111111111111111111111111111111111111111111111111111111111111111"
 	staged.holdOwnMaterialCopy(held)
-	if !second.holders.heldSince(held, before) || first.holders.heldSince(held, before) {
+	if !second.Holders().HeldSince(held, before) || first.Holders().HeldSince(held, before) {
 		t.Fatal("the generation's write held its copy in the stopped service")
 	}
-	if !first.digests.Closed() {
+	if !first.Digests().Closed() {
 		t.Fatal("the replaced service's cache is still open")
 	}
 	deadline := time.Now().Add(10 * time.Second)
-	for second.digests.Stats().Entries != 1 && time.Now().Before(deadline) {
+	for second.Digests().Stats().Entries != 1 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if second.digests.Stats().Entries != 1 {
+	if second.Digests().Stats().Entries != 1 {
 		t.Fatal("the new service's refresher did not prefetch master.key")
 	}
 	clock.Advance(40 * time.Second) // past 2.5W, short of 3W: behind
-	if staged.currentMaterialDigests() != second.digests {
+	if staged.currentMaterialDigests() != second.Digests() {
 		t.Fatal("the generation still reads the stopped cache")
 	}
 	answer := staged.materialDigestsAnswer()
-	want := materialDigestHealthCode(second.digests.Health())
+	want := materialDigestHealthCode(second.Digests().Health())
 	if want == "" || answer == nil || answer.Code != want {
 		t.Fatalf("the generation's health answer %+v, want %q from the closed member's new cache", answer, want)
 	}
 	if closedAnswer := closed.materialDigestsAnswer(); closedAnswer == nil || closedAnswer.Code != want {
 		t.Fatalf("the closed member's own answer %+v", closedAnswer)
 	}
-	if closed.materialDigests.Load() != second.digests {
+	if closed.materials.Digests.Load() != second.Digests() {
 		t.Fatal("the generation's reads moved the closed member's pointer")
 	}
 
@@ -132,21 +133,21 @@ func TestGenerationHealthFollowsTheClosedMembersCurrentDigestCache(t *testing.T)
 	bare := (&memberRuntime{}).generationRuntime(nil, nil, false, &proofGrace{}, newBusinessHandlerGate(), nil)
 	lonely := &App{cfg: Config{DataDir: dataDir}}
 	bare.takeMaterialReceiver(lonely, second)
-	if lonely.materialDigests.Load() != nil || lonely.materialHolders.Load() != nil || lonely.currentMaterialDigests() != nil || lonely.currentMaterialHolders() != nil || lonely.materialDigestsAnswer() != nil {
+	if lonely.materials.Digests.Load() != nil || lonely.materials.Holders.Load() != nil || lonely.currentMaterialDigests() != nil || lonely.currentMaterialHolders() != nil || lonely.materialDigestsAnswer() != nil {
 		t.Fatal("a generation lent nothing took the receiver's cache or holder state as its own")
 	}
 
 	// The belt: a cache closed while a pointer still names it (no release
 	// ran) is no cache for either App. The generation answers nothing and
 	// leaves the pointer; the closed member clears its own.
-	second.digests.Close()
+	second.Digests().Close()
 	if staged.currentMaterialDigests() != nil || staged.materialDigestsAnswer() != nil {
 		t.Fatal("the generation answers from a stopped cache")
 	}
-	if closed.materialDigests.Load() != second.digests {
+	if closed.materials.Digests.Load() != second.Digests() {
 		t.Fatal("the generation wrote the closed member's pointer")
 	}
-	if closed.currentMaterialDigests() != nil || closed.materialDigests.Load() != nil || closed.materialDigestsAnswer() != nil {
+	if closed.currentMaterialDigests() != nil || closed.materials.Digests.Load() != nil || closed.materialDigestsAnswer() != nil {
 		t.Fatal("the closed member still uses its stopped cache")
 	}
 }

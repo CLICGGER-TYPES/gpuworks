@@ -14,11 +14,14 @@ import (
 	"io"
 	"io/fs"
 	"regexp"
+	"slices"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"gpuworks.ai/gpuworks/internal/server/distribution"
 	ic "gpuworks.ai/gpuworks/internal/server/inferencecatalog"
+	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/pkg/catalogasset"
 )
 
@@ -109,14 +112,13 @@ func derive(dir fs.FS, req Request, trusted distribution.Keys) (Binding, []byte,
 	if err != nil || digest != pub.PackageDigest || pub.SchemaVersion != a.Package.Manifest.SchemaVersion {
 		return empty, nil, errors.New("native package digest or schema mismatch")
 	}
-	doc, tree, err := a.SelectSpec(req.Model, req.Spec)
+	doc, _, err := a.SelectSpec(req.Model, req.Spec)
 	if err != nil {
 		return empty, nil, err
 	}
-	if err := preserveDeclaredSizes(doc, a.FS); err != nil {
-		return empty, nil, err
-	}
-	manifest, err := project(req, doc, tree)
+	// SelectSpec rebuilds a normalized package. Only the signed source
+	// retains the exact declarations used by the publisher.
+	manifest, err := project(req, doc, a.FS)
 	if err != nil {
 		return empty, nil, err
 	}
@@ -129,44 +131,70 @@ func derive(dir fs.FS, req Request, trusted distribution.Keys) (Binding, []byte,
 		Model: req.Model, Spec: req.Spec, ConfigSHA: manifest.ConfigSHA, ManifestSHA: "sha256:" + hash(b)}, b, nil
 }
 
-// The native reader fills in missing asset sizes. Keep the declaration
-// used by the preview hash after verifying every size against native data.
-func preserveDeclaredSizes(doc ic.FlatCatalog, tree fs.FS) error {
-	if len(doc.Models) != 1 || len(doc.Models[0].Specs) != 1 {
-		return errors.New("expected a self-contained spec")
-	}
-	m := doc.Models[0]
+// The native reader fills in asset sizes and canonicalizes PD mode IDs.
+// Reproduce the authenticated spelling for hashing, leaving runtime values intact.
+func declaredModel(m ic.InferenceModel, tree fs.FS) (ic.InferenceModel, error) {
 	spec := m.Specs[0]
-	if len(spec.Assets) == 0 {
-		return nil
+	if len(spec.Assets) == 0 && spec.PDMode == "" {
+		return m, nil
 	}
-	data, err := fs.ReadFile(tree, "models/"+m.ModelID+"/model.yaml")
+	declared, err := readModel(tree, m.ModelID)
 	if err != nil {
-		return err
-	}
-	var declared ic.InferenceModel
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(&declared); err != nil {
-		return err
+		return m, err
 	}
 	for _, original := range declared.Specs {
 		if original.Name != spec.Name {
 			continue
 		}
-		if len(original.Assets) != len(spec.Assets) {
-			return errors.New("unexpected asset count")
+		mode := strings.TrimSpace(original.PDMode)
+		if pdmode.CanonicalName(mode) != spec.PDMode {
+			return m, errors.New("unexpected PD mode declaration")
 		}
+		spec.PDMode = mode
+		if len(original.Assets) != len(spec.Assets) {
+			return m, errors.New("unexpected asset count")
+		}
+		spec.Assets = slices.Clone(spec.Assets)
 		for i, a := range original.Assets {
 			got := &spec.Assets[i]
 			if a.File != got.File || a.SHA256 != got.SHA256 || (a.SizeBytes != 0 && a.SizeBytes != got.SizeBytes) {
-				return errors.New("unexpected asset declaration")
+				return m, errors.New("unexpected asset declaration")
 			}
 			got.SizeBytes = a.SizeBytes
 		}
-		return nil
+		m.Specs = []ic.InferenceSpec{spec}
+		return m, nil
 	}
-	return errors.New("missing spec declaration")
+	return m, errors.New("missing spec declaration")
+}
+
+func readModel(tree fs.FS, id string) (ic.InferenceModel, error) {
+	var model ic.InferenceModel
+	data, err := fs.ReadFile(tree, "models/"+id+"/model.yaml")
+	if errors.Is(err, fs.ErrNotExist) {
+		// Single-file artifacts contain a flat catalog at the root.
+		raw, err := fs.ReadFile(tree, "model.yaml")
+		if err != nil {
+			return model, err
+		}
+		doc, err := ic.DecodeYAML(raw)
+		if err != nil || len(doc.Models) != 1 || len(doc.Models[0].Specs) != 1 {
+			return model, errors.New("invalid flat declaration")
+		}
+		model = doc.Models[0]
+	} else if err != nil {
+		return model, err
+	} else {
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		dec.KnownFields(true)
+		if err := dec.Decode(&model); err != nil {
+			return model, err
+		}
+	}
+	if model.ModelID != id {
+		return model, errors.New("unexpected model declaration")
+	}
+	return model, nil
 }
 
 func message(keyID string, raw []byte) []byte {

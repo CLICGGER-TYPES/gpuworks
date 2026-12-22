@@ -43,7 +43,7 @@ internal/server/selfinstall/root_owned_layout.go Installer.migrateLegacyInstallR
 # Control-plane members keep and serve the trust roots listed by a stopped
 # member's manifest of the earlier version until it publishes again (ADR 0148
 # decision 2).
-internal/server/app/material_manifest.go earlierMaterialManifest
+internal/server/materials/material_manifest.go EarlierMaterialManifest
 
 # Sleep/wake reports from agents that predate proto.CapSleepOrderGen carry
 # SleepGen == 0 and are matched under the pre-generation rule until upgraded.
@@ -72,3 +72,7 @@ internal/server/pdmode/pdmode.go legacyNames
 # The gateway and benchmarks read the engine API key of instances launched
 # before the server resolved it into the launch.
 internal/server/deploy/engine_api_key.go legacyInstanceEngineAPIKey
+
+# Published image catalogs from before download measurements.
+internal/server/imagecatalog/manifest/legacy.go projectCatalog
+internal/server/store/images.go Store.UpsertLegacyCatalogImage

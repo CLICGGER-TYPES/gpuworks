@@ -172,7 +172,7 @@ func (a *apiHandlers) previewCommunityImport(w http.ResponseWriter, r *http.Requ
 			writeProductError(w, http.StatusBadRequest, messages.ErrorCommunityRequest, "expected one hub, plan and release in the request body", nil)
 			return
 		}
-		if market == nil || !market.OnlineEnabled() {
+		if !catalogAvailable(market) {
 			writeProductError(w, http.StatusForbidden, messages.ErrorCommunityOffline, "online marketplace access disabled", nil)
 			return
 		}

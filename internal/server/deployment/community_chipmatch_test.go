@@ -3,9 +3,31 @@ package deployment
 import (
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/chipmatch"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+func TestCommunityPlacementFailureKeepsScopedCandidates(t *testing.T) {
+	model := flatMatchModel()
+	model.ID = 19
+	model.Specs = model.Specs[:2]
+	model.Specs[1].Source = store.CommunitySpecSource
+	s := &Service{target: &store.DeploymentTemplate{Model: model}}
+	req := &dto.DeployRequest{TemplateID: model.ID}
+	selection, err := s.evaluateTemplateSelection(req, templateHardware{}, true)
+	if err != nil || len(selection.CandidateSpecs) != 1 || selection.CandidateSpecs[0].Name != "generic" {
+		t.Fatalf("unexpected placement candidates: %+v, %v", selection.CandidateSpecs, err)
+	}
+	req.TemplateSpecSource = store.CommunitySpecSource
+	if _, err := s.evaluateTemplateSelection(req, templateHardware{}, true); err == nil {
+		t.Fatal("unnamed placement included an unverified community spec")
+	}
+	req.TemplateID++
+	if _, err := s.evaluateTemplateSelection(req, templateHardware{}, true); err == nil {
+		t.Fatal("preview read outside the authorized template")
+	}
+}
 
 func TestCommunitySpecsDoNotChangeDefaultSelection(t *testing.T) {
 	model := flatMatchModel()

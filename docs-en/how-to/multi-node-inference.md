@@ -9,7 +9,7 @@ After completing this guide, all ranks of a replica are ready, and you can compl
 - At least two online nodes, connected as described in [Connect Nodes](connect-nodes.md).
 - All nodes must share a compute network. Without a shared compute network, fallback to the management network is possible only if every node allows it to carry compute traffic. For network selection and RDMA settings, see [Configure Node Networks](configure-networks.md).
 - NVIDIA uses NCCL/UCX for communication on a host RDMA compute network. This network cannot be used on runveil (udocker driver) nodes.
-- Ascend multi-node inference requires an accelerator RDMA or accelerator HCCS network.
+- Ascend nodes must share an Accelerator RDMA, HCCS or UB network. For UB, attach both nodes to the same direct 1DMESH network within one SuperPod.
 - You are familiar with single-node deployment. See [Deploy Models, Select GPUs, and Interpret Scheduling Results](deploy-models.md).
 
 ## Deploy a Multi-Node Replica
@@ -118,7 +118,7 @@ The platform evaluates placement rank by rank using the deployment configuration
 - The platform judges whether nodes can reach each other from the compute network **declaration**, not from network test results. When the declaration does not match reality (for example a switch that does not route), a group that cannot talk can still be chosen, and the engine reports the failure after launch. For network selection and verification see [Configure Node Networks](configure-networks.md).
 - Automatic placement does not start some ranks while it waits for the rest: the ranks of a replica are created together or wait together.
 
-<!-- translation-source-sha256: 394fff9ffd2c8ec282986af25c4be5641d62af3f50d7b5c1cf2bc6dedd14fc26 # Multi-Node Inference -->
+<!-- translation-source-sha256: da8ad579f8cb7c8875107020b79386e863d2d2a7f7f8c77c775d4652c806bc45 # Multi-Node Inference -->
 
 <!-- translation-source-sha256: 856d62bed43496e739df022bef95d303a5c1eec20cb6b658369c406d4eeffc77 ## Deploy a Multi-Node Replica -->
 

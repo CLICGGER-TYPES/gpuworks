@@ -73,7 +73,20 @@ func (a *apiHandlers) listInferenceTemplateIndex(w http.ResponseWriter, r *http.
 	if strings.TrimSpace(r.URL.Query().Get("node_uuid")) != "" && !a.requireAction(w, r, auth.ActionNodesRead) {
 		return
 	}
-	models, err := a.inTenant(r).VisibleInferenceModels(a.deploymentCaller(r).Account)
+	tenant, account := a.inTenant(r), a.deploymentCaller(r).Account
+	var models []store.InferenceModel
+	var modelKey string
+	var err error
+	if query := r.URL.Query(); query.Has("related_to") {
+		key := strings.TrimSpace(query.Get("related_to"))
+		if len(query["related_to"]) != 1 || inferencecatalog.ValidateModelID(key) != nil {
+			writeErr(w, http.StatusBadRequest, listFilterError("related_to", key))
+			return
+		}
+		modelKey, models, err = tenant.RelatedInferenceModels(account, key)
+	} else {
+		models, err = tenant.VisibleInferenceModels(account)
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -87,6 +100,14 @@ func (a *apiHandlers) listInferenceTemplateIndex(w http.ResponseWriter, r *http.
 	if err != nil {
 		writeErr(w, status, err)
 		return
+	}
+	if modelKey != "" && !projectCompatibility && canRequest(r, auth.ActionNodesRead) {
+		hardware, err = (deployment.CommunityInventory{Store: a.d.Store}).CatalogGPUs(r.Context())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		projectCompatibility = len(hardware) > 0
 	}
 	items := make([]dto.InferenceTemplateIndexItem, 0, len(models))
 	for _, model := range models {
@@ -133,11 +154,24 @@ func (a *apiHandlers) listInferenceTemplateIndex(w http.ResponseWriter, r *http.
 				Engine: spec.Engine, Image: spec.Image, Quantization: spec.Quantization, WeightBytes: spec.WeightBytes,
 				WeightRepoIDs: repoIDs, GPUs: gpus,
 			})
+			if modelKey != "" {
+				profile := &profiles[len(profiles)-1]
+				if limit := inferencecatalog.ContextLimit(spec.Args); limit != "" {
+					if n, err := strconv.ParseInt(limit, 10, 64); err == nil && n > 0 {
+						profile.ContextLength = n
+					}
+				} else if spec.Source != store.CommunitySpecSource {
+					profile.ContextLength = model.ContextLength
+				}
+				for _, source := range sources {
+					profile.WeightSources = append(profile.WeightSources, dto.WeightSource(source))
+				}
+			}
 		}
 		items = append(items, dto.InferenceTemplateIndexItem{ID: model.ID, ModelID: model.ModelID, DisplayTitle: model.DisplayTitle, Source: model.Source, Engines: sortedKeys(engines), Scenarios: sortedKeys(scenarios), Profiles: profiles})
 	}
-	answer := dto.InferenceTemplateIndex{Items: items}
-	if projectCompatibility {
+	answer := dto.InferenceTemplateIndex{Items: items, ModelKey: modelKey}
+	if projectCompatibility && modelKey == "" {
 		answer.Hardware = []dto.DetectedTemplateChip{}
 		for _, gpu := range hardware {
 			answer.Hardware = append(answer.Hardware, detectedTemplateChipDTO(gpu.Vendor, gpu.Name, hardwarecatalog.FormatCC(gpu.CC), gpu.ArchID))
@@ -184,9 +218,17 @@ func (a *apiHandlers) getInferenceTemplate(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
+	manage := canRequest(r, auth.ActionTemplatesManage)
 	view := dto.InferenceTemplateDetail{
 		InferenceTemplate: inferenceTemplateView(*model),
-		CanDelete:         model.Source == "user" && canRequest(r, auth.ActionTemplatesManage),
+		CanDelete:         model.Source == "user" && manage,
+	}
+	for _, spec := range model.Specs {
+		if spec.Source != "user" {
+			view.CanDelete = false
+		} else if manage && len(model.Specs) > 1 {
+			view.CanDeleteSpec = true
+		}
 	}
 	detected, err := a.d.Store.ListDistinctDetectedGPUs()
 	if err != nil {

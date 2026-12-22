@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,6 +59,16 @@ type fakeDO struct {
 	metaTotal    int
 	emptyNext    bool
 	pageFailures map[string]int
+	// faultyType, when set, limits those three to the droplet listing whose
+	// type parameter it is ("" is the listing without one).
+	faultyType *string
+	// workersInDefault makes the droplet listing without a type also show the
+	// GPU workers of DOKS clusters, as an account did on 2026-10-22 although
+	// the API documents only non-GPU droplets there.
+	workersInDefault bool
+	// afterDropletPage, when set, runs after a page of droplets was answered,
+	// with the listing's type and the page number.
+	afterDropletPage func(kind, page string)
 }
 
 type forcedResponse struct {
@@ -136,7 +147,7 @@ func (f *fakeDO) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/v2/account":
 		f.reply(w, 200, map[string]any{"account": map[string]any{"droplet_limit": 25, "email": "ops@example.com", "uuid": "acct-1", "status": "active"}})
 	case r.Method == http.MethodGet && r.URL.Path == "/v2/droplets":
-		f.list(w, r, "droplets", f.droplets)
+		f.listDroplets(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/v2/droplets":
 		f.createDroplet(w, body)
 	case len(segs) == 3 && segs[1] == "droplets" && (r.Method == http.MethodGet || r.Method == http.MethodDelete):
@@ -160,6 +171,38 @@ func (f *fakeDO) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// listDroplets serves GET /v2/droplets as documented: without a type only
+// non-GPU droplets, with type=gpus only GPU ones, and no type together with
+// tag_name. The API does not document how it refuses a bad query; the fake
+// answers 400.
+func (f *fakeDO) listDroplets(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	kind := q.Get("type")
+	if q.Has("type") && kind != "droplets" && kind != "gpus" {
+		f.apiError(w, http.StatusBadRequest, "bad_request", "type must be droplets or gpus")
+		return
+	}
+	if q.Has("type") && q.Has("tag_name") {
+		f.apiError(w, http.StatusBadRequest, "bad_request", "type can not be combined with tag_name")
+		return
+	}
+	var items []map[string]any
+	for _, d := range f.droplets {
+		gpu := strings.HasPrefix(d["size_slug"].(string), "gpu-")
+		worker := false
+		if tags, ok := d["tags"].([]string); ok {
+			worker = slices.Contains(tags, "k8s:worker")
+		}
+		if gpu == (kind == "gpus") || (gpu && kind == "" && worker && f.workersInDefault) {
+			items = append(items, d)
+		}
+	}
+	f.list(w, r, "droplets", items)
+	if f.afterDropletPage != nil {
+		f.afterDropletPage(kind, q.Get("page"))
+	}
+}
+
 // list serves one page of a collection the way the API does.
 func (f *fakeDO) list(w http.ResponseWriter, r *http.Request, key string, items []map[string]any) {
 	q := r.URL.Query()
@@ -170,7 +213,8 @@ func (f *fakeDO) list(w http.ResponseWriter, r *http.Request, key string, items 
 		f.apiError(w, http.StatusBadRequest, "bad_request", "invalid paging")
 		return
 	}
-	if status, ok := f.pageFailures[q.Get("page")]; ok {
+	faulty := f.faultyType == nil || *f.faultyType == q.Get("type")
+	if status, ok := f.pageFailures[q.Get("page")]; ok && faulty {
 		f.apiError(w, status, "forbidden", "You are not authorized to perform this operation")
 		return
 	}
@@ -185,6 +229,9 @@ func (f *fakeDO) list(w http.ResponseWriter, r *http.Request, key string, items 
 	pages := map[string]any{}
 	if end < len(items) {
 		next := url.Values{"page": {strconv.Itoa(page + 1)}, "per_page": {strconv.Itoa(perPage)}}
+		if q.Has("type") {
+			next.Set("type", q.Get("type"))
+		}
 		pages["next"] = "https://api.digitalocean.com" + r.URL.Path + "?" + next.Encode()
 		pages["last"] = "https://api.digitalocean.com" + r.URL.Path + "?page=" + strconv.Itoa((len(items)+perPage-1)/perPage)
 	}
@@ -197,10 +244,10 @@ func (f *fakeDO) list(w http.ResponseWriter, r *http.Request, key string, items 
 		links["pages"] = pages
 	}
 	total := len(items)
-	if f.metaTotal > 0 {
+	if f.metaTotal > 0 && faulty {
 		total = f.metaTotal
 	}
-	if f.emptyNext {
+	if f.emptyNext && faulty {
 		pageItems, links = []map[string]any{}, map[string]any{"pages": map[string]any{"next": "https://api.digitalocean.com" + r.URL.Path + "?page=2&per_page=200"}}
 	}
 	f.reply(w, 200, map[string]any{key: pageItems, "links": links, "meta": map[string]any{"total": total}})

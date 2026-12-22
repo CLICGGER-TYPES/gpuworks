@@ -15,12 +15,13 @@ var variablePattern = regexp.MustCompile(`\$\{([A-Z][A-Z0-9_]*)\}`)
 // process is - anywhere in its own command, instead of an engine adapter
 // appending them in a fixed shape the template cannot see.
 const (
-	VarGPUCount        = "GPU_COUNT"
-	VarTPSize          = "TP_SIZE"
-	VarModelPath       = "MODEL_PATH"
-	VarServedModelName = "SERVED_MODEL_NAME"
-	VarAPIHost         = "API_HOST"
-	VarAPIPort         = "API_PORT"
+	VarGPUCount          = "GPU_COUNT"
+	VarTPSize            = "TP_SIZE"
+	VarDistributedTPSize = "DISTRIBUTED_TP_SIZE" // Explicit global TP from a resolver.
+	VarModelPath         = "MODEL_PATH"
+	VarServedModelName   = "SERVED_MODEL_NAME"
+	VarAPIHost           = "API_HOST"
+	VarAPIPort           = "API_PORT"
 	// VarMetricsPort is the port a template that declares api.metrics.port:
 	// separate serves its metrics on. Only that launch states it.
 	VarMetricsPort = "METRICS_PORT"
@@ -78,6 +79,41 @@ func Lookup(variables map[string]any, name string) (any, bool) {
 		return value, ok
 	}
 	return nil, false
+}
+
+// DistributedTensorParallel reads an explicit global degree. Older cross-node
+// recipes returned TP_SIZE larger than one rank's allocation. Values that fit
+// on one rank are launch variables, including the widespread gpu.count idiom.
+func DistributedTensorParallel(variables map[string]any, rankCards int) (int, error) {
+	name := VarDistributedTPSize
+	value, ok := variables[name]
+	if !ok {
+		name = VarTPSize
+		value, ok = variables[name]
+	}
+	if !ok {
+		return 0, nil
+	}
+	var tp int
+	switch v := value.(type) {
+	case int:
+		tp = v
+	case int64:
+		if int64(int(v)) == v {
+			tp = int(v)
+		}
+	case string:
+		if parsed, err := strconv.Atoi(v); err == nil {
+			tp = parsed
+		}
+	}
+	if tp < 1 {
+		return 0, fmt.Errorf("template %s must be a positive integer, got %v", name, value)
+	}
+	if name == VarTPSize && (rankCards <= 0 || tp <= rankCards) {
+		return 0, nil
+	}
+	return tp, nil
 }
 
 // launchOwned are the variables only the launch can know. A placement resolver
@@ -168,15 +204,8 @@ func RuntimeVariables(result Result, gpuCount, tensorParallel int, modelPath str
 	if _, supplied := variables[VarTPSize]; !supplied {
 		variables[VarTPSize] = int64(tensorParallel)
 	}
-	// PP_SIZE has no default on purpose. Pipeline parallelism already has one
-	// owner: the engine injects --pipeline-parallel-size from the node count for
-	// a multi-node launch and injects nothing for a single node. A placement
-	// default would be a second owner of the same number, free to disagree with
-	// the engine, and a spec that references ${PP_SIZE} without returning it
-	// would launch on a degree nobody chose instead of failing. A profile that
-	// wants a pipeline split of its own returns PP_SIZE and names it in args;
-	// the template flag then blocks the engine's injection, so exactly one of
-	// the two ever writes the flag.
+	// PP_SIZE has no default. The engine injects the solved pipeline degree.
+	// A template that explicitly references PP_SIZE must return it itself.
 	return variables
 }
 

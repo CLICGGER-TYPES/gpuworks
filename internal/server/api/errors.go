@@ -127,14 +127,14 @@ const (
 	ErrorTerminalTargetUnsupported              = "TERMINAL_TARGET_UNSUPPORTED"
 	ErrorProviderActionInvalid                  = "PROVIDER_ACTION_INVALID"
 	ErrorDigestImageUnsupported                 = "DIGEST_IMAGE_UNSUPPORTED"
-	ErrorDeploymentNotActive                    = "DEPLOYMENT_NOT_ACTIVE"
+	ErrorDeploymentNotActive                    = messages.ErrorDeploymentNotActive
 	ErrorDeploymentDeleting                     = messages.ErrorDeploymentDeleting
 	ErrorServedNameInUse                        = messages.ErrorServedNameInUse
-	ErrorRestartStrategyInvalid                 = "RESTART_STRATEGY_INVALID"
+	ErrorRestartStrategyInvalid                 = messages.ErrorRestartStrategyInvalid
 	ErrorReplicasTooFew                         = messages.ErrorReplicasTooFew
-	ErrorReplicasBodyShape                      = "REPLICAS_BODY_SHAPE"
+	ErrorReplicasBodyShape                      = messages.ErrorReplicasBodyShape
 	ErrorReplicasRemoveInvalid                  = messages.ErrorReplicasRemoveInvalid
-	ErrorReplicasChanged                        = "REPLICAS_CHANGED"
+	ErrorReplicasChanged                        = messages.ErrorReplicasChanged
 	ErrorReplicasRemoveTooMany                  = messages.ErrorReplicasRemoveTooMany
 	ErrorUnitUnknown                            = "UNIT_UNKNOWN"
 	ErrorUnitNotFailed                          = "UNIT_NOT_FAILED"
@@ -151,7 +151,7 @@ const (
 	ErrorWakeGPUHeldOutside                     = "WAKE_GPU_HELD_OUTSIDE"
 	ErrorSleepHostMemoryInsufficient            = messages.ErrorSleepHostMemoryInsufficient
 	ErrorSleepHostBackingInsufficient           = messages.ErrorSleepHostBackingInsufficient
-	ErrorNodeReplacementInvalid                 = "NODE_REPLACEMENT_INVALID"
+	ErrorNodeReplacementInvalid                 = messages.ErrorNodeReplacementInvalid
 	ErrorReplicasPlaceOnTooMany                 = messages.ErrorReplicasPlaceOnTooMany
 	ErrorReplicasPlaceOnRefused                 = messages.ErrorReplicasPlaceOnRefused
 	ErrorDistributedNodeCount                   = messages.ErrorDistributedNodeCount
@@ -464,10 +464,7 @@ const (
 	ErrorPlacementNumberInvalid         = messages.ErrorPlacementNumberInvalid
 	ErrorPlacementGPUDuplicate          = messages.ErrorPlacementGPUDuplicate
 	ErrorPlacementParallelCardsMismatch = messages.ErrorPlacementParallelCardsMismatch
-	// ErrorPlacementModeShape: PUT /deployments/{id}/placement-mode on a
-	// single-node deployment, which states its placement in its node
-	// requirements.
-	ErrorPlacementModeShape = "PLACEMENT_MODE_SHAPE"
+	ErrorPlacementModeShape             = messages.ErrorPlacementModeShape
 )
 
 // Deployment edit codes (GET /deployments/{id}/draft, PUT /deployments/{id}).
@@ -484,22 +481,13 @@ const (
 // dGPU quota codes: why a deployment's dGPU quota could not be changed
 // (PUT /deployments/{id}/dgpu).
 const (
-	// ErrorDGPUQuotaInvalid: the requested quota is not one a slice can have
-	// ({field}, {value}).
-	ErrorDGPUQuotaInvalid = "DGPU_QUOTA_INVALID"
-	// ErrorDGPUQuotaNotPartitioned: the deployment runs on whole cards; it
-	// has no dGPU quota to change.
-	ErrorDGPUQuotaNotPartitioned = "DGPU_QUOTA_NOT_PARTITIONED"
-	// ErrorDGPUQuotaNotEditable: the deployment places its ranks one by one
-	// ({shape}: multi_node or pd); its instances are not replaced as one.
-	ErrorDGPUQuotaNotEditable = "DGPU_QUOTA_NOT_EDITABLE"
+	ErrorDGPUQuotaInvalid        = messages.ErrorDGPUQuotaInvalid
+	ErrorDGPUQuotaNotPartitioned = messages.ErrorDGPUQuotaNotPartitioned
+	ErrorDGPUQuotaNotEditable    = messages.ErrorDGPUQuotaNotEditable
+	ErrorDGPUQuotaNoRoom         = messages.ErrorDGPUQuotaNoRoom
 	// ErrorDGPUQuotaAsleep: a replica is asleep or ordered to sleep; the
 	// replacement would wake it, so it is woken first.
 	ErrorDGPUQuotaAsleep = "DGPU_QUOTA_ASLEEP"
-	// ErrorDGPUQuotaNoRoom: GPU {gpu} of {node} has {free_gib} GiB for the
-	// deployment's slices once their claims are handed back; at the new
-	// quota they need {need_gib} GiB.
-	ErrorDGPUQuotaNoRoom = "DGPU_QUOTA_NO_ROOM"
 )
 
 // Node requirement codes planning raises when it checks where a deployment
@@ -509,6 +497,7 @@ const (
 	ErrorNodeRequirementsUnmet       = messages.ErrorNodeRequirementsUnmet
 	ErrorPlacementStrategyInvalid    = messages.ErrorPlacementStrategyInvalid
 	ErrorDeploymentNeverFits         = messages.ErrorDeploymentNeverFits
+	ErrorDeploymentRankNeverFits     = messages.ErrorDeploymentRankNeverFits
 	ErrorGPUUtilizationTooLow        = messages.ErrorGPUUtilizationTooLow
 	ErrorNodeRequirementsNotEditable = messages.ErrorNodeRequirementsNotEditable
 )
@@ -552,12 +541,12 @@ const (
 const (
 	ErrorClusterTLSRequired        = "CLUSTER_TLS_REQUIRED"
 	ErrorClusterRequestInvalid     = "CLUSTER_REQUEST_INVALID"
-	ErrorClusterUnavailable        = "CLUSTER_UNAVAILABLE"
+	ErrorClusterUnavailable        = messages.ErrorClusterUnavailable
 	ErrorClusterInvitationRequired = "CLUSTER_INVITATION_REQUIRED"
 	ErrorClusterIdentityMismatch   = "CLUSTER_IDENTITY_MISMATCH"
 	ErrorClusterAdmissionRejected  = "CLUSTER_ADMISSION_REJECTED"
-	ErrorClusterUpgradeInProgress  = "CLUSTER_UPGRADE_IN_PROGRESS" // every business answer of a member during a cluster schema upgrade
-	ErrorClusterClockSkew          = "CLUSTER_CLOCK_SKEW"          // readiness and business of a member whose clock is {offset_ms} off the leader's (beyond {limit_ms})
+	ErrorClusterUpgradeInProgress  = "CLUSTER_UPGRADE_IN_PROGRESS"  // every business answer of a member during a cluster schema upgrade
+	ErrorClusterClockSkew          = messages.ErrorClusterClockSkew // readiness and business of a member whose clock is {offset_ms} off the leader's (beyond {limit_ms})
 )
 
 // ErrorServerSettingPerMember refuses, on a member of a control plane

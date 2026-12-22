@@ -28,7 +28,6 @@ var (
 	minMemory          = regexp.MustCompile(`gpu\.min_memory_gib\s*<\s*(\d+)`)
 	trustedImagePrefix = regexp.MustCompile(`(?i)^(docker\.io/)?(gpuworks|vllm|lmsysorg|sglang|nvcr\.io/nvidia|swr\.cn-[a-z0-9-]+|quay\.io/vllm|ghcr\.io/flitai-io)/`)
 	trustedWeightOrg   = regexp.MustCompile(`(?i)^(qwen|deepseek-ai|meta-llama|mistralai|baai|zai-org|thudm|internlm|google|microsoft|nvidia|openai|anthropic|bytedance|paddlepaddle|alibaba|minimaxai|moonshotai|stepfun-ai|01-ai)/`)
-	privilegedFlagRe   = regexp.MustCompile(`(?i)(^|\s)--(privileged|cap-add|pid|network=host|ipc=host|entrypoint)(\s|=|$)`)
 )
 
 // DeploymentRisks applies the same rule set to the materialized command,
@@ -57,14 +56,16 @@ func exposures(sp ic.InferenceSpec, weights string) []Exposure {
 		add("high", "custom_entrypoint", "spec.entrypoint", strings.Join(sp.Entrypoint, " "))
 	}
 	args, docker := strings.Join(sp.Args, " "), strings.Join(sp.DockerArgs, " ")
-	if privilegedFlagRe.MatchString(args) {
+	privileged, remote := runtimeFlags(args)
+	dockerPrivileged, dockerRemote := runtimeFlags(docker)
+	if privileged {
 		add("high", "privileged_args", "spec.args", args)
 	}
-	if privilegedFlagRe.MatchString(docker) {
+	if dockerPrivileged || dockerRemote {
 		add("high", "privileged_docker_args", "spec.docker_args", docker)
 	}
 	_, repo, _ := strings.Cut(weights, ":")
-	if strings.Contains(args, "--trust-remote-code") && !trustedWeightOrg.MatchString(strings.TrimSpace(repo)) {
+	if remote && !trustedWeightOrg.MatchString(strings.TrimSpace(repo)) {
 		add("high", "trust_remote_code", "spec.args", weights+" · --trust-remote-code")
 	}
 	var vram int
@@ -78,4 +79,40 @@ func exposures(sp ic.InferenceSpec, weights string) []Exposure {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+// Parse both split and inline values. The risk ID still binds the original
+// argument text, including its exact case and whitespace.
+func runtimeFlags(raw string) (privileged, remote bool) {
+	tokens := strings.Fields(strings.ToLower(raw))
+	for i, token := range tokens {
+		name, value, inline := strings.Cut(token, "=")
+		if !inline && i+1 < len(tokens) {
+			value = tokens[i+1]
+		}
+		switch name {
+		case "--trust-remote-code", "--trust_remote_code":
+			remote = true
+		case "--privileged", "--cap-add", "--pid", "--entrypoint", "--device",
+			"--device-cgroup-rule", "--security-opt", "--volumes-from", "--mount", "--volume",
+			"--sysctl", "--user", "--rootfs", "--cgroup-parent", "--cidfile", "--pidfile",
+			"--label-file", "--init-binary":
+			privileged = true
+		case "--ipc", "--network", "--net", "--userns", "--uts", "--cgroupns":
+			privileged = privileged || value == "host" || strings.HasPrefix(value, "container:")
+		case "--log-driver":
+			privileged = privileged || strings.HasPrefix(value, "binary://")
+		case "--log-opt":
+			privileged = privileged || strings.HasPrefix(value, "log-path=")
+		default:
+			// In a short option group, the first option taking a value
+			// consumes the remainder of the token.
+			if strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "--") {
+				if j := strings.IndexAny(name[1:], "acehlmpuvw"); j >= 0 {
+					privileged = privileged || name[j+1] == 'u' || name[j+1] == 'v'
+				}
+			}
+		}
+	}
+	return privileged, remote
 }

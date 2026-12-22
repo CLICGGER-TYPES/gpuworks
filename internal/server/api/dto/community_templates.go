@@ -45,6 +45,7 @@ type CommunityCatalogAccess struct {
 // Online catalog contract. It is separate from CommunityPlans (the original
 // unpaged response) and CommunityPreview (the only DTO carrying a ticket).
 type CommunityCatalogQuery struct {
+	ModelKey       string `json:"model_key,omitempty"`
 	Hub            string `json:"hub,omitempty"`
 	Q              string `json:"q,omitempty"`
 	Source         string `json:"source,omitempty"`

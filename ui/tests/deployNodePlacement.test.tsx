@@ -54,7 +54,7 @@ const nodes = [
 // renderSection mounts the node block the way the deploy page does: the
 // online nodes' facets in hand, the node endpoints answered by a faithful
 // fake of the server.
-async function renderSection(values: Record<string, unknown>, onNodeMode: (mode: string) => void = () => {}, eligible?: Array<{ uuid: string; eligible: boolean }>, profile?: import("../src/api.ts").EngineProfile) {
+async function renderSection(values: Record<string, unknown>, onNodeMode: (mode: string) => void = () => {}, eligible?: Array<{ uuid: string; eligible: boolean }>, profile?: import("../src/api.ts").EngineProfile, known: Array<{ uuid: string }> = []) {
   const fake = installFleet(api as never, nodes as never);
   const fleet = await fake.nodeFacets({ state: ["online"] });
   let form: ReturnType<typeof Form.useForm>[0] | undefined;
@@ -63,7 +63,7 @@ async function renderSection(values: Record<string, unknown>, onNodeMode: (mode:
     form = instance;
     return (
       <Form form={instance} initialValues={values}>
-        <NodeSection fleet={fleet} knownNodes={new Map()} selection={undefined as never} modelReady result={null} loading={false} onNodeMode={onNodeMode as never} eligibleNodes={eligible as never} profile={profile} />
+        <NodeSection fleet={fleet} knownNodes={new Map(known.map((row) => [row.uuid, row])) as never} selection={undefined as never} modelReady result={null} loading={false} onNodeMode={onNodeMode as never} eligibleNodes={eligible as never} profile={profile} />
       </Form>
     );
   }
@@ -179,4 +179,32 @@ test("the listed nodes travel as the node requirement of an automatic draft only
   assert.equal(manual.node_requirements, undefined, "a value left from automatic mode does not leak into a pinned draft");
   const multi = buildPayload({ model_id: 1, engine: "vllm", nnodes: 2, distributed_nodes: ["a", "b"], pool_nodes: ["a"] }).payload;
   assert.equal(multi.node_requirements, undefined);
+});
+
+test("manual node count and keyboard picker use the same selectable verdict", async () => {
+  const choices = [
+    { uuid: "a", eligible: false, selectable: true, manual_gpu_selection: true, manual_gpu_count: 4 },
+    { uuid: "b", eligible: false, selectable: false },
+    { uuid: "c", eligible: false, selectable: false },
+  ];
+  const form = await renderSection({ node_selection_mode: "manual", target_vendor: "nvidia" }, undefined, choices);
+  assert.ok(screen.getByText(i18n.t("workbench.node.poolMatches", { count: 1, total: 3 })));
+  const box = screen.getByPlaceholderText(node.placeholder);
+  const hint = i18n.t("placementReason.manualGPUSelection", { gpus: 4 });
+  const option = await findNodeOption(box, `a100-1 · 8 GPU · ${hint}`);
+  assert.notEqual(option.getAttribute("aria-disabled"), "true");
+  assert.equal(nodeOptions().filter((item) => item.getAttribute("aria-disabled") !== "true").length, 1);
+  const user = userEvent.setup({ document: dom.window.document });
+  box.focus();
+  if (!option.hasAttribute("data-highlighted")) await user.keyboard("{ArrowDown}");
+  await waitFor(() => assert.equal(box.getAttribute("aria-activedescendant"), option.id));
+  await user.keyboard("{Enter}");
+  await waitFor(() => assert.equal(form().getFieldValue("node_uuid"), "a"));
+});
+
+test("a chosen node whose details are not read yet shows no GPU count, rather than zero", async () => {
+  const [first] = nodes as Array<{ uuid: string }>;
+  await renderSection({ node_selection_mode: "multi", units_placement: "manual", nnodes: 2, distributed_nodes: ["a", "b"], target_vendor: "nvidia" }, undefined, undefined, undefined, [first]);
+  const rows = [...document.querySelectorAll(".deploy-multi-node-list .deploy-node-item")].map((row) => row.textContent);
+  assert.deepEqual(rows, ["Mastera100-18 GPU", "Workerb— GPU"]);
 });
