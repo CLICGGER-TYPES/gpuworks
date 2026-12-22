@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
@@ -319,9 +320,9 @@ func TestNativeAProofFetchStepHasOneDeadline(t *testing.T) {
 	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	previous := materialProofFetchTimeout
-	materialProofFetchTimeout = 3 * time.Second
-	t.Cleanup(func() { materialProofFetchTimeout = previous })
+	previous := materials.MaterialProofFetchTimeout
+	materials.MaterialProofFetchTimeout = 3 * time.Second
+	t.Cleanup(func() { materials.MaterialProofFetchTimeout = previous })
 	receiver := f.receivers[0]
 	baselineStarted := time.Now()
 	if run := f.proveFirst(ctx); !run.ready || run.err != nil {
@@ -357,8 +358,8 @@ func TestNativeAProofFetchStepHasOneDeadline(t *testing.T) {
 	}
 	// One deadline per copy would take two deadlines more than a proof
 	// that fetches nothing.
-	if limit := baseline + materialProofFetchTimeout + 1500*time.Millisecond; took >= limit {
-		t.Fatalf("the proof took %s with slow holders (%s without), over %s: more than one fetch deadline of %s", took, baseline, limit, materialProofFetchTimeout)
+	if limit := baseline + materials.MaterialProofFetchTimeout + 1500*time.Millisecond; took >= limit {
+		t.Fatalf("the proof took %s with slow holders (%s without), over %s: more than one fetch deadline of %s", took, baseline, limit, materials.MaterialProofFetchTimeout)
 	}
 	f.setIntercept(nil)
 	if run := f.proveFirst(ctx); !run.ready || run.err != nil {
@@ -382,7 +383,7 @@ func TestNativeAProofFetchSlowHolderLeavesTheQuorumItsWindow(t *testing.T) {
 	receiver := f.receivers[0]
 	window := materialProofTimingFor(storagetier.Standard).Window()
 	// Slow, but well inside the step's deadline.
-	delay := materialProofFetchTimeout / 2
+	delay := materials.MaterialProofFetchTimeout / 2
 	if run := f.proveFirst(ctx); !run.ready || run.err != nil {
 		t.Fatalf("baseline proof: %+v", run)
 	}

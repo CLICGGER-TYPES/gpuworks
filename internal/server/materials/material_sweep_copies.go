@@ -41,6 +41,15 @@ type CopySweep struct {
 	self      uint64
 }
 
+// PublicationSource is the publications a cleanup reads: the admitted
+// sources', whose files it keeps, and every source's, from which it learns
+// the secrets a revoked member listed. Both are required: a source without
+// the second would leave a revoked member's private key in place.
+type PublicationSource interface {
+	AdmittedMaterialManifests(ctx context.Context, clusterID string) ([]materialmodel.MaterialManifestRecord, error)
+	ClusterMaterialManifests(ctx context.Context, clusterID string) ([]materialmodel.MaterialManifestRecord, error)
+}
+
 // copiesKept answers which canonical copies the cleanup keeps whatever the
 // wanted set says: (b), (c) and (d). The publications are read once, here:
 // they end the transits they supersede and replace the recent manifests,
@@ -49,38 +58,34 @@ type CopySweep struct {
 // since is kept too. Revoked sources' manifests are never served or kept,
 // but their secret entries are recorded so a shared digest with a data row
 // never keeps or serves a revoked member's secret (GWKS-1107).
-func (h *Holders) copiesKept(ctx context.Context, st ReaderSource, clusterID, replicas string) (func(digest string, now time.Time) bool, error) {
+func (h *Holders) copiesKept(ctx context.Context, st PublicationSource, clusterID, replicas string) (func(digest string, now time.Time) bool, error) {
 	pointers, err := st.AdmittedMaterialManifests(ctx, clusterID)
 	if err != nil {
 		return nil, err
 	}
-	if allSource, ok := st.(interface {
-		ClusterMaterialManifests(context.Context, string) ([]materialmodel.MaterialManifestRecord, error)
-	}); ok {
-		allPointers, err := allSource.ClusterMaterialManifests(ctx, clusterID)
-		if err != nil {
-			return nil, err
-		}
-		type pointerKey struct {
-			member int64
-			key    string
-			digest string
-		}
-		admitted := make(map[pointerKey]bool, len(pointers))
-		for _, p := range pointers {
-			admitted[pointerKey{member: p.SourceMemberID, key: p.SourceKey, digest: p.Digest}] = true
-		}
-		revokedSecrets := map[string]bool{}
-		for _, p := range allPointers {
-			if admitted[pointerKey{member: p.SourceMemberID, key: p.SourceKey, digest: p.Digest}] {
-				continue
-			}
-			for _, digest := range manifestSecrets(clusterID, replicas, p) {
-				revokedSecrets[digest] = true
-			}
-		}
-		h.recordKnownSecrets(revokedSecrets)
+	allPointers, err := st.ClusterMaterialManifests(ctx, clusterID)
+	if err != nil {
+		return nil, err
 	}
+	type pointerKey struct {
+		member int64
+		key    string
+		digest string
+	}
+	admitted := make(map[pointerKey]bool, len(pointers))
+	for _, p := range pointers {
+		admitted[pointerKey{member: p.SourceMemberID, key: p.SourceKey, digest: p.Digest}] = true
+	}
+	revokedSecrets := map[string]bool{}
+	for _, p := range allPointers {
+		if admitted[pointerKey{member: p.SourceMemberID, key: p.SourceKey, digest: p.Digest}] {
+			continue
+		}
+		for _, digest := range manifestSecrets(clusterID, replicas, p) {
+			revokedSecrets[digest] = true
+		}
+	}
+	h.recordKnownSecrets(revokedSecrets)
 	h.observePointers(pointers)
 	h.cleanedUp(pointers, time.Now())
 	published := h.listedBy(clusterID, replicas, pointers)
@@ -202,7 +207,7 @@ func materialCopyDigest(name string) (string, bool) {
 // keep answers the canonical copies the cleanup keeps this time, from the
 // wanted set and the holder routes' state, plus trustRootKeep for copies kept
 // specifically as published or in-transit non-secret trust roots.
-func (s *CopySweep) keep(ctx context.Context, st ReaderSource, dataDir string, wanted Wanted) (keepAll, keepTrustRoot func(digest string, now time.Time) bool, err error) {
+func (s *CopySweep) keep(ctx context.Context, st PublicationSource, dataDir string, wanted Wanted) (keepAll, keepTrustRoot func(digest string, now time.Time) bool, err error) {
 	kept, err := s.holders.copiesKept(ctx, st, s.clusterID, filepath.Join(dataDir, CopiesDirectory))
 	if err != nil {
 		return nil, nil, err

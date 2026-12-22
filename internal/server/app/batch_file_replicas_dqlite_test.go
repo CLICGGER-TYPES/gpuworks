@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/batch"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -51,8 +52,8 @@ func newBatchFileFixture(t *testing.T) *batchFileFixture {
 		return false
 	}
 	f.mu.Unlock()
-	disk := materialReceiverDisk
-	materialReceiverDisk = func(dir string) (int64, int64, error) {
+	disk := materials.MaterialReceiverDisk
+	materials.MaterialReceiverDisk = func(dir string) (int64, int64, error) {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		for i, bundle := range f.bundles {
@@ -65,7 +66,7 @@ func newBatchFileFixture(t *testing.T) *batchFileFixture {
 		// of 100 GiB, well over the reserve.
 		return 90 << 30, 100 << 30, nil
 	}
-	t.Cleanup(func() { materialReceiverDisk = disk })
+	t.Cleanup(func() { materials.MaterialReceiverDisk = disk })
 	return b
 }
 

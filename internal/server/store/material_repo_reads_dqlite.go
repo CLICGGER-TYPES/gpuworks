@@ -251,6 +251,14 @@ func (r *MaterialRepo) AdmittedMaterialManifests(ctx context.Context, clusterID 
 	return manifestRecordsToModel(rows), err
 }
 
+func (r *MaterialRepo) ClusterMaterialManifests(ctx context.Context, clusterID string) ([]materialmodel.MaterialManifestRecord, error) {
+	if r == nil || r.st == nil {
+		return nil, errNilMaterialStore
+	}
+	rows, err := r.st.ClusterMaterialManifests(ctx, clusterID)
+	return manifestRecordsToModel(rows), err
+}
+
 func (r *MaterialRepo) MaterialTableCounts(ctx context.Context) (materialmodel.MaterialTableCounts, error) {
 	if r == nil || r.st == nil {
 		return materialmodel.MaterialTableCounts{}, errNilMaterialStore

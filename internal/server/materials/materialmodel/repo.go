@@ -35,6 +35,9 @@ type Repo interface {
 	AnyMaterialReplicasForDigests(ctx context.Context, digests []string) (bool, error)
 	BatchFilesWithoutDigest(ctx context.Context, ids []string) ([]string, error)
 	ClusterIdentity(ctx context.Context) (ClusterIdentity, error)
+	// ClusterMaterialManifests is every published pointer of the cluster,
+	// revoked sources included.
+	ClusterMaterialManifests(ctx context.Context, clusterID string) ([]MaterialManifestRecord, error)
 	ClusterMaterialReaderForVerifiedKey(ctx context.Context, clusterID, keyFingerprint string) (ClusterMaterialReader, error)
 	ClusterSessionRoute() (ClusterSessionRoute, bool)
 	ConfirmedClusterMembershipGrant(maxAge time.Duration) (ClusterMembershipGrant, bool)

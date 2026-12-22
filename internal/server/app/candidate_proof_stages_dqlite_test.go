@@ -21,7 +21,7 @@ import (
 // Stages are check ids (ADR 0067): lower_snake and distinct. The list is
 // read from the declarations, so a new stage cannot be left out.
 func TestCandidateProofStagesAreDistinctCheckIDs(t *testing.T) {
-	file, err := parser.ParseFile(token.NewFileSet(), "candidate_proof_stages.go", nil, 0)
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "materials", "candidate_proof_stages.go"), nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestCandidateProofStagesAreDistinctCheckIDs(t *testing.T) {
 		}
 		for _, spec := range gen.Specs {
 			value := spec.(*ast.ValueSpec)
-			if typ, ok := value.Type.(*ast.Ident); !ok || typ.Name != "candidateProofFailureStage" {
+			if typ, ok := value.Type.(*ast.Ident); !ok || typ.Name != "CandidateProofFailureStage" {
 				continue
 			}
 			for i, name := range value.Names {

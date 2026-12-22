@@ -141,7 +141,7 @@ func (h *Holders) RecordHeld(digest string, now time.Time) { h.recordHeld(digest
 func (h *Holders) AdmitPushedHold(digest string, now time.Time) bool {
 	return h.admitPushedHold(digest, now)
 }
-func (h *Holders) CopiesKept(ctx context.Context, st ReaderSource, clusterID, replicas string) (func(digest string, now time.Time) bool, error) {
+func (h *Holders) CopiesKept(ctx context.Context, st PublicationSource, clusterID, replicas string) (func(digest string, now time.Time) bool, error) {
 	return h.copiesKept(ctx, st, clusterID, replicas)
 }
 func (h *Holders) NoteRecent(pointers []materialmodel.MaterialManifestRecord) []materialmodel.MaterialManifestRecord {

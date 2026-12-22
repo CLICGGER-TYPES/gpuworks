@@ -11,7 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
-// replicateMaterialCycle verifies installed state anew only between mandatory
+// ReplicateCycle verifies installed state anew only between mandatory
 // installations. It restores no business authority and never shares a grant.
 //
 // carried is a verdict found before the cycle (the startup check), and the
@@ -48,10 +48,19 @@ func (s *Service) ReplicateCycleWith(
 	if err := ctx.Err(); err != nil {
 		return veto.result(err)
 	}
+	// Every full pass completes this member's data-class files and cleans
+	// up, also one whose self-check finds the publication current and
+	// stops there; the holder routes open after the first (ADR 0148
+	// decisions 1 and 4).
 	s.TakeOverBatchFiles(ctx, bundle)
 	s.CompleteMaterialsLogged(ctx, bundle, sourceID)
 	repo := s.repo()
 	selfChecked := sameMembers && installedDigest != "" && !forceInstall
+	// judgeOwn says the periodic check did not judge this member's own
+	// files: it found them changing, or the member is alone and has no peer
+	// to confirm with. The pass then judges its scan against its own
+	// publication before it may copy or publish anything (ADR 0148
+	// decision 3).
 	judgeOwn := false
 	checkCtx := WithOwnCanonicalReplicaObserver(WithDigests(ctx, s.CurrentDigests()), s.ObserveOwnCanonicalReplica)
 	if selfChecked {
@@ -75,9 +84,15 @@ func (s *Service) ReplicateCycleWith(
 			err = errors.New("periodic material check observed a different installed manifest")
 		}
 		if ReplicationFailureInvalidates(err) {
+			// Repairing the bytes cannot erase this failure or revive the
+			// previous proof. A new readiness proof must establish authority.
 			s.invalidateOutcome(materialmodel.CloseMaterialCheck, PassOutcomeOf(err).Verdict())
 			veto = veto.with(err, materialmodel.CloseMaterialCheck)
 		}
+		// A member that answered "not received" is asked again by this
+		// pass's installation, after the pass pushed it what it lacks: a
+		// refusal there of a manifest the pass did not push to it is the
+		// verdict (PushedRefusal), so it is never skipped forever.
 		var pending *MemberPendingError
 		if errors.As(err, &pending) {
 			forceInstall = true
@@ -87,6 +102,8 @@ func (s *Service) ReplicateCycleWith(
 		return veto.result(err)
 	}
 	if errors.Is(veto.err, ErrSSHHostKeysMalformed) {
+		// Never publish a corrupted ssh-hostkeys.json as the new trust root,
+		// whether found by the startup check (carried) or the periodic restart check.
 		return veto.result(nil)
 	}
 	replicateCtx := WithLocalCopyObserver(
@@ -104,16 +121,24 @@ func (s *Service) ReplicateCycleWith(
 	err := replicate(replicateCtx, s.Host.DataDir, repo, bundle, installedDigest, forceInstall, s.Host.Log, s.yieldWarmMaterialBatch,
 		func(inventory MaterialInventory) error {
 			now := time.Now().UTC()
+			// The periodic check judges this member's own material against
+			// its publication; a pass it skipped judges the scan instead, so
+			// such a difference is a verdict on every pass, enforced when
+			// the pass publishes (ADR 0095 decision 3). New material alone
+			// is not one.
 			if (!selfChecked || judgeOwn) && veto.err == nil {
 				err := CheckOwnPublishedMaterial(checkCtx, s.Host.DataDir, repo, sourceID, sourceKey, expected, inventory, &s.Stability)
 				s.unstableObserved(now, s.Stability.unstableCount())
 				if errors.Is(err, ErrOwnRewritten) {
+					// Files still being written are neither published nor
+					// judged; the next pass scans them again.
 					return err
 				}
 				if err != nil && ReplicationFailureInvalidates(err) {
 					s.invalidateOutcome(materialmodel.CloseMaterialCheck, PassOutcomeOf(err).Verdict())
 					veto = veto.with(err, materialmodel.CloseMaterialCheck)
 					if errors.Is(err, ErrSSHHostKeysMalformed) {
+						// Never publish a corrupted ssh-hostkeys.json as the new trust root.
 						return err
 					}
 				}
@@ -121,6 +146,8 @@ func (s *Service) ReplicateCycleWith(
 			return nil
 		},
 		func(pointer materialmodel.MaterialManifestRecord) {
+			// The holder routes serve this member's new publication, and
+			// refuse a push of its secrets, from now (ADR 0148 decision 1).
 			if holders := s.CurrentHolders(); holders != nil {
 				if rec := s.receiver(); rec != nil {
 					holders.notePublished(expected.ClusterID, rec.root, pointer)
@@ -132,6 +159,9 @@ func (s *Service) ReplicateCycleWith(
 	return veto.result(err)
 }
 
+// MaterialRestartConfirmed clears any in-flight local copy-mismatch streaks
+// and per-peer pushed-manifest refusal streaks once a startup or periodic
+// self-check confirms every peer and local file matches digest.
 func (s *Service) MaterialRestartConfirmed(members []materialmodel.ClusterTransportMember, sourceID uint64, digest string) {
 	s.Stability.clearMismatches()
 	s.unstableObserved(time.Now().UTC(), s.Stability.unstableCount())

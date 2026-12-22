@@ -258,9 +258,7 @@ var materialMembersPending = materials.MaterialMembersPending
 var materialNeverReceived = materials.NeverReceived
 var materialNotInstalled = materials.NotInstalled
 var materialPassOutcomeOf = materials.PassOutcomeOf
-var materialProofFetchTimeout = materials.MaterialProofFetchTimeout
 var materialPublicationFailure = materials.MaterialPublicationFailure
-var materialReceiverDisk = materials.MaterialReceiverDisk
 var materialReferenceShapeFault = materials.MaterialReferenceShapeFault
 var materialReplicationDue = materials.MaterialReplicationDue
 var materialReplicationFailureInvalidates = materials.ReplicationFailureInvalidates
@@ -285,7 +283,6 @@ var observedMembersOnlyShrink = materials.ObservedMembersOnlyShrink
 var openPlainMaterialDirectory = materials.OpenPlainDirectory
 var ownCanonicalErrorUnanswered = materials.OwnCanonicalErrorUnanswered
 var peerAwaitsUpgrade = materials.PeerAwaitsUpgrade
-var peerContactQuorumGrace = materials.PeerContactQuorumGrace
 var peerUnansweredReasonOf = materials.PeerUnansweredReasonOf
 var peerUnreachable = materials.PeerUnreachable
 var probeHeldMaterial = materials.ProbeHeldMaterial
@@ -405,12 +402,36 @@ func (a *App) replicateMaterialCycleWith(
 		},
 	)
 }
+
+// storeManifestReader is a test's source of the publications as the store
+// records them; modelManifestReader answers them as the material code reads
+// them.
+type storeManifestReader interface {
+	AdmittedMaterialManifests(ctx context.Context, clusterID string) ([]store.MaterialManifestRecord, error)
+}
+
+type modelManifestReader struct{ src storeManifestReader }
+
+func (r modelManifestReader) AdmittedMaterialManifests(ctx context.Context, clusterID string) ([]materialmodel.MaterialManifestRecord, error) {
+	records, err := r.src.AdmittedMaterialManifests(ctx, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]materialmodel.MaterialManifestRecord, 0, len(records))
+	for _, record := range records {
+		out = append(out, store.ManifestRecordToModel(record))
+	}
+	return out, nil
+}
+
 func admitMaterialDigests(p0 context.Context, p1 any, p2 *materials.Holders, p3 *materialdigest.Cache, p4 string) error {
 	switch src := p1.(type) {
 	case *store.Store:
 		return materials.AdmitDigests(p0, src.MaterialRepo(), p2, p3, p4)
 	case materials.ReaderSource:
 		return materials.AdmitDigests(p0, src, p2, p3, p4)
+	case storeManifestReader:
+		return materials.AdmitDigests(p0, modelManifestReader{src}, p2, p3, p4)
 	default:
 		panic("unexpected admitMaterialDigests source")
 	}
@@ -534,21 +555,8 @@ func verifyReceivedMaterialManifest(p0 context.Context, p1 *store.Store, p2 *mat
 func verifyReceivedMaterialManifestBytes(p0 context.Context, p1 *store.Store, p2 *materials.Receiver, p3 store.ClusterIdentity, p4 store.MaterialManifestRecord) (materials.Manifest, error) {
 	return materials.VerifyReceivedManifestBytes(p0, p1.MaterialRepo(), p2, store.ClusterIdentityToModel(p3), store.ManifestRecordToModel(p4))
 }
-func wantTokenizers(p0 context.Context, p1 any, p2 []store.BenchmarkRun, p3 []memberdata.Path, p4 *materials.Wanted) error {
-	rows := make([]materialmodel.BenchmarkRunRow, len(p2))
-	for i, r := range p2 {
-		rows[i] = materialmodel.BenchmarkRunRow{ID: r.ID, LoadOrigin: r.LoadOrigin, TokenizerRef: r.TokenizerRef}
-	}
-	switch src := p1.(type) {
-	case *store.Store:
-		return materials.WantTokenizers(p0, src.MaterialRepo(), rows, p3, p4)
-	case *store.MaterialReadTx:
-		return materials.WantTokenizers(p0, store.WrapMaterialReadTx(src), rows, p3, p4)
-	case materials.WantedSource:
-		return materials.WantTokenizers(p0, src, rows, p3, p4)
-	default:
-		panic("unexpected wantTokenizers source")
-	}
+func wantTokenizers(p0 context.Context, p1 materials.WantedSource, p2 []materialmodel.BenchmarkRunRow, p3 []memberdata.Path, p4 *materials.Wanted) error {
+	return materials.WantTokenizers(p0, p1, p2, p3, p4)
 }
 
 // Shared test helpers duplicated for app's dqlite integration tests.

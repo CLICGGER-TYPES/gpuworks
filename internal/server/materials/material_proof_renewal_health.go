@@ -96,7 +96,7 @@ func (h *ProofRenewalHealth) snapshot() *dto.MemberProofRenewals {
 	}
 }
 
-// currentProofRenewals returns the slow-renewal tracker this App shares with
+// CurrentProofRenewals returns the slow-renewal tracker this App shares with
 // the closed member that lent its material service (memberMaterialPointers).
 func (s *Service) CurrentProofRenewals() *ProofRenewalHealth {
 	if s == nil {
@@ -108,6 +108,8 @@ func (s *Service) CurrentProofRenewals() *ProofRenewalHealth {
 	return &s.ProofRenewals
 }
 
+// ProofRenewalsAnswer returns this member's slow proof-renewal summary for
+// authenticated /api/v1/healthz; nil when no renewal has exceeded S.
 func (s *Service) ProofRenewalsAnswer() *dto.MemberProofRenewals {
 	return s.CurrentProofRenewals().snapshot()
 }

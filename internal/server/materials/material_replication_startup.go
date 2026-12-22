@@ -9,12 +9,16 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
-// materialStartupFailure retains a live rejection while allowing the original
+// MaterialStartupFailure retains a live rejection while allowing the original
 // repair. Cancellation, including withdrawal from invalidation, stops repair.
 func (s *Service) MaterialStartupFailure(ctx context.Context, err error) (error, bool) {
 	var rejected error
 	live := materialCycleHasLiveCause(err)
 	if _, joined := materialmodel.JoinedBranches(err); errors.Is(err, ErrSourceUnpublished) && !joined && ctx.Err() == nil {
+		// Nothing was published to check against. The full replication that
+		// follows is this member's first; carrying a veto to its end would
+		// close the business a fresh proof opened in the meantime. A second
+		// cause joined to it keeps its own verdict.
 		return nil, false
 	}
 	if live && ReplicationFailureInvalidates(err) {

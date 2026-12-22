@@ -223,7 +223,7 @@ func ObserveOwnCanonicalReplica(ctx context.Context, issue *OwnCanonicalReplicaI
 	}
 }
 
-// currentMaterialReplicas returns the canonical replica integrity state this
+// CurrentReplicas returns the canonical replica integrity state this
 // App shares with the closed member that lent its material service.
 func (s *Service) CurrentReplicas() *ReplicaHealth {
 	if s == nil {
@@ -235,6 +235,8 @@ func (s *Service) CurrentReplicas() *ReplicaHealth {
 	return &s.Replicas
 }
 
+// ReplicasAnswer returns this member's canonical replica integrity
+// findings for authenticated /api/v1/healthz; nil when none have occurred.
 func (s *Service) ReplicasAnswer() *dto.MemberMaterialReplicas {
 	return s.CurrentReplicas().snapshot()
 }

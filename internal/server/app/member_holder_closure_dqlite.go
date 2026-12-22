@@ -81,7 +81,13 @@ func errorsAsProduct(err error, target **messages.ProductError) bool {
 }
 
 // materialHolderClosure answers the closing reason the holder routes refuse
-// under (ADR 0148 decision 1, ADR 0109 decision 19).
+// under (ADR 0148 decision 1, ADR 0109 decision 19): data superseded by a
+// restore refuses every caller, because the old data still admits keys the
+// restore revoked; a member not admitted or whose admission is revoked refuses
+// every caller; a clock off beyond the limit refuses only callers that are not
+// database members, because their read window is judged by this member's clock.
+// A negative trust-root verdict is no such reason: a reader checks the bytes
+// by digest.
 func (r *memberRuntime) materialHolderClosure() materials.HolderClosure {
 	if r == nil {
 		return materials.HolderClosure{}

@@ -68,7 +68,7 @@ func NewDigestCache(receiver *Receiver, log *slog.Logger, timing ProofTiming) *m
 	return cache
 }
 
-// installMaterialService makes receiver's material service the one this
+// InstallService makes receiver's material service the one this
 // App's proof, holder routes and healthz use: its holder state first, then
 // its digest cache, whose admission reads that holder state. Every place a
 // member App takes a receiver installs both together, so the two never name
@@ -85,6 +85,10 @@ func (s *Service) InstallService(receiver *Receiver) {
 	s.AdoptDigests(receiver)
 }
 
+// AdoptDigests makes receiver's cache the one the proof uses and
+// starts its refresher, whose first act is to read the publications for its
+// admission set and prefetch them. A replaced cache is closed: its material
+// service is gone.
 func (s *Service) AdoptDigests(receiver *Receiver) {
 	if receiver == nil || receiver.digests == nil {
 		return
@@ -112,6 +116,9 @@ func (s *Service) AdoptDigests(receiver *Receiver) {
 	})
 }
 
+// ReleaseDigests stops the cache of a material service that has
+// stopped. The App's pointer is cleared only while it still names that
+// cache: a later session that already put its own there keeps it.
 func (s *Service) ReleaseDigests(receiver *Receiver) {
 	if receiver == nil || receiver.digests == nil {
 		return
@@ -121,8 +128,20 @@ func (s *Service) ReleaseDigests(receiver *Receiver) {
 	cache.Close()
 }
 
+// CurrentDigests is the cache the proof and the health answer use.
+// A business generation reads the closed member's pointer, lent to it
+// (memberMaterialPointers): the cache belongs to the closed member's
+// material service, which may replace it while the generation serves, and
+// the generation's healthz answers from whatever cache that service holds
+// now. A cache that was closed while a pointer still named it is treated as
+// no cache. Its service has stopped, and it would give every local check
+// no verdict while the health answer read OK. The owner's pointer is then
+// cleared, so proofs read the trust-root files uncached until a new
+// service adopts its own cache.
 func (s *Service) CurrentDigests() *materialdigest.Cache {
 	if lent := s.Lent.Digests; lent != nil {
+		// A generation reads the closed member's pointer and never writes
+		// it: the owner clears its own on release.
 		if cache := lent.Load(); cache != nil && !cache.Closed() {
 			return cache
 		}
@@ -303,7 +322,7 @@ func logMaterialDigestHealth(log *slog.Logger, h materialdigest.Health) {
 		"entries", h.Entries, "bytes", h.Bytes, "read_bytes_per_s", h.ReadBytesPerSecond, "since", h.Since.UTC().Format(time.RFC3339))
 }
 
-// materialDigestsAnswer is the member's trust-root digest warning for its
+// DigestsAnswer is the member's trust-root digest warning for its
 // health answer: nil while the current cache keeps up, or with none.
 func (s *Service) DigestsAnswer() *dto.MemberMaterialDigests {
 	cache := s.CurrentDigests()

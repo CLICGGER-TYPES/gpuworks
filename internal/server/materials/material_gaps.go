@@ -16,9 +16,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/materialsync"
 )
 
-// ObserveGaps updates this member's tracked data-tier gaps after a completion
-// pass, logs one structured line whenever a gap appears or clears, and emits
-// gap metrics (ADR 0148 decision 6).
+// ObserveGaps updates this member's tracked data-tier gaps after a
+// completion pass, logs one structured line whenever a gap appears or clears,
+// and emits gpuworks_cluster_material_missing and
+// gpuworks_cluster_material_missing_oldest_seconds samples (ADR 0148
+// decision 6). Nothing here changes readiness or eligibility.
 func (s *Service) ObserveGaps(ctx context.Context, now time.Time, self uint64, result CompletionResult) {
 	comp := s.CurrentCompletion()
 	observations := make([]materialsync.GapObservation, 0, len(result.Missing)+len(result.Wanted.Gaps))
@@ -90,6 +92,11 @@ func (s *Service) EmitGapMetrics(now time.Time, self uint64) {
 	s.Host.IngestMetrics("server", samples)
 }
 
+// completionFetchFile wraps background completion file fetches in
+// FetchGuard.DoFresh with the same "file:<digest>" key as on-demand
+// ClusterMaterialHolder.Fetch so concurrent requests coalesce into a single
+// peer transfer without letting the read-path negative cache suppress the next
+// full sync retry (ADR 0148 decisions 4 and 5).
 func (s *Service) completionFetchFile(comp *Completion, repo materialmodel.Repo, bundle *Bundle) func(context.Context, materialsync.Item) (string, error) {
 	return func(ctx context.Context, item materialsync.Item) (string, error) {
 		var canonical string
@@ -119,6 +126,10 @@ func (s *Service) completionFetchFile(comp *Completion, repo materialmodel.Repo,
 	}
 }
 
+// completionFetchPackage wraps background completion package fetches in
+// FetchGuard.DoFresh with the same "pkg:<digest>" key as on-demand
+// FetchPackage so concurrent requests coalesce while each full sync retries
+// fresh (ADR 0148 decisions 4 and 5).
 func (s *Service) completionFetchPackage(comp *Completion, repo materialmodel.Repo, bundle *Bundle) func(context.Context, materialsync.Item) error {
 	return func(ctx context.Context, item materialsync.Item) error {
 		return comp.fetchGuard.DoFresh(ctx, "pkg:"+item.Key, func(flightCtx context.Context) error {
@@ -128,7 +139,8 @@ func (s *Service) completionFetchPackage(comp *Completion, repo materialmodel.Re
 }
 
 // MemberMaterialsAnswer returns this member's visible material gaps and
-// unstable trust-root files for authenticated /api/v1/healthz.
+// unstable trust-root files for authenticated /api/v1/healthz; nil while
+// there are none (ADR 0148 decisions 3 and 6).
 func (s *Service) MemberMaterialsAnswer(now time.Time) *dto.MemberMaterials {
 	snap := s.CurrentCompletion().gaps.Snapshot(now)
 	unstable := s.CurrentStability().unstableByClass()

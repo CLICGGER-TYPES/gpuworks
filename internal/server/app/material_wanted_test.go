@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 	"gpuworks.ai/gpuworks/internal/server/materialsync"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -175,30 +176,30 @@ func (f failingWantedSource) fail(read string) error {
 	}
 	return nil
 }
-func (f failingWantedSource) OfflineImageBlobRows(context.Context) ([]store.Image, error) {
+func (f failingWantedSource) OfflineImageBlobRows(context.Context) ([]materialmodel.ImageRow, error) {
 	return nil, f.fail("images")
 }
-func (f failingWantedSource) CompleteCatalogPackageReferences(context.Context) (store.CatalogPackageReferences, error) {
-	return store.CatalogPackageReferences{}, f.fail("packages")
+func (f failingWantedSource) CompleteCatalogPackageReferences(context.Context) (materialmodel.CatalogPackageReferences, error) {
+	return materialmodel.CatalogPackageReferences{}, f.fail("packages")
 }
-func (f failingWantedSource) BenchmarkDetailRows(context.Context) ([]store.BenchmarkPoint, error) {
+func (f failingWantedSource) BenchmarkDetailRows(context.Context) ([]materialmodel.BenchmarkPointRow, error) {
 	return nil, f.fail("details")
 }
-func (f failingWantedSource) ModelLogoRows(context.Context) ([]store.Model, error) {
+func (f failingWantedSource) ModelLogoRows(context.Context) ([]materialmodel.ModelRow, error) {
 	return nil, f.fail("logos")
 }
-func (f failingWantedSource) BenchmarkTokenizerRows(context.Context) ([]store.BenchmarkRun, error) {
+func (f failingWantedSource) BenchmarkTokenizerRows(context.Context) ([]materialmodel.BenchmarkRunRow, error) {
 	if err := f.fail("tokenizers"); err != nil {
 		return nil, err
 	}
-	return []store.BenchmarkRun{{ID: 1, LoadOrigin: "server", TokenizerRef: "artifact://tokenizer-" + strings.Repeat("c", 16) + ".json"}}, nil
+	return []materialmodel.BenchmarkRunRow{{ID: 1, LoadOrigin: "server", TokenizerRef: "artifact://tokenizer-" + strings.Repeat("c", 16) + ".json"}}, nil
 }
-func (f failingWantedSource) BatchFileDigestsAcrossTenants(context.Context) ([]store.BatchFileDigest, error) {
+func (f failingWantedSource) BatchFileDigestsAcrossTenants(context.Context) ([]materialmodel.BatchFileDigest, error) {
 	return nil, f.fail("batch")
 }
-func (f failingWantedSource) BatchResultSegmentRows(context.Context) ([]store.BatchResultSegment, error) {
+func (f failingWantedSource) BatchResultSegmentRows(context.Context) ([]materialmodel.BatchResultSegmentRow, error) {
 	return nil, f.fail("batch-segments")
 }
-func (f failingWantedSource) MaterialHoldersWithPrefix(context.Context, string) ([]store.MaterialHolder, error) {
+func (f failingWantedSource) MaterialHoldersWithPrefix(context.Context, string) ([]materialmodel.MaterialHolder, error) {
 	return nil, f.fail("holders")
 }

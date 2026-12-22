@@ -104,7 +104,8 @@ func (h ClusterMaterialHolder) Fetch(ctx context.Context, digest string, size in
 // against digest while it is copied, and indexes it as this member's
 // replica; the copy is held from before it is written, so no cleanup sees
 // it unheld and the holder routes serve it for its grace (ADR 0148
-// decisions 1 and 4).
+// decisions 1 and 4). No other member is asked. A member data directory
+// that was never enrolled has nothing to keep.
 func (h ClusterMaterialHolder) Keep(ctx context.Context, digest, path string, size int64) error {
 	if _, ok := h.enrollment(); !ok {
 		return nil
@@ -146,7 +147,9 @@ func (h ClusterMaterialHolder) Keep(ctx context.Context, digest, path string, si
 }
 
 // FetchPackage installs the package tree of digest from a member that
-// answers with its archive.
+// answers with its archive, guarded by singleflight, per-holder concurrency
+// cap, 5 s negative cache and read-path completion priority (ADR 0148
+// decisions 4 and 5).
 func (h ClusterMaterialHolder) FetchPackage(ctx context.Context, digest string) error {
 	bundle, ok := h.enrollment()
 	if !ok {
@@ -183,7 +186,11 @@ func (h ClusterMaterialHolder) OpenStream(ctx context.Context, digest string, si
 	return body, length, nil
 }
 
-// FetchError is a fetch's error as memberdata reports it (ADR 0148 decision 8).
+// FetchError is a fetch's error as memberdata reports it (ADR 0148
+// decision 8): a fetch with no verdict or refused by its holders keeps its
+// type, and one no reachable member answered is a *memberdata.NotHeldError
+// counting the members tried. The batch service answers all three with
+// BATCH_FILE_MEMBER_UNAVAILABLE.
 func FetchError(err error) error {
 	var noVerdict *memberdata.NoVerdictError
 	var forbidden *memberdata.ReadForbiddenError

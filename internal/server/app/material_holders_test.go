@@ -234,6 +234,10 @@ func (f failingMaterialReaders) ClusterMaterialReaderForVerifiedKey(context.Cont
 	return materialmodel.ClusterMaterialReader{}, f.err
 }
 
+func (f failingMaterialReaders) ClusterMaterialManifests(context.Context, string) ([]materialmodel.MaterialManifestRecord, error) {
+	return nil, f.err
+}
+
 func (f failingMaterialReaders) AdmittedMaterialManifests(context.Context, string) ([]materialmodel.MaterialManifestRecord, error) {
 	return nil, f.err
 }

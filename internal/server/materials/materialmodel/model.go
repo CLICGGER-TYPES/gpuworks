@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
@@ -86,6 +87,11 @@ func (g ClusterMembershipGrant) Equal(other ClusterMembershipGrant) bool {
 
 // MaterialCountingGate applies the Decision 21 counting gate before a member
 // decides whether peer replication or verification is needed.
+//   - singleMember=true, err=nil when Counted() has fewer than 2 members
+//     (single-member cluster: preserve single-member behavior).
+//   - err=*MaterialPeersUnboundError when Counted() has >= 2 members yet
+//     Authorized() has < 2 (no peers are bound — never treat as single-member).
+//   - singleMember=false, err=nil when peers exist and at least one peer is bound.
 func (g ClusterMembershipGrant) MaterialCountingGate() (singleMember bool, err error) {
 	if len(g.counted) < 2 {
 		return true, nil
@@ -100,7 +106,8 @@ func (g ClusterMembershipGrant) MaterialCountingGate() (singleMember bool, err e
 }
 
 // MaterialPeersUnboundError is returned by the material counting gates when
-// Counted() has other members beside self, yet Authorized() has only self.
+// Counted() has other members beside self, yet Authorized() has only self
+// (so none of the peers are bound — ADR 0137 decision 21).
 type MaterialPeersUnboundError struct {
 	Configured int
 	Bound      int
@@ -120,6 +127,14 @@ func (e *MaterialPeersUnboundError) ProductError() *messages.ProductError {
 
 // MaterialMajority returns the authorized peers to ask and the number of
 // peer confirmations required for a material majority (ADR 0137 decision 21).
+//
+// The denominator always comes from grant.Counted() (the full Raft
+// configuration). Only members in grant.Authorized() are returned as peers
+// eligible to hold or answer:
+//   - When V >= 3 (voters in Counted()), only voters count: a voter self needs
+//     V/2 other voters; a non-voter self needs V/2+1 voters (self does not
+//     count).
+//   - When V < 3, all members in Counted() count (N/2, never 0).
 func MaterialMajority(grant ClusterMembershipGrant, self uint64) (peers []ClusterTransportMember, required int) {
 	counted := grant.counted
 	voters := 0
@@ -482,9 +497,11 @@ const (
 	CloseOther            AdmissionCloseCause = "other"
 )
 
-// Refusal codes shared between material eligibility and business admission.
+// Refusal codes shared between material eligibility and business admission:
+// the wire values of internal/proto, which the refusal header and the coded
+// answer carry.
 const (
-	RefusalDataSuperseded   = "data_superseded"
-	RefusalIdentityConflict = "identity_conflict"
-	RefusalMemberRevoked    = "member_revoked"
+	RefusalDataSuperseded   = proto.RefusalDataSuperseded
+	RefusalIdentityConflict = proto.RefusalIdentityConflict
+	RefusalMemberRevoked    = proto.RefusalMemberRevoked
 )

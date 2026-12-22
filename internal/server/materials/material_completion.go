@@ -425,7 +425,7 @@ func (c *Completion) indexMaterialCopies(ctx context.Context, st materialmodel.R
 	return indexed, writes, dropped, nil
 }
 
-// completeMaterialsLogged runs one completion on this member and logs what it
+// CompleteMaterialsLogged runs one completion on this member and logs what it
 // did. It never fails the pass that runs it: a file this member cannot get
 // is a gap, and a wanted set it cannot derive leaves the last one in place
 // (ADR 0148 decision 4).
@@ -440,16 +440,23 @@ func (s *Service) CompleteMaterialsLogged(ctx context.Context, bundle *Bundle, s
 		FetchPackage: s.completionFetchPackage(comp, repo, bundle),
 		Budget:       comp.fullInterval(),
 	})
+	// Remove only after a derivation that succeeded, and only once the
+	// completion itself finished (ADR 0148 decision 4).
 	var removed []string
 	var sweepErr error
 	if err == nil {
 		now := time.Now()
+		// The canonical copies are swept with the consumer files once this
+		// member serves them (ADR 0148 decision 1).
 		var copies *CopySweep
 		if holders := s.CurrentHolders(); holders != nil {
 			copies = &CopySweep{holders: holders, clusterID: bundle.ClusterID, self: self}
 		}
 		removed, sweepErr = comp.sweepMaterials(ctx, repo, s.Host.DataDir, result.Wanted, now, copies)
 		s.ObserveGaps(ctx, now, self, result)
+		// What the rows alone say, the files no member could resolve and
+		// the files this member still lacks close nothing; these lines are
+		// how an operator learns of them.
 		missing := make([]string, 0, len(result.Missing))
 		for _, m := range result.Missing {
 			missing = append(missing, m.Item.Path)
@@ -458,6 +465,9 @@ func (s *Service) CompleteMaterialsLogged(ctx context.Context, bundle *Bundle, s
 		s.wantedGapsObserved(now, result.Wanted.Gaps)
 		s.unmanagedTokenizerRunsObserved(now, result.Wanted.UnmanagedTokenizerRuns)
 		s.rowFaultsObserved(now, result.Wanted.Faults)
+		// The holder routes serve from the set just derived, and open only
+		// once a derivation and the cleanup after it have run (ADR 0148
+		// decision 1).
 		if holders := s.CurrentHolders(); holders != nil {
 			holders.rememberWanted(result.Wanted)
 			if sweepErr == nil {
@@ -506,6 +516,9 @@ func (s *Service) CompleteMaterialsLogged(ctx context.Context, bundle *Bundle, s
 	if result.Unfinished > 0 {
 		log.InfoContext(ctx, "material completion used its time for this pass; the next pass completes the rest", "unfinished", result.Unfinished, "budget", s.Completion.fullInterval())
 	}
+	// Differing bytes at a consumer path stay missing until a verified copy
+	// is available to quarantine and replace them; the rest is fetched again
+	// on the next pass.
 	var differs, other []Missing
 	for _, m := range result.Missing {
 		if errors.Is(m.Err, ErrConsumerDiffers) {
