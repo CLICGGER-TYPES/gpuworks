@@ -18,6 +18,7 @@ import DeployResourceStep from "./DeployResourceStep";
 // The expert view's tab set. Everything it renders is passed in from the page;
 // the component holds no state of its own.
 export default function DeployExpertTabs({
+  initialTab,
   engineProfile,
   startTimeoutDefaultSec,
   templateShmBytes,
@@ -38,6 +39,7 @@ export default function DeployExpertTabs({
   evalResult,
   evaluating = false,
 }: {
+  initialTab?: "resource";
   engineProfile?: EngineProfile;
   startTimeoutDefaultSec?: number;
   // The /dev/shm size the selected template spec states (shm_bytes), if any.
@@ -76,6 +78,7 @@ export default function DeployExpertTabs({
         </Tag>
       </div>
       <Tabs
+        defaultActiveKey={initialTab}
         items={[
           {
             key: "model",

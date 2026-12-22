@@ -9,9 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/planning"
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // Only the public catalog, README and current revision are readable through this
@@ -103,31 +101,4 @@ func (a *apiHandlers) modelCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(status)
-}
-
-func templatesWithWeight(models []store.InferenceModel, provider, repo, revision string) []store.InferenceModel {
-	if repo == "" {
-		return models
-	}
-	if revision == "" {
-		return nil
-	}
-	var found []store.InferenceModel
-	for _, model := range models {
-		specs := model.Specs
-		model.Specs = nil
-		for _, spec := range specs {
-			weights, _ := inferencecatalog.DecodeWeightSources(spec.WeightSources)
-			for _, w := range weights {
-				if w.Provider == provider && w.RepoID == repo && w.Revision == revision && w.Subfolder == "" {
-					model.Specs = append(model.Specs, spec)
-					break
-				}
-			}
-		}
-		if len(model.Specs) > 0 {
-			found = append(found, model)
-		}
-	}
-	return found
 }

@@ -6,14 +6,17 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
-// Kind is what a use case's refusal is to its caller: the run's present
-// state refuses it, there is no such run, or the server failed. The API maps
-// it onto an HTTP status.
+// Kind is what a use case's refusal is to its caller: the request is wrong,
+// the run's present state refuses it, there is no such run, or the server
+// failed. The API maps it onto an HTTP status.
 type Kind int
 
 const (
 	// KindInternal: the server failed, or what it did is not confirmed.
 	KindInternal Kind = iota
+	// KindInvalid: the request itself is wrong, or asks for what the node its
+	// load comes from cannot do; sending it again fails again.
+	KindInvalid
 	// KindConflict: the run cannot take the request in the state it is in.
 	KindConflict
 	// KindNotFound: the run does not exist for the caller.
@@ -39,6 +42,9 @@ func KindOf(err error) Kind {
 	return KindInternal
 }
 
+// invalid marks err as a wrong request.
+func invalid(err error) error { return &kindError{kind: KindInvalid, err: err} }
+
 // conflict marks err as refused by the run's present state.
 func conflict(err error) error { return &kindError{kind: KindConflict, err: err} }
 
@@ -50,4 +56,10 @@ func internal(err error) error { return &kindError{kind: KindInternal, err: err}
 
 func productError(code, fallback string, params map[string]any) error {
 	return messages.NewProductError(code, fallback, params)
+}
+
+// InvalidParameter refuses one field of a request: field is its path in the
+// request, reason the English text.
+func InvalidParameter(field, reason string) error {
+	return invalid(productError(messages.ErrorBenchmarkParameterInvalid, reason, map[string]any{"field": field}))
 }

@@ -409,7 +409,11 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	var targetErr error
 	if input.TargetValidation == CollectTargetCapabilities {
 		targetErr = nil
-	} else if input.TargetValidation == ValidateTargetCapabilities {
+	} else if input.TargetValidation == ValidateTargetCapabilities ||
+		(input.AllowUnresolved && params.AssignedGPUs <= 0 && params.TensorParallel <= 0) {
+		// A preview the scheduler has not placed has no cards to state yet.
+		// Asking for them here would answer with "select devices" in place of
+		// the schedule's own reason; a placed launch is still checked below.
 		targetErr = ValidateTargetFeatures(input.Engine.Name(), launch, params)
 	} else {
 		targetErr = ValidateTargetLaunch(input.Engine.Name(), launch, params)

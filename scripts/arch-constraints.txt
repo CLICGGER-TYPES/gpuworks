@@ -73,7 +73,7 @@ api_opaque_response_fields	46	max
 api_deps_fields	64	max
 api_deployment_store_calls	38	max
 api_goroutines	5	max
-api_handwritten_json_decoders	4	max
+api_handwritten_json_decoders	3	max
 api_raw_request_body_reads	18	max
 api_route_session_violations	0	max
 api_routes_unclassified	0	max
@@ -107,7 +107,7 @@ peer_transfer_codeless_failure_writes	0	max
 download_status_classifiers_outside_download	0	max
 material_row_reads_outside_rows	0	max
 server_datadir_paths_undeclared	0	max
-api_os_file_writes	1	max
+api_os_file_writes	0	max
 material_holds_outside_materials	0	max
 member_data_paths_without_handover_cell	17	max
 member_local_reads_outside_fanout	2	max

@@ -67,6 +67,7 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	deployment.PreservePlanPin(dep, reqs, &body.Deployment)
 	next, nextReqs, status, err := a.editedDeployment(r.Context(), dep, reqs, shape, &body.Deployment)
 	if err != nil {
 		writeErr(w, status, err)
@@ -82,6 +83,18 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
+	}
+	// Changing a deployment under a standing L2 sleep order to an image that
+	// cannot reload weights after L2 fails in EditDeployment unless the edit
+	// wakes it. Refuse it before dry_run=1 whenever no wake choice can save it
+	// (!plan.CanWake) or the caller explicitly previewed a non-waking apply
+	// (body.Apply != "" && !body.Wake); an unspecified UI preview with
+	// plan.CanWake still receives the plan so the operator can pick wake.
+	if (!plan.CanWake || body.Apply != "") && !body.Wake {
+		if refusal := planning.CheckEditStandingL2Image(dep, next); refusal != nil {
+			writeSleepRefusal(w, http.StatusConflict, refusal)
+			return
+		}
 	}
 	if dryRun := r.URL.Query().Get("dry_run"); dryRun == "1" || dryRun == "true" {
 		writeJSON(w, http.StatusOK, plan)
@@ -155,8 +168,11 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 	}
 	retired, err := a.d.Store.EditDeployment(dep, reqs, edit)
 	if err != nil {
+		var refusal *messages.ProductError
 		switch {
 		case writeTenantDisabled(w, err):
+		case errors.As(err, &refusal) && refusal.Code() == messages.ErrorSleepL2ImageUnsupported:
+			writeErr(w, http.StatusConflict, refusal)
 		case errors.Is(err, store.ErrStateChanged):
 			writeProductError(w, http.StatusConflict, ErrorDeploymentChanged, "the deployment changed while the edit was written; read the draft again", nil)
 		case errors.Is(err, store.ErrNotFound):

@@ -28,25 +28,6 @@ func TestCatalogOnlyReadsListingsRevisionAndReadme(t *testing.T) {
 	}
 }
 
-func TestCatalogProfilesBelongToTheSelectedRepositoryRoot(t *testing.T) {
-	model := flatAPIFixture("org/repo", "root")
-	model.Specs[0].WeightSources = `[{"provider":"huggingface","repo_id":"org/repo","revision":"abc"}]`
-	other := model.Specs[0]
-	other.WeightSources = `[{"provider":"huggingface","repo_id":"org/repo","revision":"abc","subfolder":"gguf"}]`
-	model.Specs = append(model.Specs, other)
-	for _, tc := range []struct {
-		source, id, version string
-		n                   int
-	}{
-		{"huggingface", "org/repo", "abc", 1}, {"modelscope", "org/repo", "abc", 0}, {"huggingface", "org/repo-new", "abc", 0}, {"huggingface", "org/repo", "def", 0}, {"huggingface", "org/repo", "", 0},
-	} {
-		result := templatesWithWeight([]store.InferenceModel{model}, tc.source, tc.id, tc.version)
-		if len(result) != tc.n || (tc.n == 1 && len(result[0].Specs) != 1) {
-			t.Fatalf("wrong profiles for %s %s: %+v", tc.source, tc.id, result)
-		}
-	}
-}
-
 func TestCatalogIsAnAuthenticatedReadOnlyRoute(t *testing.T) {
 	rig := newPullRig(t)
 	for _, tc := range []struct {

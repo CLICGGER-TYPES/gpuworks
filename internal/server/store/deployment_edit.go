@@ -97,6 +97,11 @@ func (s *Store) EditDeployment(read *Deployment, readReqs nodelabel.Requirements
 		if !sameEditBasis(&current, read) {
 			return ErrStateChanged
 		}
+		if !edit.Wake && edit.Next.Image != current.Image {
+			if err := checkSleepImage(current.DesiredSleep, edit.Next.Image, ""); err != nil {
+				return err
+			}
+		}
 		currentReqs, err := requirementsTx(tx, id)
 		if err != nil {
 			return err

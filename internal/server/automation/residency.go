@@ -1,7 +1,6 @@
 package automation
 
 import (
-	"errors"
 	"sort"
 	"time"
 
@@ -41,7 +40,7 @@ type residencyState struct {
 	// take their cards back once they may.
 	preempted map[uint]time.Time
 	// draining are holders whose requests run on before they sleep.
-	draining map[uint]drain
+	draining map[uint]*yieldBatch
 	// wokeAt is when a wake was last ordered for a waiter, so a waiter whose
 	// wake is in flight is not ordered again on every pass.
 	wokeAt map[uint]time.Time
@@ -132,7 +131,7 @@ func (e *Evaluator) WithTermIdleGrace() *Evaluator {
 func (e *Evaluator) WithResidency(source ResidencySource, actions ResidencyActions) *Evaluator {
 	e.res = &residencyState{
 		source: source, actions: actions, demand: make(chan struct{}, 1),
-		awakeAt: map[uint]time.Time{}, preempted: map[uint]time.Time{}, draining: map[uint]drain{}, wokeAt: map[uint]time.Time{},
+		awakeAt: map[uint]time.Time{}, preempted: map[uint]time.Time{}, draining: map[uint]*yieldBatch{}, wokeAt: map[uint]time.Time{},
 		yieldedFor: map[uint]yielded{}, wakeTrigger: map[uint]string{}, starting: map[uint]bool{}, awakeSeen: map[uint]seenAwake{},
 		looked: map[uint]bool{}, overlapping: map[overlapPair]bool{},
 	}
@@ -169,15 +168,18 @@ func (e *Evaluator) residency(now time.Time) {
 	r.next = time.Time{}
 	r.looked = map[uint]bool{}
 	e.restorePreempted()
-	e.finishDrains(now)
 	waiters, err := r.source.Waiters()
 	if err != nil {
 		e.log.Warn("automation: read waiting requests", "err", err)
+		// Keep the batches' deadlines in view, but do not release or act on
+		// them until the waiters can be read again.
+		e.finishDrains(now, nil, false)
 		// Which cards the waiters want is unknown: the overlap correction
 		// waits for a look that knows.
 		r.looked = nil
 		return
 	}
+	e.finishDrains(now, waiters, true)
 	var queue []waiting
 	listed := map[uint]bool{}
 	for _, w := range waiters {
@@ -383,10 +385,10 @@ func (e *Evaluator) makeRoom(now time.Time, w waiting, yielding map[uint]bool) {
 	}
 	// Every holder gives way, or none does: putting some to sleep and not
 	// the others would take service away without making room.
-	for i, h := range blocking.Holders {
+	for _, h := range blocking.Holders {
 		yielding[h.DeploymentID] = true
-		e.yield(now, h, reasons[i], w)
 	}
+	e.yieldTogether(now, blocking.Holders, reasons, w)
 	// The waiter's wake waits for room; the waiting-wakes pass finishes it
 	// once the holders sleep.
 }
@@ -466,36 +468,6 @@ func (e *Evaluator) residencyDue() (time.Duration, bool) {
 		after = 0
 	}
 	return after, true
-}
-
-func (e *Evaluator) sleepHolder(id uint, instances []string, abort bool, params map[string]any) {
-	r := e.res
-	params["abort"] = abort
-	_, err := r.actions.Yield(id, instances, abort, copyParams(params))
-	if errors.Is(err, ErrWakeLanding) {
-		// Its wake had not landed after all (ordered since the look): no
-		// failure; the next look, once it serves, judges it again.
-		r.dueAt(e.now().Add(startingPoll))
-		return
-	}
-	if err != nil {
-		failed := copyParams(params)
-		failed["action"] = "sleep"
-		failed["reason"] = err.Error()
-		if code, ok := codeOf(err); ok {
-			failed["reason_code"] = code
-		}
-		e.actions.Record(id, EventScheduleActionFailed, failed)
-		return
-	}
-	delete(r.awakeAt, id)
-	delete(r.awakeSeen, id)
-	if to, ok := params["for_deployment"].(uint); ok {
-		r.yieldedFor[id] = yielded{to: to, at: e.now()}
-	}
-	if policy, ok := r.source.Wakeable(id); ok && policy.Preemptible() {
-		r.preempted[id] = e.now()
-	}
 }
 
 // stillWakingFor says the deployment gave its cards to one that has not woken

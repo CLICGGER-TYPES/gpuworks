@@ -32,6 +32,7 @@ type SleepOrderReader interface {
 // deployment on the cards a wake needs.
 type SleepOrderStore interface {
 	planning.SleepOrderStore
+	planning.YieldSleepStore
 	planning.OrderWakeStore
 	planning.YieldTargetsReader
 	ReleaseSleepHolds(depID uint) ([]string, error)
