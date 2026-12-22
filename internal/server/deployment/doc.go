@@ -19,10 +19,11 @@
 // more replica of a multi-node deployment (UnitSuggestions), deleting a
 // storage with the models that have no copy elsewhere (StorageDeleter), the
 // control planes sharing a storage (StoragePeers), clearing a storage's node
-// caches (StorageCacheClearer), reading a registered model's metadata again
-// (ModelRefresher), which facts a source or a browser gave replace a model's
-// (ApplyModelMeta, ApplyBrowserMeta) and why a source gave none
-// (ModelSourceNotice), both shared with registering a model, matching the
+// caches (StorageCacheClearer), deleting a node with its agent and the idle
+// deployments that may go with it (NodeDeleter), reading a registered model's
+// metadata again (ModelRefresher), which facts a source or a browser gave
+// replace a model's (ApplyModelMeta, ApplyBrowserMeta) and why a source gave
+// none (ModelSourceNotice), both shared with registering a model, matching the
 // inference templates a deployment is made from against accelerators
 // (FilterTemplates, DetectedTemplateSupport, OnlineCardsIn, ResolveChip), and
 // the deployment read model the list, the monitor and the batches share

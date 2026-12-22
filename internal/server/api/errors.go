@@ -45,10 +45,10 @@ const (
 	ErrorNodeAcceleratorHasInstances            = "NODE_ACCELERATOR_HAS_INSTANCES"
 	ErrorNodeDeleteHasInstances                 = messages.ErrorNodeDeleteHasInstances
 	ErrorNodeInUse                              = messages.ErrorNodeInUse
-	ErrorNodeDeleteCacheBusy                    = "NODE_DELETE_CACHE_BUSY"
-	ErrorNodeDeleteSSHRequired                  = "NODE_DELETE_SSH_REQUIRED"
-	ErrorNodeUninstallUnconfirmed               = "NODE_UNINSTALL_UNCONFIRMED"
-	ErrorNodeDeleteCleanupFailed                = "NODE_DELETE_CLEANUP_FAILED"
+	ErrorNodeDeleteCacheBusy                    = messages.ErrorNodeDeleteCacheBusy
+	ErrorNodeDeleteSSHRequired                  = messages.ErrorNodeDeleteSSHRequired
+	ErrorNodeUninstallUnconfirmed               = messages.ErrorNodeUninstallUnconfirmed
+	ErrorNodeDeleteCleanupFailed                = messages.ErrorNodeDeleteCleanupFailed
 	ErrorAuthNotConfigured                      = "AUTH_NOT_CONFIGURED"
 	ErrorInvalidCredentials                     = "INVALID_CREDENTIALS"
 	ErrorLoginThrottled                         = "LOGIN_THROTTLED"
