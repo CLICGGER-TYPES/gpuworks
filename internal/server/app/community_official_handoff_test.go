@@ -73,7 +73,7 @@ func TestCommunityOfficialOfflineHandoff(t *testing.T) {
 	r := unstartedImportRig(t)
 	dir := os.Getenv("GPUWORKS_TEST_OFFICIAL_DIR")
 	raw := importFixture(t, "signed/qwen.yaml")
-	cfg := marketplace.OfflineConfig{Directory: r.trust, Imports: communityImports{st: r.db, files: r.files}}
+	cfg := marketplace.OfflineConfig{Directory: r.trust, Imports: marketplace.NewLocalImports(r.db, r.files, nil)}
 	if dir == "" {
 		cfg.Now = func() time.Time { return r.now }
 	} else {

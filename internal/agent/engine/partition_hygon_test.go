@@ -272,8 +272,12 @@ func TestHygonProbeMountsHostDTK(t *testing.T) {
 	if got, want := ws.Mounts[len(ws.Mounts)-1], (agentruntime.Mount{Source: h.dtkDir, Target: "/opt/dtk", ReadOnly: true}); got != want {
 		t.Fatalf("probe DTK mount = %+v, want %+v", got, want)
 	}
-	if len(ws.DockerArgs) != 2 || ws.DockerArgs[0] != "--tmpfs" || ws.DockerArgs[1] != "/var/log/hylog:rw,nosuid,nodev,mode=1777" {
-		t.Fatalf("probe needs an ephemeral log directory writable by non-root: %v", ws.DockerArgs)
+	wantTmpfs := []agentruntime.TmpfsMount{{Target: "/var/log/hylog", Options: "rw,nosuid,nodev,mode=1777"}}
+	if len(ws.Tmpfs) != 1 || ws.Tmpfs[0] != wantTmpfs[0] {
+		t.Fatalf("probe needs an ephemeral log directory writable by non-root: tmpfs=%+v, want %+v", ws.Tmpfs, wantTmpfs)
+	}
+	if len(ws.DockerArgs) != 0 {
+		t.Fatalf("probe must emit typed Tmpfs instead of raw DockerArgs: %v", ws.DockerArgs)
 	}
 }
 

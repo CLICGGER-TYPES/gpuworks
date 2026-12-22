@@ -120,7 +120,7 @@ func TestSimulatedNodeConfinesWhatTheServerPushes(t *testing.T) {
 			t.Fatalf("status = %+v, want refused", st)
 		}
 	}
-	if s.isDownloading("m1") || s.isDownloading("m2") {
+	if s.modelWork().isDownloading("m1") || s.modelWork().isDownloading("m2") {
 		t.Fatal("a refused download started")
 	}
 

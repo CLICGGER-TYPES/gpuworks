@@ -488,7 +488,7 @@ A disabled tenant refuses every credential of its accounts and starts no new wor
 | GET | `/api/v1/nodes/{uuid}/replicas` | Instances still running on the node and how eviction handles them: `{"scheduling", "items": [{"instance", "deployment_id", "deployment", "state", "kind"}]}`. `kind` is `pool` (moves to another node), `pinned` (the deployment is pinned only to this node and waits), or `named` (a multi-node or PD rank: a drain starts a replacement on another node first and switches over once it runs, waiting if there is no node to go to; only forced eviction removes it immediately); stopped and failed instances are excluded. While draining, rows may also include `drain_reason` (latest structured scheduling feedback), `drain_reason_at`, `drain_message` (the English message of the latest failed attempt on another node), and `drain_failure` (that attempt's structured failure reason, shaped like an instance's `runtime_failure`; absent for older attempts). These are existing observations, not a new persisted drain state; use the timestamp to distinguish historical feedback. The optional top-level `drain_offline` indicates that the agent is currently disconnected, so retirement and container removal cannot be confirmed; it clears after reconnection. | JWT |
 | POST | `/api/v1/nodes/{uuid}/evict` | Force eviction: immediately remove every replica on the node without waiting for replacements (the replica's leader drains, followed by its followers). Replicas are recreated wherever placement is possible, without counting toward retries; returns `{"evicted": [leader UUID…]}` (202). Returns 409 `NODE_SCHEDULABLE` if the node is still schedulable | JWT |
 | PUT | `/api/v1/nodes/{uuid}/labels` | Replace node labels (key/value; an empty object clears them). Keys must not use the platform-reserved `gpuworks.ai/` namespace or its subdomains | JWT |
-| PATCH | `/api/v1/nodes/{uuid}/name` | Rename the node | JWT |
+| PATCH | `/api/v1/nodes/{uuid}/name` | Set the node display name with a string `name`. Send `{"name":""}` to clear it. A missing or `null` `name` returns 400 `FIELD_INVALID` and leaves the name unchanged | JWT |
 | PATCH | `/api/v1/nodes/{uuid}/accelerator` | Select the accelerator vendor managed on the node: `{"accelerator":"auto"}`; also accepts `nvidia`, `ascend`, `hygon`, `ppu`, or `amd`. On success, restarts the agent and returns the node; see [Node Scheduling and Accelerator Switching](#节点调度与加速卡切换) for restrictions | JWT |
 | GET | `/api/v1/nodes/{uuid}/pull-proxy` | The proxy used by the node: `proxy` (the first proxy entry that selects it, in the same form as an item in `/pull/proxies`; `null` when no entry selects it, in which case the node agent uses its own environment) and `runtime`: the runtime type. Docker nodes also include the proxy actually used by dockerd, whether it matches the entry (`applied`; when the node has no proxy, compares systemd's currently loaded `configured_*` configuration with actual values), live-restore, whether `daemon.json` also configures a proxy, and the agent's privileges (`root` / `sudo` / `none`) | JWT |
 | GET | `/api/v1/nodes/{uuid}/network` | Removed: 410 `SETTING_REMOVED` (`route` points to `/api/v1/pull/proxies`). Node proxies and site addresses are configured by node labels in pull settings (`/nodes/{uuid}/pull-proxy` identifies the entry used by the node) | JWT |
@@ -709,7 +709,7 @@ Extension-held cards: an extension module can also hold a single card out of sch
 
 `GET /api/v1/nodes/{uuid}` carries `gpu_isolation` for a Kubernetes node whose NVIDIA instance pods are held to their own card by `CUDA_VISIBLE_DEVICES` alone (soft isolation: the pods can see every GPU device of the node): `level` (`soft`), `reason` (`cdi_names_missing`: the toolkit resolves `NVIDIA_VISIBLE_DEVICES` as CDI names and no CDI spec names the card), `toolkit` (`gpu_operator` or `host`, when the agent can tell), `cards`, and `fixes`: each has a `code` and `commands` to run in order, exactly as written, chosen by the server from `toolkit`. It comes from the agent's latest status report and is not stored: it is absent while the node is offline, strictly isolated, or runs an older agent, and the node list does not carry it.
 
-`GET /api/v1/nodes/{uuid}` carries `ucx_netlink_hang` for a node whose kernel hangs UCX (bundled with NIXL, which PD's `vllm-nixl` and `sglang-nixl` move the KV over): `kernel` (the kernel release, omitted when it cannot be read) and `fixes`, each with a `code` (`disable_ipv6_now`, `disable_ipv6_persist`) and `commands` to run in order, as written (turn IPv6 off for the whole host; the first lasts until the next reboot, the second writes `/etc/sysctl.d/90-gpuworks-ucx.conf` to keep it). It comes from the agent's latest status report (checked again every 15 minutes) and is never stored: a node that is offline, unaffected or runs an older agent has no such field; the node list does not carry it.
+`GET /api/v1/nodes/{uuid}` carries `ucx_netlink_hang` for a node whose kernel hangs UCX (bundled with NIXL, which PD's `vllm-nixl-ucx` and `sglang-nvidia-nixl-ucx` move the KV over): `kernel` (the kernel release, omitted when it cannot be read) and `fixes`, each with a `code` (`disable_ipv6_now`, `disable_ipv6_persist`) and `commands` to run in order, as written (turn IPv6 off for the whole host; the first lasts until the next reboot, the second writes `/etc/sysctl.d/90-gpuworks-ucx.conf` to keep it). It comes from the agent's latest status report (checked again every 15 minutes) and is never stored: a node that is offline, unaffected or runs an older agent has no such field; the node list does not carry it.
 
 `PATCH /api/v1/nodes/{uuid}/accelerator` selects which vendor's cards to manage on a host with multiple vendors. The selection is saved only after the agent accepts it and restarts in place.
 The returned node's `accelerator_preference` indicates the selection; `accelerator_vendors` lists `{vendor, cards, model}` for each vendor on the host.
@@ -980,7 +980,7 @@ Failures leave the catalog unchanged. Handle the following errors:
 - The channel has not published a catalog: 404 `UPDATE_NOT_PUBLISHED`.
 - The edition has no online channel: 409 `UPDATE_NO_CHANNEL`; upload the catalog file instead.
 - Invalid content: 400 `IMAGE_MANIFEST_INVALID`; a name or ref conflicts with a community/custom row: 400 `IMAGE_IMPORT_CONFLICT`.
-- Uploading the compatibility catalog for older servers returns 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`. The response parameter `params.path` names the signed index entry `image_catalog_v8.path`. Download the file it points to and upload that file.
+- Uploading the compatibility catalog for older servers returns 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`. The response parameter `params.path` names the signed index entry `image_catalog_v9.path`. Download the file it points to and upload that file.
 
 `POST /images/sync` over a catalog uploaded by hand, when the channel's catalog differs and `replace_uploaded=true` is absent, returns 409 `IMAGE_CATALOG_UPLOADED` (`params.current` and `params.latest` are the two catalog versions) and leaves the catalog unchanged.
 
@@ -1916,6 +1916,13 @@ When a unit starts, the controller plans its nodes against the current free card
 
 `PUT /deployments/{id}/placement-mode` switches between automatic and manual; existing deployments are manual.
 
+Node requirements for Mooncake RDMA
+
+| Code | Parameters | Meaning |
+|---|---|---|
+| `PD_MOONCAKE_RUNTIME` | mode, node, runtimes | The node runtime does not support the mode. |
+| `PD_RDMA_ENDPOINT` | node, network | All Mooncake RDMA modes require a routable address and an HCA on the selected network. |
+
 ### Evaluation Requests and Acquisition Estimates
 
 Deployment requests do not select where images or models come from ([ADR 0048](../adr/0048-pull-settings.md)): `model_source` contains only `{storage_id, provider}`. The former is the storage where a node saves the model it acquires; the latter selects the weight provider for the running template (`huggingface` / `modelscope`). `acquisition.nodes[]` provides estimates for the nodes specified in the request (manual placement or multi-node, in rank order). These are estimates only; the node reassesses acquisition when it starts:
@@ -2042,7 +2049,7 @@ Scripts and third-party clients cannot directly reuse vLLM parameters for SGLang
 
 ```json
 {"placement": {"pd": {
-  "mode": "vllm-nixl",
+  "mode": "vllm-nixl-ucx",
   "roles": {
     "prefill": {"tp": 1, "units": [{"node_uuid": "n1", "gpus": [0]}]},
     "decode":  {"tp": 2, "pp": 1, "units": [{"node_uuid": "n2", "followers": [{"node_uuid": "n3"}]}]}
@@ -2052,16 +2059,17 @@ Scripts and third-party clients cannot directly reuse vLLM parameters for SGLang
 }}}
 ```
 
-- `mode`: one of the engine profile's `pd_modes` (`vllm-nixl`, `vllm-ascend-mooncake`, `vllm-mooncake`, `vllm-ppu-mooncake`, `sglang-nixl`, `sglang-mooncake`, `sglang-ppu-ipc`, `sglang-ppu-mooncake`). All unknown fields are rejected.
+- `mode`: use a mode from the engine profile’s `pd_modes`. See [PD disaggregation](../how-to/pd-disaggregation.md) for the modes. Existing clients can still send legacy IDs. All unknown fields are rejected.
 - Each `unit` is a replica; `gpus` can be omitted. `followers` makes the replica span multiple nodes (ranks 1…N), in which case the role must specify `tp`.
   For each rank, the GPU count is `tp × pp` divided by the number of ranks.
-- Allowed values and defaults for `fallback` and `kv_load_failure` depend on the mode: for `vllm-nixl`, `vllm-ascend-mooncake`, and `vllm-mooncake`, `fallback`
-  is `decode` (default) or `fail`, and `kv_load_failure` is `fail` (default) or `recompute`. For `sglang-nixl`, `sglang-mooncake`, `sglang-ppu-ipc`, `sglang-ppu-mooncake`, and
-  `vllm-ppu-mooncake`, `fallback` only accepts `fail`, and there is no `kv_load_failure`. Values disallowed by the mode return `PD_FALLBACK_INVALID` /
+- Allowed values and defaults for `fallback` and `kv_load_failure` depend on the mode: for `vllm-nixl-ucx`, `vllm-ascend-mooncake-hccl`, and `vllm-mooncake`, `fallback`
+  is `decode` (default) or `fail`, and `kv_load_failure` is `fail` (default) or `recompute`. For `sglang-nvidia-nixl-ucx`, `sglang-hygon-mooncake-rdma`, `sglang-nvidia-mooncake-rdma`, `sglang-ppu-mooncake-ipc`, `sglang-ppu-mooncake-rdma`, and
+  `vllm-ppu-mooncake-rdma`, `fallback` only accepts `fail`, and there is no `kv_load_failure`. Values disallowed by the mode return `PD_FALLBACK_INVALID` /
   `PD_KV_LOAD_FAILURE_INVALID`. For `PD_FALLBACK_INVALID`, `params` includes `mode`, `value`, and `allowed` (a comma-separated string of allowed values).
 - In `GET /api/v1/engines`, each engine's `pd_modes[]` provides these rules: `name`, `vendors`, `roles`, `scalable_to_zero` (roles that can scale to 0
   while running), `tp_rule`, `max_units_per_role`, `fallbacks`, `kv_load_failures` (the first entry is the default), and `unverified`.
 - Specifying it together with `nnodes`, `node_uuids`, or `replicas > 1` returns `PD_SHAPE_CONFLICT`. For automatic placement, use `placement_mode: "auto"` with units that omit `node_uuid` (see [Automatically Placed Multi-Node and PD Deployments](#自动放置多机与-pd-部署)).
+- When the image explicitly lacks support for the selected same-host IPC mode, evaluation returns `PD_IMAGE_UNSUPPORTED` on `errors[].field` = `image` with parameters `image` and `mode`. Creating a deployment or switching to an unsupported image during an edit returns the same HTTP 400 error. The saved deployment is unchanged.
 - In the evaluation response, `errors[].field` is `placement.pd.mode` for `PD_SPEC_MODE_MISMATCH`, `PD_MODE_UNKNOWN`, and `PD_MODE_ENGINE_MISMATCH`.
   The field for `PD_FALLBACK_INVALID` is `placement.pd.fallback`. Number and GPU validation errors use the path in `params.field`,
   for example `placement.pd.roles.prefill.units[0].gpus[0]`. Other PD validation errors without a specific field use `placement.pd`.
@@ -2566,7 +2574,7 @@ PD deployments also return `pd`:
 
 - `effectiveness_pct`, `fallback_rate_pct`, `fallbacks` (counts by fallback reason), `prefill_waiting_avg`, and `avg_prompt_tokens`.
 - `prefill_stage_avg_ms` and `prefill_stage_p95_ms`: mean and P95 time the gateway waits for prefill, both over the last 5 minutes; P95 comes from the request segment histogram.
-- `kv_transfer.exposed`: whether the engine exports KV transfer metrics; for `vllm-ascend-mooncake` and `vllm-mooncake`, this is `false`, and all other transfer fields are `null`.
+- `kv_transfer.exposed`: whether the engine exports KV transfer metrics; for `vllm-ascend-mooncake-hccl` and `vllm-mooncake`, this is `false`, and all other transfer fields are `null`.
 - Other `kv_transfer` fields: per-transfer `avg_ms`, `p95_ms`, and `avg_mb`; transfer speed `mb_per_s`; and counts of `failed` (decode pull failure) and `expired` (prefill KV lease expires without being pulled) within the window. Values are `null` when no data is available.
 
 ### Find Requests Across Deployments
@@ -3479,7 +3487,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 48a0c94b53207706c7017f75767e0bd759b2bcc47956e2c6b81c5e49f04bdabf ### Disabling and enabling a tenant -->
 
-<!-- translation-source-sha256: 3449932814c71cd7d5bb9c40d2c8db582568b34116e06daa84bb6fbd2820c136 ## Nodes (Node Connection) -->
+<!-- translation-source-sha256: 831e09ea6305544ed4888ae178054870ecdf25b12db762f9e25fa6c48057ef06 ## Nodes (Node Connection) -->
 
 <!-- translation-source-sha256: 361a459894c941a54fc504bbad1a5808c2ba6c7ea3855005b398451b894c5926 ### Bulk Agent Upgrades -->
 
@@ -3499,7 +3507,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: fce169a4cb7bee2f56727bb980cfdae24b94c38dfa145e356f59cd220e7c594a ### SSH Checks and Installation -->
 
-<!-- translation-source-sha256: 768587b9e56e4ee5ce4b0d2a61012ec3ddd9a1052572c009e1285bfad86645f1 ### Node Scheduling and Accelerator Switching -->
+<!-- translation-source-sha256: 3feea0dd76d78c360ce21da895c2c463c002ff578cb88c1834a64b1f2aed9787 ### Node Scheduling and Accelerator Switching -->
 
 <!-- translation-source-sha256: 1934a1cc6444bd93cb742e31030cc4f6edae15964d8d78e56440bf24ece52278 ### Node Labels: Written and Generated -->
 
@@ -3521,7 +3529,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 2e4d8e829cd0c09e9e19024537779253106fec4bbb6e3a329b1b50dafa08d309 ### Storage File Operation Scope and Errors -->
 
-<!-- translation-source-sha256: c1e8628a856a28542fe0626819b0bb550b692b73e90d1000414acd223f1a5b5c ### Catalog Import Results -->
+<!-- translation-source-sha256: 51dd091855ba0accaf5db195800ea9243a36af63366ff4fd9985e60a03fd7812 ### Catalog Import Results -->
 
 <!-- translation-source-sha256: b18ad2e68a24addd72a418d9fbbe19b2ef5ac31d66ef6739c2ba924848b9b706 ## Inference Templates (Inference Catalog/Templates) -->
 
@@ -3573,13 +3581,13 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 0f0a082457b71b7b84fc5ccfbc720519dfaadc866643d2f9b66c82663bc1e829 ### Health Checks -->
 
-<!-- translation-source-sha256: fd579e56a957aaffc7a43af7349548043546c9178bddc1067d6725c22c784ef3 ### Automatically Placed Multi-Node and PD Deployments -->
+<!-- translation-source-sha256: 5cf9280d2949834831e5dde5fde2aa52d6a4cc5fcf9d580b674ec523011c8227 ### Automatically Placed Multi-Node and PD Deployments -->
 
 <!-- translation-source-sha256: 4746449fc90f7cb2d9e16e5561c9f3741478453fa0b9ef38fbeb11182ab55bf9 ### Evaluation Requests and Acquisition Estimates -->
 
 <!-- translation-source-sha256: 0b597135958103a251fbccfd14e37bf3ae08bb5838c9487eba4a3a1bd5851858 ### Evaluation Field Errors (`errors[]`) and `ok=false` Semantics -->
 
-<!-- translation-source-sha256: 6bcf12f225305d725f14798764df6de5aaf4e45f3b6d0e61917818240baa19d4 ### PD Disaggregation Deployments (`placement.pd`) -->
+<!-- translation-source-sha256: 84997dd429729f4f7b5bb25280c83c46b9dd6c6404feed30fcbe7ddb70dbeb34 ### PD Disaggregation Deployments (`placement.pd`) -->
 
 <!-- translation-source-sha256: 924da5e895b7d434bad63537918953e1d7420935e606c30224072d592b47dd88 ## Benchmarks -->
 
@@ -3627,7 +3635,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: ceda5f892082fc2e47646b6ff297be2b905de175372f688d3e5b706896532b82 ### Monitoring Reads on a Control-Plane Cluster -->
 
-<!-- translation-source-sha256: dc259b416f91cf0e6131fcdfc72b2a0e8561abd1d8cb50a769d59c482dfc0a12 ### Service Monitoring Response -->
+<!-- translation-source-sha256: ba5651e43373890999c85e29f73c351e6a3b91f91b44186b3742dab1718f5099 ### Service Monitoring Response -->
 
 <!-- translation-source-sha256: 0bdfd51481530acc6259df936fac9bf77e91b4a08e8621bab5e54dbdce504a5c ### Find Requests Across Deployments -->
 

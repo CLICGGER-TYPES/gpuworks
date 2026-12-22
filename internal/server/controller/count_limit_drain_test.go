@@ -34,7 +34,7 @@ func drainUnder(t *testing.T, name string, n int, limit int64) (c *Controller, s
 	in.Store(countlimit.NewLimits([]countlimit.Limit{{Tenant: 1, Dimension: countlimit.Cards, Max: limit}}))
 	counter = countlimit.New(countlimit.Config{Limits: in.Load, Read: func(context.Context) (map[uint]countlimit.Usage, error) { return planning.CountLimitUsage(st) }})
 	c = New(st, hub, nil)
-	c.SetLaunchGates(LaunchGates{Counts: counter})
+	c.Configure(WithLaunchGates(LaunchGates{Counts: counter}))
 	if err := counter.Rebuild(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +381,7 @@ func TestALimitLoweredBelowTheUseHoldsTheDrain(t *testing.T) {
 	var in atomic.Pointer[countlimit.Limits]
 	in.Store(countlimit.NewLimits([]countlimit.Limit{{Tenant: 1, Dimension: countlimit.Cards, Max: 0}}))
 	lowered := countlimit.New(countlimit.Config{Limits: in.Load, Read: func(context.Context) (map[uint]countlimit.Usage, error) { return planning.CountLimitUsage(st) }})
-	c.SetLaunchGates(LaunchGates{Counts: lowered})
+	c.Configure(WithLaunchGates(LaunchGates{Counts: lowered}))
 	if err := lowered.Rebuild(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +407,7 @@ func TestADrainOfTwoReplicasAtTheLimitCompletes(t *testing.T) {
 	in.Store(countlimit.NewLimits([]countlimit.Limit{{Tenant: 1, Dimension: countlimit.Cards, Max: 2}}))
 	counter := countlimit.New(countlimit.Config{Limits: in.Load, Read: func(context.Context) (map[uint]countlimit.Usage, error) { return planning.CountLimitUsage(st) }})
 	c := New(st, hub, nil)
-	c.SetLaunchGates(LaunchGates{Counts: counter})
+	c.Configure(WithLaunchGates(LaunchGates{Counts: counter}))
 	now := time.Now()
 	c.now = func() time.Time { return now }
 	step := func() {

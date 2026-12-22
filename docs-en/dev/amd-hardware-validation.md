@@ -15,7 +15,7 @@ Automatic probing preserves the existing vendor priority. Select `amd` explicitl
 
 AMD uses the shared Prober, DriverAwareInjector, and target-constraint interfaces without depending on another vendor's driver, prober, topology injector, or model templates. The shared layer contains host facts, capability declarations, and refusal contracts; AMD's own prober handles KFD/render mapping and ROCm device injection. Missing OS, architecture, or runtime facts produce runtime_unreported; known mismatches produce runtime_unsupported. Neither authorizes a launch. Template candidates are checked against the actual matching cards: a NVIDIA card cannot stand in for an AMD-only match on a mixed node, while a template allowing NVIDIA can still select that card. All vendors consume the resolved launch feature snapshot; explicitly constrained targets cannot bypass admission through an unknown command.
 
-The implementation admission scope is Linux amd64, Docker/nerdctl/runveil, and full-GPU deployment (single host or vLLM multi-node). Validate each image, model, and target device separately; passing one combination does not establish compatibility across AMD GPUs. Data parallelism takes the same path as on NVIDIA, and GPU-memory partitioning is the `amd-dgpu` backend; validate sleep and PD (`vllm-nixl`) per image and network; validate multi-node and pipeline parallelism per network and RCCL version. System RAM is not automatically schedulable GPU memory.
+The implementation admission scope is Linux amd64, Docker/nerdctl/runveil, and full-GPU deployment (single host or vLLM multi-node). Validate each image, model, and target device separately; passing one combination does not establish compatibility across AMD GPUs. Data parallelism takes the same path as on NVIDIA, and GPU-memory partitioning is the `amd-dgpu` backend; validate sleep and PD (`vllm-nixl-ucx`) per image and network; validate multi-node and pipeline parallelism per network and RCCL version. System RAM is not automatically schedulable GPU memory.
 
 UMA capacity probing is enabled only through the narrow AMD395 path constrained by explicit device facts: PCI device `0x1586`, KFD `gfx1151`, and a unique KFD node matching the DRM render minor and PCI domain/location. The single KFD public bank must be a system-memory heap whose capacity exactly matches the GTT total for the same DRM device. When these facts agree, GPUWorks reports that KFD/GTT pool capacity and uses GTT used for utilization; this is the pool the driver exposes to the GPU, not onboard VRAM, total host RAM, or current HIP free memory. Missing or conflicting AMD395 UMA facts report unknown capacity and degrade the card; a small dedicated carve-out is not treated as verified healthy capacity. Other AMD/APU devices are not classified as UMA from `local_mem_size=0` alone.
 
@@ -60,7 +60,7 @@ Software fixtures cover damaged fields, partial inventories, duplicate identitie
 
 <!-- translation-source-sha256: da6d180f2f6b57758a611b4e34b93c2a2f437129fbd32255bce5e3d014fc2116 # AMD Integration Structure and Hardware Validation -->
 
-<!-- translation-source-sha256: 45d7a9d5088ce858e4b9bf57559e7d88e0872873b315aedb9b24120f6c9af3d8 ## Responsibilities and support boundary -->
+<!-- translation-source-sha256: edff1c61bfc2d98ef6a3c26ab5faf0f74d5b3c7867733ce39a72c6d05d6b592b ## Responsibilities and support boundary -->
 
 <!-- translation-source-sha256: 52a0ae86c1c65e7a73af1e1623bea73c6f1466c271376c713afd5c625311d123 ## Host preparation and import -->
 

@@ -28,7 +28,7 @@ func TestANewTermCreditsAPDUnitOnce(t *testing.T) {
 	var in atomic.Pointer[countlimit.Limits]
 	in.Store(countlimit.NewLimits([]countlimit.Limit{{Tenant: 1, Dimension: countlimit.Cards, Max: 4}}))
 	counter := countlimit.New(countlimit.Config{Limits: in.Load, Read: func(context.Context) (map[uint]countlimit.Usage, error) { return planning.CountLimitUsage(f.st) }})
-	f.ctrl.SetLaunchGates(LaunchGates{Counts: counter})
+	f.ctrl.Configure(WithLaunchGates(LaunchGates{Counts: counter}))
 	rebuild := func() {
 		t.Helper()
 		if err := counter.Rebuild(context.Background()); err != nil {

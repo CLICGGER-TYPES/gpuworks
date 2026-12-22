@@ -55,6 +55,7 @@ type Unpacker struct {
 	dirs         []dirMeta
 	whiteouts    []pendingWhiteout
 	pendingLinks []pendingLink
+	stagePath    string // private staging directory for hard-link sources, see unpack_links.go
 }
 
 type pendingWhiteout struct {
@@ -81,6 +82,7 @@ func (u *Unpacker) Unpack(ctx context.Context, layers []LayerSource) error {
 	}
 	u.umask = currentUmask()
 	u.table = newPathTable()
+	defer u.removeStage()
 
 	// Start the largest layers first: the whole unpack finishes no sooner than
 	// the longest single inflate, so that one must not be left until last.
@@ -132,6 +134,9 @@ func (u *Unpacker) Unpack(ctx context.Context, layers []LayerSource) error {
 		}(index)
 	}
 	wg.Wait()
+	// Staged link sources are only needed while layers run; remove them before
+	// the whiteout pass so an opaque marker at the root cannot see them.
+	u.removeStage()
 	if firstErr != nil {
 		return firstErr
 	}
@@ -155,14 +160,50 @@ func (u *Unpacker) Unpack(ctx context.Context, layers []LayerSource) error {
 }
 
 func (u *Unpacker) unpackLayer(ctx context.Context, layer LayerSource, index int32) error {
-	stream, err := layer.Open(ctx)
+	input, closeLayer, err := u.openLayerTar(ctx, layer, true)
 	if err != nil {
 		return err
 	}
-	defer stream.Close()
+	defer closeLayer()
+
+	buf := make([]byte, copyBufferSize)
+	reader := tar.NewReader(input)
+	var links layerLinks
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if err := u.handleEntry(header, reader, index, buf, &links); err != nil {
+			return err
+		}
+	}
+	return u.resolveShadowedLinks(ctx, layer, index, &links, buf)
+}
+
+// openLayerTar opens a layer and undoes its compression, detected from magic
+// bytes. count reports the bytes read to Progress; a layer read a second time
+// (resolveShadowedLinks) must not be counted twice.
+func (u *Unpacker) openLayerTar(ctx context.Context, layer LayerSource, count bool) (io.Reader, func(), error) {
+	stream, err := layer.Open(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	closers := []func(){func() { stream.Close() }}
+	closeAll := func() {
+		for i := len(closers) - 1; i >= 0; i-- {
+			closers[i]()
+		}
+	}
 
 	counted := io.Reader(stream)
-	if u.Progress != nil {
+	if count && u.Progress != nil {
 		counted = &countingReader{inner: stream, report: func(n int64) { u.Progress(layer.Digest, n) }}
 	}
 	buffered := bufio.NewReaderSize(counted, 1<<20)
@@ -172,39 +213,24 @@ func (u *Unpacker) unpackLayer(ctx context.Context, layer LayerSource, index int
 	case len(magic) >= 2 && magic[0] == 0x1f && magic[1] == 0x8b:
 		zr, err := kgzip.NewReader(buffered)
 		if err != nil {
-			return fmt.Errorf("open gzip: %w", err)
+			closeAll()
+			return nil, nil, fmt.Errorf("open gzip: %w", err)
 		}
-		defer zr.Close()
+		closers = append(closers, func() { zr.Close() })
 		input = zr
 	case len(magic) == 4 && magic[0] == 0x28 && magic[1] == 0xb5 && magic[2] == 0x2f && magic[3] == 0xfd:
 		zr, err := zstd.NewReader(buffered)
 		if err != nil {
-			return fmt.Errorf("open zstd: %w", err)
+			closeAll()
+			return nil, nil, fmt.Errorf("open zstd: %w", err)
 		}
-		defer zr.Close()
+		closers = append(closers, zr.Close)
 		input = zr
 	}
-
-	buf := make([]byte, copyBufferSize)
-	reader := tar.NewReader(input)
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		header, err := reader.Next()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if err := u.handleEntry(header, reader, index, buf); err != nil {
-			return err
-		}
-	}
+	return input, closeAll, nil
 }
 
-func (u *Unpacker) handleEntry(header *tar.Header, reader io.Reader, index int32, buf []byte) error {
+func (u *Unpacker) handleEntry(header *tar.Header, reader io.Reader, index int32, buf []byte, links *layerLinks) error {
 	name, err := cleanEntryPath(header.Name)
 	if err != nil {
 		if errors.Is(err, errSkipEntry) {
@@ -227,6 +253,8 @@ func (u *Unpacker) handleEntry(header *tar.Header, reader io.Reader, index int32
 		return nil
 	}
 
+	links.forget(u, index, name)
+
 	if header.Typeflag == tar.TypeDir {
 		// Directories are shared by construction: every layer that touches a
 		// subtree repeats its parents. They are never a conflict, only a
@@ -245,6 +273,10 @@ func (u *Unpacker) handleEntry(header *tar.Header, reader io.Reader, index int32
 		return u.mkdirEntry(header, u.Root, name)
 	}
 
+	if header.Typeflag == tar.TypeLink {
+		return u.handleHardLink(header, name, index, links)
+	}
+
 	shadowed, releaseAncestors := u.table.holdAncestors(name, index)
 	if shadowed {
 		return nil
@@ -260,13 +292,6 @@ func (u *Unpacker) handleEntry(header *tar.Header, reader io.Reader, index int32
 	state.isDir = false
 
 	err = u.writeEntry(header, reader, u.Root, name, buf)
-	var pending *pendingLinkError
-	if errors.As(err, &pending) {
-		u.mu.Lock()
-		u.pendingLinks = append(u.pendingLinks, pendingLink{source: pending.source, target: pending.target})
-		u.mu.Unlock()
-		return nil
-	}
 	if errors.Is(err, errSkipEntry) {
 		return nil
 	}

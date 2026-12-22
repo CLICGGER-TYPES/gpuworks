@@ -642,7 +642,7 @@ test("the /dev/shm field shows the size the evaluated draft resolves to", async 
   // A PD draft resolves a size per role, so no single size is promised.
   render(
     <I18nextProvider i18n={i18n}>
-      <Host result={{ shm_bytes: 16 * 2 ** 30, pd: { mode: "vllm-nixl", roles: [] } }} />
+      <Host result={{ shm_bytes: 16 * 2 ** 30, pd: { mode: "vllm-nixl-ucx", roles: [] } }} />
     </I18nextProvider>,
   );
   assert.equal(shmField().placeholder, "16");

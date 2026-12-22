@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"gorm.io/gorm"
@@ -9,9 +10,13 @@ import (
 
 func communityPilot(t *testing.T, version int) *gorm.DB {
 	t.Helper()
-	_, db := databaseThrough(t, 324)
+	first := 325
+	if version >= 331 {
+		first = 331
+	}
+	_, db := databaseThrough(t, first-1)
 	catalog := migrationByName(t, communityCatalogMarker)
-	catalog.Version = 325
+	catalog.Version = first
 	if err := migrateDB(db, []migration{catalog}); err != nil {
 		t.Fatal(err)
 	}
@@ -38,10 +43,13 @@ func communityPilot(t *testing.T, version int) *gorm.DB {
 		EffectiveParams: []byte("params"), ArtifactRefs: []byte("refs")}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if version == 326 {
-		bindings := migrationByName(t, "community_release_bindings")
-		bindings.Version = 326
-		if err := migrateDB(db, []migration{bindings}); err != nil {
+	for i, name := range []string{"community_release_bindings", "community_release_pins"} {
+		if first+i+1 > version {
+			break
+		}
+		step := migrationByName(t, name)
+		step.Version = first + i + 1
+		if err := migrateDB(db, []migration{step}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -49,7 +57,7 @@ func communityPilot(t *testing.T, version int) *gorm.DB {
 }
 
 func TestCommunityPilotUpgrade(t *testing.T) {
-	for _, version := range []int{325, 326} {
+	for _, version := range []int{325, 326, 331, 332, 333} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			db := communityPilot(t, version)
 			for range 2 {
@@ -68,7 +76,8 @@ func TestCommunityPilotUpgrade(t *testing.T) {
 				m := db.Migrator()
 				if !m.HasColumn("cluster_admissions", "member_id") || !m.HasColumn("cluster_invitations", "replaces_key_fingerprint") ||
 					!m.HasIndex("cluster_admissions", "idx_cluster_admission_member_id") || !m.HasIndex("cluster_invitations", "idx_cluster_invitation_replaces") ||
-					!m.HasTable(&BatchResultSegment{}) {
+					!m.HasTable(&BatchResultSegment{}) || !m.HasColumn(&Image{}, "PDIPC") ||
+					!m.HasIndex("deployment_origins", "idx_deployment_origin_release") {
 					t.Fatal("missing upstream schema")
 				}
 				var n int
@@ -82,6 +91,92 @@ func TestCommunityPilotUpgrade(t *testing.T) {
 				if err != nil || n != 1 {
 					t.Fatalf("pilot data changed: %d, %v", n, err)
 				}
+			}
+		})
+	}
+}
+
+func TestCommunityRelocationRollback(t *testing.T) {
+	db := communityPilot(t, 333)
+	const oldCommand = "exec vllm serve /model --port 30000"
+	if err := db.Exec("UPDATE inference_specs SET manual_command = ? WHERE name='local'", oldCommand).Error; err != nil {
+		t.Fatal(err)
+	}
+	model := InferenceModel{ModelID: "user/model", Source: "user", Specs: []InferenceSpecRow{
+		{Source: "user", Name: "custom", Image: "user/image", ManualCommand: oldCommand, WeightSources: "[]", GPUs: "{}"},
+		{Source: "user", Name: "derived", Image: "user/image", ManualCommand: oldCommand, WeightSources: "[]", GPUs: "{}"},
+	}}
+	if err := db.Create(&model).Error; err != nil {
+		t.Fatal(err)
+	}
+	var original CommunityRelease
+	if err := db.First(&original).Error; err != nil {
+		t.Fatal(err)
+	}
+	digest, err := privateConfigSHA(model.Specs[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&PrivateOrigin{TenantID: 1, OwnerAccountID: 1, PrivateID: model.Specs[1].ID, LocalReleaseID: original.ID, ConfigSHA: digest}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE TRIGGER fail_port_marker BEFORE INSERT ON schema_migrations WHEN NEW.version=332
+		BEGIN SELECT RAISE(ABORT,'injected failure'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	var before, after []SchemaMigration
+	if err := db.Where("version >= ?", 331).Order("version").Find(&before).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateDB(db, migrations); err == nil {
+		t.Fatal("accepted a failed port migration")
+	}
+	checkCommands := func(custom string) {
+		t.Helper()
+		for name, want := range map[string]string{"local": oldCommand, "custom": custom, "derived": oldCommand} {
+			var got string
+			if err := db.Raw("SELECT manual_command FROM inference_specs WHERE name=?", name).Row().Scan(&got); err != nil || got != want {
+				t.Fatalf("%s manual command = %q, want %q: %v", name, got, want, err)
+			}
+		}
+	}
+	checkCommands(oldCommand)
+	if err := db.Where("version >= ?", 331).Order("version").Find(&after).Error; err != nil || !slices.Equal(before, after) {
+		t.Fatalf("changed markers on failure: %+v, %v", after, err)
+	}
+	if err := db.Exec("DROP TRIGGER fail_port_marker").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateDB(db, migrations); err != nil {
+		t.Fatal(err)
+	}
+	checkCommands("exec vllm serve /model --port ${GPUWORKS_API_PORT}")
+	for _, old := range before {
+		var moved SchemaMigration
+		if err := db.First(&moved, old.Version+2).Error; err != nil || moved.Name != old.Name || !moved.AppliedAt.Equal(old.AppliedAt) {
+			t.Fatalf("lost applied migration %+v: %+v, %v", old, moved, err)
+		}
+	}
+}
+
+func TestCommunityRelocationRejectsUnknownState(t *testing.T) {
+	for name, sql := range map[string]string{
+		"marker": "UPDATE schema_migrations SET name='unknown' WHERE version=332",
+		"gap":    "DELETE FROM schema_migrations WHERE version=332",
+		"index":  "DROP INDEX idx_community_stage_release",
+		"digest": "UPDATE community_release_digests SET manifest_sha='wrong'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := communityPilot(t, 333)
+			if err := db.Exec(sql).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := migrateDB(db, migrations); err == nil {
+				t.Fatal("accepted an unknown community schema")
+			}
+			var row SchemaMigration
+			if err := db.First(&row, 331).Error; err != nil || row.Name != communityCatalogMarker {
+				t.Fatalf("changed marker after refusing repair: %+v, %v", row, err)
 			}
 		})
 	}

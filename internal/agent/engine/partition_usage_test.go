@@ -206,6 +206,27 @@ func TestAscendSliceUsageReadsTheExistingHostIPCObject(t *testing.T) {
 	}
 }
 
+func TestCanMountAscendUsageLedgerByDeviceView(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		uid    int
+		driver agentruntime.Driver
+		want   bool
+	}{
+		{"root nil driver", 0, nil, true},
+		{"root docker", 0, fakeNamedDriver{name: agentruntime.DriverDocker}, true},
+		{"root nerdctl", 0, fakeNamedDriver{name: agentruntime.DriverNerdctl}, true},
+		{"root kube", 0, fakeNamedDriver{name: agentruntime.DriverKube}, true},
+		{"root udocker (ViewHost)", 0, fakeNamedDriver{name: agentruntime.DriverUdocker}, false},
+		{"root host (ViewNone)", 0, fakeNamedDriver{name: agentruntime.DriverHost}, false},
+		{"non-root docker", 1000, fakeNamedDriver{name: agentruntime.DriverDocker}, false},
+	} {
+		if got := canMountAscendUsageLedger(tc.uid, tc.driver); got != tc.want {
+			t.Errorf("%s: canMountAscendUsageLedger = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 // A PPU slice's ledger path is the shim's usage surface. Outside Kubernetes
 // the agent backs it with a file of its own for the same reason as Ascend's.
 func TestPPUSliceUsageIsReadFromTheLedgerTheAgentBacks(t *testing.T) {

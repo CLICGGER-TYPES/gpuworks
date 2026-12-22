@@ -194,11 +194,24 @@ const (
 	// default port and the instance never becomes healthy unless that default
 	// happens to be the assigned port. Params: flag, variable.
 	WarningManualCommandPortUnstated = "MANUAL_COMMAND_PORT_UNSTATED"
-	// WarningManualCommandPortTaken: a port a manual shell command states is
-	// already taken on the node the preview serves the API from, so the
-	// launch runs on the free port the platform assigns instead, as it does
-	// for any stated port. Params: port, node, flag, variable.
-	WarningManualCommandPortTaken = "MANUAL_COMMAND_PORT_TAKEN"
+	// WarningRequestedAPIPortTaken: the API port the deployment's own command
+	// states is taken on the node the preview serves from; an automatically
+	// placed replica goes to a node where it is free, and waits while there
+	// is none. Params: port, node.
+	WarningRequestedAPIPortTaken = "REQUESTED_API_PORT_TAKEN"
+	// WarningRequestedAPIPortOutsideKubeRange: the API port the deployment's
+	// own command states lies outside the engine port range of a Kubernetes
+	// entry; a replica placed on its nodes binds it anyway. Params: port,
+	// cluster, start, end.
+	WarningRequestedAPIPortOutsideKubeRange = "REQUESTED_API_PORT_OUTSIDE_KUBE_RANGE"
+	// WarningRequestedAPIPortScaling: the deployment states its API port, so
+	// a node holds one replica on it; a replica added later waits while no
+	// other node has the port free. Params: port.
+	WarningRequestedAPIPortScaling = "REQUESTED_API_PORT_SCALING"
+	// WarningEngineAPIKeyUnresolved: the launch gives its engine an API key
+	// the platform cannot read (a shell variable), so the gateway and the
+	// agent call the engine without it and its API answers 401. Params: flag.
+	WarningEngineAPIKeyUnresolved = "ENGINE_API_KEY_UNRESOLVED"
 	// WarningAscendSleepExpandableSegmentsDisabled: the template's allocator
 	// setting turns expandable segments on, which Ascend sleep mode cannot
 	// run with, so the platform turned it off; NPU memory may fragment more.

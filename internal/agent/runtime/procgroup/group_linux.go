@@ -254,13 +254,10 @@ func signalEscapedMember(m procMember, rootPGID int, sig syscall.Signal) error {
 	if stat.start != m.start {
 		return nil
 	}
-	var firstErr error
-	if err := syscall.Kill(m.pid, sig); err != nil && err != syscall.ESRCH {
-		firstErr = err
-	}
+	firstErr := liveSignaller.send(m.pid, sig)
 	ownPGID, ownErr := syscall.Getpgid(0)
 	if stat.pgid > 1 && stat.pgid != rootPGID && ownErr == nil && stat.pgid != ownPGID {
-		if err := syscall.Kill(-stat.pgid, sig); err != nil && err != syscall.ESRCH && firstErr == nil {
+		if err := liveSignaller.send(-stat.pgid, sig); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}

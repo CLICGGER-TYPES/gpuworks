@@ -33,7 +33,7 @@ type catalogImageLookup struct {
 
 func lookupCatalogImage(images ImageRefReader, ref string) *catalogImageLookup {
 	lookup := &catalogImageLookup{ref: strings.TrimSpace(ref)}
-	if images == nil || lookup.ref == "" {
+	if isNilReader(images) || lookup.ref == "" {
 		return lookup
 	}
 	if row, err := images.ResolveImageRef(lookup.ref); err == nil {
@@ -84,6 +84,7 @@ func (l *catalogImageLookup) capabilities() deploy.ImageCapabilities {
 		KVOffload:         l.kvOffload(),
 		DGPUSupported:     l.image.DGPUSupported,
 		MooncakeSupported: l.image.MooncakeSupported,
+		PDIPC:             l.image.PDIPC,
 		Vendor:            accelerator.VendorBrand(accelerator.FrameworkVendor(l.image.Framework)),
 	}
 }

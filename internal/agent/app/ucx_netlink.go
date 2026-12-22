@@ -20,8 +20,12 @@ const ucxNetlinkInterval = cardsmoke.DefaultInterval
 // Linux. The probe is bounded and never blocks this report (package
 // ucxnetlink).
 func (n *NodeRuntime) UCXNetlinkHang(ctx context.Context) *proto.UCXNetlinkHang {
-	n.ucxNetlinkOnce.Do(func() { n.ucxNetlink = ucxnetlink.NewMonitor(n.log, ucxNetlinkInterval) })
-	return n.ucxNetlink.Status(ctx)
+	return n.networkWork().ucxNetlinkHang(ctx)
+}
+
+func (w *nodeNetwork) ucxNetlinkHang(ctx context.Context) *proto.UCXNetlinkHang {
+	w.ucxNetlinkOnce.Do(func() { w.ucxNetlink = ucxnetlink.NewMonitor(w.deps.log(), ucxNetlinkInterval) })
+	return w.ucxNetlink.Status(ctx)
 }
 
 // doctorUCXNetlink probes now; a test replaces it.

@@ -223,27 +223,30 @@ flowchart TD
 
 **各厂商的支持边界**（依据：`internal/server/pdmode` 与 [ADR 0028](../adr/0028-pd-disaggregated-deployment.md)）：
 
+模式名按「引擎-厂商-连接器-传输方式」排列。跨厂商模式省略厂商，由启动配置选择传输协议的模式省略传输方式。旧部署和已导出的模板可以继续使用旧名称。
+
 | PD 模式 | 引擎 / 厂商 | KV 传输 | 验证状态 |
 |---|---|---|---|
-| `vllm-nixl` | vLLM / NVIDIA、AMD | UCX（走参数网络） | 已验证：NVIDIA 同机、跨机以太、角色内跨机；AMD MI300X 以太网 UCX TCP（AMD RDMA 路径未经真机验证） |
-| `vllm-ascend-mooncake` | vLLM / 昇腾 | NPU 自带 RoCE 口（HCCL） | 已验证：两台 910B4 跨机；P、D 的 NPU 必须在 NPU 网络上互通 |
-| `vllm-mooncake` | vLLM 0.21 / 海光 | Mooncake 传输引擎（走参数网络，RDMA 或 TCP） | 已验证：海光 K100 同机两卡、TP 1，含 GDN 混合模型（需 r4 镜像）；跨机与 RDMA 未验证 |
-| `sglang-mooncake` | SGLang / 海光 | Mooncake RDMA（走主机 RDMA 参数网络） | **未验证** |
-| `sglang-nixl` | SGLang / NVIDIA | UCX（走参数网络） | 已验证：SGLang 0.5.21，两台 L20 跨机以太，prefill TP 2 跨两台（角色内跨机）、decode TP 1 |
-| `sglang-ppu-ipc` | SGLang / PPU | 同机卡间 IPC（Mooncake NVLink 传输） | 已验证：PPU ZW810E 同机两卡、TP 1；P、D 必须在同一节点 |
-| `sglang-ppu-mooncake` | SGLang / PPU | Mooncake RDMA（走主机 RDMA 参数网络） | 已验证：PPU ZW810E 经 RoCE 网卡，TP 1；节点须加载 `alixpu_peermem` |
-| `vllm-ppu-mooncake` | vLLM / PPU | Mooncake RDMA（走主机 RDMA 参数网络） | 已验证：PPU ZW810E 经 RoCE 网卡，TP 1；节点须加载 `alixpu_peermem` |
+| `vllm-nixl-ucx` | vLLM / NVIDIA、AMD | UCX（走参数网络） | 已验证：NVIDIA 同机、跨机以太、角色内跨机；AMD MI300X 以太网 UCX TCP（AMD RDMA 路径未经真机验证） |
+| `vllm-ascend-mooncake-hccl` | vLLM / 昇腾 | NPU 自带 RoCE 口（HCCL） | **已验证**：两台 910B4 跨机；P、D 的 NPU 必须在 NPU 网络上互通 |
+| `vllm-mooncake` | vLLM 0.21 / 海光、vLLM 0.28.1 / 摩尔线程 | Mooncake 传输引擎（走参数网络，RDMA 或 TCP） | **已验证**：海光 K100 同机两卡、TP 1，含 GDN 混合模型（需 r4 镜像）；跨机与 RDMA 未验证 |
+| `sglang-hygon-mooncake-rdma` | SGLang / 海光 | Mooncake RDMA（走主机 RDMA 参数网络） | **未验证** |
+| `sglang-nvidia-nixl-ucx` | SGLang / NVIDIA | UCX（走参数网络） | **已验证**：SGLang 0.5.21，两台 L20 跨机以太，prefill TP 2 跨两台（角色内跨机）、decode TP 1 |
+| `sglang-nvidia-mooncake-rdma` | SGLang / NVIDIA | Mooncake RDMA（走主机 RDMA 参数网络） | **未验证**：待跨机实测，需手动配置 |
+| `sglang-ppu-mooncake-ipc` | SGLang / PPU | Mooncake IPC（同机卡间） | **已验证**：PPU ZW810E 同机两卡、TP 1；P、D 必须在同一节点 |
+| `sglang-ppu-mooncake-rdma` | SGLang / PPU | Mooncake RDMA（走主机 RDMA 参数网络） | **已验证**：PPU ZW810E 经 RoCE 网卡，TP 1；节点须加载 `alixpu_peermem` |
+| `vllm-ppu-mooncake-rdma` | vLLM / PPU | Mooncake RDMA（走主机 RDMA 参数网络） | **已验证**：PPU ZW810E 经 RoCE 网卡，TP 1；节点须加载 `alixpu_peermem` |
 
-`sglang-ppu-ipc` 只在一台主机的卡之间传 KV，放置到多个节点会被拒绝（`PD_SAME_NODE_REQUIRED`）；
+`sglang-ppu-mooncake-ipc` 只在一台主机的卡之间传 KV，放置到多个节点会被拒绝（`PD_SAME_NODE_REQUIRED`）；
 它需要带 PD 补丁的 PPU SGLang 镜像（`hggc13.0-sglang0.5.13-r3` 起），并关闭重叠调度。
-`sglang-ppu-mooncake`、`vllm-ppu-mooncake` 经 RoCE 网卡传 KV，可以跨机：节点必须在主机 RDMA 参数网络上（单机也一样，
+`sglang-ppu-mooncake-rdma`、`vllm-ppu-mooncake-rdma` 经 RoCE 网卡传 KV，可以跨机：节点必须在主机 RDMA 参数网络上（单机也一样，
 否则拒绝 `PD_NETWORK_RDMA_REQUIRED`），并加载 PPU 的 peer memory 模块 `alixpu_peermem`，让网卡能注册卡的显存。
 没加载的节点在节点详情「健康检查」的 **GPUDirect RDMA** 一列显示警告并给出修复命令，诊断报告同样列出；
 手动选到这样的节点会被拒绝（`PD_PEER_MEMORY_MISSING`），自动放置跳过它们，一个都不剩时返回 `PD_PEER_MEMORY_NONE`。
 海光只有 vLLM 0.21 的镜像带 Mooncake，0.18.1 的镜像不能用于 PD。
-`sglang-mooncake` 在海光上经 RDMA 网卡传 KV，节点必须在主机 RDMA 参数网络上（单机也一样，否则拒绝 `PD_NETWORK_RDMA_REQUIRED`）。
-TP 规则按模式不同：`vllm-nixl` 要求 decode TP ≥ prefill TP，`vllm-ascend-mooncake` 要求
-prefill TP ≥ decode TP，其余模式平台不比较 TP，由引擎配对（SGLang 按注意力 TP 配对）；`sglang-mooncake` 另要求 decode 的 PP 等于 prefill 的 PP 或为 1。
+`sglang-hygon-mooncake-rdma` 在海光上经 RDMA 网卡传 KV，节点必须在主机 RDMA 参数网络上（单机也一样，否则拒绝 `PD_NETWORK_RDMA_REQUIRED`）。
+TP 规则按模式不同：`vllm-nixl-ucx` 要求 decode TP ≥ prefill TP，`vllm-ascend-mooncake-hccl` 要求
+prefill TP ≥ decode TP，其余模式平台不比较 TP，由引擎配对（SGLang 按注意力 TP 配对）；`sglang-hygon-mooncake-rdma` 和 `sglang-nvidia-mooncake-rdma` 另要求 decode 的 PP 等于 prefill 的 PP 或为 1。
 
 **代价与限制**：
 
@@ -255,8 +258,8 @@ prefill TP ≥ decode TP，其余模式平台不比较 TP，由引擎配对（SG
 - KV Offload 只在 prefill 上生效；不能在自定义参数里写 `--kv-transfer-config` 或
   `--kv-offloading-size`。
 - 与 sleep、dGPU 叠加时评估会给"未验证"警告（`PD_UNVERIFIED_COMBINATION`）。
-- `sglang-nixl`、`sglang-mooncake`、`sglang-ppu-ipc`、`sglang-ppu-mooncake` 的 decode 不能独立计算 prefill，所以没有降级、也不能把 prefill 缩到 0；
-  `vllm-ppu-mooncake` 也只支持返回 503（降级未验证）；其余模式默认
+- `sglang-nvidia-nixl-ucx`、`sglang-hygon-mooncake-rdma`、`sglang-nvidia-mooncake-rdma`、`sglang-ppu-mooncake-ipc`、`sglang-ppu-mooncake-rdma` 的 decode 不能独立计算 prefill，所以没有降级、也不能把 prefill 缩到 0；
+  `vllm-ppu-mooncake-rdma` 也只支持返回 503（降级未验证）；其余模式默认
   在 prefill 不可用时降级到 decode 本地完成（`fallback: decode`），也可设为直接返回 503。
 - 已知缺陷：引擎进程在实例就绪后退出时，平台暂时不会发现，PD 下表现为网关持续降级。
 

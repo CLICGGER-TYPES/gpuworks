@@ -14,6 +14,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/batch"
+	"gpuworks.ai/gpuworks/internal/server/batch/consoleapi"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/proxy"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
@@ -49,7 +50,7 @@ func TestBatchAuthTellsAnUncheckedKeyFromAnInvalidOne(t *testing.T) {
 	px := proxy.New(storeplane.New(st), noServingNetworks{}, nil, nil, 0)
 	t.Cleanup(px.Close)
 	var restrictions *auth.ActionRestrictions
-	authenticate := batchAuth(px, func() *auth.ActionRestrictions { return restrictions })
+	authenticate := consoleapi.GatewayAuth(px, store.ClassifyBatchAuthError, func() *auth.ActionRestrictions { return restrictions })
 	request := func(key string) *http.Request {
 		r := httptest.NewRequest(http.MethodGet, "/v1/batches", nil)
 		if key != "" {

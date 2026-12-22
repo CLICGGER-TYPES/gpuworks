@@ -114,10 +114,11 @@ func (e *Engine) SleepingCardPIDs() map[string]map[int]bool {
 	defer e.mu.Unlock()
 	out := map[string]map[int]bool{}
 	blocked := map[string]bool{}
-	for uuid, spec := range e.desired {
-		if spec.DesiredState != "running" {
+	for uuid, r := range e.instances {
+		if !r.hasDesired || r.desired.DesiredState != "running" {
 			continue
 		}
+		spec := r.desired
 		process := e.processOfLocked(uuid)
 		pids := process.sleepPIDs
 		asleep := process.sleepLevel > 0
@@ -150,13 +151,11 @@ func (e *Engine) SleepingCardPIDs() map[string]map[int]bool {
 func (e *Engine) cardsSharedWithOthers(spec proto.InstanceDesiredState) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for uuid, other := range e.desired {
-		if uuid != spec.UUID && other.UUID != spec.UUID && sharesCard(spec, other) {
+	for uuid, r := range e.instances {
+		if r.hasDesired && uuid != spec.UUID && r.desired.UUID != spec.UUID && sharesCard(spec, r.desired) {
 			return true
 		}
-	}
-	for uuid, other := range e.cleanupRequired {
-		if uuid != spec.UUID && other.UUID != spec.UUID && sharesCard(spec, other) {
+		if r.hasCleanup && uuid != spec.UUID && r.cleanup.UUID != spec.UUID && sharesCard(spec, r.cleanup) {
 			return true
 		}
 	}

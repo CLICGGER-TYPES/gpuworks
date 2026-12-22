@@ -256,7 +256,10 @@ func TestLivenessSleepingInstance(t *testing.T) {
 				t.Fatalf("failed reports = %+v, want one without the sleep phase", failed)
 			}
 			e.mu.Lock()
-			remembered := e.processes[spec.UUID]
+			var remembered *processFacts
+			if r := e.instances[spec.UUID]; r != nil {
+				remembered = r.process
+			}
 			e.mu.Unlock()
 			if remembered != nil {
 				t.Fatalf("the dead sleeper's process facts were kept for a later container: %+v", *remembered)
@@ -432,7 +435,12 @@ func TestLivenessIgnoresInstancesBeingStoppedOrRemoved(t *testing.T) {
 			t.Fatalf("a removed instance was reported failed: %+v", failed)
 		}
 		e.mu.Lock()
-		markers := len(e.servingEpoch)
+		markers := 0
+		for _, r := range e.instances {
+			if r.servingEpoch != 0 {
+				markers++
+			}
+		}
 		e.mu.Unlock()
 		if markers != 0 {
 			t.Fatalf("a removed instance is still watched: %d marker(s)", markers)

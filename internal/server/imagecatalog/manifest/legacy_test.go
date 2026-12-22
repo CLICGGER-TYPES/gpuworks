@@ -195,3 +195,26 @@ func TestSchemaSevenDropsOnlyMooncake(t *testing.T) {
 		t.Fatalf("schema 7 accepted mooncake: %v", err)
 	}
 }
+
+func TestPPUIPCProjectionPreservesOlderCapabilities(t *testing.T) {
+	raw := []byte(`{"schema_version":9,"catalog_version":"2026-12-16.0123abcd","series":[{"name":"runner","versions":[{"image_ref":"runner:declared","capabilities":{"dgpu":false,"mooncake":true,"pd_ipc":false}}]}]}`)
+	for _, version := range []int{MooncakeSchema, CapabilitiesSchema} {
+		body, err := projectCatalog(raw, version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := Parse(body)
+		if err != nil || !m.IsLegacyProjection() || m.SchemaVersion != version {
+			t.Fatalf("schema %d projection: %v", version, err)
+		}
+		caps := m.Series[0].Versions[0].Capabilities
+		if caps.PDIPC != nil || caps.DGPU == nil || *caps.DGPU ||
+			(version == MooncakeSchema && (caps.Mooncake == nil || !*caps.Mooncake)) ||
+			(version == CapabilitiesSchema && caps.Mooncake != nil) {
+			t.Fatalf("schema %d capabilities: %+v", version, caps)
+		}
+	}
+	if _, err := Parse([]byte(strings.Replace(string(raw), `"schema_version":9`, `"schema_version":8`, 1))); err == nil {
+		t.Fatal("schema 8 accepted PPU IPC")
+	}
+}

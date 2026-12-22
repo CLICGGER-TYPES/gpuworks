@@ -313,7 +313,7 @@ PD_NUMBERS = {
                            'min': 1, 'max': None, 'step': 1, 'placeholder': None},
 }
 # pdmode.go:177,235: both existing fixture engines offer NIXL for NVIDIA.
-PD_MODES = {'vllm': 'vllm-nixl', 'sglang': 'sglang-nixl'}
+PD_MODES = {'vllm': 'vllm-nixl-ucx', 'sglang': 'sglang-nvidia-nixl-ucx'}
 
 # Both fixture launchers explicitly start an agent with A100x1,24576 and
 # GPUWORKS_FAKE_GPU_NO_INJECT=1. gpu/fake.go:69-112 interprets MiB as <<20;

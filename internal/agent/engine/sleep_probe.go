@@ -20,6 +20,7 @@ func (e *Engine) probeSleepState(ctx context.Context, spec proto.InstanceDesired
 	if err != nil {
 		return 0, err
 	}
+	authorizeEngineRequest(req, spec)
 	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
 	if err != nil {
 		return 0, err

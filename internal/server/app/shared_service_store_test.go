@@ -60,7 +60,7 @@ func (e sharedServiceEntry) expectTermStore() bool { return e.kind == sharedTerm
 //   - <func> / <type> when it receives one store handle.
 var sharedServiceStores = map[string]sharedServiceEntry{
 	// Shared infrastructure & dual-use services explicitly audited in GWKS-1022.
-	"newPolicyHub":                memberFact("agent sessions terminated on this member persist handshake/heartbeat/status reports and API image/transfer actions without a leadership term; leader-only server_dial_redial reads via a.termStore"),
+	"newPolicyHub":                memberFact("agent sessions terminated on this member persist handshake/heartbeat/status reports and image/peer transfer actions without a leadership term; leader-only server_dial_redial reads via a.termStore"),
 	"provider.NewService.api":     apiMemberStore("API half of provider service (CRUD, manual sync/install/precheck, Recovery.Trigger) writes on member store without a leadership term"),
 	"provider.NewService.worker":  sharedTermView(),
 	"storeplane.New":              memberFact("every member's inference gateway reads routing snapshots and records its own SetNodeServingForward reachability observation"),
@@ -75,8 +75,8 @@ var sharedServiceStores = map[string]sharedServiceEntry{
 
 	// Dual-use components split into worker (term view) and API (member store) halves (GWKS-1221).
 	"controller.New":               sharedTermView(),
-	"ctrl.SetNetworks":             sharedTermView(),
-	"controller.SetLaunchGates":    sharedTermView(),
+	"controller.WithNetworks":      sharedTermView(),
+	"controller.WithLaunchGates":   sharedTermView(),
 	"ModelTransfers.WithAPI":       apiMemberStore("operator model transfer APIs (Sync, Probe, Cancel, Copy, RetryCacheCopy) write desired transfer rows on the member store and member networks"),
 	"newImprovementProgram.api":    apiMemberStore("UsageReport (Status, SetEnabled, Preview) and Notices (List, MarkRead, API Refresh) serve API reads and writes on the member store"),
 	"newImprovementProgram.worker": sharedTermView(),
@@ -278,6 +278,14 @@ func storeHandleKind(e ast.Expr) (isHandle bool, isTerm bool, text string) {
 		if isSelector(x, "a", "termStore") {
 			return true, true, "a.termStore"
 		}
+	case *ast.CallExpr:
+		if len(x.Args) == 0 {
+			if sel, ok := x.Fun.(*ast.SelectorExpr); ok && strings.HasSuffix(sel.Sel.Name, "Repo") {
+				if isH, isT, txt := storeHandleKind(sel.X); isH {
+					return true, isT, txt + "." + sel.Sel.Name + "()"
+				}
+			}
+		}
 	}
 	return false, false, ""
 }
@@ -285,23 +293,23 @@ func storeHandleKind(e ast.Expr) (isHandle bool, isTerm bool, text string) {
 // oneTimeAssemblyCalls are startup-only calls or plumbing on st/provSvc in
 // assembleBusiness that do not construct a long-lived shared service.
 var oneTimeAssemblyCalls = map[string]bool{
-	"st.WithTermContext":               true,
-	"st.EnableFleetNodeSnapshot":       true,
-	"applyAssemblyState":               true,
-	"pruneCatalogPackages":             true,
-	"st.SetSecretbox":                  true,
-	"st.CarryOverNetworkProxies":       true,
-	"ensurePlatformSSHKey":             true,
-	"warnUnmanagedStoragePaths":        true,
-	"newServerSettings":                true, // receives st.SnapshotTo only
-	"provSvc.SetDataDir":               true,
-	"provSvc.SetAgentBinaryReader":     true,
-	"termProvSvc.SetAgentBinaryReader": true,
-	"provSvc.ConfigureDrivers":         true,
-	"termProvSvc.ConfigureDrivers":     true,
-	"a.setupLegacyProviderHostKeys":    true,
-	"st.InstanceByUUID":                true, // inside obs.SetDeploymentResolver closure
-	"a.settings.SetUsageReport":        true,
+	"st.WithTermContext":                true,
+	"st.EnableFleetNodeSnapshot":        true,
+	"applyAssemblyState":                true,
+	"catalogPackages.PruneUnreferenced": true,
+	"st.SetSecretbox":                   true,
+	"st.CarryOverNetworkProxies":        true,
+	"ensurePlatformSSHKey":              true,
+	"warnUnmanagedStoragePaths":         true,
+	"newServerSettings":                 true, // receives st.SnapshotTo only
+	"provSvc.SetDataDir":                true,
+	"provSvc.SetAgentBinaryReader":      true,
+	"termProvSvc.SetAgentBinaryReader":  true,
+	"provSvc.ConfigureDrivers":          true,
+	"termProvSvc.ConfigureDrivers":      true,
+	"a.setupLegacyProviderHostKeys":     true,
+	"st.InstanceByUUID":                 true, // inside obs.SetDeploymentResolver closure
+	"a.settings.SetUsageReport":         true,
 }
 
 func exprCallee(e ast.Expr) string {
@@ -381,15 +389,15 @@ func inspectAssembleBusiness(t *testing.T, fn *ast.FuncDecl, record func(name st
 				recordPair(record, node.Args, 0, "newAgentUpgrades.api", 1, "newAgentUpgrades.worker")
 				return false
 			case "recovery.New.WithAPI":
-				// Outer call is .WithAPI(st, provSvc); inner is recovery.New(a.termStore, h, termProvSvc, ...).
+				// Outer call is .WithAPI(st.RecoveryRepo(), provSvc); inner is recovery.New(a.termStore.RecoveryRepo(), h, termProvSvc, ...).
 				if sel, ok := node.Fun.(*ast.SelectorExpr); ok {
 					if inner, ok := sel.X.(*ast.CallExpr); ok {
-						_, termSt, txtSt := storeHandleKind(inner.Args[0])
+						termSt, txtSt := findStoreInNode(inner.Args[0])
 						_, termProv, txtProv := storeHandleKind(inner.Args[2])
 						record("recovery.New", termSt && termProv, txtSt+","+txtProv)
 					}
 				}
-				_, termSt, txtSt := storeHandleKind(node.Args[0])
+				termSt, txtSt := findStoreInNode(node.Args[0])
 				_, termProv, txtProv := storeHandleKind(node.Args[1])
 				record("recovery.WithAPI", termSt || termProv, txtSt+","+txtProv)
 				return false
@@ -398,9 +406,14 @@ func inspectAssembleBusiness(t *testing.T, fn *ast.FuncDecl, record func(name st
 				_, termNet, txtNet := storeHandleKind(node.Args[1])
 				record("ModelTransfers.WithAPI", termSt || termNet, txtSt+","+txtNet)
 				return false
-			case "ctrl.SetLaunchGates":
+			case "controller.New":
+				_, isTerm, text := storeHandleKind(node.Args[0])
+				record("controller.New", isTerm, text)
+				// Also inspect nested controller.With* options (e.g. controller.WithNetworks).
+				return true
+			case "controller.WithLaunchGates":
 				hasTerm, text := findStoreInNode(node.Args[0])
-				record("controller.SetLaunchGates", hasTerm, text)
+				record("controller.WithLaunchGates", hasTerm, text)
 				return false
 			case "newSlurmSweep":
 				_, termSt, txtSt := storeHandleKind(node.Args[1])
@@ -482,54 +495,78 @@ func inspectHelperConstructors(t *testing.T, files map[string]*ast.File, record 
 	hasTerm, text := findStoreInNode(cl.Body)
 	record("countLimits", hasTerm, text)
 
-	// newOpsStats(...) in opsstats.go + openRequestSinks in monitor_requests.go
+	// opsstats.New(...) and newSchedulingActivity(...) in openRequestSinks (monitor_requests.go)
+	// plus schedactivity.Service literal in schedactivity.go.
 	openSinks := findFunc(t, files, "App", "openRequestSinks")
 	ast.Inspect(openSinks.Body, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok || exprCallee(call.Fun) != "newOpsStats" {
-			return true
-		}
-		_, term4, txt4 := storeHandleKind(call.Args[4])
-		_, term5, txt5 := storeHandleKind(call.Args[5])
-		record("opsStats.member", term4, txt4)
-		record("opsStats.term", term5, txt5)
-		return false
-	})
-	newOps := findFunc(t, files, "", "newOpsStats")
-	ast.Inspect(newOps.Body, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok || exprCallee(call.Fun) != "newTokenWriter" {
-			return true
-		}
-		_, isTerm, txt := storeHandleKind(call.Args[0])
-		record("opsStats.tokens", isTerm, txt)
-		return false
-	})
-
-	// newSchedulingActivity() in schedactivity.go
-	sched := findFunc(t, files, "opsStats", "newSchedulingActivity")
-	ast.Inspect(sched.Body, func(n ast.Node) bool {
-		lit, ok := n.(*ast.CompositeLit)
-		if !ok || exprCallee(lit.Type) != "schedactivity.Service" {
-			return true
-		}
-		for _, el := range lit.Elts {
-			kv, ok := el.(*ast.KeyValueExpr)
-			if !ok {
-				continue
+		switch node := n.(type) {
+		case *ast.CallExpr:
+			if exprCallee(node.Fun) == "opsstats.New" && len(node.Args) == 1 {
+				if lit, ok := node.Args[0].(*ast.CompositeLit); ok {
+					for _, el := range lit.Elts {
+						kv, ok := el.(*ast.KeyValueExpr)
+						if !ok {
+							continue
+						}
+						k, ok := kv.Key.(*ast.Ident)
+						if !ok {
+							continue
+						}
+						switch k.Name {
+						case "Member":
+							_, isTerm, txt := storeHandleKind(kv.Value)
+							record("opsStats.member", isTerm, txt)
+						case "Term":
+							_, isTerm, txt := storeHandleKind(kv.Value)
+							record("opsStats.term", isTerm, txt)
+						case "Tokens":
+							_, isTerm, txt := storeHandleKind(kv.Value)
+							record("opsStats.tokens", isTerm, txt)
+						}
+					}
+				}
+				return false
 			}
-			k, ok := kv.Key.(*ast.Ident)
-			if !ok {
-				continue
-			}
-			switch k.Name {
-			case "Store":
-				record("schedactivity.Service.read", isSelector(kv.Value, "o", "term"), exprCallee(kv.Value))
-			case "WriteStore":
-				record("schedactivity.Service.write", isSelector(kv.Value, "o", "term"), exprCallee(kv.Value))
+			if exprCallee(node.Fun) == "newSchedulingActivity" && len(node.Args) >= 2 {
+				_, termRead, txtRead := storeHandleKind(node.Args[0])
+				_, termWrite, txtWrite := storeHandleKind(node.Args[1])
+				// Verify schedactivity.go maps arg 0 (st) -> Store and arg 1 (term) -> WriteStore.
+				sched := findFunc(t, files, "", "newSchedulingActivity")
+				ast.Inspect(sched.Body, func(sn ast.Node) bool {
+					lit, ok := sn.(*ast.CompositeLit)
+					if !ok || exprCallee(lit.Type) != "schedactivity.Service" {
+						return true
+					}
+					for _, el := range lit.Elts {
+						kv, ok := el.(*ast.KeyValueExpr)
+						if !ok {
+							continue
+						}
+						k, ok := kv.Key.(*ast.Ident)
+						if !ok {
+							continue
+						}
+						switch k.Name {
+						case "Store":
+							if isIdent(kv.Value, "st") {
+								record("schedactivity.Service.read", termRead, txtRead)
+							} else {
+								record("schedactivity.Service.read", isIdent(kv.Value, "term") && termWrite, exprCallee(kv.Value))
+							}
+						case "WriteStore":
+							if isIdent(kv.Value, "term") {
+								record("schedactivity.Service.write", termWrite, txtWrite)
+							} else {
+								record("schedactivity.Service.write", isIdent(kv.Value, "st") && termRead, exprCallee(kv.Value))
+							}
+						}
+					}
+					return false
+				})
+				return false
 			}
 		}
-		return false
+		return true
 	})
 
 	// configureServerSettings -> wireAccessAddressConverger in access_address.go

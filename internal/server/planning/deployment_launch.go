@@ -272,7 +272,7 @@ func (p LaunchPlan) YieldWait(refusal *scheduler.Reason) *LaunchYield {
 // PlanTemplateLaunch plans req on node and checks the cards it chose against
 // the template's hardware contract. A non-nil refusal says why the launch
 // cannot be placed; recording it is the caller's.
-func PlanTemplateLaunch(ctx context.Context, st *store.Store, networks Networks, node *store.Node, req LaunchRequest, templateLayer deploy.CatalogSelection) (LaunchPlan, *scheduler.Reason, error) {
+func PlanTemplateLaunch(ctx context.Context, st LaunchPlanReader, networks Networks, node *store.Node, req LaunchRequest, templateLayer deploy.CatalogSelection) (LaunchPlan, *scheduler.Reason, error) {
 	plan, err := PlanLaunch(ctx, st, networks, req)
 	if err != nil {
 		return plan, nil, err

@@ -282,3 +282,21 @@ func TestRuntimeMountPreflightFallsBackToKernelAccess(t *testing.T) {
 		t.Fatalf("preflight must be denied with the kernel's error when the kernel also denies read on a 0200 file: %v", err)
 	}
 }
+
+func TestRuntimeMountManagerLayoutFollowsDriverInfo(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv(runtimeMountRootEnv, "")
+
+	dockerMgr := NewRuntimeMountManager(state, fakeNamedDriver{name: agentruntime.DriverDocker})
+	if dockerMgr.Root() != state || !dockerMgr.legacy || dockerMgr.purposeName("assets") != "catalog-assets" {
+		t.Fatalf("docker layout = root:%q legacy:%v purpose:%q", dockerMgr.Root(), dockerMgr.legacy, dockerMgr.purposeName("assets"))
+	}
+
+	for _, name := range []string{agentruntime.DriverNerdctl, agentruntime.DriverUdocker, agentruntime.DriverKube} {
+		mgr := NewRuntimeMountManager(state, fakeNamedDriver{name: name})
+		wantRoot := filepath.Join(state, "runtime-mounts")
+		if mgr.Root() != wantRoot || mgr.legacy || mgr.purposeName("assets") != "assets" {
+			t.Errorf("%s layout = root:%q legacy:%v purpose:%q, want root:%q legacy:false", name, mgr.Root(), mgr.legacy, mgr.purposeName("assets"), wantRoot)
+		}
+	}
+}

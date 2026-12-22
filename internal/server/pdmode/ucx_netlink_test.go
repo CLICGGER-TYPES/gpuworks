@@ -8,7 +8,7 @@ import (
 // Only a mode whose KV moves with NIXL over UCX is hit by the kernel behaviour
 // that hangs UCX; Mooncake, HCCL and IPC modes never load UCX's route check.
 func TestUCXNetlinkAffectsOnlyUCXModes(t *testing.T) {
-	want := map[string]bool{"vllm-nixl": true, "sglang-nixl": true}
+	want := map[string]bool{"vllm-nixl-ucx": true, "sglang-nvidia-nixl-ucx": true}
 	seen := 0
 	for _, engine := range []string{"vllm", "sglang"} {
 		for _, name := range ForEngine(engine) {

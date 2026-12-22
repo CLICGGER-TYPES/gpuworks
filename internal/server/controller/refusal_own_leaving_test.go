@@ -21,7 +21,7 @@ func TestRollingRestartWaitingForItsOwnDrainedCardIsNotARefusal(t *testing.T) {
 	st, hub, nodes, model := poolFixture(t, "roll_own_card", 2, 1)
 	dep := poolDeployment(t, st, model, nodes[0].ID, 2, store.PlacementSpread, nil)
 	c := New(st, hub, nil)
-	c.SetInstanceViews(fakeDrainProbe{}, nil)
+	c.Configure(WithInstanceViews(fakeDrainProbe{}, nil))
 	reconcile := func() []store.Instance {
 		t.Helper()
 		if err := c.reconcileDeployment(context.Background(), dep.ID); err != nil {

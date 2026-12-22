@@ -8,6 +8,8 @@ Some vLLM patches under patches/ carry third-party attribution; see [NOTICE](NOT
 - `matrix.yaml` — target matrix (vendor × framework tier × engine × architecture × base × requires × revision)
   - `capabilities` — what the image can and cannot do (ADR 0098); every capability goes here and nowhere else in an item:
     - `mooncake` — declare whether the finished image includes a working Mooncake transfer engine. Only an explicit `false` blocks Mooncake PD modes.
+
+    - `pd_ipc` — whether SGLang on PPU can register Mooncake IPC memory on one host. Only an explicit `false` blocks IPC deployment.
     - `dgpu` — set it to `false` when the image cannot enforce a dGPU memory quota. An omitted field leaves admission to the node's capabilities.
     - `vllm_omni` — whether the finished image contains vLLM-Omni. Omitted means unknown.
     - `kv_offload` — what the engine build does with the engine's native KV offload (`memory_tier`, `disk_tier`, `needs_hma_off`, `disk_min_kernel`).
@@ -47,6 +49,10 @@ Some vLLM patches under patches/ carry third-party attribution; see [NOTICE](NOT
    The artifact repository then supplies the primary pull reference. Publication checks
    the source tag against the pin. The full manifest verifier also compares the copies' platform manifests.
    A release marked `manual_only: true` remains selectable without competing for automatic selection.
+   A prebuilt kept out of the general catalog with `catalog: false` can
+   still be used by built-in templates. When a template pins that runner,
+   declare the same artifact digest in the primary image and each mirror.
+   Publication verifies those sources alongside the general catalog.
 2. **The matrix `base` is always a reproducible upstream source**. When the vendor registry is unreachable or only provides a tar,
    use the build machine's local `base-mirrors.local` (not checked into the repo) to map it to a mirror explicitly:
 

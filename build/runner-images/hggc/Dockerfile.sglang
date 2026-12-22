@@ -71,7 +71,7 @@ ENTRYPOINT [ "tini", "--" ]
 
 COPY overlays/ /opt/gpuworks/overlays/
 
-## PPU 同机 PD（pdmode sglang-ppu-ipc）：仅对 0.5.13（且 REQUIRES 含 ppu_pd）启用；
+## PPU 同机 PD（pdmode sglang-ppu-mooncake-ipc）：仅对 0.5.13（且 REQUIRES 含 ppu_pd）启用；
 ## 0.5.23-r6 等不声明 ppu_pd 的档直接跳过，不改写 sglang 源码。
 COPY hggc/ppu-pd/ /opt/gpuworks/ppu-pd/
 RUN <<EOF

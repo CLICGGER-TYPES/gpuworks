@@ -5,7 +5,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/slurmboot"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/slurmcluster/slurmmodel"
 )
 
 // Why an entry has no node yet (Waiting). The reason is read from facts the
@@ -113,7 +113,7 @@ type Waiting struct {
 // Waiting says why the entry c, which has no node, has none. computeNodes is
 // how many compute nodes the cloud lists in its cluster, nil when it does
 // not say.
-func (m *Memory) Waiting(c store.SlurmCluster, computeNodes *int) Waiting {
+func (m *Memory) Waiting(c slurmmodel.Cluster, computeNodes *int) Waiting {
 	m.mu.Lock()
 	var e seen
 	if got := m.seen[c.ID]; got != nil {

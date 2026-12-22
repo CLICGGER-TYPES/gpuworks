@@ -52,10 +52,10 @@ func TestCreateAutoPDTemplateStoresContainerOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		mode, model, vendor, gpu, arch, framework, version string
+		legacyMode, mode, model, vendor, gpu, arch, framework, version string
 	}{
-		{"sglang-ppu-ipc", "qwen/qwen3-0.6b", "ppu", "PPU-ZW810E", "zw810e", "hggc", "13.0"},
-		{"vllm-mooncake", "qwen/qwen3.5-0.8b", "hygon", "K100_AI", "k100", "dtk", "26.04"},
+		{"sglang-ppu-ipc", "sglang-ppu-mooncake-ipc", "qwen/qwen3-0.6b", "ppu", "PPU-ZW810E", "zw810e", "hggc", "13.0"},
+		{"vllm-mooncake", "vllm-mooncake", "qwen/qwen3.5-0.8b", "hygon", "K100_AI", "k100", "dtk", "26.04"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			r := newAutoRig(t, 1)
@@ -111,7 +111,7 @@ func TestCreateAutoPDTemplateStoresContainerOverrides(t *testing.T) {
 				t.Fatal(err)
 			}
 			body := fmt.Sprintf(`{"name":%q,"template_id":%d,"template_spec_source":%q,"template_spec_name":%q,"engine":%q,"image":%q,"target_vendor":%q,"placement_mode":"auto","placement":{"pd":{"mode":%q,"roles":{"prefill":{"tp":1,"units":[{}]},"decode":{"tp":1,"units":[{}]}}}},"container_overrides":%s}`,
-				tc.mode, template.ID, spec.Source, spec.Name, spec.Engine, spec.Image, tc.vendor, tc.mode, jsonOf(t, overrides))
+				tc.mode, template.ID, spec.Source, spec.Name, spec.Engine, spec.Image, tc.vendor, tc.legacyMode, jsonOf(t, overrides))
 			out := r.mustCreate(t, body)
 			dep := r.storedDeployment(t, out.ID)
 			if !dep.UnitsAuto {

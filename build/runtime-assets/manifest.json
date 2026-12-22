@@ -7,7 +7,8 @@
       "ascend/patches/0002-synchronous-memory-ledger.patch",
       "ascend/patches/0003-dsmi-use-synchronous-ledger.patch",
       "ascend/patches/0004-account-acl-memory.patch",
-      "ascend/patches/0005-bind-refunds-to-allocations.patch"
+      "ascend/patches/0005-bind-refunds-to-allocations.patch",
+      "ascend/patches/0006-dsmi-fallback-to-dcmiv2-hbm.patch"
     ]
   },
   "ppu": {

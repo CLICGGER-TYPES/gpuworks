@@ -119,7 +119,7 @@ test("a running PD deployment shows its mode, state, role ratios and the role of
     ...pdDeploymentBase,
     instances: [pdInstance("inst-prefill", "prefill", "node-prefill"), pdInstance("inst-decode", "decode", "node-decode")],
     pd: {
-      mode: "vllm-nixl", fallback: "decode", kv_load_failure: "fail",
+      mode: "vllm-nixl-ucx", fallback: "decode", kv_load_failure: "fail",
       state: "running", short: false,
       roles: [
         { role: "decode", tp: 2, desired: 1, ready: 1, units: [{ node_uuid: "node-decode", gpus: [0, 1] }] },
@@ -130,7 +130,7 @@ test("a running PD deployment shows its mode, state, role ratios and the role of
 
   await openDetail();
 
-  await waitFor(() => assert.ok(screen.getByText("Mode: vllm-nixl")));
+  await waitFor(() => assert.ok(screen.getByText("Mode: vllm-nixl-ucx")));
   // "Running" also names the ordinary deployment state badge, so the PD
   // state badge is a second occurrence, not the only one.
   assert.ok(screen.getAllByText("Running").length >= 2, "the derived PD state renders");
@@ -154,7 +154,7 @@ test("a partial PD deployment shows which replica is waiting and who holds its c
     ...pdDeploymentBase,
     instances: [pdInstance("inst-decode", "decode", "node-decode")],
     pd: {
-      mode: "vllm-nixl", fallback: "fail", kv_load_failure: "fail",
+      mode: "vllm-nixl-ucx", fallback: "fail", kv_load_failure: "fail",
       state: "partial", short: true,
       roles: [
         { role: "decode", tp: 1, desired: 1, ready: 1, units: [{ node_uuid: "node-decode" }] },
@@ -186,7 +186,7 @@ test("a stopped PD deployment retains its role targets without reporting a runni
   const stopped = {
     ...pdDeploymentBase, desired_state: "stopped", runtime_state: "stopped", instances: [],
     pd: {
-      mode: "vllm-nixl", state: "not_ready", short: true,
+      mode: "vllm-nixl-ucx", state: "not_ready", short: true,
       roles: ["decode", "prefill"].map((role) => ({ role, tp: 1, desired: 1, ready: 0, units: [] })),
     },
   };
@@ -249,7 +249,7 @@ function exhaustedDeployment(exhausted: boolean, attempts = 3): unknown {
     ...pdDeploymentBase,
     instances: [pdInstance("inst-decode", "decode", "node-decode")],
     pd: {
-      mode: "vllm-nixl", fallback: "decode", kv_load_failure: "fail",
+      mode: "vllm-nixl-ucx", fallback: "decode", kv_load_failure: "fail",
       state: "partial", short: true,
       roles: [
         { role: "decode", tp: 1, desired: 1, ready: 1, units: [{ node_uuid: "node-decode" }] },

@@ -176,7 +176,7 @@ func TestReceiveModelArchiveReplacesAMatchingMarkerWhoseFilesAreNotOnDisk(t *tes
 			tc.damage(t, dst)
 			src := filepath.Join(root, "source")
 			completedModelDir(t, src, task, files)
-			kept, err := (&NodeRuntime{}).receiveModelArchiveAtomic(context.Background(), dst, modelArchiveOf(t, src))
+			kept, err := (&NodeRuntime{}).modelWork().receiveModelArchiveAtomic(context.Background(), dst, modelArchiveOf(t, src))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -220,8 +220,7 @@ func TestModelSyncReportSaysWhetherTheReceivedCopyWasInstalled(t *testing.T) {
 			completedModelDir(t, src, sent, files)
 
 			node := &NodeRuntime{
-				log: slog.New(slog.NewTextHandler(io.Discard, nil)), modelsDir: models,
-				modelSyncs: map[string]*activeModelSync{}, progress: newProgressGate(),
+				log: slog.New(slog.NewTextHandler(io.Discard, nil)), shared: nodeShared{modelsDir: models}, link: nodeLink{progress: newProgressGate()},
 			}
 			final := make(chan proto.ModelFileStatus, 1)
 			node.Bind(func(kind string, data any) error {
@@ -234,7 +233,7 @@ func TestModelSyncReportSaysWhetherTheReceivedCopyWasInstalled(t *testing.T) {
 				return nil
 			})
 			params := proto.ModelSyncListenParams{Key: "1", TransferID: "transfer", TargetPath: "model", Token: "secret", BindIP: "127.0.0.1"}
-			raw, err := node.rpcModelSyncListen(context.Background(), mustRaw(t, params))
+			raw, err := node.modelWork().rpcModelSyncListen(context.Background(), mustRaw(t, params))
 			if err != nil {
 				t.Fatal(err)
 			}

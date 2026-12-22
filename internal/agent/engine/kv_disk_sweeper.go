@@ -292,8 +292,8 @@ func (e *Engine) releaseKVDiskDir(spec proto.InstanceDesiredState) {
 		return
 	}
 	e.mu.Lock()
-	for uuid, other := range e.desired {
-		if uuid != spec.UUID && other.DeploymentID == spec.DeploymentID {
+	for uuid, r := range e.instances {
+		if r.hasDesired && uuid != spec.UUID && r.desired.DeploymentID == spec.DeploymentID {
 			e.mu.Unlock()
 			return
 		}
@@ -343,8 +343,8 @@ func (e *Engine) reclaimOrphanKVDiskDirs() error {
 func (e *Engine) hasDesiredDeployment(deploymentID uint) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for _, spec := range e.desired {
-		if spec.DeploymentID == deploymentID {
+	for _, r := range e.instances {
+		if r.hasDesired && r.desired.DeploymentID == deploymentID {
 			return true
 		}
 	}

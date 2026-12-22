@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/provider"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // platformClusterEntry is one Kubernetes or Slurm entry as the external
@@ -49,7 +50,7 @@ func (a *apiHandlers) platformClusterEntries(now time.Time) ([]platformClusterEn
 	}
 	var states map[uint]provider.EnrollmentState
 	if a.slurm != nil {
-		states, err = a.slurm.States(a.d.Store, slurm)
+		states, err = a.slurm.States(a.d.Store.SlurmClusterRepo(), store.SlurmClusterModels(slurm))
 		if err != nil {
 			return nil, err
 		}

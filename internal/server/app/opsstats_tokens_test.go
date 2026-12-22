@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/opsstats"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -35,24 +36,25 @@ func TestTokenWritesRegisterTheWriterBeforeAnyRequest(t *testing.T) {
 	ops, st, _ := newTestOpsStats(t, &now)
 	ctx := context.Background()
 	member := int64(7)
-	ops.startTokenWrites(ctx, func() int64 { return member })
+	ops.StartTokenWrites(ctx, func() int64 { return member })
 	writers, err := st.MeteringWriters(ctx)
 	if err != nil || len(writers) != 1 {
 		t.Fatalf("writers = %+v, %v", writers, err)
 	}
 	// Half a minute into 10:00 a 9:00 request may still be on its way.
-	if w := writers[0]; w.ID != ops.tokens.id || len(w.ID) != 32 || w.MemberID != 7 || w.LastFlushMS != now.UnixMilli() || w.FlushedThroughMS != now.Add(-time.Hour).Truncate(time.Hour).UnixMilli() {
+	if w := writers[0]; w.ID != ops.WriterID() || len(w.ID) != 32 || w.MemberID != 7 || w.LastFlushMS != now.UnixMilli() || w.FlushedThroughMS != now.Add(-time.Hour).Truncate(time.Hour).UnixMilli() {
 		t.Fatalf("registered %+v at %d", w, now.UnixMilli())
 	}
 	member = 9
 	now = now.Add(time.Minute)
-	if err := ops.flushUsage(ctx, false); err != nil {
+	if err := ops.FlushUsage(ctx, false); err != nil {
 		t.Fatal(err)
 	}
 	if writers, _ := st.MeteringWriters(ctx); len(writers) != 1 || writers[0].MemberID != 9 {
 		t.Fatalf("writers = %+v, want the member read again", writers)
 	}
-	if other := newTokenWriter(st); other.id == ops.tokens.id {
+	other, _, _ := newTestOpsStats(t, &now)
+	if other.WriterID() == ops.WriterID() {
 		t.Fatal("two writers got the same id")
 	}
 }
@@ -64,14 +66,14 @@ func TestTokenWritesStampsIncreaseWhenTheClockStepsBack(t *testing.T) {
 	ops, st, _ := newTestOpsStats(t, &now)
 	ctx := context.Background()
 	var stamps []int64
-	write := ops.tokens.write
-	ops.tokens.write = func(ctx context.Context, f store.TokenFlush) (store.TokenFlushResult, error) {
+	write, _ := ops.TokenWriters()
+	ops.SetTokenWriters(func(ctx context.Context, f opsstats.TokenFlush) (opsstats.TokenFlushResult, error) {
 		stamps = append(stamps, f.Stamp)
 		return write(ctx, f)
-	}
+	}, nil)
 	for _, step := range []time.Duration{0, -time.Hour, time.Second, 0} {
 		now = now.Add(step)
-		if err := ops.flushUsage(ctx, false); err != nil {
+		if err := ops.FlushUsage(ctx, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -92,32 +94,28 @@ func TestTokenWritesGiveBackAWriteThatRolledBack(t *testing.T) {
 	now := time.Date(2026, 6, 1, 10, 5, 0, 0, time.UTC)
 	ops, st, _ := newTestOpsStats(t, &now)
 	ctx := context.Background()
-	write := ops.tokens.write
-	ops.tokens.write = func(context.Context, store.TokenFlush) (store.TokenFlushResult, error) {
-		return store.TokenFlushResult{}, fmt.Errorf("%w: database is locked", store.ErrTokenWriteRolledBack)
-	}
-	ops.observeRequest(finished(17, 3, now, 100, 0))
-	if err := ops.flushUsage(ctx, false); err == nil {
+	write, _ := ops.TokenWriters()
+	ops.SetTokenWriters(func(context.Context, opsstats.TokenFlush) (opsstats.TokenFlushResult, error) {
+		return opsstats.TokenFlushResult{}, fmt.Errorf("%w: database is locked", opsstats.ErrTokenWriteRolledBack)
+	}, nil)
+	ops.ObserveRequest(finished(17, 3, now, 100, 0))
+	if err := ops.FlushUsage(ctx, false); err == nil {
 		t.Fatal("a failed write reported success")
 	}
-	ops.mu.Lock()
-	last := ops.last
-	ops.mu.Unlock()
-	if last.flushErr == "" || last.flushRows != 1 || len(ops.tokens.pending) != 0 {
-		t.Fatalf("after a rolled back write: status %+v, pending %d", last, len(ops.tokens.pending))
+	last := ops.Passes()
+	if last.FlushErr == "" || last.FlushRows != 1 || ops.PendingUsageCount() != 0 {
+		t.Fatalf("after a rolled back write: status %+v, pending %d", last, ops.PendingUsageCount())
 	}
-	ops.tokens.write = write
+	ops.SetTokenWriters(write, nil)
 	now = now.Add(time.Minute)
-	if err := ops.flushUsage(ctx, false); err != nil {
+	if err := ops.FlushUsage(ctx, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := tokenRequests(t, st); got != 1 {
 		t.Fatalf("requests = %d, want the given-back one once", got)
 	}
-	ops.mu.Lock()
-	last = ops.last
-	ops.mu.Unlock()
-	if last.flushErr != "" || last.flushRows != 1 {
+	last = ops.Passes()
+	if last.FlushErr != "" || last.FlushRows != 1 {
 		t.Fatalf("status after the recovery = %+v", last)
 	}
 }
@@ -131,27 +129,27 @@ func TestTokenWritesDropAWriteThatCommittedDespiteAnError(t *testing.T) {
 	now := time.Date(2026, 6, 1, 10, 5, 0, 0, time.UTC)
 	ops, st, _ := newTestOpsStats(t, &now)
 	ctx := context.Background()
-	write := ops.tokens.write
-	committedAnyway := func(ctx context.Context, f store.TokenFlush) (store.TokenFlushResult, error) {
+	write, _ := ops.TokenWriters()
+	committedAnyway := func(ctx context.Context, f opsstats.TokenFlush) (opsstats.TokenFlushResult, error) {
 		if _, err := write(ctx, f); err != nil {
 			t.Fatal(err)
 		}
-		return store.TokenFlushResult{}, errors.New("commit outcome unknown: leader lost")
+		return opsstats.TokenFlushResult{}, errors.New("commit outcome unknown: leader lost")
 	}
-	notCommitted := func(context.Context, store.TokenFlush) (store.TokenFlushResult, error) {
-		return store.TokenFlushResult{}, errors.New("commit outcome unknown: leader lost")
+	notCommitted := func(context.Context, opsstats.TokenFlush) (opsstats.TokenFlushResult, error) {
+		return opsstats.TokenFlushResult{}, errors.New("commit outcome unknown: leader lost")
 	}
 
-	ops.observeRequest(finished(17, 3, now, 100, 0))
-	ops.tokens.write = committedAnyway
-	if err := ops.flushUsage(ctx, false); err == nil {
+	ops.ObserveRequest(finished(17, 3, now, 100, 0))
+	ops.SetTokenWriters(committedAnyway, nil)
+	if err := ops.FlushUsage(ctx, false); err == nil {
 		t.Fatal("the write reported success")
 	}
 	now = now.Add(time.Minute)
-	ops.observeRequest(finished(17, 3, now, 100, 0))
-	ops.observeRequest(finished(17, 3, now, 100, 0))
-	ops.tokens.write = notCommitted
-	if err := ops.flushUsage(ctx, false); err == nil {
+	ops.ObserveRequest(finished(17, 3, now, 100, 0))
+	ops.ObserveRequest(finished(17, 3, now, 100, 0))
+	ops.SetTokenWriters(notCommitted, nil)
+	if err := ops.FlushUsage(ctx, false); err == nil {
 		t.Fatal("the write reported success")
 	}
 	if got := tokenRequests(t, st); got != 1 {
@@ -159,29 +157,27 @@ func TestTokenWritesDropAWriteThatCommittedDespiteAnError(t *testing.T) {
 	}
 	// The status shows both writes of unknown outcome and when the first
 	// was made, and clears once a write succeeds.
-	ops.mu.Lock()
-	unresolved, since := ops.last.unresolvedWrites, ops.last.unresolvedSince
-	ops.mu.Unlock()
+	last := ops.Passes()
+	unresolved, since := last.UnresolvedWrites, last.UnresolvedSince
 	if first := now.Add(-time.Minute); unresolved != 2 || !since.Equal(first) {
 		t.Fatalf("status = %d writes since %v, want 2 since %v", unresolved, since, first)
 	}
 	now = now.Add(time.Minute)
-	ops.observeRequest(finished(17, 3, now, 100, 0))
-	ops.tokens.write = write
-	if err := ops.flushUsage(ctx, false); err != nil {
+	ops.ObserveRequest(finished(17, 3, now, 100, 0))
+	ops.SetTokenWriters(write, nil)
+	if err := ops.FlushUsage(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	ops.mu.Lock()
-	unresolved, since = ops.last.unresolvedWrites, ops.last.unresolvedSince
-	ops.mu.Unlock()
+	last = ops.Passes()
+	unresolved, since = last.UnresolvedWrites, last.UnresolvedSince
 	if unresolved != 0 || !since.IsZero() {
 		t.Fatalf("status after a write that succeeded = %d since %v, want none", unresolved, since)
 	}
 	if got := tokenRequests(t, st); got != 4 {
 		t.Fatalf("requests = %d, want 1 + 2 + 1 with the committed write counted once", got)
 	}
-	if len(ops.tokens.pending) != 0 {
-		t.Fatalf("pending = %d after a write that committed", len(ops.tokens.pending))
+	if ops.PendingUsageCount() != 0 {
+		t.Fatalf("pending = %d after a write that committed", ops.PendingUsageCount())
 	}
 }
 
@@ -193,20 +189,20 @@ func TestTokenWritesDropAPendingWriteWhoseRowWasForgotten(t *testing.T) {
 	now := time.Date(2026, 6, 1, 10, 5, 0, 0, time.UTC)
 	ops, st, _ := newTestOpsStats(t, &now)
 	var logged bytes.Buffer
-	ops.log = slog.New(slog.NewTextHandler(&logged, nil))
+	ops.SetLogger(slog.New(slog.NewTextHandler(&logged, nil)))
 	ctx := context.Background()
-	write := ops.tokens.write
-	if err := ops.flushUsage(ctx, false); err != nil {
+	write, _ := ops.TokenWriters()
+	if err := ops.FlushUsage(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	ops.observeRequest(finished(17, 3, now, 100, 0))
-	ops.tokens.write = func(ctx context.Context, f store.TokenFlush) (store.TokenFlushResult, error) {
+	ops.ObserveRequest(finished(17, 3, now, 100, 0))
+	ops.SetTokenWriters(func(ctx context.Context, f opsstats.TokenFlush) (opsstats.TokenFlushResult, error) {
 		if _, err := write(ctx, f); err != nil {
 			t.Fatal(err)
 		}
-		return store.TokenFlushResult{}, errors.New("commit outcome unknown: leader lost")
-	}
-	if err := ops.flushUsage(ctx, false); err == nil {
+		return opsstats.TokenFlushResult{}, errors.New("commit outcome unknown: leader lost")
+	}, nil)
+	if err := ops.FlushUsage(ctx, false); err == nil {
 		t.Fatal("the write reported success")
 	}
 	ahead := now.Add(25 * time.Hour).UnixMilli()
@@ -217,9 +213,9 @@ func TestTokenWritesDropAPendingWriteWhoseRowWasForgotten(t *testing.T) {
 		t.Fatalf("the closer a day ahead = %+v, %v, want this writer's row forgotten", out, err)
 	}
 	now = now.Add(time.Minute)
-	ops.observeRequest(finished(17, 3, now, 100, 0))
-	ops.tokens.write = write
-	if err := ops.flushUsage(ctx, false); err != nil {
+	ops.ObserveRequest(finished(17, 3, now, 100, 0))
+	ops.SetTokenWriters(write, nil)
+	if err := ops.FlushUsage(ctx, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := tokenRequests(t, st); got != 2 {
@@ -253,16 +249,13 @@ func TestTokenWritesCountLateRowsAndFinishTheWriter(t *testing.T) {
 	if err := st.DB().Create(&store.MeteringPeriod{HourMS: now.Truncate(time.Hour).UnixMilli(), ClosedAtMS: &closed}).Error; err != nil {
 		t.Fatal(err)
 	}
-	ops.observeRequest(finished(17, 3, now, 100, 0))
-	ops.finalFlush()
+	ops.ObserveRequest(finished(17, 3, now, 100, 0))
+	ops.FinalFlush()
 	rows := usageRows(t, st)
 	if len(rows) != 1 || rows[0].HourMS != now.Truncate(time.Hour).Add(time.Hour).UnixMilli() {
 		t.Fatalf("rows = %+v, want the request in 11:00", rows)
 	}
-	ops.mu.Lock()
-	late := ops.last.lateRows
-	ops.mu.Unlock()
-	if late != 1 {
+	if late := ops.Passes().LateRows; late != 1 {
 		t.Fatalf("late rows = %d, want 1", late)
 	}
 	if writers, _ := st.MeteringWriters(ctx); len(writers) != 1 || writers[0].FlushedThroughMS != store.MeteringWriterDone {
@@ -279,7 +272,7 @@ func TestTokenWritesStopWithTheirContext(t *testing.T) {
 	cancel()
 	done := make(chan struct{})
 	go func() {
-		ops.runTokenWrites(ctx)
+		ops.RunTokenWrites(ctx)
 		close(done)
 	}()
 	select {

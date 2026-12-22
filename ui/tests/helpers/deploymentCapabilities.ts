@@ -46,7 +46,7 @@ export const notSleepableMultiNodeManual = {
   schedule_capabilities: { sleep: notSleepable, wake: notSleepable, replicas: [{ minimum: 1, maximum: 32, ok: false, ...manual }] },
 };
 
-// PD (vllm-nixl: decode, then prefill, which may be empty).
+// PD (vllm-nixl-ucx: decode, then prefill, which may be empty).
 const pdReplicas = (refusal: Record<string, unknown>) => [
   { role: "decode", minimum: 1, maximum: 32, ...refusal },
   { role: "prefill", minimum: 0, maximum: 32, ...refusal },

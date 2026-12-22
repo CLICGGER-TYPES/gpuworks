@@ -219,7 +219,7 @@ func (a *App) buildObsReplicator() *obsreplica.Replicator {
 		Log:     log,
 	}
 	if a.ops != nil {
-		cfg.Stats = a.ops.stats
+		cfg.Stats = a.ops.Stats()
 	}
 	return obsreplica.NewReplicator(cfg)
 }

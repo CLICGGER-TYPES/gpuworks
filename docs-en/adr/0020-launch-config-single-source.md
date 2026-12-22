@@ -57,6 +57,21 @@ The command and entrypoint text in `container_overrides` outside `manual` mode i
 
 A manual command (`manual`) is a shell script and does not go through this tokenizer to start. The platform reads it only for analysis (`deploy.LaunchArgs`: port, served name, parallelism, run slots), and the new rule matches `sh`, so it reads more accurately, especially a multi-line script written with `\` continuations. The gateway reads these facts live from running instances' desired state, so this change takes effect right after the upgrade, without restarting the instances.
 
+## User-stated API port and engine API key (2026-12-21)
+
+Decision 6's "the platform still rewrites `--port`" becomes: **the port number a single-node, non-PD deployment's own command states is its API port**.
+
+- Where a port counts as stated: in the `engine` and `image-entry` modes, `--port` in the user's extra arguments, or, when the user wrote none, in the inference template's arguments (a template value that is not a port counts as nothing and is not refused; it can be overridden at deploy time); in `manual` mode, a `--port` written as a number in the manual command (`deploy.RequestedAPIPort`). A port written as a variable (`${GPUWORKS_API_PORT}`, `$PORT`), or not written at all, is still allocated by the platform from the engine port range. A manual command that states two different numbers, or a number that is not a TCP port, is refused at evaluate and create (`REQUESTED_API_PORT_AMBIGUOUS`, `REQUESTED_API_PORT_INVALID`).
+- **Hard constraint.** When the port is taken on a node (another instance's engine may still be listening: any state other than stopped and failed, including a replica of the same deployment that is draining; or the agent reports a listener), that node cannot take the replica, with the scheduling reason `engine_port_taken`. Automatic placement picks another node where the port is free, and waits while there is none; a deployment pinned to a node is refused at evaluate and create (`REQUESTED_API_PORT_TAKEN`). The platform does not fall back to an allocated port: falling back would silently rewrite the value the user wrote again.
+- Listeners outside the engine port range are not reported, so the platform does not predict them; the agent's pre-launch port check still reports a real conflict as `ENGINE_PORT_REFUSED`.
+- The port may lie outside the engine port range. When a Kubernetes entry exists and the port is outside its engine port range, evaluate warns (`REQUESTED_API_PORT_OUTSIDE_KUBE_RANGE`) without refusing.
+- Each node holds at most one replica on the port; evaluate warns that scaling up may wait for the port (`REQUESTED_API_PORT_SCALING`).
+- Multi-node and PD deployments cannot choose a port: their ranks share one command and the platform assigns each rank its port. A `--port` in the user's extra arguments, or a port number in the manual command, is refused at evaluate and create (`API_PORT_MULTI_RANK`); an edit of a stored deployment that leaves its command unchanged is not refused, and a port in such a stored command is still rewritten.
+- The single-node "edit command text" draft comes from the server, with the port written as `${GPUWORKS_API_PORT}` instead of the preview placeholder `30000`. Migration 332 rewrites every `--port` written as a number in the manual commands of existing single-node, non-PD deployments and inference templates to `${GPUWORKS_API_PORT}`; the expanded argv is identical to before the upgrade (decision 8).
+- `--host` is not covered; the platform neither checks nor rewrites it.
+
+**Engine API key.** The `--api-key` a user gives vLLM or SGLang (vLLM also reads `VLLM_API_KEY`) is read by the server from the final launch arguments and written into the launch snapshot (`ResolvedLaunch.EngineAPIKey`). Every path on which the platform calls the engine sends `Authorization: Bearer <key>`: the gateway (including health checks, the playground, batches and PD prefill requests), single-instance benchmarks, and the agent's health check, port identity check (`/v1/models`), OpenAPI read, sleep state probe and metrics scrape. The client's platform key is still stripped when the gateway forwards and never reaches the engine. The engines guard only their OpenAI API (vLLM: `/v1` and similar prefixes; SGLang: almost everything except `/health*` and `/metrics`), so before this a deployment with a key got 401 on every gateway request. When the key is written as a shell variable the platform cannot read it, and evaluate warns with `ENGINE_API_KEY_UNRESOLVED`. The agent never parses shell; it reads only the field in the snapshot. An older agent ignores the field and calls without a key, as before.
+
 <!-- translation-source-sha256: a76c4b8f74c4bb15da162c963e8ae87288a61f69f2cbd9ccc2da29ec999919e2 # ADR 0020: A Single Source of Truth for Launch Configuration—One Dictionary-Based Parameter Set, With Command Mode as the Only Special Path -->
 
 <!-- translation-source-sha256: 8120f74bbcec32551de3494e55e871b376bf321c606143916e9f995d4517a4ea ## Context -->
@@ -73,4 +88,6 @@ A manual command (`manual`) is a shell script and does not go through this token
 
 <!-- translation-source-sha256: 5ee7343ef6ce81d5077199664924f25dafeb071059d28fe23e684e65acea03ef ## Engine switches and user argument validation (2026-11-17) -->
 
-<!-- translation-source-sha256: 96493efbbc999aeb6140d3b1aebf678649f8f3897d5a70b73402a493e6db925d ## Quoting rules for argument text (2026-12-02) -->
+<!-- translation-source-sha256: f1b5a2e391d7a4328f2597334d9cd65e613855edf61a78ecf4d2451f12f5b7be ## Quoting rules for argument text (2026-12-02) -->
+
+<!-- translation-source-sha256: bf5d66d8253f76f3ca4098ed6d1906e51547c9adbcc65ea640697cb5efdcd7eb ## User-stated API port and engine API key (2026-12-21) -->

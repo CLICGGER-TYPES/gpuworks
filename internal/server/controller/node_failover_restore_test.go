@@ -15,7 +15,7 @@ func (f *failoverFixture) restartController() {
 	f.c = New(f.st, f.hub, nil)
 	f.c.now = func() time.Time { return f.at }
 	f.c.Retries().Set(0, 3)
-	f.c.SetOfflineGrace(time.Minute)
+	f.c.Configure(WithOfflineGrace(time.Minute))
 }
 
 // movedOff loses the multi-node deployment's rank 1 node (nodes[1]) long

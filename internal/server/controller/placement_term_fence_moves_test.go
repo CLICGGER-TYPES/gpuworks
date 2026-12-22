@@ -219,7 +219,7 @@ func TestALostTermReleasesItsHoldAndWritesNothing(t *testing.T) {
 	defer cancel()
 	hold := &lossDuringHold{st: st, cancel: cancel}
 	c := New(st, hub, nil)
-	c.SetLaunchGates(LaunchGates{InferenceNode: fencePauseService(nodes[0].UUID, hold)})
+	c.Configure(WithLaunchGates(LaunchGates{InferenceNode: fencePauseService(nodes[0].UUID, hold)}))
 	pass := c.reconcileDeployment(term, dep.ID)
 	if pass == nil {
 		t.Fatal("the lost term's pass succeeded")
@@ -250,7 +250,7 @@ func TestALostTermStillRunningIsRefusedAsStale(t *testing.T) {
 	}
 	hold := &lossDuringHold{st: st}
 	c := New(st, hub, nil)
-	c.SetLaunchGates(LaunchGates{InferenceNode: fencePauseService(nodes[0].UUID, hold)})
+	c.Configure(WithLaunchGates(LaunchGates{InferenceNode: fencePauseService(nodes[0].UUID, hold)}))
 	pass := c.reconcileDeployment(t.Context(), dep.ID)
 	if !errors.Is(pass, store.ErrStaleSchedulingGeneration) {
 		t.Fatalf("the lost term's pass = %v, want it refused as a stale scheduling generation", pass)

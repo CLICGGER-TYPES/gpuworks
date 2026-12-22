@@ -35,6 +35,11 @@ const cudaRecheck = `python3 -c 'import ctypes; print(ctypes.CDLL("libcuda.so.1"
 // the whole test binary).
 var pythonCommand = gpu.HostCommand
 
+// diagnosticCommand builds read-only host diagnostic commands (such as the
+// fabric-manager check) through the same host-or-container seam as vendor
+// CLIs; tests override it to avoid depending on host tools.
+var diagnosticCommand = gpu.HostCommand
+
 // cliOnHostForDoctor is gpu.CLIsOnHost, the same seaming reason as
 // pythonCommand: a test overrides it to exercise runPythonFileDiagnostic's
 // directory choice without touching the real, one-way global switch.
@@ -143,7 +148,7 @@ func diagnosticFailed(result string) bool { return strings.HasPrefix(result, "FA
 func diagnosticSkipped(result string) bool { return strings.HasPrefix(result, "SKIP") }
 
 func runDiagnostic(ctx context.Context, name string, args ...string) string {
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	out, err := diagnosticCommand(ctx, name, args...).CombinedOutput()
 	result := strings.TrimSpace(string(out))
 	if err != nil {
 		if result == "" {

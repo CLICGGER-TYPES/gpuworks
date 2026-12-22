@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/slurmcluster/slurmmodel"
 )
 
 // fakeReportStore is the store as ingestion uses it: rows it stored per
@@ -28,19 +28,19 @@ func (f *fakeReportStore) SlurmListRowCount(cluster uint) (int, error) {
 	return f.rows[cluster], f.err
 }
 
-func (f *fakeReportStore) ReplaceSlurmGPUNodes(cluster uint, nodes []store.SlurmGPUNode) (store.SlurmListChange, error) {
+func (f *fakeReportStore) ReplaceSlurmGPUNodes(cluster uint, nodes []slurmmodel.GPUNode) (slurmmodel.ListChange, error) {
 	time.Sleep(f.delay)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
-		return store.SlurmListChange{}, f.err
+		return slurmmodel.ListChange{}, f.err
 	}
 	f.replaces++
 	if f.rows == nil {
 		f.rows = map[uint]int{}
 	}
 	f.rows[cluster] = len(nodes)
-	return store.SlurmListChange{Replaced: true}, nil
+	return slurmmodel.ListChange{Replaced: true}, nil
 }
 
 func nodes(names ...string) []proto.SlurmGPUNodeEntry {

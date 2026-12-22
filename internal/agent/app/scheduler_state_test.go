@@ -29,7 +29,7 @@ func TestSchedulerStateReportsSlurmsAnswerOnlyOnASlurmNode(t *testing.T) {
 	answer := "NodeName=gpu-1 Gres=gpu:2 State=IDLE+DRAIN+DYNAMIC_NORM+INVALID_REG Partitions=gpu Reason=gres/gpu count reported lower than configured (0 < 2) [slurm@2026-11-16T09:13:21]\n"
 	var askErr error
 	run := func(context.Context, string, ...string) ([]byte, error) { return []byte(answer), askErr }
-	n.occupancy.slurm.Store(slurm.New(slurm.Config{Node: "gpu-1"}, run, nil, "", slog.New(slog.DiscardHandler)))
+	n.cards.occupancy.slurm.Store(slurm.New(slurm.Config{Node: "gpu-1"}, run, nil, "", slog.New(slog.DiscardHandler)))
 
 	sys = proto.SysInfo{}
 	n.SchedulerState(context.Background(), &sys)

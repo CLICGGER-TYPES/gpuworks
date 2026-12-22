@@ -69,12 +69,16 @@ func addCommunityCatalog(db *gorm.DB) error {
 
 // Collection starts from shared versions. Tenant-first keys cannot answer
 // whether a version is still pinned anywhere on the cluster.
-func addCommunityReleasePins(db *gorm.DB) error {
-	for _, statement := range []string{
+func communityPinSchema() []string {
+	return []string{
 		"CREATE INDEX IF NOT EXISTS idx_community_stage_release ON community_operations(operation, object_id)",
 		"CREATE INDEX IF NOT EXISTS idx_deployment_origin_release ON deployment_origins(local_release_id)",
 		"CREATE INDEX IF NOT EXISTS idx_private_origin_release ON private_origins(local_release_id)",
-	} {
+	}
+}
+
+func addCommunityReleasePins(db *gorm.DB) error {
+	for _, statement := range communityPinSchema() {
 		if err := db.Exec(statement).Error; err != nil {
 			return err
 		}

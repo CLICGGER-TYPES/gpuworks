@@ -73,7 +73,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 		d.Log = slog.New(slog.DiscardHandler)
 		// The web terminal as the server wires it, over the rig's store:
 		// admitting a session writes its audit record.
-		d.Terminal = webterm.New(d.Store)
+		d.Terminal = webterm.New(d.Store.WebTermRepo())
 		d.OpenTerminal = func(string, string, string, uint16, uint16, int) (net.Conn, error) {
 			return nil, errors.New("node not connected")
 		}

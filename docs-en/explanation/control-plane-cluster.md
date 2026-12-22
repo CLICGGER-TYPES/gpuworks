@@ -428,7 +428,7 @@ sequenceDiagram
   participant Client as Clients / Console
 
   Note over Op,M3: Phase 0: Replace binaries member by member (hand over leader via lead first)
-  Op->>M2: Replace binary & restart (business closed; reports new migration list)
+  Op->>M2: Replace binary & restart (business closed, reports new migration list)
   Op->>M3: Replace binary & restart (once 2nd member waits, remaining member pauses business too)
   Op->>M1: Replace binary & restart (all 3 members report the same migration list)
 
@@ -436,7 +436,7 @@ sequenceDiagram
   Op->>M1: 1. begin (maintenance phase serving → upgrading)
   Client->>M1: Business request / readyz
   M1-->>Client: 503 CLUSTER_UPGRADE_IN_PROGRESS (console polls upgrade-progress)
-  Op->>M1: 2. migrate (core + extension pending migrations committed atomically; retryable on failover)
+  Op->>M1: 2. migrate (core + extension pending migrations committed atomically, retryable on failover)
   Op->>M1: 3. finish (maintenance phase upgrading → serving)
   M1-->>M2: Members observe serving and reopen business without restart
   M1-->>M3: Members observe serving and reopen business without restart
@@ -506,4 +506,4 @@ The steps a single server takes at every start, before it serves, fall into two 
 
 <!-- translation-localized-code-block: ea25c90ace58890c30c336f3ffad37bb692d91ef1efe47f9fe666f9ab1fac13c 0c6797e07d3af0fc891099ee81045fd1a303e2a9772a92d52a33ad98fe8759e2 -->
 
-<!-- translation-localized-code-block: b47d2648d796f6969f185112ae68b31d1b1d8b9eb7b693c8e0751db11e209020 e7a4d1761b0df569a7f860bc88dc26e79c600cc8325a0437fb592290f6ff3ec9 -->
+<!-- translation-localized-code-block: b47d2648d796f6969f185112ae68b31d1b1d8b9eb7b693c8e0751db11e209020 34a436e99863faf15796e7a20918a0a66f800f1982c4a4d8ee15b33afea712a6 -->

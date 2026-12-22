@@ -549,6 +549,7 @@
     "enable_request_metrics",
     "max_model_len"
   ],
+  "manual_command_draft": "set -eu\nexport GLOO_SOCKET_IFNAME=lo\nexport HF_HUB_OFFLINE=1\nexport NCCL_SOCKET_IFNAME=lo\nexport TRANSFORMERS_OFFLINE=1\nexport VLLM_ENGINE_READY_TIMEOUT_S=1770\nexport VLLM_HOST_IP=127.0.0.1\nexec vllm serve /model --served-model-name /model --host 127.0.0.1 --port ${GPUWORKS_API_PORT} --tensor-parallel-size 1 --scheduling-policy priority --enable-prompt-tokens-details --gpu-memory-utilization 0.9 --load-format safetensors",
   "yield_policy_eligible": {
     "ok": false,
     "reason": "SLEEP_NOT_ENABLED"

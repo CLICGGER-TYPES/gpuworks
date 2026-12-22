@@ -8,7 +8,7 @@
 flowchart LR
   C["客户端 / 试验场"] --> GW["GPUWorks 网关"]
   GW -->|"1. 提示计算"| P["Prefill 节点 (P · host2 GPU 0)"]
-  P <-->|"2. KV Handoff (vllm-nixl)"| D["Decode 节点 (D · host3 GPU 0)"]
+  P <-->|"2. KV Handoff (vllm-nixl-ucx)"| D["Decode 节点 (D · host3 GPU 0)"]
   GW -->|"3. 接续生成与流式返回"| D
 ```
 
@@ -50,7 +50,7 @@ flowchart LR
 
 ## 3. 配置 P、D 角色和资源
 
-1. 在下方 **节点**区域选择 **PD 分离**，**PD 模式**选择 `vllm-nixl`。
+1. 在下方 **节点**区域选择 **PD 分离**，**PD 模式**选择 `vllm-nixl-ucx`。
 2. 按表格配置两个角色。页面先显示 **Decode**，再显示 **Prefill**；每个角色保留一个实例，每个实例只选一台节点。
 
 | 角色 | 节点 | GPU | TP | PP | 实例数 |

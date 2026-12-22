@@ -82,6 +82,10 @@ func (s *Service) preparePDDeployRequest(req *dto.DeployRequest, engine string) 
 	if err := planning.ValidatePDPolicies(pd, mode); err != nil {
 		return nil, err
 	}
+	if req.Placement.PD.Mode != mode.Name {
+		req.Placement = req.Placement.Clone()
+		req.Placement.PD.Mode = mode.Name
+	}
 	req.NodeUUID = nodes[0].UUID
 	req.NNodes, req.Replicas = 1, 1
 	return &pdRequest{pd: pd, mode: mode, nodes: nodes, warnings: warnings, sleepable: req.Sleepable}, nil
@@ -280,6 +284,9 @@ func (s *Service) evaluatePD(env evaluatePDEnv) {
 	if err := checkManualCommandRanks(req); err != nil {
 		env.errs.add(fieldContainerCmd, err)
 	}
+	if _, field, err := s.requestedAPIPort(req, env.selection.ExtraArgs, env.excludeDeployment); err != nil {
+		env.errs.add(field, err)
+	}
 	if !env.errs.empty() {
 		resp.OK = false
 		resp.Errors = env.errs.items
@@ -301,7 +308,7 @@ func (s *Service) previewPDRank(env evaluatePDEnv, pd *planning.PDPlacement, mod
 	rankSelection := snapshotTemplateSelection(env.selection, env.response.Image)
 	rankSelection.ExtraArgs = env.launch.TemplateResidual
 	ports := planning.PDRankPorts{SideChannel: planning.PreviewAPIPort + 1, LeaderAddress: leaderAddress, LeaderSideChannel: planning.PreviewAPIPort + 1}
-	if unit.MultiNode() {
+	if mode.MasterPorts(role, pd.TP(role), unit.MultiNode()) > 0 {
 		ports.Master = deploy.DefaultMasterPort
 	}
 	modelMount, componentMounts := previewComponentMounts(s.d.Store, env.selection.Components, target)
@@ -349,11 +356,12 @@ func checkPDSpec(selection templateSelection, doc *placement.Document) error {
 	}
 	var requested string
 	if hasPD {
-		requested = strings.TrimSpace(doc.PD.Mode)
+		requested = pdmode.CanonicalName(strings.TrimSpace(doc.PD.Mode))
 	}
-	if requested != selection.Spec.PDMode {
-		return productError(messages.ErrorPDSpecModeMismatch, "spec "+selection.Spec.Name+" requires "+fieldPDMode+"="+selection.Spec.PDMode,
-			map[string]any{"spec": selection.Spec.Name, "mode": selection.Spec.PDMode, "requested": requested, "field": fieldPDMode})
+	expected := pdmode.CanonicalName(selection.Spec.PDMode)
+	if requested != expected {
+		return productError(messages.ErrorPDSpecModeMismatch, "spec "+selection.Spec.Name+" requires "+fieldPDMode+"="+expected,
+			map[string]any{"spec": selection.Spec.Name, "mode": expected, "requested": requested, "field": fieldPDMode})
 	}
 	return nil
 }

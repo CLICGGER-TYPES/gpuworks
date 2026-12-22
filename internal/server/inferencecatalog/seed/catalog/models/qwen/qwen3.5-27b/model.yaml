@@ -212,6 +212,86 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+# 1CatRT 2.0 (V100 / SM70, build/onecat-runner): onecat serve through the callable
+# engine; the .1cw weight pack is built on the first start into the managed
+# onecat-cache directory and reused after.
+# FP8 (emulated on Volta) with the native MTP-4 head and INT8 KV.
+- name: fp8-onecat-v100
+  display_name_zh_cn: V100 (Volta) · FP8 · 1CatRT
+  display_name_en: V100 (Volta) · FP8 · 1CatRT
+  scenario: balanced
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:cuda12.8-v100-onecat2.0.0-r1@sha256:52c0048899e626c9bff480b053b7dec56f7af215a6bc4ad1cb07a5bb1a978383
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda12.8-v100-onecat2.0.0-r1@sha256:52c0048899e626c9bff480b053b7dec56f7af215a6bc4ad1cb07a5bb1a978383
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.5-27B-FP8
+        revision: 97f5941bf617e31c5e237364a8602ce3f03a551a
+    - modelscope:
+        repo_id: Qwen/Qwen3.5-27B-FP8
+        revision: 1752d5f39dd0d42a54cf81b74f8f46f2c3e69d0b
+  weight_bytes: 30890098904
+  gpus:
+    vendor: nvidia
+    cc: '7.0'
+  entrypoint:
+  - /opt/1catrt/bin/onecat
+  args:
+  - serve
+  - --model
+  - ${GPUWORKS_MODEL_PATH}
+  - --served-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --tp
+  - ${GPUWORKS_GPU_COUNT}
+  - --cache-dir
+  - /var/cache/onecat
+  - --kv-codec
+  - int8
+  - --mtp-steps
+  - '4'
+  dirs:
+  - name: onecat-cache
+    mount_path: /var/cache/onecat
+    limit_bytes: 68719476736
+    retain: deployment
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1:
+              return reject("1CatRT serves this model on one node")
+          if gpu.min_memory_gib >= 30:
+              if gpu.count not in [4]:
+                  return reject("on 32 GB V100s this profile runs on 4 cards")
+              return accept(gpu_memory_mib_per_device=29184, prefer=gpu.count)
+          return reject("needs 4 x V100 32 GB")
+  api:
+    health_endpoint: /ready
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics
+      map:
+        onecat_requests_running: requests_running
+        onecat_requests_waiting: requests_waiting
+        onecat_prompt_tokens_total: prompt_tokens_total
+        onecat_generation_tokens_total: generation_tokens_total
+        onecat_kv_cache_utilization: gpu_cache_usage_percent
+        onecat_prefix_cache_cached_tokens_total: prompt_tokens_cache_hit_total
+        onecat_spec_decode_draft_tokens_total: spec_draft_tokens_total
+        onecat_spec_decode_draft_accepted_total: spec_accepted_tokens_total
 - name: int8-sglang-ascend-3146b95f
   display_name_zh_cn: 910B (A2) · INT8 W8A8
   display_name_en: 910B (A2) · INT8 W8A8

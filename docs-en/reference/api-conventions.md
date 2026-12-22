@@ -277,6 +277,32 @@ A write that fails after it may have taken effect answers 500 `CLUSTER_WRITE_OUT
 
 When a control-plane member does not yet hold a data-tier material file needed by a request (catalog package, runtime asset, offline image, benchmark detail, or model logo) and no reachable holder answers, only that request answers 503 `MATERIAL_NOT_ON_THIS_MEMBER` (with `Retry-After`, `retry: true`, params `class` and `digest`) while the member stays ready; a server-origin benchmark run that cannot fetch its managed tokenizer after waiting up to two full sync intervals fails persistently before sending requests with `BENCHMARK_TOKENIZER_UNAVAILABLE` (param `tokenizer_ref`), see [ADR 0148](../adr/0148-data-materials-degrade-trust-roots-close.md) decision 5.
 
+## /api/v1 Compatibility and Deprecation Policy
+
+`/api/v1` is the stable external contract of the management control plane (consumed by the console, platform API tokens, scripts, and MCP clients). Within `/api/v1`, changes follow an **additive-only** guarantee:
+
+- **Non-breaking changes (permitted directly within `/api/v1`)**:
+  - Adding new routes or supporting additional HTTP methods;
+  - Adding optional query parameters or optional request-body fields with well-defined backward-compatible defaults;
+  - Adding new fields to response objects (clients must ignore unknown response fields);
+  - Adding new business error codes, warning codes, or enum values outside the five fixed check states (clients must fall back to displaying `error` for unrecognized codes; see [Errors](#错误));
+  - Relaxing input validation or widening accepted parameter bounds.
+- **Breaking changes (prohibited within `/api/v1` without a deprecation window)**:
+  - Removing or renaming existing routes, query parameters, request fields, or response fields;
+  - Changing the JSON type, unit, or established semantics of an existing request or response field;
+  - Turning a previously optional request field into a required one, or tightening validation so previously valid requests are rejected without prior deprecation;
+  - Changing the meaning of or removing an existing stable error code (refining a generic code into a more specific stable code within the same HTTP status class is permitted).
+  - Note: write request bodies strictly reject unknown fields and response read-only fields cannot be sent back verbatim (see [Request Bodies](#请求体) and [ADR 0114](../adr/0114-management-request-body-contract.md)); sending undeclared request fields is therefore outside the compatibility guarantee.
+
+### Deprecation Notice and Removal Window
+
+When an `/api/v1` route, field, or parameter must be replaced or removed, its compatibility lifecycle aligns with the **N-2 release-line support window** of [ADR 0122](../adr/0122-compat-code-support-window.md):
+
+1. **Advance notice and replacement**: mark the old route, field, or parameter as deprecated in the [API reference](api.md) and the corresponding release notes, documenting its replacement and the latest release line that still depends on the old form; attach `Deprecation` / `Sunset` response headers when appropriate to signal callers to migrate.
+2. **N-2 retention and compatibility markers**: keep server-side compatibility handling in place until the old form leaves the support window, annotated with `compat: until vYY.M` on the owning Go declaration and listed in `scripts/compat-sites.txt` (where `vYY.M` is the latest registered release line in `scripts/release-lines.txt` that still depends on it).
+3. **Scheduled removal**: once `vYY.M` falls earlier than the oldest line in the current N-2 window, remove the compatibility code and update the documentation in the release-line registration change enforced by `make check-compat-markers`, leaving no indefinite compatibility branches in the codebase.
+4. **Incompatible protocol changes**: changes that cannot be expressed additively within `/api/v1` require an ADR and either a new major version prefix (such as `/api/v2`) or an explicitly announced migration path in the release notes.
+
 ## Checks
 
 `make check-api-conventions` performs type checks on `internal/server/api`, identifies the value written by every `writeJSON` / `writeSSE`
@@ -310,6 +336,10 @@ This check is included in `make test-unit`.
 <!-- translation-source-sha256: 81caebc1fd4a638b7a52ff820004191e4bc9e63fec045bab81ae9da3cb67a461 ### Common HTTP Statuses and Error Codes -->
 
 <!-- translation-source-sha256: 9dcefba58aa05930a19b9707e76eee223c420d8050bdaf600ad77d0a12470918 ### Refusals of Something Still in Use -->
+
+<!-- translation-source-sha256: 42c52e4f06510212c79250bf1453c9adee6ba20ef36fcc973fe8ee0d75a9498f ## /api/v1 Compatibility and Deprecation Policy -->
+
+<!-- translation-source-sha256: 471fd920a2e35de825a7fd4c953ef8129ae1843845e9b2b8bc7229a16267f747 ### Deprecation Notice and Removal Window -->
 
 <!-- translation-source-sha256: bdd75ee5112cec32ed080569cff9a49c8a785efea72efb8951bb812243add9a4 ## Checks -->
 

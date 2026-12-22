@@ -305,14 +305,12 @@ test-runner-image-scripts:
 .PHONY: test-inference-template-assets
 test-inference-template-assets:
 	python3 -B build/inference-templates/test_layout.py
-	python3 -B -m unittest discover -s build/inference-templates/glm53-910c -p 'test_*.py'
-	python3 -B -m unittest discover -s build/inference-templates/glm53-910b -p 'test_*.py'
-	python3 -B -m unittest discover -s build/inference-templates/deepseek-v41-ppu-810e -p 'test_*.py'
+	python3 -B build/test_inference_template_assets.py
 	python3 -B build/inference-templates/deepseek-v41-ppu-810e/build.py --check
-	python3 -B -m unittest discover -s build/inference-templates/deepseek-v41-ascend-910b -p 'test_*.py'
 	python3 -B build/inference-templates/deepseek-v41-ascend-910b/build.py --check
-	python3 -B -m unittest discover -s build/inference-templates/muse-glimmer-1.5-ppu-810e -p 'test_*.py'
 	python3 -B build/inference-templates/muse-glimmer-1.5-ppu-810e/build.py --check
+	python3 -B -m unittest discover -s build/inference-templates/deepseek-v41-k100ai -p 'test_*.py'
+	python3 -B build/inference-templates/deepseek-v41-k100ai/build.py --check
 	python3 -B -m unittest discover -s test/runtime-wrapper-assets -p '*_test.py'
 
 .PHONY: test-strata-queue-assets

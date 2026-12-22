@@ -51,7 +51,7 @@ func TestRecoveryFollowsAServerDialAgentTheProviderMoved(t *testing.T) {
 	providers := &fakeProviders{instances: []provider.Instance{renumberedPod()}, address: "203.0.113.158:15756"}
 	r.providers = providers
 	node := serverDialNode(t, st)
-	outcome, err := r.recoverNode(context.Background(), node, false)
+	outcome, err := r.recoverStoreNode(context.Background(), node, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestRecoveryLogsInThroughTheRenumberedSSHEndpoint(t *testing.T) {
 			r.providers = providers
 			fake.probeResult = provision.ProbeResult{Reachable: true, AgentInstalled: true}
 			node := serverDialNode(t, st)
-			if _, err := r.recoverNode(context.Background(), node, false); err != nil {
+			if _, err := r.recoverStoreNode(context.Background(), node, false); err != nil {
 				t.Fatal(err)
 			}
 			if fake.probes.Load() != 1 || fake.probeReq.Port != 15755 || len(hub.resets) != 0 {
@@ -104,7 +104,7 @@ func TestRecoveryKeepsTheAddressWhenTheProviderCannotSay(t *testing.T) {
 	r.providers = &fakeProviders{instances: []provider.Instance{renumberedPod()}, addressErr: errors.New("api down")}
 	fake.probeResult = provision.ProbeResult{Reachable: true, AgentInstalled: true}
 	node := serverDialNode(t, st)
-	if _, err := r.recoverNode(context.Background(), node, false); err != nil {
+	if _, err := r.recoverStoreNode(context.Background(), node, false); err != nil {
 		t.Fatal(err)
 	}
 	updated, _ := st.NodeByUUID(node.UUID)
@@ -153,7 +153,7 @@ func TestRecoveryReadsTheRenumberedSSHEndpointFromTheInstanceDetail(t *testing.T
 	r.providers = providers
 	fake.probeResult = provision.ProbeResult{Reachable: true, AgentInstalled: false}
 	node := serverDialNode(t, st)
-	if _, err := r.recoverNode(context.Background(), node, false); err != nil {
+	if _, err := r.recoverStoreNode(context.Background(), node, false); err != nil {
 		t.Fatal(err)
 	}
 	if fake.probes.Load() != 1 || fake.probeReq.Port != 15755 || fake.probeReq.Host != "203.0.113.158" {
@@ -180,7 +180,7 @@ func TestRecoveryKeepsTheSSHEndpointWithoutAnInstallableOneInTheDetail(t *testin
 			r.providers = providers
 			fake.probeResult = provision.ProbeResult{Reachable: false}
 			node := serverDialNode(t, st)
-			if _, err := r.recoverNode(context.Background(), node, false); err != nil {
+			if _, err := r.recoverStoreNode(context.Background(), node, false); err != nil {
 				t.Fatal(err)
 			}
 			if fake.probes.Load() != 1 || fake.probeReq.Port != 10033 {

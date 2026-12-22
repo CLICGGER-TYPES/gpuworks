@@ -38,6 +38,7 @@ offline-images/
 ├── vllm-omni-cuda/     # NVIDIA CUDA · vLLM-Omni 多模态镜像归档
 ├── systemone-cuda/     # System One 决策模型镜像归档
 ├── maya-cuda/          # Project Maya（DeepSeek 1214 消费级显卡）镜像归档
+├── onecat-cuda/        # 1CatRT（V100 / SM70）镜像归档
 ├── vllm-cann/          # 昇腾 CANN · vLLM 镜像归档（910b / a3 / 310p / 950）
 ├── sglang-cann/        # 昇腾 CANN · SGLang 镜像归档
 ├── vllm-omni-cann/     # 昇腾 CANN · vLLM-Omni 镜像归档
@@ -227,7 +228,7 @@ agent 程序本身由 server 下发和升级，平时升级 server 不用再导�
 
 管理员在「设置 → 版本与更新」选择「上传目录包」导入整个官方目录。此操作会替换内置档位并保留用户档位。如果只想导入其他集群单独导出的模型或档位，请在「推理模板」选择「导入模板 → 本地文件」。
 
-**系统镜像目录**　下载签名索引中 `image_catalog_v8.path` 对应的文件（读 schema 7 的服务使用 `image_catalog_v7.path`，读 schema 6 的服务使用 `image_catalog_v6.path`，读 schema 5 的服务使用 `image_catalog_v5.path`，v26.12.0 及之前的服务使用 `image_catalog_v4.path`，更旧的服务使用 `<channel>/manifest.json`）。将文件带到离线环境，在「设置 → 版本与更新」选择「上传 manifest」。规则见[镜像目录](../reference/image-families.md#更新目录)。
+**系统镜像目录**　下载签名索引中 `image_catalog_v9.path` 对应的文件（读 schema 8 的服务使用 `image_catalog_v8.path`，读 schema 7 的服务使用 `image_catalog_v7.path`，读 schema 6 的服务使用 `image_catalog_v6.path`，读 schema 5 的服务使用 `image_catalog_v5.path`，v26.12.0 及之前的服务使用 `image_catalog_v4.path`，更旧的服务使用 `<channel>/manifest.json`）。将文件带到离线环境，在「设置 → 版本与更新」选择「上传 manifest」。规则见[镜像目录](../reference/image-families.md#更新目录)。
 
 离线环境里「检查更新」会因为发布源不可达返回 502 `UPDATE_SOURCES_UNAVAILABLE`，不改库。
 

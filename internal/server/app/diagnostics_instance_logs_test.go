@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/diagnostics"
 	"gpuworks.ai/gpuworks/internal/server/logstore"
 )
 
@@ -44,7 +45,7 @@ func TestADiagnosticsInstanceLogIsInTimeOrderAndKeepsTheLatest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sources := diagnosticsSources{logs: logs}
+	sources := diagnostics.ServerSources{Logs: logs}
 	read := func(from, to int, max int64) (lines []string, truncated bool) {
 		t.Helper()
 		var out bytes.Buffer

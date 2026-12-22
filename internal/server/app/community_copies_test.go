@@ -287,7 +287,7 @@ func TestCommunitySaveDeploymentChain(t *testing.T) {
 	if !executed.Saveable || !strings.Contains(executed.YAML, "16384") || strings.Contains(executed.YAML, "flitai-release") {
 		t.Fatal("wrong executed export")
 	}
-	exporter := &executedTemplate{catalogTemplateDTO(executed)}
+	exporter := &executedTemplate{executed.Response()}
 	r.handler = api.Router(api.Deps{Store: r.db, AuthSigner: r.signer, CatalogPackages: r.files, CatalogTemplates: exporter})
 	dep, err := createDeployment(r.db, &store.Deployment{ID: 1, Name: "first", State: store.DeployActive, TemplateID: rel.TemplateID, TemplateSpecSource: "community", TemplateSpecName: rel.LocalSpecName})
 	requireImport(t, err)

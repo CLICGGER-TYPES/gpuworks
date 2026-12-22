@@ -341,6 +341,7 @@ func TestEditDeploymentRefusals(t *testing.T) {
 		"bad extra args":            {dto.DeploymentEditRequest{Deployment: withExtra(draft.Deployment, `--x "unterminated`), BaseRevision: draft.Revision}, http.StatusBadRequest, `"code":"EXTRA_ARGS_INVALID","error":"extra_args cannot be parsed","params":{"detail":"argument text has an unterminated quote","reason":"unterminated_quote"}`},
 		"JSON flag lost its quotes": {dto.DeploymentEditRequest{Deployment: withExtra(draft.Deployment, `--compilation-config {"a":1}`), BaseRevision: draft.Revision}, http.StatusBadRequest, ErrorExtraArgsJSONInvalid},
 		"bad routing":               {dto.DeploymentEditRequest{Deployment: withRouting(draft.Deployment, "sideways"), BaseRevision: draft.Revision}, http.StatusBadRequest, ErrorRoutingPolicyInvalid},
+		"API port no TCP port":      {dto.DeploymentEditRequest{Deployment: withExtra(draft.Deployment, "--port 70000"), BaseRevision: draft.Revision}, http.StatusBadRequest, messages.ErrorRequestedAPIPortInvalid},
 		"never fits":                {dto.DeploymentEditRequest{Deployment: big, BaseRevision: draft.Revision}, http.StatusBadRequest, ErrorDeploymentNeverFits},
 		"start when active":         {dto.DeploymentEditRequest{Deployment: withExtra(draft.Deployment, "--custom-flag x"), BaseRevision: draft.Revision, Start: true}, http.StatusBadRequest, ErrorDeploymentEditApplyInvalid},
 	} {

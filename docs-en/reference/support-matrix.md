@@ -2,9 +2,9 @@
 
 | Vendor/Framework | Detection | Full-GPU Deployment | dGPU | Topology/Notes |
 |---|---|---|---|---|
-| NVIDIA / CUDA | nvidia-smi, sysfs | Docker, runveil, nerdctl | HAMi libvgpu.so (x86_64, glibc ≥ 2.17) | Supports CUDA/NCCL topology; driver libraries are supplied by the host |
+| NVIDIA / CUDA | nvidia-smi, sysfs | Docker, runveil, nerdctl, Kubernetes, Slurm | HAMi libvgpu.so (x86_64, glibc ≥ 2.17) | Supports CUDA/NCCL topology; driver libraries are supplied by the host; SGLang Mooncake RDMA PD (`sglang-nvidia-mooncake-rdma`, unverified) is limited to Docker/nerdctl |
 | Ascend / CANN | npu-smi, driver and CANN facts | Docker + Ascend runtime; runveil in some environments | vcann-rt; capability depends on host device-share permissions | Host and container CANN versions must not be conflated into one conclusion |
-| AMD / ROCm | amdgpu sysfs, KFD | Linux amd64, whole-card deployment on Docker/nerdctl/runveil/Kubernetes; the upstream vLLM ROCm image has been tested for single-GPU BF16 text inference on MI325X (gfx942) and AMD395 (gfx1151), other combinations require per-profile validation | amd-dgpu memory quota (rocm-slicing-shim, user space; tested on MI300X/gfx942 under Docker and runveil and on MI325X under Kubernetes; Docker/nerdctl/runveil/Kubernetes) | Multi-node and PP run on the vLLM mp backend (RCCL reads the NCCL_* network variables; PP=2 and cross-node TP=2 tested on two MI325X hosts); vLLM sleep/wake (L1/L2) and PD (`vllm-nixl`, Ethernet UCX TCP) tested on MI300X; not a compatibility claim for all AMD GPUs or ROCm combinations |
+| AMD / ROCm | amdgpu sysfs, KFD | Linux amd64, whole-card deployment on Docker/nerdctl/runveil/Kubernetes; the upstream vLLM ROCm image has been tested for single-GPU BF16 text inference on MI325X (gfx942) and AMD395 (gfx1151), other combinations require per-profile validation | amd-dgpu memory quota (rocm-slicing-shim, user space; tested on MI300X/gfx942 under Docker and runveil and on MI325X under Kubernetes; Docker/nerdctl/runveil/Kubernetes) | Multi-node and PP run on the vLLM mp backend (RCCL reads the NCCL_* network variables; PP=2 and cross-node TP=2 tested on two MI325X hosts); vLLM sleep/wake (L1/L2) and PD (`vllm-nixl-ucx`, Ethernet UCX TCP) tested on MI300X; not a compatibility claim for all AMD GPUs or ROCm combinations |
 | PPU / HGGC | ppu-smi | Depends on provider/runtime | ppu-slicing-shim memory quota and weighted QoS (Docker, Kubernetes) | Sustained 20/80 workloads have demonstrated throughput weighting under load, not hard SM partitioning |
 | Hygon / DTK | hy-smi | Determined by the catalog spec and runtime | Native Z100 / K100_AI / BW vdev (experimental, x86_64, Docker or runveil/udocker) | Requires the optional native helper, host libraries and a per-GPU behavioral probe; other models remain full-GPU only |
 | MetaX / MACA | mx-smi, PCI/sysfs | Linux amd64, Docker (explicit card selection; grants `/dev/mxcd` and that card's single DRM render node, so the container sees only that card) | Unsupported | Single-node single-card whole-card deployment (one card's isolation and one real chat verified on an eight-card MXC550 host); no multi-card, multi-node, PD, sleep, KV disk tier or CPU weight offload; requires matching MACA images |
@@ -63,7 +63,7 @@ These capabilities do not imply that every inference image has been verified; av
 
 ## AMD full-GPU implementation boundary and validation status
 
-The current AMD host integration in the agent and server is scoped to Linux amd64, Docker, nerdctl, Kubernetes or runveil (the udocker driver), and full-GPU deployment (single host or vLLM multi-node); Kubernetes supports both whole cards and dGPU memory partitioning. The PCI roster recognizes AMD functions only when bound to `amdgpu`. The agent then reads their amdgpu sysfs/KFD facts, checks inventory by PCI BDF and available unique IDs, and injects only the selected card's render node plus `/dev/kfd`. dGPU memory partitioning (`amd-dgpu`, libvrocm, memory only — no compute limit) layers an `LD_PRELOAD` and quota environment on top of this device injection; see "dGPU Capability Comparison" above. dGPU runs under Docker, nerdctl, Kubernetes and runveil (PRoot binds libvrocm.so and loads it through `LD_PRELOAD` alike). runveil binds the host's whole `/dev` and `/sys`, so HIP enumerates every card; the agent pins the selection with `ROCR_VISIBLE_DEVICES=GPU-<unique_id>` (ROCm's GPU UUID), and refuses a card without a `unique_id` under runveil. PRoot runs as the non-root runtime user with the device nodes' owning groups (such as render) added automatically; validated on MI300X. Data parallelism (DP) takes the same path as on NVIDIA. Sleep and PD reuse the vLLM protocol and the `vllm-nixl` mode; with RDMA the platform names the HCA but not the CUDA-specific `UCX_TLS`, letting UCX choose its ROCm transports, which is not validated on hardware. Multi-node and PP use the vLLM mp backend: like NVIDIA, RCCL reads `NCCL_SOCKET_IFNAME` and `NCCL_IB_*`, the agent fills in the interface from the node address, and IB is disabled without RDMA. This describes GPUWorks' implementation scope; it is not a compatibility claim for every AMD GPU, driver, kernel, or ROCm userspace combination.
+The current AMD host integration in the agent and server is scoped to Linux amd64, Docker, nerdctl, Kubernetes or runveil (the udocker driver), and full-GPU deployment (single host or vLLM multi-node); Kubernetes supports both whole cards and dGPU memory partitioning. The PCI roster recognizes AMD functions only when bound to `amdgpu`. The agent then reads their amdgpu sysfs/KFD facts, checks inventory by PCI BDF and available unique IDs, and injects only the selected card's render node plus `/dev/kfd`. dGPU memory partitioning (`amd-dgpu`, libvrocm, memory only — no compute limit) layers an `LD_PRELOAD` and quota environment on top of this device injection; see "dGPU Capability Comparison" above. dGPU runs under Docker, nerdctl, Kubernetes and runveil (PRoot binds libvrocm.so and loads it through `LD_PRELOAD` alike). runveil binds the host's whole `/dev` and `/sys`, so HIP enumerates every card; the agent pins the selection with `ROCR_VISIBLE_DEVICES=GPU-<unique_id>` (ROCm's GPU UUID), and refuses a card without a `unique_id` under runveil. PRoot runs as the non-root runtime user with the device nodes' owning groups (such as render) added automatically; validated on MI300X. Data parallelism (DP) takes the same path as on NVIDIA. Sleep and PD reuse the vLLM protocol and the `vllm-nixl-ucx` mode; with RDMA the platform names the HCA but not the CUDA-specific `UCX_TLS`, letting UCX choose its ROCm transports, which is not validated on hardware. Multi-node and PP use the vLLM mp backend: like NVIDIA, RCCL reads `NCCL_SOCKET_IFNAME` and `NCCL_IB_*`, the agent fills in the interface from the node address, and IB is disabled without RDMA. This describes GPUWorks' implementation scope; it is not a compatibility claim for every AMD GPU, driver, kernel, or ROCm userspace combination.
 
 The built-in image catalog lists `gpuworks/gpuworks-runner:rocm7.2.3-vllm0.30.0-r1` (from the upstream `vllm/vllm-openai-rocm`, ROCm 7.2.3, vLLM 0.30.0). The built-in inference catalog has BF16 vLLM specs for Qwen3 0.6B–32B and 30B-A3B with `arch_id: gfx942` (MI300X/MI325X), and for 0.6B–8B with `arch_id: gfx1151` (Ryzen AI Max+ 395); pick a model and deploy, with no image or template import. Tested: MI325X single GPU, PP=2 and cross-node TP=2 on two MI325X hosts, and AMD395 single GPU; this shows short text inference and the deploy/stop flow only, not answer quality, sustained performance, long contexts, or image input. The SGLang ROCm entry remains an unpublished `catalog: false` candidate. UMA capacity uses the observed KFD/GTT facts and should not be generalized to other APUs or hosts. `gpus.arch_id` is an exact, case-insensitive match; missing or mismatched architecture facts do not pass. See the [AMD Hardware Validation Guide](../dev/amd-hardware-validation.md) and the [ROCm image recipe](../../build/runner-images/rocm/README.md).
 
@@ -124,6 +124,8 @@ The agent reports the vendor tool's topology output with each node status (every
 | Kunlun | `xpu-smi topo -m` | Link matrix (XL, XPULink, is high-speed) and CPU affinity |
 | Hygon | The Link Type table and per-card NUMA lines of `hy-smi --showtopo` | Link matrix: XGMI and HSW (through the HSL switches, as on 8-card BW hosts) are high-speed; `PCIE` does not say the path, so it is classed by the two cards' NUMA nodes as within one NUMA node (NODE) or across CPUs (SYS). An hy-smi without `--showtopo` gives NUMA groups only |
 | Moore Threads | `mthreads-gmi topo -m` | Link matrix (MT# and intra-card INT are high-speed; also SPB/MPB/HPB/NODE/SYS) and CPU affinity; falls back to NUMA groups when `topo -m` is unavailable |
+| MetaX | `mx-smi topo -m` | Link matrix (falls back to the cards' NUMA groups when unparseable) |
+| Iluvatar | No link matrix | The cards' NUMA groups only |
 | AMD | No link matrix | The cards' NUMA groups only |
 | Apple | Not collected | One unified-memory card, no inter-card topology |
 
@@ -132,7 +134,7 @@ Output that does not parse never replaces a stored link matrix; a node that has 
 ## GPU Models and Architectures
 
 When the server receives a node report, it normalizes model names before storing them (`accelerator.NormalizeGPUName`): it removes a leading vendor word
-(`NVIDIA`, `Ascend`, `Huawei`, `Hygon`, `AMD`, `Apple`, or `Kunlunxin`, followed by whitespace), trims leading and trailing whitespace, and collapses internal whitespace.
+(`NVIDIA`, `Ascend`, `Huawei`, `Hygon`, `AMD`, `MetaX`, `Apple`, `Kunlunxin`, or `Iluvatar`, followed by whitespace), trims leading and trailing whitespace, and collapses internal whitespace.
 Both `NVIDIA GeForce RTX 4090` and `GeForce RTX 4090` are stored as `GeForce RTX 4090`; `Ascend 910B4` is stored as `910B4`.
 The inference catalog's name predicates, PD's same-model check, and the GPU list all read this value. The original name is retained only on the agent side (`doctor`, logs).
 Existing benchmark snapshots retain the names recorded at the time.
@@ -144,13 +146,14 @@ and are not stored in the database. The server does not read the `arch_family` f
 | Vendor | `arch_id` (Stored) | Architecture Family (Derived, Lowercase) |
 |---|---|---|
 | NVIDIA | Not stored (`sm_XY` is derived from compute capability) | `maxwell` 5.x, `pascal` 6.x, `volta` 7.0/7.2, `turing` 7.5, `ampere` 8.0–8.7, `ada` 8.9, `hopper` 9.x, `blackwell` 10.x–12.x |
-| Ascend | Chip model: `910B4`, `910B2C`, `910C`, `310P3` | `910b`, `910c`, `310p`; empty for first-generation 910 and unrecognized models |
+| Ascend | Chip model: `910B4`, `910B2C`, `910C`, `310P3`, `950PR`, `950DT` | `910b`, `910c`, `310p`, `950`; empty for first-generation 910 and unrecognized models |
 | Hygon | SKU: `K100AI`, `BW`, `BW1000`; stores the series `K100` when only the series is reported; empty if unrecognized | `k100`, `z100`, `bw`, `bw1000`, `bw1100` |
-| PPU | `ZW810E` (from the name) | `beethoven` (the architecture column in `ppu-smi`) |
-| AMD | KFD `gfx_target_version`, e.g. `gfx90a`, `gfx942`, `gfx1151`; empty when unavailable | Not derived yet |
+| PPU | Extracted from the name when it contains `ZW` (e.g. `ZW810E`); otherwise the `ppu-smi` `architecture` column | `beethoven` (`ZW810E` or `Beethoven`), empty otherwise |
+| AMD | KFD `gfx_target_version`, e.g. `gfx90a`, `gfx942`, `gfx1151`; empty when unavailable | Same as `arch_id` (lowercased, e.g. `gfx90a`, `gfx942`, `gfx1151`) |
+| MetaX | Card model reported by `mx-smi`, e.g. `MXC550`; empty when unavailable | `c550`, etc. (`MXC` models with the `MX` prefix stripped and lowercased; empty if unrecognized) |
 | Apple | SoC name: `M1 Max`, `M4 Pro` (the model from `ioreg` with `Apple` removed) | Chip generation `m1`…`m6` |
 | Kunlunxin | `kl3` (native product_architecture, lowercased) | `kl3` |
-| Iluvatar | Raw architecture ID reported by probe (empty when unavailable) | Not derived yet |
+| Iluvatar | Card model reported by `ixsmi`, e.g. `MR-V100` (empty when unavailable) | Not derived yet |
 | Moore Threads | MUSA architecture ID such as `mp_22`, `mp_31`; empty when unavailable | Same as `arch_id` (`mp_22`, `mp_31`, etc.) |
 
 When the agent detects no accelerator cards (none of the vendor CLIs respond or are installed, and no vendor device files exist), the node's vendor is empty; it no longer reports NVIDIA by default.
@@ -159,19 +162,19 @@ Kunlunxin uses vendor `kunlunxin` and framework `xre`; CUDA compatibility versio
 
 Kunlun requires an explicit nonempty GPU selection. Unknown handwritten commands fail closed with `LAUNCH_FEATURES_UNKNOWN` / `launch_features_unknown`. At launch, backend-managed XPU/XDR device mappings and conflicting runtime options from templates or user parameters are removed before the current selection is injected; unrelated device mappings are preserved. Single-node multi-GPU collectives also require a non-loopback interface: launch assembly uses the real interface reported on the node's management network, and the agent derives `BKCL_SOCKET_IFNAME`. Missing interfaces refuse the launch before container creation; single-GPU launches are unaffected.
 
-A card with invalid identity or ECC information becomes unschedulable without losing its peers; PCI inventory supplies missing cards. Runtime injection freshly verifies UUID, PCI BDF, minor and sysfs character-device numbers, automatically exposing only the selected `/dev/xpuN` and `/dev/xpuctrl`. The common process inventory reports compute occupancy; zero memory use is not proof of availability.
+A card with invalid identity, sensor fault, or ECC information becomes unschedulable without losing its peers; PCI inventory supplies missing cards. Runtime injection freshly verifies UUID, PCI BDF, minor and sysfs character-device numbers, refuses faulted cards before granting devices, and automatically exposes only the selected `/dev/xpuN` and `/dev/xpuctrl`. The common process inventory reports compute occupancy; zero memory use is not proof of availability.
 
 Single-node device injection does not require XDR or RDMA. Multi-node TP requires XDR on every rank's host (`/dev/xdrdrv` as a real character device), and a rank without it fails during device injection; `/dev/infiniband`, an unlimited memlock, `IPC_LOCK` and `GLOO_SOCKET_IFNAME` come from the host RDMA compute network. The Kunlun probe appends the selected XPUs, control device and XDR character device, derives the BKCL switches and `BKCL_SOCKET_IFNAME`, and neither enumerates HCAs nor duplicates options the network already resolved. The deployment environment must also provide `BKCL_RDMA_NICS`. When resolved resources or netdevs are missing, or a finite memlock is set, a multi-node launch is refused rather than topped up. The platform neither loads drivers nor changes host networking.
 
 Container options follow the common administrator template contract. Scheduled device injection is not a security sandbox for arbitrary privileged options, images or host mounts. The agent injects container-logical `XPU_VISIBLE_DEVICES`, and `CUDA_VISIBLE_DEVICES` in the image entrypoint also uses container-logical indexes. Import suitable image and model specs explicitly; see [Kunlun P800 deployment](../how-to/kunlun-p800.md).
 
-<!-- translation-source-sha256: fbe2e106063ce93565af62bb589d3e8f686a95ac468ebf3c500ab2a7f3aaaab6 # Vendor Support Matrix -->
+<!-- translation-source-sha256: f4e6af0f0470e64913149f25c1446ea55bf1e14eea37d4993b1495a1659067bf # Vendor Support Matrix -->
 
 <!-- translation-source-sha256: d747eca07a640918cc00a37b915f4bbac679413a063e36fa63b4c4cafb8c24fd ## Support Declared in the Definitions -->
 
 <!-- translation-source-sha256: 6964ffed4400f853715fb4b3e5eb090ca10e86f445836ae7702b695ba55c78c2 ## dGPU Capability Comparison -->
 
-<!-- translation-source-sha256: 93e3bfdf5c66434e9d9ae2c02ed1bd545a3b4fe6aa211a8fd426b8e04533a0cb ## AMD full-GPU implementation boundary and validation status -->
+<!-- translation-source-sha256: 8fa50484658f6f18bb6673df7e65b54aa5f44ab80d0f06af6cddeca0fe823c80 ## AMD full-GPU implementation boundary and validation status -->
 
 <!-- translation-source-sha256: 1387c582596b2644621140db2548f8aab41b1f81f7eaf5329052ee731ef1b261 ## AMD dGPU memory quota -->
 
@@ -181,6 +184,6 @@ Container options follow the common administrator template contract. Scheduled d
 
 <!-- translation-source-sha256: 45e159980f43519e0abbff2fb0d9651a4e73ef52267f717ca5a35c657ce152aa ## Hygon Z100 / K100_AI / BW dGPU -->
 
-<!-- translation-source-sha256: 81e9ea82c7c583b54feb422656b04a1a39a2767481d94e8edb435ea0dac0acf2 ## Inter-card Topology -->
+<!-- translation-source-sha256: 1fb5930c5410cf88656d7ef433a56b2bf599a3ef15fee9b1417cb698e139e5d5 ## Inter-card Topology -->
 
-<!-- translation-source-sha256: 5227835b0fe671603c5117183334dbb1a4895bede25d50e35016d577d1886f75 ## GPU Models and Architectures -->
+<!-- translation-source-sha256: bb9ee6904f113a0f6673575da15e12148e6fca9f472b11775badb97eb769b01a ## GPU Models and Architectures -->

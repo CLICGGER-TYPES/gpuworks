@@ -5,15 +5,15 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
-	"fmt"
 	"net"
 	"net/http"
 	"net/url"
 	"time"
 )
 
-// dialProxyTunnel trusts only the explicitly configured proxy hop. The proxy
-// receives an already validated IP, so its own DNS cannot rebind the target.
+// dialProxyTunnel trusts only the explicitly configured proxy hop. Given an
+// already validated IP, the proxy's own DNS cannot rebind the target; when the
+// caller passes a hostname (see dialHTTPProxy) the proxy resolves it itself.
 func dialProxyTunnel(ctx context.Context, proxy *url.URL, target string, tlsConfig *tls.Config) (net.Conn, error) {
 	port := proxy.Port()
 	if port == "" {
@@ -71,7 +71,7 @@ func dialProxyTunnel(ctx context.Context, proxy *url.URL, target string, tlsConf
 		return nil, err
 	}
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("proxy tunnel refused")
+		return nil, proxyRefusal{status: response.StatusCode}
 	}
 	// A successful CONNECT response is followed by tunnel bytes, not a body.
 	if !stop() && ctx.Err() != nil {
@@ -86,6 +86,12 @@ func dialProxyTunnel(ctx context.Context, proxy *url.URL, target string, tlsConf
 	}
 	return conn, nil
 }
+
+// proxyRefusal is a CONNECT answered with something other than 200. The status
+// stays typed so the caller can tell an ACL refusal from an auth failure.
+type proxyRefusal struct{ status int }
+
+func (e proxyRefusal) Error() string { return "proxy tunnel refused" }
 
 type bufferedProxyConn struct {
 	net.Conn

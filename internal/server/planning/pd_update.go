@@ -33,7 +33,7 @@ func ApplyPDUpdate(current *PDPlacement, engine string, update PDUpdate) (PDUpda
 	if current == nil {
 		return PDUpdated{}, pdError(messages.ErrorPDNotPD, "deployment is not PD disaggregated", nil)
 	}
-	if (update.Mode != "" && update.Mode != current.Mode) || (update.KVLoadFailure != "" && update.KVLoadFailure != current.EffectiveKVLoadFailure()) {
+	if (update.Mode != "" && pdmode.CanonicalName(update.Mode) != pdmode.CanonicalName(current.Mode)) || (update.KVLoadFailure != "" && update.KVLoadFailure != current.EffectiveKVLoadFailure()) {
 		return PDUpdated{}, pdError(messages.ErrorPDImmutable, "mode and kv_load_failure are fixed at launch; clone the deployment to change them", nil)
 	}
 	next := *current

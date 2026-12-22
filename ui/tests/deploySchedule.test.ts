@@ -337,6 +337,16 @@ test("the Mooncake refusal identifies the image, PD mode and remedy in both lang
   }
 });
 
+test("the PPU IPC refusal has the same remedy for scheduling and API errors", () => {
+  const params = { image: "registry.example/runner:1", mode: "sglang-ppu-mooncake-ipc" };
+  for (const [lng, action] of [["en", "Select an image"], ["zh", "切换到"]]) {
+    const placement = scheduleText(i18n.getFixedT(lng, "deploy"), { code: "pd_image_unsupported", params });
+    const api = apiErrorText(i18n.getFixedT(lng, "common"), new APIError("PD_IMAGE_UNSUPPORTED", params, "fallback", 400));
+    assert.equal(placement, api);
+    assert.ok(api.includes(params.image) && api.includes(params.mode) && api.includes(action), api);
+  }
+});
+
 test("the image quota refusal is actionable in the preview and deploy error", () => {
   const params = { vendor: "Ascend", image: "registry.example/runner:1" };
   for (const [lng, action] of [["en", "disable the quota"], ["zh", "关闭限额"]]) {

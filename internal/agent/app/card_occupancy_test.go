@@ -35,7 +35,7 @@ func occupancyNode(t *testing.T, cards []proto.GPUInfo, procs []gpu.ComputeProce
 	t.Helper()
 	n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, t.TempDir(), "none",
 		&occupiedProber{FixedProber: gpu.FixedProber{VendorName: "nvidia", GPUs: cards}, procs: procs, err: err}, nil)
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
 	return n
 }
 
@@ -89,7 +89,7 @@ func TestAnAgentThatDoesNotYetKnowItsOwnInstancesClaimsNothing(t *testing.T) {
 	n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, t.TempDir(), "none",
 		&occupiedProber{FixedProber: gpu.FixedProber{VendorName: "nvidia", GPUs: twoOwnedCards()},
 			procs: []gpu.ComputeProcess{{PID: 7001, Name: "vllm", PCIeBDF: "0000:3f:00.0"}}}, nil)
-	if ours, _, known := n.cardsInUse(); known || len(ours) != 0 {
+	if ours, _, known := n.cardWork().cardsInUse(); known || len(ours) != 0 {
 		t.Fatalf("cardsInUse = %v known=%v, want it to admit it does not know", ours, known)
 	}
 	cards := twoOwnedCards()
@@ -139,7 +139,7 @@ func TestACardRunningOurOwnInstanceHasNoForeignProcesses(t *testing.T) {
 	}, nil)
 	// The card at 3f runs one of ours, named by its identity rather than
 	// by a device index that drifts.
-	n.heldCards = func() engine.HeldCards {
+	n.cards.heldCards = func() engine.HeldCards {
 		return engine.HeldCards{Idents: []string{accelerator.CardIdent("", "0000:3f:00.0")}}
 	}
 
@@ -161,7 +161,7 @@ func TestARoundThatCannotFindOutRestatesTheLastAnswer(t *testing.T) {
 	prober := &occupiedProber{FixedProber: gpu.FixedProber{VendorName: "nvidia", GPUs: twoOwnedCards()},
 		procs: []gpu.ComputeProcess{{PID: 4242, Name: "python3", PCIeBDF: "0000:40:00.0"}}}
 	n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, t.TempDir(), "none", prober, nil)
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
 	cards := twoOwnedCards()
 	n.CardHealthFindings(context.Background(), cards, true)
 	if len(cards[1].ForeignProcesses) != 1 {
@@ -228,7 +228,7 @@ func TestAnInstanceWithoutACardBindingStillOwnsItsCard(t *testing.T) {
 		{PID: 1744, Name: "/opt/strata/engine/strata-vision", PCIeBDF: "00000000:4B:00.0", MemoryBytes: 1 << 30},
 		{PID: 1750, Name: "/opt/strata/engine/strata", PCIeBDF: "00000000:4B:00.0", MemoryBytes: 21 << 30},
 	}, nil)
-	n.heldCards = func() engine.HeldCards {
+	n.cards.heldCards = func() engine.HeldCards {
 		return engine.HeldCards{Idents: []string{accelerator.CardIdent("GPU-b1b4", "00000000:32:00.0")}, Indexes: []int{1}}
 	}
 	got := cards()
@@ -239,7 +239,7 @@ func TestAnInstanceWithoutACardBindingStillOwnsItsCard(t *testing.T) {
 		}
 	}
 	// And the card it does not hold is still examined.
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{Indexes: []int{1}} }
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{Indexes: []int{1}} }
 	got = cards()
 	n.CardHealthFindings(context.Background(), got, true)
 	if p := got[0].ForeignProcesses; len(p) != 1 || p[0].PID != 900 {
@@ -258,13 +258,13 @@ func TestAnUnboundInstanceWhoseCardIsNotNamedYetClaimsNothing(t *testing.T) {
 	n := occupancyNode(t, twoOwnedCards(), []gpu.ComputeProcess{
 		{PID: 7001, Name: "vllm", PCIeBDF: "0000:3f:00.0"},
 	}, nil)
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{Indexes: []int{0}} }
-	if ours, _, known := n.cardsInUse(); known || len(ours) != 0 {
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{Indexes: []int{0}} }
+	if ours, _, known := n.cardWork().cardsInUse(); known || len(ours) != 0 {
 		t.Fatalf("before any probe cardsInUse = %v known=%v, want not known", ours, known)
 	}
 	cards := twoOwnedCards()
 	n.CardHealthFindings(context.Background(), cards, true)
-	if ours, _, known := n.cardsInUse(); !known || ours[accelerator.CardIdent("GPU-3f", "0000:3f:00.0")] == 0 {
+	if ours, _, known := n.cardWork().cardsInUse(); !known || ours[accelerator.CardIdent("GPU-3f", "0000:3f:00.0")] == 0 {
 		t.Fatalf("after a probe cardsInUse = %v known=%v, want device 0's card", ours, known)
 	}
 	if len(cards[0].ForeignProcesses) != 0 {
@@ -272,7 +272,7 @@ func TestAnUnboundInstanceWhoseCardIsNotNamedYetClaimsNothing(t *testing.T) {
 	}
 
 	// An index the probe did not list: restated, not claimed.
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{Indexes: []int{5}} }
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{Indexes: []int{5}} }
 	cards = twoOwnedCards()
 	n.CardHealthFindings(context.Background(), cards, true)
 	for _, card := range cards {
@@ -280,7 +280,7 @@ func TestAnUnboundInstanceWhoseCardIsNotNamedYetClaimsNothing(t *testing.T) {
 			t.Fatalf("card %s = %+v, want nothing claimed while an instance's card cannot be named", card.PCIeBDF, card.ForeignProcesses)
 		}
 	}
-	if _, _, known := n.cardsInUse(); known {
+	if _, _, known := n.cardWork().cardsInUse(); known {
 		t.Fatal("an index no probe named read as known")
 	}
 }
@@ -335,9 +335,9 @@ func TestAReplayedSpecWithoutIdentitiesKeepsItsCardThroughTheEngine(t *testing.T
 func TestCardsAreNamedEvenWhenTheProberCannotListProcesses(t *testing.T) {
 	n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, t.TempDir(), "none",
 		&gpu.FixedProber{VendorName: "nvidia", GPUs: twoOwnedCards()}, nil)
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{Indexes: []int{1}} }
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{Indexes: []int{1}} }
 	n.CardHealthFindings(context.Background(), twoOwnedCards(), true)
-	if ours, _, known := n.cardsInUse(); !known || ours[accelerator.CardIdent("GPU-40", "0000:40:00.0")] == 0 {
+	if ours, _, known := n.cardWork().cardsInUse(); !known || ours[accelerator.CardIdent("GPU-40", "0000:40:00.0")] == 0 {
 		t.Fatalf("cardsInUse = %v known=%v, want device 1's card", ours, known)
 	}
 }
@@ -352,8 +352,8 @@ func TestASleepersCardReportsAProcessThatIsNotItsEngine(t *testing.T) {
 		{PID: 7001, Name: "vllm", PCIeBDF: "0000:3f:00.0", MemoryBytes: 600 << 20},
 		{PID: 4242, Name: "python3", PCIeBDF: "00000000:3f:00.0", MemoryBytes: 4 << 30},
 	}, nil)
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{Idents: []string{ident}} }
-	n.sleepingCards = func() map[string]map[int]bool { return map[string]map[int]bool{ident: {7001: true}} }
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{Idents: []string{ident}} }
+	n.cards.sleepingCards = func() map[string]map[int]bool { return map[string]map[int]bool{ident: {7001: true}} }
 
 	cards := twoOwnedCards()
 	n.CardHealthFindings(context.Background(), cards, true)
@@ -366,7 +366,7 @@ func TestASleepersCardReportsAProcessThatIsNotItsEngine(t *testing.T) {
 	// processes our engines keep there (ADR 0068). The engine's own process
 	// was known while it slept; a second one that appears now is beyond
 	// what our one instance keeps there, and is counted as foreign.
-	n.sleepingCards = func() map[string]map[int]bool { return nil }
+	n.cards.sleepingCards = func() map[string]map[int]bool { return nil }
 	n.prober = &occupiedProber{FixedProber: gpu.FixedProber{VendorName: "nvidia", GPUs: twoOwnedCards()}, procs: []gpu.ComputeProcess{
 		{PID: 7001, Name: "vllm", PCIeBDF: "0000:3f:00.0", MemoryBytes: 600 << 20},
 		{PID: 4242, Name: "python3", PCIeBDF: "00000000:3f:00.0", MemoryBytes: 4 << 30},
@@ -388,10 +388,10 @@ func TestTheRuntimeChecksOwnProcessIsNotForeign(t *testing.T) {
 		{PID: 9001, Name: "python3", PCIeBDF: "0000:3f:00.0", MemoryBytes: 300 << 20},
 		{PID: 4242, Name: "python3", PCIeBDF: "0000:40:00.0", MemoryBytes: 8 << 30},
 	}, nil)
-	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{Now: func() time.Time { return now }})})
+	n.cards.smoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{Now: func() time.Time { return now }})})
 	checked := accelerator.CardIdent("GPU-3f", "0000:3f:00.0")
 
-	end := n.cardSmoke.Load().runner.Begin(checked)
+	end := n.cards.smoke.Load().runner.Begin(checked)
 	cards := twoOwnedCards()
 	n.CardHealthFindings(context.Background(), cards, true)
 	if len(cards[0].ForeignProcesses) != 0 {
@@ -438,7 +438,7 @@ func TestACardAKubernetesPodHoldsIsReportedAndRestated(t *testing.T) {
 		holders: map[string][]proto.CardProcess{"GPU-40": {{Name: "Pod ml/train-0"}}}}
 	n := newNodeRuntime(slog.New(slog.DiscardHandler), rt, t.TempDir(), "",
 		&occupiedProber{FixedProber: gpu.FixedProber{VendorName: "nvidia", GPUs: twoOwnedCards()}}, nil)
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
 	cards := twoOwnedCards()
 	n.CardHealthFindings(context.Background(), cards, true)
 	if len(cards[0].ForeignProcesses) != 0 || len(cards[1].ForeignProcesses) != 1 || cards[1].ForeignProcesses[0].Name != "Pod ml/train-0" {

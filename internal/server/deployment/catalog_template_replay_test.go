@@ -36,6 +36,14 @@ func assertTemplateReason(t *testing.T, err error, reason string) {
 	}
 }
 
+func TestTemplateReplayCanonicalizesLegacyPDMode(t *testing.T) {
+	selection := deploy.CatalogSelection{PDMode: "vllm-nixl", WeightProvider: "huggingface", WeightRepoID: "org/model", Quantization: "bf16"}
+	spec, err := templateSpecFromSnapshot(selection, "runner:old")
+	if err != nil || spec.PDMode != "vllm-nixl-ucx" {
+		t.Fatalf("replayed PD mode %q, err %v", spec.PDMode, err)
+	}
+}
+
 func TestTemplateSnapshotKeepsImageAliasesOnlyForTheSameImage(t *testing.T) {
 	selection := deploy.CatalogSelection{Image: "runner:old", ImageSources: []string{"mirror:old"}, WeightProvider: "huggingface", WeightRepoID: "org/model", Quantization: "bf16"}
 	for _, image := range []string{"runner:old", "runner:new"} {

@@ -111,6 +111,23 @@ type ResolvedLaunch struct {
 	// amendment of 2026-12-06). The server decides it; the agent follows it.
 	// An agent that predates the field prewarms as before.
 	SkipSleepPrewarm bool `json:"skip_sleep_prewarm,omitempty"`
+
+	// EngineAPIKey is the key the launch tells its engine to demand on its
+	// API (--api-key, or vLLM's VLLM_API_KEY), "" for none. The server reads
+	// it from the command once, so the agent never parses a shell script;
+	// the agent sends it as a bearer token on every request it makes to the
+	// engine (EngineAuthorization). An agent that predates the field calls
+	// without it, as before.
+	EngineAPIKey string `json:"engine_api_key,omitempty"`
+}
+
+// EngineAuthorization is the Authorization header value a request to the
+// launch's engine carries, "" when the engine demands no key.
+func (l ResolvedLaunch) EngineAuthorization() string {
+	if l.EngineAPIKey == "" {
+		return ""
+	}
+	return "Bearer " + l.EngineAPIKey
 }
 
 // InstanceDesiredState is the desired state for one concrete inference instance. The

@@ -98,8 +98,8 @@ func acceleratorNode(t *testing.T, logs *logBuffer, restartErr error) (*NodeRunt
 	n := newNodeRuntime(log, recording.New(filepath.Join(t.TempDir(), "rec.jsonl")),
 		filepath.Join(t.TempDir(), "models"), "", &gpu.FixedProber{VendorName: "ascend"}, nil, engine.WithNetworkInterfaceResolver(nil))
 	probe := newRestartProbe(restartErr)
-	n.accelerator.preference = proto.AcceleratorPreferenceAuto
-	n.accelerator.restart = probe.restart
+	n.cards.accelerator.preference = proto.AcceleratorPreferenceAuto
+	n.cards.accelerator.restart = probe.restart
 	return n, probe
 }
 
@@ -313,9 +313,9 @@ func TestAFailedRestartCanBeRetried(t *testing.T) {
 	probe.wait(t)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		n.accelerator.mu.Lock()
-		switching := n.accelerator.switching
-		n.accelerator.mu.Unlock()
+		n.cards.accelerator.mu.Lock()
+		switching := n.cards.accelerator.switching
+		n.cards.accelerator.mu.Unlock()
 		if !switching {
 			break
 		}

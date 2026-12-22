@@ -62,7 +62,7 @@ type netBenchStartResult struct {
 	Port int `json:"port"`
 }
 
-func (n *NodeRuntime) rpcNetBenchStart(params json.RawMessage) (any, error) {
+func (w *nodeNetwork) rpcNetBenchStart(_ context.Context, params json.RawMessage) (any, error) {
 	var p netBenchStartParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, err
@@ -79,14 +79,14 @@ func (n *NodeRuntime) rpcNetBenchStart(params json.RawMessage) (any, error) {
 	if p.TTLSeconds < 5 || p.TTLSeconds > 3600 {
 		return nil, fmt.Errorf("benchmark listener TTL must be between 5 and 3600 seconds")
 	}
-	port, err := n.netBench.start(p.Port, p.Token, time.Duration(p.TTLSeconds)*time.Second)
+	port, err := w.benchManager().start(p.Port, p.Token, time.Duration(p.TTLSeconds)*time.Second)
 	if err != nil {
 		return nil, err
 	}
 	return netBenchStartResult{Port: port}, nil
 }
 
-func (n *NodeRuntime) rpcNetBenchStop(params json.RawMessage) (any, error) {
+func (w *nodeNetwork) rpcNetBenchStop(_ context.Context, params json.RawMessage) (any, error) {
 	var p netBenchStopParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, err
@@ -94,13 +94,13 @@ func (n *NodeRuntime) rpcNetBenchStop(params json.RawMessage) (any, error) {
 	if !validNetBenchToken(p.Token) {
 		return nil, fmt.Errorf("invalid benchmark token")
 	}
-	n.netBench.stop(p.Token)
+	w.benchManager().stop(p.Token)
 	return map[string]bool{"stopped": true}, nil
 }
 
 // rpcNetProbe measures authenticated TCP handshake RTT and, when requested,
 // streams data to the peer sink and uses the peer's received-byte count.
-func (n *NodeRuntime) rpcNetProbe(ctx context.Context, params json.RawMessage) (any, error) {
+func (*nodeNetwork) rpcNetProbe(ctx context.Context, params json.RawMessage) (any, error) {
 	var p netProbeParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, err

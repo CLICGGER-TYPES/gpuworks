@@ -61,7 +61,7 @@ func TestLeaseCardsRebindsToTheCardsTheAllocatorGave(t *testing.T) {
 	leaser := &fakeLeaser{held: []string{"pci:0000:00:08.0"}, fresh: true}
 	e, sink := leaseEngine(t, leaser, true, t4(0, "0000:00:07.0"), t4(1, "0000:00:08.0"))
 	spec := leaseSpec()
-	e.desired[spec.UUID] = spec
+	e.setDesiredLocked(spec)
 	rebound, err := e.leaseCards(context.Background(), &spec)
 	if err != nil || !rebound {
 		t.Fatalf("leaseCards = %v, %v; want rebound", rebound, err)
@@ -161,7 +161,7 @@ func TestLeaseCardsWithoutALeaserOrCards(t *testing.T) {
 func TestLeaseLostFailsTheInstanceWithItsCode(t *testing.T) {
 	e, sink := leaseEngine(t, &fakeLeaser{}, true, t4(0, "0000:00:07.0"))
 	spec := leaseSpec()
-	e.desired[spec.UUID] = spec
+	e.setDesiredLocked(spec)
 	e.LeaseLost(context.Background(), spec.UUID, "Slurm job 5 holding the instance's cards ended (CANCELLED, None)")
 	sink.mu.Lock()
 	defer sink.mu.Unlock()

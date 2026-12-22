@@ -24,7 +24,9 @@ func newTestHub(t *testing.T) *Hub {
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	return New(st, slog.Default())
+	h := New(st, slog.Default())
+	_ = h.transferSvc()
+	return h
 }
 
 // newTestNode creates a pending node and returns its UUID and install token.

@@ -11,7 +11,7 @@ for (const language of ["en", "zh"]) {
     await i18n.init({ lng: language, resources: { [language]: { common: load("common"), networks: load("networks") } }, defaultNS: "common", interpolation: { escapeValue: false } });
     const t = i18n.getFixedT(language, "common");
     for (const code of ["COMPUTE_NETWORK_ACCELERATOR_REQUIRED", "COMPUTE_NETWORK_NO_CARDS", "PD_NETWORK_ACCELERATOR_REQUIRED", "PD_NETWORK_HOST_REQUIRED", "NETWORK_TYPE_INVALID"]) {
-      const shown = apiErrorText(t, new APIError(code, { node: "node-a", network: "fabric-a", mode: "vllm-ascend-mooncake" }, "fallback", 400));
+      const shown = apiErrorText(t, new APIError(code, { node: "node-a", network: "fabric-a", mode: "vllm-ascend-mooncake-hccl" }, "fallback", 400));
       assert.match(shown, /RDMA/, code);
       assert.match(shown, /HCCS/, `${code} must not direct an HCCS operator to the wrong network type`);
       assert.doesNotMatch(shown, /\$t\(|typeGroup\.|networks:/, "all names must resolve in the actual error translator");

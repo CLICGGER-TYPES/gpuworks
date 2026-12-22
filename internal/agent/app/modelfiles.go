@@ -47,52 +47,53 @@ type modelDownload struct {
 // progress. Idempotent: a repo already present short-circuits to "present".
 // A task from the server is the newest word on its key, so whatever was parked
 // for the key is replaced by it.
-func (n *NodeRuntime) reconcileModelFile(ctx context.Context, mf proto.ModelFileTask) {
-	if mf.DesiredState == "present" && n.downloadTaskStopped(mf) {
+func (m *nodeModels) reconcileModelFile(ctx context.Context, mf proto.ModelFileTask) {
+	if mf.DesiredState == "present" && m.downloadTaskStopped(mf) {
 		return
 	}
 	if mf.DesiredState == "paused" {
-		n.dropParkedTransfer(mf.Key, mf.TransferID)
+		m.deps.storage().dropTransfer(mf.Key, mf.TransferID)
 	} else {
-		n.dropWaiting(mf.Key)
+		m.deps.storage().drop(mf.Key)
 	}
-	n.reconcileModelFileTask(ctx, mf, false)
+	m.reconcileModelFileTask(ctx, mf, false)
 }
 
 // reconcileModelFileTask is reconcileModelFile for a task that is not already
 // replacing the parked one: retry marks a task run from a queue snapshot, which
 // acts only while it is still the task parked for its key.
-func (n *NodeRuntime) reconcileModelFileTask(ctx context.Context, mf proto.ModelFileTask, retry bool) {
+func (m *nodeModels) reconcileModelFileTask(ctx context.Context, mf proto.ModelFileTask, retry bool) {
+	s := m.deps.storage()
 	fail := func(err error) {
-		if n.settleParkedModelFile(mf, retry) {
-			n.failModelFile(mf, err)
+		if s.settle(mf, retry) {
+			m.failModelFile(mf, err)
 		}
 	}
 	if mf.DesiredState != "present" {
 		// Withdrawn: a task parked for its storage must not run when the
 		// storage recovers, and the transfer that was writing for it stops.
-		n.dlMu.Lock()
+		m.dlMu.Lock()
 		if mf.DesiredState == "paused" && mf.TransferID != "" {
-			n.fenceDownloadLocked(mf.Key, mf.TransferID)
+			m.fenceDownloadLocked(mf.Key, mf.TransferID)
 		}
-		if active := n.downloading[mf.Key]; active != nil && (mf.TransferID == "" || mf.TransferID == active.transferID) {
+		if active := m.downloading[mf.Key]; active != nil && (mf.TransferID == "" || mf.TransferID == active.transferID) {
 			active.cancel()
 		}
-		n.dlMu.Unlock()
-		n.progress.discard(modelFileProgressKey(mf.Key))
+		m.dlMu.Unlock()
+		m.deps.progress().discard(modelFileProgressKey(mf.Key))
 		return
 	}
 	// Resolve the (possibly relative) target path to an absolute one under the
 	// task's storage root — docker bind mounts require absolute paths. A task
 	// for a storage that is not usable here yet waits for the next storage
 	// check instead of writing into a bare mount point.
-	root, ready, err := n.storageRoot(mf)
+	root, ready, err := m.storageRoot(mf)
 	if err != nil {
 		fail(err)
 		return
 	}
 	if !ready {
-		n.waitForStorage(mf, retry)
+		m.waitForStorage(mf, retry)
 		return
 	}
 	absTarget, err := resolveStorageTarget(root, taskTarget(mf))
@@ -110,7 +111,7 @@ func (n *NodeRuntime) reconcileModelFileTask(ctx context.Context, mf proto.Model
 		}
 	}
 
-	if n.copyTaskRunning(mf, retry) {
+	if m.copyTaskRunning(mf, retry) {
 		return
 	}
 	// Public downloads are trusted only with a completion marker whose entire
@@ -119,17 +120,17 @@ func (n *NodeRuntime) reconcileModelFileTask(ctx context.Context, mf proto.Model
 	// local structural validation while still reporting their real byte size.
 	// The marker lives on the storage, which may be a hung NFS mount: it is read
 	// outside dlMu, which every download and eviction on the node takes.
-	marker, size, complete, err := completionOnDiskForTask(n, mf, absTarget)
+	marker, size, complete, err := completionOnDiskForTask(m, mf, absTarget)
 	if err != nil {
-		n.log.Debug("model file check postponed: the storage did not answer", "key", mf.Key, "path", absTarget, "err", err)
-		n.parkStorageModelFile(mf, retry) // the next storage check retries it; an immediate retry would only spin
+		m.deps.log().Debug("model file check postponed: the storage did not answer", "key", mf.Key, "path", absTarget, "err", err)
+		s.park(mf, false, retry) // the next storage check retries it; an immediate retry would only spin
 		return
 	}
 	if complete {
-		if !n.settleParkedModelFile(mf, retry) {
+		if !s.settle(mf, retry) {
 			return
 		}
-		n.reportModelFile(proto.ModelFileStatus{
+		m.reportModelFile(proto.ModelFileStatus{
 			Key: mf.Key, State: proto.MFPresent, Path: absTarget,
 			BytesTotal: size, BytesDone: size,
 			Revision:    manifestRevision(marker.Files),
@@ -140,60 +141,60 @@ func (n *NodeRuntime) reconcileModelFileTask(ctx context.Context, mf proto.Model
 	copyWriter := mf.Acquisition == proto.ModelAcquireCopy
 	if copyWriter || mf.Acquisition == proto.ModelAcquireDownload {
 		// Past a remount's gate before dlMu (storages_remount.go).
-		leave, parked := n.storageWork().enterOrPark(ctx, mf, absTarget, retry, n.reportModelFile)
+		leave, parked := s.enterOrPark(ctx, mf, absTarget, retry, m.reportModelFile)
 		if parked {
 			return
 		}
 		defer leave()
 	}
-	n.dlMu.Lock()
-	if retry && !n.modelFileParked(mf) { // evicted or replaced while the marker was read
-		n.dlMu.Unlock()
+	m.dlMu.Lock()
+	if retry && !s.isParked(mf) { // evicted or replaced while the marker was read
+		m.dlMu.Unlock()
 		return
 	}
-	if n.downloading[mf.Key] != nil { // started while the marker was read
-		n.dlMu.Unlock()
-		n.settleParkedModelFile(mf, retry)
+	if m.downloading[mf.Key] != nil { // started while the marker was read
+		m.dlMu.Unlock()
+		s.settle(mf, retry)
 		return
 	}
-	if (copyWriter || mf.Acquisition == proto.ModelAcquireDownload) && !n.writerSlotAvailableLocked(mf.Key, absTarget, copyWriter) {
-		parkWriterModelFileForTask(n, mf, retry)
-		n.dlMu.Unlock()
+	if (copyWriter || mf.Acquisition == proto.ModelAcquireDownload) && !m.writerSlotAvailableLocked(mf.Key, absTarget, copyWriter) {
+		parkWriterModelFileForTask(m, mf, retry)
+		m.dlMu.Unlock()
 		return
 	}
 	if copyWriter || mf.Acquisition == proto.ModelAcquireDownload {
 		// Claiming the queue entry and registering the writer happen under the
 		// same dlMu hold that checked the slot, so an owner returning cannot
 		// miss this task and eviction cannot slip between the check and the start.
-		if !n.settleParkedModelFile(mf, retry) {
-			n.dlMu.Unlock()
+		if !s.settle(mf, retry) {
+			m.dlMu.Unlock()
 			return
 		}
 		if copyWriter {
-			n.startTransferLocked(ctx, mf.Key, absTarget, true, mf.TransferID, func(ctx context.Context) {
-				n.copyModelDir(ctx, mf, workDir, absTarget)
+			m.startTransferLocked(ctx, mf.Key, absTarget, true, mf.TransferID, func(ctx context.Context) {
+				m.copyModelDir(ctx, mf, workDir, absTarget)
 			})
 			return
 		}
-		n.startTransferLocked(ctx, mf.Key, absTarget, false, mf.TransferID, func(ctx context.Context) {
-			n.downloadRepo(ctx, mf, workDir, absTarget)
+		m.startTransferLocked(ctx, mf.Key, absTarget, false, mf.TransferID, func(ctx context.Context) {
+			m.downloadRepo(ctx, mf, workDir, absTarget)
 		})
 		return
 	}
-	n.dlMu.Unlock()
-	if !n.settleParkedModelFile(mf, retry) {
+	m.dlMu.Unlock()
+	if !s.settle(mf, retry) {
 		return
 	}
 	trustedAtomicPeer := mf.Acquisition == proto.ModelAcquirePeer && mf.TransferID != ""
 	if mf.Acquisition == proto.ModelAcquireRegistered || trustedAtomicPeer {
 		if size, err := validateModelDir(absTarget); err == nil {
-			n.reportModelFile(proto.ModelFileStatus{
+			m.reportModelFile(proto.ModelFileStatus{
 				Key: mf.Key, State: proto.MFPresent, Path: absTarget,
 				BytesTotal: size, BytesDone: size,
 				Acquisition: mf.Acquisition, TransferID: mf.TransferID,
 			})
 		} else if mf.Acquisition == proto.ModelAcquireRegistered && os.IsNotExist(err) {
-			n.reportModelFile(proto.ModelFileStatus{
+			m.reportModelFile(proto.ModelFileStatus{
 				Key: mf.Key, State: proto.MFAbsent, Path: absTarget,
 				Acquisition: proto.ModelAcquireRegistered,
 				Message:     "registered model path is absent: " + err.Error(),
@@ -202,14 +203,14 @@ func (n *NodeRuntime) reconcileModelFileTask(ctx context.Context, mf proto.Model
 			// A receiver installs the directory before it leaves modelSyncs,
 			// so seeing no receiver under one hold cannot be a transfer that
 			// is about to report the copy present.
-			n.syncMu.Lock()
-			receiving := n.modelSyncs[mf.Key] != nil
-			n.syncMu.Unlock()
+			m.syncMu.Lock()
+			receiving := m.modelSyncs[mf.Key] != nil
+			m.syncMu.Unlock()
 			// The server takes this back only from a row it holds as ready
 			// (store.UpdateModelFileStatus): a copy it recorded and this
 			// node no longer has.
 			if !receiving {
-				n.reportModelFile(proto.ModelFileStatus{
+				m.reportModelFile(proto.ModelFileStatus{
 					Key: mf.Key, State: proto.MFAbsent, Path: absTarget,
 					Acquisition: proto.ModelAcquirePeer, TransferID: mf.TransferID,
 				})
@@ -219,34 +220,31 @@ func (n *NodeRuntime) reconcileModelFileTask(ctx context.Context, mf proto.Model
 }
 
 // startTransferLocked registers a transfer that writes target under key in
-// n.downloading and runs it in the background. transferID is the server's name
-// for the transfer (empty from a server that predates download IDs); a copy is
-// told apart from a download because only a copy is canceled by a task naming
-// another transfer ID without a new download preparation. When run returns, the
-// goroutine unregisters it and retries writer-waiting tasks after releasing
-// dlMu. Eviction cancels it through the registered cancel. The caller holds
-// n.dlMu and has checked that nothing is registered under key;
-// startTransferLocked releases it.
-func (n *NodeRuntime) startTransferLocked(ctx context.Context, key, target string, copyWriter bool, transferID string, run func(ctx context.Context)) {
+// m.downloading and runs it in the background. The caller holds m.dlMu and has
+// checked that nothing is registered under key; startTransferLocked releases it.
+func (m *nodeModels) startTransferLocked(ctx context.Context, key, target string, copyWriter bool, transferID string, run func(ctx context.Context)) {
 	runCtx, cancel := context.WithCancel(ctx)
 	active := &modelDownload{target: target, cancel: cancel, done: make(chan struct{}), copy: copyWriter, transferID: transferID}
-	n.downloading[key] = active
-	n.dlMu.Unlock()
+	if m.downloading == nil {
+		m.downloading = map[string]*modelDownload{}
+	}
+	m.downloading[key] = active
+	m.dlMu.Unlock()
 	go func() {
 		defer close(active.done)
 		defer func() {
 			if runCtx.Err() != nil {
-				n.progress.discard(modelFileProgressKey(key))
+				m.deps.progress().discard(modelFileProgressKey(key))
 			}
-			n.dlMu.Lock()
+			m.dlMu.Lock()
 			removed := false
-			if n.downloading[key] == active {
-				delete(n.downloading, key)
+			if m.downloading[key] == active {
+				delete(m.downloading, key)
 				removed = true
 			}
-			n.dlMu.Unlock()
+			m.dlMu.Unlock()
 			if removed {
-				n.wakeModelWriters(ctx)
+				m.wakeModelWriters(ctx)
 			}
 		}()
 		defer cancel()
@@ -258,13 +256,13 @@ func (n *NodeRuntime) startTransferLocked(ctx context.Context, key, target strin
 // shutdown, or an eviction that has already removed the files) owns the
 // outcome, and a late "failed" or "present" would land on whatever the server
 // recorded for this model afterwards.
-func (n *NodeRuntime) downloadRepo(ctx context.Context, mf proto.ModelFileTask, absTarget, finalTarget string) {
+func (m *nodeModels) downloadRepo(ctx context.Context, mf proto.ModelFileTask, absTarget, finalTarget string) {
 	report := func(st proto.ModelFileStatus) {
 		if ctx.Err() == nil {
 			// The server names every download it prepares; echoing the name is
 			// what lets it drop the reports of a download it has since replaced.
 			st.TransferID = mf.TransferID
-			n.reportModelFileContext(ctx, st)
+			m.reportModelFileContext(ctx, st)
 		}
 	}
 	report(proto.ModelFileStatus{Key: mf.Key, State: proto.MFDownloading, Path: absTarget, Acquisition: proto.ModelAcquireDownload})
@@ -281,29 +279,30 @@ func (n *NodeRuntime) downloadRepo(ctx context.Context, mf proto.ModelFileTask, 
 	}
 	fail := func(err error, revision string, total int64) { failWithCode(err, revision, total, "") }
 
-	net := n.network()
+	net := m.deps.network()
 	// Where the files come from, as the console shows it while they arrive:
 	// the address the fetch is at, why it left the one before, and a wait the
 	// source asked for.
 	from := newFetchMessage(proto.ModelFileStatus{Key: mf.Key, State: proto.MFDownloading, Path: absTarget, Acquisition: proto.ModelAcquireDownload}, report)
 	say := from.set
 	var cooler modelfetch.Cooler
-	if n.registries != nil {
-		cooler = n.registries
+	if regs := m.deps.registries(); regs != nil {
+		cooler = regs
 	}
+	log := m.deps.log()
 	fetcher, err := modelfetch.New(modelfetch.Config{
 		Source: mf.Source, Repo: mf.SourceID, Candidates: fetchCandidates(mf, net),
 		Client: func(base string) (*http.Client, error) {
 			return modelSourceClient(mf.Source, base, net)
 		},
 		Cooler: cooler,
-		Logins: n.modelLogins(),
+		Logins: m.deps.modelLogins(),
 		OnSwitch: func(s modelfetch.Switch) {
-			n.log.Warn("model download moved to the next source", "key", mf.Key, "from", s.From, "to", s.To, "reason", s.Reason)
+			log.Warn("model download moved to the next source", "key", mf.Key, "from", s.From, "to", s.To, "reason", s.Reason)
 			say(switchedMessage(s))
 		},
 		OnRetry: func(file string, attempt, attempts int, delay time.Duration, err error) {
-			n.log.Warn("model file download interrupted; retrying",
+			log.Warn("model file download interrupted; retrying",
 				"file", file, "attempt", attempt, "attempts", attempts, "retry_in", delay.String(), "err", err)
 			from.retrying(file, err, attempt, attempts, delay)
 		},
@@ -336,7 +335,7 @@ func (n *NodeRuntime) downloadRepo(ctx context.Context, mf proto.ModelFileTask, 
 	// disk admission, completeness and progress all have to allow for the
 	// rounding until the transfer reports each file's real length.
 	approximate := modelrepo.SizeIsApproximate(mf.Source)
-	removeStaleRepoSidecars(n.log, mf.Key, absTarget, files, approximate)
+	removeStaleRepoSidecars(log, mf.Key, absTarget, files, approximate)
 	// A legacy cache may predate completion markers. Validate every repository
 	// file and backfill the marker without downloading the model again.
 	if present, _ := repoFilesPresent(absTarget, files, approximate); present {
@@ -370,7 +369,7 @@ func (n *NodeRuntime) downloadRepo(ctx context.Context, mf proto.ModelFileTask, 
 	if remaining < 0 {
 		remaining = 0
 	}
-	if err := n.checkDownloadSpace(mf.StorageID, absTarget, admissionBytes(remaining, approximate)); err != nil {
+	if err := m.checkDownloadSpace(mf.StorageID, absTarget, admissionBytes(remaining, approximate)); err != nil {
 		fail(err, pinnedRevision, total)
 		return
 	}
@@ -567,29 +566,30 @@ func repoFilesPresent(root string, files []modelrepo.File, approximate bool) (bo
 }
 
 // failModelFile reports a task that cannot run at all.
-func (n *NodeRuntime) failModelFile(mf proto.ModelFileTask, err error) {
-	n.reportModelFile(proto.ModelFileStatus{Key: mf.Key, State: proto.MFFailed, Acquisition: mf.Acquisition, TransferID: mf.TransferID, Message: err.Error()})
+func (m *nodeModels) failModelFile(mf proto.ModelFileTask, err error) {
+	m.reportModelFile(proto.ModelFileStatus{Key: mf.Key, State: proto.MFFailed, Acquisition: mf.Acquisition, TransferID: mf.TransferID, Message: err.Error()})
 }
 
-func (n *NodeRuntime) isDownloading(key string) bool {
-	n.dlMu.Lock()
-	defer n.dlMu.Unlock()
-	return n.downloading[key] != nil
+func (m *nodeModels) isDownloading(key string) bool {
+	m.dlMu.Lock()
+	defer m.dlMu.Unlock()
+	return m.downloading[key] != nil
 }
 
-var completionOnDiskForTask = (*NodeRuntime).completionOnDisk
+var completionOnDiskForTask = (*nodeModels).completionOnDisk
 
 // completionOnDisk reports whether dir holds a complete public download of the
 // task's model, with the marker that says so. The read goes through the
 // storage's guard, so a hung share costs one blocked goroutine per directory
 // and surfaces as storagemount.ErrUnresponsive.
-func (n *NodeRuntime) completionOnDisk(mf proto.ModelFileTask, dir string) (modelCompletion, int64, bool, error) {
+func (m *nodeModels) completionOnDisk(mf proto.ModelFileTask, dir string) (modelCompletion, int64, bool, error) {
 	var (
 		marker modelCompletion
 		size   int64
 		ok     bool
 	)
-	err := n.storageDo(mf.StorageID, "marker/"+dir, n.storageTimeouts().marker, func() error {
+	s := m.deps.storage()
+	err := s.do(mf.StorageID, "marker/"+dir, s.limits().marker, func() error {
 		marker, size, ok = validatedMarker(dir, mf)
 		return nil
 	})

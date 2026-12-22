@@ -236,9 +236,7 @@ func TestImageCopyKeepsTheSourcesAccountWhenTheTargetReportedFirst(t *testing.T)
 			// The copy's goroutine has written all it will once the owner
 			// is released.
 			waitFor(t, 3*time.Second, func() bool {
-				h.imageSyncMu.Lock()
-				defer h.imageSyncMu.Unlock()
-				return len(h.imageSyncOwners) == 0
+				return h.transferSvc().ActiveOwnerCount() == 0
 			}, "the copy to finish")
 			row, err := h.store.ImageNode(image.ID, target.ID)
 			if err != nil || row.State != store.ImageStateFailed || row.TransferErrorCode != tc.wantCode || !strings.Contains(row.Message, tc.wantText) {

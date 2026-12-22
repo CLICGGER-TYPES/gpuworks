@@ -140,7 +140,7 @@ func TestModelFileTaskRefusesPathsOutsideTheStorage(t *testing.T) {
 		task.StorageID, task.DesiredState = 2, "present"
 		task.Acquisition, task.SourcePath = proto.ModelAcquireCopy, source
 		task.Source, task.SourceID = "local", "Qwen/a"
-		r.reconcileModelFile(context.Background(), task)
+		r.modelWork().reconcileModelFile(context.Background(), task)
 		got := r.lastFile(t, task.Key)
 		if got.State != proto.MFFailed || !strings.Contains(got.Message, "path") {
 			t.Errorf("%s: status = %+v", name, got)
@@ -175,7 +175,7 @@ func TestModelSyncReceivesIntoTheTargetStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	listenAny, err := r.rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{
+	listenAny, err := r.modelWork().rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{
 		TransferID: "t1", Key: "f9", TargetPath: "Qwen/Qwen3-8B", StorageID: 5, Token: "tok", BindIP: "127.0.0.1",
 	}))
 	if err != nil {
@@ -203,7 +203,7 @@ func TestModelSyncReceivesIntoTheTargetStorage(t *testing.T) {
 
 func TestReceiveModelArchiveRefusesAnEscapingPath(t *testing.T) {
 	root := t.TempDir()
-	n := &NodeRuntime{modelsDir: filepath.Join(root, "models")}
+	n := &NodeRuntime{shared: nodeShared{modelsDir: filepath.Join(root, "models")}}
 	for _, bad := range []string{"../escape", ".", ""} {
 		if err := n.ReceiveModelArchive(context.Background(), bad, strings.NewReader("")); err == nil {
 			t.Errorf("receive at %q accepted", bad)

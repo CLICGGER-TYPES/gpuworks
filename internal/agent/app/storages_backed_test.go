@@ -61,7 +61,7 @@ func TestWriteTaskDoesNotFollowADroppedMountOntoTheLocalDisk(t *testing.T) {
 			writeModel(t, source, "weights")
 			task := proto.ModelFileTask{Key: "f7", StorageID: 2, RelPath: "Qwen/a", DesiredState: "present", Acquisition: proto.ModelAcquireCopy,
 				SourcePath: source, Staging: proto.StagingRelPath("cp", "Qwen/a"), Source: "local", SourceID: "Qwen/a"}
-			r.reconcileModelFile(context.Background(), task)
+			r.modelWork().reconcileModelFile(context.Background(), task)
 			if entries := writtenUnder(t, shared); len(entries) != 0 {
 				t.Fatalf("written under the dropped mount point: %v", entries)
 			}
@@ -124,7 +124,7 @@ func TestPeerReceiverRefusesADroppedMount(t *testing.T) {
 	}
 
 	r.fs.unmount(t, shared)
-	_, err := r.rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{
+	_, err := r.modelWork().rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{
 		Key: "f7", StorageID: 2, TransferID: "peer-1", TargetPath: "Qwen/a", Token: "secret", BindIP: "127.0.0.1",
 		ExpectedFileBytes: 1 << 20,
 	}))
@@ -134,9 +134,9 @@ func TestPeerReceiverRefusesADroppedMount(t *testing.T) {
 	if code := refusalCode(t, err); code != proto.ErrorPeerTargetStorageUnavailable {
 		t.Fatalf("dropped-mount refusal code = %q, want %s", code, proto.ErrorPeerTargetStorageUnavailable)
 	}
-	r.syncMu.Lock()
-	syncs := len(r.modelSyncs)
-	r.syncMu.Unlock()
+	r.modelWork().syncMu.Lock()
+	syncs := len(r.modelWork().modelSyncs)
+	r.modelWork().syncMu.Unlock()
 	if syncs != 0 || r.fileStatusCount("f7") != 0 {
 		t.Fatalf("refused listen left %d receivers and %d statuses", syncs, r.fileStatusCount("f7"))
 	}

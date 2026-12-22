@@ -94,7 +94,7 @@ func unstartedImportRig(t *testing.T) *importRig {
 
 func (r *importRig) start(t *testing.T) {
 	t.Helper()
-	cfg := marketplace.OfflineConfig{Directory: r.trust, Now: func() time.Time { return r.now }, Imports: communityImports{st: r.db, files: r.files}}
+	cfg := marketplace.OfflineConfig{Directory: r.trust, Now: func() time.Time { return r.now }, Imports: marketplace.NewLocalImports(r.db, r.files, nil)}
 	s, err := marketplace.OpenOffline(t.Context(), r.db, deployment.CommunityInventory{Store: r.db}, cfg)
 	requireImport(t, err)
 	r.handler = api.Router(api.Deps{Store: r.db, AuthSigner: r.signer, CatalogPackages: r.files, Outside: api.OutsideSources{Marketplace: s}})

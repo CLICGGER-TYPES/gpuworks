@@ -92,7 +92,11 @@ func (c *runtimeChoice) get() (bool, runtimeFallback) {
 // the socket (nil otherwise). The status report carries it; the
 // minute-level watch (watchRuntimeFallback) keeps it current.
 func (n *NodeRuntime) RuntimeFallback() (from, reason string, socket *proto.RuntimeSocketDenial) {
-	_, fallback := n.runtimeChoice.get()
+	return n.runtimeWork().runtimeFallback()
+}
+
+func (r *nodeRuntimeControl) runtimeFallback() (from, reason string, socket *proto.RuntimeSocketDenial) {
+	_, fallback := r.choice.get()
 	if fallback.reason == proto.RuntimeFallbackSocketPermissionDenied {
 		denial := fallback.socket
 		socket = &denial
@@ -281,8 +285,8 @@ func passOver(ctx context.Context, log *slog.Logger, prober gpu.Prober, driver r
 // or udocker the host may also have would run them outside Kubernetes, with
 // cards the kubelet can hand to other pods. nil when the node is no
 // Kubernetes node, or target is its own runtime.
-func (n *NodeRuntime) refuseRuntimeSwitch(target string) error {
-	if !n.kubeNode || target == kube.DriverName {
+func (r *nodeRuntimeControl) refuseRuntimeSwitch(target string) error {
+	if !r.deps.kubeNode() || target == kube.DriverName {
 		return nil
 	}
 	return fmt.Errorf("this node is a Kubernetes node: its runtime is %s and cannot be switched to %s (instances run as pods of the cluster)", kube.DriverName, target)
@@ -293,16 +297,20 @@ func (n *NodeRuntime) refuseRuntimeSwitch(target string) error {
 // driver. The operation is intentionally available even when the target's
 // vendor plugin is absent; Doctor will expose that fact separately.
 func (n *NodeRuntime) SwitchRuntime(ctx context.Context, name string) error {
-	n.switchMu.Lock()
-	defer n.switchMu.Unlock()
+	return n.runtimeWork().switchRuntime(ctx, name)
+}
+
+func (r *nodeRuntimeControl) switchRuntime(ctx context.Context, name string) error {
+	r.switchMu.Lock()
+	defer r.switchMu.Unlock()
 	name = strings.ToLower(strings.TrimSpace(name))
-	if err := n.refuseRuntimeSwitch(name); err != nil {
+	if err := r.refuseRuntimeSwitch(name); err != nil {
 		return err
 	}
 	if name != "docker" && name != "nerdctl" && name != "udocker" {
 		return fmt.Errorf("unsupported runtime %q", name)
 	}
-	driver := detectDriver(n.log, n.stateDir, name, nil).driver
+	driver := detectDriver(r.deps.log(), r.deps.stateDir(), name, nil).driver
 	if driver == nil {
 		return fmt.Errorf("runtime %s is unavailable", name)
 	}
@@ -312,28 +320,27 @@ func (n *NodeRuntime) SwitchRuntime(ctx context.Context, name string) error {
 		}
 		return fmt.Errorf("runtime %s is unavailable", name)
 	}
-	if err := n.switchToDriver(ctx, driver); err != nil {
+	if err := r.switchToDriver(ctx, driver); err != nil {
 		return err
 	}
-	n.runtimeChoice.reset(false, runtimeFallback{})
+	r.choice.reset(false, runtimeFallback{})
 	return nil
 }
 
-func (n *NodeRuntime) switchToDriver(ctx context.Context, driver runtime.Driver) error {
-	if old := n.runtimeDriver(); old != nil && strings.EqualFold(old.Name(), driver.Name()) {
+func (r *nodeRuntimeControl) switchToDriver(ctx context.Context, driver runtime.Driver) error {
+	if old := r.deps.driver(); old != nil && strings.EqualFold(old.Name(), driver.Name()) {
 		return nil
 	}
-	if n.engine == nil {
+	eng := r.deps.engine()
+	if eng == nil {
 		// No engine was built at startup, so no container can run on this node;
 		// there is nothing to switch and nothing to report as active.
 		return nil
 	}
-	if err := n.engine.SwitchDriver(ctx, driver); err != nil {
+	if err := eng.SwitchDriver(ctx, driver); err != nil {
 		return err
 	}
-	if n.partitionProbe != nil {
-		n.partitionProbe.SetDriver(driver)
-	}
+	r.deps.setPartitionDriver(driver)
 	return nil
 }
 
@@ -341,72 +348,73 @@ func (n *NodeRuntime) switchToDriver(ctx context.Context, driver runtime.Driver)
 // "auto" both hand the choice back to auto-detection, which takes effect at
 // once even if instances have to be recreated: the operator asked for it.
 func (n *NodeRuntime) ApplyRuntimePreference(ctx context.Context, preference string) error {
-	return n.applyRuntimePreference(ctx, preference, false)
+	return n.runtimeWork().applyRuntimePreference(ctx, preference, false)
 }
 
 // applyRuntimePreference is ApplyRuntimePreference; with idleOnly, an
 // auto-detected runtime other than the current one is switched to only when
 // that disturbs no instance. The server replays the preference on every
 // connect, and a replay is not a request to recreate what runs.
-func (n *NodeRuntime) applyRuntimePreference(ctx context.Context, preference string, idleOnly bool) error {
+func (r *nodeRuntimeControl) applyRuntimePreference(ctx context.Context, preference string, idleOnly bool) error {
 	preference = strings.ToLower(strings.TrimSpace(preference))
 	if preference == "" || preference == proto.RuntimePreferenceAuto {
-		return n.applyAutoRuntime(ctx, idleOnly)
+		return r.applyAutoRuntime(ctx, idleOnly)
 	}
 	if !proto.ValidRuntimePreference(preference) {
 		return fmt.Errorf("unsupported runtime preference %q", preference)
 	}
-	return n.SwitchRuntime(ctx, preference)
+	return r.switchRuntime(ctx, preference)
 }
 
 // applyAutoRuntime runs auto-detection and moves to its pick. With idleOnly
 // and instances on the node, the current runtime stays; if the pick is the
 // runtime the node fell back from, it is reported ready instead.
-func (n *NodeRuntime) applyAutoRuntime(ctx context.Context, idleOnly bool) error {
-	n.switchMu.Lock()
-	defer n.switchMu.Unlock()
-	if n.kubeNode {
+func (r *nodeRuntimeControl) applyAutoRuntime(ctx context.Context, idleOnly bool) error {
+	r.switchMu.Lock()
+	defer r.switchMu.Unlock()
+	if r.deps.kubeNode() {
 		// Auto-detection would find the node's nerdctl (the host wrapper the
 		// kube runtime installed) and move the instances out of their pods.
-		n.runtimeChoice.reset(false, runtimeFallback{})
+		r.choice.reset(false, runtimeFallback{})
 		return nil
 	}
 	// Detection runs again every minute on a node with something to watch;
 	// what it finds is logged below only when it changes, not each round.
-	selection := detectDriver(slog.New(slog.DiscardHandler), n.stateDir, "", n.prober)
+	selection := detectDriver(slog.New(slog.DiscardHandler), r.deps.stateDir(), "", r.deps.prober())
 	if selection.driver == nil {
 		return errors.New("no usable container runtime")
 	}
-	current := n.runtimeDriver()
+	current := r.deps.driver()
+	eng := r.deps.engine()
 	if current != nil && !strings.EqualFold(current.Name(), selection.driver.Name()) {
 		// The current runtime may stay below, but the choice is the agent's
 		// from now on, so the recheck keeps watching it.
-		_, fallback := n.runtimeChoice.get()
+		_, fallback := r.choice.get()
 		if selection.unanswered {
 			// Nothing is known about the pick; the current runtime stays.
-			n.runtimeChoice.reset(true, fallback)
+			r.choice.reset(true, fallback)
 			return nil
 		}
-		if idleOnly && n.engine != nil && !n.engine.Idle() {
+		if idleOnly && eng != nil && !eng.Idle() {
 			if fallback.from != "" && strings.EqualFold(fallback.from, selection.driver.Name()) && fallback.reason != accelerator.RuntimeGPUReady {
-				n.log.Info("passed-over runtime driver is usable now; switching once no instance runs",
+				r.deps.log().Info("passed-over runtime driver is usable now; switching once no instance runs",
 					"driver", selection.driver.Name(), "current", current.Name())
 				fallback.reason = accelerator.RuntimeGPUReady
 			}
-			n.runtimeChoice.reset(true, fallback)
+			r.choice.reset(true, fallback)
 			return nil
 		}
 	}
-	if err := n.switchToDriver(ctx, selection.driver); err != nil {
+	if err := r.switchToDriver(ctx, selection.driver); err != nil {
 		return err
 	}
-	_, before := n.runtimeChoice.get()
-	n.runtimeChoice.reset(true, selection.fallback)
+	_, before := r.choice.get()
+	r.choice.reset(true, selection.fallback)
 	if current != nil && !strings.EqualFold(current.Name(), selection.driver.Name()) {
-		n.log.Info("runtime driver switched by auto-detection", "from", current.Name(), "to", selection.driver.Name())
+		r.deps.log().Info("runtime driver switched by auto-detection", "from", current.Name(), "to", selection.driver.Name())
 	}
 	if selection.fallback != before && selection.fallback.from != "" {
-		n.log.Warn("runtime driver passed over",
+		r.deps.log().Warn("runtime driver passed over",
 			"driver", selection.fallback.from, "reason", selection.fallback.reason, "using", selection.driver.Name())
 	}
 	return nil
@@ -420,7 +428,7 @@ var runtimeFallbackInterval = time.Minute
 
 // watchRuntimeFallback rechecks auto-detection while there is something to
 // watch, for the life of the agent.
-func (n *NodeRuntime) watchRuntimeFallback(ctx context.Context) {
+func (r *nodeRuntimeControl) watchRuntimeFallback(ctx context.Context) {
 	ticker := time.NewTicker(runtimeFallbackInterval)
 	defer ticker.Stop()
 	for {
@@ -428,7 +436,7 @@ func (n *NodeRuntime) watchRuntimeFallback(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			n.recheckRuntimeFallback(ctx)
+			r.recheckRuntimeFallback(ctx)
 		}
 	}
 }
@@ -446,15 +454,15 @@ func (n *NodeRuntime) watchRuntimeFallback(ctx context.Context) {
 // "restart the agent" (RuntimeSocketDenial.RestartPending). The round costs
 // a `docker info` and two `id` calls, and an unchanged finding compares
 // equal, so it is neither logged nor reported as a change.
-func (n *NodeRuntime) recheckRuntimeFallback(ctx context.Context) {
-	auto, fallback := n.runtimeChoice.get()
-	if !auto || n.engine == nil {
+func (r *nodeRuntimeControl) recheckRuntimeFallback(ctx context.Context) {
+	auto, fallback := r.choice.get()
+	if !auto || r.deps.engine() == nil {
 		return
 	}
-	if fallback.from == "" && n.runtimeGPU.get() == "" {
+	if fallback.from == "" && r.gpu.get() == "" {
 		return
 	}
-	if err := n.applyAutoRuntime(ctx, true); err != nil {
-		n.log.Warn("runtime fallback recheck failed", "err", err)
+	if err := r.applyAutoRuntime(ctx, true); err != nil {
+		r.deps.log().Warn("runtime fallback recheck failed", "err", err)
 	}
 }

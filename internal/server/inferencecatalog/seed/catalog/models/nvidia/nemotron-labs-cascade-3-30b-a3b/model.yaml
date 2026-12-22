@@ -1,0 +1,59 @@
+model_id: nvidia/nemotron-labs-cascade-3-30b-a3b
+source: upstream
+display_title: NVIDIA Nemotron Labs Cascade 3 30B A3B
+parameter_count: 30B (3B active)
+architecture: moe
+context_length: 1048576
+release_date: '2026-12-18'
+model_config:
+  model_type: nemotron_h
+  num_hidden_layers: 52
+  hidden_size: 2688
+  num_attention_heads: 32
+  num_key_value_heads: 2
+  head_dim: 128
+  max_position_embeddings: 1048576
+specs:
+- name: bf16-vllm-nvidia-general
+  display_name_zh_cn: Ampere 及以上 · BF16
+  display_name_en: Ampere+ · BF16
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.34.0-r1
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: nvidia/Nemotron-Labs-Cascade-3-30B-A3B
+        revision: 69f8b672dd1512d2c3025183798d2276ef400c52
+    - modelscope:
+        repo_id: nv-community/Nemotron-Labs-Cascade-3-30B-A3B
+        revision: 1db39c0930cbbf6c2b46eb8d328c94d266027278
+  weight_bytes: 63175434438
+  gpus:
+    vendor: nvidia
+    cc: '>=8.0'
+  env:
+    VLLM_USE_DEEP_GEMM: '0'
+  args:
+  - --trust-remote-code
+  - --mamba-ssm-cache-dtype
+  - float32
+  - --enable-prefix-caching
+  - --async-scheduling
+  - --max-num-batched-tokens
+  - '8192'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - nemotron_v3
+  - --generation-config
+  - vllm
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+input_modalities: [text]

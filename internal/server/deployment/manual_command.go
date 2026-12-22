@@ -6,8 +6,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/messages"
-	"gpuworks.ai/gpuworks/internal/server/network"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/planning"
 )
 
 // fieldContainerCmd is the deploy form control a manual command is edited in.
@@ -59,43 +58,6 @@ func checkManualCommandRanks(req *dto.DeployRequest) error {
 		map[string]any{"missing": missing})
 }
 
-// manualCommandPortTaken warns about each port a manual command script states
-// that is already taken (network.TakenEnginePorts) on node, the node the
-// preview serves the API from. A stated port is replaced by the assigned one
-// either way; a taken one is what a deployer who wrote it is told. An edit's
-// own instances (excludeDeployment) take no port from it, nor do the
-// listeners on the ports they hold. The check is best effort: a node whose
-// instances cannot be read warns about nothing.
-func (s *Service) manualCommandPortTaken(overrides deploy.ContainerOverrides, node *store.Node, excludeDeployment uint) []messages.Warning {
-	ports := deploy.ManualCommandPorts(overrides)
-	if len(ports) == 0 || node == nil {
-		return nil
-	}
-	instances, err := s.d.Store.InstancesForNode(node.ID)
-	if err != nil {
-		return nil
-	}
-	var others, own []store.Instance
-	for _, instance := range instances {
-		if excludeDeployment != 0 && instance.DeploymentID == excludeDeployment {
-			own = append(own, instance)
-		} else {
-			others = append(others, instance)
-		}
-	}
-	taken := network.TakenEnginePorts(network.Inventory(*node), others)
-	for port := range network.TakenEnginePorts(nil, own) {
-		delete(taken, port)
-	}
-	var warnings []messages.Warning
-	for _, port := range ports {
-		if taken[port] {
-			warnings = append(warnings, deploy.ManualCommandPortTakenWarning(port, node.DisplayName()))
-		}
-	}
-	return warnings
-}
-
 // manualDraftInput is the engine-mode launch a rank would run, whatever
 // command the request currently states: the draft is what a manual command
 // starts from, so it is built from the launch the platform would assemble.
@@ -145,4 +107,30 @@ func setManualCommandDraft(resp *dto.EvaluateResponse, ranks []deploy.ResolveLau
 	}
 	resp.ManualCommandDraft = draft
 	resp.ManualCommandVariables = deploy.ManualCommandVariables(inputs)
+}
+
+// setSingleManualCommandDraft answers a single-node preview with the script
+// its manual command starts from (deploy.SingleLaunchScript): the previewed
+// launch, with the API port the platform assigns written as its variable
+// rather than the preview's placeholder, which a manual command would
+// otherwise ask for as its own port. A draft the template or the multi-rank
+// preview already wrote stays, as does a launch already in manual mode.
+func setSingleManualCommandDraft(resp *dto.EvaluateResponse) {
+	if resp.ManualCommandDraft != "" || resp.PD != nil || len(resp.RankCommands) > 1 || deploy.CommandMode(resp.CommandMode) == deploy.CommandManual {
+		return
+	}
+	command := resp.Command
+	if len(command) == 0 {
+		command = append(append([]string(nil), resp.Entrypoint...), resp.Argv...)
+	}
+	if len(command) == 0 {
+		return
+	}
+	// The preview shows the port the request states where it states one;
+	// the placeholder is the variable's only where it is not that port too.
+	placeholder := planning.PreviewAPIPort
+	if resp.RequestedAPIPort == placeholder {
+		placeholder = 0
+	}
+	resp.ManualCommandDraft = deploy.SingleLaunchScript(resp.Env, resp.PreStartScript, resp.PreStartArgv, command, placeholder)
 }

@@ -61,5 +61,6 @@ func (p *Proxy) pinnedTarget(r *http.Request, modelName string) (dep *store.Depl
 	if err != nil || (!p.hub.Online(node.UUID) && !p.hub.Reconnecting(node.UUID)) {
 		return dep, target{}, true, refuse(ErrorInstanceOffline, map[string]any{"instance": uuid}), false
 	}
-	return dep, target{nodeUUID: node.UUID, port: inst.APIPort, modelName: instanceModelName(dep, inst, planning.HostTranslatesModelPaths(node.RuntimeDriver)), instanceUUID: inst.UUID}, true, nil, false
+	facts := instanceLaunchFacts(dep, inst, planning.HostTranslatesModelPaths(node.RuntimeDriver))
+	return dep, target{nodeUUID: node.UUID, port: inst.APIPort, modelName: facts.name, instanceUUID: inst.UUID, engineKey: facts.engineKey}, true, nil, false
 }

@@ -31,6 +31,10 @@ func TestVLLMRequestMetricsDefaultFollowsTheImage(t *testing.T) {
 		{name: "vllm-ascend release candidate", version: "0.26.0rc1", wantFlag: true},
 		{name: "older release", version: "0.23.0", leftToEngine: true},
 		{name: "version nobody recorded", version: "", leftToEngine: true},
+		{name: "v-prefixed release", version: "v0.30.0", wantFlag: true},
+		// The V100 runner's 1Cat-vLLM 1.5.1 refuses the flag ("unrecognized
+		// arguments"); its version is the fork's own, not a vLLM release.
+		{name: "fork numbering", version: "1cat1.5.1", leftToEngine: true},
 		{name: "template disables stats", version: "0.30.0", template: []string{"--disable-log-stats"}, leftToEngine: true},
 		{name: "user disables stats", version: "0.30.0", extra: []string{"--max-num-seqs", "8", "--disable-log-stats"}, leftToEngine: true},
 		{name: "turned on for an unknown release", version: "", raw: map[string]any{"enable_request_metrics": true}, wantFlag: true, leftToEngine: true},

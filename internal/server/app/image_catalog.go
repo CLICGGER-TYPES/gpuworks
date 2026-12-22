@@ -1,19 +1,24 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/distribution"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog/community"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
+	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/seed"
+	"gpuworks.ai/gpuworks/internal/server/marketplace"
 	"gpuworks.ai/gpuworks/internal/server/outbound"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -102,7 +107,7 @@ func replayEmbeddedCatalogs(st *store.Store, log *slog.Logger) (applied bool, bu
 // what changed and records the catalog version. Callers run it when
 // EmbeddedCatalogsDue says so, before anything resolves an image.
 func SyncImageCatalog(st *store.Store, log *slog.Logger) error {
-	result, err := imagecatalog.SyncSeed(st)
+	result, err := imagecatalog.SyncSeed(st.ImageCatalogRepo())
 	if err != nil {
 		return err
 	}
@@ -144,6 +149,23 @@ func outsideSources(st *store.Store, readPrivateHosts func() []string, profile d
 		Community: browser,
 		Channel:   profile.Client(&http.Client{Transport: channel}),
 	}
+}
+
+func (a *App) configuredMarketplace(st *store.Store, files *packages.Store, generation bool, readPrivateHosts func() []string) api.CommunityMarketplace {
+	cfg := marketplace.OfflineConfig{Directory: filepath.Join(a.cfg.DataDir, "marketplace"), ReadOnly: generation,
+		Imports: marketplace.NewLocalImports(st, files, a.log)}
+	transport := outbound.TransportWithPrivateHosts(func() (proto.NetworkConfig, error) { return planning.ControlPlaneNetwork(st) }, readPrivateHosts)
+	previews, err := marketplace.OpenConfigured(context.Background(), st, deployment.CommunityInventory{Store: st}, cfg, transport)
+	if err != nil {
+		a.log.Warn("marketplace configuration unavailable", "err", err)
+	}
+	if previews == nil {
+		return nil
+	}
+	if previews.OnlineEnabled() {
+		a.syncMarketplace = previews.RunCatalogSync
+	}
+	return previews
 }
 
 // SyncInferenceCatalog applies the embedded package's upstream projection.

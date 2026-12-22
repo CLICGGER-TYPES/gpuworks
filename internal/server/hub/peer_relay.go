@@ -14,6 +14,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
+type archiveRelay func(context.Context, string, string, any) (json.RawMessage, error)
+
 // archiveRelayFor captures both current sessions. A reconnection must obtain new
 // receiver credentials rather than silently moving an authorized transfer.
 func (h *Hub) archiveRelayFor(sourceUUID, targetUUID, kind string) archiveRelay {

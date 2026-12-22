@@ -140,13 +140,13 @@ func TestABindingToAnUnlistedCardFailsRatherThanResolvingToMinusOne(t *testing.T
 // indexes so the caller can still name them — never dropped, since a card
 // left out reads as somebody else's.
 func TestHeldCardsKeepsInstancesWithoutABinding(t *testing.T) {
-	e := &Engine{desired: map[string]proto.InstanceDesiredState{
-		"bound":    {UUID: "bound", DesiredState: "running", GPUIndexes: []int{0}, GPUIdents: []string{"pci:0000:32:00.0"}},
-		"legacy":   {UUID: "legacy", DesiredState: "running", GPUIndexes: []int{1}},
-		"headless": {UUID: "headless", DesiredState: "running", GPUIndexes: []int{2}, Headless: true},
-		"partial":  {UUID: "partial", DesiredState: "running", GPUIndexes: []int{3, 4}, GPUIdents: []string{"pci:0000:9a:00.0"}},
-		"stopped":  {UUID: "stopped", DesiredState: "stopped", GPUIndexes: []int{5}, GPUIdents: []string{"pci:0000:b1:00.0"}},
-		"stopping": {UUID: "stopping", DesiredState: "stopped", GPUIndexes: []int{6}},
+	e := &Engine{instances: map[string]*instanceRecord{
+		"bound":    {hasDesired: true, desired: proto.InstanceDesiredState{UUID: "bound", DesiredState: "running", GPUIndexes: []int{0}, GPUIdents: []string{"pci:0000:32:00.0"}}},
+		"legacy":   {hasDesired: true, desired: proto.InstanceDesiredState{UUID: "legacy", DesiredState: "running", GPUIndexes: []int{1}}},
+		"headless": {hasDesired: true, desired: proto.InstanceDesiredState{UUID: "headless", DesiredState: "running", GPUIndexes: []int{2}, Headless: true}},
+		"partial":  {hasDesired: true, desired: proto.InstanceDesiredState{UUID: "partial", DesiredState: "running", GPUIndexes: []int{3, 4}, GPUIdents: []string{"pci:0000:9a:00.0"}}},
+		"stopped":  {hasDesired: true, desired: proto.InstanceDesiredState{UUID: "stopped", DesiredState: "stopped", GPUIndexes: []int{5}, GPUIdents: []string{"pci:0000:b1:00.0"}}},
+		"stopping": {hasDesired: true, desired: proto.InstanceDesiredState{UUID: "stopping", DesiredState: "stopped", GPUIndexes: []int{6}}},
 	}}
 	held := e.HeldCards()
 	if len(held.Idents) != 1 || held.Idents[0] != "pci:0000:32:00.0" {
@@ -189,7 +189,7 @@ func (d *gatedStopDriver) Stop(ctx context.Context, id string) error {
 func TestHeldCardsKeepsAnInstanceUntilItsTeardownEnds(t *testing.T) {
 	driver := &gatedStopDriver{Driver: recording.New(t.TempDir() + "/calls.json"), stopping: make(chan struct{}), release: make(chan struct{})}
 	e := newHermeticEngine(driver, func(proto.InstanceStatus) {}, slog.New(slog.DiscardHandler), t.TempDir())
-	e.desired["leaving"] = proto.InstanceDesiredState{UUID: "leaving", DesiredState: "running", GPUIndexes: []int{0}, GPUIdents: []string{"pci:0000:17:00.0"}}
+	e.setDesiredLocked(proto.InstanceDesiredState{UUID: "leaving", DesiredState: "running", GPUIndexes: []int{0}, GPUIdents: []string{"pci:0000:17:00.0"}})
 	e.desiredKnown = true
 
 	done := make(chan struct{})
@@ -212,10 +212,10 @@ func TestHeldCardsKeepsAnInstanceUntilItsTeardownEnds(t *testing.T) {
 // PartitionIndexes), so the occupancy reading can tell a card holding only
 // partitions from one with a whole-card engine.
 func TestHeldCardsNamesThePartitionsCards(t *testing.T) {
-	e := &Engine{desired: map[string]proto.InstanceDesiredState{
-		"partition": {UUID: "partition", DesiredState: "running", GPUIndexes: []int{0}, GPUIdents: []string{"pci:0000:32:00.0"}, VRAMLimitBytes: 16 << 30},
-		"whole":     {UUID: "whole", DesiredState: "running", GPUIndexes: []int{1}, GPUIdents: []string{"pci:0000:33:00.0"}},
-		"legacy":    {UUID: "legacy", DesiredState: "running", GPUIndexes: []int{2}, VRAMLimitBytes: 8 << 30},
+	e := &Engine{instances: map[string]*instanceRecord{
+		"partition": {hasDesired: true, desired: proto.InstanceDesiredState{UUID: "partition", DesiredState: "running", GPUIndexes: []int{0}, GPUIdents: []string{"pci:0000:32:00.0"}, VRAMLimitBytes: 16 << 30}},
+		"whole":     {hasDesired: true, desired: proto.InstanceDesiredState{UUID: "whole", DesiredState: "running", GPUIndexes: []int{1}, GPUIdents: []string{"pci:0000:33:00.0"}}},
+		"legacy":    {hasDesired: true, desired: proto.InstanceDesiredState{UUID: "legacy", DesiredState: "running", GPUIndexes: []int{2}, VRAMLimitBytes: 8 << 30}},
 	}}
 	held := e.HeldCards()
 	if len(held.Partitions) != 1 || held.Partitions[0] != "pci:0000:32:00.0" {
@@ -291,14 +291,13 @@ func TestPartitionEpochsFollowTheBoundCard(t *testing.T) {
 	card := nvidiaCard(0, "0000:31:00.0")
 	ident := accelerator.CardIdent(card.UUID, card.PCIeBDF)
 	e := &Engine{
-		desired: map[string]proto.InstanceDesiredState{
-			"bound":     {DesiredState: "running", VRAMLimitBytes: 1, GPUIndexes: []int{2}, GPUIdents: []string{ident}},
-			"legacy":    {DesiredState: "running", VRAMLimitBytes: 1, GPUIndexes: []int{0}},
-			"other":     {DesiredState: "running", VRAMLimitBytes: 1, GPUIndexes: []int{0}, GPUIdents: []string{"another-card"}},
-			"replacing": {DesiredState: "running", VRAMLimitBytes: 1, GPUIndexes: []int{0}},
+		instances: map[string]*instanceRecord{
+			"bound":     {hasDesired: true, desired: proto.InstanceDesiredState{DesiredState: "running", VRAMLimitBytes: 1, GPUIndexes: []int{2}, GPUIdents: []string{ident}}},
+			"legacy":    {hasDesired: true, desired: proto.InstanceDesiredState{DesiredState: "running", VRAMLimitBytes: 1, GPUIndexes: []int{0}}},
+			"other":     {hasDesired: true, desired: proto.InstanceDesiredState{DesiredState: "running", VRAMLimitBytes: 1, GPUIndexes: []int{0}, GPUIdents: []string{"another-card"}}},
+			"replacing": {hasDesired: true, desired: proto.InstanceDesiredState{DesiredState: "running", VRAMLimitBytes: 1, GPUIndexes: []int{0}}, hasCleanup: true},
 		},
-		runtimeEpoch:    map[string]uint64{"bound": 1, "legacy": 2},
-		cleanupRequired: map[string]proto.InstanceDesiredState{"replacing": {}},
+		runtimeEpoch: map[string]uint64{"bound": 1, "legacy": 2},
 	}
 	if got := e.partitionEpochsOnCard(card); !maps.Equal(got, map[string]uint64{"bound": 1, "legacy": 2}) {
 		t.Fatalf("running partitions bound to card %s = %v", ident, got)

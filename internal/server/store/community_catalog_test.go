@@ -13,7 +13,7 @@ import (
 )
 
 func TestCommunityCatalogUpgradeAndRollback(t *testing.T) {
-	_, db := databaseThrough(t, 330)
+	_, db := databaseThrough(t, 332)
 	legacy := InferenceModel{ModelID: "org/old", Source: "user", Specs: []InferenceSpecRow{
 		{Source: "user", Name: "original", Image: "user:original", WeightSources: "[]", GPUs: "{}"},
 	}}
@@ -21,7 +21,7 @@ func TestCommunityCatalogUpgradeAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := migrationByName(t, "community_catalog")
-	if m.Version != 331 {
+	if m.Version != 333 {
 		t.Fatal(m.Version)
 	}
 	tables := []string{"community_copies", "community_releases", "community_sync", "private_origins", "deployment_origins", "community_operations"}

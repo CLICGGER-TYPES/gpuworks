@@ -24,6 +24,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/obsfan"
 	"gpuworks.ai/gpuworks/internal/server/obsreplica"
+	"gpuworks.ai/gpuworks/internal/server/opsstats"
 	"gpuworks.ai/gpuworks/internal/server/rollup"
 	"gpuworks.ai/gpuworks/internal/server/statsdb"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -100,7 +101,7 @@ func TestClusterLiveObsReplicationSurvivesMemberLoss(t *testing.T) {
 		rt.bundle = &enrollmentBundle{}
 		rt.headroom = hr
 		business.obs = obs
-		business.ops = &opsStats{stats: stStats}
+		business.ops = opsstats.NewStatsOnly(stStats)
 		obs.reachMembers(business)
 
 		observed[id] = obs

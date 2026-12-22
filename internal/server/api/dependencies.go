@@ -107,10 +107,6 @@ type NodeStreams interface {
 	// needs an attached data lane and fails rather than falling back to ctrl
 	// or waiting for one to reattach.
 	OpenLargeFileRead(ctx context.Context, nodeUUID, path string) (net.Conn, error)
-	// UpgradeAgent pushes the agent binary for arch over the node's own
-	// connection; pushed=false means the agent cannot take a push and the
-	// agent.upgrade RPC (agent pulls /dl/) is used instead.
-	UpgradeAgent(nodeUUID, goos, arch string) (pushed bool, err error)
 	// DataLaneAttached reports whether a node's data lane is attached now.
 	DataLaneAttached(nodeUUID string) bool
 	// AwaitDataLane waits up to the hub's data-lane reattach budget (bounded

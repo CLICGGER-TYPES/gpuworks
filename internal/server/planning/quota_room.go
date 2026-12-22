@@ -28,7 +28,7 @@ type QuotaShortfall struct {
 // The claims are the GPU ledger's (instanceClaim and
 // estimate.PartitionClaimBytes), so the answer agrees with the admission
 // that follows.
-func QuotaRoom(st *store.Store, dep *store.Deployment, limitBytes int64, live []string) (*QuotaShortfall, error) {
+func QuotaRoom(st QuotaRoomReader, dep *store.Deployment, limitBytes int64, live []string) (*QuotaShortfall, error) {
 	if len(live) == 0 {
 		return nil, nil
 	}

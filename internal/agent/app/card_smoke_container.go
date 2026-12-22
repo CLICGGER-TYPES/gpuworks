@@ -334,30 +334,31 @@ func containerLogs(ctx context.Context, d runtime.Driver, id string) string {
 // from inside a runner image already on the node. Which one is decided each
 // round (Prerequisite), because an image can arrive and CANN can be installed
 // while the agent runs.
-func (n *NodeRuntime) cardRuntimeCheck(vendor string) (gpu.HostRuntimeCheck, bool) {
+func (c *nodeCards) cardRuntimeCheck(vendor string) (gpu.HostRuntimeCheck, bool) {
 	// The host half comes through the same seam Doctor's tests replace.
 	host, hasHost := doctorHostRuntimeCheck(vendor)
-	if n.kubeNode {
+	if c.deps.kubeNode() {
 		// A container check would create a pod and borrow a card from the
 		// kubelet to ask it. The host's runtime, asked only about the cards
 		// the platform holds, is the one check a Kubernetes node makes.
 		if !hasHost {
 			return host, false
 		}
-		return n.holdCardsWhileAsking(host), true
+		return c.holdCardsWhileAsking(host), true
 	}
+	eng := c.deps.engine()
 	framework, hasContainer := accelerator.ContainerSmokeFramework(vendor)
-	if !hasContainer || n.engine == nil {
+	if !hasContainer || eng == nil {
 		return host, hasHost
 	}
-	c := &containerSmoke{
+	cs := &containerSmoke{
 		vendor: accelerator.NormalizeVendor(vendor), framework: framework,
-		driver: n.runtimeDriver, builder: n.engine,
+		driver: c.deps.driver, builder: eng,
 		images: func() []string {
-			return append(n.engine.DesiredImages(), n.imageWork().catalog()...)
+			return append(eng.DesiredImages(), c.deps.imageCatalog()...)
 		},
 	}
-	return composeCardRuntimeCheck(vendor, host, hasHost, c), true
+	return composeCardRuntimeCheck(vendor, host, hasHost, cs), true
 }
 
 // composeCardRuntimeCheck puts the host check first and the container one

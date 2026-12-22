@@ -24,7 +24,3 @@ type Networks interface {
 	// Endpoints is what one network resolves to on each node, for its tests.
 	Endpoints(networkID uint, nodes []store.Node) (netplan.Resolution, error)
 }
-
-// SetNetworks replaces the network service. The app passes one on the
-// leadership term's store; it reads the same catalog as the others.
-func (c *Controller) SetNetworks(n Networks) { c.networks = n }

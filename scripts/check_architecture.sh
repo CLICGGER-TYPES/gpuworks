@@ -367,6 +367,18 @@ measure() {
       --include='*.ts' --include='*.tsx' 2>/dev/null \
       | grep -v '\.test\.' | grep -v '^ui/src/components/ui/' | drop_ui_overlays | grep -c . || true
     ;;
+  ui_test_ant_selectors)
+    # Non-comment lines in UI unit and browser tests referencing ant- CSS class
+    # selectors/names (ADR 0158). Excludes @ant-design/* imports and words
+    # ending in "ant-" (assistant-, tenant-, quant-).
+    {
+      grep -rnE '(^|[^A-Za-z0-9_@-])\.?ant-[a-z]' ui/tests \
+        --include='*.ts' --include='*.tsx' --include='*.mjs' --include='*.js' --include='*.py' 2>/dev/null || true
+      grep -rnE '(^|[^A-Za-z0-9_@-])\.?ant-[a-z]' ui/src \
+        --include='*.test.ts' --include='*.test.tsx' --include='*.test.js' --include='*.test.jsx' 2>/dev/null \
+        | drop_ui_overlays || true
+    } | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|\*|#)' | grep -c . || true
+    ;;
   ui_untested_shared_files)
     untested_shared_ui | grep -c . || true
     ;;
@@ -623,7 +635,7 @@ measure() {
     decl_count internal/server/app '^func \(a \*App\) Run\(' '^[[:blank:]]+(goBG\(|bg\.start\(|go[[:blank:]])'
     ;;
   app_prod_lines)
-    find internal/server/app -maxdepth 1 -type f -name '*.go' ! -name '*_test.go' -exec cat {} + | grep -c '' || true
+    find internal/server/app -type f -name '*.go' ! -name '*_test.go' -exec cat {} + | grep -c '' || true
     ;;
   api_fanout)
     go list -e -f '{{join .Imports "\n"}}' ./internal/server/api 2>/dev/null \
@@ -1203,7 +1215,6 @@ process_name_hits() {
 soft_budget_hint() {
   case "$1" in
   ui_antd_icon_import_files) printf '%s' ": use ui/src/ui-kit/consoleIcons.ts instead of @ant-design/icons" ;;
-  app_prod_lines) printf '%s' ": put a feature's logic in its own package; app keeps construction and adapters" ;;
   esac
 }
 
@@ -1380,7 +1391,7 @@ else
       max | warn) [ "$climit" -gt "$blimit" ] && loosened=yes ;;
       min) [ "$climit" -lt "$blimit" ] && loosened=yes ;;
       esac
-      record="- 放宽 \`$bkey\` $blimit→$climit（GWKS-"
+      record="- 放宽 \`$bkey\` ${blimit}→${climit}（GWKS-"
       if [ "$loosened" = yes ] \
         && ! grep -E "^$record[0-9]+）：.+；回落条件：.+" "$BUDGET_DOC" >/dev/null 2>&1; then
         echo "  FAIL: $bkey $cdirection budget loosened ($blimit -> $climit) without a record; add this line under its section in $BUDGET_DOC:" >&2
@@ -1655,6 +1666,27 @@ tree_forbids ./internal/server/benchqueue 'gpuworks/' 'benchqueue imports nothin
 tree_forbids ./internal/server/requestdrain 'gpuworks/' 'requestdrain imports nothing from this repository (a leaf: the bounded drain of the requests a serving period admitted, ADR 0109 decision 9; its owner injects sessions and the refusal)'
 tree_forbids ./internal/server/tenantscope 'gpuworks/' 'tenantscope imports nothing from this repository (a leaf: the tenant scopes the store builds and the independent stores read, ADR 0099)'
 tree_forbids ./internal/server/materialdigest 'gpuworks/' 'materialdigest imports nothing from this repository (a leaf: the trust-root digest cache the proof and the holder probe share, ADR 0109 decision 10)'
+tree_forbids ./internal/backoff 'gpuworks/' 'backoff imports nothing from this repository (a leaf: shared exponential backoff)'
+tree_forbids ./internal/server/imagetransfer/transfermodel 'gpuworks/' 'transfermodel imports nothing from this repository (a leaf: pure value projections shared between store and imagetransfer)'
+forbid_import ./internal/server/hub 'gpuworks/internal/server/recovery' 'hub does not import recovery'
+forbid_import ./internal/server/hub 'gpuworks/internal/server/imagetransfer' 'hub does not import imagetransfer'
+forbid_import ./internal/server/hub 'gpuworks/internal/server/outbound' 'hub does not import outbound'
+forbid_import ./internal/server/imagetransfer 'gpuworks/internal/server/hub' 'imagetransfer does not import hub'
+forbid_import ./internal/server/imagetransfer 'gpuworks/internal/server/store' 'imagetransfer does not import store'
+forbid_import ./internal/server/imagetransfer 'gpuworks/internal/server/api' 'imagetransfer does not import api'
+forbid_import ./internal/server/imagetransfer 'gpuworks/internal/server/controller' 'imagetransfer does not import controller'
+forbid_import ./internal/server/imagecatalog 'gpuworks/internal/server/imagetransfer' 'imagecatalog does not import imagetransfer'
+forbid_import ./internal/server/transferwire 'gpuworks/internal/server/store' 'transferwire does not import store'
+forbid_import ./internal/server/opsstats 'gpuworks/internal/server/store' 'opsstats does not import store'
+forbid_import ./internal/server/opsstats/opsmodel 'gpuworks/internal/server/store' 'opsstats/opsmodel does not import store'
+forbid_import ./internal/server/opsstats/opsmodel 'gpuworks/internal/server/replicated' 'opsstats/opsmodel does not import replicated'
+forbid_import ./internal/server/opsstats 'gpuworks/internal/server/api' 'opsstats does not import api'
+forbid_import ./internal/server/opsstats 'gpuworks/internal/server/controller' 'opsstats does not import controller'
+forbid_import ./internal/server/opsstats 'gpuworks/internal/server/hub' 'opsstats does not import hub'
+forbid_import ./internal/server/opsstats 'gpuworks/internal/server/app' 'opsstats does not import app'
+forbid_import ./internal/server/diagnostics 'gpuworks/internal/server/store' 'diagnostics does not import store'
+forbid_import ./internal/server/batch 'gpuworks/internal/server/store' 'batch does not import store'
+forbid_import ./internal/server/batch/consoleapi 'gpuworks/internal/server/store' 'batch/consoleapi does not import store'
 
 # --- agent sessions -----------------------------------------------------------
 # ADR 0126 decision 3: every route keeps its class toward agent sessions

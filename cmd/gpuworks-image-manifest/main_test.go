@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -113,7 +114,23 @@ func TestGenerateMapsMatrixItems(t *testing.T) {
 			t.Errorf("%s: want capabilities.dgpu absent", name)
 		}
 	}
+	for name, want := range map[string]bool{"hggc13.0-sglang0.5.13-r3": true, "hggc13.0-sglang0.5.23-r1": false, "hggc13.0-sglang0.5.23-r6": false} {
+		if got := versions[name].Capabilities.PDIPC; got == nil || *got != want {
+			t.Errorf("%s: want explicit capabilities.pd_ipc=%t", name, want)
+		}
+	}
 	checkTemplateRunnerSelection(t, matrix, versions)
+	const h20 = "cuda13.0-sglang0.5.23.dsv41.h20-r2"
+	if _, listed := versions[h20]; listed {
+		t.Fatal("H20 runner was offered as a general engine")
+	}
+	plan, err := publicationPins(matrix, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(plan.templateVersions, func(v manifest.ManifestVersion) bool { return v.Name == h20 && v.Arch == "amd64" }) {
+		t.Fatal("H20 release is missing from registry verification")
+	}
 	// Out of the catalog: sglang 0.5.23 serves MiniCPM-V 4.6 models with a
 	// crash (GWKS-505). The build and the published tags stay; the catalog
 	// does not offer the image.
@@ -638,6 +655,22 @@ func TestRunnerRejectsConflictingOmniDeclarations(t *testing.T) {
 `)
 	_, err := generate(matrix, options{Date: "2026-12-03"})
 	if err == nil || !strings.Contains(err.Error(), "requires omni") {
+		t.Fatalf("conflicting declarations: got %v", err)
+	}
+}
+
+func TestRunnerRejectsConflictingPPUIPCDeclarations(t *testing.T) {
+	matrix := []byte(`items:
+  - id: hggc13.0-sglang0.5.13
+    revision: r3
+    backend: hggc
+    platforms: [linux/amd64]
+    requires: [ppu_pd]
+    capabilities:
+      pd_ipc: false
+`)
+	_, err := generate(matrix, options{Date: "2026-12-03"})
+	if err == nil || !strings.Contains(err.Error(), "requires ppu_pd") {
 		t.Fatalf("conflicting declarations: got %v", err)
 	}
 }

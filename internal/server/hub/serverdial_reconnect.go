@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/agentconf"
-	"gpuworks.ai/gpuworks/internal/server/recovery"
+	"gpuworks.ai/gpuworks/internal/backoff"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -360,7 +360,7 @@ func (h *Hub) nextServerDialWait(interval time.Duration) time.Duration {
 }
 
 func serverDialReconnectDelay(failures int) time.Duration {
-	return recovery.Backoff(failures, 10*time.Second, 3, 5*time.Minute)
+	return backoff.Exponential(failures, 10*time.Second, 3, 5*time.Minute)
 }
 
 // ResetServerDialBackoff forgets a node's failed redials, so the next round

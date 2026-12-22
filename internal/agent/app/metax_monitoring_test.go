@@ -20,8 +20,8 @@ func TestMetaXMonitoringDoesNotRunRuntimeChecks(t *testing.T) {
 	n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, t.TempDir(), "none", prober, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	n.startCardSmoke(ctx)
-	if n.cardSmoke.Load() != nil {
+	n.cardWork().startCardSmoke(ctx)
+	if n.cards.smoke.Load() != nil {
 		t.Fatal("MetaX started a periodic runtime checker")
 	}
 	for range 2 {
@@ -37,7 +37,7 @@ func TestMetaXMonitoringDoesNotRunRuntimeChecks(t *testing.T) {
 		t.Fatalf("Doctor reported an unrun runtime check: %+v", report)
 	}
 	ident := accelerator.CardIdent(card.UUID, card.PCIeBDF)
-	detail, err := n.recheckCard(ctx, ident)
+	detail, err := n.cardWork().recheckCard(ctx, ident)
 	if err != nil || detail.Last == nil || detail.Last.Status != proto.CheckSkip || detail.Last.Code != proto.CardCheckSkipUnavailable {
 		t.Fatalf("recheck without runner = %+v, %v", detail, err)
 	}

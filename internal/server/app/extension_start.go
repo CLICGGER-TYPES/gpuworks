@@ -12,6 +12,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/accounts"
 	"gpuworks.ai/gpuworks/internal/server/api"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
 	"gpuworks.ai/gpuworks/internal/server/holdpass"
 	"gpuworks.ai/gpuworks/internal/server/leaderterm"
@@ -292,4 +293,19 @@ func tenantLimit(c *pushstate.TenantCapacity) *store.TenantLimit {
 		return nil
 	}
 	return &store.TenantLimit{Max: c.Max, Refuse: c.Refuse, NotRead: c.NotRead}
+}
+
+// ActionRestrictions are the action restrictions pushed state holds now
+// (ADR 0101 decision 5), which every management request and every /v1
+// batch request reads once: one atomic load. Nil before the extensions
+// started or while no row is in force. Contract tests measure the check
+// against it.
+func (a *App) ActionRestrictions() *auth.ActionRestrictions {
+	if a.ext == nil {
+		return nil
+	}
+	if state := a.ext.state.Load(); state != nil {
+		return state.ActionRestrictions()
+	}
+	return nil
 }

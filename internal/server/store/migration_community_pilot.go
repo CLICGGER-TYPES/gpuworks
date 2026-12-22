@@ -21,7 +21,7 @@ func repairCommunityPilot(db *gorm.DB) error {
 			len(rows) == 2 && (rows[1].Version != 326 || rows[1].Name != "community_release_bindings") {
 			return fmt.Errorf("unexpected migration history after community_catalog at 325")
 		}
-		if err := checkPilotSchema(tx, len(rows) == 2); err != nil {
+		if err := checkPilotSchema(tx, len(rows)); err != nil {
 			return err
 		}
 		if !tx.Migrator().HasTable("cluster_admissions") || !tx.Migrator().HasTable("cluster_invitations") {
@@ -52,12 +52,60 @@ func repairCommunityPilot(db *gorm.DB) error {
 	})
 }
 
-func checkPilotSchema(tx *gorm.DB, bindings bool) error {
+// Earlier marketplace builds used 331–333 before upstream assigned 331 and
+// 332. Move only a known prefix, highest first because 333 overlaps. Keep the
+// original timestamps and apply both upstream steps in the same transaction.
+func relocateCommunityMigrations(db *gorm.DB, steps []migration) error {
+	if len(steps) < 2 || steps[1].Version != 332 || steps[1].Name != "manual_command_port_variable" {
+		return fmt.Errorf("missing upstream port migration")
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		var rows []SchemaMigration
+		if err := tx.Where("version >= ?", 331).Order("version").Find(&rows).Error; err != nil {
+			return err
+		}
+		names := []string{communityCatalogMarker, "community_release_bindings", "community_release_pins"}
+		if len(rows) == 0 || len(rows) > len(names) || len(steps) < 2+len(rows) {
+			return fmt.Errorf("unexpected migration history after community_catalog at 331")
+		}
+		for i, row := range rows {
+			target := steps[i+2]
+			if row.Version != 331+i || row.Name != names[i] || target.Version != 333+i || target.Name != row.Name {
+				return fmt.Errorf("unexpected community migration %d (%s)", row.Version, row.Name)
+			}
+		}
+		if err := checkPilotSchema(tx, len(rows)); err != nil {
+			return err
+		}
+		for i := len(rows) - 1; i >= 0; i-- {
+			row := rows[i]
+			result := tx.Model(&SchemaMigration{}).Where("version = ? AND name = ?", row.Version, row.Name).
+				Update("version", steps[i+2].Version)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return fmt.Errorf("lost community marker %d", row.Version)
+			}
+		}
+		for _, step := range steps[:2] {
+			if err := applyMigrationInTx(tx, step); err != nil {
+				return fmt.Errorf("migration %d (%s): %w", step.Version, step.Name, err)
+			}
+		}
+		return nil
+	})
+}
+
+func checkPilotSchema(tx *gorm.DB, steps int) error {
 	schema := communityCatalogSchema()
-	if bindings {
+	if steps >= 2 {
 		schema = append(schema, communityBindingsSchema)
 	} else if tx.Migrator().HasTable("community_release_digests") {
 		return fmt.Errorf("community digest table without a pilot binding marker")
+	}
+	if steps == 3 {
+		schema = append(schema, communityPinSchema()...)
 	}
 	// SQLite stores the original DDL without IF NOT EXISTS. Require the full
 	// column, constraint and index definitions from the pilot, not just names.
@@ -80,7 +128,7 @@ func checkPilotSchema(tx *gorm.DB, bindings bool) error {
 	if invalid != 0 {
 		return fmt.Errorf("orphan or incomplete pilot release")
 	}
-	if bindings {
+	if steps >= 2 {
 		if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM community_releases r JOIN community_copies c ON c.copy_id=r.copy_id
 			LEFT JOIN community_release_digests d ON d.hub_id=c.hub_id AND d.release_id=r.release_id
 			WHERE d.manifest_sha IS NULL OR d.manifest_sha<>r.manifest_sha)`).Row().Scan(&invalid); err != nil {

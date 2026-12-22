@@ -25,7 +25,7 @@ func countedController(t *testing.T, name string, replicas int, limits ...countl
 	counter = countlimit.New(countlimit.Config{Limits: in.Load, Read: func(context.Context) (map[uint]countlimit.Usage, error) { return planning.CountLimitUsage(st) }})
 	handler = &recordingInferenceNodeHandler{cloud: true}
 	c = New(st, hub, nil)
-	c.SetLaunchGates(LaunchGates{InferenceNode: handler, Counts: counter})
+	c.Configure(WithLaunchGates(LaunchGates{InferenceNode: handler, Counts: counter}))
 	return c, st, dep, nodes[0], set, counter, handler
 }
 

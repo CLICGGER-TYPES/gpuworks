@@ -87,7 +87,7 @@ func TestSeedHistoryWritesAndRollsUp(t *testing.T) {
 	ops, st, obs := newTestOpsStats(t, &now)
 	a := &App{ops: ops, store: st, obs: obs}
 	ctx := context.Background()
-	loc := ops.location()
+	loc := ops.Location()
 	// The day before today's start: a Day is YYYYMMDD, so subtracting one
 	// from the 1st of a month names a day that does not exist.
 	todayStart, _ := rollup.DayOf(now, loc).Bounds(loc)
@@ -118,7 +118,7 @@ func TestSeedHistoryWritesAndRollsUp(t *testing.T) {
 			t.Fatalf("replicated %s rows = %d hourly, %d daily, %v", kind, hourly, daily, err)
 		}
 	}
-	if hourly, daily, err := ops.stats.RowCount(ctx, statsdb.KindGPUTime); err != nil || hourly == 0 || daily == 0 {
+	if hourly, daily, err := ops.Stats().RowCount(ctx, statsdb.KindGPUTime); err != nil || hourly == 0 || daily == 0 {
 		t.Fatalf("gpu_time rows = %d hourly, %d daily, %v", hourly, daily, err)
 	}
 	if rolled, err := st.StatsDayRolled(ctx, yesterday); err != nil || !rolled {

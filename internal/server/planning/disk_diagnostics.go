@@ -12,7 +12,7 @@ import (
 
 // explainDiskRefusal adds the acquisition context to an existing decision. It
 // does not probe a filesystem or change admission/filter precedence.
-func explainDiskRefusal(st *store.Store, in Input, req scheduler.Request, snap scheduler.NodeSnapshot, result *scheduler.Result) {
+func explainDiskRefusal(st storageAdmissionReader, in Input, req scheduler.Request, snap scheduler.NodeSnapshot, result *scheduler.Result) {
 	if result.Message.Code != scheduler.ReasonInsufficientDisk && result.Message.Code != scheduler.ReasonInsufficientRuntimeDisk {
 		return
 	}
@@ -35,7 +35,7 @@ func explainDiskRefusal(st *store.Store, in Input, req scheduler.Request, snap s
 				params["path"] = target
 			}
 		}
-	} else if _, hasStorage := result.Message.Params["storage_id"]; !hasStorage && st != nil && in.Node != nil && in.Model != nil && in.storageModel().ID != 0 {
+	} else if _, hasStorage := result.Message.Params["storage_id"]; !hasStorage && !isNilReader(st) && in.Node != nil && in.Model != nil && in.storageModel().ID != 0 {
 		model := in.storageModel()
 		if src, err := st.ModelSourceOn(model.ID, in.Node, in.ModelRules); err == nil && src.Action == store.SourceAcquire {
 			primaryBytes := in.Model.WeightBytes
@@ -62,7 +62,7 @@ func explainDiskRefusal(st *store.Store, in Input, req scheduler.Request, snap s
 	}
 }
 
-func acquisitionTarget(st *store.Store, node *store.Node, model *store.Model, src store.ModelSource, available int64) string {
+func acquisitionTarget(st storageAdmissionReader, node *store.Node, model *store.Model, src store.ModelSource, available int64) string {
 	eff, applies, err := st.EffectiveStorageForNode(&src.Location.Storage, node)
 	if err != nil || !applies || available <= 0 {
 		return ""

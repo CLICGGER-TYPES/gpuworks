@@ -43,7 +43,7 @@ If the form displays **This deployment will expose no inference API**, first set
 ### Confirm the Launch Configuration, Image, and Weights
 
 1. Enter common parameters in **Quick Deploy**, or switch to **Expert Deploy** for all parameters. Both views share the same draft; switching does not reset environment variables, mounts, or manual commands. Unchanged controls use defaults. Enter flags outside the dictionary as custom arguments. For the difference between **Unset** and **Clear**, and how conflicts are handled, see [Deployment Launch Configuration Semantics](../explanation/launch-config.md#未设置与清除).
-2. Confirm the runtime image. You can enter a private or specialized image address directly without first registering it in the image catalog. Changing the image preserves the current parameters and launch mode. By default, the engine generates the command; you can also explicitly select the image entrypoint or a manual command. For the differences, see [Command Modes](../explanation/launch-config.md#命令模式的三档). A manual command must state `--port ${GPUWORKS_API_PORT}`; for the platform variables it can use and an example, see [Ports and Platform Variables in a Manual Command](../explanation/launch-config.md#手工命令的端口与平台变量). A notice appears when image compatibility is unknown; known resource and placement conflicts still need to be resolved.
+2. Confirm the runtime image. You can enter a private or specialized image address directly without first registering it in the image catalog. Changing the image preserves the current parameters and launch mode. By default, the engine generates the command; you can also explicitly select the image entrypoint or a manual command. For the differences, see [Command Modes](../explanation/launch-config.md#命令模式的三档). A manual command must state `--port ${GPUWORKS_API_PORT}`; for the platform variables it can use and an example, see [Ports and Platform Variables in a Manual Command](../explanation/launch-config.md#手工命令的端口与平台变量). To fix the port, write a port number in the custom arguments or the manual command; see [Choosing the API Port](../explanation/launch-config.md#指定-api-端口). A notice appears when image compatibility is unknown; known resource and placement conflicts still need to be resolved.
 3. Confirm the weight provider (Hugging Face or ModelScope) and the **Save to** storage. [Pull Settings](configure-pull-settings.md) determine the actual download addresses and peer copying for models and images. If automatic scheduling has not selected a node, the page indicates that acquisition happens after scheduling. Once nodes are specified, review the acquisition estimate for each node. For storage restrictions, see [Select Storage at Deployment](storages.md#部署时选存储).
 4. Set **Health check** and the timeout threshold as needed. Health checks are enabled by default for new deployments that support chat, text completion, embedding, reranking, or System One decision APIs. The default threshold is 60 seconds, configurable from 1–600 seconds.
 
@@ -122,6 +122,28 @@ In the service overview, change the desired replica count of a single-node deplo
 - **Health checks**: Enable, disable, or change the threshold in the details without restarting. The API is `PUT /api/v1/deployments/{id}/health-check`. Deployments that exist before an upgrade have health checks disabled by default.
 - **Routing across replicas**: The default is `least_request`. Use `PUT /api/v1/deployments/{id}/routing` with request `{"routing_policy": "..."}` to change it to `prefix_affinity` or `failover`. The routing policy is not an engine launch parameter; changing it does not restart instances.
 
+## Fixed Port, Direct Engine Access, and Engine API Key
+
+You usually need none of these: callers reach the model through the gateway and authenticate with a platform API key, the platform assigns the engine's port, and the engine binds only the loopback address. Use them only when a program on the node must reach the engine directly, bypassing the gateway. For the full rules, see [Choosing the API Port](../explanation/launch-config.md#指定-api-端口) and [Engine API Key](../explanation/launch-config.md#引擎-api-key).
+
+**Limitations**
+
+- A fixed port applies only to single-node, non-PD deployments. A multi-node or PD deployment that states a port number is refused (`API_PORT_MULTI_RANK`).
+- Only one replica on a node can use the port: a multi-replica deployment pinned to one node is refused. With automatic placement, nodes where the port is taken are left out; when no node is free, the replica keeps waiting, and the platform does not switch to another port.
+- When the port is outside the engine port range, the platform cannot see in advance who holds it; a conflict surfaces only in the port check before launch (`ENGINE_PORT_REFUSED`).
+- When the port is inside the engine port range, a rolling replacement or crash retry can be blocked once by an old replica's listener that has not been released yet; the replica backs off and retries, and an automatically placed deployment may move to another node.
+- The platform does not check `--host`. With `0.0.0.0`, the engine is reachable on every network interface of the node (containers use the host network).
+- The platform recognizes only an `--api-key` written as a literal value in the command, and vLLM's `VLLM_API_KEY` environment variable (set in the deployment's environment variables). When the key is written as a shell variable, evaluation gives an `ENGINE_API_KEY_UNRESOLVED` warning; when a manual script runs its own `export VLLM_API_KEY=…`, the platform cannot read it and gives no warning. In both cases the platform calls the engine without the key, and requests through the gateway get 401.
+- The key is stored as written in the deployment's configuration, visible to every user who can view or edit the deployment; the launch facts API redacts it.
+- `--api-key` protects only the engine's OpenAI API. vLLM's development endpoints such as `/sleep` and `/wake_up` are not protected by it, and SGLang's admin endpoints use a separate `--admin-api-key`, for which the platform sends no key.
+
+**Recommendations**
+
+- Fix the port only when you need direct access, and prefer a port outside the engine port range that you know is free on the node; to scale out, have at least as many nodes as replicas.
+- To reach the engine directly over the node network, write `--host 0.0.0.0` together with `--api-key`, and use a firewall or security group to admit only the sources that need direct access.
+- Write the key directly in `--api-key` in the custom arguments or the manual command, not as a variable.
+- Gateway callers do not need this key; they keep using a platform API key.
+
 ## Multiple Deployments for the Same Model Name
 
 All replicas in a deployment have the same shape: tensor parallelism, GPU count per replica, and launch parameters are the same for every replica ([editing the deployment](#部署后调整) moves them all to the new configuration together). When scaling out, each node is evaluated against the same configuration. A node with larger GPUs does not get a lower TP value, and a single-node replica is not split across two machines. To run the same model with different configurations on different hardware (for example, tp=2 on RTX 2080 Ti and tp=1 on RTX 8000, or serving on both NVIDIA and Ascend), create a separate deployment for each hardware configuration.
@@ -177,11 +199,13 @@ If submission fails, the error appears on the page with one of the following sta
 
 <!-- translation-source-sha256: d43c43ea3502d5ba7102dd532ca69e4ea51484a67c75e632520476bdbb1f21bf ### Select a Deployment Shape and Nodes -->
 
-<!-- translation-source-sha256: 6ec5a03b110ea54920274f3001eef660a62864968d14b34b645ad71f9c5d747f ### Confirm the Launch Configuration, Image, and Weights -->
+<!-- translation-source-sha256: 7b15764a14b0e3a4867c8cdea69c9e5bab18e83bdee6ab4c59ba4ee16adb74f5 ### Confirm the Launch Configuration, Image, and Weights -->
 
 <!-- translation-source-sha256: 7b9ff5246b12e4821035c5745d00506772062e03bf010396aa2694e0f44282c0 ### Evaluate and Deploy -->
 
 <!-- translation-source-sha256: 5685f0f7aeb97b6ab7f8096c55bc54fc8edde9e56b1cacd8caa914f0f8aebca2 ## Adjust After Deployment -->
+
+<!-- translation-source-sha256: 35f9ff133664aef04f7de5194f6c8bf58f12b96f2e88bb4386ccc0fe6dcab377 ## Fixed Port, Direct Engine Access, and Engine API Key -->
 
 <!-- translation-source-sha256: 1a4e1afd2c69c68470bf769500786511b52a9df9f4da82ad578cdb98a0acaaa7 ## Multiple Deployments for the Same Model Name -->
 

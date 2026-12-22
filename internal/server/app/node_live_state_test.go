@@ -134,7 +134,7 @@ func TestBatchModelListAndLookupAgreeOnAuthenticatedConnections(t *testing.T) {
 	st := newMonitorTestStore(t)
 	addDeployment(t, st, "batch-live", store.DeployActive, false)
 	live := false
-	models := batchModels{st: st, lists: deployment.NewListsWithConnections(st, nil, nil, func(string) bool { return live })}
+	models := deployment.NewBatchModels(st, nil, deployment.NewListsWithConnections(st, nil, nil, func(string) bool { return live }))
 	node, err := st.NodeByUUID("batch-live-node")
 	if err != nil {
 		t.Fatal(err)

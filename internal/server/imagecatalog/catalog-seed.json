@@ -1,7 +1,7 @@
 {
-  "schema_version": 8,
-  "catalog_version": "2026-12-20.fee37123",
-  "sha256": "dd0cb87b91acead6d41aa93a09839925e71a28914caeb3bdde06536e60c371ed",
+  "schema_version": 9,
+  "catalog_version": "2026-12-21.6ebc8fc1",
+  "sha256": "833e427e75cd332a867351783bc0398c1a0d1a2fe0c7ea8b1cef9686df8b851f",
   "series": [
     {
       "name": "Basalt · CUDA",
@@ -313,7 +313,10 @@
             "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.13-r3"
           ],
           "auto_select": "manual",
-          "notes": "PPU 的 sglang 档。与 vllm 档同一 vanilla、同一 rootfs，只有 label 与引擎标识 不同，因此两档共享 base 的全部层（前提是 base 只压一次，见本线说明）。 r3 加 PPU 同机 PD 补丁（hggc/ppu-pd，pdmode sglang-ppu-ipc），只在 PD 的 环境变量打开时生效；r2 → r3 只多这一层，r2 的部署照常可用。\nrequires: engine, diffusion, overlays, ppu_pd"
+          "notes": "PPU 的 sglang 档。与 vllm 档同一 vanilla、同一 rootfs，只有 label 与引擎标识 不同，因此两档共享 base 的全部层（前提是 base 只压一次，见本线说明）。 r3 加 PPU 同机 PD 补丁（hggc/ppu-pd，pdmode sglang-ppu-mooncake-ipc），只在 PD 的 环境变量打开时生效，r2 的部署照常可用。 2026-11-04（北京时间），PPU ZW810E，内核 4.19.90-89.20.v2401.ky10.x86_64， hggc13.0-sglang0.5.13-r3 同机两卡运行 Qwen3-0.6B，10 次对话全部成功， 完成 12 次 IPC KV 交接，实例未重启（bc54d0aa7）。\nrequires: engine, diffusion, overlays, ppu_pd",
+          "capabilities": {
+            "pd_ipc": true
+          }
         },
         {
           "name": "hggc13.0-sglang0.5.23-r6",
@@ -325,7 +328,10 @@
             "quay.io/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r6",
             "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r6"
           ],
-          "notes": "T-Head PPU（ZW810E / ZW-M890P）SGLang 0.5.23 稳定性与性能优化配方。r6 已于 2026-12-18 按 Dockerfile.sglang 正式构建并通过 assert_requires 门禁与 8× PPU-ZW810E（宿主内核 4.19.90-89.20.v2401.ky10.x86_64，PPU SDK 2.2.1）真机部署与服务验收：以默认 ENTRYPOINT [\"tini\", \"--\"] 拉起内置 DeepSeek-V4.1-Flash-1214（w4a8-sglang-ppu-810e-tp8-dspark，TP=8/EP=8， 189 GiB Engram 宿主内存卸载 + DSPARK block_size=5），16.2M KV token 池正常分配，单并发代码 145.5 tok/s、c=8 并发 16 请求聚合 217.9 tok/s（p50=2.63s，accept_len=3.89）、11.6K 长上下文 needle 召回精确命中，全部 37/37 实测请求 0 乱码 0 报错；早期同源 r5 overlay 基线亦已于 2026-12-15 在 8× PPU-ZW810E（内核 4.19.90）与 8× ZW-M890P（1214 / 1017）完成无回归验证。 r6 内置 Engram shmem_alloc_page Host/cgroup OOM 防护、大内存自适应并发注册 （SGLANG_ENGRAM_SERIAL_HOST_REGISTER=auto）与多 DP posix_fadvise 锁竞争防护、v4.1 无损全词表 lm_head 同步（覆盖 DSPARK TARGET_VERIFY）、1M 上下文稀疏预填充 deep_select.py 行分块防 OOM 补丁 （峰值暂存 12 GiB → \u003c=768 MiB）、1214/1215 [32,32] FP8 权重加载期 channelwise/bf16 快速路径 （SGLANG_PPU_BLOCK32_MODE，默认关闭不影响其他模型），以及 28 个按 device_name=ZW-M890P 严格隔离的 FP8 GEMM 调优配置。\nrequires: engine, overlays, hggc_sglang_fixes"
+          "notes": "同机 PPU IPC 不受支持。ADR 0098 决策 9 的例外依据来自基础镜像，r6 未单独实测。 FROM hggc13.0-sglang0.5.23-r1，r6 配方同样跳过 ppu_pd 补丁。 2026-12-14 在 ZW810E（Linux 4.19.90-89.20.v2401.ky10.x86_64）上， r1 同机两卡运行 Qwen3-0.6B 时 Mooncake 注册内存失败（GWKS-1171）。 T-Head PPU（ZW810E / ZW-M890P）SGLang 0.5.23 稳定性与性能优化配方。r6 已于 2026-12-18 按 Dockerfile.sglang 正式构建并通过 assert_requires 门禁与 8× PPU-ZW810E（宿主内核 4.19.90-89.20.v2401.ky10.x86_64，PPU SDK 2.2.1）真机部署与服务验收：以默认 ENTRYPOINT [\"tini\", \"--\"] 拉起内置 DeepSeek-V4.1-Flash-1214（w4a8-sglang-ppu-810e-tp8-dspark，TP=8/EP=8， 189 GiB Engram 宿主内存卸载 + DSPARK block_size=5），16.2M KV token 池正常分配，单并发代码 145.5 tok/s、c=8 并发 16 请求聚合 217.9 tok/s（p50=2.63s，accept_len=3.89）、11.6K 长上下文 needle 召回精确命中，全部 37/37 实测请求 0 乱码 0 报错；早期同源 r5 overlay 基线亦已于 2026-12-15 在 8× PPU-ZW810E（内核 4.19.90）与 8× ZW-M890P（1214 / 1017）完成无回归验证。 r6 内置 Engram shmem_alloc_page Host/cgroup OOM 防护、大内存自适应并发注册 （SGLANG_ENGRAM_SERIAL_HOST_REGISTER=auto）与多 DP posix_fadvise 锁竞争防护、v4.1 无损全词表 lm_head 同步（覆盖 DSPARK TARGET_VERIFY）、1M 上下文稀疏预填充 deep_select.py 行分块防 OOM 补丁 （峰值暂存 12 GiB → \u003c=768 MiB）、1214/1215 [32,32] FP8 权重加载期 channelwise/bf16 快速路径 （SGLANG_PPU_BLOCK32_MODE，默认关闭不影响其他模型），以及 28 个按 device_name=ZW-M890P 严格隔离的 FP8 GEMM 调优配置。\nrequires: engine, overlays, hggc_sglang_fixes",
+          "capabilities": {
+            "pd_ipc": false
+          }
         },
         {
           "name": "hggc13.0-sglang0.5.23-r1",
@@ -337,7 +343,11 @@
             "quay.io/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r1"
           ],
           "registry_digest": "sha256:7ec12ff4e3072c50a935ddb68d1fd7b95b658c94115bc3676908f4ced03712a3",
-          "auto_select": "manual"
+          "auto_select": "manual",
+          "notes": "此预构建镜像不含 hggc/ppu-pd 补丁，不能用于 sglang-ppu-mooncake-ipc。 2026-12-14，PPU ZW810E，内核 4.19.90-89.20.v2401.ky10.x86_64， hggc13.0-sglang0.5.23-r1 同机两卡运行 Qwen3-0.6B，Mooncake 注册内存失败， 两个角色重试后退出（GWKS-1171）。",
+          "capabilities": {
+            "pd_ipc": false
+          }
         }
       ]
     },
@@ -648,7 +658,7 @@
             "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.1-910b-vllm0.26.0rc1-r2"
           ],
           "auto_select": "manual",
-          "notes": "910B，**驱动 26.0.rc1 可用**，也可在 26.1.1 上跑。驱动未升级到 26.1.1 的机队 选本档，不要选 0.27.1rc1。含 NPU 版 mooncake，PD 分离（vllm-ascend-mooncake 模式）用本线。\nrequires: engine, mooncake, overlays\nmodel: 910b"
+          "notes": "910B，**驱动 26.0.rc1 可用**，也可在 26.1.1 上跑。驱动未升级到 26.1.1 的机队 选本档，不要选 0.27.1rc1。含 NPU 版 mooncake，PD 分离（vllm-ascend-mooncake-hccl 模式）用本线。\nrequires: engine, mooncake, overlays\nmodel: 910b"
         },
         {
           "name": "cann9.1-910b-vllm0.27.1rc1-r2",

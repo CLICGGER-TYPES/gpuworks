@@ -61,3 +61,29 @@ func GPUVendor(vendor, name, arch, computeCapability, framework string) string {
 	}
 	return inferred
 }
+
+// InferLegacyWorkloadVendor derives a workload's canonical vendor from its
+// environment variables and device paths when no typed DeviceGrant.Vendor was
+// recorded (for example, a persisted workload record written by an earlier
+// agent before typed grants existed). Returns "" when no vendor-specific
+// markers are present.
+func InferLegacyWorkloadVendor(env map[string]string, devices []string) string {
+	if strings.TrimSpace(env[AscendEnvVisibleDevices]) != "" {
+		return VendorAscend
+	}
+	for _, dev := range devices {
+		if strings.Contains(dev, "/dev/alixpu") {
+			return VendorPPU
+		}
+	}
+	if strings.TrimSpace(env["HYGON_VISIBLE_DEVICES"]) != "" {
+		return VendorHygon
+	}
+	if strings.HasPrefix(strings.TrimSpace(env["ROCR_VISIBLE_DEVICES"]), "GPU-") {
+		return VendorAMD
+	}
+	if strings.TrimSpace(env["CUDA_VISIBLE_DEVICES"]) != "" {
+		return VendorNVIDIA
+	}
+	return ""
+}

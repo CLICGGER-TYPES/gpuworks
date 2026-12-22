@@ -60,8 +60,9 @@ func (c *Controller) launchPDGeneration(ctx context.Context, deployment *unitDep
 	if sideSize > 0 {
 		blocks = append(blocks, sideSize)
 	}
-	if slot.Unit.MultiNode() {
-		blocks = append(blocks, 1)
+	masterSize := pd.mode.MasterPorts(role, pd.placement.TP(role), slot.Unit.MultiNode())
+	if masterSize > 0 {
+		blocks = append(blocks, masterSize)
 	}
 	ports, rejected := c.pickPorts(nodes[0], blocks...)
 	if rejected != nil {
@@ -83,9 +84,9 @@ func (c *Controller) launchPDGeneration(ctx context.Context, deployment *unitDep
 		leader.ports.SideChannel = ports[next]
 		leader.held = append(leader.held, portBlock(ports[next], sideSize)...)
 	}
-	if slot.Unit.MultiNode() {
+	if masterSize > 0 {
 		leader.ports.Master = ports[len(ports)-1]
-		leader.held = append(leader.held, leader.ports.Master)
+		leader.held = append(leader.held, portBlock(leader.ports.Master, masterSize)...)
 	}
 	// The whole generation is planned before any rank is written; see
 	// launchGeneration.

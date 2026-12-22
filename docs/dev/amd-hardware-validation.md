@@ -15,7 +15,7 @@ AMD 接入复用其他加速器的 Prober、PCI 库存和 DriverAwareInjector �
 
 AMD 使用公共 Prober、DriverAwareInjector 与目标约束接口，不依赖其他厂商的驱动、探测器、拓扑注入或模型模板。共享层只保存宿主事实、能力声明和拒绝合同；AMD 的 KFD/render 映射与 ROCm 设备注入由自己的 prober 完成。缺失 OS、架构或运行时事实报告 runtime_unreported，已知不兼容报告 runtime_unsupported，两者都不能授权启动。模板候选按实际匹配的卡检查；混卡节点上的 NVIDIA 卡不能替代仅匹配 AMD 的卡通过校验，模板允许 NVIDIA 时仍可选择该卡。所有厂商复用 resolved launch 的功能快照；显式受限目标不能用未知命令绕过准入。
 
-当前代码实现的准入范围为 Linux amd64、Docker/nerdctl/runveil、整卡（单机或 vLLM 多机）；支持声明按镜像、模型和目标设备分别验收，不能从一组测试推广到所有 AMD GPU。数据并行与 NVIDIA 走同一路径，显存分区见 `amd-dgpu`；sleep 与 PD（`vllm-nixl`）需按镜像与网络分别验收；多机与流水线并行需按网络与 RCCL 版本分别验收。系统 RAM 不自动成为可调度 GPU 显存。
+当前代码实现的准入范围为 Linux amd64、Docker/nerdctl/runveil、整卡（单机或 vLLM 多机）；支持声明按镜像、模型和目标设备分别验收，不能从一组测试推广到所有 AMD GPU。数据并行与 NVIDIA 走同一路径，显存分区见 `amd-dgpu`；sleep 与 PD（`vllm-nixl-ucx`）需按镜像与网络分别验收；多机与流水线并行需按网络与 RCCL 版本分别验收。系统 RAM 不自动成为可调度 GPU 显存。
 
 容量探测对 AMD395 的 UMA 仅启用受严格事实约束的窄路径：PCI device `0x1586`、KFD `gfx1151`，且唯一 KFD 节点与 DRM render minor、PCI domain/location 一致；KFD 公共 bank 必须是单个 system-memory heap，且其容量与同一 DRM 设备的 GTT total 完全相等。满足时上报该 KFD/GTT pool 容量并用 GTT used 采集占用；它表示驱动公开给 GPU 的可分配 pool，不是板载 VRAM，也不是主机总 RAM 或 HIP 当前 free。AMD395 UMA 事实缺失或冲突时上报未知容量并降级，不能将较小的 dedicated carve-out 当作已验证的健康容量。其他 AMD/APU 不从 `local_mem_size=0` 推断 UMA。
 

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -32,9 +33,14 @@ const manifestAccept = "application/vnd.oci.image.index.v1+json," +
 	"application/vnd.oci.image.manifest.v1+json," +
 	"application/vnd.docker.distribution.manifest.v2+json"
 
+type publicationPlan struct {
+	pinnedSources    map[string]string
+	templateVersions []manifest.ManifestVersion
+}
+
 type verifier struct {
-	pinnedSources map[string]string
-	client        *http.Client
+	publicationPlan
+	client *http.Client
 	// endpoint maps a registry host to the base URL its v2 API is served at.
 	endpoint func(host string) string
 	attempts int
@@ -89,30 +95,51 @@ type refResult struct {
 	problems  []string
 }
 
+// Include pinned prebuilt images referenced by templates in the registry check.
+func (v *verifier) publicationSeries(body []byte) ([]manifest.ManifestSeries, error) {
+	m, err := manifest.Parse(body)
+	if err != nil {
+		return nil, err
+	}
+	if len(v.templateVersions) > 0 {
+		m.Series = append(m.Series, manifest.ManifestSeries{Versions: v.templateVersions})
+	}
+	return m.Series, nil
+}
+
+func (v *verifier) isTemplateVersion(name string) bool {
+	return slices.ContainsFunc(v.templateVersions, func(version manifest.ManifestVersion) bool { return version.Name == name })
+}
+
 // Release publication only needs registry metadata to validate the immutable
 // source pins. The full verifier also checks platform manifests and layers.
 func verifyPublicationPins(ctx context.Context, body []byte, v *verifier) (int, error) {
-	m, err := manifest.Parse(body)
+	series, err := v.publicationSeries(body)
 	if err != nil {
 		return 0, err
 	}
 	checked := 0
-	for _, s := range m.Series {
+	for _, s := range series {
 		for _, r := range s.Versions {
 			if r.RegistryDigest == "" {
 				continue
 			}
-			ref := v.pinnedSources[r.Name]
-			host, repo, tag, err := splitRef(ref)
-			if err != nil {
-				return checked, err
+			sources := []string{v.pinnedSources[r.Name]}
+			if v.isTemplateVersion(r.Name) {
+				sources = pullref.DeclaredFirst(sources, append([]string{r.ImageRef}, r.RegistrySources...))
 			}
-			actual, err := v.resolve(ctx, host, repo, tag)
-			if err != nil {
-				return checked, fmt.Errorf("%s: %w", ref, err)
-			}
-			if actual != r.RegistryDigest {
-				return checked, fmt.Errorf("%s: registry digest %s, matrix pins %s", ref, actual, r.RegistryDigest)
+			for _, ref := range sources {
+				host, repo, tag, err := splitRef(ref)
+				if err != nil {
+					return checked, err
+				}
+				actual, err := v.resolve(ctx, host, repo, tag)
+				if err != nil {
+					return checked, fmt.Errorf("%s: %w", ref, err)
+				}
+				if actual != r.RegistryDigest {
+					return checked, fmt.Errorf("%s: registry digest %s, matrix pins %s", ref, actual, r.RegistryDigest)
+				}
 			}
 			checked++
 		}
@@ -121,20 +148,24 @@ func verifyPublicationPins(ctx context.Context, body []byte, v *verifier) (int, 
 }
 
 func verifyManifest(ctx context.Context, data []byte, v *verifier) (verifyReport, error) {
-	m, err := manifest.Parse(data)
+	series, err := v.publicationSeries(data)
 	if err != nil {
 		return verifyReport{}, err
 	}
-	type entry struct{ canonical, ref, digest, pinRef string }
+	type entry struct{ canonical, ref, digest string }
 	var entries []entry
-	for _, series := range m.Series {
-		for _, version := range series.Versions {
+	for _, entrySeries := range series {
+		for _, version := range entrySeries.Versions {
 			pinRef := version.ImageRef
 			if origin := v.pinnedSources[version.Name]; origin != "" {
 				pinRef = origin
 			}
 			for _, ref := range append([]string{version.ImageRef}, version.RegistrySources...) {
-				entries = append(entries, entry{canonical: version.ImageRef, ref: ref, digest: version.RegistryDigest, pinRef: pinRef})
+				var digest string
+				if ref == pinRef || v.isTemplateVersion(version.Name) {
+					digest = version.RegistryDigest
+				}
+				entries = append(entries, entry{canonical: version.ImageRef, ref: ref, digest: digest})
 			}
 		}
 	}
@@ -164,7 +195,7 @@ func verifyManifest(ctx context.Context, data []byte, v *verifier) (verifyReport
 	var report verifyReport
 	for _, e := range entries {
 		result := results[e.ref]
-		if e.digest != "" && e.ref == e.pinRef && result.digest != "" && result.digest != e.digest {
+		if e.digest != "" && result.digest != "" && result.digest != e.digest {
 			report.Problems = append(report.Problems, fmt.Sprintf("%s: registry digest %s, matrix pins %s", e.ref, result.digest, e.digest))
 		}
 		report.Refs++

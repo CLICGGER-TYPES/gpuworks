@@ -183,6 +183,9 @@ type target struct {
 	nodeUUID  string
 	port      int
 	modelName string
+	// engineKey is the key the target instance's engine demands as a bearer
+	// token, "" for none (candidate.engineKey).
+	engineKey string
 	// publicName is the model name the client asked for, which a reply
 	// gets back when the engine was asked for another (model_reply.go).
 	publicName   string
@@ -281,7 +284,7 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 		// The tunnel is already a single logical connection; keep it simple.
 		DisableKeepAlives: true,
 	}
-	p.transport = transport
+	p.transport = &engineAuthTransport{base: transport}
 	p.rp = &httputil.ReverseProxy{
 		Director: func(r *http.Request) {
 			t := r.Context().Value(targetKey).(target)
@@ -295,7 +298,7 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 			setTraceHeaders(r.Context(), r.Header)
 		},
 		FlushInterval: -1,
-		Transport:     &retryTransport{base: transport, balancer: p.balancer, hub: p.hub, awake: p.awake, guard: p.guard, maxBody: maxBodyBytes},
+		Transport:     &retryTransport{base: p.transport, balancer: p.balancer, hub: p.hub, awake: p.awake, guard: p.guard, maxBody: maxBodyBytes},
 		BufferPool:    nil,
 		// ModifyResponse runs after the upstream status/headers arrive but before
 		// the body is copied. It records the declared framing and wraps the body

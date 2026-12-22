@@ -91,3 +91,36 @@ func TestTargetOf(t *testing.T) {
 		}
 	}
 }
+
+type hostRootStandIn struct {
+	Driver
+	name, root string
+}
+
+func (d hostRootStandIn) Name() string     { return d.name }
+func (d hostRootStandIn) HostRoot() string { return d.root }
+
+func TestHostRootOfAndLegacyMountLayout(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		driver       Driver
+		wantHostRoot string
+		wantLegacy   bool
+	}{
+		{"nil", nil, "", false},
+		{"docker", namedOnlyDriver{name: DriverDocker}, "", true},
+		{"nerdctl", namedOnlyDriver{name: DriverNerdctl}, "", false},
+		{"udocker", namedOnlyDriver{name: DriverUdocker}, "", false},
+		{"host", namedOnlyDriver{name: DriverHost}, "", false},
+		{"kube", namedOnlyDriver{name: DriverKube}, "/proc/1/root", false},
+		{"custom host rooter", hostRootStandIn{name: "fake", root: "/host"}, "/host", false},
+		{"registered kube wins over stand-in root", hostRootStandIn{name: DriverKube, root: "/other"}, "/proc/1/root", false},
+	} {
+		if got := HostRootOf(tc.driver); got != tc.wantHostRoot {
+			t.Errorf("%s: HostRootOf = %q, want %q", tc.name, got, tc.wantHostRoot)
+		}
+		if got := DriverInfoOf(tc.driver).LegacyMountLayout; got != tc.wantLegacy {
+			t.Errorf("%s: DriverInfoOf.LegacyMountLayout = %v, want %v", tc.name, got, tc.wantLegacy)
+		}
+	}
+}

@@ -56,7 +56,7 @@ def dictionary(page, engine, same, report):
             expected_text = {locale: text for locale, text in row[name].items() if text is not None}
             same(actual[key].get(name) or {}, expected_text, 'numeric dictionary localized ' + key + ' ' + name)
     same([row['name'] for row in profile.get('pd_modes', []) if 'nvidia' in row['vendors']],
-         [PD_MODES[engine]], 'reviewed NVIDIA PD mode availability')
+         [PD_MODES[engine]] + (['sglang-nvidia-mooncake-rdma'] if engine == 'sglang' else []), 'reviewed NVIDIA PD mode availability')
     report['numeric_dictionary_snapshot'] = {'engine': engine, 'numeric_keys': sorted(rows),
         'profile_numeric_specs': actual, 'unrendered': ABSENT}
     return rows

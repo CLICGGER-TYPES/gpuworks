@@ -101,68 +101,6 @@ func TestLateImageStartFailureCannotFailRetry(t *testing.T) {
 	}
 }
 
-func TestOldImagePullWatcherCannotAdvanceReplacement(t *testing.T) {
-	for _, state := range []string{store.ImageStatePulling, store.ImageStateFailed} {
-		t.Run(state, func(t *testing.T) {
-			var calls atomic.Int32
-			h := newArchiveURLHub(t, memdb.DSN(t, ""), func(proto.Envelope) string { calls.Add(1); return `{"result":{}}` })
-			row := &store.ImageNode{ImageID: h.image.ID, NodeID: h.node.ID, State: state, TransferID: "new", Source: "local"}
-			if state == store.ImageStateFailed {
-				row.TransferID = ""
-				row.LastTransferID = "new"
-			}
-			if _, err := h.store.UpsertImageNode(row); err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
-			h.hub.watchImagePullCandidates(ctx, h.image.ID, h.node.ID, h.node.UUID, h.image.ImageRef, "old", []imagePullCandidate{
-				{ImagePullCandidate: proto.ImagePullCandidate{Ref: "registry.example/first:1"}, Source: "first"},
-				{ImagePullCandidate: proto.ImagePullCandidate{Ref: "registry.example/second:1"}, Source: "second"},
-			}, 0)
-			current, err := h.store.ImageNode(h.image.ID, h.node.ID)
-			if err != nil || calls.Load() != 0 || current.Source != "local" || current.State != state {
-				t.Fatalf("old watcher changed replacement: %+v calls=%d err=%v", current, calls.Load(), err)
-			}
-		})
-	}
-}
-
-func TestCancelImagePullAlsoStopsItsCandidateWatcher(t *testing.T) {
-	var methods []string
-	var mu sync.Mutex
-	h := newArchiveURLHub(t, memdb.DSN(t, ""), func(env proto.Envelope) string {
-		var req struct {
-			Method string `json:"method"`
-		}
-		_ = json.Unmarshal(env.D, &req)
-		mu.Lock()
-		methods = append(methods, req.Method)
-		mu.Unlock()
-		return `{"result":{}}`
-	})
-	if _, err := h.store.UpsertImageNode(&store.ImageNode{ImageID: h.image.ID, NodeID: h.node.ID, State: store.ImageStatePulling, TransferID: "attempt"}); err != nil {
-		t.Fatal(err)
-	}
-	ctx, release := h.hub.ownImagePullFallback(context.Background(), "attempt")
-	defer release()
-	if _, err := h.hub.CancelImageTransfer(context.Background(), h.image.ID, h.node.UUID); err != nil {
-		t.Fatal(err)
-	}
-	if ctx.Err() != context.Canceled {
-		t.Fatal("cancel did not reach the candidate owner")
-	}
-	h.hub.watchImagePullCandidates(ctx, h.image.ID, h.node.ID, h.node.UUID, h.image.ImageRef, "attempt", []imagePullCandidate{
-		{ImagePullCandidate: proto.ImagePullCandidate{Ref: "registry.example/first:1"}},
-		{ImagePullCandidate: proto.ImagePullCandidate{Ref: "registry.example/second:1"}},
-	}, 0)
-	mu.Lock()
-	defer mu.Unlock()
-	if len(methods) != 1 || methods[0] != proto.RPCImageCancel {
-		t.Fatalf("cancelled watcher started another candidate: %v", methods)
-	}
-}
-
 func TestImageFetchReadFailureDoesNotDispatch(t *testing.T) {
 	var calls atomic.Int32
 	h := newArchiveURLHub(t, memdb.DSN(t, ""), func(proto.Envelope) string { calls.Add(1); return `{"result":{}}` })

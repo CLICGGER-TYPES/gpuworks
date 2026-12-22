@@ -654,7 +654,7 @@ specs:
 # Upstream (vLLM-Ascend 0.30.0, "Kimi K3.1 Pro (Experimental)") publishes this
 # model on Atlas 800I A3 and 950DT only as 4P4D PD disaggregation over eight
 # nodes, with MooncakeConnectorV2 and per-role PP/PCP/DCP. The platform's
-# vllm-ascend-mooncake PD mode carries MooncakeConnectorV1 and one node per
+# vllm-ascend-mooncake-hccl PD mode carries MooncakeConnectorV1 and one node per
 # role, so neither published topology can be stated here.
 #
 # What this profile states instead is a co-located instance over the platform's

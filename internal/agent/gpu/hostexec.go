@@ -54,6 +54,13 @@ func HostCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
 	return cliCommand(ctx, name, args...)
 }
 
+// LookHostCLI finds name in the same mount namespace HostCommand executes in:
+// PATH off the host, or the host's CLI directories under hostRoot when
+// RunCLIsOnHost is active.
+func LookHostCLI(name string) (string, error) {
+	return lookCLI(name)
+}
+
 // lookCLI finds a CLI where it will run: in PATH, or on the host. nvidia-smi
 // is special: see lookNVIDIASMI.
 func lookCLI(name string) (string, error) {

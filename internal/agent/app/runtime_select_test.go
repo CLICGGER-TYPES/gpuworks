@@ -199,7 +199,7 @@ func fallbackNode(t *testing.T) *NodeRuntime {
 	t.Helper()
 	n := newNodeRuntime(slog.New(slog.DiscardHandler), fallbackDriver{recording.New(filepath.Join(t.TempDir(), "rec.jsonl"))},
 		filepath.Join(t.TempDir(), "models"), "", &gpu.SMIProber{}, nil, engine.WithNetworkInterfaceResolver(nil))
-	n.runtimeChoice.reset(true, runtimeFallback{from: "docker", reason: accelerator.RuntimeGPUBlockedPluginMissing})
+	n.runtimeCtl.choice.reset(true, runtimeFallback{from: "docker", reason: accelerator.RuntimeGPUBlockedPluginMissing})
 	return n
 }
 
@@ -224,7 +224,7 @@ func TestIdleNodeSwitchesBackOnceDockerCanServeTheCards(t *testing.T) {
 	n.engine.SetDesiredFull(ctx, nil)
 	waitIdle(t, n)
 
-	n.recheckRuntimeFallback(ctx)
+	n.runtimeWork().recheckRuntimeFallback(ctx)
 	if got := n.RuntimeDriverName(); got != "udocker" {
 		t.Fatalf("runtime = %q while Docker still cannot serve the cards", got)
 	}
@@ -234,7 +234,7 @@ func TestIdleNodeSwitchesBackOnceDockerCanServeTheCards(t *testing.T) {
 
 	host.installToolkit()
 	host.daemon(daemonWithNVIDIA)
-	n.recheckRuntimeFallback(ctx)
+	n.runtimeWork().recheckRuntimeFallback(ctx)
 	if got := n.RuntimeDriverName(); got != "docker" {
 		t.Fatalf("runtime = %q, want docker after the daemon gained the NVIDIA runtime", got)
 	}
@@ -254,7 +254,7 @@ func TestBusyNodeReportsDockerReadyAndSwitchesWhenIdle(t *testing.T) {
 
 	host.installToolkit()
 	host.daemon(daemonWithNVIDIA)
-	n.recheckRuntimeFallback(ctx)
+	n.runtimeWork().recheckRuntimeFallback(ctx)
 	if got := n.RuntimeDriverName(); got != "udocker" {
 		t.Fatalf("runtime = %q: switched with an instance on the node", got)
 	}
@@ -264,7 +264,7 @@ func TestBusyNodeReportsDockerReadyAndSwitchesWhenIdle(t *testing.T) {
 
 	// The daemon lost the runtime again while the instance ran: ready no more.
 	host.daemon(daemonWithoutNVIDIA)
-	n.recheckRuntimeFallback(ctx)
+	n.runtimeWork().recheckRuntimeFallback(ctx)
 	if from, reason, _ := n.RuntimeFallback(); from != "docker" || reason != accelerator.RuntimeGPUBlockedRuntimeUnconfigured {
 		t.Fatalf("fallback = %q/%q after the daemon lost the runtime", from, reason)
 	}
@@ -272,7 +272,7 @@ func TestBusyNodeReportsDockerReadyAndSwitchesWhenIdle(t *testing.T) {
 	host.daemon(daemonWithNVIDIA)
 	n.engine.SetDesiredFull(ctx, nil)
 	waitIdle(t, n)
-	n.recheckRuntimeFallback(ctx)
+	n.runtimeWork().recheckRuntimeFallback(ctx)
 	if got := n.RuntimeDriverName(); got != "docker" {
 		t.Fatalf("runtime = %q, want docker once the node is idle", got)
 	}
@@ -286,7 +286,7 @@ func TestRecheckDoesNotLeaveRunveilForAnUnaskedDaemon(t *testing.T) {
 	ctx := context.Background()
 	n.engine.SetDesiredFull(ctx, nil)
 	waitIdle(t, n)
-	n.recheckRuntimeFallback(ctx)
+	n.runtimeWork().recheckRuntimeFallback(ctx)
 	if got := n.RuntimeDriverName(); got != "udocker" {
 		t.Fatalf("runtime = %q, want udocker", got)
 	}
@@ -318,10 +318,10 @@ func TestRuntimePreferenceReplayOnlySwitchesAnIdleNode(t *testing.T) {
 	if err := n.ApplyRuntimePreference(ctx, proto.RuntimePreferenceUdocker); err != nil {
 		t.Fatal(err)
 	}
-	if auto, fallback := n.runtimeChoice.get(); auto || fallback != (runtimeFallback{}) {
+	if auto, fallback := n.runtimeCtl.choice.get(); auto || fallback != (runtimeFallback{}) {
 		t.Fatalf("after naming udocker: auto=%v fallback=%+v", auto, fallback)
 	}
-	n.recheckRuntimeFallback(ctx)
+	n.runtimeWork().recheckRuntimeFallback(ctx)
 	if got := n.RuntimeDriverName(); got != "udocker" {
 		t.Fatalf("runtime = %q: a named runtime was rechecked", got)
 	}
@@ -340,7 +340,7 @@ func TestIdleNodeOnABlockedDockerFallsBackToRunveil(t *testing.T) {
 		t.Fatalf("runtime = %q, want docker", got)
 	}
 	ctx := context.Background()
-	n.recheckRuntimeFallback(ctx) // nothing to watch: stays, asks nothing
+	n.runtimeWork().recheckRuntimeFallback(ctx) // nothing to watch: stays, asks nothing
 	if got := n.RuntimeDriverName(); got != "docker" {
 		t.Fatalf("runtime = %q after a recheck with nothing to watch", got)
 	}
@@ -351,7 +351,7 @@ func TestIdleNodeOnABlockedDockerFallsBackToRunveil(t *testing.T) {
 	}
 	n.engine.SetDesiredFull(ctx, nil)
 	waitIdle(t, n)
-	n.recheckRuntimeFallback(ctx)
+	n.runtimeWork().recheckRuntimeFallback(ctx)
 	if got := n.RuntimeDriverName(); got != "udocker" {
 		t.Fatalf("runtime = %q, want udocker", got)
 	}
@@ -380,12 +380,12 @@ func TestAReplayedAutoOnABusyNodeKeepsWatching(t *testing.T) {
 	if got := n.RuntimeDriverName(); got != "docker" {
 		t.Fatalf("runtime = %q: a replay recreated a running instance", got)
 	}
-	if auto, _ := n.runtimeChoice.get(); !auto {
+	if auto, _ := n.runtimeCtl.choice.get(); !auto {
 		t.Fatal("the replayed auto did not hand the choice back to auto-detection")
 	}
 	n.engine.SetDesiredFull(ctx, nil)
 	waitIdle(t, n)
-	n.recheckRuntimeFallback(ctx)
+	n.runtimeWork().recheckRuntimeFallback(ctx)
 	if got := n.RuntimeDriverName(); got != "udocker" {
 		t.Fatalf("runtime = %q, want udocker once idle", got)
 	}
@@ -403,7 +403,7 @@ func TestTheFallbackWatchSwitchesBackOnItsOwnAndStops(t *testing.T) {
 	n.engine.SetDesiredFull(ctx, nil)
 	waitIdle(t, n)
 	done := make(chan struct{})
-	go func() { n.watchRuntimeFallback(ctx); close(done) }()
+	go func() { n.runtimeWork().watchRuntimeFallback(ctx); close(done) }()
 	deadline := time.Now().Add(10 * time.Second)
 	for n.RuntimeDriverName() != "docker" {
 		if time.Now().After(deadline) {
@@ -427,19 +427,19 @@ func TestTheRecheckLogsAFallbackOnlyWhenItChanges(t *testing.T) {
 	var logs bytes.Buffer
 	n := newNodeRuntime(slog.New(slog.NewTextHandler(&logs, nil)), fallbackDriver{recording.New(filepath.Join(t.TempDir(), "rec.jsonl"))},
 		filepath.Join(t.TempDir(), "models"), "", &gpu.SMIProber{}, nil, engine.WithNetworkInterfaceResolver(nil))
-	n.runtimeChoice.reset(true, runtimeFallback{from: "docker", reason: accelerator.RuntimeGPUBlockedPluginMissing})
+	n.runtimeCtl.choice.reset(true, runtimeFallback{from: "docker", reason: accelerator.RuntimeGPUBlockedPluginMissing})
 	ctx := context.Background()
 	n.engine.SetDesiredFull(ctx, nil)
 	waitIdle(t, n)
 	for range 3 {
-		n.recheckRuntimeFallback(ctx)
+		n.runtimeWork().recheckRuntimeFallback(ctx)
 	}
 	if got := strings.Count(logs.String(), "passed over"); got != 0 {
 		t.Fatalf("%d passed-over lines for an unchanged fallback:\n%s", got, logs.String())
 	}
 	host.installToolkit() // the daemon still has no NVIDIA runtime: unconfigured now
 	for range 3 {
-		n.recheckRuntimeFallback(ctx)
+		n.runtimeWork().recheckRuntimeFallback(ctx)
 	}
 	if got := strings.Count(logs.String(), "passed over"); got != 1 {
 		t.Fatalf("%d passed-over lines after the reason changed once, want 1:\n%s", got, logs.String())

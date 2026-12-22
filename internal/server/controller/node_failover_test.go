@@ -72,7 +72,7 @@ func newFailoverFixture(t *testing.T, name string, count int) *failoverFixture {
 	f.at = time.Now()
 	f.c.now = func() time.Time { return f.at }
 	f.c.Retries().Set(0, 3)
-	f.c.SetOfflineGrace(time.Minute)
+	f.c.Configure(WithOfflineGrace(time.Minute))
 	return f
 }
 

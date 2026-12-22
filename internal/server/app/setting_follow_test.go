@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/opsstats"
 	"gpuworks.ai/gpuworks/internal/server/replicated"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/tracecontext"
@@ -44,7 +45,7 @@ const followBound = 5 * time.Second
 
 // followMemberOps is one member's statistics over st, with its own data
 // directory, member-local stores and replicated settings.
-func followMemberOps(t *testing.T, st *store.Store) (*opsStats, *observability, *replicated.Group) {
+func followMemberOps(t *testing.T, st *store.Store) (*opsstats.Service, *observability, *replicated.Group) {
 	t.Helper()
 	dir := t.TempDir()
 	obs, err := openObservability(dir)
@@ -53,18 +54,22 @@ func followMemberOps(t *testing.T, st *store.Store) (*opsStats, *observability, 
 	}
 	t.Cleanup(obs.Close)
 	settings := replicated.NewGroup(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	ops, err := newOpsStats(settings, dir, 72*time.Hour, time.Time{}, st, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	repo := st.OpsStatsRepo()
+	ops, err := opsstats.New(opsstats.Config{
+		Settings:         settings,
+		DataDir:          dir,
+		MetricsRetention: 72 * time.Hour,
+		Member:           repo,
+		Term:             repo,
+		Tokens:           repo,
+		Obs:              obs,
+		Log:              slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = ops.stats.Close() })
+	t.Cleanup(func() { _ = ops.Stats().Close() })
 	return ops, obs, settings
-}
-
-func (o *opsStats) lastRetainAt() time.Time {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.last.retainAt
 }
 
 // A data retention saved through one member is the one every other member
@@ -86,17 +91,17 @@ func TestDataRetentionSavedThroughAnotherMemberIsFollowed(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	loopDone := make(chan struct{}, 2)
-	go func() { defer func() { loopDone <- struct{}{} }(); opsC.run(ctx) }()
+	go func() { defer func() { loopDone <- struct{}{} }(); opsC.Run(ctx) }()
 	go func() { defer func() { loopDone <- struct{}{} }(); settingsC.Follow(ctx) }()
 	t.Cleanup(func() { cancel(); <-loopDone; <-loopDone })
 	deadline := time.Now().Add(10 * time.Second)
-	for opsC.lastRetainAt().IsZero() {
+	for opsC.Passes().RetainAt.IsZero() {
 		if time.Now().After(deadline) {
 			t.Fatal("the first retention pass never ran")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	before := opsC.lastRetainAt()
+	before := opsC.Passes().RetainAt
 
 	edited := opsA.Retention()
 	edited.LogsHours, edited.RequestLogDays, edited.RequestLogMaxMB, edited.GPU = 48, 3, 1024, false
@@ -120,14 +125,14 @@ func TestDataRetentionSavedThroughAnotherMemberIsFollowed(t *testing.T) {
 	if age, size := obsB.UX().Limits(); age != 3*24*time.Hour || size != 1024<<20 {
 		t.Fatalf("member B's request store limits = %s, %d", age, size)
 	}
-	if len(opsB.kick) != 1 {
+	if !opsB.RetentionKickPending() {
 		t.Fatal("member B was not asked for a retention pass")
 	}
 
 	// Member C's loop follows it by itself and runs a pass by it.
-	for opsC.Retention() != edited || !opsC.lastRetainAt().After(before) {
+	for opsC.Retention() != edited || !opsC.Passes().RetainAt.After(before) {
 		if time.Since(saved) > followBound {
-			t.Fatalf("member C keeps %+v (last pass %v) %s after the save", opsC.Retention(), opsC.lastRetainAt(), time.Since(saved))
+			t.Fatalf("member C keeps %+v (last pass %v) %s after the save", opsC.Retention(), opsC.Passes().RetainAt, time.Since(saved))
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -143,7 +148,7 @@ func TestDataRetentionSavedThroughAnotherMemberIsFollowed(t *testing.T) {
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
 	}
-	opsB.followRetention()
+	opsB.FollowRetention()
 	if opsB.Retention() != edited {
 		t.Fatalf("a failed read changed member B's retention to %+v", opsB.Retention())
 	}
@@ -275,7 +280,7 @@ func TestAFollowThatReadBeforeASaveLeavesTheSaveInEffect(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = b.DB().Callback().Query().Remove("test:save-after-read") })
-	opsB.followRetention()
+	opsB.FollowRetention()
 	if !once.Load() || saveErr != nil {
 		t.Fatalf("the save between the read and the apply did not happen: %v", saveErr)
 	}
@@ -283,7 +288,7 @@ func TestAFollowThatReadBeforeASaveLeavesTheSaveInEffect(t *testing.T) {
 		t.Fatalf("member B keeps logs %d hours, want the save's %d", got.LogsHours, saved.LogsHours)
 	}
 	// Its next follow reads the save and keeps it.
-	opsB.followRetention()
+	opsB.FollowRetention()
 	if got := opsB.Retention(); got != saved {
 		t.Fatalf("member B keeps logs %d hours after the next follow", got.LogsHours)
 	}

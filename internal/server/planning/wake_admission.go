@@ -35,13 +35,13 @@ func WakeCanYield(heldBy string) bool { return sleep.CanYield(heldBy) }
 // sleep, one whose wake is in flight, one whose sleep failed and was rolled
 // back - so waking it takes nothing more, and counting its claim again would
 // refuse the wake against the instance's own memory.
-func NeedsRoomToWake(st *store.Store, in *store.Instance) bool {
+func NeedsRoomToWake(st DeploymentInstancesReader, in *store.Instance) bool {
 	return chargesResidue(st, in)
 }
 
 // claimsFor is the GPU memory the sleepers on a node take back when they
 // wake (wakeClaims of each).
-func claimsFor(st *store.Store, node *store.Node, insts []store.Instance) []sleep.Claim {
+func claimsFor(st GPUAllocationsReader, node *store.Node, insts []store.Instance) []sleep.Claim {
 	var claims []sleep.Claim
 	residue := newResidues(st)
 	for i := range insts {
@@ -69,7 +69,7 @@ type WakeRefusal struct {
 // The sleepers are one deployment's, so a refusal names only the deployments
 // of its tenant and counts those of other tenants (ADR 0099 decision 7):
 // cards are shared by every tenant, their names are not.
-func AdmitWake(st *store.Store, groups [][]store.Instance, partial bool) ([]store.Instance, []WakeRefusal, error) {
+func AdmitWake(st WakeAdmissionReader, groups [][]store.Instance, partial bool) ([]store.Instance, []WakeRefusal, error) {
 	tenant := wakingTenant(groups)
 	nodes := map[uint]*store.Node{}
 	states := map[uint][]sleep.GPUState{}
@@ -163,7 +163,7 @@ func wakingTenant(groups [][]store.Instance) store.TenantID {
 // claims, sleepers' residue, who is awake on each and who sleeps there. The
 // awake deployments of tenants other than tenant are kept by id, unnamed; an
 // instance row carries its tenant, so this reads nothing more.
-func wakeStates(st *store.Store, node *store.Node, tenant store.TenantID) []sleep.GPUState {
+func wakeStates(st GPUAllocationsReader, node *store.Node, tenant store.TenantID) []sleep.GPUState {
 	allocations := GPUAllocations(st, node)
 	var states []sleep.GPUState
 	for _, g := range node.OwnedGPUs() {
@@ -230,7 +230,7 @@ func nameSleepers(st deploymentReader, verdict *sleep.Verdict, tenant store.Tena
 
 // wakeClaims is the GPU memory a sleeper takes back when it wakes; none for
 // an instance that does not need room (NeedsRoomToWake).
-func wakeClaims(st *store.Store, node *store.Node, in *store.Instance, residue *residues) []sleep.Claim {
+func wakeClaims(st GPUAllocationsReader, node *store.Node, in *store.Instance, residue *residues) []sleep.Claim {
 	if !NeedsRoomToWake(st, in) {
 		return nil
 	}

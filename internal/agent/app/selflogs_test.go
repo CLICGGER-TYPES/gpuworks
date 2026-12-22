@@ -21,8 +21,8 @@ func TestRunSelfLogShipperShipsAgentSource(t *testing.T) {
 	n := newNodeRuntime(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, t.TempDir(), "none", metricsOnlyProber{}, nil)
 
 	inner := slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelInfo})
-	n.selfLog = selflog.NewCollector(inner, slog.LevelWarn, 64)
-	logger := slog.New(n.selfLog)
+	n.logs.selfLog = selflog.NewCollector(inner, slog.LevelWarn, 64)
+	logger := slog.New(n.logs.selfLog)
 
 	var mu sync.Mutex
 	shipped := map[string]proto.LogLine{}
@@ -43,7 +43,7 @@ func TestRunSelfLogShipperShipsAgentSource(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go n.runSelfLogShipper(ctx, 10*time.Millisecond)
+	go n.logWork().runSelfLogShipper(ctx, 10*time.Millisecond)
 
 	count := func() int {
 		mu.Lock()

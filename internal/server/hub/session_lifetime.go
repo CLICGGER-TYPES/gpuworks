@@ -13,7 +13,10 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
-var errSessionsStopped = errors.New("agent sessions are stopped")
+// ErrSessionsStopped is returned when the hub has stopped admitting session work.
+var ErrSessionsStopped = errors.New("agent sessions are stopped")
+
+var errSessionsStopped = ErrSessionsStopped
 
 // refuseSessionsStopped answers an agent connect that arrives once this hub
 // stopped taking sessions: the process or the business generation that
@@ -137,7 +140,9 @@ func (h *Hub) withSessionEpoch(ctx context.Context) (context.Context, func()) {
 func (h *Hub) StartSessions() {
 	h.sessionWork.start()
 	h.NoteObservationStart()
-	h.restoreImageTransferWatches()
+	if hooks := h.transferHooks.Load(); hooks != nil && hooks.OnStartSessions != nil {
+		hooks.OnStartSessions()
+	}
 }
 
 // NoteObservationStart records when this member began observing agent sessions

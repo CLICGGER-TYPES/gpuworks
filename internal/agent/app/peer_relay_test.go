@@ -79,7 +79,7 @@ func TestPeerRelayReceiverRestrictsTransfersAndPreservesProtocol(t *testing.T) {
 	}
 	defer receiver.Stop()
 	active := &activeModelSync{transferID: "owned", receiver: receiver}
-	n.modelSyncs = map[string]*activeModelSync{"key": active}
+	n.modelWork().modelSyncs = map[string]*activeModelSync{"key": active}
 	for _, kind := range []string{"image", "other"} {
 		if c, err := n.PeerRelayReceiver(context.Background(), kind, "owned"); err == nil {
 			c.Close()
@@ -127,7 +127,7 @@ func TestRelayDoesNotTurnAuthenticationFailureIntoRetry(t *testing.T) {
 	}
 	defer receiver.Stop()
 	p, _ := json.Marshal(proto.ModelSyncSendParams{SourcePath: "unused", Token: "wrong", Fingerprint: receiver.Fingerprint, Endpoints: receiver.Endpoints, AllowRelay: true})
-	if value, err := n.rpcModelSyncSend(context.Background(), p); err == nil {
+	if value, err := n.modelWork().rpcModelSyncSend(context.Background(), p); err == nil {
 		t.Fatalf("authentication failure returned retry result: %+v", value)
 	}
 }
@@ -158,7 +158,7 @@ func TestPeerRelaySourceUsesExistingModelAndImageArchives(t *testing.T) {
 			}
 			defer receiver.Stop()
 			if kind == "model" {
-				n.modelSyncs = map[string]*activeModelSync{"key": {transferID: "owned", receiver: receiver}}
+				n.modelWork().modelSyncs = map[string]*activeModelSync{"key": {transferID: "owned", receiver: receiver}}
 			} else {
 				n.imageWork().syncs = map[string]*activeImageSync{"image": {transferID: "owned", receiver: receiver}}
 			}
@@ -230,7 +230,7 @@ func TestPeerRelaySourceRequiresExplicitAuthorizationAndClosesRaw(t *testing.T) 
 func TestPeerRelayReleaseAcknowledgementWaitsForOwnedAttachment(t *testing.T) {
 	n := NewNodeRuntime(slog.New(slog.NewTextHandler(io.Discard, nil)), recording.New(t.TempDir()+"/runtime.json"), t.TempDir())
 	done := make(chan struct{})
-	n.modelSyncs = map[string]*activeModelSync{"key": {transferID: "owned", relayDone: done}}
+	n.modelWork().modelSyncs = map[string]*activeModelSync{"key": {transferID: "owned", relayDone: done}}
 	params, _ := json.Marshal(proto.PeerRelayWaitClosedParams{Kind: "model", TransferID: "owned"})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

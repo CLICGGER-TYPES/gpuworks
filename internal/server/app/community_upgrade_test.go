@@ -148,7 +148,7 @@ func TestCommunityImportExplicitUpgrade(t *testing.T) {
 		t.Fatal("unexpected revision or publisher")
 	}
 	r.counts(t, 1, 2, 2)
-	pruneCatalogPackages(r.db, r.files, slog.Default())
+	r.files.PruneUnreferenced(t.Context(), r.db, slog.Default())
 	origin, err := r.db.InTenant(1).DeploymentOrigin(1, 88)
 	requireImport(t, err)
 	after, err := r.files.ReadAsset(prior.PackageDigest, initial.ModelKey, "assets/sampling.json")

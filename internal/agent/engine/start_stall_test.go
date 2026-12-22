@@ -531,7 +531,7 @@ func TestAStartIsNotWatchedWhereItsSignalsCannotBeObserved(t *testing.T) {
 			}
 			if s.peer {
 				e.mu.Lock()
-				e.inFlight["a-peer"] = true
+				e.instanceLocked("a-peer").inFlight = true
 				e.mu.Unlock()
 			}
 			if e.probeAndReportStartup(t.Context(), spec, name, !s.adopted, true) {

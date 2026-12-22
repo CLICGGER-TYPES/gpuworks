@@ -121,7 +121,7 @@ func adoptRunning(t *testing.T, spec proto.InstanceDesiredState) (*Engine, *live
 func inFlight(e *Engine, uuid string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.inFlight[uuid]
+	return e.inFlightLocked(uuid)
 }
 
 func noReport(t *testing.T, log *statusLog, states ...string) {

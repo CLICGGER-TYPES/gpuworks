@@ -9,24 +9,25 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/slurmcluster/slurmmodel"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // countingStore is the real store, counting the writes of entries' lists.
 type countingStore struct {
-	*store.Store
+	*store.SlurmClusterRepo
 	writes, counts atomic.Int64
 }
 
-func (c *countingStore) ReplaceSlurmGPUNodes(cluster uint, nodes []store.SlurmGPUNode) (store.SlurmListChange, error) {
+func (c *countingStore) ReplaceSlurmGPUNodes(cluster uint, nodes []slurmmodel.GPUNode) (slurmmodel.ListChange, error) {
 	c.writes.Add(1)
-	return c.Store.ReplaceSlurmGPUNodes(cluster, nodes)
+	return c.SlurmClusterRepo.ReplaceSlurmGPUNodes(cluster, nodes)
 }
 
 func (c *countingStore) SlurmListRowCount(cluster uint) (int, error) {
 	c.counts.Add(1)
-	return c.Store.SlurmListRowCount(cluster)
+	return c.SlurmClusterRepo.SlurmListRowCount(cluster)
 }
 
 func cpuTime() time.Duration {
@@ -59,7 +60,7 @@ func TestIngestScaleThousandAgentsOfABusyCluster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs := &countingStore{Store: st}
+	cs := &countingStore{SlurmClusterRepo: st.SlurmClusterRepo()}
 	m, now := atClock(t)
 
 	const agents, minutes = 1000, 30

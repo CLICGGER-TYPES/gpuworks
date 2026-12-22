@@ -1,11 +1,7 @@
 package store
 
 import (
-	"encoding/json"
-
 	"gpuworks.ai/gpuworks/internal/accelerator"
-
-	"gpuworks.ai/gpuworks/pkg/topoparse"
 )
 
 // OnlineGPUGroup is the cards of one model on one online node. A fleet-wide
@@ -102,16 +98,17 @@ func (s *Store) OnlineGPUGroups() ([]OnlineGPUGroup, error) {
 	return out, nil
 }
 
-// NodeCardLayout is one node's interconnect and which card model sits at each
-// index - what it takes to say how many cards of a model share a fast link.
+// NodeCardLayout is one node's stored interconnect JSON and which card model
+// sits at each index - what it takes to say how many cards of a model share a
+// fast link.
 type NodeCardLayout struct {
-	Topology *topoparse.Topology
+	TopoJSON string
 	// Names maps a card index to its (normalized) model name.
 	Names map[int]string
 }
 
 // NodeCardLayouts reads the layouts of a bounded set of nodes in two queries.
-// A node without a parseable topology still gets its card names.
+// A node without a stored topology still gets its card names.
 func (s *Store) NodeCardLayouts(nodeIDs []uint) (map[uint]NodeCardLayout, error) {
 	out := make(map[uint]NodeCardLayout, len(nodeIDs))
 	if len(nodeIDs) == 0 {
@@ -122,14 +119,7 @@ func (s *Store) NodeCardLayouts(nodeIDs []uint) (map[uint]NodeCardLayout, error)
 		return nil, err
 	}
 	for _, n := range nodes {
-		layout := NodeCardLayout{Names: map[int]string{}}
-		if n.TopoJSON != "" {
-			var t topoparse.Topology
-			if json.Unmarshal([]byte(n.TopoJSON), &t) == nil {
-				layout.Topology = &t
-			}
-		}
-		out[n.ID] = layout
+		out[n.ID] = NodeCardLayout{TopoJSON: n.TopoJSON, Names: map[int]string{}}
 	}
 	var gpus []GPU
 	if err := s.reader().Select("node_id", "index", "name").Where("node_id IN ?", nodeIDs).Find(&gpus).Error; err != nil {

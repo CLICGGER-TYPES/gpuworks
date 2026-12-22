@@ -48,13 +48,13 @@ func (e *Engine) InstanceCards() map[string][]string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := map[string][]string{}
-	for uuid, s := range e.desired {
-		if s.DesiredState == "running" && len(s.GPUIdents) > 0 {
-			out[uuid] = append(out[uuid], s.GPUIdents...)
+	for uuid, r := range e.instances {
+		if r.hasDesired && r.desired.DesiredState == "running" && len(r.desired.GPUIdents) > 0 {
+			out[uuid] = append(out[uuid], r.desired.GPUIdents...)
 		}
-	}
-	for uuid, s := range e.cleanupRequired {
-		out[uuid] = append(out[uuid], s.GPUIdents...)
+		if r.hasCleanup {
+			out[uuid] = append(out[uuid], r.cleanup.GPUIdents...)
+		}
 	}
 	return out
 }
@@ -102,9 +102,9 @@ func (e *Engine) leaseCards(ctx context.Context, spec *proto.InstanceDesiredStat
 	// The desired entry is rebound too, so the cards are counted as this
 	// agent's (HeldCards) before the server's copy catches up; a newer spec
 	// that already names other cards is left to its own start.
-	if current, ok := e.desired[spec.UUID]; ok && slices.Equal(current.GPUIdents, placed) {
+	if current, ok := e.desiredLocked(spec.UUID); ok && slices.Equal(current.GPUIdents, placed) {
 		current.GPUIdents, current.GPUIndexes = held, indexes
-		e.desired[spec.UUID] = current
+		e.setDesiredLocked(current)
 	}
 	e.mu.Unlock()
 	e.report(proto.InstanceStatus{
@@ -170,7 +170,7 @@ func sameCards(a, b []string) bool {
 // places it again.
 func (e *Engine) LeaseLost(ctx context.Context, uuid, message string) {
 	e.mu.Lock()
-	spec, ok := e.desired[uuid]
+	spec, ok := e.desiredLocked(uuid)
 	epoch := e.runtimeEpoch[uuid]
 	e.mu.Unlock()
 	if !ok || spec.DesiredState != "running" {

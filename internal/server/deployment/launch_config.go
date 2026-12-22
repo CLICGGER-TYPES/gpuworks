@@ -291,7 +291,7 @@ func (s *Service) requestEngineVersion(engine string, req *dto.DeployRequest, se
 	target := deploymentImageTarget(engine, targetVendor, node)
 	target.Override = req.Image
 	target.TrustedOverride = templateOwnsImage(selection, req.Image)
-	return s.imageEngineVersion(engine, imagecatalog.Resolve(s.d.Store, target).Image)
+	return s.imageEngineVersion(engine, imagecatalog.Resolve(s.d.Store.ImageCatalogRepo(), target).Image)
 }
 
 // DeployTargetCards are the accelerators a request's card-dependent defaults

@@ -93,7 +93,7 @@ function serverYAML(modelID: string) {
         runtime_weight_bytes: 12884901888
         gpus:
           vendor: nvidia
-        pd_mode: vllm-nixl
+        pd_mode: vllm-nixl-ucx
 `;
 }
 
@@ -1006,7 +1006,7 @@ test("editor shows the server's YAML and saves it unchanged, so nothing the UI c
   await waitFor(() => assert.equal(uploads.length, 1));
   assert.deepEqual(uploads[0], { name: "custom.yaml", type: "application/yaml", text: document, overwrite: true });
   assert.match(uploads[0].text, /runtime_weight_bytes: 12884901888/);
-  assert.match(uploads[0].text, /pd_mode: vllm-nixl/);
+  assert.match(uploads[0].text, /pd_mode: vllm-nixl-ucx/);
   assert.match(uploads[0].text, /kv_bytes_per_token:/);
 });
 

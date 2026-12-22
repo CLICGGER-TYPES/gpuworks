@@ -17,18 +17,20 @@ func TestFlatCatalogPDModeSpec(t *testing.T) {
 	if err := ValidateFlatCatalog(&catalog); err != nil {
 		t.Fatal(err)
 	}
-	if catalog.Models[0].Specs[1].PDMode != "vllm-nixl" {
+	if catalog.Models[0].Specs[1].PDMode != "vllm-nixl-ucx" {
 		t.Fatalf("pd_mode = %q", catalog.Models[0].Specs[1].PDMode)
 	}
 	rows, err := ToFlatStoreModels(catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rows[0].Specs[0].PDMode != "" || rows[0].Specs[1].PDMode != "vllm-nixl" {
+	if rows[0].Specs[0].PDMode != "" || rows[0].Specs[1].PDMode != "vllm-nixl-ucx" {
 		t.Fatalf("rows = %q %q", rows[0].Specs[0].PDMode, rows[0].Specs[1].PDMode)
 	}
+	// A row written before the rename still exports the canonical ID.
+	rows[0].Specs[1].PDMode = "vllm-nixl"
 	restored, err := FromFlatStoreModel(rows[0])
-	if err != nil || restored.Specs[1].PDMode != "vllm-nixl" {
+	if err != nil || restored.Specs[1].PDMode != "vllm-nixl-ucx" {
 		t.Fatalf("restored = %+v %v", restored.Specs, err)
 	}
 
@@ -61,10 +63,10 @@ func TestFlatCatalogYAMLReadsPDMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if catalog.Models[0].Specs[0].PDMode != "vllm-nixl" {
+	if catalog.Models[0].Specs[0].PDMode != "vllm-nixl-ucx" {
 		t.Fatalf("spec = %+v", catalog.Models[0].Specs[0])
 	}
-	if schema := string(mustJSONSchema(t)); !strings.Contains(schema, `"pd_mode"`) || !strings.Contains(schema, `"vllm-nixl"`) {
+	if schema := string(mustJSONSchema(t)); !strings.Contains(schema, `"pd_mode"`) || !strings.Contains(schema, `"vllm-nixl"`) || !strings.Contains(schema, `"vllm-nixl-ucx"`) {
 		t.Fatal("editor schema does not describe pd_mode")
 	}
 }

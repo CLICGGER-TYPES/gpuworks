@@ -114,7 +114,7 @@ func waitBenchIdle(t *testing.T, e *benchEngine) {
 func TestReplayedRunThatEndedResendsItsTerminalStatusInsteadOfRunningAgain(t *testing.T) {
 	target, completions := countedTarget(t)
 	n := &NodeRuntime{log: slog.Default()}
-	n.bench = newBenchEngine(n.reportBenchmark, n.log)
+	n.bench = newBenchEngine(n.link.reportBenchmark, n.log)
 	spec := endedTestSpec(t, 51, target.URL)
 	replay := proto.DesiredState{Benchmarks: []proto.BenchmarkSpec{spec}}
 

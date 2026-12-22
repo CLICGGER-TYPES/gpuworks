@@ -40,7 +40,7 @@ test("the automatic PD preview is the server's pick, titled as a preview; the fo
     ...baseAnswer,
     auto_placed: true,
     pd: {
-      mode: "vllm-nixl", fallback: "decode", kv_load_failure: "fail",
+      mode: "vllm-nixl-ucx", fallback: "decode", kv_load_failure: "fail",
       roles: [
         { role: "decode", tp: 1, units: [{ node_uuid: "node-2", node_name: "GPU Node 2", address: "10.0.0.2", fits: true, gpus: [0], argv: [], command: ["vllm"] }] },
         { role: "prefill", tp: 1, units: [{ node_uuid: "node-1", node_name: "GPU Node 1", address: "10.0.0.1", fits: true, gpus: [1], argv: [], command: ["vllm"] }] },

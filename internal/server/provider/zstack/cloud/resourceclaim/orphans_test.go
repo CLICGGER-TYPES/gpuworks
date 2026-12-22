@@ -113,7 +113,7 @@ func newOrphanFixture(t *testing.T) *orphanFixture {
 		t.Fatal(err)
 	}
 	f := &orphanFixture{st: st, cloud: cloud, driver: driver, host: *host, node: node, now: time.Date(2026, 11, 30, 6, 0, 0, 0, time.UTC)}
-	f.service = New(st, provider.NewService(st, box))
+	f.service = New(testNodeStore{st: st}, cloud, provider.NewService(st, box))
 	f.service.now = func() time.Time { return f.now }
 	return f
 }

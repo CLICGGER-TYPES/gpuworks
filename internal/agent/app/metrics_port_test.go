@@ -22,7 +22,7 @@ func TestRunningInstancesForwardsTheMetricsPort(t *testing.T) {
 		{UUID: "api-port", DesiredState: "running", APIPort: 8002},
 	})
 	ports := map[string][2]int{}
-	for _, in := range n.runningInstances() {
+	for _, in := range runningInstances(n.engine) {
 		ports[in.UUID] = [2]int{in.APIPort, in.MetricsPort}
 	}
 	if ports["own-port"] != [2]int{8000, 8001} || ports["api-port"] != [2]int{8002, 0} || len(ports) != 2 {

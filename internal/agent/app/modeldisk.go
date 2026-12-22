@@ -23,8 +23,9 @@ var errInsufficientDisk = errors.New("insufficient disk space")
 // checkDownloadSpace is checkModelDownloadSpace for a path on a storage, which
 // may be a hung network mount: the check runs under the storage's guard and a
 // share that does not answer is reported as such instead of stalling the task.
-func (n *NodeRuntime) checkDownloadSpace(storageID uint, target string, expectedBytes int64) error {
-	err := n.storageDo(storageID, "space/"+target, n.storageTimeouts().space, func() error {
+func (m *nodeModels) checkDownloadSpace(storageID uint, target string, expectedBytes int64) error {
+	s := m.deps.storage()
+	err := s.do(storageID, "space/"+target, s.limits().space, func() error {
 		return checkModelDownloadSpace(target, expectedBytes)
 	})
 	if errors.Is(err, storagemount.ErrUnresponsive) {

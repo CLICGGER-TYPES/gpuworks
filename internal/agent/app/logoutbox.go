@@ -28,29 +28,27 @@ const (
 	logRetryInterval = 2 * time.Second
 )
 
-func (n *NodeRuntime) logOutbox() *logOutbox {
-	n.logOutOnce.Do(func() {
-		if n.logOut == nil {
-			n.logOut = newLogOutbox(logOutboxMaxBytes)
+func (l *nodeLogs) outbox() *logOutbox {
+	l.outOnce.Do(func() {
+		if l.out == nil {
+			l.out = newLogOutbox(logOutboxMaxBytes)
 		}
 	})
-	return n.logOut
+	return l.out
 }
 
 // flushLogs sends held log batches on the bound connection, if any.
-func (n *NodeRuntime) flushLogs() {
-	n.sendMu.Lock()
-	send := n.send
-	n.sendMu.Unlock()
+func (l *nodeLogs) flushLogs() {
+	send := l.deps.sender()
 	if send == nil {
 		return
 	}
-	n.logOutbox().flush(send, n.log)
+	l.outbox().flush(send, l.deps.log())
 }
 
 // retryLogs resends held log batches while the node stays connected but its
 // sends fail, until ctx ends.
-func (n *NodeRuntime) retryLogs(ctx context.Context, every time.Duration) {
+func (l *nodeLogs) retryLogs(ctx context.Context, every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
@@ -58,8 +56,8 @@ func (n *NodeRuntime) retryLogs(ctx context.Context, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if n.logOutbox().hasWork() {
-				n.flushLogs()
+			if l.outbox().hasWork() {
+				l.flushLogs()
 			}
 		}
 	}

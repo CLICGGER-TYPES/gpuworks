@@ -20,7 +20,7 @@ import (
 // deployment the platform places gets the nodes of its new replicas picked
 // as at creation (ChooseReplicaNodes, ChoosePDUnits).
 type Scaling struct {
-	Store *store.Store
+	Store ScalingStore
 	// Resolve resolves the networks of nodes (network.Service.Resolve).
 	Resolve func([]store.Node) (netplan.Resolution, error)
 	// Online says a node's agent is connected; nil reads the node's stored

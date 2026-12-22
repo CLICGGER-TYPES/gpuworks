@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -81,5 +82,21 @@ func TestSuggestUnitGroups(t *testing.T) {
 		if group.Network.ID == 7 {
 			t.Fatalf("ib offered with n-1's cards claimed: %+v", group)
 		}
+	}
+}
+
+func TestSuggestUnitGroupsExcludesUnsupportedMooncakeRuntime(t *testing.T) {
+	n := suggestNode(1, "nvidia", "8.0", 2)
+	f := UnitSuggestFacts{Nodes: []store.Node{n}, Ranks: 1, PerRank: 1, RuntimeFeature: accelerator.RuntimeFeatureMooncakeRDMA,
+		Facts: NodeFacts{Networks: netplan.Resolution{{NodeID: 1, Role: netplan.RoleCompute, Network: netplan.Network{ID: 7, Type: netplan.TypeHostRDMA}, IP: "10.0.0.1", HCAs: []string{"mlx5_0:1"}}}}}
+	for _, driver := range []string{accelerator.RuntimeKube, accelerator.RuntimeUdocker} {
+		f.Nodes[0].RuntimeDriver = driver
+		if groups, counts := SuggestUnitGroups(f); len(groups) != 0 || counts.Unmet != 1 {
+			t.Fatalf("unsupported runtime admitted: %v %v", groups, counts)
+		}
+	}
+	f.Nodes[0].RuntimeDriver = accelerator.RuntimeDocker
+	if groups, counts := SuggestUnitGroups(f); len(groups) != 1 {
+		t.Fatalf("Docker candidate rejected: %v", counts)
 	}
 }

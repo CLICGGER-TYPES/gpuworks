@@ -422,6 +422,8 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 		launch.APIPortUnstated = true
 		warnings = append(warnings, messages.NewWarning(messages.WarningManualCommandPortUnstated, ManualCommandPortFix()))
 	}
+	launch.EngineAPIKey = EngineAPIKey(input.Engine.Name(), launch)
+	warnings = append(warnings, EngineAPIKeyWarnings(input.Engine.Name(), launch)...)
 	if err := resolveStartupBudget(input, &launch); err != nil {
 		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
 	}

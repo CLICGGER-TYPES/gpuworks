@@ -50,7 +50,7 @@ type NeverFits struct {
 // request can change, while the template's own node names what keeps it out
 // (its memory, say, with the figures). A node the template does not take
 // explains the pool only when no node does, wherever it comes in the list.
-func EverFits(ctx context.Context, st *store.Store, networks Networks, nodes []*store.Node, facts NodeFacts, reqs nodelabel.Requirements, build func(*store.Node) (LaunchRequest, deploy.CatalogSelection, error)) ([]messages.Warning, *NeverFits, error) {
+func EverFits(ctx context.Context, st LaunchPlanReader, networks Networks, nodes []*store.Node, facts NodeFacts, reqs nodelabel.Requirements, build func(*store.Node) (LaunchRequest, deploy.CatalogSelection, error)) ([]messages.Warning, *NeverFits, error) {
 	shapes := map[string]bool{}
 	out := &NeverFits{}
 	var unresolved error

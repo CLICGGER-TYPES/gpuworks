@@ -379,6 +379,10 @@ func (p *KunlunProber) Metrics(ctx context.Context) ([]Metric, error) {
 			}
 			m.Values[reading.key] = value * reading.scale
 		}
+		if c.suspectIdleLoad() {
+			delete(m.Values, "gpuworks_gpu_utilization")
+			delete(m.Values, "gpuworks_gpu_power_watts")
+		}
 		out = append(out, m)
 	}
 	return out, nil

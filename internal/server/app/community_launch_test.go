@@ -18,8 +18,9 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/controller"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
-	"gpuworks.ai/gpuworks/internal/server/hub"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/network"
+	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -219,7 +220,7 @@ func TestCommunityLaunchRollbackAndPackage(t *testing.T) {
 // The controller schedules and persists its real desired state. There is no
 // engine or running instance behind this node, and it reports no health.
 type launchNode struct {
-	*hub.Hub
+	controller.HubPusher
 	updates chan proto.InstanceDesiredState
 }
 
@@ -241,7 +242,10 @@ func (n *launchNode) PushToNode(uuid string, update proto.StateUpdate) error {
 func runLaunchController(t *testing.T, r *importRig) *launchNode {
 	t.Helper()
 	log := slog.New(slog.DiscardHandler)
-	n := &launchNode{Hub: hub.New(r.db, log), updates: make(chan proto.InstanceDesiredState, 8)}
+	networks := network.New(r.db, network.StoreCatalog{Store: r.db})
+	h, transfers, err := newPolicyHub(r.db, log, serverconfig.PeerRelay{}, networks, func() []string { return nil })
+	requireImport(t, err)
+	n := &launchNode{HubPusher: transfers.ControllerHub(h), updates: make(chan proto.InstanceDesiredState, 8)}
 	ctrl := controller.New(r.db, n, log)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})

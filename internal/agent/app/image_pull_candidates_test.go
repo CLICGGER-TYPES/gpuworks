@@ -64,7 +64,7 @@ func (d *candidateDriver) TagImage(_ context.Context, source, canonical string) 
 func pullRun(t *testing.T, n *NodeRuntime, raw string) []proto.ImageNodeStatus {
 	t.Helper()
 	statuses := make(chan proto.ImageNodeStatus, 256)
-	n.send = func(kind string, data any) error {
+	n.link.send = func(kind string, data any) error {
 		if kind == proto.TStatusImageNode {
 			statuses <- data.(proto.ImageNodeStatus)
 		}
@@ -188,7 +188,7 @@ func (h hostsTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 func TestRPCImagePullRanksMarkedCandidatesAndReportsTheOrder(t *testing.T) {
 	d := newCandidateDriver()
 	n := NewNodeRuntime(slog.Default(), d, t.TempDir())
-	n.puller = imagepull.New(imagepull.Config{Log: slog.Default(), Prober: registryprobe.New(
+	n.shared.puller = imagepull.New(imagepull.Config{Log: slog.Default(), Prober: registryprobe.New(
 		registryprobe.WithTimeout(time.Second),
 		registryprobe.WithTransport(func(registryprobe.Route) http.RoundTripper { return hostsTransport{"b.example": true} }),
 	)})
@@ -240,13 +240,13 @@ func TestRegistryLoginsFromStateSyncReachPullsAndAreReplacedEachSync(t *testing.
 
 func TestRegistryLoginsNeverPrint(t *testing.T) {
 	n := NewNodeRuntime(slog.Default(), newCandidateDriver(), t.TempDir())
-	n.setRegistryAuth([]proto.SourceAuth{{Host: "a.example", Username: "robot", Secret: "s3cret-token"}})
+	n.shared.setRegistryAuth([]proto.SourceAuth{{Host: "a.example", Username: "robot", Secret: "s3cret-token"}})
 	var buf strings.Builder
 	logger := slog.New(slog.NewTextHandler(&buf, nil))
-	logger.Info("state", "auth", n.registryAuth)
+	logger.Info("state", "auth", n.shared.registryAuth)
 	for _, rendered := range []string{
-		fmt.Sprintf("%v", n.registryAuth), fmt.Sprintf("%+v", n.registryAuth), fmt.Sprintf("%#v", n.registryAuth),
-		fmt.Sprint(n.registryAuth), buf.String(),
+		fmt.Sprintf("%v", n.shared.registryAuth), fmt.Sprintf("%+v", n.shared.registryAuth), fmt.Sprintf("%#v", n.shared.registryAuth),
+		fmt.Sprint(n.shared.registryAuth), buf.String(),
 	} {
 		if strings.Contains(rendered, "s3cret-token") {
 			t.Fatalf("secret printed: %s", rendered)
@@ -256,12 +256,12 @@ func TestRegistryLoginsNeverPrint(t *testing.T) {
 		}
 	}
 	// The pull itself still gets the real values, as a copy.
-	got := n.currentRegistryAuth()
+	got := n.shared.currentRegistryAuth()
 	if len(got) != 1 || got[0].Secret != "s3cret-token" {
 		t.Fatalf("currentRegistryAuth = %+v", got)
 	}
 	got[0].Secret = "mutated"
-	if n.currentRegistryAuth()[0].Secret != "s3cret-token" {
+	if n.shared.currentRegistryAuth()[0].Secret != "s3cret-token" {
 		t.Fatal("callers can mutate the stored logins")
 	}
 }
@@ -269,7 +269,7 @@ func TestRegistryLoginsNeverPrint(t *testing.T) {
 func TestRPCImagePullCandidatesUseTheNodeProxyForNonDockerRuntimes(t *testing.T) {
 	d := newCandidateDriver()
 	n := NewNodeRuntime(slog.Default(), d, t.TempDir())
-	n.setNetwork(proto.NetworkConfig{HTTPSProxy: "http://node.proxy:3128"})
+	n.shared.setNetwork(proto.NetworkConfig{HTTPSProxy: "http://node.proxy:3128"})
 	pullRun(t, n, pullCandidatesParams)
 	if d.proxies["a.example/org/repo:v1"] != "http://node.proxy:3128" {
 		t.Fatalf("pull proxy = %q", d.proxies["a.example/org/repo:v1"])

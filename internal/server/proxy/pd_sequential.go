@@ -102,7 +102,7 @@ type prefillOutcome struct {
 // stage's span as the trace parent; the verifier's own probes (no stage)
 // carry none.
 func (p *Proxy) callPrefill(ctx context.Context, c candidate, path string, body []byte, stage *pdStage) (*http.Response, error) {
-	ctx = context.WithValue(ctx, targetKey, target{nodeUUID: c.nodeUUID, port: c.port, modelName: c.modelName, instanceUUID: c.instanceUUID})
+	ctx = context.WithValue(ctx, targetKey, target{nodeUUID: c.nodeUUID, port: c.port, modelName: c.modelName, instanceUUID: c.instanceUUID, engineKey: c.engineKey})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d%s", c.port, path), bytes.NewReader(body))
 	if err != nil {
 		return nil, err

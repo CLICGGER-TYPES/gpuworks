@@ -18,12 +18,12 @@ func (e *Engine) UpdateObservations(updates []proto.ObservationUpdate) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, update := range updates {
-		spec, held := e.desired[update.UUID]
+		spec, held := e.desiredLocked(update.UUID)
 		if !held {
 			continue
 		}
 		spec.Observation = update.Observation
 		spec.MetricPath, spec.MetricPrefix, spec.MetricMap = update.MetricPath, update.MetricPrefix, update.MetricMap
-		e.desired[update.UUID] = spec
+		e.setDesiredLocked(spec)
 	}
 }

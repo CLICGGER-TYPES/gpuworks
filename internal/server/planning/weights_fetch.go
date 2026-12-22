@@ -49,7 +49,7 @@ func WeightsFetchCandidatesFor(rules []sourceurl.Rule, node *store.Node, source,
 
 // ModelWeightsFetch is WeightsFetchCandidatesFor for a registered model,
 // reading the node's rules: whether, and from where, node may download it.
-func ModelWeightsFetch(st *store.Store, resolve NodeResolver, node *store.Node, model *store.Model) ([]proto.ModelFetchCandidate, error) {
+func ModelWeightsFetch(st PullSettingsReader, resolve NodeResolver, node *store.Node, model *store.Model) ([]proto.ModelFetchCandidate, error) {
 	rules, err := RulesFor(st, resolve, node)
 	if err != nil {
 		return nil, err
@@ -65,7 +65,7 @@ func ModelWeightsFetch(st *store.Store, resolve NodeResolver, node *store.Node, 
 // An HTTP directory is read where it is. Rules that forbid every address are
 // an ErrorModelMetadataForbidden product error wrapping
 // sourceurl.ErrNoAllowedSource.
-func ServerFetchCandidates(st *store.Store, source, sourceURL string) ([]string, error) {
+func ServerFetchCandidates(st PullSourceRulesReader, source, sourceURL string) ([]string, error) {
 	base := modelrepo.BaseURL(source, sourceURL)
 	if base == "" {
 		return nil, fmt.Errorf("source %q has no address to read", source)
@@ -122,8 +122,8 @@ func DraftSiteBases(match string, endpoints []string, allowUpstream bool) ([]str
 
 // ModelLogins are the stored logins as the management node's model reads
 // apply them (modelrepo.AuthorizationFor); none when they cannot be read.
-func ModelLogins(st *store.Store) []modelrepo.Login {
-	if st == nil {
+func ModelLogins(st SourceAuthReader) []modelrepo.Login {
+	if isNilReader(st) {
 		return nil
 	}
 	auths, err := st.SourceAuths()
@@ -179,7 +179,7 @@ func PlanModelFileTasks(rules []sourceurl.Rule, node *store.Node, tasks []proto.
 
 // PlanModelFileTask is PlanModelFetch for one task pushed on its own, reading
 // the node's rules.
-func PlanModelFileTask(st *store.Store, resolve NodeResolver, node *store.Node, task *proto.ModelFileTask, model string) error {
+func PlanModelFileTask(st PullSettingsReader, resolve NodeResolver, node *store.Node, task *proto.ModelFileTask, model string) error {
 	if task.Acquisition != proto.ModelAcquireDownload || (task.DesiredState != "" && task.DesiredState != "present") {
 		return nil
 	}

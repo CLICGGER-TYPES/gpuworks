@@ -303,7 +303,7 @@ Finish reasons are normalized to the chat convention: `max_tokens`, or a status 
 
 PD disaggregation assigns input prompt computation and subsequent generation to different instances. When vLLM sequential handoff succeeds, the prefill instance computes the prompt, then passes the computed result (KV) to the decode instance to continue content generation. Decode counts all received KV as cache hits, so its reported `cached_tokens` equals the full prompt length and cannot indicate how much cache was actually reused during prefill.
 
-**Sequential handoff modes `vllm-nixl`, `vllm-ascend-mooncake`, and `vllm-mooncake` use the cache hit count reported by the prefill instance.** For example, if the input contains 1,036 tokens and prefill actually hits the cache for 512 tokens, the gateway returns `cached_tokens` of 512 even if decode reports 1,036 hits. This means 512 input tokens directly reuse cached prefill results.
+**Sequential handoff modes `vllm-nixl-ucx`, `vllm-ascend-mooncake-hccl`, and `vllm-mooncake` use the cache hit count reported by the prefill instance.** For example, if the input contains 1,036 tokens and prefill actually hits the cache for 512 tokens, the gateway returns `cached_tokens` of 512 even if decode reports 1,036 hits. This means 512 input tokens directly reuse cached prefill results.
 
 | Situation | Returned `cached_tokens` |
 |---|---|
@@ -429,7 +429,7 @@ Streaming SSE and binary responses (such as WAV) are forwarded with their origin
 
 <!-- translation-source-sha256: b1aad95e9d7e77247af93d91aabebaafbbdcd7f28bfb207c6b8fec973a997271 ### Usage for Messages and Responses -->
 
-<!-- translation-source-sha256: 1e99cb203865e1dc47e85e652d668709bf98e039c55d60b02f03d99d54a77696 ### Source of Cache Hit Counts in PD Disaggregation Deployments -->
+<!-- translation-source-sha256: c32d8b72f44d5efda73d8c37db45b985c2f919e45c42dbabed62e22c655832e8 ### Source of Cache Hit Counts in PD Disaggregation Deployments -->
 
 <!-- translation-source-sha256: 72eef4eab7f09dcb2d5c4994589806173645b25f0dac5a13e43affeea6d5e5fa ## Errors -->
 

@@ -18,8 +18,8 @@ import (
 func TestStorageInUseCountsEverythingThatReadsOrWritesTheStorage(t *testing.T) {
 	root, other := filepath.Join(t.TempDir(), "nfs"), filepath.Join(t.TempDir(), "other")
 	fresh := func() *NodeRuntime {
-		n := &NodeRuntime{downloading: map[string]*modelDownload{}, modelSyncs: map[string]*activeModelSync{}}
-		n.storage = &storageRuntime{users: storageUsers(n)}
+		n := &NodeRuntime{}
+		n.storage = &storageRuntime{users: storageUsers(func() *engine.Engine { return n.engine }, n.modelWork)}
 		return n
 	}
 	check := func(t *testing.T, n *NodeRuntime, want bool) {
@@ -37,14 +37,14 @@ func TestStorageInUseCountsEverythingThatReadsOrWritesTheStorage(t *testing.T) {
 	t.Run("nothing", func(t *testing.T) { check(t, fresh(), false) })
 	t.Run("download or copy in flight", func(t *testing.T) {
 		n := fresh()
-		n.downloading["k"] = &modelDownload{target: filepath.Join(root, "org", "model"), copy: true}
+		n.modelWork().downloading["k"] = &modelDownload{target: filepath.Join(root, "org", "model"), copy: true}
 		check(t, n, true)
-		delete(n.downloading, "k")
+		delete(n.modelWork().downloading, "k")
 		check(t, n, false)
 	})
 	t.Run("peer transfer receiving", func(t *testing.T) {
 		n := fresh()
-		n.modelSyncs["k"] = &activeModelSync{key: "k", target: filepath.Join(root, "org", "model")}
+		n.modelWork().modelSyncs["k"] = &activeModelSync{key: "k", target: filepath.Join(root, "org", "model")}
 		check(t, n, true)
 	})
 	t.Run("peer transfer sending", func(t *testing.T) {
@@ -96,10 +96,10 @@ func TestStorageRuntimeForcesNoMountTheNodeUses(t *testing.T) {
 	}
 	n := newNodeRuntime(r.log, nil, filepath.Join(t.TempDir(), "models"), "none", metricsOnlyProber{}, nil)
 	root := filepath.Join(t.TempDir(), "nfs")
-	n.dlMu.Lock()
-	n.downloading["k"] = &modelDownload{target: filepath.Join(root, "m")}
-	n.dlMu.Unlock()
-	if n.mountBusy(root) {
+	n.modelWork().dlMu.Lock()
+	n.modelWork().downloading["k"] = &modelDownload{target: filepath.Join(root, "m")}
+	n.modelWork().dlMu.Unlock()
+	if mountBusy(func() *engine.Engine { return n.engine })(root) {
 		t.Fatal("the awake-instance check sees a download; this test no longer shows the difference")
 	}
 	if !n.storage.inUse(1, root) {
@@ -135,15 +135,15 @@ func TestStorageThatIsNotReadyGivesWritersNoRoot(t *testing.T) {
 		"not checked yet":    nil,
 	} {
 		set(st)
-		if _, ready, err := n.storageRoot(proto.ModelFileTask{StorageID: 7}); ready || err != nil {
+		if _, ready, err := n.modelWork().storageRoot(proto.ModelFileTask{StorageID: 7}); ready || err != nil {
 			t.Fatalf("%s: a write got the storage's directory (ready=%v err=%v)", name, ready, err)
 		}
-		if _, err := n.rpcModelSyncListen(context.Background(), []byte(`{"key":"k","transfer_id":"t","storage_id":7,"target_path":"org/m","token":"secret"}`)); err == nil || !strings.Contains(err.Error(), "not ready") {
+		if _, err := n.modelWork().rpcModelSyncListen(context.Background(), []byte(`{"key":"k","transfer_id":"t","storage_id":7,"target_path":"org/m","token":"secret"}`)); err == nil || !strings.Contains(err.Error(), "not ready") {
 			t.Fatalf("%s: a peer transfer into the storage's directory was answered %v", name, err)
 		}
 	}
 	set(&storagemount.Status{ID: 7, State: storagemount.StateReady, Writable: true})
-	if got, ready, err := n.storageRoot(proto.ModelFileTask{StorageID: 7}); !ready || err != nil || got != root {
+	if got, ready, err := n.modelWork().storageRoot(proto.ModelFileTask{StorageID: 7}); !ready || err != nil || got != root {
 		t.Fatalf("a ready storage: root=%q ready=%v err=%v", got, ready, err)
 	}
 }

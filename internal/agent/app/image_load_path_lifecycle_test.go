@@ -30,7 +30,7 @@ func localImportNode(t *testing.T, d runtime.Driver) (*NodeRuntime, chan proto.I
 	t.Helper()
 	n := NewNodeRuntime(slog.New(slog.DiscardHandler), d, t.TempDir())
 	statuses := make(chan proto.ImageNodeStatus, 4096)
-	n.send = func(kind string, data any) error {
+	n.link.send = func(kind string, data any) error {
 		if kind == proto.TStatusImageNode {
 			statuses <- data.(proto.ImageNodeStatus)
 		}

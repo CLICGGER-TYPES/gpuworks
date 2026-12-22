@@ -71,7 +71,7 @@ func TestCommunityDeployOnly(t *testing.T) {
 				launched(t, r.deploymentPost(t, "deployments", draft, check.Token, highIDs(check)))
 				r.launchCounts(t, 1)
 				r.start(t)
-				pruneCatalogPackages(r.db, r.files, slog.Default())
+				r.files.PruneUnreferenced(t.Context(), r.db, slog.Default())
 			case "expire":
 				requireImport(t, r.db.DB().Table("community_operations").Where("operation = ?", "stage_deployment").Update("expires_at", time.Now().UTC().Add(-time.Hour)).Error)
 				requireImport(t, r.db.PruneCommunityStages(t.Context()))

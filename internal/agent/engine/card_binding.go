@@ -155,15 +155,15 @@ func (e *Engine) HeldCards() HeldCards {
 			held.PartitionIndexes = append(held.PartitionIndexes, indexes...)
 		}
 	}
-	for _, s := range e.desired {
-		if s.DesiredState == "running" {
-			add(s)
+	for _, r := range e.instances {
+		if r.hasDesired && r.desired.DesiredState == "running" {
+			add(r.desired)
 		}
-	}
-	// A same-UUID replacement waiting on its old generation holds both: the
-	// cards the old one has not let go of and the ones the new one wants.
-	for _, s := range e.cleanupRequired {
-		add(s)
+		// A same-UUID replacement waiting on its old generation holds both: the
+		// cards the old one has not let go of and the ones the new one wants.
+		if r.hasCleanup {
+			add(r.cleanup)
+		}
 	}
 	return held
 }
@@ -241,11 +241,11 @@ func (e *Engine) partitionEpochsOnCard(card proto.GPUInfo) map[string]uint64 {
 	defer e.mu.Unlock()
 	partitions := map[string]uint64{}
 	ident := accelerator.CardIdent(card.UUID, card.PCIeBDF)
-	for uuid, spec := range e.desired {
-		if _, replacing := e.cleanupRequired[uuid]; replacing || spec.DesiredState != "running" || spec.VRAMLimitBytes <= 0 {
+	for uuid, r := range e.instances {
+		if !r.hasDesired || r.hasCleanup || r.desired.DesiredState != "running" || r.desired.VRAMLimitBytes <= 0 {
 			continue
 		}
-		idents, indexes := heldCardBindings(spec)
+		idents, indexes := heldCardBindings(r.desired)
 		if slices.Contains(idents, ident) || slices.Contains(indexes, card.Index) {
 			partitions[uuid] = e.runtimeEpoch[uuid]
 		}
@@ -290,7 +290,7 @@ func partitionDescendants(fs procFS, roots map[int]bool, pids []int) map[int]boo
 func (e *Engine) CardIdentsOf(uuid string) []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	spec, ok := e.desired[uuid]
+	spec, ok := e.desiredLocked(uuid)
 	if !ok {
 		return nil
 	}
@@ -307,11 +307,11 @@ func (e *Engine) ServingCardsBesides(uuid string) HeldCards {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var serving HeldCards
-	for other, epoch := range e.servingEpoch {
-		if other == uuid {
+	for other, r := range e.instances {
+		if other == uuid || r.servingEpoch == 0 {
 			continue
 		}
-		spec, ok := e.watchableLocked(other, epoch)
+		spec, ok := e.watchableLocked(other, r.servingEpoch)
 		if !ok {
 			continue
 		}

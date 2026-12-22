@@ -7,13 +7,16 @@ import (
 	"io"
 	"net/http"
 	"slices"
+
+	"gpuworks.ai/gpuworks/internal/proto"
 )
 
 // readOpenAPIPaths reads the path keys from the engine's OpenAPI document.
 // A nil result means the document was not read: the request failed, the status
 // was not 200, or the body was not an OpenAPI object with a paths map. An
 // empty slice means the document listed no paths.
-func readOpenAPIPaths(ctx context.Context, client *http.Client, port int) *[]string {
+func readOpenAPIPaths(ctx context.Context, client *http.Client, spec proto.InstanceDesiredState) *[]string {
+	port := spec.APIPort
 	if port <= 0 || client == nil {
 		return nil
 	}
@@ -21,6 +24,7 @@ func readOpenAPIPaths(ctx context.Context, client *http.Client, port int) *[]str
 	if err != nil {
 		return nil
 	}
+	authorizeEngineRequest(req, spec)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil

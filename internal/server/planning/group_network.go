@@ -3,6 +3,7 @@ package planning
 import (
 	"fmt"
 	"net"
+	"strings"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -78,6 +79,25 @@ func CheckPDNetwork(mode pdmode.Mode, nodes []store.Node, group netplan.Group, s
 	case sleepable && mode.Transport.OnHostNetwork() && group.Network.Type == netplan.TypeHostRDMA:
 		return messages.NewProductError(messages.ErrorPDSleepRDMAUnsupported,
 			fmt.Sprintf("a sleepable PD deployment cannot move KV over RDMA network %s: the KV cache registered with the NIC cannot be allocated again after sleep; turn sleep off or use an Ethernet compute network", group.Network.Name), params)
+	}
+	for _, node := range nodes {
+		if mode.RuntimeFeature != "" {
+			vendor := pdNodeVendor(&node, mode)
+			if !accelerator.SupportsRuntimeFeature(vendor, node.RuntimeDriver, mode.RuntimeFeature) {
+				targets := strings.Join(accelerator.FeatureRuntimes(vendor, mode.RuntimeFeature), ", ")
+				return messages.NewProductError(messages.ErrorPDMooncakeRuntime,
+					fmt.Sprintf("PD mode %s requires one of [%s] on %s", mode.Name, targets, node.DisplayName()),
+					map[string]any{"mode": mode.Name, "node": node.DisplayName(), "runtimes": targets})
+			}
+		}
+		if mode.Transport == pdmode.TransportMooncakeRDMA {
+			rank := group.Ranks[node.ID]
+			if _, err := PeerHost(rank.IP); err != nil || len(rank.HCAs) == 0 {
+				return messages.NewProductError(messages.ErrorPDRDMAEndpoint,
+					fmt.Sprintf("node %s needs a routable address and an HCA on %s", node.DisplayName(), group.Network.Name),
+					map[string]any{"node": node.DisplayName(), "network": group.Network.Name})
+			}
+		}
 	}
 	if len(nodes) > 1 {
 		for _, node := range nodes {

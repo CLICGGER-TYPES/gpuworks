@@ -151,6 +151,8 @@ type SafeTransport struct {
 	mu             sync.Mutex
 	transports     map[string]*http.Transport
 	transportOrder []string
+	// proxyNames remembers the HTTP proxies that refuse CONNECT to an IP.
+	proxyNames hostnameProxies
 }
 
 // requestFailure preserves retry/cancellation classification without exposing

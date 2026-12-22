@@ -235,7 +235,7 @@ flowchart LR
   D <-->|"Compute network: NCCL"| F
 ```
 
-The diagram shows the sequential handoff used by `vllm-nixl`. The `sglang-nixl` mode sends prefill and decode requests concurrently; see [ADR 0028](../adr/0028-pd-disaggregated-deployment.md).
+The diagram shows the sequential handoff used by `vllm-nixl-ucx`. The `sglang-nvidia-nixl-ucx` mode sends prefill and decode requests concurrently; see [ADR 0028](../adr/0028-pd-disaggregated-deployment.md).
 
 **Use cases**: Models that do not fit on a single node (multi-node inference), or services with long prompts and high concurrency (PD disaggregation). You can combine the two: an instance for one PD role
 can itself span multiple nodes, with a leader serving requests and the others acting as followers.
@@ -327,7 +327,7 @@ or ZStack) on the External Platforms page. List instances and confirm the model,
 
 <!-- translation-source-sha256: 394e5710d73fb63109cb13023bafc18d7bd7c8fc9faf8fecc0388b409cedf9c5 ## e. Separate Networks: Management / Storage-Sync / Serving / Compute -->
 
-<!-- translation-source-sha256: c9db31760a642fc8fc789f33122d2d01016107246e213ab2a9b7593fd62d3bd7 ## f. Multi-Node Inference and PD Disaggregation -->
+<!-- translation-source-sha256: 0049446e955910e918581be99e4ea5a6e54f66611d441491083e9c559b1549f7 ## f. Multi-Node Inference and PD Disaggregation -->
 
 <!-- translation-source-sha256: 09ffedefc84ec7a0d4c2b59ee13631bfeb133473d1f643dd4e3d53482886cc72 ## g. Connect Rented Cloud Instances -->
 

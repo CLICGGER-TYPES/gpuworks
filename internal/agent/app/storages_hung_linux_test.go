@@ -48,7 +48,7 @@ func TestHungMarkerReadDoesNotHoldTheDownloadLockOrPileUp(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		r.reconcileModelFile(context.Background(), task)
+		r.modelWork().reconcileModelFile(context.Background(), task)
 	}()
 
 	// While the read hangs, everything that takes dlMu still runs.
@@ -58,13 +58,13 @@ func TestHungMarkerReadDoesNotHoldTheDownloadLockOrPileUp(t *testing.T) {
 		t.Fatal("setup: the marker read did not block")
 	default:
 	}
-	if !r.dlMu.TryLock() {
+	if !r.modelWork().dlMu.TryLock() {
 		t.Fatal("dlMu is held while the marker is read from the storage")
 	}
-	r.dlMu.Unlock()
+	r.modelWork().dlMu.Unlock()
 	other := filepath.Join(root, "other")
 	writeModel(t, other, "w")
-	if _, err := r.rpcModelEvict(context.Background(), mustRaw(t, map[string]string{"path": other})); err != nil {
+	if _, err := r.modelWork().rpcModelEvict(context.Background(), mustRaw(t, map[string]string{"path": other})); err != nil {
 		t.Fatalf("an eviction was held up by the hung read: %v", err)
 	}
 
@@ -85,7 +85,7 @@ func TestHungMarkerReadDoesNotHoldTheDownloadLockOrPileUp(t *testing.T) {
 	before := runtime.NumGoroutine()
 	begin := time.Now()
 	for i := 0; i < 40; i++ {
-		r.reconcileModelFile(context.Background(), task)
+		r.modelWork().reconcileModelFile(context.Background(), task)
 	}
 	if d := time.Since(begin); d > 500*time.Millisecond {
 		t.Fatalf("40 retries on a hung storage took %s", d)
@@ -104,7 +104,7 @@ func TestHungMarkerReadDoesNotHoldTheDownloadLockOrPileUp(t *testing.T) {
 	if err := os.Remove(pipe); err != nil {
 		t.Fatal(err)
 	}
-	r.reconcileModelFile(context.Background(), task)
+	r.modelWork().reconcileModelFile(context.Background(), task)
 	if got := r.waitFile(t, "f1", proto.MFFailed); !strings.Contains(got.Message, "source") {
 		t.Fatalf("after the storage answered: %+v", got)
 	}
@@ -122,7 +122,7 @@ func TestCallsIntoAHungShareStartNothingNew(t *testing.T) {
 	release := make(chan struct{})
 	stuck := func(op string) {
 		t.Helper()
-		if err := r.storageDo(2, op, 20*time.Millisecond, func() error { <-release; return nil }); !errors.Is(err, storagemount.ErrUnresponsive) {
+		if err := r.storageWork().do(2, op, 20*time.Millisecond, func() error { <-release; return nil }); !errors.Is(err, storagemount.ErrUnresponsive) {
 			t.Fatalf("setup %s: %v", op, err)
 		}
 	}
@@ -142,7 +142,7 @@ func TestCallsIntoAHungShareStartNothingNew(t *testing.T) {
 		if _, err := r.OnRPC(context.Background(), proto.RPCStoragePeers, peers); !errors.Is(err, storagemount.ErrUnresponsive) {
 			t.Fatalf("peers of a hung share = %v", err)
 		}
-		if err := r.checkDownloadSpace(2, target, 1); err == nil || !strings.Contains(err.Error(), "did not answer") {
+		if err := r.modelWork().checkDownloadSpace(2, target, 1); err == nil || !strings.Contains(err.Error(), "did not answer") {
 			t.Fatalf("space check on a hung share = %v", err)
 		}
 	}

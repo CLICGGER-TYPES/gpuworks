@@ -6,6 +6,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/batch"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -29,7 +30,7 @@ func TestBatchModelsAHeldReplicaLeavesTheOthersServing(t *testing.T) {
 	if err := st.OrderInstancesSleepHeld(d.ID, []string{"chat-1"}, 1, proto.SleepModeWait, true); err != nil {
 		t.Fatal(err)
 	}
-	m := batchModels{st: st}
+	m := deployment.NewBatchModels(st, nil, nil)
 	check := func(want batch.ModelState) {
 		t.Helper()
 		got, err := m.Lookup(1, "chat")

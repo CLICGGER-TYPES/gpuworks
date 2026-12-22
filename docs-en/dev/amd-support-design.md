@@ -4,7 +4,7 @@ This document explains how AMD joins the existing discovery, planning, schedulin
 
 ## Goals and scope
 
-GPUWorks currently admits AMD on Linux amd64 and Docker/nerdctl/runveil for whole-device deployments, single-node or vLLM multi-node (PP and cross-node TP; RCCL uses the NCCL_* network variables). Built-in specs select gfx942 (MI300X/MI325X) and gfx1151 (AMD395) by `arch_id`. Sleep and PD (`vllm-nixl` over UCX) are implemented and validated on MI300X; data parallelism takes the same path as on NVIDIA, and memory partitioning is the `amd-dgpu` backend (libvrocm). This is not a permanent limitation of AMD hardware or ROCm. Physical unified memory does not enable Apple's memory-sharing allocation policy.
+GPUWorks currently admits AMD on Linux amd64 and Docker/nerdctl/runveil for whole-device deployments, single-node or vLLM multi-node (PP and cross-node TP; RCCL uses the NCCL_* network variables). Built-in specs select gfx942 (MI300X/MI325X) and gfx1151 (AMD395) by `arch_id`. Sleep and PD (`vllm-nixl-ucx` over UCX) are implemented and validated on MI300X; data parallelism takes the same path as on NVIDIA, and memory partitioning is the `amd-dgpu` backend (libvrocm). This is not a permanent limitation of AMD hardware or ROCm. Physical unified memory does not enable Apple's memory-sharing allocation policy.
 
 ## Data flow and fact ownership
 
@@ -92,7 +92,7 @@ Before adding AMD models, partitioning or sleep/PD, establish device/engine and 
 
 <!-- translation-source-sha256: a9fbe159b05b045b3e21a08cda210e6d4edb01aa4fa1180ff30b24857d57f31a # AMD support design -->
 
-<!-- translation-source-sha256: e2e692ac40d121b945b260a08c860774770b1a0e4ef88b4e5959294fdedaf8c2 ## Goals and scope -->
+<!-- translation-source-sha256: 6e592045b3c84c6dc9cf772bc9fb10d875161ea3b6e7fdedfa6ac9f4735b17ab ## Goals and scope -->
 
 <!-- translation-source-sha256: 8cc835b8d574bc2887e2ca208bec48c53685e3b7749adc22aa1e95a4a75b1b84 ## Data flow and fact ownership -->
 

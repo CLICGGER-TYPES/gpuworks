@@ -188,7 +188,7 @@ func (e *Engine) reconcileSleep(ctx context.Context, spec proto.InstanceDesiredS
 func (e *Engine) reportUncertainSleep(spec proto.InstanceDesiredState, orderErr, recoveryErr error) {
 	// This failure ends the generation; its container's later exit is no news.
 	e.mu.Lock()
-	delete(e.servingEpoch, spec.UUID)
+	e.clearServingEpochLocked(spec.UUID)
 	e.mu.Unlock()
 	detail := fmt.Sprintf("%v: %v", orderErr, recoveryErr)
 	e.reportFailed(spec.UUID, proto.RuntimeFailure{Code: proto.ErrorSleepStateUncertain, Phase: proto.PhaseSleep, Detail: detail},
@@ -201,7 +201,7 @@ func (e *Engine) reportUncertainSleep(spec proto.InstanceDesiredState, orderErr,
 // news to the liveness monitor.
 func (e *Engine) failDiedInSleepOrder(ctx context.Context, spec proto.InstanceDesiredState, died *engineDied) {
 	e.mu.Lock()
-	delete(e.servingEpoch, spec.UUID)
+	e.clearServingEpochLocked(spec.UUID)
 	e.mu.Unlock()
 	e.log.Warn("engine died during a sleep order", "uuid", spec.UUID, "desired", spec.DesiredSleep, "reason", died.reason)
 	failure, message := e.deadEngineFailure(ctx, spec, died, proto.PhaseSleep, proto.ErrorSleepStateUncertain, "sleep order")

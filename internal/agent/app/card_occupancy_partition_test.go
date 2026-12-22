@@ -33,7 +33,7 @@ func TestAProcessStartedBesideOurPartitionLaterIsReported(t *testing.T) {
 	prober := &occupiedProber{FixedProber: gpu.FixedProber{VendorName: "nvidia", GPUs: twoOwnedCards()}}
 	n := occupancyNode(t, twoOwnedCards(), nil, nil)
 	n.prober = prober
-	n.heldCards = func() engine.HeldCards {
+	n.cards.heldCards = func() engine.HeldCards {
 		return engine.HeldCards{Idents: []string{ours}, Partitions: []string{ours}}
 	}
 	read := func() []proto.CardProcess {
@@ -90,7 +90,7 @@ func TestACardWithAWholeCardInstanceIsNotReadByCount(t *testing.T) {
 		"whole-card only":         {Idents: []string{ours}},
 		"a partition and a whole": {Idents: []string{ours, ours}, Partitions: []string{ours}},
 	} {
-		n.heldCards = func() engine.HeldCards { return held }
+		n.cards.heldCards = func() engine.HeldCards { return held }
 		cards := twoOwnedCards()
 		n.CardHealthFindings(context.Background(), cards, true)
 		if got := cards[0].ForeignProcesses; len(got) != 0 {

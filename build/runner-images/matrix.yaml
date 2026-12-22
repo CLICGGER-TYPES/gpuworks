@@ -199,6 +199,19 @@ items:
     artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:48d1d92b5e2a9eb2dc1e083374fe09ba6384bdd9919728cad8f3e0fbd81621bb
     platforms: [linux/amd64]
     manual_only: true
+  # Upstream ggml-org/llama.cpp server-cuda (b13499, CUDA 12.8, linux/amd64)
+  # mirrored to SWR for mainland pull acceleration. GGUF callable templates
+  # reference it via explicit public image_sources, so it stays out of the
+  # system image catalog.
+  - id: cuda12.8-llama.cpp-b13499
+    revision: r1
+    backend: cuda
+    builder: prebuilt
+    catalog: false
+    registry_sources: []
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:1afd6266a63d6eafa73b352109f2cd83e98db2617ee00301a6466516d60ecaa7
+    platforms: [linux/amd64]
+    manual_only: true
   - id: cann8.5-vllm0.18.0
     revision: r1
     backend: cann
@@ -243,6 +256,13 @@ items:
     platforms: [linux/amd64, linux/arm64]
   - id: hggc13.0-sglang0.5.23
     revision: r1
+    capabilities:
+      pd_ipc: false
+    note: >-
+      此预构建镜像不含 hggc/ppu-pd 补丁，不能用于 sglang-ppu-mooncake-ipc。
+      2026-12-14，PPU ZW810E，内核 4.19.90-89.20.v2401.ky10.x86_64，
+      hggc13.0-sglang0.5.23-r1 同机两卡运行 Qwen3-0.6B，Mooncake 注册内存失败，
+      两个角色重试后退出（GWKS-1171）。
     backend: hggc
     builder: prebuilt
     registry_sources: [quay.io/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r1]
@@ -250,6 +270,8 @@ items:
     platforms: [linux/amd64]
   - id: hggc13.0-sglang0.5.23
     revision: r6
+    capabilities:
+      pd_ipc: false
     backend: hggc
     engine: sglang
     # r5 已通过手工 overlay 发布至公网仓库（sha256:68d07007...），按 tag 不可变规约新配方升至 r6。
@@ -262,6 +284,10 @@ items:
       DIFFUSION_LABEL: "none"
     requires: [engine, overlays, hggc_sglang_fixes]
     note: >-
+      同机 PPU IPC 不受支持。ADR 0098 决策 9 的例外依据来自基础镜像，r6 未单独实测。
+      FROM hggc13.0-sglang0.5.23-r1，r6 配方同样跳过 ppu_pd 补丁。
+      2026-12-14 在 ZW810E（Linux 4.19.90-89.20.v2401.ky10.x86_64）上，
+      r1 同机两卡运行 Qwen3-0.6B 时 Mooncake 注册内存失败（GWKS-1171）。
       T-Head PPU（ZW810E / ZW-M890P）SGLang 0.5.23 稳定性与性能优化配方。r6 已于 2026-12-18 按
       Dockerfile.sglang 正式构建并通过 assert_requires 门禁与 8× PPU-ZW810E（宿主内核
       4.19.90-89.20.v2401.ky10.x86_64，PPU SDK 2.2.1）真机部署与服务验收：以默认 ENTRYPOINT
@@ -628,6 +654,17 @@ items:
     note: >-
       CUDA 13 的 sglang 0.5.23 档，含 diffusion 依赖，amd64 与 arm64。
 
+  - id: cuda13.0-sglang0.5.23.dsv41.h20
+    revision: r2
+    backend: cuda
+    builder: prebuilt
+    engine: sglang
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:4f3a3ab324f7be989d2a111c29f061ea0385dc9b67367df541760e3a4ee8cad6
+    platforms: [linux/amd64]
+    catalog: false
+    args: {SGLANG_VERSION: "0.5.23.dsv41.h20", FRAMEWORK_VERSION: "13.0"}
+    note: DeepSeek-V4.1-Flash-1017 专用；单节点八卡 H20-3e，四卡预填充与四卡解码。
+
   # Dedicated SGLang snapshots for the DeepSeek-V4.1-Flash-1214 template. Neither
   # is a formal upstream release; the maintainer decided to list them in the
   # system image catalog as manual_only entries (never picked automatically)
@@ -783,6 +820,20 @@ items:
       V100 / V100S（sm_70）专用 vllm 档，引擎是 1Cat-vLLM 1.5.3。用途与限制同
       cuda12.8-v100-vllm1cat1.5.1；本档尚无真机记录。
 
+  # 1CatRT 2.0（原 1Cat-vLLM，v2.0.0 为 Apache-2.0）：纯 Rust 的 onecat 加预编译 SM70
+  # 内核库，不再有 Python / PyTorch / vLLM。镜像是官方便携发行包原样解在 ubuntu:22.04 上
+  # （build/onecat-runner），入口就是 onecat，模板以 callable 引擎传 serve 参数。只服务 V100，
+  # 推理模板按 image 引用它，不进系统镜像目录。
+  - id: cuda12.8-v100-onecat2.0.0
+    revision: r1
+    backend: cuda
+    builder: prebuilt
+    catalog: false
+    registry_sources: [quay.io/gpuworks/gpuworks-runner:cuda12.8-v100-onecat2.0.0-r1]
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:52c0048899e626c9bff480b053b7dec56f7af215a6bc4ad1cb07a5bb1a978383
+    platforms: [linux/amd64]
+    manual_only: true
+
   # -----------------------------------------------------------------------
   # NVIDIA：System One 决策模型（目录引擎 callable）
   # -----------------------------------------------------------------------
@@ -842,7 +893,7 @@ items:
     requires: [engine, mooncake, overlays]
     note: >-
       910B，**驱动 26.0.rc1 可用**，也可在 26.1.1 上跑。驱动未升级到 26.1.1 的机队
-      选本档，不要选 0.27.1rc1。含 NPU 版 mooncake，PD 分离（vllm-ascend-mooncake
+      选本档，不要选 0.27.1rc1。含 NPU 版 mooncake，PD 分离（vllm-ascend-mooncake-hccl
       模式）用本线。
 
   - id: cann9.1-a3-vllm0.26.0rc1
@@ -1330,6 +1381,24 @@ items:
       注意：vllm-hcu 插件默认开启自定义量化 GEMM，compressed-tensors W8A8 INT8 在 K100 上输出全是 `!`
       （K100 真机实测）；INT8 spec 须设 `VLLM_HCU_USE_CUSTOM_QUANTIZATION_GEMM=0`，BF16 不受影响。
 
+  - id: dtk26.04-sglang0.5.18
+    revision: r1
+    backend: dtk
+    engine: sglang-k100ai
+    catalog: false
+    platforms: [linux/amd64]
+    base: harbor.sourcefind.cn:5443/hcu/admin/base/custom@sha256:89b82e692b1dbda6e42d0278b42ac405ee3996e37b37804026864cd47fe62b89
+    base_note: 海光 SGLang 0.5.18，DTK 26.04.1，20261113-1751-dpskv4.1-int4
+    base_requires_clean_history: true
+    args:
+      SGLANG_VERSION: "0.5.18"
+    requires: [engine]
+    note: >-
+      仅用于 DeepSeek-V4.1-Flash-1214 W4A8。2026-12-18 在海光 K100 AI（gfx928，
+      Linux 5.15.0-190-generic）上验证，原版 LightOp 的 FP4 分页打分调度器拒绝该架构。
+      保留 LightOp FP4 分页打分并按解码矩阵形状选择 INT8 分块，使用 Triton 实现 MHC 回写、
+      INT8 输出投影和小批量 W4A8 专家计算。
+
   - id: dtk26.04-sglang0.5.12
     revision: r2
     backend: dtk
@@ -1481,11 +1550,16 @@ items:
       SGLANG_VERSION: "0.5.13"
     base_requires_clean_history: true
     requires: [engine, diffusion, overlays, ppu_pd]
+    capabilities:
+      pd_ipc: true
     note: >-
       PPU 的 sglang 档。与 vllm 档同一 vanilla、同一 rootfs，只有 label 与引擎标识
       不同，因此两档共享 base 的全部层（前提是 base 只压一次，见本线说明）。
-      r3 加 PPU 同机 PD 补丁（hggc/ppu-pd，pdmode sglang-ppu-ipc），只在 PD 的
-      环境变量打开时生效；r2 → r3 只多这一层，r2 的部署照常可用。
+      r3 加 PPU 同机 PD 补丁（hggc/ppu-pd，pdmode sglang-ppu-mooncake-ipc），只在 PD 的
+      环境变量打开时生效，r2 的部署照常可用。
+      2026-11-04（北京时间），PPU ZW810E，内核 4.19.90-89.20.v2401.ky10.x86_64，
+      hggc13.0-sglang0.5.13-r3 同机两卡运行 Qwen3-0.6B，10 次对话全部成功，
+      完成 12 次 IPC KV 交接，实例未重启（bc54d0aa7）。
 
   - id: metal15.0-vllm0.31.0
     revision: r2

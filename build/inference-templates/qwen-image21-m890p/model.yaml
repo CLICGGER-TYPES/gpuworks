@@ -1,0 +1,53 @@
+# Optional import for nodes with the ASLLM 2.2.0 image already available.
+# Change image to the local registry reference before importing if needed.
+models:
+- model_id: qwen/qwen-image-2.1
+  display_title: Qwen-Image-2.1
+  parameter_count: 7B DiT
+  architecture: QwenImage21Pipeline
+  model_config: {kv_cache: false}
+  input_modalities: [text, image]
+  specs:
+  - name: bf16-sglang-ppu-m890p-single-gpu
+    display_name_zh_cn: M890P · BF16 · 单卡 · 文生图 · ASLLM 2.2.0
+    display_name_en: M890P · BF16 · Single GPU · Text to image · ASLLM 2.2.0
+    scenario: balanced
+    engine: sglang
+    image: docker.io/library/asllm:2.2.0-pytorch2.13.0-ubuntu24.04-sail2.2.0-cuda13.0-sglang0.5.18-vllm0.27.0-py312
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: Qwen/Qwen-Image-2.1
+          revision: d26bb61231c349cf6b7896fa83353113880e1ba3
+      - modelscope:
+          repo_id: Qwen/Qwen-Image-2.1
+          revision: 45ee13449c69593e1b7a10d7d1cba830c7ada657
+    weight_bytes: 33115613408
+    gpus:
+      vendor: ppu
+      name: '(^|[^A-Za-z0-9])(?:ZW[ _-]?)?M890P([^A-Za-z0-9]|$)'
+    entrypoint: [sglang, serve]
+    args:
+    - --model-type
+    - diffusion
+    - --num-gpus
+    - '1'
+    env:
+      NCCL_SOCKET_IFNAME: lo
+      GLOO_SOCKET_IFNAME: lo
+    placement:
+      language: starlark
+      resolver: |
+        def resolve(gpu):
+            if gpu.nnodes != 1 or gpu.count != 1:
+                return reject("requires exactly one M890P card on one node")
+            # Reuse the Qwen-Image-2.1 single-card startup estimate for the same checkpoint.
+            return accept(gpu_memory_mib_per_device=43008)
+    api:
+      health_endpoint: /health
+      operations:
+      - type: openai.image.generate
+        endpoint: /v1/images/generations
+        mode: sync
+        request_defaults: {output_format: png, response_format: b64_json}

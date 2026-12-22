@@ -221,7 +221,7 @@ func lockedChange(draft dto.DeploymentDraft, req *dto.DeployRequest) string {
 		"replicas":             req.Replicas != 0 && req.Replicas != was.Replicas,
 		"vram_limit_gib":       req.VRAMLimitGiB != 0 && gibBytes(req.VRAMLimitGiB) != gibBytes(was.VRAMLimitGiB),
 		"partition_backend":    req.PartitionBackend != "" && req.PartitionBackend != was.PartitionBackend,
-		"placement":            req.Placement != nil && !sameJSON(req.Placement, was.Placement),
+		"placement":            req.Placement != nil && !deployment.SameLockedPlacement(was.Placement, req.Placement),
 		"placement.units":      deployment.UnitsChanged(was.Placement, req.Placement),
 	}
 	for _, field := range draft.Locked {
@@ -411,6 +411,9 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 		return bad(err)
 	}
 	if err := deployment.ValidateEditedLaunchConfig(engine.Name(), req, extra, base, launch.Quick); err != nil {
+		return bad(err)
+	}
+	if err := a.deployments().CheckRequestedAPIPort(req, snapshot.ExtraArgs, dep.ID); err != nil {
 		return bad(err)
 	}
 	if shape == deploymentShapeMulti {

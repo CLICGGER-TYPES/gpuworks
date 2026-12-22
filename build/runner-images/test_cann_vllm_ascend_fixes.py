@@ -20,7 +20,7 @@ import unittest
 RUNNER_DIR = Path(__file__).resolve().parent
 CANN_DIR = RUNNER_DIR / "cann"
 FIX_DIR = CANN_DIR / "vllm-ascend-fixes"
-QLI_DIR = FIX_DIR / "ascendc_qli_v7"
+QLI_DIR = FIX_DIR / "ascendc_qli_v8"
 FQLIM_DIR = FIX_DIR / "ascendc_fqlim_v1"
 TESTS_DIR = FIX_DIR / "tests"
 
@@ -38,7 +38,8 @@ class TestCannVllmAscendFixes(unittest.TestCase):
             FIX_DIR / "README.md",
             FIX_DIR / "sitecustomize_general_v4.py",
             FIX_DIR / "install_vllm_ascend_fixes.py",
-            QLI_DIR / "ascendc_qli_v7.patch",
+            QLI_DIR / "ascendc_qli_v8_v032.patch",
+            QLI_DIR / "ascendc_qli_v8_v034.patch",
             FQLIM_DIR / "ascendc_fqlim_v1.patch",
             TESTS_DIR / "test_ascendc_kernels_correctness.py",
             RUNNER_DIR / "NOTICE",
@@ -57,7 +58,7 @@ class TestCannVllmAscendFixes(unittest.TestCase):
     def test_no_internal_ips_or_personal_env_leaks(self):
         ip_re = re.compile(r"\b(?:172\.(?:1[6-9]|2\d|3[01])|10\.\d+|192\.168)\.\d+\.\d+\b")
         home_re = re.compile(r"/home/[a-zA-Z0-9._-]+/")
-        forbidden_tokens = ("ascendc_qli_dev", "/root/ascendc_test_suite", "v0.34.0rc1")
+        forbidden_tokens = ("ascendc_qli_dev", "/root/ascendc_test_suite")
         for path in sorted(FIX_DIR.rglob("*")):
             if not path.is_file() or "__pycache__" in path.parts:
                 continue
@@ -68,25 +69,34 @@ class TestCannVllmAscendFixes(unittest.TestCase):
                 self.assertNotIn(tok, text, f"Forbidden token {tok!r} leaked in {path}")
 
     def test_unified_diffs_have_clean_relative_headers_and_key_invariants(self):
-        qli_patch = (QLI_DIR / "ascendc_qli_v7.patch").read_text(encoding="utf-8")
+        qli_v032 = (QLI_DIR / "ascendc_qli_v8_v032.patch").read_text(encoding="utf-8")
+        qli_v034 = (QLI_DIR / "ascendc_qli_v8_v034.patch").read_text(encoding="utf-8")
         fqlim_patch = (FQLIM_DIR / "ascendc_fqlim_v1.patch").read_text(encoding="utf-8")
 
-        self.assertIn("--- a/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/", qli_patch)
+        for qli_patch in (qli_v032, qli_v034):
+            self.assertIn("--- a/csrc/attention/quant_lightning_indexer_v2/op_kernel/arch22/", qli_patch)
+            self.assertNotIn("/tmp/", qli_patch)
+            self.assertNotIn("- * Licensed under", qli_patch)
+            self.assertIn("HOST_USER_WS_PER_CORE_ARCH22", qli_patch)
+            self.assertIn("s2BaseSize_ == 2048", qli_patch)
+
         self.assertIn("--- a/csrc/attention/fused_quant_lightning_indexer_manage/op_kernel/", fqlim_patch)
-        self.assertNotIn("/tmp/", qli_patch)
         self.assertNotIn("/tmp/", fqlim_patch)
         # Must NOT modify or strip upstream license headers
-        self.assertNotIn("- * Licensed under", qli_patch)
         self.assertNotIn("- * Licensed under", fqlim_patch)
 
-        # QLI v7 critical review invariants: workspace budget guard, batched 4-row L0C, s2BaseSize == 2048 guard
-        self.assertIn("HOST_USER_WS_PER_CORE_ARCH22", qli_patch)
-        self.assertIn("MAX_WS_ROWS_PER_SLOT = 4", qli_patch)
-        self.assertIn("MAX_S1_L0_SLOTS = 4", qli_patch)
-        self.assertIn("MAX_S2_BLKS = 16", qli_patch)
-        self.assertIn("s2BaseSize_ == 2048", qli_patch)
-        self.assertIn("KEY_BUF_NUM = 2", qli_patch)
-        self.assertNotIn("4-slot Key L1 (64KB)", qli_patch)
+        # QLI v8 (v0.32) invariants: dual-cQK + monotonic dual-cWS (`wsCSlotIdx_`) + overlapped l0bS
+        self.assertIn("MAX_WS_ROWS_PER_SLOT = 4", qli_v032)
+        self.assertIn("MAX_S1_L0_SLOTS = 4", qli_v032)
+        self.assertIn("MAX_S2_BLKS = 16", qli_v032)
+        self.assertIn("KEY_BUF_NUM = 2", qli_v032)
+        self.assertIn("wsCSlotIdx_", qli_v032)
+        self.assertNotIn("4-slot Key L1 (64KB)", qli_v032)
+
+        # QLI v8 (v0.34) invariants: fixed CalcMmInfo s2GmOffset copy, DMA bitmap merge, shift-only Vec0, candDriven intact
+        self.assertIn("mmInfo.s2GmOffset = lastMmInfo.s2GmOffset;", qli_v034)
+        self.assertIn("AscendC::DataCopy(partnerUb, mode2BitmapGm_[partnerBase], cpIn);", qli_v034)
+        self.assertIn("!hasCandidateBlockLength_", qli_v034)
 
         # FQLIM v1 critical/major invariants: blkCnt == 0 guard, gSize <= 64 guard, single-list dedup
         self.assertIn("if (blkCnt == 0)", fqlim_patch)
@@ -451,6 +461,122 @@ class TestCannVllmAscendFixes(unittest.TestCase):
             target.write_text("line1\ndrifted\nline3\n", encoding="utf-8")
             with self.assertRaises(RuntimeError):
                 mod.apply_strict_patch(ws, pf, dry_run=False)
+
+            # Behavioral test of apply_strict_patch_candidates: selects exact -F0 matching candidate!
+            ws2 = td / "ws2"
+            ws2.mkdir()
+            (ws2 / "ver.h").write_text("line1\nv034_orig\nline3\n", encoding="utf-8")
+            p_v032 = td / "p_v032.patch"
+            p_v032.write_text(
+                "--- a/ver.h\n+++ b/ver.h\n@@ -1,3 +1,3 @@\n line1\n-v032_orig\n+v032_new\n line3\n",
+                encoding="utf-8",
+            )
+            p_v034 = td / "p_v034.patch"
+            p_v034.write_text(
+                "--- a/ver.h\n+++ b/ver.h\n@@ -1,3 +1,3 @@\n line1\n-v034_orig\n+v034_new\n line3\n",
+                encoding="utf-8",
+            )
+            c1 = mod.apply_strict_patch_candidates(ws2, (p_v032, p_v034), dry_run=False)
+            self.assertEqual(c1["patch"], "p_v034.patch")
+            self.assertEqual(c1["status"], "applied")
+            self.assertEqual((ws2 / "ver.h").read_text(encoding="utf-8"), "line1\nv034_new\nline3\n")
+            c2 = mod.apply_strict_patch_candidates(ws2, (p_v032, p_v034), dry_run=False)
+            self.assertEqual(c2["patch"], "p_v034.patch")
+            self.assertEqual(c2["status"], "already_applied")
+            (ws2 / "ver.h").write_text("line1\nunknown_ver\nline3\n", encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                mod.apply_strict_patch_candidates(ws2, (p_v032, p_v034), dry_run=False)
+
+    def test_general_v5_opt_in_pcie_p2p_allreduce_hook(self):
+        # 1) Disabled by default (PATCH_PCIE_P2P_AR unset / 0): must NOT wrap NPUCommunicator.all_reduce
+        old_en = os.environ.get("ENABLE_GENERAL_PATCHES")
+        old_p2p = os.environ.get("PATCH_PCIE_P2P_AR")
+        old_max = os.environ.get("PATCH_PCIE_P2P_AR_MAX_BYTES")
+        os.environ["ENABLE_GENERAL_PATCHES"] = "0"
+        os.environ["PATCH_PCIE_P2P_AR"] = "0"
+        try:
+            v5_off = _load_module(FIX_DIR / "sitecustomize_general_v4.py", "gw_v5_p2p_off")
+            class _CommOff:
+                def all_reduce(self, x):
+                    return ("ORIG", x)
+            orig_fn = _CommOff.all_reduce
+            v5_off._patch_npu_communicator_pcie_ar(types.SimpleNamespace(NPUCommunicator=_CommOff))
+            self.assertIs(_CommOff.all_reduce, orig_fn)
+
+            # 2) Enabled (PATCH_PCIE_P2P_AR=1): routes contiguous BF16 <= max_bytes through PcieCommWorkspace,
+            #    falls back cleanly on FP16 / non-contiguous / oversized tensors!
+            os.environ["PATCH_PCIE_P2P_AR"] = "1"
+            os.environ["PATCH_PCIE_P2P_AR_MAX_BYTES"] = "1024"
+            v5_on = _load_module(FIX_DIR / "sitecustomize_general_v4.py", "gw_v5_p2p_on")
+
+            pcie_calls = []
+            orig_calls = []
+
+            class _FakeTensor:
+                def __init__(self, dtype, n_elems, elem_size=2, contig=True):
+                    self.dtype = dtype
+                    self._n = n_elems
+                    self._es = elem_size
+                    self._c = contig
+                def is_contiguous(self):
+                    return self._c
+                def numel(self):
+                    return self._n
+                def element_size(self):
+                    return self._es
+
+            class _FakeWs:
+                def all_reduce(self, x):
+                    pcie_calls.append(x.numel())
+                    return ("PCIE", x)
+
+            class _FakePcieCommWs:
+                @classmethod
+                def create(cls, group=None, max_bytes=0, op="all_reduce"):
+                    return _FakeWs()
+
+            fake_torch = types.ModuleType("torch")
+            fake_torch.bfloat16 = "bf16"
+            fake_torch.float16 = "fp16"
+            fake_gw = types.ModuleType("gpuworks_engine")
+            fake_comm = types.ModuleType("gpuworks_engine.comm")
+            fake_comm.PcieCommWorkspace = _FakePcieCommWs
+
+            class _CommOn:
+                world_size = 2
+                device_group = "tp_grp"
+                def all_reduce(self, x):
+                    orig_calls.append(x.numel())
+                    return ("ORIG", x)
+
+            stubs = {"torch": fake_torch, "gpuworks_engine": fake_gw, "gpuworks_engine.comm": fake_comm}
+            saved = {k: sys.modules.get(k) for k in stubs}
+            sys.modules.update(stubs)
+            try:
+                v5_on._patch_npu_communicator_pcie_ar(types.SimpleNamespace(NPUCommunicator=_CommOn))
+                c = _CommOn()
+                # Contiguous BF16 256 elems (512 B <= 1024 B) -> PCIe fast path
+                self.assertEqual(c.all_reduce(_FakeTensor("bf16", 256))[0], "PCIE")
+                # Oversized BF16 1024 elems (2048 B > 1024 B) -> HCCL fallback
+                self.assertEqual(c.all_reduce(_FakeTensor("bf16", 1024))[0], "ORIG")
+                # FP16 256 elems -> HCCL fallback
+                self.assertEqual(c.all_reduce(_FakeTensor("fp16", 256))[0], "ORIG")
+                # Non-contiguous BF16 -> HCCL fallback
+                self.assertEqual(c.all_reduce(_FakeTensor("bf16", 128, contig=False))[0], "ORIG")
+                self.assertEqual(pcie_calls, [256])
+                self.assertEqual(orig_calls, [1024, 256, 128])
+            finally:
+                for k, prev in saved.items():
+                    if prev is None:
+                        sys.modules.pop(k, None)
+                    else:
+                        sys.modules[k] = prev
+        finally:
+            for k, old in (("ENABLE_GENERAL_PATCHES", old_en), ("PATCH_PCIE_P2P_AR", old_p2p), ("PATCH_PCIE_P2P_AR_MAX_BYTES", old_max)):
+                if old is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = old
 
     def test_dockerfile_wires_opt_in_arg_and_cann_setenv(self):
         df = (CANN_DIR / "Dockerfile.vllm").read_text(encoding="utf-8")

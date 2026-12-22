@@ -16,6 +16,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/obsreplica"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
+	"gpuworks.ai/gpuworks/internal/server/uxrecord"
+	"gpuworks.ai/gpuworks/internal/server/uxstore"
 )
 
 // observability is the server's metrics, log and request stores and their
@@ -213,4 +215,37 @@ func agentRejectDTOs(events []hub.RejectEvent) []dto.AgentReject {
 		out = append(out, dto.AgentReject{TokenPrefix: e.TokenPrefix, Reason: e.Reason, Remote: e.Remote, At: e.At})
 	}
 	return out
+}
+
+// opsstats.Observability implementation on *observability.
+
+func (o *observability) HasRequestLog() bool { return o != nil && o.UX() != nil }
+
+func (o *observability) SetRequestLogLimits(maxAge time.Duration, maxBytes int64) {
+	if o != nil && o.UX() != nil {
+		o.UX().SetLimits(maxAge, maxBytes)
+	}
+}
+
+func (o *observability) RetainMetrics(ctx context.Context, cutoffMS int64) error {
+	return o.TSDB().Retain(ctx, cutoffMS)
+}
+
+func (o *observability) RetainLogs(ctx context.Context, cutoffMS int64) error {
+	return o.Logs().Retain(ctx, cutoffMS)
+}
+
+func (o *observability) RetainReplicas(ctx context.Context, policy obsreplica.RetentionPolicy) error {
+	if o.replicas == nil {
+		return nil
+	}
+	return o.replicas.Retain(ctx, policy)
+}
+
+func (o *observability) RequestDays() ([]uxstore.RequestDay, error) {
+	return o.UX().RequestDays()
+}
+
+func (o *observability) ScanRequestDay(ctx context.Context, day string, beforeMS int64, fn func(uxrecord.Request) error) error {
+	return o.UX().ScanDay(ctx, day, beforeMS, fn)
 }

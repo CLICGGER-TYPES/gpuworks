@@ -92,18 +92,18 @@ type slurmNode struct {
 // Only NVIDIA cards are matched to Slurm's device list so far; a Kubernetes
 // node has its own allocator. accepts is set to the current connection's
 // ServerAccepts as connections come and go.
-func startSlurm(ctx context.Context, n *NodeRuntime, prober gpu.Prober, accepts *atomic.Pointer[func(string) bool], getenv func(string) string, enrolled *SlurmEnrollment) {
+func startSlurm(ctx context.Context, log *slog.Logger, kubeNode bool, eng *engine.Engine, holders *atomic.Pointer[slurm.Leaser], prober gpu.Prober, accepts *atomic.Pointer[func(string) bool], getenv func(string) string, enrolled *SlurmEnrollment) {
 	mode := strings.ToLower(strings.TrimSpace(getenv("GPUWORKS_SLURM")))
-	if mode == "off" || n.kubeNode || n.engine == nil || prober == nil {
+	if mode == "off" || kubeNode || eng == nil || prober == nil {
 		return
 	}
 	if prober.Vendor() != accelerator.VendorNVIDIA {
 		if mode == "on" {
-			n.log.Warn("Slurm card allocation is supported for NVIDIA cards only; the node's cards stay the platform's", "vendor", prober.Vendor())
+			log.Warn("Slurm card allocation is supported for NVIDIA cards only; the node's cards stay the platform's", "vendor", prober.Vendor())
 		}
 		return
 	}
-	s := &slurmNode{log: n.log, engine: n.engine, holders: &n.occupancy.slurm, accepts: accepts, prober: prober, getenv: getenv, enrolled: enrolled}
+	s := &slurmNode{log: log, engine: eng, holders: holders, accepts: accepts, prober: prober, getenv: getenv, enrolled: enrolled}
 	node := strings.TrimSpace(getenv("GPUWORKS_SLURM_NODE"))
 	if enrolled != nil {
 		node = enrolled.Node

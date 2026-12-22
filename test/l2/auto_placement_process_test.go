@@ -90,7 +90,7 @@ func TestProcessAnAutomaticPDDeploymentPicksAndRepicksItsNodes(t *testing.T) {
 	body, _ = json.Marshal(map[string]any{
 		"model_id": modelID, "placement_mode": "auto", "served_name": "auto-pd", "engine": "vllm",
 		"image": "gpuworks/fake-engine:test", "quick_params": map[string]any{"max_model_len": 128},
-		"placement": map[string]any{"pd": map[string]any{"mode": "vllm-nixl", "roles": map[string]any{
+		"placement": map[string]any{"pd": map[string]any{"mode": "vllm-nixl-ucx", "roles": map[string]any{
 			"prefill": map[string]any{"tp": 1, "units": []any{map[string]any{}}},
 			"decode":  map[string]any{"tp": 1, "units": []any{map[string]any{}}},
 		}}},

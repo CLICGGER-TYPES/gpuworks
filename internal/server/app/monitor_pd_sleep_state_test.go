@@ -75,7 +75,7 @@ func TestMonitorAndBatchPDSleepStateMatchTheGateway(t *testing.T) {
 			if len(overview.Services) != 1 || overview.Services[0].State != tc.wantMonitor {
 				t.Errorf("monitor services = %+v, want one in state %q", overview.Services, tc.wantMonitor)
 			}
-			entries, err := batchModels{st: st}.List(1)
+			entries, err := deployment.NewBatchModels(st, nil, nil).List(1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -117,7 +117,7 @@ func TestMonitorAndBatchHeadlessRankIsNotAServingReplica(t *testing.T) {
 	if len(overview.Services) != 1 || overview.Services[0].State != "failed" {
 		t.Errorf("monitor services = %+v, want one failed", overview.Services)
 	}
-	entries, err := batchModels{st: st}.List(1)
+	entries, err := deployment.NewBatchModels(st, nil, nil).List(1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,12 +172,12 @@ func TestMonitorAndBatchReadTheListSnapshot(t *testing.T) {
 		return out
 	}
 	want := states(perRequest)
-	wantBatch, err := batchModels{st: st}.List(1)
+	wantBatch, err := deployment.NewBatchModels(st, nil, nil).List(1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	states(snapshot)
-	if _, err := (batchModels{st: st, lists: lists}).List(1); err != nil {
+	if _, err := deployment.NewBatchModels(st, nil, lists).List(1); err != nil {
 		t.Fatal(err)
 	}
 	reads.Store(0)
@@ -185,7 +185,7 @@ func TestMonitorAndBatchReadTheListSnapshot(t *testing.T) {
 		if got := states(snapshot); fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Fatalf("monitor states from the snapshot %v, per request %v", got, want)
 		}
-		got, err := batchModels{st: st, lists: lists}.List(1)
+		got, err := deployment.NewBatchModels(st, nil, lists).List(1)
 		if err != nil {
 			t.Fatal(err)
 		}

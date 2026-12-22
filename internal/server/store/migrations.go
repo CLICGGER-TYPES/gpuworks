@@ -1454,9 +1454,11 @@ var migrations = []migration{
 	{Version: 328, Name: "material_wanted_indexes", Apply: createMaterialWantedIndexes},
 	{Version: 329, Name: "instance_sleep_order_gen", Apply: addInstanceSleepOrderGen},
 	{Version: 330, Name: "provider_ssh_host_keys", Apply: createProviderSSHHostKeys},
-	{Version: 331, Name: "community_catalog", Apply: addCommunityCatalog},
-	{Version: 332, Name: "community_release_bindings", Apply: addCommunityReleaseDigests},
-	{Version: 333, Name: "community_release_pins", Apply: addCommunityReleasePins},
+	{Version: 331, Name: "image_pd_ipc", Apply: migrateImagePDIPC},
+	{Version: 332, Name: "manual_command_port_variable", Apply: migrateManualCommandPortVariable},
+	{Version: 333, Name: communityCatalogMarker, Apply: addCommunityCatalog},
+	{Version: 334, Name: "community_release_bindings", Apply: addCommunityReleaseDigests},
+	{Version: 335, Name: "community_release_pins", Apply: addCommunityReleasePins},
 }
 
 // modelFileNetworkColumns are the columns migrations 76 and 77 added to
@@ -1718,7 +1720,7 @@ func migrateDB(db *gorm.DB, migrationList []migration) error {
 	if err := db.AutoMigrate(&SchemaMigration{}); err != nil {
 		return err
 	}
-	for _, m := range migrationList {
+	for i, m := range migrationList {
 		var row SchemaMigration
 		err := db.Where("version = ?", m.Version).First(&row).Error
 		if err == nil {
@@ -1729,8 +1731,14 @@ func migrateDB(db *gorm.DB, migrationList []migration) error {
 					}
 					continue
 				}
+				if m.Version == 331 && m.Name == "image_pd_ipc" && row.Name == communityCatalogMarker {
+					if err := relocateCommunityMigrations(db, migrationList[i:]); err != nil {
+						return fmt.Errorf("relocate community migrations at 331: %w", err)
+					}
+					continue
+				}
 				switch m.Version {
-				case 325, 326, 331, 332, 333:
+				case 325, 326, 331, 332, 333, 334, 335:
 					return fmt.Errorf("unexpected migration %d: recorded %q, expected %q", m.Version, row.Name, m.Name)
 				}
 				if repairableLegacyMigration(m) {
@@ -1765,11 +1773,15 @@ func migrateDB(db *gorm.DB, migrationList []migration) error {
 // their marker outside the transaction.
 func applyMigration(db *gorm.DB, m migration) error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		if err := m.Apply(tx); err != nil {
-			return err
-		}
-		return tx.Create(&SchemaMigration{Version: m.Version, Name: m.Name, AppliedAt: time.Now().UTC()}).Error
+		return applyMigrationInTx(tx, m)
 	})
+}
+
+func applyMigrationInTx(tx *gorm.DB, m migration) error {
+	if err := m.Apply(tx); err != nil {
+		return err
+	}
+	return tx.Create(&SchemaMigration{Version: m.Version, Name: m.Name, AppliedAt: time.Now().UTC()}).Error
 }
 
 // LatestMigration is the database schema shipped by this build.

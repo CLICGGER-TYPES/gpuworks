@@ -13,7 +13,7 @@ import (
 // GPUs the engine spans. One ledger pass reads each deployment and model at
 // most once.
 type residues struct {
-	st     *store.Store
+	st     ResidueReader
 	params map[uint]float64 // by deployment ID
 	// known, when set, answers a deployment's parameter count from rows the
 	// caller loaded in bulk (FleetCards), so a pass over the fleet reads
@@ -26,7 +26,7 @@ type residues struct {
 	gpuMemUtil func(deploymentID uint) (util float64, ok bool)
 }
 
-func newResidues(st *store.Store) *residues {
+func newResidues(st ResidueReader) *residues {
 	return &residues{st: st, params: map[uint]float64{}}
 }
 
@@ -49,7 +49,7 @@ func (r *residues) paramsOf(deploymentID uint) float64 {
 	var params float64
 	if r.known != nil {
 		params = r.known(deploymentID)
-	} else if r.st != nil {
+	} else if !isNilReader(r.st) {
 		if dep, err := r.st.GetDeployment(deploymentID); err == nil {
 			if model, err := r.st.GetModel(dep.ModelID); err == nil {
 				params = modelParams(model)

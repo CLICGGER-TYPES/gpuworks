@@ -99,7 +99,7 @@ func TestReconcileCloudResourceLeaseConfirmsInterruptedGPUWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := New(st, provider.NewService(st, box))
+	service := New(testNodeStore{st: st}, st.CloudLedger(), provider.NewService(st, box))
 	if err := service.ReconcileCloudResourceLeases(context.Background()); err != nil {
 		t.Fatal(err)
 	}

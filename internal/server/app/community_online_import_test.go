@@ -60,7 +60,7 @@ func (r *onlineImportRig) connect(t *testing.T) {
 
 func (r *onlineImportRig) connectWithOrigin(t *testing.T, origin string) {
 	t.Helper()
-	cfg := marketplace.OfflineConfig{Directory: r.trust, Now: func() time.Time { return r.now }, Imports: communityImports{st: r.db, files: r.files}}
+	cfg := marketplace.OfflineConfig{Directory: r.trust, Now: func() time.Time { return r.now }, Imports: marketplace.NewLocalImports(r.db, r.files, nil)}
 	config := map[string]any{"enabled": true, "hub_id": "flitai", "endpoint": r.server.URL, "import_receipts": r.report}
 	if origin != "" {
 		config["market_origin"] = origin

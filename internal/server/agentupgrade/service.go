@@ -45,6 +45,9 @@ type Service struct {
 	sharing sharingCache
 	// attempts are the goroutines carrying claimed upgrades (attempts.go).
 	attempts attempts
+	// errMu guards latestErrors, the per-node last upgrade failure view.
+	errMu        sync.RWMutex
+	latestErrors map[string]string
 }
 
 func New(st *store.Store, cfg Config) (*Service, error) {
@@ -90,7 +93,45 @@ func New(st *store.Store, cfg Config) (*Service, error) {
 	if apiSt == nil {
 		apiSt = st
 	}
-	return &Service{st: st, apiSt: apiSt, cfg: cfg, wake: make(chan struct{}, 1), events: make(chan Observation, 256)}, nil
+	return &Service{
+		st: st, apiSt: apiSt, cfg: cfg,
+		wake: make(chan struct{}, 1), events: make(chan Observation, 256),
+		latestErrors: make(map[string]string),
+	}, nil
+}
+
+func (s *Service) setUpgradeError(uuid, message string) {
+	s.errMu.Lock()
+	defer s.errMu.Unlock()
+	if strings.TrimSpace(message) == "" {
+		delete(s.latestErrors, uuid)
+		return
+	}
+	s.latestErrors[uuid] = message
+}
+
+// UpgradeErrors returns the latest asynchronous upgrade failure by node UUID.
+func (s *Service) UpgradeErrors() map[string]string {
+	s.errMu.RLock()
+	defer s.errMu.RUnlock()
+	out := make(map[string]string, len(s.latestErrors))
+	for k, v := range s.latestErrors {
+		out[k] = v
+	}
+	return out
+}
+
+func (s *Service) upgradeErrorUUIDs() []string {
+	s.errMu.RLock()
+	defer s.errMu.RUnlock()
+	if len(s.latestErrors) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(s.latestErrors))
+	for uuid := range s.latestErrors {
+		out = append(out, uuid)
+	}
+	return out
 }
 func (s *Service) now() time.Time { return s.cfg.Now().UTC() }
 

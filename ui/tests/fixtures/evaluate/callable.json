@@ -420,6 +420,7 @@
     "--adapter-threads",
     "4"
   ],
+  "manual_command_draft": "set -eu\nexport HF_HUB_OFFLINE=1\nexport TRANSFORMERS_OFFLINE=1\nexec gpuworks-callable --model /model --host 0.0.0.0 --port ${GPUWORKS_API_PORT} --adapter-threads 4",
   "yield_policy_eligible": {
     "ok": false,
     "reason": "SLEEP_NOT_ENABLED"

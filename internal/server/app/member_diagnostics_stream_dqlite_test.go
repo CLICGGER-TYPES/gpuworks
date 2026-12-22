@@ -42,7 +42,7 @@ func TestDiagnosticsCollectionsAreListedAndStreamedAcrossMembers(t *testing.T) {
 	for id, m := range c.members {
 		local := diagnostics.NewManager(t.TempDir(), nil, nil, nil, slog.New(slog.DiscardHandler))
 		peers := m.app.memberBundles()
-		peers.local = local
+		peers.Local = local
 		local.SetBundlePeers(peers)
 		archive := make([]byte, 256<<10+int(id))
 		if _, err := rand.Read(archive); err != nil {
@@ -55,7 +55,7 @@ func TestDiagnosticsCollectionsAreListedAndStreamedAcrossMembers(t *testing.T) {
 	defer cancel()
 
 	for _, on := range []uint64{1, 2, 3} {
-		list := c.members[on].app.bundles.local.ListBundles(ctx)
+		list := c.members[on].app.bundles.Local.ListBundles(ctx)
 		var got []string
 		for _, b := range list.Bundles {
 			got = append(got, b.ID+"@"+b.Member)
@@ -66,7 +66,7 @@ func TestDiagnosticsCollectionsAreListedAndStreamedAcrossMembers(t *testing.T) {
 		}
 	}
 
-	local := c.members[1].app.bundles.local
+	local := c.members[1].app.bundles.Local
 	kept, err := local.LocateBundle(ctx, "bundle-member-2")
 	if err != nil || kept.Local() || kept.Member != names[2] {
 		t.Fatalf("locate member 2's collection on member 1 = %+v %v", kept, err)

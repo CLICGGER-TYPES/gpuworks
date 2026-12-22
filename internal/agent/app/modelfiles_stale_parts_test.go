@@ -53,7 +53,7 @@ func TestDownloadRepoClearsSidecarsLeftBesideFilesAnotherToolFinished(t *testing
 	}))
 	defer server.Close()
 
-	n := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), modelsDir: root, downloading: map[string]*modelDownload{}}
+	n := &NodeRuntime{log: slog.New(slog.NewTextHandler(io.Discard, nil)), shared: nodeShared{modelsDir: root}}
 	status := make(chan proto.ModelFileStatus, 16)
 	n.Bind(func(kind string, value any) error {
 		if kind == proto.TStatusModelFile {
@@ -65,7 +65,7 @@ func TestDownloadRepoClearsSidecarsLeftBesideFilesAnotherToolFinished(t *testing
 		Key: "stale-parts", Source: "huggingface", SourceID: "org/finished", Revision: "main",
 		Endpoint: server.URL, RelPath: "model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
 	}
-	n.reconcileModelFile(context.Background(), task)
+	n.modelWork().reconcileModelFile(context.Background(), task)
 	deadline := time.After(30 * time.Second)
 	for {
 		select {

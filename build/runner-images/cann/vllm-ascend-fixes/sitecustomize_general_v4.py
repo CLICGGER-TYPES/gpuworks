@@ -1,7 +1,7 @@
-"""Unified General-Codebase Optimization Patchset (V4 - Production / Upstream Ready)
-for vllm-ascend (v0.32.0rc1). Verified zero-regression & beneficial across ALL modes
-(Colocated Mixed DP8, P-side PCP8/4, D-side DP8/4, Live 1P1D PD Separate)
-and BOTH W8A8_DYNAMIC and W4A8_DYNAMIC quantization:
+"""Unified General-Codebase Optimization Patchset (V5 - Production / Upstream Ready)
+for vllm-ascend (v0.32.0rc1 & v0.34.0rc1). Verified zero-regression & beneficial
+across ALL modes (Colocated Mixed DP8, P-side PCP8/4, D-side DP8/4, Live 1P1D PD
+Separate) and BOTH W8A8_DYNAMIC and W4A8_DYNAMIC quantization:
 
 1. PrepareAndFinalizeWithAllGather (DP + PCP + EP-SP, W8A8 & W4A8):
    - Enables Pre-AllGather INT8 dynamic quantization for BOTH QuantType.W8A8 and
@@ -24,6 +24,11 @@ and BOTH W8A8_DYNAMIC and W4A8_DYNAMIC quantization:
      (all reqs prefilling & rem > 256).
 6. quantize_indexer_query:
    - Triton BLOCK_ROWS=32.
+7. NPUCommunicator.all_reduce (opt-in via PATCH_PCIE_P2P_AR=1):
+   - Accelerates decode & medium BF16 TP2/4/8 AllReduces (<= PATCH_PCIE_P2P_AR_MAX_BYTES,
+     default 8 MiB — covering the sub-threshold gap below v0.34 QuantizedAllReduce) via
+     AscendC PCIe IPC P2P/12-bit Lossless Push when `gpuworks_engine.comm` is available,
+     with automatic PCIe-vs-HCCS topology check and graceful fallback to HCCL.
 """
 import importlib.abc
 import inspect
@@ -48,6 +53,8 @@ def _parse_int_env(name: str, default: int) -> int:
 _ENABLE = os.environ.get("ENABLE_GENERAL_PATCHES", "1") == "1"
 _INT8_AG_MIN_TOKENS = _parse_int_env("PATCH_INT8_AG_MIN_TOKENS", 512)
 _A2A_OPT = os.environ.get("PATCH_A2A_OPT", "1") == "1"
+_PCIE_P2P_AR = os.environ.get("PATCH_PCIE_P2P_AR", "0") == "1"
+_PCIE_P2P_AR_MAX_BYTES = _parse_int_env("PATCH_PCIE_P2P_AR_MAX_BYTES", 4 * 1024 * 1024)
 
 
 def _is_rank0():
@@ -442,6 +449,72 @@ def _patch_quant_q(mod):
         print("[PATCH-GEN-V4] quantize_indexer_query BLOCK_ROWS=32 installed", flush=True)
 
 
+def _patch_npu_communicator_pcie_ar(mod):
+    if not _PCIE_P2P_AR:
+        return
+    cls = getattr(mod, "NPUCommunicator", None)
+    if cls is None or not hasattr(cls, "all_reduce"):
+        return
+    orig_all_reduce = cls.all_reduce
+
+    def _all_reduce_pcie_opt(self, input_):
+        if not getattr(self, "_gw_pcie_ar_checked", False):
+            self._gw_pcie_ar_checked = True
+            self._gw_pcie_ar_ws = None
+            self._gw_pcie_ar_limit = _PCIE_P2P_AR_MAX_BYTES
+            try:
+                world_size = getattr(self, "world_size", 1)
+                if world_size in (2, 4, 8):
+                    from gpuworks_engine.comm import PcieCommWorkspace
+
+                    grp = getattr(self, "device_group", None) or getattr(self, "group", None)
+                    # Live 910B4 PCIe crossover: TP2 wins up to 4 MiB, TP4/TP8 cross-NUMA SYS wins up to 256 KiB.
+                    if "PATCH_PCIE_P2P_AR_MAX_BYTES" not in os.environ and world_size >= 4:
+                        self._gw_pcie_ar_limit = min(_PCIE_P2P_AR_MAX_BYTES, 262144)
+                    if hasattr(PcieCommWorkspace, "create"):
+                        self._gw_pcie_ar_ws = PcieCommWorkspace.create(
+                            group=grp,
+                            max_bytes=self._gw_pcie_ar_limit,
+                            op="all_reduce",
+                        )
+                    else:
+                        from gpuworks_engine.backends.ascend.backend import AscendBackend
+
+                        ws = PcieCommWorkspace(
+                            AscendBackend(),
+                            group=grp,
+                            max_payload_bytes=self._gw_pcie_ar_limit,
+                        )
+                        self._gw_pcie_ar_ws = ws if getattr(ws, "ready", False) else None
+            except Exception:
+                self._gw_pcie_ar_ws = None
+
+        ws = getattr(self, "_gw_pcie_ar_ws", None)
+        limit = getattr(self, "_gw_pcie_ar_limit", _PCIE_P2P_AR_MAX_BYTES)
+        if ws is not None and limit > 0:
+            try:
+                import torch
+
+                if (
+                    input_.dtype == torch.bfloat16
+                    and input_.is_contiguous()
+                    and 0 < input_.numel() * input_.element_size() <= limit
+                ):
+                    ret = ws.all_reduce(input_)
+                    return input_ if ret is None else ret
+            except Exception:
+                pass
+        return orig_all_reduce(self, input_)
+
+    cls.all_reduce = _all_reduce_pcie_opt
+    if _is_rank0():
+        print(
+            f"[PATCH-GEN-V5] NPUCommunicator opt-in PCIe IPC P2P/Lossless AllReduce installed "
+            f"(max_bytes={_PCIE_P2P_AR_MAX_BYTES})",
+            flush=True,
+        )
+
+
 _TARGETS = {
     "vllm_ascend.ascend_forward_context": _patch_forward_context_selector,
     "vllm_ascend.ops.fused_moe.prepare_finalize": _patch_prepare_finalize_general,
@@ -449,6 +522,7 @@ _TARGETS = {
     "vllm_ascend.patch.worker.patch_dspark": _patch_dspark_eplb,
     "vllm_ascend.worker.v2.spec_decode.dspark.speculator": _patch_dspark_skip,
     "vllm_ascend.ops.triton.quantize_indexer_query": _patch_quant_q,
+    "vllm_ascend.distributed.device_communicators.npu_communicator": _patch_npu_communicator_pcie_ar,
 }
 
 

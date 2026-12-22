@@ -79,7 +79,7 @@ func TestPDOverEthernetWarnsOnANamedNodeThatHangsUCX(t *testing.T) {
 		t.Fatalf("evaluate ok=%t errors=%+v warnings=%+v, want one PD_UCX_NETLINK_HANG warning", resp.OK, resp.Errors, resp.Warnings)
 	}
 	jsonEqual(t, warning.Params, `{
-		"mode":"vllm-nixl","network":"management","names":"pd-a",
+		"mode":"vllm-nixl-ucx","network":"management","names":"pd-a",
 		"nodes":[{"node_uuid":"pd-a","node_name":"pd-a","kernel":"5.15.0-203-generic"}],
 		"fixes":`+wantUCXFixes+`,
 		"fix":"`+wantUCXFixNow+`"}`)
@@ -162,7 +162,7 @@ func TestPDOverRDMAWarnsOnANodeThatHangsUCX(t *testing.T) {
 		t.Fatalf("warnings = %+v, want PD_UCX_NETLINK_HANG_RDMA", resp.Warnings)
 	}
 	jsonEqual(t, warning.Params, `{
-		"mode":"vllm-nixl","network":"fabric","names":"pd-a",
+		"mode":"vllm-nixl-ucx","network":"fabric","names":"pd-a",
 		"nodes":[{"node_uuid":"pd-a","node_name":"pd-a","kernel":"5.15.0-203-generic"}],
 		"fixes":`+wantUCXFixes+`,
 		"fix":"`+wantUCXFixNow+`"}`)

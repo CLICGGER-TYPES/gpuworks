@@ -155,7 +155,7 @@ func TestRequestsAndBundlesAnOldLeaderKeptReadOnTheNewLeader(t *testing.T) {
 	for _, business := range o.business {
 		local := diagnostics.NewManager(t.TempDir(), nil, nil, nil, slog.New(slog.DiscardHandler))
 		peers := business.memberBundles()
-		peers.local = local
+		peers.Local = local
 		local.SetBundlePeers(peers)
 	}
 	start := time.Now().Add(-30 * time.Minute).UnixMilli()
@@ -163,7 +163,7 @@ func TestRequestsAndBundlesAnOldLeaderKeptReadOnTheNewLeader(t *testing.T) {
 	// collection.
 	finishRequests(t, o.observed[o.old], "old", start, 4)
 	made := time.Now().UTC().Add(-time.Minute)
-	writeMemberBundle(t, o.business[o.old].bundles.local, "bundle-old-leader", made, []byte("old leader's archive"))
+	writeMemberBundle(t, o.business[o.old].bundles.Local, "bundle-old-leader", made, []byte("old leader's archive"))
 
 	to := o.moveLead(t, ctx)
 	finishRequests(t, o.observed[to], "new", start+60_000, 3)
@@ -184,7 +184,7 @@ func TestRequestsAndBundlesAnOldLeaderKeptReadOnTheNewLeader(t *testing.T) {
 			t.Fatalf("record %s is named %q; the old leader's are %q", r.ID, r.Member, oldName)
 		}
 	}
-	list := o.business[to].bundles.local.ListBundles(ctx)
+	list := o.business[to].bundles.Local.ListBundles(ctx)
 	if len(list.Unavailable) != 0 || len(list.Bundles) != 1 || list.Bundles[0].ID != "bundle-old-leader" || list.Bundles[0].Member != oldName {
 		t.Fatalf("collections on the new leader = %+v; want the old leader's, kept by %s", list, oldName)
 	}
@@ -197,7 +197,7 @@ func TestRequestsAndBundlesAnOldLeaderKeptReadOnTheNewLeader(t *testing.T) {
 	if err != nil || !page.Partial || !slices.Equal(page.Unavailable, []string{oldName}) || len(page.Requests) != 3 || page.Cursor == "" {
 		t.Fatalf("request page with the old leader stopped = %d records, %+v, cursor %q, %v; want 3, partial, naming %s, with its position kept", len(page.Requests), page.Coverage, page.Cursor, err, oldName)
 	}
-	list = o.business[to].bundles.local.ListBundles(ctx)
+	list = o.business[to].bundles.Local.ListBundles(ctx)
 	if len(list.Bundles) != 0 || !slices.Equal(list.Unavailable, []string{oldName}) {
 		t.Fatalf("collections with the old leader stopped = %+v; want none, naming %s", list, oldName)
 	}

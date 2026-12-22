@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/agent/engine"
 	"gpuworks.ai/gpuworks/internal/proto"
 )
 
@@ -196,14 +197,14 @@ func TestNodeRuntimeWiresTheForwarderToStateAndToken(t *testing.T) {
 	n := newTestNodeRuntimeForForwarder(t)
 	n.servingForward.listenPort = 0
 	n.SetNodeToken("tok")
-	n.setNetwork(proto.NetworkConfig{ServingIP: "127.0.0.1"})
+	n.OnStateUpdate(context.Background(), proto.StateUpdate{Network: &proto.NetworkConfig{ServingIP: "127.0.0.1"}})
 	if n.servingForward.listener == nil {
 		t.Fatal("state sync with a serving IP did not start the forwarder")
 	}
-	if _, ok := n.instanceAPIPort("missing"); ok {
+	if _, ok := instanceAPIPort(func() *engine.Engine { return n.engine })("missing"); ok {
 		t.Fatal("unknown instance resolved to a port")
 	}
-	n.setNetwork(proto.NetworkConfig{})
+	n.OnStateUpdate(context.Background(), proto.StateUpdate{Network: &proto.NetworkConfig{}})
 	if n.servingForward.listener != nil {
 		t.Fatal("forwarder kept listening without a serving IP")
 	}
@@ -212,7 +213,8 @@ func TestNodeRuntimeWiresTheForwarderToStateAndToken(t *testing.T) {
 func newTestNodeRuntimeForForwarder(t *testing.T) *NodeRuntime {
 	t.Helper()
 	n := &NodeRuntime{log: slog.Default()}
-	n.servingForward = newServingForwarder(n.log, n.currentNodeToken, n.instanceAPIPort)
+	tokenRef := func() string { tok, _ := n.nodeToken.Load().(string); return tok }
+	n.servingForward = newServingForwarder(n.log, tokenRef, instanceAPIPort(func() *engine.Engine { return n.engine }))
 	t.Cleanup(n.servingForward.close)
 	return n
 }

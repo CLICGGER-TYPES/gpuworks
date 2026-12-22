@@ -60,3 +60,31 @@ func LaunchSourceFromDeployment(dep *store.Deployment) LaunchSource {
 func LaunchSourceFromRequest(image string, overrides deploy.ContainerOverrides, resources deploy.ResourceLayer) LaunchSource {
 	return LaunchSource{Image: strings.TrimSpace(image), Overrides: overrides, Resources: resources}
 }
+
+// RequestedAPIPort is the API port a stored deployment's own command states
+// (deploy.RequestedAPIPort), 0 when the platform assigns it. Only a
+// single-node, non-PD deployment requests one: the ranks of a multi-node or
+// PD deployment share one command and keep the ports the platform assigns.
+// The request was checked when the deployment was created or edited, so a
+// stored row that no longer reads as one requests nothing.
+func RequestedAPIPort(dep *store.Deployment) int {
+	if dep == nil || dep.NNodes > 1 {
+		return 0
+	}
+	if pd, err := PDOf(dep.Placement); err != nil || pd != nil {
+		return 0
+	}
+	extraArgs, err := deploy.ParseArgsText(dep.ExtraArgs)
+	if err != nil {
+		return 0
+	}
+	var templateArgs []string
+	if selection, err := deploy.DecodeCatalogSelection([]byte(dep.CatalogSelectionSnapshot)); err == nil {
+		templateArgs = selection.ExtraArgs
+	}
+	port, err := deploy.RequestedAPIPort(extraArgs, templateArgs, LaunchSourceFromDeployment(dep).Overrides)
+	if err != nil {
+		return 0
+	}
+	return port
+}

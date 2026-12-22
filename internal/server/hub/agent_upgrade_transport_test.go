@@ -1,17 +1,92 @@
 package hub
 
 import (
+	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/libp2p/go-yamux/v5"
+
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/agentupgrade"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+type pushedUpgrade struct {
+	hdr  proto.StreamHeader
+	body []byte
+}
+
+// fakeUpgradeAgent plays the agent side of StreamAgentUpgrade the way
+// internal/agent/conn does: read the header line, read exactly Size bytes,
+// check the announced sha256, answer one AgentUpgradeStatus line, then wait
+// for the server to close before "exec". answer overrides the verdict.
+func fakeUpgradeAgent(t *testing.T, client *yamux.Session, answer func(pushedUpgrade) proto.AgentUpgradeStatus) <-chan pushedUpgrade {
+	t.Helper()
+	got := make(chan pushedUpgrade, 1)
+	go func() {
+		stream, err := client.AcceptStream()
+		if err != nil {
+			return
+		}
+		defer stream.Close()
+		r := bufio.NewReader(stream)
+		line, err := r.ReadBytes('\n')
+		if err != nil {
+			return
+		}
+		var hdr proto.StreamHeader
+		if json.Unmarshal(line, &hdr) != nil {
+			return
+		}
+		push := pushedUpgrade{hdr: hdr}
+		status := proto.AgentUpgradeStatus{State: "verified"}
+		if answer != nil {
+			status = answer(push)
+		}
+		if status.State == "verified" {
+			push.body = make([]byte, hdr.Size)
+			if _, err := io.ReadFull(r, push.body); err != nil {
+				return
+			}
+			sum := sha256.Sum256(push.body)
+			if hex.EncodeToString(sum[:]) != hdr.Ref {
+				status = proto.AgentUpgradeStatus{State: "failed", Error: "sha256 mismatch"}
+			}
+		}
+		raw, _ := json.Marshal(status)
+		_, _ = stream.Write(append(raw, '\n'))
+		_, _ = io.Copy(io.Discard, r) // until the server closes
+		got <- push
+	}()
+	return got
+}
+
+func newUpgradeHub(t *testing.T, caps []string) (*Hub, string, *yamux.Session) {
+	t.Helper()
+	h := newTestHub(t)
+	node, err := h.store.RegisterNode("upgrade-node", store.HashToken("upgrade-token"), "upgrade-node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverConn, clientConn := net.Pipe()
+	t.Cleanup(func() { _ = serverConn.Close(); _ = clientConn.Close() })
+	serverYS, clientYS := yamuxPairData(t)
+	session := newSession(h, serverYS, serverConn)
+	session.NodeUUID = node.UUID
+	session.caps = caps
+	h.register(session)
+	t.Cleanup(func() { h.deregister(session) })
+	return h, node.UUID, clientYS
+}
 
 // upgradeHandshakePeer uses the actual handshake and control decoder. Legacy
 // sessions deliberately have no data-lane session ID.

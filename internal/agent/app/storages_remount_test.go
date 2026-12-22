@@ -115,9 +115,9 @@ func remountNode(t *testing.T) (*NodeRuntime, string) {
 // opens it again; with nothing there it keeps it closed until released.
 func TestARemountHoldsOnlyAMountPointNothingUses(t *testing.T) {
 	n, root := remountNode(t)
-	n.dlMu.Lock()
-	n.downloading["k"] = &modelDownload{target: filepath.Join(root, "org", "m")}
-	n.dlMu.Unlock()
+	n.modelWork().dlMu.Lock()
+	n.modelWork().downloading["k"] = &modelDownload{target: filepath.Join(root, "org", "m")}
+	n.modelWork().dlMu.Unlock()
 	if _, err := n.storage.holdForRemount(root); remountingCode(t, err) != proto.ErrorStorageRemountInUse {
 		t.Fatalf("a download in flight: %v", err)
 	}
@@ -126,9 +126,9 @@ func TestARemountHoldsOnlyAMountPointNothingUses(t *testing.T) {
 	} else {
 		leave()
 	}
-	n.dlMu.Lock()
-	delete(n.downloading, "k")
-	n.dlMu.Unlock()
+	n.modelWork().dlMu.Lock()
+	delete(n.modelWork().downloading, "k")
+	n.modelWork().dlMu.Unlock()
 	release, err := n.storage.holdForRemount(root)
 	if err != nil {
 		t.Fatal(err)
@@ -157,16 +157,16 @@ func TestAReceiveIntoARemountingStorageFailsAsRemounting(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	_, err = n.rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{
+	_, err = n.modelWork().rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{
 		TransferID: "t", Key: "k", StorageID: 7, TargetPath: "org/m", Token: "secret",
 	}))
 	if remountingCode(t, err) != proto.ErrorStorageRemounting {
 		t.Fatalf("receive: %v", err)
 	}
-	n.syncMu.Lock()
-	defer n.syncMu.Unlock()
-	if len(n.modelSyncs) != 0 {
-		t.Fatalf("a refused receive registered: %+v", n.modelSyncs)
+	n.modelWork().syncMu.Lock()
+	defer n.modelWork().syncMu.Unlock()
+	if len(n.modelWork().modelSyncs) != 0 {
+		t.Fatalf("a refused receive registered: %+v", n.modelWork().modelSyncs)
 	}
 }
 
@@ -186,7 +186,7 @@ func TestADownloadIntoARemountingStorageParks(t *testing.T) {
 		Acquisition: proto.ModelAcquireDownload, Source: "huggingface", SourceID: "org/m"}
 	done := make(chan struct{})
 	go func() {
-		n.reconcileModelFileTask(context.Background(), task, false)
+		n.modelWork().reconcileModelFileTask(context.Background(), task, false)
 		close(done)
 	}()
 	select {
@@ -194,12 +194,12 @@ func TestADownloadIntoARemountingStorageParks(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the download waited for the remount")
 	}
-	if _, parked := n.parkedModelFile("k"); !parked {
+	if _, parked := n.storageWork().parked("k"); !parked {
 		t.Fatal("the download was not parked")
 	}
-	n.dlMu.Lock()
-	defer n.dlMu.Unlock()
-	if len(n.downloading) != 0 {
-		t.Fatalf("a download started under a held mount point: %+v", n.downloading)
+	n.modelWork().dlMu.Lock()
+	defer n.modelWork().dlMu.Unlock()
+	if len(n.modelWork().downloading) != 0 {
+		t.Fatalf("a download started under a held mount point: %+v", n.modelWork().downloading)
 	}
 }

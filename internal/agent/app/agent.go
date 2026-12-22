@@ -182,9 +182,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	node := newNodeRuntime(a.log, a.cfg.Driver, modelsDir, a.cfg.ForceDriver, prober, a.cfg.RegistryProbe, engineOptions...)
 	node.host = a.cfg.SimulatedHost
-	node.journal = a.cfg.NodeLogs
-	node.selfLog = a.cfg.SelfLog
-	node.debugLog = a.cfg.DebugLog
+	node.logWork().setSources(a.cfg.NodeLogs, a.cfg.SelfLog, a.cfg.DebugLog)
 	node.logDir = a.cfg.StateDir
 	if kd, ok := node.runtimeDriver().(*kube.Driver); ok {
 		kd.SetIdleReturn(a.cfg.KubeIdleReturn)
@@ -198,7 +196,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		// A kube node whose API server did not answer keeps asking and
 		// restarts once it does (runtime_missing.go). An injected driver
 		// means a test.
-		node.runtimeChoice.watchForced(ctx, a.log, strings.ToLower(strings.TrimSpace(a.cfg.ForceDriver)), node.stateDir, prober)
+		node.runtimeWork().choice.watchForced(ctx, a.log, strings.ToLower(strings.TrimSpace(a.cfg.ForceDriver)), node.stateDir, prober)
 	}
 	// What the server of the current connection accepts, for the Slurm
 	// rebinding of an instance to the cards Slurm gave.
@@ -207,12 +205,11 @@ func (a *Agent) Run(ctx context.Context) error {
 		// An injected driver means a test; the host's Slurm is not its own.
 		var enrolled *SlurmEnrollment
 		if a.cfg.Slurm != nil {
-			enrolled = bindSlurmEnrollment(*a.cfg.Slurm, serverURL, node.currentNodeToken, a.cfg.StateDir)
+			enrolled = bindSlurmEnrollment(*a.cfg.Slurm, serverURL, func() string { token, _ := node.nodeToken.Load().(string); return token }, a.cfg.StateDir)
 		}
-		startSlurm(ctx, node, prober, &serverAccepts, os.Getenv, enrolled)
+		startSlurm(ctx, node.log, node.kubeNode, node.engine, node.cardWork().slurmSlot(), prober, &serverAccepts, os.Getenv, enrolled)
 	}
-	node.accelerator.preference = acceleratorPreference
-	node.accelerator.census = host
+	node.cardWork().configureAccelerator(acceleratorPreference, host)
 	if host != nil && !prober.Available() {
 		// The chosen accelerator has no usable CLI or cards yet (a
 		// Kubernetes DaemonSet pod started before the GPU Operator's driver
@@ -220,17 +217,17 @@ func (a *Agent) Run(ctx context.Context) error {
 		// installed after the agent started): watch for one to answer and
 		// restart once it does, instead of staying this way until
 		// something restarts the agent by hand.
-		go node.startLateAcceleratorWatch(ctx, func() gpu.Prober { return host.ProberFor(acceleratorPreference) })
+		go node.cardWork().startLateAcceleratorWatch(ctx, func() gpu.Prober { return host.ProberFor(acceleratorPreference) })
 	}
 	node.serverURL = serverURL
 	if a.cfg.Driver == nil && goruntime.GOOS == "linux" {
 		// An injected driver means a test; the real host's Docker daemon is
 		// none of its business.
-		node.runtimeProxy = dockerproxy.New(a.log)
+		node.runtimeWork().setProxy(dockerproxy.New(a.log))
 	}
 	node.SetNodeToken(nodeToken)
 	defer node.servingForward.close()
-	node.dcgmMode = a.cfg.DCGM
+	node.cardWork().setDCGMMode(a.cfg.DCGM)
 	if node.engine != nil {
 		// Ask the runtime whether it can enforce container limits while the
 		// connection dials, so the first hello finds the answer kept instead

@@ -23,7 +23,7 @@
 - 拉取设置（ADR 0048、[ADR 0050](../adr/0050-model-pull-sources-and-proxies.md)）：规则（镜像规则与模型站点规则同表，种类由 `match` 是否带 `http(s)://` 决定）、代理、同步组、凭据带类型的表在 `store`（迁移见 `migration_pull_settings.go`），API 在 `api/pull*.go`。
 
   `planning.PullCandidatesFor` 是启动、期望状态重放、镜像页拉取、多机预拉取共用的唯一镜像候选入口；`planning.PullSettingsFor` 取一台节点适用的规则与代理，模型文件任务的候选（`PlanModelFileTasks`，hub 重放与 controller 推送共用）和 server 自己读元数据的候选（`ServerFetchCandidates`）也由 `planning` 一处算出；`controller/image_acquisition.go` 决定节点缺镜像时是否从同组节点复制，并在内存里记节点对的 3 小时冷却。
-- `store`：GORM entity + 版本化迁移（`schema_migrations`），SQLite（glebarez 驱动，全仓统一，勿混用 modernc）。单独构建的服务器所加模块的表走 `OpenWith` 的命名空间迁移：每个模块一个命名空间，步骤与标记同一事务记入 `namespace_migrations`（只在传入迁移集时建表），所建对象必须带该集的表名前缀，核心表不用保留前缀 `ee_`；本构建不认识的命名空间只告警，模块经 `ExtensionTables` 读写自己的表。
+- `store`（含 `store/pstate`、`store/zstack/cloud`）：GORM entity + 版本化迁移（`schema_migrations`），SQLite（glebarez 驱动，全仓统一，勿混用 modernc）；`store/zstack/cloud` 存 ZStack Cloud 宿主机快照与依赖检查。单独构建的服务器所加模块的表走 `OpenWith` 的命名空间迁移：每个模块一个命名空间，步骤与标记同一事务记入 `namespace_migrations`（只在传入迁移集时建表），所建对象必须带该集的表名前缀，核心表不用保留前缀 `ee_`；本构建不认识的命名空间只告警，模块经 `ExtensionTables` 读写自己的表。
 - `controller`：每资源一个 reconcile 文件，手写 workqueue（`workq.go`，不引 client-go）。部署不分形态走同一套 unit 对账（`units.go` / `unit_launch.go`，ADR 0029），PD 专属的启动与漂移检查在 `pd*.go`。总线事件只把变化记进 `event_routes.go`，每 250 ms 按依赖入队：节点事件入队在该节点上有实例的部署，模型文件事件入队用到该模型的部署，节点存储状态变化只入队未稳定的部署，读失败或对象已不存在时退回入队全部部署；节点状态另走 2 秒一次、带池退避的合并（`node_status.go`）。
 - 多机与 PD 的自动放置（[ADR 0057](../adr/0057-units-placed-by-writing-the-pick-back.md)）：`planning/unit_choice.go` 挑节点（`ChooseReplicaNodes`、`ChoosePDUnits`，建立在 `SuggestUnitGroups` 的分组上），`planning/unit_trial.go` 是 API 与 controller 共用的单元试算；`api/deployments_auto_units.go`（创建与评估时补节点）与 `deployments_auto_scale.go`（按副本数扩缩、PD 增加单元、`PUT /placement-mode`）；`controller/unit_auto.go` 在单元要启动时只换放不下的 rank（复用换节点的候选与写回），`controller/pinned_cards.go` 给手动钉卡被占的 PD 单元与单机副本写 `pinned_gpus_unavailable`（占卡者只在写入记录时读取）；`store/units_auto.go` 是 `deployments.units_auto` 列的迁移与写入。
 - `netplan`：纯叶子包（只依赖 `proto`），节点网络的唯一决策处：角色 / 类型词表、按挂载与网卡清单解析每个节点每个角色走哪张网（RDMA 网络的 HCA 与 bootstrap 推断在 `rdma.go`）、管理网兜底、多机组共享的参数网络、两节点间的存储同步路径、能否承载服务、服务转发地址。
@@ -51,13 +51,13 @@
   估算器负责产生数值；OpenAI 兼容 LLM 在预组装上下文上跑只读工具 agent 循环。未配置 LLM 时，规则命中与适配表仍可用。
 
   同一套工具经 MCP 对外提供：协议在叶子包 `mcp`（JSON-RPC、版本协商、方法分发，不认识调用者与工具），`api/mcp.go` 只做开关、限流并以调用者身份运行工具（`aihelper.Tool.Run`，与助手的 agent 循环同一份调用、报错与截断）。鉴权用平台 API 令牌（`api/platform_tokens.go`）：`managementAuth` 识别会话或令牌，令牌范围由路由声明（`sessionOnly`、`readTokensRead`，见 `api/auth.go`）；校验结果在 `store` 里短时缓存，吊销即失效。
-- `provider` / `provision`：云厂商（aliyun/digitalocean/runpod/compshare/autodl/vast/zstack）租机与 SSH 预检查/安装接入。`provider/hpc_cluster.go` 是云上 HPC 集群计算节点的规则（节点经集群条目接入、平台不开关机、不计入账号的实例，ADR 0075），`provider/hpc_listing.go` 是账号下 HPC 集群的实时列表（`HPCClusterProvider`，与托管 Kubernetes 的 `ClusterProvider` 并列，`GET /providers/{id}/hpc-clusters`）；阿里云 E-HPC 的识别和列出在 `provider/aliyun/ehpc.go`。`slurmboot` 渲染接入脚本，`setup.sh --check` 与 `provider/slurm_apply_plan.go` 是只检查不改动的那一遍。
+- `provider` / `provision`：云厂商（`provider/all` 汇总注册 `provider/aliyun`、`provider/digitalocean`、`provider/runpod`、`provider/compshare`、`provider/autodl`、`provider/vast`、`provider/zstack/cloud`，另有测试辅助 `provider/testconn`）租机与 SSH 预检查/安装接入。`provider/hpc_cluster.go` 是云上 HPC 集群计算节点的规则（节点经集群条目接入、平台不开关机、不计入账号的实例，ADR 0075），`provider/hpc_listing.go` 是账号下 HPC 集群的实时列表（`HPCClusterProvider`，与托管 Kubernetes 的 `ClusterProvider` 并列，`GET /providers/{id}/hpc-clusters`）；阿里云 E-HPC 的识别和列出在 `provider/aliyun/ehpc.go`。`slurmboot` 渲染接入脚本，`setup.sh --check` 与 `provider/slurm_apply_plan.go` 是只检查不改动的那一遍。
 
   阿里云签 V3 请求、经云助手（`provider.ConnectionCloudAssistant`，一种不走 SSH 的连接方式）安装；`provision/connectivity.go` 是预检查里节点↔server 双向连通判断的唯一实现。SSH 安装（Linux 与 Mac）都是上传 agent 与 `installscript.Script` 后运行它（`provision/install_script.go`，`install_command.go` 生成 curl 与离线包两种手工安装命令），启动配置由脚本经 `gpuworks-agent configure` 记下，不在 provision 里另拼 systemd/nohup 启动命令。
 
   Vast、RunPod、CompShare 的驱动实现可选接口 `provider.ServerDialPortMapper`（CompShare 另实现 `provider.InstancePortMapper`，只对容器实例生效）（`provider/server_dial_ports.go`；各自的 `server_dial.go`，读实例已监听端口的 `provision.ListeningPorts`）：为 server 拨入的 agent 选平台已映射且空闲的 TCP 端口并记录公网地址，带外恢复也用它跟随被重新编号的端口。
 
-  `provider` 的可选 `DriverFactory` 绑定应用级依赖，`InferenceNodeLifecycleProvider` 由驱动判断节点归属并提供生命周期处理。`provider/zstack/cloud/agent_install.go` 组织主机接入准备与共享 SSH 安装，`host_onboarding.go` 负责 Cloud 主机检查和初始快照；`cloud/resourceclaim.Service` 负责所选 GPU 的占用、释放与核对，占用所需的查询、变更和核对接口由该子包维护；`cloud/inventory` 保存发现、接入与占用共用的主机/GPU/容量类型，`cloud.Driver` 适配资源接口并组装服务。`cloud/apiclient` 负责远端 API 通信。部署暂不做 CPU/内存累计预留，当前不启动定时核对任务，超时或中断后的自动恢复待实现。`app` 不引用具体厂商实现。
+  `provider` 的可选 `DriverFactory` 绑定应用级依赖，`InferenceNodeLifecycleProvider` 由驱动判断节点归属并提供生命周期处理。`provider/zstack/cloud/agent_install.go` 组织主机接入准备与共享 SSH 安装，`host_onboarding.go` 负责 Cloud 主机检查和初始快照；`provider/zstack/cloud/resourceclaim`（`Service`）负责所选 GPU 的占用、释放与核对，占用所需的查询、变更和核对接口由该子包维护；`provider/zstack/cloud/inventory` 保存发现、接入与占用共用的主机/GPU/容量类型，`provider/zstack/cloud/facade` 适配 ZStack Cloud 资源查询与预留接口，`cloud.Driver` 适配资源接口并组装服务；`provider/zstack/cloud/apiclient` 负责远端 API 通信。部署暂不做 CPU/内存累计预留，当前不启动定时核对任务，超时或中断后的自动恢复待实现。`app` 不引用具体厂商实现。
 - `recovery`：独立 SSH 旁路恢复离线 agent（刻意放在 controller 外，SSH 可阻塞几十秒）。登录前先重读关联的云厂商实例（`endpoints.go`）：被平台重新编号的 SSH 端点与 server_dial 的映射地址在这里跟随，一个云账号的实例清单一轮内只读一次（30 秒缓存）。
 - `requestdrain`：纯叶子包（仅标准库），一段服务期接纳的请求集合：撤下时先停止接纳，已接纳的请求在上限内跑完，再截断剩下的；还没开始回答就被截断的请求用所有者给的拒绝应答。哪些请求是会话、拒绝怎么答由所有者注入；控制面集群的业务代际用它做 5 秒排空（`app` 只装配）。
 - `materialdigest`：纯叶子包（仅标准库），成员数据目录里信任根文件的摘要缓存：按（设备、inode、模式、长度、修改时间、状态改变时间）记下 SHA-256，路径逐级不跟随链接打开，前后 `fstat` 一致且路径重走仍是同一文件才记入；只收录准入集合里的键（发布者按开始顺序最新的一次读到的信任根条目），集合外的键由调用方自己读。后台重算者先补缺失与超过 2.5W 的条目，再按每轮字节预算重算到期的条目（首次在 [W, 2W]，之后每 2W），最多占两个读槽中的一个；资格确认遇到超过 3W 的摘要不当场读、给出无答复，HEAD 探针最多等 2 s。读用 1 MiB 缓冲并 `posix_fadvise` 顺序与预读；落后 2.5W/3W 时经 `Health` 报告。只信 ext4、xfs、btrfs、tmpfs。每份缓存属于一个成员的物料服务，服务停止时关闭（[ADR 0109](../adr/0109-member-serving-state.md) 决策 10 的修订）。
@@ -91,7 +91,7 @@
 - `webterm`：web 终端会话策略（kill switch、并发上限、空闲超时、审计）。
 - `agentbin`：构建时将所选平台的原始 agent 保存在 `bin/dl/`，首个平台作为 zstd 基准，其余平台存为差分。Server 启动时按发布清单校验并准备完整文件，缓存按清单隔离。节点下载和升级继续读取完整 agent。同一构建的完整 Agent 可放入 `<data>/dl/` 恢复损坏的平台；自定义覆盖包的升级仍需随附清单。
 - `webui`：`go:embed` 内嵌前端构建产物（`internal/server/webui/dist`），文本资源在首次被请求时 gzip 一次并缓存在内存，构建产物不再附带 `.gz` 副本。`HandlerFS` 服务任意同布局的构建，单独构建的服务端经 `app.Extensions.UI` 换上自己的控制台。
-- `extpkg`：插件包（`.gwpkg`）的处理，不拉起进程：`extpkg` 按协议的校验顺序校验包并在数据目录里安装、重新校验与移除（`Host`）；`extpkg/archive` 带上限地读取包；`extpkg/trust` 解析根密钥、主机信任的签发者、吊销与最低版本并导入信任更新与吊销列表；`extpkg/layout` 管 `<data>/plugins/` 的暂存、原子切换与文件哈希缓存；`extpkg/catalog` 导入包索引并选择可装的版本；`extpkg/compat` 是核心降级的版本标记检查。持久化在 store 的 `plugin_*` 表里，经窄接口访问，不依赖 store。
+- `extpkg`：插件包（`.gwpkg`）的处理，不拉起进程：`extpkg` 按协议的校验顺序校验包并在数据目录里安装、重新校验与移除（`Host`）；`extpkg/archive` 带上限地读取包；`extpkg/trust` 解析根密钥、主机信任的签发者、吊销与最低版本并导入信任更新与吊销列表；`extpkg/layout` 管 `<data>/plugins/` 的暂存、原子切换与文件哈希缓存；`extpkg/catalog` 导入包索引并选择可装的版本；`extpkg/compat` 是核心降级的版本标记检查；`extpkg/hostsetup` 把包清单里的 `host_setup` 封闭词表渲染成宿主机 udev 规则与插件沙箱（Landlock）策略。持久化在 store 的 `plugin_*` 表里，经窄接口访问，不依赖 store。
 - `pushstate`：插件推送表在核心里的部分：校验、按 tick 一个写事务持久化（`store/pstate` 的带类型行）、启动时读入、零分配的执行钩子、extclock、掉线宽限、覆盖与卸载；`fleetcap` 是按接入顺序的核心容量选择规则。不依赖 store、进程或 HTTP。
 - `pluginexec`、`pluginhost`：`pluginexec` 是 `gpuworks plugin-exec` 跳板，在 `execve` 插件之前施加沙箱；`pluginhost` 监管插件进程并在两对 socketpair 上说 `gwx/1`（握手、健康、宿主接口）。
 - `pluginbridge`：把 `extpkg`、`pushstate` 与 `pluginhost` 接成插件宿主：启动时校验已安装的包并读入推送状态，运行时启动已启用的常驻插件，按启动时校验的包认定推送方，承担 `/api/v1/plugins` 的安装、启用、停用与卸载；`app` 的内置模块 `plugins` 只做装配。
@@ -106,7 +106,7 @@
 - `metering`：计量周期的规则（[ADR 0103](../adr/0103-metering-facts.md) 决策 2）：写出者的戳与水位、哪些小时可以关闭、迟到的增量记到哪一小时、哪些写出者行该删除，都是纯函数；叶子包（不依赖本仓库）。store 的 token 写出（`FlushTokenUsage`）与调度主节点每分钟的计量事务（`CommitMeteringMinute`）用它，app 的工作者 `usage_flush`（每个成员）与 `metering`（只在 leader 上）调用这两个写。
 - `benchqueue`、`benchexec`：评测排队（[ADR 0124](../adr/0124-benchmark-runs-queue-on-conflict.md)）。`benchqueue` 是叶子包（不依赖本仓库），冲突规则的纯函数：两个运行怎样冲突、未结束的运行里谁可以准入、排在第几、被谁挡住；store 的创建与准入事务和评测的读模型共用它。`benchexec` 拥有准入循环、server 发压执行体、目标快照与逐请求明细的文件格式，由 app 作为 `leaderterm.Leader("benchmarks", …)` 只在 leader 的任期里运行：任期开始时把上一任期留下的运行写失败，以条件更新先占后执行，任期的状态是 `RunTerm` 的局部值、随任期丢弃；取消经当前任期找到执行。
 - `selfinstall` / `installcred`：`gpuworks install` / `upgrade` 的实现（复制二进制、写 service 定义、从发布通道或发布站拉发布件、带备份可回滚）、控制台升级的启动守卫、无 systemd 时的 `serve --supervise` 守护循环，与首启 bootstrap admin 凭据记录（叶子包，install 与 server 两端共用，不得反向依赖 server）。
-- `cluster`（+`cluster/identity`）：控制面集群的数据库成员。启动并监管 `gpuworks-dqlite` 子进程（父进程退出时子进程随之退出；辅助程序不在本仓库构建，就绪声明里的协议版本须等于 `HelperProtocolVersion`），经 go-dqlite 的纯 Go client/driver 提供应用与本地调度两个 SQL 池、写入者准入、法定人数证明与快照、成员探测；`identity` 是成员证书、传输策略（允许与吊销的成员密钥）及其 TLS 校验。集群文件在 `linux && dqlite` 下构建，其余平台是返回不可用的桩。
+- `cluster`（+`cluster/identity`、`cluster/storagetier`）：控制面集群的数据库成员。启动并监管 `gpuworks-dqlite` 子进程（父进程退出时子进程随之退出；辅助程序不在本仓库构建，就绪声明里的协议版本须等于 `HelperProtocolVersion`），经 go-dqlite 的纯 Go client/driver 提供应用与本地调度两个 SQL 池、写入者准入、法定人数证明与快照、成员探测；`identity` 是成员证书、传输策略（允许与吊销的成员密钥）及其 TLS 校验；`cluster/storagetier` 定义控制面集群的两档同步存储时延配置（决定选主超时）。集群文件在 `linux && dqlite` 下构建，其余平台是返回不可用的桩。
 - `enrollment`：成员加入用的注册协议客户端与目录、成员关系的线上类型。成员生命周期（关闭态成员、业务代际、材料复制与证明、业务门）在 `app` 的 `dqlite` 标签文件里；成员侧命令与三成员安装器在 `cli`。
 - `distribution`：发布通道客户端（ADR 0040）：签名信封与索引 schema、同时请求所有发布源取第一个验签通过的索引、文件按 sha256 校验并换源续传；发布方通知 `notices.json` 的 schema、校验、本地匹配与拉取（`notices.go`，ADR 0054）；默认源与信任公钥是包内常量。只依赖标准库（`check-architecture` 守护），selfinstall 与 api 共用。
 - `diagnostics`：远程排查。调试采集（server 与所选节点的 debug 会话、所选部署请求原文的记录，一次一个、按时长与大小自动结束）与诊断信息收集（时间范围内的日志、调试采集文件、节点诊断与脱敏的数据库快照打包下载）；数据源由 `app/diagnostics_sources.go` 提供，`gpuworks support-bundle` 走同一套收集。控制面集群上一次收集覆盖每个成员（`bundle_members.go`、`member_part.go`）：成员各自从本机目录交出日志、角色记录与卡顿报告，经 enrollment 监听上的成员认证路由 `/_cluster/diagnostics` 取回（`app/cluster_diagnostics.go`），不依赖数据库与 leader。
@@ -118,17 +118,38 @@
 - `kubeapply`：叶子包，用一份 kubeconfig（只认文件里自带的证书或 token）把 `kubemanifest` 渲染的对象 server-side apply 到 API server 或删除，支持 dry run，返回逐对象结果；kubeconfig 由 `provider.ClusterProvider` 为一次操作现发（ADR 0063）。`provider/cluster.go` 是集群能力：列出云账号的托管集群与 GPU 节点池、签发 kubeconfig、应用与卸载；阿里云实现在 `provider/aliyun/ack.go`。
 - `bus`：事件发布。**不用 ORM 钩子**，写操作收敛进 `store` 显式方法，事务提交后 publish。
 - `experiencelaunch`：设置页「功能体验模式」开关背后的启动器：在控制台端口 +10 起停独立的 `gpuworks experience` 进程（自己的数据目录与密码），`gpuworks experience` 的命令行契约（子命令与 flag 名）只定义在这里。
+- `accessaddress`：控制面接入地址的收敛器（[ADR 0153](../adr/0153-access-address-is-a-replicated-setting.md)），不依赖 store，经窄投影跟踪各节点及 Kubernetes / Slurm 集群条目对当前接入地址的收敛状态与重推节奏。
+- `admission`：资源占用的串行事务边界（`Gate`），API 与 controller 共用同一实例，防止放置决策与资源占用行并发竞态。
+- `agentupgrade`：持久、串行的 agent 升级请求编排、排空保持与车队升级状态追踪。
+- `analytics`：用量分析查询服务（[ADR 0055](../adr/0055-long-term-statistics.md)），按小时或按天汇总 `stats.db` 与主库 token 用量并输出 API 视图。
+- `batch`：OpenAI 兼容的异步 Batch API（`/v1/batches`，见 [Batch API](../how-to/batch-api.md)），通过 `Repo` 与 `Sender` 接口与 store、网关解耦。
+- `cardhealth`：每张加速卡最近一次健康检查的内存视图与持续告警/故障区间的落库追踪。
+- `clustergeneration` / `clustermembers` / `restorehold` / `memberdata` / `materialsync`：控制面集群成员管理与数据布局。`clustergeneration` 对比集群代际并在被恢复取代时锁死业务（[ADR 0137](../adr/0137-membership-and-cluster-generation.md)）；`clustermembers` 经 enrollment 监听列出、移除或替换成员；`restorehold`（叶子包）记录恢复完成后的调度暂停标记；`memberdata`（[ADR 0120](../adr/0120-member-local-data-in-a-cluster.md)）登记数据目录下每类文件的归属（复制物料、成员本地扇出、成员独占、可派生缓存）并提供带类型句柄；`materialsync`（[ADR 0148](../adr/0148-data-materials-degrade-trust-roots-close.md)）计算成员间缺失与待清理的数据类文件清单。
+- `countlimit`：按租户统计资源数量限额的维度定义、非热路径计数与准入判定（[ADR 0102](../adr/0102-count-limits-and-resource-scope.md)）。
+- `datafloor`：多租户数据落盘后的最低 server 版本门槛校验（[ADR 0094](../adr/0094-tenant-as-ownership-scope.md) 决策 7.4），供 `gpuworks upgrade` 与控制台升级共用。
+- `dockerlimits`：按 Docker 语义解析旧部署 `docker_args` 中的 `--cpus`/`--cpu-quota`/`-m`/`--memory`，供升级迁移与模板导出校验（[ADR 0121](../adr/0121-container-cpu-and-memory-limits.md)）。
+- `expose`（+`expose/cloudflared`）：经 Cloudflare 临时隧道或自有域名命名隧道把 server 暴露到公网；`expose/cloudflared` 以纯 Go 下载并解包 `cloudflared`。
+- `lifecycle` / `placewait`：`lifecycle` 持有休眠、唤醒与扩缩副本共用的串行锁与指定节点列表；`placewait` 在内存里记录等待其他部署出让加速卡的下一个副本，供 controller 写入、驻留仲裁读取。
+- `monitor` / `monitorapi`：`monitor` 是无 HTTP/store 依赖的纯计算包，从 `tsdb` 原始序列推导 `/monitor` 的集群、服务与诊断快照；`monitorapi` 将其适配为 `api/dto`（时间步长、图表缩放、事件拼装）。
+- `obsingest` / `obsfan` / `obsreplica`：观测数据管道与集群化存储。`obsingest` 承接遥测指标、日志与请求记录的异步队列、单写协程、标签补齐与分位数折叠；`obsfan` 在控制面集群里向各成员扇出读取并合并 `logs.db`/`metrics.db`/`ux.db`；`obsreplica` 管理 `<dataDir>/obs-replicas/<origin-member-id>/` 下按来源隔离的影子 SQLite 副本（[ADR 0155](../adr/0155-observability-durability-and-backup.md)）。
+- `outbound`：把 server 的出站 HTTP 请求接入管理节点当前代理策略，不依赖 store，也不改动进程全局默认传输。
+- `priority`：叶子包，决定网关请求的优先级等级（管理员定义等级、API 令牌绑定与请求头声明，见[请求优先级](../explanation/request-priority.md)）。
+- `proxyproto`：叶子包（无本仓库依赖，[ADR 0117](../adr/0117-proxy-protocol-from-tcp-entries.md)），解析 HAProxy 等四层 TCP 入口的 PROXY protocol v1/v2 头。
+- `rpccontext`：经 `context.Context` 传递单次调用的 RPC 等待预算与写账本。
+- `serverconfig`：叶子包，`server.yaml` 的唯一定义、自动探测与编辑，供 `install` 与 server 共用。
+- `tunnelerr`：叶子包，命名 agent 隧道的共享失败类型，使 `hub` 与 `proxy` 无需互相导入即可区分错误。
+- 测试辅助子包：`aihelper/aihelpertest`、`selfinstall/selfinstalltest`。
 
 ## agent 侧（`internal/agent/`）
 
 - `app`：装配根：重连生命周期 + doctor 自检 + 后台任务（bench、下载重试、netprobe、modeldisk）；连接身份来自 `<state>/gpuworks-agent.conf`（命令行 flag 与环境变量可覆盖，优先级见 CLI 参考），server 发的 UUID 只存内存。
 - `conn`：外连 + yamux 流；断线重连。
-- `gpu`：多厂商探测器。AMD 通过 amdgpu sysfs/KFD 探测并按已发布身份注入所选 render 设备；单卡异常保留健康同伴。**不用 NVML cgo**，走 `nvidia-smi` + `/proc` + sysfs；ascend `npu-smi`、ppu `ppu-smi`、hygon `hy-smi`、Apple silicon `sysctl` + `ioreg`。`gpu.Prober` 可注入以做 hermetic 测试。
-- `runtime`：docker / udocker / nerdctl（containerd，全命令固定 namespace；`pull_output.go` 把 nerdctl 重画的进度表换算成逐层字节行与解包行）driver，另有测试用 recording driver（shell out 到 CLI，不用 Go SDK）；`runtime.Driver` 可注入。
+- `gpu`（含 `gpu/cardsmoke`、`gpu/pcicards`、`gpu/pcilink`）：多厂商探测器。AMD 通过 amdgpu sysfs/KFD 探测并按已发布身份注入所选 render 设备；单卡异常保留健康同伴。**不用 NVML cgo**，走 `nvidia-smi` + `/proc` + sysfs；昇腾 `npu-smi`、PPU `ppu-smi`、海光 `hy-smi`、昆仑芯 `xpu-smi`、沐曦 `mx-smi`、摩尔线程 `mthreads-gmi`、天数智芯 `ixsmi`、Apple silicon `sysctl` + `ioreg`。`gpu/cardsmoke` 调度并缓存逐卡运行时可用性检查；`gpu/pcicards` 直接从 sysfs 读取已插入的加速卡清单；`gpu/pcilink` 直接从 sysfs 读取 PCIe 链路宽度、速率与 AER 计数。`gpu.Prober` 可注入以做 hermetic 测试。
+- `runtime`（含 `runtime/docker`、`runtime/udocker`、`runtime/nerdctl`、`runtime/recording`）：docker / udocker / nerdctl（containerd，全命令固定 namespace；`pull_output.go` 把 nerdctl 重画的进度表换算成逐层字节行与解包行）driver，另有测试用 `runtime/recording` driver（shell out 到 CLI，不用 Go SDK）；`runtime.Driver` 可注入。
   - 从其他 namespace 导入已有镜像时，`runtime/nerdctl` 通过 CLI 导出和加载暂存标签。复制前先确认目标 containerd 镜像服务可达，发布正式标签时直接调用其 gRPC `Images.Get/Create`，只创建新名称，保留并发写入的同名标签。Agent 状态目录记录本次暂存标签和来源，后续跨 namespace 复制时回收中断任务的标签。
   - `runtime/nerdctl` 的容器身份标签：`gpuworks.image-target` 保存启动前查询到的 manifest/index digest。`Run` 只追加这一个 `--label`，保留原镜像引用。观测通过内部 `WorkloadInspection.ImageLookupRef` 按 target 查询镜像，核对返回的 target 后，将 config digest 作为容器和镜像的对外 ImageID，与 Docker 及原有镜像上报保持一致；不另外保存 config ID 标签。查询失败时不猜测 ImageID。标签缺失、无效或与不可变的 `Image` 冲突时只有镜像身份未知，容器本身照常观测，不自动补标或重建。标签可跨 agent 重启、容器创建后改 tag 保留，但不能消除 inspect 到创建之间并发改 tag 的窗口；启动前查询失败仍按原参数启动且不写标签。不要手工写入这个保留标签。
   - `kubeboot`：Kubernetes DaemonSet 的 agent 启动时从镜像交给节点状态目录里的 `agent/gpuworks-agent`（首次从镜像播种，之后沿用），新播种的一份注册前取一次 server 的 agent；此后原地升级与普通节点相同（ADR 0052 第 8 条）。叶子包。
-  - `runtime/kube`：Kubernetes 节点的运行时（ADR 0052）：实例 = 钉在本节点的裸 Pod，镜像委托 `k8s.io` 命名空间的 nerdctl，日志经 apiserver，终端经 nerdctl exec；`cards.go` 是占位 Pod 借卡与空闲归还（含非整卡识别）；`devices.go` 把各卡的设备节点分到 agent 自带 device plugin 的每卡资源与共用资源；`host.go` 在节点挂载命名空间里准备 nerdctl、按 shim 认出 kubelet 的 containerd；`enroll.go` 用接入令牌换节点 token；`shutdown.go` 在 agent 退出前读自己的 DaemonSet 与本节点，DaemonSet 不再选中本节点时删掉本节点全部占位 Pod（`cardPool.releaseAllHeld`）、把卡还给 Kubernetes。`kube/kubeapi`（最小 REST 客户端，`kubefake` 是测试用的忠实假 apiserver）、`runtime/grpcwire`（标准库上的最小 gRPC 与 protobuf 编解码）、`kube/podresources`（kubelet PodResources 客户端）与 `kube/deviceplugin`（kubelet device plugin v1beta1：注册、ListAndWatch、Allocate，kubelet 重启后重新注册）是叶子包。Kubernetes 上 agent 不挂任何厂商目录：`gpu.RunCLIsOnHost` 让全部厂商 CLI 经宿主机根在节点挂载命名空间里运行（nvidia-smi 依次找宿主机、`/run/nvidia/driver`、容器里的一份），哪些厂商能在 Kubernetes 上运行（NVIDIA、昇腾、海光、PPU、AMD、昆仑芯）由 `accelerator.RunsOnKube` 决定，没有这些厂商卡的节点待命不接入；设备节点检查用 `statTool`、`lstatTool`、`globTool`，宿主机文件用 `readTool`，CLI 用 `lookCLI`（`gpu/hostexec.go`）。device plugin 以 PCI 地址命名设备的厂商（AMD）按 `Options.CardBDFs` 对到卡。
+  - `runtime/kube`：Kubernetes 节点的运行时（ADR 0052）：实例 = 钉在本节点的裸 Pod，镜像委托 `k8s.io` 命名空间的 nerdctl，日志经 apiserver，终端经 nerdctl exec；`cards.go` 是占位 Pod 借卡与空闲归还（含非整卡识别）；`devices.go` 把各卡的设备节点分到 agent 自带 device plugin 的每卡资源与共用资源；`host.go` 在节点挂载命名空间里准备 nerdctl、按 shim 认出 kubelet 的 containerd；`enroll.go` 用接入令牌换节点 token；`shutdown.go` 在 agent 退出前读自己的 DaemonSet 与本节点，DaemonSet 不再选中本节点时删掉本节点全部占位 Pod（`cardPool.releaseAllHeld`）、把卡还给 Kubernetes。`runtime/kube/kubeapi`（最小 REST 客户端，`runtime/kube/kubeapi/kubefake` 是测试用的忠实假 apiserver）、`runtime/grpcwire`（标准库上的最小 gRPC 与 protobuf 编解码）、`runtime/kube/podresources`（kubelet PodResources 客户端）与 `runtime/kube/deviceplugin`（kubelet device plugin v1beta1：注册、ListAndWatch、Allocate，kubelet 重启后重新注册）是叶子包。Kubernetes 上 agent 不挂任何厂商目录：`gpu.RunCLIsOnHost` 让全部厂商 CLI 经宿主机根在节点挂载命名空间里运行（nvidia-smi 依次找宿主机、`/run/nvidia/driver`、容器里的一份），哪些厂商能在 Kubernetes 上运行（NVIDIA、昇腾、海光、PPU、AMD、昆仑芯）由 `accelerator.RunsOnKube` 决定，没有这些厂商卡的节点待命不接入；设备节点检查用 `statTool`、`lstatTool`、`globTool`，宿主机文件用 `readTool`，CLI 用 `lookCLI`（`gpu/hostexec.go`）。device plugin 以 PCI 地址命名设备的厂商（AMD）按 `Options.CardBDFs` 对到卡。
   - `slurm`：Slurm 计算节点上的借卡（ADR 0075），只经 `scontrol`、`squeue`、`sbatch`、`scancel`、`slurmd -G`：`holders.go` 把本机其他作业的卡报为平台外占用，`leaser.go` 为实例提交占位作业 `gpuworks-hold-<实例>`、按作业的 `IDX` 读出借到的卡（实现 `engine.CardLeaser`），`sweep.go` 归还空闲的卡、发现被外部结束的作业，`devices.go` 把 Slurm 的设备位置经 `/proc/driver/nvidia` 的设备 minor 对到卡。`settings.go` 是集群条目下发的设置（占位作业参数、空闲归还、排队超时、记账账号）及运行中更新，`enroll.go` 用集群接入令牌换节点身份（身份文件与回退规则同 Kubernetes），`report.go` 定期上报本集群的 GPU 节点（`sinfo`）并取回最新设置；登记与上报的报文形状和上报间隔在 `proto/slurm_agent.go`，server 的 dto 直接用它们，`integrationtest/slurm` 用真实 server 跑一遍登记与上报。由 `app/slurm_node.go` 在认出 Slurm 时接上。
   - `runtime/hostproc`：macOS 的 `host` driver（ADR 0044）。镜像是 darwin 环境包（OCI 镜像，用 `runtime/udocker/native` 的镜像库拉取与解包），引擎作为宿主进程组运行，`launch.go` 把容器形态的 spec（挂载、包内路径）翻译成宿主路径；`SupportedOn` 是它只在 macOS 可用的唯一判定。环境包由 `build/host-envs` 构建。
   - `runtime/procgroup`：不经守护进程管理的工作负载（hostproc 引擎、runveil 的 PRoot）的 pid/退出码记录、回收与整组停止，agent 重启后仍能找到它们。
@@ -147,6 +168,12 @@
 - `download` / `modelsync`：可续传多连接限速 HTTP 下载（HF/ModelScope）与节点间认证直传（server 只协调端点与一次性凭据，不中转模型字节）。`download.Retryable` 是 agent 判断一次 HTTP 请求失败能否对同一地址重试的唯一规则（模型列文件、模型文件、镜像归档共用，预算 `download_status_classifiers_outside_download` 守护）。
 - `netinfo` / `perftest`：网卡清单（sysfs，只读不起进程）、引擎端口范围内的主机 TCP listener（netlink sock_diag，内核只回 LISTEN socket，供调度避让）与 RDMA 带宽测试：`perftest` 运行 `ib_write_bw`，先用宿主机的，没有时解出 `assets` 内置的一份（`locate.go`），按 rail 返回带原因码的结果。
 - `hostsim` / `simulate`：体验环境的模拟节点。`hostsim` 是叶子包，是「代表另一台机器的节点」的唯一策略：替代真实主机上报的主机信息、主机指标与引擎端口占用，拒绝会碰到真实主机的一切（终端、节点目录外的文件、非本节点引擎的端口、存储、镜像与模型传输、升级、评测发压、模型下载）；每个 RPC 与流类型都在 `rules.go` 显式分类，proto 新增一种而未分类时测试失败、运行时默认拒绝。真实节点的 `*hostsim.Host` 为 nil，所有方法原样放行，主线路径各只有一次调用、不感知模拟。`simulate` 提供模拟的卡、运行时（不起容器，向体验环境的引擎宿主认领端口）与该机器的 `hostsim.Host`，只由 `GPUWORKS_SIMULATED_NODE` 且父进程为写入它的体验环境时启用。
+- `backupexclude`：在 macOS 上把 agent 的大体积数据目录排除出 Time Machine 备份。
+- `logline`：无状态的单行容器日志分类器，提取引擎写入的日志级别并过滤探针/访问日志噪声。
+- `ptyio`：不依赖 cgo 的伪终端（PTY）分配，供 Web 终端和 `docker pull` 逐层字节进度使用。
+- `storagefiles`：存储文件管理的 agent 侧实现（[ADR 0053](../adr/0053-storage-files.md)）：列目录、上传/解包、下载/打包及可写区内的增删改名，解符号链接后强制校验不越出存储根与可写区。
+- `traffic`：进程级按网络角色累加的传输字节计数，供采集器随网卡指标一并上报。
+- `ucxnetlink`：Linux netlink 探针，检测宿主内核的 IPv6 路由 dump 行为是否与 NIXL 捆绑的 UCX 1.20–1.22 存在兼容问题。
 
 ## 共享库（`pkg/` 与 `internal/` 顶层）
 
@@ -154,16 +181,19 @@
 
 - `estimate`（显存估算用的模型侧硬件事实，见上）、
 - `modelconfig`（HF 布局 config.json → KV 估算用归一化结构，不绑定 HF/ModelScope 任一提供方）、
-- `topoparse`（NVIDIA/昇腾/PPU/昆仑芯/海光拓扑解析）、
+- `topoparse`（NVIDIA/昇腾/PPU/昆仑芯/海光/摩尔线程拓扑解析）、
 - `enginelog`（引擎日志方言解析与校准，内置 vllm/sglang dialect；原 vllmlog 已并入）、
 - `safetensors`（解析 safetensors 元数据，计算模型权重大小）、
 - `modelrepo`（HF/ModelScope 仓库列举解析，server+agent 共享，支持 `BaseURL` 与带凭据的请求）、
 - `httpproxy`（代理选择与 `no_proxy` 的 Go `NO_PROXY` 语义，server+agent 共用）、
-- `bench`（评测字典与执行：dataset/loadgen/metrics/report/search；`search.Document` 是 Run 的 search 列的具名类型）、
+- `bench`（评测字典与执行：`bench/dataset`、`bench/loadgen`、`bench/metrics`、`bench/report`、`bench/search`、`bench/tokenizer`；`search.Document` 是 Run 的 search 列的具名类型）、
 - `catalogasset`（目录随带运行时资产校验解包）、
+- `imagearchive`（从本地或经 HTTP Range 请求读取 `docker save` 或 OCI-layout 镜像归档中的仓库 tag）、
+- `model/modelmetadata`（不依赖存储、传输、数据库或引擎，经 `FileView` 解析模型文件元数据）、
 - `localization`（BCP 47 wire 文本类型）、
 - `pathtrust`（特权步骤依赖一个路径前的检查：目录及其各级上级是否只有可信属主与可信组能改，路径上有没有 POSIX ACL；结果带类型，可信的属主 uid 与组 gid 由调用方给；只依赖标准库与 `golang.org/x/sys/unix`，`internal/securefile` 与 `internal/server/selfinstall` 用它，仓库外构建的模块也用它而不复制，见[扩展](extensions.md#路径信任检查pkgpathtrust)）、
-- `extapi`（插件与 server 之间的线格式：包清单、发布者证书、信任更新与吊销列表、签名信封与规范 JSON、gwx/1 握手与错误、状态推送信封与首批五种推送表的行，以及持久化版本标记比较；是只用标准库的独立公开模块，根 `go.mod` 用 `replace` 指向它，`make test-extapi` 跑它的测试；`testdata/golden` 冻结线格式，已发布的黄金文件只增不改）。
+- `extapi`（插件与 server 之间的线格式：包清单、发布者证书、信任更新与吊销列表、签名信封与规范 JSON、gwx/1 握手与错误、状态推送信封与首批五种推送表的行，以及持久化版本标记比较；是只用标准库的独立公开模块，根 `go.mod` 用 `replace` 指向它，`make test-extapi` 跑它的测试；`testdata/golden` 冻结线格式，已发布的黄金文件只增不改）、
+- `pluginsdk`（+`pluginsdk/conformance`、`pluginsdk/plugintest`：编写 `gwx/1` 插件服务端部分的 Go SDK、一致性测试套件与测试辅助）。
 
 `internal/` 顶层共享：
 
@@ -174,7 +204,7 @@
 - `logthrottle`（server+agent 共用的相同日志限频：同一类记录每 30 秒限量写入，其余计数后补一条汇总）、
 - `logtext`（server+agent 共用的容器输出切行：按终端语义只保留一行中最后一个 `\r` 之后的内容，进度条重绘只剩最终一帧；超长行截断而不让日志流因 `ErrTooLong` 中断）、
 - `debuglog`（限时限量的调试会话：会话期间把 debug 及以上的记录另写一个文件，进程本身的日志级别不变）、
-- `accelerator`（dGPU 后端注册表 + **vendor 身份唯一产地**：`VendorNVIDIA/AMD/Ascend/PPU/Hygon` 常量、`NormalizeVendor`/`VendorKey`/`FrameworkVendor`/`InferVendor`/`KnownVendors`/`RequiresVendorCatalogImage`/`IsDomestic`，以及加速卡自带网口的能力 `CardNetworkOf`（rail 命名、集合通信库要的环境变量、容器要的主机文件）、加速卡健康词汇（`health.go`：正常/告警/故障三级、稳定的发现码、取证行 `FormatHealthEvidence`/`ParseHealthEvidence`，`health_guide.go`：按厂商+码+BDF 派生取证/复核/处理命令 `HealthGuideFor`），server+agent 共享，新增后端必须显式改这里）、
+- `accelerator`（dGPU 后端注册表 + **vendor 身份唯一产地**：覆盖全部 10 家厂商常量与定义、`NormalizeVendor`/`VendorKey`/`FrameworkVendor`/`InferVendor`/`KnownVendors`/`RequiresVendorCatalogImage`/`IsDomestic`，以及加速卡自带网口的能力 `CardNetworkOf`（rail 命名、集合通信库要的环境变量、容器要的主机文件）、加速卡健康词汇（`health.go`：正常/告警/故障三级、稳定的发现码、取证行 `FormatHealthEvidence`/`ParseHealthEvidence`，`health_guide.go`：按厂商+码+BDF 派生取证/复核/处理命令 `HealthGuideFor`），server+agent 共享，新增后端必须显式改这里）、
 - `assets`（内嵌原生资产：libvgpu、partition probe、ib_write_bw 等）、
 - `commandlog`（外部命令脱敏日志）、
 - `templateprobe`（推理模板 L1/L2/L3 校验核心）、
@@ -186,12 +216,26 @@
 - `launchd`（Mac agent 的 launchd 任务唯一产地：label、plist 位置、plist 编解码，以及 `install-service`/`uninstall` 用的安装与移除序列；纯叶子，agent 安装、server 查找已有 agent 共用）、
 - `version`（server 与 agent 共用的构建版本、提交、构建时间与发布渠道）、
 - `experience`（`gpuworks experience` 进程：一个带 guard 的控制台、模拟节点 fleet、为所有模拟实例应答的引擎宿主、离线 HF 仓库、种子数据与持续的轻量流量；guard 按路由器自己的路由模式判断请求，写默认拒绝，读默认放行但沿用 `aihelper` 不可读的路由一律拒绝）、
-- `parentwatch`（父进程消失即结束子进程的工作，体验环境与其模拟节点共用）。
+- `parentwatch`（父进程消失即结束子进程的工作，体验环境与其模拟节点共用）、
+- `debugsrv`（由 `SIGUSR1` 按需触发、仅监听 loopback、超时自动关闭的 `/debug/pprof` 调试端点，常态零暴露面）、
+- `filelock`（本地状态目录的进程级咨询文件锁）、
+- `listenercall`（承载单次请求的精确 listener 清理归属）、
+- `nodeenv`（按观察到的宿主事实识别云厂商托管环境，如 AutoDL）、
+- `selflog`（把进程自身的 `slog` 记录经有界队列桥接到日志中心，慢消费只丢自身日志而不阻塞日志器）、
+- `sqliteutil`（不持有连接的 SQLite 共享打开、诊断、快照与租户辅助）、
+- `storagerules`（server 与 agent 共用的存储定义与挂载选项校验规则，确保两端判定一致）、
+- `sudowrappertest`（测试夹具，复现 EL8 `gcc-toolset-9` 抢占 `PATH` 上 `sudo` 的环境）、
+- `uiassets`（纯离线 Go 测试，校验 `ui/public` 与 `ui/src` 的静态资源与厂商标识，无需浏览器或前端工具链）、
+- `uninstallcheck`（卸载组件前的宿主观察结果类型）、
+- `wsconn`（将 WebSocket 适配为 yamux lane 所用的 `net.Conn`，规避底层写超时粘性标志导致的误断连）。
 
 ## 辅助 cmd
 
+主二进制入口为 `cmd/gpuworks`（server）与 `cmd/gpuworks-agent`（agent）；其余辅助命令如下：
+
 - `cmd/gpuworks-dist`：发布通道目录树的生成与核对（`assemble` 签名索引、`verify` 逐源读回、`newer` 防乱序、`prune` 挑旧版本），由 `scripts/publish_dist.sh` / `make dist-publish` 与 CI `release-publish` 调用；上传用 rclone，本工具不持有存储凭据。
 - `cmd/gpuworks-image-manifest`：从 gpuworks-runner 构建矩阵生成系统镜像目录 manifest（即内嵌种子 `imagecatalog/catalog-seed.json`，随发布进入发布通道），由 `make image-manifest` / `make image-manifest-verify` 调用；每个版本的 `registry_sources` 由 pullref 出厂改写规则推出，镜像仓清单只在 `pullref` 定义。
+- `cmd/gpuworks-pack-catalog`：校验并打包推理目录为内容寻址归档。
 - `cmd/template-probe`：推理模板目录 L1/L2/L3 校验 CLI（`l1|l2-command|l3|classify|alignment|calibrate`），面向目录维护者与 CI。
 - `cmd/gpuworks-catalog-model-config`：从 spec 声明的仓库拉真实 config.json，回填推理目录包的 `model_config`（估算子集），使部署期不需再取远端；gated 仓库需 `HF_TOKEN`，读不到的走 `fallback-sources.json`。默认只报告，`-write` 才落盘。
 
@@ -199,7 +243,10 @@
 
 - `l2/`（`-tags=multiproc`，真实 server/agent 二进制多进程）、
 - `l3/`（`-tags=docker`，容器级）、
+- `l3kind/`（`-tags=kind`，基于 kind 的 Kubernetes DaemonSet、agent 升级与镜像导入测试）、
 - `l4/`（`-tags=cloudgpu,<provider>`，云/真机；`l4/cmd/` 含 `cleanup-leaked`、`prepare-compshare-golden`、`prepare-aliyun-golden`、`ascend-nerdctl-verify`）、
+- `netinventory/`（RoCE 与网卡清单测试）、
+- `fixtures/`（共享测试夹具，如 `nfs-fault`）、
 - `fake-engine/` / `fake-model/`（fake 引擎镜像与 tiny 模型）、
 - `fake-modelhub/` / `fake-digitalocean/`（真机测试用的独立进程：Hugging Face/ModelScope 镜像站与 DigitalOcean API 的 fake，后者的实现在 `internal/testenv/fakedigitalocean`、Go 测试可在进程内启动；不进发布包）、
 - `ocifixture`（确定性合成 OCI 镜像，覆盖硬链接/软链接/whiteout/opaque dir/大 layer 等 Dockerfile 表达不了的边界）、

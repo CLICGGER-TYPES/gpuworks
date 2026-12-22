@@ -76,7 +76,7 @@ func TestEvaluateAnswersAnotherTenantWithoutTheFleet(t *testing.T) {
 		}
 		return jsonKeys(t, answer[field])
 	}
-	const shared = "argv,breakdown,command,command_mode,defaults,effective_params,engine_decides_param_keys,engine_start_timeout_sec,entrypoint,env,env_layers,form_values,health_checkable,image,model_mount_path,ok,parallelism,plan,plan_scope,priority_scheduling,rank_commands,replicas,schema_version,selected_node,shm_bytes,start_timeout_sec,start_timeout_source,startup_estimate,template_deviated,warnings,yield_policy_eligible"
+	const shared = "argv,breakdown,command,command_mode,defaults,effective_params,engine_decides_param_keys,engine_start_timeout_sec,entrypoint,env,env_layers,form_values,health_checkable,image,manual_command_draft,model_mount_path,ok,parallelism,plan,plan_scope,priority_scheduling,rank_commands,replicas,schema_version,selected_node,shm_bytes,start_timeout_sec,start_timeout_source,startup_estimate,template_deviated,warnings,yield_policy_eligible"
 	platform := evaluate(1)
 	for field, want := range map[string]string{
 		"":              "acquisition," + shared + ",candidates,diagnostics,eligible_nodes",

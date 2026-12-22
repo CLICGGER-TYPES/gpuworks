@@ -39,7 +39,7 @@ func newImageManifestRun(t *testing.T) *imageManifestRun {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	// A started server: the embedded system catalog is in place.
-	if _, err := imagecatalog.SyncSeed(st); err != nil {
+	if _, err := imagecatalog.SyncSeed(st.ImageCatalogRepo()); err != nil {
 		t.Fatal(err)
 	}
 	signer, admin := roleTestToken(t, st, "admin")
@@ -443,6 +443,7 @@ func TestUploadLegacyProjectionLeavesActiveCatalogUntouched(t *testing.T) {
 		"schema 5": manifest.KVOffloadCatalog,
 		"schema 6": manifest.OmniCatalog,
 		"schema 7": manifest.CapabilitiesCatalog,
+		"schema 8": manifest.MooncakeCatalog,
 	} {
 		t.Run(name, func(t *testing.T) { uploadLegacyProjection(t, project) })
 	}
@@ -469,7 +470,7 @@ func uploadLegacyProjection(t *testing.T, project func([]byte) ([]byte, error)) 
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	if rec.Code != http.StatusBadRequest || response.Code != "IMAGE_MANIFEST_LEGACY_PROJECTION" || len(response.Params) != 1 || response.Params["path"] != "image_catalog_v8.path" {
+	if rec.Code != http.StatusBadRequest || response.Code != "IMAGE_MANIFEST_LEGACY_PROJECTION" || len(response.Params) != 1 || response.Params["path"] != "image_catalog_v9.path" {
 		t.Fatalf("rejection %d: %s", rec.Code, rec.Body.String())
 	}
 	state, err := run.store.OfficialCatalogState()

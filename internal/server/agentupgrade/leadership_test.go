@@ -231,12 +231,16 @@ func TestRunBesideEndsBothWhenEitherExitsOnItsOwn(t *testing.T) {
 }
 
 // endLeadership drops everything the Run kept in memory, the old-version
-// watch included.
+// watch and cached per-node upgrade errors included.
 func TestEndLeadershipDropsTheOldVersionWatch(t *testing.T) {
 	f := newFixture(t, 1, true)
 	f.s.oldVersion = map[uint]oldVersionSession{7: {session: "s", at: f.now}}
+	f.s.setUpgradeError("n1", "stale error from previous term")
 	f.s.endLeadership()
 	if len(f.s.oldVersion) != 0 {
 		t.Fatalf("oldVersion = %v after the leadership ended; want nothing kept", f.s.oldVersion)
+	}
+	if errs := f.s.UpgradeErrors(); len(errs) != 0 {
+		t.Fatalf("UpgradeErrors() = %v after leadership ended; want empty", errs)
 	}
 }

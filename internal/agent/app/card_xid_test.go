@@ -23,7 +23,7 @@ func xidNode(t *testing.T, log string) (*NodeRuntime, time.Time) {
 	w := &gpu.XidWatcher{Path: path, BootTime: func() time.Time { return boot }}
 	w.Run(context.Background())
 	n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, t.TempDir(), "none", nil, nil)
-	n.xid.Store(w)
+	n.cards.xid.Store(w)
 	return n, boot
 }
 
@@ -47,7 +47,7 @@ func TestXidHoldsACardUntilARuntimeCheckPassesAfterIt(t *testing.T) {
 	}
 
 	cards := xidCards()
-	n.applyXidFindings(cards, passed)
+	n.cardWork().applyXidFindings(cards, passed)
 	if cards[0].HealthCode != "" {
 		t.Fatalf("an application Xid changed the card: %+v", cards[0])
 	}
@@ -60,13 +60,13 @@ func TestXidHoldsACardUntilARuntimeCheckPassesAfterIt(t *testing.T) {
 	// A check that passed between the two events clears only the earlier.
 	passedAt = boot.Add(9200 * time.Millisecond)
 	cards = xidCards()
-	n.applyXidFindings(cards, passed)
+	n.cardWork().applyXidFindings(cards, passed)
 	if cards[1].HealthCode != accelerator.HealthResetRequired {
 		t.Fatalf("after a check between the events = %q, want the later Xid 119 still holding", cards[1].HealthCode)
 	}
 	passedAt = event.Add(time.Minute)
 	cards = xidCards()
-	n.applyXidFindings(cards, passed)
+	n.cardWork().applyXidFindings(cards, passed)
 	if cards[1].HealthCode != "" || !cards[1].Healthy {
 		t.Fatalf("after a check passed since = %+v", cards[1])
 	}
@@ -76,7 +76,7 @@ func TestXidHoldsACardUntilARuntimeCheckPassesAfterIt(t *testing.T) {
 func TestNoXidWatcherChangesNothing(t *testing.T) {
 	n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, t.TempDir(), "none", nil, nil)
 	cards := xidCards()
-	n.applyXidFindings(cards, nil)
+	n.cardWork().applyXidFindings(cards, nil)
 	if cards[1].HealthCode != "" {
 		t.Fatal("changed")
 	}
