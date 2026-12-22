@@ -47,6 +47,7 @@ offline-images/
 ├── vllm-hggc/          # 平头哥 PPU HGGC · vLLM 镜像归档
 ├── sglang-hggc/        # 平头哥 PPU HGGC · SGLang 镜像归档
 ├── vllm-rocm/          # AMD ROCm · vLLM 镜像归档
+├── llama.cpp-rocm/     # AMD ROCm · llama.cpp 镜像归档（GGUF）
 └── gpuworks-agent/     # Kubernetes DaemonSet 用 agent 运行环境镜像归档
 ```
 

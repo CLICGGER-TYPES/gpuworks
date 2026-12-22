@@ -371,6 +371,13 @@
           "engine_version": "0.28.1.dev29"
         },
         {
+          "image": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:rocm10.0-vllm0.33.0-r2",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "vllm",
+          "engine_version": "0.33.0"
+        },
+        {
           "image": "gpuworks/gpuworks-runner:rocm7.2.3-vllm0.30.0-r1",
           "reason": "catalog_match",
           "compatible": true,

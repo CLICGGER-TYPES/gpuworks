@@ -13,6 +13,7 @@ Meta 开源的 29.6B 稠密多模态推理模型，支持文本与图像输入�
 | `bf16-vllm-ascend-910b-dflash2` | 华为昇腾 910B（CANN 9.3） | vLLM-Ascend 0.34.0rc1 | BF16 + DFlash-2 | 低延迟投机解码方案，内置 DFlash-2 草稿模型与 `cudagraph_capture_sizes=[1,16,32,64]`，兼容 4 × 32 GiB 与 2/4 × 64 GiB 910B |
 | `bf16-vllm-ppu-810e-dflash2` | 1 或 2 × T-Head PPU-ZW810E（96 GiB） | vLLM 0.34.0 | BF16 + DFlash-2 | **推荐**：面向编码与 Agent 低延迟场景，单卡即可无损 BF16 + DFlash-2 运行（默认 256K 上下文，双卡可调至 1M），内置 1.5 视觉与 `to=commentary` 解析补丁 |
 | `bf16-vllm-ppu-810e` | 1 或 2 × T-Head PPU-ZW810E（96 GiB） | vLLM 0.34.0 | BF16 | 无投机解码基线档，单卡/双卡开箱支持 1M 完整上下文 |
+| `int4-vllm-amd-gfx1100-w7900` | 单卡 AMD Radeon PRO W7900 / W7900D（gfx1100，48 GB） | vLLM 0.33.0（`rocm10.0-vllm0.33.0-r2`） | INT4 W4A16 AWQ | 社区 AWQ 权重（RDNA3 没有 FP8/FP4 矩阵运算），32K 上下文；工具调用与推理解析器均为 `muse_glimmer` |
 
 ## 实测性能（NVIDIA GPU 与华为昇腾 910B）
 
@@ -81,6 +82,17 @@ Meta 开源的 29.6B 稠密多模态推理模型，支持文本与图像输入�
 - **工具调用与 `to=commentary` 文本输出**：流式与非流式均正确解析 `tool_calls`、思维链 `reasoning` 及面向用户的 `content` 注释文本，并在 `completion_tokens_details.reasoning_tokens` 中准确计数。
 - **1.5 多模态视觉输入**：补齐 `use_ij_pos_encoding` 位置编码后，单卡与双卡均正确识别测试图像中的几何图形与颜色。
 - **长上下文检索**：32K（33,192 tokens）大海捞针测试单卡与双卡均 100% 准确命中。
+
+## 实测性能（Radeon PRO W7900D 48 GB）
+
+2026-12-21 经 GPUWorks 在单卡 Radeon PRO W7900D 48 GB（RDNA3，`gfx1100`）上实测，镜像 `rocm10.0-vllm0.33.0-r2`（ROCm 10，vLLM 0.33.0），档位 `int4-vllm-amd-gfx1100-w7900`：`stelterlab/Muse-Glimmer-1.5-30B-W4A16-AWQ`（20.8 GiB），`--max-model-len 32768`，稠密层走 RDNA3 W4A16 内核。试验场单请求：TTFT 0.82 s，TPOT 40 ms（25.1 tok/s）。平台评测扫描使用随机定长文本（输入 2048 / 输出 512 token，每个并发 3 轮，发压点为目标节点）：
+
+| 并发 | 输出吞吐（tok/s） | 总吞吐（tok/s） | TTFT P50 / P99 | TPOT P50 / P99 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 21.2 | 115.0 | 2.75 / 2.82 s | 41.9 / 42.0 ms |
+| 4 | 50.2 | 272.5 | 10.53 / 10.57 s | 59.2 / 63.8 ms |
+| 8 | 55.1 | 298.8 | 15.23 / 21.08 s | 114.1 / 128.4 ms |
+| 16 | 86.1 | 466.7 | 17.45 / 41.77 s | 151.0 / 167.2 ms |
 
 ## 已知限制
 
