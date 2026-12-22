@@ -206,6 +206,7 @@ func (a *apiHandlers) deploymentDTOWithInstances(rows deployment.Rows, d *store.
 	out.SleepWakesOnRequest = planning.OperatorSleepWakesOnRequest(d)
 	out.State = deployment.EffectiveState(d, out.RuntimeState, facts)
 	if withInstances {
+		out.GPUSelection = deployment.GPUSelection(d, out.NodeRequirements)
 		out.NodeRequirementLabels = a.requirementLabels(out.NodeRequirements)
 		quick, quickErr := storedLaunchConfig(d)
 		notes := deployment.InstanceNotes(rows, insts)

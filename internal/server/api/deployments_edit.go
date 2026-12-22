@@ -67,6 +67,7 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	deployment.PreservePlanPin(dep, reqs, &body.Deployment)
 	next, nextReqs, status, err := a.editedDeployment(r.Context(), dep, reqs, shape, &body.Deployment)
 	if err != nil {
 		writeErr(w, status, err)

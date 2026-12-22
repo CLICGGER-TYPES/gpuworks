@@ -295,6 +295,15 @@
       "waiting": "{{count}} replica(s) are waiting for a node",
       "candidates": "Candidate nodes",
       "requirements": "Node requirements",
+      "gpuSelection": {
+        "label": "GPU selection",
+        "pinned": "Pinned to GPU {{indexes}}",
+        "auto": "Automatically selected",
+        "multiPinned": "GPU {{indexes}} on each node",
+        "multiAuto": "Automatically selected on each node",
+        "edit": "Edit GPU selection",
+        "rank": "{{role}} · unit {{unit}} · rank {{rank}}"
+      },
       "noRequirements": "Any node",
       "strategy": {
         "spread": "Spread",

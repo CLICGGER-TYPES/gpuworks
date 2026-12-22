@@ -295,6 +295,15 @@
       "waiting": "{{count}} 个副本正在等待节点",
       "candidates": "候选节点",
       "requirements": "节点条件",
+      "gpuSelection": {
+        "label": "GPU 选择",
+        "pinned": "指定 GPU {{indexes}}",
+        "auto": "自动选择",
+        "multiPinned": "每台节点均指定 GPU {{indexes}}",
+        "multiAuto": "每台节点自动选择",
+        "edit": "编辑 GPU 选择",
+        "rank": "{{role}} · 单元 {{unit}} · Rank {{rank}}"
+      },
       "noRequirements": "任意节点",
       "strategy": {
         "spread": "分散",
