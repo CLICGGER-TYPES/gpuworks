@@ -13,14 +13,14 @@ import (
 )
 
 // Kind is what a use case's refusal is to its caller: the request is wrong,
-// the cluster's present state refuses it, or the server failed. The API maps
-// it onto an HTTP status; other callers read the ProductError inside.
+// the cluster's present state refuses it, what it acts on does not exist, or
+// the server failed. The API maps it onto an HTTP status; other callers read
+// the ProductError inside.
 //
-// The three are the statuses create and evaluate have always answered: no
-// path of theirs answers "not found" (a model or node the request names that
-// does not exist is a wrong request). planning.ScaleErrorKind is a separate,
-// older vocabulary for replica scaling, which does answer a deployment gone;
-// the two meet when scaling moves here.
+// Create and evaluate never answer KindNotFound: a model or node the request
+// names that does not exist is a wrong request. planning.ScaleErrorKind is a
+// separate, older vocabulary for replica scaling, which also answers a
+// deployment gone; the two meet when scaling moves here.
 type Kind int
 
 const (
@@ -31,6 +31,9 @@ const (
 	// KindConflict: the cluster cannot take the request as it stands now
 	// (a stale evaluation, a node gone, a storage that refuses writes).
 	KindConflict
+	// KindNotFound: the deployment, or the part of it the request acts on,
+	// does not exist for the caller.
+	KindNotFound
 )
 
 // kindError is an error with the Kind its caller should read it as.
@@ -64,6 +67,9 @@ func invalid(err error) error { return withKind(KindInvalid, err) }
 
 // conflict marks err as refused by the cluster's present state.
 func conflict(err error) error { return withKind(KindConflict, err) }
+
+// notFound marks err as the thing the request acts on not existing.
+func notFound(err error) error { return withKind(KindNotFound, err) }
 
 // internal marks err as the server's own failure, over any Kind a step
 // below gave it.
