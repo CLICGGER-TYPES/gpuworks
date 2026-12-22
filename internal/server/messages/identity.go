@@ -5,6 +5,9 @@ import "time"
 // Codes of accounts and external identities (ADR 0085): what an identity
 // connector, the sign-in routes and the account administration refuse with.
 const (
+	// ErrorAuthenticationRequired: the request names no caller whose sign-in
+	// or token holds.
+	ErrorAuthenticationRequired = "AUTHENTICATION_REQUIRED"
 	// ErrorUserDisabled: the account is disabled; sign-in, sign-in tickets,
 	// platform tokens and inference API keys of the user are refused.
 	ErrorUserDisabled = "USER_DISABLED"

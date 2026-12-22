@@ -166,13 +166,13 @@ func TestBenchmarkGatewayCredentialsRemainRevocable(t *testing.T) {
 					}
 				}
 			}
-			target, failure := fixture.handlers.resolveManagedBenchmarkTarget(request, dep.ID, "", "server")
-			if failure != nil || target.apiKey == "" {
+			target, failure := fixture.handlers.benchmarkTarget(request, dep.ID, "", "server")
+			if failure != nil || target.APIKey == "" {
 				t.Fatalf("resolve gateway credential: target=%+v failure=%+v", target, failure)
 			}
 			call := func() int {
 				req := httptest.NewRequest(http.MethodPost, "/api/v1/playground/v1/chat/completions", strings.NewReader(`{"model":"gateway-target-served"}`))
-				req.Header.Set("Authorization", "Bearer "+target.apiKey)
+				req.Header.Set("Authorization", "Bearer "+target.APIKey)
 				rec := httptest.NewRecorder()
 				router.ServeHTTP(rec, req)
 				return rec.Code

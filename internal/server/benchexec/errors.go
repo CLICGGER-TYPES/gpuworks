@@ -7,8 +7,8 @@ import (
 )
 
 // Kind is what a use case's refusal is to its caller: the request is wrong,
-// the run's present state refuses it, there is no such run, or the server
-// failed. The API maps it onto an HTTP status.
+// the present state of the run or its target refuses it, there is no such run,
+// the caller is not known, the server cannot do it, or the server failed. The API maps it onto an HTTP status.
 type Kind int
 
 const (
@@ -17,10 +17,17 @@ const (
 	// KindInvalid: the request itself is wrong, or asks for what the node its
 	// load comes from cannot do; sending it again fails again.
 	KindInvalid
-	// KindConflict: the run cannot take the request in the state it is in.
+	// KindConflict: the run, or the target of a new one, cannot take the
+	// request in the state it is in.
 	KindConflict
 	// KindNotFound: the run does not exist for the caller.
 	KindNotFound
+	// KindUnauthenticated: the request names no caller, and what it asks for
+	// is done as one.
+	KindUnauthenticated
+	// KindUnavailable: this server cannot do it as it is set up, and nothing
+	// ran; the error is a *messages.Refusal.
+	KindUnavailable
 )
 
 // kindError is an error with the Kind its caller should read it as.
@@ -45,11 +52,19 @@ func KindOf(err error) Kind {
 // invalid marks err as a wrong request.
 func invalid(err error) error { return &kindError{kind: KindInvalid, err: err} }
 
-// conflict marks err as refused by the run's present state.
+// conflict marks err as refused by the present state of the run or its target.
 func conflict(err error) error { return &kindError{kind: KindConflict, err: err} }
 
 // notFound marks err as the run not existing.
 func notFound(err error) error { return &kindError{kind: KindNotFound, err: err} }
+
+// unauthenticated marks err as the request naming no caller.
+func unauthenticated(err error) error { return &kindError{kind: KindUnauthenticated, err: err} }
+
+// unavailable marks refusal as what this server cannot do.
+func unavailable(refusal *messages.Refusal) error {
+	return &kindError{kind: KindUnavailable, err: refusal}
+}
 
 // internal marks err as the server's own failure.
 func internal(err error) error { return &kindError{kind: KindInternal, err: err} }
