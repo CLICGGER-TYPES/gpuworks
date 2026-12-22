@@ -66,7 +66,7 @@ func requireMaskedReport(t *testing.T, statuses []proto.InstanceStatus, secret, 
 
 // The engine's answer to a sleep order is masked before it is cut to length.
 func TestASleepAnswerMasksTheLaunchsValues(t *testing.T) {
-	spec := proto.InstanceDesiredState{Argv: []string{"serve", "--api-key", "sleeping-value-1"}}
+	spec := proto.InstanceDesiredState{ResolvedLaunch: proto.ResolvedLaunch{Argv: []string{"serve", "--api-key", "sleeping-value-1"}}}
 	pad := strings.Repeat("x", 280)
 	for _, body := range []string{
 		"worker refused sleeping-value-1",
@@ -97,7 +97,7 @@ func TestAFailedRunMasksTheLaunchsValues(t *testing.T) {
 	e := NewWithProber(driver, func(st proto.InstanceStatus) { statuses = append(statuses, st) }, slog.Default(), t.TempDir(), injectionProber{})
 	h := newSleepHTTPServer(t)
 	e.startOrAdopt(t.Context(), proto.InstanceDesiredState{
-		UUID: "run-mask", Image: "repo:v1", Entrypoint: []string{command},
+		UUID: "run-mask", Image: "repo:v1", ResolvedLaunch: proto.ResolvedLaunch{Entrypoint: []string{command}},
 		APIPort: h.port(t), Ports: []int{h.port(t)}, StartTimeout: 1,
 	})
 	requireMaskedReport(t, statuses, "running-value", proto.ErrorContainerRunFailed)

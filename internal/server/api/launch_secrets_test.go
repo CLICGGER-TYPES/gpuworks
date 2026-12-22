@@ -408,7 +408,7 @@ func TestCatalogTemplateExportAsksWhetherTheCallerReadsTemplates(t *testing.T) {
 		{[]string{"deployments.read", "templates.read"}, http.StatusOK, "%d [] redacted"},
 		{[]string{"deployments.read"}, http.StatusForbidden, "%d [] redacted without templates"},
 	} {
-		restrictions.Store(auth.NewActionRestrictions([]auth.RestrictionRow{{TenantID: store.DefaultTenantID, Allow: c.allow}}))
+		restrictions.Store(auth.NewActionRestrictions([]auth.RestrictionRow{{TenantID: uint(store.DefaultTenantID), Allow: c.allow}}))
 		exporter.calls = nil
 		if rec := rig.do(member, http.MethodGet, "/api/v1/inference-templates", ""); rec.Code != c.status {
 			t.Errorf("allowed %q: templates = %d %s, want %d", c.allow, rec.Code, rec.Body, c.status)
