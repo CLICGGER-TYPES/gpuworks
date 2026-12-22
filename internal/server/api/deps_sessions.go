@@ -180,7 +180,6 @@ var depsMemberGroups = map[string]memberGroup{
 	"LogsContext":                              memberNone,
 	"LogsHistogram":                            memberNone,
 	"LogsSearch":                               memberNone,
-	"MetricsIngest":                            memberNone,
 	"MetricsLatest":                            memberNone,
 	"MetricsQuery":                             memberNone,
 	"ModelLogos.Dir":                           memberNone,

@@ -123,7 +123,7 @@
 - `agentupgrade`：持久、串行的 agent 升级请求编排、排空保持与车队升级状态追踪。
 - `analytics`：用量分析查询服务（[ADR 0055](../adr/0055-long-term-statistics.md)），按小时或按天汇总 `stats.db` 与主库 token 用量并输出 API 视图。
 - `batch`：OpenAI 兼容的异步 Batch API（`/v1/batches`，见 [Batch API](../how-to/batch-api.md)），通过 `Repo` 与 `Sender` 接口与 store、网关解耦。
-- `cardhealth`：每张加速卡最近一次健康检查的内存视图与持续告警/故障区间的落库追踪。
+- `cardhealth`：每张加速卡最近一次健康检查的内存视图与持续告警/故障区间的落库追踪。卡检查接口的用例也在这里：节点的检查表格、没有可展示检查时的原因与能否立即复查（`NodeTable`），以内存中的值为准的失败记录（`Records`），以及向 agent 取一项检查的最近一次运行（`LastRun`）和立即复查一张卡（`Recheck`）。不依赖 store：节点、卡的归属与记录经窄接口以本包自己的类型读入（实现在 `api/card_health.go`），agent 会话与调用由调用方传入；拒绝带 `Kind`，api 映射成 HTTP 状态。
 - `clustergeneration` / `clustermembers` / `restorehold` / `memberdata` / `materialsync`：控制面集群成员管理与数据布局。`clustergeneration` 对比集群代际并在被恢复取代时锁死业务（[ADR 0137](../adr/0137-membership-and-cluster-generation.md)）；`clustermembers` 经 enrollment 监听列出、移除或替换成员；`restorehold`（叶子包）记录恢复完成后的调度暂停标记；`memberdata`（[ADR 0120](../adr/0120-member-local-data-in-a-cluster.md)）登记数据目录下每类文件的归属（复制物料、成员本地扇出、成员独占、可派生缓存）并提供带类型句柄；`materialsync`（[ADR 0148](../adr/0148-data-materials-degrade-trust-roots-close.md)）计算成员间缺失与待清理的数据类文件清单。
 - `materials`：集群物料的复制、清单、证明、资格确认、持有方路由、读取补齐与清理，全部在 `dqlite` 标签后；成员的状态归 `Service`，`app` 经 `Host` 只接线一次。不导入 `store` 与 `app`（`make check-architecture` 守护）：值类型、错误与它声明的 `Repo` 接口在叶子包 `materialmodel`，`store` 的 `MaterialRepo()` 实现它。
 - `countlimit`：按租户统计资源数量限额的维度定义、非热路径计数与准入判定（[ADR 0102](../adr/0102-count-limits-and-resource-scope.md)）。
