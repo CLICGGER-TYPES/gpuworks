@@ -23,7 +23,7 @@ func (a *apiHandlers) templateLibrary() *inferencecatalog.Library {
 // library.
 func templateLibraryStatus(err error) int {
 	switch inferencecatalog.KindOf(err) {
-	case inferencecatalog.KindInvalid:
+	case inferencecatalog.KindInvalid, inferencecatalog.KindUnreadable:
 		return http.StatusBadRequest
 	case inferencecatalog.KindConflict:
 		return http.StatusConflict

@@ -245,22 +245,11 @@ func (a *apiHandlers) importOnlineTemplate(w http.ResponseWriter, r *http.Reques
 	if selected == nil {
 		return
 	}
-	rows, publication := selected.rows, selected.publication
-	channel := chi.URLParam(r, "channel")
-	err := a.templateLibrary().Update(func(change *inferencecatalog.Change) error {
-		if err := change.Put(selected.files); err != nil {
-			return err
-		}
-		change.Attach(rows)
-		return a.d.Store.ImportOnlineInferenceSpec(rows, req.Overwrite, channel, publication.Version)
-	})
+	spec := inferencecatalog.OnlineSpec{Rows: selected.rows, Files: selected.files, Channel: chi.URLParam(r, "channel"), Version: selected.publication.Version}
+	templateID, err := a.templateLibrary().ImportOnline(spec, req.Overwrite)
 	if err != nil {
-		if errors.Is(err, store.ErrInferenceCatalogConflict) {
-			writeProductError(w, http.StatusConflict, ErrorOnlineSpecConflict, "a user spec with this name already exists", nil)
-		} else {
-			writeErr(w, http.StatusInternalServerError, err)
-		}
+		writeTemplateLibraryErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, dto.OnlineTemplateImported{Channel: channel, TemplateID: rows[0].ID, SpecName: req.SpecName, Version: publication.Version})
+	writeJSON(w, http.StatusOK, dto.OnlineTemplateImported{Channel: spec.Channel, TemplateID: templateID, SpecName: req.SpecName, Version: spec.Version})
 }

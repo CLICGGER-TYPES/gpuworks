@@ -40,9 +40,13 @@ type libraryFake struct {
 	created    bool
 	skipped    []Skipped
 	pruned     []string
+	official   []InferenceModel // what PutOfficial reads
 	fail       map[string]error
+	passes     map[string]int // how many calls succeed before fail applies
 	calls      []string
 	put        fs.FS
+	written    []store.InferenceModel // what the last import was given
+	kept       []store.InferenceCatalogKeep
 }
 
 // newLibraryFake holds a template with documentation in the model's package
@@ -53,7 +57,7 @@ func newLibraryFake(t *testing.T) *libraryFake {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &libraryFake{rows: map[string]store.InferenceModel{}, fail: map[string]error{}, created: true, files: map[string][]byte{
+	f := &libraryFake{rows: map[string]store.InferenceModel{}, fail: map[string]error{}, passes: map[string]int{}, created: true, official: tunedCatalog().Models, files: map[string][]byte{
 		modelDigest + " " + tunedID + " " + tunedReadme: []byte("# Tuned\n"),
 		specDigest + " " + tunedID + " " + tunedAsset:   tunedAssetData,
 	}}
@@ -99,7 +103,15 @@ func (f *libraryFake) withoutPackages() *Library {
 
 func (f *libraryFake) call(name string, args ...string) error {
 	f.calls = append(f.calls, strings.Join(append([]string{name}, args...), " "))
-	return f.fail[name]
+	return f.failure(name)
+}
+
+func (f *libraryFake) failure(key string) error {
+	if f.passes[key] > 0 {
+		f.passes[key]--
+		return nil
+	}
+	return f.fail[key]
 }
 
 func (f *libraryFake) Lock()   { _ = f.call("lock") }
@@ -109,7 +121,7 @@ func (f *libraryFake) InferenceModelByModelID(modelID string) (*store.InferenceM
 	if err := f.call("model", modelID); err != nil {
 		return nil, err
 	}
-	if err := f.fail["model "+modelID]; err != nil {
+	if err := f.failure("model " + modelID); err != nil {
 		return nil, err
 	}
 	row, ok := f.rows[modelID]
@@ -129,6 +141,34 @@ func (f *libraryFake) DeleteUserInferenceSpec(modelID, specName string) (bool, e
 
 func (f *libraryFake) DeleteUserInferenceTemplate(modelID string) error {
 	return f.call("delete-template", modelID)
+}
+
+func (f *libraryFake) write(name string, models []store.InferenceModel, args ...string) error {
+	for _, model := range models {
+		args = append(args, model.ModelID)
+	}
+	if err := f.call(name, args...); err != nil {
+		return err
+	}
+	f.written = models
+	for i := range models {
+		models[i].ID = uint(70 + i)
+		f.rows[models[i].ModelID] = models[i]
+	}
+	return nil
+}
+
+func (f *libraryFake) ImportUserInferenceCatalog(models []store.InferenceModel, overwrite bool) error {
+	return f.write("import", models, fmt.Sprint(overwrite))
+}
+
+func (f *libraryFake) ImportOnlineInferenceSpec(models []store.InferenceModel, overwrite bool, channel, version string) error {
+	return f.write("import-online", models, fmt.Sprint(overwrite), channel, version)
+}
+
+func (f *libraryFake) ReconcileInferenceCatalogKeeping(models []store.InferenceModel, keep []store.InferenceCatalogKeep) error {
+	f.kept = keep
+	return f.write("reconcile", models)
 }
 
 func (f *libraryFake) ReferencedCatalogPackageDigests() ([]string, error) {
@@ -155,7 +195,15 @@ func (f *libraryFake) PutOfficial(files fs.FS) (Package, []Skipped, string, bool
 		return Package{}, nil, "", false, err
 	}
 	f.put = files
-	return Package{Catalog: tunedCatalog()}, f.skipped, storedDigest, f.created, nil
+	return Package{Catalog: FlatCatalog{Models: f.official}}, f.skipped, storedDigest, f.created, nil
+}
+
+// Load reads back the package that was put last.
+func (f *libraryFake) Load(digest string) (Package, error) {
+	if err := f.call("load", digest); err != nil {
+		return Package{}, err
+	}
+	return LoadPackage(f.put)
 }
 
 func (f *libraryFake) read(name, digest, modelID, file string) ([]byte, error) {
@@ -192,6 +240,15 @@ func wantFailure(t *testing.T, err error, kind Kind, is error) {
 	t.Helper()
 	if err == nil || KindOf(err) != kind || !errors.Is(err, is) || err.Error() != is.Error() {
 		t.Fatalf("err = %v (kind %d), want %v of kind %d", err, KindOf(err), is, kind)
+	}
+}
+
+// wantUncoded checks a failure that carries no code by its Kind and text.
+func wantUncoded(t *testing.T, err error, kind Kind, text string) {
+	t.Helper()
+	var product *messages.ProductError
+	if err == nil || KindOf(err) != kind || err.Error() != text || errors.As(err, &product) {
+		t.Fatalf("err = %v (kind %d), want %q of kind %d", err, KindOf(err), text, kind)
 	}
 }
 

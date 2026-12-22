@@ -21,7 +21,7 @@ const (
 	ErrorImageFrameworkVersionRequired   = messages.ErrorImageFrameworkVersionRequired
 	ErrorImageSeriesVersionRequired      = "IMAGE_SERIES_VERSION_REQUIRED"
 	ErrorCatalogPackageDigestInvalid     = "CATALOG_PACKAGE_DIGEST_INVALID"
-	ErrorCatalogPackageRequiredForFiles  = "CATALOG_PACKAGE_REQUIRED_FOR_FILES"
+	ErrorCatalogPackageRequiredForFiles  = messages.ErrorCatalogPackageRequiredForFiles
 	ErrorImageImportInvalid              = "IMAGE_IMPORT_INVALID"
 	ErrorImageImportUnsupported          = "IMAGE_IMPORT_UNSUPPORTED"
 	ErrorImageImportConflict             = "IMAGE_IMPORT_CONFLICT"
@@ -32,6 +32,6 @@ const (
 	ErrorUpdateNotPublished              = "UPDATE_NOT_PUBLISHED"
 	ErrorUpdateNoChannel                 = "UPDATE_NO_CHANNEL"
 	ErrorUpdateCatalogIncompatible       = "UPDATE_CATALOG_INCOMPATIBLE"
-	ErrorOfficialCatalogPackageRequired  = "OFFICIAL_CATALOG_PACKAGE_REQUIRED"
+	ErrorOfficialCatalogPackageRequired  = messages.ErrorOfficialCatalogPackageRequired
 	ErrorOfficialCatalogNeedsNewerServer = "OFFICIAL_CATALOG_NEEDS_NEWER_SERVER"
 )
