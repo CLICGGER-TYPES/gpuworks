@@ -94,3 +94,20 @@ type DeleteBlockers struct {
 	Instances   int
 	Deployments int
 }
+
+// Node is one enrolled node of an entry.
+type Node struct {
+	ID   uint
+	UUID string
+}
+
+// InUseError refuses deleting an entry or one of its nodes because something
+// still uses it, as whoever deletes may read it: the product code, its
+// English text and its params, which name no user that caller may not see.
+type InUseError struct {
+	Code   string
+	Text   string
+	Params map[string]any
+}
+
+func (e *InUseError) Error() string { return e.Text }

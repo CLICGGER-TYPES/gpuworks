@@ -192,3 +192,72 @@ func (r *SlurmClusterRepo) SlurmClustersWithSharedStorage() (map[uint]bool, erro
 func (r *SlurmClusterRepo) SlurmClustersLastSeen(clusterIDs ...uint) (map[uint]time.Time, error) {
 	return r.st.SlurmClustersLastSeen(clusterIDs...)
 }
+
+// SlurmClusterDeletion is the repository as one caller deletes an entry with
+// it: its refusals are worded for that caller's tenant.
+type SlurmClusterDeletion struct {
+	*SlurmClusterRepo
+	by Deleter
+}
+
+// DeletingAs is the repository for a deletion that by asks for.
+func (r *SlurmClusterRepo) DeletingAs(by Deleter) *SlurmClusterDeletion {
+	return &SlurmClusterDeletion{SlurmClusterRepo: r, by: by}
+}
+
+// refusal is err as the projection answers it: ErrNotFound as the
+// projection's own, a refused deletion as the caller may read it, anything
+// else as it is.
+func (d *SlurmClusterDeletion) refusal(err error) error {
+	var used *InUseError
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return slurmmodel.ErrNotFound
+	case errors.As(err, &used):
+		return d.inUse(used)
+	}
+	return err
+}
+
+func (d *SlurmClusterDeletion) inUse(used *InUseError) *slurmmodel.InUseError {
+	return &slurmmodel.InUseError{Code: used.Code, Text: used.Error(), Params: used.Params(d.by.Tenant)}
+}
+
+// SlurmClusterNodes lists the nodes of an entry.
+func (d *SlurmClusterDeletion) SlurmClusterNodes(clusterID uint) ([]slurmmodel.Node, error) {
+	rows, err := d.st.SlurmClusterNodes(clusterID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]slurmmodel.Node, len(rows))
+	for i, n := range rows {
+		out[i] = slurmmodel.Node{ID: n.ID, UUID: n.UUID}
+	}
+	return out, nil
+}
+
+// SlurmNodeUsers is the refusal the deployments that name any of an entry's
+// nodes make (SlurmClusterNodesInUse), nil when none does. It is a read ahead
+// of the deletion, which decides again.
+func (d *SlurmClusterDeletion) SlurmNodeUsers(nodeIDs ...uint) (*slurmmodel.InUseError, error) {
+	refs, err := d.st.NodeDeploymentReferences(nodeIDs...)
+	if err != nil || len(refs) == 0 {
+		return nil, err
+	}
+	return d.inUse(SlurmClusterNodesInUse(refs)), nil
+}
+
+func (d *SlurmClusterDeletion) RevokeSlurmCluster(uuid string) error {
+	return d.refusal(d.st.RevokeSlurmCluster(uuid))
+}
+
+// DeleteSlurmNode deletes one node as the caller does, taking no deployment
+// with it.
+func (d *SlurmClusterDeletion) DeleteSlurmNode(uuid string) error {
+	_, err := d.st.DeleteNodeAndDeployments(uuid, false, d.by)
+	return d.refusal(err)
+}
+
+func (d *SlurmClusterDeletion) DeleteSlurmCluster(uuid string) error {
+	return d.refusal(d.st.DeleteSlurmCluster(uuid))
+}
