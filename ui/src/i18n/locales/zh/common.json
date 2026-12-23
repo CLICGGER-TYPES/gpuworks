@@ -646,6 +646,7 @@
     "ONLINE_TEMPLATE_SELECTION_REQUIRED": "请选择在线模板目录中的模型和档位。",
     "ONLINE_TEMPLATE_UNAVAILABLE": "当前版本无法使用所选在线档位。",
     "ONLINE_TEMPLATE_CONFLICT": "同名用户档位已存在。",
+    "ONLINE_TEMPLATE_MODEL_ID_TAKEN": "共享模板库之外的模板已使用该模型标识，无法导入。",
     "CATALOG_PACKAGE_DIGEST_INVALID": "推理目录包 digest 无效。",
     "CATALOG_PACKAGE_REQUIRED_FOR_FILES": "带资产或说明文档的推理目录必须使用 .gpuworks-catalog.tar.gz 包，或者覆盖已有的带包模型。",
     "IMAGE_IMPORT_INVALID": "镜像导入 JSON 或 YAML 无效：{{detail}}",

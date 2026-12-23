@@ -223,7 +223,7 @@ var writeRouteDocs = map[string]string{
 
 	"POST /api/v1/images/{}/nodes/{}/sync/retry": "重试节点镜像获取；节点间同步沿用记录的源节点与上次限速。重试本地导入需管理员重新提供 `source: local` 和 `archive_path`，空请求重试上次的本地文件返回 400 `IMAGE_ARCHIVE_PATH_REQUIRED`",
 
-	"POST /api/v1/inference-templates/channels/{}": "用同样的三个字段导入指定档位及其依赖，保留渠道和版本。目录更新时返回 409，覆盖同名用户档位需明确传 `overwrite: true`。",
+	"POST /api/v1/inference-templates/channels/{}": "用同样的三个字段导入指定档位及其依赖，保留渠道和版本。目录更新时返回 409，覆盖同名用户档位需明确传 `overwrite: true`。模型标识已被共享模板库之外的模板使用时返回 409 `ONLINE_TEMPLATE_MODEL_ID_TAKEN`，传 `overwrite` 也不能导入。",
 
 	"POST /api/v1/inference-templates/clone": "克隆模板为可编辑的用户档位。传入 `source_model_id`，可同时指定 `spec_source` 和 `spec_name` 克隆单个档位。内置与用户档位同名时必须指定，否则返回 409",
 

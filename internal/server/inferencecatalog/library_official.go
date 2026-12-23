@@ -104,8 +104,8 @@ type OnlineSpec struct {
 
 // ImportOnline adds the chosen spec to the user's own and answers the row ID
 // of its template. A user spec of that name is KindConflict, unless overwrite
-// is set or it came from the same publication; anything else that stops it is
-// KindInternal.
+// is set or it came from the same publication, and so is a model ID that
+// somebody's private copy has; anything else that stops it is KindInternal.
 func (l *Library) ImportOnline(spec OnlineSpec, overwrite bool) (templateID uint, err error) {
 	err = l.Update(func(change *Change) error {
 		if err := change.Put(spec.Files); err != nil {
@@ -116,6 +116,11 @@ func (l *Library) ImportOnline(spec OnlineSpec, overwrite bool) (templateID uint
 	})
 	if errors.Is(err, store.ErrInferenceCatalogConflict) {
 		return 0, conflict(productError(messages.ErrorOnlineSpecConflict, "a user spec with this name already exists", nil))
+	}
+	// The import is of the shared library, which does not see private copies:
+	// say that the ID is taken, not by whom.
+	if errors.Is(err, store.ErrNotFound) {
+		return 0, conflict(productError(messages.ErrorOnlineModelIDTaken, "a template outside the shared library already uses this model ID", nil))
 	}
 	if err != nil {
 		return 0, internal(err)

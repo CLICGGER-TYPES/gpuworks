@@ -646,6 +646,7 @@
     "ONLINE_TEMPLATE_SELECTION_REQUIRED": "Select a model and spec from the online template catalog.",
     "ONLINE_TEMPLATE_UNAVAILABLE": "The selected online spec is unavailable on this version.",
     "ONLINE_TEMPLATE_CONFLICT": "A user spec with this name already exists.",
+    "ONLINE_TEMPLATE_MODEL_ID_TAKEN": "A template outside the shared library already uses this model ID, so this spec cannot be imported.",
     "CATALOG_PACKAGE_DIGEST_INVALID": "The inference catalog package digest is invalid.",
     "CATALOG_PACKAGE_REQUIRED_FOR_FILES": "Catalog assets and documentation require a .gpuworks-catalog.tar.gz package, or overwrite of an existing packaged model.",
     "IMAGE_IMPORT_INVALID": "The image import JSON or YAML is invalid: {{detail}}",
