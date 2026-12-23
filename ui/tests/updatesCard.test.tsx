@@ -17,6 +17,9 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "setPointerCapture", { v
 Object.defineProperty(dom.window.HTMLElement.prototype, "releasePointerCapture", { value() {}, configurable: true });
 class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
 Object.defineProperty(globalThis, "ResizeObserver", { value: ResizeObserverStub, configurable: true });
+// A cluster member's card listens to the change stream; the browser has one to open.
+class SilentEventSource { readyState = 0; addEventListener() {} removeEventListener() {} close() {} }
+Object.defineProperty(globalThis, "EventSource", { value: SilentEventSource, configurable: true });
 const closeChannels = trackMessageChannels();
 
 const settingsLocale = JSON.parse(fs.readFileSync(new URL("../src/i18n/locales/en/settings.json", import.meta.url), "utf8"));

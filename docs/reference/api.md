@@ -116,7 +116,7 @@ JSON 字段按 [API 规范](api-conventions.md) 使用 snake_case，例如 `node
 默认租户之外的账号只在两种事件上收到 `key`：所有租户共用的目录（`model`、`image`、`inference_template`），以及本租户账号的 `account_state`（它的 `key` 为 `<租户 id>:<账号 id>`）；租户的 `tenant_state` 不发给它；其余事件 `key` 为空。目录的事件原样保留 `reason`；`deployment`、`instance`、`batch`、`benchmark`、`apikey`、`modelfile` 的事件，以及 `node` 的上下线（`state:` 开头）与例行状态上报（`status`），只在 `reason` 是由小写字母、`_`、`-`、`:` 组成的短词时保留它；其余事件（节点的其他变化、存储、网络、设置等，以及流不认识的事件名）只有事件名。别的租户的 `account_state` 不发给它。连接建立时的 `node`（`connected`）与合并的 `status` 照常发出。这样它看不出别的租户的哪一行变了，也拿不到角色上限不给它看的平台数据。默认租户的账号收不到别的租户的 `account_state`，其余事件（包括 `tenant_state`）原样收到。
 每个 agent 每分钟上报一次状态，对应 `node` 事件的 `reason` 为 `status`；同一条连接上这类事件每 5 秒最多推送一次：
 窗口内第一条立即推送，其余合并为窗口结束时的一条，`key` 为空。节点的其他变化（上下线、调度、删除等）不合并。
-连接建立时先推送 `node`（`reason` 为 `connected`；在控制面集群的 leader 任期内另带 `since`（RFC3339 UTC，本任期开始时刻）与 `since_reason: "leader_change"`，单机省略，见 [ADR 0120](../adr/0120-member-local-data-in-a-cluster.md) 决策 8）和一条 `ping`，之后每 2 秒推送一条 `ping`（`event: ping`、`data: {}`）。`ping` 不对应任何资源，只说明连接仍在传输，客户端不需要为它重新拉取；它是具名事件而不是 SSE 注释，因为 `EventSource` 不把注释交给页面。控制台在断开或收到可重试结束事件后 3 秒内重连到新 leader，在收到过 `ping` 的连接上约 4 秒没有收到任何事件时，认为连接已经失效（例如控制面地址切换到另一个成员后，旧连接既不断开也不再传输），断开并立即重连；没有推送过 `ping` 的连接不按此判断。
+连接建立时先推送 `node`（`reason` 为 `connected`；在控制面集群的 leader 任期内另带 `since`（RFC3339 UTC，本任期开始时刻）与 `since_reason: "leader_change"`，平台管理员还带 `leader_change`，即本成员为什么成为 leader：`{at, notice, code, params, message}`，`at` 是接管时刻，`notice` 为真表示计划外、且不超过 24 小时的换主，数据库进程启动后的第一个任期没有它；单机都省略，见 [ADR 0120](../adr/0120-member-local-data-in-a-cluster.md) 决策 8）和一条 `ping`，之后每 2 秒推送一条 `ping`（`event: ping`、`data: {}`）。`ping` 不对应任何资源，只说明连接仍在传输，客户端不需要为它重新拉取；它是具名事件而不是 SSE 注释，因为 `EventSource` 不把注释交给页面。控制台在断开或收到可重试结束事件后 3 秒内重连到新 leader，在收到过 `ping` 的连接上约 4 秒没有收到任何事件时，认为连接已经失效（例如控制面地址切换到另一个成员后，旧连接既不断开也不再传输），断开并立即重连；没有推送过 `ping` 的连接不按此判断。
 `/api/v1/instances/{uuid}/logs` 打开时先推送容器最近 200 行，之后跟随新输出；实例所在节点的 agent 暂未连接时返回 503 并带 `Retry-After: 2`，客户端按它的秒数等待后重新打开。节点已记为离线超过 2 分钟时返回 409 `NODE_OFFLINE`（`params.node`），不带 `Retry-After`：客户端停止重试并显示原因。
 跟随结束时（客户端断开除外），流的最后一个事件是 `event: end`，`data` 为 `{"code", "error", "params"?, "retry"}`：`code` 说明原因，`error` 是英文 fallback，`retry` 由服务器决定客户端是否应重新打开。`LOG_FOLLOW_CONTAINER_STOPPED`（容器没在运行）与 `LOG_FOLLOW_BROKEN`（容器运行中，但运行时的日志读取进程反复刚开始就退出，`params` 带 `runtime`、`restarts`；容器日志文件多半已损坏，重建实例才能恢复）的 `retry` 为 `false`；`LOG_FOLLOW_UNAVAILABLE`（agent 打不开容器日志，`params.runtime`）、`LOG_FOLLOW_NO_RUNTIME`（节点没有配置容器运行时）与 `LOG_STREAM_ENDED`（agent 没有给出原因，例如老版本 agent）的 `retry` 为 `true`。
 
@@ -505,7 +505,7 @@ server 没有主密钥、无法加密第二因素时，这些路由返回 `503 M
 | POST | `/api/v1/nodes/{uuid}/recovery/probe` | 手动触发一次离线节点恢复探测；什么都没做时 `skipped_code`（`RECOVERY_SKIPPED_*`）说明原因，失败时 `error_code` 是记在节点上的同一个码，`skipped_reason`、`error` 是英文原文 | JWT(admin) |
 | POST | `/api/v1/nodes/{uuid}/token/regenerate` | 重新生成节点 token（会踢掉当前连接） | JWT(admin) |
 | DELETE | `/api/v1/nodes/{uuid}` | 默认通过保存的 SSH 凭据卸载 agent（Kubernetes 节点不卸载：agent 属于集群的 DaemonSet，只要 DaemonSet 仍选中该节点就会重新接入），确认完成后删除记录，返回 `{"status":"deleted","agent_uninstalled":true}`。没有已保存的 SSH 凭据时回 409 `NODE_DELETE_SSH_REQUIRED`，保留节点并提示配置 SSH 后重试，或手动卸载后使用 `?force=true`。卸载未确认回 409 `NODE_UNINSTALL_UNCONFIRMED`，保留节点及 SSH 凭据，并提示修复 SSH 后重试或手动卸载后强制移除。显式 `?force=true` 跳过卸载，仅删除记录，返回 `agent_uninstalled:false`。有部署使用该节点（在其上有实例，或把它列为部署节点）时两种方式都先于卸载返回 409 `NODE_IN_USE`，`params.deployments` 列出各部署 `{id, name, state, instances}`，`count` 是调用方租户的这些部署数（列表至多 20 项）；节点由所有租户共用，这里只点名调用方租户的部署，别的租户使用该节点的部署只给个数 `other_tenants`（没有时不出现），`deployment_count` 是所有租户里的总数（参数形状见[「仍被使用」的拒绝](api-conventions.md#仍被使用的拒绝)）。`deletable_with_deployments` 表示调用方能否把它们与节点一起删除：它们全部已停止且已没有任何实例记录，并且全在调用方的租户里，或调用方是平台管理员；此时带 `?delete_stopped_deployments=true` 会把这些部署（含别的租户的）与节点在同一事务里一起删除，仍有运行中的、或调用方不能删别的租户的部署时整体拒绝，什么都不删；节点上还有不属于任何部署的实例时回 409 `NODE_DELETE_HAS_INSTANCES`（`instance_count`）；计算实例数时不算该节点上只等待被移除的实例行（它们随节点一起清掉）。SSH 卸载完成后才因新出现的部署被拒时，参数另带 `agent_uninstalled: true`，节点保留，可改用 `force=true` 重试。force 非布尔值或重复参数回 400；节点不存在回 404 | JWT |
-| GET | `/api/v1/events` | SSE 变更事件流（集群 leader 任期内首帧 `node` `connected` 事件带 `since` 与 `since_reason: "leader_change"`，单机省略） | JWT |
+| GET | `/api/v1/events` | SSE 变更事件流（集群 leader 任期内首帧 `node` `connected` 事件带 `since` 与 `since_reason: "leader_change"`，平台管理员还带换主原因 `leader_change`，单机省略） | JWT |
 
 ### Agent 批量升级
 
@@ -3398,6 +3398,7 @@ Playground 与 `/v1` 网关的边界、外部模型命名 `external:<config-id>:
 | `experience_available` | 布尔（`false` 时省略）；为 `true` 表示当前服务端提供功能体验环境；集群成员或未装配体验启动器时为 `false`，控制台据此隐藏设置页体验卡片而不发起 `/api/v1/experience` 请求 |
 | `tenants_available` | 布尔（`false` 时省略）；调用方有 `tenants.manage`，并且此刻能建租户或已有默认租户之外的租户时为 `true`。控制台据此提供租户菜单与租户页；没有扩展设定租户容量、只有默认租户时省略 |
 | `tenant_shown` | 布尔（`false` 时省略）；调用方不在默认租户，或者此刻能建租户，或者已有默认租户之外的租户时为 `true`，不看角色。控制台据此在账号菜单显示调用方所在的租户（`/auth/me` 的 `tenant`）；没有扩展设定租户容量、只有默认租户时省略 |
+| `leader_change_notice` | 布尔（`false` 时省略）；控制面集群最近一次换主是计划外的、且不超过 24 小时（按服务端时钟）时，对平台管理员为 `true`；单机始终省略。控制台只在它为 `true` 时为换主提示打开 `GET /api/v1/events`，换主的内容在首帧的 `leader_change` 里 |
 
 ### GPU 容量是否已知
 

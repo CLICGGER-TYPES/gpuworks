@@ -19,6 +19,7 @@ import { Notice } from "../../ui-kit/Notice";
 import { OptionSelect } from "../../ui-kit/OptionSelect";
 import type { ServerBuildInfo } from "../../serverBuildInfo";
 import { useConsoleUpgrade } from "./useConsoleUpgrade";
+import LeaderSinceRow from "./LeaderSinceRow";
 import ServerAgentNotice from "./ServerAgentNotice";
 import TemplatesSkippedNotice from "./TemplatesSkippedNotice";
 import UsageReportSwitch from "./UsageReportSwitch";
@@ -383,7 +384,7 @@ export default function UpdatesCard() {
       </div>
     }>
       <div className="gw-updates">
-        {status && <RunningBuild version={status.server.current} build={status.server.current_build} hasChannel={hasChannel} />}
+        {status && <RunningBuild version={status.server.current} build={status.server.current_build} hasChannel={hasChannel} clusterMember={status.server.self_upgrade_blocker === "cluster_member"} />}
         <SettingsSection headingId="update-version-heading" title={t("updates.updateGroup")}>
           <div className="gw-update-body">
             {!status && showServerNotice && serverNotice}
@@ -459,7 +460,7 @@ function UploadButton({ label, accept, disabled, loading, onFile }: {
   </>;
 }
 
-function RunningBuild({ version, build, hasChannel }: { version: string; build?: ServerBuildInfo; hasChannel: boolean }) {
+function RunningBuild({ version, build, hasChannel, clusterMember }: { version: string; build?: ServerBuildInfo; hasChannel: boolean; clusterMember: boolean }) {
   const { t } = useTranslation("common");
   const info = build?.version === version ? build : undefined;
   const kind = info && ["stable", "prerelease", "development"].includes(info.kind) ? info.kind : "unknown";
@@ -489,6 +490,8 @@ function RunningBuild({ version, build, hasChannel }: { version: string; build?:
           <dt>{settings("updates.buildFields.matched")}</dt>
           <dd>{info?.published_version || t("buildInfo.unmatched")}</dd>
         </>}
+        {/* Only a cluster member has another member to take over from. */}
+        {clusterMember && <LeaderSinceRow />}
       </dl>
       {info?.commit && <details className="gw-build-details">
         <summary>{t("buildInfo.details")}</summary>

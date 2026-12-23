@@ -9,7 +9,6 @@ const zh = await createI18n(["consoleBanners"], "zh");
 const { act, cleanup, render, screen } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
 const { useEvents } = await import("../src/api.ts");
-const { formatClock } = await import("../src/i18n/datetime.ts");
 const ChangeStreamNotice = (await import("../src/app/ChangeStreamNotice.tsx")).default;
 
 // The shared worker as a page sees it: a port that receives the worker's
@@ -28,7 +27,7 @@ class WorkerFixture {
   say(data: unknown) { this.port.onmessage?.({ data }); }
 }
 Object.defineProperty(globalThis, "SharedWorker", { configurable: true, value: WorkerFixture });
-afterEach(() => { cleanup(); WorkerFixture.all = []; window.sessionStorage.clear(); });
+afterEach(() => { cleanup(); WorkerFixture.all = []; });
 
 function Page({ i18n }: { i18n: typeof en.i18n }) {
   useEvents("node", () => {});
@@ -71,22 +70,23 @@ test("a stream that is down and opens again within a second never shows the noti
 
 for (const { name, i18n, locale } of [{ name: "en", ...en }, { name: "zh", ...zh }]) {
   const copy = locale.consoleBanners as Record<string, string>;
-  test(`(${name}) the change stream notice marks the leader-change origin, can be acknowledged, and returns on the next leader change`, async () => {
-    const firstSince = new Date(Date.now() - 2 * 60_000).toISOString();
-    const secondSince = new Date(Date.now() - 60_000).toISOString();
+  test(`(${name}) the disconnected warning says nothing of a leader change, and still works after one`, async () => {
     render(<Page i18n={i18n} />);
     const worker = WorkerFixture.all.at(-1)!;
-    assert.equal(screen.queryByRole("status"), null, "single-server stream without origin shows nothing");
+    for (const since of ["2026-12-18T10:15:00Z", "2026-12-19T08:30:00Z"]) {
+      act(() => worker.say({ origin: { since, since_reason: "leader_change" } }));
+      await wait(1100);
+      assert.equal(screen.queryByRole("status"), null, "the stream is open");
+      assert.equal(screen.queryByRole("button"), null, "nothing to reconnect");
+    }
 
-    act(() => worker.say({ origin: { since: firstSince, since_reason: "leader_change" } }));
-    const wantFirst = copy.liveUpdatesSinceLeaderChange.replace("{{time}}", formatClock(firstSince));
-    assert.ok(screen.getByRole("status").textContent?.includes(wantFirst));
+    act(() => worker.say({ stream: "down" }));
+    await wait(1100);
+    assert.ok(screen.getByRole("status").textContent?.includes(copy.liveUpdatesDown));
+    assert.ok(screen.getByRole("button", { name: copy.reconnectNow }));
 
-    await userEvent.click(screen.getByRole("button", { name: copy.acknowledge }));
-    assert.equal(screen.queryByRole("status"), null, "acknowledged origin stays hidden");
-
-    act(() => worker.say({ origin: { since: secondSince, since_reason: "leader_change" } }));
-    const wantSecond = copy.liveUpdatesSinceLeaderChange.replace("{{time}}", formatClock(secondSince));
-    assert.ok(screen.getByRole("status").textContent?.includes(wantSecond), "a subsequent leader change shows again");
+    act(() => worker.say({ stream: "open" }));
+    act(() => worker.say({ origin: { since: "2026-12-20T09:00:00Z", since_reason: "leader_change" } }));
+    assert.equal(screen.queryByRole("status"), null, "the warning goes with the reconnect and leaves no other notice");
   });
 }
