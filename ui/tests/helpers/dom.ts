@@ -12,7 +12,6 @@ export const dom = new JSDOM("<!doctype html><html><body></body></html>", { url:
 const names = [
   "window", "document", "navigator", "HTMLElement", "HTMLHtmlElement", "HTMLBodyElement", "HTMLInputElement", "HTMLTextAreaElement",
   "HTMLButtonElement", "HTMLSelectElement", "SVGElement", "Element", "Node", "NodeFilter", "MutationObserver", "ShadowRoot",
-  "customElements", "CSSStyleSheet",
 ] as const;
 for (const name of names) {
   Object.defineProperty(globalThis, name, { value: dom.window[name], configurable: true });

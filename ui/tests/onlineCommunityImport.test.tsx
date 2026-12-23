@@ -237,20 +237,14 @@ test("a direct handoff shows verified fields only and checks the same version ag
   assert.equal(ticket.mock.callCount(), 2);
 });
 
-async function assertReleaseCode(expected: string[]) {
-  await waitFor(() => assert.equal(document.querySelectorAll("zeron-code-container").length, expected.length));
-  const blocks = document.querySelectorAll("zeron-code-container");
-  for (const [index, block] of blocks.entries()) {
-    assert.equal(block.querySelector('[data-slot="code-block-toolbar"]'), null);
-    assert.equal(block.shadowRoot?.querySelector("[data-diffs-header]"), null);
-    assert.ok(block.classList.contains("rounded-none"));
-    assert.ok(block.classList.contains("border-0"));
-    assert.ok(block.classList.contains("overflow-auto"));
+function assertReleaseCode(expected: string[]) {
+  const blocks = [...document.querySelectorAll('[data-slot="code-viewer"]')];
+  assert.deepEqual(blocks.map(block => block.querySelector("pre")?.textContent), expected);
+  for (const block of blocks) {
+    assert.equal(block.querySelector('[data-slot="code-viewer-toolbar"]'), null);
+    assert.equal(block.querySelector("pre")?.tabIndex, 0, "keyboard users can scroll the code");
+    assert.ok(block.querySelector("pre")?.getAttribute("aria-label"));
     assert.ok(block.classList.contains("max-h-[min(45dvh,360px)]"));
-    const lines = block.shadowRoot!.querySelectorAll("[data-code] [data-line]");
-    // The code engine inserts a single newline as a placeholder on each empty row.
-    const source = Array.from(lines, line => line.textContent === "\n" ? "" : line.textContent);
-    assert.deepEqual(source, expected[index].split("\n"));
   }
 }
 
@@ -278,7 +272,7 @@ test("release details render publisher Markdown and headerless argument and scri
   assert.equal(markdown.querySelectorAll("a").length, 1);
   assert.equal(markdown.querySelector("img, b"), null);
   assert.ok(markdown.textContent?.includes("<b>literal</b>"));
-  await assertReleaseCode([JSON.stringify(details.args), script]);
+  assertReleaseCode([JSON.stringify(details.args), script]);
 });
 
 test("an explicit release preview reads the pinned version, cancels and rechecks without an import", async t => {
@@ -319,7 +313,7 @@ test("upgrade preview shows both versions of arguments and scripts without heade
   t.mock.method(api.community, "preview", async () => ({ ...releaseReview, diff, expected_local_release_id: "R19", etag: '"3"' }));
   mount();
   await screen.findByRole("button", { name: "仅更新模板" });
-  await assertReleaseCode([...diff.flatMap(row => [row.from, row.to]), JSON.stringify(details.args)]);
+  assertReleaseCode([...diff.flatMap(row => [row.from, row.to]), JSON.stringify(details.args)]);
   assert.ok(screen.getByText("暂无使用说明"));
 });
 

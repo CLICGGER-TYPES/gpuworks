@@ -144,16 +144,6 @@ require("node:child_process").execFileSync("git", ["apply", patchFile], {
 const files = names.map((name) => {
   const raw = fs.readFileSync(path.join(dir, name));
   let content = raw.toString("utf8");
-  if (name === "code-engine.json") {
-    const item = JSON.parse(content);
-    for (const file of item.files) {
-      // In this revision the worker's trailing tabs are data inside
-      // template literals. Escape them instead of trimming them.
-      if (file.path.endsWith("/worker/worker.js")) file.content = file.content.replace(/\t$/gm, "\\t");
-      else if (/\.tsx?$/.test(file.path)) file.content = file.content.replace(/ +$/gm, "");
-    }
-    content = JSON.stringify(item, null, 2) + "\n";
-  }
   if (items.has(name)) {
     const entry = items.get(name);
     const source = path.join(out, entry.name + ".tsx");
@@ -174,7 +164,7 @@ fs.writeFileSync(path.join(out, "manifest.json"), JSON.stringify({
   cliVersion,
   baseUrl: base,
   patchSha256,
-  transformation: "Registry dependencies rebased to loopback, zeron-interactions.patch applied and code-engine trailing whitespace normalized. Not an upstream public release.",
+  transformation: "Registry dependencies rebased to loopback and zeron-interactions.patch applied. Not an upstream public release.",
   files,
 }, null, 2) + "\n");
 NODE
