@@ -123,10 +123,20 @@ type signInPages struct {
 	now   atomic.Pointer[map[string][]string]
 }
 
-// SetSignInTenants narrows the entry of owner's source to the sign-in pages of
-// the tenants with these slugs, replacing what an earlier call said; no slug
-// leaves it on no page. Slugs are not checked against the tenants: one no
-// tenant has yet matches no page until the tenant is created.
+// SetSignInTenants puts the entry of owner's source on the sign-in pages of
+// the tenants with these slugs only (ADR 0136 decision 4), replacing what an
+// earlier call said; the default tenant's slug is /login. Until it is called
+// the entry is on every page; with no slug it is on none, for a source people
+// reach only from their application's home. The answer is this process's: an
+// extension calls it on every cluster member.
+//
+// A slug is what a page is named by and never changes. Slugs are not checked
+// against the tenants: one no tenant has yet matches no page until the tenant
+// is created. It narrows where the button is shown, not who may sign in where:
+// a sign-in that starts from a link, or is under way, goes on, and its ticket
+// decides the tenant.
+//
+// A source owner did not declare is IDENTITY_SOURCE_CONFLICT.
 func (r *Registry) SetSignInTenants(owner, source string, slugs ...string) error {
 	if !r.Owns(owner, source) {
 		return messages.NewProductError(messages.ErrorIdentitySourceConflict,

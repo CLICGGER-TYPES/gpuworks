@@ -117,6 +117,8 @@ type Store interface {
 	// link order: those after the link id after, at most limit; next is the
 	// after of the next page, 0 after the last.
 	AccountsBySource(source string, after uint, limit int) (accounts []Account, next uint, err error)
+	// IssueSignInTicket records the store's tenant in the ticket: redeeming it
+	// signs in there.
 	IssueSignInTicket(userID, linkID uint, source, handle string, ttl time.Duration) (string, error)
 }
 
