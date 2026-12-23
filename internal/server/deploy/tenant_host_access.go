@@ -18,13 +18,9 @@ import (
 // A mount row naming a registered model is none of these: the platform finds
 // its directory.
 func (o ContainerOverrides) TenantHostAccess() []HostAccess {
-	items := DockerArgHostAccess(o.DockerArgs)
-	for _, item := range tenantDockerArgs(o.DockerArgs) {
-		if !slices.ContainsFunc(items, func(listed HostAccess) bool { return listed.Index == item.Index && listed.Option == item.Option }) {
-			items = append(items, item)
-		}
-	}
-	slices.SortStableFunc(items, func(a, b HostAccess) int { return a.Index - b.Index })
+	// DockerArgErrors refuses the options the platform manages, by codes that
+	// name the field to use.
+	items := slices.DeleteFunc(UncontainedDockerArgs(o.DockerArgs), func(item HostAccess) bool { return item.managed })
 	for index, mount := range o.ExtraMounts {
 		switch {
 		case mount.Volume != "":
@@ -34,6 +30,24 @@ func (o ContainerOverrides) TenantHostAccess() []HostAccess {
 		}
 	}
 	return append(items, EnvHostAccess(o.Env)...)
+}
+
+// UncontainedDockerArgs lists the docker args that are not known to stay
+// inside the container, in argument order: every item of DockerArgHostAccess,
+// every option that tenantDockerOptions does not have, the ones the platform
+// manages included, one whose value names a path of the node, and an argument
+// that is no option. Outside the default tenant they are refused
+// (TenantHostAccess); in a market release and in a deployment of one each is a
+// risk to accept (officialspec.DeploymentRisks).
+func UncontainedDockerArgs(rows []string) []HostAccess {
+	items := DockerArgHostAccess(rows)
+	for _, item := range unlistedDockerArgs(rows) {
+		if !slices.ContainsFunc(items, func(listed HostAccess) bool { return listed.Index == item.Index && listed.Option == item.Option }) {
+			items = append(items, item)
+		}
+	}
+	slices.SortStableFunc(items, func(a, b HostAccess) int { return a.Index - b.Index })
+	return items
 }
 
 // TenantRefusal is the coded error that refuses an item of TenantHostAccess.
@@ -85,7 +99,9 @@ const (
 
 // tenantDockerOptions are the docker run and nerdctl run options a deployment
 // outside the default tenant may state; an option missing here is refused, so
-// one a later docker or nerdctl adds is too. Options of ADR 0129 decision 2
+// one a later docker or nerdctl adds is too. In a market release and in a
+// deployment of one, what is missing here is a risk (UncontainedDockerArgs), so
+// an option belongs here only if it is harmless in both. Options of ADR 0129 decision 2
 // that have harmless values are listed, and hostAccessValue judges the value.
 //
 // Left out on purpose, beside what names the node outright: --link and
@@ -147,13 +163,13 @@ var (
 	pathStart = regexp.MustCompile(`(^|[\s,;|=:"'\[{(])(\.{0,2}|~)/`)
 )
 
-// tenantDockerArgs lists the docker args refused outside the default tenant
+// unlistedDockerArgs lists the docker args that are not known to be harmless
 // beside the closed set: an option tenantDockerOptions does not have, one
 // whose value names a path of the node, and an argument that is neither an
 // option nor the value of one. A label or an annotation counts: the runtime
-// reads them. An option the platform manages is DockerArgErrors's to refuse,
-// unless its value names such a path.
-func tenantDockerArgs(rows []string) []HostAccess {
+// reads them. An option the platform manages is marked as such, unless its
+// value names such a path.
+func unlistedDockerArgs(rows []string) []HostAccess {
 	var items []HostAccess
 	launched := launchedDockerArgs(rows)
 	for index := 0; index < len(launched); index++ {
@@ -180,8 +196,19 @@ func tenantDockerArgs(rows []string) []HostAccess {
 			}
 		}
 		_, managed := managedDockerOptions[dockerOptionName(token)]
-		if (kind == 0 && !managed) || (kind != tenantContainerPath && namesHost(option, value)) {
-			items = append(items, HostAccess{Index: row, Arg: strings.TrimSpace(rows[row]), Option: option, key: option + "=" + value})
+		reaches := kind != tenantContainerPath && namesHost(option, value)
+		if kind == 0 || reaches {
+			items = append(items, HostAccess{Index: row, Arg: strings.TrimSpace(rows[row]), Option: option, Value: value, managed: managed && !reaches, key: option + "=" + value})
+		}
+	}
+	// The agent takes some of the platform's options out of the arguments by
+	// their text, also where docker would read a value (agentReadDockerOptions),
+	// and the arguments behind them then read differently.
+	for _, arg := range launched {
+		option := dockerOptionName(arg.option())
+		if _, managed := managedDockerOptions[option]; managed && arg.value {
+			value, _ := writtenOptionValue(strings.TrimSpace(arg.text))
+			items = append(items, HostAccess{Index: arg.row, Arg: strings.TrimSpace(rows[arg.row]), Option: option, Value: value, managed: true, key: option + "=" + value})
 		}
 	}
 	return items

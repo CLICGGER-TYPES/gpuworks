@@ -275,7 +275,10 @@
       "code_loading_env": "Environment variable that loads code",
       "download_source_env": "Environment variable that changes download sources",
       "engine_plugin": "Engine plugin file",
-      "host_mount": "Host directory or volume mounted into the container"
+      "host_mount": "Host directory or volume mounted into the container",
+      "docker_option": "Container option that may reach the node",
+      "host_access_env": "Environment variable that may reach the node",
+      "model_mount": "Model mounted outside the model directories"
     },
     "revealedRisks": "The downloaded original has high risks the preview could not show. Review and accept them, then import again.",
     "acknowledge": "I have reviewed and accept this risk ({{name}})",

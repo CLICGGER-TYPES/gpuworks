@@ -32,6 +32,9 @@ var judgedFields = map[string]struct {
 	"Components.Weights.Sources.RepoID": {remoteCode(func(s *ic.InferenceSpec) {
 		s.Components = []ic.Component{{Weights: ic.Weights{Sources: []ic.WeightSource{{RepoID: "someone/x"}}}}}
 	}), "spec.components"},
+	"Components.MountPath": {func(s *ic.InferenceSpec) {
+		s.Components = []ic.Component{{MountPath: "/usr/lib/python3/engine", Weights: ic.Weights{Sources: []ic.WeightSource{{RepoID: "someone/x"}}}}}
+	}, "spec.components"},
 }
 
 func remoteCode(set func(*ic.InferenceSpec)) func(*ic.InferenceSpec) {
@@ -50,7 +53,7 @@ var plainFields = strings.Fields(`
 	GPUs.Vendor GPUs.CC GPUs.Name GPUs.RetiredDisplayTarget GPUs.ArchID
 	Assets.SHA256 Assets.SizeBytes
 	Weights.Quantization Weights.Sources.Provider Weights.Sources.Revision Weights.Sources.Subfolder
-	Components.Name Components.Role Components.ModelID Components.WeightBytes Components.MountPath
+	Components.Name Components.Role Components.ModelID Components.WeightBytes
 	Components.Weights.Quantization Components.Weights.Sources.Provider Components.Weights.Sources.Revision Components.Weights.Sources.Subfolder
 	PDMode ShmBytes MemlockUnlimited StartTimeoutSec CPULimitMillis MemoryLimitBytes RetiredDisplayProfile
 	Dirs.Name Dirs.MountPath Dirs.LimitBytes Dirs.Retain

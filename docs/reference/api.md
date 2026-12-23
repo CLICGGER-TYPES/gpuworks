@@ -1054,13 +1054,13 @@ const importBody = {
 
 评估已导入的市场方案时，先用 `GET /api/v1/inference-templates/weight-models` 查询本地权重。将副本的 `template_id`、`community` 和 `local_spec_name` 分别传给 `template_id`、`spec_source` 和 `spec_name`。再向 `POST /api/v1/evaluate` 提交完整部署配置，使用同一个目录父记录 `template_id`、`template_spec_source=community`、`template_spec_name=<local_spec_name>` 和选中的本地权重 `model_id`。选择可见副本时只能部署当前版。私有派生模板使用自己的父记录、`user` 来源和精确档位名，限所属租户的创建账号访问，保留原始发布版本。
 
-服务端从本地原件复核签名和已知撤回，按最终启动参数、选中节点的 GPU、镜像与可读权重重新计算。评估成功时，受管档位的响应附带 `community_check`，包含 `token`、`hub`、`plan_id`、`release_id`、`source`、`effective_config_sha`、`risks`。票据最长有效五分钟，重启后失效。操作者、租户、版本、参数、实际资源或风险变化后请重新评估。普通模板不返回该字段。`risks` 按本次请求实际启动的内容判断，包括请求设置的环境变量、手工启动脚本，以及镜像入口模式（`image-entry`）下的完整命令。`container_overrides.extra_mounts` 中的主机目录和命名卷各为一个高危项 `host_mount`。挂载的已注册模型与模板组件一样参与 `trust_remote_code` 判断；不是来自 Hugging Face 或 ModelScope 的模型按来源不受信处理。
+服务端从本地原件复核签名和已知撤回，按最终启动参数、选中节点的 GPU、镜像与可读权重重新计算。评估成功时，受管档位的响应附带 `community_check`，包含 `token`、`hub`、`plan_id`、`release_id`、`source`、`effective_config_sha`、`risks`。票据最长有效五分钟，重启后失效。操作者、租户、版本、参数、实际资源或风险变化后请重新评估。普通模板不返回该字段。`risks` 按本次请求实际启动的内容判断，凡是不能确定无害的设置都列为高危项，规则见[模板与受管部署的风险规则](#模板与受管部署的风险规则)。
 
 明确确认启动后，向 `POST /api/v1/deployments` 提交评估时的部署配置。请求须各带一个 `X-Community-Check`、`X-Accepted-Risks` 和 `Idempotency-Key`。高危 ID 取自本次评估，去重排序后用逗号连接。无高危项时显式传空风险头。幂等键为 1–128 个可见 ASCII 字符，不能含逗号。服务端重新核对实际资源和信任状态，在同一事务内创建部署，保存原版本、启动参数、附件引用和票据消费记录。201 表示创建成功。请通过 `GET /api/v1/deployments/{id}` 检查实例状态后再验证推理。
 
 同一租户和账号在 24 小时内以原键重试同一档位的相同请求，可取回原部署 ID，服务重启后仍有效。原键改请求返回 409 `IDEMPOTENCY_CONFLICT`。换键重用票据返回 409 `PREVIEW_CONSUMED`。未提交成功且评估已过期时需要重新评估。
 
-编辑受管部署时，部署始终使用创建时的原版本，副本之后升级、移除，或私有副本被所有者改写，都不影响编辑，租户内能编辑部署的账号都可以操作。带 `deployment_id` 的 `POST /api/v1/evaluate` 按该版本预览，不返回 `community_check`，也不要求节点已准备好镜像和权重。预览与 `PUT /api/v1/deployments/{id}`（含 `dry_run=1`）执行相同的检查。镜像、启动参数或容器覆盖有变化时，重新核验原版本的签名、撤回和信任有效期。若变化带来创建时未确认的高危项，返回 `DEPLOYMENT_EDIT_RISK_UNCONFIRMED`，`params.fields` 列出涉及的字段，请重新部署该模板并确认风险。启动参数和容器参数按单个高危选项及其取值比较，在已确认的高危选项旁增删普通参数可以直接保存。挂载按行比较，把已确认的可写挂载改为只读可以直接保存。手工脚本和镜像入口模式下的完整命令按整段比较。启动配置不变的编辑不受影响，例如改名或调整副本数。刷新受管部署的镜像来源时，同样重新核验原版本，新来源带来未确认的高危项时返回相同的错误码。
+编辑受管部署时，部署始终使用创建时的原版本，副本之后升级、移除，或私有副本被所有者改写，都不影响编辑，租户内能编辑部署的账号都可以操作。带 `deployment_id` 的 `POST /api/v1/evaluate` 按该版本预览，不返回 `community_check`，也不要求节点已准备好镜像和权重。预览与 `PUT /api/v1/deployments/{id}`（含 `dry_run=1`）执行相同的检查。镜像、启动参数或容器覆盖有变化时，重新核验原版本的签名、撤回和信任有效期。若变化带来创建时未确认的高危项，返回 `DEPLOYMENT_EDIT_RISK_UNCONFIRMED`，`params.fields` 列出涉及的字段，请重新部署该模板并确认风险。启动参数和容器参数按单个高危选项及其取值比较，在已确认的高危选项旁增删普通参数可以直接保存。挂载按行比较，把已确认的可写挂载改为只读可以直接保存。完整启动命令（`manual_command`）按整段比较。启动配置不变的编辑不受影响，例如改名或调整副本数。刷新受管部署的镜像来源时，同样重新核验原版本，新来源带来未确认的高危项时返回相同的错误码。
 
 受管部署不能克隆，也不能「克隆并修改」，因为副本是一次新的部署，需要重新核验版本并确认风险。部署详情、列表和 draft 的 `clone_eligible` 给出判断，`POST /api/v1/deployments/{id}/clone` 返回 409 `DEPLOYMENT_CLONE_MANAGED`。请从模板重新部署。
 
@@ -1088,7 +1088,7 @@ const importBody = {
 
 `templates.manage` 调用方用 `multipart/form-data` 的唯一 `file` 部分提交原始 YAML 或 `.gpuworks-catalog.tar.gz`，上限 16,000,000 字节。结构错误返回 400，超限返回 413，内容或签名无效返回 422，已知撤回返回 410，发布标识冲突返回 409。成功返回 200 和 `Cache-Control: no-store`。
 
-`hub, plan_id, release_id, publisher_id, source, model_key, spec_name, version` 标识方案，`file_sha, manifest_sha, format, files, image, weights` 描述收到的文件及依赖。`last_verified_at` 是本地撤回清单的核验时间，未知为 null，`revocations_stale` 表示无法确认最新撤回状态。首次预览的 `expected_local_release_id` 为 null，已有副本时返回其当前发布 ID 和强 ETag。`diff` 列出变化，`risks` 保留原始字段和值。`risks` 除发布方签名声明的风险外，还包括服务端从模板内容自行识别的项目，如手工启动命令、启动前命令、备用镜像地址、随附文件、加载代码或更改下载来源的环境变量和引擎插件。在线来源不提供模板正文时，预览只列出签名声明的风险，确认导入时先要求接受这些风险，再按下载的原件核对。原件中有未确认的高危项时返回 422 `RISK_ACK_REQUIRED` 并列出全部高危风险，核对后可用同一预览和新的幂等键重新提交。
+`hub, plan_id, release_id, publisher_id, source, model_key, spec_name, version` 标识方案，`file_sha, manifest_sha, format, files, image, weights` 描述收到的文件及依赖。`last_verified_at` 是本地撤回清单的核验时间，未知为 null，`revocations_stale` 表示无法确认最新撤回状态。首次预览的 `expected_local_release_id` 为 null，已有副本时返回其当前发布 ID 和强 ETag。`diff` 列出变化，`risks` 保留原始字段和值。`risks` 除发布方签名声明的风险外，还包括服务端从模板内容自行识别的项目，如手工启动命令、启动前命令、备用镜像地址、随附文件，规则见[模板与受管部署的风险规则](#模板与受管部署的风险规则)。在线来源不提供模板正文时，预览只列出签名声明的风险，确认导入时先要求接受这些风险，再按下载的原件核对。原件中有未确认的高危项时返回 422 `RISK_ACK_REQUIRED` 并列出全部高危风险，核对后可用同一预览和新的幂等键重新提交。
 
 `can_import` 表示内容允许在确认后保存。缺少硬件、镜像、权重或 `deployments.create` 仅影响 `blockers` 与 `can_deploy`。在线预览的 `REQUIREMENT_UNKNOWN` 表示部分条件待核验，不能进入部署配置。`can_deploy` 只反映本地预检，不预留资源。`preview_token` 绑定当前账号、租户、文件、签名清单和副本版本，有效期最长五分钟，截止时间为 `expires_at`。取消只需丢弃票据。重启后需重新预览。
 
@@ -1103,6 +1103,25 @@ const importBody = {
 在线确认沿用票据绑定的核验路径。目录路径要求三条签名流有效。按版路径在取件前后独立复查密钥、撤回清单和当前签名详情，不要求索引。写事务核对同一版本的摘要、签名流和本地副本修订号，不推进目录核验时间。同步追平后同版复用，冲突时停止。需要新文件时，由集群申请一次性凭证，限长读取并复核完整原件。同版复用已核验的本地原件。响应丢失或传输中断时用原键、原请求重试。已提交的结果直接返回，未完成的取件须重新申请凭证。版本或差异变化时重新预览。仅首次保存新副本可发送匿名回执，回执失败不影响导入。
 
 每次确认带唯一的 `Idempotency-Key`（1–128 个可见 ASCII 字符，不含空格和逗号）。同一租户、账号和方案内，24 小时内用相同键重试相同请求返回原结果。文件摘要、票据、预期版本、确认集合和意图均须一致。请求变化返回 409 `IDEMPOTENCY_CONFLICT`，已消费票据换键重放返回 409 `PREVIEW_CONSUMED`。票据过期或不匹配返回 403 `PREVIEW_INVALID`。重新预览并确认当前已装版本时，`reused=true`，沿用首次保存的原件。
+
+### 模板与受管部署的风险规则
+
+市场版本与受管部署用同一套规则，导入预览、部署评估、创建、编辑和刷新镜像来源都按它判断。凡是不能确定无害的设置都是高危项，列出具体内容，接受后才能继续。签名声明的风险照常列出，下表是服务端自行识别的部分。
+
+| 设置 | 高危项 `code` | 不算高危的情况 |
+|---|---|---|
+| 容器参数 `docker_args` | `docker_option`，每个选项一项，带取值；签名规则已把整组参数列为 `privileged_docker_args` 时不重复列出 | 在已知不出容器的选项清单里，且取值不指向节点（[ADR 0129](../adr/0129-container-host-access-refused-by-default.md) 决策 9 的同一份清单） |
+| 环境变量 | `host_access_env`：厂商容器运行时据此交出设备或改动宿主机的变量（ADR 0129 决策 8）；`code_loading_env`：决定加载哪些代码的变量；`download_source_env`：更改下载来源的变量，或取值含网址 | 其他变量 |
+| 启动命令 | `manual_command`：手工脚本，以及任何命令模式下的完整命令 `cmd_display`，内容是入口程序加全部参数；镜像自己的入口程序写作 `<image entrypoint>` | 引擎自己的命令 |
+| 主机目录与命名卷 | `host_mount`，每行一项，含来源与目标 | 无 |
+| 权重的挂载路径（模板组件、已注册模型、`model_mount_path`） | `model_mount`：发布者不受信，且路径不在模型目录内 | 路径是 `/model`、`/models`、`/draft`、`/engram`、`/cal` 或在其下，或发布者受信 |
+| 引擎参数 | `trust_remote_code`、`engine_plugin`、`privileged_args` | 其他参数 |
+
+只有来自 Hugging Face 或 ModelScope 的模型能看出发布者，其他模型按不受信处理。挂载的已注册模型与模板组件一样参与 `trust_remote_code` 判断。
+
+引擎参数和环境变量没有无害清单，只识别上表列出的种类。引擎参数的规则覆盖远程代码及其来源仓库、插件文件和签名规则列出的选项，识别缩写、点号和 JSON 写法。它不识别引擎以其他方式加载代码或读取文件的参数，也不判断自定义入口程序如何使用收到的参数。
+
+编辑时按同一套规则比较前后两份启动配置，只拒绝新增或放宽的高危内容。
 
 ### 导入前检查
 

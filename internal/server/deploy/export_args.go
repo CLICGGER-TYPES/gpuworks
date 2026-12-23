@@ -80,18 +80,17 @@ func ExportLaunchArgs(engine string, quick LaunchConfig, templateArgs, userArgs 
 	return ExportedArgs{Args: args, Dropped: dropped}, nil
 }
 
-// EngineArgs are the arguments engine runs with for a stored launch
-// configuration and its residual layers, without the executable. What only a
-// node decides (paths, port, parallelism) is a placeholder, so this is for
-// judging what the configuration itself puts on the command line.
-func EngineArgs(engine string, quick LaunchConfig, templateArgs, userArgs []string) ([]string, error) {
+// EngineCommand is the command engine runs for a stored launch configuration
+// and its residual layers. What only a node decides (paths, port, parallelism)
+// is a placeholder, so this is for judging what the configuration itself puts
+// on the command line.
+func EngineCommand(engine string, quick LaunchConfig, templateArgs, userArgs []string) (ResolvedLaunch, error) {
 	selected, err := SelectEngine(engine)
 	if err != nil {
-		return nil, err
+		return ResolvedLaunch{}, err
 	}
 	quick.ServedModelName = nil
-	_, args := hooks(selected).SplitCommand(exportLaunch(selected, quick, templateArgs, userArgs))
-	return args, nil
+	return exportLaunch(selected, quick, templateArgs, userArgs), nil
 }
 
 // exportBuild is the whole command of exportLaunch.

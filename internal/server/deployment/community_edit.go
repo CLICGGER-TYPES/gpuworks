@@ -224,29 +224,29 @@ func (l editedLaunch) equal(other editedLaunch) (bool, error) {
 // code is one or not by the weights it is loaded from, those of the components
 // and of the mounted models too, and a complete command may stand in for the
 // template's preparation.
-func (l editedLaunch) highRisks(snapshot deploy.CatalogSelection, mounted []ic.Component) (map[string]string, error) {
+func (l editedLaunch) highRisks(snapshot deploy.CatalogSelection, mounted map[uint]ic.Weights) (map[string]string, error) {
 	template := ic.InferenceSpec{
 		Engine:         snapshot.Engine,
 		Env:            snapshot.Env,
 		Entrypoint:     snapshot.Entrypoint,
 		PreStartArgv:   snapshot.PreStartArgv,
 		PreStartScript: snapshot.PreStartScript,
+		DockerArgs:     snapshot.DockerArgs,
 		Weights: ic.Weights{Sources: []ic.WeightSource{{
 			Provider: snapshot.WeightProvider, RepoID: snapshot.WeightRepoID, Revision: snapshot.WeightRevision, Subfolder: snapshot.WeightSubfolder,
 		}}},
 	}
 	for _, component := range snapshot.Components {
-		template.Components = append(template.Components, ic.Component{Name: component.Name, Role: component.Role, Weights: ic.Weights{Sources: []ic.WeightSource{{
+		template.Components = append(template.Components, ic.Component{Name: component.Name, Role: component.Role, MountPath: component.MountPath, Weights: ic.Weights{Sources: []ic.WeightSource{{
 			Provider: component.Provider, RepoID: component.RepoID, Revision: component.Revision, Subfolder: component.Subfolder,
 		}}}})
 	}
-	args, err := deploy.EngineArgs(snapshot.Engine, l.Quick, snapshot.ExtraArgs, l.ExtraArgs)
+	command, err := deploy.EngineCommand(snapshot.Engine, l.Quick, snapshot.ExtraArgs, l.ExtraArgs)
 	if err != nil {
 		return nil, err
 	}
 	return judgedLaunch{
-		template: template, image: l.Image, args: args,
-		dockerArgs: slices.Concat(snapshot.DockerArgs, l.Overrides.DockerArgs), overrides: l.Overrides, mounted: mounted,
+		template: template, image: l.Image, engine: engineCommandOf(snapshot.Engine, command), overrides: l.Overrides, mounted: mounted,
 	}.highRiskParts()
 }
 

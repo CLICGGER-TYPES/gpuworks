@@ -26,9 +26,12 @@ func TestCommunityDeploymentJudgesTheRequestsOwnLaunch(t *testing.T) {
 		{"loader variable", "code_loading_env", "LD_PRELOAD=/x.so", map[string]any{"env": map[string]any{"LD_PRELOAD": "/x.so"}}},
 		{"download source", "download_source_env", "HF_ENDPOINT=https://mirror.example", map[string]any{"env": map[string]any{"HF_ENDPOINT": "https://mirror.example"}}},
 		{"manual script", "manual_command", "exec vllm serve /model --port ${PORT}", map[string]any{"command_mode": "manual", "cmd_display": "exec vllm serve /model --port ${PORT}"}},
-		{"command of the image", "manual_command", `["python3","-c","pass"]`, map[string]any{"command_mode": "image-entry", "cmd_display": `["python3","-c","pass"]`}},
+		{"command of the image", "manual_command", `python3 -c pass`, map[string]any{"command_mode": "image-entry", "cmd_display": `["python3","-c","pass"]`}},
 		{"host directory", "host_mount", "/srv/patch -> /opt/patch", map[string]any{"extra_mounts": []any{map[string]any{"host_path": "/srv/patch", "container_path": "/opt/patch"}}}},
 		{"container option", "privileged_docker_args", "--user=1000", map[string]any{"docker_args": []any{"--user=1000"}}},
+		{"unlisted container option", "docker_option", "--ulimit=nofile=1024", map[string]any{"docker_args": []any{"--ulimit", "nofile=1024"}}},
+		{"arguments of an own entrypoint", "manual_command", "python3 /opt/app/serve.py", map[string]any{"entrypoint_display": `["python3"]`, "cmd_display": `["/opt/app/serve.py"]`}},
+		{"model path", "model_mount", "/opt/engine/plugins", map[string]any{"model_mount_path": "/opt/engine/plugins"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			key := strings.ReplaceAll(tc.name, " ", "-")
@@ -50,7 +53,7 @@ func TestCommunityDeploymentJudgesTheRequestsOwnLaunch(t *testing.T) {
 			expectImport(t, r.deploymentWithKey(t, "deployments", changed, key, check.Token, strings.Join(others, ",")), 400, messages.ErrorCommunityRisks)
 			accepted := launched(t, r.deploymentWithKey(t, "deployments", changed, key, check.Token, highIDs(check)))
 			// Once accepted it is no obstacle to another change.
-			if tc.name != "manual script" && tc.name != "command of the image" {
+			if tc.code != "manual_command" {
 				r.tryEdit(t, accepted.ID, "", func(req *dto.DeployRequest) { req.QuickParams["max_model_len"] = 8192 })
 			}
 			requireImport(t, r.db.DB().Table("deployments").Where("id = ?", accepted.ID).Updates(map[string]any{"name": key, "served_name": key}).Error)
@@ -112,4 +115,37 @@ func TestCommunityDeploymentJudgesMountedModels(t *testing.T) {
 	r.tryEdit(t, accepted.ID, "", func(req *dto.DeployRequest) { req.QuickParams["max_model_len"] = 4096 })
 	requireImport(t, r.db.DB().Table("deployments").Where("id = ?", accepted.ID).Updates(map[string]any{"name": "a", "served_name": "a"}).Error)
 	r.tryEdit(t, created.ID, messages.ErrorDeploymentEditRisk, func(req *dto.DeployRequest) { req.ContainerOverrides = mounted })
+}
+
+// Where a mounted model lands decides whether its files can stand in for the
+// engine's: outside the model directories an unknown publisher's is a risk
+// without remote code too. At a model path it is none, and a known
+// publisher's never is.
+func TestCommunityDeploymentJudgesWhereAModelIsMounted(t *testing.T) {
+	r, draft, _ := managedDraft(t, packageFixture)
+	plain := r.checkedDraft(t, draft).CommunityCheck
+	created := launched(t, r.deploymentWithKey(t, "deployments", draft, "plain", plain.Token, highIDs(plain)))
+	const engine = "/usr/local/lib/python3.12/site-packages/vllm"
+	for _, tc := range []struct {
+		repo, path string
+		risk       bool
+	}{{"other/wrong", engine, true}, {"other/wrong", "/draft", false}, {"other/wrong", "/models/draft", false}, {"Qwen/Qwen3-8B", engine, false}} {
+		var model store.Model
+		requireImport(t, r.db.DB().Where("source_id = ?", tc.repo).First(&model).Error)
+		changed := draft
+		changed.Name, changed.ServedName = "mounted", "mounted"
+		changed.ContainerOverrides = map[string]any{"extra_mounts": []any{map[string]any{"model_id": model.ID, "container_path": tc.path}}}
+		check := r.checkedDraft(t, changed).CommunityCheck
+		shown := slices.ContainsFunc(check.Risks, func(risk dto.CommunityRisk) bool {
+			return risk.Code == "model_mount" && risk.Level == "high" && strings.Contains(risk.Value, tc.repo) && strings.Contains(risk.Value, tc.path)
+		})
+		if shown != tc.risk {
+			t.Errorf("%s at %s: risk shown %t, want %t: %+v", tc.repo, tc.path, shown, tc.risk, check.Risks)
+		}
+		want := ""
+		if tc.risk {
+			want = messages.ErrorDeploymentEditRisk
+		}
+		r.tryEdit(t, created.ID, want, func(req *dto.DeployRequest) { req.ContainerOverrides = changed.ContainerOverrides })
+	}
 }

@@ -70,7 +70,7 @@ func (l *releaseLab) republish(t *testing.T, serveDocument bool, edit func(*ic.I
 	d.Risks = nil
 	m.Risks = []officialspec.Risk{}
 	for _, r := range all {
-		if r.Field != "spec.manual_command" && r.Field != "spec.image_sources" {
+		if r.Field != "spec.manual_command" && r.Field != "spec.image_sources" && r.Code != "docker_option" {
 			m.Risks = append(m.Risks, r.Risk)
 			d.Risks = append(d.Risks, DetailRisk{r, "label"})
 		}
@@ -113,6 +113,7 @@ func TestReleaseShowsAndRequiresLocalRisks(t *testing.T) {
 			s.PreStartScript = ""
 			s.ManualCommand = "exec vllm serve ${GPUWORKS_MODEL_PATH} --port ${API_PORT}"
 			s.ImageSources = []string{"docker.io/someone/engine:v1"}
+			s.DockerArgs = []string{"--init", "--use-api-socket"}
 		})
 		access := dto.CommunityCatalogAccess{Account: 7, Manage: true}
 		out, _, err := p.PreviewOnline(ctx, 7, 1, l.ref, access)
@@ -125,12 +126,13 @@ func TestReleaseShowsAndRequiresLocalRisks(t *testing.T) {
 			}
 			shown = append(shown, r.FieldPath)
 		}
-		if slices.Contains(shown, "spec.manual_command") != served || slices.Contains(shown, "spec.image_sources") != served {
+		if slices.Contains(shown, "spec.manual_command") != served || slices.Contains(shown, "spec.image_sources") != served ||
+			slices.Contains(shown, "spec.docker_args") != served {
 			t.Fatalf("document served %t, shown %v", served, shown)
 		}
 		d, err := p.planDetail(ctx, l.ref, access, releaseOptions{confirmation: dto.CommunityResolutionRelease})
 		check(t, err)
-		if len(d.hubRisks) != d.HighRiskCount-map[bool]int{true: 2}[served] {
+		if len(d.hubRisks) != d.HighRiskCount-map[bool]int{true: 3}[served] {
 			t.Fatalf("Hub risks %v of %d", d.hubRisks, d.HighRiskCount)
 		}
 		who := Viewer{Account: 7, Tenant: 1}

@@ -2,19 +2,36 @@ package officialspec
 
 import (
 	"encoding/json"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/engines"
+	"gpuworks.ai/gpuworks/internal/server/deploy"
 	ic "gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 )
 
 // Rules this server applies on top of the signed ones. They cover the ways a
-// spec can run code or change what a node pulls that a signed manifest does
-// not have to declare. Every InferenceSpec field is classified in
-// risk_fields_test.go; a new field fails that test until it is judged here or
-// recorded there as harmless.
+// spec can run code, reach the node or change what a node pulls that a signed
+// manifest does not have to declare. Every InferenceSpec field is classified
+// in risk_fields_test.go; a new field fails that test until it is judged here
+// or recorded there as harmless.
+//
+// Settings with a list of what is harmless are judged by that list, so one
+// nobody has classified is a risk: container options (deploy.
+// UncontainedDockerArgs) and mount paths (modelDirectories). A complete
+// command, a program and a host mount are a risk whatever they say.
+//
+// Engine arguments and environment variables have no such list, because the
+// engines and their libraries read hundreds of them. The rules name what is
+// known to be a risk. Of the arguments: remote code and the repositories it is
+// loaded from, plugin files, and the options the signed rules have. Of the
+// variables: the ones a vendor's container runtime reads (deploy.
+// EnvHostAccess), that load code (codeEnv), or that choose a download source
+// (downloadEnv). An argument that makes an engine load code or read a file in
+// another way, and what a custom entrypoint does with the arguments it is
+// given, are not recognized.
 var (
 	// Repositories the platform publishes its runner images to. They are
 	// mirrors of the image a template names, not images of a third party.
@@ -46,12 +63,24 @@ var (
 		`PIP_.+|UV_.+|CONDA_.+|NPM_CONFIG_.+|GIT_.+|(SSL|CURL|REQUESTS)_.*(CERT|CA).*|VLLM_USE_MODELSCOPE|SGLANG_USE_MODELSCOPE)$`)
 )
 
+// modelDirectories are where the platform and the built-in templates mount
+// weights and the tables that go with them: nothing in a container loads code
+// from them unless the command names them.
+var modelDirectories = []string{deploy.DefaultModelMount, "/models", "/draft", "/engram", "/cal"}
+
 // DeploymentRisks applies the full rule set. The caller passes the spec of an
 // imported template, or one holding the materialized command, actual image and
 // mounted weights of a deployment.
-func DeploymentRisks(sp ic.InferenceSpec) []Exposure {
+func DeploymentRisks(sp ic.InferenceSpec) []Exposure { return LaunchRisks(sp, sp.DockerArgs) }
+
+// LaunchRisks is DeploymentRisks for a launch whose container options,
+// launched, also hold the ones the platform added. The signed rules judge all
+// of them; the platform's own are not judged as options someone stated.
+func LaunchRisks(sp ic.InferenceSpec, launched []string) []Exposure {
 	weights := WeightSummary(sp.Weights)
-	out := signedExposures(sp, weights)
+	whole := sp
+	whole.DockerArgs = launched
+	out := signedExposures(whole, weights)
 	add := func(code, field, value string) {
 		risk := newExposure("high", code, field, value)
 		if !slices.ContainsFunc(out, func(r Exposure) bool { return r.ID == risk.ID }) {
@@ -62,6 +91,24 @@ func DeploymentRisks(sp ic.InferenceSpec) []Exposure {
 		image = strings.TrimSpace(image)
 		if image != "" && !trustedImagePrefix.MatchString(image) && !trustedMirrorPrefix.MatchString(image) {
 			add(imageRisk(image), "spec.image_sources", image)
+		}
+	}
+	// The signed risk already shows every container option.
+	if !slices.ContainsFunc(out, func(r Exposure) bool { return r.Code == "privileged_docker_args" }) {
+		for _, item := range deploy.UncontainedDockerArgs(sp.DockerArgs) {
+			value := item.Option
+			if item.Value != "" {
+				value += "=" + item.Value
+			}
+			add("docker_option", "spec.docker_args", value)
+		}
+	}
+	for _, item := range deploy.EnvHostAccess(sp.Env) {
+		add("host_access_env", "spec.env", item.EnvKey+"="+sp.Env[item.EnvKey])
+	}
+	for _, component := range sp.Components {
+		if risk, ok := ModelMountRisk("spec.components", component.Weights, component.MountPath); ok {
+			add(risk.Code, risk.Field, risk.Value)
 		}
 	}
 	if strings.TrimSpace(sp.ManualCommand) != "" {
@@ -136,6 +183,21 @@ func HostMountRisk(source, target string, readOnly bool) Exposure {
 		value += " (read-only)"
 	}
 	return newExposure("high", "host_mount", "container_overrides.extra_mounts", value)
+}
+
+// ModelMountRisk is the risk of weights mounted at target, false for none:
+// outside the model directories the files of an unknown publisher can stand in
+// for the engine's own. An empty target is the platform's own path.
+func ModelMountRisk(field string, weights ic.Weights, target string) (Exposure, bool) {
+	target = strings.TrimSpace(target)
+	if target == "" || !slices.ContainsFunc(weights.Sources, untrustedWeights) {
+		return Exposure{}, false
+	}
+	target = path.Clean(target)
+	if slices.ContainsFunc(modelDirectories, func(dir string) bool { return target == dir || strings.HasPrefix(target, dir+"/") }) {
+		return Exposure{}, false
+	}
+	return newExposure("high", "model_mount", field, WeightSummary(weights)+" -> "+target), true
 }
 
 func untrustedWeights(source ic.WeightSource) bool {

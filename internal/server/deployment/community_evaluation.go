@@ -142,16 +142,18 @@ func (r *evaluateState) deploymentRisks() ([]officialspec.Exposure, error) {
 	risks := []officialspec.Exposure{}
 	for _, cmd := range r.resp.RankCommands {
 		template.PreStartScript = cmd.PreStartScript
-		launch := judgedLaunch{template: template, image: cmd.Image, args: cmd.Argv, dockerArgs: cmd.DockerArgs, overrides: r.requestOverrides, mounted: mounted}
+		launch := judgedLaunch{template: template, image: cmd.Image, launchedDockerArgs: cmd.DockerArgs, overrides: r.requestOverrides, mounted: mounted}
 		if !ownEntrypoint {
 			// The engine's own command (vllm serve, SGLang's launch_server) is
 			// not a custom entrypoint, but may hold the arguments.
-			_, params := deploy.SplitCommandForEngine(template.Engine, deploy.ResolvedLaunch{Entrypoint: cmd.Entrypoint})
-			launch.args = slices.Concat(params, cmd.Argv)
+			launch.engine = engineCommandOf(template.Engine, deploy.ResolvedLaunch{Entrypoint: cmd.Entrypoint, Argv: cmd.Argv})
 		} else if len(template.Entrypoint) > 0 && deploy.CommandMode(cmd.CommandMode) != deploy.CommandManual {
 			// The template's entrypoint with its variables filled in; an
 			// entrypoint of the deployment's own replaces it.
 			launch.template.Entrypoint = cmd.Entrypoint
+		}
+		if ownEntrypoint {
+			launch.engine.args = cmd.Argv
 		}
 		found, err := launch.risks()
 		if err != nil {

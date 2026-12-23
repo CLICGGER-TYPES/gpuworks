@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/server/deploy"
 	ic "gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 )
 
@@ -19,21 +20,28 @@ var harmlessValue = regexp.MustCompile(`^(?i:[0-9]+(\.[0-9]+)?|true|false)$`)
 func HighRiskParts(sp ic.InferenceSpec) map[string]string {
 	out := map[string]string{}
 	for _, risk := range DeploymentRisks(sp) {
-		if risk.Level != "high" {
+		if risk.Level != "high" || risk.Field == "spec.docker_args" {
 			continue
 		}
 		parts := []string{risk.ID}
 		switch {
 		case risk.Code == "privileged_args":
 			parts = privilegedOptions(sp.Args, false)
-		case risk.Code == "privileged_docker_args":
-			parts = privilegedOptions(sp.DockerArgs, true)
 		case risk.Code == "custom_entrypoint" && risk.Field == "spec.args":
 			parts = commandParts(sp.Args)
 		}
 		for _, part := range parts {
 			out[risk.Code+"|"+risk.Field+"|"+part] = risk.Field
 		}
+	}
+	// The signed rules and the list of harmless options each name options the
+	// other does not; an option is the same part whichever risk shows it.
+	docker := privilegedOptions(sp.DockerArgs, true)
+	for _, item := range deploy.UncontainedDockerArgs(sp.DockerArgs) {
+		docker = append(docker, item.Key())
+	}
+	for _, part := range docker {
+		out["docker_option|spec.docker_args|"+part] = "spec.docker_args"
 	}
 	return out
 }
