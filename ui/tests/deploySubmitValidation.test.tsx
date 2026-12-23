@@ -225,3 +225,29 @@ test("Deploy submits the user's chosen image after an Omni compatibility finding
   assert.equal(harness.requests.length, 1);
   assert.equal((harness.requests[0] as Record<string, unknown>).image, image);
 });
+
+test("a preview superseded during form validation cannot create a deployment", async () => {
+  const created: unknown[] = [];
+  const validating = Promise.withResolvers<void>();
+  api.createDeployment = (async (body: unknown) => { created.push(body); return { id: 1 }; }) as never;
+  let submit: () => Promise<void>;
+  function Harness({ evaluating }: { evaluating: boolean }) {
+    const [form] = Form.useForm();
+    const action = useDeploySubmit({ form, nodes: [], evalErr: null,
+      evaluating, evalResult: evaluated, onCreated: () => {} });
+    submit = action.submit;
+    return <Form form={form} initialValues={{ model_id: 3, name: "example", node_selection_mode: "auto" }}>
+      <Form.Item name="name" rules={[{ validator: () => validating.promise }]}><Input /></Form.Item>
+    </Form>;
+  }
+  const page = (busy: boolean) => <I18nextProvider i18n={i18n}><Harness evaluating={busy} /></I18nextProvider>;
+  const view = render(page(false));
+  let pending: Promise<void>;
+  await act(async () => { pending = submit!(); });
+  view.rerender(page(true));
+  await act(async () => { validating.resolve(); await pending; });
+  assert.equal(created.length, 0);
+  view.rerender(page(false));
+  await act(async () => { await submit!(); });
+  assert.equal(created.length, 1);
+});

@@ -7,7 +7,7 @@ This guide explains how to check a GPU's available dGPU capabilities, create a d
 **Prerequisites**:
 
 - The node is connected and reports GPUs (see [Connect Nodes](connect-nodes.md)).
-- NVIDIA: x86_64, glibc ≥ 2.17, and shared libraries provided by the host driver (`libcuda.so.1`, `libnvidia-ml.so.1`).
+- NVIDIA: amd64 and arm64, glibc ≥ 2.17, and shared libraries provided by the host driver (`libcuda.so.1`, `libnvidia-ml.so.1`); the arm64 limit has been verified on a GB10.
 - Ascend: host device-share permissions meet vcann-rt requirements, and the selected inference image provides glibc ≥ 2.33. Being able to connect the node and run on a whole card does not mean the host permits dGPU device sharing.
 - PPU: quotas combine a GPU memory limit with weighted QoS under contention. A 20/80 configuration specifies relative throughput weights under contention, not hard SM partitions. Docker and Kubernetes nodes are both supported (tested on Kubernetes with PPU-ZW810E).
 - AMD: x86_64, Docker, nerdctl, runveil or Kubernetes, rocm-slicing-shim (libvrocm.so) enforces a hard GPU memory limit; there is no compute (SM/CU) limit. Tested on MI300X and MI325X (gfx942), the MI325X on Kubernetes.
@@ -85,7 +85,7 @@ For a GPUWorks-managed NVIDIA vLLM or SGLang launch with a known weight size, ev
 The deployment timeline records “dGPU memory limit A → B” with the counts of instances updated immediately and those awaiting restart. When an instance exits because usage reaches its limit, the failure reason is
 `dGPU memory limit reached on GPU N: the engine needed X GiB, its limit is Y GiB`.
 
-<!-- translation-source-sha256: 0e22cc20e3de958312968368f2eaf8a7fa31c5cd0400e049731d93766c0e0457 # Enable and Troubleshoot dGPU -->
+<!-- translation-source-sha256: 310cab77bfe22f0a7c60575b78db149ea66582729d3dfa5f4e5ca6558d99b772 # Enable and Troubleshoot dGPU -->
 
 <!-- translation-source-sha256: 24a4564c66e27fc50e9090e3093ae8c5f27d475dc6891822823d05da7f3ae2c5 ## Check Capabilities and Deploy -->
 

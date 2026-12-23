@@ -17,6 +17,12 @@ const (
 	DeployDeleting DeploymentState = "deleting"
 )
 
+// StopsInstances is true once the controller is asked to tear down
+// instances, even while the last running reports are still visible.
+func (s DeploymentState) StopsInstances() bool {
+	return s == DeployStopped || s == DeployDeleting
+}
+
 // DeploymentStates returns every deployment state value. Callers validating or
 // ranging over states must use it instead of rebuilding a list.
 func DeploymentStates() []DeploymentState {

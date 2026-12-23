@@ -120,6 +120,30 @@ func queryVendorCLI(ctx context.Context, name string, args ...string) (out strin
 	return queryVendorCLIOutput(ctx, false, name, args...)
 }
 
+func vendorBinaryLocked(name string) *vendorBinary {
+	b := vendorQueries.binaries[binaryKey(name)]
+	if b == nil {
+		b = &vendorBinary{slot: make(chan struct{}, 1)}
+		vendorQueries.binaries[binaryKey(name)] = b
+	}
+	return b
+}
+
+// optionalVendorRead never queues behind required reads, serves cached data or
+// leaves a background query running after its caller's budget expires.
+func optionalVendorRead(ctx context.Context, name string, args ...string) (string, error) {
+	vendorQueries.Lock()
+	b := vendorBinaryLocked(name)
+	vendorQueries.Unlock()
+	select {
+	case b.slot <- struct{}{}:
+		defer func() { <-b.slot }()
+		return RunVendorCLI(ctx, nil, name, args...)
+	default:
+		return "", ErrNoTurn
+	}
+}
+
 // queryVendorCLIOutput also returns when the run that produced the answer
 // started and when it completed: what the answer shows was read from the
 // driver somewhere between the two.
@@ -134,11 +158,7 @@ func queryVendorCLIOutput(ctx context.Context, stdoutOnly bool, name string, arg
 		q = &vendorQuery{}
 		vendorQueries.byKey[key] = q
 	}
-	b := vendorQueries.binaries[binaryKey(name)]
-	if b == nil {
-		b = &vendorBinary{slot: make(chan struct{}, 1)}
-		vendorQueries.binaries[binaryKey(name)] = b
-	}
+	b := vendorBinaryLocked(name)
 	if q.running == nil {
 		q.running = make(chan struct{})
 		go runVendorQuery(q, b, q.running, name, args, stdoutOnly)

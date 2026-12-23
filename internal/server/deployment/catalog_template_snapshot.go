@@ -95,6 +95,7 @@ type templateReplay struct {
 	requirements map[string][]string
 	model        *store.Model
 	image        string
+	imageKV      deploy.ImageKVOffload
 	command      templateexport.Command
 	multiNode    *parallelism.MultiNodeShape
 	site         deploy.SiteResourceDefault
@@ -115,6 +116,7 @@ func (r templateReplay) verify(rank templateRank, allocation templateAllocation,
 	if err != nil {
 		return err
 	}
+	request.ImageKV = r.imageKV
 	if err := rank.apply(&request, desired); err != nil {
 		return err
 	}

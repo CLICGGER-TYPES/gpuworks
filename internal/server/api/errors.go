@@ -250,6 +250,7 @@ const (
 	ErrorNetworkTestKindInvalid           = messages.ErrorNetworkTestKindInvalid
 	ErrorNetworkTestPatternInvalid        = messages.ErrorNetworkTestPatternInvalid
 	ErrorNetworkTestTooLong               = messages.ErrorNetworkTestTooLong
+	ErrorNetworkTestNoProbes              = messages.ErrorNetworkTestNoProbes
 	ErrorLocalStorageDisabled             = "LOCAL_STORAGE_DISABLED"
 	ErrorLocalModelFieldsRequired         = "LOCAL_MODEL_FIELDS_REQUIRED"
 	ErrorModelPathRequired                = "MODEL_PATH_REQUIRED"

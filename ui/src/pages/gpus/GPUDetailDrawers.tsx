@@ -1,3 +1,4 @@
+import { physicalCardKey } from "../../nodes/cardIdentity";
 import { formatGPUCapacity, gpuCapacityBytes } from "../../gpuMemory";
 import { useEffect, useState } from "react";
 import { Descriptions, Segmented, Space, Tag, Typography } from "antd";
@@ -8,6 +9,7 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { rangeWindow } from "../../monitorRange";
 import { api, type DGPU, type MemberCoverage, type MetricSeries, type PhysicalGPU } from "../../api";
+import CopyButton from "../../components/CopyButton";
 import DetailDrawer from "../../components/detail/DetailDrawer";
 import DetailSection from "../../components/detail/DetailSection";
 import CardHealthTab from "../../components/cardHealth/CardHealthTab";
@@ -18,7 +20,7 @@ import PartitionCapability from "../../components/PartitionCapability";
 import TimeSeriesChart from "../../components/TimeSeriesChart";
 import { HelpTip } from "../../ui-kit/HelpTip";
 import { cardHasDetail } from "../../nodes/cardIdentity";
-import { GIB, allocationLabels, dash, fmtGiB, fmtRate, gpuHeading, optionalPercent, shortID, vendorLabel } from "./gpuFormat";
+import { GIB, allocationLabels, dash, fmtGiB, fmtPCIeRates, gpuHeading, optionalPercent, shortID, vendorLabel } from "./gpuFormat";
 
 // PhysicalGPUDetail is one card's detail: what it is and who holds it, then
 // how it is doing now and over time.
@@ -49,6 +51,11 @@ export function PhysicalGPUDetail({ gpu, onClose }: { gpu: PhysicalGPU | null; o
                       <DetailSection title={t("composition.title")} extra={<HelpTip content={t("composition.titleHelp")} />}><GPUMemoryComposition gpu={gpu} /></DetailSection>
                     )}
                     <DetailSection title={t("detail.basicInfo")}>
+                      <div className="mb-2 flex items-center gap-2 text-label">
+                        <span className="shrink-0 text-fg-muted">{t("detail.deviceKey")}</span>
+                        <code className="break-all">{physicalCardKey(gpu)}</code>
+                        <CopyButton text={physicalCardKey(gpu)} label={t("detail.copyDeviceKey")} />
+                      </div>
                       <Descriptions bordered size="small" column={1}>
                         <Descriptions.Item label={t("column.allocationState")}>
                           <Tag color={allocationLabels[gpu.allocation_state].color}>{t(allocationLabels[gpu.allocation_state].labelKey)}</Tag>
@@ -65,7 +72,7 @@ export function PhysicalGPUDetail({ gpu, onClose }: { gpu: PhysicalGPU | null; o
                               ))
                             : "-"}
                         </Descriptions.Item>
-                        <Descriptions.Item label="BDF">{dash(gpu.pcie_bdf)}</Descriptions.Item>
+                        <Descriptions.Item label="BDF">{gpu.pcie_bdf || t("metric.notReported")}</Descriptions.Item>
                         <Descriptions.Item label="NUMA">{gpu.numa_node < 0 ? "-" : gpu.numa_node}</Descriptions.Item>
                         <Descriptions.Item label="UUID"><Typography.Text copyable code>{gpu.uuid || "-"}</Typography.Text></Descriptions.Item>
                         <Descriptions.Item label={t("detail.partitionCapability")}>
@@ -83,7 +90,7 @@ export function PhysicalGPUDetail({ gpu, onClose }: { gpu: PhysicalGPU | null; o
                         <Descriptions.Item label={t("detail.architecture")}>{gpu.arch_id || gpu.arch_family || "-"}</Descriptions.Item>
                         <Descriptions.Item label={t("metric.vram")}>{formatGPUCapacity(gpu, fmtGiB)}</Descriptions.Item>
                         <Descriptions.Item label={t("detail.driver")}>{dash(gpu.driver_version)}</Descriptions.Item>
-                        <Descriptions.Item label={t("detail.maxPower")}>{gpu.power_limit_watts ? `${gpu.power_limit_watts.toFixed(0)} W` : "-"}</Descriptions.Item>
+                        <Descriptions.Item label={t("detail.maxPower")}>{gpu.power_limit_watts ? `${gpu.power_limit_watts.toFixed(0)} W` : t("metric.notReported")}</Descriptions.Item>
                       </Descriptions>
                     </DetailSection>
                   </>
@@ -176,7 +183,7 @@ function LoadTiles({ gpu }: { gpu: PhysicalGPU }) {
     { icon: <ThunderboltOutlined />, label: t("metric.power"), value: gpu.load.power_watts == null ? "-" : `${gpu.load.power_watts.toFixed(0)} W` },
     { icon: <DashboardOutlined />, label: t("metric.smClock"), value: <GPUClockState clocks={gpu.load.clocks} /> },
     { icon: <AppstoreOutlined />, label: t("metric.fan"), value: optionalPercent(gpu.load.fan_speed_pct) },
-    { icon: <ThunderboltOutlined />, label: "PCIe RX / TX", value: `${fmtRate(gpu.load.pcie_rx_bytes_per_sec)} / ${fmtRate(gpu.load.pcie_tx_bytes_per_sec)}` },
+    { icon: <ThunderboltOutlined />, label: "PCIe RX / TX", value: fmtPCIeRates(gpu.load) ?? t("metric.notReported") },
   ];
   return <div className="gpu-load-grid">{items.map((item) => <div className="gpu-load-tile" key={item.label}><span>{item.icon}</span><div><Typography.Text type="secondary">{item.label}</Typography.Text><strong>{item.value}</strong></div></div>)}</div>;
 }

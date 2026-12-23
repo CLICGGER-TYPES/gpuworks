@@ -74,6 +74,18 @@ func TestDeploymentHealthFollowsReadinessBetweenChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("running", 1, "ok")
+	// The rank can still be running after a stop. Keep that observation
+	// and the probe history, but don't advertise a healthy service.
+	for _, state := range []store.DeploymentState{store.DeployStopped, store.DeployActive, store.DeployDeleting} {
+		if err := f.st.SetDeploymentState(dep.ID, state); err != nil {
+			t.Fatal(err)
+		}
+		if state == store.DeployActive {
+			check("running", 1, "ok")
+		} else {
+			check("stopped", 1, "no_replica")
+		}
+	}
 }
 
 func findDeployment(t *testing.T, st *store.Store, name string) *store.Deployment {

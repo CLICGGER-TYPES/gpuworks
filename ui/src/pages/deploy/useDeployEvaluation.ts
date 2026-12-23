@@ -76,6 +76,7 @@ export default function useDeployEvaluation({
   form,
   signal,
   profiles,
+  acceptImage,
   buildPayload,
   translate,
   applyFormValues = () => true,
@@ -85,6 +86,7 @@ export default function useDeployEvaluation({
   signal: unknown;
   // Dictionaries own engine-specific automatic sentinels.
   profiles?: EngineProfile[];
+  acceptImage?: (image: string) => void;
   buildPayload: () => Record<string, unknown> | null;
   translate: APIErrorTranslator;
   // Whether the answer's form_values may be written onto the form. A form
@@ -186,6 +188,7 @@ export default function useDeployEvaluation({
             revision !== revisionRef.current
           )
             return;
+          if (response.image) acceptImage?.(response.image);
           setResult(response);
           setResponseSeq((seq) => seq + 1);
           setError(null);

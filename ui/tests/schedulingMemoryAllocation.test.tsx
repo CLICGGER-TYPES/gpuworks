@@ -16,8 +16,8 @@ function card(overrides: Partial<BoardGPU> = {}): BoardGPU {
   return { index: 0, name: "L20", memory_bytes: 48 * gib, awake_bytes: 0, sleeping_bytes: 0,
     free_bytes: 48 * gib, state: "free", held_outside: false, switching: false, occupants: [], ...overrides };
 }
-function mount(gpus: BoardGPU[], online = true) {
-  return render(<I18nextProvider i18n={i18n}><MemoryRouter>
+function mount(gpus: BoardGPU[], online = true, language = i18n) {
+  return render(<I18nextProvider i18n={language}><MemoryRouter>
     <GpuResidencyTable node={{ name: "gpu-host", uuid: "one", gpus, online }}/>
   </MemoryRouter></I18nextProvider>);
 }
@@ -69,3 +69,14 @@ test("two instances of a deployment share one allocation tag while distinct slee
   assert.match(tags[2].textContent!, /L2.*0 B/);
   assert.match(container.querySelector(".free-tag")!.textContent!, /26.0 GiB/);
 });
+
+for (const lng of ["en", "zh"] as const) {
+  test("current allocation legend and tag match the heatmap in " + lng, async () => {
+    const { i18n: language } = await createI18n(["scheduling"], lng);
+    const { container } = mount([card({ state: "awake", awake_bytes: 12 * gib, free_bytes: 36 * gib })], true, language);
+    const label = language.t("scheduling:states.awake");
+    assert.equal(label, lng === "en" ? "In use" : "使用中");
+    assert.equal(within(container).queryAllByText(label).length, 2, "legend and allocation");
+    assert.equal(language.t("scheduling:timeline.columns.awake"), lng === "en" ? "Serving time" : "提供服务时长");
+  });
+}

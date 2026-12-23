@@ -119,3 +119,27 @@ func TestMonitorPDReadyReplicasMatchRoleSummary(t *testing.T) {
 		})
 	}
 }
+
+// Both roles can still report running after stop or deletion was requested.
+// The stored placement is needed again on restart.
+func TestMonitorPDReplicaDemandFollowsIntent(t *testing.T) {
+	const placement = `{"pd":{"mode":"vllm-nixl","roles":{"prefill":{"units":[{"node_uuid":"pd-node"}]},"decode":{"units":[{"node_uuid":"pd-node"}]}}}}`
+	d := store.Deployment{Replicas: 1, Placement: placement}
+	instances := []store.Instance{
+		{UUID: "prefill", Role: "prefill", State: proto.InstRunning},
+		{UUID: "decode", Role: "decode", State: proto.InstRunning},
+	}
+	for _, tc := range []struct {
+		state store.DeploymentState
+		want  int
+	}{{store.DeployActive, 2}, {store.DeployStopped, 0}, {store.DeployActive, 2}, {store.DeployDeleting, 0}} {
+		d.State = tc.state
+		ref := deploymentRef(&d, instances)
+		if !ref.PD || ref.ReplicasReady == nil || *ref.ReplicasReady != tc.want || ref.ReplicasDesired != tc.want {
+			t.Errorf("%s: expected %d ready and desired, got %+v", tc.state, tc.want, ref)
+		}
+		if d.Placement != placement || d.Replicas != 1 {
+			t.Fatal("saved P/D configuration changed")
+		}
+	}
+}

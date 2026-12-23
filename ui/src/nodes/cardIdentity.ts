@@ -34,8 +34,8 @@ function normalizeBDF(bdf: string): string {
 /**
  * A card's key across the whole fleet. PCI addresses repeat from node to
  * node (every host has a 3b:00.0), so the fleet-wide GPU list scopes the
- * card's own key by its node; this is also what a `?gpu=` deep link names
- * for a card that has no UUID.
+ * card's own key by its node. Deep links use the same key because a
+ * driver-generated UUID can also repeat on different nodes.
  */
 export function physicalCardKey(gpu: Pick<PhysicalGPU, "node_uuid" | "pcie_bdf" | "uuid" | "index">): string {
   return `${gpu.node_uuid}/${cardKey(gpu)}`;

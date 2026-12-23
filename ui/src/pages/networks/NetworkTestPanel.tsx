@@ -80,26 +80,37 @@ export default function NetworkTestPanel({ network, onStarted, onChanged }: { ne
   // How large a card test is, and whether it may start, is the server's to
   // say: it resolves the scope to nodes and lays the rounds out as the run
   // will. Each change of the form asks again.
-  const [estimate, setEstimate] = useState<{ value?: NetworkTestEstimate; error?: string }>({});
+  const [answer, setAnswer] = useState<{ key?: string; value?: NetworkTestEstimate; error?: string }>({});
 
-  const canEstimate = card && scope && (scope !== "nodes" || (chosen?.length ?? 0) >= 2) &&
-    (scope !== "label" || labelKey?.trim());
+  const scopeHint = scope === "nodes" && (chosen?.length ?? 0) < 2 ? t("test.nodesRequired")
+    : scope === "label" && !labelKey?.trim() ? t("attach.labelKeyRequired") : "";
+  const canEstimate = card && scope && !scopeHint;
   // react-hook-form may return a new selection array for the same values.
   // Depend on the effective wire request so unrelated renders keep the estimate.
   const estimateRequest = canEstimate ? JSON.stringify(testBody({
     kind, pattern, scope, node_uuids: chosen, label_key: labelKey, label_value: labelValue, bandwidth: false, seconds: 0,
   })) : "";
+  // The request alone cannot identify a plan: a binding, a port, the
+  // selected label or a ring neighbour can change while this tab stays open.
+  const estimateKey = estimateRequest && JSON.stringify([network.id, network.type, estimateRequest,
+    network.nodes.map(node => [
+      node.node_uuid, node.attachment_id, node.roles, node.hcas,
+      pattern === "ring" ? node.node_name : undefined,
+      scope === "label" ? node.labels?.[labelKey?.trim() ?? ""] : undefined,
+    ]),
+  ]);
+  const estimate = answer.key === estimateKey ? answer : {};
   useEffect(() => {
-    setEstimate({});
+    setAnswer({});
     if (!estimateRequest) return;
     let stale = false;
     const timer = setTimeout(() => {
       api.estimateNetworkTest(network.id, JSON.parse(estimateRequest) as NetworkTestRequest)
-        .then((value) => { if (!stale) setEstimate({ value }); })
-        .catch((e: Error) => { if (!stale) setEstimate({ error: e.message }); });
+        .then((value) => { if (!stale) setAnswer({ key: estimateKey, value }); })
+        .catch((e: Error) => { if (!stale) setAnswer({ key: estimateKey, error: e.message }); });
     }, 200);
     return () => { stale = true; clearTimeout(timer); };
-  }, [estimateRequest, network.id]);
+  }, [estimateKey, estimateRequest, network.id]);
   const missingTool = network.nodes.filter((n) => !n.tools?.includes("ib_write_bw")).map((n) => n.node_name);
   // Nodes whose pairs fail before any traffic: said before the test starts.
   const noAddress = network.nodes.filter((n) => !n.ip).map((n) => n.node_name);
@@ -110,8 +121,11 @@ export default function NetworkTestPanel({ network, onStarted, onChanged }: { ne
 
   if (!network.test_supported) return <Notice title={t("test.unsupported")} />;
 
+  // Older servers return an empty estimate instead of a refusal.
+  const refusal = estimate.value?.card?.probes === 0 ? t("common:apiError.NETWORK_TEST_NO_PROBES") : estimate.error;
+  const blocked = running || starting || (card && (!estimate.value?.card || !!refusal));
   const start = form.handleSubmit(async (v) => {
-    if (running || starting || (card && estimate.error)) return;
+    if (blocked) return;
     const body = testBody(v);
     setStarting(true);
     try {
@@ -173,12 +187,12 @@ export default function NetworkTestPanel({ network, onStarted, onChanged }: { ne
         {kind === "rdma_tool" && (missingTool.length
           ? <NodeWarning nodes={missingTool} messageKey="test.toolMissing" />
           : <p className="text-label text-fg-muted">{t("test.toolReady")}</p>)}
-        {card && (estimate.error
-          ? <Notice tone="danger" title={t("test.cardEstimateFailed", { detail: estimate.error })} />
+        {card && (refusal
+          ? <Notice tone="danger" title={t("test.cardEstimateFailed", { detail: refusal })} />
           : <p className="text-label text-fg-muted" aria-live="polite">{estimate.value?.card
             ? t("test.cardEstimate", { nodes: estimate.value.node_count, pairs: estimate.value.pair_count, probes: estimate.value.card.probes, rounds: estimate.value.card.rounds, duration: duration(t, estimate.value.card.seconds) })
-            : t("test.cardEstimating")}</p>)}
-        <div><Button type="submit" loading={starting} disabled={running || starting || (card && !!estimate.error)}>{t("test.start")}</Button></div>
+            : scopeHint || t("test.cardEstimating")}</p>)}
+        <div><Button type="submit" loading={starting} disabled={blocked}>{t("test.start")}</Button></div>
       </form>
       <NetworkTestResult network={network} run={run} onChanged={onChanged} />
     </div>

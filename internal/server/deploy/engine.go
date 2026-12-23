@@ -53,6 +53,9 @@ type Profile struct {
 	ParamDict        map[string]string `json:"param_dict,omitempty"`
 	ParamDefinitions []ParamDefinition `json:"param_specs,omitempty"`
 	QuickFormKeys    []string          `json:"quick_form_keys,omitempty"`
+	// ImageDependent tells the deploy form to resolve the dictionary again
+	// with the selected image before submitting its parameters.
+	ImageDependent bool `json:"image_dependent,omitempty"`
 	// KVDiskMinKernel is the lowest Linux major.minor release on which this
 	// engine's KV disk tier starts at all; empty means the engine states no
 	// floor. Clients compare it against the kernel a node reports instead of

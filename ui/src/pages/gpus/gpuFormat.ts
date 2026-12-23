@@ -21,6 +21,14 @@ export function fmtGiB(value: number) { return `${(value / GIB).toFixed(value >=
 // Zero capacity means unknown; measured zero usage still uses fmtGiB.
 export function fmtCapacityGiB(value: number) { return Number.isFinite(value) && value > 0 ? fmtGiB(value) : "—"; }
 export function fmtRate(value?: number) { return value == null ? "-" : value >= GIB ? `${(value / GIB).toFixed(1)} GiB/s` : `${(value / 1024 ** 2).toFixed(1)} MiB/s`; }
+export function fmtPCIeRates(load: PhysicalGPU["load"]) {
+  const { pcie_rx_bytes_per_sec: rx, pcie_tx_bytes_per_sec: tx } = load;
+  return rx == null && tx == null ? null : `${fmtRate(rx)} / ${fmtRate(tx)}`;
+}
+export function fmtPower(current?: number, limit?: number) {
+  if (current == null) return "-";
+  return limit == null ? `${current.toFixed(0)} W` : `${current.toFixed(0)} / ${limit.toFixed(0)} W`;
+}
 export function optionalPercent(value?: number) { return value == null ? "-" : `${value.toFixed(0)}%`; }
 export function dash(value?: string) { return value || "-"; }
 export function shortID(value: string) { return value.length > 16 ? `${value.slice(0, 12)}...` : value; }

@@ -7,7 +7,7 @@
 **前置条件**：
 
 - 节点已接入并上报 GPU（见[接入节点](connect-nodes.md)）。
-- NVIDIA：x86_64、glibc ≥ 2.17，宿主机驱动提供动态库（`libcuda.so.1`、`libnvidia-ml.so.1`）。
+- NVIDIA：amd64 与 arm64、glibc ≥ 2.17，宿主机驱动提供动态库（`libcuda.so.1`、`libnvidia-ml.so.1`）；arm64 已在 GB10 实测限额生效。
 - 昇腾：宿主机的 device-share 权限满足 vcann-rt 的要求，所选推理镜像提供 glibc ≥ 2.33；能接入并整卡运行，不代表宿主机已允许 dGPU 设备共享。
 - PPU：配额语义是显存限额加繁忙时的加权 QoS。20/80 配置表示繁忙时的相对吞吐权重，不是硬 SM 分区。Docker 与 Kubernetes 节点都支持（Kubernetes 上已在 PPU-ZW810E 实测）。
 - AMD：x86_64、Docker、nerdctl、runveil 或 Kubernetes，rocm-slicing-shim（libvrocm.so）做硬显存限额，不支持算力（SM/CU）上限；已在 MI300X、MI325X（gfx942）上实测（MI325X 为 Kubernetes）。

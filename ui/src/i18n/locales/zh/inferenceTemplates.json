@@ -127,6 +127,7 @@
     "CATALOG_HEALTH_ENDPOINT_UNDECLARED": "{{model_id}} 的档位“{{spec}}”使用 callable 引擎但没有声明 api.health_endpoint：就绪探测会使用默认的 /health。",
     "CATALOG_CALLABLE_SERVED_NAME_FIXED": "{{model_id}} 的档位“{{spec}}”使用 callable 引擎，但 --served-model-name 写死为 {{name}}，会校验模型名的引擎会拒绝网关请求；请改用 ${SERVED_MODEL_NAME}。",
     "CATALOG_DISPLAY_PROFILE_RETIRED": "{{model_id}} 的档位“{{spec}}”用了已停用的 display_profile 或 gpus.display_target，导入时已忽略；请改用 display_name_zh_cn 和 display_name_en。",
+    "CATALOG_MODEL_CONFIG_KEYS_IGNORED": "{{model_id}} 的 model_config 有当前版本不使用的字段，已忽略：{{keys}}。请检查拼写，或升级服务端后重新导入。",
     "CATALOG_PERFORMANCE_TRADEOFFS_NOT_KEPT": "{{model_id}} 的档位“{{spec}}”写了 performance_tradeoffs：已校验，但平台只读取内置模板里的理由，导入的档位不保留它们。",
     "CATALOG_ARG_PASSED_THROUGH": "{{model_id}} 的档位“{{spec}}”给 {{flag}} 写了 {{value}}，平台参数字典读不出这个值。它会原样传给引擎，但部署表单和显存估算看不到它。"
   },
