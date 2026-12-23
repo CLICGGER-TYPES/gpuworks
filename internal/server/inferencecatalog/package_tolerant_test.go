@@ -265,3 +265,46 @@ func TestLoadPackageTolerantStillRefusesADamagedPackage(t *testing.T) {
 		}
 	})
 }
+
+// A model_config key of a newer build costs neither the model nor a spec,
+// whichever way the catalog is read; another unknown model field still does.
+func TestModelConfigKeysOfANewerBuildAreLeftOut(t *testing.T) {
+	model := tolerantModel("org/a")
+	if model.ModelConfig == nil {
+		t.Fatal("the fixture declares no model_config")
+	}
+	newer := func(_, yaml string) string {
+		return strings.Replace(yaml, "model_config:\n", "model_config:\n    future_width: 7\n", 1)
+	}
+	files := tolerantPackage(t, []InferenceModel{model}, newer)
+	pkg, skipped, err := LoadPackageTolerant(files)
+	if err != nil || len(skipped) != 0 || len(pkg.Catalog.Models) != 1 || len(pkg.Catalog.Models[0].Specs) != 2 {
+		t.Fatalf("catalog = %+v skipped = %v err = %v", pkg.Catalog, skipped, err)
+	}
+	strict, err := LoadPackage(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strict.Catalog.Models[0].ModelConfig
+	if got.NumHiddenLayers != model.ModelConfig.NumHiddenLayers || !reflect.DeepEqual(got.UnknownKeys, []string{"future_width"}) {
+		t.Fatalf("model_config = %+v", got)
+	}
+	warnings := CatalogWarnings(strict.Catalog)
+	if len(warnings) != 1 || warnings[0].Code() != "CATALOG_MODEL_CONFIG_KEYS_IGNORED" ||
+		!reflect.DeepEqual(warnings[0].Params(), map[string]any{"model_id": "org/a", "keys": "future_width"}) {
+		t.Fatalf("warnings = %v", warnings)
+	}
+
+	files = tolerantPackage(t, []InferenceModel{model, tolerantModel("org/b")}, func(id, yaml string) string {
+		if id == "org/a" {
+			return yaml + "future_field: 7\n"
+		}
+		return yaml
+	})
+	if _, skipped, err = LoadPackageTolerant(files); err != nil || !reflect.DeepEqual(skippedNames(skipped), []string{"org/a#"}) {
+		t.Fatalf("skipped = %v err = %v", skipped, err)
+	}
+	if _, err := LoadPackage(files); err == nil {
+		t.Fatal("the strict load accepted an unknown model field")
+	}
+}

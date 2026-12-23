@@ -67,3 +67,30 @@ func TestImportInferenceTemplatesRejectsSiblingSpecsWithOneName(t *testing.T) {
 		t.Fatal("rejected document was stored")
 	}
 }
+
+// A template written for a newer server states config.json keys this one does
+// not use: it imports, keeps the keys it knows, and says what it ignored.
+func TestImportInferenceTemplatesIgnoresUnknownModelConfigKeys(t *testing.T) {
+	h, st := evaluateRig(t)
+	newer := `models:
+- model_id: Acme/Newer
+  model_config: {num_hidden_layers: 40, future_width: 7}
+  specs:
+  - name: bf16
+    engine: vllm
+    image: vllm/vllm-openai:latest
+    weights: {quantization: bf16, sources: [{huggingface: acme/newer}]}
+    gpus: {vendor: nvidia, cc: ">=8.0"}
+`
+	rec := httptest.NewRecorder()
+	h.importInferenceTemplates(rec, httptest.NewRequest(http.MethodPost, "/api/v1/inference-templates/import", strings.NewReader(newer)))
+	want := `{"models":1,"package_digest":"","warnings":[` +
+		`{"code":"CATALOG_MODEL_CONFIG_KEYS_IGNORED","params":{"keys":"future_width","model_id":"acme/newer"},"error":"model_config of acme/newer states future_width, which this version does not use; the keys were ignored, and the memory estimate may be less exact."}]}` + "\n"
+	if rec.Code != http.StatusOK || rec.Body.String() != want {
+		t.Fatalf("status=%d\n got: %s\nwant: %s", rec.Code, rec.Body.String(), want)
+	}
+	model, err := st.InferenceModelByModelID("acme/newer")
+	if err != nil || !strings.Contains(model.ModelConfig, `"num_hidden_layers":40`) || strings.Contains(model.ModelConfig, "future") {
+		t.Fatalf("model_config = %q err = %v", model.ModelConfig, err)
+	}
+}
