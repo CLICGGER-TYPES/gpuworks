@@ -5,7 +5,7 @@ import { api, type ApiKey, type ApiKeyPriority, type PriorityClasses } from "../
 import { apiErrorText } from "../../apiError";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../../components/ui/dialog";
-import { manifestGrants, useConsoleActions } from "../../extensions/featureAccess";
+import { useConsoleActions } from "../../extensions/featureAccess";
 import { HelpTip } from "../../ui-kit/HelpTip";
 import { Notice } from "../../ui-kit/Notice";
 import { OptionSelect } from "../../ui-kit/OptionSelect";
@@ -97,15 +97,17 @@ function KeyPriorityDialog({ apiKey, classes, open, onClose, onSaved }: {
 
 // KeyPriorityCell shows a key's class and policy, with a button that opens
 // the binding dialog for a viewer the console manifest grants
-// priority_classes.assign. classes is the server's list; until it loads, or
-// for a viewer who may not read it, the cell shows the raw names.
+// priority_classes.assign. A manifest that could not be read grants nothing
+// here: the viewer may be one whose save the server refuses. classes is the
+// server's list; until it loads, or for a viewer who may not read it, the
+// cell shows the raw names.
 export function KeyPriorityCell({ apiKey, classes, onChanged }: {
   apiKey: ApiKey;
   classes: PriorityClasses | null;
   onChanged: () => void;
 }) {
   const { t } = useTranslation("apikeys");
-  const mayAssign = manifestGrants(useConsoleActions().manifest, "priority_classes.assign");
+  const mayAssign = useConsoleActions().actions.has("priority_classes.assign");
   const [open, setOpen] = useState(false);
   const p = apiKey.priority ?? { class: "", ceiling: "", policy: "" };
   const label = p.class ? nameOf(classes, p.class) : t("priority.defaultClass");

@@ -168,6 +168,24 @@ test("an unbound key reads as the default, and without priority_classes.assign n
   assert.equal(screen.queryByRole("button", { name: /Edit the request priority/ }), null);
 });
 
+test("a manifest that cannot be read, or lists no actions, offers no priority edit", async () => {
+  const unread: Array<[string, typeof consoleManifestApi.manifest]> = [
+    ["the read failed", async () => { throw new Error("manifest unreadable"); }],
+    ["no actions listed", async () => ({ edition: "community", features: [], nav: [], banners: [] }) as never],
+  ];
+  for (const [name, manifest] of unread) {
+    resetConsoleManifestForTest();
+    let reads = 0;
+    consoleManifestApi.manifest = () => { reads++; return manifest(); };
+    wrap(<KeyPriorityCell apiKey={key({ class: "gold", ceiling: "", policy: "fixed" })} classes={classes()} onChanged={() => {}} />);
+    screen.getByText("Gold");
+    await waitFor(() => assert.equal(reads, 1, name));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(screen.queryByRole("button", { name: /Edit the request priority/ }), null, name);
+    cleanup();
+  }
+});
+
 test("a refused binding says why in the dialog", async () => {
   asGranted("priority_classes.assign");
   const { APIError } = await import("../src/apiError.ts");
