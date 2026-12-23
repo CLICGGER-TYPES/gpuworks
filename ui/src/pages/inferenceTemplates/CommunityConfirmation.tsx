@@ -37,10 +37,11 @@ export function Confirmation({ file, review, setSaving, recheck, onCancel, child
   const [blocked, setBlocked] = useState(!review.can_deploy);
   const active = useRef(true);
   const pending = useRef(false);
-  const deadline = Date.parse(review.expires_at);
+  // Without a deadline the server alone decides whether the ticket still holds.
+  const deadline = review.deadline ?? Infinity;
   useEffect(() => {
     active.current = true;
-    const timer = window.setTimeout(() => setInvalid(true), Math.max(0, deadline - Date.now()));
+    const timer = deadline === Infinity ? undefined : window.setTimeout(() => setInvalid(true), Math.max(0, deadline - performance.now()));
     return () => { active.current = false; window.clearTimeout(timer); };
   }, [deadline]);
 
@@ -52,12 +53,12 @@ export function Confirmation({ file, review, setSaving, recheck, onCancel, child
 
   async function submit(intent: Intent) {
     if (pending.current || !allowed || (intent !== "import_only" && blocked)) return;
-    if (!retry && (invalid || !(deadline > Date.now()))) {
+    if (!retry && (invalid || deadline <= performance.now())) {
       setInvalid(true);
       return;
     }
     // Give the user a fresh review, never carry consent into a new ticket.
-    if (!retry && deadline - Date.now() < 10000) {
+    if (!retry && deadline - performance.now() < 10000) {
       recheck();
       return;
     }

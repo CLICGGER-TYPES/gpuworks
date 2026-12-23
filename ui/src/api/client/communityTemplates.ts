@@ -33,6 +33,14 @@ async function change(copyID: string, revision: number, key: string, remove: boo
   return response;
 }
 
+// The server dates its own answer, so the time left on a ticket is the
+// difference of two server times. It then runs on this page's monotonic
+// clock: the computer's date never decides whether a ticket is valid.
+function localDeadline(expiresAt: string, response: Response, received: number) {
+  const left = Date.parse(expiresAt) - Date.parse(response.headers.get("Date") ?? "");
+  return left > 0 ? received + left : undefined;
+}
+
 const plansPath = "/api/v1/community/plans";
 
 function plans(query: CommunityCatalogQuery, signal?: AbortSignal): Promise<CommunityCatalogPage>;
@@ -85,13 +93,15 @@ export const community = {
         body: JSON.stringify({ hub: input.hub, plan_id: input.plan_id, release_id: input.release_id }),
       })
       : await post(path, input, signal);
+    const received = performance.now();
     if (!response.ok) throw await localizedResponseError(response, response.statusText);
     const data: CommunityPreview = await response.json();
     const resolution = response.headers.get("X-Community-Resolution");
     if (resolution !== null && (resolution !== "catalog" && resolution !== "release" || !("release_id" in input))) {
       throw new Error("Invalid preview resolution");
     }
-    return { ...data, resolution: resolution ?? undefined, etag: response.headers.get("ETag") ?? undefined };
+    return { ...data, resolution: resolution ?? undefined, etag: response.headers.get("ETag") ?? undefined,
+      deadline: localDeadline(data.expires_at, response, received) };
   },
 
   async confirm(metadata: CommunityImport, key: string, file?: File, etag?: string): Promise<CommunityImportResult> {
