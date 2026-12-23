@@ -104,6 +104,10 @@ func TestCommunityCatalogOnDemandTLS(t *testing.T) {
 	var calls, conditional, displayStatus atomic.Int32
 	var fail, replace, inject, unknownResources atomic.Bool
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/plans/"+v.Plan+"/files" {
+			w.WriteHeader(http.StatusNotFound) // this Hub does not serve the model document
+			return
+		}
 		calls.Add(1)
 		if r.Method != "GET" || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.ContentLength > 0 {
 			t.Error("unexpected credentials, write or body")

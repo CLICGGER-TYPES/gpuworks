@@ -3,12 +3,29 @@ package marketplace
 import (
 	"context"
 	"maps"
+	"sync"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/outbound"
 	"gpuworks.ai/gpuworks/internal/server/store/marketstate"
 )
+
+// discoveryGate shares the first public connection between the requests that
+// wait for it. A finished attempt is never reused: after a failure the next
+// request tries again.
+type discoveryGate struct {
+	mu     sync.Mutex
+	flight *discoveryFlight
+}
+
+type discoveryFlight struct {
+	view    *sourceView
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	err     error
+}
 
 // Delay the first public connection until somebody actually opens the
 // market. Startup, file imports and parsing a link never cause discovery.
@@ -20,19 +37,93 @@ func (r *Repository) onlinePreview(ctx context.Context, hub string) (*Previews, 
 	if hub != "" && hub != flitai {
 		return nil, catalogError(ErrHub)
 	}
-	r.update.Lock()
-	defer r.update.Unlock()
-	if current := r.current.Load(); current != v {
-		if current.config.Mode != flitai || !current.config.Enabled {
-			return nil, catalogError(ErrOffline)
-		}
-		return current.preview, nil
-	}
-	_, err := r.applyLocked(ctx, dto.TemplateRepositoryUpdate{Revision: r.Settings().Revision, Mode: flitai, Enabled: true}, nil)
-	if err != nil {
+	err := r.awaitDiscovery(ctx, v)
+	current := r.current.Load()
+	if current == v {
 		return nil, catalogError(err)
 	}
-	return r.current.Load().preview, nil
+	if current.config.Mode != flitai || !current.config.Enabled {
+		return nil, catalogError(ErrOffline)
+	}
+	return current.preview, nil
+}
+
+// awaitDiscovery joins or starts the attempt for one pending generation. A
+// caller can leave at any time; the last one to leave cancels the attempt.
+func (r *Repository) awaitDiscovery(ctx context.Context, v *sourceView) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	g := &r.discovery
+	g.mu.Lock()
+	f := g.flight
+	if f == nil || f.view != v {
+		child, cancel := context.WithCancel(context.Background())
+		f = &discoveryFlight{view: v, done: make(chan struct{}), cancel: cancel}
+		g.flight = f
+		go r.runDiscovery(child, f)
+	}
+	f.waiters++
+	g.mu.Unlock()
+	select {
+	case <-f.done:
+		return f.err
+	case <-v.changed:
+		// An administrator selected another source meanwhile.
+		return ErrOffline
+	case <-ctx.Done():
+		g.mu.Lock()
+		f.waiters--
+		if f.waiters == 0 {
+			f.cancel()
+			if g.flight == f {
+				g.flight = nil
+			}
+		}
+		g.mu.Unlock()
+		return ctx.Err()
+	}
+}
+
+func (r *Repository) runDiscovery(ctx context.Context, f *discoveryFlight) {
+	defer f.cancel()
+	go func() {
+		select {
+		case <-f.view.changed:
+			f.cancel()
+		case <-ctx.Done():
+		}
+	}()
+	err := r.discoverPending(ctx, f.view)
+	r.discovery.mu.Lock()
+	f.err = err
+	if r.discovery.flight == f {
+		r.discovery.flight = nil
+	}
+	r.discovery.mu.Unlock()
+	close(f.done)
+}
+
+// discoverPending contacts the market without holding the settings lock, so
+// that a source an administrator selects in the meantime wins immediately.
+func (r *Repository) discoverPending(ctx context.Context, v *sourceView) error {
+	cfg, change, err := v.selected(dto.TemplateRepositoryUpdate{Mode: flitai, Enabled: true})
+	if err != nil {
+		return err
+	}
+	if err = r.discover(ctx, &cfg, &change, r.transport, flitai); err != nil {
+		return err
+	}
+	next, err := r.build(cfg, nil)
+	if err != nil {
+		return err
+	}
+	r.update.Lock()
+	defer r.update.Unlock()
+	if r.current.Load() != v {
+		return ErrOffline
+	}
+	return r.commit(ctx, v, next, cfg, change)
 }
 
 // Bind both directions: a new address may mirror a publisher only with the
@@ -99,6 +190,11 @@ func (r *Repository) discover(ctx context.Context, c *repositoryConfig, change *
 	}
 	var trust repositoryTrust
 	if strictJSON(raw, &trust) != nil || !idPattern.MatchString(trust.Hub) || bound != "" && bound != trust.Hub {
+		return ErrUntrusted
+	}
+	// Only FlitAI's own site can introduce the FlitAI identity. A mirror of it
+	// has to present the keys that are already pinned.
+	if c.Mode != flitai && trust.Hub == flitai && !c.pinned(flitai) {
 		return ErrUntrusted
 	}
 	if err = c.pin(trust); err != nil {

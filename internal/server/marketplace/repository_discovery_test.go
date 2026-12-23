@@ -179,6 +179,17 @@ func TestRepositoryByAddress(t *testing.T) {
 	}
 	repo := start()
 	update := dto.TemplateRepositoryUpdate{Mode: private, Enabled: true, Endpoint: d.url + "/marketplace/", Revision: repo.Settings().Revision}
+	// An address cannot introduce itself as FlitAI. A mirror is accepted once
+	// the operator has provided FlitAI's keys.
+	if _, err := repo.apply(ctx, update, nil); !errors.Is(err, ErrUntrusted) || len(repo.Settings().TrustedHubs) != 0 {
+		t.Fatal("a private address pinned the FlitAI identity", err)
+	}
+	trust := fixtureTrust(t)
+	preset, err := json.Marshal(map[string]any{"hub_id": trust.Hub, "root": trust.Root, "official": trust.Official, "endpoint": "https://flitai.io"})
+	check(t, err)
+	check(t, os.WriteFile(filepath.Join(opts.Directory, "flitai.json"), preset, 0600))
+	repo = start()
+	update.Revision = repo.Settings().Revision
 	for _, fault := range []string{"down", "redirect", "oversize", "extra", "changed", "other", "missing official", "bad index"} {
 		d.fault.Store(fault)
 		if _, err := repo.apply(ctx, update, nil); err == nil {

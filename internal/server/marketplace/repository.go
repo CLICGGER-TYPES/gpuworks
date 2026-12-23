@@ -17,7 +17,6 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/distribution"
-	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/outbound"
 	"gpuworks.ai/gpuworks/internal/server/store/marketstate"
 )
@@ -112,6 +111,7 @@ type Repository struct {
 	privateOnly bool
 	current     atomic.Pointer[sourceView]
 	update      sync.Mutex
+	discovery   discoveryGate
 	sends       sync.RWMutex
 }
 
@@ -154,10 +154,7 @@ func OpenRepository(ctx context.Context, db repositoryStore, inventory Inventory
 		b, err = r.loadBundle(ctx, cfg.BundleSHA)
 		// Keep file imports and the administrator's recovery path available.
 		if err != nil {
-			cfg.BundleSHA = ""
-			cfg.OfflineHub = ""
-			cfg.Count = 0
-			cfg.Expires = ""
+			cfg.dropBundle()
 		}
 	}
 	v, buildErr := r.build(cfg, b)
@@ -394,159 +391,4 @@ func (r *Repository) Settings() dto.TemplateRepository {
 		Mode: c.Mode, Revision: digest(data), HubID: c.Hub, Endpoint: c.Endpoint, MarketOrigin: c.MarketOrigin, Enabled: c.Enabled,
 		FlitAIEndpoint: c.PublicEndpoint, FlitAIOrigin: c.PublicOrigin, PrivateOnly: r.privateOnly, TrustedHubs: ids, OfflineHub: c.OfflineHub, OfflineCount: c.Count, OfflineExpiresAt: c.Expires, OfflineUnavailable: v.unavailable, ReadOnly: r.opts.ReadOnly,
 	}
-}
-
-func (c *repositoryConfig) selectSource(in dto.TemplateRepositoryUpdate) error {
-	c.Mode, c.Hub, c.Enabled = in.Mode, strings.TrimSpace(in.HubID), in.Enabled
-	c.Endpoint, c.MarketOrigin = strings.TrimSpace(in.Endpoint), strings.TrimSpace(in.MarketOrigin)
-	if c.Mode == flitai {
-		c.Hub = flitai
-		if c.PublicEndpoint == "" {
-			c.PublicEndpoint = flitaiEndpoint
-		}
-		if c.Endpoint != "" && c.Endpoint != c.PublicEndpoint || c.MarketOrigin != "" && c.MarketOrigin != c.PublicOrigin || in.Trust != "" {
-			return ErrHub
-		}
-		c.Endpoint, c.MarketOrigin = c.PublicEndpoint, c.PublicOrigin
-	}
-	if in.Trust != "" {
-		var t repositoryTrust
-		if len(in.Trust) > 8192 || strictJSON([]byte(in.Trust), &t) != nil || c.Hub != "" && t.Hub != c.Hub {
-			return ErrUntrusted
-		}
-		if err := c.pin(t); err != nil {
-			return err
-		}
-		c.Hub = t.Hub
-	}
-	if c.Hub != "" && !idPattern.MatchString(c.Hub) {
-		return ErrHub
-	}
-	if c.Mode != flitai {
-		c.Receipts = false
-	}
-	c.Version++
-	return nil
-}
-
-func (r *Repository) SetRepository(ctx context.Context, in dto.TemplateRepositoryUpdate, data []byte) (dto.TemplateRepository, error) {
-	result, err := r.apply(ctx, in, data)
-	if errors.Is(err, ErrHub) {
-		return result, messages.NewProductError(messages.ErrorCommunityRequest, "invalid repository configuration", nil)
-	}
-	if err != nil {
-		return result, catalogError(err)
-	}
-	return result, nil
-}
-
-func (r *Repository) apply(ctx context.Context, in dto.TemplateRepositoryUpdate, data []byte) (dto.TemplateRepository, error) {
-	r.update.Lock()
-	defer r.update.Unlock()
-	return r.applyLocked(ctx, in, data)
-}
-
-func (r *Repository) applyLocked(ctx context.Context, in dto.TemplateRepositoryUpdate, data []byte) (dto.TemplateRepository, error) {
-	old := r.current.Load()
-	cfg := old.config
-	cfg.Roots = slices.Clone(cfg.Roots)
-	var empty dto.TemplateRepository
-	if r.opts.ReadOnly || r.privateOnly && in.Mode == flitai {
-		return empty, ErrOffline
-	}
-	if in.Revision != r.Settings().Revision {
-		return empty, marketstate.ErrConflict
-	}
-	if err := cfg.selectSource(in); err != nil {
-		return empty, err
-	}
-	change := marketstate.RepositoryChange{Previous: old.raw, HubID: cfg.Hub}
-	if cfg.Mode == private && cfg.Enabled && data == nil {
-		if err := r.connectPrivate(ctx, &cfg, &change); err != nil {
-			return empty, err
-		}
-	} else if cfg.Mode == flitai && cfg.Enabled && data == nil &&
-		!slices.ContainsFunc(cfg.Roots, func(t repositoryTrust) bool { return t.Hub == flitai }) {
-		if err := r.discover(ctx, &cfg, &change, r.transport, flitai); err != nil {
-			return empty, err
-		}
-	}
-	var b offlineBundle
-	var err error
-	if data != nil {
-		if cfg.Mode != offline {
-			return empty, ErrHub
-		}
-		b, err = readBundle(ctx, data)
-		if err == nil && cfg.Hub == "" {
-			// Only select a previously pinned authority that verifies the
-			// signed key list. The archive cannot add its own trust root.
-			for _, t := range cfg.Roots {
-				h, keyErr := t.hub()
-				if keyErr != nil {
-					return empty, keyErr
-				}
-				if _, keyErr = h.decodeKeys(b["keys.json"]); keyErr == nil {
-					cfg.Hub, change.HubID = h.ID, h.ID
-					break
-				}
-			}
-			if cfg.Hub == "" {
-				return empty, ErrUntrusted
-			}
-		}
-	} else if cfg.Mode == offline && cfg.BundleSHA != "" && cfg.Hub == cfg.OfflineHub {
-		b, err = r.loadBundle(ctx, cfg.BundleSHA)
-	}
-	if err != nil {
-		return empty, err
-	}
-	next, err := r.build(cfg, b)
-	if err != nil {
-		return empty, err
-	}
-	if b != nil {
-		cfg.Count, err = b.validate(ctx, next.preview.catalog, &change)
-		if err != nil {
-			return empty, err
-		}
-		expires := change.Material[0].ExpiresAt
-		for _, row := range change.Material[1:] {
-			if row.ExpiresAt.Before(expires) {
-				expires = row.ExpiresAt
-			}
-		}
-		cfg.Expires = expires.UTC().Format(time.RFC3339)
-		if data != nil {
-			cfg.OfflineHub, cfg.BundleSHA = cfg.Hub, digest(data)
-			if err = r.publishBundle(cfg.BundleSHA, data); err != nil {
-				return empty, err
-			}
-		}
-		next.config = cfg
-	}
-	encoded, err := json.Marshal(cfg)
-	if err != nil {
-		return empty, err
-	}
-	change.Next = string(encoded)
-	next.raw = change.Next
-	// An old sync flight cannot initiate another request after this point.
-	r.sends.Lock()
-	err = r.db.SaveTemplateRepository(ctx, change)
-	if err == nil {
-		r.current.Store(next)
-		close(old.changed)
-	}
-	r.sends.Unlock()
-	if err != nil {
-		if data != nil && cfg.BundleSHA != old.config.BundleSHA {
-			_ = os.Remove(r.bundlePath(cfg.BundleSHA))
-		}
-		return empty, err
-	}
-	if validDigest(old.config.BundleSHA) && old.config.BundleSHA != cfg.BundleSHA {
-		_ = os.Remove(r.bundlePath(old.config.BundleSHA))
-	}
-	return r.Settings(), nil
 }
