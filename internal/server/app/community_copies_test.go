@@ -265,7 +265,7 @@ func TestCommunityRetireHistoricalDeployment(t *testing.T) {
 
 type executedTemplate struct{ result dto.CatalogTemplateExport }
 
-func (e *executedTemplate) Export(_ context.Context, _ uint, _ []string) (dto.CatalogTemplateExport, error) {
+func (e *executedTemplate) Export(_ context.Context, _ uint, _ []string, _, _ bool) (dto.CatalogTemplateExport, error) {
 	return e.result, nil
 }
 
