@@ -19,6 +19,10 @@ func writeBenchmarkErr(w http.ResponseWriter, err error) {
 		status = http.StatusConflict
 	case benchexec.KindNotFound:
 		status = http.StatusNotFound
+	case benchexec.KindUnauthenticated:
+		status = http.StatusUnauthorized
+	case benchexec.KindUnavailable:
+		status = http.StatusServiceUnavailable
 	}
 	writeErr(w, status, err)
 }
