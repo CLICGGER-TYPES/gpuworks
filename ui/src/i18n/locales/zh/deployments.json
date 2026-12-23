@@ -481,8 +481,9 @@
   },
   "logExport": {
     "action": "导出日志",
-    "contents": "打包整个服务的实例、节点和服务端日志，以及相关记录",
-    "sinceStartup": "这次启动以来（最长 {{days}} 天）",
+    "sinceInstance": "从实例启动开始",
+    "sinceDeployment": "从部署创建开始",
+    "sinceAtMost": "{{since}}（最长 {{days}} 天）",
     "last": "最近 {{range}}",
     "custom": "自定义时间",
     "customTitle": "自定义时间（最长 {{days}} 天）",
@@ -494,7 +495,7 @@
     "again": "重新下载",
     "failed": "日志导出失败",
     "gap": {
-      "empty": "这段时间没有实例日志，可改选「这次启动以来」",
+      "empty": "这段时间没有实例日志，可改选「{{since}}」",
       "expired": "实例日志只保留 {{hours}} 小时，更早的已清理"
     }
   },

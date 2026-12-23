@@ -174,7 +174,7 @@ The top right of the log adjusts how it is shown and exports it:
 
 - **Wrap lines**: on by default. A long line folds into rows, indented from the second one. Turn it off for output aligned in columns, such as an `nvidia-smi` table, and the log scrolls sideways instead; the browser remembers the choice. Only the display changes: what you copy or export stays the same.
 - **Full screen**: the log fills the browser page, which makes a long stack trace easier to read; a live log is not interrupted, and Esc returns to the place you were reading.
-- **Export logs** (administrators): packages the instance, node and server logs of the whole deployment, with the related records, and downloads them when ready. Choose the time in its menu: since this startup, the last 15 minutes up to the last week, or a custom start and end, 7 days at most. A deployment without instances can be exported too. Instance logs are kept for 3 days by default (**Settings → Data retention**); earlier ones cannot be exported, and the page says so. For what the archive holds and how to read it, see [Instance Startup Failure](troubleshooting.md#实例启动失败反复重启或-oom).
+- **Export logs** (administrators): packages the instance, node and server logs of the whole deployment, with the related records, and downloads them when ready. Choose the time in its menu: since instance startup, the last 15 minutes up to the last week, or a custom start and end, 7 days at most. A deployment without instances can be exported too, since its creation. Instance logs are kept for 3 days by default (**Settings → Data retention**); earlier ones cannot be exported, and the page says so. For what the archive holds and how to read it, see [Instance Startup Failure](troubleshooting.md#实例启动失败反复重启或-oom).
 
 ## 4. Search on the Logs Page
 
@@ -267,7 +267,7 @@ For startup methods without automatic injection, reasons multi-GPU logs may stil
 
 <!-- translation-source-sha256: 7d5e2242c0ef91ec54ea427f20d7ba12e20e07cfaa81e7b560b10e8211a2476e ### Missing Requests or Data -->
 
-<!-- translation-source-sha256: 7b75965306b23ecb3f3f799e8789289af96e55a1f8152e4275311ef3d7387a81 ## 3. View Instance Events and Live Logs -->
+<!-- translation-source-sha256: 85a020d49bfeb8a009a2ffee997a88ade7548281def21794a00ddd98dbb94900 ## 3. View Instance Events and Live Logs -->
 
 <!-- translation-source-sha256: d14a1e56807746052a36ac5a0657ad59d647974acb85f756dce8aa2eafc104a1 ## 4. Search on the Logs Page -->
 

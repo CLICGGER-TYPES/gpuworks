@@ -21,7 +21,9 @@ export type DeploymentLogExportState =
 
 export interface DeploymentLogExport {
   state: DeploymentLogExportState;
-  /** Exports the given time; null is since the deployment's startup, which the server dates. */
+  /** What the export without a given time begins with: the instances, or the deployment while it has none. */
+  since: "instance" | "deployment";
+  /** Exports the given time; null is since the startup, which the server dates. */
   start: (range: TimeRangeValue) => Promise<void>;
 }
 
@@ -34,7 +36,7 @@ const POLL_MS = 2000;
  * leaving the page ends only the wait, and the archive stays in Settings ›
  * Diagnostics.
  */
-export function useDeploymentLogExport(dep: Pick<Deployment, "id" | "created_at">): DeploymentLogExport {
+export function useDeploymentLogExport(dep: Pick<Deployment, "id" | "created_at" | "instances">): DeploymentLogExport {
   const { t: tCommon } = useTranslation("common");
   const [state, setState] = useState<DeploymentLogExportState>({ phase: "idle" });
   const mounted = useRef(true);
@@ -62,7 +64,7 @@ export function useDeploymentLogExport(dep: Pick<Deployment, "id" | "created_at"
       if (mounted.current) setState({ phase: "failed", reason: apiErrorText(tCommon, error) });
     }
   };
-  return { state, start };
+  return { state, since: dep.instances?.length ? "instance" : "deployment", start };
 }
 
 function bounds(range: TimeRangeValue) {

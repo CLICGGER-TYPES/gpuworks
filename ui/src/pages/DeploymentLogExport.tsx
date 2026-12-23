@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { CustomRangePicker } from "../components/TimeRangePicker";
 import { Button } from "../components/ui/button";
-import { DropdownContent, DropdownLabel, DropdownMenu, DropdownSeparator, DropdownTrigger } from "../components/ui/dropdown";
+import { DropdownContent, DropdownMenu, DropdownTrigger } from "../components/ui/dropdown";
 import { MenuItem } from "../components/ui/menu-item";
 import { Popover, PopoverContent, PopoverTitle } from "../components/ui/popover";
 import { Tooltip } from "../components/ui/tooltip";
@@ -35,10 +36,8 @@ export function DeploymentLogExportButton({ logExport }: { logExport: Deployment
     <>
       <DropdownMenu>
         <DropdownTrigger render={button} />
-        <DropdownContent align="end" className="max-w-64">
-          <DropdownLabel>{t("logExport.contents")}</DropdownLabel>
-          <DropdownSeparator />
-          <MenuItem index={0} label={t("logExport.sinceStartup", { days: MAX_DAYS })} onSelect={() => void logExport.start(null)} />
+        <DropdownContent align="end">
+          <MenuItem index={0} label={t("logExport.sinceAtMost", { since: sinceName(t, logExport), days: MAX_DAYS })} onSelect={() => void logExport.start(null)} />
           {EXPORT_RANGES.map((range, index) => (
             <MenuItem key={range.key} index={index + 1} label={t("logExport.last", { range: t(range.labelKey) })}
               onSelect={() => void logExport.start({ kind: "quick", key: range.key })} />
@@ -53,6 +52,10 @@ export function DeploymentLogExportButton({ logExport }: { logExport: Deployment
       </Popover>
     </>
   );
+}
+
+function sinceName(t: TFunction<"deployments">, { since }: DeploymentLogExport) {
+  return t(since === "instance" ? "logExport.sinceInstance" : "logExport.sinceDeployment");
 }
 
 /** Any other time: its start and end, then the export. */
@@ -76,8 +79,9 @@ function CustomExport({ onExport }: { onExport: (range: TimeRangeSelection) => v
 }
 
 /** What became of the export, in the page: a toast is not shown over a log in full screen. */
-export function DeploymentLogExportStatus({ logExport: { state } }: { logExport: DeploymentLogExport }) {
+export function DeploymentLogExportStatus({ logExport }: { logExport: DeploymentLogExport }) {
   const { t } = useTranslation("deployments");
+  const { state } = logExport;
   if (state.phase === "idle") return null;
   if (state.phase === "failed") return <Notice tone="danger" role="alert" className="mb-2" title={t("logExport.failed")}>{state.reason}</Notice>;
   return (
@@ -86,7 +90,7 @@ export function DeploymentLogExportStatus({ logExport: { state } }: { logExport:
         {t("logExport.ready")}{" "}
         {state.missing > 0 && <>{t("logExport.missing", { count: state.missing })}{" "}</>}
         {state.gap && <><span className="text-fg-warning">{state.gap.kind === "expired"
-          ? t("logExport.gap.expired", { hours: state.gap.keptHours }) : t("logExport.gap.empty")}</span>{" "}</>}
+          ? t("logExport.gap.expired", { hours: state.gap.keptHours }) : t("logExport.gap.empty", { since: sinceName(t, logExport) })}</span>{" "}</>}
         <a href={state.url} download className="text-fg-brand underline underline-offset-2">{t("logExport.again")}</a>
       </>}
     </p>

@@ -15,7 +15,7 @@ const failed = () => deployment({ runtime_state: "failed", replicas: 1, instance
 const bundle = (state: string, extra: Record<string, unknown> = {}) => ({ id: "b 1", state, items: [], size_bytes: 1, ...extra });
 
 const HOUR = 3_600_000;
-const sinceStartup = "Since this startup (7 days at most)";
+const sinceInstance = "Since instance startup (7 days at most)";
 
 let started: Record<string, unknown>[] = [];
 let downloads: string[] = [];
@@ -41,12 +41,12 @@ async function openMenu() {
   return screen.findAllByRole("menuitem");
 }
 
-async function exportLogs(option = sinceStartup) {
+async function exportLogs(option = sinceInstance) {
   await openMenu();
   fireEvent.click(await screen.findByRole("menuitem", { name: option }));
 }
 
-test("since this startup, the server chooses the time; the archive is downloaded once it is ready", async () => {
+test("since the instance startup, the server chooses the time; the archive is downloaded once it is ready", async () => {
   const answers: unknown[] = [
     new TypeError("network"), bundle("running"),
     bundle("ready", { items: [{ id: "node", path: "nodes/n1", status: "skip", bytes: 0 }, { id: "server_log", path: "server/x", status: "warn", bytes: 1 }] }),
@@ -86,8 +86,9 @@ test("a collection that fails, or is refused, says why and can be tried again", 
 test("a chosen time is exported from its start to its end, and no choice is longer than a collection holds", async () => {
   stub("diagnosticsBundle", async () => bundle("ready"));
   await openWith(failed());
-  assert.deepEqual((await openMenu()).map((item) => item.textContent),
-    [sinceStartup, "Last 15 minutes", "Last 1 hour", "Last 6 hours", "Last 1 day", "Last 1 week", text.custom]);
+  const options = (await openMenu()).map((item) => item.textContent);
+  assert.deepEqual(options, [sinceInstance, "Last 15 minutes", "Last 1 hour", "Last 6 hours", "Last 1 day", "Last 1 week", text.custom]);
+  assert.equal(screen.getByRole("menu").textContent, options.join(""), "the menu holds nothing but times to choose");
   const before = Date.now();
   fireEvent.click(screen.getByRole("menuitem", { name: "Last 15 minutes" }));
   await waitFor(() => assert.equal(started.length, 1));
@@ -152,7 +153,7 @@ test("the page says why an archive has no instance log", async () => {
   await openWith({ ...failed(), created_at: hoursAgo(4) });
   await exportLogs("Last 15 minutes");
   const status = (await screen.findByRole("link", { name: text.again }, soon)).closest("[role=status]")!;
-  assert.match(status.textContent!, new RegExp(`${text.ready} ${text.gap.empty}`));
+  assert.match(status.textContent!, new RegExp(`${text.ready} No instance logs in this time; try Since instance startup`));
 });
 
 // A collection reaching back `hours` of a deployment created `age` hours ago.
@@ -183,10 +184,10 @@ test("logs are gone when the time begins before the ones the server keeps, for a
   assert.equal(await gap(100, 100), undefined, "an unknown retention is not guessed");
 });
 
-test("a deployment that has no instance yet can be exported too", async () => {
+test("a deployment that has no instance yet is exported since its creation", async () => {
   stub("diagnosticsBundle", async () => bundle("ready"));
   await openWith(deployment({ runtime_state: "pending", instances: [] }));
-  await exportLogs();
+  await exportLogs("Since deployment creation (7 days at most)");
   await screen.findByRole("link", { name: text.again }, soon);
   assert.equal(downloads.length, 1);
 });

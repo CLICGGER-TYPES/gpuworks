@@ -481,8 +481,9 @@
   },
   "logExport": {
     "action": "Export logs",
-    "contents": "The whole deployment's instance, node and server logs, with the related records",
-    "sinceStartup": "Since this startup ({{days}} days at most)",
+    "sinceInstance": "Since instance startup",
+    "sinceDeployment": "Since deployment creation",
+    "sinceAtMost": "{{since}} ({{days}} days at most)",
     "last": "Last {{range}}",
     "custom": "Custom time",
     "customTitle": "Custom time ({{days}} days at most)",
@@ -494,7 +495,7 @@
     "again": "Download again",
     "failed": "Log export failed",
     "gap": {
-      "empty": "No instance logs in this time; try Since this startup",
+      "empty": "No instance logs in this time; try {{since}}",
       "expired": "Instance logs older than {{hours}} hours are gone"
     }
   },
