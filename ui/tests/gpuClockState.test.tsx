@@ -41,3 +41,8 @@ test("a card nothing holds back shows only its clock; one without readings a das
 	wrap(undefined);
 	assert.ok(screen.getByText("-"));
 });
+
+test("a measured core frequency needs no invented maximum", () => {
+	wrap({ sm_mhz: 100, sm_max_mhz: null, level: "", limits: null });
+	assert.equal(screen.queryAllByText("100 MHz").length, 1);
+});

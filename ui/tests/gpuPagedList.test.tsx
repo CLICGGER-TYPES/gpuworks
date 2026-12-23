@@ -53,17 +53,22 @@ const fleet: PhysicalGPU[] = Array.from({ length: 30 }, (_, i) => ({
 } as never));
 
 const queries: ListQuery[] = [];
+let inventory: PhysicalGPU[];
 const originalFetch = globalThis.fetch;
 const originals = { gpusPage: api.gpusPage, gpus: api.gpus, dgpus: api.dgpus };
 beforeEach(() => {
   localStorage.clear();
   queries.length = 0;
+  inventory = fleet;
   api.gpus = async () => { throw new Error("the page fetched every GPU"); };
   api.dgpus = async () => ({ items: [] });
   api.gpusPage = async (query: ListQuery): Promise<GPUListPage> => {
     queries.push(query);
     const states = query.extra?.allocation_state ?? [];
-    const matched = fleet.filter((gpu) => (!states.length || states.includes(gpu.allocation_state)) && (!query.q || gpu.uuid === query.q || gpu.node_uuid === query.q));
+    // Mirror gpuListMatches: q searches individual fields, never a composite key.
+    const search = query.q?.trim().toLowerCase();
+    const matched = inventory.filter((gpu) => (!states.length || states.includes(gpu.allocation_state)) &&
+      (!search || [gpu.node_name, gpu.node_uuid, gpu.name, gpu.uuid, gpu.pcie_bdf].some(value => value?.toLowerCase().includes(search))));
     const start = (query.page - 1) * query.page_size;
     return {
       items: matched.slice(start, start + query.page_size), page: query.page, page_size: query.page_size, total: matched.length,
@@ -159,6 +164,32 @@ test("header filters and sort go to the server; filter choices come from the ser
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   await sortColumn(gpus.column.allocationState, "Ascending");
   await waitFor(() => assert.equal(queries.at(-1)?.sort, "allocation_state"));
+});
+
+test("unknown hardware readings stay distinct from measured zero", async () => {
+  const { fmtPower, fmtPCIeRates } = await import("../src/pages/gpus/gpuFormat.ts");
+  assert.equal(fmtPower(401.1), "401 W");
+  assert.equal(fmtPower(0, 450), "0 / 450 W");
+  assert.equal(fmtPCIeRates({}), null);
+  assert.equal(fmtPCIeRates({ pcie_rx_bytes_per_sec: 0, pcie_tx_bytes_per_sec: 0 }), "0.0 MiB/s / 0.0 MiB/s");
+});
+
+test("an ambiguous legacy GPU link never picks the first host", async () => {
+  inventory = [0, 1].map(i => ({ ...fleet[1], node_uuid: "node-" + i, node_name: "host-" + i, index: 0, uuid: "ascend-0", pcie_bdf: "" }));
+  renderPage("/gpus?gpu=ascend-0");
+  await waitFor(() => assert.ok(queries.some(query => query.q === "ascend-0")));
+  await screen.findByText("host-1");
+  assert.equal(screen.queryAllByRole("dialog").length, 0);
+});
+
+test("the scoped device link selects the matching host even when driver UUIDs repeat", async () => {
+  inventory = [0, 1].map(i => ({ ...fleet[1], node_uuid: "node-" + i, node_name: "host-" + i, index: 0, uuid: "ascend-0", pcie_bdf: "" }));
+  renderPage("/gpus?gpu=" + encodeURIComponent("node-1/uuid:ascend-0"));
+  await waitFor(() => assert.equal(queries.some(q => q.q === "node-1"), true, "search by node UUID"));
+  const content = (await screen.findByRole("dialog", { name: /GPU 0/ })).textContent ?? "";
+  assert.ok(content.includes("host-1") && !content.includes("host-0"), "selected host");
+  assert.ok(content.includes("node-1/uuid:ascend-0"), "device ID");
+  assert.equal(screen.queryAllByRole("button", { name: "Copy device ID" }).length, 1);
 });
 
 test("a deep link opens a GPU that is not on the first page", async () => {
