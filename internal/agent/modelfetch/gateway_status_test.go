@@ -3,8 +3,10 @@ package modelfetch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -166,9 +168,34 @@ func TestAGatewayOutageMidTransferContinuesTheBytesOnDisk(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "model.safetensors")
 	f := newFetcher(t, &cooler{}, &run{}, g.URL)
+	// A cancelled range can reach the gateway after the next probe. Observe
+	// the CDN ranges at the client, where Download joins all workers before
+	// OnRetry. Server arrival order cannot identify the issuing attempt.
+	var mu sync.Mutex
+	var starts []int64
+	client := g.Client()
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) != 1 || req.URL.Path != "/cdn/model.safetensors" {
+			return fmt.Errorf("unexpected redirect to %s", req.URL.Path)
+		}
+		spec := req.Header.Get("Range")
+		if spec == "bytes=0-0" {
+			return nil
+		}
+		var start int64
+		if _, err := fmt.Sscanf(spec, "bytes=%d-", &start); err != nil {
+			return fmt.Errorf("invalid range %q: %w", spec, err)
+		}
+		mu.Lock()
+		starts = append(starts, start)
+		mu.Unlock()
+		return nil
+	}
+	f.cfg.Client = func(string) (*http.Client, error) { return client, nil }
 	var kept []int64 // bytes on disk before each retry
 	var causes []error
 	f.cfg.OnRetry = func(_ string, _, _ int, _ time.Duration, err error) {
+		starts = nil
 		kept = append(kept, download.PartialBytes(dest))
 		causes = append(causes, err)
 	}
@@ -186,10 +213,13 @@ func TestAGatewayOutageMidTransferContinuesTheBytesOnDisk(t *testing.T) {
 	if kept[1] <= 0 || kept[1] != kept[0] {
 		t.Fatalf("bytes on disk before the retries = %v, want what the first attempt received, kept through the 502", kept)
 	}
-	starts := g.healthy.startsOf("model.safetensors")
+	slices.Sort(starts)
 	quarter := int64(len(weights) / 4)
 	var skipped int64
-	for _, start := range starts {
+	for i, start := range starts {
+		if start/quarter != int64(i) {
+			t.Fatalf("expected one request per quarter, got starts %v", starts)
+		}
 		skipped += start % quarter
 	}
 	if len(starts) != 4 || skipped != kept[1] {
