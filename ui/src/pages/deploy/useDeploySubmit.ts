@@ -2,11 +2,12 @@ import { useRef, useState } from "react";
 import { message } from "antd";
 import type { FormInstance } from "antd";
 import { useTranslation } from "react-i18next";
-import type { EngineProfile, EvaluateResponse, Model, Node } from "../../api";
+import type { CommunityEvaluation, EngineProfile, Model, Node } from "../../api";
 import { api } from "../../api";
 import { APIError, apiErrorText } from "../../apiError";
 import { weightStorageInvalid } from "./deployWeightChoices";
 import { nodeRefusals } from "./deployPlacementRefusal";
+import type { RiskReview } from "./DeployRiskReview";
 import {
   buildPayload,
   deploymentPartitionDraft,
@@ -19,7 +20,8 @@ import {
 // confirms the server's automatic placement (or the manual picks), carries the
 // acquisition choices, and gates on the inline preflight for multi-node
 // drafts. The create re-plans on the server; nothing here trusts the preview
-// beyond the placement the deployer saw.
+// beyond the placement the deployer saw. A market template or a private copy of
+// one is not created here: its risks are shown first (DeployRiskReview).
 export default function useDeploySubmit({
   form,
   nodes,
@@ -34,7 +36,7 @@ export default function useDeploySubmit({
   nodes: Node[];
   engineProfile?: EngineProfile;
   selectedModel?: Model;
-  evalResult: EvaluateResponse | null;
+  evalResult: CommunityEvaluation | null;
   evalErr: string | null;
   evaluating: boolean;
   onCreated: () => void;
@@ -43,6 +45,7 @@ export default function useDeploySubmit({
   const { t: tCommon } = useTranslation("common");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<Error | null>(null);
+  const [riskReview, setRiskReview] = useState<RiskReview | null>(null);
   // Why an automatic draft has no node to create on, from the evaluation the
   // deployer is looking at.
   const placementRefusedText = () => {
@@ -193,6 +196,21 @@ export default function useDeploySubmit({
     setSubmitting(true);
     setSubmitError(null);
     try {
+      if (evalResult.community_check) {
+        // The check holds for one exact request, and the form's preview was
+        // of the draft, not of this body: have the server check what is sent.
+        const plan = await api.evaluate(body);
+        const check = plan.community_check;
+        if (!plan.ok || !check?.token) {
+          const refusal = plan.errors?.[0];
+          throw refusal
+            ? new APIError(refusal.code, refusal.params ?? {}, refusal.code, 400)
+            : new Error(t("action.evaluationFailed"));
+        }
+        const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+        setRiskReview({ body, check, key });
+        return;
+      }
       await api.createDeployment(body);
       message.success(t("action.created"));
       onCreated();
@@ -208,5 +226,5 @@ export default function useDeploySubmit({
       setSubmitting(false);
     }
   };
-  return { submit, submitting, submitError };
+  return { submit, submitting, submitError, riskReview, closeRiskReview: () => setRiskReview(null) };
 }

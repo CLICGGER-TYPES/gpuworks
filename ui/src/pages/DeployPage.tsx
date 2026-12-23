@@ -55,6 +55,7 @@ import useTemplateWeightSource from "./deploy/useTemplateWeightSource";
 import useDeployImageState from "./deploy/useDeployImageState";
 import DeployExpertTabs from "./deploy/DeployExpertTabs";
 import DeploySubmitBar from "./deploy/DeploySubmitBar";
+import DeployRiskReview from "./deploy/DeployRiskReview";
 import DeploySubmissionError from "./deploy/DeploySubmissionError";
 import useDeploymentIdentity from "./deploy/useDeploymentIdentity";
 import useDeployFormChanges from "./deploy/useDeployFormChanges";
@@ -389,7 +390,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
     enabled: !opened,
   });
 
-  const { submit, submitting, submitError } = useDeploySubmit({
+  const { submit, submitting, submitError, riskReview, closeRiskReview } = useDeploySubmit({
     form,
     nodes: knownList,
     engineProfile,
@@ -561,6 +562,14 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
       </CompositeFlagParamsContext.Provider>
       </EngineDecidesContext.Provider>
       </DeployEditContext.Provider>
+      {riskReview && (
+        <DeployRiskReview
+          key={riskReview.key}
+          review={riskReview}
+          onClose={closeRiskReview}
+          onCreated={() => navigate("/deployments")}
+        />
+      )}
       {editMode.submit.review && (
         <DeployEditConfirmModal
           review={editMode.submit.review}
