@@ -32,6 +32,7 @@ type repositoryStore interface {
 	PreviewStore
 	TemplateRepository(context.Context) (string, error)
 	SaveTemplateRepository(context.Context, marketstate.RepositoryChange) error
+	PredatesTemplateMarket(context.Context) (bool, error)
 }
 
 type repositoryTrust struct {
@@ -237,8 +238,14 @@ func (r *Repository) bootstrap(ctx context.Context, c *repositoryConfig) error {
 		if c.Mode == flitai && len(c.Roots) == 0 {
 			c.PublicEndpoint, c.Endpoint = flitaiEndpoint, flitaiEndpoint
 		}
-		c.Enabled = c.Mode == flitai && c.Endpoint != "" && r.transport != nil
-		return nil
+		if c.Mode != flitai || c.Endpoint == "" || r.transport == nil {
+			return nil
+		}
+		// Nor is upgrading an installation that never had a market. Its
+		// administrator turns the source on through the settings.
+		upgraded, err := r.db.PredatesTemplateMarket(ctx)
+		c.Enabled = err == nil && !upgraded
+		return err
 	}
 	if err != nil {
 		return err

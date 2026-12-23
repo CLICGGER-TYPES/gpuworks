@@ -14,6 +14,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/outbound"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // pendingRepository is a new installation whose public market is a server
@@ -115,6 +116,52 @@ func TestSourceCanChangeDuringDiscovery(t *testing.T) {
 	waitFor(t, "the abandoned discovery", func() bool { r.discovery.mu.Lock(); defer r.discovery.mu.Unlock(); return r.discovery.flight == nil })
 	if r.Settings().Mode != offline {
 		t.Fatal("the abandoned discovery restored the public source")
+	}
+}
+
+func TestUpgradedInstallationKeepsMarketOffUntilEnabled(t *testing.T) {
+	ctx := t.Context()
+	db := testDB(t, ":memory:")
+	d := newDiscoveryLab(t)
+	opts := OfflineConfig{Directory: t.TempDir(), Now: func() time.Time { return testNow }}
+	_, _, _, err := db.EnsureAdmin("admin", "gpuworks-test-password-2026")
+	check(t, err)
+	open := func() *Repository {
+		r, err := OpenRepository(ctx, db, nil, opts, d.tr)
+		check(t, err)
+		return r
+	}
+	if r := open(); !r.OnlineEnabled() {
+		t.Fatal("a new installation lost its default after creating the administrator")
+	}
+	check(t, db.DB().Model(&store.User{}).Where("username = ?", "admin").Update("created_at", time.Now().Add(-24*time.Hour)).Error)
+	r := open()
+	v := r.Settings()
+	if v.Enabled || v.Mode != flitai || v.Endpoint != flitaiEndpoint {
+		t.Fatalf("unexpected settings after an upgrade: %+v", v)
+	}
+	if _, err = r.ListPlans(ctx, "", ""); err == nil || d.calls.Load() != 0 {
+		t.Fatal("a reader reached the market before it was turned on", err)
+	}
+	// Substitute the local origin for the public site, then turn it on the
+	// way an administrator does.
+	cfg := r.current.Load().config
+	cfg.PublicEndpoint, cfg.Endpoint = d.url, d.url
+	view, err := r.build(cfg, nil)
+	check(t, err)
+	r.current.Store(view)
+	v, err = r.SetRepository(ctx, dto.TemplateRepositoryUpdate{Revision: r.Settings().Revision, Mode: flitai, Enabled: true}, nil)
+	check(t, err)
+	if !v.Enabled {
+		t.Fatal("could not turn the market on")
+	}
+	if r = open(); !r.OnlineEnabled() {
+		t.Fatal("the choice was lost on restart")
+	}
+	page, err := r.ListPlans(ctx, "", "")
+	check(t, err)
+	if len(page.Items) != 4 {
+		t.Fatal("missing catalog")
 	}
 }
 
