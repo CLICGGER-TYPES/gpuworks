@@ -1,0 +1,268 @@
+package auditlogtest
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/auditlog"
+)
+
+var errBroken = errors.New("the database is unreachable")
+
+func memoryHarness(m *Memory, st auditlog.Storage) Harness {
+	return Harness{Storage: st, Break: func(op Op) func() {
+		m.Fail(op, errBroken)
+		return func() { m.Fail(op, nil) }
+	}}
+}
+
+func TestMemoryKeepsTheContract(t *testing.T) {
+	Run(t, func(testing.TB) Harness {
+		m := &Memory{}
+		return memoryHarness(m, m)
+	})
+}
+
+// faulty is Memory with one operation replaced by a wrong one.
+type faulty struct {
+	*Memory
+	append func(m *Memory, ctx context.Context, events []auditlog.Event) error
+	query  func(m *Memory, ctx context.Context, q auditlog.Query) (auditlog.Page, error)
+	prune  func(m *Memory, ctx context.Context, before, now int64, max int) (auditlog.Pruned, error)
+}
+
+func (f faulty) Append(ctx context.Context, events []auditlog.Event) error {
+	if f.append != nil {
+		return f.append(f.Memory, ctx, events)
+	}
+	return f.Memory.Append(ctx, events)
+}
+
+func (f faulty) Query(ctx context.Context, q auditlog.Query) (auditlog.Page, error) {
+	if f.query != nil {
+		return f.query(f.Memory, ctx, q)
+	}
+	return f.Memory.Query(ctx, q)
+}
+
+func (f faulty) Prune(ctx context.Context, before, now int64, max int) (auditlog.Pruned, error) {
+	if f.prune != nil {
+		return f.prune(f.Memory, ctx, before, now, max)
+	}
+	return f.Memory.Prune(ctx, before, now, max)
+}
+
+// verdict records whether a contract case failed, in place of the test's own.
+type verdict struct {
+	testing.TB
+	failed bool
+}
+
+func (v *verdict) Errorf(string, ...any) { v.failed = true }
+func (v *verdict) Error(...any)          { v.failed = true }
+func (v *verdict) Fatalf(string, ...any) { v.failed = true; panic(v) }
+func (v *verdict) Fatal(...any)          { v.failed = true; panic(v) }
+
+func contractCaseFails(t *testing.T, name string, h Harness) bool {
+	t.Helper()
+	i := slices.IndexFunc(contract, func(c struct {
+		name  string
+		check func(t testing.TB, h Harness)
+	}) bool {
+		return c.name == name
+	})
+	if i < 0 {
+		t.Fatalf("no contract case %q", name)
+	}
+	v := &verdict{TB: t}
+	func() {
+		defer func() {
+			if r := recover(); r != nil && r != any(v) {
+				panic(r)
+			}
+		}()
+		contract[i].check(v, h)
+	}()
+	return v.failed
+}
+
+// Every case of the suite fails on a storage that breaks its rule. Without
+// this a case could pass on any storage.
+func TestTheContractCatchesAFaultyStorage(t *testing.T) {
+	eachEvent := func(change func(*auditlog.Event)) func(*Memory, context.Context, auditlog.Query) (auditlog.Page, error) {
+		return func(m *Memory, ctx context.Context, q auditlog.Query) (auditlog.Page, error) {
+			page, err := m.Query(ctx, q)
+			for i := range page.Events {
+				change(&page.Events[i])
+			}
+			return page, err
+		}
+	}
+	covered := map[string]bool{}
+	for _, c := range []struct {
+		fault, breaks string
+		st            faulty
+	}{
+		{"it loses the code", "an event comes back as it was stored", faulty{
+			query: eachEvent(func(e *auditlog.Event) { e.Code = "" }),
+		}},
+		{"it loses the retention days", "an event comes back as it was stored", faulty{
+			query: eachEvent(func(e *auditlog.Event) { e.RetentionDaysBefore = nil }),
+		}},
+		{"it stores text as it comes", "text is cleaned before it is stored", faulty{
+			query: eachEvent(func(e *auditlog.Event) { e.ObjectName = "a\nb\xffc" }),
+		}},
+		{"it stores the events before a bad one", "a batch is stored whole or not at all", faulty{
+			append: func(m *Memory, ctx context.Context, events []auditlog.Event) error {
+				for _, e := range events {
+					if err := m.Append(ctx, []auditlog.Event{e}); err != nil {
+						return err
+					}
+				}
+				return nil
+			},
+		}},
+		{"it reads every tenant", "a query reads only its tenant", faulty{
+			query: func(m *Memory, ctx context.Context, q auditlog.Query) (auditlog.Page, error) {
+				if q.Action == "" && q.ObjectKind == "" {
+					q.Scope = auditlog.AllTenants()
+				}
+				return m.Query(ctx, q)
+			},
+		}},
+		{"it ignores the credential", "each filter narrows a query", faulty{
+			query: func(m *Memory, ctx context.Context, q auditlog.Query) (auditlog.Page, error) {
+				q.CredentialRef = ""
+				return m.Query(ctx, q)
+			},
+		}},
+		{"it includes the end of the range", "each filter narrows a query", faulty{
+			query: func(m *Memory, ctx context.Context, q auditlog.Query) (auditlog.Page, error) {
+				if q.To != 0 {
+					q.To++
+				}
+				return m.Query(ctx, q)
+			},
+		}},
+		{"it reads a missing scope as all tenants", "a query no storage may answer is refused", faulty{
+			query: func(m *Memory, ctx context.Context, q auditlog.Query) (auditlog.Page, error) {
+				if q.Scope == (auditlog.Scope{}) {
+					q.Scope = auditlog.AllTenants()
+				}
+				return m.Query(ctx, q)
+			},
+		}},
+		{"it continues after the instant, not after the event", "pages neither lose nor repeat an event", faulty{
+			query: func(m *Memory, ctx context.Context, q auditlog.Query) (auditlog.Page, error) {
+				if after, err := readCursor(q.After, q.Order); err == nil && after != nil {
+					if after.seq = 0; q.Order == auditlog.OldestFirst {
+						after.seq = m.lastSeq
+					}
+					q.After = makeCursor(q.Order, *after)
+				}
+				return m.Query(ctx, q)
+			},
+		}},
+		{"it starts over on a cursor it cannot use", "a cursor holds for one order", faulty{
+			query: func(m *Memory, ctx context.Context, q auditlog.Query) (auditlog.Page, error) {
+				page, err := m.Query(ctx, q)
+				if errors.Is(err, auditlog.ErrCursorInvalid) {
+					q.After = ""
+					return m.Query(ctx, q)
+				}
+				return page, err
+			},
+		}},
+		{"it removes the event at the cutoff", "prune removes every expired event and no other", faulty{
+			prune: func(m *Memory, ctx context.Context, before, now int64, max int) (auditlog.Pruned, error) {
+				return m.Prune(ctx, before+1, now, max)
+			},
+		}},
+		{"it says it is done after one step", "prune removes every expired event and no other", faulty{
+			prune: func(m *Memory, ctx context.Context, before, now int64, max int) (auditlog.Pruned, error) {
+				pruned, err := m.Prune(ctx, before, now, max)
+				pruned.More = false
+				return pruned, err
+			},
+		}},
+		{"it removes every event of the future", "prune keeps a future event nothing expired follows", faulty{
+			prune: func(m *Memory, ctx context.Context, before, now int64, max int) (auditlog.Pruned, error) {
+				m.rows = slices.DeleteFunc(m.rows, func(r memoryRow) bool {
+					return r.event.At > now+auditlog.FutureMargin.Milliseconds()
+				})
+				return m.Prune(ctx, before, now, max)
+			},
+		}},
+		{"it takes any bounds", "prune refuses bounds that reach into the present", faulty{
+			prune: func(m *Memory, ctx context.Context, before, now int64, max int) (auditlog.Pruned, error) {
+				return m.Prune(ctx, min(before, now), now, max+1)
+			},
+		}},
+		{"it answers a failed read with an empty page", "a failure is an error and changes nothing", faulty{
+			query: func(m *Memory, ctx context.Context, q auditlog.Query) (auditlog.Page, error) {
+				page, err := m.Query(ctx, q)
+				if errors.Is(err, errBroken) {
+					return auditlog.Page{}, nil
+				}
+				return page, err
+			},
+		}},
+		{"it hides a failed append", "a failure is an error and changes nothing", faulty{
+			append: func(m *Memory, ctx context.Context, events []auditlog.Event) error {
+				if err := m.Append(ctx, events); !errors.Is(err, errBroken) {
+					return err
+				}
+				return nil
+			},
+		}},
+		{"it does not heed the context", "an ended context is an error and changes nothing", faulty{
+			append: func(m *Memory, ctx context.Context, events []auditlog.Event) error {
+				return m.Append(context.WithoutCancel(ctx), events)
+			},
+		}},
+	} {
+		c.st.Memory = &Memory{}
+		if !contractCaseFails(t, c.breaks, memoryHarness(c.st.Memory, c.st)) {
+			t.Errorf("a storage passes %q although %s", c.breaks, c.fault)
+		}
+		covered[c.breaks] = true
+	}
+	for _, c := range contract {
+		if !covered[c.name] {
+			t.Errorf("no faulty storage shows that %q can fail", c.name)
+		}
+	}
+}
+
+func TestMemoryHoldsABlockedAppend(t *testing.T) {
+	m := &Memory{}
+	e := event("1", time.Now().UnixMilli())
+	release := m.BlockAppend()
+	done := make(chan error, 1)
+	go func() { done <- m.Append(t.Context(), []auditlog.Event{e}) }()
+
+	short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if err := m.Append(short, []auditlog.Event{e}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a blocked append past its deadline = %v, want DeadlineExceeded", err)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("the append returned %v while appends are blocked", err)
+	default:
+	}
+	if got := m.Events(); len(got) != 0 {
+		t.Fatalf("a blocked append stored %d events", len(got))
+	}
+	release()
+	release() // a deferred second release is harmless
+	if err := <-done; err != nil {
+		t.Fatalf("the append after release = %v", err)
+	}
+	if got := m.Events(); len(got) != 1 {
+		t.Fatalf("stored %d events after release, want 1", len(got))
+	}
+}
