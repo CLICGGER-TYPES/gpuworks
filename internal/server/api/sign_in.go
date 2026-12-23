@@ -120,10 +120,14 @@ func (a *apiHandlers) signInOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	local := a.currentSessionPolicy().LocalPassword
-	refusal, fromCallback := a.signInRefusal(r)
+	refusal, refused := a.signInRefusal(r)
 	out := dto.SignInOptions{LocalPassword: local, PasswordForm: passwordFormShown, Entries: []dto.SignInEntry{},
 		Refusal: refusal, Tenant: page.shown}
-	if refusal != nil && fromCallback && !page.named {
+	switch {
+	case refusal == nil || !refused.Callback:
+	case page.named:
+		a.endSignInReturn(w, r, refused, page.tenant.Slug)
+	default:
 		out.ReturnPath = a.signInReturnPath(r)
 	}
 	// A tenant's page starts its sign-ins as that page's, so a refusal comes

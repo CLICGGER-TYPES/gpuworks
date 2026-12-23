@@ -249,7 +249,7 @@ How one sign-in goes:
 
 Every ticket presented is spent: whether or not redemption succeeds, and whether or not the request brought a binding cookie, a well-formed one, or a source still available, the ticket it carries is deleted, so once tried in another browser it cannot be tried again. When two requests redeem one ticket at once, only one succeeds.
 
-When a sign-in is refused, the server writes a one-time refusal cookie `gpuworks_sign_in_refusal` (attributes as for the binding cookie, 60 seconds; its content is the code and params, signed with a key derived from the master key for this purpose alone) and redirects (302) to the sign-in page the sign-in started on, with no parameters: `/login`, or a tenant's `/t/<slug>/login`. A refusal in a connector's callback always goes to `/login` first, and `return_path` then takes the browser back to the tenant's sign-in page. The sign-in page shows it from `refusal` of `sign-in-options`: reading does not clear it; the next `sign-in/start`, or any successful sign-in, does. A cookie with a bad signature, past its time or with a code outside the table below counts as none. These are the only refusals the sign-in page can show; any other cause is logged on the server and shown as `SERVICE_UNAVAILABLE`:
+When a sign-in is refused, the server writes a one-time refusal cookie `gpuworks_sign_in_refusal` (attributes as for the binding cookie, 60 seconds; its content is the code and params, signed with a key derived from the master key for this purpose alone) and redirects (302) to the sign-in page the sign-in started on, with no parameters: `/login`, or a tenant's `/t/<slug>/login`. A refusal in a connector's callback always goes to `/login` first, and `return_path` then takes the browser back to the tenant's sign-in page, once: after that page has asked for its options, opening `/login` stays on `/login`. The sign-in page shows it from `refusal` of `sign-in-options`: reading does not clear it; the next `sign-in/start`, or any successful sign-in, does. A cookie with a bad signature, past its time or with a code outside the table below counts as none. These are the only refusals the sign-in page can show; any other cause is logged on the server and shown as `SERVICE_UNAVAILABLE`:
 
 | Code | When |
 |---|---|
@@ -3426,7 +3426,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 9a398464a9b58a281881d490bfc01b23d8761ad2389a7fda4cfa922c7c399852 ### Two-Factor Authentication -->
 
-<!-- translation-source-sha256: 8bc9646031bc5206304857bd7fb0f845f43577e3e08044c2b2132277806695b8 ### Signing In Through an Identity Connector -->
+<!-- translation-source-sha256: d30c56a294de9a70ef34455d907c77ccc030fbf6ed55d6cdb5d3a278c22d5a0e ### Signing In Through an Identity Connector -->
 
 <!-- translation-source-sha256: 4e3252e6085229aa8f38caf4f754984454c58e9a3031aefdebd412893990155f ### Change Password -->
 

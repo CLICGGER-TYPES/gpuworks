@@ -204,7 +204,9 @@ func TestAConnectorSignInRefusedAtItsStartLandsOnItsPage(t *testing.T) {
 
 // A connector's callback does not get the binding cookie, so its refusal
 // lands on /login; there the options name the tenant's page the sign-in began
-// on, which shows the refusal. Opening /login on purpose stays on /login:
+// on, which shows the refusal. That happens once: after the tenant's page was
+// served, /login stays put, and a reload of either page still shows the
+// refusal. Opening /login on purpose stays on /login too:
 // with only the binding of an abandoned sign-in, with a refusal that is not a
 // callback's, after a sign-in that began on /login, or with a cookie naming a
 // page nobody has.
@@ -226,8 +228,33 @@ func TestAConnectorSignInRefusedAtItsCallbackReturnsToItsPage(t *testing.T) {
 			t.Fatalf("/login after the refusal returns to %q, shows %+v", o.ReturnPath, o.Refusal)
 		}
 	}
+	// Another tenant's page is not the return.
+	if c := refusalCookie(rig.get("/api/v1/auth/sign-in-options?tenant=default", fromSecond, refusal)); c != nil {
+		t.Fatalf("the default tenant's page rewrote the refusal: %+v", c)
+	}
 	if o := rig.options(t, "second", fromSecond, refusal); o.ReturnPath != "" || o.Refusal == nil || o.Refusal.Code != messages.ErrorIdentityNotProvisioned {
 		t.Fatalf("second's page returns to %q, shows %+v", o.ReturnPath, o.Refusal)
+	}
+
+	// Serving second's page is the return. Only the refusal cookie changes,
+	// never the binding, which may be another tab's new sign-in by now.
+	served := rig.get("/api/v1/auth/sign-in-options?tenant=second", fromSecond, refusal)
+	shown := refusalCookie(served)
+	if shown == nil || len(served.Result().Cookies()) != 1 {
+		t.Fatalf("second's page sets cookies %q, want the refusal alone", served.Header().Values("Set-Cookie"))
+	}
+	if shown.Path != refusal.Path || !shown.HttpOnly || shown.SameSite != refusal.SameSite || shown.MaxAge > refusal.MaxAge || shown.Expires.After(refusal.Expires) {
+		t.Fatalf("the rewritten refusal cookie = %+v, was %+v", shown, refusal)
+	}
+	for _, page := range []string{"", "second"} { // /login on purpose, and a reload
+		o := rig.options(t, page, fromSecond, shown)
+		if o.ReturnPath != "" || o.Refusal == nil || o.Refusal.Code != messages.ErrorIdentityNotProvisioned || o.Refusal.Params["source"] != "acme" {
+			t.Fatalf("after the return, page %q returns to %q, shows %+v", page, o.ReturnPath, o.Refusal)
+		}
+	}
+	// The next refused callback returns again.
+	if o := rig.options(t, "", fromSecond, refuse()); o.ReturnPath != "/t/second/login" {
+		t.Fatalf("/login after another refusal returns to %q", o.ReturnPath)
 	}
 
 	expired := &http.Cookie{Name: signInRefusalCookie, Value: signedRefusal([]byte("r"),
