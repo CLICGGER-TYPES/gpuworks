@@ -46,7 +46,7 @@ func (s *Service) Evaluate(ctx context.Context, tenant store.TenantID, evaluateR
 // Internal tenant-only previews cannot issue a community ticket.
 func (s *Service) EvaluateAs(ctx context.Context, caller Caller, evaluateReq dto.EvaluateRequest) (dto.EvaluateResponse, error) {
 	tenant := caller.Tenant
-	scoped, err := s.forTemplate(ctx, caller, &evaluateReq.DeployRequest)
+	scoped, err := s.forEvaluation(ctx, caller, &evaluateReq)
 	out := &evaluation{tenant: tenant, account: caller.Account, err: err}
 	if err == nil {
 		defaultPlacementMode(&evaluateReq.DeployRequest)
@@ -329,6 +329,17 @@ func (r *evaluateState) finish() bool {
 	if !r.errs.empty() {
 		r.out.fieldErrors(&r.resp, r.errs)
 		return false
+	}
+	if r.s.edited != nil {
+		err := r.checkPreviewedEdit()
+		if KindOf(err) == KindInternal && err != nil {
+			r.out.err = err
+			return false
+		}
+		if r.errs.add("", err) {
+			r.out.fieldErrors(&r.resp, r.errs)
+			return false
+		}
 	}
 	if r.s.review != nil && r.resp.OK {
 		check, err := r.communityCheck()

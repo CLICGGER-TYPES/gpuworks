@@ -1,5 +1,5 @@
-import { Badge, Space } from "antd";
-import { Link } from "react-router-dom";
+import { Badge, Button, Result, Space } from "antd";
+import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { effectiveDeploymentState, stateLabel } from "../state";
 import type { OpenedDeployment } from "./useDeployEditMode";
@@ -30,5 +30,29 @@ export function DeployEditBack({ opened }: { opened: OpenedDeployment }) {
     <Link to={`/deployments?deployment=${opened.id}`}>
       {t(opened.mode === "edit" ? "edit.back" : "edit.backSource")}
     </Link>
+  );
+}
+
+/** The page of a deploy link that cannot be opened: why, and the way back. */
+export function DeployUnopened({ status, title, detail }: {
+  status: "404" | "error" | "info";
+  title: string;
+  detail: string;
+}) {
+  const { t } = useTranslation("deploy");
+  const navigate = useNavigate();
+  return (
+    <div className="deploy-page">
+      <Result
+        status={status}
+        title={title}
+        subTitle={detail}
+        extra={
+          <Button type="primary" onClick={() => navigate("/deployments")}>
+            {t("edit.backToList")}
+          </Button>
+        }
+      />
+    </div>
   );
 }

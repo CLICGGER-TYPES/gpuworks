@@ -102,6 +102,9 @@ type Service struct {
 	targetErr    error
 	review       Review
 	confirmation *confirmedLaunch
+	// edited is the managed deployment an evaluation previews an edit of;
+	// target is then the release it runs (forManagedEdit).
+	edited *store.Deployment
 }
 
 // Caller is who asks for a use case that writes a deployment: the tenant

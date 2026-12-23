@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import CommunityConfiguration from "./inferenceTemplates/CommunityConfiguration";
-import { Button, Form, Result, Segmented, Select, Skeleton, Space, Typography } from "antd";
+import { Form, Segmented, Select, Skeleton, Space, Typography } from "antd";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -39,7 +39,8 @@ import {
 import DeployEditConfirmModal from "./deploy/DeployEditConfirmModal";
 import { DeployEditContext } from "./deploy/DeployEditContext";
 import { cloneIdentity, templateSpecKey } from "./deploy/deployDraftValues";
-import { DeployEditBack, DeployEditTitle } from "./deploy/DeployEditTitle";
+import { DeployEditBack, DeployEditTitle, DeployUnopened } from "./deploy/DeployEditTitle";
+import { eligibilityRefusal } from "../deploymentCapabilities";
 import useDeployDraftSetup from "./deploy/useDeployDraftSetup";
 import useDeployEditMode, { type OpenedDeployment } from "./deploy/useDeployEditMode";
 import useDeploymentDraft from "./deploy/useDeploymentDraft";
@@ -89,7 +90,6 @@ export default function DeployPage() {
 function DeploymentEditor() {
   const { t } = useTranslation("deploy");
   const { t: tCommon } = useTranslation("common");
-  const navigate = useNavigate();
   const location = useLocation();
   const { queryEditID, queryFromID } = useMemo(
     () => deploymentQuery(location.search),
@@ -100,20 +100,7 @@ function DeploymentEditor() {
   if (!openID) return <DeployForm />;
   if (state.status === "error") {
     const missing = state.error instanceof APIError && state.error.status === 404;
-    return (
-      <div className="deploy-page">
-        <Result
-          status={missing ? "404" : "error"}
-          title={t(missing ? "edit.notFound" : "edit.loadFailed")}
-          subTitle={apiErrorText(tCommon, state.error)}
-          extra={
-            <Button type="primary" onClick={() => navigate("/deployments")}>
-              {t("edit.backToList")}
-            </Button>
-          }
-        />
-      </div>
-    );
+    return <DeployUnopened status={missing ? "404" : "error"} title={t(missing ? "edit.notFound" : "edit.loadFailed")} detail={apiErrorText(tCommon, state.error)} />;
   }
   if (state.status !== "ready" || state.id !== openID) {
     return (
@@ -125,6 +112,8 @@ function DeploymentEditor() {
       </div>
     );
   }
+  const cloneRefusal = queryEditID ? undefined : eligibilityRefusal(tCommon, state.draft.clone_eligible);
+  if (cloneRefusal) return <DeployUnopened status="info" title={t("edit.cloneUnavailable")} detail={cloneRefusal} />;
   return (
     <DeployForm
       key={`${queryEditID ? "edit" : "from"}-${openID}`}

@@ -114,6 +114,9 @@
         }
       ]
     },
+    "clone_eligible": {
+      "ok": true
+    },
     "health_checkable": false,
     "nnodes": 1,
     "node_rank": 0,

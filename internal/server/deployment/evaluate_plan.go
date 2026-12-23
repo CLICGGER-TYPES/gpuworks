@@ -73,7 +73,7 @@ func (s *Service) evaluatePlan(env evaluatePlanEnv) (evaluatePlanResult, bool) {
 		if env.selection.Spec != nil {
 			specWeightBytes = env.selection.Spec.WeightBytes
 		}
-		if s.review == nil {
+		if !s.target.Managed() {
 			s.persistCatalogWeight(env.model, specWeightBytes)
 		}
 		request := evaluationLaunchRequest(env, node)

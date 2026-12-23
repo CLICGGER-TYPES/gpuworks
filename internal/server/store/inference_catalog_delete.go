@@ -57,7 +57,12 @@ func (s *Store) deleteUserSpec(modelID, specName string, owner CatalogOwner, kee
 		}
 		// Another editor may have removed the other plans since the user
 		// confirmed a plan-only deletion. Never widen that confirmation.
-		if keepTemplate && len(model.Specs) == 1 {
+		retired, err := retiredCommunitySpecs(tx, model.ID)
+		if err != nil {
+			return err
+		}
+		left := len(model.Specs) - 1 - int(retired)
+		if keepTemplate && left == 0 {
 			return ErrStateChanged
 		}
 		if err := refusePinnedInferenceTemplate(tx, model.ID, specName); err != nil {
@@ -69,7 +74,7 @@ func (s *Store) deleteUserSpec(modelID, specName string, owner CatalogOwner, kee
 		if err := owner.releaseOrigins(tx, model.ID, model.Specs[target].ID); err != nil {
 			return err
 		}
-		if len(model.Specs) > 1 {
+		if left > 0 || retired > 0 && model.Source != "user" {
 			return nil
 		}
 		if model.Source != "user" {
@@ -84,7 +89,7 @@ func (s *Store) deleteUserSpec(modelID, specName string, owner CatalogOwner, kee
 			return err
 		}
 		modelDeleted = true
-		return tx.Delete(&InferenceModel{}, model.ID).Error
+		return dropUserModel(tx, model.ID)
 	})
 	return modelDeleted, err
 }
@@ -123,17 +128,47 @@ func (s *Store) deleteUserTemplate(modelID string, owner CatalogOwner) error {
 		if err := tx.Model(&InferenceSpecRow{}).Where("model_id = ?", model.ID).Count(&remaining).Error; err != nil {
 			return err
 		}
-		if remaining != 0 {
+		retired, err := retiredCommunitySpecs(tx, model.ID)
+		if err != nil {
+			return err
+		}
+		if remaining != retired {
 			return messages.WrapProductError(messages.ErrorInferenceTemplateMixedSources,
 				fmt.Sprintf("template %s contains non-user specs and cannot be deleted as a whole", model.ModelID),
 				map[string]any{"model": model.ModelID}, ErrInferenceTemplateMixedSources)
 		}
-		return tx.Delete(&model).Error
+		return dropUserModel(tx, model.ID)
 	})
 	if err == nil {
 		s.Bus.PublishChange(InferenceTemplateTopic, strconv.FormatUint(uint64(model.ID), 10), "")
 	}
 	return err
+}
+
+// retiredCommunitySpecs counts the market specs on a model row that no
+// catalog reader sees: past releases that a deployment's history, a private
+// copy or a pending launch still pins (deleteCommunityReleasesTx).
+func retiredCommunitySpecs(tx *gorm.DB, modelID uint) (int64, error) {
+	current := tx.Model(&CommunityCopy{}).Select("current_local_release_id").Where("current_local_release_id IS NOT NULL")
+	visible := tx.Model(&CommunityRelease{}).Select("local_spec_name").Where("template_id = ? AND id IN (?)", modelID, current)
+	var count int64
+	err := tx.Model(&InferenceSpecRow{}).Where("model_id = ? AND source = ? AND name NOT IN (?)", modelID, CommunitySpecSource, visible).Count(&count).Error
+	return count, err
+}
+
+// dropUserModel removes a user's template once its own specs are gone. A row
+// that retired market specs still need stays for them as the market's: it
+// leaves the catalog with the user's template, and goes when the last of
+// those releases does (deleteEmptyCommunityModels).
+func dropUserModel(tx *gorm.DB, modelID uint) error {
+	retired, err := retiredCommunitySpecs(tx, modelID)
+	if err != nil {
+		return err
+	}
+	if retired > 0 {
+		return tx.Model(&InferenceModel{}).Where("id = ?", modelID).Update("source", CommunitySpecSource).Error
+	}
+	return tx.Delete(&InferenceModel{}, modelID).Error
 }
 
 // An empty specName checks every deployment that pins the template.

@@ -73,6 +73,10 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, status, err)
 		return
 	}
+	if err := a.deployments().CheckManagedEdit(r.Context(), a.deploymentCaller(r), dep, next); err != nil {
+		writeUseCaseErr(w, err)
+		return
+	}
 	changes := deploymentChanges(a.d.Store, dep, reqs, next, nextReqs)
 	if !a.readsLaunchSecrets(r) {
 		// A read token reaches the dry run, and a refused base_revision

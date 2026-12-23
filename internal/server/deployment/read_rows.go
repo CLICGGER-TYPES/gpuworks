@@ -48,6 +48,9 @@ type Rows interface {
 	// template spec declares now; ok is false for a deployment not created
 	// from a template, or whose spec is gone (ImageSourcesOutdated).
 	TemplateSpecImage(dep *store.Deployment) (image store.TemplateSpecImage, ok bool)
+	// Managed reports whether the deployment runs a marketplace release
+	// (store.ManagedDeploymentsAcrossTenants).
+	Managed(dep *store.Deployment) bool
 }
 
 // StoreRows asks the store for each row as it is needed. It suits a single
@@ -260,6 +263,8 @@ type ListRows struct {
 	// read once for the whole list (TemplateSpecImage); an absent key is a
 	// spec that is gone.
 	templateImages map[store.TemplateSpecKey]store.TemplateSpecImage
+	// managed is which listed deployments run a marketplace release.
+	managed map[uint]bool
 	// st is the store the list was read from; tenant, when it is not nil,
 	// the tenant handle its deployments and instances were read through,
 	// which Fresh reads them again through.
@@ -396,6 +401,9 @@ func newListRows(st *store.Store, prep ModelPreparation, deployments []store.Dep
 		listed[i] = &deployments[i]
 	}
 	if l.templateImages, err = templateSpecImagesOf(st, listed); err != nil {
+		return nil, err
+	}
+	if l.managed, err = st.ManagedDeploymentsAcrossTenants(listed); err != nil {
 		return nil, err
 	}
 	return l, nil

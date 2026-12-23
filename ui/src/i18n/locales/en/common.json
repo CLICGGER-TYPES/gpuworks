@@ -1063,6 +1063,8 @@
     "ALIYUN_SIGNATURE_INVALID": "Alibaba Cloud rejected the request signature. Check that the AccessKey ID and AccessKey Secret are correct and belong together.",
     "ALIYUN_PERMISSION_DENIED": "Alibaba Cloud accepted the AccessKey but denied the request. Check the RAM permissions of the user, and of the role when one is set.",
     "MODEL_INPUT_MODALITY_UNSUPPORTED": "This model does not support {{modality}} input (supported: {{supported}}). Remove the attachment or select a compatible model.",
+    "DEPLOYMENT_EDIT_RISK_UNCONFIRMED": "The edit adds high risks that were not confirmed when the template was deployed ({{fields}}). Deploy the template again to confirm them.",
+    "DEPLOYMENT_CLONE_MANAGED": "A deployment of a market template cannot be cloned. Deploy the template again to check its version and confirm its risks.",
     "DEPLOYMENT_FIELD_NOT_EDITABLE": "{{field}} cannot change on an existing deployment. Clone the deployment to change it.",
     "DEPLOYMENT_CHANGED": "The deployment changed since you opened it. Reload it and check your changes again.",
     "DEPLOYMENT_IMAGE_SOURCES_CURRENT": "The deployment already pulls from its template's current image sources; there is nothing to refresh.",

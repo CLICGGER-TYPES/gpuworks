@@ -135,8 +135,14 @@ func (o CatalogOwner) releaseOrigins(tx *gorm.DB, model, id uint) error {
 	if err = tx.Where("copy_id = ?", rel.CopyID).Take(&copy).Error; err != nil {
 		return err
 	}
-	if copy.CurrentLocalReleaseID == nil {
-		return retireCommunityCopy(tx, rel)
+	if copy.CurrentLocalReleaseID != nil {
+		return nil
 	}
-	return nil
+	// The copy is already out of the catalog. Reclaim only the versions
+	// nothing pins; a deployment of another derivative keeps its own and is
+	// no reason to refuse this one.
+	_, err = deleteCommunityReleasesTx(tx, func(q *gorm.DB) *gorm.DB {
+		return q.Where("copy_id = ?", rel.CopyID)
+	})
+	return err
 }

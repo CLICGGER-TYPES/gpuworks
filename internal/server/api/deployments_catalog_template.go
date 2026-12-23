@@ -54,8 +54,12 @@ func (a *apiHandlers) exportCatalogTemplate(w http.ResponseWriter, r *http.Reque
 		writeCatalogTemplateError(w, err)
 		return
 	}
+	// The deployment was just read, so what is missing here is its template:
+	// deleted from the catalog, which the export refuses with its own reason,
+	// or another account's, whose copy the caller may read but not save.
 	origin, err := a.inTenant(r).DeploymentProvenance(a.deploymentCaller(r).Account, id)
-	if err != nil {
+	readOnly := errors.Is(err, store.ErrNotFound)
+	if err != nil && !readOnly {
 		writeCatalogTemplateError(w, err)
 		return
 	}
@@ -82,6 +86,9 @@ func (a *apiHandlers) exportCatalogTemplate(w http.ResponseWriter, r *http.Reque
 	// The exporter loads its own snapshot. Guard against a change between reads.
 	if len(out.Package) > 0 && !a.requireAction(w, r, auth.ActionTemplatesManage) {
 		return
+	}
+	if readOnly {
+		out.Managed, out.Saveable = true, false
 	}
 	if origin != nil {
 		out.Managed = true
