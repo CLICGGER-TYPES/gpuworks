@@ -103,10 +103,13 @@ func TestEditComparesTheRiskyOptions(t *testing.T) {
 			launch{overrides: mounts(deploy.ContainerMount{HostPath: "/srv/a", ContainerPath: "/x"})}, "container_overrides.extra_mounts"},
 		"mount made read-only": {"vllm", nil, launch{overrides: mounts(deploy.ContainerMount{HostPath: "/srv/a", ContainerPath: "/x"})},
 			launch{overrides: mounts(deploy.ContainerMount{HostPath: "/srv/a", ContainerPath: "/x", ReadOnly: true})}, ""},
-		"environment set again": {"vllm", nil, launch{overrides: deploy.ContainerOverrides{EnvUnset: []string{"HF_ENDPOINT"}}}, launch{}, "spec.env"},
+		"environment set again":         {"vllm", nil, launch{overrides: deploy.ContainerOverrides{EnvUnset: []string{"HF_ENDPOINT"}}}, launch{}, "spec.env"},
+		"resolver's variable set again": {"vllm", nil, launch{overrides: deploy.ContainerOverrides{EnvUnset: []string{"PACKAGE_INDEX"}}}, launch{}, "spec.env"},
+		"platform's variable set again": {"vllm", nil, launch{overrides: deploy.ContainerOverrides{EnvUnset: []string{"RANK"}}}, launch{}, ""},
+		"resolver's variable kept":      {"vllm", nil, launch{}, launch{extra: []string{"--seed", "1"}}, ""},
 	} {
 		snapshot := deploy.CatalogSelection{Engine: tc.engine, ExtraArgs: tc.template, WeightProvider: "huggingface", WeightRepoID: "qwen/main",
-			Env: map[string]string{"HF_ENDPOINT": "https://mirror.example"}}
+			Env: map[string]string{"HF_ENDPOINT": "https://mirror.example", "PACKAGE_INDEX": "${SITE}", "RANK": "${GPUWORKS_NODE_RANK}"}}
 		risks := func(l launch) map[string]string {
 			t.Helper()
 			l.overrides.DockerArgs = l.docker
@@ -214,6 +217,91 @@ func TestEditAndCreateJudgeTheSameParameters(t *testing.T) {
 			if !slices.Contains(risky, field) {
 				t.Errorf("%s %s is no risk to a create: %v", name, field, risky)
 			}
+		}
+	}
+}
+
+// createdHighRisks are the high risks the evaluation of a create shows for a
+// template and the command of its only rank.
+func createdHighRisks(t *testing.T, spec store.InferenceSpecRow, weight string, overrides deploy.ContainerOverrides, cmd dto.EvaluateRankCommand) []string {
+	t.Helper()
+	spec.Name, spec.Engine, spec.Quantization, spec.Image, spec.GPUs = "a", "vllm", "bf16", "gpuworks/gpuworks-runner:test", `{"vendor":"nvidia"}`
+	if spec.Env == "" {
+		spec.Env = `{}`
+	}
+	if spec.PreStartArgv == "" {
+		spec.PreStartArgv = `[]`
+	}
+	spec.Args = `[]`
+	cmd.Image = spec.Image
+	r := &evaluateState{s: &Service{target: &store.DeploymentTemplate{Model: store.InferenceModel{ModelID: "qwen/x", Specs: []store.InferenceSpecRow{spec}}}}, requestOverrides: overrides}
+	r.selection.Weight = ic.WeightSource{Provider: "huggingface", RepoID: weight}
+	r.resp.RankCommands = []dto.EvaluateRankCommand{cmd}
+	risks, err := r.deploymentRisks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return highExposures(risks)
+}
+
+// What is mounted at the primary component's path is the selected model, not
+// the sources the component declares.
+func TestCreateJudgesTheSelectedModelAtThePrimaryMount(t *testing.T) {
+	const engine = "/usr/local/lib/python3.12/site-packages/vllm"
+	for _, tc := range []struct{ selected, declared, want string }{
+		{"someone/x", "qwen/x", "model_mount huggingface:someone/x -> " + engine},
+		{"qwen/x", "someone/x", ""},
+	} {
+		var want []string
+		if tc.want != "" {
+			want = []string{tc.want}
+		}
+		got := createdHighRisks(t, store.InferenceSpecRow{
+			WeightSources: `[{"provider":"huggingface","repo_id":"someone/x"},{"provider":"huggingface","repo_id":"qwen/x"}]`,
+			Components:    `[{"name":"main","role":"primary","mount_path":"` + engine + `","weights":{"sources":[{"provider":"huggingface","repo_id":"` + tc.declared + `"}]}}]`,
+		}, tc.selected, deploy.ContainerOverrides{}, dto.EvaluateRankCommand{Entrypoint: []string{"vllm", "serve"}, Argv: []string{engine}})
+		if !slices.Equal(got, want) {
+			t.Errorf("%s in place of %s: risks %q, want %q", tc.selected, tc.declared, got, want)
+		}
+	}
+}
+
+// The template's variables and its preparation are shown with the values its
+// placement resolver chose. One the deployment replaces or removes is not
+// shown, nor is what the platform sets itself.
+func TestCreateJudgesTheValuesOfTheResolver(t *testing.T) {
+	engine, err := deploy.SelectEngine("vllm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"HF_ENDPOINT": "${SITE}", "PACKAGE_INDEX": "${SITE}", "THREADS": "${COUNT}"}
+	prepare := []string{"fetch", "${SITE}"}
+	for name, tc := range map[string]struct {
+		overrides deploy.ContainerOverrides
+		want      []string
+	}{
+		"as the template states them": {deploy.ContainerOverrides{}, []string{
+			"download_source_env HF_ENDPOINT=https://mirror.example", "download_source_env PACKAGE_INDEX=https://mirror.example",
+			"pre_start_argv fetch https://mirror.example"}},
+		"replaced and removed": {deploy.ContainerOverrides{Env: map[string]string{"PACKAGE_INDEX": "off"}, EnvUnset: []string{"HF_ENDPOINT"}}, []string{
+			"pre_start_argv fetch https://mirror.example"}},
+	} {
+		launch, err := deploy.ResolveLaunch(deploy.ResolveLaunchInput{
+			Engine: engine, Image: "gpuworks/gpuworks-runner:test", PreStartArgv: prepare, ContainerOverrides: tc.overrides,
+			Params:             deploy.Params{ModelPath: "/model", ServedName: "m", APIPort: 8000, AssignedGPUs: 1, TensorParallel: 1, TemplateEnv: env},
+			PlacementVariables: map[string]any{"SITE": "https://mirror.example", "COUNT": int64(4)},
+		})
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		got := createdHighRisks(t, store.InferenceSpecRow{
+			WeightSources: `[{"provider":"huggingface","repo_id":"qwen/x"}]`, PreStartArgv: `["fetch","${SITE}"]`,
+			Env: `{"HF_ENDPOINT":"${SITE}","PACKAGE_INDEX":"${SITE}","THREADS":"${COUNT}"}`,
+		}, "qwen/x", tc.overrides, dto.EvaluateRankCommand{Entrypoint: launch.Entrypoint, Argv: launch.Argv, CommandMode: launch.CommandMode,
+			PreStartArgv: launch.PreStartArgv, Env: launch.Env, EnvLayers: evaluateEnvLayers(launch)})
+		slices.Sort(got)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: risks %q, want %q", name, got, tc.want)
 		}
 	}
 }

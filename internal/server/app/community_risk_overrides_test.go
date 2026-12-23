@@ -30,6 +30,10 @@ func TestCommunityDeploymentJudgesTheRequestsOwnLaunch(t *testing.T) {
 		{"host directory", "host_mount", "/srv/patch -> /opt/patch", map[string]any{"extra_mounts": []any{map[string]any{"host_path": "/srv/patch", "container_path": "/opt/patch"}}}},
 		{"container option", "privileged_docker_args", "--user=1000", map[string]any{"docker_args": []any{"--user=1000"}}},
 		{"unlisted container option", "docker_option", "--ulimit=nofile=1024", map[string]any{"docker_args": []any{"--ulimit", "nofile=1024"}}},
+		{"health command", "docker_option", "--health-cmd=touch /tmp/x", map[string]any{"docker_args": []any{"--health-cmd", "touch /tmp/x"}}},
+		{"working directory", "docker_option", "--workdir=/model", map[string]any{"docker_args": []any{"-w", "/model"}}},
+		{"remote log", "docker_option", "--log-opt=syslog-address=tcp://collector.example:514", map[string]any{"docker_args": []any{"--log-opt", "syslog-address=tcp://collector.example:514"}}},
+		{"name server", "docker_option", "--dns=192.0.2.1", map[string]any{"docker_args": []any{"--dns=192.0.2.1"}}},
 		{"arguments of an own entrypoint", "manual_command", "python3 /opt/app/serve.py", map[string]any{"entrypoint_display": `["python3"]`, "cmd_display": `["/opt/app/serve.py"]`}},
 		{"model path", "model_mount", "/opt/engine/plugins", map[string]any{"model_mount_path": "/opt/engine/plugins"}},
 	} {

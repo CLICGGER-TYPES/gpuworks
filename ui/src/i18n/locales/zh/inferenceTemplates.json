@@ -276,7 +276,7 @@
       "download_source_env": "更改下载来源的环境变量",
       "engine_plugin": "引擎插件文件",
       "host_mount": "挂载到容器内的主机目录或卷",
-      "docker_option": "可能影响节点的容器参数",
+      "docker_option": "不能确定无害的容器参数",
       "host_access_env": "可能影响节点的环境变量",
       "model_mount": "挂载到模型目录之外的模型"
     },

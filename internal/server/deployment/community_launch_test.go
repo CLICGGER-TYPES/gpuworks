@@ -32,7 +32,7 @@ var riskyOverrides = map[string]deploy.ContainerOverrides{
 // EnvUnset only removes: the environment that is left is judged. A mount's
 // size and purpose are descriptions, and ReadOnly is part of the risk of the
 // row it belongs to. CommandIncludesPreparation drops the template's
-// preparation from a manual command, which is a risk as a whole.
+// preparation for a manual script, which is a risk as a whole.
 var plainOverrides = strings.Fields("EnvUnset ShmBytes CommandIncludesPreparation ExtraMounts.SizeHint ExtraMounts.ReadOnly ExtraMounts.Purpose")
 
 func highExposures(risks []officialspec.Exposure) []string {
@@ -158,6 +158,26 @@ func TestTheEngineCommandKeepsItsParameters(t *testing.T) {
 		}
 		if remote != want {
 			t.Errorf("%s: remote code is a risk %t, want %t: %v", engine, remote, want, parts)
+		}
+	}
+}
+
+// Only a manual script takes over the template's preparation; beside any other
+// command it still runs.
+func TestThePreparationIsJudgedUnlessAScriptReplacesIt(t *testing.T) {
+	for _, tc := range []struct {
+		mode, command string
+		want          bool
+	}{{"", "--seed 1", true}, {"manual", `["vllm","serve"]`, true}, {"manual", "exec vllm serve", false}} {
+		launch := judgedLaunch{image: "gpuworks/gpuworks-runner:test", template: ic.InferenceSpec{Engine: "vllm", PreStartArgv: []string{"prepare"}, PreStartScript: "prepare"},
+			overrides: deploy.ContainerOverrides{CommandMode: tc.mode, CmdDisplay: tc.command, CommandIncludesPreparation: true}}
+		risks, err := launch.risks()
+		if err != nil {
+			t.Fatal(err)
+		}
+		high := highExposures(risks)
+		if slices.Contains(high, "pre_start_argv prepare") != tc.want || slices.Contains(high, "pre_start_script prepare") != tc.want {
+			t.Errorf("%q %q: risks %q, want the preparation %t", tc.mode, tc.command, high, tc.want)
 		}
 	}
 }

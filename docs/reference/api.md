@@ -1106,22 +1106,26 @@ const importBody = {
 
 ### 模板与受管部署的风险规则
 
-市场版本与受管部署用同一套规则，导入预览、部署评估、创建、编辑和刷新镜像来源都按它判断。凡是不能确定无害的设置都是高危项，列出具体内容，接受后才能继续。签名声明的风险照常列出，下表是服务端自行识别的部分。
+市场版本与受管部署用同一套规则，导入预览、部署评估、创建、编辑和刷新镜像来源都按它判断。除引擎参数和环境变量只识别已知种类外，凡是不能确定无害的设置都是高危项，列出具体内容，接受后才能继续。签名声明的风险照常列出，下表是服务端判断的设置，其中一部分签名规则也会列出。
 
 | 设置 | 高危项 `code` | 不算高危的情况 |
 |---|---|---|
-| 容器参数 `docker_args` | `docker_option`，每个选项一项，带取值；签名规则已把整组参数列为 `privileged_docker_args` 时不重复列出 | 在已知不出容器的选项清单里，且取值不指向节点（[ADR 0129](../adr/0129-container-host-access-refused-by-default.md) 决策 9 的同一份清单） |
-| 环境变量 | `host_access_env`：厂商容器运行时据此交出设备或改动宿主机的变量（ADR 0129 决策 8）；`code_loading_env`：决定加载哪些代码的变量；`download_source_env`：更改下载来源的变量，或取值含网址 | 其他变量 |
-| 启动命令 | `manual_command`：手工脚本，以及任何命令模式下的完整命令 `cmd_display`，内容是入口程序加全部参数；镜像自己的入口程序写作 `<image entrypoint>` | 引擎自己的命令 |
+| 容器参数 `docker_args` | `docker_option`，每个选项一项，带取值；签名规则已把整组参数列为 `privileged_docker_args` 时不重复列出 | 选项在 [ADR 0129](../adr/0129-container-host-access-refused-by-default.md) 决策 9 的清单里且取值不指向节点，并且不运行程序、不影响加载哪些代码、不改变域名解析、不把日志发往别处。所以 `--health-cmd`、`--workdir`、`--add-host`、`--dns` 及其他域名解析选项、`--annotation` 总是高危；`--label` 的键带命名空间（含 `.` 或 `/`）、`--log-driver` 不是 `json-file`、`local`、`journald`、`none`，或 `--log-opt` 写了地址、凭据、证书类的键时也是高危 |
+| 环境变量 | `host_access_env`：厂商容器运行时据此交出设备或改动宿主机的变量（ADR 0129 决策 8）；`code_loading_env`：决定加载哪些代码的变量；`download_source_env`：更改下载来源的变量，或取值含网址。部署评估按放置解析器填入变量后的值判断和显示 | 其他变量 |
+| 启动命令 | `manual_command`：手工脚本，以及任何命令模式下的完整命令 `cmd_display`，内容是入口程序加全部参数；镜像自己的入口程序写作 `<image entrypoint>`。命令模式选 `image-entry` 而没有填命令和入口程序时也算，内容就是 `<image entrypoint>` | 引擎自己的命令 |
+| 模板的入口程序 | `custom_entrypoint`（`spec.entrypoint`） | 没有写入口程序 |
+| 启动前命令 | `pre_start_argv`；启动前脚本由签名规则列为 `pre_start_script` | 手工脚本已包含准备步骤（`command_includes_preparation`） |
+| 随附文件 `assets` | `bundled_files`，每个文件一项，含解压位置 | 无 |
+| 镜像与备用镜像地址 `image_sources` | `third_party_image`（按摘要固定）、`third_party_mutable_image`（按标签） | 地址属于受信的发布者，或是平台在 quay.io、华为 SWR 的 `gpuworks` 镜像仓库 |
 | 主机目录与命名卷 | `host_mount`，每行一项，含来源与目标 | 无 |
-| 权重的挂载路径（模板组件、已注册模型、`model_mount_path`） | `model_mount`：发布者不受信，且路径不在模型目录内 | 路径是 `/model`、`/models`、`/draft`、`/engram`、`/cal` 或在其下，或发布者受信 |
-| 引擎参数 | `trust_remote_code`、`engine_plugin`、`privileged_args` | 其他参数 |
+| 权重的挂载路径（模板组件、已注册模型、`model_mount_path`） | `model_mount`：发布者不受信，且路径不在模型目录内 | 路径是 `/model`、`/models`、`/draft`、`/engram`、`/cal` 或在其下，或发布者受信。主组件按可能装到该路径的全部来源判断：模板的权重来源加组件自己的来源；部署时按所选模型判断 |
+| 引擎参数 | `trust_remote_code`、`engine_plugin`、`privileged_args`；`callable` 引擎只要写了参数，整条命令行就是 `custom_entrypoint`（`spec.args`） | `callable` 以外的引擎的其他参数 |
 
 只有来自 Hugging Face 或 ModelScope 的模型能看出发布者，其他模型按不受信处理。挂载的已注册模型与模板组件一样参与 `trust_remote_code` 判断。
 
 引擎参数和环境变量没有无害清单，只识别上表列出的种类。引擎参数的规则覆盖远程代码及其来源仓库、插件文件和签名规则列出的选项，识别缩写、点号和 JSON 写法。它不识别引擎以其他方式加载代码或读取文件的参数，也不判断自定义入口程序如何使用收到的参数。
 
-编辑时按同一套规则比较前后两份启动配置，只拒绝新增或放宽的高危内容。
+编辑时按同一套规则比较前后两份启动配置，只拒绝新增或放宽的高危内容。编辑时不知道放置解析器会给模板的环境变量填入什么值，所以恢复一个部署时去掉的这类变量也会被拒绝。
 
 ### 导入前检查
 

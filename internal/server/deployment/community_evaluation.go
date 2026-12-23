@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -133,6 +134,14 @@ func (r *evaluateState) deploymentRisks() ([]officialspec.Exposure, error) {
 	}
 	template := local.Specs[0]
 	template.Weights.Sources = []ic.WeightSource{r.selection.Weight}
+	// The selected model takes the place of the primary component's sources
+	// too (resolveTemplateComponentModels).
+	for i := range template.Components {
+		if template.Components[i].Role == "primary" {
+			template.Components[i].Weights.Sources = template.Weights.Sources
+		}
+	}
+	written := template.Env
 	ownEntrypoint := len(local.Specs[0].Entrypoint) > 0 || strings.TrimSpace(r.requestOverrides.EntrypointDisplay) != ""
 	mounted, err := r.s.mountedModels(r.requestOverrides)
 	if err != nil {
@@ -141,7 +150,8 @@ func (r *evaluateState) deploymentRisks() ([]officialspec.Exposure, error) {
 	seen := map[string]bool{}
 	risks := []officialspec.Exposure{}
 	for _, cmd := range r.resp.RankCommands {
-		template.PreStartScript = cmd.PreStartScript
+		template.PreStartArgv, template.PreStartScript = cmd.PreStartArgv, cmd.PreStartScript
+		template.Env = launchedEnv(written, cmd.EnvLayers)
 		launch := judgedLaunch{template: template, image: cmd.Image, launchedDockerArgs: cmd.DockerArgs, overrides: r.requestOverrides, mounted: mounted}
 		if !ownEntrypoint {
 			// The engine's own command (vllm serve, SGLang's launch_server) is
@@ -168,6 +178,22 @@ func (r *evaluateState) deploymentRisks() ([]officialspec.Exposure, error) {
 	}
 	slices.SortFunc(risks, func(a, b officialspec.Exposure) int { return strings.Compare(a.ID, b.ID) })
 	return risks, nil
+}
+
+// launchedEnv are the variables the template states with the values the rank
+// gets: a value may hold variables of the launch, which the template's
+// placement resolver can choose. A variable the platform adds is not in it.
+func launchedEnv(written map[string]string, layers *dto.EnvLayers) map[string]string {
+	out := maps.Clone(written)
+	if layers == nil {
+		return out
+	}
+	for key := range out {
+		if value, ok := layers.Template[key]; ok {
+			out[key] = value
+		}
+	}
+	return out
 }
 
 func (r *evaluateState) communityCheck() (*dto.CommunityCheck, error) {

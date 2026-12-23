@@ -20,7 +20,7 @@ import (
 //
 // Settings with a list of what is harmless are judged by that list, so one
 // nobody has classified is a risk: container options (deploy.
-// UncontainedDockerArgs) and mount paths (modelDirectories). A complete
+// LaunchRiskDockerArgs) and mount paths (modelDirectories). A complete
 // command, a program and a host mount are a risk whatever they say.
 //
 // Engine arguments and environment variables have no such list, because the
@@ -95,7 +95,7 @@ func LaunchRisks(sp ic.InferenceSpec, launched []string) []Exposure {
 	}
 	// The signed risk already shows every container option.
 	if !slices.ContainsFunc(out, func(r Exposure) bool { return r.Code == "privileged_docker_args" }) {
-		for _, item := range deploy.UncontainedDockerArgs(sp.DockerArgs) {
+		for _, item := range deploy.LaunchRiskDockerArgs(sp.DockerArgs) {
 			value := item.Option
 			if item.Value != "" {
 				value += "=" + item.Value
@@ -107,7 +107,11 @@ func LaunchRisks(sp ic.InferenceSpec, launched []string) []Exposure {
 		add("host_access_env", "spec.env", item.EnvKey+"="+sp.Env[item.EnvKey])
 	}
 	for _, component := range sp.Components {
-		if risk, ok := ModelMountRisk("spec.components", component.Weights, component.MountPath); ok {
+		weights := component.Weights
+		if strings.EqualFold(strings.TrimSpace(component.Role), "primary") {
+			weights = primaryWeights(sp)
+		}
+		if risk, ok := ModelMountRisk("spec.components", weights, component.MountPath); ok {
 			add(risk.Code, risk.Field, risk.Value)
 		}
 	}
@@ -198,6 +202,29 @@ func ModelMountRisk(field string, weights ic.Weights, target string) (Exposure, 
 		return Exposure{}, false
 	}
 	return newExposure("high", "model_mount", field, WeightSummary(weights)+" -> "+target), true
+}
+
+// primaryWeights are the weights that can be mounted at the path of the
+// primary component: a deployment runs any model that is one of the spec's own
+// sources or of the component's, and the two lists may differ.
+func primaryWeights(sp ic.InferenceSpec) ic.Weights {
+	var out ic.Weights
+	add := func(weights ic.Weights) {
+		for _, source := range weights.Sources {
+			if !slices.ContainsFunc(out.Sources, func(s ic.WeightSource) bool {
+				return strings.EqualFold(s.Provider, source.Provider) && strings.EqualFold(s.RepoID, source.RepoID)
+			}) {
+				out.Sources = append(out.Sources, source)
+			}
+		}
+	}
+	for _, component := range sp.Components {
+		if strings.EqualFold(strings.TrimSpace(component.Role), "primary") {
+			add(component.Weights)
+		}
+	}
+	add(sp.Weights)
+	return out
 }
 
 func untrustedWeights(source ic.WeightSource) bool {

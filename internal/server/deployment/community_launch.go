@@ -9,6 +9,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/distribution/officialspec"
 	ic "gpuworks.ai/gpuworks/internal/server/inferencecatalog"
+	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -77,6 +78,14 @@ func (l judgedLaunch) highRiskParts() (map[string]string, error) {
 	}
 	for _, risk := range risks {
 		out[risk.ID] = risk.Field
+	}
+	// What the template's placement resolver puts into a variable is not known
+	// to an edit. Such a variable is a part of its own, so an edit that brings
+	// back one the deployment left out is refused.
+	for key, value := range l.template.Env {
+		if spec.Env[key] == value && slices.ContainsFunc(placement.References(value), func(name string) bool { return !placement.PlatformVariable(name) }) {
+			out["resolver_env|spec.env|"+key+"="+value] = "spec.env"
+		}
 	}
 	return out, nil
 }
@@ -172,15 +181,16 @@ func (l judgedLaunch) spec() (ic.InferenceSpec, error) {
 		return spec, err
 	}
 	spec.Entrypoint = command.Entrypoint
-	if l.overrides.CommandIncludesPreparation {
-		spec.PreStartArgv, spec.PreStartScript = nil, ""
-	}
 	script, argv, err := l.overrides.CompleteCommand()
 	switch {
 	case err != nil:
 		return spec, err
 	case script != "":
-		// A shell script, not an argument list.
+		// A shell script, not an argument list. Only a script takes over the
+		// template's preparation, whatever the overrides say.
+		if l.overrides.CommandIncludesPreparation {
+			spec.PreStartArgv, spec.PreStartScript = nil, ""
+		}
 		spec.ManualCommand, spec.Args = script, []string{script}
 		return spec, nil
 	case len(argv) == 0 && (command.Mode == deploy.CommandEngine || len(command.Entrypoint) > 0):

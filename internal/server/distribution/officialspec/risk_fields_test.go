@@ -173,6 +173,33 @@ func TestLocalRiskRules(t *testing.T) {
 	}
 }
 
+// A deployment may run a model of the spec's own sources in the place of the
+// primary component, so both lists are judged at its mount path. The other
+// components are only ever what they declare.
+func TestThePrimaryMountIsJudgedByEveryAcceptedModel(t *testing.T) {
+	weights := func(repo string) ic.Weights {
+		return ic.Weights{Sources: []ic.WeightSource{{Provider: "huggingface", RepoID: repo}}}
+	}
+	const engine = "/usr/local/lib/python3.12/site-packages/vllm"
+	for _, tc := range []struct{ spec, component, role, path, want string }{
+		{"someone/x", "qwen/x", "primary", engine, "huggingface:qwen/x | huggingface:someone/x"},
+		{"qwen/x", "someone/x", "primary", engine, "huggingface:someone/x | huggingface:qwen/x"},
+		{"someone/x", "someone/x", "primary", engine, "huggingface:someone/x"},
+		{"qwen/x", "qwen/x", "primary", engine, ""},
+		{"someone/x", "qwen/x", "primary", "/models/main", ""},
+		{"someone/x", "qwen/x", "auxiliary", engine, ""},
+	} {
+		sp := ic.InferenceSpec{Weights: weights(tc.spec), Components: []ic.Component{{Name: "main", Role: tc.role, MountPath: tc.path, Weights: weights(tc.component)}}}
+		var want []string
+		if tc.want != "" {
+			want = []string{"model_mount spec.components " + tc.want + " -> " + tc.path}
+		}
+		if got := highRisks(sp); !slices.Equal(got, want) {
+			t.Errorf("%+v: got %q, want %q", tc, got, want)
+		}
+	}
+}
+
 // The engines take options abbreviated, by short names, dotted and as JSON.
 // Each spelling is judged like the full one.
 func TestEngineOptionSpellings(t *testing.T) {

@@ -115,11 +115,49 @@ func TestUnlistedDockerOptionsAreHighRisks(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{
-		{"--init"}, {"-it"}, {"--label", "team=a"}, {"--workdir", "/app"}, {"--tmpfs=/scratch"}, {"--read-only"}, {"--cap-drop=ALL"},
+		{"--init"}, {"-it"}, {"--label", "team=a"}, {"--tmpfs=/scratch"}, {"--read-only"}, {"--cap-drop=ALL"},
 		{"--cpuset-cpus", "0-3"}, {"--hostname=x"}, {"--log-opt=max-size=10m"}, {"--ipc=private"}, {"--pids-limit=-1"}, {"--stop-timeout", "30"},
 	} {
 		if highDockerRisk(args...) {
 			t.Errorf("%q is a high risk", args)
+		}
+	}
+}
+
+// An option that stays inside the container is still a risk of a market launch
+// when it runs a program, decides which code is loaded, changes where a name
+// leads or sends the log elsewhere. Each option of the tenants' list is either
+// here or harmless with an ordinary value; one added there fails until it is
+// judged.
+func TestContainedDockerOptionsAreJudgedForALaunch(t *testing.T) {
+	risky := map[string]string{
+		"--health-cmd": "true", "--workdir": "/model", "--add-host": "huggingface.co:192.0.2.1", "--dns": "192.0.2.1",
+		"--dns-opt": "ndots:5", "--dns-option": "ndots:5", "--dns-search": "example.com", "--domainname": "example.com",
+		"--network-alias": "huggingface.co", "--annotation": "team=a", "--user": "1000", "--sysctl": "net.ipv4.tcp_syncookies=1",
+	}
+	harmless := map[string]string{"--label": "team=a", "--log-driver": "json-file", "--log-opt": "max-size=10m", "--ipc": "private", "--cap-add": ""}
+	for _, option := range declaredOptions(t, "tenant_host_access.go", "tenantDockerOptions") {
+		value, want := risky[option]
+		if !want {
+			if value = harmless[option]; value == "" {
+				value = "1"
+			}
+		}
+		if option == "--cap-add" {
+			continue // the signed rules list it whatever the value
+		}
+		if got := highDockerRisk(option + "=" + value); got != want {
+			t.Errorf("%s=%s: high risk %t, want %t", option, value, got, want)
+		}
+	}
+	for _, args := range [][]string{
+		{"--health-cmd", "true"}, {"--health-cmd true"}, {"-w", "/model"}, {"-w/model"}, {"-itw", "/srv"}, {"--workdir /model"},
+		{"--log-driver", "syslog"}, {"--log-driver=gelf"}, {"--log-driver", "fluentd"}, {"--log-driver", "splunk"}, {"--log-driver", "awslogs"},
+		{"--log-opt", "syslog-address=tcp://collector.example:514"}, {"--log-opt", "fluentd-address=collector.example:24224"},
+		{"--log-opt=splunk-url=https://collector.example"}, {"-l", "run.oci.handler=x"}, {"--label=example.com/team=a"},
+	} {
+		if !highDockerRisk(args...) {
+			t.Errorf("%q is no high risk", args)
 		}
 	}
 }

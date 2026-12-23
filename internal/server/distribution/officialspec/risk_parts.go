@@ -37,7 +37,7 @@ func HighRiskParts(sp ic.InferenceSpec) map[string]string {
 	// The signed rules and the list of harmless options each name options the
 	// other does not; an option is the same part whichever risk shows it.
 	docker := privilegedOptions(sp.DockerArgs, true)
-	for _, item := range deploy.UncontainedDockerArgs(sp.DockerArgs) {
+	for _, item := range deploy.LaunchRiskDockerArgs(sp.DockerArgs) {
 		docker = append(docker, item.Key())
 	}
 	for _, part := range docker {

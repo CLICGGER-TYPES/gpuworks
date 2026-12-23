@@ -1104,22 +1104,26 @@ Use a unique `Idempotency-Key` (1–128 visible ASCII characters excluding space
 
 ### Risk Rules of Templates and Managed Deployments
 
-Market releases and managed deployments share one set of rules. The import preview, the deployment evaluation, create, edit and the refresh of image sources all apply it. Every setting that is not known to be harmless is a high risk, listed with what it holds, and has to be accepted. The risks a signature declares are listed as before; the table shows what the server finds itself.
+Market releases and managed deployments share one set of rules. The import preview, the deployment evaluation, create, edit and the refresh of image sources all apply it. Except for engine arguments and environment variables, of which only known kinds are recognized, every setting that is not known to be harmless is a high risk, listed with what it holds, and has to be accepted. The risks a signature declares are listed as before; the table shows the settings the server judges, some of which the signed rules list too.
 
 | Setting | High risk `code` | Not a high risk |
 |---|---|---|
-| Container arguments, `docker_args` | `docker_option`, one per option with its value; not repeated when the signed rules already list the whole set as `privileged_docker_args` | The option is on the list of options known to stay inside the container and its value names nothing of the node (the same list as decision 9 of [ADR 0129](../adr/0129-container-host-access-refused-by-default.md)) |
-| Environment variables | `host_access_env`: a variable that makes a vendor's container runtime hand over devices or change the host (ADR 0129 decision 8); `code_loading_env`: one that decides what code is loaded; `download_source_env`: one that changes a download source, or whose value holds a URL | Any other variable |
-| Start command | `manual_command`: a manual script, and a complete command (`cmd_display`) in any command mode, shown as the entrypoint with all its arguments; the image's own entrypoint is written `<image entrypoint>` | The engine's own command |
+| Container arguments, `docker_args` | `docker_option`, one per option with its value; not repeated when the signed rules already list the whole set as `privileged_docker_args` | The option is on the list of decision 9 of [ADR 0129](../adr/0129-container-host-access-refused-by-default.md), its value names nothing of the node, and it does not run a program, affect which code is loaded, change name resolution or send the log elsewhere. So `--health-cmd`, `--workdir`, `--add-host`, `--dns` and the other name resolution options, and `--annotation` are always a high risk; so are a `--label` whose key has a namespace (contains `.` or `/`), a `--log-driver` other than `json-file`, `local`, `journald` and `none`, and a `--log-opt` key for an address, a credential or a certificate |
+| Environment variables | `host_access_env`: a variable that makes a vendor's container runtime hand over devices or change the host (ADR 0129 decision 8); `code_loading_env`: one that decides what code is loaded; `download_source_env`: one that changes a download source, or whose value holds a URL. The deployment evaluation judges and shows the value after the placement resolver's variables are filled in | Any other variable |
+| Start command | `manual_command`: a manual script, and a complete command (`cmd_display`) in any command mode, shown as the entrypoint with all its arguments; the image's own entrypoint is written `<image entrypoint>`. Choosing the command mode `image-entry` without a command or an entrypoint counts too, with the value `<image entrypoint>` | The engine's own command |
+| The template's entrypoint | `custom_entrypoint` (`spec.entrypoint`) | No entrypoint is stated |
+| Pre-start command | `pre_start_argv`; the signed rules list a pre-start script as `pre_start_script` | A manual script already includes the preparation (`command_includes_preparation`) |
+| Bundled files, `assets` | `bundled_files`, one per file, with the place it is unpacked to | None |
+| The image and the alternative image addresses, `image_sources` | `third_party_image` (pinned by digest), `third_party_mutable_image` (by tag) | The address belongs to a trusted publisher, or is the platform's `gpuworks` repository on quay.io or Huawei SWR |
 | Host directories and named volumes | `host_mount`, one per row, with source and target | None |
-| Mount path of weights (template components, registered models, `model_mount_path`) | `model_mount`: the publisher is not trusted and the path is outside the model directories | The path is `/model`, `/models`, `/draft`, `/engram` or `/cal`, or below one of them, or the publisher is trusted |
-| Engine arguments | `trust_remote_code`, `engine_plugin`, `privileged_args` | Any other argument |
+| Mount path of weights (template components, registered models, `model_mount_path`) | `model_mount`: the publisher is not trusted and the path is outside the model directories | The path is `/model`, `/models`, `/draft`, `/engram` or `/cal`, or below one of them, or the publisher is trusted. The primary component is judged by every source that can end up at its path: the weight sources of the template and the component's own; a deployment is judged by the selected model |
+| Engine arguments | `trust_remote_code`, `engine_plugin`, `privileged_args`; for the `callable` engine any arguments make the whole command line `custom_entrypoint` (`spec.args`) | Any other argument of an engine other than `callable` |
 
 Only a model from Hugging Face or ModelScope says who published it; any other model counts as untrusted. A mounted registered model counts towards `trust_remote_code` as a template component does.
 
 Engine arguments and environment variables have no list of what is harmless: only the kinds in the table are recognized. The rules for engine arguments cover remote code and the repositories it is loaded from, plugin files, and the options the signed rules list, in abbreviated, dotted and JSON spellings too. They do not recognize an argument that makes the engine load code or read files in another way, nor what a custom entrypoint does with the arguments it receives.
 
-An edit compares the launch before and after by the same rules, and is refused only for high-risk content that is new or wider.
+An edit compares the launch before and after by the same rules, and is refused only for high-risk content that is new or wider. An edit does not know what the placement resolver puts into a variable of the template, so bringing back such a variable that the deployment had removed is refused too.
 
 ### Pre-Import Checks
 
@@ -3606,7 +3610,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 6738a82c0f3a37079b24d072debf0caa8f3d1ff8ac818848dfe0d5d13c5d7375 ### Offline Preview of Signed Marketplace Templates -->
 
-<!-- translation-source-sha256: 416e0f6fba04ed85f522090c1e8459772cbd8c7be9012a6c5d8a0c343ee21c93 ### Risk Rules of Templates and Managed Deployments -->
+<!-- translation-source-sha256: 6f5a86148a221c616dc6b0ad3b1f901a8e7cfebc520c2bfd1696d68e3adcc899 ### Risk Rules of Templates and Managed Deployments -->
 
 <!-- translation-source-sha256: 4b7e28c06adfbce76189556587fc94653baf4749acae30f34cec3772bf431f37 ### Pre-Import Checks -->
 
