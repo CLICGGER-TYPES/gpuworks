@@ -15,6 +15,8 @@ const (
 	// management sessions, platform tokens and inference API keys of its
 	// accounts are refused, and so is its new work (ADR 0100 decision 5).
 	ErrorTenantDisabled = "TENANT_DISABLED"
+	// ErrorTenantNotFound: no tenant has the slug or the id given.
+	ErrorTenantNotFound = "TENANT_NOT_FOUND"
 	// ErrorAccountLocked: the account is locked ({reason}: admin, policy or
 	// security; {until}, when set, is when the lock ends by itself); sign-in,
 	// management sessions and platform tokens of the user are refused, its
@@ -70,8 +72,8 @@ const (
 	ErrorIdentitySourcesUnavailable = "IDENTITY_SOURCES_UNAVAILABLE"
 	// ErrorIdentitySourcesNotConfigured: only local administrators sign in
 	// with a password, and no extension of this server offers a sign-in
-	// through an identity source at all, so waiting does not help. The
-	// sign-in page shows it as a notice.
+	// through an identity source on this sign-in page, so waiting does not
+	// help. The sign-in page shows it as a notice.
 	ErrorIdentitySourcesNotConfigured = "IDENTITY_SOURCES_NOT_CONFIGURED"
 	// ErrorIdentitySignInFailed: an identity connector could not verify the
 	// sign-in at its identity source ({source}, shown as {label}): the

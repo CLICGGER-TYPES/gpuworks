@@ -137,7 +137,7 @@ func (a *apiHandlers) getUpdates(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	status.TemplateCatalog = dto.CatalogUpdate{Current: a.inferenceCatalogVersion(currentDigest), Compatible: true}
+	status.TemplateCatalog = dto.CatalogUpdate{Current: a.templateLibrary().Version(currentDigest), Compatible: true}
 	if !hasChannel {
 		status.UnavailableReason = distribution.ReasonNoChannel
 		writeJSON(w, http.StatusOK, status)
@@ -258,21 +258,6 @@ func (a *apiHandlers) putUpdateAutoCheck(w http.ResponseWriter, r *http.Request)
 	}
 	enabled, _ := a.serverSettings().AutoCheckUpdates()
 	writeJSON(w, http.StatusOK, map[string]bool{"enabled": enabled})
-}
-
-// inferenceCatalogVersion names the package the upstream specs come from, the
-// same way the distribution index names a published one.
-func (a *apiHandlers) inferenceCatalogVersion(digest string) string {
-	if digest == "" {
-		return ""
-	}
-	publishedAt := ""
-	if a.d.CatalogPackages != nil {
-		if pkg, err := a.d.CatalogPackages.Load(digest); err == nil {
-			publishedAt = pkg.Manifest.PublishedAt
-		}
-	}
-	return inferencecatalog.CatalogVersion(publishedAt, digest)
 }
 
 // channelIndex reads the channel's index for an update action, answering the

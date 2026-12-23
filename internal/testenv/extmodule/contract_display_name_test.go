@@ -18,6 +18,13 @@ import (
 // and Location the sign-in ended with.
 func signInAs(t *testing.T, e *testenv.Env, extra url.Values) (*http.Client, int, string) {
 	t.Helper()
+	return signInFrom(t, e, "/api/v1/auth/sign-in/start?source=acme", extra)
+}
+
+// signInFrom is signInAs for a browser that opens the start URL start, which
+// may name a tenant; it stops at the console or at any tenant's sign-in page.
+func signInFrom(t *testing.T, e *testenv.Env, start string, extra url.Values) (*http.Client, int, string) {
+	t.Helper()
 	c := browser(t)
 	c.CheckRedirect = func(req *http.Request, _ []*http.Request) error {
 		if strings.HasSuffix(req.URL.Path, "/x/fakeid/start") {
@@ -27,12 +34,12 @@ func signInAs(t *testing.T, e *testenv.Env, extra url.Values) (*http.Client, int
 			}
 			req.URL.RawQuery = q.Encode()
 		}
-		if req.URL.Path == "/" || req.URL.Path == "/login" {
+		if req.URL.Path == "/" || strings.HasSuffix(req.URL.Path, "/login") {
 			return http.ErrUseLastResponse
 		}
 		return nil
 	}
-	status, location, _ := get(t, c, e.URL()+"/api/v1/auth/sign-in/start?source=acme")
+	status, location, _ := get(t, c, e.URL()+start)
 	return c, status, location
 }
 
@@ -54,7 +61,7 @@ func TestAConnectorSetsTheDisplayName(t *testing.T) {
 	}
 	displayNameOf := func(subject string) string {
 		t.Helper()
-		u, _, err := e.Store().LinkedAccount("acme", subject)
+		u, _, err := e.Store().InTenant(store.DefaultTenantID).LinkedAccount("acme", subject)
 		if err != nil {
 			t.Fatalf("account of %s: %v", subject, err)
 		}
@@ -93,7 +100,7 @@ func TestAConnectorSetsTheDisplayName(t *testing.T) {
 	if _, err := acc.Upsert("acme", "corp:8", accounts.Profile{Username: "frank", DisplayName: strings.Repeat("名", 129)}); !isCode(err, messages.ErrorExternalIdentityInvalid) {
 		t.Fatalf("an overlong display name = %v", err)
 	}
-	if _, _, err := e.Store().LinkedAccount("acme", "corp:8"); !errors.Is(err, store.ErrNotFound) {
+	if _, _, err := e.Store().InTenant(store.DefaultTenantID).LinkedAccount("acme", "corp:8"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("a refused sync created an account: %v", err)
 	}
 

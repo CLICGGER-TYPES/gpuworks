@@ -124,6 +124,19 @@ type fakeStore struct {
 	calls   []string
 	// created is the display name of the last account created.
 	created string
+	// tenant is the store's tenant, 1 when unset, and others are its views
+	// of other tenants.
+	tenant uint
+	others map[uint]*fakeStore
+}
+
+func (f *fakeStore) Tenant() uint { return max(f.tenant, 1) }
+
+func (f *fakeStore) In(tenant uint) Store {
+	if o := f.others[tenant]; o != nil {
+		return o
+	}
+	return &fakeStore{tenant: tenant}
 }
 
 func (f *fakeStore) find(subject string) (User, error) {
@@ -299,7 +312,7 @@ func TestConnectorAccountChangesAreLoggedWithoutTheSubject(t *testing.T) {
 	expect := func(step, action string, target uint) {
 		t.Helper()
 		got := lines()
-		want := fmt.Sprintf(`msg="account changed" action=%s actor_module=acme_sso source=acme target_user_id=%d`, action, target)
+		want := fmt.Sprintf(`msg="account changed" action=%s actor_module=acme_sso source=acme target_user_id=%d tenant_id=1`, action, target)
 		if len(got) != 1 || !strings.HasSuffix(got[0], want) {
 			t.Fatalf("%s logged %q, want one line ending %q", step, got, want)
 		}
@@ -415,6 +428,61 @@ func TestADisplayNameWithJoinersSignsIn(t *testing.T) {
 		if _, err := r.For("m").SignIn("acme", "corp:1", Profile{Username: "alice", DisplayName: display}, handle); err != nil {
 			t.Errorf("a display name with %s = %v", name, err)
 		}
+	}
+}
+
+// In is the owner's same view in another tenant: every operation reads and
+// writes there and nowhere else, the log names that tenant, the sources it may
+// act on stay the owner's, and the view it was asked of stays where it was.
+func TestAccountsInATenantActOnlyThere(t *testing.T) {
+	var buf bytes.Buffer
+	second := &fakeStore{tenant: 2, linked: map[string]User{"corp:1": {ID: 21, Username: "alice"}}}
+	first := &fakeStore{linked: map[string]User{"corp:1": {ID: 1, Username: "alice"}}, others: map[uint]*fakeStore{2: second}}
+	r := NewRegistry(first, "", slog.New(slog.NewTextHandler(&buf, nil)))
+	if err := r.Declare("m", "acme"); err != nil {
+		t.Fatal(err)
+	}
+	def := r.For("m")
+	in := def.In(2)
+	handle := strings.Repeat("a", 64)
+	if out := in.Outcome("acme", "corp:1", Profile{Username: "alice"}, handle); out.Ticket() == "" {
+		t.Fatalf("a sign-in in tenant 2 = %+v", out)
+	}
+	if out := in.OutcomeWithoutProvisioning("acme", "corp:1", Profile{Username: "alice"}, handle); out.Ticket() == "" {
+		t.Fatalf("a linked sign-in in tenant 2 = %+v", out)
+	}
+	for name, call := range map[string]func() error{
+		"create":  func() error { _, err := in.Upsert("acme", "corp:2", Profile{Username: "bob"}); return err },
+		"rename":  func() error { _, err := in.Upsert("acme", "corp:1", Profile{Username: "alice.a"}); return err },
+		"disable": func() error { return in.Disable("acme", "corp:1") },
+		"enable":  func() error { return in.Enable("acme", "corp:1") },
+		"lock":    func() error { return in.Lock("acme", "corp:1", nil, "policy") },
+		"unlock":  func() error { return in.Unlock("acme", "corp:1") },
+		"revoke":  func() error { _, err := in.RevokeSessions("acme", "corp:1"); return err },
+	} {
+		buf.Reset()
+		if err := call(); err != nil {
+			t.Fatalf("%s in tenant 2 = %v", name, err)
+		}
+		if !strings.HasSuffix(strings.TrimSpace(buf.String()), " tenant_id=2") {
+			t.Fatalf("%s in tenant 2 logged %q, want it to name the tenant", name, buf.String())
+		}
+	}
+	if _, _, err := in.List("acme", 0, 10); err != nil {
+		t.Fatal(err)
+	}
+	if len(first.calls) != 0 {
+		t.Fatalf("operations in tenant 2 asked the default tenant's store %v", first.calls)
+	}
+	asked := len(second.calls)
+	if err := in.Disable("beta", "corp:1"); code(err) != messages.ErrorIdentitySourceConflict {
+		t.Fatalf("another owner's source in tenant 2 = %v", err)
+	}
+	if err := def.Disable("acme", "corp:1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(second.calls) != asked || strings.Join(first.calls, ",") != "disable" {
+		t.Fatalf("the default view asked %v and tenant 2's store %v", first.calls, second.calls[asked:])
 	}
 }
 
@@ -569,4 +637,42 @@ func TestLockAndUnlockActOnTheModulesSourcesOnly(t *testing.T) {
 	if !strings.Contains(logs.String(), "action=lock") || !strings.Contains(logs.String(), "action=unlock") || strings.Contains(logs.String(), "corp:1") {
 		t.Fatalf("logs = %s", logs.String())
 	}
+}
+
+// A source's entry is on every tenant's sign-in page until its owner narrows
+// it to the tenants it names; the last call counts, no slug means no page, one
+// source's pages say nothing of another's, and only the owner decides.
+func TestASourcesEntryIsOnThePagesItsOwnerNames(t *testing.T) {
+	r := NewRegistry(nil, "", nil)
+	if err := r.Declare("m", "acme", "beta"); err != nil {
+		t.Fatal(err)
+	}
+	expect := func(step, source string, want map[string]bool) {
+		t.Helper()
+		for slug, on := range want {
+			if got := r.OnPage(source, slug); got != on {
+				t.Fatalf("%s: %s on %s's page = %v, want %v", step, source, slug, got, on)
+			}
+		}
+	}
+	expect("never narrowed", "acme", map[string]bool{"default": true, "second": true})
+	if err := r.SetSignInTenants("other", "acme", "second"); code(err) != messages.ErrorIdentitySourceConflict {
+		t.Fatalf("another owner narrowing acme = %v", err)
+	}
+	expect("another owner's call", "acme", map[string]bool{"default": true, "second": true})
+	slugs := []string{"second", "third"}
+	if err := r.SetSignInTenants("m", "acme", slugs...); err != nil {
+		t.Fatal(err)
+	}
+	slugs[0] = "default" // the caller's slice is its own again
+	expect("narrowed to two", "acme", map[string]bool{"default": false, "second": true, "third": true})
+	expect("narrowing acme", "beta", map[string]bool{"default": true, "second": true})
+	if err := r.SetSignInTenants("m", "acme", "default"); err != nil {
+		t.Fatal(err)
+	}
+	expect("narrowed again", "acme", map[string]bool{"default": true, "second": false, "third": false})
+	if err := r.SetSignInTenants("m", "acme"); err != nil {
+		t.Fatal(err)
+	}
+	expect("on no page", "acme", map[string]bool{"default": false, "second": false})
 }

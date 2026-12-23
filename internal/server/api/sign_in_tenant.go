@@ -51,22 +51,48 @@ func unknownTenantAccount(slug, username string) string {
 	return "slug\x00" + slug + "\x00" + username
 }
 
+// signInStartPage is the tenant whose sign-in page a sign-in through an
+// identity source starts from: the one /auth/sign-in/start names by ?tenant=,
+// the default tenant when it names none or an empty one; found is false when
+// no tenant has the slug, or the parameter is given more than once.
+func (a *apiHandlers) signInStartPage(r *http.Request) (page store.TenantSummary, found bool, err error) {
+	values := r.URL.Query()["tenant"]
+	switch len(values) {
+	case 0:
+		return store.TenantSummary{ID: store.DefaultTenantID}, true, nil
+	case 1:
+		return a.signInTenant(r.Context(), values[0])
+	}
+	return store.TenantSummary{}, false, nil
+}
+
+// signInPage is a sign-in page that asks for its options.
+type signInPage struct {
+	// tenant is the page's; only its ID is set for the default tenant's
+	// /login, which is not looked up.
+	tenant store.TenantSummary
+	// named: the page named its tenant by slug; /login does not.
+	named bool
+	// shown is the tenant the page tells its visitor, nil for none.
+	shown *dto.SignInTenant
+}
+
 // signInPageTenant reads the tenant query parameter of the sign-in
-// options: nil when the page names none (the default tenant's /login);
+// options: the default tenant's /login when the page names none;
 // 400 FIELD_INVALID when it is given more than once and 404
 // TENANT_NOT_FOUND when no tenant has the slug, both answered here with ok
 // false. Knowing a slug shows the tenant's name; there is no list of
 // tenants (ADR 0136 decision 3). An installation that names no tenants
 // (tenancyInUse, ADR 0136 decision 11.10) answers its default tenant's
 // page as /login: the form signs in to it, and the page names no tenant.
-func (a *apiHandlers) signInPageTenant(w http.ResponseWriter, r *http.Request) (page *dto.SignInTenant, ok bool) {
+func (a *apiHandlers) signInPageTenant(w http.ResponseWriter, r *http.Request) (page signInPage, ok bool) {
 	values, present := r.URL.Query()["tenant"]
 	if !present {
-		return nil, true
+		return signInPage{tenant: store.TenantSummary{ID: store.DefaultTenantID}}, true
 	}
 	if len(values) != 1 {
 		writeProductError(w, http.StatusBadRequest, ErrorFieldInvalid, "tenant must be given once", map[string]any{"field": "tenant"})
-		return nil, false
+		return signInPage{}, false
 	}
 	var tenant store.TenantSummary
 	found := false
@@ -74,16 +100,16 @@ func (a *apiHandlers) signInPageTenant(w http.ResponseWriter, r *http.Request) (
 		var err error
 		if tenant, found, err = a.signInTenant(r.Context(), values[0]); err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
-			return nil, false
+			return signInPage{}, false
 		}
 	}
 	if !found {
 		writeProductError(w, http.StatusNotFound, ErrorTenantNotFound, "no tenant has this slug", map[string]any{"slug": values[0]})
-		return nil, false
+		return signInPage{}, false
 	}
 	// A tenant besides the default already shows that tenants are in use.
 	if tenant.ID == store.DefaultTenantID && !a.tenancyInUse(r.Context(), auth.Claims{}) {
-		return nil, true
+		return signInPage{tenant: tenant, named: true}, true
 	}
-	return &dto.SignInTenant{Slug: tenant.Slug, Name: tenant.Name}, true
+	return signInPage{tenant: tenant, named: true, shown: &dto.SignInTenant{Slug: tenant.Slug, Name: tenant.Name}}, true
 }

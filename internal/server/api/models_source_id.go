@@ -1,25 +1,15 @@
 package api
 
 import (
-	"errors"
 	"net/http"
-	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 )
 
-// maxModelSourceIDLen is the models.source_id column size.
-const maxModelSourceIDLen = 255
-
 // updateModel changes the source id of a local or URL model (PATCH
-// /models/{id}). Such a model's source id is a label chosen at registration;
-// correcting it to the repository id lets an inference template recognize the
-// model. Files already copied keep their paths; later copies derive theirs
-// from the new id.
+// /models/{id}, deployment.ChangeModelSourceID).
 func (a *apiHandlers) updateModel(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		SourceID *string `json:"source_id"`
@@ -29,45 +19,10 @@ func (a *apiHandlers) updateModel(w http.ResponseWriter, r *http.Request) {
 	}}) {
 		return
 	}
-	if req.SourceID == nil {
-		writeProductError(w, http.StatusBadRequest, ErrorModelSourceIDInvalid, "source_id is required", map[string]any{"detail": "source_id is required"})
+	model, err := deployment.ChangeModelSourceID(a.d.Store, parseUint(chi.URLParam(r, "id")), req.SourceID)
+	if err != nil {
+		writeUseCaseErr(w, err)
 		return
 	}
-	sourceID := strings.Trim(strings.TrimSpace(*req.SourceID), "/")
-	if detail := modelSourceIDProblem(sourceID); detail != "" {
-		writeProductError(w, http.StatusBadRequest, ErrorModelSourceIDInvalid, detail, map[string]any{"detail": detail})
-		return
-	}
-	model, _, err := a.d.Store.SetModelSourceID(parseUint(chi.URLParam(r, "id")), sourceID)
-	var taken *store.ModelSourceIDTakenError
-	switch {
-	case err == nil:
-		writeJSON(w, http.StatusOK, a.modelDTO(model, true))
-	case errors.Is(err, store.ErrNotFound):
-		writeErr(w, http.StatusNotFound, err)
-	case errors.Is(err, store.ErrModelSourceIDFixed):
-		writeProductError(w, http.StatusBadRequest, ErrorModelSourceIDFixed, err.Error(), nil)
-	case errors.As(err, &taken):
-		writeProductError(w, http.StatusConflict, ErrorModelSourceIDTaken, err.Error(), map[string]any{"model_id": taken.ModelID})
-	case errors.Is(err, store.ErrModelTransferActive):
-		writeProductError(w, http.StatusConflict, ErrorModelTransferActive, err.Error(), nil)
-	default:
-		writeErr(w, http.StatusInternalServerError, err)
-	}
-}
-
-// modelSourceIDProblem explains why a source id cannot be stored, or returns
-// "" when it can.
-func modelSourceIDProblem(sourceID string) string {
-	switch {
-	case sourceID == "":
-		return "source_id must not be empty"
-	case len(sourceID) > maxModelSourceIDLen:
-		return "source_id must be at most 255 bytes"
-	case !utf8.ValidString(sourceID):
-		return "source_id must be valid UTF-8"
-	case strings.IndexFunc(sourceID, unicode.IsControl) >= 0:
-		return "source_id must not contain control characters"
-	}
-	return ""
+	writeJSON(w, http.StatusOK, a.modelDTO(model, true))
 }

@@ -125,6 +125,24 @@ test("hand-written pre in README HTML renders unchanged", () => {
   assert.equal(screen.getByText("raw preformatted").tagName, "PRE");
 });
 
+test("README HTML keeps the Markdown, entities and table cells inside it", () => {
+  renderMarkdown("<details><summary>More &amp; less</summary>\n\nSome **bold** text\n\n</details>\n\n<table><tr><td>a</td><td>b</td></tr></table>\n\nAfter.", { allowHtml: true });
+  const details = document.querySelector("details");
+  assert.ok(details);
+  assert.equal(details.querySelector("summary")?.textContent, "More & less");
+  assert.equal(details.querySelector("strong")?.textContent, "bold");
+  assert.deepEqual([...document.querySelectorAll("td")].map((cell) => cell.textContent), ["a", "b"]);
+  assert.equal(details.contains(screen.getByText("After.")), false, "the block after the HTML is outside it");
+});
+
+// Two low surrogates in a row made parse5 before 8.1.1 throw a RangeError
+// (CVE-2026-133245), which took the page down with the README.
+test("README HTML with unpaired surrogates still renders", () => {
+  renderMarkdown("<p>before \uDC00\uDC00 after</p>", { allowHtml: true });
+  const text = document.querySelector(".markdown-content p")?.textContent ?? "";
+  assert.ok(text.startsWith("before ") && text.endsWith(" after"), text);
+});
+
 test("caller actions receive the block identity next to the copy button", () => {
   const seen: Array<{ language: string; code: string; startOffset?: number }> = [];
   const content = "Lead.\n\n```HTML\n<p>hi</p>\n```\n";

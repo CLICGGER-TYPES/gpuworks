@@ -194,7 +194,7 @@ func TestAccountsBySourceProjectsTheState(t *testing.T) {
 	if _, err := st.DisableUser(b.ID); err != nil {
 		t.Fatal(err)
 	}
-	page, _, err := st.AccountsBySource("acme", 0, 10)
+	page, _, err := st.InTenant(DefaultTenantID).AccountsBySource("acme", 0, 10)
 	if err != nil || len(page) != 2 || page[0].Disabled || !page[1].Disabled {
 		t.Fatalf("accounts = %+v %v, want ann enabled (locked) and bo disabled", page, err)
 	}

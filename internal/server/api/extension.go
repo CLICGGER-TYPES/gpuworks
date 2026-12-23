@@ -45,8 +45,12 @@ type ExtensionDeps struct {
 	// SignIns are the sign-in entries the extensions offer
 	// (sign_in.go), and Accounts redeems their tickets; without them the
 	// sign-in page has the password form only.
-	SignIns  []SignInOption
-	Accounts SignInRedeemer
+	SignIns []SignInOption
+	// SignInOnPage reports whether source's entry is on the sign-in page of
+	// the tenant with slug (app.Host.SetSignInTenants), read for each page;
+	// nil puts every entry on every page.
+	SignInOnPage func(source, slug string) bool
+	Accounts     SignInRedeemer
 	// Finish, when set, receives the router's SignInFinisher once the router
 	// is built, for app.Host to hand the modules (CompleteSignIn,
 	// RefuseSignIn).

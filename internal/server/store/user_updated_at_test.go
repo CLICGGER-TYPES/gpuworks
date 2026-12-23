@@ -28,9 +28,11 @@ func TestAccountWritesAnswerTheUpdatedAtTheyStored(t *testing.T) {
 	}{
 		{"disable", func() (*User, error) { return st.DisableUser(u.ID) }},
 		{"enable", func() (*User, error) { return st.EnableUser(u.ID) }},
-		{"disable linked", func() (*User, error) { return st.DisableLinkedAccount("acme", "u-frank") }},
-		{"enable linked", func() (*User, error) { return st.EnableLinkedAccount("acme", "u-frank") }},
-		{"rename linked", func() (*User, error) { return st.RenameLinkedAccount("acme", "u-frank", "frank2") }},
+		{"disable linked", func() (*User, error) { return st.InTenant(DefaultTenantID).DisableLinkedAccount("acme", "u-frank") }},
+		{"enable linked", func() (*User, error) { return st.InTenant(DefaultTenantID).EnableLinkedAccount("acme", "u-frank") }},
+		{"rename linked", func() (*User, error) {
+			return st.InTenant(DefaultTenantID).RenameLinkedAccount("acme", "u-frank", "frank2")
+		}},
 	} {
 		backdate()
 		got, err := tc.write()

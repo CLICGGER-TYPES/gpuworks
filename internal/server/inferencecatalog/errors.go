@@ -20,6 +20,10 @@ const (
 	KindConflict
 	// KindNotFound: there is no such template or spec.
 	KindNotFound
+	// KindUnreadable: an official package this server cannot read, validate or
+	// store, most often because a newer server is needed. Like KindInvalid,
+	// sending it again fails again.
+	KindUnreadable
 )
 
 // kindError is an error with the Kind its caller should read it as.
@@ -49,6 +53,9 @@ func conflict(err error) error { return &kindError{kind: KindConflict, err: err}
 
 // notFound marks err as the template or spec not existing.
 func notFound(err error) error { return &kindError{kind: KindNotFound, err: err} }
+
+// unreadable marks err as what is wrong with an official package here.
+func unreadable(err error) error { return &kindError{kind: KindUnreadable, err: err} }
 
 // internal marks err as the server's own failure.
 func internal(err error) error { return &kindError{kind: KindInternal, err: err} }
