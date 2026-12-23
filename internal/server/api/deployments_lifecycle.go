@@ -16,7 +16,7 @@ func (a *apiHandlers) startDeployment(w http.ResponseWriter, r *http.Request) {
 		writeUseCaseErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.deploymentDTO(started, true))
+	writeJSON(w, http.StatusOK, a.deploymentAnswer(r, started))
 }
 
 // restartRequest is POST /deployments/{id}/restart's optional body: the
@@ -42,5 +42,5 @@ func (a *apiHandlers) restartDeployment(w http.ResponseWriter, r *http.Request) 
 		writeUseCaseErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, a.deploymentDTO(restarted, true))
+	writeJSON(w, http.StatusAccepted, a.deploymentAnswer(r, restarted))
 }

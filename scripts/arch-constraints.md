@@ -1117,6 +1117,8 @@ awk '/^type Deps struct/ {inside=1; next}
 2026-11-12：`Deps` 早已从 `api.go` 移到 `dependencies.go`，计数仍读 `api.go`，实测一直为 0，预算形同虚设。计数改读
 `dependencies.go`，实测 61（8ac050aa0 自身的字段数），预算 60→61 是对齐实测的一次性调整，不是新增字段；棘轮从 61 起继续只降不升。
 
+2026-12-22，限额 64 → 63：去掉没有处理函数读取的 `Deps.MetricsIngest`；评测执行器的指标出口由 app 直接交给 `benchexec`。
+
 2026-09-18：`artifacts/archive/2026-09-19-monitor-center/plan.md`（监控中枢）第一期给
 `api.Deps` 加了一个 `Monitor MonitorService` 字段，服务
 `/monitor/overview`、`/monitor/deployments/{id}`、`/monitor/series` 三个路由。
@@ -2006,6 +2008,8 @@ grep -rnE 'context\.(Background|TODO)\(\)' internal/server/api --include='*.go' 
 不属于任何任期，成员中途丢失就再也补不上，也不重试）。前两处是处理函数里同步的收尾；第三处是要收回的那种，
 改成登记的工作者或随请求完成后再降 1。2026-12-22，限额 3 → 2：目录包的清理随推理模板库的写入移进
 `inferencecatalog`（`Library.Update` 在同一把锁下写库之后同步清理），api 里剩后两处。
+2026-12-22，限额 2 → 1：`preflight.go` 停监听改用 `context.WithoutCancel(r.Context())` 加原来的 5 s 期限，处理函数等它做完；
+api 里只剩 `model_quick_register.go` 一处。
 
 ### leader_workers_without_handover_cell（初值 15，2026-12-10）
 

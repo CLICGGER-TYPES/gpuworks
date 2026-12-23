@@ -155,11 +155,11 @@ func (e *Engine) deadEngineFailure(ctx context.Context, spec proto.InstanceDesir
 	}
 	if died.oomKilled || st.OOMKilled {
 		failure := proto.RuntimeFailure{Code: proto.ErrorContainerOOMKilled, OOMKilled: true, Phase: phase}
-		e.attachOutput(ctx, name, spec.VRAMLimitBytes, &failure, false)
+		e.attachOutput(ctx, name, spec, &failure, false)
 		return failure, "container OOM-killed during the " + what
 	}
 	failure := proto.RuntimeFailure{Code: fallbackCode, Phase: phase, Detail: died.Error()}
-	e.attachOutput(ctx, name, spec.VRAMLimitBytes, &failure, false)
+	e.attachOutput(ctx, name, spec, &failure, false)
 	return failure, what + " failed: " + died.Error()
 }
 

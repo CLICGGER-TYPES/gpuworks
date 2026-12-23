@@ -518,10 +518,11 @@ func (e *Engine) startOrAdoptEpoch(ctx context.Context, spec proto.InstanceDesir
 	// about an earlier process under this UUID holds for it, however that one
 	// went (ADR 0066).
 	e.forgetProcess(spec.UUID)
+	e.renewLogMask(spec)
 	e.reportStateProgress(spec, proto.InstStarting, name, "", "preparing container", proto.PhaseContainerPrepare, 0, 0, 0, 0)
 	id, err := e.runContainerWithFallback(ctx, driver, spec, name, &ws)
 	if err != nil {
-		e.failAfterContainer(ctx, spec, proto.RuntimeFailure{Code: proto.ErrorContainerRunFailed, Phase: proto.PhaseContainerLaunch, Detail: err.Error()}, "run failed: "+err.Error())
+		e.failRun(ctx, spec, err)
 		return
 	}
 	e.collectAndPublishRuntimeObservation(ctx, spec, id, id, epoch)

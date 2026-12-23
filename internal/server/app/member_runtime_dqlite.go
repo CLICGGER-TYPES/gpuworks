@@ -14,6 +14,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/accessaddress"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/clustergeneration"
 	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
@@ -105,6 +106,9 @@ type memberRuntime struct {
 	// hub of every business generation, a late one included, keeps its
 	// nodes' state as their sessions end.
 	stopping atomic.Bool
+	// changes tells the other members why this one gives the leadership up;
+	// nil until the store is classified.
+	changes atomic.Pointer[cluster.LeaderChanges]
 	// entryProof answers GET /api/v1/entry-proof for this member across its
 	// closed gate and every business generation (ADR 0153 decision 4).
 	entryProof *accessaddress.ProofResponder

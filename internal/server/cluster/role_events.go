@@ -116,24 +116,26 @@ type roleTracker struct {
 	// process that serves no member.
 	leadership *nodeLeadership
 
-	mu        sync.Mutex
-	now       func() time.Time
-	windowAt  time.Time // start of the current minute of the budgets
-	filed     int       // records filed in it
-	skipped   int       // records left out of it
-	decisive  int       // decisive records filed in it
-	held      int       // decisive records left out of it
-	kinds     map[string]bool
-	lostMono  int64 // the database process' monotonic clock when the leader was lost, in ms; -1 without one
-	self      string
-	selfAddr  string
-	leader    string    // member id of the leader this member follows or is; "" when none
-	lostAt    time.Time // when this member last stopped having a leader; zero while it has one
-	reason    string
-	reasonAt  time.Time
-	hadLeader bool
-	term      string // term of the leader this member has
-	ledBefore bool   // this member led and stopped leading since the last summary
+	mu         sync.Mutex
+	now        func() time.Time
+	windowAt   time.Time // start of the current minute of the budgets
+	filed      int       // records filed in it
+	skipped    int       // records left out of it
+	decisive   int       // decisive records filed in it
+	held       int       // decisive records left out of it
+	kinds      map[string]bool
+	lostMono   int64 // the database process' monotonic clock when the leader was lost, in ms; -1 without one
+	self       string
+	selfAddr   string
+	leader     string // member id of the leader this member follows or is; "" when none
+	leaderAddr string // its address
+	campaign   leaderCampaign
+	lostAt     time.Time // when this member last stopped having a leader; zero while it has one
+	reason     string
+	reasonAt   time.Time
+	hadLeader  bool
+	term       string // term of the leader this member has
+	ledBefore  bool   // this member led and stopped leading since the last summary
 	// stalls receives every record, filed or not (storage_stalls.go); nil
 	// keeps none. started is when the database process this tracker reads
 	// started, and firstLeader is when it first saw a leader on stalls' clock,
@@ -324,7 +326,7 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 		}
 		return b.String()
 	}
-	var newLeader string
+	var newLeader, newLeaderAddr string
 	switch roleValue(fields, "event") {
 	case "state":
 		if id := roleValue(fields, "id"); id != "" {
@@ -355,7 +357,7 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 			t.leadership.lost(at, false)
 		}
 		if roleValue(fields, "new") == "LEADER" {
-			newLeader = t.self
+			newLeader, newLeaderAddr = t.self, t.selfAddr
 			t.leadership.foundSelfIdentity(at, roleValue(fields, "term"), parseRoleMemberID(t.self), t.selfAddr)
 		}
 	case "step_down":
@@ -364,6 +366,7 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 		t.leadership.lost(at, roleValue(fields, "reason") == "no_majority_contact")
 		t.leadership.requestLeaderQuery()
 	case "election_start":
+		t.campaign = campaignOf(fields, t.campaign)
 		why(join("this member started an election: "+roleValue(fields, "reason"), "since_leader_contact_ms", "timeout_ms", "from"), true)
 		lose()
 		t.leadership.lost(at, false)
@@ -393,8 +396,8 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 		// alone ends this node's span without one.
 		t.leadership.foundSelfIdentity(at, roleValue(fields, "term"), parseRoleMemberID(t.self), t.selfAddr)
 	case "following":
-		newLeader = roleValue(fields, "leader")
-		t.leadership.foundOtherIdentity(at, parseRoleMemberID(newLeader), roleValue(fields, "leader_address"))
+		newLeader, newLeaderAddr = roleValue(fields, "leader"), roleValue(fields, "leader_address")
+		t.leadership.foundOtherIdentity(at, parseRoleMemberID(newLeader), newLeaderAddr)
 	}
 	if newLeader == "" || (newLeader == t.leader && t.lostAt.IsZero()) {
 		return nil, false, false
@@ -437,9 +440,30 @@ func (t *roleTracker) follow(fields []roleField, at time.Time, mono int64) ([]an
 		summary = append(summary, "old_term", t.term)
 	}
 	firstSeen := !t.hadLeader
+	t.noteTakeover(newLeader, at)
+	t.leaderAddr, t.campaign = newLeaderAddr, leaderCampaign{}
 	t.leader, t.lostAt, t.lostMono, t.reason, t.hadLeader = newLeader, time.Time{}, -1, "", true
 	t.term, t.ledBefore = term, false
 	return summary, changed, firstSeen
+}
+
+// noteTakeover tells the node leadership that newLeader leads since at, and
+// from what this member knows of the change when that is itself. t still
+// holds the leader before.
+func (t *roleTracker) noteTakeover(newLeader string, at time.Time) {
+	if newLeader != t.self {
+		t.leadership.recordLeader(nil)
+		return
+	}
+	last := parseRoleMemberID(t.leader)
+	took := &leaderTakeover{at: at, self: parseRoleMemberID(t.self), selfAddr: t.selfAddr, from: last, campaign: t.campaign}
+	if t.campaign.from != 0 {
+		took.from = t.campaign.from
+	}
+	if took.from == last {
+		took.fromAddr, took.fromTerm = t.leaderAddr, parseRoleMemberID(t.term)
+	}
+	t.leadership.recordLeader(took)
 }
 
 // parseRoleMemberID parses a numeric member ID from a role event field;

@@ -28,4 +28,23 @@ const (
 	// ErrorBenchmarkAgentEvidenceUnsupported: the agent of the load's {node} cannot
 	// enforce the session completion constraint.
 	ErrorBenchmarkAgentEvidenceUnsupported = "BENCHMARK_AGENT_EVIDENCE_UNSUPPORTED"
+	// ErrorBenchmarkTargetInactive: the target deployment does not exist for the
+	// caller, or is not active.
+	ErrorBenchmarkTargetInactive = "BENCHMARK_TARGET_INACTIVE"
+	// ErrorBenchmarkChatRequired: the target's model does not declare Chat
+	// Completions, which every evaluation sends.
+	ErrorBenchmarkChatRequired = "BENCHMARK_CHAT_REQUIRED"
+	// ErrorBenchmarkLeaderNotRunning: no instance the evaluation could measure is
+	// awake and running.
+	ErrorBenchmarkLeaderNotRunning = "BENCHMARK_LEADER_NOT_RUNNING"
+	// ErrorBenchmarkInstanceOrigin: a named instance was to be measured from
+	// elsewhere than its own node.
+	ErrorBenchmarkInstanceOrigin = "BENCHMARK_INSTANCE_ORIGIN"
+	// ErrorBenchmarkServerOriginUnavailable: the server cannot send the load to its
+	// own gateway: it binds no port it can reach, or signs no credential.
+	ErrorBenchmarkServerOriginUnavailable = "BENCHMARK_SERVER_ORIGIN_UNAVAILABLE"
+	// ErrorBenchmarkPriorityClassGateway: a run names a request priority
+	// class but its requests do not go through the gateway (an external
+	// target, a node origin or a single instance), so no class applies.
+	ErrorBenchmarkPriorityClassGateway = "BENCHMARK_PRIORITY_CLASS_GATEWAY"
 )

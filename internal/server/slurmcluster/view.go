@@ -123,6 +123,25 @@ func (m *Memory) States(st StateStore, rows []slurmmodel.Cluster) (map[uint]prov
 	return out, nil
 }
 
+// InStates are the entries of rows that stand in one of states (States), all
+// of them when states names none: then nothing is read.
+func (m *Memory) InStates(st StateStore, rows []slurmmodel.Cluster, states map[string]bool) ([]slurmmodel.Cluster, error) {
+	if len(states) == 0 {
+		return rows, nil
+	}
+	standing, err := m.States(st, rows)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]slurmmodel.Cluster, 0, len(rows))
+	for _, c := range rows {
+		if states[string(standing[c.ID])] {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
 // Views derives the view of each entry of rows, in a fixed number of grouped
 // queries however many entries and nodes there are. computeNodes says how
 // many compute nodes the cloud lists for an entry's cluster (nil when it does

@@ -93,3 +93,18 @@ AI 助手一直只读：模型经提问者身份读平台 API（`call_api`），
    - `TestDeclaredActionEffectsAreNotBelowTheirRoutes`：按决策 2 逐条核对，`/v1` 批处理的写路由所对应的动作不能是 `read`。
    - `TestActionsBeyondTheirRoutesAreIrreversible`：上面的名单手写一份，把某行调回 `read` 就会失败。
    - `TestConsoleManifestActionsStayWithinTheTokensScope`：清单对每个动作的提供与按登记等级判定的结果一致，原先为这几个动作留的豁免删去。
+
+## 补充（2026-12-22）：部署启动配置里的密钥跟随编辑权
+
+背景：部署者会把密钥写进部署（环境变量里的 `HF_TOKEN`、参数里的 `--api-key`）。实例与部署详情、编辑草稿、另存为模板的导出都把它们原样返回，按决策 1 这些请求都算读，所以 `read` 令牌拿得到。
+
+决策：
+
+1. **能编辑部署的调用方读到原值，其他调用方读到遮盖后的值**：环境变量只给名字，值一律遮盖，不看名字或内容像不像密钥（部署者给变量起的名字不可靠，如 `MY_CRED`）；写在 `docker_args`、命令与脚本里的环境变量值同样遮盖，判断不了的脚本整段遮盖（`internal/server/deploy/env_hide.go`）；启动参数等其他内容按名字与格式识别密钥。命令日志、诊断信息收集仍只按名字识别。判定是动作 `deployments.update` 加令牌作用域达到 `PUT /deployments/{id}` 的等级，每个请求只判一次（`internal/server/api/launch_secrets.go`）。不用 `Claims.Offers`：`deployments.update` 登记为 `irreversible`（它还包含删除定时计划），按它判定，能提交编辑的 `recoverable` 令牌反而读不到要送回的草稿。
+2. **编辑草稿不遮盖，直接拒绝**：`GET /deployments/{id}/draft` 在 `credentialReads` 中登记为 `recoverable`，动作改为 `deployments.update`。因此补充（2026-12-09）里「登记的两条都是 `irreversible`」不再是全部：表里的等级由拿到内容能做什么决定，草稿与送回它的编辑同级。
+3. **导出模板时点名环境变量按编辑判定**：`POST /deployments/{id}/catalog-template` 仍是 `read`，`include_env` 非空时由处理器拒绝；不点名的导出对 `read` 令牌开放，参数里的密钥与环境变量的值遮盖，只保留与推理模板目录中相同、调用方本来就读得到的值；有遮盖时结果不可保存。
+4. **AI 助手与 MCP 按不能编辑处理**：它们读到的内容会发给模型，与用户的角色和令牌作用域无关；点名环境变量的导出回 `ASSISTANT_LAUNCH_SECRETS_REFUSED`。
+5. **下载诊断信息收集按编辑判定**：`GET /diagnostics/bundles/{id}/download` 在 `credentialReads` 中登记为 `recoverable`。收集里的部署与实例记录写入时就遮盖密钥，但之前留下的收集没有。
+6. **实例日志在节点上遮盖，不看调用方**：引擎启动时会打印自己的参数，所以 agent 在容器输出离开节点之前，把该实例启动配置里的密钥值写成 `<redacted>`；所有路径（实时查看、历史、入库、移除前的最后几行、失败原因引用的行）用同一份遮盖（`internal/agent/engine/log_mask.go`）。按值而不是按格式替换，普通日志和模型输出才不会被误改，每行也只需扫描一遍；只有引擎打印启动参数的那一行另按参数名遮盖。不在 server 读取时遮盖，因为那样原值仍会入库。不覆盖的情况列在 [API 参考](../reference/api.md#启动配置里的密钥)。
+
+验证：`TestNoGETHandsANarrowTokenACredential` 用环境变量（其中一个名字看不出是密钥）与 `--api-key` 的标记值询问每个 GET；`launch_secrets_test.go` 按路由核对 `read`、`recoverable`、`write` 令牌与登录会话的线上内容。

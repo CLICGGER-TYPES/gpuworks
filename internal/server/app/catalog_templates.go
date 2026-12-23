@@ -20,9 +20,9 @@ type catalogTemplates struct {
 	log      *slog.Logger
 }
 
-func (c catalogTemplates) Export(ctx context.Context, deploymentID uint, includeEnv []string) (dto.CatalogTemplateExport, error) {
+func (c catalogTemplates) Export(ctx context.Context, deploymentID uint, includeEnv []string, redactSecrets, readsTemplates bool) (dto.CatalogTemplateExport, error) {
 	service := deployment.New(deployment.Deps{Store: c.store})
-	exporter := templateexport.Exporter{Load: service.TemplateSource, Probe: c.probe, Packages: c.packages, Log: c.log}
+	exporter := templateexport.Exporter{Load: service.TemplateSource, Probe: c.probe, Packages: c.packages, Log: c.log, RedactSecrets: redactSecrets, ReadsTemplates: readsTemplates}
 	out, err := exporter.FromDeployment(ctx, deploymentID, includeEnv)
 	if err != nil {
 		return dto.CatalogTemplateExport{}, err

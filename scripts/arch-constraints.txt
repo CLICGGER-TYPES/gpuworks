@@ -67,10 +67,10 @@ proxy_store_type_files	0	max
 app_new_lines	33	max
 app_run_lines	94	max
 app_run_goroutines	0	max
-app_prod_lines	48388	max
+app_prod_lines	48387	max
 api_fanout	53	max
 api_opaque_response_fields	46	max
-api_deps_fields	64	max
+api_deps_fields	63	max
 api_deployment_store_calls	38	max
 api_goroutines	5	max
 api_handwritten_json_decoders	3	max
@@ -112,7 +112,7 @@ material_holds_outside_materials	0	max
 member_data_paths_without_handover_cell	17	max
 member_local_reads_outside_fanout	2	max
 cluster_membership_mutations_outside_change	0	max
-api_detached_contexts	2	max
+api_detached_contexts	1	max
 leader_workers_without_handover_cell	16	max
 leader_workers_on_member_store	0	max
 server_unbounded_detached_contexts	13	max
@@ -120,5 +120,5 @@ sleep_order_writes_outside_planning	0	max
 decision_event_writes_outside_tx	0	max
 delete_routes_pending	33	max
 delete_tables_pending	69	max
-read_routes_excluded_for_a_missing_fixture	74	max
+read_routes_excluded_for_a_missing_fixture	73	max
 cluster_refusal_writers	24	max

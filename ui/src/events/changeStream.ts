@@ -1,23 +1,7 @@
-import type { MemoryScope } from "../api/memoryScope";
+import { parseConnectedOrigin, type StreamOrigin } from "../api/memoryScope";
 import { lastSessionChange, subscribeSessionChanges } from "../session";
 import { LIVE_STREAM_NETWORK_RETRY_MS } from "../liveStream";
 import { CHANGE_STREAM_CONNECT_TIMEOUT_MS, CHANGE_STREAM_IDLE_MS, CHANGE_STREAM_KEEPALIVE_EVENT } from "./keepalive";
-
-function parseConnectedOrigin(data: string): MemoryScope | null | undefined {
-  try {
-    const parsed = JSON.parse(data) as { reason?: unknown; since?: unknown; since_reason?: unknown };
-    if (parsed.reason !== "connected") return undefined;
-    if (typeof parsed.since === "string" && parsed.since) {
-      return {
-        since: parsed.since,
-        since_reason: typeof parsed.since_reason === "string" ? parsed.since_reason : undefined,
-      };
-    }
-    return null;
-  } catch {
-    return undefined;
-  }
-}
 
 type ChangeStream = {
   addEventListener(topic: string, listener: EventListener): void;
@@ -39,7 +23,7 @@ export type ChangeStreamState = "open" | "down";
 function nativeStream(
   onError: (response?: Response) => void,
   onState: (state: ChangeStreamState) => void,
-  onOrigin: (origin: MemoryScope | null) => void,
+  onOrigin: (origin: StreamOrigin | null) => void,
 ): ChangeStream {
   const listeners = new Map<string, Set<EventListener>>();
   let source: EventSource | null = null;
@@ -157,7 +141,7 @@ function nativeStream(
 export function openChangeStream(
   onError: (response?: Response) => void,
   onState: (state: ChangeStreamState) => void = () => {},
-  onOrigin: (origin: MemoryScope | null) => void = () => {},
+  onOrigin: (origin: StreamOrigin | null) => void = () => {},
 ): ChangeStream {
   if (typeof SharedWorker === "undefined") return nativeStream(onError, onState, onOrigin);
 
@@ -206,7 +190,7 @@ export function openChangeStream(
           return;
         }
         if ("origin" in data) {
-          onOrigin((data.origin as MemoryScope | null) ?? null);
+          onOrigin((data.origin as StreamOrigin | null) ?? null);
           return;
         }
         const event = new MessageEvent<string>(data.topic, { data: data.data });
