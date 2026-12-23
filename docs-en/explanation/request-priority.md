@@ -18,10 +18,11 @@ It cannot be turned on in the following cases; the deployment form gives the rea
 | Reason | Details |
 |---|---|
 | The engine is not vLLM or SGLang | Other engines have no priority scheduling the platform can drive |
-| The engine build for the accelerator is unverified | Turned on for NVIDIA (vLLM, SGLang; measured), AMD (vLLM, SGLang) and Hygon (vLLM); the latter two run the same scheduler code as upstream, confirmed by source and not yet measured on a card. Ascend, PPU, Kunlunxin, Hygon SGLang and others stay off for now |
 | Unverified entrypoint or pipeline | No automatic injection for SGLang diffusion, `sglang serve` without an explicit LLM mode, vLLM omni/pipelines, custom or unknown image entrypoints, or a fully handwritten command; choose a supported LLM entrypoint or turn this switch off |
 | PD disaggregated deployment | Not supported yet |
 | Conflicting scheduling arguments | vLLM's `--scheduling-policy` is not `priority`; SGLang's `--schedule-policy` is not `fcfs` or `lof` (for example `lpm`), or `--schedule-low-priority-values-first` is set |
+
+Priority scheduling in vLLM and SGLang runs in the engine's CPU-side scheduler queue independent of accelerator kernels, so the platform enables it across all supported accelerators (NVIDIA, AMD, Ascend, T-Head PPU, Hygon, Kunlunxin, Moore Threads, Apple Silicon, and others).
 
 When the conflict comes from the inference template (some templates use `--schedule-policy lpm` for prefix-cache hits), the switch offers one click: it adds `--schedule-policy fcfs` to the custom arguments, overriding the template's value, and evaluation then judges again. Doing so loses the original policy's optimization. When the conflict comes from the user's own arguments, the user changes them.
 
@@ -99,7 +100,7 @@ flowchart TD
 
 The gateway first decides the request's class, names it in the response header `X-GPUWorks-Priority-Class`, and then:
 
-- when the target instance was actually launched with priority scheduling (judged from its launch command; an instance of a deployment that asks for it but landed on an accelerator that does not allow it does not count) and the request is not an auxiliary route such as `/v1/tokenize` or `/v1/detokenize`, writes the class value into the body's `priority` in the engine's direction: negated for vLLM (lower values run first), as is for SGLang;
+- when the target instance was actually launched with priority scheduling (judged from its launch command) and the request is not an auxiliary route such as `/v1/tokenize` or `/v1/detokenize`, writes the class value into the body's `priority` in the engine's direction: negated for vLLM (lower values run first), as is for SGLang;
 - otherwise (auxiliary endpoints such as tokenize included) sets a `priority` the body already has to `0`, and leaves a body without one untouched.
 
 The response header `X-GPUWorks-Priority-Scheduling` says which: `on` for the first, `off` for the second.
@@ -137,7 +138,7 @@ Afterwards, call `GET /v1/key` with the gateway's key to check (see [Key Informa
 
 <!-- translation-source-sha256: d7e74375c5cd59bb288240923a8a8f631dac536b5e4f4511c9f8d60b5ba72683 # Request Priority -->
 
-<!-- translation-source-sha256: 0cbe3098670221077975fb0d59dc1994dd3810d41b38fc6bd0e64f49c655b47b ## The Switch on a Deployment -->
+<!-- translation-source-sha256: ae31e2e90f016a3557a9fcb2648ed74d434bafee68dac6c4b77c0f1d802fc6e6 ## The Switch on a Deployment -->
 
 <!-- translation-source-sha256: cf7fa85f8454907413a41d6fdf37e67e3fde6bd976a4ed75eebba61f21df24c8 ## Priority Classes -->
 
@@ -145,7 +146,7 @@ Afterwards, call `GET /v1/key` with the gateway's key to check (see [Key Informa
 
 <!-- translation-source-sha256: c3e6ec30b3d17ad88cb0201462ebf5a15443cfeae174275ada4509afa8650ba4 ## Playground, Batches and Evaluations -->
 
-<!-- translation-source-sha256: f8f9224a90bca657a4dc11a976c7106782236a108272e4f16f25251c4ed9093f ## How the Gateway Writes the Priority -->
+<!-- translation-source-sha256: f099d4f25ef891cc0b30f0cf73a0f9b330e53fec51ae50c8299769ef7a3a7bad ## How the Gateway Writes the Priority -->
 
 <!-- translation-source-sha256: 01165cd92505eddcfc41e12f3f1b2759daed743432a39e7cb6e4dbd6fe26919c ## Observation -->
 

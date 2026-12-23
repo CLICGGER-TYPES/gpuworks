@@ -3,7 +3,6 @@ package deploy
 import (
 	"strings"
 
-	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
@@ -32,21 +31,6 @@ const (
 // with priority scheduling; any other fails an assertion at startup.
 var sglangPriorityPolicies = map[string]bool{"fcfs": true, "lof": true}
 
-// prioritySchedulingVerified says whether engine's build for vendor was
-// checked to run priority scheduling with the semantics above: NVIDIA on a
-// real card (vLLM 0.31, SGLang 0.5.21); AMD (same upstream schedulers) and
-// Hygon's vLLM build by their source only. An empty vendor is a draft
-// whose target is not chosen yet; the launch is checked again on its node.
-func prioritySchedulingVerified(engine, vendor string) bool {
-	switch vendor {
-	case "", accelerator.VendorNVIDIA, accelerator.VendorAMD:
-		return true
-	case accelerator.VendorHygon:
-		return engine == EngineVLLM
-	}
-	return false
-}
-
 // PriorityRefusal is why a launch cannot run with priority scheduling. Code
 // is a messages.ErrorPriorityScheduling* code; FixArgs, when set, are user
 // arguments that clear the refusal (they override the template's flag).
@@ -56,17 +40,17 @@ type PriorityRefusal struct {
 	FixArgs []string
 }
 
-// PrioritySchedulingRefusal answers whether a launch of engine on vendor
-// may turn on priority scheduling, judged on the arguments the engine will
-// actually receive: the template's, overridden by the user's. Nil means it
-// may.
-func PrioritySchedulingRefusal(engine, vendor string, pd bool, templateArgs, userArgs []string) *PriorityRefusal {
+// PrioritySchedulingRefusal answers whether a launch of engine may turn on
+// priority scheduling, judged on the arguments the engine will actually
+// receive: the template's, overridden by the user's. Nil means it may.
+//
+// Per-request priority scheduling lives in the upstream vLLM V1 and SGLang
+// SRT CPU-side schedulers shared across accelerator builds (NVIDIA, AMD,
+// Ascend, PPU, Hygon, Kunlunxin, Moore Threads, Apple Metal), so vendor is
+// accepted for caller compatibility and no longer restricts eligibility.
+func PrioritySchedulingRefusal(engine, _ string, pd bool, templateArgs, userArgs []string) *PriorityRefusal {
 	if engine != EngineVLLM && engine != EngineSGLang {
 		return &PriorityRefusal{Code: messages.ErrorPrioritySchedulingEngineUnsupported, Params: map[string]any{"engine": engine}}
-	}
-	vendor = accelerator.NormalizeVendor(vendor)
-	if !prioritySchedulingVerified(engine, vendor) {
-		return &PriorityRefusal{Code: messages.ErrorPrioritySchedulingTargetUnverified, Params: map[string]any{"vendor": accelerator.VendorBrand(vendor)}}
 	}
 	if pd {
 		return &PriorityRefusal{Code: messages.ErrorPrioritySchedulingPDUnsupported}
