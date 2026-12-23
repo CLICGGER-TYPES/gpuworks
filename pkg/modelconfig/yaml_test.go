@@ -34,8 +34,8 @@ func TestUnmarshalYAMLLeavesOutUnknownKeysAndListsThem(t *testing.T) {
 		t.Fatalf("known keys were lost: %+v", config)
 	}
 	want := []string{"future_width", "text_config.future_nested", "vision_config.future_patch"}
-	if !reflect.DeepEqual(config.UnknownKeys, want) {
-		t.Fatalf("unknown keys = %v, want %v", config.UnknownKeys, want)
+	if !reflect.DeepEqual(config.UnknownKeys(), want) {
+		t.Fatalf("unknown keys = %v, want %v", config.UnknownKeys(), want)
 	}
 	out, err := yaml.Marshal(config)
 	if err != nil || strings.Contains(string(out), "future") || strings.Contains(string(out), "unknown") {
@@ -52,7 +52,7 @@ func TestUnmarshalYAMLKeepsRefusingAWrongType(t *testing.T) {
 
 func TestUnmarshalYAMLOfAKnownDeclarationListsNothing(t *testing.T) {
 	config, err := decodeStrict(t, "model_config: {kv_cache: false, engram_head_dim: 256}\n")
-	if err != nil || config.UnknownKeys != nil || config.KVCache == nil || *config.KVCache {
+	if err != nil || config.UnknownKeys() != nil || config.KVCache == nil || *config.KVCache {
 		t.Fatalf("config = %+v err = %v", config, err)
 	}
 }

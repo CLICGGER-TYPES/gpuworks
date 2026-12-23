@@ -15,8 +15,8 @@ func TestBuiltinModelConfigsStateOnlyKeysThePlatformUses(t *testing.T) {
 			continue
 		}
 		declared++
-		if len(model.ModelConfig.UnknownKeys) > 0 {
-			t.Errorf("%s: model_config has unknown keys %v", model.ModelID, model.ModelConfig.UnknownKeys)
+		if unknown := model.ModelConfig.UnknownKeys(); len(unknown) > 0 {
+			t.Errorf("%s: model_config has unknown keys %v", model.ModelID, unknown)
 		}
 	}
 	if declared == 0 {

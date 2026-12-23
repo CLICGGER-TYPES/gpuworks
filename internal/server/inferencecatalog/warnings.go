@@ -19,8 +19,8 @@ import (
 func CatalogWarnings(catalog FlatCatalog) []*messages.ProductError {
 	var warnings []*messages.ProductError
 	for _, model := range catalog.Models {
-		if model.ModelConfig != nil && len(model.ModelConfig.UnknownKeys) > 0 {
-			keys := strings.Join(model.ModelConfig.UnknownKeys, ", ")
+		if unknown := model.ModelConfig.UnknownKeys(); len(unknown) > 0 {
+			keys := strings.Join(unknown, ", ")
 			warnings = append(warnings, messages.NewProductError(messages.WarningCatalogModelConfigKeysIgnored,
 				"model_config of "+model.ModelID+" states "+keys+", which this version does not use; the keys were ignored, and the memory estimate may be less exact.",
 				map[string]any{"model_id": model.ModelID, "keys": keys}))

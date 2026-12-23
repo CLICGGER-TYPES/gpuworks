@@ -16,7 +16,7 @@ var (
 // UnmarshalYAML reads a declaration that states more of config.json than this
 // build uses. The names belong to the model's author, not to the catalog, so
 // a declaration written for a newer build carries keys this one does not
-// know; they are left out and listed in UnknownKeys, also when the document
+// know; they are left out and listed by UnknownKeys, also when the document
 // around the declaration is decoded with KnownFields. A known key with a
 // value of the wrong type is still an error.
 func (c *Config) UnmarshalYAML(node *yaml.Node) error {
@@ -26,7 +26,7 @@ func (c *Config) UnmarshalYAML(node *yaml.Node) error {
 		return err
 	}
 	*c = Config(decoded)
-	c.UnknownKeys = unknownKeys(node, configKeys, "")
+	c.unknown = unknownKeys(node, configKeys, "")
 	for _, nested := range []struct {
 		key    string
 		config *Config
@@ -34,15 +34,25 @@ func (c *Config) UnmarshalYAML(node *yaml.Node) error {
 		if nested.config == nil {
 			continue
 		}
-		for _, key := range nested.config.UnknownKeys {
-			c.UnknownKeys = append(c.UnknownKeys, nested.key+"."+key)
+		for _, key := range nested.config.unknown {
+			c.unknown = append(c.unknown, nested.key+"."+key)
 		}
 	}
 	for _, key := range []string{"vision_config", "audio_config"} {
-		c.UnknownKeys = append(c.UnknownKeys, unknownKeys(mappingValue(node, key), towerKeys, key+".")...)
+		c.unknown = append(c.unknown, unknownKeys(mappingValue(node, key), towerKeys, key+".")...)
 	}
-	sort.Strings(c.UnknownKeys)
+	sort.Strings(c.unknown)
 	return nil
+}
+
+// UnknownKeys lists the keys of a YAML declaration this build has no use for,
+// nested ones as "vision_config.key". They record how the declaration was
+// read and are never written back or stored.
+func (c *Config) UnknownKeys() []string {
+	if c == nil {
+		return nil
+	}
+	return c.unknown
 }
 
 func yamlKeys(t reflect.Type) map[string]struct{} {

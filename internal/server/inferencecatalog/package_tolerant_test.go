@@ -286,7 +286,7 @@ func TestModelConfigKeysOfANewerBuildAreLeftOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strict.Catalog.Models[0].ModelConfig
-	if got.NumHiddenLayers != model.ModelConfig.NumHiddenLayers || !reflect.DeepEqual(got.UnknownKeys, []string{"future_width"}) {
+	if got.NumHiddenLayers != model.ModelConfig.NumHiddenLayers || !reflect.DeepEqual(got.UnknownKeys(), []string{"future_width"}) {
 		t.Fatalf("model_config = %+v", got)
 	}
 	warnings := CatalogWarnings(strict.Catalog)
