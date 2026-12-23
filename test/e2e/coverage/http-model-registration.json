@@ -41,6 +41,7 @@
     "ui/src/pages/models/RegisterModelModal.tsx",
     "ui/src/pages/ModelsPage.tsx",
     "internal/server/api/model_url_register.go",
+    "internal/server/deployment/model_register_directory.go",
     "internal/server/api/dto/deploy.go",
     "internal/server/modelmeta/httpdir.go"
   ],
