@@ -104,6 +104,29 @@ Verification: NVIDIA keeps the shape checked on real hardware with HAMi 2.11; th
 
 Consequences: no new persisted facts, and the messages between agent and server are unchanged; the agent runs one more exec in the hold container (through the node's containerd, the same as an exec into an instance container, needing no new RBAC). This item supersedes item 7's statement that Ascend's HAMi path was verified only with fixtures in the shape of HAMi's documentation: those fixtures matched the wrong registration annotation and card names.
 
+## Amendment (2026-12-24): `--ulimit` and `--security-opt` No Longer Make the Pod Privileged
+
+The driver used to express `--ulimit` and `--security-opt` as a privileged pod, because a pod has no ulimits and `memlock=-1` worked that way. The pod now gets only what the option asks for, and `--privileged=false` is read by its value:
+
+| docker option | In the pod |
+|---|---|
+| `--privileged` | `privileged: true`; not written when the value is `false` (`0`, `f` and the other spellings docker takes included) |
+| `--ulimit memlock=…`, unlimited or above 64 KiB | The capability `IPC_LOCK` |
+| `--security-opt seccomp=unconfined`, `seccomp=builtin` | `seccompProfile.type` `Unconfined`, `RuntimeDefault` |
+| `--security-opt no-new-privileges` | `allowPrivilegeEscalation: false` |
+| `--security-opt apparmor=unconfined`, `apparmor=<name>` | `appArmorProfile` with `Unconfined`, or `Localhost` and the name (written only where the node has the profile loaded); `docker-default` is not written, since a pod has the runtime's own profile by default |
+| `--security-opt label=user:`/`role:`/`type:`/`level:` | The field of the same name in `seLinuxOptions`; `label=disable` is `type: spc_t` |
+
+- **Why `IPC_LOCK` is enough.** The platform adds `--ulimit memlock=-1:-1` for `memlock_unlimited`, and `--device /dev/infiniband`, `--ulimit memlock=-1` and `--cap-add IPC_LOCK` for host RDMA. The kernel does not hold a process with `IPC_LOCK` to the locked-memory limit, whether it calls `mlock`, registers RDMA memory or uses io_uring. A privileged pod has the ulimits of the node's container runtime as well, so this capability is what worked there too. An image that runs as a non-root user gets it in neither form.
+- **RDMA instances stay privileged.** `/dev/infiniband` is not in the agent's device plugin; the cause is the device of decision 5, not the ulimit, and this amendment does not change it.
+- **What has no equivalent is not refused but left out, and named in the agent's log.** The driver's rule is to refuse, but every one of these options starts today, and refusing them would stop existing deployments. They are: other ulimits (`nofile`, `stack` and so on) run with the limits of the node's container runtime, as the privileged pod did; a finite `memlock` cannot be enforced as a number, so one above 64 KiB gets `IPC_LOCK` and one up to it the node's limit, and of several the last one counts, as in docker; a seccomp profile file is on the node where docker runs, while a pod can only name one in the kubelet's directory, so the container runs `Unconfined`; `systempaths=unconfined` needs a user namespace, which does not go with the host network; and a container that is privileged or has `SYS_ADMIN` or `ALL` cannot also state `allowPrivilegeEscalation: false`, so `no-new-privileges` has no effect there.
+- **A named AppArmor profile is written only where the node has it loaded.** Where AppArmor is off or the profile is not loaded, the kubelet or containerd refuses a pod that names it, while the privileged pod used to ignore the option and start. So the agent looks at the node before it starts the instance: it writes `Localhost` only when AppArmor is on, `apparmor_parser` is installed and the kernel's list of profiles has the name. Otherwise the option is left out, the instance starts with the pod's default confinement, and the log names the option.
+- **Older clusters.** `appArmorProfile` exists since Kubernetes 1.30 and an older API server drops it, so the annotation `container.apparmor.security.beta.kubernetes.io/engine` is written too; newer versions require the two to agree and accept both when they do.
+- **SELinux.** A privileged pod runs without SELinux separation. On a node that enforces SELinux for containers, an instance that is no longer privileged runs with the default container type like any other; one that needs no separation states `label=disable`.
+- **Devices.** An instance that is no longer privileged gets its own cards through the device plugin or the NVIDIA runtime like any other, and does not see the node's other devices. A deployment that used the shortcut to reach a device or capability it does not state has to state it with `--device` or `--cap-add`. When there is an `--ulimit` or `--security-opt` and the driver cannot read a `--device` value (a CDI device name, say) or the node's card devices cannot be listed, the pod stays privileged and the log says so, because such a deployment always started; without those two options it is refused as before.
+- Of these options the built-in templates use only `seccomp=unconfined` and `memlock_unlimited`, which both have an equivalent. The server's rules are unchanged (ADR 0129 decision 9).
+- These forms were checked against the Kubernetes documentation on security contexts, seccomp and AppArmor and against the API validation of 1.34, not on a real cluster.
+
 <!-- translation-source-sha256: 240b936fe8fc9715c8b58ec80e17cde3a30f1420577a68f81e058dfbd8563b9f # ADR 0052: Kubernetes Is Both a Node Source and a Runtime; Cards Are Borrowed from the kubelet on Demand -->
 
 <!-- translation-source-sha256: 9701eb3abc48efdff292e8cf2d64e2f177c0895a2e84c9e81a2307b41ce73d49 ## Background -->
@@ -120,4 +143,6 @@ Consequences: no new persisted facts, and the messages between agent and server 
 
 <!-- translation-source-sha256: 4b741b5caaf0424453288c2160d51e85e772ec8ca1750eec5e50a8bb32dd6470 ## Amendment (2026-11-14): Live Settings, AMD and PPU dGPU, NVIDIA CDI Soft Isolation, Events for Refused Enrollment -->
 
-<!-- translation-source-sha256: b2ffc77a57cc42ed56f31d7cf0b3c94300a105f50f37fba853e697638046a841 ## Amendment (2026-12-07): Borrowing Through HAMi per Vendor, and Checking the Container's Device Nodes after a Borrow -->
+<!-- translation-source-sha256: 3790c00dcf48a4083225fd5db73d48c932866d8a5c1e8daab6899b5404512bb9 ## Amendment (2026-12-07): Borrowing Through HAMi per Vendor, and Checking the Container's Device Nodes after a Borrow -->
+
+<!-- translation-source-sha256: e1660032cba89ebb3c495233ef080cf701cc59ec990d133b751edb187df18163 ## Amendment (2026-12-24): `--ulimit` and `--security-opt` No Longer Make the Pod Privileged -->

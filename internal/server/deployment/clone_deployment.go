@@ -91,7 +91,7 @@ func (c *Cloning) Create(name string) (*store.Deployment, error) {
 	}
 	// A clone is a new deployment: host access the original states is
 	// judged by the security setting, not kept (ADR 0129 decision 6).
-	if err := c.s.CheckClonedHostAccess(c.original); err != nil {
+	if err := c.s.CheckClonedHostAccess(c.caller.Tenant, c.original); err != nil {
 		return nil, err
 	}
 	reqs, err := c.s.d.Store.DeploymentRequirements(c.original.ID)

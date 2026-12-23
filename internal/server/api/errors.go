@@ -325,6 +325,7 @@ const (
 	ErrorBenchmarkChatRequired             = messages.ErrorBenchmarkChatRequired
 	ErrorBenchmarkLeaderNotRunning         = messages.ErrorBenchmarkLeaderNotRunning
 	ErrorBenchmarkInstanceOrigin           = messages.ErrorBenchmarkInstanceOrigin
+	ErrorBenchmarkNodeOriginNotAllowed     = messages.ErrorBenchmarkNodeOriginNotAllowed
 	ErrorBenchmarkPriorityClassGateway     = messages.ErrorBenchmarkPriorityClassGateway
 	ErrorBenchmarkExternalURLRequired      = "BENCHMARK_EXTERNAL_URL_REQUIRED"
 	ErrorBenchmarkServerActive             = "BENCHMARK_SERVER_ACTIVE"
@@ -407,6 +408,7 @@ const (
 	ErrorDockerArgUseMountField      = "DOCKER_ARG_USE_MOUNT_FIELD"
 	ErrorDockerArgUseEntrypointField = "DOCKER_ARG_USE_ENTRYPOINT_FIELD"
 	ErrorDockerArgUseResourceField   = "DOCKER_ARG_USE_RESOURCE_FIELD"
+	ErrorDockerArgNotAnOption        = "DOCKER_ARG_NOT_AN_OPTION"
 	ErrorShmSizeWithHostIPC          = "SHM_SIZE_WITH_HOST_IPC"
 	// The data-parallel codes are produced by each engine's topology
 	// validation in deploy and spelled out here for the same inventory reason;

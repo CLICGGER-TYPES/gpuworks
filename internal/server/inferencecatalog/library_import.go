@@ -137,7 +137,7 @@ func (l *Library) readDocument(raw []byte) (catalog FlatCatalog, files fs.FS, er
 		if err != nil {
 			return FlatCatalog{}, nil, err
 		}
-		return archive.Package.Catalog, archive.FS, nil
+		return archive.Package.Catalog, archive.FS, ValidateWrittenDockerArgs(archive.Package.Catalog)
 	}
 	if HasMarketEnvelope(raw) {
 		return FlatCatalog{}, nil, ErrMarketEnvelope
@@ -146,8 +146,10 @@ func (l *Library) readDocument(raw []byte) (catalog FlatCatalog, files fs.FS, er
 	if err != nil {
 		return FlatCatalog{}, nil, err
 	}
-	err = l.ValidateDocument(&catalog)
-	return catalog, nil, err
+	if err := l.ValidateDocument(&catalog); err != nil {
+		return catalog, nil, err
+	}
+	return catalog, nil, ValidateWrittenDockerArgs(catalog)
 }
 
 // fillWeightBytes asks for the weight size of every spec that states none, of

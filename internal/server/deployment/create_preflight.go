@@ -224,7 +224,7 @@ func (s *Service) keepMissingTransportEnv(dep *store.Deployment, nodeUUIDs []str
 	}
 	var storedEnv map[string]string
 	if strings.TrimSpace(dep.ContainerOverrides) != "" {
-		if overrides, err := deploy.DecodeContainerOverrides([]byte(dep.ContainerOverrides)); err == nil {
+		if overrides, err := deploy.DecodeStoredContainerOverrides(dep.ContainerOverrides); err == nil {
 			storedEnv = overrides.Env
 		}
 	}

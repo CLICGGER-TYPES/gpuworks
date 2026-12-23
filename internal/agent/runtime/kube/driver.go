@@ -386,26 +386,37 @@ func startFailure(p kubeapi.Pod) string {
 // Run implements runtime.Driver: borrow the cards, create the pod and wait
 // until its container runs (or exited, which the engine then reports).
 func (d *Driver) Run(ctx context.Context, spec runtime.WorkloadSpec) (string, error) {
-	devices, err := workloadDevices(spec)
+	tr, err := workloadTranslation(spec)
 	if err != nil {
 		return "", err
 	}
+	devices := tr.podDevices()
 	cards, err := d.cards.acquire(ctx, spec.Name, spec.GPUIndexes)
 	if err != nil {
 		return "", err
 	}
 	opts := podOptions{Namespace: d.o.Namespace, NodeName: d.o.NodeName, RuntimeClass: d.runtimeClass.get(), PriorityClass: d.o.PriorityClass, Owner: d.cards.owner, Cards: cards,
-		Group: func(name string) (int64, error) { return groupID(firstNonEmpty(d.o.HostRoot, "/"), name) }}
+		Group:          func(name string) (int64, error) { return groupID(firstNonEmpty(d.o.HostRoot, "/"), name) },
+		AppArmorLoaded: func(profile string) bool { return appArmorLoaded(firstNonEmpty(d.o.HostRoot, "/"), profile) }}
 	opts.NVIDIAVisible = d.nvidiaVisible(ctx)
 	if len(devices) > 0 {
 		plan, err := d.devicePlan(ctx)
 		if err == nil {
 			opts.DeviceRequests, opts.UncoveredDevices, err = plan.requests(devices, spec.GPUIndexes)
 		}
+		if err != nil && tr.Limited {
+			// Such a pod always started, privileged and without a device plan.
+			d.o.Log.Warn("the workload's devices cannot be planned; its pod runs privileged", "instance", spec.Name, "err", err)
+			opts.UncoveredDevices, err = true, nil
+		}
 		if err != nil {
 			d.cards.release(spec.Name)
 			return "", fmt.Errorf("hand the devices of %s to its pod: %w", spec.Name, err)
 		}
+	}
+	if tr.settle(opts); len(tr.Unstated) > 0 {
+		d.o.Log.Warn("a pod on this node cannot state these docker options; the instance runs with the node's limits and the pod's default confinement instead",
+			"instance", spec.Name, "options", tr.Unstated)
 	}
 	undo := func() { d.cards.release(spec.Name) }
 	pod, err := instancePod(spec, opts)

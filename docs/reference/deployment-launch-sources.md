@@ -243,7 +243,7 @@ sleep、LoRA、投机解码、KV 卸载等特性只在对应字典字段被声�
 | `docker_args` | 按顺序追加到 `docker run`，排在模板档位自己的 `docker_args` 之后；最终的参数里还有平台追加的 RDMA 选项，以及模板档位 `memlock_unlimited` 带来的 `--ulimit memlock=-1:-1`，见「docker run 参数的三层顺序」 | 见下表 |
 | `entrypoint_display`、`cmd_display`、`command_mode`、`command_includes_preparation` | 见命令模式 | — |
 
-额外挂载写在 `container_overrides.extra_mounts`。若 NFS 已挂载到计算节点，用 `host_path` 填节点上的绝对路径，用 `container_path` 填容器内的路径。
+额外挂载写在 `container_overrides.extra_mounts`。若 NFS 已挂载到计算节点，用 `host_path` 填节点上的绝对路径，用 `container_path` 填容器内的路径。`host_path` 与 `volume` 只有默认租户的部署能写，见[取得宿主访问的项](#取得宿主访问的项)。
 预检、创建和编辑会以 `REQUEST_FIELD_MISPLACED` 拒绝 `container_overrides.mounts` 或挂载行的 `storage`，`params.field` 和 `params.use` 分别指明原字段和正确位置。编辑旧部署时，草稿会去掉这些无效字段，保留实际生效的挂载配置。
 
 ### `/dev/shm` 大小
@@ -291,7 +291,7 @@ flowchart LR
 
 - 最终参数里 `memlock` 至多一条，由 `deploy/memlock.go` 的 `launchDockerArgs` 统一决定。
 - 这一项在 `ResolveLaunch` 里生成，所以部署页的「运行规格」预览（评估接口的 `docker_args`）和实例详情的运行时信息显示的就是容器真正会带的参数。
-- 取消上限需要容器有权限：docker 在默认配置下允许 `--ulimit memlock=-1`；udocker 只解析 `--device`，不应用 ulimit。
+- 取消上限需要容器有权限：docker 在默认配置下允许 `--ulimit memlock=-1`；udocker 只解析 `--device`，不应用 ulimit；Kubernetes 的 Pod 没有 ulimit，这一项变成能力 `IPC_LOCK`，其他 `--ulimit` 用节点容器运行时的上限（[ADR 0052](../adr/0052-kubernetes-nodes.md) 2026-12-24 的修订）。
 - 档位的值随部署的档位快照保存，之后改模板不影响已有部署。
 
 ### 容器 CPU 与内存上限
@@ -340,10 +340,15 @@ flowchart LR
 | `-v`、`--volume`、`--mount` | `DOCKER_ARG_USE_MOUNT_FIELD` | 挂载行 |
 | `--entrypoint` | `DOCKER_ARG_USE_ENTRYPOINT_FIELD` | entrypoint 覆盖 |
 | `--cpus`、`--cpu-quota`、`--cpu-period`、`-m`/`--memory`、`--memory-swap`、`--memory-reservation` | `DOCKER_ARG_USE_RESOURCE_FIELD` | CPU 与内存上限字段（绑核 `--cpuset-cpus` 不受限） |
+| 既不是选项、也不是选项的值的参数，如多出来的一个词或 `--` | `DOCKER_ARG_NOT_AN_OPTION` | 去掉；是某个选项的值时，用 `=` 写在该选项后面 |
 | `--ipc=host` 且同一层自己的 `shm_bytes` 非零 | `SHM_SIZE_WITH_HOST_IPC` | 清空该层 `shm_bytes`，或去掉 `--ipc=host` |
 
+判断的是启动时实际执行的参数：以选项开头的一行在第一个空格处拆成两个参数，所以 `--init --network=host` 里的 `--network` 同样拒绝；拆出来的后一半确定是选项的值时不算（`--ulimit memlock=-1:-1`），但 `--gpus`、`--runtime`、`--device` 写成值也算，因为 agent 按文本找它们。错误里的 `arg` 是原文那一行。已有部署存着这类项的，编辑时要去掉，否则拒绝，克隆也拒绝；写在行中、以前没有被发现的，重启、唤醒、扩缩照旧执行。行中的 `--ipc=host` 与 `shm_bytes` 同时存着的同样处理，启动时不写共享内存大小。
+
+既不是选项、也不是选项的值的参数，docker 不会读成选项，所以拒绝（`arg` 是原文那一行，`argument` 是那个参数）。平台认识的选项按 docker 的读法：`--init x` 里的 `x` 拒绝，`--label x` 里的 `x` 是值。平台不认识的选项可能取值，所以紧跟着的一个词按值接受，再后面的词拒绝；紧跟着的 `--` 仍然拒绝。已有部署存着这类参数的照旧启动，编辑时要去掉，克隆拒绝。
+
 评估接口一次给出全部不合规的项，挂在部署表单的 docker 参数或共享内存控件旁；创建接口返回 400。udocker 运行时只解析其中的 `--device`。
-模板档位的 `docker_args` 不合规会在导入时被拒绝，不会留到部署阶段才发现。
+模板档位的 `docker_args` 不合规会在导入时被拒绝，不会留到部署阶段才发现。以前导入、不合规的项写在行中的模板仍然可以读取，集群成员之间照常复制。
 
 ### 取得宿主访问的项
 
@@ -353,6 +358,7 @@ flowchart LR
 | 项 | 什么时候算 |
 |---|---|
 | `--privileged` | 除了 `--privileged=false` |
+| `--use-api-socket`（docker 把节点的 API socket 和镜像仓库凭据挂进容器） | 除了 `--use-api-socket=false` |
 | `--pid` | 任何值 |
 | `--ipc` | `host`、`container:<名字>` |
 | `--uts`、`--userns`、`--cgroupns` | `host` |
@@ -366,12 +372,24 @@ flowchart LR
 | `--annotation`，以及 `--label`/`-l`（nerdctl 把 label 作为注解交给运行时） | 键名请求 CDI 设备：第一个 `/` 之前的前缀以 `cdi.k8s.io` 结尾，如 `cdi.k8s.io/<名字>`、`nvidia.cdi.k8s.io/<名字>`，不分大小写 |
 | 挂载行的 `host_path` | 按字面清理后等于、在里面或者是这些目录的上级：`/etc`、`/root`、`/boot`、`/proc`、`/sys`、`/dev`、`/run`、`/var/run`、`/var/lib`、`/usr`、`/bin`、`/sbin`、`/lib`、`/lib32`、`/lib64`、`/libx32`、`/opt/gpuworks`（`/opt/gpuworks/models` 及其下面不算） |
 
+- 与上一节一样按启动时实际执行的参数判断：`--init --privileged` 写在一行里也算，`arg` 是原文那一行。
 - 拒绝时评估把 `DOCKER_ARG_HOST_ACCESS_REFUSED`（`arg`、`option`）报在 docker 参数控件旁、`MOUNT_HOST_PATH_HOST_ACCESS_REFUSED`（`host_path`、`protected`）报在挂载行旁，一次列出全部；创建、编辑、克隆返回 400，码与参数相同。
 - 接受时的警告是 `DOCKER_ARG_HOST_ACCESS` 与 `MOUNT_HOST_PATH_HOST_ACCESS`。
 - 模板档位自己的 `docker_args` 写了这些项不拒绝，只警告：模板只有平台管理员能写。平台自己加的参数（RDMA、memlock）不算。
 - 已经带着这些项的部署照常运行，重启、唤醒等不再判断；编辑可以保留部署已有的项（换一种写法也算同一项），新加的按开关判断；克隆按新部署判断。
 - 挂载只按路径字面判断，节点上的符号链接不解析。
 - 其他注解不拒绝，部署层和模板层都给警告 `DOCKER_ARG_ANNOTATION`（`arg`）。请求 CDI 设备的注解按上表处理：节点的运行时读这类注解时（nvidia 运行时、containerd 的 CRI），一行 `cdi.k8s.io/<名字>=nvidia.com/gpu=all` 就能让容器拿到整机的 GPU，见 ADR 0129 决策 2。
+
+**默认租户之外的部署**：开关不放行，编辑也不沿用（[ADR 0129](../adr/0129-container-host-access-refused-by-default.md) 决策 9）。除了上表的每一项，还拒绝任何 `host_path`、任何命名卷，值里写了节点路径的其他 docker 参数（路径在容器里的 `--workdir`、`--tmpfs`、`--health-cmd` 不算），以及不在已知安全清单里的 docker 选项（`--ulimit`、`--security-opt`、`--link` 与不认识的选项都在此列；`--log-opt` 只接受清单里的键），还有既不是选项、也不是选项的值的参数。
+
+| 项 | 码 | 参数 |
+|---|---|---|
+| docker 参数 | `DOCKER_ARG_HOST_ACCESS_TENANT_REFUSED` | `arg`、`option` |
+| 挂载行的 `host_path` | `MOUNT_HOST_PATH_TENANT_REFUSED` | `host_path` |
+| 挂载行的 `volume` | `MOUNT_VOLUME_TENANT_REFUSED` | `volume` |
+| 下一节的设备开关 | `ENV_HOST_ACCESS_TENANT_REFUSED` | `key` |
+
+按 `model_id` 挂载已注册的模型、模板档位自己的参数照常可用。
 
 ### 厂商运行时读取的环境变量
 

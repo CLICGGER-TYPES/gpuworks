@@ -79,21 +79,21 @@ func RuntimeEnvWarnings(env map[string]string) []messages.Warning {
 // (DockerArgHostAccess) and named there instead.
 func DockerArgAnnotationWarnings(args []string) []messages.Warning {
 	var warnings []messages.Warning
-	for index, arg := range args {
-		token := strings.TrimSpace(arg)
-		if dockerOptionName(token) != "--annotation" {
+	launched := launchedDockerArgs(args)
+	for index, arg := range launched {
+		if dockerOptionName(arg.option()) != "--annotation" {
 			continue
 		}
-		value, inline := writtenOptionValue(token)
-		if !inline && index+1 < len(args) {
-			value = strings.TrimSpace(args[index+1])
+		written := strings.TrimSpace(args[arg.row])
+		value, next := launchedOptionValue(launched, index)
+		if next && launched[index+1].row != arg.row {
 			// The annotation is named with its value, wherever it is written.
-			token += " " + value
+			written += " " + value
 		}
 		if key, _, _ := strings.Cut(value, "="); CDIAnnotationKey(key) {
 			continue
 		}
-		warnings = append(warnings, messages.NewWarning(messages.WarningDockerArgAnnotation, map[string]any{"arg": token}))
+		warnings = append(warnings, messages.NewWarning(messages.WarningDockerArgAnnotation, map[string]any{"arg": written}))
 	}
 	return warnings
 }

@@ -417,11 +417,12 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	}
 	overrides, err := deployment.RequestContainerOverrides(req.ContainerOverrides)
 	if err != nil {
-		return bad(err)
+		return bad(deployment.DockerArgErrorFor(dep.TenantID, err))
 	}
 	// An edit may keep the host access the deployment states; what it adds
-	// is judged by the security setting (ADR 0129 decision 6).
-	if err := a.deployments().CheckContainerHostAccess(overrides, dep); err != nil {
+	// is judged by the security setting (ADR 0129 decision 6). Outside the
+	// default tenant nothing is kept (decision 9).
+	if err := a.deployments().CheckContainerHostAccess(dep.TenantID, overrides, dep); err != nil {
 		return nil, nil, useCaseStatus(err), err
 	}
 	command, err := deploy.ResolveEffectiveCommand(overrides, snapshot.Entrypoint)

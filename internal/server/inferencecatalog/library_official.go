@@ -105,8 +105,13 @@ type OnlineSpec struct {
 // ImportOnline adds the chosen spec to the user's own and answers the row ID
 // of its template. A user spec of that name is KindConflict, unless overwrite
 // is set or it came from the same publication, and so is a model ID that
-// somebody's private copy has; anything else that stops it is KindInternal.
+// somebody's private copy has; docker args no import may state
+// (ValidateWrittenDockerArgs) are KindInvalid, since a publication is read as
+// a stored package is; anything else that stops it is KindInternal.
 func (l *Library) ImportOnline(spec OnlineSpec, overwrite bool) (templateID uint, err error) {
+	if err := validateWrittenRows(spec.Rows); err != nil {
+		return 0, err
+	}
 	err = l.Update(func(change *Change) error {
 		if err := change.Put(spec.Files); err != nil {
 			return err

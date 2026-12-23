@@ -11,7 +11,7 @@ import (
 // the caller's fallback field: every refusal deploy.DockerArgErrors produces
 // is one the form shows there.
 func TestEveryDockerArgRefusalLandsOnTheDockerArgsField(t *testing.T) {
-	for _, arg := range []string{"--name=x", "--shm-size=8g", "-e A=1", "-v /a:/b", "--entrypoint=/bin/sh", "--memory 64g", "--cpus=2"} {
+	for _, arg := range []string{"--name=x", "--shm-size=8g", "-e A=1", "-v /a:/b", "--entrypoint=/bin/sh", "--memory 64g", "--cpus=2", "tool", "--"} {
 		errs := deploy.DockerArgErrors([]string{arg}, 0)
 		if len(errs) != 1 {
 			t.Fatalf("%q: %d errors, want one", arg, len(errs))

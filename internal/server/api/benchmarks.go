@@ -29,10 +29,13 @@ import (
 type benchmarkMetaDTO struct {
 	benchmeta.Meta
 	QueueMaxWaitS int64 `json:"queue_max_wait_s"`
+	// ServerOriginOnly: this caller's evaluations run from the server only
+	// (benchmarkOrigin), so a form offers no node.
+	ServerOriginOnly bool `json:"server_origin_only,omitempty"`
 }
 
-func (a *apiHandlers) getBenchmarkMeta(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, benchmarkMetaDTO{Meta: benchmeta.Dictionary(), QueueMaxWaitS: a.d.Store.BenchmarkQueuePolicy().MaxWaitSeconds})
+func (a *apiHandlers) getBenchmarkMeta(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, benchmarkMetaDTO{Meta: benchmeta.Dictionary(), QueueMaxWaitS: a.d.Store.BenchmarkQueuePolicy().MaxWaitSeconds, ServerOriginOnly: benchmarkServerOriginOnly(r)})
 }
 
 func (a *apiHandlers) getBenchmark(w http.ResponseWriter, r *http.Request) {
@@ -129,6 +132,11 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBodyAs(w, r, &req, jsonBody{Limit: benchmarkCreateBodyLimit}) {
 		return
 	}
+	loadOrigin, ok := benchmarkOrigin(w, r, req.LoadOrigin, req.InstanceUUID)
+	if !ok {
+		return
+	}
+	req.LoadOrigin = loadOrigin
 	if !validateName(w, req.Name) {
 		return
 	}
@@ -356,7 +364,7 @@ func (a *apiHandlers) probeExternalBenchmark(ctx context.Context, origin, baseUR
 }
 
 func (a *apiHandlers) probeBenchmark(w http.ResponseWriter, r *http.Request) {
-	if a.d.CallNode == nil {
+	if a.d.CallNode == nil && !benchmarkServerOriginOnly(r) {
 		writeUnavailable(w, ErrorBenchmarkAgentRPCUnavailable, "agent RPC unavailable", nil)
 		return
 	}
@@ -366,6 +374,13 @@ func (a *apiHandlers) probeBenchmark(w http.ResponseWriter, r *http.Request) {
 		APIKey   string `json:"api_key"`
 	}
 	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	if _, ok := benchmarkOrigin(w, r, req.NodeUUID, ""); !ok {
+		return
+	}
+	if benchmarkServerOriginOnly(r) {
+		a.probeBenchmarkFromServer(w, r, req.URL, req.APIKey)
 		return
 	}
 	normalizedURL, _ := loadgen.NormalizeBaseURL(req.URL)
@@ -386,6 +401,11 @@ func (a *apiHandlers) listBenchmarkModels(w http.ResponseWriter, r *http.Request
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
+	origin, ok := benchmarkOrigin(w, r, req.NodeUUID, "")
+	if !ok {
+		return
+	}
+	req.NodeUUID = origin
 	if strings.TrimSpace(req.URL) == "" {
 		writeProductError(w, 400, ErrorBenchmarkURLRequired, "url required", nil)
 		return

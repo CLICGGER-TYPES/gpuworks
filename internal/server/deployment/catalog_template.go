@@ -95,7 +95,7 @@ func (s *Service) TemplateSource(id uint, includeEnv []string) (templateexport.S
 }
 
 func templateLaunchInput(dep *store.Deployment, image string, includeEnv []string) (templateexport.Input, []string, error) {
-	overrides, err := deploy.DecodeContainerOverrides([]byte(dep.ContainerOverrides))
+	overrides, err := deploy.DecodeStoredContainerOverrides(dep.ContainerOverrides)
 	if err != nil {
 		return templateexport.Input{}, nil, fmt.Errorf("deployment %d container overrides: %w", dep.ID, err)
 	}

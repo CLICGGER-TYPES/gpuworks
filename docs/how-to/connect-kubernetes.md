@@ -222,6 +222,10 @@ device plugin 交给实例：每张卡一个扩展资源 `gpuworks.ai/accelerato
 本身的设备注入，与普通节点上的 docker / nerdctl 实例一致。需要插件之外设备的实例（例如 InfiniBand 的
 `/dev/infiniband`）以 privileged 运行。
 
+`--ulimit` 与 `--security-opt` 不会让实例变成 privileged：不限锁定内存（`memlock_unlimited`、`--ulimit memlock=-1`）变成能力 `IPC_LOCK`，`--security-opt` 变成
+Pod 的 seccomp、AppArmor、SELinux 与 `allowPrivilegeEscalation` 设置。Pod 表达不了的（如 `--ulimit nofile=…`）不影响启动，用节点容器运行时的上限，agent 在日志里写明是哪一项；对照表见
+[ADR 0052](../adr/0052-kubernetes-nodes.md) 2026-12-24 的修订。
+
 借卡用的资源按厂商不同：NVIDIA `nvidia.com/gpu`、昇腾 `huawei.com/Ascend910` 等、海光 `hygon.com/dcu`、PPU `alibabacloud.com/ppu`、AMD `amd.com/gpu`、昆仑芯 `kunlunxin.com/xpu`（百度智能云 CCE 上是 `baidu.com/xpu`）。AMD 的 device plugin 用卡的 PCI 地址（如 `0000:43:00.0`）给设备命名，gpuworks 按卡的 PCI 地址（不区分大小写，忽略 `0000:` 域前缀）把它对到卡上；昆仑芯的设备 ID 与卡的对应只在名字里带有卡的 UUID 或以卡号结尾时成立（目前只用测试夹具验证，没有在带 device plugin 的真机上验证）。某张卡的设备注入校验失败（设备节点不在、卡不健康）时，agent 在日志里记下原因并不提供这张卡，节点上其余的卡照常可用。
 
 agent 用节点自己的 DNS（`dnsPolicy: Default`），与直接装在主机上的 agent 一样，不依赖集群 DNS；server 地址因此要是

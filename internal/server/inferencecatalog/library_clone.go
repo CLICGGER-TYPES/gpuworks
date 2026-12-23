@@ -24,11 +24,12 @@ type CloneRequest struct {
 // Clone copies a template, with its documentation and assets, as a user's own
 // and answers the copy as it is stored. It is KindNotFound when the source
 // does not read, refuses a choice as SelectPortableSpecs does, and is
-// KindInvalid for a model ID no template can have and for a failed write,
-// KindConflict when the copy's specs exist or the source must be copied from
-// its market release, KindNotFound when the model ID is somebody else's, and
-// KindInternal otherwise. A KindInternal can also be the copy, already
-// written, not reading back.
+// KindInvalid for docker args no import may state (ValidateWrittenDockerArgs),
+// for a model ID no template can have and for a failed write, KindConflict when
+// the copy's specs exist or the source must be copied from its market release,
+// KindNotFound when the model ID is somebody else's, and KindInternal
+// otherwise. A KindInternal can also be the copy, already written, not reading
+// back.
 func (l *Library) Clone(ctx context.Context, req CloneRequest) (*store.InferenceModel, error) {
 	var created *store.InferenceModel
 	var lookupErr error
@@ -38,6 +39,9 @@ func (l *Library) Clone(ctx context.Context, req CloneRequest) (*store.Inference
 			return notFound(err)
 		}
 		if err := SelectPortableSpecs(source, req.SpecSource, req.SpecName); err != nil {
+			return err
+		}
+		if err := validateWrittenRows([]store.InferenceModel{*source}); err != nil {
 			return err
 		}
 		modelID := strings.ToLower(strings.TrimSpace(req.ModelID))
