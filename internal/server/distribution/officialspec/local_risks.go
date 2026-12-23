@@ -127,6 +127,17 @@ func DeploymentRisks(sp ic.InferenceSpec) []Exposure {
 	return out
 }
 
+// HostMountRisk is the risk of a host directory or named volume that a
+// deployment mounts itself: what is in it can replace the engine's code, and a
+// writable one reaches the node. A template cannot state one.
+func HostMountRisk(source, target string, readOnly bool) Exposure {
+	value := source + " -> " + target
+	if readOnly {
+		value += " (read-only)"
+	}
+	return newExposure("high", "host_mount", "container_overrides.extra_mounts", value)
+}
+
 func untrustedWeights(source ic.WeightSource) bool {
 	return !trustedWeightOrg.MatchString(strings.TrimSpace(source.RepoID))
 }

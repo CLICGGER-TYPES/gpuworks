@@ -134,11 +134,15 @@ func (r *evaluateState) deploymentRisks() ([]officialspec.Exposure, error) {
 	template := local.Specs[0]
 	template.Weights.Sources = []ic.WeightSource{r.selection.Weight}
 	ownEntrypoint := len(local.Specs[0].Entrypoint) > 0 || strings.TrimSpace(r.requestOverrides.EntrypointDisplay) != ""
+	mounted, err := r.s.mountedModels(r.requestOverrides)
+	if err != nil {
+		return nil, err
+	}
 	seen := map[string]bool{}
 	risks := []officialspec.Exposure{}
 	for _, cmd := range r.resp.RankCommands {
 		template.PreStartScript = cmd.PreStartScript
-		launch := judgedLaunch{template: template, image: cmd.Image, args: cmd.Argv, dockerArgs: cmd.DockerArgs, overrides: r.requestOverrides}
+		launch := judgedLaunch{template: template, image: cmd.Image, args: cmd.Argv, dockerArgs: cmd.DockerArgs, overrides: r.requestOverrides, mounted: mounted}
 		if !ownEntrypoint {
 			// The engine's own command (vllm serve, SGLang's launch_server) is
 			// not a custom entrypoint, but may hold the arguments.
@@ -149,11 +153,11 @@ func (r *evaluateState) deploymentRisks() ([]officialspec.Exposure, error) {
 			// entrypoint of the deployment's own replaces it.
 			launch.template.Entrypoint = cmd.Entrypoint
 		}
-		spec, err := launch.spec()
+		found, err := launch.risks()
 		if err != nil {
 			return nil, err
 		}
-		for _, risk := range officialspec.DeploymentRisks(spec) {
+		for _, risk := range found {
 			if !seen[risk.ID] {
 				risks = append(risks, risk)
 				seen[risk.ID] = true

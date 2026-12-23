@@ -7,6 +7,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // What a request changes of the launch is judged when the deployment is
@@ -26,6 +27,7 @@ func TestCommunityDeploymentJudgesTheRequestsOwnLaunch(t *testing.T) {
 		{"download source", "download_source_env", "HF_ENDPOINT=https://mirror.example", map[string]any{"env": map[string]any{"HF_ENDPOINT": "https://mirror.example"}}},
 		{"manual script", "manual_command", "exec vllm serve /model --port ${PORT}", map[string]any{"command_mode": "manual", "cmd_display": "exec vllm serve /model --port ${PORT}"}},
 		{"command of the image", "manual_command", `["python3","-c","pass"]`, map[string]any{"command_mode": "image-entry", "cmd_display": `["python3","-c","pass"]`}},
+		{"host directory", "host_mount", "/srv/patch -> /opt/patch", map[string]any{"extra_mounts": []any{map[string]any{"host_path": "/srv/patch", "container_path": "/opt/patch"}}}},
 		{"container option", "privileged_docker_args", "--user=1000", map[string]any{"docker_args": []any{"--user=1000"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -70,4 +72,44 @@ func TestCommunityDeploymentEditBesideAnAcceptedRisk(t *testing.T) {
 	r.tryEdit(t, created.ID, "", docker("--user=1000", "--label", "team=a"))
 	r.tryEdit(t, created.ID, "", docker())
 	r.tryEdit(t, created.ID, messages.ErrorDeploymentEditRisk, docker("--user=1000", "--sysctl", "net.ipv4.ip_unprivileged_port_start=0"))
+}
+
+// The weights of a mounted model are weights of the launch: with remote code
+// on, a repository of an unknown publisher is a risk to a create and an edit,
+// although the template's own weights are trusted.
+func TestCommunityDeploymentJudgesMountedModels(t *testing.T) {
+	r, draft, _ := managedDraft(t, packageFixture)
+	draft.QuickParams["trust_remote_code"] = true
+	remoteCode := func(check *dto.CommunityCheck) (id string) {
+		for _, risk := range check.Risks {
+			if risk.Code == "trust_remote_code" {
+				if risk.Level != "high" || !strings.Contains(risk.Value, "other/wrong") {
+					t.Fatalf("unexpected risk %+v", risk)
+				}
+				id = risk.ID
+			}
+		}
+		return id
+	}
+	plain := r.checkedDraft(t, draft).CommunityCheck
+	if remoteCode(plain) != "" {
+		t.Fatalf("the template's trusted weights are a risk: %+v", plain.Risks)
+	}
+	created := launched(t, r.deploymentWithKey(t, "deployments", draft, "plain", plain.Token, highIDs(plain)))
+
+	var other store.Model
+	requireImport(t, r.db.DB().Where("source_id = ?", "other/wrong").First(&other).Error)
+	mounted := map[string]any{"extra_mounts": []any{map[string]any{"model_id": other.ID, "container_path": "/draft"}}}
+	changed := draft
+	changed.Name, changed.ServedName, changed.ContainerOverrides = "mounted", "mounted", mounted
+	check := r.checkedDraft(t, changed).CommunityCheck
+	id := remoteCode(check)
+	if id == "" {
+		t.Fatalf("the mounted model is not among the risks: %+v", check.Risks)
+	}
+	expectImport(t, r.deploymentWithKey(t, "deployments", changed, "mounted", check.Token, highIDs(plain)), 400, messages.ErrorCommunityRisks)
+	accepted := launched(t, r.deploymentWithKey(t, "deployments", changed, "mounted", check.Token, highIDs(check)))
+	r.tryEdit(t, accepted.ID, "", func(req *dto.DeployRequest) { req.QuickParams["max_model_len"] = 4096 })
+	requireImport(t, r.db.DB().Table("deployments").Where("id = ?", accepted.ID).Updates(map[string]any{"name": "a", "served_name": "a"}).Error)
+	r.tryEdit(t, created.ID, messages.ErrorDeploymentEditRisk, func(req *dto.DeployRequest) { req.ContainerOverrides = mounted })
 }

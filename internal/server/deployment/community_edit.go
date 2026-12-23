@@ -107,11 +107,15 @@ func (r *evaluateState) checkPreviewedEdit() error {
 }
 
 func (s *Service) checkEditedLaunch(ctx context.Context, caller Caller, stored, next *store.Deployment) error {
-	before, err := editedLaunchOf(stored)
+	// The stored row may hold docker args a write now refuses; the edit that
+	// corrects them must not fail on reading them.
+	before, err := editedLaunchOf(stored, deploy.DecodeStoredContainerOverrides)
 	if err != nil {
 		return internal(err)
 	}
-	after, err := editedLaunchOf(next)
+	after, err := editedLaunchOf(next, func(raw string) (deploy.ContainerOverrides, error) {
+		return deploy.DecodeContainerOverrides([]byte(raw))
+	})
 	if err != nil {
 		return invalid(err)
 	}
@@ -125,11 +129,19 @@ func (s *Service) checkEditedLaunch(ctx context.Context, caller Caller, stored, 
 	if err != nil {
 		return internal(err)
 	}
-	confirmed, err := before.highRisks(snapshot)
+	mountedBefore, err := s.mountedModels(before.Overrides)
+	if err != nil {
+		return err
+	}
+	mountedAfter, err := s.mountedModels(after.Overrides)
+	if err != nil {
+		return err
+	}
+	confirmed, err := before.highRisks(snapshot, mountedBefore)
 	if err != nil {
 		return internal(err)
 	}
-	wanted, err := after.highRisks(snapshot)
+	wanted, err := after.highRisks(snapshot, mountedAfter)
 	if err != nil {
 		return invalid(err)
 	}
@@ -151,7 +163,8 @@ func (s *Service) verifyPinned(ctx context.Context, caller Caller, dep *store.De
 }
 
 // refuseAddedRisks refuses a change that brings a high risk nobody confirmed
-// when the template was deployed. Both maps are officialspec.HighRiskParts.
+// when the template was deployed. Both maps are high risk parts
+// (officialspec.HighRiskParts, judgedLaunch.highRiskParts).
 func refuseAddedRisks(confirmed, wanted map[string]string) error {
 	var fields []string
 	for part, field := range wanted {
@@ -176,7 +189,9 @@ type editedLaunch struct {
 	Overrides deploy.ContainerOverrides
 }
 
-func editedLaunchOf(dep *store.Deployment) (editedLaunch, error) {
+// editedLaunchOf reads the launch of a row, its container overrides with
+// decode: strictly for one about to be written, as stored for one that is.
+func editedLaunchOf(dep *store.Deployment, decode func(string) (deploy.ContainerOverrides, error)) (editedLaunch, error) {
 	out := editedLaunch{Image: strings.TrimSpace(dep.Image)}
 	var err error
 	if out.Quick, err = StoredLaunchConfig(dep); err != nil {
@@ -185,7 +200,7 @@ func editedLaunchOf(dep *store.Deployment) (editedLaunch, error) {
 	if out.ExtraArgs, err = deploy.ParseArgsText(dep.ExtraArgs); err != nil {
 		return out, err
 	}
-	out.Overrides, err = deploy.DecodeContainerOverrides([]byte(dep.ContainerOverrides))
+	out.Overrides, err = decode(dep.ContainerOverrides)
 	return out, err
 }
 
@@ -203,12 +218,13 @@ func (l editedLaunch) equal(other editedLaunch) (bool, error) {
 	return bytes.Equal(a, b), err
 }
 
-// highRisks are the high risks of the launch (officialspec.HighRiskParts),
-// judged as a create of it is (judgedLaunch). Of what the template fixes, it
-// holds only what an edit can turn into a risk: remote code is one or not by
-// the weights it is loaded from, the components' too, and a complete command
-// may stand in for the template's preparation.
-func (l editedLaunch) highRisks(snapshot deploy.CatalogSelection) (map[string]string, error) {
+// highRisks are the high risks of the launch, judged as a create of it is
+// (judgedLaunch), on the arguments the engine gets for its parameters. Of what
+// the template fixes, it holds only what an edit can turn into a risk: remote
+// code is one or not by the weights it is loaded from, those of the components
+// and of the mounted models too, and a complete command may stand in for the
+// template's preparation.
+func (l editedLaunch) highRisks(snapshot deploy.CatalogSelection, mounted []ic.Component) (map[string]string, error) {
 	template := ic.InferenceSpec{
 		Engine:         snapshot.Engine,
 		Env:            snapshot.Env,
@@ -224,21 +240,14 @@ func (l editedLaunch) highRisks(snapshot deploy.CatalogSelection) (map[string]st
 			Provider: component.Provider, RepoID: component.RepoID, Revision: component.Revision, Subfolder: component.Subfolder,
 		}}}})
 	}
-	args := slices.Concat(snapshot.ExtraArgs, l.ExtraArgs)
-	if l.Quick.TrustRemote {
-		args = append(args, "--trust-remote-code")
-	}
-	if l.Quick.SpeculativeDraftModel != "" {
-		args = append(args, "--speculative-draft-model", l.Quick.SpeculativeDraftModel)
-	}
-	spec, err := judgedLaunch{
-		template: template, image: l.Image, args: args,
-		dockerArgs: slices.Concat(snapshot.DockerArgs, l.Overrides.DockerArgs), overrides: l.Overrides,
-	}.spec()
+	args, err := deploy.EngineArgs(snapshot.Engine, l.Quick, snapshot.ExtraArgs, l.ExtraArgs)
 	if err != nil {
 		return nil, err
 	}
-	return officialspec.HighRiskParts(spec), nil
+	return judgedLaunch{
+		template: template, image: l.Image, args: args,
+		dockerArgs: slices.Concat(snapshot.DockerArgs, l.Overrides.DockerArgs), overrides: l.Overrides, mounted: mounted,
+	}.highRiskParts()
 }
 
 // checkRefreshedSources is CheckManagedEdit for a refresh of the image

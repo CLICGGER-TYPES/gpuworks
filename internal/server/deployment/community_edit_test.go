@@ -2,6 +2,7 @@ package deployment
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -22,12 +23,12 @@ func TestEditedLaunchRisksCoverComponentWeights(t *testing.T) {
 			Components: []deploy.ComponentBinding{{Name: "encoder", Role: "text_encoder", Provider: "huggingface", RepoID: repo}},
 		}
 		launch := editedLaunch{Image: "gpuworks/gpuworks-runner:test"}
-		before, err := launch.highRisks(snapshot)
+		before, err := launch.highRisks(snapshot, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		launch.Quick.TrustRemote = true
-		after, err := launch.highRisks(snapshot)
+		after, err := launch.highRisks(snapshot, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,6 +63,9 @@ func TestEditComparesTheRiskyOptions(t *testing.T) {
 	}
 	npu := []string{"--device", "npu"}
 	hostIPC := []string{"--ipc=host"}
+	mounts := func(rows ...deploy.ContainerMount) deploy.ContainerOverrides {
+		return deploy.ContainerOverrides{ExtraMounts: rows}
+	}
 	for name, tc := range map[string]struct {
 		engine        string
 		template      []string
@@ -87,6 +91,14 @@ func TestEditComparesTheRiskyOptions(t *testing.T) {
 			launch{overrides: deploy.ContainerOverrides{CommandMode: "image-entry", CmdDisplay: `["python3","-c","pass"]`}}, "spec.manual_command"},
 		"positional model": {"vllm", nil, launch{},
 			launch{overrides: deploy.ContainerOverrides{CmdDisplay: "someone/x --trust-remote-code"}}, "spec.args"},
+		"host directory": {"vllm", nil, launch{}, launch{overrides: mounts(deploy.ContainerMount{HostPath: "/srv/a", ContainerPath: "/x"})}, "container_overrides.extra_mounts"},
+		"volume":         {"vllm", nil, launch{}, launch{overrides: mounts(deploy.ContainerMount{Volume: "patches", ContainerPath: "/x"})}, "container_overrides.extra_mounts"},
+		"second mount": {"vllm", nil, launch{overrides: mounts(deploy.ContainerMount{HostPath: "/srv/a", ContainerPath: "/x"})},
+			launch{overrides: mounts(deploy.ContainerMount{HostPath: "/srv/a", ContainerPath: "/x"}, deploy.ContainerMount{HostPath: "/srv/b", ContainerPath: "/y"})}, "container_overrides.extra_mounts"},
+		"mount made writable": {"vllm", nil, launch{overrides: mounts(deploy.ContainerMount{HostPath: "/srv/a", ContainerPath: "/x", ReadOnly: true})},
+			launch{overrides: mounts(deploy.ContainerMount{HostPath: "/srv/a", ContainerPath: "/x"})}, "container_overrides.extra_mounts"},
+		"mount made read-only": {"vllm", nil, launch{overrides: mounts(deploy.ContainerMount{HostPath: "/srv/a", ContainerPath: "/x"})},
+			launch{overrides: mounts(deploy.ContainerMount{HostPath: "/srv/a", ContainerPath: "/x", ReadOnly: true})}, ""},
 		"environment set again": {"vllm", nil, launch{overrides: deploy.ContainerOverrides{EnvUnset: []string{"HF_ENDPOINT"}}}, launch{}, "spec.env"},
 	} {
 		snapshot := deploy.CatalogSelection{Engine: tc.engine, ExtraArgs: tc.template, WeightProvider: "huggingface", WeightRepoID: "qwen/main",
@@ -94,7 +106,7 @@ func TestEditComparesTheRiskyOptions(t *testing.T) {
 		risks := func(l launch) map[string]string {
 			t.Helper()
 			l.overrides.DockerArgs = l.docker
-			out, err := editedLaunch{Image: "gpuworks/gpuworks-runner:test", ExtraArgs: l.extra, Quick: deploy.LaunchConfig{TrustRemote: l.trust}, Overrides: l.overrides}.highRisks(snapshot)
+			out, err := editedLaunch{Image: "gpuworks/gpuworks-runner:test", ExtraArgs: l.extra, Quick: deploy.LaunchConfig{TrustRemote: l.trust}, Overrides: l.overrides}.highRisks(snapshot, nil)
 			if err != nil {
 				t.Fatal(name, err)
 			}
@@ -130,5 +142,74 @@ func TestCreateJudgesArgumentsInTheEngineCommand(t *testing.T) {
 	}
 	if !slices.Equal(high, []string{"privileged_args --model-path /model --device npu"}) {
 		t.Fatalf("risks %q", high)
+	}
+}
+
+// A parameter that puts a risk on the engine's command line is the same risk
+// to an edit as to a create, whichever parameter it is.
+func TestEditAndCreateJudgeTheSameParameters(t *testing.T) {
+	const value = `{"trust_remote_code":true,"model":"someone/x"}`
+	config := reflect.TypeFor[deploy.LaunchConfig]()
+	for _, name := range []string{"vllm", "sglang"} {
+		engine, err := deploy.SelectEngine(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		model := store.InferenceModel{ModelID: "someone/x", Specs: []store.InferenceSpecRow{{
+			Name: "a", Engine: name, Quantization: "bf16", Image: "gpuworks/gpuworks-runner:test", GPUs: `{"vendor":"nvidia"}`,
+			WeightSources: `[{"provider":"huggingface","repo_id":"someone/x"}]`, Args: `[]`, Env: `{}`, PreStartArgv: `[]`,
+		}}}
+		snapshot := deploy.CatalogSelection{Engine: name, WeightProvider: "huggingface", WeightRepoID: "someone/x"}
+		var risky []string
+		for i := range config.NumField() {
+			field := config.Field(i)
+			var quick deploy.LaunchConfig
+			switch target := reflect.ValueOf(&quick).Elem().Field(i); field.Type.Kind() {
+			case reflect.String:
+				target.SetString(value)
+			case reflect.Bool:
+				target.SetBool(true)
+			default:
+				continue
+			}
+			launch := engine.Build(deploy.Params{ModelPath: "/model", ServedName: "m", APIPort: 8000, AssignedGPUs: 1, TensorParallel: 1, Quick: quick})
+			r := &evaluateState{s: &Service{target: &store.DeploymentTemplate{Model: model}}}
+			r.selection.Weight = ic.WeightSource{Provider: "huggingface", RepoID: "someone/x"}
+			r.resp.RankCommands = []dto.EvaluateRankCommand{{Image: "gpuworks/gpuworks-runner:test", Entrypoint: launch.Entrypoint, Argv: launch.Argv}}
+			risks, err := r.deploymentRisks()
+			if err != nil {
+				t.Fatal(field.Name, err)
+			}
+			created := map[string]bool{}
+			for _, risk := range risks {
+				if risk.Level == "high" {
+					created[risk.Code+"|"+risk.Field] = true
+				}
+			}
+			parts, err := editedLaunch{Image: "gpuworks/gpuworks-runner:test", Quick: quick}.highRisks(snapshot, nil)
+			if err != nil {
+				t.Fatal(field.Name, err)
+			}
+			edited := map[string]bool{}
+			for part, path := range parts {
+				code, _, _ := strings.Cut(part, "|")
+				edited[code+"|"+path] = true
+			}
+			if !reflect.DeepEqual(created, edited) {
+				t.Errorf("%s %s: create asks for %v, edit for %v", name, field.Name, created, edited)
+			}
+			if len(created) > 0 {
+				risky = append(risky, field.Name)
+			}
+		}
+		want := []string{"TrustRemote"}
+		if name == "vllm" {
+			want = append(want, "MMProcessorKwargs", "RopeScaling", "MediaIOKwargs", "LimitMMPerPrompt")
+		}
+		for _, field := range want {
+			if !slices.Contains(risky, field) {
+				t.Errorf("%s %s is no risk to a create: %v", name, field, risky)
+			}
+		}
 	}
 }

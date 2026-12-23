@@ -187,3 +187,15 @@ func TestCommunityPrivateDeploymentEdit(t *testing.T) {
 	r.tryEdit(t, created.ID, "", rename)
 	refresh("quay.io/gpuworks/engine:v2", 400, messages.ErrorCommunityExpired)
 }
+
+// A row stored with a docker arg that a write now refuses can be corrected.
+func TestCommunityDeploymentEditCorrectsStoredDockerArgs(t *testing.T) {
+	r, draft, _ := managedDraft(t, yamlFixture)
+	check := r.checkedDraft(t, draft).CommunityCheck
+	created := launched(t, r.deploymentPost(t, "deployments", draft, check.Token, highIDs(check)))
+	requireImport(t, r.db.DB().Table("deployments").Where("id = ?", created.ID).
+		Update("container_overrides", `{"docker_args":["--init --network=host"]}`).Error)
+	r.tryEdit(t, created.ID, "", func(req *dto.DeployRequest) {
+		req.ContainerOverrides = map[string]any{"docker_args": []any{"--init"}}
+	})
+}

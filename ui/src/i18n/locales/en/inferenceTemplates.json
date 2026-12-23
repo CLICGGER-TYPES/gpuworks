@@ -274,7 +274,8 @@
       "bundled_files": "Files unpacked into the container",
       "code_loading_env": "Environment variable that loads code",
       "download_source_env": "Environment variable that changes download sources",
-      "engine_plugin": "Engine plugin file"
+      "engine_plugin": "Engine plugin file",
+      "host_mount": "Host directory or volume mounted into the container"
     },
     "revealedRisks": "The downloaded original has high risks the preview could not show. Review and accept them, then import again.",
     "acknowledge": "I have reviewed and accept this risk ({{name}})",
