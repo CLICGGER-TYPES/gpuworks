@@ -142,6 +142,96 @@ func TestBuildRedactsAManualScriptThatSetsASecret(t *testing.T) {
 	}
 }
 
+// The launch arguments are redacted only for a caller who may not read them,
+// and the export then says it is not the deployment's own command.
+func TestBuildRedactsArgumentsForACallerWhoMayNotReadThem(t *testing.T) {
+	for _, redact := range []bool{false, true} {
+		in := customInput()
+		in.UserArgs = []string{"--seed", "7", "--api-key", "canary-key"}
+		in.RedactSecrets = redact
+		out, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if leaked := strings.Contains(out.YAML+out.Evidence, "canary-key"); leaked == redact {
+			t.Errorf("redact %v: the key is in the export = %v\n%s", redact, leaked, out.YAML)
+		}
+		if out.Saveable == redact || hasNote(out.Notes, NoteCommandRedacted) != redact {
+			t.Errorf("redact %v: saveable %v notes %+v", redact, out.Saveable, out.Notes)
+		}
+	}
+	in := customInput()
+	in.RedactSecrets = true
+	if out, err := Build(in); err != nil || !out.Saveable {
+		t.Errorf("an export with nothing to redact is not saveable: %v", err)
+	}
+}
+
+// A prefixed credential flag in the deployer's own command stays as written
+// for a caller who may read it, so the export still runs and can be saved; a
+// caller who may not gets it redacted.
+//
+//	go test ./internal/server/templateexport -run '^TestBuildKeepsAPrefixedCredentialFlagForACallerWhoMayReadIt$' -count=1
+func TestBuildKeepsAPrefixedCredentialFlagForACallerWhoMayReadIt(t *testing.T) {
+	const flag = ` --hf-token "$HF_TOKEN"`
+	for _, redact := range []bool{false, true} {
+		in := customInput()
+		in.IncludeEnv = []string{"VLLM_LOGGING_LEVEL"} // the script exports it
+		in.Command = Command{ManualCommand: editorScript + flag}
+		in.RedactSecrets = redact
+		out, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := editorScript + flag
+		if redact {
+			// The value of the deployment's own variable is hidden as well.
+			want = strings.Replace(editorScript, "'DEBUG'", deploy.RedactedValue, 1) + " --hf-token " + deploy.RedactedValue
+		}
+		if got := out.Model.Specs[0].ManualCommand; got != want {
+			t.Errorf("redact %v: manual_command = %q, want %q", redact, got, want)
+		}
+		if out.Saveable == redact || hasNote(out.Notes, NoteCommandRedacted) != redact {
+			t.Errorf("redact %v: saveable %v notes %+v", redact, out.Saveable, out.Notes)
+		}
+	}
+}
+
+// A caller who may not edit the deployment gets an environment value only when
+// the catalog's own spec says the same; any other is hidden, whatever its
+// name, and the export is then not saveable. An editor's export is as before.
+//
+//	go test ./internal/server/templateexport -run '^TestBuildHidesEnvValuesTheCatalogDoesNotShow$' -count=1
+func TestBuildHidesEnvValuesTheCatalogDoesNotShow(t *testing.T) {
+	stored := map[string]string{"PUBLIC": "readable", "MY_CRED": "s3cret", "EMPTY": ""}
+	for _, tc := range []struct {
+		name     string
+		redact   bool
+		catalog  *inferencecatalog.InferenceSpec
+		want     map[string]string
+		saveable bool
+	}{
+		{"an editor", false, nil, stored, true},
+		{"the catalog says the same", true, &inferencecatalog.InferenceSpec{Env: stored}, stored, true},
+		{"the catalog says another value", true, &inferencecatalog.InferenceSpec{Env: map[string]string{"PUBLIC": "readable", "MY_CRED": "new"}},
+			map[string]string{"PUBLIC": "readable", "MY_CRED": deploy.RedactedValue, "EMPTY": ""}, false},
+		{"the template is gone", true, nil, map[string]string{"PUBLIC": deploy.RedactedValue, "MY_CRED": deploy.RedactedValue, "EMPTY": ""}, false},
+	} {
+		in := customInput()
+		in.TemplateEnv, in.CatalogSpec, in.RedactSecrets = stored, tc.catalog, tc.redact
+		out, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := out.Model.Specs[0].Env; !reflect.DeepEqual(got, tc.want) || out.Saveable != tc.saveable {
+			t.Errorf("%s: env = %v saveable %v, want %v %v", tc.name, got, out.Saveable, tc.want, tc.saveable)
+		}
+		if shown := strings.Contains(out.YAML+out.Evidence, "s3cret"); shown != (tc.want["MY_CRED"] == "s3cret") {
+			t.Errorf("%s: the value is in the document = %v\n%s", tc.name, shown, out.YAML)
+		}
+	}
+}
+
 func TestBuildKeepsTheSourceSpecsOwnManualCommandAndPlacement(t *testing.T) {
 	resolver := "def resolve(gpu):\n    if gpu.count != 4: return reject(\"needs 4\")\n    return {\"TP_SIZE\": 4, \"SP_DEGREE\": 1}\n"
 	template := inferencecatalog.InferenceModel{ModelID: "allenai/olmo-2-0425-1b-instruct", Source: "upstream", DisplayTitle: "OLMo"}

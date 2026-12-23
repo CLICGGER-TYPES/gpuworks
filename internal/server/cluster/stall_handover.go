@@ -88,6 +88,8 @@ type HandoverNode struct {
 	Voters func(context.Context) ([]uint64, error)
 	// Transfer asks the leader to hand the leadership to a member.
 	Transfer func(context.Context, uint64) error
+	// Changes is why this member leads; nil knows nothing.
+	Changes *LeaderChanges
 }
 
 // HandoverNode is this database's node for a handover of the leadership.
@@ -114,7 +116,8 @@ func (d *Database) HandoverNode() HandoverNode {
 			}
 			return voters, nil
 		},
-		Transfer: d.Transfer,
+		Transfer: d.transfer,
+		Changes:  &LeaderChanges{leadership: d.leadership},
 	}
 }
 
@@ -281,7 +284,7 @@ func (h *stallHandover) attempt(parent context.Context, s StallPastElection) boo
 		log.Info("database leadership kept after a stall", append(h.kept(s, stallKeptNotLeader), "members", members, "leader", leader)...)
 		return false
 	}
-	if err := h.node.Transfer(ctx, target); err != nil {
+	if err := h.node.handOver(ctx, target, stallNote(s)); err != nil {
 		log.Warn("database leadership handover after a stall refused", append([]any{"code", messages.ErrorClusterLeadershipStallHandoverRefused,
 			"member", h.node.Self, "target", target}, append(stallAttrs(s), "members", members, "err", err)...)...)
 		return false

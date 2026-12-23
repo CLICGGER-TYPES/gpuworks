@@ -436,6 +436,7 @@
     "PLATFORM_TOKEN_EXPIRY_INVALID": "令牌有效期须为 0（永不过期）到 {{max}} 天。",
     "PLATFORM_TOKEN_ID_INVALID": "令牌 ID 无效。",
     "MCP_DISABLED": "MCP 服务未开启。",
+    "ASSISTANT_LAUNCH_SECRETS_REFUSED": "AI 助手与 MCP 不读取部署的环境变量值。请去掉 include_env 再导出，或在控制台导出。",
     "METRIC_REQUIRED": "请选择指标。",
     "METRIC_UNKNOWN": "没有名为“{{metric}}”的指标。相近的有：{{similar}}。",
     "LOGS_FILTER_INVALID": "日志筛选中的级别或来源无效。",

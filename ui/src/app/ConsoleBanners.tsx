@@ -128,7 +128,7 @@ const focusable = 'a[href], button:not([disabled]), input:not([disabled]), selec
 
 // neighbourOutside is the first focusable element after box in document
 // order that is not inside it, else the last one before it.
-function neighbourOutside(box: HTMLElement): HTMLElement | null {
+export function neighbourOutside(box: HTMLElement): HTMLElement | null {
   const all = [...box.ownerDocument.querySelectorAll<HTMLElement>(focusable)].filter((el) => !box.contains(el));
   const after = all.find((el) => box.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
   const before = all.filter((el) => box.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING);

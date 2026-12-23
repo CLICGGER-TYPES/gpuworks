@@ -1,6 +1,7 @@
 package diagnostics
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -64,5 +65,48 @@ func TestErrorTextHelperPreservesDiagnosticJSONPrefixContract(t *testing.T) {
 	result := got.(map[string]any)
 	if result["token"] != "abcdefgh***" || result["nested"] != `{"password":"12345678***"}` || result["cause"] != "EOF" {
 		t.Fatalf("existing diagnostic JSON redaction changed=%v", result)
+	}
+}
+
+// A deployment's and an instance's record hold a launch: a secret is found
+// where a launch has it, after a flag, in a script, under a variable's name,
+// in columns of JSON text too, and replaced whole. The rest stays.
+//
+//	go test ./internal/server/diagnostics -run '^TestRedactLaunchRecordsFindsSecretsWhereALaunchHasThem$' -count=1
+func TestRedactLaunchRecordsFindsSecretsWhereALaunchHasThem(t *testing.T) {
+	type row struct {
+		Name, ExtraArgs, ContainerOverrides, DesiredStateJSON string
+		Replicas                                              int
+	}
+	got, err := redactLaunchRecords([]row{{
+		Name:               "chat",
+		ExtraArgs:          "--seed 7 --api-key canary-one canary-two --port 1",
+		ContainerOverrides: `{"cmd_display":"vllm serve --hf-token canary-three --seed 8","env":{"HF_TOKEN":"canary-four","LOG_LEVEL":"debug"}}`,
+		DesiredStateJSON:   `{"launch":{"argv":["serve","--api-key","canary-five","canary-six","--port","2"],"engine_api_key":["canary-seven"]}}`,
+		Replicas:           2,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "canary") {
+		t.Fatalf("a launch secret remained: %s", raw)
+	}
+	record := got.([]any)[0].(map[string]any)
+	if record["Name"] != "chat" || record["Replicas"] != float64(2) || record["ExtraArgs"] != "--seed 7 --api-key <redacted> <redacted> --port 1" {
+		t.Fatalf("record = %v", record)
+	}
+	var overrides struct {
+		Cmd string            `json:"cmd_display"`
+		Env map[string]string `json:"env"`
+	}
+	if err := json.Unmarshal([]byte(record["ContainerOverrides"].(string)), &overrides); err != nil {
+		t.Fatal(err)
+	}
+	if overrides.Cmd != "vllm serve --hf-token <redacted> --seed 8" || overrides.Env["HF_TOKEN"] != "<redacted>" || overrides.Env["LOG_LEVEL"] != "debug" {
+		t.Fatalf("overrides = %+v", overrides)
 	}
 }

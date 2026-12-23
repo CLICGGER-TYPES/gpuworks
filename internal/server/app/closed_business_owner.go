@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 
 	"gpuworks.ai/gpuworks/internal/server/hub"
@@ -101,6 +102,14 @@ func (a *App) closeBusinessAdmissionVerdict(cause admissionCloseCause, isVerdict
 		// Every close, including those the journal leaves out.
 		a.log.Debug("closed business admission invalidated", "caller", string(cause))
 	}
+}
+
+// logger is the App's log, or the process default without one.
+func (a *App) logger() *slog.Logger {
+	if a.log != nil {
+		return a.log
+	}
+	return slog.Default()
 }
 
 // markServerStopping is Hub.MarkStopping for a closed member whose process

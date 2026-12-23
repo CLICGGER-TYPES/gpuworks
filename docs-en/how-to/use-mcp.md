@@ -91,6 +91,7 @@ The MCP client sends the platform data it reads to its own configured model. The
 |---|---|
 | 403 `MCP_DISABLED` | The MCP service is off. Ask an administrator to turn it on in the MCP service card under Settings → Integrations. |
 | 401 | The token is incorrect, revoked, or expired, or its owner's account has been deleted. |
+| 403 `ASSISTANT_LAUNCH_SECRETS_REFUSED` | A template export through MCP named environment variables (`include_env`). MCP does not read a deployment's environment values, whatever the token's scope. Leave `include_env` out, or export from the console. |
 | 403 `PLATFORM_TOKEN_READ_ONLY` | A read token made a request that changes the platform. |
 | 403 `PLATFORM_TOKEN_RECOVERABLE_ONLY` | A recoverable token made an irreversible request (delete, uninstall, upgrade, rent machines and so on); `params.effect` is `irreversible`. Use an **All operations** token when that is intended. |
 
@@ -108,7 +109,7 @@ The MCP client sends the platform data it reads to its own configured model. The
 
 <!-- translation-source-sha256: 755938d861b44a22c1d32f7bc36dd5d1ad32f7e6b2a96e5dfb8e779541499fe0 ## Where Data Goes -->
 
-<!-- translation-source-sha256: 1545a0904e47607970a9ebb4dfba4f99acfd61ef580798ac17d906b60e8440fa ## Troubleshooting -->
+<!-- translation-source-sha256: 3398bfeed7908bc7e3493b9eb95e36a4cea3eb38eb52c465b30afa5927c1b3ae ## Troubleshooting -->
 
 <!-- translation-localized-code-block: 8a2b0addd4b234c1a3e1c263562caabd4ffa916daf5df56b1e4d955e2bd57e8d 3ba776d1fb4ba0682bc2b49859c7fae3017aed7443ce47b4903628cc977a5513 Translate descriptive Chinese placeholders, preserving quotes, command flags, API fields, and actual paths. -->
 

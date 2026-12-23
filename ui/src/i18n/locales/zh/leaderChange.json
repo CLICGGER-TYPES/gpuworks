@@ -1,0 +1,35 @@
+{
+  "notice": "控制面 leader 于 {{time}} 更换：{{reason}}",
+  "meaning": "已保存的数据不受影响，实时信息从换主时起重新累计。",
+  "seconds": "{{value}} 秒",
+  "reason": {
+    "CLUSTER_LEADERSHIP_HANDED_OVER_AFTER_STALL": {
+      "log_write": "成员 {{from}} 的磁盘停顿了 {{stall}}（上限 {{limit}}），领导权已转到 {{to}}。",
+      "loop_late": "成员 {{from}} 的数据库有 {{stall}}没有响应（上限 {{limit}}），领导权已转到 {{to}}。",
+      "process": "成员 {{from}} 的服务进程有 {{stall}}没分到 CPU（上限 {{limit}}），领导权已转到 {{to}}。"
+    },
+    "CLUSTER_LEADERSHIP_HANDED_OVER_FOR_STORAGE": "成员 {{from}} 的数据盘快满了（剩余 {{available}}，需要 {{required}}），领导权已转到 {{to}}。",
+    "CLUSTER_LEADER_SILENT": "成员 {{to}} 有 {{silent}}没收到 leader {{from}} 的消息（上限 {{limit}}），已接任。",
+    "CLUSTER_LEADERSHIP_REGAINED": "成员 {{to}} 短暂失去领导权后又重新当选，原因见它的日志。",
+    "CLUSTER_LEADER_CHANGE_UNKNOWN": {
+      "from": "领导权从 {{from}} 转到 {{to}}，原因未知。",
+      "to": "领导权已转到 {{to}}，原因未知。"
+    },
+    "CLUSTER_LEADERSHIP_HANDED_OVER": "成员 {{from}} 正常停止，领导权已转到 {{to}}。",
+    "CLUSTER_LEADERSHIP_HANDED_OVER_ON_REQUEST": "因升级或成员变更，领导权从 {{from}} 交给 {{to}}。"
+  },
+  "check": {
+    "CLUSTER_LEADERSHIP_HANDED_OVER_AFTER_STALL": {
+      "log_write": "请检查 {{from}} 的磁盘：是否有其他程序大量写入，或存储太慢。",
+      "loop_late": "请检查 {{from}} 的 CPU 和内存负载。",
+      "process": "请检查 {{from}} 的 CPU 和内存负载。"
+    },
+    "CLUSTER_LEADERSHIP_HANDED_OVER_FOR_STORAGE": "请清理 {{from}} 的磁盘空间。",
+    "CLUSTER_LEADER_SILENT": "请检查 {{from}} 是否在运行，以及成员之间的网络。",
+    "CLUSTER_LEADERSHIP_REGAINED": "请查看 {{to}} 在这个时间前后的日志。",
+    "CLUSTER_LEADER_CHANGE_UNKNOWN": {
+      "from": "请查看上一任 leader {{from}} 在这个时间前后的日志。",
+      "to": "请查看上一任 leader 在这个时间前后的日志。"
+    }
+  }
+}

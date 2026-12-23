@@ -120,5 +120,5 @@ sleep_order_writes_outside_planning	0	max
 decision_event_writes_outside_tx	0	max
 delete_routes_pending	33	max
 delete_tables_pending	69	max
-read_routes_excluded_for_a_missing_fixture	74	max
+read_routes_excluded_for_a_missing_fixture	73	max
 cluster_refusal_writers	24	max

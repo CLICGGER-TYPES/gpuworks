@@ -205,7 +205,7 @@ Top-level shared packages in `internal/`:
 - `debuglog` (time- and size-bounded debug sessions: while one is open, records at debug and above are also written to a file of their own, the process's own log level unchanged),
 - `accelerator` (dGPU backend registry + **single source of truth for vendor identities**: constants and definitions for all 10 supported vendors, `NormalizeVendor`/`VendorKey`/`FrameworkVendor`/`InferVendor`/`KnownVendors`/`RequiresVendorCatalogImage`/`IsDomestic`, plus accelerator onboard network-port capabilities in `CardNetworkOf` (rail naming, environment variables required by collective communication libraries, and host files required by containers), and the accelerator health vocabulary (`health.go`: three levels—healthy/warning/fault, stable finding codes, evidence lines `FormatHealthEvidence`/`ParseHealthEvidence`; `health_guide.go`: `HealthGuideFor` derives evidence collection/recheck/remediation commands from vendor + code + BDF). Shared by server+agent; adding a backend requires explicit changes here),
 - `assets` (embedded native assets: libvgpu, partition probe, ib_write_bw, etc.),
-- `commandlog` (redacted logs for external commands),
+- `commandlog` (redacted logs for external commands; `Masker` replaces known secret values in text, which the agent masks instance logs with),
 - `templateprobe` (core L1/L2/L3 inference template validation),
 - `testenv` / `integrationtest` (in-process integration test harnesses; `testenv.NewWithExtensions` starts one with extension modules, `testenv/extmodule` holds the contract tests of each extension point against fake modules, and `testenv/extsign` makes test roots, publisher certificates, trust updates and signed plugin packages),
 - `benchrun` (execution of one benchmark Run: warmup, closed-loop/open-loop load generation at each point according to the search document, and encoding point results into the `status.benchmark` protocol. Shared by server-side load generation, agent-side load generation, and `gpuworks-agent bench`; each side only supplies destinations for status, warnings, and per-request details),
@@ -262,7 +262,7 @@ React + Vite; build artifacts are output to `internal/server/webui/dist` and emb
 
 <!-- translation-source-sha256: e2dd63c55d526631ffcd1383481e1bd92717e12bac2d8806c2605d95e51ffcc2 ## Agent Side (`internal/agent/`) -->
 
-<!-- translation-source-sha256: 9c18a625c74aa0a17214fb37c986edd0268db46db2fdbd0b9f78668e2f60cce8 ## Shared Libraries (`pkg/` and Top-Level `internal/`) -->
+<!-- translation-source-sha256: 928333978243cf9c7f275563d3f7f4d0a8b47d19dbbbbb5441aa8bbe3af60776 ## Shared Libraries (`pkg/` and Top-Level `internal/`) -->
 
 <!-- translation-source-sha256: 0eb1850ac3bab699766cd72d6479e4a7968abb6d7a2fe2d427a23ba7834de84f ## Auxiliary Commands -->
 

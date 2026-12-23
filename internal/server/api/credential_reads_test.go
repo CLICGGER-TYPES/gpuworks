@@ -18,7 +18,8 @@ import (
 // credentialWorld is a router over a store holding every credential a GET
 // could hand out: a node's token (the agent's identity), a Kubernetes and
 // a Slurm cluster's enrollment tokens, and two nodes' SSH password and
-// private key. The tokens are the ones the store generated, so a response
+// private key, and a deployment whose environment and engine arguments hold
+// secrets, one under a name that does not suggest it. The tokens are the ones the store generated, so a response
 // that carries one carries the real thing; the SSH secrets are canaries.
 type credentialWorld struct {
 	rig                          *tokenRig
@@ -28,6 +29,7 @@ type credentialWorld struct {
 	sshPassword, sshKey          string
 	read, recoverable, write     string
 	passwordNode, privateKeyNode string
+	launch                       launchWorld
 }
 
 func newCredentialWorld(t *testing.T) *credentialWorld {
@@ -80,6 +82,7 @@ func newCredentialWorld(t *testing.T) *credentialWorld {
 		}
 		*n.uuid = row.UUID
 	}
+	w.launch = addLaunchSecrets(t, rig)
 	w.read, w.recoverable, w.write = rig.mint("read"), rig.mint("recoverable"), rig.mint("write")
 	return w
 }
@@ -229,9 +232,12 @@ func credentialFieldsOf(t *testing.T, body, uuid string) map[string]any {
 	return nil
 }
 
+// A read token gets no secret of a deployment's launch either; a recoverable
+// one may edit the deployment and reads them (launch_secrets_test.go).
+//
 // No GET answers a read or a recoverable token with a credential, and no
 // GET answers anyone with an SSH secret. Every GET route of the inventory
-// is asked, a {uuid} filled with each entity of the world in turn, so a
+// is asked, a {uuid} and an {id} filled with the entities of the world, so a
 // route added later is checked without being listed anywhere. The canaries
 // are the credentials themselves; the write token and the session seeing
 // the tokens where they belong (TestCredentialFieldsGoOnlyToWhoMayHandThemOut,
@@ -250,7 +256,12 @@ func TestNoGETHandsANarrowTokenACredential(t *testing.T) {
 	w := newCredentialWorld(t)
 	tokens := map[string]string{"node token": w.nodeToken, "kube enrollment token": w.kubeToken, "slurm enrollment token": w.slurmToken}
 	ssh := map[string]string{"SSH password": w.sshPassword, "SSH private key": w.sshKey}
-	uuids := []string{w.node, w.kube, w.slurm, w.passwordNode, w.privateKeyNode}
+	launch := map[string]string{"launch environment value": launchEnvCanary, "launch environment value of an innocent name": launchPlainCanary, "engine key of --api-key": launchKeyCanary}
+	uuids := []string{w.node, w.kube, w.slurm, w.passwordNode, w.privateKeyNode, w.launch.instance}
+	ids := []string{fmt.Sprint(w.launch.deployment)}
+	if w.launch.benchmark != w.launch.deployment {
+		ids = append(ids, fmt.Sprint(w.launch.benchmark))
+	}
 	asked := 0
 	for _, route := range inventoryRoutes(t, w.rig.h) {
 		method, pattern := route[0], route[1]
@@ -264,6 +275,12 @@ func TestNoGETHandsANarrowTokenACredential(t *testing.T) {
 				paths = append(paths, strings.ReplaceAll(pattern, "{uuid}", u))
 			}
 		}
+		if strings.Contains(pattern, "{id}") {
+			paths = paths[:0]
+			for _, id := range ids {
+				paths = append(paths, strings.ReplaceAll(pattern, "{id}", id))
+			}
+		}
 		for _, p := range paths {
 			path := routePath(t, p)
 			for _, c := range w.callers() {
@@ -271,6 +288,11 @@ func TestNoGETHandsANarrowTokenACredential(t *testing.T) {
 				asked++
 				for what, secret := range ssh {
 					if strings.Contains(body, secret) {
+						t.Errorf("GET %s answers %s with the %s", path, c.name, what)
+					}
+				}
+				for what, secret := range launch {
+					if c.name == "read_token" && strings.Contains(body, secret) {
 						t.Errorf("GET %s answers %s with the %s", path, c.name, what)
 					}
 				}

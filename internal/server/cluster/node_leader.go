@@ -103,6 +103,8 @@ type nodeLeadership struct {
 	epochCh        chan struct{}
 	queryWakeCh    chan struct{}
 	onIdentity     []func(leaderID uint64, leaderAddr string, identityEpoch uint64)
+	// changes is why this member leads (leader_change.go).
+	changes leaderChanges
 }
 
 func newNodeLeadership(started time.Time) *nodeLeadership {
@@ -469,6 +471,7 @@ func (l *nodeLeadership) answeredSelf(began time.Time, selfLeader bool) {
 	defer l.mu.Unlock()
 	if selfLeader {
 		if !l.selfKnown || (!l.selfLeads && began.After(l.selfLostAt)) {
+			l.learnedLeading(began)
 			l.selfLeads = true
 			l.selfKnown = true
 		}
