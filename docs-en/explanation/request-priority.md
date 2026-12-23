@@ -43,7 +43,7 @@ One class is the **default**: it is used by API keys bound to no class, requests
 
 ## Key Binding and Client Choice
 
-On the API Keys page an administrator can bind a key:
+On the API Keys page an administrator of the default tenant can bind a key of that tenant (classes are platform data: another tenant's administrator sees the binding of its keys but cannot change it; those keys are unbound, so a request that names no class runs at the default class, and a client may still name a class whose value is not above the default, a higher one being lowered to the default):
 
 - **Class**: the class the key's requests run at by default; unbound, the default class.
 - **What clients may ask for** (the policy); clients name a class with the request header `X-GPUWorks-Priority-Class: <name>`:
@@ -141,7 +141,7 @@ Afterwards, call `GET /v1/key` with the gateway's key to check (see [Key Informa
 
 <!-- translation-source-sha256: cf7fa85f8454907413a41d6fdf37e67e3fde6bd976a4ed75eebba61f21df24c8 ## Priority Classes -->
 
-<!-- translation-source-sha256: 79a42ca4732c0d2c8691e80b541bd1984cd98117902a03aba80f9efe56474e29 ## Key Binding and Client Choice -->
+<!-- translation-source-sha256: 02ef35339d84afbd6118a6d0e3a9a88b5e45b143763289ef3b6f8dd892786d9a ## Key Binding and Client Choice -->
 
 <!-- translation-source-sha256: c3e6ec30b3d17ad88cb0201462ebf5a15443cfeae174275ada4509afa8650ba4 ## Playground, Batches and Evaluations -->
 

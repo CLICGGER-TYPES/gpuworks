@@ -5,7 +5,7 @@ import { api, type ApiKey, type ApiKeyPriority, type PriorityClasses } from "../
 import { apiErrorText } from "../../apiError";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../../components/ui/dialog";
-import { useIsAdmin } from "../../components/useIsAdmin";
+import { useConsoleActions } from "../../extensions/featureAccess";
 import { HelpTip } from "../../ui-kit/HelpTip";
 import { Notice } from "../../ui-kit/Notice";
 import { OptionSelect } from "../../ui-kit/OptionSelect";
@@ -20,8 +20,8 @@ function nameOf(classes: PriorityClasses | null, name: string): string {
   return found ? classLabel(found) : name;
 }
 
-// KeyPriorityDialog binds a key's requests to a priority class; only an
-// administrator may. The classes and policies offered are the server's.
+// KeyPriorityDialog binds a key's requests to a priority class. The classes
+// and policies offered are the server's.
 function KeyPriorityDialog({ apiKey, classes, open, onClose, onSaved }: {
   apiKey: ApiKey;
   classes: PriorityClasses;
@@ -96,15 +96,18 @@ function KeyPriorityDialog({ apiKey, classes, open, onClose, onSaved }: {
 }
 
 // KeyPriorityCell shows a key's class and policy, with a button that opens
-// the binding dialog for an administrator. classes is the server's list; until
-// it loads the cell shows the raw names.
+// the binding dialog for a viewer the console manifest grants
+// priority_classes.assign. A manifest that could not be read grants nothing
+// here: the viewer may be one whose save the server refuses. classes is the
+// server's list; until it loads, or for a viewer who may not read it, the
+// cell shows the raw names.
 export function KeyPriorityCell({ apiKey, classes, onChanged }: {
   apiKey: ApiKey;
   classes: PriorityClasses | null;
   onChanged: () => void;
 }) {
   const { t } = useTranslation("apikeys");
-  const isAdmin = useIsAdmin();
+  const mayAssign = useConsoleActions().actions.has("priority_classes.assign");
   const [open, setOpen] = useState(false);
   const p = apiKey.priority ?? { class: "", ceiling: "", policy: "" };
   const label = p.class ? nameOf(classes, p.class) : t("priority.defaultClass");
@@ -113,7 +116,7 @@ export function KeyPriorityCell({ apiKey, classes, onChanged }: {
     <span className="inline-flex flex-wrap items-center gap-1">
       <span>{label}</span>
       {policy && <span className="text-label text-fg-muted">{t(`priority.policies.${policy}`, { defaultValue: policy })}</span>}
-      {isAdmin && !apiKey.revoked_at && classes && (
+      {mayAssign && !apiKey.revoked_at && classes && (
         <>
           <Button size="sm" variant="ghost" aria-label={t("priority.editAria", { name: apiKey.name })} onClick={() => setOpen(true)}>
             {t("priority.edit")}
@@ -126,14 +129,16 @@ export function KeyPriorityCell({ apiKey, classes, onChanged }: {
   );
 }
 
-// usePriorityClasses reads the classes once for the page; a failure leaves the
-// cells showing names without the edit button.
-export function usePriorityClasses(): PriorityClasses | null {
+// usePriorityClasses reads the classes once for the page, unless readable is
+// false (the viewer may not read them); a failure leaves the cells showing
+// names without the edit button.
+export function usePriorityClasses(readable = true): PriorityClasses | null {
   const [classes, setClasses] = useState<PriorityClasses | null>(null);
   useEffect(() => {
+    if (!readable) return;
     let live = true;
     api.priorityClasses().then((found) => { if (live) setClasses(found); }, () => {});
     return () => { live = false; };
-  }, []);
+  }, [readable]);
   return classes;
 }
