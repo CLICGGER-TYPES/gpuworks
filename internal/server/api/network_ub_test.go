@@ -232,3 +232,42 @@ func TestUBNetworkInventoryState(t *testing.T) {
 		t.Fatalf("unexpected fabric state: %v", ports)
 	}
 }
+
+// Both inventories can contain live ports but no matching direct pair.
+// Scope validation must follow the protocol's actual plan, not count cards.
+func TestUBNetworkEmptyTestPlan(t *testing.T) {
+	n := newNetworkAPI(t)
+	for i, uuid := range []string{"asc-a", "asc-b"} {
+		if _, err := n.store.RegisterNode(uuid, store.HashToken(uuid), uuid); err != nil {
+			t.Fatal(err)
+		}
+		if err := n.store.UpdateNodeStatus(uuid, directNode(uuid, i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n.expect(n.admin, http.MethodPost, "/api/v1/networks", `{"name":"ub","roles":["compute"],"type":"accelerator_ub"}`, http.StatusCreated)
+	n.expect(n.admin, http.MethodPost, "/api/v1/networks/1/attachments/batch", `{"node_uuids":["asc-a","asc-b"]}`, http.StatusOK)
+	const path = "/api/v1/networks/1/tests"
+	const matrix = `{"kind":"card_matrix","scope":"all"}`
+	peer := directNode("asc-b", 1)
+	for _, card := range peer.Network.AcceleratorPorts {
+		card.UB.Domain = "other"
+	}
+	if err := n.store.UpdateNodeStatus("asc-b", peer); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{matrix, `{"kind":"card_ping","scope":"all"}`} {
+		n.expectCode(http.MethodPost, path+"/estimate", body, http.StatusBadRequest, "NETWORK_TEST_NO_PROBES")
+		n.expectCode(http.MethodPost, path, body, http.StatusBadRequest, "NETWORK_TEST_NO_PROBES")
+	}
+	// Restore one of the two cards. Partial coverage is still useful.
+	peer.Network.AcceleratorPorts[0].UB.Domain = "superpod"
+	if err := n.store.UpdateNodeStatus("asc-b", peer); err != nil {
+		t.Fatal(err)
+	}
+	got := n.expect(n.admin, http.MethodPost, path+"/estimate", matrix, http.StatusOK)
+	if probes := got["card"].(map[string]any)["probes"]; probes != float64(2) {
+		t.Fatalf("partial matrix probes = %v, want 2", probes)
+	}
+	n.expect(n.admin, http.MethodPost, path, matrix, http.StatusAccepted)
+}

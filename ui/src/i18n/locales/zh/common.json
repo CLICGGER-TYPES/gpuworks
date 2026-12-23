@@ -902,6 +902,7 @@
     "NETWORK_HCA_NODE_INVALID": "节点 {{node}} 不在这个网络上。",
     "NETWORK_HCA_INVALID": "HCA {{hca}} 不是该节点上报的 RDMA 端口，或这个网络上没有节点在用它。",
     "NETWORK_TEST_PATTERN_INVALID": "不支持的测试方式 {{pattern}}；请选择全互测或环形。",
+    "NETWORK_TEST_NO_PROBES": "所选节点之间没有可探测的卡对。请检查加速卡端口和网络绑定，或调整测试范围和方式。",
     "NETWORK_TEST_TOO_LONG": "这次测试需要 {{rounds}} 轮，最长 {{seconds}} 秒，超过上限 {{maximum}} 秒；请缩小范围，或改用环形、同号卡。",
     "MANAGEMENT_ROLES_NODES_REQUIRED": "请至少选择一个节点。",
     "MANAGEMENT_ROLES_CONFLICT": "同一个角色不能既允许又禁止。",

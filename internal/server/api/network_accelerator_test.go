@@ -163,6 +163,46 @@ func fillAcceleratorNetwork(t *testing.T, n *networkAPI, count, cards int) strin
 	return fmt.Sprintf("/api/v1/networks/%d/tests", id)
 }
 
+// Two attached nodes with no reported card ports used to create a completed
+// test with zero probes. Neither a preview nor a direct POST may enqueue it.
+func TestEmptyCardTestRequests(t *testing.T) {
+	n := newNetworkAPI(t)
+	path := fillAcceleratorNetwork(t, n, 2, 0)
+	for _, kind := range []string{"card_ping", "card_matrix"} {
+		for _, pattern := range []string{"mesh", "ring"} {
+			body := fmt.Sprintf(`{"kind":%q,"pattern":%q,"scope":"all"}`, kind, pattern)
+			for _, endpoint := range []string{path + "/estimate", path} {
+				n.expectCode(http.MethodPost, endpoint, body, http.StatusBadRequest, "NETWORK_TEST_NO_PROBES")
+			}
+		}
+	}
+	if _, err := n.store.LatestNetworkTestRun(1); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unexpected test history: %v", err)
+	}
+	// Bootstrap connectivity is independent of the accelerator inventory.
+	n.expect(n.admin, http.MethodPost, path, `{"kind":"tcp","scope":"all"}`, http.StatusAccepted)
+}
+
+func TestCardTestRechecksSelectedPorts(t *testing.T) {
+	n := newNetworkAPI(t)
+	path := fillAcceleratorNetwork(t, n, 3, 1)
+	const selected = `{"kind":"card_matrix","scope":"nodes","node_uuids":["node-000","node-001"]}`
+	n.expect(n.admin, http.MethodPost, path+"/estimate", selected, http.StatusOK)
+	// Inventory can change between preview and start. A third node still
+	// has a reachable peer, but it is outside the selection.
+	inv := &proto.NetInventory{Management: &proto.ManagementAddress{Interface: "br0", IP: "10.9.0.2"}}
+	if err := n.store.UpdateNodeStatus("node-001", proto.NodeStatus{Network: inv}); err != nil {
+		t.Fatal(err)
+	}
+	n.expectCode(http.MethodPost, path, selected, http.StatusBadRequest, "NETWORK_TEST_NO_PROBES")
+	const all = `{"kind":"card_matrix","scope":"all"}`
+	plan := n.expect(n.admin, http.MethodPost, path+"/estimate", all, http.StatusOK)
+	if got := plan["card"].(map[string]any)["probes"]; got != float64(1) {
+		t.Fatalf("remaining probes = %v", got)
+	}
+	n.expect(n.admin, http.MethodPost, path, all, http.StatusAccepted)
+}
+
 func TestCardTestRequests(t *testing.T) {
 	n := newNetworkAPI(t)
 	tests := fillAcceleratorNetwork(t, n, 60, 8)
@@ -354,5 +394,45 @@ func TestDistributedDeployOnAscendNeedsAnAcceleratorNetwork(t *testing.T) {
 	_, code, params = prepare("npu-1", "npu-3")
 	if code != messages.ErrorComputeNetworkNoCards || !reflect.DeepEqual(params, map[string]any{"node": "npu-3", "network": "npu"}) {
 		t.Fatalf("a node without a usable card: %s %v", code, params)
+	}
+}
+
+// As in TestRingEndpointsRunInNameOrder, the controller runs a ring in
+// display-name order (0,2,1,3 here). Only nodes 0 and peer have any ports.
+func TestCardRingAdmissionFollowsDisplayName(t *testing.T) {
+	for _, kind := range []string{"card_ping", "card_matrix"} {
+		for _, peer := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/peer%d", kind, peer), func(t *testing.T) {
+				n := newNetworkAPI(t)
+				path := fillAcceleratorNetwork(t, n, 4, 1)
+				for i, name := range []string{"a", "c", "b", "d"} {
+					id := fmt.Sprintf("node-%03d", i)
+					if i != 0 && i != peer {
+						inv := &proto.NetInventory{Management: &proto.ManagementAddress{Interface: "br0", IP: fmt.Sprintf("10.9.0.%d", i+1)}}
+						if err := n.store.UpdateNodeStatus(id, proto.NodeStatus{Network: inv}); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if _, err := n.store.RenameNode(id, name); err != nil {
+						t.Fatal(err)
+					}
+				}
+				body := fmt.Sprintf(`{"kind":%q,"pattern":"ring","scope":"all"}`, kind)
+				if peer == 1 {
+					for _, endpoint := range []string{path + "/estimate", path} {
+						n.expectCode(http.MethodPost, endpoint, body, http.StatusBadRequest, "NETWORK_TEST_NO_PROBES")
+					}
+					if _, err := n.store.LatestNetworkTestRun(1); !errors.Is(err, store.ErrNotFound) {
+						t.Fatalf("empty ring wrote history: %v", err)
+					}
+					return
+				}
+				plan := n.expect(n.admin, http.MethodPost, path+"/estimate", body, http.StatusOK)
+				if got := plan["card"].(map[string]any)["probes"]; got != float64(1) {
+					t.Fatalf("probes = %v, want 1", got)
+				}
+				n.expect(n.admin, http.MethodPost, path, body, http.StatusAccepted)
+			})
+		}
 	}
 }
