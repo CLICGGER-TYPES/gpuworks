@@ -46,7 +46,6 @@ var readRoutes = map[string]bool{
 	"GET /api/v1/deployments":                                 true,
 	"GET /api/v1/deployments/{id}":                            true,
 	"GET /api/v1/deployments/{id}/candidates":                 true,
-	"GET /api/v1/deployments/{id}/draft":                      true,
 	"GET /api/v1/deployments/{id}/events":                     true,
 	"GET /api/v1/deployments/{id}/example":                    true,
 	"GET /api/v1/deployments/{id}/schedule":                   true,
@@ -160,7 +159,7 @@ var readRoutes = map[string]bool{
 	"POST /api/v1/server/outbound-policy/check":               true,
 }
 
-// ledgerCompleteRoutes are the write routes whose every COMMIT, every node
+// ledgerCompleteRoutes are the other routes whose every COMMIT, every node
 // RPC that may change something and every outbound call that is not a read
 // reaches the place that marks it on the request's own context: an empty
 // ledger then proves that nothing was sent. A route whose store methods
@@ -168,9 +167,14 @@ var readRoutes = map[string]bool{
 // (a file on the server's own disk), cannot be listed.
 // TestLedgerCompleteRoutesMarkEverySend fails on a send whose context does
 // not carry the request's ledger.
+//
+// A deployment's edit draft is a GET, but its effect is not read
+// (credentialReads), so it is not a read route; it sends nothing at all,
+// which the same test holds it to.
 var ledgerCompleteRoutes = map[string]bool{
 	"DELETE /api/v1/deployments/{id}":     true,
 	"DELETE /api/v1/platform-tokens/{id}": true,
+	"GET /api/v1/deployments/{id}/draft":  true,
 	"POST /api/v1/benchmarks":             true,
 	"POST /api/v1/platform-tokens":        true,
 }

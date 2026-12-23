@@ -93,7 +93,7 @@ var routeDocs = map[string]string{
 
 	"/api/v1/deployments/{}/candidates": "查询下一个副本的候选池；`status` 为 `room/busy/unmet/cordoned/offline`，支持 `offset`、`limit`（1–200，默认 50）。返回全量 `counts`、`unmet_by_key` 与一页 `items`；`room` 不保证能放下模型，需结合部署的 `placement_status` 判断。见[候选池查询](#候选池查询)",
 
-	"/api/v1/deployments/{}/draft": "把部署读回成创建它的请求（`deployment`），附 `revision` 与不可编辑字段 `locked`；部署页的编辑与「克隆并修改」由此回填。见[编辑部署](#编辑部署)",
+	"/api/v1/deployments/{}/draft": "把部署读回成创建它的请求（`deployment`），附 `revision` 与不可编辑字段 `locked`；部署页的编辑与「克隆并修改」由此回填。内容含环境变量与启动参数的原值，只给能编辑部署的调用方：`read` 令牌返回 `403 PLATFORM_TOKEN_READ_ONLY`。见[编辑部署](#编辑部署)",
 
 	"/api/v1/deployments/{}/events": "部署事件时间线（最新优先、游标分页、读取时折叠；`since`/`until` 只取时间窗口内的记录）",
 
@@ -107,7 +107,7 @@ var routeDocs = map[string]string{
 
 	"/api/v1/diagnostics/bundles/{}": "一次收集的状态（控制面集群上带 `member`，可以是其他成员保存的）；不存在时 404 `DIAGNOSTICS_BUNDLE_NOT_FOUND`；本成员没有、且有成员没有应答时 503 `DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE`（`params.member` 为没有应答的成员，多个时以 `, ` 连接），可以等它恢复后重试",
 
-	"/api/v1/diagnostics/bundles/{}/download": "下载已完成的收集（`application/gzip`，`gpuworks-diagnostics-<id>.tar.gz`）；控制面集群上其他成员保存的收集经成员通道从它那里流式转发；不存在或未完成时 404 `DIAGNOSTICS_BUNDLE_NOT_FOUND`；保存它的成员（或可能保存它的成员）不可达时 503 `DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE`，参数同上",
+	"/api/v1/diagnostics/bundles/{}/download": "下载已完成的收集（`application/gzip`，`gpuworks-diagnostics-<id>.tar.gz`）；控制面集群上其他成员保存的收集经成员通道从它那里流式转发；`read` 令牌返回 `403 PLATFORM_TOKEN_READ_ONLY`（见[启动配置里的密钥](#启动配置里的密钥)）；不存在或未完成时 404 `DIAGNOSTICS_BUNDLE_NOT_FOUND`；保存它的成员（或可能保存它的成员）不可达时 503 `DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE`，参数同上",
 
 	"/api/v1/diagnostics/debug-session": "当前调试采集（或上一次）`{session, limits}`：`session` 为 `{id, started_by, started_at, until, max_bytes, deployment_ids, nodes: [{uuid, name, state, reason?}], open, ended?, ended_at?, server_log_bytes, request_bytes, requests}`，从未开过时为 `null`；`limits` 是时长与大小的默认值和上限。节点 `state` 为 `collecting`、`skipped`（`reason` 为 `offline` 或 `unsupported`）或 `failed`；`ended` 为 `deadline`、`size_limit`、`stopped`、`leader_change`（随它所在的 leader 任期结束，集群换主时）或 `server_stopped`（单机服务停止）；集群上换主后，新 leader 显示上一次采集的记录，采集的文件留在原成员",
 

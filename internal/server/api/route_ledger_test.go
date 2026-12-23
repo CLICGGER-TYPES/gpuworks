@@ -176,6 +176,10 @@ func TestLedgerCompleteRoutesMarkEverySend(t *testing.T) {
 				{"delete", http.MethodDelete, "/api/v1/platform-tokens/{id}", fmt.Sprintf("/api/v1/platform-tokens/%d", id), "", true, false},
 			}
 		}},
+		{"deployment draft", func(t *testing.T, rig *tokenRig, _ string) []row {
+			w := addLaunchSecrets(t, rig)
+			return []row{{"draft", http.MethodGet, "/api/v1/deployments/{id}/draft", fmt.Sprintf("/api/v1/deployments/%d/draft", w.deployment), "", false, false}}
+		}},
 		{"benchmark create", func(t *testing.T, rig *tokenRig, artifacts string) []row {
 			// A node load origin probes the endpoint from the node (a
 			// node RPC that is not read-only) and pushes the admitted run
@@ -263,6 +267,9 @@ func TestLedgerCompleteRoutesMarkEverySend(t *testing.T) {
 							if ledger.Marks(kind) != counted[kind] {
 								t.Errorf("%s (%s) with a %s: %s marked %d, sent %d", key, r.name, a.name, kind, ledger.Marks(kind), counted[kind])
 							}
+						}
+						if r.method == http.MethodGet && len(inside) != 0 {
+							t.Errorf("%s (%s) with a %s: a GET sent %v", key, r.name, a.name, inside)
 						}
 						if r.commits && counted[rpccontext.CommitSend] == 0 {
 							t.Errorf("%s (%s) with a %s: no COMMIT counted; the row no longer reaches its write", key, r.name, a.name)

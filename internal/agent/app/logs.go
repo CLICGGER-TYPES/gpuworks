@@ -104,13 +104,14 @@ func (l *nodeLogs) streamLogs(ctx context.Context, ref string, follow bool, w io
 	}
 	driver, name := eng.Driver(), eng.ContainerNameFor(ref)
 	bw := bufio.NewWriter(w)
-	write := func(line string) error {
-		_, _ = bw.WriteString(line)
+	mask := newInstanceMask(eng, ref)
+	write := func(line containerLine) error {
+		_, _ = bw.WriteString(line.masked)
 		_ = bw.WriteByte('\n')
 		return bw.Flush()
 	}
 	if !follow {
-		lines, err := readLogFrom(ctx, driver, name, logPosition{}, 200)
+		lines, err := readLogFrom(ctx, driver, name, mask, logPosition{}, 200)
 		if err != nil {
 			return err
 		}
@@ -121,6 +122,6 @@ func (l *nodeLogs) streamLogs(ctx context.Context, ref string, follow bool, w io
 		}
 		return nil
 	}
-	fl := &logFollow{driver: driver, container: name, tail: 200, state: &logFollowState{}, wait: l.instanceLogs.readerWait, deliver: write}
+	fl := &logFollow{driver: driver, container: name, mask: mask, tail: 200, state: &logFollowState{}, wait: l.instanceLogs.readerWait, deliver: write}
 	return fl.run(ctx)
 }

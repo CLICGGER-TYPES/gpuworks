@@ -66,6 +66,12 @@ func RunDetached(ctx context.Context, r DetachedRun) (string, error) {
 	var stdout, stderr lockedBuffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	// The CLI may quote the command it was given; its text goes to the agent
+	// log and into the launch's failure reason.
+	stderrText := func() string {
+		secrets := commandlog.NewMasker(commandlog.SecretValues(nil, nil, r.Args))
+		return commandlog.Redact(secrets.Values(strings.TrimSpace(stderr.String())))
+	}
 	if err := ctx.Err(); err != nil {
 		if r.CreatedID != nil {
 			_, recordErr := r.CreatedID()
@@ -95,7 +101,7 @@ func RunDetached(ctx context.Context, r DetachedRun) (string, error) {
 			err = errors.Join(err, recordErr)
 		}
 		if err != nil {
-			message := strings.TrimSpace(stderr.String())
+			message := stderrText()
 			slog.Warn("runtime command failed", "runtime", r.CLI, "args", commandlog.Argv(loggedArgs), "err", err, "stderr_tail", tailText(message, 400))
 			cleanupErr := errors.Join(recordErr, removeCreatedRun(r, createdID))
 			if r.CreatedID != nil && createdID == "" && runWasKilled(err) {
@@ -116,7 +122,7 @@ func RunDetached(ctx context.Context, r DetachedRun) (string, error) {
 		slog.Warn("runtime run timed out; reclaiming its container in the background", "runtime", r.CLI, "container", r.Name, "timeout", timeout)
 		go reapAbandonedRun(r, cmd, done, &stdout)
 		message := fmt.Sprintf("%s run timed out after %s: container creation has not completed; cleanup continues in the background", r.CLI, timeout)
-		if detail := strings.TrimSpace(stderr.String()); detail != "" {
+		if detail := stderrText(); detail != "" {
 			message += "; runtime stderr: " + tailText(detail, 400)
 		}
 		return "", errors.New(message)

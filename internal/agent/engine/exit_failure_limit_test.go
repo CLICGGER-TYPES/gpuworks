@@ -177,7 +177,7 @@ func TestLimitIsReadOutsideAStartupExitToo(t *testing.T) {
 	const gib = int64(1) << 30
 	e := newHermeticEngine(&loggingHeadlessDriver{headlessTestDriver: &headlessTestDriver{}, logs: limitPPULog}, func(proto.InstanceStatus) {}, slog.Default(), t.TempDir())
 	timeout := proto.RuntimeFailure{Code: proto.ErrorWorkerReadinessTimeout, Phase: proto.PhaseHealthCheck}
-	e.attachOutput(t.Context(), "c", gib, &timeout, true)
+	e.attachOutput(t.Context(), "c", proto.InstanceDesiredState{VRAMLimitBytes: gib}, &timeout, true)
 	if len(timeout.Causes) != 1 || timeout.Causes[0].Code != enginelog.CodeDGPUMemoryLimit {
 		t.Fatalf("running container: %+v", timeout.Causes)
 	}

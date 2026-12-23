@@ -77,6 +77,11 @@ func (a *apiHandlers) listDeployments(w http.ResponseWriter, r *http.Request) {
 		for _, d := range matched {
 			out = append(out, a.deploymentDTOFrom(pageRows, d, false))
 		}
+		if !a.readsLaunchSecrets(r) {
+			for i := range out {
+				maskDeployment(&out[i], matched[i])
+			}
+		}
 		writeJSON(w, http.StatusOK, dto.NewList(out))
 		return
 	}
