@@ -445,6 +445,23 @@ func tenantRefusalTx(db *gorm.DB, id TenantID) error {
 	return nil
 }
 
+// tenantOpenTx refuses, in tx, a tenant that cannot be given an account:
+// ErrTenantNotFound for an id no tenant has, and ErrTenantDisabled for a
+// disabled one. The default tenant always exists and is never disabled.
+func tenantOpenTx(tx *gorm.DB, id TenantID) error {
+	if id == DefaultTenantID {
+		return nil
+	}
+	row, err := tenantRowTx(tx, id)
+	if err != nil {
+		return err
+	}
+	if row.DisabledAt != nil {
+		return ErrTenantDisabled
+	}
+	return nil
+}
+
 // DisableTenant disables tenant id for reason (admin, policy or security)
 // and deletes its management sessions in the same transaction (ADR 0100
 // decisions 5 and 6); its account rows are not touched. The default tenant

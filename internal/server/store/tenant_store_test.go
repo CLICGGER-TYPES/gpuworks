@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -342,5 +343,44 @@ func TestEveryHandleMethodStaysInItsTenant(t *testing.T) {
 		if u.TenantID != want || u.DisabledAt != nil {
 			t.Fatalf("after tenant 2's writes, account %d %q is in tenant %d (disabled %v); want tenant %d, enabled", u.ID, u.Username, u.TenantID, u.DisabledAt, want)
 		}
+	}
+}
+
+// An account is created only in a tenant that exists and is enabled, decided
+// in the transaction that creates it: users.tenant_id has no foreign key, so
+// nothing else would stop an account in no tenant. A refusal writes neither
+// the account nor the link, and enabling the tenant lets it in.
+//
+//	go test -tags tenantguard ./internal/server/store -run TestAnExternalAccountNeedsAnOpenTenant
+func TestAnExternalAccountNeedsAnOpenTenant(t *testing.T) {
+	st := openUserIdentitiesStore(t)
+	second := secondTenant(t, st)
+	ctx := context.Background()
+	if _, err := st.DisableTenant(ctx, 2, LockReasonAdmin); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		tenant TenantID
+		want   error
+	}{{0, ErrTenantNotFound}, {9, ErrTenantNotFound}, {2, ErrTenantDisabled}} {
+		if _, _, err := st.InTenant(c.tenant).CreateNamedExternalUser("carol", "Carol", "acme", "corp:9"); !errors.Is(err, c.want) {
+			t.Fatalf("an account in tenant %d = %v, want %v", c.tenant, err, c.want)
+		}
+	}
+	var users, links int64
+	if err := st.DB().Raw("SELECT count(*) FROM users WHERE username = 'carol'").Scan(&users).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Raw("SELECT count(*) FROM user_identities").Scan(&links).Error; err != nil {
+		t.Fatal(err)
+	}
+	if users != 0 || links != 0 {
+		t.Fatalf("the refusals left %d accounts and %d links", users, links)
+	}
+	if _, err := st.EnableTenant(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	if u, _, err := second.CreateNamedExternalUser("carol", "Carol", "acme", "corp:9"); err != nil || u.TenantID != 2 {
+		t.Fatalf("an account in the enabled tenant = %+v %v", u, err)
 	}
 }

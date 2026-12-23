@@ -42,7 +42,9 @@ func (t *TenantStore) CreateExternalUser(username, source, subject string) (*Use
 // CreateNamedExternalUser is CreateExternalUser with the display name an
 // identity connector gave (ADR 0135 decision 3): it goes through
 // displayname.Clean, and a value outside the rule is ErrDisplayNameInvalid
-// with nothing created.
+// with nothing created. A tenant that does not exist is ErrTenantNotFound and
+// a disabled one ErrTenantDisabled, read in the transaction that creates the
+// account, so neither ever gains one.
 func (t *TenantStore) CreateNamedExternalUser(username, displayName, source, subject string) (*User, *UserIdentity, error) {
 	if !identitySourcePattern.MatchString(source) || subject == "" || len(subject) > maxIdentitySubject {
 		return nil, nil, ErrInvalidIdentity
@@ -54,6 +56,11 @@ func (t *TenantStore) CreateNamedExternalUser(username, displayName, source, sub
 	var u User
 	var link UserIdentity
 	err = t.db().Transaction(func(tx *gorm.DB) error {
+		// users.tenant_id has no foreign key: a tenant that does not exist
+		// would be given an account nobody can reach.
+		if err := tenantOpenTx(tx, t.id); err != nil {
+			return err
+		}
 		var n int64
 		if err := t.identities(tx).Where("source = ? AND subject = ?", source, subject).Count(&n).Error; err != nil {
 			return err
@@ -94,13 +101,8 @@ func createExternalUserRow(tx *gorm.DB, u *User) error {
 	return nil
 }
 
-// LinkedAccount is the account linked to (source, subject) and the link, or
-// ErrNotFound.
-func (s *Store) LinkedAccount(source, subject string) (*User, *UserIdentity, error) {
-	return s.defaultTenant().LinkedAccount(source, subject)
-}
-
-// LinkedAccount is Store.LinkedAccount within the tenant.
+// LinkedAccount is the tenant's account linked to (source, subject) and the
+// link, or ErrNotFound.
 func (t *TenantStore) LinkedAccount(source, subject string) (*User, *UserIdentity, error) {
 	if !identitySourcePattern.MatchString(source) || subject == "" || len(subject) > maxIdentitySubject {
 		return nil, nil, ErrNotFound
@@ -145,13 +147,9 @@ func (t *TenantStore) linkedAccountTx(tx *gorm.DB, source, subject string) (*Use
 }
 
 // RenameLinkedAccount gives the account linked to (source, subject) another
-// username, as a directory sync asks; a taken one is ErrUsernameTaken.
-// Sessions and keys are unaffected: they name the account by id.
-func (s *Store) RenameLinkedAccount(source, subject, username string) (*User, error) {
-	return s.defaultTenant().RenameLinkedAccount(source, subject, username)
-}
-
-// RenameLinkedAccount is Store.RenameLinkedAccount within the tenant.
+// username, as a directory sync asks; one another account of the tenant has is
+// ErrUsernameTaken. Sessions and keys are unaffected: they name the account by
+// id.
 func (t *TenantStore) RenameLinkedAccount(source, subject, username string) (*User, error) {
 	var out *User
 	err := t.db().Transaction(func(tx *gorm.DB) error {
@@ -181,21 +179,11 @@ func (t *TenantStore) RenameLinkedAccount(source, subject, username string) (*Us
 
 // DisableLinkedAccount disables the account linked to (source, subject), as
 // DisableUser does.
-func (s *Store) DisableLinkedAccount(source, subject string) (*User, error) {
-	return s.defaultTenant().DisableLinkedAccount(source, subject)
-}
-
-// DisableLinkedAccount is Store.DisableLinkedAccount within the tenant.
 func (t *TenantStore) DisableLinkedAccount(source, subject string) (*User, error) {
 	return t.changeLinkedAccount(source, subject, func(tx *gorm.DB, u *User) (accountChange, error) { return t.disableUserTx(tx, u) })
 }
 
 // EnableLinkedAccount enables the account linked to (source, subject) again.
-func (s *Store) EnableLinkedAccount(source, subject string) (*User, error) {
-	return s.defaultTenant().EnableLinkedAccount(source, subject)
-}
-
-// EnableLinkedAccount is Store.EnableLinkedAccount within the tenant.
 func (t *TenantStore) EnableLinkedAccount(source, subject string) (*User, error) {
 	return t.changeLinkedAccount(source, subject, func(tx *gorm.DB, u *User) (accountChange, error) { return t.enableUserTx(tx, u) })
 }
@@ -263,12 +251,6 @@ func (t *TenantStore) changeLinkedAccount(source, subject string, write func(*go
 // linked to (source, subject) at once, as a sign-out from the identity source
 // asks; its platform tokens and API keys are unaffected. It answers the
 // account and how many of its sessions ended.
-func (s *Store) RevokeLinkedAccountSessions(source, subject string) (*User, int, error) {
-	return s.defaultTenant().RevokeLinkedAccountSessions(source, subject)
-}
-
-// RevokeLinkedAccountSessions is Store.RevokeLinkedAccountSessions within the
-// tenant.
 func (t *TenantStore) RevokeLinkedAccountSessions(source, subject string) (*User, int, error) {
 	var out *User
 	var sessions []ManagementSession
@@ -292,15 +274,11 @@ func (t *TenantStore) RevokeLinkedAccountSessions(source, subject string) (*User
 	return out, len(sessions), nil
 }
 
-// AccountsBySource pages through the accounts linked through source, in link
-// order: the links whose id is above after, at most limit of them (a range
-// read on idx_user_identities_tenant_source, then the accounts by id). next is the
-// last link id read, the after of the next page; 0 when there is no more.
-func (s *Store) AccountsBySource(source string, after uint, limit int) (accounts []SourceAccount, next uint, err error) {
-	return s.defaultTenant().AccountsBySource(source, after, limit)
-}
-
-// AccountsBySource is Store.AccountsBySource within the tenant.
+// AccountsBySource pages through the tenant's accounts linked through source,
+// in link order: the links whose id is above after, at most limit of them (a
+// range read on idx_user_identities_tenant_source, then the accounts by id).
+// next is the last link id read, the after of the next page; 0 when there is
+// no more.
 func (t *TenantStore) AccountsBySource(source string, after uint, limit int) (accounts []SourceAccount, next uint, err error) {
 	if !identitySourcePattern.MatchString(source) || limit <= 0 {
 		return nil, 0, ErrInvalidIdentity

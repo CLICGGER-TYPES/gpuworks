@@ -15,6 +15,8 @@ const (
 	// management sessions, platform tokens and inference API keys of its
 	// accounts are refused, and so is its new work (ADR 0100 decision 5).
 	ErrorTenantDisabled = "TENANT_DISABLED"
+	// ErrorTenantNotFound: no tenant has the slug or the id given.
+	ErrorTenantNotFound = "TENANT_NOT_FOUND"
 	// ErrorAccountLocked: the account is locked ({reason}: admin, policy or
 	// security; {until}, when set, is when the lock ends by itself); sign-in,
 	// management sessions and platform tokens of the user are refused, its

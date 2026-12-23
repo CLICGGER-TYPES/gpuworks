@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -112,6 +113,21 @@ func (r fakeIdentityRoutes) Routes(mt api.Mounter) {
 			return
 		}
 		profile := accounts.Profile{Username: q.Get("username"), DisplayName: q.Get("display_name")}
+		if in := q.Get("in"); in != "" {
+			// A connector that picks the tenant (its id) itself.
+			tenant, err := strconv.ParseUint(in, 10, 32)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			acc := r.m.accounts.In(uint(tenant))
+			outcome := acc.Outcome
+			if q.Get("linked_only") != "" {
+				outcome = acc.OutcomeWithoutProvisioning
+			}
+			r.m.host.FinishSignIn(w, req, r.m.sources[0], outcome(r.m.sources[0], q.Get("subject"), profile, handle))
+			return
+		}
 		if q.Get("linked_only") != "" {
 			// A connector that must not create accounts now.
 			r.m.host.FinishSignIn(w, req, r.m.sources[0], r.m.accounts.OutcomeWithoutProvisioning(r.m.sources[0], q.Get("subject"), profile, handle))
@@ -324,7 +340,7 @@ func TestIdentitySourcesAreExclusiveAndProvisioningIsTheSites(t *testing.T) {
 	if code, _ := refusalOf(t, e, c); code != messages.ErrorIdentityNotProvisioned {
 		t.Fatalf("the sign-in page shows %q under provision: existing", code)
 	}
-	if _, _, err := e.Store().LinkedAccount("acme", "stranger"); !errors.Is(err, store.ErrNotFound) {
+	if _, _, err := e.Store().InTenant(store.DefaultTenantID).LinkedAccount("acme", "stranger"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("an account was created: %v", err)
 	}
 }

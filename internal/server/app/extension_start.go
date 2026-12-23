@@ -111,7 +111,7 @@ func startExtensions(cfg Config, a *App, master string, deps *api.Deps) (err err
 			a.proxy.Close()
 		}
 	}()
-	acctReg := accounts.NewRegistry(accountStore{a.store}, cfg.AuthExternalProvision, a.log.With("component", "accounts"))
+	acctReg := accounts.NewRegistry(newAccountStore(a.store), cfg.AuthExternalProvision, a.log.With("component", "accounts"))
 	if a.settings != nil {
 		acctReg.SetProvisionReader(a.settings.AuthExternalProvision)
 	}

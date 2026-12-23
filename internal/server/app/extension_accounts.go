@@ -25,7 +25,8 @@ type SignInEntry struct {
 }
 
 // Accounts is the module's handle on the accounts of the identity sources it
-// declared (package accounts). It may be called at any time; its operations
+// declared (package accounts), in the default tenant; Accounts().In(tenant)
+// is the same handle in another tenant. It may be called at any time; its operations
 // refuse sources the module did not declare while Init ran.
 func (h *Host) Accounts() *accounts.Accounts { return h.reg.accounts.For(h.name) }
 
@@ -35,7 +36,8 @@ func (h *Host) Accounts() *accounts.Accounts { return h.reg.accounts.For(h.name)
 // with the refusal, which the page shows (ADR 0085 decision 6). The browser
 // ends where FinishSignIn of Accounts().Outcome sends it. A callback ends in
 // exactly one of CompleteSignIn, FinishSignIn or RefuseSignIn and writes
-// nothing after it.
+// nothing after it. It signs in to the default tenant; a sign-in to another
+// ends in FinishSignIn with the outcome of Accounts().In(tenant).
 func (h *Host) CompleteSignIn(w http.ResponseWriter, r *http.Request, source, subject string, p accounts.Profile, handle string) {
 	h.finishSignIn(w, r, source, h.Accounts().Outcome(source, subject, p, handle))
 }
@@ -44,6 +46,8 @@ func (h *Host) CompleteSignIn(w http.ResponseWriter, r *http.Request, source, su
 // for the module: Accounts().Outcome, which creates the account of an
 // unlinked identity when the site provisions accounts, or
 // Accounts().OutcomeWithoutProvisioning, which never does (ADR 0135 decision
+// 6), each in the tenant of the handle it was asked of: the outcome of
+// Accounts().In(tenant).Outcome signs in to that tenant (ADR 0136 decision
 // 6). The browser goes to the core's completion with the ticket, or to the
 // sign-in page with the refusal, as CompleteSignIn sends it. A connector
 // that must not create accounts now, such as while its availability is
@@ -121,11 +125,26 @@ func (h *Host) OfferSignIn(e SignInEntry) error {
 	return h.reg.accounts.Offer(h.name, accounts.Entry{Source: e.Source, Label: e.Label, Icon: e.Icon, Start: e.Start})
 }
 
-// accountStore adapts the server store to accounts.Store: the store's rows
+// accountStore adapts one tenant of the server store to accounts.Store: the store's rows
 // become accounts.User and accounts.Account, a missing link on a read is
 // accounts.ErrNotLinked, and the store's refusals become the product codes a
 // connector reads.
-type accountStore struct{ st *store.Store }
+type accountStore struct {
+	all *store.Store
+	st  *store.TenantStore
+}
+
+// newAccountStore is the account store in the default tenant, where a
+// module's Accounts starts.
+func newAccountStore(st *store.Store) accountStore {
+	return accountStore{all: st, st: st.InTenant(store.DefaultTenantID)}
+}
+
+func (s accountStore) Tenant() uint { return uint(s.st.Tenant()) }
+
+func (s accountStore) In(tenant uint) accounts.Store {
+	return accountStore{all: s.all, st: s.all.InTenant(store.TenantID(tenant))}
+}
 
 // accountUser is u as the account rules see it, its state read once at now
 // through the store's one decision (ADR 0100 decision 7).
@@ -151,9 +170,7 @@ func (s accountStore) LinkedAccount(source, subject string) (accounts.User, uint
 }
 
 func (s accountStore) CreateExternalUser(username, displayName, source, subject string) (accounts.User, uint, error) {
-	// A connector creates in the default tenant until ADR 0094's step 3
-	// gives Host.Accounts a tenant.
-	u, link, err := s.st.InTenant(store.DefaultTenantID).CreateNamedExternalUser(username, displayName, source, subject)
+	u, link, err := s.st.CreateNamedExternalUser(username, displayName, source, subject)
 	if err != nil {
 		return accounts.User{}, 0, accountError(err, username)
 	}
@@ -169,7 +186,7 @@ func (s accountStore) RenameLinkedAccount(source, subject, username string) (acc
 }
 
 func (s accountStore) SetLinkedAccountDisplayName(source, subject, displayName string) (accounts.User, error) {
-	u, err := s.st.InTenant(store.DefaultTenantID).SetLinkedAccountDisplayName(source, subject, displayName)
+	u, err := s.st.SetLinkedAccountDisplayName(source, subject, displayName)
 	if err != nil {
 		return accounts.User{}, accountError(err, "")
 	}
@@ -193,9 +210,7 @@ func (s accountStore) EnableLinkedAccount(source, subject string) (accounts.User
 }
 
 func (s accountStore) LockLinkedAccount(source, subject, reason string, until *time.Time) (accounts.User, error) {
-	// A connector's lock is in the default tenant until ADR 0094's step 3
-	// gives Host.Accounts a tenant.
-	u, err := s.st.InTenant(store.DefaultTenantID).LockLinkedAccount(source, subject, reason, until)
+	u, err := s.st.LockLinkedAccount(source, subject, reason, until)
 	if err != nil {
 		return accounts.User{}, accountLockError(err, reason, until)
 	}
@@ -203,7 +218,7 @@ func (s accountStore) LockLinkedAccount(source, subject, reason string, until *t
 }
 
 func (s accountStore) UnlockLinkedAccount(source, subject string) (accounts.User, error) {
-	u, err := s.st.InTenant(store.DefaultTenantID).UnlockLinkedAccount(source, subject)
+	u, err := s.st.UnlockLinkedAccount(source, subject)
 	if err != nil {
 		return accounts.User{}, accountLockError(err, "", nil)
 	}
@@ -249,9 +264,8 @@ func (s accountStore) AccountsBySource(source string, after uint, limit int) ([]
 }
 
 func (s accountStore) IssueSignInTicket(userID, linkID uint, source, handle string, ttl time.Duration) (string, error) {
-	// A connector signs in to the default tenant until Host.Accounts takes
-	// a tenant (ADR 0094 step 3); the ticket records it.
-	return s.st.InTenant(store.DefaultTenantID).IssueSignInTicket(userID, linkID, source, handle, ttl)
+	// The ticket records the tenant, where its redemption signs in.
+	return s.st.IssueSignInTicket(userID, linkID, source, handle, ttl)
 }
 
 // accountError turns the store's account errors into the product errors a
@@ -260,6 +274,10 @@ func accountError(err error, username string) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, store.ErrTenantDisabled):
+		return messages.TenantDisabled()
+	case errors.Is(err, store.ErrTenantNotFound):
+		return messages.WrapProductError(messages.ErrorTenantNotFound, "no tenant has this id", nil, err)
 	case errors.Is(err, store.ErrNotFound):
 		return messages.WrapProductError(messages.ErrorExternalIdentityNotFound, "no account is linked to this identity", nil, err)
 	case errors.Is(err, store.ErrProtectedAccount):

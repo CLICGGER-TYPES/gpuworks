@@ -61,7 +61,7 @@ const (
 	ErrorManagementOriginRejected               = "MANAGEMENT_ORIGIN_REJECTED"
 	ErrorAdministratorRequired                  = "ADMINISTRATOR_REQUIRED"
 	ErrorUserNotFound                           = "USER_NOT_FOUND"
-	ErrorTenantNotFound                         = "TENANT_NOT_FOUND"
+	ErrorTenantNotFound                         = messages.ErrorTenantNotFound
 	ErrorUserDisabled                           = messages.ErrorUserDisabled
 	ErrorAccountLocked                          = messages.ErrorAccountLocked
 	ErrorLocalPasswordDisabled                  = "LOCAL_PASSWORD_DISABLED"
