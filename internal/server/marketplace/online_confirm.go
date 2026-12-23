@@ -123,13 +123,14 @@ func (p *Previews) ConfirmOnline(ctx context.Context, account, tenant uint, acce
 	if err != nil {
 		return zero, previewError(err)
 	}
-	var required []string
-	for _, r := range checked.Risks {
-		if r.Level == "high" {
-			required = append(required, r.ID)
-		}
+	// Without the model document the local risks come only with the artifact.
+	// verifiedGuard then refuses with the full list, and the caller has to be
+	// able to come back with it.
+	before := checkRisks
+	if !checked.risksComplete {
+		before = checkKnownRisks
 	}
-	if err = checkRisks(required, in.AcceptedRiskIDs); err != nil {
+	if err = before(checked.Risks, in.AcceptedRiskIDs); err != nil {
 		return zero, err
 	}
 	if in.Intent != "import_only" {
@@ -166,8 +167,8 @@ func (p *Previews) onlineOriginal(ctx context.Context, account uint, d checkedRe
 	if p.catalog.bundle != nil {
 		return p.catalog.bundle.artifact(d.ReleaseID, d.Format), "", nil
 	}
-	// The caller compared every accepted risk already. The Hub only knows,
-	// and only accepts, the ones it declared.
+	// The caller checked that every known risk is accepted. The Hub only
+	// knows, and only accepts, the ones it declared.
 	raw, receipt, err := p.catalog.acquire(ctx, d, append([]string{}, d.hubRisks...), expires, importing && p.receipts && d.previous == nil)
 	if err != nil {
 		return nil, "", err

@@ -84,6 +84,9 @@ type checkedRelease struct {
 	signed   []byte
 	hubRisks []string // high risks the Hub itself declared and wants accepted
 	previous *marketstate.CommunityComparison
+	// risksComplete says that Risks also holds the local ones, which take the
+	// model document to find.
+	risksComplete bool
 }
 
 func (p *Previews) planDetail(ctx context.Context, ref dto.CommunityRelease, access dto.CommunityCatalogAccess, opts releaseOptions) (checkedRelease, error) {
@@ -214,8 +217,8 @@ func communityRisk(r officialspec.Exposure) dto.CommunityRisk {
 
 // addLocalRisks completes the declared risks with the ones this server finds
 // in the model document. A Hub that does not serve the document leaves them
-// unknown here; importing then still computes them from the artifact and
-// refuses the ones nobody was shown.
+// unknown here; importing then computes them from the artifact and refuses the
+// ones not accepted, with what each of them is (risksRequired).
 func (d *checkedRelease) addLocalRisks(risks []officialspec.Exposure) {
 	for _, r := range risks {
 		if !slices.ContainsFunc(d.Risks, func(known dto.CommunityRisk) bool { return known.ID == r.ID }) {
@@ -226,6 +229,7 @@ func (d *checkedRelease) addLocalRisks(risks []officialspec.Exposure) {
 			}
 		}
 	}
+	d.risksComplete = true
 	slices.SortFunc(d.Risks, func(a, b dto.CommunityRisk) int { return strings.Compare(a.ID, b.ID) })
 }
 

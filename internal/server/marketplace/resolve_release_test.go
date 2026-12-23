@@ -34,6 +34,7 @@ type releaseLab struct {
 	ref      dto.CommunityRelease
 	manifest string
 	hook     atomic.Value // func(http.ResponseWriter, *http.Request) bool
+	delivery atomic.Value // the same, for a test that lets the artifact be fetched
 	mu       sync.Mutex
 	paths    []string
 }
@@ -64,6 +65,9 @@ func newReleaseLab(t *testing.T) *releaseLab {
 		l.mu.Lock()
 		l.paths = append(l.paths, r.RequestURI)
 		l.mu.Unlock()
+		if h := l.delivery.Load(); h != nil && h.(func(http.ResponseWriter, *http.Request) bool)(w, r) {
+			return
+		}
 		if r.Method != "GET" || r.ContentLength != 0 || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" ||
 			r.Header.Get("X-Catalog-Check") != "" || r.Header.Get("X-Import-Nonce") != "" {
 			t.Error("unexpected credentials, method, body or joint catalog check")

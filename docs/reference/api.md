@@ -1059,7 +1059,7 @@ const importBody = {
 
 同一租户和账号在 24 小时内以原键重试同一档位的相同请求，可取回原部署 ID，服务重启后仍有效。原键改请求返回 409 `IDEMPOTENCY_CONFLICT`。换键重用票据返回 409 `PREVIEW_CONSUMED`。未提交成功且评估已过期时需要重新评估。
 
-编辑受管部署时，部署始终使用创建时的原版本，副本之后升级或移除都不影响编辑，租户内能编辑部署的账号都可以操作。带 `deployment_id` 的 `POST /api/v1/evaluate` 按该版本预览，不返回 `community_check`，也不要求节点已准备好镜像和权重。预览与 `PUT /api/v1/deployments/{id}`（含 `dry_run=1`）执行相同的检查。镜像、启动参数或容器覆盖有变化时，重新核验原版本的签名、撤回和信任有效期。若变化带来创建时未确认的高危项，返回 `DEPLOYMENT_EDIT_RISK_UNCONFIRMED`，`params.fields` 列出涉及的字段，请重新部署该模板并确认风险。启动配置不变的编辑不受影响，例如改名或调整副本数。
+编辑受管部署时，部署始终使用创建时的原版本，副本之后升级、移除，或私有副本被所有者改写，都不影响编辑，租户内能编辑部署的账号都可以操作。带 `deployment_id` 的 `POST /api/v1/evaluate` 按该版本预览，不返回 `community_check`，也不要求节点已准备好镜像和权重。预览与 `PUT /api/v1/deployments/{id}`（含 `dry_run=1`）执行相同的检查。镜像、启动参数或容器覆盖有变化时，重新核验原版本的签名、撤回和信任有效期。若变化带来创建时未确认的高危项，返回 `DEPLOYMENT_EDIT_RISK_UNCONFIRMED`，`params.fields` 列出涉及的字段，请重新部署该模板并确认风险。启动配置不变的编辑不受影响，例如改名或调整副本数。
 
 受管部署不能克隆，也不能「克隆并修改」，因为副本是一次新的部署，需要重新核验版本并确认风险。部署详情、列表和 draft 的 `clone_eligible` 给出判断，`POST /api/v1/deployments/{id}/clone` 返回 409 `DEPLOYMENT_CLONE_MANAGED`。请从模板重新部署。
 
@@ -1087,11 +1087,11 @@ const importBody = {
 
 `templates.manage` 调用方用 `multipart/form-data` 的唯一 `file` 部分提交原始 YAML 或 `.gpuworks-catalog.tar.gz`，上限 16,000,000 字节。结构错误返回 400，超限返回 413，内容或签名无效返回 422，已知撤回返回 410，发布标识冲突返回 409。成功返回 200 和 `Cache-Control: no-store`。
 
-`hub, plan_id, release_id, publisher_id, source, model_key, spec_name, version` 标识方案，`file_sha, manifest_sha, format, files, image, weights` 描述收到的文件及依赖。`last_verified_at` 是本地撤回清单的核验时间，未知为 null，`revocations_stale` 表示无法确认最新撤回状态。首次预览的 `expected_local_release_id` 为 null，已有副本时返回其当前发布 ID 和强 ETag。`diff` 列出变化，`risks` 保留原始字段和值。`risks` 除发布方签名声明的风险外，还包括服务端从模板内容自行识别的项目，如手工启动命令、启动前命令、备用镜像地址、随附文件、加载代码或更改下载来源的环境变量和引擎插件。在线来源不提供模板正文时，预览只列出签名声明的风险，确认导入时仍按原件核对，未确认的高危项返回 422 `RISK_ACK_REQUIRED`。
+`hub, plan_id, release_id, publisher_id, source, model_key, spec_name, version` 标识方案，`file_sha, manifest_sha, format, files, image, weights` 描述收到的文件及依赖。`last_verified_at` 是本地撤回清单的核验时间，未知为 null，`revocations_stale` 表示无法确认最新撤回状态。首次预览的 `expected_local_release_id` 为 null，已有副本时返回其当前发布 ID 和强 ETag。`diff` 列出变化，`risks` 保留原始字段和值。`risks` 除发布方签名声明的风险外，还包括服务端从模板内容自行识别的项目，如手工启动命令、启动前命令、备用镜像地址、随附文件、加载代码或更改下载来源的环境变量和引擎插件。在线来源不提供模板正文时，预览只列出签名声明的风险，确认导入时先要求接受这些风险，再按下载的原件核对。原件中有未确认的高危项时返回 422 `RISK_ACK_REQUIRED` 并列出全部高危风险，核对后可用同一预览和新的幂等键重新提交。
 
 `can_import` 表示内容允许在确认后保存。缺少硬件、镜像、权重或 `deployments.create` 仅影响 `blockers` 与 `can_deploy`。在线预览的 `REQUIREMENT_UNKNOWN` 表示部分条件待核验，不能进入部署配置。`can_deploy` 只反映本地预检，不预留资源。`preview_token` 绑定当前账号、租户、文件、签名清单和副本版本，有效期最长五分钟，截止时间为 `expires_at`。取消只需丢弃票据。重启后需重新预览。
 
-确认时必须具有 `templates.manage`。在线预览后向 `POST /api/v1/community/imports` 直接提交 `application/json` 格式的 `metadata`，无文件、外部地址或下载凭证。离线预览后提交 `multipart/form-data`，包含预览时的原始 `file` 和唯一的 `metadata` JSON（不超过 64 KiB）。`metadata` 须有 `preview_token, expected_local_release_id, accepted_risk_ids, intent` 四个字段。首次导入显式传 null 且不带 `If-Match`。已有副本时传当前发布 ID 和预览返回的强 ETag 作为 `If-Match`，过期或缺失返回 412 `REVISION_MISMATCH`。接收人独立勾选全部高危风险，无高危项传空数组。遗漏、重复或额外确认返回 422 `RISK_ACK_REQUIRED`，`params.required_risk_ids` 列出必选 ID。
+确认时必须具有 `templates.manage`。在线预览后向 `POST /api/v1/community/imports` 直接提交 `application/json` 格式的 `metadata`，无文件、外部地址或下载凭证。离线预览后提交 `multipart/form-data`，包含预览时的原始 `file` 和唯一的 `metadata` JSON（不超过 64 KiB）。`metadata` 须有 `preview_token, expected_local_release_id, accepted_risk_ids, intent` 四个字段。首次导入显式传 null 且不带 `If-Match`。已有副本时传当前发布 ID 和预览返回的强 ETag 作为 `If-Match`，过期或缺失返回 412 `REVISION_MISMATCH`。接收人独立勾选全部高危风险，无高危项传空数组。遗漏、重复或额外确认返回 422 `RISK_ACK_REQUIRED`，`params.required_risk_ids` 列出必选 ID，`params.risks` 按预览 `risks` 的格式给出这些风险的内容。
 
 `intent=import_only` 仅保存只读副本并返回 `next=copies`。`intent=configure` 再查 `deployments.create` 和资源，受阻时返回 422 `DEPLOYMENT_BLOCKED` 和 `params.blockers`，不保存。通过时返回 `next=configure`。成功均为 200，包含 `copy_id, release_id, reused, next`。导入不会下载镜像或权重，也不创建部署。升级保留旧版附件。
 

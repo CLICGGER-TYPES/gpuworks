@@ -642,3 +642,34 @@ test("a late marketplace preview preserves the open detail tab", async t => {
   assert.equal(screen.getByRole("tab", { name: /适配与风险/ }).getAttribute("aria-selected"), "true");
   assert.ok(screen.getByText("--trust-remote-code"));
 });
+
+test("risks only the downloaded original reveals are shown and can be accepted with the same preview", async t => {
+  t.mock.method(api.community, "detail", async () => releaseDetail());
+  const ticket = t.mock.method(api.community, "preview", async () => releaseReview);
+  const revealed = { id: "risk2", field_path: "spec.manual_command", code: "manual_command", value: "exec serve", level: "high" };
+  const confirm = t.mock.method(api.community, "confirm", async () => { throw new APIError("RISK_ACK_REQUIRED", undefined, "", 422); });
+  confirm.mock.mockImplementationOnce(async () => {
+    throw new APIError("RISK_ACK_REQUIRED", { required_risk_ids: ["risk1", "risk2"], risks: [...details.risks, revealed] }, "", 422);
+  });
+  const user = mount();
+  await user.click(await screen.findByRole("button", { name: "仅导入模板" }));
+  await user.click(await screen.findByRole("checkbox", { name: /运行外部代码/ }));
+  await user.click(screen.getByRole("button", { name: "确认导入" }));
+  assert.match((await screen.findByRole("alert")).textContent!, /预览时未能列出的高危风险/);
+  assert.ok(screen.getByText("exec serve"));
+  const added = screen.getByRole("checkbox", { name: /手工启动命令/ });
+  assert.equal(added.getAttribute("aria-checked"), "false");
+  assert.equal(screen.getByRole("checkbox", { name: /运行外部代码/ }).getAttribute("aria-checked"), "true");
+  assert.ok((screen.getByRole("button", { name: "确认导入" }) as HTMLButtonElement).disabled);
+  await user.click(added);
+  await user.click(screen.getByRole("button", { name: "确认导入" }));
+  await waitFor(() => assert.equal(confirm.mock.callCount(), 2));
+  const [first, second] = confirm.mock.calls.map(call => call.arguments);
+  assert.deepEqual(first[0].accepted_risk_ids, ["risk1"]);
+  assert.deepEqual(second[0].accepted_risk_ids, ["risk1", "risk2"]);
+  assert.equal(second[0].preview_token, first[0].preview_token);
+  assert.notEqual(second[1], first[1]);
+  assert.equal(ticket.mock.callCount(), 1);
+  // A refusal that reveals nothing new asks for a new preview, as before.
+  assert.ok((await screen.findAllByRole("button", { name: "重新预览" })).length > 0);
+});

@@ -146,12 +146,44 @@ func checkExpected(current *marketstate.CommunityComparison, in dto.CommunityImp
 	return nil
 }
 
-func checkRisks(required, accepted []string) error {
-	slices.Sort(required)
-	if !slices.Equal(required, accepted) {
-		return messages.NewProductError(messages.ErrorCommunityRisks, "risk acknowledgement required", map[string]any{"required_risk_ids": required})
+// checkRisks requires accepted to be exactly the high risks of risks.
+func checkRisks(risks []dto.CommunityRisk, accepted []string) error {
+	high, required := highRisks(risks)
+	if slices.Equal(required, accepted) {
+		return nil
+	}
+	return risksRequired(high, required)
+}
+
+// checkKnownRisks requires accepted to hold every high risk of risks, which
+// are not all of them: what else it holds is for checkRisks to judge on the
+// artifact.
+func checkKnownRisks(risks []dto.CommunityRisk, accepted []string) error {
+	high, required := highRisks(risks)
+	for _, id := range required {
+		if !slices.Contains(accepted, id) {
+			return risksRequired(high, required)
+		}
 	}
 	return nil
+}
+
+// highRisks are the risks a person has to accept, and their sorted IDs.
+func highRisks(risks []dto.CommunityRisk) (high []dto.CommunityRisk, ids []string) {
+	high, ids = []dto.CommunityRisk{}, []string{}
+	for _, risk := range risks {
+		if risk.Level == "high" {
+			high, ids = append(high, risk), append(ids, risk.ID)
+		}
+	}
+	slices.Sort(ids)
+	return high, ids
+}
+
+// risksRequired carries the risks themselves besides their IDs: the caller
+// may not have been able to see all of them before, and nobody accepts an ID.
+func risksRequired(high []dto.CommunityRisk, ids []string) error {
+	return messages.NewProductError(messages.ErrorCommunityRisks, "risk acknowledgement required", map[string]any{"required_risk_ids": ids, "risks": high})
 }
 
 // Both transports pass through the same final authorization on verified bytes.
@@ -174,13 +206,11 @@ func (p *Previews) verifiedGuard(ctx context.Context, attempt marketstate.Attemp
 	if x.keys.ExpiresAt.Before(expiry) {
 		expiry = x.keys.ExpiresAt
 	}
-	required := []string{}
+	risks := make([]dto.CommunityRisk, 0, len(v.Risks))
 	for _, risk := range v.Risks {
-		if risk.Level == "high" {
-			required = append(required, risk.ID)
-		}
+		risks = append(risks, communityRisk(risk))
 	}
-	if err := checkRisks(required, in.AcceptedRiskIDs); err != nil {
+	if err := checkRisks(risks, in.AcceptedRiskIDs); err != nil {
 		return guard, err
 	}
 	next := "copies"

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { api, type CommunityCopy, type CommunityImport, type CommunityReview } from "../../api";
+import { api, type CommunityCopy, type CommunityImport, type CommunityReview, type CommunityRisk } from "../../api";
 import { APIError } from "../../apiError";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
@@ -16,6 +16,15 @@ import { ReleaseContent, type ReleaseRecord } from "./ReleaseContent";
 type Intent = CommunityImport["intent"];
 type Attempt = { key: string; metadata: CommunityImport };
 
+// The high risks a refused confirmation lists, when the review did not show
+// all of them: a source that serves no template text leaves some to be found
+// in the downloaded original.
+function revealedRisks(failure: APIError, shown: CommunityRisk[]): CommunityRisk[] | undefined {
+  const risks = failure.code === "RISK_ACK_REQUIRED" ? failure.params?.risks : undefined;
+  if (!Array.isArray(risks) || !risks.every(risk => typeof risk?.id === "string")) return undefined;
+  return risks.some(risk => !shown.some(known => known.id === risk.id)) ? risks : undefined;
+}
+
 export function Confirmation({ file, review, setSaving, recheck, onCancel, children, yaml, record }: {
   record?: ReleaseRecord;
   file?: File; review: CommunityReview; setSaving?: (value: boolean) => void; recheck: () => void;
@@ -28,6 +37,7 @@ export function Confirmation({ file, review, setSaving, recheck, onCancel, child
   const [stage, setStage] = useState("");
   const [launching, setLaunching] = useState(false);
   const [accepted, setAccepted] = useState<string[]>([]);
+  const [revealed, setRevealed] = useState<CommunityRisk[]>();
   const [replace, setReplace] = useState(false);
   const [busy, setBusy] = useState<Intent>();
   const [retry, setRetry] = useState<Attempt>();
@@ -46,7 +56,8 @@ export function Confirmation({ file, review, setSaving, recheck, onCancel, child
   }, [deadline]);
 
   const upgrade = review.expected_local_release_id !== null && review.expected_local_release_id !== review.release_id;
-  const acknowledged = review.risks.every(risk => risk.level !== "high" || accepted.includes(risk.id));
+  const risks = revealed ? [...review.risks.filter(risk => risk.level !== "high"), ...revealed] : review.risks;
+  const acknowledged = risks.every(risk => risk.level !== "high" || accepted.includes(risk.id));
   const allowed = review.can_import && acknowledged && (!upgrade || intent === "deploy_only" || replace);
   const frozen = Boolean(busy || retry);
   const disabled = !allowed || Boolean(busy) || invalid || Boolean(retry);
@@ -105,8 +116,13 @@ export function Confirmation({ file, review, setSaving, recheck, onCancel, child
         setError(t("market.uncertain"));
       } else {
         setRetry(undefined);
-        setError(failure.message);
-        if (failure.code === "DEPLOYMENT_BLOCKED") {
+        const found = revealedRisks(failure, risks);
+        setError(found ? t("market.revealedRisks") : failure.message);
+        if (found) {
+          // The ticket still holds. Only what was already accepted stays so.
+          setRevealed(found);
+          setAccepted(ids => ids.filter(id => found.some(risk => risk.id === id)));
+        } else if (failure.code === "DEPLOYMENT_BLOCKED") {
           setBlocked(true);
           const reasons = failure.params?.blockers;
           if (Array.isArray(reasons)) setBlockers(reasons.filter(reason => typeof reason === "string"));
@@ -165,7 +181,7 @@ export function Confirmation({ file, review, setSaving, recheck, onCancel, child
       {target ? <DeploymentStep copy={target} stageID={stage} saved={intent === "configure"} setSaving={v => { setLaunching(v); setSaving?.(v); }} /> : <>
         <Notice title={t(intent === "deploy_only" ? "flow.stageHint" : intent === "configure" ? "flow.bothHint" : "flow.onlyHint")} />
         <Requirements review={review} blockers={blockers} />
-        <Risks risks={review.risks} accepted={accepted} onAccept={setAccepted} disabled={frozen || invalid} />
+        <Risks risks={risks} accepted={accepted} onAccept={setAccepted} disabled={frozen || invalid} />
         {upgrade && intent !== "deploy_only" && <label className="flex items-center gap-2">
           <Checkbox checked={replace} disabled={frozen || invalid} onCheckedChange={value => setReplace(Boolean(value))} />
           {t("market.replace", { version: review.version, publisher: review.publisher_id })}

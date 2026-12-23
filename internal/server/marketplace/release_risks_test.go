@@ -2,8 +2,10 @@ package marketplace
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -146,6 +148,131 @@ func TestReleaseShowsAndRequiresLocalRisks(t *testing.T) {
 			checkCatalogError(t, save(accepted), messages.ErrorCommunityUnavailable)
 			if len(target.guards) != 1 {
 				t.Fatal("accepted risks did not reach publication")
+			}
+		}
+	}
+}
+
+// deliver lets the lab's Hub grant and serve raw, and answers the risks each
+// grant was asked for with.
+func (l *releaseLab) deliver(t *testing.T, raw []byte) func() [][]string {
+	t.Helper()
+	var mu sync.Mutex
+	var grants [][]string
+	l.delivery.Store(func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/grants"):
+			var in struct {
+				Risks []string `json:"accepted_risk_ids"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				t.Error(err)
+			}
+			mu.Lock()
+			grants = append(grants, in.Risks)
+			mu.Unlock()
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(importGrant{Token: strings.Repeat("g", 32), Expires: testNow.Add(time.Minute), Filename: "model.yaml", Size: int64(len(raw))})
+		case strings.HasSuffix(r.URL.Path, "/download"):
+			w.Header().Set("Content-Type", "application/yaml")
+			w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+			w.Header().Set("X-File-SHA256", digest(raw))
+			_, _ = w.Write(raw)
+		default:
+			return false
+		}
+		return true
+	})
+	return func() [][]string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(grants)
+	}
+}
+
+// A Hub that does not serve the model document leaves the preview without the
+// local risks. The refusal after the download then shows them, and the same
+// ticket imports the release once they are accepted too.
+func TestRisksOnlyTheArtifactRevealsCanBeAccepted(t *testing.T) {
+	for _, served := range []bool{true, false} {
+		ctx, l := t.Context(), newReleaseLab(t)
+		p := l.p
+		target := &failingPublication{db: p.db.(*store.Store)}
+		p.imports = target
+		grants := l.deliver(t, l.republish(t, served, func(s *ic.InferenceSpec) {
+			s.PreStartScript = ""
+			s.ManualCommand = "exec vllm serve ${GPUWORKS_MODEL_PATH} --port ${API_PORT}"
+			s.ImageSources = []string{"docker.io/someone/engine:v1"}
+		}))
+		access := dto.CommunityCatalogAccess{Account: 7, Manage: true}
+		preview, _, err := p.PreviewOnline(ctx, 7, 1, l.ref, access)
+		check(t, err)
+		confirm := func(ids []string) error {
+			body, err := json.Marshal(dto.CommunityImport{PreviewToken: preview.PreviewToken, AcceptedRiskIDs: ids, Intent: "import_only"})
+			check(t, err)
+			_, err = p.ConfirmOnline(ctx, 7, 1, access, "key", "", body, &sync.Mutex{})
+			return err
+		}
+		refused := func(ids []string, downloads int) (required []string, risks []dto.CommunityRisk) {
+			t.Helper()
+			err := confirm(ids)
+			checkCatalogError(t, err, messages.ErrorCommunityRisks)
+			if got := len(grants()); got != downloads || len(target.guards) != 0 {
+				t.Fatalf("document served %t, accepted %v: %d downloads, want %d; %d staged", served, ids, got, downloads, len(target.guards))
+			}
+			var product *messages.ProductError
+			if !errors.As(err, &product) {
+				t.Fatal(err)
+			}
+			required, _ = product.Params()["required_risk_ids"].([]string)
+			risks, _ = product.Params()["risks"].([]dto.CommunityRisk)
+			return required, risks
+		}
+		shown := []string{}
+		for _, r := range preview.Risks {
+			if r.Level == "high" {
+				shown = append(shown, r.ID)
+			}
+		}
+		if len(shown) == 0 {
+			t.Fatal("the release has no declared risk")
+		}
+		// What the preview shows is required before anything is fetched.
+		refused([]string{}, 0)
+		downloads := 0
+		all := shown
+		if served {
+			refused(append([]string{"unknown"}, shown...), 0)
+		} else {
+			downloads++
+			var risks []dto.CommunityRisk
+			all, risks = refused(shown, downloads)
+			var fields, ids []string
+			for _, r := range risks {
+				ids = append(ids, r.ID)
+				if r.Level != "high" || r.Code == "" || r.Value == "" {
+					t.Fatalf("unusable risk %+v", r)
+				}
+				if !slices.Contains(shown, r.ID) {
+					fields = append(fields, r.FieldPath)
+				}
+			}
+			slices.Sort(fields)
+			slices.Sort(ids)
+			if !slices.Equal(ids, all) || !slices.Equal(fields, []string{"spec.image_sources", "spec.manual_command"}) {
+				t.Fatalf("revealed %v of %v, required %v", fields, ids, all)
+			}
+			// The final check stays exact.
+			downloads++
+			refused(append([]string{"unknown"}, all...), downloads)
+		}
+		checkCatalogError(t, confirm(all), messages.ErrorCommunityUnavailable)
+		if len(target.guards) != 1 || len(grants()) != downloads+1 {
+			t.Fatalf("document served %t: %d staged after %d downloads", served, len(target.guards), len(grants()))
+		}
+		for _, asked := range grants() {
+			if len(asked) == 0 || slices.ContainsFunc(asked, func(id string) bool { return id == "unknown" }) {
+				t.Fatalf("the Hub was asked with %v", asked)
 			}
 		}
 	}

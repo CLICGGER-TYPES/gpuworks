@@ -120,12 +120,8 @@ func (review *DeploymentReview) DeploymentCheck(ctx context.Context, configSHA, 
 	m := v.Manifest
 	out := &dto.CommunityCheck{CommunityRelease: dto.CommunityRelease{Hub: m.HubID, PlanID: m.PlanID, ReleaseID: m.ReleaseID},
 		Source: m.Source, EffectiveConfigSHA: configSHA, Risks: []dto.CommunityRisk{}}
-	var high []string
 	for _, risk := range risks {
-		out.Risks = append(out.Risks, dto.CommunityRisk{ID: risk.ID, Level: risk.Level, Code: risk.Code, FieldPath: risk.Field, Value: risk.Value})
-		if risk.Level == "high" {
-			high = append(high, risk.ID)
-		}
+		out.Risks = append(out.Risks, communityRisk(risk))
 	}
 	if confirmation == nil {
 		out.Token = p.issue(binding, expires)
@@ -139,7 +135,7 @@ func (review *DeploymentReview) DeploymentCheck(ctx context.Context, configSHA, 
 	if confirmation.AcceptedRisks != "" {
 		accepted = strings.Split(confirmation.AcceptedRisks, ",")
 	}
-	if err = checkRisks(high, accepted); err != nil {
+	if err = checkRisks(out.Risks, accepted); err != nil {
 		return nil, err
 	}
 	review.deadline = deadline
