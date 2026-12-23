@@ -7,7 +7,9 @@ probe image for a requested Linux architecture. The probe rootfs is built from
 a pinned Ubuntu 24.04 image instead of the host filesystem so an old driver-only
 node cannot accidentally produce a probe image with glibc older than the
 embedded Ascend runtime requires. Set `PROBE_GOARCH=amd64` or `arm64` when a
-builder can execute the requested Docker platform through emulation.
+builder can execute the requested Docker platform through emulation. The two
+HAMi `libvgpu.so` binaries are not rebuilt here; their provenance, extraction
+commands and checks are in `libvgpu/README.md`.
 
 `make runtime-assets` rebuilds both probe-image architectures, one Ascend
 `libvruntime.so` for each of amd64/arm64, and the amd64-only PPU and AMD

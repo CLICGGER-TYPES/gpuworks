@@ -79,7 +79,7 @@ flowchart TD
 
 | 厂商 | dGPU | 成熟度 | 需要满足的条件 | 语义与已知边界 |
 |---|---|---|---|---|
-| NVIDIA | 支持 | stable | x86_64、glibc ≥ 2.17，宿主机驱动提供 `libcuda.so.1` 与 `libnvidia-ml.so.1` | 显存是硬上限；不提供算力上限（HAMi 的限流管不住 vLLM，见[语义](dgpu.md)） |
+| NVIDIA | 支持 | stable | amd64、arm64，glibc ≥ 2.17，宿主机驱动提供 `libcuda.so.1` 与 `libnvidia-ml.so.1` | 显存是硬上限；不提供算力上限（HAMi 的限流管不住 vLLM，见[语义](dgpu.md)） |
 | 昇腾 | 支持 | experimental | 宿主机的 device-share 权限满足要求；推理镜像需 glibc ≥ 2.33 | 在自有环境的 910B4 上，Docker 通过了平台 dGPU 推理与超配拒绝验证，nerdctl 只通过了节点级 dGPU 行为探针；云租机（矩阵中的 Gitee 环境）无权限执行 device-share，只能证明探测和整卡对话，不能当作 dGPU 通过；`aicore-quota` 不能据此承诺 20/80 吞吐比例 |
 | PPU | 支持 | experimental | HGGC 13.x、x86_64，Docker 或 Kubernetes 运行时 | 20/80 配置在繁忙时表现为加权 QoS（对端空闲时会借用余量），不是硬 SM 分区 |
 | 海光（DTK） | 支持 | experimental | Z100 / K100_AI / BW、x86_64，Docker 或 runveil/udocker；需原生 helper、宿主库和逐卡行为探针 | 原生 vdev，每实例一张卡；CU 随显存比例分配，不支持独立算力配额；仅报告 K100 或其他未适配型号时仍只支持整卡 |
