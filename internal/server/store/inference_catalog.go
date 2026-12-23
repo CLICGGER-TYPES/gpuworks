@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strconv"
 	"strings"
 
 	"gorm.io/gorm"
@@ -103,6 +102,7 @@ func (s *Store) importUserInferenceCatalog(models []InferenceModel, overwrite bo
 	if len(models) == 0 {
 		return errors.New("inference catalog is empty")
 	}
+	var tenants []TenantID // of models, by templateTenant
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		writeModels := models[:0]
 		for i := range models {
@@ -202,11 +202,21 @@ func (s *Store) importUserInferenceCatalog(models []InferenceModel, overwrite bo
 		if err := reconcileInferenceCatalog(tx, models, false, nil); err != nil {
 			return err
 		}
-		return owner.refreshOrigins(tx, models)
+		if err := owner.refreshOrigins(tx, models); err != nil {
+			return err
+		}
+		tenants = make([]TenantID, len(models))
+		for i, model := range models {
+			var err error
+			if tenants[i], err = owner.templateTenant(tx, model.ID); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err == nil {
-		for _, model := range models {
-			s.Bus.PublishChange(InferenceTemplateTopic, strconv.FormatUint(uint64(model.ID), 10), "")
+		for i, model := range models {
+			s.publishTemplate(tenants[i], model.ID)
 		}
 	}
 	return err

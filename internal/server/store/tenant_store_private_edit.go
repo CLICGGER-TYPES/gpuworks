@@ -56,6 +56,19 @@ func (o CatalogOwner) modelOrigins(tx *gorm.DB, id uint) *gorm.DB {
 	return o.origins(tx).Where("private_id IN (?)", specs)
 }
 
+// templateTenant is the tenant of the template when it is one of the owner's
+// private copies, else 0: a template of the shared catalog.
+func (o CatalogOwner) templateTenant(tx *gorm.DB, id uint) (TenantID, error) {
+	if o.Account == 0 {
+		return 0, nil
+	}
+	var n int64
+	if err := o.modelOrigins(tx, id).Count(&n).Error; err != nil || n == 0 {
+		return 0, err
+	}
+	return o.Tenant, nil
+}
+
 // Never let a renamed or appended spec silently detach from the origin
 // of a private derivative. Clone it explicitly to create a new identity.
 func (o CatalogOwner) allowEdit(tx *gorm.DB, existing, incoming InferenceModel) error {

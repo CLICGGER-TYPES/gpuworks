@@ -8,7 +8,8 @@ import (
 
 // streamCatalogTopics are the event stream's topics whose keys every tenant
 // may read: the shared catalog of models, images and inference templates
-// (ADR 0099 decision 7).
+// (ADR 0099 decision 7). A private copy of a template is its tenant's, and
+// its events name it.
 var streamCatalogTopics = map[string]bool{
 	"model": true, "image": true, store.InferenceTemplateTopic: true,
 }

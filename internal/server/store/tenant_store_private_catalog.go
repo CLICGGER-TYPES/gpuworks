@@ -246,7 +246,7 @@ func (t *TenantStore) DerivePrivate(ctx context.Context, owner uint, model Infer
 		err = ErrNotFound
 	}
 	if err == nil {
-		t.s.Bus.PublishChange(InferenceTemplateTopic, fmt.Sprint(result.TemplateID), "")
+		t.s.publishTemplate(t.id, result.TemplateID)
 	}
 	return result, err
 }

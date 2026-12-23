@@ -118,6 +118,7 @@ func (t *TenantStore) copyRetry(tx *gorm.DB, a CopyMutation) (*CopyResult, error
 func (t *TenantStore) CommitCommunityMutation(ctx context.Context, a CopyMutation, clone *InferenceModel) (CopyResult, error) {
 	var out CopyResult
 	var changed uint
+	var owner TenantID // of changed: the clone is the caller's, the copy the platform's
 	err := t.s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		old, err := t.copyRetry(tx, a)
 		if err != nil {
@@ -144,7 +145,7 @@ func (t *TenantStore) CommitCommunityMutation(ctx context.Context, a CopyMutatio
 			if err != nil {
 				return err
 			}
-			changed = out.TemplateID
+			changed, owner = out.TemplateID, t.id
 		}
 		result, err := json.Marshal(out)
 		if err != nil {
@@ -157,7 +158,7 @@ func (t *TenantStore) CommitCommunityMutation(ctx context.Context, a CopyMutatio
 		return t.mark(tx).Create(&CommunityOperation{TenantID: t.id, OwnerAccountID: a.Account, Operation: a.operation(), ObjectID: a.CopyID, IdempotencyKey: a.Key, RequestSHA: a.fingerprint(), Result: result, ConsumedAt: now, ExpiresAt: now.Add(24 * time.Hour)}).Error
 	})
 	if err == nil && changed != 0 {
-		t.s.Bus.PublishChange(InferenceTemplateTopic, fmt.Sprint(changed), "")
+		t.s.publishTemplate(owner, changed)
 	}
 	return out, err
 }

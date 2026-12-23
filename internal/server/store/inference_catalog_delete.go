@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"gorm.io/gorm"
@@ -101,6 +100,7 @@ func (s *Store) DeleteUserInferenceTemplate(modelID string) error {
 
 func (s *Store) deleteUserTemplate(modelID string, owner CatalogOwner) error {
 	var model InferenceModel
+	var tenant TenantID
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		err := tx.Where("model_id = ? AND source = ?", strings.ToLower(strings.TrimSpace(modelID)), "user").First(&model).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -110,6 +110,9 @@ func (s *Store) deleteUserTemplate(modelID string, owner CatalogOwner) error {
 			return err
 		}
 		if err := owner.check(tx, model.ID); err != nil {
+			return err
+		}
+		if tenant, err = owner.templateTenant(tx, model.ID); err != nil {
 			return err
 		}
 		if err := refusePinnedInferenceTemplate(tx, model.ID, ""); err != nil {
@@ -140,7 +143,7 @@ func (s *Store) deleteUserTemplate(modelID string, owner CatalogOwner) error {
 		return dropUserModel(tx, model.ID)
 	})
 	if err == nil {
-		s.Bus.PublishChange(InferenceTemplateTopic, strconv.FormatUint(uint64(model.ID), 10), "")
+		s.publishTemplate(tenant, model.ID)
 	}
 	return err
 }
