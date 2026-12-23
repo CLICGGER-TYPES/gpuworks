@@ -45,6 +45,12 @@ type Holders struct {
 	// wanted are the keys of the last derived wanted set: single files by
 	// digest, packages by package digest.
 	wanted map[string]bool
+	// wantedReadAt is when the derivation of wanted began: wanted names
+	// every row committed before then.
+	wantedReadAt time.Time
+	// missed is the derivation a read of an unwanted digest asks for
+	// (material_holders_missed.go).
+	missed missedWanted
 	// members are the key fingerprints of the database members this member
 	// last observed.
 	members map[string]bool
@@ -123,7 +129,10 @@ func (h *Holders) closedFor(key string) *ReadRefusal {
 }
 
 // rememberWanted takes wanted as the set the routes serve data-class files
-// from, after a derivation that succeeded.
+// from, after a derivation that succeeded. A set whose derivation began
+// before the one in place is dropped: the periodic pass hands its set over
+// only once it has completed the files, and a read may have derived a newer
+// one meanwhile.
 func (h *Holders) rememberWanted(wanted Wanted) {
 	keys := make(map[string]bool, len(wanted.Items))
 	for _, item := range wanted.Items {
@@ -131,7 +140,10 @@ func (h *Holders) rememberWanted(wanted Wanted) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.wanted = keys
+	if wanted.readAt.Before(h.wantedReadAt) {
+		return
+	}
+	h.wanted, h.wantedReadAt = keys, wanted.readAt
 }
 
 // open lets the routes serve bytes: the first derivation and the first
@@ -270,20 +282,30 @@ func (h *Holders) admit(r *http.Request, bundle *Bundle, st ReaderSource, now ti
 // agent-override entries. Served only to the member that pushed them: a
 // manifest in transit with its non-secret trust-root entries, and a copy
 // received for a majority write still in its grace. Everything else is
-// forbidden.
+// forbidden. The routes ask servableDeriving, which reads the rows again
+// before it refuses a digest for being in none of these.
 func (h *Holders) servable(caller string, published materialPublished, digests []string) *ReadRefusal {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	now := time.Now()
+	refusal, _ := h.servableLocked(caller, published, digests, time.Now())
+	return refusal
+}
+
+// servableLocked is servable's decision. unwanted says every digest is well
+// formed and none is a known secret, so a newer wanted set is the one thing
+// that could change the refusal.
+func (h *Holders) servableLocked(caller string, published materialPublished, digests []string, now time.Time) (refusal *ReadRefusal, unwanted bool) {
 	for _, digest := range digests {
 		if !ValidDigest(digest) || published.secrets[digest] || h.secretLocked(digest, now) {
-			return ErrMaterialReadForbidden
-		}
-		if !h.wanted[digest] && !h.heldForLocked(caller, digest, now) && !published.served[digest] && !h.transitFromLocked(caller, digest, now) {
-			return ErrMaterialReadForbidden
+			return ErrMaterialReadForbidden, false
 		}
 	}
-	return nil
+	for _, digest := range digests {
+		if !h.wanted[digest] && !h.heldForLocked(caller, digest, now) && !published.served[digest] && !h.transitFromLocked(caller, digest, now) {
+			return ErrMaterialReadForbidden, true
+		}
+	}
+	return nil, false
 }
 
 // materialPublished is what a set of publications makes servable: the
@@ -538,12 +560,13 @@ type materialReadCall struct {
 type materialReadCallKey struct{}
 
 // materialReadServable answers whether this member serves every one of
-// digests, and answers the request itself when not.
-func materialReadServable(w http.ResponseWriter, r *http.Request, receiver *Receiver, digests []string) bool {
+// digests, and answers the request itself when not. read is the snapshot a
+// digest this member does not know as wanted is looked up in.
+func materialReadServable(w http.ResponseWriter, r *http.Request, receiver *Receiver, read materialSnapshot, digests []string) bool {
 	call, _ := r.Context().Value(materialReadCallKey{}).(materialReadCall)
 	refusal := ErrMaterialReadForbidden
 	if call.key != "" {
-		refusal = receiver.holders.servable(call.key, call.published, digests)
+		refusal = receiver.holders.servableDeriving(r.Context(), read, call.key, call.published, digests)
 	}
 	if refusal != nil {
 		refusal.write(w)

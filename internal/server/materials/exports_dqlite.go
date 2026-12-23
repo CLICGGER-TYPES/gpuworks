@@ -118,7 +118,12 @@ type WantedCacheStats = materialWantedCacheStats
 func (h *Holders) Opened() bool                       { return h.opened() }
 func (h *Holders) ClosedFor(key string) *ReadRefusal  { return h.closedFor(key) }
 func (h *Holders) SetInterval(interval time.Duration) { h.setInterval(interval) }
-func (h *Holders) RememberWanted(wanted Wanted)       { h.rememberWanted(wanted) }
+
+// RememberWanted takes wanted as a set derived now.
+func (h *Holders) RememberWanted(wanted Wanted) {
+	wanted.readAt = time.Now()
+	h.rememberWanted(wanted)
+}
 func (h *Holders) ObserveMembers(members []materialmodel.ClusterTransportMember) {
 	h.observeMembers(members)
 }
