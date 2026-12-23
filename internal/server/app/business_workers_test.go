@@ -58,7 +58,7 @@ func workerNames(ws []leaderterm.Worker) []string {
 	return out
 }
 
-// The placement of every background loop of a community server (ADR 0109
+// The placement of every background loop of a standalone server (ADR 0109
 // decision 2, the worker placement amendment). A loop whose action changes
 // the replicated store or the world outside the server runs only on the
 // leader; one that keeps this member's own data runs on every member.
@@ -71,7 +71,8 @@ func TestBusinessWorkerPlacements(t *testing.T) {
 	leader := []string{"controller", "stale_nodes", "event_retention", "cluster_nodes", "server_dial_redial", "ssh_recovery",
 		"pd_verifier", "automation", "database_steps", "health_checks", "card_health", "usage_report", "notices", "debug_session", "batches", "benchmarks", "cluster_admission_release", "usage_rollup", "metering", "usage_backfill",
 		"extension_plugins", "extension_scheduling_holds"}
-	every := []string{"node_queues", "tenant_states", "node_forgetting", "ops_statistics", "usage_flush", "self_logs", "obs_replication", "replicated_settings_follow", "extension_node_work", "count_limits"}
+	every := []string{"node_queues", "tenant_states", "node_forgetting", "marketplace_catalog",
+		"ops_statistics", "usage_flush", "self_logs", "obs_replication", "replicated_settings_follow", "extension_node_work", "count_limits"}
 	if got := workerNames(plan.LeaderOnly()); !slices.Equal(got, leader) {
 		t.Errorf("leader-only workers = %v\nwant %v", got, leader)
 	}
