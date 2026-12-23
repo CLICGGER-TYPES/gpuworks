@@ -20,8 +20,8 @@ func startupManager(t *testing.T, now time.Time, src *fakeSources) *Manager {
 	return m
 }
 
-// A startup collection reaches back to where the startup that has not
-// succeeded began, whatever the default window is.
+// A startup collection reaches back to where the startup began, whether it
+// succeeded or not and whatever the default window is.
 func TestStartupCollectionWindow(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
@@ -29,17 +29,18 @@ func TestStartupCollectionWindow(t *testing.T) {
 		records StartupRecords
 		want    time.Time
 	}{
-		"the oldest attempt that is not running": {StartupRecords{CreatedAt: ago(100 * time.Hour), Instances: []StartupInstance{
-			{UUID: "a", State: proto.InstRunning, CreatedAt: ago(90 * time.Hour)},
+		"the oldest instance, whatever its state": {StartupRecords{CreatedAt: ago(100 * time.Hour), Instances: []StartupInstance{
+			{UUID: "a", State: proto.InstRunning, CreatedAt: ago(5 * time.Hour)},
 			{UUID: "b", State: proto.InstStarting, CreatedAt: ago(time.Minute)},
-			{UUID: "c", State: proto.InstFailed, CreatedAt: ago(5 * time.Hour)},
-		}}, ago(5*time.Hour + startupLead)},
+			{UUID: "c", State: proto.InstFailed, CreatedAt: ago(90 * time.Hour)},
+		}}, ago(90*time.Hour + startupLead)},
 		"no instance yet: the deployment": {StartupRecords{CreatedAt: ago(20 * time.Hour)}, ago(20*time.Hour + startupLead)},
 		"never less than the default":     {StartupRecords{CreatedAt: ago(5 * time.Minute)}, ago(DefaultBundleWindow)},
 		"never more than the bound":       {StartupRecords{CreatedAt: ago(30 * 24 * time.Hour)}, ago(MaxBundleWindow)},
-		"every instance runs: the default": {StartupRecords{CreatedAt: ago(100 * time.Hour), Instances: []StartupInstance{
-			{UUID: "a", State: proto.InstRunning, CreatedAt: ago(90 * time.Hour)},
-		}}, ago(DefaultBundleWindow)},
+		"every instance runs": {StartupRecords{CreatedAt: ago(100 * time.Hour), Instances: []StartupInstance{
+			{UUID: "a", State: proto.InstRunning, CreatedAt: ago(30 * time.Hour)},
+			{UUID: "b", State: proto.InstRunning, CreatedAt: ago(40 * time.Hour)},
+		}}, ago(40*time.Hour + startupLead)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := startupManager(t, now, &fakeSources{startup: map[uint]StartupRecords{7: c.records}})
@@ -108,5 +109,29 @@ func TestStartupCollectionOverTheInstanceBoundKeepsWhatFailed(t *testing.T) {
 	if len(b.Instances) != MaxBundleInstances || !slices.Contains(b.Instances, "broken") || !slices.Contains(b.Instances, "gone") ||
 		len(b.Nodes) != MaxBundleNodes || !slices.Contains(b.Nodes, "n-broken") || !slices.Contains(b.Nodes, "n-gone") {
 		t.Fatalf("%d instances %v, %d nodes %v", len(b.Instances), b.Instances, len(b.Nodes), b.Nodes)
+	}
+}
+
+// Days of scaling remove more instances than a collection reads; the ones the
+// deployment has now are in it all the same.
+func TestStartupCollectionKeepsPresentInstancesBesideRemovedOnes(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	records := StartupRecords{Instances: []StartupInstance{
+		{UUID: "run-1", State: proto.InstRunning, NodeUUID: "n-1", CreatedAt: now.Add(-5 * 24 * time.Hour)},
+		{UUID: "run-2", State: proto.InstRunning, NodeUUID: "n-2", CreatedAt: now.Add(-time.Hour)},
+	}}
+	named := []StartupInstance{{UUID: "run-2", NodeUUID: "n-2"}}
+	for i := range MaxBundleInstances {
+		named = append(named, StartupInstance{UUID: fmt.Sprintf("gone-%02d", i), NodeUUID: "n-1"})
+	}
+	m := startupManager(t, now, &fakeSources{startup: map[uint]StartupRecords{7: records}, named: named})
+	b, err := m.StartBundle(context.Background(), BundleRequest{DeploymentIDs: []uint{7}, Startup: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitBundle(t, m, b.ID)
+	if !slices.Contains(b.Instances, "run-1") || !slices.Contains(b.Instances, "run-2") || !slices.Contains(b.Instances, "gone-00") ||
+		len(b.Instances) != maxRemovedInstances+2 || !slices.Equal(b.Nodes, []string{"n-1", "n-2"}) {
+		t.Fatalf("%d instances %v, nodes %v", len(b.Instances), b.Instances, b.Nodes)
 	}
 }

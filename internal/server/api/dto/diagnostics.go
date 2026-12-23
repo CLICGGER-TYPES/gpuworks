@@ -61,7 +61,7 @@ type DebugSessionNode struct {
 // collected node's diagnosis. With no node named, the nodes of the chosen
 // instances (and deployments' instances) are collected. Startup has the
 // server choose the window and the nodes left out, and the instances, so
-// that the collection covers the startup of the deployments.
+// that the collection covers the deployments since their startup.
 type DiagnosticsBundleStart struct {
 	From          string   `json:"from,omitempty"`
 	To            string   `json:"to,omitempty"`

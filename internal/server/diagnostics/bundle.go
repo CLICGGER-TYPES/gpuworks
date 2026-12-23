@@ -76,7 +76,8 @@ type BundleRequest struct {
 	NodeUUIDs     []string
 	RequestedBy   string
 	// Startup chooses the window and the nodes left out, and the instances,
-	// so that the collection covers the deployments' startup (coverStartup).
+	// so that the collection covers the deployments since their startup
+	// (coverStartup).
 	Startup bool
 	// Doctor runs each collected node's diagnosis (up to two minutes).
 	Doctor bool

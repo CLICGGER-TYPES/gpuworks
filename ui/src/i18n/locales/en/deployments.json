@@ -481,7 +481,7 @@
   },
   "logExport": {
     "action": "Export logs",
-    "contents": "Logs and related records of the whole deployment. Covers the startup until it succeeds, then the last hour",
+    "contents": "Instance, node and server logs since this startup, with the related records. 7 days at most",
     "adminOnly": "Administrators only",
     "wait": "Collecting logs to download, also kept in Settings → Diagnostics",
     "ready": "Logs exported",
