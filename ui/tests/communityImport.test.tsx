@@ -14,6 +14,7 @@ const { APIError } = await import("../src/apiError.ts");
 const { SessionUserContext } = await import("../src/components/sessionUser.ts");
 const { default: ImportPage } = await import("../src/pages/inferenceTemplates/CommunityImportPage.tsx");
 const { default: Configuration } = await import("../src/pages/inferenceTemplates/CommunityConfiguration.tsx");
+const { DeploymentStep } = await import("../src/pages/inferenceTemplates/DeploymentDialog.tsx");
 const { LocalRelease } = await import("../src/pages/inferenceTemplates/LocalRelease.tsx");
 const { default: Detail } = await import("../src/pages/InferenceTemplateDetailPage.tsx");
 const { CommunityCopies: Copies } = await import("../src/pages/inferenceTemplates/CommunityCopies.tsx");
@@ -511,6 +512,51 @@ test("a managed launch uses only changed fields and requires a new review after 
   assert.equal(submit.mock.callCount(), 1);
   assert.deepEqual(submit.mock.calls[0].arguments.slice(0, 2), [expected, "bound"]);
   assert.equal(general.mock.callCount(), 0);
+});
+
+test("typing goes on during an automatic evaluation, and only the latest input can launch", async t => {
+  configureLaunch(t);
+  cleanup();
+  const user = page("/community/import", "admin", <DeploymentStep copy={copy} setSaving={() => {}} />);
+  const check = { ...launchPlan.community_check, risks: [] };
+  const calls: { name?: string; signal?: AbortSignal; answer: () => void }[] = [];
+  t.mock.method(api, "evaluate", (body: { served_name?: string }, signal?: AbortSignal) => new Promise(resolve => {
+    calls.push({ name: body.served_name, signal, answer: () => resolve({ ...launchPlan, image: "image-for-" + body.served_name, community_check: check }) });
+  }));
+  const submit = t.mock.method(api, "createCommunityDeployment", async () => ({ id: 23 }));
+  const field = await screen.findByRole("textbox", { name: "服务名" }) as HTMLInputElement;
+  await user.type(field, "qwen-");
+  await waitFor(() => assert.equal(calls.at(-1)?.name, "qwen-"), { timeout: 3000 });
+  const older = calls.at(-1)!;
+  assert.equal(field.matches(":disabled"), false, "a field stays usable while its value is evaluated");
+  await user.keyboard("prod");
+  assert.equal(field.value, "qwen-prod");
+  assert.equal(document.activeElement, field);
+  assert.equal(older.signal?.aborted, true);
+
+  await act(async () => older.answer());
+  assert.equal(screen.queryByRole("button", { name: "确认启动部署" }), null);
+  assert.equal(screen.queryByText("image-for-qwen-"), null);
+
+  await waitFor(() => assert.equal(calls.at(-1)?.name, "qwen-prod"), { timeout: 3000 });
+  await act(async () => calls.at(-1)!.answer());
+  await user.click(await screen.findByRole("button", { name: "确认启动部署" }));
+  await screen.findByText("/deployments?deployment=23");
+  assert.equal((submit.mock.calls[0].arguments[0] as { served_name?: string }).served_name, "qwen-prod");
+});
+
+test("an invalid value cancels the evaluation it replaces", async t => {
+  const user = configureLaunch(t);
+  let answer = () => {};
+  t.mock.method(api, "evaluate", () => new Promise(resolve => { answer = () => resolve(launchPlan); }));
+  const length = await screen.findByDisplayValue("32768");
+  await user.click(button("评估部署"));
+  await user.clear(length);
+  await act(async () => answer());
+  assert.equal(screen.queryByRole("button", { name: "确认启动部署" }), null);
+  await user.click(button("评估部署"));
+  await screen.findByRole("alert");
+  assert.equal(screen.queryByRole("button", { name: "确认启动部署" }), null);
 });
 
 test("imported copies distinguish occupied memory from the idle limit and never suggest another import", async t => {
