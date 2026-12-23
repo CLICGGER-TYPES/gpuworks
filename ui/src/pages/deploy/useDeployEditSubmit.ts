@@ -91,6 +91,7 @@ export default function useDeployEditSubmit({
       await api.editDeployment(deploymentID, {
         deployment: review.body,
         base_revision: draft.revision,
+        expected_generated_task_args: review.plan?.generated_task_args,
         ...(choice.apply ? { apply: choice.apply } : {}),
         ...(choice.start ? { start: true } : {}),
         ...(choice.wake ? { wake: true } : {}),

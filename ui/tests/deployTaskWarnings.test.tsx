@@ -20,12 +20,12 @@ const poolingRisks: ProductWarning[] = [
 const evaluated = (image: string, warnings: ProductWarning[]) => ({ ok: true, image, warnings }) as EvaluateResponse;
 const oldResult = evaluated("sglang:old", poolingRisks);
 type BarProps = { result: EvaluateResponse; submit: () => void; disabled?: boolean; edit?: { changes: number } };
-function bar({ disabled = false, ...props }: BarProps) {
+function bar({ disabled = false, ...props }: BarProps): React.ReactElement {
   return <I18nextProvider i18n={i18n}><DeploySubmitBar submitting={false} disabled={disabled} {...props} /></I18nextProvider>;
 }
 const isDisabled = (el: HTMLElement) => (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true";
 const checkbox = (flag: string) => screen.getByRole("checkbox", { name: new RegExp(flag) });
-const button = (name: string) => screen.getByRole("button", { name, exact: true });
+const button = (name: string) => screen.getByRole("button", { name });
 const checked = () => screen.getAllByRole("checkbox").map(el => el.getAttribute("aria-checked") === "true");
 const deploy = () => button(deployLabel);
 const review = () => button(reviewLabel);

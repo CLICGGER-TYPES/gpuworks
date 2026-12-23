@@ -1352,6 +1352,7 @@ Edit preview and save check affected parameter dependencies against the merged l
 | `can_wake` | The deployment is under a sleep order that `apply: "all"` can withdraw at the same time (`wake: true`), so the replacement instances start awake |
 | `apply_note` | Why the apply modes are fewer than the deployment's state alone allows; `partition_change` is described below |
 | `revision` | The configuration the plan was judged against |
+| `generated_task_args` | Task arguments generated for this edit, or an empty string if none. Send this value, including the empty string, as `expected_generated_task_args` when saving. If changes to model operations or image metadata produce a different selection, the server returns 409 `DEPLOYMENT_CHANGED` without writing. Preview the edit again. Clients editing directly may omit this field. |
 
 | Deployment state | `apply_options` | Default |
 |---|---|---|
@@ -3504,7 +3505,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: a35d3c97d8b8ef06e68d0d0447f6b97d02f138e5abb5ec64b4c1b6d3bba619d6 ### Secrets in the Launch Configuration -->
 
-<!-- translation-source-sha256: ac83f59c7d0fbd895751b626dbb446e0a56851a39cdaa960e672cfcdd1c0d58a ### Edit a Deployment -->
+<!-- translation-source-sha256: 31b25940206163c89d00629274b1ef9d98b0f6ecf429b44e595234a2de78bf8b ### Edit a Deployment -->
 
 <!-- translation-source-sha256: 87fa2929e5a7c7cf0fddcafe8c7b6e1f686f8af22a1f28b88c1241cf9781386f ### Modify Node Requirements -->
 

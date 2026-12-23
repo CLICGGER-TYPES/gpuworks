@@ -22,12 +22,12 @@ func (s *Service) materializeCreateLaunch(engine string, req *dto.DeployRequest,
 // EditableExtraArgs projects only the stored row. Older rows have no marker
 // and are intentionally indistinguishable from hand-written arguments.
 func EditableExtraArgs(dep *store.Deployment) string {
-	text, _ := deploy.SplitStoredTaskArgs(dep.ExtraArgs, dep.GeneratedTaskArgs)
+	text, _ := deploy.SplitStoredTaskArgs(dep.Engine, dep.ExtraArgs, dep.GeneratedTaskArgs)
 	return text
 }
 
 func newEditLaunchBase(dep *store.Deployment, quick deploy.LaunchConfig) *editLaunchBase {
-	text, generated := deploy.SplitStoredTaskArgs(dep.ExtraArgs, dep.GeneratedTaskArgs)
+	text, generated := deploy.SplitStoredTaskArgs(dep.Engine, dep.ExtraArgs, dep.GeneratedTaskArgs)
 	return &editLaunchBase{
 		Quick: quick, Stored: dep, Generated: generated,
 		Args: deploy.StoredLaunchConfig{Engine: dep.Engine, ExtraArgsText: text},
@@ -62,7 +62,7 @@ func requestPoolingTask(engine, version string, req *dto.DeployRequest, selectio
 		return deploy.PoolingTaskArgs(engine, version, selection.APIContract, selection.ExtraArgs, extra), nil
 	}
 	sameTarget := base != nil && base.sameTaskTarget(engine, req.Image)
-	if deploy.OverridesPoolingTask(extra) {
+	if deploy.OverridesPoolingTask(engine, extra) {
 		if sameTarget && sameStoredExtraArgs(engine, extra, &base.Args) {
 			return nil, nil // Do not require confirmation for an unrelated edit.
 		}
@@ -72,7 +72,7 @@ func requestPoolingTask(engine, version string, req *dto.DeployRequest, selectio
 		// Changes to the model's metadata must not reconfigure an existing
 		// deployment. Re-derive only when an explicit selector was removed.
 		previous, err := deploy.ParseArgsText(base.Args.ExtraArgsText)
-		if err == nil && !deploy.OverridesPoolingTask(previous) {
+		if err == nil && !deploy.OverridesPoolingTask(engine, previous) {
 			return base.Generated, nil
 		}
 	}

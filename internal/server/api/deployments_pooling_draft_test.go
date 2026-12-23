@@ -336,3 +336,40 @@ func TestPoolingMultiNodePreviewAndRename(t *testing.T) {
 		t.Fatalf("multi draft extra = %q, want generated suffix hidden", updated.Deployment.ExtraArgs)
 	}
 }
+
+func TestPoolingOmniManualCloneToSGLangWarnsPerFlag(t *testing.T) {
+	const handWritten = "--omni --runner pooling --task embed"
+	h, _, id := poolingFixture(t, poolingEmbedOps, poolingImageNew, handWritten)
+	poolingWantStored(t, h, id, handWritten, "")
+
+	draft, _ := getDraft(t, h, id)
+	clone := draft.Deployment
+	clone.Name, clone.ServedName = "pooling-omni-sglang", "pooling-omni-sglang"
+	clone.Engine, clone.Image = "sglang", poolingSGLang
+	preview := evaluatePD(t, h, jsonStr(dto.EvaluateRequest{DeployRequest: clone}))
+	if !preview.OK {
+		t.Fatalf("SGLang clone preview not ok: %+v", preview.Errors)
+	}
+	conflicts := map[string]int{}
+	for _, w := range preview.Warnings {
+		if w.Code != messages.WarningPoolingTaskIncompatible {
+			continue
+		}
+		if w.Severity != messages.SeverityError || w.Params["engine"] != "sglang" {
+			t.Fatalf("unexpected conflict warning: %+v", w)
+		}
+		conflicts[fmt.Sprint(w.Params["flag"])]++
+	}
+	if len(conflicts) != 2 || conflicts["--runner"] != 1 || conflicts["--task"] != 1 {
+		t.Fatalf("conflict flags = %v, warnings = %+v", conflicts, preview.Warnings)
+	}
+	command := append(append([]string(nil), preview.Entrypoint...), preview.Argv...)
+	poolingWantFlag(t, command, "--runner", "pooling")
+	poolingWantFlag(t, command, "--task", "embed")
+	if countFlag(command, "--omni") != 1 {
+		t.Fatalf("preview command = %v, want handwritten --omni", command)
+	}
+
+	cloned := createTemplateDeployment(t, h, decodeMap(t, []byte(jsonStr(clone))))
+	poolingWantStored(t, h, cloned.ID, handWritten, "")
+}

@@ -1365,6 +1365,7 @@ const importBody = {
 | `can_wake` | 部署处于睡眠命令下，可随 `apply: "all"` 一并撤销（`wake: true`），替换出的实例醒着启动 |
 | `apply_note` | 生效方式比部署状态本身允许的更少时给出原因；`partition_change` 见下 |
 | `revision` | 计划所依据的配置 |
+| `generated_task_args` | 平台为本次编辑生成的任务参数。没有生成时为空字符串。保存时把这个值（包括空字符串）原样传入 `expected_generated_task_args`。如果模型接口或镜像信息的变化导致生成结果不同，服务端返回 409 `DEPLOYMENT_CHANGED`，不写入，需重新预览。直接编辑时可省略该字段。 |
 
 | 部署状态 | `apply_options` | 默认 |
 |---|---|---|

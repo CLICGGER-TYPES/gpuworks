@@ -1211,7 +1211,7 @@
       "apply": "生效方式选择",
       "noChanges": "没有任何变更。",
       "startAfter": "保存后启动部署",
-      "conflict": "部署已被他人修改",
+      "conflict": "部署配置已变化",
       "conflictHelp": "重新载入以查看当前配置，你自己的修改会保留。",
       "reload": "重新载入",
       "outdated_one": "{{count}} 个实例仍是旧配置。滚动更新或全部重启会替换全部副本。",

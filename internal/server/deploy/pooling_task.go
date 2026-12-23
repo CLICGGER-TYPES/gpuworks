@@ -12,6 +12,12 @@ import (
 // An engine without a pooling dialect leaves these flags entirely to the user.
 type poolingFlags struct {
 	runner, task flagSupport
+	// An alternate command can replace this engine's usual task selectors.
+	alternateCommand func([]string) bool
+}
+
+func (f poolingFlags) alternate(args []string) bool {
+	return f.alternateCommand != nil && f.alternateCommand(args)
 }
 
 type flagSupport uint8
@@ -34,10 +40,11 @@ func (BaseEngine) PoolingFlags(string) poolingFlags { return poolingFlags{} }
 // vllm/engine/arg_utils.py registers --task through v0.12.x. v0.10.0
 // still has only --task, v0.10.1 adds --runner, v0.13.0 removes --task.
 func (vLLMEngine) PoolingFlags(version string) poolingFlags {
+	flags := poolingFlags{runner: unknownFlag, task: unknownFlag, alternateCommand: isVLLMOmniLaunch}
 	if compareVersion(version, "0.8.5") < 0 {
-		return poolingFlags{runner: unknownFlag, task: unknownFlag}
+		return flags
 	}
-	flags := poolingFlags{runner: unsupportedFlag, task: supportedFlag}
+	flags.runner, flags.task = unsupportedFlag, supportedFlag
 	if compareVersion(version, "0.10.1") >= 0 {
 		flags.runner = supportedFlag
 	}
@@ -70,9 +77,13 @@ func taskFlags(engine, version string) poolingFlags {
 
 // OverridesPoolingTask reports whether a layer owns the task or selects an
 // alternate command dialect. Both --flag=value and --flag value count.
-func OverridesPoolingTask(args []string) bool {
+func OverridesPoolingTask(engine string, args []string) bool {
+	return taskFlags(engine, "").overridden(args)
+}
+
+func (f poolingFlags) overridden(args []string) bool {
 	flags := flagSet(args)
-	return flags["--runner"] || flags["--task"] || isVLLMOmniLaunch(args)
+	return flags["--runner"] || flags["--task"] || f.alternate(args)
 }
 
 // PoolingTaskArgs derives a task from the declared operations alone.
@@ -82,7 +93,7 @@ func PoolingTaskArgs(engine, version string, contract json.RawMessage, layers ..
 		return nil
 	}
 	for _, layer := range layers {
-		if OverridesPoolingTask(layer) {
+		if flags.overridden(layer) {
 			return nil
 		}
 	}
@@ -111,7 +122,7 @@ func PoolingTaskArgs(engine, version string, contract json.RawMessage, layers ..
 
 // SplitStoredTaskArgs verifies the recorded suffix before projecting a draft.
 // Never apply this to incoming text: even an identical flag can be intentional.
-func SplitStoredTaskArgs(text, marker string) (string, []string) {
+func SplitStoredTaskArgs(engine, text, marker string) (string, []string) {
 	switch marker {
 	case poolingRunner, embeddingTask, scoringTask:
 	default:
@@ -122,7 +133,7 @@ func SplitStoredTaskArgs(text, marker string) (string, []string) {
 		return text, nil
 	}
 	user, task := args[:len(args)-2], args[len(args)-2:]
-	if FormatArgsText(task) != marker || OverridesPoolingTask(user) {
+	if FormatArgsText(task) != marker || OverridesPoolingTask(engine, user) {
 		return text, nil
 	}
 	return FormatArgsText(user), task
@@ -131,10 +142,10 @@ func SplitStoredTaskArgs(text, marker string) (string, []string) {
 // PoolingTaskWarnings reports flag support only. An explicit --task may
 // select a conversion the generic pooling runner would not perform.
 func PoolingTaskWarnings(engine, version string, user []string) []messages.Warning {
-	if isVLLMOmniLaunch(user) {
+	support := taskFlags(engine, version)
+	if support.alternate(user) {
 		return nil
 	}
-	support := taskFlags(engine, version)
 	stated := flagSet(user)
 	var warnings []messages.Warning
 	check := func(flag string, state flagSupport) {

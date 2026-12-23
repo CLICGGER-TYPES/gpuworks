@@ -1211,7 +1211,7 @@
       "apply": "How to apply",
       "noChanges": "Nothing changes.",
       "startAfter": "Start the deployment after saving",
-      "conflict": "The deployment was changed by someone else",
+      "conflict": "The deployment configuration has changed",
       "conflictHelp": "Reload it to see the current configuration. Your own changes are kept.",
       "reload": "Reload",
       "outdated_one": "{{count}} instance still runs the earlier configuration. Rolling update or Restart all replaces every replica.",
