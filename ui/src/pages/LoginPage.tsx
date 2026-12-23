@@ -109,10 +109,13 @@ function SignInMethods({ onLogin, tenant, onReturn }: { onLogin: () => void; ten
     return () => { alive = false; };
   }, [attempt, tenant]);
 
+  const defaultTenantLink = (
+    <ZButton asChild variant="tertiary" size="lg" className="w-full"><a href="/login">{t("defaultTenantSignIn")}</a></ZButton>
+  );
   if (missing) return (
     <>
       <p role="alert" className="mb-3 text-body text-fg-danger">{apiErrorText(tCommon, missing)}</p>
-      <ZButton asChild variant="tertiary" size="lg" className="w-full"><a href="/login">{t("defaultTenantSignIn")}</a></ZButton>
+      {defaultTenantLink}
     </>
   );
 
@@ -126,6 +129,9 @@ function SignInMethods({ onLogin, tenant, onReturn }: { onLogin: () => void; ten
   // On a tenant's page where no account has a use for a password, the server
   // hides the form altogether.
   const passwordOffered = !passwordFolded && options?.password_form !== "hidden";
+  // With no source to sign in through either, the page has no way in: it leads
+  // to the default tenant's, where the local administrators sign in.
+  const noWayIn = options?.password_form === "hidden" && entries.length === 0;
   return (
     <>
       {options?.tenant && <p className="mb-3 text-body text-fg-default">{t("currentTenant", { name: options.tenant.name })}</p>}
@@ -137,6 +143,7 @@ function SignInMethods({ onLogin, tenant, onReturn }: { onLogin: () => void; ten
       )}
       {refusal && <p role="alert" className="mb-3 text-body text-fg-danger">{productMessageText(tCommon, refusal)}</p>}
       {options?.notice && <p role="status" className="mb-3 text-body text-fg-muted">{productMessageText(tCommon, options.notice)}</p>}
+      {noWayIn && defaultTenantLink}
       {passwordOffered && <LoginForm onLogin={onLogin} tenant={tenant} />}
       {entries.length > 0 && (
         <nav aria-label={t("signInWithOthers")} className="mt-4 flex flex-col gap-2">

@@ -450,6 +450,22 @@ test("a tenant's page with no use for a password offers its identity sources alo
   assert.equal(screen.queryByLabelText("Password"), null);
   assert.equal(screen.queryByRole("button", { name: locale("auth").localAdminSignIn }), null);
   assert.equal(screen.queryByText(locale("auth").signInWithOthers), null);
+  assert.equal(screen.queryByRole("link", { name: locale("auth").defaultTenantSignIn }), null);
+});
+
+test("a tenant's page with neither a password form nor an identity source leads to the default tenant's page", async () => {
+  window.history.replaceState(null, "", "/t/acme/login");
+  apiModule.api.signInOptions = async () => ({ ...options("local_admin", "hidden", [], undefined,
+    { code: "IDENTITY_SOURCES_NOT_CONFIGURED", message: "only local administrators can sign in with a password, and this sign-in page offers no identity source" }),
+    tenant: { slug: "acme", name: "Acme Labs" } });
+  render(page());
+  const link = await screen.findByRole("link", { name: "Sign in to the default tenant" });
+  assert.equal(link.getAttribute("href"), "/login");
+  assert.ok(screen.getByRole("status"), "the notice stays");
+  assert.ok(screen.queryByLabelText("Password") === null, "no password field");
+  const user = userEvent.setup();
+  for (let i = 0; i < 10 && document.activeElement !== link; i++) await user.tab();
+  assert.ok(document.activeElement === link, "the way out is reachable from the keyboard");
 });
 
 test("the default tenant's /login names no tenant and sends none", async () => {
