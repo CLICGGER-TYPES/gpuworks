@@ -230,3 +230,62 @@ func pageOf(t *testing.T, e *testenv.Env, c *http.Client, query string) (refusal
 	}
 	return o.Refusal.Code, o.ReturnPath
 }
+
+// A module says on which tenants' sign-in pages its entry is, at any time
+// (Host.SetSignInTenants): every page until it is called, then the pages of
+// the slugs it named last, a tenant created afterwards included. It decides
+// only for a source it declared, and a link still signs people in through a
+// source that is on no page.
+//
+//	go test -tags tenantguard ./internal/testenv/extmodule -run TestAModuleNarrowsItsSignInEntryToTenants
+func TestAModuleNarrowsItsSignInEntryToTenants(t *testing.T) {
+	m := newFakeIdentity("fakeid")
+	e := identityEnv(t, m, nil)
+	entry := func(query string) string {
+		t.Helper()
+		status, _, body := get(t, http.DefaultClient, e.URL()+"/api/v1/auth/sign-in-options"+query)
+		var o struct {
+			Entries []struct {
+				URL string `json:"url"`
+			} `json:"entries"`
+		}
+		if err := json.Unmarshal([]byte(body), &o); err != nil || status != http.StatusOK || len(o.Entries) > 1 {
+			t.Fatalf("sign-in options%s = %d %s", query, status, body)
+		}
+		if len(o.Entries) == 0 {
+			return ""
+		}
+		return o.Entries[0].URL
+	}
+	const plain = "/api/v1/auth/sign-in/start?source=acme"
+	if err := m.host.SetSignInTenants("acme", "branch"); err != nil {
+		t.Fatal(err)
+	}
+	if got := entry(""); got != "" {
+		t.Fatalf("/login offers %q to a source of branch only", got)
+	}
+	branchTenant(t, e)
+	if got := entry("?tenant=branch"); got != plain+"&tenant=branch" {
+		t.Fatalf("branch's page, created after the narrowing, offers %q", got)
+	}
+	if err := m.host.SetSignInTenants("acme", store.DefaultTenantSlug); err != nil {
+		t.Fatal(err)
+	}
+	if login, branch := entry(""), entry("?tenant=branch"); login != plain || branch != "" {
+		t.Fatalf("narrowed to the default tenant: /login offers %q, branch's page %q", login, branch)
+	}
+	var pe *messages.ProductError
+	if err := m.host.SetSignInTenants("other", "branch"); !errors.As(err, &pe) || pe.Code() != messages.ErrorIdentitySourceConflict {
+		t.Fatalf("narrowing a source the module did not declare = %v", err)
+	}
+	if err := m.host.SetSignInTenants("acme"); err != nil {
+		t.Fatal(err)
+	}
+	if login, branch := entry(""), entry("?tenant=branch"); login != "" || branch != "" {
+		t.Fatalf("on no page: /login offers %q, branch's page %q", login, branch)
+	}
+	c, status, location := signInFrom(t, e, plain, url.Values{"subject": {"corp:1"}, "username": {"erin"}, "in": {"2"}})
+	if status != http.StatusFound || location != "/" || sessionTenant(t, e, c) != "branch" {
+		t.Fatalf("a link to a source on no page = %d %q, session in %q", status, location, sessionTenant(t, e, c))
+	}
+}

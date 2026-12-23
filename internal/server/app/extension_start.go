@@ -197,6 +197,7 @@ func startExtensions(cfg Config, a *App, master string, deps *api.Deps) (err err
 			deps.Extensions.SignIns = append(deps.Extensions.SignIns,
 				api.SignInOption{Source: o.Source, Label: o.Label, Icon: o.Icon, Start: o.Start, Module: o.Module})
 		}
+		deps.Extensions.SignInOnPage = set.accounts.OnPage
 		deps.Extensions.Accounts = red
 		deps.Extensions.Finish = &set.finish
 	}

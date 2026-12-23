@@ -125,13 +125,15 @@ var sourceName = regexp.MustCompile(`^[a-z][a-z0-9_]{1,31}$`)
 // Registry records which extension owns each identity source
 // (user_identities.source) and hands each extension its Accounts. Sources are
 // declared while the extensions start, before any request; afterwards the
-// registry is only read.
+// registry is only read, except for the sign-in pages of the entries
+// (SetSignInTenants), which may change at any time.
 type Registry struct {
 	st          Store
 	provision   string
 	provisionFn func() string
 	owner       map[string]string
 	entries     []Offered
+	pages       signInPages
 	log         *slog.Logger
 }
 

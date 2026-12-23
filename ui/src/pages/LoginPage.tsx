@@ -123,6 +123,9 @@ function SignInMethods({ onLogin, tenant, onReturn }: { onLogin: () => void; ten
   // The server folds the form when only local administrators use a password;
   // it stays one click away, since they must always be able to sign in.
   const passwordFolded = options?.password_form === "folded" && !showPassword;
+  // On a tenant's page where no account has a use for a password, the server
+  // hides the form altogether.
+  const passwordOffered = !passwordFolded && options?.password_form !== "hidden";
   return (
     <>
       {options?.tenant && <p className="mb-3 text-body text-fg-default">{t("currentTenant", { name: options.tenant.name })}</p>}
@@ -134,10 +137,10 @@ function SignInMethods({ onLogin, tenant, onReturn }: { onLogin: () => void; ten
       )}
       {refusal && <p role="alert" className="mb-3 text-body text-fg-danger">{productMessageText(tCommon, refusal)}</p>}
       {options?.notice && <p role="status" className="mb-3 text-body text-fg-muted">{productMessageText(tCommon, options.notice)}</p>}
-      {passwordFolded ? null : <LoginForm onLogin={onLogin} tenant={tenant} />}
+      {passwordOffered && <LoginForm onLogin={onLogin} tenant={tenant} />}
       {entries.length > 0 && (
         <nav aria-label={t("signInWithOthers")} className="mt-4 flex flex-col gap-2">
-          {!passwordFolded && <p className="text-label text-fg-muted text-center">{t("signInWithOthers")}</p>}
+          {passwordOffered && <p className="text-label text-fg-muted text-center">{t("signInWithOthers")}</p>}
           {entries.map((e) => (
             <ZButton key={e.source} asChild variant="tertiary" size="lg">
               <a href={e.url}>{e.label}</a>

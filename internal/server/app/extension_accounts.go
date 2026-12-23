@@ -117,12 +117,32 @@ func (h *Host) DeclareIdentitySources(sources ...string) error {
 // OfferSignIn puts a sign-in entry on the sign-in page. Its source must be one
 // the module declared, Start one of its own AccessPublic GET routes, and the
 // entry follows the feature of that route: it is left out while the feature is
-// locked or hidden. A source has at most one entry.
+// locked or hidden. A source has at most one entry, on every tenant's sign-in
+// page unless SetSignInTenants narrows it.
 func (h *Host) OfferSignIn(e SignInEntry) error {
 	if h.reg.closed {
 		return ErrHostClosed
 	}
 	return h.reg.accounts.Offer(h.name, accounts.Entry{Source: e.Source, Label: e.Label, Icon: e.Icon, Start: e.Start})
+}
+
+// SetSignInTenants puts the sign-in entry of source on the sign-in pages of
+// the tenants with these slugs only (ADR 0136 decision 4); "default" is
+// /login. Until it is called the entry is on every tenant's page; called with
+// no slug, it is on none, for a source people reach only from their
+// application's home. It may be called at any time, in Init or while serving,
+// and replaces what the last call for source said. Each cluster member keeps
+// its own answer, so a module calls it on every member, as it does from Init.
+//
+// It takes slugs because a slug is what a page is named by and never changes:
+// one no tenant has yet shows the entry nowhere until the tenant is created.
+// It narrows where the button is shown, not who may sign in where: a sign-in
+// that starts from a link, or is under way, goes on, and its ticket decides
+// the tenant.
+//
+// A source the module did not declare is IDENTITY_SOURCE_CONFLICT.
+func (h *Host) SetSignInTenants(source string, slugs ...string) error {
+	return h.reg.accounts.SetSignInTenants(h.name, source, slugs...)
 }
 
 // accountStore adapts one tenant of the server store to accounts.Store: the store's rows

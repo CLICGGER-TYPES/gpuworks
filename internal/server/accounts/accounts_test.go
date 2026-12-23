@@ -638,3 +638,41 @@ func TestLockAndUnlockActOnTheModulesSourcesOnly(t *testing.T) {
 		t.Fatalf("logs = %s", logs.String())
 	}
 }
+
+// A source's entry is on every tenant's sign-in page until its owner narrows
+// it to the tenants it names; the last call counts, no slug means no page, one
+// source's pages say nothing of another's, and only the owner decides.
+func TestASourcesEntryIsOnThePagesItsOwnerNames(t *testing.T) {
+	r := NewRegistry(nil, "", nil)
+	if err := r.Declare("m", "acme", "beta"); err != nil {
+		t.Fatal(err)
+	}
+	expect := func(step, source string, want map[string]bool) {
+		t.Helper()
+		for slug, on := range want {
+			if got := r.OnPage(source, slug); got != on {
+				t.Fatalf("%s: %s on %s's page = %v, want %v", step, source, slug, got, on)
+			}
+		}
+	}
+	expect("never narrowed", "acme", map[string]bool{"default": true, "second": true})
+	if err := r.SetSignInTenants("other", "acme", "second"); code(err) != messages.ErrorIdentitySourceConflict {
+		t.Fatalf("another owner narrowing acme = %v", err)
+	}
+	expect("another owner's call", "acme", map[string]bool{"default": true, "second": true})
+	slugs := []string{"second", "third"}
+	if err := r.SetSignInTenants("m", "acme", slugs...); err != nil {
+		t.Fatal(err)
+	}
+	slugs[0] = "default" // the caller's slice is its own again
+	expect("narrowed to two", "acme", map[string]bool{"default": false, "second": true, "third": true})
+	expect("narrowing acme", "beta", map[string]bool{"default": true, "second": true})
+	if err := r.SetSignInTenants("m", "acme", "default"); err != nil {
+		t.Fatal(err)
+	}
+	expect("narrowed again", "acme", map[string]bool{"default": true, "second": false, "third": false})
+	if err := r.SetSignInTenants("m", "acme"); err != nil {
+		t.Fatal(err)
+	}
+	expect("on no page", "acme", map[string]bool{"default": false, "second": false})
+}

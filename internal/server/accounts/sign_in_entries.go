@@ -2,8 +2,11 @@ package accounts
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -109,4 +112,45 @@ func (r *Registry) Refusal(owner, source string, cause error) (out SignInOutcome
 		}
 	}
 	return refused(source, label, cause), true
+}
+
+// signInPages are the sign-in pages each source's entry is narrowed to, by
+// the slugs of their tenants; a source without a key is on every page. Each
+// change replaces the whole map, so a page reads one consistent answer
+// without a lock.
+type signInPages struct {
+	write sync.Mutex
+	now   atomic.Pointer[map[string][]string]
+}
+
+// SetSignInTenants narrows the entry of owner's source to the sign-in pages of
+// the tenants with these slugs, replacing what an earlier call said; no slug
+// leaves it on no page. Slugs are not checked against the tenants: one no
+// tenant has yet matches no page until the tenant is created.
+func (r *Registry) SetSignInTenants(owner, source string, slugs ...string) error {
+	if !r.Owns(owner, source) {
+		return messages.NewProductError(messages.ErrorIdentitySourceConflict,
+			fmt.Sprintf("extension %s does not own identity source %s", owner, source), map[string]any{"source": source})
+	}
+	r.pages.write.Lock()
+	defer r.pages.write.Unlock()
+	next := map[string][]string{}
+	if now := r.pages.now.Load(); now != nil {
+		next = maps.Clone(*now)
+	}
+	next[source] = slices.Clone(slugs)
+	r.pages.now.Store(&next)
+	return nil
+}
+
+// OnPage reports whether source's entry is on the sign-in page of the tenant
+// with slug (the default tenant's slug for /login): on every page until
+// SetSignInTenants narrows it.
+func (r *Registry) OnPage(source, slug string) bool {
+	now := r.pages.now.Load()
+	if now == nil {
+		return true
+	}
+	slugs, narrowed := (*now)[source]
+	return !narrowed || slices.Contains(slugs, slug)
 }

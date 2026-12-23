@@ -72,8 +72,8 @@ const (
 	ErrorIdentitySourcesUnavailable = "IDENTITY_SOURCES_UNAVAILABLE"
 	// ErrorIdentitySourcesNotConfigured: only local administrators sign in
 	// with a password, and no extension of this server offers a sign-in
-	// through an identity source at all, so waiting does not help. The
-	// sign-in page shows it as a notice.
+	// through an identity source on this sign-in page, so waiting does not
+	// help. The sign-in page shows it as a notice.
 	ErrorIdentitySourcesNotConfigured = "IDENTITY_SOURCES_NOT_CONFIGURED"
 	// ErrorIdentitySignInFailed: an identity connector could not verify the
 	// sign-in at its identity source ({source}, shown as {label}): the

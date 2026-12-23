@@ -111,6 +111,7 @@ func (a *apiHandlers) signInEntry(source string) (SignInOption, bool) {
 const (
 	passwordFormShown  = "shown"
 	passwordFormFolded = "folded"
+	passwordFormHidden = "hidden"
 )
 
 func (a *apiHandlers) signInOptions(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +132,12 @@ func (a *apiHandlers) signInOptions(w http.ResponseWriter, r *http.Request) {
 	if page.tenant.ID != store.DefaultTenantID {
 		hint = "&tenant=" + url.QueryEscape(page.tenant.Slug)
 	}
+	offered := 0 // on this page, available now or not
 	for _, o := range a.d.Extensions.SignIns {
+		if !a.signInOnPage(o.Source, page.tenant) {
+			continue
+		}
+		offered++
 		if !a.signInAvailable(o) {
 			continue
 		}
@@ -143,17 +149,51 @@ func (a *apiHandlers) signInOptions(w http.ResponseWriter, r *http.Request) {
 	// With no source available, the form stays open for them, and the page
 	// says why nobody else has a way in: waiting helps when sources are
 	// offered and withdrawn for now, not when none is offered at all.
-	if local == auth.LocalPasswordLocalAdmin && len(out.Entries) > 0 {
-		out.PasswordForm = passwordFormFolded
-	} else if local == auth.LocalPasswordLocalAdmin && len(a.d.Extensions.SignIns) > 0 {
-		out.Notice = &dto.ProductMessage{Code: messages.ErrorIdentitySourcesUnavailable,
-			Message: "only local administrators can sign in with a password, and no identity source can sign anyone in now"}
-	} else if local == auth.LocalPasswordLocalAdmin {
-		out.Notice = &dto.ProductMessage{Code: messages.ErrorIdentitySourcesNotConfigured,
-			Message: "only local administrators can sign in with a password, and this server offers no identity source"}
+	// Local administrators are accounts of the default tenant, so on another
+	// tenant's page nobody can use the form and it is not shown.
+	if local == auth.LocalPasswordLocalAdmin {
+		switch {
+		case page.tenant.ID != store.DefaultTenantID:
+			out.PasswordForm = passwordFormHidden
+		case len(out.Entries) > 0:
+			out.PasswordForm = passwordFormFolded
+		}
+		if len(out.Entries) == 0 {
+			out.Notice = noSourceNotice(offered > 0, len(a.d.Extensions.SignIns) > 0)
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)
+}
+
+// signInOnPage reports whether source's entry is on the sign-in page of
+// tenant, of which only the ID need be set for the default one.
+func (a *apiHandlers) signInOnPage(source string, tenant store.TenantSummary) bool {
+	if a.d.Extensions.SignInOnPage == nil {
+		return true
+	}
+	slug := tenant.Slug
+	if tenant.ID == store.DefaultTenantID {
+		slug = store.DefaultTenantSlug
+	}
+	return a.d.Extensions.SignInOnPage(source, slug)
+}
+
+// noSourceNotice says why a sign-in page has no identity source while only
+// local administrators sign in with a password: the page's sources are
+// withdrawn for now (offered), or it has none, though the server may offer
+// some on other pages (elsewhere).
+func noSourceNotice(offered, elsewhere bool) *dto.ProductMessage {
+	switch {
+	case offered:
+		return &dto.ProductMessage{Code: messages.ErrorIdentitySourcesUnavailable,
+			Message: "only local administrators can sign in with a password, and no identity source can sign anyone in now"}
+	case elsewhere:
+		return &dto.ProductMessage{Code: messages.ErrorIdentitySourcesNotConfigured,
+			Message: "only local administrators can sign in with a password, and this sign-in page offers no identity source"}
+	}
+	return &dto.ProductMessage{Code: messages.ErrorIdentitySourcesNotConfigured,
+		Message: "only local administrators can sign in with a password, and this server offers no identity source"}
 }
 
 // signInStart binds a new sign-in through source to this browser and sends it
@@ -165,7 +205,9 @@ func (a *apiHandlers) signInOptions(w http.ResponseWriter, r *http.Request) {
 // a hint, since the ticket alone decides the tenant. A link that names no
 // tenant (an application's home at the identity source) starts all the same,
 // as from /login. Whether the tenant is disabled is not said here: only its
-// people learn that, once they proved who they are (ADR 0100 decision 5).
+// people learn that, once they proved who they are (ADR 0100 decision 5). Nor
+// is a source refused for not being on the page (app.Host.SetSignInTenants):
+// that narrows the buttons, not who may sign in.
 func (a *apiHandlers) signInStart(w http.ResponseWriter, r *http.Request) {
 	source := r.URL.Query().Get("source")
 	o, ok := a.signInEntry(source)

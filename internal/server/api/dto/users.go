@@ -165,10 +165,12 @@ type SignInOptions struct {
 	LocalPassword string `json:"local_password"`
 	// PasswordForm is how the sign-in page shows the password form: "shown",
 	// or "folded" behind a local administrator's link when only local
-	// administrators use a password and an identity source is offered.
+	// administrators use a password and an identity source is offered, or
+	// "hidden" on the page of a tenant besides the default when only local
+	// administrators use a password: they are the default tenant's.
 	PasswordForm string `json:"password_form"`
-	// Entries are the identity sources a user can sign in through now, in
-	// the order the extensions offered them; empty for none.
+	// Entries are the identity sources a user can sign in through now on
+	// this page, in the order the extensions offered them; empty for none.
 	Entries []SignInEntry `json:"entries"`
 	// Refusal is the refusal of this browser's last sign-in through an
 	// identity source, for the sign-in page to show, from its one-time
@@ -182,8 +184,9 @@ type SignInOptions struct {
 	// Notice says why the page offers most people no way in, when only
 	// local administrators use a password and no identity source can sign
 	// anyone in: IDENTITY_SOURCES_UNAVAILABLE when sources are
-	// offered but withdrawn for now, IDENTITY_SOURCES_NOT_CONFIGURED when
-	// none is offered at all; absent otherwise.
+	// offered on this page but withdrawn for now,
+	// IDENTITY_SOURCES_NOT_CONFIGURED when none is offered on it; absent
+	// otherwise.
 	Notice *ProductMessage `json:"notice,omitempty"`
 	// Tenant is the tenant the page signs in to, when it names one by slug
 	// (?tenant=, the page /t/<slug>/login); absent on the default tenant's

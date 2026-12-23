@@ -255,3 +255,64 @@ func TestAConnectorSignInRefusedAtItsCallbackReturnsToItsPage(t *testing.T) {
 		t.Fatalf("the options on the wire = %s", body)
 	}
 }
+
+// Each tenant's page lists the entries on it, and its password form and notice
+// follow from those: where only local administrators use a password, the
+// default tenant's page folds or shows the form as before, and another
+// tenant's never has one, since local administrators are the default tenant's
+// accounts. A source that is not on a page still starts from a link, and the
+// page's slug is asked for each time, so a later narrowing takes effect.
+func TestAConnectorSignInIsOfferedOnThePagesOfItsTenants(t *testing.T) {
+	onPage := map[string]bool{"default": true, "second": true}
+	narrowed := func(ext *ExtensionDeps) {
+		ext.SignInOnPage = func(source, slug string) bool { return source == "acme" && onPage[slug] }
+	}
+	everyone := newSignInPageRig(t, fakeRedeemer{}, narrowed)
+	locals := newSignInPageRig(t, fakeRedeemer{}, narrowed, auth.SessionPolicy{LocalPassword: auth.LocalPasswordLocalAdmin})
+	type answer struct {
+		entries      int
+		form, notice string
+	}
+	check := func(step string, rig *signInPageRig, want map[string]answer) {
+		t.Helper()
+		for slug, w := range want {
+			o := rig.options(t, slug)
+			got := answer{entries: len(o.Entries), form: o.PasswordForm}
+			if o.Notice != nil {
+				got.notice = o.Notice.Code
+			}
+			if got != w {
+				t.Fatalf("%s: page %q = %+v, want %+v", step, slug, got, w)
+			}
+		}
+	}
+	none := messages.ErrorIdentitySourcesNotConfigured
+	check("on both", everyone, map[string]answer{"": {1, "shown", ""}, "default": {1, "shown", ""}, "second": {1, "shown", ""}})
+	check("on both, local administrators", locals, map[string]answer{"": {1, "folded", ""}, "default": {1, "folded", ""}, "second": {1, "hidden", ""}})
+	onPage["default"] = false
+	check("second only", everyone, map[string]answer{"": {0, "shown", ""}, "default": {0, "shown", ""}, "second": {1, "shown", ""}})
+	check("second only, local administrators", locals, map[string]answer{"": {0, "shown", none}, "second": {1, "hidden", ""}})
+	onPage["default"], onPage["second"] = true, false
+	check("the default tenant only, local administrators", locals, map[string]answer{"": {1, "folded", ""}, "second": {0, "hidden", none}})
+	if o := locals.options(t, "second"); !strings.Contains(o.Notice.Message, "this sign-in page offers no identity source") {
+		t.Fatalf("second's notice = %q", o.Notice.Message)
+	}
+
+	for _, start := range []string{plainStart, plainStart + "&tenant=second"} {
+		onPage["default"] = false
+		if rec := everyone.get(start); bindingCookie(rec) == nil {
+			t.Fatalf("%s for a source on no page = %d %q", start, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+
+	// Offered on the page, but its feature is locked for now.
+	src := &switchSource{}
+	src.set(map[featuregate.Key]featuregate.Availability{"fake.things": {Access: featuregate.Locked}})
+	withdrawn := newSignInPageRig(t, fakeRedeemer{}, func(ext *ExtensionDeps) {
+		ext.Features = mustGate(t, src, featuregate.Feature{Key: "fake.things"})
+		ext.Extensions = []Extension{fakeExtension{name: "fake", routes: []RouteSpec{
+			{Method: http.MethodGet, Pattern: "/x/fake/start", Access: AccessPublic, Feature: "fake.things", SignIn: true}}}}
+		ext.SignInOnPage = func(_, slug string) bool { return slug == "second" }
+	}, auth.SessionPolicy{LocalPassword: auth.LocalPasswordLocalAdmin})
+	check("withdrawn", withdrawn, map[string]answer{"": {0, "shown", none}, "second": {0, "hidden", messages.ErrorIdentitySourcesUnavailable}})
+}

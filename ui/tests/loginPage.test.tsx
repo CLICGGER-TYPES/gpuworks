@@ -40,7 +40,7 @@ const originalPrefetch = apiModule.api.prefetchUpdates;
 const originalBranding = apiModule.api.branding;
 const originalSignInOptions = apiModule.api.signInOptions;
 type Refusal = { code: string; params?: Record<string, unknown>; message: string };
-const options = (local_password: "all" | "local_admin", password_form: "shown" | "folded", entries: { source: string; label: string; url: string }[], refusal?: Refusal, notice?: Refusal) =>
+const options = (local_password: "all" | "local_admin", password_form: "shown" | "folded" | "hidden", entries: { source: string; label: string; url: string }[], refusal?: Refusal, notice?: Refusal) =>
   ({ local_password, password_form, entries, ...(refusal ? { refusal } : {}), ...(notice ? { notice } : {}) });
 const passwordOnly = async () => options("all", "shown", []);
 apiModule.api.signInOptions = passwordOnly;
@@ -438,6 +438,18 @@ test("/login stays put when a return path is no tenant's sign-in page of this co
   render(page());
   await screen.findByRole("button", { name: "Sign in" });
   assert.equal(window.location.pathname, "/login");
+});
+
+test("a tenant's page with no use for a password offers its identity sources alone", async () => {
+  window.history.replaceState(null, "", "/t/acme/login");
+  const tenant = { slug: "acme", name: "Acme Labs" };
+  apiModule.api.signInOptions = async () => ({ ...options("local_admin", "hidden",
+    [{ source: "acme_id", label: "Acme ID", url: "/api/v1/auth/sign-in/start?source=acme_id&tenant=acme" }]), tenant });
+  render(page());
+  await screen.findByRole("link", { name: "Acme ID" });
+  assert.equal(screen.queryByLabelText("Password"), null);
+  assert.equal(screen.queryByRole("button", { name: locale("auth").localAdminSignIn }), null);
+  assert.equal(screen.queryByText(locale("auth").signInWithOthers), null);
 });
 
 test("the default tenant's /login names no tenant and sends none", async () => {
