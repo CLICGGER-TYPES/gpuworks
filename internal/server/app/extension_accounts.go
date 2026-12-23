@@ -49,7 +49,7 @@ func (h *Host) CompleteSignIn(w http.ResponseWriter, r *http.Request, source, su
 // 6), each in the tenant of the handle it was asked of: the outcome of
 // Accounts().In(tenant).Outcome signs in to that tenant (ADR 0136 decision
 // 6). The browser goes to the core's completion with the ticket, or to the
-// sign-in page with the refusal, as CompleteSignIn sends it. A connector
+// sign-in page it began on with the refusal, as CompleteSignIn sends it. A connector
 // that must not create accounts now, such as while its availability is
 // read-only, picks the outcome by the availability it reads; the core does
 // not judge that for it. A callback ends in exactly one of CompleteSignIn,

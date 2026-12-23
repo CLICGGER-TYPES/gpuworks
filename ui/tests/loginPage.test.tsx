@@ -413,6 +413,33 @@ test("a tenant's sign-in page asks for its options by the slug, names the tenant
   assert.deepEqual(bodies, [{ username: "chief", password: "acme-chief-password", tenant: "acme" }]);
 });
 
+test("/login goes back to the tenant's page a refused sign-in began on, which shows the refusal", async () => {
+  window.history.replaceState(null, "", "/login");
+  const refusal = { code: "IDENTITY_SIGN_IN_FAILED", params: { source: "acme_id", label: "Acme ID" }, message: "refused" };
+  const entries = [{ source: "acme_id", label: "Acme ID", url: "/api/v1/auth/sign-in/start?source=acme_id&tenant=acme" }];
+  const asked: (string | undefined)[] = [];
+  apiModule.api.signInOptions = async (tenant?: string) => {
+    asked.push(tenant);
+    return tenant === undefined
+      ? { ...options("all", "shown", [], refusal), return_path: "/t/acme/login" }
+      : { ...options("all", "shown", entries, refusal), tenant: { slug: "acme", name: "Acme Labs" } };
+  };
+  render(page());
+  await screen.findByText("Tenant: Acme Labs");
+  assert.equal(window.location.pathname, "/t/acme/login");
+  assert.deepEqual(asked, [undefined, "acme"]);
+  assert.ok((await screen.findByRole("alert")).textContent?.includes("Acme ID"));
+  assert.equal(screen.getByRole("link", { name: "Acme ID" }).getAttribute("href"), entries[0].url);
+});
+
+test("/login stays put when a return path is no tenant's sign-in page of this console", async () => {
+  window.history.replaceState(null, "", "/login");
+  apiModule.api.signInOptions = async () => ({ ...options("all", "shown", []), return_path: "//evil.example.com/login" });
+  render(page());
+  await screen.findByRole("button", { name: "Sign in" });
+  assert.equal(window.location.pathname, "/login");
+});
+
 test("the default tenant's /login names no tenant and sends none", async () => {
   window.history.replaceState(null, "", "/login");
   const asked: (string | undefined)[] = [];

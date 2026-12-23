@@ -174,6 +174,11 @@ type SignInOptions struct {
 	// identity source, for the sign-in page to show, from its one-time
 	// cookie (ADR 0085 decision 6); absent when there is none.
 	Refusal *ProductMessage `json:"refusal,omitempty"`
+	// ReturnPath is the sign-in page of the tenant that refused sign-in began
+	// on, when an identity source's callback left the browser on /login: the
+	// page goes there, and that page shows the refusal. Absent otherwise
+	// (ADR 0136 decision 4).
+	ReturnPath string `json:"return_path,omitempty"`
 	// Notice says why the page offers most people no way in, when only
 	// local administrators use a password and no identity source can sign
 	// anyone in: IDENTITY_SOURCES_UNAVAILABLE when sources are
@@ -194,7 +199,8 @@ type SignInTenant struct {
 }
 
 // SignInEntry is one "sign in with ..." button: URL is the core's
-// /api/v1/auth/sign-in/start for the source.
+// /api/v1/auth/sign-in/start for the source, naming the page's tenant when it
+// is not the default one.
 type SignInEntry struct {
 	Source string `json:"source"`
 	Label  string `json:"label"`

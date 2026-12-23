@@ -159,3 +159,74 @@ func TestAConnectorCannotSignInToAClosedOrMissingTenant(t *testing.T) {
 		t.Fatalf("the leaver = %+v %v, want it disabled", u, err)
 	}
 }
+
+// The page a sign-in begins on is a hint (ADR 0136 decision 4): the connector
+// is told its slug, and the ticket decides the tenant. A sign-in from
+// branch's page may end in the default tenant, and one from /login, or from a
+// link that names no tenant, in branch. A refusal goes back to the page: at
+// once from the completion, and through /login from the connector's callback.
+//
+//	go test -tags tenantguard ./internal/testenv/extmodule -run TestTheTicketDecidesTheTenantAndThePageGetsTheRefusal
+func TestTheTicketDecidesTheTenantAndThePageGetsTheRefusal(t *testing.T) {
+	m := newFakeIdentity("fakeid")
+	e := identityEnv(t, m, nil)
+	branchTenant(t, e)
+	const plain, fromBranch = "/api/v1/auth/sign-in/start?source=acme", "/api/v1/auth/sign-in/start?source=acme&tenant=branch"
+	for _, c := range []struct {
+		name, start, hint, session string
+		person                     url.Values
+	}{
+		{"branch's page, branch", fromBranch, "branch", "branch", url.Values{"subject": {"corp:1"}, "username": {"erin"}, "in": {"2"}}},
+		{"branch's page, the default tenant", fromBranch, "branch", "default", url.Values{"subject": {"corp:2"}, "username": {"frank"}}},
+		{"no tenant named, branch", plain, "", "branch", url.Values{"subject": {"corp:3"}, "username": {"gina"}, "in": {"2"}}},
+	} {
+		b, status, location := signInFrom(t, e, c.start, c.person)
+		if status != http.StatusFound || location != "/" || sessionTenant(t, e, b) != c.session || *m.lastTenant.Load() != c.hint {
+			t.Fatalf("%s = %d %q, session in %q, hint %q", c.name, status, location, sessionTenant(t, e, b), *m.lastTenant.Load())
+		}
+	}
+
+	if _, err := e.Store().DisableTenant(context.Background(), 2, store.LockReasonAdmin); err != nil {
+		t.Fatal(err)
+	}
+	// erin's ticket is issued and refused at the completion.
+	b, status, location := signInFrom(t, e, fromBranch, url.Values{"subject": {"corp:1"}, "username": {"erin"}, "in": {"2"}})
+	if status != http.StatusFound || location != "/t/branch/login" {
+		t.Fatalf("erin's refused completion = %d %q, want branch's page", status, location)
+	}
+	if code, back := pageOf(t, e, b, "?tenant=branch"); code != messages.ErrorTenantDisabled || back != "" {
+		t.Fatalf("branch's page shows %q and returns to %q", code, back)
+	}
+	// The identity source refuses in the callback.
+	b, status, location = signInFrom(t, e, fromBranch, url.Values{"refuse": {"1"}})
+	if status != http.StatusFound || location != "/login" {
+		t.Fatalf("a refused callback = %d %q", status, location)
+	}
+	if code, back := pageOf(t, e, b, ""); code != messages.ErrorIdentitySignInFailed || back != "/t/branch/login" {
+		t.Fatalf("/login shows %q and returns to %q, want branch's page", code, back)
+	}
+	if code, back := pageOf(t, e, b, "?tenant=branch"); code != messages.ErrorIdentitySignInFailed || back != "" {
+		t.Fatalf("branch's page shows %q and returns to %q", code, back)
+	}
+	b, _, _ = signInFrom(t, e, plain, url.Values{"refuse": {"1"}})
+	if code, back := pageOf(t, e, b, ""); code != messages.ErrorIdentitySignInFailed || back != "" {
+		t.Fatalf("/login after its own refusal shows %q and returns to %q", code, back)
+	}
+}
+
+// pageOf is the refusal code a sign-in page shows c and where it sends c
+// back to; query names the page's tenant, "" for /login.
+func pageOf(t *testing.T, e *testenv.Env, c *http.Client, query string) (refusal, returnPath string) {
+	t.Helper()
+	status, _, body := get(t, c, e.URL()+"/api/v1/auth/sign-in-options"+query)
+	var o struct {
+		Refusal struct {
+			Code string `json:"code"`
+		} `json:"refusal"`
+		ReturnPath string `json:"return_path"`
+	}
+	if err := json.Unmarshal([]byte(body), &o); err != nil || status != http.StatusOK {
+		t.Fatalf("sign-in options%s = %d %s", query, status, body)
+	}
+	return o.Refusal.Code, o.ReturnPath
+}

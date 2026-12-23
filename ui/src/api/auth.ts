@@ -28,6 +28,8 @@ export interface SignInOptions {
   entries: SignInEntry[];
   /** The refusal of this browser's last sign-in through an identity source, from its one-time cookie. */
   refusal?: ProductMessage;
+  /** The tenant's sign-in page that refused sign-in began on, when it left the browser on /login: the page goes there; absent otherwise. */
+  return_path?: string;
   /** Why the page offers most people no way in now (IDENTITY_SOURCES_UNAVAILABLE, or IDENTITY_SOURCES_NOT_CONFIGURED when none is offered); absent otherwise. */
   notice?: ProductMessage;
   /** The tenant this page signs in to, when it names one by slug (/t/<slug>/login); absent on /login. */

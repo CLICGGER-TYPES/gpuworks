@@ -31,6 +31,8 @@ export function signInPageTenant(pathname: string = window.location.pathname): s
 
 export default function LoginPage({ onLogin }: { onLogin: () => void }) {
   const { t } = useTranslation("auth");
+  // The page is its address: going to another tenant's page renders it again.
+  const [, setAddress] = useState(window.location.pathname);
   const branding = useBranding();
   useDocumentBranding(branding);
   // Start the server's update check while the administrator signs in; the
@@ -55,7 +57,11 @@ export default function LoginPage({ onLogin }: { onLogin: () => void }) {
         <section className="auth-form-panel">
           <CloudServerOutlined style={{ color: "#005bd4", fontSize: 24, marginBottom: 16 }} aria-hidden="true" />
           <Title level={2} className="auth-title">{t("title")}</Title>
-          <SignInMethods onLogin={onLogin} tenant={signInPageTenant()} />
+          <SignInMethods
+            onLogin={onLogin}
+            tenant={signInPageTenant()}
+            onReturn={(path) => { window.history.replaceState(window.history.state, "", path); setAddress(path); }}
+          />
         </section>
       </div>
     </main>
@@ -70,8 +76,11 @@ export default function LoginPage({ onLogin }: { onLogin: () => void }) {
  * may be the only way in for most people. On a tenant's page (tenant is its
  * slug) the server names the tenant, or answers that no tenant has the
  * slug, and then the page offers no form, only the default tenant's page.
+ * When a refused sign-in began on a tenant's page but left the browser on
+ * /login, the server says which page (return_path); onReturn goes there, and
+ * that page shows the refusal.
  */
-function SignInMethods({ onLogin, tenant }: { onLogin: () => void; tenant?: string }) {
+function SignInMethods({ onLogin, tenant, onReturn }: { onLogin: () => void; tenant?: string; onReturn: (path: string) => void }) {
   const { t } = useTranslation("auth");
   const { t: tCommon } = useTranslation("common");
   const [options, setOptions] = useState<SignInOptions | null>(null);
@@ -84,7 +93,12 @@ function SignInMethods({ onLogin, tenant }: { onLogin: () => void; tenant?: stri
     setFailed(false);
     setMissing(null);
     api.signInOptions(tenant)
-      .then((o) => { if (alive) setOptions(o); })
+      .then((o) => {
+        if (!alive) return;
+        // Only a tenant's sign-in page of this console is followed.
+        if (o.return_path && tenant === undefined && signInPageTenant(o.return_path) !== undefined) onReturn(o.return_path);
+        else setOptions(o);
+      })
       .catch((err: unknown) => {
         if (!alive) return;
         // Only the server's word that the page's tenant does not exist

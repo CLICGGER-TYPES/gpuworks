@@ -41,6 +41,9 @@ type fakeIdentity struct {
 	lastURL    atomic.Pointer[string]
 	// lastHandle is the handle the core sent its start route.
 	lastHandle atomic.Pointer[string]
+	// lastTenant is the slug of the page the sign-in began on, as the core
+	// sent it to the start route; "" for none.
+	lastTenant atomic.Pointer[string]
 }
 
 func (m *fakeIdentity) Name() string { return m.name }
@@ -101,6 +104,8 @@ func (r fakeIdentityRoutes) Routes(mt api.Mounter) {
 		q := req.URL.Query()
 		handle := q.Get("handle")
 		r.m.lastHandle.Store(&handle)
+		tenant := q.Get("tenant")
+		r.m.lastTenant.Store(&tenant)
 		if q.Get("refuse") != "" {
 			// The identity source said no: the connector refuses through
 			// the core, for its own source or, to test the core, for the

@@ -31,19 +31,26 @@ const (
 type signInRefusalValue struct {
 	Code   string         `json:"c"`
 	Params map[string]any `json:"p,omitempty"`
+	// Callback: a connector's callback was refused. The browser did not send
+	// it the binding cookie (signInBindingPath), so it landed on /login
+	// whichever page the sign-in began on, and the options say where to
+	// return (signInReturnPath).
+	Callback bool `json:"r,omitempty"`
 	// Expires is a Unix time; the cookie's own Max-Age is a browser's
 	// promise, this one the server's.
 	Expires int64 `json:"e"`
 }
 
-// refuseSignIn sends the browser to the sign-in page with code: a code
-// outside messages.SignInRefusals is shown as SERVICE_UNAVAILABLE.
-func (a *apiHandlers) refuseSignIn(w http.ResponseWriter, r *http.Request, code string, params map[string]any) {
+// refuseSignIn sends the browser to landing, the sign-in page the sign-in
+// began on, with code: a code outside messages.SignInRefusals is shown as
+// SERVICE_UNAVAILABLE. landing is "" in a connector's callback, which cannot
+// tell the page (signInRefusalValue.Callback).
+func (a *apiHandlers) refuseSignIn(w http.ResponseWriter, r *http.Request, landing, code string, params map[string]any) {
 	if !messages.IsSignInRefusal(code) {
 		code, params = messages.ErrorServiceUnavailable, nil
 	}
 	if a.d.Extensions.Accounts != nil {
-		v := signInRefusalValue{Code: code, Params: boundedParams(params), Expires: time.Now().UTC().Add(signInRefusalTTL).Unix()}
+		v := signInRefusalValue{Code: code, Params: boundedParams(params), Callback: landing == "", Expires: time.Now().UTC().Add(signInRefusalTTL).Unix()}
 		if body, err := json.Marshal(v); err == nil {
 			value := base64.RawURLEncoding.EncodeToString(body) + "." + base64.RawURLEncoding.EncodeToString(a.refusalMAC(body))
 			http.SetCookie(w, &http.Cookie{Name: signInRefusalCookie, Value: value, Path: signInBindingPath, HttpOnly: true,
@@ -52,7 +59,44 @@ func (a *apiHandlers) refuseSignIn(w http.ResponseWriter, r *http.Request, code 
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, signInFailurePath, http.StatusFound)
+	if landing == "" {
+		landing = signInFailurePath
+	}
+	http.Redirect(w, r, landing, http.StatusFound)
+}
+
+// signInPagePath is the path of the sign-in page whose tenant has slug; ""
+// and a slug no tenant has are /login. slug comes from a cookie, so it is
+// looked up and never put into a path as it is.
+func (a *apiHandlers) signInPagePath(r *http.Request, slug string) string {
+	if slug == "" {
+		return signInFailurePath
+	}
+	tenant, found, err := a.signInTenant(r.Context(), slug)
+	if err != nil && a.d.Log != nil {
+		a.d.Log.Error("the sign-in page a refused sign-in began on could not be read", "err", err)
+	}
+	if err != nil || !found {
+		return signInFailurePath
+	}
+	return tenantSignInPath(tenant)
+}
+
+// signInReturnPath is where a browser that a refused callback left on /login
+// began its sign-in: the path of the tenant's page its binding cookie names,
+// "" when it began on /login. It is asked only next to such a refusal: the
+// binding outlives an abandoned sign-in by minutes, and opening /login on
+// purpose must show /login.
+func (a *apiHandlers) signInReturnPath(r *http.Request) string {
+	c, err := r.Cookie(signInBindingCookie)
+	if err != nil {
+		return ""
+	}
+	_, _, slug, _ := splitSignInBinding(c.Value)
+	if path := a.signInPagePath(r, slug); path != signInFailurePath {
+		return path
+	}
+	return ""
 }
 
 // boundedParams keeps the string and number params of a refusal. They are
@@ -92,24 +136,24 @@ func (a *apiHandlers) clearSignInRefusal(w http.ResponseWriter, r *http.Request)
 
 // signInRefusal is the refusal the browser's cookie carries, or nil when it
 // has none, it is not this server's signature, it expired, or its code is
-// not a sign-in refusal.
-func (a *apiHandlers) signInRefusal(r *http.Request) *dto.ProductMessage {
+// not a sign-in refusal; fromCallback is its signInRefusalValue.Callback.
+func (a *apiHandlers) signInRefusal(r *http.Request) (refusal *dto.ProductMessage, fromCallback bool) {
 	c, err := r.Cookie(signInRefusalCookie)
 	if err != nil || a.d.Extensions.Accounts == nil {
-		return nil
+		return nil, false
 	}
 	encBody, encMAC, ok := cut(c.Value)
 	if !ok {
-		return nil
+		return nil, false
 	}
 	body, err1 := base64.RawURLEncoding.DecodeString(encBody)
 	sum, err2 := base64.RawURLEncoding.DecodeString(encMAC)
 	if err1 != nil || err2 != nil || !hmac.Equal(sum, a.refusalMAC(body)) {
-		return nil
+		return nil, false
 	}
 	var v signInRefusalValue
 	if json.Unmarshal(body, &v) != nil || !messages.IsSignInRefusal(v.Code) || time.Now().UTC().Unix() >= v.Expires {
-		return nil
+		return nil, false
 	}
 	// SERVICE_UNAVAILABLE is a generic code: the console shows its own
 	// category text and adds the message as English detail, so it carries
@@ -118,7 +162,7 @@ func (a *apiHandlers) signInRefusal(r *http.Request) *dto.ProductMessage {
 	if v.Code == messages.ErrorServiceUnavailable {
 		message = ""
 	}
-	return &dto.ProductMessage{Code: v.Code, Params: v.Params, Message: message}
+	return &dto.ProductMessage{Code: v.Code, Params: v.Params, Message: message}, v.Callback
 }
 
 func cut(s string) (string, string, bool) {
@@ -164,6 +208,6 @@ func signInFinisher(a *apiHandlers) SignInFinisher {
 			a.d.Log.Error("sign-in through an identity source failed", "step", "connector sign-in", "source", source, "err", cause)
 		}
 		a.usageCounters().Inc(usagereport.KindLogin, "failed")
-		a.refuseSignIn(w, r, refusal, params)
+		a.refuseSignIn(w, r, "", refusal, params)
 	}
 }

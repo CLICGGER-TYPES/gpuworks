@@ -51,12 +51,15 @@ type SignInRedeemer interface {
 
 const (
 	// signInBindingCookie holds the browser binding of a sign-in in
-	// progress, "<source>.<binding>", for /api/v1/auth only.
+	// progress, "<source>.<binding>", for /api/v1/auth only; one that began
+	// on another tenant's sign-in page than the default's is
+	// "<source>.<binding>.<slug>" (splitSignInBinding).
 	signInBindingCookie = "gpuworks_sign_in"
 	signInBindingPath   = "/api/v1/auth"
 	signInBindingTTL    = 10 * time.Minute
-	// signInFailurePath is the console page a refused sign-in lands on; the
-	// refusal travels in the refusal cookie, never in the URL.
+	// signInFailurePath is the console page a refused sign-in lands on when
+	// it began on no other tenant's page; the refusal travels in the refusal
+	// cookie, never in the URL.
 	signInFailurePath = "/login"
 	// signInOptionsPerMinute and signInOptionsBurst are the per-address
 	// budget of GET /auth/sign-in-options: 20 a second sustained, 600 at once.
@@ -116,14 +119,24 @@ func (a *apiHandlers) signInOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	local := a.currentSessionPolicy().LocalPassword
+	refusal, fromCallback := a.signInRefusal(r)
 	out := dto.SignInOptions{LocalPassword: local, PasswordForm: passwordFormShown, Entries: []dto.SignInEntry{},
-		Refusal: a.signInRefusal(r), Tenant: page}
+		Refusal: refusal, Tenant: page.shown}
+	if refusal != nil && fromCallback && !page.named {
+		out.ReturnPath = a.signInReturnPath(r)
+	}
+	// A tenant's page starts its sign-ins as that page's, so a refusal comes
+	// back to it; the default tenant's are the plain start.
+	hint := ""
+	if page.tenant.ID != store.DefaultTenantID {
+		hint = "&tenant=" + url.QueryEscape(page.tenant.Slug)
+	}
 	for _, o := range a.d.Extensions.SignIns {
 		if !a.signInAvailable(o) {
 			continue
 		}
 		out.Entries = append(out.Entries, dto.SignInEntry{Source: o.Source, Label: o.Label, Icon: o.Icon,
-			URL: "/api/v1/auth/sign-in/start?source=" + url.QueryEscape(o.Source)})
+			URL: "/api/v1/auth/sign-in/start?source=" + url.QueryEscape(o.Source) + hint})
 	}
 	// Only local administrators use a password, and everyone else has a
 	// source to sign in through: the form folds behind their link.
@@ -145,22 +158,45 @@ func (a *apiHandlers) signInOptions(w http.ResponseWriter, r *http.Request) {
 
 // signInStart binds a new sign-in through source to this browser and sends it
 // to the connector's start route. It never redirects anywhere but a declared
-// start route of an available entry.
+// start route of an available entry, or a tenant's sign-in page.
+//
+// ?tenant=<slug> is the page the sign-in began on (ADR 0136 decision 4): a
+// refusal comes back to it, and the connector is told it beside the handle as
+// a hint, since the ticket alone decides the tenant. A link that names no
+// tenant (an application's home at the identity source) starts all the same,
+// as from /login. Whether the tenant is disabled is not said here: only its
+// people learn that, once they proved who they are (ADR 0100 decision 5).
 func (a *apiHandlers) signInStart(w http.ResponseWriter, r *http.Request) {
 	source := r.URL.Query().Get("source")
 	o, ok := a.signInEntry(source)
-	if !ok {
+	page, found, err := a.signInStartPage(r)
+	if err != nil {
+		a.signInFault(func(code string, params map[string]any) {
+			a.usageCounters().Inc(usagereport.KindLogin, "failed")
+			a.refuseSignIn(w, r, signInFailurePath, code, params)
+		}, "read the tenant a sign-in started for", o.Source, err)
+		return
+	}
+	// A slug no tenant has is refused rather than dropped: a connector that
+	// reads the hint would otherwise sign the person in to the default tenant.
+	if !ok || !found {
 		// A top-level navigation from the sign-in page: the refusal goes to
 		// the page, like every other refusal, never anywhere else. A source
 		// nobody offers is not named back; one whose feature is withdrawn is.
 		// Only a known source's failure counts as a failed sign-in, so
-		// requests for made-up sources cannot inflate the count.
+		// requests for made-up sources or tenants cannot inflate the count.
 		var params map[string]any
 		if a.signInSourceKnown(source) {
 			params = map[string]any{"source": source}
-			a.usageCounters().Inc(usagereport.KindLogin, "failed")
+			if found {
+				a.usageCounters().Inc(usagereport.KindLogin, "failed")
+			}
 		}
-		a.refuseSignIn(w, r, messages.ErrorIdentitySourceUnavailable, params)
+		landing := signInFailurePath
+		if found {
+			landing = tenantSignInPath(page)
+		}
+		a.refuseSignIn(w, r, landing, messages.ErrorIdentitySourceUnavailable, params)
 		return
 	}
 	var raw [32]byte
@@ -169,14 +205,32 @@ func (a *apiHandlers) signInStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	binding := hex.EncodeToString(raw[:])
+	query := url.Values{}
+	if page.ID != store.DefaultTenantID {
+		// The handle covers the page's slug with the binding: a server from
+		// before tenants' pages reads both as the binding, and redeems it.
+		binding += "." + page.Slug
+		query.Set("tenant", page.Slug)
+	}
+	query.Set("handle", a.signInHandle(o.Source, binding))
 	// A new sign-in starts with no refusal of an earlier one on the page.
 	a.clearSignInRefusal(w, r)
 	http.SetCookie(w, &http.Cookie{Name: signInBindingCookie, Value: o.Source + "." + binding, Path: signInBindingPath, HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, Secure: a.managementCookieSecure(r), MaxAge: int(signInBindingTTL / time.Second),
 		Expires: time.Now().UTC().Add(signInBindingTTL)})
-	target := url.URL{Path: "/api/v1" + o.Start, RawQuery: url.Values{"handle": {a.signInHandle(o.Source, binding)}}.Encode()}
+	target := url.URL{Path: "/api/v1" + o.Start, RawQuery: query.Encode()}
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, target.String(), http.StatusFound)
+}
+
+// splitSignInBinding reads the binding cookie: the source the sign-in began
+// with, the binding its handle was made from (everything after the source),
+// and the slug of the tenant's page it began on, "" for the default tenant's.
+// Neither a source name nor a slug holds a dot.
+func splitSignInBinding(value string) (source, binding, page string, ok bool) {
+	source, binding, ok = strings.Cut(value, ".")
+	_, page, _ = strings.Cut(binding, ".")
+	return source, binding, page, ok && source != "" && binding != ""
 }
 
 // signInHandle is the handle of a binding for source: an HMAC under the
@@ -195,15 +249,20 @@ func (a *apiHandlers) signInHandle(source, binding string) string {
 // because the return from the identity source is a cross-site top-level GET
 // (ADR 0085 decision 3). The ticket must have been issued for the source the
 // browser started with. It answers by redirect, to the console on success and
-// otherwise to the sign-in page, with the refusal in the refusal cookie.
+// otherwise to the sign-in page the sign-in began on, with the refusal in the
+// refusal cookie. The session is in the ticket's tenant, whichever page that
+// was (ADR 0136 decision 4).
 func (a *apiHandlers) signInComplete(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	// The binding is spent whatever happens next.
 	http.SetCookie(w, &http.Cookie{Name: signInBindingCookie, Value: "", Path: signInBindingPath, HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, Secure: a.managementCookieSecure(r), MaxAge: -1, Expires: time.Unix(0, 0)})
+	// page is the slug of the tenant's page the sign-in began on, once the
+	// binding cookie said it.
+	page := ""
 	fail := func(code string, params map[string]any) {
 		a.usageCounters().Inc(usagereport.KindLogin, "failed")
-		a.refuseSignIn(w, r, code, params)
+		a.refuseSignIn(w, r, a.signInPagePath(r, page), code, params)
 	}
 	// Accounts is nil only when no extension declared an identity source:
 	// nothing can complete.
@@ -226,8 +285,9 @@ func (a *apiHandlers) signInComplete(w http.ResponseWriter, r *http.Request) {
 		fail(messages.ErrorIdentityTicketInvalid, nil)
 		return
 	}
-	source, binding, ok := strings.Cut(cookie.Value, ".")
-	if !ok || source == "" || binding == "" {
+	source, binding, began, ok := splitSignInBinding(cookie.Value)
+	page = began
+	if !ok {
 		spend()
 		fail(messages.ErrorIdentityTicketInvalid, nil)
 		return
