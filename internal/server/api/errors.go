@@ -16,7 +16,7 @@ const (
 	ErrorNodeLabelsInvalid        = "NODE_LABELS_INVALID"
 	ErrorNodeRPCUnavailable       = messages.ErrorNodeRPCUnavailable
 	ErrorNodeOffline              = messages.ErrorNodeOffline
-	ErrorNodeSchedulable          = "NODE_SCHEDULABLE"
+	ErrorNodeSchedulable          = messages.ErrorNodeSchedulable
 	ErrorNodeRuntimeInvalid       = "NODE_RUNTIME_INVALID"
 	ErrorNodeRuntimeKube          = "NODE_RUNTIME_KUBE_NODE" // a Kubernetes node's runtime is its cluster's, not a choice
 	ErrorNodeDeleteForceInvalid   = "NODE_DELETE_FORCE_INVALID"

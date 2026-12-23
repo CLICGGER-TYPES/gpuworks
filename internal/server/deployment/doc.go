@@ -22,8 +22,10 @@
 // storage with the models that have no copy elsewhere (StorageDeleter), the
 // control planes sharing a storage (StoragePeers), clearing a storage's node
 // caches (StorageCacheClearer), deleting a node with its agent and the idle
-// deployments that may go with it (NodeDeleter), reading a registered model's
-// metadata again (ModelRefresher), which facts a source or a browser gave
+// deployments that may go with it (NodeDeleter), evicting the replicas on a
+// node (NodeEvictor) and listing what still runs there and whether a drain
+// moves it (NodeReplicas), reading a registered model's metadata again
+// (ModelRefresher), which facts a source or a browser gave
 // replace a model's (ApplyModelMeta, ApplyBrowserMeta) and why a source gave
 // none (ModelSourceNotice), both shared with registering a model, matching the
 // inference templates a deployment is made from against accelerators
