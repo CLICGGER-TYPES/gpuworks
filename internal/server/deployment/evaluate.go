@@ -176,6 +176,9 @@ type evaluateState struct {
 	excludeDeployment uint
 	statedVendor      string
 	storedMultiEdit   *store.Deployment
+	// storedRecipe is the edited deployment when the preview runs the recipe
+	// it was launched with instead of the template's current content.
+	storedRecipe *store.Deployment
 
 	reqs         map[string][]string
 	profileNode  *store.Node

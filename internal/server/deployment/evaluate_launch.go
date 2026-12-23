@@ -70,8 +70,8 @@ func (r *evaluateState) resolveEngineAndModel() bool {
 		}
 		return false
 	}
-	if r.storedMultiEdit != nil {
-		r.model, err = r.s.d.Store.GetModel(r.storedMultiEdit.ModelID)
+	if r.storedRecipe != nil {
+		r.model, err = r.s.d.Store.GetModel(r.storedRecipe.ModelID)
 	} else {
 		r.model, err = r.s.resolveDeploymentModelFromTemplate(r.ctx, r.req.ModelID, &r.selection, r.req.TemplateID)
 	}

@@ -192,9 +192,9 @@ func (l editedLaunch) equal(other editedLaunch) (bool, error) {
 }
 
 // highRisks is the field of every high risk of the launch by risk id, judged
-// by the rules a create is judged by (officialspec.DeploymentRisks). What the
-// template fixes and an edit cannot change is left out: it is the same before
-// and after the edit.
+// by the rules a create is judged by (officialspec.DeploymentRisks). Of what
+// the template fixes, it holds only what an edit can turn into a risk: remote
+// code is one or not by the weights it is loaded from, the components' too.
 func (l editedLaunch) highRisks(snapshot deploy.CatalogSelection) (map[string]string, error) {
 	env := maps.Clone(snapshot.Env)
 	if env == nil {
@@ -210,6 +210,11 @@ func (l editedLaunch) highRisks(snapshot deploy.CatalogSelection) (map[string]st
 		Weights: ic.Weights{Sources: []ic.WeightSource{{
 			Provider: snapshot.WeightProvider, RepoID: snapshot.WeightRepoID, Revision: snapshot.WeightRevision, Subfolder: snapshot.WeightSubfolder,
 		}}},
+	}
+	for _, component := range snapshot.Components {
+		spec.Components = append(spec.Components, ic.Component{Name: component.Name, Role: component.Role, Weights: ic.Weights{Sources: []ic.WeightSource{{
+			Provider: component.Provider, RepoID: component.RepoID, Revision: component.Revision, Subfolder: component.Subfolder,
+		}}}})
 	}
 	if l.Quick.TrustRemote {
 		spec.Args = append(spec.Args, "--trust-remote-code")

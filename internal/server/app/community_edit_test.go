@@ -137,4 +137,32 @@ func TestCommunityPrivateDeploymentEdit(t *testing.T) {
 	created := launched(t, r.deploymentPost(t, "deployments", draft, check.Token, highIDs(check)))
 	r.tryEdit(t, created.ID, "", func(req *dto.DeployRequest) { req.QuickParams["max_model_len"] = 8192 })
 	r.tryEdit(t, created.ID, messages.ErrorDeploymentEditRisk, func(req *dto.DeployRequest) { req.Image = "unreviewed.example/engine:1" })
+
+	// The owner's own later edits of the copy are not what the deployment
+	// runs, so neither the preview nor the save of an edit sees them.
+	rewrite := func(change func(*store.InferenceSpecRow, []string) []string) {
+		t.Helper()
+		model, err := r.db.InferenceModelByID(uint(clone.TemplateID))
+		requireImport(t, err)
+		var args []string
+		requireImport(t, json.Unmarshal([]byte(model.Specs[0].Args), &args))
+		raw, err := json.Marshal(change(&model.Specs[0], args))
+		requireImport(t, err)
+		model.Specs[0].Args = string(raw)
+		requireImport(t, r.db.InTenant(1).ImportUserCatalog(1, []store.InferenceModel{*model}, true))
+	}
+	rename := func(req *dto.DeployRequest) { req.Name = "renamed" }
+	rewrite(func(_ *store.InferenceSpecRow, args []string) []string { return append(args, "--max-num-seqs", "93") })
+	preview, _ := r.tryEdit(t, created.ID, "", rename)
+	if len(preview.Argv) == 0 || strings.Contains(strings.Join(preview.Argv, " "), "93") {
+		t.Fatalf("the preview runs the edited copy: %v", preview.Argv)
+	}
+	rewrite(func(spec *store.InferenceSpecRow, _ []string) []string {
+		spec.Engine = "sglang"
+		return []string{}
+	})
+	r.tryEdit(t, created.ID, "", rename)
+	r.tryEdit(t, created.ID, "", func(req *dto.DeployRequest) { req.QuickParams["max_model_len"] = 4096 })
+	r.now = r.now.Add(20 * 365 * 24 * time.Hour)
+	r.tryEdit(t, created.ID, "", rename)
 }
