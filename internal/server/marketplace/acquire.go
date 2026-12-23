@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -25,7 +26,11 @@ var opaqueGrant = regexp.MustCompile(`^[A-Za-z0-9_-]{16,256}$`)
 // The transport and HTTPS origin come exclusively from cluster policy.
 // No incoming cookies, authorization, forwarding headers or hardware facts.
 func (s *Service) deliveryRequest(ctx context.Context, h Hub, plan, path string, body []byte, headers http.Header, want int) (*http.Response, error) {
-	if !s.allowed() || s.client == nil || h.Endpoint == "" {
+	return s.sendDelivery(ctx, s.client, h, plan, path, body, headers, want)
+}
+
+func (s *Service) sendDelivery(ctx context.Context, client *http.Client, h Hub, plan, path string, body []byte, headers http.Header, want int) (*http.Response, error) {
+	if !s.allowed() || client == nil || h.Endpoint == "" {
 		return nil, ErrOffline
 	}
 	method := http.MethodGet
@@ -39,7 +44,7 @@ func (s *Service) deliveryRequest(ctx context.Context, h Hub, plan, path string,
 	}
 	req.Header = headers
 	req.Header.Set("Accept-Encoding", "identity")
-	resp, err := s.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, ErrUnavailable
 	}
@@ -91,6 +96,41 @@ func (s *Service) issueGrant(ctx context.Context, d checkedRelease, nonce string
 	return g, nil
 }
 
+// download opens the artifact stream. The answer has to start within the
+// client's ordinary timeout. Reading it may take until the ticket expires,
+// because a slow link needs longer for a large file and cannot resume.
+func (s *Service) download(ctx context.Context, d checkedRelease, headers http.Header, deadline time.Time) (*http.Response, context.CancelFunc, error) {
+	if s.client == nil {
+		return nil, nil, ErrOffline
+	}
+	ctx, cancel := context.WithTimeout(ctx, deadline.Sub(s.now()))
+	client := *s.client
+	client.Timeout = 0
+	if s.client.Timeout > 0 {
+		started := time.AfterFunc(s.client.Timeout, cancel)
+		defer started.Stop()
+	}
+	resp, err := s.sendDelivery(ctx, &client, d.trust.hub, d.PlanID, "download?release_id="+url.QueryEscape(d.ReleaseID), nil, headers, http.StatusOK)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	return resp, cancel, nil
+}
+
+// allowedReader stops a running transfer once the source is switched off.
+type allowedReader struct {
+	service *Service
+	body    io.Reader
+}
+
+func (r allowedReader) Read(p []byte) (int, error) {
+	if !r.service.allowed() {
+		return 0, ErrOffline
+	}
+	return r.body.Read(p)
+}
+
 // Each call has a fresh nonce and makes one attempt. An interrupted stream
 // must never be resumed with a consumed grant.
 func (s *Service) acquire(ctx context.Context, d checkedRelease, accepted []string, deadline time.Time, report bool) ([]byte, string, error) {
@@ -113,10 +153,11 @@ func (s *Service) acquire(ctx context.Context, d checkedRelease, accepted []stri
 	if report {
 		headers.Set("X-Request-Import-Receipt", "true")
 	}
-	resp, err := s.deliveryRequest(ctx, d.trust.hub, d.PlanID, "download?release_id="+url.QueryEscape(d.ReleaseID), nil, headers, http.StatusOK)
+	resp, cancel, err := s.download(ctx, d, headers, deadline)
 	if err != nil {
 		return nil, "", err
 	}
+	defer cancel()
 	defer resp.Body.Close()
 	expected := "application/yaml"
 	if d.Format == "tar.gz" {
@@ -126,7 +167,10 @@ func (s *Service) acquire(ctx context.Context, d checkedRelease, accepted []stri
 	if err != nil || media != expected || resp.ContentLength != d.Size || len(resp.Header.Values("X-File-SHA256")) != 1 || resp.Header.Get("X-File-SHA256") != d.FileSHA {
 		return nil, "", ErrMismatch
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, d.Size+1))
+	data, err := io.ReadAll(io.LimitReader(allowedReader{s, resp.Body}, d.Size+1))
+	if errors.Is(err, ErrOffline) {
+		return nil, "", ErrOffline
+	}
 	if err != nil || int64(len(data)) < d.Size {
 		return nil, "", ErrUnavailable
 	}
