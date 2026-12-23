@@ -437,5 +437,513 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: w4a8-sglang-ppu-810e-tp8-dflash2
+  display_name_zh_cn: PPU 810E · 实时 W4A8 · 8 卡 · DFlash-2 极速单路
+  display_name_en: PPU 810E · Load-time W4A8 · 8 GPUs · DFlash-2 Low Latency
+  scenario: latency
+  engine: sglang
+  image: lmsysorg/sglang-ppu:glm-5.4
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r1
+  - docker.io/lmsysorg/sglang-ppu:glm-5.4
+  weights:
+    quantization: mxfp8
+    sources:
+    - modelscope:
+        repo_id: ZhipuAI/GLM-5.4
+        revision: 0ebcba39ddd6c5ba06fbcf2cc50cafc15450eb87
+    - huggingface:
+        repo_id: zai-org/GLM-5.4
+        revision: e123c583d8cea643b7fec941d9b4b925a4ca4c2b
+  weight_bytes: 780272120286
+  # Measured 55.30 GB target + 0.88 GB DFlash-2 per card across 8 x PPU-ZW810E.
+  runtime_weight_bytes: 482580000000
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  shm_bytes: 68719476736
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  dirs:
+  - name: jit-cache
+    mount_path: /root/.cache/sglang
+    limit_bytes: 21474836480
+  - name: ppu-rtccache
+    mount_path: /root/.cache/ppu_rtccache
+    limit_bytes: 10737418240
+  assets:
+  - file: assets/glm54-ppu-sm80.tar.gz
+    sha256: ecd5d8f50b2b8d9ea2e67bff7f6be4d342d2f8b74edba49d3d4c21c947431d21
+    size_bytes: 7966
+    unpack_to: /opt/gpuworks/glm54-ppu-sm80
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '8'
+  - --moe-a2a-backend
+  - deepep
+  - --deepep-mode
+  - auto
+  - --page-size
+  - '64'
+  - --chunked-prefill-size
+  - '8192'
+  - --max-running-requests
+  - '8'
+  - --disable-prefill-cuda-graph
+  - --cuda-graph-bs-decode
+  - '1'
+  - '2'
+  - '4'
+  - '8'
+  - --speculative-algorithm
+  - DFLASH
+  - --speculative-draft-model-path
+  - /models/draft
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --mem-fraction-static
+  - '0.85'
+  - --enable-metrics
+  - --enable-cache-report
+  - --dist-timeout
+  - '3600'
+  - --watchdog-timeout
+  - '3600'
+  env:
+    LD_LIBRARY_PATH: /opt/nvshmem/nvshmem_wrapper/lib:/opt/nvshmem/lib:/usr/local/pccl/nccl_wrapper/lib:/usr/local/pccl/lib:/usr/local/PPU_SDK/ppu-smi/lib:/usr/local/PPU_SDK/CUDA_SDK/lib64:/usr/local/PPU_SDK/lib:/opt/ffmpeg7/lib:/usr/local/lib
+    SAILSHMEM_DIR: /opt/nvshmem
+    SAILSHMEM_HOME: /opt/nvshmem
+    NVSHMEM_DIR: /opt/nvshmem/nvshmem_wrapper
+    NVSHMEM_HOME: /opt/nvshmem/nvshmem_wrapper
+    HGGC_DRIVER_CANDIDATE: UMD
+    PYTHONPATH: /opt/gpuworks/glm54-ppu-sm80
+    GPUWORKS_GLM54_PPU_ADAPTER: '1'
+    GPUWORKS_GLM54_PPU_BF16_DENSE: '1'
+    GPUWORKS_GLM54_PPU_MOE_MODE: w4a8
+    SGLANG_SAIL_DEEPGEMM_MOE_TP_FUSED: '0'
+    SGLANG_DSA_FLASHMLA_BACKEND_DECODE_COMPUTE_FP8: '0'
+    SGLANG_CUDA_GRAPH_PADDING_MODE: nearest
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: mxfp8
+      sources:
+      - modelscope:
+          repo_id: ZhipuAI/GLM-5.4
+          revision: 0ebcba39ddd6c5ba06fbcf2cc50cafc15450eb87
+      - huggingface:
+          repo_id: zai-org/GLM-5.4
+          revision: e123c583d8cea643b7fec941d9b4b925a4ca4c2b
+    weight_bytes: 780272120286
+    mount_path: /models/target
+  - name: draft
+    role: speculative_draft
+    model_id: inferact/glm-5.4-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - modelscope:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 1e0ef26ce03790e18900d47e20b60ce86e424bd6
+      - huggingface:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 428b793910c9be5b32fe2113d88fd7c65943a44d
+    weight_bytes: 3842901849
+    mount_path: /models/draft
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8 or gpu.nnodes != 1:
+              return reject("this recipe requires exactly 8 PPU-ZW810E cards on one node")
+          if gpu.min_memory_gib < 90:
+              return reject("each card requires 96 GiB HBM (PPU-ZW810E)")
+          return accept(gpu_memory_mib_per_device=73728,
+                        variables={"TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: w4a8-sglang-ppu-810e-tp16-dflash2
+  display_name_zh_cn: PPU 810E · 实时 W4A8 · 16 卡 · DFlash-2 + 500K 长上下文
+  display_name_en: PPU 810E · Load-time W4A8 · 16 GPUs · DFlash-2 + 500K KV
+  scenario: balanced
+  engine: sglang
+  image: lmsysorg/sglang-ppu:glm-5.4
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r1
+  - docker.io/lmsysorg/sglang-ppu:glm-5.4
+  weights:
+    quantization: mxfp8
+    sources:
+    - modelscope:
+        repo_id: ZhipuAI/GLM-5.4
+        revision: 0ebcba39ddd6c5ba06fbcf2cc50cafc15450eb87
+    - huggingface:
+        repo_id: zai-org/GLM-5.4
+        revision: e123c583d8cea643b7fec941d9b4b925a4ca4c2b
+  weight_bytes: 780272120286
+  # Measured 32.12 GB target + 0.73 GB DFlash-2 per card across 16 x PPU-ZW810E.
+  runtime_weight_bytes: 564350000000
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  shm_bytes: 68719476736
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  dirs:
+  - name: jit-cache
+    mount_path: /root/.cache/sglang
+    limit_bytes: 21474836480
+  - name: ppu-rtccache
+    mount_path: /root/.cache/ppu_rtccache
+    limit_bytes: 10737418240
+  assets:
+  - file: assets/glm54-ppu-sm80.tar.gz
+    sha256: ecd5d8f50b2b8d9ea2e67bff7f6be4d342d2f8b74edba49d3d4c21c947431d21
+    size_bytes: 7966
+    unpack_to: /opt/gpuworks/glm54-ppu-sm80
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '16'
+  - --moe-a2a-backend
+  - deepep
+  - --deepep-mode
+  - auto
+  - --page-size
+  - '64'
+  - --chunked-prefill-size
+  - '8192'
+  - --max-running-requests
+  - '8'
+  - --disable-prefill-cuda-graph
+  - --cuda-graph-bs-decode
+  - '1'
+  - '2'
+  - '4'
+  - '8'
+  - --speculative-algorithm
+  - DFLASH
+  - --speculative-draft-model-path
+  - /models/draft
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --mem-fraction-static
+  - '0.85'
+  - --enable-metrics
+  - --enable-cache-report
+  - --dist-timeout
+  - '3600'
+  - --watchdog-timeout
+  - '3600'
+  env:
+    LD_LIBRARY_PATH: /opt/nvshmem/nvshmem_wrapper/lib:/opt/nvshmem/lib:/usr/local/pccl/nccl_wrapper/lib:/usr/local/pccl/lib:/usr/local/PPU_SDK/ppu-smi/lib:/usr/local/PPU_SDK/CUDA_SDK/lib64:/usr/local/PPU_SDK/lib:/opt/ffmpeg7/lib:/usr/local/lib
+    SAILSHMEM_DIR: /opt/nvshmem
+    SAILSHMEM_HOME: /opt/nvshmem
+    NVSHMEM_DIR: /opt/nvshmem/nvshmem_wrapper
+    NVSHMEM_HOME: /opt/nvshmem/nvshmem_wrapper
+    HGGC_DRIVER_CANDIDATE: UMD
+    PYTHONPATH: /opt/gpuworks/glm54-ppu-sm80
+    GPUWORKS_GLM54_PPU_ADAPTER: '1'
+    GPUWORKS_GLM54_PPU_BF16_DENSE: '1'
+    GPUWORKS_GLM54_PPU_MOE_MODE: w4a8
+    SGLANG_SAIL_DEEPGEMM_MOE_TP_FUSED: '0'
+    SGLANG_DSA_FLASHMLA_BACKEND_DECODE_COMPUTE_FP8: '0'
+    SGLANG_CUDA_GRAPH_PADDING_MODE: nearest
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: mxfp8
+      sources:
+      - modelscope:
+          repo_id: ZhipuAI/GLM-5.4
+          revision: 0ebcba39ddd6c5ba06fbcf2cc50cafc15450eb87
+      - huggingface:
+          repo_id: zai-org/GLM-5.4
+          revision: e123c583d8cea643b7fec941d9b4b925a4ca4c2b
+    weight_bytes: 780272120286
+    mount_path: /models/target
+  - name: draft
+    role: speculative_draft
+    model_id: inferact/glm-5.4-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - modelscope:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 1e0ef26ce03790e18900d47e20b60ce86e424bd6
+      - huggingface:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 428b793910c9be5b32fe2113d88fd7c65943a44d
+    weight_bytes: 3842901849
+    mount_path: /models/draft
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 16 or gpu.nnodes != 1:
+              return reject("this recipe requires exactly 16 PPU-ZW810E cards on one node")
+          if gpu.min_memory_gib < 90:
+              return reject("each card requires 96 GiB HBM (PPU-ZW810E)")
+          return accept(gpu_memory_mib_per_device=49152,
+                        variables={"TP_SIZE": 16, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: int8-sglang-ppu-810e-tp16-dflash2
+  display_name_zh_cn: PPU 810E · 实时 INT8 MegaMoE · 16 卡 · DFlash-2 高精度
+  display_name_en: PPU 810E · Load-time INT8 MegaMoE · 16 GPUs · DFlash-2 Full-8bit
+  scenario: balanced
+  engine: sglang
+  image: lmsysorg/sglang-ppu:glm-5.4
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r1
+  - docker.io/lmsysorg/sglang-ppu:glm-5.4
+  weights:
+    quantization: mxfp8
+    sources:
+    - modelscope:
+        repo_id: ZhipuAI/GLM-5.4
+        revision: 0ebcba39ddd6c5ba06fbcf2cc50cafc15450eb87
+    - huggingface:
+        repo_id: zai-org/GLM-5.4
+        revision: e123c583d8cea643b7fec941d9b4b925a4ca4c2b
+  weight_bytes: 780272120286
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  shm_bytes: 68719476736
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  dirs:
+  - name: jit-cache
+    mount_path: /root/.cache/sglang
+    limit_bytes: 21474836480
+  - name: ppu-rtccache
+    mount_path: /root/.cache/ppu_rtccache
+    limit_bytes: 10737418240
+  assets:
+  - file: assets/glm54-ppu-sm80.tar.gz
+    sha256: ecd5d8f50b2b8d9ea2e67bff7f6be4d342d2f8b74edba49d3d4c21c947431d21
+    size_bytes: 7966
+    unpack_to: /opt/gpuworks/glm54-ppu-sm80
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '16'
+  - --moe-a2a-backend
+  - megamoe
+  - --page-size
+  - '64'
+  - --chunked-prefill-size
+  - '4096'
+  - --max-prefill-tokens
+  - '4096'
+  - --max-running-requests
+  - '16'
+  - --disable-prefill-cuda-graph
+  - --cuda-graph-bs-decode
+  - '1'
+  - '2'
+  - '4'
+  - '8'
+  - '16'
+  - --speculative-algorithm
+  - DFLASH
+  - --speculative-draft-model-path
+  - /models/draft
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --mem-fraction-static
+  - '0.85'
+  - --enable-metrics
+  - --enable-cache-report
+  - --dist-timeout
+  - '3600'
+  - --watchdog-timeout
+  - '3600'
+  env:
+    LD_LIBRARY_PATH: /opt/nvshmem/nvshmem_wrapper/lib:/opt/nvshmem/lib:/usr/local/pccl/nccl_wrapper/lib:/usr/local/pccl/lib:/usr/local/PPU_SDK/ppu-smi/lib:/usr/local/PPU_SDK/CUDA_SDK/lib64:/usr/local/PPU_SDK/lib:/opt/ffmpeg7/lib:/usr/local/lib
+    SAILSHMEM_DIR: /opt/nvshmem
+    SAILSHMEM_HOME: /opt/nvshmem
+    NVSHMEM_DIR: /opt/nvshmem/nvshmem_wrapper
+    NVSHMEM_HOME: /opt/nvshmem/nvshmem_wrapper
+    HGGC_DRIVER_CANDIDATE: UMD
+    PYTHONPATH: /opt/gpuworks/glm54-ppu-sm80
+    GPUWORKS_GLM54_PPU_ADAPTER: '1'
+    GPUWORKS_GLM54_PPU_BF16_DENSE: '1'
+    GPUWORKS_GLM54_PPU_MOE_MODE: int8
+    SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '4096'
+    SGLANG_DSA_FLASHMLA_BACKEND_DECODE_COMPUTE_FP8: '0'
+    SGLANG_CUDA_GRAPH_PADDING_MODE: nearest
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: mxfp8
+      sources:
+      - modelscope:
+          repo_id: ZhipuAI/GLM-5.4
+          revision: 0ebcba39ddd6c5ba06fbcf2cc50cafc15450eb87
+      - huggingface:
+          repo_id: zai-org/GLM-5.4
+          revision: e123c583d8cea643b7fec941d9b4b925a4ca4c2b
+    weight_bytes: 780272120286
+    mount_path: /models/target
+  - name: draft
+    role: speculative_draft
+    model_id: inferact/glm-5.4-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - modelscope:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 1e0ef26ce03790e18900d47e20b60ce86e424bd6
+      - huggingface:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 428b793910c9be5b32fe2113d88fd7c65943a44d
+    weight_bytes: 3842901849
+    mount_path: /models/draft
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 16 or gpu.nnodes != 1:
+              return reject("this recipe requires exactly 16 PPU-ZW810E cards on one node")
+          if gpu.min_memory_gib < 90:
+              return reject("each card requires 96 GiB HBM (PPU-ZW810E)")
+          return accept(gpu_memory_mib_per_device=73728,
+                        variables={"TP_SIZE": 16, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: w4a8-sglang-ppu-810e-dep16
+  display_name_zh_cn: PPU 810E · 实时 W4A8 · 16 卡 · DEP16 高并发大 KV
+  display_name_en: PPU 810E · Load-time W4A8 · 16 GPUs · DEP16 High Throughput
+  scenario: throughput
+  engine: sglang
+  image: lmsysorg/sglang-ppu:glm-5.4
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r1
+  - docker.io/lmsysorg/sglang-ppu:glm-5.4
+  weights:
+    quantization: mxfp8
+    sources:
+    - modelscope:
+        repo_id: ZhipuAI/GLM-5.4
+        revision: 0ebcba39ddd6c5ba06fbcf2cc50cafc15450eb87
+    - huggingface:
+        repo_id: zai-org/GLM-5.4
+        revision: e123c583d8cea643b7fec941d9b4b925a4ca4c2b
+  weight_bytes: 780272120286
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  shm_bytes: 68719476736
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  dirs:
+  - name: jit-cache
+    mount_path: /root/.cache/sglang
+    limit_bytes: 21474836480
+  - name: ppu-rtccache
+    mount_path: /root/.cache/ppu_rtccache
+    limit_bytes: 10737418240
+  assets:
+  - file: assets/glm54-ppu-sm80.tar.gz
+    sha256: ecd5d8f50b2b8d9ea2e67bff7f6be4d342d2f8b74edba49d3d4c21c947431d21
+    size_bytes: 7966
+    unpack_to: /opt/gpuworks/glm54-ppu-sm80
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '16'
+  - --attn-dp-size
+  - '16'
+  - --enable-dp-lm-head
+  - --moe-a2a-backend
+  - deepep
+  - --deepep-mode
+  - auto
+  - --page-size
+  - '64'
+  - --chunked-prefill-size
+  - '8192'
+  - --max-running-requests
+  - '128'
+  - --disable-prefill-cuda-graph
+  - --cuda-graph-bs-decode
+  - '1'
+  - '2'
+  - '4'
+  - '8'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --mem-fraction-static
+  - '0.88'
+  - --enable-metrics
+  - --enable-cache-report
+  - --dist-timeout
+  - '3600'
+  - --watchdog-timeout
+  - '3600'
+  env:
+    LD_LIBRARY_PATH: /opt/nvshmem/nvshmem_wrapper/lib:/opt/nvshmem/lib:/usr/local/pccl/nccl_wrapper/lib:/usr/local/pccl/lib:/usr/local/PPU_SDK/ppu-smi/lib:/usr/local/PPU_SDK/CUDA_SDK/lib64:/usr/local/PPU_SDK/lib:/opt/ffmpeg7/lib:/usr/local/lib
+    SAILSHMEM_DIR: /opt/nvshmem
+    SAILSHMEM_HOME: /opt/nvshmem
+    NVSHMEM_DIR: /opt/nvshmem/nvshmem_wrapper
+    NVSHMEM_HOME: /opt/nvshmem/nvshmem_wrapper
+    HGGC_DRIVER_CANDIDATE: UMD
+    PYTHONPATH: /opt/gpuworks/glm54-ppu-sm80
+    GPUWORKS_GLM54_PPU_ADAPTER: '1'
+    GPUWORKS_GLM54_PPU_BF16_DENSE: '1'
+    GPUWORKS_GLM54_PPU_MOE_MODE: w4a8
+    SGLANG_SAIL_DEEPGEMM_MOE_TP_FUSED: '0'
+    SGLANG_DSA_FLASHMLA_BACKEND_DECODE_COMPUTE_FP8: '0'
+    SGLANG_CUDA_GRAPH_PADDING_MODE: nearest
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 16 or gpu.nnodes != 1:
+              return reject("this recipe requires exactly 16 PPU-ZW810E cards on one node")
+          if gpu.min_memory_gib < 90:
+              return reject("each card requires 96 GiB HBM (PPU-ZW810E)")
+          return accept(gpu_memory_mib_per_device=73728,
+                        variables={"TP_SIZE": 16, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 readme_zh_cn: README.zh-CN.md
 readme_en: README.en.md

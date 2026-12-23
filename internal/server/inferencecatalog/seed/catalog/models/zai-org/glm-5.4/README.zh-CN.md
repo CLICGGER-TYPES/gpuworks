@@ -60,3 +60,27 @@
 - 首次启动要编译内核，设了 90 分钟超时；编译结果保存在节点的 `jit-cache` 目录，直接运行时，之后每次启动约 4–6 分钟（权重在本地 NVMe 上）。
 - 上表是直接运行引擎的结果。没有 Docker、由平台用用户态容器运行的节点（多数云上容器实例）也能部署，但更慢：首次启动约 20–25 分钟，单路长输出约 155 tok/s，与关闭 SGLang 自定义 all-reduce 时的速度相当。
 - 权重 757 GB，DFlash2 草稿另 3.8 GB，只在 Hugging Face 上。
+
+## 平头哥 PPU-ZW810E 档位与实测（2026-12-24）
+
+以下 4 个档位直接加载官方原生 MXFP8 权重（`ZhipuAI/GLM-5.4` / `zai-org/GLM-5.4`，726.69 GiB），无需离线量化或重新上传权重。内置 `glm54-ppu-sm80.tar.gz` 运行时适配包在加载期按 EP Rank 预过滤并在 GPU 上直接完成转换（Dense/Attention/DSA/共享专家转 BF16 `acblas` Tensor Core，路由专家流式转 MSE-W4A8 或每通道 INT8，全量 744B 本地 NVMe 加载仅需 106–126 秒），并内置 `Inferact/GLM-5.4-DFlash2` 完整兼容支持（Speculators 配置规范化、12→48 数学等价 GQA 扩展、LoopLM 末层 106 特征采集）。
+
+| 档位 | 硬件 | 精度与投机 | KV 池 | 适合 |
+| --- | --- | --- | ---: | --- |
+| `w4a8-sglang-ppu-810e-tp8-dflash2` | **8 × PPU-ZW810E（96 GB）** | BF16 Dense + 实时 MSE-W4A8 + DFlash2 | 252K | **8 卡单机低延迟极速单路**（单 Socket ICN + CustomAllreduce） |
+| `w4a8-sglang-ppu-810e-tp16-dflash2` | **16 × PPU-ZW810E（96 GB）** | BF16 Dense + 实时 MSE-W4A8 + DFlash2 | 506K | **16 卡极速单路 + 256K–500K 长上下文** |
+| `int8-sglang-ppu-810e-tp16-dflash2` | **16 × PPU-ZW810E（96 GB）** | BF16 Dense + 实时 INT8 MegaMoE + DFlash2 | 200K | **全 8-bit 精度 + 极速单路** |
+| `w4a8-sglang-ppu-810e-dep16` | **16 × PPU-ZW810E（96 GB）** | BF16 Dense + 实时 MSE-W4A8（无投机） | 4.30M | **高并发大吞吐服务（C=32–64）与海量并发 KV** |
+
+**PPU-ZW810E 真实权重实测**（镜像 `swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r1`，`temperature=0`）：
+
+| 档位 | 卡数 | 单卡权重 | 加载耗时 | 单路均值（4 场景 1024 tok） | 代码单路 / 峰值 | 并发总吞吐 | 数学评测（30 题） |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| `tp8-dflash2` | 8 | 55.43 + 0.75 GB | 126.1 s | **100.13 tok/s** | 129.03 / 152.93 tok/s | C=8: **334.18 tok/s**（峰值 403.6） | 29/30（96.67%） |
+| `tp16-dflash2` | 16 | 32.11 + 0.73 GB | **105.7 s** | **97.90 tok/s** | **130.92 / 162.74 tok/s** | C=8: 293.89 tok/s（峰值 361.7） | **30/30（100.00%）** |
+| `int8-tp16-dflash2` | 16 | 52.82 + 0.73 GB | 123.6 s | 84.50 tok/s | 117.93 / 133.77 tok/s | C=16: 228.43 tok/s（峰值 411.2） | 29/30（96.67%） |
+| `dep16` | 16 | 58.72 GB | 108.5 s | 22.62 tok/s | 22.57 tok/s | **C=64: 1,039.12 tok/s**（17.09/用户） | — |
+
+- **投机解码对比（16 卡 W4A8 + DeepEP 同底座）**：无投机 `24.30 tok/s` → 内置 MTP EAGLE `45.48 tok/s`（`accept_len 1.88–2.40`，`1.87×`）→ **DFlash2 `97.90 tok/s`**（`accept_len 3.65–7.30`，`4.03×`）。
+- **长上下文检索（NIAH）与 Radix Prefix Cache**：8 卡 32K/64K/128K 全通过（缓存命中提速 `11.9×–26.0×`）；16 卡 32K–256K（209.5K tokens）全通过，256K 缓存命中 TTFT 从 `132.2s` 降至 `2.87s`（`46.0×`）。
+- **首次启动提示**：首次在无缓存容器内编译 DeepGEMM / FlashInfer JIT 需约 18–22 分钟，编译结果保存在节点 `jit-cache` / `ppu-rtccache` 目录中，后续重启约 4.5–5.5 分钟即可就绪。
