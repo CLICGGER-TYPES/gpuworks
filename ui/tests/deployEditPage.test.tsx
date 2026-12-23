@@ -395,6 +395,28 @@ test("renaming a deployment sends the reviewed name with a plain Save", async ()
   assert.ok(!("apply" in calls.saves[0].body), "no apply is sent where none is offered");
 });
 
+// GET /deployments/{id}/draft of a deployment of a market template.
+const notCloneable = () => ({ ...draft(), clone_eligible: { ok: false, reason: "DEPLOYMENT_CLONE_MANAGED" } });
+const cloneRefusal = read("en", "common").apiError.DEPLOYMENT_CLONE_MANAGED as string;
+
+test("a deployment the server lets nobody clone opens no clone form, and says why", async () => {
+  draftAnswer = async () => notCloneable();
+  const user = await open("/deploy?from=5");
+  await screen.findByText(deployLocale.edit.cloneUnavailable);
+  assert.ok(screen.getByText(cloneRefusal));
+  assert.ok(screen.queryByPlaceholderText("my-qwen") === null, "no form that could not be submitted");
+  assert.equal(calls.evaluate.length, 0);
+  await user.click(screen.getByRole("button", { name: deployLocale.edit.backToList }));
+  await waitFor(() => assert.equal(screen.getByTestId("route").textContent, "/deployments"));
+});
+
+test("it can still be edited, and its locked controls offer no clone", async () => {
+  draftAnswer = async () => notCloneable();
+  await loaded();
+  assert.ok(screen.getAllByText(cloneRefusal).length > 0);
+  assert.equal(screen.queryAllByRole("link", { name: deployLocale.edit.lockedClone }).length, 0);
+});
+
 // The edit of a sleeping Ascend deployment (GWKS-548), against the server's
 // own answers on both sides: the draft is the one the server's handler
 // writes (internal/server/api/deployments_edit_ui_body_test.go), the engine

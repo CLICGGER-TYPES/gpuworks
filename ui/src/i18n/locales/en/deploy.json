@@ -1150,6 +1150,7 @@
   "edit": {
     "loading": "Loading the deployment...",
     "loadFailed": "The deployment could not be opened",
+    "cloneUnavailable": "This deployment cannot be cloned",
     "notFound": "This deployment no longer exists",
     "backToList": "Back to Inference Services",
     "title": "Edit deployment: {{name}}",

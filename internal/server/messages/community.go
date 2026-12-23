@@ -42,4 +42,6 @@ const (
 	// ErrorDeploymentEditRisk refuses an edit of a managed deployment that
 	// adds high risks nobody confirmed; params: fields.
 	ErrorDeploymentEditRisk = "DEPLOYMENT_EDIT_RISK_UNCONFIRMED"
+	// ErrorDeploymentCloneManaged refuses a copy of a managed deployment.
+	ErrorDeploymentCloneManaged = "DEPLOYMENT_CLONE_MANAGED"
 )

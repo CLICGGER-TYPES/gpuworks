@@ -1064,6 +1064,7 @@
     "ALIYUN_PERMISSION_DENIED": "阿里云已接受该 AccessKey，但拒绝了请求。请检查 RAM 用户的权限；如填写了角色，也请检查角色的权限。",
     "MODEL_INPUT_MODALITY_UNSUPPORTED": "该模型不支持 {{modality}} 输入（支持：{{supported}}）。请移除附件或选择兼容的模型。",
     "DEPLOYMENT_EDIT_RISK_UNCONFIRMED": "本次修改会增加部署模板时未确认过的高风险项（{{fields}}）。请重新部署该模板并确认风险。",
+    "DEPLOYMENT_CLONE_MANAGED": "由市场模板创建的部署不能克隆。请重新部署该模板，以便检查版本并确认风险。",
     "DEPLOYMENT_FIELD_NOT_EDITABLE": "已有部署不能修改 {{field}}，请克隆部署后修改。",
     "DEPLOYMENT_CHANGED": "部署在你打开之后已被修改，请重新载入后再核对变更。",
     "DEPLOYMENT_IMAGE_SOURCES_CURRENT": "部署已按模板当前的镜像来源拉取，无需刷新。",

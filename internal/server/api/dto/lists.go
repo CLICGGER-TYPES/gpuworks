@@ -115,6 +115,8 @@ type DeploymentListItem struct {
 	Health        DeploymentHealth      `json:"health"`
 	Operations    []DeploymentOperation `json:"operations"`
 	CreatedAt     time.Time             `json:"created_at"`
+	// CloneEligible is Deployment.CloneEligible.
+	CloneEligible Eligibility `json:"clone_eligible"`
 }
 
 // NodePage is one page of GET /api/v1/nodes?page=…, newest first. Total

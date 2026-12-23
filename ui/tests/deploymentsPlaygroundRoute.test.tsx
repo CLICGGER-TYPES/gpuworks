@@ -469,3 +469,31 @@ test("detail actions open the editor or a clone with the correct deployment, inc
     view.unmount();
   }
 });
+
+test("a deployment the server lets nobody clone offers neither clone, and says why", async () => {
+  const record = {
+    id: 7, name: "qwen", model_name: "qwen", model_id: 1, served_name: "qwen", engine: "vllm",
+    node_uuid: "", desired_state: "active", runtime_state: "stopped", replicas: 1, sleepable: false,
+    health: { status: "off", threshold_sec: 60, last: null, recent_mean_ms: null, recent_ok: 0, recent: [] },
+    template_deviated: false, created_at: "2026-09-05T00:00:00Z", operations: [], instances: [],
+    clone_eligible: { ok: false, reason: "DEPLOYMENT_CLONE_MANAGED" },
+  } as const;
+  const reason = i18n.t("common:apiError.DEPLOYMENT_CLONE_MANAGED");
+  api.deploymentsPage = async () => listPage([record]);
+  api.deployment = async () => record;
+  for (const [entry, more] of [["/deployments", "page.more"], ["/deployments?deployment=7", "detailLayout.more"]] as const) {
+    const user = userEvent.setup();
+    const view = render(<I18nextProvider i18n={i18n}><MemoryRouter initialEntries={[entry]}><DeploymentsPage /></MemoryRouter></I18nextProvider>);
+    const scope = more === "page.more" ? screen : within(await screen.findByRole("dialog"));
+    const button = await scope.findByRole("button", { name: i18n.t(more) });
+    if (more === "page.more") await user.click(button);
+    else { button.focus(); await user.keyboard("{ArrowDown}"); }
+    for (const action of ["page.clone", "page.cloneModify"]) {
+      const item = await screen.findByRole("menuitem", { name: i18n.t(action) });
+      assert.equal(item.getAttribute("aria-disabled"), "true", `${entry}: ${action}`);
+      assert.equal(item.getAttribute("title"), reason, `${entry}: ${action} says why`);
+    }
+    assert.notEqual((await screen.findByRole("menuitem", { name: i18n.t("page.edit") })).getAttribute("aria-disabled"), "true");
+    view.unmount();
+  }
+});

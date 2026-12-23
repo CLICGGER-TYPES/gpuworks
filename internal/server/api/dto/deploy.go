@@ -195,6 +195,9 @@ type Deployment struct {
 	// ScheduleCapabilities what its schedule may order.
 	YieldPolicyEligible  Eligibility          `json:"yield_policy_eligible"`
 	ScheduleCapabilities ScheduleCapabilities `json:"schedule_capabilities"`
+	// CloneEligible says whether the deployment may be cloned, as it is or
+	// modified (deployment.CloneRefusal).
+	CloneEligible Eligibility `json:"clone_eligible"`
 	// HealthCheckable says whether the deployment's model serves an operation
 	// the health check can send (deployment.HealthCheckable); the check
 	// switch is only offered when it is true.

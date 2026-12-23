@@ -37,6 +37,12 @@ func (a *apiHandlers) getDeploymentDraft(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	refusal, err := a.storeDeployments().CloneRefusalOf(dep)
+	if err != nil {
+		writeUseCaseErr(w, err)
+		return
+	}
+	draft.CloneEligible = dto.EligibilityOf(refusal)
 	writeJSON(w, http.StatusOK, draft)
 }
 

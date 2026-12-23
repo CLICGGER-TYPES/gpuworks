@@ -1150,6 +1150,7 @@
   "edit": {
     "loading": "正在载入部署……",
     "loadFailed": "无法打开该部署",
+    "cloneUnavailable": "该部署不能克隆",
     "notFound": "该部署已不存在",
     "backToList": "返回推理服务",
     "title": "编辑部署：{{name}}",

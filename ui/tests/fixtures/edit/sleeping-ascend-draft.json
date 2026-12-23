@@ -46,6 +46,9 @@
     "served_name",
     "model_source",
     "nnodes"
-  ]
+  ],
+  "clone_eligible": {
+    "ok": true
+  }
 }
 
