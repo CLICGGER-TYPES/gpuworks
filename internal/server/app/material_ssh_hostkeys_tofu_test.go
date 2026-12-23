@@ -212,7 +212,7 @@ func writeSSHHostKeysTOFUFixture(t *testing.T, publishedHostKeys *string) (dataD
 	}
 	files = sortFiles(files)
 	var err error
-	raw, err = buildMaterialManifest(dataDir, MaterialInventory{Classes: requiredMaterialClasses, Files: files}, local, expected, memberID, sourceKey)
+	raw, err = buildMaterialManifest(dataDir, MaterialInventory{Classes: manifestMaterialClasses, Files: files}, local, expected, memberID, sourceKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,7 @@ func scanTOFUFixture(t *testing.T, dataDir string, includeHostKeys bool) Materia
 			}
 		}
 	}
-	return MaterialInventory{Classes: requiredMaterialClasses, Files: files}
+	return MaterialInventory{Classes: manifestMaterialClasses, Files: files}
 }
 
 // GWKS-1163. Pure TOFU appends on ssh-hostkeys.json (including initial file
@@ -403,7 +403,7 @@ func TestInstalledAndMaterializedSSHHostKeysTOFU(t *testing.T) {
 			ClusterID:      strings.Repeat("a", 32),
 			SourceMemberID: source,
 			SourceKey:      strings.Repeat("b", 64),
-			Classes:        requiredMaterialClasses,
+			Classes:        manifestMaterialClasses,
 			Files: []materialManifestFile{{
 				Class:  MaterialSSHHostKeys,
 				Path:   sshHostKeysMaterialPath,

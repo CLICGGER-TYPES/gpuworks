@@ -54,6 +54,8 @@ type materialWantedSnapshot struct {
 	batchWM            materialmodel.MaterialBatchWatermark
 	batchSegments      map[batchSegmentKey]materialmodel.MaterialBatchResultSegmentRow
 	batchSegmentWM     materialmodel.MaterialBatchWatermark
+	originals          []string
+	originalFaults     []MaterialRowFault
 	resolvedPrefixes   map[string]string
 	unresolvedPrefixes map[string]struct{}
 	knownKeys          map[string]bool
@@ -369,7 +371,8 @@ func deriveFullMaterialSnapshot(ctx context.Context, tx IncrementalWantedSource)
 		snap.batchSegments[batchSegmentKey{batchID: row.BatchID, seq: row.Seq}] = row
 	}
 
-	return snap, nil
+	snap.originals, snap.originalFaults, err = catalogOriginalDigests(ctx, tx)
+	return snap, err
 }
 
 func deriveIncrementalMaterialSnapshot(ctx context.Context, tx IncrementalWantedSource, snap materialWantedSnapshot) (materialWantedSnapshot, error) {
@@ -498,7 +501,8 @@ func deriveIncrementalMaterialSnapshot(ctx context.Context, tx IncrementalWanted
 		snap.batchSegmentWM = nextSegWM
 	}
 
-	return snap, nil
+	snap.originals, snap.originalFaults, err = catalogOriginalDigests(ctx, tx)
+	return snap, err
 }
 
 // syncTableIncremental reads rows added or updated since *wm, merges them into

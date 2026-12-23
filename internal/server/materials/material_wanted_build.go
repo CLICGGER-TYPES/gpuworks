@@ -106,6 +106,11 @@ func buildMaterialWantedFromSnapshot(ctx context.Context, tx WantedSource, snap 
 		add(MaterialBatchFile, file.SHA256, file.ID, file.Bytes)
 	}
 
+	result.Faults = append(result.Faults, snap.originalFaults...)
+	for _, digest := range snap.originals {
+		add(MaterialCatalogOriginal, digest, digest, 0)
+	}
+
 	items, conflicts := materialsync.Settle(result.Items)
 	result.Items = items
 	for _, conflict := range conflicts {
@@ -440,6 +445,15 @@ func readMaterialDeltaNamed(ctx context.Context, tx IncrementalWantedSource, sna
 			named[path.Join(batchDir, file.ID)] = true
 			named[file.SHA256] = true
 		}
+	}
+	originals, _, err := catalogOriginalDigests(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	originalDir, _ := memberdata.ClassDir(MaterialCatalogOriginal)
+	for _, digest := range originals {
+		named[path.Join(originalDir, digest)] = true
+		named[digest] = true
 	}
 	return named, nil
 }

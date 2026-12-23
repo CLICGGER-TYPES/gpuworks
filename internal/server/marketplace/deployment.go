@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/distribution/officialspec"
 	ic "gpuworks.ai/gpuworks/internal/server/inferencecatalog"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store/marketstate"
 )
 
@@ -43,6 +45,10 @@ func (p *Previews) VerifyDeployment(ctx context.Context, request deployment.Revi
 	}
 	rel, copy := target.Release, target.Copy
 	raw, err := files.Received(rel.ReceivedFileSHA)
+	var elsewhere *messages.Refusal
+	if errors.As(err, &elsewhere) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, previewError(ErrArtifact)
 	}

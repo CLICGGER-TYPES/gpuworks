@@ -95,6 +95,9 @@ func (c LocalImports) Save(ctx context.Context, g marketstate.ImportGuard, v Ver
 			c.cleanup(v.ReceivedFileSHA, created, pkg, published)
 		}
 	}()
+	if err = c.files.KeepReceived(ctx, v.ReceivedFileSHA, int64(len(raw))); err != nil {
+		return zero, err
+	}
 	if v.PackageDigest != "" {
 		pkg, published, err = c.files.Put(files)
 		if err != nil {

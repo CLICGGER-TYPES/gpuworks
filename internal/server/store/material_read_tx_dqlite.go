@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
 // MaterialReadTx is one read-only snapshot of the replicated rows that name
@@ -68,6 +70,11 @@ func (t *MaterialReadTx) BatchFileDigestsAcrossTenants(ctx context.Context) ([]B
 // BatchResultSegmentRows is Store.BatchResultSegmentRows in the snapshot.
 func (t *MaterialReadTx) BatchResultSegmentRows(ctx context.Context) ([]BatchResultSegment, error) {
 	return t.store.BatchResultSegmentRows(ctx)
+}
+
+// CatalogOriginalRows is Store.CatalogOriginalRows in the snapshot.
+func (t *MaterialReadTx) CatalogOriginalRows(ctx context.Context) ([]materialmodel.CatalogOriginalRow, error) {
+	return t.store.CatalogOriginalRows(ctx)
 }
 
 // AdmittedMaterialManifests is Store.AdmittedMaterialManifests in the
